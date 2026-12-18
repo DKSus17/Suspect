@@ -1,0 +1,114 @@
+name: Windows CI
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - 'engine/**'
+      - 'launcher/**'
+      - 'scripts/**'
+      - '.github/workflows/windows.yml'
+      - '.github/ci/*.ps1'
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+    inputs:
+      package:
+        description: Prepare a private candidate bundle after both test suites pass
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
+
+jobs:
+  check:
+    name: ${{ matrix.component }} build and tests
+    runs-on: windows-2025
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        component: [engine, launcher]
+    env:
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      CARGO_TERM_COLOR: always
+      RUST_BACKTRACE: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned Windows toolchain
+        shell: pwsh
+        run: |
+          $rust = (Select-String -Path engine/rust-toolchain.toml -Pattern '^channel\s*=\s*"([0-9.]+)"').Matches.Groups[1].Value
+          if (-not $rust) { throw 'Missing Rust version' }
+          rustup toolchain install $rust --profile minimal --no-self-update
+          if ($LASTEXITCODE) { throw 'Toolchain installation failed' }
+          "RUSTUP_TOOLCHAIN=$rust" >> $env:GITHUB_ENV
+      - name: Build engine with the Windows SDK
+        if: matrix.component == 'engine'
+        shell: pwsh
+        run: |
+          $sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin\10.0.26100.0\x64'
+          $env:DXC = Join-Path $sdk 'dxc.exe'
+          if (!(Test-Path $env:DXC)) { throw 'Windows SDK 10.0.26100 DXC is missing' }
+          $env:PATH = "$sdk;$env:PATH"
+          "DXC=$env:DXC" >> $env:GITHUB_ENV
+          $sdk >> $env:GITHUB_PATH
+          ./scripts/build-engine.ps1
+      - name: Build launcher without optional menu
+        if: matrix.component == 'launcher'
+        run: ./scripts/build-launcher.ps1 -NoMenu
+      - name: Check executable and stage build files
+        shell: pwsh
+        run: ./.github/ci/stage.ps1 -Component ${{ matrix.component }}
+      - name: Run locked workspace tests
+        if: ${{ !cancelled() && env.RUSTUP_TOOLCHAIN != '' }}
+        working-directory: ${{ matrix.component == 'engine' && 'engine' || 'launcher/src-tauri' }}
+        run: cargo test --workspace --locked --no-fail-fast
+      - name: Save tested build
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.component }}-${{ github.sha }}
+          path: staging/
+          if-no-files-found: error
+          retention-days: 7
+
+  package:
+    name: Prepare candidate and SHA-256 manifest
+    needs: check
+    if: github.event_name == 'workflow_dispatch' && inputs.package && github.ref == 'refs/heads/main'
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: inputs
+          pattern: '*-${{ github.sha }}'
+      - name: Fetch and verify the pinned runtime archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v1.0.1 --repo $env:GITHUB_REPOSITORY --pattern 'VIctory-Suspect-v1.0.1.zip' --dir runtime
+          if ($LASTEXITCODE) { throw 'Runtime download failed' }
+          $zip = 'runtime/VIctory-Suspect-v1.0.1.zip'
+          if ((Get-FileHash $zip).Hash -ne '85595404a362a9f2ced2c08a0b4b8d42f97616006e4cdfe24acc52503cf63a88') { throw 'Runtime archive checksum mismatch' }
+          Expand-Archive $zip runtime/files
+      - name: Package locally without publishing
+        run: ./.github/ci/candidate.ps1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: candidate-no-menu-${{ github.sha }}
+          path: candidate/
+          if-no-files-found: error
+          retention-days: 7
