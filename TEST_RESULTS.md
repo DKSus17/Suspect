@@ -1,210 +1,189 @@
-# Resultados de pruebas: VIctory Suspect, NVIDIA Edition
+# VIctory Suspect · Test results
 
-Estado a 2026-12-17: Motor v1.0, Motor v1.0beta2 y Motor v1.0beta, jugados. PC de pruebas: RTX 3070 (8 GB,
-driver 621.47), Ryzen 5 5600X, 16 GB, Windows 11. El motor NVIDIA anterior también se llamaba 1.0.0: aquí es «1.0.0».
+[v1.0.1 release notes](https://github.com/DKSus17/VIctory-Suspect/releases/tag/v1.0.1) · [Changelog](CHANGELOG.md) · [Earlier tests](#earlier-tests)
 
-La primera partida fue con el primer motor 1.0.0 (2026-12-17, 13:31): arranca y se juega el prólogo. Media de
-30,7 FPS reales y entre 14 y 17 conduciendo, con objetos que parpadean en negro. Es una sola sesión, sin nada con que
-compararla: sirve de punto de partida, no de medida de mejora.
+## v1.0.1 · December 18, 2026
 
-## Motor v1.0 (`1.0.0`, commit `df5c3e93`)
+We recorded **one gameplay session per PC**. Rendered FPS excludes generated frames, including on the RTX 5080 with 2× frame generation enabled. The two systems used different settings and different stutter metrics.
 
-Corrige las rayas negras y la preparación repetida de shaders, y cambia el reparto de memoria y las lecturas del disco.
-Jugado cuatro veces (2026-12-17: 21:08, 21:22, 21:28 y 21:42, RTX 3070), todas con cierre limpio y ventana de 1920x1080,
-sin el recorte de las rayas negras. La tabla es de la primera: 6,6 minutos, DLSS Calidad, texturas completas, modo FPS.
-El menú de mods va en el launcher, no en el motor. Se probó en partida por primera vez el 2026-12-18 (20:14, motor
-v1.0.1 candidata a beta, launcher de la beta): ViceHook cargó, el menú se abrió con F2 y se usó en el modo historia,
-y la partida cerró limpia.
+| Measurement | RTX 3070 | RTX 5080 |
+| :--- | :--- | :--- |
+| CPU | Ryzen 5 5600X | Ryzen 7 9850X3D |
+| Resolution | 1080p | 4K |
+| DLSS | Quality | Balanced |
+| Frame generation | Not recorded | 2× |
+| FPS cap | Not recorded | 40 FPS |
+| **Rendered FPS** | **26–30**, depending on scene complexity | **38** |
+| Stutters | 20 per minute | One longer than 100 ms in 12 minutes |
+| First-launch shader preparation | 8 minutes | 3 minutes |
 
-| Misma tarjeta, distinta ruta | v1.0beta2 (20:06) | v1.0 (21:08) |
-|---|---|---|
-| FPS reales en el mundo | 26,8 | 27,5 |
-| Tiempo por fotograma, mediana / P95 / P99 | 35,4 / 52,8 / 65,7 ms | 34,2 / 50,4 / 65,6 ms |
-| Parones de más de 500 ms | 2 | 1, al entrar en el mundo |
-| Parones de más de 100 ms | 20 en 12,7 min | 16 en 6,3 min |
+**RTX 3070.** The first v1.0.1 beta recorded 47 stutters per minute on this system and performed similarly to v1.0.0. The figure of 47 belongs to the beta. We did not run a controlled comparison against the published v1.0.0 build.
 
-**No demuestra una mejora**: ni la ruta ni las texturas (un nivel menos en la beta 2) eran las mismas. Lo que sí se ve:
+**RTX 5080.** The count covers only stalls longer than 100 ms. Shorter interruptions are outside that count. The 38 FPS reading measures rendered frames, so it cannot tell us the displayed frame rate.
 
-- **Las texturas llegan tarde porque las lecturas esperan turno.** De 512 215 lecturas en 3,5 minutos, 135 334 (26 %)
-  acabaron más de 250 ms después de pedirse; la peor, 1,6 s. Casi todo ese tiempo es cola, con unas 2000 esperando. El
-  motor usa 2 hilos, más 2 de apoyo con poca prioridad, en CPU de 12 hilos o menos.
-- **Casi no queda RAM**: entre 0,9 y 1,5 GB libres de 16. Por eso el motor deja sin cargar 11 185 pipelines al arrancar,
-  y en partida la mayoría de los parones de más de 100 ms esperan a una.
-- La tarjeta está ocupada el 93 % y el juego usa de media 10 de los 12 hilos del procesador.
+### Limits and open questions
 
-**2 o 4 hilos de lectura** (misma partida y ajustes, una pasada de cada, medido desde que la tarjeta se carga):
+- Roads can still blur briefly when the CPU is the bottleneck. Loading the world can cause a pause of about one second.
+- We have not tested Multi Frame Generation at 3× or higher.
+- These sessions do not establish an FPS gain across systems. A repeatable comparison needs the same route, save and settings, with at least three runs per build.
 
-| | 2 hilos (21:22) | 4 hilos (21:28) |
-|---|---|---|
-| Lecturas más de 250 ms tarde | 21,3 % de 280 958 | 18,9 % de 229 404 |
-| La peor | 1,28 s | 1,88 s |
-| FPS por ventanas de 5 s, media | 28,7 | 26,7 |
-| Parones de más de 100 ms | 6, 5 de ellos esperando a un shader | 3, ninguno esperando a un shader |
-| Pipelines sin cargar al arrancar por falta de RAM | 11 131 | 0 |
+## Earlier tests
 
-- **Más hilos no arregla las texturas tarde**: la diferencia es pequeña y cabe en la de la ruta. Se queda como ajuste
-  experimental y no pasa a ser el valor por defecto.
-- En la partida en la que se cargaron todos los pipelines no hubo parones esperando a un shader. Tampoco en la de las 21:42,
-  con 8937 sin cargar y solo 2 parones de más de 100 ms: que falte RAM al arrancar no los explica por sí solo.
+These records cover earlier builds. The first internal engine and the later public v1.0.0 release both used the version string `1.0.0`. The tables identify them separately.
 
-**Qué frena las lecturas** (21:42, 5,5 minutos con el medidor `BOGDY_PROFILE=1` y 4 hilos; con el medidor puesto los FPS no
-se comparan): **el disco**. Los 4 hilos usaron 176 segundos de procesador entre todos, el 13 % de su tiempo: unos 0,25 ms por
-lectura, casi todo en descomprimir zlib. Mientras están entre los más activos, el 42 % es espera al disco, el 31 % trabajo y
-el 25 % espera de nuevas lecturas. La descompresión BCPack no llega al 0,1 %.
+Unless noted otherwise, the December 17, 2026 test PC ran Windows 11 with an RTX 3070 (8 GB, driver 621.47), a Ryzen 5 5600X and 16 GB of RAM. Commit IDs refer to the original test builds.
 
-Lecturas al azar en el SSD SATA del juego, en sitios no leídos antes (sumando todos los hilos):
+### v1.0.0 · Public release · `df5c3e93`
 
-| Tamaño | 2 hilos | 4 hilos | 8 hilos | 16 hilos |
-|---|---|---|---|---|
-| 34 KB (la media del juego) | 3262/s | 4003/s | 4310/s | 4276/s, 142 MB/s |
-| 128 KB | 1662/s | 1674/s | 1625/s | 1642/s, 205 MB/s |
-| 512 KB | 923/s | 957/s | 898/s | 913/s, 457 MB/s |
-| 2 MB | 257/s | 262/s | 259/s | 262/s, 524 MB/s |
+All four sessions (21:08, 21:22, 21:28 and 21:42) exited cleanly and used the full 1920 × 1080 viewport. The first lasted 6.6 minutes with DLSS Quality, full textures and FPS mode. The table counts in-world time only.
 
-Con o sin la caché de Windows da lo mismo. El disco se llena por **número** de lecturas pequeñas: una de 512 KB cuesta como
-unas cinco de 34 KB. El juego pide de media entre 2400 y 2750 por segundo en las ventanas con retraso, en oleadas de casi 2000.
+| In-world metric | Beta 2 · 20:06 | v1.0.0 · 21:08 |
+| --- | --- | --- |
+| Rendered FPS | 26.8 | 27.5 |
+| Frame time, median / P95 / P99 | 35.4 / 52.8 / 65.7 ms | 34.2 / 50.4 / 65.6 ms |
+| Stalls over 500 ms | 2 | 1 during world entry |
+| Stalls over 100 ms | 20 in 12.7 min | 16 in 6.3 min |
 
-| Qué | Resultado |
-|---|---|
-| Pruebas del motor | 1112 de gráficos, 496 de sistema y menús, 94 de juego, 30 de núcleo y 74 de la aplicación pasan; 1 falla |
-| La que falla | `prof::tests::the_sampler_sees_a_thread_that_waits...` (muestreo de hilos); también falla en el motor original. La corrección es posterior y no está en este código |
-| Pruebas del launcher | 91 pasan, 0 fallan, 2 no se ejecutan solas |
-| Instalar sobre la beta 2, con la primera 1.0.0 también instalada | Conviven, los archivos de NVIDIA se copian solos (en una carpeta temporal y en el PC de pruebas) |
-| Preparar los shaders en el PC de pruebas (RTX 3070, Ryzen 5 5600X) | 33 min con la beta; 12 min la primera vez con la v1.0, dando por probados los de la beta 2 (`BOGDY_PREPARE_TRUST=1`); 3 min 47 s repetida sin cambios |
+The routes differed and Beta 2 used textures one level lower. These runs cannot establish a performance improvement.
 
-## Motor v1.0beta2 (`1.0.0-beta.2`, commit `9e458133`)
+#### Texture streaming and memory
 
-Corrige dos fallos vistos en la primera partida con la beta 1. Jugado una vez (2026-12-17, 20:06, unos 13 minutos, RTX 3070,
-1920x1080, DLSS Equilibrado y luego Calidad, modo FPS): **DLSS funciona**, cierre limpio. Sus tiempos en el mundo están en
-la tabla de la v1.0. Vistos: rayas negras (1920x1049), carretera borrosa y parones al
-conducir rápido.
+- Of 512,215 reads in 3.5 minutes, 135,334 (26%) took over 250 ms. The longest took 1.6 seconds. Most of the delay came from a queue of roughly 2,000 requests. On CPUs with up to 12 threads the engine uses two readers and two low-priority helpers.
+- Only 0.9–1.5 GB of RAM remained free. The engine skipped 11,185 pipelines at startup. Most stalls over 100 ms in this run involved waiting for a pipeline.
+- GPU utilization reached 93%. The game used an average of 10 of the 12 CPU threads.
 
-| Qué | Resultado |
-|---|---|
-| Pruebas del motor | 1106 de gráficos, 495 de sistema y menús, 94 de juego y 30 de núcleo pasan; 0 fallan |
-| Pruebas del launcher | 84 pasan, 0 fallan, 2 no se ejecutan solas |
-| Aviso de F9 cuando el escalador elegido no está | Revisado en imagen, con datos simulados |
-| Instalar la beta 2 sobre una versión que ya tiene DLSS | Los archivos de NVIDIA quedan copiados al instalar, en una carpeta temporal y en el PC de pruebas |
-| ZIP del tester (`VIctory-Suspect-v1.0beta2-tester.zip`) | Sumas correctas, sin archivos de NVIDIA ni datos personales |
+**Reader threads.** One run per setting, same save and settings. Measurement began when the GPU came under load.
 
-## Motor v1.0beta en otro PC: RTX 5070 Ti
+| Metric | 2 threads · 21:22 | 4 threads · 21:28 |
+| --- | --- | --- |
+| Reads taking over 250 ms | 21.3% of 280,958 | 18.9% of 229,404 |
+| Longest read | 1.28 s | 1.88 s |
+| Mean FPS across 5-second windows | 28.7 | 26.7 |
+| Stalls over 100 ms | 6, including 5 shader waits | 3, no shader waits |
+| Pipelines skipped at startup due to low RAM | 11,131 | 0 |
 
-Seis sesiones y diez benchmarks de 60 segundos de un tester, 2026-12-17. RTX 5070 Ti (16 GB, driver 617.14), Ryzen 7
-9800X3D, 32 GB. 2560x1440, DLSS Calidad (1712x960), Ray Reconstruction encendido, texturas completas, sin generación de
-fotogramas. FPS reales de media; entre paréntesis, el 1 % más lento. El tester traía ajustes de otro programa, varios por encima de
-los de la consola (iluminación, reflejos, partículas, sombras): no son los FPS de los ajustes por defecto.
+Route variation could explain the small change in late reads. Four readers remained experimental. At 21:42 the engine skipped 8,937 pipelines but recorded only two stalls over 100 ms and no shader waits. Startup memory pressure alone did not explain the stalls.
 
-| Escena | Trazado desactivado | Ligero | Completo |
-|---|---|---|---|
-| Conduciendo por la ciudad | 38,7 (21,9) | 37,6 (20,9) | 38,3 (20,6) |
-| A pie por el centro | 42,7 (33,0) y 43,8 (22,2) | 45,5 (24,9) | 44,7 (25,2) |
-| Tiroteo | 42,4 (20,6) | 39,7 (22,8) | 37,9 (22,5) |
+#### Storage profile
 
-- Una sola pasada de casi todo y sin ruta fija: la diferencia entre los tres niveles no se distingue del azar.
-- La tarjeta está ocupada el 97-98 % y el procesador prepara cada fotograma en 3-4 ms: **limita la tarjeta**. Consume unos
-  170 W. «Desactivado» es el nivel más bajo, no quita el trazado: sus estructuras llegan a 370-690 MB según la sesión.
-- DLSS Frame Generation 2x funcionó: 69,3 FPS presentados con 37,3 reales de media en esa sesión.
-- Las seis sesiones cerraron bien. Siempre hay un parón de 500-600 ms al entrar en el mundo. Además, entre ninguno y tres
-  de más de 100 ms por sesión. VRAM máxima, 11,1 de 15,2 GB.
-- Mismas rayas negras que en la RTX 3070 (2560x1410). Corregidas en la v1.0; comprobado solo en 1920x1080.
+At 21:42 we profiled four readers for 5.5 minutes. Profiling affects FPS, so we excluded that run from FPS comparisons. The readers consumed 176 CPU seconds combined (13% of their available time), about 0.25 ms per read, mostly in zlib. During busy periods they spent 42% waiting for disk, 31% working and 25% waiting for requests. BCPack decompression accounted for less than 0.1%.
 
-Seis benchmarks más del mismo PC y la misma beta (20:38 a 20:55), con trazado completo y Ray Reconstruction apagado. Siguen
-los ajustes por encima de los de la consola:
+Random reads from previously unread locations on the game’s SATA SSD, summed across threads:
 
-| Escena | Escalado | FPS | P99 | Memoria de la tarjeta |
-|---|---|---|---|---|
-| Tiroteo; distancia, gente y tráfico al 150 %, sombras en ultra | Nativo (DLAA) | 28,5 (20,3) | 43,2 ms | 12,1 GB |
-| Conduciendo | Nativo | 30,2 (21,9) | 41,0 ms | 11,7 GB |
-| A pie por el centro | Nativo | 32,8 (25,3) | 37,6 ms | 11,8 GB |
-| Tiroteo | Nativo | 31,7 (22,1) | 38,8 ms | 11,8 GB |
-| A pie por el centro | DLSS Ultra Calidad (1968x1104) | 40,8 (27,3) | 32,6 ms | 10,1 GB |
-| Conduciendo | DLSS Ultra Calidad (1968x1104) | 33,6 (19,6) | 41,0 ms | 11,0 GB |
+| Read size | 2 threads | 4 threads | 8 threads | 16 threads |
+| --- | --- | --- | --- | --- |
+| 34 KB, game average | 3,262/s | 4,003/s | 4,310/s | 4,276/s · 142 MB/s |
+| 128 KB | 1,662/s | 1,674/s | 1,625/s | 1,642/s · 205 MB/s |
+| 512 KB | 923/s | 957/s | 898/s | 913/s · 457 MB/s |
+| 2 MB | 257/s | 262/s | 259/s | 262/s · 524 MB/s |
 
-Una pasada de cada, sin ruta fija. La tarjeta está ocupada entre el 95 y el 98 %: limita ella. Cierres limpios. La v1.0 no se
-ha probado todavía en ese PC.
+Windows caching made little difference. Small read volume saturated the drive. One 512 KB read took about as long as five 34 KB reads. During slow periods the game averaged 2,400–2,750 requests per second, in bursts of nearly 2,000.
 
-## Motor v1.0beta (`1.0.0-beta.1`, commit `04d25f66`)
+#### Build and installation checks
 
-Jugado una vez (2026-12-17, 19:02, unos 7 minutos, RTX 3070, 1920x1080). Arranca y se juega, pero **sin DLSS** por el
-fallo corregido en la beta 2: la imagen salía de 1280x720 con el escalado del juego, y se veía borrosa.
+| Check | Result |
+| --- | --- |
+| Engine | 1,112 graphics, 496 system and menu, 94 gameplay, 30 core and 74 application tests passed. One thread sampler test failed, as in the original build. The later fix was absent. |
+| Launcher | 91 passed, 0 failed, 2 manual |
+| Install over Beta 2 with the internal build present | All builds coexisted. NVIDIA files copied automatically in a temporary folder and on the test PC. |
+| Shader preparation | 33 min on the beta, 12 min on the first v1.0.0 run with Beta 2 shaders trusted, 3 min 47 s on an unchanged repeat |
 
-| Conduciendo por la ciudad, 2,5 min | 1.0.0 | v1.0beta |
-|---|---|---|
-| FPS, media | 20,9 | 29,9 |
-| FPS, peores 5 segundos | 14,3 | 24,6 |
-| Tirones | 276 | 3 |
-| Tiempo de la GPU por fotograma | 38,9 ms | 32,2 ms |
+**Mod menu follow-up · December 18 at 20:14.** With a v1.0.1 beta candidate and the beta launcher, the hook loaded, F2 opened the menu in story mode and the session exited cleanly. The launcher supplies the menu.
 
-**No demuestra una mejora del motor**: cambiaron a la vez la ruta, la partida y los ajustes (trazado de rayos, texturas,
-distancia y modo FPS más bajos en la beta). Hace falta la misma ruta con los mismos ajustes, tres veces cada uno.
+### Beta 2 · `1.0.0-beta.2` · `9e458133`
 
-| Qué | Resultado |
-|---|---|
-| Pruebas del motor | 1105 de gráficos, 494 de sistema y menús, 94 de juego y 30 de núcleo pasan; 0 fallan |
-| Pruebas del launcher | 84 pasan, 0 fallan, 2 no se ejecutan solas |
-| Pruebas de memoria en la RTX 3070 | Las 3 pasan, con `BOGDY_HEAP_KIND_LOCKS` apagado y encendido |
-| Programa empaquetado | Arranca `nvprofile --check` y responde bien. Sin rutas ni nombres de este PC |
-| Instalar 1.0.0 y la beta desde el launcher | Correcto en una carpeta temporal: conviven, sin archivos que falten |
-| Informe del launcher | Creado y revisado: sin usuario ni nombre del equipo |
-| F9 y F10 en imagen | Español e inglés, con datos simulados; revisados a 720p, 1080p, 1440p, 3440x1440 y 4:3 |
+One session at 20:06 lasted about 13 minutes at 1920 × 1080 in FPS mode. DLSS worked with Balanced and then Quality. The game exited cleanly. Black bars reduced the viewport to 1920 × 1049. Fast driving still caused blurry roads and stalls.
 
-Medido en este PC (Ryzen 5 5600X, RTX 3070), sin el juego:
+- Engine tests passed with no failures across graphics (1,106), system and menus (495), gameplay (94) and core (30). Launcher tests recorded 84 passes, 0 failures and 2 manual checks.
+- We reviewed the F9 missing-upscaler warning with simulated data. Installing over a DLSS-enabled build copied NVIDIA files both in a temporary folder and on the test PC.
+- The tester ZIP passed checksum verification and contained no NVIDIA files or personal data.
 
-| Qué | Antes | Ahora |
-|---|---|---|
-| Frenos de energía de Windows que quedan quitados | solo el del temporizador (4) | los dos (5) |
-| Coger y devolver un trozo de memoria, 4 hilos a la vez, cada uno de un tipo | 401-422 ns con el cerrojo común | 46-60 ns con `BOGDY_HEAP_KIND_LOCKS=1` (apagado por defecto) |
-| Coste por fotograma con F9 oculto y visible | | 0,4-0,6 ns y 5,7-8,0 ns |
-| Dibujar F9, en su propio hilo, 4 veces por segundo | | compacto 1,9 ms (0,76 % de un hilo), avanzado 1,4 ms (0,57 %), desarrollador 1,8 ms (0,73 %) |
+### Beta 1 · RTX 5070 Ti
 
-El cerrojo se ha medido en el peor caso; en partida los hilos rara vez coinciden tanto.
+On December 17 a tester ran six sessions and ten 60-second benchmarks on an RTX 5070 Ti (16 GB, driver 617.14), Ryzen 7 9800X3D and 32 GB of RAM. Settings included 2560 × 1440, DLSS Quality (1712 × 960), Ray Reconstruction, full textures and no frame generation. Lighting, reflections, particles and shadows exceeded console settings.
 
-Sin medir: el coste de F9 y F10 en la GPU, tirones, P99, memoria en partida larga y latencia.
+Values are **average rendered FPS (1% low)**. Most scenes had one pass without a fixed route. The differences between ray tracing modes fall within the uncertainty of those runs.
 
-## Después del primer 1.0.0 (también en la v1.0beta)
+| Scene | RT Off | RT Lite | RT Full |
+| --- | --- | --- | --- |
+| City driving | 38.7 (21.9) | 37.6 (20.9) | 38.3 (20.6) |
+| Downtown on foot | 42.7 (33.0) and 43.8 (22.2) | 45.5 (24.9) | 44.7 (25.2) |
+| Firefight | 42.4 (20.6) | 39.7 (22.8) | 37.9 (22.5) |
 
-| Qué | Resultado |
-|---|---|
-| Reflex 2 Frame Warp nuevo (VODKA v0.7.6) | Compila y pasa sus pruebas. Su cálculo de giro en la tarjeta también pasa en la RTX 3070 |
-| Frame Warp dentro del juego | **Sin probar**: falta `nvngx_latewarp.dll`, que es de NVIDIA |
-| Frame Warp con DLSS Frame Generation | **Sin probar**. Solo actúa si el driver ya tiene su ajuste puesto |
-| `nvprofile --check` | Probado en este PC: «puesto» para `victory-suspect.exe` y «falta» para un programa sin perfil. No escribe nada |
-| Aviso del launcher cuando falta el perfil del driver | Pasa sus pruebas y está revisado en pantalla, en inglés y español. Con el Motor 1.0.0, que no sabe responder, no dice nada |
-| Pruebas del motor | Pasan todas menos la misma de siempre (ver abajo) |
-| Pruebas del launcher | 79 pasan, 0 fallan, 2 no se ejecutan solas |
+- GPU utilization was 97–98% at about 170 W. CPU preparation took 3–4 ms per frame, indicating a GPU limit. The lowest RT setting still allocated 370–690 MB for tracing structures.
+- A separate 2× DLSS Frame Generation check averaged 69.3 displayed FPS and 37.3 rendered FPS.
+- All six sessions exited cleanly. World entry paused for 500–600 ms, with zero to three additional stalls over 100 ms per session. Peak VRAM use reached 11.1 of 15.2 GB.
+- Black bars reduced the viewport to 2560 × 1410. We verified the v1.0.0 fix only at 1920 × 1080.
 
-## Probado con el primer motor 1.0.0 (interno, sin publicar)
+**Six additional passes, 20:38–20:55.** Full ray tracing, Ray Reconstruction off, same above-console settings. Each row represents one pass without a fixed route. GPU utilization reached 95–98%. All sessions exited cleanly.
 
-| Qué | Resultado |
-|---|---|
-| Pruebas del motor | Pasan todas menos una: `prof::tests::the_sampler_sees_a_thread_that_waits_and_one_that_runs`, que también falla en el motor original |
-| Pruebas del launcher | 77 pasan, 0 fallan, 2 no se ejecutan solas (necesitan este PC o un registro real) |
-| DLSS Calidad, DLSS Rendimiento y DLAA | Se crean y dibujan la imagen correcta en la RTX 3070, sin juego |
-| Ray Reconstruction | NVIDIA la ofrece en esta tarjeta; no se ha dibujado nada con ella |
-| Reflex (encendido, con impulso, apagado) | El driver acepta los tres modos |
-| Streamline | Sus bibliotecas se cargan y su firma se comprueba. En RTX 30 responde que no admite Frame Generation y el motor sigue con el Reflex del driver |
-| FSR en tarjeta NVIDIA | La prueba de imagen pasa en la RTX 3070 |
-| Pruebas de hardware del motor | Pasan las de copias, memoria, texturas, barreras y colas. Tres no valen aquí: ver abajo |
-| Menú F10, panel F9 y preparación de shaders | Dibujados y revisados en imagen, en inglés y español |
-| Ventana del launcher compilado | Abierta con la carpeta vacía y con el motor instalado: detecta tarjeta, juego y motor |
-| Instalación del ZIP desde el launcher | Correcta, sin archivos que falten; el programa coincide con su SHA-256 |
-| Archivos del paquete | Sin archivos del juego ni bibliotecas de NVIDIA; los dos programas no contienen rutas de este PC |
+| Scene | Rendering | FPS (1% low) | P99 | VRAM |
+| --- | --- | --- | --- | --- |
+| Firefight, distance, crowds and traffic at 150%, ultra shadows | Native DLAA | 28.5 (20.3) | 43.2 ms | 12.1 GB |
+| Driving | Native | 30.2 (21.9) | 41.0 ms | 11.7 GB |
+| Downtown on foot | Native | 32.8 (25.3) | 37.6 ms | 11.8 GB |
+| Firefight | Native | 31.7 (22.1) | 38.8 ms | 11.8 GB |
+| Downtown on foot | DLSS Ultra Quality (1968 × 1104) | 40.8 (27.3) | 32.6 ms | 10.1 GB |
+| Driving | DLSS Ultra Quality (1968 × 1104) | 33.6 (19.6) | 41.0 ms | 11.0 GB |
 
-Pruebas de hardware que no valen en este PC:
-- `packaged_shadow_variant_for_blackwell_616_92`: espera otra compilación de un shader; el nuestro es idéntico byte a byte
-  al que reparte VIctory Bogdy 2.5.0.
-- `failed_publication_survives_preparation_and_live_shader_use` y
-  `warp_preparation_keeps_drawn_history_without_opening_hardware`: necesitan un shader de muestra que no está en el
-  código, así que no se han podido comprobar.
+### Beta 1 · RTX 3070 · `1.0.0-beta.1` · `04d25f66`
 
-## Pendiente de validar
+At 19:02 we played for about seven minutes at 1920 × 1080. DLSS failed to start, so the game scaled a blurry 1280 × 720 image. Beta 2 fixed this issue.
 
-- Objetos que parpadean en negro: causa sin encontrar.
-- Menú de mods en partida.
-- Sonido, mando y sesiones largas.
-- DLAA, Reflex y la generación de fotogramas con FSR dentro del juego.
-- DLSS Frame Generation más de unos minutos, y 3x o más.
-- La v1.0 en la RTX 5070 Ti; cualquier versión en RTX 20, RTX 40, GTX 16, portátiles con dos tarjetas y pantallas HDR.
-- Gestión de VRAM por zonas y las demás opciones NVIDIA experimentales: apagadas hasta medirlas.
-- Una comparación con la misma ruta y los mismos ajustes, tres veces cada motor.
-- Avisos de versiones nuevas: no hay. El launcher solo descarga el motor con el que sale.
+| City driving · 2.5 min | Internal 1.0.0 | Beta 1 |
+| --- | --- | --- |
+| Average FPS | 20.9 | 29.9 |
+| Worst 5 seconds, FPS | 14.3 | 24.6 |
+| Stutters | 276 | 3 |
+| GPU time per frame | 38.9 ms | 32.2 ms |
+
+The route and save differed. Beta 1 also used lower ray tracing, texture, distance and FPS mode settings. These results cannot isolate the effect of the engine changes.
+
+- Engine tests passed with no failures across graphics (1,105), system and menus (494), gameplay (94) and core (30). Launcher tests recorded 84 passes, 0 failures and 2 manual checks.
+- All three RTX 3070 memory tests passed with per-heap locking both off and on. The packaged profile check worked and exposed no local names or paths.
+- Both engines installed side by side in a temporary directory with no missing files. The launcher report omitted the username and computer name.
+- We reviewed F9 and F10 with simulated data in English and Spanish at 720p, 1080p, 1440p, 3440 × 1440 and a 4:3 aspect ratio.
+
+#### Measurements outside the game
+
+| Check | Result |
+| --- | --- |
+| Windows power throttling | Previously only the timer restriction was removed (4). Both were removed in this build (5). |
+| Four threads allocating and releasing different memory types | 401–422 ns with the shared lock, 46–60 ns with per-heap locking, off by default |
+| F9 overhead per frame | 0.4–0.6 ns hidden, 5.7–8.0 ns visible |
+| F9 drawing on a dedicated thread, four updates per second | Compact 1.9 ms (0.76% of one thread), advanced 1.4 ms (0.57%), developer 1.8 ms (0.73%) |
+
+The lock test deliberately maximized contention. Gameplay rarely produces that pattern. These checks did not measure overlay GPU cost, gameplay stutters, P99 frame time, long-session memory use or latency.
+
+### Between the initial build and Beta 1
+
+- Reflex 2 Frame Warp compiled and passed its tests, including GPU rotation calculations on the RTX 3070. In-game testing required the missing `nvngx_latewarp.dll`. The combination with DLSS Frame Generation remained untested and required the driver profile setting.
+- `nvprofile --check` detected the configured profile for `victory-suspect.exe` and a missing profile for a control application without changing either. The launcher warning passed testing and visual review in English and Spanish. The initial engine could not report profile status, so no warning appeared.
+- The same thread sampler test failed. The launcher recorded 79 passes, 0 failures and 2 manual checks.
+
+### Initial internal 1.0.0
+
+At 13:31 on December 17, the prologue ran at an average of 30.7 rendered FPS, dropping to 14–17 FPS while driving. Some objects flickered black. This single baseline session had no comparison run.
+
+| Check | Result |
+| --- | --- |
+| Engine | One failure, `prof::tests::the_sampler_sees_a_thread_that_waits_and_one_that_runs`, also present in the original engine |
+| Launcher | 77 passed, 0 failed, 2 required the test PC or a real log |
+| DLSS Quality, DLSS Performance and DLAA | All produced correct images outside the game on the RTX 3070 |
+| Ray Reconstruction | Available on this GPU. Rendering was not tested. |
+| Reflex | The driver accepted On, On + Boost and Off |
+| Streamline | Libraries loaded and signatures passed verification. The RTX 30 series reported DLSS Frame Generation unavailable, and the engine continued with driver Reflex. |
+| FSR | Image test passed on the RTX 3070 |
+| Hardware | Copy, memory, texture, barrier and queue checks passed, with three exclusions below |
+| Interface | F10, F9 and shader preparation screens reviewed in English and Spanish |
+| Packaged launcher | Opened with an empty folder and again with the engine installed. GPU, game and engine detection worked. |
+| ZIP installation and packaging | No missing files. The executable matched its SHA-256 checksum. Packages excluded game files and NVIDIA libraries. Neither executable contained test PC paths. |
+
+**Hardware test exclusions**
+
+- `packaged_shadow_variant_for_blackwell_616_92` expected a different shader build. The tested shader matched the reference distribution byte for byte.
+- `failed_publication_survives_preparation_and_live_shader_use` and `warp_preparation_keeps_drawn_history_without_opening_hardware` required a sample shader absent from the source.
+
+### Gaps in the earlier test record
+
+The archived tests left open questions about black object flicker, audio, controllers, long sessions, in-game DLAA, Reflex, FSR frame generation, extended DLSS frame generation, regional VRAM management and experimental graphics settings. Coverage did not include the public v1.0.0 build on the RTX 5070 Ti, RTX 20 or 40 series cards, GTX 16 series cards, dual-GPU laptops or HDR displays. The launcher downloaded the engine assigned to its version without checking for newer releases.
