@@ -1,0 +1,68 @@
+name: Bug report
+description: Report a crash, visual glitch, performance issue or unexpected behavior.
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please search existing issues first. If you find the same problem, add your details there.
+        Use one report per problem so we can reproduce and track it.
+  - type: input
+    id: versions
+    attributes:
+      label: Launcher and engine versions
+      description: Check the launcher title bar and the Versions tab. If the launcher will not open, share what you know.
+      placeholder: "Launcher 1.0.1, engine v1.0.1"
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Operating system
+      options:
+        - Windows 10
+        - Windows 11
+        - Linux
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: What went wrong?
+      description: Describe what you expected and what actually happened. Include the exact error message if there was one.
+      placeholder: |
+        Expected:
+        Actual:
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Start from the launcher or a specific in-game location. Tell us how often it happens, even if you cannot reproduce it reliably.
+      placeholder: |
+        1. Open…
+        2. Select…
+        3. Observe…
+        Frequency:
+    validations:
+      required: true
+  - type: textarea
+    id: setup
+    attributes:
+      label: Hardware and settings
+      description: For graphics or performance issues, include your GPU, driver, CPU, RAM, resolution and graphics settings. On Linux, add your distribution and compatibility layer if applicable.
+      placeholder: |
+        GPU and driver:
+        CPU and RAM:
+        Resolution, upscaling and frame generation:
+        Mods or other relevant settings:
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Screenshots, logs or measurements
+      description: |
+        For performance issues, separate rendered FPS from generated frames using F9. F10 can show which settings are active.
+        Remove usernames, personal paths and private information before sharing. Do not upload memory dumps, saves or game files.

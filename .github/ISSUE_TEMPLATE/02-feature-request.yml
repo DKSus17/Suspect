@@ -1,0 +1,51 @@
+name: Feature request
+description: Suggest a new feature or an improvement to an existing one.
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please search existing suggestions first. If someone has already proposed your idea, add your use case to that discussion.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Which area would this improve?
+      options:
+        - Launcher and installation
+        - Graphics and NVIDIA settings
+        - Performance and benchmarks
+        - In-game controls and overlays
+        - Mods and saved games
+        - Linux compatibility
+        - Accessibility and languages
+        - Documentation
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Tell us where you run into friction and who else might benefit from a change.
+      placeholder: "When I compare two graphics profiles, I have to switch back and forth to see which settings changed."
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would you like to change?
+      description: Describe how the feature would work and what a good result would look like.
+      placeholder: "Show the two profiles side by side and highlight only the settings that differ."
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives or workarounds
+      description: What do you do today, and what could be better about it?
+  - type: textarea
+    id: context
+    attributes:
+      label: Examples or screenshots
+      description: Add a sketch, screenshot or example if it helps explain your idea. Remove personal information first.
