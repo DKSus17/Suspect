@@ -1,69 +1,100 @@
-# Cambios
+# VIctory Suspect changelog
 
-## VIctory Suspect v1.0 (motor `1.0.0`), 2026-12-17
+[v1.0.1](#v101) · [v1.0.0](#v100) · [Development history](#development-history)
 
-**Corregido**
-- Rayas negras arriba y abajo en pantalla completa sin bordes: el motor ajustaba la ventana a la medida que tenía con el
-  marco puesto. En 1920x1080 el juego se quedaba en 1920x1049.
-- Cada versión nueva repetía entera la preparación de shaders. Ahora el motor apunta los que ya ha probado con tu tarjeta
-  y tu driver, y solo prepara lo nuevo. La primera vez con la v1.0 todavía hay que crear esa lista.
-- Cambiar los controles de teclado y ratón ya no obliga a rehacer los shaders preparados (PR 116 de Bogdy, OddPenguin).
+## v1.0.1
 
-**Cambiado** (sin medir todavía si mejora)
-- Tarjetas de 8 GB: las texturas y el mapa pueden usar más memoria (dos quintas partes en vez de un tercio).
-- PC con 14 GB de RAM o más: más margen para las lecturas del disco (como VODKA 0.7.7).
-- El registro dice cuándo una lectura del juego tarda más de 250 ms: sirve para encontrar parones al conducir.
+December 18, 2026
 
-**Launcher**
-- Página Mods: Bogdy Menu 1.0.0, de ByBogdy, dentro del launcher y apagado hasta que lo actives (F2 en el juego). También
-  abre una carpeta para tus propios mods.
-- Botón de Patreon en la barra de título.
-- Descarga el motor con un botón, desde la página del proyecto, y comprueba que es el correcto.
-- Textos más claros en la primera instalación, y «Crear ZIP» también sin haber jugado.
-- Antes de jugar, ofrece una vez el perfil del driver de NVIDIA si falta.
-- Opción experimental nueva, apagada: espera en las ventanas iluminadas (PR 72 de Bogdy, mynzjerko).
-- No deja jugar si a la carpeta del juego le faltan archivos que necesita para arrancar, y dice cuáles.
-- Opción experimental nueva, apagada: más hilos para leer texturas, para CPU de 12 hilos o menos.
+[Release notes and downloads](https://github.com/DKSus17/VIctory-Suspect/releases/tag/v1.0.1) · [Source code](https://github.com/DKSus17/VIctory-Suspect/tree/v1.0.1)
 
-## Motor v1.0beta2 (`1.0.0-beta.2`), 2026-12-17, sin publicar
+### Gameplay and rendering
 
-**Corregido**
-- Una versión recién instalada jugaba su primera partida sin DLSS: el launcher copiaba los archivos de NVIDIA después de
-  preparar el arranque. El juego usaba su propio escalado y la imagen se veía borrosa.
-- F9 y F10 decían el escalador elegido aunque no funcionara. Ahora dicen el que se usa de verdad, y F9 avisa si el elegido
-  no está y qué hacer. Los benchmarks también guardan el que se usa.
+- Textures load more reliably when the CPU is busy. Roads stay sharper at speed, and demanding scenes stutter less.
+- Fixed character flicker with ray tracing set to **Lite** or **Off**.
+- To reduce smearing, frame generation resets after a stall longer than 100 ms, a resize or a skipped frame. DLSS resets after menus, loading screens and Alt+Tab.
 
-## Motor v1.0beta (`1.0.0-beta.1`), 2026-12-17, sin publicar
+### Frame generation
 
-Jugada en dos PC: ver [TEST_RESULTS.md](TEST_RESULTS.md) y [docs/v1.0beta](docs/v1.0beta/README.md).
+| GPU | Available modes |
+| --- | --- |
+| RTX 20 and 30 series | FSR 2× |
+| RTX 40 series | DLSS 2× |
+| RTX 50 series | DLSS 2× and up to 6× |
 
-**Nuevo**
-- Monitor F9 rehecho: compacto, avanzado, desarrollador y oculto. Recuerda el último; esquina, tamaño, opacidad y datos se
-  eligen en F10.
-- Menú F10 rehecho: los cambios se preparan y se aplican juntos, se pueden descartar, y los de pantalla piden confirmación
-  en 15 segundos. Dice qué está en uso, qué falta por aplicar, qué se recomienda y quién lo eligió.
-- «Optimizar mi PC»: propone valores según la memoria, la velocidad de la tarjeta y tu resolución, y guarda tres perfiles
-  propios.
-- Benchmark de 60 segundos con comparación de resultados.
-- Últimos ajustes estables, para volver atrás desde F10 o desde el launcher.
-- Sensores de NVIDIA: temperatura, consumo, reloj y Resizable BAR.
-- El informe de fallo dice el motivo y los 30 segundos anteriores.
+Only one frame generator runs at a time. See the testing limits below for modes above 2×.
 
-**Corregido**, con arreglos tomados de VODKA 0.7.7
-- Windows podía frenar la velocidad de la CPU: la segunda petición borraba la primera.
-- Las texturas sin niveles esperaban turno sin avanzar cuando había muchas.
-- Las copias pendientes no contaban al decidir si cabía más memoria en la tarjeta.
-- El informe de pérdida de la GPU podía quedarse esperando.
+- **DLSS 5** is requested on every RTX card. At release, the driver exposed it only on the RTX 50 series. If the driver enables it on more cards, this build can use it without an update.
+- **Ray Reconstruction** and **DLSS 5** have separate controls in the launcher and F10.
+- **MFG Unlocker** is optional, unofficial and supplied separately by the player. The launcher shows the selected file’s path, SHA-256 checksum and signature status.
 
-**Opciones nuevas, apagadas**
-- Gestión de VRAM por zonas (F10).
-- Fotogramas regulares con VSync, un cerrojo por tipo de memoria y liberar Super Resolution con Ray Reconstruction
-  (launcher, Rendimiento).
+### Launcher and in-game controls
 
-**Launcher 1.0**
-- Si cambias en F10 algo que puso el launcher, tu cambio manda y el launcher lo recoge.
-- Su recomendación es la misma que la de F10, y el informe incluye los últimos benchmarks.
+- **F2** opens the mod menu, now enabled by default. Turn it off under **Mods**.
+- **F9** separates rendered and generated frames, shows the displayed FPS and measures the multiplier. A dash (—) means the value could not be measured. The monitor now sits at the top center.
+- **F10** explains why a setting has no effect. **Working now** shows what is active.
+- **Settings → Start without the launcher** creates a desktop shortcut. Steam and Big Picture accept `--play` in the launch options. If shaders need preparation, the launcher shows progress and starts the game when ready.
+- Added four performance profiles, 21:9 and 32:9 support, and guidance for setting up NVIDIA files. Benchmarks now identify the exact build tested.
+- Choose from 13 languages in the sidebar below Discord.
 
-## Primer motor 1.0.0 (interno, sin publicar) y Launcher 1.0, 2026-12-17
+### What we measured
 
-Base: VIctory Bogdy V2.5.0.
+We ran one session per PC. FPS counts include only frames rendered by the engine. Results depend on the scene and hardware.
+
+| Test system | Settings | Rendered FPS | Stutters | Shader preparation |
+| --- | --- | --- | --- | --- |
+| RTX 3070 · Ryzen 5 5600X | 1080p · DLSS Quality | 26–30 | 20 per minute | 8 min |
+| RTX 5080 · Ryzen 7 9850X3D | 4K · DLSS Balanced · 2× frame generation · 40 FPS cap | 38 | One over 100 ms in 12 min | 3 min |
+
+On the RTX 3070, the first v1.0.1 beta recorded 47 stutters per minute and performed similarly to v1.0.0. The RTX 5080 figure counts only stalls longer than 100 ms, so the two rows use different measures.
+
+### Known issues and testing limits
+
+- Roads can still look blurry for a moment when the CPU is the bottleneck.
+- Loading the world can cause a pause of about one second.
+- Multi Frame Generation at 3× and above remains untested by our team.
+- The 11 new languages use machine translations reviewed once. Native speakers can help by reporting awkward wording and the screen where it appears.
+- The executables are unsigned. Windows may show a warning when you open them.
+
+## v1.0.0
+
+December 17, 2026
+
+[Release notes and downloads](https://github.com/DKSus17/VIctory-Suspect/releases/tag/v1.0.0) · [Source code](https://github.com/DKSus17/VIctory-Suspect/tree/v1.0.0)
+
+### Engine
+
+- Fixed black bars in borderless fullscreen. At 1920 × 1080, the game previously used a 1920 × 1049 viewport.
+- The engine records which shaders it has tested with your GPU and driver. Later versions prepare only new shaders. Changing keyboard or mouse bindings no longer invalidates prepared shaders.
+- On 8 GB cards, textures and map data can use two-fifths of video memory, up from one third. Systems with at least 14 GB of RAM have more room for disk reads. We haven’t measured the impact of these changes.
+- The engine logs game file reads that take longer than 250 ms to help diagnose pauses while driving.
+
+### Launcher
+
+- Added one-click engine downloads with file verification, clearer setup instructions and a list of missing game files when launch is blocked.
+- Added an optional in-game mod menu under **Mods** and a shortcut to the folder for custom mods. The menu is off by default in v1.0.0.
+- Added a Patreon button, a one-time prompt for a missing NVIDIA driver profile and the option to create a diagnostic ZIP before playing.
+- Added two experiments, both off by default. One changes how the engine waits for lit windows. The other adds texture-reading threads on CPUs with 12 threads or fewer.
+
+## Development history
+
+These builds were internal milestones on December 17, 2026. They were never published as separate releases.
+
+### 1.0.0-beta.2
+
+- Fixed a first-launch issue where the launcher copied NVIDIA files too late for DLSS to start.
+- F9, F10 and benchmark results now report the active upscaler. F9 explains how to restore a missing selection.
+
+### 1.0.0-beta.1
+
+- Rebuilt F9 with compact, advanced, developer and hidden modes. F10 controls position, size, opacity and displayed metrics.
+- F10 stages settings for review and lets you apply or discard them together. Display changes require confirmation within 15 seconds.
+- Added hardware-based recommendations, three custom profiles, a 60-second benchmark and recovery of the last stable settings.
+- Added GPU temperature, power, clock and Resizable BAR readings. Crash reports include the cause and the preceding 30 seconds.
+- Fixed Windows CPU throttling requests, stalled texture queues, memory accounting for pending copies and a hang while reporting GPU loss.
+- Added opt-in experiments for regional VRAM management, VSync frame pacing, per-memory-type locking and Super Resolution with Ray Reconstruction.
+- The launcher respects changes made in F10, uses the same recommendations and includes recent benchmarks in diagnostic reports.
+
+### Initial internal build
+
+The first engine and launcher builds used version 1.0.0. See the [archived test report](TEST_RESULTS.md) for early measurements.
