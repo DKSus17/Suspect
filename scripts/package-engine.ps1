@@ -19,6 +19,8 @@ $pinned = [ordered]@{
     # The upscaler of NVIDIA cards without DLSS (GTX 16) and of a PC without NVIDIA's DLSS files.
     'fsr\amd_fidelityfx_loader_dx12.dll' = 'e2191d3c0828be45eb8affd4e3ec0378f2293adc345b772a7170edcf3b021ecb'
     'fsr\amd_fidelityfx_upscaler_dx12.dll' = 'aad4fccccb29084a655f9a4f9f613bd22c8c03fb4a0f8840148cc6543b4ccace'
+    # FSR frame generation (2x) on every card, NVIDIA's DLSS frame generation aside: same SDK build 4555.
+    'fsr\amd_fidelityfx_framegeneration_dx12.dll' = 'e6843252f58b0341a0d80f6a20bc0d840643ee95bc48c22cac08745344577bb6'
 }
 function Get-Sha256([string]$Path) { (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant() }
 

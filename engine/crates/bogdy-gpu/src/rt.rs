@@ -109,14 +109,16 @@ use crate::askwhy::{Ask, Who};
 use crate::host::{HostList, host, transition};
 use crate::sparse::{Class, Span, Sparse};
 
-/// The F10 ray-tracing preset's host half (`lite`/`off`, `bogdy-hle` settings; V2.1's
-/// `set_lite`): moving bottom levels are refitted every other frame.
+/// The F10 ray-tracing preset is `lite` or `off` (`bogdy-hle` settings). Only logged: the
+/// host no longer refits less often for it (V2.1's `set_lite` did every other frame, and a
+/// skinned character's shadow and reflection then came from the last frame's pose: NPCs and the
+/// player flickered with RT lite on an RTX 5070 Ti, 2026-12-18).
 static LITE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// Bottom-level updates left for a later frame ([`skip_refit`]).
+/// Bottom-level updates left for a later frame ([`refit_waits`]).
 static REFITS_SKIPPED: AtomicU64 = AtomicU64::new(0);
 
-/// The ray-tracing preset's host half, at once: `true` refits moving bottom levels every
-/// other frame (`BOGDY_RT_REFIT_EVERY` wins where set).
+/// The ray-tracing preset's host half: noted, nothing else; the title's own fields carry
+/// the preset. `BOGDY_RT_REFIT_EVERY` alone makes refits rarer.
 pub fn set_lite(on: bool) {
     if LITE.swap(on, Ordering::Relaxed) != on {
         tracing::info!(lite = on, every = refit_every(), "host ray tracing: bottom-level update rate");
@@ -124,13 +126,97 @@ pub fn set_lite(on: bool) {
 }
 
 /// Frames between two updates (refits) of one bottom level: `BOGDY_RT_REFIT_EVERY=N` (1 to 8),
-/// else 2 with the lite preset, else 1 (every frame, as the title asks).
+/// else 1 (every frame, as the title asks), whatever the preset.
 pub fn refit_every() -> u64 {
     static ASKED: OnceLock<Option<u64>> = OnceLock::new();
     let asked = *ASKED.get_or_init(|| {
         std::env::var("BOGDY_RT_REFIT_EVERY").ok().and_then(|v| v.trim().parse::<u64>().ok()).map(|n| n.clamp(1, 8))
     });
-    asked.unwrap_or(if LITE.load(Ordering::Relaxed) { 2 } else { 1 })
+    asked.unwrap_or(1)
+}
+
+/// `BOGDY_RT_SANITIZE` (default on; `0` or `off`: as before). A bottom level built from
+/// quantised positions is never updated in place: it is built again. [`POSITIONS`] checks
+/// those positions on the card (a vertex with a NaN, an infinity or a component past 1e10 is
+/// written as NaN, which makes its triangles inactive), so the card decides which triangles
+/// are active, and a later frame's positions can switch some on or off; D3D12 wants an update
+/// to keep the active triangles of the build it starts from. Such a rebuild, given an update's
+/// scratch by the title, uses the layer's own scratch where that one is short of a full
+/// build's, instead of the structure being dropped. The passes' checks themselves were always
+/// on ([`DECODE`], [`POSITIONS`]): no shader, pipeline or cache changes with this switch.
+/// After Mandy 2.1.1's `909503b` (GPL-3.0; NOTICE.md). Read once.
+pub(crate) fn sanitize() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| crate::perf_flags::default_on("BOGDY_RT_SANITIZE"))
+}
+
+/// Whether a bottom level built with `flags` may later be updated in place: asked for
+/// (`ALLOW_UPDATE`) and, with [`sanitize`] (`checking`), not built from checked positions,
+/// whose active triangles the card decides.
+fn built_updatable(flags: u32, checked_positions: bool, checking: bool) -> bool {
+    flags & D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_UPDATE.0 as u32 != 0
+        && !(checking && checked_positions)
+}
+
+/// Whether an update asked of a bottom level of checked positions is being built in full
+/// ([`sanitize`]): its scratch may be the layer's where the title's is short.
+fn sanitized_rebuild(checking: bool, top: bool, asked: u32, resolved: u32, checked_positions: bool) -> bool {
+    checking && !top && checked_positions && asked & PERFORM_UPDATE != 0 && resolved & PERFORM_UPDATE == 0
+}
+
+/// Since the start, in every build ([`sanitize_counts`]): quantised vertices and packed
+/// triangles the checking passes went through, bottom levels of checked positions recorded as
+/// not updatable, updates asked of them built in full instead, and of those the ones given the
+/// layer's scratch.
+static SANITIZED: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
+const S_VERTICES: usize = 0;
+const S_TRIANGLES: usize = 1;
+const S_NOT_UPDATABLE: usize = 2;
+const S_REBUILT: usize = 3;
+const S_OWN_SCRATCH: usize = 4;
+
+/// [`SANITIZED`]: vertices and triangles checked, structures kept from in-place updates,
+/// updates built in full, of them with the layer's scratch (for the 8 GB line, `crate::cardmem`).
+pub(crate) fn sanitize_counts() -> [u64; 5] {
+    std::array::from_fn(|i| SANITIZED[i].load(Ordering::Relaxed))
+}
+
+#[cfg(test)]
+mod sanitize_tests {
+    use super::{PERFORM_UPDATE, built_updatable, sanitized_rebuild, update_compatible};
+
+    const ALLOW_UPDATE: u32 = 0x1;
+    const FAST_TRACE: u32 = 0x4;
+
+    /// A structure built from checked positions is never updated in place (Mandy 909503b).
+    #[test]
+    fn checked_positions_are_never_updated_in_place() {
+        assert!(built_updatable(ALLOW_UPDATE, false, true));
+        assert!(!built_updatable(ALLOW_UPDATE, true, true));
+        assert!(!built_updatable(ALLOW_UPDATE | FAST_TRACE, true, true));
+        assert!(!built_updatable(FAST_TRACE, false, true));
+        // BOGDY_RT_SANITIZE=0: as before, ALLOW_UPDATE alone decides.
+        assert!(built_updatable(ALLOW_UPDATE, true, false));
+        assert!(!built_updatable(FAST_TRACE, true, false));
+        // Recorded as not updatable, the next update is resolved to a full build.
+        let (flags, sig) = (ALLOW_UPDATE | FAST_TRACE, 77);
+        let standing = (false, built_updatable(flags, true, true), flags, sig);
+        assert!(!update_compatible(standing, false, flags | PERFORM_UPDATE, sig));
+        let plain = (false, built_updatable(flags, false, true), flags, sig);
+        assert!(update_compatible(plain, false, flags | PERFORM_UPDATE, sig));
+    }
+
+    #[test]
+    fn only_an_update_of_checked_positions_made_a_full_build_may_take_the_layers_scratch() {
+        let asked = ALLOW_UPDATE | PERFORM_UPDATE;
+        assert!(sanitized_rebuild(true, false, asked, ALLOW_UPDATE, true));
+        // Updated in place, a full build asked, positions not checked, a top level, the switch off.
+        assert!(!sanitized_rebuild(true, false, asked, asked, true));
+        assert!(!sanitized_rebuild(true, false, ALLOW_UPDATE, ALLOW_UPDATE, true));
+        assert!(!sanitized_rebuild(true, false, asked, ALLOW_UPDATE, false));
+        assert!(!sanitized_rebuild(true, true, asked, ALLOW_UPDATE, true));
+        assert!(!sanitized_rebuild(false, false, asked, ALLOW_UPDATE, true));
+    }
 }
 
 /// Whether the build description whose inputs are at `inputs` is an update of the standing
@@ -315,6 +401,24 @@ fn ready() -> Option<&'static Ready> {
 /// [`Ready`] if it is made, without making it.
 fn made() -> Option<&'static Ready> {
     READY.get().and_then(Option::as_ref)
+}
+
+/// How the host's ray tracing stands this moment ([`crate::running`]): made
+/// at the title's first build, how often moving objects are refitted; off
+/// where the rays meet an empty scene.
+pub(crate) fn standing() -> crate::running::State {
+    use crate::running::State;
+    use bogdy_core::i18n::{format, text};
+    if off() {
+        return State::Held(text("running.why.rt_off").to_owned());
+    }
+    match READY.get() {
+        Some(Some(_)) if refit_every() > 1 => State::On(format("running.rt_refit", &[&refit_every()])),
+        Some(Some(_)) => State::On(text("running.rt_on").to_owned()),
+        Some(None) => State::Held(text("running.why.rt_unsupported").to_owned()),
+        None if !crate::bvh::hooked() => State::Held(text("running.why.rt_unsupported").to_owned()),
+        None => State::Held(text("running.why.no_frames").to_owned()),
+    }
 }
 
 fn make_ready() -> Option<Ready> {
@@ -1248,6 +1352,9 @@ static BUILD_GEN: AtomicU64 = AtomicU64::new(1);
 /// Maps `s` at `at`, returning any previous structure replaced so the caller
 /// can keep it alive until its command list finishes on the GPU.
 fn put(m: &mut BTreeMap<u64, Structure>, at: u64, s: Structure) -> Option<Structure> {
+    // For the order of the render phases (`BOGDY_PHASES_LONG_FIRST`): this
+    // thread's task builds structures.
+    crate::phaseorder::builds();
     let new = bottom(&s);
     #[cfg(feature = "diagnostics")]
     with(&ENDED, |e| e.remove(&at));
@@ -2655,7 +2762,7 @@ pub(crate) fn built(list: usize, count: u32, descs: *const u8) {
         let d = descs as u64 + i * 80;
         let Some(dest) = read::<u64>(d).filter(|&a| a != 0) else { continue };
         let posts = post_asks(d);
-        // (The lite preset: an update of a moving bottom level waits a frame.)
+        // (`BOGDY_RT_REFIT_EVERY` above 1: an update of a moving bottom level waits a frame.)
         if refit_waits(dest, d + 8) {
             REFITS_SKIPPED.fetch_add(1, Ordering::Relaxed);
             continue;
@@ -3962,6 +4069,7 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
                         l.list.Dispatch(triangles.div_ceil(2).div_ceil(64).max(1), 1, 1);
                     }
                     C[C_DECODED].fetch_add(1, Ordering::Relaxed);
+                    SANITIZED[S_TRIANGLES].fetch_add(u64::from(triangles), Ordering::Relaxed);
                 });
                 job.geometries[g].Anonymous.Triangles.IndexBuffer = gpu;
                 at += decoded_indices(triangles);
@@ -3984,6 +4092,7 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
                     }
                     C[C_POSITIONS].fetch_add(1, Ordering::Relaxed);
                     C[C_POSITION_VERTICES].fetch_add(u64::from(vertices), Ordering::Relaxed);
+                    SANITIZED[S_VERTICES].fetch_add(u64::from(vertices), Ordering::Relaxed);
                 });
                 job.geometries[g].Anonymous.Triangles.VertexBuffer.StartAddress = gpu;
                 at += (u64::from(vertices) * 12).next_multiple_of(256);
@@ -4132,6 +4241,11 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
             if job.flags & PERFORM_UPDATE != 0 && !updating {
                 C[C_UPDATE_WITHOUT].fetch_add(1, Ordering::Relaxed);
             }
+            let checked_positions = !job.positions.is_empty();
+            let rebuilt = sanitized_rebuild(sanitize(), job.top, job.flags, flags, checked_positions);
+            if rebuilt {
+                SANITIZED[S_REBUILT].fetch_add(1, Ordering::Relaxed);
+            }
             let instance_descs = instances.map_or(0, |t| t.0);
             let inputs = host_inputs(job.top, flags, job.count, &job.geometries, instance_descs);
             let info = job.info;
@@ -4188,16 +4302,20 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
             let need = if updating { info.UpdateScratchDataSizeInBytes } else { info.ScratchDataSizeInBytes };
             let scratch = match job.scratch {
                 // (an update the layer makes a full build needs the full build's scratch, more
-                // than the title gave it)
-                Some((_, range)) if need > range => {
+                // than the title gave it; one of checked positions, BOGDY_RT_SANITIZE, takes
+                // the layer's own instead of being dropped)
+                Some((_, range)) if need > range && !rebuilt => {
                     C[C_SCRATCH_SHORT].fetch_add(1, Ordering::Relaxed);
                     if let Some(old) = gone(m, job.dest) {
                         l.hold(Box::new(old));
                     }
                     continue;
                 }
-                Some((at, _)) => Ok(at),
-                None => {
+                Some((at, range)) if need <= range => Ok(at),
+                short => {
+                    if short.is_some() {
+                        SANITIZED[S_OWN_SCRATCH].fetch_add(1, Ordering::Relaxed);
+                    }
                     let at = scratch_len;
                     scratch_len += need.max(1).next_multiple_of(256);
                     Err(at)
@@ -4277,6 +4395,13 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
                 (slot, None, false)
             };
             let stored_compactable = compactable_after_build(flags, updating, prev_compactable);
+            // A bottom level of checked positions is never updated in place (BOGDY_RT_SANITIZE):
+            // its inactive triangles are decided on the card, and an update must keep the
+            // active set of the build it starts from.
+            let updatable = built_updatable(flags, !job.top && checked_positions, sanitize());
+            if !updatable && flags & D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_UPDATE.0 as u32 != 0 {
+                SANITIZED[S_NOT_UPDATABLE].fetch_add(1, Ordering::Relaxed);
+            }
             if let Some(old) = put(
                 m,
                 job.dest,
@@ -4287,7 +4412,7 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
                     lease,
                     span,
                     top: job.top,
-                    updatable: flags & 0x1 != 0,
+                    updatable,
                     build_flags: flags & !PERFORM_UPDATE,
                     geom_sig,
                     holds,

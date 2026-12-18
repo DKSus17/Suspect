@@ -1,13 +1,24 @@
-//! The performance monitor, in a corner of the output: F9 goes from compact
+//! The performance monitor, in a corner of the output or the middle of its
+//! top ([`Look::corner`]): F9 goes from compact
 //! to advanced, to developer, to hidden. Its figures come from the engine's
 //! one source (`crate::metrics`), the same the benchmark and the support
 //! report read.
 //!
-//! - compact: two lines, the title's rate and its slow frames, the card, the
-//!   processors and the card's memory; a third while frames are generated;
-//! - advanced: the frames' times as a line, the last minute's statistics, what
-//!   probably holds the rate back, the memory's history, the card's sensors;
+//! - compact: three lines, the title's rate, its P99 and its 1% low, the
+//!   hitches a minute and the freezes, the card, the processors and the
+//!   card's memory against its budget; a fourth while frames are generated,
+//!   which names the generator ("DLSS-G 2x") beside the title's frames and
+//!   those shown;
+//! - advanced: the frames' times as a line, the last minute's statistics, the
+//!   driver's own times of the card's work (Reflex's reports) or why there are
+//!   none, what probably holds the rate back, the memory's history, the card's
+//!   sensors, what runs;
 //! - developer: also what the layer does inside (pools, streaming, pipelines).
+//!
+//! The statistics are of play alone (`crate::metrics::Play`): loads, menus
+//! and the two seconds after them are left out, and the advanced view says so.
+//! A freeze in play (a frame of 500 ms or more between frames of the world)
+//! is play: in every figure, and counted apart too.
 //!
 //! A thread of its own gathers, draws and uploads it four times a second. The
 //! thread that presents only notes each frame's time ([`crate::metrics`]) and
@@ -69,7 +80,8 @@ pub const SHOW_ALL: u32 = 63;
 /// Where the monitor is and how it looks.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Look {
-    /// 0 top left, 1 top right, 2 bottom left, 3 bottom right.
+    /// 0 top left, 1 top right, 2 bottom left, 3 bottom right, 4 top centre (below the
+    /// pipelines' progress while that shows at the top: `overlay::monitor_at`).
     pub corner: u32,
     /// Of its ground, percent.
     pub opacity: u32,
@@ -87,9 +99,13 @@ pub fn look() -> Look {
     Look { corner: CORNER.load(Ordering::Relaxed), opacity: OPACITY.load(Ordering::Relaxed), show: SHOW.load(Ordering::Relaxed) }
 }
 
+/// Puts the monitor at `corner` ([`Look::corner`]); a number past the places is the top centre.
 pub fn ask_corner(corner: u32) {
-    CORNER.store(corner.min(3), Ordering::Relaxed);
+    CORNER.store(corner.min(TOP_CENTRE), Ordering::Relaxed);
 }
+
+/// [`Look::corner`]'s top centre.
+pub const TOP_CENTRE: u32 = 4;
 
 pub fn ask_opacity(percent: u32) {
     OPACITY.store(percent.clamp(40, 100), Ordering::Relaxed);

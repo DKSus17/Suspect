@@ -8,6 +8,7 @@
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
 
+pub(crate) mod d2;
 pub mod loops;
 pub mod opt;
 mod pairs;
@@ -309,9 +310,38 @@ pub(crate) struct Module {
     allow_fmad_contract: bool,
     /// Pixel blocks where the lowerer proved the quad executes together.
     whole_quad: HashSet<usize>,
+    /// The compares of the lowering's iteration guards (`lower.rs` `count_iteration`) that
+    /// `opt::bounded_loops` may leave out (`BOGDY_BOUNDED_LOOPS`); never written.
+    loop_limit_guards: Vec<u32>,
+    /// Whether those guards are a pixel program's (`opt::bounded_loops`: helper lanes).
+    pixel_guards: bool,
+    /// The exact passes the next `optimise` runs once (`d2`, `BOGDY_SHADER_D2`): none when off.
+    d2: Option<d2::OptContext>,
 }
 
 impl Module {
+    /// For tests: the static counts of the blocks' instructions (`emit::fixture_log`).
+    #[cfg(test)]
+    pub(crate) fn static_counts(&self) -> super::fixture_log::Counts {
+        let mut c = super::fixture_log::Counts { blocks: self.blocks.len(), ..Default::default() };
+        for b in &self.blocks {
+            for &i in b.phis.iter().chain(&b.body) {
+                c.insts += 1;
+                if let Op::Call(f, _) = &self.insts[i as usize].op {
+                    c.calls += 1;
+                    let name = self.funcs[*f as usize].name.as_str();
+                    if name.starts_with("dx.op.rawBufferLoad") || name.starts_with("dx.op.bufferLoad") {
+                        c.raw_reads += 1;
+                    }
+                    if name == "dx.op.barrier" {
+                        c.barriers += 1;
+                    }
+                }
+            }
+        }
+        c
+    }
+
     fn ty(&mut self, def: TypeDef) -> Ty {
         if let Some(&t) = self.type_ids.get(&def) {
             return Ty(t);
@@ -493,6 +523,15 @@ impl Module {
     /// [`Module::optimise`] (always skipping [`Self::strict_fp_insts`]).
     pub fn set_allow_fmad_contract(&mut self, on: bool) {
         self.allow_fmad_contract = on;
+    }
+
+    /// Notes compare `v` as one of the lowering's iteration guards (`pixel`: of a pixel
+    /// program), for `opt::bounded_loops`.
+    pub(crate) fn mark_loop_limit_guard(&mut self, v: V, pixel: bool) {
+        if let V::Inst(i) = v {
+            self.loop_limit_guards.push(i);
+        }
+        self.pixel_guards |= pixel;
     }
 
     /// Whether `v` may hold a non-finite float (`±Inf` or `NaN`) from a direct

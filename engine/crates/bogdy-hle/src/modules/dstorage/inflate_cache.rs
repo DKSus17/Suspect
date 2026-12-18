@@ -94,8 +94,24 @@ fn budget() -> usize {
     })
 }
 
+static CACHE: OnceLock<[Mutex<Shard>; SHARDS]> = OnceLock::new();
+
+/// Give back disposable decoded blocks under resource pressure. In-flight
+/// copies own their Arcs. Drop each shard outside its lock, before the next.
+/// (VODKA 19c68e6, from Elijah-J's vodka PR #2619.)
+#[cold]
+pub(super) fn release_decoded() {
+    if let Some(shards) = CACHE.get() {
+        for shard in shards {
+            let mut guard = shard.lock().unwrap_or_else(|e| e.into_inner());
+            let old = std::mem::take(&mut *guard);
+            drop(guard);
+            drop(old);
+        }
+    }
+}
+
 fn shard(key: &Key) -> &'static Mutex<Shard> {
-    static CACHE: OnceLock<[Mutex<Shard>; SHARDS]> = OnceLock::new();
     let shards = CACHE.get_or_init(|| std::array::from_fn(|_| Mutex::default()));
     let seed = match key.source {
         Source::File {
@@ -164,16 +180,49 @@ impl Entry<'_> {
 /// File reads are stable for the life of the open, read-only, FILE_SHARE_READ
 /// handle. A new open always receives a fresh generation, even at the same
 /// path and object address. Memory sources can be overwritten between reads.
-pub(super) fn serve(request: &Request) -> Option<Result<Entry<'_>, HRESULT>> {
-    serve_with_limit(request, budget())
+/// `given`: the source bytes, read with the request's neighbours.
+pub(super) fn serve<'a>(request: &'a Request, given: Option<&'a [u8]>) -> Option<Result<Entry<'a>, HRESULT>> {
+    serve_with_limit(request, budget(), given)
+}
+
+/// Whether [`serve`] would answer this file request from RAM, so bytes read
+/// for it would go unused (a joined read leaves it out). Only looks: no count
+/// and no second-chance mark, so asking changes nothing `serve` decides after.
+pub(super) fn holds(request: &Request) -> bool {
+    let size = request.destination_size;
+    if request.options != ZLIB
+        || request.source_size == 0
+        || request.source.is_null()
+        || size < 4096
+        || size as usize > MAX_RECORD_BYTES.min(budget())
+    {
+        return false;
+    }
+    let key = Key { source: file_source(request), size };
+    shard(&key).lock().unwrap_or_else(|e| e.into_inner()).data.contains_key(&key)
+}
+
+/// A file request's place: its file's open, offset and size.
+fn file_source(request: &Request) -> Source {
+    // SAFETY: file reference is held by this worker until completion.
+    let file = unsafe { &*request.source.cast::<super::Instance<super::File>>() };
+    Source::File {
+        generation: file.state.generation,
+        offset: request.offset,
+        bytes: request.source_size,
+    }
 }
 
 /// Inflates the request's source. `Err` inside: the decoder failed (#820/#827:
 /// it may have written part of a block, with no reliable byte count), and the
 /// *same* source is replayed in into_destination so the title sees those
 /// writes and the GPU is notified.
-fn decode<'a>(request: &'a Request, size: u32) -> Result<Result<Vec<u8>, SourceBytes<'a>>, HRESULT> {
-    let compressed = super::unpacked_source(request, 0)?;
+fn decode<'a>(
+    request: &'a Request,
+    size: u32,
+    given: Option<&'a [u8]>,
+) -> Result<Result<Vec<u8>, SourceBytes<'a>>, HRESULT> {
+    let compressed = super::unpacked_source(request, 0, given)?;
     let mut data = vec![0; size as usize];
     let Ok(n) = super::inflate(&compressed, &mut data) else {
         return Ok(Err(compressed));
@@ -182,7 +231,11 @@ fn decode<'a>(request: &'a Request, size: u32) -> Result<Result<Vec<u8>, SourceB
     Ok(Ok(data))
 }
 
-fn serve_with_limit(request: &Request, limit: usize) -> Option<Result<Entry<'_>, HRESULT>> {
+fn serve_with_limit<'a>(
+    request: &'a Request,
+    limit: usize,
+    given: Option<&'a [u8]>,
+) -> Option<Result<Entry<'a>, HRESULT>> {
     if request.options != ZLIB && request.options != (ZLIB | MEMORY_SOURCE) {
         return None;
     }
@@ -195,7 +248,7 @@ fn serve_with_limit(request: &Request, limit: usize) -> Option<Result<Entry<'_>,
         // decoder can write past its returned prefix (e.g. libdeflate's wide
         // stores on padded input). Never publish these bytes on success.
         return Some((|| {
-            let compressed = super::unpacked_source(request, 0)?;
+            let compressed = super::unpacked_source(request, 0, given)?;
             let mut data = Scratch::intermediate(size as usize).map_err(|_| {
                 super::fail(request, super::E_OUTOFMEMORY, "allocating zlib output")
             })?;
@@ -214,13 +267,7 @@ fn serve_with_limit(request: &Request, limit: usize) -> Option<Result<Entry<'_>,
         };
         Source::Memory(*blake3::hash(bytes).as_bytes())
     } else {
-        // SAFETY: file reference is held by this worker until completion.
-        let file = unsafe { &*request.source.cast::<super::Instance<super::File>>() };
-        Source::File {
-            generation: file.state.generation,
-            offset: request.offset,
-            bytes: request.source_size,
-        }
+        file_source(request)
     };
     let key = Key { source, size };
     let bucket = shard(&key);
@@ -241,12 +288,12 @@ fn serve_with_limit(request: &Request, limit: usize) -> Option<Result<Entry<'_>,
             .filter(|(_, hit)| hit.bytes().len() <= size as usize)
         {
             if super::store::check() {
-                let decoded = decode(request, size).ok().and_then(Result::ok);
+                let decoded = decode(request, size, given).ok().and_then(Result::ok);
                 key.checked(request, stored.bytes(), decoded.as_deref());
             }
             stored.bytes().to_vec()
         } else {
-            let data = match decode(request, size)? {
+            let data = match decode(request, size, given)? {
                 Ok(data) => data,
                 Err(compressed) => return Ok(Entry::Replay(compressed)),
             };
@@ -406,7 +453,7 @@ pub(super) mod tests {
 
     thread_local! {
         pub(in super::super) static NOTIFIED: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
-        pub(super) static LIMIT: Cell<Option<usize>> = const { Cell::new(None) };
+        pub(in super::super) static LIMIT: Cell<Option<usize>> = const { Cell::new(None) };
     }
 
     fn compressed(len: usize) -> Vec<u8> {
@@ -436,7 +483,7 @@ pub(super) mod tests {
             };
             NOTIFIED.set(None);
             LIMIT.set(Some(limit));
-            let result = execute(&request, Some(&Destination::Title)).map(drop);
+            let result = execute(&request, Some(&Destination::Title), None).map(drop);
             LIMIT.set(None);
             assert_eq!(result, expected, "{key:?} limit={limit}");
             assert_eq!(NOTIFIED.take(), Some((request.destination as usize, size)));
@@ -528,6 +575,39 @@ pub(super) mod tests {
         out
     }
 
+    /// A joined read asks whether a request's bytes are held: the answer
+    /// leaves the entry's second-chance mark as it was, and a request the
+    /// cache never serves is never held.
+    #[test]
+    fn holds_leaves_the_second_chance_mark() {
+        let path = std::env::temp_dir().join(format!("bogdy-zlib-holds-{}.rpf", std::process::id()));
+        let source = compressed(8192);
+        std::fs::write(&path, &source).unwrap();
+        let file = Instance {
+            base: Object::new("dstorage file", &FILE_VTABLE),
+            refs: std::sync::atomic::AtomicU32::new(1),
+            state: File::new(std::fs::File::open(&path).unwrap(), None),
+        };
+        let mut out = vec![0; 8192];
+        let (mut request, _) = memory_request(&source, 8192);
+        request.source = std::ptr::from_ref(&file).cast();
+        request.options = ZLIB;
+        request.destination = out.as_mut_ptr().cast();
+        LIMIT.set(Some(MIB));
+        assert!(!holds(&request));
+        assert!(execute(&request, Some(&Destination::Title), None).is_ok());
+        assert!(holds(&request));
+        let key = Key { source: file_source(&request), size: 8192 };
+        assert_eq!(shard(&key).lock().unwrap().data.get(&key).map(|e| e.1), Some(false));
+        assert!(!holds(&Request { options: ZLIB | MEMORY_SOURCE, ..request }));
+        assert!(!holds(&Request { destination_size: 4095, ..request }));
+        LIMIT.set(Some(0));
+        assert!(!holds(&request), "with the cache off");
+        LIMIT.set(None);
+        drop(file);
+        std::fs::remove_file(path).unwrap();
+    }
+
     #[test]
     fn shorter_verified_reread_cannot_publish_the_failed_decoders_tail() {
         let mut bad = compressed(8192);
@@ -568,7 +648,7 @@ pub(super) mod tests {
         let (mut request, _) = memory_request(&compressed, 8192);
         request.options |= 1 << 1;
         request.intermediate_size = 8192;
-        let packed = super::super::unpacked_source(&request, 1).unwrap();
+        let packed = super::super::unpacked_source(&request, 1, None).unwrap();
         assert_eq!(packed.as_ptr(), at);
         assert_eq!(&*packed, &[0x33; 4096]);
     }
@@ -624,6 +704,44 @@ pub(super) mod tests {
             size: 8,
         }
     }
+    // VODKA 19c68e6 (#2619).
+    #[test]
+    fn pressure_releases_cache_ownership_but_keeps_active_copies() {
+        // Clearing the process-wide cache must not race the cache hit tests.
+        const CHILD: &str = "BOGDY_TEST_DSTORAGE_PRESSURE";
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && stdout.contains("1 passed;"),
+                "{stdout}{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+
+        let bucket = shard(&key(0));
+        let mut cache = bucket.lock().unwrap();
+        cache.insert(key(0), Arc::new(vec![7; 8]), 16);
+        cache.insert(key(1), Arc::new(vec![9; 8]), 16);
+        let active = cache.get(&key(0)).unwrap();
+        let idle = Arc::downgrade(&cache.get(&key(1)).unwrap());
+        drop(cache);
+
+        release_decoded();
+        assert!(idle.upgrade().is_none());
+        assert_eq!(Arc::strong_count(&active), 1);
+        assert_eq!(active.as_slice(), &[7; 8]);
+        let mut cache = bucket.lock().unwrap();
+        assert_eq!((cache.used, cache.order.len(), cache.data.len()), (0, 0, 0));
+        cache.insert(key(0), Arc::new(vec![3; 8]), 8);
+        assert_eq!(cache.get(&key(0)).unwrap().as_slice(), &[3; 8]);
+    }
+
     #[test]
     fn clock_keeps_hot_entries_and_active_copies_survive_eviction() {
         let mut cache = Shard::default();
@@ -842,8 +960,8 @@ pub(super) mod tests {
             tag: 0,
             name: std::ptr::null(),
         };
-        assert!(matches!(serve_with_limit(&req, 0), Some(Ok(Entry::Uncached(_)))));
-        let decoded = |r: &Request| match serve_with_limit(r, MIB).unwrap().unwrap() {
+        assert!(matches!(serve_with_limit(&req, 0, None), Some(Ok(Entry::Uncached(_)))));
+        let decoded = |r: &Request| match serve_with_limit(r, MIB, None).unwrap().unwrap() {
             Entry::Decoded(bytes) => bytes,
             Entry::Uncached(_) => panic!("cacheable stream unexpectedly bypassed the cache"),
             Entry::Replay(_) => panic!("valid stream unexpectedly failed"),
@@ -860,7 +978,7 @@ pub(super) mod tests {
         let changed = decoded(&req);
         assert_eq!(changed.as_slice(), &[0x42; 4096]);
         req.options |= super::super::BCPACK;
-        assert!(serve_with_limit(&req, MIB).is_none());
+        assert!(serve_with_limit(&req, MIB, None).is_none());
     }
 
     #[test]

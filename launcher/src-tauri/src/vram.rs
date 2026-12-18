@@ -38,9 +38,11 @@ fn within(value: u32, range: (u32, u32)) -> Option<u32> {
     (value > 0).then(|| value.clamp(range.0, range.1))
 }
 
-/// The start's memory settings. "auto": the VRAM guard, which past 90% of the budget drops caches
-/// (textures kept in case they are needed again) and gives empty memory back until 85%; nothing
-/// the player sees is lowered. "engine": nothing is sent. "custom": the player's values.
+/// The start's memory settings. "auto": the VRAM guard where the card needs it, which past 90% of
+/// the budget drops caches (textures kept in case they are needed again) and gives empty memory
+/// back until 85%; nothing the player sees is lowered. The engine decides it by the card's first
+/// budget (`BOGDY_NV_VRAM_GUARD=auto`: on under 10 GiB), so a card of 12 GB or more keeps its
+/// caches. "engine": nothing is sent. "custom": the player's values.
 pub fn plan(choice: &VramChoice) -> Plan {
     let mut p = Plan::default();
     let mut set = |k: &str, v: String| p.env.push((k.into(), v));
@@ -63,7 +65,7 @@ pub fn plan(choice: &VramChoice) -> Plan {
                 }
             }
         }
-        _ => set("BOGDY_NV_VRAM_GUARD", "1".into()),
+        _ => set("BOGDY_NV_VRAM_GUARD", "auto".into()),
     }
     p
 }
@@ -172,7 +174,8 @@ mod tests {
     #[test]
     fn should_send_only_protections_in_auto_and_nothing_in_engine() {
         let mut c = VramChoice::default();
-        assert_eq!(plan(&c).env, [("BOGDY_NV_VRAM_GUARD".to_string(), "1".to_string())]);
+        // The engine's own rule decides the guard by the budget: on under 10 GiB, so not on a 24 GB card.
+        assert_eq!(plan(&c).env, [("BOGDY_NV_VRAM_GUARD".to_string(), "auto".to_string())]);
         assert!(plan(&c).args.is_empty());
         c.profile = "engine".into();
         assert_eq!(plan(&c), Plan::default());

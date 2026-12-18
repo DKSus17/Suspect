@@ -1,0 +1,43 @@
+// Bogdy Menu - the version info Windows shows for BogdyMenu.asi (Properties > Details), built in by build.bat (0.12.0).
+//
+// A DLL with no publisher, product or version is one of the signals antivirus engines weigh against a file, so every
+// release names what it is. The numbers and the version text come from version.h, so a version bump updates this
+// too; release.bat refuses a BogdyMenu.asi whose version info doesn't match version.h. Plain ASCII only (the resource
+// compiler reads it in the system's code page).
+#include <winver.h>
+#include "version.h"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION     MENU_VERSION_MAJOR, MENU_VERSION_MINOR, MENU_VERSION_PATCH, 0
+ PRODUCTVERSION  MENU_VERSION_MAJOR, MENU_VERSION_MINOR, MENU_VERSION_PATCH, 0
+ FILEFLAGSMASK   VS_FFI_FILEFLAGSMASK
+ FILEFLAGS       0x0L
+ FILEOS          VOS_NT_WINDOWS32
+ FILETYPE        VFT_DLL
+ FILESUBTYPE     VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName",      "ByBogdy"
+            VALUE "FileDescription",  "Bogdy Menu, a story-mode mod menu for ViceHook (build modified for VIctory Suspect)"
+            VALUE "FileVersion",      MENU_VERSION_STRING
+            VALUE "InternalName",     "Bogdy Menu"
+            VALUE "LegalCopyright",   "Copyright (c) 2026 ByBogdy; Kerosene (c) 2026 ACDevkit and contributors. MIT License."
+            VALUE "OriginalFilename", "BogdyMenu.asi"
+            VALUE "ProductName",      "Bogdy Menu"
+            VALUE "ProductVersion",   MENU_VERSION_STRING
+            VALUE "Comments",         "Modified for VIctory Suspect; not ByBogdy's own build. Original: https://github.com/ByBogdy/bogdy-menu"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END
+
+// Our logo (start screen, header)
+#include "resource.h"
+IDR_LOGO_LARGE RCDATA "res\\logo-1024.png"
+IDR_LOGO_SMALL RCDATA "res\\logo-128.png"

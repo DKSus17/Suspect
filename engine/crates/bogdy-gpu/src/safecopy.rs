@@ -9,7 +9,7 @@
 //! 75.9 ms with their bytes, and under Wine each one also takes the lock
 //! over the process's memory map.
 //!
-//! Here the bytes are copied by one `rep movsb`, only where the source is
+//! Here the bytes are copied by bounded loads and stores, only where the source is
 //! known readable from our own notes, decided before the copy
 //! (`crate::watch::read_only_why`): every 64 KiB block of the range is
 //! view memory we made read-only ourselves and the runtime has not remapped
@@ -35,7 +35,7 @@
 //!   every reader ([`read`] says why such a view is readable).
 //!
 //! A vectored handler stays as a backstop: an access violation or in-page
-//! error at the routine's one copy instruction sends the thread to the
+//! error in either routine's copy range sends the thread to the
 //! failure return, and the kernel then reads the range. The reads above
 //! expect none; one reader relies on it ([`copy_known`] of memory that
 //! may be gone). Guard pages and stack overflows are not taken.
@@ -48,32 +48,75 @@ std::arch::global_asm!(
     ".def bogdy_read_in_place; .scl 2; .type 32; .endef",
     ".seh_proc bogdy_read_in_place",
     "bogdy_read_in_place:",
-    "push rdi",
-    ".seh_pushreg rdi",
-    "push rsi",
-    ".seh_pushreg rsi",
     ".seh_endprologue",
-    "mov rdi, rcx",
-    "mov rsi, rdx",
-    "mov rcx, r8",
-    "shr rcx, 3",
     ".globl bogdy_read_in_place_at",
     "bogdy_read_in_place_at:",
-    "rep movsq",
-    "mov rcx, r8",
-    "and rcx, 7",
-    "rep movsb",
+    // Only volatile Windows x64 registers, no AVX state (from VODKA
+    // 8a34cee): loads and stores that never pass the range's last byte.
+    "cmp r8, 32",
+    "jb 3f",
+    // 32 bytes a turn, then the last 32 again from the range's end (also
+    // long copies on a host without AVX2).
+    "lea r9, [rdx + r8 - 32]",
+    "lea r10, [rcx + r8 - 32]",
+    "2:",
+    "movdqu xmm0, [rdx]",
+    "movdqu xmm1, [rdx + 16]",
+    "movdqu [rcx], xmm0",
+    "movdqu [rcx + 16], xmm1",
+    "add rdx, 32",
+    "add rcx, 32",
+    "cmp r9, rdx",
+    "ja 2b",
+    "movdqu xmm0, [r9]",
+    "movdqu xmm1, [r9 + 16]",
+    "movdqu [r10], xmm0",
+    "movdqu [r10 + 16], xmm1",
+    "jmp 7f",
+    "3:",
+    "cmp r8, 16",
+    "jb 4f",
+    "movdqu xmm0, [rdx]",
+    "movdqu xmm1, [rdx + r8 - 16]",
+    "movdqu [rcx], xmm0",
+    "movdqu [rcx + r8 - 16], xmm1",
+    "jmp 7f",
+    "4:",
+    "cmp r8, 8",
+    "jb 5f",
+    "mov rax, [rdx]",
+    "mov r9, [rdx + r8 - 8]",
+    "mov [rcx], rax",
+    "mov [rcx + r8 - 8], r9",
+    "jmp 7f",
+    "5:",
+    "cmp r8, 4",
+    "jb 6f",
+    "mov eax, [rdx]",
+    "mov r9d, [rdx + r8 - 4]",
+    "mov [rcx], eax",
+    "mov [rcx + r8 - 4], r9d",
+    "jmp 7f",
+    "6:",
+    "test r8, r8",
+    "jz 7f",
+    // First, middle and last byte, all in the range even for one byte.
+    "mov r9, r8",
+    "shr r9, 1",
+    "mov al, [rdx]",
+    "mov r10b, [rdx + r9]",
+    "mov r11b, [rdx + r8 - 1]",
+    "mov [rcx], al",
+    "mov [rcx + r9], r10b",
+    "mov [rcx + r8 - 1], r11b",
+    "7:",
     ".globl bogdy_read_in_place_end",
     "bogdy_read_in_place_end:",
     "xor eax, eax",
-    "pop rsi",
-    "pop rdi",
     "ret",
     ".globl bogdy_read_in_place_fault",
     "bogdy_read_in_place_fault:",
     "mov eax, 1",
-    "pop rsi",
-    "pop rdi",
     "ret",
     ".seh_endproc",
     ".p2align 4",
@@ -90,9 +133,113 @@ std::arch::global_asm!(
     "mov rsi, rdx",
     "mov rcx, r8",
     "shr rcx, 7",
-    "jz 3f",
     ".globl bogdy_read_in_place_avx2_at",
     "bogdy_read_in_place_avx2_at:",
+    "jz 3f",
+    "4:",
+    "vmovdqu ymm0, ymmword ptr [rsi]",
+    "vmovdqu ymm1, ymmword ptr [rsi + 32]",
+    "vmovdqu ymm2, ymmword ptr [rsi + 64]",
+    "vmovdqu ymm3, ymmword ptr [rsi + 96]",
+    "vmovdqu ymmword ptr [rdi], ymm0",
+    "vmovdqu ymmword ptr [rdi + 32], ymm1",
+    "vmovdqu ymmword ptr [rdi + 64], ymm2",
+    "vmovdqu ymmword ptr [rdi + 96], ymm3",
+    "add rsi, 128",
+    "add rdi, 128",
+    "dec rcx",
+    "jnz 4b",
+    "3:",
+    "mov rcx, r8",
+    "and rcx, 127",
+    "shr rcx, 5",
+    "jz 5f",
+    "1:",
+    "vmovdqu ymm0, ymmword ptr [rsi]",
+    "vmovdqu ymmword ptr [rdi], ymm0",
+    "add rsi, 32",
+    "add rdi, 32",
+    "dec rcx",
+    "jnz 1b",
+    "5:",
+    // At least 64 bytes on entry: the last bytes are read by one vector
+    // backed up over bytes copied already, never past the range's end.
+    "and r8, 31",
+    "jz 6f",
+    "vmovdqu ymm0, [rsi + r8 - 32]",
+    "vmovdqu [rdi + r8 - 32], ymm0",
+    "6:",
+    "vzeroupper",
+    ".globl bogdy_read_in_place_avx2_end",
+    "bogdy_read_in_place_avx2_end:",
+    "xor eax, eax",
+    "pop rsi",
+    "pop rdi",
+    "ret",
+    ".globl bogdy_read_in_place_avx2_fault",
+    "bogdy_read_in_place_avx2_fault:",
+    "vzeroupper",
+    "mov eax, 1",
+    "pop rsi",
+    "pop rdi",
+    "ret",
+    ".seh_endproc",
+);
+
+// The routines of 1.0.0 (`rep movs`), kept for `BOGDY_SAFECOPY_BOUNDED=0`.
+#[cfg(target_arch = "x86_64")]
+std::arch::global_asm!(
+    ".section .text,\"xr\"",
+    ".p2align 4",
+    ".globl bogdy_read_rep",
+    ".def bogdy_read_rep; .scl 2; .type 32; .endef",
+    ".seh_proc bogdy_read_rep",
+    "bogdy_read_rep:",
+    "push rdi",
+    ".seh_pushreg rdi",
+    "push rsi",
+    ".seh_pushreg rsi",
+    ".seh_endprologue",
+    "mov rdi, rcx",
+    "mov rsi, rdx",
+    "mov rcx, r8",
+    "shr rcx, 3",
+    ".globl bogdy_read_rep_at",
+    "bogdy_read_rep_at:",
+    "rep movsq",
+    "mov rcx, r8",
+    "and rcx, 7",
+    "rep movsb",
+    ".globl bogdy_read_rep_end",
+    "bogdy_read_rep_end:",
+    "xor eax, eax",
+    "pop rsi",
+    "pop rdi",
+    "ret",
+    ".globl bogdy_read_rep_fault",
+    "bogdy_read_rep_fault:",
+    "mov eax, 1",
+    "pop rsi",
+    "pop rdi",
+    "ret",
+    ".seh_endproc",
+    ".p2align 4",
+    ".globl bogdy_read_rep_avx2",
+    ".def bogdy_read_rep_avx2; .scl 2; .type 32; .endef",
+    ".seh_proc bogdy_read_rep_avx2",
+    "bogdy_read_rep_avx2:",
+    "push rdi",
+    ".seh_pushreg rdi",
+    "push rsi",
+    ".seh_pushreg rsi",
+    ".seh_endprologue",
+    "mov rdi, rcx",
+    "mov rsi, rdx",
+    "mov rcx, r8",
+    "shr rcx, 7",
+    "jz 3f",
+    ".globl bogdy_read_rep_avx2_at",
+    "bogdy_read_rep_avx2_at:",
     "4:",
     "vmovdqu ymm0, ymmword ptr [rsi]",
     "vmovdqu ymm1, ymmword ptr [rsi + 32]",
@@ -128,14 +275,14 @@ std::arch::global_asm!(
     "mov rcx, r8",
     "and rcx, 7",
     "rep movsb",
-    ".globl bogdy_read_in_place_avx2_end",
-    "bogdy_read_in_place_avx2_end:",
+    ".globl bogdy_read_rep_avx2_end",
+    "bogdy_read_rep_avx2_end:",
     "xor eax, eax",
     "pop rsi",
     "pop rdi",
     "ret",
-    ".globl bogdy_read_in_place_avx2_fault",
-    "bogdy_read_in_place_avx2_fault:",
+    ".globl bogdy_read_rep_avx2_fault",
+    "bogdy_read_rep_avx2_fault:",
     "vzeroupper",
     "mov eax, 1",
     "pop rsi",
@@ -157,27 +304,52 @@ unsafe extern "C" {
     static bogdy_read_in_place_avx2_at: u8;
     static bogdy_read_in_place_avx2_end: u8;
     static bogdy_read_in_place_avx2_fault: u8;
+    fn bogdy_read_rep(dst: *mut u8, src: *const u8, len: usize) -> u32;
+    fn bogdy_read_rep_avx2(dst: *mut u8, src: *const u8, len: usize) -> u32;
+    static bogdy_read_rep_at: u8;
+    static bogdy_read_rep_end: u8;
+    static bogdy_read_rep_fault: u8;
+    static bogdy_read_rep_avx2_at: u8;
+    static bogdy_read_rep_avx2_end: u8;
+    static bogdy_read_rep_avx2_fault: u8;
 }
 
 #[cfg(target_arch = "x86_64")]
 #[inline]
 unsafe fn read_in_place(dst: *mut u8, src: *const u8, len: usize) -> u32 {
-    static HAS_AVX2: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
-    let avx2 = match HAS_AVX2.load(std::sync::atomic::Ordering::Relaxed) {
-        2 => true,
-        1 => false,
-        _ => {
-            let has = std::arch::is_x86_feature_detected!("avx2");
-            HAS_AVX2.store(if has { 2 } else { 1 }, std::sync::atomic::Ordering::Relaxed);
-            has
+    // Bit 0: known; bit 1: the host has AVX2; bit 2: bounded copies.
+    static MODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+    let mode = match MODE.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => {
+            let avx2 = std::arch::is_x86_feature_detected!("avx2");
+            let mode = 1 | u8::from(avx2) << 1 | u8::from(bounded()) << 2;
+            MODE.store(mode, std::sync::atomic::Ordering::Relaxed);
+            mode
         }
+        mode => mode,
     };
+    let avx2 = mode & 2 != 0 && len >= 64;
     // SAFETY: caller guarantees `dst` is writable for `len` bytes and VEH handler is installed.
-    if avx2 && len >= 64 {
-        unsafe { bogdy_read_in_place_avx2(dst, src, len) }
-    } else {
-        unsafe { bogdy_read_in_place(dst, src, len) }
+    unsafe {
+        match (mode & 4 != 0, avx2) {
+            (true, true) => bogdy_read_in_place_avx2(dst, src, len),
+            (true, false) => bogdy_read_in_place(dst, src, len),
+            (false, true) => bogdy_read_rep_avx2(dst, src, len),
+            (false, false) => bogdy_read_rep(dst, src, len),
+        }
     }
+}
+
+/// Whether reads in place copy by bounded loads and stores and no AVX state
+/// under 64 bytes (from VODKA 8a34cee), or by the `rep movs` of 1.0.0
+/// (`BOGDY_SAFECOPY_BOUNDED=0`). The same bytes either way.
+fn bounded() -> bool {
+    static BOUNDED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    crate::perf_flags::env_bool(
+        &BOUNDED,
+        "BOGDY_SAFECOPY_BOUNDED",
+        "reads in place by bounded loads and stores instead of rep movs",
+    )
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -208,6 +380,16 @@ fn install() {
             if rip >= avx2_at && rip < avx2_end {
                 context.Rip = std::ptr::addr_of!(bogdy_read_in_place_avx2_fault) as u64;
                 return EXCEPTION_CONTINUE_EXECUTION;
+            }
+            let ranges = [
+                (&raw const bogdy_read_rep_at, &raw const bogdy_read_rep_end, &raw const bogdy_read_rep_fault),
+                (&raw const bogdy_read_rep_avx2_at, &raw const bogdy_read_rep_avx2_end, &raw const bogdy_read_rep_avx2_fault),
+            ];
+            for (at, end, fault) in ranges {
+                if rip >= at as usize && rip < end as usize {
+                    context.Rip = fault as u64;
+                    return EXCEPTION_CONTINUE_EXECUTION;
+                }
             }
             EXCEPTION_CONTINUE_SEARCH
         }
@@ -260,14 +442,17 @@ pub(crate) mod how {
     pub(crate) const HEAPS: u8 = 7;
     /// No read of title memory (nothing to copy, or a diagnostics copy
     /// mode).
+    #[cfg(feature = "diagnostics")]
     pub(crate) const NONE: u8 = 8;
     #[cfg(feature = "diagnostics")]
     pub(crate) const N: usize = 9;
 }
 
 /// Outside a step.
+#[cfg(feature = "diagnostics")]
 const NOT_STEP: u8 = u8::MAX;
 
+#[cfg(feature = "diagnostics")]
 thread_local! {
     /// In a copy or fill step: [`how::NONE`] until its first read says how
     /// it went; [`NOT_STEP`] outside one.
@@ -275,7 +460,9 @@ thread_local! {
 }
 
 /// While it lives, reads of title memory on this thread are a copy or
-/// fill step's ([`step`]).
+/// fill step's ([`step`]). What the first read did is kept only in a
+/// diagnostics build, the only one that asks ([`Step::how`]); elsewhere the
+/// guard touches nothing (from VODKA 24c529a).
 pub(crate) struct Step(());
 
 impl Step {
@@ -287,25 +474,33 @@ impl Step {
 }
 
 impl Drop for Step {
+    #[inline]
     fn drop(&mut self) {
+        #[cfg(feature = "diagnostics")]
         STEP.with(|s| s.set(NOT_STEP));
     }
 }
 
 /// Reads of title memory on this thread are a copy or fill step's until
 /// what it returns is dropped.
+#[inline]
 pub(crate) fn step() -> Step {
+    #[cfg(feature = "diagnostics")]
     STEP.with(|s| s.set(how::NONE));
     Step(())
 }
 
 /// Notes how a read went, if it is a step's first.
+#[inline]
 pub(crate) fn step_read(how: u8) {
+    #[cfg(feature = "diagnostics")]
     STEP.with(|s| {
         if s.get() == how::NONE {
             s.set(how);
         }
     });
+    #[cfg(not(feature = "diagnostics"))]
+    let _ = how;
 }
 
 /// Diagnostics: copy and fill steps since the last line, by producer
@@ -470,5 +665,83 @@ pub(crate) fn read(src: *const u8, dst: *mut u8, len: usize) -> bool {
     {
         let _ = (src, dst, len);
         false
+    }
+}
+
+#[cfg(all(test, target_arch = "x86_64"))]
+mod bounded_tests {
+    use super::*;
+
+    // From skuza-oss/vodka 8a34cee (GPL-3.0), with the 1.0.0 routines also
+    // run on the same ranges.
+    #[test]
+    fn overlapping_tail_exact_0_to_260_and_page_boundaries() {
+        use windows_sys::Win32::System::Memory::{
+            MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_NOACCESS, PAGE_READWRITE, VirtualAlloc, VirtualFree, VirtualProtect,
+        };
+        type Routine = unsafe extern "C" fn(*mut u8, *const u8, usize) -> u32;
+        const PAGE: usize = 4096;
+        let avx2 = std::arch::is_x86_feature_detected!("avx2");
+        let mut routines: Vec<(&str, Routine, usize)> = vec![("bounded", bogdy_read_in_place, 0), ("rep", bogdy_read_rep, 0)];
+        if avx2 {
+            routines.push(("bounded avx2", bogdy_read_in_place_avx2, 64));
+            routines.push(("rep avx2", bogdy_read_rep_avx2, 64));
+        }
+        let src: Vec<u8> = (0..2 * PAGE).map(|i| (i ^ (i >> 8)) as u8).collect();
+        let mut dst = [0xcc; PAGE + 66];
+        let mut expected = dst;
+        install();
+        for len in (0..=260).chain([PAGE - 1, PAGE, PAGE + 1]) {
+            for from in 0..32 {
+                for to in 1..=32 {
+                    let span = len + 65;
+                    expected[..span].fill(0xcc);
+                    expected[to..to + len].copy_from_slice(&src[from..from + len]);
+                    dst[..span].fill(0xcc);
+                    assert!(copy_known(src[from..].as_ptr(), dst[to..].as_mut_ptr(), len));
+                    assert_eq!(&dst[..span], &expected[..span], "{len} {from} {to}");
+                    for &(name, routine, least) in &routines {
+                        if len < least {
+                            continue;
+                        }
+                        dst[..span].fill(0xcc);
+                        // SAFETY: disjoint buffers with room for `len`, and the handler is installed.
+                        assert_eq!(unsafe { routine(dst[to..].as_mut_ptr(), src[from..].as_ptr(), len) }, 0);
+                        assert_eq!(&dst[..span], &expected[..span], "{name} {len} {from} {to}");
+                    }
+                }
+            }
+        }
+        // SAFETY: allocate two readable pages and an inaccessible third page.
+        let base = unsafe { VirtualAlloc(std::ptr::null(), 3 * PAGE, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE) }.cast::<u8>();
+        assert!(!base.is_null());
+        let mut old = 0;
+        // SAFETY: initialize only the first two pages and protect the third.
+        unsafe {
+            std::ptr::copy_nonoverlapping(src.as_ptr(), base, src.len());
+            assert_ne!(VirtualProtect(base.add(src.len()).cast(), PAGE, PAGE_NOACCESS, &mut old), 0);
+        }
+        for len in (1..=260).chain([PAGE - 1, PAGE, PAGE + 1]) {
+            let offset = src.len() - len;
+            let start = base.wrapping_add(offset);
+            // The last byte faults, then a copy ending exactly at the page succeeds.
+            // SAFETY: the handler is installed and dst has room even on partial failure.
+            assert_eq!(unsafe { read_in_place(dst.as_mut_ptr(), start.wrapping_add(1), len) }, 1);
+            assert!(copy_known(start, dst.as_mut_ptr(), len));
+            assert_eq!(&dst[..len], &src[offset..]);
+            for &(name, routine, least) in &routines {
+                if len < least {
+                    continue;
+                }
+                // SAFETY: as above.
+                assert_eq!(unsafe { routine(dst.as_mut_ptr(), start.wrapping_add(1), len) }, 1, "{name} {len}");
+                dst[..len].fill(0);
+                // SAFETY: as above, a range ending at the inaccessible page.
+                assert_eq!(unsafe { routine(dst.as_mut_ptr(), start, len) }, 0, "{name} {len}");
+                assert_eq!(&dst[..len], &src[offset..], "{name} {len}");
+            }
+        }
+        // SAFETY: release our entire allocation once, after its final use.
+        assert_ne!(unsafe { VirtualFree(base.cast(), 0, MEM_RELEASE) }, 0);
     }
 }

@@ -257,29 +257,15 @@ fn in_force(s: &State) -> Vec<(&'static str, String)> {
         .collect()
 }
 
-/// What upscales, in the player's words, behind the one asked for that is not there.
-fn upscaling_in_words(in_use: &str, mode: Option<String>, missing: Option<&str>) -> Vec<String> {
-    use bogdy_core::i18n::{format, text};
-    let mut out: Vec<String> = missing.map(|name| format("perf.mode_missing", &[&name])).into_iter().collect();
-    out.push(match (in_use, mode) {
-        ("off", _) => text("perf.mode_own").to_owned(),
-        (name, Some(mode)) => std::format!("{} {mode}", menu::words(name)),
-        (name, None) => menu::words(name),
-    });
-    out
-}
-
-/// The main options in force in the player's words, for the monitor.
+/// The title's own options in force in the player's words, for the monitor:
+/// what the title was given, which only it can say it runs. The layer's
+/// technologies (upscaler, frame generation, Reflex and the rest) are said
+/// from what runs (`bogdy_gpu::running`), not from these.
 fn modes_in_words() -> Vec<String> {
     let all = state().as_ref().map(in_force).unwrap_or_default();
     let of = |key: &str| all.iter().find(|o| o.0 == key).map(|o| menu::words(&o.1));
-    let mut out = upscaling_in_words(bogdy_gpu::dlss::in_use(), of("upscaler_mode"), bogdy_gpu::dlss::asked_and_missing());
-    for (key, name, en) in [
-        ("ray_tracing", "perf.mode_rt", "Ray tracing"),
-        ("frame_generation", "perf.mode_fg", "Frame generation"),
-        ("reflex", "perf.mode_reflex", "Reflex"),
-        ("texture_detail", "perf.mode_textures", "Textures"),
-    ] {
+    let mut out = Vec::new();
+    for (key, name, en) in [("ray_tracing", "perf.mode_rt", "Ray tracing"), ("texture_detail", "perf.mode_textures", "Textures")] {
         if let Some(value) = of(key) {
             out.push(format!("{}: {value}", bogdy_core::i18n::lookup(name).unwrap_or(en)));
         }
@@ -315,10 +301,12 @@ fn parse(s: &Setting, value: &str) -> Option<Pick> {
 /// A value under the name it has now: V2.1's own frame generator is gone
 /// (FSR's runs on every card), and the display mode takes the words the
 /// environment variable takes (`fullscreen` is borderless: the layer's swap
-/// chain never takes the screen exclusively). Two picture modes were named for FSR.
+/// chain never takes the screen exclusively). Two picture modes were named for FSR. The
+/// monitor's top centre answers to its American spelling too.
 fn carried_over<'a>(key: &str, value: &'a str) -> &'a str {
     let is = |names: &[&str]| names.iter().any(|n| value.eq_ignore_ascii_case(n));
     match key {
+        "monitor_corner" if is(&["top center"]) => "top centre",
         "frame_generator" if is(&["mvfg"]) => "fsr",
         "display_mode" if is(&["fullscreen", "exclusive", "borderless-fullscreen", "borderless_fullscreen"]) => "borderless",
         "display_mode" if is(&["window"]) => "windowed",
@@ -499,7 +487,7 @@ fn env_named(s: &Setting, var: &str) -> Option<(String, f64)> {
         Target::Switch(_) => Some(
             s.choices
                 .iter()
-                .find(|c| c.text.eq_ignore_ascii_case(text.trim()))
+                .find(|c| c.text.eq_ignore_ascii_case(carried_over(s.key, text.trim())))
                 .map_or(-1.0, |c| c.value),
         ),
         Target::RtPreset | Target::PictureMode => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
@@ -594,9 +582,9 @@ fn ours(target: Target, value: Option<f64>) {
                 _ => {}
             }
         }
-        // The title's fields go into the block at each apply ([`applying`]);
-        // off and lite also refit moving bottom levels every other frame on
-        // the host (V2.1's lite; `BOGDY_RT_REFIT_EVERY` wins).
+        // The title's fields go into the block at each apply ([`applying`]).
+        // The host only notes off and lite: V2.1 also refitted moving bottom
+        // levels every other frame for them, which made characters flicker.
         Target::RtPreset => bogdy_gpu::rt_set_lite(value.is_some_and(|v| v < 1.5)),
         Target::Readout => {}
         // What the launch script starts the next run as, and what the status says.
@@ -621,10 +609,7 @@ fn monitor_switch(switch: Switch, text: &str) {
                 perf::ask(mode);
             }
         }
-        Switch::MonitorCorner => {
-            let corners = ["top left", "top right", "bottom left", "bottom right"];
-            perf::ask_corner(corners.iter().position(|c| *c == text).unwrap_or(0) as u32);
-        }
+        Switch::MonitorCorner => perf::ask_corner(monitor_place(&text)),
         Switch::MonitorOpacity => {
             perf::ask_opacity(text.trim_end_matches('%').trim().parse().unwrap_or(perf::DEFAULT_OPACITY));
         }
@@ -632,6 +617,19 @@ fn monitor_switch(switch: Switch, text: &str) {
         Switch::VramZones => bogdy_gpu::vramzones::ask(&text),
         Switch::TextureThinning => bogdy_gpu::cardmem::ask_thinning(on),
         _ => {}
+    }
+}
+
+/// The monitor's place (`perf::ask_corner`'s number) by its row's text, which an environment
+/// variable may give as well: the corners 0 to 3, the top centre 4 (also "top center"); anything
+/// else is the top left.
+fn monitor_place(text: &str) -> u32 {
+    match text.trim().to_ascii_lowercase().as_str() {
+        "top right" => 1,
+        "bottom left" => 2,
+        "bottom right" => 3,
+        "top centre" | "top center" => 4,
+        _ => 0,
     }
 }
 
@@ -1941,21 +1939,6 @@ mod start_size_tests {
 mod tests {
     use super::*;
 
-    /// DLSS chosen without its files once read as "NVIDIA DLSS Balanced" while the title's
-    /// own upscaling ran.
-    #[test]
-    fn should_say_what_upscales_and_not_what_was_chosen() {
-        let balanced = || Some("Balanced".to_owned());
-        let own = bogdy_core::i18n::text("perf.mode_own");
-        assert_eq!(upscaling_in_words("off", balanced(), None), [own]);
-        let missing = upscaling_in_words("off", balanced(), Some("DLSS"));
-        assert!(missing.len() == 2 && missing[0].contains("DLSS") && missing[1] == own, "{missing:?}");
-        let runs = upscaling_in_words("dlss", balanced(), None);
-        assert!(runs.len() == 1 && runs[0].contains("DLSS") && runs[0].ends_with(" Balanced"), "{runs:?}");
-        // FSR in place of an XeSS that is not there: both are said.
-        assert_eq!(upscaling_in_words("fsr", balanced(), Some("XeSS")).len(), 2);
-    }
-
     /// Every option and value launcher 1.7 offers (its `F10_OPTIONS`), with `resolution`,
     /// `hdr` and the ray-tracing preset it also sends: a renamed row or value fails here.
     const LAUNCHER_OFFERS: &[(&str, &str)] = &[
@@ -2003,6 +1986,11 @@ mod tests {
         ("weather_fix", "off on"),
         ("discord_presence", "off on"),
         ("panel_scale", "75% 100% 125% 150% 200%"),
+        ("monitor_corner", "top left"),
+        ("monitor_corner", "top centre"),
+        ("monitor_corner", "top right"),
+        ("monitor_corner", "bottom left"),
+        ("monitor_corner", "bottom right"),
         ("ds_triggers", "on off auto"),
         ("ds_haptics", "auto on off"),
         ("ds_lightbar", "blue red amber magenta white off"),
@@ -2012,7 +2000,8 @@ mod tests {
 
     /// The values with a space are one value; the others are a list.
     fn offered_values(values: &str) -> Vec<&str> {
-        if values.ends_with(" down") || values.starts_with("ultra ") { vec![values] } else { values.split(' ').collect() }
+        let one = values.ends_with(" down") || ["ultra ", "top ", "bottom "].iter().any(|p| values.starts_with(p));
+        if one { vec![values] } else { values.split(' ').collect() }
     }
 
     #[test]
@@ -2273,6 +2262,28 @@ mod tests {
         }
         let file = file::File::parse("mouse_sensitivity = 1.5\nmouse_invert_y = default\n");
         assert_eq!(old_mouse_choices(&file), [("mouse_sensitivity", "1.5".to_owned())]);
+    }
+
+    /// Each of the monitor's places reaches the monitor as its own number, whichever way it is
+    /// written (the file, the launcher's start, the variable), and the corners keep theirs.
+    #[test]
+    fn the_monitor_goes_to_the_place_its_row_names() {
+        let def = SETTINGS.iter().find(|s| s.key == "monitor_corner").unwrap();
+        for (text, place) in [("top left", 0), ("top right", 1), ("bottom left", 2), ("bottom right", 3), ("top centre", 4)] {
+            assert_eq!(monitor_place(text), place, "{text}");
+            let pick = parse(def, text).unwrap().unwrap();
+            assert_eq!(def.choices[pick].value, f64::from(place), "{text}");
+            // What the row hands the monitor (`apply`) is the choice's text again.
+            assert_eq!(choice_text(def.target, def.choices[pick].value), Some(text));
+            assert_eq!(parse(def, &place.to_string()), Some(Some(pick)), "a number names its place too");
+        }
+        for text in ["top center", " Top Center ", "TOP CENTRE"] {
+            assert_eq!(monitor_place(text), 4, "{text}");
+            assert_eq!(parse(def, text.trim()), parse(def, "top centre"), "{text}");
+        }
+        for text in ["", "centre", "middle", "5", "top"] {
+            assert_eq!(monitor_place(text), 0, "{text}: the top left");
+        }
     }
 
     /// What the menu saves is what the file gives back: every choice of every row, written as

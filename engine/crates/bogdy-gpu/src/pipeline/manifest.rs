@@ -85,6 +85,7 @@ const RUNTIME_ONLY: &[&str] = &[
     "BOGDY_THIN_THREADS",
     "BOGDY_THIN_EARLY_PRIORITY",
     "BOGDY_THIN_LARGEST_FIRST",
+    "BOGDY_THIN_STREAM_YIELD",
     "BOGDY_THIN_TRACE_MS",
     "BOGDY_PSO_BIND_TRACE_US",
     "BOGDY_PSO_PREBIND",
@@ -113,6 +114,10 @@ const RUNTIME_ONLY: &[&str] = &[
     // Scheduling and input switches do not change a PSO (hodenbaer #1201).
     "BOGDY_PIPELINE_WORKERS",
     "BOGDY_PIPELINE_RECOVERY",
+    // How a submission is split for the queue (`host::sendprep`; VODKA 19c68e6).
+    "BOGDY_SEND_AS_PREPARED",
+    "BOGDY_SEND_AS_PREPARED_PARTS",
+    "BOGDY_SEND_AS_PREPARED_MIN_WEIGHT",
     "BOGDY_NV_COMPILER_PRIO",
     "BOGDY_LAZY_PIPELINES",
     "BOGDY_LAZY_DRAWN_REPLAY",
@@ -125,7 +130,7 @@ const RUNTIME_ONLY: &[&str] = &[
     "BOGDY_DRIVER_CACHE_TRIM", "BOGDY_KEEP_MIN_FREE_MB",
     "BOGDY_TILES_AFTER_COPIES", "BOGDY_COMPILER_GUARD",
     // Resource placement and which thread records the same command lists.
-    "BOGDY_SHADOW_SLABS", "BOGDY_COPY_SLAB", "BOGDY_DEFER_LISTS",
+    "BOGDY_SHADOW_SLABS", "BOGDY_COPY_SLAB", "BOGDY_DEFER_LISTS", "BOGDY_ALLOCATOR_RESETS",
     "BOGDY_KEEP_DRAWN_PIPELINES",
     "BOGDY_KEEP_WORLD_LOAD",
     "BOGDY_KEPT_MIPS_MB",
@@ -137,6 +142,9 @@ const RUNTIME_ONLY: &[&str] = &[
     // V2.4 A/B switches: scheduling and storage, never what a pipeline is.
     "BOGDY_DSTORAGE_BURST",
     "BOGDY_DSTORAGE_STORE_BATCH",
+    // Whether zlib-only results are kept in the decoded store, and their cap: storage only.
+    "BOGDY_DSTORAGE_STORE_ZLIB",
+    "BOGDY_DSTORAGE_ZLIB_CAP_MB",
     "BOGDY_THIN_QUANTUM",
     "BOGDY_THIN_BACKS",
     // V2.4 CPU test switches: thread priorities, a worker's pause and a log line.
@@ -236,6 +244,7 @@ const RUNTIME_ONLY: &[&str] = &[
     "BOGDY_INPUT_SCRIPT",
     "BOGDY_CONTROLS",
     "BOGDY_PROMPTS",
+    "BOGDY_PROMPTS_ENV_WINS",
     // The keyboard and mouse layer off (controller only): no shader depends on it.
     "BOGDY_MNK",
     "BOGDY_MNK_BINDINGS",
@@ -253,6 +262,8 @@ const RUNTIME_ONLY: &[&str] = &[
     // Store entitlements, the DirectStorage cap and queue/thread layout.
     "BOGDY_OWNED",
     "BOGDY_DSTORAGE_CACHE_GB",
+    // What the decoded store leaves free on its drive: storage only.
+    "BOGDY_DSTORAGE_KEEP_FREE_GB",
     "BOGDY_INFLATE_CACHE_MB",
     "BOGDY_INFLATE_STATS",
     "BOGDY_ARENA_KEEP",
@@ -273,6 +284,9 @@ const RUNTIME_ONLY: &[&str] = &[
     "BOGDY_ALIAS_OWN",
     "BOGDY_ALIAS_WHOLE",
     "BOGDY_ALIAS_SHARE_MIN",
+    // v1.0.1: the rule by need under Wine and Proton, and its line (memory only).
+    "BOGDY_ALIAS_SHARE_WINE",
+    "BOGDY_ALIAS_SHARE_OVER",
     "BOGDY_LATEWARP_PATH",
     "BOGDY_JOIN_WAKE",
     "BOGDY_WAIT_SPIN_US",
@@ -304,6 +318,95 @@ const RUNTIME_ONLY: &[&str] = &[
     "BOGDY_NV_PRELOAD_L3",
     // A barrier after one dispatch, in the command list.
     "BOGDY_NV_WINDOW_WAIT",
+    // v1.0.1 diagnosis: the driver's frame reports, read once a second.
+    "BOGDY_DRIVER_TIMES",
+    // v1.0.1: DLSS's history started anew after a pause (which picture it keeps, not a pipeline).
+    "BOGDY_DLSS_GAP_RESET",
+    // v1.0.1: frame generation off after the card stops answering (when it generates, not what).
+    "BOGDY_FG_HANG_FALLBACK",
+    // v1.0.1: frame generation's history starts anew after a present gap (when, not what).
+    "BOGDY_FG_GAP_RESET_MS",
+    // The player's MFG Unlocker: a DLL that hooks NGX and Streamline in memory, loaded by
+    // path; pipelines and their driver blobs are made the same with it or without it.
+    "BOGDY_MFG_UNLOCKER",
+    "BOGDY_MFG_STREAMLINE_MOST",
+    // v1.0.1 memory fixes: when the streaming pressure lowers, the kept mip
+    // ceiling, a texture not made tried again.
+    "BOGDY_PRESSURE_FULL_POOL_CALM",
+    "BOGDY_KEPT_MIPS_SCALED",
+    "BOGDY_TEX_RETRY",
+    // v1.0.1 streaming: which read of the title starts first, and how many
+    // neighbouring reads are read at once; never a pipeline or a shader.
+    "BOGDY_DSTORAGE_ORDER",
+    "BOGDY_DSTORAGE_JOIN_KB",
+    // A file read refused for want of system resources is retried: I/O only.
+    "BOGDY_DSTORAGE_RESOURCE_RETRY",
+    // v1.0.1: when a submission is cut into groups (VODKA 3ab56a9, 75441f2).
+    "BOGDY_SEND_AS_PREPARED_THREADS",
+    "BOGDY_SEND_AS_PREPARED_MAX_INFLIGHT",
+    // v1.0.1: Streamline only at a start with frame generation on (LMB).
+    "BOGDY_STREAMLINE_LAZY",
+    // v1.0.1: the driver's cache files read ahead before the device (after VODKA a40d8cf).
+    "BOGDY_DRIVER_CACHE_WARM",
+    // v1.0.1: the title's root signatures made in the same order in every run (LMB roots.rs).
+    "BOGDY_ROOT_ORDER",
+    // v1.0.1 for 8 GB cards: the streamed categories' target (Mandy 00b273ef6),
+    // compaction and the kept ceiling on cards of 10 GiB or less, upload spares,
+    // the storage workers and their I/O priority (Tequila); memory and I/O only.
+    "BOGDY_STREAM_BUDGET_FIFTHS",
+    "BOGDY_COMPACT_TIGHT",
+    "BOGDY_KEPT_MIPS_TIGHT",
+    "BOGDY_UPLOAD_SPARES_TWO",
+    "BOGDY_DSTORAGE_FEW_WORKERS",
+    "BOGDY_DSTORAGE_IO_HINT",
+    // v1.0.1: a bottom level of checked positions never updated in place
+    // (Mandy 909503b): build flags on the host, never a shader or a pipeline.
+    "BOGDY_RT_SANITIZE",
+    // v1.0.1: which ready render phase a recording thread takes (Mandy longfirst.rs).
+    "BOGDY_PHASES_LONG_FIRST",
+    // v1.0.1: how many ExecuteIndirect parts a large dispatch runs in; the
+    // clamp's shader is ours and compiled with four whatever it says (Mandy indirect.rs).
+    "BOGDY_SMART_SPLIT",
+    // v1.0.1 frame pacing: the queue the swap chain presents on, and where
+    // Reflex's markers go and what the driver does with them; no pipeline.
+    "BOGDY_FG_SHOW_QUEUE",
+    "BOGDY_REFLEX_FG_OPTIMIZE",
+    "BOGDY_REFLEX_MARKERS",
+    // v1.0.1: the title's own locks, waits and wakes (LMB v0.7.0): threads only.
+    "BOGDY_LOCK_SHARD",
+    "BOGDY_TTAS_SPINFIX",
+    "BOGDY_TTAS_SPIN_CAP",
+    "BOGDY_JOB_FUTEX",
+    "BOGDY_SYSDEP_EXACT_WAKE",
+    "BOGDY_SYSDEP_LINKED_RECHECK",
+    "BOGDY_PHASE_AWARE_SPIN",
+    "BOGDY_SYSDEP_RENDER_PARK",
+    "BOGDY_SYSDEP_QUEUE_WAKE",
+    "BOGDY_SYSDEP_WAIT_MODE",
+    "BOGDY_JOIN_WAKE_SPILL",
+    "BOGDY_JOIN_WAKE_DESC",
+    "BOGDY_JOIN_WAKE_LEAN",
+    // v1.0.1 CPU frame work from VODKA v0.7.4-v0.7.7: how draws find and record
+    // what they bind; never a pipeline description or a shader.
+    "BOGDY_STAGED_MEMO",
+    "BOGDY_TABLE_RAW_CACHE",
+    "BOGDY_ENTRY_BUSY_DIRECT",
+    "BOGDY_TARGET_EPOCH_FILTER",
+    "BOGDY_HEAP_PASS_DEFER_WAIT",
+    // Second pass.
+    "BOGDY_THIN_SKIP_EMPTY",
+    "BOGDY_TRANSIENT_TABLE_CACHE",
+    "BOGDY_HELD_DEDUP",
+    "BOGDY_QUERY_CHUNK_POOL",
+    "BOGDY_DETILE_PREWARM",
+    "BOGDY_SENDPREP_LEAN",
+    "BOGDY_SAFECOPY_BOUNDED",
+    "BOGDY_THIN_RETAIN_ONCE",
+    "BOGDY_RELAY_REMOVED_GUARD",
+    "BOGDY_HEAP_CHUNKS",
+    // v1.0.1 Streamline: repeated messages, and a refused DLSS-G asked again after a wait.
+    "BOGDY_SL_LOG_ALL",
+    "BOGDY_DLSSG_RETRY_BACKOFF",
 ];
 /// Nor do those with these prefixes.
 const RUNTIME_ONLY_PREFIXES: [&str; 3] = ["BOGDY_PRELOAD_", "BOGDY_LOG_", "BOGDY_FRAME_WARP"];
@@ -979,7 +1082,7 @@ mod tests {
         };
         for key in [
             "BOGDY_NO_TEARING", "BOGDY_PERF_OVERLAY", "BOGDY_PANEL_SCALE", "BOGDY_DLSS_PRESET",
-            "BOGDY_XESS_FG", "Bogdy_Input_Script", "BOGDY_PROMPTS", "BOGDY_MNK", "BOGDY_MNK_BINDINGS", "BOGDY_DS_TRIGGERS",
+            "BOGDY_XESS_FG", "Bogdy_Input_Script", "BOGDY_PROMPTS", "BOGDY_PROMPTS_ENV_WINS", "BOGDY_MNK", "BOGDY_MNK_BINDINGS", "BOGDY_DS_TRIGGERS",
             "BOGDY_DS_TRIGGER_STRENGTH", "BOGDY_DS_TRIGGER_RUMBLE", "BOGDY_DS_HAPTICS", "BOGDY_DS_LIGHTBAR",
             "BOGDY_DS_TOUCHPAD", "BOGDY_DS_SDL", "BOGDY_OWNED", "BOGDY_DSTORAGE_CACHE_GB", "BOGDY_SUBRENDER_WORKERS",
             "BOGDY_ASYNC_COMPUTE", "BOGDY_HOST_RAM_FLOOR_MB", "BOGDY_RECORD_PRIORITY", "BOGDY_TEXTURE_AT_CACHE",
@@ -989,9 +1092,9 @@ mod tests {
             "BOGDY_PIPELINE_WORKERS", "BOGDY_IN_WORLD_PIPELINE_WORKERS", "BOGDY_PRELOAD_THREADS", "BOGDY_PRELOAD_CPU",
             "BOGDY_CONTROLS", "BOGDY_NV_COMPILER_PRIO", "BOGDY_LAZY_PIPELINES", "BOGDY_LAZY_DRAWN_REPLAY",
             "BOGDY_DATA_DIR", "BOGDY_TILES_AFTER_COPIES", "BOGDY_COMPILER_GUARD",
-            "BOGDY_SHADOW_SLABS", "BOGDY_COPY_SLAB", "BOGDY_DEFER_LISTS",
+            "BOGDY_SHADOW_SLABS", "BOGDY_COPY_SLAB", "BOGDY_DEFER_LISTS", "BOGDY_ALLOCATOR_RESETS",
             "BOGDY_DLSS_BIAS_MASK", "BOGDY_ALIAS_SHARE", "BOGDY_ALIAS_OWN", "BOGDY_ALIAS_WHOLE", "BOGDY_ALIAS_SHARE_MIN",
-            "BOGDY_THIN_THREADS", "BOGDY_THIN_EARLY_PRIORITY", "BOGDY_THIN_LARGEST_FIRST", "BOGDY_THIN_TRACE_MS",
+            "BOGDY_THIN_STREAM_YIELD", "BOGDY_THIN_THREADS", "BOGDY_THIN_EARLY_PRIORITY", "BOGDY_THIN_LARGEST_FIRST", "BOGDY_THIN_TRACE_MS",
             "BOGDY_THIN_BOOST", "BOGDY_THIN_REWRITE_BOOST", "BOGDY_THIN_SLOW_MS", "BOGDY_DSTORAGE_YIELD_MS",
             "BOGDY_SKIP_EMPTY_DRAWS", "BOGDY_CARD_CONST_POOL", "BOGDY_FRAME_TIMES",
             "BOGDY_SKIP_EMPTY_DRAWS", "BOGDY_CARD_COPY_BARRIERS",
@@ -1022,6 +1125,39 @@ mod tests {
             "BOGDY_D3D12_DRED", "BOGDY_D3D12_DEBUG", "BOGDY_D3D12_GBV",
             "BOGDY_ZERO_UNSET_VIEWS", "BOGDY_CUT_INPUT_VIEWS",
             "BOGDY_CRASH_MINIDUMP",
+            "BOGDY_DRIVER_TIMES", "BOGDY_DLSS_GAP_RESET", "BOGDY_NV_WINDOW_WAIT", "BOGDY_FG_HANG_FALLBACK", "BOGDY_FG_GAP_RESET_MS", "BOGDY_MFG_UNLOCKER",
+            "BOGDY_MFG_STREAMLINE_MOST",
+            "BOGDY_PRESSURE_FULL_POOL_CALM", "BOGDY_KEPT_MIPS_SCALED", "BOGDY_TEX_RETRY",
+            "BOGDY_DSTORAGE_ORDER", "BOGDY_DSTORAGE_JOIN_KB", "BOGDY_DSTORAGE_BURST",
+            "BOGDY_DSTORAGE_STORE_ZLIB", "BOGDY_DSTORAGE_RESOURCE_RETRY",
+            // v1.0.1 levers from the relatives, a switch each.
+            "BOGDY_HEAP_KIND_LOCKS",
+            "BOGDY_SEND_AS_PREPARED_THREADS", "BOGDY_SEND_AS_PREPARED_MAX_INFLIGHT",
+            "BOGDY_STREAMLINE_LAZY", "BOGDY_DRIVER_CACHE_WARM", "BOGDY_ROOT_ORDER",
+            // v1.0.1 for 8 GB cards, a switch each.
+            "BOGDY_STREAM_BUDGET_FIFTHS", "BOGDY_COMPACT_TIGHT", "BOGDY_KEPT_MIPS_TIGHT",
+            "BOGDY_UPLOAD_SPARES_TWO", "BOGDY_DSTORAGE_FEW_WORKERS", "BOGDY_DSTORAGE_IO_HINT",
+            "BOGDY_RT_SANITIZE",
+            // v1.0.1 decoded store: the drive's reserve, the zlib entries' cap.
+            "BOGDY_DSTORAGE_KEEP_FREE_GB", "BOGDY_DSTORAGE_ZLIB_CAP_MB",
+            "BOGDY_PHASES_LONG_FIRST", "BOGDY_SMART_SPLIT",
+            // v1.0.1 frame pacing.
+            "BOGDY_FG_SHOW_QUEUE", "BOGDY_REFLEX_FG_OPTIMIZE", "BOGDY_REFLEX_MARKERS",
+            // v1.0.1 title synchronisation from LMB v0.7.0.
+            "BOGDY_LOCK_SHARD", "BOGDY_TTAS_SPINFIX", "BOGDY_TTAS_SPIN_CAP",
+            "BOGDY_JOB_FUTEX", "BOGDY_SYSDEP_EXACT_WAKE", "BOGDY_SYSDEP_LINKED_RECHECK",
+            "BOGDY_PHASE_AWARE_SPIN", "BOGDY_SYSDEP_RENDER_PARK", "BOGDY_SYSDEP_QUEUE_WAKE",
+            "BOGDY_SYSDEP_WAIT_MODE", "BOGDY_JOIN_WAKE", "BOGDY_JOIN_WAKE_SPILL", "BOGDY_JOIN_WAKE_DESC",
+            "BOGDY_JOIN_WAKE_LEAN",
+            // v1.0.1 CPU frame work from VODKA v0.7.4-v0.7.7.
+            "BOGDY_STAGED_MEMO", "BOGDY_TABLE_RAW_CACHE", "BOGDY_ENTRY_BUSY_DIRECT",
+            "BOGDY_TARGET_EPOCH_FILTER", "BOGDY_HEAP_PASS_DEFER_WAIT",
+            "BOGDY_THIN_SKIP_EMPTY", "BOGDY_TRANSIENT_TABLE_CACHE", "BOGDY_HELD_DEDUP",
+            "BOGDY_QUERY_CHUNK_POOL", "BOGDY_DETILE_PREWARM", "BOGDY_SENDPREP_LEAN", "BOGDY_SAFECOPY_BOUNDED",
+            "BOGDY_THIN_RETAIN_ONCE", "BOGDY_RELAY_REMOVED_GUARD", "BOGDY_HEAP_CHUNKS",
+            "BOGDY_ALIAS_SHARE_WINE", "BOGDY_ALIAS_SHARE_OVER", "BOGDY_SL_LOG_ALL", "BOGDY_DLSSG_RETRY_BACKOFF",
+            // VODKA 19c68e6.
+            "BOGDY_SEND_AS_PREPARED", "BOGDY_SEND_AS_PREPARED_PARTS", "BOGDY_SEND_AS_PREPARED_MIN_WEIGHT",
         ] {
             let entries = with(key).unwrap_or_else(|| panic!("{key} invalidated the manifest"));
             assert_eq!(entries.get(&name(1)), Some(&name(2)));
@@ -1032,7 +1168,13 @@ mod tests {
             "BOGDY_CAPTURE_UNKNOWN", "BOGDY_CAPTURE_WORLD_UNKNOWN", "BOGDY_CAPTUREX",
             "BOGDY_REPLAY_UNKNOWN", "BOGDY_TABLE_REPLAY_UNKNOWN",
             "BOGDY_MIXER_CADENCE_UNKNOWN", "BOGDY_PIPELINE_RECOVERY_UNKNOWN",
-            "BOGDY_MFG_UNLOCKER", "BOGDY_RT", "VKD3D_CONFIG",
+            "BOGDY_SEND_AS_PREPARED_UNKNOWN",
+            "BOGDY_RT", "VKD3D_CONFIG", "BOGDY_DECAL_REPLACE",
+            // a translator switch: what it changes is the shaders themselves
+            "BOGDY_LDS_JOIN",
+            // v1.0.1 translator passes: a pipeline prepared with one on is another pipeline.
+            "BOGDY_SHADER_PACK_101", "BOGDY_SHADER_D2", "BOGDY_SHADER_SINK_LCA", "BOGDY_BOUNDED_LOOPS",
+            "BOGDY_MESH_FOLD", "BOGDY_SMEM_VEC", "BOGDY_WHOLE_WAVES_101",
         ] {
             assert!(with(key).is_none(), "{key} must stay in the identity");
         }

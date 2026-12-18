@@ -131,7 +131,7 @@ fn prepare(caller: Caller) {
     if !READY.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
         return;
     }
-    let Some(sparse) = sparse_heaps() else { return };
+    let Some(sparse) = sparse_heaps(matches!(caller, Caller::Worker)) else { return };
     let Some(host) = crate::host::host() else {
         return;
     };

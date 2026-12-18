@@ -666,23 +666,244 @@ pub(crate) enum Bound {
     Unread = 3,
 }
 
+/// How many groups in x the record of a program of [`OVER`] asks at most, by
+/// the size of the picture the title renders (Mandy 1ea657128, after LMB's
+/// `LARP_SMART_SPLIT`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Groups {
+    /// One for each 8x8 tile: 32,400 at 1080p, 57,600 at 1440p, 129,600 at
+    /// 2160p.
+    Tile8,
+    /// Four for each 16x16 tile (the work lists name a tile's quarters):
+    /// 32,640 at 1080p, 57,600 at 1440p, 129,600 at 2160p.
+    Quarters,
+    /// Eight for each 16x16 tile: 65,280 at 1080p, 115,200 at 1440p, 259,200
+    /// at 2160p.
+    Gather,
+    /// By what the picture shows: no bound by its size.
+    Content,
+}
+
+impl Groups {
+    /// The parts of [`PART`] groups such a record can fill in a picture of
+    /// `width` x `height`, at most [`SPLIT`]; [`SPLIT`] where the size is not
+    /// known.
+    fn parts(self, [width, height]: [u32; 2]) -> u32 {
+        if width == 0 || height == 0 {
+            return SPLIT;
+        }
+        let tiles = |side: u32| u128::from(width.div_ceil(side)) * u128::from(height.div_ceil(side));
+        let most = match self {
+            Groups::Tile8 => tiles(8),
+            Groups::Quarters => tiles(16) * 4,
+            Groups::Gather => tiles(16) * 8,
+            Groups::Content => return SPLIT,
+        };
+        most.div_ceil(u128::from(PART)).clamp(1, u128::from(SPLIT)) as u32
+    }
+}
+
+/// The largest picture the title said it renders or asks for, along each
+/// axis, since the start: the output and render sizes its frame reset asks
+/// of its upscaler (`crate::dlss::render_size`, before it makes the targets
+/// of a new size and records a frame of it) and the sizes it makes its
+/// FidelityFX context for.
+static RENDERED: [std::sync::atomic::AtomicU32; 2] = [const { std::sync::atomic::AtomicU32::new(0) }; 2];
+
+/// The title renders pictures of up to `sizes` from now on.
+pub(crate) fn renders(sizes: [[u32; 2]; 2]) {
+    for size in sizes {
+        for (most, side) in RENDERED.iter().zip(size) {
+            most.fetch_max(side, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+}
+
+/// The parts an indirect dispatch of program `hash` runs in, with its record
+/// clamped into [`SPLIT`] records whatever it is ([`bound_split`]): [`SPLIT`];
+/// with `BOGDY_SMART_SPLIT` the parts the largest picture the title may render
+/// can fill for a program of [`OVER`], 1 for a record executed as the title made
+/// it, with no clamp ahead of it and no wait for one. The clamp's shader is
+/// the same either way.
+pub(crate) fn parts_of(hash: &str) -> u32 {
+    let on = crate::perf_flags::smart_split();
+    let rendered = RENDERED.each_ref().map(|side| side.load(std::sync::atomic::Ordering::Relaxed));
+    parts_by(hash, on, crate::host::output_most(), rendered)
+}
+
+/// [`parts_of`] with the switch `on`, `output` the largest picture presented
+/// and swap chain made so far and `rendered` the upscaler's.
+fn parts_by(hash: &str, on: bool, output: [u32; 2], rendered: [u32; 2]) -> u32 {
+    if !on {
+        return SPLIT;
+    }
+    let groups = OVER.binary_search_by(|(h, _)| (*h).cmp(hash)).map_or(Groups::Content, |i| OVER[i].1);
+    groups.parts(largest(output, rendered))
+}
+
+/// The larger side along each axis of the pictures presented and the swap
+/// chains made so far (`output`) and of `rendered`: the title renders at
+/// their size or below. None while nothing was presented.
+fn largest(output: [u32; 2], rendered: [u32; 2]) -> [u32; 2] {
+    if output.contains(&0) {
+        return [0, 0];
+    }
+    [output[0].max(rendered[0]), output[1].max(rendered[1])]
+}
+
+/// Indirect dispatches of programs that may run in parts, since the last
+/// line: run as the title made them for want of a second part, run in parts,
+/// and the parts run.
+static RAN: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+
+/// An indirect dispatch of a program that may run in parts ran in `parts`
+/// (1: as the title made it, with no clamp). Every 10 s, one line.
+pub(crate) fn ran(parts: u32) {
+    use std::sync::atomic::Ordering::Relaxed;
+    if parts <= 1 {
+        RAN[0].fetch_add(1, Relaxed);
+    } else {
+        RAN[1].fetch_add(1, Relaxed);
+        RAN[2].fetch_add(u64::from(parts), Relaxed);
+    }
+    static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+    let Ok(mut last) = LAST.try_lock() else { return };
+    let now = std::time::Instant::now();
+    match *last {
+        None => *last = Some(now),
+        Some(at) if now.saturating_duration_since(at).as_secs() >= 10 => {
+            *last = Some(now);
+            drop(last);
+            let [whole, split, parts] = taken();
+            let rendered = RENDERED.each_ref().map(|side| side.load(Relaxed));
+            let [w, h] = largest(crate::host::output_most(), rendered);
+            tracing::info!(
+                "indirect dispatches that can pass 65,535 groups, over 10 s: {whole} executed as the title made them (no clamp), \
+                 {split} in parts ({parts} parts); BOGDY_SMART_SPLIT={}, the largest picture {w}x{h}",
+                if crate::perf_flags::smart_split() { "on" } else { "off" },
+            );
+        }
+        Some(_) => {}
+    }
+}
+
+/// [`RAN`] since the last call: whole, in parts, parts.
+fn taken() -> [u64; 3] {
+    RAN.each_ref().map(|n| n.swap(0, std::sync::atomic::Ordering::Relaxed))
+}
+
 /// The programs whose indirect dispatches are executed in parts
 /// ([`bound_split`]): by their writer's arithmetic the record can pass
 /// [`PART`] groups in x at a render size the layer gives.
-/// By hash, in order.
-const OVER: &[&str] = &[
-    "0ea6fac38d096770", // DenoiseShadowMaskLDSPacked: by content
-    "1f1fbd86759b3da2", // ProjDecalReduceClassification_Scalarized: 129,600 at 2160p
-    "2dc364df5d3278b8", // FinalGather_0_1_1_0: 115,200 at 1440p
-    "34992f2b65a789a5", // TemporalResolve1_Alpha: 129,600 at 2160p
-    "559d9f0184e15fe3", // TraceShadowRays_Checkerboard: by content
-    "71883e40620a567a", // TemporalResolve2_Opaque_FrameStatistics: 129,600 at 2160p
-    "940c2635dc1312f4", // FinalGather_1_1_1_0: 115,200 at 1440p
-    "b96880482a17f632", // ProjDecalReduceClassification_Vectorized
-    "c4183d3cbee28e8e", // ProjDecalResolve_Vectorized
-    "cad2edef5ecea3ba", // Transmission: 129,600 at 2160p
-    "e4a9f58e3acfcf7b", // ProjDecalResolve_Scalarized
+/// By hash, in order, with that arithmetic.
+const OVER: &[(&str, Groups)] = &[
+    ("0ea6fac38d096770", Groups::Content), // DenoiseShadowMaskLDSPacked: by content
+    ("1f1fbd86759b3da2", Groups::Tile8), // ProjDecalReduceClassification_Scalarized: 129,600 at 2160p
+    ("2dc364df5d3278b8", Groups::Gather), // FinalGather_0_1_1_0: 115,200 at 1440p
+    ("34992f2b65a789a5", Groups::Quarters), // TemporalResolve1_Alpha: 129,600 at 2160p
+    ("559d9f0184e15fe3", Groups::Content), // TraceShadowRays_Checkerboard: by content
+    ("71883e40620a567a", Groups::Quarters), // TemporalResolve2_Opaque_FrameStatistics: 129,600 at 2160p
+    ("940c2635dc1312f4", Groups::Gather), // FinalGather_1_1_1_0: 115,200 at 1440p
+    ("b96880482a17f632", Groups::Tile8), // ProjDecalReduceClassification_Vectorized
+    ("c4183d3cbee28e8e", Groups::Tile8), // ProjDecalResolve_Vectorized
+    ("cad2edef5ecea3ba", Groups::Tile8), // Transmission: 129,600 at 2160p
+    ("e4a9f58e3acfcf7b", Groups::Tile8), // ProjDecalResolve_Scalarized
 ];
+
+#[cfg(test)]
+mod parts_tests {
+    use super::{Groups, OVER, SPLIT, bounded, clamp_source, largest, parts_by};
+
+    #[test]
+    fn a_picture_s_size_bounds_the_parts() {
+        use Groups::{Content, Gather, Quarters, Tile8};
+        for (size, parts) in [
+            ([1280, 720], [1, 1, 1]),
+            ([1920, 1080], [1, 1, 1]),
+            ([1920, 1088], [1, 1, 1]),
+            ([2560, 1080], [1, 1, 2]),
+            ([2560, 1440], [1, 1, 2]),
+            // (65,520 groups of 8x8 tiles; 65,856 quarters, over a part)
+            ([2688, 1560], [1, 2, 3]),
+            ([2960, 1664], [2, 2, 3]),
+            ([3440, 1440], [2, 2, 3]),
+            ([3840, 2160], [2, 2, 4]),
+            ([3840, 2176], [2, 2, 4]),
+            ([5120, 1440], [2, 2, 4]),
+            ([u32::MAX, u32::MAX], [4, 4, 4]),
+            // Not known: as many as ever.
+            ([0, 1080], [4, 4, 4]),
+            ([0, 0], [4, 4, 4]),
+        ] {
+            assert_eq!([Tile8, Quarters, Gather].map(|g| g.parts(size)), parts, "{size:?}");
+            assert_eq!(Content.parts(size), SPLIT);
+        }
+        // The last group of a part, and the first of the next.
+        assert_eq!([65_535, 65_536].map(|n| Tile8.parts([8 * n, 8])), [1, 2]);
+        assert_eq!([16_383, 16_384].map(|n| Quarters.parts([16 * n, 16])), [1, 2]);
+    }
+
+    #[test]
+    fn the_sizes_the_title_renders_at_only_grow() {
+        use std::sync::atomic::Ordering::Relaxed;
+        super::renders([[1920, 1080], [1280, 720]]);
+        super::renders([[3440, 1440], [2293, 960]]);
+        super::renders([[1280, 720], [0, 0]]);
+        let rendered = super::RENDERED.each_ref().map(|side| side.load(Relaxed));
+        assert!(rendered[0] >= 3440 && rendered[1] >= 1440, "{rendered:?}");
+        // 3440x1440 left after a smaller size: the gathers stay in three parts.
+        assert_eq!(parts_by("2dc364df5d3278b8", true, [1920, 1080], rendered), 3);
+    }
+
+    #[test]
+    fn the_largest_picture_is_taken_along_each_axis() {
+        assert_eq!(largest([2560, 1440], [0, 0]), [2560, 1440]);
+        assert_eq!(largest([2560, 1440], [1707, 960]), [2560, 1440]);
+        assert_eq!(largest([1920, 1080], [3840, 2160]), [3840, 2160], "a picture larger than the window's");
+        assert_eq!(largest([0, 0], [1920, 1080]), [0, 0], "nothing presented yet");
+    }
+
+    #[test]
+    fn off_or_for_another_program_every_dispatch_keeps_its_four_parts() {
+        let at_1080p = ([1920, 1080], [1280, 720]);
+        for (hash, groups) in OVER {
+            assert_eq!(parts_by(hash, false, at_1080p.0, at_1080p.1), SPLIT, "off: {hash}");
+            let on = parts_by(hash, true, at_1080p.0, at_1080p.1);
+            assert_eq!(on, if *groups == Groups::Content { SPLIT } else { 1 }, "on at 1080p: {hash}");
+            assert_eq!(parts_by(hash, true, [0, 0], at_1080p.1), SPLIT, "on, nothing presented: {hash}");
+        }
+        // The full-resolution water resolve (`draw::water`), split by its own rule: never fewer.
+        assert_eq!(parts_by("9a33a94e28209a2f", true, at_1080p.0, at_1080p.1), SPLIT);
+        // At 1440p seven of the nine in one part, the final gathers in two.
+        let at_1440p: Vec<u32> = OVER.iter().map(|(hash, _)| parts_by(hash, true, [2560, 1440], [0, 0])).collect();
+        assert_eq!(at_1440p, [4, 1, 2, 1, 4, 1, 2, 1, 1, 1, 1]);
+    }
+
+    #[test]
+    fn the_clamp_s_shader_does_not_depend_on_the_switch() {
+        // Compiled once with SPLIT records; the switch only changes how many are executed.
+        assert!(clamp_source(SPLIT).starts_with("static const uint SPLIT = 4u;"));
+        assert_eq!(clamp_source(SPLIT), clamp_source(4));
+    }
+
+    #[test]
+    fn the_programs_run_in_parts_are_in_order_and_not_bounded() {
+        assert!(OVER.windows(2).all(|w| w[0].0 < w[1].0));
+        assert!(OVER.iter().all(|(hash, _)| bounded(hash).is_none()));
+    }
+
+    #[test]
+    fn dispatches_are_counted_whole_and_in_parts() {
+        // (Other tests do not run dispatches; the line's own counts start again at each call.)
+        let _ = super::taken();
+        super::ran(1);
+        super::ran(1);
+        super::ran(2);
+        super::ran(4);
+        assert_eq!(super::taken(), [2, 2, 6]);
+        assert_eq!(super::taken(), [0, 0, 0]);
+    }
+}
 
 /// The programs whose record's bound is read ([`Bound`]), by hash, in
 /// order.
@@ -827,7 +1048,7 @@ pub(crate) fn bound_guarded(
 /// Whether an indirect dispatch of program `hash` is executed as the title
 /// made it, and why: every program but those of [`OVER`].
 pub(crate) fn bounded(hash: &str) -> Option<Bound> {
-    if OVER.binary_search(&hash).is_ok() {
+    if OVER.binary_search_by(|(h, _)| (*h).cmp(hash)).is_ok() {
         return None;
     }
     Some(BOUNDED.binary_search_by(|(h, _)| (*h).cmp(hash)).map_or(Bound::Unread, |i| BOUNDED[i].1))
@@ -1098,12 +1319,12 @@ mod tests {
 
     #[test]
     fn both_final_gathers_split_through_native_4k() {
-        assert!(OVER.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(OVER.windows(2).all(|pair| pair[0].0 < pair[1].0));
         for hash in ["2dc364df5d3278b8", "940c2635dc1312f4"] {
             assert_eq!(bounded(hash), None, "{hash}");
             assert_eq!(split_flags(hash), IN_PARTS | FINAL_GATHER);
         }
-        for hash in OVER {
+        for (hash, _) in OVER {
             if !matches!(*hash, "2dc364df5d3278b8" | "940c2635dc1312f4") {
                 assert_eq!(split_flags(hash), IN_PARTS);
             }

@@ -461,6 +461,27 @@ pub fn status() -> String {
     overlay_stats().map(|s| s.status()).unwrap_or_default()
 }
 
+/// How Frame Warp stands this moment ([`crate::running`]), from why the last
+/// frame was or was not warped: in the monitor's words.
+pub(crate) fn standing() -> crate::running::State {
+    use crate::running::{State, capital};
+    use bogdy_core::i18n::text;
+    let Some(s) = overlay_stats() else { return State::Off };
+    let key = match s.state {
+        WarpState::Active => return State::On(text("menu.choice.on").to_owned()),
+        WarpState::Ready => return State::On(capital(text("perf.warp_ready"))),
+        WarpState::CalibratingMouse => return State::On(capital(text("perf.warp_calibrating"))),
+        WarpState::MissingDll => "perf.warp_missing",
+        WarpState::NgxFailed => "perf.warp_failed",
+        WarpState::BlockedByFg if !s.with_fg => "perf.warp_fg_off",
+        WarpState::BlockedByFg => "perf.warp_fg_other",
+        WarpState::DriverSetting => "perf.warp_driver",
+        WarpState::FieldRefused => "perf.warp_field",
+        WarpState::Stretched => "perf.warp_stretched",
+    };
+    State::Held(capital(text(key)))
+}
+
 // ============================================================================
 // 1. Live Raw Mouse + Controller Input Tracker & Online Camera Calibration
 // ============================================================================

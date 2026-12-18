@@ -112,6 +112,8 @@ pub mod sites;
 mod container;
 mod counted;
 mod f16native;
+#[cfg(test)]
+mod fixture_log;
 #[cfg(feature = "host")]
 pub mod host;
 mod interphigh;
@@ -119,6 +121,8 @@ mod lower;
 mod made;
 mod meshexact;
 mod own_bits;
+mod passes101;
+pub use passes101::{NAMES as PACK_101_SWITCHES, summary as pack_101_summary};
 mod postfx;
 pub use postfx::{Strips, postfx_strips_for, with_postfx_strips};
 mod rect;
@@ -134,7 +138,7 @@ use crate::{ShaderError, io, ir, resource, structure};
 
 pub use sampler::StaticSampler;
 pub use lower::{host_float_bits, host_max_wave, host_uses_wave32, set_host_max_wave, host_nvidia, set_host_nvidia};
-pub use lower::{coherent_views_enabled, host_is_intel, set_host_intel};
+pub use lower::{coherent_views_enabled, host_is_intel, lds_join, set_host_intel};
 pub use rect::rect_list_gs;
 pub use bary_gs::{barycentric_gs, reads_emulated_barycentrics};
 pub use lower::{EMULATED_BARYCENTRICS, EMULATED_CORNER, barycentrics_emulated, set_emulate_barycentrics};
@@ -366,7 +370,8 @@ pub struct HostShader {
     /// A console wave64 compute program run as two host waves of 32 that meet at a group
     /// barrier around its LDS accesses (`lower::Lower::split_lds`): the meetings made, and
     /// those left out where no LDS write can lie since the halves last met
-    /// (`lower::lds_left_out`). Zero for every other program.
+    /// (`lower::lds_left_out`; with `BOGDY_LDS_JOIN` also between writes of one constant fill and
+    /// at constant addresses apart, `lower::lds_join`). Zero for every other program.
     pub lds_meetings: [u32; 2],
     /// The tables' constant views the program reads, each one it loads from
     /// a fixed place in a table ([`SLOT_TABLES`]): root parameter, dword of

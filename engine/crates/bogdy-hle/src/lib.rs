@@ -14,6 +14,7 @@
 // VIctory Bogdy V2.1: Discord Rich Presence (VICTORY_DISCORD_PRESENCE).
 mod benchmark;
 pub mod discord;
+pub mod diskkind;
 pub mod firstperson;
 mod host;
 pub mod joinwake;

@@ -8,7 +8,8 @@
 //! None of them is part of the identity of a prepared cache (they are in the
 //! warm manifest's runtime-only list).
 //!
-//! All of them are off unless asked for (`=1`), and none lowers the picture:
+//! All of them are off unless asked for (`=1`) but the window wait (on unless
+//! `=0`, a missing barrier: [`WINDOW_WAIT`]), and none lowers the picture:
 //! they change where memory sits, when a slot is given back, which cores a
 //! background compile uses, or the residency order the system keeps under
 //! pressure. They are unit-tested; what they give in the game is not measured
@@ -35,7 +36,11 @@ pub(crate) const RESIDENCY_PRIORITY: &str = "BOGDY_NV_RESIDENCY_PRIORITY";
 /// first, on a CPU with two unequal L3 caches.
 pub(crate) const PRELOAD_L3: &str = "BOGDY_NV_PRELOAD_L3";
 /// `BOGDY_NV_WINDOW_WAIT`: what the title's culling of lit windows writes is
-/// done before the work that reads it (`crate::barriers::window_wait`).
+/// done before the work that reads it (`crate::barriers::window_wait`). The
+/// one switch of this module that is on unless turned off (v1.0.1): it is a
+/// missing barrier, not a choice, LARP made it unconditional (#142,
+/// `e06dad52`), and it costs one wait after one dispatch a frame. `0` (or
+/// another word that means no) turns it off.
 pub(crate) const WINDOW_WAIT: &str = "BOGDY_NV_WINDOW_WAIT";
 
 /// Whether `value` of a switch says yes: `1`, `on`, `true` or `yes`. Unset,
@@ -94,10 +99,21 @@ pub(crate) fn preload_l3() -> bool {
     read(&ON, PRELOAD_L3)
 }
 
-/// [`WINDOW_WAIT`].
+/// Whether `value` of a switch that is on unless turned off says no: `0`,
+/// `off`, `false` or `no`. Unset, empty or anything else keeps it on.
+pub(crate) fn opt_out(value: Option<&str>) -> bool {
+    value.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
+}
+
+/// [`WINDOW_WAIT`]: on for an NVIDIA card unless turned off.
 pub(crate) fn window_wait() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    read(&ON, WINDOW_WAIT)
+    *ON.get_or_init(|| {
+        let value = bogdy_core::switches::var(WINDOW_WAIT);
+        let on = !opt_out(value.as_deref()) && crate::vendor::is_nvidia();
+        tracing::info!(on, "NVIDIA: the window culling's writes ordered before their reads ({WINDOW_WAIT}, on unless 0)");
+        on
+    })
 }
 
 /// Every switch of this module, for the tests and the switch lists.
@@ -155,6 +171,17 @@ mod tests {
     fn should_hold_freed_slots_only_when_asked() {
         assert!(!hold_freed_views(), "the test run asks for nothing");
         assert!(!crate::slotfree::holds_freed());
+    }
+
+    #[test]
+    fn the_window_wait_is_turned_off_only_by_a_word_that_means_no() {
+        for word in ["0", "off", " OFF ", "false", "no"] {
+            assert!(opt_out(Some(word)), "{word:?}");
+        }
+        for word in ["", "1", "on", "yes", "maybe"] {
+            assert!(!opt_out(Some(word)), "{word:?}");
+        }
+        assert!(!opt_out(None), "unset keeps it on");
     }
 
     #[test]

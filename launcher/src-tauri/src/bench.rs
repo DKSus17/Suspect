@@ -19,8 +19,13 @@ pub struct Variant {
     pub name: String,
     /// The engine switches this side has and the other has not.
     pub set: BTreeMap<String, String>,
-    /// Another installed engine version ("" : the chosen one).
+    /// Another installed engine version ("" : the chosen one): "v1.0.1" is the latest installed
+    /// of "v1.0.1" and "v1.0.1-…", "=v1.0.1" that very tag ([`crate::engine::named`]).
     pub engine: String,
+    /// The build this side was fixed to when the plan was made ([`pin`]): its installed tag
+    /// and its executable's SHA-256. Every run of the side starts that file or none.
+    pub tag: String,
+    pub exe_sha256: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -30,8 +35,11 @@ pub struct Run {
     pub side: usize,
     pub session: Option<u64>,
     pub stats: Option<Stats>,
-    /// Why a finished run does not count ("crash", "short", "settings", "driver").
+    /// Why a finished run does not count ("crash", "short", "settings", "driver", "engine").
     pub excluded: String,
+    /// The engine the run started: its tag and its executable's SHA-256, read before the start.
+    pub engine: String,
+    pub exe_sha256: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -81,6 +89,28 @@ pub fn make(mut p: Plan, rounds: usize) -> Result<Plan, String> {
     Ok(p)
 }
 
+/// Fixes each side of a plan to one installed build, its tag and its executable's SHA-256,
+/// read now: a side naming an engine gets the version [`crate::engine::named`] finds, a side
+/// naming none the player's chosen one. A side already fixed is kept. True when it fixed one
+/// (a plan made before this, fixed at its next run). A version that is not there, or two
+/// sides that would start the same file with the same switches, are refused.
+pub fn pin(home: &Home, cfg: &home::Config, p: &mut Plan) -> Result<bool, String> {
+    let mut changed = false;
+    for v in p.variants.iter_mut().filter(|v| v.tag.is_empty() || v.exe_sha256.is_empty()) {
+        let found = if v.engine.is_empty() { crate::engine::chosen(home, cfg) } else { crate::engine::named(home, &v.engine) };
+        let i = found.ok_or("bench_engine_missing")?;
+        v.exe_sha256 = crate::update::sha256_file(&home.versions().join(&i.tag).join(home::ENGINE_EXE))?;
+        v.tag = i.tag;
+        changed = true;
+    }
+    if let [a, b] = p.variants.as_slice() {
+        if a.exe_sha256 == b.exe_sha256 && a.set == b.set {
+            return Err("bench_same".into());
+        }
+    }
+    Ok(changed)
+}
+
 fn file(home: &Home, id: u64) -> std::path::PathBuf {
     home.bench().join(format!("{id}.json"))
 }
@@ -123,6 +153,7 @@ pub fn extra(home: &Home, p: &Plan, run: usize) -> Extra {
         cache: (p.cache == "cold").then(|| cold_cache(home, p.id, run)),
         real_frames: true,
         label: format!("bench {} #{} {}", p.id, run + 1, ["A", "B"][p.runs[run].side.min(1)]),
+        exe_sha256: v.exe_sha256.clone(),
         ..Extra::default()
     }
 }
@@ -134,6 +165,7 @@ pub fn cold_cache(home: &Home, id: u64, run: usize) -> std::path::PathBuf {
 
 /// Notes a finished run: its stretch's numbers, or why it does not count.
 pub fn finish(home: &Home, p: &mut Plan, run: usize, s: &crate::sessions::Session) {
+    let fixed = p.variants[p.runs[run].side].exe_sha256.clone();
     let own = &p.variants[p.runs[run].side].set;
     let mut settings = s.settings.clone();
     settings.retain(|k, _| !own.contains_key(k));
@@ -145,8 +177,12 @@ pub fn finish(home: &Home, p: &mut Plan, run: usize, s: &crate::sessions::Sessio
     let stats = frametimes::stats(&frametimes::stretch(&blocks, p.skip_s, p.length_s));
     let r = &mut p.runs[run];
     r.session = Some(s.id);
+    r.engine = s.engine.clone();
+    r.exe_sha256 = s.exe_sha256.clone();
     r.excluded = if matches!(s.outcome.as_str(), "crash" | "gpu") {
         "crash"
+    } else if !fixed.is_empty() && !s.exe_sha256.eq_ignore_ascii_case(&fixed) {
+        "engine"
     } else if stats.as_ref().is_none_or(|st| st.seconds < p.length_s * 0.8) {
         "short"
     } else if s.driver != p.driver {

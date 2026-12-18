@@ -9,6 +9,9 @@ use std::path::{Path, PathBuf};
 
 /// Runs taken (the newest), and how much of each text file's end.
 const RUNS: usize = 3;
+/// Shader preparations taken (the newest): how long it took and what it reused tell why a
+/// first start was slow or hung, which a run's log alone does not.
+const PREPARATIONS: usize = 1;
 const MOST_BYTES: u64 = 2 << 20;
 /// What a run's log has beside it.
 const BESIDE: [&str; 3] = [".stdout.log", ".launch.json", ".exit.json"];
@@ -111,18 +114,26 @@ pub fn end_of(path: &Path) -> Option<String> {
     Some(if len > MOST_BYTES { text.split_once('\n').map_or(String::new(), |(_, rest)| rest.to_string()) } else { text })
 }
 
-/// The newest runs' logs of `logs` with their companions, newest first.
+/// The newest runs' logs of `logs` with their companions, newest first, then the newest
+/// preparation's.
 fn runs(logs: &Path) -> Vec<(String, PathBuf)> {
+    let mut out = newest(logs, "-runtime.log", RUNS);
+    out.extend(newest(logs, "-prepare.log", PREPARATIONS));
+    out
+}
+
+/// The `most` newest logs of `logs` whose names end in `end`, with their companions.
+fn newest(logs: &Path, end: &str, most: usize) -> Vec<(String, PathBuf)> {
     let mut all: Vec<(std::time::SystemTime, String)> = std::fs::read_dir(logs)
         .into_iter()
         .flatten()
         .flatten()
         .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.file_name().into_string().ok()?)))
-        .filter(|(_, n)| n.ends_with("-runtime.log"))
+        .filter(|(_, n)| n.ends_with(end))
         .collect();
     all.sort_by(|a, b| b.cmp(a));
     all.into_iter()
-        .take(RUNS)
+        .take(most)
         .flat_map(|(_, name)| std::iter::once(String::new()).chain(BESIDE.map(str::to_string)).map(move |end| format!("{name}{end}")))
         .map(|name| (format!("logs/{name}"), logs.join(&name)))
         .collect()
@@ -287,6 +298,7 @@ mod tests {
         let log = "start C~:\\Users\\pepe\\game by PEPE-PC mail pepe@~example.org\nERROR thread panicked at host.rs\nTOKEN=abc123\n".replace('~', "");
         std::fs::write(logs.join("20261213-runtime.log"), log).unwrap();
         std::fs::write(logs.join("20261213-runtime.log.exit.json"), "{\"ExitCode\": -1073741819}").unwrap();
+        std::fs::write(logs.join("20261213-prepare.log"), "prepare: timing 12 min\n").unwrap();
         // Not a run's own file: never taken.
         std::fs::write(logs.join("crash.dmp"), "memory").unwrap();
         std::fs::write(logs.join("SARC0001~abc"), "a save").unwrap();
@@ -301,7 +313,10 @@ mod tests {
         let zip = write(&dir.join("out"), &parts, &["PEPE-PC".to_string()], 7).unwrap();
         let entries = read(&zip);
         let names: Vec<&str> = entries.iter().map(|(n, _)| n.as_str()).collect();
-        assert_eq!(names, ["report.md", "pc.json", "launcher-config.json", "logs/20261213-runtime.log", "logs/20261213-runtime.log.exit.json", "crash.txt"]);
+        assert_eq!(
+            names,
+            ["report.md", "pc.json", "launcher-config.json", "logs/20261213-runtime.log", "logs/20261213-runtime.log.exit.json", "logs/20261213-prepare.log", "crash.txt"]
+        );
         let all: String = entries.iter().map(|(_, t)| t.as_str()).collect();
         for leak in ["pepe", "PEPE-PC", "example.org", "abc123"] {
             assert!(!all.contains(leak), "{leak}: {all}");

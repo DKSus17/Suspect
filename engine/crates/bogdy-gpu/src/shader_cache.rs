@@ -285,6 +285,12 @@ fn build() -> &'static [u8; 32] {
                 "BOGDY_SHADER_LOOP_LIMIT: translated loops stop sooner"
             );
         }
+        if bogdy_shader::emit::lds_join() {
+            tracing::info!(
+                "BOGDY_LDS_JOIN: the two halves of a split console wave meet less often around \
+                 LDS (experimental); its translations are kept apart from the plain ones"
+            );
+        }
         let mut hash = blake3::Hasher::new();
         for source in bogdy_shader::sources().iter().copied().chain([include_str!("shader_cache.rs")]) {
             hash_source_normalized(&mut hash, source);
@@ -310,18 +316,33 @@ fn build() -> &'static [u8; 32] {
         // So are the switches a translation reads: without them here a
         // run with a translator switch set is served the translations an
         // earlier run of the same executable cached with the switch unset.
-        for name in bogdy_shader::SWITCHES {
-            hash.update(name.as_bytes());
-            hash.update(b"=");
-            if let Some(value) = std::env::var_os(name) {
-                hash.update(value.as_encoded_bytes());
-            }
-            hash.update(&[0]);
+        hash_switches(&mut hash, |name| std::env::var_os(name));
+        let passes = bogdy_shader::emit::pack_101_summary();
+        if !passes.is_empty() {
+            tracing::info!(
+                ?passes,
+                "shader translation: v1.0.1 passes on; their translations are kept apart from the default ones"
+            );
         }
         // And which clean-up passes ran over the translated code.
         hash.update(&bogdy_shader::emit::shader_opt().to_le_bytes());
         *hash.finalize().as_bytes()
     })
+}
+
+/// Every switch a translation reads (`bogdy_shader::SWITCHES`) into `hash`, with the value
+/// `value` gives it (the process's own environment for [`build`]): its name, `=`, the value as
+/// set (nothing when unset) and a zero. A switch set (`BOGDY_LDS_JOIN=1`, for instance) gives
+/// other keys, so its translations are kept beside those made with it unset, never over them.
+fn hash_switches(hash: &mut blake3::Hasher, value: impl Fn(&str) -> Option<std::ffi::OsString>) {
+    for name in bogdy_shader::SWITCHES {
+        hash.update(name.as_bytes());
+        hash.update(b"=");
+        if let Some(value) = value(name) {
+            hash.update(value.as_encoded_bytes());
+        }
+        hash.update(&[0]);
+    }
 }
 
 /// The translation of a console shader container, from the cache when
@@ -969,6 +990,59 @@ mod tests {
         assert_eq!(cache.misses.load(Ordering::Relaxed), 2);
     }
 
+    /// Each v1.0.1 pass switch (and the pack that turns them on together) keys translations of
+    /// its own: turned on, it neither reads nor replaces the entries of a run without it, and
+    /// those are found unchanged when it is turned off again.
+    #[test]
+    fn pack_101_switches_keep_their_translations_apart_from_the_default_ones() {
+        use std::ffi::OsString;
+        let build_with = |set: Option<(&str, &str)>| {
+            let mut hash = blake3::Hasher::new();
+            hash.update(b"same sources and settings");
+            hash_switches(&mut hash, |name| {
+                set.filter(|&(n, _)| n == name).map(|(_, v)| OsString::from(v))
+            });
+            *hash.finalize().as_bytes()
+        };
+        let default = build_with(None);
+        // A variable the translator does not read changes no key.
+        assert_eq!(build_with(Some(("UNRELATED_VARIABLE", "1"))), default);
+        let fixture = Fixture::new("pack-101");
+        let cache = &fixture.cache;
+        let key_of = |build: &[u8; 32]| cache_key(variant_id(false), build, true, false, &[7; 32], b"container");
+        let default_key = key_of(&default);
+        let disk = cache.disk.get().unwrap();
+        let mut default_shader = shader();
+        default_shader.dxil = vec![0xde, 0xfa];
+        disk.store(&default_key, &encode(&default_key, &default_shader)).unwrap();
+        let default_path = disk.path_for(&default_key);
+        let default_bytes = std::fs::read(&default_path).unwrap();
+        let names = bogdy_shader::emit::PACK_101_SWITCHES;
+        assert!(names.contains(&"BOGDY_SHADER_PACK_101"));
+        let mut builds = vec![default];
+        for name in names {
+            assert!(bogdy_shader::SWITCHES.contains(&name), "{name} is not in the translator's switches");
+            for value in ["1", "0"] {
+                let build = build_with(Some((name, value)));
+                assert!(!builds.contains(&build), "{name}={value} shares a key");
+                builds.push(build);
+            }
+            let on_key = key_of(&build_with(Some((name, "1"))));
+            let on_path = disk.path_for(&on_key);
+            assert_ne!(on_path, default_path, "{name}");
+            // Turned on: the default entry is not served...
+            assert_eq!(cache.cached_dxil(|| on_key), None, "{name}");
+            let mut on_shader = shader();
+            on_shader.dxil = name.as_bytes().to_vec();
+            let got = cache.cached(b"container", || on_key, |_| Ok(on_shader.clone())).unwrap();
+            assert_eq!(got, on_shader);
+            // ...and its own translation does not replace it.
+            assert_eq!(std::fs::read(&default_path).unwrap(), default_bytes, "{name}");
+            assert_eq!(cache.cached_dxil(|| default_key), Some(default_shader.dxil.clone()));
+            assert_eq!(cache.cached_dxil(|| on_key), Some(on_shader.dxil));
+        }
+    }
+
     #[test]
     fn refused_lane_pairs_cannot_reuse_an_older_or_wave64_translation() {
         let fixture = Fixture::new("lane-pairs");
@@ -1020,6 +1094,52 @@ mod tests {
         }
         assert_eq!(cache.misses.load(Ordering::Relaxed), 4);
         assert_eq!(cache.hits.load(Ordering::Relaxed), 3);
+        assert_eq!(fixture.failures(), 0);
+    }
+
+    /// `BOGDY_LDS_JOIN` is a translator switch: set, it gives the translator another identity
+    /// ([`build`] through [`hash_switches`]), so other keys and other files. A translation made
+    /// with it on lands beside the plain one and leaves that one as it was; with it unset again
+    /// the plain one is served, with no new translation.
+    #[test]
+    fn the_lds_join_switch_keeps_its_translations_apart() {
+        assert!(bogdy_shader::SWITCHES.contains(&"BOGDY_LDS_JOIN"));
+        let build = |join: Option<&str>| {
+            let mut hash = blake3::Hasher::new();
+            hash_switches(&mut hash, |name| {
+                join.filter(|_| name == "BOGDY_LDS_JOIN").map(Into::into)
+            });
+            *hash.finalize().as_bytes()
+        };
+        let (unset, on, zero) = (build(None), build(Some("1")), build(Some("0")));
+        assert_ne!(unset, on);
+        // (`0` is off, but as set it has keys of its own too)
+        assert_ne!(unset, zero);
+        assert_ne!(on, zero);
+        let key = |build: [u8; 32]| {
+            move || cache_key(variant_id(false), &build, true, false, &[7; 32], b"container")
+        };
+        assert_ne!(key(unset)(), key(on)());
+
+        let fixture = Fixture::new("lds-join");
+        let cache = &fixture.cache;
+        let disk = cache.disk.get().unwrap();
+        let (plain_path, joined_path) = (disk.path_for(&key(unset)()), disk.path_for(&key(on)()));
+        assert_ne!(plain_path, joined_path);
+        let plain = shader();
+        let mut joined = shader();
+        joined.dxil = vec![5, 6, 7];
+        joined.lds_meetings = [1, 3];
+        cache.cached(b"container", key(unset), |_| Ok(plain.clone())).unwrap();
+        let before = std::fs::read(&plain_path).unwrap();
+        assert_eq!(cache.cached_dxil(key(on)), None);
+        let made = cache.cached(b"container", key(on), |_| Ok(joined.clone())).unwrap();
+        assert_eq!(made, joined);
+        assert_eq!(std::fs::read(&plain_path).unwrap(), before);
+        assert_eq!(cache.cached_dxil(key(unset)), Some(plain.dxil.clone()));
+        assert_eq!(cache.cached_dxil(key(on)), Some(joined.dxil.clone()));
+        let again = cache.cached(b"container", key(unset), |_| panic!("expected the plain one"));
+        assert_eq!(again.unwrap(), plain);
         assert_eq!(fixture.failures(), 0);
     }
 

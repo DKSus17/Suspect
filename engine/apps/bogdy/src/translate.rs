@@ -342,7 +342,8 @@ pub fn run(
     );
     println!(
         "LDS meetings {} compute programs whose console waves are two host waves meeting around their \
-         LDS accesses: {} meetings made, {} left out where no LDS write lies since they met (listed with --list)",
+         LDS accesses: {} meetings made, {} left out where no LDS write lies since they met, with \
+         BOGDY_LDS_JOIN also where nothing since needs them (listed with --list)",
         t.lds_split, t.lds_meetings[0], t.lds_meetings[1]
     );
     let [_, refused, untranslated] = shader_replace::counts();

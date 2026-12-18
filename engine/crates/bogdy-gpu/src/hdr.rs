@@ -83,6 +83,21 @@ pub fn status() -> String {
     }
 }
 
+/// How HDR stands this moment ([`crate::running`]): on where the output is
+/// HDR10; held where it was asked on and Windows' HDR is off on the display.
+/// Automatic on an SDR display is not asked for: off.
+pub(crate) fn standing() -> crate::running::State {
+    use crate::running::State;
+    use bogdy_core::i18n::{format, text};
+    if hdr_active() {
+        State::On(format("running.hdr_on", &[&format_args!("{:.0}", paper_white())]))
+    } else if hdr_enabled() && !hdr_auto() {
+        State::Held(text("running.why.hdr_windows").to_owned())
+    } else {
+        State::Off
+    }
+}
+
 /// SDR UI paper white brightness in nits on an HDR10 output (`BOGDY_HDR_PAPER_WHITE`, 80..=500, default 150).
 pub fn paper_white() -> f32 {
     static NITS: OnceLock<f32> = OnceLock::new();

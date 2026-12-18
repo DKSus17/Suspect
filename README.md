@@ -1,6 +1,6 @@
-# VIctory Suspect · NVIDIA Edition · v1.0.0
+# VIctory Suspect · NVIDIA Edition · v1.0.1
 
-[Download v1.0.0 launcher](https://github.com/DKSus17/VIctory-Suspect/releases/download/v1.0.0/VIctory-Suspect-Launcher.exe) · [All releases](https://github.com/DKSus17/VIctory-Suspect/releases) · [Patreon](https://www.patreon.com/suspectproject)
+[Download v1.0.1 launcher](https://github.com/DKSus17/VIctory-Suspect/releases/download/v1.0.1/VIctory-Suspect-Launcher.exe) · [All releases](https://github.com/DKSus17/VIctory-Suspect/releases) · [Patreon](https://www.patreon.com/suspectproject)
 
 [v1.0.1 · main](https://github.com/DKSus17/VIctory-Suspect/tree/main) · [v1.0.0 · release/v1.0.0](https://github.com/DKSus17/VIctory-Suspect/tree/release/v1.0.0)
 

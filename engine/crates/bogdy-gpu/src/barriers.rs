@@ -1837,8 +1837,8 @@ fn window_waits(on: bool, hash: &str) -> Option<Global> {
     })
 }
 
-/// [`window_waits`] recorded into `list` after a dispatch. Off unless
-/// `BOGDY_NV_WINDOW_WAIT=1` on an NVIDIA card (`crate::nvonly`).
+/// [`window_waits`] recorded into `list` after a dispatch. On an NVIDIA
+/// card unless `BOGDY_NV_WINDOW_WAIT=0` (`crate::nvonly`).
 pub(crate) fn window_wait(list: &HostList, hash: &str) {
     let Some(global) = window_waits(crate::nvonly::window_wait(), hash) else { return };
     #[cfg(feature = "diagnostics")]

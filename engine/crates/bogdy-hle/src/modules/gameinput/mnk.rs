@@ -1519,6 +1519,22 @@ pub fn prompt_mode() -> PromptMode {
     })
 }
 
+/// The prompts of this start: a fixed `BOGDY_PROMPTS` (xbox/off, playstation, keys) wins;
+/// otherwise the saved choice of F10's row (`saved`, read only then; a missing one is auto).
+/// `BOGDY_PROMPTS=auto` no longer hides that choice, because launchers up to v1.0.1 set it at
+/// every start and a saved "playstation" was never used; `env_auto_wins`
+/// (`BOGDY_PROMPTS_ENV_WINS=1`) lets it override the file again, as before.
+pub fn prompts_at_start(env: Option<&str>, env_auto_wins: bool, saved: impl FnOnce() -> PromptMode) -> PromptMode {
+    match env.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+        Some("0" | "off" | "xbox" | "none") => PromptMode::Xbox,
+        Some("playstation" | "ps" | "dualsense") => PromptMode::PlayStation,
+        Some("keys" | "keycaps" | "keyboard" | "kb") => PromptMode::Keys,
+        Some("auto") if env_auto_wins => PromptMode::Auto,
+        // "auto", unset or unknown: the saved choice.
+        _ => saved(),
+    }
+}
+
 pub(crate) fn set_prompt_mode(mode: PromptMode) -> Result<PathBuf, String> {
     mutate_key("Prompts", &[], mode.as_str())
 }
@@ -3015,6 +3031,28 @@ pub(crate) fn window_message(hwnd: *mut std::ffi::c_void, message: u32, wparam: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Discord, 18 December: PlayStation icons chosen in F10 stayed Xbox, because the launcher
+    /// sent BOGDY_PROMPTS=auto at every start. The saved choice now wins over auto; a fixed value
+    /// still wins over the file; BOGDY_PROMPTS_ENV_WINS=1 brings back auto over the file.
+    #[test]
+    fn should_use_the_icons_chosen_in_f10_over_auto_from_the_environment() {
+        use PromptMode::{Auto, Keys, PlayStation, Xbox};
+        let ps = || PlayStation;
+        for env in [None, Some("auto"), Some(" AUTO "), Some("nonsense"), Some("")] {
+            assert_eq!(prompts_at_start(env, false, ps), PlayStation, "{env:?}");
+        }
+        assert_eq!(prompts_at_start(Some("auto"), true, ps), Auto);
+        assert_eq!(prompts_at_start(None, true, ps), PlayStation, "the switch alone changes nothing");
+        assert_eq!(prompts_at_start(Some("xbox"), false, ps), Xbox);
+        assert_eq!(prompts_at_start(Some("off"), false, ps), Xbox);
+        assert_eq!(prompts_at_start(Some("keys"), false, ps), Keys);
+        assert_eq!(prompts_at_start(Some("dualsense"), false, || Xbox), PlayStation);
+        // Never touched: the default and a missing file are auto, as before.
+        assert_eq!(prompts_at_start(Some("auto"), false, PromptMode::default), Auto);
+        // The file is read only when the environment does not decide.
+        assert_eq!(prompts_at_start(Some("ps"), false, || unreachable!()), PlayStation);
+    }
 
     /// Issue #180: on the radio wheel W/A/S/D point the right stick and let
     /// the left stick and the triggers go; with none held the pad is kept.

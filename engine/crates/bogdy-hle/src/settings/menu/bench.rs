@@ -279,7 +279,8 @@ fn result_help(s: &State, i: usize) -> Help {
         name: r.get("scene").shown(),
         facts: [
             "avg_fps", "min_fps", "low_1pct_fps", "low_01pct_fps", "p95_ms", "p99_ms", "over_60fps_budget_pct", "frames_over_50_ms",
-            "vram_peak_mb", "gpu_busy_estimate_ms", "internal_resolution", "profile", "version", "commit",
+            "hitches_100ms_per_min", "freezes_500ms", "seconds_left_out", "vram_peak_mb", "gpu_busy_estimate_ms",
+            "internal_resolution", "profile", "version", "commit",
         ]
         .map(fact)
         .into(),

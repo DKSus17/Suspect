@@ -1311,11 +1311,78 @@ pub fn reflex(blake3_hex: &str, base: usize) {
 static GLOBAL_TABLE_BINDS: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
 static GLOBAL_TABLE_WRITTEN: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
 static GLOBAL_TABLE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// With `BOGDY_LOCK_SHARD` (LMB `LARP_LOCK_SHARD`): a lock per block, each
+/// on its own cache line, in place of the one above.
+#[repr(align(64))]
+struct AlignedMutex(std::sync::Mutex<()>);
+static GLOBAL_TABLE_SHARDS: [AlignedMutex; 64] = [const { AlignedMutex(std::sync::Mutex::new(())) }; 64];
 static GLOBAL_TABLE_COUNTS: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
 thread_local! {
     /// This thread is inside a bind that holds the lock (a block's setter
     /// may bind another block).
     static GLOBAL_TABLE_INSIDE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The blocks whose lock this thread holds (`BOGDY_LOCK_SHARD`): a
+    /// setter that binds its own block again takes no lock.
+    static HELD_GLOBAL_SHARDS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// `BOGDY_LOCK_SHARD` (on; `0` = the one lock, as in 1.0.0): a lock per
+/// global block instead of one for them all, after LMB v0.7.0
+/// (`LARP_LOCK_SHARD`, on there). Two threads still never rewrite the same
+/// block's table at once; two blocks' tables are rewritten side by side.
+fn lock_shard_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = crate::titlesync::default_on(std::env::var("BOGDY_LOCK_SHARD").ok().as_deref());
+        tracing::info!(on, "global tables: a lock per block (BOGDY_LOCK_SHARD; 0 = one lock for all)");
+        on
+    })
+}
+
+/// Clears this thread's bit of a block's lock when the bind returns.
+struct ShardMaskGuard {
+    bit: u64,
+}
+
+impl Drop for ShardMaskGuard {
+    fn drop(&mut self) {
+        let _ = HELD_GLOBAL_SHARDS.try_with(|m| m.set(m.get() & !self.bit));
+    }
+}
+
+/// Whether block `index`'s byte says its table is written this frame. The
+/// byte is set after the last entry: what is read after it is the table.
+#[inline]
+fn global_block_written(index: usize) -> bool {
+    let written = index < GLOBAL_TABLE_WRITTEN[1].load(Ordering::Relaxed)
+        // SAFETY: the title's array of a byte per block, in its image.
+        && unsafe { ((GLOBAL_TABLE_WRITTEN[0].load(Ordering::Relaxed) + index) as *const u8).read_volatile() } & 1 != 0;
+    if written {
+        std::sync::atomic::fence(Ordering::Acquire);
+    }
+    written
+}
+
+/// Take block lock `lock`, counting a wait (`crate::titlesync`).
+fn take_table_lock(lock: &'static std::sync::Mutex<()>) -> std::sync::MutexGuard<'static, ()> {
+    match lock.try_lock() {
+        Ok(held) => held,
+        Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => {
+            let waited = GLOBAL_TABLE_COUNTS[1].fetch_add(1, Ordering::Relaxed) + 1;
+            if waited.is_power_of_two() {
+                tracing::debug!(
+                    "global tables: a frame's first bind found another thread in one {waited} times so far, of {} \
+                     first binds",
+                    GLOBAL_TABLE_COUNTS[0].load(Ordering::Relaxed) + 1
+                );
+            }
+            let began = std::time::Instant::now();
+            let held = lock.lock().unwrap_or_else(|e| e.into_inner());
+            crate::titlesync::COUNTS.table_waited(began.elapsed());
+            held
+        }
+    }
 }
 
 /// In place of `desc_global_table_bind_gfx_q(context, block)` and
@@ -1334,43 +1401,76 @@ thread_local! {
 /// every rewrite; the layer reads them as each draw is recorded
 /// (`bogdy_gpu` `table_lists`), where a draw on one thread met another
 /// thread's rewrite and read that entry as null for one frame.
+///
+/// `BOGDY_LOCK_SHARD` (LMB `global_table_bound_with_mode`): the lock is the
+/// block's own, so threads that bind different blocks first in a frame no
+/// longer wait for each other. Only for a build of at most 64 blocks (the
+/// retail one has 62): each block then has a lock of its own. A setter's
+/// bind of another block takes that block's lock too; a cycle of such binds
+/// would recurse in the title itself (a block's byte is set only after its
+/// rewrite), so threads take block locks in one order.
+fn global_table_bound_with_mode(
+    sharded: bool,
+    index: usize,
+    context: u64,
+    block: u64,
+    original: extern "system" fn(u64, u64) -> u64,
+) -> u64 {
+    let block_count = GLOBAL_TABLE_WRITTEN[1].load(Ordering::Relaxed);
+    if !sharded || block_count > 64 || index >= 64 {
+        if global_block_written(index) || GLOBAL_TABLE_INSIDE.get() {
+            return original(context, block);
+        }
+        let held = take_table_lock(&GLOBAL_TABLE_LOCK);
+        GLOBAL_TABLE_COUNTS[0].fetch_add(1, Ordering::Relaxed);
+        crate::titlesync::COUNTS.table_locked();
+        // Lists written down (`BOGDY_DEFER_LISTS`): the tables the rewrite writes
+        // are kept from the draws being translated until it ends. Under the lock
+        // above: one rewrite at a time takes the tables' locks. Not again
+        // inside a block lock's rewrite on this thread (that hold covers it).
+        let drained = if HELD_GLOBAL_SHARDS.get() == 0 { bogdy_hle::thin_drain() } else { None };
+        GLOBAL_TABLE_INSIDE.set(true);
+        let result = original(context, block);
+        GLOBAL_TABLE_INSIDE.set(false);
+        drop(drained);
+        drop(held);
+        return result;
+    }
+    if global_block_written(index) {
+        return original(context, block);
+    }
+    let bit = 1u64 << index;
+    let held_mask = HELD_GLOBAL_SHARDS.get();
+    if held_mask & bit != 0 {
+        return original(context, block);
+    }
+    let held = take_table_lock(&GLOBAL_TABLE_SHARDS[index].0);
+    // Another thread may have written it while this one waited.
+    if global_block_written(index) {
+        drop(held);
+        return original(context, block);
+    }
+    GLOBAL_TABLE_COUNTS[0].fetch_add(1, Ordering::Relaxed);
+    crate::titlesync::COUNTS.table_locked();
+    // Lists written down: only the outermost rewrite on this thread keeps
+    // the tables from the draws (a nested one's tables join its hold, which
+    // ends when the outermost bind returns). Two threads' rewrites take the
+    // locks of different blocks' tables.
+    let drained = if held_mask == 0 && !GLOBAL_TABLE_INSIDE.get() { bogdy_hle::thin_drain() } else { None };
+    HELD_GLOBAL_SHARDS.set(held_mask | bit);
+    let mask_guard = ShardMaskGuard { bit };
+    let result = original(context, block);
+    drop(mask_guard);
+    drop(drained);
+    drop(held);
+    result
+}
+
 fn global_table_bound<const N: usize>(context: u64, block: u64) -> u64 {
     // SAFETY: the function as it was, two integer arguments.
     let original: extern "system" fn(u64, u64) -> u64 =
         unsafe { std::mem::transmute(GLOBAL_TABLE_BINDS[N].load(Ordering::Acquire)) };
-    let index = block as u32 as usize;
-    let written = index < GLOBAL_TABLE_WRITTEN[1].load(Ordering::Relaxed)
-        // SAFETY: the title's array of a byte per block, in its image.
-        && unsafe { ((GLOBAL_TABLE_WRITTEN[0].load(Ordering::Relaxed) + index) as *const u8).read_volatile() } & 1 != 0;
-    if written || GLOBAL_TABLE_INSIDE.get() {
-        return original(context, block);
-    }
-    let held = match GLOBAL_TABLE_LOCK.try_lock() {
-        Ok(held) => held,
-        Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
-        Err(std::sync::TryLockError::WouldBlock) => {
-            let waited = GLOBAL_TABLE_COUNTS[1].fetch_add(1, Ordering::Relaxed) + 1;
-            if waited.is_power_of_two() {
-                tracing::debug!(
-                    "global tables: a frame's first bind found another thread in one {waited} times so far, of {} \
-                     first binds",
-                    GLOBAL_TABLE_COUNTS[0].load(Ordering::Relaxed) + 1
-                );
-            }
-            GLOBAL_TABLE_LOCK.lock().unwrap_or_else(|e| e.into_inner())
-        }
-    };
-    GLOBAL_TABLE_COUNTS[0].fetch_add(1, Ordering::Relaxed);
-    // Lists written down (`BOGDY_DEFER_LISTS`): the tables the rewrite writes
-    // are kept from the draws being translated until it ends. Under the lock
-    // above: one rewrite at a time takes the tables' locks.
-    let drained = bogdy_hle::thin_drain();
-    GLOBAL_TABLE_INSIDE.set(true);
-    let result = original(context, block);
-    GLOBAL_TABLE_INSIDE.set(false);
-    drop(drained);
-    drop(held);
-    result
+    global_table_bound_with_mode(lock_shard_enabled(), block as u32 as usize, context, block, original)
 }
 
 extern "system" fn global_table_bound_gfx(context: u64, block: u64) -> u64 {
@@ -1393,6 +1493,11 @@ pub fn global_tables(blake3_hex: &str, base: usize) {
     };
     GLOBAL_TABLE_WRITTEN[0].store(base + tables.written, Ordering::Relaxed);
     GLOBAL_TABLE_WRITTEN[1].store(tables.blocks, Ordering::Relaxed);
+    // Read before the title runs; said once.
+    if lock_shard_enabled() && tables.blocks > 64 {
+        tracing::warn!(blocks = tables.blocks, "global tables: more than 64 blocks, one lock for all (BOGDY_LOCK_SHARD)");
+    }
+    crate::titlesync::start_report();
     let binds = [
         ("desc_global_table_bind_gfx_q", global_table_bound_gfx as *const () as usize),
         ("desc_global_table_bind_compute_q", global_table_bound_compute as *const () as usize),
@@ -2976,6 +3081,135 @@ pub fn population(blake3_hex: &str, base: usize) {
     }
     bogdy_hle::population::mark_hooked(crowd_ok, traffic_ok);
     bogdy_hle::population::set_hook_targets(&HOOK_CROWD_CAP, &HOOK_CROWD, &HOOK_TRAFFIC);
+}
+
+#[cfg(test)]
+mod global_table_tests {
+    use super::*;
+    use std::sync::atomic::AtomicU32;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    // The tests share the table statics and time a wait: one at a time
+    // (`crate::titlesync::timed_test`), and not beside a stress test.
+
+    fn with_blocks<T>(written: &[u8], blocks: usize, f: impl FnOnce() -> T) -> T {
+        GLOBAL_TABLE_WRITTEN[0].store(written.as_ptr() as usize, Ordering::Relaxed);
+        GLOBAL_TABLE_WRITTEN[1].store(blocks, Ordering::Relaxed);
+        let result = f();
+        GLOBAL_TABLE_WRITTEN[1].store(0, Ordering::Relaxed);
+        result
+    }
+
+    // LMB v0.7.0 `sharded_global_table_reentrant_same_and_distinct_shards_do_not_deadlock`.
+    #[test]
+    fn sharded_global_table_reentrant_same_and_distinct_shards_do_not_deadlock() {
+        let _serial = crate::titlesync::timed_test();
+        extern "system" fn leaf(_c: u64, b: u64) -> u64 {
+            b.wrapping_add(1)
+        }
+        extern "system" fn nested_same_and_other(c: u64, b: u64) -> u64 {
+            let same = global_table_bound_with_mode(true, b as usize, c, b, leaf);
+            let other = global_table_bound_with_mode(true, 11, c, 11, leaf);
+            same + other
+        }
+        let written = [0u8; 128];
+        with_blocks(&written, 62, || {
+            let r = global_table_bound_with_mode(true, 7, 0, 7, nested_same_and_other);
+            assert_eq!(r, 8 + 12);
+            assert_eq!(HELD_GLOBAL_SHARDS.get(), 0);
+        });
+        // Builds with more than 64 blocks fall back to the one lock.
+        with_blocks(&written, 128, || {
+            assert_eq!(global_table_bound_with_mode(true, 7, 0, 7, leaf), 8);
+            assert!(!GLOBAL_TABLE_INSIDE.get());
+        });
+    }
+
+    static ENTERED: std::sync::Mutex<Option<mpsc::Sender<u64>>> = std::sync::Mutex::new(None);
+    static RELEASE: std::sync::Mutex<Option<mpsc::Receiver<()>>> = std::sync::Mutex::new(None);
+    static INSIDE_NOW: AtomicU32 = AtomicU32::new(0);
+    static MOST_INSIDE: AtomicU32 = AtomicU32::new(0);
+
+    /// A rewrite that says it began, then waits to be let go (block 3), or
+    /// returns at once (others); both count who is inside at once.
+    extern "system" fn held_rewrite(_c: u64, b: u64) -> u64 {
+        let now = INSIDE_NOW.fetch_add(1, Ordering::SeqCst) + 1;
+        MOST_INSIDE.fetch_max(now, Ordering::SeqCst);
+        if let Some(tx) = ENTERED.lock().unwrap().as_ref() {
+            let _ = tx.send(b);
+        }
+        if b == 3 {
+            let rx = RELEASE.lock().unwrap().take();
+            if let Some(rx) = rx {
+                let _ = rx.recv_timeout(Duration::from_secs(10));
+            }
+        }
+        INSIDE_NOW.fetch_sub(1, Ordering::SeqCst);
+        b
+    }
+
+    /// Thread one rewrites block 3 and stays inside; thread two binds block
+    /// `other` first in the frame. Returns whether thread two got inside
+    /// while thread one was.
+    fn second_gets_in_while_first_rewrites(sharded: bool, other: u64) -> bool {
+        let written = Box::leak(Box::new([0u8; 64]));
+        GLOBAL_TABLE_WRITTEN[0].store(written.as_ptr() as usize, Ordering::Relaxed);
+        GLOBAL_TABLE_WRITTEN[1].store(62, Ordering::Relaxed);
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        *ENTERED.lock().unwrap() = Some(entered_tx);
+        *RELEASE.lock().unwrap() = Some(release_rx);
+        INSIDE_NOW.store(0, Ordering::SeqCst);
+        MOST_INSIDE.store(0, Ordering::SeqCst);
+        let first = std::thread::spawn(move || global_table_bound_with_mode(sharded, 3, 0, 3, held_rewrite));
+        assert_eq!(entered_rx.recv_timeout(Duration::from_secs(10)), Ok(3));
+        let second = std::thread::spawn(move || global_table_bound_with_mode(sharded, other as usize, 0, other, held_rewrite));
+        let got_in = entered_rx.recv_timeout(Duration::from_millis(300)).is_ok();
+        release_tx.send(()).unwrap();
+        assert_eq!(first.join().unwrap(), 3);
+        assert_eq!(second.join().unwrap(), other);
+        *ENTERED.lock().unwrap() = None;
+        GLOBAL_TABLE_WRITTEN[1].store(0, Ordering::Relaxed);
+        got_in
+    }
+
+    #[test]
+    fn with_a_lock_per_block_two_blocks_are_rewritten_side_by_side() {
+        let _serial = crate::titlesync::timed_test();
+        assert!(second_gets_in_while_first_rewrites(true, 4));
+        assert_eq!(MOST_INSIDE.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn with_one_lock_a_second_block_waits_for_the_first() {
+        let _serial = crate::titlesync::timed_test();
+        assert!(!second_gets_in_while_first_rewrites(false, 4));
+        assert_eq!(MOST_INSIDE.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn with_a_lock_per_block_the_same_block_still_waits() {
+        let _serial = crate::titlesync::timed_test();
+        assert!(!second_gets_in_while_first_rewrites(true, 3));
+        assert_eq!(MOST_INSIDE.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_written_block_is_bound_without_its_lock() {
+        let _serial = crate::titlesync::timed_test();
+        extern "system" fn leaf(_c: u64, b: u64) -> u64 {
+            b
+        }
+        let mut written = [0u8; 64];
+        written[9] = 1;
+        with_blocks(&written, 62, || {
+            let held = GLOBAL_TABLE_SHARDS[9].0.lock().unwrap();
+            // Would wait forever for the lock held above if it took it.
+            assert_eq!(global_table_bound_with_mode(true, 9, 0, 9, leaf), 9);
+            drop(held);
+        });
+    }
 }
 
 #[cfg(test)]

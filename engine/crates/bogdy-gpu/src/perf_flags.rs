@@ -14,6 +14,12 @@ pub(crate) fn env_bool(cell: &OnceLock<bool>, var: &str, label: &str) -> bool {
     })
 }
 
+/// [`flag_on`] of the environment variable `var`, not said in the log: for a
+/// switch its caller says with others in one line.
+pub(crate) fn default_on(var: &str) -> bool {
+    flag_on(std::env::var_os(var).as_deref())
+}
+
 /// Whether a flag's value leaves its optimization on: unset, or anything but
 /// `0` / `off`. The value is trimmed first: `set BOGDY_UPLOAD_ARENA_SHARED=0 ` in a
 /// `.cmd` keeps the space, and the switch must still turn the path off.
@@ -112,6 +118,26 @@ pub(crate) fn cut_input_views() -> bool {
     *ON.get_or_init(|| {
         let on = opt_in_env("BOGDY_CUT_INPUT_VIEWS");
         tracing::info!(on, "perf: vertex and index views cut to their host copy (BOGDY_CUT_INPUT_VIEWS, opt-in)");
+        on
+    })
+}
+
+/// The indirect dispatches of the programs that can ask more than 65,535
+/// groups in one dimension run in as many parts as the largest picture can
+/// fill, one part being the title's record as it made it, with no clamp and no
+/// wait for one (`crate::indirect::parts_of`), in place of four always
+/// (`BOGDY_SMART_SPLIT`, opt-in, default off). From Mandy 1ea657128, after
+/// LARP More Better's `LARP_SMART_SPLIT` (NOTICE.md).
+#[inline]
+pub(crate) fn smart_split() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = opt_in_env("BOGDY_SMART_SPLIT");
+        tracing::info!(
+            on,
+            "perf: large indirect dispatches in as many parts as the largest picture fills, one as the title made it \
+             (BOGDY_SMART_SPLIT, opt-in; off: four parts always)"
+        );
         on
     })
 }

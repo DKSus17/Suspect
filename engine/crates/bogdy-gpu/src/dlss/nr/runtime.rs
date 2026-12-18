@@ -14,23 +14,13 @@ const NO_NGX: &str = "The NVIDIA NGX core is unavailable";
 const NOT_LOCAL: &str = "Use absolute local NGX model folders without redirects";
 const UNVERIFIED: &str = "Cannot verify all local copies of nvngx_dlssnr.dll";
 
-fn supported(vendor: u32, wine: bool, name: &str) -> bool {
-    if vendor != 0x10de || wine {
-        return false;
-    }
-    let name = name.to_ascii_uppercase();
-    let mut parts = name.trim_end_matches('\0').split_ascii_whitespace();
-    if !parts.any(|word| word == "GEFORCE") || parts.next() != Some("RTX") {
-        return false;
-    }
-    let Some(model) = parts.next() else {
-        return false;
-    };
-    let digits = model
-        .strip_suffix("TI")
-        .or_else(|| model.strip_suffix('D'))
-        .unwrap_or(model);
-    matches!(digits.as_bytes(), [b'5', b'0', b'1'..=b'9', b'0'..=b'9'])
+/// Whether NGX is worth asking on the selected adapter: an NVIDIA card with
+/// tensor cores (Turing and newer, RTX 20 to 50), on Windows. Nothing is
+/// concluded from the name beyond that: whether the feature is offered is
+/// NGX's own answer (`DLSSNR.Available`), then the driver's when the feature
+/// is made, and both are logged with their values.
+fn worth_asking(vendor: u32, device: u32, wine: bool, name: &str) -> bool {
+    vendor == 0x10de && !wine && crate::vendor::nv_arch(device, name.trim_end_matches('\0')) != crate::vendor::NvArch::Older
 }
 
 fn drive_letter(path: &Path) -> Option<u8> {
@@ -252,9 +242,15 @@ fn probe(ngx: &Ngx) -> Result<(), &'static str> {
         params,
         layout: ngx.layout,
     };
-    let result = capability(
-        map.get_i32(c"DLSSNR.Available"),
-        map.get_i32(c"DLSSNR.NeedsUpdatedDriver"),
+    let available = map.get_i32(c"DLSSNR.Available");
+    let needs_driver = map.get_i32(c"DLSSNR.NeedsUpdatedDriver");
+    let result = capability(available, needs_driver);
+    tracing::info!(
+        ?available,
+        ?needs_driver,
+        arch = ?crate::vendor::nvidia_arch(),
+        offered = result.is_ok(),
+        "DLSS neural rendering: NGX's capability answer"
     );
     // SAFETY: release the private map once, under the same NGX lock.
     unsafe { (ngx.destroy)(params) };
@@ -269,12 +265,13 @@ pub(super) fn check(host: &Host) -> Result<(), &'static str> {
             let desc = host
                 .nr_adapter()
                 .ok_or("Cannot identify the selected GPU")?;
-            if !supported(
+            if !worth_asking(
                 desc.VendorId,
+                desc.DeviceId,
                 crate::host::on_wine(),
                 &String::from_utf16_lossy(&desc.Description),
             ) {
-                return Err("Requires a GeForce RTX 50 GPU on Windows");
+                return Err("Needs an NVIDIA RTX card on Windows");
             }
             let ngx = crate::dlss::ngx().ok_or(NO_NGX)?;
             let exe = std::env::current_exe().map_err(|_| "Cannot locate the program folder")?;
@@ -294,26 +291,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn selected_adapter_must_be_native_geforce_50() {
-        for name in [
-            "NVIDIA GeForce RTX 5090 Laptop GPU",
-            "GeForce RTX 5070 Ti",
-            "NVIDIA GeForce RTX 5080\0",
+    fn every_rtx_card_on_windows_is_asked_and_nothing_else() {
+        for (device, name) in [
+            (0x2b85, "NVIDIA GeForce RTX 5090 Laptop GPU"),
+            (0x2684, "NVIDIA GeForce RTX 4090"),
+            (0x2484, "NVIDIA GeForce RTX 3070"),
+            (0x1e87, "NVIDIA GeForce RTX 2080\0"),
+            (0, "GeForce RTX 5070 Ti"),
+            (0, "NVIDIA RTX 5000 Ada Generation"),
         ] {
-            assert!(supported(0x10de, false, name));
-            assert!(!supported(0x10de, true, name));
-            assert!(!supported(0x1002, false, name));
-            assert!(!supported(0x8086, false, name));
+            assert!(worth_asking(0x10de, device, false, name), "{name}");
+            assert!(!worth_asking(0x10de, device, true, name), "{name} under Wine");
+            assert!(!worth_asking(0x1002, device, false, name));
+            assert!(!worth_asking(0x8086, device, false, name));
         }
-        for name in [
-            "NVIDIA GeForce RTX 4090",
-            "GeForce RTX 3070",
-            "RTX 5000 Ada",
-            "GeForce RTX 5000",
-            "GeForce RTX 50900",
-            "",
-        ] {
-            assert!(!supported(0x10de, false, name));
+        for (device, name) in [(0x1b80, "NVIDIA GeForce GTX 1080"), (0, "NVIDIA GeForce GTX 1060"), (0, "")] {
+            assert!(!worth_asking(0x10de, device, false, name), "{name}");
         }
     }
 

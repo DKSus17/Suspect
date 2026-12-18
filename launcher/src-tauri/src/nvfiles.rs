@@ -24,6 +24,10 @@ const fn pin(entry: &'static str, name: &'static str, size: u64, sha256: &'stati
     Pinned { entry, name, size, sha256 }
 }
 
+/// NVIDIA's own release page of the SDK whose files are pinned in [`FILES`] (as in the public
+/// README). The launcher only opens it in the player's browser when they ask; it downloads nothing.
+pub const SDK_PAGE: &str = "https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16";
+
 /// NVIDIA Streamline SDK 2.14.16 (`streamline-2.14.16.zip`) and the DLSS files in it.
 pub const FILES: &[Pinned] = &[
     pin("bin/x64/nvngx_dlss.dll", "dlss/nvngx_dlss.dll", 58_956_912, "d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e"),
@@ -40,17 +44,41 @@ pub const FILES: &[Pinned] = &[
     pin("bin/x64/nvngx_dlssd.dll", "dlss/nvngx_dlssd.dll", 48_343_664, "b49435ae346f227feafe7bbe937d88277ea0ee7323975ec06488f377fdb46cee"),
 ];
 
+/// NVIDIA's files no version needs, taken like the others (by size and SHA-256) when the place
+/// given has them, and never counted as missing. The owner gave these copies, signed by NVIDIA
+/// Corporation; the engine checks that signature again before it uses them.
+pub const EXTRA: &[Pinned] = &[
+    // DLSS 5 (neural rendering) model 310.9.16.0, not in the Streamline SDK.
+    pin("nvngx_dlssnr.dll", "dlss/nvngx_dlssnr.dll", 266_424_944, "2bc19bc09a7b89dd44f73e2ac0108fcc586e2154bdd0830f242f4f040e28789f"),
+];
+
 #[derive(Serialize, Debug, Default, PartialEq)]
 pub struct State {
     pub present: usize,
     pub total: usize,
     pub missing: Vec<&'static str>,
+    /// The DLSS 5 model is where the engine looks ([`neural_model`]).
+    pub model: bool,
+}
+
+fn there(version: &Path, p: &Pinned) -> bool {
+    std::fs::metadata(version.join(p.name)).is_ok_and(|m| m.len() == p.size)
 }
 
 /// By name and size (the SHA-256 was checked when they were put there).
 pub fn state(version: &Path) -> State {
-    let missing: Vec<&str> = FILES.iter().filter(|p| !std::fs::metadata(version.join(p.name)).is_ok_and(|m| m.len() == p.size)).map(|p| p.name).collect();
-    State { present: FILES.len() - missing.len(), total: FILES.len(), missing }
+    let missing: Vec<&str> = FILES.iter().filter(|p| !there(version, p)).map(|p| p.name).collect();
+    State { present: FILES.len() - missing.len(), total: FILES.len(), missing, model: neural_model(version) }
+}
+
+/// NVIDIA's DLSS 5 model, which neither the Streamline SDK nor this project brings. The engine
+/// looks for it beside its program and in `dlss`, and uses it only when NVIDIA's signature on it
+/// is valid, which it checks itself at start (`engine/crates/bogdy-gpu/src/dlss/nr.rs`).
+pub const NEURAL_MODEL: &str = "nvngx_dlssnr.dll";
+
+/// Whether a version has the DLSS 5 model where the engine looks. Only its presence is seen here.
+pub fn neural_model(version: &Path) -> bool {
+    [version.join("dlss").join(NEURAL_MODEL), version.join(NEURAL_MODEL)].iter().any(|p| p.is_file())
 }
 
 /// Where the pinned files can be read: a ZIP, or folders.
@@ -76,10 +104,11 @@ fn read(from: &From, p: &Pinned) -> Option<Vec<u8>> {
     }
 }
 
-/// Puts the pinned files that `from` has into the version's folder. Copied, never moved.
+/// Puts the pinned files that `from` has into the version's folder ([`FILES`], then [`EXTRA`]).
+/// Copied, never moved.
 pub fn put(version: &Path, from: &From) -> Result<State, String> {
-    for p in FILES {
-        if std::fs::metadata(version.join(p.name)).is_ok_and(|m| m.len() == p.size) {
+    for p in FILES.iter().chain(EXTRA) {
+        if there(version, p) {
             continue;
         }
         if let Some(bytes) = read(from, p) {
@@ -87,7 +116,7 @@ pub fn put(version: &Path, from: &From) -> Result<State, String> {
         }
     }
     let s = state(version);
-    if s.present == 0 {
+    if s.present == 0 && !EXTRA.iter().any(|p| there(version, p)) {
         return Err("nv_none".into());
     }
     Ok(s)
@@ -95,7 +124,7 @@ pub fn put(version: &Path, from: &From) -> Result<State, String> {
 
 /// Every installed version gets the files another one already has.
 pub fn share(home: &Home, version: &Path) {
-    if state(version).missing.is_empty() {
+    if state(version).missing.is_empty() && EXTRA.iter().all(|p| there(version, p)) {
         return;
     }
     let others: Vec<PathBuf> = std::fs::read_dir(home.versions()).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p != version).collect();
@@ -105,6 +134,38 @@ pub fn share(home: &Home, version: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn should_see_the_dlss_5_model_where_the_engine_looks() {
+        let s = crate::home::scratch::Scratch::new("nvfiles-nr");
+        let version = s.0.root.join("v");
+        std::fs::create_dir_all(version.join("dlss")).unwrap();
+        assert!(!neural_model(&version));
+        std::fs::write(version.join("streamline").with_file_name(NEURAL_MODEL).with_extension("txt"), "x").unwrap();
+        assert!(!neural_model(&version), "another name");
+        std::fs::write(version.join("dlss").join(NEURAL_MODEL), "x").unwrap();
+        assert!(neural_model(&version));
+        std::fs::remove_file(version.join("dlss").join(NEURAL_MODEL)).unwrap();
+        std::fs::write(version.join(NEURAL_MODEL), "x").unwrap();
+        assert!(neural_model(&version), "beside the engine");
+        assert!(!FILES.iter().any(|p| p.name.ends_with(NEURAL_MODEL)), "not one of the SDK's");
+    }
+
+    #[test]
+    fn should_take_the_dlss_5_model_only_by_its_pin_and_never_count_it_missing() {
+        let s = crate::home::scratch::Scratch::new("nvfiles-extra");
+        let (version, from) = (s.0.root.join("v"), s.0.root.join("from"));
+        std::fs::create_dir_all(&from).unwrap();
+        let model = &EXTRA[0];
+        assert_eq!((model.name, model.sha256.len()), ("dlss/nvngx_dlssnr.dll", 64));
+        assert!(state(&version).missing.iter().all(|m| !m.ends_with(NEURAL_MODEL)), "not missing when absent");
+        // The right name and size, other bytes: not taken.
+        let f = std::fs::File::create(from.join(NEURAL_MODEL)).unwrap();
+        f.set_len(model.size).unwrap();
+        drop(f);
+        assert_eq!(put(&version, &From::Folders(vec![from])).unwrap_err(), "nv_none");
+        assert!(!state(&version).model);
+    }
 
     #[test]
     fn should_take_nothing_that_is_not_the_pinned_file() {

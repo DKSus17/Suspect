@@ -155,8 +155,10 @@
 //! slots, their holds and lingers) is the registry's, by handle.
 //!
 //! **The limit.** The kept textures are a cache of the card's budget
-//! (`crate::cardmem`): they may hold what the target leaves. While the
-//! card's use is far under the target nothing is dropped, and the host
+//! (`crate::cardmem`): they may hold what the target leaves, up to
+//! `kept_limit` (higher on a large card on a host with room,
+//! `BOGDY_KEPT_MIPS_SCALED`). While the card's use is far under the target
+//! only that ceiling drops anything, and the host
 //! textures' heaps grow as they fill (`crate::texheap`). Near it they stop
 //! growing, and the kept side is dropped least recently kept first until
 //! the heaps' free space is the budget's reserve and what the use is past
@@ -1449,23 +1451,41 @@ enum TextureJob {
     Hold(std::sync::mpsc::Receiver<()>),
 }
 
-fn texture_maker() -> Option<&'static Ahead<TextureJob>> {
-    static MAKER: OnceLock<Option<Ahead<TextureJob>>> = OnceLock::new();
+/// The texture maker's queue: each job queued holds a marker of the
+/// streaming pressure (`crate::list::DetileQueued`), let go as a worker
+/// takes it, so the list translators see the streaming work waiting
+/// (VODKA 19c68e6, there on its `WorkQueue`).
+struct TextureMaker(Ahead<(TextureJob, crate::list::DetileQueued)>);
+
+impl TextureMaker {
+    fn give(&self, job: TextureJob) -> Given {
+        // A job the queue refuses gives its marker back at once.
+        self.0.give((job, crate::list::DetileQueued::new()))
+    }
+}
+
+fn texture_maker() -> Option<&'static TextureMaker> {
+    static MAKER: OnceLock<Option<TextureMaker>> = OnceLock::new();
     MAKER.get_or_init(|| {
-        Ahead::start("bogdy-mips-textures", EARLY_MOST as usize, |job| match job {
-            #[cfg(test)]
-            TextureJob::Hold(release) => {
-                let _ = release.recv_timeout(std::time::Duration::from_secs(5));
-            }
-            TextureJob::Early(hosted) => make_early(hosted),
-            TextureJob::Confirm(job) => {
-                // The title can release a handle while this job is queued.
-                // Check again after allocation in case it races that release.
-                if with_mips_read(|m| m.is_some_and(|m| record_ref(m, job.handle).is_ok_and(|r| job.reserved(r)))) {
-                    confirm_allocations(Some(job));
+        Ahead::start("bogdy-mips-textures", EARLY_MOST as usize, |(job, queued)| {
+            // Taken from the queue: no longer waiting.
+            drop(queued);
+            match job {
+                #[cfg(test)]
+                TextureJob::Hold(release) => {
+                    let _ = release.recv_timeout(std::time::Duration::from_secs(5));
+                }
+                TextureJob::Early(hosted) => make_early(hosted),
+                TextureJob::Confirm(job) => {
+                    // The title can release a handle while this job is queued.
+                    // Check again after allocation in case it races that release.
+                    if with_mips_read(|m| m.is_some_and(|m| record_ref(m, job.handle).is_ok_and(|r| job.reserved(r)))) {
+                        confirm_allocations(Some(job));
+                    }
                 }
             }
         })
+        .map(TextureMaker)
     }).as_ref()
 }
 
@@ -2012,6 +2032,10 @@ fn advance_until(
     None
 }
 
+fn retained_levels(first: u32, end: u32, new: (u32, u32)) -> std::iter::Peekable<impl Iterator<Item = u32>> {
+    (first..end).filter(move |level| !(new.0..new.1).contains(level)).peekable()
+}
+
 fn missing_pieces(shape: &Shape, new: (u32, u32), done: &BTreeSet<(u32, u32)>) -> usize {
     let layout = shape.layout();
     let volume = layout.desc.dimension == bogdy_formats::texture::Dimension::Tex3d;
@@ -2075,15 +2099,15 @@ fn complete(
     let mut whole = missing == 0;
     let mut hashes = c.hashes;
     let mut copy = None;
-    let kept: Vec<u32> = (c.first..layout.desc.mips).filter(|l| !(c.new.0..c.new.1).contains(l)).collect();
-    if !kept.is_empty() {
+    let mut kept = retained_levels(c.first, layout.desc.mips, c.new);
+    if kept.peek().is_some() {
         match &r.shown {
             Some((_, old_shape, old)) => {
                 whole &= r.shown_whole;
                 let mut subresources = Vec::new();
                 let mut lacking = 0;
                 let mut bytes = 0;
-                for &level in &kept {
+                for level in kept {
                     for slice in 0..slices {
                         match (subresource(old_shape, old, level, slice), subresource(&shape, &hosted, level, slice)) {
                             (Some(from), Some(to)) => {
@@ -2108,6 +2132,7 @@ fn complete(
             None => {
                 whole = false;
                 premise(PLACE, || {
+                    let kept: Vec<_> = kept.collect();
                     format!("handle {handle:#x} keeps levels {kept:?} it never held (its first change brought none): not uploaded")
                 });
             }
@@ -2122,6 +2147,7 @@ fn complete(
     let mut ops = Vec::new();
     if let Some((old, subresources, bytes)) = copy {
         add(CARD_COPIES, subresources.len() as u64);
+        MIP_COPIES.fetch_add(subresources.len() as u64, Relaxed);
         add(CARD_BYTES, bytes);
         ops.push(Op::Copy { from: old.clone(), into: hosted.clone(), subresources });
     }
@@ -2231,6 +2257,9 @@ struct Store {
     /// The use is at the hard line ([`KeepRecent::emergency_pct`]) or no
     /// budget is reported: nothing is held back.
     emergency: bool,
+    /// The higher ceiling of a large card on a host with room is on
+    /// ([`kept_limit`], its hysteresis).
+    high_tier: bool,
 }
 
 impl Store {
@@ -2362,12 +2391,19 @@ impl Store {
             self.trim_to_limit(frame);
             return;
         };
-        self.limit = crate::vramzones::kept_limit(kept_limit(f.target(), kept_cap()));
+        let (limit, high_tier) = kept_limit(f.target(), headroom(), self.high_tier, kept_cap());
+        let limit = kept_tight(limit, f.budget, f.target(), high_tier, kept_cap().is_none() && kept_mips_tight());
+        if high_tier != self.high_tier {
+            self.high_tier = high_tier;
+            say_tier(high_tier, limit);
+        }
+        self.limit = crate::vramzones::kept_limit(limit);
         self.keep = keep_recent();
         self.emergency = self.keep.is_some_and(|k| k.emergency(f.used, f.budget));
         if crate::cardmem::guard_on() {
             self.guard(f.used, f.budget);
         }
+        KEPT_LIMIT.store(self.limit, Relaxed);
         self.trim_to_limit(frame);
         let going: u64 = self.going.iter().map(|g| g.2).sum();
         let asked = f.used.saturating_add(f.reserve()).saturating_sub(f.target());
@@ -2451,9 +2487,137 @@ impl Store {
     }
 }
 
-/// An explicit launch limit takes precedence over the target-based ceiling.
-fn kept_limit(target: u64, cap: Option<u64>) -> u64 {
-    cap.unwrap_or_else(|| (target / 24).clamp(128 << 20, 512 << 20))
+/// The kept side's ceiling for the card's target, and whether the higher
+/// tier is on: an explicit launch limit first ([`kept_cap`]); else a
+/// twenty-fourth of the target, 128 to 512 MiB. A target over 12 GiB on a
+/// host that has room ([`allows_high_tier`], with `high_before` the tier's
+/// state at the last look) ramps from 512 MiB to a tenth of the target, at
+/// most 2 GiB (LARP eb32d257). The budget's eviction in [`Store::trim`] and
+/// the VRAM guard still drop earlier, whatever the ceiling. With no reading
+/// of the host ([`headroom`]: `BOGDY_KEPT_MIPS_SCALED=0`) the 512 MiB holds.
+fn kept_limit(target: u64, headroom: Option<Headroom>, high_before: bool, cap: Option<u64>) -> (u64, bool) {
+    const SMALL_TARGET: u64 = 12 << 30;
+    const SMALL_CEILING: u64 = 512 << 20;
+    const MOST_CEILING: u64 = 2048 << 20;
+    if let Some(cap) = cap {
+        return (cap, false);
+    }
+    if target <= SMALL_TARGET || !allows_high_tier(headroom, high_before) {
+        return ((target / 24).clamp(128 << 20, SMALL_CEILING), false);
+    }
+    // A tenth at 15 GiB, with no jump as the target crosses 12 GiB.
+    let ramp = SMALL_CEILING + (target - SMALL_TARGET) / 3;
+    (ramp.min(target / 10).min(MOST_CEILING), true)
+}
+
+/// `BOGDY_KEPT_MIPS_TIGHT` (opt-in; unset, `0` or `off`: as before): Tequila's kept ceiling
+/// (`a306054`, `df6ba1f`, GPL-3.0-or-later; NOTICE.md) in place of [`kept_limit`]'s: on a card
+/// whose budget is 10 GiB or less a forty-eighth of the target, 128 to 256 MiB (about 155 MiB
+/// on an 8 GB card, where [`kept_limit`] gives about 310), and above it at least 512 MiB. A
+/// launch limit (`BOGDY_KEPT_MIPS_MB`) and the higher tier stand; the zones and the guard
+/// still lower it after. Read once.
+pub(crate) fn kept_mips_tight() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| crate::perf_flags::opt_in_env("BOGDY_KEPT_MIPS_TIGHT"))
+}
+
+/// [`kept_limit`]'s `limit` with [`kept_mips_tight`] (`on`) for a card of `budget` and
+/// `target`; `high_tier`: the higher tier gave it, which stands.
+fn kept_tight(limit: u64, budget: u64, target: u64, high_tier: bool, on: bool) -> u64 {
+    if !on || budget == 0 || high_tier {
+        return limit;
+    }
+    if tight_texture_budget(budget) { (target / 48).clamp(128 << 20, 256 << 20) } else { limit.max(512 << 20) }
+}
+
+/// The least installed RAM the higher tier asks for.
+const HIGH_TIER_RAM: u64 = 30 << 30;
+
+/// The host's memory, in bytes, for [`kept_limit`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Headroom {
+    total_ram: u64,
+    avail_ram: u64,
+    /// What the system can still commit (RAM and page file).
+    commit_headroom: u64,
+}
+
+/// Whether the host leaves room for the higher tier: 30 GiB of RAM
+/// installed, 8 GiB of it free and 512 MiB of commit headroom to enter;
+/// 6 GiB and 256 MiB to stay, as Windows grows the page file in small
+/// steps (LARP eb32d257).
+fn allows_high_tier(headroom: Option<Headroom>, high_before: bool) -> bool {
+    let (least_free, least_commit) = if high_before { (6 << 30, 256 << 20) } else { (8 << 30, 512 << 20) };
+    headroom.is_some_and(|h| {
+        h.total_ram >= HIGH_TIER_RAM && h.avail_ram >= least_free && h.commit_headroom >= least_commit
+    })
+}
+
+/// The last reading of the host's memory ([`read_headroom`]).
+static HEADROOM: Mutex<Option<Headroom>> = Mutex::new(None);
+
+fn headroom() -> Option<Headroom> {
+    *HEADROOM.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Reads the host's memory at most every 250 ms, from a submission before
+/// it takes the handles' lock; [`Store::trim`] goes by the last reading. A
+/// failed reading takes the higher tier away. Nothing is read with
+/// `BOGDY_KEPT_MIPS_SCALED=0`, with `BOGDY_KEPT_MIPS_MB` set, or after a
+/// host with less RAM than the tier asks for was seen once.
+fn read_headroom() {
+    static EPOCH: OnceLock<std::time::Instant> = OnceLock::new();
+    static NEXT_MS: AtomicU64 = AtomicU64::new(0);
+    static SMALL_HOST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !kept_scaled() || kept_cap().is_some() || SMALL_HOST.load(Relaxed) {
+        return;
+    }
+    let now = EPOCH.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64;
+    let due = NEXT_MS.load(Relaxed);
+    if now < due || NEXT_MS.compare_exchange(due, now + 250, Relaxed, Relaxed).is_err() {
+        return;
+    }
+    let reading = crate::host::memory_status()
+        .map(|[total_ram, avail_ram, commit_headroom]| Headroom { total_ram, avail_ram, commit_headroom });
+    if reading.is_some_and(|h| h.total_ram < HIGH_TIER_RAM) {
+        SMALL_HOST.store(true, Relaxed);
+    }
+    *HEADROOM.lock().unwrap_or_else(|e| e.into_inner()) = reading;
+}
+
+/// `BOGDY_KEPT_MIPS_SCALED` (default on; `0` or `off`: the ceiling of
+/// 128-512 MiB of before): the kept side's ceiling grows with a large
+/// card's target on a host with room ([`kept_limit`]). A card with a target
+/// of 12 GiB or less, or a host with less than 30 GiB of RAM, keeps the
+/// ceiling of before.
+pub(crate) fn kept_scaled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| crate::perf_flags::default_on("BOGDY_KEPT_MIPS_SCALED"))
+}
+
+/// Says when the higher tier comes on or goes, with the host's memory.
+fn say_tier(on: bool, limit: u64) {
+    let h = headroom();
+    let mb = |b: Option<u64>| b.map_or(0, |b| b >> 20);
+    tracing::info!(
+        ceiling_mb = limit >> 20,
+        free_ram_mb = mb(h.map(|h| h.avail_ram)),
+        commit_room_mb = mb(h.map(|h| h.commit_headroom)),
+        "kept mip textures: {} (BOGDY_KEPT_MIPS_SCALED)",
+        if on {
+            "a large card on a host with room: the ceiling grows with the card's target"
+        } else {
+            "the ceiling is back at 128-512 MB: the host's free memory or commit room ran low"
+        }
+    );
+}
+
+/// The kept side's ceiling at the last look ([`Store::trim`]), with the
+/// zones and the guard: the card memory summary line.
+static KEPT_LIMIT: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn kept_limit_now() -> u64 {
+    KEPT_LIMIT.load(Relaxed)
 }
 
 /// `BOGDY_KEPT_MIPS_MB=<n>`: an optional override of [`kept_limit`], in MiB.
@@ -2560,6 +2724,8 @@ pub(crate) fn kept_bytes() -> u64 {
 /// heaps), and the D3D12 spec forbids `SetResidencyPriority` on placed resources
 /// (triggers `DXGI_ERROR_INVALID_CALL` 0x887A0001 when VRAM crosses threshold).
 pub(crate) fn submission() {
+    // Outside the handles' lock: the host's memory for the kept ceiling.
+    read_headroom();
     maintenance::submit(crate::frame::current());
 }
 
@@ -2693,6 +2859,49 @@ fn current_compaction_mode() -> CompactionMode {
     *MODE.get_or_init(|| compaction_mode(std::env::var("BOGDY_COMPACT_TEXTURES").ok().as_deref()))
 }
 
+/// A card budget Tequila calls tight (`tight_texture_budget`): 10 GiB or less, not 0.
+pub(crate) fn tight_texture_budget(budget: u64) -> bool {
+    budget != 0 && budget <= 10 << 30
+}
+
+/// `BOGDY_COMPACT_TIGHT` (opt-in; unset, `0` or `off`: as before): on a card whose budget is
+/// 10 GiB or less, the background compaction looks for sparse heaps once the card's use
+/// passes this share of its budget, where that is under the usual threshold
+/// (`crate::cardmem::compaction_threshold`, [`scan_threshold`]), and with the card past its
+/// target two heaps' worth of free space is enough to move textures
+/// (`crate::texheap::compaction_wanted`). `1`, `on`, `true` or `yes`: 72 % (Tequila's
+/// `df6ba1f`, its current value); a whole number from 50 to 90: that share (its `a306054`
+/// had 65). Anything else: off. Read once. Adapted from Tequila (GPL-3.0-or-later; NOTICE.md).
+pub(crate) fn compact_tight_pct() -> Option<u64> {
+    static PCT: OnceLock<Option<u64>> = OnceLock::new();
+    *PCT.get_or_init(|| parse_compact_tight(std::env::var("BOGDY_COMPACT_TIGHT").ok().as_deref()))
+}
+
+fn parse_compact_tight(value: Option<&str>) -> Option<u64> {
+    let v = value?.trim();
+    if crate::perf_flags::opt_in(Some(v)) {
+        return Some(72);
+    }
+    v.parse::<u64>().ok().filter(|pct| (50..=90).contains(pct))
+}
+
+/// Whether [`compact_tight_pct`] is in force for a card of `budget`: for
+/// `crate::texheap::compaction_wanted`'s two heaps.
+pub(crate) fn compact_tight_for(budget: u64) -> bool {
+    compact_tight_pct().is_some() && tight_texture_budget(budget)
+}
+
+/// The use past which the compaction looks for sparse heaps: the usual threshold, or with
+/// [`compact_tight_pct`] on a tight card, on the background worker only (`worker`: never on
+/// the submission thread, as Tequila's `SUBMITTING` guard), the lower of it and that share of
+/// the budget (Tequila's `scan_threshold`).
+fn scan_threshold(budget: u64, usual: u64, worker: bool, tight: Option<u64>) -> u64 {
+    match tight {
+        Some(pct) if worker && tight_texture_budget(budget) => usual.min(budget / 100 * pct),
+        _ => usual,
+    }
+}
+
 // Same-thread supplements to texheap::sparse and texheap::relocate.
 // Read immediately after the respective synchronous call. The shim
 // returns owned values only, never pointers into its heap table.
@@ -2725,13 +2934,18 @@ fn movable_pools(pooled: u64, taken: u64, block: u64, destination_free: u64, ove
 
 /// Heap statistics take allocator locks. Check pressure first and sample
 /// fragmentation without holding up streaming workers on the handles lock.
-fn sparse_heaps() -> Option<SparseHeaps> {
-    let always = match current_compaction_mode() {
+/// `worker`: asked from the background compaction worker.
+fn sparse_heaps(worker: bool) -> Option<SparseHeaps> {
+    let mode = current_compaction_mode();
+    let always = match mode {
         CompactionMode::Off => return None,
         CompactionMode::UnderPressure | CompactionMode::Worker => false,
         CompactionMode::Always => true,
     };
-    let figures = crate::cardmem::figures().map(|f| (f, crate::cardmem::compaction_threshold(f)));
+    let early = worker && mode == CompactionMode::Worker;
+    let figures = crate::cardmem::figures().map(|f| {
+        (f, scan_threshold(f.budget, crate::cardmem::compaction_threshold(f), early, compact_tight_pct()))
+    });
     let card_over = compaction_pressure(figures, always)?;
     let (ids, free) = crate::texheap::sparse(SPARSE_MILLI, COMPACT_HEAPS)?;
     if ids.is_empty() || free == 0 {
@@ -2748,7 +2962,7 @@ fn sparse_heaps() -> Option<SparseHeaps> {
     let pressure = Pressure {
         level: crate::cardmem::pressure_level(),
         over_target: card_over,
-        at_budget: figures.is_some_and(|(f, _)| f.used >= f.budget),
+        at_budget: figures.is_some_and(|(f, _)| f.budget != 0 && f.used >= f.budget),
     };
     Some(SparseHeaps { ids, page: page as usize, revisions, pressure })
 }
@@ -2757,7 +2971,7 @@ fn sparse_heaps() -> Option<SparseHeaps> {
 /// target relaxes the allocator's fragmentation requirement.
 fn compaction_pressure(figures: Option<(crate::cardmem::Figures, u64)>, always: bool) -> Option<bool> {
     match figures {
-        Some((f, threshold)) if always || f.used > threshold => Some(f.used > f.target()),
+        Some((f, threshold)) if f.budget != 0 && (always || f.used > threshold) => Some(f.used > f.target()),
         _ if always => Some(false),
         _ => None,
     }
@@ -4039,6 +4253,15 @@ const COUNTS: usize = 55;
 
 static FRAME: [AtomicU64; COUNTS] = [const { AtomicU64::new(0) }; COUNTS];
 
+/// Card copies of the mip levels a change keeps (subresources), since the start, in every
+/// build: Mandy's "copies of mip levels a frame" (00b273ef6), for the 8 GB line
+/// (`crate::cardmem`).
+static MIP_COPIES: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn mip_copies_total() -> u64 {
+    MIP_COPIES.load(Relaxed)
+}
+
 #[inline]
 fn add(i: usize, n: u64) {
     #[cfg(feature = "diagnostics")]
@@ -4205,6 +4428,19 @@ mod volume_tests;
 mod row_tests {
     use super::*;
 
+    // VODKA 19c68e6.
+    #[test]
+    fn retained_levels_preserve_the_first_copy_and_missing_source_diagnostic() {
+        assert_eq!(retained_levels(2, 2, (2, 2)).peek(), None);
+        assert_eq!(retained_levels(2, 7, (2, 7)).peek(), None);
+        let mut partial = retained_levels(1, 7, (1, 3));
+        assert_eq!(partial.peek(), Some(&3));
+        assert!(partial.eq(3..7));
+        let mut missing = retained_levels(2, 5, (2, 2));
+        assert_eq!(missing.peek(), Some(&2));
+        assert_eq!(missing.collect::<Vec<_>>(), [2, 3, 4]);
+    }
+
     fn piece(sub: u32) -> (u32, D3D12_PLACED_SUBRESOURCE_FOOTPRINT) {
         (sub, D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default())
     }
@@ -4329,8 +4565,62 @@ mod row_tests {
 
 #[cfg(test)]
 mod kept_limit_tests {
-    use super::{AtomicU64, CompactionMode, Mips, Relaxed, RwLock, compaction_mode, compaction_pressure, kept_limit, try_trim};
+    use super::{
+        AtomicU64, CompactionMode, Headroom, Mips, Relaxed, RwLock, compaction_mode, compaction_pressure, kept_limit,
+        try_trim,
+    };
     use crate::cardmem::{Figures, compaction_threshold_for};
+
+    /// `BOGDY_COMPACT_TIGHT` (Tequila a306054, df6ba1f): the scan's share of a tight budget.
+    #[test]
+    fn tight_compaction_scans_earlier_on_the_worker_of_a_card_of_10_gib_or_less() {
+        use super::{parse_compact_tight, scan_threshold, tight_texture_budget};
+        const GIB: u64 = 1 << 30;
+        for off in [None, Some(""), Some("0"), Some("off"), Some("no"), Some("49"), Some("91"), Some("x"), Some("72.5")] {
+            assert_eq!(parse_compact_tight(off), None, "{off:?}");
+        }
+        for (on, pct) in [("1", 72), (" on ", 72), ("TRUE", 72), ("yes", 72), ("65", 65), ("50", 50), (" 90 ", 90)] {
+            assert_eq!(parse_compact_tight(Some(on)), Some(pct), "{on:?}");
+        }
+        assert!(tight_texture_budget(7 * GIB) && tight_texture_budget(10 * GIB));
+        assert!(!tight_texture_budget(0) && !tight_texture_budget(10 * GIB + 1));
+        // An RTX 3070's figures: the usual threshold is about 6.0 GiB; 72 % of 7.5 GiB is 5.4.
+        let f = Figures { budget: 7680 << 20, system: 7680 << 20, used: 0 };
+        let usual = compaction_threshold_for(f, false);
+        assert_eq!(scan_threshold(f.budget, usual, true, None), usual);
+        assert_eq!(scan_threshold(f.budget, usual, true, Some(72)), (7680 << 20) / 100 * 72);
+        assert_eq!(scan_threshold(f.budget, usual, true, Some(65)), (7680 << 20) / 100 * 65);
+        // Never later than the usual one, never off the worker, never on a large card.
+        assert_eq!(scan_threshold(f.budget, 1 << 30, true, Some(72)), 1 << 30);
+        assert_eq!(scan_threshold(f.budget, usual, false, Some(72)), usual);
+        let big = Figures { budget: 15 << 30, system: 15 << 30, used: 0 };
+        let big_usual = compaction_threshold_for(big, false);
+        assert_eq!(scan_threshold(big.budget, big_usual, true, Some(72)), big_usual);
+        assert_eq!(scan_threshold(0, 0, true, Some(72)), 0);
+    }
+
+    /// `BOGDY_KEPT_MIPS_TIGHT` (Tequila a306054, df6ba1f): a forty-eighth, 128 to 256 MiB, on a
+    /// tight card; at least 512 MiB above it; off, a launch limit or the higher tier: as before.
+    #[test]
+    fn the_tight_kept_ceiling_is_a_forty_eighth_on_a_card_of_10_gib_or_less() {
+        use super::kept_tight;
+        const MIB: u64 = 1 << 20;
+        const GIB: u64 = 1 << 30;
+        let target = 7440 * MIB;
+        let ours = kept_limit(target, None, false, None).0;
+        assert_eq!(ours, target / 24);
+        assert_eq!(kept_tight(ours, 7680 * MIB, target, false, false), ours);
+        assert_eq!(kept_tight(ours, 7680 * MIB, target, false, true), target / 48);
+        assert!(target / 48 > 150 * MIB && target / 48 < 160 * MIB);
+        assert_eq!(kept_tight(ours, 4 * GIB, 3800 * MIB, false, true), 128 * MIB);
+        assert_eq!(kept_tight(ours, 10 * GIB, 16 * GIB, false, true), 256 * MIB);
+        // Above 10 GiB: at least 512 MiB; the higher tier and a zero budget stand.
+        let eleven = kept_limit(10 * GIB + 512 * MIB, None, false, None).0;
+        assert!(eleven < 512 * MIB);
+        assert_eq!(kept_tight(eleven, 11 * GIB, 10 * GIB + 512 * MIB, false, true), 512 * MIB);
+        assert_eq!(kept_tight(1536 * MIB, 16 * GIB, 15 * GIB, true, true), 1536 * MIB);
+        assert_eq!(kept_tight(ours, 0, target, false, true), ours);
+    }
 
     #[test]
     fn contended_trim_leaves_the_frame_available_for_a_split_submission() {
@@ -4359,6 +4649,10 @@ mod kept_limit_tests {
         assert_eq!(compaction_mode(Some(" Always ")), CompactionMode::Always);
         assert_eq!(compaction_pressure(None, false), None);
         assert_eq!(compaction_pressure(None, true), Some(false));
+        // VODKA 19c68e6: a zero budget gives no pressure.
+        let invalid = Figures { budget: 0, system: 0, used: 4 << 30 };
+        assert_eq!(compaction_pressure(Some((invalid, 0)), false), None);
+        assert_eq!(compaction_pressure(Some((invalid, 0)), true), Some(false));
         let f = Figures { budget: 16 << 30, system: 16 << 30, used: 8 << 30 };
         let threshold = compaction_threshold_for(f, false);
         assert_eq!(compaction_pressure(Some((f, threshold)), false), None);
@@ -4403,11 +4697,105 @@ mod kept_limit_tests {
 
     #[test]
     fn the_mip_ceiling_scales_with_the_target_and_honours_explicit_limits() {
-        assert_eq!(kept_limit(0, None), 128 << 20);
-        assert_eq!(kept_limit(7680 << 20, None), 320 << 20);
-        assert_eq!(kept_limit(u64::MAX, None), 512 << 20);
-        assert_eq!(kept_limit(7680 << 20, Some(0)), 0);
-        assert_eq!(kept_limit(7680 << 20, Some(1024 << 20)), 1024 << 20);
+        assert_eq!(kept_limit(0, None, false, None), (128 << 20, false));
+        assert_eq!(kept_limit(7680 << 20, None, false, None), (320 << 20, false));
+        assert_eq!(kept_limit(u64::MAX, None, false, None), (512 << 20, false));
+        assert_eq!(kept_limit(7680 << 20, None, false, Some(0)), (0, false));
+        assert_eq!(kept_limit(7680 << 20, None, false, Some(1024 << 20)), (1024 << 20, false));
+    }
+
+    // LARP eb32d257: the kept ceiling of a large card on a host with room.
+    const GIB: u64 = 1 << 30;
+    const MIB: u64 = 1 << 20;
+    const ROOMY: Headroom = Headroom { total_ram: 30 * GIB, avail_ram: 8 * GIB, commit_headroom: 512 * MIB };
+
+    #[test]
+    fn small_targets_keep_the_same_limit_whatever_the_host() {
+        for host in [None, Some(ROOMY), Some(Headroom { total_ram: 128 * GIB, avail_ram: 100 * GIB, ..ROOMY })] {
+            for high_before in [false, true] {
+                assert_eq!(kept_limit(0, host, high_before, None), (128 * MIB, false));
+                assert_eq!(kept_limit(7680 * MIB, host, high_before, None), (320 * MIB, false));
+                assert_eq!(kept_limit(8 * GIB, host, high_before, None), (357_913_941, false));
+                assert_eq!(kept_limit(12 * GIB, host, high_before, None), (512 * MIB, false));
+            }
+        }
+    }
+
+    #[test]
+    fn a_pc_of_16_gb_with_a_card_of_8_gb_keeps_the_ceiling_of_before() {
+        // The bound for the RTX 3070 8 GB with 16 GB of RAM: nothing changes,
+        // however free its memory, nor with a large card on it.
+        let pc = Headroom { total_ram: 16 * GIB, avail_ram: 12 * GIB, commit_headroom: 20 * GIB };
+        for target in [7 * GIB, 7680 * MIB, 24 * GIB] {
+            for high_before in [false, true] {
+                let before = kept_limit(target, None, false, None);
+                assert_eq!(kept_limit(target, Some(pc), high_before, None), before);
+                assert!(before.0 <= 512 * MIB);
+            }
+        }
+    }
+
+    #[test]
+    fn too_little_ram_or_no_reading_keeps_the_high_tier_off() {
+        for host in [
+            None,
+            Some(Headroom { total_ram: 30 * GIB - 1, ..ROOMY }),
+            Some(Headroom { avail_ram: 6 * GIB - 1, ..ROOMY }),
+            Some(Headroom { commit_headroom: 256 * MIB - 1, ..ROOMY }),
+        ] {
+            for high_before in [false, true] {
+                assert_eq!(kept_limit(24 * GIB, host, high_before, None), (512 * MIB, false));
+            }
+        }
+    }
+
+    #[test]
+    fn with_30_gib_of_ram_large_targets_ramp_to_a_tenth_up_to_two_gib() {
+        for total_ram in [30 * GIB, 64 * GIB] {
+            let host = Some(Headroom { total_ram, ..ROOMY });
+            let limit = |target| kept_limit(target, host, false, None);
+            assert_eq!(limit(12 * GIB + 1), (512 * MIB, true));
+            assert_eq!(limit(13 * GIB), (894_784_853, true));
+            assert_eq!(limit(15 * GIB), (1536 * MIB, true));
+            assert_eq!(limit(16 * GIB), (1_717_986_918, true));
+            assert_eq!(limit(20 * GIB), (2048 * MIB, true));
+            assert_eq!(limit(24 * GIB), (2048 * MIB, true));
+            assert_eq!(limit(u64::MAX), (2048 * MIB, true));
+        }
+    }
+
+    #[test]
+    fn free_ram_and_commit_room_must_come_back_before_the_high_tier_does() {
+        let mut high = false;
+        let mut check = |avail_ram, commit_headroom, expected| {
+            let host = Headroom { total_ram: 64 * GIB, avail_ram, commit_headroom };
+            let result = kept_limit(24 * GIB, Some(host), high, None);
+            assert_eq!(result, expected, "free {avail_ram}, commit room {commit_headroom}, high before {high}");
+            high = result.1;
+        };
+        let on = (2048 * MIB, true);
+        let off = (512 * MIB, false);
+        check(16 * GIB, 18 * GIB, on);
+        check(16 * GIB, 298 * MIB, on);
+        check(6 * GIB, 256 * MIB, on);
+        check(6 * GIB - 1, 512 * MIB, off);
+        check(8 * GIB - 1, 512 * MIB, off);
+        check(8 * GIB, 512 * MIB, on);
+        check(8 * GIB, 256 * MIB - 1, off);
+        check(8 * GIB, 512 * MIB - 1, off);
+        check(8 * GIB, 512 * MIB, on);
+    }
+
+    #[test]
+    fn an_explicit_limit_wins_over_both_ceilings() {
+        let tight = Headroom { avail_ram: GIB, commit_headroom: 64 * MIB, ..ROOMY };
+        for host in [None, Some(tight), Some(ROOMY)] {
+            for target in [8 * GIB, 12 * GIB, 16 * GIB, 24 * GIB] {
+                for cap in [0, 256 * MIB, 1024 * MIB, 3072 * MIB] {
+                    assert_eq!(kept_limit(target, host, true, Some(cap)), (cap, false));
+                }
+            }
+        }
     }
 }
 

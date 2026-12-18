@@ -129,6 +129,8 @@ pub(super) struct Help {
     /// When a change applies; what it needs or why it is fixed.
     pub effect: Option<(String, Rgb)>,
     pub status: Option<(String, Rgb)>,
+    /// Why the row does nothing as it stands, or cannot on this PC.
+    pub reason: Option<(String, Rgb)>,
 }
 
 pub(super) struct Action {
@@ -465,8 +467,14 @@ fn help(s: &mut Scene, l: &Layout, h: &Help) {
             s.flow(x, a.y + 124.0, Align::Left, 8.0, vec![Part::Mark(*colour)]);
             s.text_max(x + 16.0, a.y + 124.0, text.as_str(), 13.0, Weight::Semibold, theme::TEXT, width - 16.0);
         }
-        if let Some((text, colour)) = &h.status {
-            s.text_max(x, a.y + 148.0, text.as_str(), 13.0, Weight::Regular, *colour, width);
+        // Why it does nothing says more than how it stands: in its place.
+        match (&h.reason, &h.status) {
+            (Some((text, colour)), _) => {
+                s.flow(x, a.y + 148.0, Align::Left, 8.0, vec![Part::Mark(*colour)]);
+                s.text_max(x + 16.0, a.y + 148.0, text.as_str(), 13.0, Weight::Semibold, *colour, width - 16.0);
+            }
+            (None, Some((text, colour))) => s.text_max(x, a.y + 148.0, text.as_str(), 13.0, Weight::Regular, *colour, width),
+            (None, None) => {}
         }
         if h.pairs.is_empty() {
             facts(s, x + half + 24.0, a.y + 22.0, width - half - 24.0, &h.facts, 4);
@@ -485,6 +493,12 @@ fn help(s: &mut Scene, l: &Layout, h: &Help) {
         let most = if h.pairs.is_empty() { 9 } else { 2 };
         s.paragraph(x, y, width, 21.0, most, h.about.as_str(), 14.5, theme::TEXT);
         y += 21.0 * lines(&h.about, width, 14.5).min(most) as f32 + 12.0;
+    }
+    if let Some((text, colour)) = &h.reason {
+        let n = lines(text, width - 18.0, 13.5).min(2);
+        s.flow(x, y, Align::Left, 0.0, vec![Part::Mark(*colour)]);
+        s.paragraph(x + 18.0, y, width - 18.0, 19.0, 2, text.as_str(), 13.5, *colour);
+        y += 19.0 * n as f32 + 14.0;
     }
     if !h.pairs.is_empty() {
         s.rect(area(x, y - 10.0, width, 1.0), 0.0, theme::LINE);

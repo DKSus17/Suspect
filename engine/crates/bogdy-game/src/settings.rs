@@ -919,7 +919,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "upscaler",
         page: Page::Picture,
         label: "Upscaler",
-        about: "Game Default (TAAU) uses the game's upscaler. At 1920x1080 it renders at 1280x720. Select DLSS, FSR or XeSS to change the render scale.",
+        about: "Game Default (TAAU) uses the game's upscaler. At 1920x1080 it renders at 1280x720. Select DLSS, FSR or XeSS to change the render scale. XeSS needs Intel's libxess.dll (XeSS SDK) in xess\\ beside victory-suspect.exe.",
         target: Target::Upscaler,
         choices: &[c("off", 0.0), c("dlss", 1.0), c("fsr", 2.0), c("xess", 3.0)],
         when: When::Reset,
@@ -988,7 +988,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "neural_rendering",
         page: Page::Picture,
         label: "Neural Rendering (DLSS 5)",
-        about: "Experimental. Needs RTX 50 and DLSS, FSR or XeSS upscaling. Supply NVIDIA's signed nvngx_dlssnr.dll in the dlss folder. Costs FPS and VRAM.",
+        about: "Experimental on every RTX card: NVIDIA's driver decides if it runs. Needs DLSS, FSR or XeSS upscaling and NVIDIA's signed nvngx_dlssnr.dll in the dlss folder. Costs FPS and VRAM.",
         target: Target::NeuralRendering,
         choices: &[c("off", 0.0), c("on", 1.0)],
         when: When::Now,
@@ -1008,7 +1008,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "frame_generation",
         page: Page::Picture,
         label: "Frame generation",
-        about: "Pictures generated between the title's frames: DLSS 2x on RTX 40, up to 6x on RTX 50; FSR and XeSS 2x. Needs DLSS, FSR or XeSS upscaling.",
+        about: "Pictures generated between the title's frames: DLSS 2x on RTX 40, up to 6x on RTX 50 or any RTX with the MFG Unlocker (unofficial); FSR and XeSS 2x. Needs DLSS, FSR or XeSS upscaling.",
         target: Target::FrameGeneration,
         choices: &[c("off", 0.0), c("2x", 1.0), c("3x", 2.0), c("4x", 3.0), c("6x", 5.0)],
         when: When::Now,
@@ -1018,7 +1018,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "frame_generator",
         page: Page::Picture,
         label: "Frame generator",
-        about: "What generates the pictures between the title's frames: NVIDIA DLSS (Streamline, RTX 40 and 50), FSR or Intel XeSS (both 2x). FSR and XeSS need their own DLLs (fsr\\ and xess\\ beside victory-suspect.exe).",
+        about: "What generates the pictures between the title's frames, one generator at a time: NVIDIA DLSS (Streamline, RTX 40 and 50; the MFG Unlocker works only with it), FSR or Intel XeSS (both 2x). FSR needs fsr\\ beside victory-suspect.exe; XeSS needs Intel's libxess_fg.dll and libxell.dll (XeSS SDK) in xess\\ beside it.",
         target: Target::FrameGenerator,
         choices: &[c("dlss", 1.0), c("fsr", 2.0), c("xess", 3.0)],
         when: When::Now,
@@ -1363,10 +1363,12 @@ pub const SETTINGS: &[Setting] = &[
     ),
     monitor(
         "monitor_corner",
-        "Monitor corner",
-        "The corner of the screen the monitor is in.",
+        "Monitor position",
+        "Where on the screen the monitor is.",
         Switch::MonitorCorner,
-        &[c("top left", 0.0), c("top right", 1.0), c("bottom left", 2.0), c("bottom right", 3.0)],
+        // Listed as they sit on the screen. The number is the place's own (`perf::ask_corner`):
+        // the corners keep 0 to 3, the top centre came later as 4.
+        &[c("top left", 0.0), c("top centre", 4.0), c("top right", 1.0), c("bottom left", 2.0), c("bottom right", 3.0)],
     ),
     monitor(
         "monitor_opacity",
@@ -1705,6 +1707,17 @@ mod tests {
             assert!(menu_key(s.target.layer_default().unwrap()).is_some());
         }
         assert_eq!((menu_key("f10"), menu_key("F5")), (Some(0x79), None));
+    }
+
+    /// The monitor's places keep their numbers (a file may give one), the top centre is 4, and
+    /// the menu lists them as they sit on the screen.
+    #[test]
+    fn the_monitor_places_keep_their_numbers() {
+        let s = SETTINGS.iter().find(|s| s.key == "monitor_corner").unwrap();
+        let listed: Vec<(&str, f64)> = s.choices.iter().map(|c| (c.text, c.value)).collect();
+        assert_eq!(listed, [("top left", 0.0), ("top centre", 4.0), ("top right", 1.0), ("bottom left", 2.0), ("bottom right", 3.0)]);
+        assert_eq!(s.target.layer_default(), Some("top left"));
+        assert_eq!(s.env, Some("BOGDY_MONITOR_CORNER"));
     }
 
     #[test]

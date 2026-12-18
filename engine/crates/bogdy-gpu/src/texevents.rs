@@ -1162,16 +1162,19 @@ fn read_late(late: &Late, by_drain: bool) {
     };
     // The host texture, if no slot needed it yet: here, on the texture
     // thread, for nearly every one. One the host has no memory for has no
-    // copy, and its entry leaves: its views read null.
+    // copy, and its entry leaves: its views read null (until a try again,
+    // [`retry_due`]).
     if late.hosted.texture(if by_drain { Maker::Drain } else { Maker::Thread }).is_none() {
         if settle(Bytes::Read(None, 0)) {
             add(REFUSED, 1);
             let gone = with_registry(|r| {
-                let its = r.entries.get(&late.address).is_some_and(|e| Arc::ptr_eq(&e.hosted, &late.hosted));
-                if its {
-                    r.unplace(late.address);
-                }
-                its
+                let Some(e) = r.entries.get(&late.address).filter(|e| Arc::ptr_eq(&e.hosted, &late.hosted)) else {
+                    return false;
+                };
+                let frame = crate::frame::current();
+                with_retries(|t| t.not_made(late.address, e, frame, tex_retry()));
+                r.unplace(late.address);
+                true
             });
             if gone {
                 told(late.address);
@@ -1245,14 +1248,18 @@ fn read_late(late: &Late, by_drain: bool) {
 }
 
 /// Hands `late` to the texture thread, started at the first one. Without
-/// the thread the drain reads it.
+/// the thread the drain reads it. Each one queued holds a marker of the
+/// streaming pressure (`crate::list::DetileQueued`), let go as the thread
+/// takes it (VODKA 19c68e6, there on its reader shards).
 fn send_late(late: &Arc<Late>) {
-    static THREAD: OnceLock<Option<Mutex<std::sync::mpsc::Sender<Arc<Late>>>>> = OnceLock::new();
+    type Queued = (Arc<Late>, crate::list::DetileQueued);
+    static THREAD: OnceLock<Option<Mutex<std::sync::mpsc::Sender<Queued>>>> = OnceLock::new();
     let thread = THREAD.get_or_init(|| {
-        let (send, receive) = std::sync::mpsc::channel::<Arc<Late>>();
+        let (send, receive) = std::sync::mpsc::channel::<Queued>();
         let work = move || {
             crate::host::frame_thread();
-            for late in receive {
+            for (late, queued) in receive {
+                drop(queued);
                 read_late(&late, false);
             }
         };
@@ -1265,7 +1272,7 @@ fn send_late(late: &Arc<Late>) {
         }
     });
     if let Some(send) = thread {
-        let _ = send.lock().unwrap_or_else(|e| e.into_inner()).send(late.clone());
+        let _ = send.lock().unwrap_or_else(|e| e.into_inner()).send((late.clone(), crate::list::DetileQueued::new()));
     }
 }
 
@@ -1918,6 +1925,10 @@ pub(crate) fn placed(view: &View) {
     if crate::mips::is_handle(address) {
         return;
     }
+    // The title's event comes before a try of a texture not made there.
+    if RETRYING.load(Relaxed) > 0 {
+        with_retries(|t| t.forget(address, address + 1));
+    }
     // A loaded texture of a resource's chunks is at a handle: a view in a
     // resource's chunk is counted (`crate::mips::arena_texture`, must be 0),
     // and served as before.
@@ -2069,6 +2080,286 @@ fn told(address: u64) {
     } else {
         crate::descriptor::stage::changed(address, address + 1);
     }
+}
+
+// ---- A texture the card had no memory for, tried again (BOGDY_TEX_RETRY) ----
+//
+// A host texture the allocator could not place ([`Hosted::texture`]) is never
+// made: its entry leaves and its views read null, black where the title draws
+// it, until the title places the texture again. The memory comes back as the
+// kept mip textures are dropped for the budget and their pieces go back to
+// their heaps once the submissions that may read them have finished
+// (`crate::host::retire`), so a texture refused now may fit a few frames on.
+// The entry leaves as before; the address, its description and its levels
+// are noted ([`Retry`]), with the slots made null there meanwhile ([`hold`]),
+// and a few frames on, with the card under its budget, the entry is made
+// again of a new host texture, as an event would make it, and those slots
+// are made again from their records. At most [`MOST_TRIES`] tries, further
+// apart each time. An event at the address or a release of its memory comes
+// first and ends the wait. The idea follows LARP More Better's give-back and
+// retry on an allocation out of memory (`cardmem/commit.rs`), which retries
+// once at once; here the memory frees later, so the try waits.
+
+/// `BOGDY_TEX_RETRY` (default on; `0` or `off`: as before, a texture not
+/// made stays null until the title places it again).
+pub(crate) fn tex_retry() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| crate::perf_flags::default_on("BOGDY_TEX_RETRY"))
+}
+
+/// Tries of one texture at most.
+const MOST_TRIES: u32 = 3;
+/// Frames before the first try; each next waits four times longer.
+const RETRY_FRAMES: u64 = 10;
+/// Addresses waiting at most: past it a texture not made is not tried again.
+const MOST_RETRIES: usize = 1024;
+/// Slots noted at most for one address.
+const MOST_RETRY_SLOTS: usize = 32;
+/// Frames after its failure a texture still waiting is given up (the card
+/// stayed over its budget).
+const RETRY_EXPIRE_FRAMES: u64 = 1800;
+
+/// The frames before try `tries` + 1: 10, 40, 160.
+fn retry_after(tries: u32) -> u64 {
+    RETRY_FRAMES << (2 * tries.min(8))
+}
+
+/// A texture not made at an address, waiting for its next try.
+struct Retry {
+    key: [u32; 14],
+    first: u32,
+    /// The kind of event that made the first ([`Hosted`]'s).
+    kind: usize,
+    shape: Arc<Shape>,
+    /// Tries made.
+    tries: u32,
+    /// The frame of the first failure, and of the next try.
+    since: u64,
+    due: u64,
+    /// The texture of the try under way: made, not made, or not asked yet.
+    trying: Option<Arc<Hosted>>,
+    /// Slots made null at the address while it waited ([`hold`]): made
+    /// again from their records at the try.
+    slots: Vec<u64>,
+}
+
+/// How a texture not made ended, or what was done for one: counted for
+/// [`retry_line`].
+const RETRY_NOT_MADE: usize = 0;
+const RETRY_TRIED: usize = 1;
+const RETRY_MADE: usize = 2;
+const RETRY_GAVE_UP: usize = 3;
+const RETRY_OVERTAKEN: usize = 4;
+const RETRY_FULL: usize = 5;
+const RETRY_DEFERRED: usize = 6;
+static RETRY_COUNTS: [AtomicU64; 7] = [const { AtomicU64::new(0) }; 7];
+
+fn retry_count(i: usize, n: u64) {
+    RETRY_COUNTS[i].fetch_add(n, Relaxed);
+}
+
+/// The addresses waiting, by address. Lock order: the registry's, then this.
+#[derive(Default)]
+struct Retries(BTreeMap<u64, Retry>);
+
+static RETRIES: Mutex<Retries> = Mutex::new(Retries(BTreeMap::new()));
+/// How many [`RETRIES`] has: with none, nothing takes its lock.
+static RETRYING: AtomicU64 = AtomicU64::new(0);
+
+fn with_retries<R>(f: impl FnOnce(&mut Retries) -> R) -> R {
+    let mut g = lock(&RETRIES);
+    let r = f(&mut g);
+    RETRYING.store(g.0.len() as u64, Relaxed);
+    r
+}
+
+impl Retries {
+    /// The texture of `e`, the entry at `address`, was not made (`on`: the
+    /// switch). A try under way that failed waits for the next, or is given
+    /// up after the last; a first failure waits for its first try, unless
+    /// too many wait. A mip handle's texture is `crate::mips`'s.
+    fn not_made(&mut self, address: u64, e: &Entry, frame: u64, on: bool) {
+        retry_count(RETRY_NOT_MADE, 1);
+        if !on || e.hosted.kind == MIP_HANDLE {
+            return;
+        }
+        // (Only a try's entry is made at a waiting address: an event there
+        // ends the wait. Whatever failed there, the tries stay counted.)
+        if let Some(t) = self.0.get_mut(&address) {
+            t.trying = None;
+            if t.tries >= MOST_TRIES {
+                self.0.remove(&address);
+                retry_count(RETRY_GAVE_UP, 1);
+            } else {
+                t.due = frame + retry_after(t.tries);
+            }
+            return;
+        }
+        if self.0.len() >= MOST_RETRIES {
+            retry_count(RETRY_FULL, 1);
+            return;
+        }
+        self.0.insert(
+            address,
+            Retry {
+                key: e.key,
+                first: e.first,
+                kind: e.hosted.kind,
+                shape: e.shape.clone(),
+                tries: 0,
+                since: frame,
+                due: frame + retry_after(0),
+                trying: None,
+                slots: Vec::new(),
+            },
+        );
+    }
+
+    /// The slot at `handle` was made null for want of an entry at `address`.
+    fn note(&mut self, address: u64, handle: u64) {
+        if let Some(t) = self.0.get_mut(&address)
+            && t.trying.is_none()
+            && t.slots.len() < MOST_RETRY_SLOTS
+            && !t.slots.contains(&handle)
+        {
+            t.slots.push(handle);
+        }
+    }
+
+    /// An event at an address of `[start, end)` or a release of its memory
+    /// came first: those addresses wait no more.
+    fn forget(&mut self, start: u64, end: u64) {
+        let gone: Vec<u64> = self.0.range(start..end).map(|(a, _)| *a).collect();
+        for a in &gone {
+            self.0.remove(a);
+        }
+        retry_count(RETRY_OVERTAKEN, gone.len() as u64);
+    }
+
+    /// Once a frame: the tries under way that made their texture end
+    /// (`made`: whether a texture was made, none if not asked yet); those
+    /// waiting too long are given up; the addresses due for a try, unless
+    /// the card is over its budget (then they wait longer).
+    fn due(&mut self, frame: u64, over_budget: bool, made: impl Fn(&Hosted) -> Option<bool>) -> Vec<u64> {
+        let mut due = Vec::new();
+        self.0.retain(|&address, t| {
+            if let Some(h) = &t.trying
+                && made(h) == Some(true)
+            {
+                retry_count(RETRY_MADE, 1);
+                return false;
+            }
+            if frame.saturating_sub(t.since) > RETRY_EXPIRE_FRAMES {
+                retry_count(RETRY_GAVE_UP, 1);
+                return false;
+            }
+            if t.trying.is_none() && t.due <= frame {
+                if over_budget {
+                    t.due = frame + RETRY_FRAMES;
+                    retry_count(RETRY_DEFERRED, 1);
+                } else {
+                    due.push(address);
+                }
+            }
+            true
+        });
+        due
+    }
+}
+
+/// Once a frame (`Host::texture_send`, after the drain): the textures not
+/// made whose try is due are placed again ([`Retries::due`]), each as an
+/// event places a texture ([`placed`]): a new entry of a new host texture,
+/// its levels' upload handed to the texture thread, the staged views of
+/// the address told, the slots noted made again at the next drain. Nothing
+/// waits: one atomic load.
+pub(crate) fn retry_due() {
+    if RETRYING.load(Relaxed) == 0 {
+        return;
+    }
+    static LAST: AtomicU64 = AtomicU64::new(u64::MAX);
+    let frame = crate::frame::current();
+    if LAST.swap(frame, Relaxed) == frame {
+        return;
+    }
+    let over_budget = crate::cardmem::figures().is_some_and(|f| f.over_budget());
+    let due = with_retries(|t| t.due(frame, over_budget, |h| h.made.get().map(Option::is_some)));
+    for address in due {
+        with_registry(|r| {
+            let has_entry = r.entries.contains_key(&address);
+            let Some((key, first, kind, shape, hosted, slots)) = with_retries(|t| {
+                // Still waiting, with no entry at its address (an event there
+                // would have ended the wait).
+                let retry = t.0.get_mut(&address).filter(|t| t.trying.is_none() && t.due <= frame)?;
+                if has_entry {
+                    t.0.remove(&address);
+                    retry_count(RETRY_OVERTAKEN, 1);
+                    return None;
+                }
+                let made = Hosted::make(&retry.shape, retry.kind).map(Arc::new);
+                let Some(hosted) = made.filter(|h| retry.shape.footprints(&h.desc).is_some()) else {
+                    t.0.remove(&address);
+                    retry_count(RETRY_GAVE_UP, 1);
+                    return None;
+                };
+                retry.tries += 1;
+                retry.trying = Some(hosted.clone());
+                retry_count(RETRY_TRIED, 1);
+                let slots = std::mem::take(&mut retry.slots);
+                Some((retry.key, retry.first, retry.kind, retry.shape.clone(), hosted, slots))
+            }) else {
+                return;
+            };
+            // As an event places it ([`placed`]).
+            hosted.enter();
+            r.entries.insert(
+                address,
+                Entry {
+                    key,
+                    first,
+                    serial: SERIAL.fetch_add(1, Relaxed),
+                    kind,
+                    shape: shape.clone(),
+                    hosted: hosted.clone(),
+                    hash: None,
+                    frame,
+                    #[cfg(feature = "diagnostics")]
+                    chain: Default::default(),
+                },
+            );
+            told(address);
+            // Under the registry's lock: the queue's order is the registry's.
+            hosted.queued.fetch_add(1, Relaxed);
+            let late = Late::new(hosted, shape, address);
+            with_queue(|q| {
+                q.uploads.push(Pending { late: late.clone(), frame });
+                q.remakes.extend(slots);
+            });
+            send_late(&late);
+        });
+    }
+}
+
+/// The textures not made and tried again since the last line, in every
+/// build, said only when one of the counts moved (the periodic 5 s lines).
+pub(crate) fn retry_line() {
+    let c = RETRY_COUNTS.each_ref().map(|c| c.swap(0, Relaxed));
+    if c.iter().all(|&n| n == 0) {
+        return;
+    }
+    tracing::info!(
+        not_made = c[RETRY_NOT_MADE],
+        tries = c[RETRY_TRIED],
+        made = c[RETRY_MADE],
+        gave_up = c[RETRY_GAVE_UP],
+        overtaken = c[RETRY_OVERTAKEN],
+        not_tried_too_many = c[RETRY_FULL],
+        put_off_over_budget = c[RETRY_DEFERRED],
+        waiting = RETRYING.load(Relaxed),
+        on = tex_retry(),
+        "texture events: host textures the card had no memory for since the last line (their views read null), \
+         and their tries again (BOGDY_TEX_RETRY)"
+    );
 }
 
 /// Why [`lookup`] found no host texture for a record.
@@ -2600,6 +2891,11 @@ pub(crate) fn hold(handle: u64, key: u64, view: &View, for_draw: bool) -> Hold {
             let released = released && showing.is_some();
             // (Kept on the released texture; else made null.)
             if !released {
+                // A texture not made there waits for a try: the slot is
+                // made again at it ([`retry_due`]).
+                if entry.is_none() && RETRYING.load(Relaxed) > 0 {
+                    with_retries(|t| t.note(address, handle));
+                }
                 r.show(handle, view, &texture);
             }
             return (texture, Err(released));
@@ -3283,6 +3579,10 @@ fn release(start: u64, len: u64, why: usize) -> u64 {
     // whether or not the registry has an entry there.
     crate::descriptor::stage::left(start, end);
     with_registry(|r| {
+        // A texture not made in the range is not tried again.
+        if RETRYING.load(Relaxed) > 0 {
+            with_retries(|t| t.forget(start, end));
+        }
         let gone: Vec<u64> = r.entries.range(start..end).map(|(a, _)| *a).collect();
         for a in &gone {
             r.remove_entry(*a);
@@ -3834,6 +4134,8 @@ pub(crate) fn object_made(resource: crate::object::This, host: &Arc<crate::resou
         host: Some(host.clone()),
     };
     feed(memory as u64, vec![t], Fill::Made, &MADE_COUNTS, from);
+    // A view of it may now be made where none was: memoized answers drop.
+    crate::descriptor::stage::note_published();
 }
 
 /// Where one class of event counts its uploads: textures uploaded, their
@@ -6278,5 +6580,139 @@ mod lacking_tests {
         assert_eq!(l.entries.len(), 299);
         l.entries.clear();
         assert!(l.turn().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod retry_tests {
+    use super::*;
+
+    const AT: u64 = 0x2_0000_0000;
+
+    /// An entry of one linear RGBA8 level whose texture is of event kind
+    /// `kind`; no host or device needed.
+    fn entry(kind: usize) -> Entry {
+        let key = [3, 0, 0, 0, 64, 0, 64, 0x10001, 28, 1, 0, 1, 0, 0];
+        Entry {
+            key,
+            first: 0,
+            serial: 1,
+            kind,
+            shape: Arc::new(make_shape(&key, 0, true).unwrap()),
+            hosted: Arc::new(Hosted::described(Default::default(), key, kind)),
+            hash: None,
+            frame: 0,
+            #[cfg(feature = "diagnostics")]
+            chain: Default::default(),
+        }
+    }
+
+    /// What [`retry_due`] does to a due address: a try under way, of the
+    /// texture of the entry it returns.
+    fn try_at(t: &mut Retries, address: u64) -> Entry {
+        let e = entry(NEW);
+        let r = t.0.get_mut(&address).unwrap();
+        r.tries += 1;
+        r.trying = Some(e.hosted.clone());
+        e
+    }
+
+    #[test]
+    fn a_texture_not_made_is_tried_three_times_further_apart_then_given_up() {
+        assert_eq!([0, 1, 2].map(retry_after), [10, 40, 160]);
+        let mut t = Retries::default();
+        t.not_made(AT, &entry(NEW), 100, true);
+        let mut frame = 100;
+        for tries in 0..MOST_TRIES {
+            let wait = retry_after(tries);
+            assert!(t.due(frame + wait - 1, false, |_| None).is_empty(), "try {tries} came early");
+            frame += wait;
+            assert_eq!(t.due(frame, false, |_| None), [AT]);
+            let e = try_at(&mut t, AT);
+            // Under way: not due again, nor noted.
+            assert!(t.due(frame + 1000, false, |_| None).is_empty());
+            frame += 1;
+            t.not_made(AT, &e, frame, true);
+        }
+        // The last try failed: given up.
+        assert!(t.0.is_empty());
+    }
+
+    #[test]
+    fn a_try_that_made_its_texture_ends_the_wait() {
+        let mut t = Retries::default();
+        t.not_made(AT, &entry(LEVELS), 0, true);
+        assert_eq!(t.due(10, false, |_| None), [AT]);
+        let e = try_at(&mut t, AT);
+        // Not asked yet, then made.
+        assert!(t.due(11, false, |_| None).is_empty());
+        assert_eq!(t.0.len(), 1);
+        assert!(t.due(12, false, |h| Some(std::ptr::eq(h, &*e.hosted))).is_empty());
+        assert!(t.0.is_empty());
+    }
+
+    #[test]
+    fn an_event_or_a_release_comes_first() {
+        let mut t = Retries::default();
+        for i in 0..4 {
+            t.not_made(AT + i * 0x1000, &entry(NEW), 0, true);
+        }
+        // An event at one address.
+        t.forget(AT, AT + 1);
+        assert_eq!(t.0.len(), 3);
+        // A release of a range that holds two.
+        t.forget(AT + 0x1000, AT + 0x3000);
+        assert_eq!(t.0.keys().copied().collect::<Vec<_>>(), [AT + 0x3000]);
+        // A try under way too.
+        try_at(&mut t, AT + 0x3000);
+        t.forget(AT, AT + 0x10000);
+        assert!(t.0.is_empty());
+    }
+
+    #[test]
+    fn the_card_over_its_budget_puts_tries_off_and_a_long_wait_is_given_up() {
+        let mut t = Retries::default();
+        t.not_made(AT, &entry(NEW), 0, true);
+        assert!(t.due(10, true, |_| None).is_empty());
+        assert_eq!(t.0[&AT].due, 10 + RETRY_FRAMES);
+        assert_eq!(t.due(10 + RETRY_FRAMES, false, |_| None), [AT]);
+        // Still over its budget at the end: given up.
+        assert!(t.due(RETRY_EXPIRE_FRAMES, true, |_| None).is_empty());
+        assert_eq!(t.0.len(), 1);
+        assert!(t.due(RETRY_EXPIRE_FRAMES + 1, true, |_| None).is_empty());
+        assert!(t.0.is_empty());
+    }
+
+    #[test]
+    fn slots_made_null_meanwhile_are_noted_once_and_bounded() {
+        let mut t = Retries::default();
+        t.not_made(AT, &entry(NEW), 0, true);
+        t.note(AT, 7);
+        t.note(AT, 7);
+        t.note(AT + 1, 8);
+        assert_eq!(t.0[&AT].slots, [7]);
+        for handle in 0..2 * MOST_RETRY_SLOTS as u64 {
+            t.note(AT, 100 + handle);
+        }
+        assert_eq!(t.0[&AT].slots.len(), MOST_RETRY_SLOTS);
+        // Taken by the try; none noted while it is under way.
+        t.0.get_mut(&AT).unwrap().slots.clear();
+        try_at(&mut t, AT);
+        t.note(AT, 9);
+        assert!(t.0[&AT].slots.is_empty());
+    }
+
+    #[test]
+    fn mip_handles_the_switch_off_and_too_many_are_not_tried() {
+        let mut t = Retries::default();
+        t.not_made(AT, &entry(NEW), 0, false);
+        t.not_made(AT, &entry(MIP_HANDLE), 0, true);
+        assert!(t.0.is_empty());
+        for i in 0..MOST_RETRIES as u64 {
+            t.not_made(AT + i * 0x1000, &entry(NEW), 0, true);
+        }
+        t.not_made(AT - 0x1000, &entry(NEW), 0, true);
+        assert_eq!(t.0.len(), MOST_RETRIES);
+        assert!(!t.0.contains_key(&(AT - 0x1000)));
     }
 }

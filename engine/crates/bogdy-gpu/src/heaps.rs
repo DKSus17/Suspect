@@ -44,8 +44,8 @@
 //! submission may use it.
 //!
 //! **The lock.** `POOLS` protects the table of heaps and their free pieces,
-//! one lock for each kind; without `BOGDY_HEAP_KIND_LOCKS=1` a common one is
-//! held too, so that only one kind is used at a time, as before.
+//! one lock for each kind; with `BOGDY_HEAP_KIND_LOCKS=0` a common one is
+//! held too, so that only one kind is used at a time, as in 1.0.0.
 //! The driver call that makes a heap is made outside the pool lock; the heap is
 //! installed under the lock afterwards, its number looked for again there
 //! ([`take`]). A heap is released after the lock is let go ([`put_back`]).
@@ -282,11 +282,25 @@ fn pool(kind: Kind) -> Held {
 
 /// Whether threads that take pieces of different kinds (uploads, the card's,
 /// read back) stop waiting for each other: after skuza-oss/vodka v0.7.7,
-/// `larp-gpu/src/heaps.rs`, GPL-3.0. `BOGDY_HEAP_KIND_LOCKS=1`; off by
-/// default: not measured in play yet.
+/// `larp-gpu/src/heaps.rs`, GPL-3.0. On unless `BOGDY_HEAP_KIND_LOCKS=0`.
+/// VODKA has held one lock per kind and no common one since v0.7.4 (commit
+/// 24c529a, "sharded heaps::POOLS"), with no switch, and no later commit of
+/// its `heaps.rs` up to v0.7.7 changed the locking back or fixed it. Here no
+/// thread holds two kinds at once (each `pool` call takes one, the loops over
+/// kinds let each go before the next), so no order between them is needed.
 fn kind_locks() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| bogdy_core::switches::var("BOGDY_HEAP_KIND_LOCKS").is_some_and(|v| v.trim() == "1"))
+    *ON.get_or_init(|| kind_locks_from(bogdy_core::switches::var("BOGDY_HEAP_KIND_LOCKS").as_deref()))
+}
+
+/// `BOGDY_HEAP_KIND_LOCKS` read: only an explicit no keeps the common lock.
+fn kind_locks_from(value: Option<&str>) -> bool {
+    !value.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
+}
+
+/// For the start's line of what is on ([`crate::host`]).
+pub(crate) fn kind_locks_on() -> bool {
+    kind_locks()
 }
 
 // Adapted from iPixzl/bogdy's upload burst handling. Keep BOGDY's
@@ -367,8 +381,26 @@ fn request_growth(device: &ID3D12Device) {
     }
 }
 
-fn trim_upload(empty: usize, since: Option<u64>, now: u64, pressure: bool) -> bool {
-    pressure || (empty > 2 && since.is_some_and(|t| now.saturating_sub(t) >= UPLOAD_IDLE_MS))
+/// `BOGDY_UPLOAD_SPARES_TWO` (opt-in; unset, `0` or `off`: as before): at most two empty
+/// upload heaps are kept for the next burst instead of [`UPLOAD_LIMIT`] (eight: up to 1 GiB of
+/// the PC's memory), and those idle for 10 s are let go one a second down to one instead of
+/// two. The memory saved is the PC's (upload heaps are write-combined system memory), not the
+/// card's; the cost is more `CreateHeap` calls in a burst, which the background refill
+/// ([`request_growth`]) partly covers. After Tequila's `a306054` (GPL-3.0-or-later; NOTICE.md).
+/// Read once.
+pub(crate) fn upload_spares_two() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| crate::perf_flags::opt_in_env("BOGDY_UPLOAD_SPARES_TWO"))
+}
+
+/// The most empty upload heaps kept ([`upload_spares_two`]: `two`).
+fn upload_limit(two: bool) -> usize {
+    if two { 2 } else { UPLOAD_LIMIT }
+}
+
+fn trim_upload(empty: usize, since: Option<u64>, now: u64, pressure: bool, two: bool) -> bool {
+    let keep = if two { 1 } else { 2 };
+    pressure || (empty > keep && since.is_some_and(|t| now.saturating_sub(t) >= UPLOAD_IDLE_MS))
 }
 
 /// Trim one cold spare per tick, or all empty uploads under memory pressure.
@@ -391,7 +423,7 @@ pub(crate) fn second() {
         let mut pool = pool(Kind::Upload);
         let empty = pool.heaps.iter().flatten().filter(|h| h.empty()).count();
         for slot in &mut pool.heaps {
-            if slot.as_ref().is_some_and(|h| h.empty() && trim_upload(empty, h.empty_since, now, pressure)) {
+            if slot.as_ref().is_some_and(|h| h.empty() && trim_upload(empty, h.empty_since, now, pressure, upload_spares_two())) {
                 retired.extend(slot.take());
                 if !pressure {
                     break;
@@ -691,7 +723,7 @@ fn put_back(kind: Kind, heap: usize, mut at: u64, mut len: u64) {
         if kind.on_card() || retain {
             h.empty_since = Some(crate::host::now_ms());
         }
-        if retain && pool.heaps.iter().flatten().filter(|h| h.empty()).count() <= UPLOAD_LIMIT {
+        if retain && pool.heaps.iter().flatten().filter(|h| h.empty()).count() <= upload_limit(upload_spares_two()) {
             return;
         }
         if pool.heaps.iter().enumerate().any(|(i, h)| i != heap && h.as_ref().is_some_and(Heap::empty)) {
@@ -782,7 +814,7 @@ mod tests {
     }
 
     /// Threads that take and give back pieces of a kind each, with and without
-    /// `BOGDY_HEAP_KIND_LOCKS=1` (a process each: `--ignored`).
+    /// `BOGDY_HEAP_KIND_LOCKS=0` (a process each: `--ignored`).
     #[test]
     #[ignore = "a measurement"]
     fn measure_the_wait_between_kinds() {
@@ -810,6 +842,29 @@ mod tests {
             threads.into_iter().map(|t| t.join().unwrap()).collect()
         });
         println!("own locks {}: {ns:?} ns a piece, four threads", kind_locks());
+    }
+
+    /// After VODKA's `kinds_lock_independently_and_pieces_coalesce_on_return`
+    /// (24c529a): on by default, and a kind's pool can be had while another's
+    /// is held.
+    #[test]
+    fn kind_locks_are_on_unless_said_no_and_kinds_do_not_wait_for_each_other() {
+        assert!(kind_locks_from(None) && kind_locks_from(Some("1")) && kind_locks_from(Some(" on ")));
+        for no in ["0", " off ", "FALSE", "no"] {
+            assert!(!kind_locks_from(Some(no)), "{no}");
+        }
+        if !kind_locks() {
+            // `BOGDY_HEAP_KIND_LOCKS=0` in this process.
+            return;
+        }
+        let card = pool(Kind::Card);
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _upload = pool(Kind::Upload);
+            let _ = tx.send(());
+        });
+        rx.recv_timeout(std::time::Duration::from_secs(30)).expect("an upload piece waited for the card's lock");
+        drop(card);
     }
 
     #[test]
@@ -874,10 +929,23 @@ mod tests {
 
     #[test]
     fn upload_bursts_hold_spares_only_while_useful() {
-        assert!(!trim_upload(3, Some(20), UPLOAD_IDLE_MS + 19, false));
-        assert!(trim_upload(3, Some(20), UPLOAD_IDLE_MS + 20, false));
-        assert!(!trim_upload(2, Some(20), UPLOAD_IDLE_MS + 20, false));
-        assert!(trim_upload(1, Some(20), 20, true));
+        assert!(!trim_upload(3, Some(20), UPLOAD_IDLE_MS + 19, false, false));
+        assert!(trim_upload(3, Some(20), UPLOAD_IDLE_MS + 20, false, false));
+        assert!(!trim_upload(2, Some(20), UPLOAD_IDLE_MS + 20, false, false));
+        assert!(trim_upload(1, Some(20), 20, true, false));
+        assert_eq!(upload_limit(false), UPLOAD_LIMIT);
+    }
+
+    /// `BOGDY_UPLOAD_SPARES_TWO` (Tequila a306054): two empty upload heaps kept, idle ones
+    /// let go down to one.
+    #[test]
+    fn two_upload_spares_keep_one_after_the_idle_trim() {
+        assert_eq!(upload_limit(true), 2);
+        assert!(trim_upload(2, Some(20), UPLOAD_IDLE_MS + 20, false, true));
+        assert!(!trim_upload(1, Some(20), UPLOAD_IDLE_MS + 20, false, true));
+        assert!(!trim_upload(2, Some(20), UPLOAD_IDLE_MS + 19, false, true));
+        assert!(!trim_upload(2, None, u64::MAX, false, true));
+        assert!(trim_upload(1, Some(20), 20, true, true));
     }
 
     #[test]

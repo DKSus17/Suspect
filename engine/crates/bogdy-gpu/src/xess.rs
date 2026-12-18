@@ -7,9 +7,11 @@
 //! where the dispatch stands.
 //!
 //! The runtime is Intel's `libxess.dll` (XeSS SDK, `xess.h`,
-//! `xess_d3d12.h`), loaded by path from `xess\` beside `bogdy.exe`,
-//! `bogdy.exe`'s own folder, or the folder `BOGDY_XESS_PATH` names. It runs
-//! on any D3D12 card with shader model 6.4 (the DP4a path off Intel cards).
+//! `xess_d3d12.h`), loaded by path from the folder `BOGDY_XESS_PATH` names,
+//! else from `xess\` beside the engine's program (`victory-suspect.exe` in
+//! this edition's package, `bogdy.exe` in a build tree) or that program's
+//! own folder. It runs on any D3D12 card with shader model 6.4 (the DP4a
+//! path off Intel cards).
 //!
 //! What the SDK's guide (`xess_sr_developer_guide_english.md`) asks, and
 //! how the title's description gives it:
@@ -171,21 +173,28 @@ static SKIPPED: AtomicU64 = AtomicU64::new(0);
 /// The library's file name.
 const LIBRARY: &str = "libxess.dll";
 
+/// Why XeSS is not there when [`library_path`] finds no library: a
+/// `status.why` text of the catalogs, for the player, so it names the
+/// folder of this edition's package and not the variable.
+const NOT_FOUND: &str = "libxess.dll (Intel's XeSS SDK) was not found in the xess folder beside victory-suspect.exe";
+
 /// The library to load: in the folder `BOGDY_XESS_PATH` names; without it,
-/// the first of `xess\` beside `bogdy.exe` and `bogdy.exe`'s own folder that
-/// holds one.
+/// the first of `xess\` beside the engine's program and the program's own
+/// folder that holds one.
 fn library_path() -> Result<String, String> {
     if let Some(folder) = std::env::var("BOGDY_XESS_PATH").ok().filter(|p| !p.trim().is_empty()) {
         return Ok(format!(r"{}\{LIBRARY}", folder.trim_end_matches(['\\', '/'])));
     }
     let program = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf()));
-    [program.as_ref().map(|p| p.join("xess")), program]
-        .into_iter()
-        .flatten()
-        .map(|folder| folder.join(LIBRARY))
-        .find(|file| file.is_file())
-        .map(|file| file.display().to_string())
-        .ok_or_else(|| format!("Could not find {LIBRARY} beside bogdy.exe or in its xess subfolder. Set BOGDY_XESS_PATH to the folder containing {LIBRARY}."))
+    let folders: Vec<_> = [program.as_ref().map(|p| p.join("xess")), program].into_iter().flatten().collect();
+    if let Some(file) = folders.iter().map(|folder| folder.join(LIBRARY)).find(|file| file.is_file()) {
+        return Ok(file.display().to_string());
+    }
+    tracing::warn!(
+        ?folders,
+        "XeSS: {LIBRARY} not found in these folders (BOGDY_XESS_PATH unset; it names the folder that holds {LIBRARY})"
+    );
+    Err(NOT_FOUND.to_owned())
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -721,6 +730,18 @@ mod tests {
         assert_eq!(init_flags(0x29, false), INVERTED_DEPTH | ENABLE_AUTOEXPOSURE);
         assert_eq!(init_flags(0x29, true), INVERTED_DEPTH | ENABLE_AUTOEXPOSURE);
         assert_eq!(init_flags(FFX_DEPTH_INVERTED, true), LDR_INPUT_COLOR | INVERTED_DEPTH | EXPOSURE_SCALE_TEXTURE);
+    }
+
+    /// The player is told the file and this edition's folder, in the menu's
+    /// language, and not the variable (which the log names).
+    #[test]
+    fn a_missing_library_names_the_file_and_the_folder() {
+        use bogdy_core::i18n::{lookup, slug};
+        assert!(NOT_FOUND.contains(LIBRARY) && NOT_FOUND.contains("xess folder beside victory-suspect.exe"));
+        assert!(!NOT_FOUND.contains("BOGDY_") && !NOT_FOUND.contains("bogdy.exe"));
+        // The menu reads it as files missing (`running.why.upscaler_files`).
+        assert!(NOT_FOUND.contains(".dll") && NOT_FOUND.contains("not found"));
+        assert!(lookup(&format!("status.why.{}", slug(NOT_FOUND))).is_some(), "{NOT_FOUND}");
     }
 }
 

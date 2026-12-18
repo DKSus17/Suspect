@@ -174,13 +174,16 @@ pub fn install(title: Title, in_flight: fn(usize, usize) -> bool, budget: Option
 /// player saw roads stay blurred when driving fast, and LARP: More Better
 /// leaves those cards the title's own budgets whole (idea; NOTICE.md).
 ///
+/// `fifths` (`BOGDY_STREAM_BUDGET_FIFTHS`, off by default): the output's
+/// pixels, for three fifths on a card of 7 to 8.5 GiB ([`fifths_target`]).
+///
 /// `nvidia_wine` (a discrete NVIDIA card under Wine/Proton): the same third
 /// on a card of any size, but at most [`NVIDIA_WINE_MOST`]. There the title's
 /// own budgets stream so much that the NVIDIA kernel driver fails a GPU
 /// mapping (`intermapRegisterDmaMapping: Failed to insert new mapping node`,
 /// then the run dies, sometimes with the PC): on an RTX 3080 12 GB, driver
 /// 620.73, a budget of 5000 MB had three of five runs end so, 3000 MB none.
-fn auto_category_target(asked: u64, process_budget: u64, physical: u64, nvidia_wine: bool) -> u64 {
+fn auto_category_target(asked: u64, process_budget: u64, physical: u64, nvidia_wine: bool, fifths: Option<u64>) -> u64 {
     if asked != 0 {
         return asked;
     }
@@ -195,13 +198,86 @@ fn auto_category_target(asked: u64, process_budget: u64, physical: u64, nvidia_w
         return 0;
     }
     if physical >= (7 << 30) {
-        return (process_budget.min(physical) / 5 * 2) & !0xFFFF;
+        let two_fifths = (process_budget.min(physical) / 5 * 2) & !0xFFFF;
+        return match fifths {
+            Some(pixels) if physical <= FIFTHS_UNTIL && process_budget != 0 => {
+                fifths_target(process_budget, physical, pixels).max(two_fifths)
+            }
+            _ => two_fifths,
+        };
     }
     third
 }
 
 /// [`auto_category_target`]'s most on a discrete NVIDIA card under Wine.
 const NVIDIA_WINE_MOST: u64 = 3000 << 20;
+
+// `BOGDY_STREAM_BUDGET_FIFTHS`: three fifths of an 8 GB card for the title's
+// streamed categories. Adapted from Mandy's `LEONIDA_STREAM_BUDGET_FIFTHS`
+// (00b273ef6, GPL-3.0; NOTICE.md): with a third, that title was refused up to
+// 2.9 million loads in 5 s in a room where nothing moved and copied 148 mip
+// levels a frame on average (their figures, an RTX 4070 Laptop at 1080p).
+// Mandy's own warning: a fixed 4,620 MB at 4K overflowed 8 GB and cost a third
+// of the frames, so the most here shrinks with the output's pixels.
+
+/// The largest card the three fifths are for: 8.5 GiB (the 8 GB cards; a card
+/// of 8.5 to 10 GiB keeps two fifths).
+const FIFTHS_UNTIL: u64 = (17 << 30) / 2;
+/// The most at 1920x1080 or less, and the least (Mandy's figures).
+const FIFTHS_MOST: u64 = 4000 << 20;
+const FIFTHS_LEAST: u64 = 2880 << 20;
+/// The output the most is for, in pixels (1920x1080).
+const FIFTHS_PIXELS: u64 = 1920 * 1080;
+/// What the most gives up for each pixel past [`FIFTHS_PIXELS`], in bytes: the
+/// title's and the upscalers' screen-sized targets grow with the output. An
+/// estimate, not a measurement (about 950 MiB less at 3840x2160, 440 at
+/// 3440x1440, 810 at 5120x1440).
+const FIFTHS_BYTES_PER_PIXEL: u64 = 160;
+/// The output counted when the run names none (the title keeps its saved one):
+/// 3840x2160, the most careful.
+pub(crate) const FIFTHS_UNKNOWN_PIXELS: u64 = 3840 * 2160;
+
+/// Three fifths of the lesser of the card's memory and the process's budget,
+/// at most [`FIFTHS_MOST`] less [`FIFTHS_BYTES_PER_PIXEL`] for each pixel of the
+/// output past 1920x1080, at least [`FIFTHS_LEAST`] or half the budget (never
+/// over that most), and never over two thirds of the budget; on 64 KiB.
+/// [`auto_category_target`] never goes under its two fifths with it.
+fn fifths_target(process_budget: u64, physical: u64, pixels: u64) -> u64 {
+    let card = process_budget.min(physical);
+    let most = FIFTHS_MOST.saturating_sub(pixels.saturating_sub(FIFTHS_PIXELS).saturating_mul(FIFTHS_BYTES_PER_PIXEL));
+    let least = FIFTHS_LEAST.min(process_budget / 2).min(most);
+    ((card / 5 * 3).min(most).max(least).min(process_budget / 3 * 2)) & !0xFFFF
+}
+
+/// `BOGDY_STREAM_BUDGET_FIFTHS` (opt-in: `1`, `on`, `true`, `yes`).
+pub(crate) fn stream_budget_fifths() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| crate::perf_flags::opt_in_env("BOGDY_STREAM_BUDGET_FIFTHS"))
+}
+
+/// The output size the run asks for, `(width << 32) | height`; 0: none named.
+static OUTPUT: AtomicU64 = AtomicU64::new(0);
+
+/// The front end names the run's output size (`None`: the title keeps its
+/// saved one), for [`fifths_target`]. Call before the title runs.
+pub fn ask_output(size: Option<(u32, u32)>) {
+    OUTPUT.store(size.map_or(0, |(w, h)| (u64::from(w) << 32) | u64::from(h)), Relaxed);
+}
+
+/// The output's pixels [`fifths_target`] goes by, and whether the run named it.
+fn output_pixels() -> (u64, bool) {
+    let o = OUTPUT.load(Relaxed);
+    let pixels = (o >> 32) * (o & 0xFFFF_FFFF);
+    if pixels == 0 { (FIFTHS_UNKNOWN_PIXELS, false) } else { (pixels, true) }
+}
+
+/// The category target in force, in bytes (0: the title's own budgets), for
+/// the 8 GB line (`crate::cardmem`).
+static CATEGORY_TARGET: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn category_target() -> u64 {
+    CATEGORY_TARGET.load(Relaxed)
+}
 
 /// The target the launch asked for (`bogdy run --stream-budget`) lowers
 /// the category budgets in its ratio to the console pool. Where the
@@ -226,18 +302,52 @@ const NVIDIA_WINE_MOST: u64 = 3000 << 20;
 /// multiple of 64 KiB. A target at or above the native pool changes nothing.
 fn lower_categories() {
     let asked = ASKED.load(Relaxed) & !0xFFFF;
-    let source = if asked != 0 { "--stream-budget" } else { "auto for this card's memory" };
     let physical = crate::host::host().map_or(0, |h| h.adapter_memory());
     let process = crate::cardmem::figures().map_or(0, |f| f.budget);
     // Apply PR #746 only to a discrete NVIDIA adapter under Wine.
     let nvidia_wine = physical != 0 && crate::host::on_wine() && bogdy_shader::emit::host_nvidia();
-    let asked = auto_category_target(asked, process, physical, nvidia_wine);
+    let (pixels, named) = output_pixels();
+    let fifths = stream_budget_fifths().then_some(pixels);
+    let two_fifths = auto_category_target(asked, process, physical, nvidia_wine, None);
+    let target = auto_category_target(asked, process, physical, nvidia_wine, fifths);
+    let source = if asked != 0 {
+        "--stream-budget"
+    } else if target != two_fifths {
+        "BOGDY_STREAM_BUDGET_FIFTHS: three fifths of this 8 GB card, for its output"
+    } else {
+        "auto for this card's memory"
+    };
+    tracing::info!(
+        fifths = stream_budget_fifths(),
+        card_mb = physical >> 20,
+        process_budget_mb = process >> 20,
+        output_pixels = pixels,
+        output_named = named,
+        two_fifths_mb = two_fifths >> 20,
+        target_mb = target >> 20,
+        "streamed memory: the category target for this card (BOGDY_STREAM_BUDGET_FIFTHS: three fifths on a card of \
+         7 to 8.5 GiB, at most 4000 MB less 160 bytes a pixel past 1920x1080, never under two fifths; an unnamed \
+         output counts as 3840x2160)"
+    );
+    let asked = target;
     if asked == 0 {
         return;
     }
     let t = title();
     // SAFETY: init is paused and the title's native pool counter is live.
     let own = unsafe { (t.budget as *const u64).read_volatile() };
+    if own != 0 && asked >= own && target != two_fifths {
+        // Three fifths at 1080p (4000 MB) are past the title's own pool (3977 MB in
+        // the build this was written for): the categories stay as the title asks.
+        tracing::info!(
+            asked_mb = asked >> 20,
+            title_mb = own >> 20,
+            "streamed memory: the category target ({}) is not below the native pool; category budgets stay the \
+             title's own (category_target_mb 0)",
+            source
+        );
+        return;
+    }
     if own == 0 || asked >= own {
         tracing::warn!(
             asked_mb = asked >> 20,
@@ -250,6 +360,7 @@ fn lower_categories() {
     // SAFETY: init is paused in the pager's open, before any hand-out;
     // the resolved counters and ten categories are live title memory.
     let Some(categories) = (unsafe { scale_categories(t, asked) }) else { return };
+    CATEGORY_TARGET.store(asked, Relaxed);
     let mb = |i: usize| categories.iter().map(|c| format!("{:.1}", c[i] as f64 / 1048576.0)).collect::<Vec<_>>().join(", ");
     tracing::info!(
         "streamed memory: the native total pool stays {} MB; category target {} MB ({}), category budgets from {} MB to {} MB",
@@ -1973,32 +2084,77 @@ mod tests {
     #[test]
     fn auto_category_target_only_lowers_small_cards_without_an_asked_budget() {
         const MIB: u64 = 1 << 20;
-        assert_eq!(auto_category_target(2000 * MIB, 8 << 30, 8 << 30, false), 2000 * MIB);
-        assert_eq!(auto_category_target(2000 * MIB, 16 << 30, 16 << 30, false), 2000 * MIB);
+        assert_eq!(auto_category_target(2000 * MIB, 8 << 30, 8 << 30, false, None), 2000 * MIB);
+        assert_eq!(auto_category_target(2000 * MIB, 16 << 30, 16 << 30, false, None), 2000 * MIB);
         // Under 7 GiB a third; the 8 GB cards two fifths, still under the title's 3977 MB.
-        assert_eq!(auto_category_target(0, 6 << 30, 6 << 30, false), 2 << 30);
-        assert_eq!(auto_category_target(0, 8 << 30, (7 << 30) - 1, false), (((7u64 << 30) - 1) / 3) & !0xFFFF);
-        assert_eq!(auto_category_target(0, 7250 * MIB, 8 << 30, false), 2900 * MIB);
-        assert_eq!(auto_category_target(0, 5000 * MIB, 8 << 30, false), 2000 * MIB);
-        assert!(auto_category_target(0, 9 << 30, 9 << 30, false) < 3977 * MIB);
-        assert_eq!(auto_category_target(0, 8 << 30, 16 << 30, false), 0);
-        assert_eq!(auto_category_target(0, 4 << 30, 16 << 30, false), 0);
-        assert_eq!(auto_category_target(0, 10 << 30, 10 << 30, false), 0);
-        assert_eq!(auto_category_target(0, 16 << 30, 16 << 30, false), 0);
-        assert_eq!(auto_category_target(0, 0, 0, false), 0);
-        assert_eq!(auto_category_target(0, 8 << 30, 0, false), 0);
+        assert_eq!(auto_category_target(0, 6 << 30, 6 << 30, false, None), 2 << 30);
+        assert_eq!(auto_category_target(0, 8 << 30, (7 << 30) - 1, false, None), (((7u64 << 30) - 1) / 3) & !0xFFFF);
+        assert_eq!(auto_category_target(0, 7250 * MIB, 8 << 30, false, None), 2900 * MIB);
+        assert_eq!(auto_category_target(0, 5000 * MIB, 8 << 30, false, None), 2000 * MIB);
+        assert!(auto_category_target(0, 9 << 30, 9 << 30, false, None) < 3977 * MIB);
+        assert_eq!(auto_category_target(0, 8 << 30, 16 << 30, false, None), 0);
+        assert_eq!(auto_category_target(0, 4 << 30, 16 << 30, false, None), 0);
+        assert_eq!(auto_category_target(0, 10 << 30, 10 << 30, false, None), 0);
+        assert_eq!(auto_category_target(0, 16 << 30, 16 << 30, false, None), 0);
+        assert_eq!(auto_category_target(0, 0, 0, false, None), 0);
+        assert_eq!(auto_category_target(0, 8 << 30, 0, false, None), 0);
     }
 
     #[test]
     fn auto_category_target_on_nvidia_under_wine_is_a_third_at_most_3000_mb() {
         const MIB: u64 = 1 << 20;
         // An asked-for target still stands.
-        assert_eq!(auto_category_target(5000 * MIB, 10 << 30, 12 << 30, true), 5000 * MIB);
+        assert_eq!(auto_category_target(5000 * MIB, 10 << 30, 12 << 30, true, None), 5000 * MIB);
         // Any card size: a third, at most 3000 MB.
-        assert_eq!(auto_category_target(0, 10302 * MIB, 12 << 30, true), 3000 * MIB);
-        assert_eq!(auto_category_target(0, 22 << 30, 24 << 30, true), 3000 * MIB);
-        assert_eq!(auto_category_target(0, 7 << 30, 8 << 30, true), ((7 << 30) / 3) & !0xFFFF);
-        assert_eq!(auto_category_target(0, 0, 0, true), 0);
+        assert_eq!(auto_category_target(0, 10302 * MIB, 12 << 30, true, None), 3000 * MIB);
+        assert_eq!(auto_category_target(0, 22 << 30, 24 << 30, true, None), 3000 * MIB);
+        assert_eq!(auto_category_target(0, 7 << 30, 8 << 30, true, None), ((7 << 30) / 3) & !0xFFFF);
+        assert_eq!(auto_category_target(0, 0, 0, true, None), 0);
+    }
+
+    #[test]
+    fn three_fifths_are_for_an_8_gb_card_and_shrink_with_the_output() {
+        const MIB: u64 = 1 << 20;
+        const P1080: u64 = 1920 * 1080;
+        const P1440: u64 = 2560 * 1440;
+        const P2160: u64 = 3840 * 2160;
+        let of = |process, physical, pixels| auto_category_target(0, process, physical, false, Some(pixels));
+        // An RTX 3070 at 1080p (7,400 MB of budget): 4,000 MB, not two fifths' 2,960.
+        assert_eq!(auto_category_target(0, 7400 * MIB, 8 << 30, false, None), 2960 * MIB);
+        assert_eq!(of(7400 * MIB, 8 << 30, P1080), 4000 * MIB);
+        // Mandy's figures at 1080p (00b273ef6): never under half the budget, nor over two thirds.
+        assert_eq!(of(7180 * MIB, 7948 * MIB, P1080), 4000 * MIB);
+        assert_eq!(of(6000 * MIB, 8 << 30, P1080), 3600 * MIB);
+        assert_eq!(of(4600 * MIB, 8 << 30, P1080), 2760 * MIB);
+        // Under 1080p the most is the 1080p one.
+        assert_eq!(of(7400 * MIB, 8 << 30, 1280 * 720), 4000 * MIB);
+        // 1440p: 160 bytes a pixel past 1080p off the most (1,612,800 pixels, 246 MiB).
+        let at_1440 = ((4000 * MIB - (P1440 - P1080) * 160) & !0xFFFF).min(7400 * MIB / 5 * 3);
+        assert_eq!(of(7400 * MIB, 8 << 30, P1440), at_1440);
+        assert!(at_1440 < 4000 * MIB && at_1440 > 3700 * MIB);
+        // 4K: about 950 MiB less, still at least two fifths.
+        let at_2160 = of(7400 * MIB, 8 << 30, P2160);
+        assert_eq!(at_2160, (4000 * MIB - (P2160 - P1080) * 160) & !0xFFFF);
+        assert!(at_2160 < 3100 * MIB && at_2160 >= 2960 * MIB);
+        // 32:9 at 5120x1440 and an output past 4K: never under two fifths.
+        assert!(of(7400 * MIB, 8 << 30, 5120 * 1440) >= 2960 * MIB);
+        assert_eq!(of(7400 * MIB, 8 << 30, 7680 * 4320), 2960 * MIB);
+        assert_eq!(of(7400 * MIB, 8 << 30, u64::MAX), 2960 * MIB);
+        // The output the run did not name counts as 4K.
+        assert_eq!(of(7400 * MIB, 8 << 30, FIFTHS_UNKNOWN_PIXELS), at_2160);
+        // Only 7 to 8.5 GiB: a 6 GB card keeps its third, a 9 GiB one two fifths,
+        // 10 GiB and more the title's own; an asked target stands; no budget, no fifths.
+        assert_eq!(of(6 << 30, 6 << 30, P1080), 2 << 30);
+        assert_eq!(of(9 << 30, 9 << 30, P1080), ((9u64 << 30) / 5 * 2) & !0xFFFF);
+        assert_eq!(of(10 << 30, 10 << 30, P1080), 0);
+        assert_eq!(auto_category_target(2000 * MIB, 7400 * MIB, 8 << 30, false, Some(P1080)), 2000 * MIB);
+        assert_eq!(of(0, 8 << 30, P1080), 0);
+        // Under Wine on NVIDIA the third at most 3000 MB holds.
+        assert_eq!(auto_category_target(0, 7 << 30, 8 << 30, true, Some(P1080)), ((7 << 30) / 3) & !0xFFFF);
+        // Every value on 64 KiB.
+        for pixels in [P1080, P1440, P2160, 3440 * 1440, 2560 * 1080] {
+            assert_eq!(of(7400 * MIB, 8 << 30, pixels) & 0xFFFF, 0, "{pixels}");
+        }
     }
 
     static TEST_SERIAL: Mutex<()> = Mutex::new(());

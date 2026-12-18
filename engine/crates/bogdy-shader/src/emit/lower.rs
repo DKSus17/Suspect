@@ -33,6 +33,10 @@ mod halves;
 /// A mesh program's own counts (`BOGDY_MESH_EXACT`, [`super::meshexact`]), a child module likewise.
 #[path = "meshcounts.rs"]
 mod meshcounts;
+/// More LDS meetings of a split program left out (`BOGDY_LDS_JOIN`, [`lds_join`]), a child module
+/// likewise.
+#[path = "lds_join.rs"]
+mod lds_join;
 use super::meshexact::MeshExact;
 
 type Why = &'static str;
@@ -2606,6 +2610,8 @@ struct Meetings {
 struct LdsLeft {
     /// LDS reads in blocks every lane runs, by (IR block, instruction).
     reads: HashSet<(usize, usize)>,
+    /// LDS writes in such blocks, likewise: only with [`lds_join`] ([`lds_join::lds_left_joined`]).
+    writes: HashSet<(usize, usize)>,
     /// Per IR block: the meetings of [`lds_meetings`] at its start and before its exit.
     start: Vec<bool>,
     exit: Vec<bool>,
@@ -2717,11 +2723,37 @@ fn lds_left_out(p: &Program, st: &Structured, all: &[bool], meet: Option<&[Meeti
             break;
         }
     }
-    let mut left = LdsLeft { reads: HashSet::new(), start: vec![false; n], exit: vec![false; n] };
+    let mut left = LdsLeft { reads: HashSet::new(), writes: HashSet::new(), start: vec![false; n], exit: vec![false; n] };
     for b in 0..n {
         walk(b, dirty_in[b], Some(&mut left));
     }
     left
+}
+
+#[cfg(test)]
+thread_local! {
+    /// For tests on this thread: [`lds_join`] as given, whatever `BOGDY_LDS_JOIN` says.
+    pub(super) static TEST_LDS_JOIN: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// `BOGDY_LDS_JOIN=1` (or `on`; off by default, experimental): the two host waves of a split
+/// console wave also leave out their meeting between writes of one constant fill and before an
+/// access at constant addresses that touches no dword another access since they met does
+/// ([`lds_join::lds_left_joined`]). Part of the translation: it is among [`crate::SWITCHES`], so
+/// its translations are kept apart from the others in the shader cache. Ported code: see
+/// NOTICE.md.
+pub fn lds_join() -> bool {
+    #[cfg(test)]
+    if let Some(on) = TEST_LDS_JOIN.get() {
+        return on;
+    }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| lds_join_asked(std::env::var("BOGDY_LDS_JOIN").ok().as_deref()))
+}
+
+/// [`lds_join`] of the switch as set: on for `1` or `on`, off for anything else.
+fn lds_join_asked(value: Option<&str>) -> bool {
+    value.map(str::trim).is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("on"))
 }
 
 /// The value of the lanes' numbers (0..63) in a console wave64 compute program whose thread
@@ -3609,7 +3641,12 @@ impl<'a> Lower<'a> {
                                     Some((blocks, meet)) => (&blocks[..], Some(&meet[..])),
                                     None => (&all[..], None),
                                 };
-                                lds_left = lds_left_out(p, x.st, blocks, meet);
+                                // (`BOGDY_LDS_JOIN`: more of them, within the program's own dwords)
+                                lds_left = if lds_join() {
+                                    lds_join::lds_left_joined(p, x.st, blocks, meet, s.lds_dwords)
+                                } else {
+                                    lds_left_out(p, x.st, blocks, meet)
+                                };
                             }
                             if crosses {
                                 // lanes 32..63 are the other host wave: masks, lane reads and lane
@@ -4050,6 +4087,17 @@ impl<'a> Lower<'a> {
                 }
             }
         };
+        if super::passes101::smem_vec()
+            && sub.is_none()
+            && n > 1
+            && let Some(h) = h
+        {
+            let vals = self.raw_load_dwords(c, h, off, None, n);
+            for (k, x) in vals.into_iter().enumerate() {
+                self.write(inst, Reg::V(reg + k as u8), x, guard);
+            }
+            return Ok(());
+        }
         for k in 0..n {
             let x = match sub {
                 None => {
@@ -6692,6 +6740,9 @@ impl<'a> Lower<'a> {
         let base = self.s.m.i32(slot);
         let v = self.s.m.bin(e, Bin::Add, base, twice);
         self.pair = Some(v);
+        // (the dwords of all the pairs, for the exact passes: `bitcode::d2`)
+        let group = self.s.threads.map_or(0, |t| t.iter().product::<u32>());
+        self.s.exchange_lds = Some((slot, slot + 2 * group.div_ceil(64)));
         v
     }
 
@@ -8499,8 +8550,9 @@ impl<'a> Lower<'a> {
             && !(name.starts_with("ds_swizzle") || name.contains("permute"))
             && self.lds_meet.as_ref().is_none_or(|(all, _)| all[b]);
         if lds_barrier {
-            // (not before a read where no write lies since they met, `lds_left_out`)
-            let left = self.lds_left.reads.contains(&(b, i));
+            // (not before a read where no write lies since they met, `lds_left_out`; with
+            // `BOGDY_LDS_JOIN` also where nothing since they met needs it, `lds_join`)
+            let left = self.lds_left.reads.contains(&(b, i)) || self.lds_left.writes.contains(&(b, i));
             self.lds_counts[usize::from(left)] += 1;
             lds_barrier = !left;
         }
@@ -9418,7 +9470,16 @@ impl<'a> Lower<'a> {
             // The bytes the host's raw view begins early by (`view_shift`).
             let shift = self.view_shift(src)?;
             let mut raw = Vec::new();
-            for k in 0..count {
+            // One by one unless `BOGDY_SMEM_VEC` reads them four at a time.
+            let one_by_one = if super::passes101::smem_vec() && count > 1 {
+                let b = self.cur;
+                let vals = self.raw_load_dwords(b, h, addr, shift, count);
+                raw.extend(vals.into_iter().map(|x| (x, zero)));
+                0
+            } else {
+                count
+            };
+            for k in 0..one_by_one {
                 let b = self.cur;
                 let off = self.s.m.i32(4 * k);
                 let a = self.s.m.bin(b, Bin::Add, addr, off);
@@ -9476,6 +9537,13 @@ impl<'a> Lower<'a> {
             let h = self.handle(site, src, false, (11, 0))?;
             // The bytes the host's raw view begins early by (`view_shift`).
             let shift = self.view_shift(src)?;
+            if super::passes101::smem_vec() && count > 1 {
+                let vals = self.raw_load_dwords(c, h, addr, shift, count);
+                for (k, x) in vals.into_iter().enumerate() {
+                    self.write(inst, Reg::S(code + k as u8), x, None);
+                }
+                return Ok(());
+            }
             for k in 0..count {
                 let off = self.s.m.i32(4 * k);
                 let a = self.s.m.bin(c, Bin::Add, addr, off);
@@ -9511,6 +9579,17 @@ impl<'a> Lower<'a> {
         // ([`Self::table_constants`]).
         if let Some((h, at)) = self.table_constants(src)? {
             self.note_constants(src, constant.map(|base| base.saturating_add(4 * count)));
+            if super::passes101::smem_vec() && constant.is_none() && count > 1 {
+                // As `constants_dword` reads each: from the dword the offset is in.
+                let whole = self.s.m.i32(!3);
+                let aligned = self.s.m.bin(c, Bin::And, addr, whole);
+                let base = self.s.m.bin(c, Bin::Add, at, aligned);
+                let vals = self.raw_load_dwords(c, h, base, None, count);
+                for (k, x) in vals.into_iter().enumerate() {
+                    self.write(inst, Reg::S(code + k as u8), x, None);
+                }
+                return Ok(());
+            }
             let mut rows: HashMap<u32, V> = HashMap::new();
             for k in 0..count {
                 let x = match constant {
@@ -10922,6 +11001,51 @@ impl<'a> Lower<'a> {
             39,
             &[off, biased],
         )
+    }
+
+    /// `BOGDY_SMEM_VEC` ([`super::passes101::smem_vec`]): `count` dwords from byte `addr` of
+    /// raw view `h`, in block `b`, read up to four at a time (one `rawBufferLoad` of mask
+    /// `(1 << len) - 1` per four, its start through [`Self::shifted`] when the view begins
+    /// `shift` bytes early), as the dwords read one by one at `addr + 4k` give: D3D12 checks
+    /// each 32-bit component of a raw read against the view on its own. Only where `addr + shift`
+    /// lies within 12 bytes below 2^32, out of the console's view, may the two forms differ (the
+    /// same contract the clean-up's joining of neighbouring raw reads, `WIDE`, keeps). Ported
+    /// code: see NOTICE.md.
+    fn raw_load_dwords(&mut self, b: usize, h: V, addr: V, shift: Option<V>, count: u32) -> Vec<V> {
+        let mut out = Vec::with_capacity(count as usize);
+        let u = self.s.m.undef(self.s.t.i32);
+        let al = self.s.m.i32(4);
+        let prev = self.cur;
+        self.cur = b;
+        let mut k = 0u32;
+        while k < count {
+            let len = (count - k).min(4);
+            let mut a = if k == 0 {
+                addr
+            } else {
+                let off = self.s.m.i32(4 * k);
+                self.s.m.bin(b, Bin::Add, addr, off)
+            };
+            if let Some(shift) = shift {
+                a = self.shifted(a, shift);
+            }
+            let mask = self.s.m.i8((1u8 << len) - 1);
+            let r = self.s.op(
+                b,
+                "rawBufferLoad.f32",
+                Attr::ReadOnly,
+                self.s.t.res_ret,
+                139,
+                &[h, a, u, mask, al],
+            );
+            for j in 0..len {
+                let x = self.s.m.extract(b, r, j);
+                out.push(self.as_int(x));
+            }
+            k += len;
+        }
+        self.cur = prev;
+        out
     }
 
     /// The heap index of a descriptor that may differ between lanes,
@@ -15996,6 +16120,9 @@ impl<'a> Lower<'a> {
         if super::loop_report() {
             let stop = if p == pred::IUGE { over } else { self.over_limit(next) };
             self.report_limit(to, stop);
+        } else if super::passes101::bounded_loops() {
+            // (a guard a proof may leave out: `bitcode::opt::bounded_loops`)
+            self.s.m.mark_loop_limit_guard(over, self.s.pixel);
         }
         self.counters
             .get_mut(&to)
@@ -16776,6 +16903,9 @@ mod translation_tests;
 
 #[cfg(test)]
 mod join_tests;
+
+#[cfg(test)]
+mod lds_join_tests;
 
 #[cfg(test)]
 pub(super) mod int_image_load_tests {

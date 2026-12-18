@@ -413,6 +413,40 @@ pub(crate) fn took(by_rr: bool) {
 pub(crate) fn eval_succeeded() {
     FAILED_IN_A_ROW.store(0, Relaxed);
     USED.fetch_add(1, Relaxed);
+    crate::running::saw(crate::running::Work::Reconstructed);
+}
+
+/// Given up for the run after NGX refused it again and again.
+pub fn given_up() -> bool {
+    GIVEN_UP.load(Relaxed)
+}
+
+/// How Ray Reconstruction stands this moment ([`crate::running`]): on only
+/// where it evaluated lately.
+pub(crate) fn standing() -> crate::running::State {
+    use crate::running::{State, Work, recent};
+    use bogdy_core::i18n::{format, text};
+    if !asked() {
+        return State::Off;
+    }
+    if recent(Work::Reconstructed) {
+        return State::On(match preset() {
+            0 => text("menu.choice.on").to_owned(),
+            p => format("running.preset", &[&crate::dlss::preset_name(p)]),
+        });
+    }
+    State::Held(
+        text(if crate::dlss::in_use() != "dlss" {
+            "running.why.rr_needs_dlss"
+        } else if !crate::dlss::rr_available() {
+            "running.why.rr_missing"
+        } else if GIVEN_UP.load(Relaxed) {
+            "running.why.rr_refused"
+        } else {
+            "running.why.rr_waiting"
+        })
+        .to_owned(),
+    )
 }
 
 pub(crate) fn creation_failed() {

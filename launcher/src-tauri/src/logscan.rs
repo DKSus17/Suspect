@@ -165,6 +165,8 @@ impl Scanner {
                 (s.vram_peak_mb, s.vram_budget_mb) = (used, budget);
             }
             s.vram_over_budget |= budget > 0 && used > budget;
+        } else if line.contains("shared memory in use") {
+            // The engine says it on a line of its own beside each summary (NVIDIA cards only).
             s.shared_peak_mb = s.shared_peak_mb.max(after(line, " shared_mb=").unwrap_or(0.0) as u64);
         }
         if line.contains("DXGI_ERROR_DEVICE_") || line.contains("host GPU device removed") {
@@ -240,8 +242,10 @@ mod tests {
 2026-12-16T01:02:00.000000Z  INFO bogdy_gpu::host: times between presents over 125 frames: shortest 34.4 ms, median 40.0, 95th percentile 49.7, 99th 50.0, longest 56.7; change\n\
 \x1b[2m2026-12-16T01:02:00.000000Z\x1b[0m \x1b[32m INFO\x1b[0m bogdy_gpu::host: 25.0 fps, 40.0 ms/frame (6.5 ms preparing: copies 0.4 ms 1.0 MB; 21.5 ms on the GPU; 0.0 ms copying back 0.0 MB), 6300 draws/frame; dropped per frame: 0\n\
 2026-12-16T01:02:01.000000Z  WARN bogdy_gpu::host: hitch: frame interval exceeded threshold dt_ms=179.5 present_ms=0.2\n\
-2026-12-16T01:02:02.000000Z  INFO bogdy_gpu::cardmem: card memory summary pools=Streamed 995 card_mb=2878 budget_mb=7250 target_mb=7023 shared_mb=212 shared_budget_mb=15000\n\
-2026-12-16T01:02:03.000000Z  INFO bogdy_gpu::cardmem: card memory summary pools=Streamed 995 card_mb=5491 budget_mb=5155 target_mb=4995 shared_mb=900 shared_budget_mb=15000\n";
+2026-12-16T01:02:02.000000Z  INFO bogdy_gpu::cardmem: card memory summary pools=Streamed 995 card_mb=2878 budget_mb=7250 target_mb=7023 pool_mb=0\n\
+2026-12-16T01:02:02.000000Z  INFO bogdy_gpu::cardmem: card memory: the PC's shared memory in use (NVIDIA) shared_mb=212 shared_budget_mb=15000\n\
+2026-12-16T01:02:03.000000Z  INFO bogdy_gpu::cardmem: card memory summary pools=Streamed 995 card_mb=5491 budget_mb=5155 target_mb=4995 pool_mb=0\n\
+\x1b[2m2026-12-16T01:02:03.000000Z\x1b[0m \x1b[32m INFO\x1b[0m \x1b[2mbogdy_gpu::cardmem\x1b[0m\x1b[2m:\x1b[0m card memory: the PC's shared memory in use (NVIDIA) \x1b[3mshared_mb\x1b[0m\x1b[2m=\x1b[0m900 \x1b[3mshared_budget_mb\x1b[0m\x1b[2m=\x1b[0m15000\n";
 
     #[test]
     fn should_read_the_played_windows_and_leave_menus_out() {

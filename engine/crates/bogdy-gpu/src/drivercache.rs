@@ -1,7 +1,10 @@
-//! Trims cold NVIDIA DXCache mappings from the Windows working set.
+//! Trims cold NVIDIA DXCache mappings from the Windows working set, and
+//! (`BOGDY_DRIVER_CACHE_WARM`) reads the cache files ahead before the device
+//! is made ([`warm_driver_cache`]).
 
-use std::sync::Once;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Condvar, Mutex, Once, OnceLock};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::System::Memory::WIN32_MEMORY_REGION_INFORMATION;
 
@@ -155,6 +158,9 @@ fn run(schedule: Schedule, mut adaptive: bool) {
         }
         let t0 = Instant::now();
         let views = find();
+        if warm_on() {
+            remember(&views);
+        }
         done.retain(|view| views.contains(view));
         let headroom = || crate::pipeline::avail_memory_headroom().map(|(c, p)| (c >> 20, p >> 20));
         let before_trim = (trial && early).then(headroom).flatten();
@@ -234,6 +240,290 @@ fn run(schedule: Schedule, mut adaptive: bool) {
             },
             skipped,
             t0.elapsed().as_millis(),
+        );
+    }
+}
+
+// Reading the cache files ahead (`BOGDY_DRIVER_CACHE_WARM`).
+//
+// After skuza-oss/vodka a40d8cf (v0.7.6, `larp-gpu/src/drivercache.rs`,
+// `warm_at_startup`, GPL-3.0), which has the driver map its large cache
+// file during the title's start rather than at the first pipeline compiled
+// in play, so that the reads of it are not made with a frame waiting. VODKA
+// gets the driver to map it by compiling a pipeline of its own that is new
+// at every start, which has the driver add an entry to its cache each time.
+// Here nothing of the driver's is written or deleted: this process only
+// reads, read-only, the files the driver mapped in earlier runs, so that
+// their pages are in the system's file cache when the driver maps them
+// (the same pages: a file's mapped views and its cached reads share them).
+//
+// Only before the device: a file is opened (read access, every share mode
+// allowed) and read while no device of this process exists, and the device
+// is made only once the last handle is closed ([`warm_stop`]), so the
+// driver's own opening of its files never meets one of ours, whatever share
+// mode it asks for.
+
+/// The driver's cache files the runs had mapped, a path a line, beside the
+/// pipelines' blobs: what [`warm_driver_cache`] reads. Written by the
+/// trimmer's looks ([`remember`]) while the switch is on.
+const FILES: &str = "driver-cache-files.txt";
+
+/// The most files listed and read.
+const MOST_FILES: usize = 16;
+
+/// What one read takes, between which the reader looks whether to stop.
+const READ: usize = 1 << 20;
+
+/// `BOGDY_DRIVER_CACHE_WARM`: off unless `1`. Not measured, and VODKA's way
+/// (a compile) is not this one.
+fn warm_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| warm_from(bogdy_core::switches::var("BOGDY_DRIVER_CACHE_WARM").as_deref()))
+}
+
+fn warm_from(value: Option<&str>) -> bool {
+    value.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes"))
+}
+
+/// For the start's line of what is on (`crate::host`).
+pub(crate) fn warm_wanted() -> bool {
+    warm_on()
+}
+
+/// The list's paths: the driver's cache files only ([`is_driver_cache`]),
+/// [`MOST_FILES`] at most.
+fn listed(text: &str) -> Vec<String> {
+    let mut paths: Vec<String> =
+        text.lines().map(str::trim).filter(|p| !p.is_empty() && is_driver_cache(p)).map(str::to_owned).collect();
+    paths.sort();
+    paths.dedup();
+    paths.truncate(MOST_FILES);
+    paths
+}
+
+/// `\Device\HarddiskVolume3\Users\...` as `C:\Users\...`, by the drives'
+/// device names.
+fn dos_path(nt: &str) -> Option<String> {
+    use windows_sys::Win32::Storage::FileSystem::QueryDosDeviceW;
+    for letter in b'A'..=b'Z' {
+        let drive = [u16::from(letter), u16::from(b':'), 0];
+        let mut target = [0u16; 512];
+        // SAFETY: a terminated drive name and a buffer of that many words.
+        let n = unsafe { QueryDosDeviceW(drive.as_ptr(), target.as_mut_ptr(), target.len() as u32) };
+        if n == 0 {
+            continue;
+        }
+        let end = target.iter().position(|&c| c == 0).unwrap_or(target.len());
+        let device = String::from_utf16_lossy(&target[..end]);
+        if let Some(rest) = under_device(nt, &device) {
+            return Some(format!("{}:{rest}", char::from(letter)));
+        }
+    }
+    None
+}
+
+/// The rest of `nt` after the device name `device`, from its `\`.
+fn under_device<'a>(nt: &'a str, device: &str) -> Option<&'a str> {
+    let rest = nt.get(device.len()..)?;
+    (!device.is_empty() && nt.get(..device.len())?.eq_ignore_ascii_case(device) && rest.starts_with('\\'))
+        .then_some(rest)
+}
+
+/// The list to write: this run's files first, then the earlier ones that
+/// are still there (`there`), [`MOST_FILES`] at most, sorted.
+fn merged(now: &[String], before: &[String], there: impl Fn(&str) -> bool) -> Vec<String> {
+    let mut all: Vec<String> = Vec::new();
+    for p in now.iter().filter(|p| is_driver_cache(p)).chain(before.iter().filter(|p| there(p))) {
+        if !all.contains(p) {
+            all.push(p.clone());
+        }
+    }
+    all.truncate(MOST_FILES);
+    all.sort();
+    all
+}
+
+/// Adds the files of `views` to the list, where they are new; the list
+/// keeps the files that are still there.
+fn remember(views: &[CacheView]) {
+    static SAID: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    let Some(dir) = crate::pipeline::cache_dir() else {
+        return;
+    };
+    let mut now: Vec<String> = views.iter().filter_map(|v| dos_path(&v.path)).collect();
+    now.sort();
+    now.dedup();
+    let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+    if now.is_empty() || *said == now {
+        return;
+    }
+    let path = dir.join(FILES);
+    let before = std::fs::read_to_string(&path).unwrap_or_default();
+    let all = merged(&now, &listed(&before), |p| std::path::Path::new(p).is_file());
+    let text = all.join("\n") + "\n";
+    if text != before {
+        let part = dir.join(format!("{FILES}.part"));
+        if let Err(error) = std::fs::write(&part, &text).and_then(|()| std::fs::rename(&part, &path)) {
+            tracing::warn!(%error, "driver shader cache: the list of its files was not written (BOGDY_DRIVER_CACHE_WARM)");
+            return;
+        }
+        tracing::info!(files = all.len(), "driver shader cache: the files the driver mapped are listed for the next start (BOGDY_DRIVER_CACHE_WARM)");
+    }
+    *said = now;
+}
+
+/// The reader's state: told to stop, and a file of the driver's open.
+struct Warm {
+    stop: bool,
+    open: bool,
+}
+
+static WARM: Mutex<Warm> = Mutex::new(Warm { stop: false, open: false });
+static CLOSED: Condvar = Condvar::new();
+static STOP: AtomicBool = AtomicBool::new(false);
+static READER: Mutex<Option<std::thread::JoinHandle<()>>> = Mutex::new(None);
+
+/// The bytes read ahead at most: a quarter of the memory free (the pages go
+/// to the system's file cache, not to this process).
+fn read_cap(free: Option<u64>) -> u64 {
+    free.map_or(1 << 30, |free| free / 4)
+}
+
+/// Reads the listed files ahead, smallest first, on a thread of background
+/// priority (lowest disk and memory priority), until they are read, a
+/// quarter of the free memory is, or the device is about to be made
+/// ([`warm_stop`]). Call before the host device; with the switch off, under
+/// Wine or with nothing listed yet, nothing.
+pub fn warm_driver_cache() {
+    if !warm_on() || crate::host::on_wine() {
+        return;
+    }
+    let Some(dir) = crate::pipeline::cache_dir() else {
+        return;
+    };
+    let mut files: Vec<(u64, PathBuf)> = listed(&std::fs::read_to_string(dir.join(FILES)).unwrap_or_default())
+        .into_iter()
+        .filter_map(|p| Some((std::fs::metadata(&p).ok().filter(std::fs::Metadata::is_file)?.len(), PathBuf::from(p))))
+        .collect();
+    if files.is_empty() {
+        tracing::info!(
+            "driver shader cache: nothing to read ahead yet (BOGDY_DRIVER_CACHE_WARM: this run lists the files the driver \
+             maps, the next start reads them before the device)"
+        );
+        return;
+    }
+    files.sort();
+    let cap = read_cap(crate::pipeline::avail_memory_headroom().map(|(_, free)| free));
+    let spawned = std::thread::Builder::new().name("bogdy-driver-cache-warm".into()).spawn(move || read_ahead(&files, cap));
+    match spawned {
+        Ok(reader) => *READER.lock().unwrap_or_else(|e| e.into_inner()) = Some(reader),
+        Err(error) => tracing::warn!(%error, "driver shader cache: the reader did not start"),
+    }
+}
+
+fn read_ahead(files: &[(u64, PathBuf)], cap: u64) {
+    use std::io::Read;
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE};
+    use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN};
+    // SAFETY: this thread's own priority: its reads at the lowest disk
+    // priority and its pages at a low memory priority.
+    unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) };
+    let started = Instant::now();
+    let (mut read, mut opened, mut why) = (0u64, 0usize, "all read");
+    let mut buffer = vec![0u8; READ];
+    'files: for (_, path) in files {
+        {
+            let mut warm = WARM.lock().unwrap_or_else(|e| e.into_inner());
+            if warm.stop {
+                why = "the device is being made";
+                break;
+            }
+            // Counted open from before the call, which is made without the
+            // lock: `warm_stop` waits for it either way.
+            warm.open = true;
+        }
+        // Read access only: nothing of the driver's is written, truncated or
+        // deleted; every share mode allowed to others.
+        let Ok(mut file) = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+            .open(path)
+        else {
+            closed();
+            continue;
+        };
+        opened += 1;
+        loop {
+            if STOP.load(Ordering::Relaxed) {
+                why = "the device is being made";
+                break;
+            }
+            if read >= cap {
+                why = "a quarter of the free memory read";
+                break;
+            }
+            match file.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(n) => read += n as u64,
+                // Cancelled by `warm_stop`, or a read error: done with the files.
+                Err(_) => {
+                    why = "a read was cancelled or failed";
+                    drop(file);
+                    closed();
+                    break 'files;
+                }
+            }
+        }
+        drop(file);
+        closed();
+        if why != "all read" {
+            break;
+        }
+    }
+    tracing::info!(
+        files = files.len(),
+        opened,
+        read_mb = read >> 20,
+        ms = started.elapsed().as_millis(),
+        "driver shader cache: its files read ahead before the device ({why}; BOGDY_DRIVER_CACHE_WARM)"
+    );
+}
+
+/// The reader let its file go.
+fn closed() {
+    WARM.lock().unwrap_or_else(|e| e.into_inner()).open = false;
+    CLOSED.notify_all();
+}
+
+/// Before the host device is made: the reader opens no more files, and its
+/// open one is closed first (its read cancelled after 30 ms).
+pub(crate) fn warm_stop() {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CancelSynchronousIo(thread: *mut std::ffi::c_void) -> i32;
+    }
+    STOP.store(true, Ordering::Relaxed);
+    let mut warm = WARM.lock().unwrap_or_else(|e| e.into_inner());
+    warm.stop = true;
+    if !warm.open {
+        return;
+    }
+    let waited = Instant::now();
+    warm = CLOSED.wait_timeout_while(warm, Duration::from_millis(30), |w| w.open).unwrap_or_else(|e| e.into_inner()).0;
+    if warm.open {
+        use std::os::windows::io::AsRawHandle;
+        if let Some(reader) = READER.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            // SAFETY: the reader's own thread handle, alive while its
+            // JoinHandle is held; the call only ends its pending read.
+            unsafe { CancelSynchronousIo(reader.as_raw_handle()) };
+        }
+        warm = CLOSED.wait_timeout_while(warm, Duration::from_secs(1), |w| w.open).unwrap_or_else(|e| e.into_inner()).0;
+    }
+    if warm.open {
+        tracing::warn!(
+            ms = waited.elapsed().as_millis(),
+            "driver shader cache: a file of the driver's was still open for reading ahead when the device was made"
         );
     }
 }
@@ -753,6 +1043,47 @@ mod tests {
             path: String::new(),
         };
         assert_eq!(take_out(&view), 2);
+    }
+
+    #[test]
+    fn reading_ahead_is_off_unless_asked_and_lists_only_the_drivers_files() {
+        assert!(!warm_from(None) && !warm_from(Some("0")) && !warm_from(Some("")));
+        assert!(warm_from(Some("1")) && warm_from(Some(" On ")));
+        let a = r"C:\Users\x\AppData\Local\NVIDIA\DXCache\aa.nvph";
+        let b = r"C:\Users\x\AppData\Local\NVIDIA\DXCache\bb.nvph";
+        // Another program's file, a blank line, a twice-listed one.
+        let text = format!("{b}\n\nC:\\Windows\\system32\\kernel32.dll\n{a}\n {b} \n");
+        assert_eq!(listed(&text), [a, b]);
+        let many: String = (0..40).map(|i| format!("{}{i:02}.nvph\n", &a[..a.len() - 7])).collect();
+        assert_eq!(listed(&many).len(), MOST_FILES);
+        // This run's first, then the earlier ones still there; none twice.
+        let now = vec![b.to_owned()];
+        let before = vec![a.to_owned(), b.to_owned()];
+        assert_eq!(merged(&now, &before, |_| true), [a, b]);
+        assert_eq!(merged(&now, &before, |_| false), [b]);
+        assert_eq!(merged(&["D:\\x.bin".to_owned()], &[], |_| true), Vec::<String>::new());
+        assert_eq!(read_cap(Some(8 << 30)), 2 << 30);
+        assert_eq!(read_cap(None), 1 << 30);
+    }
+
+    #[test]
+    fn device_paths_become_drive_paths_only_at_a_whole_name() {
+        let device = r"\Device\HarddiskVolume3";
+        assert_eq!(under_device(r"\Device\HarddiskVolume3\Users\x\a.nvph", device), Some(r"\Users\x\a.nvph"));
+        assert_eq!(under_device(r"\device\harddiskvolume3\a", device), Some(r"\a"));
+        // HarddiskVolume31 is another volume.
+        assert_eq!(under_device(r"\Device\HarddiskVolume31\a", device), None);
+        assert_eq!(under_device(r"\Device\Hard", device), None);
+        assert_eq!(under_device(r"\Device\HarddiskVolume3\a", ""), None);
+    }
+
+    /// Stopping before any reader started: no file is open, nothing waits.
+    #[test]
+    fn stopping_without_a_reader_returns_at_once() {
+        let t = Instant::now();
+        warm_stop();
+        assert!(!WARM.lock().unwrap().open);
+        assert!(t.elapsed() < Duration::from_secs(1));
     }
 
     #[test]

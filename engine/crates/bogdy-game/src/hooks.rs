@@ -1163,6 +1163,64 @@ pub struct SpatialAudioInit {
     pub force_stereo_rva: usize,
 }
 
+/// Three of the title's hottest synchronisation points, each replaced
+/// whole or detoured by `apps/bogdy` `spinfix.rs` (`BOGDY_TTAS_SPINFIX`),
+/// after LARP More Better v0.7.0 (`SpinFixes`, credits in NOTICE.md).
+#[derive(Debug, Clone, Copy)]
+pub struct SpinFixes {
+    /// `sysCriticalSectionToken::Lock(token)`: the title's recursive lock.
+    /// The token: owner `u64` at +0 (`0xFFFF_FFFF_0000_0000` free, else
+    /// the title's thread id in the high dword), its depth `u32` at +0x10,
+    /// its spin count `u32` at +0x1C. Replaced whole.
+    pub critical_lock: Function,
+    /// `(token, tid, observed) -> al`: the lock's wait once the spin is
+    /// spent; a non-zero AL means it returned with the lock taken.
+    pub critical_slow_wait: usize,
+    /// `() -> u32`: the title's thread id when its TLS has none cached.
+    pub get_current_tid: usize,
+    /// Offset in the title's TLS block of the cached thread id
+    /// (`u32::MAX` before the first ask).
+    pub tls_tid_at: usize,
+    /// `queue_pop(queue) -> item`: a bounded 2048-slot Vyukov MPMC pop
+    /// (dequeue position at +4, sequences at +8, items at +0x2008), 0 when
+    /// empty. Replaced whole.
+    pub mpmc_pop: Function,
+    /// `frameheap_alloc(size, reverse, class, align, heap) -> address`: a
+    /// bump allocation by `lock cmpxchg` on the heap's state, with a `div`
+    /// for the alignment. Detoured; its body is the fallback.
+    pub frameheap_alloc: Function,
+    /// `u64` alignment per class.
+    pub frameheap_align_table: usize,
+    /// `u32` bias per heap.
+    pub frameheap_bias: usize,
+    /// The same globals as [`FrameHeapGlobals`]: base, buffers (and their
+    /// stride), state.
+    pub frameheap_base: usize,
+    pub frameheap_buffers: usize,
+    pub frameheap_buffer_stride: usize,
+    pub frameheap_state: usize,
+}
+
+/// The title's SysDependency job workers' sleep and wake, which `apps/bogdy`
+/// `sysdep.rs` (`BOGDY_JOB_FUTEX`) turns from one event per worker into a
+/// wait on the worker's awake word, after LARP More Better v0.7.0 (credits
+/// in NOTICE.md). A pool: its slots' address at +0 (0x40 apart: the pool at
+/// +0x08, the awake `u32` at +0x10, the title's event at +0x18), its queues
+/// at +0x08 (0x6008 apart, by priority up to the `i32` at +0x18), its slot
+/// count `u32` at +0x14, the linked pool at +0x30.
+#[derive(Debug, Clone, Copy)]
+pub struct SysDependency {
+    /// `Job_PoolWakeWorkers(pool, count)`: claims sleeping slots (awake 0
+    /// to 1) and sets their events. Detoured.
+    pub wake: Function,
+    /// In the worker's loop, `mov rcx, [rsi+18h]; call wait_thunk`: the
+    /// sleep on the slot's event, `rsi` the slot. A call to a stub of ours
+    /// goes in its place.
+    pub wait_site: Load,
+    /// The title's `WaitForSingleObject(handle, INFINITE)` thunk.
+    pub wait_thunk: usize,
+}
+
 /// The hooks of one build.
 #[derive(Debug, Clone, Copy)]
 pub struct Hooks {
@@ -1274,10 +1332,53 @@ pub struct Hooks {
     /// The aim and speed vignette's two blocks (`apps/bogdy` `hooks.rs` `aim_vignette`).
     pub aim_vignette: Option<AimVignette>,
     pub population: Option<Population>,
+    /// The title's lock, job queue pop and frame heap allocation
+    /// (`BOGDY_TTAS_SPINFIX`).
+    pub spin_fixes: Option<SpinFixes>,
+    /// The title's job workers' sleep and wake (`BOGDY_JOB_FUTEX`).
+    pub sysdep: Option<SysDependency>,
 }
 
 const HOOKS: &[Hooks] = &[Hooks {
     blake3: "b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93",
+    // LARP More Better v0.7.0 `larp-game` `SpinFixes` for this build.
+    spin_fixes: Some(SpinFixes {
+        // push r15; push r14; push rsi; push rdi; push rbp; push rbx; sub rsp, 28h.
+        critical_lock: Function {
+            rva: 0x4B40,
+            entry: &[0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28],
+            rip_relative: &[],
+        },
+        critical_slow_wait: 0xA7_C330,
+        get_current_tid: 0x10D_65A0,
+        tls_tid_at: 0x1454,
+        // mov eax, [rcx+4]; mov r8d, eax; mov edx, eax.
+        mpmc_pop: Function { rva: 0x4D9_DA60, entry: &[0x8B, 0x41, 0x04, 0x41, 0x89, 0xC0, 0x89, 0xC2], rip_relative: &[] },
+        // push r15; push r14; push r13; push r12; push rsi; push rdi; push rbp; push rbx; sub rsp, 38h.
+        frameheap_alloc: Function {
+            rva: 0x3_1E30,
+            entry: &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x38],
+            rip_relative: &[],
+        },
+        frameheap_align_table: 0x620_85C0,
+        frameheap_bias: 0x77A_E2A0,
+        frameheap_base: 0x77A_E310,
+        frameheap_buffers: 0x77A_E1D0,
+        frameheap_buffer_stride: 0x18,
+        frameheap_state: 0x77A_E340,
+    }),
+    // LARP More Better v0.7.0 `install_sysdep_futex` for this build.
+    sysdep: Some(SysDependency {
+        // push r14; push rsi; push rdi; push rbp; push rbx; sub rsp, 20h; mov esi, [rcx+14h]; test rsi, rsi.
+        wake: Function {
+            rva: 0x4DA_4240,
+            entry: &[0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x8B, 0x71, 0x14, 0x48, 0x85, 0xF6],
+            rip_relative: &[],
+        },
+        // mov rcx, [rsi+18h]; call title+0x1784D0.
+        wait_site: Load { rva: 0x221_C3B9, old: &[0x48, 0x8B, 0x4E, 0x18, 0xE8, 0x0E, 0xC1, 0xF5, 0xFD], new: &[] },
+        wait_thunk: 0x17_84D0,
+    }),
     fence_wait: Some(FenceWait {
         wait: Function {
             rva: 0x4FB_0AD0,
@@ -2427,6 +2528,37 @@ mod tests {
         assert_eq!(p.new[..7], p.old[..7]);
         assert_eq!(p.old[7..], [0x74, 0x0A], "je short");
         assert_eq!(p.new[7..], [0x76, 0x0A], "jbe short to the same rejection path");
+    }
+
+    #[test]
+    fn spin_fixes_name_the_same_lock_and_frame_heaps_as_the_other_tables() {
+        let s = retail().spin_fixes.unwrap();
+        let r = retail().range_allocator.unwrap();
+        // The range allocator calls the same lock, and checks a prefix of
+        // the entry the replacement checks.
+        assert_eq!(s.critical_lock.rva, r.lock.rva);
+        assert!(s.critical_lock.entry.starts_with(r.lock.entry));
+        let h = retail().heap_events.unwrap().frame_heaps;
+        assert_eq!(
+            (s.frameheap_base, s.frameheap_buffers, s.frameheap_buffer_stride, s.frameheap_state),
+            (h.base, h.buffers, h.buffer_stride, h.state)
+        );
+        for f in [s.critical_lock, s.mpmc_pop, s.frameheap_alloc] {
+            assert!((5..=16).contains(&f.entry.len()), "{:#x}", f.rva);
+            assert!(f.rip_relative.is_empty(), "{:#x}", f.rva);
+        }
+    }
+
+    #[test]
+    fn the_job_workers_wait_site_calls_the_wait_thunk_with_the_slots_event() {
+        let s = retail().sysdep.unwrap();
+        let old = s.wait_site.old;
+        assert_eq!(old[..4], [0x48, 0x8B, 0x4E, 0x18], "mov rcx, [rsi+18h]");
+        assert_eq!(old[4], 0xE8, "call rel32");
+        let disp = i32::from_le_bytes(old[5..9].try_into().unwrap()) as isize;
+        assert_eq!((s.wait_site.rva + old.len()).wrapping_add_signed(disp), s.wait_thunk);
+        assert_eq!(s.wake.rva, 0x4DA_4240);
+        assert!(s.wake.rip_relative.is_empty());
     }
 
     #[test]

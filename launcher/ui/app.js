@@ -8,19 +8,31 @@ const $ = (id) => document.getElementById(id);
 // ---- words ----
 
 // Windows' language until the settings are read.
-let lang = navigator.language.toLowerCase().startsWith('es') ? 'es' : 'en';
+const languageNames = {
+  en: 'English', es: 'Español', fr: 'Français', pt: 'Português (Brasil)', ru: 'Русский',
+  de: 'Deutsch', ro: 'Română', ar: 'العربية', it: 'Italiano', tr: 'Türkçe',
+  pl: 'Polski', zh: '简体中文', ja: '日本語',
+};
+let lang;
+function applyLanguage(locale) {
+  const code = String(locale || '').toLowerCase().split(/[-_]/)[0];
+  lang = Object.hasOwn(languageNames, code) ? code : 'en';
+  document.documentElement.lang = lang === 'zh' ? 'zh-Hans' : lang === 'pt' ? 'pt-BR' : lang;
+  document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
+}
+applyLanguage(navigator.language);
 const S = { page: 'play', boot: null, checks: [], engine: { state: 'idle' }, down: null, update: null, updateError: '', picked: new Set() };
 
 function say(key, ...args) {
   const pair = TEXT[key];
   if (!pair) return key;
-  return pair[lang === 'es' ? 1 : 0].replace(/\{(\d)\}/g, (_, i) => args[i] ?? '');
+  return (window.SUSPECT_LOCALES?.[lang]?.[key] || pair[lang === 'es' ? 1 : 0]).replace(/\{(\d)\}/g, (_, i) => args[i] ?? '');
 }
 const has = (key) => key in TEXT;
-const num = (v, digits = 0) => (v == null ? '-' : Number(v).toLocaleString(lang === 'es' ? 'es-ES' : 'en-GB', { minimumFractionDigits: digits, maximumFractionDigits: digits }));
+const num = (v, digits = 0) => (v == null ? '-' : Number(v).toLocaleString(lang === 'en' ? 'en-GB' : document.documentElement.lang, { minimumFractionDigits: digits, maximumFractionDigits: digits }));
 const gb = (mb) => num(mb / 1024, mb % 1024 && mb < 102400 ? 1 : 0);
 const bytes = (n) => (n == null ? '-' : n >= 1 << 30 ? `${num(n / 2 ** 30, 1)} GB` : n >= 1 << 20 ? `${num(n / 2 ** 20)} MB` : `${num(n / 1024)} KB`);
-const when = (s) => (s ? new Date(s * 1000).toLocaleString(lang === 'es' ? 'es-ES' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short' }) : '-');
+const when = (s) => (s ? new Date(s * 1000).toLocaleString(lang === 'en' ? 'en-GB' : document.documentElement.lang, { dateStyle: 'medium', timeStyle: 'short' }) : '-');
 const words = (o) => (o && (o[lang] || o.en)) || '';
 const value = (v) => (has(`v_${v}`) ? say(`v_${v}`) : v);
 
@@ -120,8 +132,7 @@ const cfg = () => S.boot.config;
 async function reload(again = false) {
   const b = await attempt('boot', { again });
   if (b) S.boot = b;
-  lang = b?.config.lang || S.boot?.windows_lang || 'en';
-  document.documentElement.lang = lang;
+  applyLanguage(b?.config.lang || S.boot?.windows_lang || 'en');
   return b;
 }
 async function refreshChecks() {
@@ -141,8 +152,9 @@ async function saveAndReload(change) {
 
 // ---- the options ----
 
+/** `withDefault` null: no "as in the game" entry. */
 function choice(current, values, label, onpick, withDefault = say('as_game')) {
-  const all = [['', withDefault], ...values.map((v) => [v, label(v)])];
+  const all = [...(withDefault === null ? [] : [['', withDefault]]), ...values.map((v) => [v, label(v)])];
   if (all.length <= 5) {
     const seg = h('div', { class: 'seg', role: 'group' });
     seg.append(...all.map(([v, text]) => h('button', {
@@ -163,24 +175,151 @@ function optionRow(name, hint, control, isSet) {
   return h('div', { class: `opt ${isSet ? 'set' : ''}` }, label, control);
 }
 
+/** What a frame generation count gives on this card ('': what it says), as `options::generation` puts it. */
+const fgNote = (v) => S.boot.options.find((o) => o.key === 'frame_generation')?.notes?.[v] || '';
+
+/** A value as shown; an output size with its shape ("3440x1440 · 21:9"), a frame generation count with what it gives. */
+function optionValue(key) {
+  return (v) => {
+    if (v === 'default') return say('v_default');
+    if (key === 'resolution' && S.boot.screen.sizes[v]) return `${v} · ${S.boot.screen.sizes[v]}`;
+    if (key === 'frame_generation' && fgNote(v)) return `${value(v)} · ${say(`fgn_${fgNote(v)}`)}`;
+    return value(v);
+  };
+}
+
+/** What generates the frames on this card, and up to what count. */
+function fgHint() {
+  const b = S.boot;
+  const f = b.pc.features;
+  if (f.frame_generation >= 6) return say('fg_rtx50');
+  if (f.frame_generation_why === 'hags') return say('fg_hags');
+  if (b.mfg_unlocker?.there) return [f.frame_generation >= 2 && say('fg_rtx40_own'), say('fg_unlocked')].filter(Boolean).join(' ');
+  return say(f.frame_generation >= 2 ? 'fg_rtx40' : 'fg_fsr');
+}
+
+/** What a row's words say of this card in particular. */
+function cardHint(key) {
+  if (key === 'frame_generation') return fgHint();
+  if (key === 'neural_rendering' && S.boot.pc.features.neural_rendering === 'driver') return say('nr_driver');
+  return '';
+}
+
+/** What the game's own file holds for a row left "as in the game": what the next start uses. */
+function inGame(key) {
+  const g = S.boot.in_game;
+  const v = g.values[key];
+  return v == null ? '' : say(g.profile.includes(key) ? 'in_game_profile' : 'in_game_now', optionValue(key)(v));
+}
+
+/** Why a row cannot do its work with what is set now, by the engine's own rules (null: it can). */
+function blocked(key) {
+  const b = S.boot;
+  const upscaler = cfg().options.upscaler || b.in_game.values.upscaler || 'default';
+  const missing = b.nvidia_files?.missing || [];
+  if (key === 'ray_reconstruction') {
+    if (!['dlss', 'default'].includes(upscaler)) return 'why_rr_upscaler';
+    if (['dlss/nvngx_dlss.dll', 'dlss/nvngx_dlssd.dll'].some((f) => missing.includes(f))) return 'why_rr_files';
+  }
+  if (key === 'neural_rendering' || key === 'neural_rendering_scale') {
+    if (upscaler === 'off') return 'why_nr_upscaler';
+    if (!b.neural_model) return 'why_nr_model';
+  }
+  if (key === 'frame_generation') {
+    if (upscaler === 'off') return 'why_fg_upscaler';
+    // Where FSR generates (no NVIDIA generation here), its runtime comes with the engine.
+    if (fgNote('2x') === 'fsr' && b.chosen && !b.fsr_runtime) return 'why_fg_fsr_files';
+  }
+  return null;
+}
+
+/** The Ultrawide row's words: the screen, and what the choice `pick` does at the next start. */
+function ultrawideHint(pick) {
+  const s = S.boot.screen;
+  const parts = [s.aspect ? say('uw_screen', `${s.width} × ${s.height}`, s.aspect) : say('uw_no_screen'), say('uw_supported')];
+  const will = s.will[pick];
+  if (will === 'shape') parts.push(say('uw_shape', optionValue('resolution')(s.size)));
+  else if (will === 'wide') parts.push(say('uw_will_on'));
+  else if (pick === 'auto' && s.aspect) parts.push(say(s.wide ? 'uw_auto_picked' : 'uw_auto_flat'));
+  else parts.push(say('uw_will_off'));
+  return parts.join(' ');
+}
+
+/** Rows whose choice changes what other rows of the window say. */
+const REDRAWS = ['resolution', 'upscaler', 'neural_rendering'];
+
+/** A row that is on but will not do all it says is marked; its words say why. */
+function markBlocked(row, key) {
+  row.querySelector('.name .tag')?.remove();
+  const of = key === 'neural_rendering_scale' ? 'neural_rendering' : key;
+  const now = cfg().options[of] || S.boot.in_game.values[of];
+  const on = key === 'frame_generation' ? !!now && !['off', 'default'].includes(now) : now === 'on';
+  if (!on) return;
+  let tag = blocked(key) ? 'why_tag' : '';
+  if (!tag && key === 'frame_generation' && fgNote(now) === 'stays_2x') tag = 'fg_tag_2x';
+  if (!tag && of === 'neural_rendering' && S.boot.pc.features.neural_rendering === 'driver') tag = 'nr_tag_driver';
+  if (tag) row.querySelector('.name').append(' ', h('span', { class: 'tag warn' }, say(tag)));
+}
+
 function gameOption(o) {
-  const row = optionRow(say(`o_${o.key}`), has(`h_${o.key}`) ? say(`h_${o.key}`) : null, choice(cfg().options[o.key], o.values, value, async (v) => {
+  const set = o.key in cfg().options;
+  const wide = o.key === 'ultrawide';
+  // The ultrawide row always shows a value: the game's when nothing is chosen here.
+  const current = wide ? cfg().options[o.key] || S.boot.in_game.values[o.key] : cfg().options[o.key];
+  const hintText = () => {
+    const why = blocked(o.key);
+    const words = [wide ? ultrawideHint(cfg().options[o.key] || S.boot.in_game.values[o.key]) : has(`h_${o.key}`) && say(`h_${o.key}`), cardHint(o.key), !wide && !(o.key in cfg().options) && inGame(o.key), why && say(why)];
+    return words.filter(Boolean).join(' ');
+  };
+  const row = optionRow(say(`o_${o.key}`), hintText() || null, choice(current, o.values, optionValue(o.key), async (v) => {
     row.classList.toggle('set', v !== '');
     await save((c) => {
       if (v) c.options[o.key] = v;
       else delete c.options[o.key];
     });
-  }), o.key in cfg().options);
+    if (REDRAWS.includes(o.key)) {
+      await reload();
+      draw();
+      return;
+    }
+    const text = hintText();
+    let hint = row.querySelector('.hint');
+    if (!hint && text) row.firstChild.append(hint = h('div', { class: 'hint' }));
+    if (hint) hint.textContent = text;
+    markBlocked(row, o.key);
+  }, wide ? null : say('as_game')), set);
+  markBlocked(row, o.key);
   return row;
 }
 
-function optionPanels(page) {
+/** `more`: rows of the launcher's own put after a group's game menu rows ({group: () => rows}). */
+function optionPanels(page, more = {}) {
   const groups = new Map();
   for (const o of S.boot.options.filter((o) => o.page === page)) {
     if (!groups.has(o.group)) groups.set(o.group, []);
     groups.get(o.group).push(o);
   }
-  return [...groups].map(([g, rows]) => panel(say(`g_${g}`), null, rows.map(gameOption)));
+  return [...groups].map(([g, rows]) => panel(say(`g_${g}`), null, rows.map(gameOption), more[g]?.()));
+}
+
+/** The player's own MFG Unlocker (`unlocker.rs`): a file they downloaded themselves; this launcher neither ships nor downloads it. */
+function unlockerRow() {
+  const u = S.boot.mfg_unlocker;
+  const choose = async () => {
+    const path = await T.dialog.open({ filters: [{ name: 'DLL', extensions: ['dll'] }] });
+    if (path && (await attempt('mfg_unlocker_set', { path })) !== undefined) {
+      await reload();
+      draw();
+    }
+  };
+  const control = h('div', { class: 'row-flex' }, btn(say(u ? 'mfg_change' : 'mfg_choose'), choose), u && btn(say('mfg_remove'), () => saveAndReload((c) => { c.mfg_unlocker = ''; }), 'quiet'));
+  const row = optionRow(say('o_mfg_unlocker'), say('h_mfg_unlocker'), control, !!u?.there);
+  if (u) {
+    row.querySelector('.name').append(' ', h('span', { class: `tag ${u.there ? 'on' : 'warn'}` }, say(u.there ? 'mfg_on' : 'mfg_gone')));
+    row.firstChild.append(...[h('p', { class: 'path', style: 'margin-top:6px' }, u.path), u.there && h('p', { class: 'path' }, `SHA-256 ${u.sha256}`),
+      h('div', { class: 'hint' }, u.there ? (u.signed ? say('mfg_signed', u.signer || '-') : say('mfg_unsigned')) : errorText(u.why))].filter(Boolean));
+  }
+  return row;
 }
 
 function resetButton(page) {
@@ -213,7 +352,8 @@ async function offerProfile() {
   await refreshChecks();
 }
 
-async function doPlay(safe) {
+async function doPlay(safe, quick = false) {
+  if (!quick) S.quick = null;
   await offerProfile();
   S.engine = { state: 'preparing', stage: '' };
   draw();
@@ -326,6 +466,7 @@ PAGES.play = async () => {
         h('div', { id: 'play-slot' }, playButton())),
       b.chosen && h('button', { type: 'button', class: 'engine-link', onclick: () => go('versions') },
         say('engine'), ' ', b.chosen, icon('versions'))),
+    S.quick && h('div', { class: `callout ${S.quick === 'prepare_first' ? '' : 'bad'}`, style: 'margin-top:16px' }, h('span', null, S.quick === 'prepare_first' ? say('quick_prepare') : say('quick_failed', errorText(S.quick)))),
     bad && h('div', { class: 'callout bad', style: 'margin-top:16px' }, h('span', null, say('play_safe_why', say(`end_${b.last_bad.outcome}`).toLowerCase())), h('div', { class: 'row-flex', style: 'flex-shrink:0' }, b.stable && btn(say('stable_go'), backToStable, 'quiet'), btn(say('play_safe'), () => doPlay(true)))),
     h('div', { class: 'cols dashboard' },
       h('section', { class: 'panel' }, h('h2', null, say('before_play')), h('ul', { class: 'checks' }, S.checks.map(checkLine)),
@@ -345,9 +486,11 @@ PAGES.graphics = async () => {
     type: 'button', class: 'card', 'aria-pressed': String(p === cfg().picture),
     onclick: async (e) => {
       for (const c of e.currentTarget.parentNode.children) c.setAttribute('aria-pressed', String(c === e.currentTarget));
-      await save((c) => { c.picture = p; });
+      // The rows a profile sets say so: drawn again with it.
+      await saveAndReload((c) => { c.picture = p; });
     },
   }, h('b', null, say(`p_${p}`)), h('span', null, say(`pd_${p}`))));
+  const filePicture = b.in_game.values.picture_mode;
   const list = [say(`p_${s.picture}`), ...s.options.map(([k, v]) => `${say(`o_${k}`)}: ${value(v)}`)].join(', ');
   return [head('graphics', resetButton('graphics')), h('div', { class: 'stack' },
     b.pc.card && h('section', { class: 'panel spread' }, h('div', null, h('h2', null, say('suggested', s.tier)), h('p', { class: 'sub' }, list), h('p', { class: 'note', style: 'margin-top:4px' }, say('suggested_sub'))),
@@ -358,7 +501,8 @@ PAGES.graphics = async () => {
         });
         toast(say('applied'));
       }, 'primary')),
-    panel(say('profile'), say('profile_sub'), h('div', { class: 'cards' }, cards)), optionPanels('graphics'))];
+    panel(say('profile'), say('profile_sub'), h('div', { class: 'cards' }, cards),
+      !cfg().picture && filePicture && h('p', { class: 'note', style: 'margin-top:10px' }, say('in_game_now', say(`p_${filePicture}`)))), optionPanels('graphics'))];
 };
 
 async function addFiles(directory) {
@@ -376,29 +520,45 @@ PAGES.nvidia = async () => {
   const f = b.pc.features;
   const n = b.nvidia_files;
   const files = n && n.present === n.total;
-  const cap = (key, works, why) => h('div', { class: `cap ${works ? (files ? 'yes' : 'part') : ''}` }, icon(works ? (files ? 'ok' : 'warn') : 'no'), h('div', null, h('b', null, say(`cap_${key}`)), h('span', null, works ? say(files ? 'cap_yes' : 'cap_files') : why)));
-  const fgWhy = f.frame_generation_why === 'hags' ? say('cap_hags') : say('cap_rtx40');
+  // Named only when some are there: with none, the steps of `files_sub` say what to do.
+  const partial = n && n.present > 0 && n.missing.length > 0;
+  // `ready`: the files it needs are there; `need` says which when they are not.
+  const cap = (key, works, why, ready = files, need = 'cap_files') => h('div', { class: `cap ${works ? (ready ? 'yes' : 'part') : ''}` }, icon(works ? (ready ? 'ok' : 'warn') : 'no'), h('div', null, h('b', null, say(`cap_${key}`)), h('span', null, works ? say(ready ? 'cap_yes' : need) : why)));
+  // NVIDIA's own generation, else FSR's at 2x (every RTX card); more than NVIDIA's limits only through the player's MFG Unlocker.
+  const native = f.frame_generation >= 2;
+  const hags = f.frame_generation_why === 'hags';
+  const unlocked = b.mfg_unlocker?.there && f.dlss && !hags;
   const found = await attempt('import_look');
   const profile = S.checks.find((c) => c.code === 'driver_profile')?.level;
   return [head('nvidia', resetButton('nvidia')), h('div', { class: 'stack' },
     panel(say('caps'), b.pc.card?.name, h('div', { class: 'caps' },
       cap('dlss', f.dlss, say('cap_no')), cap('dlaa', f.dlaa, say('cap_no')), cap('ray_reconstruction', f.ray_reconstruction, say('cap_no')), cap('reflex', f.reflex, say('cap_no')),
-      cap('fg', f.frame_generation >= 2, fgWhy), cap('mfg', f.frame_generation >= 3, f.frame_generation_why === 'hags' ? fgWhy : say('cap_rtx50')))),
+      cap('fg', f.dlss, say('cap_no'), native && files, native ? 'cap_files' : hags ? 'cap_fg_hags' : 'cap_fg_fsr'),
+      cap('mfg', f.frame_generation >= 3 || unlocked, hags ? say('cap_hags') : say('cap_mfg_why'), f.frame_generation >= 3 && files, f.frame_generation >= 3 ? 'cap_files' : 'cap_mfg_unlocker'),
+      cap('dlss5', !!f.neural_rendering, say('cap_no'), b.neural_model && f.neural_rendering === 'native', b.neural_model ? 'cap_nr_driver' : 'cap_nr_model'))),
     f.dlss && panel(say('files'), say('files_sub'), n && h('p', { class: files ? 'good' : '', style: 'margin-bottom:12px' }, say('files_state', n.present, n.total)),
-      !files && h('div', { class: 'row-flex' }, btn(say('files_zip'), () => addFiles(false), 'primary', { disabled: !b.chosen }), btn(say('files_folder'), () => addFiles(true), '', { disabled: !b.chosen }),
+      partial && h('p', { class: 'note', style: 'margin-bottom:12px' }, say('files_missing', n.missing.map((m) => m.split('/').pop()).join(', '))),
+      !files && !b.chosen && h('p', { class: 'note', style: 'margin-bottom:12px' }, say('files_need_engine')),
+      // NVIDIA's release page opens in the player's browser; the launcher downloads nothing (`link`).
+      !files && h('div', { class: 'row-flex' }, !b.chosen && btn(say('go_versions'), () => go('versions'), 'primary'), btn(say('files_sdk_page'), () => attempt('open_link', { which: 'streamline' })),
+        btn(say('files_zip'), () => addFiles(false), b.chosen ? 'primary' : '', { disabled: !b.chosen }), btn(say('files_folder'), () => addFiles(true), '', { disabled: !b.chosen }),
         found?.nvidia_files && btn(say('files_bogdy'), async () => {
           if (await attempt('import_bring', { parts: ['nvidia'] })) toast(say('done'));
           await reload();
           draw();
         }, '', { disabled: !b.chosen }))),
-    optionPanels('nvidia'),
+    optionPanels('nvidia', { fg: unlockerRow }),
     panel(say('driver_profile'), say('driver_profile_sub'),
       profile && h('p', { class: profile === 'ok' ? 'good' : '', style: 'margin-bottom:12px' }, say(profile === 'ok' ? 'driver_profile_is' : 'driver_profile_not')),
       profile !== 'ok' && btn(say('driver_profile_do'), async () => {
         if ((await attempt('driver_profile')) !== undefined) toast(say('driver_profile_done'));
         await refreshChecks();
         draw();
-      }, profile ? 'primary' : '', { disabled: !b.chosen })))];
+      }, profile ? 'primary' : '', { disabled: !b.chosen })),
+    // Intel's XeSS is the game menu's choice only, never a row here (`options.rs`): where its files go.
+    // The launcher sets no BOGDY_XESS_PATH, so the engine looks in `xess\` beside its program.
+    panel(say('v_xess'), say('xess_note'), b.chosen && h('p', { class: 'path', style: 'margin-bottom:12px' }, `${b.home}\\versions\\${b.chosen}\\xess`),
+      b.chosen && btn(say('open_folder'), () => attempt('open_folder', { which: 'versions' }), 'quiet')))];
 };
 
 function vramPanel() {
@@ -413,7 +573,7 @@ function vramPanel() {
 
 PAGES.performance = async () => {
   const aim = { fps: 'on', stutter: '', vram: '', stability: 'warn' };
-  return [head('performance', resetButton('performance')), h('div', { class: 'stack' }, optionPanels('performance'), vramPanel(),
+  return [head('performance', resetButton('performance')), h('div', { class: 'stack' }, optionPanels('performance'), vramPanel(), profilePanel(),
     panel(say('exp'), say('exp_sub'), S.boot.experiments.map((x) => {
       const control = choice(cfg().experiments[x.key], x.values, (v) => (has(`ev_${v}`) ? say(`ev_${v}`) : `${v} ms`), async (v) => {
         row.classList.toggle('set', v !== '');
@@ -424,15 +584,60 @@ PAGES.performance = async () => {
       }, say('exp_off'));
       const row = optionRow(say(`x_${x.key}`), say(`xd_${x.key}`), control, x.key in cfg().experiments);
       row.querySelector('.name').append(' ', h('span', { class: `tag ${aim[x.aim]}` }, say(`aim_${x.aim}`)));
+      if (x.since) row.querySelector('.name').append(' ', h('span', { class: 'tag' }, say('exp_since', x.since)));
       return row;
     })))];
 };
 
 // ---- benchmarks ----
 
+// Whether engine version `v` (1.0.1, 1.0.0-beta.2) is `since` or later; a pre-release comes before its release.
+function versionAtLeast(v, since) {
+  const [core, pre] = String(v || '').split('-');
+  const a = core.split('.').map((n) => Number(n) || 0), b = since.split('.').map((n) => Number(n) || 0);
+  for (let i = 0; i < 3; i++) if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0);
+  return !pre;
+}
+
+// ---- the performance profiles (`engine::PROFILES`) ----
+
+// Every switch any profile sets.
+const profileKeys = () => [...new Set(S.boot.profiles.flatMap((p) => Object.keys(p.set)))];
+// The profile the player's experiments make ("current" with none of them); null for another mix.
+function profileNow() {
+  const ex = cfg().experiments, keys = profileKeys();
+  return S.boot.profiles.find((p) => keys.every((k) => (ex[k] || '') === (p.set[k] || '')))?.key ?? null;
+}
+// The first engine version that reads all of a profile's switches ('' for every one).
+const profileSince = (p) => Object.keys(p.set).map((k) => S.boot.experiments.find((e) => e.key === k)?.since || '').reduce((m, s) => (s && (!m || versionAtLeast(s, m)) ? s : m), '');
+const chosenVersion = () => S.boot.engines.find((e) => e.tag === S.boot.chosen)?.version;
+// A benchmark side: its profile's switches, and the others empty, so that one the player chose is not in that run.
+const profileSide = (p) => Object.fromEntries(profileKeys().map((k) => [k, p.set[k] || '']));
+const translates = (p) => 'BOGDY_SHADER_PACK_101' in p.set;
+
+function profilePanel() {
+  const now = profileNow();
+  const p = S.boot.profiles.find((x) => x.key === now);
+  const since = p ? profileSince(p) : '';
+  const pick = (key) => saveAndReload((c) => {
+    for (const k of profileKeys()) delete c.experiments[k];
+    Object.assign(c.experiments, S.boot.profiles.find((x) => x.key === key).set);
+  });
+  const seg = h('div', { class: 'seg', style: 'margin-bottom:12px' }, S.boot.profiles.map((x) => h('button', { type: 'button', class: x.key === 'current' ? 'def' : '', 'aria-pressed': String(now === x.key), onclick: () => pick(x.key) }, say(`pf_${x.key}`))));
+  return panel(say('pf'), say('pf_sub'), seg, h('p', null, now ? say(`pfd_${now}`) : say('pf_custom')),
+    p && Object.keys(p.set).length > 0 && h('p', { class: 'note', style: 'margin-top:6px' }, Object.entries(p.set).map(([k, v]) => `${k}=${v}`).join(' ')),
+    p && translates(p) && h('p', { class: 'note', style: 'margin-top:6px' }, say('pf_prep')),
+    since && !versionAtLeast(chosenVersion(), since) && h('p', { class: 'note', style: 'margin-top:6px;color:var(--warn)' }, say('pf_old', since)));
+}
+
 function benchForm() {
   const b = S.boot;
-  const f = S.form || (S.form = { what: 'switch', x: b.experiments[0].key, v: b.experiments[0].values[0], order: 'abba', cache: 'warm', rounds: 1, skip_s: 60, length_s: 180, name: '', route: '' });
+  const f = S.form || (S.form = { what: 'switch', x: b.experiments[0].key, v: b.experiments[0].values[0], pa: 'current', pb: 'shader_pack', order: 'abba', cache: 'warm', rounds: 1, skip_s: 60, length_s: 180, name: '', route: '' });
+  const pa = b.profiles.find((p) => p.key === f.pa), pb = b.profiles.find((p) => p.key === f.pb);
+  // The switches of a profile reach only an engine that reads them (the launcher leaves them out of an older one).
+  const since = [pa, pb].filter(Boolean).map(profileSince).reduce((m, s) => (s && (!m || versionAtLeast(s, m)) ? s : m), '');
+  const profileOld = f.what === 'profile' && since && !versionAtLeast(chosenVersion(), since);
+  const profileSame = f.what === 'profile' && (!pa || !pb || pa === pb);
   const again = (change) => { change(f); draw(); };
   const seg = (key, values) => h('div', { class: 'seg' }, values.map(([v, text]) => h('button', { type: 'button', 'aria-pressed': String(f[key] === v), onclick: () => again(() => { f[key] = v; }) }, text)));
   const field = (label, control) => h(control.className === 'seg' ? 'div' : 'label', { class: 'field' }, say(label), control);
@@ -447,26 +652,35 @@ function benchForm() {
     let title = '';
     if (f.what === 'switch') { B.set[f.x] = f.v; title = say(`x_${f.x}`); }
     if (f.what === 'guard') { A.set.BOGDY_NV_VRAM_GUARD = '0'; B.set.BOGDY_NV_VRAM_GUARD = '1'; title = 'VRAM Guard'; }
+    if (f.what === 'profile' && pa && pb) { A.set = profileSide(pa); B.set = profileSide(pb); title = `${say(`pf_${pa.key}`)} / ${say(`pf_${pb.key}`)}`; }
     if (f.what === 'engine') { A.engine = f.ea || tags[0]?.[0] || ''; B.engine = f.eb || tags[1]?.[0] || ''; title = `${A.engine} / ${B.engine}`; }
     const plan = { name: f.name.trim() || title, route: f.route.trim(), variants: [A, B], order: f.order, cache: f.cache, skip_s: f.skip_s, length_s: f.length_s };
     if ((await attempt('bench_new', { plan, rounds: f.rounds })) !== undefined) { S.form = null; draw(); }
   };
-  return panel(say('bench_new'), null, h('div', { class: 'form' }, text('name'), field('bench_what', seg('what', [['switch', say('bench_w_switch')], ['guard', say('bench_w_guard')], ['engine', say('bench_w_engine')]])),
+  return panel(say('bench_new'), null, h('div', { class: 'form' }, text('name'), field('bench_what', seg('what', [['switch', say('bench_w_switch')], ['profile', say('bench_w_profiles')], ['guard', say('bench_w_guard')], ['engine', say('bench_w_engine')]])),
     f.what === 'switch' && select('x', 'bench_w_switch', b.experiments.map((e) => [e.key, say(`x_${e.key}`)])), f.what === 'switch' && x.values.length > 1 && select('v', 'm_change', x.values.map((v) => [v, has(`ev_${v}`) ? say(`ev_${v}`) : `${v} ms`])),
+    f.what === 'profile' && [['pa', 'A'], ['pb', 'B']].map(([k, l]) => h('label', null, `${say('bench_w_profile')} ${l}`, h('select', { onchange: (e) => again(() => { f[k] = e.target.value; }) }, b.profiles.map((p) => h('option', { value: p.key, selected: f[k] === p.key }, say(`pf_${p.key}`)))))),
     f.what === 'engine' && [['ea', 'A'], ['eb', 'B']].map(([k, l], i) => h('label', null, `${say('engine')} ${l}`, h('select', { onchange: (e) => { f[k] = e.target.value; } }, tags.map(([v, t], at) => h('option', { value: v, selected: f[k] ? f[k] === v : at === i }, t))))),
     field('bench_order', seg('order', [['abba', 'ABBA'], ['ab', 'AB']])), field('bench_cache', seg('cache', [['warm', say('bench_warm')], ['cold', say('bench_cold')]])),
     number('rounds', 'bench_rounds', 1, 6), number('skip_s', 'bench_skip', 0, 600), number('length_s', 'bench_length', 30, 1800), text('route', say('bench_route_ph'), true)),
-  f.cache === 'cold' && h('p', { class: 'note', style: 'margin-bottom:12px' }, say('bench_cold_note')), btn(say('bench_create'), create, 'primary'));
+  f.what === 'profile' && !profileSame && [['A', pa], ['B', pb]].map(([l, p]) => h('p', { class: 'note', style: 'margin-bottom:6px' }, `${l}: ${say(`pfd_${p.key}`)}`)),
+  f.what === 'profile' && !profileSame && (translates(pa) || translates(pb)) && h('p', { class: 'note', style: 'margin-bottom:12px' }, say('pf_prep')),
+  profileSame && h('p', { class: 'note', style: 'margin-bottom:12px;color:var(--warn)' }, say('pf_same')),
+  profileOld && h('p', { class: 'note', style: 'margin-bottom:12px;color:var(--warn)' }, say('pf_old', since)),
+  f.cache === 'cold' && h('p', { class: 'note', style: 'margin-bottom:12px' }, say('bench_cold_note')), btn(say('bench_create'), create, 'primary', { disabled: !!(profileOld || profileSame) }));
 }
 
 function benchPanel({ plan, next, results }) {
   const ready = results.some((r) => r.a.runs && r.b.runs);
-  const what = plan.variants.map((v, i) => `${'AB'[i]}: ${[v.engine, ...Object.entries(v.set).map(([k, x]) => `${k}=${x}`)].filter(Boolean).join(' ') || say('exp_off')}`).join('  ·  ');
+  // A switch given empty is left out of that side's runs (a profile it is not given): not shown.
+  // Each side's build is fixed when the plan is made: its tag and the start of its SHA-256.
+  const build = (v) => (v.tag ? `${v.tag} (${(v.exe_sha256 || '').slice(0, 8)})` : v.engine);
+  const what = plan.variants.map((v, i) => `${'AB'[i]}: ${[build(v), ...Object.entries(v.set).filter(([, x]) => x !== '').map(([k, x]) => `${k}=${x}`)].filter(Boolean).join(' ') || say('exp_off')}`).join('  ·  ');
   const cell = (s, key) => (s.runs ? num(s.median, key === 'over_50' ? 0 : 1) : '-');
   const cls = { better: 'on', worse: 'bad', unclear: '', few: 'warn' };
   return panel(plan.name, plan.route, h('p', { class: 'path', style: 'margin-bottom:12px' }, what), h('p', { class: 'note', style: 'margin-bottom:12px' }, `${plan.order.toUpperCase()} · ${say(`bench_${plan.cache}`)} · ${plan.length_s} s${plan.driver ? ` · ${say('pc_driver')} ${plan.driver}` : ''}`),
     h('div', { class: 'tw' }, h('table', null, h('tr', null, h('th', null, say('bench_run_col')), h('th', { class: 'r' }, say('m_real_fps')), h('th', { class: 'r' }, say('m_low1')), h('th', { class: 'r' }, say('m_p95_ms')), h('th', null, ''), h('th', null, '')),
-      plan.runs.map((r, i) => h('tr', null, h('td', null, `${i + 1} ${'AB'[r.side]}`), h('td', { class: 'r' }, num(r.stats?.avg_fps, 1)), h('td', { class: 'r' }, num(r.stats?.low1_fps, 1)), h('td', { class: 'r' }, r.stats ? `${num(r.stats.p95_ms, 1)} ms` : '-'),
+      plan.runs.map((r, i) => h('tr', null, h('td', { title: r.exe_sha256 ? `${r.engine} · SHA-256 ${r.exe_sha256}` : '' }, `${i + 1} ${'AB'[r.side]}`), h('td', { class: 'r' }, num(r.stats?.avg_fps, 1)), h('td', { class: 'r' }, num(r.stats?.low1_fps, 1)), h('td', { class: 'r' }, r.stats ? `${num(r.stats.p95_ms, 1)} ms` : '-'),
         h('td', { class: 'note' }, r.excluded ? say(`ex_${r.excluded}`) : r.session ? '' : say('pending')), h('td', { class: 'r' }, r.session && btn(say('bench_again'), async () => { await attempt('bench_again', { id: plan.id, run: i }); draw(); }, 'quiet')))))),
     ready && h('div', { class: 'tw', style: 'margin-top:14px' }, h('table', null, h('tr', null, h('th', null, say('m_metric')), h('th', { class: 'r' }, 'A'), h('th', { class: 'r' }, 'B'), h('th', { class: 'r' }, say('m_change')), h('th', null, say('m_result'))),
       results.map((r) => h('tr', null, h('td', null, say(`m_${r.key}`)), h('td', { class: 'r' }, cell(r.a, r.key)), h('td', { class: 'r' }, cell(r.b, r.key)), h('td', { class: 'r' }, r.a.runs && r.b.runs ? `${r.change_pct > 0 ? '+' : ''}${num(r.change_pct, 1)} %` : '-'), h('td', null, h('span', { class: `tag ${cls[r.verdict]}` }, say(`vd_${r.verdict}`))))))),
@@ -550,7 +764,7 @@ const downPanel = () => S.down && h('div', { id: 'down', style: 'margin-top:12px
 /** The engine this launcher came out with: downloaded, checked, installed and chosen. */
 async function getEngine() {
   if (S.down) return;
-  S.down = { what: 'VIctory Suspect v1.0', done: 0, total: S.boot.engine_online.size };
+  S.down = { what: `VIctory Suspect ${S.boot.engine_online.tag}`, done: 0, total: S.boot.engine_online.size };
   draw();
   const r = await attempt('engine_download');
   S.down = null;
@@ -582,7 +796,7 @@ PAGES.versions = async () => {
     panel(say('v_installed'), null, b.engines.length ? h('div', { class: 'tw' }, h('table', null, b.engines.map((e) => h('tr', null, h('td', null, h('b', null, e.tag), ' ', e.tag === b.chosen && h('span', { class: 'tag on' }, say('v_in_use'))), h('td', null, h('span', { class: 'tag' }, say(`v_${['signed', 'official'].includes(e.source) ? e.source : 'local'}`)), ' ', e.tag.includes('-') && h('span', { class: 'tag warn' }, say('v_prerelease'))),
       h('td', { class: 'note' }, when(e.installed)), h('td', { class: 'r' }, e.tag !== b.chosen && btn(say('v_use'), async () => { await attempt('engine_select', { tag: e.tag }); await reload(); await refreshChecks(); draw(); }), ' ',
         btn(say('v_remove'), async () => { if (await ask(say('v_q_remove', e.tag), { yes: say('yes_delete'), danger: true })) { await attempt('engine_remove', { tag: e.tag }); await reload(); draw(); } }, 'quiet danger')))))) : h('p', { class: 'note' }, say(b.engine_online ? 'v_none_get' : 'v_none')),
-      b.engine_online && h('div', { class: 'opt' }, h('div', null, h('div', { class: 'name' }, 'VIctory Suspect v1.0'), h('div', { class: 'hint' }, bytes(b.engine_online.size))), btn(say('v_get'), getEngine, 'primary', { disabled: !!S.down })), !b.updates_configured && downPanel()),
+      b.engine_online && h('div', { class: 'opt' }, h('div', null, h('div', { class: 'name' }, `VIctory Suspect ${b.engine_online.tag}`), h('div', { class: 'hint' }, bytes(b.engine_online.size))), btn(say('v_get'), getEngine, 'primary', { disabled: !!S.down })), !b.updates_configured && downPanel()),
     panel(say('v_updates'), null, !b.updates_configured ? h('p', { class: 'note' }, say('v_not_configured')) : [
       optionRow(say('v_channel'), null, h('div', { class: 'seg' }, ['stable', 'experimental'].map((c) => h('button', { type: 'button', 'aria-pressed': String(cfg().channel === c), onclick: async () => { await save((x) => { x.channel = c; }); S.update = null; await checkUpdates(); draw(); } }, say(`v_${c}`))))),
       fresh.map((e) => h('div', { class: 'opt' }, h('div', null, h('div', { class: 'name' }, e.tag), h('div', { class: 'hint' }, words(e.notes) || bytes(e.size))), btn(say('v_install'), () => get('engine_install', { tag: e.tag }, e.tag), 'primary', { disabled: !!S.down }))),
@@ -719,13 +933,50 @@ PAGES.news = async () => {
     !news.length && h('p', { class: 'note' }, say(S.boot.updates_configured ? 'news_none' : 'news_offline')))];
 };
 
+/** The add-ons as the player's own game files show them; nothing here checks a licence. */
+function addonsPanel() {
+  const b = S.boot;
+  const why = (a) => (a.state === 'installed' ? say('dlc_found_in', a.folder) : !b.game_ok && a.state === 'not_found' ? say('dlc_why_no_game') : say(`dlc_why_${a.state}`));
+  const tag = (a) => h('span', { class: `tag ${a.state === 'installed' ? 'on' : ''}`, style: 'justify-self:end' }, say(a.state === 'installed' ? 'dlc_installed' : 'dlc_not_detected'));
+  return panel(say('dlc_title'), say('dlc_sub'), b.addons.map((a) => optionRow(say(`dlc_${a.key}`), why(a), tag(a))),
+    h('p', { class: 'note', style: 'margin-top:12px' }, say('dlc_licence')));
+}
+
+/** Start without the launcher: a desktop shortcut with `--play` (as VODKA's launcher makes) and the same `--play` for Steam. */
+async function quickPanel() {
+  const there = await attempt('shortcut_look');
+  const change = async (name) => {
+    const done = await attempt(name);
+    if (done) toast(say(`sc_${done.state}`, done.name));
+    draw();
+  };
+  return panel(say('sc_title'), say('sc_sub'),
+    optionRow(say('sc_desktop'), there ? say('sc_on_desktop', there) : say('sc_desktop_sub'), there ? btn(say('sc_remove'), () => change('shortcut_remove')) : btn(say('sc_make'), () => change('shortcut_make'))),
+    optionRow(say('sc_steam'), say('sc_steam_sub'), btn(say('copy'), async () => {
+      await navigator.clipboard.writeText(S.boot.quick_command);
+      toast(say('copied'));
+    })),
+    h('p', { class: 'path', style: 'margin-top:4px' }, S.boot.quick_command),
+    h('p', { class: 'note', style: 'margin-top:12px' }, say('sc_prepare_note')));
+}
+
+/** The launcher's language: in Settings and, always in sight, in the side menu under Settings. */
+const languageSelect = (attrs) => h('select', { ...attrs, onchange: async (event) => {
+  const code = event.target.value;
+  await saveAndReload((c) => { c.lang = code; });
+  titleBar();
+} }, [['', say('s_lang_auto')], ...Object.entries(languageNames)].map(([code, name]) =>
+  h('option', { value: code, selected: code === (cfg().lang || ''), dir: 'auto', lang: code || lang }, name)));
+
 PAGES.settings = async () => {
   const b = S.boot;
   const found = await attempt('import_look');
   const boxes = found?.there ? [['game', !!found.game_dir], ['settings', found.settings], ['saves', found.saves], ['nvidia', found.nvidia_files && !!b.chosen]].filter(([, there]) => there).map(([k]) => [k, h('input', { type: 'checkbox', checked: true })]) : [];
   return [head('settings'), h('div', { class: 'stack' },
-    panel(say('s_launcher'), null, optionRow(say('s_language'), null, h('div', { class: 'seg' }, [['', say('s_lang_auto')], ['es', 'Español'], ['en', 'English']].map(([v, text]) => h('button', { type: 'button', 'aria-pressed': String(cfg().lang === v), onclick: async () => { await saveAndReload((c) => { c.lang = v; }); titleBar(); } }, text)))),
+    panel(say('s_launcher'), null, optionRow(say('s_language'), null, languageSelect({ id: 'launcher-language' })),
       optionRow(say('s_game'), cfg().game_dir || say('s_game_none'), btn(say('choose'), chooseGame)), toggle('skip_intro', 's_skip'), toggle('close_to_game', 's_min'), b.updates_configured && toggle('check_updates', 's_updates')),
+    await quickPanel(),
+    addonsPanel(),
     optionPanels('settings'),
     panel(say('s_import'), say(found?.there ? 's_import_sub' : 's_import_none'), boxes.length > 0 && [h('div', { class: 'row-flex', style: 'gap:22px;margin-bottom:14px' }, boxes.map(([k, box]) => h('label', { class: 'row-flex' }, box, say(`im_${k}`)))), found.own_saves && found.saves && h('p', { class: 'note', style: 'margin-bottom:12px' }, say('im_saves_note')),
       btn(say('im_do'), async () => {
@@ -755,7 +1006,8 @@ function nav() {
   const news = S.update?.manifest.news?.[0];
   const dots = { versions: S.update && (S.update.launcher_newer || S.update.manifest.engines.some((e) => !S.boot.engines.some((i) => i.tag === e.tag))), news: news && cfg().news_seen !== news.id };
   const c = S.boot.pc.card;
-  $('nav').replaceChildren(...ORDER.map((p) => h('button', { type: 'button', 'data-view': p, 'aria-label': say(`nav_${p}`), title: say(`nav_${p}`), 'aria-current': p === S.page ? 'page' : null, onclick: () => go(p) }, icon(p), h('span', null, say(`nav_${p}`)), dots[p] && h('i', { class: 'dot' }))),
+  $('nav').replaceChildren(...ORDER.flatMap((p) => [h('button', { type: 'button', 'data-view': p, 'aria-label': say(`nav_${p}`), title: say(`nav_${p}`), 'aria-current': p === S.page ? 'page' : null, onclick: () => go(p) }, icon(p), h('span', null, say(`nav_${p}`)), dots[p] && h('i', { class: 'dot' })),
+    p === 'discord' && languageSelect({ class: 'nav-lang', 'aria-label': say('s_language'), title: say('s_language') })].filter(Boolean)),
     h('div', { class: 'gap' }), h('div', { class: 'nav-card' }, h('b', null, c ? c.name.replace('NVIDIA GeForce ', '') : say('c_no_nvidia')), c && `${say('pc_driver')} ${c.driver}`));
 }
 
@@ -809,6 +1061,7 @@ async function start() {
       return;
     }
     S.engine = { state: 'idle' };
+    S.quick = null;
     if (p.state === 'failed') toast(errorText(p.message), true);
     await reload(true);
     await refreshChecks();
@@ -826,12 +1079,15 @@ async function start() {
     $('splash-text').textContent = `${say('loading_failed')}: ${e}`;
     return;
   }
-  lang = cfg().lang || S.boot.windows_lang;
-  document.documentElement.lang = lang;
+  applyLanguage(cfg().lang || S.boot.windows_lang);
   titleBar();
   await go('play');
   $('splash').classList.add('gone');
   attempt('ready');
+  // Opened by a start from a desktop shortcut or Steam: why, and the preparation it needs is started here, with its progress.
+  S.quick = await attempt('quick_reason');
+  if (S.quick === 'prepare_first') doPlay(false, true);
+  else if (S.quick) draw();
   if (cfg().check_updates) checkUpdates(true);
 }
 start();

@@ -12,6 +12,8 @@
 
 use crate::home::{self, Config, Home};
 use crate::options;
+use serde::Serialize;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// `LAUNCHER_PASSED_KEY` of `engine/crates/bogdy-game/src/settings.rs`.
@@ -31,12 +33,22 @@ fn said<'a>(ini: &'a str, key: &str) -> Option<&'a str> {
     ini.lines().filter_map(entry).filter(|(k, _)| *k == key).map(|(_, v)| v).last()
 }
 
-/// Takes into `cfg` what the game menu changed after it; whether the file had anything noted.
+/// The pairs of the file's note.
+fn noted(ini: &str) -> impl Iterator<Item = (&str, &str)> {
+    said(ini, PASSED).unwrap_or_default().split(',').filter_map(|p| p.split_once('=')).map(|(k, v)| (k.trim(), v.trim())).filter(|(k, _)| !k.is_empty())
+}
+
+/// A row this window lists and holds as the player's choice. `frame_generator` is not one: it
+/// goes with frame generation, without being chosen here.
+fn listed(key: &str) -> bool {
+    options::ROWS.iter().any(|r| r.key == key)
+}
+
+/// Takes into `cfg` what the game menu changed after it; whether the file noted a row of ours.
 fn adopt(cfg: &mut Config, ini: &str) -> bool {
-    let note = said(ini, PASSED).unwrap_or_default();
-    let mut noted = false;
-    for (key, ours) in note.split(',').filter_map(|p| p.split_once('=')).map(|(k, v)| (k.trim(), v.trim())) {
-        noted = true;
+    let mut noted_here = false;
+    for (key, ours) in noted(ini).filter(|(k, _)| listed(k)) {
+        noted_here = true;
         // Changed here as well since then: ours is the later one.
         if cfg.options.get(key).is_none_or(|v| v != ours) {
             continue;
@@ -47,17 +59,61 @@ fn adopt(cfg: &mut Config, ini: &str) -> bool {
             None => cfg.options.remove(key),
         };
     }
-    noted
+    noted_here
 }
 
-/// The file with nothing noted.
+/// The file with nothing noted but what a start sends without this window holding it as a choice
+/// (`frame_generator`): that note stays, so that the engine keeps the menu's later choice over the
+/// value a start sends (its `without_passed`) instead of taking ours again at every start.
 fn cleared(ini: &str) -> String {
+    let kept: Vec<String> = noted(ini).filter(|(k, _)| !listed(k)).map(|(k, v)| format!("{k}={v}")).collect();
+    let note = if kept.is_empty() { "none".to_string() } else { kept.join(", ") };
     let newline = if ini.contains("\r\n") { "\r\n" } else { "\n" };
     let mut out: Vec<String> = ini.lines().map(str::to_string).collect();
     for line in out.iter_mut().filter(|l| entry(l).is_some_and(|(k, _)| k == PASSED)) {
-        *line = format!("{PASSED} = none");
+        *line = format!("{PASSED} = {note}");
     }
     out.join(newline) + newline
+}
+
+/// What the game's own file holds, as a start without a choice here uses it.
+#[derive(Serialize, Debug, Default, PartialEq)]
+pub struct InGame {
+    /// The file's value of each row this window lists (`default`: the game's or the engine's own),
+    /// the console profile (`picture_mode`) and the output size a start uses.
+    pub values: BTreeMap<String, String>,
+    /// The rows the console profile chosen here puts over the file at the next start, because the
+    /// file has not seen that profile yet: `values` has the profile's value for them.
+    pub profile: Vec<&'static str>,
+}
+
+pub fn in_game(home: &Home, cfg: &Config) -> InGame {
+    in_game_of(&std::fs::read_to_string(crate::engine::ini_path(home)).unwrap_or_default(), cfg)
+}
+
+fn in_game_of(ini: &str, cfg: &Config) -> InGame {
+    let mut values: BTreeMap<String, String> = options::ROWS.iter().filter_map(|r| Some((r.key.to_string(), said(ini, r.key).filter(|v| !v.is_empty())?.to_string()))).collect();
+    // As the start hands it to the engine (`engine.rs`): left at default it is the engine's auto.
+    let wide = values.get(options::ULTRAWIDE).filter(|v| matches!(v.as_str(), "on" | "off")).cloned();
+    values.insert(options::ULTRAWIDE.into(), wide.unwrap_or_else(|| "auto".into()));
+    let file_mode = said(ini, "picture_mode").map(options::picture_name).filter(|m| options::PICTURES.contains(m));
+    if let Some(m) = file_mode {
+        values.insert("picture_mode".into(), m.into());
+    }
+    let chosen = Some(cfg.picture.as_str()).filter(|p| options::PICTURES.contains(p));
+    let shown = chosen.or(file_mode).unwrap_or_default();
+    match crate::engine::output_size(None, shown, ini) {
+        Some((size, _)) => values.insert(options::RESOLUTION.into(), size),
+        None => values.remove(options::RESOLUTION),
+    };
+    // The size apart (`output_size` has it), the profile's values are the ones the game will use.
+    let fresh = chosen.filter(|c| file_mode != Some(options::picture_name(c)));
+    let mut profile = Vec::new();
+    for &(key, value) in fresh.map(options::profile_rows).unwrap_or_default().iter().filter(|p| p.0 != options::RESOLUTION) {
+        values.insert(key.into(), value.into());
+        profile.push(key);
+    }
+    InGame { values, profile }
 }
 
 /// The launcher's settings, with what the game menu changed since the last start. While a game
@@ -176,6 +232,52 @@ mod tests {
         assert!(adopt(&mut cfg, ini));
         assert_eq!(cfg.options, with(&[("gamma", "15")]).options, "gamma changed here after that start");
         assert!(!adopt(&mut cfg, "gamma = 17\nlauncher_passed = none\n") && !adopt(&mut cfg, "gamma = 17\n"));
+    }
+
+    /// The new rows come back from the game menu like the others.
+    #[test]
+    fn should_take_back_the_ultrawide_and_dlss_5_choices_changed_in_the_game_menu() {
+        let mut cfg = with(&[("ultrawide", "on"), ("neural_rendering", "on"), ("neural_rendering_scale", "100%"), ("ray_reconstruction", "on")]);
+        let ini = "ultrawide = off\nneural_rendering = off\nneural_rendering_scale = 50%\nray_reconstruction = default\nlauncher_passed = ultrawide=on, neural_rendering=on, neural_rendering_scale=100%, ray_reconstruction=on\n";
+        assert!(adopt(&mut cfg, ini));
+        assert_eq!(cfg.options, with(&[("ultrawide", "off"), ("neural_rendering", "off"), ("neural_rendering_scale", "50%")]).options, "default is the game's own: as in the game");
+        assert_eq!(cleared(ini).lines().last(), Some("launcher_passed = none"));
+    }
+
+    /// `frame_generator` goes with frame generation without being a choice here: the menu's later
+    /// generator stays noted, so the engine keeps it over the one a start sends.
+    #[test]
+    fn should_keep_the_menus_frame_generator_over_the_one_a_start_sends() {
+        let s = Scratch::new("agree-generator");
+        let mut cfg = with(&[("frame_generation", "2x")]);
+        put(&s.0, "settings.ini", "frame_generator = fsr\nlauncher_passed = frame_generator=dlss\n");
+        assert!(!adopt(&mut cfg, &file(&s.0, "settings.ini")), "nothing of ours to take");
+        settle(&s.0, &mut cfg).unwrap();
+        assert_eq!(file(&s.0, "settings.ini"), "frame_generator = fsr\nlauncher_passed = frame_generator=dlss\n", "left as it was");
+        put(&s.0, "settings.ini", "frame_generation = 3x\nframe_generator = fsr\nlauncher_passed = frame_generation=2x, frame_generator=dlss\n");
+        settle(&s.0, &mut cfg).unwrap();
+        assert_eq!(cfg.options["frame_generation"], "3x");
+        assert_eq!(file(&s.0, "settings.ini"), "frame_generation = 3x\nframe_generator = fsr\nlauncher_passed = frame_generator=dlss\n");
+    }
+
+    #[test]
+    fn should_show_what_the_game_file_holds_for_a_start_without_a_choice() {
+        let ini = "[picture]\npicture_mode = series-s-fsr\nresolution = 2560x1440\nresolution_picked = f10\nupscaler_mode = ultra quality ; menu\nultrawide = default\nupscaler = xess\nnot_ours = 1\n";
+        let now = in_game_of(ini, &Config::default());
+        assert_eq!(now.values["upscaler_mode"], "ultra quality", "a value of two words");
+        assert_eq!((now.values["upscaler"].as_str(), now.values["ultrawide"].as_str()), ("xess", "auto"), "one not offered here is shown too; default ultrawide is auto");
+        assert_eq!(now.values["picture_mode"], "series-s-upscaled", "by its name of today");
+        assert!(!now.values.contains_key("resolution"), "picked for no profile: Series S plays at the title's own size");
+        assert!(!now.values.contains_key("not_ours") && now.profile.is_empty());
+        let picked = in_game_of("resolution = 2560x1440\nresolution_picked = f10\n", &Config::default());
+        assert_eq!(picked.values["resolution"], "2560x1440", "picked in the game menu");
+        // A profile chosen here that the file has not seen yet sets its rows at the next start.
+        let cfg = Config { picture: "native-1440p".into(), ..Config::default() };
+        let fresh = in_game_of(ini, &cfg);
+        assert_eq!((fresh.profile.as_slice(), fresh.values["resolution"].as_str()), (["upscaler", "frame_generation"].as_slice(), "2560x1440"));
+        assert_eq!((fresh.values["upscaler"].as_str(), fresh.values["frame_generation"].as_str(), fresh.values["upscaler_mode"].as_str()), ("off", "off", "ultra quality"), "the profile's, the rest the file's");
+        assert!(in_game_of("picture_mode = native-1440p\n", &cfg).profile.is_empty(), "seen: the file's values are the player's");
+        assert_eq!(in_game_of("", &Config::default()).values.len(), 1, "only ultrawide, which is auto");
     }
 
     #[test]

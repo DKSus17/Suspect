@@ -1,0 +1,147 @@
+VICTORY SUSPECT v1.0.1
+======================
+(English: README.txt)
+
+VIctory Bogdy solo para tarjetas NVIDIA, con launcher propio. Este motor se ha jugado en una RTX 3070 y una RTX 5080, y
+su primera beta en una RTX 4090 y dos RTX 5070 Ti. En otras tarjetas puede fallar, cerrarse o verse mal: dínoslo.
+
+
+QUÉ NECESITAS
+-------------
+- Windows 10 u 11 de 64 bits y una GTX 16, RTX 20 o posterior.
+- Un procesador con AVX2: cualquier Ryzen, o Intel desde la 4.ª generación.
+- 16 GB de RAM. Con 16 va justo: cierra el navegador, Discord y similares antes de jugar.
+- Tu propia copia del juego (versión 1.0.2.1), mejor en tu disco más rápido. Aquí no viene ningún archivo del juego.
+- Unos 10 GB libres en el disco C.
+- Si el launcher dice que faltan vcruntime140.dll o msvcp140.dll, instala esto de Microsoft:
+  https://aka.ms/vs/17/release/vc_redist.x64.exe
+- Si en Windows 10 la ventana no abre, instala WebView2, de Microsoft:
+  https://developer.microsoft.com/microsoft-edge/webview2/
+
+
+SI VIENES DE LA v1.0
+--------------------
+Cierra el launcher, cambia VIctory-Suspect-Launcher.exe por el nuevo y ábrelo. Después, Versiones > "Descargar motor".
+Tus ajustes, tus partidas y los archivos de NVIDIA se quedan, y la v1.0 sigue instalada: puedes volver a ella en
+Versiones. Si jugaste la beta 2 de la v1.0.1, ya tienes este motor: no hay nada que descargar.
+
+
+INSTALAR
+--------
+1. Pon VIctory-Suspect-Launcher.exe en una carpeta. Se descarga de:
+   https://git.victorybogdy.com/victory-bogdy/victory-suspect/releases
+
+2. Ábrelo. No está firmado, así que Windows puede mostrar un aviso azul. Si quieres
+   continuar: "Más información" > "Ejecutar de todas formas". Si tu antivirus lo bloquea, no lo desactives: dínoslo.
+
+3. Ajustes > "Carpeta del juego" > elige la carpeta que contiene game_scarlett_master.exe.
+
+4. Versiones > "Descargar motor" (70 MB). Se descarga, se comprueba y se instala solo. Debe quedar "En uso".
+   - Sin conexión: descarga aparte VIctory-Suspect-v1.0.1.zip y añádelo con "Añadir ZIP local", sin descomprimirlo.
+
+5. DLSS y Reflex (solo RTX). Son archivos de NVIDIA y no podemos incluirlos:
+   - Descarga streamline-sdk-v2.14.16.zip (263 MB) de la página oficial de NVIDIA:
+     https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16
+   - En el launcher: Ajustes NVIDIA > "Archivos de NVIDIA" > "Elegir ZIP".
+   - Si ya tienes VIctory Bogdy con esos archivos, puedes usar "Copiar desde VIctory Bogdy".
+
+6. Gráficos > "Punto de partida" para tu tarjeta > "Aplicar".
+
+7. Recomendado: Ajustes NVIDIA > "Configurar el perfil". Cambia un solo valor del driver, y solo para
+   victory-suspect.exe. Windows pide permiso.
+
+8. JUGAR. El primer arranque de una versión nueva prepara los shaders: 3 minutos en una RTX 5080 con un Ryzen 7
+   9850X3D, 8 en una RTX 3070 con un Ryzen 5 5600X. Déjalo terminar. Los arranques siguientes se lo saltan.
+
+9. Ya en el juego, F10 > "NVIDIA y escalado" > "Escalador". Con una RTX debe decir "DLSS está escalando" (con una GTX 16,
+   FSR). Si dice que DLSS no está disponible, la imagen se verá borrosa: cierra el juego y repite el paso 5.
+
+
+ARRANCAR SIN EL LAUNCHER
+------------------------
+Primero déjalo todo preparado y juega una vez desde el launcher. Después:
+- Escritorio: Ajustes > "Arrancar sin el launcher" > "Crear acceso directo". Con un clic arranca el juego con tus
+  ajustes.
+- Steam y Big Picture: en Steam, añade VIctory-Suspect-Launcher.exe como juego que no es de Steam (abajo a la
+  izquierda, "Añadir un juego"). Después, en sus
+  Propiedades, escribe --play en "Opciones de lanzamiento". En la página de Ajustes del launcher hay un botón "Copiar"
+  con la orden exacta.
+- Si una versión nueva del motor necesita antes preparar los shaders, se abre la ventana del launcher para mostrarlo y
+  el juego arranca al terminar. Si algo impide el arranque, se abre la ventana y dice por qué.
+- Si el overlay de Steam da problemas en el juego, quítalo en las Propiedades de ese acceso directo en Steam.
+
+
+DENTRO DEL JUEGO
+----------------
+- F2: menú de mods (ver abajo).
+- F9: monitor de rendimiento. Cada pulsación pasa por compacto, avanzado, desarrollador y oculto.
+- F10: menú de ajustes. Los cambios se preparan y se aplican juntos.
+- F10 > "Optimizar mi PC": propone valores para tu tarjeta y tu pantalla.
+- F10 > Benchmark: graba 60 segundos y compara resultados.
+
+
+MENÚ DE MODS
+------------
+Viene con el launcher y está encendido. Es Bogdy Menu 1.0.0, de ByBogdy, con un cambio nuestro para que reconozca
+este motor.
+- Dentro del juego, F2, o RB y cruceta izquierda en el mando. Para apagarlo: launcher > Mods > "Menú de mods en el
+  juego".
+- Solo para el modo historia. Antes, haz una copia en Partidas > "Hacer una copia": lo que cambies se queda en tu partida.
+- Tus propios mods (.asi y .dll) van en la carpeta que abre Mods > "Abrir carpeta de mods".
+- Si el juego hace algo raro, apágalo y prueba otra vez. Si falla con él, avísanos a nosotros, no a ByBogdy.
+
+
+QUÉ ESPERAR
+-----------
+Solo lo que hemos medido, en FPS reales sin contar los generados (una partida por PC):
+- RTX 3070 con un Ryzen 5 5600X, 1920x1080, DLSS Calidad: de 26 a 30 según lo cargada que esté la escena.
+- RTX 5080 con un Ryzen 7 9850X3D, 3840x2160, DLSS Equilibrado, generación de fotogramas 2x, limitado a 40: 38.
+
+
+YA LO SABEMOS
+-------------
+- En los PC cuyo límite es el procesador, la carretera aún puede verse borrosa un momento al conducir rápido, menos que
+  en la v1.0.
+- Suele haber un parón de alrededor de un segundo al entrar en el mundo.
+- Algunos objetos pueden parpadear en negro. Si te pasa, dinos dónde.
+- La generación de fotogramas múltiple (3x o más) no la hemos probado.
+- DLSS 5 solo funciona en las RTX 50: el driver de NVIDIA lo rechaza en las demás.
+- DLSS Frame Generation en las RTX 20, 30 y 40 solo con el MFG Unlocker opcional, que no es de NVIDIA y no viene
+  incluido.
+- Reflex 2 Frame Warp es experimental y necesita otro archivo de NVIDIA (nvngx_latewarp.dll) que no incluimos.
+  Déjalo apagado.
+- XeSS no viene incluido: harían falta los archivos de Intel.
+- El launcher descarga el motor v1.0.1, pero todavía no avisa de versiones nuevas: mira la página de descargas.
+
+
+SI ALGO VA MAL
+--------------
+- El juego hace algo raro: apaga primero el menú de mods (Mods) y prueba otra vez.
+- No arranca tras cambiar un ajuste: Diagnóstico > "Volver a los estables". Funciona si ya habías jugado cinco
+  minutos sin cambiar nada.
+- Va muy lento: F10 > "Optimizar mi PC" > perfil "Rendimiento" > "Preparar todos los cambios" > "Aplicar".
+- Si vas a jugar con una partida importante, antes: Partidas > "Hacer una copia".
+
+
+AVISAR DE UN FALLO
+------------------
+1. Launcher > Diagnóstico > "Crear ZIP". No se envía solo: lo mandas tú. El launcher quita tu nombre de usuario, el del
+   equipo y tus carpetas. No uses "Crear ZIP con volcado de memoria" si no te lo pedimos: puede llevar datos
+   personales.
+2. Cuenta qué hacías, tu tarjeta y tu procesador. Con los fallos de imagen, una foto o un vídeo ayuda mucho.
+3. Escríbenos en https://www.patreon.com/suspectproject. Ahí también puedes apoyar el proyecto.
+
+
+DESINSTALAR
+-----------
+Todo se guarda en %LOCALAPPDATA%\VIctorySuspect, también tus partidas de esta versión: cópialas antes si las quieres.
+Después borra esa carpeta, %LOCALAPPDATA%\com.suspect.victory.launcher y el launcher. Las copias de partidas hechas con
+el launcher quedan en Documentos. Si hiciste el paso 7, el perfil del driver también se queda; no afecta a otros juegos.
+
+
+LICENCIA
+--------
+VIctory Suspect es una versión modificada de VIctory Bogdy, con licencia GPL-3.0 o posterior (LICENSE.txt). El código
+fuente está en la misma página de descargas; los créditos, en NOTICE.md, y las licencias de terceros, en
+VIctory-Suspect-v1.0.1-licenses.zip. Al usarlo aceptas las licencias de Microsoft y AMD que hay en él. No tiene relación
+con Rockstar Games, Take-Two, Microsoft ni NVIDIA.

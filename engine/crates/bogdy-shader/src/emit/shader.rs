@@ -379,6 +379,9 @@ pub(crate) struct Shader {
     pub wave_size: Option<u32>,
     /// Thread-group shared memory, in dwords.
     pub lds_dwords: u32,
+    /// The dwords of group memory through which the two host waves of a console wave
+    /// exchange values (`lower.rs` `exchange_pair`), from and to, when the code has them.
+    pub exchange_lds: Option<(u32, u32)>,
     lds: Option<V>,
     main: V,
     pub entry: usize,
@@ -466,6 +469,7 @@ impl Shader {
             threads: None,
             wave_size: None,
             lds_dwords: 0,
+            exchange_lds: None,
             lds: None,
             main,
             entry,
@@ -480,7 +484,12 @@ impl Shader {
     /// their console wave's number behind a group barrier of `mode` in the entry block, and
     /// can have no other group memory. A group of one console wave may have it: that group is
     /// one host wave, which holds all of the wave's lanes.
+    ///
+    /// With `BOGDY_WHOLE_WAVES_101` on, [`Shader::pair_lanes_sharing`] instead.
     pub fn pair_lanes(&mut self, mode: u32) -> Result<(), &'static str> {
+        if super::passes101::whole_waves() {
+            return self.pair_lanes_sharing(mode);
+        }
         let threads = self.threads.map(|t| t.iter().product::<u32>());
         let no_memory = self.lds_dwords == 0 && self.lds.is_none();
         let group = match (threads, self.wave_size, self.mesh) {
@@ -498,6 +507,44 @@ impl Shader {
             None
         };
         self.m.pair_lanes(counter)?;
+        self.threads = Some([group / 2, 1, 1]);
+        self.wave_size = Some(32);
+        self.flags |= flags::WAVE_OPS;
+        Ok(())
+    }
+
+    /// [`Shader::pair_lanes`] for a group of whole console waves with group memory of its
+    /// own, in any number of waves (`BOGDY_WHOLE_WAVES_101`; the module's pairing with
+    /// `shared`, which carries that memory and the group's barriers). A group of several
+    /// waves counts itself with one more dword of group memory: the next dword of the
+    /// program's memory where the program never accesses it (the array is made here, with it),
+    /// else a group variable of its own beside that array, which keeps its size. Refused when
+    /// the program's memory takes all 32 KiB a host group may have. A program without group
+    /// memory comes out as with [`Shader::pair_lanes`]. Ported code: see NOTICE.md.
+    fn pair_lanes_sharing(&mut self, mode: u32) -> Result<(), &'static str> {
+        let threads = self.threads.map(|t| t.iter().product::<u32>());
+        let group = match (threads, self.wave_size, self.mesh) {
+            (Some(g), Some(64), None) if g % 64 == 0 => g,
+            _ => return Err("lane pairs: not a compute program of whole 64-lane waves"),
+        };
+        let counter = if group > 64 {
+            if self.lds_dwords >= 8192 {
+                return Err("lane pairs: group shared memory full");
+            }
+            let (lds, slot) = if self.lds.is_some() {
+                let arr = self.m.array(1, self.t.i32);
+                self.lds_dwords += 1;
+                (self.m.global("pairs", arr, 3), 0)
+            } else {
+                let slot = self.lds_dwords;
+                self.lds_dwords += 1;
+                (self.lds(), slot)
+            };
+            Some((lds, slot, mode))
+        } else {
+            None
+        };
+        self.m.pair_lanes_sharing(counter, true)?;
         self.threads = Some([group / 2, 1, 1]);
         self.wave_size = Some(32);
         self.flags |= flags::WAVE_OPS;
@@ -862,6 +909,54 @@ impl Shader {
         self.op(block, "discard", Attr::NoUnwind, self.t.void, 82, &[kill]);
     }
 
+    /// `BOGDY_MESH_FOLD` ([`super::passes101::mesh_fold`]): on a host of 32-lane waves, a mesh
+    /// program of 64, 96 or 128 threads in one row, without group memory, whose lanes never
+    /// meet, runs as one wave of 32 that loops (`bitcode::opt::mesh_fold`), and the reads every
+    /// round makes alike are made once before the loop. Whether it was folded (then it declares
+    /// 32 threads).
+    pub(crate) fn fold_mesh_wave32(&mut self, passes: u32) -> bool {
+        use super::bitcode::opt::{DEAD, FOLD, LOADS};
+        if passes & FOLD == 0 || !super::passes101::mesh_fold() || !super::host_uses_wave32() {
+            return false;
+        }
+        let Some(mesh) = self.mesh else { return false };
+        if mesh.topology != 2
+            || self.lds_dwords != 0
+            || self.lds.is_some()
+            || self.wave_size.is_some_and(|w| w != 32)
+        {
+            return false;
+        }
+        let Some([threads, 1, 1]) = self.threads else { return false };
+        if threads <= 32 || threads % 32 != 0 || threads > 128 {
+            return false;
+        }
+        let folded = self.m.fold_mesh_wave32(threads / 32, self.t.i32);
+        let Some((preheader, header, latch)) = folded else { return false };
+        self.m.hoist_folded_mesh_reads(preheader, header, latch);
+        self.m.mesh_fold_cleanup(passes & (FOLD | DEAD | LOADS));
+        self.threads = Some([32, 1, 1]);
+        true
+    }
+
+    /// What the exact passes of `BOGDY_SHADER_D2` know of the program besides its code
+    /// ([`super::bitcode::d2`]).
+    fn d2_context(&self) -> super::bitcode::d2::OptContext {
+        let (title, total) = match self.exchange_lds {
+            Some((from, to)) if from < to && to <= self.lds_dwords => (from, to),
+            _ => (self.lds_dwords, self.lds_dwords),
+        };
+        super::bitcode::d2::OptContext {
+            is_compute: self.threads.is_some() && self.mesh.is_none() && self.geometry.is_none(),
+            is_mesh: self.mesh.is_some(),
+            threads: self.host_threads(),
+            wave_size: self.wave_size,
+            host_wave: if super::lower::host_uses_wave32() { 32 } else { 64 },
+            title_lds_dwords: title,
+            total_lds_dwords: total,
+        }
+    }
+
     /// The finished container.
     pub fn finish(mut self) -> Vec<u8> {
         let ud_size = (self.user_data * 4).next_multiple_of(16);
@@ -882,7 +977,12 @@ impl Shader {
         self.m.set_allow_fmad_contract(fast_fp);
         let passes = super::shader_opt() & super::bitcode::opt::MODULE;
         if passes != 0 {
+            if super::passes101::shader_d2() {
+                let ctx = self.d2_context();
+                self.m.set_d2(Some(ctx));
+            }
             self.m.optimise(passes);
+            self.fold_mesh_wave32(passes);
             let used = self.m.usage();
             for (flag, used) in [
                 (flags::ROVS, used.rovs),
@@ -1215,6 +1315,8 @@ impl Shader {
         // the module as the lowering made it, once every loop has one latch.
         self.m.single_latches();
         self.m.shape_loops();
+        #[cfg(test)]
+        let counts = self.m.static_counts();
         let bitcode = self.m.write();
         let mut dxil = Vec::with_capacity(24 + bitcode.len());
         dxil.extend((kind << 16 | 0x66).to_le_bytes());
@@ -1290,7 +1392,10 @@ impl Shader {
             parts.push((b"PSG1", &psg1));
         }
         parts.extend([(b"PSV0", &psv0[..]), (b"HASH", &hash), (b"DXIL", &dxil)]);
-        container::build(&parts)
+        let out = container::build(&parts);
+        #[cfg(test)]
+        super::fixture_log::record(&out, counts);
+        out
     }
 
     /// The user-data buffer's annotation carries its size, known only now.

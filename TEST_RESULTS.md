@@ -12,7 +12,9 @@ compararla: sirve de punto de partida, no de medida de mejora.
 Corrige las rayas negras y la preparación repetida de shaders, y cambia el reparto de memoria y las lecturas del disco.
 Jugado cuatro veces (2026-12-17: 21:08, 21:22, 21:28 y 21:42, RTX 3070), todas con cierre limpio y ventana de 1920x1080,
 sin el recorte de las rayas negras. La tabla es de la primera: 6,6 minutos, DLSS Calidad, texturas completas, modo FPS.
-El menú de mods va en el launcher, no en el motor, y todavía no se ha probado en partida.
+El menú de mods va en el launcher, no en el motor. Se probó en partida por primera vez el 2026-12-18 (20:14, motor
+v1.0.1 candidata a beta, launcher de la beta): ViceHook cargó, el menú se abrió con F2 y se usó en el modo historia,
+y la partida cerró limpia.
 
 | Misma tarjeta, distinta ruta | v1.0beta2 (20:06) | v1.0 (21:08) |
 |---|---|---|

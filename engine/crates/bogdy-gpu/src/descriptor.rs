@@ -1398,6 +1398,7 @@ pub(crate) fn read_record<const N: usize>(handle: u64) -> [u32; N] {
                 return words;
             }
         } else if spins >= 32 {
+            crate::cpuwork::RECORD_PARKS.fetch_add(1, Ordering::Relaxed);
             wait_for_writer(stripe, before);
             spins = 0;
         }
@@ -1720,11 +1721,114 @@ pub(crate) enum DecodedRecord {
     Constant(u64, u32),
 }
 
-/// Takes a coherent snapshot of the view slot for table comparison and decoding.
+/// Takes a coherent snapshot of the view slot for table comparison and decoding
+/// (the draw states read theirs in batches: [`read_records_table_batch`]).
+#[cfg(any(test, feature = "diagnostics"))]
 #[inline]
 pub(crate) fn record_words(handle: u64) -> [u64; 4] {
     // SAFETY: Both arrays have the same size and every bit pattern is valid.
     unsafe { std::mem::transmute(read_record::<8>(handle)) }
+}
+
+/// The records of a table's entries, in their order: entry `e` names slot
+/// `e & index_mask` of the table at `table` (0: no table, all records
+/// zero). The caller has checked that every slot named lies in the heap,
+/// as for [`record_words`]. From VODKA 8a34cee.
+#[inline]
+pub(crate) fn read_records_table_batch(table: u64, entries: &[u32], index_mask: u32, out: &mut [[u64; 4]]) {
+    assert_eq!(entries.len(), out.len());
+    if table == 0 {
+        out.fill([0; 4]);
+        return;
+    }
+    read_records_batch(
+        entries,
+        out,
+        |&entry| table.checked_add(u64::from(entry & index_mask) * 32).unwrap_or(0),
+        read_words::<8>,
+    );
+}
+
+/// The records at `handles`, in their order. A nonzero handle names a view
+/// slot of a heap; 0 (an entry past the heap's end) has no record and reads
+/// zeros. From VODKA 8a34cee.
+#[inline]
+pub(crate) fn read_records_handles(handles: &[u64], out: &mut [[u64; 4]]) {
+    assert_eq!(handles.len(), out.len());
+    read_records_batch(handles, out, |&handle| handle, read_words::<8>);
+}
+
+/// [`read_record`] of up to 32 records at a time: their stripes' words read
+/// first, then the records, then the words again behind one fence. A record
+/// whose stripe had a write under way or done meanwhile is read again alone
+/// ([`read_record`], with its spin and park). Each record is whole, as with
+/// [`read_record`]; the table is not one instant's. `read` is the load (a
+/// test's atomic one).
+#[inline]
+fn read_records_batch<T>(
+    entries: &[T],
+    out: &mut [[u64; 4]],
+    handle_of: impl Fn(&T) -> u64,
+    mut read: impl FnMut(u64) -> [u32; 8],
+) {
+    use std::sync::atomic::Ordering;
+    const CHUNK: usize = 32;
+    debug_assert_eq!(entries.len(), out.len());
+    let invalid = |handle: u64| handle == 0 || handle > u64::MAX - 31;
+    let mut pending = [(0, &STRIPE[0].0, 0); CHUNK];
+    for (entries, out) in entries.chunks(CHUNK).zip(out.chunks_mut(CHUNK)) {
+        let batch = &mut pending[..entries.len()];
+        for (slot, entry) in batch.iter_mut().zip(entries) {
+            let handle = handle_of(entry);
+            let counter = stripe(handle);
+            *slot = (handle, counter, counter.load(Ordering::Acquire));
+        }
+        for (&(handle, _, before), words) in batch.iter().zip(out.iter_mut()) {
+            if invalid(handle) {
+                *words = [0; 4];
+            } else if before & STRIPE_WRITERS == 0 {
+                // SAFETY: eight u32s and four u64s have the same size and validity.
+                *words = unsafe { std::mem::transmute::<[u32; 8], [u64; 4]>(read(handle)) };
+            }
+        }
+        // The records are read before the stripes are read again (as the
+        // release fence of `writing` pairs with in `read_record`).
+        std::sync::atomic::fence(Ordering::Acquire);
+        for (&(handle, counter, before), words) in batch.iter().zip(out) {
+            if !invalid(handle) && (before & STRIPE_WRITERS != 0 || counter.load(Ordering::Relaxed) != before) {
+                *words = read_batched_again(handle, counter, &mut read);
+            }
+        }
+    }
+}
+
+/// A record of [`read_records_batch`] that met a write: read alone, as
+/// [`read_record`] reads it (its spin and park), with the batch's load.
+#[cold]
+fn read_batched_again(
+    handle: u64,
+    stripe: &std::sync::atomic::AtomicU64,
+    read: &mut impl FnMut(u64) -> [u32; 8],
+) -> [u64; 4] {
+    use std::sync::atomic::Ordering;
+    let mut spins = 0;
+    loop {
+        let before = stripe.load(Ordering::Acquire);
+        if before & STRIPE_WRITERS == 0 {
+            let words = read(handle);
+            std::sync::atomic::fence(Ordering::Acquire);
+            if stripe.load(Ordering::Relaxed) == before {
+                // SAFETY: as in `read_records_batch`.
+                return unsafe { std::mem::transmute::<[u32; 8], [u64; 4]>(words) };
+            }
+        } else if spins >= 32 {
+            crate::cpuwork::RECORD_PARKS.fetch_add(1, Ordering::Relaxed);
+            wait_for_writer(stripe, before);
+            spins = 0;
+        }
+        spins += 1;
+        std::hint::spin_loop();
+    }
 }
 
 /// Decodes a valid view slot record from 4 pre-read `u64` words.
@@ -2111,6 +2215,110 @@ static FUNCTIONS: Table<24> = {
 #[cfg(test)]
 mod placed_view_tests {
     use super::*;
+
+    // From skuza-oss/vodka 8a34cee (GPL-3.0).
+    #[test]
+    fn batch_records_match_striped_reads_for_repeats_masked_indices_and_chunk_boundaries() {
+        #[repr(align(32))]
+        struct Table([[u64; 4]; 65]);
+        let slots = Table(std::array::from_fn(|i| std::array::from_fn(|j| (4 * i + j) as u64)));
+        let table = slots.0.as_ptr() as u64;
+        for indices in [vec![], vec![4; 33], (0..65).collect(), vec![64, 0, 17, 1, 17, 12, 64]] {
+            let entries: Vec<_> = indices.iter().map(|i| 0x8000_0000u32 | i).collect();
+            let handles: Vec<_> = indices.iter().map(|&i| table + u64::from(i) * 32).collect();
+            let expected: Vec<_> = handles.iter().copied().map(record_words).collect();
+            let mut out = vec![[u64::MAX; 4]; entries.len()];
+            read_records_table_batch(table, &entries, 0x7fff_ffff, &mut out);
+            assert_eq!(out, expected);
+            out.fill([u64::MAX; 4]);
+            read_records_handles(&handles, &mut out);
+            assert_eq!(out, expected);
+        }
+        // Missing slots read the caller's zeros; a range past the end of the
+        // address space never wraps to a low address nor leaves old values.
+        let mut out = [[1; 4]; 3];
+        let bytes: [u8; 64] = std::array::from_fn(|i| i as u8);
+        for offset in 0..16 {
+            let h = bytes[offset..].as_ptr() as u64;
+            read_records_handles(&[h, h, h], &mut out);
+            assert_eq!(out, [record_words(h); 3]);
+            let expected = std::array::from_fn(|i| {
+                let start = offset + i * 8;
+                u64::from_ne_bytes(bytes[start..start + 8].try_into().unwrap())
+            });
+            assert_eq!(out, [expected; 3]);
+        }
+        read_records_handles(&[0, table, u64::MAX], &mut out);
+        assert_eq!(out, [[0; 4], slots.0[0], [0; 4]]);
+        read_records_table_batch(u64::MAX - 15, &[0, 1, 2], u32::MAX, &mut out);
+        assert_eq!(out, [[0; 4]; 3]);
+        out.fill([1; 4]);
+        read_records_table_batch(0, &[0, 1, 2], u32::MAX, &mut out);
+        assert_eq!(out, [[0; 4]; 3]);
+    }
+
+    // From skuza-oss/vodka 8a34cee (GPL-3.0): the batch and its read again,
+    // with atomic payloads so the race itself is defined.
+    #[test]
+    fn read_records_table_batch_retries_on_concurrent_writer_in_any_stripe() {
+        use std::sync::Barrier;
+        use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+        let slots = [const { [const { AtomicU32::new(0) }; 8] }; 64];
+        let table = slots.as_ptr() as u64;
+        let entries: [usize; 64] = std::array::from_fn(|i| i);
+        let handle = |&i: &usize| table + i as u64 * 32;
+        let store = |i, v| {
+            let _writing = writing(handle(&i));
+            for word in &slots[i] {
+                word.store(v, Relaxed);
+            }
+        };
+        let mut out = [[0; 4]; 64];
+        let overlap = Barrier::new(2);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                overlap.wait();
+                store(43, 1);
+                overlap.wait();
+            });
+            let mut reads = 0;
+            read_records_batch(&entries, &mut out, handle, |h| {
+                let i = ((h - table) / 32) as usize;
+                if i == 43 {
+                    reads += 1;
+                }
+                std::array::from_fn(|j| {
+                    if i == 43 && reads == 1 && j == 4 {
+                        overlap.wait();
+                        overlap.wait();
+                    }
+                    slots[i][j].load(Relaxed)
+                })
+            });
+            assert!(reads >= 2);
+            assert_eq!(out[43], [0x0000_0001_0000_0001; 4]);
+        });
+        std::thread::scope(|scope| {
+            for parity in 0..2 {
+                let store = &store;
+                scope.spawn(move || {
+                    for v in 2..100_002u32 {
+                        store((v as usize * 34 + parity) % 64, v);
+                    }
+                });
+            }
+            for _ in 0..100_000 {
+                read_records_batch(&entries, &mut out, handle, |h| {
+                    let slot = &slots[((h - table) / 32) as usize];
+                    std::array::from_fn(|j| slot[j].load(Relaxed))
+                });
+                for words in &out {
+                    let value = words[0] as u32;
+                    assert_eq!(*words, [u64::from(value) * 0x1_0000_0001; 4]);
+                }
+            }
+        });
+    }
 
     #[test]
     fn heap_offsets_and_old_two_kib_aliases_use_independent_stripes() {

@@ -51,13 +51,25 @@ impl Arch {
     pub fn rtx(self) -> bool {
         self >= Arch::Turing
     }
-    /// The most pictures DLSS Frame Generation makes a frame into, as NVIDIA supports it: none
-    /// before RTX 40, 2x on RTX 40, up to 4x (Multi Frame Generation) on RTX 50.
+    /// The most pictures NVIDIA's own frame generation (DLSS-G) makes a frame into on this card:
+    /// none before RTX 40, 2x on RTX 40, up to 6x (Multi Frame Generation) on RTX 50 where the
+    /// driver offers it; the engine steps down where it refuses (`MOST_GENERATED_NVIDIA` of
+    /// `engine/crates/bogdy-gpu/src/dlssfg.rs`).
     pub fn frame_generation(self) -> u32 {
         match self {
             Arch::Ada => 2,
-            Arch::Blackwell => 4,
+            Arch::Blackwell => 6,
             _ => 1,
+        }
+    }
+    /// DLSS 5: "native" where NVIDIA's driver makes it today (RTX 50), "driver" on the other RTX
+    /// cards (the engine asks the driver for it at the start on any card: `dlss/nr.rs` has no gate
+    /// of its own), "" without RTX.
+    pub fn neural_rendering(self) -> &'static str {
+        match self {
+            Arch::Blackwell => "native",
+            a if a.rtx() => "driver",
+            _ => "",
         }
     }
 }
@@ -133,11 +145,17 @@ pub struct Features {
     pub dlaa: bool,
     pub ray_reconstruction: bool,
     pub reflex: bool,
-    /// 1: none; 2: Frame Generation; 4: Multi Frame Generation up to 4x.
+    /// NVIDIA's own frame generation (DLSS-G): 1 none; 2 Frame Generation; 6 Multi Frame
+    /// Generation up to 6x. Where it is 1 on an RTX card the engine generates with FSR at 2x
+    /// instead (`options::generation`).
     pub frame_generation: u32,
-    /// Why frame generation is not there: "" (it is), "card" or "hags".
+    /// Why NVIDIA's frame generation is not there: "" (it is), "card" or "hags".
     pub frame_generation_why: &'static str,
     pub ray_tracing: bool,
+    /// DLSS 5 (neural rendering): "native" (RTX 50), "driver" (RTX 20 to 40: the driver decides at
+    /// the start, and today makes it only on RTX 50) or "" (`Arch::neural_rendering`). Whether it
+    /// runs is the driver's answer, said in F9/F10.
+    pub neural_rendering: &'static str,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -186,6 +204,7 @@ pub fn features(card: Option<&Card>, hags: Option<bool>) -> Features {
         frame_generation,
         frame_generation_why: why,
         ray_tracing: rtx && c.ray_tracing >= 10,
+        neural_rendering: c.arch.neural_rendering(),
     }
 }
 
@@ -410,9 +429,14 @@ mod tests {
         let rtx40 = f("NVIDIA GeForce RTX 4080 SUPER", 0x2702, Some(true));
         assert_eq!((rtx40.frame_generation, rtx40.frame_generation_why), (2, ""));
         assert_eq!(f("NVIDIA GeForce RTX 4080 SUPER", 0x2702, Some(false)).frame_generation_why, "hags");
-        assert_eq!(f("NVIDIA GeForce RTX 5080", 0x2C02, None).frame_generation, 4);
+        assert_eq!(f("NVIDIA GeForce RTX 5080", 0x2C02, None).frame_generation, 6);
+        assert_eq!(f("NVIDIA GeForce RTX 5080", 0x2C02, None).neural_rendering, "native", "DLSS 5 as NVIDIA's driver makes it today");
+        let rtx20 = f("NVIDIA GeForce RTX 2070", 0x1F07, Some(true));
+        for older in [&rtx20, &rtx30, &rtx40] {
+            assert_eq!(older.neural_rendering, "driver", "DLSS 5 asked of the driver on every RTX card");
+        }
         let gtx16 = f("NVIDIA GeForce GTX 1660", 0x2184, None);
-        assert!(!gtx16.dlss && !gtx16.ray_tracing && gtx16.reflex && gtx16.verdict == "ok");
+        assert!(!gtx16.dlss && !gtx16.ray_tracing && gtx16.reflex && gtx16.verdict == "ok" && gtx16.neural_rendering.is_empty());
         assert_eq!(f("NVIDIA GeForce GTX 1080", 0x1B80, None).verdict, "unsupported");
     }
 

@@ -62,6 +62,11 @@ use crate::emit::shader::{
     SLOT_TABLES, USER_DATA_SPACE,
 };
 
+mod bounded_loops;
+mod mesh_fold;
+mod mesh_fold_v2;
+mod sink_lca;
+
 /// Dead-code elimination.
 pub const DEAD: u32 = 1;
 /// Constants folded, identities removed.
@@ -432,13 +437,13 @@ enum UsageCall {
 
 /// The blocks reached from the entry, each after the blocks that dominate
 /// it, and each block's children in the dominator tree.
-struct Tree {
-    order: Vec<usize>,
-    children: Vec<Vec<usize>>,
+pub(super) struct Tree {
+    pub(super) order: Vec<usize>,
+    pub(super) children: Vec<Vec<usize>>,
     /// Per block: the reached blocks that branch to it, once per edge.
-    preds: Vec<Vec<usize>>,
-    idom: Vec<usize>,
-    depth: Vec<usize>,
+    pub(super) preds: Vec<Vec<usize>>,
+    pub(super) idom: Vec<usize>,
+    pub(super) depth: Vec<usize>,
 }
 
 impl Tree {
@@ -592,7 +597,7 @@ impl Demand {
     }
 }
 
-fn mask(bits: u32) -> u64 {
+pub(super) fn mask(bits: u32) -> u64 {
     if bits >= 64 { !0 } else { (1 << bits) - 1 }
 }
 
@@ -623,7 +628,7 @@ fn integer_compare(p: u8, x: u64, y: u64, bits: u32) -> bool {
 }
 
 /// What `v` stands for after the replacements so far.
-fn resolve(repl: &[Option<V>], mut v: V) -> V {
+pub(super) fn resolve(repl: &[Option<V>], mut v: V) -> V {
     while let V::Inst(i) = v {
         match repl[i as usize] {
             Some(r) => v = r,
@@ -733,6 +738,23 @@ impl Module {
         } else if passes & WIDE != 0 {
             self.coalesce_raw_loads();
         }
+        // The iteration guards of loops proved to end before them (`BOGDY_BOUNDED_LOOPS`), then
+        // what they leave dead.
+        if passes & (FOLD | DEAD) == (FOLD | DEAD)
+            && crate::emit::passes101::bounded_loops()
+            && self.strip_bounded_loop_guards()
+        {
+            for _ in 0..4 {
+                let mut changed = self.merge(passes);
+                changed |= self.prune();
+                let effects = self.effects();
+                let reached = self.drop_dead_insts(&effects);
+                changed |= self.simplify_cfg(Some(reached));
+                if !changed {
+                    break;
+                }
+            }
+        }
         if passes & (GUARDS | DEAD) == (GUARDS | DEAD) && !self.blocks.is_empty() {
             self.drop_dead();
             if self.remove_guarded_selects() {
@@ -776,9 +798,33 @@ impl Module {
         if passes & (LOADS | DEAD) == (LOADS | DEAD) {
             self.narrow_raw_loads();
         }
+        // The exact passes of `BOGDY_SHADER_D2` (`super::d2`), once, when `Shader::finish` set them.
+        if let Some(ctx) = self.d2.take()
+            && !self.blocks.is_empty()
+            && self.run_d2(&ctx)
+        {
+            if passes & (FOLD | REUSE | FACTS | LOADS | FIXED) != 0 {
+                for _ in 0..4 {
+                    let mut changed = self.merge(passes);
+                    if passes & FOLD != 0 {
+                        changed |= self.prune();
+                    }
+                    if !changed {
+                        break;
+                    }
+                }
+            }
+            if passes & DEAD == 0 {
+                self.drop_unused_functions();
+            }
+        }
         if passes & DEAD != 0 {
             self.drop_dead();
             self.dedup_barriers();
+            // Values made in the block that dominates their uses (`BOGDY_SHADER_SINK_LCA`).
+            if crate::emit::passes101::sink_lca() {
+                self.sink_to_lca();
+            }
         } else if passes & (FOLD | INT_RANGE | FIXED | LOADS | IDIOMS | WIDE | DOM_LOADS) != 0 {
             // Folding can remove the last call to an intrinsic. Its unused
             // declaration is invalid even when instruction DCE is disabled.
@@ -786,7 +832,7 @@ impl Module {
         }
     }
 
-    fn barrier_mode(&self, inst_idx: u32) -> Option<u32> {
+    pub(super) fn barrier_mode(&self, inst_idx: u32) -> Option<u32> {
         let Op::Call(f, args) = &self.insts[inst_idx as usize].op else {
             return None;
         };
@@ -966,7 +1012,7 @@ impl Module {
         seen
     }
 
-    fn dominator_tree(&self) -> Tree {
+    pub(super) fn dominator_tree(&self) -> Tree {
         let n = self.blocks.len();
         let succs = |b: usize| successors(self.blocks[b].term);
         // Reverse postorder, as `write` lays the blocks out.
@@ -1159,7 +1205,7 @@ impl Module {
         }
     }
 
-    fn int_bits(&self, ty: Ty) -> Option<u32> {
+    pub(super) fn int_bits(&self, ty: Ty) -> Option<u32> {
         match self.types[ty.0 as usize] {
             TypeDef::Int(bits) => Some(bits),
             _ => None,
@@ -11422,6 +11468,8 @@ mod pr3145_tests {
         /// The operands of the block's last read (to read the place again,
         /// and to store to it).
         last: Option<(V, V)>,
+        /// Each loop also guarded as the lowering guards it (`bounded_loops`).
+        guards: bool,
     }
 
     impl Gen {
@@ -11618,6 +11666,7 @@ mod pr3145_tests {
                 .map(|_| self.k.m.phi(head, i32t))
                 .collect();
             let count = self.k.m.phi(head, i32t);
+            let watch = self.guards.then(|| self.k.m.phi(head, i32t));
             self.regs = joins.clone();
             let known = self.conds.len();
             self.cur = head;
@@ -11632,8 +11681,33 @@ mod pr3145_tests {
                 let c = self.cond();
                 more = self.k.m.bin(self.cur, Bin::And, more, c);
             }
-            let latch = self.cur;
-            self.k.m.terminate(latch, Term::CondBr(more, head, exit));
+            let mut latch = self.cur;
+            if let Some(watch) = watch {
+                // The lowering's guard at a limit the loop may reach or not: with the loop's
+                // test (`and`), or alone on a latch below it that a lane stopped by it leaves.
+                let cap = [1u32, 2, 3, 4, 128][self.next(5) as usize];
+                let (cap, zero) = (self.k.m.i32(cap), self.k.m.i32(0));
+                if self.next(2) == 0 {
+                    let tick = self.k.m.bin(latch, Bin::Add, watch, one);
+                    let ok = self.k.m.cmp(latch, pred::IULT, tick, cap);
+                    self.k.m.mark_loop_limit_guard(ok, false);
+                    more = self.k.m.bin(latch, Bin::And, more, ok);
+                    self.k.m.set_phi(watch, vec![(zero, before), (tick, latch)]);
+                } else {
+                    let (tail, abort) = (self.k.m.new_block(), self.k.m.new_block());
+                    self.k.m.terminate(latch, Term::CondBr(more, tail, exit));
+                    self.k.m.terminate(abort, Term::Ret);
+                    let tick = self.k.m.bin(tail, Bin::Add, watch, one);
+                    more = self.k.m.cmp(tail, pred::IULT, tick, cap);
+                    self.k.m.mark_loop_limit_guard(more, false);
+                    self.k.m.terminate(tail, Term::CondBr(more, head, abort));
+                    self.k.m.set_phi(watch, vec![(zero, before), (tick, tail)]);
+                    latch = tail;
+                }
+            }
+            if latch == self.cur {
+                self.k.m.terminate(latch, Term::CondBr(more, head, exit));
+            }
             for (r, &p) in joins.iter().enumerate() {
                 self.k
                     .m
@@ -11648,6 +11722,11 @@ mod pr3145_tests {
     }
 
     fn random_program(seed: u64) -> Module {
+        random_program_with(seed, false)
+    }
+
+    /// [`random_program`], each loop also guarded as the lowering guards it where `guards`.
+    fn random_program_with(seed: u64, guards: bool) -> Module {
         let mut k = kit();
         let i32t = k.m.int(32);
         let fty = k.m.func_ty(i32t, vec![i32t, i32t]);
@@ -11676,6 +11755,7 @@ mod pr3145_tests {
             table,
             wave,
             last: None,
+            guards,
         };
         for r in 0..5 {
             let (x, y) = (g.k.m.i32(r), g.k.m.i32(r * 3));
@@ -11778,6 +11858,212 @@ mod pr3145_tests {
         }
         // The programs are of the wasteful kind: the passes find work.
         assert!(removed > 4000, "{removed} instructions removed");
+    }
+
+    /// The exact passes of `BOGDY_SHADER_D2` (`super::super::d2`) keep what random programs
+    /// store, and find work in some.
+    #[test]
+    fn the_d2_passes_leave_what_random_programs_store() {
+        let ctx = super::super::d2::OptContext {
+            is_compute: true,
+            is_mesh: false,
+            threads: Some([64, 1, 1]),
+            wave_size: Some(32),
+            host_wave: 32,
+            title_lds_dwords: 0,
+            total_lds_dwords: 0,
+        };
+        let mut differ = 0;
+        for seed in 1..=400u64 {
+            let plain = random_program(seed);
+            let inputs: Vec<Vec<u32>> = (0..6u32)
+                .map(|n| {
+                    (0..7u32)
+                        .map(|i| match n {
+                            0 => 0,
+                            1 => i,
+                            2 => u32::MAX - i,
+                            _ => (seed as u32 ^ n).wrapping_mul(0x9E37_79B9).rotate_left(i * 5) ^ (i << 28),
+                        })
+                        .collect()
+                })
+                .collect();
+            let expected: Vec<_> = inputs.iter().map(|i| run(&plain, i)).collect();
+            for passes in [FOLD | FACTS, FOLD | REUSE | DEAD, ALL] {
+                let mut without = random_program(seed);
+                without.optimise(passes);
+                let mut m = random_program(seed);
+                m.set_d2(Some(ctx));
+                m.optimise(passes);
+                for (i, want) in inputs.iter().zip(&expected) {
+                    assert_eq!(&run(&m, i), want, "seed {seed}, passes {passes}");
+                }
+                let count = |m: &Module| m.blocks.iter().map(|b| b.body.len() + b.phis.len()).sum::<usize>();
+                if count(&m) != count(&without) {
+                    differ += 1;
+                }
+                m.write();
+            }
+        }
+        assert!(differ > 0, "the passes changed none of the programs");
+    }
+
+    #[test]
+    fn random_programs_with_guards_store_the_same_with_bounded_loops() {
+        let (mut left_out, mut kept) = (0usize, 0usize);
+        for seed in 1..=400u64 {
+            let plain = random_program_with(seed, true);
+            let inputs: Vec<Vec<u32>> = (0..6u32)
+                .map(|n| {
+                    (0..7u32)
+                        .map(|i| match n {
+                            0 => 0,
+                            1 => i,
+                            2 => u32::MAX - i,
+                            _ => (seed as u32 ^ n).wrapping_mul(0x9E37_79B9).rotate_left(i * 5) ^ (i << 28),
+                        })
+                        .collect()
+                })
+                .collect();
+            let expected: Vec<_> = inputs.iter().map(|i| run(&plain, i)).collect();
+            for passes in [FOLD | DEAD, FOLD | REUSE | DEAD, FOLD | FACTS | DEAD, ALL] {
+                // Off: no guard goes.
+                let mut m = random_program_with(seed, true);
+                let marked = m.loop_limit_guards.len();
+                crate::emit::passes101::with_bounded_loops(false, || m.optimise(passes));
+                assert_eq!(m.loop_limit_guards.len(), marked, "seed {seed}, passes {passes}");
+                // On: the guards proved needless go, and the program stores the same.
+                let mut m = random_program_with(seed, true);
+                crate::emit::passes101::with_bounded_loops(true, || m.optimise(passes));
+                left_out += marked - m.loop_limit_guards.len();
+                kept += m.loop_limit_guards.len();
+                for (i, want) in inputs.iter().zip(&expected) {
+                    assert_eq!(&run(&m, i), want, "seed {seed}, passes {passes}");
+                }
+                m.write();
+            }
+        }
+        // Both ways, often: the loops' own tests are below some guards' limits and not others'.
+        assert!(left_out > 3000 && kept > 1000, "{left_out} left out, {kept} kept");
+    }
+
+    /// Where each instruction is: (block, position in it).
+    fn places(m: &Module) -> Vec<Option<(usize, usize)>> {
+        let mut at = vec![None; m.insts.len()];
+        for (b, blk) in m.blocks.iter().enumerate() {
+            for (k, &i) in blk.body.iter().enumerate() {
+                at[i as usize] = Some((b, k));
+            }
+        }
+        at
+    }
+
+    #[test]
+    fn random_programs_store_the_same_with_values_made_where_they_are_used() {
+        let (mut programs, mut moved) = (0usize, 0usize);
+        for seed in 1..=400u64 {
+            let plain = random_program(seed);
+            let inputs: Vec<Vec<u32>> = (0..6u32)
+                .map(|n| {
+                    (0..7u32)
+                        .map(|i| match n {
+                            0 => 0,
+                            1 => i,
+                            2 => u32::MAX - i,
+                            _ => (seed as u32 ^ n).wrapping_mul(0x9E37_79B9).rotate_left(i * 5) ^ (i << 28),
+                        })
+                        .collect()
+                })
+                .collect();
+            let expected: Vec<_> = inputs.iter().map(|i| run(&plain, i)).collect();
+            for passes in [DEAD, FOLD | DEAD, FOLD | REUSE | DEAD, ALL] {
+                // Off, then the pass by hand: what the switch gives, as it runs last.
+                let mut by_hand = random_program(seed);
+                crate::emit::passes101::with_sink_lca(false, || by_hand.optimise(passes));
+                let before = places(&by_hand);
+                let sank = by_hand.sink_to_lca();
+                let after = places(&by_hand);
+                let mut m = random_program(seed);
+                crate::emit::passes101::with_sink_lca(true, || m.optimise(passes));
+                assert_eq!(places(&m), after, "seed {seed}, passes {passes}");
+                if sank {
+                    programs += 1;
+                    moved += before.iter().zip(&after).filter(|(x, y)| x.map(|p| p.0) != y.map(|p| p.0)).count();
+                }
+                for (i, want) in inputs.iter().zip(&expected) {
+                    assert_eq!(&run(&m, i), want, "seed {seed}, passes {passes}");
+                }
+                m.write();
+            }
+        }
+        assert!(programs > 100 && moved > programs, "{programs} programs, {moved} values moved");
+    }
+
+    #[test]
+    fn values_sink_to_the_branch_that_reads_them_but_not_into_loops_nor_derivatives() {
+        let Kit {
+            mut m,
+            b: entry,
+            writes,
+            ..
+        } = kit();
+        let i32t = m.int(32);
+        let f32t = m.float();
+        let fty = m.func_ty(i32t, vec![i32t, i32t]);
+        let input = m.function("dx.op.loadInput.i32", fty, Some(Attr::ReadNone), false);
+        let ffty = m.func_ty(f32t, vec![i32t, f32t]);
+        let unary = m.function("dx.op.unary.f32", ffty, Some(Attr::ReadNone), false);
+        let (k0, k1, k5, k10) = (m.i32(0), m.i32(1), m.i32(5), m.i32(10));
+        let x = m.call(entry, input, vec![k0, k0]);
+        let y = m.call(entry, input, vec![k1, k0]);
+        // Read on one side only: moves there.
+        let sum = m.bin(entry, Bin::Add, x, k5);
+        let both = m.bin(entry, Bin::Xor, sum, y);
+        // Read by the entry's branch: stays.
+        let c = m.cmp(entry, pred::IULT, x, k10);
+        // Read in a loop below: stays out of it.
+        let step = m.bin(entry, Bin::Shl, y, k1);
+        // A derivative and a float sum of two values: stay.
+        let fx = m.cast(entry, Cast::UiToFp, x, f32t);
+        let fy = m.cast(entry, Cast::UiToFp, y, f32t);
+        let k83 = m.i32(83);
+        let ddx = m.call(entry, unary, vec![k83, fx]);
+        let fsum = m.bin(entry, Bin::Add, fx, fy);
+        let (then, other, head, done) = (m.new_block(), m.new_block(), m.new_block(), m.new_block());
+        m.terminate(entry, Term::CondBr(c, then, other));
+        m.call(then, writes, vec![k0, both]);
+        let dbits = m.cast(then, Cast::Bitcast, ddx, i32t);
+        let sbits = m.cast(then, Cast::Bitcast, fsum, i32t);
+        m.call(then, writes, vec![k1, dbits]);
+        m.call(then, writes, vec![k1, sbits]);
+        m.terminate(then, Term::Br(head));
+        m.terminate(other, Term::Br(head));
+        let count = m.phi(head, i32t);
+        let next = m.bin(head, Bin::Add, count, step);
+        m.set_phi(count, vec![(k0, then), (k0, other), (next, head)]);
+        let more = m.cmp(head, pred::IULT, next, k10);
+        m.terminate(head, Term::CondBr(more, head, done));
+        m.call(done, writes, vec![k0, next]);
+        m.terminate(done, Term::Ret);
+        let id = |v: V| match v {
+            V::Inst(i) => i,
+            _ => unreachable!(),
+        };
+        let before = places(&m);
+        assert!(m.sink_to_lca());
+        let after = places(&m);
+        let block = |at: &[Option<(usize, usize)>], v: V| at[id(v) as usize].map(|p| p.0);
+        assert_eq!(block(&after, sum), Some(then));
+        assert_eq!(block(&after, both), Some(then));
+        // What it reads goes first.
+        assert!(after[id(sum) as usize].unwrap().1 < after[id(both) as usize].unwrap().1);
+        for v in [x, y, c, step, ddx, fsum] {
+            assert_eq!(block(&after, v), block(&before, v), "{v:?}");
+        }
+        // Read by the derivative and the float sum, which stay.
+        assert_eq!(block(&after, fx), Some(entry));
+        assert_eq!(block(&after, fy), Some(entry));
+        m.write();
     }
 
     #[test]

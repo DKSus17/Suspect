@@ -158,17 +158,30 @@ top of this file.
 | crates/bogdy-gpu/src/framewarp.rs and framewarp/, crates/bogdy-gpu/src/dlssfg.rs (Frame Warp notes) | skuza-oss/vodka `framewarp.rs`, `dlssfg.rs` | skuza-oss and contributors | GPL-3.0 | v0.7.6 |
 | crates/bogdy-gpu/src/framewarp.rs, framewarp/camera_tests.rs (camera prediction and its defaults) | tomk134/vodka-fw | tomk134 | GPL-3.0-or-later | v0.7.0-fw4, 02792df; Build 21, 0ede3b2 |
 | crates/bogdy-gpu/src/framewarp.rs, dlssfg.rs, overlay/perf.rs (the two above brought to this engine; the report behind the driver setting check) | blessedmoha/victory-bogdy-framewarp patch 0001 | blessedmoha | GPL-3.0 | patch 0001 |
-| crates/bogdy-hle/src/runtime.rs (both throttling opt-outs in one call), crates/bogdy-gpu/src/texevents.rs (turns of textures without levels), cardmem.rs (copies counted before a heap grows), shadow.rs and descriptor/host.rs (a loss report that does not wait), sparse.rs and texheap.rs (memory back sooner over a line), heaps.rs (`BOGDY_HEAP_KIND_LOCKS`), dlss.rs (`BOGDY_DLSS_KEEP_SR=auto`) | skuza-oss/vodka, the files of the same name | skuzadev and contributors | GPL-3.0 | v0.7.7, 6a4f304 |
+| crates/bogdy-gpu/src/metrics.rs (`Play`: frames of fewer than 20 draws once the world has been drawn, frames of 500 ms or more, and the 2 s after either, left out of the statistics of the F9 monitor and of the F10 benchmark; its thresholds. Changed here: a frame of 500 ms or more between two frames of 20 draws or more is a freeze in play, counted, with no 2 s after it; own tests) | recompdev/Tequila `crates/larp-gpu/src/overlay/perf.rs` (`StallFilter`), itself after larp "More Better" v0.6.1 | nerofrizzy; larpcity and contributors | GPL-3.0-or-later | ae01ee1 |
+| crates/bogdy-hle/src/runtime.rs (both throttling opt-outs in one call), crates/bogdy-gpu/src/texevents.rs (turns of textures without levels), cardmem.rs (copies counted before a heap grows), shadow.rs and descriptor/host.rs (a loss report that does not wait), sparse.rs and texheap.rs (memory back sooner over a line), heaps.rs (`BOGDY_HEAP_KIND_LOCKS`), dlss.rs (`BOGDY_DLSS_KEEP_SR=auto`), host/sendprep.rs (`BOGDY_SEND_AS_PREPARED_THREADS`, `BOGDY_SEND_AS_PREPARED_MAX_INFLIGHT`, the latter's tests), drivercache.rs (`BOGDY_DRIVER_CACHE_WARM`, the idea of a40d8cf's startup warm-map; own read-only implementation) | skuza-oss/vodka, the files of the same name | skuzadev and contributors | GPL-3.0 | v0.7.7, 6a4f304 |
+| crates/bogdy-gpu/src/streamline.rs, host.rs, dlssfg.rs, crates/bogdy-hle/src/settings/menu.rs (`BOGDY_STREAMLINE_LAZY`: Streamline only at a start with frame generation on, and the menu's restart rule; own implementation) | larpcity/larp "More Better" `slfg.rs` (`fg_asked`, `dlss_edit_needs_restart`), `dlssfg.rs`, larp-hle `settings.rs` (`when_for`) | larpcity and contributors | GPL-3.0 | v0.7.0-experimental, 862f596 |
+| crates/bogdy-gpu/src/pipeline/roots.rs, pipeline/host.rs (`BOGDY_ROOT_ORDER`: the title's root signatures made in the same order in every run; the list's format and its parsing) | larpcity/larp "More Better" `larp-gpu/src/pipeline/roots.rs` (`get`, `listed`, `parse`, `append`) | larpcity and contributors | GPL-3.0 | v0.7.0-experimental, 862f596 |
+| crates/bogdy-hle/src/modules/dstorage/store.rs (`BOGDY_DSTORAGE_KEEP_FREE_GB`: the store's drive keeps 10 GiB free, looked at every 256 MiB stored, a drive that cannot say takes nothing more; `Room`, adapted with the free space asked through a function), crates/bogdy-hle/src/modules/storage.rs (`disk_free_known`: a failed query is unknown, not unlimited); store.rs again (with `BOGDY_DSTORAGE_STORE_ZLIB`: no plain zlib entry under 16 KiB of destination, `BOGDY_DSTORAGE_ZLIB_CAP_MB` apart from BCPack's budget, the plain zlib counters and their INFO line; the switch stays off by default here) | Mandy `crates/leonida-hle/src/modules/dstorage/store.rs` (`KEEP_FREE`, `LOOK_EVERY`, `Room`; `ZLIB_STORE_MIN_BYTES`, `DEFAULT_ZLIB_CAP_MB`, `Store::fits`, `Key::plain_zlib`, `count_zlib_lookup`), `modules/storage.rs` (`disk_free`) | OreoFR and contributors | GPL-3.0 | v2.1.0, 58af19b; 65c22550; d1b0c8bc |
+| apps/bogdy/src/subrender/longfirst.rs and longfirst/tests.rs, crates/bogdy-gpu/src/phaseorder.rs, crates/bogdy-game/src/subrender.rs (`PhaseQueue`), crates/bogdy-gpu/src/draw.rs (the heap pass's gate), rt.rs (`builds`) (`BOGDY_PHASES_LONG_FIRST`: the longest ready render phase taken first, the view heap's buffer pass taken again for a task submitted earlier, the default by the card's memory, the title's ring and task layout, the model of the title's queue in the tests; without its thread priorities and cores) | Mandy (git.gtahub.st/github/clearfieldswimming.com--leonida--mandy) `apps/leonida/src/subrender/longfirst.rs`, `longfirst/tests.rs`, `crates/leonida-gpu/src/phaseorder.rs`, `crates/leonida-game/src/subrender.rs`; its choice adapted by Mandy from skuza-oss/vodka `apps/larp/src/subrender.rs` (`lpt_worker_lock_and_pick`, `ema_blend`, `hoist_room`) | OreoFR; skuzadev and contributors | GPL-3.0; VODKA's part GPL-3.0-or-later | Mandy fb4f0f469, 8eb89cf36, fcee90ad8, f34ee7d0a (in v2.1.0); VODKA v0.7.6, 0f331e0 |
+| crates/bogdy-gpu/src/indirect.rs (`Groups`, `parts_of`, `renders`, their tests), draw.rs, dlss.rs, host.rs (`BOGDY_SMART_SPLIT`: the large indirect dispatches in as many parts as the picture can fill, by each program's group arithmetic) | Mandy `crates/leonida-gpu/src/indirect.rs`, `draw.rs`, `dlss.rs`, `perf_flags.rs`; from larpcity/larp "More Better" `larp-gpu/src/indirect.rs` (`LARP_SMART_SPLIT`, "Loom C53") | OreoFR; larpcity and contributors | GPL-3.0; GPL-3.0-or-later | Mandy 1ea657128 (in v2.1.0); LMB v0.6.2 309fb14, v0.7.0-experimental 862f596 |
 | crates/bogdy-gpu/src/vblanks.rs (`BOGDY_VSYNC_HOLD`) | larpcity/larp "More Better" `host/vblanks.rs`, `outputrate.rs` | larpcity and contributors | GPL-3.0 | v0.6.3, af6892c |
 | crates/bogdy-gpu/src/dlssfg.rs (`BOGDY_FG_EVEN_START`) | larp-amd PR #1103 | iceboerg00 and contributors | GPL-3.0 | PR #1103 |
 | crates/bogdy-gpu/src/host.rs (`BOGDY_SWAPCHAIN_WINDOW`, idea only; via our V2.1 170e6e18) | larp-amd PR #218 | iceboerg00 | GPL-3.0 | PR #218 |
 | crates/bogdy-gpu/src/pipeline/compiler_guard.rs, crates/bogdy-gpu/d3d12ma/seh_guard.c | larp-amd AMD compiler guard, via upstream bbd26617 (v1.2.3) | iceboerg00 | GPL-3.0 | fdfe2bd |
 | crates/bogdy-gpu/src/host.rs (scheduling and hitch counters), crates/bogdy-shader/src/emit/by_hash/whole.rs (megafist-dragon rule, BOGDY #468) | recompdev fork | recompdev; megafist-dragon | GPL-3.0 | v0.1.0; 94e3ef88 |
 | crates/bogdy-gpu/src/pipeline/manifest.rs | larp `pipeline/manifest.rs` (gamingwithhomie69) | gamingwithhomie and contributors | GPL-3.0-or-later | - |
+| crates/bogdy-shader/src/emit/lds_join.rs, crates/bogdy-shader/src/emit/lower.rs (`BOGDY_LDS_JOIN`: the meetings of a split console wave left out between writes of one constant fill and before accesses at constant addresses apart; `lds_fill`, `vector_constant`, `scalar_constant`, `lds_constant`, `lds_footprint`, `merged`, the walk; changed here as the file's notes say) | Mandy 2.1.0 (leonida) `crates/leonida-shader/src/emit/lower.rs` (`lds_fill`, `vector_constant`, `scalar_constant`, `lds_constant`, `lds_footprint`, `lds_merged`, `lds_left_out`), which credits larp-more-better v0.6.3 for `lds_merged` | OreoFR and the Mandy authors; larp-more-better authors | GPL-3.0 (larp-more-better: GPL-3.0-or-later) | v2.1.0, 50049d08 |
 | crates/bogdy-gpu/src/submitahead.rs, crates/bogdy-gpu/src/queue.rs (`Ahead`) | upstream PR #5706 | upstream contributors | GPL-3.0-or-later | PR #5706 |
 | crates/bogdy-hle/src/modules/gameinput/taps.rs | upstream | upstream contributors | GPL-3.0-or-later | a5be5808 |
 | apps/bogdy/src/mods.rs | upstream `apps/*/src/mods.rs` (the `mods\` loader only) | upstream contributors | GPL-3.0 | - |
 | VIctory V2.5 incorporates GPL work from the RDNA/AMD upstream base: crates/bogdy-gpu/src/pipeline/make.rs (AMD leave-out list), crates/bogdy-gpu/src/draw.rs, crates/bogdy-gpu/src/shadow.rs (zeros for unset views, views cut to their copy), crates/bogdy-gpu/src/heaps.rs and prio.rs (zero heaps, residency priorities), crates/bogdy-gpu/src/pipeline (pipeline family) | upstream RDNA/AMD base | upstream contributors | GPL-3.0 | - |
+| crates/bogdy-shader/src/emit/bitcode/d2.rs (`BOGDY_SHADER_D2`: wave split, ranges, loop hoisting, barriers, memory fences, and their tests), emit/shader.rs (`d2_context`), emit/lower.rs (`exchange_pair`: where the exchange dwords are) | Mandy 2.1.0 (leonida/mandy, git.gtahub.st) `crates/leonida-shader/src/emit/bitcode/d2.rs` | OreoFR and contributors | GPL-3.0 | v2.1.0 (58af19b22), first in 17a545b63 |
+| crates/bogdy-shader/src/emit/bitcode/opt/sink_lca.rs (`BOGDY_SHADER_SINK_LCA`) | Mandy 2.1.0 `emit/bitcode/opt.rs` (`sink_to_lca`, `sink_to_lca_pass`, `is_lca_sinkable_op`) | OreoFR and contributors | GPL-3.0 | v2.1.0 (58af19b22), first in 17a545b63 |
+| crates/bogdy-shader/src/emit/bitcode/opt/bounded_loops.rs, emit/bitcode.rs (`mark_loop_limit_guard`), emit/lower.rs (the mark in `count_iteration`) (`BOGDY_BOUNDED_LOOPS`) | Mandy 2.1.0 `emit/bitcode/opt/bounded_loops.rs`, itself from Native-Runtime-AMD `xlate/src/emit/bitcode/opt.rs`; adapted: no wave-any or byte-loop proofs, a simpler range analysis, the float proof limited to one exact grid | OreoFR and contributors; Native-Runtime-AMD authors | GPL-3.0 | v2.1.0 (58af19b22), first in 17a545b63 |
+| crates/bogdy-shader/src/emit/bitcode/opt/mesh_fold.rs, opt/mesh_fold_v2.rs, opt/mesh_fold/tests.rs, emit/shader.rs (`fold_mesh_wave32`) (`BOGDY_MESH_FOLD`) | Mandy 2.1.0 `emit/bitcode/mesh_fold.rs`, `opt/mesh_fold_v2.rs`, `opt/pressure.rs` (post-dominators), `emit/shader.rs` (`try_fold_mesh_wave32`) | OreoFR and contributors | GPL-3.0 | v2.1.0 (58af19b22), first in 17a545b63 |
+| crates/bogdy-shader/src/emit/by_hash/whole_101.rs, emit/shader.rs (`pair_lanes_sharing`), emit/bitcode/pairs.rs (`pair_lanes_sharing`, two tests of returning group-memory atomics) (`BOGDY_WHOLE_WAVES_101`) | Mandy 2.1.0 commits 9e136da5c (22 compute programs as whole console waves; lane pairs with group memory of their own) and 17a545b63 (pairs.rs: group memory outside per-lane regions) | OreoFR and contributors | GPL-3.0 | 9e136da5c, 17a545b63 |
+| crates/bogdy-shader/src/emit/lower.rs (`raw_load_dwords`, `BOGDY_SMEM_VEC`) | Darner `crates/darner-shader/src/emit/lower.rs` (`DARNER_SMEM_VEC`, git.gtahub.st/trustno1/Darner) | TrustNo1 | GPL-3.0-or-later | ffdcbab5 |
 | crates/bogdy-ultrawide/ | VI-Ultrawide (https://github.com/outcome/VI-Ultrawide), see crates/bogdy-ultrawide/CREDITS.txt | outcome (LICENSE: PicaroDL) | MIT (crates/bogdy-ultrawide/LICENSE) | v0.1.11, b97f616 |
 
 Short references such as "upstream #1234" or "upstream 94e3ef8" left in comments point to pull requests and
@@ -258,3 +271,162 @@ VIctory Suspect v1.0, from other projects of the family (GPL-3.0):
   staging by the PC's memory is on by default (the switch was already here, off).
 - LARP: More Better v0.6.3 (larp-more-better): the idea that a card of 8 GB can keep more of the title's streaming
   budgets. No code of theirs; here two fifths of the card's budget instead of a third.
+
+VIctory Suspect v1.0.1, from other projects of the family (GPL-3.0, adapted):
+- larp 40614d5e (#255, ExzoTikStyle): a file read refused with ERROR_NO_SYSTEM_RESOURCES (1450) is split down to
+  64 KiB and retried after 10, 50 and 200 ms, within 500 ms, instead of failing the request; its tests too
+  (`crates/bogdy-hle/src/modules/dstorage.rs` `read_whole`, `BOGDY_DSTORAGE_RESOURCE_RETRY`, on; `0`: as before).
+
+VIctory Suspect v1.0.1, for cards of 8 GB, from other projects of the family (adapted; a switch each):
+- Mandy (GPL-3.0), 00b273ef6 (OreoFR), `LEONIDA_STREAM_BUDGET_FIFTHS`: three fifths of an 8 GB card for the title's
+  streamed categories, at most 4000 MB, at least half the budget, at most two thirds. Here also lowered with the
+  output past 1920x1080 and never under our two fifths (`crates/bogdy-gpu/src/pager.rs` `fifths_target`,
+  `BOGDY_STREAM_BUDGET_FIFTHS`, off).
+- Mandy (GPL-3.0), 909503b (OreoFR): a bottom level built from checked positions is never updated in place
+  (`crates/bogdy-gpu/src/rt.rs` `built_updatable`, `sanitized_rebuild`, `BOGDY_RT_SANITIZE`, on). Its de9e894
+  (`LEONIDA_RT_SANITIZE`, the passes' checks of indices, blocks and positions) matches what our passes already did.
+- Tequila (GPL-3.0-or-later), a306054 and df6ba1f (nerofrizzy): earlier texture compaction and a kept-mip ceiling
+  of a forty-eighth of the target (128-256 MiB) on cards of 10 GiB or less, at least 512 MiB above
+  (`crates/bogdy-gpu/src/mips.rs` `scan_threshold`, `kept_tight`, `crates/bogdy-gpu/src/texheap.rs`
+  `compaction_wanted`, `BOGDY_COMPACT_TIGHT`, `BOGDY_KEPT_MIPS_TIGHT`, off); two upload heaps kept spare
+  (`crates/bogdy-gpu/src/heaps.rs` `upload_limit`, `BOGDY_UPLOAD_SPARES_TWO`, off).
+- Tequila (GPL-3.0-or-later), 7adc418 (nerofrizzy): two primary storage workers up to 16 logical processors, four
+  up to 24 (`crates/bogdy-hle/src/modules/dstorage.rs` `streaming_workers`, `BOGDY_DSTORAGE_FEW_WORKERS`, off).
+- Tequila (GPL-3.0-or-later), ae01ee1 (nerofrizzy), itself from larp-more-better v0.6.1 (GPL-3.0-or-later): bulk
+  storage reads at low I/O priority, mips at normal (`crates/bogdy-hle/src/modules/dstorage.rs`
+  `hint_low_io_priority`, `read_is_foreground`, `BOGDY_DSTORAGE_IO_HINT`, off). Here each file keeps a second pool
+  of its reopened handles, each hinted once when made.
+- Mandy (leonida, OreoFR; GPL-3.0) 129188e96, a30ab5ea7, 7e9790844 and e6ab64e0c (`LEONIDA_FG_SHOW_QUEUE`): the
+  window's swap chain on a high-priority queue of its own, the stand-in texture drawn on the graphics queue and copied
+  to the back buffer there, the sets of pictures and the batches a pacer shows once the card has made them, their
+  tests (`crates/bogdy-gpu/src/show_queue.rs`; `crates/bogdy-gpu/src/dlssfg.rs` `ShowSide`, `set_for_frame`,
+  `show_next`, `catch_up_one`; `crates/bogdy-gpu/src/host.rs` swap chain creation and plain present). Here only for
+  the layer's own FSR frame generation on a plain swap chain, with a cap of 384 MiB, timestamps on the card for the
+  measurement, and off unless `BOGDY_FG_SHOW_QUEUE=1`. Its later Streamline variant (14d314863,
+  `LEONIDA_SL_PRESENT_QUEUE`, off there) is not ported.
+- Mandy (leonida, OreoFR; GPL-3.0) d37457cb6, after larp 07e095bbc (larp#6864) and ed482da14 (larp#148)
+  (GPL-3.0-or-later), as its credits say: Reflex's tick numbers drawn behind the driver's sleep, frames without a
+  tick unmarked, the submission from the frame's first work behind its waits to the present's copy sent, the
+  present's markers around the swap chain's call, and their tests (`crates/bogdy-gpu/src/reflex.rs` `Placement`,
+  `Submitting`, `StartPending`, `queue_turn`, `Steps`, `submitted`, `around_present`; off unless
+  `BOGDY_REFLEX_MARKERS=work`).
+- Tequila (recompdev, Xmarc; GPL-3.0-or-later) 0704de8: Streamline's Reflex options with `use_markers_to_optimize`
+  off while DLSS frame generation runs (`crates/bogdy-gpu/src/reflex.rs` `optimize`,
+  `crates/bogdy-gpu/src/streamline.rs` `reflex_mode`; only with `BOGDY_REFLEX_FG_OPTIMIZE=0`, Reflex stays on).
+- Mandy 2.1.0 (50049d08, OreoFR; after larp-more-better v0.6.3, GPL-3.0-or-later): the two host waves of a split
+  console wave meet less often around LDS (`crates/bogdy-shader/src/emit/lds_join.rs`, `BOGDY_LDS_JOIN`, off; see
+  "Ported code"). Changed here: only behind the switch, a fill no longer joins a stretch with a write of another
+  value, and the programs the analysis cannot follow keep the plain result.
+- LARP: More Better v0.7.0-experimental (862f596, larp-more-better), the title's own synchronisation:
+  - a lock per global descriptor block (64, each on its own cache line) instead of one for them all, with this
+    thread's held blocks in a mask, the block's byte read again after the lock, and one lock for builds of more than
+    64 blocks; its test (`global_table_bound_with_mode`), adapted to the lists written down (only the outermost
+    rewrite on a thread holds the tables) (`apps/bogdy/src/hooks.rs`, `BOGDY_LOCK_SHARD`, on; `0`: one lock, as
+    before).
+  - the title's lock as test then test-and-set with a short backoff and a spin cap calibrated for Intel's longer
+    `pause`, its job queue pop with `pause` on retries, its frame heap bump without the division; the build table
+    (`SpinFixes`), the processor classifier and their tests (`apps/bogdy/src/spinfix.rs`,
+    `crates/bogdy-game/src/hooks.rs`, `BOGDY_TTAS_SPINFIX`, on, and `BOGDY_TTAS_SPIN_CAP`; `0`: the title's own).
+  - the title's SysDependency job workers: the wake that claims only the sleepers the ask needs after a full fence,
+    the wait on the awake word or an event of ours for at most 50 ms with a short spin, the linked-pool recheck,
+    the opt-in queue wake and render park, the run-phase depth (without its priority change), the worker event
+    table and their tests, the fake pool and slot among them (`apps/bogdy/src/sysdep.rs`,
+    `crates/bogdy-game/src/hooks.rs`, `BOGDY_JOB_FUTEX`, `BOGDY_SYSDEP_EXACT_WAKE`, `BOGDY_SYSDEP_LINKED_RECHECK`,
+    `BOGDY_PHASE_AWARE_SPIN`, `BOGDY_SYSDEP_WAIT_MODE`, on; `BOGDY_SYSDEP_QUEUE_WAKE`, `BOGDY_SYSDEP_RENDER_PARK`,
+    off; `BOGDY_JOB_FUTEX=0`: the title's events).
+  - the task-graph join wake brought up to LMB's (`crates/larp-hle/src/joinwake.rs`): on by default, every site
+    compared whole, the spill to pool 0's linked pool, the descriptor wait's wake, the lean mode, and their tests
+    (`crates/bogdy-hle/src/joinwake.rs`, `BOGDY_JOIN_WAKE`, now `1`, `BOGDY_JOIN_WAKE_SPILL`, `BOGDY_JOIN_WAKE_DESC`,
+    on, `BOGDY_JOIN_WAKE_LEAN`, off); without LMB's main-thread priority raise and its timing of the join's end.
+- Tequila ae01ee1 (nerofrizzy, GPL-3.0-or-later, after larp "More Better" v0.6.1): the F9 monitor's statistics
+  and the F10 benchmark's are of play alone. Loading screens and menus (fewer than 20 draws, once the world has
+  been drawn), loads (frames of 500 ms or more) and the 2 s after them are left out; the monitor says so and how
+  many seconds, the benchmark counts those frames and seconds apart (`crates/bogdy-gpu/src/metrics.rs` `Play`).
+  Changed here: a frame of 500 ms or more between two frames of 20 draws or more is a freeze in play, not a load:
+  it is counted in every figure, opens no 2 s, and the monitor and the benchmark give the freezes apart.
+VIctory Suspect v1.0.1, CPU frame work from VODKA v0.7.4 to v0.7.7 (skuza-oss/vodka, skuzadev and contributors,
+GPL-3.0, adapted and renamed; nothing of the promoted bindings, which this engine does not have):
+- 976bcc1: the staged range kept per draw state and slots numbered in it (`stage::region_in`, `numbered_in`),
+  and its tests.
+- 907360f and ae5890b: the draw state's memo of records' staged slots (`StagedMemo`, `BOGDY_STAGED_MEMO`, on),
+  read again by `read_entry` (`read_again`), the published count it stands under (from 3f1f5ef), and their tests.
+- 907360f: raw views of constants in a buffer kept per list (`State::table_raw_views`, `BOGDY_TABLE_RAW_CACHE`, on;
+  VODKA's `table_const_raw_srv`), and its test.
+- 976bcc1: takes of a kept view that do not wait out another thread's making (`stage::entry_turn`,
+  `busy_entry`, `BOGDY_ENTRY_BUSY_DIRECT`, on), the generation `forgot` ends, and a test after its own.
+- 8a34cee: view slots spread over the 4096 lock stripes by a multiplicative hash (`renderopt::stripe_at`; no switch,
+  `BOGDY_VIEW_STRIPES=0` still gives the one lock), and its test.
+- 24c529a: draw and dispatch counters sharded per thread (`list::LIST_COUNTERS`; no switch), and a test.
+- 24c529a: the target-view epoch moved only by retired raw targets (`host::invalidate_retired_target`, `retire_raw`,
+  `BOGDY_TARGET_EPOCH_FILTER`, on), and its two tests.
+- 3f1f5ef: a list's held-copy and texture-use caches as 64 two-way sets (`host::HeldSet`, `UsedSet`; no switch), and
+  their tests.
+- 976bcc1: the heap pass owed to the list part's close (`draw::HeapPassGate`, `State::settle_before_close`,
+  `BOGDY_HEAP_PASS_DEFER_WAIT`, on), and its `heap_pass_tests`.
+- Mandy 2.1.0 (OreoFR and contributors; see the table above): the shader translator passes behind
+  `BOGDY_SHADER_PACK_101` (`BOGDY_SHADER_D2`, `BOGDY_SHADER_SINK_LCA`, `BOGDY_BOUNDED_LOOPS`, `BOGDY_MESH_FOLD`,
+  `BOGDY_WHOLE_WAVES_101`), and Darner ffdcbab5 (TrustNo1): `BOGDY_SMEM_VEC`. All off by default.
+- Second pass:
+  - b96831a: deferred lists of state alone closed with nothing translated nor submitted (`thin::is_pure_state_op`,
+    `Front::close`, `Recording::mark_empty_done`, `BOGDY_THIN_SKIP_EMPTY`, on), frame generation's inputs of an
+    abandoned recording let go with its list of ours, and its `elision_tests`.
+  - ae5890b (its batched stand and `TransientTableCache`; not its static root argument mask, which needs pipeline
+    state of its own): every table's records read in batches under the rewrite guard (`TableSnapshot::capture`,
+    `capture_halves`, `table_handle`, `view_records_in`, `records_eq_nonzero`, `half_twins` from the snapshot), and
+    transient tables' lists found again in the same part and staged scope (`TransientTableCache`,
+    `Built::cacheable_transient`, `copy_standing`, `check_transient_reads`, `BOGDY_TRANSIENT_TABLE_CACHE`, on), with
+    its tests `records_eq_nonzero_requires_every_bit_and_rejects_null` and the four `transient_*` tests.
+  - 8a34cee (its batched record reads only): `descriptor::read_records_table_batch`, `read_records_handles` and
+    `read_records_batch`, up to 32 records behind one fence with a record met by a write read again alone, and its
+    tests `batch_records_match_striped_reads_for_repeats_masked_indices_and_chunk_boundaries` and
+    `read_records_table_batch_retries_on_concurrent_writer_in_any_stripe`.
+  - 5ebf5bc (its `HeldRawBufs` only; the rest of it serves promoted bindings, which this engine does not have): the
+    last four resources held for a list's own views, so that one is held once (`draw::HeldRing`,
+    `BOGDY_HELD_DEDUP`, on), emptied with `held` (`tables_done`, `clear`, a rollback), and its test as
+    `held_ring_dedups_until_held_is_emptied_or_cut_back`.
+  - 3f1f5ef (its query chunk pool and the warm-up before the title starts): occlusion query chunks given to a shared
+    pool at a list's reset and taken from it (`query::ChunkPool`, `BOGDY_QUERY_CHUNK_POOL`, on), eight made ahead,
+    and the detile pass and a scratch arena made ahead (`detile_gpu::prewarm`, `make_scratch`,
+    `BOGDY_DETILE_PREWARM`, on), with its four pool tests.
+  - 3f1f5ef (its send-as-prepared parts): the planner's room kept by its thread (`sendprep::PlanScratch`,
+    `plan_in`), the check of each group sent kept for diagnostics builds (`check_sent`, `BOGDY_SENDPREP_LEAN`, on),
+    and its test `planner_reuses_storage_without_carrying_lists_or_flight_ranges`.
+  - 3f1f5ef (its heapfeed part): sharded heap writes staged in chunks of up to 256 KiB assembled in cached memory,
+    one copy to upload memory each (`heapfeed::Upload`, `ChunkStaging`, `SubmitUploads`, `BOGDY_HEAP_CHUNKS`, on;
+    the 1.0.0 per-block path kept as `flush_blocks_in_place` for `0`), with its two tests.
+  - 8a34cee (its safecopy part): reads in place by bounded loads and stores that never pass the range's last byte,
+    no AVX state under 64 bytes, the AVX2 tail by one vector backed up (`BOGDY_SAFECOPY_BOUNDED`, on; the `rep movs`
+    routines of 1.0.0 kept for `0`), with its test `overlapping_tail_exact_0_to_260_and_page_boundaries`.
+  - f95c0ab (its regions part): the write-combined and coherent heaps' reservations in a paged set read with no lock
+    (`regions::RangeSet`; no switch, same answers), with its six tests. Not its texture readers' sharding (this
+    engine has no `shard_index`).
+  - 2898e85 (its warm COM retain part): each object pinned once per deferred recording (`thin::Retained`,
+    `Front::clear_refs`, `BOGDY_THIN_RETAIN_ONCE`, on), with its two tests. Not its lazy spare lists nor its mixed
+    barrier coalescing.
+  - d0ac26f (its removed-device guard): the relay lands nothing on fences that read `u64::MAX` and ends the run with
+    the removal report (`landable`, `BOGDY_RELAY_REMOVED_GUARD`, on), with its test. Not its placed indirect
+    budgets nor its pieces lock split.
+  - 24c529a (its `safecopy::Step` elision only): a copy or fill step's thread-local note kept in diagnostics builds
+    alone (no switch, nothing else reads it).
+
+VIctory Suspect v1.0.1, driving texture streaming stalls and GPU memory guards, from VODKA v0.7.6 19c68e6
+("fix(gpu,hle): fix driving texture streaming stalls (#1896) and GPU memory guards"; skuza-oss/vodka, skuzadev and
+contributors, GPL-3.0, adapted and renamed), with the reports and fixes it credits: #2619 (@Elijah-J), #2329 and
+#2327 (@Vikitore11), #2311 (@HombaGay420), #2375 (@DevilRange), #2600 (@hodenbaer), #2625 (@KelboLive):
+- `crates/bogdy-gpu/src/list/thin.rs`: the streaming-pressure bus (`StreamPressure`, `update_dstorage_pressure`,
+  `DetileQueued`, `set_stream_topology`), background translators capped and lists translated inline under a burst
+  on small CPUs, the boost caps (`reserve_boost`, `demote_excess`), copy and compute lists first (`work_key`), the
+  translators sized against the frame CPU pool (`threads_for`), the waiter's donation (`boost_owner`), the
+  registration that closes its duplicated handle, the rewriting thread above normal while it holds the tables
+  (`elevate_writer`), and their tests; with VODKA bf7b00e (same release) `BOGDY_THIN_STREAM_YIELD` is opt-in.
+- `crates/bogdy-gpu/src/pipeline/make.rs`: a draw waiting for a pipeline lends its priority to the worker making
+  it (`PipelineOwnerGuard`, `donate_priority`, `BOGDY_PIPELINE_HOLD_PRIORITY`), and its three tests.
+- `crates/bogdy-hle/src/modules/dstorage.rs`: the urgent read boost and the queue published to the bus
+  (`ReadBoost`, `publish_pressure`), on the adaptive worker priority of VODKA 24c529a (`active_priority`), a read
+  refused for want of system resources sheds the decoded cache once (`reclaiming`; its tests adapted from
+  Elijah-J, vodka PR #2619), and their tests; `dstorage/inflate_cache.rs` `release_decoded` and its test.
+- `crates/bogdy-gpu/src/allocators.rs`: under Wine an allocator is released after 600 resets, one a frame at most
+  (`BOGDY_ALLOCATOR_RESETS`), and its tests.
+- `crates/bogdy-gpu/src/cardmem.rs`, `detile_gpu.rs`, `mips.rs`: a zero budget from the card is no pressure
+  (`pressure_figures`), the levels kept by a copy (`retained_levels`), and their tests; `host.rs`: leases let go
+  outside the pool's lock (`completed_leases`), and its test; `texevents.rs`, `mips.rs`: the detile queues' markers.

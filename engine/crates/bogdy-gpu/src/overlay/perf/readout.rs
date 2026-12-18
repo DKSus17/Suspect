@@ -22,10 +22,39 @@ pub(super) enum Presented {
     /// Nothing is generated.
     #[default]
     Off,
-    /// Generated frames with the title's own, a second, counted.
-    Rate(f64),
-    /// The generator does not say how many it shows.
-    Unknown,
+    /// Frame generation runs: the title's frames and what reached the screen,
+    /// counted over the same second ([`metrics::generation`]); the generated
+    /// ones are `None` where the generator does not say how many it shows.
+    On(metrics::Generation),
+    /// It runs, and no second is counted yet.
+    Waiting,
+}
+
+/// The driver's own times of the last second's frames (Reflex's latency
+/// reports, [`crate::drivertimes`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(super) enum Driver {
+    /// Not asked (the compact view does not show them).
+    #[default]
+    Unasked,
+    Times(crate::drivertimes::DriverTimes),
+    /// None: the catalog key of why (`monitor.driver_times_*`).
+    Missing(&'static str),
+}
+
+/// What generates the frames and the count it was asked for, in short
+/// ("DLSS-G 2x", "FSR FG 2x"), while frames are generated: the compact view
+/// names it so that generated frames never pass for the title's own.
+fn generator() -> Option<String> {
+    if let Some((_, shown)) = crate::xefg::status() {
+        return Some(format!("XeSS FG {shown}x"));
+    }
+    let name = match crate::dlssfg::running()? {
+        crate::dlssfg::Generator::Dlss => "DLSS-G",
+        crate::dlssfg::Generator::Fsr => "FSR FG",
+    };
+    let each = crate::dlssfg::generated_each();
+    (each > 0).then(|| format!("{name} {}x", each + 1))
 }
 
 /// A pool's colour in the memory bar.
@@ -115,12 +144,20 @@ pub(super) struct Readout {
     /// The title's rate and frame time over the last second.
     pub(super) rate: Option<(f32, f32)>,
     pub(super) presented: Presented,
-    /// The last minute's frames.
+    /// What generates the frames and the count it was asked for ("DLSS-G
+    /// 2x"), while frames are generated.
+    pub(super) generator: Option<String>,
+    /// The last minute's frames of play ([`metrics::Play`]).
     pub(super) stats: Option<Stats>,
+    /// The seconds the last minute's frames cover, all of them, and those of
+    /// them not of play (loads, menus, the two seconds after).
+    pub(super) minute_s: f64,
+    pub(super) left_out_s: f64,
     /// The last frames' times, milliseconds, oldest first.
     pub(super) graph: Vec<f32>,
     pub(super) second: Option<Second>,
     pub(super) cpu: Option<crate::cpuload::CpuPercentages>,
+    pub(super) driver: Driver,
     pub(super) limit: Option<(Limit, bool)>,
     pub(super) ram: u64,
     /// The card's own memory this process uses, and what Windows lets it use.
@@ -133,7 +170,9 @@ pub(super) struct Readout {
     pub(super) sensors: Option<crate::sensors::Reading>,
     /// Render width and height, then output width and height.
     pub(super) sizes: Option<[u32; 4]>,
-    /// The modes in force, in words.
+    /// The technologies and how they stand: what runs, not what was chosen.
+    pub(super) techs: Vec<(crate::running::Which, crate::running::State)>,
+    /// The title's own options in force, in words.
     pub(super) modes: Vec<String>,
     pub(super) inside: Option<Inside>,
     pub(super) alerts: Vec<Kind>,
@@ -143,30 +182,25 @@ pub(super) struct Readout {
 #[derive(Default)]
 pub(super) struct Keeper {
     minute: Vec<f32>,
-    /// The presents' count at the last readings, oldest first.
-    presents: std::collections::VecDeque<(Instant, u64)>,
+    /// Those of `minute` of play.
+    play: Vec<f32>,
     alerts: Alerts,
 }
-
-/// The readings the presented rate is over.
-const PRESENT_SAMPLES: usize = 5;
 
 impl Keeper {
     /// A reading for `mode`: what it does not show is not asked for.
     pub(super) fn read(&mut self, mode: Mode) -> Readout {
         let now = Instant::now();
-        metrics::copy_minute(&mut self.minute);
-        self.presents.push_back((now, metrics::presents()));
-        if self.presents.len() > PRESENT_SAMPLES {
-            self.presents.pop_front();
-        }
-        let generated = crate::dlssfg::generated_each() > 0 || crate::xefg::status().is_some();
-        let presented = match (generated, self.presents.front(), self.presents.back()) {
-            (false, ..) => Presented::Off,
-            (true, Some(&a), Some(&b)) if metrics::presents_counted() && b.0 > a.0 => Presented::Rate(metrics::rate(a, b)),
-            (true, ..) if !metrics::presents_counted() => Presented::Unknown,
-            _ => Presented::Off,
+        metrics::copy_minute(&mut self.minute, &mut self.play);
+        // Counted only while frames are generated: with none, the title's
+        // rate above is all there is.
+        let presented = match crate::dlssfg::generating() {
+            false => Presented::Off,
+            true => metrics::generation().map_or(Presented::Waiting, Presented::On),
         };
+        let generator = (presented != Presented::Off).then(generator).flatten();
+        let ms = |times: &[f32]| times.iter().map(|&t| f64::from(t)).sum::<f64>() / 1000.0;
+        let minute_s = ms(&self.minute);
         let second = metrics::last_second();
         let rate = metrics::last_rate(&self.minute);
         let cpu = crate::cpuload::percent();
@@ -179,7 +213,10 @@ impl Keeper {
             show: look().show,
             rate,
             presented,
-            stats: Stats::of(&self.minute),
+            generator,
+            stats: Stats::of(&self.play),
+            minute_s,
+            left_out_s: (minute_s - ms(&self.play)).max(0.0),
             second,
             cpu,
             vram,
@@ -200,6 +237,10 @@ impl Keeper {
             return r;
         }
         r.graph = self.minute[self.minute.len().saturating_sub(GRAPH)..].to_vec();
+        r.driver = match crate::drivertimes::last() {
+            Some(times) => Driver::Times(times),
+            None => crate::drivertimes::why_none().map_or(Driver::Unasked, Driver::Missing),
+        };
         r.limit = rate.map(|(fps, _)| {
             metrics::limit(second.map(|s| s.busy_pct), cpu.and_then(|c| c.2), f64::from(fps), crate::frame::limit_fps())
         });
@@ -207,7 +248,10 @@ impl Keeper {
         r.shared = crate::host::host().and_then(|h| h.video_memory_groups()).map(|g| (g[1][1], g[1][0]));
         r.history = metrics::moments().iter().map(|m| m.vram.map(|(used, budget)| used as f32 / budget.max(1) as f32)).collect();
         r.sizes = crate::dlss::dispatch_sizes();
-        r.modes = super::MODES.get().map(|modes| modes()).unwrap_or_default();
+        if r.show & super::SHOW_MODES != 0 {
+            r.techs = crate::running::list();
+            r.modes = super::MODES.get().map(|modes| modes()).unwrap_or_default();
+        }
         if mode == Mode::Developer {
             let [made, loaded, making, waiting] = crate::pipeline::host_counts();
             let zone = crate::vramzones::now().name();
@@ -265,17 +309,42 @@ pub(super) mod tests {
             .map(|i| if i % 83 == 60 { 61.0 } else { 23.0 + (i * 13 % 17) as f32 * 0.35 + (i as f32 / 22.0).sin() * 2.5 })
             .collect();
         let mut minute: Vec<f32> = graph.iter().copied().cycle().take(2400).collect();
-        minute.extend([104.0, 25.0]);
+        // A hitch, and a freeze of 1.4 s while driving (between frames of the
+        // world, so of play).
+        minute.extend([104.0, 25.0, 1400.0, 25.0]);
         let gb = |v: f64| (v * f64::from(1u32 << 30)) as u64;
+        let stats = Stats::of(&minute);
+        let spread = |p50: f64, p95: f64| crate::drivertimes::Spread { p50_us: (p50 * 1e3) as u64, p95_us: (p95 * 1e3) as u64 };
         Readout {
             mode,
             show: super::super::SHOW_ALL,
             rate: Some((41.3, 24.2)),
-            presented: Presented::Rate(81.7),
-            stats: Stats::of(&minute),
+            presented: Presented::On(metrics::Generation {
+                seconds: 1.0,
+                real_fps: 41.0,
+                shown_fps: Some(81.0),
+                generated_fps: Some(40.0),
+                multiplier: Some(81.0 / 41.0),
+            }),
+            generator: Some("DLSS-G 2x".to_owned()),
+            minute_s: stats.as_ref().map_or(0.0, |s| s.seconds) + 6.4,
+            left_out_s: 6.4,
+            stats,
             graph,
             second: Some(Second { fps: 41.3, ms: 24.2, prepare_ms: 9.8, wait_ms: 6.1, busy_pct: 93.0, copied_mb: 12.0, draws: 6120.0 }),
             cpu: Some((41.0, 55.0, Some(88.0))),
+            driver: Driver::Times(crate::drivertimes::DriverTimes {
+                frames: 41,
+                card: spread(21.8, 24.9),
+                card_interval: spread(24.2, 27.0),
+                card_load: 0.93,
+                simulation: Some(spread(6.2, 8.1)),
+                submit: Some(spread(9.4, 11.0)),
+                present: Some(spread(0.4, 0.9)),
+                driver: Some(spread(0.3, 0.6)),
+                os_queue: Some(spread(0.8, 2.1)),
+                latency: Some(spread(38.0, 44.0)),
+            }),
             limit: Some((Limit::Card, false)),
             ram: gb(9.2),
             vram: Some((gb(6.62), gb(7.03))),
@@ -292,7 +361,22 @@ pub(super) mod tests {
                 held: crate::sensors::Held { heat: false, power: true },
             }),
             sizes: Some([1114, 626, 1920, 1080]),
-            modes: ["DLSS Balanced", "DLSS FG 2x", "RT off", "Reflex on", "FPS mode on"].map(str::to_owned).to_vec(),
+            techs: {
+                use crate::running::{State, Which};
+                let on = |words: &str| State::On(words.to_owned());
+                vec![
+                    (Which::Upscaler, on("DLSS Balanced  \u{00B7}  preset K")),
+                    (Which::RayReconstruction, State::Held(bogdy_core::i18n::text("running.why.rr_waiting").to_owned())),
+                    (Which::FrameGeneration, on("DLSS  \u{00B7}  2x")),
+                    (Which::Reflex, on("On")),
+                    (Which::FrameWarp, State::Off),
+                    (Which::NeuralRendering, State::Off),
+                    (Which::Sharpening, on("RCAS  \u{00B7}  0.3")),
+                    (Which::Hdr, State::Off),
+                    (Which::HostRayTracing, on("Hardware")),
+                ]
+            },
+            modes: ["Ray tracing preset: Full", "Textures: Game's own"].map(str::to_owned).to_vec(),
             inside: (mode == Mode::Developer).then(|| Inside {
                 pools: pool_parts(
                     [Pool::Streamed, Pool::Textures, Pool::Geometry, Pool::RayTracing, Pool::Copies, Pool::FrameGen]
@@ -351,8 +435,9 @@ pub(super) mod tests {
     #[test]
     fn should_read_nothing_where_there_is_nothing() {
         let r = Keeper::default().read(Mode::Developer);
-        assert!(r.rate.is_none() && r.stats.is_none() && r.second.is_none());
-        assert_eq!(r.presented, Presented::Off);
+        assert!(r.rate.is_none() && r.stats.is_none() && r.second.is_none() && r.generator.is_none());
+        assert_eq!((r.presented, r.minute_s, r.left_out_s), (Presented::Off, 0.0, 0.0));
+        assert!(!matches!(r.driver, Driver::Times(_)), "no driver times without a game");
         assert!(r.alerts.is_empty() && r.graph.is_empty());
     }
 }

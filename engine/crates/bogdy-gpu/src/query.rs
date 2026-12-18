@@ -11,7 +11,7 @@
 //! the resolving list has run (`crate::list` `resolve_queries`).
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::object::{self, E_INVALIDARG, HRESULT, Iid, Object, QUERY_HEAP, Table, This, guid};
@@ -211,8 +211,9 @@ impl OnList {
 
 #[derive(Default)]
 struct Queries {
-    /// Host query heaps and their mapped read-back buffers, kept over
-    /// resets.
+    /// Host query heaps and their mapped read-back buffers: the list's
+    /// until its reset (repeated runs of one recording too), then given to
+    /// [`CHUNK_POOL`] with `BOGDY_QUERY_CHUNK_POOL`, else kept over resets.
     chunks: Vec<Chunk>,
     /// Slots taken since the reset, from the first chunk's first on.
     used: u32,
@@ -233,6 +234,72 @@ struct Chunk {
 // SAFETY: D3D12 objects are free-threaded; `data` is a persistent mapping
 // read once the list has run.
 unsafe impl Send for Chunk {}
+
+/// The most chunks [`CHUNK_POOL`] keeps idle.
+const MAX_POOLED_CHUNKS: usize = 32;
+/// Chunks of host lists reset, for the next list to need one, so that no
+/// query heap and read-back buffer is made in the middle of a frame where
+/// one is idle (from VODKA 3f1f5ef). `BOGDY_QUERY_CHUNK_POOL`, default on;
+/// off, a list keeps its chunks over resets, as in 1.0.0.
+static CHUNK_POOL: ChunkPool<Chunk> = ChunkPool::new();
+
+fn pooled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    crate::perf_flags::env_bool(&ON, "BOGDY_QUERY_CHUNK_POOL", "occlusion query chunks shared by the lists through a pool")
+}
+
+struct ChunkPool<T> {
+    idle: Mutex<Vec<T>>,
+}
+
+impl<T> ChunkPool<T> {
+    const fn new() -> Self {
+        Self { idle: Mutex::new(Vec::new()) }
+    }
+
+    /// An idle chunk, else `make`'s, made with the pool's lock let go: a
+    /// driver allocation never holds back another list's reset.
+    fn acquire(&self, make: impl FnOnce() -> Option<T>) -> Option<T> {
+        let idle = self.idle.lock().unwrap_or_else(|e| e.into_inner()).pop();
+        idle.or_else(make)
+    }
+
+    /// `chunks` given back, up to [`MAX_POOLED_CHUNKS`] idle; the rest are
+    /// let go outside the lock.
+    fn release(&self, chunks: &mut Vec<T>) {
+        if chunks.is_empty() {
+            return;
+        }
+        {
+            let mut idle = self.idle.lock().unwrap_or_else(|e| e.into_inner());
+            let keep = chunks.len().min(MAX_POOLED_CHUNKS.saturating_sub(idle.len()));
+            idle.extend(chunks.drain(chunks.len() - keep..));
+        }
+        chunks.clear();
+    }
+
+    /// Up to `count` chunks idle, each made with the lock let go.
+    fn prewarm(&self, count: usize, mut make: impl FnMut() -> Option<T>) {
+        let target = count.min(MAX_POOLED_CHUNKS);
+        let present = self.idle.lock().unwrap_or_else(|e| e.into_inner()).len();
+        for _ in present..target {
+            let Some(chunk) = make() else { break };
+            let mut idle = self.idle.lock().unwrap_or_else(|e| e.into_inner());
+            if idle.len() >= target {
+                break;
+            }
+            idle.push(chunk);
+        }
+    }
+}
+
+/// Before the title starts, the host device made: a few chunks made ahead
+/// (`BOGDY_QUERY_CHUNK_POOL`).
+pub(crate) fn prewarm(count: usize) {
+    if pooled() {
+        CHUNK_POOL.prewarm(count, chunk);
+    }
+}
 
 /// A title query open on a host list.
 pub(crate) struct Open {
@@ -302,7 +369,8 @@ impl Queries {
         }
         let slot = self.used;
         if (slot / CHUNK) as usize >= self.chunks.len() {
-            match chunk() {
+            let made = if pooled() { CHUNK_POOL.acquire(chunk) } else { chunk() };
+            match made {
                 Some(c) => self.chunks.push(c),
                 None => {
                     for q in &mut self.open {
@@ -596,6 +664,12 @@ pub(crate) fn reset(list: &crate::host::HostList) {
     q.segment = None;
     q.open.clear();
     q.held.clear();
+    // The list has run and its steps that read the chunks' mapped results
+    // (`Written::Add`) are done: another list may take them. A list let go
+    // with no reset drops its chunks.
+    if pooled() {
+        CHUNK_POOL.release(&mut q.chunks);
+    }
     list.queries().open.store(false, Ordering::Relaxed);
 }
 
@@ -744,5 +818,74 @@ mod close_tests {
         assert!(open.is_empty());
         assert_eq!(open.as_ptr(), allocation);
         assert_eq!(open.capacity(), capacity);
+    }
+}
+
+#[cfg(test)]
+mod pool_tests {
+    use super::*;
+
+    // From skuza-oss/vodka 3f1f5ef (GPL-3.0), as the four tests here.
+    #[test]
+    fn chunks_reuse_only_after_reset_and_allocate_unlocked() {
+        let pool = ChunkPool::new();
+        let mut chunks = vec![
+            pool.acquire(|| {
+                assert!(pool.idle.try_lock().is_ok());
+                Some(7)
+            })
+            .unwrap(),
+        ];
+        assert_eq!(pool.acquire(|| None), None);
+        pool.release(&mut chunks);
+        assert!(chunks.is_empty());
+        assert_eq!(pool.acquire(|| panic!("expected reuse")), Some(7));
+    }
+
+    #[test]
+    fn prewarm_and_release_bound_idle_chunks() {
+        let pool = ChunkPool::new();
+        let mut made = 0;
+        pool.prewarm(usize::MAX, || {
+            assert!(pool.idle.try_lock().is_ok());
+            made += 1;
+            Some(made)
+        });
+        assert_eq!(made, MAX_POOLED_CHUNKS);
+        pool.prewarm(8, || panic!("already warm"));
+        let mut burst = vec![pool.acquire(|| None).unwrap(), 0, 0];
+        pool.release(&mut burst);
+        assert!(burst.is_empty());
+        assert_eq!(pool.idle.lock().unwrap().len(), MAX_POOLED_CHUNKS);
+    }
+
+    #[test]
+    fn failed_warmup_can_retry_and_excess_drops_unlocked() {
+        struct CheckDrop(std::sync::Weak<ChunkPool<CheckDrop>>);
+        impl Drop for CheckDrop {
+            fn drop(&mut self) {
+                if let Some(pool) = self.0.upgrade() {
+                    assert!(pool.idle.try_lock().is_ok());
+                }
+            }
+        }
+        let pool = Arc::new(ChunkPool::new());
+        pool.prewarm(8, || None);
+        assert!(pool.idle.lock().unwrap().is_empty());
+        pool.prewarm(MAX_POOLED_CHUNKS, || Some(CheckDrop(Arc::downgrade(&pool))));
+        pool.release(&mut vec![CheckDrop(Arc::downgrade(&pool))]);
+        assert_eq!(pool.idle.lock().unwrap().len(), MAX_POOLED_CHUNKS);
+    }
+
+    #[test]
+    fn empty_reset_skips_lock_and_unreset_drop_does_not_recycle() {
+        let pool = ChunkPool::new();
+        let chunk = Arc::new(());
+        let unreset = vec![pool.acquire(|| Some(chunk.clone())).unwrap()];
+        drop(unreset);
+        assert_eq!(Arc::strong_count(&chunk), 1);
+        let idle = pool.idle.lock().unwrap();
+        pool.release(&mut Vec::new());
+        assert!(idle.is_empty());
     }
 }

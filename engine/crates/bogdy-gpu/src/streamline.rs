@@ -4,7 +4,9 @@
 //! DLSS frame generation ([`crate::dlssfg`]); pacing generated frames is
 //! what Streamline is for, and the layer has no pacing of its own for them.
 //!
-//! Set up at the start of every run whose folder has the files, on a card
+//! Set up at the start of every run whose folder has the files and whose
+//! settings ask for frames generated at the start ([`lazy`]: with
+//! `BOGDY_STREAMLINE_LAZY=0`, of every run), on a card
 //! and driver that support DLSS frame generation: Streamline has to be
 //! there before the swap chain is made, which is then made through
 //! Streamline's factory and is Streamline's proxy (Present, GetBuffer,
@@ -56,8 +58,8 @@ const DISABLE_CL_STATE_TRACKING: u64 = 1 << 0;
 const USE_MANUAL_HOOKING: u64 = 1 << 2;
 /// Needed for slSetTagForFrame (tags by frame token); without it every tag is refused.
 const USE_FRAME_BASED_RESOURCE_TAGGING: u64 = 1 << 7;
-/// `PreferenceFlags::eDisableDebugText`: keep Streamline's on-screen debug text off.
-const DISABLE_DEBUG_TEXT: u64 = 1 << 8;
+/// `PreferenceFlags::eDisableDebugText`: keep Streamline's on-screen debug text off. It is`n/// bit 1 in `sl.h` (between eDisableCLStateTracking and eUseManualHooking, as LARP's abi has`n/// it); bit 8, which this said before v1.0.1, is no flag of Streamline's.
+const DISABLE_DEBUG_TEXT: u64 = 1 << 1;
 
 const RESULT_OK: i32 = 0;
 /// `sl::Result::eWarnOutOfVRAM` in Streamline v2.14.16 (`sl_result.h`: 39; 24 is `eErrorExceptionHandler`).
@@ -382,6 +384,64 @@ pub fn status() -> Option<String> {
     }
 }
 
+/// Why DLSS frame generation is not there in a run Streamline was left out
+/// of ([`leave_out`]): a `status.why` text of the catalogs.
+pub(crate) const LEFT_OUT: &str = "Streamline loads only at a start with frame generation on";
+
+/// [`leave_out`] left it out.
+static LEFT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// `BOGDY_STREAMLINE_LAZY`: Streamline is loaded only at a start with frames
+/// asked for (`crate::host`); `0` loads it at every start, as 1.0.0 did. On
+/// by default, after larpcity/larp-more-better v0.7.0-experimental
+/// (`larp-gpu/src/slfg.rs`, `BackendInputs::fg_asked`, GPL-3.0), which loads
+/// it only when frame generation is asked for at the start: there, with the
+/// device, queue and swap chain all proxied, Streamline cost 1.6-4.3 % of the
+/// frame rate with its frame generation off (RTX 5090) and about 10 s of
+/// start. Here only the factory and the swap chain are its, so the saving
+/// is expected to be smaller: its start (`slInit`, its plugins, NGX through
+/// it), the proxy's present path and Reflex through it.
+///
+/// It cannot be loaded later in the run: the swap chain is made through its
+/// factory before the first present, it sets NGX up before the layer's DLSS
+/// does, and Reflex would change hands mid-run. So frames turned on in a run
+/// that started without it wait for a restart (the menu says so:
+/// `crate::dlssfg::turning_on_waits_for_restart`).
+pub(crate) fn lazy() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| lazy_from(bogdy_core::switches::var("BOGDY_STREAMLINE_LAZY").as_deref()))
+}
+
+fn lazy_from(value: Option<&str>) -> bool {
+    !value.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
+}
+
+/// Streamline was left out of this start ([`leave_out`]): DLSS frame
+/// generation is not there before a restart.
+pub fn left_out() -> bool {
+    LEFT.load(Relaxed)
+}
+
+/// Leaves Streamline out of this run, in place of [`init`], where frames
+/// are not asked for at the start ([`lazy`]). The MFG Unlocker and DLSS
+/// INT8 are loaded as before (`crate::host`'s device set-up): INT8 serves
+/// DLSS upscaling and Ray Reconstruction too.
+pub(crate) fn leave_out() {
+    let mut left = false;
+    API.get_or_init(|| {
+        left = true;
+        Err(LEFT_OUT.to_owned())
+    });
+    if left {
+        LEFT.store(true, Relaxed);
+        tracing::info!(
+            "Streamline: not loaded, frame generation is off at this start (BOGDY_STREAMLINE_LAZY; 0 loads it at every \
+             start); Reflex is the driver's own, the swap chain the system's, and DLSS frame generation turned on now \
+             waits for a restart"
+        );
+    }
+}
+
 /// Sets Streamline up for `device`: right after the host device is made,
 /// before any swap chain.
 pub(crate) fn init(device: &ID3D12Device) {
@@ -401,16 +461,28 @@ pub(crate) fn init(device: &ID3D12Device) {
 
 /// Loads the DLL requested by the user for the life of the process. Title
 /// startup calls this before creating an NVIDIA device. `init` also calls
-/// it before `slInit`.
+/// it before `slInit`. Not where another frame generator was chosen
+/// ([`frame_helpers`]).
 pub(crate) fn load_mfg_unlocker() {
     static LOAD: std::sync::Once = std::sync::Once::new();
     LOAD.call_once(|| {
         let Some(path) = std::env::var_os("BOGDY_MFG_UNLOCKER").filter(|p| !p.is_empty()) else { return };
-        if dlss_int8_wanted() && dlss_int8_fg() {
-            tracing::info!(
-                "MFG Unlocker: not loaded; DLSS INT8 provides frame generation (the two crash together; BOGDY_DLSS_INT8_FG)"
-            );
-            return;
+        match frame_helpers_now().unlocker {
+            Unlocker::HeldForXess => {
+                MFG_UNLOCKER_HELD_FOR_XESS.store(true, Relaxed);
+                tracing::info!(
+                    "MFG Unlocker: not loaded; XeSS frame generation is the chosen generator (one frame generator at a \
+                     time: choose DLSS in F10 and restart to use the Unlocker)"
+                );
+                return;
+            }
+            Unlocker::HeldForInt8 => {
+                tracing::info!(
+                    "MFG Unlocker: not loaded; DLSS INT8 provides frame generation (the two crash together; BOGDY_DLSS_INT8_FG)"
+                );
+                return;
+            }
+            Unlocker::NotAsked | Unlocker::Loads => {}
         }
         let path = match std::path::absolute(&path) {
             Ok(path) => path,
@@ -434,6 +506,16 @@ pub(crate) fn load_mfg_unlocker() {
 
 /// The MFG Unlocker's DLL is loaded ([`load_mfg_unlocker`]).
 static MFG_UNLOCKER_LOADED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The MFG Unlocker was asked for and not loaded: XeSS frame generation was
+/// the generator chosen at this start ([`Unlocker::HeldForXess`]).
+static MFG_UNLOCKER_HELD_FOR_XESS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// For the menu: the MFG Unlocker the launcher passed was left out of this
+/// start for XeSS frame generation (one frame generator at a time).
+pub(crate) fn mfg_unlocker_held_for_xess() -> bool {
+    MFG_UNLOCKER_HELD_FOR_XESS.load(Relaxed)
+}
 
 /// Whether the MFG Unlocker is loaded: it changes the generated-frame count
 /// inside DLSS-G, while Streamline still reports the card's own most (one on
@@ -459,19 +541,77 @@ fn dlss_int8_modes(value: &str) -> Result<Option<(&'static str, &'static str)>, 
     Ok(Some(modes))
 }
 
-/// The INT8 package's own DLSS frame generation for RTX 20/30
-/// (`[General] Enabled=1`), in place of the MFG Unlocker. The two both hook
-/// NGX and cannot share a process: sl.common's NGX init fails, Streamline
-/// unloads its plugins and a stale sl.common callback left in
-/// nvngx_dlss.dll crashes the first DLSS call. So when both are asked for,
-/// the package does frame generation and the Unlocker is not loaded.
-/// `BOGDY_DLSS_INT8_FG=1`/`0` overrides that choice.
-fn dlss_int8_fg() -> bool {
-    match std::env::var("BOGDY_DLSS_INT8_FG").as_deref().map(str::trim) {
-        Ok("1") => true,
-        Ok("0") => false,
-        _ => std::env::var_os("BOGDY_MFG_UNLOCKER").is_some_and(|p| !p.is_empty()),
-    }
+/// Whether the MFG Unlocker loads at this start ([`frame_helpers`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Unlocker {
+    /// `BOGDY_MFG_UNLOCKER` names no DLL.
+    NotAsked,
+    Loads,
+    /// XeSS frame generation is the chosen generator: one at a time.
+    HeldForXess,
+    /// The INT8 package does frame generation: the two crash together.
+    HeldForInt8,
+}
+
+/// Which of the frame generators the launcher can add to NVIDIA's (the MFG
+/// Unlocker, the INT8 package's own) work at this start ([`frame_helpers`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FrameHelpers {
+    /// The INT8 package's own frame generation (`[General] Enabled`), where
+    /// a mode of `BOGDY_DLSS_INT8` loads the package.
+    int8_fg: bool,
+    /// The INT8 package's frame generation would be on, and is not because
+    /// XeSS frame generation was chosen.
+    int8_fg_held_for_xess: bool,
+    unlocker: Unlocker,
+}
+
+/// One frame generator at a time, the player's choice first. From XeSS
+/// frame generation asked for at this start (`xess_fg`: the F10 menu's
+/// generator or `BOGDY_XESS_FG`), a mode of `BOGDY_DLSS_INT8`
+/// (`int8_wanted`), `BOGDY_DLSS_INT8_FG` (`int8_fg_var`) and
+/// `BOGDY_MFG_UNLOCKER` naming a DLL (`unlocker_asked`):
+/// - XeSS chosen: Intel's swap chain generates, so neither the Unlocker
+///   (which hooks NVIDIA's DLSS frame generation) nor the INT8 package's
+///   frame generation (`Enabled=0`; the package still serves DLSS upscaling
+///   and Ray Reconstruction), whatever `BOGDY_DLSS_INT8_FG` says.
+/// - Otherwise the INT8 package's own DLSS frame generation for RTX 20/30
+///   (`[General] Enabled=1`) where the Unlocker is asked for, in its place;
+///   `BOGDY_DLSS_INT8_FG=1`/`0` overrides that choice. The two both hook
+///   NGX and cannot share a process: sl.common's NGX init fails, Streamline
+///   unloads its plugins and a stale sl.common callback left in
+///   nvngx_dlss.dll crashes the first DLSS call. So with the package's frame
+///   generation on, the Unlocker is not loaded.
+fn frame_helpers(xess_fg: bool, int8_wanted: bool, int8_fg_var: Option<&str>, unlocker_asked: bool) -> FrameHelpers {
+    let int8_fg_asked = int8_wanted
+        && match int8_fg_var.map(str::trim) {
+            Some("1") => true,
+            Some("0") => false,
+            _ => unlocker_asked,
+        };
+    let unlocker = if !unlocker_asked {
+        Unlocker::NotAsked
+    } else if xess_fg {
+        Unlocker::HeldForXess
+    } else if int8_fg_asked {
+        Unlocker::HeldForInt8
+    } else {
+        Unlocker::Loads
+    };
+    FrameHelpers { int8_fg: int8_fg_asked && !xess_fg, int8_fg_held_for_xess: int8_fg_asked && xess_fg, unlocker }
+}
+
+/// [`frame_helpers`] for this start. Gameplay only, at the NVIDIA gameplay
+/// device's making (`crate::host`), where the settings are read
+/// (`bogdy_hle::settings::load` runs before it): [`crate::xefg::on`] keeps
+/// its first answer.
+fn frame_helpers_now() -> FrameHelpers {
+    frame_helpers(
+        crate::xefg::on(),
+        dlss_int8_wanted(),
+        std::env::var("BOGDY_DLSS_INT8_FG").ok().as_deref(),
+        std::env::var_os("BOGDY_MFG_UNLOCKER").is_some_and(|p| !p.is_empty()),
+    )
 }
 
 /// Whether `BOGDY_DLSS_INT8` asks for a mode (the proxy will be loaded).
@@ -523,8 +663,15 @@ pub(crate) fn load_dlss_int8() {
             );
             return;
         }
+        let helpers = frame_helpers_now();
+        if helpers.int8_fg_held_for_xess {
+            tracing::info!(
+                "DLSS INT8: its own frame generation is off; XeSS frame generation is the chosen generator (one frame \
+                 generator at a time); the package still serves DLSS upscaling and Ray Reconstruction"
+            );
+        }
         let ini = dir.join("dlssg_sm86.ini");
-        if let Err(error) = std::fs::write(&ini, dlss_int8_ini(sr_mode, rr_mode, dlss_int8_fg())) {
+        if let Err(error) = std::fs::write(&ini, dlss_int8_ini(sr_mode, rr_mode, helpers.int8_fg)) {
             tracing::warn!(path = %ini.display(), %error, "DLSS INT8: could not write the runtime configuration");
             return;
         }
@@ -535,7 +682,7 @@ pub(crate) fn load_dlss_int8() {
             let error = std::io::Error::last_os_error();
             tracing::warn!(path = %dll.display(), %error, "DLSS INT8: could not load the DLL");
         } else {
-            tracing::info!(path = %dll.display(), sr_mode, rr_mode, frame_generation = dlss_int8_fg(), "DLSS INT8: DLL loaded");
+            tracing::info!(path = %dll.display(), sr_mode, rr_mode, frame_generation = helpers.int8_fg, "DLSS INT8: DLL loaded");
         }
     });
 }
@@ -560,11 +707,94 @@ unsafe extern "C" fn log_message(kind: u32, message: *const c_char) {
     // SAFETY: Streamline's terminated message, for the call.
     let text = unsafe { CStr::from_ptr(message) }.to_string_lossy();
     let text = text.trim_end();
-    match kind {
-        2 => tracing::error!("Streamline: {text}"),
-        1 => tracing::warn!("Streamline: {text}"),
-        _ => tracing::debug!("Streamline: {text}"),
+    if kind != 1 && kind != 2 {
+        tracing::debug!("Streamline: {text}");
+        return;
     }
+    let times = if log_all() { 0 } else { said_times(text) };
+    if !worth_writing(times) {
+        return;
+    }
+    let count = if times > 3 {
+        format!(" (said {times} times so far: the first three and then at each power of ten; BOGDY_SL_LOG_ALL=1 writes each)")
+    } else {
+        String::new()
+    };
+    if kind == 2 {
+        tracing::error!("Streamline: {text}{count}");
+    } else {
+        tracing::warn!("Streamline: {text}{count}");
+    }
+}
+
+/// v1.0.1: whether every warning and error of Streamline goes to the log
+/// (`BOGDY_SL_LOG_ALL=1`). Otherwise one said again and again is written the
+/// first three times and then at each power of ten, with its count. The log is
+/// written on the thread that calls, often the present's, and four sessions
+/// of one Linux tester gathered 183,634 of one plugin message.
+fn log_all() -> bool {
+    static ALL: std::sync::LazyLock<bool> =
+        std::sync::LazyLock::new(|| crate::perf_flags::opt_in_env("BOGDY_SL_LOG_ALL"));
+    *ALL
+}
+
+/// How many times Streamline has said `text` ([`message_key`]), this one
+/// included; 0 (write it) once [`TEXTS_KEPT`] other messages are counted.
+fn said_times(text: &str) -> u64 {
+    use std::sync::Mutex;
+    static SEEN: Mutex<Vec<(String, u64)>> = Mutex::new(Vec::new());
+    let key = message_key(text);
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, n)) = seen.iter_mut().find(|(k, _)| *k == key) {
+        *n += 1;
+        return *n;
+    }
+    if seen.len() >= TEXTS_KEPT {
+        return 0;
+    }
+    seen.push((key, 1));
+    1
+}
+
+/// What makes two of Streamline's messages one: each begins with its date,
+/// level, thread and time in brackets (`[date][streamline][warn][tid:n][time]`),
+/// dropped here, and the digits of the rest count as one (a status or a frame
+/// number does not make another message). The text written is the whole one.
+fn message_key(text: &str) -> String {
+    let mut rest = text.trim_start();
+    while let Some(after) = rest.strip_prefix('[') {
+        match after.find(']') {
+            Some(end) => rest = &after[end + 1..],
+            None => break,
+        }
+    }
+    let mut key = String::with_capacity(rest.len());
+    for c in rest.chars() {
+        if c.is_ascii_digit() {
+            if !key.ends_with('#') {
+                key.push('#');
+            }
+        } else {
+            key.push(c);
+        }
+    }
+    key
+}
+
+/// The distinct messages [`said_times`] counts.
+const TEXTS_KEPT: usize = 64;
+
+/// Whether the `times`th of one message is written: the first three and each
+/// power of ten (0: not counted, written).
+fn worth_writing(times: u64) -> bool {
+    if times <= 3 {
+        return true;
+    }
+    let mut n = times;
+    while n.is_multiple_of(10) {
+        n /= 10;
+    }
+    n == 1
 }
 
 // Adapted from timorjay, BOGDY #979.
@@ -963,15 +1193,16 @@ fn said(call: &'static str, result: i32) {
     }
 }
 
-/// Reflex's mode through Streamline: 0 off, 1 low latency, 2 with boost.
-/// False if Streamline refused it.
-pub(crate) fn reflex_mode(mode: u32) -> bool {
+/// Reflex's mode through Streamline: 0 off, 1 low latency, 2 with boost;
+/// `optimize`: whether the driver uses the markers to optimise
+/// (`crate::reflex`, `BOGDY_REFLEX_FG_OPTIMIZE`). False if Streamline refused it.
+pub(crate) fn reflex_mode(mode: u32, optimize: bool) -> bool {
     let Some(api) = api() else { return false };
     let options = ReflexOptions {
         base: Base::new(Guid(0xf03af81a, 0x6d0b, 0x4902, [0xa6, 0x51, 0xc4, 0x96, 0x5e, 0x21, 0x54, 0x34]), 1),
         mode,
         frame_limit_us: 0,
-        use_markers_to_optimize: true,
+        use_markers_to_optimize: optimize,
         virtual_key: 0,
         id_thread: 0,
     };
@@ -1114,6 +1345,11 @@ pub(crate) fn dlssg(on: bool, count: u32) -> Option<u32> {
     if GIVEN.load(Relaxed) == key {
         return Some(effective);
     }
+    if on && retry_backoff() && crate::metrics::presents() < RETRY_AT.load(Relaxed) {
+        // Refused lately: not asked again before its time (`note_refused`).
+        RETRIES_SKIPPED.fetch_add(1, Relaxed);
+        return None;
+    }
     let viewport = viewport();
     let mut try_count = effective;
     loop {
@@ -1152,6 +1388,9 @@ pub(crate) fn dlssg(on: bool, count: u32) -> Option<u32> {
                 );
             }
             GIVEN.store(1 + u32::from(on) * 8 + try_count, Relaxed);
+            if on {
+                forget_refusals();
+            }
             tracing::debug!(on, count = try_count, result, "Streamline: DLSS-G options given");
             return Some(try_count);
         }
@@ -1160,8 +1399,82 @@ pub(crate) fn dlssg(on: bool, count: u32) -> Option<u32> {
             continue;
         }
         said("slDLSSGSetOptions", result);
+        if on {
+            note_refused(result);
+        }
         return None;
     }
+}
+
+/// v1.0.1: whether a refused DLSS-G "on" waits before it is asked again
+/// (`BOGDY_DLSSG_RETRY_BACKOFF`, on unless `0`). Before, every present asked
+/// again from the count wanted down to one, and turned it off once more: up
+/// to five calls a present, each one a chance for the plugin to log its
+/// error. Now the next ask waits 1, 2, 4 … up to [`RETRY_MOST`] presents
+/// ([`retry_after`]), and at once the most when the result says the card,
+/// the driver or the system cannot do it. A resize, regained focus or a
+/// success asks again at once.
+fn retry_backoff() -> bool {
+    static ON: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+        let on = crate::perf_flags::default_on("BOGDY_DLSSG_RETRY_BACKOFF");
+        tracing::info!(on, "Streamline: a refused DLSS-G waits before it is asked again (BOGDY_DLSSG_RETRY_BACKOFF)");
+        on
+    });
+    *ON
+}
+
+/// Refusals of DLSS-G on in a row.
+static REFUSED_STREAK: AtomicU32 = AtomicU32::new(0);
+/// The present count ([`crate::metrics::presents`]) before which DLSS-G on is
+/// not asked again (0: ask).
+static RETRY_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Asks for DLSS-G on left out because of [`RETRY_AT`], for the log.
+static RETRIES_SKIPPED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The most presents between two asks after refusals (about four seconds at 60).
+const RETRY_MOST: u64 = 256;
+
+/// Presents to wait after the `streak`th refusal in a row: 1, 2, 4 … up to
+/// [`RETRY_MOST`]; the most at once for a result that says it cannot be done.
+fn retry_after(streak: u32, cannot: bool) -> u64 {
+    if cannot {
+        return RETRY_MOST;
+    }
+    (1u64 << streak.saturating_sub(1).min(16)).min(RETRY_MOST)
+}
+
+/// Whether a result of `slDLSSGSetOptions` says the card, its driver or the
+/// system cannot run DLSS-G (`sl_result.h` of Streamline 2.x: driver or
+/// system too old, no hardware scheduling, no or an unsupported adapter, a
+/// missing or unsupported interface, the feature missing or not supported,
+/// its hooks missing, failed to load).
+fn says_cannot(result: i32) -> bool {
+    matches!(result, 2 | 3 | 4 | 6 | 7 | 28 | 30 | 31 | 32 | 33 | 34)
+}
+
+/// DLSS-G on was refused with `result`: when to ask again.
+fn note_refused(result: i32) {
+    let streak = REFUSED_STREAK.fetch_add(1, Relaxed).saturating_add(1);
+    if !retry_backoff() {
+        return;
+    }
+    let wait = retry_after(streak, says_cannot(result));
+    RETRY_AT.store(crate::metrics::presents().saturating_add(wait), Relaxed);
+    if streak.is_power_of_two() {
+        tracing::info!(
+            result,
+            refused_in_a_row = streak,
+            asks_left_out = RETRIES_SKIPPED.load(Relaxed),
+            next_after_presents = wait,
+            "Streamline: DLSS-G refused; asked again after a wait, not at every present (BOGDY_DLSSG_RETRY_BACKOFF=0 asks every present)"
+        );
+    }
+}
+
+/// DLSS-G on succeeded, or the moment calls for asking at once (resize, focus).
+fn forget_refusals() {
+    REFUSED_STREAK.store(0, Relaxed);
+    RETRY_AT.store(0, Relaxed);
 }
 
 /// Schedules a clean two-frame off -> on `slDLSSGSetOptions` cycle regardless
@@ -1176,6 +1489,7 @@ pub(crate) fn dlssg_rearm(count: u32) -> Option<u32> {
     // A failed off call must also invalidate the cached on state so the
     // next present retries instead of reporting a cache hit.
     GIVEN.store(0, Relaxed);
+    forget_refusals();
     dlssg(false, 1)?;
     let requested = count.clamp(1, 5);
     let cap = STEPPED_DOWN_MAX.load(Relaxed);
@@ -1191,6 +1505,7 @@ pub(crate) fn resizing() {
     }
     let _ = dlssg(false, 1);
     GIVEN.store(0, Relaxed);
+    forget_refusals();
 }
 
 /// Whether Streamline reported DLSS-G VSync support (`is_vsync_support_available`):
@@ -1248,6 +1563,17 @@ pub(crate) fn dlssg_state() -> Option<(u32, u32, u32)> {
                 "Streamline: DLSS-G VSync support reported"
             );
         }
+        // v1.0.1: said when it changes, for the reports of runs where the
+        // plugin logs dynamic multi frame generation errors. The layer never
+        // asks for it (`dynamic_target_frame_rate` stays 0).
+        static DYNAMIC_MFG: AtomicU32 = AtomicU32::new(u32::MAX);
+        let dynamic = u32::from(state.is_dynamic_mfg_supported);
+        if DYNAMIC_MFG.swap(dynamic, Relaxed) != dynamic {
+            tracing::info!(
+                dynamic_mfg_supported = dynamic,
+                "Streamline: DLSS-G says whether dynamic multi frame generation is supported (the layer never asks for it)"
+            );
+        }
         Some((state.status, state.num_frames_actually_presented, state.num_frames_to_generate_max))
     } else {
         said("slDLSSGGetState", result);
@@ -1257,7 +1583,62 @@ pub(crate) fn dlssg_state() -> Option<(u32, u32, u32)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{dlss_int8_ini, dlss_int8_modes};
+    use super::{
+        FrameHelpers, RETRY_MOST, dlss_int8_ini, dlss_int8_modes, frame_helpers, message_key, retry_after, says_cannot,
+        worth_writing,
+    };
+
+    /// Streamline's own prefix (date, level, thread, time) and the digits
+    /// differ at each repeat; the message does not.
+    #[test]
+    fn one_streamline_message_said_again_is_one_message() {
+        let a = "[01-02-03][streamline][error][tid:4100][0s:12ms:345us]plugin.cpp:77[apply] call failed with status 1";
+        let b = "[01-02-04][streamline][error][tid:4188][9s:88ms:1us]plugin.cpp:77[apply] call failed with status 2";
+        assert_eq!(message_key(a), message_key(b));
+        assert_eq!(message_key(a), "plugin.cpp:#[apply] call failed with status #");
+        let other = "[01-02-04][streamline][warn][tid:1][0s:0ms:0us]plugin.cpp:90[other] another message";
+        assert_ne!(message_key(a), message_key(other));
+        // No prefix, or an open bracket left alone.
+        assert_eq!(message_key("plain 12 text"), "plain # text");
+        assert_eq!(message_key("[open"), "[open");
+    }
+
+    /// One message said 183,634 times (four sessions of a Linux tester) is
+    /// written 8 times: 1, 2, 3, 10, 100, 1,000, 10,000 and 100,000.
+    #[test]
+    fn a_repeated_streamline_message_is_written_at_powers_of_ten() {
+        let written: Vec<u64> = (1..=183_634).filter(|&n| worth_writing(n)).collect();
+        assert_eq!(written, [1, 2, 3, 10, 100, 1_000, 10_000, 100_000]);
+        // Not counted (the table is full, or every message asked): written.
+        assert!(worth_writing(0));
+    }
+
+    /// A provider that refuses DLSS-G on at every ask, over an hour at 60
+    /// presents a second: asked at every present before, now about once
+    /// every four seconds once the waits have grown.
+    #[test]
+    fn a_refused_dlssg_is_asked_again_after_growing_waits() {
+        assert_eq!((1..=10).map(|s| retry_after(s, false)).collect::<Vec<_>>(), [1, 2, 4, 8, 16, 32, 64, 128, 256, 256]);
+        assert_eq!(retry_after(1, true), RETRY_MOST);
+        assert_eq!(retry_after(u32::MAX, false), RETRY_MOST);
+        let presents = 60 * 60 * 60u64;
+        let (mut asks, mut at, mut streak) = (0u64, 0u64, 0u32);
+        for present in 0..presents {
+            if present >= at {
+                asks += 1;
+                streak += 1;
+                at = present + retry_after(streak, false);
+            }
+        }
+        assert!(asks < presents / 200, "{asks} asks in {presents} presents");
+        // An incompatible result waits the most from the first refusal.
+        for cannot in [2, 3, 4, 6, 7, 28, 30, 31, 32, 33, 34] {
+            assert!(says_cannot(cannot), "{cannot}");
+        }
+        for other in [0, 1, 5, 21, 25, 38, 39] {
+            assert!(!says_cannot(other), "{other}");
+        }
+    }
 
     #[test]
     fn support_error_keeps_the_probe_result_and_only_its_remedy() {
@@ -1354,6 +1735,69 @@ mod tests {
     }
 
     #[test]
+    fn one_frame_generator_at_a_time_and_xess_chosen_wins() {
+        use super::Unlocker::{HeldForInt8, HeldForXess, Loads, NotAsked};
+        let helpers = frame_helpers;
+        let fh = |int8_fg, int8_fg_held_for_xess, unlocker| FrameHelpers { int8_fg, int8_fg_held_for_xess, unlocker };
+
+        // Without XeSS frame generation: as before. INT8's frame generation by
+        // default only where the Unlocker is asked for, which is then not loaded.
+        assert_eq!(helpers(false, false, None, false), fh(false, false, NotAsked));
+        assert_eq!(helpers(false, false, None, true), fh(false, false, Loads));
+        assert_eq!(helpers(false, true, None, false), fh(false, false, NotAsked));
+        assert_eq!(helpers(false, true, None, true), fh(true, false, HeldForInt8));
+        // BOGDY_DLSS_INT8_FG=1/0 decides over that (trimmed), anything else leaves it.
+        assert_eq!(helpers(false, true, Some("1"), false), fh(true, false, NotAsked));
+        assert_eq!(helpers(false, true, Some(" 1 "), true), fh(true, false, HeldForInt8));
+        assert_eq!(helpers(false, true, Some("0"), true), fh(false, false, Loads));
+        assert_eq!(helpers(false, true, Some("yes"), true), fh(true, false, HeldForInt8));
+        assert_eq!(helpers(false, true, Some(""), false), fh(false, false, NotAsked));
+        // Without an INT8 mode the variable changes nothing: no package, no frames of its.
+        assert_eq!(helpers(false, false, Some("1"), true), fh(false, false, Loads));
+
+        // XeSS frame generation chosen: no Unlocker and no INT8 frame
+        // generation, even with BOGDY_DLSS_INT8_FG=1.
+        assert_eq!(helpers(true, false, None, false), fh(false, false, NotAsked));
+        assert_eq!(helpers(true, false, None, true), fh(false, false, HeldForXess));
+        assert_eq!(helpers(true, true, None, true), fh(false, true, HeldForXess));
+        assert_eq!(helpers(true, true, Some("1"), false), fh(false, true, NotAsked));
+        assert_eq!(helpers(true, true, Some("1"), true), fh(false, true, HeldForXess));
+        assert_eq!(helpers(true, true, Some("0"), true), fh(false, false, HeldForXess));
+        assert_eq!(helpers(true, true, None, false), fh(false, false, NotAsked));
+
+        // The whole matrix: never two generators, XeSS chosen always alone,
+        // and without XeSS exactly the rules of 1.0.0.
+        for xess in [false, true] {
+            for int8 in [false, true] {
+                for var in [None, Some("1"), Some("0"), Some(" 0 "), Some("on"), Some("")] {
+                    for unlocker in [false, true] {
+                        let got = helpers(xess, int8, var, unlocker);
+                        let said = match var.map(str::trim) {
+                            Some("1") => true,
+                            Some("0") => false,
+                            _ => unlocker,
+                        };
+                        let before = int8 && said;
+                        let case = format!("xess {xess}, int8 {int8}, var {var:?}, unlocker {unlocker}: {got:?}");
+                        assert!(!(got.int8_fg && got.unlocker == Loads), "{case}");
+                        assert_eq!(got.unlocker != NotAsked, unlocker, "{case}");
+                        if xess {
+                            assert!(!got.int8_fg && got.unlocker != Loads, "{case}");
+                            assert_eq!(got.int8_fg_held_for_xess, before, "{case}");
+                            assert_eq!(got.unlocker == HeldForXess, unlocker, "{case}");
+                        } else {
+                            assert_eq!(got.int8_fg, before, "{case}");
+                            assert!(!got.int8_fg_held_for_xess, "{case}");
+                            assert_eq!(got.unlocker == Loads, unlocker && !before, "{case}");
+                            assert_eq!(got.unlocker == HeldForInt8, unlocker && before, "{case}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn dlssg_flags_keep_resources_unless_released_on_a_tight_card() {
         use super::{RETAIN_RESOURCES_WHEN_OFF, dlssg_flags, dlssg_flags_now};
         // As before in every case but one: the switch on and a budget under 10 GiB.
@@ -1378,5 +1822,17 @@ mod tests {
     fn dlssg_rearm_fails_without_streamline() {
         assert!(super::api().is_none());
         assert_eq!(super::dlssg_rearm(2), None);
+    }
+
+    #[test]
+    fn streamline_waits_for_frames_unless_said_no_and_its_reason_is_in_the_catalogs() {
+        assert!(super::lazy_from(None) && super::lazy_from(Some("1")) && super::lazy_from(Some(" on ")));
+        for no in ["0", "off", " FALSE ", "no"] {
+            assert!(!super::lazy_from(Some(no)), "{no}");
+        }
+        // The frame generation status splits its reasons at these.
+        assert!(!super::LEFT_OUT.contains("; ") && !super::LEFT_OUT.contains(": "));
+        let key = format!("status.why.{}", bogdy_core::i18n::slug(super::LEFT_OUT));
+        assert!(bogdy_core::i18n::lookup(&key).is_some(), "{key}");
     }
 }

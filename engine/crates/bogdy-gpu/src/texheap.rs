@@ -312,12 +312,15 @@ pub(crate) fn relocate(host: &crate::host::Host, old: &ID3D12Resource) -> Option
 /// thins textures then.
 /// (upstream PR #5691: heap compaction.)
 pub(crate) fn compaction_wanted(heaps: u64, taken: u64, block: u64, card_over: bool) -> bool {
-    compaction_wanted_with(heaps, taken, block, card_over, crate::vramzones::recycling())
+    // `BOGDY_COMPACT_TIGHT` (`crate::mips::compact_tight_pct`): on a card of 10 GiB or less
+    // past its target, two heaps as well (Tequila `df6ba1f`, GPL-3.0-or-later).
+    let tight = card_over && crate::cardmem::figures().is_some_and(|f| crate::mips::compact_tight_for(f.budget));
+    compaction_wanted_with(heaps, taken, block, card_over, crate::vramzones::recycling() || tight)
 }
 
-/// `short`: the card is past the recycle line (`crate::vramzones`), and two heaps' worth of free
-/// space is enough, one left after a whole one goes back (after skuza-oss/vodka v0.7.7,
-/// `larp-gpu/src/texheap.rs`, GPL-3.0).
+/// `short`: the card is past the recycle line (`crate::vramzones`), or `BOGDY_COMPACT_TIGHT` on a
+/// tight card, and two heaps' worth of free space is enough, one left after a whole one goes
+/// back (after skuza-oss/vodka v0.7.7, `larp-gpu/src/texheap.rs`, GPL-3.0).
 fn compaction_wanted_with(heaps: u64, taken: u64, block: u64, card_over: bool, short: bool) -> bool {
     let free = heaps.saturating_sub(taken);
     if block != 0 && short && card_over && free >= 2 * block {

@@ -16,9 +16,10 @@
 //! valid Authenticode signature made with NVIDIA Corporation's certificate.
 //! A modified model (the builds that open it to cards NVIDIA does not offer
 //! it on) has none and is refused, as is one signed by anyone else; the
-//! layer does not get around the driver's own checks either. Whether the
-//! feature is made is the driver's answer: at the time of writing, GeForce
-//! RTX 50 cards only.
+//! layer does not get around the driver's own checks either. It is asked
+//! for on every RTX card (20 to 50) as an experiment: whether the feature
+//! is made is NGX's and the driver's answer, logged with its values
+//! (`nr/runtime.rs`); at the time of writing, made on GeForce RTX 50 only.
 //!
 //! It runs at the title's present ([`present`], from `Host::present`), on
 //! the picture the title hands to the display, before frame generation
@@ -264,6 +265,33 @@ pub fn status() -> String {
 
 fn percent(scale: f32) -> String {
     format!("{:.0}", scale.min(1.0) * 100.0)
+}
+
+/// Given up for the run (a failed check of the card, the driver or its library).
+pub fn given_up() -> bool {
+    GIVEN_UP.get().is_some()
+}
+
+/// How neural rendering stands this moment ([`crate::running`]): on at the
+/// scale the last present was enhanced at.
+pub(crate) fn standing() -> crate::running::State {
+    use crate::running::State;
+    use bogdy_core::i18n::text;
+    if !asked() {
+        return State::Off;
+    }
+    let why = if GIVEN_UP.get().is_some() {
+        "running.why.stopped"
+    } else if !crate::dlss::on() {
+        "running.why.needs_upscaler"
+    } else {
+        let applied = f32::from_bits(ACTIVE_SCALE.load(Relaxed));
+        if applied > 0.0 {
+            return State::On(format!("{}%", percent(applied)));
+        }
+        "running.why.nr_waiting"
+    };
+    State::Held(text(why).to_owned())
 }
 
 /// Ends neural rendering for the run, saying why once.
@@ -1276,8 +1304,9 @@ fn evaluate(
             s.retire(Box::new(feature));
             return give_up(if ran {
                 format!(
-                    "NGX did not make the feature ({result:#x}): the driver or the card does not offer DLSS 5 neural \
-                     rendering to this program (GeForce RTX 50 and a current driver are needed)"
+                    "NGX did not make the feature ({result:#x}): the NVIDIA driver does not offer DLSS 5 neural \
+                     rendering on this card ({:?}) with this driver; every other option keeps running",
+                    crate::vendor::nvidia_arch()
                 )
             } else {
                 "the list that makes the feature did not run".to_owned()

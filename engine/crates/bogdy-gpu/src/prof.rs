@@ -636,6 +636,9 @@ fn write_atomically(path: &std::path::Path, text: &str) -> Result<(), String> {
     std::fs::rename(&temp, path).map_err(|e| e.to_string())
 }
 
+#[repr(C, align(16))]
+struct Aligned16<T>(T);
+
 /// Stops `handle`'s thread, reads its instruction and stack pointers and 1 KiB of its stack, and resumes
 /// it: the microseconds it was stopped, or `None` if it could not be read. Nothing here allocates, takes a
 /// lock or logs.
@@ -650,9 +653,12 @@ fn capture(handle: HANDLE, raw: &mut Raw) -> Option<u64> {
         if SuspendThread(handle) == u32::MAX {
             return None;
         }
-        let mut context: CONTEXT = std::mem::zeroed();
+        // GetThreadContext wants the CONTEXT on a 16-byte boundary and fails otherwise (ERROR_NOACCESS);
+        // windows-sys declares it with an alignment of 8, so a plain local is only aligned by chance.
+        let mut aligned: Aligned16<CONTEXT> = std::mem::zeroed();
+        let context = &mut aligned.0;
         context.ContextFlags = CONTEXT_CONTROL_AMD64;
-        let ok = GetThreadContext(handle, &mut context) != 0;
+        let ok = GetThreadContext(handle, context) != 0;
         raw.stack_len = 0;
         if ok {
             raw.rip = context.Rip as usize;

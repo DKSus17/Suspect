@@ -6,6 +6,7 @@
 #[allow(dead_code)]
 #[path = "../../../engine/crates/bogdy-game/src/adaptive.rs"]
 mod adaptive;
+mod addons;
 mod agree;
 mod bench;
 mod cachesize;
@@ -23,11 +24,14 @@ mod options;
 mod redact;
 mod report;
 mod saves;
+mod screen;
 mod selfupdate;
 mod sessions;
+mod shortcut;
 mod storage;
 #[cfg(test)]
 mod uiacl;
+mod unlocker;
 mod update;
 mod vram;
 
@@ -40,8 +44,6 @@ use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, Emitter, Manager};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-/// The version as the window says it: "1.0" for 1.0.0.
-pub const SHOWN_VERSION: &str = concat!(env!("CARGO_PKG_VERSION_MAJOR"), ".", env!("CARGO_PKG_VERSION_MINOR"));
 /// VIctory Bogdy's site, the project this one is based on.
 const SITE: &str = "https://victorybogdy.com";
 const PATREON: &str = "https://www.patreon.com/suspectproject";
@@ -90,6 +92,13 @@ struct ExperimentRow {
     key: &'static str,
     values: &'static [&'static str],
     aim: &'static str,
+    since: &'static str,
+}
+
+#[derive(Serialize)]
+struct ProfileRow {
+    key: &'static str,
+    set: std::collections::BTreeMap<&'static str, &'static str>,
 }
 
 #[derive(Serialize)]
@@ -105,6 +114,9 @@ struct Boot {
     options: Vec<options::Listed>,
     pictures: &'static [&'static str],
     experiments: Vec<ExperimentRow>,
+    /// The performance profiles (`engine::PROFILES`): a name and the switches it sets, for the performance page
+    /// and the benchmark page's sides.
+    profiles: Vec<ProfileRow>,
     engines: Vec<engine::Installed>,
     /// The engine this launcher can download, while it is not installed.
     engine_online: Option<update::Release>,
@@ -114,6 +126,19 @@ struct Boot {
     busy: bool,
     running: &'static str,
     nvidia_files: Option<nvfiles::State>,
+    /// NVIDIA's DLSS 5 model is beside the engine chosen (its signature is the engine's to check).
+    neural_model: bool,
+    /// AMD's FidelityFX runtime (`fsr\`) is in the engine chosen: what generates the frames where
+    /// NVIDIA's generation is not there.
+    fsr_runtime: bool,
+    /// The player's own MFG Unlocker, when one is chosen (`unlocker.rs`).
+    mfg_unlocker: Option<unlocker::Unlocker>,
+    /// The screen's shape and what each Ultrawide choice does at the next start.
+    screen: screen::Screen,
+    /// What the game's own file holds for the rows left "as in the game".
+    in_game: agree::InGame,
+    /// The add-ons whose own package is in the game folder (no licence is checked).
+    addons: Vec<addons::Found>,
     mods: mods::State,
     /// The last session ended in a crash or a lost device.
     last_bad: Option<sessions::Session>,
@@ -123,6 +148,8 @@ struct Boot {
     update_failed: Option<String>,
     cache: String,
     backups: String,
+    /// What a desktop shortcut or Steam runs to start without the window (`shortcut.rs`).
+    quick_command: String,
 }
 
 fn backups_dir(cfg: &Config) -> PathBuf {
@@ -144,15 +171,16 @@ fn boot_now(again: bool) -> Answer<Boot> {
     let start = engine::plan(&home, &config, &pc, &Extra::default()).ok();
     let last = sessions::load(&home).pop().filter(|s| matches!(s.outcome.as_str(), "crash" | "gpu"));
     Ok(Boot {
-        version: SHOWN_VERSION,
+        version: VERSION,
         home: home.root.display().to_string(),
         windows_lang: windows_lang().into(),
         tier: vram::tier(card.vram_mb),
         effective_tier: effective,
         suggestion: vram::suggestion(&pc, config.options.get(options::RESOLUTION).map(String::as_str)),
-        options: options::listed(&pc.features),
+        options: options::listed(&pc.features, unlocker::set(&config.mfg_unlocker)),
         pictures: options::PICTURES,
-        experiments: engine::EXPERIMENTS.iter().map(|e| ExperimentRow { key: e.key, values: e.values, aim: e.aim }).collect(),
+        experiments: engine::EXPERIMENTS.iter().map(|e| ExperimentRow { key: e.key, values: e.values, aim: e.aim, since: e.since }).collect(),
+        profiles: engine::PROFILES.iter().map(|&(key, set)| ProfileRow { key, set: set.iter().copied().collect() }).collect(),
         engine_online: update::own_engine().filter(|r| !engine::installed(&home).iter().any(|i| i.exe_sha256.eq_ignore_ascii_case(&r.exe_sha256))),
         engines: engine::installed(&home),
         prepared: start.as_ref().is_some_and(engine::prepared),
@@ -160,6 +188,12 @@ fn boot_now(again: bool) -> Answer<Boot> {
         busy: engine::busy(),
         running: engine::running_game(),
         nvidia_files: chosen.as_ref().map(|c| nvfiles::state(&home.versions().join(&c.tag))),
+        neural_model: chosen.as_ref().is_some_and(|c| nvfiles::neural_model(&home.versions().join(&c.tag))),
+        fsr_runtime: chosen.as_ref().is_some_and(|c| engine::fsr_runtime(&home.versions().join(&c.tag))),
+        mfg_unlocker: unlocker::look(&config.mfg_unlocker),
+        screen: screen::screen(pc.width, pc.height, engine::start_size(&home, &config)),
+        in_game: agree::in_game(&home, &config),
+        addons: addons::look(Path::new(&config.game_dir)),
         mods: mods::state(&home),
         chosen: chosen.map(|c| c.tag).unwrap_or_default(),
         last_bad: last,
@@ -168,18 +202,39 @@ fn boot_now(again: bool) -> Answer<Boot> {
         update_failed: selfupdate::failed_version(&home.launcher()),
         cache: home.cache().display().to_string(),
         backups: backups_dir(&config).display().to_string(),
+        quick_command: std::env::current_exe().map(|e| shortcut::command(&e)).unwrap_or_default(),
         config,
         pc,
     })
 }
 
-/// "es" when Windows' own language is Spanish, else "en".
+const UI_LANGUAGES: [&str; 13] = [
+    "en", "es", "fr", "pt", "ru", "de", "ro", "ar", "it", "tr", "pl", "zh", "ja",
+];
+
+fn ui_language(locale: &str) -> Option<&'static str> {
+    let short = locale.split(['-', '_']).next()?;
+    UI_LANGUAGES.iter().copied().find(|code| code.eq_ignore_ascii_case(short))
+}
+
+#[test]
+fn launcher_locales() {
+    for code in UI_LANGUAGES {
+        assert_eq!(ui_language(code), Some(code));
+    }
+    assert_eq!(ui_language("zh-Hans-CN"), Some("zh"));
+    assert_eq!(ui_language("PT_br"), Some("pt"));
+    assert_eq!(ui_language("ar-SA"), Some("ar"));
+    assert_eq!(ui_language(""), None);
+    assert_eq!(ui_language("unknown"), None);
+}
+
 fn windows_lang() -> &'static str {
     use windows::Win32::System::Registry::HKEY_CURRENT_USER;
-    match gpu::reg_string(HKEY_CURRENT_USER, r"Control Panel\International", "LocaleName") {
-        Some(l) if l.to_ascii_lowercase().starts_with("es") => "es",
-        _ => "en",
-    }
+    gpu::reg_string(HKEY_CURRENT_USER, r"Control Panel\International", "LocaleName")
+        .as_deref()
+        .and_then(ui_language)
+        .unwrap_or("en")
 }
 
 #[tauri::command]
@@ -195,14 +250,33 @@ async fn save_config(mut config: Config) -> Answer<Config> {
         let old = Config::load(&home);
         config.options.retain(|k, v| options::known(k, v));
         config.experiments.retain(|k, v| engine::experiment_ok(k, v));
-        if !matches!(config.lang.as_str(), "" | "en" | "es") {
+        if !config.lang.is_empty() && !UI_LANGUAGES.contains(&config.lang.as_str()) {
             config.lang = old.lang.clone();
         }
         if config.channel != "experimental" {
             config.channel = "stable".into();
         }
+        // The window may only clear the MFG Unlocker; one is chosen through `mfg_unlocker_set`.
+        if !config.mfg_unlocker.is_empty() {
+            config.mfg_unlocker = old.mfg_unlocker.clone();
+        }
         config.save(&home)?;
         Ok(config)
+    })
+    .await
+}
+
+/// The player's own MFG Unlocker: an existing `.dll` file they downloaded themselves. What the
+/// window then says of it: its SHA-256 and whether it is signed (it may well not be).
+#[tauri::command]
+async fn mfg_unlocker_set(path: String) -> Answer<unlocker::Unlocker> {
+    off(move || {
+        let home = Home::find()?;
+        let dll = unlocker::usable(&path)?;
+        let mut cfg = Config::load(&home);
+        cfg.mfg_unlocker = dll.display().to_string();
+        cfg.save(&home)?;
+        unlocker::look(&cfg.mfg_unlocker).ok_or_else(|| "mfg_none".into())
     })
     .await
 }
@@ -261,13 +335,17 @@ pub(crate) fn planned(home: &Home, cfg: &Config, pc: &gpu::Pc, extra: &Extra) ->
 
 /// One whole run: start, wait, read and note. Used by the window, the command line and the
 /// benchmarks alike.
+fn card_ok(pc: &Pc) -> Answer<()> {
+    match pc.features.verdict {
+        "ok" => Ok(()),
+        "no_nvidia" => Err("no_nvidia".into()),
+        _ => Err("gpu_old".into()),
+    }
+}
+
 pub(crate) fn run_once(home: &Home, cfg: &Config, extra: &Extra, say: &dyn Fn(Progress)) -> Answer<sessions::Session> {
     let pc = pc(true);
-    match pc.features.verdict {
-        "ok" => {}
-        "no_nvidia" => return Err("no_nvidia".into()),
-        _ => return Err("gpu_old".into()),
-    }
+    card_ok(&pc)?;
     let start = planned(home, cfg, &pc, extra)?;
     let ended = engine::play(home, cfg, &pc, &start, say)?;
     sessions::record(home, &start, &ended, &pc, &extra.label)
@@ -277,14 +355,16 @@ pub(crate) fn run_once(home: &Home, cfg: &Config, extra: &Extra, say: &dyn Fn(Pr
 pub(crate) fn run_bench(home: &Home, cfg: &Config, id: u64, say: &dyn Fn(Progress)) -> Answer<sessions::Session> {
     let mut plan = bench::load(home, id)?;
     let run = bench::next(&plan).ok_or("bench_done")?;
+    // A plan made before its sides were fixed to a build is fixed now, before its run.
+    if bench::pin(home, cfg, &mut plan)? {
+        bench::save(home, &plan)?;
+    }
     let extra = bench::extra(home, &plan, run);
     let mut cfg = cfg.clone();
     // The numbers come from the frame times file.
     cfg.measure = true;
-    let other = &plan.variants[plan.runs[run].side].engine;
-    if !other.is_empty() {
-        cfg.selected = other.clone();
-    }
+    // Exactly the build the side was fixed to: `engine::plan` refuses another.
+    cfg.selected = plan.variants[plan.runs[run].side].tag.clone();
     let session = run_once(home, &cfg, &extra, say);
     if let Some(own) = extra.cache.as_ref().and_then(|c| c.parent()).filter(|p| p.parent() == Some(home.bench().as_path())) {
         let _ = std::fs::remove_dir_all(own);
@@ -318,6 +398,59 @@ fn start_thread(app: AppHandle, work: impl FnOnce(&dyn Fn(Progress)) -> Answer<O
         };
         say(end);
     });
+}
+
+/// Whether a start would first run the shader preparation (`--play` without a console asks).
+pub(crate) fn needs_preparation(home: &Home, cfg: &Config, extra: &Extra) -> Answer<bool> {
+    let pc = pc(true);
+    card_ok(&pc)?;
+    Ok(!engine::prepared(&engine::plan(home, cfg, &pc, extra)?))
+}
+
+/// Why a `--play` without a console opened the window: "prepare_first", or what stopped the start.
+static QUICK: Mutex<Option<String>> = Mutex::new(None);
+
+/// `None`: the window opens and says why (`cli.rs`).
+pub(crate) fn quick_window<T>(why: String) -> Option<T> {
+    *held(&QUICK) = Some(why);
+    None
+}
+
+/// Once: why a start from a desktop shortcut or Steam opened the window.
+#[tauri::command]
+fn quick_reason() -> Option<String> {
+    held(&QUICK).take()
+}
+
+fn desktop(app: &AppHandle) -> Answer<PathBuf> {
+    app.path().desktop_dir().map_err(|_| "no_desktop".into())
+}
+
+fn launcher_exe() -> Answer<PathBuf> {
+    std::env::current_exe().map_err(|_| "no_launcher".into())
+}
+
+#[derive(Serialize)]
+struct ShortcutDone {
+    /// "created", "there", "removed" or "absent".
+    state: &'static str,
+    name: String,
+}
+
+/// The name of the desktop shortcut that starts this launcher with `--play`, if there is one.
+#[tauri::command]
+async fn shortcut_look(app: AppHandle) -> Answer<Option<String>> {
+    off(move || Ok(shortcut::look(&desktop(&app)?, &launcher_exe()?))).await
+}
+
+#[tauri::command]
+async fn shortcut_make(app: AppHandle) -> Answer<ShortcutDone> {
+    off(move || shortcut::make(&desktop(&app)?, &launcher_exe()?).map(|(made, name)| ShortcutDone { state: if made { "created" } else { "there" }, name })).await
+}
+
+#[tauri::command]
+async fn shortcut_remove(app: AppHandle) -> Answer<ShortcutDone> {
+    off(move || shortcut::remove(&desktop(&app)?, &launcher_exe()?).map(|gone| ShortcutDone { state: if gone.is_some() { "removed" } else { "absent" }, name: gone.unwrap_or_default() })).await
 }
 
 #[tauri::command]
@@ -383,7 +516,8 @@ async fn bench_list() -> Answer<Vec<BenchView>> {
 async fn bench_new(plan: bench::Plan, rounds: usize) -> Answer<BenchView> {
     off(move || {
         let home = Home::find()?;
-        let p = bench::make(plan, rounds)?;
+        let mut p = bench::make(plan, rounds)?;
+        bench::pin(&home, &Config::load(&home), &mut p)?;
         bench::save(&home, &p)?;
         Ok(bench_view(p))
     })
@@ -615,7 +749,8 @@ async fn get_own_engine(home: &Home, say: &(dyn Fn(u64, u64) + Sync)) -> Answer<
 
 #[tauri::command]
 async fn engine_download(app: AppHandle) -> Answer<engine::Installed> {
-    get_own_engine(&Home::find()?, &teller(app, "VIctory Suspect v1.0".into())).await
+    let tag = update::own_engine().map(|r| r.tag).unwrap_or_default();
+    get_own_engine(&Home::find()?, &teller(app, format!("VIctory Suspect {tag}"))).await
 }
 
 fn select_in(home: &Home, tag: &str) -> Answer<()> {
@@ -830,15 +965,28 @@ async fn import_bring(parts: Vec<String>) -> Answer<Vec<String>> {
 
 // ---- outside ----
 
-/// An address the launcher may open: VIctory Bogdy's site, our Patreon, and a Discord invitation that
-/// the signed manifest names.
+/// An address the launcher may open: VIctory Bogdy's site, our Patreon, NVIDIA's Streamline SDK
+/// release page (pinned here, never taken from the manifest), and a Discord invitation that the
+/// signed manifest names.
 fn link(which: &str) -> Option<String> {
     let named = |k: &str| held(&MANIFEST).as_ref().and_then(|m| m.links.get(k).cloned());
     match which {
         "site" => Some(SITE.into()),
         "patreon" => Some(PATREON.into()),
+        "streamline" => Some(nvfiles::SDK_PAGE.into()),
         "discord" => named("discord").filter(|u| u.starts_with("https://discord.gg/") || u.starts_with("https://discord.com/invite/")),
         _ => None,
+    }
+}
+
+#[test]
+fn links_are_fixed_https_addresses() {
+    assert_eq!(link("streamline").as_deref(), Some("https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16"));
+    for which in ["site", "patreon", "streamline"] {
+        assert!(link(which).is_some_and(|u| u.starts_with("https://")), "{which}");
+    }
+    for which in ["", "Streamline", "https://example.com", "file:///C:/Windows"] {
+        assert_eq!(link(which), None, "{which}");
     }
 }
 
@@ -919,6 +1067,7 @@ pub fn run() {
             engine_download,
             launcher_update,
             nvidia_files_add,
+            mfg_unlocker_set,
             driver_profile,
             saves_list,
             saves_do,
@@ -929,6 +1078,10 @@ pub fn run() {
             has_link,
             open_link,
             open_folder,
+            quick_reason,
+            shortcut_look,
+            shortcut_make,
+            shortcut_remove,
             ready
         ])
         .run(tauri::generate_context!())

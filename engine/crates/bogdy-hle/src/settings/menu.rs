@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use bogdy_game::settings::{Page, Setting, Target, When};
 use bogdy_gpu::overlay::{self, Scene, scene::Rgb, theme};
-use bogdy_gpu::{metrics, vramzones};
+use bogdy_gpu::{metrics, running, vramzones};
 
 use crate::modules::gameinput::mnk;
 use crate::vehicle::AutoCenterMode;
@@ -408,21 +408,54 @@ fn pick(index: usize) -> Pick {
     index.checked_sub(1)
 }
 
-/// Hide Native when the active profile, output or backend cannot use it.
-/// Recheck on confirmation too, in case the backend changed while editing.
-fn hidden(def: &bogdy_game::settings::Setting, index: usize) -> bool {
-    matches!(def.target, Target::UpscalerScale)
-        && pick(index).is_some_and(|i| def.choices[i].value == 1.0)
-        && !bogdy_gpu::dlss::native_available()
+/// Choice `index` (0 the default) of `def` is not offered here: why, if so.
+/// What the card's generation cannot do is never offered (DLSS frame
+/// generation before RTX 40, more than 2x before RTX 50, FSR's and XeSS's
+/// more than 2x, each unless the MFG Unlocker opens it); Neural Rendering
+/// is offered on every RTX card, the driver deciding; nor Native where the
+/// profile, output or backend cannot use it. Rechecked on confirmation too,
+/// in case the backend changed while editing.
+fn left_out(s: &State, def: &bogdy_game::settings::Setting, index: usize) -> Option<String> {
+    use bogdy_gpu::dlssfg;
+    let choice = def.choices.get(pick(index)?)?;
+    let arch = bogdy_gpu::vendor::nvidia_arch();
+    match def.target {
+        Target::UpscalerScale if choice.value == 1.0 && !bogdy_gpu::dlss::native_available() => Some(say("running.why.native", &[])),
+        Target::FrameGeneration if choice.value > 0.0 => {
+            let generator = generator_chosen(s);
+            let most = dlssfg::card_most(generator).max(1);
+            let dlss = generator.map_or_else(dlssfg::dlss_possible, |g| g == 1);
+            (choice.value as u32 > most).then(|| match generator {
+                _ if dlss && arch.is_some_and(|a| !a.multi_frame()) => say("running.why.mfg_needs_rtx50", &[]),
+                Some(3) => say("running.why.fg_most", &[&"XeSS", &(most + 1)]),
+                Some(1) => say("running.why.fg_most", &[&"DLSS", &(most + 1)]),
+                _ => say("running.why.fg_most", &[&"FSR", &(most + 1)]),
+            })
+        }
+        Target::FrameGenerator if choice.text == "dlss" && !dlssfg::dlss_possible() && arch.is_some_and(|a| a.pre_ada()) => {
+            Some(say("running.why.fg_needs_rtx40", &[]))
+        }
+        _ => None,
+    }
+}
+
+fn hidden(s: &State, def: &bogdy_game::settings::Setting, index: usize) -> bool {
+    left_out(s, def, index).is_some()
+}
+
+/// Why the choice next to `from` by `step` was passed over, if it was: said
+/// in the menu's note as the player steps past it.
+fn skipped(s: &State, def: &bogdy_game::settings::Setting, from: usize, step: usize, n: usize) -> Option<String> {
+    left_out(s, def, (from + step) % n)
 }
 
 /// The next choice from `from` by `step` (1 or `n - 1`) of `n`, past those
 /// the menu leaves out.
-fn step_choice(def: &bogdy_game::settings::Setting, from: usize, step: usize, n: usize) -> usize {
+fn step_choice(s: &State, def: &bogdy_game::settings::Setting, from: usize, step: usize, n: usize) -> usize {
     let mut at = from;
     for _ in 0..n {
         at = (at + step) % n;
-        if !hidden(def, at) {
+        if !hidden(s, def, at) {
             break;
         }
     }
@@ -887,14 +920,15 @@ fn act_on(s: &mut State, act: u32) {
             return;
         }
         let n = def.choices.len() + 1;
-        if act & (UP | LEFT) != 0 {
-            s.menu.edit = Some(step_choice(def, e, n - 1, n));
-        } else if act & (DOWN | RIGHT) != 0 {
-            s.menu.edit = Some(step_choice(def, e, 1, n));
+        if act & (UP | LEFT | DOWN | RIGHT) != 0 {
+            let step = if act & (UP | LEFT) != 0 { n - 1 } else { 1 };
+            s.menu.edit = Some(step_choice(s, def, e, step, n));
+            s.menu.note = skipped(s, def, e, step, n);
         } else if act & CONFIRM != 0 {
             s.menu.edit = None;
-            if !hidden(def, e) {
-                stage(s, o, pick(e));
+            match left_out(s, def, e) {
+                Some(why) => s.menu.note = Some(why),
+                None => stage(s, o, pick(e)),
             }
         } else if act & BACK != 0 {
             s.menu.edit = None;
@@ -910,14 +944,20 @@ fn act_on(s: &mut State, act: u32) {
                 let opt = &s.opts[o];
                 let wished = if is_on(opt, chosen(s, o)) { "off" } else { "on" };
                 let to = opt.def.choices.iter().position(|c| c.text == wished);
-                stage(s, o, to);
+                // What this card cannot do is said, not staged.
+                match left_out(s, opt.def, index(to)) {
+                    Some(why) => s.menu.note = Some(why),
+                    None => stage(s, o, to),
+                }
             }
             None => {
                 let opt = &s.opts[o];
                 let current = index(chosen(s, o));
                 // A saved Native may have come from a different profile.
                 // Open on the effective choice without overwriting the file.
-                s.menu.edit = Some(if hidden(opt.def, current) {
+                // (Another choice this card cannot take opens on itself, and
+                // its row says why.)
+                s.menu.edit = Some(if opt.def.target == Target::UpscalerScale && hidden(s, opt.def, current) {
                     index(opt.def.choices.iter().position(|c| c.text == "quality"))
                 } else {
                     current
@@ -942,11 +982,40 @@ fn xess_rule(target: Target, chosen: &str, presents: bool) -> Option<When> {
     start.then_some(When::Start(XESS_WHY))
 }
 
+/// Streamline is loaded only at a start with frames generated
+/// (`BOGDY_STREAMLINE_LAZY`) and cannot be loaded later in the run.
+const STREAMLINE_WHY: &str = "Streamline, which DLSS frame generation needs, loads only at a start with frame generation on";
+
+/// What a run started without Streamline makes of a frame-generation row:
+/// frames turned on (`value` above 0), or a generator picked while frames
+/// are on, that DLSS would generate wait for a restart (`waits`: the layer's
+/// answer for the row, [`bogdy_gpu::dlssfg::turning_on_waits_for_restart`]
+/// and [`bogdy_gpu::dlssfg::generator_waits_for_restart`]). Turning frames
+/// off, or FSR named and there, still applies at once.
+fn streamline_rule(target: Target, value: Option<f64>, waits: impl FnOnce(Target, Option<f64>) -> bool) -> Option<When> {
+    let asks = match target {
+        Target::FrameGeneration => value.is_some_and(|v| v > 0.0),
+        Target::FrameGenerator => true,
+        _ => false,
+    };
+    (asks && waits(target, value)).then_some(When::Start(STREAMLINE_WHY))
+}
+
+/// The layer's answer for [`streamline_rule`].
+fn waits_for_streamline(target: Target, value: Option<f64>) -> bool {
+    match target {
+        Target::FrameGeneration => bogdy_gpu::dlssfg::turning_on_waits_for_restart(),
+        _ => bogdy_gpu::dlssfg::generator_waits_for_restart(value.map(|v| v as u32)),
+    }
+}
+
 /// When a change of option `o` to `to` really takes effect.
 fn effective(s: &State, o: usize, to: Pick) -> When {
     let opt = &s.opts[o];
     let chosen = to.map_or("default", |i| opt.def.choices[i].text);
-    xess_rule(opt.def.target, chosen, bogdy_gpu::dlssfg::xess_presents()).unwrap_or_else(|| opt.when(s.live))
+    xess_rule(opt.def.target, chosen, bogdy_gpu::dlssfg::xess_presents())
+        .or_else(|| streamline_rule(opt.def.target, to.map(|i| opt.def.choices[i].value), waits_for_streamline))
+        .unwrap_or_else(|| opt.when(s.live))
 }
 
 /// One step of the selected row's value, staged (the controls' and the field
@@ -987,7 +1056,13 @@ fn step_row(s: &mut State, forward: bool) {
     if def.target == Target::FirstPersonFov {
         change(s, o, pick(if forward { (current + 1).min(n - 1) } else { current.saturating_sub(1) }));
     } else {
-        stage(s, o, pick(step_choice(def, current, if forward { 1 } else { n - 1 }, n)));
+        let step = if forward { 1 } else { n - 1 };
+        let next = step_choice(s, def, current, step, n);
+        let passed = skipped(s, def, current, step, n);
+        stage(s, o, pick(next));
+        if passed.is_some() {
+            s.menu.note = passed;
+        }
     }
 }
 
@@ -1024,6 +1099,156 @@ fn upscaler_chosen(s: &State) -> Option<&'static str> {
         Some(name) => Some(name),
         None => Some("dlss"),
     }
+}
+
+/// The frame generator chosen, as the layer counts them (1 DLSS, 2 FSR, 3
+/// XeSS); `None` for the default (DLSS where the card has it, else FSR).
+fn generator_chosen(s: &State) -> Option<u32> {
+    match chosen_text(s, "frame_generator")? {
+        "dlss" => Some(1),
+        "fsr" => Some(2),
+        "xess" => Some(3),
+        _ => None,
+    }
+}
+
+/// Row `o` asks for something as it stands: not off (an option without an
+/// off, always).
+fn asks(s: &State, o: usize) -> bool {
+    let opt = &s.opts[o];
+    match chosen_text(s, opt.def.key) {
+        Some(text) => text != "off",
+        None => opt.def.target.layer_default() != Some("off"),
+    }
+}
+
+/// The technology a row's choice is seen at work in, on F9 and here.
+fn runs_as(key: &str) -> Option<running::Which> {
+    use running::Which;
+    Some(match key {
+        "upscaler" | "upscaler_mode" | "dlss_preset" => Which::Upscaler,
+        "ray_reconstruction" => Which::RayReconstruction,
+        "frame_generation" | "frame_generator" => Which::FrameGeneration,
+        "reflex" => Which::Reflex,
+        "frame_warp" => Which::FrameWarp,
+        "neural_rendering" | "neural_rendering_scale" => Which::NeuralRendering,
+        "upscaler_sharpening" | "upscaler_sharpener" => Which::Sharpening,
+        "hdr" => Which::Hdr,
+        "host_ray_tracing" => Which::HostRayTracing,
+        _ => return None,
+    })
+}
+
+/// Why a row does nothing as it stands, or cannot on this PC.
+struct Reason {
+    text: String,
+    /// The card, its driver or the files stand in the way, not another option.
+    cannot: bool,
+    /// The row is marked for it ("Unavailable", "No effect"); otherwise it
+    /// is only said in the row's help (an option left off that could not
+    /// work anyway is not marked).
+    marked: bool,
+}
+
+/// Why row `o` does nothing as it stands, or cannot on this PC: from the
+/// options as they stand (prepared, else this run's), the card's generation
+/// and what runs. `None` where it works, or nothing is known against it.
+fn why_not(s: &State, o: usize) -> Option<Reason> {
+    use bogdy_gpu::{dlssfg, running::State as Run};
+    let opt = &s.opts[o];
+    if opt.def.read_only() {
+        return None;
+    }
+    let key = opt.def.key;
+    let asked = asks(s, o);
+    let cannot = |text: String| Some(Reason { text, cannot: true, marked: true });
+    let unused = |text_key: &str| Some(Reason { text: say(text_key, &[]), cannot: false, marked: asked });
+    let upscaler = upscaler_chosen(s);
+    let arch = bogdy_gpu::vendor::nvidia_arch();
+    let before_50 = arch.is_some_and(|a| !a.multi_frame());
+    let host_rt_off = chosen_text(s, "host_ray_tracing") == Some("off");
+    let generating = chosen_text(s, "frame_generation").is_some_and(|t| t != "off");
+    let generator = generator_chosen(s);
+    let dlss_fg_missing = !dlssfg::dlss_possible() && arch.is_some_and(|a| a.pre_ada());
+    let found = match key {
+        "upscaler" => upscaler.and_then(|name| {
+            let missing = bogdy_gpu::dlss::asked_and_missing().filter(|m| m.eq_ignore_ascii_case(name))?;
+            // What the upscaler's readying said: the loader or the library not found is a file missing.
+            let why = bogdy_gpu::dlss::missing_reason().unwrap_or_default().to_ascii_lowercase();
+            let files = ["no ngx core", "could not find", "not found", "loader", ".dll", "unset"].iter().any(|w| why.contains(w));
+            cannot(say(if files { "running.why.upscaler_files" } else { "running.why.upscaler_missing" }, &[&missing]))
+        }),
+        "upscaler_mode" if upscaler.is_none() => unused("running.why.needs_upscaler"),
+        "upscaler_sharpening" if upscaler.is_none() => unused("running.why.sharpen_own"),
+        "upscaler_sharpening" if upscaler == Some("xess") => unused("running.why.sharpen_xess"),
+        "upscaler_sharpener" | "dlss_preset" if upscaler != Some("dlss") => unused("running.why.only_dlss"),
+        "upscaler_sharpener" if chosen_text(s, "upscaler_sharpening") == Some("off") => unused("running.why.sharpening_off"),
+        "dlss_preset" if matches!(running::standing(running::Which::RayReconstruction), Run::On(_)) => unused("running.why.preset_rr"),
+        "ray_reconstruction" => match upscaler {
+            Some("fsr") => Some(Reason { text: say("running.why.rr_not_with", &[&"FSR"]), cannot: false, marked: asked }),
+            Some("xess") => Some(Reason { text: say("running.why.rr_not_with", &[&"XeSS"]), cannot: false, marked: asked }),
+            None => unused("running.why.rr_needs_dlss"),
+            // DLSS runs (NGX is up) and says it has no Ray Reconstruction.
+            Some(_) if bogdy_gpu::dlss::in_use() == "dlss" && !bogdy_gpu::dlss::rr_available() => cannot(say("running.why.rr_missing", &[])),
+            Some(_) if host_rt_off => unused("running.why.needs_rt"),
+            Some(_) => None,
+        },
+        "neural_rendering_scale" if chosen_text(s, "neural_rendering") != Some("on") => unused("running.why.nr_off"),
+        "neural_rendering" if asked && bogdy_gpu::dlss::nr::given_up() => cannot(super::ours_status(opt.def.target)),
+        "neural_rendering" if upscaler.is_none() => unused("running.why.needs_upscaler"),
+        // Asked for on every RTX card; before RTX 50 it is an experiment the driver may refuse.
+        "neural_rendering" if before_50 => Some(Reason { text: say("running.why.nr_experimental", &[]), cannot: false, marked: asked }),
+        "frame_generation" if asked && upscaler.is_none() => unused("running.why.needs_upscaler"),
+        "frame_generation" if asked => left_out(s, opt.def, index(chosen(s, o))).and_then(cannot),
+        "frame_generator" if !generating => unused("running.why.fg_off"),
+        "frame_generator" if generator == Some(1) && dlss_fg_missing => cannot(say("running.why.fg_needs_rtx40", &[])),
+        "frame_generator" if generator == Some(1) && !dlssfg::dlss_possible() => cannot(super::ours_status(opt.def.target)),
+        "frame_generator" if generator == Some(3) && dlssfg::xess_failed() => cannot(say("running.why.xefg_failed", &[])),
+        "frame_warp" if bogdy_gpu::framewarp::latewarp_dll_path().is_none() => cannot(say("running.why.warp_missing", &[])),
+        "frame_warp" if generating && (matches!(generator, Some(2 | 3)) || (generator.is_none() && !dlssfg::dlss_possible())) => {
+            unused("running.why.warp_fg")
+        }
+        "reflex" if dlssfg::xess_presents() => Some(Reason { text: say("running.why.reflex_xess", &[]), cannot: false, marked: true }),
+        // Off, and on all the same: the off does nothing while DLSS generates.
+        "reflex" if !asked && dlssfg::running() == Some(dlssfg::Generator::Dlss) && dlssfg::generated_each() > 0 => {
+            Some(Reason { text: say("running.why.reflex_forced", &[]), cannot: false, marked: true })
+        }
+        "ray_tracing" if host_rt_off => unused("running.why.needs_rt"),
+        _ => None,
+    };
+    if found.is_some() {
+        return found;
+    }
+    // What runs says why it does not, where the row was asked for as it runs.
+    let which = runs_as(key).filter(|_| !matches!(key, "upscaler_mode" | "dlss_preset" | "neural_rendering_scale" | "upscaler_sharpener"))?;
+    if staged(s, o) || !asked {
+        return None;
+    }
+    match running::standing(which) {
+        Run::Held(why) if !running::passing(&why) => {
+            let cannot = why == say("running.why.rt_unsupported", &[]) || why == say("running.why.reflex_missing", &[]);
+            // F9 sends the player here; here the status line says why.
+            let why = if why == say("running.why.stopped", &[]) || why == say("running.why.fg_unavailable", &[]) {
+                super::ours_status(opt.def.target)
+            } else {
+                why
+            };
+            Some(Reason { text: why, cannot, marked: true })
+        }
+        _ => None,
+    }
+}
+
+/// How row `o`'s technology stands now, for its help: what runs, why it waits,
+/// or off.
+fn running_now(key: &str) -> Option<(String, Rgb)> {
+    use bogdy_gpu::running::State as Run;
+    Some(match running::standing(runs_as(key)?) {
+        Run::On(words) => (words, theme::GREEN),
+        Run::Held(why) if running::passing(&why) => (why, theme::AMBER),
+        Run::Held(_) => (tr("perf.not_running", "Not running").to_owned(), theme::AMBER),
+        Run::Off => (bogdy_core::i18n::known("menu.choice", "off").to_owned(), theme::DIM),
+    })
 }
 
 /// A file value as the panel writes it.
@@ -1115,6 +1340,11 @@ fn tag(s: &State, o: usize) -> Option<Tag> {
             _ => (tr("menu.tag.staged", "Prepared"), theme::BRIGHT),
         });
     }
+    match why_not(s, o) {
+        Some(Reason { cannot: true, .. }) => return Some((tr("menu.badge.unavailable", "Unavailable"), theme::AMBER)),
+        Some(Reason { marked: true, .. }) => return Some((tr("menu.badge.no_effect", "No effect"), theme::DIM)),
+        _ => {}
+    }
     pending(s, o).then(|| (tr("menu.badge.pending", "Next start"), theme::AMBER))
 }
 
@@ -1178,6 +1408,20 @@ fn control_row_view(r: ControlRow) -> (&'static str, String, Apply, &'static str
     (bogdy_core::i18n::lookup(&format!("menu.control.{key}")).unwrap_or(key), value, when, bogdy_core::i18n::lookup(&format!("menu.control.{key}.about")).unwrap_or(""))
 }
 
+/// The generated frames a second and the multiplier reached ("40  ×2.0"),
+/// counted over the same second as the game's own; one figure, for the
+/// header's room on a narrow screen. A dash where the generator does not
+/// count what it presents (XeSS's), "-" before a second was counted.
+fn generated_figure(g: Option<metrics::Generation>) -> (&'static str, String, Rgb) {
+    let label = tr("perf.fg_generated", "Generated");
+    match g.map(|g| (g.generated_fps, g.multiplier)) {
+        Some((Some(fps), Some(m))) => (label, format!("{fps:.0}  \u{00D7}{m:.1}"), theme::GREEN),
+        Some((Some(fps), None)) => (label, format!("{fps:.0}"), theme::GREEN),
+        Some(_) => (label, "\u{2014}".to_owned(), theme::DIM),
+        None => (label, "-".to_owned(), theme::DIM),
+    }
+}
+
 /// The last second as it was measured, for the header.
 fn live() -> Vec<(&'static str, String, Rgb)> {
     let none = || tr("perf.no_data", "no data").to_owned();
@@ -1188,6 +1432,10 @@ fn live() -> Vec<(&'static str, String, Rgb)> {
             out.push(("ms", format!("{:.1}", second.ms), theme::WHITE));
         }
         None => out.push(("FPS", none(), theme::DIM)),
+    }
+    // With frames generated, the FPS above are the game's own.
+    if bogdy_gpu::dlssfg::generating() {
+        out.push(generated_figure(metrics::generation()));
     }
     let colour = match vramzones::now() {
         vramzones::Zone::Critical => theme::RED,
@@ -1379,7 +1627,7 @@ fn settings_view(s: &State) -> View {
             control,
             editing: edit.is_some(),
             staged: staged(s, o),
-            quiet: unused || (shown.is_none() && !staged(s, o)),
+            quiet: unused || (shown.is_none() && !staged(s, o)) || why_not(s, o).is_some_and(|r| r.marked),
         });
     }
     if let Some(&o) = list.get(s.menu.cursor[page]) {
@@ -1399,6 +1647,10 @@ fn option_help(s: &State, o: usize) -> Help {
     } else {
         if opt.def.key != "picture_mode" {
             fact("menu.fact.active", "In use", value(opt.running), theme::WHITE);
+        }
+        // What the runtime says, not the choice.
+        if let Some((words, colour)) = running_now(opt.def.key) {
+            fact("menu.fact.running", "Running now", words, colour);
         }
         if opt.wanted != opt.running {
             fact("menu.fact.saved", "Saved, after a restart", value(opt.wanted), theme::AMBER);
@@ -1426,7 +1678,14 @@ fn option_help(s: &State, o: usize) -> Help {
     } else {
         (super::ours_status(opt.def.target), theme::DIM)
     };
-    Help { name: label(opt.def).to_owned(), about: about(opt.def).to_owned(), facts, effect: Some(effect), status: Some(status), ..Help::default() }
+    let reason = match why_not(s, o) {
+        Some(r) => Some((r.text, if r.cannot { theme::AMBER } else { theme::TEXT })),
+        None if pending(s, o) && opt.env.is_none() => Some((say("running.why.restart", &[]), theme::AMBER)),
+        None => None,
+    };
+    // A reason that is the status already is said once.
+    let status = Some(status).filter(|st| reason.as_ref().is_none_or(|r| r.0 != st.0));
+    Help { name: label(opt.def).to_owned(), about: about(opt.def).to_owned(), facts, effect: Some(effect), status, reason, ..Help::default() }
 }
 
 /// The panel for the menu as it stands, shown from the next present.
@@ -1517,6 +1776,7 @@ mod tests {
             assert!(label.starts_with(char::is_uppercase) && !about.is_empty(), "{row:?}");
         }
         assert_ne!(known("menu.reason", XESS_WHY), "");
+        assert!(lookup(&format!("menu.reason.{}", slug(STREAMLINE_WHY))).is_some(), "{STREAMLINE_WHY}");
         assert_eq!(words("default (DLSS where the card has it, else FSR)"), "Default  \u{00B7}  DLSS, else FSR");
         assert_eq!(words("90 deg"), "90\u{00B0}");
     }
@@ -2038,11 +2298,16 @@ mod tests {
             })
             .collect();
         type Case = (&'static str, usize, fn(&mut State));
-        let cases: [Case; 9] = [
+        let cases: [Case; 10] = [
             ("display", 0, |_| {}),
             ("upscaling", 1, |s| {
                 act_on(s, CONFIRM);
                 act_on(s, RIGHT);
+            }),
+            // A row that does nothing as it stands, and says why.
+            ("reason", 1, |s| {
+                let list = on_page(s, 1);
+                s.menu.cursor[1] = list.iter().position(|&o| s.opts[o].def.key == "neural_rendering_scale").unwrap_or(0);
             }),
             ("staged", 1, |s| {
                 s.menu.cursor[1] = 1;
@@ -2109,6 +2374,113 @@ mod tests {
         std::fs::remove_dir_all(s.path.parent().unwrap()).unwrap();
     }
 
+    /// The rows the reasons read.
+    const UPSCALING: &[&str] = &[
+        "upscaler",
+        "upscaler_mode",
+        "upscaler_sharpening",
+        "upscaler_sharpener",
+        "ray_reconstruction",
+        "neural_rendering",
+        "neural_rendering_scale",
+        "frame_generation",
+        "frame_generator",
+        "host_ray_tracing",
+    ];
+
+    /// A row that does nothing as it stands says why, and is marked only
+    /// where it asks for something.
+    #[test]
+    fn should_say_why_a_row_does_nothing() {
+        let text = "[picture]\nupscaler = off\nupscaler_mode = balanced\nupscaler_sharpener = cas\nframe_generation = 2x\nray_reconstruction = off\n";
+        let mut s = with_file("reasons", text, UPSCALING);
+        let why = |s: &State, key| why_not(s, at(s, key));
+        let said = |key| say(key, &[]);
+        let mode = why(&s, "upscaler_mode").expect("no upscaler, no mode");
+        assert!(mode.text == said("running.why.needs_upscaler") && mode.marked && !mode.cannot);
+        assert_eq!(why(&s, "frame_generation").map(|r| r.text), Some(said("running.why.needs_upscaler")));
+        assert_eq!(why(&s, "upscaler_sharpener").map(|r| r.text), Some(said("running.why.only_dlss")));
+        // Left off: said in its help, not marked.
+        let rr = why(&s, "ray_reconstruction").expect("Ray Reconstruction needs DLSS");
+        assert!(rr.text == said("running.why.rr_needs_dlss") && !rr.marked);
+        assert!(tag(&s, at(&s, "ray_reconstruction")).is_none());
+        assert!(why(&s, "neural_rendering_scale").is_some(), "Neural Rendering is off, or the card has none");
+        let upscaler = at(&s, "upscaler");
+        let fsr = s.opts[upscaler].def.choices.iter().position(|c| c.text == "fsr");
+        stage(&mut s, upscaler, fsr);
+        let rr = at(&s, "ray_reconstruction");
+        stage(&mut s, rr, Some(1));
+        let rr = why(&s, "ray_reconstruction").unwrap();
+        assert!(rr.text.contains("FSR") && rr.marked, "{}", rr.text);
+        assert_eq!(why(&s, "upscaler_mode").map(|r| r.text), None, "FSR takes the mode");
+        let help = option_help(&s, at(&s, "upscaler_sharpener"));
+        assert_eq!(help.reason.map(|r| r.0), Some(said("running.why.only_dlss")));
+        done(s);
+    }
+
+    /// FSR and XeSS generate one picture a frame: their 3x and over are not
+    /// offered, and stepping past them says why.
+    #[test]
+    fn should_not_offer_what_the_generator_cannot_do() {
+        let text = "[picture]\nupscaler = dlss\nframe_generator = fsr\nframe_generation = 2x\n";
+        let mut s = with_file("generator", text, UPSCALING);
+        let fg = at(&s, "frame_generation");
+        let def = s.opts[fg].def;
+        let n = def.choices.len() + 1;
+        let index_of = |text| index(def.choices.iter().position(|c| c.text == text));
+        assert!(!hidden(&s, def, index_of("2x")) && hidden(&s, def, index_of("3x")) && hidden(&s, def, index_of("6x")));
+        let why = left_out(&s, def, index_of("4x")).unwrap();
+        assert_eq!(why, say("running.why.fg_most", &[&"FSR", &2]));
+        assert_eq!(step_choice(&s, def, index_of("2x"), 1, n), 0, "past 3x, 4x and 6x to the default");
+        s.menu.cursor = [0; PAGE_COUNT];
+        step_row_at(&mut s, fg, true);
+        assert_eq!(s.menu.note.as_deref(), Some(why.as_str()));
+        let generator = at(&s, "frame_generator");
+        let xess = s.opts[generator].def.choices.iter().position(|c| c.text == "xess");
+        stage(&mut s, generator, xess);
+        assert_eq!(left_out(&s, def, index_of("3x")), Some(say("running.why.fg_most", &[&"XeSS", &2])));
+        done(s);
+    }
+
+    /// The header says the generated frames and the multiplier reached, and
+    /// has room for them beside the game's own on a narrow screen.
+    #[test]
+    fn the_header_has_room_for_the_generated_frames() {
+        let counted = metrics::Generation {
+            seconds: 1.0,
+            real_fps: 41.0,
+            shown_fps: Some(81.0),
+            generated_fps: Some(40.0),
+            multiplier: Some(81.0 / 41.0),
+        };
+        assert_eq!(generated_figure(Some(counted)).1, "40  \u{00D7}2.0");
+        let uncounted = metrics::Generation { shown_fps: None, generated_fps: None, multiplier: None, ..counted };
+        assert_eq!(generated_figure(Some(uncounted)).1, "\u{2014}", "never an estimate");
+        assert_eq!(generated_figure(None).1, "-");
+        let live = vec![
+            ("FPS", "41".to_owned(), theme::WHITE),
+            ("ms", "24.2".to_owned(), theme::WHITE),
+            generated_figure(Some(counted)),
+            ("VRAM", "6.6 / 7.1 GB".to_owned(), theme::WHITE),
+        ];
+        for (layout, name) in [(&view::WIDE, "wide"), (&view::NARROW, "narrow")] {
+            let scene = view::draw(layout, &View { live: live.clone(), ..View::default() });
+            assert!(scene.texts().contains("\u{00D7}2.0"), "{}", scene.texts());
+            if let Ok(dir) = std::env::var("BOGDY_UI_SNAPSHOT") {
+                let file = std::path::Path::new(&dir).join(format!("f10-header-{name}.png"));
+                std::fs::write(file, overlay::scene::snapshot(&scene, 1.0)).unwrap();
+            }
+        }
+    }
+
+    /// One step of row `o`, as the arrows give it.
+    fn step_row_at(s: &mut State, o: usize, forward: bool) {
+        let page = category(s.opts[o].def);
+        s.menu.page = page;
+        s.menu.cursor[page] = on_page(s, page).iter().position(|&r| r == o).unwrap();
+        step_row(s, forward);
+    }
+
     /// Nothing is written until it is applied; all of it is then, and one
     /// "undo" takes all of it back.
     #[test]
@@ -2116,14 +2488,16 @@ mod tests {
         let text = "[picture]\nfirst_person_fov = 80\n; mine\nfuture_option = 7\n[controller]\npad_a = default\n";
         let mut s = with_file("draft", text, &["texture_thinning", "monitor_corner", "first_person_fov"]);
         let (thin, corner) = (at(&s, "texture_thinning"), at(&s, "monitor_corner"));
+        let place = |text: &str| s.opts[corner].def.choices.iter().position(|c| c.text == text);
+        let (bottom_left, bottom_right) = (place("bottom left"), place("bottom right"));
         stage(&mut s, thin, Some(1));
-        stage(&mut s, corner, Some(2));
+        stage(&mut s, corner, bottom_left);
         assert_eq!(std::fs::read_to_string(&s.path).unwrap(), text);
         assert!(s.opts.iter().all(|o| o.wanted == o.running));
         // Staged back to what the file has: nothing is left of it.
         stage(&mut s, corner, None);
         assert_eq!(s.menu.draft, [(thin, Some(1))]);
-        stage(&mut s, corner, Some(3));
+        stage(&mut s, corner, bottom_right);
         act_on(&mut s, APPLY);
         assert!(s.menu.draft.is_empty() && s.menu.dialog.is_none());
         let saved = std::fs::read_to_string(&s.path).unwrap();
@@ -2284,5 +2658,23 @@ mod tests {
         assert!(!start(Target::FrameGenerator, "fsr", false));
         assert!(start(Target::FrameGeneration, "off", true));
         assert!(!start(Target::FrameGeneration, "2x", false));
+    }
+
+    #[test]
+    fn frames_turned_on_without_streamline_wait_for_a_restart_and_off_never_does() {
+        let start = |t, value, waits: bool| streamline_rule(t, value, |_, _| waits);
+        assert_eq!(start(Target::FrameGeneration, Some(1.0), true), Some(When::Start(STREAMLINE_WHY)));
+        assert_eq!(start(Target::FrameGeneration, Some(5.0), true), Some(When::Start(STREAMLINE_WHY)));
+        // Off, or the default (off), never waits; nor does anything the layer says is at once.
+        assert_eq!(start(Target::FrameGeneration, Some(0.0), true), None);
+        assert_eq!(start(Target::FrameGeneration, None, true), None);
+        assert_eq!(start(Target::FrameGeneration, Some(1.0), false), None);
+        // The generator: as the layer says (DLSS while frames are on).
+        assert_eq!(start(Target::FrameGenerator, Some(1.0), true), Some(When::Start(STREAMLINE_WHY)));
+        assert_eq!(start(Target::FrameGenerator, None, false), None);
+        assert_eq!(start(Target::Reflex, Some(1.0), true), None);
+        // The layer's own answer: Streamline is not left out in a test.
+        assert!(!waits_for_streamline(Target::FrameGeneration, Some(1.0)));
+        assert!(!waits_for_streamline(Target::FrameGenerator, None));
     }
 }

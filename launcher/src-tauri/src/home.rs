@@ -131,9 +131,18 @@ pub struct Config {
     pub vram: VramChoice,
     /// Experimental engine switches the player turned on (`engine.rs` EXPERIMENTS).
     pub experiments: BTreeMap<String, String>,
+    /// The player's own MFG Unlocker DLL (`unlocker.rs`), set only through `mfg_unlocker_set`;
+    /// empty: none.
+    pub mfg_unlocker: String,
     pub skip_intro: bool,
-    /// Bogdy Menu in the game (`mods.rs`).
+    /// Bogdy Menu in the game (`mods.rs`): on for every player from v1.0.1 (the owner's choice),
+    /// who can turn it off on the Mods page.
     pub mod_menu: bool,
+    /// The last round of new defaults this file was given ([`DEFAULTS_ROUND`]); VIctory Bogdy's
+    /// launcher keeps the same `defaults_round` in its config. Missing from a saved file means 0,
+    /// not the new file's round.
+    #[serde(default)]
+    pub defaults_round: u32,
     /// Every time between presents to a file of its own: percentiles and lows.
     pub measure: bool,
     /// DRED on every start (normally only after a GPU hang).
@@ -159,8 +168,10 @@ impl Default for Config {
             options: BTreeMap::new(),
             vram: VramChoice::default(),
             experiments: BTreeMap::new(),
+            mfg_unlocker: String::new(),
             skip_intro: true,
-            mod_menu: false,
+            mod_menu: true,
+            defaults_round: DEFAULTS_ROUND,
             measure: true,
             dred: false,
             backups_dir: String::new(),
@@ -180,6 +191,7 @@ impl Config {
         match serde_json::from_str::<Config>(text.trim_start_matches('\u{feff}')) {
             Ok(mut c) => {
                 c.picture = crate::options::picture_name(&c.picture).to_string();
+                new_defaults(&mut c);
                 c
             }
             Err(_) => {
@@ -196,6 +208,19 @@ impl Config {
     pub fn game_ok(&self) -> bool {
         game_folder_ok(Path::new(&self.game_dir))
     }
+}
+
+/// Rounds of new defaults given once to a saved file of an earlier launcher:
+/// 1 (v1.0.1): the mod menu on, which v1.0.0 wrote down as off for everyone.
+pub const DEFAULTS_ROUND: u32 = 1;
+
+/// The new defaults a saved file has not had yet, each round once: a player who turns the mod
+/// menu off afterwards keeps it off.
+fn new_defaults(c: &mut Config) {
+    if c.defaults_round < 1 {
+        c.mod_menu = true;
+    }
+    c.defaults_round = c.defaults_round.max(DEFAULTS_ROUND);
 }
 
 pub fn game_folder_ok(dir: &Path) -> bool {
@@ -252,6 +277,22 @@ mod tests {
         assert_eq!(Config::load(&s.0), Config::default());
         let kept = std::fs::read_dir(s.0.launcher()).unwrap().flatten().any(|e| e.file_name().to_string_lossy().contains("broken"));
         assert!(kept, "the unreadable file is kept aside");
+    }
+
+    #[test]
+    fn should_turn_the_mod_menu_on_once_for_a_file_of_an_earlier_launcher() {
+        let s = scratch::Scratch::new("defaults");
+        assert!(Config::default().mod_menu, "a new player has the menu on");
+        std::fs::create_dir_all(s.0.launcher()).unwrap();
+        std::fs::write(s.0.config_file(), r#"{"selected": "v1.0.0", "mod_menu": false}"#).unwrap();
+        let mut c = Config::load(&s.0);
+        assert_eq!((c.mod_menu, c.defaults_round, c.selected.as_str()), (true, DEFAULTS_ROUND, "v1.0.0"));
+        c.mod_menu = false;
+        c.save(&s.0).unwrap();
+        assert!(!Config::load(&s.0).mod_menu, "turned off after the round: it stays off");
+        std::fs::write(s.0.config_file(), r#"{"mod_menu": false, "defaults_round": 7}"#).unwrap();
+        let later = Config::load(&s.0);
+        assert_eq!((later.mod_menu, later.defaults_round), (false, 7), "a later launcher's round is kept");
     }
 
     #[test]

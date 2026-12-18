@@ -17,6 +17,9 @@ param(
     [string]$Commit = 'HEAD',
     [ValidatePattern('^[A-Za-z0-9.-]+$')][string]$Folder = 'release',
     [Parameter(Mandatory)][ValidatePattern('^[A-Za-z0-9.-]+$')][string]$Name,
+    # A beta for testers: they add the engine's ZIP by hand (Versions > Add local ZIP), so the
+    # launcher's engine-release.json may still name the last release.
+    [switch]$Tester,
     [switch]$Force
 )
 $ErrorActionPreference = 'Stop'
@@ -44,7 +47,7 @@ foreach ($part in @(
 # The engine the launcher downloads is this one.
 $wanted = & git -C $repo show "$($launcherInfo.commit):launcher/src-tauri/engine-release.json" | ConvertFrom-Json
 $engineZip = Join-Path $Engine "VIctory-Suspect-v$($info.version).zip"
-if ($wanted.sha256 -ne (Get-FileHash -LiteralPath $engineZip -Algorithm SHA256).Hash -or $wanted.size -ne (Get-Item -LiteralPath $engineZip).Length -or (Split-Path -Leaf $wanted.url) -ne (Split-Path -Leaf $engineZip)) {
+if (!$Tester -and ($wanted.sha256 -ne (Get-FileHash -LiteralPath $engineZip -Algorithm SHA256).Hash -or $wanted.size -ne (Get-Item -LiteralPath $engineZip).Length -or (Split-Path -Leaf $wanted.url) -ne (Split-Path -Leaf $engineZip))) {
     throw 'The launcher downloads another engine (launcher\src-tauri\engine-release.json)'
 }
 

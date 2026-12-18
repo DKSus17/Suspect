@@ -49,6 +49,11 @@ pub fn run(
     }
     let images = cfg.cache_subdir("images")?;
     bogdy_hle::modules::d3d12x::use_shader_cache(cfg.cache_subdir("shaders")?);
+    if execute {
+        // The driver's cache files read ahead while the title is loaded,
+        // until the device is made (BOGDY_DRIVER_CACHE_WARM, off by default).
+        bogdy_gpu::warm_driver_cache();
+    }
     // Our replacement shaders, before the title starts.
     bogdy_hle::modules::d3d12x::shader_replace::open().map_err(anyhow::Error::msg)?;
     // DirectStorage's decoded results, beside the translations.
@@ -173,30 +178,29 @@ pub fn run(
         SleepInhibitGuard
     };
     // On-screen button prompts (PC keyboard key caps, PlayStation, or stock Xbox):
-    //   BOGDY_PROMPTS env var overrides; otherwise `Prompts` in `bindings.ini`
-    //   (`auto` selects PC keyboard key caps whenever `bindings.ini` is active).
+    //   a fixed BOGDY_PROMPTS (xbox, playstation, keys) overrides; otherwise `Prompts` in
+    //   `bindings.ini`, the choice of F10's row (`auto` selects PC keyboard key caps whenever
+    //   `bindings.ini` is active). BOGDY_PROMPTS=auto no longer hides that choice: launchers
+    //   up to v1.0.1 set it at every start, so a saved "playstation" was never used.
+    //   BOGDY_PROMPTS_ENV_WINS=1 lets auto override the file again, as before.
     {
         use bogdy_game::prompts::Style;
         use bogdy_hle::modules::gameinput::mnk::{self, PromptMode};
-        let env_style = std::env::var("BOGDY_PROMPTS")
-            .ok()
-            .map(|s| s.trim().to_ascii_lowercase());
+        let env_style = std::env::var("BOGDY_PROMPTS").ok();
+        let env_auto_wins = std::env::var("BOGDY_PROMPTS_ENV_WINS").ok().is_some_and(|v| {
+            let v = v.trim();
+            v == "1" || v.eq_ignore_ascii_case("on") || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("yes")
+        });
         enum SelectedPrompts {
             Auto,
             Fixed(Style),
             Off,
         }
-        let selected = match env_style.as_deref() {
-            Some("0" | "off" | "xbox" | "none") => SelectedPrompts::Off,
-            Some("playstation" | "ps" | "dualsense") => SelectedPrompts::Fixed(Style::PlayStation),
-            Some("keys" | "keycaps" | "keyboard" | "kb") => SelectedPrompts::Fixed(Style::KeyCaps),
-            Some("auto") => SelectedPrompts::Auto,
-            _ => match mnk::prompt_mode() {
-                PromptMode::Auto => SelectedPrompts::Auto,
-                PromptMode::Keys => SelectedPrompts::Fixed(Style::KeyCaps),
-                PromptMode::PlayStation => SelectedPrompts::Fixed(Style::PlayStation),
-                PromptMode::Xbox => SelectedPrompts::Off,
-            },
+        let selected = match mnk::prompts_at_start(env_style.as_deref(), env_auto_wins, mnk::prompt_mode) {
+            PromptMode::Auto => SelectedPrompts::Auto,
+            PromptMode::Keys => SelectedPrompts::Fixed(Style::KeyCaps),
+            PromptMode::PlayStation => SelectedPrompts::Fixed(Style::PlayStation),
+            PromptMode::Xbox => SelectedPrompts::Off,
         };
         if mnk::enabled() {
             bogdy_game::prompts::use_bound_keys(mnk::bound_keys());
@@ -296,19 +300,26 @@ pub fn run(
     // SAFETY: this is the mapped image for this hash, before the title runs.
     unsafe { crate::hooks::range_allocator(&hash, image.base()) };
     crate::pieces::install(&hash, image.base()).map_err(anyhow::Error::msg)?;
+    // The output the settings ask for, for BOGDY_STREAM_BUDGET_FIFTHS (read at the pager's open).
+    bogdy_hle::pager::ask_output(bogdy_hle::settings::output_size());
     crate::hooks::stream_pager(&hash, image.base(), stream_budget.map(|mb| mb << 20)).map_err(anyhow::Error::msg)?;
     crate::mips::install(&hash, image.base()).map_err(anyhow::Error::msg)?;
     crate::hooks::streamed_final(&hash, image.base());
     bogdy_hle::mouselook::install_for(&hash, image.base());
     bogdy_hle::vehicle::install_for(&hash, image.base());
     // Waking the title's job workers at its main thread's task-graph joins
-    // (`BOGDY_JOIN_WAKE`, opt-in, default off).
+    // and descriptor wait (`BOGDY_JOIN_WAKE`, on since v1.0.1 as in LMB
+    // v0.7.0). Before the spin fixes and `BOGDY_JOB_FUTEX`: it compares the
+    // queue pop and the wake whole, which they then rewrite.
     // SAFETY: the mapped title image; no title thread runs yet.
     unsafe { bogdy_hle::joinwake::install(&hash, image.base()) };
     bogdy_hle::native_actions::install_for(&hash, image.base());
     crate::hooks::render_phases(&hash, image.base());
     crate::hooks::render_phases_create(&hash, image.base());
     crate::hooks::reflex(&hash, image.base());
+    // The title's job workers' sleep and wake (`BOGDY_JOB_FUTEX`, LMB
+    // v0.7.0): after the join wake, which checks the wake's entry bytes.
+    crate::sysdep::install(&hash, image.base());
     crate::hooks::global_tables(&hash, image.base());
     crate::hooks::descriptor_tables(&hash, image.base());
     crate::hooks::wcheap_final(&hash, image.base());
@@ -337,6 +348,9 @@ pub fn run(
     crate::hooks::speech(&hash, image.base());
     crate::hooks::video_planes(&hash, image.base());
     crate::heap_events::heap_events(&hash, image.base());
+    // The title's lock, job queue pop and frame heap (`BOGDY_TTAS_SPINFIX`,
+    // LMB v0.7.0): last, as other hooks check the lock's entry bytes.
+    crate::spinfix::install(&hash, image.base());
     let late = LateDlls {
         host: resolver.host.clone(),
         title_dir: title_dir.to_owned(),

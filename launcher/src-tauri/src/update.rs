@@ -469,7 +469,9 @@ mod tests {
     #[test]
     fn should_know_the_engine_it_came_out_with() {
         let r = own_engine().unwrap();
-        assert_eq!((r.tag.as_str(), r.url.as_str()), ("v1.0.0", format!("{RELEASES}v1.0.0/VIctory-Suspect-v1.0.0.zip").as_str()));
+        assert_eq!((r.tag.as_str(), r.url.as_str()), ("v1.0.1", format!("{RELEASES}v1.0.1/VIctory-Suspect-v1.0.1.zip").as_str()));
+        // The engine played and checked as v1.0.1 beta 2 (ee84177f), not a new build.
+        assert!(r.exe_sha256.starts_with("ee84177f"));
     }
 
     #[test]

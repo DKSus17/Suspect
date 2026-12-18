@@ -1,6 +1,7 @@
 //! The engine's own panels, drawn over the frame it presents: the settings
 //! menu (`bogdy_hle::settings`) in the middle, the performance panel
-//! ([`perf`]) in the top left corner, and the pipelines' progress
+//! ([`perf`]) in the corner the player picks (or the middle of the top, below
+//! the progress: [`monitor_at`]), and the pipelines' progress
 //! (`crate::pipeline`) in the middle of the top, each shown and hidden on
 //! its own.
 //! Drawn on the host side, at the output size, after the title's frame is
@@ -151,6 +152,31 @@ static TOP_CENTRED: AtomicBool = AtomicBool::new(false);
 /// Draws the top panel in the middle (`true`) or at the top.
 pub(crate) fn centre_top(on: bool) {
     TOP_CENTRED.store(on, Ordering::Relaxed);
+}
+
+/// The pixels the top panel takes down from the output's top edge (its inset and height) as
+/// its copy was last recorded across the top; 0 when it was not.
+static TOP_BELOW: AtomicU32 = AtomicU32::new(0);
+
+/// What the monitor at the top centre stays below: the top panel while it shows across the
+/// top, not as the card in the middle. Its last recording's, so a frame late at most, and with
+/// no lock of the top's own taken by the monitor's copy.
+fn top_below() -> u32 {
+    let across = SLOTS[Place::Top as usize].shown.load(Ordering::Acquire) && !TOP_CENTRED.load(Ordering::Relaxed);
+    if across { TOP_BELOW.load(Ordering::Relaxed) } else { 0 }
+}
+
+/// Where the monitor's `w` x `h` panel goes on a `width` x `height` output, `inset` from its
+/// edges, at `corner` ([`perf::Look::corner`]). The top centre goes `below` pixels further
+/// down ([`top_below`]), or up at the top where it would not fit there. The caller has seen
+/// that the panel and one inset fit the output.
+fn monitor_at(corner: u32, width: u32, height: u32, w: u32, h: u32, inset: u32, below: u32) -> (u32, u32) {
+    if corner == perf::TOP_CENTRE {
+        let under = inset + below;
+        return (width.saturating_sub(w) / 2, if under + h + inset <= height { under } else { inset });
+    }
+    let x = if corner & 1 == 0 { inset } else { width.saturating_sub(w + inset) };
+    (x, if corner & 2 == 0 { inset } else { height.saturating_sub(h + inset) })
 }
 
 /// Whether a panel is to be drawn.
@@ -383,6 +409,16 @@ mod copy {
         fit_corner(panel, output, dpi, client_height)
     }
 
+    /// The scale the corner's panel is drawn at on a `width` x `height`
+    /// output at 96 DPI with the window as large as the picture and F9 at
+    /// `percent`, and the inset from the edges in logical units: the
+    /// monitor's snapshots of what a player sees.
+    #[cfg(test)]
+    pub(in crate::overlay) fn corner_scale_at(panel: &Scene, width: u32, height: u32, percent: u32) -> Option<(f32, f32)> {
+        let output = Output { width, height, format: DXGI_FORMAT_R8G8B8A8_UNORM, panel_percent: Some(percent), opacity: 100 };
+        fit_corner(panel, output, 96, height).map(|s| (s, CORNER_INSET as f32))
+    }
+
     fn fit_corner(panel: &Scene, output: Output, dpi: u32, client_height: u32) -> Option<f32> {
         let Output { width, height, panel_percent, .. } = output;
         let at = |percent| scale_for(dpi, client_height, height, percent);
@@ -603,7 +639,15 @@ mod copy {
         let buffers: Vec<ID3D12Resource> = PLACES
             .iter()
             .filter(|&&place| SLOTS[place as usize].shown.load(Ordering::Acquire))
-            .filter_map(|&place| record_one(host, list, back, format, texel, width, height, place))
+            .filter_map(|&place| {
+                let recorded = record_one(host, list, back, format, texel, width, height, place);
+                // Nothing drawn at the top (not ready, or too large): nothing for the monitor
+                // at the top centre to stay below.
+                if place == Place::Top && recorded.is_none() {
+                    super::TOP_BELOW.store(0, Ordering::Relaxed);
+                }
+                recorded
+            })
             .flatten()
             .collect();
         (!buffers.is_empty()).then_some(buffers)
@@ -672,13 +716,16 @@ mod copy {
         }
         let (x, y) = match place {
             Place::Middle => ((width - f.Width) / 2, (height - f.Height) / 2),
-            Place::Corner => {
-                let corner = perf::look().corner;
-                let x = if corner & 1 == 0 { inset } else { width - f.Width - inset };
-                (x, if corner & 2 == 0 { inset } else { height - f.Height - inset })
+            Place::Corner => super::monitor_at(perf::look().corner, width, height, f.Width, f.Height, inset, super::top_below()),
+            Place::Top if super::TOP_CENTRED.load(Ordering::Relaxed) => {
+                super::TOP_BELOW.store(0, Ordering::Relaxed);
+                ((width - f.Width) / 2, (height - f.Height) / 2)
             }
-            Place::Top if super::TOP_CENTRED.load(Ordering::Relaxed) => ((width - f.Width) / 2, (height - f.Height) / 2),
-            Place::Top => ((width - f.Width) / 2, inset),
+            Place::Top => {
+                // What the monitor at the top centre stays below from the next present on.
+                super::TOP_BELOW.store(inset + f.Height, Ordering::Relaxed);
+                ((width - f.Width) / 2, inset)
+            }
         };
         let from = D3D12_TEXTURE_COPY_LOCATION {
             // SAFETY: a borrowed pointer the location never releases.
@@ -780,6 +827,45 @@ mod copy {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The monitor in each of its places, on a 720p and a 4K output: the corners as always, the
+    /// top centre below the progress at the top (`below`: its inset and height) while that shows,
+    /// and at the top itself where it would not fit below.
+    #[test]
+    fn the_monitor_sits_in_its_corner_or_below_the_progress_at_the_top_centre() {
+        // Compact monitor and the progress banner (460 x 52) at 0.75 and 1.5, and their insets.
+        for (width, height, w, h, inset, below) in [(1280u32, 720u32, 324u32, 75u32, 12u32, 51u32), (3840, 2160, 648, 150, 24, 102)] {
+            for below in [0, below] {
+                let at = |corner| monitor_at(corner, width, height, w, h, inset, below);
+                assert_eq!(at(0), (inset, inset), "{width}x{height}");
+                assert_eq!(at(1), (width - w - inset, inset));
+                assert_eq!(at(2), (inset, height - h - inset));
+                assert_eq!(at(3), (width - w - inset, height - h - inset));
+                let (x, y) = at(perf::TOP_CENTRE);
+                assert_eq!((x, y), ((width - w) / 2, inset + below), "{width}x{height} below {below}");
+                assert_eq!(x + w + x, width, "as far from both sides");
+                // One inset clear of the progress, which ends `below` pixels down.
+                assert!(below == 0 || y == below + inset);
+            }
+            // A panel too tall to go below it goes up to the top (over the progress) rather
+            // than past the bottom edge; one that just fits stays below.
+            let room = height - 2 * inset - below;
+            assert_eq!(monitor_at(4, width, height, w, room, inset, below).1, inset + below);
+            assert_eq!(monitor_at(4, width, height, w, room + 1, inset, below).1, inset);
+        }
+        // An odd width is centred to the pixel on the left.
+        assert_eq!(monitor_at(perf::TOP_CENTRE, 1281, 720, 324, 75, 12, 0), (478, 12));
+    }
+
+    #[test]
+    fn the_monitor_place_past_the_last_is_the_top_centre() {
+        let before = perf::look().corner;
+        perf::ask_corner(9);
+        assert_eq!(perf::look().corner, perf::TOP_CENTRE);
+        perf::ask_corner(3);
+        assert_eq!(perf::look().corner, 3);
+        perf::ask_corner(before);
+    }
 
     #[test]
     fn scene_points_follow_the_centred_scaled_panel() {

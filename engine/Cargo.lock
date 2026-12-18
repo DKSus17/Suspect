@@ -94,7 +94,7 @@ dependencies = [
 
 [[package]]
 name = "bogdy"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "blake3",
@@ -116,7 +116,7 @@ dependencies = [
 
 [[package]]
 name = "bogdy-core"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "thiserror",
@@ -126,21 +126,21 @@ dependencies = [
 
 [[package]]
 name = "bogdy-deflate"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "cc",
 ]
 
 [[package]]
 name = "bogdy-formats"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "fast-bcpack",
 ]
 
 [[package]]
 name = "bogdy-game"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "bogdy-core",
  "bogdy-formats",
@@ -154,7 +154,7 @@ dependencies = [
 
 [[package]]
 name = "bogdy-gpu"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "blake3",
@@ -173,7 +173,7 @@ dependencies = [
 
 [[package]]
 name = "bogdy-hle"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "blake3",
  "bogdy-core",
@@ -194,7 +194,7 @@ dependencies = [
 
 [[package]]
 name = "bogdy-loader"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "blake3",
@@ -209,14 +209,14 @@ dependencies = [
 
 [[package]]
 name = "bogdy-opus"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "cc",
 ]
 
 [[package]]
 name = "bogdy-pe"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "object",
  "thiserror",
@@ -224,7 +224,7 @@ dependencies = [
 
 [[package]]
 name = "bogdy-pipeline"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "blake3",
@@ -235,7 +235,7 @@ dependencies = [
 
 [[package]]
 name = "bogdy-shader"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "blake3",
  "bogdy-tracy",
@@ -247,7 +247,7 @@ dependencies = [
 
 [[package]]
 name = "bogdy-tracy"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "tracy-client",
  "tracy-client-sys",
@@ -256,7 +256,7 @@ dependencies = [
 
 [[package]]
 name = "bogdy-ultrawide"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "miniz_oxide",
 ]

@@ -456,7 +456,7 @@ fn cut(this: This, wait: ValueWait) {
     list.state
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .flush_kept(current);
+        .settle_before_close(current);
     if current.untouched() {
         list.gate.push(wait);
         return;
@@ -552,7 +552,7 @@ fn end_at_write(this: This, address: u64, what: Written, bytes: usize) {
     list.state
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .flush_kept(current);
+        .settle_before_close(current);
     if list.gate.is_empty()
         && current.untouched()
         && let Some(last) = list.earlier.last()
@@ -956,7 +956,7 @@ extern "system" fn close(this: This) -> HRESULT {
     if let Some(host) = host_list(this) {
         // SAFETY: the title passes one of our lists.
         let state = unsafe { &(*this.cast::<List>()).state };
-        state.lock().unwrap_or_else(|e| e.into_inner()).flush_kept(host);
+        state.lock().unwrap_or_else(|e| e.into_inner()).settle_before_close(host);
         host.close_title();
     }
     S_OK
@@ -2532,8 +2532,47 @@ mod state {
     }
 }
 
+/// Cache-line-padded counter shards, one picked per thread, so recording
+/// threads and the deferred-list workers do not pass one shared cache line
+/// between them at every draw or dispatch (from skuza-oss/vodka 24c529a).
+const LIST_COUNTER_SHARDS: usize = 16;
+
+#[repr(align(128))]
+struct ListCounterShard {
+    draws: std::sync::atomic::AtomicU64,
+    dispatches: std::sync::atomic::AtomicU64,
+}
+
+impl ListCounterShard {
+    const fn new() -> Self {
+        Self { draws: std::sync::atomic::AtomicU64::new(0), dispatches: std::sync::atomic::AtomicU64::new(0) }
+    }
+}
+
+static LIST_COUNTERS: [ListCounterShard; LIST_COUNTER_SHARDS] =
+    [const { ListCounterShard::new() }; LIST_COUNTER_SHARDS];
+
+/// This thread's shard: given out in turn at its first count.
+#[inline]
+fn my_list_counter_shard() -> &'static ListCounterShard {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    thread_local! {
+        static IDX: std::cell::Cell<usize> = const { std::cell::Cell::new(usize::MAX) };
+    }
+    let idx = IDX.with(|c| {
+        let mut v = c.get();
+        if v == usize::MAX {
+            v = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) & (LIST_COUNTER_SHARDS - 1);
+            c.set(v);
+        }
+        v
+    });
+    &LIST_COUNTERS[idx]
+}
+
+#[inline]
 fn count_draw() {
-    DRAWS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    my_list_counter_shard().draws.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     crate::framewaits::happened(crate::framewaits::Then::Draw);
 }
 
@@ -2638,17 +2677,21 @@ pub(crate) fn take_indirect() -> u64 {
     INDIRECT.swap(0, std::sync::atomic::Ordering::Relaxed)
 }
 static INDIRECT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+#[inline]
 fn count_dispatch() {
-    DISPATCHES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    my_list_counter_shard().dispatches.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
-static DRAWS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static DISPATCHES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Draws (any kind, mesh and indirect included) and compute dispatches
 /// recorded since the last call.
 pub(crate) fn take_counts() -> (u64, u64) {
     use std::sync::atomic::Ordering::Relaxed;
-    (DRAWS.swap(0, Relaxed), DISPATCHES.swap(0, Relaxed))
+    let (mut draws, mut dispatches) = (0u64, 0u64);
+    for shard in &LIST_COUNTERS {
+        draws += shard.draws.swap(0, Relaxed);
+        dispatches += shard.dispatches.swap(0, Relaxed);
+    }
+    (draws, dispatches)
 }
 
 /// A GPU wait for a memory value: the list's commands after it run when
@@ -3038,6 +3081,8 @@ static THIN_FUNCTIONS: Table<160> = Table(thin::table(false));
 static NEWER_THIN_FUNCTIONS: Table<160> = Table(thin::table(true));
 
 mod thin;
+pub use thin::{set_stream_topology, update_dstorage_pressure};
+pub(crate) use thin::{DetileQueued, WorkerSlot, pack_owner, unpack_owner};
 
 /// Whether list calls are written down and translated by threads of ours
 /// (`BOGDY_DEFER_LISTS=1`/`auto`).
@@ -3063,7 +3108,9 @@ pub(crate) fn thin_submitted(lists: &[This]) -> Vec<This> {
 }
 
 /// Before the title rewrites a global block's table (the caller lets one
-/// rewrite run at a time): while the returned guard lives, the persistent
+/// rewrite of a block run at a time; with `BOGDY_LOCK_SHARD`, rewrites of
+/// different blocks run together, and only the outermost bind of a thread
+/// drains): while the returned guard lives, the persistent
 /// tables this thread writes are kept from draws being translated (none unless
 /// lists are written down).
 pub fn thin_drain() -> Option<impl Sized> {
@@ -3127,5 +3174,30 @@ mod legacy_barrier_tests {
             |_| panic!("held although the barrier was dropped"),
         );
         assert!(out.is_none());
+    }
+}
+
+#[cfg(test)]
+mod list_counter_tests {
+    use super::*;
+
+    // After skuza-oss/vodka 24c529a: counts from many threads land on their
+    // shards and are all taken once.
+    #[test]
+    fn sharded_counters_add_every_thread_and_take_once() {
+        std::thread::scope(|scope| {
+            for _ in 0..20 {
+                scope.spawn(|| {
+                    for _ in 0..100 {
+                        count_draw();
+                    }
+                    count_dispatch();
+                    count_dispatch();
+                });
+            }
+        });
+        assert_eq!(take_counts(), (2000, 40));
+        assert_eq!(take_counts(), (0, 0));
+        assert_eq!(std::mem::align_of::<ListCounterShard>(), 128);
     }
 }

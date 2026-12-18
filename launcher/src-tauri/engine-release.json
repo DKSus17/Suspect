@@ -1,8 +1,8 @@
 {
-  "version": "1.0.0",
-  "tag": "v1.0.0",
-  "url": "https://git.victorybogdy.com/victory-bogdy/victory-suspect/releases/download/v1.0.0/VIctory-Suspect-v1.0.0.zip",
-  "size": 51981190,
-  "sha256": "7d591c1ebeb2c347f7ea5be87bf88b62ed05d48e14140cda5777da2dffe85c68",
-  "exe_sha256": "5094116601ffdc7c49f161ccefc2331d1433a83c5b332ee798baef33403dce34"
+  "version": "1.0.1",
+  "tag": "v1.0.1",
+  "url": "https://git.victorybogdy.com/victory-bogdy/victory-suspect/releases/download/v1.0.1/VIctory-Suspect-v1.0.1.zip",
+  "size": 73370593,
+  "sha256": "85595404a362a9f2ced2c08a0b4b8d42f97616006e4cdfe24acc52503cf63a88",
+  "exe_sha256": "ee84177fec895b156668f3e63f3f2d1867d5ef586fc3e3edb7f9bce1b228a76a"
 }

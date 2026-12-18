@@ -228,9 +228,12 @@ pub(crate) fn use_region(
     }
 }
 
-/// Whether `heap` is the view heap that holds the staged views.
-pub(crate) fn region_in(heap: &ID3D12DescriptorHeap) -> bool {
-    REGION.get().is_some_and(|r| windows::core::Interface::as_raw(&r._heap) == windows::core::Interface::as_raw(heap))
+/// The staged range (its first slot and its count), only for the view heap
+/// that holds the staged views; none for another heap. The caller keeps it
+/// and numbers slots with [`numbered_in`], with no load of the region.
+pub(crate) fn region_in(heap: &ID3D12DescriptorHeap) -> Option<(u32, u32)> {
+    let r = REGION.get()?;
+    (windows::core::Interface::as_raw(&r._heap) == windows::core::Interface::as_raw(heap)).then_some((r.base, r.slots))
 }
 
 fn heap() -> Option<&'static Heap> {
@@ -239,10 +242,17 @@ fn heap() -> Option<&'static Heap> {
 
 /// The staging slot heap slot `index` is, numbered from 0 (`crate::draw`'s
 /// bits per slot); none outside the region.
-#[inline]
-pub(crate) fn numbered(index: u32) -> Option<usize> {
+#[cfg(test)]
+fn numbered(index: u32) -> Option<usize> {
     let heap = heap()?;
     index.checked_sub(heap.base).filter(|&n| n < heap.slots).map(|n| n as usize)
+}
+
+/// [`numbered`] in the range [`region_in`] gave: the staging slot heap slot
+/// `index` is, numbered from 0; none outside `base .. base + slots`.
+#[inline]
+pub(crate) fn numbered_in(base: u32, slots: u32, index: u32) -> Option<usize> {
+    index.checked_sub(base).filter(|&n| n < slots).map(|n| n as usize)
 }
 
 /// Where staging slot `slot` is.
@@ -682,6 +692,19 @@ static CHANGES: Mutex<VecDeque<(u64, u64, u64)>> = Mutex::new(VecDeque::new());
 /// concurrent making to be retried, never clear a published unrelated view.
 static MIP_VERSIONS: [AtomicU64; 1 << 14] = [const { AtomicU64::new(0) }; 1 << 14];
 
+/// An unmade view may become available without moving a staged slot (a mip
+/// exchange, a texture made from filled memory): a count the draw states'
+/// memo of staged slots stands under (`crate::draw`'s `StagedMemo`).
+static PUBLISHED: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn published() -> u64 {
+    PUBLISHED.load(Acquire)
+}
+
+pub(crate) fn note_published() {
+    PUBLISHED.fetch_add(1, Release);
+}
+
 fn mip_version(handle: u64) -> &'static AtomicU64 {
     &MIP_VERSIONS[handle as usize % MIP_VERSIONS.len()]
 }
@@ -718,6 +741,7 @@ pub(crate) fn mips_changed(handles: &[u64]) {
         count_n(N::LookedPlaced, looked);
         count_n(N::Searched, searched);
     }
+    note_published();
 }
 
 fn clear_answer(entry: Option<&Entry>, generation: u32) {
@@ -1717,6 +1741,95 @@ fn put_kept(page: &Page, e: &Entry, held: &mut Option<Arc<Kept>>, kept: &Arc<Kep
     old
 }
 
+/// Entry `e`'s lock. A wait while another thread makes or lets go of its
+/// view is counted (`crate::cpuwork`).
+fn lock_entry(e: &Entry) -> std::sync::MutexGuard<'_, Option<Arc<Kept>>> {
+    match e.kept.try_lock() {
+        Ok(held) => held,
+        Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => {
+            let waited = std::time::Instant::now();
+            let held = e.kept.lock().unwrap_or_else(|e| e.into_inner());
+            crate::cpuwork::note_wait(&crate::cpuwork::ENTRY_WAITS, &crate::cpuwork::ENTRY_WAIT_US, waited);
+            held
+        }
+    }
+}
+
+/// Tries of an entry's lock before a take gives up on it ([`entry_turn`]).
+const ENTRY_SPINS: usize = 96;
+
+/// What a take found at an entry's lock ([`entry_turn`]).
+enum EntryTurn<'a> {
+    /// The lock: the take makes the view if no other did.
+    Held(std::sync::MutexGuard<'a, Option<Arc<Kept>>>),
+    /// The thread holding the lock published the view meanwhile.
+    Answered(*const Kept),
+    /// Another thread still holds the lock: the take makes its own view.
+    Busy,
+}
+
+/// Takes of a kept view that do not wait out another thread's making
+/// (`BOGDY_ENTRY_BUSY_DIRECT`, on; `0`: they wait for the lock, as in 1.0.0).
+fn entry_busy_direct() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    crate::perf_flags::env_bool(&ON, "BOGDY_ENTRY_BUSY_DIRECT", "busy view entries made by the list itself")
+}
+
+/// Entry `e`'s lock, or the view another thread published while this one
+/// tried it, or neither after [`ENTRY_SPINS`] tries (a yield halfway): the
+/// maker keeps the right to publish, and the list uses a slot of its own as
+/// when the staging region is full. Only a live list uses an answer read
+/// without the lock. The waits and the busy takes are counted
+/// (`crate::cpuwork`).
+fn entry_turn(e: &Entry, generation: u32, words: Option<u64>) -> EntryTurn<'_> {
+    if !entry_busy_direct() {
+        return EntryTurn::Held(lock_entry(e));
+    }
+    let mut waited = None;
+    let turn = 'turn: {
+        for spin in 0..ENTRY_SPINS {
+            match e.kept.try_lock() {
+                Ok(held) => break 'turn EntryTurn::Held(held),
+                Err(std::sync::TryLockError::Poisoned(p)) => break 'turn EntryTurn::Held(p.into_inner()),
+                Err(std::sync::TryLockError::WouldBlock) => {}
+            }
+            waited.get_or_insert_with(std::time::Instant::now);
+            // The maker stores the place before it publishes the key.
+            if let Some(kept) = kept_answering(e, e.key.load(Acquire), generation, words) {
+                break 'turn EntryTurn::Answered(kept);
+            }
+            if spin == ENTRY_SPINS / 2 {
+                std::thread::yield_now();
+            } else {
+                std::hint::spin_loop();
+            }
+        }
+        crate::cpuwork::ENTRY_BUSY.fetch_add(1, Relaxed);
+        EntryTurn::Busy
+    };
+    if let Some(waited) = waited {
+        crate::cpuwork::note_wait(&crate::cpuwork::ENTRY_WAITS, &crate::cpuwork::ENTRY_WAIT_US, waited);
+    }
+    turn
+}
+
+/// A kept view found at entry `e` with no lock.
+fn table_answer(e: &Entry, kept: *const Kept, now: u64) -> Got {
+    touch(&e.used, now);
+    Got::Staged(Taken { shows: Shows::Kept(kept), found: Found::Table, made: false })
+}
+
+/// An entry another thread still makes: the list makes its own view of
+/// `view` at a single slot ([`Got::Direct`]), as when no staging slot is free.
+fn busy_entry(view: Option<View>) -> Got {
+    match view {
+        Some(view) if is_other(&view) => Got::Other(view),
+        Some(view) => Got::Direct(view),
+        None => Got::Gone,
+    }
+}
+
 /// The kept view of table entry `i` at `generation`, found or made now.
 fn take_kept(i: u32, generation: u32) -> Got {
     let now = now();
@@ -1732,17 +1845,31 @@ fn take_kept(i: u32, generation: u32) -> Got {
         };
     };
     if let Some(kept) = kept_answering(e, e.key.load(Acquire), generation, None) {
-        touch(&e.used, now);
-        return Got::Staged(Taken { shows: Shows::Kept(kept), found: Found::Table, made: false });
+        return table_answer(e, kept, now);
     }
+    // A generation names one view that does not change: found before the
+    // entry's lock, with the release checked again after publication.
+    let view = view_at(i, generation);
     // Made here, under the entry's lock (once, whoever asks meanwhile).
-    let mut held = e.kept.lock().unwrap_or_else(|e| e.into_inner());
+    let turn = entry_turn(e, generation, None);
+    // A release may have retired the generation while this waited: the view
+    // found before is not used, nor a newer generation replaced.
+    let current = e.generation.load(Acquire);
+    if current != 0 && current != generation {
+        count(N::Gone);
+        return Got::Gone;
+    }
+    let mut held = match turn {
+        EntryTurn::Held(held) => held,
+        EntryTurn::Answered(kept) => return table_answer(e, kept, now),
+        EntryTurn::Busy => return busy_entry(view),
+    };
     let key = e.key.load(Acquire);
     if let Some(kept) = held.as_ref().filter(|k| kept_answers(k, key, generation, None)) {
         touch(&e.used, now);
         return Got::Staged(Taken::kept(kept, Found::Table, false));
     }
-    let Some(view) = view_at(i, generation) else {
+    let Some(view) = view else {
         count(N::Gone);
         return Got::Gone;
     };
@@ -1805,11 +1932,16 @@ fn take_entry(r: &Record, make: bool) -> Got {
     let words = u64::from(r.generation) << 32 | u64::from(r.i);
     let now = now();
     if let Some(kept) = kept_answering(e, e.key.load(Acquire), generation, Some(words)) {
-        touch(&e.used, now);
-        return Got::Staged(Taken { shows: Shows::Kept(kept), found: Found::Table, made: false });
+        return table_answer(e, kept, now);
     }
+    // As in `take_kept`: the view found before the entry's lock.
+    let view = make.then(|| view_at(r.i, r.generation)).flatten();
     // Made here, under the entry's lock (once, whoever asks meanwhile).
-    let mut held = e.kept.lock().unwrap_or_else(|e| e.into_inner());
+    let mut held = match entry_turn(e, generation, Some(words)) {
+        EntryTurn::Held(held) => held,
+        EntryTurn::Answered(kept) => return table_answer(e, kept, now),
+        EntryTurn::Busy => return busy_entry(view),
+    };
     let key = e.key.load(Acquire);
     if let Some(kept) = held.as_ref().filter(|k| kept_answers(k, key, generation, Some(words))) {
         touch(&e.used, now);
@@ -1825,7 +1957,7 @@ fn take_entry(r: &Record, make: bool) -> Got {
     if !make {
         return Got::Gone;
     }
-    let Some(view) = view_at(r.i, r.generation) else {
+    let Some(view) = view else {
         count(N::Gone);
         return Got::Gone;
     };
@@ -2350,6 +2482,9 @@ impl Mine {
 pub(crate) fn forgot(i: u32, generation: u32) {
     count(N::Releases);
     if let Some(e) = entry_made(i) {
+        // A take that found the view before the entry's lock sees the
+        // generation ended ([`take_kept`]).
+        e.generation.store(((generation + 1) & super::GENERATIONS).max(1), Release);
         let key = e.key.load(Acquire);
         if answers(key, generation) && e.key.compare_exchange(key, 0, AcqRel, Relaxed).is_ok() {
             moved_now();
@@ -2858,6 +2993,50 @@ pub(crate) fn line(frames: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // After skuza-oss/vodka 976bcc1 (`a_busy_entry_gives_a_direct_view_and_publishes_nothing`),
+    // on a lone entry: this file has no isolated-process helper.
+    #[test]
+    fn a_busy_entry_is_given_up_after_its_tries_and_a_free_one_is_held() {
+        if !entry_busy_direct() {
+            return;
+        }
+        let e = Entry::default();
+        assert!(matches!(entry_turn(&e, 1, None), EntryTurn::Held(_)));
+        let held = e.kept.lock().unwrap();
+        std::thread::scope(|scope| {
+            scope.spawn(|| assert!(matches!(entry_turn(&e, 1, None), EntryTurn::Busy)));
+        });
+        // Nothing was published by the busy take.
+        assert!(held.is_none());
+        assert!(e.view.load(Acquire).is_null());
+        assert_eq!(e.key.load(Acquire), 0);
+        drop(held);
+        assert!(matches!(busy_entry(Some(View::Constant(1, 2))), Got::Other(_)));
+        assert!(matches!(busy_entry(Some(View::Shader(0, None))), Got::Direct(_)));
+        assert!(matches!(busy_entry(None), Got::Gone));
+    }
+
+    #[test]
+    fn numbered_in_checks_both_ends_without_overflow() {
+        for (base, slots) in [(10, 7), (10, 0), (u32::MAX - 5, 6)] {
+            for index in [0, base - 1, base, base + 1, 16, 17, 18, u32::MAX] {
+                let old = index.checked_sub(base).filter(|&n| n < slots).map(|n| n as usize);
+                assert_eq!(numbered_in(base, slots, index), old);
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a D3D12 staging heap"]
+    fn numbered_in_equals_numbered() {
+        let title = crate::descriptor::test_view_heap();
+        let host = title.host().unwrap();
+        let (base, slots) = region_in(&host.heap).unwrap();
+        for index in [0, base - 1, base, base + slots / 2, base + slots - 1, base + slots, u32::MAX] {
+            assert_eq!(numbered_in(base, slots, index), numbered(index));
+        }
+    }
 
     #[test]
     fn unavailable_upload_returns_only_the_unpublished_slot_for_retry() {

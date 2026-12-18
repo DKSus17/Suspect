@@ -6,6 +6,11 @@
 //!
 //! The countdown and the menu are not in the figures: recording starts at the
 //! first whole frame after the countdown. Nothing is drawn while it records.
+//! Its 60 seconds are of play, as the F9 monitor's statistics: a loading
+//! screen or menu (under 20 draws), a load (a frame of 500 ms or more beside
+//! one) and the two seconds after them are left out and counted apart. A
+//! freeze in play (a frame of 500 ms or more between two frames of the world)
+//! is counted as any frame, and said apart too (`bogdy_gpu::metrics::Play`).
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -16,11 +21,12 @@ use bogdy_core::i18n::{format as say, text as tr};
 use bogdy_gpu::metrics::{self, Stats};
 use bogdy_gpu::overlay::{self, scene::{Align, Scene, Weight, area}, theme};
 
-/// How long it records, in milliseconds of the title's own frames.
+/// How long it records, in milliseconds of the title's own frames of play.
 const RECORD_MS: f64 = 60_000.0;
 const COUNTDOWN: u32 = 5;
-/// With no new frame for this long (a load, the game's own pause of its
-/// presents) the run is given up: its figures would not be of one scene.
+/// With no new frame of play for this long (a load, a loading screen, the
+/// game's own pause of its presents) the run is given up: its figures would
+/// not be of one scene.
 const STUCK: Duration = Duration::from_secs(8);
 /// The results kept; the oldest go past them.
 const KEPT: usize = 60;
@@ -231,7 +237,9 @@ fn run(folder: &Path, scene: &str, conditions: Vec<(String, Value)>) -> Result<(
     let stats = Stats::of(&recorded.times).ok_or("bench.stuck")?;
     let sizes = bogdy_gpu::dlss::dispatch_sizes();
     let at = now_local();
-    let result = result(&Run { at: &at, scene, pc: &pc, sizes, stats: &stats, samples: &samples, presented: recorded.presented_fps }, conditions);
+    let left_out = (recorded.left_out, recorded.left_out_seconds, recorded.stalls);
+    let run = Run { at: &at, scene, pc: &pc, sizes, stats: &stats, samples: &samples, presented: recorded.presented_fps, left_out };
+    let result = result(&run, conditions);
     let stem = write(folder, &at, &result, &recorded.times).map_err(|e| {
         tracing::warn!(%e, "benchmark: the result is not written");
         "bench.not_written"
@@ -329,6 +337,9 @@ struct Run<'a> {
     stats: &'a Stats,
     samples: &'a Samples,
     presented: Option<f64>,
+    /// Frames not of play, their seconds, and of them those of 500 ms or more
+    /// (loads; the freezes in play are in `stats`).
+    left_out: (u64, f64, u64),
 }
 
 fn mb(bytes: Option<u64>) -> Value {
@@ -380,6 +391,12 @@ fn result(r: &Run, conditions: Vec<(String, Value)>) -> Bench {
     put("frames_over_100_ms", Value::Number(s.over_100 as f64));
     put("over_60fps_budget_pct", Value::Number(s.over_budget_pct()));
     put("stutters", Value::Number(s.stutters as f64));
+    put("hitches_50ms_per_min", s.per_minute(s.hitches_50).into());
+    put("hitches_100ms_per_min", s.per_minute(s.hitches_100).into());
+    put("frames_left_out", Value::Number(r.left_out.0 as f64));
+    put("seconds_left_out", Value::Number(r.left_out.1));
+    put("freezes_500ms", Value::Number(s.freezes as f64));
+    put("stalls_500ms", Value::Number(r.left_out.2 as f64));
     put("presented_fps", r.presented.into());
     put("vram_peak_mb", mb(m.vram_peak));
     put("vram_budget_least_mb", mb(m.budget_least));
@@ -526,7 +543,7 @@ pub(crate) fn name(key: &str) -> String {
 // ---- Two results side by side -------------------------------------------------
 
 /// What is compared, and whether more of it is better.
-const COMPARED: [(&str, bool); 11] = [
+const COMPARED: [(&str, bool); 13] = [
     ("avg_fps", true),
     ("min_fps", true),
     ("low_1pct_fps", true),
@@ -535,6 +552,8 @@ const COMPARED: [(&str, bool); 11] = [
     ("p99_ms", false),
     ("over_60fps_budget_pct", false),
     ("frames_over_50_ms", false),
+    ("hitches_100ms_per_min", false),
+    ("freezes_500ms", false),
     ("vram_peak_mb", false),
     ("ram_peak_mb", false),
     ("gpu_power_mean_w", false),
@@ -589,7 +608,8 @@ pub(crate) mod tests {
         let mut samples = Samples { vram_peak: Some(6100 << 20), budget_least: Some(7200 << 20), ram_peak: 9 << 30, ..Samples::default() };
         samples.card.add(ms * 0.9);
         let pc = bogdy_gpu::hardware::Hardware { gpu: "NVIDIA GeForce RTX 3070".into(), vram: 8 << 30, threads: 12, ..Default::default() };
-        let run = Run { at: "2026-12-17 18:04:09", scene, pc: &pc, sizes: Some([1114, 626, 1920, 1080]), stats: &stats, samples: &samples, presented: None };
+        let sizes = Some([1114, 626, 1920, 1080]);
+        let run = Run { at: "2026-12-17 18:04:09", scene, pc: &pc, sizes, stats: &stats, samples: &samples, presented: None, left_out: (240, 4.5, 1) };
         let set = vec![("setting.upscaler_mode".to_owned(), Value::from(if ms > 20.0 { "quality" } else { "balanced" }))];
         (result(&run, set), times)
     }
@@ -606,6 +626,12 @@ pub(crate) mod tests {
         assert_eq!(read[0].get("scene"), &Value::Text("Ruta \"norte\" \\ noche".into()));
         assert_eq!(read[0].values.len(), bench.values.len());
         assert_eq!(read[0].get("vram_peak_mb"), &Value::Number(6100.0));
+        // What was left out of play is said, and the hitches a minute of it.
+        assert_eq!((read[0].get("frames_left_out"), read[0].get("seconds_left_out")), (&Value::Number(240.0), &Value::Number(4.5)));
+        assert_eq!(read[0].get("stalls_500ms"), &Value::Number(1.0));
+        assert_eq!(read[0].get("freezes_500ms"), &Value::Number(0.0));
+        assert_eq!(read[0].get("hitches_50ms_per_min"), &Value::Number(0.0));
+        assert_eq!(read[0].get("hitches_100ms_per_min"), &Value::Number(0.0));
         // No figure is no figure, not a zero.
         assert_eq!(read[0].get("gpu_temperature_max_c"), &Value::None);
         assert_eq!(read[0].get("latency_ms"), &Value::None);
@@ -630,6 +656,22 @@ pub(crate) mod tests {
         assert_eq!((all.len(), all[0].as_str()), (KEPT, "20261217-180003"));
         assert_eq!(std::fs::read_dir(&root).unwrap().count(), KEPT * 2);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// The freezes in play and the loads are named in both languages, and
+    /// the freezes are compared.
+    #[test]
+    fn freezes_and_loads_have_their_words_in_english_and_spanish() {
+        let text = |language: &str, key: &str| {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../locales/{language}.json"));
+            let all = std::fs::read_to_string(&path).unwrap();
+            let start = format!("\n    \"bench.value.{key}\": \"");
+            let rest = &all[all.find(&start).unwrap_or_else(|| panic!("{key} not in {language}")) + start.len()..];
+            rest[..rest.find('"').unwrap()].to_owned()
+        };
+        assert_eq!((text("en", "freezes_500ms"), text("es", "freezes_500ms")), ("Freezes \u{2265}500 ms".into(), "Congelones \u{2265}500 ms".into()));
+        assert_eq!((text("en", "stalls_500ms"), text("es", "stalls_500ms")), ("Loads \u{2265}500 ms (left out)".into(), "Cargas \u{2265}500 ms (excluidas)".into()));
+        assert!(COMPARED.iter().any(|&(key, more)| key == "freezes_500ms" && !more));
     }
 
     #[test]

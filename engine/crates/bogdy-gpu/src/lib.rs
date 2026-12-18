@@ -24,6 +24,7 @@ mod affinity;
 pub use affinity::{preload_cores, preload_l3_wanted, set_preload_cores};
 mod allocators;
 mod emptywork;
+mod cpuwork;
 mod askwhy;
 mod texheap;
 mod barriers;
@@ -54,6 +55,7 @@ pub mod cardmem;
 pub mod dlls;
 pub mod hardware;
 pub mod metrics;
+pub mod running;
 pub mod sensors;
 mod vblanks;
 pub mod vramzones;
@@ -76,6 +78,8 @@ mod bufobj;
 pub mod slotfree;
 /// Diagnostics: what each host descriptor shows, and those that show a destroyed object.
 mod shows;
+/// A queue of its own for the presents of the layer's FSR frame generation (`BOGDY_FG_SHOW_QUEUE`).
+mod show_queue;
 /// Diagnostics: the slots a material's texture-index table names, by what each names.
 #[cfg(feature = "diagnostics")]
 pub mod tableslots;
@@ -109,12 +113,15 @@ pub mod descriptor;
 pub mod device;
 mod draw;
 mod drivercache;
+pub use drivercache::warm_driver_cache;
+pub mod drivertimes;
 pub mod dxgi;
 pub mod fence;
 pub mod frame;
 pub mod hdr;
 mod finals;
 pub mod cardzones;
+pub mod phaseorder;
 mod fillclose;
 mod formatviews;
 mod halves;

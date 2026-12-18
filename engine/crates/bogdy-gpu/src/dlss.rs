@@ -328,6 +328,55 @@ pub fn asked_and_missing() -> Option<&'static str> {
     missing_of(ASKED_UPSCALER.load(Relaxed), NOT_USED.get().is_some(), ready)
 }
 
+/// Why the upscaler asked for by name cannot answer in this run, as its
+/// runtime said (English, for the log's words): `None` where it can.
+pub fn missing_reason() -> Option<String> {
+    let asked = ASKED_UPSCALER.load(Relaxed);
+    asked_and_missing()?;
+    NOT_USED.get().cloned().or_else(|| MISSING.get(asked.checked_sub(1)? as usize)?.get().cloned())
+}
+
+/// How the upscaler stands this moment ([`crate::running`]): the one that
+/// answered the title's last dispatches, its mode as the title was last told
+/// it and DLSS's preset; the title's own where none of the layer's answers.
+pub(crate) fn standing() -> crate::running::State {
+    use crate::running::{State, Work, mode_name, recent};
+    use bogdy_core::i18n::{format, text};
+    let answers = if NOT_USED.get().is_some() { OWN } else { upscaler() };
+    let missing = asked_and_missing();
+    if answers == OWN {
+        // The one chosen does not run; the title's own does in its place.
+        return match missing {
+            Some(name) => State::Held(std::format!("{}  \u{00B7}  {}", format("perf.mode_missing", &[&name]), text("perf.mode_own"))),
+            None => State::On(text("perf.mode_own").to_owned()),
+        };
+    }
+    if !recent(Work::Upscaled) {
+        return State::Held(text("running.why.no_frames").to_owned());
+    }
+    let mut said = vec![match answers {
+        DLSS => "DLSS".to_owned(),
+        FSR => crate::fsr::version().map_or_else(|| "FSR".to_owned(), |v| std::format!("FSR {v}")),
+        _ => crate::xess::version().map_or_else(|| "XeSS".to_owned(), |v| std::format!("XeSS {v}")),
+    }];
+    match TAKEN.load(Relaxed) {
+        NOT_TAKEN => {}
+        taken => said[0] = std::format!("{} {}", said[0], mode_name(f32::from_bits(taken as u32))),
+    }
+    // Ray Reconstruction's own preset is said on its line.
+    if answers == DLSS
+        && !recent(Work::Reconstructed)
+        && let Some(ngx) = NGX.get()
+    {
+        said.push(format("running.preset", &[&preset_name(ngx.preset)]));
+    }
+    // XeSS asked for and not there: FSR answers in its place.
+    if let Some(name) = missing {
+        said.push(format("perf.mode_missing", &[&name]));
+    }
+    State::On(said.join("  \u{00B7}  "))
+}
+
 fn missing_of(asked: u32, not_used: bool, ready: impl Fn(u32) -> bool) -> Option<&'static str> {
     (matches!(asked, DLSS | FSR | XESS) && (not_used || !ready(asked))).then(|| name(asked))
 }
@@ -436,6 +485,10 @@ pub fn render_size(width: i32, height: i32) -> (i32, i32) {
         }
     }
     let render = scaled_size(width, height, scale, upscaler_of(selected));
+    // The title is about to make its targets for this output and render at
+    // this size, before any frame of it is recorded (`BOGDY_SMART_SPLIT`).
+    let side = |n: i32| u32::try_from(n).unwrap_or(0);
+    crate::indirect::renders([[side(width), side(height)], [side(render.0), side(render.1)]]);
     // The size hook can be installed even if the mode hook failed.
     if width > 0 && render.0 > 0 && NOT_USED.get().is_none()
         && let Some(scale) = dlss_mip_scale(selected, Some(render.0 as f32 / width as f32))
@@ -824,7 +877,7 @@ fn preset() -> u32 {
     }
 }
 
-fn preset_name(preset: u32) -> String {
+pub(crate) fn preset_name(preset: u32) -> String {
     match preset {
         1..=15 => char::from(b'A' + (preset - 1) as u8).to_string(),
         n => n.to_string(),
@@ -1016,6 +1069,9 @@ struct Feature {
     /// None for Super Resolution, or whether RR packs roughness with normals.
     packed: Option<bool>,
     last_evaluated: AtomicU64,
+    /// The host time of its last evaluation, microseconds (0: none yet): a
+    /// long pause starts its history anew ([`long_gap`]).
+    last_evaluated_us: AtomicU64,
 }
 
 impl Drop for Feature {
@@ -1200,6 +1256,8 @@ pub extern "system" fn create_context(context: *mut *mut c_void, desc: *const u8
         fsr,
         xess,
     };
+    // The title renders up to these sizes from now on (`BOGDY_SMART_SPLIT`).
+    crate::indirect::renders([ctx.max_render, ctx.max_upscale]);
     tracing::info!(
         upscaler = name(upscaler),
         flags = format_args!("{:#x}", ctx.flags),
@@ -1478,6 +1536,7 @@ fn make_feature(
         auto_exposure,
         packed,
         last_evaluated: AtomicU64::new(0),
+        last_evaluated_us: AtomicU64::new(0),
     })
 }
 
@@ -1657,6 +1716,41 @@ impl<T> FeatureSlot<T> {
     fn install_standby(&mut self, standby: &Option<Arc<T>>) {
         debug_assert!(self.feature.is_none());
         self.feature.clone_from(standby);
+    }
+}
+
+/// A pause (a menu, a loading screen, a change of character, the window in
+/// the background) can leave the dispatch numbers consecutive while the
+/// last picture DLSS keeps is of another moment: blended with the next one
+/// it smears or ghosts for a few frames. As LARP #239 (`c8334936`): more
+/// than this between two evaluations of a feature, by the host's clock,
+/// starts its history anew.
+const MAX_HISTORY_GAP_US: u64 = 1_000_000;
+
+/// `BOGDY_DLSS_GAP_RESET` (on; `0` turns it off): [`long_gap`].
+fn gap_reset_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let off = bogdy_core::switches::var("BOGDY_DLSS_GAP_RESET")
+            .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"));
+        tracing::info!(on = !off, "DLSS: history started anew after a pause over 1 s (BOGDY_DLSS_GAP_RESET)");
+        !off
+    })
+}
+
+/// Histories started anew by [`long_gap`], for the log.
+pub(crate) static GAP_RESETS: AtomicU64 = AtomicU64::new(0);
+
+/// Whether more than [`MAX_HISTORY_GAP_US`] passed since the feature's last
+/// evaluation; notes `now_us` as its last.
+fn long_gap(last_us: &AtomicU64, now_us: u64) -> bool {
+    let before = last_us.swap(now_us, Relaxed);
+    let gap = before != 0 && now_us.saturating_sub(before) > MAX_HISTORY_GAP_US;
+    if gap && gap_reset_on() {
+        GAP_RESETS.fetch_add(1, Relaxed);
+        true
+    } else {
+        false
     }
 }
 
@@ -1922,7 +2016,11 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
         frame_ms,
     );
     if let Some(fsr) = &ctx.fsr {
-        return crate::fsr::dispatch(fsr, ctx.flags, desc, title_list);
+        let code = crate::fsr::dispatch(fsr, ctx.flags, desc, title_list);
+        if code == FFX_OK {
+            crate::running::saw(crate::running::Work::Upscaled);
+        }
+        return code;
     }
     if let Some(xess) = &ctx.xess {
         let mut code = FFX_ERROR;
@@ -1960,6 +2058,7 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
                 return;
             }
             code = FFX_OK;
+            crate::running::saw(crate::running::Work::Upscaled);
             crate::dlssfg::dispatched(
                 list,
                 title_list,
@@ -2055,7 +2154,7 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
                 let map = Map { params: feature.params as *mut Params, layout: ngx.layout };
                 let wtv = guides.view.map(|v| v.world_to_view);
                 let vtc = view_to_clip(planes, fov, render[0] as f32 / render[1].max(1) as f32, depth_inverted);
-                let rr_reset = reset || crate::rr::switching(true);
+                let rr_reset = reset || crate::rr::switching(true) || long_gap(&feature.last_evaluated_us, crate::host::now_us());
                 let rr_reactive = bias_mask::for_dispatch(true, reactive, guides.reactive.as_ref().map(Interface::as_raw));
                 let result = {
                     let _held = lock();
@@ -2138,7 +2237,7 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
             };
             let map = Map { params: feature.params as *mut Params, layout: ngx.layout };
             crate::cardzones::own(list, "layer: DLSS upscale");
-            let sr_reset = reset || crate::rr::switching(false);
+            let sr_reset = reset || crate::rr::switching(false) || long_gap(&feature.last_evaluated_us, crate::host::now_us());
             let sr_reactive = bias_mask::for_dispatch(false, reactive, None);
             let result = {
                 let _held = lock();
@@ -2160,6 +2259,7 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
         drop(restore_mask);
         if let Some(reset) = evaluated_reset {
             EVALUATED.fetch_add(1, Relaxed);
+            crate::running::saw(crate::running::Work::Upscaled);
             RESETS.fetch_add(u64::from(reset), Relaxed);
             if dispatch == 1 {
                 tracing::info!(
@@ -2262,6 +2362,17 @@ mod hardware_tests;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_pause_over_one_second_starts_the_history_anew_once() {
+        use super::{AtomicU64, long_gap};
+        let last = AtomicU64::new(0);
+        assert!(!long_gap(&last, 5_000_000), "the first evaluation is the dispatch check's");
+        assert!(!long_gap(&last, 5_016_000));
+        assert!(!long_gap(&last, 6_016_000), "exactly one second");
+        assert!(long_gap(&last, 7_016_001));
+        assert!(!long_gap(&last, 7_032_001));
+    }
+
     #[test]
     fn should_fall_from_xess_to_fsr_not_to_the_titles_own() {
         use super::{DEFAULT, DLSS, FSR, OWN, XESS, resolve_asked};

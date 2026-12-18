@@ -34,6 +34,17 @@
 //! lane's write). A group of several console waves shares its memory between host waves that
 //! would meet at no barrier: refused.
 //!
+//! With `shared` ([`Module::pair_lanes_sharing`], `BOGDY_WHOLE_WAVES_101`) a group of several
+//! console waves keeps its group memory and barriers under the same rules. Each host wave then
+//! is one console wave (its 64 lanes, numbered from the counter), and what a console wave
+//! shares with another goes through group memory between barriers, as on the console: a
+//! barrier outside a per-lane region is reached by a host wave exactly where its console wave
+//! reaches it, and waits for every thread of the group, each with both its lanes; between
+//! barriers the console waves run in no order relative to each other, nor do the host waves.
+//! Inside one wave the order of the accesses is a group of one's (above). One more refusal: a
+//! per-lane region that loops and writes group memory, whose first lane would make all its
+//! turns before the second lane's first.
+//!
 //! Anything else (a wave operation inside a per-lane region, a lane ending the program inside
 //! one, group memory of several waves, a barrier there) is refused with its reason, and the
 //! program keeps its other forms.
@@ -80,6 +91,7 @@ const MEMORY: Why = "lane pairs: thread-group memory";
 const OTHER_MEMORY: Why = "lane pairs: a write to memory other than the thread group's";
 const WAIT_IN_REGION: Why = "lane pairs: a group barrier inside a per-lane branch";
 const ORDER_IN_REGION: Why = "lane pairs: a per-lane branch that reads and writes group memory";
+const LOOP_WRITES: Why = "lane pairs: a per-lane loop that writes group memory";
 const BALLOT_USE: Why = "lane pairs: a ballot read other than by its dwords";
 const REDUCTION: Why = "lane pairs: a wave reduction the pairing does not combine";
 const MALFORMED: Why = "lane pairs: the paired module is not well formed";
@@ -200,10 +212,21 @@ impl Module {
     /// the group is a single host wave, and its group memory and barriers are carried (see the
     /// module notes).
     pub fn pair_lanes(&mut self, counter: Option<(V, u32, u32)>) -> Result<(), Why> {
-        // (no group memory but the counter's)
+        self.pair_lanes_sharing(counter, false)
+    }
+
+    /// [`Module::pair_lanes`]; with `shared`, a group of several console waves (a `counter`)
+    /// keeps its own group memory and barriers under the rules of a group of one, and besides
+    /// them writes no group memory in a per-lane branch that loops (see the module notes).
+    /// `shared` changes nothing for a group of one console wave. Ported code: see NOTICE.md.
+    pub fn pair_lanes_sharing(&mut self, counter: Option<(V, u32, u32)>, shared: bool) -> Result<(), Why> {
         let own = counter.map(|c| c.0);
         let one_wave = counter.is_none();
-        if !one_wave && self.holds_group_memory_besides(own) {
+        // whose group memory and barriers are carried: a group of one console wave's, or with
+        // `shared` any group's
+        let carried = one_wave || shared;
+        // (otherwise no group memory but the counter's)
+        if !carried && self.holds_group_memory_besides(own) {
             return Err(MEMORY);
         }
         let (rpo, preds, _) = self.analyze();
@@ -332,7 +355,7 @@ impl Module {
                 let inst = &self.insts[i as usize];
                 if let Some((ptr, reads, writes)) = access(&inst.op) {
                     let group = self.space_of(ptr) == Some(GROUP_SPACE);
-                    match (one_wave, group) {
+                    match (carried, group) {
                         (false, _) if writes => return Err(MEMORY),
                         (true, false) if writes => return Err(OTHER_MEMORY),
                         _ => {}
@@ -358,7 +381,7 @@ impl Module {
                     return Err(NOT_KNOWN);
                 }
                 match code {
-                    BARRIER if !one_wave => return Err(MEMORY),
+                    BARRIER if !carried => return Err(MEMORY),
                     BARRIER if head[b].is_some() && self.barrier_waits(i) => {
                         return Err(WAIT_IN_REGION);
                     }
@@ -407,6 +430,27 @@ impl Module {
             .any(|(r, w)| r.iter().any(|x| w.iter().any(|y| y != x)))
         {
             return Err(ORDER_IN_REGION);
+        }
+        // (a group of several console waves, with `shared`: a per-lane branch that loops runs
+        // all of the first lane's turns before the second lane's first, where the console wave
+        // runs both lanes in each turn; with a write of group memory in it the order of the
+        // writes, and what one lane's turn reads of another's, would differ)
+        if !one_wave && shared {
+            let mut order = vec![usize::MAX; n];
+            for (k, &b) in rpo.iter().enumerate() {
+                order[b] = k;
+            }
+            let loops = |h: usize| {
+                (0..n).any(|x| {
+                    head[x] == Some(h)
+                        && successors(self.blocks[x].term)
+                            .iter()
+                            .any(|&s| head[s] == Some(h) && order[s] <= order[x])
+                })
+            };
+            if region_access.iter().any(|(&h, (_, w))| !w.is_empty() && loops(h)) {
+                return Err(LOOP_WRITES);
+            }
         }
         for &b in &rpo {
             for &i in self.blocks[b].phis.iter().chain(&self.blocks[b].body) {
@@ -1169,11 +1213,12 @@ mod tests {
         assert_eq!(m.pair_lanes(None), Err(OTHER_MEMORY));
     }
 
+    /// (By default: `BOGDY_WHOLE_WAVES_101` pairs it, see `shared_tests`.)
     #[test]
     fn group_memory_in_a_group_of_several_console_waves_is_refused() {
         let mut s = through_group_memory(128, BOTH);
         assert_eq!(
-            s.pair_lanes(BOTH),
+            crate::emit::passes101::with_whole_waves(false, || s.pair_lanes(BOTH)),
             Err(
                 "lane pairs: not a compute program of whole 64-lane waves, with group memory only in one wave"
             )
@@ -1215,5 +1260,528 @@ mod tests {
             m.global("more", arr, GROUP_SPACE);
         });
         assert_eq!(other_only, Err(MEMORY), "other group memory");
+    }
+}
+
+/// `BOGDY_WHOLE_WAVES_101`: lane pairs for a group of several console waves with group memory
+/// of its own ([`Module::pair_lanes_sharing`], `Shader::pair_lanes` with the switch on), and
+/// returning group memory atomics in per-lane branches. Ported code: see NOTICE.md.
+#[cfg(test)]
+mod shared_tests {
+    use super::*;
+    use crate::emit::passes101::with_whole_waves;
+    use crate::emit::shader::Shader;
+
+    const BOTH: u32 = 1 | 8;
+    /// A program barrier's mode, told apart from the counter's ([`BOTH`]).
+    const OWN: u32 = 1 | 2 | 8;
+
+    /// A compute shader of `group` console threads whose entry block writes its lane's number
+    /// to its own dword of 128 dwords of group memory, meets the group with a barrier of
+    /// [`OWN`] and reads the dword of the lane after it.
+    fn through_group_memory(group: u32) -> Shader {
+        let mut s = Shader::new(false);
+        s.threads = Some([group, 1, 1]);
+        s.wave_size = Some(64);
+        s.lds_dwords = 128;
+        let (b, i32t, void) = (s.entry, s.t.i32, s.t.void);
+        let lane = s.op(b, "waveGetLaneIndex", Attr::ReadOnly, i32t, 111, &[]);
+        let lds = s.lds();
+        let mine = s.m.element(b, lds, lane);
+        s.m.store(b, mine, lane);
+        let mode = s.m.i32(OWN);
+        s.op(b, "barrier", Attr::NoDuplicate, void, 80, &[mode]);
+        let one = s.m.i32(1);
+        let next = s.m.bin(b, Bin::Add, lane, one);
+        let theirs = s.m.element(b, lds, next);
+        s.m.load(b, theirs);
+        s.m.terminate(b, Term::Ret);
+        s
+    }
+
+    /// The instructions of block `b` in order.
+    fn ops(m: &Module, b: usize) -> Vec<Op> {
+        m.blocks[b].body.iter().map(|&i| m.insts[i as usize].op.clone()).collect()
+    }
+
+    /// The variable a pointer made by an element access points into.
+    fn base(m: &Module, ptr: V) -> Option<V> {
+        match ptr {
+            V::Inst(i) => match &m.insts[i as usize].op {
+                Op::Gep(_, base, _) => Some(*base),
+                _ => None,
+            },
+            other => Some(other),
+        }
+    }
+
+    /// The constant index of an element access.
+    fn slot(m: &Module, ptr: V) -> Option<i64> {
+        let V::Inst(i) = ptr else { return None };
+        let Op::Gep(_, _, at) = &m.insts[i as usize].op else { return None };
+        m.int_value(*at.last()?)
+    }
+
+    fn global(m: &Module, name: &str) -> Option<V> {
+        m.globals.iter().position(|g| g.name == name).map(|g| V::Global(g as u32))
+    }
+
+    fn barrier_modes(m: &Module, b: usize) -> Vec<Option<i64>> {
+        let barriers = m.blocks[b].body.iter().filter(|&&i| m.dx_code(i) == Some(BARRIER));
+        barriers
+            .map(|&i| match &m.insts[i as usize].op {
+                Op::Call(_, args) => m.int_value(args[1]),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// With the switch a group of two console waves keeps its group memory and its barrier:
+    /// each host wave holds one console wave, which takes its number from a dword of a group
+    /// variable of its own beside the program's memory, behind its own barrier, before the
+    /// program's code. Each lane stores and reads at its own address. Without the switch the
+    /// same shader is refused and left as it was.
+    #[test]
+    fn with_whole_waves_a_group_of_two_console_waves_keeps_its_group_memory() {
+        let mut s = through_group_memory(128);
+        let refused = with_whole_waves(false, || s.pair_lanes(BOTH));
+        assert_eq!(
+            refused,
+            Err("lane pairs: not a compute program of whole 64-lane waves, with group memory only in one wave")
+        );
+        assert_eq!(s.threads, Some([128, 1, 1]), "the shader is left as it was");
+        assert_eq!(s.lds_dwords, 128);
+
+        with_whole_waves(true, || s.pair_lanes(BOTH)).expect("two console waves with group memory pair");
+        assert_eq!(s.threads, Some([64, 1, 1]));
+        assert_eq!(s.wave_size, Some(32));
+        assert_eq!(s.lds_dwords, 129, "the program's 128 dwords and the counter's");
+        let (lds, pairs) = (global(&s.m, "lds").unwrap(), global(&s.m, "pairs").expect("the counter's own variable"));
+        let b = s.entry;
+        assert_eq!(
+            barrier_modes(&s.m, b),
+            vec![Some(i64::from(BOTH)), Some(i64::from(OWN))],
+            "the counter's barrier first, then the program's, kept as it is"
+        );
+        let all = ops(&s.m, b);
+        let stores: Vec<V> = all.iter().filter_map(|op| if let Op::Store(p, _) = op { Some(*p) } else { None }).collect();
+        assert_eq!(stores.len(), 3, "the counter's zero, then one store for each lane of the pair");
+        assert_eq!(base(&s.m, stores[0]), Some(pairs));
+        assert_eq!(slot(&s.m, stores[0]), Some(0));
+        assert_eq!(base(&s.m, stores[1]), Some(lds));
+        assert_eq!(base(&s.m, stores[2]), Some(lds));
+        assert_ne!(stores[1], stores[2], "each lane at its own address");
+        let loads = all.iter().filter(|op| matches!(op, Op::Load(_))).count();
+        assert_eq!(loads, 2, "each lane reads its own address");
+        let atomics: Vec<V> = all.iter().filter_map(|op| if let Op::AtomicRmw(_, p, _) = op { Some(*p) } else { None }).collect();
+        assert_eq!(atomics.len(), 1, "the counter's");
+        assert_eq!(base(&s.m, atomics[0]), Some(pairs));
+    }
+
+    /// Where the program never reaches its group memory (no array was made), the counter is
+    /// the dword after it in the one array; a program without group memory comes out as it
+    /// does without the switch.
+    #[test]
+    fn with_whole_waves_the_counter_is_the_next_dword_of_memory_never_reached() {
+        let bare = |dwords: u32| {
+            let mut s = Shader::new(false);
+            s.threads = Some([192, 1, 1]);
+            s.wave_size = Some(64);
+            s.lds_dwords = dwords;
+            let b = s.entry;
+            s.m.terminate(b, Term::Ret);
+            s
+        };
+        let mut s = bare(16);
+        with_whole_waves(true, || s.pair_lanes(BOTH)).expect("pairs");
+        assert_eq!((s.threads, s.lds_dwords), (Some([96, 1, 1]), 17));
+        assert_eq!(global(&s.m, "pairs"), None);
+        let lds = global(&s.m, "lds").expect("the array, made with the counter");
+        let stores: Vec<V> = ops(&s.m, s.entry)
+            .iter()
+            .filter_map(|op| if let Op::Store(p, _) = op { Some(*p) } else { None })
+            .collect();
+        assert_eq!(stores.len(), 1);
+        assert_eq!((base(&s.m, stores[0]), slot(&s.m, stores[0])), (Some(lds), Some(16)));
+
+        let (mut on, mut off) = (bare(0), bare(0));
+        with_whole_waves(true, || on.pair_lanes(BOTH)).expect("pairs with the switch");
+        with_whole_waves(false, || off.pair_lanes(BOTH)).expect("pairs without it");
+        assert_eq!(format!("{:?}", ops(&on.m, on.entry)), format!("{:?}", ops(&off.m, off.entry)));
+        assert_eq!((on.threads, on.wave_size, on.lds_dwords), (off.threads, off.wave_size, off.lds_dwords));
+        assert_eq!(on.m.globals.len(), off.m.globals.len());
+    }
+
+    /// A host group has 32 KiB of group memory: a program that takes all of it leaves no
+    /// dword to count its waves with.
+    #[test]
+    fn with_whole_waves_a_full_group_memory_is_refused() {
+        let full = |dwords: u32| {
+            let mut s = Shader::new(false);
+            s.threads = Some([128, 1, 1]);
+            s.wave_size = Some(64);
+            s.lds_dwords = dwords;
+            s.lds();
+            let b = s.entry;
+            s.m.terminate(b, Term::Ret);
+            s
+        };
+        let mut s = full(8192);
+        assert_eq!(
+            with_whole_waves(true, || s.pair_lanes(BOTH)),
+            Err("lane pairs: group shared memory full")
+        );
+        let mut s = full(8191);
+        with_whole_waves(true, || s.pair_lanes(BOTH)).expect("one dword left");
+        assert_eq!(s.lds_dwords, 8192);
+    }
+
+    /// A module of a group of several console waves with 128 dwords of group memory of its
+    /// own (`lds`) and the counter's variable, `body` in its entry block given `lds` and the
+    /// lane's number; paired with `shared` or not.
+    fn several_waves_with_memory(shared: bool, body: impl FnOnce(&mut Module, usize, V, V)) -> Result<(), Why> {
+        let mut m = Module::default();
+        let i32t = m.int(32);
+        let f_lane = m.dx_func("waveGetLaneIndex", Attr::ReadNone, i32t, &[]);
+        let arr = m.array(128, i32t);
+        let lds = m.global("lds", arr, GROUP_SPACE);
+        let one = m.array(1, i32t);
+        let counter = m.global("pairs", one, GROUP_SPACE);
+        let entry = m.new_block();
+        let k_lane = m.i32(WAVE_LANE_INDEX as u32);
+        let lane = m.call(entry, V::Func(f_lane), vec![k_lane]);
+        body(&mut m, entry, lds, lane);
+        m.terminate(entry, Term::Ret);
+        m.pair_lanes_sharing(Some((counter, 0, BOTH)), shared)
+    }
+
+    fn barrier(m: &mut Module, block: usize, mode: u32) {
+        let (i32t, void) = (m.int(32), m.void());
+        let f = m.dx_func("barrier", Attr::NoDuplicate, void, &[i32t]);
+        let (code, mode) = (m.i32(BARRIER as u32), m.i32(mode));
+        m.call(block, V::Func(f), vec![code, mode]);
+    }
+
+    /// Outside per-lane branches, with `shared`: a store at the lane's dword, a barrier, a read
+    /// of another lane's dword, a returning atomic whose old value is stored. Each alone is
+    /// refused without `shared`. A write to memory other than the group's stays refused.
+    #[test]
+    fn shared_carries_group_memory_and_barriers_outside_per_lane_branches() {
+        let steps: [(&str, fn(&mut Module, usize, V, V)); 4] = [
+            ("a store", |m, b, lds, lane| {
+                let p = m.element(b, lds, lane);
+                m.store(b, p, lane);
+            }),
+            ("a barrier", |m, b, _, _| barrier(m, b, OWN)),
+            ("a read", |m, b, lds, lane| {
+                let one = m.i32(1);
+                let next = m.bin(b, Bin::Add, lane, one);
+                let p = m.element(b, lds, next);
+                m.load(b, p);
+            }),
+            ("a returning atomic", |m, b, lds, lane| {
+                let zero = m.i32(0);
+                let p = m.element(b, lds, zero);
+                let old = m.atomic(b, Rmw::Add, p, lane);
+                let q = m.element(b, lds, lane);
+                m.store(b, q, old);
+            }),
+        ];
+        for (what, step) in steps {
+            assert_eq!(several_waves_with_memory(true, step), Ok(()), "{what} with shared");
+            assert_eq!(several_waves_with_memory(false, step), Err(MEMORY), "{what} without");
+        }
+        several_waves_with_memory(true, |m, b, lds, lane| {
+            for (_, step) in steps {
+                step(m, b, lds, lane);
+            }
+        })
+        .expect("all of them");
+        let own = several_waves_with_memory(true, |m, b, _, lane| {
+            let i32t = m.int(32);
+            let own = m.global("own", i32t, 0);
+            m.store(b, own, lane);
+        });
+        assert_eq!(own, Err(OTHER_MEMORY));
+    }
+
+    /// A module of one console wave with 16 dwords of group memory (`lds`): the lane's number
+    /// in its entry block.
+    struct Built {
+        m: Module,
+        lds: V,
+        lane: V,
+    }
+
+    fn console_wave() -> Built {
+        let mut m = Module::default();
+        let entry = m.new_block();
+        let i32t = m.int(32);
+        let arr = m.array(16, i32t);
+        let lds = m.global("lds", arr, GROUP_SPACE);
+        let f = m.dx_func("waveGetLaneIndex", Attr::ReadOnly, i32t, &[]);
+        let code = m.i32(WAVE_LANE_INDEX as u32);
+        let lane = m.call(entry, V::Func(f), vec![code]);
+        Built { m, lds, lane }
+    }
+
+    /// The counter of a group of several console waves, in a variable of its own; none for
+    /// a group of one.
+    fn counter(m: &mut Module, several: bool) -> Option<(V, u32, u32)> {
+        several.then(|| {
+            let i32t = m.int(32);
+            let one = m.array(1, i32t);
+            (m.global("pairs", one, GROUP_SPACE), 0, BOTH)
+        })
+    }
+
+    /// From `from`, a per-lane branch (lanes below 16, or the even lanes with `both_halves`)
+    /// around a returning atomic add on dword `dword`; behind it every lane stores what its
+    /// atomic gave (or 0) at its own dword. The join, and the atomic.
+    fn guarded_counter(b: &mut Built, from: usize, dword: u32, both_halves: bool) -> (usize, V) {
+        let m = &mut b.m;
+        let (region, join) = (m.new_block(), m.new_block());
+        let some = if both_halves {
+            let (one, zero) = (m.i32(1), m.i32(0));
+            let odd = m.bin(from, Bin::And, b.lane, one);
+            m.cmp(from, pred::EQ, odd, zero)
+        } else {
+            let k16 = m.i32(16);
+            m.cmp(from, pred::IULT, b.lane, k16)
+        };
+        m.terminate(from, Term::CondBr(some, region, join));
+        let (one, zero) = (m.i32(1), m.i32(0));
+        let at = m.i32(dword);
+        let ptr = m.element(region, b.lds, at);
+        let old = m.atomic(region, Rmw::Add, ptr, one);
+        m.terminate(region, Term::Br(join));
+        let i32t = m.int(32);
+        let seen = m.phi(join, i32t);
+        m.set_phi(seen, vec![(old, region), (zero, from)]);
+        let k8 = m.i32(8);
+        let slot = m.bin(join, Bin::Add, b.lane, k8);
+        let out = m.element(join, b.lds, slot);
+        m.store(join, out, seen);
+        (join, old)
+    }
+
+    /// The instructions on `lds` that `what` picks, in the order the blocks run, with their
+    /// blocks.
+    fn in_order(m: &Module, lds: V, what: fn(&Op) -> Option<V>) -> Vec<(u32, usize)> {
+        let (rpo, _, _) = m.analyze();
+        rpo.iter()
+            .flat_map(|&b| m.blocks[b].body.iter().map(move |&i| (i, b)))
+            .filter(|&(i, _)| what(&m.insts[i as usize].op).is_some_and(|p| base(m, p) == Some(lds)))
+            .collect()
+    }
+
+    fn atomic_ptr(op: &Op) -> Option<V> {
+        if let Op::AtomicRmw(_, p, _) = op { Some(*p) } else { None }
+    }
+
+    fn store_ptr(op: &Op) -> Option<V> {
+        if let Op::Store(p, _) = op { Some(*p) } else { None }
+    }
+
+    /// Whether instruction `of` reads `from`.
+    fn reads(m: &Module, of: V, from: V) -> bool {
+        let V::Inst(i) = of else { return false };
+        let mut hit = false;
+        for_each_operand(&m.insts[i as usize].op, |v| hit |= v == from);
+        hit
+    }
+
+    /// `v` in host lane `lane`, for what the tests build.
+    fn at_lane(m: &Module, v: V, lane: i64) -> Option<i64> {
+        if let Some(k) = m.int_value(v) {
+            return Some(k);
+        }
+        let V::Inst(i) = v else { return None };
+        if m.dx_code(i) == Some(WAVE_LANE_INDEX) {
+            return Some(lane);
+        }
+        match m.insts[i as usize].op {
+            Op::Bin(op, a, b) => {
+                let (a, b) = (at_lane(m, a, lane)?, at_lane(m, b, lane)?);
+                match op {
+                    Bin::Add => Some(a + b),
+                    Bin::And => Some(a & b),
+                    _ => None,
+                }
+            }
+            Op::Cmp(p, a, b) if p == pred::EQ => Some(i64::from(at_lane(m, a, lane)? == at_lane(m, b, lane)?)),
+            Op::Cmp(p, a, b) if p == pred::IULT => Some(i64::from(at_lane(m, a, lane)? < at_lane(m, b, lane)?)),
+            _ => None,
+        }
+    }
+
+    /// Whether host lane `lane` enters `block` from the branch before it.
+    fn entered_at(m: &Module, block: usize, lane: i64) -> Option<bool> {
+        let (_, preds, _) = m.analyze();
+        let &[from] = preds[block].as_slice() else { return None };
+        let Some(Term::CondBr(c, t, f)) = m.blocks[from].term else { return None };
+        let holds = at_lane(m, c, lane)? != 0;
+        (t != f).then_some(holds == (t == block))
+    }
+
+    /// Two returning atomics, each in a per-lane branch of its own: every console atomic runs
+    /// once per lane of the thread, the first lanes' before the second lanes', both lanes
+    /// counting on the same dword, and the second counter only after both lanes took the first
+    /// (the console wave's lane order). In a group of one wave and, with `shared`, of several.
+    #[test]
+    fn returning_lds_atomics_in_per_lane_branches_pair_in_lane_order() {
+        for several in [false, true] {
+            let mut b = console_wave();
+            let (mid, first) = guarded_counter(&mut b, 0, 2, false);
+            let (end, second) = guarded_counter(&mut b, mid, 3, false);
+            b.m.terminate(end, Term::Ret);
+            let c = counter(&mut b.m, several);
+            b.m.pair_lanes_sharing(c, true).expect("lone returning atomics in per-lane branches pair");
+
+            let atomics = in_order(&b.m, b.lds, atomic_ptr);
+            assert_eq!(atomics.len(), 4, "each console atomic runs once per lane of the thread");
+            let ids: Vec<V> = atomics.iter().map(|&(i, _)| V::Inst(i)).collect();
+            assert_eq!(ids[0], first, "the first lanes take the first counter before the second lanes");
+            assert_eq!(ids[2], second, "the second counter comes after both lanes took the first");
+            for (a, other) in [(0, 1), (2, 3)] {
+                assert_ne!(atomics[a].1, atomics[other].1, "the second lanes count in their own copy of the branch");
+                let (Some(pa), Some(pb)) =
+                    (atomic_ptr(&b.m.insts[atomics[a].0 as usize].op), atomic_ptr(&b.m.insts[atomics[other].0 as usize].op))
+                else {
+                    unreachable!()
+                };
+                assert!(slot(&b.m, pa).is_some());
+                assert_eq!(slot(&b.m, pa), slot(&b.m, pb), "both lanes count on the same dword");
+            }
+            let stores = in_order(&b.m, b.lds, store_ptr);
+            assert_eq!(stores.len(), 4, "every lane stores what its own counter gave it");
+            for (k, &(store, _)) in stores.iter().enumerate() {
+                let Op::Store(_, value) = b.m.insts[store as usize].op else { unreachable!() };
+                assert!(reads(&b.m, value, ids[k]), "store {k} reads the counter of its own lane");
+                for (other, &id) in ids.iter().enumerate().filter(|&(other, _)| other != k) {
+                    assert!(!reads(&b.m, value, id), "store {k} does not read the counter of atomic {other}");
+                }
+            }
+        }
+    }
+
+    /// A returning atomic in a branch both halves of the wave take: one copy per lane, the
+    /// first lane's first, each entered by the lanes whose condition holds, and each lane
+    /// stores what its own copy returned.
+    #[test]
+    fn a_returning_lds_atomic_both_halves_take_runs_once_in_each_lane_in_lane_order() {
+        for several in [false, true] {
+            let mut b = console_wave();
+            let (end, first) = guarded_counter(&mut b, 0, 2, true);
+            b.m.terminate(end, Term::Ret);
+            let c = counter(&mut b.m, several);
+            b.m.pair_lanes_sharing(c, true).expect("a lone returning atomic in a per-lane branch pairs");
+
+            let atomics = in_order(&b.m, b.lds, atomic_ptr);
+            assert_eq!(atomics.len(), 2, "one copy of the atomic per lane of the thread");
+            assert_eq!(V::Inst(atomics[0].0), first, "the first lane takes the counter first");
+            for lane in 0..32 {
+                let even = lane % 2 == 0;
+                assert_eq!(entered_at(&b.m, atomics[0].1, lane), Some(even), "console lane {lane}");
+                assert_eq!(entered_at(&b.m, atomics[1].1, lane), Some(even), "console lane {}", lane + 32);
+            }
+            let stores = in_order(&b.m, b.lds, store_ptr);
+            assert_eq!(stores.len(), 2, "each lane stores what its own atomic returned");
+            for (k, &(store, _)) in stores.iter().enumerate() {
+                let Op::Store(_, value) = b.m.insts[store as usize].op else { unreachable!() };
+                assert!(reads(&b.m, value, V::Inst(atomics[k].0)), "store {k} reads its own lane's atomic");
+                assert!(!reads(&b.m, value, V::Inst(atomics[1 - k].0)), "store {k} does not read the other lane's");
+            }
+        }
+    }
+
+    /// A per-lane branch around a returning atomic (or, with `read_only`, a read) on dword 2,
+    /// that goes round while what it got is below 3 with `looped`; behind it every lane stores
+    /// what it got at its own dword.
+    fn lds_access_in_a_per_lane_branch(looped: bool, read_only: bool, several: bool, shared: bool) -> Result<(), Why> {
+        let mut b = console_wave();
+        let m = &mut b.m;
+        let (body, join) = (m.new_block(), m.new_block());
+        let k16 = m.i32(16);
+        let some = m.cmp(0, pred::IULT, b.lane, k16);
+        m.terminate(0, Term::CondBr(some, body, join));
+        let (one, zero, at) = (m.i32(1), m.i32(0), m.i32(2));
+        let ptr = m.element(body, b.lds, at);
+        let got = if read_only { m.load(body, ptr) } else { m.atomic(body, Rmw::Add, ptr, one) };
+        if looped {
+            let k3 = m.i32(3);
+            let again = m.cmp(body, pred::IULT, got, k3);
+            m.terminate(body, Term::CondBr(again, body, join));
+        } else {
+            m.terminate(body, Term::Br(join));
+        }
+        let i32t = m.int(32);
+        let seen = m.phi(join, i32t);
+        m.set_phi(seen, vec![(got, body), (zero, 0)]);
+        let k8 = m.i32(8);
+        let slot = m.bin(join, Bin::Add, b.lane, k8);
+        let out = m.element(join, b.lds, slot);
+        m.store(join, out, seen);
+        m.terminate(join, Term::Ret);
+        let c = counter(&mut b.m, several);
+        b.m.pair_lanes_sharing(c, shared)
+    }
+
+    /// With `shared`, a group of several console waves: a per-lane branch that loops runs all
+    /// of the first lane's turns before the second lane's first, so one that writes group
+    /// memory is refused; one that only reads it, or a branch that does not loop, pairs. A
+    /// group of one console wave is paired as without `shared`.
+    #[test]
+    fn a_per_lane_loop_that_writes_group_memory_is_refused_in_a_group_of_several_waves() {
+        assert_eq!(lds_access_in_a_per_lane_branch(false, false, true, true), Ok(()));
+        assert_eq!(lds_access_in_a_per_lane_branch(true, false, true, true), Err(LOOP_WRITES));
+        assert_eq!(lds_access_in_a_per_lane_branch(true, true, true, true), Ok(()), "a read alone");
+        assert_eq!(lds_access_in_a_per_lane_branch(false, true, true, true), Ok(()));
+        for looped in [false, true] {
+            for read_only in [false, true] {
+                assert_eq!(
+                    lds_access_in_a_per_lane_branch(looped, read_only, false, true),
+                    lds_access_in_a_per_lane_branch(looped, read_only, false, false),
+                    "one wave: looped {looped}, read only {read_only}"
+                );
+            }
+        }
+        // without `shared` a group of several waves keeps no group memory of its own
+        assert_eq!(lds_access_in_a_per_lane_branch(false, true, true, false), Err(MEMORY));
+    }
+
+    /// The refusals of a group of one console wave stand for a group of several with `shared`:
+    /// a barrier that waits inside a per-lane branch, and a per-lane branch that reads and
+    /// writes group memory in different instructions.
+    #[test]
+    fn shared_keeps_the_refusals_of_a_group_of_one() {
+        let mut b = console_wave();
+        let m = &mut b.m;
+        let (region, join) = (m.new_block(), m.new_block());
+        let k16 = m.i32(16);
+        let some = m.cmp(0, pred::IULT, b.lane, k16);
+        m.terminate(0, Term::CondBr(some, region, join));
+        barrier(m, region, BOTH);
+        m.terminate(region, Term::Br(join));
+        m.terminate(join, Term::Ret);
+        let c = counter(&mut b.m, true);
+        assert_eq!(b.m.pair_lanes_sharing(c, true), Err(WAIT_IN_REGION));
+
+        let mut b = console_wave();
+        let m = &mut b.m;
+        let (region, join) = (m.new_block(), m.new_block());
+        let k16 = m.i32(16);
+        let some = m.cmp(0, pred::IULT, b.lane, k16);
+        m.terminate(0, Term::CondBr(some, region, join));
+        let mine = m.element(region, b.lds, b.lane);
+        m.store(region, mine, b.lane);
+        let one = m.i32(1);
+        let next = m.bin(region, Bin::Add, b.lane, one);
+        let theirs = m.element(region, b.lds, next);
+        m.load(region, theirs);
+        m.terminate(region, Term::Br(join));
+        m.terminate(join, Term::Ret);
+        let c = counter(&mut b.m, true);
+        assert_eq!(b.m.pair_lanes_sharing(c, true), Err(ORDER_IN_REGION));
     }
 }

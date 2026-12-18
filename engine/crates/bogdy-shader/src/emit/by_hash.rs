@@ -19,7 +19,8 @@
 //!   data): the 16 hex digits whose first 8 the `translate` tool prints as `~code` beside a
 //!   container's `#hash`.
 //!
-//! - Rules by the program's own hash ([`Rule`], [`WHOLE`], [`IDLE_LDS_READS`], and the
+//! - Rules by the program's own hash ([`Rule`], [`WHOLE`], [`WHOLE_101`] with its switch,
+//!   [`IDLE_LDS_READS`], and the
 //!   lowering lists [`ALIKE`], [`HALF_WAVE_LDS`], [`BATCHED_LANE_READS`], [`COUNTED_VIEWS`],
 //!   [`CHOSEN_SAMPLERS`], [`OWN_BARRIERS`], [`ORDERED_VIEWS`], [`EXCHANGED_ADDS`],
 //!   [`STRIPPED_GONE`]): a
@@ -355,6 +356,12 @@ pub(super) enum Rule {
 
 const WHOLE: &[(u64, Rule)] = include!("by_hash/whole.rs");
 
+/// More programs with a [`Rule`], consulted only with `BOGDY_WHOLE_WAVES_101` on
+/// (`passes101::whole_waves`), after [`WHOLE`] and naming none of its programs: with the switch
+/// off each of them has no rule, as before, and its translation and its rules' digest
+/// ([`rules_for`]) stay what they were. Ported code: see NOTICE.md.
+const WHOLE_101: &[(u64, Rule)] = include!("by_hash/whole_101.rs");
+
 /// Programs whose LDS reads stay inside the group's memory in the lanes outside EXEC
 /// (`lower::with_idle_lds_reads`). Each of them runs on a host of 32-lane waves in a form that
 /// leaves skips or early-outs out, so that every lane walks to the group barriers its LDS
@@ -578,7 +585,8 @@ pub(super) fn rule(c: &Container) -> Option<Rule> {
 }
 
 fn rule_of(h: u64) -> Option<Rule> {
-    WHOLE.iter().find(|e| e.0 == h).map(|e| e.1)
+    let of = |table: &[(u64, Rule)]| table.iter().find(|e| e.0 == h).map(|e| e.1);
+    of(WHOLE).or_else(|| of(WHOLE_101).filter(|_| super::passes101::whole_waves()))
 }
 
 // CS_TemporalResolve2_Water. Adapted from TibixDev, iceboerg00/bogdy-amd #720
@@ -916,9 +924,12 @@ mod loops_open_tests {
 
     #[test]
     fn tables_name_each_program_once() {
-        let tables: [(&str, Vec<u64>); 14] = [
+        let tables: [(&str, Vec<u64>); 16] = [
             ("TABLE", TABLE.iter().map(|e| e.0).collect()),
             ("WHOLE", WHOLE.iter().map(|e| e.0).collect()),
+            ("WHOLE_101", WHOLE_101.iter().map(|e| e.0).collect()),
+            // (one program, one rule: the switch adds rules, never a second one)
+            ("WHOLE and WHOLE_101", WHOLE.iter().chain(WHOLE_101).map(|e| e.0).collect()),
             ("OWN_BARRIERS", OWN_BARRIERS.iter().map(|e| e.0).collect()),
             ("IDLE_LDS_READS", IDLE_LDS_READS.to_vec()),
             ("ALIKE", ALIKE.to_vec()),
@@ -953,6 +964,44 @@ mod loops_open_tests {
         assert!(!lowering_of(0xfd67_a8f1_ed9d_bd53).bounded_scalar_reads);
         assert_eq!(BOUNDED_SCALAR_READS.len(), 2);
     }
+
+    /// The 18 programs of `BOGDY_WHOLE_WAVES_101` (15 lane pairs, 3 wave-wide with made
+    /// first-lane reads) have their rule with the switch on and none with it off; the programs
+    /// of [`WHOLE`] keep theirs either way, and a program in no table has none either way.
+    #[test]
+    fn whole_101_rules_apply_only_with_their_switch() {
+        use super::super::passes101::with_whole_waves;
+        let pairs = [
+            0x0c02_8454_b585_43f0, 0x191e_caed_66ee_a3b1, 0x2809_db6c_31de_483d,
+            0x2889_c213_28c6_9e58, 0x369c_be90_6ea7_2764, 0x5567_9a05_4764_9d0b,
+            0x5dc3_b259_8662_2949, 0x89d0_8e56_1897_d4e5, 0x9d1d_228b_02e5_6a96,
+            0xa64f_464c_720e_baed, 0xa929_1095_52ce_1e84, 0xbad0_1f53_f532_48e5,
+            0xe75a_b410_050a_e3e0, 0xf0c9_1b4d_2578_f5bf, 0xfd46_5200_3220_8bed,
+        ];
+        let made = [0x926c_46ba_b3b8_6bd6, 0xc9da_71da_40af_2e28, 0xdf3c_f10a_274e_26ca];
+        let expected: Vec<(u64, Rule)> = pairs
+            .iter()
+            .map(|&h| (h, Rule::LanePairs))
+            .chain(made.iter().map(|&h| (h, Rule::WaveWideMade)))
+            .collect();
+        let mut table = WHOLE_101.to_vec();
+        table.sort_unstable_by_key(|e| e.0);
+        let mut sorted = expected.clone();
+        sorted.sort_unstable_by_key(|e| e.0);
+        assert_eq!(table, sorted, "WHOLE_101 holds the 18 programs and nothing else");
+        for (h, rule) in expected {
+            assert_eq!(with_whole_waves(false, || rule_of(h)), None, "{h:016x} off");
+            assert_eq!(with_whole_waves(true, || rule_of(h)), Some(rule), "{h:016x} on");
+        }
+        for &(h, rule) in WHOLE {
+            for on in [false, true] {
+                assert_eq!(with_whole_waves(on, || rule_of(h)), Some(rule), "{h:016x} {on}");
+            }
+        }
+        for on in [false, true] {
+            assert_eq!(with_whole_waves(on, || rule_of(0x0123_4567_89ab_cdef)), None);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -971,11 +1020,12 @@ mod tiled_shadow_tests {
             assert_eq!(super::rule_of(h), Some(super::Rule::LanePairs), "{h:016x}");
             assert!(stripped_gone_of(h), "missing guarded fallback: {h:016x}");
         }
-        // The six #432 routes, plus the translated fallback for plain Cascades.
+        // The six #432 routes, plus the translated fallback for plain Cascades (by default:
+        // `BOGDY_WHOLE_WAVES_101` pairs the plain one, `WHOLE_101`).
         for h in [0xf133e35efed2a48a, 0x20b78ee12ecdb57d, 0xce79e9eba7ae0348,
                   0xfa0bd10a35bfef3c, 0x922e1d0ee1e19a85, 0xbe6ce5d849d51127,
                   0x191ecaed66eea3b1] {
-            assert_eq!(super::rule_of(h), None, "{h:016x}");
+            assert_eq!(super::super::passes101::with_whole_waves(false, || super::rule_of(h)), None, "{h:016x}");
             assert!(stripped_gone_of(h), "missing guarded form: {h:016x}");
         }
     }

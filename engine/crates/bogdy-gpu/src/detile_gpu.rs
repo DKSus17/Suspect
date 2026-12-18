@@ -98,7 +98,7 @@ fn arena_limit_for(tight: bool, figures: Option<(crate::cardmem::Figures, u64)>)
         Some((f, _)) if f.budget != 0 && f.used > f.target() => {
             if tight { 1 } else { 2 }
         }
-        Some((f, threshold)) if tight && f.used > threshold => 2,
+        Some((f, threshold)) if tight && f.budget != 0 && f.used > threshold => 2,
         _ => {
             if tight {
                 SCRATCH_ARENAS_TIGHT
@@ -297,6 +297,42 @@ pub(crate) fn enabled() -> bool {
     *ON.get_or_init(|| crate::enabled_by_default("BOGDY_GPU_DETILE"))
 }
 
+/// A scratch arena of `size` bytes: cut from the card heaps in the grown
+/// pool, else a buffer of its own.
+fn make_scratch(size: u64) -> Option<ID3D12Resource> {
+    let host = crate::host::host()?;
+    if !grown_pool() {
+        return host.uav_buffer(Pool::Streamed, size);
+    }
+    crate::heaps::buffer(
+        &host.device,
+        crate::heaps::Kind::Card,
+        Pool::Streamed,
+        size,
+        D3D12_RESOURCE_STATE_COMMON,
+        D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+    )
+    .or_else(|| host.uav_buffer(Pool::Streamed, size))
+}
+
+/// Before the title starts, the host device made (from VODKA 3f1f5ef): the
+/// detile pass compiled and one scratch arena made, idle, so that the first
+/// mips detiled on the card make neither in the middle of a frame. A whole
+/// arena's reservation never takes room of an active one; let go at once, it
+/// leaves the arena idle for the first mip (`trim_idle` keeps one).
+/// `BOGDY_DETILE_PREWARM`, default on; nothing with the card over budget.
+pub(crate) fn prewarm() {
+    static ON: OnceLock<bool> = OnceLock::new();
+    if !crate::perf_flags::env_bool(&ON, "BOGDY_DETILE_PREWARM", "detile pass and scratch made before the title starts")
+        || !enabled()
+        || crate::cardmem::figures().is_some_and(|f| f.over_budget())
+        || pass().is_none()
+    {
+        return;
+    }
+    drop(output_buffer_in(&SCRATCH, scratch_bytes(), crate::frame::current(), 1, make_scratch));
+}
+
 /// The source upload and scratch output must live until the mip send finishes.
 #[derive(Clone)]
 pub(crate) struct Prepared {
@@ -328,7 +364,6 @@ pub(crate) fn prepare(
     if !enabled() || !supports(layout, mip) || pass().is_none() || source.len() > u32::MAX as usize {
         return None;
     }
-    let host = crate::host::host()?;
     let params = parameters(layout, mip, footprint.Footprint.RowPitch)?;
     // The last row may omit trailing pitch padding. Check the shader's
     // actual stores against the same footprint we reserve and later copy.
@@ -338,20 +373,7 @@ pub(crate) fn prepare(
     if row > pitch || last.checked_add(row)? > output_bytes {
         return None;
     }
-    let (output, output_at, scratch) = output_buffer(output_bytes, |size| {
-        if !grown_pool() {
-            return host.uav_buffer(Pool::Streamed, size);
-        }
-        crate::heaps::buffer(
-            &host.device,
-            crate::heaps::Kind::Card,
-            Pool::Streamed,
-            size,
-            D3D12_RESOURCE_STATE_COMMON,
-            D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
-        )
-        .or_else(|| host.uav_buffer(Pool::Streamed, size))
-    })?;
+    let (output, output_at, scratch) = output_buffer(output_bytes, make_scratch)?;
     let (raw, raw_at, data) = crate::texevents::upload_memory(source.len() as u64)?;
     // SAFETY: upload_memory maps at least source.len() writable bytes at data.
     unsafe { std::ptr::copy_nonoverlapping(source.as_ptr(), data, source.len()) };
@@ -721,6 +743,10 @@ mod tests {
         let threshold = crate::cardmem::compaction_threshold_for(f, true);
         assert_eq!(arena_limit_for(false, Some((f, threshold))), SCRATCH_ARENAS_MAX);
         assert_eq!(arena_limit_for(true, Some((f, threshold))), SCRATCH_ARENAS_TIGHT);
+        // VODKA 19c68e6: a zero budget gives no pressure.
+        let invalid = Figures { budget: 0, system: 0, ..f };
+        assert_eq!(arena_limit_for(true, Some((invalid, 0))), SCRATCH_ARENAS_TIGHT);
+        assert_eq!(arena_limit_for(false, Some((invalid, 0))), SCRATCH_ARENAS_MAX);
         assert_eq!(arena_limit_for(true, Some((Figures { used: threshold + 1, ..f }, threshold))), 2);
         assert_eq!(arena_limit_for(true, Some((Figures { used: f.target() + 1, ..f }, threshold))), 1);
         assert_eq!(arena_limit_for(false, Some((Figures { used: f.target() + 1, ..f }, threshold))), 2);

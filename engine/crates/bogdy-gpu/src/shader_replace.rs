@@ -179,7 +179,33 @@ const SHADOW: ReplacementKey = (ReplacementHash(0x191e_caed_66ee_a3b1), "compute
 // set that carries it stays readable.
 const FACE_RIG: ReplacementKey = (ReplacementHash(0x0aa7_9340_9479_4dbf), "compute");
 
-// #939 (ly05010419, upstream #5603): only bypass the Blackwell workaround
+// The projected decals' four programs (classification and resolve, each
+// Scalarized and Vectorized). LARP More Better leaves them out on NVIDIA
+// (stripes on car paint, specks, blocky tyre marks); VODKA and LARP keep
+// them. `BOGDY_DECAL_REPLACE=off` leaves them out here too, for an A/B on
+// the white specks testers see on blood decals: the translation of the
+// title's program is used instead. Not runtime only: the pipelines of these
+// four programs are made again when it changes (the warm manifest follows
+// [`Replacements::identity`]).
+const DECALS: [ReplacementKey; 4] = [
+    (ReplacementHash(0x1f1f_bd86_759b_3da2), "compute"), // CS_ProjDecalReduceClassification_Scalarized
+    (ReplacementHash(0xb968_8048_2a17_f632), "compute"), // CS_ProjDecalReduceClassification_Vectorized
+    (ReplacementHash(0xc418_3d3c_bee2_8e8e), "compute"), // CS_ProjDecalResolve_Vectorized
+    (ReplacementHash(0xe4a9_f58e_3acf_cf7b), "compute"), // CS_ProjDecalResolve_Scalarized
+];
+
+/// `BOGDY_DECAL_REPLACE`: `on` (unset: as before) or `off` ([`DECALS`]).
+fn decals_replaced() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let off = bogdy_core::switch::word("BOGDY_DECAL_REPLACE", &["on", "off"]) == Some("off");
+        if off {
+            tracing::info!("shader replacements: the four projected-decal programs left out (BOGDY_DECAL_REPLACE=off)");
+        }
+        !off
+    })
+}
+
 // #939 (ly05010419, upstream #5603): only bypass the Blackwell workaround
 // for the known structured -O3 build (DXC 1.8.2502.11, cs_6_6, -Qstrip_reflect).
 // load() validates the container and recalculates this digest. Older packs,
@@ -291,7 +317,7 @@ impl Replacements {
     /// must agree. A missing or refused sidecar never falls back to -O3.
     fn active(&self, key: ReplacementKey, use_od: bool) -> Option<&File> {
         let base = self.files.get(&key)?;
-        if key == FACE_RIG {
+        if key == FACE_RIG || (DECALS.contains(&key) && !decals_replaced()) {
             return None;
         }
         if !self.needs_sidecar(key, use_od) {

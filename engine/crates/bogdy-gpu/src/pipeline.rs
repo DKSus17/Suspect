@@ -366,7 +366,7 @@ impl Shader {
                             made,
                             left,
                             "console waves in two host waves: LDS meetings made, and left out where no LDS write lies \
-                             since they met"
+                             since they met (with BOGDY_LDS_JOIN also where nothing since needs them)"
                         );
                     }
                     t.store_dxil();
@@ -1232,6 +1232,7 @@ pub(crate) mod host;
 pub(crate) mod samplers;
 mod make;
 mod manifest;
+mod roots;
 
 pub use host::compiler_guard::with_offline_shader;
 
@@ -1266,6 +1267,18 @@ pub fn prepare_offline(progress: impl Fn(u64, u64)) -> Result<Prepared, String> 
 
 pub fn use_pipeline_cache(dir: std::path::PathBuf) {
     blobs::use_pipeline_cache(dir);
+}
+
+/// The pipelines' cache folder, once given ([`use_pipeline_cache`]): other
+/// lists of the runs are kept beside the blobs (`crate::drivercache`).
+pub(crate) fn cache_dir() -> Option<&'static std::path::PathBuf> {
+    blobs::dir()
+}
+
+/// The title's root signatures are made in the same order in every run
+/// (`roots`, `BOGDY_ROOT_ORDER`): for the start's line of what is on.
+pub(crate) fn root_order() -> bool {
+    roots::on()
 }
 
 /// The title's watchdog heartbeat is at `at` (`bogdy_loader::watchdog_heartbeat`):
@@ -1507,7 +1520,8 @@ pub(crate) fn lds_meetings_report() {
     tracing::debug!(
         "compute programs whose console waves are two host waves meeting around their LDS accesses: {} \
          translated since the start, {} meetings made in them and {} left out where no LDS write lies since \
-         they met (each named in a line \"console waves in two host waves\")",
+         they met, with BOGDY_LDS_JOIN also where nothing since needs them (each named in a line \"console \
+         waves in two host waves\")",
         LDS_MEETINGS[0].load(Relaxed),
         LDS_MEETINGS[1].load(Relaxed),
         LDS_MEETINGS[2].load(Relaxed)

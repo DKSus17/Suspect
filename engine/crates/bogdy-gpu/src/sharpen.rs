@@ -703,6 +703,7 @@ pub(crate) fn record_from(
     list.keep(src);
     state.after_foreign(list);
     PASSES.fetch_add(1, Relaxed);
+    crate::running::saw(crate::running::Work::Sharpened);
 }
 
 impl Pass {
@@ -785,6 +786,29 @@ pub fn status() -> String {
         crate::dlss::FSR => text("status.sharpen_fsr").to_owned(),
         _ => text("status.sharpen_none").to_owned(),
     }
+}
+
+/// How sharpening stands this moment ([`crate::running`]): the layer's filter
+/// where it ran lately on DLSS's picture, FSR's own where FSR upscales.
+pub(crate) fn standing() -> crate::running::State {
+    use crate::running::{State, Work, recent};
+    use bogdy_core::i18n::text;
+    let strength = strength();
+    if strength <= 0.0 {
+        return State::Off;
+    }
+    if GIVEN_UP.get().is_some() {
+        return State::Held(text("running.why.stopped").to_owned());
+    }
+    let why = match crate::dlss::in_use() {
+        "dlss" if recent(Work::Sharpened) => return State::On(format!("{}  \u{00B7}  {strength:.1}", mode().label())),
+        // FSR sharpens inside its own dispatch (`crate::fsr`).
+        "fsr" if recent(Work::Upscaled) => return State::On(format!("FSR RCAS  \u{00B7}  {strength:.1}")),
+        "dlss" | "fsr" => "running.why.no_frames",
+        "xess" => "running.why.sharpen_xess",
+        _ => "running.why.sharpen_own",
+    };
+    State::Held(text(why).to_owned())
 }
 
 /// The report's line (diagnostics builds), once DLSS has evaluated.

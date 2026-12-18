@@ -87,6 +87,28 @@ pub fn installed(home: &Home) -> Vec<Installed> {
     out
 }
 
+/// The installed version a benchmark side names ([`crate::bench::Variant::engine`]): the
+/// latest installed (by when) of the tag itself and the tags that begin with it and a dash.
+/// So "v1.0.1" is the second build "v1.0.1-local-283ec7ed", installed after the first one
+/// tagged "v1.0.1"; "=v1.0.1" is that very tag only. `None` when none matches: a benchmark
+/// never falls back to another version, as [`chosen`] does for a normal start.
+pub fn named(home: &Home, want: &str) -> Option<Installed> {
+    named_in(installed(home), want)
+}
+
+fn named_in(all: Vec<Installed>, want: &str) -> Option<Installed> {
+    if let Some(exact) = want.strip_prefix('=') {
+        return all.into_iter().find(|i| !exact.is_empty() && i.tag == exact);
+    }
+    if want.is_empty() {
+        return None;
+    }
+    let prefix = format!("{want}-");
+    all.into_iter()
+        .filter(|i| i.tag == want || i.tag.starts_with(&prefix))
+        .max_by(|a, b| a.installed.cmp(&b.installed).then_with(|| a.tag.cmp(&b.tag)))
+}
+
 /// The version to play: the chosen one, else the newest installed.
 pub fn chosen(home: &Home, cfg: &Config) -> Option<Installed> {
     let mut all = installed(home);
@@ -105,10 +127,18 @@ pub struct Experiment {
     pub values: &'static [&'static str],
     /// What it is for: "fps", "stutter", "vram" or "stability".
     pub aim: &'static str,
+    /// The first engine version that reads it ("": every one). An older engine is not given it: one
+    /// it does not know would rename its list of ready pipelines and make it prepare them all again.
+    pub since: &'static str,
 }
 
 const fn x(key: &'static str, values: &'static [&'static str], aim: &'static str) -> Experiment {
-    Experiment { key, values, aim }
+    Experiment { key, values, aim, since: "" }
+}
+
+/// One that engine 1.0.1 brought.
+const fn x101(key: &'static str, values: &'static [&'static str], aim: &'static str) -> Experiment {
+    Experiment { key, values, aim, since: "1.0.1" }
 }
 
 /// Every one off unless the player turns it on; each documented in `engine/docs/environment-variables.md`
@@ -133,11 +163,82 @@ pub const EXPERIMENTS: &[Experiment] = &[
     x("BOGDY_NV_HOLD_FREED_VIEWS", &["1"], "stability"),
     x("BOGDY_NV_WINDOW_WAIT", &["1"], "stability"),
     x("BOGDY_ASYNC_COMPUTE", &["0"], "stability"),
+    // Engine 1.0.1: the translator's exact passes (their shaders prepared apart) and the levers for 8 GB cards.
+    x101("BOGDY_SHADER_PACK_101", &["1"], "fps"),
+    x101("BOGDY_STREAM_BUDGET_FIFTHS", &["1"], "vram"),
+    x101("BOGDY_COMPACT_TIGHT", &["1"], "vram"),
+    x101("BOGDY_KEPT_MIPS_TIGHT", &["1"], "vram"),
+    x101("BOGDY_UPLOAD_SPARES_TWO", &["1"], "vram"),
+    x101("BOGDY_DSTORAGE_FEW_WORKERS", &["1"], "vram"),
+    x101("BOGDY_DSTORAGE_IO_HINT", &["1"], "vram"),
 ];
 
 pub fn experiment_ok(key: &str, value: &str) -> bool {
     EXPERIMENTS.iter().any(|e| e.key == key && e.values.contains(&value))
 }
+
+/// Whether an engine of `version` is given `key`: anything but an experiment newer than it.
+pub fn given_to(key: &str, version: &str) -> bool {
+    EXPERIMENTS.iter().find(|e| e.key == key).is_none_or(|e| e.since.is_empty() || version_key(version) >= version_key(e.since))
+}
+
+/// The performance profiles: named sets of the engine 1.0.1 experiments, chosen on the performance page
+/// (they set those experiments and no other) or compared on the benchmark page. "current" is none of
+/// them, the default: the engine's own settings, with every CPU optimisation it has on.
+pub const PROFILES: &[(&str, &[(&str, &str)])] = &[
+    ("current", &[]),
+    ("shader_pack", &[("BOGDY_SHADER_PACK_101", "1")]),
+    ("vram8", VRAM8),
+    (
+        "max",
+        &[
+            ("BOGDY_SHADER_PACK_101", "1"),
+            ("BOGDY_STREAM_BUDGET_FIFTHS", "1"),
+            ("BOGDY_COMPACT_TIGHT", "1"),
+            ("BOGDY_KEPT_MIPS_TIGHT", "1"),
+            ("BOGDY_UPLOAD_SPARES_TWO", "1"),
+            ("BOGDY_DSTORAGE_FEW_WORKERS", "1"),
+            ("BOGDY_DSTORAGE_IO_HINT", "1"),
+        ],
+    ),
+];
+
+/// The six levers for 8 GB cards.
+const VRAM8: &[(&str, &str)] = &[
+    ("BOGDY_STREAM_BUDGET_FIFTHS", "1"),
+    ("BOGDY_COMPACT_TIGHT", "1"),
+    ("BOGDY_KEPT_MIPS_TIGHT", "1"),
+    ("BOGDY_UPLOAD_SPARES_TWO", "1"),
+    ("BOGDY_DSTORAGE_FEW_WORKERS", "1"),
+    ("BOGDY_DSTORAGE_IO_HINT", "1"),
+];
+
+/// Switches that change what the shaders are translated into (the engine's `bogdy_shader::SWITCHES`, the
+/// same list): set, the engine prepares its own pipelines, so the launcher prepares them before the game
+/// (a benchmark run included) and not on the loading screen.
+const TRANSLATION_SWITCHES: &[&str] = &[
+    "BOGDY_BOUNDED_LOOPS",
+    "BOGDY_CMP_SAMPLER_FIX",
+    "BOGDY_COHERENT_VIEWS",
+    "BOGDY_F16_NATIVE",
+    "BOGDY_INTERP_HIGH_HALF",
+    "BOGDY_LDS_JOIN",
+    "BOGDY_LOOP_REPORT",
+    "BOGDY_LOOP_SHAPE",
+    "BOGDY_LOOP_SHAPE_DEMOTE",
+    "BOGDY_LOOP_SHAPE_OFF",
+    "BOGDY_MESH_EDGE_FLAGS",
+    "BOGDY_MESH_EXACT",
+    "BOGDY_MESH_FOLD",
+    "BOGDY_NO_LIVE_QUADS",
+    "BOGDY_SHADER_D2",
+    "BOGDY_SHADER_LOOP_LIMIT",
+    "BOGDY_SHADER_OPT",
+    "BOGDY_SHADER_PACK_101",
+    "BOGDY_SHADER_SINK_LCA",
+    "BOGDY_SMEM_VEC",
+    "BOGDY_WHOLE_WAVES_101",
+];
 
 // ---- the start's environment ----
 
@@ -154,6 +255,11 @@ pub struct Extra {
     pub real_frames: bool,
     /// What the session is noted under ("" for a normal one).
     pub label: String,
+    /// A benchmark run: the SHA-256 its engine's executable must have, the build its plan
+    /// was fixed to ([`crate::bench::pin`]); "" for any other start. With it the version
+    /// is the chosen tag or none, the executable is read again before the start, and the
+    /// session is noted with what was read.
+    pub exe_sha256: String,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -215,13 +321,47 @@ pub fn output_size(chosen: Option<&str>, picture: &str, ini: &str) -> Option<(St
     size.map(|s| (s, picked))
 }
 
+/// The picture profile a start plays with: the one chosen here, else the game file's.
+fn shown_picture(cfg: &Config, ini: &str) -> String {
+    let picture = if crate::options::PICTURES.contains(&cfg.picture.as_str()) { cfg.picture.clone() } else { String::new() };
+    if picture.is_empty() {
+        saved_setting(ini, "picture_mode").unwrap_or_default()
+    } else {
+        picture
+    }
+}
+
+/// AMD's FidelityFX runtime is in the engine `version` (`fsr\`, where `BOGDY_FSR_PATH` points): what
+/// generates the frames, at 2x, where NVIDIA's generation is not there.
+pub fn fsr_runtime(version: &Path) -> bool {
+    version.join("fsr").join("amd_fidelityfx_loader_dx12.dll").is_file()
+}
+
+/// The output size the next start uses and whether it is the player's own pick, as [`plan`] puts it.
+pub fn start_size(home: &Home, cfg: &Config) -> Option<(String, bool)> {
+    let ini = std::fs::read_to_string(ini_path(home)).unwrap_or_default();
+    let chosen = cfg.options.get(crate::options::RESOLUTION).filter(|v| crate::options::known(crate::options::RESOLUTION, v));
+    output_size(chosen.map(String::as_str), &shown_picture(cfg, &ini), &ini)
+}
+
 /// The values of one gentle run: nothing of them is written to the player's settings.
 const SAFE_ROWS: [(&str, &str); 6] =
     [("frame_generation", "off"), ("upscaler_mode", "performance"), ("ray_tracing", "off"), ("ray_reconstruction", "off"), ("texture_detail", "1 level down"), ("reflex", "off")];
 
 /// Puts this start together. Nothing is written and nothing started.
 pub fn plan(home: &Home, cfg: &Config, pc: &Pc, extra: &Extra) -> Result<Start, String> {
-    let version = chosen(home, cfg).ok_or("no_engine")?;
+    let mut version = chosen(home, cfg).ok_or("no_engine")?;
+    if !extra.exe_sha256.is_empty() {
+        // A benchmark run: exactly the build its plan was fixed to, never the newest instead.
+        if version.tag != cfg.selected {
+            return Err("bench_engine_missing".into());
+        }
+        let read = crate::update::sha256_file(&home.versions().join(&version.tag).join(ENGINE_EXE))?;
+        if !read.eq_ignore_ascii_case(&extra.exe_sha256) {
+            return Err("bench_engine_changed".into());
+        }
+        version.exe_sha256 = read;
+    }
     if !cfg.game_ok() {
         return Err("no_game".into());
     }
@@ -241,7 +381,7 @@ pub fn plan(home: &Home, cfg: &Config, pc: &Pc, extra: &Extra) -> Result<Start, 
     set("BOGDY_DLSS_PATH", root.join("dlss").display().to_string());
     // With the player's data: beside the program it would go with each version.
     set("BOGDY_MNK_BINDINGS", home.data().join("bindings.ini").display().to_string());
-    set("BOGDY_PROMPTS", "auto".into());
+    // No BOGDY_PROMPTS: with it the engine never used the icons chosen in F10 (bindings.ini).
     set("BOGDY_PRELOAD_THREADS", "max".into());
     // The engine takes the NVIDIA card of its own accord; with two of them, the one picked here.
     if let Some(card) = pc.card.as_ref().filter(|_| pc.others.iter().any(|o| o.vendor == crate::gpu::NVIDIA)) {
@@ -253,7 +393,7 @@ pub fn plan(home: &Home, cfg: &Config, pc: &Pc, extra: &Extra) -> Result<Start, 
         set("VICTORY_PICTURE_MODE", picture.clone());
         settings.insert("picture".into(), picture.clone());
     }
-    let shown = if picture.is_empty() { saved_setting(&ini, "picture_mode").unwrap_or_default() } else { picture.clone() };
+    let shown = shown_picture(cfg, &ini);
     let console = picture_of(&shown).map_or("series-s", |p| p.0);
 
     let (size, rows) = crate::options::plan(&cfg.options, &pc.features);
@@ -267,8 +407,27 @@ pub fn plan(home: &Home, cfg: &Config, pc: &Pc, extra: &Extra) -> Result<Start, 
         set("BOGDY_RESOLUTION", v);
         set("VICTORY_RESOLUTION_SOURCE", if picked { "picked" } else { "default" }.into());
     }
-    let wide = saved_setting(&ini, "ultrawide").filter(|v| matches!(v.as_str(), "on" | "off"));
+    // The choice made here, else the game file's (left at default: auto). Read by the engine before
+    // anything else, to patch the title for its picture's shape. Not `BOGDY_ULTRAWIDE`, which would
+    // fix the row in the game menu: the choice goes in `VICTORY_F10_START` too, so a change in the
+    // menu comes back here (`agree.rs`).
+    let ultrawide = crate::options::ULTRAWIDE;
+    let wide = cfg.options.get(ultrawide).filter(|v| crate::options::known(ultrawide, v)).cloned();
+    let wide = wide.or_else(|| saved_setting(&ini, ultrawide).filter(|v| matches!(v.as_str(), "on" | "off")));
     set("VICTORY_ULTRAWIDE", wide.unwrap_or_else(|| "auto".into()));
+    // Add-ons whose own package is in the player's game files (`addons.rs`); no licence is checked.
+    let addons = crate::addons::look(Path::new(&cfg.game_dir));
+    if let Some(ids) = crate::addons::owned(&addons) {
+        settings.insert("addons".into(), ids.clone());
+        set("BOGDY_OWNED", ids);
+    }
+    // The player's own MFG Unlocker, only while it is still a `.dll` file that is there
+    // (`unlocker.rs`), and not in a gentle run, which generates nothing. The session notes that it
+    // was on, not where it is.
+    if let Some(dll) = crate::unlocker::usable(&cfg.mfg_unlocker).ok().filter(|_| !extra.safe) {
+        settings.insert("mfg_unlocker".into(), "on".into());
+        set(crate::unlocker::ENV, dll.display().to_string());
+    }
 
     let mut rows: Vec<String> = rows.map(|r| r.split(';').map(str::to_string).collect()).unwrap_or_default();
     // After the player's own choice of the row, which still goes: the engine takes the last one, and
@@ -304,7 +463,7 @@ pub fn plan(home: &Home, cfg: &Config, pc: &Pc, extra: &Extra) -> Result<Start, 
     for (k, v) in memory.env {
         set(&k, v);
     }
-    for (k, v) in cfg.experiments.iter().filter(|(k, v)| !extra.safe && experiment_ok(k, v)) {
+    for (k, v) in cfg.experiments.iter().filter(|(k, v)| !extra.safe && experiment_ok(k, v) && given_to(k, &version.version)) {
         settings.insert(k.clone(), v.clone());
         set(k, v.clone());
     }
@@ -314,11 +473,22 @@ pub fn plan(home: &Home, cfg: &Config, pc: &Pc, extra: &Extra) -> Result<Start, 
         set("BOGDY_NV_VRAM_GUARD", "1".into());
         settings.insert("safe".into(), "1".into());
     }
+    // An empty value takes the switch out of this run (a benchmark side that is not given a profile the
+    // player chose): unset, not "0", which would be another set of variables and another preparation.
+    let mut unset = Vec::new();
     for (k, v) in &extra.set {
-        if (k.starts_with("BOGDY_") || k.starts_with("VICTORY_")) && !v.chars().any(char::is_control) {
+        if (k.starts_with("BOGDY_") || k.starts_with("VICTORY_")) && !v.chars().any(char::is_control) && given_to(k, &version.version) {
+            if v.is_empty() {
+                unset.push(k);
+                continue;
+            }
             settings.insert(k.clone(), v.clone());
             set(k, v.clone());
         }
+    }
+    for k in unset {
+        env.remove(k);
+        settings.remove(k);
     }
 
     let mut args = vec!["run".into(), Path::new(&cfg.game_dir).join(GAME_EXE).display().to_string(), "--execute".into(), "--console".into(), console.into()];
@@ -510,6 +680,7 @@ pub fn prepare_key(start: &Start) -> String {
         let v = match k.as_str() {
             "VICTORY_F10_START" => crate::options::prepared_part(v),
             "BOGDY_GAME_DIR" | "BOGDY_RESOLUTION" | "BOGDY_ASYNC_COMPUTE" => v.clone(),
+            k if TRANSLATION_SWITCHES.contains(&k) => v.clone(),
             _ => continue,
         };
         if v.is_empty() {
@@ -696,6 +867,121 @@ mod tests {
         (s, cfg)
     }
 
+    /// A version folder with an executable of `bytes` and its note, installed at `when`.
+    fn add_version(s: &Scratch, tag: &str, bytes: &str, when: u64) {
+        let dir = s.0.versions().join(tag);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(ENGINE_EXE), bytes).unwrap();
+        let version = tag.trim_start_matches('v').to_string();
+        note_installed(&dir, &Installed { tag: tag.into(), version, installed: when, ..Installed::default() }).unwrap();
+    }
+
+    /// The owner's launcher as found on 2026-12-18: "v1.0.0", the first v1.0.1 build tagged
+    /// "v1.0.1", and the second one "v1.0.1-local-283ec7ed" installed after it. A side's
+    /// "v1.0.1" is the second (the latest installed, by when, not by the letters of a hash),
+    /// "=v1.0.1" the first, and no match is nothing (never the newest of another version).
+    #[test]
+    fn a_benchmark_side_names_one_installed_build_or_none() {
+        let (s, _) = ready("bench-named");
+        add_version(&s, "v1.0.0", "old", 50);
+        add_version(&s, "v1.0.1", "first", 100);
+        add_version(&s, "v1.0.1-local-ffff0000", "between", 150);
+        add_version(&s, "v1.0.1-local-283ec7ed", "second", 200);
+        add_version(&s, "v1.0.10", "ten", 300);
+        assert_eq!(named(&s.0, "v1.0.1").unwrap().tag, "v1.0.1-local-283ec7ed");
+        assert_eq!(named(&s.0, "=v1.0.1").unwrap().tag, "v1.0.1");
+        assert_eq!(named(&s.0, "v1.0.1-local-ffff0000").unwrap().tag, "v1.0.1-local-ffff0000");
+        assert_eq!(named(&s.0, "v1.0.0").unwrap().tag, "v1.0.0");
+        assert_eq!(named(&s.0, "v1.0.10").unwrap().tag, "v1.0.10");
+        // Any build of that version counts, a pre-release too: the plan shows the tag it fixed.
+        assert_eq!(named(&s.0, "v1.0.0-alpha.1").unwrap().tag, "v1.0.0-alpha.1");
+        for none in ["v1.0", "v1.0.2", "v2", "", "=", "=v1.0.2"] {
+            assert!(named(&s.0, none).is_none(), "{none}");
+        }
+    }
+
+    /// No BOGDY_PROMPTS: with it the engine never used the icons chosen in F10 (bindings.ini),
+    /// which it is still told where to find.
+    #[test]
+    fn a_start_leaves_the_icons_to_the_choice_saved_in_f10() {
+        let (s, cfg) = ready("prompts");
+        let start = plan(&s.0, &cfg, &pc(Arch::Ampere), &Extra::default()).unwrap();
+        assert!(!start.env.contains_key("BOGDY_PROMPTS"), "{:?}", start.env.get("BOGDY_PROMPTS"));
+        assert!(start.env["BOGDY_MNK_BINDINGS"].ends_with("bindings.ini"));
+    }
+
+    /// A benchmark run starts exactly the build it was fixed to: the chosen tag or none, and
+    /// an executable replaced since is refused; the session is noted with the SHA-256 read.
+    #[test]
+    fn a_benchmark_run_starts_only_the_build_it_was_fixed_to() {
+        let (s, mut cfg) = ready("bench-exact");
+        add_version(&s, "v1.0.1-local-283ec7ed", "second", 200);
+        let path = s.0.versions().join("v1.0.1-local-283ec7ed").join(ENGINE_EXE);
+        let sha = crate::update::sha256_file(&path).unwrap();
+        let extra = Extra { exe_sha256: sha.clone(), ..Extra::default() };
+        cfg.selected = "v1.0.1-local-283ec7ed".into();
+        assert_eq!(plan(&s.0, &cfg, &pc(Arch::Ampere), &extra).unwrap().exe_sha256, sha);
+        // The tag is gone: not the newest instead.
+        cfg.selected = "v1.0.1".into();
+        assert_eq!(plan(&s.0, &cfg, &pc(Arch::Ampere), &extra).unwrap_err(), "bench_engine_missing");
+        // The file was replaced under the same tag.
+        cfg.selected = "v1.0.1-local-283ec7ed".into();
+        std::fs::write(&path, "rebuilt").unwrap();
+        assert_eq!(plan(&s.0, &cfg, &pc(Arch::Ampere), &extra).unwrap_err(), "bench_engine_changed");
+        // A normal start reads nothing again and keeps the chosen-or-newest rule.
+        cfg.selected = "v9".into();
+        assert!(plan(&s.0, &cfg, &pc(Arch::Ampere), &Extra::default()).is_ok());
+    }
+
+    /// The doc plans name "v1.0.1": each side is fixed to the latest such build with its
+    /// SHA-256 when the plan is made, a plan whose sides would start one file with one set is
+    /// refused, a missing version is refused, and a run that started another file is left out.
+    #[test]
+    fn a_plan_is_fixed_to_builds_and_a_run_of_another_does_not_count() {
+        use crate::bench::{self, Plan, Variant};
+        let (s, mut cfg) = ready("bench-pin");
+        add_version(&s, "v1.0.0", "old", 50);
+        add_version(&s, "v1.0.1-local-ffff0000", "first", 100);
+        add_version(&s, "v1.0.1-local-283ec7ed", "second", 200);
+        cfg.selected = "v1.0.1-local-ffff0000".into();
+        let side = |engine: &str, set: &[(&str, &str)]| Variant {
+            name: engine.into(),
+            engine: engine.into(),
+            set: set.iter().map(|&(k, v)| (k.to_string(), v.to_string())).collect(),
+            ..Variant::default()
+        };
+        let mut p = bench::make(Plan { variants: vec![side("v1.0.0", &[]), side("v1.0.1", &[])], ..Plan::default() }, 1).unwrap();
+        assert!(bench::pin(&s.0, &cfg, &mut p).unwrap());
+        let sha = |tag: &str| crate::update::sha256_file(&s.0.versions().join(tag).join(ENGINE_EXE)).unwrap();
+        assert_eq!((p.variants[0].tag.as_str(), p.variants[0].exe_sha256.clone()), ("v1.0.0", sha("v1.0.0")));
+        assert_eq!((p.variants[1].tag.as_str(), p.variants[1].exe_sha256.clone()), ("v1.0.1-local-283ec7ed", sha("v1.0.1-local-283ec7ed")));
+        // Fixed once: a newer build installed later does not move it.
+        add_version(&s, "v1.0.1-local-99999999", "third", 300);
+        assert!(!bench::pin(&s.0, &cfg, &mut p).unwrap());
+        assert_eq!(p.variants[1].tag, "v1.0.1-local-283ec7ed");
+        // A side naming no engine is the player's chosen build.
+        let mut chosen = bench::make(Plan { variants: vec![side("", &[]), side("", &[("BOGDY_X", "1")])], ..Plan::default() }, 1).unwrap();
+        bench::pin(&s.0, &cfg, &mut chosen).unwrap();
+        assert_eq!(chosen.variants[0].tag, "v1.0.1-local-ffff0000");
+        // The chosen build against its own tag, with the same switches: the same file twice.
+        let mut same =
+            bench::make(Plan { variants: vec![side("", &[]), side("v1.0.1-local-ffff0000", &[])], ..Plan::default() }, 1).unwrap();
+        assert_eq!(bench::pin(&s.0, &cfg, &mut same).unwrap_err(), "bench_same");
+        let mut missing = bench::make(Plan { variants: vec![side("v0.9", &[]), side("", &[])], ..Plan::default() }, 1).unwrap();
+        assert_eq!(bench::pin(&s.0, &cfg, &mut missing).unwrap_err(), "bench_engine_missing");
+        // A run's extra carries the side's SHA-256, and a session of another file is left out.
+        assert_eq!(bench::extra(&s.0, &p, 1).exe_sha256, p.variants[p.runs[1].side].exe_sha256);
+        let session = crate::sessions::Session {
+            engine: "v1.0.1-local-ffff0000".into(),
+            exe_sha256: sha("v1.0.1-local-ffff0000"),
+            outcome: "ok".into(),
+            ..crate::sessions::Session::default()
+        };
+        bench::finish(&s.0, &mut p, 1, &session);
+        assert_eq!(p.runs[1].excluded, "engine");
+        assert_eq!((p.runs[1].engine.as_str(), p.runs[1].exe_sha256.clone()), ("v1.0.1-local-ffff0000", sha("v1.0.1-local-ffff0000")));
+    }
+
     #[test]
     fn should_need_an_engine_and_a_game() {
         let s = Scratch::new("plan-empty");
@@ -709,7 +995,7 @@ mod tests {
     fn should_start_the_nvidia_card_with_only_what_was_chosen() {
         let (s, mut cfg) = ready("plan");
         let start = plan(&s.0, &cfg, &pc(Arch::Ampere), &Extra::default()).unwrap();
-        assert_eq!(start.env["BOGDY_NV_VRAM_GUARD"], "1", "the automatic memory profile");
+        assert_eq!(start.env["BOGDY_NV_VRAM_GUARD"], "auto", "the automatic memory profile: the engine's rule by the budget");
         assert!(!start.env.contains_key("VICTORY_F10_START") && !start.env.contains_key("BOGDY_ADAPTER"));
         assert!(start.env["BOGDY_CACHE_DIR"].ends_with("suspect-cache"));
         // Named before NVIDIA's files are there: a first start once ran without DLSS for this.
@@ -721,7 +1007,7 @@ mod tests {
         cfg.experiments.insert("BOGDY_NV_CORE_THREADS".into(), "nonsense".into());
         cfg.picture = "native-1440p".into();
         let start = plan(&s.0, &cfg, &pc(Arch::Ampere), &Extra::default()).unwrap();
-        assert_eq!(start.env["VICTORY_F10_START"], "upscaler=dlss", "no frame generation on an RTX 30");
+        assert_eq!(start.env["VICTORY_F10_START"], "upscaler=dlss;frame_generation=2x;frame_generator=dlss", "an RTX 30 generates with FSR in its place");
         assert_eq!((start.env["BOGDY_RESOLUTION"].as_str(), start.console), ("2560x1440", "series-x"));
         assert!(start.env.contains_key("BOGDY_NV_FEED_QUEUES") && !start.env.contains_key("BOGDY_NV_CORE_THREADS"));
     }
@@ -771,6 +1057,96 @@ mod tests {
         assert_ne!(key(&cfg), base);
     }
 
+    /// The ultrawide choice, DLSS 5, Ray Reconstruction and the add-ons found prepare nothing again.
+    #[test]
+    fn should_not_prepare_again_for_ultrawide_dlss_5_or_add_ons() {
+        let (s, mut cfg) = ready("prepare-key-new");
+        let key = |cfg: &Config| prepare_key(&plan(&s.0, cfg, &pc(Arch::Blackwell), &Extra::default()).unwrap());
+        let base = key(&cfg);
+        for (k, v) in [("ultrawide", "on"), ("neural_rendering", "on"), ("neural_rendering_scale", "50%"), ("ray_reconstruction", "on")] {
+            cfg.options.insert(k.into(), v.into());
+        }
+        let game = Path::new(&cfg.game_dir).to_path_buf();
+        std::fs::create_dir_all(game.join("DLC")).unwrap();
+        std::fs::write(game.join("DLC").join("MicrosoftGame.config"), "<Game><StoreId>9PN4LLBR8RCH</StoreId></Game>").unwrap();
+        let start = plan(&s.0, &cfg, &pc(Arch::Blackwell), &Extra::default()).unwrap();
+        assert_eq!(start.env["BOGDY_OWNED"], "9PN4LLBR8RCH");
+        assert_eq!(start.env["VICTORY_F10_START"], "ultrawide=on;ray_reconstruction=on;neural_rendering=on;neural_rendering_scale=50%");
+        assert_eq!(key(&cfg), base);
+    }
+
+    /// F9's monitor moved to the top centre (or any corner) goes to the engine as its row and
+    /// prepares nothing again.
+    #[test]
+    fn should_not_prepare_again_for_the_monitor_position() {
+        let (s, mut cfg) = ready("prepare-key-monitor");
+        let key = |cfg: &Config| prepare_key(&plan(&s.0, cfg, &pc(Arch::Ampere), &Extra::default()).unwrap());
+        let base = key(&cfg);
+        for v in ["top centre", "bottom right"] {
+            cfg.options.insert("monitor_corner".into(), v.into());
+            let start = plan(&s.0, &cfg, &pc(Arch::Ampere), &Extra::default()).unwrap();
+            assert_eq!(start.env["VICTORY_F10_START"], format!("monitor_corner={v}"));
+            assert!(!start.env.contains_key("BOGDY_MONITOR_CORNER"), "the game menu's row stays the player's");
+            assert_eq!(key(&cfg), base, "{v}");
+        }
+    }
+
+    /// The player's MFG Unlocker goes to the engine only while it is a `.dll` file that is there,
+    /// and prepares nothing again.
+    #[test]
+    fn should_hand_the_mfg_unlocker_over_only_while_the_file_is_there() {
+        let (s, mut cfg) = ready("plan-unlocker");
+        let start = |cfg: &Config, extra: &Extra| plan(&s.0, cfg, &pc(Arch::Ampere), extra).unwrap();
+        let base = prepare_key(&start(&cfg, &Extra::default()));
+        let dll = s.0.root.join("tools").join("MFGUnlocker.dll");
+        cfg.mfg_unlocker = dll.display().to_string();
+        assert!(!start(&cfg, &Extra::default()).env.contains_key(crate::unlocker::ENV), "not there yet");
+        std::fs::create_dir_all(dll.parent().unwrap()).unwrap();
+        std::fs::write(&dll, "x").unwrap();
+        let on = start(&cfg, &Extra::default());
+        assert_eq!(on.env[crate::unlocker::ENV], dll.display().to_string());
+        assert_eq!(on.settings["mfg_unlocker"], "on", "the session says it was on, not where it is");
+        assert_eq!(prepare_key(&on), base, "no preparation again");
+        assert!(!start(&cfg, &Extra { safe: true, ..Extra::default() }).env.contains_key(crate::unlocker::ENV), "not in a gentle run");
+        cfg.mfg_unlocker = s.0.root.join("tools").join("notes.txt").display().to_string();
+        std::fs::write(&cfg.mfg_unlocker, "x").unwrap();
+        assert!(!start(&cfg, &Extra::default()).env.contains_key(crate::unlocker::ENV), "only a .dll");
+        cfg.mfg_unlocker = "MFGUnlocker.dll".into();
+        assert!(!start(&cfg, &Extra::default()).env.contains_key(crate::unlocker::ENV), "only a full path");
+    }
+
+    /// Where NVIDIA's generation is not there the engine generates with AMD's runtime, from the
+    /// folder `BOGDY_FSR_PATH` names.
+    #[test]
+    fn should_see_the_fsr_runtime_where_the_engine_loads_it() {
+        let (s, cfg) = ready("plan-fsr");
+        let start = plan(&s.0, &cfg, &pc(Arch::Ampere), &Extra::default()).unwrap();
+        assert!(!fsr_runtime(&start.root));
+        let fsr = Path::new(&start.env["BOGDY_FSR_PATH"]).to_path_buf();
+        std::fs::create_dir_all(&fsr).unwrap();
+        std::fs::write(fsr.join("amd_fidelityfx_loader_dx12.dll"), "x").unwrap();
+        assert!(fsr_runtime(&start.root));
+    }
+
+    #[test]
+    fn should_hand_the_ultrawide_choice_made_here_over_the_game_files() {
+        let (s, mut cfg) = ready("plan-ultrawide");
+        let wide = |cfg: &Config| plan(&s.0, cfg, &pc(Arch::Ampere), &Extra::default()).unwrap().env["VICTORY_ULTRAWIDE"].clone();
+        assert_eq!(wide(&cfg), "auto", "no file, nothing chosen");
+        let ini = ini_path(&s.0);
+        std::fs::create_dir_all(ini.parent().unwrap()).unwrap();
+        std::fs::write(&ini, "ultrawide = off\n").unwrap();
+        assert_eq!(wide(&cfg), "off", "the game menu's");
+        cfg.options.insert("ultrawide".into(), "on".into());
+        assert_eq!(wide(&cfg), "on", "the launcher's");
+        cfg.options.insert("ultrawide".into(), "auto".into());
+        assert_eq!(wide(&cfg), "auto");
+        let start = plan(&s.0, &cfg, &pc(Arch::Ampere), &Extra::default()).unwrap();
+        assert!(!start.env.contains_key("BOGDY_ULTRAWIDE"), "the game menu's row stays the player's");
+        assert_eq!(start.env["VICTORY_F10_START"], "ultrawide=auto");
+        assert!(!start.env.contains_key("BOGDY_OWNED"), "no add-on package in the game folder");
+    }
+
     #[test]
     fn should_read_the_preparation_progress() {
         assert_eq!(progress_of("containers   scanning for shaders (files scanned: 12, found 3)"), Some(("scanning", 12, 0)));
@@ -800,13 +1176,126 @@ mod tests {
         assert_eq!(outcome(1, false), "error");
     }
 
+    /// The four profiles: none, the shader pack, the six 8 GB levers, and all seven; each made of
+    /// experiments with a value they offer, none on by default.
+    #[test]
+    fn profiles_are_experiments_off_by_default() {
+        let of = |name: &str| -> BTreeMap<&str, &str> { PROFILES.iter().find(|p| p.0 == name).unwrap().1.iter().copied().collect() };
+        for (name, set) in PROFILES {
+            for (k, v) in *set {
+                assert!(experiment_ok(k, v), "{name}: {k}={v}");
+            }
+        }
+        assert_eq!(PROFILES.iter().map(|p| p.0).collect::<Vec<_>>(), ["current", "shader_pack", "vram8", "max"]);
+        assert!(of("current").is_empty());
+        assert_eq!(of("shader_pack").len(), 1);
+        assert_eq!(of("vram8").len(), 6);
+        let mut both = of("shader_pack");
+        both.extend(of("vram8"));
+        assert_eq!(of("max"), both);
+        assert!(Config::default().experiments.is_empty());
+    }
+
+    /// Each profile chosen puts exactly its switches in the engine's start, keeps one preparation per set
+    /// of translator switches (the 8 GB levers share the plain one), and none reaches an engine 1.0.0.
+    #[test]
+    fn each_profile_reaches_the_engine_with_its_own_preparation() {
+        let (s, mut cfg) = ready("plan-profiles");
+        let newer = s.0.versions().join("v1.0.1-local-283ec7ed");
+        std::fs::create_dir_all(&newer).unwrap();
+        std::fs::write(newer.join(ENGINE_EXE), "y").unwrap();
+        note_installed(&newer, &Installed { tag: "v1.0.1-local-283ec7ed".into(), version: "1.0.1".into(), ..Installed::default() }).unwrap();
+        let every: std::collections::BTreeSet<&str> = PROFILES.iter().flat_map(|p| p.1.iter().map(|kv| kv.0)).collect();
+        let mut keys = BTreeMap::new();
+        for (name, set) in PROFILES {
+            cfg.experiments.retain(|k, _| !every.contains(k.as_str()));
+            cfg.experiments.extend(set.iter().map(|&(k, v)| (k.to_string(), v.to_string())));
+            for (tag, gets) in [("v1.0.1-local-283ec7ed", true), ("v1.0.0-alpha.1", false)] {
+                cfg.selected = tag.into();
+                let start = plan(&s.0, &cfg, &pc(Arch::Ampere), &Extra::default()).unwrap();
+                assert_eq!(start.tag, tag);
+                let given: BTreeMap<&str, &str> =
+                    start.env.iter().filter(|(k, _)| every.contains(k.as_str())).map(|(k, v)| (k.as_str(), v.as_str())).collect();
+                let wanted: BTreeMap<&str, &str> = if gets { set.iter().copied().collect() } else { BTreeMap::new() };
+                assert_eq!(given, wanted, "{name} on {tag}");
+                // What the session is noted with says the same.
+                assert!(set.iter().all(|(k, _)| start.settings.contains_key(*k) == gets), "{name} on {tag}");
+                if gets {
+                    keys.insert(*name, prepare_key(&start));
+                }
+            }
+        }
+        assert_eq!(keys["current"], keys["vram8"], "the levers change no pipeline: the same preparation");
+        assert_eq!(keys["shader_pack"], keys["max"]);
+        assert_ne!(keys["current"], keys["shader_pack"], "the pack's shaders are prepared apart, the plain ones kept");
+        // A benchmark side is given its profile the same way, and an older engine is left without it.
+        let side = |profile: &str| -> BTreeMap<String, String> {
+            let on: BTreeMap<&str, &str> = PROFILES.iter().find(|p| p.0 == profile).unwrap().1.iter().copied().collect();
+            every.iter().map(|k| (k.to_string(), on.get(k).copied().unwrap_or("").to_string())).collect()
+        };
+        cfg.selected = "v1.0.1-local-283ec7ed".into();
+        let bench = plan(&s.0, &cfg, &pc(Arch::Ampere), &Extra { set: side("max"), ..Extra::default() }).unwrap();
+        assert!(every.iter().all(|k| bench.env.get(*k).map(String::as_str) == Some("1")));
+        // The player plays with the whole profile; a benchmark's plain side still runs without any of it,
+        // with the same variables (and so the same preparation) as a start with no profile.
+        cfg.experiments.extend(side("max").into_iter().filter(|(_, v)| !v.is_empty()));
+        let plain = plan(&s.0, &cfg, &pc(Arch::Ampere), &Extra { set: side("current"), ..Extra::default() }).unwrap();
+        assert!(!plain.env.keys().chain(plain.settings.keys()).any(|k| every.contains(k.as_str())));
+        assert_eq!(prepare_key(&plain), keys["current"]);
+        let pack = plan(&s.0, &cfg, &pc(Arch::Ampere), &Extra { set: side("shader_pack"), ..Extra::default() }).unwrap();
+        assert_eq!(pack.env.keys().filter(|k| every.contains(k.as_str())).collect::<Vec<_>>(), ["BOGDY_SHADER_PACK_101"]);
+        assert_eq!(prepare_key(&pack), keys["shader_pack"]);
+        cfg.selected = "v1.0.0-alpha.1".into();
+        let old = plan(&s.0, &cfg, &pc(Arch::Ampere), &Extra { set: side("max"), ..Extra::default() }).unwrap();
+        assert!(!old.env.keys().any(|k| every.contains(k.as_str())));
+    }
+
+    /// An engine older than an experiment is not given it (it would prepare every pipeline again);
+    /// anything that is not an experiment is given to every engine.
+    #[test]
+    fn an_older_engine_is_not_given_a_newer_experiment() {
+        assert!(!given_to("BOGDY_SHADER_PACK_101", "1.0.0"));
+        assert!(!given_to("BOGDY_COMPACT_TIGHT", "1.0.0-beta.2"));
+        assert!(given_to("BOGDY_SHADER_PACK_101", "1.0.1"));
+        assert!(given_to("BOGDY_SHADER_PACK_101", "1.2.0"));
+        assert!(given_to("BOGDY_NV_FEED_QUEUES", "1.0.0"));
+        assert!(given_to("BOGDY_SOMETHING_ELSE", "1.0.0"));
+    }
+
+    /// A translator switch makes a start another preparation; none set, the key is what it was.
+    #[test]
+    fn translation_switches_are_part_of_the_preparation() {
+        let start = |env: &[(&str, &str)]| Start {
+            exe: PathBuf::new(),
+            exe_sha256: "e".repeat(64),
+            console: "series-x",
+            env: env.iter().map(|&(k, v)| (k.to_string(), v.to_string())).collect(),
+            ..Start::default()
+        };
+        let plain = prepare_key(&start(&[("BOGDY_GAME_DIR", "G:\\game")]));
+        assert_eq!(plain, prepare_key(&start(&[("BOGDY_GAME_DIR", "G:\\game"), ("BOGDY_COMPACT_TIGHT", "1")])));
+        let pack = prepare_key(&start(&[("BOGDY_GAME_DIR", "G:\\game"), ("BOGDY_SHADER_PACK_101", "1")]));
+        assert_ne!(plain, pack);
+        assert_ne!(pack, prepare_key(&start(&[("BOGDY_GAME_DIR", "G:\\game"), ("BOGDY_LDS_JOIN", "1")])));
+    }
+
     /// Every switch offered is one the engine reads.
     #[test]
     fn should_offer_only_switches_the_engine_has() {
         let list = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine/scripts/engine-switches.txt");
         let Ok(list) = std::fs::read_to_string(list) else { return };
-        for k in EXPERIMENTS.iter().map(|e| e.key).chain(["BOGDY_NV_VRAM_GUARD", "BOGDY_FRAME_TIMES", "BOGDY_VRAM_TARGET_PCT", "BOGDY_KEPT_MIPS_MB", "BOGDY_INFLATE_CACHE_MB", "BOGDY_ADAPTER"]) {
+        for k in EXPERIMENTS.iter().map(|e| e.key).chain(["BOGDY_NV_VRAM_GUARD", "BOGDY_FRAME_TIMES", "BOGDY_VRAM_TARGET_PCT", "BOGDY_KEPT_MIPS_MB", "BOGDY_INFLATE_CACHE_MB", "BOGDY_ADAPTER", crate::unlocker::ENV]) {
             assert!(list.lines().any(|l| l.trim() == k), "{k}");
         }
+    }
+
+    /// The translator switches the preparation follows are the engine's own list, word for word.
+    #[test]
+    fn translation_switches_are_the_engines() {
+        let lib = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine/crates/bogdy-shader/src/lib.rs");
+        let Ok(lib) = std::fs::read_to_string(lib) else { return };
+        let list = lib.split("pub const SWITCHES: &[&str] = &[").nth(1).and_then(|r| r.split("];").next()).expect("SWITCHES");
+        let theirs: Vec<&str> = list.split(',').map(|w| w.trim().trim_matches('"')).filter(|w| !w.is_empty()).collect();
+        assert_eq!(theirs, TRANSLATION_SWITCHES);
     }
 }

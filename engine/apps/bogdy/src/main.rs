@@ -17,7 +17,10 @@ mod mods;
 mod pieces;
 mod run;
 mod shader;
+mod spinfix;
 mod subrender;
+mod sysdep;
+mod titlesync;
 mod translate;
 mod weather;
 
@@ -352,6 +355,13 @@ fn main() -> Result<()> {
         } => {
             // Mods load before the title is mapped and started, as upstream's do.
             if execute {
+                // What disk the game and the caches are on: late reads are read against it.
+                if let Some(dir) = exe.parent() {
+                    bogdy_hle::diskkind::log("game", dir);
+                }
+                if let Ok(cfg) = bogdy_core::Config::load() {
+                    bogdy_hle::diskkind::log("caches", &cfg.cache_dir);
+                }
                 mods::start_ultrawide(exe.parent());
                 mods::load_mods();
             }
