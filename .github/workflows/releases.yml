@@ -1,0 +1,30 @@
+name: Release integrity
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/releases.yml'
+      - '.github/ci/releases.py'
+  release:
+    types: [published]
+  schedule:
+    - cron: '27 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify published SHA-256 checksums
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: Check release tags, manifests and asset bytes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I .github/ci/releases.py

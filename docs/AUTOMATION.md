@@ -1,0 +1,31 @@
+# GitHub Actions
+
+[Project home](../README.md) · [Workflow runs](https://github.com/DKSus17/VIctory-Suspect/actions) · [Windows build guide](BUILDING.md)
+
+All workflows use read-only repository permissions. They do not publish releases, move tags or commit build outputs.
+
+| Workflow | When it runs | What it checks |
+| --- | --- | --- |
+| [Windows CI](../.github/workflows/windows.yml) | Relevant changes on main, pull requests or manual runs | Builds the engine and launcher in separate Windows jobs. Verifies executable checksums and commit IDs, then runs the locked Rust workspace tests. |
+| [Documentation](../.github/workflows/docs.yml) | Markdown, documentation or GitHub configuration changes and manual runs | Checks tracked files, relative links, heading anchors, badge XML and local references to issue templates and workflows. External websites are outside this check. |
+| [Release integrity](../.github/workflows/releases.yml) | Release publication, Mondays at 06:27 UTC, verifier changes or manual runs | Checks stable version tags, required asset names and SHA-256 manifests. Downloads release assets for verification without running them. |
+
+## Prepare a private candidate
+
+1. Open **Actions → Windows CI → Run workflow** and select **main**.
+2. Select **Prepare a private candidate bundle after both test suites pass** and run the workflow.
+3. When both components pass, open the run summary and download the artifact named `candidate-no-menu-` followed by the commit ID.
+
+The candidate includes the launcher without the optional menu, a locally installable engine ZIP, a source snapshot, license and notice files, and `SHA256SUMS.txt`. The engine packager checks its runtime DLLs against pinned hashes. The workflow currently takes those DLLs from the verified v1.0.1 archive. Review both pins when dependencies change.
+
+**Use Versions → Add local ZIP** to try the candidate. The launcher’s automatic download still points to the published engine configured in its source. Test builds omit the optional menu because its build needs separate inputs. Before distributing a build, review the complete dependency notices, release metadata and hardware results.
+
+## Read the results
+
+- Component artifacts expire after seven days. Pull requests run checks without uploading binaries.
+- A documentation-only change does not rebuild either component. A new push cancels superseded checks on the same ref.
+- Hosted tests do not establish gameplay performance or NVIDIA hardware support. Check the [gameplay test report](../TEST_RESULTS.md) for measurements.
+- A failed test blocks candidate packaging. Inspect the first failed step before retrying. Do not treat a skipped hardware test as a pass.
+- A checksum mismatch requires manual review of the affected asset and manifest. Verification does not replace either file.
+
+Private repository badges require repository access. Open the linked workflow for the exact run and commit.

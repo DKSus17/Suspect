@@ -24,6 +24,12 @@
   <a href="https://www.patreon.com/suspectproject"><img src="docs/badges/patreon.svg" alt="Support VIctory Suspect on Patreon"></a>
 </p>
 
+<p align="center">
+  <a href="https://github.com/DKSus17/VIctory-Suspect/actions/workflows/windows.yml"><img src="https://github.com/DKSus17/VIctory-Suspect/actions/workflows/windows.yml/badge.svg?branch=main" alt="Windows CI"></a>
+  <a href="https://github.com/DKSus17/VIctory-Suspect/actions/workflows/docs.yml"><img src="https://github.com/DKSus17/VIctory-Suspect/actions/workflows/docs.yml/badge.svg?branch=main" alt="Documentation"></a>
+  <a href="https://github.com/DKSus17/VIctory-Suspect/actions/workflows/releases.yml"><img src="https://github.com/DKSus17/VIctory-Suspect/actions/workflows/releases.yml/badge.svg?branch=main" alt="Release integrity"></a>
+</p>
+
 ## Get started
 
 **VIctory Suspect** pairs a launcher with an engine for NVIDIA graphics cards on Windows and Linux. You supply your own copy of game version **1.0.2.1**. Game files and NVIDIA libraries are separate downloads.
@@ -57,7 +63,7 @@
 | **v1.0.1** | [Frame generation, smoother streaming and direct launch](https://github.com/DKSus17/VIctory-Suspect/releases/tag/v1.0.1) | [Browse v1.0.1](https://github.com/DKSus17/VIctory-Suspect/tree/v1.0.1) |
 | v1.0.0 | [Initial release](https://github.com/DKSus17/VIctory-Suspect/releases/tag/v1.0.0) | [Browse v1.0.0](https://github.com/DKSus17/VIctory-Suspect/tree/v1.0.0) |
 
-[Changelog](CHANGELOG.md) · [All guides](docs/README.md) · [Build from source](docs/BUILDING.md) · [Validation priorities](docs/ROADMAP.md)
+[Changelog](CHANGELOG.md) · [All guides](docs/README.md) · [Build from source](docs/BUILDING.md) · [Automation](docs/AUTOMATION.md) · [Validation priorities](docs/ROADMAP.md)
 
 ## Contribute
 
