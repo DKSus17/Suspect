@@ -1,12 +1,16 @@
 <h1 align="center">VIctory Suspect</h1>
-<p align="center"><strong>NVIDIA Edition</strong> · Windows launcher and engine for NVIDIA graphics cards</p>
+<p align="center"><strong>NVIDIA Edition</strong> · Launcher and engine for NVIDIA graphics cards on Windows and Linux</p>
+
+<p align="center">
+  <img src="docs/launcher-v1.0.1.png" width="820" alt="VIctory Suspect v1.0.1 launcher preview in English with sample hardware information">
+</p>
 
 <p align="center">
   <a href="https://github.com/DKSus17/VIctory-Suspect/releases/tag/v1.0.1"><img src="docs/badges/release.svg" alt="Release v1.0.1"></a>
   <a href="https://github.com/DKSus17/VIctory-Suspect/releases"><img src="docs/badges/releases.svg" alt="Browse all releases"></a>
   <a href="LICENSE"><img src="docs/badges/license.svg" alt="License GPL-3.0"></a>
   <br>
-  <a href="#requirements"><img src="docs/badges/windows.svg" alt="Windows 10 and 11, 64-bit"></a>
+  <a href="#requirements"><img src="docs/badges/platforms.svg" alt="Platforms: Windows and Linux"></a>
   <a href="#requirements"><img src="docs/badges/gpu.svg" alt="NVIDIA GTX 16 series and RTX"></a>
   <a href="#launcher"><img src="docs/badges/languages.svg" alt="13 languages"></a>
 </p>
@@ -15,7 +19,7 @@
   <a href="https://www.patreon.com/suspectproject"><img src="docs/badges/patreon.svg" alt="Support VIctory Suspect on Patreon"></a>
 </p>
 
-## Quick start
+## Windows quick start
 
 1. Download and open [VIctory-Suspect-Launcher.exe](https://github.com/DKSus17/VIctory-Suspect/releases/latest/download/VIctory-Suspect-Launcher.exe).
 2. Select **Versions → Download engine**.
@@ -35,10 +39,12 @@ Download the engine ZIP from [Releases](https://github.com/DKSus17/VIctory-Suspe
 
 ## Requirements
 
+VIctory Suspect supports **Windows and Linux**. The installation steps and system requirements on this page cover Windows.
+
 | Component | Requirement |
 | :--- | :--- |
 | Game | Your own copy of version 1.0.2.1 |
-| Windows | Windows 10 or 11, 64-bit |
+| Operating system | Windows 10 or 11, 64-bit |
 | Graphics | NVIDIA GeForce GTX 16 series or RTX |
 | Processor | AVX2 support |
 | Memory | 16 GB RAM |
