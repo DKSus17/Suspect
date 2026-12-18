@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VIctory Suspect - NVIDIA Edition</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="splash" role="status">
+    <div class="splash-mark"><img src="logo.png" alt="VIctory Suspect" width="300" height="300"></div>
+    <div class="splash-bar"><i></i></div>
+    <p id="splash-text"></p>
+  </div>
+
+  <header class="titlebar" data-tauri-drag-region>
+    <img src="logo-mark.png" alt="" width="24" height="24" data-tauri-drag-region>
+    <span class="tb-name" data-tauri-drag-region>VIctory Suspect</span>
+    <span class="tb-edition" data-tauri-drag-region>NVIDIA Edition</span>
+    <span id="tb-version" data-tauri-drag-region></span>
+    <button id="btn-patreon" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.2S3.8 15.4 3.8 9.6A4.4 4.4 0 0 1 12 7.4a4.4 4.4 0 0 1 8.2 2.2c0 5.8-8.2 10.6-8.2 10.6z"/></svg><span></span></button>
+    <div class="win-buttons">
+      <button id="btn-min" type="button"><svg viewBox="0 0 12 12"><path d="M2 6.5h8"/></svg></button>
+      <button id="btn-max" type="button"><svg viewBox="0 0 12 12"><path d="M2.5 2.5h7v7h-7z"/></svg></button>
+      <button id="btn-close" type="button" class="close"><svg viewBox="0 0 12 12"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg></button>
+    </div>
+  </header>
+
+  <div class="shell">
+    <nav id="nav"></nav>
+    <main id="main" tabindex="-1"></main>
+  </div>
+
+  <div id="toasts" aria-live="polite"></div>
+  <div id="modal" hidden></div>
+  <script src="i18n.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

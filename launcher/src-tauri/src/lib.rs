@@ -1,0 +1,936 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! VIctory Suspect's launcher (NVIDIA Edition): the window's commands. Each is a thin layer over
+//! the modules; the same start is used by the window, by `--play` and by the benchmarks.
+
+// The engine's own file, so that the game menu and this window recommend the same.
+#[allow(dead_code)]
+#[path = "../../../engine/crates/bogdy-game/src/adaptive.rs"]
+mod adaptive;
+mod agree;
+mod bench;
+mod cachesize;
+mod checks;
+mod cli;
+mod engine;
+mod frametimes;
+mod gpu;
+mod home;
+mod import;
+mod logscan;
+mod mods;
+mod nvfiles;
+mod options;
+mod redact;
+mod report;
+mod saves;
+mod selfupdate;
+mod sessions;
+mod storage;
+#[cfg(test)]
+mod uiacl;
+mod update;
+mod vram;
+
+use engine::{Extra, Progress};
+use gpu::Pc;
+use home::{Config, Home};
+use serde::Serialize;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use tauri::{AppHandle, Emitter, Manager};
+
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// The version as the window says it: "1.0" for 1.0.0.
+pub const SHOWN_VERSION: &str = concat!(env!("CARGO_PKG_VERSION_MAJOR"), ".", env!("CARGO_PKG_VERSION_MINOR"));
+/// VIctory Bogdy's site, the project this one is based on.
+const SITE: &str = "https://victorybogdy.com";
+const PATREON: &str = "https://www.patreon.com/suspectproject";
+
+type Answer<T> = Result<T, String>;
+
+static PC: Mutex<Option<Pc>> = Mutex::new(None);
+/// The last manifest that passed every check, in this run of the launcher.
+static MANIFEST: Mutex<Option<update::Manifest>> = Mutex::new(None);
+
+fn held<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// `engine::driver_profile_set`; once it is there it is not asked again in this run.
+fn profile_set(exe: &Path) -> Option<bool> {
+    static SET: Mutex<Option<PathBuf>> = Mutex::new(None);
+    if held(&SET).as_deref() == Some(exe) {
+        return Some(true);
+    }
+    let set = engine::driver_profile_set(exe);
+    if set == Some(true) {
+        *held(&SET) = Some(exe.to_path_buf());
+    }
+    set
+}
+
+/// The PC's facts; read once, and again when asked.
+fn pc(again: bool) -> Pc {
+    let mut kept = held(&PC);
+    if again || kept.is_none() {
+        *kept = Some(gpu::read());
+    }
+    kept.clone().unwrap_or_default()
+}
+
+/// Runs blocking work off the window's thread.
+async fn off<T: Send + 'static>(f: impl FnOnce() -> Answer<T> + Send + 'static) -> Answer<T> {
+    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
+}
+
+// ---- state ----
+
+#[derive(Serialize)]
+struct ExperimentRow {
+    key: &'static str,
+    values: &'static [&'static str],
+    aim: &'static str,
+}
+
+#[derive(Serialize)]
+struct Boot {
+    version: &'static str,
+    home: String,
+    windows_lang: String,
+    config: Config,
+    pc: Pc,
+    tier: u32,
+    effective_tier: u32,
+    suggestion: vram::Suggestion,
+    options: Vec<options::Listed>,
+    pictures: &'static [&'static str],
+    experiments: Vec<ExperimentRow>,
+    engines: Vec<engine::Installed>,
+    /// The engine this launcher can download, while it is not installed.
+    engine_online: Option<update::Release>,
+    chosen: String,
+    prepared: bool,
+    game_ok: bool,
+    busy: bool,
+    running: &'static str,
+    nvidia_files: Option<nvfiles::State>,
+    mods: mods::State,
+    /// The last session ended in a crash or a lost device.
+    last_bad: Option<sessions::Session>,
+    /// When the engine last kept settings it played well with.
+    stable: Option<u64>,
+    updates_configured: bool,
+    update_failed: Option<String>,
+    cache: String,
+    backups: String,
+}
+
+fn backups_dir(cfg: &Config) -> PathBuf {
+    let own = Path::new(&cfg.backups_dir);
+    if own.is_absolute() {
+        own.to_path_buf()
+    } else {
+        storage::default_backups().unwrap_or_default()
+    }
+}
+
+fn boot_now(again: bool) -> Answer<Boot> {
+    let home = Home::find()?;
+    let config = agree::settled(&home);
+    let pc = pc(again);
+    let card = pc.card.clone().unwrap_or_default();
+    let effective = vram::effective_tier(card.vram_mb, card.budget_mb);
+    let chosen = engine::chosen(&home, &config);
+    let start = engine::plan(&home, &config, &pc, &Extra::default()).ok();
+    let last = sessions::load(&home).pop().filter(|s| matches!(s.outcome.as_str(), "crash" | "gpu"));
+    Ok(Boot {
+        version: SHOWN_VERSION,
+        home: home.root.display().to_string(),
+        windows_lang: windows_lang().into(),
+        tier: vram::tier(card.vram_mb),
+        effective_tier: effective,
+        suggestion: vram::suggestion(&pc, config.options.get(options::RESOLUTION).map(String::as_str)),
+        options: options::listed(&pc.features),
+        pictures: options::PICTURES,
+        experiments: engine::EXPERIMENTS.iter().map(|e| ExperimentRow { key: e.key, values: e.values, aim: e.aim }).collect(),
+        engine_online: update::own_engine().filter(|r| !engine::installed(&home).iter().any(|i| i.exe_sha256.eq_ignore_ascii_case(&r.exe_sha256))),
+        engines: engine::installed(&home),
+        prepared: start.as_ref().is_some_and(engine::prepared),
+        game_ok: config.game_ok(),
+        busy: engine::busy(),
+        running: engine::running_game(),
+        nvidia_files: chosen.as_ref().map(|c| nvfiles::state(&home.versions().join(&c.tag))),
+        mods: mods::state(&home),
+        chosen: chosen.map(|c| c.tag).unwrap_or_default(),
+        last_bad: last,
+        stable: agree::stable_since(&home),
+        updates_configured: update::configured(),
+        update_failed: selfupdate::failed_version(&home.launcher()),
+        cache: home.cache().display().to_string(),
+        backups: backups_dir(&config).display().to_string(),
+        config,
+        pc,
+    })
+}
+
+/// "es" when Windows' own language is Spanish, else "en".
+fn windows_lang() -> &'static str {
+    use windows::Win32::System::Registry::HKEY_CURRENT_USER;
+    match gpu::reg_string(HKEY_CURRENT_USER, r"Control Panel\International", "LocaleName") {
+        Some(l) if l.to_ascii_lowercase().starts_with("es") => "es",
+        _ => "en",
+    }
+}
+
+#[tauri::command]
+async fn boot(again: bool) -> Answer<Boot> {
+    off(move || boot_now(again)).await
+}
+
+/// Keeps the settings the window changed; unknown options and switches are left out.
+#[tauri::command]
+async fn save_config(mut config: Config) -> Answer<Config> {
+    off(move || {
+        let home = Home::find()?;
+        let old = Config::load(&home);
+        config.options.retain(|k, v| options::known(k, v));
+        config.experiments.retain(|k, v| engine::experiment_ok(k, v));
+        if !matches!(config.lang.as_str(), "" | "en" | "es") {
+            config.lang = old.lang.clone();
+        }
+        if config.channel != "experimental" {
+            config.channel = "stable".into();
+        }
+        config.save(&home)?;
+        Ok(config)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn set_game(path: String) -> Answer<String> {
+    off(move || {
+        let home = Home::find()?;
+        let dir = home::game_folder_in(Path::new(&path)).ok_or("no_game")?;
+        let mut cfg = Config::load(&home);
+        cfg.game_dir = dir.display().to_string();
+        cfg.save(&home)?;
+        Ok(cfg.game_dir)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn get_checks() -> Answer<Vec<checks::Check>> {
+    off(|| {
+        let home = Home::find()?;
+        let cfg = Config::load(&home);
+        let pc = pc(true);
+        let chosen = engine::chosen(&home, &cfg);
+        let start = engine::plan(&home, &cfg, &pc, &Extra::default()).ok();
+        let exe = chosen.as_ref().map(|c| home.versions().join(&c.tag).join(home::ENGINE_EXE));
+        Ok(checks::checks(&checks::Facts {
+            driver_profile: exe.filter(|_| pc.features.verdict == "ok").and_then(|e| profile_set(&e)),
+            pc: &pc,
+            running: engine::running_game(),
+            game_dir: &cfg.game_dir,
+            engine: chosen.as_ref(),
+            prepared: start.as_ref().is_some_and(engine::prepared),
+            free_disk_gb: gpu::free_gb(&home.cache()),
+            nvidia_missing: chosen.as_ref().map_or(0, |c| nvfiles::state(&home.versions().join(&c.tag)).missing.len()),
+            menu: cfg.mod_menu && mods::state(&home).included,
+        }))
+    })
+    .await
+}
+
+// ---- play ----
+
+/// Puts a start together with NVIDIA's files and the mod menu in their place first: a version that
+/// has none of the files yet gets those another one has, whatever way it was installed.
+pub(crate) fn planned(home: &Home, cfg: &Config, pc: &gpu::Pc, extra: &Extra) -> Answer<engine::Start> {
+    if let Some(version) = engine::chosen(home, cfg) {
+        nvfiles::share(home, &home.versions().join(version.tag));
+    }
+    // Our running game holds the menu's files, and no start goes on beside it.
+    if !extra.safe && engine::running_game() != "suspect" {
+        mods::settle(home, cfg.mod_menu)?;
+    }
+    engine::plan(home, cfg, pc, extra)
+}
+
+/// One whole run: start, wait, read and note. Used by the window, the command line and the
+/// benchmarks alike.
+pub(crate) fn run_once(home: &Home, cfg: &Config, extra: &Extra, say: &dyn Fn(Progress)) -> Answer<sessions::Session> {
+    let pc = pc(true);
+    match pc.features.verdict {
+        "ok" => {}
+        "no_nvidia" => return Err("no_nvidia".into()),
+        _ => return Err("gpu_old".into()),
+    }
+    let start = planned(home, cfg, &pc, extra)?;
+    let ended = engine::play(home, cfg, &pc, &start, say)?;
+    sessions::record(home, &start, &ended, &pc, &extra.label)
+}
+
+/// Plays the next run of a benchmark plan and notes it.
+pub(crate) fn run_bench(home: &Home, cfg: &Config, id: u64, say: &dyn Fn(Progress)) -> Answer<sessions::Session> {
+    let mut plan = bench::load(home, id)?;
+    let run = bench::next(&plan).ok_or("bench_done")?;
+    let extra = bench::extra(home, &plan, run);
+    let mut cfg = cfg.clone();
+    // The numbers come from the frame times file.
+    cfg.measure = true;
+    let other = &plan.variants[plan.runs[run].side].engine;
+    if !other.is_empty() {
+        cfg.selected = other.clone();
+    }
+    let session = run_once(home, &cfg, &extra, say);
+    if let Some(own) = extra.cache.as_ref().and_then(|c| c.parent()).filter(|p| p.parent() == Some(home.bench().as_path())) {
+        let _ = std::fs::remove_dir_all(own);
+    }
+    let session = session?;
+    bench::finish(home, &mut plan, run, &session);
+    bench::save(home, &plan)?;
+    Ok(session)
+}
+
+fn start_thread(app: AppHandle, work: impl FnOnce(&dyn Fn(Progress)) -> Answer<Option<sessions::Session>> + Send + 'static) {
+    std::thread::spawn(move || {
+        let say = |p: Progress| {
+            if p.state == "running" {
+                if let (Ok(home), Some(w)) = (Home::find(), app.get_webview_window("main")) {
+                    if Config::load(&home).close_to_game {
+                        let _ = w.minimize();
+                    }
+                }
+            }
+            let _ = app.emit("engine", p);
+        };
+        let end = match work(&say) {
+            Ok(Some(s)) => {
+                let _ = app.emit("session", &s);
+                Progress { state: "ended", message: s.outcome, ..Progress::default() }
+            }
+            Ok(None) => Progress { state: "ended", ..Progress::default() },
+            Err(e) if e == "cancelled" => Progress { state: "cancelled", ..Progress::default() },
+            Err(e) => Progress { state: "failed", message: e, ..Progress::default() },
+        };
+        say(end);
+    });
+}
+
+#[tauri::command]
+fn play(app: AppHandle, safe: bool) -> Answer<()> {
+    let home = Home::find()?;
+    if engine::busy() {
+        return Err("busy".into());
+    }
+    start_thread(app, move |say| run_once(&home, &agree::settled(&home), &Extra { safe, ..Extra::default() }, say).map(Some));
+    Ok(())
+}
+
+/// The last settings the engine played well with, in place of the present ones.
+#[tauri::command]
+async fn stable_restore() -> Answer<()> {
+    off(|| {
+        let home = Home::find()?;
+        if engine::busy() || !engine::running_game().is_empty() {
+            return Err("running".into());
+        }
+        agree::back_to_stable(&home, &mut Config::load(&home))
+    })
+    .await
+}
+
+#[tauri::command]
+fn prepare(app: AppHandle) -> Answer<()> {
+    let home = Home::find()?;
+    if engine::busy() {
+        return Err("busy".into());
+    }
+    start_thread(app, move |say| {
+        let start = planned(&home, &agree::settled(&home), &pc(true), &Extra::default())?;
+        engine::prepare(&home, &start, say).map(|()| None)
+    });
+    Ok(())
+}
+
+#[tauri::command]
+fn cancel_prepare() {
+    engine::cancel();
+}
+
+// ---- benchmarks ----
+
+#[derive(Serialize)]
+struct BenchView {
+    plan: bench::Plan,
+    next: Option<usize>,
+    results: Vec<bench::Verdict>,
+}
+
+fn bench_view(plan: bench::Plan) -> BenchView {
+    BenchView { next: bench::next(&plan), results: bench::results(&plan), plan }
+}
+
+#[tauri::command]
+async fn bench_list() -> Answer<Vec<BenchView>> {
+    off(|| Ok(bench::list(&Home::find()?).into_iter().map(bench_view).collect())).await
+}
+
+#[tauri::command]
+async fn bench_new(plan: bench::Plan, rounds: usize) -> Answer<BenchView> {
+    off(move || {
+        let home = Home::find()?;
+        let p = bench::make(plan, rounds)?;
+        bench::save(&home, &p)?;
+        Ok(bench_view(p))
+    })
+    .await
+}
+
+#[tauri::command]
+async fn bench_again(id: u64, run: usize) -> Answer<()> {
+    off(move || {
+        let home = Home::find()?;
+        let mut p = bench::load(&home, id)?;
+        bench::again(&mut p, run);
+        bench::save(&home, &p)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn bench_remove(id: u64) -> Answer<()> {
+    off(move || bench::remove(&Home::find()?, id)).await
+}
+
+#[tauri::command]
+fn bench_run(app: AppHandle, id: u64) -> Answer<()> {
+    let home = Home::find()?;
+    if engine::busy() {
+        return Err("busy".into());
+    }
+    start_thread(app, move |say| run_bench(&home, &agree::settled(&home), id, say).map(Some));
+    Ok(())
+}
+
+// ---- sessions, diagnostics, reports ----
+
+#[derive(Serialize)]
+struct SessionView {
+    #[serde(flatten)]
+    session: sessions::Session,
+    advice: Vec<&'static str>,
+    vram_state: &'static str,
+}
+
+fn session_view(s: sessions::Session) -> SessionView {
+    let m = &s.summary;
+    let guard = s.settings.get("vram_profile").is_none_or(|p| p != "engine");
+    let advice = vram::advice(m.vram_peak_mb, m.vram_budget_mb, m.shared_peak_mb, m.device_lost, m.streamline_errors, guard);
+    let vram_state = vram::state(m.vram_peak_mb, m.vram_budget_mb);
+    SessionView { advice, vram_state, session: s }
+}
+
+/// Newest first.
+#[tauri::command]
+async fn session_list() -> Answer<Vec<SessionView>> {
+    off(|| Ok(sessions::load(&Home::find()?).into_iter().rev().map(session_view).collect())).await
+}
+
+#[tauri::command]
+async fn session_curve(id: u64) -> Answer<Vec<f64>> {
+    off(move || {
+        let home = Home::find()?;
+        let s = sessions::load(&home).into_iter().find(|s| s.id == id).ok_or("no_session")?;
+        if s.log.contains(['\\', '/']) {
+            return Err("no_session".into());
+        }
+        let text = std::fs::read_to_string(home.logs().join(format!("{}.frames.txt", s.log))).map_err(|_| "no_frames")?;
+        let (_, blocks) = frametimes::parse(&text);
+        Ok(frametimes::curve(&frametimes::stretch(&blocks, 0.0, 0.0), 600))
+    })
+    .await
+}
+
+#[tauri::command]
+async fn session_compare(a: u64, b: u64) -> Answer<sessions::Comparison> {
+    off(move || {
+        let all = sessions::load(&Home::find()?);
+        let of = |id| all.iter().find(|s| s.id == id).ok_or("no_session");
+        Ok(sessions::compare(of(a)?, of(b)?))
+    })
+    .await
+}
+
+#[tauri::command]
+async fn session_forget(ids: Vec<u64>) -> Answer<()> {
+    off(move || sessions::forget(&Home::find()?, &ids)).await
+}
+
+#[tauri::command]
+async fn report_text(id: Option<u64>) -> Answer<String> {
+    off(move || {
+        let home = Home::find()?;
+        let cfg = Config::load(&home);
+        let all = sessions::load(&home);
+        let s = id.map_or(all.last(), |id| all.iter().find(|s| s.id == id));
+        Ok(report::text(VERSION, &pc(false), s, &report::secrets(&home, &cfg.game_dir)))
+    })
+    .await
+}
+
+#[derive(Serialize)]
+struct ReportMade {
+    path: String,
+    dump: &'static str,
+}
+
+pub(crate) fn make_report(home: &Home, dump: bool) -> Answer<(PathBuf, report::DumpState)> {
+    let cfg = Config::load(home);
+    let pc = pc(false);
+    let secrets = report::secrets(home, &cfg.game_dir);
+    let title = storage::title_dir(&home.root);
+    let mut shown = cfg.clone();
+    (shown.game_dir, shown.backups_dir) = Default::default();
+    let parts = report::Parts {
+        summary: report::text(VERSION, &pc, sessions::load(home).last(), &secrets),
+        pc: serde_json::to_string_pretty(&pc).map_err(|e| e.to_string())?,
+        config: serde_json::to_string_pretty(&shown).map_err(|e| e.to_string())?,
+        logs_dir: home.logs(),
+        files: [("settings.ini", title.join("settings.ini")), ("settings.stable.ini", title.join("settings.stable.ini")), ("engine/crashes.log", title.join("crashes.log")), ("mods/ViceHook.log", home.mods().join("ViceHook.log")), ("sessions.json", home.launcher().join("sessions.json"))]
+            .map(|(name, path)| (name.to_string(), path))
+            .into_iter()
+            .chain(agree::benchmarks(home, 4))
+            .collect(),
+        dump: dump.then(|| title.join("crash.dmp")),
+    };
+    report::write_with_dump(&home.reports(), &parts, &secrets, home::now())
+}
+
+#[tauri::command]
+async fn report_make(dump: bool) -> Answer<ReportMade> {
+    off(move || make_report(&Home::find()?, dump).map(|(p, d)| ReportMade { path: p.display().to_string(), dump: d.code() })).await
+}
+
+#[derive(Serialize)]
+struct LogTail {
+    name: String,
+    lines: Vec<String>,
+}
+
+/// The errors and warnings at the end of the newest run's log, without folders or names.
+#[tauri::command]
+async fn log_problems() -> Answer<Option<LogTail>> {
+    off(|| {
+        let home = Home::find()?;
+        let newest = std::fs::read_dir(home.logs())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.file_name().into_string().ok()?)))
+            .filter(|(_, n)| n.ends_with("-runtime.log"))
+            .max();
+        let Some((_, name)) = newest else { return Ok(None) };
+        let secrets = report::secrets(&home, &Config::load(&home).game_dir);
+        let text = report::end_of(&home.logs().join(&name)).unwrap_or_default();
+        let found: Vec<&str> = text.lines().filter(|l| l.contains("ERROR") || l.contains("WARN") || l.contains("panick")).collect();
+        let lines = found[found.len().saturating_sub(60)..].iter().map(|l| redact::sanitize(l, &secrets)).collect();
+        Ok(Some(LogTail { name, lines }))
+    })
+    .await
+}
+
+// ---- versions and updates ----
+
+#[derive(Serialize)]
+struct UpdateView {
+    manifest: update::Manifest,
+    launcher_newer: bool,
+}
+
+#[tauri::command]
+async fn update_check() -> Answer<UpdateView> {
+    let home = Home::find()?;
+    let cfg = Config::load(&home);
+    let manifest = update::fetch(&home, &cfg.channel).await?;
+    let launcher_newer = manifest.launcher.as_ref().is_some_and(|l| engine::version_key(&l.version) > engine::version_key(VERSION));
+    *held(&MANIFEST) = Some(manifest.clone());
+    Ok(UpdateView { manifest, launcher_newer })
+}
+
+#[derive(Serialize, Clone)]
+struct Down {
+    what: String,
+    done: u64,
+    total: u64,
+}
+
+/// The progress callback of a download: at most about ten messages a second.
+fn teller(app: AppHandle, what: String) -> impl Fn(u64, u64) + Sync {
+    let last = Mutex::new(std::time::Instant::now());
+    move |done, total| {
+        let mut last = held(&last);
+        if done >= total || last.elapsed().as_millis() > 100 {
+            *last = std::time::Instant::now();
+            let _ = app.emit("download", Down { what: what.clone(), done, total });
+        }
+    }
+}
+
+#[tauri::command]
+async fn engine_install(app: AppHandle, tag: String) -> Answer<engine::Installed> {
+    let home = Home::find()?;
+    let r = held(&MANIFEST).as_ref().and_then(|m| m.engines.iter().find(|e| e.tag == tag).cloned()).ok_or("no_release")?;
+    if !r.min_launcher.is_empty() && engine::version_key(&r.min_launcher) > engine::version_key(VERSION) {
+        return Err("launcher_old".into());
+    }
+    let zip = update::download(&home, &r, &teller(app, tag)).await?;
+    off(move || {
+        let i = update::install_engine(&home, &zip, &r.tag, &r.version, &r.exe_sha256, "signed")?;
+        nvfiles::share(&home, &home.versions().join(&i.tag));
+        let _ = std::fs::remove_file(zip);
+        select_in(&home, &i.tag)?;
+        Ok(i)
+    })
+    .await
+}
+
+/// Downloads the engine this launcher came out with, checks it, installs it and chooses it.
+async fn get_own_engine(home: &Home, say: &(dyn Fn(u64, u64) + Sync)) -> Answer<engine::Installed> {
+    let r = update::own_engine().ok_or("no_release")?;
+    let zip = update::download(home, &r, say).await?;
+    let home = home.clone();
+    off(move || {
+        let i = update::install_build(&home, &zip, "official")?;
+        nvfiles::share(&home, &home.versions().join(&i.tag));
+        let _ = std::fs::remove_file(zip);
+        select_in(&home, &i.tag)?;
+        Ok(i)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn engine_download(app: AppHandle) -> Answer<engine::Installed> {
+    get_own_engine(&Home::find()?, &teller(app, "VIctory Suspect v1.0".into())).await
+}
+
+fn select_in(home: &Home, tag: &str) -> Answer<()> {
+    if !engine::installed(home).iter().any(|i| i.tag == tag) {
+        return Err("tag".into());
+    }
+    let mut cfg = Config::load(home);
+    cfg.selected = tag.into();
+    cfg.save(home)
+}
+
+/// Chooses the version to play; going back to an earlier one is the same thing.
+#[tauri::command]
+async fn engine_select(tag: String) -> Answer<()> {
+    off(move || select_in(&Home::find()?, &tag)).await
+}
+
+#[tauri::command]
+async fn engine_add_local(path: String) -> Answer<engine::Installed> {
+    off(move || {
+        let home = Home::find()?;
+        let i = update::install_local(&home, Path::new(&path))?;
+        nvfiles::share(&home, &home.versions().join(&i.tag));
+        select_in(&home, &i.tag)?;
+        Ok(i)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn engine_remove(tag: String) -> Answer<()> {
+    off(move || {
+        if engine::busy() || engine::running_game() == "suspect" {
+            return Err("running".into());
+        }
+        update::remove_engine(&Home::find()?, &tag)
+    })
+    .await
+}
+
+#[tauri::command]
+fn cancel_download() {
+    update::cancel();
+}
+
+#[tauri::command]
+async fn launcher_update(app: AppHandle) -> Answer<()> {
+    let home = Home::find()?;
+    let r = held(&MANIFEST).as_ref().and_then(|m| m.launcher.clone()).ok_or("no_release")?;
+    if engine::version_key(&r.version) <= engine::version_key(VERSION) {
+        return Err("no_release".into());
+    }
+    let file = update::download(&home, &r, &teller(app.clone(), "launcher".into())).await?;
+    off(move || {
+        let program = std::env::current_exe().map_err(|e| e.to_string())?;
+        let new = selfupdate::new_of(&program);
+        std::fs::copy(&file, &new).map_err(|e| e.to_string())?;
+        if update::sha256_file(&new)? != r.sha256.to_ascii_lowercase() {
+            let _ = std::fs::remove_file(&new);
+            return Err("download_wrong".into());
+        }
+        selfupdate::swap(&program, &new)?;
+        let _ = std::fs::remove_file(file);
+        selfupdate::start_and_watch(&program, &home.launcher(), &r.version, std::time::Duration::from_secs(30), || std::process::Command::new(&program).spawn())
+    })
+    .await?;
+    app.exit(0);
+    Ok(())
+}
+
+// ---- NVIDIA's files and driver profile ----
+
+#[tauri::command]
+async fn nvidia_files_add(path: String) -> Answer<nvfiles::State> {
+    off(move || {
+        let home = Home::find()?;
+        let version = engine::chosen(&home, &Config::load(&home)).ok_or("no_engine")?;
+        let from = PathBuf::from(path);
+        let from = if from.is_dir() { nvfiles::From::Folders(vec![from.clone(), from.join("bin").join("x64")]) } else { nvfiles::From::Zip(from) };
+        nvfiles::put(&home.versions().join(version.tag), &from)
+    })
+    .await
+}
+
+/// The engine's own `nvprofile` as administrator: one value of the driver's profile for the
+/// engine's program alone. Only when the player presses the button; Windows asks them.
+#[tauri::command]
+async fn driver_profile() -> Answer<()> {
+    off(|| {
+        let home = Home::find()?;
+        let version = engine::chosen(&home, &Config::load(&home)).ok_or("no_engine")?;
+        elevated(&home.versions().join(version.tag).join(home::ENGINE_EXE), "nvprofile")
+    })
+    .await
+}
+
+fn elevated(exe: &Path, args: &str) -> Answer<()> {
+    use windows::core::{w, HSTRING, PCWSTR};
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
+    use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
+    let (file, args) = (HSTRING::from(exe.as_os_str()), HSTRING::from(args));
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS,
+        lpVerb: w!("runas"),
+        lpFile: PCWSTR(file.as_ptr()),
+        lpParameters: PCWSTR(args.as_ptr()),
+        ..Default::default()
+    };
+    // SAFETY: the strings live through the call; the process handle is ours and closed here.
+    unsafe {
+        ShellExecuteExW(&mut info).map_err(|_| "cancelled")?;
+        if info.hProcess.is_invalid() {
+            return Err("cancelled".into());
+        }
+        WaitForSingleObject(info.hProcess, 60_000);
+        let mut code = 1;
+        let read = GetExitCodeProcess(info.hProcess, &mut code);
+        let _ = CloseHandle(info.hProcess);
+        read.map_err(|e| e.to_string())?;
+        match code {
+            0 => Ok(()),
+            3 => Err("profile_not_here".into()),
+            c => Err(format!("profile_failed:{c}")),
+        }
+    }
+}
+
+// ---- saved games ----
+
+fn closed() -> Answer<saves::Places> {
+    if engine::busy() || engine::running_game() == "suspect" {
+        return Err("running".into());
+    }
+    Ok(saves::places(&Home::find()?.root))
+}
+
+#[tauri::command]
+async fn saves_list() -> Answer<saves::Saves> {
+    off(|| Ok(saves::list(&saves::places(&Home::find()?.root)))).await
+}
+
+/// One change of the saved games: each keeps a copy of them first.
+#[tauri::command]
+async fn saves_do(what: String, id: String) -> Answer<()> {
+    off(move || {
+        let p = closed()?;
+        match what.as_str() {
+            "keep" => saves::keep(&p, &id, false).and_then(|k| k.map(drop).ok_or_else(|| "no_saves".into())),
+            "delete_slot" => saves::delete_slot(&p, &id),
+            "start_over" => saves::start_over(&p),
+            "restore" => saves::restore(&p, &id),
+            "delete_copy" => saves::delete_copy(&p, &id),
+            "import" => saves::import(&p, Path::new(&id)).map(drop),
+            _ => Err("unknown".into()),
+        }
+    })
+    .await
+}
+
+// ---- storage ----
+
+#[tauri::command]
+async fn storage_state(measure: bool) -> Answer<storage::StorageState> {
+    off(move || {
+        let home = Home::find()?;
+        Ok(storage::state(&home.root, &backups_dir(&Config::load(&home)), measure))
+    })
+    .await
+}
+
+#[tauri::command]
+async fn storage_do(what: String, path: String) -> Answer<String> {
+    off(move || {
+        closed()?;
+        let home = Home::find()?;
+        let backups = backups_dir(&Config::load(&home));
+        let shown = |p: Option<PathBuf>| p.map(|p| p.display().to_string()).unwrap_or_default();
+        match what.as_str() {
+            "backup" => storage::backup(&home.root, &backups, "").map(shown),
+            "restore" => storage::restore(&home.root, Path::new(&path), &backups).map(shown),
+            "delete_cache" => storage::delete_cache(&home.root, "engine").map(|n| n.to_string()),
+            "purge_driver" => storage::purge(&home.root, &home::local_app_data()?, true).map(|n| n.to_string()),
+            "cache_folder" => cachesize::choose_cache(&home.root, Some(Path::new(&path))).map(|()| home.cache().display().to_string()),
+            "cache_default" => cachesize::choose_cache(&home.root, None).map(|()| home.cache().display().to_string()),
+            _ => Err("unknown".into()),
+        }
+    })
+    .await
+}
+
+// ---- import ----
+
+#[tauri::command]
+async fn import_look() -> Answer<import::Found> {
+    off(import::look).await
+}
+
+#[tauri::command]
+async fn import_bring(parts: Vec<String>) -> Answer<Vec<String>> {
+    off(move || {
+        closed()?;
+        let home = Home::find()?;
+        let mut cfg = Config::load(&home);
+        let done = import::bring(&home, &mut cfg, &parts)?;
+        cfg.save(&home)?;
+        Ok(done)
+    })
+    .await
+}
+
+// ---- outside ----
+
+/// An address the launcher may open: VIctory Bogdy's site, our Patreon, and a Discord invitation that
+/// the signed manifest names.
+fn link(which: &str) -> Option<String> {
+    let named = |k: &str| held(&MANIFEST).as_ref().and_then(|m| m.links.get(k).cloned());
+    match which {
+        "site" => Some(SITE.into()),
+        "patreon" => Some(PATREON.into()),
+        "discord" => named("discord").filter(|u| u.starts_with("https://discord.gg/") || u.starts_with("https://discord.com/invite/")),
+        _ => None,
+    }
+}
+
+#[tauri::command]
+fn has_link(which: String) -> bool {
+    link(&which).is_some()
+}
+
+#[tauri::command]
+fn open_link(which: String) -> Answer<()> {
+    tauri_plugin_opener::open_url(link(&which).ok_or("no_link")?, None::<&str>).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn open_folder(which: String) -> Answer<()> {
+    let home = Home::find()?;
+    let dir = match which.as_str() {
+        "home" => home.root.clone(),
+        "logs" => home.logs(),
+        "reports" => home.reports(),
+        "cache" => home.cache(),
+        "saves" => storage::title_dir(&home.root),
+        "versions" => home.versions(),
+        "mods" => home.mods(),
+        "menu_licences" => mods::licences(&home)?,
+        "backups" => backups_dir(&Config::load(&home)),
+        _ => return Err("unknown".into()),
+    };
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    tauri_plugin_opener::open_path(dir, None::<&str>).map_err(|e| e.to_string())
+}
+
+/// The window drew its first page: this version works, the one before may go.
+#[tauri::command]
+fn ready() {
+    static ONCE: OnceLock<()> = OnceLock::new();
+    ONCE.get_or_init(|| {
+        if let Ok(home) = Home::find() {
+            selfupdate::mark_started(&home.launcher(), VERSION);
+        }
+        selfupdate::clean();
+    });
+}
+
+pub fn run() {
+    if let Some(code) = cli::run(std::env::args().skip(1).collect()) {
+        std::process::exit(code);
+    }
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .invoke_handler(tauri::generate_handler![
+            boot,
+            save_config,
+            set_game,
+            get_checks,
+            play,
+            stable_restore,
+            prepare,
+            cancel_prepare,
+            bench_list,
+            bench_new,
+            bench_again,
+            bench_remove,
+            bench_run,
+            session_list,
+            session_curve,
+            session_compare,
+            session_forget,
+            report_text,
+            report_make,
+            log_problems,
+            update_check,
+            engine_install,
+            engine_select,
+            engine_add_local,
+            engine_remove,
+            cancel_download,
+            engine_download,
+            launcher_update,
+            nvidia_files_add,
+            driver_profile,
+            saves_list,
+            saves_do,
+            storage_state,
+            storage_do,
+            import_look,
+            import_bring,
+            has_link,
+            open_link,
+            open_folder,
+            ready
+        ])
+        .run(tauri::generate_context!())
+        .expect("the launcher window");
+}

@@ -1,0 +1,96 @@
+diff --git a/src/bogdymenu.rc b/src/bogdymenu.rc
+index 784d561..0cf6624 100644
+--- a/src/bogdymenu.rc
++++ b/src/bogdymenu.rc
+@@ -21,14 +21,14 @@ BEGIN
+         BLOCK "040904B0"
+         BEGIN
+             VALUE "CompanyName",      "ByBogdy"
+-            VALUE "FileDescription",  "Bogdy Menu, a story-mode mod menu for ViceHook"
++            VALUE "FileDescription",  "Bogdy Menu, a story-mode mod menu for ViceHook (build modified for VIctory Suspect)"
+             VALUE "FileVersion",      MENU_VERSION_STRING
+             VALUE "InternalName",     "Bogdy Menu"
+             VALUE "LegalCopyright",   "Copyright (c) 2026 ByBogdy; Kerosene (c) 2026 ACDevkit and contributors. MIT License."
+             VALUE "OriginalFilename", "BogdyMenu.asi"
+             VALUE "ProductName",      "Bogdy Menu"
+             VALUE "ProductVersion",   MENU_VERSION_STRING
+-            VALUE "Comments",         "Open source: https://github.com/ByBogdy/bogdy-menu"
++            VALUE "Comments",         "Modified for VIctory Suspect; not ByBogdy's own build. Original: https://github.com/ByBogdy/bogdy-menu"
+         END
+     END
+     BLOCK "VarFileInfo"
+diff --git a/src/main.cpp b/src/main.cpp
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -314,6 +314,8 @@
+         keyboardHandlerRegister(ui::onKeyboard);
+         break;
+     case DLL_PROCESS_DETACH:
++        // VIctory Suspect: also called after the refusal above, when there is no host to call.
++        if (!GetModuleHandleW(L"ViceHook.dll")) break;
+         if (!reserved) startscreen::stop();
+         if (!reserved) bogdy::holdInput(false);
+         if (!reserved) remote::shutdown(true);  // at process exit the server thread is already gone
+diff --git a/src/ui.cpp b/src/ui.cpp
+index 391f98b..1fcffcd 100644
+--- a/src/ui.cpp
++++ b/src/ui.cpp
+@@ -835,6 +835,16 @@ static bool underBandaid() {
+     }();
+     return detected;
+ }
++// VIctory Suspect: victory-suspect.exe, a modified VIctory-AMD engine (NVIDIA cards only) with the same keys and the same
++// exports for the menu.
++static bool underSuspect() {
++    static const bool detected = [] {
++        std::wstring folder, name;
++        programPath(folder, name);
++        return _wcsnicmp(name.c_str(), L"victory-suspect", 15) == 0;
++    }();
++    return detected;
++}
+ // Nerr: larp.exe in Nerr-Windows-x64\runtime\bin, with "Nerr Launcher.exe" two folders up.
+ static bool underNerr() {
+     static const bool detected = [] {
+@@ -857,7 +867,7 @@ Layer layer() {
+         if (nameBuf.empty()) return Layer::Victory;
+         const wchar_t* name = nameBuf.c_str();
+         // VIctory-AMD: victory-amd.exe as the launcher ships it, or bogdy*.exe from source.
+-        if (_wcsnicmp(name, L"bogdy", 5) == 0 || _wcsnicmp(name, L"victory-amd", 11) == 0) return Layer::Bogdy;
++        if (_wcsnicmp(name, L"bogdy", 5) == 0 || _wcsnicmp(name, L"victory-amd", 11) == 0 || underSuspect()) return Layer::Bogdy;
+         if (_wcsnicmp(name, L"vodka", 5) == 0) return Layer::Vodka;
+         if (_wcsnicmp(name, L"darner", 6) == 0) return Layer::Darner;
+         if (_wcsnicmp(name, L"minixs", 6) == 0) return Layer::Larp;
+@@ -876,7 +886,7 @@ const char* layerName() {
+         case Layer::Darner: return "darner";
+         case Layer::Larp: return underMiniXS() ? "MiniXS (larp)" : underBandaid() ? "bandaid (larp)" : underNerr() ? "Nerr (larp)" : "larp (CNF)";
+         case Layer::Vodka: return "Vodka";
+-        case Layer::Bogdy: return "VIctory-AMD (Bogdy)";
++        case Layer::Bogdy: return underSuspect() ? "VIctory Suspect" : "VIctory-AMD (Bogdy)";
+         default: return "VIctory";
+     }
+ }
+@@ -895,7 +905,7 @@ int keyFromName(const std::string& name) {
+ }
+ bool reservedKey(int vk, std::string* who) {
+     if (layer() == Layer::Bogdy && (vk == VK_F1 || (vk >= VK_F5 && vk <= VK_F10))) {
+-        if (who) *who = "VIctory-AMD's own keys";
++        if (who) *who = underSuspect() ? "VIctory Suspect's own keys" : "VIctory-AMD's own keys";
+         return true;
+     }
+     if (layer() == Layer::Vodka && vk >= VK_F5 && vk <= VK_F10) {
+diff --git a/src/version.h b/src/version.h
+index 44bd010..b8519b3 100644
+--- a/src/version.h
++++ b/src/version.h
+@@ -8,8 +8,8 @@
+ #define MENU_VERSION_MAJOR  1
+ #define MENU_VERSION_MINOR  0
+ #define MENU_VERSION_PATCH  0
+-#define MENU_VERSION_TAG    ""               // "alpha", "beta", "rc1", "" for a release
+-#define MENU_VERSION_STRING "1.0.0"
++#define MENU_VERSION_TAG    "suspect"        // Bogdy Menu 1.0.0 as modified for VIctory Suspect
++#define MENU_VERSION_STRING "1.0.0-suspect"
+ 
+ // The one game build every address-free native id in this plugin was checked against.
+ #define MENU_GAME_BUILD     1794606036u      // Xbox Series 1.0.2.1 (game_scarlett_master.exe PE timestamp)

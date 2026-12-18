@@ -1,6 +1,8 @@
-# VIctory Suspect · NVIDIA Edition
+# VIctory Suspect · NVIDIA Edition · v1.0.0
 
-[Download the latest launcher](https://github.com/DKSus17/VIctory-Suspect/releases/latest/download/VIctory-Suspect-Launcher.exe) · [All releases](https://github.com/DKSus17/VIctory-Suspect/releases) · [Patreon](https://www.patreon.com/suspectproject)
+[Download v1.0.0 launcher](https://github.com/DKSus17/VIctory-Suspect/releases/download/v1.0.0/VIctory-Suspect-Launcher.exe) · [All releases](https://github.com/DKSus17/VIctory-Suspect/releases) · [Patreon](https://www.patreon.com/suspectproject)
+
+[v1.0.1 · main](https://github.com/DKSus17/VIctory-Suspect/tree/main) · [v1.0.0 · release/v1.0.0](https://github.com/DKSus17/VIctory-Suspect/tree/release/v1.0.0)
 
 ## English
 
@@ -10,7 +12,7 @@ You need your own copy of the game (1.0.2.1), 64-bit Windows 10 or 11, an NVIDIA
 2. Go to **Versions → Download engine**.
 3. For an offline engine install, select **Add local ZIP** and choose the matching engine ZIP without extracting it.
 
-The executables are unsigned. Windows may display a warning. Each release includes checksums, licences and the corresponding source code under **Assets**. Choose the ZIP ending in `-source.zip` for the project source. GitHub’s automatic archives contain only this distribution page and its licence.
+The executables are unsigned. Windows may display a warning. Each release includes checksums, licences and the corresponding source code under **Assets**. Choose the ZIP ending in `-source.zip` for the project source. The original release tags point to the distribution page. Browse the source using the branch links above.
 
 ## Español
 
@@ -20,6 +22,6 @@ Necesitas tu propia copia del juego (1.0.2.1), Windows 10 u 11 de 64 bits, una N
 2. Ve a **Versiones → Descargar motor**.
 3. Para instalar el motor sin conexión, añade el ZIP local de la versión correspondiente sin descomprimirlo.
 
-Los ejecutables están sin firmar y Windows puede mostrar un aviso. En **Assets** encontrarás las sumas de verificación, las licencias y el código fuente de cada versión. Para obtener el código del proyecto, elige el ZIP que termina en `-source.zip`. Los archivos automáticos de GitHub solo contienen esta página de distribución y su licencia.
+Los ejecutables están sin firmar y Windows puede mostrar un aviso. En **Assets** encontrarás las sumas de verificación, las licencias y el código fuente de cada versión. Para obtener el código del proyecto, elige el ZIP que termina en `-source.zip`. Las etiquetas originales apuntan a la página de distribución. Usa los enlaces a las ramas de arriba para explorar el código.
 
 GPL-3.0
