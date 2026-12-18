@@ -8,11 +8,11 @@ and NVIDIA's DLSS files are not either.
 
 - **Download**: `VIctory-Suspect-Launcher.exe`, in [Releases](https://git.victorybogdy.com/victory-bogdy/victory-suspect/releases).
   The launcher downloads the engine by itself.
-- Install and play: [docs/v1.0/README.txt](docs/v1.0/README.txt)
-- What is in it and what still fails: [docs/v1.0/notes.md](docs/v1.0/notes.md)
-- What has been tried and measured (in Spanish): [TEST_RESULTS.md](TEST_RESULTS.md)
-- Changes (in Spanish): [CHANGELOG.md](CHANGELOG.md)
-- Credits: [engine/NOTICE.md](engine/NOTICE.md) and [launcher/NOTICE.md](launcher/NOTICE.md)
+- Install and play: [docs/v1.0/README.txt](../../docs/v1.0/README.txt)
+- What is in it and what still fails: [docs/v1.0/notes.md](../../docs/v1.0/notes.md)
+- What has been tried and measured (in Spanish): [TEST_RESULTS.md](../../TEST_RESULTS.md)
+- Changes (in Spanish): [CHANGELOG.md](../../CHANGELOG.md)
+- Credits: [engine/NOTICE.md](../../engine/NOTICE.md) and [launcher/NOTICE.md](../../launcher/NOTICE.md)
 - Support us: https://www.patreon.com/suspectproject
 
 | Folder | What it has |
@@ -50,7 +50,7 @@ pwsh -ExecutionPolicy Bypass -File scripts\build-launcher.ps1 -NoMenu
 ```
 
 The engine goes to `build\engine` and the launcher to `dist\launcher`. `-NoMenu` leaves the mod menu out; to bring it, first
-run `scripts\build-menu.ps1` ([menu/README.md](menu/README.md)).
+run `scripts\build-menu.ps1` ([menu/README.md](../../menu/README.md)).
 
 To make the engine's ZIP, which the launcher installs:
 
@@ -60,4 +60,4 @@ pwsh -ExecutionPolicy Bypass -File scripts\package-engine.ps1 -Artifact <folder 
 
 ## Licence
 
-GPL-3.0-or-later ([LICENSE](LICENSE)). Not related to Rockstar Games, Take-Two, Microsoft or NVIDIA.
+GPL-3.0-or-later ([LICENSE](../../LICENSE)). Not related to Rockstar Games, Take-Two, Microsoft or NVIDIA.

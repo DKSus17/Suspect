@@ -1,0 +1,11 @@
+# Security reporting
+
+For a suspected vulnerability, check the repository’s [Security tab](https://github.com/DKSus17/VIctory-Suspect/security) for **Report a vulnerability**. If the option is available, use it for private reporting.
+
+If private reporting is unavailable, contact the maintainer through [Patreon](https://www.patreon.com/suspectproject) to arrange a private channel. Send only a short, non-sensitive description until a channel is agreed. Keep security details out of regular Issues.
+
+Include the affected release, platform, observed impact and any safe reproduction steps. Remove credentials, account names and personal paths. Do not send game files, saves or memory dumps.
+
+## Release files
+
+The v1.0.1 executables are unsigned. [Compare your download](docs/INSTALLATION.md#choose-your-download) with the SHA-256 list for the same release. A checksum match confirms that the bytes match the listed file. It does not identify the publisher.

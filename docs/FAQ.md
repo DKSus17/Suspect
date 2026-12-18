@@ -1,0 +1,28 @@
+[VIctory Suspect](../README.md) · [Guides](README.md) · [Releases](https://github.com/DKSus17/VIctory-Suspect/releases)
+
+
+# Frequently asked questions
+
+## Can I start from Steam or the desktop?
+
+Complete setup and play once from the launcher. For a desktop shortcut, use **Settings → Start without the launcher → Create shortcut**. For Steam, add `VIctory-Suspect-Launcher.exe` as a non-Steam game and put `--play` in **Properties → Launch Options**. Big Picture uses the same shortcut.
+
+When shaders need preparation, the launcher opens to show progress and starts the game afterward. If the Steam overlay causes problems, disable it for that shortcut.
+
+## How do I change the language?
+
+Use the sidebar selector below Discord. The 13 choices are English, Spanish, French, Brazilian Portuguese, Russian, German, Romanian, Arabic, Italian, Turkish, Polish, Simplified Chinese and Japanese. Eleven translations received one review pass after machine translation. For wording corrections, include the screen, language and suggested text.
+
+## Will I lose my saves when I upgrade?
+
+Replacing the v1.0 launcher preserves saves, settings and NVIDIA files. Before using the story mode mod menu, choose **Saved Games → Make a copy**. Changes made in the menu can persist in your save.
+
+## Where are the in-game controls?
+
+- **F2** opens the mod menu. On a controller, use **RB + D-pad left**. The menu is on by default in v1.0.1. You can disable it under **Mods**.
+- **F9** cycles through compact, advanced, developer and hidden views.
+- **F10** stages changes before applying them. **Optimize for my PC** suggests settings. **Benchmark** records a 60-second run.
+
+## Does the launcher update itself?
+
+The v1.0.1 launcher downloads its assigned engine. Check [Releases](https://github.com/DKSus17/VIctory-Suspect/releases) for a new launcher. [Switch engines](INSTALLATION.md#upgrade-or-switch-engines) if you need to return to an earlier build.

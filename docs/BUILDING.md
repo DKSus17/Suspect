@@ -1,0 +1,40 @@
+[VIctory Suspect](../README.md) · [Guides](README.md) · [Releases](https://github.com/DKSus17/VIctory-Suspect/releases)
+
+
+# Build from source on Windows
+
+For a ready-to-play package, follow [Installation](INSTALLATION.md). These instructions cover the Windows x64 build scripts.
+
+## Prerequisites
+
+- Git and PowerShell 7. Windows PowerShell 5.1 is unsupported.
+- Visual Studio 2022 or Build Tools with **Desktop development with C++**.
+- Windows SDK 10.0.26100 for `rc.exe` and `dxc.exe`. The 10.0.19041 compiler is too old. Set `DXC` to an alternate compiler path if needed.
+- Rust 1.98.1 via rustup with the `x86_64-pc-windows-msvc` target. The [engine toolchain](../engine/rust-toolchain.toml) pins this version.
+- Internet access for the first dependency download.
+
+## Build the engine and launcher
+
+Use a clean checkout. The scripts use the Git commit for build metadata. If you extracted a source ZIP, initialize Git in a clean source-only folder and commit the source before building. Run these commands from the repository root in PowerShell 7.
+
+```powershell
+pwsh -File .\scripts\build-engine.ps1
+$env:RUSTUP_TOOLCHAIN = '1.98.1'
+pwsh -File .\scripts\build-launcher.ps1 -NoMenu
+```
+
+The engine goes under `build\engine`. The launcher goes under `dist\launcher`. Check the generated `build-info.json` for the source revision.
+
+### Optional menu
+
+The command above omits the menu. For a bundled build, [build the menu](../scripts/build-menu.ps1) first with its required `-Source` Git checkout and `-ViceHook` DLL path. Then run the launcher script without `-NoMenu`. The launcher build checks the menu archive against its recorded checksum.
+
+### Packaging
+
+[package-engine.ps1](../scripts/package-engine.ps1) takes the built engine directory as `-Artifact` and a matching unpacked runtime directory as `-RuntimeDlls`. It checks pinned runtime files. Keep the original ZIP intact if you also intend to install it through the launcher.
+
+[package-release.ps1](../scripts/package-release.ps1) prepares a local release directory. Supply the engine, launcher, license files and a guide directory containing both `README.txt` and `LEEME.txt`. The [v1.0.1 guide directory](v1.0.1/release/) retains these packaging inputs. Review the [engine](../engine/NOTICE.md) and [launcher](../launcher/NOTICE.md) notices before distribution.
+
+## Preview the interface
+
+With Node.js installed, run `node launcher/ui-preview/serve.mjs` from the root and open [the English preview](http://127.0.0.1:4173/?lang=en). It uses sample data. Stop the local server with Ctrl+C.

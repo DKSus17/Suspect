@@ -1,1 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="276" height="32" viewBox="0 0 276 32"><rect width="276" height="32" fill="#302c50"/><rect x="107" width="169" height="32" fill="#c23549"/><path fill="#ff7183" d="M21 24 14 17C9 11 17 6 21 12 25 6 33 11 28 17Z"/><g fill="#fff" font-family="Verdana, DejaVu Sans, sans-serif" font-size="13" font-weight="bold" text-anchor="middle"><text x="64.0" y="20.55" textLength="58" lengthAdjust="spacingAndGlyphs">Patreon</text><text x="191.5" y="20.55" textLength="141" lengthAdjust="spacingAndGlyphs">Support the project</text></g></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="278" height="32" viewBox="0 0 278 32">
+<rect width="278" height="32" fill="#242a30"/><rect x="85" width="193" height="32" fill="#ff867a"/>
+<g font-family="Verdana, DejaVu Sans, sans-serif" font-size="13" font-weight="bold" text-anchor="middle">
+<text x="42.5" y="20.55" fill="#ffffff">Patreon</text><text x="181.5" y="20.55" fill="#0b1014">Support the project</text></g></svg>

@@ -1,1 +1,0 @@
-{ "version": "0.0.1", "configurations": [ { "name": "launcher-ui", "runtimeExecutable": "node", "runtimeArgs": ["launcher/ui-preview/serve.mjs"], "port": 4173 } ] }

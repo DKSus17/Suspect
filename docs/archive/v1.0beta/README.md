@@ -1,19 +1,19 @@
 # Notas de las betas de VIctory Suspect
 
-La guía de la v1.0 está en [docs/v1.0](../v1.0/LEEME.txt). Lo que sigue es de cuando se hicieron las betas.
+La guía de la v1.0 está en [docs/v1.0](../../v1.0/LEEME.txt). Lo que sigue es de cuando se hicieron las betas.
 
 - Nombre visible: **v1.0** (F9, F10, informe). Versión interna: `1.0.0`. Antes hubo dos betas: `1.0.0-beta.1` y
   `1.0.0-beta.2`. Esta carpeta conserva el nombre de entonces.
 - Ojo: el primer motor NVIDIA también se llamaba `1.0.0`. En el launcher no se pisan: cada versión va en su carpeta y la
   nueva lleva un código detrás (`v1.0.0-local-...`).
 - Más detalle: [comparativa de motores](comparativa.md), [todas las opciones](opciones.md),
-  [perfiles y fórmulas](referencia.md), [resultados de pruebas](../../TEST_RESULTS.md), [cambios](../../CHANGELOG.md),
-  [variables](../../engine/docs/environment-variables.md), [capturas](capturas/LEEME.md).
+  [perfiles y fórmulas](referencia.md), [resultados de pruebas](../../../TEST_RESULTS.md), [cambios](../../../CHANGELOG.md),
+  [variables](../../../engine/docs/environment-variables.md), [capturas](capturas/LEEME.md).
 
 ## Estado
 
 **Probado en hardware** quiere decir en la RTX 3070 (8 GB, driver 621.47), sin abrir el juego. Las betas se han jugado en
-esa tarjeta y en una RTX 5070 Ti ([resultados](../../TEST_RESULTS.md)); la v1.0, en la RTX 3070.
+esa tarjeta y en una RTX 5070 Ti ([resultados](../../../TEST_RESULTS.md)); la v1.0, en la RTX 3070.
 
 | Función | Implementado | Probado en hardware | Pendiente de validar |
 |---|---|---|---|
