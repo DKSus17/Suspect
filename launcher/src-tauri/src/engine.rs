@@ -831,14 +831,34 @@ fn marks(cache: &Path) -> BTreeMap<String, u64> {
     std::fs::read(cache.join(MARKS)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
+/// Forgets the preparations of these keys: what they made is gone.
+pub fn unmark(cache: &Path, keys: &[String]) -> Result<(), String> {
+    let mut m = marks(cache);
+    let before = m.len();
+    m.retain(|k, _| !keys.contains(k));
+    if m.len() == before {
+        return Ok(());
+    }
+    home::write_atomic(&cache.join(MARKS), serde_json::to_string(&m).map_err(|e| e.to_string())?.as_bytes())
+}
+
 pub fn prepared(start: &Start) -> bool {
     marks(&start.cache).contains_key(&prepare_key(start))
+}
+
+/// Notes the pipeline folder a run used, by the engine's log (`pipelines.rs`).
+fn note_host(start: &Start, log: &Path) {
+    if let Some(folder) = crate::pipelines::host_in_log(log) {
+        let _ = crate::pipelines::note_used(&start.cache, &folder, &prepare_key(start), home::now());
+    }
 }
 
 /// Makes the shaders and pipelines before the game. Blocking; `say` gets the progress.
 pub fn prepare(home: &Home, start: &Start, say: &dyn Fn(Progress)) -> Result<(), String> {
     let _busy = Busy::take()?;
-    prepare_inner(home, start, say)
+    let done = prepare_inner(home, start, say);
+    crate::pipelines::remove_stale(&start.cache, home::now());
+    done
 }
 
 fn prepare_inner(home: &Home, start: &Start, say: &dyn Fn(Progress)) -> Result<(), String> {
@@ -888,6 +908,7 @@ fn prepare_inner(home: &Home, start: &Start, say: &dyn Fn(Progress)) -> Result<(
             break s;
         }
     };
+    note_host(start, &log);
     #[cfg(target_os = "linux")]
     crate::linux::drop_engine_lines(&stderr_log(&log));
     if !status.success() {
@@ -965,8 +986,10 @@ pub fn play(home: &Home, cfg: &Config, pc: &Pc, start: &Start, say: &dyn Fn(Prog
     if code != 0 && code != CLOSED && hung(&log) {
         let _ = std::fs::write(&marker, log.file_name().unwrap_or_default().to_string_lossy().as_bytes());
     }
+    note_host(start, &log);
     #[cfg(target_os = "linux")]
     crate::linux::drop_engine_lines(&stderr_log(&log));
+    crate::pipelines::remove_stale(&start.cache, home::now());
     Ok(Ended { log, code, frames: frames.filter(|f| f.is_file()), dred })
 }
 
@@ -1418,6 +1441,21 @@ mod tests {
         let one = prepare_key(&start);
         start.runtime = "1797999999 GE-Proton11-20".into();
         assert!(one != base && prepare_key(&start) != one);
+    }
+
+    #[test]
+    fn should_prepare_again_once_the_pipeline_folder_it_used_is_removed() {
+        let (s, cfg) = ready("host-folder");
+        let start = plan(&s.0, &cfg, &pc(Arch::Ampere), &Extra::default()).unwrap();
+        let log = s.0.root.join("x-prepare.log");
+        std::fs::write(&log, "INFO bogdy_gpu::pipeline::blobs: pipeline blobs: this host's entries (...) folder=blobs-5a1c03e7d2b94f68 build=1\n").unwrap();
+        std::fs::create_dir_all(start.cache.join("pipelines/blobs-5a1c03e7d2b94f68")).unwrap();
+        home::write_atomic(&start.cache.join(MARKS), serde_json::json!({ prepare_key(&start): 1 }).to_string().as_bytes()).unwrap();
+        note_host(&start, &log);
+        assert!(prepared(&start));
+        assert!(crate::pipelines::remove_stale(&start.cache, home::now() + 13 * 86_400).is_empty());
+        assert_eq!(crate::pipelines::remove_stale(&start.cache, home::now() + 15 * 86_400), ["blobs-5a1c03e7d2b94f68"]);
+        assert!(!prepared(&start));
     }
 
     /// vkd3d-proton's pipeline cache is tied to the driver, so the engine's `blobs-<host>` folder is new after an update.

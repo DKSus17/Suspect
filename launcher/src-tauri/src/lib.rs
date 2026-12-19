@@ -21,6 +21,7 @@ mod logscan;
 mod mods;
 mod nvfiles;
 mod options;
+mod pipelines;
 mod platform;
 #[cfg(target_os = "linux")]
 mod linux;
