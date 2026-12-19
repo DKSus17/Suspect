@@ -12,29 +12,29 @@
 <p align="center"><a href="docs/GALLERY.md"><img src="docs/launcher-v1.0.1.png" width="760" alt="VIctory Suspect v1.0.1 launcher preview with sample hardware information"></a></p>
 
 <p align="center">
-  <a href="https://github.com/DKSus17/VIctory-Suspect/releases/tag/v1.0.1"><img src="docs/badges/release.svg" alt="Release v1.0.1"></a>
-  <a href="https://github.com/DKSus17/VIctory-Suspect/releases"><img src="docs/badges/releases.svg" alt="All releases"></a>
+  <a href="https://github.com/DKSus17/Suspect/releases/tag/v1.0.1"><img src="docs/badges/release.svg" alt="Release v1.0.1"></a>
+  <a href="https://github.com/DKSus17/Suspect/releases"><img src="docs/badges/releases.svg" alt="All releases"></a>
   <a href="LICENSE"><img src="docs/badges/license.svg" alt="GPL-3.0 or later"></a><br>
   <a href="docs/INSTALLATION.md"><img src="docs/badges/platforms.svg" alt="Windows and Linux"></a>
   <a href="docs/COMPATIBILITY.md"><img src="docs/badges/gpu.svg" alt="NVIDIA GTX 16 series and RTX"></a>
   <a href="docs/FAQ.md"><img src="docs/badges/languages.svg" alt="13 languages"></a>
 </p>
 <p align="center">
-  <a href="https://github.com/DKSus17/VIctory-Suspect/releases/latest/download/VIctory-Suspect-Launcher.exe"><img src="docs/badges/download.svg" alt="Download the Windows launcher"></a>
+  <a href="https://github.com/DKSus17/Suspect/releases/latest/download/VIctory-Suspect-Launcher.exe"><img src="docs/badges/download.svg" alt="Download the Windows launcher"></a>
   <a href="https://www.patreon.com/suspectproject"><img src="docs/badges/patreon.svg" alt="Support VIctory Suspect on Patreon"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/DKSus17/VIctory-Suspect/actions/workflows/windows.yml"><img src="https://github.com/DKSus17/VIctory-Suspect/actions/workflows/windows.yml/badge.svg?branch=main" alt="Windows CI"></a>
-  <a href="https://github.com/DKSus17/VIctory-Suspect/actions/workflows/docs.yml"><img src="https://github.com/DKSus17/VIctory-Suspect/actions/workflows/docs.yml/badge.svg?branch=main" alt="Documentation"></a>
-  <a href="https://github.com/DKSus17/VIctory-Suspect/actions/workflows/releases.yml"><img src="https://github.com/DKSus17/VIctory-Suspect/actions/workflows/releases.yml/badge.svg?branch=main" alt="Release integrity"></a>
+  <a href="https://github.com/DKSus17/Suspect/actions/workflows/windows.yml"><img src="https://github.com/DKSus17/Suspect/actions/workflows/windows.yml/badge.svg?branch=main" alt="Windows CI"></a>
+  <a href="https://github.com/DKSus17/Suspect/actions/workflows/docs.yml"><img src="https://github.com/DKSus17/Suspect/actions/workflows/docs.yml/badge.svg?branch=main" alt="Documentation"></a>
+  <a href="https://github.com/DKSus17/Suspect/actions/workflows/releases.yml"><img src="https://github.com/DKSus17/Suspect/actions/workflows/releases.yml/badge.svg?branch=main" alt="Release integrity"></a>
 </p>
 
 ## Get started
 
 **VIctory Suspect** pairs a launcher with an engine for NVIDIA graphics cards on Windows and Linux. You supply your own copy of game version **1.0.2.1**. Game files and NVIDIA libraries are separate downloads.
 
-1. On Windows, open the [launcher](https://github.com/DKSus17/VIctory-Suspect/releases/latest/download/VIctory-Suspect-Launcher.exe) and select **Settings → Game folder**.
+1. On Windows, open the [launcher](https://github.com/DKSus17/Suspect/releases/latest/download/VIctory-Suspect-Launcher.exe) and select **Settings → Game folder**.
 2. Choose **Versions → Download engine**. For a manual install, use **Add local ZIP** with the matching engine archive.
 3. Choose a starting point in **Graphics**, apply it and press **Play**. Allow the first shader preparation to finish.
 
@@ -60,14 +60,14 @@
 
 | Version | Downloads | Source |
 | --- | --- | --- |
-| **v1.0.1** | [Frame generation, smoother streaming and direct launch](https://github.com/DKSus17/VIctory-Suspect/releases/tag/v1.0.1) | [Browse v1.0.1](https://github.com/DKSus17/VIctory-Suspect/tree/v1.0.1) |
-| v1.0.0 | [Initial release](https://github.com/DKSus17/VIctory-Suspect/releases/tag/v1.0.0) | [Browse v1.0.0](https://github.com/DKSus17/VIctory-Suspect/tree/v1.0.0) |
+| **v1.0.1** | [Frame generation, smoother streaming and direct launch](https://github.com/DKSus17/Suspect/releases/tag/v1.0.1) | [Browse v1.0.1](https://github.com/DKSus17/Suspect/tree/v1.0.1) |
+| v1.0.0 | [Initial release](https://github.com/DKSus17/Suspect/releases/tag/v1.0.0) | [Browse v1.0.0](https://github.com/DKSus17/Suspect/tree/v1.0.0) |
 
 [Changelog](CHANGELOG.md) · [All guides](docs/README.md) · [Build from source](docs/BUILDING.md) · [Automation](docs/AUTOMATION.md) · [Validation priorities](docs/ROADMAP.md)
 
 ## Contribute
 
-[Report a bug](https://github.com/DKSus17/VIctory-Suspect/issues/new?template=01-bug-report.yml) · [Suggest a feature](https://github.com/DKSus17/VIctory-Suspect/issues/new?template=02-feature-request.yml) · [Contribution guide](CONTRIBUTING.md) · [Security reports](SECURITY.md)
+[Report a bug](https://github.com/DKSus17/Suspect/issues/new?template=01-bug-report.yml) · [Suggest a feature](https://github.com/DKSus17/Suspect/issues/new?template=02-feature-request.yml) · [Contribution guide](CONTRIBUTING.md) · [Security reports](SECURITY.md)
 
 ### AI contributors
 

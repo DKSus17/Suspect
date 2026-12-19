@@ -1,6 +1,6 @@
 # GitHub Actions
 
-[Project home](../README.md) · [Workflow runs](https://github.com/DKSus17/VIctory-Suspect/actions) · [Windows build guide](BUILDING.md)
+[Project home](../README.md) · [Workflow runs](https://github.com/DKSus17/Suspect/actions) · [Windows build guide](BUILDING.md)
 
 All workflows use read-only repository permissions. They do not publish releases, move tags or commit build outputs.
 
@@ -10,10 +10,10 @@ All workflows use read-only repository permissions. They do not publish releases
 | [Documentation](../.github/workflows/docs.yml) | Markdown, documentation or GitHub configuration changes and manual runs | Checks tracked files, relative links, heading anchors, badge XML and local references to issue templates and workflows. External websites are outside this check. |
 | [Release integrity](../.github/workflows/releases.yml) | Release publication, Mondays at 06:27 UTC, verifier changes or manual runs | Checks stable version tags, required asset names and SHA-256 manifests. Downloads release assets for verification without running them. |
 
-## Prepare a private candidate
+## Prepare a test candidate
 
 1. Open **Actions → Windows CI → Run workflow** and select **main**.
-2. Select **Prepare a private candidate after all blocking checks pass** and run the workflow.
+2. Select **Prepare a test candidate after all blocking checks pass** and run the workflow.
 3. When all blocking checks pass, open the run summary and download the artifact named `candidate-no-menu-` followed by the commit ID.
 
 The candidate includes the launcher without the optional menu, a locally installable engine ZIP, a source snapshot, license and notice files, and `SHA256SUMS.txt`. The engine packager checks its runtime DLLs against pinned hashes. The workflow currently takes those DLLs from the verified v1.0.1 archive. Review both pins when dependencies change.
@@ -28,10 +28,10 @@ The candidate includes the launcher without the optional menu, a locally install
 - An unexpected failure blocks candidate packaging. Inspect the first failed step before retrying. Do not treat a skipped hardware test as a pass.
 - A checksum mismatch requires manual review of the affected asset and manifest. Verification does not replace either file.
 
-Private repository badges require repository access. Open the linked workflow for the exact run and commit.
+Open the linked workflow for the exact run and commit.
 
 ## Known engine warning
 
 The engine still runs every workspace test. The English `ray_tracing` description lacks the sentence “Both refit moving objects every other frame.” Windows CI emits a warning and records it in the job summary only when this exact mismatch is the sole failure in `settings::menu::tests::the_catalogs_have_every_text_of_the_menu`.
 
-A different message, another failed test, a build error or an unrecognized failure log blocks packaging. A clean run needs no exception. Once the catalog and settings agree, remove the temporary warning policy. A bundle produced with a warning is for private testing only.
+A different message, another failed test, a build error or an unrecognized failure log blocks packaging. A clean run needs no exception. Once the catalog and settings agree, remove the temporary warning policy. A candidate is a test build, not a published release. Anyone with read access to a public repository can download its retained artifacts while signed in to GitHub.

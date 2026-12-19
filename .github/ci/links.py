@@ -8,7 +8,7 @@ import xml.etree.ElementTree as ET
 
 tracked = set(subprocess.check_output(["git", "ls-files", "-z"]).decode().split("\0")) - {""}
 root = Path.cwd().resolve()
-repository = "https://github.com/DKSus17/VIctory-Suspect/"
+repository = "https://github.com/DKSus17/Suspect/"
 bad = []
 count = 0
 

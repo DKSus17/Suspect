@@ -1,4 +1,4 @@
-[VIctory Suspect](../README.md) · [Guides](README.md) · [Releases](https://github.com/DKSus17/VIctory-Suspect/releases)
+[VIctory Suspect](../README.md) · [Guides](README.md) · [Releases](https://github.com/DKSus17/Suspect/releases)
 
 
 # Frequently asked questions
@@ -25,4 +25,4 @@ Replacing the v1.0 launcher preserves saves, settings and NVIDIA files. Before u
 
 ## Does the launcher update itself?
 
-The v1.0.1 launcher downloads its assigned engine. Check [Releases](https://github.com/DKSus17/VIctory-Suspect/releases) for a new launcher. [Switch engines](INSTALLATION.md#upgrade-or-switch-engines) if you need to return to an earlier build.
+The v1.0.1 launcher downloads its assigned engine. Check [Releases](https://github.com/DKSus17/Suspect/releases) for a new launcher. [Switch engines](INSTALLATION.md#upgrade-or-switch-engines) if you need to return to an earlier build.

@@ -1,9 +1,9 @@
 # Contributing to VIctory Suspect
 
-Search [existing issues](https://github.com/DKSus17/VIctory-Suspect/issues) before opening a new one. Repository access is required.
+Search [existing issues](https://github.com/DKSus17/Suspect/issues) before opening a new one. Repository access is required.
 
-- [Report a bug](https://github.com/DKSus17/VIctory-Suspect/issues/new?template=01-bug-report.yml) with the launcher and engine versions, operating system, expected behavior and steps to reproduce.
-- [Suggest a feature](https://github.com/DKSus17/VIctory-Suspect/issues/new?template=02-feature-request.yml) with a concrete example and the outcome you want.
+- [Report a bug](https://github.com/DKSus17/Suspect/issues/new?template=01-bug-report.yml) with the launcher and engine versions, operating system, expected behavior and steps to reproduce.
+- [Suggest a feature](https://github.com/DKSus17/Suspect/issues/new?template=02-feature-request.yml) with a concrete example and the outcome you want.
 - For translation fixes, include the language, screen, current wording and proposed replacement.
 - For sensitive reports, follow [Security reporting](SECURITY.md).
 

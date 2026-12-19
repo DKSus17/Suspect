@@ -6,7 +6,7 @@
 
 December 18, 2026
 
-[Release notes and downloads](https://github.com/DKSus17/VIctory-Suspect/releases/tag/v1.0.1) · [Source code](https://github.com/DKSus17/VIctory-Suspect/tree/v1.0.1)
+[Release notes and downloads](https://github.com/DKSus17/Suspect/releases/tag/v1.0.1) · [Source code](https://github.com/DKSus17/Suspect/tree/v1.0.1)
 
 ### Gameplay and rendering
 
@@ -60,7 +60,7 @@ On the RTX 3070, the first v1.0.1 beta recorded 47 stutters per minute and perfo
 
 December 17, 2026
 
-[Release notes and downloads](https://github.com/DKSus17/VIctory-Suspect/releases/tag/v1.0.0) · [Source code](https://github.com/DKSus17/VIctory-Suspect/tree/v1.0.0)
+[Release notes and downloads](https://github.com/DKSus17/Suspect/releases/tag/v1.0.0) · [Source code](https://github.com/DKSus17/Suspect/tree/v1.0.0)
 
 ### Engine
 

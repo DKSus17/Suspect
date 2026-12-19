@@ -1,4 +1,4 @@
-[VIctory Suspect](../README.md) · [Guides](README.md) · [Releases](https://github.com/DKSus17/VIctory-Suspect/releases)
+[VIctory Suspect](../README.md) · [Guides](README.md) · [Releases](https://github.com/DKSus17/Suspect/releases)
 
 
 # Troubleshooting
@@ -11,7 +11,7 @@
 
 ## The engine download failed
 
-Download the engine ZIP for your launcher version from [Releases](https://github.com/DKSus17/VIctory-Suspect/releases). In **Versions → Add local ZIP**, choose the unopened archive. For v1.0.1 the filename is `VIctory-Suspect-v1.0.1.zip`. A source ZIP does not contain an installable engine.
+Download the engine ZIP for your launcher version from [Releases](https://github.com/DKSus17/Suspect/releases). In **Versions → Add local ZIP**, choose the unopened archive. For v1.0.1 the filename is `VIctory-Suspect-v1.0.1.zip`. A source ZIP does not contain an installable engine.
 
 ## Play is unavailable or the wrong version starts
 
@@ -33,4 +33,4 @@ Make a backup under **Saved Games → Make a copy**. Disable the in-game menu un
 
 ## Still stuck?
 
-[Open a bug report](https://github.com/DKSus17/VIctory-Suspect/issues/new?template=01-bug-report.yml) with the shortest steps that reproduce the problem. Remove usernames and personal paths from screenshots and logs. Keep game files, saves and memory dumps out of Issues.
+[Open a bug report](https://github.com/DKSus17/Suspect/issues/new?template=01-bug-report.yml) with the shortest steps that reproduce the problem. Remove usernames and personal paths from screenshots and logs. Keep game files, saves and memory dumps out of Issues.

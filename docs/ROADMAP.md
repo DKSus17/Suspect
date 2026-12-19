@@ -1,4 +1,4 @@
-[VIctory Suspect](../README.md) · [Guides](README.md) · [Releases](https://github.com/DKSus17/VIctory-Suspect/releases)
+[VIctory Suspect](../README.md) · [Guides](README.md) · [Releases](https://github.com/DKSus17/Suspect/releases)
 
 
 # Validation priorities
@@ -12,4 +12,4 @@ These questions come from [recorded test gaps](../TEST_RESULTS.md). They have no
 | Which Linux setups work reliably? | Distribution, driver, compatibility layer, launch settings and steps from installation to gameplay. |
 | How do longer sessions behave? | Duration, memory use over time, audio, controller behavior and any reproducible stalls. |
 
-[Report a finding](https://github.com/DKSus17/VIctory-Suspect/issues/new?template=01-bug-report.yml) · [Suggest an improvement](https://github.com/DKSus17/VIctory-Suspect/issues/new?template=02-feature-request.yml)
+[Report a finding](https://github.com/DKSus17/Suspect/issues/new?template=01-bug-report.yml) · [Suggest an improvement](https://github.com/DKSus17/Suspect/issues/new?template=02-feature-request.yml)

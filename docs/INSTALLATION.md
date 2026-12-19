@@ -1,15 +1,15 @@
-[VIctory Suspect](../README.md) · [Guides](README.md) · [Releases](https://github.com/DKSus17/VIctory-Suspect/releases)
+[VIctory Suspect](../README.md) · [Guides](README.md) · [Releases](https://github.com/DKSus17/Suspect/releases)
 
 
 # Installation and upgrades
 
 ## Choose your download
 
-| File in [v1.0.1 Assets](https://github.com/DKSus17/VIctory-Suspect/releases/tag/v1.0.1) | When to use it |
+| File in [v1.0.1 Assets](https://github.com/DKSus17/Suspect/releases/tag/v1.0.1) | When to use it |
 | --- | --- |
-| [VIctory-Suspect-Launcher.exe](https://github.com/DKSus17/VIctory-Suspect/releases/download/v1.0.1/VIctory-Suspect-Launcher.exe) | Start here for a Windows installation. |
-| [VIctory-Suspect-v1.0.1.zip](https://github.com/DKSus17/VIctory-Suspect/releases/download/v1.0.1/VIctory-Suspect-v1.0.1.zip) | Install the engine locally if automatic download is unavailable. |
-| [SHA256SUMS.txt](https://github.com/DKSus17/VIctory-Suspect/releases/download/v1.0.1/SHA256SUMS.txt) | Compare file checksums with the release list. |
+| [VIctory-Suspect-Launcher.exe](https://github.com/DKSus17/Suspect/releases/download/v1.0.1/VIctory-Suspect-Launcher.exe) | Start here for a Windows installation. |
+| [VIctory-Suspect-v1.0.1.zip](https://github.com/DKSus17/Suspect/releases/download/v1.0.1/VIctory-Suspect-v1.0.1.zip) | Install the engine locally if automatic download is unavailable. |
+| [SHA256SUMS.txt](https://github.com/DKSus17/Suspect/releases/download/v1.0.1/SHA256SUMS.txt) | Compare file checksums with the release list. |
 | Archives ending in `-source.zip` or `-licenses.zip` | Read or build the source and review licenses. These archives cannot be installed as engines. |
 
 The executables are unsigned. Windows may show a warning. To check a download in PowerShell, run the command below in the download folder and compare the entire hash with the matching filename in the checksum list. Stop if they differ.
@@ -33,12 +33,12 @@ Use 64-bit Windows 10 or 11, an AVX2-capable processor, 16 GB of RAM, an [NVIDIA
 
 The project supports Linux. The published v1.0.1 assets contain a Windows executable and no separate native Linux package. The project has not documented a verified distribution, compatibility layer or installation command for this release.
 
-If you already run the launcher on Linux, use **Versions → Add local ZIP** to select the matching engine archive. For a setup problem, [report your configuration](https://github.com/DKSus17/VIctory-Suspect/issues/new?template=01-bug-report.yml) with the distribution, GPU driver, compatibility layer and version, and the step that failed.
+If you already run the launcher on Linux, use **Versions → Add local ZIP** to select the matching engine archive. For a setup problem, [report your configuration](https://github.com/DKSus17/Suspect/issues/new?template=01-bug-report.yml) with the distribution, GPU driver, compatibility layer and version, and the step that failed.
 
 ## Upgrade or switch engines
 
 Close v1.0, replace the launcher executable and open **Versions → Download engine**. Settings, saves and NVIDIA files carry over. Installed engines can coexist. Select **Use** beside a previous build to switch back.
 
-The launcher does not check GitHub for newer releases. Check [Releases](https://github.com/DKSus17/VIctory-Suspect/releases) for updates.
+The launcher does not check GitHub for newer releases. Check [Releases](https://github.com/DKSus17/Suspect/releases) for updates.
 
 [Launch directly from Steam](FAQ.md#can-i-start-from-steam-or-the-desktop) · [Troubleshooting](TROUBLESHOOTING.md)

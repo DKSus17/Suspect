@@ -1,6 +1,6 @@
 # VIctory Suspect · Test results
 
-[v1.0.1 release notes](https://github.com/DKSus17/VIctory-Suspect/releases/tag/v1.0.1) · [Changelog](CHANGELOG.md) · [Earlier tests](#earlier-tests)
+[v1.0.1 release notes](https://github.com/DKSus17/Suspect/releases/tag/v1.0.1) · [Changelog](CHANGELOG.md) · [Earlier tests](#earlier-tests)
 
 ## v1.0.1 · December 18, 2026
 

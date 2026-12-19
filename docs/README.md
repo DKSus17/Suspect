@@ -1,6 +1,6 @@
 # VIctory Suspect guides
 
-[Project home](../README.md) · [Release files](https://github.com/DKSus17/VIctory-Suspect/releases) · [Patreon](https://www.patreon.com/suspectproject)
+[Project home](../README.md) · [Release files](https://github.com/DKSus17/Suspect/releases) · [Patreon](https://www.patreon.com/suspectproject)
 
 | I want to… | Start here |
 | --- | --- |
