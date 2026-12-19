@@ -1,6 +1,6 @@
 # VIctory Suspect Launcher for Linux
 
-The launcher runs the Windows engine through Proton with umu-launcher.
+The launcher runs the Windows engine through Proton with umu-launcher. Linux support is experimental: releases are tested on Windows only.
 
 ## Install
 

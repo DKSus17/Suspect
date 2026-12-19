@@ -35,7 +35,7 @@ Use 64-bit Windows 10 or 11, an AVX2-capable processor, 16 GB of RAM, an [NVIDIA
 
 ## Linux
 
-The release has no Linux executable. On Linux, you build the launcher from this repository, and it runs the Windows engine through Proton with umu-launcher. You need the same processor, memory, NVIDIA GPU and game files as on Windows.
+Linux support is experimental: releases are tested on Windows only. The release has no Linux executable. On Linux, you build the launcher from this repository, and it runs the Windows engine through Proton with umu-launcher. You need the same processor, memory, NVIDIA GPU and game files as on Windows.
 
 1. Install the dependencies and the launcher as the [Linux launcher guide](../launcher/linux/README.md) describes. The install script needs no administrator rights and adds **VIctory Suspect Launcher** to the applications menu.
 2. Start the launcher, then do steps 1 to 6 of [Windows](#windows), starting at **Settings → Game folder**. On the first start, the launcher also downloads Microsoft's shader compiler.
