@@ -8,12 +8,13 @@ on:
       - 'scripts/**'
       - '.github/workflows/windows.yml'
       - '.github/ci/*.ps1'
+      - '.github/ci/*engine*.py'
   pull_request:
     paths: *paths
   workflow_dispatch:
     inputs:
       package:
-        description: Prepare a private candidate bundle after both test suites pass
+        description: Prepare a private candidate after all blocking checks pass
         required: false
         type: boolean
         default: false
@@ -76,7 +77,17 @@ jobs:
         env:
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
-        run: cargo test --workspace --locked --no-fail-fast
+          PYTHONIOENCODING: utf-8
+        shell: pwsh
+        run: |
+          if ('${{ matrix.component }}' -eq 'engine') {
+            python -B ../.github/ci/test_engine_warning.py
+            if ($LASTEXITCODE) { throw 'Catalog warning policy tests failed' }
+            python -I ../.github/ci/engine_tests.py
+          } else {
+            cargo test --workspace --locked --no-fail-fast
+          }
+          exit $LASTEXITCODE
       - name: Save tested build
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
