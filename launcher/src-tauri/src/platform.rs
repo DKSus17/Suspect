@@ -222,6 +222,13 @@ pub fn suggest_descriptor_heap(device_lost: bool, settings: &BTreeMap<String, St
     device_lost && settings.get(HEAP).is_none_or(|v| v != "1")
 }
 
+/// The driver version in `/proc/driver/nvidia/version` ("NVRM version: ... 580.95.05 ...").
+pub fn nvidia_driver(file: &str) -> Option<String> {
+    let line = file.lines().find_map(|l| l.strip_prefix("NVRM version:"))?;
+    let version = |w: &&str| w.contains('.') && w.split('.').all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    line.split_whitespace().find(version).map(str::to_string)
+}
+
 /// A Proton build: its `version` file ("<time> <name>"), else its folder's name.
 pub fn proton_build(version_file: Option<&str>, folder: &str) -> String {
     version_file.map(str::trim).filter(|v| !v.is_empty()).unwrap_or(folder).to_string()
@@ -710,6 +717,16 @@ mod tests {
         assert!(suggest_descriptor_heap(true, &with("0")));
         assert!(!suggest_descriptor_heap(true, &with("1")), "already on");
         assert!(!suggest_descriptor_heap(false, &BTreeMap::new()), "no lost device");
+    }
+
+    #[test]
+    fn should_read_the_nvidia_driver_version_of_either_kernel_module() {
+        let open = "NVRM version: NVIDIA UNIX Open Kernel Module for x86_64  580.95.05  Release Build  (dvs-builder@U16-I3-A07-1-1)  Thu Sep 25 22:47:51 UTC 2025\nGCC version:  gcc version 15.2.1 (GCC)\n";
+        assert_eq!(nvidia_driver(open).as_deref(), Some("580.95.05"));
+        let proprietary = "NVRM version: NVIDIA UNIX x86_64 Kernel Module  550.54.14  Thu Feb 22 01:44:30 UTC 2024\n";
+        assert_eq!(nvidia_driver(proprietary).as_deref(), Some("550.54.14"));
+        assert_eq!(nvidia_driver("GCC version:  gcc version 15.2.1 (GCC)\n"), None);
+        assert_eq!(nvidia_driver(""), None);
     }
 
     #[test]

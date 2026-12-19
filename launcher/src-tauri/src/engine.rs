@@ -348,6 +348,8 @@ pub struct Start {
     pub former_names: bool,
     /// The Proton build on Linux, empty on Windows: another build makes other pipelines.
     pub runtime: String,
+    /// The NVIDIA driver on Linux, empty on Windows: vkd3d-proton keeps pipelines per driver.
+    pub driver: String,
 }
 
 impl Start {
@@ -580,7 +582,7 @@ pub fn plan(home: &Home, cfg: &Config, pc: &Pc, extra: &Extra) -> Result<Start, 
         args.push("-skipToIIS".into());
     }
     let former_names = !names_switches_suspect(&version.version);
-    Ok(Start { exe: root.join(ENGINE_EXE), root, tag: version.tag, exe_sha256: version.exe_sha256, console, picture: shown, env, args, cache, settings, former_names, runtime: String::new() })
+    Ok(Start { exe: root.join(ENGINE_EXE), root, tag: version.tag, exe_sha256: version.exe_sha256, console, picture: shown, env, args, cache, settings, former_names, runtime: String::new(), driver: String::new() })
 }
 
 /// The first start's game settings (the version's `default-settings.ini`), never over a file that is there.
@@ -819,6 +821,9 @@ pub fn prepare_key(start: &Start) -> String {
     if !start.runtime.is_empty() {
         h.update(format!("\nruntime={}", start.runtime).as_bytes());
     }
+    if !start.driver.is_empty() {
+        h.update(format!("\ndriver={}", start.driver).as_bytes());
+    }
     hex::encode(h.finalize())[..32].to_string()
 }
 
@@ -970,6 +975,9 @@ fn launch_note(start: &Start) -> serde_json::Value {
     let mut note = serde_json::json!({ "Engine": "suspect", "Version": start.tag, "Console": start.console, "Picture": start.picture, "Settings": start.settings });
     if !start.runtime.is_empty() {
         note["Proton"] = start.runtime.clone().into();
+    }
+    if !start.driver.is_empty() {
+        note["Driver"] = start.driver.clone().into();
     }
     note
 }
@@ -1412,6 +1420,20 @@ mod tests {
         assert!(one != base && prepare_key(&start) != one);
     }
 
+    /// vkd3d-proton's pipeline cache is tied to the driver, so the engine's `blobs-<host>` folder is new after an update.
+    #[test]
+    fn should_prepare_again_for_another_driver() {
+        let (s, cfg) = ready("prepare-key-driver");
+        let mut start = plan(&s.0, &cfg, &pc(Arch::Ampere), &Extra::default()).unwrap();
+        let base = prepare_key(&start);
+        start.driver = String::new();
+        assert_eq!(prepare_key(&start), base, "no driver known: the key of Windows and of earlier launchers");
+        start.driver = "580.95.05".into();
+        let one = prepare_key(&start);
+        start.driver = "590.44.01".into();
+        assert!(one != base && prepare_key(&start) != one);
+    }
+
     #[test]
     fn should_note_the_proton_build_with_the_run() {
         let start = Start { tag: "v1.0.1".into(), console: "series-x", ..Start::default() };
@@ -1420,6 +1442,8 @@ mod tests {
         let proton = launch_note(&Start { runtime: "1797275376 GE-Proton11-19".into(), ..start });
         assert_eq!(proton["Proton"], "1797275376 GE-Proton11-19");
         assert_eq!(proton.as_object().unwrap().len(), 6);
+        let driver = launch_note(&Start { runtime: "1797275376 GE-Proton11-19".into(), driver: "580.95.05".into(), ..Start::default() });
+        assert_eq!(driver["Driver"], "580.95.05");
     }
 
     #[test]

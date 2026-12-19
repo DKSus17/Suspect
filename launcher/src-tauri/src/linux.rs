@@ -251,16 +251,18 @@ pub fn ready(home: &Home, cfg: &Config, pc: &Pc, start: &mut Start, say: &dyn Fn
     Ok(())
 }
 
-/// Adds what changes the pipelines under Proton: the descriptor heap setting and the Proton build.
+/// Adds what changes the pipelines under Proton: the descriptor heap setting, the Proton build and the driver.
 pub fn identify(cfg: &Config, start: &mut Start) -> Option<ProtonPick> {
     let proton = find_proton(&env, &cfg.linux_proton)?;
-    identify_with(start, &proton, cfg.linux_descriptor_heap, &env);
+    let nvidia = std::fs::read_to_string("/proc/driver/nvidia/version").ok();
+    identify_with(start, &proton, cfg.linux_descriptor_heap, &env, nvidia.as_deref());
     Some(proton)
 }
 
-fn identify_with(start: &mut Start, proton: &ProtonPick, heap: bool, env: Lookup) {
+fn identify_with(start: &mut Start, proton: &ProtonPick, heap: bool, env: Lookup, nvidia: Option<&str>) {
     let version = std::fs::read_to_string(proton.path.join("version")).ok();
     start.runtime = platform::proton_build(version.as_deref(), &proton.name);
+    start.driver = nvidia.and_then(platform::nvidia_driver).unwrap_or_default();
     if let Some((k, v)) = platform::descriptor_heap(heap, env) {
         start.settings.insert(k.clone(), v.clone());
         start.env.insert(k, v);
@@ -517,15 +519,20 @@ mod tests {
         let start = Start { root: s.0.root.join("versions/v1.0.0"), exe_sha256: "ab".into(), console: "series-x", ..Default::default() };
         let env = |_: &str| None;
         let mut window = start.clone();
-        identify_with(&mut window, &pick, false, &env);
+        let nvidia = Some("NVRM version: NVIDIA UNIX Open Kernel Module for x86_64  580.95.05  Release Build\n");
+        identify_with(&mut window, &pick, false, &env, nvidia);
         let mut play = start.clone();
-        identify_with(&mut play, &pick, false, &env);
+        identify_with(&mut play, &pick, false, &env, nvidia);
         let prefix = s.0.root.join("proton");
         let wine = WineStart { prefix: &prefix, proton: &tool, install: &start.root, card: None, folders: &[] };
         play.env.extend(platform::wine_env(&wine, &env));
         assert_eq!(crate::engine::prepare_key(&window), crate::engine::prepare_key(&play));
         assert_ne!(crate::engine::prepare_key(&window), crate::engine::prepare_key(&start));
         assert_eq!(window.runtime, "1797275376 GE-Proton11-19");
+        assert_eq!(window.driver, "580.95.05");
+        let mut no_nvidia = start.clone();
+        identify_with(&mut no_nvidia, &pick, false, &env, None);
+        assert_eq!(no_nvidia.driver, "");
     }
 
     #[test]
@@ -537,10 +544,10 @@ mod tests {
         let start = Start { root: s.0.root.join("versions/v1.0.0"), exe_sha256: "ab".into(), console: "series-x", ..Default::default() };
         let env = |_: &str| None;
         let mut off = start.clone();
-        identify_with(&mut off, &pick, false, &env);
+        identify_with(&mut off, &pick, false, &env, None);
         assert!(!off.env.contains_key("PROTON_VKD3D_DESCRIPTOR_HEAP") && !off.settings.contains_key("PROTON_VKD3D_DESCRIPTOR_HEAP"));
         let mut on = start.clone();
-        identify_with(&mut on, &pick, true, &env);
+        identify_with(&mut on, &pick, true, &env, None);
         assert_eq!(on.env["PROTON_VKD3D_DESCRIPTOR_HEAP"], "1");
         assert_eq!(on.settings["PROTON_VKD3D_DESCRIPTOR_HEAP"], "1", "the session keeps it");
         assert_ne!(crate::engine::prepare_key(&on), crate::engine::prepare_key(&off));
