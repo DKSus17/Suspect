@@ -21,6 +21,7 @@ BOT = "suspect-releases"
 def request(url, host=None, method="GET", body=None, content="application/json", binary=False):
     # Credentials never follow asset redirects to storage/CDN endpoints.
     req = Request(url, method=method, data=body)
+    req.add_header("User-Agent", "VIctory-Suspect-Release/1.0 (+https://github.com/DKSus17/Suspect)")
     req.add_header("Accept", "application/octet-stream" if binary else "application/json")
     if body is not None:
         req.add_header("Content-Type", content)
