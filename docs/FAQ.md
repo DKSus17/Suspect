@@ -4,7 +4,7 @@
 
 # Frequently asked questions
 
-[Steam](#can-i-start-from-steam-or-the-desktop) · [Languages](#how-do-i-change-the-language) · [Saves](#will-i-lose-my-saves-when-i-upgrade) · [Shortcuts](#where-are-the-in-game-controls) · [Updates](#does-the-launcher-update-itself)
+[Steam](#can-i-start-from-steam-or-the-desktop) · [Languages](#how-do-i-change-the-language) · [Saves](#will-i-lose-my-saves-when-i-upgrade) · [Shortcuts](#where-are-the-in-game-controls) · [8 GB cards](#which-performance-profile-should-i-pick-on-an-8-gb-card) · [Updates](#does-the-launcher-update-itself)
 
 ## Can I start from Steam or the desktop?
 
@@ -25,6 +25,10 @@ Replacing the v1.0 launcher preserves saves, settings and NVIDIA files. Before u
 - **F2** opens the mod menu. On a controller, use **RB + D-pad left**. The menu is on by default in v1.0.1. You can disable it under **Mods**.
 - **F9** cycles through compact, advanced, developer and hidden views.
 - **F10** stages changes before applying them. **Optimize for my PC** suggests settings. **Benchmark** records a 60-second run.
+
+## Which performance profile should I pick on an 8 GB card?
+
+Start with **v1.0.1 as it comes** under **Performance**. It is the default, and our RTX 3070 test PC uses it. If textures load late or the city stutters, try **v1.0.1 + 8 GB optimisations**. It is made for 8 GB cards, and switching to it prepares no shaders again. We have not measured the profiles against each other yet. To compare two on your PC, use **Benchmarks** with the same save and route.
 
 ## Does the launcher update itself?
 
