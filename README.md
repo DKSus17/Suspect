@@ -21,6 +21,7 @@
 </p>
 <p align="center">
   <a href="https://github.com/DKSus17/Suspect/releases/latest/download/VIctory-Suspect-Launcher.exe"><img src="docs/badges/download.svg" alt="Download the Windows launcher"></a>
+  <a href="https://discord.gg/RGYd5zhSEa"><img src="docs/badges/discord.svg" alt="Join Discord"></a>
   <a href="https://www.patreon.com/suspectproject"><img src="docs/badges/patreon.svg" alt="Support VIctory Suspect on Patreon"></a>
 </p>
 
