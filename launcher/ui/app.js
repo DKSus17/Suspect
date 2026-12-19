@@ -948,7 +948,7 @@ function addonsPanel() {
     h('p', { class: 'note', style: 'margin-top:12px' }, say('dlc_licence')));
 }
 
-/** Start without the launcher: a desktop shortcut with `--play` (as VODKA's launcher makes) and the same `--play` for Steam. */
+/** Start without the launcher: a desktop shortcut with `--play` (as VODKA's launcher makes) and the same `--play` for Steam, which Linux also adds to Steam itself. */
 async function quickPanel() {
   const linux = S.boot.os === 'linux';
   const there = !linux && await attempt('shortcut_look');
@@ -957,12 +957,17 @@ async function quickPanel() {
     if (done) toast(say(`sc_${done.state}`, done.name));
     draw();
   };
+  const copy = btn(say('copy'), async () => {
+    await navigator.clipboard.writeText(S.boot.quick_command);
+    toast(say('copied'));
+  });
+  const toSteam = async () => {
+    const done = await attempt('steam_add');
+    if (done) toast(say(`sc_steam_${done.state}`));
+  };
   return panel(say('sc_title'), say('sc_sub'),
     !linux && optionRow(say('sc_desktop'), there ? say('sc_on_desktop', there) : say('sc_desktop_sub'), there ? btn(say('sc_remove'), () => change('shortcut_remove')) : btn(say('sc_make'), () => change('shortcut_make'))),
-    optionRow(say('sc_steam'), say('sc_steam_sub'), btn(say('copy'), async () => {
-      await navigator.clipboard.writeText(S.boot.quick_command);
-      toast(say('copied'));
-    })),
+    optionRow(say('sc_steam'), say(linux ? 'sc_steam_sub_linux' : 'sc_steam_sub'), linux ? h('div', { class: 'row-flex' }, btn(say('sc_steam_add'), toSteam), copy) : copy),
     h('p', { class: 'path', style: 'margin-top:4px' }, S.boot.quick_command),
     h('p', { class: 'note', style: 'margin-top:12px' }, say('sc_prepare_note')));
 }

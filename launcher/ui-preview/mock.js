@@ -55,6 +55,7 @@
     profiles: [['current', []], ['shader_pack', ['SUSPECT_SHADER_PACK_101']], ['vram8', ['SUSPECT_STREAM_BUDGET_FIFTHS', 'SUSPECT_COMPACT_TIGHT', 'SUSPECT_KEPT_MIPS_TIGHT', 'SUSPECT_UPLOAD_SPARES_TWO', 'SUSPECT_DSTORAGE_FEW_WORKERS', 'SUSPECT_DSTORAGE_IO_HINT']], ['max', ['SUSPECT_SHADER_PACK_101', 'SUSPECT_STREAM_BUDGET_FIFTHS', 'SUSPECT_COMPACT_TIGHT', 'SUSPECT_KEPT_MIPS_TIGHT', 'SUSPECT_UPLOAD_SPARES_TWO', 'SUSPECT_DSTORAGE_FEW_WORKERS', 'SUSPECT_DSTORAGE_IO_HINT']]].map(([key, keys]) => ({ key, set: Object.fromEntries(keys.map((k) => [k, '1'])) })),
     engine_online: q.has('new') ? { tag: 'v1.0.0', size: 51981190 } : null, engines: q.has('new') ? [] : q.has('v100') ? [engine('v1.0.0')] : [engine('v1.0.1'), engine('v1.0.0')], chosen: q.has('new') ? '' : q.has('v100') ? 'v1.0.0' : 'v1.0.1', prepared: true, nvidia_files: nvidiaFiles, mods: { available: !q.has('nomenu'), placed: q.has('placed'), own: q.has('own') ? ['trainer.asi'] : [] }, last_bad: q.has('bad') ? sessions[1] : null, stable: q.has('stable') ? 1765900000 : null, updates_configured: q.has('updates'), update_failed: null, cache: 'C:\\Users\\You\\AppData\\Local\\VIctorySuspect\\suspect-cache', backups: 'C:\\Users\\You\\Documents\\VIctory Suspect Backups',
     quick_command: '"C:\\Users\\You\\Games\\VIctory-Suspect-Launcher.exe" --play',
+    ...(q.has('linux') && { os: 'linux', quick_command: '"/home/you/.local/bin/victory-suspect-launcher" --play' }),
   });
   const side = (median) => ({ runs: 2, median, least: median - 0.4, most: median + 0.4 });
   const answers = {
@@ -67,7 +68,7 @@
     storage_state: () => ({ caches: [{ id: 'engine', path: '', exists: true, bytes: 9.1e9, files: 1, modified: now, parts: [['shaders', 5.2e9], ['images', 3.9e9]] }], saves: { path: 'C:\\...\\saves', exists: true, bytes: 5e6, parts: [] }, settings: { path: 'C:\\...\\settings.ini', exists: true, bytes: 9000, parts: [] }, backups: 'C:\\Users\\You\\Documents\\VIctory Suspect Backups' }),
     import_look: () => ({ there: true, game_dir: 'D:\\Games\\Example', settings: true, saves: true, nvidia_files: true, own_saves: false }), log_problems: () => ({ name: 'example-runtime.log', lines: [] }),
     // ?shortcut: the desktop shortcut is there; ?quick=prepare_first|no_game: the window opened by a start without it.
-    shortcut_look: () => (q.has('shortcut') ? 'VIctory Suspect' : null), shortcut_make: () => ({ state: 'created', name: 'VIctory Suspect' }), shortcut_remove: () => ({ state: 'removed', name: 'VIctory Suspect' }), quick_reason: () => q.get('quick'),
+    shortcut_look: () => (q.has('shortcut') ? 'VIctory Suspect' : null), shortcut_make: () => ({ state: 'created', name: 'VIctory Suspect' }), shortcut_remove: () => ({ state: 'removed', name: 'VIctory Suspect' }), steam_add: () => ({ state: q.has('steam_there') ? 'updated' : 'added', accounts: 1 }), quick_reason: () => q.get('quick'),
   };
   window.__TAURI__ = {
     core: { invoke: async (name, args) => structuredClone((answers[name] || (() => null))(args || {})) },

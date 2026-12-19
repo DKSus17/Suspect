@@ -12,7 +12,7 @@ fn absolute(env: Lookup, key: &str) -> Option<PathBuf> {
     env(key).filter(|v| v.starts_with('/')).map(PathBuf::from)
 }
 
-fn home(env: Lookup) -> Option<PathBuf> {
+pub fn home(env: Lookup) -> Option<PathBuf> {
     absolute(env, "HOME")
 }
 

@@ -35,6 +35,8 @@ mod selfupdate;
 mod sessions;
 #[cfg(windows)]
 mod shortcut;
+#[cfg(target_os = "linux")]
+mod steam;
 mod storage;
 #[cfg(test)]
 mod uiacl;
@@ -336,6 +338,15 @@ async fn linux_proton_set(path: String) -> Answer<linux::ProtonView> {
     off(move || linux::proton_set(&Home::find()?, &path)).await
 }
 
+/// Adds this launcher to the Steam library with `--play`, pictured with the window's own images.
+#[cfg(target_os = "linux")]
+#[tauri::command]
+async fn steam_add(app: AppHandle) -> Answer<steam::Added> {
+    let picture = |name: &str| app.asset_resolver().get(name.into()).map(|a| a.bytes).ok_or_else(|| format!("{name} is not in the launcher"));
+    let art = steam::Art { icon: include_bytes!("../icons/icon.png").to_vec(), wide: picture("coast.png")?, logo: picture("logo.png")? };
+    off(move || steam::add(&steam::accounts(&platform::home(&linux::env).ok_or("no_steam_account")?), &launcher_exe()?, &art, &steam::steam_running)).await
+}
+
 #[tauri::command]
 async fn set_game(path: String) -> Answer<String> {
     off(move || {
@@ -494,7 +505,6 @@ fn desktop(app: &AppHandle) -> Answer<PathBuf> {
     app.path().desktop_dir().map_err(|_| "no_desktop".into())
 }
 
-#[cfg(windows)]
 fn launcher_exe() -> Answer<PathBuf> {
     std::env::current_exe().map_err(|_| "no_launcher".into())
 }
@@ -1202,6 +1212,8 @@ pub fn run() {
             linux_proton_look,
             #[cfg(target_os = "linux")]
             linux_proton_set,
+            #[cfg(target_os = "linux")]
+            steam_add,
             ready
         ])
         .run(tauri::generate_context!())

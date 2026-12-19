@@ -66,6 +66,9 @@ The background and the emblem of the window were made with OpenAI's image model 
 - On Linux, the game's own systemd scope, the driver version in the preparation's key and the hidden desktop
   entry for the game's window follow PengVIn's `run/spec.rs`, `run/driver.rs` and `install.rs`
   (GPL-3.0-or-later).
+- On Linux, adding the launcher to Steam (`launcher/src-tauri/src/steam.rs`: the binary `shortcuts.vdf`
+  reader and writer, the shortcut's id, the Steam accounts) is ported from PengVIn's `install/steam.rs` and
+  `install/steam/vdf.rs` (GPL-3.0-or-later), itself after larp-xmem's `steam_shortcut.py`.
 
 - Fetching only the needed entries of NVIDIA's Streamline archive by HTTP ranges follows Androtim's
   MiniXS `get-dlss`.
