@@ -22,12 +22,17 @@ mod mods;
 mod nvfiles;
 mod options;
 mod platform;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+mod pc_linux;
 mod redact;
 mod report;
 mod saves;
 mod screen;
 mod selfupdate;
 mod sessions;
+#[cfg(windows)]
 mod shortcut;
 mod storage;
 #[cfg(test)]
@@ -110,6 +115,8 @@ struct Boot {
     label: &'static str,
     home: String,
     windows_lang: String,
+    /// "windows" or "linux".
+    os: &'static str,
     config: Config,
     pc: Pc,
     tier: u32,
@@ -146,6 +153,8 @@ struct Boot {
     mods: mods::State,
     /// The last session ended in a crash or a lost device.
     last_bad: Option<sessions::Session>,
+    /// Linux: that session lost the device without the descriptor heap, which is still off.
+    descriptor_heap_advice: bool,
     /// When the engine last kept settings it played well with.
     stable: Option<u64>,
     updates_configured: bool,
@@ -165,6 +174,19 @@ fn backups_dir(cfg: &Config) -> PathBuf {
     }
 }
 
+/// The start a check of the prepared shaders needs: with Proton's part, as Play has it.
+fn keyed_plan(home: &Home, cfg: &Config, pc: &gpu::Pc) -> Option<engine::Start> {
+    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
+    let mut start = engine::plan(home, cfg, pc, &Extra::default()).ok()?;
+    #[cfg(target_os = "linux")]
+    linux::identify(cfg, &mut start);
+    Some(start)
+}
+
+fn heap_advice(cfg: &Config, last: Option<&sessions::Session>) -> bool {
+    cfg!(target_os = "linux") && !cfg.linux_descriptor_heap && last.is_some_and(|s| platform::suggest_descriptor_heap(s.summary.device_lost, &s.settings))
+}
+
 fn boot_now(again: bool) -> Answer<Boot> {
     let home = Home::find()?;
     let config = agree::settled(&home);
@@ -172,13 +194,14 @@ fn boot_now(again: bool) -> Answer<Boot> {
     let card = pc.card.clone().unwrap_or_default();
     let effective = vram::effective_tier(card.vram_mb, card.budget_mb);
     let chosen = engine::chosen(&home, &config);
-    let start = engine::plan(&home, &config, &pc, &Extra::default()).ok();
+    let start = keyed_plan(&home, &config, &pc);
     let last = sessions::load(&home).pop().filter(|s| matches!(s.outcome.as_str(), "crash" | "gpu"));
     Ok(Boot {
         version: VERSION,
         label: LABEL,
         home: home.root.display().to_string(),
         windows_lang: windows_lang().into(),
+        os: std::env::consts::OS,
         tier: vram::tier(card.vram_mb),
         effective_tier: effective,
         suggestion: vram::suggestion(&pc, config.options.get(options::RESOLUTION).map(String::as_str)),
@@ -201,13 +224,17 @@ fn boot_now(again: bool) -> Answer<Boot> {
         addons: addons::look(Path::new(&config.game_dir)),
         mods: mods::state(&home, &config),
         chosen: chosen.map(|c| c.tag).unwrap_or_default(),
+        descriptor_heap_advice: heap_advice(&config, last.as_ref()),
         last_bad: last,
         stable: agree::stable_since(&home),
         updates_configured: update::configured(),
         update_failed: selfupdate::failed_version(&home.launcher()),
         cache: home.cache().display().to_string(),
         backups: backups_dir(&config).display().to_string(),
+        #[cfg(windows)]
         quick_command: std::env::current_exe().map(|e| shortcut::command(&e)).unwrap_or_default(),
+        #[cfg(target_os = "linux")]
+        quick_command: std::env::current_exe().map(|e| format!("\"{}\" --play", e.display())).unwrap_or_default(),
         config,
         pc,
     })
@@ -234,12 +261,18 @@ fn launcher_locales() {
     assert_eq!(ui_language("unknown"), None);
 }
 
+#[cfg(windows)]
 fn windows_lang() -> &'static str {
     use windows::Win32::System::Registry::HKEY_CURRENT_USER;
     gpu::reg_string(HKEY_CURRENT_USER, r"Control Panel\International", "LocaleName")
         .as_deref()
         .and_then(ui_language)
         .unwrap_or("en")
+}
+
+#[cfg(target_os = "linux")]
+fn windows_lang() -> &'static str {
+    platform::lang_of(&linux::env)
 }
 
 #[tauri::command]
@@ -265,6 +298,8 @@ async fn save_config(mut config: Config) -> Answer<Config> {
         if !config.mfg_unlocker.is_empty() {
             config.mfg_unlocker = old.mfg_unlocker.clone();
         }
+        // Chosen and cleared through `linux_proton_set` only: the window's copy may be older.
+        config.linux_proton = old.linux_proton.clone();
         config.save(&home)?;
         Ok(config)
     })
@@ -284,6 +319,20 @@ async fn mfg_unlocker_set(path: String) -> Answer<unlocker::Unlocker> {
         unlocker::look(&cfg.mfg_unlocker).ok_or_else(|| "mfg_none".into())
     })
     .await
+}
+
+/// The Proton a start uses, for the Proton page.
+#[cfg(target_os = "linux")]
+#[tauri::command]
+async fn linux_proton_look() -> Answer<linux::ProtonView> {
+    off(|| Ok(linux::proton_look(&Config::load(&Home::find()?)))).await
+}
+
+/// The player's Proton folder: "" goes back to the automatic choice.
+#[cfg(target_os = "linux")]
+#[tauri::command]
+async fn linux_proton_set(path: String) -> Answer<linux::ProtonView> {
+    off(move || linux::proton_set(&Home::find()?, &path)).await
 }
 
 #[tauri::command]
@@ -306,10 +355,11 @@ async fn get_checks() -> Answer<Vec<checks::Check>> {
         let cfg = Config::load(&home);
         let pc = pc(true);
         let chosen = engine::chosen(&home, &cfg);
-        let start = engine::plan(&home, &cfg, &pc, &Extra::default()).ok();
+        let start = keyed_plan(&home, &cfg, &pc);
         let exe = chosen.as_ref().map(|c| home.versions().join(&c.tag).join(home::ENGINE_EXE));
         let menu = mods::state(&home, &cfg);
-        Ok(checks::checks(&checks::Facts {
+        #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
+        let mut out = checks::checks(&checks::Facts {
             driver_profile: exe.filter(|_| pc.features.verdict == "ok").and_then(|e| profile_set(&e)),
             pc: &pc,
             running: engine::running_game(),
@@ -320,7 +370,10 @@ async fn get_checks() -> Answer<Vec<checks::Check>> {
             nvidia_missing: chosen.as_ref().map_or(0, |c| nvfiles::state(&home.versions().join(&c.tag)).missing.len()),
             // What an installed version brings, or what an earlier start put in place and stays.
             menu: cfg.mod_menu && (menu.available || menu.placed),
-        }))
+        });
+        #[cfg(target_os = "linux")]
+        out.extend(checks::linux_checks(&linux::facts(&home, &cfg)));
+        Ok(out)
     })
     .await
 }
@@ -330,7 +383,8 @@ async fn get_checks() -> Answer<Vec<checks::Check>> {
 /// Puts a start together with NVIDIA's files and the mod menu in their place first: a version that
 /// has none of the files yet gets those another one has, whatever way it was installed. The menu comes
 /// from the engine package of the version that plays, or of another installed one (`mods.rs`).
-pub(crate) fn planned(home: &Home, cfg: &Config, pc: &gpu::Pc, extra: &Extra) -> Answer<engine::Start> {
+#[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
+pub(crate) fn planned(home: &Home, cfg: &Config, pc: &gpu::Pc, extra: &Extra, say: &dyn Fn(Progress)) -> Answer<engine::Start> {
     if let Some(version) = engine::chosen(home, cfg) {
         nvfiles::share(home, &home.versions().join(version.tag));
     }
@@ -338,7 +392,11 @@ pub(crate) fn planned(home: &Home, cfg: &Config, pc: &gpu::Pc, extra: &Extra) ->
     if !extra.safe && engine::running_game() != "suspect" {
         mods::settle(home, cfg)?;
     }
-    engine::plan(home, cfg, pc, extra)
+    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
+    let mut start = engine::plan(home, cfg, pc, extra)?;
+    #[cfg(target_os = "linux")]
+    linux::ready(home, cfg, pc, &mut start, say)?;
+    Ok(start)
 }
 
 /// One whole run: start, wait, read and note. Used by the window, the command line and the
@@ -354,7 +412,7 @@ fn card_ok(pc: &Pc) -> Answer<()> {
 pub(crate) fn run_once(home: &Home, cfg: &Config, extra: &Extra, say: &dyn Fn(Progress)) -> Answer<sessions::Session> {
     let pc = pc(true);
     card_ok(&pc)?;
-    let start = planned(home, cfg, &pc, extra)?;
+    let start = planned(home, cfg, &pc, extra, say)?;
     let ended = engine::play(home, cfg, &pc, &start, say)?;
     sessions::record(home, &start, &ended, &pc, &extra.label)
 }
@@ -430,14 +488,17 @@ fn quick_reason() -> Option<String> {
     held(&QUICK).take()
 }
 
+#[cfg(windows)]
 fn desktop(app: &AppHandle) -> Answer<PathBuf> {
     app.path().desktop_dir().map_err(|_| "no_desktop".into())
 }
 
+#[cfg(windows)]
 fn launcher_exe() -> Answer<PathBuf> {
     std::env::current_exe().map_err(|_| "no_launcher".into())
 }
 
+#[cfg(windows)]
 #[derive(Serialize)]
 struct ShortcutDone {
     /// "created", "there", "removed" or "absent".
@@ -446,16 +507,19 @@ struct ShortcutDone {
 }
 
 /// The name of the desktop shortcut that starts this launcher with `--play`, if there is one.
+#[cfg(windows)]
 #[tauri::command]
 async fn shortcut_look(app: AppHandle) -> Answer<Option<String>> {
     off(move || Ok(shortcut::look(&desktop(&app)?, &launcher_exe()?))).await
 }
 
+#[cfg(windows)]
 #[tauri::command]
 async fn shortcut_make(app: AppHandle) -> Answer<ShortcutDone> {
     off(move || shortcut::make(&desktop(&app)?, &launcher_exe()?).map(|(made, name)| ShortcutDone { state: if made { "created" } else { "there" }, name })).await
 }
 
+#[cfg(windows)]
 #[tauri::command]
 async fn shortcut_remove(app: AppHandle) -> Answer<ShortcutDone> {
     off(move || shortcut::remove(&desktop(&app)?, &launcher_exe()?).map(|gone| ShortcutDone { state: if gone.is_some() { "removed" } else { "absent" }, name: gone.unwrap_or_default() })).await
@@ -491,7 +555,7 @@ fn prepare(app: AppHandle) -> Answer<()> {
         return Err("busy".into());
     }
     start_thread(app, move |say| {
-        let start = planned(&home, &agree::settled(&home), &pc(true), &Extra::default())?;
+        let start = planned(&home, &agree::settled(&home), &pc(true), &Extra::default(), say)?;
         engine::prepare(&home, &start, say).map(|()| None)
     });
     Ok(())
@@ -571,7 +635,12 @@ struct SessionView {
 fn session_view(s: sessions::Session) -> SessionView {
     let m = &s.summary;
     let guard = s.settings.get("vram_profile").is_none_or(|p| p != "engine");
-    let advice = vram::advice(m.vram_peak_mb, m.vram_budget_mb, m.shared_peak_mb, m.device_lost, m.streamline_errors, guard);
+    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
+    let mut advice = vram::advice(m.vram_peak_mb, m.vram_budget_mb, m.shared_peak_mb, m.device_lost, m.streamline_errors, guard);
+    #[cfg(target_os = "linux")]
+    if platform::suggest_descriptor_heap(m.device_lost, &s.settings) {
+        advice.insert(0, "descriptor_heap");
+    }
     let vram_state = vram::state(m.vram_peak_mb, m.vram_budget_mb);
     SessionView { advice, vram_state, session: s }
 }
@@ -698,9 +767,14 @@ async fn update_check() -> Answer<UpdateView> {
     let home = Home::find()?;
     let cfg = Config::load(&home);
     let manifest = update::fetch(&home, &cfg.channel).await?;
-    let launcher_newer = manifest.launcher.as_ref().is_some_and(|l| engine::version_key(&l.version) > engine::version_key(VERSION));
+    let launcher_newer = launcher_newer(&manifest);
     *held(&MANIFEST) = Some(manifest.clone());
     Ok(UpdateView { manifest, launcher_newer })
+}
+
+/// A newer launcher to install: the published one is a Windows program.
+fn launcher_newer(m: &update::Manifest) -> bool {
+    cfg!(windows) && m.launcher.as_ref().is_some_and(|l| engine::version_key(&l.version) > engine::version_key(VERSION))
 }
 
 #[derive(Serialize, Clone)]
@@ -807,10 +881,7 @@ fn cancel_download() {
 #[tauri::command]
 async fn launcher_update(app: AppHandle) -> Answer<()> {
     let home = Home::find()?;
-    let r = held(&MANIFEST).as_ref().and_then(|m| m.launcher.clone()).ok_or("no_release")?;
-    if engine::version_key(&r.version) <= engine::version_key(VERSION) {
-        return Err("no_release".into());
-    }
+    let r = held(&MANIFEST).as_ref().filter(|m| launcher_newer(m)).and_then(|m| m.launcher.clone()).ok_or("no_release")?;
     let file = update::download(&home, &r, &teller(app.clone(), "launcher".into())).await?;
     off(move || {
         let program = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -845,6 +916,7 @@ async fn nvidia_files_add(path: String) -> Answer<nvfiles::State> {
 
 /// The engine's own `nvprofile` as administrator: one value of the driver's profile for the
 /// engine's program alone. Only when the player presses the button; Windows asks them.
+#[cfg(windows)]
 #[tauri::command]
 async fn driver_profile() -> Answer<()> {
     off(|| {
@@ -855,6 +927,13 @@ async fn driver_profile() -> Answer<()> {
     .await
 }
 
+#[cfg(target_os = "linux")]
+#[tauri::command]
+async fn driver_profile() -> Answer<()> {
+    Err("profile_not_here".into())
+}
+
+#[cfg(windows)]
 fn elevated(exe: &Path, args: &str) -> Answer<()> {
     use windows::core::{w, HSTRING, PCWSTR};
     use windows::Win32::Foundation::CloseHandle;
@@ -942,7 +1021,7 @@ async fn storage_do(what: String, path: String) -> Answer<String> {
             "backup" => storage::backup(&home.root, &backups, "").map(shown),
             "restore" => storage::restore(&home.root, Path::new(&path), &backups).map(shown),
             "delete_cache" => storage::delete_cache(&home.root, "engine").map(|n| n.to_string()),
-            "purge_driver" => storage::purge(&home.root, &home::local_app_data()?, true).map(|n| n.to_string()),
+            "purge_driver" => storage::purge(&home.root, &storage::driver_caches_root()?, true).map(|n| n.to_string()),
             "cache_folder" => cachesize::choose_cache(&home.root, Some(Path::new(&path))).map(|()| home.cache().display().to_string()),
             "cache_default" => cachesize::choose_cache(&home.root, None).map(|()| home.cache().display().to_string()),
             _ => Err("unknown".into()),
@@ -1112,11 +1191,42 @@ pub fn run() {
             open_link,
             open_folder,
             quick_reason,
+            #[cfg(windows)]
             shortcut_look,
+            #[cfg(windows)]
             shortcut_make,
+            #[cfg(windows)]
             shortcut_remove,
+            #[cfg(target_os = "linux")]
+            linux_proton_look,
+            #[cfg(target_os = "linux")]
+            linux_proton_set,
             ready
         ])
         .run(tauri::generate_context!())
         .expect("the launcher window");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn should_never_offer_the_windows_launcher_on_linux() {
+        let m = update::Manifest { launcher: Some(update::Release { version: "99.0.0".into(), ..Default::default() }), ..Default::default() };
+        assert_eq!(launcher_newer(&m), cfg!(windows));
+        assert!(!launcher_newer(&update::Manifest::default()));
+    }
+
+    #[test]
+    fn should_advise_the_descriptor_heap_on_the_play_page_after_a_lost_device_without_it() {
+        let lost = sessions::Session { outcome: "gpu".into(), summary: logscan::Summary { device_lost: true, ..Default::default() }, ..Default::default() };
+        let off = Config::default();
+        assert_eq!(heap_advice(&off, Some(&lost)), cfg!(target_os = "linux"));
+        assert!(!heap_advice(&Config { linux_descriptor_heap: true, ..Config::default() }, Some(&lost)), "turned on since");
+        let with = sessions::Session { settings: [("PROTON_VKD3D_DESCRIPTOR_HEAP".to_string(), "1".to_string())].into(), ..lost.clone() };
+        assert!(!heap_advice(&off, Some(&with)), "lost with it on");
+        let crash = sessions::Session { outcome: "crash".into(), ..Default::default() };
+        assert!(!heap_advice(&off, Some(&crash)) && !heap_advice(&off, None));
+    }
 }

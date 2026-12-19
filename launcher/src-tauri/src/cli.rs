@@ -89,7 +89,7 @@ fn act(a: &Asked) -> Result<Value, String> {
         }
         "prepare" => {
             let extra = Extra { set: a.set.iter().cloned().collect(), ..Extra::default() };
-            let start = crate::planned(&home, &cfg, &crate::pc(true), &extra)?;
+            let start = crate::planned(&home, &cfg, &crate::pc(true), &extra, &say)?;
             engine::prepare(&home, &start, &say)?;
             Ok(json!({ "prepared": true }))
         }
@@ -177,7 +177,11 @@ pub fn run(args: Vec<String>) -> Option<i32> {
     let asked = parse(&args)?;
     // The program has no console of its own: the one it was called from.
     // SAFETY: no arguments but a constant; failing (no parent console) changes nothing.
+    #[cfg(windows)]
     let console = unsafe { windows::Win32::System::Console::AttachConsole(windows::Win32::System::Console::ATTACH_PARENT_PROCESS).is_ok() };
+    // On Linux a controlling terminal stands for the parent console.
+    #[cfg(target_os = "linux")]
+    let console = std::fs::File::open("/dev/tty").is_ok();
     let out = asked.as_ref().ok().and_then(|a| a.out.clone());
     let done = if !console && args[0] == "--play" { quick(asked)? } else { asked.and_then(|a| act(&a)) };
     let (result, code) = match done {

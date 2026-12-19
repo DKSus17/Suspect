@@ -43,6 +43,34 @@ pub struct Facts<'a> {
     pub menu: bool,
 }
 
+/// What a start through Proton needs on Linux.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub struct LinuxFacts {
+    pub umu: bool,
+    pub proton: Option<crate::platform::ProtonPick>,
+    /// Microsoft's shader compiler is kept, checked by its hash.
+    pub compiler: bool,
+    pub cabextract: bool,
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn linux_checks(f: &LinuxFacts) -> Vec<Check> {
+    let mut out = Vec::new();
+    let mut say = |code, level, value: String| out.push(Check { code, level, value });
+    if !f.umu {
+        say("umu", "block", String::new());
+    }
+    match &f.proton {
+        Some(p) => say("proton", if p.old { "warn" } else { "ok" }, p.name.clone()),
+        None => say("proton", "block", String::new()),
+    }
+    say("compiler", if f.compiler { "ok" } else { "info" }, String::new());
+    if !f.compiler && !f.cabextract {
+        say("cabextract", "block", String::new());
+    }
+    out
+}
+
 pub fn checks(f: &Facts) -> Vec<Check> {
     let mut out = Vec::new();
     let mut say = |code, level, value: String| out.push(Check { code, level, value });
@@ -162,5 +190,19 @@ mod tests {
         p.free_ram_mb = 2000;
         let f = Facts { pc: &p, running: "", game_dir: "", engine: None, prepared: false, free_disk_gb: None, nvidia_missing: 0, driver_profile: None, menu: false };
         assert_eq!((level(&f, "vram_taken"), level(&f, "ram")), (Some("warn"), Some("warn")));
+    }
+
+    #[test]
+    fn should_say_what_the_linux_start_lacks() {
+        use crate::platform::ProtonPick;
+        let ge = ProtonPick { path: "/s/GE-Proton11-19-x86_64".into(), name: "GE-Proton11-19-x86_64".into(), old: false };
+        let all = |f: &LinuxFacts| linux_checks(f).into_iter().map(|c| (c.code, c.level, c.value)).collect::<Vec<_>>();
+        let s = |v: &str| v.to_string();
+        let good = LinuxFacts { umu: true, proton: Some(ge.clone()), compiler: true, cabextract: false };
+        assert_eq!(all(&good), [("proton", "ok", s("GE-Proton11-19-x86_64")), ("compiler", "ok", s(""))]);
+        let none = LinuxFacts { umu: false, proton: None, compiler: false, cabextract: false };
+        assert_eq!(all(&none), [("umu", "block", s("")), ("proton", "block", s("")), ("compiler", "info", s("")), ("cabextract", "block", s(""))]);
+        let old = LinuxFacts { proton: Some(ProtonPick { old: true, ..ge }), compiler: false, cabextract: true, ..good };
+        assert_eq!(all(&old), [("proton", "warn", s("GE-Proton11-19-x86_64")), ("compiler", "info", s(""))]);
     }
 }

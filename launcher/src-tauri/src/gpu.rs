@@ -5,19 +5,33 @@
 //! nothing is sent anywhere.
 
 use serde::Serialize;
+#[cfg(windows)]
 use windows::core::{Interface, HSTRING, PCWSTR};
+#[cfg(windows)]
 use windows::Win32::Foundation::ERROR_SUCCESS;
+#[cfg(windows)]
 use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_12_0;
+#[cfg(windows)]
 use windows::Win32::Graphics::Direct3D12::*;
+#[cfg(windows)]
 use windows::Win32::Graphics::Dxgi::*;
+#[cfg(windows)]
 use windows::Win32::Graphics::Gdi::{EnumDisplaySettingsW, DEVMODEW, ENUM_CURRENT_SETTINGS};
+#[cfg(windows)]
 use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+#[cfg(windows)]
 use windows::Win32::System::Registry::{RegGetValueW, HKEY, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ};
+#[cfg(windows)]
 use windows::Win32::System::SystemInformation::{
     GetLogicalProcessorInformation, GlobalMemoryStatusEx, RelationProcessorCore, MEMORYSTATUSEX, SYSTEM_LOGICAL_PROCESSOR_INFORMATION,
 };
 
 pub const NVIDIA: u32 = 0x10DE;
+
+#[cfg(target_os = "linux")]
+pub use crate::pc_linux::{free_gb, read};
+
+#[cfg(windows)]
 const MICROSOFT: u32 = 0x1414;
 
 /// An NVIDIA architecture, as far as the features here depend on it.
@@ -107,6 +121,7 @@ pub fn arch_of(device_id: u32, name: &str) -> Arch {
 }
 
 /// `32.0.16.2147` as NVIDIA writes it: the last five digits, `621.47`.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn nvidia_driver(version: [u16; 4]) -> String {
     let five = u32::from(version[2] % 10) * 10_000 + u32::from(version[3]);
     format!("{}.{:02}", five / 100, five % 100)
@@ -184,6 +199,12 @@ pub fn pick(cards: &[Card]) -> Option<usize> {
     cards.iter().enumerate().filter(|(_, c)| c.vendor == NVIDIA).max_by_key(|(i, c)| (c.vram_mb, std::cmp::Reverse(*i))).map(|(i, _)| i)
 }
 
+/// The PC's card part: the pick, the others and what the picked card can do.
+pub fn of_cards(mut cards: Vec<Card>, hags: Option<bool>) -> Pc {
+    let picked = pick(&cards).map(|i| cards.remove(i));
+    Pc { hybrid: picked.is_some() && !cards.is_empty(), others: cards, hags, features: features(picked.as_ref(), hags), card: picked, ..Pc::default() }
+}
+
 pub fn features(card: Option<&Card>, hags: Option<bool>) -> Features {
     let Some(c) = card else { return Features { verdict: "no_nvidia", frame_generation: 1, frame_generation_why: "card", ..Features::default() } };
     let rtx = c.arch.rtx();
@@ -208,6 +229,7 @@ pub fn features(card: Option<&Card>, hags: Option<bool>) -> Features {
     }
 }
 
+#[cfg(windows)]
 pub(crate) fn reg_string(key: HKEY, sub: &str, value: &str) -> Option<String> {
     let (sub, value) = (HSTRING::from(sub), HSTRING::from(value));
     let mut buf = [0u16; 512];
@@ -221,6 +243,7 @@ pub(crate) fn reg_string(key: HKEY, sub: &str, value: &str) -> Option<String> {
     Some(String::from_utf16_lossy(&buf[..len]).trim_end_matches('\0').trim().to_string())
 }
 
+#[cfg(windows)]
 fn reg_dword(key: HKEY, sub: &str, value: &str) -> Option<u32> {
     let (sub, value) = (HSTRING::from(sub), HSTRING::from(value));
     let (mut v, mut size) = (0u32, 4u32);
@@ -233,12 +256,14 @@ fn reg_dword(key: HKEY, sub: &str, value: &str) -> Option<u32> {
 ///
 /// # Safety
 /// `T` is the structure `feature` documents.
+#[cfg(windows)]
 unsafe fn ask<T: Copy>(device: &ID3D12Device, feature: D3D12_FEATURE, mut data: T) -> Option<T> {
     // SAFETY: the caller's contract; the structure and its size are ours.
     unsafe { device.CheckFeatureSupport(feature, (&mut data as *mut T).cast(), std::mem::size_of::<T>() as u32) }.ok().map(|()| data)
 }
 
 /// Fills in what Direct3D 12 says of the card (a device is made and dropped at once).
+#[cfg(windows)]
 fn capabilities(adapter: &IDXGIAdapter1, card: &mut Card) {
     let mut device: Option<ID3D12Device> = None;
     // SAFETY: plain COM calls with owned results; each structure is the one its feature takes.
@@ -269,6 +294,7 @@ fn capabilities(adapter: &IDXGIAdapter1, card: &mut Card) {
 }
 
 /// Every graphics card with a driver of its own, in DXGI's order. `deep`: also ask Direct3D 12.
+#[cfg(windows)]
 pub fn cards(deep: bool) -> Vec<Card> {
     let mut out: Vec<Card> = Vec::new();
     // SAFETY: plain COM calls on interfaces we own; descriptions are copied out.
@@ -317,6 +343,7 @@ pub fn cards(deep: bool) -> Vec<Card> {
     out
 }
 
+#[cfg(windows)]
 fn cores_threads() -> (u32, u32) {
     let threads = std::thread::available_parallelism().map_or(0, |n| n.get() as u32);
     let mut len = 0u32;
@@ -333,6 +360,7 @@ fn cores_threads() -> (u32, u32) {
 }
 
 /// Total RAM, free RAM and what the system still lets programs commit, in MiB.
+#[cfg(windows)]
 pub fn memory_now() -> Option<(u64, u64, u64)> {
     let mut mem = MEMORYSTATUSEX { dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
     // SAFETY: our structure with its length set.
@@ -340,6 +368,7 @@ pub fn memory_now() -> Option<(u64, u64, u64)> {
     Some((mem.ullTotalPhys >> 20, mem.ullAvailPhys >> 20, mem.ullAvailPageFile >> 20))
 }
 
+#[cfg(windows)]
 pub fn free_gb(path: &std::path::Path) -> Option<u64> {
     let mut at = path;
     while !at.exists() {
@@ -352,16 +381,12 @@ pub fn free_gb(path: &std::path::Path) -> Option<u64> {
     Some(free >> 30)
 }
 
+#[cfg(windows)]
 pub fn read() -> Pc {
-    let mut cards = cards(true);
-    let mut pc = Pc::default();
-    let picked = pick(&cards).map(|i| cards.remove(i));
-    pc.hybrid = picked.is_some() && !cards.is_empty();
-    pc.others = cards;
+    let cards = cards(true);
     // HwSchMode: 2 on, 1 off; missing: the driver's choice, not known here.
-    pc.hags = reg_dword(HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\GraphicsDrivers", "HwSchMode").map(|v| v == 2);
-    pc.features = features(picked.as_ref(), pc.hags);
-    pc.card = picked;
+    let hags = reg_dword(HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\GraphicsDrivers", "HwSchMode").map(|v| v == 2);
+    let mut pc = of_cards(cards, hags);
     let mut mode = DEVMODEW { dmSize: std::mem::size_of::<DEVMODEW>() as u16, ..Default::default() };
     // SAFETY: the primary display's current mode into our structure.
     if unsafe { EnumDisplaySettingsW(PCWSTR::null(), ENUM_CURRENT_SETTINGS, &mut mode) }.as_bool() {
@@ -388,6 +413,14 @@ mod tests {
     fn card(name: &str, vendor: u32, device: u32, vram_mb: u64) -> Card {
         let arch = if vendor == NVIDIA { arch_of(device, name) } else { Arch::Unknown };
         Card { name: name.into(), vendor, device, vram_mb, arch, feature_level_12: true, mesh_shaders: arch >= Arch::TuringGtx, ray_tracing: if arch.rtx() { 11 } else { 0 }, ..Card::default() }
+    }
+
+    #[test]
+    fn should_put_the_pc_together_from_its_cards() {
+        let pc = of_cards(vec![card("AMD Radeon(TM) Graphics", 0x1002, 0x164e, 0), card("NVIDIA GeForce RTX 5070 Ti", NVIDIA, 0x2C05, 16_303)], None);
+        assert_eq!(pc.card.as_ref().map(|c| c.name.as_str()), Some("NVIDIA GeForce RTX 5070 Ti"));
+        assert!(pc.hybrid && pc.others.len() == 1 && pc.hags.is_none());
+        assert_eq!((pc.features.verdict, pc.features.frame_generation), ("ok", 6));
     }
 
     #[test]

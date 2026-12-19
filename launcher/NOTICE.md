@@ -6,7 +6,7 @@ parts this edition does not have.
 
 The launcher is GPL-3.0-or-later. It is a single program, its own code and the Rust libraries compiled into
 it (their licences come with each release), with no third-party binaries beside it. The files below come in
-the engine's package or from the player, and stay under their own licences.
+the engine's package, from the player or, on Linux, from Microsoft, and stay under their own licences.
 
 ## In the engine's package
 
@@ -28,6 +28,8 @@ It also holds the mod menu (below).
   nothing of NVIDIA's.
 - Microsoft Visual C++ Redistributable x64 — Microsoft licence. The launcher checks that it is installed and
   says how to install it from Microsoft.
+- Microsoft D3DCompiler_47 (`d3dcompiler_47.dll`, Windows SDK), on Linux only — Microsoft licence. The
+  launcher downloads the SDK cabinet from Microsoft, takes this one file from it and checks its SHA-256.
 
 ## Mod menu (optional, F2)
 
@@ -56,6 +58,11 @@ The background and the emblem of the window were made with OpenAI's image model 
   folders by the XDG rules, a start through the package's own script under Proton, the hardware read from
   /sys, /proc and the system's tools, and the Proton choice. The code here is written again for this launcher.
   Linux run scripts: see the release's own NOTICE (Mhyster/vodka-linux-amd, XiRIseven, LarpCity, HadesX23).
+- The Linux build of this launcher (`launcher/src-tauri/src/{platform,linux,pc_linux}.rs`, `launcher/linux/`)
+  follows VIctory Bogdy's Linux launcher layer (after skuza-oss/vodka v0.7.3, above) and the Linux scripts of
+  VIctory Bogdy's engine package (`linux/common.sh`, `linux/setup.sh`: the Wine path rule, the folders named to
+  Steam's runtime container, the Proton choice and the download of Microsoft's shader compiler, after
+  XiRIseven, LarpCity and HadesX23). Parts of their code are reused with changes.
 
 - Fetching only the needed entries of NVIDIA's Streamline archive by HTTP ranges follows Androtim's
   MiniXS `get-dlss`.
