@@ -1,5 +1,6 @@
-[VIctory Suspect](../README.md) · [Guides](README.md) · [Releases](https://github.com/DKSus17/Suspect/releases)
+![VIctory Suspect · Development](media/dev.svg)
 
+[Home](../README.md)  ·  [Guides](README.md)  ·  [Releases](https://github.com/DKSus17/Suspect/releases)
 
 # Build from source on Windows
 
@@ -38,3 +39,7 @@ The command above omits the menu. For a bundled build, [build the menu](../scrip
 ## Preview the interface
 
 With Node.js installed, run `node launcher/ui-preview/serve.mjs` from the root and open [the English preview](http://127.0.0.1:4173/?lang=en). It uses sample data. Stop the local server with Ctrl+C.
+
+---
+
+[← All guides](README.md) &nbsp; · &nbsp; [GitHub Actions →](AUTOMATION.md)

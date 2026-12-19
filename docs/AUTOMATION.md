@@ -1,6 +1,10 @@
+![VIctory Suspect · Development](media/dev.svg)
+
+[Home](../README.md)  ·  [Guides](README.md)  ·  [Releases](https://github.com/DKSus17/Suspect/releases)
+
 # GitHub Actions
 
-[Project home](../README.md) · [Workflow runs](https://github.com/DKSus17/Suspect/actions) · [Windows build guide](BUILDING.md)
+[Workflow runs](https://github.com/DKSus17/Suspect/actions) · [Windows build guide](BUILDING.md)
 
 All workflows use read-only repository permissions. They do not publish releases, move tags or commit build outputs.
 
@@ -35,3 +39,7 @@ Open the linked workflow for the exact run and commit.
 The engine still runs every workspace test. The English `ray_tracing` description lacks the sentence “Both refit moving objects every other frame.” Windows CI emits a warning and records it in the job summary only when this exact mismatch is the sole failure in `settings::menu::tests::the_catalogs_have_every_text_of_the_menu`.
 
 A different message, another failed test, a build error or an unrecognized failure log blocks packaging. A clean run needs no exception. Once the catalog and settings agree, remove the temporary warning policy. A candidate is a test build, not a published release. Anyone with read access to a public repository can download its retained artifacts while signed in to GitHub.
+
+---
+
+[← All guides](README.md) &nbsp; · &nbsp; [Validation priorities →](ROADMAP.md)

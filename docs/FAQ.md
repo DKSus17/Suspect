@@ -1,7 +1,10 @@
-[VIctory Suspect](../README.md) · [Guides](README.md) · [Releases](https://github.com/DKSus17/Suspect/releases)
+![VIctory Suspect · Player guide](media/play.svg)
 
+[Home](../README.md)  ·  [Guides](README.md)  ·  [Releases](https://github.com/DKSus17/Suspect/releases)
 
 # Frequently asked questions
+
+[Steam](#can-i-start-from-steam-or-the-desktop) · [Languages](#how-do-i-change-the-language) · [Saves](#will-i-lose-my-saves-when-i-upgrade) · [Shortcuts](#where-are-the-in-game-controls) · [Updates](#does-the-launcher-update-itself)
 
 ## Can I start from Steam or the desktop?
 
@@ -26,3 +29,7 @@ Replacing the v1.0 launcher preserves saves, settings and NVIDIA files. Before u
 ## Does the launcher update itself?
 
 The v1.0.1 launcher downloads its assigned engine. Check [Releases](https://github.com/DKSus17/Suspect/releases) for a new launcher. [Switch engines](INSTALLATION.md#upgrade-or-switch-engines) if you need to return to an earlier build.
+
+---
+
+[← All guides](README.md) &nbsp; · &nbsp; [Troubleshooting →](TROUBLESHOOTING.md)

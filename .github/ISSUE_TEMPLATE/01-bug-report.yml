@@ -6,8 +6,10 @@ body:
   - type: markdown
     attributes:
       value: |
-        Please search existing issues first. If you find the same problem, add your details there.
-        Use one report per problem so we can reproduce and track it.
+        ### Before you submit
+        [Search existing issues](https://github.com/DKSus17/Suspect/issues?q=is%3Aissue) and add your details to a matching discussion if one exists.
+
+        For setup problems, try the [troubleshooting guide](https://github.com/DKSus17/Suspect/blob/main/docs/TROUBLESHOOTING.md). Please report one problem at a time.
   - type: input
     id: versions
     attributes:

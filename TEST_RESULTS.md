@@ -1,3 +1,7 @@
+![VIctory Suspect · Test sessions](docs/media/lab.svg)
+
+[Home](README.md)  ·  [Guides](docs/README.md)  ·  [Releases](https://github.com/DKSus17/Suspect/releases)
+
 # VIctory Suspect · Test results
 
 [v1.0.1 release notes](https://github.com/DKSus17/Suspect/releases/tag/v1.0.1) · [Changelog](CHANGELOG.md) · [Earlier tests](#earlier-tests)
@@ -16,6 +20,8 @@ We recorded **one gameplay session per PC**. Rendered FPS excludes generated fra
 | **Rendered FPS** | **26–30**, depending on scene complexity | **38** |
 | Stutters | 20 per minute | One longer than 100 ms in 12 minutes |
 | First-launch shader preparation | 8 minutes | 3 minutes |
+
+![RTX 3070 stutters per minute, 47 in the first v1.0.1 beta and 20 in the release](docs/media/stutters.svg)
 
 **RTX 3070.** The first v1.0.1 beta recorded 47 stutters per minute on this system and performed similarly to v1.0.0. The figure of 47 belongs to the beta. We did not run a controlled comparison against the published v1.0.0 build.
 

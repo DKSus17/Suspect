@@ -1,17 +1,24 @@
+![VIctory Suspect · Guide library](media/guides.svg)
+
+[Home](../README.md)  ·  [Releases](https://github.com/DKSus17/Suspect/releases)  ·  [Patreon](https://www.patreon.com/suspectproject)
+
 # VIctory Suspect guides
 
-[Project home](../README.md) · [Release files](https://github.com/DKSus17/Suspect/releases) · [Patreon](https://www.patreon.com/suspectproject)
+## Start playing
 
-| I want to… | Start here |
+| I want to… | Guide |
 | --- | --- |
-| Install, upgrade or switch engines | [Installation](INSTALLATION.md) |
-| Check my GPU and graphics options | [Compatibility](COMPATIBILITY.md) |
-| See the launcher before installing | [Screenshot gallery](GALLERY.md) |
+| Set up the game or switch engines | [Windows](INSTALLATION.md#windows) · [Linux](INSTALLATION.md#linux) · [Upgrades](INSTALLATION.md#upgrade-or-switch-engines) |
+| Choose graphics settings for my GPU | [GPU compatibility](COMPATIBILITY.md) · [Launcher gallery](GALLERY.md) |
+| Use Steam, change language or back up a save | [Frequently asked questions](FAQ.md) |
 | Fix a launch, graphics or performance issue | [Troubleshooting](TROUBLESHOOTING.md) |
-| Set up Steam, change language or back up a save | [FAQ](FAQ.md) |
-| Understand the measurements | [Test results](../TEST_RESULTS.md) |
-| Compare versions | [Changelog](../CHANGELOG.md) |
-| Compile a Windows build | [Build guide](BUILDING.md) |
-| Help test a change | [Validation priorities](ROADMAP.md) · [Contributing](../CONTRIBUTING.md) |
 
-[Security reporting](../SECURITY.md) · [Historical material](archive/README.md)
+## Compare builds
+
+- [Test results](../TEST_RESULTS.md) — hardware, settings, frame rates and stutters for each session.
+- [Changelog](../CHANGELOG.md) — changes and known issues by version.
+- [Historical material](archive/README.md) — earlier guides and beta screenshots.
+
+## Work on the project
+
+[Build on Windows](BUILDING.md) · [GitHub Actions](AUTOMATION.md) · [Validation priorities](ROADMAP.md) · [Contributing](../CONTRIBUTING.md) · [Security](../SECURITY.md)

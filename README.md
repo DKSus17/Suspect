@@ -1,5 +1,8 @@
 <p align="center"><img src="docs/media/banner.png" width="100%" alt="VIctory Suspect · NVIDIA Edition"></p>
 
+<p align="center"><strong>Launcher and engine for NVIDIA GPUs on Windows and Linux</strong><br>
+  Game version 1.0.2.1 &nbsp; · &nbsp; GTX 16 series and RTX &nbsp; · &nbsp; 13 languages</p>
+
 <p align="center">
   <a href="docs/INSTALLATION.md"><strong>Install</strong></a> ·
   <a href="docs/COMPATIBILITY.md">Compatibility</a> ·
@@ -22,23 +25,26 @@
 
 ## Get started
 
-**VIctory Suspect** pairs a launcher with an engine for NVIDIA graphics cards on Windows and Linux. You supply your own copy of game version **1.0.2.1**. Game files and NVIDIA libraries are separate downloads.
+Bring your own copy of the game. Download NVIDIA libraries separately if you plan to use DLSS or Reflex.
 
-1. On Windows, open the [launcher](https://github.com/DKSus17/Suspect/releases/latest/download/VIctory-Suspect-Launcher.exe) and select **Settings → Game folder**.
-2. Choose **Versions → Download engine**. For a manual install, use **Add local ZIP** with the matching engine archive.
-3. Choose a starting point in **Graphics**, apply it and press **Play**. Allow the first shader preparation to finish.
+**[Windows setup](docs/INSTALLATION.md#windows)** &nbsp; · &nbsp; **[Linux notes](docs/INSTALLATION.md#linux)** &nbsp; · &nbsp; **[Upgrade from v1.0](docs/INSTALLATION.md#upgrade-or-switch-engines)**
 
-[Windows requirements and Linux notes](docs/INSTALLATION.md) · [Upgrade from v1.0](docs/INSTALLATION.md#upgrade-or-switch-engines) · [Known issues](docs/TROUBLESHOOTING.md)
+1. **Select the game.** Open the Windows launcher and choose **Settings → Game folder**.
+2. **Install the engine.** Choose **Versions → Download engine** or use **Add local ZIP** with the matching archive.
+3. **Start playing.** Pick a profile in **Graphics**, apply it and press **Play**. The first launch prepares shaders.
+
+> [!NOTE]
+> Windows may warn you because the executables are unsigned. [Check your download](docs/INSTALLATION.md#choose-your-download) before running it.
 
 ## While playing
 
-Choose from [13 languages](docs/FAQ.md) and four performance profiles. Check [GTX 16 and RTX compatibility](docs/COMPATIBILITY.md) before enabling frame generation.
+| Shortcut | Control | What to look for |
+| :---: | --- | --- |
+| <kbd>F2</kbd> | **Mod menu** | Open it in story mode. Back up your save before making changes. |
+| <kbd>F9</kbd> | **Performance monitor** | Compare rendered FPS with generated frames and displayed FPS. |
+| <kbd>F10</kbd> | **Graphics** | Check active settings, apply changes or start a 60-second benchmark. |
 
-| Key | What it does |
-| :---: | --- |
-| **F2** | Open the story mode mod menu. Back up your save before making changes. |
-| **F9** | Cycle through performance views and separate rendered FPS from generated frames. |
-| **F10** | Check active settings, apply changes together or run a 60-second benchmark. |
+[Check frame generation support](docs/COMPATIBILITY.md) · [Read the benchmark results](TEST_RESULTS.md) · [Troubleshoot a problem](docs/TROUBLESHOOTING.md)
 
 ### Inside the launcher
 
@@ -46,11 +52,11 @@ Choose from [13 languages](docs/FAQ.md) and four performance profiles. Check [GT
 | --- | --- |
 | [![Graphics presets and display options](docs/media/graphics.png)](docs/media/graphics.png) | [![Frame limits and graphics memory settings](docs/media/performance.png)](docs/media/performance.png) |
 
-[Open the gallery](docs/GALLERY.md) for larger previews and setup tips. The screenshots use sample data. See [test results](TEST_RESULTS.md) for measured performance.
+The previews show sample data. [View Graphics, Performance, Versions and Settings](docs/GALLERY.md)
 
 ## Releases
 
-| Version | Downloads | Source |
+| Version | Release notes and downloads | Source |
 | --- | --- | --- |
 | **v1.0.1** | [Frame generation, smoother streaming and direct launch](https://github.com/DKSus17/Suspect/releases/tag/v1.0.1) | [Browse v1.0.1](https://github.com/DKSus17/Suspect/tree/v1.0.1) |
 | v1.0.0 | [Initial release](https://github.com/DKSus17/Suspect/releases/tag/v1.0.0) | [Browse v1.0.0](https://github.com/DKSus17/Suspect/tree/v1.0.0) |
@@ -69,14 +75,16 @@ Choose from [13 languages](docs/FAQ.md) and four performance profiles. Check [GT
 
 ### AI contributors
 
-| Tool | Modes |
+| Model | Reasoning levels used |
 | --- | --- |
-| Claude Fable 5.2 | Max · High |
-| GPT-Astra 6.3 | Max · High |
+| Claude Fable 5.2 | High · Max |
+| GPT-6.3 Astra | High · Max |
 | Mythos 5.2 | Max |
 | Opus 5.5 | Medium · High |
 
-## License and notices
+---
+
+### License and notices
 
 [GPL-3.0 or later](LICENSE) · [Engine notices](engine/NOTICE.md) · [Launcher notices](launcher/NOTICE.md)
 

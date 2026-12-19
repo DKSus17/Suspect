@@ -1,7 +1,10 @@
-[VIctory Suspect](../README.md) · [Guides](README.md) · [Releases](https://github.com/DKSus17/Suspect/releases)
+![VIctory Suspect · Player guide](media/play.svg)
 
+[Home](../README.md)  ·  [Guides](README.md)  ·  [Releases](https://github.com/DKSus17/Suspect/releases)
 
 # Troubleshooting
+
+[Startup](#the-launcher-will-not-open) · [Downloads](#the-engine-download-failed) · [Play](#play-is-unavailable-or-the-wrong-version-starts) · [Image quality](#dlss-is-unavailable-or-the-picture-looks-blurry) · [FPS](#the-fps-counters-disagree) · [Mods](#a-problem-started-after-enabling-mods) · [Get help](#still-stuck)
 
 ## The launcher will not open
 

@@ -1,3 +1,7 @@
+![VIctory Suspect · Development](docs/media/dev.svg)
+
+[Home](README.md)  ·  [Guides](docs/README.md)  ·  [Releases](https://github.com/DKSus17/Suspect/releases)
+
 # Contributing to VIctory Suspect
 
 Search [existing issues](https://github.com/DKSus17/Suspect/issues) before opening a new one. Repository access is required.

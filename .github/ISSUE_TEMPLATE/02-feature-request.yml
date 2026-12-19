@@ -6,7 +6,10 @@ body:
   - type: markdown
     attributes:
       value: |
-        Please search existing suggestions first. If someone has already proposed your idea, add your use case to that discussion.
+        ### Before you submit
+        [Search existing issues](https://github.com/DKSus17/Suspect/issues?q=is%3Aissue) and add your details to a matching discussion if one exists.
+
+        Describe one improvement and how it would help you. Check the [changelog](https://github.com/DKSus17/Suspect/blob/main/CHANGELOG.md) for recent changes.
   - type: dropdown
     id: area
     attributes:

@@ -1,3 +1,7 @@
+![VIctory Suspect · Release history](docs/media/history.svg)
+
+[Home](README.md)  ·  [Guides](docs/README.md)  ·  [Releases](https://github.com/DKSus17/Suspect/releases)
+
 # VIctory Suspect changelog
 
 [v1.0.1](#v101) · [v1.0.0](#v100) · [Development history](#development-history)
@@ -56,6 +60,8 @@ On the RTX 3070, the first v1.0.1 beta recorded 47 stutters per minute and perfo
 - The 11 new languages use machine translations reviewed once. Native speakers can help by reporting awkward wording and the screen where it appears.
 - The executables are unsigned. Windows may show a warning when you open them.
 
+---
+
 ## v1.0.0
 
 December 17, 2026
@@ -75,6 +81,8 @@ December 17, 2026
 - Added an optional in-game mod menu under **Mods** and a shortcut to the folder for custom mods. The menu is off by default in v1.0.0.
 - Added a Patreon button, a one-time prompt for a missing NVIDIA driver profile and the option to create a diagnostic ZIP before playing.
 - Added two experiments, both off by default. One changes how the engine waits for lit windows. The other adds texture-reading threads on CPUs with 12 threads or fewer.
+
+---
 
 ## Development history
 

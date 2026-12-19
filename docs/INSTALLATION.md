@@ -1,7 +1,10 @@
-[VIctory Suspect](../README.md) · [Guides](README.md) · [Releases](https://github.com/DKSus17/Suspect/releases)
+![VIctory Suspect · Player guide](media/play.svg)
 
+[Home](../README.md)  ·  [Guides](README.md)  ·  [Releases](https://github.com/DKSus17/Suspect/releases)
 
 # Installation and upgrades
+
+[Downloads](#choose-your-download) · [Windows](#windows) · [Linux](#linux) · [Upgrades](#upgrade-or-switch-engines)
 
 ## Choose your download
 
@@ -12,7 +15,8 @@
 | [SHA256SUMS.txt](https://github.com/DKSus17/Suspect/releases/download/v1.0.1/SHA256SUMS.txt) | Compare file checksums with the release list. |
 | Archives ending in `-source.zip` or `-licenses.zip` | Read or build the source and review licenses. These archives cannot be installed as engines. |
 
-The executables are unsigned. Windows may show a warning. To check a download in PowerShell, run the command below in the download folder and compare the entire hash with the matching filename in the checksum list. Stop if they differ.
+> [!IMPORTANT]
+> The executables are unsigned. Windows may show a warning. To check a download in PowerShell, run the command below in the download folder and compare the entire hash with the matching filename in the checksum list. Stop if they differ.
 
 ```powershell
 Get-FileHash -Algorithm SHA256 -LiteralPath .\VIctory-Suspect-Launcher.exe
@@ -42,3 +46,7 @@ Close v1.0, replace the launcher executable and open **Versions → Download eng
 The launcher does not check GitHub for newer releases. Check [Releases](https://github.com/DKSus17/Suspect/releases) for updates.
 
 [Launch directly from Steam](FAQ.md#can-i-start-from-steam-or-the-desktop) · [Troubleshooting](TROUBLESHOOTING.md)
+
+---
+
+[← All guides](README.md) &nbsp; · &nbsp; [GPU compatibility →](COMPATIBILITY.md)

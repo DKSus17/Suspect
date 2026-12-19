@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="64" viewBox="0 0 840 64" font-family="Segoe UI, Arial, sans-serif">
+<rect width="840" height="64" rx="10" fill="#12191c"/>
+<g fill="#baff36"><path d="M640 0h15l-29 64h-15Z" opacity="0.04"/><path d="M671 0h15l-29 64h-15Z" opacity="0.08"/><path d="M702 0h15l-29 64h-15Z" opacity="0.14"/><path d="M733 0h15l-29 64h-15Z" opacity="0.24"/><path d="M764 0h15l-29 64h-15Z" opacity="0.43"/><path d="M795 0h15l-29 64h-15Z" opacity="0.7"/><path d="M826 0h15l-29 64h-15Z" opacity="1"/><path d="M22 20h8l-10 24h-8zm12 0h8L32 44h-8z" transform="translate(9)"/>
+<text x="66" y="40" font-weight="800" font-size="22" font-style="italic" fill="white">VICTORY <tspan fill="#baff36">SUSPECT</tspan></text></g>
+<path d="M303 19v26" stroke="#54615b"/>
+<text x="330" y="39" font-size="19" letter-spacing="2" font-weight="600" fill="#e1e9ed">GUIDE LIBRARY</text>
+</svg>

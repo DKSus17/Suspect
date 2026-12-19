@@ -1,5 +1,6 @@
-[VIctory Suspect](../README.md) · [Guides](README.md) · [Releases](https://github.com/DKSus17/Suspect/releases)
+![VIctory Suspect · Player guide](media/play.svg)
 
+[Home](../README.md)  ·  [Guides](README.md)  ·  [Releases](https://github.com/DKSus17/Suspect/releases)
 
 # Launcher gallery
 
@@ -30,3 +31,7 @@ The **In use** label identifies the active engine. Select **Use** to switch, or 
 Choose the game folder, change the language or create a shortcut for direct launch.
 
 ![Launcher settings and direct launch options](media/settings.png)
+
+---
+
+[← All guides](README.md) &nbsp; · &nbsp; [Frequently asked questions →](FAQ.md)

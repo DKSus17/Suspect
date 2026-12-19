@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="180" viewBox="0 0 840 180" font-family="Segoe UI, Arial, sans-serif">
+<rect width="840" height="180" rx="14" fill="#12191c"/>
+<g fill="#f3f6fa" font-size="20" font-weight="600">
+<text x="28" y="37">Stutters per minute</text><text x="810" y="37" text-anchor="end" fill="#b6c1ca" font-size="17">RTX 3070   /   1080p   /   DLSS Quality</text>
+<text x="28" y="91">First v1.0.1 beta</text><text x="28" y="143">v1.0.1 release</text>
+<rect x="214" y="70" width="517" height="27" rx="5" fill="#8796a2"/><rect x="214" y="122" width="220" height="27" rx="5" fill="#baff36"/>
+<text x="747" y="91">47</text><text x="450" y="143" fill="#baff36">20</text></g>
+</svg>
