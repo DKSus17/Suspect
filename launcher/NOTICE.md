@@ -63,6 +63,9 @@ The background and the emblem of the window were made with OpenAI's image model 
   VIctory Bogdy's engine package (`linux/common.sh`, `linux/setup.sh`: the Wine path rule, the folders named to
   Steam's runtime container, the Proton choice and the download of Microsoft's shader compiler, after
   XiRIseven, LarpCity and HadesX23). Parts of their code are reused with changes.
+- On Linux, the game's own systemd scope, the driver version in the preparation's key and the hidden desktop
+  entry for the game's window follow PengVIn's `run/spec.rs`, `run/driver.rs` and `install.rs`
+  (GPL-3.0-or-later).
 
 - Fetching only the needed entries of NVIDIA's Streamline archive by HTTP ranges follows Androtim's
   MiniXS `get-dlss`.

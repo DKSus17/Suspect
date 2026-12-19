@@ -30,9 +30,11 @@ program=$HOME/.local/bin/$name
 hicolor=$data/icons/hicolor
 icon=$hicolor/256x256/apps/$name.png
 entry=$data/applications/$name.desktop
+# Hidden: gives the game's window (Wine's class victory-suspect.exe) a name and an icon in docks and taskbars.
+window_entry=$data/applications/victory-suspect.desktop
 
 if [[ $remove ]]; then
-    rm -f -- "$program" "$icon" "$entry"
+    rm -f -- "$program" "$icon" "$entry" "$window_entry"
     rm -rf -- "$data/com.suspect.victory.launcher"
     kept=${VICTORY_SUSPECT_HOME:-$data/VIctorySuspect}
     echo "Removed the launcher. Engine versions, saved games and caches in $kept are kept."
@@ -73,10 +75,12 @@ quoted=$program
 for c in '\' '`' '$' '"'; do quoted=${quoted//"$c"/"\\$c"}; done
 quoted=${quoted//'\'/'\\'}
 quoted=${quoted//'%'/'%%'}
-template=$(<"$here/$name.desktop")
 mkdir -p -- "${entry%/*}"
-printf '%s\n' "${template//@PROGRAM@/"$quoted"}" > "$entry"
-chmod 0644 -- "$entry"
+for e in "$entry" "$window_entry"; do
+    template=$(<"$here/${e##*/}")
+    printf '%s\n' "${template//@PROGRAM@/"$quoted"}" > "$e"
+    chmod 0644 -- "$e"
+done
 
 if ! command -v umu-run >/dev/null; then
     echo 'Warning: umu-run was not found. The launcher needs it to start the game: see launcher/linux/README.md.' >&2
