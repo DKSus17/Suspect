@@ -6,7 +6,7 @@
 
 [Workflow runs](https://github.com/DKSus17/Suspect/actions) · [Windows build guide](BUILDING.md)
 
-Checks use read-only repository permissions. Only the website deployment job can publish to GitHub Pages. Workflows do not publish releases, move tags or commit build outputs.
+Builds and checks use read-only permissions. The release job can publish versioned downloads after verification. The Pages job deploys the website separately.
 
 | Workflow | When it runs | What it checks |
 | --- | --- | --- |
@@ -14,6 +14,40 @@ Checks use read-only repository permissions. Only the website deployment job can
 | [Documentation](../.github/workflows/docs.yml) | Markdown, documentation or GitHub configuration changes and manual runs | Checks local links, headings, SVG files and spelling in current English guides and forms. |
 | [External links](../.github/workflows/external-links.yml) | Tuesdays at 07:41 UTC or manually on main | Checks public endpoints in the current guides and issue forms. A missing page (404 or 410) fails the check. Redirects are recorded without following them. Rate limits, access restrictions and timeouts need review. |
 | [Release integrity](../.github/workflows/releases.yml) | Release publication, Mondays at 06:27 UTC, verifier changes or manual runs | Checks stable version tags, required asset names and SHA-256 manifests. Downloads release assets for verification without running them. |
+
+## Publish a version to both hosts
+
+The [release workflow](../.github/workflows/publish.yml) starts on GitHub when a version tag is pushed. A normal push to main only runs checks. A manual run builds a rehearsal with publication disabled. The [Windows release build](../.github/workflows/build-release.yml) can also run on its own.
+
+1. Prepare the version in the public Suspect checkout. The example below uses Python 3.11 or newer. It updates seven version files, including both Cargo lockfiles. Review the diff, commit the version and changes, and push them to the GitHub main branch.
+2. Optionally add English and Spanish notes in `docs/v1.2.0-beta.1/release/notes.md` and `notas.md` and custom `README.txt` and `LEEME.txt` in the same folder before that commit. Without them the workflow creates bilingual installation notes and guides. It does not invent performance results.
+3. For a rehearsal, open **Actions → Publish to GitHub and VIctory Bogdy → Run workflow** on main. Leave the Windows option selected. A successful build produces a seven-day test artifact. The publish job stays skipped.
+4. To publish, tag the exact commit on main. Push one tag at a time to the GitHub remote. Tags are immutable. Wait for the run summary before announcing a release.
+
+```sh
+python -B scripts/prepare-version.py 1.2.0-beta.1
+git diff -- engine launcher
+# Review and commit the version files and intended changes, then push main.
+git push origin main
+git tag v1.2.0-beta.1
+git push origin v1.2.0-beta.1
+```
+
+Use a new tag such as `v1.2.0` for a stable release. Suffixes `-alpha`, `-beta` or `-rc` with an optional numeric component such as `-beta.1` mark previews on both hosts. Previews leave the stable download in place. The tag must match the engine, launcher, Tauri and npm versions. The tagged commit must be in the history of GitHub main.
+
+### What the workflow publishes
+
+- The Windows runner uses the repository's standard `suspect` profile. A local PGO profile and gameplay measurements are not available on the hosted runner.
+- The build checks the pinned v1.1.0 runtime archive and Bogdy Menu 1.0.0 source, excludes retired shaders and checks the packaged replacements. Update the pins in the release tooling before changing runtime or menu versions.
+- The launcher embeds the exact engine URL, size and SHA-256 values. A temporary commit inside the runner contains the generated `engine-release.json`. The source ZIP includes that file for rebuilding the launcher. The public tag stays on the original source revision.
+- Windows tests, including the normally tolerated catalog mismatch, must pass. Release tooling, documentation, published checksums, website tests and public download checks also gate publication. Hardware-only tests still require a compatible PC.
+- The release includes the launcher, engine ZIP with Bogdy Menu, both source archives, licenses, README, LEEME and SHA256SUMS. The workflow synchronizes the release commit and tag without force, verifies both drafts and checks the public VIctory Bogdy downloads before publishing on GitHub.
+
+### Recovery and access
+
+Use **Re-run failed jobs** after a temporary network failure. This reuses the same verified artifact while it is available. The publisher checks the commit marker and hashes before reusing a draft or an existing upload. It refuses to overwrite a manual release, conflicting tag, different file or divergent history. If the second host goes offline after the first one publishes, the first release can be visible until the retry succeeds. For a code change, use a new version and tag.
+
+The publishing job alone can write releases. The GitHub environment `suspect-release` accepts version tags matching `v*.*.*`. It holds `BOGDY_RELEASE_TOKEN` for the restricted `suspect-releases` account with write access to this public mirror. Keep the token out of files and logs. To rotate it, update the environment secret with a replacement scoped to public repositories and repository writes, then revoke the old token in Gitea.
 
 ## Official website
 
