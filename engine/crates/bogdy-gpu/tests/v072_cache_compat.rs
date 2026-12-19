@@ -243,8 +243,19 @@ fn sha256(dir: &Path, names: &[String]) -> Vec<String> {
             "-NonInteractive",
             "-Command",
             r#"$ErrorActionPreference = 'Stop'
-            foreach ($name in $env:SUSPECT_HASH_FILES.Split('|')) {
-                (Get-FileHash -LiteralPath $name -Algorithm SHA256).Hash.ToLowerInvariant()
+            # Windows PowerShell may inherit a module path without Get-FileHash.
+            $sha = [System.Security.Cryptography.SHA256]::Create()
+            try {
+                foreach ($name in $env:SUSPECT_HASH_FILES.Split('|')) {
+                    $stream = [System.IO.File]::OpenRead($name)
+                    try {
+                        [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '').ToLowerInvariant()
+                    } finally {
+                        $stream.Dispose()
+                    }
+                }
+            } finally {
+                $sha.Dispose()
             }"#,
         ])
         .env("SUSPECT_HASH_FILES", names.join("|"))
