@@ -9,6 +9,7 @@ on:
       - '.github/workflows/windows.yml'
       - '.github/ci/*.ps1'
       - '.github/ci/*engine*.py'
+      - '.github/ci/*workspace*.py'
   pull_request:
     paths: *paths
   workflow_dispatch:
@@ -69,6 +70,9 @@ jobs:
       - name: Check executable and stage build files
         shell: pwsh
         run: ./.github/ci/stage.ps1 -Component ${{ matrix.component }}
+      - name: Check test supervision and catalog warning rules
+        if: matrix.component == 'engine'
+        run: python -I -B -m unittest discover -s .github/ci -p 'test_*.py' -v
       - name: Run locked workspace tests
         if: ${{ !cancelled() && env.RUSTUP_TOOLCHAIN != '' }}
         working-directory: ${{ matrix.component == 'engine' && 'engine' || 'launcher/src-tauri' }}
@@ -81,11 +85,9 @@ jobs:
         shell: pwsh
         run: |
           if ('${{ matrix.component }}' -eq 'engine') {
-            python -B ../.github/ci/test_engine_warning.py
-            if ($LASTEXITCODE) { throw 'Catalog warning policy tests failed' }
-            python -I ../.github/ci/engine_tests.py
+            python -E -s -B -X utf8 ../.github/ci/engine_tests.py
           } else {
-            cargo test --workspace --locked --no-fail-fast
+            python -E -s -B -X utf8 ../../.github/ci/workspace_tests.py
           }
           exit $LASTEXITCODE
       - name: Save tested build

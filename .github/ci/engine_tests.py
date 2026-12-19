@@ -1,9 +1,9 @@
 """Run every engine test and allow only the recorded English ray-tracing mismatch."""
 import os
 import re
-import subprocess
 import sys
 from pathlib import Path
+from workspace_tests import CARGO, run_tests
 
 TEST = "settings::menu::tests::the_catalogs_have_every_text_of_the_menu"
 PREFIX = "Off: the title's ray-traced shadows at their lowest. Lite: sun shadows medium, the rest low. "
@@ -45,14 +45,12 @@ def known_failure(code, lines):
 
 
 def main():
-    cmd = ["cargo", "test", "--workspace", "--locked", "--no-fail-fast", "--color", "never"]
-    lines = []
-    with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                          encoding="utf-8", errors="replace") as process:
-        for line in process.stdout:
-            print(line, end="", flush=True)
-            lines.append(line.rstrip("\r\n"))
-    code = process.returncode
+    # Run every package once. Only the loader needs serial crash-report tests.
+    loader = "bogdy-loader"
+    loader_code, _ = run_tests(CARGO + ["-p", loader, "--", "--test-threads=1"], "engine loader")
+    code, lines = run_tests(CARGO + ["--workspace", "--exclude", loader], "remaining engine tests")
+    if loader_code:
+        return loader_code
     if code == 0:
         return 0
     if not known_failure(code, lines):
