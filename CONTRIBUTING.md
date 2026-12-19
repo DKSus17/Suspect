@@ -1,13 +1,15 @@
-![VIctory Suspect · Development](docs/media/dev.svg)
+![VIctory Suspect · Community](docs/media/community.svg)
 
 [Home](README.md)  ·  [Guides](docs/README.md)  ·  [Releases](https://github.com/DKSus17/Suspect/releases)
 
 # Contributing to VIctory Suspect
 
-Search [existing issues](https://github.com/DKSus17/Suspect/issues) before opening a new one. Repository access is required.
+Search [existing issues](https://github.com/DKSus17/Suspect/issues) first. For help getting started, [join Discord](https://discord.gg/RGYd5zhSEa).
 
 - [Report a bug](https://github.com/DKSus17/Suspect/issues/new?template=01-bug-report.yml) with the launcher and engine versions, operating system, expected behavior and steps to reproduce.
 - [Suggest a feature](https://github.com/DKSus17/Suspect/issues/new?template=02-feature-request.yml) with a concrete example and the outcome you want.
+- [Report a performance issue](https://github.com/DKSus17/Suspect/issues/new?template=03-performance.yml) if you see frame drops, stutters or a regression.
+- [Share a benchmark](https://github.com/DKSus17/Suspect/issues/new?template=04-benchmark.yml) for a repeatable session. The [testing roadmap](docs/ROADMAP.md) lists open questions.
 - For translation fixes, include the language, screen, current wording and proposed replacement.
 - For sensitive reports, follow [Security reporting](SECURITY.md).
 

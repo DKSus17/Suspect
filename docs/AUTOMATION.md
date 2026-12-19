@@ -11,8 +11,15 @@ All workflows use read-only repository permissions. They do not publish releases
 | Workflow | When it runs | What it checks |
 | --- | --- | --- |
 | [Windows CI](../.github/workflows/windows.yml) | Relevant changes on main, pull requests or manual runs | Builds the engine and launcher in separate Windows jobs. Verifies executable checksums and commit IDs, then runs the locked Rust workspace tests. |
-| [Documentation](../.github/workflows/docs.yml) | Markdown, documentation or GitHub configuration changes and manual runs | Checks tracked files, relative links, heading anchors, badge XML and local references to issue templates and workflows. External websites are outside this check. |
+| [Documentation](../.github/workflows/docs.yml) | Markdown, documentation or GitHub configuration changes and manual runs | Checks local links, headings, SVG files and spelling in current English guides and forms. |
+| [External links](../.github/workflows/external-links.yml) | Tuesdays at 07:41 UTC or manually on main | Checks public endpoints in the current guides and issue forms. A missing page (404 or 410) fails the check. Redirects are recorded without following them. Rate limits, access restrictions and timeouts need review. |
 | [Release integrity](../.github/workflows/releases.yml) | Release publication, Mondays at 06:27 UTC, verifier changes or manual runs | Checks stable version tags, required asset names and SHA-256 manifests. Downloads release assets for verification without running them. |
+
+## Maintenance
+
+- [Dependabot](../.github/dependabot.yml) checks GitHub Actions weekly and groups proposed updates into pull requests for review.
+- Normal pushes to `main` remain available. Rules prevent force pushes and deletion of `main`, and prevent changes to existing version tags matching `v*`.
+- Windows CI runs the loader tests in series. After five minutes of silence during testing, the affected group gets one retry if it has no recorded failure. A second stall or an unexpected failure blocks packaging. The 75-minute job limit still applies.
 
 ## Prepare a test candidate
 

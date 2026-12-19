@@ -43,7 +43,7 @@ def check(source, link):
 
 
 for name in sorted(tracked):
-    if name.startswith("docs/badges/") and name.endswith(".svg"):
+    if name.startswith("docs/") and name.endswith(".svg"):
         ET.parse(name)
     if not name.endswith(".md") or ("/" in name and not name.startswith("docs/")):
         continue

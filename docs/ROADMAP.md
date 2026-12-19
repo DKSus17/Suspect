@@ -1,16 +1,22 @@
-![VIctory Suspect · Development](media/dev.svg)
+![VIctory Suspect · Testing roadmap](media/roadmap.svg)
 
 [Home](../README.md)  ·  [Guides](README.md)  ·  [Releases](https://github.com/DKSus17/Suspect/releases)
 
 # Validation priorities
 
-These questions come from [recorded test gaps](../TEST_RESULTS.md). They have no scheduled release dates.
+The [v1.0.1 results](../TEST_RESULTS.md) cover one session on each of two PCs. These are open test questions with no scheduled release dates.
 
-| Question | Useful evidence |
-| --- | --- |
-| How repeatable are the streaming results? | At least three passes per build with the same save, route, settings and stutter threshold. |
-| How does frame generation behave above 2×? | GPU, driver, active multiplier, rendered FPS, displayed FPS and visible artifacts. The team has not tested 3× or higher. |
-| Which Linux setups work reliably? | Distribution, driver, compatibility layer, launch settings and steps from installation to gameplay. |
-| How do longer sessions behave? | Duration, memory use over time, audio, controller behavior and any reproducible stalls. |
+| Area | Current evidence | What to record next |
+| --- | --- | --- |
+| **Texture streaming** | `Single sessions` | Repeat the same route at least three times per build. Keep the save, settings and stutter threshold fixed. |
+| **Frame generation at 3× or higher** | `Untested by the team` | GPU, driver, active multiplier, rendered FPS, displayed FPS and visible artifacts. |
+| **Linux compatibility** | `Setup details needed` | Distribution, driver, compatibility layer and steps from installation to gameplay. |
+| **Long sessions** | `More runs needed` | Duration, memory use over time, audio, controller behavior and any reproducible stalls. |
 
-[Report a finding](https://github.com/DKSus17/Suspect/issues/new?template=01-bug-report.yml) · [Suggest an improvement](https://github.com/DKSus17/Suspect/issues/new?template=02-feature-request.yml)
+## Share a result
+
+1. Check active settings with **F10** and record the engine version.
+2. Read **F9** for rendered and displayed FPS. Leave unavailable values as a dash.
+3. [Share your benchmark](https://github.com/DKSus17/Suspect/issues/new?template=04-benchmark.yml) or [report a slowdown](https://github.com/DKSus17/Suspect/issues/new?template=03-performance.yml).
+
+[Report another issue](https://github.com/DKSus17/Suspect/issues/new?template=01-bug-report.yml) · [Suggest an improvement](https://github.com/DKSus17/Suspect/issues/new?template=02-feature-request.yml)

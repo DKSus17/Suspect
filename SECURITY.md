@@ -1,10 +1,10 @@
-![VIctory Suspect · Development](docs/media/dev.svg)
+![VIctory Suspect · Security](docs/media/security.svg)
 
 [Home](README.md)  ·  [Guides](docs/README.md)  ·  [Releases](https://github.com/DKSus17/Suspect/releases)
 
 # Security reporting
 
-For a suspected vulnerability, check the repository’s [Security tab](https://github.com/DKSus17/Suspect/security) for **Report a vulnerability**. If the option is available, use it for private reporting.
+**[Report a vulnerability privately](https://github.com/DKSus17/Suspect/security/advisories/new)** through GitHub. Keep sensitive details out of public issues, Discord and pull requests.
 
 > [!IMPORTANT]
 > If private reporting is unavailable, contact the maintainer through [Patreon](https://www.patreon.com/suspectproject) to arrange a private channel. Send only a short, non-sensitive description until a channel is agreed. Keep security details out of regular Issues.

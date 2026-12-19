@@ -1,0 +1,58 @@
+name: Share a benchmark
+description: Share a measured session so others can repeat your test.
+title: "[Benchmark] "
+labels: ["benchmark"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use one configuration per report. See the [example test results](https://github.com/DKSus17/Suspect/blob/main/TEST_RESULTS.md) and check active settings with F10.
+        Keep game files, personal paths and saves private. Use a dash for any reading you could not measure.
+  - type: input
+    id: versions
+    attributes:
+      label: Launcher and engine versions
+    validations:
+      required: true
+  - type: textarea
+    id: hardware
+    attributes:
+      label: System and driver
+      description: Include CPU, GPU, RAM, driver and OS. On Linux, add your distribution and compatibility layer if applicable.
+    validations:
+      required: true
+  - type: textarea
+    id: configuration
+    attributes:
+      label: Active settings
+      placeholder: |
+        Resolution and preset
+        Upscaler and quality
+        Ray tracing and frame generation
+        FPS cap and VSync
+    validations:
+      required: true
+  - type: textarea
+    id: method
+    attributes:
+      label: Route and test method
+      description: Describe the scene or route, number of runs, duration of each run, warm-up and measurement tool.
+    validations:
+      required: true
+  - type: textarea
+    id: results
+    attributes:
+      label: Measured results
+      description: Keep rendered and displayed FPS separate. Include the time threshold for stutters. Do not estimate missing values.
+      placeholder: |
+        Run number and duration
+        Rendered FPS
+        Displayed FPS and measured multiplier
+        Stutter count and threshold
+    validations:
+      required: true
+  - type: textarea
+    id: observations
+    attributes:
+      label: Notes or screenshots
+      description: Mention unusual behavior, differences between runs or background activity.

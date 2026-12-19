@@ -27,3 +27,8 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -I .github/ci/links.py
+      - name: Check spelling in current English guides and community forms
+        run: |
+          python3 -m venv "$RUNNER_TEMP/spelling"
+          "$RUNNER_TEMP/spelling/bin/python" -I -m pip install --only-binary=:all: --require-hashes --no-deps -r .github/ci/spelling.txt
+          "$RUNNER_TEMP/spelling/bin/codespell" --check-filenames *.md docs/*.md .github/PULL_REQUEST_TEMPLATE.md .github/ISSUE_TEMPLATE/*.yml

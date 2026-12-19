@@ -15,10 +15,10 @@
 
 ## Compare builds
 
-- [Test results](../TEST_RESULTS.md) — hardware, settings, frame rates and stutters for each session.
+- [Test results](../TEST_RESULTS.md) — hardware, settings, frame rates and stutters for each session. [Share your own benchmark](https://github.com/DKSus17/Suspect/issues/new?template=04-benchmark.yml).
 - [Changelog](../CHANGELOG.md) — changes and known issues by version.
 - [Historical material](archive/README.md) — earlier guides and beta screenshots.
 
 ## Work on the project
 
-[Build on Windows](BUILDING.md) · [GitHub Actions](AUTOMATION.md) · [Validation priorities](ROADMAP.md) · [Contributing](../CONTRIBUTING.md) · [Security](../SECURITY.md)
+[Build on Windows](BUILDING.md) · [GitHub Actions](AUTOMATION.md) · [Testing roadmap](ROADMAP.md) · [Contributing](../CONTRIBUTING.md) · [Security](../SECURITY.md)

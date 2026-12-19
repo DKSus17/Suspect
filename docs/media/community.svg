@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="64" viewBox="0 0 840 64" font-family="Segoe UI, Arial, sans-serif">
+  <defs>
+    <linearGradient id="background"><stop stop-color="#11171c"/><stop offset="1" stop-color="#19251e"/></linearGradient>
+    <clipPath id="frame"><rect width="840" height="64" rx="10"/></clipPath>
+  </defs>
+  <g clip-path="url(#frame)">
+    <path d="M0 0H840V64H0Z" fill="url(#background)"/>
+    <g stroke="#baff36" stroke-width="15">
+      <path d="M665 -4l-32 72" opacity="0.05"/>
+      <path d="M694 -4l-32 72" opacity="0.1"/>
+      <path d="M723 -4l-32 72" opacity="0.16"/>
+      <path d="M752 -4l-32 72" opacity="0.29"/>
+      <path d="M781 -4l-32 72" opacity="0.45"/>
+      <path d="M810 -4l-32 72" opacity="0.72"/>
+      <path d="M839 -4l-32 72" opacity="1"/>
+    </g>
+  </g>
+  <g transform="translate(22 18) scale(1.16)" stroke="#baff36" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="4"/><path d="M2 21v-2a6 6 0 0 1 6-5h2a6 6 0 0 1 6 5v2M16 4a4 4 0 0 1 0 8m2 3q4 1 4 6"/></g>
+  <text x="66" y="40" font-weight="800" font-size="22" font-style="italic" fill="white">VICTORY <tspan fill="#baff36">SUSPECT</tspan></text>
+  <path d="M303 19v26" stroke="#54615b"/>
+  <text x="330" y="39" font-size="19" letter-spacing="2" font-weight="600" fill="#e1e9ed">COMMUNITY</text>
+</svg>

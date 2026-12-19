@@ -1,5 +1,5 @@
 name: Bug report
-description: Report a crash, visual glitch, performance issue or unexpected behavior.
+description: Report a crash, visual glitch or unexpected behavior.
 title: "[Bug] "
 labels: ["bug"]
 body:
@@ -9,7 +9,8 @@ body:
         ### Before you submit
         [Search existing issues](https://github.com/DKSus17/Suspect/issues?q=is%3Aissue) and add your details to a matching discussion if one exists.
 
-        For setup problems, try the [troubleshooting guide](https://github.com/DKSus17/Suspect/blob/main/docs/TROUBLESHOOTING.md). Please report one problem at a time.
+        For stutters or frame drops, use the [performance form](https://github.com/DKSus17/Suspect/issues/new?template=03-performance.yml). For setup problems, try the [troubleshooting guide](https://github.com/DKSus17/Suspect/blob/main/docs/TROUBLESHOOTING.md).
+        [Report vulnerabilities privately](https://github.com/DKSus17/Suspect/security/advisories/new). Please report one problem at a time.
   - type: input
     id: versions
     attributes:
