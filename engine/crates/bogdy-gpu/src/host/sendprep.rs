@@ -8,17 +8,17 @@
 //! reads nor consume writes produced by an earlier group's flight. Duplicate
 //! title lists use the original batch so they share their detached recording.
 //!
-//! `BOGDY_SEND_AS_PREPARED` defaults to live. Set it to `0` or `off` to disable
+//! `SUSPECT_SEND_AS_PREPARED` defaults to live. Set it to `0` or `off` to disable
 //! splitting, or `report` to time proposed cuts in a single submission.
-//! `BOGDY_SEND_AS_PREPARED_PARTS` allows two or three groups. The default three
+//! `SUSPECT_SEND_AS_PREPARED_PARTS` allows two or three groups. The default three
 //! target a quarter, a quarter and a half of the batch's preparation weight.
 //! A call is sent whole while the card's queue is deep
-//! (`BOGDY_SEND_AS_PREPARED_MAX_INFLIGHT`, [`should_split`]), and the weight a
+//! (`SUSPECT_SEND_AS_PREPARED_MAX_INFLIGHT`, [`should_split`]), and the weight a
 //! call needs is higher on CPUs of up to 16 logical threads
-//! (`BOGDY_SEND_AS_PREPARED_THREADS`, [`heavy_bound`]).
+//! (`SUSPECT_SEND_AS_PREPARED_THREADS`, [`heavy_bound`]).
 
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU64, Ordering::{Acquire, Relaxed}};
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
@@ -31,11 +31,11 @@ const LIVE: u8 = 2;
 /// A call below this weight (steps and 64 KiB units of bytes) is not split.
 /// Defaults to 512 on CPUs of up to [`heavy_bound`] logical threads to avoid
 /// over-splitting into 6-8 submits/frame while CPU-bound, and 256 on larger
-/// CPUs (`BOGDY_SEND_AS_PREPARED_MIN_WEIGHT`).
+/// CPUs (`SUSPECT_SEND_AS_PREPARED_MIN_WEIGHT`).
 fn min_weight() -> u64 {
     static MIN: OnceLock<u64> = OnceLock::new();
     *MIN.get_or_init(|| {
-        std::env::var("BOGDY_SEND_AS_PREPARED_MIN_WEIGHT")
+        std::env::var("SUSPECT_SEND_AS_PREPARED_MIN_WEIGHT")
             .ok()
             .and_then(|v| v.trim().parse().ok())
             .unwrap_or_else(|| default_min_weight(crate::host::effective_frame_threads(), heavy_bound()))
@@ -47,7 +47,7 @@ fn default_min_weight(logical: usize, bound: usize) -> u64 {
 }
 
 /// The most logical threads at which a call needs weight 512 to be split
-/// (`BOGDY_SEND_AS_PREPARED_THREADS`): 16, after skuza-oss/vodka 3ab56a9
+/// (`SUSPECT_SEND_AS_PREPARED_THREADS`): 16, after skuza-oss/vodka 3ab56a9
 /// (v0.7.4, `larp-gpu/src/host/sendprep.rs`, GPL-3.0), which moved its
 /// guards against too many threads from 12 to 16 for the crackling and late
 /// preparation it saw on 8-core, 16-thread CPUs and kept this weight at 512
@@ -55,14 +55,14 @@ fn default_min_weight(logical: usize, bound: usize) -> u64 {
 /// bound of 12, as VODKA's do.
 fn heavy_bound() -> usize {
     static BOUND: OnceLock<usize> = OnceLock::new();
-    *BOUND.get_or_init(|| heavy_bound_from(std::env::var("BOGDY_SEND_AS_PREPARED_THREADS").ok().as_deref()))
+    *BOUND.get_or_init(|| heavy_bound_from(std::env::var("SUSPECT_SEND_AS_PREPARED_THREADS").ok().as_deref()))
 }
 
 fn heavy_bound_from(value: Option<&str>) -> usize {
     value.and_then(|v| v.trim().parse().ok()).unwrap_or(16)
 }
 
-/// `BOGDY_SEND_AS_PREPARED_MAX_INFLIGHT`: with this many of the queue's
+/// `SUSPECT_SEND_AS_PREPARED_MAX_INFLIGHT`: with this many of the queue's
 /// signals or more not yet reached by the card, a call is sent whole: the
 /// card has work queued already, so a group sent early would not start
 /// sooner, and each group is one more `ExecuteCommandLists`. 2 by default,
@@ -70,7 +70,7 @@ fn heavy_bound_from(value: Option<&str>) -> usize {
 /// GPL-3.0); `0` splits whatever the queue holds, as 1.0.0 did.
 fn split_max_inflight() -> u64 {
     static MAX: OnceLock<u64> = OnceLock::new();
-    *MAX.get_or_init(|| split_max_inflight_from(std::env::var("BOGDY_SEND_AS_PREPARED_MAX_INFLIGHT").ok().as_deref()))
+    *MAX.get_or_init(|| split_max_inflight_from(std::env::var("SUSPECT_SEND_AS_PREPARED_MAX_INFLIGHT").ok().as_deref()))
 }
 
 fn split_max_inflight_from(value: Option<&str>) -> u64 {
@@ -97,7 +97,7 @@ const MAX_TRIES: usize = 4;
 fn mode() -> u8 {
     static MODE: OnceLock<u8> = OnceLock::new();
     *MODE.get_or_init(|| {
-        let m = match std::env::var("BOGDY_SEND_AS_PREPARED").unwrap_or_default().trim().to_ascii_lowercase().as_str() {
+        let m = match std::env::var("SUSPECT_SEND_AS_PREPARED").unwrap_or_default().trim().to_ascii_lowercase().as_str() {
             "0" | "off" => OFF,
             "report" => REPORT,
             _ => LIVE,
@@ -130,7 +130,7 @@ fn name(m: u8) -> &'static str {
     }
 }
 
-/// `BOGDY_SEND_AS_PREPARED_PARTS`: the most groups a call is split into.
+/// `SUSPECT_SEND_AS_PREPARED_PARTS`: the most groups a call is split into.
 /// Defaults to 2 on <=12T CPUs (cuts extra ExecuteCommandLists overhead while
 /// still overlapping GPU work) and 3 on >12T CPUs.
 fn parts() -> usize {
@@ -141,7 +141,7 @@ fn parts() -> usize {
         } else {
             3usize
         };
-        std::env::var("BOGDY_SEND_AS_PREPARED_PARTS")
+        std::env::var("SUSPECT_SEND_AS_PREPARED_PARTS")
             .ok()
             .and_then(|v| v.trim().parse().ok())
             .unwrap_or(default)
@@ -190,7 +190,7 @@ fn add(i: usize, n: u64) {
 fn said(counter: &str, what: std::fmt::Arguments) {
     static SAID: AtomicU64 = AtomicU64::new(0);
     if SAID.fetch_add(1, Relaxed) < 40 {
-        tracing::warn!("send as prepared (BOGDY_SEND_AS_PREPARED={}): {counter}: {what}", name(mode()));
+        tracing::warn!("send as prepared (SUSPECT_SEND_AS_PREPARED={}): {counter}: {what}", name(mode()));
     }
 }
 
@@ -238,7 +238,7 @@ type TextureWrites = smallvec::SmallVec<[usize; 32]>;
 /// writes, and the bytes other copies' flights write under a refresh (a
 /// refresh followed by card copies closes them as that copy's writes).
 fn summary(
-    hosts: &[&super::HostList],
+    hosts: &[crate::list::Borrowed],
     line: Option<(&[(usize, usize)], &[(usize, usize, usize)])>,
     textures: &mut TextureWrites,
 ) -> Summary {
@@ -392,15 +392,15 @@ impl PlanScratch {
     }
 }
 
-/// Fast zero-allocation lower-bound weight estimate for `lists` so small
+/// Fast lower-bound weight estimate for `lists` so small
 /// submissions (~85%+ of calls) skip `FastSet`, `line()` locking/cloning,
 /// and per-list `Summary` heap allocations completely.
 fn quick_weight(lists: &[This], threshold: u64) -> u64 {
     use super::Step;
     let mut total = 0u64;
     for &l in lists {
-        for h in crate::list::host_lists_of(l) {
-            let d = h.deferred();
+        for host in crate::list::host_lists_of(l) {
+            let d = host.deferred();
             total += 1 + d.copies.len() as u64;
             if total >= threshold {
                 return total;
@@ -444,16 +444,16 @@ fn plan_in(lists: &[This], threshold: u64, scratch: &mut PlanScratch) -> Plan {
         add(CUT_TWICE, 1);
         return Plan { cuts: Cuts::Fallback, hosts: Vec::new(), summaries: Vec::new() };
     }
-    let hosts: Vec<Vec<&super::HostList>> = lists.iter().map(|&l| crate::list::host_lists_of(l)).collect();
-    let counts: Vec<usize> = hosts.iter().map(Vec::len).collect();
+    let hosts: Vec<_> = lists.iter().map(|&l| crate::list::host_lists_of(l)).collect();
+    let counts: Vec<usize> = hosts.iter().map(|parts| parts.len()).collect();
     {
         let line = super::line();
         written.extend_from_slice(&line.written);
         by_copy.extend_from_slice(&line.by_copy);
     }
     let mut textures = TextureWrites::new();
-    let sums: Vec<Summary> = lists.iter().zip(&hosts).map(|(&list, hosts)| {
-        let mut summary = summary(hosts, Some((written, by_copy)), &mut textures);
+    let sums: Vec<Summary> = lists.iter().zip(hosts).map(|(&list, hosts)| {
+        let mut summary = summary(&hosts, Some((written, by_copy)), &mut textures);
         // Keep setup syncs in the first group because they order the whole
         // submission behind earlier work on the other queue.
         summary.run |= crate::list::has_setup_sync(list);
@@ -583,7 +583,7 @@ pub(crate) fn execute(host: &super::Host, lists: &[This], queue: usize) -> bool 
         add(SMALL, 1);
         return false;
     }
-    let sent = host.signalled[queue].load(std::sync::atomic::Ordering::Acquire);
+    let sent = host.signalled[queue].load(Acquire);
     if !should_split(sent, split_max_inflight(), || {
         // SAFETY: a plain query of the live host queue's fence.
         unsafe { host.fences[queue].GetCompletedValue() }
@@ -606,6 +606,7 @@ pub(crate) fn execute(host: &super::Host, lists: &[This], queue: usize) -> bool 
             // Returning false here would release both ordering locks. A
             // signal could pass us or another call could take the owed copy.
             let (taken, order) = crate::list::detach(lists);
+            crate::list::mark_sent(&taken, &order);
             drop(host.execute_late_group(taken, order, queue, [0; 2], submitted));
             return true;
         }
@@ -638,6 +639,7 @@ pub(crate) fn execute(host: &super::Host, lists: &[This], queue: usize) -> bool 
         } else {
             add(UNMATCHED, 1);
         }
+        crate::list::mark_sent(&taken, &order);
         drop(host.execute_late_group(taken, order, queue, [0; 2], submitted));
         return true;
     }
@@ -661,6 +663,7 @@ pub(crate) fn execute(host: &super::Host, lists: &[This], queue: usize) -> bool 
             }
         });
         let (taken, order) = crate::list::detach(&lists[bounds[g]..bounds[g + 1]]);
+        crate::list::mark_sent(&taken, &order);
         submitted = host.execute_late_group(taken, order, queue, [0; 2], submitted);
     }
     drop(submitted);
@@ -777,7 +780,7 @@ pub(super) fn sent(sent: &super::Sent, runs: usize) {
 
 /// Whether each group sent is checked again against the groups after it
 /// ([`check_sent`]): in a diagnostics build, and with
-/// `BOGDY_SENDPREP_LEAN=0`. VODKA 3f1f5ef keeps the check in diagnostics
+/// `SUSPECT_SENDPREP_LEAN=0`. VODKA 3f1f5ef keeps the check in diagnostics
 /// builds only: the cuts were checked at the plan; this is a report of what
 /// preparation added since.
 fn check_sent_groups() -> bool {
@@ -785,7 +788,7 @@ fn check_sent_groups() -> bool {
     cfg!(feature = "diagnostics")
         || !crate::perf_flags::env_bool(
             &LEAN,
-            "BOGDY_SENDPREP_LEAN",
+            "SUSPECT_SENDPREP_LEAN",
             "send as prepared: groups sent checked again only in diagnostics builds",
         )
 }
@@ -846,7 +849,7 @@ fn say(d: &[u64; N], frames: f64, when: &str) {
     let ms = |us: u64| us as f64 / 1e3 / frames;
     let outside = if d[SUBMITS] == 0 { 0.0 } else { d[OUTSIDE_US] as f64 / 1e3 / d[SUBMITS] as f64 };
     tracing::info!(
-        "send as prepared (BOGDY_SEND_AS_PREPARED={}) {when}: frames={frames:.0} calls={} split_calls={} small_calls={} \
+        "send as prepared (SUSPECT_SEND_AS_PREPARED={}) {when}: frames={frames:.0} calls={} split_calls={} small_calls={} \
          busy_calls={} groups_per_frame={:.2} sent_early_per_frame={:.2} ms_gained_per_frame={:.2} ({}) \
          outside_steps_ms_per_submission={outside:.3} submissions={} plan_check_ms_per_frame={:.3} \
          later_groups_waited_for_flights={} unmatched={}; cut-offs: named_twice={} run={} title_write={} read_refresh={} \

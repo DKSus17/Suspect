@@ -65,14 +65,14 @@ pub(crate) mod seen;
 #[cfg(feature = "diagnostics")]
 pub(crate) mod rings;
 
-/// `BOGDY_OBJECT_DIRECT=1` (opt-in, default off; upstream #5707): an
+/// `SUSPECT_OBJECT_DIRECT=1` (opt-in, default off; upstream #5707): an
 /// object's copy in CPU-mapped card memory (`D3D12_HEAP_TYPE_GPU_UPLOAD`),
 /// written in place at first use and a write lock's close where safe
 /// (`crate::shadow::objdirect`). Read once.
 pub(crate) fn direct_wanted() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        std::env::var("BOGDY_OBJECT_DIRECT").is_ok_and(|v| {
+        std::env::var("SUSPECT_OBJECT_DIRECT").is_ok_and(|v| {
             let v = v.trim();
             v == "1" || v.eq_ignore_ascii_case("on") || v.eq_ignore_ascii_case("true")
         })

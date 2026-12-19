@@ -1,6 +1,6 @@
 //! Where the card's time goes: as zones in the profiler (builds that are
 //! its client, `bogdy_tracy::ON`), and in any build with
-//! `BOGDY_CARD_TIMES` set as sums by what ran, printed with the frame
+//! `SUSPECT_CARD_TIMES` set as sums by what ran, printed with the frame
 //! line ([`report`]). Nothing otherwise.
 //!
 //! A host list recorded while a profiler is connected, or with the sums
@@ -54,7 +54,7 @@
 //! NVIDIA driver. What the copy queue costs the host queues is in the time
 //! their submissions stand behind a wait for it ([`behind`]).
 //!
-//! The sums (`BOGDY_CARD_TIMES`, [`times`]): each stretch between two
+//! The sums (`SUSPECT_CARD_TIMES`, [`times`]): each stretch between two
 //! timestamps is added to its mark's name when the list lands, by queue, and
 //! the frame line is followed by the heaviest forty. Dispatches go under
 //! their program, and with the sums on so do draws, under their pipeline's
@@ -102,7 +102,7 @@ use windows::core::Interface;
 /// its first draw or dispatch there (clears, copies, barriers).
 pub(crate) const START: &str = "list start, before a draw or dispatch";
 
-/// Whether the card's time is summed by what ran (`BOGDY_CARD_TIMES`
+/// Whether the card's time is summed by what ran (`SUSPECT_CARD_TIMES`
 /// set and not 0).
 #[inline(always)]
 pub(crate) fn times() -> bool {
@@ -116,7 +116,7 @@ pub(crate) fn times() -> bool {
 #[cold]
 #[inline(never)]
 fn times_init(on: &OnceLock<bool>) -> bool {
-    *on.get_or_init(|| std::env::var("BOGDY_CARD_TIMES").is_ok_and(|value| !value.is_empty() && value != "0"))
+    *on.get_or_init(|| std::env::var("SUSPECT_CARD_TIMES").is_ok_and(|value| !value.is_empty() && value != "0"))
 }
 
 /// Whether lists take timestamps at all in this run.
@@ -276,6 +276,7 @@ pub(crate) fn mark(list: &HostList, what: u64, name: impl FnOnce() -> Cow<'stati
     let scope = SCOPE.get();
     let key = (what ^ scope.map_or(0, |s| (s.as_ptr() as u64).rotate_left(32))) | 1;
     if list.zones.key.load(Ordering::Relaxed) != key {
+        list.flush_pending_barriers();
         marked(&list.list, &list.zones, key, scope, name());
     }
 }
@@ -858,7 +859,7 @@ fn between(queue: usize, late: u64) -> Gaps {
     gaps
 }
 
-/// With `BOGDY_CARD_TIMES`, behind the frame line: the card's time since
+/// With `SUSPECT_CARD_TIMES`, behind the frame line: the card's time since
 /// the last report by what ran, over the frames presented since. Per queue the sum of all
 /// stretches a frame and the marks full lists did not take; then the
 /// heaviest forty kinds of both queues with their milliseconds a frame,
@@ -955,7 +956,7 @@ pub(crate) fn report() {
     last_stage.sort_by(|a, b| b.1.total_cmp(&a.1));
     let draws: Vec<String> = last_stage.iter().take(30).map(|(name, ms)| format!("{name} {ms:.3}")).collect();
     tracing::info!(
-        "the card's time by what ran (BOGDY_CARD_TIMES), per frame over {frames:.0} frames: graphics queue {:.2} ms in {} kinds, compute \
+        "the card's time by what ran (SUSPECT_CARD_TIMES), per frame over {frames:.0} frames: graphics queue {:.2} ms in {} kinds, compute \
          queue {:.2} ms in {} kinds, {:.1} marks not taken (list full); the heaviest as ms a frame (stretches a \
          frame, the longest stretch in ms): {}; the draws of all pipelines by their last stage's program (the pixel \
          program where there is one), the heaviest thirty of {} as ms a frame: {}",
@@ -973,7 +974,7 @@ pub(crate) fn report() {
     crate::descriptor::stage::ways::report(frames);
     if !stood.is_empty() {
         tracing::info!(
-            "the time submissions stood sent and not begun (BOGDY_CARD_TIMES), per frame over {frames:.0} frames, by the \
+            "the time submissions stood sent and not begun (SUSPECT_CARD_TIMES), per frame over {frames:.0} frames, by the \
              waits put on their queue ahead of them: {}",
             stood.join("; ")
         );
@@ -1000,13 +1001,13 @@ pub(crate) fn pipeline(p: &crate::pipeline::host::HostPipeline) -> Cow<'static, 
 }
 
 /// A program's name in a mark: the name the names file gives its hash
-/// (`BOGDY_SHADER_NAMES`: a file of lines `hash<TAB>name`, read once),
+/// (`SUSPECT_SHADER_NAMES`: a file of lines `hash<TAB>name`, read once),
 /// else its stage and hash. With the sums on, the stage and hash follow a
 /// name: the sums are read to find a program by.
 pub(crate) fn program(stage: &str, hash: &str) -> Cow<'static, str> {
     static NAMES: OnceLock<std::collections::HashMap<String, String>> = OnceLock::new();
     let names = NAMES.get_or_init(|| {
-        let text = std::env::var_os("BOGDY_SHADER_NAMES").and_then(|path| std::fs::read_to_string(path).ok());
+        let text = std::env::var_os("SUSPECT_SHADER_NAMES").and_then(|path| std::fs::read_to_string(path).ok());
         text.iter()
             .flat_map(|t| t.lines())
             .filter_map(|line| {

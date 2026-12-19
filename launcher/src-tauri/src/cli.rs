@@ -3,7 +3,7 @@
 //! (or goes to `--out <file>`) and ends with 0 when it worked.
 //!
 //! - `--gpu`: this PC's facts and the memory class.
-//! - `--play [--safe] [--set BOGDY_X=1]... [--label text] [--real-frames]`: one run; waits for it.
+//! - `--play [--safe] [--set SUSPECT_X=1]... [--label text] [--real-frames]`: one run; waits for it.
 //!   Without a console (a desktop shortcut, Steam's launch options) see [`quick`].
 //! - `--prepare`: the preparation alone.
 //! - `--bench <id>`: the next run of a plan; `--bench-new <plan.json> [--rounds n]`: makes one.
@@ -57,7 +57,7 @@ fn parse(args: &[String]) -> Option<Result<Asked, String>> {
                 "--out" => a.out = Some(value()?.into()),
                 "--set" => {
                     let v = value()?;
-                    let (k, v) = v.split_once('=').filter(|(k, _)| k.starts_with("BOGDY_")).ok_or("--set needs BOGDY_NAME=value")?;
+                    let (k, v) = v.split_once('=').filter(|(k, _)| k.starts_with("SUSPECT_")).ok_or("--set needs SUSPECT_NAME=value")?;
                     a.set.push((k.into(), v.into()));
                 }
                 other => return Err(format!("unknown: {other}")),
@@ -213,9 +213,9 @@ mod tests {
 
     #[test]
     fn should_read_a_run_and_refuse_what_it_does_not_know() {
-        let a = of("--play --safe --set BOGDY_X=1 --label t --out o.json").unwrap().unwrap();
+        let a = of("--play --safe --set SUSPECT_X=1 --label t --out o.json").unwrap().unwrap();
         assert_eq!((a.command.as_str(), a.safe, a.label.as_str()), ("play", true, "t"));
-        assert_eq!(a.set, [("BOGDY_X".to_string(), "1".to_string())]);
+        assert_eq!(a.set, [("SUSPECT_X".to_string(), "1".to_string())]);
         assert!(of("--play --set PATH=x").unwrap().is_err());
         assert!(of("--play --nope").unwrap().is_err());
         assert!(of("--bench").unwrap().is_err());

@@ -306,7 +306,7 @@ unsafe extern "C" fn ac_entered(regs: *mut Regs) {
 
 unsafe extern "C" fn ac_returned(_rax: u64, slot: *mut u64) {
     let Some((ret, ac, heading, pitch)) = AC_CALLS.with(|c| c.borrow_mut().pop()) else {
-        std::process::abort();
+        crate::abort_lost_return("ac_returned");
     };
     // SAFETY: `after_stub`'s return slot.
     unsafe { *slot = ret };
@@ -949,14 +949,14 @@ mod tests {
     }
 }
 
-/// VIctory Bogdy (launcher option): `BOGDY_VEHICLE_AUTO_CENTER` (`on`/`off`/`auto`)
+/// VIctory Bogdy (launcher option): `SUSPECT_VEHICLE_AUTO_CENTER` (`on`/`off`/`auto`)
 /// wins over `bindings.ini`'s `VehicleAutoCenter` when set; F8 still cycles live.
 pub fn launcher_auto_center() -> Option<AutoCenterMode> {
     static MODE: std::sync::OnceLock<Option<AutoCenterMode>> = std::sync::OnceLock::new();
     *MODE.get_or_init(|| {
-        let mode = std::env::var("BOGDY_VEHICLE_AUTO_CENTER").ok().as_deref().and_then(AutoCenterMode::parse);
+        let mode = std::env::var("SUSPECT_VEHICLE_AUTO_CENTER").ok().as_deref().and_then(AutoCenterMode::parse);
         if let Some(mode) = mode {
-            tracing::info!(?mode, "vehicle camera auto-center from the launcher (BOGDY_VEHICLE_AUTO_CENTER)");
+            tracing::info!(?mode, "vehicle camera auto-center from the launcher (SUSPECT_VEHICLE_AUTO_CENTER)");
         }
         mode
     })

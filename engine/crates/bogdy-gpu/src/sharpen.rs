@@ -98,7 +98,7 @@ pub fn mode() -> Mode {
 
 const GROUP_DIM: u32 = 8;
 
-/// Whether `BOGDY_SHARPEN_RCAS_TILE` enables the groupshared 10x10-tile linear
+/// Whether `SUSPECT_SHARPEN_RCAS_TILE` enables the groupshared 10x10-tile linear
 /// HDR RCAS prototype. Default is off (`false`) until benchmarked; only
 /// explicit `1`, `on`, or `true` (case-insensitive, trimmed) opt in.
 fn rcas_tile_flag_on(value: Option<&std::ffi::OsStr>) -> bool {
@@ -109,13 +109,13 @@ fn rcas_tile_flag_on(value: Option<&std::ffi::OsStr>) -> bool {
 }
 
 /// Process-wide opt-in switch for the groupshared 10x10-tile linear HDR RCAS
-/// shader (`BOGDY_SHARPEN_RCAS_TILE`, default off). Evaluated lazily only when
+/// shader (`SUSPECT_SHARPEN_RCAS_TILE`, default off). Evaluated lazily only when
 /// linear HDR RCAS compiles its pipeline.
 fn rcas_tile_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = rcas_tile_flag_on(std::env::var_os("BOGDY_SHARPEN_RCAS_TILE").as_deref());
-        tracing::info!(on, "perf: groupshared 10x10-tile linear HDR RCAS (BOGDY_SHARPEN_RCAS_TILE)");
+        let on = rcas_tile_flag_on(std::env::var_os("SUSPECT_SHARPEN_RCAS_TILE").as_deref());
+        tracing::info!(on, "perf: groupshared 10x10-tile linear HDR RCAS (SUSPECT_SHARPEN_RCAS_TILE)");
         on
     })
 }

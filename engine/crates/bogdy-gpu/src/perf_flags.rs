@@ -21,7 +21,7 @@ pub(crate) fn default_on(var: &str) -> bool {
 }
 
 /// Whether a flag's value leaves its optimization on: unset, or anything but
-/// `0` / `off`. The value is trimmed first: `set BOGDY_UPLOAD_ARENA_SHARED=0 ` in a
+/// `0` / `off`. The value is trimmed first: `set SUSPECT_UPLOAD_ARENA_SHARED=0 ` in a
 /// `.cmd` keeps the space, and the switch must still turn the path off.
 fn flag_on(value: Option<&std::ffi::OsStr>) -> bool {
     value
@@ -57,67 +57,67 @@ pub(crate) fn opt_in_env(var: &str) -> bool {
 /// Texture events' upload arenas (`crate::texevents`): one thread makes the
 /// next arena while the others wait for it, arenas made and not needed are
 /// kept as spares, and the next is made in the background while the current
-/// one is in use (`BOGDY_UPLOAD_ARENA_SHARED`, default on). Off: every
+/// one is in use (`SUSPECT_UPLOAD_ARENA_SHARED`, default on). Off: every
 /// thread short of room makes an arena of its own and all but one are let go.
 #[inline]
 pub(crate) fn upload_arena_shared() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    env_bool(&ON, "BOGDY_UPLOAD_ARENA_SHARED", "shared texture upload arenas")
+    env_bool(&ON, "SUSPECT_UPLOAD_ARENA_SHARED", "shared texture upload arenas")
 }
 
 /// Heaps of placed buffers (`crate::heaps`): one thread at a time makes a
 /// heap of a kind and the others short of room wait for it; upload heaps are
 /// made ahead in the background when their room runs low
-/// (`BOGDY_HEAP_GROW_ONE`, default on).
+/// (`SUSPECT_HEAP_GROW_ONE`, default on).
 #[inline]
 pub(crate) fn heap_grow_one() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     env_bool(
         &ON,
-        "BOGDY_HEAP_GROW_ONE",
+        "SUSPECT_HEAP_GROW_ONE",
         "one heap creation per kind at a time, upload heaps ahead",
     )
 }
 
 /// Read-only title textures committed not resident and made resident by the
 /// paging queue, the host queues waiting for it (`crate::residency`,
-/// `BOGDY_ASYNC_RESIDENT`, default on).
+/// `SUSPECT_ASYNC_RESIDENT`, default on).
 #[inline]
 pub(crate) fn async_resident() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    env_bool(&ON, "BOGDY_ASYNC_RESIDENT", "asynchronous residency of new read-only textures")
+    env_bool(&ON, "SUSPECT_ASYNC_RESIDENT", "asynchronous residency of new read-only textures")
 }
 
 /// Refill spares in the background once a quarter of the arena is used.
 #[inline]
 pub(crate) fn upload_arena_ahead() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    env_bool(&ON, "BOGDY_UPLOAD_ARENA_AHEAD", "background texture upload arena refill")
+    env_bool(&ON, "SUSPECT_UPLOAD_ARENA_AHEAD", "background texture upload arena refill")
 }
 
 /// A root view the title never set or whose address has no host copy, and the
 /// tables of a view heap that is not set, read zeros instead of being left
-/// unbound (`BOGDY_ZERO_UNSET_VIEWS`, opt-in, default off; a view left unbound is
+/// unbound (`SUSPECT_ZERO_UNSET_VIEWS`, opt-in, default off; a view left unbound is
 /// undefined on the host). Off: as before.
 #[inline]
 pub(crate) fn zero_unset_views() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = opt_in_env("BOGDY_ZERO_UNSET_VIEWS");
-        tracing::info!(on, "perf: zeros for root views and heap tables left unset (BOGDY_ZERO_UNSET_VIEWS, opt-in)");
+        let on = opt_in_env("SUSPECT_ZERO_UNSET_VIEWS");
+        tracing::info!(on, "perf: zeros for root views and heap tables left unset (SUSPECT_ZERO_UNSET_VIEWS, opt-in)");
         on
     })
 }
 
 /// A vertex or index buffer view longer than its host copy is cut to the
-/// bytes the copy has from the view's address (`BOGDY_CUT_INPUT_VIEWS`, opt-in,
+/// bytes the copy has from the view's address (`SUSPECT_CUT_INPUT_VIEWS`, opt-in,
 /// default off; a longer view is invalid on the host). A valid view is not changed.
 #[inline]
 pub(crate) fn cut_input_views() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = opt_in_env("BOGDY_CUT_INPUT_VIEWS");
-        tracing::info!(on, "perf: vertex and index views cut to their host copy (BOGDY_CUT_INPUT_VIEWS, opt-in)");
+        let on = opt_in_env("SUSPECT_CUT_INPUT_VIEWS");
+        tracing::info!(on, "perf: vertex and index views cut to their host copy (SUSPECT_CUT_INPUT_VIEWS, opt-in)");
         on
     })
 }
@@ -126,17 +126,17 @@ pub(crate) fn cut_input_views() -> bool {
 /// groups in one dimension run in as many parts as the largest picture can
 /// fill, one part being the title's record as it made it, with no clamp and no
 /// wait for one (`crate::indirect::parts_of`), in place of four always
-/// (`BOGDY_SMART_SPLIT`, opt-in, default off). From Mandy 1ea657128, after
+/// (`SUSPECT_SMART_SPLIT`, opt-in, default off). From Mandy 1ea657128, after
 /// LARP More Better's `LARP_SMART_SPLIT` (NOTICE.md).
 #[inline]
 pub(crate) fn smart_split() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = opt_in_env("BOGDY_SMART_SPLIT");
+        let on = opt_in_env("SUSPECT_SMART_SPLIT");
         tracing::info!(
             on,
             "perf: large indirect dispatches in as many parts as the largest picture fills, one as the title made it \
-             (BOGDY_SMART_SPLIT, opt-in; off: four parts always)"
+             (SUSPECT_SMART_SPLIT, opt-in; off: four parts always)"
         );
         on
     })
@@ -146,7 +146,7 @@ pub(crate) fn smart_split() -> bool {
 #[inline]
 pub(crate) fn upload_heap_retain() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    env_bool(&ON, "BOGDY_UPLOAD_HEAP_RETAIN", "bounded upload heap reserve")
+    env_bool(&ON, "SUSPECT_UPLOAD_HEAP_RETAIN", "bounded upload heap reserve")
 }
 
 #[cfg(test)]
@@ -156,7 +156,7 @@ mod tests {
 
     #[test]
     fn the_view_switches_are_off_until_asked_for() {
-        // BOGDY_ZERO_UNSET_VIEWS and BOGDY_CUT_INPUT_VIEWS read with opt_in_env.
+        // SUSPECT_ZERO_UNSET_VIEWS and SUSPECT_CUT_INPUT_VIEWS read with opt_in_env.
         assert!(!opt_in(None));
         assert!(!opt_in(Some("")));
         assert!(!opt_in(Some("off")));

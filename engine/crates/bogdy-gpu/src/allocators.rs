@@ -13,7 +13,7 @@
 //! heavy lists eventually grow every allocator in the pool. Release an
 //! idle allocator after [`RETIRE_AFTER_WINE`] resets to return that memory,
 //! at most once per frame. Native Windows keeps allocators indefinitely.
-//! `BOGDY_ALLOCATOR_RESETS` overrides either default, with zero disabling
+//! `SUSPECT_ALLOCATOR_RESETS` overrides either default, with zero disabling
 //! retirement. (VODKA 19c68e6, #2375.)
 //!
 //! So an allocator is taken by a thread for the frame (`crate::queue`'s
@@ -133,12 +133,12 @@ fn retirement_limit(asked: Option<&str>, wine: bool) -> u32 {
 fn retire_after() -> u32 {
     static AFTER: OnceLock<u32> = OnceLock::new();
     *AFTER.get_or_init(|| {
-        let asked = std::env::var("BOGDY_ALLOCATOR_RESETS").ok();
+        let asked = std::env::var("SUSPECT_ALLOCATOR_RESETS").ok();
         let after = retirement_limit(asked.as_deref(), crate::host::on_wine());
         if after != 0 {
             tracing::info!(
                 "command allocators: each is released after {after} resets, one a frame at most, so the host driver \
-                 gives back the command buffers it keeps for it (BOGDY_ALLOCATOR_RESETS; 0 keeps them for good)"
+                 gives back the command buffers it keeps for it (SUSPECT_ALLOCATOR_RESETS; 0 keeps them for good)"
             );
         }
         after
@@ -319,7 +319,7 @@ fn open_with<T>(
     Ok((lease, made))
 }
 
-/// Whether each host list takes its own allocator (`BOGDY_ALLOCATOR_PER_LIST`): on by default on an
+/// Whether each host list takes its own allocator (`SUSPECT_ALLOCATOR_PER_LIST`): on by default on an
 /// Intel card under Windows that is not Alchemist, off on every other host.
 fn per_list_for(env: Option<&str>, intel: bool, xe_hpg: bool) -> bool {
     match env.map(str::trim) {
@@ -333,7 +333,7 @@ fn per_list() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
         per_list_for(
-            std::env::var("BOGDY_ALLOCATOR_PER_LIST").ok().as_deref(),
+            std::env::var("SUSPECT_ALLOCATOR_PER_LIST").ok().as_deref(),
             crate::intel::is_windows(),
             crate::intel::is_xe_hpg(),
         )

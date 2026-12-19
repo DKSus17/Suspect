@@ -1,7 +1,7 @@
 //! AMD's FidelityFX runtime on the host: the loader
 //! `amd_fidelityfx_loader_dx12.dll` and the effect libraries beside it
 //! (`amd_fidelityfx_upscaler_dx12.dll`, `amd_fidelityfx_framegeneration_dx12.dll`),
-//! from the folder `BOGDY_FSR_PATH` names. FSR upscaling ([`crate::dlss`])
+//! from the folder `SUSPECT_FSR_PATH` names. FSR upscaling ([`crate::dlss`])
 //! and FSR frame generation ([`crate::dlssfg`]) call it through [`api`].
 //!
 //! The runtime is loaded and called by function pointer, not linked:
@@ -29,7 +29,7 @@ pub const QUERY_GET_VERSIONS: u64 = 4;
 pub const OVERRIDE_VERSION: u64 = 5;
 
 /// `ffxOverrideVersion`: forces a FidelityFX provider version ID
-/// (`BOGDY_FSR_VERSION`, or the settings file's `fsr_version`).
+/// (`SUSPECT_FSR_VERSION`, or the settings file's `fsr_version`).
 #[repr(C)]
 pub struct OverrideVersion {
     pub header: Header,
@@ -317,6 +317,8 @@ fn export(module: usize, name: &std::ffi::CStr) -> Result<usize, String> {
 /// newest first as the runtime lists them: (id, name).
 pub fn versions(create_desc_type: u64) -> Vec<(u64, String)> {
     let (Some(api), Some(host)) = (api(), crate::host::host()) else { return Vec::new() };
+    // Discovery enters the provider twice. Device loss can occur between queries.
+    if device_removed() { return Vec::new() }
     let mut count = 0u64;
     let mut q = GetVersions {
         header: Header::new(QUERY_GET_VERSIONS),
@@ -327,7 +329,7 @@ pub fn versions(create_desc_type: u64) -> Vec<(u64, String)> {
         names: std::ptr::null_mut(),
     };
     // SAFETY: the runtime's query with no context; it writes the count.
-    if unsafe { (api.query)(std::ptr::null_mut(), &mut q.header) } != OK || count == 0 {
+    if unsafe { (api.query)(std::ptr::null_mut(), &mut q.header) } != OK || count == 0 || device_removed() {
         return Vec::new();
     }
     let mut ids = vec![0u64; count as usize];
@@ -378,7 +380,7 @@ pub fn provider(context: &mut Context) -> Option<String> {
     Some(unsafe { std::ffi::CStr::from_ptr(q.name.cast()) }.to_string_lossy().into_owned())
 }
 
-/// Loads the runtime from `BOGDY_FSR_PATH` once the host device is made.
+/// Loads the runtime from `SUSPECT_FSR_PATH` once the host device is made.
 /// Ok: the line to print, with the versions offered on this device; Err:
 /// why FSR is not there. Calling again returns the first answer.
 pub fn prepare() -> Result<String, String> {
@@ -389,10 +391,10 @@ pub fn prepare() -> Result<String, String> {
 fn load() -> Result<String, String> {
     use windows_sys::Win32::System::LibraryLoader::{LOAD_WITH_ALTERED_SEARCH_PATH, LoadLibraryExW};
     crate::host::host().ok_or("no host D3D12 device")?;
-    let folder = std::env::var("BOGDY_FSR_PATH")
+    let folder = std::env::var("SUSPECT_FSR_PATH")
         .ok()
         .filter(|p| !p.trim().is_empty())
-        .ok_or("BOGDY_FSR_PATH unset (the folder of amd_fidelityfx_loader_dx12.dll)")?;
+        .ok_or("SUSPECT_FSR_PATH unset (the folder of amd_fidelityfx_loader_dx12.dll)")?;
     let path = format!(r"{}\amd_fidelityfx_loader_dx12.dll", folder.trim_end_matches(['\\', '/']));
     let w = wide(&path);
     // SAFETY: a terminated path. The altered search finds the effect

@@ -225,13 +225,14 @@ fn half(v: f32) -> u16 {
 /// Writes `picture` into `to`, rows `pitch` bytes apart, as `texel`s.
 /// The colours are display values: stored as they are in the eight- and
 /// ten-bit formats (which the title's frame fills with display values),
-/// made linear for the float one.
+/// made linear for the float one. HDR10 uploads use the paper white bits
+/// captured with the output, including when a worker draws the panel later.
 ///
 /// # Safety
 /// `to` must be writable for `pitch * picture.height` bytes, and `pitch`
 /// at least `picture.width * texel.bytes()`.
-pub(crate) unsafe fn encode(picture: &Picture, texel: Texel, to: *mut u8, pitch: usize) {
-    let pq = (texel == Texel::Rgb10a2 && crate::hdr::hdr_active()).then(crate::hdr::paper_white);
+pub(crate) unsafe fn encode_with_white(picture: &Picture, texel: Texel, to: *mut u8, pitch: usize, pq_white: Option<u32>) {
+    let pq = pq_white.map(f32::from_bits);
     let mut pq_cache: std::collections::HashMap<[u8; 3], u32> = std::collections::HashMap::new();
     let linear = |v: u8| {
         let c = f32::from(v) / 255.0;
@@ -313,7 +314,7 @@ mod copy {
     use windows::Win32::Graphics::Direct3D12::*;
     use windows::Win32::Graphics::Dxgi::Common::*;
 
-    use super::{PLACES, Picture, Place, SLOTS, Scene, Texel, changed_panel, encode, encode_over, perf, scene};
+    use super::{PLACES, Picture, Place, SLOTS, Scene, Texel, changed_panel, encode_over, encode_with_white, perf, scene};
 
     /// A place's drawn panel: an upload buffer laid out as a texture of the
     /// back buffer's format, for one output, and the number of the panel in
@@ -325,8 +326,8 @@ mod copy {
         number: u64,
     }
 
-    /// Both drawing paths key their uploads by the same snapshot. A size
-    /// change also prevents the worker from publishing an old F9 upload.
+    /// Both drawing paths key their uploads by the same snapshot. A size or
+    /// HDR paper white change also prevents publishing a stale F9 upload.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub(super) struct Output {
         width: u32,
@@ -335,10 +336,22 @@ mod copy {
         panel_percent: Option<u32>,
         /// Percent; 100 is copied, not drawn.
         opacity: u32,
+        /// The HDR10 paper white (`f32` bits) an opaque, copied panel is
+        /// encoded at. A translucent panel is blended by `crate::planes`,
+        /// which reads the paper white at every frame, so it carries none
+        /// and a live change does not redraw it.
+        pq_white: Option<u32>,
     }
 
     impl Output {
-        fn new(place: Place, width: u32, height: u32, format: DXGI_FORMAT) -> Self {
+        /// An existing HDR upload can stay visible while F9 redraws at a new
+        /// brightness. A resize, scale change or SDR transition must discard it.
+        pub(super) fn only_white_changed(self, next: Self) -> bool {
+            self.pq_white.is_some() && next.pq_white.is_some()
+                && self != next && Self { pq_white: next.pq_white, ..self } == next
+        }
+
+        fn new(place: Place, width: u32, height: u32, format: DXGI_FORMAT, hdr_white: Option<f32>) -> Self {
             let opacity = match place {
                 // The float format's planes are drawn as they are: not for display values.
                 _ if format == DXGI_FORMAT_R16G16B16A16_FLOAT => 100,
@@ -346,7 +359,13 @@ mod copy {
                 Place::Corner => perf::look().opacity,
                 Place::Top => 100,
             };
-            Self { width, height, format, panel_percent: (place == Place::Corner).then(super::panel_scale), opacity }
+            let panel_percent = (place == Place::Corner).then(super::panel_scale);
+            let pq_white = if format == DXGI_FORMAT_R10G10B10A2_UNORM && opacity == 100 {
+                hdr_white.map(f32::to_bits)
+            } else {
+                None
+            };
+            Self { width, height, format, panel_percent, opacity, pq_white }
         }
     }
 
@@ -415,7 +434,7 @@ mod copy {
     /// monitor's snapshots of what a player sees.
     #[cfg(test)]
     pub(in crate::overlay) fn corner_scale_at(panel: &Scene, width: u32, height: u32, percent: u32) -> Option<(f32, f32)> {
-        let output = Output { width, height, format: DXGI_FORMAT_R8G8B8A8_UNORM, panel_percent: Some(percent), opacity: 100 };
+        let output = Output { width, height, format: DXGI_FORMAT_R8G8B8A8_UNORM, panel_percent: Some(percent), opacity: 100, pq_white: None };
         fit_corner(panel, output, 96, height).map(|s| (s, CORNER_INSET as f32))
     }
 
@@ -495,7 +514,7 @@ mod copy {
     fn prepare(
         host: &crate::host::Host,
         picture: &Picture,
-        format: DXGI_FORMAT,
+        output: Output,
         texel: Texel,
         inset: u32,
     ) -> Option<Prepared> {
@@ -508,7 +527,7 @@ mod copy {
         let footprint = D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
             Offset: 0,
             Footprint: D3D12_SUBRESOURCE_FOOTPRINT {
-                Format: format,
+                Format: output.format,
                 Width: picture.width,
                 Height: picture.height,
                 Depth: 1,
@@ -516,7 +535,7 @@ mod copy {
             },
         };
         // SAFETY: the new mapped buffer holds pitch bytes for each row.
-        unsafe { encode(picture, texel, data, pitch as usize) };
+        unsafe { encode_with_white(picture, texel, data, pitch as usize, output.pq_white) };
         Some(Prepared { buffer, footprint, inset, over: None })
     }
 
@@ -524,7 +543,7 @@ mod copy {
         let host = crate::host::host()?;
         let format = output.format;
         let s = corner_scale(panel, output)?;
-        prepare(host, &scene::raster(panel, s, see_through(output)), format, texel(format)?, px(CORNER_INSET, s))
+        prepare(host, &scene::raster(panel, s, see_through(output)), output, texel(format)?, px(CORNER_INSET, s))
     }
 
     fn see_through(output: Output) -> Option<u32> {
@@ -605,7 +624,7 @@ mod copy {
 
     fn prepare_menu(host: &crate::host::Host, panel: &Scene, output: Output) -> Option<Prepared> {
         let s = scene::middle_scale(panel, output.width, output.height);
-        prepare(host, &scene::raster(panel, s, see_through(output)), output.format, texel(output.format)?, 0)
+        prepare(host, &scene::raster(panel, s, see_through(output)), output, texel(output.format)?, 0)
     }
 
     /// The menu as its thread last drew it for `output`.
@@ -636,11 +655,14 @@ mod copy {
         height: u32,
     ) -> Option<Vec<ID3D12Resource>> {
         let texel = texel(format)?;
+        // All visible panels share one snapshot, even during a live adjustment.
+        let hdr_white = crate::hdr::hdr_active().then(crate::hdr::paper_white);
         let buffers: Vec<ID3D12Resource> = PLACES
             .iter()
             .filter(|&&place| SLOTS[place as usize].shown.load(Ordering::Acquire))
             .filter_map(|&place| {
-                let recorded = record_one(host, list, back, format, texel, width, height, place);
+                let output = Output::new(place, width, height, format, hdr_white);
+                let recorded = record_one(host, list, back, output, texel, place);
                 // Nothing drawn at the top (not ready, or too large): nothing for the monitor
                 // at the top centre to stay below.
                 if place == Place::Top && recorded.is_none() {
@@ -654,18 +676,15 @@ mod copy {
     }
 
     /// [`record`] for the panel at `place`.
-    #[allow(clippy::too_many_arguments)]
     fn record_one(
         host: &crate::host::Host,
         list: &ID3D12GraphicsCommandList,
         back: &ID3D12Resource,
-        format: DXGI_FORMAT,
+        output: Output,
         texel: Texel,
-        width: u32,
-        height: u32,
         place: Place,
     ) -> Option<Vec<ID3D12Resource>> {
-        let output = Output::new(place, width, height, format);
+        let Output { width, height, .. } = output;
         if place == Place::Corner {
             return record_prepared(host, list, back, output, place, &perf::drawn(output)?);
         }
@@ -691,7 +710,7 @@ mod copy {
                 (s, px(CORNER_INSET, s))
             };
             let picture = scene::raster(&panel, s, see_through(output));
-            d.panel = Some(prepare(host, &picture, format, texel, inset)?);
+            d.panel = Some(prepare(host, &picture, output, texel, inset)?);
             d.number = number;
         }
         record_prepared(host, list, back, output, place, d.panel.as_ref()?)
@@ -784,7 +803,7 @@ mod copy {
 
         #[test]
         fn only_f9_uploads_are_invalidated_by_a_panel_scale_change() {
-            let output = |place| Output::new(place, 1920, 1080, DXGI_FORMAT_R8G8B8A8_UNORM);
+            let output = |place| Output::new(place, 1920, 1080, DXGI_FORMAT_R8G8B8A8_UNORM, None);
             let original = PLACES.map(output);
             assert_eq!(panel_scale(), 100);
             for (asked, kept) in [(50, 75), (75, 75), (125, 125), (200, 200), (900, 200), (100, 100)] {
@@ -798,10 +817,71 @@ mod copy {
         }
 
         #[test]
+        fn sdr_ten_bit_overlay_uses_display_values_without_a_pq_snapshot() {
+            let picture = Picture { width: 1, height: 1, pixels: vec![[255, 128, 0]], alpha: None };
+            let mut word = 0u32;
+            // SAFETY: one writable R10G10B10A2 texel.
+            unsafe { encode_with_white(&picture, Texel::Rgb10a2, std::ptr::from_mut(&mut word).cast(), 4, None) };
+            assert_eq!(word, 1023 | (513 << 10) | (3 << 30));
+        }
+
+        #[test]
+        fn paper_white_rekeys_the_opaque_hdr10_panels_only() {
+            for place in PLACES {
+                let output = |format, white| Output::new(place, 1920, 1080, format, white);
+                let hdr = |white| output(DXGI_FORMAT_R10G10B10A2_UNORM, white);
+                let old = hdr(Some(150.0));
+                let new = hdr(Some(203.0));
+                // A translucent panel is blended by the planes at the live
+                // paper white: nothing to redraw when it changes.
+                if old.opacity < 100 {
+                    assert_eq!(old, new);
+                    assert_eq!(old.pq_white, None);
+                    continue;
+                }
+                assert_ne!(old, new);
+                assert_eq!(old.pq_white, Some(150.0f32.to_bits()));
+                assert_eq!(new.pq_white, Some(203.0f32.to_bits()));
+                assert_eq!(hdr(None).pq_white, None);
+                for format in [DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT] {
+                    assert_eq!(output(format, Some(203.0)).pq_white, None);
+                }
+            }
+        }
+
+        #[test]
+        fn delayed_corner_upload_uses_the_captured_white() {
+            let picture = Picture { width: 1, height: 1, pixels: vec![[255; 3]], alpha: None };
+            let snapshot = |white: Option<f32>| Output {
+                width: 1920,
+                height: 1080,
+                format: DXGI_FORMAT_R10G10B10A2_UNORM,
+                panel_percent: Some(100),
+                opacity: 100,
+                pq_white: white.map(f32::to_bits),
+            };
+            let old = snapshot(Some(150.0));
+            let new = snapshot(Some(203.0));
+            assert!(old.only_white_changed(new));
+            assert!(!old.only_white_changed(snapshot(None)));
+            assert!(!old.only_white_changed(Output { width: 1280, ..new }));
+            assert!(!old.only_white_changed(Output { panel_percent: None, ..new }));
+            let pixel = |output: Output| {
+                let mut word = 0u32;
+                // SAFETY: the single pixel occupies the entire four-byte destination.
+                unsafe { encode_with_white(&picture, Texel::Rgb10a2, std::ptr::from_mut(&mut word).cast(), 4, output.pq_white) };
+                word
+            };
+            assert_eq!(pixel(new), crate::hdr::pq_word([255; 3], 203.0));
+            assert_eq!(pixel(old), crate::hdr::pq_word([255; 3], 150.0));
+            assert_eq!(pixel(snapshot(None)), u32::MAX);
+        }
+
+        #[test]
         fn large_panels_fit_both_axes_down_to_the_smallest_scale() {
             let panel = Scene::new(384.0, 904.0);
             let fit = |width, height, dpi, panel_percent| {
-                let output = Output { width, height, format: DXGI_FORMAT_R8G8B8A8_UNORM, panel_percent, opacity: 100 };
+                let output = Output { width, height, format: DXGI_FORMAT_R8G8B8A8_UNORM, panel_percent, opacity: 100, pq_white: None };
                 fit_corner(&panel, output, dpi, height)
             };
             for scale in [0.5, 0.5625, 0.75, 0.9375, 1.125, 1.5] {

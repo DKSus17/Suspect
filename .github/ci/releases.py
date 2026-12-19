@@ -22,7 +22,7 @@ def verify(asset):
 
 pages = json.loads(api("releases?per_page=100", "--paginate", "--slurp"))
 tags = {r["tag_name"]: r for page in pages for r in page if not r["draft"] and re.fullmatch(r"v\d+\.\d+\.\d+", r["tag_name"])}
-for tag in {"v1.0.0", "v1.0.1"}:
+for tag in {"v1.0.0", "v1.0.1", "v1.1.0"}:
     if tag not in tags:
         raise ValueError(f"Missing published release {tag}")
 for tag, release in tags.items():

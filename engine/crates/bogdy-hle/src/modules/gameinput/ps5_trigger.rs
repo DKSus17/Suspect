@@ -3,7 +3,7 @@
 //! object's +0x10) are the PS5 handler's; the encodings are the pad's own.
 //! Ported code: see NOTICE.md.
 
-/// PS5-style adaptive trigger effect intensity (`BOGDY_DS_TRIGGER_STRENGTH` and
+/// PS5-style adaptive trigger effect intensity (`SUSPECT_DS_TRIGGER_STRENGTH` and
 /// live F10 setting): scales resistance and vibration amplitude while keeping
 /// active zones non-zero on `Weak`/`Medium` and cleanly releasing on `Off`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

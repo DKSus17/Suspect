@@ -1,4 +1,4 @@
-//! `BOGDY_PHASES_LONG_FIRST`: the recording threads start the longest render
+//! `SUSPECT_PHASES_LONG_FIRST`: the recording threads start the longest render
 //! phases ahead of their turn; and, whatever it says, every 10 s a line of
 //! what the render phases cost (`render phases, per frame`), for an A/B.
 //!
@@ -95,7 +95,7 @@ const WORKERS: usize = 16;
 /// Phases named in the line.
 const COSTLIEST: usize = 5;
 
-/// `BOGDY_PHASES_LONG_FIRST` (`text`): how many long phases may run ahead
+/// `SUSPECT_PHASES_LONG_FIRST` (`text`): how many long phases may run ahead
 /// of their turn at once; 0 is off. Unset, `1` and the words that turn a
 /// switch on are [`FEW`], a count from 2 to 6 is that many.
 fn few(text: Option<&str>) -> usize {
@@ -106,7 +106,7 @@ fn few(text: Option<&str>) -> usize {
         other => match other.parse::<usize>() {
             Ok(n @ 2..=6) => n,
             _ => {
-                tracing::warn!("long phases first: BOGDY_PHASES_LONG_FIRST={text} is not 0, 1 or a count from 2 to 6; read as 1");
+                tracing::warn!("long phases first: SUSPECT_PHASES_LONG_FIRST={text} is not 0, 1 or a count from 2 to 6; read as 1");
                 FEW
             }
         },
@@ -125,7 +125,7 @@ fn stands_on(mb: u64) -> bool {
     mb <= LARGEST_CARD_MB
 }
 
-/// Whether `BOGDY_PHASES_LONG_FIRST` (`text`) says nothing, so that the card decides ([`stands_on`]).
+/// Whether `SUSPECT_PHASES_LONG_FIRST` (`text`) says nothing, so that the card decides ([`stands_on`]).
 fn by_card(text: Option<&str>) -> bool {
     text.is_none_or(|t| t.trim().is_empty())
 }
@@ -763,7 +763,7 @@ impl Live {
         let on = stands_on(mb);
         self.now.store(if on { self.most } else { 0 }, Ordering::Relaxed);
         tracing::info!(
-            "long phases first: {} by default on this card (card_mb={mb}, on up to {LARGEST_CARD_MB} MB; BOGDY_PHASES_LONG_FIRST=1 or 0 chooses)",
+            "long phases first: {} by default on this card (card_mb={mb}, on up to {LARGEST_CARD_MB} MB; SUSPECT_PHASES_LONG_FIRST=1 or 0 chooses)",
             if on { "on" } else { "off" },
         );
     }
@@ -874,7 +874,7 @@ impl Live {
 /// Before the title runs, and with `frame_run_render_phases` detoured
 /// ([`run_started`], [`run_ended`]).
 pub(super) fn install(s: &Subrender, base: usize, threads: usize) {
-    let text = std::env::var("BOGDY_PHASES_LONG_FIRST").ok();
+    let text = std::env::var("SUSPECT_PHASES_LONG_FIRST").ok();
     let few = few(text.as_deref());
     let q = &s.phase_queue;
     let live = Live::new(q, base, few, threads);
@@ -921,7 +921,7 @@ pub(super) fn install(s: &Subrender, base: usize, threads: usize) {
         (most, false) => format!("on, at most {most} ahead of their turn at once"),
     };
     tracing::info!(
-        "long phases first: {state} (BOGDY_PHASES_LONG_FIRST={}, {threads} recording threads); the render phases' times every {EVERY_S} s (`render phases, per frame`)",
+        "long phases first: {state} (SUSPECT_PHASES_LONG_FIRST={}, {threads} recording threads); the render phases' times every {EVERY_S} s (`render phases, per frame`)",
         text.as_deref().map(str::trim).filter(|t| !t.is_empty()).unwrap_or("unset"),
     );
 }

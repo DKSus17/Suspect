@@ -52,15 +52,15 @@ use windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC;
 
 use crate::host::{HostList, host};
 
-/// `BOGDY_OBJECT_DIRECT=1` (opt-in, default off): buffer objects written in place.
+/// `SUSPECT_OBJECT_DIRECT=1` (opt-in, default off): buffer objects written in place.
 mod objdirect;
 
-/// `BOGDY_OBJECT_DIRECT`'s line with the frame line, when in use.
+/// `SUSPECT_OBJECT_DIRECT`'s line with the frame line, when in use.
 pub(crate) fn object_direct_line(frames: f64) {
     objdirect::line(frames);
 }
 
-/// Diagnostics, `BOGDY_OBJECT_DIRECT`: at a submission, the next copies
+/// Diagnostics, `SUSPECT_OBJECT_DIRECT`: at a submission, the next copies
 /// written in place re-checked (never read back over PCIe).
 #[cfg(feature = "diagnostics")]
 pub(crate) fn object_check_sweep() {
@@ -69,6 +69,18 @@ pub(crate) fn object_check_sweep() {
 pub(crate) mod cold_skip;
 
 use crate::watch::PAGE;
+
+// Publish before handing the first fed alias to any command-list recorder.
+// A loose window's element grid does not alias the fed heap.
+static FED_ELEMENT_ALIASES: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn note_fed_element_alias() {
+    FED_ELEMENT_ALIASES.store(true, Ordering::Release);
+}
+
+pub(crate) fn fed_heap_has_element_aliases() -> bool {
+    FED_ELEMENT_ALIASES.load(Ordering::Acquire)
+}
 
 /// A title buffer's host copy.
 pub(crate) struct Shadow {
@@ -89,7 +101,7 @@ pub(crate) struct Shadow {
     verified: Mutex<Vec<u64>>,
     /// Clean spans `(from, to) -> (guarded, asked_at, region_epoch)` for O(1)
     /// skip checks without scanning `copied`.
-    clean_spans: Mutex<std::collections::HashMap<(usize, usize), (bool, u64, u64)>>,
+    clean_spans: Mutex<crate::host::FastMap<(usize, usize), (bool, u64, u64)>>,
     /// Whether the memory is write-watched: unknown, yes, no, or guarded view.
     watched: AtomicU8,
     /// Ranges shaders of a submission not yet copied back may be writing:
@@ -154,7 +166,7 @@ pub(crate) struct Shadow {
     /// but its truth is title memory, whose bytes go up to it at its first
     /// use and at each close of a write lock on it.
     uploaded: Option<Arc<crate::bufobj::Object>>,
-    /// Of such a copy, with `BOGDY_OBJECT_DIRECT`: in card memory the CPU
+    /// Of such a copy, with `SUSPECT_OBJECT_DIRECT`: in card memory the CPU
     /// maps, written in place at first use and closes ([`objdirect`]); `None` otherwise.
     /// Never read back over PCIe: every snapshot, compare and merge path
     /// only ever takes copies the GPU owns without one (`owned`).
@@ -181,7 +193,7 @@ struct Lines {
     /// The heap's bytes: the copy's buffer's.
     bytes: u64,
     /// Where the CPU maps the copy's buffer, when it is in card memory
-    /// the CPU maps (`BOGDY_HEAP_DIRECT`, `crate::heapfeed`); 0 otherwise.
+    /// the CPU maps (`SUSPECT_HEAP_DIRECT`, `crate::heapfeed`); 0 otherwise.
     mapped: usize,
     /// By line: the buffer from that line to the heap's end. Made at the
     /// first view that needs the line and kept while the copy stands.
@@ -929,7 +941,7 @@ const NOT_WATCHED: u8 = 2;
 const WATCHED_GUARDED: u8 = 3;
 
 /// Whether `copy_stale` skips 2 MiB chunks with unchanged journal marks
-/// (`BOGDY_COLD_SKIP=0` disables, `BOGDY_COLD_SKIP=alt` alternates; on by default).
+/// (`SUSPECT_COLD_SKIP=0` disables, `SUSPECT_COLD_SKIP=alt` alternates; on by default).
 fn cold_skip() -> bool {
     match cold_skip::mode() {
         0 => false,
@@ -941,7 +953,7 @@ fn cold_skip() -> bool {
             static LAST: AtomicU8 = AtomicU8::new(2);
             if LAST.swap(u8::from(on), Ordering::Relaxed) != u8::from(on) {
                 tracing::info!(
-                    "refreshes pass over chunks with no write since from now (BOGDY_COLD_SKIP=alt): {}",
+                    "refreshes pass over chunks with no write since from now (SUSPECT_COLD_SKIP=alt): {}",
                     if on {
                         "ON"
                     } else {
@@ -967,7 +979,7 @@ fn cold_skip_log(frames: f64) {
     }
     let frames = frames.max(1.0);
     tracing::info!(
-        "refreshes with BOGDY_COLD_SKIP per frame: {:.0} pages of 64 KiB passed over, {:.0} looked at ({:.1}% passed over)",
+        "refreshes with SUSPECT_COLD_SKIP per frame: {:.0} pages of 64 KiB passed over, {:.0} looked at ({:.1}% passed over)",
         passed as f64 / frames,
         walked as f64 / frames,
         passed as f64 * 100.0 / (walked + passed) as f64
@@ -2183,6 +2195,47 @@ unsafe impl Send for Shadow {}
 // SAFETY: as above.
 unsafe impl Sync for Shadow {}
 
+#[cfg(test)]
+#[test]
+#[ignore = "requires D3D12 host lists and buffers"]
+fn hold_plain_then_note_equals_owned_use() {
+    use crate::askwhy::{Ask, Who};
+    let object = crate::bufobj::Object::new(0x10000, 65536, 0, 0, crate::bufobj::Heap::Coherent, false, false);
+    crate::bufobj::lock_opened(&object);
+    let copies = [
+        Shadow::uploaded_copy(object.clone()).unwrap(),
+        Shadow::fed_copy(0x20000, 65536).unwrap(),
+        Shadow::owned_copy(0x30000, 65536, false).unwrap(),
+    ];
+    for shadow in copies.map(Arc::new) {
+        let old = host().unwrap().new_list().unwrap();
+        let batch = host().unwrap().new_list().unwrap();
+        let address = shadow.start + 16;
+        for first in [true, false] {
+            let ask = Ask::sized(Who::HeapViews, 64);
+            assert_eq!(shadow.owned_use(&old, address, 64, ask), first);
+            let before = Arc::strong_count(&shadow);
+            batch.defer_refresh_batch(|holds| holds.hold_plain(&shadow));
+            shadow.note_owned_use(&batch, address, 64, ask);
+            assert_eq!(Arc::strong_count(&shadow), before + usize::from(first));
+            assert!(!batch.hold_copy(&shadow));
+            assert!(!old.hold_copy(&shadow));
+            #[cfg(feature = "diagnostics")]
+            {
+                assert!(old.holds_copy(&shadow) && batch.holds_copy(&shadow));
+                assert_eq!(old.noted_open_use(&object), batch.noted_open_use(&object));
+            }
+        }
+        assert_eq!(old.note_open_use(&object), !shadow.has_uploaded());
+        assert_eq!(batch.note_open_use(&object), !shadow.has_uploaded());
+        for list in [&old, &batch] {
+            list.close();
+            list.release();
+        }
+    }
+    crate::bufobj::lock_closing(&object);
+}
+
 impl Shadow {
     /// The host GPU address of a title address inside the buffer.
     pub(crate) fn gpu(&self, address: u64) -> u64 {
@@ -2316,8 +2369,14 @@ impl Shadow {
     /// an open lock is asked here, or follows an ask in the same list made
     /// while that lock was open (`crate::bufobj::opened`).
     pub(crate) fn owned_use(self: &Arc<Self>, list: &HostList, address: u64, asked: u64, ask: crate::askwhy::Ask) -> bool {
-        let len = asked.min(self.start + self.len - address);
         let first = list.hold_copy(self);
+        self.note_owned_use(list, address, asked, ask);
+        first
+    }
+
+    /// The list already holds this copy. Record reads outside its deferred lock.
+    pub(crate) fn note_owned_use(&self, list: &HostList, address: u64, asked: u64, ask: crate::askwhy::Ask) {
+        let len = asked.min(self.start + self.len - address);
         // A buffer object's copy: its truth is title memory, which is not
         // the GPU's. A list that uses it while a write lock on it is open is
         // noted (the open-lock count), and the first use of each list said
@@ -2329,7 +2388,7 @@ impl Shadow {
             }
             #[cfg(not(feature = "diagnostics"))]
             let _ = (address, len, asked, ask);
-            return first;
+            return;
         }
         // The fed heap: its truth is title memory, not the GPU's. With the
         // feed's check the list notes the read, for its submission.
@@ -2338,13 +2397,12 @@ impl Shadow {
             if crate::heapfeed::check_on() {
                 list.fed_read(address, len, ask);
             }
-            return first;
+            return;
         }
         #[cfg(feature = "diagnostics")]
         crate::regions::kept(address as usize, len as usize);
         #[cfg(not(feature = "diagnostics"))]
         let _ = (address, len);
-        first
     }
 
     /// Brings exactly `len` bytes at `address` up to date when `list` is
@@ -2468,8 +2526,8 @@ impl Shadow {
     /// where its host copies share memory (`crate::poolheap`): its bytes
     /// are then another resource's outside its own passes, as on the
     /// console, and it is not zeroed. Another copy of 1 MiB or less is
-    /// placed in a heap shared with other such copies, in a range never
-    /// placed before (`crate::ownedslab`), so it is still zeroed.
+    /// placed in a heap shared with other such copies. Reused ranges are
+    /// cleared before the first upload or shader access (`crate::ownedslab`).
     fn owned_copy(start: u64, len: u64, window: bool) -> Option<Shadow> {
         let size = len.next_multiple_of(1 << 16);
         let pooled = if window { None } else { crate::poolheap::buffer_where(start as usize, size) }.and_then(|place| {
@@ -2490,10 +2548,7 @@ impl Shadow {
         // committed buffer is.
         let mut slab = None;
         let pooled = pooled.or_else(|| {
-            let (heap, offset, placed) = crate::ownedslab::place(size)?;
-            let buffer = host()?
-                .owned_title_buffer(size, Some((&heap, offset)))
-                .filter(|buffer| crate::poolheap::hold(buffer, &heap))?;
+            let (buffer, placed) = crate::ownedslab::owned_buffer(size)?;
             slab = Some(placed);
             Some(buffer)
         });
@@ -2550,7 +2605,7 @@ impl Shadow {
     fn fed_copy(start: u64, len: u64) -> Option<Shadow> {
         let size = len.next_multiple_of(1 << 16);
         let host = host()?;
-        // `BOGDY_HEAP_DIRECT=1` (opt-in, default off): in card memory the CPU
+        // `SUSPECT_HEAP_DIRECT=1` (opt-in, default off): in card memory the CPU
         // maps, announcements written in place (`crate::heapfeed`); else, or
         // where that cannot be had, the card's own memory fed through the
         // copy queue.
@@ -2575,7 +2630,7 @@ impl Shadow {
     }
 
     /// The fed heap's bytes as the CPU maps them, when they are in card
-    /// memory the CPU maps ([`Shadow::fed_copy`], `BOGDY_HEAP_DIRECT`).
+    /// memory the CPU maps ([`Shadow::fed_copy`], `SUSPECT_HEAP_DIRECT`).
     pub(crate) fn fed_mapping(&self) -> Option<*mut u8> {
         self.lines.as_ref().map(|l| l.mapped).filter(|&m| m != 0).map(|m| m as *mut u8)
     }
@@ -2649,6 +2704,9 @@ impl Shadow {
             bytes >> 20,
             lines.bytes >> 20
         );
+        if self.fed {
+            note_fed_element_alias();
+        }
         made.push((k, buffer.clone()));
         Some((buffer, offset - from, bytes))
     }
@@ -2690,7 +2748,7 @@ impl Shadow {
     fn uploaded_copy(object: Arc<crate::bufobj::Object>) -> Option<Shadow> {
         let (start, len) = (object.start as u64, object.len as u64);
         let size = len.next_multiple_of(1 << 16);
-        // `BOGDY_OBJECT_DIRECT=1` (opt-in, default off): in card memory the CPU
+        // `SUSPECT_OBJECT_DIRECT=1` (opt-in, default off): in card memory the CPU
         // maps, written in place at first use and closes ([`objdirect`]); else, or where it
         // cannot be made, as before.
         let direct = if crate::bufobj::direct_wanted() {
@@ -3531,11 +3589,9 @@ impl Shadow {
     fn update_free(&self, from: usize, to: usize) -> usize {
         let mode = self.watched.load(Ordering::Relaxed);
         if mode != NOT_WATCHED {
-            let cached = {
-                let spans = self.clean_spans.lock().unwrap_or_else(|e| e.into_inner());
-                spans.get(&(from, to)).copied()
-            };
-            if let Some((is_guarded, last_asked, prev_ep)) = cached {
+            let mut spans = self.clean_spans.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(entry) = spans.get_mut(&(from, to)) {
+                let (is_guarded, last_asked, prev_ep) = *entry;
                 let still_clean = if is_guarded && mode == WATCHED_GUARDED {
                     crate::watch::clean_guarded_or_journal(from, to, last_asked, Some(prev_ep))
                 } else if !is_guarded && mode == 1 {
@@ -3544,10 +3600,8 @@ impl Shadow {
                     None
                 };
                 if let Some(new_ep) = still_clean {
-                    if new_ep != prev_ep {
-                        let mut spans = self.clean_spans.lock().unwrap_or_else(|e| e.into_inner());
-                        spans.insert((from, to), (is_guarded, last_asked, new_ep));
-                    }
+                    entry.2 = new_ep;
+                    drop(spans);
                     #[cfg(feature = "diagnostics")]
                     {
                         use crate::copystat::{C, add};
@@ -3559,6 +3613,7 @@ impl Shadow {
                 }
             }
 
+            drop(spans);
             let skip = cold_skip();
             let mut marks = Vec::new();
             #[cfg(feature = "diagnostics")]
@@ -3682,8 +3737,8 @@ impl Shadow {
     /// Copies the pages of `[from, to)` written after their last copy
     /// (`written`: last writes by page, in page order; `now`: this
     /// asking), whole pages within the buffer, or only contiguous dirty 4 KiB
-    /// runs from `subs` (`BOGDY_DIRTY_4K`) while skipping unchanged 2 MiB chunks
-    /// via `marks` (`BOGDY_COLD_SKIP`).
+    /// runs from `subs` (`SUSPECT_DIRTY_4K`) while skipping unchanged 2 MiB chunks
+    /// via `marks` (`SUSPECT_COLD_SKIP`).
     fn copy_stale(
         &self,
         from: usize,
@@ -3731,7 +3786,7 @@ impl Shadow {
         bytes
     }
 
-    /// Copies title memory `[from, to)`, cut to the buffer, into the copy —
+    /// Copies title memory `[from, to)`, cut to the buffer, into the copy,
     /// never the sub-ranges a taken buffer holds (issue #266): the title no
     /// longer keeps the GPU's bytes there, so copying them would put stale
     /// bytes over the copy (and `card_changed` would then send them up).
@@ -4632,7 +4687,7 @@ fn first_sends(
 /// bytes, whichever threads make them. Upload memory is made with the lock
 /// let go (`crate::staging`): the submitting thread waits for this lock.
 fn owned_upload(shadow: &Arc<Shadow>, why: Upload) {
-    // `BOGDY_OBJECT_DIRECT`: a close's bytes written in place where the marks
+    // `SUSPECT_OBJECT_DIRECT`: a close's bytes written in place where the marks
     // allow it (falls through to the queued upload otherwise).
     if matches!(why, Upload::Written)
         && shadow.object_direct.is_some()
@@ -4999,7 +5054,7 @@ pub(crate) fn in_null_page(address: u64) -> bool {
 /// root view at a null address reads ([`NULL_PAGE`]). Its GPU address,
 /// or `None` if it could not be made.
 pub(crate) fn zeros() -> Option<u64> {
-    // Made again in a later frame where it could not be (`BOGDY_ZERO_RETRY`).
+    // Made again in a later frame where it could not be (`SUSPECT_ZERO_RETRY`).
     static ZEROS: crate::zeroretry::Kept<(ID3D12Resource, u64)> = crate::zeroretry::Kept::new();
     ZEROS
         .get(crate::frame::current(), crate::zeroretry::on(), || {
@@ -5023,7 +5078,7 @@ const HEAP_TABLE_BYTES: u64 = bogdy_shader::emit::SLOT_STRIDES_COUNT as u64 * 4;
 /// when no view heap is bound (every stride and shift 0: no buffer; a root view
 /// has no size, so a shorter buffer would be read past its end). Its GPU
 /// address, or `None` if it could not be made. Made again in a later frame where
-/// it could not be only under `BOGDY_ZERO_RETRY=1`, the same rule as [`zeros`] (`crate::zeroretry::Kept`).
+/// it could not be only under `SUSPECT_ZERO_RETRY=1`, the same rule as [`zeros`] (`crate::zeroretry::Kept`).
 pub(crate) fn heap_table_zeros() -> Option<u64> {
     static ZEROS: crate::zeroretry::Kept<(ID3D12Resource, u64)> = crate::zeroretry::Kept::new();
     ZEROS.get(crate::frame::current(), crate::zeroretry::on(), || {
@@ -6144,7 +6199,7 @@ fn heap_window_buffer(start: u64, len: u64) -> Option<(ID3D12Resource, *mut u8, 
         // lines, never the copy (as the fed heap's: no undefined bytes).
         bytes: size,
         made: Mutex::new(Vec::new()),
-        // Not the fed heap: never written in place by `BOGDY_HEAP_DIRECT`.
+        // Not the fed heap: never written in place by `SUSPECT_HEAP_DIRECT`.
         mapped: 0,
     };
     Some((buffer, data.cast::<u8>(), Some(lines)))
@@ -6241,13 +6296,13 @@ pub(crate) fn place_move(copy: &Arc<Shadow>, bytes: u64, frame: u64) -> bool {
 /// `larp-gpu/src/shadow.rs`, GPL-3.0.)
 pub(crate) fn near(va: u64) -> String {
     let Ok(buffers) = BUFFERS.try_read() else {
-        return "; the title memory copies could not be read (in use)".into();
+        return "; title memory copies unavailable (buffers)".into();
     };
     let mut all: Vec<(u64, u64, u64)> =
         buffers.values().filter_map(|e| e.shadow.as_deref().map(|s| (s.gpu, s.start, s.len))).collect();
     drop(buffers);
     let Ok(loose) = LOOSE.try_read() else {
-        return "; the title memory copies could not be read (in use)".into();
+        return "; title memory copies unavailable (loose)".into();
     };
     all.extend(loose.values().map(|s| (s.gpu, s.start, s.len)));
     drop(loose);
@@ -6272,6 +6327,15 @@ pub(crate) fn near(va: u64) -> String {
 #[cfg(test)]
 mod idle_sweep_tests {
     use super::*;
+
+    #[test]
+    fn fault_lookup_skips_either_busy_shadow_table() {
+        let busy = BUFFERS.write().unwrap();
+        assert!(near(1).contains("unavailable (buffers)"));
+        drop(busy);
+        let _busy = LOOSE.write().unwrap();
+        assert!(near(1).contains("unavailable (loose)"));
+    }
 
     #[test]
     fn empty_sweep_still_refreshes_the_ram_gate_without_a_lock() {

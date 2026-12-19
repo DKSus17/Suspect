@@ -1,4 +1,4 @@
-//! `BOGDY_DRIVER_TIMES` (on; `0` turns it off): the driver's own times of
+//! `SUSPECT_DRIVER_TIMES` (on; `0` turns it off): the driver's own times of
 //! each frame, from Reflex's latency reports (`NvAPI_D3D_GetLatency`).
 //!
 //! Why: the frame line's "card busy" share counts the time the card had work
@@ -203,10 +203,10 @@ fn summarize(reports: &[FrameReport], after: u64) -> Option<(DriverTimes, u64)> 
 pub fn enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let off = bogdy_core::switches::var("BOGDY_DRIVER_TIMES")
+        let off = bogdy_core::switches::var("SUSPECT_DRIVER_TIMES")
             .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"));
         if off {
-            tracing::info!("driver times: off (BOGDY_DRIVER_TIMES=0)");
+            tracing::info!("driver times: off (SUSPECT_DRIVER_TIMES=0)");
         }
         !off
     })

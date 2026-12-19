@@ -45,9 +45,12 @@ diagnostics = [
 # thread names for `tracy-profiler` or `tracy-capture` to read. Off in the
 # release and diag builds.
 tracy = ["bogdy-tracy/tracy"]
-# NVIDIA's Aftermath on Windows (`bogdy-gpu` `aftermath.rs`, `BOGDY_AFTERMATH`): built only
+# NVIDIA's Aftermath on Windows (`bogdy-gpu` `aftermath.rs`, `SUSPECT_AFTERMATH`): built only
 # when asked for (`--features aftermath`).
 aftermath = ["bogdy-hle/aftermath"]
+# Periodically flush LLVM PGO counters during -Cprofile-generate training runs
+# (the engine exits via TerminateProcess so atexit handlers do not run; VODKA 1e913fe).
+pgo-flush = []
 
 [lints]
 workspace = true

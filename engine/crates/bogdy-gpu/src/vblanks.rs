@@ -3,7 +3,7 @@
 //! With VSync and a limit of 30 on a 60 Hz screen, the title's clock and the
 //! screen's drift apart: now and then a frame is shown for one refresh and the
 //! next for three, which is seen as a stumble though the average stays at 30.
-//! With `BOGDY_VSYNC_HOLD=1` each present asks for the 2, 3 or 4 refreshes a
+//! With `SUSPECT_VSYNC_HOLD=1` each present asks for the 2, 3 or 4 refreshes a
 //! frame lasts, and the clock runs a thousandth faster than the screen, so that
 //! the screen is the one that counts. Presents do not pile up: past one waiting,
 //! the next frame waits for the screen first.
@@ -58,8 +58,8 @@ fn clock_for(rate: Refresh, n: u32) -> Duration {
 fn asked() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = bogdy_core::switches::var("BOGDY_VSYNC_HOLD").is_some_and(|v| v.trim() == "1");
-        tracing::info!(on, "presents: a limit that divides the screen's rate held for whole refreshes (BOGDY_VSYNC_HOLD; default off)");
+        let on = bogdy_core::switches::var("SUSPECT_VSYNC_HOLD").is_some_and(|v| v.trim() == "1");
+        tracing::info!(on, "presents: a limit that divides the screen's rate held for whole refreshes (SUSPECT_VSYNC_HOLD; default off)");
         on
     })
 }

@@ -1,13 +1,13 @@
 //! Native mods: every `.dll` and `.asi` in the `mods` folder beside
-//! `bogdy.exe` (and in `BOGDY_MODS_DIR`, when set) is loaded before the title
+//! `bogdy.exe` (and in `SUSPECT_MODS_DIR`, when set) is loaded before the title
 //! starts. Ported code (see NOTICE.md: the `mods\`
 //! loader; its MFG Unlocker, `winmm.dll` and host-name parts are not part of
-//! this port). `BOGDY_NO_MODS=1` turns it off.
+//! this port). `SUSPECT_NO_MODS=1` turns it off.
 //!
-//! The Ultrawide option (`BOGDY_ULTRAWIDE`, or the settings file's) starts the built-in
+//! The Ultrawide option (`SUSPECT_ULTRAWIDE`, or the settings file's) starts the built-in
 //! VI-Ultrawide by outcome (github.com/outcome/VI-Ultrawide, crate
 //! `bogdy-ultrawide`), its options in `ultrawide\uw-options.ini`. Choosing 3440x1440
-//! or a 16:10 preset through `BOGDY_RESOLUTION` starts only the resolution,
+//! or a 16:10 preset through `SUSPECT_RESOLUTION` starts only the resolution,
 //! aspect and UI patches at the requested size.
 //!
 //! The `.asi` files beside a plugin host ([`ASI_HOSTS`], ViceHook) are left
@@ -118,11 +118,11 @@ fn load_folders(folders: Vec<Vec<PathBuf>>, mut load: impl FnMut(&Path) -> Resul
     }
 }
 
-/// The folders mods are read from, in order: `BOGDY_MODS_DIR` when set, then
+/// The folders mods are read from, in order: `SUSPECT_MODS_DIR` when set, then
 /// `mods` beside the executable.
 fn mod_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
-    if let Some(dir) = std::env::var_os("BOGDY_MODS_DIR").filter(|v| !v.is_empty()) {
+    if let Some(dir) = std::env::var_os("SUSPECT_MODS_DIR").filter(|v| !v.is_empty()) {
         dirs.push(PathBuf::from(dir));
     }
     if let Some(dir) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|d| d.join("mods"))) {
@@ -148,7 +148,7 @@ pub fn ultrawide_target() -> Option<UltrawideTarget> {
     ULTRAWIDE_TARGET.get().copied()
 }
 
-/// The Ultrawide option: `BOGDY_ULTRAWIDE` (the launcher's On / Off, or a caller's), else the
+/// The Ultrawide option: `SUSPECT_ULTRAWIDE` (the launcher's On / Off, or a caller's), else the
 /// settings file's value as the start scripts hand it on (`VICTORY_ULTRAWIDE`), else off.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Wish {
@@ -177,7 +177,7 @@ enum Plan {
     Wide(Option<(u32, u32)>),
 }
 
-/// `resolution` is `BOGDY_RESOLUTION`'s size, `exact` that it is the player's (or a caller's)
+/// `resolution` is `SUSPECT_RESOLUTION`'s size, `exact` that it is the player's (or a caller's)
 /// own pick rather than the template's or a picture mode's ([`bogdy_ultrawide::fitted`] may
 /// then give it the monitor's shape).
 fn plan(wish: Wish, resolution: Option<(u32, u32)>, exact: bool, monitor: Option<(u32, u32)>) -> Plan {
@@ -201,8 +201,8 @@ fn plan(wish: Wish, resolution: Option<(u32, u32)>, exact: bool, monitor: Option
 /// `game_dir` is the title's folder (its version check).
 pub fn start_ultrawide(game_dir: Option<&Path>) {
     let var = |name: &str| std::env::var(name).ok();
-    let wish = wish(var("BOGDY_ULTRAWIDE").as_deref(), var("VICTORY_ULTRAWIDE").as_deref());
-    let resolution = var("BOGDY_RESOLUTION").and_then(|t| bogdy_game::settings::output_choice(&t));
+    let wish = wish(var("SUSPECT_ULTRAWIDE").as_deref(), var("VICTORY_ULTRAWIDE").as_deref());
+    let resolution = var("SUSPECT_RESOLUTION").and_then(|t| bogdy_game::settings::output_choice(&t));
     let exact = var("VICTORY_RESOLUTION_SOURCE").as_deref() != Some("default");
     let monitor = bogdy_ultrawide::monitor();
     let plan = plan(wish, resolution, exact, monitor);
@@ -243,10 +243,10 @@ pub fn start_ultrawide(game_dir: Option<&Path>) {
 }
 
 /// Loads the `.dll` and `.asi` mods ([`mod_dirs`], [`load_folders`]), unless
-/// `BOGDY_NO_MODS=1`.
+/// `SUSPECT_NO_MODS=1`.
 pub fn load_mods() {
-    if std::env::var("BOGDY_NO_MODS").is_ok_and(|v| v.trim() == "1") {
-        tracing::info!("mods: off (BOGDY_NO_MODS=1)");
+    if std::env::var("SUSPECT_NO_MODS").is_ok_and(|v| v.trim() == "1") {
+        tracing::info!("mods: off (SUSPECT_NO_MODS=1)");
         return;
     }
     let folders: Vec<Vec<PathBuf>> = mod_dirs()

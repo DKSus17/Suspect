@@ -3,9 +3,9 @@
 //! takes, and the few safe things the player can do with them.
 //!
 //! Places (all below `%LOCALAPPDATA%\VIctorySuspect`, this edition's own):
-//! - `suspect-cache` (`BOGDY_CACHE_DIR`): the translated shaders, the pipelines and their list, the
+//! - `suspect-cache` (`SUSPECT_CACHE_DIR`): the translated shaders, the pipelines and their list, the
 //!   decoded DirectStorage store (`dstorage`) and the launcher's "prepared" marks;
-//! - `data\7952987A` (`BOGDY_DATA_DIR`): the saved games (`saves`), the title's persistent local
+//! - `data\7952987A` (`SUSPECT_DATA_DIR`): the saved games (`saves`), the title's persistent local
 //!   storage (`storage`) and the game menu's `settings.ini`, all side by side.
 //!//! A cache may be deleted (the game makes it again; the next start prepares again). Saved games
 //! are never deleted: a backup is a `.zip` of `saves` and `storage`, and a restore first zips

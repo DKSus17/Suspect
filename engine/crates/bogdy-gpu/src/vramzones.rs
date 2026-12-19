@@ -22,7 +22,7 @@
 //! budget reported the zone is [`Zone::Blind`]: the cache takes half the room,
 //! and the monitor says why.
 //!
-//! The steps are only taken with `BOGDY_VRAM_ZONES` on; without it the zones
+//! The steps are only taken with `SUSPECT_VRAM_ZONES` on; without it the zones
 //! are only told (the base's behaviour is unchanged).
 
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -211,7 +211,7 @@ pub fn active() -> Option<Lines> {
         2 => Some(STANDARD),
         3 => Some(EARLY),
         4 => Some(LATE),
-        _ => *LAUNCH.get_or_init(|| Lines::parse(&bogdy_core::switches::var("BOGDY_VRAM_ZONES")?)),
+        _ => *LAUNCH.get_or_init(|| Lines::parse(&bogdy_core::switches::var("SUSPECT_VRAM_ZONES")?)),
     }
 }
 
@@ -224,7 +224,7 @@ pub(crate) fn tick(figures: Option<(u64, u64)>) {
     let zone = s.zone;
     drop(s);
     ZONE.store(zone as u8, Ordering::Relaxed);
-    let does = if acting.is_some() { "acting" } else { "told only (BOGDY_VRAM_ZONES off)" };
+    let does = if acting.is_some() { "acting" } else { "told only (SUSPECT_VRAM_ZONES off)" };
     if zone == Zone::Critical || zone == Zone::Blind {
         tracing::warn!(
             used_mb = used >> 20,

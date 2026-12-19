@@ -1,8 +1,8 @@
 //! Environment switches the settings file can also give.
 //!
 //! Some of the layer's options are environment variables read by the part
-//! of the layer they change (`BOGDY_FSR_VERSION`, `BOGDY_DISPLAY_MODE`,
-//! `BOGDY_ANISOTROPY`, ...). The settings file and the menu over the game
+//! of the layer they change (`SUSPECT_FSR_VERSION`, `SUSPECT_DISPLAY_MODE`,
+//! `SUSPECT_ANISOTROPY`, ...). The settings file and the menu over the game
 //! give a value for them here, without touching the process environment
 //! (other threads read it, and changing it is not sound while they do).
 //! A reader asks [`var`]: an explicitly set environment variable always
@@ -48,7 +48,7 @@ mod tests {
     #[test]
     fn settings_value_is_used_and_cleared() {
         // A name no environment sets.
-        const NAME: &str = "BOGDY_TEST_SWITCH_NEVER_SET_7F3A";
+        const NAME: &str = "SUSPECT_TEST_SWITCH_NEVER_SET_7F3A";
         assert_eq!(var(NAME), None);
         set(NAME, Some("borderless"));
         assert_eq!(var(NAME).as_deref(), Some("borderless"));

@@ -137,8 +137,8 @@ pub(super) fn live<'a>(
         OnceLock::new();
     let tiled = TILED
         .get_or_init(|| {
-            if std::env::var("BOGDY_REPLAY_LIVE").as_deref() != Ok("1")
-                || std::env::var_os("BOGDY_REPLAY_CAPTURE").is_some()
+            if std::env::var("SUSPECT_REPLAY_LIVE").as_deref() != Ok("1")
+                || std::env::var_os("SUSPECT_REPLAY_CAPTURE").is_some()
                 || !crate::cardzones::times()
             {
                 return None;

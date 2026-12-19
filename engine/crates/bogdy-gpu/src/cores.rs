@@ -111,7 +111,7 @@ enum Mode {
     Busiest,
 }
 
-/// NVIDIA path, experimental: `BOGDY_NV_CORE_THREADS` on an NVIDIA card,
+/// NVIDIA path, experimental: `SUSPECT_NV_CORE_THREADS` on an NVIDIA card,
 /// `1`/`main` or `busiest` (unset: off).
 fn requested_nv(word: &str, vendor: Option<u32>) -> Mode {
     if vendor != Some(crate::vendor::NVIDIA) {
@@ -132,13 +132,13 @@ fn mode() -> Mode {
     static MODE: OnceLock<Mode> = OnceLock::new();
     *MODE.get_or_init(|| {
         let vendor = crate::vendor::card_vendor();
-        let mode = bogdy_core::switches::var("BOGDY_NV_CORE_THREADS").map_or(Mode::Off, |w| requested_nv(&w, vendor));
+        let mode = bogdy_core::switches::var("SUSPECT_NV_CORE_THREADS").map_or(Mode::Off, |w| requested_nv(&w, vendor));
         if mode != Mode::Off && !api::available() {
-            tracing::info!("BOGDY_NV_CORE_THREADS: this system has no thread processor-set calls; placement off");
+            tracing::info!("SUSPECT_NV_CORE_THREADS: this system has no thread processor-set calls; placement off");
             return Mode::Off;
         }
         if mode != Mode::Off {
-            tracing::info!(?mode, "cores: the title's main thread on a core of its own (BOGDY_NV_CORE_THREADS, NVIDIA, experimental)");
+            tracing::info!(?mode, "cores: the title's main thread on a core of its own (SUSPECT_NV_CORE_THREADS, NVIDIA, experimental)");
         }
         mode
     })
@@ -178,7 +178,7 @@ const BUSIEST_LEAST: u64 = 10_000_000;
 
 /// Of the title threads' CPU over a window (`(thread, 100 ns used)`), the
 /// one that takes the core from `holder`, if one does
-/// (`BOGDY_CORE_THREADS=busiest`).
+/// (`SUSPECT_CORE_THREADS=busiest`).
 fn busiest_pick(used: &[(u32, u64)], holder: u32) -> Option<u32> {
     let &(top, most) = used
         .iter()
@@ -211,7 +211,7 @@ fn thread_cpu(handle: *mut std::ffi::c_void) -> Option<u64> {
 /// Threads the title made (or ours that run its code), never placed.
 static TITLE_THREADS: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
 /// A thread the title made, or one of ours that runs title code
-/// (`placement::title_thread`). Nothing unless `BOGDY_CORE_THREADS=main`.
+/// (`placement::title_thread`). Nothing unless `SUSPECT_CORE_THREADS=main`.
 pub fn core_threads_title(thread: u32) {
     if thread == 0 || !core_threads_main() {
         return;
@@ -222,7 +222,7 @@ pub fn core_threads_title(thread: u32) {
     }
 }
 
-/// Called first by the title's main thread. With `BOGDY_CORE_THREADS=main`
+/// Called first by the title's main thread. With `SUSPECT_CORE_THREADS=main`
 /// it takes its core and the watcher starts.
 pub fn core_threads_main_started() {
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
@@ -235,14 +235,14 @@ pub fn core_threads_main_started() {
     let sets = cpu_sets();
     let Some(core) = main_core(&sets) else {
         tracing::info!(
-            "BOGDY_CORE_THREADS=main: no core of its own on this processor (fewer than six cores or no SMT)"
+            "SUSPECT_CORE_THREADS=main: no core of its own on this processor (fewer than six cores or no SMT)"
         );
         return;
     };
     let Some((own, others)) = split_core(&sets, core) else {
         tracing::info!(
             core,
-            "BOGDY_CORE_THREADS=main: the plan's core is not among the processor sets; nothing placed"
+            "SUSPECT_CORE_THREADS=main: the plan's core is not among the processor sets; nothing placed"
         );
         return;
     };
@@ -251,18 +251,18 @@ pub fn core_threads_main_started() {
     if !ok {
         return;
     }
-    tracing::info!(thread, core, own = ?own, ok, "BOGDY_CORE_THREADS=main: the title's main thread has a core of its own");
+    tracing::info!(thread, core, own = ?own, ok, "SUSPECT_CORE_THREADS=main: the title's main thread has a core of its own");
     if core_threads_busiest() {
         tracing::info!(
             window_s = BUSIEST_WINDOW * WATCH_EVERY.as_secs() as u32,
-            "BOGDY_CORE_THREADS=busiest: the core moves to the busiest title thread after each window"
+            "SUSPECT_CORE_THREADS=busiest: the core moves to the busiest title thread after each window"
         );
     }
     if let Err(error) = std::thread::Builder::new()
         .name("bogdy-core-threads".into())
         .spawn(move || watch(thread, own, others))
     {
-        tracing::warn!(%error, "BOGDY_CORE_THREADS=main: no watcher thread; only the main thread is placed");
+        tracing::warn!(%error, "SUSPECT_CORE_THREADS=main: no watcher thread; only the main thread is placed");
     }
 }
 
@@ -339,7 +339,7 @@ const WATCH_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
 /// A report line at most every this many passes (30 s), when something changed.
 const WATCH_REPORT_PASSES: u32 = 15;
 
-/// The watcher of `BOGDY_CORE_THREADS=main` (see [`core_threads_main`]).
+/// The watcher of `SUSPECT_CORE_THREADS=main` (see [`core_threads_main`]).
 fn watch(main: u32, own: Vec<u32>, others: Vec<u32>) {
     use windows_sys::Win32::Foundation::CloseHandle;
     use windows_sys::Win32::System::Threading::{
@@ -434,7 +434,7 @@ fn watch(main: u32, own: Vec<u32>, others: Vec<u32>) {
                             to_ms = ms(next),
                             window_s = BUSIEST_WINDOW * WATCH_EVERY.as_secs() as u32,
                             moves,
-                            "BOGDY_CORE_THREADS=busiest: the core of its own moves to the busiest title thread"
+                            "SUSPECT_CORE_THREADS=busiest: the core of its own moves to the busiest title thread"
                         );
                         (main_handle, holder, holder_before) = (next_handle, next, next_before);
                     } else {
@@ -489,7 +489,7 @@ fn watch(main: u32, own: Vec<u32>, others: Vec<u32>) {
                 main_reset,
                 title_threads = title.len(),
                 threads = now.len(),
-                "BOGDY_CORE_THREADS=main: our threads kept off the main thread's core"
+                "SUSPECT_CORE_THREADS=main: our threads kept off the main thread's core"
             );
         }
     }

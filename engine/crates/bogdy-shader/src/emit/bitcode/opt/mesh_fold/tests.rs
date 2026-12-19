@@ -1,4 +1,4 @@
-//! The mesh fold (`BOGDY_MESH_FOLD`): when it folds and when it refuses, the reads it moves,
+//! The mesh fold (`SUSPECT_MESH_FOLD`): when it folds and when it refuses, the reads it moves,
 //! an interpreter that runs a group's threads before and the folded wave's rounds after on
 //! random programs, and the DXIL validator on folded containers. Ported tests: see NOTICE.md.
 
@@ -532,7 +532,7 @@ fn validate(what: &str, container: &[u8]) {
         Ok(mut v) => v
             .validate(&mut container.to_vec())
             .unwrap_or_else(|e| panic!("DXIL validation, {what}: {e}")),
-        Err(e) if std::env::var_os("BOGDY_DXIL").is_some() => panic!("BOGDY_DXIL: {e}"),
+        Err(e) if std::env::var_os("SUSPECT_DXIL").is_some() => panic!("SUSPECT_DXIL: {e}"),
         Err(_) => {}
     }
 }
@@ -620,7 +620,7 @@ fn mesh_fold_gating_conflicts_and_safety_preconditions() {
             &[zero, zero, zero],
         );
     }
-    // `BOGDY_MESH_EXACT=report` and `verify` add the counts with atomics.
+    // `SUSPECT_MESH_EXACT=report` and `verify` add the counts with atomics.
     let mut bad_atomic = make_mesh(128, 1, false, false, false, false, false);
     {
         let b = bad_atomic.entry;
@@ -672,7 +672,7 @@ fn mesh_fold_gating_conflicts_and_safety_preconditions() {
 }
 
 /// The DYN case: a uniform diamond before the lanes part, counts made after a branch on the
-/// thread's index (as `BOGDY_MESH_EXACT=1` places them), rounds by the counts.
+/// thread's index (as `SUSPECT_MESH_EXACT=1` places them), rounds by the counts.
 fn dynamic_counts_mesh(complete: bool) -> Shader {
     let mut s = mesh_shell(128, 1);
     let i32t = s.t.i32;
@@ -1118,7 +1118,7 @@ fn mesh_fold_refuses_counts_an_early_return_can_skip() {
 /// A random mesh program as the lowering makes them: a prologue of branches on values the
 /// same in every lane, then branches on the thread's index, early outs, reads, the count call
 /// early or late (constant or read), and outputs at the thread's index, some behind the
-/// counts as `BOGDY_MESH_EXACT=1` guards them.
+/// counts as `SUSPECT_MESH_EXACT=1` guards them.
 struct Gen {
     s: Shader,
     rng: u64,

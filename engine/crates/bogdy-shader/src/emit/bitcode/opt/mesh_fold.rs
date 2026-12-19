@@ -1,4 +1,4 @@
-//! `BOGDY_MESH_FOLD` (`emit::passes101::mesh_fold`): on a host of 32-lane waves, a mesh program
+//! `SUSPECT_MESH_FOLD` (`emit::passes101::mesh_fold`): on a host of 32-lane waves, a mesh program
 //! of `32 * passes` threads (64, 96 or 128) whose lanes never meet runs as one wave of 32 that
 //! loops: round `k` runs thread `lane + 32 * k` of the group, as host wave `k` ran it. Ported
 //! code: see NOTICE.md.
@@ -663,8 +663,10 @@ impl Module {
         let cleanup = passes & (DEAD | FOLD | LOADS);
         let merge_mask = cleanup & (FOLD | LOADS);
         if merge_mask != 0 {
+            // VODKA 0.7.2 (60e4ffd): `merge` takes the program's optimization settings.
+            let cfg = self.opt_config_for(passes, crate::emit::by_hash::current_opt_profile());
             for _ in 0..4 {
-                let mut changed = self.merge(merge_mask);
+                let mut changed = self.merge(merge_mask, cfg);
                 if cleanup & FOLD != 0 {
                     changed |= self.prune();
                 }

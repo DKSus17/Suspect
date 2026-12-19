@@ -76,7 +76,7 @@ pub fn make(mut p: Plan, rounds: usize) -> Result<Plan, String> {
     if p.variants[0].set == p.variants[1].set && p.variants[0].engine == p.variants[1].engine {
         return Err("bench_same".into());
     }
-    if p.variants.iter().any(|v| v.set.iter().any(|(k, x)| !k.starts_with("BOGDY_") || x.len() > 64 || !x.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)))) {
+    if p.variants.iter().any(|v| v.set.iter().any(|(k, x)| !k.starts_with("SUSPECT_") || x.len() > 64 || !x.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)))) {
         return Err("bench_variants".into());
     }
     p.order = if p.order == "ab" { "ab" } else { "abba" }.into();
@@ -267,7 +267,7 @@ mod tests {
     use crate::home::scratch::Scratch;
 
     fn plan(order: &str, rounds: usize) -> Plan {
-        let b = Variant { name: "B".into(), set: [("BOGDY_NV_FEED_QUEUES".to_string(), "1".to_string())].into(), ..Variant::default() };
+        let b = Variant { name: "B".into(), set: [("SUSPECT_NV_FEED_QUEUES".to_string(), "1".to_string())].into(), ..Variant::default() };
         make(Plan { variants: vec![Variant { name: "A".into(), ..Variant::default() }, b], order: order.into(), length_s: 60.0, ..Plan::default() }, rounds).unwrap()
     }
     fn fill(p: &mut Plan, fps: &[f64]) {
@@ -306,7 +306,7 @@ mod tests {
         assert!(make(Plan { variants: vec![v.clone(), v.clone()], ..Plan::default() }, 1).is_err());
         let named = Variant { name: "x".into(), ..v.clone() };
         assert_eq!(make(Plan { variants: vec![v.clone(), named], ..Plan::default() }, 1).unwrap_err(), "bench_same");
-        let odd = Variant { set: [("BOGDY_X".to_string(), "a;b".to_string())].into(), ..v.clone() };
+        let odd = Variant { set: [("SUSPECT_X".to_string(), "a;b".to_string())].into(), ..v.clone() };
         assert!(make(Plan { variants: vec![v, odd], ..Plan::default() }, 1).is_err());
     }
 

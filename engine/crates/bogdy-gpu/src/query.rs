@@ -213,7 +213,7 @@ impl OnList {
 struct Queries {
     /// Host query heaps and their mapped read-back buffers: the list's
     /// until its reset (repeated runs of one recording too), then given to
-    /// [`CHUNK_POOL`] with `BOGDY_QUERY_CHUNK_POOL`, else kept over resets.
+    /// [`CHUNK_POOL`] with `SUSPECT_QUERY_CHUNK_POOL`, else kept over resets.
     chunks: Vec<Chunk>,
     /// Slots taken since the reset, from the first chunk's first on.
     used: u32,
@@ -239,13 +239,13 @@ unsafe impl Send for Chunk {}
 const MAX_POOLED_CHUNKS: usize = 32;
 /// Chunks of host lists reset, for the next list to need one, so that no
 /// query heap and read-back buffer is made in the middle of a frame where
-/// one is idle (from VODKA 3f1f5ef). `BOGDY_QUERY_CHUNK_POOL`, default on;
+/// one is idle (from VODKA 3f1f5ef). `SUSPECT_QUERY_CHUNK_POOL`, default on;
 /// off, a list keeps its chunks over resets, as in 1.0.0.
 static CHUNK_POOL: ChunkPool<Chunk> = ChunkPool::new();
 
 fn pooled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    crate::perf_flags::env_bool(&ON, "BOGDY_QUERY_CHUNK_POOL", "occlusion query chunks shared by the lists through a pool")
+    crate::perf_flags::env_bool(&ON, "SUSPECT_QUERY_CHUNK_POOL", "occlusion query chunks shared by the lists through a pool")
 }
 
 struct ChunkPool<T> {
@@ -294,7 +294,7 @@ impl<T> ChunkPool<T> {
 }
 
 /// Before the title starts, the host device made: a few chunks made ahead
-/// (`BOGDY_QUERY_CHUNK_POOL`).
+/// (`SUSPECT_QUERY_CHUNK_POOL`).
 pub(crate) fn prewarm(count: usize) {
     if pooled() {
         CHUNK_POOL.prewarm(count, chunk);

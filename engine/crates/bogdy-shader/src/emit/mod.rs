@@ -96,6 +96,7 @@
 //!   shaders and draws triangle lists with the title's own vertex counts.
 //!   It binds nothing.
 
+mod abi;
 mod alike;
 mod bary_gs;
 mod bitcode;
@@ -117,6 +118,11 @@ mod fixture_log;
 #[cfg(feature = "host")]
 pub mod host;
 mod interphigh;
+pub mod key;
+pub use key::{
+    EffectiveSettings, TranslatorFacts, effective_settings, set_translator_facts,
+    settings_generation, settings_hash, signature_of,
+};
 mod lower;
 mod made;
 mod meshexact;
@@ -137,16 +143,25 @@ use crate::native::{HwStage, NativeProgram, RootType};
 use crate::{ShaderError, io, ir, resource, structure};
 
 pub use sampler::StaticSampler;
-pub use lower::{host_float_bits, host_max_wave, host_uses_wave32, set_host_max_wave, host_nvidia, set_host_nvidia};
+pub use lower::{
+    host_float_bits, host_max_wave, host_uses_wave32, set_host_max_wave, host_nvidia,
+    set_host_nvidia, promote_bindings_enabled, root_budget_guard, with_promote_cbvs_disabled,
+};
 pub use lower::{coherent_views_enabled, host_is_intel, lds_join, set_host_intel};
+pub use lower::{bvh_fences_enabled, heap_first_lane_enabled, host_is_amd, host_is_rdna2, set_host_amd, set_host_rdna2};
 pub use rect::rect_list_gs;
 pub use bary_gs::{barycentric_gs, reads_emulated_barycentrics};
 pub use lower::{EMULATED_BARYCENTRICS, EMULATED_CORNER, barycentrics_emulated, set_emulate_barycentrics};
 pub use lower::{INTEL_COMMITTED_GUARD, INTEL_LDS_WAVE_FENCE, intel_forms};
 pub use shader::{
-    BYTES_IN_HEAP, CONSTANTS_IN_HEAP, CONSTANTS_REACH, MEMORY_FAULTS, MEMORY_PAGES, ROOT_CBV_SPACE, SAMPLER_SPACE, SLOT_FAULTS, SLOT_MEMORY, SHIFT_STRUCTURE, SLOT_SHIFTS, SLOT_STRIDES,
-    SLOT_STRIDES_COUNT, SLOT_TABLES, USER_DATA_SPACE, USER_GROUP_BASE, USER_MEMORY_BASE, USER_QUAD_MASK, USER_ZERO,
-    USER_VIEW_ADDRESS, USER_VIEW_BIAS, VIEW_INTEGER, VIEW_SIGNED, VIEW_STRIDE_BITS, heap_view_slot, set_view_heap_limit, set_view_title_limit, view_heap_limit, view_title_limit,
+    BYTES_IN_HEAP, CONSTANTS_IN_HEAP, CONSTANTS_REACH, MEMORY_FAULTS, MEMORY_PAGES,
+    PROMOTED_CBV_BASE, PROMOTED_SRV_BASE, PROMOTED_TABLE_SRV_SPACE, ROOT_CBV_SPACE,
+    SAMPLER_SPACE, SHIFT_PACK_SHIFT, SLOT_FAULTS, SLOT_MEMORY, SHIFT_STRUCTURE, SLOT_SHIFTS,
+    SLOT_STRIDES, SLOT_STRIDES_COUNT, SLOT_TABLES, TABLE_SLOT_MASK,
+    USER_DATA_SPACE, USER_GROUP_BASE, USER_MEMORY_BASE, USER_PROMOTED_SRV_SHIFTS,
+    USER_QUAD_MASK, USER_ZERO, USER_VIEW_ADDRESS, USER_VIEW_BIAS, VIEW_INTEGER, VIEW_SIGNED,
+    VIEW_STRIDE_BITS, heap_view_slot, set_view_heap_limit, set_view_title_limit,
+    view_heap_limit, view_title_limit,
 };
 pub use shader::{LOOP_REPORT_ENTRIES, loop_report_read, loop_report_slot};
 pub use meshexact::{MeshExact, mesh_exact, mesh_exact_setting, summary as mesh_exact_summary};
@@ -162,13 +177,13 @@ pub use shader::{MESH_REPORT_BUCKETS, MESH_REPORT_DWORDS, mesh_report_cell, mesh
 /// The loop limit without an override: 2^20.
 pub const DEFAULT_LOOP_LIMIT: u32 = lower::LOOP_LIMIT;
 
-/// `BOGDY_CMP_SAMPLER_FIX` (off by default on an NVIDIA host): a static sampler a program compares with gets the
+/// `SUSPECT_CMP_SAMPLER_FIX` (off by default on an NVIDIA host): a static sampler a program compares with gets the
 /// comparison reduction in place of its own (`(filter & !0x180) | 0x80`);
 /// off, the comparison bit is ORed in as before, which turns a minimum
 /// (0x100) sampler into a maximum one (0x180). `0` turns it off, `1` on.
 fn cmp_sampler_fix() -> bool {
     static ENV: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
-    let asked = *ENV.get_or_init(|| match std::env::var("BOGDY_CMP_SAMPLER_FIX").ok().as_deref().map(str::trim) {
+    let asked = *ENV.get_or_init(|| match std::env::var("SUSPECT_CMP_SAMPLER_FIX").ok().as_deref().map(str::trim) {
         Some("0") => Some(false),
         Some("1") => Some(true),
         _ => None,
@@ -194,7 +209,7 @@ fn comparison_filter_replaces_the_reduction_only_when_fixed() {
 /// The iteration count after which a translated loop is left, per lane and
 /// per entry into the loop: [`DEFAULT_LOOP_LIMIT`].
 ///
-/// With the `diagnostics` feature, `BOGDY_SHADER_LOOP_LIMIT` (decimal or
+/// With the `diagnostics` feature, `SUSPECT_SHADER_LOOP_LIMIT` (decimal or
 /// `0x` hex, at least 1) sets it instead. A loop that hits the limit in
 /// every lane of a full-screen pass still runs for seconds (2^20 times a
 /// 4K screen is about 10^13 iterations); a much lower limit shows whether
@@ -204,7 +219,7 @@ pub fn loop_limit() -> u32 {
     static LIMIT: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *LIMIT.get_or_init(|| {
         if cfg!(feature = "diagnostics") {
-            parse_loop_limit(std::env::var("BOGDY_SHADER_LOOP_LIMIT").ok().as_deref())
+            parse_loop_limit(std::env::var("SUSPECT_SHADER_LOOP_LIMIT").ok().as_deref())
         } else {
             lower::LOOP_LIMIT
         }
@@ -212,7 +227,7 @@ pub fn loop_limit() -> u32 {
 }
 
 /// Whether a lane stopped by the iteration limit ([`loop_limit`]) says so:
-/// with the `diagnostics` feature and `BOGDY_LOOP_REPORT` set (not `0`),
+/// with the `diagnostics` feature and `SUSPECT_LOOP_REPORT` set (not `0`),
 /// the back edge that stops it stores the program's hash and the loop
 /// header's console offset into the host's report buffer
 /// ([`loop_report_slot`], `shader::Shader::report_loop`), and the host says
@@ -226,7 +241,7 @@ pub fn loop_limit() -> u32 {
 pub fn loop_report() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        cfg!(feature = "diagnostics") && std::env::var_os("BOGDY_LOOP_REPORT").is_some_and(|v| v != "0")
+        cfg!(feature = "diagnostics") && std::env::var_os("SUSPECT_LOOP_REPORT").is_some_and(|v| v != "0")
     })
 }
 
@@ -239,8 +254,53 @@ const FAST_MUL_LEGACY: u32 = 256;
 /// emulations.
 pub(crate) const FAST_FP: u32 = 512;
 
+/// In a program with a float class check, keep the exact legacy multiply
+/// only where a class check, an ordered or unordered compare, or a strict
+/// output can read the product (its backward cone), and take the host
+/// multiply elsewhere as programs without a check do.
+pub(crate) const CLASS_CONE_MUL: u32 = 16384;
+
+static RX_9000: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+// VGLALALA, vodka-rdna #76. Keep v0.7.0's default pass mask on the
+// reported RX 9070 and 9060 families. Don't infer it for unknown PCI IDs.
+fn rx_9000_device(vendor: u32, device: u32) -> bool {
+    vendor == 0x1002 && matches!(device, 0x7550 | 0x7590)
+}
+
+/// Record the selected adapter before preparation or gameplay creates a cache key.
+pub fn set_host_rx_9000(vendor: u32, device: u32) -> bool {
+    let selected = rx_9000_device(vendor, device);
+    RX_9000.store(selected, std::sync::atomic::Ordering::Relaxed);
+    key::settings_changed();
+    selected
+}
+
+pub fn host_rx_9000() -> bool {
+    RX_9000.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// An explicit `1`/`on`/`true` or `0`/`off`/`false` of a lighting switch; anything else is no answer.
+fn lighting_override(value: Option<&str>) -> Option<bool> {
+    match value?.trim() {
+        s if s == "1" || s.eq_ignore_ascii_case("on") || s.eq_ignore_ascii_case("true") => Some(true),
+        s if s == "0" || s.eq_ignore_ascii_case("off") || s.eq_ignore_ascii_case("false") => Some(false),
+        _ => None,
+    }
+}
+
+/// `SUSPECT_CLASSIFIER_UINT`: whether the classifiers use R32_UINT for packed tile flags. On for AMD
+/// hosts only by default (it loses tiled shadows on some NVIDIA cards). No form of this edition's
+/// translator reads it; it is part of the translation's identity (`key`).
+pub fn classifier_uint() -> bool {
+    static ASKED: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    ASKED
+        .get_or_init(|| lighting_override(std::env::var("SUSPECT_CLASSIFIER_UINT").ok().as_deref()))
+        .unwrap_or_else(host_is_amd)
+}
+
 /// The lowering and clean-up passes that run before DXIL is written.
-/// `BOGDY_SHADER_OPT`:
+/// `SUSPECT_SHADER_OPT`:
 /// - unset: every pass.
 /// - `0`: disable all optional passes.
 /// - a number (decimal or `0x` hex): those passes; 1 dead code, 2 constants
@@ -267,12 +327,12 @@ pub(crate) const FAST_FP: u32 = 512;
 /// does).
 pub fn shader_opt() -> u32 {
     static PASSES: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-    *PASSES.get_or_init(|| shader_passes(std::env::var("BOGDY_SHADER_OPT").ok().as_deref()))
+    *PASSES.get_or_init(|| shader_passes(std::env::var("SUSPECT_SHADER_OPT").ok().as_deref()))
 }
 
-/// `BOGDY_SHADER_OPT`'s value; every pass when it is unset or unreadable.
+/// `SUSPECT_SHADER_OPT`'s value; every pass when it is unset or unreadable.
 fn shader_passes(value: Option<&str>) -> u32 {
-    let all = bitcode::opt::ALL | FAST_MUL_LEGACY | FAST_FP;
+    let all = bitcode::opt::ALL | FAST_MUL_LEGACY | FAST_FP | CLASS_CONE_MUL;
     let parsed = value
         .map(str::trim)
         .and_then(|v| match v.strip_prefix("0x") {
@@ -306,7 +366,7 @@ fn fast_fp_is_on_by_default_and_can_be_disabled() {
     assert_eq!(parse_shader_opt(Some("511")) & FAST_FP, 0);
 }
 
-/// `BOGDY_SHADER_LOOP_LIMIT`'s value; the default when it is unset,
+/// `SUSPECT_SHADER_LOOP_LIMIT`'s value; the default when it is unset,
 /// unreadable or 0.
 fn parse_loop_limit(value: Option<&str>) -> u32 {
     let parsed = value
@@ -370,7 +430,7 @@ pub struct HostShader {
     /// A console wave64 compute program run as two host waves of 32 that meet at a group
     /// barrier around its LDS accesses (`lower::Lower::split_lds`): the meetings made, and
     /// those left out where no LDS write can lie since the halves last met
-    /// (`lower::lds_left_out`; with `BOGDY_LDS_JOIN` also between writes of one constant fill and
+    /// (`lower::lds_left_out`; with `SUSPECT_LDS_JOIN` also between writes of one constant fill and
     /// at constant addresses apart, `lower::lds_join`). Zero for every other program.
     pub lds_meetings: [u32; 2],
     /// The tables' constant views the program reads, each one it loads from
@@ -392,11 +452,62 @@ pub struct HostShader {
     /// lie in place of a view ([`BYTES_IN_HEAP`]): the program makes only
     /// raw handles of it, which take the dword either way, or none.
     pub slot_views: Vec<(u8, u32)>,
+    /// Static table-bound constant buffers promoted to native root CBVs
+    /// (`b<b_reg>` in [`ROOT_CBV_SPACE`]): `(b_reg, table_root_slot, table_entry_index)`.
+    pub promoted_cbvs: Vec<(u8, u8, u32)>,
+    /// Static read-only constant-offset table buffer SRVs promoted to native root
+    /// SRVs (`t<t_reg>` in [`ROOT_CBV_SPACE`]):
+    /// `(t_reg, table_root_slot, table_entry_index, max_bytes)`.
+    pub promoted_srvs: Vec<(u8, u8, u32, u32)>,
+    /// Static read-only table SRVs (dynamic-offset raw buffers and textures/typed buffers)
+    /// promoted to 1-DWORD native root descriptor tables (`t<t_reg>` in
+    /// [`PROMOTED_TABLE_SRV_SPACE`]):
+    /// `(t_reg, table_root_slot, table_entry_index, dxil_shape)` where `dxil_shape` is
+    /// `1,2,4,5,6,7,10,11` with bit `0x80` set for unsigned-integer typed views.
+    pub promoted_table_srvs: Vec<(u8, u8, u32, u8)>,
+    /// How many of [`Self::promoted_table_srvs`], counted from its end, share
+    /// one root descriptor table (a *bundle*, `SUSPECT_BUNDLE_TABLE_SRVS`).
+    pub promoted_bundle: u8,
+    /// Sampler tables bound as root descriptor tables (`s<s_reg>..` in
+    /// [`PROMOTED_TABLE_SRV_SPACE`], `SUSPECT_PROMOTE_SAMPLERS`):
+    /// `(first_s_reg, table_root_slot, first_entry, count)`.
+    pub promoted_samplers: Vec<(u8, u8, u32, u8)>,
+    /// Static table UAVs promoted to a 1-DWORD root descriptor table
+    /// (`u<u_reg>` in [`PROMOTED_TABLE_SRV_SPACE`], `SUSPECT_PROMOTE_TABLE_UAVS`):
+    /// `(u_reg, table_root_slot, table_entry_index, dxil_shape)`.
+    pub promoted_table_uavs: Vec<(u8, u8, u32, u8)>,
+    /// Number of planned raw table SRVs (`t0..t(base-1)`) ahead of any promoted
+    /// raw table UAVs in `USER_PROMOTED_SRV_SHIFTS`.
+    pub raw_uav_shift_base: u8,
+    /// True when non-heap [`SLOT_TABLES`] words pack `(shift >> 2)` in bits
+    /// `28..29` (`SHIFT_PACK_SHIFT`).
+    pub packed_shifts: bool,
 }
 
 /// The entry of [`HostShader::slot_views`] that stands for every entry of
 /// its table.
 pub const EVERY_ENTRY: u32 = u32::MAX;
+
+/// The most DWORDs a D3D12 root signature holds.
+pub const ROOT_SIGNATURE_DWORDS: u32 = 64;
+
+/// The most root-signature DWORDs one stage's parameters may take while it
+/// carries promoted bindings (`SUSPECT_ROOT_BUDGET_GUARD`).
+pub fn stage_root_cap(stage: HwStage) -> u32 {
+    match stage {
+        HwStage::Cs => ROOT_SIGNATURE_DWORDS,
+        HwStage::Ps => 36,
+        _ => 28,
+    }
+}
+
+/// The root-signature DWORDs of one stage's parameters as `bogdy-gpu`
+/// declares them (`pipeline/host.rs`).
+pub fn root_dwords_of(user_dwords: u32, root_cbvs: &[u8], root_srvs: &[u8], root_uavs: &[u8], tables: u32) -> u32 {
+    let srvs: u32 = root_srvs.iter().map(|&s| if s == SLOT_TABLES { 1 } else { 2 }).sum();
+    let uavs: u32 = root_uavs.iter().map(|&s| if s < 64 { 1 } else { 2 }).sum();
+    user_dwords + 2 * root_cbvs.len() as u32 + srvs + uavs + tables
+}
 
 impl HostShader {
     /// Size of the user-data buffer the shader declares, in dwords (a
@@ -410,6 +521,58 @@ impl HostShader {
             .unwrap_or(0);
         n.next_multiple_of(4)
     }
+
+    /// The root-signature DWORDs this stage's parameters take ([`root_dwords_of`]).
+    pub fn root_dwords(&self) -> u32 {
+        root_dwords_of(
+            self.user_data_dwords(),
+            &self.root_cbvs,
+            &self.root_srvs,
+            &self.root_uavs,
+            promoted_tables_of(
+                self.promoted_table_srvs.len(),
+                self.promoted_bundle,
+                self.promoted_samplers.len(),
+                self.promoted_table_uavs.len(),
+            ),
+        )
+    }
+
+    /// The entries of [`Self::promoted_table_srvs`] that have a root
+    /// descriptor table each, and those of the bundle ([`Self::promoted_bundle`]).
+    pub fn table_srv_split(&self) -> (&[(u8, u8, u32, u8)], &[(u8, u8, u32, u8)]) {
+        let n = self.promoted_table_srvs.len();
+        let bundled = bundle_len(n, self.promoted_bundle);
+        self.promoted_table_srvs.split_at(n - bundled)
+    }
+
+    /// The bundle's range: its first register and its descriptor count.
+    pub fn bundle_range(&self) -> Option<(u8, u8)> {
+        let (_, bundled) = self.table_srv_split();
+        let (first, last) = (bundled.first()?.0, bundled.last()?.0);
+        Some((first, last.checked_sub(first)?.checked_add(1)?))
+    }
+
+    /// Whether any binding of the stage was promoted out of its tables.
+    pub fn has_promotions(&self) -> bool {
+        !(self.promoted_cbvs.is_empty()
+            && self.promoted_srvs.is_empty()
+            && self.promoted_table_srvs.is_empty()
+            && self.promoted_samplers.is_empty()
+            && self.promoted_table_uavs.is_empty())
+    }
+}
+
+/// How many of `n` promoted table SRVs a bundle of `bundle` holds.
+pub fn bundle_len(n: usize, bundle: u8) -> usize {
+    let b = usize::from(bundle).min(n);
+    if b >= 2 { b } else { 0 }
+}
+
+/// The root descriptor tables the promoted bindings take, a DWORD each.
+pub fn promoted_tables_of(table_srvs: usize, bundle: u8, samplers: usize, table_uavs: usize) -> u32 {
+    let bundled = bundle_len(table_srvs, bundle);
+    (table_srvs - bundled + usize::from(bundled != 0) + samplers + usize::from(table_uavs != 0)) as u32
 }
 
 /// One dword of user data and the root parameter that fills it.
@@ -445,6 +608,44 @@ pub fn translate(container: &[u8]) -> Result<HostShader, ShaderError> {
         }
     }
     translate_built(&c, &native, &p)
+}
+
+/// A pixel variant paired only with a reduced mesh output signature.
+/// Preserve the normal and quad variants' original interpolation and ABI.
+pub fn link_pixel(original: &[u8], quad: bool, lean: bool) -> Result<HostShader, ShaderError> {
+    lower::with_linked_pixel(|| {
+        let emit = || if quad { translate_quad_masked(original) } else { translate(original) };
+        if lean { with_promote_cbvs_disabled(emit) } else { emit() }
+    })
+}
+
+/// Oversized mesh stages cache a depth-only form. A color pipeline must
+/// link these against its actual pixel signature before PSO creation. Keep
+/// the same root ABI and never infer reachability from a shader hash.
+pub fn link_mesh(
+    original: &[u8], cached: &[u8], pixel: &[u8], lean: bool,
+) -> Result<Option<HostShader>, ShaderError> {
+    let element_count = |bytes: &[u8]| -> Result<u32, ShaderError> {
+        let c = Container::parse(bytes)?;
+        c.part(FourCC::OSG1).map_or(Ok(0), |part| crate::dxbc::u32_at(part.data, 0))
+    };
+    if element_count(original)? <= element_count(cached)? {
+        return Ok(None);
+    }
+    let ps = Container::parse(pixel)?;
+    let mut inputs = Vec::new();
+    if let Some(part) = ps.part(FourCC::ISG1) {
+        inputs = signature(part.data)?;
+        let base = crate::dxbc::u32_at(part.data, 4)? as usize;
+        for (i, input) in inputs.iter_mut().enumerate() {
+            input.usage = part.data.get(base + 32 * i + 25)
+                .ok_or(ShaderError::Malformed("missing pixel usage"))? >> input.col;
+        }
+    }
+    lower::with_mesh_inputs(inputs, || {
+        let emit = || translate(original);
+        if lean { with_promote_cbvs_disabled(emit) } else { emit() }
+    }).map(Some)
 }
 
 /// [`translate`] of a pixel program's container, as the variant that takes the
@@ -495,8 +696,21 @@ pub fn quad_mask_ps(first: &[u8]) -> Result<HostShader, ShaderError> {
         half_accesses: 0,
         constant_reads: Vec::new(),
         slot_views: Vec::new(),
+        promoted_cbvs: Vec::new(),
+        promoted_srvs: Vec::new(),
+        promoted_table_srvs: Vec::new(),
+        promoted_bundle: 0,
+        promoted_samplers: Vec::new(),
+        promoted_table_uavs: Vec::new(),
+        raw_uav_shift_base: 0,
+        packed_shifts: false,
         lds_meetings: [0; 2],
     })
+}
+
+/// The stage selected by the normal translator, before lowering or substitution.
+pub fn translation_stage(container: &[u8]) -> Result<HwStage, ShaderError> {
+    Ok(translated_program(&Container::parse(container)?)?.stage)
 }
 
 /// The program of `c` that [`translate`] translates: its vertex, pixel, compute or mesh
@@ -552,9 +766,13 @@ fn translate_built(c: &Container, native: &NativeProgram, p: &ir::Program) -> Re
 
 /// Whether killed pixels leave at the kill rather than go on with their quad. Off by default,
 /// on by default on Intel hosts, where Intel's compiler crashed making pipelines with the
-/// other form (an Arc B580). `BOGDY_NO_LIVE_QUADS`: `1` on, `0` off, whatever the host.
+/// other form (an Arc B580), and on AMD hosts (as VODKA's: the form the AMD policy of
+/// [`kills_go_on_key`] builds on). `SUSPECT_NO_LIVE_QUADS`: `1` on, `0` off, whatever the host.
 pub fn no_live_quads() -> bool {
-    no_live_quads_for(std::env::var("BOGDY_NO_LIVE_QUADS").ok().as_deref(), lower::host_is_intel())
+    no_live_quads_for(
+        std::env::var("SUSPECT_NO_LIVE_QUADS").ok().as_deref(),
+        lower::host_is_intel() || lower::host_is_amd(),
+    )
 }
 
 /// [`no_live_quads`] of the switch as set.
@@ -577,6 +795,231 @@ fn live_quads_stay_unless_the_switch_or_an_intel_host_says_otherwise() {
         assert!(no_live_quads_for(Some(" 1 "), intel));
         assert!(!no_live_quads_for(Some("0"), intel));
     }
+}
+
+/// [from bogdy #3535] `SUSPECT_KILLS_GO_ON`: of the pixel programs [`no_live_quads`] takes, those
+/// translated with every lane going on past the kill, the killed ones until the export
+/// ([`lower::with_kills_going_on`]), instead of with the killed lanes leaving at the kill.
+/// `0`, `all`, `rdna-exclusions` or a list of program hashes ([`read_kills_go_on`]). Unset, it takes every such
+/// program except host exclusions on AMD beyond RDNA 2 ([`kills_go_on_default`]); on another card it
+/// takes none, whatever it says ([`kills_go_on_takes`]). `0` gives the translations from
+/// before this form: the switch to set where the form removes the device.
+///
+/// With the killed lanes leaving at the kill, the lanes beside them lose their quad partners:
+/// the level of detail of a texture sampled past the kill is undefined there, which shows as
+/// thin stair-stepped outlines above tree canopies (bogdy #3027). In this form a lane that goes
+/// on keeps its partners, and as in the other form no lane reads the live bits of its quad
+/// (`isHelperLane`, quad reads) and none leaves at the kill: the two things the first form
+/// does where AMD's Windows driver removed the device (bogdy #353).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum KillsGoOn {
+    /// Not set, or not readable: host default minus its program exclusions.
+    ByHost,
+    /// Keep the host policy except on five reported AMD driver hangs.
+    RdnaExclusions,
+    /// `0`, `off`, `none`, `false`, `no`.
+    None,
+    /// `1`, `on`, `all`, `true`, `yes`, also as one entry of a list (`all,<hash>`).
+    All,
+    /// A list of program hashes (16 hex digits each, `0x` before them allowed, by commas), in order.
+    Named(Vec<u64>),
+}
+
+/// The words for every program and for none, as `SUSPECT_KILLS_GO_ON` takes them (case aside).
+const KILLS_GO_ON_ALL: [&str; 5] = ["1", "on", "all", "true", "yes"];
+const KILLS_GO_ON_NONE: [&str; 5] = ["0", "off", "none", "false", "no"];
+
+// VGLALALA, vodka-rdna #63 (v1.3.3, retained in v1.4.0). Keep this
+// diagnostic opt-in until the driver and foliage comparisons are complete.
+#[allow(dead_code)]
+const RDNA_DISCARD_PROGRAMS: [u64; 5] = [
+    0x35df_f737_5942_8365,
+    0x43fc_2af1_f709_20f1,
+    0x59b1_ba49_4f18_c894,
+    0xb375_6505_5f2f_7d3b,
+    0xc10e_7d95_d826_6d2a,
+];
+
+/// [`KillsGoOn`] of a `SUSPECT_KILLS_GO_ON` value, and the entries of a list that are no program
+/// hash and no word for every program, as written (for the log, [`kills_go_on_unread`]).
+fn read_kills_go_on(value: Option<&str>) -> (KillsGoOn, Vec<String>) {
+    let v = value.map(str::trim).unwrap_or_default();
+    let word = v.to_ascii_lowercase();
+    if word.is_empty() {
+        return (KillsGoOn::ByHost, Vec::new());
+    }
+    if word == "rdna-exclusions" {
+        return (KillsGoOn::RdnaExclusions, Vec::new());
+    }
+    if KILLS_GO_ON_NONE.contains(&word.as_str()) {
+        return (KillsGoOn::None, Vec::new());
+    }
+    if KILLS_GO_ON_ALL.contains(&word.as_str()) {
+        return (KillsGoOn::All, Vec::new());
+    }
+    let hash = |h: &str| {
+        let digits = h.strip_prefix("0x").or_else(|| h.strip_prefix("0X")).unwrap_or(h);
+        (digits.len() == 16).then(|| u64::from_str_radix(digits, 16).ok()).flatten()
+    };
+    let (mut named, mut unread, mut all) = (Vec::new(), Vec::new(), false);
+    for entry in v.split(',').map(str::trim).filter(|h| !h.is_empty()) {
+        if KILLS_GO_ON_ALL.contains(&entry.to_ascii_lowercase().as_str()) {
+            all = true;
+        } else if let Some(h) = hash(entry) {
+            named.push(h);
+        } else {
+            unread.push(entry.to_owned());
+        }
+    }
+    let asked = if all {
+        // Every program: the hashes beside it name some of them.
+        KillsGoOn::All
+    } else if named.is_empty() || !unread.is_empty() {
+        // An entry that is no hash: as not set, so the host keeps its default.
+        KillsGoOn::ByHost
+    } else {
+        named.sort_unstable();
+        named.dedup();
+        KillsGoOn::Named(named)
+    };
+    (asked, unread)
+}
+
+// Keep tests of the codegen switches local to the lowering thread.
+#[cfg(test)]
+thread_local! {
+    static TEST_FACTS: std::cell::Cell<Option<TranslatorFacts>> = const { std::cell::Cell::new(None) };
+}
+
+fn translator_facts() -> TranslatorFacts {
+    #[cfg(test)]
+    if let Some(facts) = TEST_FACTS.get() {
+        return facts;
+    }
+    key::translator_facts()
+}
+
+#[cfg(test)]
+fn with_facts<T>(facts: TranslatorFacts, run: impl FnOnce() -> T) -> T {
+    struct Restore(Option<TranslatorFacts>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            TEST_FACTS.set(self.0);
+        }
+    }
+    let _restore = Restore(TEST_FACTS.replace(Some(facts)));
+    run()
+}
+
+impl KillsGoOn {
+    /// Whether the pixel program `hash` has every lane go on past its kills, where `default`
+    /// is what unset says ([`kills_go_on_default`]).
+    #[allow(dead_code)]
+    fn takes(&self, default: bool, hash: u64) -> bool {
+        match self {
+            KillsGoOn::ByHost => default && !translator_facts().kill_exclusions.contains(&hash),
+            KillsGoOn::RdnaExclusions => default && !RDNA_DISCARD_PROGRAMS.contains(&hash),
+            KillsGoOn::None => false,
+            KillsGoOn::All => true,
+            KillsGoOn::Named(named) => named.binary_search(&hash).is_ok(),
+        }
+    }
+
+    /// What the translation cache keys: nothing when no program is taken.
+    fn key(&self, default: bool) -> Option<String> {
+        match self {
+            KillsGoOn::ByHost => default.then(|| {
+                let mut excluded = translator_facts().kill_exclusions.to_vec();
+                if excluded.is_empty() {
+                    return "all".to_owned();
+                }
+                excluded.sort_unstable();
+                excluded.dedup();
+                let list = excluded.iter().map(|h| format!("{h:016x}")).collect::<Vec<_>>().join(",");
+                format!("all-but:{list}")
+            }),
+            KillsGoOn::RdnaExclusions => default.then(|| "rdna-exclusions".to_owned()),
+            KillsGoOn::None => None,
+            KillsGoOn::All => Some("all".to_owned()),
+            KillsGoOn::Named(named) => {
+                Some(named.iter().map(|h| format!("{h:016x}")).collect::<Vec<_>>().join(","))
+            }
+        }
+    }
+}
+
+fn kills_go_on_read() -> &'static (KillsGoOn, Vec<String>) {
+    static ASKED: std::sync::OnceLock<(KillsGoOn, Vec<String>)> = std::sync::OnceLock::new();
+    ASKED.get_or_init(|| read_kills_go_on(std::env::var("SUSPECT_KILLS_GO_ON").ok().as_deref()))
+}
+
+fn kills_go_on() -> &'static KillsGoOn {
+    &kills_go_on_read().0
+}
+
+/// Whether `asked` (`SUSPECT_KILLS_GO_ON`) takes the pixel program `hash`: only on an AMD card
+/// (`host`), where unset it says `default` ([`kills_go_on_default`]). The form stands in for
+/// the first one, which that host cannot run; another host runs the first form and keeps it,
+/// whatever the switch says.
+#[allow(dead_code)] // (the AMD form that asks is not in this edition: only the key reads the switch)
+fn kills_go_on_takes(asked: &KillsGoOn, host: bool, default: bool, hash: u64) -> bool {
+    host && asked.takes(default, hash)
+}
+
+/// Whether `SUSPECT_KILLS_GO_ON` unset takes programs on this host ([`kills_go_on_default_for`]).
+/// The host's vendor and family are read at each call (`set_host_amd`, `set_host_rdna2`, when
+/// the host device is made), not kept.
+fn kills_go_on_default() -> bool {
+    kills_go_on_default_for(lower::host_is_amd(), lower::host_is_rdna2())
+}
+
+/// [`kills_go_on_default`] of a host by its vendor and whether it is an RX 6000 card: on for
+/// AMD cards but those. The AMD build that shipped the form (SousaTrashBin's
+/// v1.2.4-amd-full-3) left it off on RDNA 2, where it is not confirmed; there
+/// `SUSPECT_KILLS_GO_ON=all` asks for it.
+fn kills_go_on_default_for(is_amd: bool, rdna2: bool) -> bool {
+    is_amd && !rdna2
+}
+
+/// Whether the PCI device id `device` of an AMD (`0x1002`) adapter is an RDNA 2 card (RX 6000,
+/// discrete), by the ranges Linux's `amdgpu` lists for its chips: Navi 21 (`0x73A0`-`0x73BF`),
+/// Navi 22 (`0x73C0`-`0x73DF`), Navi 23 (`0x73E0`-`0x73FF`) and Navi 24 (`0x7420`-`0x743F`).
+/// The RX 7600M XT (`0x73F0`, Navi 33) is an RDNA 3 exception inside the Navi 23 range.
+/// The RDNA 2 graphics of APUs (Van Gogh, Rembrandt, Raphael, Mendocino) are not counted.
+pub fn rdna2_device(device: u32) -> bool {
+    device != 0x73F0 && matches!(device, 0x73A0..=0x73FF | 0x7420..=0x743F)
+}
+
+/// The entries of `SUSPECT_KILLS_GO_ON` that were not read (no program hash, no word for every
+/// program), as written: for the log, which this crate does not write.
+pub fn kills_go_on_unread() -> &'static [String] {
+    &kills_go_on_read().1
+}
+
+/// `SUSPECT_KILLS_GO_ON` as it comes out on this host, for the translation cache's key and the
+/// log: `all`, `all-but:<hashes>`, `rdna-exclusions`, a list of hashes, or nothing where it changes
+/// no translation ([`kills_go_on_key_of`]), so the keys of the hosts and runs it changes
+/// nothing for stay as they were.
+pub fn kills_go_on_key() -> Option<String> {
+    kills_go_on_key_of(no_live_quads(), kills_go_on(), lower::host_is_amd(), kills_go_on_default())
+}
+
+/// [`kills_go_on_key`] of the switches as read (`no_live`: [`no_live_quads`], `asked`:
+/// `SUSPECT_KILLS_GO_ON`) on a host (`host`: an AMD card; `default`: [`kills_go_on_default`]).
+/// The form is for programs [`no_live_quads`] takes ([`translate_built`]), so the key has
+/// nothing of the switch where it takes none of them: with `0`, on another card
+/// ([`kills_go_on_elsewhere`]), with `SUSPECT_NO_LIVE_QUADS` off, and unset on an RX 6000 card.
+fn kills_go_on_key_of(no_live: bool, asked: &KillsGoOn, host: bool, default: bool) -> Option<String> {
+    if !host || !no_live {
+        return None;
+    }
+    asked.key(default)
+}
+
+/// `SUSPECT_KILLS_GO_ON` as set on a host that does not take it (no AMD card): for the log, so
+/// that a switch that changes nothing there says so.
+pub fn kills_go_on_elsewhere() -> Option<String> {
+    (!lower::host_is_amd()).then(|| kills_go_on().key(false)).flatten()
 }
 
 thread_local! {
@@ -655,11 +1098,11 @@ pub fn emit(
     res: &resource::Resources,
 ) -> Result<HostShader, ShaderError> {
     let _zone = bogdy_tracy::zone!("shader: emit");
-    // `BOGDY_INTERP_HIGH_HALF` (report or 1): the program's f16 interpolations counted once.
+    // `SUSPECT_INTERP_HIGH_HALF` (report or 1): the program's f16 interpolations counted once.
     if interphigh::interp_high_half() != interphigh::InterpHigh::Off {
         interphigh::scan(by_hash::hash(c), native.stage, p);
     }
-    // `BOGDY_F16_NATIVE` (report or 1): the narrowings of the form that stands, counted once.
+    // `SUSPECT_F16_NATIVE` (report or 1): the narrowings of the form that stands, counted once.
     f16native::begin();
     let gone = by_hash::stripped_gone(c);
     let loops_open = by_hash::loops_open(c);
@@ -1325,12 +1768,12 @@ fn widen_loop(
 
 /// The bits of a corner's vertex index in a mesh primitive export. The hardware's export
 /// gives each corner ten bits: a 9-bit index and above it the corner's edge flag (bits 9,
-/// 19 and 29), which is no part of the index. `BOGDY_MESH_EDGE_FLAGS=1` reads it so;
+/// 19 and 29), which is no part of the index. `SUSPECT_MESH_EDGE_FLAGS=1` reads it so;
 /// without it all ten bits are taken as the index, and a primitive with an edge flag set
 /// names a vertex past the declared count and is culled.
 fn corner_index_mask() -> u32 {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if *ON.get_or_init(|| std::env::var_os("BOGDY_MESH_EDGE_FLAGS").is_some_and(|v| v == "1")) {
+    if *ON.get_or_init(|| std::env::var_os("SUSPECT_MESH_EDGE_FLAGS").is_some_and(|v| v == "1")) {
         0x1FF
     } else {
         0x3FF
@@ -1488,6 +1931,14 @@ fn emit_program(
         lds_meetings: l.lds_meetings,
         constant_reads: l.constant_reads,
         slot_views: l.slot_views,
+        promoted_cbvs: l.promoted_cbvs,
+        promoted_srvs: l.promoted_srvs,
+        promoted_table_srvs: l.promoted_table_srvs,
+        promoted_bundle: l.promoted_bundle,
+        promoted_samplers: l.promoted_samplers,
+        promoted_table_uavs: l.promoted_table_uavs,
+        raw_uav_shift_base: l.raw_uav_shift_base,
+        packed_shifts: l.packed_shifts,
     };
     Ok((
         Form {
@@ -1643,6 +2094,188 @@ fn signature(part: &[u8]) -> Result<Vec<container::SigElement>, ShaderError> {
 }
 
 #[cfg(test)]
+mod kills_go_on_tests {
+    use super::{KillsGoOn, kills_go_on_default_for, kills_go_on_key_of, kills_go_on_takes, rdna2_device, read_kills_go_on};
+
+    const A: u64 = 0xc10e_7d95_d826_6d2a;
+    const B: u64 = 0x43fc_2af1_f709_20f1;
+
+    #[test]
+    fn by_host_exclusions_match_the_key_and_leave_explicit_choices_alone() {
+        const GLASS: u64 = 0xc5d4_ff74_b695_d1f2;
+        super::with_facts(super::TranslatorFacts {
+            kill_exclusions: &[GLASS, 7, GLASS],
+            ..Default::default()
+        }, || {
+            for value in [None, Some("bad")] {
+                let (asked, unread) = read_kills_go_on(value);
+                assert_eq!(unread.is_empty(), value.is_none());
+                assert!(!kills_go_on_takes(&asked, true, true, GLASS));
+                assert!(kills_go_on_takes(&asked, true, true, A));
+                assert_eq!(asked.key(true).as_deref(), Some("all-but:0000000000000007,c5d4ff74b695d1f2"));
+                assert_eq!(kills_go_on_key_of(false, &asked, true, true), None);
+                assert_eq!(kills_go_on_key_of(true, &asked, true, false), None);
+            }
+            for value in ["all", "c5d4ff74b695d1f2", "rdna-exclusions"] {
+                let asked = read_kills_go_on(Some(value)).0;
+                assert!(kills_go_on_takes(&asked, true, true, GLASS));
+                assert_eq!(asked.key(true).as_deref(), Some(value));
+            }
+            assert!(!KillsGoOn::None.takes(true, GLASS));
+        });
+    }
+
+    #[test]
+    fn rdna_exclusions_only_change_the_five_programs_on_an_enabled_amd_host() {
+        let (policy, unread) = read_kills_go_on(Some(" RDNA-exclusions "));
+        assert!(unread.is_empty());
+        assert_eq!(policy, KillsGoOn::RdnaExclusions);
+        for hash in super::RDNA_DISCARD_PROGRAMS {
+            assert!(kills_go_on_takes(&KillsGoOn::ByHost, true, true, hash));
+            assert!(!kills_go_on_takes(&policy, true, true, hash));
+            assert!(kills_go_on_takes(&KillsGoOn::All, true, true, hash));
+            assert!(kills_go_on_takes(&KillsGoOn::Named(vec![hash]), true, true, hash));
+        }
+        let other = A + 1;
+        assert!(kills_go_on_takes(&policy, true, true, other));
+        assert!(!kills_go_on_takes(&policy, true, false, other));
+        assert!(!kills_go_on_takes(&policy, false, true, other));
+        assert_eq!(kills_go_on_key_of(true, &policy, true, true).as_deref(), Some("rdna-exclusions"));
+        assert_eq!(kills_go_on_key_of(false, &policy, true, true), None);
+        assert_eq!(kills_go_on_key_of(true, &policy, false, true), None);
+        assert_eq!(kills_go_on_key_of(true, &policy, true, false), None);
+    }
+
+    /// `SUSPECT_KILLS_GO_ON` unset takes every program on an AMD host (but an RX 6000 one), and
+    /// the cache keys `all` there. `0` and its other words take none and are in no key, so a
+    /// run with them is translated as before the form. A list takes the programs it names.
+    #[test]
+    fn kills_go_on_is_an_amd_hosts_default_and_zero_turns_it_off() {
+        for unset in [None, Some(""), Some("  ")] {
+            let (asked, unread) = read_kills_go_on(unset);
+            assert_eq!(asked, KillsGoOn::ByHost, "{unset:?}");
+            assert!(unread.is_empty(), "{unset:?}");
+            assert!(kills_go_on_takes(&asked, true, true, A) && kills_go_on_takes(&asked, true, true, B), "{unset:?}");
+            assert_eq!(asked.key(true).as_deref(), Some("all"), "{unset:?}");
+        }
+        for off in ["0", "off", " NONE ", "false", "no"] {
+            let (asked, unread) = read_kills_go_on(Some(off));
+            assert_eq!(asked, KillsGoOn::None, "{off:?}");
+            assert!(unread.is_empty(), "{off:?}");
+            for (host, default) in [(false, false), (true, false), (true, true)] {
+                assert!(
+                    !kills_go_on_takes(&asked, host, default, A) && !kills_go_on_takes(&asked, host, default, B),
+                    "{off:?} host={host} default={default}"
+                );
+                assert_eq!(asked.key(default), None, "{off:?} default={default}");
+            }
+        }
+        let (asked, _) = read_kills_go_on(Some("0xC10E7D95D8266D2A"));
+        assert_eq!(asked, KillsGoOn::Named(vec![A]));
+        assert!(kills_go_on_takes(&asked, true, true, A) && !kills_go_on_takes(&asked, true, true, B));
+        let (asked, _) = read_kills_go_on(Some(" C10E7D95D8266D2A , 0x43fc2af1f70920f1,c10e7d95d8266d2a,"));
+        assert_eq!(asked, KillsGoOn::Named(vec![B, A]));
+        for all in ["1", "on", "All", " YES ", "all,c10e7d95d8266d2a", "yes,0x43fc2af1f70920f1"] {
+            assert_eq!(read_kills_go_on(Some(all)).0, KillsGoOn::All, "{all:?}");
+        }
+    }
+
+    /// `SUSPECT_KILLS_GO_ON` picks among the programs `SUSPECT_NO_LIVE_QUADS` takes. Where that takes
+    /// none (`SUSPECT_NO_LIVE_QUADS=0`) no translation changes with it, so the cache's key has
+    /// nothing of it, unset or set: setting it there translates no shader again. Where
+    /// `SUSPECT_NO_LIVE_QUADS` is on, the key is the switch as read.
+    #[test]
+    fn kills_go_on_is_in_no_key_where_no_live_quads_takes_no_program() {
+        let read = |value: Option<&str>| read_kills_go_on(value).0;
+        let key = |no_live: bool, value: Option<&str>, host: bool| kills_go_on_key_of(no_live, &read(value), host, host);
+        for value in [None, Some("all"), Some("0"), Some("c10e7d95d8266d2a"), Some("of")] {
+            assert_eq!(key(false, value, true), None, "{value:?}");
+        }
+        assert_eq!(key(true, None, true).as_deref(), Some("all"));
+        assert_eq!(key(true, Some("all"), true).as_deref(), Some("all"));
+        assert_eq!(key(true, Some("0"), true), None);
+        let list = key(true, Some("c10e7d95d8266d2a,0x43FC2AF1F70920F1"), true);
+        assert_eq!(list.as_deref(), Some("43fc2af1f70920f1,c10e7d95d8266d2a"));
+        for value in [None, Some("all"), Some("c10e7d95d8266d2a")] {
+            assert_eq!(key(true, value, false), None, "{value:?}");
+        }
+    }
+
+    /// On an RX 6000 card (RDNA 2) the form is not confirmed: unset takes no program there and
+    /// the cache's key has nothing of it, so the translations are the ones from before the form.
+    /// Asked for there (`all`, a list), it is taken as on another AMD card.
+    #[test]
+    fn kills_go_on_is_off_on_rdna2_unless_asked_for() {
+        let read = |value: Option<&str>| read_kills_go_on(value).0;
+        assert!(kills_go_on_default_for(true, false));
+        assert!(!kills_go_on_default_for(true, true));
+        assert!(!kills_go_on_default_for(false, false) && !kills_go_on_default_for(false, true));
+        let default = kills_go_on_default_for(true, true);
+        let key = |value: Option<&str>| kills_go_on_key_of(true, &read(value), true, default);
+        for value in [None, Some(""), Some("0"), Some("of")] {
+            assert_eq!(key(value), None, "{value:?}");
+            assert!(!kills_go_on_takes(&read(value), true, default, A), "{value:?}");
+        }
+        assert_eq!(key(Some("all")).as_deref(), Some("all"));
+        assert_eq!(key(Some("1")).as_deref(), Some("all"));
+        assert_eq!(key(Some("c10e7d95d8266d2a")).as_deref(), Some("c10e7d95d8266d2a"));
+        // What the key says is what is taken.
+        for (value, takes) in [(None, false), (Some("0"), false), (Some("all"), true), (Some("c10e7d95d8266d2a"), true)] {
+            assert_eq!(kills_go_on_takes(&read(value), true, default, A), takes, "{value:?}");
+            assert_eq!(key(value).is_some(), takes, "{value:?}");
+        }
+        assert!(!kills_go_on_takes(&read(Some("c10e7d95d8266d2a")), true, default, B));
+    }
+
+    /// `SUSPECT_KILLS_GO_ON` is for an AMD card: on another host it takes no program, unset and
+    /// `all` included, so the translations of that host are the ones it has without the form.
+    #[test]
+    fn kills_go_on_takes_programs_on_an_amd_host_only() {
+        for value in [None, Some("all"), Some("1"), Some("c10e7d95d8266d2a"), Some("all,c10e7d95d8266d2a")] {
+            let (asked, _) = read_kills_go_on(value);
+            assert!(kills_go_on_takes(&asked, true, true, A), "{value:?}");
+            for default in [false, true] {
+                assert!(
+                    !kills_go_on_takes(&asked, false, default, A) && !kills_go_on_takes(&asked, false, default, B),
+                    "{value:?}"
+                );
+            }
+        }
+    }
+
+    /// A value of `SUSPECT_KILLS_GO_ON` with an entry that is no hash (a mistyped `off` too) is
+    /// read as unset, so an AMD host keeps its default, and the entry is named as written for
+    /// the log: the mistake is not passed over in silence.
+    #[test]
+    fn kills_go_on_names_the_entries_it_did_not_read() {
+        for (value, entry) in [("of", "of"), ("c10e7d95d8266d2a, XYZ", "XYZ"), ("c10e7d95", "c10e7d95")] {
+            let (asked, unread) = read_kills_go_on(Some(value));
+            assert_eq!(asked, KillsGoOn::ByHost, "{value:?}");
+            assert_eq!(unread, [entry], "{value:?}");
+            assert!(kills_go_on_takes(&asked, true, true, A) && !kills_go_on_takes(&asked, false, true, A), "{value:?}");
+        }
+        let (asked, unread) = read_kills_go_on(Some("all,Junk"));
+        assert_eq!(asked, KillsGoOn::All);
+        assert_eq!(unread, ["Junk"]);
+    }
+
+    /// RX 6000 cards by their device ids, and the cards beside them that are not.
+    #[test]
+    fn rdna2_cards_are_told_by_device_id() {
+        // RX 6950 XT, 6900 XT, 6800 (Navi 21); 6700 XT (Navi 22); 6600 XT, 6600 (Navi 23);
+        // 6500 XT, 6400 (Navi 24); the ends of the ranges.
+        for rdna2 in [0x73A5, 0x73BF, 0x73AB, 0x73DF, 0x73FF, 0x73EF, 0x743F, 0x7422, 0x73A0, 0x7420] {
+            assert!(rdna2_device(rdna2), "{rdna2:#06x}");
+        }
+        // RX 5700 XT (RDNA 1), 7900 XTX, 7800 XT, 7600 (RDNA 3), 9070 XT (RDNA 4), Raphael's
+        // graphics; the ids just outside the ranges.
+        for other in [0x731F, 0x744C, 0x747E, 0x7480, 0x73F0, 0x7550, 0x164E, 0x739F, 0x7400, 0x741F, 0x7440] {
+            assert!(!rdna2_device(other), "{other:#06x}");
+        }
+    }
+}
+
+#[cfg(test)]
 mod paired_retry_tests {
     use super::*;
 
@@ -1664,6 +2297,14 @@ mod paired_retry_tests {
             lds_meetings: [0; 2],
             constant_reads: Vec::new(),
             slot_views: Vec::new(),
+            promoted_cbvs: Vec::new(),
+            promoted_srvs: Vec::new(),
+            promoted_table_srvs: Vec::new(),
+            promoted_bundle: 0,
+            promoted_samplers: Vec::new(),
+            promoted_table_uavs: Vec::new(),
+            raw_uav_shift_base: 0,
+            packed_shifts: false,
         }
     }
 

@@ -770,7 +770,7 @@ mod tests {
     const MODES: [Mode; 3] = [Mode::Compact, Mode::Advanced, Mode::Developer];
 
     fn written(name: &str, scene: &Scene, scale: f32) {
-        if let Ok(dir) = std::env::var("BOGDY_UI_SNAPSHOT") {
+        if let Ok(dir) = std::env::var("SUSPECT_UI_SNAPSHOT") {
             let path = std::path::Path::new(&dir).join(format!("f9-{name}-{}.png", bogdy_core::i18n::language()));
             std::fs::write(path, super::super::super::scene::snapshot(scene, scale)).unwrap();
         }
@@ -800,13 +800,13 @@ mod tests {
         Some((out, s))
     }
 
-    /// The panels with made-up figures; with `BOGDY_UI_SNAPSHOT` (a folder)
+    /// The panels with made-up figures; with `SUSPECT_UI_SNAPSHOT` (a folder)
     /// also written there, alone and on a whole 720p and 1080p output. They
     /// fit a 1080p screen at the usual size.
     #[test]
     fn snapshots_of_the_monitor_fit_the_screen() {
         // The language is the whole process's: only for a run of this test alone.
-        if let Ok(language) = std::env::var("BOGDY_UI_SNAPSHOT_LANGUAGE") {
+        if let Ok(language) = std::env::var("SUSPECT_UI_SNAPSHOT_LANGUAGE") {
             bogdy_core::i18n::set_language(Some(&language));
         }
         let outputs = |name: &str, scene: &Scene| {

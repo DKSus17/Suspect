@@ -1,6 +1,6 @@
 //! Bounded per-thread lookup adapted from Bud-Open (upstream #1279,
 //! 1b3a83d589b9) via ka1qux/clancy-bogdy 072268e50d1a. Opt in with
-//! `BOGDY_TEXTURE_AT_CACHE=1`.
+//! `SUSPECT_TEXTURE_AT_CACHE=1`.
 //!
 //! Only [`super::PLACED_TEXTURES`] qualifies. Its first reference stays in
 //! the append-only table for the run. We borrow that same identity, without
@@ -22,7 +22,7 @@ fn requested(raw: Option<&str>) -> bool {
 
 pub(super) fn enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| requested(std::env::var("BOGDY_TEXTURE_AT_CACHE").ok().as_deref()))
+    *ON.get_or_init(|| requested(std::env::var("SUSPECT_TEXTURE_AT_CACHE").ok().as_deref()))
 }
 
 type Entries = FastMap<(u64, [u32; 14]), This>;

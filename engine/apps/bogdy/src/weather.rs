@@ -8,7 +8,7 @@
 //! at runtime from the title's own loaded in-memory `SetEntry` / `CycleEntry` /
 //! `DayPattern` tables — no title data tables or asset strings are embedded.
 //!
-//! Opt-in: the fixes are installed only when `BOGDY_WEATHER_FIX=1` and this
+//! Opt-in: the fixes are installed only when `SUSPECT_WEATHER_FIX=1` and this
 //! build has a weather hook table (`bogdy_game::hooks::Hooks::weather`). They
 //! are not installed, and no state of theirs is armed, otherwise.
 
@@ -33,6 +33,10 @@ struct At {
 }
 
 static AT: OnceLock<At> = OnceLock::new();
+
+pub fn installed() -> bool {
+    AT.get().is_some()
+}
 
 fn at() -> &'static At {
     AT.get().expect("weather hooks installed before title runs")
@@ -946,6 +950,8 @@ extern "system" fn hook_update_dynamic() {
     let orig: extern "system" fn() =
         unsafe { std::mem::transmute(ORIG_UPDATE_DYNAMIC.load(Ordering::Acquire)) };
     orig();
+    // SAFETY: still on the title thread, immediately after its dynamic update.
+    unsafe { crate::rain::tick() };
 
     unsafe {
         if !weather_tables_ready(t) {
@@ -1084,7 +1090,7 @@ extern "system" fn hook_update_dynamic() {
 // Installation
 // ---------------------------------------------------------------------------
 
-/// Whether `BOGDY_WEATHER_FIX` asks for the fixes: opt-in, only when it is `1` or `on`
+/// Whether `SUSPECT_WEATHER_FIX` asks for the fixes: opt-in, only when it is `1` or `on`
 /// (the F10 row "Dynamic weather fix" gives `on`).
 ///
 /// The fixes patch a module of the title in memory and arm a season sync and a
@@ -1095,7 +1101,7 @@ fn parse_enabled(value: Option<&str>) -> bool {
 
 fn env_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| parse_enabled(bogdy_core::switches::var("BOGDY_WEATHER_FIX").as_deref()))
+    *ON.get_or_init(|| parse_enabled(bogdy_core::switches::var("SUSPECT_WEATHER_FIX").as_deref()))
 }
 
 /// Atomically places the 1 byte patch + 10 detours; if ANY site fails to patch
@@ -1155,7 +1161,7 @@ unsafe fn restore_code_bytes(target: usize, orig: &[u8]) {
 /// Call before the title runs.
 pub fn install(blake3_hex: &str, base: usize) {
     if !env_enabled() {
-        tracing::debug!("weather: not installed (BOGDY_WEATHER_FIX=1 installs the fixes)");
+        tracing::debug!("weather: not installed (SUSPECT_WEATHER_FIX=1 installs the fixes)");
         return;
     }
     let Some(w) = bogdy_game::hooks::hooks(blake3_hex).and_then(|h| h.weather) else {

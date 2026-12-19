@@ -143,6 +143,8 @@ fn resource_compiler() -> Option<std::path::PathBuf> {
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=build_support/shader_output.rs");
+    // The PGO training build's flusher (src/run.rs), turned on by a rustc flag.
+    println!("cargo::rustc-check-cfg=cfg(suspect_pgo_flush)");
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
         println!("cargo:rustc-link-arg-bins=/EXPORT:D3D12SDKVersion,DATA");
         println!("cargo:rustc-link-arg-bins=/EXPORT:D3D12SDKPath,DATA");
@@ -155,14 +157,14 @@ fn main() {
     build_id();
 }
 
-/// Embeds `BOGDY_BUILD_ID` (set by a release build to the commit and a
+/// Embeds `SUSPECT_BUILD_ID` (set by a release build to the commit and a
 /// per-build nonce; `dev` otherwise) as `BUILD_ID` in `main.rs`. The
 /// release script looks for that exact text in the executable it packages,
 /// so it cannot ship an executable left over from an earlier build.
 fn build_id() {
-    println!("cargo:rerun-if-env-changed=BOGDY_BUILD_ID");
-    let id = std::env::var("BOGDY_BUILD_ID").ok().filter(|v| !v.is_empty());
-    println!("cargo:rustc-env=BOGDY_BUILD_ID={}", id.as_deref().unwrap_or("dev"));
+    println!("cargo:rerun-if-env-changed=SUSPECT_BUILD_ID");
+    let id = std::env::var("SUSPECT_BUILD_ID").ok().filter(|v| !v.is_empty());
+    println!("cargo:rustc-env=SUSPECT_BUILD_ID={}", id.as_deref().unwrap_or("dev"));
 }
 
 /// A replacement's stage names and dxc's target profiles.
@@ -327,7 +329,7 @@ fn replacements() {
         else {
             continue;
         };
-        if !matches!(kind, "hlsl" | "views" | "interface") {
+        if !matches!(kind, "hlsl" | "views" | "interface" | "cbvs" | "srvs" | "tsrvs" | "tuavs") {
             continue;
         }
         let Some(profile) = profile(name) else {

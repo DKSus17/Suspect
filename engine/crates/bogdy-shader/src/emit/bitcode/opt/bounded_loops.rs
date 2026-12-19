@@ -1,4 +1,4 @@
-//! The iteration guard of a loop proved to end before it (`BOGDY_BOUNDED_LOOPS`, off by default:
+//! The iteration guard of a loop proved to end before it (`SUSPECT_BOUNDED_LOOPS`, off by default:
 //! [`crate::emit::passes101::bounded_loops`]). Ported code: see NOTICE.md.
 //!
 //! The lowering counts the iterations of every loop whose end it cannot see (`lower.rs`

@@ -34,7 +34,7 @@
 //! lane's write). A group of several console waves shares its memory between host waves that
 //! would meet at no barrier: refused.
 //!
-//! With `shared` ([`Module::pair_lanes_sharing`], `BOGDY_WHOLE_WAVES_101`) a group of several
+//! With `shared` ([`Module::pair_lanes_sharing`], `SUSPECT_WHOLE_WAVES_101`) a group of several
 //! console waves keeps its group memory and barriers under the same rules. Each host wave then
 //! is one console wave (its 64 lanes, numbered from the counter), and what a console wave
 //! shares with another goes through group memory between barriers, as on the console: a
@@ -1213,7 +1213,7 @@ mod tests {
         assert_eq!(m.pair_lanes(None), Err(OTHER_MEMORY));
     }
 
-    /// (By default: `BOGDY_WHOLE_WAVES_101` pairs it, see `shared_tests`.)
+    /// (By default: `SUSPECT_WHOLE_WAVES_101` pairs it, see `shared_tests`.)
     #[test]
     fn group_memory_in_a_group_of_several_console_waves_is_refused() {
         let mut s = through_group_memory(128, BOTH);
@@ -1263,7 +1263,7 @@ mod tests {
     }
 }
 
-/// `BOGDY_WHOLE_WAVES_101`: lane pairs for a group of several console waves with group memory
+/// `SUSPECT_WHOLE_WAVES_101`: lane pairs for a group of several console waves with group memory
 /// of its own ([`Module::pair_lanes_sharing`], `Shader::pair_lanes` with the switch on), and
 /// returning group memory atomics in per-lane branches. Ported code: see NOTICE.md.
 #[cfg(test)]

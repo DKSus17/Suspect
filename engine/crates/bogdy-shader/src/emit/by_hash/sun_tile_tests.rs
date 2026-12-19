@@ -65,7 +65,7 @@ fn both_edits_are_keyed_in_order_without_lds_or_unrelated_changes() {
     assert_eq!(lds_rule(LEN, FNV), None);
 
     // Check the actual process setting used by both postfx and the shader cache.
-    let enabled = std::env::var("BOGDY_SUN_TILE_PACK").ok().as_deref() == Some("1");
+    let enabled = std::env::var("SUSPECT_SUN_TILE_PACK").ok().as_deref() == Some("1");
     assert_eq!(
         code_rules_for(LEN, FNV).count(),
         if enabled { 2 } else { 0 }

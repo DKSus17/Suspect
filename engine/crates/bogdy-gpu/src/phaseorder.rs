@@ -6,7 +6,7 @@
 //! The pass brings the memory those views read up to date when the list that
 //! took it is *submitted*. The title submits its recording threads' tasks by
 //! their number, so a task started ahead of its turn
-//! (`BOGDY_PHASES_LONG_FIRST`, `apps/bogdy` `subrender/longfirst.rs`) that
+//! (`SUSPECT_PHASES_LONG_FIRST`, `apps/bogdy` `subrender/longfirst.rs`) that
 //! took the pass would leave every list of a lower number that reads such a
 //! buffer with the memory of the frame before. So:
 //!
@@ -209,7 +209,7 @@ impl Gate {
 
     /// As [`Gate::take`], but a pass another list is making is not waited
     /// for: [`Turn::Busy`], and the asking list owes it at its close, where it
-    /// calls [`Gate::take`] (`BOGDY_HEAP_PASS_DEFER_WAIT`; after VODKA 976bcc1,
+    /// calls [`Gate::take`] (`SUSPECT_HEAP_PASS_DEFER_WAIT`; after VODKA 976bcc1,
     /// NOTICE.md).
     pub(crate) fn try_take(&self, frame: u64) -> Turn<'_> {
         note(|n| n.asked = true);
@@ -416,7 +416,7 @@ mod tests {
         assert!(TASK.get().is_none());
     }
 
-    // The pass owed instead of waited for (BOGDY_HEAP_PASS_DEFER_WAIT), after VODKA 976bcc1's tests.
+    // The pass owed instead of waited for (SUSPECT_HEAP_PASS_DEFER_WAIT), after VODKA 976bcc1's tests.
 
     #[test]
     fn a_pass_being_made_is_owed_not_waited_for() {

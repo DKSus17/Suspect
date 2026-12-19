@@ -67,7 +67,7 @@ pub(crate) struct Counts {
 pub(crate) static COUNTS: Counts = Counts { lines: [const { Line::new() }; N] };
 
 impl Counts {
-    /// Global tables (`BOGDY_LOCK_SHARD`): a frame's first bind that took a lock.
+    /// Global tables (`SUSPECT_LOCK_SHARD`): a frame's first bind that took a lock.
     #[inline]
     pub(crate) fn table_locked(&self) {
         self.lines[TABLE_LOCKED].add(1);
@@ -78,7 +78,7 @@ impl Counts {
         self.lines[TABLE_WAITED].add(1);
         self.lines[TABLE_WAIT_US].add(waited.as_micros() as u64);
     }
-    /// The title's lock (`BOGDY_TTAS_SPINFIX`): an acquisition that found
+    /// The title's lock (`SUSPECT_TTAS_SPINFIX`): an acquisition that found
     /// it held, the spins it made, and whether it went to the title's wait.
     #[inline]
     pub(crate) fn lock_contended(&self, spins: u32, slow_wait: bool) {
@@ -102,12 +102,12 @@ impl Counts {
     pub(crate) fn heap_fell_back(&self) {
         self.lines[HEAP_FALLBACKS].add(1);
     }
-    /// The job workers' wake (`BOGDY_JOB_FUTEX`), counted only when it woke
+    /// The job workers' wake (`SUSPECT_JOB_FUTEX`), counted only when it woke
     /// someone (a system call follows anyway): the workers claimed, those
     /// told by their event (the rest by their address), whether it was the
-    /// title's every-slot scan (a pool past 64 or `BOGDY_SYSDEP_EXACT_WAKE=0`),
+    /// title's every-slot scan (a pool past 64 or `SUSPECT_SYSDEP_EXACT_WAKE=0`),
     /// and the workers woken for queued work past the ask
-    /// (`BOGDY_SYSDEP_QUEUE_WAKE`).
+    /// (`SUSPECT_SYSDEP_QUEUE_WAKE`).
     #[inline]
     pub(crate) fn job_woke(&self, woken: u32, events: u64, fallback: bool, extra: u32) {
         if woken == 0 {

@@ -4,7 +4,7 @@
 //! recording time of the translator workers, and the waits of recording
 //! threads on shared locks. For A/B runs of the CPU switches: the same route
 //! with a switch on and off shows its effect in these numbers even on frames
-//! below the hitch threshold (`BOGDY_HITCH_MS`).
+//! below the hitch threshold (`SUSPECT_HITCH_MS`).
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -29,22 +29,22 @@ pub(crate) static ENTRY_BUSY: AtomicU64 = AtomicU64::new(0);
 /// until it finished (`crate::descriptor::read_record`).
 pub(crate) static RECORD_PARKS: AtomicU64 = AtomicU64::new(0);
 /// Deferred lists of state alone closed with nothing translated nor
-/// submitted (`crate::list::thin`, `BOGDY_THIN_SKIP_EMPTY`).
+/// submitted (`crate::list::thin`, `SUSPECT_THIN_SKIP_EMPTY`).
 pub(crate) static EMPTY_LISTS_SKIPPED: AtomicU64 = AtomicU64::new(0);
 /// Transient tables' lists found again in the draw states' cache, and those
-/// built (`crate::draw`, `BOGDY_TRANSIENT_TABLE_CACHE`).
+/// built (`crate::draw`, `SUSPECT_TRANSIENT_TABLE_CACHE`).
 pub(crate) static TRANSIENT_TABLES_FOUND: AtomicU64 = AtomicU64::new(0);
 pub(crate) static TRANSIENT_TABLES_BUILT: AtomicU64 = AtomicU64::new(0);
 /// Holds of a resource by a list's own views spared, the list holding it
-/// already (`crate::draw`, `BOGDY_HELD_DEDUP`).
+/// already (`crate::draw`, `SUSPECT_HELD_DEDUP`).
 pub(crate) static HELD_SPARED: AtomicU64 = AtomicU64::new(0);
 /// Pins of an object a deferred recording had pinned already, spared
-/// (`crate::list::thin`, `BOGDY_THIN_RETAIN_ONCE`; not counting repeats of
+/// (`crate::list::thin`, `SUSPECT_THIN_RETAIN_ONCE`; not counting repeats of
 /// the last object, which 1.0.0 spared too).
 pub(crate) static RETAINS_SPARED: AtomicU64 = AtomicU64::new(0);
 
 /// Binds of draws and dispatches timed (`crate::draw::State::bind`, with
-/// `BOGDY_CARD_TIMES` only): how many, and the nanoseconds of all of them, of
+/// `SUSPECT_CARD_TIMES` only): how many, and the nanoseconds of all of them, of
 /// the part before the stages (heaps, root signature, pipeline) and of the
 /// stages' tables' lists. The rest is the stages' root views, user data and
 /// title memory. Summed over every recording thread.
@@ -53,7 +53,61 @@ pub(crate) static BIND_NS: AtomicU64 = AtomicU64::new(0);
 pub(crate) static BIND_SETUP_NS: AtomicU64 = AtomicU64::new(0);
 pub(crate) static BIND_LISTS_NS: AtomicU64 = AtomicU64::new(0);
 
-/// The time of one bind, taken only with `BOGDY_CARD_TIMES` (two clock reads
+/// The submission thread's waits for deferred lists, split (`crate::list::thin::submitted`, with
+/// `SUSPECT_CARD_TIMES` only): microseconds closing the batch's lists, translating queued ones on
+/// the submission thread itself, asleep on a list a translator is still translating, and the
+/// rest; the lists translated there, the sleeps, and the submissions.
+pub(crate) static THIN_CLOSE_US: AtomicU64 = AtomicU64::new(0);
+pub(crate) static THIN_INLINE_US: AtomicU64 = AtomicU64::new(0);
+pub(crate) static THIN_SLEEP_US: AtomicU64 = AtomicU64::new(0);
+pub(crate) static THIN_OTHER_US: AtomicU64 = AtomicU64::new(0);
+pub(crate) static THIN_INLINE_LISTS: AtomicU64 = AtomicU64::new(0);
+pub(crate) static THIN_SLEEPS: AtomicU64 = AtomicU64::new(0);
+pub(crate) static THIN_SUBMITS: AtomicU64 = AtomicU64::new(0);
+/// Microseconds the list translators spent parked with nothing to take, summed over them, and how
+/// many there are (`crate::list::thin`, with `SUSPECT_CARD_TIMES` only). Little parked time while the
+/// submission thread sleeps on them: they are too few or not scheduled. Much: one long list is the
+/// tail.
+pub(crate) static TRANSLATOR_PARKED_US: AtomicU64 = AtomicU64::new(0);
+pub(crate) static TRANSLATORS: AtomicU64 = AtomicU64::new(0);
+
+/// What a wait of `total_us` holds besides its closing, inline and asleep parts (never below zero:
+/// the parts are read at other moments than the total).
+fn thin_rest(close_us: u64, inline_us: u64, sleep_us: u64, total_us: u64) -> u64 {
+    total_us.saturating_sub(close_us.saturating_add(inline_us).saturating_add(sleep_us))
+}
+
+/// The split of one submission's wait, in microseconds: closing, inline, asleep, all of it.
+pub(crate) fn note_thin(close_us: u64, inline_us: u64, sleep_us: u64, total_us: u64, inline_lists: u64, sleeps: u64) {
+    THIN_CLOSE_US.fetch_add(close_us, Ordering::Relaxed);
+    THIN_INLINE_US.fetch_add(inline_us, Ordering::Relaxed);
+    THIN_SLEEP_US.fetch_add(sleep_us, Ordering::Relaxed);
+    THIN_OTHER_US.fetch_add(thin_rest(close_us, inline_us, sleep_us, total_us), Ordering::Relaxed);
+    THIN_INLINE_LISTS.fetch_add(inline_lists, Ordering::Relaxed);
+    THIN_SLEEPS.fetch_add(sleeps, Ordering::Relaxed);
+    THIN_SUBMITS.fetch_add(1, Ordering::Relaxed);
+}
+
+/// What the deferred lists' waits were made of over `frames` frames, when they were timed.
+fn thin_line(frames: f64) {
+    let take = |c: &AtomicU64| c.swap(0, Ordering::Relaxed) as f64 / frames;
+    let submits = take(&THIN_SUBMITS);
+    let [close, inline, sleep, other] = [&THIN_CLOSE_US, &THIN_INLINE_US, &THIN_SLEEP_US, &THIN_OTHER_US].map(|c| take(c) / 1e3);
+    let (lists, sleeps) = (take(&THIN_INLINE_LISTS), take(&THIN_SLEEPS));
+    let parked = take(&TRANSLATOR_PARKED_US) / 1e3;
+    if submits == 0.0 {
+        return;
+    }
+    tracing::info!(
+        "deferred list waits a frame (SUSPECT_CARD_TIMES), on the submission thread in {submits:.1} submissions: closing \
+         {close:.2} ms, translating queued lists itself {inline:.2} ms ({lists:.1} lists), asleep on translators \
+         {sleep:.2} ms ({sleeps:.1} sleeps), other {other:.2} ms; translators parked with nothing to take {parked:.2} ms \
+         summed over {} threads",
+        TRANSLATORS.load(Ordering::Relaxed),
+    );
+}
+
+/// The time of one bind, taken only with `SUSPECT_CARD_TIMES` (two clock reads
 /// a draw and two more a stage that reads tables through lists).
 pub(crate) struct BindTimer(Option<std::time::Instant>);
 
@@ -119,7 +173,7 @@ fn bind_line(frames: f64) {
     }
     let [total_ms, setup_ms, lists_ms, rest_ms] = bind_parts(frames, total, setup, lists);
     tracing::info!(
-        "binds a frame (BOGDY_CARD_TIMES), summed over the recording threads: {:.0} draws and dispatches in \
+        "binds a frame (SUSPECT_CARD_TIMES), summed over the recording threads: {:.0} draws and dispatches in \
          {total_ms:.2} ms ({:.2} us each): heaps, root signature and pipeline {setup_ms:.2} ms, tables' lists \
          {lists_ms:.2} ms, root views, user data and title memory {rest_ms:.2} ms",
         binds as f64 / frames,
@@ -194,6 +248,7 @@ impl CpuWork {
         caches_line(n);
         more_line(n);
         bind_line(n);
+        thin_line(n);
     }
 }
 
@@ -261,6 +316,14 @@ mod tests {
         timer.lists(None);
         let timed = BindTimer(Some(std::time::Instant::now()));
         assert!(timed.mark().is_some());
+    }
+
+    #[test]
+    fn the_rest_of_a_thin_wait_is_never_below_zero() {
+        // Pure: the statics are shared with every test that writes a line.
+        assert_eq!(thin_rest(1_000, 2_000, 3_000, 10_000), 4_000);
+        assert_eq!(thin_rest(500, 500, 500, 1_000), 0);
+        assert_eq!(thin_rest(u64::MAX, 1, 1, 5), 0);
     }
 
     #[test]

@@ -41,7 +41,7 @@ fn within(value: u32, range: (u32, u32)) -> Option<u32> {
 /// The start's memory settings. "auto": the VRAM guard where the card needs it, which past 90% of
 /// the budget drops caches (textures kept in case they are needed again) and gives empty memory
 /// back until 85%; nothing the player sees is lowered. The engine decides it by the card's first
-/// budget (`BOGDY_NV_VRAM_GUARD=auto`: on under 10 GiB), so a card of 12 GB or more keeps its
+/// budget (`SUSPECT_NV_VRAM_GUARD=auto`: on under 10 GiB), so a card of 12 GB or more keeps its
 /// caches. "engine": nothing is sent. "custom": the player's values.
 pub fn plan(choice: &VramChoice) -> Plan {
     let mut p = Plan::default();
@@ -49,15 +49,15 @@ pub fn plan(choice: &VramChoice) -> Plan {
     match choice.profile.as_str() {
         "engine" => {}
         "custom" => {
-            set("BOGDY_NV_VRAM_GUARD", if choice.guard { "1" } else { "0" }.into());
+            set("SUSPECT_NV_VRAM_GUARD", if choice.guard { "1" } else { "0" }.into());
             if let Some(v) = within(choice.target_pct, TARGET_PCT) {
-                set("BOGDY_VRAM_TARGET_PCT", v.to_string());
+                set("SUSPECT_VRAM_TARGET_PCT", v.to_string());
             }
             if let Some(v) = within(choice.kept_mips_mb, KEPT_MIPS) {
-                set("BOGDY_KEPT_MIPS_MB", v.to_string());
+                set("SUSPECT_KEPT_MIPS_MB", v.to_string());
             }
             if let Some(v) = within(choice.inflate_cache_mb, INFLATE_CACHE) {
-                set("BOGDY_INFLATE_CACHE_MB", v.to_string());
+                set("SUSPECT_INFLATE_CACHE_MB", v.to_string());
             }
             for (flag, value, range) in [("--stream-budget", choice.stream_budget_mb, STREAM_BUDGET), ("--card-budget", choice.card_budget_mb, CARD_BUDGET)] {
                 if let Some(v) = within(value, range) {
@@ -65,7 +65,7 @@ pub fn plan(choice: &VramChoice) -> Plan {
                 }
             }
         }
-        _ => set("BOGDY_NV_VRAM_GUARD", "auto".into()),
+        _ => set("SUSPECT_NV_VRAM_GUARD", "auto".into()),
     }
     p
 }
@@ -175,15 +175,15 @@ mod tests {
     fn should_send_only_protections_in_auto_and_nothing_in_engine() {
         let mut c = VramChoice::default();
         // The engine's own rule decides the guard by the budget: on under 10 GiB, so not on a 24 GB card.
-        assert_eq!(plan(&c).env, [("BOGDY_NV_VRAM_GUARD".to_string(), "auto".to_string())]);
+        assert_eq!(plan(&c).env, [("SUSPECT_NV_VRAM_GUARD".to_string(), "auto".to_string())]);
         assert!(plan(&c).args.is_empty());
         c.profile = "engine".into();
         assert_eq!(plan(&c), Plan::default());
         c = VramChoice { profile: "custom".into(), guard: false, target_pct: 99, kept_mips_mb: 1, stream_budget_mb: 2500, card_budget_mb: 0, inflate_cache_mb: 512 };
         let p = plan(&c);
         assert_eq!(p.args, ["--stream-budget", "2500"]);
-        assert!(p.env.contains(&("BOGDY_VRAM_TARGET_PCT".into(), "95".into())) && p.env.contains(&("BOGDY_KEPT_MIPS_MB".into(), "128".into())));
-        assert!(p.env.contains(&("BOGDY_NV_VRAM_GUARD".into(), "0".into())));
+        assert!(p.env.contains(&("SUSPECT_VRAM_TARGET_PCT".into(), "95".into())) && p.env.contains(&("SUSPECT_KEPT_MIPS_MB".into(), "128".into())));
+        assert!(p.env.contains(&("SUSPECT_NV_VRAM_GUARD".into(), "0".into())));
     }
 
     fn pc(name: &str, vram_mb: u64, arch: Arch) -> Pc {

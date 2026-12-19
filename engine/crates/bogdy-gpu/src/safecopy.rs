@@ -186,7 +186,7 @@ std::arch::global_asm!(
     ".seh_endproc",
 );
 
-// The routines of 1.0.0 (`rep movs`), kept for `BOGDY_SAFECOPY_BOUNDED=0`.
+// The routines of 1.0.0 (`rep movs`), kept for `SUSPECT_SAFECOPY_BOUNDED=0`.
 #[cfg(target_arch = "x86_64")]
 std::arch::global_asm!(
     ".section .text,\"xr\"",
@@ -342,12 +342,12 @@ unsafe fn read_in_place(dst: *mut u8, src: *const u8, len: usize) -> u32 {
 
 /// Whether reads in place copy by bounded loads and stores and no AVX state
 /// under 64 bytes (from VODKA 8a34cee), or by the `rep movs` of 1.0.0
-/// (`BOGDY_SAFECOPY_BOUNDED=0`). The same bytes either way.
+/// (`SUSPECT_SAFECOPY_BOUNDED=0`). The same bytes either way.
 fn bounded() -> bool {
     static BOUNDED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     crate::perf_flags::env_bool(
         &BOUNDED,
-        "BOGDY_SAFECOPY_BOUNDED",
+        "SUSPECT_SAFECOPY_BOUNDED",
         "reads in place by bounded loads and stores instead of rep movs",
     )
 }
@@ -459,10 +459,8 @@ thread_local! {
     static STEP: std::cell::Cell<u8> = const { std::cell::Cell::new(NOT_STEP) };
 }
 
-/// While it lives, reads of title memory on this thread are a copy or
-/// fill step's ([`step`]). What the first read did is kept only in a
-/// diagnostics build, the only one that asks ([`Step::how`]); elsewhere the
-/// guard touches nothing (from VODKA 24c529a).
+/// Tracks a step's first read only for diagnostics. As in larpcity/larp#1260,
+/// keep the same zero-sized guard at call sites without touching TLS otherwise.
 pub(crate) struct Step(());
 
 impl Step {
@@ -560,8 +558,8 @@ pub(crate) fn steps_line(frames: f64) {
     }
 }
 
-/// Copies `len` bytes of title memory at `src` to `dst` with the routine's
-/// one instruction and nothing asked first: for a source the caller knows
+/// Copies `len` bytes of title memory at `src` to `dst` without asking first:
+/// for a source the caller knows
 /// committed (the fed heap's memory, `crate::heapfeed`, shown whole by the
 /// runtime's views when its card buffer was made, and reserved for the
 /// run), or for one that may be gone, where a failed read is the answer
@@ -743,5 +741,126 @@ mod bounded_tests {
         }
         // SAFETY: release our entire allocation once, after its final use.
         assert_ne!(unsafe { VirtualFree(base.cast(), 0, MEM_RELEASE) }, 0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn overlapping_tail_exact_0_to_260_and_page_boundaries() {
+        use windows_sys::Win32::System::Memory::{
+            MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_NOACCESS, PAGE_READWRITE, VirtualAlloc, VirtualFree, VirtualProtect,
+        };
+        const PAGE: usize = 4096;
+        let src: Vec<u8> = (0..2 * PAGE).map(|i| (i ^ (i >> 8)) as u8).collect();
+        let mut dst = [0xcc; PAGE + 66];
+        let mut expected = dst;
+        install();
+        for len in (0..=260).chain([PAGE - 1, PAGE, PAGE + 1]) {
+            for from in 0..32 {
+                for to in 1..=32 {
+                    let span = len + 65;
+                    expected[..span].fill(0xcc);
+                    expected[to..to + len].copy_from_slice(&src[from..from + len]);
+                    dst[..span].fill(0xcc);
+                    assert!(copy_known(src[from..].as_ptr(), dst[to..].as_mut_ptr(), len));
+                    assert_eq!(&dst[..span], &expected[..span], "{len} {from} {to}");
+                    if len >= 64 && std::arch::is_x86_feature_detected!("avx2") {
+                        // Cover the long SSE2 fallback even on AVX2 hosts.
+                        dst[..span].fill(0xcc);
+                        // SAFETY: same disjoint buffers and installed handler as above.
+                        assert_eq!(unsafe { bogdy_read_in_place(dst[to..].as_mut_ptr(), src[from..].as_ptr(), len) }, 0);
+                        assert_eq!(&dst[..span], &expected[..span], "SSE2 {len} {from} {to}");
+                    }
+                }
+            }
+        }
+        // SAFETY: allocate two readable pages and an inaccessible third page.
+        let base = unsafe { VirtualAlloc(std::ptr::null(), 3 * PAGE, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE) }.cast::<u8>();
+        assert!(!base.is_null());
+        let mut old = 0;
+        // SAFETY: initialize only the first two pages and protect the third.
+        unsafe {
+            std::ptr::copy_nonoverlapping(src.as_ptr(), base, src.len());
+            assert_ne!(VirtualProtect(base.add(src.len()).cast(), PAGE, PAGE_NOACCESS, &mut old), 0);
+        }
+        for len in (1..=260).chain([PAGE - 1, PAGE, PAGE + 1]) {
+            let offset = src.len() - len;
+            let start = base.wrapping_add(offset);
+            // The last byte faults, then a copy ending exactly at the page succeeds.
+            // SAFETY: the VEH is installed and dst has room even on partial failure.
+            assert_eq!(unsafe { read_in_place(dst.as_mut_ptr(), start.wrapping_add(1), len) }, 1);
+            assert!(copy_known(start, dst.as_mut_ptr(), len));
+            assert_eq!(&dst[..len], &src[offset..]);
+        }
+        // SAFETY: release our entire allocation once, after its final use.
+        assert_ne!(unsafe { VirtualFree(base.cast(), 0, MEM_RELEASE) }, 0);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn mapped_read_respects_remapping_and_retirement() {
+        // Use an aligned block of real memory so registration follows the
+        // same path as a distinct, non-aliased xmem view.
+        const BLOCK: usize = 64 << 10;
+        let bytes = vec![0x5au8; 2 * BLOCK];
+        let start = bytes.as_ptr().align_offset(BLOCK);
+        let src = bytes[start..].as_ptr();
+        let at = src as usize;
+        let mut dst = [0; 128];
+        crate::titleviews::title_memory_view(at, BLOCK, at, 0);
+        let guard = step();
+        assert!(read(src, dst.as_mut_ptr(), dst.len()));
+        assert_eq!(dst, [0x5a; 128]);
+        #[cfg(feature = "diagnostics")]
+        assert_eq!(guard.how(), how::VIEWS);
+        drop(guard);
+
+        dst.fill(0);
+        let changing = crate::watch::title_memory_remapping(at, BLOCK);
+        assert!(!read(src, dst.as_mut_ptr(), dst.len()));
+        crate::titleviews::views_gone(at, BLOCK);
+        drop(changing);
+        assert!(!read(src, dst.as_mut_ptr(), dst.len()));
+        assert_eq!(dst, [0; 128]);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn faulting_sources_return_failure_and_the_next_copy_succeeds() {
+        let mut dst = [0xcc; 128];
+        for len in [1, 8, 64, 128] {
+            // The null page is inaccessible. Exercise both the scalar and,
+            // where available, AVX2 fault returns with a valid destination.
+            assert!(!copy_known(std::ptr::null(), dst.as_mut_ptr(), len));
+            assert_eq!(dst, [0xcc; 128]);
+        }
+        assert!(copy_known([42; 128].as_ptr(), dst.as_mut_ptr(), dst.len()));
+        assert_eq!(dst, [42; 128]);
+    }
+
+    #[cfg(feature = "diagnostics")]
+    #[test]
+    fn diagnostics_record_only_the_first_read_on_this_thread() {
+        step_read(how::CHANGING);
+        assert_eq!(STEP.get(), NOT_STEP);
+        let first = step();
+        assert_eq!(first.how(), how::NONE);
+        step_read(how::VIEWS);
+        step_read(how::FAULTED);
+        std::thread::spawn(|| {
+            let other = step();
+            step_read(how::HEAPS);
+            assert_eq!(other.how(), how::HEAPS);
+        })
+        .join()
+        .unwrap();
+        assert_eq!(first.how(), how::VIEWS);
+        drop(first);
+        assert_eq!(STEP.get(), NOT_STEP);
+        assert_eq!(step().how(), how::NONE);
     }
 }

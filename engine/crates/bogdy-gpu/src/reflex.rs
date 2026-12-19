@@ -50,7 +50,7 @@
 //! and out of the loading screen) a present can come out of order, and
 //! vkd3d-proton then leaves it without a number.
 //!
-//! `BOGDY_REFLEX_MARKERS=work` (read once; `legacy`, the default, as above)
+//! `SUSPECT_REFLEX_MARKERS=work` (read once; `legacy`, the default, as above)
 //! moves the markers (ported code: see NOTICE.md): without Streamline a
 //! tick's number is drawn behind the driver's sleep and only ticks draw
 //! numbers, so a frame no tick built (the loading screen) goes without
@@ -64,7 +64,7 @@
 //! swap chain call this thread does not make is given the markers it owes at
 //! the title's present's return.
 //!
-//! `BOGDY_REFLEX_FG_OPTIMIZE=0` (on by default) has Streamline's Reflex not
+//! `SUSPECT_REFLEX_FG_OPTIMIZE=0` (on by default) has Streamline's Reflex not
 //! use the markers to optimise while DLSS frame generation is asked for
 //! (ported code: see NOTICE.md); given again when that changes.
 //!
@@ -170,10 +170,10 @@ pub fn set(mode: Mode) {
 /// For the settings menu: how the mode stands now.
 pub fn status() -> String {
     use bogdy_core::i18n::{format, known, text};
-    let wanted = WANTED.load(Relaxed);
+    let (wanted, paused) = effective_now();
     let off = wanted == Mode::Off as u8;
-    if crate::xefg::on() && !reflex_with_xefg() {
-        return if off { String::new() } else { text("status.reflex_paused").to_owned() };
+    if paused {
+        return if WANTED.load(Relaxed) != Mode::Off as u8 { text("status.reflex_paused").to_owned() } else { String::new() };
     }
     if GIVEN.load(Relaxed) != wanted {
         return text("status.reflex_next_frame").to_owned();
@@ -192,7 +192,7 @@ pub(crate) fn standing() -> crate::running::State {
     use bogdy_core::i18n::{format, text};
     let wanted = WANTED.load(Relaxed);
     let off = wanted == Mode::Off as u8;
-    if crate::xefg::on() && !reflex_with_xefg() {
+    if effective_now().1 {
         return if off { State::Off } else { State::Held(text("running.why.reflex_xess").to_owned()) };
     }
     let given = GIVEN.load(Relaxed);
@@ -210,12 +210,12 @@ pub(crate) fn standing() -> crate::running::State {
     State::On(if off { format("running.reflex_for_fg", &[&mode]) } else { mode.to_owned() })
 }
 
-/// `BOGDY_REFLEX_WITH_XEFG=1` overrides the automatic pause of NVAPI Reflex while
+/// `SUSPECT_REFLEX_WITH_XEFG=1` overrides the automatic pause of NVAPI Reflex while
 /// Intel XeSS Frame Generation (which runs its own XeLL pacer and doubles DXGI
 /// presents) is active.
 fn reflex_with_xefg() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("BOGDY_REFLEX_WITH_XEFG").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| std::env::var_os("SUSPECT_REFLEX_WITH_XEFG").is_some_and(|v| v == "1"))
 }
 
 /// Where the calls go: Streamline's where it is set up
@@ -233,30 +233,20 @@ enum Backend {
 ///   mismatched DXGI present counts (#224).
 /// - While NVIDIA DLSS Frame Generation through Streamline is enabled, promote
 ///   `Off` to `On` because DLSS-G requires Reflex.
-fn wanted_now() -> u8 {
-    let wanted = WANTED.load(Relaxed);
-    if crate::xefg::on() && !reflex_with_xefg() {
-        if wanted != Mode::Off as u8 {
-            static SAID: AtomicBool = AtomicBool::new(false);
-            if !SAID.swap(true, Relaxed) {
-                tracing::info!(
-                    "Reflex: paused while XeSS frame generation uses Intel XeLL (set BOGDY_REFLEX_WITH_XEFG=1 to force both)"
-                );
-            }
-        }
-        return Mode::Off as u8;
-    }
-    if wanted == Mode::Off as u8 && crate::streamline::active() && crate::dlssfg::dlss_wanted() {
-        Mode::On as u8
+fn effective(wanted: u8, reserved: bool, force: bool, dlss: bool) -> (u8, bool) {
+    if reserved && !force {
+        (Mode::Off as u8, true)
+    } else if wanted == Mode::Off as u8 && dlss {
+        (Mode::On as u8, false)
     } else {
-        wanted
+        (wanted, false)
     }
 }
 
-/// `BOGDY_REFLEX_FG_OPTIMIZE`, read once: on unless `0`, `off`, `false` or `no`.
+/// `SUSPECT_REFLEX_FG_OPTIMIZE`, read once: on unless `0`, `off`, `false` or `no`.
 fn optimize_with_fg_asked() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| parse_optimize(bogdy_core::switches::var("BOGDY_REFLEX_FG_OPTIMIZE").as_deref()))
+    *ON.get_or_init(|| parse_optimize(bogdy_core::switches::var("SUSPECT_REFLEX_FG_OPTIMIZE").as_deref()))
 }
 
 fn parse_optimize(value: Option<&str>) -> bool {
@@ -277,6 +267,16 @@ fn optimize_now() -> bool {
 
 /// [`optimize`] as last given through Streamline ([`NONE`] before the first).
 static GIVEN_OPTIMIZE: AtomicU8 = AtomicU8::new(NONE);
+
+fn effective_now() -> (u8, bool) {
+    let wanted = WANTED.load(Relaxed);
+    effective(wanted, crate::xefg::reserves_latency(), reflex_with_xefg(),
+        wanted == Mode::Off as u8 && crate::streamline::active() && crate::dlssfg::dlss_wanted())
+}
+
+fn wanted_now() -> u8 {
+    effective_now().0
+}
 
 /// The calls while the mode is on. A change of what is asked for is given
 /// to the driver first.
@@ -325,7 +325,7 @@ fn give(wanted: u8) {
     let _one = GIVING.lock().unwrap_or_else(PoisonError::into_inner);
     let streamline = crate::streamline::active();
     let optimize = optimize_now();
-    // (With `BOGDY_REFLEX_FG_OPTIMIZE` on, the default, as before.)
+    // (With `SUSPECT_REFLEX_FG_OPTIMIZE` on, the default, as before.)
     if GIVEN.load(Relaxed) == wanted
         && (optimize_with_fg_asked() || !streamline || GIVEN_OPTIMIZE.load(Relaxed) == u8::from(optimize))
     {
@@ -434,7 +434,7 @@ pub(crate) fn interface() -> Result<Query, String> {
 
 fn load() -> Result<Api, String> {
     let host = crate::host::host().ok_or("no host device")?;
-    if !bogdy_shader::emit::host_nvidia() {
+    if crate::vendor::policy().vendor != crate::vendor::Vendor::Nvidia {
         return Err("Reflex requires an NVIDIA adapter".to_owned());
     }
     let query = interface()?;
@@ -462,7 +462,7 @@ fn load() -> Result<Api, String> {
 }
 
 /// Where the submission's and the present's markers go
-/// (`BOGDY_REFLEX_MARKERS`, read once).
+/// (`SUSPECT_REFLEX_MARKERS`, read once).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Placement {
     /// The default, as before: every number drawn before the sleep, every
@@ -488,7 +488,7 @@ static WORK: AtomicBool = AtomicBool::new(false);
 fn placement() -> Placement {
     static PLACEMENT: OnceLock<Placement> = OnceLock::new();
     *PLACEMENT.get_or_init(|| {
-        let placement = parse_placement(bogdy_core::switches::var("BOGDY_REFLEX_MARKERS").as_deref());
+        let placement = parse_placement(bogdy_core::switches::var("SUSPECT_REFLEX_MARKERS").as_deref());
         WORK.store(placement == Placement::Work, Relaxed);
         placement
     })
@@ -498,7 +498,7 @@ fn placement() -> Placement {
 /// chain's making (`crate::show_queue::swap_chain_made`).
 pub(crate) fn switches_said() -> String {
     format!(
-        "BOGDY_REFLEX_MARKERS={} BOGDY_REFLEX_FG_OPTIMIZE={}",
+        "SUSPECT_REFLEX_MARKERS={} SUSPECT_REFLEX_FG_OPTIMIZE={}",
         match placement() {
             Placement::Legacy => "legacy",
             Placement::Work => "work",
@@ -633,7 +633,7 @@ fn active_api() -> Option<Backend> {
 pub fn tick_begin() {
     let Some(api) = api() else { return };
     // Numbered first: Streamline's sleep is for the frame about to begin.
-    // (`BOGDY_REFLEX_MARKERS=work` without Streamline: behind the sleep.)
+    // (`SUSPECT_REFLEX_MARKERS=work` without Streamline: behind the sleep.)
     let early = every_frame(placement(), matches!(api, Backend::Streamline));
     let mut frame = if early { number() } else { 0 };
     {
@@ -706,7 +706,7 @@ pub fn frame_posted(token: u64) {
 }
 
 /// The title's submit thread begins a frame at the origin event: the oldest
-/// posted one, or with none posted one of its own. (`BOGDY_REFLEX_MARKERS=work`:
+/// posted one, or with none posted one of its own. (`SUSPECT_REFLEX_MARKERS=work`:
 /// its submission starts with its first work sent to the card, [`StartPending`].)
 pub(crate) fn submit_begin() {
     let Some(api) = api() else { return };
@@ -728,7 +728,7 @@ thread_local! {
 }
 
 /// While it lives, the next queue call of this thread ([`queue_turn`]) starts
-/// the submission of the frame not started yet (`BOGDY_REFLEX_MARKERS=work`):
+/// the submission of the frame not started yet (`SUSPECT_REFLEX_MARKERS=work`):
 /// taken by a submission behind its waits for the flights ahead of it.
 pub(crate) struct StartPending(bool);
 
@@ -846,7 +846,7 @@ pub(crate) fn present_begin() -> u64 {
 }
 
 /// The final list of the frame this thread presents has been sent (the
-/// present's copy): its submission ends (`BOGDY_REFLEX_MARKERS=work`).
+/// present's copy): its submission ends (`SUSPECT_REFLEX_MARKERS=work`).
 pub(crate) fn submitted() {
     let (frame, mut steps) = SHOWING.with(Cell::get);
     if frame == 0 || !steps.end() {
@@ -860,7 +860,7 @@ pub(crate) fn submitted() {
 
 /// Runs `call`, a swap chain's present: the first of the frame this thread
 /// presents goes between its present's markers, behind its submission's end
-/// (`BOGDY_REFLEX_MARKERS=work`). Others (no frame, a later picture, the
+/// (`SUSPECT_REFLEX_MARKERS=work`). Others (no frame, a later picture, the
 /// pacer's thread) go unmarked.
 pub(crate) fn around_present<R>(call: impl FnOnce() -> R) -> R {
     let (frame, mut steps) = SHOWING.with(Cell::get);
@@ -923,7 +923,9 @@ pub(crate) fn line() {
 
 #[cfg(test)]
 mod tests {
-    use super::{Kind, Placement, Steps, Submitting, every_frame, optimize, parse_optimize, parse_placement};
+    use super::{
+        Kind, Mode, Placement, Steps, Submitting, effective, every_frame, optimize, parse_optimize, parse_placement,
+    };
 
     #[test]
     fn reflex_markers_stay_where_they_were_unless_work_is_asked() {
@@ -1011,5 +1013,18 @@ mod tests {
         assert_eq!(steps.owed(true), &[Kind::SubmitEnd, Kind::PresentStart, Kind::PresentEnd]);
         steps.end();
         assert_eq!(steps.owed(true), &[Kind::PresentStart, Kind::PresentEnd]);
+    }
+
+    #[test]
+    fn fallback_applies_latest_request_and_keeps_streamline_promotion() {
+        for mode in [Mode::Off, Mode::On, Mode::Boost] {
+            let wanted = mode as u8;
+            assert_eq!(effective(wanted, true, false, false), (Mode::Off as u8, true));
+            assert_eq!(effective(wanted, true, true, false), (wanted, false));
+            for force in [false, true] {
+                assert_eq!(effective(wanted, false, force, false), (wanted, false));
+                assert_eq!(effective(wanted, false, force, true), (wanted.max(Mode::On as u8), false));
+            }
+        }
     }
 }

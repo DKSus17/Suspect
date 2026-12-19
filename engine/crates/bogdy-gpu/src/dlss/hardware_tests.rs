@@ -1,6 +1,6 @@
 //! DLSS, DLAA and Reflex on this machine's card, through the engine's own
 //! calls: no title and no game file. They need an RTX card and NVIDIA's
-//! `nvngx_dlss.dll` in `BOGDY_DLSS_PATH`.
+//! `nvngx_dlss.dll` in `SUSPECT_DLSS_PATH`.
 use super::*;
 
 use windows::Win32::Foundation::RECT;
@@ -134,7 +134,7 @@ fn run(ngx: &Ngx, render: [u32; 2], output: [u32; 2], quality: i32) -> Vec<[u8; 
 }
 
 #[test]
-#[ignore = "requires an RTX card and nvngx_dlss.dll under BOGDY_DLSS_PATH"]
+#[ignore = "requires an RTX card and nvngx_dlss.dll under SUSPECT_DLSS_PATH"]
 fn dlss_and_dlaa_write_the_picture_on_this_machines_card() {
     println!("{}", prepare().expect("DLSS is ready"));
     let ngx = NGX.get().unwrap();
@@ -155,7 +155,7 @@ fn dlss_and_dlaa_write_the_picture_on_this_machines_card() {
 }
 
 #[test]
-#[ignore = "requires an NVIDIA card; Streamline's files under BOGDY_STREAMLINE_DIR are optional"]
+#[ignore = "requires an NVIDIA card; Streamline's files under SUSPECT_STREAMLINE_DIR are optional"]
 fn reflex_takes_the_mode_on_this_machines_card() {
     crate::host::host().expect("a D3D12 device");
     println!("Streamline: {}", crate::streamline::status().unwrap_or_else(|| format!("active {}", crate::streamline::active())));

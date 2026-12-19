@@ -4,7 +4,55 @@
 
 # VIctory Suspect changelog
 
-[v1.0.1](#v101) · [v1.0.0](#v100) · [Development history](#development-history)
+[v1.1.0](#v110) · [v1.0.1](#v101) · [v1.0.0](#v100) · [Development history](#development-history)
+
+## v1.1.0
+
+🚀 **VIctory Suspect v1.1.0 is now available!**
+
+🎮 **Bogdy Menu included**  
+The mod menu is now built directly into the engine, enabled by default. Press **F2** to open it. No separate downloads required.
+
+📈 **Better performance, same visual quality**  
+We've optimized the engine without sacrificing visual quality. Our tests on an **RTX 3070 (8 GB)** showed:
+
+- **5–7% FPS increase.**
+- GPU usage reduced from **88% to 66%.**
+- **20% less GPU workload per frame.**
+- Approximately **500 MB less VRAM usage.**
+
+Especially beneficial for GPUs with 8 GB of VRAM.
+
+🌧️ **Rain fix (optional)**  
+Restores the missing open-world rain in game version 1.0.2.1. Enable it through the launcher (Settings > Game) or instantly via F10.
+
+🌈 **Customize your HDR**  
+New F10 settings for peak brightness, black level, overall brightness and HUD brightness.
+
+🕹️ **Controller & Keyboard**
+
+- Individual stick sensitivity and response curves.
+- Press View + Menu simultaneously to open F10.
+- New “Map / View” action for mouse and keyboard.
+
+📸 **Photo Mode** now saves screenshots in PNG.  
+🪟 **Alt+Enter** no longer forces exclusive fullscreen.
+
+⚡ **NVIDIA**
+
+- DLSS 5 (RTX 50): New 25% option and automatic pause when VRAM runs low.
+- Reflex 2 Frame Warp (experimental): New range setting in F10, compatible with DLSS Frame Generation.
+- Improved FPS limiter and Frame Generation handling.
+
+🛡️ **Launcher & Security**
+
+- VirusTotal detections reduced from **4–5 to just 1** in our latest scan. The launcher is still digitally unsigned.
+- Full Windows manifest, standard user permissions and per-monitor DPI scaling.
+- Improved privacy protection in diagnostic reports.
+
+✨ **More FPS. Lower resource consumption. Same visual quality.**
+
+💚 **Thank you for supporting VIctory Suspect!**
 
 ## v1.0.1
 

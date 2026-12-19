@@ -55,7 +55,7 @@ const MAX_WAIT_SPIN_US: u32 = 200;
 /// Poll cadence while the title's wait is in its short spin window.
 const WAIT_POLL_INTERVAL: Duration = Duration::from_micros(1);
 
-/// Opt-in by default (`0`); set `BOGDY_WAIT_SPIN_US=<us>` (e.g. `50`) to enable.
+/// Opt-in by default (`0`); set `SUSPECT_WAIT_SPIN_US=<us>` (e.g. `50`) to enable.
 fn default_wait_spin_us(_logical_threads: usize) -> u32 {
     0
 }
@@ -77,7 +77,7 @@ fn parse_wait_spin_us(raw: Option<&str>, default_us: u32) -> u32 {
 fn wait_spin_us() -> u32 {
     static SPIN_US: OnceLock<u32> = OnceLock::new();
     *SPIN_US.get_or_init(|| {
-        let raw = std::env::var("BOGDY_WAIT_SPIN_US").ok();
+        let raw = std::env::var("SUSPECT_WAIT_SPIN_US").ok();
         parse_wait_spin_us(raw.as_deref(), default_wait_spin_us(0))
     })
 }

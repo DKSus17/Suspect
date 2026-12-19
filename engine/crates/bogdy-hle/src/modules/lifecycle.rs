@@ -233,7 +233,7 @@ pub(crate) fn window_gone() {
 /// Stop accepting async saves and drain pending commits while the save
 /// workers are still running. Call only when the title is ending.
 pub fn drain_saves() {
-    // `BOGDY_PROFILE`: the whole run's report, before the other threads end.
+    // `SUSPECT_PROFILE`: the whole run's report, before the other threads end.
     bogdy_gpu::prof::finish();
     super::xgamesave::shutdown();
 }
@@ -280,7 +280,7 @@ pub(crate) fn end_title(why: &'static str, then: Box<dyn FnOnce() + Send>) {
 
 /// Set in the environment of a relaunched `bogdy`: an inherited handle
 /// of the process it replaces.
-const RELAUNCHED_FROM: &str = "BOGDY_RELAUNCHED_FROM";
+const RELAUNCHED_FROM: &str = "SUSPECT_RELAUNCHED_FROM";
 
 /// Starts `bogdy` again with `args` (after the title has suspended); the
 /// new process waits until this one has ended.
@@ -339,6 +339,8 @@ fn end() {
     super::gameinput::shutdown();
     // Compiled host pipelines kept for the next run.
     bogdy_gpu::pipeline::save_pipeline_cache();
+    bogdy_gpu::dlss::nr::clean_exit(0);
+    bogdy_core::logging::shutdown();
     // SAFETY: ends this process, as the console ends a suspended title.
     unsafe { TerminateProcess(GetCurrentProcess(), 0) };
 }
@@ -367,7 +369,7 @@ mod close_tests {
     use std::process::{Command, Stdio};
     use std::time::Instant;
 
-    const CHILD: &str = "BOGDY_TEST_WINDOW_LOST";
+    const CHILD: &str = "SUSPECT_TEST_WINDOW_LOST";
 
     #[test]
     fn lost_window_suspends_once_and_has_a_deadline() {

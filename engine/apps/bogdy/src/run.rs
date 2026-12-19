@@ -7,6 +7,23 @@ use crate::{Console, Unimplemented};
 #[path = "gi_ultra.rs"]
 mod gi_ultra;
 
+// The training build turns it on with `--cfg suspect_pgo_flush` (scripts\build-engine-pgo.ps1): a Cargo
+// feature would change this crate's hash and leave its functions without a profile in the final build.
+#[cfg(any(feature = "pgo-flush", suspect_pgo_flush))]
+fn start_pgo_flusher() {
+    unsafe extern "C" {
+        fn __llvm_profile_write_file() -> i32;
+    }
+    let _ = std::thread::Builder::new().name("pgo-flush".into()).spawn(|| {
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(30));
+            // SAFETY: libclang_rt.profile is linked when built with -Cprofile-generate.
+            let rc = unsafe { __llvm_profile_write_file() };
+            tracing::info!(rc, "pgo: flushed llvm profile data");
+        }
+    });
+}
+
 pub fn run(
     exe: &Path,
     unimplemented: Unimplemented,
@@ -17,6 +34,8 @@ pub fn run(
     card_budget: Option<u64>,
     title_args: &[String],
 ) -> Result<()> {
+    #[cfg(any(feature = "pgo-flush", suspect_pgo_flush))]
+    start_pgo_flusher();
     use std::sync::Arc;
     use bogdy_hle::{HleResolver, HostPolicy};
     use bogdy_loader::{BindReport, UnimplementedPolicy, WithTitleDlls};
@@ -48,10 +67,12 @@ pub fn run(
         }
     }
     let images = cfg.cache_subdir("images")?;
-    bogdy_hle::modules::d3d12x::use_shader_cache(cfg.cache_subdir("shaders")?);
+    let shaders = cfg.cache_subdir("shaders")?;
+    bogdy_hle::modules::d3d12x::use_shader_cache(shaders.clone());
+    crate::translate::install_startup_journal(shaders, crate::BUILD_ID);
     if execute {
         // The driver's cache files read ahead while the title is loaded,
-        // until the device is made (BOGDY_DRIVER_CACHE_WARM, off by default).
+        // until the device is made (SUSPECT_DRIVER_CACHE_WARM, off by default).
         bogdy_gpu::warm_driver_cache();
     }
     // Our replacement shaders, before the title starts.
@@ -146,6 +167,7 @@ pub fn run(
         println!("not executing (pass --execute to start the title)");
         return Ok(());
     }
+    bogdy_gpu::dlss::nr::begin_run(temp.with_file_name("nr-session.lock"), crate::BUILD_ID);
     // Host device creation (including upscaler setup) can map driver caches
     // before the title has a chance to reserve its 32-bit graphics heap.
     bogdy_hle::modules::xmem::reserve_low4g_cushion();
@@ -178,16 +200,16 @@ pub fn run(
         SleepInhibitGuard
     };
     // On-screen button prompts (PC keyboard key caps, PlayStation, or stock Xbox):
-    //   a fixed BOGDY_PROMPTS (xbox, playstation, keys) overrides; otherwise `Prompts` in
+    //   a fixed SUSPECT_PROMPTS (xbox, playstation, keys) overrides; otherwise `Prompts` in
     //   `bindings.ini`, the choice of F10's row (`auto` selects PC keyboard key caps whenever
-    //   `bindings.ini` is active). BOGDY_PROMPTS=auto no longer hides that choice: launchers
+    //   `bindings.ini` is active). SUSPECT_PROMPTS=auto no longer hides that choice: launchers
     //   up to v1.0.1 set it at every start, so a saved "playstation" was never used.
-    //   BOGDY_PROMPTS_ENV_WINS=1 lets auto override the file again, as before.
+    //   SUSPECT_PROMPTS_ENV_WINS=1 lets auto override the file again, as before.
     {
         use bogdy_game::prompts::Style;
         use bogdy_hle::modules::gameinput::mnk::{self, PromptMode};
-        let env_style = std::env::var("BOGDY_PROMPTS").ok();
-        let env_auto_wins = std::env::var("BOGDY_PROMPTS_ENV_WINS").ok().is_some_and(|v| {
+        let env_style = std::env::var("SUSPECT_PROMPTS").ok();
+        let env_auto_wins = std::env::var("SUSPECT_PROMPTS_ENV_WINS").ok().is_some_and(|v| {
             let v = v.trim();
             v == "1" || v.eq_ignore_ascii_case("on") || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("yes")
         });
@@ -273,7 +295,7 @@ pub fn run(
     // The settings file before the hooks that read it.
     bogdy_hle::settings::load(bogdy_hle::runtime::title().settings_file());
     bogdy_loader::report_crashes();
-    if std::env::var_os("BOGDY_PARACHUTE_GUARD").is_some_and(|value| value == "1") {
+    if std::env::var_os("SUSPECT_PARACHUTE_GUARD").is_some_and(|value| value == "1") {
         if bogdy_loader::enable_parachute_guard(&hash, image.base()) {
             tracing::info!("parachute mission guard enabled");
         } else {
@@ -300,7 +322,7 @@ pub fn run(
     // SAFETY: this is the mapped image for this hash, before the title runs.
     unsafe { crate::hooks::range_allocator(&hash, image.base()) };
     crate::pieces::install(&hash, image.base()).map_err(anyhow::Error::msg)?;
-    // The output the settings ask for, for BOGDY_STREAM_BUDGET_FIFTHS (read at the pager's open).
+    // The output the settings ask for, for SUSPECT_STREAM_BUDGET_FIFTHS (read at the pager's open).
     bogdy_hle::pager::ask_output(bogdy_hle::settings::output_size());
     crate::hooks::stream_pager(&hash, image.base(), stream_budget.map(|mb| mb << 20)).map_err(anyhow::Error::msg)?;
     crate::mips::install(&hash, image.base()).map_err(anyhow::Error::msg)?;
@@ -308,8 +330,8 @@ pub fn run(
     bogdy_hle::mouselook::install_for(&hash, image.base());
     bogdy_hle::vehicle::install_for(&hash, image.base());
     // Waking the title's job workers at its main thread's task-graph joins
-    // and descriptor wait (`BOGDY_JOIN_WAKE`, on since v1.0.1 as in LMB
-    // v0.7.0). Before the spin fixes and `BOGDY_JOB_FUTEX`: it compares the
+    // and descriptor wait (`SUSPECT_JOIN_WAKE`, on since v1.0.1 as in LMB
+    // v0.7.0). Before the spin fixes and `SUSPECT_JOB_FUTEX`: it compares the
     // queue pop and the wake whole, which they then rewrite.
     // SAFETY: the mapped title image; no title thread runs yet.
     unsafe { bogdy_hle::joinwake::install(&hash, image.base()) };
@@ -317,7 +339,7 @@ pub fn run(
     crate::hooks::render_phases(&hash, image.base());
     crate::hooks::render_phases_create(&hash, image.base());
     crate::hooks::reflex(&hash, image.base());
-    // The title's job workers' sleep and wake (`BOGDY_JOB_FUTEX`, LMB
+    // The title's job workers' sleep and wake (`SUSPECT_JOB_FUTEX`, LMB
     // v0.7.0): after the join wake, which checks the wake's entry bytes.
     crate::sysdep::install(&hash, image.base());
     crate::hooks::global_tables(&hash, image.base());
@@ -328,6 +350,7 @@ pub fn run(
     // textures, including the first water readback. Stop before spawn_main
     // with the original initialization error instead of aborting there.
     bogdy_gpu::require_gameplay_device().map_err(anyhow::Error::msg)?;
+    crate::translate::activate_startup_journal(temp.with_file_name("crashes.log"))?;
     apply_denoiser_patches(&hash, image.base(), rr_at_start);
     crate::hooks::view_pool_free(&hash, image.base());
     crate::hooks::stream_band_choice(&hash, image.base());
@@ -337,18 +360,19 @@ pub fn run(
     crate::hooks::population(&hash, image.base());
     crate::hooks::aim_vignette(&hash, image.base());
     crate::hooks::rain_height_range(&hash, image.base());
+    crate::hooks::install_instance_list_guard(&hash, image.base(), image.info().size_of_image as usize);
     crate::weather::install(&hash, image.base());
-    // VIctory Bogdy V2.2: `BOGDY_NO_SPEED_DROP=1`: the title keeps rising texture bands at speed (off by default).
+    // VIctory Bogdy V2.2: `SUSPECT_NO_SPEED_DROP=1`: the title keeps rising texture bands at speed (off by default).
     // SAFETY: the mapped title image; the hold only writes one f32 global of it.
     unsafe { bogdy_hle::speeddrop::install(&hash, image.base()) };
+    crate::rain::install(&hash, image.base(), image.info().size_of_image as usize, crate::weather::installed());
     crate::copyback::install(&hash, image.base()).map_err(anyhow::Error::msg)?;
-    #[cfg(feature = "diagnostics")]
     crate::hooks::mip_counts(&hash, image.base());
     #[cfg(feature = "diagnostics")]
     crate::hooks::speech(&hash, image.base());
     crate::hooks::video_planes(&hash, image.base());
     crate::heap_events::heap_events(&hash, image.base());
-    // The title's lock, job queue pop and frame heap (`BOGDY_TTAS_SPINFIX`,
+    // The title's lock, job queue pop and frame heap (`SUSPECT_TTAS_SPINFIX`,
     // LMB v0.7.0): last, as other hooks check the lock's entry bytes.
     crate::spinfix::install(&hash, image.base());
     let late = LateDlls {
@@ -370,6 +394,7 @@ pub fn run(
     // A direct entry-point return bypasses the CRT exit hook. Drain before
     // the loader's atexit handler ends the other threads.
     bogdy_hle::modules::lifecycle::drain_saves();
+    bogdy_gpu::dlss::nr::clean_exit(code);
     println!("title exited with {code}");
     Ok(())
 }
@@ -414,7 +439,7 @@ fn bvh_builder(image: &bogdy_loader::LoadedImage, hash: &str) -> Result<()> {
     Ok(())
 }
 
-/// Unless `BOGDY_UPSCALER=off`: the title's FidelityFX upscaler is answered
+/// Unless `SUSPECT_UPSCALER=off`: the title's FidelityFX upscaler is answered
 /// by DLSS or FSR (`bogdy_gpu::dlss`, `bogdy_gpu::fsr`): the four
 /// FidelityFX imports go to the layer and the title's upscaler pick is
 /// detoured to the FidelityFX path. Everything is checked first (the build's
@@ -476,7 +501,7 @@ fn dlss(hash: &str, image: &bogdy_loader::LoadedImage) -> Result<bool> {
     // never called.
     for (symbol, entry) in imports {
         image.hook_import(DLL, symbol, entry)?;
-        tracing::debug!("hook: {symbol} (BOGDY_UPSCALER)");
+        tracing::debug!("hook: {symbol} (SUSPECT_UPSCALER)");
     }
     let hooked = crate::hooks::upscaler_mode(image.base(), &mode);
     if hooked {
@@ -495,17 +520,17 @@ fn apply_denoiser_patches(hash: &str, base: usize, _rr_active: bool) {
     let Some(build) = bogdy_game::identify(hash) else {
         return;
     };
-    let setting = std::env::var("BOGDY_TITLE_DENOISERS").unwrap_or_default();
+    let setting = std::env::var("SUSPECT_TITLE_DENOISERS").unwrap_or_default();
     let setting = setting.trim();
     // Keep the title's reflection & shadow denoisers intact by default even
     // when Ray Reconstruction is active: disabling the reflection spatial
     // filters causes car-window red/salmon reflection artifacts and up to
     // 16-34% reflective-scene GPU regressions (PR #930 A/B). Explicit opt-in
-    // remains available via `BOGDY_TITLE_DENOISERS=0` or `=reflections`.
+    // remains available via `SUSPECT_TITLE_DENOISERS=0` or `=reflections`.
     let (why, lists): (&str, &[&[bogdy_game::CodePatch]]) = if setting == "0" {
-        ("BOGDY_TITLE_DENOISERS=0", &[build.denoiser_filters, build.denoiser_histories])
+        ("SUSPECT_TITLE_DENOISERS=0", &[build.denoiser_filters, build.denoiser_histories])
     } else if setting.eq_ignore_ascii_case("reflections") {
-        ("BOGDY_TITLE_DENOISERS=reflections", &[build.denoiser_filters])
+        ("SUSPECT_TITLE_DENOISERS=reflections", &[build.denoiser_filters])
     } else {
         ("", &[])
     };

@@ -1,4 +1,4 @@
-//! `BOGDY_THREAD_CAP`: a common limit for the engine's worker pools by the
+//! `SUSPECT_THREAD_CAP`: a common limit for the engine's worker pools by the
 //! PC's physical cores (V2.5, off by default).
 //!
 //! The pools are sized one by one: DirectStorage decompression (12 on a
@@ -12,8 +12,8 @@
 //!   to the physical cores (at least 2).
 //! - A number from 2 to 64: each such pool is held to that many.
 //!
-//! A pool whose own variable is set (`BOGDY_DSTORAGE_WORKERS`,
-//! `BOGDY_PIPELINE_WORKERS`, `BOGDY_THIN_THREADS`, `BOGDY_SUBRENDER_WORKERS`)
+//! A pool whose own variable is set (`SUSPECT_DSTORAGE_WORKERS`,
+//! `SUSPECT_PIPELINE_WORKERS`, `SUSPECT_THIN_THREADS`, `SUSPECT_SUBRENDER_WORKERS`)
 //! keeps that count: what the user asks for is not capped. Whether or not
 //! the cap is on, each pool says how many threads it has when it starts
 //! ([`report`]).
@@ -21,7 +21,7 @@
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// The most threads a pool may be given by number (`BOGDY_THREAD_CAP=<n>`).
+/// The most threads a pool may be given by number (`SUSPECT_THREAD_CAP=<n>`).
 const MOST: usize = 64;
 
 /// Physical cores of the PC (logical processors of the current group over
@@ -72,7 +72,7 @@ fn count_cores(relationships: impl Iterator<Item = u32>) -> usize {
     relationships.filter(|&r| r == CORE).count()
 }
 
-/// What `BOGDY_THREAD_CAP` asks for, given the PC's physical cores: `None`
+/// What `SUSPECT_THREAD_CAP` asks for, given the PC's physical cores: `None`
 /// for no cap.
 fn parse_cap(value: Option<&str>, physical: usize) -> Option<usize> {
     let v = value?.trim();
@@ -86,10 +86,10 @@ fn parse_cap(value: Option<&str>, physical: usize) -> Option<usize> {
 pub fn pool_cap() -> Option<usize> {
     static CAP: OnceLock<Option<usize>> = OnceLock::new();
     *CAP.get_or_init(|| {
-        let cap = parse_cap(std::env::var("BOGDY_THREAD_CAP").ok().as_deref(), physical_cores());
+        let cap = parse_cap(std::env::var("SUSPECT_THREAD_CAP").ok().as_deref(), physical_cores());
         match cap {
-            Some(cap) => tracing::info!(cap, physical = physical_cores(), "threads: pools are held to {cap} threads each (BOGDY_THREAD_CAP)"),
-            None => tracing::info!(physical = physical_cores(), "threads: no cap on the pools (BOGDY_THREAD_CAP is off)"),
+            Some(cap) => tracing::info!(cap, physical = physical_cores(), "threads: pools are held to {cap} threads each (SUSPECT_THREAD_CAP)"),
+            None => tracing::info!(physical = physical_cores(), "threads: no cap on the pools (SUSPECT_THREAD_CAP is off)"),
         }
         cap
     })
@@ -180,7 +180,7 @@ mod tests {
     #[test]
     fn the_cap_is_off_in_a_process_without_the_variable() {
         // The cases above cover the values; here only the default of the reader.
-        if std::env::var_os("BOGDY_THREAD_CAP").is_none() {
+        if std::env::var_os("SUSPECT_THREAD_CAP").is_none() {
             assert_eq!(pool_cap(), None);
             assert_eq!(cap(12), 12);
         }

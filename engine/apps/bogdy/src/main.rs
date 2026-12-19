@@ -15,6 +15,7 @@ mod inspect;
 mod mips;
 mod mods;
 mod pieces;
+mod rain;
 mod run;
 mod shader;
 mod spinfix;
@@ -77,7 +78,7 @@ fn tune_allocator() {
 /// The build's identity (`build.rs` `build_id`), kept in the executable as
 /// `BOGDY-BUILD-ID:<id>;` for the release script to check and logged at start.
 #[used]
-static BUILD_ID: &str = concat!("BOGDY-BUILD-ID:", env!("BOGDY_BUILD_ID"), ";");
+static BUILD_ID: &str = concat!("BOGDY-BUILD-ID:", env!("SUSPECT_BUILD_ID"), ";");
 
 #[derive(Parser)]
 #[command(
@@ -95,7 +96,7 @@ enum Command {
     /// Replay a private descriptor table trace on the CPU with the title closed.
     #[cfg(feature = "replay")]
     ReplayTables {
-        /// Complete .vkt captured with BOGDY_TABLE_REPLAY_CAPTURE.
+        /// Complete .vkt captured with SUSPECT_TABLE_REPLAY_CAPTURE.
         capture: PathBuf,
         /// New directory for the verification report and timing samples.
         #[arg(long)]
@@ -110,7 +111,7 @@ enum Command {
     /// Replay one private HDR sharpening capture without starting the title.
     #[cfg(feature = "replay")]
     Replay {
-        /// A complete .vkr captured with BOGDY_REPLAY_CAPTURE.
+        /// A complete .vkr captured with SUSPECT_REPLAY_CAPTURE.
         capture: PathBuf,
         /// New directory for raw samples, metadata and HLSL.
         #[arg(long)]
@@ -134,7 +135,7 @@ enum Command {
     },
     /// Aggregate the imports of every PE image under the given paths and
     /// show which ones our runtime covers. Defaults to the game directory
-    /// (`BOGDY_GAME_DIR`).
+    /// (`SUSPECT_GAME_DIR`).
     Census {
         paths: Vec<PathBuf>,
         /// Do not count host pass-through as covered.
@@ -166,7 +167,7 @@ enum Command {
     /// translator and report what it cannot handle yet.
     Translate {
         paths: Vec<PathBuf>,
-        /// Check emitted DXIL with dxil.dll's validator (`BOGDY_DXIL`,
+        /// Check emitted DXIL with dxil.dll's validator (`SUSPECT_DXIL`,
         /// else the newest Windows SDK's).
         #[arg(long)]
         validate: bool,
@@ -182,9 +183,9 @@ enum Command {
         jobs: Option<usize>,
     },
     /// What the launcher's PREPARE runs: the same as
-    /// `prepare-shaders --pipelines` for the title in `BOGDY_GAME_DIR`.
+    /// `prepare-shaders --pipelines` for the title in `SUSPECT_GAME_DIR`.
     Prepare,
-    /// Pre-warm the gameplay disk shader cache (`BOGDY_CACHE_DIR/shaders`)
+    /// Pre-warm the gameplay disk shader cache (`SUSPECT_CACHE_DIR/shaders`)
     /// using the exact same host device limits and cache key as `run`.
     PrepareShaders {
         paths: Vec<PathBuf>,
@@ -230,8 +231,8 @@ enum Command {
         #[arg(last = true)]
         title_args: Vec<String>,
     },
-    /// Show the paths the environment gives (`BOGDY_GAME_DIR`,
-    /// `BOGDY_CACHE_DIR`, `BOGDY_DATA_DIR`) and check them.
+    /// Show the paths the environment gives (`SUSPECT_GAME_DIR`,
+    /// `SUSPECT_CACHE_DIR`, `SUSPECT_DATA_DIR`) and check them.
     Config,
     /// Put NVIDIA's shader heap setting into this program's driver profile
     /// (`bogdy-gpu` `nvprofile.rs`). Exit code 0 set, 1 failed, 2 needs
@@ -261,6 +262,13 @@ fn main() -> Result<()> {
     #[cfg(windows)]
     tune_allocator();
     bogdy_core::logging::init();
+    struct LogFlushGuard;
+    impl Drop for LogFlushGuard {
+        fn drop(&mut self) {
+            bogdy_core::logging::flush();
+        }
+    }
+    let _log_flush = LogFlushGuard;
     // The baseline launcher inspects this marker before starting a v3 binary
     // on older CPUs. Leave custom builds targeting a lower baseline alone.
     #[cfg(all(
@@ -278,11 +286,14 @@ fn main() -> Result<()> {
     ))]
     std::hint::black_box("BOGDY-CPU:x86-64-v3;");
     // Logs the whole marker so link-time optimisation cannot drop its text.
-    tracing::info!(build = std::hint::black_box(BUILD_ID), "VIctory Suspect build");
-    bogdy_gpu::branding::set_build(env!("BOGDY_BUILD_ID"));
+    tracing::info!(version = env!("CARGO_PKG_VERSION"), build = std::hint::black_box(BUILD_ID), "VIctory Suspect build");
+    bogdy_gpu::branding::set_build(env!("SUSPECT_BUILD_ID"));
     bogdy_tracy::thread_name("bogdy-main");
     bogdy_tracy::wait_for_profiler();
-    let cli = Cli::parse();
+    let cli = Cli::try_parse().unwrap_or_else(|error| {
+        bogdy_core::logging::flush();
+        error.exit()
+    });
     match cli.command {
         #[cfg(feature = "replay")]
         Command::ReplayTables { capture, out, iterations, workers } => {
@@ -317,9 +328,9 @@ fn main() -> Result<()> {
             list,
             jobs,
         } => {
-            // `BOGDY_VIEW_LIMIT=<null slot>`: translate as on a host whose view heap is capped
+            // `SUSPECT_VIEW_LIMIT=<null slot>`: translate as on a host whose view heap is capped
             // there, with the end of the title's slots that follows from it.
-            if let Some(n) = std::env::var("BOGDY_VIEW_LIMIT").ok().and_then(|v| v.parse().ok()) {
+            if let Some(n) = std::env::var("SUSPECT_VIEW_LIMIT").ok().and_then(|v| v.parse().ok()) {
                 bogdy_hle::translate_as_host(n);
             }
             if pipelines {
@@ -368,8 +379,11 @@ fn main() -> Result<()> {
             run::run(&exe, unimplemented, strict, execute, console, stream_budget, card_budget, &title_args)
         }
         Command::Config => show_config(),
-        Command::Nvprofile { check: true } => std::process::exit(bogdy_hle::nvprofile::check()),
-        Command::Nvprofile { check: false } => std::process::exit(bogdy_hle::nvprofile::command()),
+        Command::Nvprofile { check } => {
+            let status = if check { bogdy_hle::nvprofile::check() } else { bogdy_hle::nvprofile::command() };
+            bogdy_core::logging::flush();
+            std::process::exit(status)
+        }
     }
 }
 
@@ -391,13 +405,13 @@ fn show_config() -> Result<()> {
     Ok(())
 }
 
-/// Paths given on the command line, or the game directory (`BOGDY_GAME_DIR`).
+/// Paths given on the command line, or the game directory (`SUSPECT_GAME_DIR`).
 pub(crate) fn default_paths(paths: Vec<PathBuf>) -> Result<Vec<PathBuf>> {
     if !paths.is_empty() {
         return Ok(paths);
     }
     let game = bogdy_core::Config::load()?.game_dir;
-    anyhow::ensure!(game.is_some(), "no paths given and BOGDY_GAME_DIR is not set");
+    anyhow::ensure!(game.is_some(), "no paths given and SUSPECT_GAME_DIR is not set");
     Ok(game.into_iter().collect())
 }
 
@@ -407,8 +421,8 @@ pub(crate) fn default_paths(paths: Vec<PathBuf>) -> Result<Vec<PathBuf>> {
 /// (`<cache>/pipelines/created-pipelines.bin`, as in V2.1).
 fn prepare() -> Result<()> {
     // Full by default, without the shaders an earlier preparation tried (`bogdy_gpu::tried`);
-    // BOGDY_PREPARE_MODE=balanced|fast picks the lighter modes, =full tries every shader again.
-    let mode = match std::env::var("BOGDY_PREPARE_MODE").ok().as_deref().map(str::trim) {
+    // SUSPECT_PREPARE_MODE=balanced|fast picks the lighter modes, =full tries every shader again.
+    let mode = match std::env::var("SUSPECT_PREPARE_MODE").ok().as_deref().map(str::trim) {
         Some(m) if m.eq_ignore_ascii_case("fast") => translate::PrepareMode::Fast,
         Some(m) if m.eq_ignore_ascii_case("balanced") => translate::PrepareMode::Balanced,
         _ => translate::PrepareMode::Full,
@@ -430,7 +444,7 @@ fn prepare() -> Result<()> {
     );
     if done.warmed_up > 0 {
         println!(
-            "warm-up      {} pipelines created again from their blob in {:.0} s (BOGDY_PREPARE_WARMUP=0 skips it)",
+            "warm-up      {} pipelines created again from their blob in {:.0} s (SUSPECT_PREPARE_WARMUP=0 skips it)",
             done.warmed_up, done.warmup_seconds
         );
     }
@@ -441,6 +455,14 @@ fn prepare() -> Result<()> {
 mod tests {
     use super::*;
     use clap::error::ErrorKind;
+
+    #[test]
+    fn legacy_translate_dispatch_is_unchanged() {
+        let cli = Cli::try_parse_from(["vodka", "translate", "--list", "--pipelines"]).unwrap();
+        assert!(matches!(cli.command, Command::Translate {
+            list: true, pipelines: true, ..
+        }));
+    }
 
     #[test]
     fn nvprofile_answers_to_nv_profile_too() {

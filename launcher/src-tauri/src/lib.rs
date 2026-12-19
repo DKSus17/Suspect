@@ -44,6 +44,8 @@ use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, Emitter, Manager};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// The version as it is shown: [`VERSION`] is the same one as tools order it.
+pub const LABEL: &str = "v1.1";
 /// VIctory Bogdy's site, the project this one is based on.
 const SITE: &str = "https://victorybogdy.com";
 const PATREON: &str = "https://www.patreon.com/suspectproject";
@@ -104,6 +106,7 @@ struct ProfileRow {
 #[derive(Serialize)]
 struct Boot {
     version: &'static str,
+    label: &'static str,
     home: String,
     windows_lang: String,
     config: Config,
@@ -172,6 +175,7 @@ fn boot_now(again: bool) -> Answer<Boot> {
     let last = sessions::load(&home).pop().filter(|s| matches!(s.outcome.as_str(), "crash" | "gpu"));
     Ok(Boot {
         version: VERSION,
+        label: LABEL,
         home: home.root.display().to_string(),
         windows_lang: windows_lang().into(),
         tier: vram::tier(card.vram_mb),
@@ -194,7 +198,7 @@ fn boot_now(again: bool) -> Answer<Boot> {
         screen: screen::screen(pc.width, pc.height, engine::start_size(&home, &config)),
         in_game: agree::in_game(&home, &config),
         addons: addons::look(Path::new(&config.game_dir)),
-        mods: mods::state(&home),
+        mods: mods::state(&home, &config),
         chosen: chosen.map(|c| c.tag).unwrap_or_default(),
         last_bad: last,
         stable: agree::stable_since(&home),
@@ -303,6 +307,7 @@ async fn get_checks() -> Answer<Vec<checks::Check>> {
         let chosen = engine::chosen(&home, &cfg);
         let start = engine::plan(&home, &cfg, &pc, &Extra::default()).ok();
         let exe = chosen.as_ref().map(|c| home.versions().join(&c.tag).join(home::ENGINE_EXE));
+        let menu = mods::state(&home, &cfg);
         Ok(checks::checks(&checks::Facts {
             driver_profile: exe.filter(|_| pc.features.verdict == "ok").and_then(|e| profile_set(&e)),
             pc: &pc,
@@ -312,7 +317,8 @@ async fn get_checks() -> Answer<Vec<checks::Check>> {
             prepared: start.as_ref().is_some_and(engine::prepared),
             free_disk_gb: gpu::free_gb(&home.cache()),
             nvidia_missing: chosen.as_ref().map_or(0, |c| nvfiles::state(&home.versions().join(&c.tag)).missing.len()),
-            menu: cfg.mod_menu && mods::state(&home).included,
+            // What an installed version brings, or what an earlier start put in place and stays.
+            menu: cfg.mod_menu && (menu.available || menu.placed),
         }))
     })
     .await
@@ -321,14 +327,15 @@ async fn get_checks() -> Answer<Vec<checks::Check>> {
 // ---- play ----
 
 /// Puts a start together with NVIDIA's files and the mod menu in their place first: a version that
-/// has none of the files yet gets those another one has, whatever way it was installed.
+/// has none of the files yet gets those another one has, whatever way it was installed. The menu comes
+/// from the engine package of the version that plays, or of another installed one (`mods.rs`).
 pub(crate) fn planned(home: &Home, cfg: &Config, pc: &gpu::Pc, extra: &Extra) -> Answer<engine::Start> {
     if let Some(version) = engine::chosen(home, cfg) {
         nvfiles::share(home, &home.versions().join(version.tag));
     }
     // Our running game holds the menu's files, and no start goes on beside it.
     if !extra.safe && engine::running_game() != "suspect" {
-        mods::settle(home, cfg.mod_menu)?;
+        mods::settle(home, cfg)?;
     }
     engine::plan(home, cfg, pc, extra)
 }
@@ -990,6 +997,31 @@ fn links_are_fixed_https_addresses() {
     }
 }
 
+#[test]
+fn the_windows_manifest_is_one_tauri_can_embed() {
+    let m = include_str!("../windows-app-manifest.xml");
+    for needed in [r#"level="asInvoker""#, "{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}", r#"name="Microsoft.Windows.Common-Controls""#, "<dpiAwareness"] {
+        assert!(m.contains(needed), "{needed}");
+    }
+    // tauri-winres writes each line in quotes after a space: no XML declaration, no ' or \.
+    assert!(!m.trim_start().starts_with("<?xml") && !m.contains(['\'', '\\']));
+    // The text of an element on one line, or it gets spaces.
+    assert!(m.lines().filter(|l| l.contains("<dpiAware")).all(|l| l.contains("</dpiAware")));
+}
+
+/// What the build script gave the resource compiler, which links it into the program: tauri-winres'
+/// `resource.rc`, with each line of the manifest above in quotes. A build script of another commit,
+/// taken from a target folder that another checkout shares, writes Tauri's own manifest there instead,
+/// and this fails.
+#[cfg(windows)]
+#[test]
+fn the_program_is_built_with_that_manifest() {
+    let rc = include_str!(concat!(env!("OUT_DIR"), "/resource.rc"));
+    for line in include_str!("../windows-app-manifest.xml").lines().map(str::trim).filter(|l| !l.is_empty()) {
+        assert!(rc.contains(&format!("\" {} \"", line.replace('"', "\"\""))), "{line}");
+    }
+}
+
 #[tauri::command]
 fn has_link(which: String) -> bool {
     link(&which).is_some()
@@ -1011,7 +1043,7 @@ fn open_folder(which: String) -> Answer<()> {
         "saves" => storage::title_dir(&home.root),
         "versions" => home.versions(),
         "mods" => home.mods(),
-        "menu_licences" => mods::licences(&home)?,
+        "menu_licences" => mods::licences(&home, &Config::load(&home))?,
         "backups" => backups_dir(&Config::load(&home)),
         _ => return Err("unknown".into()),
     };

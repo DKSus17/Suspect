@@ -3,11 +3,11 @@
 //! The small buffers of zeros (what a view at a null address reads, the
 //! source of the alias pool's texture clears) are made at the first ask. Made
 //! under memory pressure, a buffer the host could not allocate left the
-//! run with none for good: every later ask got `None`. With `BOGDY_ZERO_RETRY`
+//! run with none for good: every later ask got `None`. With `SUSPECT_ZERO_RETRY`
 //! a failed make is tried again in a later frame (never twice in the frame it
 //! failed in, as every draw of a frame asks).
 //!
-//! `BOGDY_ZERO_RETRY=1` turns it on; by default the first failure is final.
+//! `SUSPECT_ZERO_RETRY=1` turns it on; by default the first failure is final.
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 /// Whether failed makes are retried.
 pub(crate) fn on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    crate::perf_flags::env_opt_in(&ON, "BOGDY_ZERO_RETRY", "failed buffers of zeros are made again in a later frame")
+    crate::perf_flags::env_opt_in(&ON, "SUSPECT_ZERO_RETRY", "failed buffers of zeros are made again in a later frame")
 }
 
 /// A value made at the first ask that succeeds.

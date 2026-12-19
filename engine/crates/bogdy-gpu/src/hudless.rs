@@ -1,6 +1,6 @@
 //! The colour of a presented frame without the title's interface, for
 //! FSR frame generation's UI exclusion (its `hudless` input), with
-//! `BOGDY_FSR_HUDLESS=1` only: where the interface is drawn into the
+//! `SUSPECT_FSR_HUDLESS=1` only: where the interface is drawn into the
 //! texture the title presents by one triangle of the interface composite,
 //! the texture as it is before that draw is copied into one of our
 //! textures in front of it, and the present after the list's submission
@@ -47,15 +47,15 @@ pub(crate) fn wanted() -> bool {
         && crate::dlssfg::running() == Some(crate::dlssfg::Generator::Fsr)
 }
 
-/// `BOGDY_FSR_HUDLESS=1` (off by default; FSR frame generation only): the colour without the interface is captured
+/// `SUSPECT_FSR_HUDLESS=1` (off by default; FSR frame generation only): the colour without the interface is captured
 /// for FSR, in a ring of 6 textures; a copy FSR reads stays leased until
 /// the present's list has run ([`hold`]), and a copy of a list reset
 /// unsubmitted is let go ([`cancel`]). Off or with DLSS: nothing is captured.
 pub(crate) fn fsr_hudless() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = parse_switch(bogdy_core::switches::var("BOGDY_FSR_HUDLESS").as_deref()) == Some(true);
-        tracing::info!(on, "frame generation: colour without the interface for FSR, leased ring (BOGDY_FSR_HUDLESS)");
+        let on = parse_switch(bogdy_core::switches::var("SUSPECT_FSR_HUDLESS").as_deref()) == Some(true);
+        tracing::info!(on, "frame generation: colour without the interface for FSR, leased ring (SUSPECT_FSR_HUDLESS)");
         on
     })
 }
@@ -65,10 +65,10 @@ fn ring_len() -> usize {
     6
 }
 /// Ring textures FSR's generation still reads (their addresses), with the lease that keeps
-/// them from being written over ([`hold`]; `BOGDY_FSR_HUDLESS`).
+/// them from being written over ([`hold`]; `SUSPECT_FSR_HUDLESS`).
 static HUD_HELD: Mutex<Vec<(usize, Weak<()>)>> = Mutex::new(Vec::new());
 
-/// `BOGDY_FSR_HUDLESS`: a lease on `texture`, a copy handed to FSR's generation,
+/// `SUSPECT_FSR_HUDLESS`: a lease on `texture`, a copy handed to FSR's generation,
 /// kept with what the present's list names until it has run; while it lives the ring does not
 /// write over the texture. None (no lease, as before) with the switch off or another generator.
 pub(crate) fn hold(texture: &ID3D12Resource) -> Option<Arc<()>> {
@@ -82,7 +82,7 @@ pub(crate) fn hold(texture: &ID3D12Resource) -> Option<Arc<()>> {
     Some(lease)
 }
 
-/// `BOGDY_FSR_HUDLESS`: the pending copy `id` of a list reset without being
+/// `SUSPECT_FSR_HUDLESS`: the pending copy `id` of a list reset without being
 /// submitted is let go, so its ring texture is free at once.
 pub(crate) fn cancel(id: u64) {
     if id == 0 {
@@ -369,7 +369,7 @@ pub(crate) fn presented(shown: &ID3D12Resource) -> Option<ID3D12Resource> {
 #[cfg(test)]
 #[test]
 fn should_capture_nothing_when_the_fsr_switch_is_off() {
-    // (The test process sets no BOGDY_FSR_HUDLESS.)
+    // (The test process sets no SUSPECT_FSR_HUDLESS.)
     assert!(!fsr_hudless());
     assert!(!wanted());
     assert_eq!(parse_switch(Some("1")), Some(true));

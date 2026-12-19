@@ -1,5 +1,5 @@
 // The entries of `by_hash::WHOLE_101`: data only, read by the code there (which says what
-// an entry means, and that the list is consulted only with `BOGDY_WHOLE_WAVES_101` on); not
+// an entry means, and that the list is consulted only with `SUSPECT_WHOLE_WAVES_101` on); not
 // part of the translator's identity (`crate::sources`): each program's cache key takes what
 // applies to it (`crate::emit::rules_for`). Ported code: see NOTICE.md.
 &[

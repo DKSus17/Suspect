@@ -558,11 +558,13 @@ pub(crate) fn records(
 pub(crate) const BUDGET: u32 = 1 << 27;
 
 /// FinalGather needs up to eight groups per 16x16 tile (four in checkerboard
-/// mode). Four parts cover 32,767 full-rate tiles. Larger requests fall back
-/// to one part. The GPU can write the count after recording. Neither the
-/// output size nor a previous upscale dispatch establishes this grid.
+/// mode). Six parts cover 49,151 full-rate tiles, including native 5120x2160.
+/// Larger requests fall back to one part. The GPU can write the count after
+/// recording. Neither the output size nor a previous upscale dispatch
+/// establishes this grid.
 /// Each extra part costs an ExecuteIndirect and scratch even when empty.
-pub(crate) const SPLIT: u32 = 4;
+// Adapted from readmet3xt-lab/Beer-by-Foxhound 1f0317d (GPL-3.0-or-later).
+pub(crate) const SPLIT: u32 = 6;
 pub(crate) const PART: u32 = D3D12_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION;
 pub(crate) const PART_BYTES: u64 = size_of::<D3D12_DISPATCH_ARGUMENTS>() as u64;
 const SPLIT_BYTES: u64 = SPLIT as u64 * PART_BYTES;
@@ -668,7 +670,7 @@ pub(crate) enum Bound {
 
 /// How many groups in x the record of a program of [`OVER`] asks at most, by
 /// the size of the picture the title renders (Mandy 1ea657128, after LMB's
-/// `LARP_SMART_SPLIT`).
+/// `SUSPECT_SMART_SPLIT`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Groups {
     /// One for each 8x8 tile: 32,400 at 1080p, 57,600 at 1440p, 129,600 at
@@ -721,7 +723,7 @@ pub(crate) fn renders(sizes: [[u32; 2]; 2]) {
 
 /// The parts an indirect dispatch of program `hash` runs in, with its record
 /// clamped into [`SPLIT`] records whatever it is ([`bound_split`]): [`SPLIT`];
-/// with `BOGDY_SMART_SPLIT` the parts the largest picture the title may render
+/// with `SUSPECT_SMART_SPLIT` the parts the largest picture the title may render
 /// can fill for a program of [`OVER`], 1 for a record executed as the title made
 /// it, with no clamp ahead of it and no wait for one. The clamp's shader is
 /// the same either way.
@@ -779,7 +781,7 @@ pub(crate) fn ran(parts: u32) {
             let [w, h] = largest(crate::host::output_most(), rendered);
             tracing::info!(
                 "indirect dispatches that can pass 65,535 groups, over 10 s: {whole} executed as the title made them (no clamp), \
-                 {split} in parts ({parts} parts); BOGDY_SMART_SPLIT={}, the largest picture {w}x{h}",
+                 {split} in parts ({parts} parts); SUSPECT_SMART_SPLIT={}, the largest picture {w}x{h}",
                 if crate::perf_flags::smart_split() { "on" } else { "off" },
             );
         }
@@ -830,10 +832,10 @@ mod parts_tests {
             ([3840, 2160], [2, 2, 4]),
             ([3840, 2176], [2, 2, 4]),
             ([5120, 1440], [2, 2, 4]),
-            ([u32::MAX, u32::MAX], [4, 4, 4]),
+            ([u32::MAX, u32::MAX], [6, 6, 6]),
             // Not known: as many as ever.
-            ([0, 1080], [4, 4, 4]),
-            ([0, 0], [4, 4, 4]),
+            ([0, 1080], [6, 6, 6]),
+            ([0, 0], [6, 6, 6]),
         ] {
             assert_eq!([Tile8, Quarters, Gather].map(|g| g.parts(size)), parts, "{size:?}");
             assert_eq!(Content.parts(size), SPLIT);
@@ -876,14 +878,14 @@ mod parts_tests {
         assert_eq!(parts_by("9a33a94e28209a2f", true, at_1080p.0, at_1080p.1), SPLIT);
         // At 1440p seven of the nine in one part, the final gathers in two.
         let at_1440p: Vec<u32> = OVER.iter().map(|(hash, _)| parts_by(hash, true, [2560, 1440], [0, 0])).collect();
-        assert_eq!(at_1440p, [4, 1, 2, 1, 4, 1, 2, 1, 1, 1, 1]);
+        assert_eq!(at_1440p, [6, 1, 2, 1, 6, 1, 2, 1, 1, 1, 1]);
     }
 
     #[test]
     fn the_clamp_s_shader_does_not_depend_on_the_switch() {
         // Compiled once with SPLIT records; the switch only changes how many are executed.
-        assert!(clamp_source(SPLIT).starts_with("static const uint SPLIT = 4u;"));
-        assert_eq!(clamp_source(SPLIT), clamp_source(4));
+        assert!(clamp_source(SPLIT).starts_with("static const uint SPLIT = 6u;"));
+        assert_eq!(clamp_source(SPLIT), clamp_source(6));
     }
 
     #[test]
@@ -1021,7 +1023,7 @@ const GUARDED: &[&str] = &[
 
 pub(crate) fn guard_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("BOGDY_GUARD_RT_DISPATCH").is_ok_and(|s| s.trim() == "1"))
+    *ON.get_or_init(|| std::env::var("SUSPECT_GUARD_RT_DISPATCH").is_ok_and(|s| s.trim() == "1"))
 }
 
 /// Only apply to known lighting programs, never to all compute dispatches.
@@ -1318,7 +1320,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn both_final_gathers_split_through_native_4k() {
+    fn both_final_gathers_split_through_native_5k2k() {
         assert!(OVER.windows(2).all(|pair| pair[0].0 < pair[1].0));
         for hash in ["2dc364df5d3278b8", "940c2635dc1312f4"] {
             assert_eq!(bounded(hash), None, "{hash}");
@@ -1340,6 +1342,8 @@ mod tests {
             (5120, 1440, 4),
             (3840, 2160, 4),
             (3840, 2176, 4), // padded to 136 tile rows
+            (5120, 2160, 6),
+            (5120, 2176, 6),
         ] {
             let groups = width.div_ceil(16) * height.div_ceil(16) * 8;
             assert_eq!(groups.div_ceil(PART), parts, "{width}x{height}");
@@ -1371,12 +1375,14 @@ mod tests {
     #[test]
     fn split_records_fit_the_host_signature_and_scratch() {
         assert_eq!(PART, 65_535);
-        assert_eq!(SPLIT_BYTES, 48);
+        assert_eq!(SPLIT_BYTES, 72);
         assert_eq!(BUDGET, 1 << 27);
         let source = clamp_source(SPLIT);
+        assert!(source.contains(&format!("static const uint SPLIT = {SPLIT}u;")));
         assert!(source.contains("static const uint GROUPS = 1u << 20;"));
         assert!(source.contains(&format!("static const uint BUDGET = {BUDGET}u;")));
-        assert_eq!(SPLIT * PART / 8, 32_767);
+        assert_eq!(SPLIT * PART, 393_210);
+        assert_eq!(SPLIT * PART / 8, 49_151);
         assert_eq!(Some(PART_BYTES as u32), min_stride(2));
         assert_eq!(validate_layout((2, PART_BYTES as u32, SPLIT), 0, None), Some(SPLIT_BYTES));
         assert_eq!(SPLIT_BYTES, size_of::<[[u32; 3]; SPLIT as usize]>() as u64);
@@ -1387,6 +1393,11 @@ mod tests {
     #[ignore = "requires a physical NVIDIA D3D12 adapter"]
     fn nvidia_hardware_clamp_readback() -> windows::core::Result<()> {
         let device = crate::host::nvidia_test_device()?;
+        let (records, words) = clamp_readback::<{ SPLIT as usize }>(&device, 345_600, 0)?;
+        assert_eq!(records, [PART, PART, PART, PART, PART, 17_925].map(|x| [x, 1, 1]));
+        assert_eq!(words[0], 345_600 * 64);
+        assert_eq!(words[5], 0);
+
         let (records, words) = clamp_readback::<4>(&device, 2 * PART + 7, 0)?;
         assert_eq!(records, [[PART, 1, 1], [PART, 1, 1], [7, 1, 1], [0, 1, 1]]);
         assert_eq!(words[0], (2 * PART + 7) * 64);
@@ -1591,10 +1602,10 @@ mod tests {
     #[ignore = "requires D3D12 to run the clamp and read back its records"]
     fn water_resolve_records_preserve_every_group_at_native_4k() {
         for (tiles, expected) in [
-            (16_383, [65_532, 0, 0, 0]),
-            (16_384, [PART, 1, 0, 0]),
-            (240 * 135, [PART, 64_065, 0, 0]),
-            (240 * 136, [PART, 65_025, 0, 0]),
+            (16_383, [65_532, 0, 0, 0, 0, 0]),
+            (16_384, [PART, 1, 0, 0, 0, 0]),
+            (240 * 135, [PART, 64_065, 0, 0, 0, 0]),
+            (240 * 136, [PART, 65_025, 0, 0, 0, 0]),
         ] {
             let records = split_on_card_for("9a33a94e28209a2f", [4 * tiles, 1, 1]);
             assert_eq!(records, expected.map(|x| [x, 1, 1]));
@@ -1605,26 +1616,31 @@ mod tests {
     #[ignore = "requires D3D12 to run the clamp and read back its records"]
     fn the_card_writes_every_group_into_one_part() {
         for (given, expected) in [
-            (0, [0, 0, 0, 0]),
-            (1, [1, 0, 0, 0]),
-            (PART, [PART, 0, 0, 0]),
-            (PART + 1, [PART, 1, 0, 0]),
-            (131_070, [PART, PART, 0, 0]),
-            (131_071, [PART, PART, 1, 0]),
-            (16_384 * 8, [PART, PART, 2, 0]),
-            (153_920, [PART, PART, 22_850, 0]),
-            (3 * PART, [PART, PART, PART, 0]),
-            (3 * PART + 1, [PART, PART, PART, 1]),
-            (259_200, [PART, PART, PART, 62_595]),
-            (262_140, [PART; 4]),
+            (0, [0, 0, 0, 0, 0, 0]),
+            (1, [1, 0, 0, 0, 0, 0]),
+            (PART, [PART, 0, 0, 0, 0, 0]),
+            (PART + 1, [PART, 1, 0, 0, 0, 0]),
+            (131_070, [PART, PART, 0, 0, 0, 0]),
+            (131_071, [PART, PART, 1, 0, 0, 0]),
+            (16_384 * 8, [PART, PART, 2, 0, 0, 0]),
+            (153_920, [PART, PART, 22_850, 0, 0, 0]),
+            (3 * PART, [PART, PART, PART, 0, 0, 0]),
+            (3 * PART + 1, [PART, PART, PART, 1, 0, 0]),
+            (259_200, [PART, PART, PART, 62_595, 0, 0]),
+            (262_140, [PART, PART, PART, PART, 0, 0]),
+            (262_141, [PART, PART, PART, PART, 1, 0]),
+            (345_600, [PART, PART, PART, PART, PART, 17_925]),
+            (393_210, [PART; 6]),
             // Beyond capacity the original single-dispatch clamp still applies.
-            (262_141, [PART, 0, 0, 0]),
-            (u32::MAX, [PART, 0, 0, 0]),
+            (393_211, [PART, 0, 0, 0, 0, 0]),
+            (u32::MAX, [PART, 0, 0, 0, 0, 0]),
         ] {
             assert_eq!(split_on_card([given, 1, 1]), expected.map(|x| [x, 1, 1]), "{given}");
         }
         // Multi-dimensional dispatches must never opt into the extended X range.
-        assert_eq!(split_on_card([PART + 1, 2, 1]), [[PART, 2, 1], [0, 2, 1], [0, 2, 1], [0, 2, 1]]);
+        let mut expected = [[0, 2, 1]; SPLIT as usize];
+        expected[0][0] = PART;
+        assert_eq!(split_on_card([PART + 1, 2, 1]), expected);
     }
 
     #[test]

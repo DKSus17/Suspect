@@ -80,13 +80,13 @@ const NARROW_SEARCH: u32 = 2;
 /// texture's bytes taken from its placing.
 fn info_cache() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    crate::perf_flags::env_bool(&ON, "BOGDY_TEXTURE_ALLOC_INFO_CACHE", "placed textures' allocation info asked once")
+    crate::perf_flags::env_bool(&ON, "SUSPECT_TEXTURE_ALLOC_INFO_CACHE", "placed textures' allocation info asked once")
 }
 
 /// Whether the allocator's search of a heap looks only where a texture could fit.
 fn narrow_search() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    crate::perf_flags::env_bool(&ON, "BOGDY_TEXHEAP_FAST_SEARCH", "placed textures' heap search narrowed")
+    crate::perf_flags::env_bool(&ON, "SUSPECT_TEXHEAP_FAST_SEARCH", "placed textures' heap search narrowed")
 }
 
 fn allocator_flags() -> u32 {
@@ -94,7 +94,7 @@ fn allocator_flags() -> u32 {
 }
 
 // Larger blocks amortize driver heap creation, but each size pool can
-// retain an empty block and compaction waits for three top blocks of slack.
+// retain an empty block and compaction normally waits for three top blocks of slack.
 // The choice lasts for the run. Allow for a 10-12 GiB launch budget falling
 // below 10 GiB while streaming (#871), even with ample room at startup.
 const BLOCK: u64 = 64 << 20;
@@ -143,7 +143,7 @@ fn allocator(host: &crate::host::Host) -> Option<&'static Allocator> {
     }
     // Query budget before entering `OnceLock::get_or_init` to avoid any re-entrancy
     // through `cardmem::look() -> texheap::bytes()`.
-    let override_mb = std::env::var("BOGDY_TEX_BLOCK_MB").ok();
+    let override_mb = std::env::var("SUSPECT_TEX_BLOCK_MB").ok();
     let block = select_block_size(override_mb.as_deref(), crate::cardmem::figures());
     ALLOCATOR
         .get_or_init(|| {
@@ -309,24 +309,40 @@ pub(crate) fn relocate(host: &crate::host::Host, old: &ID3D12Resource) -> Option
 /// worth and a quarter of the heaps, the free space is stranded in heaps
 /// that hold a few textures each. With the card past its target
 /// (`card_over`), the quarter is not waited for: the streaming pressure
-/// thins textures then.
-/// (upstream PR #5691: heap compaction.)
+/// thins textures then. Only past the budget do we accept two blocks
+/// of slack, leaving one spare after reclaiming a whole block.
+/// (BogdyCity PR #5691: heap compaction.)
 pub(crate) fn compaction_wanted(heaps: u64, taken: u64, block: u64, card_over: bool) -> bool {
-    // `BOGDY_COMPACT_TIGHT` (`crate::mips::compact_tight_pct`): on a card of 10 GiB or less
-    // past its target, two heaps as well (Tequila `df6ba1f`, GPL-3.0-or-later).
-    let tight = card_over && crate::cardmem::figures().is_some_and(|f| crate::mips::compact_tight_for(f.budget));
-    compaction_wanted_with(heaps, taken, block, card_over, crate::vramzones::recycling() || tight)
+    compaction_wanted_with(heaps, taken, block, card_over, || {
+        // `SUSPECT_COMPACT_TIGHT` (`crate::mips::compact_tight_pct`): on a card of 10 GiB or less
+        // past its target, two heaps as well (Tequila `df6ba1f`, GPL-3.0-or-later); likewise
+        // past the recycle line (`crate::vramzones`). Both only ever count with `card_over`.
+        crate::cardmem::figures().is_some_and(|f| {
+            f.over_budget() || crate::vramzones::recycling() || crate::mips::compact_tight_for(f.budget)
+        })
+    })
 }
 
-/// `short`: the card is past the recycle line (`crate::vramzones`), or `BOGDY_COMPACT_TIGHT` on a
-/// tight card, and two heaps' worth of free space is enough, one left after a whole one goes
-/// back (after skuza-oss/vodka v0.7.7, `larp-gpu/src/texheap.rs`, GPL-3.0).
-fn compaction_wanted_with(heaps: u64, taken: u64, block: u64, card_over: bool, short: bool) -> bool {
+/// Two heaps' worth of free space is enough, one left after a whole one goes
+/// back, only when `card_over` and `over_budget` says the card is past its
+/// budget (after skuza-oss/vodka v0.7.7, `larp-gpu/src/texheap.rs`, GPL-3.0).
+fn compaction_wanted_with(
+    heaps: u64,
+    taken: u64,
+    block: u64,
+    card_over: bool,
+    over_budget: impl FnOnce() -> bool,
+) -> bool {
     let free = heaps.saturating_sub(taken);
-    if block != 0 && short && card_over && free >= 2 * block {
-        return true;
+    if block == 0 || free < 2 * block {
+        return false;
     }
-    block != 0 && free >= block * COMPACT_SLACK_BLOCKS && (card_over || free * 4 >= heaps)
+    if free >= block * COMPACT_SLACK_BLOCKS {
+        return card_over || free * 4 >= heaps;
+    }
+    // The caller reports crossing the target. Only query the budget in
+    // the narrow range where the answer changes the decision.
+    card_over && over_budget()
 }
 
 /// [`compaction_wanted`]'s free space, in heaps. (upstream PR #5691.)
@@ -423,11 +439,20 @@ mod tests {
         let (heaps, taken) = (31 * B, 31 * B - (182 << 20));
         assert!(!super::compaction_wanted(heaps, taken, B, false));
         assert!(super::compaction_wanted(heaps, taken, B, true));
-        // The allocator's own slack is never moved for.
-        assert!(!super::compaction_wanted(40 * B, 38 * B, B, true));
-        assert!(super::compaction_wanted_with(40 * B, 38 * B, B, true, true), "past the recycle line");
-        assert!(!super::compaction_wanted_with(40 * B, 39 * B, B, true, true) && !super::compaction_wanted_with(40 * B, 38 * B, B, false, true));
         assert!(!super::compaction_wanted(10 * B, 0, 0, true));
+    }
+
+    #[test]
+    fn two_blocks_of_slack_trigger_compaction_only_past_budget() {
+        const B: u64 = BLOCK_COMPACT;
+        let wanted = |free, over_budget| compaction_wanted_with(40 * B, 40 * B - free, B, true, || over_budget);
+        assert!(!wanted(2 * B - 1, true));
+        assert!(wanted(2 * B, true));
+        assert!(!wanted(2 * B, false));
+        assert!(!wanted(3 * B - 1, false));
+        assert!(wanted(3 * B, false));
+        assert!(!compaction_wanted_with(8 * B, 6 * B, B, false, || unreachable!()));
+        assert!(compaction_wanted_with(12 * B, 9 * B, B, false, || unreachable!()));
     }
 
     unsafe extern "C" {
@@ -528,7 +553,7 @@ mod tests {
     #[test]
     fn launch_block_allows_compaction_after_a_budget_drop() {
         // #871: the budget fell to 9864 MiB with 10195 MiB in use. The
-        // original 128 MiB blocks left 375 MiB just below the slack gate.
+        // original 128 MiB blocks left 375 MiB just below the normal slack gate.
         let launch = crate::cardmem::Figures {
             budget: 11175 << 20,
             system: 11175 << 20,
@@ -537,7 +562,8 @@ mod tests {
         let block = select_block_size(None, Some(launch));
         assert_eq!(block, BLOCK);
         assert!(compaction_wanted(1408 << 20, 1033 << 20, block, true));
-        assert!(!compaction_wanted(1408 << 20, 1033 << 20, BLOCK_STREAMING, true));
+        assert!(!compaction_wanted_with(1408 << 20, 1033 << 20, BLOCK_STREAMING, true, || false));
+        assert!(compaction_wanted_with(1408 << 20, 1033 << 20, BLOCK_STREAMING, true, || true));
     }
 
     #[test]

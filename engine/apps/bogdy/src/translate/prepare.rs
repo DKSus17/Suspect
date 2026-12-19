@@ -2,7 +2,7 @@
 //! containers to workers as they are decoded. Only the scanner owns the hash set.
 use std::collections::{HashSet, VecDeque};
 use std::io::Write as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -41,19 +41,21 @@ impl PrepareMode {
         stage: HwStage,
         drawn: bool,
         mesh_support: Option<bool>,
-        check: impl FnOnce() -> bool,
+        check: impl FnOnce() -> PipelineCheck,
     ) -> PipelineCheck {
         if !self.wants_pipeline(stage, drawn) {
             PipelineCheck::NotRequested
         } else if stage == HwStage::Ms && mesh_support == Some(false) {
             PipelineCheck::UnsupportedMesh
         } else {
-            PipelineCheck::Attempted(check())
+            check()
         }
     }
 }
 
-enum PipelineCheck {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PipelineCheck {
+    DeferredAfterCrash(u128),
     NotRequested,
     UnsupportedMesh,
     /// An earlier preparation had this driver make it ([`Tried`]).
@@ -269,8 +271,10 @@ impl Drop for Close<'_> {
 struct Stats {
     done: usize,
     skipped: usize,
+    skipped_reasons: super::Skipped,
     pipelines: usize,
     failed_pipelines: usize,
+    deferred_after_crash: usize,
     unsupported_mesh: usize,
     tried_before: usize,
     shader_time: Duration,
@@ -282,10 +286,14 @@ struct Stats {
 impl Stats {
     // Fast mode, policy exclusions and failed translations never attempt a
     // pipeline. A driver rejection does not undo a successful translation.
-    fn record(&mut self, translated: bool, check: PipelineCheck) {
+    fn record(&mut self, failure: Option<(&str, blake3::Hash)>, check: PipelineCheck) {
         self.done += 1;
-        self.skipped += usize::from(!translated);
+        if let Some((error, hash)) = failure {
+            self.skipped += 1;
+            self.skipped_reasons.add(error, hash);
+        }
         match check {
+            PipelineCheck::DeferredAfterCrash(_) => self.deferred_after_crash += 1,
             PipelineCheck::Attempted(true) => self.pipelines += 1,
             PipelineCheck::Attempted(false) => self.failed_pipelines += 1,
             PipelineCheck::UnsupportedMesh => self.unsupported_mesh += 1,
@@ -353,14 +361,16 @@ fn check_read(path: &std::path::Path, result: std::io::Result<()>) -> Result<()>
 
 fn scan(
     paths: &[PathBuf],
+    cache: Option<&Path>,
     submit: impl FnMut(Vec<u8>, blake3::Hash, &mut dyn FnMut()) -> Result<()>,
     report: impl FnMut(usize, usize),
 ) -> Result<(usize, Duration)> {
-    scan_with_interval(paths, SCAN_REPORT_INTERVAL, submit, report)
+    scan_with_interval(paths, cache, SCAN_REPORT_INTERVAL, submit, report)
 }
 
 fn scan_with_interval(
     paths: &[PathBuf],
+    cache: Option<&Path>,
     report_interval: Duration,
     mut submit: impl FnMut(Vec<u8>, blake3::Hash, &mut dyn FnMut()) -> Result<()>,
     mut report: impl FnMut(usize, usize),
@@ -368,7 +378,7 @@ fn scan_with_interval(
     let mut hashing = Duration::ZERO;
     let mut seen = HashSet::new();
     let mut last = Instant::now();
-    for (i, entry) in super::input_files(paths).enumerate() {
+    for (i, entry) in super::input_files(paths, cache).enumerate() {
         let files = i + 1;
         let mut tick = |unique| {
             if last.elapsed() >= report_interval {
@@ -455,8 +465,18 @@ pub fn prepare_shaders(paths: Vec<PathBuf>, mode: PrepareMode, jobs: Option<usiz
     let cache_dir = cfg.cache_subdir("shaders")?;
     d3d12x::use_shader_cache(cache_dir.clone());
     d3d12x::shader_replace::open().map_err(anyhow::Error::msg)?;
+    let crash_log = cache_dir.join("prep-crashes.log");
+    if pipelines {
+        bogdy_loader::log_crashes_to(crash_log.clone());
+    }
     let device = preparation_device(mode, d3d12x::prepare_host_for_cache, bogdy_gpu::shader_cache::pipeline_host)?
         .map(|h| (h, host::stub_ps()));
+    let journal = device.as_ref().map(|(host, _)| {
+        // SAFETY: the selected validation host owns this device, including WARP.
+        let luid = unsafe { host.device.GetAdapterLuid() };
+        let adapter = (luid.HighPart as u64) << 32 | u64::from(luid.LowPart);
+        super::journal::Journal::offline(&cache_dir, crate::BUILD_ID, adapter, &crash_log)
+    }).transpose()?;
     let mesh_support = device
         .as_ref()
         .and_then(|(h, _)| bogdy_gpu::mesh_shader_support(&h.device));
@@ -465,8 +485,8 @@ pub fn prepare_shaders(paths: Vec<PathBuf>, mode: PrepareMode, jobs: Option<usiz
         tracing::debug!(?mesh_support, "shader preparation: selected device validation capability");
     }
 
-    // `BOGDY_PREPARE_MODE=full` said by name asks the driver for every shader, tried or not.
-    let every = std::env::var("BOGDY_PREPARE_MODE").is_ok_and(|v| v.trim().eq_ignore_ascii_case("full"));
+    // `SUSPECT_PREPARE_MODE=full` said by name asks the driver for every shader, tried or not.
+    let every = std::env::var("SUSPECT_PREPARE_MODE").is_ok_and(|v| v.trim().eq_ignore_ascii_case("full"));
     let tried = if device.is_some() && !every { Tried::open(&cache_dir.with_file_name("tried-shaders.bin")) } else { None };
     if let Some(tried) = &tried {
         println!("tried        {} shaders by earlier preparations with this card and driver", tried.len());
@@ -516,7 +536,7 @@ pub fn prepare_shaders(paths: Vec<PathBuf>, mode: PrepareMode, jobs: Option<usiz
                 let shader_time = before.elapsed();
                 let mut pipeline_time = Duration::ZERO;
                 let mut check = PipelineCheck::NotRequested;
-                if let Some(device) = &device {
+                if let (Some(device), Some(journal)) = (&device, &journal) {
                     let before = Instant::now();
                     let hex = hash.to_hex();
                     let name = &hex[..16];
@@ -529,14 +549,16 @@ pub fn prepare_shaders(paths: Vec<PathBuf>, mode: PrepareMode, jobs: Option<usiz
                         if let Ok(s) = &shader {
                             let tried = tried.as_ref().filter(|_| mode.wants_pipeline(s.stage, used));
                             check = check_new(tried, || tried::key(s), || mode.check_resolved(s.stage, used, mesh_support, || {
-                                let result = check_pipeline(device, name, s, &mut stubs);
-                                #[cfg(feature = "diagnostics")]
-                                if let Err(error) = &result
-                                    && rejection_samples.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 4
-                                {
-                                    tracing::debug!(container = name, stage = ?s.stage, %error, "shader preparation: pipeline check failed");
-                                }
-                                result.is_ok()
+                                journal.validate(hash, s.stage, &s.dxil, || {
+                                    let result = check_pipeline(device, name, s, &mut stubs);
+                                    #[cfg(feature = "diagnostics")]
+                                    if let Err(error) = &result
+                                        && rejection_samples.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 4
+                                    {
+                                        tracing::debug!(container = name, stage = ?s.stage, %error, "shader preparation: pipeline check failed");
+                                    }
+                                    PipelineCheck::Attempted(result.is_ok())
+                                })
                             }));
                         }
                     }
@@ -545,15 +567,20 @@ pub fn prepare_shaders(paths: Vec<PathBuf>, mode: PrepareMode, jobs: Option<usiz
                 drop(bytes);
                 queue.finish(size);
                 let mut s = lock(&stats);
-                s.record(shader.is_ok(), check);
+                s.record(shader.as_ref().err().map(|why| (why.as_str(), hash)), check);
                 s.shader_time += shader_time;
                 s.pipeline_time += pipeline_time;
                 s.report_completion(print_status);
+                drop(s);
+                if let (Some(journal), PipelineCheck::DeferredAfterCrash(id)) = (&journal, check) {
+                    journal.consume(id);
+                }
             }
         })?;
         let mut reporter = ScanReporter::new(print_status);
         let counts = scan(
             &paths,
+            Some(&cfg.cache_dir),
             |bytes, hash, on_wait| {
                 let before = Instant::now();
                 queue.push(bytes, hash, || byte_budget(slots().0), on_wait)?;
@@ -568,11 +595,19 @@ pub fn prepare_shaders(paths: Vec<PathBuf>, mode: PrepareMode, jobs: Option<usiz
         Ok((counts, start.elapsed().saturating_sub(blocked + history)))
     })?;
 
+    let canaries = drain_canaries(bogdy_gpu::shader_cache::finish_canaries);
     if total == 0 {
+        canaries?;
         println!("prepared     0/0 shaders (no shader containers found)");
         return Ok(());
     }
     let s = stats.into_inner().unwrap();
+    if s.deferred_after_crash != 0 {
+        eprintln!(
+            "Shader preparation: {} pipeline checks deferred after an interrupted run. These may compile during play.",
+            s.deferred_after_crash,
+        );
+    }
     if s.unsupported_mesh != 0 {
         eprintln!(
             "Shader preparation: {} mesh pipeline checks unsupported on this device.",
@@ -603,10 +638,24 @@ pub fn prepare_shaders(paths: Vec<PathBuf>, mode: PrepareMode, jobs: Option<usiz
         s.tried_before,
         s.skipped,
     );
+    for line in s.skipped_reasons.lines() {
+        println!("{line}");
+    }
     // A usable shader in this process is not a warm entry for the next
     // launch. Finish all work and preserve the summary before failing.
     let failures = bogdy_gpu::shader_cache::store_failures().saturating_sub(failures_before);
-    check_cache_writes(failures)
+    let cache_result = check_cache_writes(failures);
+    if let Some(journal) = journal {
+        journal.finish()?;
+    }
+    canaries?;
+    cache_result
+}
+
+fn drain_canaries(finish: impl FnOnce() -> Result<usize, String>) -> Result<()> {
+    let completed = finish().map_err(anyhow::Error::msg)?;
+    println!("canaries     {completed} checked");
+    Ok(())
 }
 
 fn check_cache_writes(failures: u64) -> Result<()> {
@@ -622,6 +671,14 @@ fn check_cache_writes(failures: u64) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finite_canary_drain_accepts_short_runs_and_propagates_failure() {
+        for n in [0, 1, 7, 8] {
+            drain_canaries(|| Ok(n)).unwrap();
+        }
+        assert!(drain_canaries(|| Err("incomplete".into())).is_err());
+    }
 
     #[test]
     fn fast_requires_hardware_settings_without_creating_a_pipeline_device() {
@@ -652,14 +709,14 @@ mod tests {
         let mut lines = Vec::new();
         let mut stats = Stats::default();
         for _ in 0..64 {
-            stats.record(true, PipelineCheck::NotRequested);
+            stats.record(None, PipelineCheck::NotRequested);
             stats.report_completion(|line| lines.push(line));
         }
         assert!(lines.is_empty());
         stats.total = Some(129);
         stats.report(|line| lines.push(line));
         for _ in 64..129 {
-            stats.record(true, PipelineCheck::NotRequested);
+            stats.record(None, PipelineCheck::NotRequested);
             stats.report_completion(|line| lines.push(line));
         }
         assert_eq!(lines, ["PROGRESS 64/129", "PROGRESS 128/129", "PROGRESS 129/129"]);
@@ -680,7 +737,7 @@ mod tests {
         stats.report(&mut emit);
         drop(Close(&queue));
         queue.report_status(PROGRESS_INTERVAL, |_| unreachable!(), || unreachable!());
-        stats.record(true, PipelineCheck::NotRequested);
+        stats.record(None, PipelineCheck::NotRequested);
         stats.report_completion(emit);
         assert_eq!(lines, ["PROGRESS 0/1", "PROGRESS 1/1"]);
     }
@@ -715,7 +772,7 @@ mod tests {
             let tick = rx.recv_timeout(Duration::from_secs(3));
             queue.finish(job.capacity());
             let mut s = lock(&stats);
-            s.record(true, PipelineCheck::NotRequested);
+            s.record(None, PipelineCheck::NotRequested);
             s.report_completion(emit);
             tick.unwrap();
         });
@@ -733,7 +790,7 @@ mod tests {
         let complete = |size| {
             queue.finish(size);
             let mut s = lock(&stats);
-            s.record(true, PipelineCheck::Attempted(true));
+            s.record(None, PipelineCheck::Attempted(true));
             s.report_completion(emit);
         };
         for n in 0..128u8 {
@@ -890,17 +947,22 @@ mod tests {
     fn pipeline_counts_separate_failures_from_skips() {
         use PipelineCheck::*;
         let mut s = Stats::default();
-        for check in [NotRequested, Attempted(false), Attempted(true), UnsupportedMesh, Attempted(true)] {
-            s.record(true, check);
+        for check in [NotRequested, Attempted(false), Attempted(true), UnsupportedMesh,
+            Attempted(true), DeferredAfterCrash(42)] {
+            s.record(None, check);
         }
         assert_eq!((s.pipelines, s.failed_pipelines, s.skipped), (2, 1, 0));
-        assert_eq!((s.done, s.unsupported_mesh), (5, 1));
+        assert_eq!((s.done, s.unsupported_mesh, s.deferred_after_crash), (6, 1, 1));
+        s.total = Some(6);
+        let mut progress = Vec::new();
+        s.report_completion(|line| progress.push(line));
+        assert_eq!(progress, ["PROGRESS 6/6"]);
     }
 
     #[test]
     fn a_second_preparation_asks_the_driver_only_for_new_or_failed_shaders() {
         use PipelineCheck::Attempted;
-        let record = |s: &mut Stats, check| s.record(true, check);
+        let record = |s: &mut Stats, check| s.record(None, check);
         // Without a record everything is asked for.
         assert!(matches!(check_new(None, || unreachable!(), || Attempted(true)), Attempted(true)));
         // One thread, in a folder of its own: what the driver made is not asked for again.
@@ -922,8 +984,9 @@ mod tests {
     fn unsupported_mesh_is_prepared_but_failed_translation_is_skipped() {
         let mut s = Stats::default();
         let check = PrepareMode::Full.check_resolved(HwStage::Ms, false, Some(false), || unreachable!());
-        s.record(true, check);
-        s.record(false, PipelineCheck::NotRequested);
+        s.record(None, check);
+        s.record(Some(("bad shader", blake3::hash(b"bad"))), PipelineCheck::NotRequested);
+        assert!(s.skipped_reasons.lines()[0].starts_with("skipped      1 x bad shader ("));
         assert_eq!((s.done, s.done - s.skipped, s.skipped), (2, 1, 1));
         assert_eq!((s.unsupported_mesh, s.pipelines, s.failed_pipelines), (1, 0, 0));
     }
@@ -932,10 +995,10 @@ mod tests {
     fn supported_or_unknown_mesh_and_non_mesh_stages_still_reach_the_driver() {
         let mut s = Stats::default();
         for stage in [HwStage::Cs, HwStage::Ps, HwStage::Vs] {
-            s.record(true, PrepareMode::Full.check_resolved(stage, false, Some(false), || true));
+            s.record(None, PrepareMode::Full.check_resolved(stage, false, Some(false), || PipelineCheck::Attempted(true)));
         }
-        s.record(true, PrepareMode::Full.check_resolved(HwStage::Ms, false, Some(true), || true));
-        s.record(true, PrepareMode::Full.check_resolved(HwStage::Ms, false, None, || false));
+        s.record(None, PrepareMode::Full.check_resolved(HwStage::Ms, false, Some(true), || PipelineCheck::Attempted(true)));
+        s.record(None, PrepareMode::Full.check_resolved(HwStage::Ms, false, None, || PipelineCheck::Attempted(false)));
         assert_eq!((s.pipelines, s.failed_pipelines, s.unsupported_mesh, s.skipped), (4, 1, 0, 0));
     }
 
@@ -1009,6 +1072,7 @@ mod tests {
             let mut ids = Vec::new();
             let result = scan(
                 std::slice::from_ref(&path),
+                None,
                 |bytes, _, _| {
                     ids.push(bytes[4]);
                     anyhow::bail!("queue closed")
@@ -1041,6 +1105,7 @@ mod tests {
         let mut prepared = Vec::new();
         let (n, _) = scan(
             &paths,
+            None,
             |bytes, _, _| {
                 prepared.push(bytes);
                 Ok(())
@@ -1072,6 +1137,7 @@ mod tests {
         assert_eq!(
             scan(
                 &paths,
+                None,
                 |bytes, _, _| {
                     prepared.push(bytes);
                     Ok(())
@@ -1090,8 +1156,48 @@ mod tests {
     }
 
     #[test]
+    fn discovery_prunes_only_canonical_nested_output_per_input() -> std::io::Result<()> {
+        let nonce = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
+        let root = std::env::temp_dir().join(format!("prep-scan-{}-{nonce}", std::process::id()));
+        let input = root.join("input");
+        let cache = input.join("portable/CachE");
+        let shaders = cache.join("shaders/ab");
+        let sibling = cache.join("pipelines");
+        let prefix = input.join("portable/cache-old");
+        let same_name = input.join("elsewhere/CachE");
+        for dir in [&shaders, &sibling, &prefix, &same_name] {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(prefix.join("a"), dxbc_fixture(1))?;
+        std::fs::write(same_name.join("b"), dxbc_fixture(2))?;
+        let counts = |roots: &[PathBuf], output: &Path| {
+            let mut files = 0;
+            let mut ids = Vec::new();
+            let (unique, _) = scan_with_interval(roots, Some(output), Duration::ZERO,
+                |data, _, _| { ids.push(data[4]); Ok(()) }, |n, _| files = n).unwrap();
+            ids.sort_unstable();
+            (files, unique, ids)
+        };
+        for (mode, id) in [(PrepareMode::Fast, 3), (PrepareMode::Full, 4)] {
+            for pass in 0..2 {
+                assert_eq!(counts(std::slice::from_ref(&input), &cache), (2, 2, vec![1, 2]));
+                std::fs::write(shaders.join(format!("{mode:?}-{pass}")), dxbc_fixture(id))?;
+                std::fs::write(sibling.join("extra"), dxbc_fixture(5))?;
+            }
+        }
+        assert_eq!(counts(std::slice::from_ref(&cache), &cache), (5, 3, vec![3, 4, 5]));
+        assert_eq!(counts(&[input.clone(), shaders.clone(), sibling.join("extra")], &cache),
+            (7, 5, vec![1, 2, 3, 4, 5]));
+        assert_eq!(counts(&[root.join("missing"), input.clone()], &root.join("absent")),
+            (7, 5, vec![1, 2, 3, 4, 5]));
+        #[cfg(windows)]
+        assert_eq!(counts(std::slice::from_ref(&input), &input.join("PORTABLE/cache")), (2, 2, vec![1, 2]));
+        std::fs::remove_dir_all(root)
+    }
+
+    #[test]
     fn empty_scan_ends_immediately() {
-        let (count, _) = scan(&[], |_, _, _| unreachable!(), |_, _| unreachable!()).unwrap();
+        let (count, _) = scan(&[], None, |_, _, _| unreachable!(), |_, _| unreachable!()).unwrap();
         assert_eq!(count, 0);
     }
 
@@ -1331,6 +1437,7 @@ mod tests {
                     });
                     let result = scan_with_interval(
                         std::slice::from_ref(path),
+                        None,
                         Duration::from_millis(10),
                         |bytes, hash, on_wait| {
                             submitted += 1;
@@ -1469,6 +1576,7 @@ mod tests {
                 let mut reporter = ScanReporter::new(|line| lock(reports).push(line));
                 scan_with_interval(
                     std::slice::from_ref(path),
+                    None,
                     Duration::ZERO,
                     |bytes, hash, on_wait| {
                         let n = submitted.fetch_add(1, Ordering::AcqRel) + 1;

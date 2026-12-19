@@ -1,5 +1,5 @@
 //! NVIDIA DLSS or AMD FSR in place of the title's FidelityFX upscaler
-//! (on by default; `BOGDY_UPSCALER=off` leaves the title as it is).
+//! (on by default; `SUSPECT_UPSCALER=off` leaves the title as it is).
 //!
 //! The title calls FidelityFX through four imports of
 //! `amd_fidelityfx_loader_xbox.dll`; `apps/bogdy` puts [`create_context`],
@@ -58,10 +58,10 @@ pub mod nr;
 
 /// The title's upscaler is answered by DLSS or FSR where the host has one
 /// (checked when the title loads; with neither, the title keeps its own).
-/// `BOGDY_UPSCALER=off` leaves the title's own, unhooked.
+/// `SUSPECT_UPSCALER=off` leaves the title's own, unhooked.
 pub fn wanted() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var("BOGDY_UPSCALER").map_or(true, |v| !v.trim().eq_ignore_ascii_case("off")))
+    *ON.get_or_init(|| std::env::var("SUSPECT_UPSCALER").map_or(true, |v| !v.trim().eq_ignore_ascii_case("off")))
 }
 
 /// The upscalers: the title's own (TAA2), DLSS, FSR, XeSS.
@@ -73,7 +73,7 @@ pub const XESS: u32 = 3;
 const DEFAULT: u32 = u32::MAX;
 
 /// What is asked for: the upscaler, and the render size as a part of the
-/// output size (an `f32`'s bits).
+/// output size (an `f32`'s bits, or DEFAULT to follow the console).
 static ASKED_UPSCALER: AtomicU32 = AtomicU32::new(DEFAULT);
 static ASKED_SCALE: AtomicU32 = AtomicU32::new(QUALITY.to_bits());
 /// The scale is the layer's default, not a choice: held over 540 lines
@@ -199,9 +199,17 @@ pub fn native_available() -> bool {
 }
 
 // Keep the previous Series S guard for custom near-native scales. Only
-// exactly 1.0 opts into DLAA, including BOGDY_UPSCALER_SCALE overrides.
+// exactly 1.0 opts into DLAA, including SUSPECT_UPSCALER_SCALE overrides.
 const NATIVE: f32 = 0.98;
 const QUALITY: f32 = 2.0 / 3.0;
+
+/// The host upscaler's Auto choice, shared with the F10 value label.
+pub const fn default_scale(console: Console) -> f32 {
+    match console {
+        Console::SeriesS => QUALITY,
+        Console::SeriesX => 0.5,
+    }
+}
 
 fn resolved_scale(scale: f32, console: Console, upscaler: u32, output: Option<(u32, u32)>) -> f32 {
     if console == Console::SeriesS && scale >= NATIVE && (scale != 1.0 || !native_allowed(console, upscaler, output)) {
@@ -212,6 +220,11 @@ fn resolved_scale(scale: f32, console: Console, upscaler: u32, output: Option<(u
 
 fn asked_for() -> u64 {
     let upscaler = asked_upscaler();
+    // No host scale applies to TAAU: changing a dormant preference must not
+    // trigger a frame reset while the title upscales (VODKA 8792e78).
+    if upscaler == OWN {
+        return 0;
+    }
     let mut scale = f32::from_bits(ASKED_SCALE.load(Relaxed));
     if SCALE_BY_DEFAULT.load(Relaxed) && upscaler != OWN {
         scale = floored_scale(scale, BUDGETED_OUTPUT.get().map(|o| o.1));
@@ -221,9 +234,10 @@ fn asked_for() -> u64 {
 }
 
 fn native_fallback(taken: u64) -> bool {
+    let requested = ASKED_SCALE.load(Relaxed);
     crate::console::current() == Console::SeriesS
         && upscaler_of(taken) != OWN
-        && f32::from_bits(ASKED_SCALE.load(Relaxed)) >= NATIVE
+        && requested != DEFAULT && f32::from_bits(requested) >= NATIVE
         && f32::from_bits(taken as u32) == QUALITY
 }
 
@@ -277,13 +291,23 @@ pub fn live() -> bool {
     NOT_USED.get().is_none() && RESET_REQUEST.load(Relaxed) != 0 && RENDER_THREAD.load(Relaxed)
 }
 
+fn unavailable(asked: u32, why: &str, missing: &[OnceLock<String>]) -> String {
+    use bogdy_core::i18n::{format as say, known};
+    let not_there = say("status.not_there", &[&known("status.why", why)]);
+    let detail = asked.checked_sub(1).and_then(|i| missing.get(i as usize)).and_then(OnceLock::get);
+    match detail {
+        Some(error) => format!("{not_there} {}: {}.", name(asked), known("status.why", error)),
+        None => not_there,
+    }
+}
+
 /// For the settings menu: how the upscaler stands against what was asked
 /// for: which answers (and FSR's version), why one asked is not there, or
 /// when what is asked is taken; empty with nothing to say.
 pub fn status() -> String {
     use bogdy_core::i18n::{format, known, text};
     if let Some(why) = NOT_USED.get() {
-        return format("status.not_there", &[&known("status.why", why)]);
+        return unavailable(ASKED_UPSCALER.load(Relaxed), why, &MISSING);
     }
     let mut said = Vec::new();
     let asked = ASKED_UPSCALER.load(Relaxed);
@@ -458,7 +482,7 @@ pub fn resetting() {
 /// DLSS or FSR answers in place of the title's own upscaler (for the
 /// detour of its pick): the layer answers the title's FidelityFX path.
 pub fn answers() -> bool {
-    upscaler_of(taken()) != OWN
+    NOT_USED.get().is_none() && upscaler_of(taken()) != OWN
 }
 
 /// Ask the title for the active image size before it builds its render targets.
@@ -486,7 +510,7 @@ pub fn render_size(width: i32, height: i32) -> (i32, i32) {
     }
     let render = scaled_size(width, height, scale, upscaler_of(selected));
     // The title is about to make its targets for this output and render at
-    // this size, before any frame of it is recorded (`BOGDY_SMART_SPLIT`).
+    // this size, before any frame of it is recorded (`SUSPECT_SMART_SPLIT`).
     let side = |n: i32| u32::try_from(n).unwrap_or(0);
     crate::indirect::renders([[side(width), side(height)], [side(render.0), side(render.1)]]);
     // The size hook can be installed even if the mode hook failed.
@@ -714,8 +738,9 @@ pub(crate) struct Ngx {
     /// with the core's capabilities in it ([`crate::dlss::nr`] makes its
     /// feature with one).
     pub(crate) capability: GetParams,
-    /// Exact search order supplied to NGX, including any latewarp directories.
-    search_dirs: Vec<String>,
+    /// Keep the model directory distinct from the other NGX search paths.
+    model_dir: Option<String>,
+    extra_dirs: Vec<String>,
     pub(crate) destroy: DestroyParams,
     pub(crate) create: CreateFeature,
     pub(crate) evaluate: EvaluateFeature,
@@ -827,7 +852,7 @@ fn export(module: usize, name: &std::ffi::CStr) -> Result<usize, String> {
     }
 }
 
-/// NGX's own log lines (`BOGDY_DLSS_LOG=1`).
+/// NGX's own log lines (`SUSPECT_DLSS_LOG=1`).
 unsafe extern "C" fn ngx_log(message: *const u8, _level: u32, _feature: i32) {
     if message.is_null() {
         return;
@@ -860,9 +885,9 @@ fn probe(allocate: GetParams, destroy: DestroyParams) -> Option<Layout> {
     None
 }
 
-/// The preset asked (`BOGDY_DLSS_PRESET`: a letter or the number), else K.
+/// The preset asked (`SUSPECT_DLSS_PRESET`: a letter or the number), else K.
 fn preset() -> u32 {
-    match bogdy_core::switches::var("BOGDY_DLSS_PRESET").ok_or(()) {
+    match bogdy_core::switches::var("SUSPECT_DLSS_PRESET").ok_or(()) {
         Ok(v) => {
             let v = v.trim();
             match v.parse::<u32>() {
@@ -882,6 +907,11 @@ pub(crate) fn preset_name(preset: u32) -> String {
         1..=15 => char::from(b'A' + (preset - 1) as u8).to_string(),
         n => n.to_string(),
     }
+}
+
+#[allow(dead_code)] // For VODKA's Limiter readout (advisor), not brought yet.
+pub(crate) fn active_preset() -> Option<String> {
+    NGX.get().filter(|_| upscaler() == DLSS).map(|ngx| preset_name(ngx.preset))
 }
 
 /// NGX searches the executable and the optional model directory. An
@@ -904,7 +934,7 @@ fn rr_runtime_present(model: Option<&str>) -> bool {
 pub fn prepare() -> Result<String, String> {
     let _zone = bogdy_tracy::zone!("upscaler: prepare");
     let host = crate::host::host().ok_or("no host D3D12 device")?;
-    if !bogdy_shader::emit::host_nvidia() {
+    if crate::vendor::policy().vendor != crate::vendor::Vendor::Nvidia {
         return Err("DLSS requires an NVIDIA adapter".to_owned());
     }
     let (module, core) = load_core()?;
@@ -936,33 +966,31 @@ pub fn prepare() -> Result<String, String> {
         )
     };
     // The model's folder (plus any Reflex 2 latewarp folder), searched after the program's own.
-    let model = std::env::var("BOGDY_DLSS_PATH").ok().filter(|p| !p.trim().is_empty());
-    let mut search_dirs: Vec<String> = Vec::new();
-    if let Some(ref p) = model {
-        search_dirs.push(p.clone());
-    }
+    let model = std::env::var("SUSPECT_DLSS_PATH").ok().filter(|p| !p.trim().is_empty());
+    let mut extra_dirs: Vec<String> = Vec::new();
     for extra in [
-        std::env::var("BOGDY_LATEWARP_PATH").ok(),
-        std::env::var("BOGDY_STREAMLINE_DIR").ok(),
+        std::env::var("SUSPECT_LATEWARP_PATH").ok(),
+        std::env::var("SUSPECT_STREAMLINE_DIR").ok(),
         crate::framewarp::latewarp_search_dir(),
     ]
     .into_iter()
     .flatten()
     {
         let t = extra.trim();
-        if !t.is_empty() && !search_dirs.iter().any(|d| d.eq_ignore_ascii_case(t)) {
-            search_dirs.push(t.to_owned());
+        if !t.is_empty() && !model.iter().chain(&extra_dirs).any(|d| d.eq_ignore_ascii_case(t)) {
+            extra_dirs.push(t.to_owned());
         }
     }
     // Kept for the run: NGX may look in these folders after init returns.
     let paths: &'static [*const u16] = Box::leak(
-        search_dirs
+        model
             .iter()
+            .chain(&extra_dirs)
             .map(|p| Box::leak(wide(p).into_boxed_slice()).as_ptr())
             .collect::<Vec<_>>()
             .into_boxed_slice(),
     );
-    let log = std::env::var_os("BOGDY_DLSS_LOG").is_some_and(|v| v == "1");
+    let log = std::env::var_os("SUSPECT_DLSS_LOG").is_some_and(|v| v == "1");
     let info: &'static CommonInfo = Box::leak(Box::new(CommonInfo {
         paths: if paths.is_empty() { std::ptr::null() } else { paths.as_ptr() },
         path_count: paths.len() as u32,
@@ -1015,15 +1043,16 @@ pub fn prepare() -> Result<String, String> {
         return Err(format!(
             "DLSS is not available (SuperSampling.Available {available:?}, FeatureInitResult {init_result:?}; \
              model folder {})",
-            model.as_deref().unwrap_or("none: BOGDY_DLSS_PATH unset")
+            model.as_deref().unwrap_or("none: SUSPECT_DLSS_PATH unset")
         ));
     }
     let preset = preset();
-    let negate_jitter = std::env::var("BOGDY_DLSS_JITTER").as_deref() == Ok("negate");
+    let negate_jitter = std::env::var("SUSPECT_DLSS_JITTER").as_deref() == Ok("negate");
     let _ = NGX.set(Ngx {
         allocate,
         capability: get_capability,
-        search_dirs,
+        model_dir: model.clone(),
+        extra_dirs,
         destroy,
         create,
         evaluate,
@@ -1039,7 +1068,7 @@ pub fn prepare() -> Result<String, String> {
         preset_name(preset),
         if rr_available { "available" } else { "unavailable" },
         layout.name,
-        if negate_jitter { ", jitter negated (BOGDY_DLSS_JITTER=negate)" } else { "" }
+        if negate_jitter { ", jitter negated (SUSPECT_DLSS_JITTER=negate)" } else { "" }
     ))
 }
 
@@ -1139,6 +1168,16 @@ fn unpack_sizes(bits: u64) -> [u32; 4] {
 pub fn dispatch_sizes() -> Option<[u32; 4]> {
     let bits = SIZES.load(Relaxed);
     (bits != 0).then(|| unpack_sizes(bits))
+}
+
+/// Wait for the actual dispatch size when an upscaler is running.
+#[allow(dead_code)] // For VODKA's Limiter readout (advisor), not brought yet.
+pub(crate) fn output_size() -> Option<(u32, u32)> {
+    if on() {
+        dispatch_sizes().map(|[_, _, w, h]| (w, h))
+    } else {
+        BUDGETED_OUTPUT.get().copied()
+    }
 }
 
 /// The jitter passed since the last report: x and y, least and most.
@@ -1256,7 +1295,7 @@ pub extern "system" fn create_context(context: *mut *mut c_void, desc: *const u8
         fsr,
         xess,
     };
-    // The title renders up to these sizes from now on (`BOGDY_SMART_SPLIT`).
+    // The title renders up to these sizes from now on (`SUSPECT_SMART_SPLIT`).
     crate::indirect::renders([ctx.max_render, ctx.max_upscale]);
     tracing::info!(
         upscaler = name(upscaler),
@@ -1422,6 +1461,7 @@ fn make_feature(
     request: FeatureRequest,
 ) -> Option<Feature> {
     let FeatureRequest { render, output, quality, auto_exposure, packed } = request;
+    let started = Instant::now();
     let _zone = bogdy_tracy::zone!("upscaler: make the feature");
     let mut params = std::ptr::null_mut();
     // SAFETY: the export; it writes the map's pointer.
@@ -1517,6 +1557,11 @@ fn make_feature(
         return None;
     }
     CREATED.fetch_add(1, Relaxed);
+    if packed.is_none() {
+        // Count successful SR creation (including standby) from the start
+        // of the request, so a slow NGX call cannot hide a quick fallback.
+        SR_BACKOFF.lock().unwrap_or_else(|e| e.into_inner()).created(started);
+    }
     tracing::info!(
         render = format_args!("{}x{}", render[0], render[1]),
         output = format_args!("{}x{}", output[0], output[1]),
@@ -1580,11 +1625,12 @@ struct FeatureSlot<T = Feature> {
     feature: Option<Arc<T>>,
     /// A refused creation is only retried with a different request.
     refused: Option<FeatureRequest>,
+    idle: SrIdle,
 }
 
 impl<T> Default for FeatureSlot<T> {
     fn default() -> Self {
-        Self { feature: None, refused: None }
+        Self { feature: None, refused: None, idle: SrIdle::default() }
     }
 }
 
@@ -1597,6 +1643,7 @@ fn ensure_feature(
     request: FeatureRequest,
 ) -> (Option<Arc<Feature>>, bool) {
     let mut slot = slot.lock().unwrap_or_else(|e| e.into_inner());
+    slot.idle = SrIdle::default();
     if slot.feature.as_ref().is_some_and(|f| {
         f.output == request.output
             && f.quality == request.quality
@@ -1624,75 +1671,102 @@ fn ensure_feature(
     (feature, true)
 }
 
-fn release_idle(slot: &Mutex<FeatureSlot>) -> bool {
-    let feature = slot.lock().unwrap_or_else(|e| e.into_inner()).feature.take();
-    feature.is_some()
+// Decide and detach under the same lock as ensure_feature. Drop the share
+// outside it: the last share calls NGX, and submitted lists hold their own.
+fn release_idle<T>(slot: &Mutex<FeatureSlot<T>>, release: impl FnOnce(&mut SrIdle) -> bool) -> bool {
+    let mut slot = slot.lock().unwrap_or_else(|e| e.into_inner());
+    if slot.feature.is_none() || !release(&mut slot.idle) {
+        return false;
+    }
+    let feature = slot.feature.take();
+    drop(slot);
+    drop(feature);
+    true
 }
 
-/// Keep the DLSS Super Resolution feature resident in VRAM while DLSS Ray
-/// Reconstruction is active (`BOGDY_DLSS_KEEP_SR`: default on; set `0`/`off`
-/// to free SR when RR runs, `auto` to keep it while the card has room).
-/// Prevents synchronous NGX feature re-creation freezes on cutscenes and black
-/// fades that briefly drop back from RR to SR (credit: Xmarc / @recompdev).
-fn keep_sr_with_rr() -> KeepSr {
-    static KEEP: OnceLock<KeepSr> = OnceLock::new();
-    *KEEP.get_or_init(|| {
-        if bogdy_core::switches::var("BOGDY_DLSS_KEEP_SR").is_some_and(|v| v.trim().eq_ignore_ascii_case("auto")) {
-            KeepSr::WhileRoom
-        } else if crate::enabled_by_default("BOGDY_DLSS_KEEP_SR") {
-            KeepSr::Always
-        } else {
-            KeepSr::Never
+fn sr_override(value: &str) -> Option<bool> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "on" | "yes" => Some(true),
+        "0" | "false" | "off" | "no" => Some(false),
+        _ => None,
+    }
+}
+
+/// SUSPECT_DLSS_KEEP_SR: 1/true/on/yes keeps SR resident, 0/false/off/no
+/// releases it on the first RR success. Unset or unrecognized selects auto:
+/// SR is released after 3 s of steady RR on cards without room (<= 10 GiB),
+/// unless it was needed again within 15 s (then it stays for the session).
+/// After skuza-oss/vodka 90aeb8f, `larp-gpu/src/dlss.rs`, GPL-3.0.
+fn keep_sr_with_rr() -> Option<bool> {
+    static KEEP: OnceLock<Option<bool>> = OnceLock::new();
+    *KEEP.get_or_init(|| bogdy_core::switches::var("SUSPECT_DLSS_KEEP_SR").and_then(|s| sr_override(&s)))
+}
+
+// A context can be replaced during a settings change. Keep backoff for
+// the whole session, independently of each slot's consecutive RR frames.
+enum SrBackoff {
+    Armed,
+    Released(Instant),
+    Disabled,
+}
+
+static SR_BACKOFF: Mutex<SrBackoff> = Mutex::new(SrBackoff::Armed);
+
+impl SrBackoff {
+    fn created(&mut self, started: Instant) {
+        if let Self::Released(released) = *self && let Some(elapsed) = started.checked_duration_since(released) {
+            if elapsed < Duration::from_secs(15) {
+                *self = Self::Disabled;
+                tracing::info!("DLSS: SR needed again soon after release, keeping it resident for this session");
+            } else {
+                *self = Self::Armed;
+            }
         }
-    })
+    }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum KeepSr {
-    Always,
-    WhileRoom,
-    Never,
-}
-
-/// When SR goes with [`KeepSr::WhileRoom`]: RR evaluated several times in a
-/// row for a few seconds, and no room on the card. Needed again soon after, it
-/// stays for the session. After skuza-oss/vodka v0.7.7,
-/// `larp-gpu/src/dlss.rs`, GPL-3.0.
+#[derive(Default)]
 struct SrIdle {
     last_rr: u64,
-    in_a_row: u32,
+    clean: u32,
     since: Option<Instant>,
-    released: Option<Instant>,
-    stays: bool,
 }
-
-static SR_IDLE: Mutex<SrIdle> = Mutex::new(SrIdle { last_rr: 0, in_a_row: 0, since: None, released: None, stays: false });
 
 impl SrIdle {
-    /// After RR's evaluation number `dispatch`: whether SR is freed now.
-    fn after_rr(&mut self, dispatch: u64, now: Instant, room: impl FnOnce() -> bool) -> bool {
+    // Brief fades can alternate RR and SR (Xmarc / @recompdev). Require
+    // both elapsed time and consecutive successes before querying DXGI.
+    fn after_rr(
+        &mut self,
+        dispatch: u64,
+        keep: Option<bool>,
+        now: Instant,
+        backoff: &Mutex<SrBackoff>,
+        room: impl FnOnce() -> bool,
+    ) -> bool {
+        if let Some(keep) = keep {
+            return !keep;
+        }
         if self.last_rr.checked_add(1) != Some(dispatch) {
-            (self.in_a_row, self.since) = (0, None);
+            *self = Self::default();
         }
         self.last_rr = dispatch;
-        self.in_a_row += 1;
+        self.clean = self.clean.saturating_add(1);
         let since = *self.since.get_or_insert(now);
-        if self.stays || self.in_a_row < 4 || now.duration_since(since) < Duration::from_secs(3) {
+        if self.clean < 4 || now.duration_since(since) < Duration::from_secs(3) {
             return false;
         }
-        // The room is asked for at most once in each such time.
-        (self.in_a_row, self.since) = (0, None);
-        !room()
-    }
-
-    fn made_again(&mut self, now: Instant) {
-        if self.released.take().is_some_and(|at| now.duration_since(at) < Duration::from_secs(15)) {
-            self.stays = true;
-            tracing::info!("DLSS: Super Resolution needed again soon after it was freed: kept for this session");
+        // Recheck a retained feature at most once per grace interval.
+        *self = Self::default();
+        let mut backoff = backoff.lock().unwrap_or_else(|e| e.into_inner());
+        if matches!(*backoff, SrBackoff::Disabled) || room() {
+            return false;
         }
+        *backoff = SrBackoff::Released(now);
+        true
     }
 }
 
+// A resident feature needs less spare memory than a speculative creation.
 fn keep_sr_room(budget: u64, used: u64) -> bool {
     budget >= 10 << 30 && budget.saturating_sub(used) >= 1 << 30
 }
@@ -1727,13 +1801,13 @@ impl<T> FeatureSlot<T> {
 /// starts its history anew.
 const MAX_HISTORY_GAP_US: u64 = 1_000_000;
 
-/// `BOGDY_DLSS_GAP_RESET` (on; `0` turns it off): [`long_gap`].
+/// `SUSPECT_DLSS_GAP_RESET` (on; `0` turns it off): [`long_gap`].
 fn gap_reset_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        let off = bogdy_core::switches::var("BOGDY_DLSS_GAP_RESET")
+        let off = bogdy_core::switches::var("SUSPECT_DLSS_GAP_RESET")
             .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"));
-        tracing::info!(on = !off, "DLSS: history started anew after a pause over 1 s (BOGDY_DLSS_GAP_RESET)");
+        tracing::info!(on = !off, "DLSS: history started anew after a pause over 1 s (SUSPECT_DLSS_GAP_RESET)");
         !off
     })
 }
@@ -1955,10 +2029,10 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
     let (color, depth, vectors, exposure, out) =
         (resource(0x18), resource(0x48), resource(0x78), resource(0xA8), resource(0x138));
     let title_mask = resource(MASK_OFFSET);
-    let mut jitter: [f32; 2] = [read(desc, 0x168), read(desc, 0x16C)];
-    if ctx.fsr.is_none() && NGX.get().is_some_and(|ngx| ngx.negate_jitter) {
-        jitter = [-jitter[0], -jitter[1]];
-    }
+    let jitter = signed_jitter(
+        [read(desc, 0x168), read(desc, 0x16C)],
+        dlss_negates(ctx.fsr.is_some(), ctx.xess.is_some(), NGX.get().map(|ngx| ngx.negate_jitter)),
+    );
     let scale: [f32; 2] = [read(desc, 0x170), read(desc, 0x174)];
     let render: [u32; 2] = [read(desc, 0x178), read(desc, 0x17C)];
     let upscale: [u32; 2] = [read(desc, 0x180), read(desc, 0x184)];
@@ -2027,7 +2101,7 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
         let mut ran = false;
         crate::list::with_state(title_list, |list, state| {
             ran = true;
-            // The title's reactive mask (`BOGDY_XESS_REACTIVE`), moved for the
+            // The title's reactive mask (`SUSPECT_XESS_REACTIVE`), moved for the
             // read where its state asks and moved back when this ends.
             let mask_state = (crate::xess::reactive_wanted()
                 && !title_mask.is_null()
@@ -2054,9 +2128,10 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
                 pre_exposure,
                 reset,
             };
-            if crate::xess::dispatch(xess, list, state, &asked).is_err() {
+            let Ok(recorded) = crate::xess::dispatch(xess, list, state, &asked) else {
+                crate::dlssfg::missed_upscale(Some(title_list));
                 return;
-            }
+            };
             code = FFX_OK;
             crate::running::saw(crate::running::Work::Upscaled);
             crate::dlssfg::dispatched(
@@ -2068,8 +2143,8 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
                     render,
                     upscale,
                     vectors_scale: scale,
-                    jitter,
-                    reset,
+                    jitter: recorded.jitter,
+                    reset: recorded.reset,
                     planes: [read(desc, 0x19C), read(desc, 0x1A0)],
                     fov: read(desc, 0x1A4),
                     depth_inverted: ctx.flags & FFX_DEPTH_INVERTED != 0,
@@ -2079,6 +2154,8 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
             );
         });
         if !ran {
+            xess.skipped();
+            crate::dlssfg::missed_upscale(None);
             static SAID: AtomicBool = AtomicBool::new(false);
             if !SAID.swap(true, Relaxed) {
                 tracing::warn!(
@@ -2178,21 +2255,13 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
                 evaluated_reset = result.map_err(crate::rr::eval_failed).ok();
                 if evaluated_reset.is_some() {
                     let keep = keep_sr_with_rr();
-                    if keep == KeepSr::Never {
-                        release_idle(&ctx.feature);
-                    } else if keep == KeepSr::WhileRoom && {
-                        let mut idle = SR_IDLE.lock().unwrap_or_else(|e| e.into_inner());
-                        let now = Instant::now();
-                        let free = idle.after_rr(dispatch, now, || {
-                            crate::cardmem::fresh_figures().is_none_or(|m| keep_sr_room(m.budget, m.used))
-                        }) && release_idle(&ctx.feature);
-                        if free {
-                            idle.released = Some(now);
-                        }
-                        free
-                    } {
-                        tracing::info!("DLSS: Super Resolution freed while Ray Reconstruction runs");
-                    } else if made && crate::enabled_by_default("BOGDY_RR_PREWARM_SR") {
+                    if keep != Some(true) && release_idle(&ctx.feature, |idle| {
+                        idle.after_rr(dispatch, keep, Instant::now(), &SR_BACKOFF, || {
+                            crate::cardmem::fresh_figures().is_some_and(|m| keep_sr_room(m.budget, m.used))
+                        })
+                    }) {
+                        tracing::info!("DLSS: released idle SR while RR is active");
+                    } else if keep != Some(false) && made && crate::enabled_by_default("SUSPECT_RR_PREWARM_SR") {
                         let mut slot = ctx.feature.lock().unwrap_or_else(|e| e.into_inner());
                         if let Some(sr) = standby_request(request, slot.feature.is_some(), slot.refused)
                             && crate::cardmem::fresh_figures().is_some_and(|m| prewarm_room(m.budget, m.used))
@@ -2222,13 +2291,10 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
         }
 
         if evaluated_reset.is_none() {
-            if !crate::rr::ready() && release_idle(&ctx.rr_feature) {
+            if !crate::rr::ready() && release_idle(&ctx.rr_feature, |_| true) {
                 crate::rr::release_guides();
             }
             let (feature, made) = ensure_feature(ngx, ctx, &ctx.feature, raw, render, request);
-            if made {
-                SR_IDLE.lock().unwrap_or_else(|e| e.into_inner()).made_again(Instant::now());
-            }
             let Some(feature) = feature else {
                 if made {
                     state.after_foreign(list);
@@ -2333,7 +2399,7 @@ pub(crate) fn report(frames: f64) {
     let fsr = crate::fsr::report(frames);
     let xess = crate::xess::report(frames);
     tracing::debug!(
-        "  upscaler (BOGDY_UPSCALER) per frame: DLSS {:.2} evaluated, {:.2} failed, {:.2} resets, {:.2} dispatches \
+        "  upscaler (SUSPECT_UPSCALER) per frame: DLSS {:.2} evaluated, {:.2} failed, {:.2} resets, {:.2} dispatches \
          with nothing recorded (no host list or resource), {:.2} without an exposure texture; {fsr}; {xess}; queries {:.2} \
          phase counts, {:.2} jitters, {:.2} memory, {:.2} other; jitter passed {jitter}; pre-exposure passed {pre}; \
          last render {}x{}, output {}x{}; since the start {} DLSS features made, {} released, {} mode picks answered \
@@ -2357,11 +2423,34 @@ pub(crate) fn report(frames: f64) {
     );
 }
 
+fn dlss_negates(fsr: bool, xess: bool, ngx: Option<bool>) -> bool {
+    !fsr && !xess && ngx == Some(true)
+}
+
+pub(crate) fn signed_jitter(jitter: [f32; 2], negate: bool) -> [f32; 2] {
+    if negate { [-jitter[0], -jitter[1]] } else { jitter }
+}
+
 #[cfg(test)]
 mod hardware_tests;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn jitter_overrides_apply_only_to_the_selected_backend() {
+        let j = [0.25, -0.5];
+        for ngx in [None, Some(false), Some(true)] {
+            for local in [false, true] {
+                for (fsr, xess) in [(true, false), (false, true), (false, false)] {
+                    let parsed = super::signed_jitter(j, super::dlss_negates(fsr, xess, ngx));
+                    let actual = super::signed_jitter(parsed, xess && local);
+                    let flip = if xess { local } else { !fsr && ngx == Some(true) };
+                    assert_eq!(actual, if flip { [-0.25, 0.5] } else { j });
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_pause_over_one_second_starts_the_history_anew_once() {
         use super::{AtomicU64, long_gap};
@@ -2414,9 +2503,25 @@ mod tests {
     }
 
     use super::{
-        Console, DLSS, FSR, OWN, QUALITY, XESS, feature_request, scaled_size, native_allowed, perf_quality,
+        Console, DLSS, Duration, FSR, Instant, Mutex, OWN, QUALITY, SrBackoff, SrIdle, XESS,
+        feature_request, scaled_size, native_allowed, perf_quality,
         resolved_scale, sanitize_pre_exposure,
     };
+
+    #[test]
+    fn unavailable_reports_only_the_selected_runtime_error() {
+        use super::{DEFAULT, OnceLock, unavailable};
+        // Suspect's menu words come from its catalog ("status.not_there").
+        let not_there = |why: &str| bogdy_core::i18n::format("status.not_there", &[&why]);
+        let errors = ["ngx", "ffx", "intel"].map(|s| OnceLock::from(s.to_owned()));
+        for (backend, detail) in [(DLSS, "DLSS: ngx"), (FSR, "FSR: ffx"), (XESS, "XeSS: intel")] {
+            assert_eq!(unavailable(backend, "none", &errors), format!("{} {detail}.", not_there("none")));
+        }
+        for backend in [DEFAULT, OWN, 4] {
+            assert_eq!(unavailable(backend, "none", &errors), not_there("none"));
+        }
+        assert_eq!(unavailable(DLSS, "no hooks", &[OnceLock::new()]), not_there("no hooks"));
+    }
 
     #[test]
     fn frame_history_forwards_the_evaluated_reset_across_gaps_and_switches() {
@@ -2552,6 +2657,9 @@ mod tests {
         }
     }
 
+    // VODKA 8792e78's tests of its Auto scale are not brought: Suspect's default scale is
+    // quality with a floor of 540 lines on every console (`floored_scale`), at least VODKA's.
+
     #[test]
     fn aligned_dlss_sizes_and_ngx_modes_do_not_depend_on_capacity() {
         for (scale, expected, mode) in [
@@ -2659,7 +2767,7 @@ mod tests {
             let other = super::FeatureRequest { quality: 0, ..sr };
             let refused = Some(other);
             assert!(super::standby_request(rr, false, refused) == Some(sr));
-            let mut slot = super::FeatureSlot { feature: None, refused };
+            let mut slot = super::FeatureSlot { refused, ..Default::default() };
             slot.install_standby(&None);
             assert!(slot.feature.is_none() && slot.refused == refused);
             slot.install_standby(&Some(std::sync::Arc::new(sr)));
@@ -2669,25 +2777,94 @@ mod tests {
     }
 
     #[test]
-    fn should_free_sr_only_after_steady_rr_without_room_and_keep_it_once_missed() {
-        use std::time::{Duration, Instant};
+    fn sr_on_8gb_requires_three_seconds_of_consecutive_rr_before_release() {
+        use super::{Arc, FeatureSlot, keep_sr_room, release_idle};
+        let in_flight = Arc::new(());
+        let slot = Mutex::new(FeatureSlot { feature: Some(in_flight.clone()), ..Default::default() });
+        let backoff = Mutex::new(SrBackoff::Armed);
         let start = Instant::now();
-        let at = |ms: u64| start + Duration::from_millis(ms);
-        let mut idle = super::SrIdle { last_rr: 0, in_a_row: 0, since: None, released: None, stays: false };
-        let full = || false;
-        // Four seconds of RR at 10 a second: once, at the third second.
-        let freed: Vec<u64> = (1..=40).filter(|&n| idle.after_rr(n, at(n * 100), full)).collect();
-        assert_eq!(freed, [31]);
-        // A fade that drops to SR starts the count again; with room it is kept.
-        assert!((50..=79).all(|n| !idle.after_rr(n, at(n * 100), full)));
-        assert!((200..=300).all(|n| !idle.after_rr(n, at(n * 100), || true)));
-        // Made again a minute later is no harm; seconds later, it stays.
-        idle.released = Some(at(0));
-        idle.made_again(at(60_000));
-        assert!(!idle.stays && idle.released.is_none());
-        idle.released = Some(at(60_000));
-        idle.made_again(at(65_000));
-        assert!(idle.stays && (1000..=1100).all(|n| !idle.after_rr(n, at(n * 100), full)));
+        let rr = |dispatch, ms| {
+            release_idle(&slot, |idle| {
+                idle.after_rr(dispatch, None, start + Duration::from_millis(ms), &backoff, || keep_sr_room(7 << 30, 5 << 30))
+            })
+        };
+        assert!(!rr(1, 0));
+        assert!(!rr(2, 3000)); // A pause alone is not enough.
+        // Missing dispatches represent SR fallbacks or skipped evaluations.
+        assert!(!rr(4, 4000));
+        assert!(!rr(5, 4022));
+        assert!(!rr(6, 4044));
+        assert!(!rr(7, 4066));
+        assert!(!rr(8, 6999));
+        assert_eq!(Arc::strong_count(&in_flight), 2);
+        assert!(rr(9, 7000));
+        assert_eq!(Arc::strong_count(&in_flight), 1);
+        assert!(!rr(10, 7016));
+    }
+
+    #[test]
+    fn sr_on_12gb_stays_until_headroom_changes() {
+        use super::{keep_sr_room, prewarm_room};
+        let gb = 1u64 << 30;
+        let (budget, used) = (101 * gb / 10, 88 * gb / 10);
+        assert!(keep_sr_room(budget, used));
+        assert!(!prewarm_room(budget, used));
+        assert!(keep_sr_room(10 * gb, 9 * gb));
+        assert!(!keep_sr_room(10 * gb - 1, 0));
+        assert!(!keep_sr_room(budget, budget + 1));
+        let mut idle = SrIdle::default();
+        let backoff = Mutex::new(SrBackoff::Armed);
+        let start = Instant::now();
+        let mut queries = 0;
+        for dispatch in 0..=60 {
+            let now = start + Duration::from_millis(dispatch * 100);
+            assert!(!idle.after_rr(dispatch + 1, None, now, &backoff, || {
+                queries += 1;
+                keep_sr_room(budget, used)
+            }));
+        }
+        assert_eq!(queries, 1);
+        assert!(idle.after_rr(62, None, start + Duration::from_millis(6100), &backoff, || {
+            keep_sr_room(budget, budget - gb + 1)
+        }));
+    }
+
+    #[test]
+    fn quick_sr_recreation_disables_auto_release_across_contexts_for_the_session() {
+        let start = Instant::now();
+        for (delay_ms, release_again) in [(14_999, false), (15_000, true)] {
+            let mut backoff = Mutex::new(SrBackoff::Armed);
+            let run = |now: Instant, backoff: &Mutex<SrBackoff>| {
+                let mut idle = SrIdle::default();
+                (1..=4).any(|n| idle.after_rr(n, None, now + Duration::from_secs(n - 1), backoff, || false))
+            };
+            assert!(run(start, &backoff));
+            let released = start + Duration::from_secs(3);
+            backoff.get_mut().unwrap().created(released + Duration::from_millis(delay_ms));
+            assert_eq!(run(released + Duration::from_secs(30), &backoff), release_again);
+            if !release_again {
+                backoff.get_mut().unwrap().created(released + Duration::from_secs(60));
+                assert!(!run(released + Duration::from_secs(120), &backoff));
+            }
+        }
+    }
+
+    #[test]
+    fn sr_explicit_overrides_bypass_the_budget_and_grace_period() {
+        let backoff = Mutex::new(SrBackoff::Disabled);
+        for (value, keep) in [
+            ("1", true), (" true ", true), ("ON", true), ("Yes", true),
+            ("0", false), ("False", false), ("off", false), (" no ", false),
+        ] {
+            let mut idle = SrIdle::default();
+            let setting = super::sr_override(value);
+            assert_eq!(setting, Some(keep));
+            for dispatch in 1..=5 {
+                assert_eq!(idle.after_rr(dispatch, setting, Instant::now(), &backoff, || panic!("unexpected query")), !keep);
+            }
+        }
+        assert_eq!(super::sr_override(""), None);
+        assert_eq!(super::sr_override("auto"), None);
     }
 
     #[test]

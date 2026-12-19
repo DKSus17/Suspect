@@ -505,12 +505,6 @@ extern "C" UINT64 bogdy_d3d12ma_sparse_page(UINT64 scan, UINT64 count, UINT64 ca
 // JamesCicada #1675 and hodenbaer #1580. Only a pool with both a sparse
 // source and space in a fuller heap can contribute to the fragmentation
 // gate. Empty retained heaps are absent from taken and cannot absorb moves.
-// The heaps of the pools for textures that are no targets that hold no more than
-// `most` thousandths of their size, those that hold least first, at most `cap` of them into
-// `sparse` (as numbers, as `bogdy_d3d12ma_where` gives them); `count` is how many. `free` is the free
-// bytes of the other heaps of those pools: what moving the textures out of the sparse ones can take.
-// Where the list could not be grown (memory there was not), no heap is found and nothing is free:
-// nothing is moved this time, and the next look tries again. (upstream PR #5691.)
 extern "C" void bogdy_d3d12ma_sparse(Heaps* heaps, UINT64 most, UINT64* sparse, UINT64 cap, UINT64* count, UINT64* free) {
     *count = 0;
     *free = 0;

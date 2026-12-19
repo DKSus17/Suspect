@@ -222,12 +222,12 @@ pub fn run(
     let paths = crate::default_paths(paths)?;
     // As the layer does, with our replacements (`shader_replace`).
     shader_replace::open().map_err(anyhow::Error::msg)?;
-    // `BOGDY_HOST_MAX_WAVE=32`: translate as for a host whose waves have
+    // `SUSPECT_HOST_MAX_WAVE=32`: translate as for a host whose waves have
     // at most 32 lanes (as the runtime does on such a card).
-    if let Some(n) = std::env::var("BOGDY_HOST_MAX_WAVE").ok().and_then(|v| v.parse().ok()) {
+    if let Some(n) = std::env::var("SUSPECT_HOST_MAX_WAVE").ok().and_then(|v| v.parse().ok()) {
         bogdy_shader::emit::set_host_max_wave(n);
     }
-    let nvidia = std::env::var("BOGDY_HOST_NVIDIA").ok().is_some_and(|v| {
+    let nvidia = std::env::var("SUSPECT_HOST_NVIDIA").ok().is_some_and(|v| {
         let s = v.trim();
         s == "1" || s.eq_ignore_ascii_case("on") || s.eq_ignore_ascii_case("true")
     });
@@ -273,8 +273,9 @@ pub fn run(
                 };
                 let mut checks = Checks {
                     validator: validate
-                        .then(|| Validator::load(dll.as_deref()).ok())
-                        .flatten(),
+                        .then(|| Validator::load(dll.as_deref()))
+                        .transpose()
+                        .map_err(anyhow::Error::msg)?,
                     host: device,
                     stubs: VertexStubs::default(),
                 };
@@ -282,7 +283,8 @@ pub fn run(
                     translate(job, entry.path(), &seen, &mut t, &mut checks);
                 }
                 lock(&total).merge(t);
-            });
+                Ok(())
+            })?;
         }
     }
     let t = total.into_inner().unwrap_or_else(|e| e.into_inner());
@@ -343,7 +345,7 @@ pub fn run(
     println!(
         "LDS meetings {} compute programs whose console waves are two host waves meeting around their \
          LDS accesses: {} meetings made, {} left out where no LDS write lies since they met, with \
-         BOGDY_LDS_JOIN also where nothing since needs them (listed with --list)",
+         SUSPECT_LDS_JOIN also where nothing since needs them (listed with --list)",
         t.lds_split, t.lds_meetings[0], t.lds_meetings[1]
     );
     let [_, refused, untranslated] = shader_replace::counts();
@@ -621,9 +623,9 @@ fn check(
     if t.list && shader.root_srvs.contains(&emit::SLOT_SHIFTS) {
         t.lines.push(format!("{}  adds raw view shifts (t253)", label()));
     }
-    // `BOGDY_EMIT_DUMP` with `--list`: every emitted shader as a file.
+    // `SUSPECT_EMIT_DUMP` with `--list`: every emitted shader as a file.
     if t.list
-        && let Ok(dir) = std::env::var("BOGDY_EMIT_DUMP")
+        && let Ok(dir) = std::env::var("SUSPECT_EMIT_DUMP")
     {
         let name: String = label()
             .chars()
@@ -661,7 +663,7 @@ fn check(
                 .find(|l| l.contains("error"))
                 .unwrap_or(text.lines().next().unwrap_or(""))
                 .to_owned();
-            if let Ok(dir) = std::env::var("BOGDY_EMIT_DUMP") {
+            if let Ok(dir) = std::env::var("SUSPECT_EMIT_DUMP") {
                 let n = t
                     .failed
                     .get(&format!("validator: {first}"))
@@ -874,10 +876,16 @@ fn open_host<H>(pipelines: bool, make: impl FnOnce() -> Result<H, String>) -> Re
 }
 
 /// Runs `work` on `threads` threads at once, each given the one `host`.
-fn pool<H: Sync>(threads: usize, host: Option<&H>, work: impl Fn(Option<&H>) + Sync) {
+fn pool<H: Sync>(threads: usize, host: Option<&H>, work: impl Fn(Option<&H>) -> Result<()> + Sync) -> Result<()> {
+    let failure = std::sync::OnceLock::new();
     std::thread::scope(|scope| {
-        spawn_workers(scope, threads, || work(host)).expect("spawn shader worker");
-    });
+        spawn_workers(scope, threads, || {
+            if let Err(error) = work(host) {
+                let _ = failure.set(error);
+            }
+        })
+    })?;
+    failure.into_inner().map_or(Ok(()), Err)
 }
 
 /// Fast preparation and translation-only jobs still translate shader cache misses.
@@ -896,7 +904,7 @@ fn spawn_workers<'scope, 'env: 'scope>(
 /// processors). With `pipelines` each also has the host driver compile,
 /// which commits memory of its own: at most as many as a run's workers
 /// (three quarters of the processors, 2 to 24, `bogdy_gpu::pipeline`; an explicit `jobs` 1 to 24, as
-/// `BOGDY_PIPELINE_WORKERS` is), and of those what the commit headroom
+/// `SUSPECT_PIPELINE_WORKERS` is), and of those what the commit headroom
 /// allows (`slots`, `bogdy_gpu::pipeline::compile_slots`). At least one.
 fn worker_threads(
     jobs: Option<usize>,
@@ -912,18 +920,168 @@ fn worker_threads(
 }
 
 mod discovery;
+mod journal;
 mod prepare;
+pub(crate) use journal::{activate_startup_journal, install_startup_journal};
 pub use prepare::{PrepareMode, prepare_shaders};
 
-fn input_files(paths: &[PathBuf]) -> impl Iterator<Item = walkdir::DirEntry> {
-    paths.iter().flat_map(walkdir::WalkDir::new).filter_map(Result::ok).filter(|entry| {
+// Adapted from readmet3xt-lab/Beer-by-Foxhound 3a862ed (GPL-3.0-or-later).
+#[derive(Default)]
+struct Skipped(BTreeMap<String, (usize, Vec<String>)>);
+
+impl Skipped {
+    const EXAMPLES: usize = 8;
+    const REASONS: usize = 40;
+
+    fn add(&mut self, error: &str, hash: blake3::Hash) {
+        let reason = error
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .chars()
+            .take(160)
+            .map(|c| if c.is_ascii_digit() { '#' } else { c })
+            .collect();
+        let (count, examples) = self.0.entry(reason).or_default();
+        *count += 1;
+        // Keep the smallest hashes regardless of worker completion order.
+        let hex = hash.to_hex();
+        let name = &hex[..16];
+        if let Err(at) = examples.binary_search_by(|s| s.as_str().cmp(name))
+            && at < Self::EXAMPLES
+        {
+            examples.insert(at, name.to_owned());
+            examples.truncate(Self::EXAMPLES);
+        }
+    }
+
+    fn lines(&self) -> Vec<String> {
+        let mut reasons: Vec<_> = self.0.iter().collect();
+        // Stable sort preserves the map's alphabetical order for ties.
+        reasons.sort_by_key(|(_, (count, _))| std::cmp::Reverse(*count));
+        let mut lines: Vec<_> = reasons
+            .iter()
+            .take(Self::REASONS)
+            .map(|(why, (count, examples))| {
+                let more = if *count > examples.len() { ", ..." } else { "" };
+                format!("skipped      {count} x {why} ({}{more})", examples.join(", "))
+            })
+            .collect();
+        if reasons.len() > Self::REASONS {
+            lines.push(format!("skipped      and {} more reasons", reasons.len() - Self::REASONS));
+        }
+        lines
+    }
+}
+
+// Adapted from @fantastic-candy (#3028). Resolve only the explicit roots.
+// WalkDir still owns link traversal and reports entries in the original spelling.
+fn input_files<'a>(paths: &'a [PathBuf], cache: Option<&Path>) -> impl Iterator<Item = walkdir::DirEntry> + 'a {
+    let cache = cache.and_then(|dir| dir.canonicalize().ok());
+    paths.iter().flat_map(move |root| {
+        let skip = cache.as_ref().and_then(|cache| nested_output(root, cache));
+        walkdir::WalkDir::new(root).into_iter().filter_entry(move |entry| {
+            entry.depth() == 0 || !entry.file_type().is_dir() || skip.as_ref().is_none_or(|skip| {
+                let mut parts = skip.components();
+                !entry.path().components().all(|part| parts.next().is_some_and(|p| same_component(part, p)))
+                    || parts.next().is_some()
+            })
+        })
+    }).filter_map(Result::ok).filter(|entry| {
         entry.file_type().is_file() && entry.metadata().is_ok_and(|m| m.len() <= MAX_FILE)
     })
+}
+
+fn nested_output(root: &Path, resolved_cache: &Path) -> Option<PathBuf> {
+    let canonical = root.canonicalize().ok()?;
+    let mut tail = resolved_cache.components();
+    for part in canonical.components() {
+        if !same_component(part, tail.next()?) {
+            return None;
+        }
+    }
+    let tail = tail.as_path();
+    (!tail.as_os_str().is_empty()).then(|| root.join(tail))
+}
+
+fn same_component(a: std::path::Component<'_>, b: std::path::Component<'_>) -> bool {
+    #[cfg(not(windows))]
+    { a == b }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        let (a, b) = (a.as_os_str(), b.as_os_str());
+        if a == b || (a.is_ascii() && b.is_ascii()) {
+            return a.eq_ignore_ascii_case(b);
+        }
+        unsafe extern "system" {
+            fn CompareStringOrdinal(a: *const u16, na: i32, b: *const u16, nb: i32, ignore_case: i32) -> i32;
+        }
+        let a: Vec<_> = a.encode_wide().collect();
+        let b: Vec<_> = b.encode_wide().collect();
+        // SAFETY: both buffers cover the indicated counts of UTF-16 units.
+        unsafe { CompareStringOrdinal(a.as_ptr(), a.len() as i32, b.as_ptr(), b.len() as i32, 1) == 2 }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn canonical_output_maps_back_to_the_walks_junction_spelling() {
+        use std::os::windows::fs::MetadataExt;
+        // Use existing junctions read-only. Creating reparse points may be
+        // unavailable on Wine or forbidden by the volume hosting TEMP.
+        for (base, link, child) in [
+            ("USERPROFILE", ".cargo", "bin"),
+            ("SystemDrive", r"\Users\All Users", "Microsoft"),
+        ] {
+            let Some(parent) = std::env::var_os(base) else { continue };
+            let alias = PathBuf::from(parent).join(link);
+            if !std::fs::symlink_metadata(&alias).is_ok_and(|m| m.file_attributes() & 0x400 != 0) {
+                continue;
+            }
+            let Ok(target) = alias.join(child).canonicalize() else { continue };
+            assert_eq!(nested_output(&alias, &target), Some(alias.join(child)));
+        }
+    }
+
+    #[test]
+    fn skipped_groups_offsets_and_sorts_by_count_then_reason() {
+        let mut skipped = Skipped::default();
+        assert!(skipped.lines().is_empty());
+        skipped.add("unknown stage", blake3::hash(b"a"));
+        skipped.add("opcode 12 at 40\nextra detail", blake3::hash(b"b"));
+        skipped.add("opcode 15 at 96", blake3::hash(b"c"));
+        skipped.add("missing entry", blake3::hash(b"d"));
+        let lines = skipped.lines();
+        assert_eq!(lines.len(), 3);
+        assert!(lines[0].starts_with("skipped      2 x opcode ## at ## ("));
+        assert!(lines[1].starts_with("skipped      1 x missing entry ("));
+        assert!(lines[2].starts_with("skipped      1 x unknown stage ("));
+    }
+
+    #[test]
+    fn skipped_caps_reasons_and_selects_the_same_sorted_hashes_in_any_order() {
+        let mut skipped = Skipped::default();
+        let mut hashes: Vec<_> = (0u8..12).map(|n| blake3::hash(&[n])).collect();
+        hashes.sort_by_key(|h| *h.as_bytes());
+        for &hash in hashes.iter().rev() {
+            skipped.add("common", hash);
+        }
+        for ch in 'A'..='Z' {
+            for prefix in ["left", "right"] {
+                skipped.add(&format!("{prefix} {ch}"), blake3::hash(&[ch as u8]));
+            }
+        }
+        let lines = skipped.lines();
+        let names: Vec<_> = hashes[..8].iter().map(|h| h.to_hex()[..16].to_owned()).collect();
+        assert_eq!(lines[0], format!("skipped      12 x common ({}, ...)", names.join(", ")));
+        assert_eq!(lines.len(), 41);
+        assert_eq!(lines[40], "skipped      and 13 more reasons");
+    }
 
     /// Stands in for the host device: counts how many are made.
     struct Device(u32);
@@ -941,7 +1099,8 @@ mod tests {
         for _ in 0..2 {
             pool(8, host.as_ref(), |h| {
                 lock(&seen).push(h.map(|d| (std::ptr::from_ref(d) as usize, d.0)));
-            });
+                Ok(())
+            }).unwrap();
         }
         assert_eq!(made.load(Ordering::Relaxed), 1, "one device for the whole run");
         let seen = seen.into_inner().unwrap();
@@ -960,7 +1119,21 @@ mod tests {
         pool::<Device>(3, None, |host| {
             assert!(host.is_none());
             calls.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        }).unwrap();
+        assert_eq!(calls.load(Ordering::Relaxed), 3);
+    }
+
+    #[test]
+    fn one_worker_failing_validator_initialization_fails_the_batch() {
+        let calls = AtomicUsize::new(0);
+        let result = pool::<Device>(3, None, |_| {
+            if calls.fetch_add(1, Ordering::Relaxed) == 1 {
+                anyhow::bail!("validator initialization failed");
+            }
+            Ok(())
         });
+        assert_eq!(result.unwrap_err().to_string(), "validator initialization failed");
         assert_eq!(calls.load(Ordering::Relaxed), 3);
     }
 
@@ -968,13 +1141,13 @@ mod tests {
     #[test]
     fn offline_workers_use_the_requested_stack_without_a_device() {
         // Use a child so other tests never see a changed environment.
-        const CHILD: &str = "BOGDY_TEST_OFFLINE_STACK";
+        const CHILD: &str = "SUSPECT_TEST_OFFLINE_STACK";
         if std::env::var_os(CHILD).is_none() {
             let test = std::thread::current();
             let output = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", test.name().unwrap()])
                 .env(CHILD, "1")
-                .env("BOGDY_WORKER_STACK_MB", "12")
+                .env("SUSPECT_WORKER_STACK_MB", "12")
                 .env("RUST_MIN_STACK", "2097152")
                 .output()
                 .unwrap();
@@ -992,7 +1165,8 @@ mod tests {
             // SAFETY: both output pointers refer to live, distinct pointer-sized integers.
             unsafe { GetCurrentThreadStackLimits(&mut low, &mut high) };
             reserved.set(high - low).unwrap();
-        });
+            Ok(())
+        }).unwrap();
         assert_eq!(reserved.into_inner(), Some(12 << 20), "unexpected worker stack reservation");
     }
 

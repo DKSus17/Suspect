@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The launcher's icon (window, taskbar, program file) is branding/victory-suspect.ico, copied to
-// icons/icon.ico where Tauri looks for it. SUSPECT_MENU_ZIP names the mod menu's ZIP that goes inside
-// the program (scripts/build-menu.ps1 makes it); without it the launcher offers no mod menu.
+// icons/icon.ico where Tauri looks for it. The mod menu is not built into the program: it comes in the
+// engine package (src/mods.rs).
 
 fn main() {
     let logo = std::path::Path::new("..").join("branding").join("victory-suspect.ico");
@@ -14,12 +14,9 @@ fn main() {
     }
     println!("cargo:rerun-if-changed=../branding/victory-suspect.ico");
     println!("cargo:rerun-if-changed=../ui");
-    println!("cargo:rerun-if-env-changed=SUSPECT_MENU_ZIP");
-    let menu = std::env::var_os("SUSPECT_MENU_ZIP").filter(|v| !v.is_empty()).map_or(Vec::new(), |zip| {
-        println!("cargo:rerun-if-changed={}", zip.to_string_lossy());
-        std::fs::read(&zip).expect("SUSPECT_MENU_ZIP")
-    });
-    let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR"));
-    std::fs::write(out.join("bogdy-menu.zip"), menu).expect("write the mod menu");
-    tauri_build::build()
+    // The program's Windows manifest: Tauri's (Common Controls 6) plus asInvoker, Windows 10/11 and the
+    // DPI mode tao asks for when it starts (windows-app-manifest.xml).
+    println!("cargo:rerun-if-changed=windows-app-manifest.xml");
+    let windows = tauri_build::WindowsAttributes::new().app_manifest(include_str!("windows-app-manifest.xml"));
+    tauri_build::try_build(tauri_build::Attributes::new().windows_attributes(windows)).expect("tauri-build");
 }

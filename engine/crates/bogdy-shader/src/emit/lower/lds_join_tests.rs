@@ -1,4 +1,4 @@
-//! `BOGDY_LDS_JOIN` ([`super::lds_join`]): the meetings of the two host waves of a split console
+//! `SUSPECT_LDS_JOIN` ([`super::lds_join`]): the meetings of the two host waves of a split console
 //! wave that it leaves out, those it keeps, and the plain translation with it off. Synthetic
 //! compute programs of one console wave (64 x 1 x 1) on a host of 32-lane waves.
 
@@ -97,22 +97,22 @@ fn lowered(body: &[u32], join: Option<bool>) -> Lowered {
     })
 }
 
-/// The host's validator accepts `dxil` (where it is found: `BOGDY_DXIL` or the Windows SDK).
+/// The host's validator accepts `dxil` (where it is found: `SUSPECT_DXIL` or the Windows SDK).
 fn validate(dxil: &[u8]) {
     match Validator::load(Validator::default_path().as_deref()) {
         Ok(mut v) => v.validate(&mut dxil.to_vec()).expect("DXIL validation"),
-        Err(e) if std::env::var_os("BOGDY_DXIL").is_some() => panic!("BOGDY_DXIL: {e}"),
+        Err(e) if std::env::var_os("SUSPECT_DXIL").is_some() => panic!("SUSPECT_DXIL: {e}"),
         Err(_) => {}
     }
 }
 
 /// The meetings made and left out with the switch on and off. Without a test's override the
-/// translation is the one `BOGDY_LDS_JOIN` asks for: with the switch not set, the one made off.
+/// translation is the one `SUSPECT_LDS_JOIN` asks for: with the switch not set, the one made off.
 fn meetings(body: &[u32]) -> ([u32; 2], [u32; 2]) {
     let on = lowered(body, Some(true));
     let off = lowered(body, Some(false));
     let unset = lowered(body, None);
-    let asked = if lds_join_asked(std::env::var("BOGDY_LDS_JOIN").ok().as_deref()) {
+    let asked = if lds_join_asked(std::env::var("SUSPECT_LDS_JOIN").ok().as_deref()) {
         &on
     } else {
         &off

@@ -26,7 +26,7 @@
 //! safety"): it is made, used and destroyed under [`crate::dlssfg`]'s lock
 //! of its presenting side.
 //!
-//! **AMD's swap chain** ([`proxy_asked`]: `BOGDY_FSR_FG_PROXY=1` only): the layer's
+//! **AMD's swap chain** ([`proxy_asked`]: `SUSPECT_FSR_FG_PROXY=1` only): the layer's
 //! swap chain is replaced by AMD's frame generation swap chain ([`wrap`]) when
 //! it is made. The context is then configured onto it, with a generation
 //! callback and without `NO_SWAPCHAIN_CONTEXT_NOTIFY`; a frame is given by the
@@ -338,7 +338,7 @@ pub(crate) struct Frame<'a> {
     pub up: [f32; 3],
     pub right: [f32; 3],
     pub forward: [f32; 3],
-    /// The colour without the interface (`crate::hudless`, `BOGDY_FSR_HUDLESS`),
+    /// The colour without the interface (`crate::hudless`, `SUSPECT_FSR_HUDLESS`),
     /// in the state of a shader's read outside the pixel stage, read by the
     /// configuration; none: the input stays empty.
     pub hudless: Option<&'a ID3D12Resource>,

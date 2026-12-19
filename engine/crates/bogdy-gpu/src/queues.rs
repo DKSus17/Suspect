@@ -9,9 +9,10 @@
 //! are final and that no list still to run depends on as they were (the
 //! fed graphics heap, buffer objects, taken buffers, the pieces' bytes)
 //! go to the copy queue (`crate::host::Host::copy_send`, `pieces_send`);
-//! every submission's
-//! queue goes behind its fence, and neither host queue waits for the other
-//! on their account. Everything else of the layer's own that goes to the
+//! every submission's queue goes behind its fence. Optional fed-heap
+//! scatter writes the same disjoint ranges on graphics without waiting
+//! for compute. Later compute submissions wait for its graphics mark.
+//! Everything else of the layer's own that goes to the
 //! card ahead of a submission's lists (the readback objects' bytes,
 //! textures, the sends to copies in the card's memory, the card copies
 //! between host copies) goes to [`GRAPHICS`],
@@ -49,7 +50,7 @@
 //!   layout changes the title's barriers state order nothing here: they
 //!   stand where they stand on the console (`crate::barriers`), and the
 //!   title orders them by its fences;
-//! - the layer's sends to the graphics queue: one goes behind every
+//! - potentially aliasing sends to the graphics queue go behind every
 //!   compute flight the card may still run (what their shaders read
 //!   through views picked from a heap is not tracked); compute lists go
 //!   behind every send before them (the graphics queue's fence is
@@ -81,21 +82,21 @@ pub(crate) const COMPUTE: usize = 1;
 /// that type, and no move to or from a state of the graphics stages
 /// (targets, depth, pixel-shader reads) on them. The waits between the
 /// queues are fence waits, which a compute queue takes as they are.
-/// `BOGDY_ASYNC_COMPUTE=1`: run the title's compute queues on a true D3D12
+/// `SUSPECT_ASYNC_COMPUTE=1`: run the title's compute queues on a true D3D12
 /// `D3D12_COMMAND_LIST_TYPE_COMPUTE` queue (with compute-typed allocators/lists
 /// and sanitized compute barriers) so compute work can overlap graphics on GPU.
-/// Disabled when `BOGDY_ONE_QUEUE=1`.
+/// Disabled when `SUSPECT_ONE_QUEUE=1`.
 pub(crate) fn async_compute() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        // On by default; opt out via `BOGDY_ASYNC_COMPUTE=0`/`off`.
+        // On by default; opt out via `SUSPECT_ASYNC_COMPUTE=0`/`off`.
         let on = !one()
-            && match std::env::var("BOGDY_ASYNC_COMPUTE").ok().as_deref().map(str::trim) {
+            && match std::env::var("SUSPECT_ASYNC_COMPUTE").ok().as_deref().map(str::trim) {
                 Some("0" | "off" | "false" | "no" | "OFF" | "FALSE" | "NO") => false,
                 _ => true,
             };
         if on {
-            tracing::info!("host queues: true async compute queue enabled (BOGDY_ASYNC_COMPUTE=1)");
+            tracing::info!("host queues: true async compute queue enabled (SUSPECT_ASYNC_COMPUTE=1)");
         }
         on
     })
@@ -125,15 +126,15 @@ pub(crate) fn for_kind(kind: u32) -> usize {
     if kind == 2 && !one() { COMPUTE } else { GRAPHICS }
 }
 
-/// `BOGDY_ONE_QUEUE=1`: the title's compute queues' submissions run on
+/// `SUSPECT_ONE_QUEUE=1`: the title's compute queues' submissions run on
 /// the graphics host queue too, in the order they are submitted, to tell
 /// whether a fault needs the two queues.
 fn one() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        let on = std::env::var_os("BOGDY_ONE_QUEUE").is_some_and(|v| v == "1");
+        let on = std::env::var_os("SUSPECT_ONE_QUEUE").is_some_and(|v| v == "1");
         if on {
-            tracing::info!("host queues: one (BOGDY_ONE_QUEUE=1); the title's compute queues' submissions run on the graphics host queue");
+            tracing::info!("host queues: one (SUSPECT_ONE_QUEUE=1); the title's compute queues' submissions run on the graphics host queue");
         }
         on
     })
@@ -258,12 +259,35 @@ fn count(queue: usize, at: usize) {
     COUNTS[queue][at].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// A submission is prepared for host queue `queue` (diagnostics).
+static LAST_COMPUTE_FRAME: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
+
+fn recent_compute(frame: u64, last: u64) -> bool {
+    frame.checked_sub(last).is_some_and(|age| age <= 4)
+}
+
+/// Expose the upload fence ahead of title work only while compute is active.
+pub(crate) fn split_async_prelude() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| async_compute() && !std::env::var("SUSPECT_ASYNC_PRELUDE_SPLIT")
+        .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no")))
+        && recent_compute(crate::frame::current(), LAST_COMPUTE_FRAME.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+#[test]
+fn async_prelude_requires_recent_compute() {
+    assert!(!recent_compute(0, u64::MAX));
+    assert!(recent_compute(0, 0));
+    assert!(recent_compute(12, 8));
+    assert!(!recent_compute(13, 8));
+}
+
+/// A submission is prepared for host queue `queue`.
 pub(crate) fn submitted(queue: usize) {
+    if queue == COMPUTE {
+        LAST_COMPUTE_FRAME.store(crate::frame::current(), std::sync::atomic::Ordering::Relaxed);
+    }
     #[cfg(feature = "diagnostics")]
     count(queue, 0);
-    #[cfg(not(feature = "diagnostics"))]
-    let _ = queue;
 }
 
 /// A submission's lists went to host queue `queue`; `beside`: the other

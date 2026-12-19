@@ -6,8 +6,9 @@
 //! A manifest counts only when its signature is of a key built into the launcher, it has not
 //! expired and it is not older than the last one seen (so an old one cannot be served again). A
 //! download continues where it was cut and is used only with the signed size and SHA-256. An
-//! engine is unpacked beside the others and never over one; the launcher steps aside for its new
-//! file and comes back if that one does not start.
+//! engine is unpacked beside the others and never over one (to a version of the same program, its
+//! package adds only the mod menu it brings); the launcher steps aside for its new file and comes
+//! back if that one does not start.
 
 use crate::engine::{self, Installed};
 use crate::home::{self, Home, ENGINE_EXE};
@@ -190,11 +191,13 @@ pub fn cancel() {
 }
 
 pub fn sha256_file(path: &Path) -> Result<String, String> {
-    use std::io::Read;
-    let mut f = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    sha256_of(std::fs::File::open(path).map_err(|e| e.to_string())?)
+}
+
+fn sha256_of(mut from: impl std::io::Read) -> Result<String, String> {
     let (mut h, mut buf) = (Sha256::new(), vec![0u8; 1 << 20]);
     loop {
-        let n = f.read(&mut buf).map_err(|e| e.to_string())?;
+        let n = from.read(&mut buf).map_err(|e| e.to_string())?;
         if n == 0 {
             return Ok(hex::encode(h.finalize()));
         }
@@ -296,20 +299,21 @@ pub async fn download(home: &Home, r: &Release, say: &(dyn Fn(u64, u64) + Sync))
 }
 
 /// Unpacks an engine ZIP into `versions\<tag>`: complete and checked beside it first, never over
-/// a version that is there. `exe_sha256`: the signed one ("" for a local build).
+/// a version that is there (of the same program, only its menu is added: [`add_menu`]).
+/// `exe_sha256`: the signed one ("" for a local build).
 pub fn install_engine(home: &Home, zip: &Path, tag: &str, version: &str, exe_sha256: &str, source: &str) -> Result<Installed, String> {
     if !engine::tag_ok(tag) {
         return Err("tag".into());
     }
     let dir = home.versions().join(tag);
     if dir.exists() {
-        return Err("version_there".into());
+        return add_menu(home, tag, exe_sha256, zip);
     }
     let part = home.versions().join(format!("{tag}.unpacking"));
     let _ = std::fs::remove_dir_all(&part);
     std::fs::create_dir_all(&part).map_err(|e| e.to_string())?;
     let done = (|| {
-        unpack(zip, &part)?;
+        unpack(zip, &part, |_| true)?;
         finish_install(&part, tag, version, exe_sha256, source)
     })();
     match done.and_then(|i| std::fs::rename(&part, &dir).map(|()| i).map_err(|e| e.to_string())) {
@@ -322,6 +326,50 @@ pub fn install_engine(home: &Home, zip: &Path, tag: &str, version: &str, exe_sha
             Err(e)
         }
     }
+}
+
+/// A package (`from`: its ZIP or its folder) of the program that is installed already as `tag`: all it
+/// adds is the Bogdy Menu it brings, when that version has none (`mods.rs`), so that a package made
+/// again with the menu, around the same program, still brings it. Nothing else of the version is
+/// touched; with nothing to add, or another program, it is `version_there` as before.
+fn add_menu(home: &Home, tag: &str, exe_sha256: &str, from: &Path) -> Result<Installed, String> {
+    let same = |i: &Installed| i.tag == tag && !exe_sha256.is_empty() && i.exe_sha256.eq_ignore_ascii_case(exe_sha256);
+    let i = engine::installed(home).into_iter().find(same).ok_or("version_there")?;
+    let dir = home.versions().join(tag);
+    let part = home.versions().join(format!("{tag}.menu"));
+    let _ = std::fs::remove_dir_all(&part);
+    let added = (|| {
+        let menu = if from.is_dir() {
+            from.to_path_buf()
+        } else {
+            unpack(from, &part, crate::mods::in_package)?;
+            part.clone()
+        };
+        if !crate::mods::adds(&dir, &menu) {
+            return Ok(false);
+        }
+        // Checked as a whole install would check it, before anything is written.
+        if program_sha(from)? != exe_sha256.to_ascii_lowercase() {
+            return Err("download_wrong".to_string());
+        }
+        crate::mods::add_to(&dir, &menu)
+    })();
+    let _ = std::fs::remove_dir_all(&part);
+    if added? {
+        Ok(i)
+    } else {
+        Err("version_there".into())
+    }
+}
+
+/// The SHA-256 of the program in a package: its ZIP or its folder.
+fn program_sha(from: &Path) -> Result<String, String> {
+    if from.is_dir() {
+        return sha256_file(&from.join(ENGINE_EXE));
+    }
+    let mut z = zip::ZipArchive::new(std::fs::File::open(from).map_err(|e| e.to_string())?).map_err(|_| "not_engine")?;
+    let f = z.by_name(ENGINE_EXE).map_err(|_| "not_engine")?;
+    sha256_of(f)
 }
 
 fn finish_install(part: &Path, tag: &str, version: &str, exe_sha256: &str, source: &str) -> Result<Installed, String> {
@@ -367,7 +415,7 @@ pub fn install_build(home: &Home, from: &Path, source: &str) -> Result<Installed
     let plain = format!("v{version}");
     let there = engine::installed(home).into_iter().find(|i| i.tag == plain);
     if there.as_ref().is_some_and(|i| i.exe_sha256.eq_ignore_ascii_case(&sha)) {
-        return Err("version_there".into());
+        return add_menu(home, &plain, &sha, from);
     }
     let release = !version.contains('-') && value.get("dirty").and_then(|v| v.as_bool()) == Some(false);
     let base = if release && there.is_none() && !home.versions().join(&plain).exists() { plain } else { format!("v{version}-local-{}", &sha[..8]) };
@@ -377,7 +425,7 @@ pub fn install_build(home: &Home, from: &Path, source: &str) -> Result<Installed
     }
     let dir = home.versions().join(&tag);
     if dir.exists() {
-        return Err("version_there".into());
+        return add_menu(home, &tag, &sha, from);
     }
     let part = home.versions().join(format!("{tag}.unpacking"));
     let _ = std::fs::remove_dir_all(&part);
@@ -409,8 +457,9 @@ pub fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Every file of the ZIP below `to`; a name that would leave it, a link or a huge archive is refused.
-fn unpack(zip: &Path, to: &Path) -> Result<(), String> {
+/// The files of the ZIP that `wanted` picks, below `to`; a name that would leave it, a link or a huge
+/// archive is refused, whether it is picked or not.
+fn unpack(zip: &Path, to: &Path, wanted: impl Fn(&Path) -> bool) -> Result<(), String> {
     let mut z = zip::ZipArchive::new(std::fs::File::open(zip).map_err(|e| e.to_string())?).map_err(|_| "not_engine")?;
     if z.len() > 20_000 {
         return Err("not_engine".into());
@@ -422,6 +471,9 @@ fn unpack(zip: &Path, to: &Path) -> Result<(), String> {
         total += f.size();
         if total > 3 * DOWNLOAD_MOST {
             return Err("not_engine".into());
+        }
+        if !wanted(&name) {
+            continue;
         }
         let target = to.join(name);
         if f.is_dir() {
@@ -469,9 +521,9 @@ mod tests {
     #[test]
     fn should_know_the_engine_it_came_out_with() {
         let r = own_engine().unwrap();
-        assert_eq!((r.tag.as_str(), r.url.as_str()), ("v1.0.1", format!("{RELEASES}v1.0.1/VIctory-Suspect-v1.0.1.zip").as_str()));
-        // The engine played and checked as v1.0.1 beta 2 (ee84177f), not a new build.
-        assert!(r.exe_sha256.starts_with("ee84177f"));
+        assert_eq!((r.tag.as_str(), r.url.as_str()), ("v1.1.0", format!("{RELEASES}v1.1.0/VIctory-Suspect-v1.1.0.zip").as_str()));
+        // The v1.1.0 release engine (7ec6a622, PGO profile v1.1.0), packaged with package-engine.ps1 and Bogdy Menu.
+        assert!(r.exe_sha256.starts_with("6ff27fc2"));
     }
 
     #[test]
@@ -565,6 +617,98 @@ mod tests {
         let other = info.replace(PROJECT, "victory-bogdy");
         package(&zip, &[(ENGINE_EXE, b"program"), ("build-info.json", other.as_bytes())]);
         assert_eq!(install_local(&s.0, &zip).unwrap_err(), "not_engine");
+    }
+
+    /// A package made again around the same program, now with Bogdy Menu in `mods` (package-engine.ps1).
+    #[test]
+    fn should_add_the_menu_of_a_package_made_again_to_the_version_of_its_program() {
+        const MENU: &str = "mods/BogdyMenu-1.0.0-suspect.zip";
+        const SIDE: &str = "mods/BogdyMenu-1.0.0-suspect.zip.sha256";
+        let s = Scratch::new("menu-again");
+        let zip = s.0.root.join("a.zip");
+        let program: &[u8] = b"program";
+        let sha = hex::encode(Sha256::digest(program));
+        let menu = {
+            let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+            for name in ["BogdyMenu.asi", "ViceHook.dll"] {
+                z.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+                z.write_all(b"x").unwrap();
+            }
+            z.finish().unwrap().into_inner()
+        };
+        let good = format!("{}  BogdyMenu-1.0.0-suspect.zip\n", hex::encode(Sha256::digest(&menu)));
+        let bad = format!("{}  BogdyMenu-1.0.0-suspect.zip\n", "ab".repeat(32));
+        let info = format!("{{\"project\":\"{PROJECT}\",\"version\":\"1.1.0-beta\",\"sha256\":\"{sha}\"}}");
+        let available = |tag: &str| crate::mods::state(&s.0, &crate::home::Config { selected: tag.into(), mod_menu: true, ..crate::home::Config::default() }).available;
+
+        // A beta added by hand, first without the menu.
+        package(&zip, &[(ENGINE_EXE, program), ("build-info.json", info.as_bytes())]);
+        let tag = install_local(&s.0, &zip).unwrap().tag;
+        let dir = s.0.versions().join(&tag);
+        assert!(!available(&tag));
+        // Again with the menu: a .sha256 of other bytes adds nothing.
+        package(&zip, &[(ENGINE_EXE, program), ("build-info.json", info.as_bytes()), (MENU, &menu), (SIDE, bad.as_bytes()), ("readme.txt", b"new")]);
+        assert_eq!(install_local(&s.0, &zip).unwrap_err(), "version_there");
+        assert!(!dir.join("mods").exists() && !available(&tag));
+        // Its own .sha256 around a program that is not the one its build-info names: refused as a whole
+        // install of it would be.
+        package(&zip, &[(ENGINE_EXE, b"another program"), ("build-info.json", info.as_bytes()), (MENU, &menu), (SIDE, good.as_bytes())]);
+        assert_eq!(install_local(&s.0, &zip).unwrap_err(), "download_wrong");
+        assert!(!dir.join("mods").exists() && !available(&tag));
+        // The right one: the menu is added under the same name, and nothing else of the package.
+        package(&zip, &[(ENGINE_EXE, program), ("build-info.json", info.as_bytes()), (MENU, &menu), (SIDE, good.as_bytes()), ("readme.txt", b"new")]);
+        assert_eq!(install_local(&s.0, &zip).unwrap().tag, tag);
+        assert!(available(&tag) && !dir.join("readme.txt").exists());
+        assert_eq!(std::fs::read_dir(s.0.versions()).unwrap().count(), 1, "nothing half made is left");
+        assert_eq!(install_local(&s.0, &zip).unwrap_err(), "version_there", "nothing more to add");
+
+        // A signed version: only with the program it was installed with.
+        package(&zip, &[(ENGINE_EXE, program)]);
+        install_engine(&s.0, &zip, "v1.1.0", "1.1.0", &sha, "signed").unwrap();
+        package(&zip, &[(ENGINE_EXE, program), (MENU, &menu), (SIDE, good.as_bytes())]);
+        for other in ["", "0".repeat(64).as_str()] {
+            assert_eq!(install_engine(&s.0, &zip, "v1.1.0", "1.1.0", other, "signed").unwrap_err(), "version_there");
+        }
+        assert!(!s.0.versions().join("v1.1.0").join("mods").exists());
+        assert_eq!(install_engine(&s.0, &zip, "v1.1.0", "1.1.0", &sha.to_uppercase(), "signed").unwrap().tag, "v1.1.0");
+        assert!(s.0.versions().join("v1.1.0").join(MENU).is_file());
+
+        // A release's unpacked folder, under its plain name.
+        let folder = s.0.root.join("package");
+        std::fs::create_dir_all(&folder).unwrap();
+        let program: &[u8] = b"release";
+        let sha = hex::encode(Sha256::digest(program));
+        std::fs::write(folder.join(ENGINE_EXE), program).unwrap();
+        std::fs::write(folder.join("build-info.json"), format!("{{\"project\":\"{PROJECT}\",\"version\":\"1.2.0\",\"dirty\":false,\"sha256\":\"{sha}\"}}")).unwrap();
+        assert_eq!(install_local(&s.0, &folder).unwrap().tag, "v1.2.0");
+        assert_eq!(install_local(&s.0, &folder).unwrap_err(), "version_there");
+        std::fs::create_dir_all(folder.join("mods")).unwrap();
+        std::fs::write(folder.join(MENU), &menu).unwrap();
+        std::fs::write(folder.join(SIDE), &good).unwrap();
+        assert_eq!(install_local(&s.0, &folder).unwrap().tag, "v1.2.0");
+        assert!(s.0.versions().join("v1.2.0").join(SIDE).is_file());
+    }
+
+    /// With a real engine package (SUSPECT_TEST_ENGINE_ZIP names one that package-engine.ps1 made with the
+    /// menu): installed, its version left without the menu as a package made before would have left it,
+    /// and installed again, the menu comes back to that version and its program is not written again.
+    #[test]
+    fn should_bring_the_menu_of_a_real_package_to_the_version_of_its_program() {
+        let Some(real) = std::env::var_os("SUSPECT_TEST_ENGINE_ZIP").filter(|v| !v.is_empty()) else { return };
+        let real = Path::new(&real);
+        let s = Scratch::new("real-package");
+        let i = install_local(&s.0, real).unwrap();
+        let dir = s.0.versions().join(&i.tag);
+        let cfg = crate::home::Config { selected: i.tag.clone(), mod_menu: true, ..crate::home::Config::default() };
+        assert!(crate::mods::state(&s.0, &cfg).available, "the package brings the menu");
+        std::fs::remove_dir_all(dir.join("mods")).unwrap();
+        assert!(!crate::mods::state(&s.0, &cfg).available);
+        let written = std::fs::metadata(dir.join(ENGINE_EXE)).unwrap().modified().unwrap();
+        assert_eq!(install_local(&s.0, real).unwrap().tag, i.tag);
+        assert!(crate::mods::state(&s.0, &cfg).available, "{}", i.tag);
+        assert_eq!(std::fs::metadata(dir.join(ENGINE_EXE)).unwrap().modified().unwrap(), written);
+        assert_eq!(install_local(&s.0, real).unwrap_err(), "version_there");
+        assert_eq!(std::fs::read_dir(s.0.versions()).unwrap().count(), 1, "nothing half made is left");
     }
 
     #[test]

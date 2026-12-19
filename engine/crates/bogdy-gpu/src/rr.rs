@@ -1,5 +1,5 @@
 //! DLSS Ray Reconstruction (`NVSDK_NGX_Feature_SuperSamplingDenoising = 13`) in place of
-//! DLSS Super Resolution when `BOGDY_RR=1` or `settings.ini` enables `ray_reconstruction`.
+//! DLSS Super Resolution when `SUSPECT_RR=1` or `settings.ini` enables `ray_reconstruction`.
 //!
 //! Converts the title's G-buffer targets into linear diffuse albedo (`RGBA16F`),
 //! integrated specular albedo (`RGBA16F`, `EnvBRDFApprox2`), and world-space normals + linear
@@ -32,7 +32,7 @@ fn guide_age_limit(value: &str) -> u64 {
 
 fn fresh_frames() -> u64 {
     static LIMIT: OnceLock<u64> = OnceLock::new();
-    *LIMIT.get_or_init(|| guide_age_limit(&std::env::var("BOGDY_RR_FRESH_FRAMES").unwrap_or_default()))
+    *LIMIT.get_or_init(|| guide_age_limit(&std::env::var("SUSPECT_RR_FRESH_FRAMES").unwrap_or_default()))
 }
 
 /// Override from `settings.rs`: 0 = unset (use env), 1 = off, 2 = on.
@@ -76,7 +76,7 @@ pub fn asked() -> bool {
         2 => true,
         _ => {
             static ENV: OnceLock<bool> = OnceLock::new();
-            *ENV.get_or_init(|| env_flag("BOGDY_RR").unwrap_or(false))
+            *ENV.get_or_init(|| env_flag("SUSPECT_RR").unwrap_or(false))
         }
     }
 }
@@ -106,7 +106,7 @@ pub fn status() -> String {
 pub(crate) fn preset() -> u32 {
     static PRESET: OnceLock<u32> = OnceLock::new();
     *PRESET.get_or_init(|| {
-        let raw = std::env::var("BOGDY_RR_PRESET").unwrap_or_default();
+        let raw = std::env::var("SUSPECT_RR_PRESET").unwrap_or_default();
         match raw.trim().to_ascii_lowercase().as_str() {
             "default" => 0,
             "a" => 1,
@@ -277,7 +277,7 @@ impl Map {
 fn map() -> Option<Result<&'static Map, &'static str>> {
     static MAP: OnceLock<Option<Result<Map, String>>> = OnceLock::new();
     MAP.get_or_init(|| {
-        let raw = std::env::var("BOGDY_RR_GBUFFER")
+        let raw = std::env::var("SUSPECT_RR_GBUFFER")
             .ok();
         let spec = raw.as_deref().unwrap_or(BUILT_IN).trim();
         if spec.eq_ignore_ascii_case("none") {
@@ -352,7 +352,7 @@ pub(crate) fn note_hit_distance(resource: usize) {
     *HIT.lock().unwrap_or_else(|e| e.into_inner()) = Some((resource, crate::queue::presented() + 1));
 }
 
-/// Whether `BOGDY_RR_<name>` turns a part of the
+/// Whether `SUSPECT_RR_<name>` turns a part of the
 /// guides off: read once, as the environment is the launch's.
 fn turned_off(cell: &OnceLock<bool>, name: &str) -> bool {
     *cell.get_or_init(|| env_flag(name) == Some(false))
@@ -360,17 +360,17 @@ fn turned_off(cell: &OnceLock<bool>, name: &str) -> bool {
 
 fn camera_off() -> bool {
     static OFF: OnceLock<bool> = OnceLock::new();
-    turned_off(&OFF, "BOGDY_RR_CAMERA")
+    turned_off(&OFF, "SUSPECT_RR_CAMERA")
 }
 
 fn translation_off() -> bool {
     static OFF: OnceLock<bool> = OnceLock::new();
-    turned_off(&OFF, "BOGDY_RR_TRANSLATION")
+    turned_off(&OFF, "SUSPECT_RR_TRANSLATION")
 }
 
 fn hit_off() -> bool {
     static OFF: OnceLock<bool> = OnceLock::new();
-    turned_off(&OFF, "BOGDY_RR_HIT")
+    turned_off(&OFF, "SUSPECT_RR_HIT")
 }
 
 fn view(fresh: &std::ops::RangeInclusive<u64>) -> Option<View> {
@@ -536,8 +536,8 @@ pub(crate) fn gather(
         return None;
     }
     let map = match map() {
-        None => return fallback("BOGDY_RR_GBUFFER=none disables G-buffer detection"),
-        Some(Err(why)) => return fallback(&format!("BOGDY_RR_GBUFFER invalid: {why}")),
+        None => return fallback("SUSPECT_RR_GBUFFER=none disables G-buffer detection"),
+        Some(Err(why)) => return fallback(&format!("SUSPECT_RR_GBUFFER invalid: {why}")),
         Some(Ok(map)) => map,
     };
     if flags & FFX_HDR == 0 {

@@ -30,7 +30,7 @@
 //! refer to a usable blob for a different pipeline. When entries change,
 //! `super::blobs::save_created` publishes the whole file by atomic rename.
 //!
-//! `BOGDY_WARM_MANIFEST` (read as `bogdy_core::switch::word_in` reads a word):
+//! `SUSPECT_WARM_MANIFEST` (read as `bogdy_core::switch::word_in` reads a word):
 //! unset, empty, `1`, `on`, `true` or `yes` on; `0`, `off`, `false` or `no`
 //! off; `verify` makes each pipeline the manifest would pass over anyway and
 //! warns of an entry whose name differs. Any other value warns and is on.
@@ -62,356 +62,416 @@ const RECORD: usize = 32;
 const RUNTIME_ONLY: &[&str] = &[
     // Profile storage is independent of pipeline descriptions. The actual
     // post-processing settings are hashed separately in identity_now.
-    "BOGDY_DATA_DIR",
-    "BOGDY_UPLOAD_ARENA_SHARED",
-    "BOGDY_UPLOAD_ARENA_AHEAD",
-    "BOGDY_HEAP_GROW_ONE",
-    "BOGDY_UPLOAD_HEAP_RETAIN",
-    "BOGDY_HOST_RAM_FLOOR_MB",
-    "BOGDY_ASYNC_RESIDENT",
-    "BOGDY_MIPS_READ_POOL",
-    "BOGDY_TEXTURE_ALLOC_INFO_CACHE",
-    "BOGDY_TEXTURE_AT_CACHE",
-    "BOGDY_TEXHEAP_FAST_SEARCH",
-    "BOGDY_CARD_HEAP_MB",
-    "BOGDY_TEX_BLOCK_MB",
-    "BOGDY_RECORD_PRIORITY",
-    "BOGDY_TITLE_PRIORITY_MAX",
-    "BOGDY_AUDIO_LOGICAL_CAP",
-    "BOGDY_AUDIO_TIMING",
-    "BOGDY_MIXER_CADENCE",
-    "BOGDY_THIN_PRIORITY",
-    "BOGDY_THIN_CORES",
-    "BOGDY_THIN_THREADS",
-    "BOGDY_THIN_EARLY_PRIORITY",
-    "BOGDY_THIN_LARGEST_FIRST",
-    "BOGDY_THIN_STREAM_YIELD",
-    "BOGDY_THIN_TRACE_MS",
-    "BOGDY_PSO_BIND_TRACE_US",
-    "BOGDY_PSO_PREBIND",
-    "BOGDY_BG_ECORES",
-    "BOGDY_PIPELINE_BANNER",
-    "BOGDY_REFUSAL_PARK",
-    "BOGDY_D3D12_BACKGROUND",
-    "BOGDY_EXPOSURE_WAIT",
-    "BOGDY_ALLOCATOR_PER_LIST",
+    "SUSPECT_DATA_DIR",
+    "SUSPECT_LOADED_DETILE",
+    "SUSPECT_SDL",
+    "SUSPECT_UPLOAD_ARENA_SHARED",
+    "SUSPECT_UPLOAD_ARENA_AHEAD",
+    "SUSPECT_HEAP_GROW_ONE",
+    "SUSPECT_UPLOAD_HEAP_RETAIN",
+    "SUSPECT_HOST_RAM_FLOOR_MB",
+    "SUSPECT_ASYNC_RESIDENT",
+    "SUSPECT_MIPS_READ_POOL",
+    "SUSPECT_ADAPTIVE_MIP_LIMITS",
+    "SUSPECT_TEXTURE_ALLOC_INFO_CACHE",
+    "SUSPECT_TEXTURE_AT_CACHE",
+    "SUSPECT_TEXHEAP_FAST_SEARCH",
+    "SUSPECT_CARD_HEAP_MB",
+    "SUSPECT_TEX_BLOCK_MB",
+    "SUSPECT_RECORD_PRIORITY",
+    "SUSPECT_TITLE_PRIORITY_MAX",
+    "SUSPECT_AUDIO_LOGICAL_CAP",
+    "SUSPECT_AUDIO_TIMING",
+    "SUSPECT_MIXER_CADENCE",
+    "SUSPECT_THIN_PRIORITY",
+    "SUSPECT_THIN_CORES",
+    "SUSPECT_THIN_THREADS",
+    "SUSPECT_THIN_EARLY_PRIORITY",
+    "SUSPECT_THIN_LARGEST_FIRST",
+    "SUSPECT_THIN_STREAM_YIELD",
+    "SUSPECT_THIN_TRACE_MS",
+    "SUSPECT_PSO_BIND_TRACE_US",
+    "SUSPECT_PSO_PREBIND",
+    "SUSPECT_BG_ECORES",
+    "SUSPECT_PIPELINE_BANNER",
+    "SUSPECT_REFUSAL_PARK",
+    "SUSPECT_D3D12_BACKGROUND",
+    "SUSPECT_EXPOSURE_WAIT",
+    "SUSPECT_ALLOCATOR_PER_LIST",
     // Execution only: read while the engine runs, none reaches a pipeline's
     // description or a shader's translation (threads, locks, presentation and
     // frame-generation pacing, memory budgets and placement, audio, input,
     // logging). As larp #6640 and #6448.
-    "BOGDY_VIEW_STRIPES", "BOGDY_FSR_FG_PROXY", "BOGDY_FSR_HUDLESS",
-    "BOGDY_FSR_FG_PACING_TUNING", "BOGDY_FG_EVEN_START",
-    "BOGDY_FG_PACE_MADE", "BOGDY_FG_TAKE_DUE", "BOGDY_FG_SHOWN_METER", "BOGDY_CARD_WAIT",
-    "BOGDY_CARD_WAIT_BOUND_S", "BOGDY_DSTORAGE_WORKERS", "BOGDY_DSTORAGE_PRIORITY",
-    "BOGDY_VRAM_GUARD", "BOGDY_VRAM_TARGET_PCT", "BOGDY_WRITERS",
-    "BOGDY_CORES", "BOGDY_CORE_THREADS", "BOGDY_PRIORITY_BOOST", "BOGDY_COPY_ON_GRAPHICS",
+    "SUSPECT_VIEW_STRIPES", "SUSPECT_FSR_FG_PROXY", "SUSPECT_FSR_HUDLESS",
+    "SUSPECT_FSR_FG_PACING_TUNING",
+    "SUSPECT_FG_PACE_MADE", "SUSPECT_FG_SHOWN_METER", "SUSPECT_CARD_WAIT",
+    "SUSPECT_CARD_WAIT_BOUND_S", "SUSPECT_DSTORAGE_WORKERS", "SUSPECT_DSTORAGE_PRIORITY",
+    "SUSPECT_VRAM_GUARD", "SUSPECT_VRAM_TARGET_PCT", "SUSPECT_WRITERS",
+    "SUSPECT_CORES", "SUSPECT_CORE_THREADS", "SUSPECT_PRIORITY_BOOST", "SUSPECT_COPY_ON_GRAPHICS",
     // NVIDIA (experimental): the main thread's own core on an NVIDIA card.
-    "BOGDY_NV_CORE_THREADS",
-    "BOGDY_WHOLE_GEOMETRY", "BOGDY_GPU_UPLOAD", "BOGDY_COLD_SKIP", "BOGDY_MEM_LOG",
-    "BOGDY_AUDIO_ASYNC", "BOGDY_AUDIO_BUFFER_MS", "BOGDY_AUDIO_PRIORITY", "BOGDY_HAPTICS_GAIN_DB",
-    "BOGDY_HAPTICS_LOG", "BOGDY_DUALSENSE", "BOGDY_HIDE_PAD_CURSOR", "BOGDY_PAD_EFFECTS_LOG",
-    "BOGDY_PAD_SECONDS",
+    "SUSPECT_NV_CORE_THREADS",
+    "SUSPECT_WHOLE_GEOMETRY", "SUSPECT_GPU_UPLOAD", "SUSPECT_COLD_SKIP", "SUSPECT_MEM_LOG",
+    "SUSPECT_AUDIO_ASYNC", "SUSPECT_AUDIO_BUFFER_MS", "SUSPECT_AUDIO_PRIORITY", "SUSPECT_HAPTICS_GAIN_DB",
+    "SUSPECT_HAPTICS_LOG", "SUSPECT_DUALSENSE", "SUSPECT_HIDE_PAD_CURSOR", "SUSPECT_PAD_EFFECTS_LOG",
+    "SUSPECT_PAD_SECONDS",
     // Scheduling and input switches do not change a PSO (hodenbaer #1201).
-    "BOGDY_PIPELINE_WORKERS",
-    "BOGDY_PIPELINE_RECOVERY",
+    "SUSPECT_PIPELINE_WORKERS",
+    "SUSPECT_PIPELINE_RECOVERY",
     // How a submission is split for the queue (`host::sendprep`; VODKA 19c68e6).
-    "BOGDY_SEND_AS_PREPARED",
-    "BOGDY_SEND_AS_PREPARED_PARTS",
-    "BOGDY_SEND_AS_PREPARED_MIN_WEIGHT",
-    "BOGDY_NV_COMPILER_PRIO",
-    "BOGDY_LAZY_PIPELINES",
-    "BOGDY_LAZY_DRAWN_REPLAY",
-    "BOGDY_IN_WORLD_PIPELINE_WORKERS",
-    "BOGDY_HITCH_MS",
-    "BOGDY_RR_PREWARM_SR",
-    "BOGDY_RR_FRESH_FRAMES",
-    "BOGDY_PRELOAD",
-    "BOGDY_KEEP_GRAPHICS_PIPELINES",
-    "BOGDY_DRIVER_CACHE_TRIM", "BOGDY_KEEP_MIN_FREE_MB",
-    "BOGDY_TILES_AFTER_COPIES", "BOGDY_COMPILER_GUARD",
+    "SUSPECT_SEND_AS_PREPARED",
+    "SUSPECT_SEND_AS_PREPARED_PARTS",
+    "SUSPECT_SEND_AS_PREPARED_MIN_WEIGHT",
+    "SUSPECT_SEND_AS_PREPARED_MAX_INFLIGHT",
+    "SUSPECT_DEFER_CLOSE",
+    "SUSPECT_BATCH_DETILE",
+    "SUSPECT_SYNC_LOG",
+    "SUSPECT_NV_COMPILER_PRIO",
+    "SUSPECT_LAZY_PIPELINES",
+    "SUSPECT_LAZY_DRAWN_REPLAY",
+    "SUSPECT_CUT_PSO_PRELOAD",
+    "SUSPECT_WARM_SIBLINGS",
+    "SUSPECT_IN_WORLD_PIPELINE_WORKERS",
+    "SUSPECT_HITCH_MS",
+    "SUSPECT_RR_PREWARM_SR",
+    "SUSPECT_RR_FRESH_FRAMES",
+    "SUSPECT_PRELOAD",
+    "SUSPECT_KEEP_GRAPHICS_PIPELINES",
+    "SUSPECT_DRIVER_CACHE_TRIM", "SUSPECT_KEEP_MIN_FREE_MB",
+    "SUSPECT_TILES_AFTER_COPIES", "SUSPECT_COMPILER_GUARD",
     // Resource placement and which thread records the same command lists.
-    "BOGDY_SHADOW_SLABS", "BOGDY_COPY_SLAB", "BOGDY_DEFER_LISTS", "BOGDY_ALLOCATOR_RESETS",
-    "BOGDY_KEEP_DRAWN_PIPELINES",
-    "BOGDY_KEEP_WORLD_LOAD",
-    "BOGDY_KEPT_MIPS_MB",
-    "BOGDY_KEEP_QUAD",
-    "BOGDY_TEX_KEEP_RECENT",
-    "BOGDY_TEX_KEEP_FLOOR_MB",
-    "BOGDY_PRESSURE_AT_TARGET",
-    "BOGDY_NO_SPEED_DROP",
+    "SUSPECT_PLACE_MOVE", "SUSPECT_COPY_ADMIT_RESERVE_MB", "SUSPECT_COPY_SLAB_BUDGET", "SUSPECT_COPY_SLAB_BINS", "SUSPECT_COPY_SLAB_REUSE",
+    "SUSPECT_BIND_SPARE_TRIM", "SUSPECT_IDLE_INDIRECT_CAP_MB",
+    "SUSPECT_ASYNC_CLOSE", "SUSPECT_CBV_SCRATCH_REUSE", "SUSPECT_SECONDARY_MIP_BIAS",
+    "SUSPECT_SHADOW_SLABS", "SUSPECT_COPY_SLAB", "SUSPECT_DEFER_LISTS", "SUSPECT_ALLOCATOR_RESETS",
+    "SUSPECT_KEEP_DRAWN_PIPELINES",
+    "SUSPECT_KEEP_WORLD_LOAD",
+    "SUSPECT_KEPT_MIPS_MB",
+    "SUSPECT_KEEP_QUAD",
+    "SUSPECT_TEX_KEEP_RECENT",
+    "SUSPECT_TEX_KEEP_FLOOR_MB",
+    "SUSPECT_PRESSURE_AT_TARGET",
+    "SUSPECT_NO_SPEED_DROP",
     // V2.4 A/B switches: scheduling and storage, never what a pipeline is.
-    "BOGDY_DSTORAGE_BURST",
-    "BOGDY_DSTORAGE_STORE_BATCH",
+    "SUSPECT_DSTORAGE_BURST",
+    "SUSPECT_DSTORAGE_STORE_BATCH",
     // Whether zlib-only results are kept in the decoded store, and their cap: storage only.
-    "BOGDY_DSTORAGE_STORE_ZLIB",
-    "BOGDY_DSTORAGE_ZLIB_CAP_MB",
-    "BOGDY_THIN_QUANTUM",
-    "BOGDY_THIN_BACKS",
+    "SUSPECT_DSTORAGE_STORE_ZLIB",
+    "SUSPECT_DSTORAGE_ZLIB_CAP_MB",
+    "SUSPECT_THIN_QUANTUM",
+    "SUSPECT_THIN_BACKS",
     // V2.4 CPU test switches: thread priorities, a worker's pause and a log line.
-    "BOGDY_THIN_BOOST",
-    "BOGDY_THIN_REWRITE_BOOST",
-    "BOGDY_THIN_SLOW_MS",
-    "BOGDY_DSTORAGE_YIELD_MS",
+    "SUSPECT_THIN_BOOST",
+    "SUSPECT_THIN_REWRITE_BOOST",
+    "SUSPECT_THIN_SLOW_MS",
+    "SUSPECT_DSTORAGE_YIELD_MS",
     // NVIDIA (experimental): the decode workers' pause and priority, each card its own switch.
-    "BOGDY_NV_DSTORAGE_YIELD_MS",
-    "BOGDY_NV_DSTORAGE_PRIORITY",
+    "SUSPECT_NV_DSTORAGE_YIELD_MS",
+    "SUSPECT_NV_DSTORAGE_PRIORITY",
     // V2.4 list work: empty draws and dispatches are not translated (no pipeline or shader changes).
-    "BOGDY_SKIP_EMPTY_DRAWS",
-    // NVIDIA path, experimental: the upload heaps' refill rule (memory, never a pipeline).
-    "BOGDY_NV_UPLOAD_PREFILL",
+    "SUSPECT_SKIP_EMPTY_DRAWS",
     // NVIDIA (experimental): empty draws and dispatches not translated on an NVIDIA card.
-    "BOGDY_NV_SKIP_EMPTY_DRAWS",
-    "BOGDY_HEAP_RELEASE_THREAD",
+    "SUSPECT_NV_SKIP_EMPTY_DRAWS",
+    "SUSPECT_HEAP_RELEASE_THREAD",
     // V2.5 memory switches: where card buffers live and what the system keeps resident; no description follows.
-    "BOGDY_ZEROED_HEAPS", "BOGDY_HEAP_SPARE_SECS", "BOGDY_RESIDENCY_PRIORITY", "BOGDY_ZERO_RETRY",
+    "SUSPECT_ZEROED_HEAPS", "SUSPECT_HEAP_SPARE_SECS", "SUSPECT_RESIDENCY_PRIORITY", "SUSPECT_ZERO_RETRY",
     // NVIDIA (experimental): the fed heap's queue per writer on an NVIDIA card.
-    "BOGDY_NV_FEED_QUEUES",
-    "BOGDY_DETILE_POOL",
-    // V2.4.1 (NVIDIA path): where list constants on the card are kept (memory, never a pipeline).
-    "BOGDY_CARD_CONST_POOL",
+    "SUSPECT_NV_FEED_QUEUES",
+    "SUSPECT_DETILE_POOL",
     // Measurement: a file of the times between presents (A/B tests).
-    "BOGDY_FRAME_TIMES",
-    // NVIDIA path, experimental: barriers around the copies of list constants on the card (no pipeline changes).
-    "BOGDY_CARD_COPY_BARRIERS",
+    "SUSPECT_FRAME_TIMES",
     // NVIDIA (experimental): the VRAM guard on an NVIDIA card (auto: under 10 GiB of budget).
-    "BOGDY_NV_VRAM_GUARD",
+    "SUSPECT_NV_VRAM_GUARD",
     // Diagnostic sampling profiler: reads threads, changes nothing a pipeline is.
-    "BOGDY_PROFILE",
-    "BOGDY_PROFILE_US",
-    "BOGDY_PROFILE_THREADS",
+    "SUSPECT_PROFILE",
+    "SUSPECT_PROFILE_US",
+    "SUSPECT_PROFILE_THREADS",
     // Frame pacing and memory reporting (upstream vodka 0.7.3).
-    "BOGDY_FRAME_RATE",
-    "BOGDY_MEM_LOG",
-    "BOGDY_DSTORAGE_PREFETCH_MB",
-    "BOGDY_DSTORAGE_PREFETCH_RECORD",
-    "BOGDY_DSTORAGE_PREFETCH_MIN_FREE_MB",
-    "BOGDY_QUAD_PREWARM",
-    "BOGDY_QUAD_VARIANT_WAIT",
-    "BOGDY_PIPELINE_WAIT_MS",
-    "BOGDY_PIPELINE_HOLD_PRIORITY",
+    "SUSPECT_FRAME_RATE",
+    "SUSPECT_MEM_LOG",
+    "SUSPECT_DSTORAGE_PREFETCH_MB",
+    "SUSPECT_DSTORAGE_PREFETCH_RECORD",
+    "SUSPECT_DSTORAGE_PREFETCH_MIN_FREE_MB",
+    "SUSPECT_QUAD_PREWARM",
+    "SUSPECT_QUAD_VARIANT_WAIT",
+    "SUSPECT_PIPELINE_WAIT_MS",
+    "SUSPECT_PIPELINE_HOLD_PRIORITY",
     // V2.5 A/B switches (off by default): which pipelines the workers make and when.
-    "BOGDY_PIPELINE_FAMILY",
-    "BOGDY_KEEP_COMPUTE",
-    "BOGDY_PIPELINE_HOLD",
+    "SUSPECT_PIPELINE_FAMILY",
+    "SUSPECT_KEEP_COMPUTE",
+    "SUSPECT_PIPELINE_HOLD",
     // V2.5: a common limit for the worker pools by physical cores (threads only).
-    "BOGDY_THREAD_CAP",
-    "BOGDY_PIPELINE_BLOBS_MEMORY_MB",
-    "BOGDY_WORKER_STACK_MB",
-    "BOGDY_LOG",
-    "BOGDY_CARD_TIMES",
+    "SUSPECT_THREAD_CAP",
+    "SUSPECT_PIPELINE_BLOBS_MEMORY_MB",
+    "SUSPECT_WORKER_STACK_MB",
+    "SUSPECT_LOG",
+    "SUSPECT_LOG_FILE",
+    "SUSPECT_CARD_TIMES",
     // Private recording paths, sample position and pacing have no effect
     // on translated title shaders or the pipeline descriptions they use.
-    "BOGDY_CAPTURE",
-    "BOGDY_CAPTURE_FULLRES",
-    "BOGDY_CAPTURE_WORLD",
-    "BOGDY_CAPTURE_WORLD_EVERY",
-    "BOGDY_CAPTURE_FRAMES",
-    "BOGDY_REPLAY_CAPTURE",
-    "BOGDY_REPLAY_AFTER",
-    "BOGDY_REPLAY_LIVE",
-    "BOGDY_REPLAY_UNPACED",
-    "BOGDY_TABLE_REPLAY_CAPTURE",
-    "BOGDY_TABLE_REPLAY_AFTER",
-    "BOGDY_TRACY_FINE",
-    "BOGDY_TRACY_WAIT",
-    "BOGDY_WARM_MANIFEST",
-    "BOGDY_STALL_S",
-    "BOGDY_STACKS",
-    "BOGDY_STACKS_AT_KILL",
-    "BOGDY_TITLE_WATCHDOG",
-    "BOGDY_SUBMIT_AHEAD",
-    "BOGDY_HIDE_PIPELINE_BANNER",
-    "BOGDY_GAME_LANGUAGE",
-    "BOGDY_WEATHER_FIX",
-    "BOGDY_VSYNC",
-    "BOGDY_NO_TEARING",
-    "BOGDY_PERF_OVERLAY",
-    "BOGDY_PANEL_SCALE",
+    "SUSPECT_CAPTURE",
+    "SUSPECT_CAPTURE_FULLRES",
+    "SUSPECT_CAPTURE_WORLD",
+    "SUSPECT_CAPTURE_WORLD_EVERY",
+    "SUSPECT_CAPTURE_FRAMES",
+    "SUSPECT_REPLAY_CAPTURE",
+    "SUSPECT_REPLAY_AFTER",
+    "SUSPECT_REPLAY_LIVE",
+    "SUSPECT_REPLAY_UNPACED",
+    "SUSPECT_TABLE_REPLAY_CAPTURE",
+    "SUSPECT_TABLE_REPLAY_AFTER",
+    "SUSPECT_TRACY_FINE",
+    "SUSPECT_TRACY_WAIT",
+    "SUSPECT_WARM_MANIFEST",
+    "SUSPECT_STALL_S",
+    "SUSPECT_STACKS",
+    "SUSPECT_STACKS_AT_KILL",
+    "SUSPECT_TITLE_WATCHDOG",
+    "SUSPECT_SUBMIT_AHEAD",
+    "SUSPECT_HIDE_PIPELINE_BANNER",
+    "SUSPECT_GAME_LANGUAGE",
+    "SUSPECT_WEATHER_FIX",
+    "SUSPECT_RAIN_FIX",
+    "SUSPECT_VSYNC",
+    "SUSPECT_NO_TEARING",
+    "SUSPECT_PERF_OVERLAY",
+    "SUSPECT_PANEL_SCALE",
     // The monitor, its keys and the memory zones: what is shown and what is cached.
-    "BOGDY_MONITOR_CORNER", "BOGDY_MONITOR_OPACITY", "BOGDY_MONITOR_GPU", "BOGDY_MONITOR_CPU",
-    "BOGDY_MONITOR_MEMORY", "BOGDY_MONITOR_SENSORS", "BOGDY_MONITOR_GRAPH", "BOGDY_MONITOR_MODES",
-    "BOGDY_MONITOR_KEY", "BOGDY_MENU_KEY", "BOGDY_MENU_EXPERT", "BOGDY_VRAM_ZONES", "BOGDY_TEXTURE_THINNING",
-    "BOGDY_SETTINGS_FROM",
+    "SUSPECT_MONITOR_CORNER", "SUSPECT_MONITOR_OPACITY", "SUSPECT_MONITOR_GPU", "SUSPECT_MONITOR_CPU",
+    "SUSPECT_MONITOR_MEMORY", "SUSPECT_MONITOR_SENSORS", "SUSPECT_MONITOR_GRAPH", "SUSPECT_MONITOR_MODES",
+    "SUSPECT_MONITOR_KEY", "SUSPECT_MENU_KEY", "SUSPECT_MENU_EXPERT", "SUSPECT_VRAM_ZONES", "SUSPECT_TEXTURE_THINNING",
+    "SUSPECT_SETTINGS_FROM",
     // Pacing and memory, off by default: no pipeline changes.
-    "BOGDY_VSYNC_HOLD", "BOGDY_HEAP_KIND_LOCKS", "BOGDY_UI_SNAPSHOT_LANGUAGE",
-    "BOGDY_DLSS_PRESET",
-    "BOGDY_XESS_FG",
+    "SUSPECT_VSYNC_HOLD", "SUSPECT_HEAP_KIND_LOCKS", "SUSPECT_UI_SNAPSHOT_LANGUAGE",
+    // VODKA 1c0235c: HDR picture settings and the overlay theme.
+    "SUSPECT_HDR_PAPER_WHITE",
+    "SUSPECT_HDR_MAX_NITS",
+    "SUSPECT_HDR_REFRESH",
+    "SUSPECT_DLSS_PRESET",
+    "SUSPECT_XESS_FG",
     // Which title patches are applied for the picture's shape; no description follows from it.
-    "BOGDY_ULTRAWIDE",
+    "SUSPECT_ULTRAWIDE",
+    // Runtime guards of the list recording (VODKA 0.7.7); no description follows from them.
+    "SUSPECT_INSTANCE_LIST_GUARD",
+    "SUSPECT_NR_DIRECT_LEGACY",
     // Input and prompts. Keep these exact so an unrelated new switch
     // still participates in the identity by default.
-    "BOGDY_MOUSE_RAW_THREAD",
-    "BOGDY_INPUT_SCRIPT",
-    "BOGDY_CONTROLS",
-    "BOGDY_PROMPTS",
-    "BOGDY_PROMPTS_ENV_WINS",
+    "SUSPECT_MOUSE_RAW_THREAD",
+    "SUSPECT_INPUT_SCRIPT",
+    "SUSPECT_CONTROLS",
+    "SUSPECT_PROMPTS",
+    "SUSPECT_PROMPTS_ENV_WINS",
     // The keyboard and mouse layer off (controller only): no shader depends on it.
-    "BOGDY_MNK",
-    "BOGDY_MNK_BINDINGS",
-    "BOGDY_DS_TRIGGERS",
-    "BOGDY_DS_TRIGGER_STRENGTH",
-    "BOGDY_DS_TRIGGER_STRENGTH_L",
-    "BOGDY_DS_TRIGGER_STRENGTH_R",
-    "BOGDY_DS_LEFT_AIM",
-    "BOGDY_MNK_RADIO_KEYS",
-    "BOGDY_DS_TRIGGER_RUMBLE",
-    "BOGDY_DS_HAPTICS",
-    "BOGDY_DS_LIGHTBAR",
-    "BOGDY_DS_TOUCHPAD",
-    "BOGDY_DS_SDL",
+    "SUSPECT_MNK",
+    "SUSPECT_MNK_BINDINGS",
+    "SUSPECT_DS_TRIGGERS",
+    "SUSPECT_DS_TRIGGER_STRENGTH",
+    "SUSPECT_DS_TRIGGER_STRENGTH_L",
+    "SUSPECT_DS_TRIGGER_STRENGTH_R",
+    "SUSPECT_DS_LEFT_AIM",
+    "SUSPECT_MNK_RADIO_KEYS",
+    "SUSPECT_DS_TRIGGER_RUMBLE",
+    "SUSPECT_DS_HAPTICS",
+    "SUSPECT_DS_LIGHTBAR",
+    "SUSPECT_DS_TOUCHPAD",
+    "SUSPECT_DS_SDL",
     // Store entitlements, the DirectStorage cap and queue/thread layout.
-    "BOGDY_OWNED",
-    "BOGDY_DSTORAGE_CACHE_GB",
+    "SUSPECT_OWNED",
+    "SUSPECT_DSTORAGE_CACHE_GB",
     // What the decoded store leaves free on its drive: storage only.
-    "BOGDY_DSTORAGE_KEEP_FREE_GB",
-    "BOGDY_INFLATE_CACHE_MB",
-    "BOGDY_INFLATE_STATS",
-    "BOGDY_ARENA_KEEP",
-    "BOGDY_SUBRENDER_WORKERS",
-    "BOGDY_ASYNC_COMPUTE",
-    "BOGDY_HEAP_DIRECT",
-    "BOGDY_OBJECT_DIRECT",
-    "BOGDY_BARRIER_MERGE",
-    "BOGDY_SHED_DXIL",
-    "BOGDY_COMPACT_TEXTURES",
-    "BOGDY_COMPACT_TIMING",
-    "BOGDY_GPU_DETILE",
-    "BOGDY_DLSS_KEEP_SR",
-    "BOGDY_DLSS_BIAS_MASK",
-    "BOGDY_MMCSS_RELAY",
-    "BOGDY_ALIAS_TILED",
-    "BOGDY_ALIAS_SHARE",
-    "BOGDY_ALIAS_OWN",
-    "BOGDY_ALIAS_WHOLE",
-    "BOGDY_ALIAS_SHARE_MIN",
+    "SUSPECT_DSTORAGE_KEEP_FREE_GB",
+    "SUSPECT_INFLATE_CACHE_MB",
+    "SUSPECT_INFLATE_STATS",
+    "SUSPECT_ARENA_KEEP",
+    "SUSPECT_SUBRENDER_WORKERS",
+    "SUSPECT_ASYNC_COMPUTE",
+    "SUSPECT_ASYNC_PRELUDE_SPLIT",
+    "SUSPECT_CARD_CLOCK",
+    "SUSPECT_HEAP_DIRECT",
+    "SUSPECT_HEAP_SCATTER",
+    "SUSPECT_HEAP_GAP",
+    "SUSPECT_DSTORAGE_STORE_ZLIB",
+    "SUSPECT_DSTORAGE_ZLIB_CAP_MB",
+    "SUSPECT_INFLATE",
+    "SUSPECT_DSTORAGE_CACHE_CHECK",
+    "SUSPECT_STAGED_MEMO",
+    "SUSPECT_TRANSIENT_TABLE_CACHE",
+    "SUSPECT_BUNDLE_RECORD_CACHE",
+    "SUSPECT_DSP_SIMD",
+    "SUSPECT_OBJECT_DIRECT",
+    "SUSPECT_BARRIER_MERGE",
+    "SUSPECT_TRANSITION_RUNS",
+    "SUSPECT_COALESCE_LIST_BARRIERS",
+    "SUSPECT_COALESCE_MIXED_BARRIERS",
+    "SUSPECT_STRIPED_SWEEP",
+    "SUSPECT_UPLOAD_TAILS",
+    "SUSPECT_SHED_DXIL",
+    "SUSPECT_COMPACT_TEXTURES",
+    "SUSPECT_COMPACT_TIMING",
+    "SUSPECT_GPU_DETILE",
+    "SUSPECT_DLSS_KEEP_SR",
+    "SUSPECT_DLSS_BIAS_MASK",
+    "SUSPECT_MMCSS_RELAY",
+    "SUSPECT_ALIAS_TILED",
+    "SUSPECT_ALIAS_SHARE",
+    "SUSPECT_ALIAS_OWN",
+    "SUSPECT_ALIAS_WHOLE",
+    "SUSPECT_ALIAS_SHARE_MIN",
     // v1.0.1: the rule by need under Wine and Proton, and its line (memory only).
-    "BOGDY_ALIAS_SHARE_WINE",
-    "BOGDY_ALIAS_SHARE_OVER",
-    "BOGDY_LATEWARP_PATH",
-    "BOGDY_JOIN_WAKE",
-    "BOGDY_WAIT_SPIN_US",
-    "BOGDY_PIPELINE_STUCK_S",
-    "BOGDY_DSTORAGE_ADAPTIVE",
-    "BOGDY_DSTORAGE_STAGING_MB",
-    "BOGDY_STAGING_IDLE_MS",
-    "BOGDY_PREPARE_DRAWN",
-    "BOGDY_PREPARE_TRUST",
-    "BOGDY_PREPARE_WARMUP",
+    "SUSPECT_ALIAS_SHARE_WINE",
+    "SUSPECT_ALIAS_SHARE_OVER",
+    // SDK discovery paths do not change the title's pipeline descriptions.
+    "SUSPECT_DLSS_PATH",
+    "SUSPECT_FSR_PATH",
+    "SUSPECT_XESS_PATH",
+    "SUSPECT_LATEWARP_PATH",
+    "SUSPECT_JOIN_WAKE",
+    "SUSPECT_WAIT_SPIN_US",
+    "SUSPECT_PIPELINE_STUCK_S",
+    "SUSPECT_DSTORAGE_ADAPTIVE",
+    "SUSPECT_DSTORAGE_STAGING_MB",
+    "SUSPECT_STAGING_IDLE_MS",
+    "SUSPECT_PREPARE_DRAWN",
+    "SUSPECT_PREPARE_TRUST",
+    "SUSPECT_PREPARE_WARMUP",
     // Crash diagnostics: a run with them on keeps the warm manifest.
-    "BOGDY_D3D12_DRED",
-    "BOGDY_D3D12_DEBUG",
-    "BOGDY_D3D12_GBV",
-    "BOGDY_XESS_REACTIVE",
+    "SUSPECT_D3D12_DRED",
+    "SUSPECT_D3D12_DEBUG",
+    "SUSPECT_D3D12_GBV",
+    "SUSPECT_XESS_REACTIVE",
     // V2.5 stability: which draws run, how a crash is reported; no translation or key.
     // What a draw binds for a view with no host copy, and the size of a vertex or index view.
-    "BOGDY_ZERO_UNSET_VIEWS",
-    "BOGDY_CUT_INPUT_VIEWS",
+    "SUSPECT_ZERO_UNSET_VIEWS",
+    "SUSPECT_CUT_INPUT_VIEWS",
     // How an unhandled exception is reported: the small dump beside the crash log.
-    "BOGDY_CRASH_MINIDUMP",
+    "SUSPECT_CRASH_MINIDUMP",
     // V2.5, NVIDIA only, experimental (`crate::nvonly`): memory placement, a
     // slot's hold, residency order and the cores of a compile; none reaches
     // a pipeline's description or a shader's translation.
-    "BOGDY_NV_ALIAS_SHARE_BY_NEED",
-    "BOGDY_NV_HOLD_FREED_VIEWS",
-    "BOGDY_NV_DLSSG_RELEASE_WHEN_OFF",
-    "BOGDY_NV_RESIDENCY_PRIORITY",
-    "BOGDY_NV_PRELOAD_L3",
+    "SUSPECT_NV_ALIAS_SHARE_BY_NEED",
+    "SUSPECT_NV_HOLD_FREED_VIEWS",
+    "SUSPECT_NV_DLSSG_RELEASE_WHEN_OFF",
+    "SUSPECT_NV_RESIDENCY_PRIORITY",
+    "SUSPECT_NV_PRELOAD_L3",
     // A barrier after one dispatch, in the command list.
-    "BOGDY_NV_WINDOW_WAIT",
+    "SUSPECT_NV_WINDOW_WAIT",
     // v1.0.1 diagnosis: the driver's frame reports, read once a second.
-    "BOGDY_DRIVER_TIMES",
+    "SUSPECT_DRIVER_TIMES",
     // v1.0.1: DLSS's history started anew after a pause (which picture it keeps, not a pipeline).
-    "BOGDY_DLSS_GAP_RESET",
+    "SUSPECT_DLSS_GAP_RESET",
     // v1.0.1: frame generation off after the card stops answering (when it generates, not what).
-    "BOGDY_FG_HANG_FALLBACK",
+    "SUSPECT_FG_HANG_FALLBACK",
     // v1.0.1: frame generation's history starts anew after a present gap (when, not what).
-    "BOGDY_FG_GAP_RESET_MS",
+    "SUSPECT_FG_GAP_RESET_MS",
     // The player's MFG Unlocker: a DLL that hooks NGX and Streamline in memory, loaded by
     // path; pipelines and their driver blobs are made the same with it or without it.
-    "BOGDY_MFG_UNLOCKER",
-    "BOGDY_MFG_STREAMLINE_MOST",
+    "SUSPECT_MFG_UNLOCKER",
+    "SUSPECT_MFG_STREAMLINE_MOST",
     // v1.0.1 memory fixes: when the streaming pressure lowers, the kept mip
     // ceiling, a texture not made tried again.
-    "BOGDY_PRESSURE_FULL_POOL_CALM",
-    "BOGDY_KEPT_MIPS_SCALED",
-    "BOGDY_TEX_RETRY",
+    "SUSPECT_PRESSURE_FULL_POOL_CALM",
+    "SUSPECT_KEPT_MIPS_SCALED",
+    "SUSPECT_TEX_RETRY",
     // v1.0.1 streaming: which read of the title starts first, and how many
     // neighbouring reads are read at once; never a pipeline or a shader.
-    "BOGDY_DSTORAGE_ORDER",
-    "BOGDY_DSTORAGE_JOIN_KB",
+    "SUSPECT_DSTORAGE_ORDER",
+    "SUSPECT_DSTORAGE_JOIN_KB",
     // A file read refused for want of system resources is retried: I/O only.
-    "BOGDY_DSTORAGE_RESOURCE_RETRY",
+    "SUSPECT_DSTORAGE_RESOURCE_RETRY",
     // v1.0.1: when a submission is cut into groups (VODKA 3ab56a9, 75441f2).
-    "BOGDY_SEND_AS_PREPARED_THREADS",
-    "BOGDY_SEND_AS_PREPARED_MAX_INFLIGHT",
+    "SUSPECT_SEND_AS_PREPARED_THREADS",
+    "SUSPECT_SEND_AS_PREPARED_MAX_INFLIGHT",
     // v1.0.1: Streamline only at a start with frame generation on (LMB).
-    "BOGDY_STREAMLINE_LAZY",
+    "SUSPECT_STREAMLINE_LAZY",
     // v1.0.1: the driver's cache files read ahead before the device (after VODKA a40d8cf).
-    "BOGDY_DRIVER_CACHE_WARM",
+    "SUSPECT_DRIVER_CACHE_WARM",
     // v1.0.1: the title's root signatures made in the same order in every run (LMB roots.rs).
-    "BOGDY_ROOT_ORDER",
+    "SUSPECT_ROOT_ORDER",
     // v1.0.1 for 8 GB cards: the streamed categories' target (Mandy 00b273ef6),
     // compaction and the kept ceiling on cards of 10 GiB or less, upload spares,
     // the storage workers and their I/O priority (Tequila); memory and I/O only.
-    "BOGDY_STREAM_BUDGET_FIFTHS",
-    "BOGDY_COMPACT_TIGHT",
-    "BOGDY_KEPT_MIPS_TIGHT",
-    "BOGDY_UPLOAD_SPARES_TWO",
-    "BOGDY_DSTORAGE_FEW_WORKERS",
-    "BOGDY_DSTORAGE_IO_HINT",
+    "SUSPECT_STREAM_BUDGET_FIFTHS",
+    "SUSPECT_COMPACT_TIGHT",
+    "SUSPECT_KEPT_MIPS_TIGHT",
+    "SUSPECT_UPLOAD_SPARES_TWO",
+    "SUSPECT_DSTORAGE_FEW_WORKERS",
+    "SUSPECT_DSTORAGE_IO_HINT",
     // v1.0.1: a bottom level of checked positions never updated in place
     // (Mandy 909503b): build flags on the host, never a shader or a pipeline.
-    "BOGDY_RT_SANITIZE",
+    "SUSPECT_RT_SANITIZE",
     // v1.0.1: which ready render phase a recording thread takes (Mandy longfirst.rs).
-    "BOGDY_PHASES_LONG_FIRST",
+    "SUSPECT_PHASES_LONG_FIRST",
     // v1.0.1: how many ExecuteIndirect parts a large dispatch runs in; the
     // clamp's shader is ours and compiled with four whatever it says (Mandy indirect.rs).
-    "BOGDY_SMART_SPLIT",
+    "SUSPECT_SMART_SPLIT",
     // v1.0.1 frame pacing: the queue the swap chain presents on, and where
     // Reflex's markers go and what the driver does with them; no pipeline.
-    "BOGDY_FG_SHOW_QUEUE",
-    "BOGDY_REFLEX_FG_OPTIMIZE",
-    "BOGDY_REFLEX_MARKERS",
+    "SUSPECT_FG_SHOW_QUEUE",
+    "SUSPECT_REFLEX_FG_OPTIMIZE",
+    "SUSPECT_REFLEX_MARKERS",
     // v1.0.1: the title's own locks, waits and wakes (LMB v0.7.0): threads only.
-    "BOGDY_LOCK_SHARD",
-    "BOGDY_TTAS_SPINFIX",
-    "BOGDY_TTAS_SPIN_CAP",
-    "BOGDY_JOB_FUTEX",
-    "BOGDY_SYSDEP_EXACT_WAKE",
-    "BOGDY_SYSDEP_LINKED_RECHECK",
-    "BOGDY_PHASE_AWARE_SPIN",
-    "BOGDY_SYSDEP_RENDER_PARK",
-    "BOGDY_SYSDEP_QUEUE_WAKE",
-    "BOGDY_SYSDEP_WAIT_MODE",
-    "BOGDY_JOIN_WAKE_SPILL",
-    "BOGDY_JOIN_WAKE_DESC",
-    "BOGDY_JOIN_WAKE_LEAN",
+    "SUSPECT_LOCK_SHARD",
+    "SUSPECT_TTAS_SPINFIX",
+    "SUSPECT_TTAS_SPIN_CAP",
+    "SUSPECT_JOB_FUTEX",
+    "SUSPECT_SYSDEP_EXACT_WAKE",
+    "SUSPECT_SYSDEP_LINKED_RECHECK",
+    "SUSPECT_PHASE_AWARE_SPIN",
+    "SUSPECT_SYSDEP_RENDER_PARK",
+    "SUSPECT_SYSDEP_QUEUE_WAKE",
+    "SUSPECT_SYSDEP_WAIT_MODE",
+    "SUSPECT_JOIN_WAKE_SPILL",
+    "SUSPECT_JOIN_WAKE_DESC",
+    "SUSPECT_JOIN_WAKE_LEAN",
     // v1.0.1 CPU frame work from VODKA v0.7.4-v0.7.7: how draws find and record
     // what they bind; never a pipeline description or a shader.
-    "BOGDY_STAGED_MEMO",
-    "BOGDY_TABLE_RAW_CACHE",
-    "BOGDY_ENTRY_BUSY_DIRECT",
-    "BOGDY_TARGET_EPOCH_FILTER",
-    "BOGDY_HEAP_PASS_DEFER_WAIT",
+    "SUSPECT_STAGED_MEMO",
+    "SUSPECT_TABLE_RAW_CACHE",
+    "SUSPECT_ENTRY_BUSY_DIRECT",
+    "SUSPECT_TARGET_EPOCH_FILTER",
+    "SUSPECT_HEAP_PASS_DEFER_WAIT",
     // Second pass.
-    "BOGDY_THIN_SKIP_EMPTY",
-    "BOGDY_TRANSIENT_TABLE_CACHE",
-    "BOGDY_HELD_DEDUP",
-    "BOGDY_QUERY_CHUNK_POOL",
-    "BOGDY_DETILE_PREWARM",
-    "BOGDY_SENDPREP_LEAN",
-    "BOGDY_SAFECOPY_BOUNDED",
-    "BOGDY_THIN_RETAIN_ONCE",
-    "BOGDY_RELAY_REMOVED_GUARD",
-    "BOGDY_HEAP_CHUNKS",
+    "SUSPECT_THIN_SKIP_EMPTY",
+    "SUSPECT_TRANSIENT_TABLE_CACHE",
+    "SUSPECT_HELD_DEDUP",
+    "SUSPECT_QUERY_CHUNK_POOL",
+    "SUSPECT_DETILE_PREWARM",
+    "SUSPECT_SENDPREP_LEAN",
+    "SUSPECT_SAFECOPY_BOUNDED",
+    "SUSPECT_THIN_RETAIN_ONCE",
+    "SUSPECT_RELAY_REMOVED_GUARD",
+    "SUSPECT_HEAP_CHUNKS",
     // v1.0.1 Streamline: repeated messages, and a refused DLSS-G asked again after a wait.
-    "BOGDY_SL_LOG_ALL",
-    "BOGDY_DLSSG_RETRY_BACKOFF",
+    "SUSPECT_SL_LOG_ALL",
+    "SUSPECT_DLSSG_RETRY_BACKOFF",
+    // CPU scheduling, audio, streaming and promoted-stage cache knobs.
+    "SUSPECT_DISABLE_ECOQOS",
+    "SUSPECT_PROMOTED_STAGE_CACHE",
+    "SUSPECT_HEAP_PASS_DEFER_WAIT",
+    "SUSPECT_ENTRY_BUSY_DIRECT",
+    "SUSPECT_TEXEVENT_THREADS",
+    "SUSPECT_XMA_SIMD",
+    "SUSPECT_SUBRENDER_LPT",
+    "SUSPECT_SUBRENDER_FAST_POP",
+    "SUSPECT_SUBRENDER_A2_FIRST",
+    "SUSPECT_SUBRENDER_BOOST_PRIORITY",
+    "SUSPECT_LPT_HOIST_DEP",
+    "SUSPECT_LPT_DYNAMIC_POP",
+    "SUSPECT_LIGHTING_SPLIT",
+    "SUSPECT_LIGHTING_SPLIT_3WAY",
+    "SUSPECT_LIGHTING_SPLIT_4WAY",
+    "SUSPECT_LIGHTING_3WAY_SYNC",
+    "SUSPECT_LIGHTING_BOOST",
+    "SUSPECT_LIGHTING_PROF",
+    "SUSPECT_P11_SPLIT",
+    "SUSPECT_RT_PHASE_BOOST",
+    "SUSPECT_RT_COMPACT_PREBUILT",
+    "SUSPECT_RT_COMPACT_MOST",
+    "SUSPECT_RT_SLAB_HEAPS",
 ];
 /// Nor do those with these prefixes.
-const RUNTIME_ONLY_PREFIXES: [&str; 3] = ["BOGDY_PRELOAD_", "BOGDY_LOG_", "BOGDY_FRAME_WARP"];
+const RUNTIME_ONLY_PREFIXES: [&str; 3] = ["SUSPECT_PRELOAD_", "SUSPECT_LOG_", "SUSPECT_FRAME_WARP"];
 
-/// `BOGDY_WARM_MANIFEST`.
+/// `SUSPECT_WARM_MANIFEST`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Mode {
     Off,
@@ -419,10 +479,10 @@ pub(crate) enum Mode {
     Verify,
 }
 
-/// The words `BOGDY_WARM_MANIFEST` takes.
+/// The words `SUSPECT_WARM_MANIFEST` takes.
 const WORDS: [&str; 9] = ["0", "off", "false", "no", "1", "on", "true", "yes", "verify"];
 
-/// `BOGDY_WARM_MANIFEST`'s mode: on unless an off word or `verify`; a value
+/// `SUSPECT_WARM_MANIFEST`'s mode: on unless an off word or `verify`; a value
 /// that is none of [`WORDS`] warns and is on.
 fn parse_mode(value: Option<&OsStr>) -> Mode {
     let Some(raw) = value else { return Mode::On };
@@ -437,7 +497,7 @@ fn parse_mode(value: Option<&OsStr>) -> Mode {
         Some(_) => Mode::On,
         None => {
             tracing::warn!(
-                "BOGDY_WARM_MANIFEST: {raw:?} is none of {}; ignored",
+                "SUSPECT_WARM_MANIFEST: {raw:?} is none of {}; ignored",
                 WORDS.join(", ")
             );
             Mode::On
@@ -477,6 +537,7 @@ pub(crate) static MISMATCHED: AtomicU64 = AtomicU64::new(0);
 type Entries = HashMap<[u8; 16], [u8; 16]>;
 
 struct Loaded {
+    generation: u64,
     mode: Mode,
     path: PathBuf,
     identity: [u8; IDENTITY],
@@ -505,9 +566,9 @@ pub(crate) fn load() {
     if MANIFEST.get().is_some() {
         return;
     }
-    let mode = parse_mode(std::env::var_os("BOGDY_WARM_MANIFEST").as_deref());
+    let mode = parse_mode(std::env::var_os("SUSPECT_WARM_MANIFEST").as_deref());
     if mode == Mode::Off {
-        tracing::info!("pipeline warm manifest: off (BOGDY_WARM_MANIFEST)");
+        tracing::info!("pipeline warm manifest: off (SUSPECT_WARM_MANIFEST)");
         return;
     }
     let Some(dir) = super::blobs::entries_dir() else {
@@ -515,8 +576,15 @@ pub(crate) fn load() {
         return;
     };
     let began = std::time::Instant::now();
+    if crate::host::host().is_none() || !crate::shader_cache::check_warm_index() {
+        return;
+    }
+    let generation = bogdy_shader::emit::settings_generation();
     let Some(identity) = identity_now(dir) else { return };
     let (loaded, found) = load_from(dir, identity, mode);
+    if generation != loaded.generation || !crate::shader_cache::check_warm_index() {
+        return;
+    }
     let count = state(&loaded).entries.len();
     if MANIFEST.set(loaded).is_err() {
         return;
@@ -567,17 +635,31 @@ fn load_from(dir: &Path, identity: [u8; IDENTITY], mode: Mode) -> (Loaded, &'sta
         Err(reason) => (Entries::new(), reason),
     };
     let state = Mutex::new(State { entries, dirty: false });
-    (Loaded { mode, path, identity, state, trimmed: Once::new() }, found)
+    let loaded = Loaded {
+        generation: bogdy_shader::emit::settings_generation(),
+        mode,
+        path,
+        identity,
+        state,
+        trimmed: Once::new(),
+    };
+    (loaded, found)
+}
+
+fn active() -> Option<&'static Loaded> {
+    MANIFEST.get().filter(|loaded| {
+        loaded.generation == bogdy_shader::emit::settings_generation() && crate::shader_cache::warm_index_allowed()
+    })
 }
 
 /// The mode of a loaded manifest; [`Mode::Off`] without one.
 pub(crate) fn mode() -> Mode {
-    MANIFEST.get().map_or(Mode::Off, |loaded| loaded.mode)
+    active().map_or(Mode::Off, |loaded| loaded.mode)
 }
 
 /// The blob's name the manifest has for the title pipeline with `key`.
 pub(crate) fn expected(key: &str) -> Option<String> {
-    let loaded = MANIFEST.get()?;
+    let loaded = active()?;
     let key = hex16(key)?;
     let name = *state(loaded).entries.get(&key)?;
     Some(to_hex(&name))
@@ -590,7 +672,7 @@ pub(crate) fn expected(key: &str) -> Option<String> {
 /// kept either, and drops the key's entry: a later run never reads that blob,
 /// and would pass the pipeline over for an older one of another name.
 pub(crate) fn note(key: &str, name: Option<String>, run_own: bool) {
-    let Some(loaded) = MANIFEST.get() else { return };
+    let Some(loaded) = active() else { return };
     let mut state = state(loaded);
     if described_into(&mut state.entries, key, name.as_deref(), run_own) {
         state.dirty = true;
@@ -613,7 +695,7 @@ fn note_into(entries: &mut Entries, key: &str, name: &str) -> bool {
 
 /// Drops the entry of the title pipeline with `key`.
 pub(crate) fn forget(key: &str) {
-    let (Some(loaded), Some(key)) = (MANIFEST.get(), hex16(key)) else { return };
+    let (Some(loaded), Some(key)) = (active(), hex16(key)) else { return };
     let mut state = state(loaded);
     if state.entries.remove(&key).is_some() {
         state.dirty = true;
@@ -632,7 +714,7 @@ pub(crate) fn verified(key: &str, expected: &str, actual: Option<&str>) -> bool 
             pipeline = key,
             expected,
             actual = actual.unwrap_or("none"),
-            "pipeline warm manifest: an entry names another blob than the pipeline's (BOGDY_WARM_MANIFEST=verify), it is replaced"
+            "pipeline warm manifest: an entry names another blob than the pipeline's (SUSPECT_WARM_MANIFEST=verify), it is replaced"
         );
     }
     false
@@ -641,28 +723,28 @@ pub(crate) fn verified(key: &str, expected: &str, actual: Option<&str>) -> bool 
 /// An executable change can rebuild the manifest entirely from existing
 /// blobs. Neither new blob writes nor new title creations are required.
 pub(super) fn waiting() -> bool {
-    MANIFEST.get().is_some_and(|loaded| state(loaded).dirty)
+    active().is_some_and(|loaded| state(loaded).dirty)
 }
 
 /// Writes the manifest if it changed (`blobs::save_created`): the number of
 /// entries written, `None` without a manifest or a change. A failed write
 /// is tried again at the next save.
 pub(crate) fn flush() -> Option<io::Result<usize>> {
-    flush_loaded(MANIFEST.get()?)
+    flush_loaded(active()?)
 }
 
 fn flush_loaded(loaded: &Loaded) -> Option<io::Result<usize>> {
     let _one = FLUSHING.lock().unwrap_or_else(|e| e.into_inner());
-    let entries: Vec<([u8; 16], [u8; 16])> = {
+    let (count, mut bytes) = {
         let mut state = state(loaded);
         if !state.dirty {
             return None;
         }
         state.dirty = false;
-        state.entries.iter().map(|(k, v)| (*k, *v)).collect()
+        let entries = state.entries.iter().map(|(k, v)| (*k, *v));
+        (entries.len(), snapshot(&loaded.identity, entries))
     };
-    let count = entries.len();
-    let bytes = encode(&loaded.identity, entries);
+    finish_snapshot(&mut bytes);
     match write_whole(&loaded.path, &bytes) {
         Ok(()) => {
             loaded.trimmed.call_once(|| trim_manifests(&loaded.path));
@@ -707,19 +789,32 @@ fn decode(bytes: &[u8], identity: &[u8; IDENTITY]) -> Option<Entries> {
     Some(entries)
 }
 
-/// The file of `entries` (in sorted order, so that one content is one file).
-fn encode(identity: &[u8; IDENTITY], mut entries: Vec<([u8; 16], [u8; 16])>) -> Vec<u8> {
-    entries.sort_unstable();
-    let mut bytes = Vec::with_capacity(HEADER + entries.len() * RECORD + blake3::OUT_LEN);
-    bytes.extend_from_slice(MAGIC);
-    bytes.extend_from_slice(identity);
-    for (key, name) in entries {
-        bytes.extend_from_slice(&key);
-        bytes.extend_from_slice(&name);
+/// Copy the records directly into the file buffer while holding the state lock.
+/// Allocate the digest space now so we can finish the snapshot in place.
+fn snapshot(
+    identity: &[u8; IDENTITY],
+    entries: impl ExactSizeIterator<Item = ([u8; 16], [u8; 16])>,
+) -> Vec<u8> {
+    let end = HEADER + entries.len() * RECORD;
+    let mut bytes = vec![0; end + blake3::OUT_LEN];
+    bytes[..MAGIC.len()].copy_from_slice(MAGIC);
+    bytes[MAGIC.len()..HEADER].copy_from_slice(identity);
+    let (records, _) = bytes[HEADER..end].as_chunks_mut::<RECORD>();
+    for (record, (key, name)) in records.iter_mut().zip(entries) {
+        record[..16].copy_from_slice(&key);
+        record[16..].copy_from_slice(&name);
     }
-    let digest = blake3::hash(&bytes);
-    bytes.extend_from_slice(digest.as_bytes());
     bytes
+}
+
+/// Sort and hash after releasing the state lock. Reading each unique key
+/// as big-endian preserves the v2 byte order without comparing blob names.
+fn finish_snapshot(bytes: &mut [u8]) {
+    let (body, digest) = bytes.split_at_mut(bytes.len() - blake3::OUT_LEN);
+    let (records, tail) = body[HEADER..].as_chunks_mut::<RECORD>();
+    debug_assert!(tail.is_empty());
+    records.sort_unstable_by_key(|record| u128::from_be_bytes(*record.first_chunk().unwrap()));
+    digest.copy_from_slice(blake3::hash(body).as_bytes());
 }
 
 /// Writes `bytes` to a temporary name beside `path`, renamed over it when
@@ -829,7 +924,7 @@ struct Parts {
     samplers: &'static [u8],
     /// The loaded D3D12 runtime's modules: path and bytes.
     modules: [Vec<u8>; 2],
-    /// The `BOGDY_` and `VKD3D_` variables that may change a description.
+    /// The `SUSPECT_` and `VKD3D_` variables that may change a description.
     env: Vec<(Vec<u8>, Vec<u8>)>,
 }
 
@@ -892,38 +987,12 @@ fn identity_now(dir: &Path) -> Option<[u8; IDENTITY]> {
 
 /// The settings a translation runs with, matching `crate::shader_cache::build`.
 fn translation_settings() -> [u8; 32] {
-    translation_settings_for(bogdy_shader::emit::host_float_bits())
+    crate::shader_cache::translation_settings()
 }
 
-fn translation_settings_for(float_bits: u32) -> [u8; 32] {
-    let mut hash = blake3::Hasher::new();
-    hash.update(&bogdy_shader::emit::loop_limit().to_le_bytes());
-    crate::descriptor::host::probe_view_limit();
-    hash.update(&bogdy_shader::emit::view_heap_limit().to_le_bytes());
-    hash.update(&bogdy_shader::emit::view_title_limit().to_le_bytes());
-    hash.update(&[u8::from(bogdy_shader::emit::host_uses_wave32())]);
-    hash.update(&bogdy_shader::emit::host_max_wave().to_le_bytes());
-    hash.update(&float_bits.to_le_bytes());
-    crate::shader_cache::hash_host_settings(&mut hash);
-    hash.update(&[u8::from(bogdy_shader::emit::host_nvidia())]);
-    hash.update(&bogdy_shader::emit::shader_opt().to_le_bytes());
-    hash.update(&(bogdy_shader::SWITCHES.len() as u64).to_le_bytes());
-    for name in bogdy_shader::SWITCHES {
-        hash.update(&(name.len() as u64).to_le_bytes());
-        hash.update(name.as_bytes());
-        match std::env::var_os(name) {
-            Some(value) => {
-                let value = value.as_encoded_bytes();
-                hash.update(&[1]);
-                hash.update(&(value.len() as u64).to_le_bytes());
-                hash.update(value);
-            }
-            None => {
-                hash.update(&[0]);
-            }
-        }
-    }
-    *hash.finalize().as_bytes()
+#[cfg(test)]
+fn translation_settings_for(settings: &bogdy_shader::emit::EffectiveSettings) -> [u8; 32] {
+    bogdy_shader::emit::settings_hash(settings)
 }
 
 fn exe_hash() -> io::Result<[u8; 32]> {
@@ -982,7 +1051,9 @@ fn module_bytes(path: &Path) -> std::io::Result<[u8; 32]> {
 /// Whether the variable `key` may change what a pipeline is described as.
 fn affects_blobs(key: &OsStr) -> bool {
     let key = key.to_string_lossy().to_ascii_uppercase();
-    (key.starts_with("BOGDY_") || key.starts_with("VKD3D_"))
+    (key.starts_with("SUSPECT_") || key.starts_with("VKD3D_"))
+        // Shared translation settings include the override and the selected mask.
+        && key != "SUSPECT_AMD_FAST_FP"
         && !RUNTIME_ONLY.contains(&key.as_str())
         && !RUNTIME_ONLY_PREFIXES.iter().any(|prefix| key.starts_with(prefix))
 }
@@ -1001,6 +1072,28 @@ fn blob_env(vars: impl Iterator<Item = (OsString, OsString)>) -> Vec<(Vec<u8>, V
 mod tests {
     use super::*;
 
+    fn encode(identity: &[u8; IDENTITY], entries: Vec<([u8; 16], [u8; 16])>) -> Vec<u8> {
+        let mut bytes = snapshot(identity, entries.into_iter());
+        finish_snapshot(&mut bytes);
+        bytes
+    }
+
+    #[test]
+    fn checkpoint_sorts_by_the_full_key_and_preserves_key_name_pairs() {
+        let identity = [7; IDENTITY];
+        let entries = (0..513u32).rev().map(|n| {
+            let key = u128::from(n);
+            (key.to_be_bytes(), (!key).to_be_bytes())
+        });
+        let mut bytes = snapshot(&identity, entries);
+        finish_snapshot(&mut bytes);
+        let decoded = decode(&bytes, &identity).unwrap();
+        assert_eq!(decoded.len(), 513);
+        for key in 0..513u128 {
+            assert_eq!(decoded[&key.to_be_bytes()], (!key).to_be_bytes());
+        }
+    }
+
     fn parts() -> Parts {
         Parts {
             dir: b"F:/cache/pipelines/blobs".to_vec(),
@@ -1011,15 +1104,21 @@ mod tests {
             replacements: [3; 32],
             samplers: b"title places",
             modules: [b"d3d12.dll: C:/w/d3d12.dll".to_vec(), b"D3D12Core.dll: not loaded".to_vec()],
-            env: vec![(b"BOGDY_X".to_vec(), b"1".to_vec())],
+            env: vec![(b"SUSPECT_X".to_vec(), b"1".to_vec())],
         }
     }
 
     #[test]
     fn a_host_float_mode_changes_the_translation_identity() {
-        assert_ne!(translation_settings_for(0), translation_settings_for(1));
-        assert_ne!(translation_settings_for(1), translation_settings_for(0b111));
-        assert_eq!(translation_settings_for(0b101), translation_settings_for(0b101));
+        let settings = bogdy_shader::emit::effective_settings();
+        let with_bits = |bits| {
+            let mut copy = settings.clone();
+            copy.float_bits = bits;
+            translation_settings_for(&copy)
+        };
+        assert_ne!(with_bits(0), with_bits(1));
+        assert_ne!(with_bits(1), with_bits(0b111));
+        assert_eq!(with_bits(0b101), with_bits(0b101));
     }
 
     #[test]
@@ -1041,7 +1140,7 @@ mod tests {
             ("d3d12core", |p| p.modules[1] = b"D3D12Core.dll: C:/w/D3D12Core.dll".to_vec()),
             ("env value", |p| p.env[0].1 = b"2".to_vec()),
             ("env added", |p| p.env.push((b"VKD3D_CONFIG".to_vec(), b"fault".to_vec()))),
-            ("env split", |p| p.env[0] = (b"BOGDY_X1".to_vec(), Vec::new())),
+            ("env split", |p| p.env[0] = (b"SUSPECT_X1".to_vec(), Vec::new())),
         ];
         let base = parts().identity();
         assert_eq!(base, parts().identity(), "deterministic");
@@ -1056,19 +1155,20 @@ mod tests {
     #[test]
     fn the_environment_leaves_out_runtime_knobs() {
         let vars = [
-            "BOGDY_UPLOAD_ARENA_SHARED", "BOGDY_UPLOAD_ARENA_AHEAD", "BOGDY_HEAP_GROW_ONE", "BOGDY_UPLOAD_HEAP_RETAIN",
-            "BOGDY_ASYNC_RESIDENT", "BOGDY_MIPS_READ_POOL", "BOGDY_TEXTURE_ALLOC_INFO_CACHE", "BOGDY_TEXHEAP_FAST_SEARCH",
-            "BOGDY_CARD_HEAP_MB", "BOGDY_TEX_BLOCK_MB", "BOGDY_COMPACT_TIMING", "BOGDY_COMPACT_TEXTURES",
-            "BOGDY_PRELOAD", "BOGDY_PRELOAD_FLUSH_S", "BOGDY_KEEP_GRAPHICS_PIPELINES", "BOGDY_KEEP_DRAWN_PIPELINES",
-            "BOGDY_KEEP_WORLD_LOAD", "BOGDY_QUAD_PREWARM", "BOGDY_QUAD_VARIANT_WAIT", "BOGDY_PIPELINE_BLOBS_MEMORY_MB",
-            "BOGDY_PIPELINE_WAIT_MS", "BOGDY_PIPELINE_HOLD_PRIORITY", "BOGDY_WORKER_STACK_MB", "BOGDY_LOG",
-            "BOGDY_LOG_FILE", "BOGDY_CARD_TIMES", "BOGDY_WARM_MANIFEST", "BOGDY_HIDE_PIPELINE_BANNER",
-            "BOGDY_GAME_LANGUAGE", "BOGDY_WEATHER_FIX", "BOGDY_VSYNC", "BOGDY_NO_TEARING", "bogdy_log", "PATH", "BOGDYX",
-            "BOGDY_SHADER_REPLACE", "VKD3D_CONFIG", "BOGDY_PRELOADX", "Bogdy_Pipeline_Blobs",
+            "SUSPECT_LOADED_DETILE", "SUSPECT_SDL", "SUSPECT_HDR_PAPER_WHITE", "SUSPECT_HDR_MAX_NITS",
+            "SUSPECT_UPLOAD_ARENA_SHARED", "SUSPECT_UPLOAD_ARENA_AHEAD", "SUSPECT_HEAP_GROW_ONE", "SUSPECT_UPLOAD_HEAP_RETAIN",
+            "SUSPECT_ASYNC_RESIDENT", "SUSPECT_MIPS_READ_POOL", "SUSPECT_TEXTURE_ALLOC_INFO_CACHE", "SUSPECT_TEXHEAP_FAST_SEARCH",
+            "SUSPECT_CARD_HEAP_MB", "SUSPECT_TEX_BLOCK_MB", "SUSPECT_COMPACT_TIMING", "SUSPECT_COMPACT_TEXTURES",
+            "SUSPECT_PRELOAD", "SUSPECT_PRELOAD_FLUSH_S", "SUSPECT_KEEP_GRAPHICS_PIPELINES", "SUSPECT_KEEP_DRAWN_PIPELINES",
+            "SUSPECT_KEEP_WORLD_LOAD", "SUSPECT_QUAD_PREWARM", "SUSPECT_QUAD_VARIANT_WAIT", "SUSPECT_PIPELINE_BLOBS_MEMORY_MB",
+            "SUSPECT_PIPELINE_WAIT_MS", "SUSPECT_PIPELINE_HOLD_PRIORITY", "SUSPECT_WORKER_STACK_MB", "SUSPECT_LOG",
+            "SUSPECT_LOG_FILE", "SUSPECT_CARD_TIMES", "SUSPECT_WARM_MANIFEST", "SUSPECT_HIDE_PIPELINE_BANNER",
+            "SUSPECT_GAME_LANGUAGE", "SUSPECT_WEATHER_FIX", "SUSPECT_RAIN_FIX", "SUSPECT_VSYNC", "SUSPECT_NO_TEARING", "suspect_log", "PATH", "SUSPECTX",
+            "SUSPECT_SHADER_REPLACE", "VKD3D_CONFIG", "SUSPECT_PRELOADX", "Suspect_Pipeline_Blobs",
         ];
         let env = blob_env(vars.iter().rev().map(|k| (OsString::from(k), OsString::from("v"))));
         let names: Vec<&[u8]> = env.iter().map(|(k, _)| k.as_slice()).collect();
-        assert_eq!(names, [&b"BOGDY_PRELOADX"[..], b"BOGDY_SHADER_REPLACE", b"Bogdy_Pipeline_Blobs", b"VKD3D_CONFIG"]);
+        assert_eq!(names, [&b"SUSPECT_PRELOADX"[..], b"SUSPECT_SHADER_REPLACE", b"Suspect_Pipeline_Blobs", b"VKD3D_CONFIG"]);
     }
 
     #[test]
@@ -1081,100 +1181,123 @@ mod tests {
             decode(&bytes, &changed.identity())
         };
         for key in [
-            "BOGDY_NO_TEARING", "BOGDY_PERF_OVERLAY", "BOGDY_PANEL_SCALE", "BOGDY_DLSS_PRESET",
-            "BOGDY_XESS_FG", "Bogdy_Input_Script", "BOGDY_PROMPTS", "BOGDY_PROMPTS_ENV_WINS", "BOGDY_MNK", "BOGDY_MNK_BINDINGS", "BOGDY_DS_TRIGGERS",
-            "BOGDY_DS_TRIGGER_STRENGTH", "BOGDY_DS_TRIGGER_RUMBLE", "BOGDY_DS_HAPTICS", "BOGDY_DS_LIGHTBAR",
-            "BOGDY_DS_TOUCHPAD", "BOGDY_DS_SDL", "BOGDY_OWNED", "BOGDY_DSTORAGE_CACHE_GB", "BOGDY_SUBRENDER_WORKERS",
-            "BOGDY_ASYNC_COMPUTE", "BOGDY_HOST_RAM_FLOOR_MB", "BOGDY_RECORD_PRIORITY", "BOGDY_TEXTURE_AT_CACHE",
-            "BOGDY_TITLE_PRIORITY_MAX", "BOGDY_AUDIO_LOGICAL_CAP", "BOGDY_AUDIO_TIMING",
-            "BOGDY_MIXER_CADENCE", "BOGDY_PIPELINE_RECOVERY", "BOGDY_PIPELINE_FAMILY",
-            "BOGDY_KEEP_COMPUTE", "BOGDY_PIPELINE_HOLD", "BOGDY_THREAD_CAP",
-            "BOGDY_PIPELINE_WORKERS", "BOGDY_IN_WORLD_PIPELINE_WORKERS", "BOGDY_PRELOAD_THREADS", "BOGDY_PRELOAD_CPU",
-            "BOGDY_CONTROLS", "BOGDY_NV_COMPILER_PRIO", "BOGDY_LAZY_PIPELINES", "BOGDY_LAZY_DRAWN_REPLAY",
-            "BOGDY_DATA_DIR", "BOGDY_TILES_AFTER_COPIES", "BOGDY_COMPILER_GUARD",
-            "BOGDY_SHADOW_SLABS", "BOGDY_COPY_SLAB", "BOGDY_DEFER_LISTS", "BOGDY_ALLOCATOR_RESETS",
-            "BOGDY_DLSS_BIAS_MASK", "BOGDY_ALIAS_SHARE", "BOGDY_ALIAS_OWN", "BOGDY_ALIAS_WHOLE", "BOGDY_ALIAS_SHARE_MIN",
-            "BOGDY_THIN_STREAM_YIELD", "BOGDY_THIN_THREADS", "BOGDY_THIN_EARLY_PRIORITY", "BOGDY_THIN_LARGEST_FIRST", "BOGDY_THIN_TRACE_MS",
-            "BOGDY_THIN_BOOST", "BOGDY_THIN_REWRITE_BOOST", "BOGDY_THIN_SLOW_MS", "BOGDY_DSTORAGE_YIELD_MS",
-            "BOGDY_SKIP_EMPTY_DRAWS", "BOGDY_CARD_CONST_POOL", "BOGDY_FRAME_TIMES",
-            "BOGDY_SKIP_EMPTY_DRAWS", "BOGDY_CARD_COPY_BARRIERS",
-            "BOGDY_SKIP_EMPTY_DRAWS", "BOGDY_NV_UPLOAD_PREFILL",
-            "BOGDY_NV_DSTORAGE_YIELD_MS", "BOGDY_NV_DSTORAGE_PRIORITY",
-            "BOGDY_SKIP_EMPTY_DRAWS",
-            "BOGDY_NV_VRAM_GUARD",
-            "BOGDY_SKIP_EMPTY_DRAWS", "BOGDY_NV_SKIP_EMPTY_DRAWS",
-            "BOGDY_PROFILE", "BOGDY_PROFILE_US", "BOGDY_PROFILE_THREADS",
-            "BOGDY_NV_FEED_QUEUES",
-            "BOGDY_DRIVER_CACHE_TRIM", "BOGDY_KEEP_MIN_FREE_MB", "BOGDY_INFLATE_CACHE_MB", "BOGDY_INFLATE_STATS", "BOGDY_ARENA_KEEP",
-            "BOGDY_CAPTURE", "BOGDY_CAPTURE_FULLRES", "BOGDY_CAPTURE_WORLD", "BOGDY_CAPTURE_WORLD_EVERY",
-            "BOGDY_CAPTURE_FRAMES",
-            "BOGDY_REPLAY_CAPTURE", "BOGDY_REPLAY_AFTER", "BOGDY_REPLAY_LIVE", "BOGDY_REPLAY_UNPACED",
-            "BOGDY_TABLE_REPLAY_CAPTURE", "BOGDY_TABLE_REPLAY_AFTER",
-            "BOGDY_RR_FRESH_FRAMES", "BOGDY_PSO_BIND_TRACE_US", "BOGDY_PSO_PREBIND", "BOGDY_REFUSAL_PARK",
-            "BOGDY_VIEW_STRIPES", "BOGDY_FSR_FG_PROXY",
-            "BOGDY_FSR_HUDLESS", "BOGDY_FSR_FG_PACING_TUNING",
-            "BOGDY_FG_EVEN_START", "BOGDY_FG_PACE_MADE", "BOGDY_FG_TAKE_DUE",
-            "BOGDY_FG_SHOWN_METER", "BOGDY_CARD_WAIT", "BOGDY_CARD_WAIT_BOUND_S",
-            "BOGDY_DSTORAGE_WORKERS", "BOGDY_DSTORAGE_PRIORITY", "BOGDY_VRAM_GUARD",
-            "BOGDY_VRAM_TARGET_PCT", "BOGDY_WRITERS", "BOGDY_CORES",
-            "BOGDY_CORE_THREADS", "BOGDY_PRIORITY_BOOST", "BOGDY_COPY_ON_GRAPHICS", "BOGDY_NV_CORE_THREADS",
-            "BOGDY_WHOLE_GEOMETRY", "BOGDY_GPU_UPLOAD", "BOGDY_COLD_SKIP", "BOGDY_MEM_LOG",
-            "BOGDY_AUDIO_ASYNC", "BOGDY_AUDIO_BUFFER_MS", "BOGDY_AUDIO_PRIORITY",
-            "BOGDY_HAPTICS_GAIN_DB", "BOGDY_HAPTICS_LOG", "BOGDY_DUALSENSE",
-            "BOGDY_HIDE_PAD_CURSOR", "BOGDY_PAD_EFFECTS_LOG", "BOGDY_PAD_SECONDS",
-            "BOGDY_D3D12_DRED", "BOGDY_D3D12_DEBUG", "BOGDY_D3D12_GBV",
-            "BOGDY_ZERO_UNSET_VIEWS", "BOGDY_CUT_INPUT_VIEWS",
-            "BOGDY_CRASH_MINIDUMP",
-            "BOGDY_DRIVER_TIMES", "BOGDY_DLSS_GAP_RESET", "BOGDY_NV_WINDOW_WAIT", "BOGDY_FG_HANG_FALLBACK", "BOGDY_FG_GAP_RESET_MS", "BOGDY_MFG_UNLOCKER",
-            "BOGDY_MFG_STREAMLINE_MOST",
-            "BOGDY_PRESSURE_FULL_POOL_CALM", "BOGDY_KEPT_MIPS_SCALED", "BOGDY_TEX_RETRY",
-            "BOGDY_DSTORAGE_ORDER", "BOGDY_DSTORAGE_JOIN_KB", "BOGDY_DSTORAGE_BURST",
-            "BOGDY_DSTORAGE_STORE_ZLIB", "BOGDY_DSTORAGE_RESOURCE_RETRY",
+            "SUSPECT_LOADED_DETILE", "SUSPECT_SDL", "SUSPECT_HDR_PAPER_WHITE", "SUSPECT_HDR_MAX_NITS", "SUSPECT_HDR_REFRESH",
+            "SUSPECT_NO_TEARING", "SUSPECT_PERF_OVERLAY", "SUSPECT_PANEL_SCALE", "SUSPECT_DLSS_PRESET",
+            "SUSPECT_XESS_FG", "Suspect_Input_Script", "SUSPECT_PROMPTS", "SUSPECT_PROMPTS_ENV_WINS", "SUSPECT_MNK", "SUSPECT_MNK_BINDINGS", "SUSPECT_DS_TRIGGERS",
+            "SUSPECT_DS_TRIGGER_STRENGTH", "SUSPECT_DS_TRIGGER_RUMBLE", "SUSPECT_DS_HAPTICS", "SUSPECT_DS_LIGHTBAR",
+            "SUSPECT_DS_TOUCHPAD", "SUSPECT_DS_SDL", "SUSPECT_OWNED", "SUSPECT_DSTORAGE_CACHE_GB", "SUSPECT_DSTORAGE_PRIORITY",
+            "SUSPECT_SUBRENDER_WORKERS", "SUSPECT_ADAPTIVE_MIP_LIMITS",
+            "SUSPECT_ASYNC_COMPUTE", "SUSPECT_HOST_RAM_FLOOR_MB", "SUSPECT_RECORD_PRIORITY", "SUSPECT_TEXTURE_AT_CACHE",
+            "SUSPECT_TITLE_PRIORITY_MAX", "SUSPECT_AUDIO_LOGICAL_CAP", "SUSPECT_AUDIO_TIMING",
+            "SUSPECT_MIXER_CADENCE", "SUSPECT_PIPELINE_RECOVERY", "SUSPECT_PIPELINE_FAMILY",
+            "SUSPECT_KEEP_COMPUTE", "SUSPECT_PIPELINE_HOLD", "SUSPECT_THREAD_CAP", "SUSPECT_RAIN_FIX",
+            "SUSPECT_PIPELINE_WORKERS", "SUSPECT_IN_WORLD_PIPELINE_WORKERS", "SUSPECT_PRELOAD_THREADS", "SUSPECT_PRELOAD_CPU",
+            "SUSPECT_CONTROLS", "SUSPECT_NV_COMPILER_PRIO", "SUSPECT_LAZY_PIPELINES", "SUSPECT_LAZY_DRAWN_REPLAY",
+            "SUSPECT_CUT_PSO_PRELOAD", "SUSPECT_WARM_SIBLINGS",
+            "SUSPECT_DATA_DIR", "SUSPECT_TILES_AFTER_COPIES", "SUSPECT_COMPILER_GUARD",
+            "SUSPECT_SHADOW_SLABS", "SUSPECT_COPY_SLAB", "SUSPECT_DEFER_LISTS", "SUSPECT_ALLOCATOR_RESETS",
+            "SUSPECT_DLSS_BIAS_MASK", "SUSPECT_ALIAS_SHARE", "SUSPECT_ALIAS_OWN", "SUSPECT_ALIAS_WHOLE", "SUSPECT_ALIAS_SHARE_MIN",
+            "SUSPECT_THIN_STREAM_YIELD", "SUSPECT_THIN_THREADS", "SUSPECT_THIN_EARLY_PRIORITY", "SUSPECT_THIN_LARGEST_FIRST", "SUSPECT_THIN_TRACE_MS",
+            "SUSPECT_THIN_BOOST", "SUSPECT_THIN_REWRITE_BOOST", "SUSPECT_THIN_SLOW_MS", "SUSPECT_DSTORAGE_YIELD_MS",
+            "SUSPECT_SKIP_EMPTY_DRAWS", "SUSPECT_FRAME_TIMES",
+            "SUSPECT_SKIP_EMPTY_DRAWS",
+            "SUSPECT_SKIP_EMPTY_DRAWS",
+            "SUSPECT_NV_DSTORAGE_YIELD_MS", "SUSPECT_NV_DSTORAGE_PRIORITY",
+            "SUSPECT_SKIP_EMPTY_DRAWS",
+            "SUSPECT_NV_VRAM_GUARD",
+            "SUSPECT_SKIP_EMPTY_DRAWS", "SUSPECT_NV_SKIP_EMPTY_DRAWS",
+            "SUSPECT_PROFILE", "SUSPECT_PROFILE_US", "SUSPECT_PROFILE_THREADS",
+            "SUSPECT_NV_FEED_QUEUES",
+            "SUSPECT_DRIVER_CACHE_TRIM", "SUSPECT_KEEP_MIN_FREE_MB", "SUSPECT_INFLATE_CACHE_MB", "SUSPECT_INFLATE_STATS", "SUSPECT_ARENA_KEEP",
+            "SUSPECT_CAPTURE", "SUSPECT_CAPTURE_FULLRES", "SUSPECT_CAPTURE_WORLD", "SUSPECT_CAPTURE_WORLD_EVERY",
+            "SUSPECT_CAPTURE_FRAMES",
+            "SUSPECT_REPLAY_CAPTURE", "SUSPECT_REPLAY_AFTER", "SUSPECT_REPLAY_LIVE", "SUSPECT_REPLAY_UNPACED",
+            "SUSPECT_TABLE_REPLAY_CAPTURE", "SUSPECT_TABLE_REPLAY_AFTER",
+            "SUSPECT_RR_FRESH_FRAMES", "SUSPECT_PSO_BIND_TRACE_US", "SUSPECT_PSO_PREBIND", "SUSPECT_REFUSAL_PARK",
+            "SUSPECT_VIEW_STRIPES", "SUSPECT_FSR_FG_PROXY",
+            "SUSPECT_FSR_HUDLESS", "SUSPECT_FSR_FG_PACING_TUNING",
+            "SUSPECT_FG_PACE_MADE",
+            "SUSPECT_FG_SHOWN_METER", "SUSPECT_CARD_WAIT", "SUSPECT_CARD_WAIT_BOUND_S",
+            "SUSPECT_DSTORAGE_WORKERS", "SUSPECT_DSTORAGE_PRIORITY", "SUSPECT_VRAM_GUARD",
+            "SUSPECT_VRAM_TARGET_PCT", "SUSPECT_WRITERS", "SUSPECT_CORES",
+            "SUSPECT_CORE_THREADS", "SUSPECT_PRIORITY_BOOST", "SUSPECT_COPY_ON_GRAPHICS", "SUSPECT_NV_CORE_THREADS",
+            "SUSPECT_WHOLE_GEOMETRY", "SUSPECT_GPU_UPLOAD", "SUSPECT_COLD_SKIP", "SUSPECT_MEM_LOG",
+            "SUSPECT_AUDIO_ASYNC", "SUSPECT_AUDIO_BUFFER_MS", "SUSPECT_AUDIO_PRIORITY",
+            "SUSPECT_HAPTICS_GAIN_DB", "SUSPECT_HAPTICS_LOG", "SUSPECT_DUALSENSE",
+            "SUSPECT_HIDE_PAD_CURSOR", "SUSPECT_PAD_EFFECTS_LOG", "SUSPECT_PAD_SECONDS",
+            "SUSPECT_D3D12_DRED", "SUSPECT_D3D12_DEBUG", "SUSPECT_D3D12_GBV",
+            "SUSPECT_ZERO_UNSET_VIEWS", "SUSPECT_CUT_INPUT_VIEWS",
+            "SUSPECT_CRASH_MINIDUMP",
+            "SUSPECT_DRIVER_TIMES", "SUSPECT_DLSS_GAP_RESET", "SUSPECT_NV_WINDOW_WAIT", "SUSPECT_FG_HANG_FALLBACK", "SUSPECT_FG_GAP_RESET_MS", "SUSPECT_MFG_UNLOCKER",
+            "SUSPECT_MFG_STREAMLINE_MOST",
+            "SUSPECT_PRESSURE_FULL_POOL_CALM", "SUSPECT_KEPT_MIPS_SCALED", "SUSPECT_TEX_RETRY",
+            "SUSPECT_DSTORAGE_ORDER", "SUSPECT_DSTORAGE_JOIN_KB", "SUSPECT_DSTORAGE_BURST",
+            "SUSPECT_DSTORAGE_STORE_ZLIB", "SUSPECT_DSTORAGE_RESOURCE_RETRY",
             // v1.0.1 levers from the relatives, a switch each.
-            "BOGDY_HEAP_KIND_LOCKS",
-            "BOGDY_SEND_AS_PREPARED_THREADS", "BOGDY_SEND_AS_PREPARED_MAX_INFLIGHT",
-            "BOGDY_STREAMLINE_LAZY", "BOGDY_DRIVER_CACHE_WARM", "BOGDY_ROOT_ORDER",
+            "SUSPECT_HEAP_KIND_LOCKS",
+            "SUSPECT_SEND_AS_PREPARED_THREADS", "SUSPECT_SEND_AS_PREPARED_MAX_INFLIGHT",
+            "SUSPECT_STREAMLINE_LAZY", "SUSPECT_DRIVER_CACHE_WARM", "SUSPECT_ROOT_ORDER",
             // v1.0.1 for 8 GB cards, a switch each.
-            "BOGDY_STREAM_BUDGET_FIFTHS", "BOGDY_COMPACT_TIGHT", "BOGDY_KEPT_MIPS_TIGHT",
-            "BOGDY_UPLOAD_SPARES_TWO", "BOGDY_DSTORAGE_FEW_WORKERS", "BOGDY_DSTORAGE_IO_HINT",
-            "BOGDY_RT_SANITIZE",
+            "SUSPECT_STREAM_BUDGET_FIFTHS", "SUSPECT_COMPACT_TIGHT", "SUSPECT_KEPT_MIPS_TIGHT",
+            "SUSPECT_UPLOAD_SPARES_TWO", "SUSPECT_DSTORAGE_FEW_WORKERS", "SUSPECT_DSTORAGE_IO_HINT",
+            "SUSPECT_RT_SANITIZE",
             // v1.0.1 decoded store: the drive's reserve, the zlib entries' cap.
-            "BOGDY_DSTORAGE_KEEP_FREE_GB", "BOGDY_DSTORAGE_ZLIB_CAP_MB",
-            "BOGDY_PHASES_LONG_FIRST", "BOGDY_SMART_SPLIT",
+            "SUSPECT_DSTORAGE_KEEP_FREE_GB", "SUSPECT_DSTORAGE_ZLIB_CAP_MB",
+            "SUSPECT_PHASES_LONG_FIRST", "SUSPECT_SMART_SPLIT",
             // v1.0.1 frame pacing.
-            "BOGDY_FG_SHOW_QUEUE", "BOGDY_REFLEX_FG_OPTIMIZE", "BOGDY_REFLEX_MARKERS",
+            "SUSPECT_FG_SHOW_QUEUE", "SUSPECT_REFLEX_FG_OPTIMIZE", "SUSPECT_REFLEX_MARKERS",
             // v1.0.1 title synchronisation from LMB v0.7.0.
-            "BOGDY_LOCK_SHARD", "BOGDY_TTAS_SPINFIX", "BOGDY_TTAS_SPIN_CAP",
-            "BOGDY_JOB_FUTEX", "BOGDY_SYSDEP_EXACT_WAKE", "BOGDY_SYSDEP_LINKED_RECHECK",
-            "BOGDY_PHASE_AWARE_SPIN", "BOGDY_SYSDEP_RENDER_PARK", "BOGDY_SYSDEP_QUEUE_WAKE",
-            "BOGDY_SYSDEP_WAIT_MODE", "BOGDY_JOIN_WAKE", "BOGDY_JOIN_WAKE_SPILL", "BOGDY_JOIN_WAKE_DESC",
-            "BOGDY_JOIN_WAKE_LEAN",
+            "SUSPECT_LOCK_SHARD", "SUSPECT_TTAS_SPINFIX", "SUSPECT_TTAS_SPIN_CAP",
+            "SUSPECT_JOB_FUTEX", "SUSPECT_SYSDEP_EXACT_WAKE", "SUSPECT_SYSDEP_LINKED_RECHECK",
+            "SUSPECT_PHASE_AWARE_SPIN", "SUSPECT_SYSDEP_RENDER_PARK", "SUSPECT_SYSDEP_QUEUE_WAKE",
+            "SUSPECT_SYSDEP_WAIT_MODE", "SUSPECT_JOIN_WAKE", "SUSPECT_JOIN_WAKE_SPILL", "SUSPECT_JOIN_WAKE_DESC",
+            "SUSPECT_JOIN_WAKE_LEAN",
+            // From VODKA v0.7.2: frame pacing, the log file, barrier and upload switches.
+            "SUSPECT_FRAME_RATE", "SUSPECT_LOG_FILE",
+            "SUSPECT_TRANSITION_RUNS", "SUSPECT_COALESCE_LIST_BARRIERS",
+            "SUSPECT_DLSS_PATH", "SUSPECT_FSR_PATH", "SUSPECT_XESS_PATH",
+            "SUSPECT_STRIPED_SWEEP", "SUSPECT_UPLOAD_TAILS",
             // v1.0.1 CPU frame work from VODKA v0.7.4-v0.7.7.
-            "BOGDY_STAGED_MEMO", "BOGDY_TABLE_RAW_CACHE", "BOGDY_ENTRY_BUSY_DIRECT",
-            "BOGDY_TARGET_EPOCH_FILTER", "BOGDY_HEAP_PASS_DEFER_WAIT",
-            "BOGDY_THIN_SKIP_EMPTY", "BOGDY_TRANSIENT_TABLE_CACHE", "BOGDY_HELD_DEDUP",
-            "BOGDY_QUERY_CHUNK_POOL", "BOGDY_DETILE_PREWARM", "BOGDY_SENDPREP_LEAN", "BOGDY_SAFECOPY_BOUNDED",
-            "BOGDY_THIN_RETAIN_ONCE", "BOGDY_RELAY_REMOVED_GUARD", "BOGDY_HEAP_CHUNKS",
-            "BOGDY_ALIAS_SHARE_WINE", "BOGDY_ALIAS_SHARE_OVER", "BOGDY_SL_LOG_ALL", "BOGDY_DLSSG_RETRY_BACKOFF",
+            "SUSPECT_STAGED_MEMO", "SUSPECT_TABLE_RAW_CACHE", "SUSPECT_ENTRY_BUSY_DIRECT",
+            "SUSPECT_TARGET_EPOCH_FILTER", "SUSPECT_HEAP_PASS_DEFER_WAIT",
+            "SUSPECT_THIN_SKIP_EMPTY", "SUSPECT_TRANSIENT_TABLE_CACHE", "SUSPECT_HELD_DEDUP",
+            "SUSPECT_QUERY_CHUNK_POOL", "SUSPECT_DETILE_PREWARM", "SUSPECT_SENDPREP_LEAN", "SUSPECT_SAFECOPY_BOUNDED",
+            "SUSPECT_THIN_RETAIN_ONCE", "SUSPECT_RELAY_REMOVED_GUARD", "SUSPECT_HEAP_CHUNKS",
+            "SUSPECT_ALIAS_SHARE_WINE", "SUSPECT_ALIAS_SHARE_OVER", "SUSPECT_SL_LOG_ALL", "SUSPECT_DLSSG_RETRY_BACKOFF",
             // VODKA 19c68e6.
-            "BOGDY_SEND_AS_PREPARED", "BOGDY_SEND_AS_PREPARED_PARTS", "BOGDY_SEND_AS_PREPARED_MIN_WEIGHT",
+            "SUSPECT_SEND_AS_PREPARED", "SUSPECT_SEND_AS_PREPARED_PARTS", "SUSPECT_SEND_AS_PREPARED_MIN_WEIGHT",
+            // From VODKA v0.7.4: CPU scheduling, audio, streaming and promoted-stage cache knobs.
+            "SUSPECT_DISABLE_ECOQOS", "SUSPECT_PROMOTED_STAGE_CACHE",
+            "SUSPECT_HEAP_PASS_DEFER_WAIT", "SUSPECT_ENTRY_BUSY_DIRECT", "SUSPECT_HEAP_SCATTER", "SUSPECT_HEAP_GAP",
+            "SUSPECT_ASYNC_PRELUDE_SPLIT", "SUSPECT_CARD_CLOCK",
+            "SUSPECT_DSTORAGE_STORE_ZLIB", "SUSPECT_DSTORAGE_ZLIB_CAP_MB", "SUSPECT_INFLATE", "SUSPECT_DSTORAGE_CACHE_CHECK",
+            "SUSPECT_STAGED_MEMO", "SUSPECT_TRANSIENT_TABLE_CACHE", "SUSPECT_BUNDLE_RECORD_CACHE", "SUSPECT_DSP_SIMD", "SUSPECT_COALESCE_MIXED_BARRIERS",
+            "SUSPECT_TEXEVENT_THREADS", "SUSPECT_XMA_SIMD",
+            "SUSPECT_SUBRENDER_LPT", "SUSPECT_SUBRENDER_FAST_POP", "SUSPECT_SUBRENDER_A2_FIRST",
+            "SUSPECT_SUBRENDER_BOOST_PRIORITY",
+            "SUSPECT_LPT_HOIST_DEP", "SUSPECT_LPT_DYNAMIC_POP",
+            "SUSPECT_LIGHTING_SPLIT", "SUSPECT_LIGHTING_SPLIT_3WAY", "SUSPECT_LIGHTING_SPLIT_4WAY",
+            "SUSPECT_LIGHTING_3WAY_SYNC", "SUSPECT_LIGHTING_BOOST", "SUSPECT_LIGHTING_PROF",
+            "SUSPECT_P11_SPLIT", "SUSPECT_RT_PHASE_BOOST",
         ] {
             let entries = with(key).unwrap_or_else(|| panic!("{key} invalidated the manifest"));
             assert_eq!(entries.get(&name(1)), Some(&name(2)));
         }
         for key in [
-            "BOGDY_INPUT_SCRIPT_2", "BOGDY_DS_UNKNOWN", "BOGDY_MIP_BIAS", "BOGDY_SHADER_REPLACE", "BOGDY_DLSS_INT8",
-            "BOGDY_MODS_DIR", "BOGDY_NO_MODS", "BOGDY_MNK_UNKNOWN",
-            "BOGDY_CAPTURE_UNKNOWN", "BOGDY_CAPTURE_WORLD_UNKNOWN", "BOGDY_CAPTUREX",
-            "BOGDY_REPLAY_UNKNOWN", "BOGDY_TABLE_REPLAY_UNKNOWN",
-            "BOGDY_MIXER_CADENCE_UNKNOWN", "BOGDY_PIPELINE_RECOVERY_UNKNOWN",
-            "BOGDY_SEND_AS_PREPARED_UNKNOWN",
-            "BOGDY_RT", "VKD3D_CONFIG", "BOGDY_DECAL_REPLACE",
+            "SUSPECT_INPUT_SCRIPT_2", "SUSPECT_DS_UNKNOWN", "SUSPECT_MIP_BIAS", "SUSPECT_SHADER_REPLACE", "SUSPECT_DLSS_INT8",
+            "SUSPECT_MODS_DIR", "SUSPECT_NO_MODS", "SUSPECT_MNK_UNKNOWN",
+            "SUSPECT_CAPTURE_UNKNOWN", "SUSPECT_CAPTURE_WORLD_UNKNOWN", "SUSPECT_CAPTUREX",
+            "SUSPECT_REPLAY_UNKNOWN", "SUSPECT_TABLE_REPLAY_UNKNOWN",
+            "SUSPECT_FSR_PATH_EXTRA",
+            "SUSPECT_MIXER_CADENCE_UNKNOWN", "SUSPECT_PIPELINE_RECOVERY_UNKNOWN",
+            "SUSPECT_SEND_AS_PREPARED_UNKNOWN",
+            "SUSPECT_RT", "VKD3D_CONFIG", "SUSPECT_DECAL_REPLACE",
             // a translator switch: what it changes is the shaders themselves
-            "BOGDY_LDS_JOIN",
+            "SUSPECT_LDS_JOIN",
             // v1.0.1 translator passes: a pipeline prepared with one on is another pipeline.
-            "BOGDY_SHADER_PACK_101", "BOGDY_SHADER_D2", "BOGDY_SHADER_SINK_LCA", "BOGDY_BOUNDED_LOOPS",
-            "BOGDY_MESH_FOLD", "BOGDY_SMEM_VEC", "BOGDY_WHOLE_WAVES_101",
+            "SUSPECT_SHADER_PACK_101", "SUSPECT_SHADER_D2", "SUSPECT_SHADER_SINK_LCA", "SUSPECT_BOUNDED_LOOPS",
+            "SUSPECT_MESH_FOLD", "SUSPECT_SMEM_VEC", "SUSPECT_WHOLE_WAVES_101",
+            "SUSPECT_FRAME_RATE_UNKNOWN", "SUSPECT_MEM_LOG_UNKNOWN",
         ] {
             assert!(with(key).is_none(), "{key} must stay in the identity");
         }
@@ -1193,8 +1316,68 @@ mod tests {
     }
 
     #[test]
+    fn runtime_guards_and_splits_preserve_blob_and_manifest_identity() {
+        let base = parts();
+        let bytes = encode(&base.identity(), vec![(name(1), name(2))]);
+        for key in [
+            "SUSPECT_INSTANCE_LIST_GUARD", "SUSPECT_NR_DIRECT_LEGACY",
+            "SUSPECT_LIGHTING_SPLIT", "SUSPECT_P11_SPLIT",
+        ] {
+            for spelling in [key.to_owned(), key.replace("SUSPECT_", "Suspect_")] {
+                assert!(!affects_blobs(OsStr::new(&spelling)));
+                assert!(affects_blobs(OsStr::new(&format!("{spelling}_EXTRA"))));
+                for value in ["0", "1"] {
+                    let mut changed = base.clone();
+                    changed.env.extend(blob_env([(OsString::from(&spelling), OsString::from(value))].into_iter()));
+                    assert_eq!(base.identity(), changed.identity());
+                    assert_eq!(decode(&bytes, &changed.identity()).unwrap().get(&name(1)), Some(&name(2)));
+                }
+            }
+        }
+        // Suspect (v1.0): the player's MFG Unlocker hooks NGX/Streamline, never a pipeline, so it stays out of the identity (VODKA keeps it in).
+        assert!(!affects_blobs(OsStr::new("SUSPECT_MFG_UNLOCKER")));
+    }
+
+    #[test]
+    fn nonrt_vram_switches_preserve_blob_and_manifest_identity() {
+        let base = parts();
+        let bytes = encode(&base.identity(), vec![(name(1), name(2))]);
+        for key in [
+            "SUSPECT_PLACE_MOVE", "SUSPECT_COPY_ADMIT_RESERVE_MB", "SUSPECT_COPY_SLAB_BUDGET", "SUSPECT_COPY_SLAB_BINS", "SUSPECT_COPY_SLAB_REUSE",
+            "SUSPECT_BIND_SPARE_TRIM", "SUSPECT_IDLE_INDIRECT_CAP_MB",
+            "SUSPECT_ASYNC_CLOSE", "SUSPECT_CBV_SCRATCH_REUSE", "SUSPECT_SECONDARY_MIP_BIAS",
+        ] {
+            assert!(affects_blobs(OsStr::new(&format!("{key}_EXTRA"))));
+            for spelling in [key.to_owned(), key.to_ascii_lowercase()] {
+                assert!(!affects_blobs(OsStr::new(&spelling)));
+                for value in ["0", "1", "auto", "dry", "16", "768"] {
+                    let mut changed = base.clone();
+                    changed.env.extend(blob_env([(OsString::from(&spelling), OsString::from(value))].into_iter()));
+                    assert_eq!(base.identity(), changed.identity());
+                    assert_eq!(decode(&bytes, &changed.identity()).unwrap().get(&name(1)), Some(&name(2)));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rt_memory_settings_preserve_blob_and_manifest_identity() {
+        let base = parts();
+        let bytes = encode(&base.identity(), vec![(name(1), name(2))]);
+        for key in ["SUSPECT_RT_COMPACT_PREBUILT", "SUSPECT_RT_COMPACT_MOST", "SUSPECT_RT_SLAB_HEAPS"] {
+            assert!(!affects_blobs(OsStr::new(key)));
+            for value in ["0", "1", "256"] {
+                let mut changed = base.clone();
+                changed.env.extend(blob_env([(OsString::from(key), OsString::from(value))].into_iter()));
+                assert_eq!(base.identity(), changed.identity());
+                assert_eq!(decode(&bytes, &changed.identity()).unwrap().get(&name(1)), Some(&name(2)));
+            }
+        }
+    }
+
+    #[test]
     fn runtime_knobs_never_name_a_description_input() {
-        let inputs = bogdy_shader::SWITCHES.iter().copied().chain(["BOGDY_SHADER_REPLACE", "BOGDY_PIPELINE_BLOBS"]);
+        let inputs = bogdy_shader::SWITCHES.iter().copied().chain(["SUSPECT_SHADER_REPLACE", "SUSPECT_PIPELINE_BLOBS"]);
         for input in inputs {
             assert!(affects_blobs(OsStr::new(input)), "{input} is left out of the identity");
             assert!(!RUNTIME_ONLY.contains(&input), "{input} is listed as runtime-only");
@@ -1220,7 +1403,7 @@ mod tests {
         let dir = fixture("shared")?;
         let identity = |mods: &str| {
             let mut p = parts();
-            p.env = blob_env([(OsString::from("BOGDY_MODS_DIR"), OsString::from(mods))].into_iter());
+            p.env = blob_env([(OsString::from("SUSPECT_MODS_DIR"), OsString::from(mods))].into_iter());
             p.identity()
         };
         let a = identity("mods/a");

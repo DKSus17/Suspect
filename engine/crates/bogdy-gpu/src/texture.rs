@@ -27,16 +27,16 @@ macro_rules! once {
     }};
 }
 
-/// `BOGDY_ALIAS_DIRECT` (default on; set `0` to disable): copy compatible
+/// `SUSPECT_ALIAS_DIRECT` (default on; set `0` to disable): copy compatible
 /// aliased textures directly GPU-to-GPU via `CopyResource` instead of staging
 /// through an intermediate buffer (half the VRAM bandwidth, zero staging
 /// allocation, zero staging barriers).
 fn alias_direct_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = !std::env::var("BOGDY_ALIAS_DIRECT")
+        let on = !std::env::var("SUSPECT_ALIAS_DIRECT")
             .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false"));
-        tracing::info!(on, "alias copies: direct texture-to-texture CopyResource (BOGDY_ALIAS_DIRECT)");
+        tracing::info!(on, "alias copies: direct texture-to-texture CopyResource (SUSPECT_ALIAS_DIRECT)");
         on
     })
 }
@@ -199,7 +199,7 @@ pub(crate) fn alias(list: &HostList, placed: This, source: This) -> bool {
                         height = of_from.Height,
                         written_as = of_from.Format.0,
                         read_as = of_to.Format.0,
-                        "alias copies: using direct CopyResource (BOGDY_ALIAS_DIRECT)"
+                        "alias copies: using direct CopyResource (SUSPECT_ALIAS_DIRECT)"
                     );
                     let plan = Arc::new(AliasPlan::Direct);
                     map.insert(placed as usize, plan.clone());
@@ -302,6 +302,7 @@ pub(crate) fn alias(list: &HostList, placed: This, source: This) -> bool {
             crate::formatviews::add(crate::formatviews::N::Copies, 1);
             #[cfg(feature = "diagnostics")]
             list.note_op(|| format!("direct alias copy of {source:?} into {placed:?}"));
+            list.flush_pending_barriers();
             // SAFETY: an open list and live compatible resources (`from` is in
             // GENERIC_READ / COPY_SOURCE, `to` is in COMMON / COPY_DEST).
             unsafe { list.list.CopyResource(to, from) };
@@ -635,7 +636,7 @@ fn readable(at: usize, len: usize, all: bool) -> (usize, usize) {
 /// at the start of its memory, and their pages are mapped first), none of
 /// one not there. With neither the first nor the last page committed the
 /// answer is none without a look at the pages between (two queries).
-/// (Every build: `BOGDY_FILLED_LEVELS`, `crate::texevents`.)
+/// (Every build: `SUSPECT_FILLED_LEVELS`, `crate::texevents`.)
 pub(crate) fn mapped_bytes(at: *const u8, len: usize) -> u64 {
     use windows_sys::Win32::System::ProcessStatus::{K32QueryWorkingSetEx, PSAPI_WORKING_SET_EX_INFORMATION};
     use windows_sys::Win32::System::Threading::GetCurrentProcess;

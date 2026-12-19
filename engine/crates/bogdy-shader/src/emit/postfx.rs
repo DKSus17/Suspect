@@ -4,11 +4,11 @@
 //! the strips are put back when the translation unwinds.
 //!
 //! The screen effects left out at the settings' request (each kept unless asked): the
-//! composite's vignette (the `F10` `vignette` row, `BOGDY_VIGNETTE=0`), the screen gradient
-//! behind the dark screen edges (`dark_edges`, `BOGDY_DARK_EDGES=0`; in the composite and in the
+//! composite's vignette (the `F10` `vignette` row, `SUSPECT_VIGNETTE=0`), the screen gradient
+//! behind the dark screen edges (`dark_edges`, `SUSPECT_DARK_EDGES=0`; in the composite and in the
 //! local-exposure grid's copy of it together), depth of field (`depth_of_field`,
-//! `BOGDY_DEPTH_OF_FIELD=0`: the circle of confusion each depth of field program works out is
-//! made 0), and heat haze (`heat_haze`, `BOGDY_HEAT_HAZE=0`: takes the built-in zero-heat-haze
+//! `SUSPECT_DEPTH_OF_FIELD=0`: the circle of confusion each depth of field program works out is
+//! made 0), and heat haze (`heat_haze`, `SUSPECT_HEAT_HAZE=0`: takes the built-in zero-heat-haze
 //! skip path in `PS_EarlyComposite_HeatHaze_*` and `CS_*ApplyDiffusionInScattering_HeatHaze`
 //! while keeping atmospheric in-scattering intact). `bogdy-gpu`'s `shader_cache` takes them
 //! from the settings and sets them around each translation ([`with_postfx_strips`]).
@@ -107,7 +107,7 @@ fn vignette_branch(native: &NativeProgram) -> Option<(usize, u32)> {
     })
 }
 
-/// The PostFX composite's screen gradient (the dark screen edges, `BOGDY_DARK_EDGES=0`,
+/// The PostFX composite's screen gradient (the dark screen edges, `SUSPECT_DARK_EDGES=0`,
 /// the timecycle's `postfx_grad_*`: at night its top is multiplied by 0.1
 /// and its bottom by 0.3, with a part the card works out from the picture;
 /// the "dark edges" a PS5 patch takes away). In
@@ -313,7 +313,7 @@ fn gradient_muls(native: &NativeProgram) -> Option<[(usize, u32); 6]> {
     find_postfx_gradient_muls(native).or_else(|| find_grid_gradient_muls(native))
 }
 
-/// Depth of field (`BOGDY_DEPTH_OF_FIELD=0`): the programs that need a pixel's
+/// Depth of field (`SUSPECT_DEPTH_OF_FIELD=0`): the programs that need a pixel's
 /// circle of confusion work it out inline and end with a clamp to 23 pixels,
 /// `v_med3_f32 coc, x, low, 23.0`, `low` being -23.0 (`s_mov_b32 low, -23.0`
 /// earlier) or, where one side only is wanted, 0. Each such clamp becomes
@@ -353,7 +353,7 @@ fn dof_clamps(native: &NativeProgram) -> Vec<(usize, u32)> {
     out
 }
 
-/// Heat haze (`BOGDY_HEAT_HAZE=0`) in `PS_EarlyComposite_HeatHaze_*`: the
+/// Heat haze (`SUSPECT_HEAT_HAZE=0`) in `PS_EarlyComposite_HeatHaze_*`: the
 /// four early-composite variants (`Simple`, `Double`, and their `Downsample`
 /// counterparts) test the heat-haze intensity constants at CB offset `0x118`,
 /// preload the undistorted `(uv.x, uv.y)` into the export VGPRs, and guard
@@ -404,7 +404,7 @@ fn early_composite_heat_haze_branch(native: &NativeProgram) -> Option<(usize, u3
     })
 }
 
-/// Heat haze (`BOGDY_HEAT_HAZE=0`) in `CS_ApplyDiffusionInScattering_HeatHaze`
+/// Heat haze (`SUSPECT_HEAT_HAZE=0`) in `CS_ApplyDiffusionInScattering_HeatHaze`
 /// and `CS_IndirectApplyDiffusionInScattering_HeatHaze`: both compute shaders
 /// split lanes into a "no heat haze" `if` branch (`v_mov_b32 v<h>, 0;
 /// s_waitcnt vmcnt(0)`) and a heat-haze `else` branch (`s_andn2_b64 exec,
@@ -943,10 +943,10 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires BOGDY_TEST_HEATHAZE_DIR with unpacked game .cdxil containers"]
+    #[ignore = "requires SUSPECT_TEST_HEATHAZE_DIR with unpacked game .cdxil containers"]
     fn heat_haze_containers_validate_with_dxil() {
-        let dir = std::env::var("BOGDY_TEST_HEATHAZE_DIR")
-            .expect("set BOGDY_TEST_HEATHAZE_DIR to a directory of .cdxil containers");
+        let dir = std::env::var("SUSPECT_TEST_HEATHAZE_DIR")
+            .expect("set SUSPECT_TEST_HEATHAZE_DIR to a directory of .cdxil containers");
         let path = super::super::validator::Validator::default_path()
             .expect("dxil.dll not found via Windows SDK default_path");
         let mut validator =

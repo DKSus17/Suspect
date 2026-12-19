@@ -7,8 +7,8 @@
 # Reads no game file and no shader cache. -Baseline <file> compares against an earlier run's log
 # (the byte-for-byte check of a change with every switch off).
 param(
-    [string[]]$Switches = @('BOGDY_SHADER_SINK_LCA', 'BOGDY_BOUNDED_LOOPS', 'BOGDY_SHADER_D2', 'BOGDY_MESH_FOLD',
-        'BOGDY_SMEM_VEC', 'BOGDY_WHOLE_WAVES_101', 'BOGDY_SHADER_PACK_101'),
+    [string[]]$Switches = @('SUSPECT_SHADER_SINK_LCA', 'SUSPECT_BOUNDED_LOOPS', 'SUSPECT_SHADER_D2', 'SUSPECT_MESH_FOLD',
+        'SUSPECT_SMEM_VEC', 'SUSPECT_WHOLE_WAVES_101', 'SUSPECT_SHADER_PACK_101'),
     [string]$OutDir = (Join-Path ([IO.Path]::GetTempPath()) 'shader-pass-counts'),
     [string]$Baseline = ''
 )
@@ -16,8 +16,8 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $engine = Split-Path -Parent $PSScriptRoot
 New-Item -ItemType Directory -Force $OutDir | Out-Null
-$all = @('BOGDY_SHADER_PACK_101', 'BOGDY_SHADER_D2', 'BOGDY_SHADER_SINK_LCA', 'BOGDY_BOUNDED_LOOPS', 'BOGDY_MESH_FOLD',
-    'BOGDY_SMEM_VEC', 'BOGDY_WHOLE_WAVES_101')
+$all = @('SUSPECT_SHADER_PACK_101', 'SUSPECT_SHADER_D2', 'SUSPECT_SHADER_SINK_LCA', 'SUSPECT_BOUNDED_LOOPS', 'SUSPECT_MESH_FOLD',
+    'SUSPECT_SMEM_VEC', 'SUSPECT_WHOLE_WAVES_101')
 
 function Invoke-Suite([string]$name, [string]$switch) {
     $log = Join-Path $OutDir "$name.tsv"

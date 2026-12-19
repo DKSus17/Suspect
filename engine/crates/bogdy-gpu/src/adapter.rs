@@ -6,9 +6,9 @@
 //! while the dedicated card stayed idle (#617, #426).
 //!
 //! The card is now picked here, once, and the device and Streamline use it:
-//! - `BOGDY_ADAPTER=<index|name>` picks one card: its number in the list the
+//! - `SUSPECT_ADAPTER=<index|name>` picks one card: its number in the list the
 //!   log prints at start (`host adapters:`), or a part of its name
-//!   (`BOGDY_ADAPTER=RTX`, any case).
+//!   (`SUSPECT_ADAPTER=RTX`, any case).
 //! - A per-app choice in Windows (Settings > Display > Graphics) for
 //!   `upstream.exe` is followed: DXGI's first card is then the one Windows
 //!   chose, as before.
@@ -56,7 +56,7 @@ pub(crate) enum Pick {
 /// Why a card was picked, for the log.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Why {
-    /// `BOGDY_ADAPTER` named it.
+    /// `SUSPECT_ADAPTER` named it.
     Asked,
     /// Windows has a per-app graphics preference for this program.
     WindowsPreference,
@@ -85,7 +85,7 @@ fn nvidia_card(listed: &[Listed], high_performance_first: &[usize]) -> Option<us
         .or_else(|| (0..listed.len()).find(|at| of_vendor(at)))
 }
 
-/// The card picked: `BOGDY_ADAPTER`'s (`asked`, already looked up), else the
+/// The card picked: `SUSPECT_ADAPTER`'s (`asked`, already looked up), else the
 /// NVIDIA card, else [`automatic`]'s (which the edition then refuses by name,
 /// `crate::vendor::require_nvidia`).
 pub(crate) fn decide(
@@ -103,7 +103,7 @@ pub(crate) fn decide(
     automatic(listed, high_performance_first, windows_preference())
 }
 
-/// The card `asked` names (`BOGDY_ADAPTER`): its place in `listed`, or the
+/// The card `asked` names (`SUSPECT_ADAPTER`): its place in `listed`, or the
 /// first hardware card whose name holds it (any case). `None` when it names
 /// none, or a software adapter.
 pub(crate) fn asked_card(listed: &[Listed], asked: &str) -> Option<usize> {
@@ -120,7 +120,7 @@ pub(crate) fn asked_card(listed: &[Listed], asked: &str) -> Option<usize> {
         .position(|card| !card.software && card.name.to_lowercase().contains(&asked))
 }
 
-/// The card picked without `BOGDY_ADAPTER`. `high_performance_first` is
+/// The card picked without `SUSPECT_ADAPTER`. `high_performance_first` is
 /// DXGI's high-performance order as places in `listed` (empty without one).
 pub(crate) fn automatic(
     listed: &[Listed],
@@ -168,7 +168,7 @@ pub(crate) struct Picked<A> {
     pub(crate) card: A,
     /// It is DXGI's first card (what no adapter gives too).
     pub(crate) first: bool,
-    /// `BOGDY_ADAPTER` named it.
+    /// `SUSPECT_ADAPTER` named it.
     pub(crate) asked: bool,
 }
 
@@ -192,14 +192,14 @@ pub(crate) fn make_with_fallback<A, T, E: std::fmt::Display>(
             if picked.asked {
                 tracing::warn!(
                     %error,
-                    "host adapter: the card BOGDY_ADAPTER names cannot run the layer; \
+                    "host adapter: the card SUSPECT_ADAPTER names cannot run the layer; \
                      DXGI's first card is tried instead"
                 );
             } else {
                 tracing::warn!(
                     %error,
                     "host adapter: the picked card cannot run the layer; DXGI's first card is \
-                     tried instead (set BOGDY_ADAPTER to choose another)"
+                     tried instead (set SUSPECT_ADAPTER to choose another)"
                 );
             }
             make(None).map(|made| (made, true))
@@ -417,7 +417,7 @@ pub(crate) fn quiet_card() -> Option<crate::vendor::Card> {
         // The layer below picks: DXGI's first card.
         return listed.first().map(card_of);
     }
-    let asked = std::env::var("BOGDY_ADAPTER").ok().and_then(|a| asked_card(&listed, &a));
+    let asked = std::env::var("SUSPECT_ADAPTER").ok().and_then(|a| asked_card(&listed, &a));
     let (pick, _) = decide(&listed, &order, asked, || windows_preference(false));
     let at = match pick {
         Pick::Default => 0,
@@ -446,7 +446,7 @@ fn choose() -> Option<Picked<LUID>> {
             "host adapters: listed"
         );
     }
-    let asked = std::env::var("BOGDY_ADAPTER")
+    let asked = std::env::var("SUSPECT_ADAPTER")
         .ok()
         .filter(|v| !v.trim().is_empty());
     let mut asked_at = None;
@@ -455,7 +455,7 @@ fn choose() -> Option<Picked<LUID>> {
             Some(at) => asked_at = Some(at),
             None => tracing::warn!(
                 asked = %asked,
-                "host adapter: BOGDY_ADAPTER names no hardware card listed; picked as without it"
+                "host adapter: SUSPECT_ADAPTER names no hardware card listed; picked as without it"
             ),
         }
     }
@@ -471,7 +471,7 @@ fn choose() -> Option<Picked<LUID>> {
             vendor = format_args!("{:#06x}", card.vendor),
             dedicated_mb = card.dedicated >> 20,
             why = ?why,
-            "host adapter: the device is made on this card (set BOGDY_ADAPTER to override)"
+            "host adapter: the device is made on this card (set SUSPECT_ADAPTER to override)"
         );
     }
     match pick {
@@ -742,7 +742,7 @@ mod tests {
         );
     }
 
-    /// `BOGDY_ADAPTER=0` (DXGI's first card) that fails is not tried again
+    /// `SUSPECT_ADAPTER=0` (DXGI's first card) that fails is not tried again
     /// as "DXGI's first card": the error is the answer.
     #[test]
     fn first_card_that_fails_is_not_tried_twice() {
@@ -758,7 +758,7 @@ mod tests {
     #[test]
     fn should_pick_the_nvidia_card_of_a_hybrid_laptop() {
         assert_eq!(decide(&hybrid(), &[1, 0, 2], None, || true), (Pick::Listed(1), Why::Nvidia));
-        // BOGDY_ADAPTER wins.
+        // SUSPECT_ADAPTER wins.
         assert_eq!(decide(&hybrid(), &[1, 0, 2], Some(0), || false), (Pick::Listed(0), Why::Asked));
     }
 

@@ -77,7 +77,7 @@ fn validate(shader: &HostShader) {
         Ok(mut v) => v
             .validate(&mut shader.dxil.clone())
             .expect("DXIL validation"),
-        Err(e) if std::env::var_os("BOGDY_DXIL").is_some() => panic!("BOGDY_DXIL: {e}"),
+        Err(e) if std::env::var_os("SUSPECT_DXIL").is_some() => panic!("SUSPECT_DXIL: {e}"),
         Err(_) => {}
     }
 }
@@ -401,7 +401,7 @@ fn multiple_returning_lds_counter_atomics_take_lane_pairs() {
 /// Two console waves (a group of 128 threads) that share group memory: each thread writes its
 /// own dword, the group meets, and each reads the dword of the thread 64 places on, in the
 /// other wave; the number of the wave's lanes whose dword differs (`s_bcnt1` of VCC) is a
-/// wave-wide value. With `BOGDY_WHOLE_WAVES_101` the pairing takes it (each host wave one
+/// wave-wide value. With `SUSPECT_WHOLE_WAVES_101` the pairing takes it (each host wave one
 /// console wave, counted with a group variable of its own), keeps its group memory and
 /// validates; without the switch it refuses it. Ported code: see NOTICE.md.
 #[test]
@@ -488,7 +488,7 @@ fn scalar_reads(op: u32, dwords: u32) -> Vec<u32> {
     body
 }
 
-/// `BOGDY_SMEM_VEC`: a scalar read of 2, 4, 8 or 16 dwords from a table's
+/// `SUSPECT_SMEM_VEC`: a scalar read of 2, 4, 8 or 16 dwords from a table's
 /// buffer view makes one raw read per four dwords where it made one per
 /// dword, and both forms validate. Which bytes each form reads:
 /// [`smem_vec_reads_the_bytes_the_dwords_one_by_one_read`].
@@ -522,7 +522,7 @@ fn scalar_reads_of_several_dwords_read_four_at_a_time_with_smem_vec() {
     }
 }
 
-/// The bytes the reads of `BOGDY_SMEM_VEC` give a dword are those the
+/// The bytes the reads of `SUSPECT_SMEM_VEC` give a dword are those the
 /// dwords' own reads give, wherever that byte lies below 2^32 (D3D12 takes
 /// each 32-bit component of a raw read on its own, at the read's offset plus
 /// 4 per component). Through a view that begins `shift` bytes early, dword
@@ -578,7 +578,7 @@ fn smem_vec_reads_the_bytes_the_dwords_one_by_one_read() {
     }
     assert!(same > 1_000_000 && parted > 0, "{same} same, {parted} parted");
 }
-/// `BOGDY_SMEM_VEC`: `global_load_dwordx2/x3/x4` from a root buffer view reads its dwords
+/// `SUSPECT_SMEM_VEC`: `global_load_dwordx2/x3/x4` from a root buffer view reads its dwords
 /// with one raw read in the lowering. At an offset fixed in the code the clean-up's joining of
 /// neighbouring reads (`WIDE`) already makes one read of them, so both forms read as often;
 /// both validate.

@@ -20,7 +20,7 @@ mod host;
 pub mod joinwake;
 pub mod modules;
 pub mod mouselook;
-// VIctory Bogdy V2.2: BOGDY_NO_SPEED_DROP.
+// VIctory Bogdy V2.2: SUSPECT_NO_SPEED_DROP.
 pub mod speeddrop;
 // VIctory Bogdy: Bogdy Menu's (F2) hold of the input (apps/bogdy menu_exports).
 pub mod menu_hold;
@@ -80,6 +80,20 @@ pub use bogdy_gpu::wcheap;
 
 use bogdy_loader::{ImportResolver, Provenance, Resolution};
 use bogdy_pe::ImportSymbol;
+
+// Adapted from readmet3xt-lab/Beer-by-Foxhound 9b40356 (GPL-3.0-or-later).
+// A return hook without a saved address cannot safely resume the caller.
+#[cold]
+pub(crate) fn abort_lost_return(site: &str) -> ! {
+    use std::io::Write;
+    let current = std::thread::current();
+    let thread = current.name().unwrap_or("unnamed");
+    tracing::error!(site, thread, "camera hook lost its return address");
+    bogdy_loader::log_crash(&format!("camera hook {site} lost its return address on thread {thread:?}"));
+    let _ = std::io::stdout().flush();
+    let _ = std::io::stderr().flush();
+    std::process::abort()
+}
 
 /// Resolves a title's imports against our runtime and the host.
 #[derive(Debug, Default)]

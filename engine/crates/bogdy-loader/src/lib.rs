@@ -45,7 +45,8 @@ mod windows;
 
 pub use crash::{
     locate, log_crash, log_crashes_to, note_title_output, report_crashes, report_unhandled,
-    report_unhandled_crashes, set_crash_context,
+    report_unhandled_crashes, set_crash_context, PsoContext, PsoKind, PsoPhase, PsoStage,
+    with_pso_context,
 };
 pub use parachute_guard::enable_parachute_guard;
 pub use after::call_after;

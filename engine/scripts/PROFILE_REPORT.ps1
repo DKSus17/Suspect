@@ -1,4 +1,4 @@
-# VIctory Suspect: reads the counts file of a BOGDY_PROFILE=1 run (<log>.profile.tsv) and names what the log's
+# VIctory Suspect: reads the counts file of a SUSPECT_PROFILE=1 run (<log>.profile.tsv) and names what the log's
 # RVAs are. Our own image (the Rust code) is resolved with the build's PDB (scripts\build-engine.ps1 keeps it beside
 # victory-suspect.exe as victory-suspect.pdb) into function names; the title's image has no symbols, so its samples are
 # grouped by 4 KiB page (and 16-byte bucket) to find the hot code; DLL places are named by their export.

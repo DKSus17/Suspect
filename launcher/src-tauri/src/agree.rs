@@ -291,7 +291,7 @@ mod tests {
     fn should_go_back_to_the_stable_settings_and_keep_the_former_ones() {
         let s = Scratch::new("stable");
         let mut cfg = with(&[("upscaler", "dlss"), ("resolution", "1920x1080")]);
-        cfg.experiments.insert("BOGDY_NV_FEED_QUEUES".into(), "1".into());
+        cfg.experiments.insert("SUSPECT_NV_FEED_QUEUES".into(), "1".into());
         cfg.save(&s.0).unwrap();
         put(&s.0, "settings.ini", "ray_tracing = full\n");
         assert_eq!((stable_since(&s.0), back_to_stable(&s.0, &mut cfg)), (None, Err("no_stable".into())));
@@ -304,7 +304,7 @@ mod tests {
         assert_eq!((cfg.options.len(), cfg.experiments.len()), (1, 0));
         assert_eq!(Config::load(&s.0), cfg);
         let former = std::fs::read_to_string(s.0.launcher().join("config.before-stable.json")).unwrap();
-        assert!(former.contains("BOGDY_NV_FEED_QUEUES") && former.contains("dlss"));
+        assert!(former.contains("SUSPECT_NV_FEED_QUEUES") && former.contains("dlss"));
     }
 
     #[test]

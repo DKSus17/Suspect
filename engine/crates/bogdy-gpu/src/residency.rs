@@ -149,7 +149,7 @@ fn prune(p: &mut Paging, retired: &mut Vec<ID3D12Resource>) {
 /// The lists must be closed, valid for this queue, and their resources
 /// kept alive until the GPU completes the batch.
 pub(crate) unsafe fn execute(queue: &ID3D12CommandQueue, lists: &[Option<ID3D12CommandList>]) {
-    // Reflex (`BOGDY_REFLEX_MARKERS=work`): a frame's first work starts its submission.
+    // Reflex (`SUSPECT_REFLEX_MARKERS=work`): a frame's first work starts its submission.
     crate::reflex::queue_turn();
     gate(queue);
     // SAFETY: the caller meets ExecuteCommandLists' requirements.
@@ -236,7 +236,7 @@ pub(crate) fn async_counts() -> [u64; 4] {
     ASYNC_COUNTS.each_ref().map(|c| c.load(Ordering::Relaxed))
 }
 
-// V2.5, NVIDIA only, EXPERIMENTAL (`BOGDY_NV_RESIDENCY_PRIORITY=1`, off by
+// V2.5, NVIDIA only, EXPERIMENTAL (`SUSPECT_NV_RESIDENCY_PRIORITY=1`, off by
 // default; `crate::nvonly`): residency priorities of the host's committed
 // render targets, depth buffers and shader-written textures.
 //
@@ -289,7 +289,7 @@ pub(crate) const fn tier_for_flags(flags: u32) -> Option<Tier> {
 static PRIORITIZED: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 
 /// Gives the committed `texture`, made with `flags`, its tier, if
-/// `BOGDY_NV_RESIDENCY_PRIORITY` is on for this NVIDIA card. A refusal is
+/// `SUSPECT_NV_RESIDENCY_PRIORITY` is on for this NVIDIA card. A refusal is
 /// counted and the texture keeps the default.
 pub(crate) fn prioritize_texture(device: &ID3D12Device, texture: &ID3D12Resource, flags: u32) {
     let Some(tier) = tier_for_flags(flags) else { return };

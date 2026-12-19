@@ -2,7 +2,7 @@
 //! The rows of the game's own menu (F10, `settings.ini`) the launcher can set for a start. Every
 //! one starts as "as in the game menu": nothing is sent and the game keeps what its menu says. A
 //! chosen one goes to the engine as `VICTORY_F10_START` (`key=value;...`): the start value of that
-//! row, which stays the player's to change in the game. The output size goes as `BOGDY_RESOLUTION`.
+//! row, which stays the player's to change in the game. The output size goes as `SUSPECT_RESOLUTION`.
 //!
 //! Keys and values are the engine's (`engine/crates/bogdy-game/src/settings.rs`).
 
@@ -99,7 +99,7 @@ pub const ROWS: &[Row] = &[
     row("nvidia", "upscaling", "upscaler_sharpening", Need::Any, &["off", "0.2", "0.4", "0.6", "0.8", "1"]),
     row("nvidia", "upscaling", "ray_reconstruction", Need::Dlss, OFF_ON),
     row("nvidia", "neural", "neural_rendering", Need::NeuralRendering, OFF_ON),
-    row("nvidia", "neural", "neural_rendering_scale", Need::NeuralRendering, &["100%", "75%", "50%"]),
+    row("nvidia", "neural", "neural_rendering_scale", Need::NeuralRendering, &["100%", "75%", "50%", "25%"]),
     row("nvidia", "latency", "reflex", Need::Reflex, &["off", "on", "boost"]),
     row("nvidia", "fg", "frame_generation", Need::FrameGeneration, &["off", "2x", "3x", "4x", "6x"]),
     row("performance", "limits", "frame_rate", Need::Any, &["20", "30", "40", "60", "120", "unlimited"]),
@@ -112,6 +112,7 @@ pub const ROWS: &[Row] = &[
     row("settings", "game", "first_person", Need::Any, OFF_ON),
     row("settings", "game", "first_person_fov", Need::Any, &["80", "90", "100", "110", "120"]),
     row("settings", "game", "weather_fix", Need::Any, OFF_ON),
+    row("settings", "game", "rain_fix", Need::Any, OFF_ON),
     row("settings", "game", "discord_presence", Need::Any, OFF_ON),
     row("settings", "game", "panel_scale", Need::Any, &["75%", "100%", "125%", "150%", "200%"]),
     // Where F9's monitor is. Its size (`monitor`) is not a row here: F9 saves it without a

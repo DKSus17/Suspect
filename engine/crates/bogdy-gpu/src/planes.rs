@@ -72,7 +72,7 @@ float4 texel(Corner c) : SV_Target {
         col.a = alpha;
         return col;
     }
-    // The first plane with an exposure offset (`BOGDY_EXPOSURE`).
+    // The first plane with an exposure offset (`SUSPECT_EXPOSURE`).
     if (exposure_mul != 1.0) {
         if ((flags & 1u) != 0u) {
             col.rgb = linear_to_pq(pq_to_linear(col.rgb) * exposure_mul);
@@ -85,14 +85,14 @@ float4 texel(Corner c) : SV_Target {
 }
 "#;
 
-/// The exposure offset in EV (`BOGDY_EXPOSURE` through
+/// The exposure offset in EV (`SUSPECT_EXPOSURE` through
 /// `bogdy_core::switches`, the F10 row's value: -2.0 to +2.0, 0 off).
 /// Applied to the first plane, which is then drawn instead of copied.
 pub fn exposure_ev() -> f32 {
-    parse_exposure(bogdy_core::switches::var("BOGDY_EXPOSURE").as_deref())
+    parse_exposure(bogdy_core::switches::var("SUSPECT_EXPOSURE").as_deref())
 }
 
-/// `BOGDY_EXPOSURE`'s text as EV: a number (an optional `ev` suffix),
+/// `SUSPECT_EXPOSURE`'s text as EV: a number (an optional `ev` suffix),
 /// clamped to -2..=2; anything else 0.
 pub fn parse_exposure(text: Option<&str>) -> f32 {
     let Some(t) = text else { return 0.0 };

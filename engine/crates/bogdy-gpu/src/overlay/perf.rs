@@ -52,7 +52,7 @@ impl Mode {
         Mode::ALL[(n % 4) as usize]
     }
 
-    /// The word of the settings file and of `BOGDY_PERF_OVERLAY`.
+    /// The word of the settings file and of `SUSPECT_PERF_OVERLAY`.
     pub fn word(self) -> &'static str {
         ["off", "compact", "advanced", "developer"][self as usize]
     }
@@ -142,7 +142,7 @@ static MODE: AtomicU32 = AtomicU32::new(UNREAD);
 /// The mode now; before anybody asked for one, the environment's.
 pub fn mode() -> Mode {
     match MODE.load(Ordering::Acquire) {
-        UNREAD => Mode::parse(&bogdy_core::switches::var("BOGDY_PERF_OVERLAY").unwrap_or_default()),
+        UNREAD => Mode::parse(&bogdy_core::switches::var("SUSPECT_PERF_OVERLAY").unwrap_or_default()),
         n => Mode::of(n),
     }
 }
@@ -214,10 +214,15 @@ pub(super) fn drawn(output: CornerOutput) -> Option<Prepared> {
     if work.output == Some(output) {
         return work.drawn.clone();
     }
-    work.output = Some(output);
+    let previous_output = work.output.replace(output);
+    WAKE.notify_all();
+    // A new HDR paper white alone keeps the last upload visible until the
+    // thread has drawn the next one: no blink while it is adjusted.
+    if previous_output.is_some_and(|old| old.only_white_changed(output)) {
+        return work.drawn.clone();
+    }
     let before = work.drawn.take();
     drop(work);
-    WAKE.notify_all();
     drop(before);
     None
 }

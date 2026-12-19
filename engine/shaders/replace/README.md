@@ -4,7 +4,7 @@ HLSL of our own for title programs whose translation is the wrong shape: written
 the translation (below, "From a translation"). Each file here,
 `<hash>.<stage>.hlsl`, compiles to `target/shader-replace/<hash>.<stage>.dxil`; every run uses the compiled
 container in place of the translator's code for that program. The layer finds that folder from its executable's
-place (or `shader-replace` beside it, a distribution's), and `BOGDY_SHADER_REPLACE=<folder, as a Windows path>`
+place (or `shader-replace` beside it, a distribution's), and `SUSPECT_SHADER_REPLACE=<folder, as a Windows path>`
 names another. The mechanism, the folder's lookup and what it checks: `crates/bogdy-gpu/src/shader_replace.rs`.
 
 - `<hash>`: the program's 16 lower-case hex digits as the layer's log prints them (`hash=` in "first bind",
@@ -38,9 +38,9 @@ s0..s-1 space0
 ```
 
 To see it before writing anything, put the translator's own output for the program in a folder of its own under the
-replacement's name (it is saved by `BOGDY_SHADER_SAVE=<dir>` as `<hash>.<stage>.dxil`) and translate the
+replacement's name (it is saved by `SUSPECT_SHADER_SAVE=<dir>` as `<hash>.<stage>.dxil`) and translate the
 program's console container offline
-with that folder named: `BOGDY_SHADER_REPLACE=<folder> bogdy translate <hash>.<stage>.cdxil
+with that folder named: `SUSPECT_SHADER_REPLACE=<folder> bogdy translate <hash>.<stage>.cdxil
 --pipelines --list`. The translated program's DXIL, disassembled, shows how it
 reads each binding.
 

@@ -17,31 +17,31 @@
 
 use std::sync::OnceLock;
 
-/// `BOGDY_NV_ALIAS_SHARE_BY_NEED`: the alias pool's host copies share memory
+/// `SUSPECT_NV_ALIAS_SHARE_BY_NEED`: the alias pool's host copies share memory
 /// on a discrete NVIDIA card of 10 to 16 GB when, with memory of their own
 /// each, they would take over a quarter of the budget (`crate::cardmem`).
-pub(crate) const ALIAS_SHARE_BY_NEED: &str = "BOGDY_NV_ALIAS_SHARE_BY_NEED";
-/// `BOGDY_NV_HOLD_FREED_VIEWS`: a view slot the title frees keeps its host
+pub(crate) const ALIAS_SHARE_BY_NEED: &str = "SUSPECT_NV_ALIAS_SHARE_BY_NEED";
+/// `SUSPECT_NV_HOLD_FREED_VIEWS`: a view slot the title frees keeps its host
 /// descriptor until the lists that may still read it are done
 /// (`crate::slotfree`).
-pub(crate) const HOLD_FREED_VIEWS: &str = "BOGDY_NV_HOLD_FREED_VIEWS";
-/// `BOGDY_NV_DLSSG_RELEASE_WHEN_OFF`: DLSS frame generation's resources go
+pub(crate) const HOLD_FREED_VIEWS: &str = "SUSPECT_NV_HOLD_FREED_VIEWS";
+/// `SUSPECT_NV_DLSSG_RELEASE_WHEN_OFF`: DLSS frame generation's resources go
 /// when it is turned off, on a card whose budget is under 10 GiB.
-pub(crate) const DLSSG_RELEASE_WHEN_OFF: &str = "BOGDY_NV_DLSSG_RELEASE_WHEN_OFF";
-/// `BOGDY_NV_RESIDENCY_PRIORITY`: render targets, depth buffers and shader
+pub(crate) const DLSSG_RELEASE_WHEN_OFF: &str = "SUSPECT_NV_DLSSG_RELEASE_WHEN_OFF";
+/// `SUSPECT_NV_RESIDENCY_PRIORITY`: render targets, depth buffers and shader
 /// written textures get a higher residency priority than streamed textures.
-pub(crate) const RESIDENCY_PRIORITY: &str = "BOGDY_NV_RESIDENCY_PRIORITY";
-/// `BOGDY_NV_PRELOAD_L3`: during startup warm-up, the pipeline compiles of an
+pub(crate) const RESIDENCY_PRIORITY: &str = "SUSPECT_NV_RESIDENCY_PRIORITY";
+/// `SUSPECT_NV_PRELOAD_L3`: during startup warm-up, the pipeline compiles of an
 /// NVIDIA host use one core per physical core, those under the larger L3
 /// first, on a CPU with two unequal L3 caches.
-pub(crate) const PRELOAD_L3: &str = "BOGDY_NV_PRELOAD_L3";
-/// `BOGDY_NV_WINDOW_WAIT`: what the title's culling of lit windows writes is
+pub(crate) const PRELOAD_L3: &str = "SUSPECT_NV_PRELOAD_L3";
+/// `SUSPECT_NV_WINDOW_WAIT`: what the title's culling of lit windows writes is
 /// done before the work that reads it (`crate::barriers::window_wait`). The
 /// one switch of this module that is on unless turned off (v1.0.1): it is a
 /// missing barrier, not a choice, LARP made it unconditional (#142,
 /// `e06dad52`), and it costs one wait after one dispatch a frame. `0` (or
 /// another word that means no) turns it off.
-pub(crate) const WINDOW_WAIT: &str = "BOGDY_NV_WINDOW_WAIT";
+pub(crate) const WINDOW_WAIT: &str = "SUSPECT_NV_WINDOW_WAIT";
 
 /// Whether `value` of a switch says yes: `1`, `on`, `true` or `yes`. Unset,
 /// empty or anything else is no.
@@ -188,7 +188,7 @@ mod tests {
     fn should_name_every_switch_with_the_nv_prefix_and_none_twice() {
         let mut seen = std::collections::HashSet::new();
         for name in ALL {
-            assert!(name.starts_with(&format!("{}_NV_", "BOGDY")), "{name}");
+            assert!(name.starts_with(&format!("{}_NV_", "SUSPECT")), "{name}");
             assert!(seen.insert(name), "{name} twice");
         }
     }

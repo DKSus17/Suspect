@@ -7,7 +7,7 @@
 //! independent CPU-visible VRAM path for those NVIDIA configurations.
 //!
 //! NVIDIA cards only. Opt-in via the F10 menu (`nvapi_cvv = on` in `settings.ini`, takes effect
-//! on next start) or `BOGDY_CVV=1` (off by default; when off, `nvapi64.dll` is not loaded and
+//! on next start) or `SUSPECT_CVV=1` (off by default; when off, `nvapi64.dll` is not loaded and
 //! default behaviour is unchanged). Ported from V2.1.
 
 use std::ffi::c_void;
@@ -81,10 +81,10 @@ fn parse_env_bool(value: &str) -> Option<bool> {
     }
 }
 
-/// Whether CVV is asked for: `BOGDY_CVV` (the environment, else the F10 row's
+/// Whether CVV is asked for: `SUSPECT_CVV` (the environment, else the F10 row's
 /// value through `bogdy_core::switches`).
 pub(crate) fn cvv_asked() -> bool {
-    bogdy_core::switches::var("BOGDY_CVV").and_then(|v| parse_env_bool(&v)).unwrap_or(false)
+    bogdy_core::switches::var("SUSPECT_CVV").and_then(|v| parse_env_bool(&v)).unwrap_or(false)
 }
 
 /// Dynamically load `nvapi64.dll` from `System32`, initialise NVAPI once, and resolve the CVV
@@ -134,7 +134,7 @@ pub(crate) fn has_expanded_bar(total: u64) -> bool {
 }
 
 /// Total bytes of NVAPI CPU-visible video memory reported for `device`, cached once per process.
-/// Opt-in via F10 (`nvapi_cvv = on`) or `BOGDY_CVV=1`.
+/// Opt-in via F10 (`nvapi_cvv = on`) or `SUSPECT_CVV=1`.
 pub(crate) fn cpu_visible_vidmem(device: &ID3D12Device) -> Option<u64> {
     static TOTAL: OnceLock<Option<u64>> = OnceLock::new();
     *TOTAL.get_or_init(|| {

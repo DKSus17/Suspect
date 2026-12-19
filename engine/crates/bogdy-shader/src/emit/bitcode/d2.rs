@@ -1,4 +1,4 @@
-//! The exact passes of `BOGDY_SHADER_D2` ([`crate::emit::passes101`]), run once by
+//! The exact passes of `SUSPECT_SHADER_D2` ([`crate::emit::passes101`]), run once by
 //! [`Module::optimise`] after its other passes when [`Shader::finish`] set an [`OptContext`]:
 //!
 //! - wave split: wave operations of values every lane of the wave holds alike give the value;
@@ -3208,10 +3208,13 @@ mod tests {
         modes
     }
 
+    /// VODKA 0.7.2's `narrow_barrier_modes` (60e4ffd) strips the UAV fence of a barrier that no
+    /// UAV write or atomic can reach: with no UAV written in the program there is nothing to order.
+    /// The wait and the group-memory fence stay.
     #[test]
-    fn d2_1_barrier_keeps_uav_fence_before_uav_reads_without_uav_writes() {
+    fn d2_1_barrier_drops_uav_fence_no_uav_write_reaches() {
         let mode = BARRIER_SYNC | BARRIER_TGSM | BARRIER_UAV_GLOBAL;
-        assert_eq!(barrier_modes_before_uav_read(mode), [mode]);
+        assert_eq!(barrier_modes_before_uav_read(mode), [BARRIER_SYNC | BARRIER_TGSM]);
     }
 
     #[test]

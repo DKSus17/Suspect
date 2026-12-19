@@ -46,7 +46,7 @@ pub(crate) mod cpuload;
 pub use cores::{core_threads_main, core_threads_main_started, core_threads_title};
 
 /// Whether a submission of the title is waiting now for its lists to be
-/// translated by threads of ours (`BOGDY_DSTORAGE_YIELD_MS` reads it).
+/// translated by threads of ours (`SUSPECT_DSTORAGE_YIELD_MS` reads it).
 pub fn thin_submitting() -> bool {
     list::thin_submitting()
 }
@@ -78,7 +78,7 @@ mod bufobj;
 pub mod slotfree;
 /// Diagnostics: what each host descriptor shows, and those that show a destroyed object.
 mod shows;
-/// A queue of its own for the presents of the layer's FSR frame generation (`BOGDY_FG_SHOW_QUEUE`).
+/// A queue of its own for the presents of the layer's FSR frame generation (`SUSPECT_FG_SHOW_QUEUE`).
 mod show_queue;
 /// Diagnostics: the slots a material's texture-index table names, by what each names.
 #[cfg(feature = "diagnostics")]
@@ -168,7 +168,7 @@ pub mod texevents;
 pub mod tried;
 #[cfg(feature = "diagnostics")]
 mod pickwatch;
-// `BOGDY_PROFILE=1`: a sampling profiler of the busiest threads (diagnostic, off).
+// `SUSPECT_PROFILE=1`: a sampling profiler of the busiest threads (diagnostic, off).
 pub mod prof;
 #[cfg(feature = "diagnostics")]
 mod texlevels;
@@ -181,6 +181,7 @@ mod stall;
 pub use stall::ticks;
 pub mod streamed;
 pub mod tablefill;
+pub use vendor::{TranslationFixture, TranslationProfile, stand_in_for};
 mod vmcalls;
 mod watch;
 pub mod wcheap;
@@ -188,6 +189,7 @@ pub mod wcdemand;
 #[cfg(feature = "diagnostics")]
 mod writers;
 
+pub use draw::world_drawn_for;
 pub use host::{
     crash_context, alt_enter, ask_display_mode, closes_game_window, display_mode_status, mesh_shader_support, on_background_thread,
     on_every_report, on_failure, on_frame_thread, on_report, on_window_gone, on_window_input,

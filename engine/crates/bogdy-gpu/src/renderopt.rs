@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Condvar, Mutex, MutexGuard, OnceLock, TryLockError};
 
-use windows::Win32::Graphics::Direct3D12::{D3D12_RESOURCE_DIMENSION_BUFFER, ID3D12Resource};
+use windows::Win32::Graphics::Direct3D12::{D3D12_RESOURCE_DESC, D3D12_RESOURCE_DIMENSION_BUFFER, ID3D12Resource};
 
 fn enabled(var: &str) -> bool {
     // The other render options remain opt-in. They are independent of slot locking.
@@ -11,7 +11,7 @@ fn enabled(var: &str) -> bool {
 
 pub(crate) fn release_held() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
-    *ENABLED.get_or_init(|| enabled("BOGDY_OPT_RELEASE_HELD"))
+    *ENABLED.get_or_init(|| enabled("SUSPECT_OPT_RELEASE_HELD"))
 }
 
 // Streaming bursts can touch several thousand descriptors in one drain.
@@ -60,7 +60,7 @@ impl Made {
         // view cannot block the whole heap. Keep the old path for A/B tests.
         static STRIPED: OnceLock<bool> = OnceLock::new();
         let striped = *STRIPED.get_or_init(|| {
-            !std::env::var("BOGDY_VIEW_STRIPES").is_ok_and(|v| matches!(v.trim(), "0" | "off" | "false"))
+            !std::env::var("SUSPECT_VIEW_STRIPES").is_ok_and(|v| matches!(v.trim(), "0" | "off" | "false"))
         });
         Self::with_stripes(count, striped)
     }
@@ -195,7 +195,7 @@ impl Mirror {
     pub(crate) fn new(words: usize, slots: usize) -> Option<Box<Self>> {
         static ENABLED: OnceLock<bool> = OnceLock::new();
         ENABLED
-            .get_or_init(|| enabled("BOGDY_OPT_VIEW_MIRROR"))
+            .get_or_init(|| enabled("SUSPECT_OPT_VIEW_MIRROR"))
             .then(|| Box::new(Self::allocate(words, slots)))
     }
 
@@ -235,7 +235,7 @@ const MOST_OBJECTS: usize = 16_384;
 const MOST_BYTES: u64 = 64 << 20;
 const SLICE: usize = 256;
 
-struct Reaped {
+pub(crate) struct Reaped {
     resource: ID3D12Resource,
     bytes: u64,
 }
@@ -255,17 +255,18 @@ static BACKLOG: Mutex<Backlog> = Mutex::new(Backlog {
 });
 static WAKE: Condvar = Condvar::new();
 
-fn last_bytes(resource: &ID3D12Resource) -> u64 {
-    if crate::host::references(resource) != 1 {
-        return 0;
+impl Reaped {
+    pub(crate) fn new(resource: ID3D12Resource, desc: &D3D12_RESOURCE_DESC) -> Self {
+        let bytes = if crate::host::references(&resource) != 1 {
+            0
+        } else if desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER {
+            desc.Width
+        } else {
+            let texels = desc.Width * u64::from(desc.Height) * u64::from(desc.DepthOrArraySize);
+            texels * 4 * if desc.MipLevels > 1 { 4 } else { 3 } / 3
+        };
+        Self { resource, bytes }
     }
-    // SAFETY: a live resource.
-    let desc = unsafe { resource.GetDesc() };
-    if desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER {
-        return desc.Width;
-    }
-    let texels = desc.Width * u64::from(desc.Height) * u64::from(desc.DepthOrArraySize);
-    texels * 4 * if desc.MipLevels > 1 { 4 } else { 3 } / 3
 }
 
 fn reaper() {
@@ -306,11 +307,7 @@ fn reaper() {
 
 /// Drop fence-complete resources on the worker whenever its backlog has
 /// room. A full backlog or unavailable worker falls back to dropping here.
-pub(crate) fn reap(resources: impl IntoIterator<Item = ID3D12Resource>) {
-    let mut resources = resources.into_iter().peekable();
-    if resources.peek().is_none() {
-        return;
-    }
+pub(crate) fn reap(items: Vec<Reaped>) {
     static STARTED: OnceLock<bool> = OnceLock::new();
     if !*STARTED.get_or_init(|| {
         std::thread::Builder::new()
@@ -323,12 +320,6 @@ pub(crate) fn reap(resources: impl IntoIterator<Item = ID3D12Resource>) {
     }) {
         return;
     }
-    let items: Vec<_> = resources
-        .map(|resource| Reaped {
-            bytes: last_bytes(&resource),
-            resource,
-        })
-        .collect();
     let mut overflow = Vec::new();
     let mut backlog = lock(&BACKLOG);
     for item in items {

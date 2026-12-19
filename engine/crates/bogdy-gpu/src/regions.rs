@@ -485,6 +485,34 @@ impl OwnedIndex {
         Some((lo, hi))
     }
 
+    // Placement changes and cuts both happen under the table's write lock.
+    // Read the counter under the same guard as the range, even on a fast hit.
+    fn pool_at(&self, address: usize, placements: &AtomicU64) -> Option<(u64, (usize, usize))> {
+        if let Some(snap) = self.fast.snapshot()
+            && (snap.pool_count == 0 || !(snap.pool_min <= address && address < snap.pool_max))
+        {
+            return None;
+        }
+        let table = self.read();
+        if table.disjoint && table.pool_count == 1 {
+            return (table.pool_min <= address && address < table.pool_max)
+                .then(|| (placements.load(Relaxed), (table.pool_min, table.pool_max)));
+        }
+        let (&start, &(end, owner)) = table.map.range(..=address).next_back()?;
+        (owner == Owner::Pool && address < end).then(|| (placements.load(Relaxed), (start, end)))
+    }
+
+    fn pool_snapshot(&self, placements: &AtomicU64) -> (u64, Vec<(usize, usize)>) {
+        let table = self.read();
+        let placement = placements.load(Relaxed);
+        let ranges = match table.pool_count {
+            0 => Vec::new(),
+            1 => vec![(table.pool_min, table.pool_max)],
+            _ => table.map.iter().filter(|(_, v)| v.1 == Owner::Pool).map(|(&s, v)| (s, v.0)).collect(),
+        };
+        (placement, ranges)
+    }
+
     fn pool_ranges(&self) -> Vec<(usize, usize)> {
         if let Some(snap) = self.fast.snapshot() {
             if snap.pool_count == 0 {
@@ -502,22 +530,9 @@ impl OwnedIndex {
             .collect()
     }
 
-    #[inline]
+    #[cfg(test)]
     fn pool_range_of(&self, address: usize) -> Option<(usize, usize)> {
-        if let Some(snap) = self.fast.snapshot() {
-            if snap.pool_count == 0 || !(snap.pool_min <= address && address < snap.pool_max) {
-                return None;
-            }
-            if snap.pool_count == 1 {
-                return Some((snap.pool_min, snap.pool_max));
-            }
-        }
-        self.read()
-            .map
-            .range(..=address)
-            .next_back()
-            .filter(|(_, v)| v.1 == Owner::Pool && address < v.0)
-            .map(|(&s, v)| (s, v.0))
+        self.pool_at(address, &POOL_PLACEMENTS).map(|(_, range)| range)
     }
 }
 
@@ -811,8 +826,11 @@ impl<const N: usize> RangeSet<N> {
         if from >= to {
             return Vec::new();
         }
-        let mut parts: Vec<_> =
-            self.ranges().filter(|&(b, e)| b < to && from < e).map(|(b, e)| (from.max(b), to.min(e))).collect();
+        let mut parts: Vec<_> = self
+            .ranges()
+            .filter(|&(b, e)| b < to && from < e)
+            .map(|(b, e)| (from.max(b), to.min(e)))
+            .collect();
         parts.sort_unstable();
         parts
     }
@@ -992,6 +1010,15 @@ pub(crate) fn taken_ranges(at: usize, len: usize) -> Vec<(usize, usize)> {
     OWNED.taken_ranges(at, len)
 }
 
+/// Sample before looking up a [`taken_gap`], then compare on each reuse.
+/// Sampling only after lookup could tag an old gap with a newer generation.
+/// Every ownership change publishes through the same seqlock, including
+/// pool changes, which conservatively invalidate cached gaps too.
+#[inline]
+pub(crate) fn taken_epoch() -> u64 {
+    OWNED.fast.seq.load(Acquire)
+}
+
 /// The taken-free gap holding `[address, address + len)`, bounded by the
 /// taken buffers around it: `None` if the range itself touches a taken
 /// buffer.
@@ -1042,17 +1069,14 @@ pub(crate) fn pool_ranges() -> Vec<(usize, usize)> {
 /// time it places the pool, the first and at every frame reset.
 static POOL_PLACEMENTS: AtomicU64 = AtomicU64::new(0);
 
-/// How many times the title has reserved its alias pool: a reservation at
-/// addresses an earlier one had is another placement, with other pages
-/// under them.
-pub(crate) fn pool_placements() -> u64 {
-    POOL_PLACEMENTS.load(Relaxed)
+/// The reservation containing this address and the placement it belongs to.
+pub(crate) fn pool_at(address: usize) -> Option<(u64, (usize, usize))> {
+    OWNED.pool_at(address, &POOL_PLACEMENTS)
 }
 
-/// The alias pool's reservation that holds `address`.
-#[inline]
-pub(crate) fn pool_range_of(address: usize) -> Option<(usize, usize)> {
-    OWNED.pool_range_of(address)
+/// All remaining reservations of one placement, including fragments after cuts.
+pub(crate) fn pool_snapshot() -> (u64, Vec<(usize, usize)>) {
+    OWNED.pool_snapshot(&POOL_PLACEMENTS)
 }
 
 /// The pages of title memory in `[from, to)` that show a physical page now,
@@ -1091,7 +1115,7 @@ pub fn mapped_pages_from(pages: MappedPages) {
 /// resources whose passes do not overlap; a host copy is memory of its own
 /// per resource.
 ///
-/// `BOGDY_ALIAS_POOL_DUMP=1`: with it, a line for each resource of the
+/// `SUSPECT_ALIAS_POOL_DUMP=1`: with it, a line for each resource of the
 /// pool the layer knows (`all`: every texture whose object lies in it,
 /// with its host copy's bytes or 0 and its kind; and the buffers' host
 /// copies), with the physical pages under it as numbers of this dump's own
@@ -1128,7 +1152,7 @@ pub(crate) fn log_pool(textures: &[(usize, usize, u64)], all: &[(usize, usize, u
     // the card's memory (64 KiB steps).
     let mut buffers = [0u64; 4];
     let mut buffer_ranges = Vec::new();
-    static DUMP: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("BOGDY_ALIAS_POOL_DUMP").is_some_and(|v| v == "1"));
+    static DUMP: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("SUSPECT_ALIAS_POOL_DUMP").is_some_and(|v| v == "1"));
     let mut window_ranges = Vec::new();
     for &(from, to) in &pool {
         for (start, len, window) in crate::shadow::owned_in(from as u64, to as u64) {
@@ -2193,6 +2217,23 @@ mod tests {
         assert_eq!(set.parts(0, usize::MAX), oracle);
     }
 
+    #[test]
+    fn taken_epoch_advances_on_take_and_release() {
+        let base = usize::MAX - 0x40_0000;
+        let mut epoch = taken_epoch();
+        for start in [base, base + 0x2000, base + 0x1000] {
+            assert!(take(start, 0x100));
+            assert_ne!(taken_epoch(), epoch);
+            epoch = taken_epoch();
+        }
+        // Removing the interior range leaves both outer bounds unchanged.
+        // Releasing the last one clears the taken span.
+        for start in [base + 0x1000, base, base + 0x2000] {
+            assert!(untake(start));
+            assert_ne!(taken_epoch(), epoch);
+            epoch = taken_epoch();
+        }
+    }
 
     #[test]
     fn owned_index_pool_taken_and_bounds_exactness() {
@@ -2348,6 +2389,27 @@ mod tests {
         assert!(idx.fast.snapshot().is_some());
         assert!(idx.owned(0x2800, 0x1000));
         assert_eq!(idx.pool_range_of(0x2800), Some((0x1000, 0x4000)));
+    }
+
+    #[test]
+    fn a_cut_changes_the_pool_snapshot_without_a_new_placement() {
+        let idx = OwnedIndex::new();
+        let placements = AtomicU64::new(1);
+        let set = |ranges: &[(usize, usize)]| {
+            let mut table = idx.write();
+            table.map.clear();
+            table.map.extend(ranges.iter().map(|&(a, b)| (a, (b, Owner::Pool))));
+            table.recompute_bounds();
+            idx.fast.publish(&table);
+        };
+        set(&[(10, 50)]);
+        assert_eq!(idx.pool_at(15, &placements), Some((1, (10, 50))));
+        set(&[(10, 20), (30, 50)]);
+        assert_eq!(idx.pool_at(15, &placements), Some((1, (10, 20))));
+        assert_eq!(idx.pool_at(20, &placements), None);
+        assert_eq!(idx.pool_snapshot(&placements), (1, vec![(10, 20), (30, 50)]));
+        placements.store(2, Relaxed);
+        assert_eq!(idx.pool_at(30, &placements), Some((2, (30, 50))));
     }
 
     #[test]

@@ -3,7 +3,7 @@
 //!
 //! Each switch is an environment variable read once: `1`, `on`, `true` or `yes` turn it on;
 //! `0`, `off`, `false` or `no` turn it off; unset or anything else gives its default, which is
-//! off unless [`PACK`] (`BOGDY_SHADER_PACK_101`) is on, which turns every pass below on together
+//! off unless [`PACK`] (`SUSPECT_SHADER_PACK_101`) is on, which turns every pass below on together
 //! for one A/B with a single preparation (an explicit `0` on one switch still leaves that pass
 //! out). Every name is one of the translator's switches ([`crate::SWITCHES`]), so part of the key
 //! of every kept translation: a run with a switch on keeps its translations apart and never
@@ -21,8 +21,8 @@ pub(crate) fn switch_word(value: Option<&str>) -> Option<bool> {
     }
 }
 
-/// `BOGDY_SHADER_PACK_101`: every pass of this module on, unless its own switch says `0`.
-pub const PACK: &str = "BOGDY_SHADER_PACK_101";
+/// `SUSPECT_SHADER_PACK_101`: every pass of this module on, unless its own switch says `0`.
+pub const PACK: &str = "SUSPECT_SHADER_PACK_101";
 
 #[allow(non_upper_case_globals)]
 mod cells {
@@ -73,52 +73,52 @@ macro_rules! switch {
 }
 
 switch!(
-    /// `BOGDY_SHADER_D2`: wave operations on values the wave holds alike folded, and the exchange
+    /// `SUSPECT_SHADER_D2`: wave operations on values the wave holds alike folded, and the exchange
     /// between the halves of a console wave cut in two left out for a value the whole group holds
     /// alike; unsigned compares and min/max settled from value ranges; handles, size queries and
     /// constant reads out of loops; barriers and fences proved needless left out (`bitcode::d2`).
-    shader_d2, with_shader_d2, "BOGDY_SHADER_D2"
+    shader_d2, with_shader_d2, "SUSPECT_SHADER_D2"
 );
 switch!(
-    /// `BOGDY_SHADER_SINK_LCA`: a value without an effect is made in the block where its uses
+    /// `SUSPECT_SHADER_SINK_LCA`: a value without an effect is made in the block where its uses
     /// meet, not above it, and never into a loop it was outside of.
-    sink_lca, with_sink_lca, "BOGDY_SHADER_SINK_LCA"
+    sink_lca, with_sink_lca, "SUSPECT_SHADER_SINK_LCA"
 );
 switch!(
-    /// `BOGDY_BOUNDED_LOOPS`: the iteration guard of a loop proved to end before the limit is
+    /// `SUSPECT_BOUNDED_LOOPS`: the iteration guard of a loop proved to end before the limit is
     /// left out (`bitcode::opt::bounded_loops`).
-    bounded_loops, with_bounded_loops, "BOGDY_BOUNDED_LOOPS"
+    bounded_loops, with_bounded_loops, "SUSPECT_BOUNDED_LOOPS"
 );
 switch!(
-    /// `BOGDY_MESH_FOLD`: on a host of 32-lane waves, a mesh program of 64 to 128 threads whose
+    /// `SUSPECT_MESH_FOLD`: on a host of 32-lane waves, a mesh program of 64 to 128 threads whose
     /// lanes never meet runs as one wave of 32 that loops (`bitcode::opt::mesh_fold`).
-    mesh_fold, with_mesh_fold, "BOGDY_MESH_FOLD"
+    mesh_fold, with_mesh_fold, "SUSPECT_MESH_FOLD"
 );
 switch!(
-    /// `BOGDY_SMEM_VEC`: a scalar buffer load of several dwords (and a global load of two to four)
+    /// `SUSPECT_SMEM_VEC`: a scalar buffer load of several dwords (and a global load of two to four)
     /// reads up to four of them with one raw load instead of one load, offset sum and wrap test per
     /// dword (`lower.rs` `raw_load_dwords`). The same bytes, but where a read starts within 12
     /// bytes below 2^32, an offset no console view holds.
-    smem_vec, with_smem_vec, "BOGDY_SMEM_VEC"
+    smem_vec, with_smem_vec, "SUSPECT_SMEM_VEC"
 );
 switch!(
-    /// `BOGDY_WHOLE_WAVES_101`: the compute programs of `by_hash::WHOLE_101` run as whole
+    /// `SUSPECT_WHOLE_WAVES_101`: the compute programs of `by_hash::WHOLE_101` run as whole
     /// console waves (two console lanes to a thread, or the branches around their cross-lane
     /// code taken by the whole wave), and lane pairs also take groups of several console waves
     /// with group memory of their own (also for the programs already paired by hash); a program
     /// the form refuses keeps its other form.
-    whole_waves, with_whole_waves, "BOGDY_WHOLE_WAVES_101"
+    whole_waves, with_whole_waves, "SUSPECT_WHOLE_WAVES_101"
 );
 
 /// The variables of this module, [`PACK`] first: each is in [`crate::SWITCHES`].
 pub const NAMES: [&str; 7] = [
     PACK,
-    "BOGDY_SHADER_D2",
-    "BOGDY_SHADER_SINK_LCA",
-    "BOGDY_BOUNDED_LOOPS",
-    "BOGDY_MESH_FOLD",
-    "BOGDY_SMEM_VEC",
-    "BOGDY_WHOLE_WAVES_101",
+    "SUSPECT_SHADER_D2",
+    "SUSPECT_SHADER_SINK_LCA",
+    "SUSPECT_BOUNDED_LOOPS",
+    "SUSPECT_MESH_FOLD",
+    "SUSPECT_SMEM_VEC",
+    "SUSPECT_WHOLE_WAVES_101",
 ];
 
 /// The switches of this module that are on in this run, for the log at the first translation.

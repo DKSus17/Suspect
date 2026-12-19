@@ -1,4 +1,4 @@
-//! The sampling profiler's counting and formatting (`BOGDY_PROFILE`, see [`super`]).
+//! The sampling profiler's counting and formatting (`SUSPECT_PROFILE`, see [`super`]).
 //!
 //! No system calls here: the sampler hands in what it saw (a thread's class, where its instruction
 //! pointer and its first two callers are) and gets the tables back as text, so the tests run anywhere.

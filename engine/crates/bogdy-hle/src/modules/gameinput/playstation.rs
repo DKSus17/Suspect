@@ -8,7 +8,7 @@
 //! HID beside host pads. New HID button and trigger presses wait up to
 //! two polls for a host translation. Sticks and a lone HID pad stay live.
 //!
-//! Unset, `BOGDY_DS_TRIGGERS` defaults to on when a PlayStation controller is
+//! Unset, `SUSPECT_DS_TRIGGERS` defaults to on when a PlayStation controller is
 //! detected (forwarding the title's PS5 adaptive-trigger effects, light bar, R2
 //! vehicle notch and PS5 rumble curve); set `0` to turn them off.
 //!
@@ -107,7 +107,7 @@ pub(super) mod title_presets {
     }
 }
 
-/// `BOGDY_DS_TRIGGERS` parsed setting (whitespace-trimmed).
+/// `SUSPECT_DS_TRIGGERS` parsed setting (whitespace-trimmed).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TriggerSetting {
     Off,
@@ -147,7 +147,7 @@ fn parse_trigger_setting(raw: Option<&str>) -> TriggerSetting {
 
 fn trigger_setting() -> TriggerSetting {
     static SETTING: std::sync::LazyLock<TriggerSetting> = std::sync::LazyLock::new(|| {
-        parse_trigger_setting(bogdy_core::switches::var("BOGDY_DS_TRIGGERS").as_deref())
+        parse_trigger_setting(bogdy_core::switches::var("SUSPECT_DS_TRIGGERS").as_deref())
     });
     *SETTING
 }
@@ -177,8 +177,8 @@ static RELEASING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool:
 
 /// Whether the startup trigger/notch/rumble hooks should be placed (active
 /// immediately if a pad is present or forced on, otherwise in standby until a
-/// PlayStation pad connects). `false` when `BOGDY_DS_TRIGGERS=0`, or in auto
-/// mode when `BOGDY_DUALSENSE=0`.
+/// PlayStation pad connects). `false` when `SUSPECT_DS_TRIGGERS=0`, or in auto
+/// mode when `SUSPECT_DUALSENSE=0`.
 pub(super) fn hooks_enabled() -> bool {
     match trigger_setting() {
         TriggerSetting::Off => false,
@@ -196,10 +196,10 @@ pub(super) fn hooks_enabled() -> bool {
     }
 }
 
-/// `BOGDY_DS_TRIGGERS=0`: disable adaptive triggers, title light bar, R2 notch and PS5 rumble curve.
-/// `BOGDY_DS_TRIGGERS=1`: forward the title's DualSense effects & trigger rumble (default when a PlayStation controller is connected, including pads connected after launch).
-/// `BOGDY_DS_TRIGGERS=2`: fixed strong feedback test on both triggers.
-/// `BOGDY_DS_TRIGGERS=3`: the title's PlayStation preset demo (left = brake curve, right = rifle break).
+/// `SUSPECT_DS_TRIGGERS=0`: disable adaptive triggers, title light bar, R2 notch and PS5 rumble curve.
+/// `SUSPECT_DS_TRIGGERS=1`: forward the title's DualSense effects & trigger rumble (default when a PlayStation controller is connected, including pads connected after launch).
+/// `SUSPECT_DS_TRIGGERS=2`: fixed strong feedback test on both triggers.
+/// `SUSPECT_DS_TRIGGERS=3`: the title's PlayStation preset demo (left = brake curve, right = rifle break).
 pub(super) fn enabled() -> bool {
     use std::sync::atomic::Ordering;
     match trigger_setting() {
@@ -241,11 +241,11 @@ fn clear_effects() {
         .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
 }
 
-/// Optional DualSense lightbar override via `BOGDY_DS_LIGHTBAR`
+/// Optional DualSense lightbar override via `SUSPECT_DS_LIGHTBAR`
 /// (`#RRGGBB`, `RRGGBB`, `red`, `amber`, `magenta`, `white`).
 pub(super) fn configured_lightbar() -> Option<[u8; 3]> {
     static LIGHTBAR: std::sync::LazyLock<Option<[u8; 3]>> = std::sync::LazyLock::new(|| {
-        let raw = bogdy_core::switches::var("BOGDY_DS_LIGHTBAR")?;
+        let raw = bogdy_core::switches::var("SUSPECT_DS_LIGHTBAR")?;
         parse_lightbar_color(&raw)
     });
     *LIGHTBAR
@@ -362,7 +362,7 @@ fn lock_triggers(slot: &'static std::sync::Mutex<Triggers>) -> Triggers {
 }
 
 /// Live PS5-style trigger effect intensity (`0xFF` = not overridden live; falls
-/// back to `BOGDY_DS_TRIGGER_STRENGTH` env var, defaulting to `Strong`).
+/// back to `SUSPECT_DS_TRIGGER_STRENGTH` env var, defaulting to `Strong`).
 static LIVE_TRIGGER_INTENSITY: std::sync::atomic::AtomicU8 =
     std::sync::atomic::AtomicU8::new(0xFF);
 
@@ -370,7 +370,7 @@ fn configured_trigger_intensity() -> super::ps5_trigger::Intensity {
     static INTENSITY: std::sync::LazyLock<super::ps5_trigger::Intensity> =
         std::sync::LazyLock::new(|| {
             let word = bogdy_core::switch::word(
-                "BOGDY_DS_TRIGGER_STRENGTH",
+                "SUSPECT_DS_TRIGGER_STRENGTH",
                 &["strong", "medium", "weak", "off"],
             );
             super::ps5_trigger::Intensity::parse(word)
@@ -387,8 +387,8 @@ pub(super) fn trigger_intensity() -> super::ps5_trigger::Intensity {
     }
 }
 
-/// One trigger's strength (`BOGDY_DS_TRIGGER_STRENGTH_L` / `_R`, also F10 >
-/// DualSense): its own value, else the shared one (`BOGDY_DS_TRIGGER_STRENGTH`
+/// One trigger's strength (`SUSPECT_DS_TRIGGER_STRENGTH_L` / `_R`, also F10 >
+/// DualSense): its own value, else the shared one (`SUSPECT_DS_TRIGGER_STRENGTH`
 /// or the live value), else `fallback` (issue #182: the right trigger was too
 /// strong when shooting, so it defaults to medium).
 fn side_intensity(
@@ -408,24 +408,24 @@ fn side_intensity(
 fn side_intensities() -> (super::ps5_trigger::Intensity, super::ps5_trigger::Intensity) {
     use super::ps5_trigger::Intensity;
     let shared_set = LIVE_TRIGGER_INTENSITY.load(std::sync::atomic::Ordering::Acquire) != 0xFF
-        || bogdy_core::switches::var("BOGDY_DS_TRIGGER_STRENGTH").is_some_and(|v| !v.trim().is_empty());
+        || bogdy_core::switches::var("SUSPECT_DS_TRIGGER_STRENGTH").is_some_and(|v| !v.trim().is_empty());
     let shared = trigger_intensity();
-    let left = bogdy_core::switches::var("BOGDY_DS_TRIGGER_STRENGTH_L");
-    let right = bogdy_core::switches::var("BOGDY_DS_TRIGGER_STRENGTH_R");
+    let left = bogdy_core::switches::var("SUSPECT_DS_TRIGGER_STRENGTH_L");
+    let right = bogdy_core::switches::var("SUSPECT_DS_TRIGGER_STRENGTH_R");
     (
         side_intensity(left.as_deref(), shared_set, shared, Intensity::Strong),
         side_intensity(right.as_deref(), shared_set, shared, Intensity::Medium),
     )
 }
 
-/// `BOGDY_DS_LEFT_AIM` (default on; `0`/`off` turns it off): while the title
+/// `SUSPECT_DS_LEFT_AIM` (default on; `0`/`off` turns it off): while the title
 /// gives the right trigger a weapon or resistance effect and the left trigger
 /// has neither its own effect nor a rumble level, the left trigger gets a light
 /// aim resistance. The PC build sends its weapon effects to R2 only (issue
 /// #182: no effect on the left trigger).
 fn left_aim_enabled() -> bool {
     !matches!(
-        bogdy_core::switches::var("BOGDY_DS_LEFT_AIM").as_deref().map(str::trim),
+        bogdy_core::switches::var("SUSPECT_DS_LEFT_AIM").as_deref().map(str::trim),
         Some("0" | "off" | "OFF" | "Off" | "false" | "no")
     )
 }
@@ -462,7 +462,7 @@ pub(super) fn triggers() -> Triggers {
     {
         return Triggers::default();
     }
-    // Debug sanity modes (`BOGDY_DS_TRIGGERS=2` test, `3` demo) bypass intensity
+    // Debug sanity modes (`SUSPECT_DS_TRIGGERS=2` test, `3` demo) bypass intensity
     // scaling so hardware checks stay deterministic even when strength is Off.
     match trigger_setting() {
         TriggerSetting::Test => return test_effect(),
@@ -525,22 +525,22 @@ pub(super) fn set_levels(feedback: super::Feedback, left: f32, right: f32) {
     };
 }
 
-/// `BOGDY_DS_TRIGGER_RUMBLE=wall`, as [`bogdy_core::switch::word`] reads it.
+/// `SUSPECT_DS_TRIGGER_RUMBLE=wall`, as [`bogdy_core::switch::word`] reads it.
 fn parse_wall_mode(raw: Option<&str>) -> bool {
     let raw = raw.map(std::ffi::OsStr::new);
-    bogdy_core::switch::word_in("BOGDY_DS_TRIGGER_RUMBLE", raw, &["wall"]).is_some()
+    bogdy_core::switch::word_in("SUSPECT_DS_TRIGGER_RUMBLE", raw, &["wall"]).is_some()
 }
 
 fn trigger_rumble_wall() -> bool {
     static WALL: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
-        parse_wall_mode(std::env::var("BOGDY_DS_TRIGGER_RUMBLE").ok().as_deref())
+        parse_wall_mode(std::env::var("SUSPECT_DS_TRIGGER_RUMBLE").ok().as_deref())
     });
     *WALL
 }
 
 /// Maps a scalar trigger rumble level (`0.0..=1.0`) to DualSense adaptive-trigger
 /// vibration (`0x26`) with dynamic frequency (`28..=80` Hz), or `0x21` rigid wall
-/// when `BOGDY_DS_TRIGGER_RUMBLE=wall`.
+/// when `SUSPECT_DS_TRIGGER_RUMBLE=wall`.
 fn vibration(level: f32) -> Trigger {
     vibration_for_mode(level, trigger_rumble_wall())
 }
@@ -578,11 +578,11 @@ const IMAGE_MAX: usize = 0xb06c200;
 /// its effect objects: type 1 sets the colour from the bytes at +0x10, type 2
 /// puts the default back), as the PS5 build shows it (police lights and the
 /// like). Ported code: see NOTICE.md. `None`: the pad's
-/// own colour, or `BOGDY_DS_LIGHTBAR`'s.
+/// own colour, or `SUSPECT_DS_LIGHTBAR`'s.
 static TITLE_LIGHTBAR: std::sync::Mutex<Option<[u8; 3]>> = std::sync::Mutex::new(None);
 
 /// Optional live override set from the F10 settings menu:
-/// - `None`: no menu override yet (follow `BOGDY_DS_LIGHTBAR` env, else title)
+/// - `None`: no menu override yet (follow `SUSPECT_DS_LIGHTBAR` env, else title)
 /// - `Some(None)`: menu explicitly picked `dynamic` (follow title)
 /// - `Some(Some(rgb))`: menu picked a fixed color (or `off`)
 static LIVE_LIGHTBAR: std::sync::Mutex<Option<Option<[u8; 3]>>> = std::sync::Mutex::new(None);
@@ -612,7 +612,7 @@ pub(super) fn set_live_lightbar(spec: Option<&str>) {
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(parsed);
 }
 
-/// The light bar to show: live F10 override when chosen, else `BOGDY_DS_LIGHTBAR`,
+/// The light bar to show: live F10 override when chosen, else `SUSPECT_DS_LIGHTBAR`,
 /// else the title's live PS5 light bar colour.
 pub(super) fn lightbar() -> Option<[u8; 3]> {
     let live = *LIVE_LIGHTBAR
@@ -636,7 +636,7 @@ const LIGHTBAR_DEFAULT: [u8; 3] = [0, 0, 0x40];
 
 /// Points the title's pad apply at [`apply_hook`], which forwards the effects
 /// it builds and then runs the original, and installs the PS5 R2 vehicle notch
-/// and rumble curve. Placed unless `BOGDY_DS_TRIGGERS=0` (or `BOGDY_DUALSENSE=0`
+/// and rumble curve. Placed unless `SUSPECT_DS_TRIGGERS=0` (or `SUSPECT_DUALSENSE=0`
 /// in auto mode), and only when the slot still holds the expected function.
 /// Hooks activate automatically when a PlayStation pad is present at startup or
 /// connects later, leaving Xbox controllers untouched while none is connected.
@@ -651,7 +651,7 @@ pub(super) fn install_hook() {
     }
     CONNECTED_NOW.store(present(), Ordering::Release);
     if !hooks_enabled() {
-        tracing::debug!("adaptive triggers: disabled (BOGDY_DS_TRIGGERS=0 or BOGDY_DUALSENSE=0)");
+        tracing::debug!("adaptive triggers: disabled (SUSPECT_DS_TRIGGERS=0 or SUSPECT_DUALSENSE=0)");
         return;
     }
     let active = enabled();
@@ -699,10 +699,10 @@ pub(super) fn install_hook() {
         tracing::info!("adaptive triggers: forwarding the title's DualSense effects");
     } else {
         tracing::info!(
-            "adaptive triggers: hooks ready in standby (will activate automatically when a PlayStation pad connects; BOGDY_DS_TRIGGERS=0 disables)"
+            "adaptive triggers: hooks ready in standby (will activate automatically when a PlayStation pad connects; SUSPECT_DS_TRIGGERS=0 disables)"
         );
     }
-    let log = env_flag("BOGDY_PAD_EFFECTS_LOG");
+    let log = env_flag("SUSPECT_PAD_EFFECTS_LOG");
     // SAFETY: `base` is the mapped title image (`size` bytes) and title
     // code is not running yet.
     unsafe {
@@ -1153,7 +1153,7 @@ fn parse_dualsense_mode(raw: Option<&str>) -> Mode {
     Mode::Auto
 }
 
-/// `BOGDY_DUALSENSE`, named before the DualShock 4 was read and kept for
+/// `SUSPECT_DUALSENSE`, named before the DualShock 4 was read and kept for
 /// both: 0 disables HID, 1 combines it with host pads, native prefers
 /// reporting HID pads exclusively. Auto allows HID beside idle host pads
 /// and defers to nearby host button and trigger changes. SDL PlayStation pads
@@ -1161,13 +1161,13 @@ fn parse_dualsense_mode(raw: Option<&str>) -> Mode {
 #[cfg(windows)]
 pub(super) fn mode() -> Mode {
     static MODE: std::sync::LazyLock<Mode> = std::sync::LazyLock::new(|| {
-        parse_dualsense_mode(std::env::var("BOGDY_DUALSENSE").ok().as_deref())
+        parse_dualsense_mode(std::env::var("SUSPECT_DUALSENSE").ok().as_deref())
     });
     *MODE
 }
 
 /// Whether PlayStation capacitive touchpad world-map navigation should keep
-/// the `mapmouse` map camera hooks installed even under `BOGDY_CONTROLS=pad`.
+/// the `mapmouse` map camera hooks installed even under `SUSPECT_CONTROLS=pad`.
 #[allow(dead_code)] // live F10 setting in upstream; BOGDY sets it at start
 pub(crate) fn touchpad_map_enabled() -> bool {
     #[cfg(windows)]
@@ -1183,8 +1183,8 @@ pub(crate) fn touchpad_map_enabled() -> bool {
 /// Whether a PlayStation pad (DualSense, DualSense Edge or DualShock 4) is
 /// connected, read from the HID device paths alone, without opening one:
 /// the runner draws PlayStation prompts at the start when it is (unless
-/// `BOGDY_PROMPTS=xbox`).
-/// None with `BOGDY_DUALSENSE=0`, which reads no PlayStation pad.
+/// `SUSPECT_PROMPTS=xbox`).
+/// None with `SUSPECT_DUALSENSE=0`, which reads no PlayStation pad.
 /// [`present`] for the runner (BOGDY's name for it).
 #[cfg(windows)]
 pub fn connected() -> bool {
@@ -2673,7 +2673,7 @@ mod tests {
         use std::time::{Duration, Instant};
         // `test_mode` is read once, and nothing else has asked yet.
         // SAFETY: this test runs by itself; no other thread reads the environment.
-        unsafe { std::env::set_var("BOGDY_DS_TRIGGERS", "2") };
+        unsafe { std::env::set_var("SUSPECT_DS_TRIGGERS", "2") };
         let found = Instant::now();
         while pads().is_empty() && found.elapsed() < Duration::from_secs(5) {
             std::thread::sleep(Duration::from_millis(100));
@@ -2906,7 +2906,7 @@ mod tests {
     }
 
     /// With a pad connected: rumbles each PlayStation pad for a second, then
-    /// prints every change of state for `BOGDY_PAD_SECONDS` (default 20).
+    /// prints every change of state for `SUSPECT_PAD_SECONDS` (default 20).
     #[cfg(windows)]
     #[test]
     #[ignore = "needs a pad: cargo test -p bogdy-hle connected_playstation_pads -- --ignored --nocapture"]
@@ -2925,7 +2925,7 @@ mod tests {
         for &id in &ids {
             rumble(id, super::super::Motors::default());
         }
-        let seconds = std::env::var("BOGDY_PAD_SECONDS")
+        let seconds = std::env::var("SUSPECT_PAD_SECONDS")
             .ok()
             .and_then(|s| s.trim().parse().ok())
             .unwrap_or(20);

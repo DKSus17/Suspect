@@ -1,4 +1,4 @@
-//! V2.5, NVIDIA only, EXPERIMENTAL (`BOGDY_NV_PRELOAD_L3=1`, off by default):
+//! V2.5, NVIDIA only, EXPERIMENTAL (`SUSPECT_NV_PRELOAD_L3=1`, off by default):
 //! temporary placement of the pipeline workers during the startup warm-up, on
 //! a CPU with two unequal L3 caches (a dual-chiplet X3D part).
 //!
@@ -32,7 +32,7 @@ struct PreloadCores {
 
 static PRELOAD: OnceLock<PreloadCores> = OnceLock::new();
 
-/// Whether `BOGDY_NV_PRELOAD_L3` is on for this run: asked for, and the card
+/// Whether `SUSPECT_NV_PRELOAD_L3` is on for this run: asked for, and the card
 /// is NVIDIA's. `bogdy-hle` reads the CPU's topology only then.
 pub fn preload_l3_wanted() -> bool {
     crate::nvonly::preload_l3()

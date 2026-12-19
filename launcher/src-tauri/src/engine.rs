@@ -3,7 +3,7 @@
 //! for a preparation, because the switches are part of what a prepared pipeline is known by), the
 //! preparation with its progress, the run itself and what is noted when it ends.
 //!
-//! The engine keeps its `BOGDY_*` names (it is a modified VIctory Bogdy and follows its source);
+//! The engine keeps its `SUSPECT_*` names (it is a modified VIctory Bogdy and follows its source);
 //! none is taken from the PC's own environment, where another edition may have left some.
 
 use crate::gpu::Pc;
@@ -144,37 +144,57 @@ const fn x101(key: &'static str, values: &'static [&'static str], aim: &'static 
 /// Every one off unless the player turns it on; each documented in `engine/docs/environment-variables.md`
 /// and measured on its own (`TEST_RESULTS.md`).
 pub const EXPERIMENTS: &[Experiment] = &[
-    x("BOGDY_NV_SKIP_EMPTY_DRAWS", &["1"], "fps"),
-    x("BOGDY_NV_FEED_QUEUES", &["1"], "fps"),
-    x("BOGDY_NV_CORE_THREADS", &["main", "busiest"], "fps"),
-    x("BOGDY_THIN_BOOST", &["highest"], "fps"),
-    x("BOGDY_THIN_REWRITE_BOOST", &["1"], "fps"),
-    x("BOGDY_NV_UPLOAD_PREFILL", &["1"], "stutter"),
-    x("BOGDY_DSTORAGE_WORKERS", &["4", "6"], "stutter"),
-    x("BOGDY_NV_DSTORAGE_PRIORITY", &["above", "normal", "below"], "stutter"),
-    x("BOGDY_NV_DSTORAGE_YIELD_MS", &["1", "2", "4", "8"], "stutter"),
-    x("BOGDY_NV_PRELOAD_L3", &["1"], "stutter"),
-    x("BOGDY_HEAP_KIND_LOCKS", &["1"], "stutter"),
-    x("BOGDY_VSYNC_HOLD", &["1"], "stutter"),
-    x("BOGDY_NV_ALIAS_SHARE_BY_NEED", &["1"], "vram"),
-    x("BOGDY_NV_DLSSG_RELEASE_WHEN_OFF", &["1"], "vram"),
-    x("BOGDY_NV_RESIDENCY_PRIORITY", &["1"], "vram"),
-    x("BOGDY_DLSS_KEEP_SR", &["auto"], "vram"),
-    x("BOGDY_NV_HOLD_FREED_VIEWS", &["1"], "stability"),
-    x("BOGDY_NV_WINDOW_WAIT", &["1"], "stability"),
-    x("BOGDY_ASYNC_COMPUTE", &["0"], "stability"),
+    x("SUSPECT_NV_SKIP_EMPTY_DRAWS", &["1"], "fps"),
+    x("SUSPECT_NV_FEED_QUEUES", &["1"], "fps"),
+    x("SUSPECT_NV_CORE_THREADS", &["main", "busiest"], "fps"),
+    x("SUSPECT_THIN_BOOST", &["highest"], "fps"),
+    x("SUSPECT_THIN_REWRITE_BOOST", &["1"], "fps"),
+    x("SUSPECT_DSTORAGE_WORKERS", &["4", "6"], "stutter"),
+    x("SUSPECT_NV_DSTORAGE_PRIORITY", &["above", "normal", "below"], "stutter"),
+    x("SUSPECT_NV_DSTORAGE_YIELD_MS", &["1", "2", "4", "8"], "stutter"),
+    x("SUSPECT_NV_PRELOAD_L3", &["1"], "stutter"),
+    x("SUSPECT_HEAP_KIND_LOCKS", &["1"], "stutter"),
+    x("SUSPECT_VSYNC_HOLD", &["1"], "stutter"),
+    x("SUSPECT_NV_ALIAS_SHARE_BY_NEED", &["1"], "vram"),
+    x("SUSPECT_NV_DLSSG_RELEASE_WHEN_OFF", &["1"], "vram"),
+    x("SUSPECT_NV_RESIDENCY_PRIORITY", &["1"], "vram"),
+    x("SUSPECT_DLSS_KEEP_SR", &["auto"], "vram"),
+    x("SUSPECT_NV_HOLD_FREED_VIEWS", &["1"], "stability"),
+    x("SUSPECT_NV_WINDOW_WAIT", &["1"], "stability"),
+    x("SUSPECT_ASYNC_COMPUTE", &["0"], "stability"),
     // Engine 1.0.1: the translator's exact passes (their shaders prepared apart) and the levers for 8 GB cards.
-    x101("BOGDY_SHADER_PACK_101", &["1"], "fps"),
-    x101("BOGDY_STREAM_BUDGET_FIFTHS", &["1"], "vram"),
-    x101("BOGDY_COMPACT_TIGHT", &["1"], "vram"),
-    x101("BOGDY_KEPT_MIPS_TIGHT", &["1"], "vram"),
-    x101("BOGDY_UPLOAD_SPARES_TWO", &["1"], "vram"),
-    x101("BOGDY_DSTORAGE_FEW_WORKERS", &["1"], "vram"),
-    x101("BOGDY_DSTORAGE_IO_HINT", &["1"], "vram"),
+    x101("SUSPECT_SHADER_PACK_101", &["1"], "fps"),
+    x101("SUSPECT_STREAM_BUDGET_FIFTHS", &["1"], "vram"),
+    x101("SUSPECT_COMPACT_TIGHT", &["1"], "vram"),
+    x101("SUSPECT_KEPT_MIPS_TIGHT", &["1"], "vram"),
+    x101("SUSPECT_UPLOAD_SPARES_TWO", &["1"], "vram"),
+    x101("SUSPECT_DSTORAGE_FEW_WORKERS", &["1"], "vram"),
+    x101("SUSPECT_DSTORAGE_IO_HINT", &["1"], "vram"),
 ];
 
 pub fn experiment_ok(key: &str, value: &str) -> bool {
     EXPERIMENTS.iter().any(|e| e.key == key && e.values.contains(&value))
+}
+
+/// The prefix engines before 1.1 read their switches with (renamed `SUSPECT_` in 1.1).
+const FORMER_PREFIX: &str = concat!("BOG", "DY_");
+
+/// Whether an engine of `version` reads its switches as `SUSPECT_*` (1.1 and later). An older
+/// engine is still started, with the same switches under their former names.
+pub fn names_switches_suspect(version: &str) -> bool {
+    version_key(version) >= version_key("1.1.0-beta")
+}
+
+/// A switch's name for an engine before 1.1: `SUSPECT_X` becomes its former name.
+pub fn former_name(key: &str) -> String {
+    key.strip_prefix("SUSPECT_").map_or_else(|| key.to_string(), |rest| format!("{FORMER_PREFIX}{rest}"))
+}
+
+/// A switch saved by a launcher before 1.1 under its current name (`SUSPECT_X`).
+pub fn current_name(key: &str) -> String {
+    key.strip_prefix(FORMER_PREFIX)
+        .or_else(|| key.strip_prefix("VODKA_"))
+        .map_or_else(|| key.to_string(), |rest| format!("SUSPECT_{rest}"))
 }
 
 /// Whether an engine of `version` is given `key`: anything but an experiment newer than it.
@@ -187,57 +207,105 @@ pub fn given_to(key: &str, version: &str) -> bool {
 /// them, the default: the engine's own settings, with every CPU optimisation it has on.
 pub const PROFILES: &[(&str, &[(&str, &str)])] = &[
     ("current", &[]),
-    ("shader_pack", &[("BOGDY_SHADER_PACK_101", "1")]),
+    ("shader_pack", &[("SUSPECT_SHADER_PACK_101", "1")]),
     ("vram8", VRAM8),
     (
         "max",
         &[
-            ("BOGDY_SHADER_PACK_101", "1"),
-            ("BOGDY_STREAM_BUDGET_FIFTHS", "1"),
-            ("BOGDY_COMPACT_TIGHT", "1"),
-            ("BOGDY_KEPT_MIPS_TIGHT", "1"),
-            ("BOGDY_UPLOAD_SPARES_TWO", "1"),
-            ("BOGDY_DSTORAGE_FEW_WORKERS", "1"),
-            ("BOGDY_DSTORAGE_IO_HINT", "1"),
+            ("SUSPECT_SHADER_PACK_101", "1"),
+            ("SUSPECT_STREAM_BUDGET_FIFTHS", "1"),
+            ("SUSPECT_COMPACT_TIGHT", "1"),
+            ("SUSPECT_KEPT_MIPS_TIGHT", "1"),
+            ("SUSPECT_UPLOAD_SPARES_TWO", "1"),
+            ("SUSPECT_DSTORAGE_FEW_WORKERS", "1"),
+            ("SUSPECT_DSTORAGE_IO_HINT", "1"),
         ],
     ),
 ];
 
 /// The six levers for 8 GB cards.
 const VRAM8: &[(&str, &str)] = &[
-    ("BOGDY_STREAM_BUDGET_FIFTHS", "1"),
-    ("BOGDY_COMPACT_TIGHT", "1"),
-    ("BOGDY_KEPT_MIPS_TIGHT", "1"),
-    ("BOGDY_UPLOAD_SPARES_TWO", "1"),
-    ("BOGDY_DSTORAGE_FEW_WORKERS", "1"),
-    ("BOGDY_DSTORAGE_IO_HINT", "1"),
+    ("SUSPECT_STREAM_BUDGET_FIFTHS", "1"),
+    ("SUSPECT_COMPACT_TIGHT", "1"),
+    ("SUSPECT_KEPT_MIPS_TIGHT", "1"),
+    ("SUSPECT_UPLOAD_SPARES_TWO", "1"),
+    ("SUSPECT_DSTORAGE_FEW_WORKERS", "1"),
+    ("SUSPECT_DSTORAGE_IO_HINT", "1"),
 ];
 
 /// Switches that change what the shaders are translated into (the engine's `bogdy_shader::SWITCHES`, the
 /// same list): set, the engine prepares its own pipelines, so the launcher prepares them before the game
 /// (a benchmark run included) and not on the loading screen.
 const TRANSLATION_SWITCHES: &[&str] = &[
-    "BOGDY_BOUNDED_LOOPS",
-    "BOGDY_CMP_SAMPLER_FIX",
-    "BOGDY_COHERENT_VIEWS",
-    "BOGDY_F16_NATIVE",
-    "BOGDY_INTERP_HIGH_HALF",
-    "BOGDY_LDS_JOIN",
-    "BOGDY_LOOP_REPORT",
-    "BOGDY_LOOP_SHAPE",
-    "BOGDY_LOOP_SHAPE_DEMOTE",
-    "BOGDY_LOOP_SHAPE_OFF",
-    "BOGDY_MESH_EDGE_FLAGS",
-    "BOGDY_MESH_EXACT",
-    "BOGDY_MESH_FOLD",
-    "BOGDY_NO_LIVE_QUADS",
-    "BOGDY_SHADER_D2",
-    "BOGDY_SHADER_LOOP_LIMIT",
-    "BOGDY_SHADER_OPT",
-    "BOGDY_SHADER_PACK_101",
-    "BOGDY_SHADER_SINK_LCA",
-    "BOGDY_SMEM_VEC",
-    "BOGDY_WHOLE_WAVES_101",
+    "SUSPECT_ABI_WIDE_LOADS",
+    "SUSPECT_ADA_FEEDBACK",
+    "SUSPECT_BINDLESS_WIDE",
+    "SUSPECT_BOUNDED_LOOPS",
+    "SUSPECT_BOUNDED_ROOT_BYTES",
+    "SUSPECT_BUNDLE_TABLE_SRVS",
+    "SUSPECT_BVH_FENCES",
+    "SUSPECT_CLASSIFIER_UINT",
+    "SUSPECT_CMP_SAMPLER_FIX",
+    "SUSPECT_COHERENT_VIEWS",
+    "SUSPECT_EARLY_DEPTH_RECOVER",
+    "SUSPECT_EXACT_VIEW_ID",
+    "SUSPECT_EXEC_CLEANUP",
+    "SUSPECT_EXEC_EDGES",
+    "SUSPECT_F16_NATIVE",
+    "SUSPECT_FORWARD_RAW_LANES",
+    "SUSPECT_GFX_REG_OPT",
+    "SUSPECT_HALF_INDEX",
+    "SUSPECT_HEAP_FIRST_LANE",
+    "SUSPECT_INPUT_CASTS",
+    "SUSPECT_INTERP_HIGH_HALF",
+    "SUSPECT_JOINED_TABLES",
+    "SUSPECT_JOIN_EDGES",
+    "SUSPECT_LDS_JOIN",
+    "SUSPECT_LIGHTING_GATES",
+    "SUSPECT_LOCAL_INPUTS",
+    "SUSPECT_LOCAL_LANE_READS",
+    "SUSPECT_LOOP_EXIT",
+    "SUSPECT_LOOP_LIGHTING_GATES",
+    "SUSPECT_LOOP_REPORT",
+    "SUSPECT_LOOP_SHAPE",
+    "SUSPECT_LOOP_SHAPE_DEMOTE",
+    "SUSPECT_LOOP_SHAPE_OFF",
+    "SUSPECT_MATERIAL_READS",
+    "SUSPECT_MESH_EDGE_FLAGS",
+    "SUSPECT_MESH_EXACT",
+    "SUSPECT_MESH_FOLD",
+    "SUSPECT_MESH_THREAD_BOUNDS",
+    "SUSPECT_NEXTGEN_CODEGEN",
+    "SUSPECT_NO_LIVE_QUADS",
+    "SUSPECT_PACKED_SHIFTS",
+    "SUSPECT_PAIRED_SHADOWS",
+    "SUSPECT_PINGPONG_EXCHANGE",
+    "SUSPECT_PIXEL_WAVE_SKIP",
+    "SUSPECT_PLAIN_INTS",
+    "SUSPECT_PROMOTED_CBV_SHIFT",
+    "SUSPECT_PROMOTE_BINDINGS",
+    "SUSPECT_PROMOTE_CBVS",
+    "SUSPECT_PROMOTE_SAMPLERS",
+    "SUSPECT_PROMOTE_SRVS",
+    "SUSPECT_PROMOTE_TABLE_SRVS",
+    "SUSPECT_PROMOTE_TABLE_UAVS",
+    "SUSPECT_REMATERIALIZE",
+    "SUSPECT_ROOT_BUDGET_GUARD",
+    "SUSPECT_SCHED_LOADS",
+    "SUSPECT_SHADER_D2",
+    "SUSPECT_SHADER_LOOP_LIMIT",
+    "SUSPECT_SHADER_OPT",
+    "SUSPECT_SHADER_PACK_101",
+    "SUSPECT_SHADER_SINK_LCA",
+    "SUSPECT_SHADOW_CS_RELIEF",
+    "SUSPECT_SMEM_VEC",
+    "SUSPECT_STAGE_WEIGHTS",
+    "SUSPECT_UNIFIED_ABI_PLANNER",
+    "SUSPECT_UNIFORM_FIRST_LANE",
+    "SUSPECT_WAVE32_INTRINSICS",
+    "SUSPECT_WAVE_FAST_SKIP",
+    "SUSPECT_WAVE_UNIFORM_OPT",
+    "SUSPECT_WHOLE_WAVES_101",
 ];
 
 // ---- the start's environment ----
@@ -275,6 +343,15 @@ pub struct Start {
     pub cache: PathBuf,
     /// The choices a session is noted with (no folders).
     pub settings: BTreeMap<String, String>,
+    /// An engine before 1.1: [`spawn`] gives it `env` under the switches' former names.
+    pub former_names: bool,
+}
+
+impl Start {
+    /// A switch's name as this start's engine reads it.
+    pub fn name_for_engine(&self, key: &str) -> String {
+        if self.former_names { former_name(key) } else { key.to_string() }
+    }
 }
 
 pub fn ini_path(home: &Home) -> PathBuf {
@@ -331,7 +408,7 @@ fn shown_picture(cfg: &Config, ini: &str) -> String {
     }
 }
 
-/// AMD's FidelityFX runtime is in the engine `version` (`fsr\`, where `BOGDY_FSR_PATH` points): what
+/// AMD's FidelityFX runtime is in the engine `version` (`fsr\`, where `SUSPECT_FSR_PATH` points): what
 /// generates the frames, at 2x, where NVIDIA's generation is not there.
 pub fn fsr_runtime(version: &Path) -> bool {
     version.join("fsr").join("amd_fidelityfx_loader_dx12.dll").is_file()
@@ -373,19 +450,19 @@ pub fn plan(home: &Home, cfg: &Config, pc: &Pc, extra: &Extra) -> Result<Start, 
     let mut set = |k: &str, v: String| {
         env.insert(k.to_string(), v);
     };
-    set("BOGDY_CACHE_DIR", cache.display().to_string());
-    set("BOGDY_DATA_DIR", home.data().display().to_string());
-    set("BOGDY_GAME_DIR", cfg.game_dir.trim_end_matches('\\').to_string());
-    set("BOGDY_FSR_PATH", root.join("fsr").display().to_string());
-    set("BOGDY_STREAMLINE_DIR", root.join("streamline").display().to_string());
-    set("BOGDY_DLSS_PATH", root.join("dlss").display().to_string());
+    set("SUSPECT_CACHE_DIR", cache.display().to_string());
+    set("SUSPECT_DATA_DIR", home.data().display().to_string());
+    set("SUSPECT_GAME_DIR", cfg.game_dir.trim_end_matches('\\').to_string());
+    set("SUSPECT_FSR_PATH", root.join("fsr").display().to_string());
+    set("SUSPECT_STREAMLINE_DIR", root.join("streamline").display().to_string());
+    set("SUSPECT_DLSS_PATH", root.join("dlss").display().to_string());
     // With the player's data: beside the program it would go with each version.
-    set("BOGDY_MNK_BINDINGS", home.data().join("bindings.ini").display().to_string());
-    // No BOGDY_PROMPTS: with it the engine never used the icons chosen in F10 (bindings.ini).
-    set("BOGDY_PRELOAD_THREADS", "max".into());
+    set("SUSPECT_MNK_BINDINGS", home.data().join("bindings.ini").display().to_string());
+    // No SUSPECT_PROMPTS: with it the engine never used the icons chosen in F10 (bindings.ini).
+    set("SUSPECT_PRELOAD_THREADS", "max".into());
     // The engine takes the NVIDIA card of its own accord; with two of them, the one picked here.
     if let Some(card) = pc.card.as_ref().filter(|_| pc.others.iter().any(|o| o.vendor == crate::gpu::NVIDIA)) {
-        set("BOGDY_ADAPTER", card.name.clone());
+        set("SUSPECT_ADAPTER", card.name.clone());
     }
 
     let picture = if crate::options::PICTURES.contains(&cfg.picture.as_str()) { cfg.picture.clone() } else { String::new() };
@@ -404,11 +481,11 @@ pub fn plan(home: &Home, cfg: &Config, pc: &Pc, extra: &Extra) -> Result<Start, 
     }
     if let Some((v, picked)) = output_size(size.as_deref(), &shown, &ini) {
         settings.insert("output".into(), v.clone());
-        set("BOGDY_RESOLUTION", v);
+        set("SUSPECT_RESOLUTION", v);
         set("VICTORY_RESOLUTION_SOURCE", if picked { "picked" } else { "default" }.into());
     }
     // The choice made here, else the game file's (left at default: auto). Read by the engine before
-    // anything else, to patch the title for its picture's shape. Not `BOGDY_ULTRAWIDE`, which would
+    // anything else, to patch the title for its picture's shape. Not `SUSPECT_ULTRAWIDE`, which would
     // fix the row in the game menu: the choice goes in `VICTORY_F10_START` too, so a change in the
     // menu comes back here (`agree.rs`).
     let ultrawide = crate::options::ULTRAWIDE;
@@ -419,7 +496,7 @@ pub fn plan(home: &Home, cfg: &Config, pc: &Pc, extra: &Extra) -> Result<Start, 
     let addons = crate::addons::look(Path::new(&cfg.game_dir));
     if let Some(ids) = crate::addons::owned(&addons) {
         settings.insert("addons".into(), ids.clone());
-        set("BOGDY_OWNED", ids);
+        set("SUSPECT_OWNED", ids);
     }
     // The player's own MFG Unlocker, only while it is still a `.dll` file that is there
     // (`unlocker.rs`), and not in a gentle run, which generates nothing. The session notes that it
@@ -448,11 +525,11 @@ pub fn plan(home: &Home, cfg: &Config, pc: &Pc, extra: &Extra) -> Result<Start, 
     }
     set("VICTORY_SKIP_INTRO", if cfg.skip_intro { "1" } else { "0" }.into());
     if extra.safe {
-        set("BOGDY_NO_MODS", "1".into());
+        set("SUSPECT_NO_MODS", "1".into());
     } else {
         // Always, with or without mods: the engine's list of ready pipelines is named after its variables, so one
         // that came and went would make it go through all of them again.
-        set("BOGDY_MODS_DIR", home.mods().display().to_string());
+        set("SUSPECT_MODS_DIR", home.mods().display().to_string());
         if let Some(mods) = crate::mods::noted(home) {
             settings.insert("mods".into(), mods);
         }
@@ -469,15 +546,17 @@ pub fn plan(home: &Home, cfg: &Config, pc: &Pc, extra: &Extra) -> Result<Start, 
     }
     if extra.safe {
         // One thing less that differs from the plainest path of the driver.
-        set("BOGDY_ASYNC_COMPUTE", "0".into());
-        set("BOGDY_NV_VRAM_GUARD", "1".into());
+        set("SUSPECT_ASYNC_COMPUTE", "0".into());
+        set("SUSPECT_NV_VRAM_GUARD", "1".into());
         settings.insert("safe".into(), "1".into());
     }
     // An empty value takes the switch out of this run (a benchmark side that is not given a profile the
     // player chose): unset, not "0", which would be another set of variables and another preparation.
     let mut unset = Vec::new();
-    for (k, v) in &extra.set {
-        if (k.starts_with("BOGDY_") || k.starts_with("VICTORY_")) && !v.chars().any(char::is_control) && given_to(k, &version.version) {
+    // A benchmark plan saved by an earlier launcher names the switches the way engines before 1.1 did.
+    let renamed: Vec<(String, String)> = extra.set.iter().map(|(k, v)| (current_name(k), v.clone())).collect();
+    for (k, v) in &renamed {
+        if (k.starts_with("SUSPECT_") || k.starts_with("VICTORY_")) && !v.chars().any(char::is_control) && given_to(k, &version.version) {
             if v.is_empty() {
                 unset.push(k);
                 continue;
@@ -497,7 +576,8 @@ pub fn plan(home: &Home, cfg: &Config, pc: &Pc, extra: &Extra) -> Result<Start, 
     if cfg.skip_intro {
         args.push("-skipToIIS".into());
     }
-    Ok(Start { exe: root.join(ENGINE_EXE), root, tag: version.tag, exe_sha256: version.exe_sha256, console, picture: shown, env, args, cache, settings })
+    let former_names = !names_switches_suspect(&version.version);
+    Ok(Start { exe: root.join(ENGINE_EXE), root, tag: version.tag, exe_sha256: version.exe_sha256, console, picture: shown, env, args, cache, settings, former_names })
 }
 
 /// The first start's game settings (the version's `default-settings.ini`), never over a file that is there.
@@ -593,14 +673,14 @@ fn spawn(start: &Start, args: &[String], log: &Path, more: &[(&str, String)]) ->
     let mut c = Command::new(&start.exe);
     for (k, _) in std::env::vars_os() {
         let name = k.to_string_lossy().to_ascii_uppercase();
-        if name.starts_with("BOGDY_") || name.starts_with("VICTORY_") {
+        if name.starts_with("SUSPECT_") || name.starts_with(FORMER_PREFIX) || name.starts_with("VICTORY_") {
             c.env_remove(&k);
         }
     }
     c.args(args)
         .current_dir(&start.root)
-        .envs(&start.env)
-        .envs(more.iter().map(|(k, v)| (*k, v.as_str())))
+        .envs(start.env.iter().map(|(k, v)| (start.name_for_engine(k), v)))
+        .envs(more.iter().map(|(k, v)| (start.name_for_engine(k), v.as_str())))
         .stdin(Stdio::null())
         .stdout(file(with_end(log, ".stdout.log"))?)
         .stderr(file(log.to_path_buf())?)
@@ -679,14 +759,14 @@ pub fn prepare_key(start: &Start) -> String {
     for (k, v) in &start.env {
         let v = match k.as_str() {
             "VICTORY_F10_START" => crate::options::prepared_part(v),
-            "BOGDY_GAME_DIR" | "BOGDY_RESOLUTION" | "BOGDY_ASYNC_COMPUTE" => v.clone(),
+            "SUSPECT_GAME_DIR" | "SUSPECT_RESOLUTION" | "SUSPECT_ASYNC_COMPUTE" => v.clone(),
             k if TRANSLATION_SWITCHES.contains(&k) => v.clone(),
             _ => continue,
         };
         if v.is_empty() {
             continue;
         }
-        h.update(format!("\n{k}={v}").as_bytes());
+        h.update(format!("\n{}={v}", start.name_for_engine(k)).as_bytes());
     }
     hex::encode(h.finalize())[..32].to_string()
 }
@@ -799,12 +879,12 @@ pub fn play(home: &Home, cfg: &Config, pc: &Pc, start: &Start, say: &dyn Fn(Prog
     let marker = home.logs().join(DRED_NEXT);
     let dred = cfg.dred || marker.is_file();
     if dred {
-        more.push(("BOGDY_D3D12_DRED", "1".to_string()));
+        more.push(("SUSPECT_D3D12_DRED", "1".to_string()));
         let _ = std::fs::remove_file(&marker);
     }
     let frames = cfg.measure.then(|| with_end(&log, ".frames.txt"));
     if let Some(f) = &frames {
-        more.push(("BOGDY_FRAME_TIMES", f.display().to_string()));
+        more.push(("SUSPECT_FRAME_TIMES", f.display().to_string()));
     }
     let launch = serde_json::json!({ "Engine": "suspect", "Version": start.tag, "Console": start.console, "Picture": start.picture, "Settings": start.settings });
     home::write_atomic(&with_end(&log, ".launch.json"), launch.to_string().as_bytes())?;
@@ -900,14 +980,14 @@ mod tests {
         }
     }
 
-    /// No BOGDY_PROMPTS: with it the engine never used the icons chosen in F10 (bindings.ini),
+    /// No SUSPECT_PROMPTS: with it the engine never used the icons chosen in F10 (bindings.ini),
     /// which it is still told where to find.
     #[test]
     fn a_start_leaves_the_icons_to_the_choice_saved_in_f10() {
         let (s, cfg) = ready("prompts");
         let start = plan(&s.0, &cfg, &pc(Arch::Ampere), &Extra::default()).unwrap();
-        assert!(!start.env.contains_key("BOGDY_PROMPTS"), "{:?}", start.env.get("BOGDY_PROMPTS"));
-        assert!(start.env["BOGDY_MNK_BINDINGS"].ends_with("bindings.ini"));
+        assert!(!start.env.contains_key("SUSPECT_PROMPTS"), "{:?}", start.env.get("SUSPECT_PROMPTS"));
+        assert!(start.env["SUSPECT_MNK_BINDINGS"].ends_with("bindings.ini"));
     }
 
     /// A benchmark run starts exactly the build it was fixed to: the chosen tag or none, and
@@ -960,7 +1040,7 @@ mod tests {
         assert!(!bench::pin(&s.0, &cfg, &mut p).unwrap());
         assert_eq!(p.variants[1].tag, "v1.0.1-local-283ec7ed");
         // A side naming no engine is the player's chosen build.
-        let mut chosen = bench::make(Plan { variants: vec![side("", &[]), side("", &[("BOGDY_X", "1")])], ..Plan::default() }, 1).unwrap();
+        let mut chosen = bench::make(Plan { variants: vec![side("", &[]), side("", &[("SUSPECT_X", "1")])], ..Plan::default() }, 1).unwrap();
         bench::pin(&s.0, &cfg, &mut chosen).unwrap();
         assert_eq!(chosen.variants[0].tag, "v1.0.1-local-ffff0000");
         // The chosen build against its own tag, with the same switches: the same file twice.
@@ -995,21 +1075,21 @@ mod tests {
     fn should_start_the_nvidia_card_with_only_what_was_chosen() {
         let (s, mut cfg) = ready("plan");
         let start = plan(&s.0, &cfg, &pc(Arch::Ampere), &Extra::default()).unwrap();
-        assert_eq!(start.env["BOGDY_NV_VRAM_GUARD"], "auto", "the automatic memory profile: the engine's rule by the budget");
-        assert!(!start.env.contains_key("VICTORY_F10_START") && !start.env.contains_key("BOGDY_ADAPTER"));
-        assert!(start.env["BOGDY_CACHE_DIR"].ends_with("suspect-cache"));
+        assert_eq!(start.env["SUSPECT_NV_VRAM_GUARD"], "auto", "the automatic memory profile: the engine's rule by the budget");
+        assert!(!start.env.contains_key("VICTORY_F10_START") && !start.env.contains_key("SUSPECT_ADAPTER"));
+        assert!(start.env["SUSPECT_CACHE_DIR"].ends_with("suspect-cache"));
         // Named before NVIDIA's files are there: a first start once ran without DLSS for this.
-        assert!(!start.root.join("dlss").exists() && start.env["BOGDY_DLSS_PATH"].ends_with("dlss"));
+        assert!(!start.root.join("dlss").exists() && start.env["SUSPECT_DLSS_PATH"].ends_with("dlss"));
         assert_eq!(start.args[2..], ["--execute", "--console", "series-s", "--", "-skipToIIS"].map(String::from));
         cfg.options.insert("upscaler".into(), "dlss".into());
         cfg.options.insert("frame_generation".into(), "2x".into());
-        cfg.experiments.insert("BOGDY_NV_FEED_QUEUES".into(), "1".into());
-        cfg.experiments.insert("BOGDY_NV_CORE_THREADS".into(), "nonsense".into());
+        cfg.experiments.insert("SUSPECT_NV_FEED_QUEUES".into(), "1".into());
+        cfg.experiments.insert("SUSPECT_NV_CORE_THREADS".into(), "nonsense".into());
         cfg.picture = "native-1440p".into();
         let start = plan(&s.0, &cfg, &pc(Arch::Ampere), &Extra::default()).unwrap();
         assert_eq!(start.env["VICTORY_F10_START"], "upscaler=dlss;frame_generation=2x;frame_generator=dlss", "an RTX 30 generates with FSR in its place");
-        assert_eq!((start.env["BOGDY_RESOLUTION"].as_str(), start.console), ("2560x1440", "series-x"));
-        assert!(start.env.contains_key("BOGDY_NV_FEED_QUEUES") && !start.env.contains_key("BOGDY_NV_CORE_THREADS"));
+        assert_eq!((start.env["SUSPECT_RESOLUTION"].as_str(), start.console), ("2560x1440", "series-x"));
+        assert!(start.env.contains_key("SUSPECT_NV_FEED_QUEUES") && !start.env.contains_key("SUSPECT_NV_CORE_THREADS"));
     }
 
     #[test]
@@ -1017,19 +1097,19 @@ mod tests {
         let (s, mut cfg) = ready("plan-extra");
         cfg.options.insert("frame_generation".into(), "2x".into());
         cfg.options.insert("motion_blur".into(), "off".into());
-        cfg.experiments.insert("BOGDY_NV_FEED_QUEUES".into(), "1".into());
+        cfg.experiments.insert("SUSPECT_NV_FEED_QUEUES".into(), "1".into());
         let measured = plan(&s.0, &cfg, &pc(Arch::Ada), &Extra { real_frames: true, ..Extra::default() }).unwrap();
         let rows = &measured.env["VICTORY_F10_START"];
         assert!(rows.contains("motion_blur=off") && rows.ends_with(";!frame_generation=off"), "the last one counts: {rows}");
         let safe = plan(&s.0, &cfg, &pc(Arch::Ada), &Extra { safe: true, ..Extra::default() }).unwrap();
-        assert_eq!(safe.env["BOGDY_ASYNC_COMPUTE"], "0");
-        assert!(!safe.env.contains_key("BOGDY_NV_FEED_QUEUES") && safe.env["VICTORY_F10_START"].contains("!ray_tracing=off"));
-        assert!(measured.env.contains_key("BOGDY_MODS_DIR") && !measured.settings.contains_key("mods"), "the same variables with and without mods");
+        assert_eq!(safe.env["SUSPECT_ASYNC_COMPUTE"], "0");
+        assert!(!safe.env.contains_key("SUSPECT_NV_FEED_QUEUES") && safe.env["VICTORY_F10_START"].contains("!ray_tracing=off"));
+        assert!(measured.env.contains_key("SUSPECT_MODS_DIR") && !measured.settings.contains_key("mods"), "the same variables with and without mods");
         std::fs::create_dir_all(s.0.mods()).unwrap();
         std::fs::write(s.0.mods().join("own.asi"), "x").unwrap();
         let with = |safe| plan(&s.0, &cfg, &pc(Arch::Ada), &Extra { safe, ..Extra::default() }).unwrap();
-        assert_eq!((with(false).env["BOGDY_MODS_DIR"].clone(), with(false).settings["mods"].as_str()), (s.0.mods().display().to_string(), "1"));
-        assert!(with(true).env["BOGDY_NO_MODS"] == "1" && !with(true).env.contains_key("BOGDY_MODS_DIR"), "a gentle start has no mods");
+        assert_eq!((with(false).env["SUSPECT_MODS_DIR"].clone(), with(false).settings["mods"].as_str()), (s.0.mods().display().to_string(), "1"));
+        assert!(with(true).env["SUSPECT_NO_MODS"] == "1" && !with(true).env.contains_key("SUSPECT_MODS_DIR"), "a gentle start has no mods");
         for (k, v) in SAFE_ROWS {
             assert!(crate::options::known(k, v), "{k}={v}");
         }
@@ -1051,7 +1131,7 @@ mod tests {
         let key = |cfg: &Config| prepare_key(&plan(&s.0, cfg, &pc(Arch::Ampere), &Extra::default()).unwrap());
         let base = key(&cfg);
         cfg.options.insert("motion_blur".into(), "off".into());
-        cfg.experiments.insert("BOGDY_NV_FEED_QUEUES".into(), "1".into());
+        cfg.experiments.insert("SUSPECT_NV_FEED_QUEUES".into(), "1".into());
         assert_eq!(key(&cfg), base);
         cfg.options.insert("vignette".into(), "off".into());
         assert_ne!(key(&cfg), base);
@@ -1070,7 +1150,7 @@ mod tests {
         std::fs::create_dir_all(game.join("DLC")).unwrap();
         std::fs::write(game.join("DLC").join("MicrosoftGame.config"), "<Game><StoreId>9PN4LLBR8RCH</StoreId></Game>").unwrap();
         let start = plan(&s.0, &cfg, &pc(Arch::Blackwell), &Extra::default()).unwrap();
-        assert_eq!(start.env["BOGDY_OWNED"], "9PN4LLBR8RCH");
+        assert_eq!(start.env["SUSPECT_OWNED"], "9PN4LLBR8RCH");
         assert_eq!(start.env["VICTORY_F10_START"], "ultrawide=on;ray_reconstruction=on;neural_rendering=on;neural_rendering_scale=50%");
         assert_eq!(key(&cfg), base);
     }
@@ -1086,7 +1166,7 @@ mod tests {
             cfg.options.insert("monitor_corner".into(), v.into());
             let start = plan(&s.0, &cfg, &pc(Arch::Ampere), &Extra::default()).unwrap();
             assert_eq!(start.env["VICTORY_F10_START"], format!("monitor_corner={v}"));
-            assert!(!start.env.contains_key("BOGDY_MONITOR_CORNER"), "the game menu's row stays the player's");
+            assert!(!start.env.contains_key("SUSPECT_MONITOR_CORNER"), "the game menu's row stays the player's");
             assert_eq!(key(&cfg), base, "{v}");
         }
     }
@@ -1116,13 +1196,13 @@ mod tests {
     }
 
     /// Where NVIDIA's generation is not there the engine generates with AMD's runtime, from the
-    /// folder `BOGDY_FSR_PATH` names.
+    /// folder `SUSPECT_FSR_PATH` names.
     #[test]
     fn should_see_the_fsr_runtime_where_the_engine_loads_it() {
         let (s, cfg) = ready("plan-fsr");
         let start = plan(&s.0, &cfg, &pc(Arch::Ampere), &Extra::default()).unwrap();
         assert!(!fsr_runtime(&start.root));
-        let fsr = Path::new(&start.env["BOGDY_FSR_PATH"]).to_path_buf();
+        let fsr = Path::new(&start.env["SUSPECT_FSR_PATH"]).to_path_buf();
         std::fs::create_dir_all(&fsr).unwrap();
         std::fs::write(fsr.join("amd_fidelityfx_loader_dx12.dll"), "x").unwrap();
         assert!(fsr_runtime(&start.root));
@@ -1142,9 +1222,9 @@ mod tests {
         cfg.options.insert("ultrawide".into(), "auto".into());
         assert_eq!(wide(&cfg), "auto");
         let start = plan(&s.0, &cfg, &pc(Arch::Ampere), &Extra::default()).unwrap();
-        assert!(!start.env.contains_key("BOGDY_ULTRAWIDE"), "the game menu's row stays the player's");
+        assert!(!start.env.contains_key("SUSPECT_ULTRAWIDE"), "the game menu's row stays the player's");
         assert_eq!(start.env["VICTORY_F10_START"], "ultrawide=auto");
-        assert!(!start.env.contains_key("BOGDY_OWNED"), "no add-on package in the game folder");
+        assert!(!start.env.contains_key("SUSPECT_OWNED"), "no add-on package in the game folder");
     }
 
     #[test]
@@ -1243,7 +1323,7 @@ mod tests {
         assert!(!plain.env.keys().chain(plain.settings.keys()).any(|k| every.contains(k.as_str())));
         assert_eq!(prepare_key(&plain), keys["current"]);
         let pack = plan(&s.0, &cfg, &pc(Arch::Ampere), &Extra { set: side("shader_pack"), ..Extra::default() }).unwrap();
-        assert_eq!(pack.env.keys().filter(|k| every.contains(k.as_str())).collect::<Vec<_>>(), ["BOGDY_SHADER_PACK_101"]);
+        assert_eq!(pack.env.keys().filter(|k| every.contains(k.as_str())).collect::<Vec<_>>(), ["SUSPECT_SHADER_PACK_101"]);
         assert_eq!(prepare_key(&pack), keys["shader_pack"]);
         cfg.selected = "v1.0.0-alpha.1".into();
         let old = plan(&s.0, &cfg, &pc(Arch::Ampere), &Extra { set: side("max"), ..Extra::default() }).unwrap();
@@ -1254,12 +1334,63 @@ mod tests {
     /// anything that is not an experiment is given to every engine.
     #[test]
     fn an_older_engine_is_not_given_a_newer_experiment() {
-        assert!(!given_to("BOGDY_SHADER_PACK_101", "1.0.0"));
-        assert!(!given_to("BOGDY_COMPACT_TIGHT", "1.0.0-beta.2"));
-        assert!(given_to("BOGDY_SHADER_PACK_101", "1.0.1"));
-        assert!(given_to("BOGDY_SHADER_PACK_101", "1.2.0"));
-        assert!(given_to("BOGDY_NV_FEED_QUEUES", "1.0.0"));
-        assert!(given_to("BOGDY_SOMETHING_ELSE", "1.0.0"));
+        assert!(!given_to("SUSPECT_SHADER_PACK_101", "1.0.0"));
+        assert!(!given_to("SUSPECT_COMPACT_TIGHT", "1.0.0-beta.2"));
+        assert!(given_to("SUSPECT_SHADER_PACK_101", "1.0.1"));
+        assert!(given_to("SUSPECT_SHADER_PACK_101", "1.2.0"));
+        assert!(given_to("SUSPECT_NV_FEED_QUEUES", "1.0.0"));
+        assert!(given_to("SUSPECT_SOMETHING_ELSE", "1.0.0"));
+    }
+
+    /// The launcher is shown as v1.1; tools order it as 1.1.0, newer than every 1.0.x and the 1.1.0-beta.
+    #[test]
+    fn the_shown_version_is_the_packages() {
+        assert_eq!((crate::LABEL, crate::VERSION), ("v1.1", "1.1.0"));
+        assert!(version_key(crate::VERSION) > version_key("1.0.1"));
+        assert!(version_key(crate::VERSION) > version_key("1.1.0-beta"));
+        assert!(version_key(crate::VERSION) < version_key("1.1.1"));
+    }
+
+    /// Engines before 1.1 get the same switches under their former names; 1.1 and later the new ones.
+    #[test]
+    fn older_engines_get_the_former_switch_names() {
+        assert!(!names_switches_suspect("1.0.1"));
+        assert!(!names_switches_suspect("1.0.1-local-283ec7ed"));
+        assert!(names_switches_suspect("1.1.0-beta"));
+        assert!(names_switches_suspect("1.1.0"));
+        assert!(names_switches_suspect("1.2.0-beta.1"));
+        assert_eq!(former_name("SUSPECT_DSTORAGE_WORKERS"), concat!("BOG", "DY_DSTORAGE_WORKERS"));
+        assert_eq!(former_name("VICTORY_SUSPECT_HOME"), "VICTORY_SUSPECT_HOME");
+        assert_eq!(current_name(concat!("BOG", "DY_NV_HOLD_FREED_VIEWS")), "SUSPECT_NV_HOLD_FREED_VIEWS");
+        assert_eq!(current_name("VODKA_BATCH_DETILE"), "SUSPECT_BATCH_DETILE");
+        assert_eq!(current_name("SUSPECT_SDL"), "SUSPECT_SDL");
+        let old = Start { former_names: true, ..Start::default() };
+        assert_eq!(old.name_for_engine("SUSPECT_GAME_DIR"), concat!("BOG", "DY_GAME_DIR"));
+        assert_eq!(old.name_for_engine("VICTORY_F10_START"), "VICTORY_F10_START");
+        assert_eq!(Start::default().name_for_engine("SUSPECT_GAME_DIR"), "SUSPECT_GAME_DIR");
+    }
+
+    /// The preparation key of an engine before 1.1 is the one it had with a launcher before 1.1
+    /// (the same names hashed): updating the launcher does not prepare that engine again.
+    #[test]
+    fn an_older_engine_keeps_its_preparation_key() {
+        let env = |p: &str| [("GAME_DIR", "G:\\game"), ("COMPACT_TIGHT", "1"), ("SHADER_PACK_101", "1")]
+            .iter()
+            .map(|(k, v)| (format!("{p}{k}"), v.to_string()))
+            .collect::<BTreeMap<_, _>>();
+        let before = Start { exe_sha256: "e".repeat(64), console: "series-x", env: env(concat!("BOG", "DY_")), ..Start::default() };
+        let now = Start { former_names: true, env: env("SUSPECT_"), ..before.clone() };
+        // A launcher before 1.1 hashed its own names with its own list, which named them the old way.
+        let mut h = sha2::Sha256::new();
+        use sha2::Digest;
+        h.update(before.exe_sha256.as_bytes());
+        h.update(before.console.as_bytes());
+        for (k, v) in &before.env {
+            if k.ends_with("GAME_DIR") || k.ends_with("SHADER_PACK_101") {
+                h.update(format!("\n{k}={v}").as_bytes());
+            }
+        }
+        assert_eq!(prepare_key(&now), hex::encode(h.finalize())[..32].to_string());
     }
 
     /// A translator switch makes a start another preparation; none set, the key is what it was.
@@ -1272,11 +1403,11 @@ mod tests {
             env: env.iter().map(|&(k, v)| (k.to_string(), v.to_string())).collect(),
             ..Start::default()
         };
-        let plain = prepare_key(&start(&[("BOGDY_GAME_DIR", "G:\\game")]));
-        assert_eq!(plain, prepare_key(&start(&[("BOGDY_GAME_DIR", "G:\\game"), ("BOGDY_COMPACT_TIGHT", "1")])));
-        let pack = prepare_key(&start(&[("BOGDY_GAME_DIR", "G:\\game"), ("BOGDY_SHADER_PACK_101", "1")]));
+        let plain = prepare_key(&start(&[("SUSPECT_GAME_DIR", "G:\\game")]));
+        assert_eq!(plain, prepare_key(&start(&[("SUSPECT_GAME_DIR", "G:\\game"), ("SUSPECT_COMPACT_TIGHT", "1")])));
+        let pack = prepare_key(&start(&[("SUSPECT_GAME_DIR", "G:\\game"), ("SUSPECT_SHADER_PACK_101", "1")]));
         assert_ne!(plain, pack);
-        assert_ne!(pack, prepare_key(&start(&[("BOGDY_GAME_DIR", "G:\\game"), ("BOGDY_LDS_JOIN", "1")])));
+        assert_ne!(pack, prepare_key(&start(&[("SUSPECT_GAME_DIR", "G:\\game"), ("SUSPECT_LDS_JOIN", "1")])));
     }
 
     /// Every switch offered is one the engine reads.
@@ -1284,7 +1415,7 @@ mod tests {
     fn should_offer_only_switches_the_engine_has() {
         let list = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine/scripts/engine-switches.txt");
         let Ok(list) = std::fs::read_to_string(list) else { return };
-        for k in EXPERIMENTS.iter().map(|e| e.key).chain(["BOGDY_NV_VRAM_GUARD", "BOGDY_FRAME_TIMES", "BOGDY_VRAM_TARGET_PCT", "BOGDY_KEPT_MIPS_MB", "BOGDY_INFLATE_CACHE_MB", "BOGDY_ADAPTER", crate::unlocker::ENV]) {
+        for k in EXPERIMENTS.iter().map(|e| e.key).chain(["SUSPECT_NV_VRAM_GUARD", "SUSPECT_FRAME_TIMES", "SUSPECT_VRAM_TARGET_PCT", "SUSPECT_KEPT_MIPS_MB", "SUSPECT_INFLATE_CACHE_MB", "SUSPECT_ADAPTER", crate::unlocker::ENV]) {
             assert!(list.lines().any(|l| l.trim() == k), "{k}");
         }
     }

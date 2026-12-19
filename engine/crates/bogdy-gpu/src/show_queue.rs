@@ -1,5 +1,5 @@
 //! A queue of its own for the presents of the layer's FSR frame generation
-//! (`BOGDY_FG_SHOW_QUEUE`; off unless `1`). Ported code: see NOTICE.md.
+//! (`SUSPECT_FG_SHOW_QUEUE`; off unless `1`). Ported code: see NOTICE.md.
 //!
 //! A swap chain's presents run in order on the queue it is made on. On the
 //! graphics queue a picture of ours that the pacer presents on time still waits
@@ -88,10 +88,10 @@ pub(crate) enum On {
 
 static SWAP_CHAIN: AtomicU8 = AtomicU8::new(On::Another as u8);
 
-/// `BOGDY_FG_SHOW_QUEUE`, read once: on only with `1`, `on`, `true` or `yes`.
+/// `SUSPECT_FG_SHOW_QUEUE`, read once: on only with `1`, `on`, `true` or `yes`.
 pub(crate) fn asked() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| says(bogdy_core::switches::var("BOGDY_FG_SHOW_QUEUE").as_deref()))
+    *ON.get_or_init(|| says(bogdy_core::switches::var("SUSPECT_FG_SHOW_QUEUE").as_deref()))
 }
 
 /// What a value of the switch says (unset or unknown: off, the default).
@@ -115,7 +115,7 @@ pub(crate) fn give_up(why: &windows::core::Error) {
     GIVEN_UP.store(true, Relaxed);
     tracing::warn!(
         error = %why,
-        "frame generation: no swap chain on the presents' own queue (BOGDY_FG_SHOW_QUEUE); they stay on the graphics queue"
+        "frame generation: no swap chain on the presents' own queue (SUSPECT_FG_SHOW_QUEUE); they stay on the graphics queue"
     );
 }
 
@@ -136,7 +136,7 @@ pub(crate) fn for_swap_chain(device: &ID3D12Device, plain_swap_chain: bool) -> O
         Err(e) => {
             tracing::warn!(
                 error = %e,
-                "frame generation: no queue of its own for the presents (BOGDY_FG_SHOW_QUEUE); they stay on the graphics queue"
+                "frame generation: no queue of its own for the presents (SUSPECT_FG_SHOW_QUEUE); they stay on the graphics queue"
             );
             None
         }
@@ -171,7 +171,7 @@ fn make(device: &ID3D12Device) -> windows::core::Result<ShowQueue> {
 pub(crate) fn swap_chain_made(on: On) {
     SWAP_CHAIN.store(on as u8, Relaxed);
     tracing::info!(
-        "frame pacing: BOGDY_FG_SHOW_QUEUE={} BOGDY_FG_SHOWN_METER={} {}; the window's swap chain is on {}",
+        "frame pacing: SUSPECT_FG_SHOW_QUEUE={} SUSPECT_FG_SHOWN_METER={} {}; the window's swap chain is on {}",
         if asked() { "on" } else { "off" },
         if crate::dlssfg::shown_meter_said() { "on" } else { "off" },
         crate::reflex::switches_said(),
@@ -488,7 +488,7 @@ mod tests {
             "crate::show_queue::turn()",
             "GetCurrentBackBufferIndex()",
             "self.run_shown(host, turn, made, record)",
-            "self.present(turn)",
+            "self.present(turn, shown)",
         ]);
         in_order("a list of ours on the presents' queue", body(&fg, "    fn run_shown(", "\n    }\n"), &[
             "turn.run(list, (fence, made), shown, value)",

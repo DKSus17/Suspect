@@ -4,7 +4,7 @@
 //! An add-on counts as installed only when its own package is there: a folder of the player's
 //! game files with its own `MicrosoftGame.config` whose `Game/StoreId` is the add-on's store id.
 //! The base game's files never count, whatever content they carry, and nothing is unlocked from
-//! them. Only those found go to the engine (`BOGDY_OWNED`, `engine/crates/bogdy-hle/src/modules/
+//! them. Only those found go to the engine (`SUSPECT_OWNED`, `engine/crates/bogdy-hle/src/modules/
 //! xstore.rs`), whose offline store then answers their licence as owned.
 //!
 //! This is not a licence check. The game runs without the store, so nothing here or in the engine
@@ -117,7 +117,7 @@ pub fn look(game_dir: &Path) -> Vec<Found> {
         .collect()
 }
 
-/// The store ids of the add-ons found, for `BOGDY_OWNED` (`None`: none).
+/// The store ids of the add-ons found, for `SUSPECT_OWNED` (`None`: none).
 pub fn owned(found: &[Found]) -> Option<String> {
     let ids: Vec<&str> = found.iter().filter(|f| f.state == "installed").filter_map(|f| KNOWN.iter().find(|k| k.0 == f.key)?.1).collect();
     (!ids.is_empty()).then(|| ids.join(","))
@@ -202,6 +202,6 @@ mod tests {
     fn should_use_the_store_id_the_engine_names() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine/crates/bogdy-hle/src/modules/xstore.rs");
         let Ok(engine) = std::fs::read_to_string(path) else { return };
-        assert!(engine.contains("`9PN4LLBR8RCH`, the Ultimate Edition Upgrade") && engine.contains("std::env::var(\"BOGDY_OWNED\")"));
+        assert!(engine.contains("`9PN4LLBR8RCH`, the Ultimate Edition Upgrade") && engine.contains("std::env::var(\"SUSPECT_OWNED\")"));
     }
 }

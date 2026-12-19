@@ -248,6 +248,7 @@ pub extern "C" fn exit(code: i32) -> ! {
     super::lifecycle::drain_saves();
     super::gameinput::shutdown();
     bogdy_gpu::pipeline::save_pipeline_cache();
+    bogdy_gpu::dlss::nr::clean_exit(code as u32);
     host::exit(code)
 }
 
@@ -352,6 +353,8 @@ pub extern "system" fn TerminateProcess(process: *mut c_void, code: u32) -> i32 
         tracing::info!(code, from = %host::callers(), "title: terminates the process");
         super::lifecycle::drain_saves();
         super::gameinput::shutdown();
+        bogdy_gpu::dlss::nr::clean_exit(code);
+        bogdy_core::logging::shutdown();
     }
     host::terminate_process(process, code)
 }
@@ -484,7 +487,7 @@ pub extern "C" fn _register_thread_local_exe_atexit_callback(_callback: usize) {
 const ERROR_MOD_NOT_FOUND: u32 = 126;
 const ERROR_PROC_NOT_FOUND: u32 = 127;
 
-/// Validates a BCP-47 locale override from `BOGDY_GAME_LANGUAGE` (e.g. `"es-MX"`,
+/// Validates a BCP-47 locale override from `SUSPECT_GAME_LANGUAGE` (e.g. `"es-MX"`,
 /// `"zh-CN"`, `"fr-FR"`). Returns `None` for empty / `"auto"` / `"default"` / `"system"`.
 fn parse_game_language(raw: Option<&str>) -> Option<String> {
     let tag = raw?.trim();
@@ -502,18 +505,18 @@ fn parse_game_language(raw: Option<&str>) -> Option<String> {
     {
         Some(tag.replace('_', "-"))
     } else {
-        tracing::warn!(value = tag, "BOGDY_GAME_LANGUAGE: invalid locale tag, ignoring");
+        tracing::warn!(value = tag, "SUSPECT_GAME_LANGUAGE: invalid locale tag, ignoring");
         None
     }
 }
 
-/// Configured in-game language override from `BOGDY_GAME_LANGUAGE`, if any.
+/// Configured in-game language override from `SUSPECT_GAME_LANGUAGE`, if any.
 pub(crate) fn game_language_override() -> Option<&'static str> {
     static LANG: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
     LANG.get_or_init(|| {
-        let parsed = parse_game_language(std::env::var("BOGDY_GAME_LANGUAGE").ok().as_deref());
+        let parsed = parse_game_language(std::env::var("SUSPECT_GAME_LANGUAGE").ok().as_deref());
         if let Some(ref locale) = parsed {
-            tracing::info!(locale = %locale, "game language: overriding system locale (BOGDY_GAME_LANGUAGE)");
+            tracing::info!(locale = %locale, "game language: overriding system locale (SUSPECT_GAME_LANGUAGE)");
         }
         parsed
     })
@@ -536,7 +539,7 @@ fn write_locale_wide(locale: &str, out: *mut u16, cap: i32) -> i32 {
 
 /// `int GetUserDefaultLocaleName(LPWSTR lpLocaleName, int cchLocaleName)`:
 /// GTA VI calls this at startup (followed by `LocaleNameToLCID`) to choose its
-/// in-game text/subtitle language. Overrides with `BOGDY_GAME_LANGUAGE` when set.
+/// in-game text/subtitle language. Overrides with `SUSPECT_GAME_LANGUAGE` when set.
 pub extern "system" fn GetUserDefaultLocaleName(out: *mut u16, cap: i32) -> i32 {
     if let Some(locale) = game_language_override() {
         let written = write_locale_wide(locale, out, cap);

@@ -1,4 +1,4 @@
-//! Cheap diagnostics for a submission that waits long (`BOGDY_THIN_SLOW_MS`,
+//! Cheap diagnostics for a submission that waits long (`SUSPECT_THIN_SLOW_MS`,
 //! 30 by default, 0 turns it off). A line says what the title's submitting
 //! thread did (inline work, sleeping), how the batch was split (words of the
 //! largest list against the total), which thread finished last and how much of
@@ -14,11 +14,11 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
-/// `BOGDY_THIN_SLOW_MS` in microseconds (0: off).
+/// `SUSPECT_THIN_SLOW_MS` in microseconds (0: off).
 pub(super) fn threshold_us() -> u64 {
     static US: OnceLock<u64> = OnceLock::new();
     *US.get_or_init(|| {
-        std::env::var("BOGDY_THIN_SLOW_MS")
+        std::env::var("SUSPECT_THIN_SLOW_MS")
             .ok()
             .and_then(|raw| raw.trim().parse::<u64>().ok())
             .unwrap_or(0)
@@ -236,6 +236,6 @@ pub(super) fn report(snap: &Snapshot, wait: &Wait, slots: &[Option<Arc<Recording
         slow_so_far = count,
         slow_ms_so_far = total_us / 1000,
         not_logged = skipped,
-        "deferred lists: slow submission (BOGDY_THIN_SLOW_MS; last_by = worker slot that finished last or inline; last_cpu_us far below last_ran_us: that thread was blocked or not scheduled)"
+        "deferred lists: slow submission (SUSPECT_THIN_SLOW_MS; last_by = worker slot that finished last or inline; last_cpu_us far below last_ran_us: that thread was blocked or not scheduled)"
     );
 }

@@ -252,18 +252,21 @@ pub(crate) fn create(desc: *const u8) -> (Context, u32) {
         (Context { runtime: None }, if result == ffx::OK { ffx::ERROR } else { result })
     };
     let Some(api) = ffx::api() else { return refused("no FidelityFX runtime", ffx::ERROR) };
+    if ffx::device_removed() {
+        return refused("the host device is removed", ffx::ERROR);
+    }
     let Some(mut backend) = ffx::backend() else { return refused("no host device", ffx::ERROR) };
     let version = title_version(desc);
     let mut version_desc = UpscaleVersion { header: Header::new(ffx::CREATE_UPSCALE_VERSION), version: version.unwrap_or(0) };
     // Read at every context the title makes (start and frame resets).
     let offered = ffx::versions(ffx::CREATE_UPSCALE);
-    let asked = bogdy_core::switches::var("BOGDY_FSR_VERSION")
+    let asked = bogdy_core::switches::var("SUSPECT_FSR_VERSION")
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("auto"))
         .and_then(|want| {
             let found = offered.iter().find(|(_, name)| name == &want || name.starts_with(&format!("{want}.")));
             match found {
-                Some((id, name)) => tracing::info!(requested = %want, selected = %name, id = format_args!("{id:#x}"), "FSR: overriding upscaler version (BOGDY_FSR_VERSION)"),
+                Some((id, name)) => tracing::info!(requested = %want, selected = %name, id = format_args!("{id:#x}"), "FSR: overriding upscaler version (SUSPECT_FSR_VERSION)"),
                 None => tracing::info!(requested = %want, "FSR: this card does not offer that upscaler version; the runtime's own pick"),
             }
             found.map(|(id, _)| *id)
@@ -374,7 +377,10 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
         ran = true;
         // A refused context can still receive dispatches. Resolve the list
         // first so its miss is attached to the correct deferred recording.
-        let (Some(api), Some(runtime)) = (ffx::api(), ctx.runtime.as_ref()) else {
+        // Match frame generation's device-loss guard. Keep the miss on this
+        // list and skip resource transitions as well as the SDK dispatch.
+        let api = ffx::api().filter(|_| !ffx::device_removed());
+        let (Some(api), Some(runtime)) = (api, ctx.runtime.as_ref()) else {
             if let Some(runtime) = &ctx.runtime {
                 runtime.missed();
             }

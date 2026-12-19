@@ -628,7 +628,7 @@ fn water_taps_are_keyed_only_for_the_resolve() {
     }
     let mut actual = Feed(blake3::Hasher::new());
     assert!(feed_code(&mut actual, len, WATER));
-    let on = std::env::var("BOGDY_WATER_TAPS").ok().as_deref() == Some("1");
+    let on = std::env::var("SUSPECT_WATER_TAPS").ok().as_deref() == Some("1");
     assert_eq!(actual.0.finalize(), digest(len, WATER, on));
 }
 

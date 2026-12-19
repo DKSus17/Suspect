@@ -1,5 +1,5 @@
 //! The root signatures of the title's host pipelines made in the same order
-//! in every run (`BOGDY_ROOT_ORDER`, on by default).
+//! in every run (`SUSPECT_ROOT_ORDER`, on by default).
 //!
 //! After larpcity/larp "More Better" `larp-gpu/src/pipeline/roots.rs`
 //! (v0.7.0-experimental, 862f596; there since v0.6.2, GPL-3.0): what the
@@ -54,11 +54,11 @@ unsafe impl Send for Roots {}
 
 static ROOTS: Mutex<Option<Roots>> = Mutex::new(None);
 
-/// `BOGDY_ROOT_ORDER`: on unless `0`. `0` makes each where the run meets it
+/// `SUSPECT_ROOT_ORDER`: on unless `0`. `0` makes each where the run meets it
 /// first, as in 1.0.0.
 pub(crate) fn on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| on_from(bogdy_core::switches::var("BOGDY_ROOT_ORDER").as_deref()))
+    *ON.get_or_init(|| on_from(bogdy_core::switches::var("SUSPECT_ROOT_ORDER").as_deref()))
 }
 
 fn on_from(value: Option<&str>) -> bool {
@@ -142,7 +142,7 @@ fn listed(device: &ID3D12Device, at: usize) -> Roots {
         refused,
         started_over = over,
         "host root signatures: those of earlier runs made again, in the order they were first made (the driver's shader \
-         cache has a pipeline by them; BOGDY_ROOT_ORDER); the run keeps each and lists what it meets new"
+         cache has a pipeline by them; SUSPECT_ROOT_ORDER); the run keeps each and lists what it meets new"
     );
     Roots { device: at, made, list: kept.ok().map(|()| path) }
 }

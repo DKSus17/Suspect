@@ -1,5 +1,5 @@
 //! A small crash dump beside the crash log, written from the
-//! unhandled-exception report (`BOGDY_CRASH_MINIDUMP`, on unless `0`/`off`).
+//! unhandled-exception report (`SUSPECT_CRASH_MINIDUMP`, on unless `0`/`off`).
 //!
 //! Only what a stack trace needs: the thread list with their registers and
 //! stacks cut to the frame pointers (`MiniDumpFilterMemory`), the module list
@@ -30,7 +30,7 @@ pub(crate) const MAX_BYTES: u64 = 24 << 20;
 pub(crate) const DUMP_TYPE: MINIDUMP_TYPE =
     MiniDumpNormal | MiniDumpFilterMemory | MiniDumpFilterModulePaths | MiniDumpWithoutOptionalData;
 
-/// Whether `value` of `BOGDY_CRASH_MINIDUMP` leaves the dump on: unset or
+/// Whether `value` of `SUSPECT_CRASH_MINIDUMP` leaves the dump on: unset or
 /// anything but `0` / `off`.
 pub(crate) fn switch_on(value: Option<&str>) -> bool {
     value.map(str::trim).is_none_or(|v| v != "0" && !v.eq_ignore_ascii_case("off"))
@@ -38,7 +38,7 @@ pub(crate) fn switch_on(value: Option<&str>) -> bool {
 
 fn enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| switch_on(std::env::var("BOGDY_CRASH_MINIDUMP").ok().as_deref()))
+    *ON.get_or_init(|| switch_on(std::env::var("SUSPECT_CRASH_MINIDUMP").ok().as_deref()))
 }
 
 /// Whether `size` bytes of dump are kept.
@@ -117,7 +117,7 @@ pub(crate) unsafe fn for_unhandled(log: &Path, info: *const EXCEPTION_POINTERS) 
     .unwrap_or_else(|| Err(format!("no answer in {} s or the dump thread failed; going on without a dump", WAIT_LIMIT.as_secs())));
     Some(match result {
         Ok(size) => format!(
-            "  minimal dump: {} ({} KiB; stacks cut to their frame pointers, module paths cut to file names; BOGDY_CRASH_MINIDUMP=0 skips it)",
+            "  minimal dump: {} ({} KiB; stacks cut to their frame pointers, module paths cut to file names; SUSPECT_CRASH_MINIDUMP=0 skips it)",
             path.file_name().and_then(|n| n.to_str()).unwrap_or("crash.dmp"),
             size.div_ceil(1024)
         ),

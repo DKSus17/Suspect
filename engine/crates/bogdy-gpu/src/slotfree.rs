@@ -192,11 +192,11 @@ impl Holds {
 static WAITING: std::sync::LazyLock<Holds> = std::sync::LazyLock::new(Holds::default);
 
 fn track_holds() -> bool {
-    cfg!(feature = "diagnostics") || holds_freed()
+    cfg!(feature = "diagnostics") || holds_freed() || crate::vendor::policy().radeon_descriptor_holds
 }
 
 /// Whether a freed slot's host descriptor is held until the pool has the
-/// slot back: with `BOGDY_NV_HOLD_FREED_VIEWS=1` (experimental; `crate::nvonly`).
+/// slot back: with `SUSPECT_NV_HOLD_FREED_VIEWS=1` (experimental; `crate::nvonly`).
 pub(crate) fn holds_freed() -> bool {
     crate::nvonly::hold_freed_views()
 }

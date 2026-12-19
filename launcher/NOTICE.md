@@ -4,23 +4,38 @@ VIctory Suspect, NVIDIA Edition, is developed by Suspect. Launcher and engine ar
 Bogdy (GPL-3.0-or-later). The credits below are the original's and are kept as they were; some name
 parts this edition does not have.
 
-The launcher is GPL-3.0-or-later. It ships no third-party binaries; the files below are fetched from
-their publishers when needed, each checked against a pinned SHA-256 (or, for the Visual C++ runtime,
-Microsoft's Authenticode signature), and stay under their own licences.
+The launcher is GPL-3.0-or-later. It is a single program, its own code and the Rust libraries compiled into
+it (their licences come with each release), with no third-party binaries beside it. The files below come in
+the engine's package or from the player, and stay under their own licences.
 
-## Runtimes fetched for the game
+## In the engine's package
+
+The launcher downloads the engine's package (`VIctory-Suspect-v<version>.zip`) from VIctory Suspect's own
+releases and checks its SHA-256, or the player adds it from a local ZIP. Its third-party runtimes were each
+checked against a pinned SHA-256 when it was made (its `licenses\THIRD-PARTY.txt` lists them):
 
 - Microsoft DirectX Agility SDK 1.620.2 (`D3D12Core.dll`), NuGet `Microsoft.Direct3D.D3D12` — Microsoft licence.
-- Microsoft Visual C++ Redistributable x64 (`vc_redist.x64.exe`) — Microsoft licence.
 - AMD FidelityFX SDK 2.4.0 signed binaries (FSR) — AMD licence (redistribution in binary form with its notice).
 - SDL 3.4.22 (`SDL3.dll`) — zlib licence.
+
+It also holds the mod menu (below).
+
+## Not included
+
 - NVIDIA Streamline 2.14.16 — MIT; NVIDIA DLSS, DLSS Ray Reconstruction, DLSS Frame Generation and Reflex
-  libraries — NVIDIA RTX SDKs licence (shown before the download). Fetched only for NVIDIA cards.
+  libraries — NVIDIA RTX SDKs licence. The player gives the launcher NVIDIA's own files (the Streamline SDK
+  ZIP from NVIDIA's page, or another installation); it checks them against pinned SHA-256s and downloads
+  nothing of NVIDIA's.
+- Microsoft Visual C++ Redistributable x64 — Microsoft licence. The launcher checks that it is installed and
+  says how to install it from Microsoft.
 
 ## Mod menu (optional, F2)
 
-The launcher brings it inside and puts it in the player's `mods` folder when it is turned on, with the
-licence texts in `mods\BogdyMenu\licenses`.
+It comes in the engine's package as `mods\BogdyMenu-<version>-suspect.zip`, with its SHA-256 beside it and
+its licence texts in `licenses\mod-menu`; it is never downloaded on its own. The launcher takes it from the
+engine version that plays (or from another installed one), checks it against that SHA-256 and puts it in
+the player's `mods` folder while it is on (it is, unless the player turns it off), with the licence texts in
+`mods\BogdyMenu\licenses`.
 
 - Bogdy Menu 1.0.0 by ByBogdy (https://git.victorybogdy.com/victory-bogdy/bogdy-menu) — MIT. Based on Kerosene
   by ACDevkit (MIT, © 2026 the Kerosene authors). This is a build modified by VIctory Suspect so that it knows

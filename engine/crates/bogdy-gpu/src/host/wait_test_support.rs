@@ -137,7 +137,7 @@ fn transfer_word(host: &Host, heap: D3D12_HEAP_TYPE, state: D3D12_RESOURCE_STATE
     buffer.unwrap()
 }
 
-// Run this exact test in separate processes with BOGDY_TILES_AFTER_COPIES
+// Run this exact test in separate processes with SUSPECT_TILES_AFTER_COPIES
 // unset, 0 and 1. The host caches that policy on first use.
 #[cfg(windows)]
 #[test]
@@ -149,11 +149,12 @@ fn sparse_idle_geometry_unmap_orders_later_copy() {
     let host = host().expect("a D3D12 device with enhanced barriers");
     let desc = unsafe { host.adapter.as_ref().unwrap().GetDesc1() }.unwrap();
     assert!(hardware_adapter(&desc), "requires a hardware adapter");
-    let setting = std::env::var("BOGDY_TILES_AFTER_COPIES").ok();
+    let setting = std::env::var("SUSPECT_TILES_AFTER_COPIES").ok();
     let ordered = match setting.as_deref().map(str::trim) {
-        None | Some("0") => false,
+        None => crate::vendor::Vendor::from(desc.VendorId) == crate::vendor::Vendor::Amd,
+        Some("0") => false,
         Some("1") => true,
-        _ => panic!("unset BOGDY_TILES_AFTER_COPIES or use 0 or 1"),
+        _ => panic!("unset SUSPECT_TILES_AFTER_COPIES or use 0 or 1"),
     };
     println!(
         "D3D12 adapter: {}, override={setting:?}, ordered={ordered}",

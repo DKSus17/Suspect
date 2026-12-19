@@ -1,5 +1,5 @@
 //! AMD's frame generation swap chain for FSR frame generation
-//! (`BOGDY_FSR_FG_PROXY=1` only): see [`crate::fsrfg`]'s module
+//! (`SUSPECT_FSR_FG_PROXY=1` only): see [`crate::fsrfg`]'s module
 //! comment. Approach adapted from GPL-3.0 projects credited in NOTICE.md.
 
 use std::ffi::c_void;
@@ -79,7 +79,7 @@ const KEY_FRAME_PACING_TUNING: u64 = 2;
 /// `FFX_FRAMEGENERATION_SWAPCHAIN_DX12_VERSION` (4.0.0).
 const SWAP_CHAIN_VERSION: u32 = 4 << 22;
 
-/// What `BOGDY_FSR_FG_PROXY` says: `1` on, `0` off, else (unset) the default.
+/// What `SUSPECT_FSR_FG_PROXY` says: `1` on, `0` off, else (unset) the default.
 fn proxy_switch(value: Option<&str>) -> Option<bool> {
     match value.map(str::trim) {
         Some("1" | "on") => Some(true),
@@ -94,15 +94,15 @@ fn fg4_offered() -> bool {
     *FOUR.get_or_init(|| ffx::versions(ffx::CREATE_FRAMEGENERATION).iter().any(|(_, name)| name.starts_with('4')))
 }
 
-/// Whether FidelityFX's swap chain is wanted: only with `BOGDY_FSR_FG_PROXY=1`.
+/// Whether FidelityFX's swap chain is wanted: only with `SUSPECT_FSR_FG_PROXY=1`.
 /// Otherwise the layer's own pacer shows the pictures.
 pub(crate) fn proxy_asked() -> bool {
     static ASKED: OnceLock<bool> = OnceLock::new();
     if let Some(asked) = ASKED.get() {
         return *asked;
     }
-    let asked = proxy_switch(bogdy_core::switches::var("BOGDY_FSR_FG_PROXY").as_deref()) == Some(true);
-    tracing::info!(on = asked, "FSR frame generation: FidelityFX's swap chain (BOGDY_FSR_FG_PROXY)");
+    let asked = proxy_switch(bogdy_core::switches::var("SUSPECT_FSR_FG_PROXY").as_deref()) == Some(true);
+    tracing::info!(on = asked, "FSR frame generation: FidelityFX's swap chain (SUSPECT_FSR_FG_PROXY)");
     *ASKED.get_or_init(|| asked)
 }
 
@@ -168,10 +168,10 @@ pub(crate) fn wrap(swap_chain: IDXGISwapChain3, queue: &ID3D12CommandQueue) -> R
     back.cast::<IDXGISwapChain3>().map_err(|_| None)
 }
 
-/// `BOGDY_FSR_FG_PACING_TUNING=1` (opt-in): hybrid spin and a fence wait in
+/// `SUSPECT_FSR_FG_PACING_TUNING=1` (opt-in): hybrid spin and a fence wait in
 /// AMD's pacing thread instead of a busy spin.
 fn tune_pacing(api: &ffx::Api, swap: &mut ffx::Context) {
-    if !bogdy_core::switches::var("BOGDY_FSR_FG_PACING_TUNING").is_some_and(|v| matches!(v.trim(), "1" | "on")) {
+    if !bogdy_core::switches::var("SUSPECT_FSR_FG_PACING_TUNING").is_some_and(|v| matches!(v.trim(), "1" | "on")) {
         return;
     }
     let mut tuning = PacingTuning {
@@ -189,7 +189,7 @@ fn tune_pacing(api: &ffx::Api, swap: &mut ffx::Context) {
     };
     // SAFETY: the swap chain's context; the description lives through the call.
     let result = unsafe { (api.configure)(swap, &desc.header) };
-    tracing::info!(result, "FSR frame generation: AMD's swap chain pacing tuning (BOGDY_FSR_FG_PACING_TUNING=1)");
+    tracing::info!(result, "FSR frame generation: AMD's swap chain pacing tuning (SUSPECT_FSR_FG_PACING_TUNING=1)");
 }
 
 /// Waits until AMD's swap chain has presented everything it was given.

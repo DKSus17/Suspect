@@ -1,6 +1,6 @@
 //! The title's SysDependency job workers' sleep and wake, as LARP More
 //! Better v0.7.0 changed them (`LARP_JOB_FUTEX` and the switches around it,
-//! on there; credits in NOTICE.md), behind `BOGDY_JOB_FUTEX` (on; `0` = the
+//! on there; credits in NOTICE.md), behind `SUSPECT_JOB_FUTEX` (on; `0` = the
 //! title's own, as in 1.0.0).
 //!
 //! The title's wake claims a sleeping worker's slot (its awake word 0 to 1)
@@ -8,20 +8,20 @@
 //! limit. Here:
 //!
 //! - the wake claims only as many sleepers as the work asked for minus the
-//!   workers already awake, after a full fence (`BOGDY_SYSDEP_EXACT_WAKE`,
+//!   workers already awake, after a full fence (`SUSPECT_SYSDEP_EXACT_WAKE`,
 //!   on; a pool of more than 64 slots keeps the title's scan), and tells
 //!   each claimed worker through an event of ours or its awake word;
 //! - the worker spins briefly on its awake word (16 times; with
-//!   `BOGDY_PHASE_AWARE_SPIN`, 128 in the update half and none in the render
+//!   `SUSPECT_PHASE_AWARE_SPIN`, 128 in the update half and none in the render
 //!   half, once the render phases are tracked), then sleeps on an event of
-//!   ours (`BOGDY_SYSDEP_WAIT_MODE`, `event` by default) or on its awake
+//!   ours (`SUSPECT_SYSDEP_WAIT_MODE`, `event` by default) or on its awake
 //!   word (`WaitOnAddress`), at most 50 ms at a time;
 //! - before it sleeps, a worker whose pool is linked to another looks for a
-//!   job queued there, and stays awake for it (`BOGDY_SYSDEP_LINKED_RECHECK`,
+//!   job queued there, and stays awake for it (`SUSPECT_SYSDEP_LINKED_RECHECK`,
 //!   on);
 //! - opt-in, off as in LMB: a worker woken for queued work the ask does not
-//!   cover (`BOGDY_SYSDEP_QUEUE_WAKE`), and no spin in the render half
-//!   without the phase-aware spin (`BOGDY_SYSDEP_RENDER_PARK`).
+//!   cover (`SUSPECT_SYSDEP_QUEUE_WAKE`), and no spin in the render half
+//!   without the phase-aware spin (`SUSPECT_SYSDEP_RENDER_PARK`).
 //!
 //! No thread's priority changes.
 
@@ -76,31 +76,31 @@ mod win {
     }
 }
 
-/// `BOGDY_JOB_FUTEX` (on).
+/// `SUSPECT_JOB_FUTEX` (on).
 fn job_futex_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| default_on(std::env::var("BOGDY_JOB_FUTEX").ok().as_deref()))
+    *ON.get_or_init(|| default_on(std::env::var("SUSPECT_JOB_FUTEX").ok().as_deref()))
 }
 
-/// `BOGDY_SYSDEP_EXACT_WAKE` (on).
+/// `SUSPECT_SYSDEP_EXACT_WAKE` (on).
 fn exact_wake_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| default_on(std::env::var("BOGDY_SYSDEP_EXACT_WAKE").ok().as_deref()))
+    *ON.get_or_init(|| default_on(std::env::var("SUSPECT_SYSDEP_EXACT_WAKE").ok().as_deref()))
 }
 
-/// `BOGDY_SYSDEP_LINKED_RECHECK` (on).
+/// `SUSPECT_SYSDEP_LINKED_RECHECK` (on).
 fn linked_recheck_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| default_on(std::env::var("BOGDY_SYSDEP_LINKED_RECHECK").ok().as_deref()))
+    *ON.get_or_init(|| default_on(std::env::var("SUSPECT_SYSDEP_LINKED_RECHECK").ok().as_deref()))
 }
 
-/// `BOGDY_PHASE_AWARE_SPIN` (on).
+/// `SUSPECT_PHASE_AWARE_SPIN` (on).
 fn phase_aware_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| default_on(std::env::var("BOGDY_PHASE_AWARE_SPIN").ok().as_deref()))
+    *ON.get_or_init(|| default_on(std::env::var("SUSPECT_PHASE_AWARE_SPIN").ok().as_deref()))
 }
 
-/// `BOGDY_SYSDEP_RENDER_PARK`: only `1` or `on`.
+/// `SUSPECT_SYSDEP_RENDER_PARK`: only `1` or `on`.
 fn parse_render_park(raw: Option<&str>) -> bool {
     raw.is_some_and(|value| {
         let value = value.trim();
@@ -110,10 +110,10 @@ fn parse_render_park(raw: Option<&str>) -> bool {
 
 fn render_park_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| parse_render_park(std::env::var("BOGDY_SYSDEP_RENDER_PARK").ok().as_deref()))
+    *ON.get_or_init(|| parse_render_park(std::env::var("SUSPECT_SYSDEP_RENDER_PARK").ok().as_deref()))
 }
 
-/// `BOGDY_SYSDEP_QUEUE_WAKE`: off unless `1` (one worker), `cap2` or `exact`.
+/// `SUSPECT_SYSDEP_QUEUE_WAKE`: off unless `1` (one worker), `cap2` or `exact`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum QueueWake {
     Off,
@@ -133,7 +133,7 @@ fn parse_queue_wake(raw: Option<&str>) -> QueueWake {
 
 fn queue_wake() -> QueueWake {
     static MODE: OnceLock<QueueWake> = OnceLock::new();
-    *MODE.get_or_init(|| parse_queue_wake(std::env::var("BOGDY_SYSDEP_QUEUE_WAKE").ok().as_deref()))
+    *MODE.get_or_init(|| parse_queue_wake(std::env::var("SUSPECT_SYSDEP_QUEUE_WAKE").ok().as_deref()))
 }
 
 // The render half (`frame_run_render_phases`), process-wide: LMB's
@@ -397,7 +397,7 @@ fn wake_exact_with_stats<'a>(
 }
 
 /// The title's every-slot wake, kept for pools of more than 64 slots and
-/// for `BOGDY_SYSDEP_EXACT_WAKE=0`: as many claims as the ask minus the
+/// for `SUSPECT_SYSDEP_EXACT_WAKE=0`: as many claims as the ask minus the
 /// awake slots.
 fn fallback_wake<'a>(n: usize, ask: i32, event: bool, word: impl Fn(usize) -> &'a AtomicU32, mut notify: impl FnMut(usize)) -> u32 {
     let mut need = i64::from(ask).min(n as i64);
@@ -470,7 +470,7 @@ mod worker_events {
         }
     }
 
-    /// `BOGDY_SYSDEP_WAIT_MODE`: events (empty, `event`, `1`, `on`, `true`,
+    /// `SUSPECT_SYSDEP_WAIT_MODE`: events (empty, `event`, `1`, `on`, `true`,
     /// `yes`) only for this build with the futex and the linked recheck on;
     /// `0`, `off`, `false`, `no`, `address`, `futex`, `default` = waits on
     /// the awake word.
@@ -495,7 +495,7 @@ mod worker_events {
         tracing::warn!(
             value = if value.is_empty() { "event (default)" } else { value },
             reason,
-            "BOGDY_SYSDEP_WAIT_MODE: waits on the awake word instead"
+            "SUSPECT_SYSDEP_WAIT_MODE: waits on the awake word instead"
         );
         false
     }
@@ -525,7 +525,7 @@ mod worker_events {
         static INIT: std::sync::Once = std::sync::Once::new();
         INIT.call_once(|| {
             if requested(
-                std::env::var("BOGDY_SYSDEP_WAIT_MODE").ok().as_deref(),
+                std::env::var("SUSPECT_SYSDEP_WAIT_MODE").ok().as_deref(),
                 known,
                 super::job_futex_enabled(),
                 super::linked_recheck_enabled(),
@@ -818,7 +818,7 @@ mod worker_events {
             let _timed = crate::titlesync::timed_test();
             init(true);
             let event = requested(
-                std::env::var("BOGDY_SYSDEP_WAIT_MODE").ok().as_deref(),
+                std::env::var("SUSPECT_SYSDEP_WAIT_MODE").ok().as_deref(),
                 true,
                 super::super::job_futex_enabled(),
                 super::super::linked_recheck_enabled(),
@@ -857,10 +857,10 @@ mod worker_events {
         // LMB v0.7.0 `startup_wait_mode_defaults_to_event_and_honors_opt_out`.
         #[test]
         fn startup_wait_mode_defaults_to_event_and_honors_opt_out() {
-            const CHILD: &str = "BOGDY_TEST_SYSDEP_WAIT_MODE_CHILD";
+            const CHILD: &str = "SUSPECT_TEST_SYSDEP_WAIT_MODE_CHILD";
             if let Ok(expect) = std::env::var(CHILD) {
                 init(true);
-                assert_eq!(active(), expect == "1", "BOGDY_SYSDEP_WAIT_MODE={:?}", std::env::var("BOGDY_SYSDEP_WAIT_MODE").ok());
+                assert_eq!(active(), expect == "1", "SUSPECT_SYSDEP_WAIT_MODE={:?}", std::env::var("SUSPECT_SYSDEP_WAIT_MODE").ok());
                 return;
             }
             let cases: &[(Option<&str>, &str)] = &[
@@ -876,11 +876,11 @@ mod worker_events {
                 let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
                 cmd.args(["--exact", std::thread::current().name().unwrap()])
                     .env(CHILD, expect)
-                    .env_remove("BOGDY_SYSDEP_WAIT_MODE")
-                    .env_remove("BOGDY_JOB_FUTEX")
-                    .env_remove("BOGDY_SYSDEP_LINKED_RECHECK");
+                    .env_remove("SUSPECT_SYSDEP_WAIT_MODE")
+                    .env_remove("SUSPECT_JOB_FUTEX")
+                    .env_remove("SUSPECT_SYSDEP_LINKED_RECHECK");
                 if let Some(mode) = mode {
-                    cmd.env("BOGDY_SYSDEP_WAIT_MODE", mode);
+                    cmd.env("SUSPECT_SYSDEP_WAIT_MODE", mode);
                 }
                 let out = cmd.output().unwrap();
                 assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed"), "mode={mode:?} out={out:?}");
@@ -971,7 +971,7 @@ fn wait_stub(wait: usize) -> Vec<u8> {
 }
 
 /// Places the wake's detour and the wait's stub for a build that has them,
-/// unless `BOGDY_JOB_FUTEX=0`. Call after `bogdy_hle::joinwake::install`
+/// unless `SUSPECT_JOB_FUTEX=0`. Call after `bogdy_hle::joinwake::install`
 /// (it checks the wake's entry bytes) and before the title runs.
 pub fn install(blake3_hex: &str, base: usize) {
     let Some(s) = bogdy_game::hooks::hooks(blake3_hex).and_then(|h| h.sysdep) else {
@@ -979,7 +979,7 @@ pub fn install(blake3_hex: &str, base: usize) {
         return;
     };
     if !job_futex_enabled() {
-        tracing::info!("SysDependency waits: the title's events (BOGDY_JOB_FUTEX=0)");
+        tracing::info!("SysDependency waits: the title's events (SUSPECT_JOB_FUTEX=0)");
         return;
     }
     let phase_aware = phase_aware_enabled();
@@ -1010,7 +1010,7 @@ pub fn install(blake3_hex: &str, base: usize) {
         render_park,
         queue_wake = ?queue_wake(),
         wait = if worker_events::active() { "event" } else { "address" },
-        "SysDependency waits: placed (BOGDY_JOB_FUTEX); 16 spins until the render phases are tracked"
+        "SysDependency waits: placed (SUSPECT_JOB_FUTEX); 16 spins until the render phases are tracked"
     );
     crate::titlesync::start_report();
 }

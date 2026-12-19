@@ -10,13 +10,13 @@ use crate::policy::ensure_outside_repo;
 
 #[derive(Debug, Default, Clone)]
 pub struct Config {
-    /// The user's dump of the title (`BOGDY_GAME_DIR`).
+    /// The user's dump of the title (`SUSPECT_GAME_DIR`).
     pub game_dir: Option<PathBuf>,
-    /// Root for all derived data (`BOGDY_CACHE_DIR`). Always outside the
+    /// Root for all derived data (`SUSPECT_CACHE_DIR`). Always outside the
     /// repository.
     pub cache_dir: PathBuf,
     /// What titles write and must keep, persistent local storage
-    /// (`BOGDY_DATA_DIR`). Never inside the cache, which may be deleted at
+    /// (`SUSPECT_DATA_DIR`). Never inside the cache, which may be deleted at
     /// any time.
     pub data_dir: PathBuf,
 }
@@ -25,9 +25,9 @@ impl Config {
     /// Loads configuration from the environment.
     pub fn load() -> Result<Self> {
         let env_path = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
-        let cache_dir = env_path("BOGDY_CACHE_DIR").map_or_else(|| default_dir("cache"), Ok)?;
-        let data_dir = env_path("BOGDY_DATA_DIR").map_or_else(|| default_dir("data"), Ok)?;
-        Ok(Config { game_dir: env_path("BOGDY_GAME_DIR"), cache_dir, data_dir })
+        let cache_dir = env_path("SUSPECT_CACHE_DIR").map_or_else(|| default_dir("cache"), Ok)?;
+        let data_dir = env_path("SUSPECT_DATA_DIR").map_or_else(|| default_dir("data"), Ok)?;
+        Ok(Config { game_dir: env_path("SUSPECT_GAME_DIR"), cache_dir, data_dir })
     }
 
     /// Returns `<cache>/<sub>`, creating it, after checking that it is outside the source tree.
@@ -70,7 +70,7 @@ fn default_dir_from(name: &str, var: impl Fn(&str) -> Option<OsString>) -> Resul
         .or_else(|| var("XDG_CACHE_HOME"))
         .map(PathBuf::from)
         .or_else(|| var("HOME").map(|home| PathBuf::from(home).join(".cache")))
-        .context("cannot determine a user directory; set BOGDY_CACHE_DIR and BOGDY_DATA_DIR")?;
+        .context("cannot determine a user directory; set SUSPECT_CACHE_DIR and SUSPECT_DATA_DIR")?;
     Ok(base.join("VIctorySuspect").join(name))
 }
 

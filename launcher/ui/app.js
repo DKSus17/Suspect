@@ -556,7 +556,7 @@ PAGES.nvidia = async () => {
         draw();
       }, profile ? 'primary' : '', { disabled: !b.chosen })),
     // Intel's XeSS is the game menu's choice only, never a row here (`options.rs`): where its files go.
-    // The launcher sets no BOGDY_XESS_PATH, so the engine looks in `xess\` beside its program.
+    // The launcher sets no SUSPECT_XESS_PATH, so the engine looks in `xess\` beside its program.
     panel(say('v_xess'), say('xess_note'), b.chosen && h('p', { class: 'path', style: 'margin-bottom:12px' }, `${b.home}\\versions\\${b.chosen}\\xess`),
       b.chosen && btn(say('open_folder'), () => attempt('open_folder', { which: 'versions' }), 'quiet')))];
 };
@@ -613,7 +613,7 @@ const profileSince = (p) => Object.keys(p.set).map((k) => S.boot.experiments.fin
 const chosenVersion = () => S.boot.engines.find((e) => e.tag === S.boot.chosen)?.version;
 // A benchmark side: its profile's switches, and the others empty, so that one the player chose is not in that run.
 const profileSide = (p) => Object.fromEntries(profileKeys().map((k) => [k, p.set[k] || '']));
-const translates = (p) => 'BOGDY_SHADER_PACK_101' in p.set;
+const translates = (p) => 'SUSPECT_SHADER_PACK_101' in p.set;
 
 function profilePanel() {
   const now = profileNow();
@@ -651,7 +651,7 @@ function benchForm() {
     const B = { name: 'B', set: {}, engine: '' };
     let title = '';
     if (f.what === 'switch') { B.set[f.x] = f.v; title = say(`x_${f.x}`); }
-    if (f.what === 'guard') { A.set.BOGDY_NV_VRAM_GUARD = '0'; B.set.BOGDY_NV_VRAM_GUARD = '1'; title = 'VRAM Guard'; }
+    if (f.what === 'guard') { A.set.SUSPECT_NV_VRAM_GUARD = '0'; B.set.SUSPECT_NV_VRAM_GUARD = '1'; title = 'VRAM Guard'; }
     if (f.what === 'profile' && pa && pb) { A.set = profileSide(pa); B.set = profileSide(pb); title = `${say(`pf_${pa.key}`)} / ${say(`pf_${pb.key}`)}`; }
     if (f.what === 'engine') { A.engine = f.ea || tags[0]?.[0] || ''; B.engine = f.eb || tags[1]?.[0] || ''; title = `${A.engine} / ${B.engine}`; }
     const plan = { name: f.name.trim() || title, route: f.route.trim(), variants: [A, B], order: f.order, cache: f.cache, skip_s: f.skip_s, length_s: f.length_s };
@@ -910,16 +910,19 @@ PAGES.diag = async () => {
 
 // ---- mods ----
 
+/** Bogdy Menu comes with the engine (`mods.rs`): without a version that brings it, it cannot be put in place, and one
+ * an earlier start put there can still be turned off. */
 PAGES.mods = async () => {
-  const { included, own } = S.boot.mods;
+  const { available, placed, own } = S.boot.mods;
+  const there = available || placed;
   const keys = [['F2', 'mk_menu'], ['F3', 'mk_clean'], ['F4', 'mk_ghost'], ['F11', 'mk_noclip'], ['F12', 'mk_first'], [say('mk_home_key'), 'mk_spooner'], ['Tab', 'mk_pin']];
   return [head('mods'), h('div', { class: 'stack' },
-    panel('Bogdy Menu', say(included ? 'mm_about' : 'mm_not_included'), included && [
+    panel('Bogdy Menu', say(available ? 'mm_about' : 'mm_unavailable'), there && [
       toggle('mod_menu', 'mm_switch', 'mm_switch_sub'),
       h('p', { class: 'note', style: 'margin:14px 0' }, say('mm_story')),
       h('dl', { class: 'facts', style: 'max-width:420px' }, keys.map(([key, does]) => [h('dt', null, key), h('dd', null, say(does))]))]),
     panel(say('mo_title'), say('mo_sub'), own.length > 0 && h('p', { class: 'note', style: 'margin-bottom:12px' }, own.join(', ')), btn(say('mo_open'), () => attempt('open_folder', { which: 'mods' }))),
-    included && panel(say('mm_credits'), say('mm_credits_text'), btn(say('mm_licences'), () => attempt('open_folder', { which: 'menu_licences' }), 'quiet')))];
+    there && panel(say('mm_credits'), say('mm_credits_text'), btn(say('mm_licences'), () => attempt('open_folder', { which: 'menu_licences' }), 'quiet')))];
 };
 
 // ---- news, settings, discord ----
@@ -929,7 +932,7 @@ PAGES.news = async () => {
   const news = m?.news || [];
   if (news[0] && cfg().news_seen !== news[0].id) { await save((c) => { c.news_seen = news[0].id; }); nav(); }
   return [head('news'), h('div', { class: 'stack' }, news.map((n) => panel(words(n.title), n.date, h('p', { style: 'white-space:pre-line;max-width:72ch' }, words(n.body)))),
-    panel(`${say('news_local')} ${S.boot.version}`, null, h('ul', { class: 'checks' }, ['news_l1', 'news_l2', 'news_l3', 'news_l4', 'news_l5'].map((k) => h('li', { class: 'ok-c' }, icon(k === 'news_l5' ? 'info' : 'ok'), say(k))))),
+    panel(`${say('news_local')} ${S.boot.label || S.boot.version}`, null, h('ul', { class: 'checks' }, ['news_l1', 'news_l2', 'news_l3', 'news_l4', 'news_l5'].map((k) => h('li', { class: 'ok-c' }, icon(k === 'news_l5' ? 'info' : 'ok'), say(k))))),
     !news.length && h('p', { class: 'note' }, say(S.boot.updates_configured ? 'news_none' : 'news_offline')))];
 };
 
@@ -988,7 +991,7 @@ PAGES.settings = async () => {
         draw();
       }, 'primary')]),
     panel(say('s_folders'), null, h('p', { class: 'path', style: 'margin-bottom:12px' }, b.home), h('div', { class: 'row-flex' }, ['home', 'logs', 'reports'].map((w) => btn(say(`f_${w}`), () => attempt('open_folder', { which: w }))))),
-    panel(say('s_about'), null, ['about_1', 'about_2', 'about_3'].map((k) => h('p', { class: 'sub', style: 'margin-top:8px' }, say(k))), h('p', { class: 'note num', style: 'margin-top:10px' }, `${say('v_launcher')} ${b.version}${b.chosen ? ` · ${say('engine')} ${b.chosen}` : ''}`), h('div', { style: 'margin-top:14px' }, btn(say('about_site'), () => attempt('open_link', { which: 'site' })))))];
+    panel(say('s_about'), null, ['about_1', 'about_2', 'about_3'].map((k) => h('p', { class: 'sub', style: 'margin-top:8px' }, say(k))), h('p', { class: 'note num', style: 'margin-top:10px' }, `${say('v_launcher')} ${b.label || b.version}${b.chosen ? ` · ${say('engine')} ${b.chosen}` : ''}`), h('div', { style: 'margin-top:14px' }, btn(say('about_site'), () => attempt('open_link', { which: 'site' })))))];
 };
 
 PAGES.discord = async () => {

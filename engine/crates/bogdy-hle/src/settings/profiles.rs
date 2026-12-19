@@ -25,13 +25,13 @@ pub(super) fn slot_path(settings: &Path, slot: usize) -> PathBuf {
     settings.with_file_name("profiles").join(format!("personal-{}.ini", slot + 1))
 }
 
-/// `BOGDY_SETTINGS_FROM=stable`: this start takes the last stable settings in
+/// `SUSPECT_SETTINGS_FROM=stable`: this start takes the last stable settings in
 /// place of the file's, which is kept beside them (`settings.before.ini`). The
 /// way back where the game does not start with a change and F10 is out of reach.
 pub(super) fn start_from(settings: &Path) {
-    if std::env::var("BOGDY_SETTINGS_FROM").is_ok_and(|v| v.trim().eq_ignore_ascii_case("stable")) {
+    if std::env::var("SUSPECT_SETTINGS_FROM").is_ok_and(|v| v.trim().eq_ignore_ascii_case("stable")) {
         match restore(settings) {
-            Ok(()) => println!("settings       the last stable settings taken (BOGDY_SETTINGS_FROM); the former ones are in settings.before.ini"),
+            Ok(()) => println!("settings       the last stable settings taken (SUSPECT_SETTINGS_FROM); the former ones are in settings.before.ini"),
             Err(e) => tracing::warn!(%e, "settings: no stable settings to start from, the file is left as it is"),
         }
     }

@@ -1,4 +1,4 @@
-//! `BOGDY_LDS_JOIN` (off by default, [`super::lds_join`]): the two host waves that run one
+//! `SUSPECT_LDS_JOIN` (off by default, [`super::lds_join`]): the two host waves that run one
 //! console wave meet less often around its group memory (LDS). Ported code: see NOTICE.md.
 //!
 //! [`super::lds_left_out`] leaves out a meeting before a read where no write lies since the

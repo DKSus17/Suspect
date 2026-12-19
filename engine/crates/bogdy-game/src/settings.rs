@@ -33,9 +33,11 @@ pub enum Target {
     /// The driver's low latency mode (`bogdy_gpu::reflex`): 0 off, 1 on,
     /// 2 on with boost.
     Reflex,
-    /// Native experimental Frame Warp & Async Reprojection (`bogdy_gpu::framewarp`):
-    /// 0 off (default), 1 auto (NVIDIA Reflex 2 / Native), 2 nvidia, 3 native, 4 async.
+    /// Experimental NVIDIA Reflex 2 Frame Warp: 0 off (default), 1 on.
     FrameWarp,
+    /// The most Frame Warp turns a frame, in degrees
+    /// (`bogdy_gpu::framewarp::set_reach`).
+    FrameWarpReach,
     /// What answers the title's upscaler (`bogdy_gpu::dlss`): 0 the
     /// title's own, 1 DLSS, 2 FSR.
     Upscaler,
@@ -51,7 +53,7 @@ pub enum Target {
     /// (`bogdy_gpu::dlss::nr`, experimental): 0 off, 1 on.
     NeuralRendering,
     /// The size its model works at, each side as a part of the picture's
-    /// (`bogdy_gpu::dlss::nr::ask_scale`): 1, 0.75 or 0.5.
+    /// (`bogdy_gpu::dlss::nr::ask_scale`): 1, 0.75, 0.5 or 0.25.
     NeuralRenderingScale,
     /// The pictures frame generation makes to each of the title's frames
     /// (`bogdy_gpu::dlssfg`): 0 none, 1 to 3.
@@ -78,6 +80,9 @@ pub enum Target {
     /// HDR10 output (`bogdy_gpu::hdr::ask_hdr`): 0 off (SDR), 1 on (HDR10),
     /// 2 auto (default: on only where Windows reports HDR on the output).
     Hdr,
+    /// Nits the title's interface planes and the layer's overlays are
+    /// shown at on an HDR10 output (`bogdy_gpu::hdr::ask_paper_white`).
+    HdrPaperWhite,
     /// Composite draw distance scale (`lod_scale`, `grass_lod`, and inverse
     /// `small_cull_threshold` for `< 100%`) applied dynamically to un-overridden fields.
     DrawScale,
@@ -103,6 +108,19 @@ pub enum Target {
     /// (it is part of the pipeline cache's identity: PLAY and PREPARE must
     /// see the same).
     Readout,
+    /// Live override of the launcher rain fix. Default follows SUSPECT_RAIN_FIX.
+    RainFix,
+    /// How strong one of the pad's sticks is (`bogdy_hle` `gameinput::sticks`).
+    StickSensitivity(Stick),
+    /// How one of the pad's sticks answers small moves: 0 linear, 1 quadratic.
+    StickCurve(Stick),
+}
+
+/// One of the pad's sticks ([`Target::StickSensitivity`], [`Target::StickCurve`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stick {
+    Left,
+    Right,
 }
 
 /// The switches the menu can give ([`Target::Switch`]).
@@ -113,9 +131,9 @@ pub enum Switch {
     /// Ultrawide: auto, on, off (`apps/bogdy` mods, read before the title starts;
     /// the start scripts hand the file's value on in `VICTORY_ULTRAWIDE`).
     Ultrawide,
-    /// Present at the display's refresh (`bogdy_gpu::host`, `BOGDY_VSYNC`).
+    /// Present at the display's refresh (`bogdy_gpu::host`, `SUSPECT_VSYNC`).
     Vsync,
-    /// Host ray tracing on the hardware or off (`bogdy_gpu::rt`, `BOGDY_RT`).
+    /// Host ray tracing on the hardware or off (`bogdy_gpu::rt`, `SUSPECT_RT`).
     HostRt,
     /// The least anisotropy of anisotropic samplers (`bogdy_gpu::sampler`).
     Anisotropy,
@@ -163,12 +181,12 @@ pub enum Switch {
 /// Each [`Switch::MonitorShow`]'s variable, in the order of the monitor's
 /// groups (`bogdy_gpu::overlay::perf::SHOW_GPU` and the rest, a bit each).
 pub const MONITOR_GROUPS: [&str; 6] = [
-    "BOGDY_MONITOR_GPU",
-    "BOGDY_MONITOR_CPU",
-    "BOGDY_MONITOR_MEMORY",
-    "BOGDY_MONITOR_SENSORS",
-    "BOGDY_MONITOR_GRAPH",
-    "BOGDY_MONITOR_MODES",
+    "SUSPECT_MONITOR_GPU",
+    "SUSPECT_MONITOR_CPU",
+    "SUSPECT_MONITOR_MEMORY",
+    "SUSPECT_MONITOR_SENSORS",
+    "SUSPECT_MONITOR_GRAPH",
+    "SUSPECT_MONITOR_MODES",
 ];
 
 /// The keys the menu and the monitor can be opened with, and their virtual
@@ -236,7 +254,7 @@ pub const FPS_MODES: &[FpsPreset] = &[
     },
 ];
 
-/// The strength a `BOGDY_FPS_MODE` text names (`on`/`1`, `max`/`2`); none for off.
+/// The strength a `SUSPECT_FPS_MODE` text names (`on`/`1`, `max`/`2`); none for off.
 pub fn fps_preset(text: Option<&str>) -> Option<&'static FpsPreset> {
     match text?.trim().to_ascii_lowercase().as_str() {
         "1" | "on" => FPS_MODES.first(),
@@ -249,32 +267,32 @@ impl Switch {
     /// The switch's variable.
     pub const fn var(self) -> &'static str {
         match self {
-            Switch::Language => "BOGDY_LANGUAGE",
-            Switch::Vsync => "BOGDY_VSYNC",
-            Switch::HostRt => "BOGDY_RT",
-            Switch::Anisotropy => "BOGDY_ANISOTROPY",
-            Switch::DlssPreset => "BOGDY_DLSS_PRESET",
-            Switch::DsTriggers => "BOGDY_DS_TRIGGERS",
-            Switch::DsHaptics => "BOGDY_DS_HAPTICS",
-            Switch::DsLightbar => "BOGDY_DS_LIGHTBAR",
-            Switch::DsStrengthLeft => "BOGDY_DS_TRIGGER_STRENGTH_L",
-            Switch::DsStrengthRight => "BOGDY_DS_TRIGGER_STRENGTH_R",
-            Switch::WeatherFix => "BOGDY_WEATHER_FIX",
-            Switch::Exposure => "BOGDY_EXPOSURE",
+            Switch::Language => "SUSPECT_LANGUAGE",
+            Switch::Vsync => "SUSPECT_VSYNC",
+            Switch::HostRt => "SUSPECT_RT",
+            Switch::Anisotropy => "SUSPECT_ANISOTROPY",
+            Switch::DlssPreset => "SUSPECT_DLSS_PRESET",
+            Switch::DsTriggers => "SUSPECT_DS_TRIGGERS",
+            Switch::DsHaptics => "SUSPECT_DS_HAPTICS",
+            Switch::DsLightbar => "SUSPECT_DS_LIGHTBAR",
+            Switch::DsStrengthLeft => "SUSPECT_DS_TRIGGER_STRENGTH_L",
+            Switch::DsStrengthRight => "SUSPECT_DS_TRIGGER_STRENGTH_R",
+            Switch::WeatherFix => "SUSPECT_WEATHER_FIX",
+            Switch::Exposure => "SUSPECT_EXPOSURE",
             Switch::DiscordPresence => "VICTORY_DISCORD_PRESENCE",
             Switch::SkipIntro => "VICTORY_SKIP_INTRO",
-            Switch::Ultrawide => "BOGDY_ULTRAWIDE",
-            Switch::FpsMode => "BOGDY_FPS_MODE",
-            Switch::NvapiCvv => "BOGDY_CVV",
+            Switch::Ultrawide => "SUSPECT_ULTRAWIDE",
+            Switch::FpsMode => "SUSPECT_FPS_MODE",
+            Switch::NvapiCvv => "SUSPECT_CVV",
             Switch::PadButton(n) => PAD_SWITCHES[n as usize],
-            Switch::Monitor => "BOGDY_PERF_OVERLAY",
-            Switch::MonitorCorner => "BOGDY_MONITOR_CORNER",
-            Switch::MonitorOpacity => "BOGDY_MONITOR_OPACITY",
+            Switch::Monitor => "SUSPECT_PERF_OVERLAY",
+            Switch::MonitorCorner => "SUSPECT_MONITOR_CORNER",
+            Switch::MonitorOpacity => "SUSPECT_MONITOR_OPACITY",
             Switch::MonitorShow(n) => MONITOR_GROUPS[n as usize],
-            Switch::VramZones => "BOGDY_VRAM_ZONES",
-            Switch::TextureThinning => "BOGDY_TEXTURE_THINNING",
-            Switch::MenuKey => "BOGDY_MENU_KEY",
-            Switch::MonitorKey => "BOGDY_MONITOR_KEY",
+            Switch::VramZones => "SUSPECT_VRAM_ZONES",
+            Switch::TextureThinning => "SUSPECT_TEXTURE_THINNING",
+            Switch::MenuKey => "SUSPECT_MENU_KEY",
+            Switch::MonitorKey => "SUSPECT_MONITOR_KEY",
         }
     }
 
@@ -313,8 +331,8 @@ const MENU_HIDDEN: [&str; 2] = ["taa", "sync_interval"];
 
 impl Target {
     /// The text of what the layer does with one of its own options left
-    /// at default; `None` for a field of the title's, whose default is the
-    /// title's value.
+    /// at default. Title fields and profile-dependent options have no
+    /// single fixed value.
     pub const fn layer_default(self) -> Option<&'static str> {
         match self {
             Target::Field { .. } | Target::OutputSize { .. } => None,
@@ -327,6 +345,7 @@ impl Target {
             Target::Sharpener => Some("rcas"),
             Target::Reflex => Some("on"),
             Target::FrameWarp => Some("off"),
+            Target::FrameWarpReach => Some("1.9"),
             Target::FrameGeneration => Some("off"),
             Target::FrameGenerator => Some("DLSS where the card has it, else FSR"),
             Target::TextureDetail => Some("full"),
@@ -335,7 +354,14 @@ impl Target {
             Target::ScreenEffect(_) => Some("on"),
             Target::DisplayMode => Some("borderless"),
             Target::Hdr => Some("auto"),
-            Target::DrawScale | Target::CrowdDensity | Target::TrafficDensity | Target::PanelScale => Some("100%"),
+            Target::HdrPaperWhite => Some("150"),
+            Target::RainFix => Some("launcher"),
+            Target::DrawScale
+            | Target::CrowdDensity
+            | Target::TrafficDensity
+            | Target::PanelScale
+            | Target::StickSensitivity(_) => Some("100%"),
+            Target::StickCurve(_) => Some("linear"),
             Target::Switch(Switch::Language) => Some("system"),
             Target::Switch(Switch::Ultrawide) => Some("auto"),
             Target::Switch(Switch::Vsync) => Some("off"),
@@ -372,6 +398,7 @@ impl Target {
             Target::UpscalerScale
             | Target::Reflex
             | Target::FrameWarp
+            | Target::FrameWarpReach
             | Target::Upscaler
             | Target::Sharpening
             | Target::Sharpener
@@ -386,13 +413,17 @@ impl Target {
             | Target::ScreenEffect(_)
             | Target::DisplayMode
             | Target::Hdr
+            | Target::HdrPaperWhite
             | Target::CrowdDensity
             | Target::TrafficDensity
             | Target::PanelScale
             | Target::Switch(_)
             | Target::RtPreset
             | Target::PictureMode
-            | Target::Readout => false,
+            | Target::Readout
+            | Target::StickSensitivity(_)
+            | Target::StickCurve(_)
+            | Target::RainFix => false,
         }
     }
 }
@@ -534,7 +565,7 @@ pub fn ui_plane(width: u32, height: u32) -> (u32, u32) {
     ((w * k).round() as u32, (h * k).round() as u32)
 }
 
-/// The size a `BOGDY_RESOLUTION`-style text names, if it is one of the
+/// The size a `SUSPECT_RESOLUTION`-style text names, if it is one of the
 /// Resolution option's choices (case ignored, e.g. `2560x1600`).
 pub fn output_choice(text: &str) -> Option<(u32, u32)> {
     let def = SETTINGS
@@ -572,11 +603,11 @@ pub enum When {
 /// The page of the menu and the section of the file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
-    /// Fields whose effect was read in the title's code, and the layer's
-    /// own option.
+    /// Fields whose effect was read in the title's code or measured, and
+    /// the layer's own options.
     Picture,
     /// Fields the title reads whose effect on this host is not known.
-    /// Offered by the menu only with `BOGDY_MENU_EXPERT=1`.
+    /// Offered by the menu only with `SUSPECT_MENU_EXPERT=1`.
     Untested,
     /// Texture detail and filtering, and the launcher's texture room.
     Textures,
@@ -615,9 +646,16 @@ pub struct Setting {
 }
 
 impl Setting {
-    /// Parsed and preserved in settings.ini, never listed by either settings UI.
+    /// The launcher calls the profile-dependent upscaler default Auto.
+    pub fn is_default_value(&self, value: &str) -> bool {
+        value.eq_ignore_ascii_case("default")
+            || (self.target == Target::UpscalerScale && value.eq_ignore_ascii_case("auto"))
+    }
+
+    /// Omitted from F10 and its generated settings.ini template. The launcher can opt in.
+    /// None is now: Reflex 2 Frame Warp is listed in F10 with its reach.
     pub const fn ini_only(&self) -> bool {
-        matches!(self.target, Target::FrameWarp)
+        false
     }
 
 
@@ -643,7 +681,7 @@ const fn c(text: &'static str, value: f64) -> Choice {
 }
 
 // Keep the INI text and the slider's numeric steps identical.
-macro_rules! degrees {
+macro_rules! numbers {
     ($($angle:literal),+ $(,)?) => {
         &[$(c(stringify!($angle), $angle as f64)),+]
     };
@@ -674,6 +712,24 @@ const PANEL_SCALES: &[Choice] = &[
     c("200%", 2.0),
 ];
 
+const STICK_SCALES: &[Choice] = &[
+    c("25%", 0.25),
+    c("50%", 0.50),
+    c("60%", 0.60),
+    c("70%", 0.70),
+    c("80%", 0.80),
+    c("90%", 0.90),
+    c("100%", 1.0),
+    c("110%", 1.10),
+    c("120%", 1.20),
+    c("130%", 1.30),
+    c("140%", 1.40),
+    c("150%", 1.50),
+    c("175%", 1.75),
+    c("200%", 2.0),
+];
+const STICK_CURVES: &[Choice] = &[c("linear", 0.0), c("quadratic", 1.0)];
+
 const DENSITY_SCALE: &[Choice] = &[
     c("0%", 0.0),
     c("10%", 0.10),
@@ -687,6 +743,17 @@ const DENSITY_SCALE: &[Choice] = &[
     c("125%", 1.25),
     c("150%", 1.50),
 ];
+/// Nits for the title's HDR peak brightness.
+const HDR_PEAKS: &[Choice] = numbers![
+    400, 500, 600, 700, 800, 900, 1000, 1100, 1200, 1300, 1400, 1500, 1600, 1700, 1800, 1900, 2000,
+    2500, 3000, 4000,
+];
+/// The title's 0 to 100 HDR sliders, in steps of 5.
+const HDR_LEVELS: &[Choice] = numbers![
+    0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100,
+];
+/// Nits for the interface's white on an HDR10 output (BT.2408 puts it at 203).
+const HDR_PAPER_WHITES: &[Choice] = numbers![80, 100, 120, 150, 180, 203, 250, 300, 400, 500];
 
 const fn field(at: usize, kind: Kind) -> Target {
     Target::Field { at, kind }
@@ -795,8 +862,10 @@ const fn readout(key: &'static str, label: &'static str, about: &'static str, en
 /// the one given at the launch alone. Left out of the
 /// title's graphics, advanced graphics and video parts: what the layer's
 /// presentation decides on this host (adapter and output, the other
-/// resolutions, refresh rate, the window, triple buffering) and the HDR
-/// fields (the layer's swap chain is not an HDR one).
+/// resolutions, refresh rate, the window, triple buffering) and, of the
+/// HDR fields, whether HDR is on (the layer's `hdr` decides), the defaults
+/// the title's own menu starts from, and the filmic switch (no effect on
+/// the picture was measured).
 pub const SETTINGS: &[Setting] = &[
     Setting {
         key: "language",
@@ -806,7 +875,7 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::Switch(Switch::Language),
         choices: &[c("en", 0.0), c("es", 1.0)],
         when: When::Now,
-        env: Some("BOGDY_LANGUAGE"),
+        env: Some("SUSPECT_LANGUAGE"),
     },
     Setting {
         key: "picture_mode",
@@ -858,7 +927,7 @@ pub const SETTINGS: &[Setting] = &[
             c("1280x720", size(1280, 720)),
         ],
         when: When::Start("the title makes its window and back buffers at this size once, at start"),
-        env: Some("BOGDY_RESOLUTION"),
+        env: Some("SUSPECT_RESOLUTION"),
     },
     Setting {
         key: "ultrawide",
@@ -869,7 +938,7 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::Switch(Switch::Ultrawide),
         choices: &[c("auto", 2.0), c("on", 1.0), c("off", 0.0)],
         when: When::Start("the title is patched for its picture shape before it starts"),
-        env: Some("BOGDY_ULTRAWIDE"),
+        env: Some("SUSPECT_ULTRAWIDE"),
     },
     Setting {
         key: "display_mode",
@@ -879,7 +948,7 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::DisplayMode,
         choices: &[c("borderless", 1.0), c("windowed", 0.0)],
         when: When::Now,
-        env: Some("BOGDY_DISPLAY_MODE"),
+        env: Some("SUSPECT_DISPLAY_MODE"),
     },
     Setting {
         key: "hdr",
@@ -889,7 +958,64 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::Hdr,
         choices: &[c("auto", 2.0), c("off", 0.0), c("on", 1.0)],
         when: When::Start("the title queries HDR capability once at startup"),
-        env: Some("BOGDY_HDR"),
+        env: Some("SUSPECT_HDR"),
+    },
+    // The title's HDR fields, in its graphics part beside gamma: the
+    // hdrPeakBrightness, hdrBlackLevels and hdrIntensity of its
+    // settings.xml. Written into a live block they change nothing; the
+    // title takes them at its settings manager's apply. Their effect was
+    // measured on HDR10 captures (Game Bar, scRGB in nits) of one scene,
+    // switching through F10 a few seconds apart, as below.
+    Setting {
+        key: "hdr_peak_brightness",
+        page: Page::Picture,
+        label: "HDR peak brightness",
+        about: "Brightest highlights in HDR, in nits. Set it to your display's peak brightness. The game's default is 1000.",
+        // graphics.hdrPeakBrightness (the title's default,
+        // hdrPeakBrightnessGameDefaultNits, is 1000): the brightest pixel
+        // went to about 450, 1050 and 1950 nits at 400, 1000 and 2000,
+        // the 99th percentile to 240, 370 and 480, while the median
+        // stayed near 50.
+        target: field(0x484, Kind::U32),
+        choices: HDR_PEAKS,
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "hdr_black_level",
+        page: Page::Picture,
+        label: "HDR black level",
+        about: "How dark the shadows get in HDR. Lower gives deeper blacks. The game's default is 50.",
+        // graphics.hdrBlackLevels: the darkest pixel went to about 0.21,
+        // 0.34 and 1.1 nits at 0, 50 and 100, the 0.1th percentile to
+        // 0.59, 0.75 and 1.37; the brighter pixels stayed.
+        target: field(0x488, Kind::U32),
+        choices: HDR_LEVELS,
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "hdr_brightness",
+        page: Page::Picture,
+        label: "HDR brightness",
+        about: "Overall brightness of the picture in HDR. Highlights stay under the peak brightness. The game's default is 50.",
+        // graphics.hdrIntensity: the median went to about 9, 55 and 91
+        // nits at 0, 50 and 100; the brightest pixel stayed under the
+        // peak brightness (about 1020 nits at 100 with a 1000 peak).
+        target: field(0x474, Kind::U32),
+        choices: HDR_LEVELS,
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "hdr_paper_white",
+        page: Page::Picture,
+        label: "HDR HUD brightness",
+        about: "Brightness of the HUD, the game's menus and the F9 and F10 overlays in HDR, in nits. The default is 150.",
+        target: Target::HdrPaperWhite,
+        choices: HDR_PAPER_WHITES,
+        when: When::Now,
+        env: Some("SUSPECT_HDR_PAPER_WHITE"),
     },
     Setting {
         key: "frame_rate",
@@ -903,7 +1029,7 @@ pub const SETTINGS: &[Setting] = &[
         target: field(0x660, Kind::U32),
         choices: &[c("20", 20.0), c("30", 30.0), c("40", 40.0), c("60", 60.0), c("120", 120.0), c("unlimited", 240.0)],
         when: When::Now,
-        env: Some("BOGDY_FRAME_RATE"),
+        env: Some("SUSPECT_FRAME_RATE"),
     },
     Setting {
         key: "vsync",
@@ -913,7 +1039,7 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::Switch(Switch::Vsync),
         choices: &[c("off", 0.0), c("on", 1.0)],
         when: When::Start("the swap chain's present interval is read once"),
-        env: Some("BOGDY_VSYNC"),
+        env: Some("SUSPECT_VSYNC"),
     },
     Setting {
         key: "upscaler",
@@ -923,7 +1049,7 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::Upscaler,
         choices: &[c("off", 0.0), c("dlss", 1.0), c("fsr", 2.0), c("xess", 3.0)],
         when: When::Reset,
-        env: Some("BOGDY_UPSCALER"),
+        env: Some("SUSPECT_UPSCALER"),
     },
     Setting {
         key: "upscaler_mode",
@@ -940,7 +1066,7 @@ pub const SETTINGS: &[Setting] = &[
             c("ultra performance", 1.0 / 3.0),
         ],
         when: When::Reset,
-        env: Some("BOGDY_UPSCALER_SCALE"),
+        env: Some("SUSPECT_UPSCALER_SCALE"),
     },
     Setting {
         key: "upscaler_sharpening",
@@ -962,7 +1088,7 @@ pub const SETTINGS: &[Setting] = &[
             c("1", 1.0),
         ],
         when: When::Now,
-        env: Some("BOGDY_SHARPENING"),
+        env: Some("SUSPECT_SHARPENING"),
     },
     Setting {
         key: "upscaler_sharpener",
@@ -972,7 +1098,7 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::Sharpener,
         choices: &[c("rcas", 0.0), c("cas", 1.0)],
         when: When::Now,
-        env: Some("BOGDY_SHARPENER"),
+        env: Some("SUSPECT_SHARPENER"),
     },
     Setting {
         key: "ray_reconstruction",
@@ -982,13 +1108,13 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::RayReconstruction,
         choices: &[c("off", 0.0), c("on", 1.0)],
         when: When::Now,
-        env: Some("BOGDY_RR"),
+        env: Some("SUSPECT_RR"),
     },
     Setting {
         key: "neural_rendering",
         page: Page::Picture,
         label: "Neural Rendering (DLSS 5)",
-        about: "Experimental on every RTX card: NVIDIA's driver decides if it runs. Needs DLSS, FSR or XeSS upscaling and NVIDIA's signed nvngx_dlssnr.dll in the dlss folder. Costs FPS and VRAM.",
+        about: "Experimental on every RTX card. Needs DLSS, FSR or XeSS upscaling. RTX 50 uses NVIDIA's signed nvngx_dlssnr.dll in the dlss folder; RTX 20/30/40 uses the hash-pinned openNR loader. Costs FPS and VRAM.",
         target: Target::NeuralRendering,
         choices: &[c("off", 0.0), c("on", 1.0)],
         when: When::Now,
@@ -1000,7 +1126,7 @@ pub const SETTINGS: &[Setting] = &[
         label: "Neural Rendering resolution",
         about: "Sets the model resolution. Lower settings reduce GPU work and fine detail. The display resolution stays the same.",
         target: Target::NeuralRenderingScale,
-        choices: &[c("100%", 1.0), c("75%", 0.75), c("50%", 0.5)],
+        choices: &[c("100%", 1.0), c("75%", 0.75), c("50%", 0.5), c("25%", 0.25)],
         when: When::Now,
         env: None,
     },
@@ -1012,7 +1138,7 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::FrameGeneration,
         choices: &[c("off", 0.0), c("2x", 1.0), c("3x", 2.0), c("4x", 3.0), c("6x", 5.0)],
         when: When::Now,
-        env: Some("BOGDY_FRAME_GENERATION"),
+        env: Some("SUSPECT_FRAME_GENERATION"),
     },
     Setting {
         key: "frame_generator",
@@ -1022,7 +1148,7 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::FrameGenerator,
         choices: &[c("dlss", 1.0), c("fsr", 2.0), c("xess", 3.0)],
         when: When::Now,
-        env: Some("BOGDY_FRAME_GENERATOR"),
+        env: Some("SUSPECT_FRAME_GENERATOR"),
     },
     Setting {
         key: "reflex",
@@ -1032,7 +1158,7 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::Reflex,
         choices: &[c("off", 0.0), c("on", 1.0), c("boost", 2.0)],
         when: When::Now,
-        env: Some("BOGDY_REFLEX"),
+        env: Some("SUSPECT_REFLEX"),
     },
     Setting {
         key: "dlss_preset",
@@ -1042,7 +1168,7 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::Switch(Switch::DlssPreset),
         choices: &[c("J", 10.0), c("K", 11.0), c("L", 12.0), c("M", 13.0)],
         when: When::Start("DLSS is made with it"),
-        env: Some("BOGDY_DLSS_PRESET"),
+        env: Some("SUSPECT_DLSS_PRESET"),
     },
     Setting {
         key: "exposure",
@@ -1066,7 +1192,7 @@ pub const SETTINGS: &[Setting] = &[
             c("+2.0", 2.0),
         ],
         when: When::Now,
-        env: Some("BOGDY_EXPOSURE"),
+        env: Some("SUSPECT_EXPOSURE"),
     },
     Setting {
         key: "fps_mode",
@@ -1076,7 +1202,7 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::Switch(Switch::FpsMode),
         choices: &[c("off", 0.0), c("on", 1.0), c("max", 2.0)],
         when: When::Start("FPS mode's options go in at the title's first apply"),
-        env: Some("BOGDY_FPS_MODE"),
+        env: Some("SUSPECT_FPS_MODE"),
     },
     Setting {
         key: "nvapi_cvv",
@@ -1086,16 +1212,26 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::Switch(Switch::NvapiCvv),
         choices: SWITCH,
         when: When::Start("NVAPI's card memory is chosen once, at start"),
-        env: Some("BOGDY_CVV"),
+        env: Some("SUSPECT_CVV"),
     },    Setting {
         key: "frame_warp",
         page: Page::Picture,
-        label: "Reflex 2 Frame Warp (Experimental)",
-        about: "Experimental NVIDIA Reflex 2 Frame Warp (requires nvngx_latewarp.dll in dlss/ or streamline/). Warps each HUDless 3D frame to your latest camera aim right before display while keeping the HUD unwarped. It lowers camera delay and does not raise FPS; best at high FPS. Also runs with DLSS Frame Generation. Off by default.",
+        label: "Reflex 2 Frame Warp",
+        about: "Experimental. Warps the 3D view to your aim. RTX, nvngx_latewarp.dll and an upscaler. Alone or with DLSS FG, not FSR/XeSS FG. Off by default.",
         target: Target::FrameWarp,
         choices: &[c("off", 0.0), c("on", 1.0)],
         when: When::Now,
         env: None,
+    },
+    Setting {
+        key: "frame_warp_reach",
+        page: Page::Picture,
+        label: "Frame Warp reach",
+        about: "Degrees Frame Warp may turn a frame (less in 3rd person, vehicles, low FPS). Above 1.9 leaves NGX's cleanest kernel: more edge smear.",
+        target: Target::FrameWarpReach,
+        choices: &[c("1.0", 1.0), c("1.5", 1.5), c("1.9", 1.9), c("2.5", 2.5), c("3.0", 3.0), c("4.0", 4.0)],
+        when: When::Now,
+        env: Some("SUSPECT_FRAME_WARP_MAX_DEG"),
     },
     Setting {
         key: "texture_detail",
@@ -1105,7 +1241,7 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::TextureDetail,
         choices: &[c("full", 0.0), c("1 level down", 1.0), c("2 levels down", 2.0)],
         when: When::Now,
-        env: Some("BOGDY_TEXTURE_DETAIL"),
+        env: Some("SUSPECT_TEXTURE_DETAIL"),
     },
     Setting {
         key: "depth_of_field",
@@ -1115,7 +1251,7 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::ScreenEffect(ScreenEffect::DepthOfField),
         choices: SWITCH,
         when: When::Start("the title's shaders are translated with it once, at start"),
-        env: Some("BOGDY_DEPTH_OF_FIELD"),
+        env: Some("SUSPECT_DEPTH_OF_FIELD"),
     },
     Setting {
         key: "first_person",
@@ -1125,7 +1261,7 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::FirstPerson,
         choices: SWITCH,
         when: When::Now,
-        env: Some("BOGDY_FIRST_PERSON"),
+        env: Some("SUSPECT_FIRST_PERSON"),
     },
     Setting {
         key: "first_person_fov",
@@ -1133,7 +1269,7 @@ pub const SETTINGS: &[Setting] = &[
         label: "First-person FOV",
         about: "Base horizontal field of view at 16:9. Zoom still works.",
         target: Target::FirstPersonFov,
-        choices: degrees![
+        choices: numbers![
             70, 71, 72, 73, 74, 75, 76, 77, 78, 79,
             80, 81, 82, 83, 84, 85, 86, 87, 88, 89,
             90, 91, 92, 93, 94, 95, 96, 97, 98, 99,
@@ -1151,7 +1287,7 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::ScreenEffect(ScreenEffect::Vignette),
         choices: SWITCH,
         when: When::Start("the title's shaders are translated with it once, at start"),
-        env: Some("BOGDY_VIGNETTE"),
+        env: Some("SUSPECT_VIGNETTE"),
     },
     Setting {
         key: "aim_vignette",
@@ -1161,7 +1297,7 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::ScreenEffect(ScreenEffect::AimVignette),
         choices: SWITCH,
         when: When::Start("the title's code is patched for it once, before it runs"),
-        env: Some("BOGDY_AIM_VIGNETTE"),
+        env: Some("SUSPECT_AIM_VIGNETTE"),
     },
     Setting {
         key: "weather_fix",
@@ -1171,7 +1307,7 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::Switch(Switch::WeatherFix),
         choices: &[c("off", 0.0), c("on", 1.0)],
         when: When::Start("the title's code is patched for it once, before it runs"),
-        env: Some("BOGDY_WEATHER_FIX"),
+        env: Some("SUSPECT_WEATHER_FIX"),
     },
     Setting {
         key: "discord_presence",
@@ -1205,7 +1341,7 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::ScreenEffect(ScreenEffect::DarkEdges),
         choices: SWITCH,
         when: When::Start("the title's shaders are translated with it once, at start"),
-        env: Some("BOGDY_DARK_EDGES"),
+        env: Some("SUSPECT_DARK_EDGES"),
     },
     Setting {
         key: "heat_haze",
@@ -1215,7 +1351,7 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::ScreenEffect(ScreenEffect::HeatHaze),
         choices: SWITCH,
         when: When::Start("the title's shaders are translated with it once, at start"),
-        env: Some("BOGDY_HEAT_HAZE"),
+        env: Some("SUSPECT_HEAT_HAZE"),
     },
     Setting {
         key: "draw_scale",
@@ -1225,7 +1361,7 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::DrawScale,
         choices: DRAW_SCALE,
         when: When::Now,
-        env: Some("BOGDY_DRAW_SCALE"),
+        env: Some("SUSPECT_DRAW_SCALE"),
     },
     Setting {
         key: "crowd_density",
@@ -1235,7 +1371,7 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::CrowdDensity,
         choices: DENSITY_SCALE,
         when: When::Now,
-        env: Some("BOGDY_CROWD_DENSITY"),
+        env: Some("SUSPECT_CROWD_DENSITY"),
     },
     Setting {
         key: "traffic_density",
@@ -1245,7 +1381,7 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::TrafficDensity,
         choices: DENSITY_SCALE,
         when: When::Now,
-        env: Some("BOGDY_TRAFFIC_DENSITY"),
+        env: Some("SUSPECT_TRAFFIC_DENSITY"),
     },
     Setting {
         key: "scaling_mode",
@@ -1345,6 +1481,16 @@ pub const SETTINGS: &[Setting] = &[
         env: None,
     },
     Setting {
+        key: "rain_fix",
+        page: Page::Picture,
+        label: "Rain Fix",
+        about: "Default follows the launcher. On or Off overrides it immediately. Missions and cutscenes keep their own rain.",
+        target: Target::RainFix,
+        choices: SWITCH,
+        when: When::Now,
+        env: None,
+    },
+    Setting {
         key: "panel_scale",
         page: Page::Picture,
         label: "Performance overlay size",
@@ -1352,7 +1498,7 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::PanelScale,
         choices: PANEL_SCALES,
         when: When::Now,
-        env: Some("BOGDY_PANEL_SCALE"),
+        env: Some("SUSPECT_PANEL_SCALE"),
     },
     monitor(
         "monitor",
@@ -1407,11 +1553,11 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::Switch(Switch::Anisotropy),
         choices: &[c("2x", 2.0), c("4x", 4.0), c("8x", 8.0), c("16x", 16.0)],
         when: When::Start("samplers are made with it once"),
-        env: Some("BOGDY_ANISOTROPY"),
+        env: Some("SUSPECT_ANISOTROPY"),
     },
-    readout("vram_target", "Card memory target", "Share of the card's budget the layer aims to stay under (launcher's texture room).", "BOGDY_VRAM_TARGET_PCT"),
-    readout("kept_mips", "Kept texture levels", "MB of fine texture levels kept on the card (launcher's VRAM saving).", "BOGDY_KEPT_MIPS_MB"),
-    readout("inflate_cache", "Inflate cache", "MB of decompressed data kept in RAM (launcher).", "BOGDY_INFLATE_CACHE_MB"),
+    readout("vram_target", "Card memory target", "Share of the card's budget the layer aims to stay under (launcher's texture room).", "SUSPECT_VRAM_TARGET_PCT"),
+    readout("kept_mips", "Kept texture levels", "MB of fine texture levels kept on the card (launcher's VRAM saving).", "SUSPECT_KEPT_MIPS_MB"),
+    readout("inflate_cache", "Inflate cache", "MB of decompressed data kept in RAM (launcher).", "SUSPECT_INFLATE_CACHE_MB"),
     Setting {
         key: "ray_tracing",
         // On the first page, as in V2.1's F1: the player sees it without
@@ -1419,11 +1565,11 @@ pub const SETTINGS: &[Setting] = &[
         // stay on the ray-tracing page.
         page: Page::Picture,
         label: "Ray tracing preset",
-        about: "Off: the title's ray-traced shadows at their lowest. Lite: sun shadows medium, the rest low. Both refit moving objects every other frame. Full: the title's own (default).",
+        about: "Off: the title's ray-traced shadows at their lowest. Lite: sun shadows medium, the rest low. Full: the title's own (default).",
         target: Target::RtPreset,
         choices: &[c("off", 0.0), c("lite", 1.0), c("full", 2.0)],
         when: When::Start("the title reads its ray-tracing options at its first apply"),
-        env: Some("BOGDY_RT_PRESET"),
+        env: Some("SUSPECT_RT_PRESET"),
     },
     Setting {
         key: "host_ray_tracing",
@@ -1433,7 +1579,7 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::Switch(Switch::HostRt),
         choices: &[c("hardware", 1.0), c("off", 0.0)],
         when: When::Start("the host decides once, when ray tracing is first made"),
-        env: Some("BOGDY_RT"),
+        env: Some("SUSPECT_RT"),
     },
     Setting {
         key: "ds_triggers",
@@ -1443,7 +1589,7 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::Switch(Switch::DsTriggers),
         choices: &[c("on", 1.0), c("off", 0.0), c("auto", 2.0)],
         when: When::Start("the pad reads it when it starts"),
-        env: Some("BOGDY_DS_TRIGGERS"),
+        env: Some("SUSPECT_DS_TRIGGERS"),
     },
     Setting {
         key: "ds_haptics",
@@ -1453,7 +1599,7 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::Switch(Switch::DsHaptics),
         choices: &[c("auto", 2.0), c("on", 1.0), c("off", 0.0)],
         when: When::Start("the pad reads it when it starts"),
-        env: Some("BOGDY_DS_HAPTICS"),
+        env: Some("SUSPECT_DS_HAPTICS"),
     },
     Setting {
         key: "ds_lightbar",
@@ -1463,7 +1609,7 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::Switch(Switch::DsLightbar),
         choices: &[c("blue", 0.0), c("red", 1.0), c("amber", 2.0), c("magenta", 3.0), c("white", 4.0), c("off", 5.0)],
         when: When::Start("the pad reads it when it starts"),
-        env: Some("BOGDY_DS_LIGHTBAR"),
+        env: Some("SUSPECT_DS_LIGHTBAR"),
     },
     Setting {
         key: "ds_strength_left",
@@ -1473,7 +1619,7 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::Switch(Switch::DsStrengthLeft),
         choices: &[c("strong", 0.0), c("medium", 1.0), c("weak", 2.0), c("off", 3.0)],
         when: When::Now,
-        env: Some("BOGDY_DS_TRIGGER_STRENGTH_L"),
+        env: Some("SUSPECT_DS_TRIGGER_STRENGTH_L"),
     },
     Setting {
         key: "ds_strength_right",
@@ -1483,7 +1629,47 @@ pub const SETTINGS: &[Setting] = &[
         target: Target::Switch(Switch::DsStrengthRight),
         choices: &[c("medium", 1.0), c("strong", 0.0), c("weak", 2.0), c("off", 3.0)],
         when: When::Now,
-        env: Some("BOGDY_DS_TRIGGER_STRENGTH_R"),
+        env: Some("SUSPECT_DS_TRIGGER_STRENGTH_R"),
+    },
+    Setting {
+        key: "left_stick_sensitivity",
+        page: Page::Controller,
+        label: "Left stick sensitivity",
+        about: "Controller only. Below 100%, a full push reduces movement and steering.",
+        target: Target::StickSensitivity(Stick::Left),
+        choices: STICK_SCALES,
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "left_stick_curve",
+        page: Page::Controller,
+        label: "Left stick curve",
+        about: "Controller only. Quadratic softens small moves and keeps the full push.",
+        target: Target::StickCurve(Stick::Left),
+        choices: STICK_CURVES,
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "right_stick_sensitivity",
+        page: Page::Controller,
+        label: "Right stick sensitivity",
+        about: "Controller only. Below 100%, a full push turns the camera more slowly.",
+        target: Target::StickSensitivity(Stick::Right),
+        choices: STICK_SCALES,
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "right_stick_curve",
+        page: Page::Controller,
+        label: "Right stick curve",
+        about: "Controller only. Quadratic softens small moves and keeps the full push.",
+        target: Target::StickCurve(Stick::Right),
+        choices: STICK_CURVES,
+        when: When::Now,
+        env: None,
     },
     // Gamepad remaps (V2.1's VICTORY_PAD_*): the reader reloads at every change.
     pad("pad_a", "Gamepad A", 0),
@@ -1500,6 +1686,7 @@ pub const SETTINGS: &[Setting] = &[
     pad("pad_down", "Gamepad d-pad down", 11),
     pad("pad_left", "Gamepad d-pad left", 12),
     pad("pad_right", "Gamepad d-pad right", 13),
+    untested("desired_fps", "Desired frame rate", "A frame rate the title keeps beside the cap; no reader of it was found.", 0x49c, Kind::U32, &[c("30", 30.0), c("40", 40.0), c("60", 60.0)], When::Now),
     untested("directional_shadow_quality", "Sun shadow quality", "Quality of the sun's shadows.", 0x4a0, Kind::I32, QUALITY, When::Reset),
     untested("global_illumination_quality", "Global illumination quality", "Quality of the global illumination.", 0x4a8, Kind::I32, QUALITY, When::Reset),
     untested("lighting_quality", "Lighting quality", "Quality of the lighting.", 0x4b4, Kind::I32, QUALITY, When::Now),
@@ -1633,7 +1820,7 @@ mod tests {
     #[test]
     fn ultrawide_preset_requests_the_any_resolution_patches() {
         let def = SETTINGS.iter().find(|s| s.key == "resolution").unwrap();
-        assert_eq!(def.env, Some("BOGDY_RESOLUTION"));
+        assert_eq!(def.env, Some("SUSPECT_RESOLUTION"));
         let (w, h) = output_choice(" 3440X1440 ").unwrap();
         assert_eq!((w, h), (3440, 1440));
         assert!(!title_lists(w, h));
@@ -1650,6 +1837,47 @@ mod tests {
         }
         assert!(mode.choices.iter().any(|c| c.text == "native" && c.value == 1.0));
         assert!(mode.choices.iter().any(|c| c.text == "quality" && c.value == 2.0 / 3.0));
+        assert!(mode.choices.iter().any(|c| c.text == "performance" && c.value == 0.5));
+    }
+
+    #[test]
+    fn neural_rendering_is_opt_in_and_defaults_to_full_resolution() {
+        assert_eq!(Target::NeuralRendering.layer_default(), Some("off"));
+        let def = SETTINGS.iter().find(|s| s.key == "neural_rendering_scale").unwrap();
+        assert_eq!(def.target, Target::NeuralRenderingScale);
+        assert_eq!(def.target.layer_default(), Some("100%"));
+        assert_eq!(def.choices, &[c("100%", 1.0), c("75%", 0.75), c("50%", 0.5), c("25%", 0.25)]);
+    }
+
+    #[test]
+    fn rain_fix_is_a_live_override_with_an_editable_default() {
+        let def = SETTINGS.iter().find(|s| s.key == "rain_fix").unwrap();
+        assert_eq!(def.page, Page::Picture);
+        assert_eq!(def.target, Target::RainFix);
+        assert_eq!(def.when, When::Now);
+        assert_eq!(def.choices, SWITCH);
+        assert_eq!(def.env, None, "the launcher must not lock the F10 switch");
+        assert_eq!(def.target.layer_default(), Some("launcher"));
+        assert!(!def.target.in_block() && !def.ini_only());
+        assert!(def.label.len() < 32 && lines(def.about, 74) <= 2);
+    }
+
+    #[test]
+    fn each_stick_has_a_live_sensitivity_and_curve_that_default_to_no_change() {
+        for (key, target, choices, default) in [
+            ("left_stick_sensitivity", Target::StickSensitivity(Stick::Left), STICK_SCALES, "100%"),
+            ("left_stick_curve", Target::StickCurve(Stick::Left), STICK_CURVES, "linear"),
+            ("right_stick_sensitivity", Target::StickSensitivity(Stick::Right), STICK_SCALES, "100%"),
+            ("right_stick_curve", Target::StickCurve(Stick::Right), STICK_CURVES, "linear"),
+        ] {
+            let def = SETTINGS.iter().find(|s| s.key == key).unwrap();
+            assert_eq!((def.page, def.target, def.when), (Page::Controller, target, When::Now), "{key}");
+            assert_eq!(def.choices, choices, "{key}");
+            assert_eq!(def.target.layer_default(), Some(default), "{key}");
+            assert!(def.choices.iter().any(|c| c.text == default), "{key}");
+            assert!(!def.target.in_block() && !def.ini_only(), "{key}");
+            assert!(def.label.len() < 32 && lines(def.about, 74) <= 2, "{key}");
+        }
     }
 
     #[test]
@@ -1660,7 +1888,7 @@ mod tests {
         assert_eq!(def.target.layer_default(), Some("100%"));
         assert!(!def.target.in_block() && !def.ini_only());
         assert_eq!(def.when, When::Now);
-        assert_eq!(def.env, Some("BOGDY_PANEL_SCALE"));
+        assert_eq!(def.env, Some("SUSPECT_PANEL_SCALE"));
         assert!(def.label.len() < 32 && lines(def.about, 74) <= 2);
         assert_eq!(def.choices.len(), 5);
         for (choice, percent) in def.choices.iter().zip([75, 100, 125, 150, 200]) {
@@ -1717,7 +1945,7 @@ mod tests {
         let listed: Vec<(&str, f64)> = s.choices.iter().map(|c| (c.text, c.value)).collect();
         assert_eq!(listed, [("top left", 0.0), ("top centre", 4.0), ("top right", 1.0), ("bottom left", 2.0), ("bottom right", 3.0)]);
         assert_eq!(s.target.layer_default(), Some("top left"));
-        assert_eq!(s.env, Some("BOGDY_MONITOR_CORNER"));
+        assert_eq!(s.env, Some("SUSPECT_MONITOR_CORNER"));
     }
 
     #[test]
@@ -1725,6 +1953,64 @@ mod tests {
         let hdr = SETTINGS.iter().find(|s| s.key == "hdr").unwrap();
         assert_eq!(hdr.target.layer_default(), Some("auto"));
         assert!(hdr.choices.iter().any(|c| c.text == "auto"));
+    }
+
+    #[test]
+    fn hdr_picture_settings_are_live_and_fit_the_menu() {
+        for (key, offset, first, last) in [
+            ("hdr_peak_brightness", Some(0x484), 400.0, 4000.0),
+            ("hdr_black_level", Some(0x488), 0.0, 100.0),
+            ("hdr_brightness", Some(0x474), 0.0, 100.0),
+            ("hdr_paper_white", None, 80.0, 500.0),
+        ] {
+            let def = SETTINGS.iter().find(|s| s.key == key).expect(key);
+            assert_eq!(def.page, Page::Picture, "{key}");
+            assert_eq!(def.when, When::Now, "{key}");
+            match offset {
+                Some(at) => assert_eq!(def.target, field(at, Kind::U32), "{key}"),
+                None => {
+                    assert_eq!(def.target, Target::HdrPaperWhite);
+                    assert!(!def.target.in_block());
+                    assert_eq!(def.env, Some("SUSPECT_HDR_PAPER_WHITE"));
+                }
+            }
+            assert_eq!(def.choices.first().map(|c| c.value), Some(first), "{key}");
+            assert_eq!(def.choices.last().map(|c| c.value), Some(last), "{key}");
+            assert!(def.choices.windows(2).all(|w| w[0].value < w[1].value), "{key}");
+            assert!(def.label.len() < 32 && lines(def.about, 74) <= 2, "{key}: {}", def.about);
+        }
+        let hdr = SETTINGS.iter().position(|s| s.key == "hdr").unwrap();
+        let keys: Vec<_> = SETTINGS[hdr + 1..hdr + 5].iter().map(|s| s.key).collect();
+        assert_eq!(keys, ["hdr_peak_brightness", "hdr_black_level", "hdr_brightness", "hdr_paper_white"]);
+    }
+
+    #[test]
+    fn frame_warp_is_a_live_f10_option_with_its_reach() {
+        let warp = SETTINGS.iter().find(|s| s.key == "frame_warp").unwrap();
+        assert_eq!(warp.page, Page::Picture);
+        assert_eq!(warp.target.layer_default(), Some("off"));
+        assert_eq!(warp.when, When::Now);
+        assert!(!warp.target.in_block() && !warp.ini_only());
+        // F10 draws the value at column 34 and two 74-column rows of help.
+        assert!(warp.label.len() < 32 && lines(warp.about, 74) <= 2, "{}", warp.about);
+        assert!(warp.about.starts_with("Experimental"));
+        for needed in ["RTX", "nvngx_latewarp.dll", "upscaler", "DLSS FG", "not FSR/XeSS", "Off by default"] {
+            assert!(warp.about.contains(needed), "{needed}");
+        }
+        let reach = SETTINGS.iter().find(|s| s.key == "frame_warp_reach").unwrap();
+        assert_eq!(reach.page, Page::Picture);
+        assert_eq!(reach.target, Target::FrameWarpReach);
+        assert_eq!(reach.target.layer_default(), Some("1.9"));
+        assert_eq!(reach.when, When::Now);
+        assert_eq!(reach.env, Some("SUSPECT_FRAME_WARP_MAX_DEG"));
+        assert!(!reach.target.in_block() && !reach.ini_only());
+        assert!(reach.label.len() < 32 && lines(reach.about, 74) <= 2, "{}", reach.about);
+        let values: Vec<f64> = reach.choices.iter().map(|c| c.value).collect();
+        assert_eq!(values, [1.0, 1.5, 1.9, 2.5, 3.0, 4.0]);
+        for choice in reach.choices {
+            assert_eq!(choice.text.parse::<f64>().unwrap(), choice.value);
+        }
+        assert!(SETTINGS.iter().all(|s| !s.ini_only()));
     }
 
     #[test]
@@ -1814,7 +2100,7 @@ mod tests {
             assert_eq!(s.target.layer_default(), Some("on"), "{key}");
             assert!(!s.target.in_block(), "{key}");
             assert!(matches!(s.when, When::Start(_)), "{key}");
-            assert_eq!(s.env, Some(format!("BOGDY_{}", key.to_ascii_uppercase()).as_str()), "{key}");
+            assert_eq!(s.env, Some(format!("SUSPECT_{}", key.to_ascii_uppercase()).as_str()), "{key}");
             assert!(s.about.starts_with("Experimental"), "{key}");
             assert!(lines(s.about, 74) <= 2, "{key}: {}", s.about);
         }

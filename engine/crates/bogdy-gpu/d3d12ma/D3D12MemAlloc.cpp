@@ -4844,7 +4844,7 @@ void BlockMetadata_TLSF::GetAllocationInfo(AllocHandle allocHandle, VIRTUAL_ALLO
 }
 
 // bogdy: the worst case of `CreateAllocationRequest` below searches only the lists that can hold
-// the allocation (`bogdy_d3d12ma_create`, BOGDY_TEXHEAP_FAST_SEARCH); false: every list, as released.
+// the allocation (`bogdy_d3d12ma_create`, SUSPECT_TEXHEAP_FAST_SEARCH); false: every list, as released.
 std::atomic<bool> g_BogdyTlsfNarrowSearch{true};
 
 bool BlockMetadata_TLSF::CreateAllocationRequest(

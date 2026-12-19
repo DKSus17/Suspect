@@ -10,7 +10,7 @@
 //! objects, the fed graphics heap, binding's scratch and tables, and what
 //! frame generation and sharpening make. Diagnostics' memory is given LOW.
 //! The rest keeps the default. The alias pool's heaps are set by
-//! `crate::poolheap` (`BOGDY_RESIDENCY_ALIAS_POOL`) and are not repeated here.
+//! `crate::poolheap` (`SUSPECT_RESIDENCY_ALIAS_POOL`) and are not repeated here.
 //!
 //! A priority is set once, where the object is counted (`crate::hostmem`
 //! `committed` and `heap`), and only for objects in the card's memory that
@@ -18,7 +18,7 @@
 //! resources. Only the order of demotion changes: nothing is made, dropped
 //! or lowered in quality, and within the budget it changes nothing.
 //!
-//! `BOGDY_RESIDENCY_PRIORITY=1` sets them; off by default.
+//! `SUSPECT_RESIDENCY_PRIORITY=1` sets them; off by default.
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
@@ -54,7 +54,7 @@ pub(crate) fn of(pool: Pool) -> Option<D3D12_RESIDENCY_PRIORITY> {
 /// Whether priorities are set (see the module comment).
 pub(crate) fn on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    crate::perf_flags::env_opt_in(&ON, "BOGDY_RESIDENCY_PRIORITY", "residency priorities of the card memory the frame uses")
+    crate::perf_flags::env_opt_in(&ON, "SUSPECT_RESIDENCY_PRIORITY", "residency priorities of the card memory the frame uses")
 }
 
 /// Whether a placed buffer of `pool` would lose a priority it would have as
@@ -128,6 +128,6 @@ mod tests {
 
     #[test]
     fn the_switch_is_off_with_no_host_and_no_value() {
-        assert!(!wants(Pool::Textures) || std::env::var_os("BOGDY_RESIDENCY_PRIORITY").is_some());
+        assert!(!wants(Pool::Textures) || std::env::var_os("SUSPECT_RESIDENCY_PRIORITY").is_some());
     }
 }

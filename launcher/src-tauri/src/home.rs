@@ -191,7 +191,13 @@ impl Config {
         match serde_json::from_str::<Config>(text.trim_start_matches('\u{feff}')) {
             Ok(mut c) => {
                 c.picture = crate::options::picture_name(&c.picture).to_string();
+                let round = c.defaults_round;
                 new_defaults(&mut c);
+                // A file of an earlier launcher is written back at once, renamed switches included
+                // (round 2), so it says what this launcher starts with.
+                if c.defaults_round != round {
+                    let _ = c.save(home);
+                }
                 c
             }
             Err(_) => {
@@ -212,13 +218,21 @@ impl Config {
 
 /// Rounds of new defaults given once to a saved file of an earlier launcher:
 /// 1 (v1.0.1): the mod menu on, which v1.0.0 wrote down as off for everyone.
-pub const DEFAULTS_ROUND: u32 = 1;
+/// 2 (v1.1): the engine switches the player chose, under their new names (`SUSPECT_*`), with
+/// the values chosen.
+pub const DEFAULTS_ROUND: u32 = 2;
 
 /// The new defaults a saved file has not had yet, each round once: a player who turns the mod
 /// menu off afterwards keeps it off.
 fn new_defaults(c: &mut Config) {
     if c.defaults_round < 1 {
         c.mod_menu = true;
+    }
+    if c.defaults_round < 2 {
+        c.experiments = std::mem::take(&mut c.experiments)
+            .into_iter()
+            .map(|(k, v)| (crate::engine::current_name(&k), v))
+            .collect();
     }
     c.defaults_round = c.defaults_round.max(DEFAULTS_ROUND);
 }
@@ -293,6 +307,28 @@ mod tests {
         std::fs::write(s.0.config_file(), r#"{"mod_menu": false, "defaults_round": 7}"#).unwrap();
         let later = Config::load(&s.0);
         assert_eq!((later.mod_menu, later.defaults_round), (false, 7), "a later launcher's round is kept");
+    }
+
+    #[test]
+    fn should_rename_the_saved_switches_once_and_keep_their_values() {
+        let s = scratch::Scratch::new("renamed");
+        std::fs::create_dir_all(s.0.launcher()).unwrap();
+        // A v1.0.1 file (round 1) with the switches its owner chose.
+        let old = concat!("BOG", "DY_");
+        let file = format!(
+            r#"{{"defaults_round": 1, "experiments": {{"{old}DSTORAGE_WORKERS": "4", "{old}NV_HOLD_FREED_VIEWS": "1"}}}}"#
+        );
+        std::fs::write(s.0.config_file(), file).unwrap();
+        let c = Config::load(&s.0);
+        let want: BTreeMap<String, String> = [("SUSPECT_DSTORAGE_WORKERS", "4"), ("SUSPECT_NV_HOLD_FREED_VIEWS", "1")]
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        assert_eq!((c.experiments.clone(), c.defaults_round), (want.clone(), DEFAULTS_ROUND));
+        let saved: Config = serde_json::from_str(&std::fs::read_to_string(s.0.config_file()).unwrap()).unwrap();
+        assert_eq!((saved.experiments, saved.defaults_round), (want.clone(), DEFAULTS_ROUND), "written back at once");
+        c.save(&s.0).unwrap();
+        assert_eq!(Config::load(&s.0).experiments, want, "saved under the new names, renamed once");
     }
 
     #[test]

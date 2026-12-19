@@ -1,10 +1,10 @@
-//! `BOGDY_PROFILE=1` (off): a sampling profiler of the process's busiest threads, to see where the
+//! `SUSPECT_PROFILE=1` (off): a sampling profiler of the process's busiest threads, to see where the
 //! title's main and render threads, our translator workers and the DirectStorage workers spend their
 //! time. A diagnostic: runtime only, no effect on a pipeline, and nothing runs while the switch is off
 //! (the hooks below are one relaxed load).
 //!
-//! Every `BOGDY_PROFILE_US` microseconds (default 1000) the sampler thread suspends each of the
-//! `BOGDY_PROFILE_THREADS` (default 8) threads that used the most CPU in the last quarter second, and
+//! Every `SUSPECT_PROFILE_US` microseconds (default 1000) the sampler thread suspends each of the
+//! `SUSPECT_PROFILE_THREADS` (default 8) threads that used the most CPU in the last quarter second, and
 //! the title's main thread always, reads where each one stands (`GetThreadContext`: the instruction
 //! pointer and the stack pointer), copies 1 KiB of its stack and resumes it: tens of microseconds per
 //! thread, with no allocation, no lock and no log inside that window. Everything else (which module
@@ -105,14 +105,14 @@ pub fn forget_image(base: usize) {
     IMAGES_SEEN.store(r.images.len(), Relaxed);
 }
 
-/// Whether `BOGDY_PROFILE` is on and running.
+/// Whether `SUSPECT_PROFILE` is on and running.
 #[inline]
 pub fn enabled() -> bool {
     ENABLED.load(Relaxed)
 }
 
 /// Called once by the title's main thread before its entry point: reads the switches and starts the
-/// sampler if `BOGDY_PROFILE` is on, and takes the calling thread as the main thread.
+/// sampler if `SUSPECT_PROFILE` is on, and takes the calling thread as the main thread.
 pub fn main_thread() {
     start();
     if enabled() {
@@ -167,23 +167,23 @@ fn env_number(name: &str, default: u64, least: u64, most: u64) -> u64 {
     }
 }
 
-/// Starts the sampler if `BOGDY_PROFILE` is on (once).
+/// Starts the sampler if `SUSPECT_PROFILE` is on (once).
 pub fn start() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
-        if !bogdy_core::switch::on("BOGDY_PROFILE") {
+        if !bogdy_core::switch::on("SUSPECT_PROFILE") {
             return;
         }
         let config = Config {
-            interval: Duration::from_micros(env_number("BOGDY_PROFILE_US", 1000, 200, 20_000)),
-            hot: env_number("BOGDY_PROFILE_THREADS", 8, 1, 32) as usize,
+            interval: Duration::from_micros(env_number("SUSPECT_PROFILE_US", 1000, 200, 20_000)),
+            hot: env_number("SUSPECT_PROFILE_THREADS", 8, 1, 32) as usize,
             tsv: tsv_path(),
         };
         tracing::info!(
             interval_us = config.interval.as_micros() as u64,
             busiest_threads = config.hot,
             file = %config.tsv.display(),
-            "profile: sampling the busiest threads (BOGDY_PROFILE); a report every 30 s, the whole run's counts in the file"
+            "profile: sampling the busiest threads (SUSPECT_PROFILE); a report every 30 s, the whole run's counts in the file"
         );
         ENABLED.store(true, Relaxed);
         if let Err(error) = std::thread::Builder::new().name("bogdy-profile".into()).spawn(move || sample(config)) {
@@ -205,7 +205,7 @@ pub fn finish() {
 }
 
 fn tsv_path() -> PathBuf {
-    match std::env::var_os("BOGDY_LOG_FILE").filter(|v| !v.is_empty()) {
+    match std::env::var_os("SUSPECT_LOG_FILE").filter(|v| !v.is_empty()) {
         Some(log) => PathBuf::from(log).with_extension("profile.tsv"),
         // SAFETY: no arguments.
         None => std::env::temp_dir().join(format!("bogdy-profile-{}.tsv", unsafe { GetCurrentProcessId() })),
@@ -903,7 +903,7 @@ mod tests {
         assert!(text.contains("waiting"), "{text}");
 
         // The end-of-run report writes the counts file the offline tool reads (kept when a path is asked for).
-        let keep = std::env::var_os("BOGDY_PROFILE_TEST_TSV").map(PathBuf::from);
+        let keep = std::env::var_os("SUSPECT_PROFILE_TEST_TSV").map(PathBuf::from);
         let path = keep.clone().unwrap_or_else(|| std::env::temp_dir().join(format!("bogdy-profile-test-{}.tsv", std::process::id())));
         s.config.tsv = path.clone();
         s.report("whole run", 1.0, true);

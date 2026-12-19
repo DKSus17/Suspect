@@ -1,4 +1,4 @@
-//! Draws and dispatches that run no work (`BOGDY_NV_SKIP_EMPTY_DRAWS`, off).
+//! Draws and dispatches that run no work (`SUSPECT_NV_SKIP_EMPTY_DRAWS`, off).
 //!
 //! D3D12 defines a `DrawInstanced`/`DrawIndexedInstanced` with no vertices, indices or
 //! instances, a `Dispatch` with a group count of 0 in any dimension, and a mesh dispatch of
@@ -40,7 +40,7 @@ const SKIPPED: usize = 3;
 /// skipped.
 static COUNTS: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
 
-/// Whether `value` of `BOGDY_NV_SKIP_EMPTY_DRAWS` asks for the cut: `1`, `on`, `true`, `yes`.
+/// Whether `value` of `SUSPECT_NV_SKIP_EMPTY_DRAWS` asks for the cut: `1`, `on`, `true`, `yes`.
 fn asked(value: Option<&str>) -> bool {
     value.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes"))
 }
@@ -49,10 +49,10 @@ fn asked(value: Option<&str>) -> bool {
 fn enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = asked(bogdy_core::switches::var("BOGDY_NV_SKIP_EMPTY_DRAWS").as_deref());
+        let on = asked(bogdy_core::switches::var("SUSPECT_NV_SKIP_EMPTY_DRAWS").as_deref());
         if on {
             tracing::info!(
-                "draws: BOGDY_NV_SKIP_EMPTY_DRAWS=1 (NVIDIA, experimental), draws and dispatches that run no work are \
+                "draws: SUSPECT_NV_SKIP_EMPTY_DRAWS=1 (NVIDIA, experimental), draws and dispatches that run no work are \
                  not translated"
             );
         }
@@ -104,9 +104,9 @@ pub(crate) fn report(frames: f64) -> String {
     }
     let per = |n: u64| n as f64 / frames.max(1.0);
     let mode = if !enabled() {
-        "BOGDY_NV_SKIP_EMPTY_DRAWS off: seen only"
+        "SUSPECT_NV_SKIP_EMPTY_DRAWS off: seen only"
     } else {
-        "BOGDY_NV_SKIP_EMPTY_DRAWS=1"
+        "SUSPECT_NV_SKIP_EMPTY_DRAWS=1"
     };
     format!(
         "; list work cut per frame: {:.1} host lists not sent (held nothing), empty draws {:.1} seen {:.1} skipped, \

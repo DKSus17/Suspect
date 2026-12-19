@@ -1,10 +1,10 @@
 //! The title's lock, job queue pop and frame heap allocation, as LARP More
 //! Better v0.7.0 rewrote them (`LARP_TTAS_SPINFIX`, on there; credits in
-//! NOTICE.md), behind `BOGDY_TTAS_SPINFIX` (on; `0` = the title's own, as in
+//! NOTICE.md), behind `SUSPECT_TTAS_SPINFIX` (on; `0` = the title's own, as in
 //! 1.0.0):
 //!
 //! - `sysCriticalSectionToken::Lock`: test, then test-and-set, with a short
-//!   backoff of 1 to 4 `pause`, and at most `BOGDY_TTAS_SPIN_CAP` spins (1024;
+//!   backoff of 1 to 4 `pause`, and at most `SUSPECT_TTAS_SPIN_CAP` spins (1024;
 //!   512 on Intel 12th generation and later, whose `pause` is about twice as
 //!   long) before the title's own wait. The token, its recursion and its wait
 //!   are the title's.
@@ -42,13 +42,13 @@ static FRAMEHEAP_STATE: AtomicUsize = AtomicUsize::new(0);
 static FRAMEHEAP_BUFFER_STRIDE: AtomicUsize = AtomicUsize::new(0);
 static FRAMEHEAP_ALLOC_ORIG: AtomicUsize = AtomicUsize::new(0);
 
-/// `BOGDY_TTAS_SPINFIX` (on; `0`, `off`, `false`, `no` = the title's own).
+/// `SUSPECT_TTAS_SPINFIX` (on; `0`, `off`, `false`, `no` = the title's own).
 fn enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| crate::titlesync::default_on(std::env::var("BOGDY_TTAS_SPINFIX").ok().as_deref()))
+    *ON.get_or_init(|| crate::titlesync::default_on(std::env::var("SUSPECT_TTAS_SPINFIX").ok().as_deref()))
 }
 
-/// `BOGDY_TTAS_SPIN_CAP`: (the value set, 0 to 16384, if any; the default
+/// `SUSPECT_TTAS_SPIN_CAP`: (the value set, 0 to 16384, if any; the default
 /// for this processor).
 fn resolve_cs_ttas_spin_cap(override_raw: Option<&str>, intel_long_pause: bool) -> (Option<u32>, u32) {
     let explicit = override_raw.and_then(|s| s.trim().parse::<u32>().ok()).filter(|&v| v <= 16_384);
@@ -64,7 +64,7 @@ fn cs_ttas_spin_cap() -> u32 {
         return cap;
     }
     let (explicit, default) =
-        resolve_cs_ttas_spin_cap(std::env::var("BOGDY_TTAS_SPIN_CAP").ok().as_deref(), is_intel_long_pause_cpu());
+        resolve_cs_ttas_spin_cap(std::env::var("SUSPECT_TTAS_SPIN_CAP").ok().as_deref(), is_intel_long_pause_cpu());
     let cap = explicit.unwrap_or(default);
     CAP.store(cap, Ordering::Relaxed);
     cap
@@ -469,11 +469,11 @@ extern "system" fn frameheap_alloc_hook(size: u64, is_reverse: u64, class_idx: u
     }
 }
 
-/// Places the three for a build that has them, unless `BOGDY_TTAS_SPINFIX=0`.
+/// Places the three for a build that has them, unless `SUSPECT_TTAS_SPINFIX=0`.
 /// Call after every other hook and before the title runs.
 pub fn install(blake3_hex: &str, base: usize) {
     if !enabled() {
-        tracing::info!("title spin fixes: off (BOGDY_TTAS_SPINFIX=0); the title's own lock, queue pop and frame heap");
+        tracing::info!("title spin fixes: off (SUSPECT_TTAS_SPINFIX=0); the title's own lock, queue pop and frame heap");
         return;
     }
     let Some(fixes) = bogdy_game::hooks::hooks(blake3_hex).and_then(|h| h.spin_fixes) else {
@@ -501,7 +501,7 @@ pub fn install(blake3_hex: &str, base: usize) {
     match (&lock_ok, &mpmc_ok, &heap_ok) {
         (Ok(()), Ok(()), Ok(())) => tracing::info!(
             spin_cap = cap,
-            "title spin fixes: placed (BOGDY_TTAS_SPINFIX): title+{:#x} lock test then set, title+{:#x} job queue pop \
+            "title spin fixes: placed (SUSPECT_TTAS_SPINFIX): title+{:#x} lock test then set, title+{:#x} job queue pop \
              with pause, title+{:#x} frame heap without div",
             fixes.critical_lock.rva,
             fixes.mpmc_pop.rva,

@@ -1,5 +1,5 @@
 //! Offline check of the patch lists against the title's executable on disk
-//! (the patcher writes all of a list or none of it): `BOGDY_UW_TEST_IMAGE` =
+//! (the patcher writes all of a list or none of it): `SUSPECT_UW_TEST_IMAGE` =
 //! the path of the retail executable, then `cargo test -- --ignored`.
 use crate::{options::Options, patches, resolve_options};
 
@@ -22,9 +22,9 @@ fn mapped(path: &std::ffi::OsStr) -> Vec<u8> {
 }
 
 #[test]
-#[ignore = "needs the title's executable (BOGDY_UW_TEST_IMAGE)"]
+#[ignore = "needs the title's executable (SUSPECT_UW_TEST_IMAGE)"]
 fn every_offered_size_patches_the_title() {
-    let image = mapped(&std::env::var_os("BOGDY_UW_TEST_IMAGE").expect("BOGDY_UW_TEST_IMAGE"));
+    let image = mapped(&std::env::var_os("SUSPECT_UW_TEST_IMAGE").expect("SUSPECT_UW_TEST_IMAGE"));
     let read = |rva: usize, n: usize| image.get(rva..rva.checked_add(n)?).map(<[u8]>::to_vec);
     let mut failed = Vec::new();
     let sizes = [

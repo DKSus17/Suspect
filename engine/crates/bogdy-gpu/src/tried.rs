@@ -36,10 +36,10 @@ impl Tried {
     /// The record at `path` for the card and driver in use; `None` where they cannot be told or
     /// the file cannot be written: then every shader is asked for, as before.
     ///
-    /// `BOGDY_PREPARE_TRUST=1` takes every shader of this run as tried, for a PC that an older
+    /// `SUSPECT_PREPARE_TRUST=1` takes every shader of this run as tried, for a PC that an older
     /// version without a record prepared whole, with this same driver.
     pub fn open(path: &Path) -> Option<Self> {
-        let trust = std::env::var("BOGDY_PREPARE_TRUST").is_ok_and(|v| v.trim() == "1");
+        let trust = std::env::var("SUSPECT_PREPARE_TRUST").is_ok_and(|v| v.trim() == "1");
         Self::open_for(path, &machine()?, trust)
             .inspect_err(|error| tracing::warn!(%error, "prepare: no record of the shaders tried, all are asked for"))
             .ok()

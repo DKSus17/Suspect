@@ -1,4 +1,4 @@
-//! `BOGDY_MESH_FOLD`, second part: after [`Module::fold_mesh_wave32`], the reads every round of
+//! `SUSPECT_MESH_FOLD`, second part: after [`Module::fold_mesh_wave32`], the reads every round of
 //! the loop makes at an address the same in every lane and made before the loop go to the
 //! loop's preheader, made once instead of once a round. Ported code: see NOTICE.md.
 //!

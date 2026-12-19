@@ -1,4 +1,4 @@
-//! `BOGDY_JOIN_WAKE=0|off|report|1|on|all` (default `1`, as LARP More
+//! `SUSPECT_JOIN_WAKE=0|off|report|1|on|all` (default `1`, as LARP More
 //! Better v0.7.0 ships `LARP_JOIN_WAKE`; `0` places nothing, as in 1.0.0):
 //! when the title's main thread enters a task-graph join
 //! (`TaskGraph_WaitAndReset`, title+0x5098940) with the graph not done, job
@@ -7,12 +7,12 @@
 //! of waiting for whatever next signals them.
 //!
 //! From LMB v0.7.0 as well, each with its switch:
-//! - `BOGDY_JOIN_WAKE_SPILL` (on): with `1`, the work in pool 0 beyond its
+//! - `SUSPECT_JOIN_WAKE_SPILL` (on): with `1`, the work in pool 0 beyond its
 //!   workers wakes workers of the pool it spills to;
-//! - `BOGDY_JOIN_WAKE_DESC` (on): the same wake when the main thread is
+//! - `SUSPECT_JOIN_WAKE_DESC` (on): the same wake when the main thread is
 //!   about to block in the descriptor wait (title+0x5df600, its call at
 //!   title+0x5df640);
-//! - `BOGDY_JOIN_WAKE_LEAN` (`1` only): no counts, and the queues read only
+//! - `SUSPECT_JOIN_WAKE_LEAN` (`1` only): no counts, and the queues read only
 //!   as far as the wake needs.
 //!
 //! Not ported: LMB's raise of the main thread's priority (`LARP_MAIN_PRIO`),
@@ -176,7 +176,7 @@ fn default_on(raw: Option<&str>) -> bool {
     !matches!(raw.map(|v| v.trim().to_ascii_lowercase()).as_deref(), Some("0" | "off" | "false" | "no"))
 }
 
-/// `BOGDY_JOIN_WAKE_LEAN`: only `1`, and only in a mode that wakes.
+/// `SUSPECT_JOIN_WAKE_LEAN`: only `1`, and only in a mode that wakes.
 fn lean_requested(mode: Mode, raw: Option<&str>) -> bool {
     mode.wakes() && raw.map(str::trim) == Some("1")
 }
@@ -278,7 +278,7 @@ type WakeFn = unsafe extern "C" fn(u64, u32);
 
 fn title_wake(pool: usize, ask: u32) {
     // SAFETY: `Job_PoolWakeWorkers` compared whole at install (a later
-    // detour of it, `BOGDY_JOB_FUTEX`, keeps its signature); `pool` passed
+    // detour of it, `SUSPECT_JOB_FUTEX`, keeps its signature); `pool` passed
     // `header()`.
     unsafe {
         let f: WakeFn = std::mem::transmute::<usize, WakeFn>(BASE.load(Relaxed) + WAKE_WORKERS);
@@ -539,16 +539,16 @@ unsafe fn validate_descriptor_site(base: usize, size: usize) -> bool {
 unsafe fn install_desc_wait(base: usize) {
     // SAFETY: the caller's image.
     if !unsafe { validate_descriptor_site(base, IMAGE_AT_LEAST) } {
-        tracing::warn!("join wake (BOGDY_JOIN_WAKE_DESC): the descriptor wait at title+{DESC_WAIT_FN:#x} is not as known; not placed");
+        tracing::warn!("join wake (SUSPECT_JOIN_WAKE_DESC): the descriptor wait at title+{DESC_WAIT_FN:#x} is not as known; not placed");
         return;
     }
     // SAFETY: compared above; no title code runs yet.
     if let Err(e) = unsafe { bogdy_loader::call_site(base + DESC_WAIT_CALL, &DESC_WAIT_CALL_BYTES, desc_wait as *const () as usize) } {
-        tracing::warn!("join wake (BOGDY_JOIN_WAKE_DESC): the descriptor wait's call not placed ({e})");
+        tracing::warn!("join wake (SUSPECT_JOIN_WAKE_DESC): the descriptor wait's call not placed ({e})");
         return;
     }
     DESC_ACTIVE.store(true, Relaxed);
-    tracing::info!("join wake (BOGDY_JOIN_WAKE_DESC): also before the main thread's descriptor wait (title+{DESC_WAIT_CALL:#x}; 0 disables)");
+    tracing::info!("join wake (SUSPECT_JOIN_WAKE_DESC): also before the main thread's descriptor wait (title+{DESC_WAIT_CALL:#x}; 0 disables)");
 }
 
 /// # Safety
@@ -611,21 +611,21 @@ fn line(d: &[u64; COUNT]) -> String {
     )
 }
 
-/// Places the join-entry hook for `BOGDY_JOIN_WAKE` (default `1`) and the
-/// descriptor wait's (`BOGDY_JOIN_WAKE_DESC`), if the build hash and every
+/// Places the join-entry hook for `SUSPECT_JOIN_WAKE` (default `1`) and the
+/// descriptor wait's (`SUSPECT_JOIN_WAKE_DESC`), if the build hash and every
 /// site match.
 ///
 /// # Safety
 /// `base` is the mapped title image and no title code runs yet.
 pub unsafe fn install(blake3_hex: &str, base: usize) {
-    let m = match parse_mode(std::env::var("BOGDY_JOIN_WAKE").ok().as_deref()) {
+    let m = match parse_mode(std::env::var("SUSPECT_JOIN_WAKE").ok().as_deref()) {
         Ok(Mode::Off) => {
-            tracing::info!("join wake (BOGDY_JOIN_WAKE=0): nothing placed");
+            tracing::info!("join wake (SUSPECT_JOIN_WAKE=0): nothing placed");
             return;
         }
         Ok(m) => m,
         Err(other) => {
-            tracing::warn!("join wake (BOGDY_JOIN_WAKE={other}): not 0, report, 1 or all; nothing placed");
+            tracing::warn!("join wake (SUSPECT_JOIN_WAKE={other}): not 0, report, 1 or all; nothing placed");
             return;
         }
     };
@@ -635,17 +635,17 @@ pub unsafe fn install(blake3_hex: &str, base: usize) {
     }
     // SAFETY: the caller's mapped image.
     if let Err(why) = unsafe { verify_sites(base) } {
-        tracing::warn!("join wake (BOGDY_JOIN_WAKE): refused: {why}; nothing placed");
+        tracing::warn!("join wake (SUSPECT_JOIN_WAKE): refused: {why}; nothing placed");
         return;
     }
     BASE.store(base, Relaxed);
     POOLS_OK.store(true, Relaxed);
-    let lean = lean_requested(m, std::env::var("BOGDY_JOIN_WAKE_LEAN").ok().as_deref());
-    let spill = default_on(std::env::var("BOGDY_JOIN_WAKE_SPILL").ok().as_deref());
+    let lean = lean_requested(m, std::env::var("SUSPECT_JOIN_WAKE_LEAN").ok().as_deref());
+    let spill = default_on(std::env::var("SUSPECT_JOIN_WAKE_SPILL").ok().as_deref());
     let entry = if lean { lean_entered } else { wait_entered };
     // SAFETY: `WAIT_RESET` is a function entry (`rsp ≡ 8 mod 16`), compared above.
     if let Err(e) = unsafe { callhook::hook_entry(base + WAIT_RESET, &WAIT_RESET_PROLOGUE, entry) } {
-        tracing::warn!("join wake (BOGDY_JOIN_WAKE): refused: the join's entry not hooked ({e}); nothing placed");
+        tracing::warn!("join wake (SUSPECT_JOIN_WAKE): refused: the join's entry not hooked ({e}); nothing placed");
         return;
     }
     MODE.store(m as u32, Relaxed);
@@ -656,13 +656,13 @@ pub unsafe fn install(blake3_hex: &str, base: usize) {
         mode = m.text(),
         lean,
         spill = spill && m == Mode::Queued,
-        "join wake (BOGDY_JOIN_WAKE): placed at the title's task-graph join (main thread only; 0 disables)"
+        "join wake (SUSPECT_JOIN_WAKE): placed at the title's task-graph join (main thread only; 0 disables)"
     );
-    if default_on(std::env::var("BOGDY_JOIN_WAKE_DESC").ok().as_deref()) {
+    if default_on(std::env::var("SUSPECT_JOIN_WAKE_DESC").ok().as_deref()) {
         // SAFETY: the caller's promise.
         unsafe { install_desc_wait(base) };
     } else {
-        tracing::info!("join wake (BOGDY_JOIN_WAKE_DESC=0): the descriptor wait as the title's");
+        tracing::info!("join wake (SUSPECT_JOIN_WAKE_DESC=0): the descriptor wait as the title's");
     }
     if !lean {
         report();
@@ -796,7 +796,7 @@ mod tests {
 
     #[test]
     fn the_wake_bytes_start_with_the_entry_the_job_futex_detours() {
-        // `BOGDY_JOB_FUTEX` replaces these 16 bytes after this check runs.
+        // `SUSPECT_JOB_FUTEX` replaces these 16 bytes after this check runs.
         assert_eq!(WAKE_BYTES[..16], [0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x8B, 0x71, 0x14, 0x48, 0x85, 0xF6]);
         // And the 1.0.0 prologue check is the head of the whole compare.
         assert_eq!(QUEUE_EMPTY_BYTES[..7], [0x8b, 0x01, 0x8b, 0x49, 0x04, 0x39, 0xc8]);

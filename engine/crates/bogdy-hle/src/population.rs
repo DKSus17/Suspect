@@ -21,7 +21,7 @@ struct PopulationState {
     crowd_scale_bits: AtomicU32,
     crowd_cap_scale_bits: AtomicU32,
     traffic_scale_bits: AtomicU32,
-    /// FPS mode's factors (`BOGDY_FPS_MODE`), on top of the densities.
+    /// FPS mode's factors (`SUSPECT_FPS_MODE`), on top of the densities.
     fps_people_bits: AtomicU32,
     fps_cars_bits: AtomicU32,
     crowd_hooked: AtomicBool,
@@ -215,7 +215,7 @@ pub fn traffic() -> f32 {
     STATE.traffic()
 }
 
-/// FPS mode (`BOGDY_FPS_MODE`): the part of the people and of the cars kept,
+/// FPS mode (`SUSPECT_FPS_MODE`): the part of the people and of the cars kept,
 /// multiplied into the crowd and traffic densities (`None`: all of them).
 pub fn set_fps_mode(factors: Option<(f32, f32)>) {
     STATE.set_fps_mode(factors);

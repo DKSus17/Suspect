@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The player's own MFG Unlocker (dashdogy's, MIT licence, unofficial: not NVIDIA's). It lifts
-//! NVIDIA's limits on frame generation; the engine loads it from `BOGDY_MFG_UNLOCKER`
+//! NVIDIA's limits on frame generation; the engine loads it from `SUSPECT_MFG_UNLOCKER`
 //! (`load_mfg_unlocker` of `engine/crates/bogdy-gpu/src/streamline.rs`), and leaves it out when the
 //! DLSS INT8 package does frame generation (the two crash together). This launcher neither ships
 //! nor downloads it: the player points to the `MFGUnlocker.dll` they downloaded, and only an
@@ -11,7 +11,7 @@ use serde::Serialize;
 use std::path::{Path, PathBuf};
 
 /// What a start sets to the file's absolute path.
-pub const ENV: &str = "BOGDY_MFG_UNLOCKER";
+pub const ENV: &str = "SUSPECT_MFG_UNLOCKER";
 
 #[derive(Serialize, Debug, Clone, Default, PartialEq)]
 pub struct Unlocker {

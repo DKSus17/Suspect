@@ -9,9 +9,9 @@
 //! title-side hooks call [`written`] with each range the title announces:
 //! the bytes are taken from title memory into upload memory at once, on the
 //! caller's thread, and a copy of them into the card buffer is queued.
-//! Ahead of every host submission the copies queued so far go to the copy
-//! queue (`crate::host`, `Host::copy_send`), and the submission's queue
-//! waits for them (`Host::behind_copies`). Nothing comes back from the card
+//! Before each host submission, `Host::heap_send` sends pending writes via
+//! graphics scatter or the copy queue and orders the submission behind
+//! them. Nothing comes back from the card
 //! and nothing is compared: the card's own writes live in the card buffer
 //! alone, and the ranges the card alone writes (the title's frame heaps 4
 //! and 5, [`cards_own`]) are never a copy's destination.
@@ -24,7 +24,7 @@
 //! was made for is worked out again under the lock before it is cut
 //! (`Feed`).
 //!
-//! Diagnostics builds, `BOGDY_HEAP_CHECK=1`: the feed keeps a model in
+//! Diagnostics builds, `SUSPECT_HEAP_CHECK=1`: the feed keeps a model in
 //! the PC's memory of every byte it queued, the first fill's included, and
 //! at each flip ([`flipped`]) compares title memory with it over the heap's
 //! range but the transient pool ([`transient_pool`]), whose pages of
@@ -60,10 +60,14 @@ use crate::host::{CopyClass, CopyUp};
 use crate::shadow::Shadow;
 use crate::staging::{Made, Piece, Staging, Want};
 
-/// `BOGDY_HEAP_DIRECT=1` (opt-in, default off): announcements written in place.
+/// `SUSPECT_HEAP_DIRECT`: write announcements in place on supported hosts.
 mod direct;
 
-/// `BOGDY_HEAP_DIRECT`: whether the fed heap is asked for in card memory the
+// Most announcements cover a single range. Spill only when the card's
+// own ranges split a write into more than four pieces.
+type InPlace = smallvec::SmallVec<[(usize, *mut u8, usize); 4]>;
+
+/// `SUSPECT_HEAP_DIRECT`: whether the fed heap is asked for in card memory the
 /// CPU maps ([`direct`]).
 pub(crate) fn direct_wanted() -> bool {
     direct::wanted()
@@ -87,7 +91,7 @@ fn track_heap_cuts(requested: bool, heap: &OnceLock<Arc<Shadow>>) -> bool {
 /// (`crate::shadow::owned_sends`): host submission `number` is cut, and a
 /// write in place decided from here on is first seen by the next one; waits
 /// for the bytes of those decided before ([`direct`]).
-/// Nothing with `BOGDY_HEAP_DIRECT` and `BOGDY_OBJECT_DIRECT` off (two loads).
+/// Nothing with `SUSPECT_HEAP_DIRECT` and `SUSPECT_OBJECT_DIRECT` off (two loads).
 pub(crate) fn cut(number: u64) {
     let heap = track_heap_cuts(direct::wanted(), &FED);
     let obj = crate::bufobj::direct_wanted();
@@ -149,7 +153,7 @@ pub(crate) fn direct_cut() -> u64 {
 }
 
 /// The rule of a write in place ([`direct`]), for the buffer objects'
-/// (`crate::shadow`, `BOGDY_OBJECT_DIRECT`): marks `copy` and `direct`
+/// (`crate::shadow`, `SUSPECT_OBJECT_DIRECT`): marks `copy` and `direct`
 /// against the submissions finished and cut.
 pub(crate) fn direct_may_write(copy: u64, direct: u64, finished: u64, cut: u64) -> bool {
     direct::may_write(copy, direct, finished, cut)
@@ -353,10 +357,10 @@ struct Heap {
 /// Maximum announcement size buffered into cached RAM for coalescing before
 /// upload staging (`heapfeed` small-write coalescer).
 const SMALL_MAX: usize = 4096;
-/// Default maximum byte gap between two small fed-heap writes that may be
+/// Copy-queue default maximum gap between two small fed-heap writes that may be
 /// bridged (from CPU title memory, only when outside `cards_own`) into a single
 /// sequential staging write and `CopyBufferRegion`.
-/// City-spin `BOGDY_CARD_TIMES` showed ~2,000–3,100 fed-heap copies/frame with
+/// City-spin `SUSPECT_CARD_TIMES` showed ~2,000–3,100 fed-heap copies/frame with
 /// ~593 B average gap (`> 512 B`), stalling the graphics queue 0.73 ms behind
 /// the copy queue; 2048 B + 1 MiB budget cuts copy-queue waits nearly in half.
 const COALESCE_GAP: u64 = 2048;
@@ -372,20 +376,52 @@ const CHUNK_BUDGET: usize = MAX_SPAN_BYTES as usize;
 /// Maximum total gap bytes bridged across one flush batch.
 const MAX_BRIDGED_GAP_BYTES: u64 = 1024 << 10;
 
+static HEAP_SCATTER_FAILED: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn note_heap_scatter_failed() {
+    HEAP_SCATTER_FAILED.store(true, Ordering::Release);
+}
+
+/// Use one switch for graphics scatter, drain scheduling and the gap default.
+pub(crate) fn heap_scatter_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    let on = *ON.get_or_init(|| scatter_requested(std::env::var("SUSPECT_HEAP_SCATTER").ok().as_deref()));
+    on && !HEAP_SCATTER_FAILED.load(Ordering::Acquire)
+}
+
+fn scatter_requested(value: Option<&str>) -> bool {
+    value.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes"))
+}
+
+fn default_gap(scatter: bool) -> u64 {
+    if scatter { 0 } else { COALESCE_GAP }
+}
+
+#[test]
+fn scatter_requires_opt_in_and_disables_default_gap_bridging() {
+    for value in [None, Some("0"), Some("off"), Some("unknown")] {
+        assert!(!scatter_requested(value));
+        assert_eq!(default_gap(scatter_requested(value)), 2048);
+    }
+    assert!(scatter_requested(Some("1")));
+    assert_eq!(default_gap(scatter_requested(Some("1"))), 0);
+}
+
 fn coalesce_gap() -> u64 {
-    static GAP: OnceLock<u64> = OnceLock::new();
-    *GAP.get_or_init(|| {
-        std::env::var("BOGDY_HEAP_GAP")
+    static EXPLICIT: OnceLock<Option<u64>> = OnceLock::new();
+    let explicit = *EXPLICIT.get_or_init(|| {
+        std::env::var("SUSPECT_HEAP_GAP")
             .ok()
             .and_then(|v| v.trim().parse::<u64>().ok())
-            .unwrap_or(COALESCE_GAP)
-    })
+    });
+    // Scatter entries are cheap. Avoid reading and staging unwritten bytes.
+    explicit.unwrap_or_else(|| default_gap(heap_scatter_enabled()))
 }
 
 fn coalesce_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        !std::env::var("BOGDY_HEAP_COALESCE")
+        !std::env::var("SUSPECT_HEAP_COALESCE")
             .ok()
             .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
     })
@@ -751,7 +787,7 @@ struct Feed {
     /// Announcements before the heap was published. The unlocked first
     /// fill must be discarded if even one was dropped during its read.
     before_fill: u64,
-    /// `BOGDY_HEAP_DIRECT`: where the CPU maps the card buffer, when
+    /// `SUSPECT_HEAP_DIRECT`: where the CPU maps the card buffer, when
     /// announcements are written in place ([`direct`]); 0 otherwise.
     direct: usize,
     queued: Vec<Queued>,
@@ -809,12 +845,12 @@ pub fn transient_pool(range: (usize, usize)) {
     TRANSIENT[1].store(range.1 as u64, Ordering::Relaxed);
 }
 
-/// `BOGDY_HEAP_CHECK=1` (diagnostics builds): the check of what went up
+/// `SUSPECT_HEAP_CHECK=1` (diagnostics builds): the check of what went up
 /// against title memory, at each flip and at each list's submission.
 #[cfg(feature = "diagnostics")]
 pub(crate) fn check_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("BOGDY_HEAP_CHECK").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| std::env::var_os("SUSPECT_HEAP_CHECK").is_some_and(|v| v == "1"))
 }
 
 fn feed() -> std::sync::MutexGuard<'static, Feed> {
@@ -867,7 +903,26 @@ static COUNTS: [AtomicU64; 2 * EVENTS + 6] = [const { AtomicU64::new(0) }; 2 * E
 const REFUSED: usize = 2 * EVENTS;
 const DROPPED: usize = 2 * EVENTS + 2;
 const FAULTED: usize = 2 * EVENTS + 4;
+#[cfg(feature = "diagnostics")]
 const HELD_US: usize = 2 * EVENTS + 5;
+
+/// Keep clock reads and the timing counter out of both hot lock paths
+/// unless diagnostics are built in.
+struct FeedTimer(#[cfg(feature = "diagnostics")] std::time::Instant);
+
+impl FeedTimer {
+    fn start() -> Self {
+        Self(
+            #[cfg(feature = "diagnostics")]
+            std::time::Instant::now(),
+        )
+    }
+
+    fn finish(self) {
+        #[cfg(feature = "diagnostics")]
+        count(HELD_US, self.0.elapsed().as_micros() as u64);
+    }
+}
 
 fn count(at: usize, n: u64) {
     COUNTS[at].fetch_add(n, Ordering::Relaxed);
@@ -988,7 +1043,7 @@ impl Feed {
             }
         };
         // Keep gap bridging disabled while `cards_own` is empty (before the first
-        // frame-heap flip registers GPU-written heaps 4 & 5) or when BOGDY_HEAP_CHECK=1
+        // frame-heap flip registers GPU-written heaps 4 & 5) or when SUSPECT_HEAP_CHECK=1
         // is active, so CPU-side gap reads can never overwrite GPU-owned ranges.
         let max_gap = if self.cards_own.is_empty() || check_active { 0 } else { coalesce_gap() };
         let mut writes = std::mem::take(&mut self.pending_small);
@@ -1189,7 +1244,7 @@ impl Feed {
         Ok(())
     }
 
-    /// `BOGDY_HEAP_DIRECT`: title bytes `[from, to)` of the heap to be written
+    /// `SUSPECT_HEAP_DIRECT`: title bytes `[from, to)` of the heap to be written
     /// in place into the card buffer, where [`direct::may`] allows it. The
     /// decision and the stripes' marks are made in this section of the
     /// feed's lock, so in order with the copies queued around it (never the
@@ -1204,7 +1259,7 @@ impl Feed {
         from: usize,
         to: usize,
         made: &mut Option<Made>,
-        later: &mut Vec<(usize, *mut u8, usize)>,
+        later: &mut InPlace,
     ) -> Result<bool, Want> {
         if self.direct == 0 {
             return Ok(false);
@@ -1559,13 +1614,13 @@ fn shard_bytes<'a>(scratches: &'a [Vec<u8>], w: &ShardedSmallWrite) -> &'a [u8] 
 
 /// Whether a submission's sharded heap writes go up in chunks of up to 256
 /// KiB, each assembled in cached memory and copied to its upload cut at once
-/// (`BOGDY_HEAP_CHUNKS`, on; from VODKA 3f1f5ef), or one cut per block
+/// (`SUSPECT_HEAP_CHUNKS`, on; from VODKA 3f1f5ef), or one cut per block
 /// written in place (`0`, as 1.0.0: [`flush_blocks_in_place`]).
 fn heap_chunks() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     crate::perf_flags::env_bool(
         &ON,
-        "BOGDY_HEAP_CHUNKS",
+        "SUSPECT_HEAP_CHUNKS",
         "sharded heap writes staged in 256 KiB chunks, one copy to upload memory each",
     )
 }
@@ -1760,7 +1815,7 @@ const MAX_SHARDS: usize = 32;
 /// Whether [`CARDS_OWN`] holds any range: when not, an announcement skips it.
 static CARDS_OWN_ANY: AtomicBool = AtomicBool::new(false);
 
-/// `BOGDY_NV_FEED_QUEUES` (experimental, unset: off) reserves one queue per
+/// `SUSPECT_NV_FEED_QUEUES` (experimental, unset: off) reserves one queue per
 /// active writer and keeps the original eight shared queues for overflow. All
 /// queues drain through take_all and the same global sequence numbers,
 /// including after a writer exits.
@@ -1812,12 +1867,12 @@ impl Drop for WriterQueue {
 fn shards() -> &'static [Mutex<Shard>] {
     static SHARDS: OnceLock<Box<[Mutex<Shard>]>> = OnceLock::new();
     SHARDS.get_or_init(|| {
-        let enabled = bogdy_core::switches::var("BOGDY_NV_FEED_QUEUES")
+        let enabled = bogdy_core::switches::var("SUSPECT_NV_FEED_QUEUES")
             .is_some_and(|v| nv_writer_queues(Some(&v), crate::vendor::card_vendor()));
         if enabled {
             NV_WRITER_QUEUES.store(true, Ordering::Release);
             tracing::info!(
-                "the fed graphics heap: a queue per writer on the NVIDIA card (BOGDY_NV_FEED_QUEUES, experimental); \
+                "the fed graphics heap: a queue per writer on the NVIDIA card (SUSPECT_NV_FEED_QUEUES, experimental); \
                  a submission waits for the writers of every shard"
             );
         }
@@ -1902,7 +1957,7 @@ fn written_sharded(address: usize, end: usize, start: usize, stop: usize, event:
     if check_on() {
         return false;
     }
-    // `BOGDY_HEAP_DIRECT`: the feed's lock orders every mark; a fill that landed
+    // `SUSPECT_HEAP_DIRECT`: the feed's lock orders every mark; a fill that landed
     // after the caller's check must not leave a shard-queued copy unmarked.
     if direct::in_use() {
         return false;
@@ -1943,7 +1998,7 @@ fn written_sharded(address: usize, end: usize, start: usize, stop: usize, event:
                 let (a, b) = pieces[i];
                 let byte_len = b - a;
                 // Fast path: snapshot small writes directly into this shard's
-                // cached-RAM scratch buffer under its uncontended lock — zero
+                // cached-RAM scratch buffer under its uncontended lock, zero
                 // write-combined stalls, zero `writers_done` waits, and full
                 // cross-shard coalescing at `send()` time.
                 if coalesce && byte_len <= SMALL_MAX && s.scratch.len() + byte_len <= SHARD_SCRATCH_CAP {
@@ -2122,16 +2177,16 @@ impl Pending {
     }
 }
 
-/// Whether announcements use the 8-shard unlocked-copy path: `BOGDY_OPT_FEED_UNLOCKED`,
+/// Whether announcements use the 8-shard unlocked-copy path: `SUSPECT_OPT_FEED_UNLOCKED`,
 /// on by default; set `=0` to fall back to the single-lock feed coalescer.
 fn outside_lock() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = !std::env::var("BOGDY_OPT_FEED_UNLOCKED")
+        let on = !std::env::var("SUSPECT_OPT_FEED_UNLOCKED")
             .ok()
             .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"));
         if !on {
-            tracing::info!("the fed graphics heap: bytes taken under the feed's lock (BOGDY_OPT_FEED_UNLOCKED=0), no shards");
+            tracing::info!("the fed graphics heap: bytes taken under the feed's lock (SUSPECT_OPT_FEED_UNLOCKED=0), no shards");
         }
         on
     })
@@ -2229,7 +2284,7 @@ fn waited_long(waited: std::time::Duration) {
         tracing::warn!(
             waited_ms = waited.as_secs_f64() * 1e3,
             "the fed graphics heap: a submission waited for title threads still copying (said once; \
-             BOGDY_OPT_FEED_UNLOCKED=0 takes the bytes under the lock instead, with no wait)"
+             SUSPECT_OPT_FEED_UNLOCKED=0 takes the bytes under the lock instead, with no wait)"
         );
     });
 }
@@ -2325,7 +2380,7 @@ pub(crate) fn fill(shadow: &mut Arc<Shadow>) -> bool {
         #[cfg(feature = "diagnostics")]
         if check_on() {
             tracing::debug!(
-                "the fed graphics heap's check (BOGDY_HEAP_CHECK=1): title memory against what went up, at each flip and at \
+                "the fed graphics heap's check (SUSPECT_HEAP_CHECK=1): title memory against what went up, at each flip and at \
                  each list's submission over the ranges its binds read"
             );
         }
@@ -2341,7 +2396,7 @@ pub(crate) fn fill(shadow: &mut Arc<Shadow>) -> bool {
             }
             tracing::info!(
                 mapped_fill = filled,
-                "the fed graphics heap in card memory the CPU maps (BOGDY_HEAP_DIRECT=1)"
+                "the fed graphics heap in card memory the CPU maps (SUSPECT_HEAP_DIRECT)"
             );
         }
         // (Before the range: a caller that finds the range finds the copy.)
@@ -2369,6 +2424,28 @@ pub(crate) fn holding(start: u64, len: u64) -> Option<Arc<Shadow>> {
 pub(crate) fn holds(at: u64, len: u64) -> bool {
     let end = RANGE[1].load(Ordering::Acquire);
     end != 0 && at >= RANGE[0].load(Ordering::Acquire) && at.saturating_add(len) <= end
+}
+
+/// Frame heaps 4 and 5 are GPU-written. Until the first flip publishes their
+/// ranges, a nonempty read must use the card's copy of the fed heap.
+pub(crate) fn touches_cards_own(at: u64, len: u64) -> bool {
+    if len == 0 {
+        return false;
+    }
+    if !CARDS_OWN_ANY.load(Ordering::Acquire) {
+        return true;
+    }
+    cards_own_mine(|own| touches_card_ranges(at, len, own.unwrap_or_default()))
+}
+
+fn touches_card_ranges(at: u64, len: u64, ranges: &[(usize, usize)]) -> bool {
+    let (Ok(from), Ok(len)) = (usize::try_from(at), usize::try_from(len)) else {
+        return true;
+    };
+    let Some(to) = from.checked_add(len) else {
+        return true;
+    };
+    ranges.is_empty() || ranges.iter().any(|&(a, b)| a < to && b > from)
 }
 
 /// The fed heap's copy once its card buffer is made, with no lock: it is
@@ -2523,7 +2600,7 @@ pub fn written(address: usize, len: usize, event: Event) {
     if stop != 0 && (address >= stop || end <= start) {
         return;
     }
-    // `BOGDY_HEAP_DIRECT`: the feed's lock orders every mark (never the shard path).
+    // `SUSPECT_HEAP_DIRECT`: the feed's lock orders every mark (never the shard path).
     if stop != 0 && !direct::in_use() && written_sharded(address, end, start, stop, event) {
         return;
     }
@@ -2533,11 +2610,11 @@ pub fn written(address: usize, len: usize, event: Event) {
     let mut made: Option<Made> = None;
     // Whether this announcement is counted among those refused in part.
     let mut refused = false;
-    // `BOGDY_HEAP_DIRECT`: ranges taken for writing in place, written once the lock is let go.
-    let mut in_place: Vec<(usize, *mut u8, usize)> = Vec::new();
+    // `SUSPECT_HEAP_DIRECT`: ranges taken for writing in place, written once the lock is let go.
+    let mut in_place = InPlace::new();
     loop {
         let mut feed = feed();
-        let held = std::time::Instant::now();
+        let held = FeedTimer::start();
         let Some(heap) = &feed.heap else {
             feed.before_fill = feed.before_fill.wrapping_add(1);
             drop(feed);
@@ -2590,7 +2667,7 @@ pub fn written(address: usize, len: usize, event: Event) {
                 count(REFUSED + 1, (passed - kept) as u64);
             }
         }
-        // `BOGDY_HEAP_DIRECT`: the memcpy order taken while the feed's lock
+        // `SUSPECT_HEAP_DIRECT`: the memcpy order taken while the feed's lock
         // is still held (P1: concurrent announcements' bytes land in
         // decision order, never interleaved), the epoch entered under it
         // too so the cut waits for these bytes.
@@ -2600,8 +2677,8 @@ pub fn written(address: usize, len: usize, event: Event) {
             Some((direct::write_order(), direct::writing(in_place.len())))
         };
         drop(feed);
-        count(HELD_US, held.elapsed().as_micros() as u64);
-        // `BOGDY_HEAP_DIRECT`: the bytes taken in place, with no feed lock
+        held.finish();
+        // `SUSPECT_HEAP_DIRECT`: the bytes taken in place, with no feed lock
         // held but serialized against each other in announcement order.
         if let Some((order, direct_epoch)) = direct {
             for &(from, dst, len) in &in_place {
@@ -3584,13 +3661,19 @@ pub(crate) fn line(frames: f64) {
         Event::Layer,
     ]
     .map(e);
+    #[cfg(feature = "diagnostics")]
+    let held = n(c[HELD_US]);
+    #[cfg(feature = "diagnostics")]
+    let timing = format_args!(" the feed's lock held by announcements {held:.0} microseconds;");
+    #[cfg(not(feature = "diagnostics"))]
+    let timing = "";
     tracing::debug!(
         "the fed graphics heap per frame: copies queued (MB) at cache write-backs {:.1} ({:.2}), the frame heaps' flip \
          {:.1} ({:.2}), transient releases {:.1} ({:.2}), transient kicks {:.1} ({:.2}), retired transient pages still held at an \
          enqueue {:.1} ({:.2}), the material constants {:.1} \
          ({:.2}), the record pool {:.1} ({:.2}), views' instance lists {:.1} ({:.2}), writes of ours {:.1} ({:.2}); ranges refused in the card's own \
          memory {:.2} ({:.3} MB), dropped before \
-         the card buffer was made {:.2} ({:.3} MB); the feed's lock held by announcements {:.0} microseconds; reads of \
+         the card buffer was made {:.2} ({:.3} MB);{timing} reads of \
          title memory that faulted {:.2}",
         w.0,
         w.1,
@@ -3614,7 +3697,6 @@ pub(crate) fn line(frames: f64) {
         mb(c[REFUSED + 1]),
         n(c[DROPPED]),
         mb(c[DROPPED + 1]),
-        n(c[HELD_US]),
         n(c[FAULTED]),
     );
     lie_line(frames);
@@ -3676,7 +3758,7 @@ fn lie_line(frames: f64) {
         return;
     }
     tracing::info!(
-        "the fed graphics heap's copies by where they lie (BOGDY_CARD_TIMES), per frame: {:.1} sends of {:.1} copies; sorted by where they go in their send, each against the furthest byte those before it reach: {:.1} begin          before it, {:.1} at it ({:.1} of them with their upload pieces touching too), {:.1} within {LIE_NEAR} bytes          behind it ({:.0} bytes between), {:.1} within {LIE_CLOSE} ({:.1} KB between), {:.1} further; the first of          each send and those further make {:.1} blocks",
+        "the fed graphics heap's copies by where they lie (SUSPECT_CARD_TIMES), per frame: {:.1} sends of {:.1} copies; sorted by where they go in their send, each against the furthest byte those before it reach: {:.1} begin          before it, {:.1} at it ({:.1} of them with their upload pieces touching too), {:.1} within {LIE_NEAR} bytes          behind it ({:.0} bytes between), {:.1} within {LIE_CLOSE} ({:.1} KB between), {:.1} further; the first of          each send and those further make {:.1} blocks",
         c[0],
         c[1],
         c[2],
@@ -3725,12 +3807,12 @@ pub(crate) fn send(number: u64, send: impl FnOnce(&[CopyUp<&ID3D12Resource>])) {
     let mut made = None;
     let (mut guard, held) = loop {
         let mut guard = feed();
-        let held = std::time::Instant::now();
+        let held = FeedTimer::start();
         let Err(want) = guard.flush_pending(&mut made) else {
             break (guard, held);
         };
         drop(guard);
-        count(HELD_US, held.elapsed().as_micros() as u64);
+        held.finish();
         drop(made.take());
         match want.make() {
             Some(upload) => made = Some(upload),
@@ -3738,7 +3820,7 @@ pub(crate) fn send(number: u64, send: impl FnOnce(&[CopyUp<&ID3D12Resource>])) {
                 no_upload_memory();
                 // Leave the unflushed writes buffered for the next drain.
                 let guard = feed();
-                break (guard, std::time::Instant::now());
+                break (guard, FeedTimer::start());
             }
         }
     };
@@ -3753,7 +3835,7 @@ pub(crate) fn send(number: u64, send: impl FnOnce(&[CopyUp<&ID3D12Resource>])) {
         (heap.start, heap.shadow.buffer.clone())
     });
     drop(guard);
-    count(HELD_US, held.elapsed().as_micros() as u64);
+    held.finish();
     let Some((heap_start, buffer)) = heap_info else {
         drop(sc);
         drop(made);
@@ -4019,7 +4101,7 @@ mod coalesce_tests {
         (writes, scratches, expected)
     }
 
-    // BOGDY_HEAP_CHUNKS=0: one cut per block, of its exact length, as in
+    // SUSPECT_HEAP_CHUNKS=0: one cut per block, of its exact length, as in
     // 1.0.0, and the same bytes as the chunks.
     #[test]
     fn in_place_blocks_take_a_cut_each_with_the_same_bytes() {
@@ -4355,6 +4437,35 @@ mod coalesce_tests {
         assert_eq!(blocks.len(), 2);
         assert_eq!((blocks[0].start, blocks[0].end, blocks[0].has_overlap), (0, 64, true));
         assert_eq!((blocks[1].start, blocks[1].end, blocks[1].has_overlap), (65, 81, false));
+    }
+
+    #[test]
+    fn zero_gap_mode_merges_touching_and_overlapping_with_zero_gap_reads() {
+        // Capture order differs from address order. The final write wins
+        // across the middle of two touching snapshots, leaving byte 8 alone.
+        let mut writes = [
+            SmallWrite { at: 4, scratch_off: 0, len: 4 },
+            SmallWrite { at: 0, scratch_off: 4, len: 4 },
+            SmallWrite { at: 9, scratch_off: 8, len: 2 },
+            SmallWrite { at: 11, scratch_off: 10, len: 2 },
+            SmallWrite { at: 2, scratch_off: 12, len: 4 },
+        ];
+        let mut blocks = Vec::new();
+        coalesce_spans_into(&mut writes, 0, &[], 0, MAX_SPAN_BYTES, MAX_BRIDGED_GAP_BYTES, &mut blocks);
+        assert_eq!(blocks.len(), 2);
+        let mut bytes = Vec::new();
+        for (block, (start, expected)) in blocks.iter().zip([(0, &b"abWXYZgh"[..]), (9, &b"ijkl"[..])]) {
+            assert_eq!((block.start, block.end), (start, start + expected.len() as u64));
+            assemble_block(
+                block.start,
+                block.end,
+                &mut writes[block.first..block.first + block.count],
+                b"efghabcdijklWXYZ",
+                &mut bytes,
+                |_, _| panic!("zero-gap coalescing must never read heap memory"),
+            );
+            assert_eq!(bytes, expected);
+        }
     }
 
     #[test]
@@ -4700,6 +4811,26 @@ mod tests {
         // without them, the eight made.
         assert!(watched_shards(true) > last && watched_shards(true) == MAX_SHARDS);
         assert_eq!(watched_shards(false), SHARDS_MADE);
+    }
+
+    #[test]
+    fn card_reads_before_the_first_flip_are_conservative_except_for_empty_reads() {
+        assert!(!touches_cards_own(u64::MAX, 0));
+        assert!(touches_cards_own(100, 4));
+        assert!(touches_card_ranges(100, 4, &[]));
+    }
+
+    #[test]
+    fn card_reads_use_half_open_ranges_and_reject_overflow() {
+        let ranges = &[(100, 200), (300, 400)];
+        assert!(!touches_card_ranges(220, 16, ranges));
+        assert!(!touches_card_ranges(96, 4, ranges));
+        assert!(!touches_card_ranges(200, 4, ranges));
+        assert!(touches_card_ranges(96, 5, ranges));
+        assert!(touches_card_ranges(199, 4, ranges));
+        assert!(touches_card_ranges(320, 16, ranges));
+        assert!(touches_card_ranges(u64::MAX - 1, 2, ranges));
+        assert!(touches_card_ranges(u64::MAX, 1, ranges));
     }
 
     #[test]

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Builds the mod menu that the launcher brings: Bogdy Menu 1.0.0 (MIT) with menu\suspect.patch, which
+# Builds the mod menu that the engine package brings: Bogdy Menu 1.0.0 (MIT) with menu\suspect.patch, which
 # teaches it the name of this engine and lets it stay out without ViceHook.dll. Writes dist\menu\BogdyMenu-<version>.zip (what
-# build-launcher.ps1 puts inside the launcher), its source and build-info.json.
+# package-engine.ps1 puts in the engine package), its source and build-info.json.
 #
 #   -Source    a git clone of the menu that has the commit below
 #   -ViceHook  ViceHook.dll of that release, checked against the SHA-256 the menu pins

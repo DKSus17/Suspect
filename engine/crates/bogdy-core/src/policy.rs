@@ -13,9 +13,9 @@ pub const ROOT_MARKER: &str = ".bogdy-root";
 /// The source tree this binary was compiled from.
 fn compiled_workspace_root() -> PathBuf {
     // crates/bogdy-core -> workspace root
-    // A release build (scripts/build-engine.ps1) names a neutral folder in BOGDY_SOURCE_ROOT, so the program carries no
+    // A release build (scripts/build-engine.ps1) names a neutral folder in SUSPECT_SOURCE_ROOT, so the program carries no
     // path of the machine that built it; any other build keeps the real crate folder.
-    Path::new(option_env!("BOGDY_SOURCE_ROOT").unwrap_or(env!("CARGO_MANIFEST_DIR"))).join("..").join("..")
+    Path::new(option_env!("SUSPECT_SOURCE_ROOT").unwrap_or(env!("CARGO_MANIFEST_DIR"))).join("..").join("..")
 }
 
 #[derive(Debug, thiserror::Error)]

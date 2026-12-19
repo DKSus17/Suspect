@@ -1,4 +1,4 @@
-//! Scripted gamepad input, `BOGDY_INPUT_SCRIPT=<path>`: timed steps that
+//! Scripted gamepad input, `SUSPECT_INPUT_SCRIPT=<path>`: timed steps that
 //! press host pad slot 0's buttons, sticks and triggers, for runs nobody
 //! plays. Slot 0 is then always connected: the script's state on top of the
 //! host pad there (buttons added, a stick or trigger the script sets taking
@@ -422,10 +422,10 @@ fn process_start() -> Instant {
     }
 }
 
-/// The host's input, with the script `BOGDY_INPUT_SCRIPT` names played on
+/// The host's input, with the script `SUSPECT_INPUT_SCRIPT` names played on
 /// slot 0; the host's alone when it is unset, unreadable or has a bad line.
 pub(super) fn wrap(host: Box<dyn Source>) -> Box<dyn Source> {
-    let Some(path) = std::env::var_os("BOGDY_INPUT_SCRIPT").filter(|p| !p.is_empty()) else {
+    let Some(path) = std::env::var_os("SUSPECT_INPUT_SCRIPT").filter(|p| !p.is_empty()) else {
         return host;
     };
     let path = std::path::PathBuf::from(path);

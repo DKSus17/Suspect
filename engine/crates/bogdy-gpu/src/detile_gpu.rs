@@ -66,10 +66,10 @@ const SCRATCH_IDLE_MS: u64 = 10_000;
 
 /// Whether the pool is the larger one of upstream vodka 0.7.3 (16 MiB
 /// buffers cut from the card heaps, up to four, idle ones given back);
-/// `BOGDY_DETILE_POOL=0`: two 8 MiB buffers of their own, kept, as before.
+/// `SUSPECT_DETILE_POOL=0`: two 8 MiB buffers of their own, kept, as before.
 fn grown_pool() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| !std::env::var("BOGDY_DETILE_POOL").is_ok_and(|v| v.trim() == "0"))
+    *ON.get_or_init(|| !std::env::var("SUSPECT_DETILE_POOL").is_ok_and(|v| v.trim() == "0"))
 }
 
 fn scratch_bytes() -> u64 {
@@ -288,13 +288,13 @@ fn make_pass_for(device: &ID3D12Device) -> windows::core::Result<Pass> {
     }
 }
 
-/// Whether GPU detiling is on: `BOGDY_GPU_DETILE=0` (or `off`) is the
+/// Whether GPU detiling is on: `SUSPECT_GPU_DETILE=0` (or `off`) is the
 /// kill-switch and keeps every mip on the CPU detile path. Read once; the
 /// switch is runtime-only and never enters a shader-cache key (the shader
 /// here is an internal FXC `cs_5_1` helper, not a title pipeline).
 pub(crate) fn enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| crate::enabled_by_default("BOGDY_GPU_DETILE"))
+    *ON.get_or_init(|| crate::enabled_by_default("SUSPECT_GPU_DETILE"))
 }
 
 /// A scratch arena of `size` bytes: cut from the card heaps in the grown
@@ -320,10 +320,10 @@ fn make_scratch(size: u64) -> Option<ID3D12Resource> {
 /// mips detiled on the card make neither in the middle of a frame. A whole
 /// arena's reservation never takes room of an active one; let go at once, it
 /// leaves the arena idle for the first mip (`trim_idle` keeps one).
-/// `BOGDY_DETILE_PREWARM`, default on; nothing with the card over budget.
+/// `SUSPECT_DETILE_PREWARM`, default on; nothing with the card over budget.
 pub(crate) fn prewarm() {
     static ON: OnceLock<bool> = OnceLock::new();
-    if !crate::perf_flags::env_bool(&ON, "BOGDY_DETILE_PREWARM", "detile pass and scratch made before the title starts")
+    if !crate::perf_flags::env_bool(&ON, "SUSPECT_DETILE_PREWARM", "detile pass and scratch made before the title starts")
         || !enabled()
         || crate::cardmem::figures().is_some_and(|f| f.over_budget())
         || pass().is_none()
@@ -418,8 +418,19 @@ fn parameters(layout: &Layout, mip: u32, row_pitch: u32) -> Option<[u32; 24]> {
     Some(params)
 }
 
+// Runtime recording only, outside the manifest's SUSPECT_ inputs.
+fn batch_setting(value: Option<&str>) -> bool {
+    !value.is_some_and(|v| ["0", "off", "false", "no"].iter().any(|s| v.trim().eq_ignore_ascii_case(s)))
+}
+
+fn batch_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| batch_setting(std::env::var("SUSPECT_BATCH_DETILE").ok().as_deref()))
+}
+
 enum Command<'a, O, D> {
     Transition(&'a [&'a D], D3D12_RESOURCE_STATES, D3D12_RESOURCE_STATES),
+    BindPass,
     Dispatch(&'a D),
     Copy(&'a O),
 }
@@ -461,6 +472,7 @@ fn schedule_wave<'a, O, D: 'a>(
             .all(|w| w[0].0 != w[1].0 || w[0].2 <= w[1].1)
         {
             emit(Transition(&arenas, common, uav));
+            emit(BindPass);
             for d in ops.iter().filter_map(&detile) {
                 emit(Dispatch(d));
             }
@@ -473,9 +485,15 @@ fn schedule_wave<'a, O, D: 'a>(
         }
     }
     // A reused reservation must be copied before another dispatch writes it.
+    // Texture copies and transitions leave the compute pass bound.
+    let mut bound_pass = false;
     for op in ops {
         if let Some(d) = detile(op) {
             emit(Transition(&[d], common, uav));
+            if !bound_pass {
+                emit(BindPass);
+                bound_pass = true;
+            }
             emit(Dispatch(d));
             emit(Transition(&[d], uav, source));
             emit(Copy(op));
@@ -502,7 +520,7 @@ pub(crate) unsafe fn record_wave<'a, O>(
     // trigger shader compilation, even when GPU detiling is disabled.
     let pass = PASS.get().and_then(Option::as_ref);
     // SAFETY: forward the caller's open list, resource holds and copy contract.
-    unsafe { record_wave_with(pass, list, ops, false, detile, copy) };
+    unsafe { record_wave_with(pass, list, ops, batch_enabled(), detile, copy) };
 }
 
 // SAFETY: same list and resource contract as record_wave. The test supplies
@@ -529,9 +547,17 @@ unsafe fn record_wave_with<'a, O>(
                 // SAFETY: the caller holds each arena through submission.
                 unsafe { list.ResourceBarrier(&barriers) };
             }
+            Command::BindPass => {
+                let pass = pass.expect("prepared detile pass");
+                // SAFETY: prepare initialized this pass for the open list's device.
+                unsafe {
+                    list.SetComputeRootSignature(&pass.root);
+                    list.SetPipelineState(&pass.pipeline);
+                }
+            }
             Command::Dispatch(d) => {
-                // SAFETY: prepare initialized the pass and reserved this UAV range.
-                unsafe { dispatch(pass.expect("prepared detile pass"), list, d) };
+                // SAFETY: the wave bound the pass and prepare reserved this UAV range.
+                unsafe { dispatch(list, d) };
             }
             Command::Copy(op) => copy(op),
         },
@@ -539,12 +565,10 @@ unsafe fn record_wave_with<'a, O>(
 }
 
 // SAFETY: caller supplies an open list and keeps prepared resources alive through execution.
-unsafe fn dispatch(pass: &Pass, list: &ID3D12GraphicsCommandList, prepared: &Prepared) {
+unsafe fn dispatch(list: &ID3D12GraphicsCommandList, prepared: &Prepared) {
     // SAFETY: the list is open, the resources live through the submission, and
     // prepare established row, source, and output bounds.
     unsafe {
-        list.SetComputeRootSignature(&pass.root);
-        list.SetPipelineState(&pass.pipeline);
         list.SetComputeRoot32BitConstants(0, 24, prepared.params.as_ptr().cast(), 0);
         list.SetComputeRootShaderResourceView(
             1,
@@ -594,6 +618,7 @@ mod tests {
     #[derive(Debug, PartialEq)]
     enum Event {
         Barrier(Vec<usize>, D3D12_RESOURCE_STATES, D3D12_RESOURCE_STATES),
+        BindPass,
         Dispatch(Op),
         Copy(Op),
     }
@@ -614,12 +639,24 @@ mod tests {
                     Command::Transition(arenas, before, after) => {
                         Event::Barrier(arenas.iter().map(|d| region(d).0).collect(), before, after)
                     }
+                    Command::BindPass => Event::BindPass,
                     Command::Dispatch(d) => Event::Dispatch(*d),
                     Command::Copy(op) => Event::Copy(*op),
                 })
             },
         );
         events
+    }
+
+    #[test]
+    fn detile_batch_defaults_on_and_accepts_kill_switches() {
+        assert!(batch_setting(None));
+        assert!(batch_setting(Some("1")));
+        for off in ["0", " off ", "FALSE", "No"] {
+            assert!(!batch_setting(Some(off)));
+        }
+        let ops = [Op::Gpu(1, 0, 512), Op::Gpu(1, 512, 1024)];
+        assert_eq!(trace(&ops, batch_setting(Some("0"))), trace(&ops, false));
     }
 
     #[test]
@@ -639,6 +676,7 @@ mod tests {
             trace(&ops, true),
             [
                 Barrier(vec![7, 3], common, uav),
+                BindPass,
                 Dispatch(a),
                 Dispatch(b),
                 Dispatch(c),
@@ -669,7 +707,9 @@ mod tests {
                 })
                 .sum();
             assert_eq!(count, expected);
-            assert_eq!(events.len(), expected + 2 * ops.len());
+            assert_eq!(events.iter().filter(|e| matches!(e, Event::BindPass)).count(), 1);
+            assert_eq!(events[1], Event::BindPass);
+            assert_eq!(events.len(), expected + 2 * ops.len() + 1);
         }
     }
 

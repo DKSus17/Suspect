@@ -16,5 +16,5 @@ las RTX 20 y 30. Las bibliotecas de NVIDIA (DLSS, Streamline) no van en el paque
 - Pruebas: `scripts\check.ps1`. Qué está probado y qué falta: `..\TEST_RESULTS.md`.
 - Variables de entorno: `docs\environment-variables.md`. Cambios: `CHANGELOG.md`.
 - Se usa con `VIctory-Suspect-Launcher.exe`; el ejecutable del motor es `victory-suspect.exe`.
-- Los nombres internos (`bogdy-*`, `BOGDY_*`) son los del programa del que procede.
+- Los nombres internos (`bogdy-*`, `SUSPECT_*`) son los del programa del que procede.
 - Licencia: GPL-3.0-or-later (`LICENSE`). Créditos y avisos de terceros: `NOTICE.md` y `packaging\licenses`.

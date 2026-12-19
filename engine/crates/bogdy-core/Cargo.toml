@@ -14,7 +14,7 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 
 [features]
-# Lets `BOGDY_LOG` enable debug and trace output.
+# Lets `SUSPECT_LOG` enable debug and trace output.
 diagnostics = []
 
 [lints]

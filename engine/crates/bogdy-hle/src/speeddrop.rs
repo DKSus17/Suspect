@@ -1,4 +1,4 @@
-//! `BOGDY_NO_SPEED_DROP=1` (V2.2, off by default): the title does not lower
+//! `SUSPECT_NO_SPEED_DROP=1` (V2.2, off by default): the title does not lower
 //! the texture bands that are rising while the camera moves fast.
 //!
 //! The title's streaming tick (`tex_stream_band_motion_demote_q`) lowers a
@@ -39,17 +39,17 @@ fn rewritten(value: f32) -> bool {
     value.to_bits() != HELD.to_bits()
 }
 
-/// Starts the hold in the image at `base` if `BOGDY_NO_SPEED_DROP=1` and
+/// Starts the hold in the image at `base` if `SUSPECT_NO_SPEED_DROP=1` and
 /// this build is one we have the motion state's address for.
 ///
 /// # Safety
 /// `base` is the base of the mapped title image of the build `blake3_hex`.
 pub unsafe fn install(blake3_hex: &str, base: usize) {
-    if !wanted(bogdy_core::switches::var("BOGDY_NO_SPEED_DROP").as_deref()) {
+    if !wanted(bogdy_core::switches::var("SUSPECT_NO_SPEED_DROP").as_deref()) {
         return;
     }
     let Some(m) = bogdy_game::hooks::hooks(blake3_hex).and_then(|h| h.mip_counts) else {
-        tracing::info!("speed drop: none for this build, the title lowers rising bands at speed as before (BOGDY_NO_SPEED_DROP)");
+        tracing::info!("speed drop: none for this build, the title lowers rising bands at speed as before (SUSPECT_NO_SPEED_DROP)");
         return;
     };
     let at = base + m.motion + THRESHOLD;
@@ -66,13 +66,13 @@ pub unsafe fn install(blake3_hex: &str, base: usize) {
             }
             if last_report.elapsed().as_secs() >= REPORT_EVERY {
                 last_report = std::time::Instant::now();
-                tracing::info!(rewrites = REWRITES.swap(0, Relaxed), "speed drop: threshold held, the title wrote it back this many times (BOGDY_NO_SPEED_DROP)");
+                tracing::info!(rewrites = REWRITES.swap(0, Relaxed), "speed drop: threshold held, the title wrote it back this many times (SUSPECT_NO_SPEED_DROP)");
             }
             std::thread::sleep(POLL);
         }
     });
     match started {
-        Ok(_) => tracing::info!(at = format_args!("{at:#x}"), "speed drop: the title's speed threshold is held at 1e6 (BOGDY_NO_SPEED_DROP)"),
+        Ok(_) => tracing::info!(at = format_args!("{at:#x}"), "speed drop: the title's speed threshold is held at 1e6 (SUSPECT_NO_SPEED_DROP)"),
         Err(error) => tracing::warn!(%error, "speed drop: the hold thread could not start"),
     }
 }

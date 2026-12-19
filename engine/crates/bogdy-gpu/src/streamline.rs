@@ -6,7 +6,7 @@
 //!
 //! Set up at the start of every run whose folder has the files and whose
 //! settings ask for frames generated at the start ([`lazy`]: with
-//! `BOGDY_STREAMLINE_LAZY=0`, of every run), on a card
+//! `SUSPECT_STREAMLINE_LAZY=0`, of every run), on a card
 //! and driver that support DLSS frame generation: Streamline has to be
 //! there before the swap chain is made, which is then made through
 //! Streamline's factory and is Streamline's proxy (Present, GetBuffer,
@@ -18,15 +18,15 @@
 //! the driver's own ([`crate::reflex`]) and DLSS frame generation is not
 //! offered.
 //!
-//! The files are looked for in `BOGDY_STREAMLINE_DIR`, else in the folder
+//! The files are looked for in `SUSPECT_STREAMLINE_DIR`, else in the folder
 //! `streamline` beside the program: `sl.interposer.dll` (its signature is
 //! checked before it is loaded; it checks its plugins' itself), `sl.common`,
 //! `sl.dlss_g`, `sl.reflex`, `sl.pcl` and the model `nvngx_dlssg.dll`.
 //! Streamline sets NVIDIA's NGX up in the process with its plugin folders as
 //! NGX's model folders, and the layer's own NGX set-up for DLSS upscaling
 //! ([`crate::dlss`]) then finds its model only there: with Streamline up and
-//! `nvngx_dlss.dll` in `BOGDY_DLSS_PATH` alone, NGX answers "feature not
-//! found" (0xBAD00004). So `BOGDY_DLSS_PATH` is Streamline's second plugin
+//! `nvngx_dlss.dll` in `SUSPECT_DLSS_PATH` alone, NGX answers "feature not
+//! found" (0xBAD00004). So `SUSPECT_DLSS_PATH` is Streamline's second plugin
 //! folder, after its own.
 //!
 //! Per frame of the title, at its present (`crate::dlssfg`): its camera as
@@ -88,7 +88,7 @@ const ONLY_VALID_NOW: u32 = 0;
 const RETAIN_RESOURCES_WHEN_OFF: u32 = 1 << 3;
 
 /// The DLSS-G flags: its resources are kept while it is off (it comes back
-/// with no stall), as always, except when `BOGDY_NV_DLSSG_RELEASE_WHEN_OFF=1`
+/// with no stall), as always, except when `SUSPECT_NV_DLSSG_RELEASE_WHEN_OFF=1`
 /// (V2.5, experimental, NVIDIA only: `crate::nvonly`) asks for them to go on a
 /// card whose budget is under 10 GiB (`crate::cardmem::tight_budget`), where
 /// the memory is worth more than the stall of turning it on again.
@@ -358,12 +358,12 @@ pub fn active() -> bool {
 }
 
 /// Swap-chain buffer count when Streamline owns the swap chain.
-/// Defaults to 2 (proven to engage RTX 50 flip metering); `BOGDY_SL_BUFFERS`
+/// Defaults to 2 (proven to engage RTX 50 flip metering); `SUSPECT_SL_BUFFERS`
 /// overrides within `2..=8` for diagnostics.
 pub(crate) fn buffers() -> u32 {
     static BUFFERS: OnceLock<u32> = OnceLock::new();
     *BUFFERS.get_or_init(|| {
-        std::env::var("BOGDY_SL_BUFFERS")
+        std::env::var("SUSPECT_SL_BUFFERS")
             .ok()
             .and_then(|s| s.trim().parse::<u32>().ok())
             .map(|n| n.clamp(2, 8))
@@ -391,7 +391,7 @@ pub(crate) const LEFT_OUT: &str = "Streamline loads only at a start with frame g
 /// [`leave_out`] left it out.
 static LEFT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// `BOGDY_STREAMLINE_LAZY`: Streamline is loaded only at a start with frames
+/// `SUSPECT_STREAMLINE_LAZY`: Streamline is loaded only at a start with frames
 /// asked for (`crate::host`); `0` loads it at every start, as 1.0.0 did. On
 /// by default, after larpcity/larp-more-better v0.7.0-experimental
 /// (`larp-gpu/src/slfg.rs`, `BackendInputs::fg_asked`, GPL-3.0), which loads
@@ -409,7 +409,7 @@ static LEFT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(
 /// `crate::dlssfg::turning_on_waits_for_restart`).
 pub(crate) fn lazy() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| lazy_from(bogdy_core::switches::var("BOGDY_STREAMLINE_LAZY").as_deref()))
+    *ON.get_or_init(|| lazy_from(bogdy_core::switches::var("SUSPECT_STREAMLINE_LAZY").as_deref()))
 }
 
 fn lazy_from(value: Option<&str>) -> bool {
@@ -435,7 +435,7 @@ pub(crate) fn leave_out() {
     if left {
         LEFT.store(true, Relaxed);
         tracing::info!(
-            "Streamline: not loaded, frame generation is off at this start (BOGDY_STREAMLINE_LAZY; 0 loads it at every \
+            "Streamline: not loaded, frame generation is off at this start (SUSPECT_STREAMLINE_LAZY; 0 loads it at every \
              start); Reflex is the driver's own, the swap chain the system's, and DLSS frame generation turned on now \
              waits for a restart"
         );
@@ -466,7 +466,7 @@ pub(crate) fn init(device: &ID3D12Device) {
 pub(crate) fn load_mfg_unlocker() {
     static LOAD: std::sync::Once = std::sync::Once::new();
     LOAD.call_once(|| {
-        let Some(path) = std::env::var_os("BOGDY_MFG_UNLOCKER").filter(|p| !p.is_empty()) else { return };
+        let Some(path) = std::env::var_os("SUSPECT_MFG_UNLOCKER").filter(|p| !p.is_empty()) else { return };
         match frame_helpers_now().unlocker {
             Unlocker::HeldForXess => {
                 MFG_UNLOCKER_HELD_FOR_XESS.store(true, Relaxed);
@@ -478,7 +478,7 @@ pub(crate) fn load_mfg_unlocker() {
             }
             Unlocker::HeldForInt8 => {
                 tracing::info!(
-                    "MFG Unlocker: not loaded; DLSS INT8 provides frame generation (the two crash together; BOGDY_DLSS_INT8_FG)"
+                    "MFG Unlocker: not loaded; DLSS INT8 provides frame generation (the two crash together; SUSPECT_DLSS_INT8_FG)"
                 );
                 return;
             }
@@ -487,7 +487,7 @@ pub(crate) fn load_mfg_unlocker() {
         let path = match std::path::absolute(&path) {
             Ok(path) => path,
             Err(error) => {
-                tracing::warn!(?path, %error, "MFG Unlocker: could not resolve BOGDY_MFG_UNLOCKER");
+                tracing::warn!(?path, %error, "MFG Unlocker: could not resolve SUSPECT_MFG_UNLOCKER");
                 return;
             }
         };
@@ -517,14 +517,22 @@ pub(crate) fn mfg_unlocker_held_for_xess() -> bool {
     MFG_UNLOCKER_HELD_FOR_XESS.load(Relaxed)
 }
 
+/// Raw residency, independent of the generated-frame multiplier policy.
+pub(crate) fn mfg_unlocker_resident() -> bool {
+    MFG_UNLOCKER_LOADED.load(Relaxed)
+}
+
+fn unlocker_multiplier(resident: bool, most: Option<&str>) -> bool {
+    resident && most.map(str::trim) != Some("1")
+}
+
 /// Whether the MFG Unlocker is loaded: it changes the generated-frame count
 /// inside DLSS-G, while Streamline still reports the card's own most (one on
 /// RTX 20/30/40), so [`crate::dlssfg`] does not hold to that most. A count
 /// Streamline refuses is still stepped down ([`stepped_down_max`]).
-/// `BOGDY_MFG_STREAMLINE_MOST=1` holds to Streamline's most anyway (#198).
+/// `SUSPECT_MFG_STREAMLINE_MOST=1` holds to Streamline's most anyway (#198).
 pub(crate) fn mfg_unlocker_loaded() -> bool {
-    MFG_UNLOCKER_LOADED.load(Relaxed)
-        && !matches!(std::env::var("BOGDY_MFG_STREAMLINE_MOST").as_deref().map(str::trim), Ok("1"))
+    unlocker_multiplier(mfg_unlocker_resident(), std::env::var("SUSPECT_MFG_STREAMLINE_MOST").ok().as_deref())
 }
 
 fn dlss_int8_modes(value: &str) -> Result<Option<(&'static str, &'static str)>, ()> {
@@ -544,7 +552,7 @@ fn dlss_int8_modes(value: &str) -> Result<Option<(&'static str, &'static str)>, 
 /// Whether the MFG Unlocker loads at this start ([`frame_helpers`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Unlocker {
-    /// `BOGDY_MFG_UNLOCKER` names no DLL.
+    /// `SUSPECT_MFG_UNLOCKER` names no DLL.
     NotAsked,
     Loads,
     /// XeSS frame generation is the chosen generator: one at a time.
@@ -558,7 +566,7 @@ enum Unlocker {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct FrameHelpers {
     /// The INT8 package's own frame generation (`[General] Enabled`), where
-    /// a mode of `BOGDY_DLSS_INT8` loads the package.
+    /// a mode of `SUSPECT_DLSS_INT8` loads the package.
     int8_fg: bool,
     /// The INT8 package's frame generation would be on, and is not because
     /// XeSS frame generation was chosen.
@@ -568,16 +576,16 @@ struct FrameHelpers {
 
 /// One frame generator at a time, the player's choice first. From XeSS
 /// frame generation asked for at this start (`xess_fg`: the F10 menu's
-/// generator or `BOGDY_XESS_FG`), a mode of `BOGDY_DLSS_INT8`
-/// (`int8_wanted`), `BOGDY_DLSS_INT8_FG` (`int8_fg_var`) and
-/// `BOGDY_MFG_UNLOCKER` naming a DLL (`unlocker_asked`):
+/// generator or `SUSPECT_XESS_FG`), a mode of `SUSPECT_DLSS_INT8`
+/// (`int8_wanted`), `SUSPECT_DLSS_INT8_FG` (`int8_fg_var`) and
+/// `SUSPECT_MFG_UNLOCKER` naming a DLL (`unlocker_asked`):
 /// - XeSS chosen: Intel's swap chain generates, so neither the Unlocker
 ///   (which hooks NVIDIA's DLSS frame generation) nor the INT8 package's
 ///   frame generation (`Enabled=0`; the package still serves DLSS upscaling
-///   and Ray Reconstruction), whatever `BOGDY_DLSS_INT8_FG` says.
+///   and Ray Reconstruction), whatever `SUSPECT_DLSS_INT8_FG` says.
 /// - Otherwise the INT8 package's own DLSS frame generation for RTX 20/30
 ///   (`[General] Enabled=1`) where the Unlocker is asked for, in its place;
-///   `BOGDY_DLSS_INT8_FG=1`/`0` overrides that choice. The two both hook
+///   `SUSPECT_DLSS_INT8_FG=1`/`0` overrides that choice. The two both hook
 ///   NGX and cannot share a process: sl.common's NGX init fails, Streamline
 ///   unloads its plugins and a stale sl.common callback left in
 ///   nvngx_dlss.dll crashes the first DLSS call. So with the package's frame
@@ -609,20 +617,20 @@ fn frame_helpers_now() -> FrameHelpers {
     frame_helpers(
         crate::xefg::on(),
         dlss_int8_wanted(),
-        std::env::var("BOGDY_DLSS_INT8_FG").ok().as_deref(),
-        std::env::var_os("BOGDY_MFG_UNLOCKER").is_some_and(|p| !p.is_empty()),
+        std::env::var("SUSPECT_DLSS_INT8_FG").ok().as_deref(),
+        std::env::var_os("SUSPECT_MFG_UNLOCKER").is_some_and(|p| !p.is_empty()),
     )
 }
 
-/// Whether `BOGDY_DLSS_INT8` asks for a mode (the proxy will be loaded).
+/// Whether `SUSPECT_DLSS_INT8` asks for a mode (the proxy will be loaded).
 fn dlss_int8_wanted() -> bool {
-    std::env::var("BOGDY_DLSS_INT8").ok().is_some_and(|v| matches!(dlss_int8_modes(&v), Ok(Some(_))))
+    std::env::var("SUSPECT_DLSS_INT8").ok().is_some_and(|v| matches!(dlss_int8_modes(&v), Ok(Some(_))))
 }
 
 fn dlss_int8_ini(sr_mode: &str, rr_mode: &str, fg: bool) -> String {
     let enabled = u8::from(fg);
     format!(
-        "; Generated by BOGDY from BOGDY_DLSS_INT8\n\
+        "; Generated by BOGDY from SUSPECT_DLSS_INT8\n\
          [General]\nEnabled={enabled}\n\n\
          [SuperResolution]\nMode={sr_mode}\n\n\
          [RayReconstruction]\nMode={rr_mode}\n\n\
@@ -634,16 +642,16 @@ fn dlss_int8_ini(sr_mode: &str, rr_mode: &str, fg: bool) -> String {
 pub(crate) fn load_dlss_int8() {
     static LOAD: std::sync::Once = std::sync::Once::new();
     LOAD.call_once(|| {
-        let Some(value) = std::env::var_os("BOGDY_DLSS_INT8") else { return };
+        let Some(value) = std::env::var_os("SUSPECT_DLSS_INT8") else { return };
         let (sr_mode, rr_mode) = match value.to_str().ok_or(()).and_then(dlss_int8_modes) {
             Ok(Some(modes)) => modes,
             Ok(None) => return,
             Err(()) => {
-                tracing::warn!(?value, "DLSS INT8: unrecognized BOGDY_DLSS_INT8 mode");
+                tracing::warn!(?value, "DLSS INT8: unrecognized SUSPECT_DLSS_INT8 mode");
                 return;
             }
         };
-        let dir = match std::env::var_os("BOGDY_DLSS_INT8_DIR").filter(|dir| !dir.is_empty()) {
+        let dir = match std::env::var_os("SUSPECT_DLSS_INT8_DIR").filter(|dir| !dir.is_empty()) {
             Some(dir) => std::path::absolute(dir),
             None => std::env::current_exe().map(|exe| exe.with_file_name("dlss-int8")),
         };
@@ -659,7 +667,7 @@ pub(crate) fn load_dlss_int8() {
         if let Some(missing) = [&dll, &backend].into_iter().find(|path| !path.is_file()) {
             tracing::warn!(
                 missing = %missing.display(), directory = %dir.display(),
-                "DLSS INT8: install the DLSS INT8 runtime package in this directory or point BOGDY_DLSS_INT8_DIR to it"
+                "DLSS INT8: install the DLSS INT8 runtime package in this directory or point SUSPECT_DLSS_INT8_DIR to it"
             );
             return;
         }
@@ -689,7 +697,7 @@ pub(crate) fn load_dlss_int8() {
 
 /// The folder of Streamline's files.
 fn folder() -> Option<std::path::PathBuf> {
-    if let Some(dir) = std::env::var_os("BOGDY_STREAMLINE_DIR").filter(|d| !d.is_empty()) {
+    if let Some(dir) = std::env::var_os("SUSPECT_STREAMLINE_DIR").filter(|d| !d.is_empty()) {
         return Some(dir.into());
     }
     Some(std::env::current_exe().ok()?.parent()?.join("streamline"))
@@ -716,7 +724,7 @@ unsafe extern "C" fn log_message(kind: u32, message: *const c_char) {
         return;
     }
     let count = if times > 3 {
-        format!(" (said {times} times so far: the first three and then at each power of ten; BOGDY_SL_LOG_ALL=1 writes each)")
+        format!(" (said {times} times so far: the first three and then at each power of ten; SUSPECT_SL_LOG_ALL=1 writes each)")
     } else {
         String::new()
     };
@@ -728,13 +736,13 @@ unsafe extern "C" fn log_message(kind: u32, message: *const c_char) {
 }
 
 /// v1.0.1: whether every warning and error of Streamline goes to the log
-/// (`BOGDY_SL_LOG_ALL=1`). Otherwise one said again and again is written the
+/// (`SUSPECT_SL_LOG_ALL=1`). Otherwise one said again and again is written the
 /// first three times and then at each power of ten, with its count. The log is
 /// written on the thread that calls, often the present's, and four sessions
 /// of one Linux tester gathered 183,634 of one plugin message.
 fn log_all() -> bool {
     static ALL: std::sync::LazyLock<bool> =
-        std::sync::LazyLock::new(|| crate::perf_flags::opt_in_env("BOGDY_SL_LOG_ALL"));
+        std::sync::LazyLock::new(|| crate::perf_flags::opt_in_env("SUSPECT_SL_LOG_ALL"));
     *ALL
 }
 
@@ -898,7 +906,7 @@ fn load(device: &ID3D12Device) -> Result<Api, String> {
     };
     // Kept for the run: Streamline may read the preferences' strings later.
     // Its own folder first, then DLSS's (the module's comment).
-    let dlss = std::env::var_os("BOGDY_DLSS_PATH").filter(|p| !p.is_empty());
+    let dlss = std::env::var_os("SUSPECT_DLSS_PATH").filter(|p| !p.is_empty());
     let paths: &'static [*const u16] = Box::leak(
         std::iter::once(dir.as_os_str())
             .chain(dlss.as_deref())
@@ -1195,7 +1203,7 @@ fn said(call: &'static str, result: i32) {
 
 /// Reflex's mode through Streamline: 0 off, 1 low latency, 2 with boost;
 /// `optimize`: whether the driver uses the markers to optimise
-/// (`crate::reflex`, `BOGDY_REFLEX_FG_OPTIMIZE`). False if Streamline refused it.
+/// (`crate::reflex`, `SUSPECT_REFLEX_FG_OPTIMIZE`). False if Streamline refused it.
 pub(crate) fn reflex_mode(mode: u32, optimize: bool) -> bool {
     let Some(api) = api() else { return false };
     let options = ReflexOptions {
@@ -1407,7 +1415,7 @@ pub(crate) fn dlssg(on: bool, count: u32) -> Option<u32> {
 }
 
 /// v1.0.1: whether a refused DLSS-G "on" waits before it is asked again
-/// (`BOGDY_DLSSG_RETRY_BACKOFF`, on unless `0`). Before, every present asked
+/// (`SUSPECT_DLSSG_RETRY_BACKOFF`, on unless `0`). Before, every present asked
 /// again from the count wanted down to one, and turned it off once more: up
 /// to five calls a present, each one a chance for the plugin to log its
 /// error. Now the next ask waits 1, 2, 4 … up to [`RETRY_MOST`] presents
@@ -1416,8 +1424,8 @@ pub(crate) fn dlssg(on: bool, count: u32) -> Option<u32> {
 /// success asks again at once.
 fn retry_backoff() -> bool {
     static ON: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
-        let on = crate::perf_flags::default_on("BOGDY_DLSSG_RETRY_BACKOFF");
-        tracing::info!(on, "Streamline: a refused DLSS-G waits before it is asked again (BOGDY_DLSSG_RETRY_BACKOFF)");
+        let on = crate::perf_flags::default_on("SUSPECT_DLSSG_RETRY_BACKOFF");
+        tracing::info!(on, "Streamline: a refused DLSS-G waits before it is asked again (SUSPECT_DLSSG_RETRY_BACKOFF)");
         on
     });
     *ON
@@ -1466,7 +1474,7 @@ fn note_refused(result: i32) {
             refused_in_a_row = streak,
             asks_left_out = RETRIES_SKIPPED.load(Relaxed),
             next_after_presents = wait,
-            "Streamline: DLSS-G refused; asked again after a wait, not at every present (BOGDY_DLSSG_RETRY_BACKOFF=0 asks every present)"
+            "Streamline: DLSS-G refused; asked again after a wait, not at every present (SUSPECT_DLSSG_RETRY_BACKOFF=0 asks every present)"
         );
     }
 }
@@ -1641,6 +1649,14 @@ mod tests {
     }
 
     #[test]
+    fn multiplier_mask_does_not_define_residency() {
+        assert!(!super::unlocker_multiplier(false, None));
+        assert!(super::unlocker_multiplier(true, None));
+        assert!(super::unlocker_multiplier(true, Some("0")));
+        assert!(!super::unlocker_multiplier(true, Some(" 1 ")));
+    }
+
+    #[test]
     fn support_error_keeps_the_probe_result_and_only_its_remedy() {
         for (code, hint) in [
             (2, "NVIDIA driver"),
@@ -1719,7 +1735,7 @@ mod tests {
         assert_eq!(
             dlss_int8_ini(sr_mode, rr_mode, false),
             concat!(
-                "; Generated by BOGDY from BOGDY_DLSS_INT8\n",
+                "; Generated by BOGDY from SUSPECT_DLSS_INT8\n",
                 "[General]\nEnabled=0\n\n",
                 "[SuperResolution]\nMode=L-PERF\n\n",
                 "[RayReconstruction]\nMode=Performance\n\n",
@@ -1746,7 +1762,7 @@ mod tests {
         assert_eq!(helpers(false, false, None, true), fh(false, false, Loads));
         assert_eq!(helpers(false, true, None, false), fh(false, false, NotAsked));
         assert_eq!(helpers(false, true, None, true), fh(true, false, HeldForInt8));
-        // BOGDY_DLSS_INT8_FG=1/0 decides over that (trimmed), anything else leaves it.
+        // SUSPECT_DLSS_INT8_FG=1/0 decides over that (trimmed), anything else leaves it.
         assert_eq!(helpers(false, true, Some("1"), false), fh(true, false, NotAsked));
         assert_eq!(helpers(false, true, Some(" 1 "), true), fh(true, false, HeldForInt8));
         assert_eq!(helpers(false, true, Some("0"), true), fh(false, false, Loads));
@@ -1756,7 +1772,7 @@ mod tests {
         assert_eq!(helpers(false, false, Some("1"), true), fh(false, false, Loads));
 
         // XeSS frame generation chosen: no Unlocker and no INT8 frame
-        // generation, even with BOGDY_DLSS_INT8_FG=1.
+        // generation, even with SUSPECT_DLSS_INT8_FG=1.
         assert_eq!(helpers(true, false, None, false), fh(false, false, NotAsked));
         assert_eq!(helpers(true, false, None, true), fh(false, false, HeldForXess));
         assert_eq!(helpers(true, true, None, true), fh(false, true, HeldForXess));

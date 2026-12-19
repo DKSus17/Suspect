@@ -8,7 +8,7 @@
 //! Backspace key; and the layer's own F1 menu does not open
 //! (`modules::gameinput`).
 //!
-//! `BOGDY_MENU_HOLD=0` ignores every hold (the menu then drives the title
+//! `SUSPECT_MENU_HOLD=0` ignores every hold (the menu then drives the title
 //! as a plain menu does).
 
 use std::sync::OnceLock;
@@ -33,10 +33,10 @@ pub const NAV_KEYS: [u8; 7] = [0x25, 0x26, 0x27, 0x28, 0x0D, 0x1B, 0x08];
 
 static HOLD: AtomicU32 = AtomicU32::new(0);
 
-/// Whether holds are honoured: not with `BOGDY_MENU_HOLD=0`.
+/// Whether holds are honoured: not with `SUSPECT_MENU_HOLD=0`.
 fn enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| allowed(std::env::var("BOGDY_MENU_HOLD").ok().as_deref()))
+    *ON.get_or_init(|| allowed(std::env::var("SUSPECT_MENU_HOLD").ok().as_deref()))
 }
 
 /// The switch's reading: anything but `0`, `off` or `false` allows holds.

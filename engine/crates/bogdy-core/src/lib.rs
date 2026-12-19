@@ -12,7 +12,7 @@ pub mod logging;
 pub mod pad;
 pub mod policy;
 pub mod switch;
-// VIctory Bogdy: BOGDY_* switches that F1 can also set at run time.
+// VIctory Bogdy: SUSPECT_* switches that F1 can also set at run time.
 pub mod switches;
 
 pub use config::Config;

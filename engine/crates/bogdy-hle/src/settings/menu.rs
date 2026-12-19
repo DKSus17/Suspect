@@ -77,7 +77,7 @@ const CATEGORIES: [(&str, &str, &str, &str); PAGE_COUNT] = [
     ("menu.page.ray_tracing", "Ray tracing", "menu.page_about.ray_tracing", "The preset and the game's ray-tracing options."),
     ("menu.page.textures", "Textures", "menu.page_about.textures", "Texture detail and filtering, and the launcher's texture room."),
     ("menu.cat.game", "Game", "menu.about.game", "Camera, start-up and other play options."),
-    ("menu.page.controller", "Controller", "menu.page_about.controller", "DualSense effects and what each gamepad button gives."),
+    ("menu.page.controller", "Controller", "menu.page_about.controller", "DualSense effects, the sticks and what each gamepad button gives."),
     ("menu.page.controls", "Mouse and keyboard", "menu.page_about.mnk", "For these keys, set the game's own control preset to Classic."),
     ("menu.page.untested", "Advanced", "menu.page_about.untested", "Options the game reads; their effect on this PC is not known."),
     ("menu.page.monitor", "Monitoring", "menu.page_about.monitor", "What F9 shows and where, and the keys of F9 and F10."),
@@ -103,10 +103,13 @@ const SIDE: [usize; PAGE_COUNT] = [OPTIMIZE_PAGE, 0, 1, 2, 3, 4, 5, 6, 7, CONTRO
 /// The rows of the first categories, in the menu's order; the other rows go
 /// by their page of the file.
 const ORDERED: [&[&str]; 4] = [
-    &["resolution", "picture_mode", "display_mode", "hdr", "frame_rate", "vsync", "language"],
+    &[
+        "resolution", "picture_mode", "display_mode", "hdr", "hdr_peak_brightness", "hdr_black_level", "hdr_brightness",
+        "hdr_paper_white", "frame_rate", "vsync", "language",
+    ],
     &[
         "upscaler", "upscaler_mode", "dlss_preset", "scaling_mode", "upscaler_sharpening", "upscaler_sharpener",
-        "frame_generation", "frame_generator", "reflex", "frame_warp", "ray_reconstruction",
+        "frame_generation", "frame_generator", "reflex", "frame_warp", "frame_warp_reach", "ray_reconstruction",
         "neural_rendering", "neural_rendering_scale",
     ],
     &["fps_mode", "draw_scale", "crowd_density", "traffic_density", "nvapi_cvv"],
@@ -185,14 +188,14 @@ fn file_name(path: &std::path::Path) -> &str {
     path.file_name().and_then(|n| n.to_str()).unwrap_or("bindings.ini")
 }
 
-/// `BOGDY_MENU_EXPERT=1`: the untested page is offered too.
+/// `SUSPECT_MENU_EXPERT=1`: the untested page is offered too.
 fn expert() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("BOGDY_MENU_EXPERT").is_ok_and(|v| v.trim() == "1"))
+    *ON.get_or_init(|| std::env::var("SUSPECT_MENU_EXPERT").is_ok_and(|v| v.trim() == "1"))
 }
 
 /// The categories offered: not an empty one, and the untested only with
-/// `BOGDY_MENU_EXPERT=1`.
+/// `SUSPECT_MENU_EXPERT=1`.
 fn shown_pages(s: &State) -> Vec<usize> {
     SIDE.into_iter()
         .filter(|&page| page != UNTESTED_PAGE || expert())
@@ -983,7 +986,7 @@ fn xess_rule(target: Target, chosen: &str, presents: bool) -> Option<When> {
 }
 
 /// Streamline is loaded only at a start with frames generated
-/// (`BOGDY_STREAMLINE_LAZY`) and cannot be loaded later in the run.
+/// (`SUSPECT_STREAMLINE_LAZY`) and cannot be loaded later in the run.
 const STREAMLINE_WHY: &str = "Streamline, which DLSS frame generation needs, loads only at a start with frame generation on";
 
 /// What a run started without Streamline makes of a frame-generation row:
@@ -1194,7 +1197,7 @@ fn why_not(s: &State, o: usize) -> Option<Reason> {
             Some(_) => None,
         },
         "neural_rendering_scale" if chosen_text(s, "neural_rendering") != Some("on") => unused("running.why.nr_off"),
-        "neural_rendering" if asked && bogdy_gpu::dlss::nr::given_up() => cannot(super::ours_status(opt.def.target)),
+        "neural_rendering" if asked && bogdy_gpu::dlss::nr::given_up() => cannot(super::ours_status(opt.def)),
         "neural_rendering" if upscaler.is_none() => unused("running.why.needs_upscaler"),
         // Asked for on every RTX card; before RTX 50 it is an experiment the driver may refuse.
         "neural_rendering" if before_50 => Some(Reason { text: say("running.why.nr_experimental", &[]), cannot: false, marked: asked }),
@@ -1202,7 +1205,7 @@ fn why_not(s: &State, o: usize) -> Option<Reason> {
         "frame_generation" if asked => left_out(s, opt.def, index(chosen(s, o))).and_then(cannot),
         "frame_generator" if !generating => unused("running.why.fg_off"),
         "frame_generator" if generator == Some(1) && dlss_fg_missing => cannot(say("running.why.fg_needs_rtx40", &[])),
-        "frame_generator" if generator == Some(1) && !dlssfg::dlss_possible() => cannot(super::ours_status(opt.def.target)),
+        "frame_generator" if generator == Some(1) && !dlssfg::dlss_possible() => cannot(super::ours_status(opt.def)),
         "frame_generator" if generator == Some(3) && dlssfg::xess_failed() => cannot(say("running.why.xefg_failed", &[])),
         "frame_warp" if bogdy_gpu::framewarp::latewarp_dll_path().is_none() => cannot(say("running.why.warp_missing", &[])),
         "frame_warp" if generating && (matches!(generator, Some(2 | 3)) || (generator.is_none() && !dlssfg::dlss_possible())) => {
@@ -1229,7 +1232,7 @@ fn why_not(s: &State, o: usize) -> Option<Reason> {
             let cannot = why == say("running.why.rt_unsupported", &[]) || why == say("running.why.reflex_missing", &[]);
             // F9 sends the player here; here the status line says why.
             let why = if why == say("running.why.stopped", &[]) || why == say("running.why.fg_unavailable", &[]) {
-                super::ours_status(opt.def.target)
+                super::ours_status(opt.def)
             } else {
                 why
             };
@@ -1676,7 +1679,7 @@ fn option_help(s: &State, o: usize) -> Help {
     let status = if s.manager.is_none() && opt.def.target.in_block() {
         (say("menu.status.no_hooks", &[]), theme::RED)
     } else {
-        (super::ours_status(opt.def.target), theme::DIM)
+        (super::ours_status(opt.def), theme::DIM)
     };
     let reason = match why_not(s, o) {
         Some(r) => Some((r.text, if r.cannot { theme::AMBER } else { theme::TEXT })),
@@ -1979,7 +1982,7 @@ mod tests {
 
         // The bindings store and mouse queue are process-wide. An empty file
         // loads built-in defaults. Block the atomic writer even on regression.
-        const CHILD: &str = "BOGDY_TEST_REBIND_ESCAPE";
+        const CHILD: &str = "SUSPECT_TEST_REBIND_ESCAPE";
         let Some(root) = std::env::var_os(CHILD) else {
             let root = std::env::temp_dir().join(format!("bogdy-rebind-{}", std::process::id()));
             std::fs::create_dir(&root).unwrap();
@@ -1990,9 +1993,9 @@ mod tests {
             let output = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
                 .env(CHILD, &root)
-                .env("BOGDY_MNK", "1")
-                .env("BOGDY_MNK_BINDINGS", &path)
-                .env("BOGDY_DATA_DIR", &path)
+                .env("SUSPECT_MNK", "1")
+                .env("SUSPECT_MNK_BINDINGS", &path)
+                .env("SUSPECT_DATA_DIR", &path)
                 .output();
             std::fs::remove_dir(blocker).unwrap();
             std::fs::remove_file(path).unwrap();
@@ -2009,7 +2012,7 @@ mod tests {
         let root = std::path::PathBuf::from(root);
         let path = root.join("bindings.ini");
         assert_eq!(root.parent(), Some(std::env::temp_dir().as_path()));
-        assert_eq!(std::env::var_os("BOGDY_MNK_BINDINGS").as_deref(), Some(path.as_os_str()));
+        assert_eq!(std::env::var_os("SUSPECT_MNK_BINDINGS").as_deref(), Some(path.as_os_str()));
         assert!(path.is_file() && path.with_extension("ini.new").is_dir());
         assert_eq!(mnk::bindings_path(), Some(path));
 
@@ -2089,7 +2092,7 @@ mod tests {
         use std::sync::atomic::Ordering;
 
         // load and applying touch process-wide settings shared with other tests.
-        const CHILD: &str = "BOGDY_TEST_REFLECTION_RESTART";
+        const CHILD: &str = "SUSPECT_TEST_REFLECTION_RESTART";
         if std::env::var_os(CHILD).is_none() {
             let output = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
@@ -2173,6 +2176,30 @@ mod tests {
     }
 
     #[test]
+    fn rain_fix_changes_live_and_reset_restores_the_launcher_default() {
+        let mut s = open_menu();
+        s.path = std::env::temp_dir().join(format!("bogdy-rain-menu-{}.ini", std::process::id()));
+        let contents = "[picture]\nrain_fix = default\n; keep\n";
+        std::fs::write(&s.path, contents).unwrap();
+        s.file = crate::settings::file::File::parse(contents);
+        s.opts = crate::settings::options(&s.path, &s.file);
+        let i = s.opts.iter().position(|o| o.def.target == Target::RainFix).unwrap();
+        // The picture page here (VODKA has no ordered pages: its first is the picture one).
+        assert!(on_page(&s, category(s.opts[i].def)).contains(&i));
+        assert_eq!(s.opts[i].when(false), When::Now);
+        assert_eq!(s.opts[i].written(), None);
+        for (pick, expected) in [(Some(1), Some(true)), (Some(0), Some(false)), (None, None)] {
+            change(&mut s, i, pick);
+            assert_eq!(crate::settings::rain_fix(), expected);
+            let saved = std::fs::read_to_string(&s.path).unwrap();
+            assert!(saved.contains("; keep"));
+            let reread = crate::settings::options(&s.path, &crate::settings::file::File::parse(&saved));
+            assert_eq!(reread[i].running, pick);
+        }
+        std::fs::remove_file(s.path).unwrap();
+    }
+
+    #[test]
     fn neural_rendering_round_trips_launcher_and_f10_choices() {
         use crate::settings::options;
         use bogdy_gpu::dlss::nr;
@@ -2243,18 +2270,18 @@ mod tests {
         assert_eq!(category(display), 0);
     }
 
-    /// The menu in both languages, written to `BOGDY_UI_SNAPSHOT`.
+    /// The menu in both languages, written to `SUSPECT_UI_SNAPSHOT`.
     #[test]
     fn snapshot_of_the_menu() {
         use crate::settings::load;
-        const CHILD: &str = "BOGDY_TEST_MENU_SNAPSHOT";
+        const CHILD: &str = "SUSPECT_TEST_MENU_SNAPSHOT";
         let Some(language) = std::env::var_os(CHILD) else {
             for language in ["en", "es"] {
                 let output = std::process::Command::new(std::env::current_exe().unwrap())
                     .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
                     .env(CHILD, language)
-                    .env("BOGDY_LANGUAGE", language)
-                    .env("BOGDY_MNK_BINDINGS", std::env::temp_dir().join(format!("bogdy-snapshot-bindings-{}.ini", std::process::id())))
+                    .env("SUSPECT_LANGUAGE", language)
+                    .env("SUSPECT_MNK_BINDINGS", std::env::temp_dir().join(format!("bogdy-snapshot-bindings-{}.ini", std::process::id())))
                     .output()
                     .unwrap();
                 let stdout = String::from_utf8_lossy(&output.stdout);
@@ -2339,7 +2366,7 @@ mod tests {
                 let scene = panel(s);
                 assert_eq!(s.menu.shown.rows, s.menu.layout().visible.min(row_count(s, page)), "{case}");
                 assert!(scene.texts().contains("SUSPECT"), "{}", scene.texts());
-                if let Ok(dir) = std::env::var("BOGDY_UI_SNAPSHOT") {
+                if let Ok(dir) = std::env::var("SUSPECT_UI_SNAPSHOT") {
                     let file = std::path::Path::new(&dir).join(format!("f10-{case}{name}-{language}.png"));
                     let scale = overlay::scene::middle_scale(&scene, size.0, size.1);
                     std::fs::write(file, overlay::scene::snapshot(&scene, scale)).unwrap();
@@ -2466,7 +2493,7 @@ mod tests {
         for (layout, name) in [(&view::WIDE, "wide"), (&view::NARROW, "narrow")] {
             let scene = view::draw(layout, &View { live: live.clone(), ..View::default() });
             assert!(scene.texts().contains("\u{00D7}2.0"), "{}", scene.texts());
-            if let Ok(dir) = std::env::var("BOGDY_UI_SNAPSHOT") {
+            if let Ok(dir) = std::env::var("SUSPECT_UI_SNAPSHOT") {
                 let file = std::path::Path::new(&dir).join(format!("f10-header-{name}.png"));
                 std::fs::write(file, overlay::scene::snapshot(&scene, 1.0)).unwrap();
             }

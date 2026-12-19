@@ -463,14 +463,14 @@ mod tests {
         super::super::signature(c.part(part).expect("signature part").data).expect("signature")
     }
 
-    /// Validates with `dxil.dll` where there is one (`BOGDY_DXIL` names it: then it must load).
+    /// Validates with `dxil.dll` where there is one (`SUSPECT_DXIL` names it: then it must load).
     fn validate(dxil: &[u8]) {
         let path = super::super::validator::Validator::default_path();
         let loaded = super::super::validator::Validator::load(path.as_deref());
-        if std::env::var_os("BOGDY_DXIL").is_some() {
+        if std::env::var_os("SUSPECT_DXIL").is_some() {
             assert!(
                 loaded.is_ok(),
-                "BOGDY_DXIL names a validator that does not load"
+                "SUSPECT_DXIL names a validator that does not load"
             );
         }
         if let Ok(mut v) = loaded {

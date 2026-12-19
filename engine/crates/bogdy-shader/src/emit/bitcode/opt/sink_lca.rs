@@ -1,4 +1,4 @@
-//! A value made in the block that dominates all its uses, not above it (`BOGDY_SHADER_SINK_LCA`,
+//! A value made in the block that dominates all its uses, not above it (`SUSPECT_SHADER_SINK_LCA`,
 //! off by default: [`crate::emit::passes101::sink_lca`]). Ported code: see NOTICE.md.
 //!
 //! The lowering makes a value where the console instruction was, often well above the branch
