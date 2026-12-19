@@ -184,12 +184,12 @@ fn backups_dir(cfg: &Config) -> PathBuf {
 }
 
 /// The start a check of the prepared shaders needs: with Proton's part, as Play has it.
-fn keyed_plan(home: &Home, cfg: &Config, pc: &gpu::Pc) -> Option<engine::Start> {
+fn keyed_plan(home: &Home, cfg: &Config, pc: &gpu::Pc, extra: &Extra) -> Answer<engine::Start> {
     #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
-    let mut start = engine::plan(home, cfg, pc, &Extra::default()).ok()?;
+    let mut start = engine::plan(home, cfg, pc, extra)?;
     #[cfg(target_os = "linux")]
     linux::identify(cfg, &mut start);
-    Some(start)
+    Ok(start)
 }
 
 fn heap_advice(cfg: &Config, last: Option<&sessions::Session>) -> bool {
@@ -203,7 +203,7 @@ fn boot_now(again: bool) -> Answer<Boot> {
     let card = pc.card.clone().unwrap_or_default();
     let effective = vram::effective_tier(card.vram_mb, card.budget_mb);
     let chosen = engine::chosen(&home, &config);
-    let start = keyed_plan(&home, &config, &pc);
+    let start = keyed_plan(&home, &config, &pc, &Extra::default()).ok();
     let last = sessions::load(&home).pop().filter(|s| matches!(s.outcome.as_str(), "crash" | "gpu"));
     Ok(Boot {
         version: VERSION,
@@ -373,7 +373,7 @@ async fn get_checks() -> Answer<Vec<checks::Check>> {
         let cfg = Config::load(&home);
         let pc = pc(true);
         let chosen = engine::chosen(&home, &cfg);
-        let start = keyed_plan(&home, &cfg, &pc);
+        let start = keyed_plan(&home, &cfg, &pc, &Extra::default()).ok();
         let exe = chosen.as_ref().map(|c| home.versions().join(&c.tag).join(home::ENGINE_EXE));
         let menu = mods::state(&home, &cfg);
         #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
@@ -488,7 +488,11 @@ fn start_thread(app: AppHandle, work: impl FnOnce(&dyn Fn(Progress)) -> Answer<O
 pub(crate) fn needs_preparation(home: &Home, cfg: &Config, extra: &Extra) -> Answer<bool> {
     let pc = pc(true);
     card_ok(&pc)?;
-    Ok(!engine::prepared(&engine::plan(home, cfg, &pc, extra)?))
+    unprepared(home, cfg, &pc, extra)
+}
+
+fn unprepared(home: &Home, cfg: &Config, pc: &gpu::Pc, extra: &Extra) -> Answer<bool> {
+    Ok(!engine::prepared(&keyed_plan(home, cfg, pc, extra)?))
 }
 
 /// Why a `--play` without a console opened the window: "prepare_first", or what stopped the start.
@@ -1247,5 +1251,31 @@ mod tests {
         assert!(!heap_advice(&off, Some(&with)), "lost with it on");
         let crash = sessions::Session { outcome: "crash".into(), ..Default::default() };
         assert!(!heap_advice(&off, Some(&crash)) && !heap_advice(&off, None));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn should_play_from_a_shortcut_without_the_window_what_play_prepared() {
+        use std::os::unix::fs::PermissionsExt;
+        let s = home::scratch::Scratch::new("quick-prepared");
+        let (version, game, tool) = (s.0.versions().join("v1.0.0-alpha.1"), s.0.root.join("game"), s.0.root.join("GE-Proton11-19"));
+        for d in [&version, &game, &tool] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(version.join(home::ENGINE_EXE), "x").unwrap();
+        std::fs::write(game.join(home::GAME_EXE), "x").unwrap();
+        std::fs::write(tool.join("proton"), "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(tool.join("proton"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(tool.join("version"), "1797275376 GE-Proton11-19\n").unwrap();
+        let cfg = Config { game_dir: game.display().to_string(), linux_proton: tool.display().to_string(), ..Config::default() };
+        let card = gpu::Card { name: "NVIDIA GeForce".into(), vendor: gpu::NVIDIA, arch: gpu::Arch::Ampere, vram_mb: 8018, feature_level_12: true, mesh_shaders: true, ray_tracing: 11, ..Default::default() };
+        let pc = gpu::Pc { features: gpu::features(Some(&card), Some(true)), card: Some(card), height: 1080, ..Default::default() };
+        let extra = Extra::default();
+        assert!(unprepared(&s.0, &cfg, &pc, &extra).unwrap());
+        // Play marks the start with Proton's part (`linux::ready`).
+        let mut played = engine::plan(&s.0, &cfg, &pc, &extra).unwrap();
+        linux::identify(&cfg, &mut played).unwrap();
+        engine::mark_prepared(&played).unwrap();
+        assert!(!unprepared(&s.0, &cfg, &pc, &extra).unwrap());
     }
 }
