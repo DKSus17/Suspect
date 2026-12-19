@@ -1,19 +1,9 @@
 <p align="center"><img src="docs/media/banner.png" width="100%" alt="VIctory Suspect · NVIDIA Edition"></p>
 
-<p align="center"><strong>Launcher and engine for NVIDIA GPUs on Windows and Linux</strong><br>
-  Game version 1.0.2.1 &nbsp; · &nbsp; GTX 16 series and RTX &nbsp; · &nbsp; 13 languages</p>
+<p align="center"><strong>v1.1.0 &nbsp; · &nbsp; Launcher and engine for NVIDIA GPUs</strong><br>
+  Game 1.0.2.1 &nbsp; · &nbsp; GTX 16 series and RTX &nbsp; · &nbsp; 13 languages</p>
 
-<p align="center">
-  <a href="https://dksus17.github.io/Suspect/"><strong>Official website</strong></a> ·
-  <a href="docs/INSTALLATION.md">Install</a> ·
-  <a href="docs/COMPATIBILITY.md">Compatibility</a> ·
-  <a href="docs/GALLERY.md">Gallery</a> ·
-  <a href="TEST_RESULTS.md">Test results</a> ·
-  <a href="docs/TROUBLESHOOTING.md">Troubleshooting</a> ·
-  <a href="docs/FAQ.md">FAQ</a>
-</p>
-
-<p align="center"><a href="docs/GALLERY.md"><img src="docs/launcher-v1.0.1.png" width="760" alt="VIctory Suspect v1.0.1 launcher preview with sample hardware information"></a></p>
+<p align="center"><a href="LEEME.md">Español</a> &nbsp; · &nbsp; <a href="https://dksus17.github.io/Suspect/">Official website</a> &nbsp; · &nbsp; <a href="#get-started">Install</a> &nbsp; · &nbsp; <a href="docs/COMPATIBILITY.md">Compatibility</a> &nbsp; · &nbsp; <a href="docs/GALLERY.md">Gallery</a> &nbsp; · &nbsp; <a href="TEST_RESULTS.md">Test results</a> &nbsp; · &nbsp; <a href="docs/FAQ.md">FAQ</a></p>
 
 <p align="center">
   <a href="https://github.com/DKSus17/Suspect/releases/latest/download/VIctory-Suspect-Launcher.exe"><img src="docs/buttons/download.svg" alt="Download v1.1.0 launcher for Windows x64"></a>
@@ -24,9 +14,31 @@
   <a href="https://www.patreon.com/suspectproject"><img src="docs/buttons/patreon.svg" alt="Support the project on Patreon"></a>
 </p>
 
-## v1.1.0
+<p align="center">
+  <a href="https://github.com/DKSus17/Suspect/releases/tag/v1.1.0">GitHub</a> &nbsp; · &nbsp;
+  <a href="https://git.victorybogdy.com/victory-bogdy/victory-suspect/releases/tag/v1.1.0">VIctory Bogdy</a> &nbsp; · &nbsp;
+  <a href="https://github.com/DKSus17/Suspect/releases/download/v1.1.0/SHA256SUMS.txt">Verify your download (SHA-256)</a>
+</p>
 
-[Español](LEEME.md) · [GitHub](https://github.com/DKSus17/Suspect/releases/tag/v1.1.0) · [VIctory Bogdy](https://git.victorybogdy.com/victory-bogdy/victory-suspect/releases/tag/v1.1.0)
+<p align="center">
+  <a href="docs/media/v1.1.0/play.png"><img src="docs/media/v1.1.0/play.png" width="100%" alt="VIctory Suspect v1.1.0 with the active engine ready to play"></a><br>
+  <em>v1.1.0 interface with sample data</em> &nbsp; · &nbsp; <a href="docs/GALLERY.md">See all screenshots</a>
+</p>
+
+## What's new in v1.1.0
+
+**Bogdy Menu** is built in. Press **F2** in story mode. Open **F10** to adjust HDR or restore open-world rain while you play.
+
+The team reported **5–7% more FPS** on an **RTX 3070 (8 GB)** at the same image quality. GPU usage fell from **88% to 66%**, with about **500 MB less VRAM** in use.
+
+| **Bogdy Menu · F2**<br>[![Bogdy Menu enabled in Mods](docs/media/v1.1.0/mods.png)](docs/media/v1.1.0/mods.png) | **Versions**<br>[![Engine v1.1.0 in use](docs/media/v1.1.0/versions.png)](docs/media/v1.1.0/versions.png) |
+| :---: | :---: |
+| **Settings · Game**<br>[![Rain fix enabled](docs/media/v1.1.0/rain.png)](docs/media/v1.1.0/rain.png) | **NVIDIA · RTX 50**<br>[![DLSS 5 model resolution set to 25%](docs/media/v1.1.0/nvidia.png)](docs/media/v1.1.0/nvidia.png) |
+
+[Explore Graphics, Performance and Settings](docs/GALLERY.md#graphics) · [Check NVIDIA feature support](docs/COMPATIBILITY.md)
+
+<details>
+<summary><strong>Read the full v1.1.0 announcement</strong></summary>
 
 🚀 **VIctory Suspect v1.1.0 is now available!**
 
@@ -74,15 +86,19 @@ New F10 settings for peak brightness, black level, overall brightness and HUD br
 
 💚 **Thank you for supporting VIctory Suspect!**
 
+</details>
+
 ## Get started
 
 Bring your own copy of the game. Download NVIDIA libraries separately if you plan to use DLSS or Reflex.
 
-**[Windows setup](docs/INSTALLATION.md#windows)** &nbsp; · &nbsp; **[Linux notes](docs/INSTALLATION.md#linux)** &nbsp; · &nbsp; **[Upgrade from v1.0](docs/INSTALLATION.md#upgrade-or-switch-engines)**
+**[Windows setup](docs/INSTALLATION.md#windows)** &nbsp; · &nbsp; **[Linux from source](docs/INSTALLATION.md#linux)** &nbsp; · &nbsp; **[Upgrade an existing installation](docs/INSTALLATION.md#upgrade-or-switch-engines)**
 
 1. **Select the game.** Open the Windows launcher and choose **Settings → Game folder**.
 2. **Install the engine.** Choose **Versions → Download engine** or use **Add local ZIP** with the matching archive.
 3. **Start playing.** Pick a profile in **Graphics**, apply it and press **Play**. The first launch prepares shaders.
+
+On **Linux**, build the experimental launcher from [the current source](launcher/linux/README.md). It runs the Windows engine through Proton and umu-launcher.
 
 > [!NOTE]
 > Windows may warn you because the executables are unsigned. [Check your download](docs/INSTALLATION.md#choose-your-download) before running it.
@@ -91,19 +107,11 @@ Bring your own copy of the game. Download NVIDIA libraries separately if you pla
 
 | Shortcut | Control | What to look for |
 | :---: | --- | --- |
-| <kbd>F2</kbd> | **Mod menu** | Open it in story mode. Back up your save before making changes. |
+| <kbd>F2</kbd> | **Bogdy Menu** | Open it in story mode. Back up your save before making changes. |
 | <kbd>F9</kbd> | **Performance monitor** | Compare rendered FPS with generated frames and displayed FPS. |
-| <kbd>F10</kbd> | **Graphics** | Check active settings, apply changes or start a 60-second benchmark. |
+| <kbd>F10</kbd> | **Graphics** | Adjust HDR, toggle the rain fix or run a 60-second benchmark. On a controller, press **View + Menu**. |
 
 [Check frame generation support](docs/COMPATIBILITY.md) · [Read the benchmark results](TEST_RESULTS.md) · [Troubleshoot a problem](docs/TROUBLESHOOTING.md)
-
-### Inside the launcher
-
-| [Graphics](docs/media/graphics.png) | [Performance](docs/media/performance.png) |
-| --- | --- |
-| [![Graphics presets and display options](docs/media/graphics.png)](docs/media/graphics.png) | [![Frame limits and graphics memory settings](docs/media/performance.png)](docs/media/performance.png) |
-
-The previews show sample data. [View Graphics, Performance, Versions and Settings](docs/GALLERY.md)
 
 ## Releases
 
@@ -141,6 +149,8 @@ The previews show sample data. [View Graphics, Performance, Versions and Setting
 </p>
 
 ### AI contributors
+
+[OpenAI Codex](https://github.com/codex) helped fix the Windows tests, automate releases on GitHub and VIctory Bogdy, and update the launcher guides and screenshots.
 
 | Model | Reasoning levels used |
 | --- | --- |

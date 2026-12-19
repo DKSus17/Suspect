@@ -18,13 +18,13 @@ Use the sidebar selector below Discord. The 13 choices are English, Spanish, Fre
 
 ## Will I lose my saves when I upgrade?
 
-Replacing the v1.0 launcher preserves saves, settings and NVIDIA files. Before using the story mode mod menu, choose **Saved Games → Make a copy**. Changes made in the menu can persist in your save.
+Replacing the v1.0 or v1.0.1 launcher preserves saves, settings and NVIDIA files. Before using the story mode mod menu, choose **Saved Games → Make a copy**. Changes made in the menu can persist in your save.
 
 ## Where are the in-game controls?
 
-- **F2** opens the mod menu. On a controller, use **RB + D-pad left**. The menu is on by default in v1.0.1. You can disable it under **Mods**.
+- **F2** opens **Bogdy Menu** in story mode. On a controller, use **RB + D-pad left**. The menu is on by default in v1.1.0. You can disable it under **Mods**.
 - **F9** cycles through compact, advanced, developer and hidden views.
-- **F10** stages changes before applying them. **Optimize for my PC** suggests settings. **Benchmark** records a 60-second run.
+- **F10** (or **View + Menu** on a controller) stages changes before applying them. **Optimize for my PC** suggests settings. **Benchmark** records a 60-second run.
 
 ## Which performance profile should I pick on an 8 GB card?
 
@@ -32,7 +32,7 @@ Start with **v1.0.1 as it comes** under **Performance**. It is the default, and 
 
 ## Does the launcher update itself?
 
-The v1.0.1 launcher downloads its assigned engine. Check [Releases](https://github.com/DKSus17/Suspect/releases) for a new launcher. [Switch engines](INSTALLATION.md#upgrade-or-switch-engines) if you need to return to an earlier build.
+The v1.1.0 launcher downloads its assigned engine. Check [Releases](https://github.com/DKSus17/Suspect/releases) for a new launcher. [Switch engines](INSTALLATION.md#upgrade-or-switch-engines) if you need to return to an earlier build.
 
 ---
 
