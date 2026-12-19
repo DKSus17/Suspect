@@ -21,6 +21,7 @@ mod logscan;
 mod mods;
 mod nvfiles;
 mod options;
+mod platform;
 mod redact;
 mod report;
 mod saves;
