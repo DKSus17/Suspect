@@ -1,0 +1,76 @@
+name: Publish to GitHub and VIctory Bogdy
+on:
+  push:
+    tags: ['v*.*.*']
+  workflow_dispatch:
+    inputs:
+      build:
+        description: Include a full Windows rehearsal (manual runs never publish)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: suspect-distribution-${{ github.event_name }}
+  cancel-in-progress: false
+
+jobs:
+  docs:
+    uses: ./.github/workflows/docs.yml
+  integrity:
+    uses: ./.github/workflows/releases.yml
+  quality:
+    name: Test release logic, public links and website
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    permissions:
+      contents: read
+      issues: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: python3 -I -B -m unittest discover -s .github/ci -p 'test_publish*.py' -v
+      - run: python3 -I .github/ci/external_links.py
+      - name: Validate the current public catalog and both download sites
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -I .github/ci/site_catalog.py
+          python3 -E -s -B .github/ci/check_mirrors.py
+          node --check site/app.js
+          node --check site/tools.js
+          python3 -I .github/ci/site.py
+      - name: Run website tests
+        working-directory: .github/site-tests
+        run: |
+          npm ci --no-audit --no-fund --ignore-scripts
+          npm test
+  build:
+    if: github.event_name == 'push' || inputs.build
+    uses: ./.github/workflows/build-release.yml
+  publish:
+    name: Publish verified release files to both hosts
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.repository == 'DKSus17/Suspect'
+    needs: [docs, integrity, quality, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    environment: suspect-release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: verified-release-${{ github.sha }}
+          path: release-files
+      - name: Synchronize code, verify drafts, publish and check all public downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BOGDY_RELEASE_TOKEN: ${{ secrets.BOGDY_RELEASE_TOKEN }}
+        run: python3 -E -s -B .github/ci/publish.py release-files

@@ -29,7 +29,6 @@ jobs:
     timeout-minutes: 90
     env:
       SUSPECT_TAG: ${{ needs.validate.outputs.tag }}
-      SUSPECT_STRICT_RELEASE: '1'
       CARGO_PROFILE_TEST_DEBUG: '0'
       CARGO_INCREMENTAL: '0'
       CARGO_TERM_COLOR: never
@@ -42,6 +41,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Test release tooling and Windows test supervision
+        run: python -I -B -m unittest discover -s .github/ci -p 'test_*.py' -v
       - name: Install pinned Rust, license notices and Windows SDK tools
         run: |
           $rust = (Select-String -Path engine/rust-toolchain.toml -Pattern '^channel\s*=\s*"([0-9.]+)"').Matches.Groups[1].Value
@@ -57,11 +58,10 @@ jobs:
         run: |
           ./scripts/build-engine.ps1
           ./.github/ci/stage.ps1 -Component engine
-      - name: Test release tooling and Windows test supervision
-        run: python -I -B -m unittest discover -s .github/ci -p 'test_*.py' -v
       - name: Run every engine suite without warning exceptions
         working-directory: engine
         env:
+          SUSPECT_STRICT_RELEASE: '1'
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
         run: python -E -s -B -X utf8 ../.github/ci/engine_tests.py
@@ -77,6 +77,7 @@ jobs:
       - name: Test the configured launcher
         working-directory: launcher/src-tauri
         env:
+          SUSPECT_STRICT_RELEASE: '1'
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
         run: python -E -s -B -X utf8 ../../.github/ci/workspace_tests.py
