@@ -71,6 +71,11 @@ jobs:
       - name: Run locked workspace tests
         if: ${{ !cancelled() && env.RUSTUP_TOOLCHAIN != '' }}
         working-directory: ${{ matrix.component == 'engine' && 'engine' || 'launcher/src-tauri' }}
+        # Windows Shell expands 8.3 profile aliases in shortcut targets. Keep
+        # test paths outside the abbreviated user profile for consistent results.
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
         run: cargo test --workspace --locked --no-fail-fast
       - name: Save tested build
         if: github.event_name != 'pull_request'
