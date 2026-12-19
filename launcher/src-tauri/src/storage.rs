@@ -159,7 +159,20 @@ pub fn delete_cache(private: &Path, id: &str) -> Result<u64, String> {
 }
 
 /// The graphics driver's own shader caches, shared with every other game.
-const DRIVER_CACHES: [[&str; 2]; 3] = [["NVIDIA", "DXCache"], ["NVIDIA", "GLCache"], ["D3DSCache", ""]];
+#[cfg(windows)]
+const DRIVER_CACHES: &[[&str; 2]] = &[["NVIDIA", "DXCache"], ["NVIDIA", "GLCache"], ["D3DSCache", ""]];
+#[cfg(target_os = "linux")]
+const DRIVER_CACHES: &[[&str; 2]] = &[["nvidia", "GLCache"]];
+
+#[cfg(windows)]
+pub fn driver_caches_root() -> Result<PathBuf, String> {
+    crate::home::local_app_data()
+}
+
+#[cfg(target_os = "linux")]
+pub fn driver_caches_root() -> Result<PathBuf, String> {
+    crate::platform::cache_home(&crate::linux::env).ok_or_else(|| "HOME is not set".into())
+}
 
 /// Deletes every cache of the game, and with `driver` the driver's shader caches below `local`
 /// (files in use are left): the bytes freed.
@@ -185,7 +198,7 @@ pub fn purge(private: &Path, local: &Path, driver: bool) -> Result<u64, String> 
         }
     }
     if driver {
-        for [a, b] in DRIVER_CACHES {
+        for &[a, b] in DRIVER_CACHES {
             let root = if b.is_empty() { local.join(a) } else { local.join(a).join(b) };
             if plain_dir(&root) {
                 freed += empty(&root);
@@ -229,6 +242,7 @@ pub fn stamp(now: std::time::SystemTime) -> String {
 }
 
 /// The local time's offset from UTC in seconds (Windows' own clock settings; 0 when unknown).
+#[cfg(windows)]
 fn local_offset_s() -> i64 {
     use windows::Win32::System::Time::{GetTimeZoneInformation, TIME_ZONE_INFORMATION};
     let mut tz = TIME_ZONE_INFORMATION::default();
@@ -240,6 +254,11 @@ fn local_offset_s() -> i64 {
         _ => tz.Bias + tz.StandardBias,
     };
     -(bias as i64) * 60
+}
+
+#[cfg(target_os = "linux")]
+fn local_offset_s() -> i64 {
+    crate::platform::parse_utc_offset(&crate::linux::output_of("date", &["+%z"])).unwrap_or(0)
 }
 
 /// Year, month, day, hour, minute, second of `secs` since 1970 (proleptic Gregorian).
@@ -392,12 +411,20 @@ pub fn restore(private: &Path, zip: &Path, auto_folder: &Path) -> Result<Option<
 }
 
 /// The Documents folder (Windows' own setting, OneDrive included), else the profile's.
+#[cfg(windows)]
 pub fn documents() -> Option<PathBuf> {
     use windows::Win32::System::Registry::HKEY_CURRENT_USER;
     crate::gpu::reg_string(HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders", "Personal")
         .map(PathBuf::from)
         .filter(|p| p.is_dir())
         .or_else(|| std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join("Documents")))
+}
+
+#[cfg(target_os = "linux")]
+pub fn documents() -> Option<PathBuf> {
+    let env = &crate::linux::env;
+    let dirs = crate::platform::config_home(env).and_then(|c| std::fs::read_to_string(c.join("user-dirs.dirs")).ok());
+    crate::platform::documents(env, dirs.as_deref())
 }
 
 pub fn default_backups() -> Option<PathBuf> {
@@ -495,6 +522,21 @@ mod tests {
         assert!(!private.join("suspect-cache").exists());
         assert_eq!(delete_cache(&private, "engine").unwrap(), 0);
         assert_eq!(story(&private), "s");
+        let _ = std::fs::remove_dir_all(&private);
+    }
+
+    #[test]
+    fn should_empty_only_the_driver_caches() {
+        let private = scratch("driver");
+        let local = private.join("local");
+        for &[a, b] in DRIVER_CACHES {
+            put(&local.join(a).join(b).join("x.bin"), "123");
+        }
+        put(&local.join("other").join("y.bin"), "4567");
+        assert_eq!(purge(&private, &local, true).unwrap(), 3 * DRIVER_CACHES.len() as u64);
+        assert!(local.join("other").join("y.bin").is_file());
+        #[cfg(target_os = "linux")]
+        assert_eq!(DRIVER_CACHES, &[["nvidia", "GLCache"]]);
         let _ = std::fs::remove_dir_all(&private);
     }
 

@@ -21,4 +21,4 @@
 
 ## Work on the project
 
-[Build on Windows](BUILDING.md) · [GitHub Actions](AUTOMATION.md) · [Testing roadmap](ROADMAP.md) · [Contributing](../CONTRIBUTING.md) · [Security](../SECURITY.md)
+[Build on Windows](BUILDING.md) · [Build on Linux](../launcher/linux/README.md) · [GitHub Actions](AUTOMATION.md) · [Testing roadmap](ROADMAP.md) · [Contributing](../CONTRIBUTING.md) · [Security](../SECURITY.md)

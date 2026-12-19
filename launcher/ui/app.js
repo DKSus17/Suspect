@@ -40,7 +40,8 @@ function errorText(e) {
   const text = String(e?.message ?? e);
   const at = text.indexOf(':');
   const code = at > 0 ? text.slice(0, at) : text;
-  return has(`e_${code}`) && code ? say(`e_${code}`, at > 0 ? text.slice(at + 1) : '') : say('e_', text);
+  const key = S.boot?.os === 'linux' && has(`e_${code}_linux`) ? `e_${code}_linux` : `e_${code}`;
+  return has(key) && code ? say(key, at > 0 ? text.slice(at + 1) : '') : say('e_', text);
 }
 
 // ---- DOM ----
@@ -60,6 +61,7 @@ function h(tag, attrs, ...children) {
 
 const ICONS = {
   play: 'M7 4.5v15l12-7.5z', graphics: 'M3 5h18v11H3zM9 20h6M12 16v4', nvidia: 'M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4',
+  proton: 'M12 12h.01M5.3 5.3a9.5 3.8 45 1 0 13.4 13.4a9.5 3.8 45 1 0-13.4-13.4M18.7 5.3a9.5 3.8-45 1 0-13.4 13.4a9.5 3.8-45 1 0 13.4-13.4',
   performance: 'M4 17a8 8 0 1 1 16 0M12 17l4-6', mods: 'M4 4h7v7H4zM4 13h7v7H4zM13 13h7v7h-7zM16.5 4v7M13 7.5h7', bench: 'M5 20V10M12 20V4M19 20v-7', saves: 'M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6',
   storage: 'M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3', versions: 'M12 3l9 5-9 5-9-5zM3 12l9 5 9-5M3 16l9 5 9-5',
   diag: 'M3 12h4l3-8 4 16 3-8h4', news: 'M4 5h13v14H6a2 2 0 0 1-2-2zM17 9h3v8a2 2 0 0 1-2 2M7 9h7M7 13h7M7 16h4', settings: 'M4 7h10M18 7h2M4 17h2M10 17h10M14 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0M6 17a2 2 0 1 0 4 0 2 2 0 1 0-4 0',
@@ -317,7 +319,7 @@ function unlockerRow() {
   if (u) {
     row.querySelector('.name').append(' ', h('span', { class: `tag ${u.there ? 'on' : 'warn'}` }, say(u.there ? 'mfg_on' : 'mfg_gone')));
     row.firstChild.append(...[h('p', { class: 'path', style: 'margin-top:6px' }, u.path), u.there && h('p', { class: 'path' }, `SHA-256 ${u.sha256}`),
-      h('div', { class: 'hint' }, u.there ? (u.signed ? say('mfg_signed', u.signer || '-') : say('mfg_unsigned')) : errorText(u.why))].filter(Boolean));
+      h('div', { class: 'hint' }, u.there ? (u.signed ? say('mfg_signed', u.signer || '-') : say(S.boot.os === 'linux' ? 'mfg_unchecked' : 'mfg_unsigned')) : errorText(u.why))].filter(Boolean));
   }
   return row;
 }
@@ -430,7 +432,7 @@ function pcPanel() {
     fact(rows, say('pc_class'), `${S.boot.effective_tier}${S.boot.effective_tier === 24 ? '+' : ''} GB`);
     fact(rows, say('pc_driver'), c.driver);
   }
-  fact(rows, say('pc_screen'), pc.width ? `${pc.width} × ${pc.height}, ${pc.refresh} Hz` : '');
+  fact(rows, say('pc_screen'), pc.width ? `${pc.width} × ${pc.height}${pc.refresh ? `, ${pc.refresh} Hz` : ''}` : '');
   fact(rows, say('pc_cpu'), pc.cpu);
   fact(rows, '', pc.cores ? say('pc_cores', pc.cores, pc.threads) : '');
   fact(rows, say('pc_ram'), pc.ram_mb ? say('pc_free', gb(pc.ram_mb), gb(pc.free_ram_mb)) : '');
@@ -467,6 +469,7 @@ PAGES.play = async () => {
       b.chosen && h('button', { type: 'button', class: 'engine-link', onclick: () => go('versions') },
         say('engine'), ' ', b.chosen, icon('versions'))),
     S.quick && h('div', { class: `callout ${S.quick === 'prepare_first' ? '' : 'bad'}`, style: 'margin-top:16px' }, h('span', null, S.quick === 'prepare_first' ? say('quick_prepare') : say('quick_failed', errorText(S.quick)))),
+    bad && b.descriptor_heap_advice && h('div', { class: 'callout bad', style: 'margin-top:16px' }, h('span', null, say('ad_descriptor_heap')), h('div', { class: 'row-flex', style: 'flex-shrink:0' }, btn(say('nav_proton'), () => go('proton')))),
     bad && h('div', { class: 'callout bad', style: 'margin-top:16px' }, h('span', null, say('play_safe_why', say(`end_${b.last_bad.outcome}`).toLowerCase())), h('div', { class: 'row-flex', style: 'flex-shrink:0' }, b.stable && btn(say('stable_go'), backToStable, 'quiet'), btn(say('play_safe'), () => doPlay(true)))),
     h('div', { class: 'cols dashboard' },
       h('section', { class: 'panel' }, h('h2', null, say('before_play')), h('ul', { class: 'checks' }, S.checks.map(checkLine)),
@@ -548,7 +551,7 @@ PAGES.nvidia = async () => {
           draw();
         }, '', { disabled: !b.chosen }))),
     optionPanels('nvidia', { fg: unlockerRow }),
-    panel(say('driver_profile'), say('driver_profile_sub'),
+    b.os !== 'linux' && panel(say('driver_profile'), say('driver_profile_sub'),
       profile && h('p', { class: profile === 'ok' ? 'good' : '', style: 'margin-bottom:12px' }, say(profile === 'ok' ? 'driver_profile_is' : 'driver_profile_not')),
       profile !== 'ok' && btn(say('driver_profile_do'), async () => {
         if ((await attempt('driver_profile')) !== undefined) toast(say('driver_profile_done'));
@@ -557,7 +560,7 @@ PAGES.nvidia = async () => {
       }, profile ? 'primary' : '', { disabled: !b.chosen })),
     // Intel's XeSS is the game menu's choice only, never a row here (`options.rs`): where its files go.
     // The launcher sets no SUSPECT_XESS_PATH, so the engine looks in `xess\` beside its program.
-    panel(say('v_xess'), say('xess_note'), b.chosen && h('p', { class: 'path', style: 'margin-bottom:12px' }, `${b.home}\\versions\\${b.chosen}\\xess`),
+    panel(say('v_xess'), say('xess_note'), b.chosen && h('p', { class: 'path', style: 'margin-bottom:12px' }, [b.home, 'versions', b.chosen, 'xess'].join(b.os === 'linux' ? '/' : '\\')),
       b.chosen && btn(say('open_folder'), () => attempt('open_folder', { which: 'versions' }), 'quiet')))];
 };
 
@@ -945,30 +948,59 @@ function addonsPanel() {
     h('p', { class: 'note', style: 'margin-top:12px' }, say('dlc_licence')));
 }
 
-/** Start without the launcher: a desktop shortcut with `--play` (as VODKA's launcher makes) and the same `--play` for Steam. */
+/** Start without the launcher: a desktop shortcut with `--play` (as VODKA's launcher makes) and the same `--play` for Steam, which Linux also adds to Steam itself. */
 async function quickPanel() {
-  const there = await attempt('shortcut_look');
+  const linux = S.boot.os === 'linux';
+  const there = !linux && await attempt('shortcut_look');
   const change = async (name) => {
     const done = await attempt(name);
     if (done) toast(say(`sc_${done.state}`, done.name));
     draw();
   };
+  const copy = btn(say('copy'), async () => {
+    await navigator.clipboard.writeText(S.boot.quick_command);
+    toast(say('copied'));
+  });
+  const toSteam = async () => {
+    const done = await attempt('steam_add');
+    if (done) toast(say(`sc_steam_${done.state}`));
+  };
   return panel(say('sc_title'), say('sc_sub'),
-    optionRow(say('sc_desktop'), there ? say('sc_on_desktop', there) : say('sc_desktop_sub'), there ? btn(say('sc_remove'), () => change('shortcut_remove')) : btn(say('sc_make'), () => change('shortcut_make'))),
-    optionRow(say('sc_steam'), say('sc_steam_sub'), btn(say('copy'), async () => {
-      await navigator.clipboard.writeText(S.boot.quick_command);
-      toast(say('copied'));
-    })),
+    !linux && optionRow(say('sc_desktop'), there ? say('sc_on_desktop', there) : say('sc_desktop_sub'), there ? btn(say('sc_remove'), () => change('shortcut_remove')) : btn(say('sc_make'), () => change('shortcut_make'))),
+    optionRow(say('sc_steam'), say(linux ? 'sc_steam_sub_linux' : 'sc_steam_sub'), linux ? h('div', { class: 'row-flex' }, btn(say('sc_steam_add'), toSteam), copy) : copy),
     h('p', { class: 'path', style: 'margin-top:4px' }, S.boot.quick_command),
     h('p', { class: 'note', style: 'margin-top:12px' }, say('sc_prepare_note')));
 }
+
+/** Linux: the Proton the game starts with, found automatically or a folder the player chose (`linux_proton`). */
+async function protonRow() {
+  const p = await attempt('linux_proton_look');
+  const set = async (path) => {
+    if ((await attempt('linux_proton_set', { path })) !== undefined) {
+      await reload();
+      await refreshChecks();
+      draw();
+    }
+  };
+  const choose = async () => {
+    const path = await T.dialog.open({ directory: true });
+    if (path) await set(path);
+  };
+  const control = h('div', { class: 'row-flex' }, btn(say('choose'), choose), p?.chosen && btn(say('proton_auto'), () => set(''), 'quiet'));
+  const row = optionRow(say('proton_row'), p && say(p.found ? (p.chosen ? 'proton_chosen' : 'proton_found') : 'proton_none', p.name), control, !!p?.chosen);
+  row.firstChild.append(...[p?.path && h('p', { class: 'path', style: 'margin-top:6px' }, p.path), h('div', { class: 'hint' }, say('proton_note'))].filter(Boolean));
+  return row;
+}
+
+/** Linux only: what the game's start through Proton uses. */
+PAGES.proton = async () => [head('proton'), h('div', { class: 'stack' }, panel(null, null, await protonRow(), toggle('linux_descriptor_heap', 'descriptor_heap', 'descriptor_heap_sub')))];
 
 /** The launcher's language: in Settings and, always in sight, in the side menu under Settings. */
 const languageSelect = (attrs) => h('select', { ...attrs, onchange: async (event) => {
   const code = event.target.value;
   await saveAndReload((c) => { c.lang = code; });
   titleBar();
-} }, [['', say('s_lang_auto')], ...Object.entries(languageNames)].map(([code, name]) =>
+} }, [['', say(S.boot?.os === 'linux' ? 's_lang_system' : 's_lang_auto')], ...Object.entries(languageNames)].map(([code, name]) =>
   h('option', { value: code, selected: code === (cfg().lang || ''), dir: 'auto', lang: code || lang }, name)));
 
 PAGES.settings = async () => {
@@ -1003,13 +1035,13 @@ PAGES.discord = async () => {
 
 // ---- frame ----
 
-const ORDER = ['play', 'graphics', 'nvidia', 'performance', 'mods', 'bench', 'saves', 'storage', 'versions', 'diag', 'news', 'settings', 'discord'];
+const ORDER = ['play', 'graphics', 'nvidia', 'proton', 'performance', 'mods', 'bench', 'saves', 'storage', 'versions', 'diag', 'news', 'settings', 'discord'];
 
 function nav() {
   const news = S.update?.manifest.news?.[0];
   const dots = { versions: S.update && (S.update.launcher_newer || S.update.manifest.engines.some((e) => !S.boot.engines.some((i) => i.tag === e.tag))), news: news && cfg().news_seen !== news.id };
   const c = S.boot.pc.card;
-  $('nav').replaceChildren(...ORDER.flatMap((p) => [h('button', { type: 'button', 'data-view': p, 'aria-label': say(`nav_${p}`), title: say(`nav_${p}`), 'aria-current': p === S.page ? 'page' : null, onclick: () => go(p) }, icon(p), h('span', null, say(`nav_${p}`)), dots[p] && h('i', { class: 'dot' })),
+  $('nav').replaceChildren(...ORDER.filter((p) => p !== 'proton' || S.boot.os === 'linux').flatMap((p) => [h('button', { type: 'button', 'data-view': p, 'aria-label': say(`nav_${p}`), title: say(`nav_${p}`), 'aria-current': p === S.page ? 'page' : null, onclick: () => go(p) }, icon(p), h('span', null, say(`nav_${p}`)), dots[p] && h('i', { class: 'dot' })),
     p === 'discord' && languageSelect({ class: 'nav-lang', 'aria-label': say('s_language'), title: say('s_language') })].filter(Boolean)),
     h('div', { class: 'gap' }), h('div', { class: 'nav-card' }, h('b', null, c ? c.name.replace('NVIDIA GeForce ', '') : say('c_no_nvidia')), c && `${say('pc_driver')} ${c.driver}`));
 }
