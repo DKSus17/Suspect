@@ -12,12 +12,12 @@
 <p align="center"><a href="docs/GALLERY.md"><img src="docs/launcher-v1.0.1.png" width="760" alt="VIctory Suspect v1.0.1 launcher preview with sample hardware information"></a></p>
 
 <p align="center">
-  <a href="https://github.com/DKSus17/Suspect/releases/latest/download/VIctory-Suspect-Launcher.exe"><img src="docs/badges/download.svg" alt="Download v1.0.1 launcher for Windows x64"></a>
-  <a href="https://github.com/DKSus17/Suspect/releases"><img src="docs/badges/releases.svg" alt="Browse releases, engine ZIPs and source"></a>
+  <a href="https://github.com/DKSus17/Suspect/releases/latest/download/VIctory-Suspect-Launcher.exe"><img src="docs/buttons/download.svg" alt="Download v1.0.1 launcher for Windows x64"></a>
+  <a href="https://github.com/DKSus17/Suspect/releases"><img src="docs/buttons/releases.svg" alt="Browse releases, engine ZIPs and source"></a>
   <br>
-  <a href="https://discord.gg/RGYd5zhSEa"><img src="docs/badges/discord.svg" alt="Join Discord"></a>
-  <a href="https://x.com/DKSuspect"><img src="docs/badges/x.svg" alt="Official X account @DKSuspect"></a>
-  <a href="https://www.patreon.com/suspectproject"><img src="docs/badges/patreon.svg" alt="Support the project on Patreon"></a>
+  <a href="https://discord.gg/RGYd5zhSEa"><img src="docs/buttons/discord.svg" alt="Join Discord"></a>
+  <a href="https://x.com/DKSuspect"><img src="docs/buttons/x.svg" alt="Official X account @DKSuspect"></a>
+  <a href="https://www.patreon.com/suspectproject"><img src="docs/buttons/patreon.svg" alt="Support the project on Patreon"></a>
 </p>
 
 ## Get started
