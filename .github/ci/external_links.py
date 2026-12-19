@@ -10,7 +10,7 @@ from urllib.request import build_opener, HTTPRedirectHandler, Request
 
 HOSTS = {
     "github.com", "img.shields.io", "discord.gg", "x.com", "www.patreon.com",
-    "aka.ms", "developer.microsoft.com",
+    "aka.ms", "developer.microsoft.com", "dksus17.github.io",
 }
 PAGES = [*Path(".").glob("*.md"), *Path("docs").glob("*.md"),
          *Path(".github/ISSUE_TEMPLATE").glob("*.yml"), Path(".github/PULL_REQUEST_TEMPLATE.md")]

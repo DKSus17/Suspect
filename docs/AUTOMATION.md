@@ -6,7 +6,7 @@
 
 [Workflow runs](https://github.com/DKSus17/Suspect/actions) · [Windows build guide](BUILDING.md)
 
-All workflows use read-only repository permissions. They do not publish releases, move tags or commit build outputs.
+Checks use read-only repository permissions. Only the website deployment job can publish to GitHub Pages. Workflows do not publish releases, move tags or commit build outputs.
 
 | Workflow | When it runs | What it checks |
 | --- | --- | --- |
@@ -14,6 +14,14 @@ All workflows use read-only repository permissions. They do not publish releases
 | [Documentation](../.github/workflows/docs.yml) | Markdown, documentation or GitHub configuration changes and manual runs | Checks local links, headings, SVG files and spelling in current English guides and forms. |
 | [External links](../.github/workflows/external-links.yml) | Tuesdays at 07:41 UTC or manually on main | Checks public endpoints in the current guides and issue forms. A missing page (404 or 410) fails the check. Redirects are recorded without following them. Rate limits, access restrictions and timeouts need review. |
 | [Release integrity](../.github/workflows/releases.yml) | Release publication, Mondays at 06:27 UTC, verifier changes or manual runs | Checks stable version tags, required asset names and SHA-256 manifests. Downloads release assets for verification without running them. |
+
+## Official website
+
+The [Pages workflow](../.github/workflows/pages.yml) validates the [static site](../site) on pull requests. A push to `main` that changes the site or its workflow triggers a deployment to [the official website](https://dksus17.github.io/Suspect/). Only the contents of `site/` are published. Downloads stay on GitHub Releases.
+
+To preview the site locally, run `python -m http.server 8000 --bind 127.0.0.1 --directory site` from the repository root and open `http://127.0.0.1:8000/`. No build step is required.
+
+For a new version, review the release notes, download size, screenshots, compatibility and measurements in `site/`. Keep the main download pointed at the latest stable launcher and the previous releases linked to their versioned files.
 
 ## Maintenance
 

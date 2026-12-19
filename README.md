@@ -4,7 +4,8 @@
   Game version 1.0.2.1 &nbsp; · &nbsp; GTX 16 series and RTX &nbsp; · &nbsp; 13 languages</p>
 
 <p align="center">
-  <a href="docs/INSTALLATION.md"><strong>Install</strong></a> ·
+  <a href="https://dksus17.github.io/Suspect/"><strong>Official website</strong></a> ·
+  <a href="docs/INSTALLATION.md">Install</a> ·
   <a href="docs/COMPATIBILITY.md">Compatibility</a> ·
   <a href="docs/GALLERY.md">Gallery</a> ·
   <a href="TEST_RESULTS.md">Test results</a> ·
