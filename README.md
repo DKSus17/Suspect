@@ -75,6 +75,7 @@
 | --- | --- |
 | Claude Fable 5.2 | Max · High |
 | GPT-Astra 6.3 | Max · High |
+| Mythos 5.2 | Max |
 
 ## License and notices
 
