@@ -24,6 +24,8 @@ Check **Settings → Game folder** for the folder containing `game_scarlett_mast
 
 Check **F10 → NVIDIA and upscaling → Upscaler**. GTX 16 series cards use FSR. On RTX, close the game and check the [NVIDIA files](INSTALLATION.md#windows) if the selected upscaler is missing. **Working now** shows the active settings.
 
+If F9 shows **Not running** next to **Upscaler** or **Neural Rendering (DLSS 5)**, the amber line under it gives the reason. Include that line in your report. Neural Rendering pauses while video memory runs low and resumes after 300 stable frames.
+
 If only the road briefly loses detail while driving fast, CPU-limited systems can still show this behavior. A short pause of about one second when the world loads is also a known issue. Report persistent flickering with the location and graphics settings.
 
 ## The FPS counters disagree
