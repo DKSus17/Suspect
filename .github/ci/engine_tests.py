@@ -53,7 +53,7 @@ def main():
         return loader_code
     if code == 0:
         return 0
-    if not known_failure(code, lines):
+    if os.getenv("SUSPECT_STRICT_RELEASE") == "1" or not known_failure(code, lines):
         return code
     print("::warning file=engine/locales/en.json,title=Known catalog mismatch::" + WARNING)
     if os.getenv("GITHUB_STEP_SUMMARY"):

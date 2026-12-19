@@ -45,7 +45,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The version as it is shown: [`VERSION`] is the same one as tools order it.
-pub const LABEL: &str = "v1.1";
+pub const LABEL: &str = env!("SUSPECT_VERSION_LABEL");
 /// VIctory Bogdy's site, the project this one is based on.
 const SITE: &str = "https://victorybogdy.com";
 const PATREON: &str = "https://www.patreon.com/suspectproject";

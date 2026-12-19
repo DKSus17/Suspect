@@ -521,9 +521,14 @@ mod tests {
     #[test]
     fn should_know_the_engine_it_came_out_with() {
         let r = own_engine().unwrap();
-        assert_eq!((r.tag.as_str(), r.url.as_str()), ("v1.1.0", format!("{RELEASES}v1.1.0/VIctory-Suspect-v1.1.0.zip").as_str()));
-        // The v1.1.0 release engine (7ec6a622, PGO profile v1.1.0), packaged with package-engine.ps1 and Bogdy Menu.
-        assert!(r.exe_sha256.starts_with("6ff27fc2"));
+        assert_eq!(r.tag, format!("v{}", r.version));
+        assert_eq!(r.url, format!("{RELEASES}{0}/VIctory-Suspect-{0}.zip", r.tag));
+        if std::env::var_os("SUSPECT_STRICT_RELEASE").is_some() {
+            assert_eq!(r.version, crate::VERSION);
+            assert_eq!(r.tag, std::env::var("SUSPECT_TAG").unwrap());
+        } else if r.tag == "v1.1.0" {
+            assert!(r.exe_sha256.starts_with("6ff27fc2"));
+        }
     }
 
     #[test]

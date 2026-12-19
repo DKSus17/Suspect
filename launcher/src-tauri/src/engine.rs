@@ -1345,10 +1345,11 @@ mod tests {
     /// The launcher is shown as v1.1; tools order it as 1.1.0, newer than every 1.0.x and the 1.1.0-beta.
     #[test]
     fn the_shown_version_is_the_packages() {
-        assert_eq!((crate::LABEL, crate::VERSION), ("v1.1", "1.1.0"));
-        assert!(version_key(crate::VERSION) > version_key("1.0.1"));
-        assert!(version_key(crate::VERSION) > version_key("1.1.0-beta"));
-        assert!(version_key(crate::VERSION) < version_key("1.1.1"));
+        let shown = crate::LABEL.strip_prefix('v').unwrap();
+        assert!(shown == crate::VERSION || format!("{shown}.0") == crate::VERSION);
+        assert!(version_key("1.1.0") > version_key("1.0.1"));
+        assert!(version_key("1.1.0") > version_key("1.1.0-beta"));
+        assert!(version_key("1.1.0") < version_key("1.1.1"));
     }
 
     /// Engines before 1.1 get the same switches under their former names; 1.1 and later the new ones.

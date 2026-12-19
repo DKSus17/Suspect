@@ -1,0 +1,91 @@
+name: Build and verify release
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: version
+        name: Require matching versions and a commit from main
+        run: |
+          git merge-base --is-ancestor HEAD origin/main
+          tag=$(python3 -I .github/ci/release_files.py version)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+  windows:
+    name: Build, test and package both Windows programs
+    needs: validate
+    runs-on: windows-2025
+    timeout-minutes: 90
+    env:
+      SUSPECT_TAG: ${{ needs.validate.outputs.tag }}
+      SUSPECT_STRICT_RELEASE: '1'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      CARGO_TERM_COLOR: never
+      RUST_BACKTRACE: '0'
+      PYTHONIOENCODING: utf-8
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust, license notices and Windows SDK tools
+        run: |
+          $rust = (Select-String -Path engine/rust-toolchain.toml -Pattern '^channel\s*=\s*"([0-9.]+)"').Matches.Groups[1].Value
+          if (!$rust) { throw 'No Rust version' }
+          rustup toolchain install $rust --profile minimal --component rust-docs --no-self-update
+          if ($LASTEXITCODE) { throw 'Rust installation failed' }
+          "RUSTUP_TOOLCHAIN=$rust" >> $env:GITHUB_ENV
+          $sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin\10.0.26100.0\x64'
+          if (!(Test-Path "$sdk/dxc.exe")) { throw 'Missing pinned SDK' }
+          "DXC=$sdk\dxc.exe" >> $env:GITHUB_ENV
+          $sdk >> $env:GITHUB_PATH
+      - name: Compile engine and check its revision
+        run: |
+          ./scripts/build-engine.ps1
+          ./.github/ci/stage.ps1 -Component engine
+      - name: Test release tooling and Windows test supervision
+        run: python -I -B -m unittest discover -s .github/ci -p 'test_*.py' -v
+      - name: Run every engine suite without warning exceptions
+        working-directory: engine
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: python -E -s -B -X utf8 ../.github/ci/engine_tests.py
+      - name: Fetch pinned runtime, menu and matching source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v1.1.0 --repo DKSus17/Suspect --pattern VIctory-Suspect-v1.1.0.zip --pattern BogdyMenu-1.0.0-suspect-source.zip --dir seed
+      - name: Package engine and verify the actual shader set
+        run: ./.github/ci/prepare_engine.ps1
+      - name: Compile launcher with the exact engine address and hashes
+        run: ./scripts/build-launcher.ps1
+      - name: Test the configured launcher
+        working-directory: launcher/src-tauri
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: python -E -s -B -X utf8 ../../.github/ci/workspace_tests.py
+      - name: Collect source, licenses and bilingual guides and verify all assets
+        run: ./.github/ci/finish_release.ps1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: verified-release-${{ github.sha }}
+          path: dist/release/VIctory-Suspect-${{ needs.validate.outputs.tag }}/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
