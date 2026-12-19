@@ -40,7 +40,7 @@
 
 use std::ffi::{CStr, c_char, c_void};
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 
 use windows::Win32::Graphics::Direct3D12::{ID3D12Device, ID3D12GraphicsCommandList, ID3D12Resource};
 use windows::Win32::Graphics::Dxgi::IDXGIFactory2;
@@ -719,6 +719,15 @@ unsafe extern "C" fn log_message(kind: u32, message: *const c_char) {
         tracing::debug!("Streamline: {text}");
         return;
     }
+    if let Some((known, first)) = reflex_sync_on_wine(text, crate::host::on_wine(), &REFLEX_SYNC_SAID) {
+        let all = log_all();
+        if all || first {
+            let why = if known == 0 { REFLEX_SYNC_MISSING } else { AFTER_REFLEX_SYNC_MISSING };
+            let once = if all { "" } else { ". Written once, SUSPECT_SL_LOG_ALL=1 writes each" };
+            tracing::info!("Streamline: {text} (expected under Wine: {why}{once})");
+        }
+        return;
+    }
     let times = if log_all() { 0 } else { said_times(text) };
     if !worth_writing(times) {
         return;
@@ -803,6 +812,47 @@ fn worth_writing(times: u64) -> bool {
         n /= 10;
     }
     n == 1
+}
+
+/// Streamline's error when the translation layer under Wine has no Reflex sync, and the RSYNC
+/// results that follow it: how each message begins and ends after the first `] `, where
+/// Streamline's prefix (`[..]file:line[function]`) ends. The first is the missing call
+/// (`NvAPI_D3D_SetReflexSync` answers -3, NVAPI's "no implementation").
+const REFLEX_SYNC_ON_WINE: [(&str, &str); 3] = [
+    ("NvAPI_D3D_SetReflexSync(", ") failed error -3"),
+    ("RSYNC: setDynamicMFGParams", " failed with status 1"),
+    ("RSYNC: setReflexTiming", " failed with status 1"),
+];
+
+/// What the log says of the first of [`REFLEX_SYNC_ON_WINE`].
+const REFLEX_SYNC_MISSING: &str = "the NVAPI translation layer does not implement NvAPI_D3D_SetReflexSync";
+
+/// What the log says of the others of [`REFLEX_SYNC_ON_WINE`].
+const AFTER_REFLEX_SYNC_MISSING: &str = "it follows the -3 of NvAPI_D3D_SetReflexSync in this session";
+
+/// Which of [`REFLEX_SYNC_ON_WINE`] this session has said.
+static REFLEX_SYNC_SAID: [AtomicBool; REFLEX_SYNC_ON_WINE.len()] =
+    [const { AtomicBool::new(false) }; REFLEX_SYNC_ON_WINE.len()];
+
+/// Which of [`REFLEX_SYNC_ON_WINE`] Streamline's `text` is under Wine (`wine`), and whether the
+/// session that `said` keeps hears it for the first time. An RSYNC result counts only once the
+/// session has said the missing call. `None` for it before then, for every other message, and
+/// for every message on Windows.
+fn reflex_sync_on_wine(
+    text: &str,
+    wine: bool,
+    said: &[AtomicBool; REFLEX_SYNC_ON_WINE.len()],
+) -> Option<(usize, bool)> {
+    if !wine {
+        return None;
+    }
+    let (_, message) = text.split_once("] ")?;
+    let known =
+        REFLEX_SYNC_ON_WINE.iter().position(|(begins, ends)| message.starts_with(begins) && message.ends_with(ends))?;
+    if known > 0 && !said[0].load(Relaxed) {
+        return None;
+    }
+    Some((known, !said[known].swap(true, Relaxed)))
 }
 
 // Adapted from timorjay, BOGDY #979.
@@ -1609,6 +1659,78 @@ mod tests {
         // No prefix, or an open bracket left alone.
         assert_eq!(message_key("plain 12 text"), "plain # text");
         assert_eq!(message_key("[open"), "[open");
+    }
+
+    /// Streamline's lines from a session under Proton: the missing Reflex sync from either call
+    /// site, then the two RSYNC results that follow it.
+    fn reflex_sync_lines() -> [String; 4] {
+        let at = "[01-02-03][streamline][error][tid:4100][0s:12ms:345us]";
+        let call = "NvAPI_D3D_SetReflexSync((IUnknown*)m_typelessDevice, \
+                    (NV_SET_REFLEX_SYNC_PARAMS*)&m_cachedReflexSyncParams)";
+        [
+            format!("{at}generic.cpp:1408[setReflexSyncFG] {call} failed error -3"),
+            format!("{at}generic.cpp:1392[setReflexSync] {call} failed error -3"),
+            format!("{at}rsync.cpp:660[setDynamicMFGParams] RSYNC: setDynamicMFGParams failed with status 1"),
+            format!("{at}rsync.cpp:607[setReflexTiming] RSYNC: setReflexTiming failed with status 1"),
+        ]
+    }
+
+    /// A session that has said none of them.
+    fn new_session() -> [std::sync::atomic::AtomicBool; super::REFLEX_SYNC_ON_WINE.len()] {
+        [const { std::sync::atomic::AtomicBool::new(false) }; super::REFLEX_SYNC_ON_WINE.len()]
+    }
+
+    /// Under Wine, the missing Reflex sync of the translation layer from either call site,
+    /// whatever the line, path, thread or time, then RSYNC's results in the same session, each
+    /// new only the first time. Nothing else, and nothing on Windows.
+    #[test]
+    fn reflex_sync_errors_are_known_under_wine_only() {
+        use super::reflex_sync_on_wine as known;
+        let [fg, sync, mfg, timing] = reflex_sync_lines();
+        let elsewhere = sync.replace("generic.cpp:1392", r"C:\sl\source\platforms\sl.chi\generic.cpp:1390");
+        let said = new_session();
+        assert_eq!(known(&fg, true, &said), Some((0, true)));
+        for text in [&sync, &elsewhere, &fg] {
+            assert_eq!(known(text, true, &said), Some((0, false)), "{text}");
+        }
+        assert_eq!(known(&mfg, true, &said), Some((1, true)));
+        assert_eq!(known(&timing, true, &said), Some((2, true)));
+        assert_eq!(known(&mfg, true, &said), Some((1, false)));
+        assert_eq!(known(&timing, true, &said), Some((2, false)));
+        for text in [&fg, &sync, &mfg, &timing] {
+            assert_eq!(known(text, false, &said), None, "{text}");
+        }
+        // Another result, another call, the same words inside another message or without
+        // Streamline's prefix: written as before.
+        let at = "[01-02-03][streamline][error][tid:4100][0s:12ms:345us]";
+        for other in [
+            fg.replace("error -3", "error -1"),
+            fg.replace("error -3", "error -30"),
+            fg.replace("SetReflexSync(", "SetLatencyMarker("),
+            mfg.replace("status 1", "status 2"),
+            mfg.replace("status 1", "status 10"),
+            timing.replace("status 1", "status 2"),
+            mfg.replace("setDynamicMFGParams failed", "setOptions failed"),
+            fg.replace("] NvAPI_D3D", "] slSetTag failed after NvAPI_D3D"),
+            fg.split_once("[setReflexSyncFG] ").unwrap().1.to_owned(),
+            format!("{at}plugin.cpp:90[other] another message"),
+        ] {
+            assert_eq!(known(&other, true, &said), None, "{other}");
+        }
+    }
+
+    /// Under Wine, an RSYNC status 1 before the session has said the missing Reflex sync is
+    /// written as before: nothing yet ties it to the translation layer.
+    #[test]
+    fn an_rsync_status_without_the_missing_reflex_sync_is_written_as_before() {
+        use super::reflex_sync_on_wine as known;
+        let [fg, _, mfg, timing] = reflex_sync_lines();
+        let said = new_session();
+        assert_eq!(known(&mfg, true, &said), None);
+        assert_eq!(known(&timing, true, &said), None);
+        assert_eq!(known(&fg, true, &said), Some((0, true)));
+        assert_eq!(known(&mfg, true, &said), Some((1, true)));
+        assert_eq!(known(&timing, true, &said), Some((2, true)));
     }
 
     /// One message said 183,634 times (four sessions of a Linux tester) is

@@ -58,4 +58,5 @@ Then delete the `Suspect` folder. Saved games, engine versions and the Proton pr
 ## Limitations
 
 - No self-update or NVIDIA driver profile.
-- Dynamic multi frame generation and the mod menu are untested under Proton.
+- Under Proton, Streamline logs Reflex sync errors because the translation layer does not implement Reflex sync. Frame generation still presents.
+- The mod menu is untested under Proton.
