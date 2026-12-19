@@ -45,7 +45,13 @@ use tauri::{AppHandle, Emitter, Manager};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The version as it is shown: [`VERSION`] is the same one as tools order it.
-pub const LABEL: &str = env!("SUSPECT_VERSION_LABEL");
+pub const LABEL: &str = match (
+    env!("CARGO_PKG_VERSION_PATCH").as_bytes(),
+    env!("CARGO_PKG_VERSION_PRE").as_bytes(),
+) {
+    ([b'0'], []) => concat!("v", env!("CARGO_PKG_VERSION_MAJOR"), ".", env!("CARGO_PKG_VERSION_MINOR")),
+    _ => concat!("v", env!("CARGO_PKG_VERSION")),
+};
 /// VIctory Bogdy's site, the project this one is based on.
 const SITE: &str = "https://victorybogdy.com";
 const PATREON: &str = "https://www.patreon.com/suspectproject";

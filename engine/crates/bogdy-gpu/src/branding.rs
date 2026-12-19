@@ -19,7 +19,13 @@ pub fn commit() -> Option<&'static str> {
     BUILD.get()?.strip_prefix(VERSION)?.strip_prefix('-').filter(|c| !c.is_empty())
 }
 /// The version as it is shown: [`VERSION`] is the same one as tools order it.
-pub const LABEL: &str = "v1.1";
+pub const LABEL: &str = match (
+    env!("CARGO_PKG_VERSION_PATCH").as_bytes(),
+    env!("CARGO_PKG_VERSION_PRE").as_bytes(),
+) {
+    ([b'0'], []) => concat!("v", env!("CARGO_PKG_VERSION_MAJOR"), ".", env!("CARGO_PKG_VERSION_MINOR")),
+    _ => concat!("v", env!("CARGO_PKG_VERSION")),
+};
 
 pub fn window_title_wide() -> &'static [u16] {
     static WORDS: std::sync::OnceLock<Vec<u16>> = std::sync::OnceLock::new();
@@ -52,7 +58,8 @@ mod tests {
 
     #[test]
     fn the_shown_version_is_the_packages() {
-        assert_eq!((LABEL, VERSION), ("v1.1", "1.1.0"));
+        let shown = LABEL.strip_prefix('v').unwrap();
+        assert!(shown == VERSION || format!("{shown}.0") == VERSION);
     }
 
     #[test]

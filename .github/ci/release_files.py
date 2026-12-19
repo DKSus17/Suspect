@@ -29,8 +29,12 @@ def version():
     launcher = tomllib.loads(Path("launcher/src-tauri/Cargo.toml").read_text("utf8"))["package"]["version"]
     ui = json.loads(Path("launcher/src-tauri/tauri.conf.json").read_text("utf8"))["version"]
     tag = "v" + engine
-    check(TAG.fullmatch(tag) and engine == launcher == ui, "Engine, launcher and Tauri must agree on the version")
-    if os.environ.get("GITHUB_EVENT_NAME") == "push":
+    npm = json.loads(Path("launcher/package.json").read_text("utf8"))
+    lock = json.loads(Path("launcher/package-lock.json").read_text("utf8"))
+    check(TAG.fullmatch(tag) and len(tag) <= 64
+          and engine == launcher == ui == npm["version"] == lock["version"] == lock["packages"][""]["version"],
+          "Engine, launcher, Tauri and npm must agree on the version")
+    if os.environ.get("GITHUB_EVENT_NAME") == "push" and os.environ.get("GITHUB_REF", "").startswith("refs/tags/"):
         check(os.environ["GITHUB_REF"] == "refs/tags/" + tag, "Tag does not match the source version")
     return tag
 

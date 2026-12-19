@@ -184,6 +184,7 @@ def main():
     check(os.environ["GITHUB_REPOSITORY"] == "DKSus17/Suspect" and os.environ["GITHUB_EVENT_NAME"] == "push",
           "Only a tag push in the canonical repository can publish")
     tag = version()
+    check(os.environ["GITHUB_REF"] == "refs/tags/" + tag, "Expected matching version tag")
     commit = git("rev-parse", "HEAD")
     check(commit == os.environ["GITHUB_SHA"] == git("rev-parse", f"refs/tags/{tag}^{{commit}}"),
           "Wrong tag or revision")

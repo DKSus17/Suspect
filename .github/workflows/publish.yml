@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: suspect-distribution-${{ github.event_name }}
+  group: suspect-distribution-${{ github.event_name == 'push' && 'publish' || github.run_id }}
   cancel-in-progress: false
 
 jobs:

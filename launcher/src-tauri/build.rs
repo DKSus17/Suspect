@@ -4,9 +4,6 @@
 // engine package (src/mods.rs).
 
 fn main() {
-    let version = env!("CARGO_PKG_VERSION");
-    let label = if version.contains('-') { version } else { version.strip_suffix(".0").unwrap_or(version) };
-    println!("cargo:rustc-env=SUSPECT_VERSION_LABEL=v{label}");
     let logo = std::path::Path::new("..").join("branding").join("victory-suspect.ico");
     let icon = std::path::Path::new("icons").join("icon.ico");
     let bytes = std::fs::read(&logo).expect("launcher/branding/victory-suspect.ico");
