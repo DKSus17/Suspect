@@ -12,26 +12,12 @@
 <p align="center"><a href="docs/GALLERY.md"><img src="docs/launcher-v1.0.1.png" width="760" alt="VIctory Suspect v1.0.1 launcher preview with sample hardware information"></a></p>
 
 <p align="center">
-  <a href="https://github.com/DKSus17/Suspect/releases/tag/v1.0.1"><img src="docs/badges/release.svg" alt="Release v1.0.1"></a>
-  <a href="https://github.com/DKSus17/Suspect/releases"><img src="docs/badges/releases.svg" alt="All releases"></a>
-  <a href="LICENSE"><img src="docs/badges/license.svg" alt="GPL-3.0 or later"></a><br>
-  <a href="docs/INSTALLATION.md"><img src="docs/badges/platforms.svg" alt="Windows and Linux"></a>
-  <a href="docs/COMPATIBILITY.md"><img src="docs/badges/gpu.svg" alt="NVIDIA GTX 16 series and RTX"></a>
-  <a href="docs/FAQ.md"><img src="docs/badges/languages.svg" alt="13 languages"></a>
-</p>
-<p align="center">
-  <a href="https://github.com/DKSus17/Suspect/releases/latest/download/VIctory-Suspect-Launcher.exe"><img src="docs/badges/download.svg" alt="Download the Windows launcher"></a>
-</p>
-<p align="center">
+  <a href="https://github.com/DKSus17/Suspect/releases/latest/download/VIctory-Suspect-Launcher.exe"><img src="docs/badges/download.svg" alt="Download v1.0.1 launcher for Windows x64"></a>
+  <a href="https://github.com/DKSus17/Suspect/releases"><img src="docs/badges/releases.svg" alt="Browse releases, engine ZIPs and source"></a>
+  <br>
   <a href="https://discord.gg/RGYd5zhSEa"><img src="docs/badges/discord.svg" alt="Join Discord"></a>
-  <a href="https://x.com/DKSuspect"><img src="docs/badges/x.svg" alt="Follow @DKSuspect on X"></a>
-  <a href="https://www.patreon.com/suspectproject"><img src="docs/badges/patreon.svg" alt="Support VIctory Suspect on Patreon"></a>
-</p>
-
-<p align="center">
-  <a href="https://github.com/DKSus17/Suspect/actions/workflows/windows.yml"><img src="https://github.com/DKSus17/Suspect/actions/workflows/windows.yml/badge.svg?branch=main" alt="Windows CI"></a>
-  <a href="https://github.com/DKSus17/Suspect/actions/workflows/docs.yml"><img src="https://github.com/DKSus17/Suspect/actions/workflows/docs.yml/badge.svg?branch=main" alt="Documentation"></a>
-  <a href="https://github.com/DKSus17/Suspect/actions/workflows/releases.yml"><img src="https://github.com/DKSus17/Suspect/actions/workflows/releases.yml/badge.svg?branch=main" alt="Release integrity"></a>
+  <a href="https://x.com/DKSuspect"><img src="docs/badges/x.svg" alt="Official X account @DKSuspect"></a>
+  <a href="https://www.patreon.com/suspectproject"><img src="docs/badges/patreon.svg" alt="Support the project on Patreon"></a>
 </p>
 
 ## Get started
@@ -45,6 +31,8 @@
 [Windows requirements and Linux notes](docs/INSTALLATION.md) · [Upgrade from v1.0](docs/INSTALLATION.md#upgrade-or-switch-engines) · [Known issues](docs/TROUBLESHOOTING.md)
 
 ## While playing
+
+Choose from [13 languages](docs/FAQ.md) and four performance profiles. Check [GTX 16 and RTX compatibility](docs/COMPATIBILITY.md) before enabling frame generation.
 
 | Key | What it does |
 | :---: | --- |
@@ -70,6 +58,12 @@
 [Changelog](CHANGELOG.md) · [All guides](docs/README.md) · [Build from source](docs/BUILDING.md) · [Automation](docs/AUTOMATION.md) · [Validation priorities](docs/ROADMAP.md)
 
 ## Contribute
+
+<p align="center">
+  <a href="https://github.com/DKSus17/Suspect/actions/workflows/windows.yml"><img src="https://github.com/DKSus17/Suspect/actions/workflows/windows.yml/badge.svg?branch=main" alt="Windows CI"></a>
+  <a href="https://github.com/DKSus17/Suspect/actions/workflows/docs.yml"><img src="https://github.com/DKSus17/Suspect/actions/workflows/docs.yml/badge.svg?branch=main" alt="Documentation"></a>
+  <a href="https://github.com/DKSus17/Suspect/actions/workflows/releases.yml"><img src="https://github.com/DKSus17/Suspect/actions/workflows/releases.yml/badge.svg?branch=main" alt="Release integrity"></a>
+</p>
 
 [Report a bug](https://github.com/DKSus17/Suspect/issues/new?template=01-bug-report.yml) · [Suggest a feature](https://github.com/DKSus17/Suspect/issues/new?template=02-feature-request.yml) · [Contribution guide](CONTRIBUTING.md) · [Security reports](SECURITY.md)
 
