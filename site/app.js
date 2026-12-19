@@ -13,7 +13,11 @@ function setNav(open) {
   menu.setAttribute("aria-label", open ? "Close navigation" : "Open navigation");
 }
 
-menu.addEventListener("click", () => setNav(!nav.classList.contains("open")));
+menu.addEventListener("click", event => {
+  const opening = !nav.classList.contains("open");
+  setNav(opening);
+  if (opening && event.detail === 0) links[0].focus();
+});
 document.addEventListener("click", event => {
   if (nav.classList.contains("open") && !menu.contains(event.target)) setNav(false);
 });
@@ -63,6 +67,7 @@ function showSlide(index) {
   if (viewer.open) {
     large.src = choice.dataset.image;
     large.alt = shot.alt;
+    if (viewer.classList.contains("demo")) syncDemo();
     $("#viewer-title").textContent = title + " · " + (slide + 1) + " / " + choices.length;
   }
 }

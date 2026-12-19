@@ -1,0 +1,1 @@
+{"name":"suspect-web-tests","version":"2.0.0","private":true,"scripts":{"test":"playwright test --workers=1 --reporter=list"},"devDependencies":{"@playwright/test":"1.66.1","@axe-core/playwright":"4.14.1"}}

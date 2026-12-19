@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#090b0d">
-  <title>VIctory Suspect — NVIDIA Edition</title>
+  <title>VIctory Suspect — Downloads &amp; settings for NVIDIA GPUs</title>
   <meta name="description" content="Download VIctory Suspect for NVIDIA GPUs. Explore the launcher, check GTX and RTX compatibility, and see v1.0.1 test results on two RTX systems.">
   <link rel="canonical" href="https://dksus17.github.io/Suspect/">
   <meta property="og:url" content="https://dksus17.github.io/Suspect/">
@@ -18,12 +18,37 @@
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:site" content="@DKSuspect">
   <meta name="twitter:image" content="https://dksus17.github.io/Suspect/assets/social.png">
-  <link rel="icon" type="image/png" href="assets/logo-mark.png">
+  <link rel="icon" type="image/png" sizes="16x16" href="assets/icon-16.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="assets/icon-32.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="assets/icon-180.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta property="og:site_name" content="VIctory Suspect">
+  <meta name="twitter:title" content="VIctory Suspect — NVIDIA Edition">
+  <meta name="twitter:description" content="Get the launcher, find graphics settings for your GPU and compare measured results.">
+  <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "VIctory Suspect",
+  "applicationCategory": "UtilitiesApplication",
+  "operatingSystem": "Windows, Linux",
+  "url": "https://dksus17.github.io/Suspect/",
+  "image": "https://dksus17.github.io/Suspect/assets/social.png",
+  "downloadUrl": "https://github.com/DKSus17/Suspect/releases/latest/download/VIctory-Suspect-Launcher.exe",
+  "license": "https://github.com/DKSus17/Suspect/blob/main/LICENSE",
+  "sameAs": [
+    "https://github.com/DKSus17/Suspect",
+    "https://x.com/DKSuspect"
+  ]
+}
+  </script>
   <link rel="preload" href="fonts/anton.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="preload" href="assets/coast.png" as="image">
+  <link rel="preload" as="image" type="image/webp" imagesrcset="assets/coast-864.webp 864w, assets/coast-1440.webp 1440w, assets/coast.webp 1983w" imagesizes="(max-width: 500px) 864px, (max-width: 1000px) 1240px, 110vw">
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="tools.css">
   <script defer src="app.js"></script>
+  <script defer src="tools.js"></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -56,9 +81,11 @@
     <nav id="primary" aria-label="Main">
       <a href="#overview" aria-current="location">Overview</a>
       <a href="#launcher">Launcher</a>
-      <a href="#compatibility">Compatibility</a>
+      <a href="#compatibility">GPU settings</a>
       <a href="#benchmarks">Benchmarks</a>
-      <a href="#releases">Releases</a>
+      <a href="#downloads">Downloads</a>
+      <a href="#support">FAQ</a>
+      <a href="#roadmap">Roadmap</a>
     </nav>
     <div class="nav-actions">
       <a href="https://discord.gg/RGYd5zhSEa" class="icon-link" aria-label="Join Discord" title="Join Discord"><svg class="icon " aria-hidden="true" focusable="false"><use href="#i-discord"/></svg></a>
@@ -69,7 +96,7 @@
 </header>
 <main id="main">
   <section id="overview" class="hero" aria-labelledby="product">
-    <img class="coast" src="assets/coast.png" alt="" width="1983" height="793" fetchpriority="high">
+    <img class="coast" src="assets/coast.webp" srcset="assets/coast-864.webp 864w, assets/coast-1440.webp 1440w, assets/coast.webp 1983w" sizes="(max-width: 500px) 864px, (max-width: 1000px) 1240px, 110vw" alt="" width="1983" height="793" fetchpriority="high">
     <div class="wrap hero-inner">
       <div class="eyebrow">NVIDIA Edition <span class="version">v1.0.1</span></div>
       <h1 id="product">VIctory <span>Suspect</span></h1>
@@ -78,13 +105,13 @@
         <a class="btn main" href="https://github.com/DKSus17/Suspect/releases/latest/download/VIctory-Suspect-Launcher.exe"><svg class="icon " aria-hidden="true" focusable="false"><use href="#i-download"/></svg>Download launcher</a>
         <a class="btn secondary" href="https://github.com/DKSus17/Suspect/blob/main/docs/INSTALLATION.md" data-setup="windows"><svg class="icon " aria-hidden="true" focusable="false"><use href="#i-book"/></svg>Setup guide</a>
       </div>
-      <div class="file-info"><svg class="icon " aria-hidden="true" focusable="false"><use href="#i-win"/></svg> Windows x64 <i></i> 22.4 MiB <i></i> <a data-setup="linux" href="https://github.com/DKSus17/Suspect/blob/main/docs/INSTALLATION.md#linux">Linux setup <svg class="icon " aria-hidden="true" focusable="false"><use href="#i-external"/></svg></a></div>
+      <div class="file-info"><svg class="icon " aria-hidden="true" focusable="false"><use href="#i-win"/></svg> Windows x64 <i></i> <span id="install-size">22.4 MiB</span> <i></i> <a data-setup="linux" href="https://github.com/DKSus17/Suspect/blob/main/docs/INSTALLATION.md#linux">Linux setup <svg class="icon " aria-hidden="true" focusable="false"><use href="#i-external"/></svg></a><i></i><a href="#downloads">All files <svg class="icon down" aria-hidden="true" focusable="false"><use href="#i-arrow"/></svg></a></div>
     </div>
   </section>
   <div class="spec-band">
     <div class="wrap specs">
       <a href="#compatibility"><svg class="icon " aria-hidden="true" focusable="false"><use href="#i-layers"/></svg> <span>Frame generation<small>DLSS &amp; FSR on RTX</small></span></a>
-      <a href="#launcher" data-show="1"><svg class="icon " aria-hidden="true" focusable="false"><use href="#i-sliders"/></svg> <span>4 graphics profiles<small>GPU-specific presets</small></span></a>
+      <a href="#compatibility"><svg class="icon " aria-hidden="true" focusable="false"><use href="#i-sliders"/></svg> <span>Find your settings<small>GPU &amp; VRAM guide</small></span></a>
       <a href="#benchmarks"><svg class="icon " aria-hidden="true" focusable="false"><use href="#i-wave"/></svg> <span>Live FPS monitor<small>Rendered vs. generated</small></span></a>
       <a href="#launcher" data-show="4"><svg class="icon " aria-hidden="true" focusable="false"><use href="#i-globe"/></svg> <span>13 languages<small>Switch in the launcher</small></span></a>
     </div>
@@ -94,6 +121,7 @@
     <div class="section-top">
       <div><div class="eyebrow">Interface</div><h2 id="tour-title">Inside the launcher</h2></div>
       <div class="controls">
+        <button class="btn secondary demo-button" id="start-demo"><svg class="icon " aria-hidden="true" focusable="false"><use href="#i-monitor"/></svg>Try demo</button>
         <span class="counter"><b id="slide-num">01</b> / 05</span>
         <button class="square prev" aria-label="Previous screenshot"><svg class="icon " aria-hidden="true" focusable="false"><use href="#i-left"/></svg></button>
         <button class="square next" aria-label="Next screenshot"><svg class="icon " aria-hidden="true" focusable="false"><use href="#i-right"/></svg></button>
@@ -101,15 +129,15 @@
     </div>
     <div class="tour">
       <div class="choices" role="group" aria-label="Launcher screenshots">
-        <button class="choice" data-image="assets/launcher.png" aria-pressed="true"><span class="mono">01</span><span><strong>Play</strong><small>Check your GPU, shader status and active engine before you start.</small></span></button>
-        <button class="choice" data-image="assets/graphics.png" aria-pressed="false"><span class="mono">02</span><span><strong>Graphics</strong><small>Choose a profile, set resolution and adjust ray tracing.</small></span></button>
-        <button class="choice" data-image="assets/performance.png" aria-pressed="false"><span class="mono">03</span><span><strong>Performance</strong><small>Review frame caps, vertical sync and graphics memory.</small></span></button>
-        <button class="choice" data-image="assets/versions.png" aria-pressed="false"><span class="mono">04</span><span><strong>Versions</strong><small>Switch engines or install a matching ZIP without extracting it.</small></span></button>
-        <button class="choice" data-image="assets/settings.png" aria-pressed="false"><span class="mono">05</span><span><strong>Settings</strong><small>Choose a language, set the game folder or create a shortcut.</small></span></button>
+        <button class="choice" data-image="assets/launcher.webp" aria-pressed="true"><span class="mono">01</span><span><strong>Play</strong><small>Find your settings, shader status and active engine before you start.</small></span></button>
+        <button class="choice" data-image="assets/graphics.webp" aria-pressed="false"><span class="mono">02</span><span><strong>Graphics</strong><small>Choose a profile, set resolution and adjust ray tracing.</small></span></button>
+        <button class="choice" data-image="assets/performance.webp" aria-pressed="false"><span class="mono">03</span><span><strong>Performance</strong><small>Review frame caps, vertical sync and graphics memory.</small></span></button>
+        <button class="choice" data-image="assets/versions.webp" aria-pressed="false"><span class="mono">04</span><span><strong>Versions</strong><small>Switch engines or install a matching ZIP without extracting it.</small></span></button>
+        <button class="choice" data-image="assets/settings.webp" aria-pressed="false"><span class="mono">05</span><span><strong>Settings</strong><small>Choose a language, set the game folder or create a shortcut.</small></span></button>
       </div>
       <div class="preview">
         <button id="expand" aria-label="Open screenshot at full size">
-          <img id="shot" width="1180" height="830" src="assets/launcher.png" alt="Play screen in the VIctory Suspect launcher" loading="lazy">
+          <img id="shot" width="1180" height="830" src="assets/launcher.webp" alt="Play screen in the VIctory Suspect launcher" loading="lazy">
           <span><svg class="icon " aria-hidden="true" focusable="false"><use href="#i-expand"/></svg></span>
         </button>
         <p id="caption" aria-live="polite">Play · v1.0.1 preview with sample data</p>
@@ -123,7 +151,32 @@
         <div><div class="eyebrow">GPU compatibility</div><h2 id="gpu-title">Check your GPU</h2></div>
         <a class="text-link" href="https://github.com/DKSus17/Suspect/blob/main/docs/COMPATIBILITY.md">Full compatibility guide <svg class="icon " aria-hidden="true" focusable="false"><use href="#i-external"/></svg></a>
       </div>
-      <p class="hint">Select your NVIDIA series to see which graphics options are available in v1.0.1.</p>
+      <p class="hint">Choose your graphics card and display. Get a starting point based on the v1.0.1 profiles.</p>
+      <div class="settings-grid">
+        <form id="config">
+          <div class="form-grid">
+            <label>Graphics card<select id="model"><optgroup label="GTX 16 series"><option>GTX 1650</option><option>GTX 1650 Super</option><option>GTX 1660</option><option>GTX 1660 Super</option><option>GTX 1660 Ti</option></optgroup>
+<optgroup label="RTX 20 series"><option>RTX 2050</option><option>RTX 2060</option><option>RTX 2060 Super</option><option>RTX 2070</option><option>RTX 2070 Super</option><option>RTX 2080</option><option>RTX 2080 Super</option><option>RTX 2080 Ti</option></optgroup>
+<optgroup label="RTX 30 series"><option>RTX 3050</option><option>RTX 3060</option><option>RTX 3060 Ti</option><option selected>RTX 3070</option><option>RTX 3070 Ti</option><option>RTX 3080</option><option>RTX 3080 Ti</option><option>RTX 3090</option><option>RTX 3090 Ti</option></optgroup>
+<optgroup label="RTX 40 series"><option>RTX 4050</option><option>RTX 4060</option><option>RTX 4060 Ti</option><option>RTX 4070</option><option>RTX 4070 Super</option><option>RTX 4070 Ti</option><option>RTX 4070 Ti Super</option><option>RTX 4080</option><option>RTX 4080 Super</option><option>RTX 4090</option></optgroup>
+<optgroup label="RTX 50 series"><option>RTX 5050</option><option>RTX 5060</option><option>RTX 5060 Ti</option><option>RTX 5070</option><option>RTX 5070 Ti</option><option>RTX 5080</option><option>RTX 5090</option></optgroup></select></label>
+            <label>Video memory<select id="vram"><option value="4">4 GB</option><option value="6">6 GB</option><option value="8" selected>8 GB</option><option value="10">10 GB</option><option value="12">12 GB</option><option value="16">16 GB</option><option value="20">20 GB</option><option value="24">24 GB</option><option value="32">32 GB</option></select></label>
+            <label>Resolution<select id="resolution"><option>1600×900</option><option selected>1920×1080</option><option>2560×1080</option><option>2560×1440</option><option>3440×1440</option><option>3840×2160</option><option>5120×1440</option></select></label>
+            <label>Device<select id="device"><option value="desktop">Desktop</option><option value="laptop">Laptop · plugged in</option><option value="battery">Laptop · battery</option></select></label>
+          </div>
+          <label>Preference<select id="priority"><option>Competitive</option><option>Performance</option><option selected>Balanced</option><option>Quality</option><option>Ultra</option></select></label>
+          <p class="fine">Enter your card’s actual VRAM. Suggestions update as you choose. Check <strong>F10 → Optimize for my PC</strong> for the live memory budget.</p>
+          <div class="inline"><button class="btn secondary" id="copy-plan" type="button">Copy settings</button><button type="reset" class="under">Reset</button></div>
+        </form>
+        <div class="plan" aria-live="polite" aria-atomic="true">
+          <div class="micro">Suggested starting point</div>
+          <h3 id="plan-heading">RTX 3070 · Balanced</h3>
+          <dl id="results"></dl>
+          <p class="fine" id="plan-note">These are suggestions. No changes are made to your computer.</p>
+        </div>
+      </div>
+      <h3 class="sub">Compare GPU families</h3>
+      <p class="fine">Select a series to highlight its capabilities. The table shows support at release.</p>
       <div class="filters" role="group" aria-label="Select your GPU family">
         <button data-gpu="0" aria-pressed="false">GTX 16</button>
         <button data-gpu="1" aria-pressed="false">RTX 20</button>
@@ -150,10 +203,16 @@
   </section>
   <section class="section wrap" id="benchmarks" aria-labelledby="results-title">
     <div class="section-top">
-      <div><div class="eyebrow">Benchmarks</div><h2 id="results-title">Test results</h2></div>
+      <div><div class="eyebrow">Benchmarks</div><h2 id="results-title">Team test results</h2></div>
       <a class="text-link" href="https://github.com/DKSus17/Suspect/blob/main/TEST_RESULTS.md">Full test report <svg class="icon " aria-hidden="true" focusable="false"><use href="#i-external"/></svg></a>
     </div>
     <p class="hint">One v1.0.1 session per PC. These figures count only frames rendered by the engine. Settings and stutter measurements differ between systems.</p>
+    <div class="filterrow">
+      <label>GPU<select id="bench-gpu"><option value="">All GPUs</option><option>RTX 3070</option><option>RTX 5080</option></select></label>
+      <label>Resolution<select id="bench-res"><option value="">All resolutions</option><option>1080p</option><option>4K</option></select></label>
+      <button type="button" class="under" id="clear-filters">Reset filters</button>
+    </div>
+    <p class="fine" id="matches" aria-live="polite"></p>
     <div class="runs">
       <article>
         <div class="rig"><h3>GeForce RTX 3070</h3><span>1080p</span></div>
@@ -170,15 +229,62 @@
         <p class="fine">We used 2× frame generation and a 40 FPS cap. The stutter count excludes shorter pauses.</p>
       </article>
     </div>
+    <div class="data-grid">
+      <article id="stutter" class="data-panel">
+        <div class="micro">RTX 3070 · 1080p · DLSS Quality</div>
+        <h3>Stutters per minute</h3>
+        <div class="bars" role="group" aria-label="Select a build for test details">
+          <button data-build="beta" aria-pressed="false"><span>First beta</span><span class="track"><i></i></span><b>47</b></button>
+          <button data-build="stable" aria-pressed="true"><span>v1.0.1</span><span class="track"><i></i></span><b>20</b></button>
+        </div>
+        <p id="build-note" class="fine" aria-live="polite">20 stutters per minute in the v1.0.1 release session. The comparison uses the first v1.0.1 beta on the same PC.</p>
+      </article>
+      <article class="data-panel" id="frames">
+        <div class="micro">F9 monitor · Illustration</div>
+        <h3>How frames are counted</h3>
+        <div class="inline switches" role="group" aria-label="Example frame generation">
+          <button aria-pressed="false" data-fg="1">Off</button><button aria-pressed="true" data-fg="2">2×</button>
+        </div>
+        <div class="frame-lane" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+        <div class="legend"><span>Rendered</span><span>Generated</span></div>
+        <p id="frame-note" class="fine" aria-live="polite">At 2×, one generated frame can sit between each pair of rendered frames. F9 measures displayed FPS separately.</p>
+      </article>
+    </div>
+    <div class="reports">
+      <div class="row"><h3>Community benchmarks</h3><span class="tag">Player reports</span></div>
+      <p class="fine">Players submit their own measurements. They are separate from our test sessions above.</p>
+      <div id="report-list"><a href="https://github.com/DKSus17/Suspect/issues?q=label%3Abenchmark">View reports on GitHub</a></div>
+    </div>
     <p class="fine">Want to compare your setup? Run the 60-second benchmark in <kbd>F10</kbd> and <a href="https://github.com/DKSus17/Suspect/issues/new?template=04-benchmark.yml">share your results</a>.</p>
   </section>
-  <section class="section wrap divided" id="releases" aria-labelledby="release-title">
+  <section class="tint" id="downloads" aria-labelledby="download-title">
+    <div class="section wrap">
+      <div class="section-top">
+        <div><div class="eyebrow">GitHub Releases</div><h2 id="download-title">Download Center</h2></div>
+        <a class="text-link" href="https://github.com/DKSus17/Suspect/releases">All releases <svg class="icon " aria-hidden="true" focusable="false"><use href="#i-external"/></svg></a>
+      </div>
+      <div class="stats">
+        <div><small>Latest release</small><strong id="stable">v1.0.1</strong></div>
+        <div><small>Published on GitHub</small><strong id="published">—</strong></div>
+        <div><small>Asset downloads</small><strong id="downloads-count">—</strong></div>
+        <div><small>GitHub stars</small><strong id="stars">—</strong></div>
+      </div>
+      <div class="sync-row">
+        <p class="fine" id="synced">Downloads count individual release files, including automated downloads.</p>
+        <button id="refresh" class="under" hidden>Refresh GitHub counters</button>
+      </div>
+      <p class="fine" id="count-status" role="status"></p>
+      <div id="catalog"><a class="text-link" href="https://github.com/DKSus17/Suspect/releases/latest">Latest files on GitHub <svg class="icon " aria-hidden="true" focusable="false"><use href="#i-external"/></svg></a></div>
+      <p class="fine">Windows may warn you about unsigned files. <a href="https://github.com/DKSus17/Suspect/blob/main/docs/INSTALLATION.md#choose-your-download">Check the SHA-256</a> before running a download. Linux users should read the <a data-setup="linux" href="https://github.com/DKSus17/Suspect/blob/main/docs/INSTALLATION.md#linux">setup notes</a>.</p>
+    </div>
+  </section>
+  <section class="section wrap" id="releases" aria-labelledby="release-title">
     <div class="section-top">
-      <div><div class="eyebrow">Version history</div><h2 id="release-title">Releases</h2></div>
+      <div><div class="eyebrow">Version history</div><h2 id="release-title">Release notes</h2></div>
       <a class="text-link" href="https://github.com/DKSus17/Suspect/releases">All files on GitHub <svg class="icon " aria-hidden="true" focusable="false"><use href="#i-external"/></svg></a>
     </div>
     <details class="release" open>
-      <summary><span class="release-version">v1.0.1 <span class="version">Latest</span></span><span class="release-title">Frame generation and texture streaming</span><span class="date">December 18, 2026</span><svg class="icon " aria-hidden="true" focusable="false"><use href="#i-plus"/></svg></summary>
+      <summary><span class="release-version">v1.0.1</span><span class="release-title">Frame generation and texture streaming</span><span class="date">Version date · Dec 18, 2026</span><svg class="icon " aria-hidden="true" focusable="false"><use href="#i-plus"/></svg></summary>
       <div class="release-body">
         <ul><li>Improved texture streaming when the CPU is busy and fixed character flicker with ray tracing set to Lite or Off.</li>
           <li>Added direct launch shortcuts and separate controls for Ray Reconstruction and DLSS 5.</li>
@@ -192,7 +298,7 @@
       </div>
     </details>
     <details class="release">
-      <summary><span class="release-version">v1.0.0</span><span class="release-title">First public release</span><span class="date">December 17, 2026</span><svg class="icon " aria-hidden="true" focusable="false"><use href="#i-plus"/></svg></summary>
+      <summary><span class="release-version">v1.0.0</span><span class="release-title">First public release</span><span class="date">Version date · Dec 17, 2026</span><svg class="icon " aria-hidden="true" focusable="false"><use href="#i-plus"/></svg></summary>
       <div class="release-body">
         <ul><li>Introduced the launcher, engine downloads and in-game graphics controls.</li>
           <li>Fixed black bars in borderless fullscreen and kept shader preparation between runs.</li></ul>
@@ -208,16 +314,56 @@
       <summary>Known issues in v1.0.1 <svg class="icon " aria-hidden="true" focusable="false"><use href="#i-plus"/></svg></summary>
       <div class="release-body">
         <ul>
-          <li>Roads may briefly look blurry when the CPU is the bottleneck. World loading can pause play for about a second.</li>
-          <li>Multi Frame Generation at 3× or higher has not been tested by the team.</li>
-          <li>Eleven new translations were machine-generated and reviewed once. Please report awkward wording.</li>
-          <li>The executables are unsigned. Windows may show a warning when you open them.</li>
+          <li><span class="flag">Open</span> Roads may briefly look blurry when the CPU is the bottleneck. World loading can pause play for about a second.</li>
+          <li><span class="flag">Untested</span> Multi Frame Generation at 3× or higher has not been tested by the team.</li>
+          <li><span class="flag">Review needed</span> Eleven new translations were machine-generated and reviewed once. Please report awkward wording.</li>
+          <li><span class="flag">Unsigned</span> The executables are unsigned. Windows may show a warning when you open them.</li>
         </ul>
         <div class="files"><a href="https://github.com/DKSus17/Suspect/blob/main/docs/TROUBLESHOOTING.md">Troubleshooting <svg class="icon " aria-hidden="true" focusable="false"><use href="#i-external"/></svg></a><a href="https://github.com/DKSus17/Suspect/issues/new/choose">Report an issue <svg class="icon " aria-hidden="true" focusable="false"><use href="#i-external"/></svg></a></div>
       </div>
     </details>
   </section>
 
+  <section class="tint" id="support" aria-labelledby="faq-title">
+    <div class="wrap section support-grid">
+      <div><div class="eyebrow">Help &amp; setup</div><h2 id="faq-title">FAQ</h2>
+      <a class="text-link" href="https://github.com/DKSus17/Suspect/blob/main/docs/TROUBLESHOOTING.md">Troubleshooting <svg class="icon " aria-hidden="true" focusable="false"><use href="#i-external"/></svg></a></div>
+      <div><details class="release"><summary>What do I need to play?<svg class="icon " aria-hidden="true" focusable="false"><use href="#i-plus"/></svg></summary><p>Your own game files for version 1.0.2.1 and an NVIDIA GTX 16 series or RTX GPU. On Windows, use 64-bit Windows 10 or 11, an AVX2 CPU, 16 GB of RAM and about 10 GB of free space on the C drive. See the <a data-setup="windows" href="https://github.com/DKSus17/Suspect/blob/main/docs/INSTALLATION.md">setup guide</a>.</p></details>
+      <details class="release"><summary>Is there a native Linux download?<svg class="icon " aria-hidden="true" focusable="false"><use href="#i-plus"/></svg></summary><p>The v1.0.1 package contains a Windows executable. There is no native Linux installer. See the <a data-setup="linux" href="https://github.com/DKSus17/Suspect/blob/main/docs/INSTALLATION.md#linux">Linux notes</a> for setup details and how to report your configuration.</p></details>
+      <details class="release"><summary>Will I keep my saves when I upgrade?<svg class="icon " aria-hidden="true" focusable="false"><use href="#i-plus"/></svg></summary><p>Yes. Replacing the v1.0 launcher preserves your saves, settings and NVIDIA files. Close the launcher first. You can choose an earlier installed engine in Versions.</p></details>
+      <details class="release"><summary>Does the launcher update itself?<svg class="icon " aria-hidden="true" focusable="false"><use href="#i-plus"/></svg></summary><p>The v1.0.1 launcher downloads its assigned engine. Check the <a href="#downloads">Download Center</a> for new launcher releases.</p></details>
+      <details class="release"><summary>Can I start from Steam or the desktop?<svg class="icon " aria-hidden="true" focusable="false"><use href="#i-plus"/></svg></summary><p>Complete setup once. In Settings, choose <strong>Start without the launcher → Create shortcut</strong>. For Steam, add the launcher as a non-Steam game and put <code>--play</code> in Launch Options. The launcher will open if shaders need preparation.</p></details>
+      <details class="release"><summary>How do I check an unsigned download?<svg class="icon " aria-hidden="true" focusable="false"><use href="#i-plus"/></svg></summary><p>Open PowerShell in your download folder and run <code>Get-FileHash -Algorithm SHA256 .\VIctory-Suspect-Launcher.exe</code>. Compare the entire result with the SHA-256 for that exact file and release. Stop if they differ. A matching checksum does not authenticate the publisher.</p></details>
+      <details class="release"><summary>Which shortcuts work in game?<svg class="icon " aria-hidden="true" focusable="false"><use href="#i-plus"/></svg></summary><p>Use <kbd>F2</kbd> for the story mode mod menu, <kbd>F9</kbd> to cycle through performance views and <kbd>F10</kbd> for active settings and a 60-second benchmark. Back up your save before changing it.</p></details></div>
+    </div>
+  </section>
+  <section class="section wrap" id="roadmap" aria-labelledby="road-title">
+    <div class="section-top">
+      <div><div class="eyebrow">Community testing</div><h2 id="road-title">Testing roadmap</h2></div>
+      <a class="text-link" href="https://github.com/DKSus17/Suspect/blob/main/docs/ROADMAP.md">Validation guide <svg class="icon " aria-hidden="true" focusable="false"><use href="#i-external"/></svg></a>
+    </div>
+    <p class="hint">Choose a topic to see what we still need to test. These are open questions, with no scheduled release dates.</p>
+    <div class="road-grid">
+      <div id="road-picks" role="group" aria-label="Validation topics">
+        <button aria-pressed="true"><span class="mono">01</span><span class="topic">Texture streaming</span><svg class="icon " aria-hidden="true" focusable="false"><use href="#i-right"/></svg></button>
+        <button aria-pressed="false"><span class="mono">02</span><span class="topic">Frame generation at 3× or more</span><svg class="icon " aria-hidden="true" focusable="false"><use href="#i-right"/></svg></button>
+        <button aria-pressed="false"><span class="mono">03</span><span class="topic">Linux compatibility</span><svg class="icon " aria-hidden="true" focusable="false"><use href="#i-right"/></svg></button>
+        <button aria-pressed="false"><span class="mono">04</span><span class="topic">Long sessions</span><svg class="icon " aria-hidden="true" focusable="false"><use href="#i-right"/></svg></button>
+      </div>
+      <div class="data-panel" aria-live="polite"><div class="micro" id="road-status">Single sessions</div><h3 id="road-name">Texture streaming</h3><p id="road-help">Repeat the same route at least three times per build. Keep the save, settings and stutter threshold fixed.</p><a id="road-link" class="text-link" href="https://github.com/DKSus17/Suspect/issues/new?template=04-benchmark.yml">Submit a benchmark <svg class="icon " aria-hidden="true" focusable="false"><use href="#i-external"/></svg></a></div>
+    </div>
+  </section>
+  <section class="wrap backstage">
+    <div><div class="micro">Project credits</div><h3>Contributors</h3>
+      <p><a class="text-link" href="https://github.com/DKSus17">DKSus17 <svg class="icon " aria-hidden="true" focusable="false"><use href="#i-external"/></svg></a> Project maintainer</p>
+      <p class="fine">AI assistance</p><p class="assistants">Claude Fable 5.2 · GPT-6.3 Astra · Mythos 5.2 · Opus 5.5</p>
+      <a class="under" href="https://github.com/DKSus17/Suspect/blob/main/CONTRIBUTING.md">How to contribute</a>
+    </div>
+    <div class="patron"><div class="micro"><svg class="icon " aria-hidden="true" focusable="false"><use href="#i-heart"/></svg> Patreon</div><h3>Support Suspect</h3>
+      <p>Want to help the project? You can support development on Patreon. The launcher and engine are available on GitHub.</p>
+      <a class="btn secondary" href="https://www.patreon.com/suspectproject">Visit Patreon <svg class="icon " aria-hidden="true" focusable="false"><use href="#i-external"/></svg></a>
+    </div>
+  </section>
   <section class="community" aria-labelledby="community-title">
     <div class="wrap">
       <div><div class="eyebrow">Community</div><h2 id="community-title">Stay connected</h2></div>
@@ -234,7 +380,7 @@
     <a class="brand" href="#overview" aria-label="Suspect home"><img src="assets/logo-mark.png" width="44" height="44" alt=""><span>Suspect</span></a>
     <div class="footer-links">
       <a href="https://github.com/DKSus17/Suspect/blob/main/docs/README.md">Guides</a>
-      <a href="https://github.com/DKSus17/Suspect/blob/main/docs/ROADMAP.md">Roadmap</a>
+      <a href="#roadmap">Roadmap</a><a href="#releases">Release history</a>
       <a href="https://github.com/DKSus17/Suspect/issues/new/choose">Report an issue</a>
       <a href="https://github.com/DKSus17/Suspect/blob/main/SECURITY.md">Security</a>
       <a href="https://github.com/DKSus17/Suspect">Source code</a>
@@ -284,7 +430,15 @@
         <button class="square" data-close aria-label="Close screenshot"><svg class="icon " aria-hidden="true" focusable="false"><use href="#i-close"/></svg></button>
       </div>
     </div>
-    <img id="large" alt="Launcher screenshot">
+    <div class="demo-stage">
+      <img id="large" alt="Launcher screenshot">
+      <div id="spots" hidden></div>
+    </div>
+    <div class="demo-panel" hidden>
+      <div class="demo-nav" role="group" aria-label="Demo screens"></div>
+      <p class="demo-note" aria-live="polite"></p>
+      <small>Interactive walkthrough · Sample data · No changes to your PC</small>
+    </div>
   </div>
 </dialog>
 </body>

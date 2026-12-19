@@ -5,13 +5,18 @@ on:
     paths: &paths
       - 'site/**'
       - '.github/ci/site.py'
+      - '.github/ci/site_catalog.py'
+      - '.github/site-tests/**'
       - '.github/workflows/pages.yml'
   pull_request:
     paths: *paths
+  schedule:
+    - cron: '17 */6 * * *'
   workflow_dispatch:
 
 permissions:
   contents: read
+  issues: read
 
 concurrency:
   group: site-${{ github.ref }}
@@ -20,7 +25,7 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,10 +33,30 @@ jobs:
           sparse-checkout: |
             site
             .github/ci
+            .github/site-tests
+      - name: Refresh release files, counters and public benchmark references
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I -B .github/ci/site_catalog.py
       - name: Validate the static site
         run: |
           node --check site/app.js
+          node --check site/tools.js
           python3 -I .github/ci/site.py
+      - name: Test navigation, accessibility, downloads and responsive layouts
+        working-directory: .github/site-tests
+        run: |
+          npm ci --no-audit --no-fund --ignore-scripts
+          npm test
+      - name: Save desktop and mobile previews
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: website-previews
+          path: .github/site-tests/artifacts/*.png
+          retention-days: 7
+          if-no-files-found: warn
       - name: Package website only
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1

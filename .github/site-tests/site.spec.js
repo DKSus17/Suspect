@@ -1,0 +1,228 @@
+const { test, expect } = require("@playwright/test");
+const { AxeBuilder } = require("@axe-core/playwright");
+const repo = "https://github.com/DKSus17/Suspect";
+const launcher = "VIctory-Suspect-Launcher.exe";
+const errors = new WeakMap();
+
+test.beforeEach(async ({page}) => {
+  const failed = [];
+  errors.set(page, failed);
+  page.on("pageerror", e => failed.push(e.message));
+  // Keep the computer clipboard untouched, even during the production smoke test.
+  await page.addInitScript(() => Object.defineProperty(navigator, "clipboard", {
+    value: {writeText: async text => {window.copied = text;}}
+  }));
+});
+test.afterEach(async ({page}) => expect(errors.get(page)).toEqual([]));
+
+async function open(page) {
+  expect((await page.goto("./")).status()).toBe(200);
+  await expect(page.locator("#catalog .bundle").first()).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+}
+async function audit(page) {
+  const result = await new AxeBuilder({page}).withTags(["wcag2a","wcag2aa","wcag21a","wcag21aa"]).analyze();
+  const issues = result.violations.map(v => [v.id, v.nodes.slice(0,6).map(n => [n.target, n.failureSummary])]);
+  expect(issues).toEqual([]);
+}
+async function fits(page) {
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+}
+async function capture(page, name) {
+  const bytes = await page.screenshot({path:"artifacts/" + name + ".png", animations:"disabled"});
+  expect(bytes.readUInt32BE(16)).toBe(page.viewportSize().width);
+  expect(bytes.readUInt32BE(20)).toBe(page.viewportSize().height);
+}
+
+for (const [name,width,height] of [["desktop",1440,900], ["mobile",390,844]]) {
+  test(name + " layout, navigation and accessibility",async ({page})=>{
+    await page.setViewportSize({width,height});
+    await open(page);
+    await expect(page.locator("html")).toHaveAttribute("lang","en");
+    expect(await page.locator(".coast").evaluate(i=>i.complete && i.naturalWidth>0)).toBeTruthy();
+    await fits(page);
+    await capture(page,name);
+    if(width<1000) await page.click("#menu");
+    await page.click('#primary [href="#downloads"]');
+    await expect(page.locator("#downloads h2")).toBeInViewport();
+    await capture(page,name+"-downloads");
+    await page.mouse.move(0,0);
+    await page.evaluate(()=>location.hash="#compatibility");
+    await expect(page.locator("#plan-heading")).toBeInViewport();
+    await capture(page,name+"-settings");
+    await page.evaluate(()=>location.hash="#benchmarks");
+    await expect(page.locator("#benchmarks h2")).toBeInViewport();
+    await capture(page,name+"-benchmarks");
+    await audit(page);
+  });
+}
+test("narrow phones, tablets and laptops fit their viewports", async ({page}) => {
+  await open(page);
+  for(const width of [320,360,375,430,640,768,820,960,1001,1024,1161,1280,1920]){
+    await page.setViewportSize({width,height:820});
+    await fits(page);
+    const collisions = await page.evaluate(()=> {
+      const blocks = [...document.querySelectorAll(".bar > *, .hero .buttons a, .settings-grid > *, .file-row:first-of-type > *, .stats div")];
+      return blocks.filter(a=>blocks.some(b=>{
+        if(a===b||a.parentElement!==b.parentElement||a.classList.contains("size")||b.classList.contains("size"))return false;
+        const x=a.getBoundingClientRect(), y=b.getBoundingClientRect();
+        return Math.min(x.bottom,y.bottom)>Math.max(x.top,y.top)+1 && Math.min(x.right,y.right)>Math.max(x.left,y.left)+1;
+      })).map(el=>el.className || el.tagName);
+    });
+    expect(collisions,"width "+width).toEqual([]);
+  }
+});
+test("setup guides, keyboard gallery and walkthrough", async ({page})=>{
+  await open(page);
+  await page.click('.hero [data-setup="linux"]');
+  await expect(page.locator("#linux")).toBeVisible();
+  for(const tab of ["upgrade","windows"]) {
+    await page.click("[data-platform="+tab+"]");
+    await expect(page.locator("#"+tab)).toBeVisible();
+  }
+  await audit(page);
+  await page.keyboard.press("Escape");
+  await page.click("#expand");
+  await page.keyboard.press("ArrowRight");
+  await expect(page.locator("#viewer-title")).toContainText("Graphics");
+  await page.keyboard.press("Escape");
+  await page.click("#start-demo");
+  await expect(page.locator("#viewer-title")).toContainText("Play");
+  for(let i=0;i<5;i++){
+    await page.locator(".demo-nav button").nth(i).click();
+    await page.locator("#large").evaluate(img=>img.decode());
+    await expect(page.locator("#viewer-title")).toContainText((i+1)+" / 5");
+    for(const point of await page.locator(".hot").all()){
+      await point.click();
+      await expect(page.locator(".demo-note strong")).toHaveCount(1);
+    }
+    if (!i) await capture(page,"walkthrough");
+  }
+  await audit(page);
+  await page.setViewportSize({width:360,height:720});
+  await page.locator(".demo-nav button").nth(3).click();
+  await page.locator(".hot").first().click();
+  await expect(page.locator(".demo-note")).toContainText("ZIP");
+  await capture(page,"mobile-walkthrough");
+  await page.click("#viewer [data-close]");
+  await expect(page.locator("#viewer")).not.toBeVisible();
+});
+test("graphics recommendations, preferences and reset", async ({page})=>{
+  await open(page);
+  const output=page.locator("#results");
+  await expect(output).toContainText("DLSS · Balanced");
+  await expect(output).toContainText("FSR 2× available");
+  for(const gpu of await page.locator("#model option").allTextContents()) {
+    await page.selectOption("#model",gpu);
+    await expect(page.locator("#plan-heading")).toContainText(gpu);
+    await expect(output).not.toContainText(/NaN|undefined/);
+  }
+  await page.selectOption("#model","GTX 1660");
+  await expect(output).toContainText("No documented mode");
+  await page.selectOption("#model","RTX 4090");
+  await page.selectOption("#resolution","3840×2160");
+  await page.selectOption("#vram","24");
+  await page.selectOption("#priority","Ultra");
+  await expect(output).toContainText("DLSS · Native");
+  await expect(output).toContainText("Ray tracingFull");
+  await page.selectOption("#device","battery");
+  await page.selectOption("#priority","Competitive");
+  await page.click("#copy-plan");
+  expect(await page.evaluate(()=>window.copied)).toContain("Frame generation — Off");
+  await page.click("#config [type=reset]");
+  await expect(page.locator("#plan-heading")).toContainText("RTX 3070 · Balanced");
+});
+test("session filters, stutter chart, frame illustration, roadmap and FAQ",async({page})=>{
+  await open(page);
+  await page.selectOption("#bench-res","4K");
+  await expect(page.locator(".runs article:visible")).toHaveCount(1);
+  await expect(page.locator(".runs article:visible")).toContainText("RTX 5080");
+  await expect(page.locator("#stutter")).toBeHidden();
+  await page.selectOption("#bench-gpu","RTX 3070");
+  await expect(page.locator("#matches")).toContainText("No session");
+  await page.click("#clear-filters");
+  await expect(page.locator(".runs article:visible")).toHaveCount(2);
+  await page.click("[data-build=beta]");
+  await expect(page.locator("#build-note")).toContainText("47");
+  await page.click("[data-build=stable]");
+  await expect(page.locator("#build-note")).toContainText("20");
+  await page.click('[data-fg="1"]');
+  await expect(page.locator(".frame-lane i:visible")).toHaveCount(4);
+  await page.click('[data-fg="2"]');
+  await expect(page.locator(".frame-lane i:visible")).toHaveCount(8);
+  for (const topic of await page.locator("#road-picks button").all()) {
+    await topic.click();
+    await expect(page.locator("#road-name")).toHaveText(await topic.locator(".topic").innerText());
+  }
+  await page.evaluate(()=>location.hash="#roadmap");
+  await capture(page,"roadmap");
+  for(const faq of await page.locator("#support details").all()){
+    await faq.locator("summary").click();
+    await expect(faq.locator("p")).toBeVisible();
+  }
+  await page.click(".issues summary");
+  await expect(page.locator(".issues .release-body")).toBeVisible();
+});
+test("all releases, file targets and checksums match the published catalog",async({page})=>{
+  const data = page.waitForResponse(resp=>resp.url().endsWith("/catalog.json"));
+  await open(page);
+  const catalog=await (await data).json();
+  await expect(page.locator(".hero .main")).toHaveAttribute("href",repo+"/releases/latest/download/"+launcher);
+  await expect(page.locator("#stable")).toHaveText(catalog.releases[0].tag);
+  await page.route("https://api.github.com/repos/DKSus17/Suspect**",route=>{
+    const releases=catalog.releases.map(r=>({tag_name:r.tag,assets:r.files.map(()=>({state:"uploaded",download_count:1}))}));
+    return route.fulfill({json:route.request().url().includes("/releases?") ? releases : {stargazers_count:123}});
+  });
+  await page.click("#refresh");
+  await expect(page.locator("#count-status")).toContainText("Counters updated");
+  await expect(page.locator("#stars")).toHaveText("123");
+  await expect(page.locator("#downloads-count")).toHaveText(String(catalog.releases.flatMap(r=>r.files).length));
+  await page.route("https://api.github.com/repos/DKSus17/Suspect**",route=>route.abort());
+  await page.click("#refresh");
+  await expect(page.locator("#count-status")).toContainText("unavailable");
+  await expect(page.locator("#stars")).toHaveText("123");
+  expect(catalog.releases.map(r=>r.tag)).toEqual(expect.arrayContaining(["v1.0.0","v1.0.1"]));
+  for (const [i,r] of catalog.releases.entries()){
+    const panel=page.locator(".bundle").nth(i);
+    if(i) await panel.locator("summary").click();
+    await expect(panel.locator(".file-row")).toHaveCount(r.files.length);
+    for(const f of r.files){
+      const row=panel.locator(".file-row").filter({hasText:f.name});
+      await expect(row.locator(".get")).toHaveAttribute("href",repo+"/releases/download/"+r.tag+"/"+encodeURIComponent(f.name));
+      await row.locator(".hash").click();
+      expect(await page.evaluate(()=>window.copied)).toBe(f.sha);
+      expect(f.sha).toMatch(/^[a-f0-9]{64}$/);
+    }
+  }
+});
+test("download fallback and nested 404 routes",async({page})=>{
+  await page.route("**/catalog.json",route=>route.abort());
+  await page.goto("./");
+  await expect(page.locator("#synced")).toContainText("unavailable");
+  await expect(page.locator("#catalog a")).toHaveAttribute("href",repo+"/releases/latest");
+  await expect(page.locator(".hero .main")).toHaveAttribute("href",repo+"/releases/latest/download/"+launcher);
+  const response=await page.goto("./unknown/path/");
+  expect(response.status()).toBe(404);
+  await expect(page.locator("h1")).toHaveText("404");
+  await expect(page.locator(".coast")).toHaveJSProperty("complete",true);
+  await page.click(".main");
+  await expect(page.locator("#product")).toBeVisible();
+});
+
+test("motion preferences, parallax and mobile menu keyboard controls",async({page})=>{
+  await page.emulateMedia({reducedMotion:"no-preference"});
+  await open(page);
+  await page.evaluate(()=>scrollTo({top:240,behavior:"instant"}));
+  await expect(page.locator("header")).toHaveClass(/scrolled/);
+  const drift=()=>page.locator(".coast").evaluate(el=>parseFloat(el.style.getPropertyValue("--drift")));
+  await expect.poll(drift).toBeGreaterThan(0);
+  await page.emulateMedia({reducedMotion:"reduce"});
+  await expect.poll(drift).toBe(0);
+  await page.setViewportSize({width:390,height:844});
+  await page.locator("#menu").focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#primary a").first()).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#menu")).toBeFocused();
+  await expect(page.locator("#primary")).toBeHidden();
+});
