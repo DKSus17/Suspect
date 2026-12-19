@@ -35,9 +35,14 @@ Use 64-bit Windows 10 or 11, an AVX2-capable processor, 16 GB of RAM, an [NVIDIA
 
 ## Linux
 
-The project supports Linux. The published v1.1.0 assets contain a Windows executable and no separate native Linux package. The project has not documented a verified distribution, compatibility layer or installation command for this release.
+The release has no Linux executable. On Linux, you build the launcher from this repository, and it runs the Windows engine through Proton with umu-launcher. You need the same processor, memory, NVIDIA GPU and game files as on Windows.
 
-If you already run the launcher on Linux, use **Versions → Add local ZIP** to select the matching engine archive. For a setup problem, [report your configuration](https://github.com/DKSus17/Suspect/issues/new?template=01-bug-report.yml) with the distribution, GPU driver, compatibility layer and version, and the step that failed.
+1. Install the dependencies and the launcher as the [Linux launcher guide](../launcher/linux/README.md) describes. The install script needs no administrator rights and adds **VIctory Suspect Launcher** to the applications menu.
+2. Start the launcher, then do steps 1 to 6 of [Windows](#windows), starting at **Settings → Game folder**. On the first start, the launcher also downloads Microsoft's shader compiler.
+
+The Linux launcher has no self-update or NVIDIA driver profile. To update it, pull the repository and run the install script again.
+
+For a setup problem, [report your configuration](https://github.com/DKSus17/Suspect/issues/new?template=01-bug-report.yml) with the distribution, GPU driver, compatibility layer and version, and the step that failed.
 
 ## Upgrade or switch engines
 

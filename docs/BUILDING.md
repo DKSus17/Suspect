@@ -4,7 +4,7 @@
 
 # Build from source on Windows
 
-For a ready-to-play package, follow [Installation](INSTALLATION.md). These instructions cover the Windows x64 build scripts.
+For a ready-to-play package, follow [Installation](INSTALLATION.md). These instructions cover the Windows x64 build scripts. To build the launcher on Linux, follow the [Linux launcher guide](../launcher/linux/README.md).
 
 ## Prerequisites
 
