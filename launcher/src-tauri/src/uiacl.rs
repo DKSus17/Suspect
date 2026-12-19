@@ -125,3 +125,15 @@ fn the_guards_catch_the_040_mistakes() {
     assert!(free_calls("await askText(x)", "ask").is_empty());
     assert!(code_lines("// confirm(x)\nalert(1)").all(|(n, _)| n == 2));
 }
+
+const I18N: &str = include_str!("../../ui/i18n.js");
+const LINUX_TEXTS: &[&str] = &["c_umu", "c_proton", "c_proton_ok", "c_proton_low", "c_compiler", "c_compiler_ok", "c_cabextract", "stage_compiler", "e_no_umu", "e_no_proton", "e_compiler_failed", "e_wine_path", "s_lang_system", "descriptor_heap", "descriptor_heap_sub", "ad_descriptor_heap", "mfg_unchecked", "nav_proton", "stage_proton", "e_launcher_old_linux", "e_not_proton", "proton_row", "proton_found", "proton_chosen", "proton_none", "proton_auto", "proton_note"];
+
+#[test]
+fn every_linux_text_is_there_in_both_languages() {
+    for key in LINUX_TEXTS {
+        let at = I18N.find(&format!(" {key}: [")).unwrap_or_else(|| panic!("{key} is not in i18n.js"));
+        let pair = &I18N[at..at + I18N[at..].find(']').unwrap()];
+        assert_eq!(pair.matches('\'').count(), 4, "{key} needs English and Spanish");
+    }
+}
