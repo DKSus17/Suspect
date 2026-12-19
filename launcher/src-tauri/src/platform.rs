@@ -222,6 +222,18 @@ pub fn suggest_descriptor_heap(device_lost: bool, settings: &BTreeMap<String, St
     device_lost && settings.get(HEAP).is_none_or(|v| v != "1")
 }
 
+/// A scope's name in the desktop's form `app-<desktop entry, dashes escaped>-<random>`, unique by
+/// the launcher's process and the time.
+pub fn scope_unit(pid: u32, nanos: u128) -> String {
+    format!("app-victory\\x2dsuspect-{pid:x}_{nanos:x}")
+}
+
+/// `systemd-run`'s arguments to start a program in a new scope of the user's session. Without
+/// `--expand-environment=no` it would replace `$` in the program's arguments.
+pub fn scope_args(unit: &str) -> Vec<String> {
+    ["--user", "--scope", "--collect", "--quiet", "--expand-environment=no", "--unit", unit, "--"].map(String::from).to_vec()
+}
+
 /// The driver version in `/proc/driver/nvidia/version` ("NVRM version: ... 580.95.05 ...").
 pub fn nvidia_driver(file: &str) -> Option<String> {
     let line = file.lines().find_map(|l| l.strip_prefix("NVRM version:"))?;
@@ -717,6 +729,15 @@ mod tests {
         assert!(suggest_descriptor_heap(true, &with("0")));
         assert!(!suggest_descriptor_heap(true, &with("1")), "already on");
         assert!(!suggest_descriptor_heap(false, &BTreeMap::new()), "no lost device");
+    }
+
+    #[test]
+    fn should_start_a_command_in_a_scope_of_its_own_without_expanding_dollars() {
+        let unit = scope_unit(4242, 1_797_275_376_000_000_001);
+        assert_eq!(unit, "app-victory\\x2dsuspect-1092_18f1346e9e096001");
+        assert_ne!(scope_unit(4242, 1_797_275_376_000_000_002), unit);
+        assert_eq!(unit.matches('-').count(), 2, "app-<id>-<random>: no dash in the random part");
+        assert_eq!(scope_args(&unit), ["--user", "--scope", "--collect", "--quiet", "--expand-environment=no", "--unit", &unit, "--"]);
     }
 
     #[test]

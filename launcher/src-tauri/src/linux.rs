@@ -269,6 +269,29 @@ fn identify_with(start: &mut Start, proton: &ProtonPick, heap: bool, env: Lookup
     }
 }
 
+/// A new scope's name when the user's systemd starts scopes (254 or newer, for
+/// `--expand-environment`), else None: the engine then starts in the launcher's cgroup.
+pub fn scope() -> Option<String> {
+    static WORKS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let unit = || platform::scope_unit(std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos()));
+    let works = *WORKS.get_or_init(|| which("systemd-run") && starts(Command::new("systemd-run").args(platform::scope_args(&unit())).arg("true")));
+    works.then(unit)
+}
+
+/// Whether the command exits with 0 within 5 seconds.
+fn starts(c: &mut Command) -> bool {
+    let Ok(mut child) = c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() else { return false };
+    for _ in 0..50 {
+        if let Ok(Some(end)) = child.try_wait() {
+            return end.success();
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    false
+}
+
 struct Proc {
     pid: u32,
     ppid: u32,
@@ -641,6 +664,38 @@ mod tests {
         }
         let engine = engine.expect("the stand-in looks like the engine under Wine");
         assert!(engines_below(std::process::id()).contains(&engine), "found below this test too");
+        stop_prepare(&mut umu);
+        assert!(umu.try_wait().unwrap().is_some());
+        assert!(!scan().iter().any(|p| p.pid == engine), "the engine is gone");
+    }
+
+    /// Needs a systemd user session: the engine's stand-in starts in a scope of its own and Cancel still ends it.
+    #[test]
+    #[ignore]
+    fn ends_the_engine_a_cancelled_preparation_left_in_its_scope() {
+        let s = Scratch::new("stop-scope");
+        std::fs::write(s.0.root.join("prepare"), "trap 'kill $! 2>/dev/null; exit 0' TERM\nsleep 20 &\nwait\n").unwrap();
+        let unit = scope().expect("a systemd user session that starts scopes");
+        let mut umu = Command::new("systemd-run")
+            .args(platform::scope_args(&unit))
+            .arg(std::env::current_exe().unwrap())
+            .args(["--exact", "linux::tests::stand_in_for_umu_run", "--test-threads=1"])
+            .env(STAND_IN, &s.0.root)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut engine = None;
+        for _ in 0..50 {
+            engine = engines_below(umu.id()).first().copied();
+            if engine.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        let engine = engine.expect("the stand-in below the scoped umu-run");
+        let cgroup = std::fs::read_to_string(format!("/proc/{engine}/cgroup")).unwrap();
+        assert!(cgroup.trim_end().ends_with(&format!("/{unit}.scope")), "{cgroup}");
         stop_prepare(&mut umu);
         assert!(umu.try_wait().unwrap().is_some());
         assert!(!scan().iter().any(|p| p.pid == engine), "the engine is gone");

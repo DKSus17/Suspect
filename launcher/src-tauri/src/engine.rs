@@ -691,7 +691,21 @@ fn engine_command(start: &Start, args: &[String]) -> Command {
 
 #[cfg(target_os = "linux")]
 fn engine_command(start: &Start, args: &[String]) -> Command {
-    let mut c = Command::new("umu-run");
+    engine_command_in(start, args, crate::linux::scope())
+}
+
+/// `umu-run`, in a systemd scope of its own when there is one: a memory kill (`systemd-oomd`) then
+/// takes the game alone, not the launcher or the compositor that shares its cgroup.
+#[cfg(target_os = "linux")]
+fn engine_command_in(start: &Start, args: &[String], scope: Option<String>) -> Command {
+    let mut c = match scope {
+        Some(unit) => {
+            let mut c = Command::new("systemd-run");
+            c.args(crate::platform::scope_args(&unit)).arg("umu-run");
+            c
+        }
+        None => Command::new("umu-run"),
+    };
     c.arg(home::engine_path(&start.exe)).args(args);
     c
 }
@@ -1209,12 +1223,26 @@ mod tests {
     fn should_start_the_engine_through_umu_run() {
         let (s, cfg) = ready("umu");
         let start = plan(&s.0, &cfg, &pc(Arch::Blackwell), &Extra::default()).unwrap();
-        let c = engine_command(&start, &["prepare".to_string()]);
+        let c = engine_command_in(&start, &["prepare".to_string()], None);
         assert_eq!(c.get_program(), "umu-run");
         let args: Vec<String> = c.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(args, [home::engine_path(&start.exe), "prepare".to_string()]);
         assert!(!start.env.contains_key("SUSPECT_LOG_FILE"), "per run: the pipeline identity must not change with it");
         assert_eq!(stderr_log(Path::new("/l/x-runtime.log")), PathBuf::from("/l/x-runtime.log.proton.log"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn should_start_umu_run_in_a_systemd_scope_when_there_is_one() {
+        let (s, cfg) = ready("umu-scope");
+        let start = plan(&s.0, &cfg, &pc(Arch::Blackwell), &Extra::default()).unwrap();
+        let unit = "app-victory\\x2dsuspect-1_2".to_string();
+        let c = engine_command_in(&start, &["prepare".to_string()], Some(unit.clone()));
+        assert_eq!(c.get_program(), "systemd-run");
+        let args: Vec<String> = c.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        let mut want = crate::platform::scope_args(&unit);
+        want.extend(["umu-run".to_string(), home::engine_path(&start.exe), "prepare".to_string()]);
+        assert_eq!(args, want);
     }
 
     #[cfg(windows)]
