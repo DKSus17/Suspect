@@ -4,6 +4,8 @@
 
 # VIctory Suspect guides
 
+[All changes since v1.1.0](UPGRADE-1.2.0.md) · [Todos los cambios frente a la 1.1.0](CAMBIOS-1.2.0.md)
+
 [Guía en español](GUIA.md) · [v1.2.0 release files](https://github.com/DKSus17/Suspect/releases/tag/v1.2.0)
 
 **First launch.** Bring your own game files. Install the engine from **Library → Versions**, check the [NVIDIA files](INSTALLATION.md#windows) for DLSS and review **Settings → Game → Show on Discord** before playing.

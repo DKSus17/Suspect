@@ -14,10 +14,30 @@ Windows x64 &nbsp; · &nbsp; Juego 1.0.2.1 &nbsp; · &nbsp; Gráfica NVIDIA</p>
 
 ## Novedades de la v1.2.0
 
-- **Launcher.** Busca el icono verde de VS. En **Biblioteca → Versiones** puedes consultar GitHub o instalar el ZIP local. El launcher se actualiza por separado.
-- **FPS reales.** La barra de la ventana indica la versión y los fotogramas que dibuja el motor antes de la generación de fotogramas. Conservas los menús clásicos de **F9** y **F10**.
-- **Modo historia.** **F2** abre **SUSPECT Menu**. Si compartes tu actividad en Discord y el menú dispone de los datos, tu perfil puede mostrar el personaje, cómo te desplazas, el barrio aproximado del juego y las estrellas de búsqueda.
-- **Gráficos.** El proveedor predeterminado es **FSR oficial**. La opción **FSR 4 INT8** de fsr4xyz es una modificación de la comunidad sin firma ni certificación. Cambiar el proveedor de FSR deja DLSS como estaba.
+**Qué ha cambiado en el motor desde la 1.1.0**
+
+- **Sombras, iluminación y reflejos.** Se corrige un fallo que podía dibujar cuadrados de sombra en suelo iluminado. Se ajustan los perfiles de las luces lejanas y se desactiva de serie una optimización asociada a estelas en los reflejos.
+- **Dibujo de cada fotograma.** El procesador reutiliza datos gráficos que siguen siendo válidos. Puede repartir la preparación de las órdenes entre varios hilos y enviar a la tarjeta gráfica las que ya están listas mientras prepara el resto.
+- **Memoria de vídeo y arranque.** El motor respeta el límite que indica Windows y amplía su presupuesto poco a poco cuando vuelve a haber memoria disponible. Antes de reutilizar la caché, comprueba la gráfica, el controlador y los ajustes.
+- **Imagen.** El juego consulta la pantalla de destino para elegir entre SDR y HDR. También puedes usar el [filtro de nitidez NIS](docs/GUIA.md#nitidez) con DLSS o FSR. DLSS mantiene RCAS de serie.
+
+Estos cambios conservan tu resolución y tu perfil gráfico. [Todos los cambios frente a la 1.1.0](docs/CAMBIOS-1.2.0.md) · [Historial](CHANGELOG.md#v120)
+
+**¿Vienes de la 1.1.0?** Con el nuevo launcher, una instalación limpia descarga **un 38,8 % menos de datos del motor**. Si ya tienes las cinco bibliotecas compatibles y pasan la verificación, solo descarga **23,64 MB**. [Cómo actualizar](docs/GUIA.md#actualizar-desde-la-110)
+
+| Función | v1.1.0 | v1.2.0 |
+| --- | --- | --- |
+| Descarga del motor desde el launcher | 81,75 MB en un solo ZIP | **50,01 MB** desde cero o **23,64 MB** con las bibliotecas verificadas |
+| FPS reales | Se consultaban en F9 | Se ven en el título de la ventana antes de la generación de fotogramas. F9 conserva el desglose. |
+| Pantallas SDR y HDR en el mismo PC | El motor podía tomar como referencia otro monitor | El motor consulta la pantalla de destino para evitar los blancos quemados en SDR. |
+| Actividad en Discord | Sin integración activa de SUSPECT | Puedes mostrar personaje, desplazamiento, zona aproximada del juego y estrellas de búsqueda, o desactivarlo en F10. |
+| Reescalado FSR | Proveedor oficial | El oficial sigue seleccionado por defecto. Hay una [opción INT8 experimental](docs/GUIA.md#gráficos). Cambiar de proveedor conserva DLSS si lo usas. |
+
+**Se mantienen los controles de la 1.1.0.** F2 abre el menú integrado del modo historia. F9 y F10 conservan su diseño. Busca el icono verde de VS y entra en **Biblioteca → Versiones** para actualizar el launcher y el motor por separado. El launcher comprueba el índice firmado y se reinicia al aplicar cada actualización.
+
+**Arreglo de la lluvia de la 1.1.0.** Para recuperar la lluvia en el mundo abierto usa **Ajustes → Juego → Arreglo de la lluvia** o **F10 → Picture → Rain Fix** en inglés. Las misiones y cinemáticas conservan su propia lluvia.
+
+*Los tamaños se expresan en MB decimales y excluyen el launcher, el juego y las descargas de NVIDIA. El ZIP manual completo de la 1.2.0 pesa 101,40 MB.*
 
 | [![Selección del motor](docs/media/v1.2.0/versions-es.png)](docs/media/v1.2.0/versions-es.png) | [![Activación del menú de historia](docs/media/v1.2.0/mods-es.png)](docs/media/v1.2.0/mods-es.png) |
 | :---: | :---: |

@@ -298,3 +298,41 @@ test("engine comparison keeps real FPS, frame times and missing data distinct in
   await expect(block.locator("details p").nth(1)).toContainText("95th percentile");
   await expect(block.locator(".vs-fps b")).toHaveText(["25.98","25.36","22.49"]);
 });
+
+test("v1.2.0 upgrade distinguishes the signed install, manual ZIP and existing features",async({page})=>{
+  await open(page);
+  const upgrade=page.locator("#whats-new");
+  await page.evaluate(()=>location.hash="#whats-new");
+  await expect(upgrade.locator("h2")).toBeInViewport();
+  await expect(upgrade).toContainText("Upgrading from v1.1.0");
+  for(const detail of ["GPU resource views","CPU threads","cached graphics pipelines","VRAM budget reported by Windows","HDR","Real FPS","signed update list","square shadows","trails in reflections","Discord Rich Presence","All changes since v1.1.0"]) {
+    await expect(upgrade).toContainText(detail);
+  }
+  const sizes=[81750427,23643364+26363506,23643364,101395471];
+  await expect(upgrade.locator("li strong")).toHaveText(sizes.map(n=>(n/1e6).toFixed(2)+" MB"));
+  const decrease=((1-sizes[1]/sizes[0])*100).toFixed(1);
+  await expect(upgrade.locator(".upgrade-downloads h3")).toContainText("−"+decrease+"%");
+  await expect(upgrade.locator(".upgrade-downloads")).toContainText("NVIDIA DLLs");
+  for (const label of ["v1.1.0","F2","F9","F10","DLSS","HDR","Rain fix"]) {
+    await expect(upgrade.locator(".upgrade-kept")).toContainText(label);
+  }
+  await upgrade.screenshot({path:"artifacts/upgrade.png",animations:"disabled"});
+  for(const width of [320,390,540,768,981,1280]){
+    await page.setViewportSize({width,height:900});
+    await fits(page);
+    const overflow=await upgrade.locator("h2,h3,li,span").evaluateAll(nodes=>nodes.filter(n=>n.scrollWidth>n.clientWidth+1).map(n=>n.textContent));
+    expect(overflow,"upgrade layout at "+width).toEqual([]);
+    if(width===390) await upgrade.screenshot({path:"artifacts/upgrade-mobile.png",animations:"disabled"});
+  }
+  await upgrade.getByRole("link",{name:"Full release notes"}).click();
+  await expect(page.locator("#release-120 summary")).toBeInViewport();
+  await expect(page.locator("#release-120")).toContainText("FSR provider");
+  await expect(page.locator("#release-120")).toContainText("restart the game");
+  await expect(page.locator("#release-120")).toContainText("F10 → Picture → Rain Fix");
+  await expect(page.locator("#release-120")).toContainText("Discord desktop and PowerShell 7");
+  for(const detail of ["Windows reports a video memory budget","gradually raises","NIS sharpening runs after DLSS or FSR","DLSS uses RCAS by default","F10 → Picture → DLSS sharpener","Upscaler sharpening above zero"]) {
+    await expect(page.locator("#release-120")).toContainText(detail);
+  }
+  await page.locator("#release-120 .upgrade-back").click();
+  await expect(upgrade.locator("h2")).toBeInViewport();
+});

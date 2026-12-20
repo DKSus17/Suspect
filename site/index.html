@@ -117,6 +117,71 @@
     </div>
   </div>
 
+  <section id="whats-new" aria-labelledby="upgrade-title">
+    <div class="wrap">
+      <div class="section-top">
+        <div>
+          <div class="eyebrow">Upgrading from v1.1.0</div>
+          <h2 id="upgrade-title">What’s new in <span>1.2.0</span></h2>
+        </div>
+        <a class="text-link" href="#release-120">Full release notes <svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+      </div>
+      <div class="upgrade-grid">
+        <div class="upgrade-changes">
+          <div>
+            <svg class="icon" aria-hidden="true"><use href="#i-layers"/></svg>
+            <div><h3>Shadows, lights and reflections</h3><p>A sampling fix targets square shadows on sunlit ground. Distant lamps use the correct light profiles. An optimization linked to trails in reflections is now off by default.</p></div>
+          </div>
+          <div>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h11l-3-3m3 3-3 3M8 12h13l-3-3m3 3-3 3M3 19h11l-3-3m3 3-3 3"/></svg>
+            <div><h3>Less repeated rendering work</h3><p>CPU threads share command preparation and reuse valid GPU resource views. The engine can send ready commands to the GPU while preparing the rest.</p></div>
+          </div>
+          <div>
+            <svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>
+            <div><h3>Cache checks at startup</h3><p>Before reusing cached graphics pipelines, the engine checks that they match your GPU, driver and current settings.</p></div>
+          </div>
+          <div>
+            <svg class="icon" aria-hidden="true"><use href="#i-sliders"/></svg>
+            <div><h3>Adaptive video memory budget</h3><p>When available, the engine follows the VRAM budget reported by Windows. It raises the limit gradually as memory pressure eases.</p></div>
+          </div>
+          <div>
+            <svg class="icon" aria-hidden="true"><use href="#i-monitor"/></svg>
+            <div><h3>HDR on the right display</h3><p>The engine checks HDR support on the screen showing the game. This helps keep whites from washing out on an SDR monitor in a mixed setup.</p></div>
+          </div>
+          <div>
+            <svg class="icon" aria-hidden="true"><use href="#i-wave"/></svg>
+            <div><h3>Real FPS in the title bar</h3><p>See the engine version and frame rate before frame generation without opening the F9 overlay.</p></div>
+          </div>
+          <div>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9l-6 4V7a2 2 0 0 1 2-2Z"/><path d="M8 10h8m-8 4h5"/></svg>
+            <div><h3>Discord Rich Presence</h3><p>Share your character, travel mode, approximate district and wanted stars when available. Turn activity on or off in Settings or F10.</p></div>
+          </div>
+        </div>
+        <div class="upgrade-downloads">
+          <div class="upgrade-label"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg> Engine download size</div>
+          <h3><b>−38.8%</b> <span>Clean install via the launcher<br>v1.2.0 compared with v1.1.0</span></h3>
+          <p>In <strong>Library → Versions</strong>, the launcher checks the signed update list and verifies each download. If all five shared DLLs are already installed and match, only the 23.64 MB engine component is needed.</p>
+          <ul aria-label="Engine download sizes">
+            <li><div><span>v1.1.0 · Clean install</span><strong>81.75 MB</strong></div><i style="--width:80.63%" aria-hidden="true"></i></li>
+            <li><div><span>v1.2.0 · Clean install</span><strong>50.01 MB</strong></div><i style="--width:49.32%" aria-hidden="true"></i></li>
+            <li><div><span>v1.2.0 · Five verified DLLs reused</span><strong>23.64 MB</strong></div><i style="--width:23.32%" aria-hidden="true"></i></li>
+            <li><div><span>v1.2.0 · Full manual ZIP</span><strong>101.40 MB</strong></div><i style="--width:100%" aria-hidden="true"></i></li>
+          </ul>
+          <p class="upgrade-units">Decimal MB. Sizes exclude the launcher and NVIDIA DLLs.</p>
+          <a class="text-link" href="https://github.com/DKSus17/Suspect/blob/v1.2.0/docs/UPGRADE-1.2.0.md">All changes since v1.1.0 <svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+        </div>
+      </div>
+      <div class="upgrade-kept">
+        <strong>Already in v1.1.0</strong>
+        <span><kbd>F2</kbd> Story mode menu</span>
+        <span><kbd>F9</kbd> Performance overlay</span>
+        <span><kbd>F10</kbd> In-game settings</span>
+        <span>DLSS</span>
+        <span>HDR controls</span>
+        <span>Rain fix</span>
+      </div>
+    </div>
+  </section>
   <section class="wrap section" id="launcher" aria-labelledby="tour-title">
     <div class="section-top">
       <div><div class="eyebrow">v1.2.0 · Interface</div><h2 id="tour-title">Inside the launcher</h2></div>
@@ -351,14 +416,23 @@
       <a class="text-link" href="https://github.com/DKSus17/Suspect/releases">All files on GitHub <svg class="icon " aria-hidden="true" focusable="false"><use href="#i-external"/></svg></a>
     </div>
     <details class="release" open id="release-120">
-      <summary><span class="release-version">v1.2.0</span><span class="release-title">New launcher and smaller engine updates</span><span class="date" id="release-120-status">Preview</span><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-plus"/></svg></summary>
+      <summary><span class="release-version">v1.2.0</span><span class="release-title">Rendering, display fixes and signed updates</span><span class="date" id="release-120-status">Preview</span><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-plus"/></svg></summary>
       <div class="release-body">
         <ul>
-          <li>Update the launcher and engine separately from Versions. The launcher checks the signed update list and reuses matching runtime files.</li>
-          <li>See real FPS in the game window title. Use F9 to compare rendered and generated frames and F10 to adjust your settings.</li>
-          <li>Try the optional FSR 4.1.1b INT8 upscaler in Graphics. It starts off. Compatibility depends on your hardware.</li>
-          <li>Discord activity can show your character, district, movement and wanted stars when the story mode menu supplies them. You can turn it off in F10.</li>
+          <li>Corrected sun shadow sampling targets dark squares on lit ground. The engine also adjusts distant lights on surfaces, in mist and underwater, and disables an optimization linked to reflection trails. General flicker reduction has not been measured.</li>
+          <li>The engine reuses valid GPU resource views between draws. It distributes command lists across CPU threads and can submit a ready batch as soon as its dependencies are satisfied.</li>
+          <li>During preload, the engine checks the pipeline cache against the current GPU, driver and graphics settings before reusing it.</li>
+          <li>When Windows reports a video memory budget, the engine adjusts its own budget to match. As memory pressure eases, it gradually raises the limit again.</li>
+          <li>Optional NIS sharpening runs after DLSS or FSR. DLSS uses RCAS by default. To try NIS, select it in <strong>F10 → Picture → DLSS sharpener</strong> and set <strong>Upscaler sharpening</strong> above zero.</li>
+          <li>On Windows, <strong>Library → Versions</strong> lets you update the launcher and engine independently. The launcher checks the signature on the update list and the SHA-256 of each downloaded component.</li>
+          <li>A clean engine install via the launcher downloads 50.01 MB, down from 81.75 MB in v1.1.0. If all five shared DLLs match, only 23.64 MB is needed. The full ZIP for manual installation is 101.40 MB.</li>
+          <li>HDR detection now checks the display containing the game window. The title bar shows the version and real FPS before frame generation.</li>
+          <li>Official FSR remains the default. The experimental FSR 4.1.1b INT8 option from fsr4xyz is an unsigned community modification. After changing <strong>Graphics → FSR provider</strong>, restart the game. On RTX, select <strong>FSR</strong> as the upscaler in F10 to use it. Changing the provider alone leaves DLSS selected if it was already active.</li>
+          <li>Discord activity can show your character, approximate in-game district, travel mode and wanted stars when the story mode menu supplies them. It follows the Windows display language where supported and requires Discord desktop and PowerShell 7. Turn it off in <strong>Settings → Game → Show on Discord</strong> or F10.</li>
+          <li>The F2 story mode menu, F9 performance overlay, F10 settings, DLSS and HDR controls carry over from v1.1.0.</li>
+          <li>The optional open-world rain fix from v1.1.0 is still available in <strong>Settings → Game → Rain fix</strong> or <strong>F10 → Picture → Rain Fix</strong>. Missions and cutscenes keep their scripted rain.</li>
         </ul>
+        <a class="text-link upgrade-back" href="#whats-new">Compare engine downloads <svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a>
         <div class="files" id="release-120-links"><a href="#downloads">See published downloads</a></div>
       </div>
     </details>

@@ -443,3 +443,59 @@ dialog::backdrop{background:#020407d9;backdrop-filter:blur(8px)}
   .vs-take{font-size:14px}
   #vs-note,.vs-more p{font-size:13px}
 }
+
+/* Changes from v1.1.0 */
+#whats-new{padding:clamp(44px,4.6vw,80px) 0;background:linear-gradient(112deg,#0b0f10,#090b0d 68%);border-bottom:1px solid var(--line)}
+#whats-new .section-top{align-items:center;margin-bottom:clamp(24px,2.4vw,36px)}
+#whats-new .section-top .text-link{padding-block:10px}
+#upgrade-title span,.upgrade-grid .icon{color:var(--lime)}
+.upgrade-grid{display:grid;grid-template-columns:1.04fr 1fr;gap:clamp(28px,5vw,76px);align-items:stretch}
+.upgrade-grid h3{font-size:clamp(18px,1.52vw,22px);line-height:1.3;letter-spacing:-.03em}
+.upgrade-grid p{margin-top:7px;font-size:15px;line-height:1.55;color:#bfc8d1;text-wrap:pretty}
+.upgrade-changes{display:flex;flex-direction:column;justify-content:center}
+.upgrade-changes>div{display:grid;grid-template-columns:30px minmax(0,1fr);gap:17px}
+.upgrade-changes>div+div{border-top:1px solid #2e393d;padding-top:16px;margin-top:16px}
+.upgrade-changes .icon{margin-top:1px;width:26px;height:26px;stroke-width:1.7}
+.upgrade-downloads{display:flex;flex-direction:column;justify-content:space-between;padding:clamp(22px,2.3vw,34px);border:1px solid #374442;border-radius:12px;background:radial-gradient(ellipse at 98% 0%,#26351566,transparent 58%),linear-gradient(135deg,#171e23,#101417)}
+.upgrade-label,.upgrade-downloads h3,.upgrade-downloads li div,.upgrade-kept,.upgrade-kept span{display:flex;align-items:center;gap:12px}
+.upgrade-label{font:650 13px/1.5 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:#ced7de}
+.upgrade-label .icon{width:20px;height:20px}
+.upgrade-downloads h3{margin:13px 0 15px;gap:21px}
+.upgrade-downloads h3 b{font:400 clamp(44px,4.4vw,65px)/1.05 Anton,Impact,sans-serif;transform:skewX(-6deg);color:var(--lime);white-space:nowrap}
+.upgrade-downloads h3 span{font-size:clamp(14px,1.3vw,18px);font-weight:620;letter-spacing:-.02em;line-height:1.5}
+.upgrade-grid p strong{color:#f3f5f8;font-weight:600}
+.upgrade-downloads ul{list-style:none;padding:0;margin:20px 0}
+.upgrade-downloads li+li{margin-top:clamp(15px,1.9vw,28px)}
+.upgrade-downloads li div{justify-content:space-between;font-size:14px;font-weight:550;line-height:1.35}
+.upgrade-downloads strong{font-variant-numeric:tabular-nums}
+.upgrade-downloads li strong{font-size:17px;color:var(--lime);white-space:nowrap;letter-spacing:-.02em}
+.upgrade-downloads li:first-child strong,.upgrade-downloads li:last-child strong{color:#d5dfe6}
+.upgrade-downloads i{display:block;border-radius:2px;height:7px;margin-top:8px;overflow:hidden;background:#323d42}
+.upgrade-downloads i:before{content:"";display:block;width:var(--width);height:100%;background:var(--lime)}
+.upgrade-downloads li:nth-child(2) i:before{background:#96c75b}
+.upgrade-downloads li:first-child i:before,.upgrade-downloads li:last-child i:before{background:#91a5b6}
+.upgrade-downloads .upgrade-units{margin:0;color:#aab8c3;font-size:12px}
+.upgrade-kept{margin-top:34px;border-top:1px solid #30393c;padding-top:25px;gap:14px 26px;flex-wrap:wrap;font-size:14px;color:#cad2dc}
+.upgrade-kept strong{color:#fff;margin-right:auto}
+.upgrade-kept span{gap:7px}
+@media(max-width:980px){
+  .upgrade-grid{grid-template-columns:1fr}
+  .upgrade-kept{gap:12px 20px}
+  .upgrade-kept strong{width:100%}
+}
+@media(max-width:540px){
+  #upgrade-title{font-size:clamp(28px,8.2vw,40px)}
+  #whats-new .section-top{gap:6px}
+  .upgrade-grid p{font-size:14px}
+  .upgrade-changes>div{grid-template-columns:22px minmax(0,1fr);gap:12px}
+  .upgrade-changes .icon{width:21px;height:21px}
+  .upgrade-downloads{padding:18px 15px}
+  .upgrade-downloads h3{gap:12px;flex-wrap:wrap}
+  .upgrade-downloads h3 b{font-size:clamp(35px,10.5vw,47px)}
+  .upgrade-downloads h3 span{font-size:13px}
+  .upgrade-downloads li div{font-size:13px;gap:10px}
+  .upgrade-downloads li strong{font-size:15px}
+  .upgrade-downloads .upgrade-units{font-size:12px}
+  .upgrade-kept{margin-top:24px;padding-top:20px}
+}
+.upgrade-back{margin-top:20px}

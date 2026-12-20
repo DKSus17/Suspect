@@ -29,15 +29,31 @@ Get-FileHash -Algorithm SHA256 -LiteralPath .\VIctory-Suspect-v1.2.0.zip
 
 [Ver la pantalla de versiones](media/v1.2.0/versions-es.png) · [Ver la carpeta del juego](media/v1.2.0/settings-es.png)
 
+## Actualizar desde la 1.1.0
+
+1. Cierra el launcher anterior y abre el [nuevo ejecutable de Windows](https://github.com/DKSus17/Suspect/releases/download/v1.2.0/VIctory-Suspect-Launcher.exe). Conserva la instalación del motor anterior.
+2. En **Biblioteca → Versiones**, busca la versión de GitHub y descarga el motor 1.2.0. El launcher valida las cinco bibliotecas compartidas antes de reutilizarlas. Si no las encuentra o no coinciden, descarga también el paquete de bibliotecas.
+3. Tras el reinicio, comprueba la versión activa. Al iniciar el juego verás **v1.2.0** y **Real FPS** en el título de la ventana. Si prefieres volver a la anterior, selecciónala entre los motores instalados.
+
+El ZIP manual ya contiene todo el motor y el menú F2. Para la instalación local, usa **Añadir ZIP local** con el ZIP completo sin extraerlo. Los archivos Engine y Runtime individuales son para el actualizador.
+
 ## Gráficos
 
 **DLSS.** Instala primero el motor. En **Herramientas → Ajustes NVIDIA → Archivos de NVIDIA**, usa la página de descarga de NVIDIA para obtener el [SDK Streamline 2.14.16](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16). Pulsa **Elegir ZIP** y revisa si queda algún archivo pendiente. Ya en partida, comprueba el reescalado activo con **F10**.
 
 **FSR.** El proveedor predeterminado en **Gráficos → Proveedor de FSR** es **FSR oficial**. El modo opcional **FSR 4 INT8** de fsr4xyz es una modificación de la comunidad sin firma ni certificación. Su inclusión no acredita compatibilidad oficial con NVIDIA ni una mejora de rendimiento. El cambio de proveedor se aplica al reiniciar el juego y deja DLSS como estaba. Para volver al original, elige **FSR oficial** y reinicia el juego.
 
+En una RTX, si quieres probar INT8, elige también **FSR** como reescalador en **F10** después de reiniciar. El selector de proveedor por sí solo conserva el reescalador actual. La generación de fotogramas se configura aparte.
+
 **Pantallas.** Si la imagen aparece demasiado blanca, comprueba qué monitor usa el juego y si el HDR de Windows coincide con ese monitor. En una pantalla sin HDR utiliza SDR antes de ajustar el brillo.
 
+## Nitidez
+
+El filtro opcional NIS se aplica después del reescalado. DLSS mantiene RCAS de serie. Para probar NIS con DLSS o FSR, busca **F10 → Picture → DLSS sharpener** en la interfaz en inglés, elige **NIS** y sube **Upscaler sharpening** por encima de cero. En la 1.2.0 el menú puede indicar «solo DLSS» aunque tengas FSR activo. Puedes seleccionar NIS igualmente. Puedes empezar por 0,1 y comparar los bordes al mover la cámara. Con el valor a cero se desactiva la nitidez adicional.
+
 ## Menús y controles
+
+**Lluvia.** Se mantiene el arreglo de la 1.1.0 para el mundo abierto de la versión 1.0.2.1 del juego. Entra en **Ajustes → Juego → Arreglo de la lluvia**. En partida puedes cambiarlo al instante desde **F10 → Picture → Rain Fix** en la interfaz inglesa. El valor predeterminado recupera lo elegido en el launcher. Las misiones y cinemáticas mantienen su propia lluvia.
 
 | Tecla | Uso |
 | --- | --- |

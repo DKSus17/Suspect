@@ -20,10 +20,30 @@ Windows x64 &nbsp; · &nbsp; Game 1.0.2.1 &nbsp; · &nbsp; NVIDIA graphics</p>
 
 ## What's new in v1.2.0
 
-- **Launcher.** Look for the green VS icon. In **Library → Versions**, check GitHub for a new engine or import a local ZIP. Update the launcher separately.
-- **Real FPS.** The window title shows the engine version and its rendered frame rate before frame generation. The familiar **F9** monitor and **F10** settings remain available in the game.
-- **Story mode.** Open **SUSPECT Menu** with **F2**. The optional Discord integration can show your character, travel mode, approximate in-game district and wanted stars when the menu has those details.
-- **Graphics.** Official FSR is the default FSR provider. The optional **FSR 4 INT8** modification from fsr4xyz is unsigned and uncertified. Selecting that provider leaves DLSS unchanged. [Read the compatibility notes](docs/COMPATIBILITY.md#fsr-providers) before trying it.
+**Engine improvements since v1.1.0**
+
+- **Shadows, lighting and reflections.** A sampling correction targets dark squares on sunlit ground. Distant lamps use corrected light profiles, and an optimization linked to trails in reflections is now off by default.
+- **Rendering.** The CPU reuses valid graphics data instead of rebuilding it for repeated draws. It can split command preparation across threads and send ready work to the GPU while the rest is still being prepared.
+- **Video memory and startup.** The engine follows the memory budget reported by Windows and lets usage grow gradually as memory becomes available. It checks the GPU, driver and graphics settings before reusing cached pipelines.
+- **Picture quality.** The game checks the target monitor for SDR or HDR. You can also choose [NIS sharpening](docs/COMPATIBILITY.md#sharpening) with DLSS or FSR. RCAS remains the default for DLSS.
+
+These changes keep your resolution and graphics preset. [All changes since v1.1.0](docs/UPGRADE-1.2.0.md) · [Release history](CHANGELOG.md#v120)
+
+**Upgrading from v1.1.0?** The new launcher downloads **38.8% less engine data** on a fresh install. If it finds all five matching libraries from an existing installation, it downloads just **23.64 MB**. [Upgrade instructions](docs/INSTALLATION.md#upgrade-or-switch-engines)
+
+| Feature | v1.1.0 | v1.2.0 |
+| --- | --- | --- |
+| Engine download via launcher | 81.75 MB in one ZIP | **50.01 MB** from scratch or **23.64 MB** with verified libraries |
+| Real FPS | Open the F9 monitor | Read rendered FPS in the window title, before frame generation. F9 still shows the detailed breakdown. |
+| Mixed SDR and HDR displays | HDR detection could pick another display | The engine checks the target display to avoid washed-out whites on an SDR screen. |
+| Discord activity | No active SUSPECT integration | Share your character, travel mode, approximate in-game district and wanted stars, or turn sharing off in F10. |
+| FSR upscaling | Official provider | Official by default, with an [experimental INT8 option](docs/COMPATIBILITY.md#fsr-providers). Changing providers leaves DLSS selected if you use it. |
+
+**The controls you know are still here.** F2 opens the bundled story mode menu. F9 and F10 keep their v1.1.0 layout. Look for the green VS icon and open **Library → Versions** to update the launcher and engine separately. The launcher checks the signed update list and restarts after applying an update.
+
+**Rain fix from v1.1.0.** To restore missing open-world rain, use **Settings → Game → Rain fix** or **F10 → Picture → Rain Fix**. Missions and cutscenes keep their scripted rain.
+
+*Download sizes use decimal MB and exclude the launcher, game data and NVIDIA downloads. The full manual v1.2.0 ZIP is 101.40 MB.*
 
 | [![Engine selection](docs/media/v1.2.0/versions.png)](docs/media/v1.2.0/versions.png) | [![Story mode menu switch](docs/media/v1.2.0/mods.png)](docs/media/v1.2.0/mods.png) |
 | :---: | :---: |

@@ -48,6 +48,8 @@ For a setup problem, [report your configuration](https://github.com/DKSus17/Susp
 
 ## Upgrade or switch engines
 
+**Coming from v1.1.0?** Close the old launcher and run the [new Windows launcher](https://github.com/DKSus17/Suspect/releases/download/v1.2.0/VIctory-Suspect-Launcher.exe) first. Leave your existing engine installed. When the new launcher finds five matching libraries, it verifies each file and reuses them. Otherwise it downloads the shared package automatically. The manual ZIP already contains both components and the F2 menu.
+
 If replacing the launcher manually, close it before replacing the EXE. An engine update and a launcher update are separate actions in **Library → Versions**. Select **Check GitHub** to see available updates. Use the launcher update button for the launcher itself. Use **Download engine** for the engine.
 
 Under **Installed engines**, click **Use** beside the desired version. Check **In use** and verify the version in the game window. Keep your earlier engine installed until you have tested the new one. Make a backup before using story mode mods.

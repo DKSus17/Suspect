@@ -8,6 +8,32 @@
 
 ## v1.2.0
 
+### Engine download size compared with v1.1.0
+
+| Windows engine path | Transfer | What is included |
+| --- | ---: | --- |
+| [v1.1.0 launcher](https://github.com/DKSus17/Suspect/blob/v1.1.0/launcher/src-tauri/engine-release.json) | 81,750,427 bytes | One complete engine ZIP |
+| [v1.2.0 launcher](launcher/src-tauri/engine-release.json), fresh installation | **50,006,870 bytes** | 23,643,364 bytes of engine files plus 26,363,506 bytes of shared libraries |
+| v1.2.0 launcher, five verified libraries available | **23,643,364 bytes** | Engine files only |
+| v1.2.0 manual ZIP | 101,395,471 bytes | Engine and libraries together for local import |
+
+The fresh installation transfers 31,743,557 fewer bytes of engine packages, a **38.8% reduction**. These figures exclude the launcher, update metadata, game data and NVIDIA downloads. They describe transfer size. The performance table below compares three engines and cannot establish an FPS change from v1.1.0.
+
+### Focused checks against the v1.2.0 source
+
+The upgrade review ran 28 distinct tests successfully, including a separate Windows-only direct-read test using a temporary file. The groups below are independent of the FPS comparison.
+
+| Group | Passed | Coverage |
+| --- | ---: | --- |
+| Shader code | 11 | Sun shadow data, point sampling, light profiles, shadow masks, reflection defaults and valid triangle hits |
+| Engine services | 15 | Direct storage retries, scheduling, cache accounting, controller centers and endpoints, mouse ownership, prompt styles, draw distance, sharpening and rain override |
+| Game settings | 2 | Existing rain override and 120 FPS option |
+| **Total** | **28** | **All selected checks passed** |
+
+These tests check code and defaults. They do not measure screen flicker, ghosting or an FPS change from v1.1.0. See the [complete upgrade guide](docs/UPGRADE-1.2.0.md) for affected settings and hardware.
+
+### Windows checks
+
 **Windows startup and feature checks.** The release executable reached an active game scene on one Windows PC with a Ryzen 5 5600X, GeForce RTX 3070 8 GB and 16 GB of DDR4 RAM. The first launch prepared shaders and pipelines. We excluded it from performance measurements.
 
 | Check | Evidence | Limit |

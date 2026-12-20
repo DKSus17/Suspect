@@ -8,12 +8,39 @@
 
 ## v1.2.0
 
-- The green VS icon identifies the launcher and the game window. **Library → Versions** lets you check GitHub for updates and install a local ZIP. The launcher and engine have separate update controls.
-- The window title shows **v1.2.0** and **Real FPS**. This figure counts frames rendered before frame generation. The **F9** monitor and **F10** settings use the familiar layout.
-- **SUSPECT Menu** is available in story mode with **F2**. It adapts Bogdy Menu by ByBogdy, built on ACDevkit’s Kerosene with ViceHook by Ethan Aldrich.
-- **Settings → Game → Show on Discord** controls optional Rich Presence. With the menu loaded, the activity can include the current character, travel mode, approximate in-game district and wanted stars. The helper uses the Windows language where supported.
-- **Graphics → FSR provider** defaults to **Official FSR**. The optional **FSR 4 INT8** provider by fsr4xyz is an unsigned, uncertified community modification. Restart after changing providers. DLSS is configured separately.
-- The engine selects the display for SDR or HDR output. The [v1.2.0 checks](TEST_RESULTS.md#v120) cover one SDR display. HDR and other displays need separate testing.
+[Detailed changes since v1.1.0](docs/UPGRADE-1.2.0.md) · [Desglose en español](docs/CAMBIOS-1.2.0.md)
+
+### Graphics and lighting
+
+- **Sun shadows.** Corrected point sampling targets dark squares on sunlit ground. A previously optional fix for sun shadow data is now enabled by default.
+- **Reflections and lights.** An optimization linked to reflection trails is disabled by default. Six light profiles now sample correctly on surfaces, in mist and underwater. Underwater volumes share consistent boundaries.
+- **Geometry and detail.** A ray must hit a triangle before reading its data. Very low draw distances preserve more object detail while grass and small-object culling continue to scale.
+- **Scope.** The graphics tests cover specific code paths. Overall flicker while panning the camera has not been measured across versions.
+
+### Engine changes since v1.1.0
+
+- **CPU and GPU work.** Repeated draws can reuse validated resource views and descriptor tables. The engine can share short command lists across workers and submit completed commands as soon as their dependencies allow. After a delayed frame, the frame clock resets its timing to avoid a burst of catch-up frames.
+- **Video memory.** The engine respects the video memory budget reported by Windows when available. It restores the budget gradually as pressure drops. Compatible cards with less than 10 GiB of dedicated memory can use direct uploads for eligible transfers. Ray tracing can reuse temporary allocations.
+- **Startup.** Before reusing prepared pipelines, the engine checks the GPU, driver and graphics settings. The first launch or a change in these settings can still require shader and pipeline preparation.
+- **Displays.** The engine checks the selected display or the display hosting the game window. This addresses washed-out whites on SDR screens when another monitor has HDR enabled. The [v1.2.0 checks](TEST_RESULTS.md#v120) cover SDR on one display.
+- **DLSS and sharpening.** The engine considers available memory before preparing Super Resolution again after a Ray Reconstruction reset. [Optional NIS sharpening](docs/COMPATIBILITY.md#sharpening) works after DLSS or FSR upscaling. DLSS keeps RCAS as the default. F10 checks frame generation availability and reports its active state.
+- **Controls and overlays.** F10 releases the mouse while open and stops accepting game controls when the game loses focus. PlayStation stick input now accounts for the center and endpoints over USB and Bluetooth. The engine looks for the game window when mods open extra windows.
+- **Real FPS.** The title shows the version and the number of frames rendered per second before frame generation. F9 and F10 keep their v1.1.0 layout. The engine now keeps the existing 120 FPS cap through a 60 Hz display request while preserving cutscene timing.
+
+### Launcher and installation
+
+- The green VS icon appears on the launcher and game window. The redesigned launcher includes a VS startup animation, compact selectors, keyboard navigation and links to X, TikTok and Patreon.
+- Under **Library → Versions**, check GitHub for separate launcher and engine updates or add a local ZIP. The launcher verifies the signed update list and downloads, then restarts after applying an update.
+- [Engine downloads](TEST_RESULTS.md#engine-download-size-compared-with-v110) drop from 81.75 MB to 50.01 MB on a fresh install via the launcher. If all five shared libraries match, the launcher downloads only 23.64 MB. The complete manual ZIP is 101.40 MB. Sizes are decimal and exclude the launcher, game data and NVIDIA downloads.
+- Manually importing NVIDIA files again verifies their SHA-256 checksums and can replace damaged copies even when the file size looks correct.
+
+### In-game options
+
+- The optional **Rain fix** from v1.1.0 remains available in **Settings → Game** and **F10 → Picture**. Missions and cutscenes keep their own rain.
+
+- **F2** still opens the bundled SUSPECT Menu in story mode. It adapts Bogdy Menu by ByBogdy, built on ACDevkit’s Kerosene with ViceHook by Ethan Aldrich.
+- **Settings → Game → Show on Discord** controls Rich Presence. With the menu loaded on a supported build, activity can include the current character, travel mode, approximate in-game district and wanted stars. The helper uses the Windows language where supported. It requires Discord desktop and PowerShell 7.
+- **Graphics → FSR provider** defaults to **Official FSR**. The optional **FSR4xyz 4.1.1b INT8** provider is an unsigned, uncertified community modification. Restart the game after changing providers. On RTX, select FSR in F10 to try it. Switching providers leaves your DLSS selection in place.
 
 [Installation](docs/INSTALLATION.md) · [Guía en español](docs/GUIA.md) · [Release files](https://github.com/DKSus17/Suspect/releases/tag/v1.2.0)
 
