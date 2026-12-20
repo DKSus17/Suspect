@@ -1,0 +1,54 @@
+name: Linux CI
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - 'launcher/**'
+      # The launcher compiles this engine file through #[path].
+      - 'engine/crates/bogdy-game/src/adaptive.rs'
+      - 'engine/rust-toolchain.toml'
+      - '.github/workflows/linux.yml'
+      - '.github/ci/*workspace*.py'
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
+
+jobs:
+  check:
+    name: launcher build and tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      CARGO_TERM_COLOR: always
+      RUST_BACKTRACE: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the WebKitGTK development files
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends build-essential pkg-config libwebkit2gtk-4.1-dev
+      - name: Install the pinned toolchain
+        run: |
+          rust=$(sed -n 's/^channel *= *"\([0-9.]*\)"/\1/p' engine/rust-toolchain.toml)
+          [[ -n $rust ]] || { echo 'Missing Rust version' >&2; exit 1; }
+          rustup toolchain install "$rust" --profile minimal --no-self-update
+          echo "RUSTUP_TOOLCHAIN=$rust" >> "$GITHUB_ENV"
+      - name: Build and install the launcher as a player does
+        run: |
+          bash launcher/linux/install.sh
+          "$HOME/.local/bin/victory-suspect-launcher" --version
+      - name: Run locked workspace tests
+        if: ${{ !cancelled() && env.RUSTUP_TOOLCHAIN != '' }}
+        working-directory: launcher/src-tauri
+        run: python3 -E -s -B -X utf8 ../../.github/ci/workspace_tests.py
