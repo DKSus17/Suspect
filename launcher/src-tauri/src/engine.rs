@@ -928,6 +928,10 @@ fn prepare_inner(home: &Home, start: &Start, say: &dyn Fn(Progress)) -> Result<(
     if !status.success() {
         return Err(format!("prepare_failed:{:#010x}", status.code().unwrap_or(-1)));
     }
+    mark_prepared(start)
+}
+
+pub(crate) fn mark_prepared(start: &Start) -> Result<(), String> {
     let mut m = marks(&start.cache);
     m.insert(prepare_key(start), home::now());
     home::write_atomic(&start.cache.join(MARKS), serde_json::to_string(&m).map_err(|e| e.to_string())?.as_bytes())
