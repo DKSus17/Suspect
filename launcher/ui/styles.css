@@ -190,9 +190,14 @@ body { grid-template-rows: 48px minmax(0,1fr); }
 .tb-edition, #tb-version, .engine-link, .edition { font: 600 12px Consolas,monospace; }
 .tb-edition { color:#b5bac2; text-transform:uppercase; border-left:1px solid #44474b; padding-left:12px; letter-spacing:1px; }
 #tb-version { margin-left:auto; }
-#btn-patreon { display:flex; align-items:center; gap:8px; margin-left:6px; padding:5px 14px; border:0; border-radius:3px; background:var(--green); color:var(--ink); font:700 13px/1.4 var(--body); transition:background .15s; }
-#btn-patreon:hover { background:var(--hi); }
-#btn-patreon svg { width:15px; height:15px; fill:currentColor; stroke:none; }
+.suspect-social { display:flex; flex:0 0 auto; align-items:center; gap:5px; margin-inline-start:5px; padding-inline-end:11px; position:relative; }
+.suspect-social::after { content:""; position:absolute; inset-inline-end:0; height:18px; width:1px; background:#46484c; }
+.suspect-social button { display:grid; place-items:center; width:36px; height:34px; padding:0; color:#f6f7f8; border:0; background:transparent; border-radius:5px; cursor:pointer; }
+.suspect-social button svg { display:block; width:19px; height:19px; fill:currentColor; stroke:none; pointer-events:none; }
+.suspect-social #btn-tiktok svg { width:21px; height:21px; }
+.suspect-social button:hover { color:var(--green); background:#24272a; }
+.suspect-social button:focus-visible { outline:2px solid var(--green); outline-offset:0; }
+@media (max-width:1060px) { .suspect-social { gap:1px; padding-inline-end:6px; } .titlebar { gap:6px; } }
 .win-buttons { margin-left:12px; }
 nav { background:#101113; padding:22px 10px 6px; gap:3px; }
 nav button { padding:10px 14px; color:#bfc2c8; border-radius:3px; font-size:14px; }

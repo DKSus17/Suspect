@@ -1,6 +1,6 @@
 //! VIctory Suspect's visible identity. The notices of the projects it comes from stay unchanged.
 
-pub const WINDOW_TITLE: &str = "VIctory Suspect - NVIDIA Edition";
+pub const WINDOW_TITLE: &str = "VIctory Suspect - NVIDIA Edition v1.2.0";
 
 /// The product name shown to the player (overlay headers, message boxes).
 pub const PRODUCT_NAME: &str = "VICTORY SUSPECT";
@@ -19,13 +19,7 @@ pub fn commit() -> Option<&'static str> {
     BUILD.get()?.strip_prefix(VERSION)?.strip_prefix('-').filter(|c| !c.is_empty())
 }
 /// The version as it is shown: [`VERSION`] is the same one as tools order it.
-pub const LABEL: &str = match (
-    env!("CARGO_PKG_VERSION_PATCH").as_bytes(),
-    env!("CARGO_PKG_VERSION_PRE").as_bytes(),
-) {
-    ([b'0'], []) => concat!("v", env!("CARGO_PKG_VERSION_MAJOR"), ".", env!("CARGO_PKG_VERSION_MINOR")),
-    _ => concat!("v", env!("CARGO_PKG_VERSION")),
-};
+pub const LABEL: &str = "v1.2.0";
 
 pub fn window_title_wide() -> &'static [u16] {
     static WORDS: std::sync::OnceLock<Vec<u16>> = std::sync::OnceLock::new();
@@ -58,12 +52,41 @@ mod tests {
 
     #[test]
     fn the_shown_version_is_the_packages() {
-        let shown = LABEL.strip_prefix('v').unwrap();
-        assert!(shown == VERSION || format!("{shown}.0") == VERSION);
+        assert_eq!((LABEL, VERSION), ("v1.2.0", "1.2.0"));
     }
 
     #[test]
-    fn the_window_title_is_unchanged() {
-        assert_eq!(WINDOW_TITLE, "VIctory Suspect - NVIDIA Edition");
+    fn the_window_title_includes_the_public_version_number() {
+        assert_eq!(WINDOW_TITLE, "VIctory Suspect - NVIDIA Edition v1.2.0");
+    }
+}
+/// Count game frames, before any driver-generated frames. A Windows title has
+/// exactly one final NUL. Appending after the old terminator hid the counter.
+pub(crate) fn real_fps_caption(fps: f64) -> Vec<u16> {
+    let title = if fps.is_finite() && fps > 0.0 {
+        format!("{WINDOW_TITLE} | {fps:.1} Real FPS")
+    } else {
+        format!("{WINDOW_TITLE} | -- Real FPS")
+    };
+    title.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+#[cfg(test)]
+mod suspect_r7_caption {
+    use super::*;
+    #[test]
+    fn one_terminator_and_decimal_dot() {
+        let v = real_fps_caption(26.236);
+        assert_eq!(v.last(), Some(&0));
+        assert_eq!(v.iter().filter(|&&c| c==0).count(),1);
+        assert_eq!(String::from_utf16(&v[..v.len()-1]).unwrap(),
+                   "VIctory Suspect - NVIDIA Edition v1.2.0 | 26.2 Real FPS");
+    }
+    #[test]
+    fn no_bogus_frame_rate_during_startup() {
+        for fps in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert_eq!(real_fps_caption(fps),real_fps_caption(0.0));
+            assert!(String::from_utf16_lossy(&real_fps_caption(fps)).contains("-- Real FPS"));
+        }
     }
 }

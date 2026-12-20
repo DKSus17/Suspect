@@ -353,7 +353,8 @@ a cada prioridad (`io_reads_low`, `io_reads_normal`). Nada de esto está medido 
 Solo de ejecución (no preparan otra vez los pipelines ni tocan la traducción de shaders). Código portado: ver
 `NOTICE.md`. Nada de esto está medido en este motor todavía; los defectos dejan todo como en 1.0.0. Al crear la
 swap chain, el log dice los valores de esta partida en una línea:
-`frame pacing: SUSPECT_FG_SHOW_QUEUE=off SUSPECT_FG_SHOWN_METER=on SUSPECT_REFLEX_MARKERS=legacy SUSPECT_REFLEX_FG_OPTIMIZE=on; the window's swap chain is on the graphics queue`.
+`frame pacing: SUSPECT_FG_SHOW_QUEUE=off SUSPECT_FG_SHOWN_METER=on SUSPECT_SL_REFLEX_MARKERS_OPT=off SUSPECT_SL_REFLEX_SLEEP=Auto; the window's swap chain is on the graphics queue`.
+(`SUSPECT_REFLEX_MARKERS` y `SUSPECT_REFLEX_FG_OPTIMIZE` se retiraron en 1.2: los marcadores de Reflex van siempre donde los pone VODKA 0.8.0 y `use_markers_to_optimize` lo manda `SUSPECT_SL_REFLEX_MARKERS_OPT`.)
 
 Para comparar (A/B, misma escena, misma resolución, FSR FG 2x): la línea `frame generation shown: ...` de cada 5 s
 termina con `ready on the card (N timestamps before the presents, on the graphics queue | on the presents' own queue): between pictures median ... ms, 95th percentile ..., 99th ..., longest ...; change from one step to the next mean ... ms, 95th percentile ...`.
@@ -363,8 +364,6 @@ la swap chain llegó a ese present): con mejor ritmo, `change from one step to t
 | Variable | Defecto | Que hace |
 |---|---|---|
 | SUSPECT_FG_SHOW_QUEUE | off | `1` = con la generación de fotogramas de FSR propia (no el proxy de FSR, ni Streamline, ni XeFG) encendida al arrancar, la swap chain se crea en una cola propia de prioridad alta y las imágenes generadas y la del juego se ponen en la ventana desde ahí: la cola gráfica dibuja la imagen en una textura intermedia, la cola propia la copia al buffer de la ventana y presenta. Las imágenes se reparten en tandas (de 3 a 5 juegos, como mucho 384 MiB) que un hilo muestra a su hora cuando la tarjeta las termina, sin esperar a la cola gráfica. Coste: al menos dos juegos de imágenes más en la tarjeta (unos 90 MB a 1440p SDR, unos 400 MB a 4K HDR) y 3 buffers en la swap chain. Si la cola o la swap chain no se pueden crear, se queda en la cola gráfica (log `warn`). Con ella, `SUSPECT_FG_PACE_MADE` no hace nada. Apagado por defecto: no se ha probado en una tarjeta en este motor. Con DLSS FG / MFG Unlocker no actúa (Streamline crea su propia swap chain) |
-| SUSPECT_REFLEX_FG_OPTIMIZE | on | `0` = mientras DLSS Frame Generation está pedida, Reflex por Streamline no usa los marcadores para optimizar (`use_markers_to_optimize`); Reflex sigue encendido y los marcadores siguen enviándose. Sin DLSS FG, como siempre. Log: `markers_optimize` en la línea `Reflex: through Streamline ...`. Encendido por defecto: no hay una medida aislada que lo justifique |
-| SUSPECT_REFLEX_MARKERS | legacy | `work` = los marcadores de Reflex van donde está el trabajo: sin Streamline, el número de un tick se toma tras la espera de Reflex y un fotograma sin tick (pantalla de carga) va sin marcadores; el envío empieza con el primer trabajo del fotograma que se manda a la tarjeta (tras las esperas a lo que va delante, que si no el driver cuenta como tiempo de envío del juego) y termina al mandar la copia del present; los marcadores del present rodean la llamada a la swap chain (con FG, la primera imagen del hilo que presenta; ninguna en el hilo del pacer). `legacy` = como en 1.0.0. Por defecto legacy: sin medida |
 ## VIctory Suspect v1.0.1: pasadas del traductor de shaders (apagadas por defecto)
 
 Pasadas exactas traídas de otros traductores de la familia (ver `NOTICE.md`): el mismo resultado para cualquier entrada (con la única salvedad anotada en `SUSPECT_SMEM_VEC`),
@@ -398,3 +397,58 @@ Valores por defecto: los de VODKA. La lista completa, con lo que cambia frente a
 | SUSPECT_UPLOAD_TAILS | off | colas de subida (`1` = encendidas) |
 | SUSPECT_DSTORAGE_PRIORITY | off | prioridad de los trabajadores de DirectStorage (`match`, `above`, `1`, `on`). `SUSPECT_NV_DSTORAGE_PRIORITY` gana si está puesta |
 | Resto (ABI_WIDE_LOADS, EXEC_CLEANUP, LIGHTING_GATES, REMATERIALIZE, …) | como VODKA | pases del traductor de shaders y del optimizador de VODKA 0.7.2 |
+
+## VIctory Suspect v1.2: interruptores que llegan con VODKA 0.8.0 (`v0.8.1`)
+
+Valores por defecto: los de VODKA. Los de «ejecución» no cambian la caché de shaders ni los pipelines (están en
+`RUNTIME_ONLY` de `pipeline/manifest.rs`); los de «identidad» sí: cambiarlos prepara otra vez los shaders afectados
+(`bogdy_shader::emit::key::LATER_SWITCHES`). `SUSPECT_REFLEX_MARKERS`, `SUSPECT_REFLEX_FG_OPTIMIZE` y los
+`SUSPECT_EVIDENCE_*` ya no existen.
+
+| Variable | Por defecto | Qué hace |
+|---|---|---|
+| SUSPECT_FLIP_REBASE | on | ejecución. `0` = los plazos de cada tipo de evento de flip no se recalculan tras una espera bloqueante perdida |
+| SUSPECT_FRAME_CATCH_UP | off | ejecución. `1` = una espera corta del límite de fotogramas puede tomar el último tick perdido (el log lo dice una vez) |
+| SUSPECT_PRESENT_MAX_INFLIGHT | 0 | ejecución. `1`–`8` = tope de presents en vuelo; `0` = sin tope |
+| SUSPECT_SL_REFLEX_LIMIT | off | ejecución. Límite de Streamline Reflex: `base` (intervalo del juego), `output` (intervalo de salida con FG) o microsegundos fijos (1000–200000) |
+| SUSPECT_SL_REFLEX_SLEEP | auto | ejecución. `auto` = sin `slReflexSleep` con DLSS FG desbloqueada salvo que haya límite; `1`/`on` = siempre; `0`/`off` = nunca |
+| SUSPECT_SL_REFLEX_MARKERS_OPT | off | ejecución. `1`/`on` = `use_markers_to_optimize` en Streamline Reflex (diagnóstico) |
+| SUSPECT_REFLEX_CPU_SLEEP | auto | ejecución. Reflex por NVAPI: `auto` (sin sueño mientras la CPU manda), `always`, `never` |
+| SUSPECT_D3D12_BG_MODE | sin definir | ejecución. Modo de procesamiento en segundo plano del driver: `allowed`, `no-work` o `no-profiling` (los dos últimos piden Modo desarrollador) |
+| SUSPECT_THIN_BOOST_CAP_STREAMING | on | ejecución. `0` = sin el tope de subida de prioridad mientras hay streaming (CPU de ≤12 hilos) |
+| SUSPECT_THIN_STEAL_SMALLEST | on | ejecución. `0` = el robo de trabajo entre listas finas no empieza por la más pequeña |
+| SUSPECT_THIN_PREFIX_FLUSH | on | ejecución. `0` = sin el envío del prefijo de una lista fina que ya espera |
+| SUSPECT_CARD_PRELUDE | off | ejecución. `1` = preludio de listas de ayuda en la tarjeta |
+| SUSPECT_TEXTURE_ASYNC_UPLOAD | off | ejecución. `1` = subida de texturas en cola asíncrona (orden conservador por defecto) |
+| SUSPECT_HOT_FLAGS_CACHE | on | ejecución. `0` = las listas guardan sus pipelines sin la caché de banderas calientes |
+| SUSPECT_INDIRECT_ADAPTIVE_SPLIT | off | ejecución. `1` = partes de ExecuteIndirect según el tamaño del dispatch |
+| SUSPECT_COMPACT_TRANSIENT_CACHE | on | ejecución. `0` = caché de tablas transitorias en la forma antigua (no compacta) |
+| SUSPECT_SAFECOPY_SSE2_CUTOFF | 256 | ejecución. Bytes desde los que la copia segura de lectura usa AVX2 (mínimo 64; sin AVX2 no se usa) |
+| SUSPECT_DSTORAGE_STARVATION_GUARD | on | ejecución. `0` = la reserva de prioridad del grupo automático de lectores de DirectStorage (≤12 hilos, sin núcleos E, sin cuenta fijada) se apaga |
+| SUSPECT_PANEL_POSITION | top-left | ejecución. Esquina del F9: `top-left`, `top-right`, `bottom-left`, `bottom-right` |
+| SUSPECT_MENU_SCALE | 100% | ejecución. Tamaño del F10 (75–115 %) |
+| SUSPECT_OVERLAY_OPACITY | 80% | ejecución. Opacidad de F9, F10 y avisos (40–100 %); el texto queda sólido |
+| SUSPECT_OVERLAY_THEME | ember (el de Suspect) | ejecución. `preset;clave=#rrggbb;…` que pasa el launcher: preset (`ember`, `obsidian`, `paper`, `vice`, `ocean`, `leonida`, `zinc`, `chalk`, `ink`) y colores sueltos |
+| SUSPECT_BUFFER_SEQ_ISOLATE | on | ejecución. `0` = las cachés de copias de buffer se invalidan con cualquier cambio de dirección |
+| SUSPECT_STAGE_QUICK_META | on | ejecución. `0` = sin la lectura rápida de metadatos de las vistas preparadas |
+| SUSPECT_COPY_SIMPLE_FAST_WRITE | on | ejecución. `0` = copia simple de descriptores por la vía lenta |
+| SUSPECT_FED_DIRECT | auto | ejecución. `1`/`0` fuerza o apaga la subasignación de buffers pequeños en VRAM visible (auto: tarjetas de menos de 10 GiB con GPU_UPLOAD) |
+| SUSPECT_GEOMETRY_CHUNK_MB | auto | ejecución. `1`, `2` o `4` = tamaño del trozo de geometría dispersa |
+| SUSPECT_GEOMETRY_FULLEST_FIRST | off | ejecución. `1` = geometría en el montón más lleno primero |
+| SUSPECT_POOL_PACK | off | ejecución. `1` = empaquetado del grupo de alias colocado en varios órdenes (hasta 256 miembros) |
+| SUSPECT_UHD_PACK | on | ejecución. Con `SUSPECT_POOL_PACK=1`, lo extiende hasta 1024 miembros; `0` = solo grupos pequeños |
+| SUSPECT_PLACED_UNMAP_EVICT | on | ejecución. `0` = las texturas colocadas no se expulsan al desmapear el paginador |
+| SUSPECT_RECORD_POOL | defecto del juego ampliado | ejecución. Registros que caben en el grupo del título; `0` = el del título tal cual |
+| SUSPECT_RT_TRANSIENT_POOL | on | ejecución. `0` = sin el grupo de transitorios del trazado de rayos |
+| SUSPECT_RT_COMPACT_SEGREGATE | on | ejecución. `0` = zonas de preparación y compactadas del RT juntas |
+| SUSPECT_RT_SCOPED_BARRIERS | off | ejecución. `1` = barreras UAV del RT limitadas a los recursos conocidos |
+| SUSPECT_RT_PREBUILD_MEMO | off | ejecución. `1` = reutiliza construcciones previas del RT que no cambiaron |
+| SUSPECT_RTAS_COPY_BARRIER | auto | ejecución. Barrera tras copiar la estructura de aceleración (por defecto solo en Wine) |
+| SUSPECT_VIEW_AGE | auto | ejecución. `1` = vistas preparadas por adelantado con su casilla retenida; `0` = solo contar las jóvenes (por defecto solo en Wine) |
+| SUSPECT_SWAP_BUFFERS | 3 | ejecución. 2–4: profundidad de retirada de la swap chain propia (con Streamline manda Streamline) |
+| SUSPECT_OPUS_AVX2_SILK | on | ejecución. `0` = decodificador SILK de Opus sin AVX2 |
+| SUSPECT_PREPARE_FORCE_PIPELINES | sin definir | ejecución. `1` = la preparación de shaders no se fía de las huellas previas de pipelines |
+| SUSPECT_CUBE_ARRAYS | on | identidad. `0` = sin los arrays de cubos en los shaders sustituidos |
+| SUSPECT_LOCAL_WAVE_BODY | on | identidad. `0` = sin el cuerpo de onda local en los shaders sustituidos |
+| SUSPECT_ROUNDED_POINT_SAMPLES | on | identidad. `0` = muestras de punto sin redondear en los shaders sustituidos |
+| SUSPECT_SUBMERGED_VOLUME_COLUMNS | on | identidad. `0` = sin las columnas de volumen sumergido |

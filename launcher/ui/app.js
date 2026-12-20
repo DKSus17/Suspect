@@ -31,7 +31,7 @@ function say(key, ...args) {
 const has = (key) => key in TEXT;
 const num = (v, digits = 0) => (v == null ? '-' : Number(v).toLocaleString(lang === 'en' ? 'en-GB' : document.documentElement.lang, { minimumFractionDigits: digits, maximumFractionDigits: digits }));
 const gb = (mb) => num(mb / 1024, mb % 1024 && mb < 102400 ? 1 : 0);
-const bytes = (n) => (n == null ? '-' : n >= 1 << 30 ? `${num(n / 2 ** 30, 1)} GB` : n >= 1 << 20 ? `${num(n / 2 ** 20)} MB` : `${num(n / 1024)} KB`);
+const bytes = (n) => (n == null ? '-' : n >= 1 << 30 ? `${num(n / 2 ** 30, 1)} GiB` : n >= 1 << 20 ? `${num(n / 2 ** 20)} MiB` : `${num(n / 1024)} KiB`);
 const when = (s) => (s ? new Date(s * 1000).toLocaleString(lang === 'en' ? 'en-GB' : document.documentElement.lang, { dateStyle: 'medium', timeStyle: 'short' }) : '-');
 const words = (o) => (o && (o[lang] || o.en)) || '';
 const value = (v) => (has(`v_${v}`) ? say(`v_${v}`) : v);
@@ -40,8 +40,7 @@ function errorText(e) {
   const text = String(e?.message ?? e);
   const at = text.indexOf(':');
   const code = at > 0 ? text.slice(0, at) : text;
-  const key = S.boot?.os === 'linux' && has(`e_${code}_linux`) ? `e_${code}_linux` : `e_${code}`;
-  return has(key) && code ? say(key, at > 0 ? text.slice(at + 1) : '') : say('e_', text);
+  return has(`e_${code}`) && code ? say(`e_${code}`, at > 0 ? text.slice(at + 1) : '') : say('e_', text);
 }
 
 // ---- DOM ----
@@ -61,7 +60,6 @@ function h(tag, attrs, ...children) {
 
 const ICONS = {
   play: 'M7 4.5v15l12-7.5z', graphics: 'M3 5h18v11H3zM9 20h6M12 16v4', nvidia: 'M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4',
-  proton: 'M12 12h.01M5.3 5.3a9.5 3.8 45 1 0 13.4 13.4a9.5 3.8 45 1 0-13.4-13.4M18.7 5.3a9.5 3.8-45 1 0-13.4 13.4a9.5 3.8-45 1 0 13.4-13.4',
   performance: 'M4 17a8 8 0 1 1 16 0M12 17l4-6', mods: 'M4 4h7v7H4zM4 13h7v7H4zM13 13h7v7h-7zM16.5 4v7M13 7.5h7', bench: 'M5 20V10M12 20V4M19 20v-7', saves: 'M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6',
   storage: 'M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3', versions: 'M12 3l9 5-9 5-9-5zM3 12l9 5 9-5M3 16l9 5 9-5',
   diag: 'M3 12h4l3-8 4 16 3-8h4', news: 'M4 5h13v14H6a2 2 0 0 1-2-2zM17 9h3v8a2 2 0 0 1-2 2M7 9h7M7 13h7M7 16h4', settings: 'M4 7h10M18 7h2M4 17h2M10 17h10M14 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0M6 17a2 2 0 1 0 4 0 2 2 0 1 0-4 0',
@@ -319,7 +317,7 @@ function unlockerRow() {
   if (u) {
     row.querySelector('.name').append(' ', h('span', { class: `tag ${u.there ? 'on' : 'warn'}` }, say(u.there ? 'mfg_on' : 'mfg_gone')));
     row.firstChild.append(...[h('p', { class: 'path', style: 'margin-top:6px' }, u.path), u.there && h('p', { class: 'path' }, `SHA-256 ${u.sha256}`),
-      h('div', { class: 'hint' }, u.there ? (u.signed ? say('mfg_signed', u.signer || '-') : say(S.boot.os === 'linux' ? 'mfg_unchecked' : 'mfg_unsigned')) : errorText(u.why))].filter(Boolean));
+      h('div', { class: 'hint' }, u.there ? (u.signed ? say('mfg_signed', u.signer || '-') : say('mfg_unsigned')) : errorText(u.why))].filter(Boolean));
   }
   return row;
 }
@@ -327,7 +325,10 @@ function unlockerRow() {
 function resetButton(page) {
   return btn(say('reset_page'), () => saveAndReload((c) => {
     for (const o of S.boot.options.filter((o) => o.page === page)) delete c.options[o.key];
-    if (page === 'graphics') c.picture = '';
+    if (page === 'graphics') {
+      c.picture = '';
+      if (S.boot.fsr4xyz_available) c.fsr4xyz_enabled = false;
+    }
   }), 'quiet');
 }
 
@@ -395,9 +396,15 @@ function playButton() {
         h('div', { class: 'spread' }, h('div', { class: 'meter', style: 'flex:1' }, h('i', { style: `width:${pct}%` })), btn(say('cancel'), () => attempt('cancel_prepare'), 'quiet')))];
   }
   if (working()) return [h('button', { class: 'play', disabled: true }, h('span', null, say('playing')))];
+  if (S.down) return [h('button', {class:'play',disabled:true},h('span',null,say('v_getting'))),downPanel()];
+  if (!b.chosen && (b.updates_configured || b.engine_online)) {
+    const retry = S.updateError || releases.pending || (S.update && !recommended()) || !compatibleRelease(recommended());
+    const redirect = retry && !b.engine_online;
+    return [h('button',{class:'play',disabled:releaseBusy(), 'data-vs-get':'true',
+      onclick:redirect ? ()=>go('versions') : getEngine},h('span',null,
+        say(releases.checking ? 'v_checking' : redirect ? 'go_versions' : 'v_get')))];
+  }
   if (!b.game_ok) return [h('button', { class: 'play', onclick: chooseGame }, h('span', null, say('choose_game')))];
-  if (!b.chosen && S.down) return [h('button', { class: 'play', disabled: true }, h('span', null, say('v_getting'))), downPanel()];
-  if (!b.chosen && b.engine_online) return [h('button', { class: 'play', onclick: getEngine }, h('span', null, say('v_get')))];
   if (!b.chosen) return [h('button', { class: 'play', onclick: () => go('versions') }, h('span', null, say('go_versions')))];
   return [h('button', { class: 'play', disabled: blocked, onclick: () => doPlay(false) }, icon('play'), h('span', null, say('play')))];
 }
@@ -406,6 +413,10 @@ function playText() {
   const b = S.boot;
   if (S.engine.state === 'preparing') return say('play_first');
   if (working()) return say('play_running');
+  if (!b.chosen && (b.updates_configured || b.engine_online)) {
+    const release = recommended() || b.engine_online;
+    return release ? say('v_get') + ' · ' + releaseSizeText(release) : say('play_no_engine');
+  }
   if (!b.game_ok) return say('play_no_game');
   if (!b.chosen) return b.engine_online ? say('play_get_engine', bytes(b.engine_online.size)) : say('play_no_engine');
   if (S.checks.some((c) => c.level === 'block')) return say('play_blocked');
@@ -432,7 +443,7 @@ function pcPanel() {
     fact(rows, say('pc_class'), `${S.boot.effective_tier}${S.boot.effective_tier === 24 ? '+' : ''} GB`);
     fact(rows, say('pc_driver'), c.driver);
   }
-  fact(rows, say('pc_screen'), pc.width ? `${pc.width} × ${pc.height}${pc.refresh ? `, ${pc.refresh} Hz` : ''}` : '');
+  fact(rows, say('pc_screen'), pc.width ? `${pc.width} × ${pc.height}, ${pc.refresh} Hz` : '');
   fact(rows, say('pc_cpu'), pc.cpu);
   fact(rows, '', pc.cores ? say('pc_cores', pc.cores, pc.threads) : '');
   fact(rows, say('pc_ram'), pc.ram_mb ? say('pc_free', gb(pc.ram_mb), gb(pc.free_ram_mb)) : '');
@@ -457,30 +468,60 @@ function lastPanel(s) {
 
 PAGES.play = async () => {
   const b = S.boot;
+  if (!b.chosen) await runtimeBytes(recommended() || b.engine_online);
   const sessions = (await attempt('session_list')) || [];
   const bad = b.last_bad && !working() && b.game_ok && b.chosen;
   return [
-    h('section', { class: 'hero' },
-      h('div', { class: 'hero-copy' },
-        h('div', { class: 'edition' }, 'NVIDIA Edition'),
-        h('h1', null, h('span', null, 'VIctory '), 'Suspect'),
-        h('p', { class: 'sub', id: 'play-text' }, playText()),
-        h('div', { id: 'play-slot' }, playButton())),
-      b.chosen && h('button', { type: 'button', class: 'engine-link', onclick: () => go('versions') },
-        say('engine'), ' ', b.chosen, icon('versions'))),
+    vsHome(b,sessions[0]),
+    h('div',{class:'vs-warnings'},
     S.quick && h('div', { class: `callout ${S.quick === 'prepare_first' ? '' : 'bad'}`, style: 'margin-top:16px' }, h('span', null, S.quick === 'prepare_first' ? say('quick_prepare') : say('quick_failed', errorText(S.quick)))),
-    bad && b.descriptor_heap_advice && h('div', { class: 'callout bad', style: 'margin-top:16px' }, h('span', null, say('ad_descriptor_heap')), h('div', { class: 'row-flex', style: 'flex-shrink:0' }, btn(say('nav_proton'), () => go('proton')))),
-    bad && h('div', { class: 'callout bad', style: 'margin-top:16px' }, h('span', null, say('play_safe_why', say(`end_${b.last_bad.outcome}`).toLowerCase())), h('div', { class: 'row-flex', style: 'flex-shrink:0' }, b.stable && btn(say('stable_go'), backToStable, 'quiet'), btn(say('play_safe'), () => doPlay(true)))),
-    h('div', { class: 'cols dashboard' },
+    bad && h('div', { class: 'callout bad', style: 'margin-top:16px' }, h('span', null, say('play_safe_why', say(`end_${b.last_bad.outcome}`).toLowerCase())), h('div', { class: 'row-flex', style: 'flex-shrink:0' }, b.stable && btn(say('stable_go'), backToStable, 'quiet'), btn(say('play_safe'), () => doPlay(true))))),
+    h('div',{id:'vs-info',hidden:true},h('div',{class:'vs-info-inner'},
+      h('button',{type:'button',class:'vs-back','aria-label':say('close'),onclick:()=>vsToggleInfo(false)},'×'),
+      h('div', { class: 'cols dashboard' },
       h('section', { class: 'panel' }, h('h2', null, say('before_play')), h('ul', { class: 'checks' }, S.checks.map(checkLine)),
         b.chosen && b.game_ok && !b.prepared && !working() && h('div', { style: 'margin-top:16px' }, btn(say('prepare_now'), async () => {
           S.engine = { state: 'preparing', stage: '' };
           draw();
           if ((await attempt('prepare')) === undefined) S.engine = { state: 'idle' };
         }))),
-      pcPanel(), lastPanel(sessions[0])),
+      pcPanel(), lastPanel(sessions[0]))))
+,
   ];
 };
+
+function fsrProviderPanel() {
+  const available = S.boot.fsr4xyz_available === true;
+  const active = available && cfg().fsr4xyz_enabled === true;
+  const heading = 'vf-heading', help = 'vf-help', missing = 'vf-missing';
+  const select = async (enabled) => {
+    if (!available || active === enabled) return;
+    const buttons = Array.from(group.children);
+    buttons.forEach(button => { button.disabled = true; });
+    try {
+      await saveAndReload(c => { c.fsr4xyz_enabled = enabled; });
+      if (S.page === 'graphics' && document.activeElement === document.body) {
+        $('vf-options')?.querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
+      }
+    } finally {
+      buttons.forEach(button => { button.disabled = false; });
+    }
+  };
+  const group = h('div', {
+    class: 'seg', id: 'vf-options', role: 'group', 'aria-labelledby': heading,
+    'aria-describedby': available ? help : help + ' ' + missing
+  },
+    h('button', { type: 'button', id: 'vf-official', 'aria-pressed': String(!active), onclick: () => select(false) },
+      say('vf_official')),
+    h('button', { type: 'button', id: 'vf-int8', 'aria-pressed': String(active), disabled: !available,
+      onclick: () => select(true) }, h('bdi', { dir: 'ltr' }, 'FSR 4 INT8'), ' \u00b7 ', say('vf_experimental')));
+  return h('section', { class: 'panel vf-provider', 'aria-labelledby': heading },
+    h('div', { class: 'opt' },
+      h('div', null, h('h2', { id: heading }, say('vf_provider')),
+        h('p', { class: 'hint', id: help }, say('vf_help')),
+        !available && h('p', { class: 'note warn-c', id: missing }, say('vf_missing'))),
+      group));
+}
 
 PAGES.graphics = async () => {
   const b = S.boot;
@@ -504,6 +545,7 @@ PAGES.graphics = async () => {
         });
         toast(say('applied'));
       }, 'primary')),
+    fsrProviderPanel(),
     panel(say('profile'), say('profile_sub'), h('div', { class: 'cards' }, cards),
       !cfg().picture && filePicture && h('p', { class: 'note', style: 'margin-top:10px' }, say('in_game_now', say(`p_${filePicture}`)))), optionPanels('graphics'))];
 };
@@ -551,7 +593,7 @@ PAGES.nvidia = async () => {
           draw();
         }, '', { disabled: !b.chosen }))),
     optionPanels('nvidia', { fg: unlockerRow }),
-    b.os !== 'linux' && panel(say('driver_profile'), say('driver_profile_sub'),
+    panel(say('driver_profile'), say('driver_profile_sub'),
       profile && h('p', { class: profile === 'ok' ? 'good' : '', style: 'margin-bottom:12px' }, say(profile === 'ok' ? 'driver_profile_is' : 'driver_profile_not')),
       profile !== 'ok' && btn(say('driver_profile_do'), async () => {
         if ((await attempt('driver_profile')) !== undefined) toast(say('driver_profile_done'));
@@ -560,7 +602,7 @@ PAGES.nvidia = async () => {
       }, profile ? 'primary' : '', { disabled: !b.chosen })),
     // Intel's XeSS is the game menu's choice only, never a row here (`options.rs`): where its files go.
     // The launcher sets no SUSPECT_XESS_PATH, so the engine looks in `xess\` beside its program.
-    panel(say('v_xess'), say('xess_note'), b.chosen && h('p', { class: 'path', style: 'margin-bottom:12px' }, [b.home, 'versions', b.chosen, 'xess'].join(b.os === 'linux' ? '/' : '\\')),
+    panel(say('v_xess'), say('xess_note'), b.chosen && h('p', { class: 'path', style: 'margin-bottom:12px' }, `${b.home}\\versions\\${b.chosen}\\xess`),
       b.chosen && btn(say('open_folder'), () => attempt('open_folder', { which: 'versions' }), 'quiet')))];
 };
 
@@ -750,62 +792,238 @@ PAGES.storage = async () => {
 
 // ---- versions ----
 
-async function checkUpdates(quiet) {
-  if (!S.boot.updates_configured) return;
-  try {
-    S.update = await call('update_check');
-    S.updateError = '';
-  } catch (e) {
-    S.updateError = errorText(e);
-    if (!quiet) toast(S.updateError, true);
+// A check never installs software. The selected engine and launcher have
+// different install paths even if their recommended versions share a tag.
+const releases = { checking: false, changing: false, pending: false, lastError: '', installing: false };
+const releaseBusy = () => releases.checking || releases.changing || releases.installing || Boolean(S.down);
+const gameBusy = () => working() || !!S.boot.busy || !!S.boot.running;
+const recommended = () => S.update?.manifest?.engines?.find(e => e.tag === S.update?.engine_tag);
+// Cache only against the specific release object. Boot, channel and installation
+// changes invalidate the quote. The backend checks the local DLLs, never the UI.
+let runtimeQuotes = new WeakMap();
+const engineInstalled = release => S.boot.engines.some(e => e.tag === release.tag);
+async function runtimeBytes(release) {
+  if (!release?.runtime || engineInstalled(release)) return 0;
+  let quote = runtimeQuotes.get(release);
+  if (!quote) {
+    quote = { extra:null };
+    runtimeQuotes.set(release,quote);
+    quote.done = call('runtime_bytes',{tag:release.tag}).then(n => {
+      if (Number.isSafeInteger(n) && n >= 0) quote.extra = n;
+    }).catch(() => { /* Keep the possible download visible even if inspection failed. */ });
   }
-  nav();
+  await quote.done;
+  return quote.extra;
 }
-
-const downPanel = () => S.down && h('div', { id: 'down', style: 'margin-top:12px' }, h('div', { class: 'spread note num' }, h('span', null, say('downloading', S.down.what)), h('span', null, `${bytes(S.down.done)} / ${bytes(S.down.total)}`)), h('div', { class: 'spread' }, h('div', { class: 'meter', style: 'flex:1' }, h('i', { style: `width:${(100 * S.down.done) / (S.down.total || 1)}%` })), btn(say('cancel'), () => attempt('cancel_download'), 'quiet')));
-
-/** The engine this launcher came out with: downloaded, checked, installed and chosen. */
-async function getEngine() {
-  if (S.down) return;
-  S.down = { what: `VIctory Suspect ${S.boot.engine_online.tag}`, done: 0, total: S.boot.engine_online.size };
-  draw();
-  const r = await attempt('engine_download');
-  S.down = null;
-  if (r !== undefined) toast(say('done'));
-  await reload();
-  await refreshChecks();
-  draw();
+const packageSize = n => n >= 2**20 && n < 2**30 ? num(n / 2**20, n % (2**20) ? 1 : 0)+' MiB' : bytes(n);
+function releaseSizeText(release) {
+  const engine = packageSize(release.size);
+  if (!release.runtime) return engine;
+  if (engineInstalled(release)) return '';
+  const extra = runtimeQuotes.get(release)?.extra;
+  if (extra == null) return say('v_libs_maybe', engine, packageSize(release.runtime.size));
+  if (extra === 0) return say('v_libs_ready', engine);
+  return packageSize(release.size+extra)+' · '+say('v_libs_split', engine, packageSize(extra));
 }
-
-PAGES.versions = async () => {
-  const b = S.boot;
-  const add = async (options) => {
-    const path = await T.dialog.open(options);
-    if (path && (await attempt('engine_add_local', { path }))) { toast(say('done')); await reload(); draw(); }
-  };
-  const get = async (name, args, what) => {
-    S.down = { what, done: 0, total: 0 };
-    draw();
-    const r = await attempt(name, args);
-    S.down = null;
-    if (r !== undefined) toast(say('done'));
+function resetReleases() {
+  runtimeQuotes = new WeakMap();
+  S.update = null;
+  S.updateError = '';
+  releases.pending = false;
+  releases.lastError = '';
+}
+function syncReleases() {
+  if (['versions', 'news'].includes(S.page) || (S.page === 'play' && !S.boot.chosen)) draw();
+  else nav();
+}
+async function checkUpdates(quiet = false) {
+  if (!S.boot.updates_configured || releaseBusy()) return;
+  const channel = cfg().channel;
+  releases.checking = true;
+  resetReleases();
+  syncReleases();
+  try {
+    const next = await call('update_check');
+    if (!Array.isArray(next?.manifest?.engines)) throw 'manifest_wrong';
+    if (cfg().channel !== channel || next.manifest.channel !== channel) throw 'manifest_changed';
+    S.update = next;
+    await runtimeBytes(recommended());
+  } catch (e) {
+    const error = String(e?.message ?? e);
+    if (error.split(':')[0] === 'channel_unpublished') releases.pending = true;
+    else {
+      S.updateError = error;
+      if (!quiet) toast(errorText(e), true);
+    }
+  } finally {
+    releases.checking = false;
+    syncReleases();
+  }
+}
+function downPanel() {
+  if (!S.down) return null;
+  const { what, done, total } = S.down;
+  const pct = total > 0 ? Math.min(100, Math.max(0, done * 100 / total)) : 0;
+  return h('div', { id: 'down', class:'vu-progress' },
+    h('div', { class:'spread note num' }, h('span', null, say('downloading', what)), h('span', null, total > 0 ? bytes(done)+' / '+bytes(total) : bytes(done))),
+    h('div', { class:'spread' },
+      h('div', { class:'meter', style:'flex:1', role:'progressbar', 'aria-label':say('downloading', what),
+        'aria-valuemin':'0', 'aria-valuemax':'100','aria-valuenow':total ? Math.round(pct) : null },
+        h('i', { style:'width:'+pct+'%' })),
+      btn(say('cancel'), () => attempt('cancel_download'), 'quiet', { disabled:total>0 && done>=total })));
+}
+function compatibleRelease(release) {
+  return !release?.min_launcher || versionAtLeast(S.boot.version, release.min_launcher.replace(/^v/, ''));
+}
+async function installRelease(method, release) {
+  if (!release || releaseBusy()) return;
+  if (gameBusy()) { toast(say('e_running'), true); return; }
+  const launcher = method === 'launcher_update';
+  const pinned = method === 'engine_download';
+  if (!launcher && !pinned && !compatibleRelease(release)) { toast(say('e_launcher_old'), true); return; }
+  const args = launcher || pinned ? {} : { tag:release.tag };
+  releases.installing = true;
+  releases.lastError = '';
+  const extra = launcher ? 0 : await runtimeBytes(release);
+  const total = extra == null || (!launcher && engineInstalled(release)) ? 0 : release.size + extra;
+  S.down = {what:(launcher ? say('v_launcher') : say('engine'))+' '+(release.tag || release.version), done:0, total};
+  draw();
+  try {
+    await call(method, args);
+    resetReleases();
     await reload();
+    await refreshChecks();
+    toast(say('done'));
+  } catch (e) {
+    const error = String(e?.message ?? e);
+    if (['manifest_changed','manifest_expired','no_release'].includes(error.split(':')[0])) resetReleases();
+    releases.lastError = error;
+    toast(errorText(e), true);
+  } finally {
+    S.down = null;
+    releases.installing = false;
     draw();
+  }
+}
+async function getEngine() {
+  if (releaseBusy() || S.boot.chosen) return;
+  if (!S.update && S.boot.updates_configured && !S.boot.engine_online) await checkUpdates(true);
+  if (releaseBusy() || S.boot.chosen) return;
+  const candidate = recommended();
+  if (candidate && compatibleRelease(candidate)) return installRelease('engine_install', candidate);
+  if (S.boot.engine_online && !candidate) return installRelease('engine_download', S.boot.engine_online);
+  go('versions');
+}
+async function switchChannel(channel) {
+  if (releaseBusy() || cfg().channel === channel) return;
+  releases.changing = true;
+  resetReleases();
+  draw();
+  try {
+    await save(c => { c.channel = channel; });
+    await reload();
+  } finally {
+    releases.changing = false;
+  }
+  if (cfg().channel === channel) await checkUpdates();
+  else draw();
+}
+function updateCard(launcher) {
+  const b=S.boot, m=S.update?.manifest;
+  const main=launcher ? m?.launcher : recommended();
+  const fallback= !launcher && !main && b.engine_online;
+  const release=main || fallback;
+  const current=launcher ? (b.label || b.version) : b.chosen;
+  const available=!!release && (launcher ? S.update.launcher_newer : (!current || !!fallback || S.update.engine_newer));
+  const incompatible=available && !launcher && !fallback && !compatibleRelease(release);
+  const restart=launcher || (available && !fallback && !!current);
+  const action=launcher ? 'launcher_update' : fallback ? 'engine_download' : restart ? 'engine_update' : 'engine_install';
+  const title=say(launcher?'v_launcher':'engine');
+  const label=say(restart ? 'v_restart' : 'v_get');
+  const tag=release?.tag || release?.version;
+  return h('section',{class:'panel vu-card'+(available ? ' vu-available' : ''), 'data-component':launcher?'launcher':'engine'},
+    h('div',{class:'spread'},h('h2',null,title),h('bdi',{class:'tag'},current || say('v_not_installed'))),
+    h('p',{class:'sub'},say(launcher?'v_launcher_only':'v_engine_only')),
+    available && h('div',{class:'vu-target'},h('bdi',null,tag),release.size>0 && (launcher || !engineInstalled(release)) &&
+      h('span',{class:'note num vu-size'},launcher ? packageSize(release.size) : releaseSizeText(release))),
+    incompatible && h('p',{class:'note'},say('e_launcher_old')),
+    available && btn(label,()=>installRelease(action,release), 'primary',
+      {disabled:releaseBusy() || gameBusy() || incompatible,'data-action':action,'aria-label':title+' · '+label}),
+    !available && m && h('p',{class:'note vu-outcome'},say(current && (launcher ? !!m.launcher :
+      m.engines.length>0 && S.update.engine_newer===false) ? 'v_up_to_date' : 'v_no_package')));
+}
+function updateControls() {
+  const b=S.boot;
+  return h('section',{class:'panel vu-hub'},
+    h('div',{class:'spread'},
+      h('div',null,h('h2',null,say('v_updates')),h('bdi',{class:'note'},'GitHub · DKSus17/Suspect')),
+      btn(say(releases.checking ? 'v_checking' : 'v_github'),()=>checkUpdates(), 'primary',
+        {id:'vu-check',disabled:releaseBusy() || !b.updates_configured})),
+    b.updates_configured && optionRow(say('v_channel'),null,h('div',{class:'seg'},
+      ['stable','experimental'].map(c=>h('button',{type:'button','aria-pressed':String(cfg().channel===c),
+        disabled:releaseBusy(),onclick:()=>switchChannel(c)},say('v_'+c))))),
+    b.preview_mode && h('p',{class:'note'},say('v_demo_updates')),
+    h('div',{'aria-live':'polite',class:'vu-result'},
+      !b.updates_configured && h('p',{class:'note'},say('v_not_configured')),
+      releases.pending && h('p',{class:'note',id:'vu-pending'},say('v_unpublished')),
+      S.updateError && h('p',{class:'badt'},errorText(S.updateError)),
+      releases.lastError && h('p',{class:'badt'},errorText(releases.lastError)),
+      gameBusy() && h('p',{class:'note'},say('e_running'))),
+    downPanel());
+}
+async function localChange(command,args) {
+  if (releaseBusy() || gameBusy()) return;
+  releases.changing = true;
+  draw();
+  try {
+    const done = await attempt(command,args);
+    if (done !== undefined) {
+      resetReleases();
+      await reload();
+      await refreshChecks();
+      if (command === 'engine_add_local') toast(say('done'));
+    }
+  } finally { releases.changing = false; draw(); }
+}
+PAGES.versions = async () => {
+  const b=S.boot;
+  const disabled = releaseBusy() || gameBusy();
+  const add=async options=>{
+    if (disabled) return;
+    const path = await T.dialog.open(options);
+    if (path) await localChange('engine_add_local',{path});
   };
-  const m = S.update?.manifest;
-  const fresh = (m?.engines || []).filter((e) => !b.engines.some((i) => i.tag === e.tag));
-  return [head('versions', btn(say('v_add_folder'), () => add({ directory: true }), 'quiet'), btn(say('v_add_zip'), () => add({ filters: [{ name: 'ZIP', extensions: ['zip'] }] }))), h('div', { class: 'stack' },
-    b.update_failed && h('div', { class: 'callout' }, say('v_failed', b.update_failed)),
-    panel(say('v_installed'), null, b.engines.length ? h('div', { class: 'tw' }, h('table', null, b.engines.map((e) => h('tr', null, h('td', null, h('b', null, e.tag), ' ', e.tag === b.chosen && h('span', { class: 'tag on' }, say('v_in_use'))), h('td', null, h('span', { class: 'tag' }, say(`v_${['signed', 'official'].includes(e.source) ? e.source : 'local'}`)), ' ', e.tag.includes('-') && h('span', { class: 'tag warn' }, say('v_prerelease'))),
-      h('td', { class: 'note' }, when(e.installed)), h('td', { class: 'r' }, e.tag !== b.chosen && btn(say('v_use'), async () => { await attempt('engine_select', { tag: e.tag }); await reload(); await refreshChecks(); draw(); }), ' ',
-        btn(say('v_remove'), async () => { if (await ask(say('v_q_remove', e.tag), { yes: say('yes_delete'), danger: true })) { await attempt('engine_remove', { tag: e.tag }); await reload(); draw(); } }, 'quiet danger')))))) : h('p', { class: 'note' }, say(b.engine_online ? 'v_none_get' : 'v_none')),
-      b.engine_online && h('div', { class: 'opt' }, h('div', null, h('div', { class: 'name' }, `VIctory Suspect ${b.engine_online.tag}`), h('div', { class: 'hint' }, bytes(b.engine_online.size))), btn(say('v_get'), getEngine, 'primary', { disabled: !!S.down })), !b.updates_configured && downPanel()),
-    panel(say('v_updates'), null, !b.updates_configured ? h('p', { class: 'note' }, say('v_not_configured')) : [
-      optionRow(say('v_channel'), null, h('div', { class: 'seg' }, ['stable', 'experimental'].map((c) => h('button', { type: 'button', 'aria-pressed': String(cfg().channel === c), onclick: async () => { await save((x) => { x.channel = c; }); S.update = null; await checkUpdates(); draw(); } }, say(`v_${c}`))))),
-      fresh.map((e) => h('div', { class: 'opt' }, h('div', null, h('div', { class: 'name' }, e.tag), h('div', { class: 'hint' }, words(e.notes) || bytes(e.size))), btn(say('v_install'), () => get('engine_install', { tag: e.tag }, e.tag), 'primary', { disabled: !!S.down }))),
-      m && !fresh.length && h('p', { class: 'note' }, say('v_up_to_date')), S.updateError && h('p', { class: 'badt' }, S.updateError), downPanel(), h('div', { style: 'margin-top:14px' }, btn(say('v_check'), async () => { await checkUpdates(); draw(); }))],
-    ),
-    h('section', { class: 'panel spread' }, h('div', null, h('h2', null, say('v_launcher')), h('p', { class: 'sub' }, S.update?.launcher_newer ? say('v_launcher_new', m.launcher.version) : say('v_launcher_now', b.version))), S.update?.launcher_newer && btn(say('v_update'), () => get('launcher_update', {}, say('v_launcher')), 'primary', { disabled: !!S.down })))];
+  const extras=(S.update?.manifest?.engines || []).filter(e=>e.tag!==S.update.engine_tag && !b.engines.some(i=>i.tag===e.tag));
+  const engineRelease=recommended();
+  // A package bundled with the launcher can be offered even without a signed channel.
+  const bundled=b.engine_online;
+  if (bundled && engineRelease && bundled.tag!==engineRelease.tag && !extras.some(e=>e.tag===bundled.tag)
+    && !b.engines.some(e=>e.tag===bundled.tag)) extras.push(bundled);
+  for (const release of [engineRelease || bundled, ...extras]) await runtimeBytes(release);
+  const localPanel=panel(say('v_installed'),null,
+    b.engines.length ? h('div',{class:'tw'},h('table',null,b.engines.map(e=>h('tr',null,
+      h('td',null,h('bdi',null,e.tag),e.tag===b.chosen && h('span',{class:'tag'},say('v_in_use'))),
+      h('td',null,h('span',{class:'tag'},say('v_'+(['signed','official'].includes(e.source)?e.source:'local'))),
+        e.tag.includes('-') && h('span',{class:'tag warn'},say('v_prerelease'))),
+      h('td',{class:'note'},when(e.installed)),
+      h('td',{class:'r'},
+        e.tag!==b.chosen && btn(say('v_use'),()=>localChange('engine_select',{tag:e.tag}),'',{disabled}),
+        btn(say('v_remove'),async()=>{
+          if(await ask(say('v_q_remove',e.tag),{yes:say('yes_delete'),danger:true})) await localChange('engine_remove',{tag:e.tag});
+        },'quiet danger',{disabled})))))) :
+      h('p',{class:'note'},say('v_not_installed')),
+    h('div',{class:'row flex vu-local'},
+      btn(say('v_add_folder'),()=>add({directory:true}),'quiet',{disabled}),
+      btn(say('v_add_zip'),()=>add({filters:[{name:'ZIP',extensions:['zip']}]}),'',{disabled})));
+  return [head('versions'),h('div',{class:'stack vu-updates'},
+    b.update_failed && h('div',{class:'callout'},say('v_failed',b.update_failed)),
+    updateControls(),
+    h('div',{class:'vu-grid'},updateCard(false),updateCard(true)),
+    extras.length>0 && panel(say('v_other_versions'),null,extras.map(e=>optionRow(
+      e.tag,!compatibleRelease(e)?say('e_launcher_old'):[releaseSizeText(e),words(e.notes)].filter(Boolean).join(' · '),
+      btn(say('v_install'),()=>installRelease(e===bundled?'engine_download':'engine_install',e),'',
+        {disabled:disabled||!compatibleRelease(e),'data-engine':e.tag})))),
+    localPanel)];
 };
 
 // ---- diagnostics ----
@@ -920,7 +1138,7 @@ PAGES.mods = async () => {
   const there = available || placed;
   const keys = [['F2', 'mk_menu'], ['F3', 'mk_clean'], ['F4', 'mk_ghost'], ['F11', 'mk_noclip'], ['F12', 'mk_first'], [say('mk_home_key'), 'mk_spooner'], ['Tab', 'mk_pin']];
   return [head('mods'), h('div', { class: 'stack' },
-    panel('Bogdy Menu', say(available ? 'mm_about' : 'mm_unavailable'), there && [
+    panel('SUSPECT Menu', say(available ? 'mm_about' : 'mm_unavailable'), there && [
       toggle('mod_menu', 'mm_switch', 'mm_switch_sub'),
       h('p', { class: 'note', style: 'margin:14px 0' }, say('mm_story')),
       h('dl', { class: 'facts', style: 'max-width:420px' }, keys.map(([key, does]) => [h('dt', null, key), h('dd', null, say(does))]))]),
@@ -948,59 +1166,30 @@ function addonsPanel() {
     h('p', { class: 'note', style: 'margin-top:12px' }, say('dlc_licence')));
 }
 
-/** Start without the launcher: a desktop shortcut with `--play` (as VODKA's launcher makes) and the same `--play` for Steam, which Linux also adds to Steam itself. */
+/** Start without the launcher: a desktop shortcut with `--play` (as VODKA's launcher makes) and the same `--play` for Steam. */
 async function quickPanel() {
-  const linux = S.boot.os === 'linux';
-  const there = !linux && await attempt('shortcut_look');
+  const there = await attempt('shortcut_look');
   const change = async (name) => {
     const done = await attempt(name);
     if (done) toast(say(`sc_${done.state}`, done.name));
     draw();
   };
-  const copy = btn(say('copy'), async () => {
-    await navigator.clipboard.writeText(S.boot.quick_command);
-    toast(say('copied'));
-  });
-  const toSteam = async () => {
-    const done = await attempt('steam_add');
-    if (done) toast(say(`sc_steam_${done.state}`));
-  };
   return panel(say('sc_title'), say('sc_sub'),
-    !linux && optionRow(say('sc_desktop'), there ? say('sc_on_desktop', there) : say('sc_desktop_sub'), there ? btn(say('sc_remove'), () => change('shortcut_remove')) : btn(say('sc_make'), () => change('shortcut_make'))),
-    optionRow(say('sc_steam'), say(linux ? 'sc_steam_sub_linux' : 'sc_steam_sub'), linux ? h('div', { class: 'row-flex' }, btn(say('sc_steam_add'), toSteam), copy) : copy),
+    optionRow(say('sc_desktop'), there ? say('sc_on_desktop', there) : say('sc_desktop_sub'), there ? btn(say('sc_remove'), () => change('shortcut_remove')) : btn(say('sc_make'), () => change('shortcut_make'))),
+    optionRow(say('sc_steam'), say('sc_steam_sub'), btn(say('copy'), async () => {
+      await navigator.clipboard.writeText(S.boot.quick_command);
+      toast(say('copied'));
+    })),
     h('p', { class: 'path', style: 'margin-top:4px' }, S.boot.quick_command),
     h('p', { class: 'note', style: 'margin-top:12px' }, say('sc_prepare_note')));
 }
-
-/** Linux: the Proton the game starts with, found automatically or a folder the player chose (`linux_proton`). */
-async function protonRow() {
-  const p = await attempt('linux_proton_look');
-  const set = async (path) => {
-    if ((await attempt('linux_proton_set', { path })) !== undefined) {
-      await reload();
-      await refreshChecks();
-      draw();
-    }
-  };
-  const choose = async () => {
-    const path = await T.dialog.open({ directory: true });
-    if (path) await set(path);
-  };
-  const control = h('div', { class: 'row-flex' }, btn(say('choose'), choose), p?.chosen && btn(say('proton_auto'), () => set(''), 'quiet'));
-  const row = optionRow(say('proton_row'), p && say(p.found ? (p.chosen ? 'proton_chosen' : 'proton_found') : 'proton_none', p.name), control, !!p?.chosen);
-  row.firstChild.append(...[p?.path && h('p', { class: 'path', style: 'margin-top:6px' }, p.path), h('div', { class: 'hint' }, say('proton_note'))].filter(Boolean));
-  return row;
-}
-
-/** Linux only: what the game's start through Proton uses. */
-PAGES.proton = async () => [head('proton'), h('div', { class: 'stack' }, panel(null, null, await protonRow(), toggle('linux_descriptor_heap', 'descriptor_heap', 'descriptor_heap_sub')))];
 
 /** The launcher's language: in Settings and, always in sight, in the side menu under Settings. */
 const languageSelect = (attrs) => h('select', { ...attrs, onchange: async (event) => {
   const code = event.target.value;
   await saveAndReload((c) => { c.lang = code; });
   titleBar();
-} }, [['', say(S.boot?.os === 'linux' ? 's_lang_system' : 's_lang_auto')], ...Object.entries(languageNames)].map(([code, name]) =>
+} }, [['', say('s_lang_auto')], ...Object.entries(languageNames)].map(([code, name]) =>
   h('option', { value: code, selected: code === (cfg().lang || ''), dir: 'auto', lang: code || lang }, name)));
 
 PAGES.settings = async () => {
@@ -1035,24 +1224,141 @@ PAGES.discord = async () => {
 
 // ---- frame ----
 
-const ORDER = ['play', 'graphics', 'nvidia', 'proton', 'performance', 'mods', 'bench', 'saves', 'storage', 'versions', 'diag', 'news', 'settings', 'discord'];
+const ORDER = ['play', 'graphics', 'nvidia', 'performance', 'mods', 'bench', 'saves', 'storage', 'versions', 'diag', 'news', 'settings', 'discord'];
+
+// Main destinations stay in the header. Each secondary destination keeps its
+// original click action, translated label and update marker.
+const vsCopy = {
+ en:['Library','Tools','Launch options'],es:['Biblioteca','Herramientas','Opciones de inicio'],
+ fr:['Bibliothèque','Outils','Options de lancement'],pt:['Biblioteca','Ferramentas','Opções de inicialização'],
+ de:['Bibliothek','Tools','Startoptionen'],it:['Libreria','Strumenti','Opzioni di avvio'],
+ ru:['Библиотека','Инструменты','Параметры запуска'],ro:['Bibliotecă','Unelte','Opțiuni de pornire'],
+ ar:['المكتبة','الأدوات','خيارات التشغيل'],tr:['Kitaplık','Araçlar','Başlatma seçenekleri'],
+ pl:['Biblioteka','Narzędzia','Opcje uruchamiania'],zh:['库','工具','启动选项'],ja:['ライブラリ','ツール','起動オプション']
+};
+const vsLabel=i=>(vsCopy[lang]||vsCopy.en)[i];
+function vsCloseMenus(except=null) {
+  for(const a of document.querySelectorAll('.vs-menu[aria-expanded=true]')) {
+    if(a===except) continue;
+    a.setAttribute('aria-expanded','false');
+    $(a.getAttribute('aria-controls')).hidden=true;
+  }
+}
+function vsToggleInfo(open){
+  const box=$('vs-info');
+  if(!box) return;
+  box.hidden=!open;
+  $('vs-status').setAttribute('aria-expanded',String(open));
+  if(open) { vsCloseMenus(); box.querySelector('.vs-back').focus({preventScroll:true}); }
+  else $('vs-status').focus({preventScroll:true});
+}
+document.addEventListener('pointerdown',e=>{
+  if(!e.target.closest('.vs-flyout')) vsCloseMenus();
+  if(e.target.id==='vs-info') vsToggleInfo(false);
+});
+document.addEventListener('focusin',e=>{if(!e.target.closest('.vs-flyout'))vsCloseMenus()});
+window.addEventListener('blur',()=>vsCloseMenus());
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'){
+    const a=document.querySelector('.vs-menu[aria-expanded=true]');
+    if(a) { vsCloseMenus();a.focus();return; }
+    if($('modal').hidden&&$('vs-info')&&!$('vs-info').hidden) vsToggleInfo(false);
+    return;
+  }
+  const drop=e.target.closest?.('.vs-flyout');
+  if(!drop||!['ArrowDown','ArrowUp','Home','End'].includes(e.key))return;
+  e.preventDefault();
+  const a=drop.querySelector('.vs-menu');
+  if(a.getAttribute('aria-expanded')!=='true') a.click();
+  const list=[...drop.querySelectorAll('[data-view]')], n=list.indexOf(e.target);
+  const index=e.key==='Home'?0:e.key==='End'?list.length-1:e.key==='ArrowDown'?(n+1)%list.length:n<=0?list.length-1:n-1;
+  list[index].focus();
+});
+function vsArrangeNav(){
+ const root=$('nav');
+ const byKey=Object.fromEntries([...root.querySelectorAll('[data-view]')].map(b=>[b.dataset.view,b]));
+ const section=(id,label,pages)=>{
+   const panel=h('div',{class:'vs-pop',id,hidden:true},pages.map(p=>byKey[p]));
+   const selected=pages.includes(S.page);
+   const button=h('button',{class:'vs-menu',type:'button','aria-controls':id,'aria-expanded':'false',
+     'data-active':String(selected),onclick:()=>{
+        const open=panel.hidden;
+        vsCloseMenus(button);
+        panel.hidden=!open;
+        button.setAttribute('aria-expanded',String(open));
+      }},h('span',null,label),h('i',{class:'vs-chevron','aria-hidden':'true'}),panel.querySelector('.dot')&&h('i',{class:'dot'}));
+   return h('div',{class:'vs-flyout'},button,panel);
+ };
+ const direct=['play','graphics','performance','mods'].map(k=>byKey[k]);
+ root.replaceChildren(...direct,section('vs-library',vsLabel(0),['saves','storage','versions','news']),
+   section('vs-tools',vsLabel(1),['nvidia','bench','diag','discord']));
+ const gear=byKey.settings.querySelector('svg');
+ gear.querySelector('path').setAttribute('d','M9.3 2.7 10 1h4l.7 2.3 2.1.9 2.2-1.1 2.8 2.8-1 2.2.9 2.1 2.1.6v3.7l-2.2.7-.9 2 1 2.2-2.8 2.8-2.2-1.1-2.1.9-.6 2h-4l-.7-2.1-2.1-.9-2.2 1-2.8-2.8 1.1-2.2-.9-2.1-2.2-.7v-3.7l2.2-.7.9-2-1-2.2L5 3l2.1 1.1zM15.8 12.4a3.8 3.8 0 1 1-7.6 0 3.8 3.8 0 1 1 7.6 0');
+ gear.setAttribute('viewBox','-1 -1 26 27');
+ $('vs-settings').replaceChildren(byKey.settings);
+ for(const b of direct) b.classList.add('vs-top');
+ document.body.classList.toggle('vs-play',S.page==='play');
+ document.documentElement.dataset.vsPage=S.page;
+ vsFit();
+}
+function vsFit(){
+ const host=$('nav');
+ if(!host||!host.childElementCount)return;
+ host.style.removeProperty('--vs-scale');
+ const space=host.clientWidth;
+ const required=host.scrollWidth;
+ if(required>space+1) host.style.setProperty('--vs-scale',String(Math.max(.61,(space-8)/required)));
+}
+window.addEventListener('resize',vsFit);
+document.fonts.ready.then(vsFit);
+function vsIcon(path,cls){
+ const svg=icon('play');svg.setAttribute('class',cls);svg.querySelector('path').setAttribute('d',path);return svg;
+}
+function vsHome(b,session){
+ const card=b.pc?.card;
+ const gpuName=card?.name?.replace(/^NVIDIA\s+(?=GeForce)/i,'')||say('c_no_nvidia');
+ const fps=session?.stats?.avg_fps??session?.summary?.real_fps;
+ const hasFPS=Number.isFinite(fps)&&fps>0;
+ const ready=b.game_ok&&b.chosen&&b.prepared&&!working()&&!S.checks.some(c=>c.level==='block');
+ const version=String(b.version||b.label||'').replace(/^v/i,'');
+ const label='v'+version;
+ return h('section',{class:'vs-home'},
+   h('div',{class:'vs-brand'},
+     h('div',{class:'vs-edition'},h('img',{src:'eye.svg',alt:''}),'NVIDIA EDITION'),
+     h('h1',{class:'vs-title'},h('img',{src:'wordmark.svg',alt:'VICTORY SUSPECT'})),
+     h('div',{class:'vs-actions'},
+       h('div',{id:'play-slot'},playButton()),
+       h('button',{type:'button',class:'vs-options',onclick:()=>go('settings')},
+         vsIcon('M2 5h10m4 0h6M2 12h3m4 0h13M2 19h12m4 0h4M16 5a2 2 0 1 1-4 0 2 2 0 0 1 4 0M9 12a2 2 0 1 1-4 0 2 2 0 0 1 4 0M18 19a2 2 0 1 1-4 0 2 2 0 0 1 4 0','vs-sliders'),
+         h('span',null,vsLabel(2))))),
+   h('footer',{class:'vs-footer'},
+     h('button',{type:'button',id:'vs-status','aria-expanded':'false','aria-controls':'vs-info',title:playText(),onclick:()=>vsToggleInfo(true)},
+       h('i',{class:'vs-led'+(ready?' live':'')}),h('span',{id:'play-text'},playText())),
+     h('button',{type:'button',class:'vs-version',title:[say('v_launcher')+' '+label,b.chosen&&say('engine')+' '+b.chosen].filter(Boolean).join(' · '),onclick:()=>go('versions')},label),
+     h('button',{type:'button',class:'vs-device',title:gpuName,onclick:()=>vsToggleInfo(true)},
+       vsIcon('M1 6h21v12H1zM3 18v2m3-2v2m4-2v2M10.5 12a3.3 3.3 0 1 1-6.6 0 3.3 3.3 0 0 1 6.6 0M19.5 12a3.3 3.3 0 1 1-6.6 0 3.3 3.3 0 0 1 6.6 0M6 13l2-2m7 2 2-2','vs-gpuchip'),h('span',null,gpuName)),
+     h('button',{type:'button',class:'vs-history',title:session?say('m_real_fps'):say('no_session_yet'),onclick:()=>{if(session)S.open=session.id;go('diag')}},
+       h('span',null,say('last_session')),h('b',null,hasFPS?num(fps,1)+' FPS':'—'),
+       vsIcon('M6 18 18 6M6 6h12v12','vs-external'))));
+}
 
 function nav() {
   const news = S.update?.manifest.news?.[0];
   const dots = { versions: S.update && (S.update.launcher_newer || S.update.manifest.engines.some((e) => !S.boot.engines.some((i) => i.tag === e.tag))), news: news && cfg().news_seen !== news.id };
   const c = S.boot.pc.card;
-  $('nav').replaceChildren(...ORDER.filter((p) => p !== 'proton' || S.boot.os === 'linux').flatMap((p) => [h('button', { type: 'button', 'data-view': p, 'aria-label': say(`nav_${p}`), title: say(`nav_${p}`), 'aria-current': p === S.page ? 'page' : null, onclick: () => go(p) }, icon(p), h('span', null, say(`nav_${p}`)), dots[p] && h('i', { class: 'dot' })),
+  $('nav').replaceChildren(...ORDER.flatMap((p) => [h('button', { type: 'button', 'data-view': p, 'aria-label': say(`nav_${p}`), title: say(`nav_${p}`), 'aria-current': p === S.page ? 'page' : null, onclick: () => go(p) }, icon(p), h('span', null, say(`nav_${p}`)), dots[p] && h('i', { class: 'dot' })),
     p === 'discord' && languageSelect({ class: 'nav-lang', 'aria-label': say('s_language'), title: say('s_language') })].filter(Boolean)),
     h('div', { class: 'gap' }), h('div', { class: 'nav-card' }, h('b', null, c ? c.name.replace('NVIDIA GeForce ', '') : say('c_no_nvidia')), c && `${say('pc_driver')} ${c.driver}`));
+  vsArrangeNav();
 }
 
 /** The window's own buttons, in the language chosen. */
 function titleBar() {
-  for (const [id, key] of [['btn-min', 'minimise'], ['btn-max', 'maximise'], ['btn-close', 'close'], ['btn-patreon', 'patreon_title']]) {
+  for (const [id, key] of [['btn-min', 'minimise'], ['btn-max', 'maximise'], ['btn-close', 'close']]) {
     $(id).title = say(key);
     $(id).setAttribute('aria-label', say(key));
   }
-  $('btn-patreon').lastElementChild.textContent = say('patreon');
+
   $('tb-version').textContent = S.boot?.version || '';
 }
 
@@ -1067,7 +1373,9 @@ async function draw(top) {
   const at = top ? 0 : main.scrollTop;
   const el = h('div', { class: 'page' }, parts);
   if (!top) el.style.animation = 'none';
+  const previous = !top && window.SuspectMotion.capture();
   main.replaceChildren(el);
+  window.SuspectMotion.mount(main, previous);
   main.scrollTop = at;
   nav();
 }
@@ -1081,10 +1389,16 @@ async function go(page) {
 }
 
 async function start() {
+  document.querySelector('.vs-mark').addEventListener('click',()=>go('play'));
+  const heroArt=new Image();
+  heroArt.src='vs-cover.png';
+  const picture=heroArt.decode().catch(()=>{});
   $('splash-text').textContent = say('loading');
   $('btn-min').addEventListener('click', () => win.minimize());
   $('btn-max').addEventListener('click', () => win.toggleMaximize());
   $('btn-close').addEventListener('click', () => win.close());
+  $('btn-x').addEventListener('click', () => attempt('open_link', { which: 'x' }));
+  $('btn-tiktok').addEventListener('click', () => attempt('open_link', { which: 'tiktok' }));
   $('btn-patreon').addEventListener('click', () => attempt('open_link', { which: 'patreon' }));
   T.event.listen('engine', async ({ payload: p }) => {
     const old = S.engine;
@@ -1111,18 +1425,25 @@ async function start() {
     S.boot = await call('boot', { again: false });
   } catch (e) {
     $('splash').classList.add('failed');
+    await attempt('ready',{failed:true});
     $('splash-text').textContent = `${say('loading_failed')}: ${e}`;
     return;
   }
   applyLanguage(cfg().lang || S.boot.windows_lang);
   titleBar();
   await go('play');
+  await Promise.race([picture,new Promise(resolve=>setTimeout(resolve,3000))]);
   $('splash').classList.add('gone');
-  attempt('ready');
+  await attempt('ready');
   // Opened by a start from a desktop shortcut or Steam: why, and the preparation it needs is started here, with its progress.
   S.quick = await attempt('quick_reason');
   if (S.quick === 'prepare_first') doPlay(false, true);
   else if (S.quick) draw();
   if (cfg().check_updates) checkUpdates(true);
 }
-start();
+start().catch(async e=>{
+  $('splash').classList.remove('gone');
+  $('splash').classList.add('failed');
+  $('splash-text').textContent=say('loading_failed',String(e));
+  await attempt('ready',{failed:true});
+});

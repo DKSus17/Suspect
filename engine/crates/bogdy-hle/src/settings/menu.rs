@@ -2218,7 +2218,7 @@ mod tests {
             assert!(on_page(&s, 1).contains(&index));
             assert!(opt.def.about.len() <= 200, "{}", opt.def.about);
             assert_eq!(opt.when(false), When::Now);
-            crate::settings::ours(opt.def.target, opt.written());
+            crate::settings::ours(opt.def, opt.written());
         }
         assert!(!nr::asked());
         assert_eq!(nr::scale(), 0.75);

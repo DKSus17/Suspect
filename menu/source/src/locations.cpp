@@ -193,6 +193,92 @@ int countIf(const std::function<bool(const Loc&)>& f) {
 }
 }  // namespace
 
+// VIctory Suspect: best-effort neighbourhood, never a user-defined label.
+// A catalogue point is not a district boundary. Omit distant and ambiguous results.
+const char* presenceDistrict(const Vector3& pos) {
+    if (!std::isfinite(pos.x) || !std::isfinite(pos.y) || (pos.x == 0 && pos.y == 0)) return nullptr;
+    const Loc* nearest = nullptr;
+    float best = 250.f * 250.f;
+    float other = best;
+    for (const Loc& l : g_locs) {
+        if (l.id.empty() || l.id[0] != 'L' || l.id.find(':') != std::string::npos) continue;
+        const Vector3 t = target(l);
+        const float dx = t.x - pos.x, dy = t.y - pos.y;
+        const float d = dx * dx + dy * dy;
+        if (d < best) {
+            if (nearest && nearest->sub != l.sub) other = best;
+            nearest = &l;
+            best = d;
+        } else if (nearest && nearest->sub != l.sub && d < other) {
+            other = d;
+        }
+    }
+    if (!nearest || other <= best * 1.21f) return nullptr;
+    static constexpr const char* known[] = {
+        "Abismo Key",
+        "Airport",
+        "Ambrosia",
+        "Balsero",
+        "Bayside",
+        "Belville",
+        "Bobcat Key",
+        "Buck Creek",
+        "Buckskin",
+        "Capri",
+        "Catalan Island",
+        "Catalan Key",
+        "Crosstown",
+        "Decor District",
+        "Downtown",
+        "Draper Island",
+        "Emerald Springs",
+        "Gloriana Key",
+        "Goose Key",
+        "Grayson",
+        "Hamlet",
+        "Kelly County",
+        "Key Lento",
+        "La Perle",
+        "Leaf Links",
+        "Leonard County",
+        "Little Cuba",
+        "Little Hardin Island",
+        "Lummox County",
+        "Mariana County",
+        "Maroon Key",
+        "Millport",
+        "Moreau",
+        "Ocean Beach",
+        "Oldby Island",
+        "Peacock Bay",
+        "Peacock Estates",
+        "Peregrine Bay",
+        "Permit Keys",
+        "Port",
+        "Port Gellhorn",
+        "Rialto Islands",
+        "Rockridge",
+        "Salton",
+        "Sharktooth Island",
+        "Shoreline",
+        "Southside",
+        "Southwind",
+        "Starfish Island",
+        "Stockyard",
+        "Tequesta",
+        "Tequesta Retreat",
+        "Vice-Dale County",
+        "Waning Sands",
+        "Washington Beach",
+        "Washington Island",
+        "Watson Bay",
+        "Wild Hog Point",
+        "Yorktown"
+    };
+    for (const char* name : known) if (nearest->sub == name) return name;
+    return nullptr;
+}
+
 void load() {
     g_locs.clear(); g_regions.clear(); g_cats.clear(); g_subs.clear();
     std::vector<std::string> lines = util::readLines(dataPath());

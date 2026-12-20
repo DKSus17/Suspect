@@ -67,25 +67,8 @@ impl Home {
     }
 }
 
-#[cfg(windows)]
 pub fn local_app_data() -> Result<PathBuf, String> {
     std::env::var_os("LOCALAPPDATA").map(PathBuf::from).filter(|p| p.is_absolute()).ok_or_else(|| "LOCALAPPDATA is not set".into())
-}
-
-#[cfg(target_os = "linux")]
-pub fn local_app_data() -> Result<PathBuf, String> {
-    crate::platform::data_home(&crate::linux::env).ok_or_else(|| "HOME is not set".into())
-}
-
-/// A path as the engine names it: Windows' own, or Wine's `Z:` form on Linux.
-#[cfg(windows)]
-pub fn engine_path(path: &Path) -> String {
-    path.display().to_string()
-}
-
-#[cfg(target_os = "linux")]
-pub fn engine_path(path: &Path) -> String {
-    crate::platform::wine_path(&path.to_string_lossy())
 }
 
 pub fn now() -> u64 {
@@ -151,6 +134,8 @@ pub struct Config {
     /// The player's own MFG Unlocker DLL (`unlocker.rs`), set only through `mfg_unlocker_set`;
     /// empty: none.
     pub mfg_unlocker: String,
+    /// User opt-in only. Never inferred from the GPU, a preset or a previous engine.
+    pub fsr4xyz_enabled: bool,
     pub skip_intro: bool,
     /// Bogdy Menu in the game (`mods.rs`): on for every player from v1.0.1 (the owner's choice),
     /// who can turn it off on the Mods page.
@@ -169,12 +154,6 @@ pub struct Config {
     pub close_to_game: bool,
     /// The versions whose saved games were copied before their first start, and news already seen.
     pub news_seen: String,
-    /// Linux: the Proton folder to start with (empty: the one linux::find_proton finds).
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub linux_proton: String,
-    /// Linux: PROTON_VKD3D_DESCRIPTOR_HEAP=1 on every start.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub linux_descriptor_heap: bool,
     /// What a later version keeps here and this one does not know: handed back as it was.
     #[serde(flatten)]
     pub later: BTreeMap<String, serde_json::Value>,
@@ -192,6 +171,7 @@ impl Default for Config {
             vram: VramChoice::default(),
             experiments: BTreeMap::new(),
             mfg_unlocker: String::new(),
+            fsr4xyz_enabled: false,
             skip_intro: true,
             mod_menu: true,
             defaults_round: DEFAULTS_ROUND,
@@ -201,8 +181,6 @@ impl Default for Config {
             check_updates: true,
             close_to_game: false,
             news_seen: String::new(),
-            linux_proton: String::new(),
-            linux_descriptor_heap: false,
             later: BTreeMap::new(),
         }
     }
@@ -365,33 +343,5 @@ mod tests {
         std::fs::write(inside.join(GAME_EXE), "x").unwrap();
         assert_eq!(game_folder_in(&s.0.root.join("pick")), Some(inside.clone()));
         assert_eq!(game_folder_in(&inside), Some(inside));
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn should_give_the_engine_wine_paths() {
-        assert_eq!(engine_path(Path::new("/tmp/x y/")), r"Z:\tmp\x y");
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn should_keep_windows_paths_as_they_are() {
-        assert_eq!(engine_path(Path::new(r"C:\Games\The Game\")), r"C:\Games\The Game\");
-    }
-
-    #[test]
-    fn should_keep_the_chosen_proton_and_write_nothing_when_there_is_none() {
-        assert!(!serde_json::to_string(&Config::default()).unwrap().contains("linux_proton"));
-        let c: Config = serde_json::from_str(r#"{"linux_proton": "/opt/proton"}"#).unwrap();
-        assert!(c.linux_proton == "/opt/proton" && c.later.is_empty());
-    }
-
-    #[test]
-    fn should_leave_the_descriptor_heap_off_and_write_it_only_when_on() {
-        assert!(!Config::default().linux_descriptor_heap);
-        assert!(!serde_json::to_string(&Config::default()).unwrap().contains("linux_descriptor_heap"));
-        let c: Config = serde_json::from_str(r#"{"linux_descriptor_heap": true}"#).unwrap();
-        assert!(c.linux_descriptor_heap && c.later.is_empty());
-        assert!(serde_json::to_string(&c).unwrap().contains(r#""linux_descriptor_heap":true"#));
     }
 }

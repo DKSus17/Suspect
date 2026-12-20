@@ -68,6 +68,18 @@ struct Opt {
     suggested: Option<(String, f64)>,
 }
 
+fn definitions() -> impl Iterator<Item = &'static Setting> {
+    SETTINGS.iter()
+}
+
+fn layer_default(def: &Setting) -> Option<&'static str> {
+    match def.key {
+        "panel_position" => Some("top-left"),
+        "overlay_opacity" => Some("80%"),
+        _ => def.target.layer_default(),
+    }
+}
+
 impl Opt {
     /// The number this run writes, if any.
     fn written(&self) -> Option<f64> {
@@ -88,7 +100,20 @@ impl Opt {
             When::Reset if matches!(self.def.target, Target::Upscaler | Target::UpscalerScale) && !bogdy_gpu::dlss::live() => {
                 When::Start("none of DLSS, FSR and XeSS is there, or no hook of the title's frame reset")
             }
+            When::Now if self.waits_for_xess() => When::Start("XeSS frame generation is chosen at startup"),
             w => w,
+        }
+    }
+
+    /// Intel's swap chain generates, so XeSS comes and goes with a start.
+    fn waits_for_xess(&self) -> bool {
+        use bogdy_gpu::dlssfg::{xess_asked, xess_presents};
+        match self.def.target {
+            Target::FrameGeneration => xess_presents() || xess_asked(),
+            Target::FrameGenerator => {
+                xess_presents() || self.wanted.is_some_and(|i| self.def.choices[i].text == "xess")
+            }
+            _ => false,
         }
     }
 
@@ -106,7 +131,7 @@ impl Opt {
             }
             Some(i) => self.def.choices[i].text.to_owned(),
             None if let Some((text, _)) = &self.suggested => format!("launcher ({text})"),
-            None if let Some(ours) = self.def.target.layer_default() => format!("default ({ours})"),
+            None if let Some(ours) = layer_default(self.def) => format!("default ({ours})"),
             None => match self.title {
                 Some(v) => format!("title ({})", self.number(v)),
                 None => "title".to_owned(),
@@ -385,16 +410,15 @@ fn carry_mouse(key: &str, value: &str) -> bool {
     saved.is_ok()
 }
 
-/// SUSPECT_PANEL_SCALE accepts either a percentage (120 or 120%) or the
-/// equivalent factor (1.2). A bare percentage is unique to this setting.
-fn parse_panel_scale_env(text: &str) -> Option<f64> {
+/// Overlay percentages accept 85, 85% and the equivalent factor 0.85.
+fn parse_panel_scale_env(text: &str, min: u32, max: u32) -> Option<f64> {
     let text = text.trim();
     if let Ok(percent) = text.parse::<f64>()
-        && (75.0..=200.0).contains(&percent)
+        && (f64::from(min)..=f64::from(max)).contains(&percent)
     {
         return Some(percent / 100.0);
     }
-    parse_scale_env(text, 0.75, 2.0)
+    parse_scale_env(text, f64::from(min) / 100.0, f64::from(max) / 100.0)
 }
 
 fn parse_scale_env(text: &str, min: f64, max: f64) -> Option<f64> {
@@ -405,6 +429,14 @@ fn parse_scale_env(text: &str, min: f64, max: f64) -> Option<f64> {
         t.parse::<f64>().ok()?
     };
     (v.is_finite() && (min..=max).contains(&v)).then_some(v)
+}
+
+fn parse_frame_rate_env(text: &str) -> Option<f64> {
+    text.trim()
+        .parse::<u32>()
+        .ok()
+        .filter(|r| (1..=1000).contains(r))
+        .map(f64::from)
 }
 
 /// The environment's value for `s`, if a variable fixes it.
@@ -435,12 +467,7 @@ fn env_named(s: &Setting, var: &str) -> Option<(String, f64)> {
             .parse::<f64>()
             .ok()
             .filter(|v| (0.33..=1.0).contains(v)),
-        Target::Field { .. } => text
-            .trim()
-            .parse::<u32>()
-            .ok()
-            .filter(|r| (1..=1000).contains(r))
-            .map(f64::from),
+        Target::Field { .. } => parse_frame_rate_env(&text),
         // One of the option's own values, by its text, or its number; off
         // also leaves the title's upscaler unhooked
         // (`bogdy_gpu::dlss::wanted`).
@@ -456,10 +483,11 @@ fn env_named(s: &Setting, var: &str) -> Option<(String, f64)> {
             t if t.eq_ignore_ascii_case("off") => Some(0.0),
             t => t.parse::<f64>().ok().filter(|v| (0.0..=1.0).contains(v)),
         },
-        // DLSS sharpening filter: rcas (0) or cas (1).
+        // Upscaler sharpening filter: rcas (0), cas (1) or nis (2).
         Target::Sharpener => match text.trim().to_ascii_lowercase().as_str() {
             "0" | "rcas" => Some(0.0),
             "1" | "cas" => Some(1.0),
+            "2" | "nis" => Some(2.0),
             _ => None,
         },
         // One of the option's own values, by its text.
@@ -511,7 +539,7 @@ fn env_named(s: &Setting, var: &str) -> Option<(String, f64)> {
         | Target::StickCurve(_) => None,
         Target::DrawScale => parse_scale_env(&text, 0.20, 1.50),
         Target::CrowdDensity | Target::TrafficDensity => parse_scale_env(&text, 0.0, 1.50),
-        Target::PanelScale => parse_panel_scale_env(&text),
+        Target::PanelScale => parse_panel_scale_env(&text, 75, 200),
         // The switch's own reader takes the text; a choice's number where
         // the text is one, else none of them (-1).
         Target::Switch(_) => Some(
@@ -526,6 +554,13 @@ fn env_named(s: &Setting, var: &str) -> Option<(String, f64)> {
     };
     match value {
         Some(v) => Some((text.trim().to_owned(), v)),
+        None if var == "SUSPECT_FRAME_RATE" => {
+            tracing::warn!(
+                "settings: ignoring {var}={text}. Use an integer from 1 to 1000 FPS. \
+                 Zero does not remove the cap. To raise it above 60 FPS, set SUSPECT_FRAME_RATE=120."
+            );
+            None
+        }
         None => {
             tracing::warn!("settings: {var}={text} is not a value this option takes, not used");
             None
@@ -535,10 +570,10 @@ fn env_named(s: &Setting, var: &str) -> Option<(String, f64)> {
 
 /// Gives the layer the value of one of its own options that takes effect
 /// while the title runs (`None`: its default); nothing for the others.
-fn ours(target: Target, value: Option<f64>) {
+fn ours(def: &Setting, value: Option<f64>) {
     use crate::modules::gameinput::sticks;
     use bogdy_gpu::reflex::{self, Mode};
-    match target {
+    match def.target {
         Target::Reflex => reflex::set(match value {
             Some(0.0) => Mode::Off,
             Some(2.0) => Mode::Boost,
@@ -591,7 +626,7 @@ fn ours(target: Target, value: Option<f64>) {
         // The switch's value for its reader (an environment variable still
         // wins there, `bogdy_core::switches::var`).
         Target::Switch(switch) => {
-            let text = value.and_then(|v| choice_text(target, v)).or(switch.default_value());
+            let text = value.and_then(|v| choice_text(def.target, v)).or(switch.default_value());
             bogdy_core::switches::set(switch.var(), text);
             match switch {
                 // (Tests keep the English texts they compare with.)
@@ -1059,7 +1094,7 @@ pub fn prepare_screen_effects(path: &Path) {
     let file = file::File::parse(text.as_deref().unwrap_or_default());
     for o in options(path, &file) {
         if matches!(o.def.target, Target::ScreenEffect(_)) {
-            ours(o.def.target, o.written());
+            ours(o.def, o.written());
         }
     }
 }
@@ -1109,11 +1144,12 @@ pub fn load(path: PathBuf) {
         keep_launcher_mode(&path, &mut file, &opts, mode);
     }
     for o in &opts {
-        ours(o.def.target, o.written());
+        ours(o.def, o.written());
         if o.def.key == "frame_rate" {
             bogdy_gpu::frame::configure_fps(o.written().map(|v| v.round() as u32));
         }
     }
+    bogdy_gpu::cardmem::observe_settings(&path, vram_choices);
     install(path, file, opts);
 }
 
@@ -1140,11 +1176,21 @@ fn keep_launcher_mode(path: &Path, file: &mut file::File, opts: &[Opt], mode: us
     println!("settings       picture mode {} (launcher) kept in the file: the menu's changes stay after a restart", m.key);
 }
 
+// Read the running choices, including environment pins and live F10 changes.
+// A saved restart-only choice must not relabel an earlier observation.
+fn vram_choices() -> Option<std::collections::BTreeMap<&'static str, String>> {
+    let lock = STATE.try_lock().ok()?;
+    let state = lock.as_ref()?;
+    Some(state.opts.iter().filter_map(|o| {
+        let value = o.written()?;
+        Some((o.def.key, o.number(value)))
+    }).collect())
+}
+
 /// The last valid file choice wins, with environment overrides taking
 /// precedence through `Opt::written` on both startup paths.
 fn options(path: &Path, file: &file::File) -> Vec<Opt> {
-    let mut opts: Vec<Opt> = SETTINGS
-        .iter()
+    let mut opts: Vec<Opt> = definitions()
         .map(|def| Opt {
             def,
             wanted: None,
@@ -1524,9 +1570,21 @@ fn draw_scale_value(opts: &[Opt]) -> Option<f64> {
         .and_then(Opt::written)
 }
 
-/// Scales un-overridden draw-distance fields (`lod_scale`, `grass_lod`,
-/// and inverse `small_cull_threshold` for `< 1.0`) from their captured base `o.title`,
-/// or restores `o.title` when `scale` is `None`.
+/// The title's `base` for `key` with the draw distance `scale` in it:
+/// `lod_scale`, `grass_lod` and, inversely and below 1.0, `small_cull_threshold`.
+fn scaled_default(key: &str, base: f64, scale: Option<f64>) -> f64 {
+    let Some(s) = scale else { return base };
+    match key {
+        "lod_scale" if base > 0.0 => (base * s).clamp(base.min(0.5), 4.0),
+        "grass_lod" if base > 0.0 => (base * s).clamp(0.10, 4.0),
+        "small_cull_threshold" if s < 1.0 && base > 0.0 => (base / s).min(4.0),
+        "small_cull_threshold" if s < 1.0 => ((1.0 - s) * 2.5).clamp(0.0, 4.0),
+        _ => base,
+    }
+}
+
+/// Puts [`scaled_default`] into the draw-distance fields without a choice of
+/// their own, or their captured base `o.title` when `scale` is `None`.
 ///
 /// # Safety
 /// `block` must be a writable settings block of [`BLOCK_SIZE`] bytes.
@@ -1538,37 +1596,7 @@ unsafe fn apply_draw_scale(block: *mut u8, opts: &[Opt], scale: Option<f64>) {
         let Some(base) = o.title else {
             continue;
         };
-        let val = match scale {
-            None => base,
-            Some(s) => match o.def.key {
-                "lod_scale" => {
-                    if base > 0.0 {
-                        (base * s).clamp(0.15, 4.0)
-                    } else {
-                        base
-                    }
-                }
-                "grass_lod" => {
-                    if base > 0.0 {
-                        (base * s).clamp(0.10, 4.0)
-                    } else {
-                        base
-                    }
-                }
-                "small_cull_threshold" => {
-                    if s < 1.0 {
-                        if base > 0.0 {
-                            (base / s).min(4.0)
-                        } else {
-                            ((1.0 - s) * 2.5).clamp(0.0, 4.0)
-                        }
-                    } else {
-                        base
-                    }
-                }
-                _ => base,
-            },
-        };
+        let val = scaled_default(o.def.key, base, scale);
         // SAFETY: `o.def.target` is a valid `Target::Field` within `BLOCK_SIZE` bytes of `block`.
         unsafe { put(block, o.def.target, val) };
     }
@@ -2408,6 +2436,33 @@ mod tests {
     }
 
     #[test]
+    fn low_draw_scale_floors_objects_but_keeps_scaling_grass_and_culling() {
+        let mut opts = options(Path::new("settings.ini"), &file::File::parse(""));
+        opts.retain(|o| is_draw_scale_controlled(o.def.key));
+        assert_eq!(opts.len(), 3);
+        for o in &mut opts {
+            o.env = None;
+            o.title = Some(if o.def.key == "small_cull_threshold" { 0.5 } else { 1.0 });
+        }
+        let mut block = vec![0u8; BLOCK_SIZE];
+        for scale in [0.2, 0.3, 0.4, 0.5, 0.7] {
+            // SAFETY: all three fields belong to this full-sized settings block.
+            unsafe { apply_draw_scale(block.as_mut_ptr(), &opts, Some(scale)) };
+            for o in &opts {
+                let expected = match o.def.key {
+                    "lod_scale" => scale.max(0.5),
+                    "grass_lod" => scale,
+                    "small_cull_threshold" => 0.5 / scale,
+                    _ => unreachable!(),
+                };
+                // SAFETY: read the same initialized fields.
+                let actual = unsafe { get(block.as_ptr(), o.def.target) }.unwrap();
+                assert!((actual - expected).abs() < 1e-6, "{} at {scale}", o.def.key);
+            }
+        }
+    }
+
+    #[test]
     fn upscaler_mode_keeps_auto_distinct_from_every_explicit_choice() {
         let read = |text: &str| {
             let mut opts = options(Path::new("settings.ini"), &file::File::parse(text));
@@ -2496,6 +2551,16 @@ mod tests {
     }
 
     #[test]
+    fn frame_rate_override_requires_an_integer_from_1_to_1000() {
+        for text in ["0", "1001", "-1", "60.5", "invalid"] {
+            assert_eq!(parse_frame_rate_env(text), None, "{text}");
+        }
+        assert_eq!(parse_frame_rate_env("1"), Some(1.0));
+        assert_eq!(parse_frame_rate_env(" 120 "), Some(120.0));
+        assert_eq!(parse_frame_rate_env("1000"), Some(1000.0));
+    }
+
+    #[test]
     fn frame_rate_uses_the_effective_setting_and_keeps_the_title_default_separate() {
         let file = file::File::parse("[picture]\nframe_rate = 30\nframe_rate = 40\nframe_rate = 45\n");
         let mut opts = options(Path::new("settings.ini"), &file);
@@ -2528,6 +2593,18 @@ mod tests {
         let haze = opts.iter_mut().find(|o| o.def.key == "heat_haze").unwrap();
         haze.env = None;
         assert_eq!(haze.written(), None);
+    }
+
+    #[test]
+    fn sharpener_accepts_nis_and_keeps_rcas_default() {
+        let def = SETTINGS.iter().find(|d| d.target == Target::Sharpener).unwrap();
+        assert_eq!(parse(def, "default"), Some(None));
+        assert_eq!(def.target.layer_default(), Some("rcas"));
+        assert_eq!(parse(def, "rcas"), Some(Some(0)));
+        assert_eq!(parse(def, "cas"), Some(Some(1)));
+        assert_eq!(parse(def, "NIS"), Some(Some(2)));
+        assert_eq!(parse(def, "2"), Some(Some(2)));
+        assert_eq!(parse(def, "3"), None);
     }
 
     #[test]
@@ -2566,10 +2643,10 @@ mod tests {
             ("120", 1.2), ("120%", 1.2), ("1.2", 1.2), (" 75 % ", 0.75),
             ("0.75", 0.75), ("200", 2.0), ("2", 2.0), ("200%", 2.0),
         ] {
-            assert_eq!(parse_panel_scale_env(text), Some(factor), "{text}");
+            assert_eq!(parse_panel_scale_env(text, 75, 200), Some(factor), "{text}");
         }
         for text in ["50", "74.99%", "200.01", "0.5", "3", "1.2%", "big", "", "NaN", "inf"] {
-            assert_eq!(parse_panel_scale_env(text), None, "{text}");
+            assert_eq!(parse_panel_scale_env(text, 75, 200), None, "{text}");
         }
     }
 
@@ -2658,7 +2735,7 @@ mod tests {
         }
         for (text, nits) in [("203", 203.0), ("80", 80.0), ("default", 150.0)] {
             let pick = parse(def, text).unwrap();
-            ours(def.target, pick.map(|i| def.choices[i].value));
+            ours(def, pick.map(|i| def.choices[i].value));
             assert_eq!(bogdy_gpu::hdr::paper_white(), nits, "{text}");
         }
     }
@@ -2767,7 +2844,7 @@ mod tests {
         let text = text.as_str();
         let file = file::File::parse(text);
         for e in file.entries() {
-            let s = SETTINGS.iter().find(|s| s.key == e.key).unwrap_or_else(|| panic!("default-settings.ini line {}: no row `{}`", e.line, e.key));
+            let s = definitions().find(|s| s.key == e.key).unwrap_or_else(|| panic!("default-settings.ini line {}: no row `{}`", e.line, e.key));
             assert!(parse(s, e.value).is_some(), "default-settings.ini line {}: {} = {}", e.line, e.key, e.value);
         }
     }
@@ -2986,7 +3063,7 @@ mod tests {
             live: false,
             applied: false,
         });
-        ours(def.target, Some(0.0));
+        ours(def, Some(0.0));
 
         let press = |action| {
             assert!(input(action, true));

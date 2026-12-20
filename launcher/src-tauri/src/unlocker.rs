@@ -74,7 +74,6 @@ pub fn set(path: &str) -> bool {
 /// Windows gives none); `None`: unsigned, or not validly signed. Offline: no revocation lookup and
 /// no retrieval but from the cache (`WinVerifyTrust`, as `verify` of the engine's
 /// `streamline.rs`).
-#[cfg(windows)]
 fn signed_by(path: &Path) -> Option<String> {
     use std::ffi::c_void;
     use std::os::windows::ffi::OsStrExt;
@@ -161,12 +160,6 @@ fn signed_by(path: &Path) -> Option<String> {
         WinVerifyTrust(std::ptr::null_mut(), &GENERIC_VERIFY_V2, &mut data);
         signer
     }
-}
-
-/// Linux has no Authenticode check: the window says the signature was not checked.
-#[cfg(target_os = "linux")]
-fn signed_by(_: &Path) -> Option<String> {
-    None
 }
 
 #[cfg(test)]

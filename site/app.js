@@ -62,7 +62,7 @@ function showSlide(index) {
   select(choices, slide);
   shot.src = choice.dataset.image;
   shot.alt = title + " screen in the VIctory Suspect launcher";
-  $("#caption").textContent = title + " · v1.0.1 preview with sample data";
+  $("#caption").textContent = title + " · v1.2.0 launcher · Sample data";
   $("#slide-num").textContent = String(slide + 1).padStart(2, "0");
   if (viewer.open) {
     large.src = choice.dataset.image;
@@ -110,7 +110,7 @@ const tips = [
 ];
 families.forEach((button, index) => button.addEventListener("click", () => {
   select(families, index);
-  all("tbody tr").forEach((row, i) => row.classList.toggle("selected", index === i));
+  all("#compatibility tbody tr").forEach((row, i) => row.classList.toggle("selected", index === i));
   $("#gpu-tip").textContent = tips[index];
 }));
 
@@ -135,3 +135,18 @@ all("[data-close]").forEach(button => button.addEventListener("click", () => but
 all("dialog").forEach(dialog => dialog.addEventListener("click", event => {
   if (event.target === dialog) dialog.close();
 }));
+
+// Language applies only to the engine comparison. Keep the rest of the site in English.
+const comparison = $("#vs-comparison");
+const comparisonLanguages = all(".vs-lang button");
+const measurements = [...comparison.querySelectorAll("[data-es]")].map(node => [node, node.textContent]);
+function setComparisonLanguage(language) {
+  const spanish = language === "es";
+  comparison.lang = spanish ? "es" : "en";
+  for (const [node, english] of measurements) {
+    node.textContent = spanish ? node.dataset.es : english;
+  }
+  select(comparisonLanguages, spanish ? 1 : 0);
+}
+comparisonLanguages.forEach(button => button.addEventListener("click", () => setComparisonLanguage(button.lang)));
+if (navigator.language.split("-")[0] === "es") setComparisonLanguage("es");

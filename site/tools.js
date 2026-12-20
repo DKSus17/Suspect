@@ -46,7 +46,7 @@ async function copyText(button, value) {
   }
 }
 
-// Selected v1.0.1 adaptive settings, assuming an unknown OS memory budget.
+// Suggested settings assume an unknown OS memory budget.
 const model = $("#model");
 const config = $("#config");
 const textOf = id => $(id).value;
@@ -99,7 +99,7 @@ function renderPlan() {
   }));
   $("#plan-note").textContent=note.join(" ");
   $("#copy-plan").onclick=()=>copyText($("#copy-plan"),[
-    "VIctory Suspect v1.0.1 · "+$("#plan-heading").textContent,
+    "VIctory Suspect · "+$("#plan-heading").textContent,
     textOf("#resolution")+" · "+memory+" GB · "+$("#device").selectedOptions[0].textContent,
     ...rows.map(row=>row.join(" — ")),...note
   ].join("\n"));
@@ -110,13 +110,15 @@ config.addEventListener("reset",()=>setTimeout(renderPlan,0));
 config.addEventListener("submit",event=>event.preventDefault());
 renderPlan();
 
-// The gallery and the walkthrough share the same five release screenshots.
+// Coordinates are percentages of each 1180 × 830 launcher screenshot.
 const hotspotData = [
-  [[38,44,"Play","Start the selected engine. On the first run, wait for shader preparation."],[58,73,"GPU details","Check the detected card and driver here before choosing a profile."]],
-  [[89,27,"Apply","Stage the suggested starting point for your GPU. You can adjust it later in F10."],[46,51,"Console profile","Series S uses less memory. Compare it with the other profiles using the same test route."]],
-  [[87,28,"Frame rate limit","Set an FPS cap here and record it with your benchmark."],[82,52,"Lighter world mode","Reduce the world detail when the CPU limits frame delivery."]],
-  [[91,14,"Add local ZIP","Select the matching engine ZIP from GitHub without extracting it."],[86,35,"Use","Switch to an installed engine. The In use label identifies the current build."]],
-  [[91,35,"Game folder","Choose the folder containing game_scarlett_master.exe."],[90,71,"Desktop shortcut","Create a shortcut to start play directly. The launcher can still appear to prepare shaders."]]
+  [[9.44,46.07,"Play","Start the selected engine. Leave the first shader preparation running until it finishes."],[23.96,46.07,"Launch options","Choose how to start this session."]],
+  [[73.67,47.86,"FSR upscaler","Official FSR is the default. The INT8 alternative is experimental."],[42.03,70.93,"Series S upscaled","Start with this profile when video memory is limited."]],
+  [[49.53,36.25,"GPU capabilities","Check which features your graphics card exposes."],[89.27,93.41,"NVIDIA DLSS","Check DLSS availability before changing the upscaler."]],
+  [[92,38.63,"Vertical sync","Synchronize frame presentation with the display."],[73.44,56.6,"Lighter world mode","Reduces world detail. Leave this off for a comparison at the same visual settings."]],
+  [[92.46,37.88,"Story mode menu","Switch the included menu on or off. Press F2 in story mode to open it."],[10.96,89.49,"Open mods folder","Review your local mods before starting the game."]],
+  [[19.82,71.79,"Add local ZIP","Select the full engine ZIP from GitHub without extracting it."],[89.18,26.70,"Check GitHub","Look for a signed update for your launcher or engine."]],
+  [[90.49,38.60,"Choose game folder","Choose the folder containing game_scarlett_master.exe."],[88.87,80.96,"Create shortcut","Start play from the desktop. The launcher can still appear to prepare shaders."]]
 ];
 const demoButtons = choices.map((choice,i)=>{
   const button = make("button",choice.querySelector("strong").textContent);
@@ -131,10 +133,10 @@ function syncDemo() {
   note.textContent="Select a numbered point to learn what the control does.";
   const spots=$("#spots");
   spots.replaceChildren();
-  const navY = slide === 0 ? [11,16,27,56,75] : [10.5,15.5,26,54,72];
+  const navX = [13.31,21.5,60.44,32.72,42.53,51.36,83.66];
   demoButtons.forEach((button,i)=>{
     const el=make("button",null,"spot-link");
-    el.style.top=navY[i]+"%";
+    el.style.left=navX[i]+"%";
     el.setAttribute("aria-label","Show "+button.textContent+" screen");
     el.onclick=()=>{showSlide(i); demoButtons[i].focus({preventScroll:true});};
     spots.append(el);
@@ -219,11 +221,19 @@ const formatDate=iso=>new Date(iso).toLocaleDateString("en-US",{month:"short",da
 const sizeOf=bytes=>bytes>=1048576?(bytes/1048576).toFixed(1)+" MiB":bytes>=1024?(bytes/1024).toFixed(1)+" KiB":bytes+" bytes";
 function fileInfo(name) {
   if (name==="VIctory-Suspect-Launcher.exe") return [0,"Windows launcher"];
-  if (name.endsWith("-licenses.zip")) return [4,"Licenses"];
-  if (name.endsWith("-source.zip")) return name.includes("-menu-") ? [3,"Menu source"] : [2,"Project source"];
-  if (name==="SHA256SUMS.txt") return [5,"Checksum list"];
-  if (/^VIctory-Suspect-v[\d.]+\.zip$/.test(name)) return [1,"Engine ZIP"];
-  return [6,"Release file"];
+  if (/^VIctory-Suspect-v[\d.]+\.zip$/.test(name)) return [1,"Full engine ZIP"];
+  if (name==="SHA256SUMS.txt") return [2,"Checksum list"];
+  if (name==="README.txt") return [3,"English instructions"];
+  if (name==="LEEME.txt") return [4,"Spanish instructions"];
+  if (name.endsWith("-licenses.zip")) return [5,"Licenses"];
+  if (name.endsWith("-fuentes.zip")) return [6,"Engine source"];
+  if (name.startsWith("VIctory-Suspect-Launcher-") && name.endsWith("-source.zip")) return [7,"Launcher source"];
+  if (name.endsWith("-source.zip")) return /(^BogdyMenu-|-menu-)/.test(name) ? [8,"Menu source"] : [6,"Project source"];
+  if (name.startsWith("VIctory-Suspect-Engine-")) return [9,"Engine component for the launcher"];
+  if (name.startsWith("VIctory-Suspect-Runtime-")) return [10,"Shared runtime for the launcher"];
+  if (name==="stable.json") return [11,"Signed update list"];
+  if (name==="stable.json.sig") return [12,"Update signature"];
+  return [13,"Release file"];
 }
 function fileRow(asset) {
   const label=fileInfo(asset.name)[1];
@@ -281,6 +291,19 @@ function showCatalog(data) {
   $("#refresh").onclick=()=>updateCounts(data);
   const latest=data.releases[0];
   const exe=latest.files.find(f=>f.name==="VIctory-Suspect-Launcher.exe");
+  const manual=latest.files.find(f=>f.name==="VIctory-Suspect-"+latest.tag+".zip");
+  if (manual) all("[data-latest-engine]").forEach(a=>a.href=manual.url);
+  // Release links must come from the public catalog, never from a planned date.
+  const current=data.releases.find(r=>r.tag==="v1.2.0");
+  if (current) {
+    $("#release-120-status").textContent=formatDate(current.published);
+    const links=$("#release-120-links");
+    links.replaceChildren(link("Release notes",repo+"/releases/tag/"+current.tag));
+    for (const [name,label] of [["VIctory-Suspect-Launcher.exe","Launcher EXE"],["VIctory-Suspect-v1.2.0.zip","Full engine ZIP"],["SHA256SUMS.txt","SHA-256"]]) {
+      const file=current.files.find(f=>f.name===name);
+      if (file) links.append(link(label,file.url));
+    }
+  }
   $(".hero .version").textContent=$("#stable").textContent=latest.tag;
   $("#install-size").textContent=sizeOf(exe.size);
   $("#published").textContent=formatDate(latest.published);

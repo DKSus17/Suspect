@@ -305,12 +305,12 @@ VIctory Suspect v1.0.1, for cards of 8 GB, from other projects of the family (ad
 - Mandy (leonida, OreoFR; GPL-3.0) d37457cb6, after larp 07e095bbc (larp#6864) and ed482da14 (larp#148)
   (GPL-3.0-or-later), as its credits say: Reflex's tick numbers drawn behind the driver's sleep, frames without a
   tick unmarked, the submission from the frame's first work behind its waits to the present's copy sent, the
-  present's markers around the swap chain's call, and their tests (`crates/bogdy-gpu/src/reflex.rs` `Placement`,
-  `Submitting`, `StartPending`, `queue_turn`, `Steps`, `submitted`, `around_present`; off unless
-  `SUSPECT_REFLEX_MARKERS=work`).
+  present's markers around the swap chain's call, and their tests (`crates/bogdy-gpu/src/reflex.rs`, as VODKA 0.8.0
+  has it). This placement is the only one now (the switch `SUSPECT_REFLEX_MARKERS` is retired).
 - Tequila (recompdev, Xmarc; GPL-3.0-or-later) 0704de8: Streamline's Reflex options with `use_markers_to_optimize`
   off while DLSS frame generation runs (`crates/bogdy-gpu/src/reflex.rs` `optimize`,
-  `crates/bogdy-gpu/src/streamline.rs` `reflex_mode`; only with `SUSPECT_REFLEX_FG_OPTIMIZE=0`, Reflex stays on).
+  `crates/bogdy-gpu/src/streamline.rs` `reflex_mode`; since VODKA 0.8.0 `use_markers_to_optimize` is off unless
+  `SUSPECT_SL_REFLEX_MARKERS_OPT=1`, and `SUSPECT_REFLEX_FG_OPTIMIZE` is retired).
 - Mandy 2.1.0 (50049d08, OreoFR; after larp-more-better v0.6.3, GPL-3.0-or-later): the two host waves of a split
   console wave meet less often around LDS (`crates/bogdy-shader/src/emit/lds_join.rs`, `SUSPECT_LDS_JOIN`, off; see
   "Ported code"). Changed here: only behind the switch, a fill no longer joins a stretch with a write of another

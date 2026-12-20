@@ -77,6 +77,15 @@ for release in data["releases"]:
     tag = release["tag"]
     if not re.fullmatch(r"v\d+\.\d+\.\d+", tag):
         raise ValueError("Invalid release tag")
+    if tag == "v1.2.0":
+        required = {
+            "VIctory-Suspect-Launcher.exe", "VIctory-Suspect-v1.2.0.zip", "SHA256SUMS.txt",
+            "VIctory-Suspect-Engine-1.2.0.zip", "VIctory-Suspect-Runtime-1.2.0.zip",
+            "stable.json", "stable.json.sig",
+        }
+        missing = required.difference(item["name"] for item in release["files"])
+        if missing:
+            raise ValueError(f"Incomplete v1.2.0 release: {sorted(missing)}")
     for item in release["files"]:
         url = "https://github.com/DKSus17/Suspect/releases/download/" + tag + "/" + quote(item["name"])
         if (item["url"] != url or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._+-]*", item["name"])

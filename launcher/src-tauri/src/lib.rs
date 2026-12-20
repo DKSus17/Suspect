@@ -11,9 +11,11 @@ mod agree;
 mod bench;
 mod cachesize;
 mod checks;
+mod component;
 mod cli;
 mod engine;
 mod frametimes;
+mod fsr4xyz;
 mod gpu;
 mod home;
 mod import;
@@ -21,22 +23,14 @@ mod logscan;
 mod mods;
 mod nvfiles;
 mod options;
-mod pipelines;
-mod platform;
-#[cfg(target_os = "linux")]
-mod linux;
-#[cfg(target_os = "linux")]
-mod pc_linux;
 mod redact;
 mod report;
 mod saves;
 mod screen;
 mod selfupdate;
+mod startup;
 mod sessions;
-#[cfg(windows)]
 mod shortcut;
-#[cfg(target_os = "linux")]
-mod steam;
 mod storage;
 #[cfg(test)]
 mod uiacl;
@@ -54,13 +48,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The version as it is shown: [`VERSION`] is the same one as tools order it.
-pub const LABEL: &str = match (
-    env!("CARGO_PKG_VERSION_PATCH").as_bytes(),
-    env!("CARGO_PKG_VERSION_PRE").as_bytes(),
-) {
-    ([b'0'], []) => concat!("v", env!("CARGO_PKG_VERSION_MAJOR"), ".", env!("CARGO_PKG_VERSION_MINOR")),
-    _ => concat!("v", env!("CARGO_PKG_VERSION")),
-};
+pub const LABEL: &str = concat!("v", env!("CARGO_PKG_VERSION"));
 /// VIctory Bogdy's site, the project this one is based on.
 const SITE: &str = "https://victorybogdy.com";
 const PATREON: &str = "https://www.patreon.com/suspectproject";
@@ -70,6 +58,7 @@ type Answer<T> = Result<T, String>;
 static PC: Mutex<Option<Pc>> = Mutex::new(None);
 /// The last manifest that passed every check, in this run of the launcher.
 static MANIFEST: Mutex<Option<update::Manifest>> = Mutex::new(None);
+static UPDATE_ACTION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn held<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -124,8 +113,6 @@ struct Boot {
     label: &'static str,
     home: String,
     windows_lang: String,
-    /// "windows" or "linux".
-    os: &'static str,
     config: Config,
     pc: Pc,
     tier: u32,
@@ -151,6 +138,7 @@ struct Boot {
     /// AMD's FidelityFX runtime (`fsr\`) is in the engine chosen: what generates the frames where
     /// NVIDIA's generation is not there.
     fsr_runtime: bool,
+    fsr4xyz_available: bool,
     /// The player's own MFG Unlocker, when one is chosen (`unlocker.rs`).
     mfg_unlocker: Option<unlocker::Unlocker>,
     /// The screen's shape and what each Ultrawide choice does at the next start.
@@ -162,8 +150,6 @@ struct Boot {
     mods: mods::State,
     /// The last session ended in a crash or a lost device.
     last_bad: Option<sessions::Session>,
-    /// Linux: that session lost the device without the descriptor heap, which is still off.
-    descriptor_heap_advice: bool,
     /// When the engine last kept settings it played well with.
     stable: Option<u64>,
     updates_configured: bool,
@@ -183,19 +169,6 @@ fn backups_dir(cfg: &Config) -> PathBuf {
     }
 }
 
-/// The start a check of the prepared shaders needs: with Proton's part, as Play has it.
-fn keyed_plan(home: &Home, cfg: &Config, pc: &gpu::Pc, extra: &Extra) -> Answer<engine::Start> {
-    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
-    let mut start = engine::plan(home, cfg, pc, extra)?;
-    #[cfg(target_os = "linux")]
-    linux::identify(cfg, &mut start);
-    Ok(start)
-}
-
-fn heap_advice(cfg: &Config, last: Option<&sessions::Session>) -> bool {
-    cfg!(target_os = "linux") && !cfg.linux_descriptor_heap && last.is_some_and(|s| platform::suggest_descriptor_heap(s.summary.device_lost, &s.settings))
-}
-
 fn boot_now(again: bool) -> Answer<Boot> {
     let home = Home::find()?;
     let config = agree::settled(&home);
@@ -203,14 +176,13 @@ fn boot_now(again: bool) -> Answer<Boot> {
     let card = pc.card.clone().unwrap_or_default();
     let effective = vram::effective_tier(card.vram_mb, card.budget_mb);
     let chosen = engine::chosen(&home, &config);
-    let start = keyed_plan(&home, &config, &pc, &Extra::default()).ok();
+    let start = engine::plan(&home, &config, &pc, &Extra::default()).ok();
     let last = sessions::load(&home).pop().filter(|s| matches!(s.outcome.as_str(), "crash" | "gpu"));
     Ok(Boot {
         version: VERSION,
         label: LABEL,
         home: home.root.display().to_string(),
         windows_lang: windows_lang().into(),
-        os: std::env::consts::OS,
         tier: vram::tier(card.vram_mb),
         effective_tier: effective,
         suggestion: vram::suggestion(&pc, config.options.get(options::RESOLUTION).map(String::as_str)),
@@ -218,7 +190,7 @@ fn boot_now(again: bool) -> Answer<Boot> {
         pictures: options::PICTURES,
         experiments: engine::EXPERIMENTS.iter().map(|e| ExperimentRow { key: e.key, values: e.values, aim: e.aim, since: e.since }).collect(),
         profiles: engine::PROFILES.iter().map(|&(key, set)| ProfileRow { key, set: set.iter().copied().collect() }).collect(),
-        engine_online: update::own_engine().filter(|r| !engine::installed(&home).iter().any(|i| i.exe_sha256.eq_ignore_ascii_case(&r.exe_sha256))),
+        engine_online: update::own_engine().filter(|r| component::offer_pinned(r, &engine::installed(&home))),
         engines: engine::installed(&home),
         prepared: start.as_ref().is_some_and(engine::prepared),
         game_ok: config.game_ok(),
@@ -227,23 +199,21 @@ fn boot_now(again: bool) -> Answer<Boot> {
         nvidia_files: chosen.as_ref().map(|c| nvfiles::state(&home.versions().join(&c.tag))),
         neural_model: chosen.as_ref().is_some_and(|c| nvfiles::neural_model(&home.versions().join(&c.tag))),
         fsr_runtime: chosen.as_ref().is_some_and(|c| engine::fsr_runtime(&home.versions().join(&c.tag))),
+        fsr4xyz_available: start.as_ref().is_some_and(|s| s.fsr4xyz)
+            || chosen.as_ref().is_some_and(|c| fsr4xyz::available(&home.versions().join(&c.tag))),
         mfg_unlocker: unlocker::look(&config.mfg_unlocker),
         screen: screen::screen(pc.width, pc.height, engine::start_size(&home, &config)),
         in_game: agree::in_game(&home, &config),
         addons: addons::look(Path::new(&config.game_dir)),
         mods: mods::state(&home, &config),
         chosen: chosen.map(|c| c.tag).unwrap_or_default(),
-        descriptor_heap_advice: heap_advice(&config, last.as_ref()),
         last_bad: last,
         stable: agree::stable_since(&home),
         updates_configured: update::configured(),
         update_failed: selfupdate::failed_version(&home.launcher()),
         cache: home.cache().display().to_string(),
         backups: backups_dir(&config).display().to_string(),
-        #[cfg(windows)]
         quick_command: std::env::current_exe().map(|e| shortcut::command(&e)).unwrap_or_default(),
-        #[cfg(target_os = "linux")]
-        quick_command: std::env::current_exe().map(|e| format!("\"{}\" --play", e.display())).unwrap_or_default(),
         config,
         pc,
     })
@@ -270,18 +240,12 @@ fn launcher_locales() {
     assert_eq!(ui_language("unknown"), None);
 }
 
-#[cfg(windows)]
 fn windows_lang() -> &'static str {
     use windows::Win32::System::Registry::HKEY_CURRENT_USER;
     gpu::reg_string(HKEY_CURRENT_USER, r"Control Panel\International", "LocaleName")
         .as_deref()
         .and_then(ui_language)
         .unwrap_or("en")
-}
-
-#[cfg(target_os = "linux")]
-fn windows_lang() -> &'static str {
-    platform::lang_of(&linux::env)
 }
 
 #[tauri::command]
@@ -307,8 +271,6 @@ async fn save_config(mut config: Config) -> Answer<Config> {
         if !config.mfg_unlocker.is_empty() {
             config.mfg_unlocker = old.mfg_unlocker.clone();
         }
-        // Chosen and cleared through `linux_proton_set` only: the window's copy may be older.
-        config.linux_proton = old.linux_proton.clone();
         config.save(&home)?;
         Ok(config)
     })
@@ -328,29 +290,6 @@ async fn mfg_unlocker_set(path: String) -> Answer<unlocker::Unlocker> {
         unlocker::look(&cfg.mfg_unlocker).ok_or_else(|| "mfg_none".into())
     })
     .await
-}
-
-/// The Proton a start uses, for the Proton page.
-#[cfg(target_os = "linux")]
-#[tauri::command]
-async fn linux_proton_look() -> Answer<linux::ProtonView> {
-    off(|| Ok(linux::proton_look(&Config::load(&Home::find()?)))).await
-}
-
-/// The player's Proton folder: "" goes back to the automatic choice.
-#[cfg(target_os = "linux")]
-#[tauri::command]
-async fn linux_proton_set(path: String) -> Answer<linux::ProtonView> {
-    off(move || linux::proton_set(&Home::find()?, &path)).await
-}
-
-/// Adds this launcher to the Steam library with `--play`, pictured with the window's own images.
-#[cfg(target_os = "linux")]
-#[tauri::command]
-async fn steam_add(app: AppHandle) -> Answer<steam::Added> {
-    let picture = |name: &str| app.asset_resolver().get(name.into()).map(|a| a.bytes).ok_or_else(|| format!("{name} is not in the launcher"));
-    let art = steam::Art { icon: include_bytes!("../icons/icon.png").to_vec(), wide: picture("coast.png")?, logo: picture("logo.png")? };
-    off(move || steam::add(&steam::accounts(&platform::home(&linux::env).ok_or("no_steam_account")?), &launcher_exe()?, &art, &steam::steam_running)).await
 }
 
 #[tauri::command]
@@ -373,11 +312,10 @@ async fn get_checks() -> Answer<Vec<checks::Check>> {
         let cfg = Config::load(&home);
         let pc = pc(true);
         let chosen = engine::chosen(&home, &cfg);
-        let start = keyed_plan(&home, &cfg, &pc, &Extra::default()).ok();
+        let start = engine::plan(&home, &cfg, &pc, &Extra::default()).ok();
         let exe = chosen.as_ref().map(|c| home.versions().join(&c.tag).join(home::ENGINE_EXE));
         let menu = mods::state(&home, &cfg);
-        #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
-        let mut out = checks::checks(&checks::Facts {
+        Ok(checks::checks(&checks::Facts {
             driver_profile: exe.filter(|_| pc.features.verdict == "ok").and_then(|e| profile_set(&e)),
             pc: &pc,
             running: engine::running_game(),
@@ -388,10 +326,7 @@ async fn get_checks() -> Answer<Vec<checks::Check>> {
             nvidia_missing: chosen.as_ref().map_or(0, |c| nvfiles::state(&home.versions().join(&c.tag)).missing.len()),
             // What an installed version brings, or what an earlier start put in place and stays.
             menu: cfg.mod_menu && (menu.available || menu.placed),
-        });
-        #[cfg(target_os = "linux")]
-        out.extend(checks::linux_checks(&linux::facts(&home, &cfg)));
-        Ok(out)
+        }))
     })
     .await
 }
@@ -401,8 +336,7 @@ async fn get_checks() -> Answer<Vec<checks::Check>> {
 /// Puts a start together with NVIDIA's files and the mod menu in their place first: a version that
 /// has none of the files yet gets those another one has, whatever way it was installed. The menu comes
 /// from the engine package of the version that plays, or of another installed one (`mods.rs`).
-#[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
-pub(crate) fn planned(home: &Home, cfg: &Config, pc: &gpu::Pc, extra: &Extra, say: &dyn Fn(Progress)) -> Answer<engine::Start> {
+pub(crate) fn planned(home: &Home, cfg: &Config, pc: &gpu::Pc, extra: &Extra) -> Answer<engine::Start> {
     if let Some(version) = engine::chosen(home, cfg) {
         nvfiles::share(home, &home.versions().join(version.tag));
     }
@@ -410,11 +344,7 @@ pub(crate) fn planned(home: &Home, cfg: &Config, pc: &gpu::Pc, extra: &Extra, sa
     if !extra.safe && engine::running_game() != "suspect" {
         mods::settle(home, cfg)?;
     }
-    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
-    let mut start = engine::plan(home, cfg, pc, extra)?;
-    #[cfg(target_os = "linux")]
-    linux::ready(home, cfg, pc, &mut start, say)?;
-    Ok(start)
+    engine::plan(home, cfg, pc, extra)
 }
 
 /// One whole run: start, wait, read and note. Used by the window, the command line and the
@@ -430,7 +360,7 @@ fn card_ok(pc: &Pc) -> Answer<()> {
 pub(crate) fn run_once(home: &Home, cfg: &Config, extra: &Extra, say: &dyn Fn(Progress)) -> Answer<sessions::Session> {
     let pc = pc(true);
     card_ok(&pc)?;
-    let start = planned(home, cfg, &pc, extra, say)?;
+    let start = planned(home, cfg, &pc, extra)?;
     let ended = engine::play(home, cfg, &pc, &start, say)?;
     sessions::record(home, &start, &ended, &pc, &extra.label)
 }
@@ -488,11 +418,7 @@ fn start_thread(app: AppHandle, work: impl FnOnce(&dyn Fn(Progress)) -> Answer<O
 pub(crate) fn needs_preparation(home: &Home, cfg: &Config, extra: &Extra) -> Answer<bool> {
     let pc = pc(true);
     card_ok(&pc)?;
-    unprepared(home, cfg, &pc, extra)
-}
-
-fn unprepared(home: &Home, cfg: &Config, pc: &gpu::Pc, extra: &Extra) -> Answer<bool> {
-    Ok(!engine::prepared(&keyed_plan(home, cfg, pc, extra)?))
+    Ok(!engine::prepared(&engine::plan(home, cfg, &pc, extra)?))
 }
 
 /// Why a `--play` without a console opened the window: "prepare_first", or what stopped the start.
@@ -510,7 +436,6 @@ fn quick_reason() -> Option<String> {
     held(&QUICK).take()
 }
 
-#[cfg(windows)]
 fn desktop(app: &AppHandle) -> Answer<PathBuf> {
     app.path().desktop_dir().map_err(|_| "no_desktop".into())
 }
@@ -519,7 +444,6 @@ fn launcher_exe() -> Answer<PathBuf> {
     std::env::current_exe().map_err(|_| "no_launcher".into())
 }
 
-#[cfg(windows)]
 #[derive(Serialize)]
 struct ShortcutDone {
     /// "created", "there", "removed" or "absent".
@@ -528,19 +452,16 @@ struct ShortcutDone {
 }
 
 /// The name of the desktop shortcut that starts this launcher with `--play`, if there is one.
-#[cfg(windows)]
 #[tauri::command]
 async fn shortcut_look(app: AppHandle) -> Answer<Option<String>> {
     off(move || Ok(shortcut::look(&desktop(&app)?, &launcher_exe()?))).await
 }
 
-#[cfg(windows)]
 #[tauri::command]
 async fn shortcut_make(app: AppHandle) -> Answer<ShortcutDone> {
     off(move || shortcut::make(&desktop(&app)?, &launcher_exe()?).map(|(made, name)| ShortcutDone { state: if made { "created" } else { "there" }, name })).await
 }
 
-#[cfg(windows)]
 #[tauri::command]
 async fn shortcut_remove(app: AppHandle) -> Answer<ShortcutDone> {
     off(move || shortcut::remove(&desktop(&app)?, &launcher_exe()?).map(|gone| ShortcutDone { state: if gone.is_some() { "removed" } else { "absent" }, name: gone.unwrap_or_default() })).await
@@ -576,7 +497,7 @@ fn prepare(app: AppHandle) -> Answer<()> {
         return Err("busy".into());
     }
     start_thread(app, move |say| {
-        let start = planned(&home, &agree::settled(&home), &pc(true), &Extra::default(), say)?;
+        let start = planned(&home, &agree::settled(&home), &pc(true), &Extra::default())?;
         engine::prepare(&home, &start, say).map(|()| None)
     });
     Ok(())
@@ -656,12 +577,7 @@ struct SessionView {
 fn session_view(s: sessions::Session) -> SessionView {
     let m = &s.summary;
     let guard = s.settings.get("vram_profile").is_none_or(|p| p != "engine");
-    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
-    let mut advice = vram::advice(m.vram_peak_mb, m.vram_budget_mb, m.shared_peak_mb, m.device_lost, m.streamline_errors, guard);
-    #[cfg(target_os = "linux")]
-    if platform::suggest_descriptor_heap(m.device_lost, &s.settings) {
-        advice.insert(0, "descriptor_heap");
-    }
+    let advice = vram::advice(m.vram_peak_mb, m.vram_budget_mb, m.shared_peak_mb, m.device_lost, m.streamline_errors, guard);
     let vram_state = vram::state(m.vram_peak_mb, m.vram_budget_mb);
     SessionView { advice, vram_state, session: s }
 }
@@ -781,21 +697,34 @@ async fn log_problems() -> Answer<Option<LogTail>> {
 struct UpdateView {
     manifest: update::Manifest,
     launcher_newer: bool,
+    engine_newer: bool,
+    engine_tag: Option<String>,
 }
 
 #[tauri::command]
 async fn update_check() -> Answer<UpdateView> {
+    let _operation = UPDATE_ACTION.try_lock().map_err(|_| "busy")?;
+    *held(&MANIFEST) = None;
     let home = Home::find()?;
     let cfg = Config::load(&home);
     let manifest = update::fetch(&home, &cfg.channel).await?;
-    let launcher_newer = launcher_newer(&manifest);
+    let launcher_newer = manifest.launcher.as_ref().is_some_and(|l| engine::version_key(&l.version) > engine::version_key(VERSION));
+    let chosen = engine::chosen(&home, &cfg);
+    let engine_tag = update::recommended(&manifest, chosen.as_ref()).map(|r| r.tag.clone());
     *held(&MANIFEST) = Some(manifest.clone());
-    Ok(UpdateView { manifest, launcher_newer })
+    Ok(UpdateView { manifest, launcher_newer, engine_newer: engine_tag.is_some(), engine_tag })
 }
 
-/// A newer launcher to install: the published one is a Windows program.
-fn launcher_newer(m: &update::Manifest) -> bool {
-    cfg!(windows) && m.launcher.as_ref().is_some_and(|l| engine::version_key(&l.version) > engine::version_key(VERSION))
+#[tauri::command]
+async fn runtime_bytes(tag: String) -> Answer<u64> {
+    off(move || {
+        let home = Home::find()?;
+        let release = component::checked_manifest(&home).ok()
+            .and_then(|m| m.engines.into_iter().find(|r| r.tag == tag))
+            .or_else(|| update::own_engine().filter(|r| r.tag == tag))
+            .ok_or("no_release")?;
+        Ok(update::runtime_bytes(&home, &release))
+    }).await
 }
 
 #[derive(Serialize, Clone)]
@@ -819,41 +748,83 @@ fn teller(app: AppHandle, what: String) -> impl Fn(u64, u64) + Sync {
 
 #[tauri::command]
 async fn engine_install(app: AppHandle, tag: String) -> Answer<engine::Installed> {
-    let home = Home::find()?;
-    let r = held(&MANIFEST).as_ref().and_then(|m| m.engines.iter().find(|e| e.tag == tag).cloned()).ok_or("no_release")?;
-    if !r.min_launcher.is_empty() && engine::version_key(&r.min_launcher) > engine::version_key(VERSION) {
-        return Err("launcher_old".into());
-    }
-    let zip = update::download(&home, &r, &teller(app, tag)).await?;
-    off(move || {
-        let i = update::install_engine(&home, &zip, &r.tag, &r.version, &r.exe_sha256, "signed")?;
-        nvfiles::share(&home, &home.versions().join(&i.tag));
-        let _ = std::fs::remove_file(zip);
-        select_in(&home, &i.tag)?;
-        Ok(i)
-    })
-    .await
+    install_component(Home::find()?, Some(tag.clone()), false, &teller(app, tag)).await
 }
 
-/// Downloads the engine this launcher came out with, checks it, installs it and chooses it.
-async fn get_own_engine(home: &Home, say: &(dyn Fn(u64, u64) + Sync)) -> Answer<engine::Installed> {
-    let r = update::own_engine().ok_or("no_release")?;
-    let zip = update::download(home, &r, say).await?;
-    let home = home.clone();
-    off(move || {
-        let i = update::install_build(&home, &zip, "official")?;
-        nvfiles::share(&home, &home.versions().join(&i.tag));
-        let _ = std::fs::remove_file(zip);
-        select_in(&home, &i.tag)?;
-        Ok(i)
-    })
-    .await
+#[tauri::command]
+async fn engine_update(app: AppHandle, tag: String) -> Answer<()> {
+    install_component(Home::find()?, Some(tag.clone()), true, &teller(app.clone(), tag)).await?;
+    app.exit(0);
+    Ok(())
 }
 
 #[tauri::command]
 async fn engine_download(app: AppHandle) -> Answer<engine::Installed> {
     let tag = update::own_engine().map(|r| r.tag).unwrap_or_default();
     get_own_engine(&Home::find()?, &teller(app, format!("VIctory Suspect {tag}"))).await
+}
+
+async fn get_own_engine(home: &Home, say: &(dyn Fn(u64, u64) + Sync)) -> Answer<engine::Installed> {
+    install_component(home.clone(), None, false, say).await
+}
+
+async fn install_component(home: Home, tag: Option<String>, restart: bool,
+    say: &(dyn Fn(u64, u64) + Sync)) -> Answer<engine::Installed> {
+    let _operation = UPDATE_ACTION.try_lock().map_err(|_| "busy")?;
+    let _guard = component::reserve(&home)?;
+    let cfg = Config::load(&home);
+    let current = engine::chosen(&home, &cfg);
+    let previous = current.as_ref().map(|i| i.tag.clone()).unwrap_or_else(|| cfg.selected.clone());
+    let (release, manifest) = if let Some(tag) = tag {
+        let m = component::checked_manifest(&home)?;
+        let r = if restart {
+            update::recommended(&m, current.as_ref()).filter(|r| r.tag == tag)
+        } else {
+            m.engines.iter().find(|r| r.tag == tag)
+        }.cloned().ok_or("no_release")?;
+        (r, Some(m))
+    } else {
+        let r = update::own_engine()
+            .filter(|r| component::offer_pinned(r, &engine::installed(&home)))
+            .ok_or("no_release")?;
+        (r, None)
+    };
+    if !release.min_launcher.is_empty() && engine::version_key(&release.min_launcher) > engine::version_key(VERSION) {
+        return Err("launcher_old".into());
+    }
+    let h = home.clone();
+    let r = release.clone();
+    let installed = off(move || component::matching_install(&h, &r)).await?;
+    let file = if installed.is_none() {
+        Some(update::engine_package(&home, &release, say).await?)
+    } else {
+        None
+    };
+    off(move || {
+        let _hold_until_restarted = _guard;
+        component::idle()?;
+        let current = Config::load(&home);
+        if current.selected != cfg.selected { return Err("manifest_changed".into()); }
+        if let Some(m) = &manifest { update::current(&home, m, &current.channel)?; }
+        let i = match installed {
+            Some(i) => i,
+            None => {
+                let package = file.ok_or("no_release")?;
+                let source = if manifest.is_some() { "signed" } else { "official" };
+                let i = update::install_package(&home, &package, &release, source)?;
+                package.cleanup();
+                i
+            }
+        };
+        component::check_install(&home, &i)?;
+        component::idle()?;
+        if restart {
+            component::select_and_restart(&home, &previous, &i.tag, || component::restart_same(&home))?;
+        } else {
+            select_in(&home, &i.tag)?;
+        }
+        Ok(i)
+    }).await
 }
 
 fn select_in(home: &Home, tag: &str) -> Answer<()> {
@@ -868,13 +839,18 @@ fn select_in(home: &Home, tag: &str) -> Answer<()> {
 /// Chooses the version to play; going back to an earlier one is the same thing.
 #[tauri::command]
 async fn engine_select(tag: String) -> Answer<()> {
-    off(move || select_in(&Home::find()?, &tag)).await
+    off(move || {
+        let home = Home::find()?;
+        let _guard = component::reserve(&home)?;
+        select_in(&home, &tag)
+    }).await
 }
 
 #[tauri::command]
 async fn engine_add_local(path: String) -> Answer<engine::Installed> {
     off(move || {
         let home = Home::find()?;
+        let _guard = component::reserve(&home)?;
         let i = update::install_local(&home, Path::new(&path))?;
         nvfiles::share(&home, &home.versions().join(&i.tag));
         select_in(&home, &i.tag)?;
@@ -886,10 +862,9 @@ async fn engine_add_local(path: String) -> Answer<engine::Installed> {
 #[tauri::command]
 async fn engine_remove(tag: String) -> Answer<()> {
     off(move || {
-        if engine::busy() || engine::running_game() == "suspect" {
-            return Err("running".into());
-        }
-        update::remove_engine(&Home::find()?, &tag)
+        let home = Home::find()?;
+        let _guard = component::reserve(&home)?;
+        update::remove_engine(&home, &tag)
     })
     .await
 }
@@ -901,22 +876,20 @@ fn cancel_download() {
 
 #[tauri::command]
 async fn launcher_update(app: AppHandle) -> Answer<()> {
+    let _operation = UPDATE_ACTION.try_lock().map_err(|_| "busy")?;
     let home = Home::find()?;
-    let r = held(&MANIFEST).as_ref().filter(|m| launcher_newer(m)).and_then(|m| m.launcher.clone()).ok_or("no_release")?;
+    let guard = component::reserve(&home)?;
+    let m = component::checked_manifest(&home)?;
+    let r = m.launcher.clone().ok_or("no_release")?;
+    if engine::version_key(&r.version) <= engine::version_key(VERSION) {
+        return Err("no_release".into());
+    }
     let file = update::download(&home, &r, &teller(app.clone(), "launcher".into())).await?;
     off(move || {
-        let program = std::env::current_exe().map_err(|e| e.to_string())?;
-        let new = selfupdate::new_of(&program);
-        std::fs::copy(&file, &new).map_err(|e| e.to_string())?;
-        if update::sha256_file(&new)? != r.sha256.to_ascii_lowercase() {
-            let _ = std::fs::remove_file(&new);
-            return Err("download_wrong".into());
-        }
-        selfupdate::swap(&program, &new)?;
-        let _ = std::fs::remove_file(file);
-        selfupdate::start_and_watch(&program, &home.launcher(), &r.version, std::time::Duration::from_secs(30), || std::process::Command::new(&program).spawn())
-    })
-    .await?;
+        let _guard = guard;
+        update::current(&home, &m, &Config::load(&home).channel)?;
+        component::replace_launcher(&home, &r, &file)
+    }).await?;
     app.exit(0);
     Ok(())
 }
@@ -937,7 +910,6 @@ async fn nvidia_files_add(path: String) -> Answer<nvfiles::State> {
 
 /// The engine's own `nvprofile` as administrator: one value of the driver's profile for the
 /// engine's program alone. Only when the player presses the button; Windows asks them.
-#[cfg(windows)]
 #[tauri::command]
 async fn driver_profile() -> Answer<()> {
     off(|| {
@@ -948,13 +920,6 @@ async fn driver_profile() -> Answer<()> {
     .await
 }
 
-#[cfg(target_os = "linux")]
-#[tauri::command]
-async fn driver_profile() -> Answer<()> {
-    Err("profile_not_here".into())
-}
-
-#[cfg(windows)]
 fn elevated(exe: &Path, args: &str) -> Answer<()> {
     use windows::core::{w, HSTRING, PCWSTR};
     use windows::Win32::Foundation::CloseHandle;
@@ -1042,7 +1007,7 @@ async fn storage_do(what: String, path: String) -> Answer<String> {
             "backup" => storage::backup(&home.root, &backups, "").map(shown),
             "restore" => storage::restore(&home.root, Path::new(&path), &backups).map(shown),
             "delete_cache" => storage::delete_cache(&home.root, "engine").map(|n| n.to_string()),
-            "purge_driver" => storage::purge(&home.root, &storage::driver_caches_root()?, true).map(|n| n.to_string()),
+            "purge_driver" => storage::purge(&home.root, &home::local_app_data()?, true).map(|n| n.to_string()),
             "cache_folder" => cachesize::choose_cache(&home.root, Some(Path::new(&path))).map(|()| home.cache().display().to_string()),
             "cache_default" => cachesize::choose_cache(&home.root, None).map(|()| home.cache().display().to_string()),
             _ => Err("unknown".into()),
@@ -1080,6 +1045,8 @@ fn link(which: &str) -> Option<String> {
     let named = |k: &str| held(&MANIFEST).as_ref().and_then(|m| m.links.get(k).cloned());
     match which {
         "site" => Some(SITE.into()),
+        "x" => Some("https://x.com/DKSuspect".into()),
+        "tiktok" => Some("https://www.tiktok.com/@dksuspect".into()),
         "patreon" => Some(PATREON.into()),
         "streamline" => Some(nvfiles::SDK_PAGE.into()),
         "discord" => named("discord").filter(|u| u.starts_with("https://discord.gg/") || u.starts_with("https://discord.com/invite/")),
@@ -1088,9 +1055,19 @@ fn link(which: &str) -> Option<String> {
 }
 
 #[test]
+fn suspect_official_social_links() {
+    assert_eq!(link("x").as_deref(), Some("https://x.com/DKSuspect"));
+    assert_eq!(link("tiktok").as_deref(), Some("https://www.tiktok.com/@dksuspect"));
+    assert_eq!(link("patreon").as_deref(), Some("https://www.patreon.com/suspectproject"));
+    for key in ["X", "tikTok", "https://x.com/DKSuspect", "tiktok?to=elsewhere", "patreon/"] {
+        assert!(link(key).is_none());
+    }
+}
+
+#[test]
 fn links_are_fixed_https_addresses() {
     assert_eq!(link("streamline").as_deref(), Some("https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16"));
-    for which in ["site", "patreon", "streamline"] {
+    for which in ["site", "patreon", "x", "tiktok", "streamline"] {
         assert!(link(which).is_some_and(|u| u.starts_with("https://")), "{which}");
     }
     for which in ["", "Streamline", "https://example.com", "file:///C:/Windows"] {
@@ -1154,7 +1131,10 @@ fn open_folder(which: String) -> Answer<()> {
 
 /// The window drew its first page: this version works, the one before may go.
 #[tauri::command]
-fn ready() {
+async fn ready(window: tauri::WebviewWindow, failed: Option<bool>) {
+    if !startup::ready(&window, failed.unwrap_or(false)).await {
+        return;
+    }
     static ONCE: OnceLock<()> = OnceLock::new();
     ONCE.get_or_init(|| {
         if let Ok(home) = Home::find() {
@@ -1170,6 +1150,8 @@ pub fn run() {
     }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .setup(startup::setup)
+        .on_window_event(startup::window_event)
         .invoke_handler(tauri::generate_handler![
             boot,
             save_config,
@@ -1191,8 +1173,10 @@ pub fn run() {
             report_text,
             report_make,
             log_problems,
+            runtime_bytes,
             update_check,
             engine_install,
+            engine_update,
             engine_select,
             engine_add_local,
             engine_remove,
@@ -1212,70 +1196,11 @@ pub fn run() {
             open_link,
             open_folder,
             quick_reason,
-            #[cfg(windows)]
             shortcut_look,
-            #[cfg(windows)]
             shortcut_make,
-            #[cfg(windows)]
             shortcut_remove,
-            #[cfg(target_os = "linux")]
-            linux_proton_look,
-            #[cfg(target_os = "linux")]
-            linux_proton_set,
-            #[cfg(target_os = "linux")]
-            steam_add,
             ready
         ])
         .run(tauri::generate_context!())
         .expect("the launcher window");
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn should_never_offer_the_windows_launcher_on_linux() {
-        let m = update::Manifest { launcher: Some(update::Release { version: "99.0.0".into(), ..Default::default() }), ..Default::default() };
-        assert_eq!(launcher_newer(&m), cfg!(windows));
-        assert!(!launcher_newer(&update::Manifest::default()));
-    }
-
-    #[test]
-    fn should_advise_the_descriptor_heap_on_the_play_page_after_a_lost_device_without_it() {
-        let lost = sessions::Session { outcome: "gpu".into(), summary: logscan::Summary { device_lost: true, ..Default::default() }, ..Default::default() };
-        let off = Config::default();
-        assert_eq!(heap_advice(&off, Some(&lost)), cfg!(target_os = "linux"));
-        assert!(!heap_advice(&Config { linux_descriptor_heap: true, ..Config::default() }, Some(&lost)), "turned on since");
-        let with = sessions::Session { settings: [("PROTON_VKD3D_DESCRIPTOR_HEAP".to_string(), "1".to_string())].into(), ..lost.clone() };
-        assert!(!heap_advice(&off, Some(&with)), "lost with it on");
-        let crash = sessions::Session { outcome: "crash".into(), ..Default::default() };
-        assert!(!heap_advice(&off, Some(&crash)) && !heap_advice(&off, None));
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn should_play_from_a_shortcut_without_the_window_what_play_prepared() {
-        use std::os::unix::fs::PermissionsExt;
-        let s = home::scratch::Scratch::new("quick-prepared");
-        let (version, game, tool) = (s.0.versions().join("v1.0.0-alpha.1"), s.0.root.join("game"), s.0.root.join("GE-Proton11-19"));
-        for d in [&version, &game, &tool] {
-            std::fs::create_dir_all(d).unwrap();
-        }
-        std::fs::write(version.join(home::ENGINE_EXE), "x").unwrap();
-        std::fs::write(game.join(home::GAME_EXE), "x").unwrap();
-        std::fs::write(tool.join("proton"), "#!/bin/sh\n").unwrap();
-        std::fs::set_permissions(tool.join("proton"), std::fs::Permissions::from_mode(0o755)).unwrap();
-        std::fs::write(tool.join("version"), "1797275376 GE-Proton11-19\n").unwrap();
-        let cfg = Config { game_dir: game.display().to_string(), linux_proton: tool.display().to_string(), ..Config::default() };
-        let card = gpu::Card { name: "NVIDIA GeForce".into(), vendor: gpu::NVIDIA, arch: gpu::Arch::Ampere, vram_mb: 8018, feature_level_12: true, mesh_shaders: true, ray_tracing: 11, ..Default::default() };
-        let pc = gpu::Pc { features: gpu::features(Some(&card), Some(true)), card: Some(card), height: 1080, ..Default::default() };
-        let extra = Extra::default();
-        assert!(unprepared(&s.0, &cfg, &pc, &extra).unwrap());
-        // Play marks the start with Proton's part (`linux::ready`).
-        let mut played = engine::plan(&s.0, &cfg, &pc, &extra).unwrap();
-        linux::identify(&cfg, &mut played).unwrap();
-        engine::mark_prepared(&played).unwrap();
-        assert!(!unprepared(&s.0, &cfg, &pc, &extra).unwrap());
-    }
 }

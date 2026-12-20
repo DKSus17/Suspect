@@ -1,3 +1,2 @@
-# VIctory Suspect: Ed25519 public keys (64 hex digits, one a line) that sign the update manifests.
-# Made by the publisher; the private key never goes in this repository.
-# While there is none, the launcher says that updates are not configured and downloads nothing.
+# SUSPECT update verification keys. No private material here.
+70f10669608fa983a493504bb2ab3bca3e06eabfff1b73509132df6d29eeb1c1

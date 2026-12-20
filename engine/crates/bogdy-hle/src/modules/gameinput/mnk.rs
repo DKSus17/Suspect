@@ -381,6 +381,20 @@ pub enum PromptMode {
 impl PromptMode {
     pub(crate) const ALL: [Self; 4] = [Self::Auto, Self::Keys, Self::Xbox, Self::PlayStation];
 
+    /// Only a recognized override takes precedence over bindings.ini.
+    pub fn from_env() -> Option<Self> {
+        std::env::var("SUSPECT_PROMPTS").ok().as_deref().and_then(Self::parse_env)
+    }
+
+    fn parse_env(s: &str) -> Option<Self> {
+        let value = s.trim();
+        if ["0", "off", "none"].iter().any(|alias| value.eq_ignore_ascii_case(alias)) {
+            Some(Self::Xbox)
+        } else {
+            Self::parse(value)
+        }
+    }
+
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Auto => "auto",
@@ -399,6 +413,24 @@ impl PromptMode {
             _ => return None,
         })
     }
+}
+
+#[test]
+fn prompt_overrides_preserve_aliases_and_unknown_values_fall_through() {
+    use PromptMode::*;
+    for (values, mode) in [
+        (&[" auto "][..], Auto),
+        (&["keys", "keycaps", "Keyboard", "kb"], Keys),
+        (&["xbox", "0", " OFF ", "none"], Xbox),
+        (&["playstation", "ps", "DualSense"], PlayStation),
+    ] {
+        for value in values {
+            assert_eq!(PromptMode::parse_env(value), Some(mode));
+        }
+    }
+    assert_eq!(PromptMode::parse_env("unknown"), None);
+    assert_eq!(PromptMode::parse_env(""), None);
+    assert_eq!(PromptMode::parse("off"), None);
 }
 
 /// Vehicle controls settings (`crate::vehicle`), from `bindings.ini`:
@@ -446,7 +478,7 @@ impl Default for NativeActionSettings {
     }
 }
 
-/// Metadata for each live-rebindable control shown in `F10 -> Controls`.
+/// Metadata for each live-rebindable control shown in `F10 -> Key bindings`.
 #[derive(Clone, Copy)]
 pub(crate) struct ControlMeta {
     pub key: &'static str,
@@ -502,7 +534,7 @@ pub(crate) const CONTROLS: &[ControlMeta] = &[
 pub(crate) const DEFAULT_AIM_SENSITIVITY: f32 = 0.0015;
 
 const DEFAULT_BINDINGS_INI: &str = "\
-# Save to reload bindings while playing, or use F10 -> Controls.
+# Save to reload bindings while playing, or use F10 -> Key bindings.
 # Restart to change Enabled, NativeAim, MenuMouse or prompt icons.
 # Live hotkeys: F5 = on-foot mode, F6 = cursor lock, F8 = auto-center, [/] = AimSensitivity
 Sensitivity = 0.135
@@ -1245,6 +1277,8 @@ struct LiveStore {
     // Serialize writers separately. Polls refreshing their snapshot never wait on file I/O.
     raw_text: Mutex<String>,
     bindings: Mutex<Arc<Bindings>>,
+    /// As loaded: what the parts read only at startup run with.
+    started: Arc<Bindings>,
 }
 
 /// Resolves an existing `bindings.ini` (env override -> package root -> exe dir ->
@@ -1369,10 +1403,12 @@ fn store() -> Option<&'static LiveStore> {
                         "mouse and keyboard: on, as bindings.ini binds them"
                     );
                     watch_bindings();
+                    let started = Arc::new(b);
                     Some(LiveStore {
                         path,
                         raw_text: Mutex::new(raw_text),
-                        bindings: Mutex::new(Arc::new(b)),
+                        bindings: Mutex::new(started.clone()),
+                        started,
                     })
                 }
                 Err(e) => {
@@ -1558,6 +1594,11 @@ pub fn prompts_at_start(env: Option<&str>, env_auto_wins: bool, saved: impl FnOn
         // "auto", unset or unknown: the saved choice.
         _ => saved(),
     }
+}
+
+/// The icon style and the auto-center mode this run started with.
+pub(crate) fn started_with() -> Option<(PromptMode, AutoCenterMode)> {
+    store().map(|live| (live.started.prompts, live.started.vehicle.auto_center))
 }
 
 pub(crate) fn set_prompt_mode(mode: PromptMode) -> Result<PathBuf, String> {
@@ -1876,8 +1917,20 @@ pub(crate) fn set_binding(control_key: &str, vk: Option<u8>) -> Result<PathBuf, 
     mutate_key(control_key, aliases, &val)
 }
 
+/// Puts one control back to its default keys, which may be several.
+pub(crate) fn reset_binding(meta: &ControlMeta) -> Result<PathBuf, String> {
+    mutate_key(meta.key, meta.aliases, meta.default_text)
+}
+
 pub(crate) fn reset_defaults() -> Result<PathBuf, String> {
-    save_edit(|_| Ok(DEFAULT_BINDINGS_INI.to_owned()))
+    save_edit(|text| {
+        // SUSPECT_PROMPTS only covers the saved icon style for this run.
+        if PromptMode::from_env().is_some() {
+            let saved = parse_bindings(text, true)?.prompts;
+            return Ok(upsert_ini_key(DEFAULT_BINDINGS_INI, "Prompts", &[], saved.as_str()));
+        }
+        Ok(DEFAULT_BINDINGS_INI.to_owned())
+    })
 }
 
 /// The cursor is hidden: mouse and keyboard on, F10 closed, not unlocked via F6,

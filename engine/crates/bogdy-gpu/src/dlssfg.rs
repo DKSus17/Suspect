@@ -89,11 +89,16 @@ use windows::Win32::Graphics::Direct3D12::{
     ID3D12GraphicsCommandList, ID3D12QueryHeap, ID3D12Resource,
 };
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_SAMPLE_DESC};
-use windows::Win32::Graphics::Dxgi::IDXGISwapChain3;
+use windows::Win32::Graphics::Dxgi::{DXGI_ERROR_DEVICE_REMOVED, IDXGISwapChain3};
 use windows::core::Interface;
 
 use crate::host::{Host, HostList, transition};
 use crate::object::This;
+
+mod live;
+pub use live::{Backend, Blocked, Cap, DlssStack, Live, live};
+pub(crate) use live::OBSERVED;
+use live::Refusal;
 
 /// The most frames generated to one of the title's (a 4x rate).
 const MOST_GENERATED: u32 = 3;
@@ -168,7 +173,7 @@ static ASKED_GENERATOR: AtomicU32 = AtomicU32::new(0);
 
 /// [`prepare`]'s findings by generator: the most frames it generates to one
 /// of the title's, or why it is not there.
-static OFFERED: [OnceLock<Result<u32, String>>; 2] = [OnceLock::new(), OnceLock::new()];
+static OFFERED: [OnceLock<Result<u32, Refusal>>; 2] = [OnceLock::new(), OnceLock::new()];
 
 /// The versions of FSR frame generation AMD's runtime offers on the card,
 /// newest first; and the one it runs for the last context made.
@@ -316,8 +321,7 @@ fn offered_by(generator: Generator) -> Result<u32, String> {
     }
     OFFERED[generator.index()]
         .get()
-        .cloned()
-        .unwrap_or_else(|| Err(NO_UPSCALER.to_owned()))
+        .map_or_else(|| Err(NO_UPSCALER.to_owned()), |found| found.clone().map_err(|refusal| refusal.why))
         .map(|most| most_now(generator, most))
 }
 
@@ -327,6 +331,10 @@ fn offered_by(generator: Generator) -> Result<u32, String> {
 /// know. Only ever raised ([`raise_most`]), while an explicit driver step-down
 /// cap (`streamline::stepped_down_max`) acts as a hard ceiling.
 static DLSS_MOST: AtomicU32 = AtomicU32::new(0);
+
+/// [`DLSS_MOST`] was said with frames generated, so it is the card's answer
+/// and not the 1 Streamline can say before it has started.
+static DLSS_MOST_SETTLED: AtomicBool = AtomicBool::new(false);
 
 /// Takes `most`, a count Streamline just said, into `known` only where it
 /// is more: a transient 1 (or 0) on resume or on a first poll never lowers
@@ -358,6 +366,11 @@ fn most_for(generator: Generator, offered: u32, said: u32) -> u32 {
 /// The generator that generates on this PC ([`pick`]).
 fn chosen() -> Generator {
     pick(ASKED_GENERATOR.load(Relaxed), can(Generator::Dlss), can(Generator::Fsr), crate::xefg::failed())
+}
+
+/// The generator Auto would choose, even while a specific one is requested.
+pub fn default_generator() -> Generator {
+    pick(0, can(Generator::Dlss), can(Generator::Fsr), crate::xefg::failed())
 }
 
 /// The generator for this PC: the one named (`asked`: 1 DLSS, 2 FSR) where
@@ -478,6 +491,11 @@ pub fn xess_presents() -> bool {
 /// (its libraries, or the card): FSR's generates in its place.
 pub fn xess_failed() -> bool {
     crate::xefg::failed()
+}
+
+/// XeSS is the generator asked for, whether or not it could start.
+pub fn xess_asked() -> bool {
+    ASKED_GENERATOR.load(Relaxed) == 3
 }
 
 fn unavailable_status(why: &str) -> String {
@@ -712,9 +730,23 @@ pub(crate) fn fsr_shown_by_us() -> bool {
 
 /// Whether DLSS Frame Generation through Streamline is currently requested.
 pub(crate) fn dlss_wanted() -> bool {
-    !crate::xefg::on() && {
-        let (generator, count) = wanted();
-        generator == Generator::Dlss && count != 0
+    dlss_wanted_count() != 0
+}
+
+/// Whether FSR frame generation is asked for and can run, also before the
+/// present that starts it.
+pub(crate) fn fsr_wanted() -> bool {
+    selected(wanted()) == Some(Generator::Fsr)
+}
+
+/// Requested DLSS frames per real frame, limited to what the runtime offers.
+pub(crate) fn dlss_wanted_count() -> u32 {
+    if crate::xefg::on() {
+        return 0;
+    }
+    match wanted() {
+        (Generator::Dlss, count) => count,
+        (Generator::Fsr, _) => 0,
     }
 }
 
@@ -787,7 +819,7 @@ pub fn prepare() -> Vec<String> {
                     Generator::Fsr => format!("; versions {}", FSR_VERSIONS.get().map_or(String::new(), |v| v.join(", "))),
                 }
             ),
-            Err(why) => format!("frame generation by {name} not there: {why}"),
+            Err(refusal) => format!("frame generation by {name} not there: {}", refusal.why),
         });
     }
     let ((generator, start), asked) = (wanted(), asked());
@@ -806,12 +838,13 @@ pub fn prepare() -> Vec<String> {
 /// The most frames DLSS generates to one of the title's, or why it is not
 /// there: Streamline with its frame generation, which it loads only on a
 /// card and driver that support it.
-fn available_dlss() -> Result<u32, String> {
+fn available_dlss() -> Result<u32, Refusal> {
     if !crate::streamline::active() {
-        return Err(crate::streamline::status().unwrap_or_else(|| "Streamline is not set up".to_owned()));
+        let why = crate::streamline::status().unwrap_or_else(|| "Streamline is not set up".to_owned());
+        return Err(Refusal { blocked: live::dlss_blocked(), why });
     }
     if CAMERA_SOURCE.get().is_none() {
-        return Err(NO_CAMERA_HOOK.to_owned());
+        return Err(Refusal { blocked: Blocked::GameBuild, why: NO_CAMERA_HOOK.to_owned() });
     }
     // The MFG Unlocker (the player's own DLL, `SUSPECT_MFG_UNLOCKER`) generates
     // past what Streamline reports for the card (#198): up to 6x on NVIDIA,
@@ -826,14 +859,20 @@ fn available_dlss() -> Result<u32, String> {
 
 /// The most frames FSR generates to one of the title's, or why it is not
 /// there: AMD's runtime, and a version of its frame generation for the card.
-fn available_fsr() -> Result<u32, String> {
-    crate::ffx::prepare().map_err(|why| format!("the FidelityFX runtime is not there: {why}"))?;
+fn available_fsr() -> Result<u32, Refusal> {
+    crate::ffx::prepare().map_err(|why| Refusal {
+        blocked: Blocked::NotInstalled,
+        why: format!("AMD's FidelityFX runtime is not there: {why}"),
+    })?;
     if CAMERA_SOURCE.get().is_none() {
-        return Err(NO_CAMERA_HOOK.to_owned());
+        return Err(Refusal { blocked: Blocked::GameBuild, why: NO_CAMERA_HOOK.to_owned() });
     }
     let versions: Vec<String> = crate::ffx::versions(crate::ffx::CREATE_FRAMEGENERATION).into_iter().map(|(_, name)| name).collect();
     if versions.is_empty() {
-        return Err("the FidelityFX runtime offers no frame generation on this card".to_owned());
+        return Err(Refusal {
+            blocked: Blocked::Unsupported("FSR frame generation is not supported on this GPU."),
+            why: "AMD's FidelityFX runtime offers no frame generation on this card".to_owned(),
+        });
     }
     let _ = FSR_VERSIONS.set(versions);
     Ok(FSR_MOST)
@@ -2015,12 +2054,20 @@ impl Presenting {
     fn reap(&mut self) -> u64 {
         let value = self.observe();
         let Some(done) = completion(value) else {
-            crate::host::fail(format_args!("{:?} reap: device removed, sent {}, observed {value}", self.owner, self.sent));
+            crate::host::fail_hr(DXGI_ERROR_DEVICE_REMOVED, format_args!(
+                "{:?} reap: device removed, sent {}, observed {value}", self.owner, self.sent
+            ));
         };
         if self.owner == Generator::Dlss {
             crate::framewarp::finish_private(&self.fence, done.0);
         }
         retire_completed(&mut self.retiring, done);
+        if self.owner == Generator::Dlss {
+            crate::framewarp::trim_disabled();
+            if !crate::framewarp::active() {
+                self.warp_field = None;
+            }
+        }
         done.0
     }
 
@@ -2097,15 +2144,15 @@ impl Presenting {
 
     /// Shows one of our pictures: put into the swap chain's buffer on a
     /// list of ours, with the planes over it, then presented.
-    fn show(&mut self, host: &Host, shown: Shown) -> Show {
-        self.show_with(host, shown, None)
+    fn show(&mut self, host: &Host, shown: Shown, mark_reflex: bool) -> Show {
+        self.show_with(host, shown, mark_reflex, None)
     }
 
     /// As [`Presenting::show`]; with `amd_ui` (AMD's swap chain) the planes over
     /// the picture are left to its present callback (`crate::fsrfg::set_interface`).
-    fn show_with(&mut self, host: &Host, shown: Shown, proxy_ui: Option<crate::fsrfg::PresentUi>) -> Show {
+    fn show_with(&mut self, host: &Host, shown: Shown, mark_reflex: bool, proxy_ui: Option<crate::fsrfg::PresentUi>) -> Show {
         let Some(pictures) = self.pictures.clone() else { return Show::NotSubmitted };
-        self.show_of(host, &pictures, self.window, shown, proxy_ui, None)
+        self.show_of(host, &pictures, self.window, shown, mark_reflex, proxy_ui, None)
     }
 
     /// Shows `shown` of `pictures` in a window of size and format `window`:
@@ -2117,6 +2164,7 @@ impl Presenting {
         pictures: &Arc<Pictures>,
         window: ([u32; 2], DXGI_FORMAT),
         shown: Shown,
+        mark_reflex: bool,
         proxy_ui: Option<crate::fsrfg::PresentUi>,
         made: Option<u64>,
     ) -> Show {
@@ -2185,7 +2233,7 @@ impl Presenting {
                     }
                 }
                 if crate::overlay::shown() {
-                    to(&mut state, D3D12_RESOURCE_STATE_COPY_DEST);
+                    to(&mut state, D3D12_RESOURCE_STATE_RENDER_TARGET);
                     panel = crate::overlay::record(host, list, &back, format, size[0], size[1]);
                 }
                 to(&mut state, D3D12_RESOURCE_STATE_PRESENT);
@@ -2203,6 +2251,9 @@ impl Presenting {
             _ => self.run_if(host, record, |cadence| shown == Shown::Kept || cadence.permit(Instant::now(), false)),
         };
         if let Some(panel) = panel {
+            // A list that did not run leaves the batch unsubmitted, so its
+            // uploads are tried again; one that ran has them done.
+            // The classic overlay returns the resources directly. Keep them to the same fence.
             // Until that list has run (or at once, if it did not).
             match self.show.as_mut().filter(|_| on_own) {
                 Some(side) => side.retiring.push((side.sent, Box::new(panel))),
@@ -2223,7 +2274,7 @@ impl Presenting {
         if let (Some(stamps), Some((_, _, slot))) = (self.stamps.as_mut(), stamp) {
             stamps.pending.push_back((slot, on_own, sent));
         }
-        let called = self.present(turn, shown);
+        let called = self.present(turn, shown, mark_reflex);
         if matches!(called, Show::Called { hr: 0, .. })
             && !amd_ui
             && !(shown == Shown::Generated(0) && self.pace_anchor.is_some())
@@ -2291,19 +2342,21 @@ impl Presenting {
 
     /// Presents the buffer the list wrote. (`turn`: it was written on the
     /// presents' own queue.)
-    fn present(&self, turn: Option<crate::show_queue::Turn>, shown: Shown) -> Show {
+    fn present(&self, turn: Option<crate::show_queue::Turn>, shown: Shown, mark_reflex: bool) -> Show {
         let _zone = bogdy_tracy::zone!("frame generation: swap chain Present");
         let (sync_interval, flags) = crate::host::present_params();
+        let reflex_frame = reflex_present_frame(mark_reflex, crate::reflex::presenting_frame());
+        crate::reflex::present_call_begin(reflex_frame);
         let entered = Instant::now();
-        // Reflex (`SUSPECT_REFLEX_MARKERS=work`): the first picture the presenting
-        // thread sends for its frame carries the present's markers (none on the
-        // pacer's thread).
-        let hr = crate::reflex::around_present(|| match turn {
+        // Reflex: the present's markers go around this call (none on the pacer's
+        // thread, whose `mark_reflex` is off).
+        let hr = match turn {
             Some(turn) => turn.present(&self.swap_chain, sync_interval, flags),
             // SAFETY: our swap chain, whose current buffer a list on the queue writes.
             None => unsafe { self.swap_chain.Present(sync_interval, flags) },
-        });
+        };
         let returned = Instant::now();
+        crate::reflex::present_call_end(reflex_frame);
         crate::host::presented(hr);
         ATTEMPTS.fetch_add(1, Relaxed);
         if hr.0 == 0 && matches!(shown, Shown::Generated(_)) {
@@ -2319,7 +2372,9 @@ impl Presenting {
         Show::Called { entered, returned, hr: hr.0 }
     }
 
+    /// The next frame has none before it to generate from.
     fn cut(&mut self) {
+        OBSERVED.clear();
         self.earlier = None;
         self.anew = true;
     }
@@ -2340,7 +2395,9 @@ impl Presenting {
     }
 
     fn kept(&mut self, host: &Host, paired: bool) -> bool {
-        match deliver_kept(paired, || self.show(host, Shown::Kept)) {
+        // Paired pictures belong to an earlier frame, whether the pacer
+        // delivers them or the title catches up during its next present.
+        match deliver_kept(paired, || self.show(host, Shown::Kept, !paired)) {
             Show::Called { entered, hr, .. } => {
                 self.cadence.kept = Some(entered);
                 self.cadence.paired = paired && hr == 0;
@@ -2393,7 +2450,8 @@ impl Presenting {
 
     /// Shows `shown` of `batch` from the presents' own queue.
     fn show_of_batch(&mut self, host: &Host, batch: &Batch, shown: Shown) {
-        self.show_of(host, &batch.pictures, batch.window, shown, None, Some(batch.made));
+        // The pacer's thread: its pictures carry no markers of the title's frame.
+        self.show_of(host, &batch.pictures, batch.window, shown, false, None, Some(batch.made));
         if let Some(side) = self.show.as_mut() {
             let sent = side.sent;
             if let Some(set) = side.sets.iter_mut().find(|set| Arc::ptr_eq(&set.pictures, &batch.pictures)) {
@@ -2624,7 +2682,7 @@ fn run_on(
         crate::host::fail(format_args!("{owner:?} signal exhausted at {}", *sent));
     };
     if let Err(error) = send(&own.list, next) {
-        crate::host::fail(format_args!("frame generation: a submitted list could not be tracked ({error})"));
+        crate::host::fail_hr(error.code(), format_args!("frame generation: a submitted list could not be tracked ({error})"));
     }
     *sent = next;
     own.sent = *sent;
@@ -2791,6 +2849,7 @@ fn switch(
         }
         GENERATED_EACH.store(0, Relaxed);
         RUNNING.store(0, Relaxed);
+        OBSERVED.clear();
         invalidate_inputs(true);
         tracing::info!("frame generation: off; the title's frames are presented as they are");
         return 0;
@@ -3200,7 +3259,7 @@ pub(crate) fn present(
         // With our own panel up (F10, F9) the planes go into the picture first,
         // under the panel: AMD's present callback would draw them over it.
         let ui = (!crate::overlay::shown()).then(|| crate::fsrfg::PresentUi { planes: pictures.over.clone(), size: window, format });
-        if matches!(p.show_with(host, Shown::Kept, ui), Show::NotSubmitted) {
+        if matches!(p.show_with(host, Shown::Kept, true, ui), Show::NotSubmitted) {
             return aside(p, failed);
         }
         return true;
@@ -3219,7 +3278,7 @@ pub(crate) fn present(
         return p.real_only(host, if caught_up { "catch-up" } else { "spacing" });
     }
     let before = p.sent;
-    let first = p.show(host, Shown::Generated(0));
+    let first = p.show(host, Shown::Generated(0), true);
     // With `SUSPECT_FG_PACE_MADE=1` the title's own picture is due when the card
     // has made that one (`pacer`), not at the CPU's present.
     p.pace_anchor = (pace_from_made() && p.sent != before).then_some((p.sent, arrival));
@@ -3240,6 +3299,8 @@ pub(crate) fn present(
         tracing::trace!(?due, ?returned, already_due = returned >= due, "FSR kept deadline");
     }
     p.waiting = Some(due);
+    // Before the pacer can take the kept picture and find its present failed.
+    OBSERVED.shown(Backend::Fsr, each + 1);
     drop(presenting);
     WAITING.notify_one();
     true
@@ -3270,6 +3331,23 @@ fn recent_presents(previous: u64, continuous: bool, state: Option<(u32, u32, u32
     }
 }
 
+/// Takes in `state`, what Streamline says of the preceding present, with
+/// `active` frames asked for to each of the title's. Only a `continuous`
+/// reading that shows generated frames counts as generating.
+fn note_streamline(active: u32, continuous: bool, state: Option<(u32, u32, u32)>) {
+    let history = recent_presents(SL_PRESENTS.load(Relaxed), continuous, state);
+    SL_PRESENTS.store(history, Relaxed);
+    let presented = (history & 0xff) as u32;
+    OBSERVED.shown(Backend::Dlss, presented.min(active + 1));
+}
+
+/// Streamline shows no generated frames from here: off, paused, failed,
+/// set anew or resized.
+fn forget_streamline() {
+    SL_PRESENTS.store(0, Relaxed);
+    OBSERVED.clear();
+}
+
 /// Counts are generated frames. Streamline's observations include the real
 /// frame too. None means the requested mode hasn't taken effect yet.
 fn dlss_status(asked: u32, most: u32, recent: Option<u64>) -> String {
@@ -3296,7 +3374,7 @@ fn dlss_status(asked: u32, most: u32, recent: Option<u64>) -> String {
 /// Streamline's frame generation off, its resources kept.
 fn streamline_off() {
     crate::streamline::dlssg(false, 1);
-    SL_PRESENTS.store(0, Relaxed);
+    forget_streamline();
     SL_EACH.store(0, Relaxed);
     GENERATED_EACH.store(0, Relaxed);
     RUNNING.store(0, Relaxed);
@@ -3371,7 +3449,7 @@ fn streamline_frame(
     debug_assert_ne!(count, 0);
     let changed = count != SL_EACH.load(Relaxed);
     if changed {
-        SL_PRESENTS.store(0, Relaxed);
+        forget_streamline();
         SL_EACH.store(count, Relaxed);
         GENERATED_EACH.store(count, Relaxed);
         RUNNING.store(Generator::Dlss.index() as u32 + 1, Relaxed);
@@ -3393,7 +3471,7 @@ fn streamline_frame(
     static SL_WAS_ON: AtomicBool = AtomicBool::new(false);
     let off = |earlier: &mut Option<View>, counter: &AtomicU64, reason: &'static str| {
         counter.fetch_add(1, Relaxed);
-        SL_PRESENTS.store(0, Relaxed);
+        forget_streamline();
         *earlier = None;
         if SL_WAS_ON.swap(false, Relaxed) {
             tracing::info!(reason, "DLSS frame generation: paused for frame");
@@ -3627,7 +3705,7 @@ fn streamline_frame(
         p.field_refused = true;
         crate::framewarp::note(crate::framewarp::WarpState::FieldRefused);
         tracing::warn!("frame warp: distortion field unavailable, leaving DLSS-G unwarped until resize");
-    } else {
+    } else if crate::framewarp::active() {
         p.warp_field = field;
     }
     if !ran || !tagged {
@@ -3640,7 +3718,7 @@ fn streamline_frame(
     static SKIP_PREVIOUS: AtomicBool = AtomicBool::new(false);
     let continuous = continuous_interval(&SKIP_PREVIOUS, reset);
     let rearm = |requested, grace| {
-        SL_PRESENTS.store(0, Relaxed);
+        forget_streamline();
         SKIP_PREVIOUS.store(true, Relaxed);
         let result = crate::streamline::dlssg_rearm(requested);
         if let Some(actual) = result {
@@ -3691,7 +3769,7 @@ fn streamline_frame(
     let state = crate::streamline::dlssg_state();
     // This reading covers the preceding interval. Exclude transitions and
     // record it before F9 applies its post-rearm grace estimate.
-    SL_PRESENTS.store(recent_presents(SL_PRESENTS.load(Relaxed), continuous, state), Relaxed);
+    note_streamline(active_count, continuous, state);
     let (status, presented) = if let Some((status, presented, most)) = state {
         // The panel's shown rate (F9) counts only the frames Streamline actually
         // generated. Allow a brief post-rearm grace window (5 presents) so
@@ -3710,6 +3788,9 @@ fn streamline_frame(
         // What the menu offers and a count asked for is held to (monotonic: a
         // transient 1 on resume never downgrades an offered 4x).
         raise_most(&DLSS_MOST, most);
+        if presented >= 2 {
+            DLSS_MOST_SETTLED.store(true, Relaxed);
+        }
         static STATUS: AtomicU32 = AtomicU32::new(0);
         if STATUS.swap(status, Relaxed) != status {
             tracing::warn!(
@@ -3824,7 +3905,7 @@ pub(crate) fn before_resize() {
         let done = match preflight(sent, deadline, Instant::now,
             || owners.map(|p| p.map_or(0, Presenting::observe)), std::thread::sleep) {
             Ok(done) => done,
-            Err(ResizeError::Removed(i)) => crate::host::fail(format_args!(
+            Err(ResizeError::Removed(i)) => crate::host::fail_hr(DXGI_ERROR_DEVICE_REMOVED, format_args!(
                 "{} resize: device removed, sent {}, observed {}", ["FSR", "DLSS"][i], sent[i], u64::MAX)),
             Err(ResizeError::TimedOut(values)) => crate::host::fail(format_args!(
                 "frame generation resize timed out after 2 s: FSR/DLSS sent {sent:?}, observed {values:?}")),
@@ -3836,10 +3917,11 @@ pub(crate) fn before_resize() {
     }
     *held(&SL_WARPED) = None;
     *held(&SL_EARLIER) = None;
+    // Every generator's, XeSS included: none has shown a frame at this size.
+    forget_streamline();
     crate::framewarp::clear_field_refused();
     if crate::streamline::active() && SL_EACH.load(Relaxed) != 0 {
         crate::streamline::resizing();
-        SL_PRESENTS.store(0, Relaxed);
     }
 }
 
@@ -4771,6 +4853,41 @@ mod tests {
         }
     }
 
+    /// The only test here that writes the shared observation.
+    #[test]
+    fn f10_sees_generation_only_while_streamline_shows_generated_frames() {
+        use super::{Backend, GENERATED_EACH, OBSERVED, Relaxed, before_resize, forget_streamline, note_streamline};
+        let running = || super::live().running;
+        let generate = || note_streamline(3, true, Some((0, 4, 3)));
+        // 4x is asked for throughout, as it is during a pause.
+        GENERATED_EACH.store(3, Relaxed);
+        assert_eq!(running(), None, "asked for is not generating");
+        generate();
+        assert_eq!(running(), Some((Backend::Dlss, 4)));
+        // A late count never passes the rate asked for.
+        note_streamline(1, true, Some((0, 4, 3)));
+        assert_eq!(running(), Some((Backend::Dlss, 2)));
+
+        // A failed or single present, an error, no reading, and a reading
+        // across a pause or a camera cut.
+        for (continuous, state) in [
+            (true, Some((0, 1, 3))), (true, Some((0, 0, 3))), (true, Some((2, 4, 3))), (true, None), (false, Some((0, 4, 3))),
+        ] {
+            generate();
+            note_streamline(3, continuous, state);
+            assert_eq!(running(), None, "{continuous} {state:?}");
+        }
+        generate();
+        forget_streamline();
+        assert_eq!(running(), None, "paused for a frame without inputs");
+        for backend in Backend::ALL {
+            OBSERVED.shown(backend, 2);
+            before_resize();
+            assert_eq!(running(), None, "{backend:?} across a resize");
+        }
+        GENERATED_EACH.store(0, Relaxed);
+    }
+
     #[test]
     fn input_copy_pool_uses_only_idle_slots() {
         let pool: Vec<_> = (0..COPY_SLOTS).map(Arc::new).collect();
@@ -4783,6 +4900,19 @@ mod tests {
         assert_eq!(copy_slot(&pool, |&key| key == last), Some(CopySlot::Reuse(last)));
         assert_eq!(copy_slot(&pool, |&key| key == 0), Some(CopySlot::Replace(last)));
     }
+
+    #[test]
+    fn reflex_present_frame_marks_title_presents_and_skips_pacer() {
+        // Title-thread Generated(0) and real_only Kept both pass mark_reflex=true;
+        // background pacer and catch-up pass mark_reflex=false.
+        assert_eq!(super::reflex_present_frame(true, 42), 42);
+        assert_eq!(super::reflex_present_frame(false, 42), 0);
+        assert_eq!(super::reflex_present_frame(true, 0), 0);
+    }
+}
+
+fn reflex_present_frame(mark_reflex: bool, presenting: u64) -> u64 {
+    if mark_reflex { presenting } else { 0 }
 }
 
 #[cfg(test)]

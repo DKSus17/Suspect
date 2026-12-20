@@ -8,6 +8,7 @@
 #include "vicehook_load.h"
 
 #include <chrono>
+namespace suspect_presence { void tick(); void stop(); }
 
 HMODULE g_module = nullptr;
 bool g_unloaded = false;
@@ -216,7 +217,8 @@ void uiMain() {
             last = util::now();
             continue;
         }
-        if (g_unloaded) {  // unloaded from Settings: the game gets its input back and the remote page stops
+        if (g_unloaded) {
+            suspect_presence::stop();  // unloaded from Settings: the game gets its input back and the remote page stops
             bogdy::holdInput(false);
             remote::shutdown(false);
         }
@@ -247,6 +249,7 @@ void uiMain() {
             PERF("game::learnRotationUnits", game::learnRotationUnits());
             PERF("game::trackAim", game::trackAim(now));
             PERF("player::tick", player::tick(now));
+            suspect_presence::tick();
             PERF("trainingMenu::tick", trainingMenu::tick(now));
             PERF("criminal::tick", criminal::tick(now));
             PERF("relation::tick", relation::tick(now));
@@ -314,6 +317,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
         keyboardHandlerRegister(ui::onKeyboard);
         break;
     case DLL_PROCESS_DETACH:
+        suspect_presence::stop();
         // VIctory Suspect: also called after the refusal above, when there is no host to call.
         if (!GetModuleHandleW(L"ViceHook.dll")) break;
         if (!reserved) startscreen::stop();

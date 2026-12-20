@@ -70,7 +70,7 @@ pub(crate) enum Why {
     /// the dedicated memory of the high-performance one): two dedicated cards.
     FirstLooksDedicated,
     /// The NVIDIA card of a PC with several.
-    Nvidia,
+    PreferredVendor,
 }
 
 /// The first NVIDIA card in DXGI's high-performance order (a dedicated card
@@ -98,7 +98,7 @@ pub(crate) fn decide(
         return (Pick::Listed(at), Why::Asked);
     }
     if let Some(at) = nvidia_card(listed, high_performance_first) {
-        return (if at == 0 { Pick::Default } else { Pick::Listed(at) }, Why::Nvidia);
+        return (if at == 0 { Pick::Default } else { Pick::Listed(at) }, Why::PreferredVendor);
     }
     automatic(listed, high_performance_first, windows_preference())
 }
@@ -479,7 +479,7 @@ fn choose() -> Option<Picked<LUID>> {
         Pick::Listed(at) => luids.get(at).map(|&card| Picked {
             card,
             first: at == 0,
-            asked: matches!(why, Why::Asked | Why::Nvidia),
+            asked: matches!(why, Why::Asked | Why::PreferredVendor),
         }),
     }
 }
@@ -757,7 +757,7 @@ mod tests {
 
     #[test]
     fn should_pick_the_nvidia_card_of_a_hybrid_laptop() {
-        assert_eq!(decide(&hybrid(), &[1, 0, 2], None, || true), (Pick::Listed(1), Why::Nvidia));
+        assert_eq!(decide(&hybrid(), &[1, 0, 2], None, || true), (Pick::Listed(1), Why::PreferredVendor));
         // SUSPECT_ADAPTER wins.
         assert_eq!(decide(&hybrid(), &[1, 0, 2], Some(0), || false), (Pick::Listed(0), Why::Asked));
     }

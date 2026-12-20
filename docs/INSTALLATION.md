@@ -4,15 +4,15 @@
 
 # Installation and upgrades
 
-[Downloads](#choose-your-download) · [Windows](#windows) · [Linux](#linux) · [Upgrades](#upgrade-or-switch-engines)
+[Español](GUIA.md) / [Downloads](#choose-your-download) · [Windows](#windows) · [Linux](#linux) · [Upgrades](#upgrade-or-switch-engines)
 
 ## Choose your download
 
-| File in [v1.1.0 Assets](https://github.com/DKSus17/Suspect/releases/tag/v1.1.0) | When to use it |
+| File in [v1.2.0 Assets](https://github.com/DKSus17/Suspect/releases/tag/v1.2.0) | When to use it |
 | --- | --- |
-| [VIctory-Suspect-Launcher.exe](https://github.com/DKSus17/Suspect/releases/download/v1.1.0/VIctory-Suspect-Launcher.exe) | Start here for a Windows installation. |
-| [VIctory-Suspect-v1.1.0.zip](https://github.com/DKSus17/Suspect/releases/download/v1.1.0/VIctory-Suspect-v1.1.0.zip) | Install the engine locally if automatic download is unavailable. |
-| [SHA256SUMS.txt](https://github.com/DKSus17/Suspect/releases/download/v1.1.0/SHA256SUMS.txt) | Compare file checksums with the release list. |
+| [VIctory-Suspect-Launcher.exe](https://github.com/DKSus17/Suspect/releases/download/v1.2.0/VIctory-Suspect-Launcher.exe) | Start here for a Windows installation. |
+| [VIctory-Suspect-v1.2.0.zip](https://github.com/DKSus17/Suspect/releases/download/v1.2.0/VIctory-Suspect-v1.2.0.zip) | Install the engine locally if automatic download is unavailable. |
+| [SHA256SUMS.txt](https://github.com/DKSus17/Suspect/releases/download/v1.2.0/SHA256SUMS.txt) | Compare file checksums with the release list. |
 | Archives ending in `-source.zip` or `-licenses.zip` | Read or build the source and review licenses. These archives cannot be installed as engines. |
 
 > [!IMPORTANT]
@@ -24,14 +24,16 @@ Get-FileHash -Algorithm SHA256 -LiteralPath .\VIctory-Suspect-Launcher.exe
 
 ## Windows
 
-Use 64-bit Windows 10 or 11, an AVX2-capable processor, 16 GB of RAM, an [NVIDIA GTX 16 series or RTX GPU](COMPATIBILITY.md) and about 10 GB of free space on `C:`. You need your own game files for version 1.0.2.1.
+Use Windows x64, an NVIDIA graphics card and your own game files for version 1.0.2.1. The engine ZIP excludes game data and the NVIDIA DLSS libraries. Leave room for generated shaders and pipeline caches. Their size varies by setup.
 
-1. Put the launcher in its own folder and open it. Under **Settings → Game folder**, choose the directory containing `game_scarlett_master.exe`.
-2. Open **Versions → Download engine**. This uses the download address built into the launcher. To install from GitHub instead, select **Add local ZIP** and pick the engine ZIP without extracting it. Look for **In use**.
-3. For DLSS and Reflex on RTX, get `streamline-sdk-v2.14.16.zip` from the [NVIDIA release](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16). Select **NVIDIA Settings → NVIDIA’s files → Choose ZIP** and choose that archive.
-4. Open **Graphics**, select **Starting point** for your card and click **Apply**.
-5. Press **Play**. Allow shader preparation to finish. The first launch can take several minutes. [Test conditions](../TEST_RESULTS.md)
-6. Press **F10** in the game to check the active upscaler and settings.
+1. Open `VIctory-Suspect-Launcher.exe`. Choose **Settings → Game folder** and select the directory containing `game_scarlett_master.exe`.
+2. Open **Library → Versions → Check GitHub**. When the v1.2.0 engine appears, choose **Download engine**. For a local install, choose **Add local ZIP** and select `VIctory-Suspect-v1.2.0.zip` without extracting it. Look for **In use** under **Installed engines**.
+3. For DLSS on a compatible RTX card, open **Tools → NVIDIA Settings → NVIDIA’s files**. Download the [NVIDIA Streamline SDK 2.14.16 ZIP](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16), select **Choose ZIP** and check for missing files.
+4. Check **Graphics**. **Official FSR** is the default FSR provider. [Read about the optional INT8 modification](COMPATIBILITY.md#fsr-providers) before changing providers. Restart the game to apply changes.
+5. Check **Mods → Mod menu in the game** for the optional story mode menu. To disable Rich Presence before playing, choose **Settings → Game → Show on Discord → Off**. [What does Discord show?](FAQ.md#what-does-discord-show)
+6. Click **PLAY**. Shader and pipeline preparation can take several minutes on first launch. If the counter advances, let it finish. The game starts automatically. Press **F10** to check the active graphics settings.
+
+[Versions screen](media/v1.2.0/versions.png) · [NVIDIA settings](media/v1.2.0/nvidia.png) · [Discord privacy](media/v1.2.0/discord.png)
 
 ## Linux
 
@@ -46,11 +48,11 @@ For a setup problem, [report your configuration](https://github.com/DKSus17/Susp
 
 ## Upgrade or switch engines
 
-Close v1.0, replace the launcher executable and open **Versions → Download engine**. Settings, saves and NVIDIA files carry over. Installed engines can coexist. Select **Use** beside a previous build to switch back.
+If replacing the launcher manually, close it before replacing the EXE. An engine update and a launcher update are separate actions in **Library → Versions**. Select **Check GitHub** to see available updates. Use the launcher update button for the launcher itself. Use **Download engine** for the engine.
 
-The launcher does not check GitHub for newer releases. Check [Releases](https://github.com/DKSus17/Suspect/releases) for updates.
+Under **Installed engines**, click **Use** beside the desired version. Check **In use** and verify the version in the game window. Keep your earlier engine installed until you have tested the new one. Make a backup before using story mode mods.
 
-[Launch directly from Steam](FAQ.md#can-i-start-from-steam-or-the-desktop) · [Troubleshooting](TROUBLESHOOTING.md)
+[Launch directly from Steam](FAQ.md#can-i-start-from-steam-or-the-desktop) · [Troubleshooting](TROUBLESHOOTING.md) · [Español](GUIA.md)
 
 ---
 

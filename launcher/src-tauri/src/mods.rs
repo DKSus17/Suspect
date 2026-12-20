@@ -104,8 +104,7 @@ fn sidecar(zip: &Path) -> PathBuf {
 /// is absolute, names a drive or holds `..` anywhere.
 fn inside<R: Read>(f: &zip::read::ZipFile<'_, R>) -> Option<PathBuf> {
     let simple = |n: &PathBuf| !n.as_os_str().is_empty() && n.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
-    // On Linux `C:` is a folder name, but the engine reads it through Wine as a drive.
-    f.enclosed_name().filter(|n| !f.is_symlink() && !f.name().contains(':') && simple(n))
+    f.enclosed_name().filter(|n| !f.is_symlink() && simple(n))
 }
 
 /// A ZIP the menu can come from: its two libraries at the root, and every name [`inside`] the folder.

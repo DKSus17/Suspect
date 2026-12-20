@@ -17,7 +17,6 @@ use std::sync::Mutex;
 
 pub const TITLE: &str = crate::storage::TITLE;
 const NOTE: &str = "suspect-install.json";
-#[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 // ---- installed versions ----
@@ -42,11 +41,11 @@ const VISUAL_C: [&str; 3] = ["msvcp140.dll", "vcruntime140.dll", "vcruntime140_1
 
 pub fn missing(dir: &Path) -> Vec<String> {
     let system = std::env::var_os("SystemRoot").map(|r| PathBuf::from(r).join("System32"));
-    let here = |n: &str| n.split('\\').fold(dir.to_path_buf(), |p, part| p.join(part)).exists();
+    let here = |n: &str| dir.join(n).exists();
     NEEDED
         .iter()
         .filter(|n| !here(n))
-        .chain(VISUAL_C.iter().filter(|_| cfg!(windows)).filter(|n| !here(n) && !system.as_ref().is_some_and(|s| s.join(n).is_file())))
+        .chain(VISUAL_C.iter().filter(|n| !here(n) && !system.as_ref().is_some_and(|s| s.join(n).is_file())))
         .map(|n| (*n).to_string())
         .collect()
 }
@@ -346,10 +345,8 @@ pub struct Start {
     pub settings: BTreeMap<String, String>,
     /// An engine before 1.1: [`spawn`] gives it `env` under the switches' former names.
     pub former_names: bool,
-    /// The Proton build on Linux, empty on Windows: another build makes other pipelines.
-    pub runtime: String,
-    /// The NVIDIA driver on Linux, empty on Windows: vkd3d-proton keeps pipelines per driver.
-    pub driver: String,
+    /// A verified opt-in planned for this child, scoped by fsr4xyz::activate.
+    pub fsr4xyz: bool,
 }
 
 impl Start {
@@ -455,14 +452,14 @@ pub fn plan(home: &Home, cfg: &Config, pc: &Pc, extra: &Extra) -> Result<Start, 
     let mut set = |k: &str, v: String| {
         env.insert(k.to_string(), v);
     };
-    set("SUSPECT_CACHE_DIR", home::engine_path(&cache));
-    set("SUSPECT_DATA_DIR", home::engine_path(&home.data()));
-    set("SUSPECT_GAME_DIR", home::engine_path(Path::new(cfg.game_dir.trim_end_matches('\\'))));
-    set("SUSPECT_FSR_PATH", home::engine_path(&root.join("fsr")));
-    set("SUSPECT_STREAMLINE_DIR", home::engine_path(&root.join("streamline")));
-    set("SUSPECT_DLSS_PATH", home::engine_path(&root.join("dlss")));
+    set("SUSPECT_CACHE_DIR", cache.display().to_string());
+    set("SUSPECT_DATA_DIR", home.data().display().to_string());
+    set("SUSPECT_GAME_DIR", cfg.game_dir.trim_end_matches('\\').to_string());
+    set(crate::fsr4xyz::ENV, root.join("fsr").display().to_string());
+    set("SUSPECT_STREAMLINE_DIR", root.join("streamline").display().to_string());
+    set("SUSPECT_DLSS_PATH", root.join("dlss").display().to_string());
     // With the player's data: beside the program it would go with each version.
-    set("SUSPECT_MNK_BINDINGS", home::engine_path(&home.data().join("bindings.ini")));
+    set("SUSPECT_MNK_BINDINGS", home.data().join("bindings.ini").display().to_string());
     // No SUSPECT_PROMPTS: with it the engine never used the icons chosen in F10 (bindings.ini).
     set("SUSPECT_PRELOAD_THREADS", "max".into());
     // The engine takes the NVIDIA card of its own accord; with two of them, the one picked here.
@@ -508,7 +505,7 @@ pub fn plan(home: &Home, cfg: &Config, pc: &Pc, extra: &Extra) -> Result<Start, 
     // was on, not where it is.
     if let Some(dll) = crate::unlocker::usable(&cfg.mfg_unlocker).ok().filter(|_| !extra.safe) {
         settings.insert("mfg_unlocker".into(), "on".into());
-        set(crate::unlocker::ENV, home::engine_path(&dll));
+        set(crate::unlocker::ENV, dll.display().to_string());
     }
 
     let mut rows: Vec<String> = rows.map(|r| r.split(';').map(str::to_string).collect()).unwrap_or_default();
@@ -534,7 +531,7 @@ pub fn plan(home: &Home, cfg: &Config, pc: &Pc, extra: &Extra) -> Result<Start, 
     } else {
         // Always, with or without mods: the engine's list of ready pipelines is named after its variables, so one
         // that came and went would make it go through all of them again.
-        set("SUSPECT_MODS_DIR", home::engine_path(&home.mods()));
+        set("SUSPECT_MODS_DIR", home.mods().display().to_string());
         if let Some(mods) = crate::mods::noted(home) {
             settings.insert("mods".into(), mods);
         }
@@ -561,6 +558,8 @@ pub fn plan(home: &Home, cfg: &Config, pc: &Pc, extra: &Extra) -> Result<Start, 
     // A benchmark plan saved by an earlier launcher names the switches the way engines before 1.1 did.
     let renamed: Vec<(String, String)> = extra.set.iter().map(|(k, v)| (current_name(k), v.clone())).collect();
     for (k, v) in &renamed {
+        // This path is selected by the launcher, never by a benchmark override.
+        if k.eq_ignore_ascii_case(crate::fsr4xyz::ENV) { continue; }
         if (k.starts_with("SUSPECT_") || k.starts_with("VICTORY_")) && !v.chars().any(char::is_control) && given_to(k, &version.version) {
             if v.is_empty() {
                 unset.push(k);
@@ -575,14 +574,15 @@ pub fn plan(home: &Home, cfg: &Config, pc: &Pc, extra: &Extra) -> Result<Start, 
         settings.remove(k);
     }
 
-    let mut args = vec!["run".into(), home::engine_path(&Path::new(&cfg.game_dir).join(GAME_EXE)), "--execute".into(), "--console".into(), console.into()];
+    let mut args = vec!["run".into(), Path::new(&cfg.game_dir).join(GAME_EXE).display().to_string(), "--execute".into(), "--console".into(), console.into()];
     args.extend(memory.args);
     args.push("--".into());
     if cfg.skip_intro {
         args.push("-skipToIIS".into());
     }
     let former_names = !names_switches_suspect(&version.version);
-    Ok(Start { exe: root.join(ENGINE_EXE), root, tag: version.tag, exe_sha256: version.exe_sha256, console, picture: shown, env, args, cache, settings, former_names, runtime: String::new(), driver: String::new() })
+    let fsr4xyz = cfg.fsr4xyz_enabled && !extra.safe && !former_names && crate::fsr4xyz::available(&root);
+    Ok(Start { fsr4xyz, exe: root.join(ENGINE_EXE), root, tag: version.tag, exe_sha256: version.exe_sha256, console, picture: shown, env, args, cache, settings, former_names })
 }
 
 /// The first start's game settings (the version's `default-settings.ini`), never over a file that is there.
@@ -605,7 +605,7 @@ fn first_settings(home: &Home, root: &Path, pc: &Pc) -> Result<(), String> {
 pub struct Progress {
     /// "preparing", "running", "ended", "failed" or "cancelled".
     pub state: &'static str,
-    /// "proton", "scanning", "translating" or "making" while preparing.
+    /// "scanning", "translating" or "making" while preparing.
     pub stage: &'static str,
     pub done: u64,
     pub total: u64,
@@ -618,10 +618,13 @@ static BUSY: AtomicBool = AtomicBool::new(false);
 static CANCEL: AtomicBool = AtomicBool::new(false);
 
 /// Held while something of ours runs; one at a time.
-struct Busy;
+pub(crate) struct Busy;
 impl Busy {
-    fn take() -> Result<Busy, String> {
-        (!BUSY.swap(true, Ordering::SeqCst)).then_some(Busy).ok_or_else(|| "busy".into())
+    pub(crate) fn take() -> Result<Busy, String> {
+        // Construct the owner only on success. then_some(Busy) releases the
+        // existing owner's reservation as soon as a second caller fails.
+        BUSY.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .map(|_| Busy).map_err(|_| "busy".into())
     }
 }
 impl Drop for Busy {
@@ -641,7 +644,6 @@ pub fn cancel() {
 }
 
 /// The names of the running programs, lower case.
-#[cfg(windows)]
 fn processes() -> Vec<String> {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Diagnostics::ToolHelp::*;
@@ -661,17 +663,9 @@ fn processes() -> Vec<String> {
     out
 }
 
-#[cfg(target_os = "linux")]
-fn processes() -> Vec<String> {
-    crate::linux::processes()
-}
-
 /// "" when nothing runs, "suspect" for this engine, "other" for another edition's game.
 pub fn running_game() -> &'static str {
-    running_of(&processes())
-}
-
-pub fn running_of(all: &[String]) -> &'static str {
+    let all = processes();
     if all.iter().any(|p| p == ENGINE_EXE) {
         "suspect"
     } else if all.iter().any(|p| p == "victory-amd.exe" || p == GAME_EXE) {
@@ -681,67 +675,24 @@ pub fn running_of(all: &[String]) -> &'static str {
     }
 }
 
-#[cfg(windows)]
-fn engine_command(start: &Start, args: &[String]) -> Command {
-    use std::os::windows::process::CommandExt;
-    let mut c = Command::new(&start.exe);
-    c.args(args).creation_flags(CREATE_NO_WINDOW);
-    c
-}
-
-#[cfg(target_os = "linux")]
-fn engine_command(start: &Start, args: &[String]) -> Command {
-    engine_command_in(start, args, crate::linux::scope())
-}
-
-/// `umu-run`, in a systemd scope of its own when there is one: a memory kill (`systemd-oomd`) then
-/// takes the game alone, not the launcher or the compositor that shares its cgroup.
-#[cfg(target_os = "linux")]
-fn engine_command_in(start: &Start, args: &[String], scope: Option<String>) -> Command {
-    let mut c = match scope {
-        Some(unit) => {
-            let mut c = Command::new("systemd-run");
-            c.args(crate::platform::scope_args(&unit)).arg("umu-run");
-            c
-        }
-        None => Command::new("umu-run"),
-    };
-    c.arg(home::engine_path(&start.exe)).args(args);
-    c
-}
-
-/// Where a run's standard error goes: the engine's log on Windows, Proton's own log on Linux.
-#[cfg(windows)]
-pub fn stderr_log(log: &Path) -> PathBuf {
-    log.to_path_buf()
-}
-
-#[cfg(target_os = "linux")]
-pub fn stderr_log(log: &Path) -> PathBuf {
-    with_end(log, ".proton.log")
-}
-
 fn spawn(start: &Start, args: &[String], log: &Path, more: &[(&str, String)]) -> Result<Child, String> {
+    use std::os::windows::process::CommandExt;
     let file = |p: PathBuf| std::fs::File::create(p).map_err(|e| format!("log: {e}"));
-    let mut c = engine_command(start, args);
+    let mut c = Command::new(&start.exe);
     for (k, _) in std::env::vars_os() {
         let name = k.to_string_lossy().to_ascii_uppercase();
         if name.starts_with("SUSPECT_") || name.starts_with(FORMER_PREFIX) || name.starts_with("VICTORY_") {
             c.env_remove(&k);
         }
     }
-    c.current_dir(&start.root)
+    c.args(args)
+        .current_dir(&start.root)
         .envs(start.env.iter().map(|(k, v)| (start.name_for_engine(k), v)))
         .envs(more.iter().map(|(k, v)| (start.name_for_engine(k), v.as_str())))
         .stdin(Stdio::null())
         .stdout(file(with_end(log, ".stdout.log"))?)
-        .stderr(file(stderr_log(log))?);
-    #[cfg(target_os = "linux")]
-    {
-        // The engine writes its log through Wine. An empty one keeps a start that failed in the reports.
-        file(log.to_path_buf())?;
-        c.env(start.name_for_engine("SUSPECT_LOG_FILE"), home::engine_path(log));
-    }
+        .stderr(file(log.to_path_buf())?)
+        .creation_flags(CREATE_NO_WINDOW);
     let child = c.spawn().map_err(|e| format!("{ENGINE_EXE}: {e}"))?;
     *CHILD.lock().unwrap_or_else(|e| e.into_inner()) = Some(child.id());
     Ok(child)
@@ -749,7 +700,6 @@ fn spawn(start: &Start, args: &[String], log: &Path, more: &[(&str, String)]) ->
 
 /// Whether NVIDIA's driver profile has the engine's value, asked of the engine itself, which only
 /// reads it. None when it cannot say: no NVIDIA driver settings, or an engine without `--check`.
-#[cfg(windows)]
 pub fn driver_profile_set(exe: &Path) -> Option<bool> {
     use std::os::windows::process::CommandExt;
     let mut c = Command::new(exe);
@@ -766,12 +716,6 @@ pub fn driver_profile_set(exe: &Path) -> Option<bool> {
     None
 }
 
-#[cfg(target_os = "linux")]
-pub fn driver_profile_set(_exe: &Path) -> Option<bool> {
-    None
-}
-
-#[cfg_attr(not(windows), allow(dead_code))]
 fn profile_answer(code: Option<i32>) -> Option<bool> {
     match code {
         Some(0) => Some(true),
@@ -820,10 +764,13 @@ pub fn prepare_key(start: &Start) -> String {
     let mut h = sha2::Sha256::new();
     h.update(start.exe_sha256.as_bytes());
     h.update(start.console.as_bytes());
+    // Do not hash the temporary directory name. A new INT8 build gets its
+    // own marker, while the official path retains all prior markers.
+    if start.fsr4xyz { h.update(crate::fsr4xyz::MODEL.as_bytes()); }
     for (k, v) in &start.env {
         let v = match k.as_str() {
             "VICTORY_F10_START" => crate::options::prepared_part(v),
-            "SUSPECT_GAME_DIR" | "SUSPECT_RESOLUTION" | "SUSPECT_ASYNC_COMPUTE" | "PROTON_VKD3D_DESCRIPTOR_HEAP" => v.clone(),
+            "SUSPECT_GAME_DIR" | "SUSPECT_RESOLUTION" | "SUSPECT_ASYNC_COMPUTE" => v.clone(),
             k if TRANSLATION_SWITCHES.contains(&k) => v.clone(),
             _ => continue,
         };
@@ -832,12 +779,6 @@ pub fn prepare_key(start: &Start) -> String {
         }
         h.update(format!("\n{}={v}", start.name_for_engine(k)).as_bytes());
     }
-    if !start.runtime.is_empty() {
-        h.update(format!("\nruntime={}", start.runtime).as_bytes());
-    }
-    if !start.driver.is_empty() {
-        h.update(format!("\ndriver={}", start.driver).as_bytes());
-    }
     hex::encode(h.finalize())[..32].to_string()
 }
 
@@ -845,34 +786,15 @@ fn marks(cache: &Path) -> BTreeMap<String, u64> {
     std::fs::read(cache.join(MARKS)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
-/// Forgets the preparations of these keys: what they made is gone.
-pub fn unmark(cache: &Path, keys: &[String]) -> Result<(), String> {
-    let mut m = marks(cache);
-    let before = m.len();
-    m.retain(|k, _| !keys.contains(k));
-    if m.len() == before {
-        return Ok(());
-    }
-    home::write_atomic(&cache.join(MARKS), serde_json::to_string(&m).map_err(|e| e.to_string())?.as_bytes())
-}
-
 pub fn prepared(start: &Start) -> bool {
     marks(&start.cache).contains_key(&prepare_key(start))
-}
-
-/// Notes the pipeline folder a run used, by the engine's log (`pipelines.rs`).
-fn note_host(start: &Start, log: &Path) {
-    if let Some(folder) = crate::pipelines::host_in_log(log) {
-        let _ = crate::pipelines::note_used(&start.cache, &folder, &prepare_key(start), home::now());
-    }
 }
 
 /// Makes the shaders and pipelines before the game. Blocking; `say` gets the progress.
 pub fn prepare(home: &Home, start: &Start, say: &dyn Fn(Progress)) -> Result<(), String> {
     let _busy = Busy::take()?;
-    let done = prepare_inner(home, start, say);
-    crate::pipelines::remove_stale(&start.cache, home::now());
-    done
+    let (active, _fsr_session) = crate::fsr4xyz::activate(home, start);
+    prepare_inner(home, &active, say)
 }
 
 fn prepare_inner(home: &Home, start: &Start, say: &dyn Fn(Progress)) -> Result<(), String> {
@@ -881,20 +803,13 @@ fn prepare_inner(home: &Home, start: &Start, say: &dyn Fn(Progress)) -> Result<(
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
     let log = home.logs().join(log_name("prepare.log"));
-    // Under Proton the engine prints nothing while umu fetches Steam's runtime and Proton makes its prefix.
-    let mut starting = cfg!(target_os = "linux");
-    say(Progress { state: "preparing", stage: if starting { "proton" } else { "scanning" }, ..Progress::default() });
+    say(Progress { state: "preparing", stage: "scanning", ..Progress::default() });
     let mut child = spawn(start, &["prepare".to_string()], &log, &[])?;
     let out = with_end(&log, ".stdout.log");
     let (mut read, mut origin, mut last) = (0u64, None::<(&str, u64, std::time::Instant)>, ("", 0, 0));
     let status = loop {
         std::thread::sleep(std::time::Duration::from_millis(400));
-        let lines = new_lines(&out, &mut read);
-        if starting && !lines.is_empty() {
-            starting = false;
-            say(Progress { state: "preparing", stage: "scanning", ..Progress::default() });
-        }
-        for line in lines {
+        for line in new_lines(&out, &mut read) {
             let Some(now) = progress_of(&line) else { continue };
             if now == last {
                 continue;
@@ -910,28 +825,17 @@ fn prepare_inner(home: &Home, start: &Start, say: &dyn Fn(Progress)) -> Result<(
             say(Progress { state: "preparing", stage, done, total, eta_s, message: String::new() });
         }
         if CANCEL.swap(false, Ordering::SeqCst) {
-            #[cfg(target_os = "linux")]
-            crate::linux::stop_prepare(&mut child);
             let _ = child.kill();
             let _ = child.wait();
-            #[cfg(target_os = "linux")]
-            crate::linux::drop_engine_lines(&stderr_log(&log));
             return Err("cancelled".into());
         }
         if let Some(s) = child.try_wait().map_err(|e| e.to_string())? {
             break s;
         }
     };
-    note_host(start, &log);
-    #[cfg(target_os = "linux")]
-    crate::linux::drop_engine_lines(&stderr_log(&log));
     if !status.success() {
         return Err(format!("prepare_failed:{:#010x}", status.code().unwrap_or(-1)));
     }
-    mark_prepared(start)
-}
-
-pub(crate) fn mark_prepared(start: &Start) -> Result<(), String> {
     let mut m = marks(&start.cache);
     m.insert(prepare_key(start), home::now());
     home::write_atomic(&start.cache.join(MARKS), serde_json::to_string(&m).map_err(|e| e.to_string())?.as_bytes())
@@ -973,6 +877,9 @@ pub fn play(home: &Home, cfg: &Config, pc: &Pc, start: &Start, say: &dyn Fn(Prog
     let saves = crate::saves::places(&home.root);
     crate::saves::backup_before_version(&saves, &start.tag, home::now())?;
     first_settings(home, &start.root, pc)?;
+    // Keep the same, read-locked FSR files alive throughout both phases.
+    let (active, _fsr_session) = crate::fsr4xyz::activate(home, start);
+    let start = &active;
     if !prepared(start) {
         match prepare_inner(home, start, say) {
             Ok(()) => {}
@@ -992,9 +899,10 @@ pub fn play(home: &Home, cfg: &Config, pc: &Pc, start: &Start, say: &dyn Fn(Prog
     }
     let frames = cfg.measure.then(|| with_end(&log, ".frames.txt"));
     if let Some(f) = &frames {
-        more.push(("SUSPECT_FRAME_TIMES", home::engine_path(f)));
+        more.push(("SUSPECT_FRAME_TIMES", f.display().to_string()));
     }
-    home::write_atomic(&with_end(&log, ".launch.json"), launch_note(start).to_string().as_bytes())?;
+    let launch = serde_json::json!({ "Engine": "suspect", "Version": start.tag, "Console": start.console, "Picture": start.picture, "Settings": start.settings });
+    home::write_atomic(&with_end(&log, ".launch.json"), launch.to_string().as_bytes())?;
     let mut child = spawn(start, &start.args, &log, &more)?;
     say(Progress { state: "running", ..Progress::default() });
     let status = child.wait().map_err(|e| e.to_string())?;
@@ -1004,23 +912,7 @@ pub fn play(home: &Home, cfg: &Config, pc: &Pc, start: &Start, say: &dyn Fn(Prog
     if code != 0 && code != CLOSED && hung(&log) {
         let _ = std::fs::write(&marker, log.file_name().unwrap_or_default().to_string_lossy().as_bytes());
     }
-    note_host(start, &log);
-    #[cfg(target_os = "linux")]
-    crate::linux::drop_engine_lines(&stderr_log(&log));
-    crate::pipelines::remove_stale(&start.cache, home::now());
     Ok(Ended { log, code, frames: frames.filter(|f| f.is_file()), dred })
-}
-
-/// What a run is started with, noted beside its log.
-fn launch_note(start: &Start) -> serde_json::Value {
-    let mut note = serde_json::json!({ "Engine": "suspect", "Version": start.tag, "Console": start.console, "Picture": start.picture, "Settings": start.settings });
-    if !start.runtime.is_empty() {
-        note["Proton"] = start.runtime.clone().into();
-    }
-    if !start.driver.is_empty() {
-        note["Driver"] = start.driver.clone().into();
-    }
-    note
 }
 
 pub fn hung(log: &Path) -> bool {
@@ -1029,19 +921,11 @@ pub fn hung(log: &Path) -> bool {
 
 /// "clean", "closed" (the player's own), "gpu" (the device was lost), "crash" or "error".
 pub fn outcome(code: u32, device_lost: bool) -> &'static str {
-    outcome_of(code, device_lost, cfg!(target_os = "linux"))
-}
-
-/// `one_byte`: Proton passes on only the low byte of the engine's exit code.
-pub fn outcome_of(code: u32, device_lost: bool, one_byte: bool) -> &'static str {
-    const CRASHES: [u32; 8] = [0xC000_0005, 0xC000_0006, 0xC000_001D, 0xC000_0025, 0xC000_0094, 0xC000_0096, 0xC000_00FD, 0xC000_0409];
-    let low = |c: u32| one_byte && code == c & 0xFF;
     match code {
         0 => "clean",
-        _ if code == CLOSED || low(CLOSED) => "closed",
+        CLOSED => "closed",
         _ if device_lost => "gpu",
         0x8000_0000.. | 101 => "crash",
-        _ if CRASHES.iter().any(|&c| low(c)) => "crash",
         _ => "error",
     }
 }
@@ -1194,100 +1078,6 @@ mod tests {
     }
 
     #[test]
-    fn should_find_the_engine_files_by_their_folders() {
-        let s = Scratch::new("missing");
-        let dir = s.0.root.clone();
-        std::fs::create_dir_all(dir.join("D3D12")).unwrap();
-        std::fs::create_dir_all(dir.join("shader-replace")).unwrap();
-        std::fs::write(dir.join("SDL3.dll"), "x").unwrap();
-        std::fs::write(dir.join("D3D12").join("D3D12Core.dll"), "x").unwrap();
-        assert!(missing(&dir).iter().all(|n| !NEEDED.contains(&n.as_str())), "{:?}", missing(&dir));
-        if cfg!(not(windows)) {
-            assert!(missing(&dir).is_empty(), "Proton brings its own Visual C++ runtime");
-        }
-        std::fs::remove_file(dir.join("D3D12").join("D3D12Core.dll")).unwrap();
-        assert!(missing(&dir).contains(&r"D3D12\D3D12Core.dll".to_string()));
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn should_give_the_engine_wine_paths_and_keep_host_paths_for_the_launcher() {
-        let (s, cfg) = ready("plan-wine");
-        let start = plan(&s.0, &cfg, &pc(Arch::Ada), &Extra::default()).unwrap();
-        for k in ["SUSPECT_CACHE_DIR", "SUSPECT_DATA_DIR", "SUSPECT_GAME_DIR", "SUSPECT_FSR_PATH", "SUSPECT_STREAMLINE_DIR", "SUSPECT_DLSS_PATH", "SUSPECT_MNK_BINDINGS", "SUSPECT_MODS_DIR"] {
-            assert!(start.env[k].starts_with(r"Z:\") && !start.env[k].contains('/'), "{k}={}", start.env[k]);
-        }
-        assert_eq!(start.env["SUSPECT_GAME_DIR"], format!("Z:{}", cfg.game_dir.replace('/', r"\")));
-        assert_eq!(start.args[1], format!(r"{}\{GAME_EXE}", start.env["SUSPECT_GAME_DIR"]));
-        assert!(start.cache.starts_with(&s.0.root) && start.exe.starts_with(&s.0.root), "the launcher keeps host paths");
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn should_start_the_engine_through_umu_run() {
-        let (s, cfg) = ready("umu");
-        let start = plan(&s.0, &cfg, &pc(Arch::Blackwell), &Extra::default()).unwrap();
-        let c = engine_command_in(&start, &["prepare".to_string()], None);
-        assert_eq!(c.get_program(), "umu-run");
-        let args: Vec<String> = c.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
-        assert_eq!(args, [home::engine_path(&start.exe), "prepare".to_string()]);
-        assert!(!start.env.contains_key("SUSPECT_LOG_FILE"), "per run: the pipeline identity must not change with it");
-        assert_eq!(stderr_log(Path::new("/l/x-runtime.log")), PathBuf::from("/l/x-runtime.log.proton.log"));
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn should_start_umu_run_in_a_systemd_scope_when_there_is_one() {
-        let (s, cfg) = ready("umu-scope");
-        let start = plan(&s.0, &cfg, &pc(Arch::Blackwell), &Extra::default()).unwrap();
-        let unit = "app-victory\\x2dsuspect-1_2".to_string();
-        let c = engine_command_in(&start, &["prepare".to_string()], Some(unit.clone()));
-        assert_eq!(c.get_program(), "systemd-run");
-        let args: Vec<String> = c.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
-        let mut want = crate::platform::scope_args(&unit);
-        want.extend(["umu-run".to_string(), home::engine_path(&start.exe), "prepare".to_string()]);
-        assert_eq!(args, want);
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn should_keep_the_engine_log_as_stderr_on_windows() {
-        assert_eq!(stderr_log(Path::new(r"C:\l\x-runtime.log")), PathBuf::from(r"C:\l\x-runtime.log"));
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn should_name_windows_paths_as_before() {
-        let (s, mut cfg) = ready("plan-windows");
-        let game = cfg.game_dir.clone();
-        cfg.game_dir.push('\\');
-        let start = plan(&s.0, &cfg, &pc(Arch::Ada), &Extra::default()).unwrap();
-        assert_eq!(start.env["SUSPECT_GAME_DIR"], game);
-        assert_eq!(start.env["SUSPECT_CACHE_DIR"], s.0.cache().display().to_string());
-        assert_eq!(start.args[1], Path::new(&cfg.game_dir).join(GAME_EXE).display().to_string());
-    }
-
-    #[test]
-    fn should_know_the_engine_by_its_program_name_only() {
-        use crate::platform::{prepare_pids, program_name};
-        let w = |s: &[&str]| s.iter().map(|x| x.to_string()).collect::<Vec<_>>();
-        assert_eq!(program_name(r"Z:\home\a\versions\v2.7.0\victory-amd.exe"), "victory-amd.exe");
-        assert_eq!(program_name("/usr/bin/python3"), "python3");
-        assert_eq!(program_name(r"Z:\v\VICTORY-SUSPECT.EXE"), ENGINE_EXE);
-        let procs = vec![
-            (10, w(&["/usr/bin/python3", "/usr/bin/umu-run", r"Z:\v\victory-suspect.exe", "prepare"])),
-            (11, w(&["start.exe", "/exec", r"Z:\v\victory-suspect.exe", "prepare"])),
-            (12, w(&[r"Z:\v\victory-suspect.exe", "prepare"])),
-            (13, w(&[r"Z:\v\VICTORY-SUSPECT.EXE", "run", r"Z:\g\game_scarlett_master.exe"])),
-            (14, w(&[r"Z:\b\victory-amd.exe", "prepare"])),
-        ];
-        assert_eq!(prepare_pids(&procs, ENGINE_EXE), [12]);
-        assert_eq!(running_of(&w(&["python3", "start.exe"])), "");
-        assert_eq!(running_of(&w(&["victory-amd.exe"])), "other");
-        assert_eq!(running_of(&w(&["victory-amd.exe", ENGINE_EXE])), "suspect");
-    }
-
-    #[test]
     fn should_need_an_engine_and_a_game() {
         let s = Scratch::new("plan-empty");
         assert_eq!(plan(&s.0, &Config::default(), &pc(Arch::Ampere), &Extra::default()).unwrap_err(), "no_engine");
@@ -1333,7 +1123,7 @@ mod tests {
         std::fs::create_dir_all(s.0.mods()).unwrap();
         std::fs::write(s.0.mods().join("own.asi"), "x").unwrap();
         let with = |safe| plan(&s.0, &cfg, &pc(Arch::Ada), &Extra { safe, ..Extra::default() }).unwrap();
-        assert_eq!((with(false).env["SUSPECT_MODS_DIR"].clone(), with(false).settings["mods"].as_str()), (home::engine_path(&s.0.mods()), "1"));
+        assert_eq!((with(false).env["SUSPECT_MODS_DIR"].clone(), with(false).settings["mods"].as_str()), (s.0.mods().display().to_string(), "1"));
         assert!(with(true).env["SUSPECT_NO_MODS"] == "1" && !with(true).env.contains_key("SUSPECT_MODS_DIR"), "a gentle start has no mods");
         for (k, v) in SAFE_ROWS {
             assert!(crate::options::known(k, v), "{k}={v}");
@@ -1409,7 +1199,7 @@ mod tests {
         std::fs::create_dir_all(dll.parent().unwrap()).unwrap();
         std::fs::write(&dll, "x").unwrap();
         let on = start(&cfg, &Extra::default());
-        assert_eq!(on.env[crate::unlocker::ENV], home::engine_path(&dll), "the path as the engine names it");
+        assert_eq!(on.env[crate::unlocker::ENV], dll.display().to_string());
         assert_eq!(on.settings["mfg_unlocker"], "on", "the session says it was on, not where it is");
         assert_eq!(prepare_key(&on), base, "no preparation again");
         assert!(!start(&cfg, &Extra { safe: true, ..Extra::default() }).env.contains_key(crate::unlocker::ENV), "not in a gentle run");
@@ -1427,8 +1217,7 @@ mod tests {
         let (s, cfg) = ready("plan-fsr");
         let start = plan(&s.0, &cfg, &pc(Arch::Ampere), &Extra::default()).unwrap();
         assert!(!fsr_runtime(&start.root));
-        let fsr = start.root.join("fsr");
-        assert_eq!(start.env["SUSPECT_FSR_PATH"], home::engine_path(&fsr));
+        let fsr = Path::new(&start.env["SUSPECT_FSR_PATH"]).to_path_buf();
         std::fs::create_dir_all(&fsr).unwrap();
         std::fs::write(fsr.join("amd_fidelityfx_loader_dx12.dll"), "x").unwrap();
         assert!(fsr_runtime(&start.root));
@@ -1451,82 +1240,6 @@ mod tests {
         assert!(!start.env.contains_key("SUSPECT_ULTRAWIDE"), "the game menu's row stays the player's");
         assert_eq!(start.env["VICTORY_F10_START"], "ultrawide=auto");
         assert!(!start.env.contains_key("SUSPECT_OWNED"), "no add-on package in the game folder");
-    }
-
-    #[test]
-    fn should_prepare_again_when_proton_changes_the_shader_interface() {
-        let (s, cfg) = ready("prepare-key-proton");
-        let mut start = plan(&s.0, &cfg, &pc(Arch::Ampere), &Extra::default()).unwrap();
-        let base = prepare_key(&start);
-        start.env.insert("WINEPREFIX".into(), "/home/a/proton".into());
-        assert_eq!(prepare_key(&start), base);
-        start.env.insert("PROTON_VKD3D_DESCRIPTOR_HEAP".into(), "1".into());
-        assert_ne!(prepare_key(&start), base);
-    }
-
-    #[test]
-    fn should_prepare_again_for_another_proton_build() {
-        let (s, cfg) = ready("prepare-key-build");
-        let mut start = plan(&s.0, &cfg, &pc(Arch::Ampere), &Extra::default()).unwrap();
-        let base = prepare_key(&start);
-        start.runtime = "1797275376 GE-Proton11-19".into();
-        let one = prepare_key(&start);
-        start.runtime = "1797999999 GE-Proton11-20".into();
-        assert!(one != base && prepare_key(&start) != one);
-    }
-
-    #[test]
-    fn should_prepare_again_once_the_pipeline_folder_it_used_is_removed() {
-        let (s, cfg) = ready("host-folder");
-        let start = plan(&s.0, &cfg, &pc(Arch::Ampere), &Extra::default()).unwrap();
-        let log = s.0.root.join("x-prepare.log");
-        std::fs::write(&log, "INFO bogdy_gpu::pipeline::blobs: pipeline blobs: this host's entries (...) folder=blobs-5a1c03e7d2b94f68 build=1\n").unwrap();
-        std::fs::create_dir_all(start.cache.join("pipelines/blobs-5a1c03e7d2b94f68")).unwrap();
-        home::write_atomic(&start.cache.join(MARKS), serde_json::json!({ prepare_key(&start): 1 }).to_string().as_bytes()).unwrap();
-        note_host(&start, &log);
-        assert!(prepared(&start));
-        assert!(crate::pipelines::remove_stale(&start.cache, home::now() + 13 * 86_400).is_empty());
-        assert_eq!(crate::pipelines::remove_stale(&start.cache, home::now() + 15 * 86_400), ["blobs-5a1c03e7d2b94f68"]);
-        assert!(!prepared(&start));
-    }
-
-    /// vkd3d-proton's pipeline cache is tied to the driver, so the engine's `blobs-<host>` folder is new after an update.
-    #[test]
-    fn should_prepare_again_for_another_driver() {
-        let (s, cfg) = ready("prepare-key-driver");
-        let mut start = plan(&s.0, &cfg, &pc(Arch::Ampere), &Extra::default()).unwrap();
-        let base = prepare_key(&start);
-        start.driver = String::new();
-        assert_eq!(prepare_key(&start), base, "no driver known: the key of Windows and of earlier launchers");
-        start.driver = "580.95.05".into();
-        let one = prepare_key(&start);
-        start.driver = "590.44.01".into();
-        assert!(one != base && prepare_key(&start) != one);
-    }
-
-    #[test]
-    fn should_note_the_proton_build_with_the_run() {
-        let start = Start { tag: "v1.0.1".into(), console: "series-x", ..Start::default() };
-        let windows = launch_note(&start);
-        assert_eq!(windows, serde_json::json!({ "Engine": "suspect", "Version": "v1.0.1", "Console": "series-x", "Picture": "", "Settings": {} }));
-        let proton = launch_note(&Start { runtime: "1797275376 GE-Proton11-19".into(), ..start });
-        assert_eq!(proton["Proton"], "1797275376 GE-Proton11-19");
-        assert_eq!(proton.as_object().unwrap().len(), 6);
-        let driver = launch_note(&Start { runtime: "1797275376 GE-Proton11-19".into(), driver: "580.95.05".into(), ..Start::default() });
-        assert_eq!(driver["Driver"], "580.95.05");
-    }
-
-    #[test]
-    fn should_read_the_one_byte_exit_code_proton_passes_on() {
-        assert_eq!(outcome_of(0, false, true), "clean");
-        assert_eq!(outcome_of(CLOSED & 0xFF, false, true), "closed");
-        assert_eq!(outcome_of(5, true, true), "gpu");
-        for code in [0x05, 0x09, 0x1D, 0x94, 0xFD, 101] {
-            assert_eq!(outcome_of(code, false, true), "crash", "{code:#x}");
-        }
-        assert_eq!(outcome_of(1, false, true), "error");
-        assert_eq!(outcome_of(5, false, false), "error", "Windows has the whole code");
-        assert_eq!(outcome_of(0x3A, false, false), "error");
     }
 
     #[test]
@@ -1644,14 +1357,14 @@ mod tests {
         assert!(given_to("SUSPECT_SOMETHING_ELSE", "1.0.0"));
     }
 
-    /// The launcher is shown as v1.1; tools order it as 1.1.0, newer than every 1.0.x and the 1.1.0-beta.
+    /// The launcher is shown as v1.2Beta; tools order it as 1.2.0-beta, newer than 1.1.0 and older than 1.2.0.
     #[test]
     fn the_shown_version_is_the_packages() {
-        let shown = crate::LABEL.strip_prefix('v').unwrap();
-        assert!(shown == crate::VERSION || format!("{shown}.0") == crate::VERSION);
-        assert!(version_key("1.1.0") > version_key("1.0.1"));
-        assert!(version_key("1.1.0") > version_key("1.1.0-beta"));
-        assert!(version_key("1.1.0") < version_key("1.1.1"));
+        assert_eq!((crate::LABEL, crate::VERSION), ("v1.2.0", "1.2.0"));
+        for earlier in ["1.1.0", "1.2.0-beta", "1.2.0-beta.9", "1.2.0-beta.9.1"] {
+            assert!(version_key(crate::VERSION) > version_key(earlier));
+        }
+        assert!(version_key(crate::VERSION) < version_key("1.2.1"));
     }
 
     /// Engines before 1.1 get the same switches under their former names; 1.1 and later the new ones.

@@ -600,8 +600,8 @@ mod tests {
         const PAGE_READWRITE: u32 = 0x04;
         #[link(name = "kernel32")]
         unsafe extern "system" {
-            fn VirtualAlloc(address: *const std::ffi::c_void, size: usize, kind: u32, protect: u32) -> *mut std::ffi::c_void;
-            fn VirtualFree(address: *mut std::ffi::c_void, size: usize, kind: u32) -> i32;
+            fn VirtualAlloc(at: *const u8, bytes: usize, how: u32, protect: u32) -> *mut u8;
+            fn VirtualFree(at: *mut u8, bytes: usize, how: u32) -> i32;
         }
 
         let mut fixes = bogdy_game::hooks::hooks(RETAIL_BUILD).unwrap().spin_fixes.unwrap();

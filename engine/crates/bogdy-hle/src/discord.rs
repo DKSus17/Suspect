@@ -72,9 +72,32 @@ pub fn set(on: bool) {
     *helper = start();
 }
 
-/// This edition's own Discord application. Empty: none was registered yet, and the helper is
-/// never started (another project's application would show its name and art).
-const APPLICATION_ID: &str = "";
+/// Only a public Discord application number can be supplied. The embedded helper
+/// expects a canonical nonzero decimal value, without any surrounding markup.
+fn public_application_id(data: &[u8]) -> Option<u64> {
+    let digits = data.strip_suffix(b"\r\n").or_else(|| data.strip_suffix(b"\n")).unwrap_or(data);
+    if !(17..=20).contains(&digits.len()) || digits[0] == b'0' || !digits.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    std::str::from_utf8(digits).ok()?.parse::<u64>().ok().filter(|v| *v != 0)
+}
+
+fn configured_application(dir: &std::path::Path) -> Option<u64> {
+    use std::io::Read;
+    let path = dir.join("discord-app-id.txt");
+    let metadata = std::fs::symlink_metadata(&path).ok()?;
+    if !metadata.file_type().is_file() || metadata.len() > 22 {
+        return None;
+    }
+    // Read one byte past the accepted size in case the file grew after the check.
+    let mut bytes = Vec::with_capacity(23);
+    std::fs::File::open(&path).ok()?.take(23).read_to_end(&mut bytes).ok()?;
+    public_application_id(&bytes)
+}
+
+fn presence_script() -> &'static str {
+    include_str!("discord_presence.ps1")
+}
 
 fn start() -> Option<Child> {
     use std::os::windows::process::CommandExt;
@@ -83,25 +106,26 @@ fn start() -> Option<Child> {
         println!("discord        Rich Presence unavailable ({why}); title continues");
         None
     };
-    if APPLICATION_ID.is_empty() {
-        return failed("this edition has no Discord application yet");
-    }
-    // The script is embedded from reviewed source. Only this numeric PID
-    // is substituted; no shell path, account data or title input is used.
-    let script = format!(
-        "& {{ {} }} -RuntimePid {} -ApplicationId '{APPLICATION_ID}'",
-        include_str!("discord_presence.ps1"),
-        std::process::id()
-    );
     let own_dir = std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf));
+    let Some(application_id) = own_dir.as_deref().and_then(configured_application) else {
+        return failed("no valid public Discord application ID was configured");
+    };
+    // The script is embedded from reviewed source. Only this numeric PID
+    // is substituted; no shell path, account data or title input is used.
+    let script = format!(
+        "& {{ {} }} -RuntimePid {} -ApplicationId $env:SUSPECT_PRESENCE_APP_ID",
+        presence_script(),
+        std::process::id()
+    );
     let Some(pwsh) = find_pwsh(std::env::var_os("PATH").as_deref(), own_dir.as_deref(), |p| {
         std::fs::symlink_metadata(p).is_ok()
     }) else {
         return failed("PowerShell 7 not found on PATH");
     };
     let child = Command::new(pwsh)
+        .env("SUSPECT_PRESENCE_APP_ID", application_id.to_string())
         .args(["-NoProfile", "-NonInteractive", "-Command", &script])
         .creation_flags(0x0800_0000) // CREATE_NO_WINDOW: owned background helper.
         .stdin(Stdio::null())
@@ -185,8 +209,44 @@ mod tests {
 mod release_name_tests {
     #[test]
     fn should_name_this_edition_and_no_other_projects_application() {
-        let helper = include_str!("discord_presence.ps1");
-        assert!(helper.contains("state='VIctory Suspect 1.0'") && helper.contains("[string]$ApplicationId = ''"));
+        let helper = super::presence_script();
+        assert!(helper.contains("ImageKey") && helper.contains("logo"));
+        assert!(helper.contains("VIctory Suspect 1.2.0") && helper.contains("[string]$ApplicationId = ''"));
         assert!(!helper.contains("discord.gg") && !helper.to_ascii_lowercase().contains("by bogdy"));
+    }
+}
+#[cfg(test)]
+mod public_id_tests {
+    use super::*;
+    #[test]
+    fn decimal_id_accepts_only_canonical_numbers_and_line_ends() {
+        assert_eq!(public_application_id(b"12345678901234567"), Some(12345678901234567));
+        assert_eq!(public_application_id(b"1234567890123456789\n"), Some(1234567890123456789));
+        assert_eq!(public_application_id(b"18446744073709551615\r\n"), Some(u64::MAX));
+        for data in [
+            b"".as_slice(), b"1234567890123456", b"01234567890123456", b"00000000000000000",
+            b"18446744073709551616", b"100000000000000000000", b"12345678901234567 ",
+            b" 12345678901234567", b"12345678901234567\n\n", b"1234\n5678901234567",
+            b"12345678901234567;", b"+12345678901234567", b"12345678901234567\xff",
+            b"12345678901234567\0", b"12345678901234567\r", b"\xef\xbb\xbf12345678901234567",
+        ] {
+            assert!(public_application_id(data).is_none());
+        }
+    }
+
+    #[test]
+    fn missing_invalid_and_oversized_sidecars_are_inactive() {
+        let path = std::env::temp_dir().join(format!("suspect-public-id-test-{}", std::process::id()));
+        std::fs::create_dir(&path).unwrap();
+        let file = path.join("discord-app-id.txt");
+        assert_eq!(configured_application(&path), None);
+        std::fs::write(&file, b"12345678901234567\r\n").unwrap();
+        assert_eq!(configured_application(&path), Some(12345678901234567));
+        std::fs::write(&file, b"1234567890123456x").unwrap();
+        assert_eq!(configured_application(&path), None);
+        std::fs::write(&file, [b'7'; 23]).unwrap();
+        assert_eq!(configured_application(&path), None);
+        std::fs::remove_file(file).unwrap();
+        std::fs::remove_dir(path).unwrap();
     }
 }

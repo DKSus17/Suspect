@@ -51,11 +51,12 @@ pub const FAILED: &str = "launcher-update-failed.txt";
 
 pub fn mark_started(dir: &Path, version: &str) {
     let _ = std::fs::create_dir_all(dir);
-    let _ = std::fs::write(dir.join(STARTED), format!("{version} {}", std::process::id()));
+    let signal = format!("{version} {}", std::process::id());
+    let _ = crate::home::write_atomic(&dir.join(STARTED), signal.as_bytes());
 }
 
-fn started_by(dir: &Path, pid: u32) -> bool {
-    std::fs::read_to_string(dir.join(STARTED)).is_ok_and(|s| s.split_whitespace().last() == Some(&pid.to_string()))
+fn started_by(dir: &Path, pid: u32, version: &str) -> bool {
+    std::fs::read_to_string(dir.join(STARTED)).is_ok_and(|s| s.trim() == format!("{version} {pid}"))
 }
 
 pub fn failed_version(dir: &Path) -> Option<String> {
@@ -89,30 +90,50 @@ pub fn start_and_watch(
     wait: std::time::Duration,
     spawn: impl FnOnce() -> std::io::Result<std::process::Child>,
 ) -> Result<(), String> {
-    let _ = std::fs::remove_file(dir.join(STARTED));
-    let failed = |why: String| -> String {
-        let _ = std::fs::create_dir_all(dir);
-        let _ = std::fs::write(dir.join(FAILED), version);
-        match revert(program) {
-            Ok(()) => format!("the new launcher {version} did not start ({why}); the previous one was put back"),
-            Err(e) => format!("the new launcher {version} did not start ({why}) and the previous one could not be put back: {e}"),
+    match watch_ready(dir, version, wait, spawn) {
+        Ok(()) => {
+            let _ = std::fs::remove_file(dir.join(FAILED));
+            Ok(())
         }
-    };
-    let mut child = spawn().map_err(|e| failed(e.to_string()))?;
+        Err(why) => {
+            let _ = std::fs::create_dir_all(dir);
+            let _ = crate::home::write_atomic(&dir.join(FAILED), version.as_bytes());
+            match revert(program) {
+                Ok(()) => Err(format!("The new launcher {version} did not start ({why}). The previous version was restored.")),
+                Err(e) => Err(format!("The new launcher {version} did not start ({why}). Restore failed ({e}).")),
+            }
+        }
+    }
+}
+
+// Wait for the new window's ready signal, not merely a successful spawn.
+// Engine-only updates restart this executable and roll back the selection
+// instead of renaming the launcher.
+pub fn watch_ready(
+    dir: &Path,
+    version: &str,
+    wait: std::time::Duration,
+    spawn: impl FnOnce() -> std::io::Result<std::process::Child>,
+) -> Result<(), String> {
+    match std::fs::remove_file(dir.join(STARTED)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
+        _ => {}
+    }
+    let mut child = spawn().map_err(|e| e.to_string())?;
     let end = std::time::Instant::now() + wait;
     loop {
-        if started_by(dir, child.id()) {
-            return Ok(());
-        }
+        if started_by(dir, child.id(), version) { return Ok(()); }
         match child.try_wait() {
-            Ok(Some(status)) => return Err(failed(format!("it ended: {status}"))),
-            Ok(None) if std::time::Instant::now() < end => std::thread::sleep(std::time::Duration::from_millis(100)),
-            Ok(None) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(failed("no sign of life in time".into()));
+            Ok(Some(status)) => {
+                if started_by(dir, child.id(), version) { return Ok(()); }
+                return Err(format!("launcher exited before ready ({status})"));
             }
-            Err(e) => return Err(failed(e.to_string())),
+            Ok(None) if std::time::Instant::now() < end => std::thread::sleep(std::time::Duration::from_millis(100)),
+            status => {
+                // Only the child we started can be stopped here.
+                if child.kill().is_ok() { let _ = child.wait(); }
+                return Err(status.err().map(|e| e.to_string()).unwrap_or_else(|| "launcher_ready_timeout".into()));
+            }
         }
     }
 }
@@ -134,5 +155,46 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&program).unwrap(), "two");
         assert_eq!(std::fs::read_to_string(old_of(&program)).unwrap(), "one");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+    #[test]
+    fn component_fixture_child() {
+        let Some(dir) = std::env::var_os("SUSPECT_TEST_WATCH_CHILD") else { return };
+        mark_started(Path::new(&dir), "1.2.0-test");
+    }
+
+    #[test]
+    fn restart_requires_a_ready_signal_from_the_expected_child_and_version() {
+        use std::{process::Command, time::Duration};
+        let scratch = crate::home::scratch::Scratch::new("component-watch");
+        let dir = scratch.0.launcher();
+        let launch = || {
+            Command::new(std::env::current_exe()?)
+                .args(["--exact", "selfupdate::tests::component_fixture_child"])
+                .env("SUSPECT_TEST_WATCH_CHILD", &dir)
+                .stdout(std::process::Stdio::null())
+                .spawn()
+        };
+        let wait = Duration::from_secs(8);
+        mark_started(&dir, "1.2.0-test");
+        assert!(!started_by(&dir, std::process::id().wrapping_add(1), "1.2.0-test"));
+        assert!(!started_by(&dir, std::process::id(), "other"));
+        watch_ready(&dir, "1.2.0-test", wait, &launch).unwrap();
+        assert!(watch_ready(&dir, "1.2.1", wait, &launch).is_err());
+    }
+
+    #[test]
+    fn launcher_swap_and_restart_restore_on_failed_spawn() {
+        let scratch = crate::home::scratch::Scratch::new("component-revert");
+        let program = scratch.0.root.join("launcher.exe");
+        let new = new_of(&program);
+        std::fs::write(&program, b"before").unwrap();
+        std::fs::write(&new, b"after").unwrap();
+        swap(&program, &new).unwrap();
+        let dir = scratch.0.launcher();
+        let result = start_and_watch(&program, &dir, "1.2.1", std::time::Duration::from_secs(2),
+            || Err(std::io::Error::other("simulated failure")));
+        assert!(result.is_err());
+        assert_eq!(std::fs::read(&program).unwrap(), b"before");
+        assert_eq!(failed_version(&dir).as_deref(), Some("1.2.1"));
     }
 }

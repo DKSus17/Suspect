@@ -53,18 +53,19 @@ fi
 
 here=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
 repo=$(cd -- "$here/../.." && pwd)
-target=${CARGO_TARGET_DIR:-$repo/target/launcher}
+client="$repo/launcher-linux/src-tauri"
+target=${CARGO_TARGET_DIR:-$repo/target/launcher-linux}
 [[ $target == /* ]] || target=$PWD/$target
 host=$(rustc -vV | sed -n 's/^host: //p')
 echo 'Building the launcher. The first build takes a few minutes.'
 (
-    cd -- "$repo/launcher/src-tauri"
+    cd -- "$client"
     # --target keeps cargo's build.target from moving or changing the build.
     CARGO_TARGET_DIR=$target cargo build --release --locked --target "$host" --features tauri/custom-protocol
 )
 
 install -D -m 0755 -- "$target/$host/release/$name" "$program"
-install -D -m 0644 -- "$repo/launcher/src-tauri/icons/icon.png" "$icon"
+install -D -m 0644 -- "$client/icons/icon.png" "$icon"
 # GTK trusts an existing user icon cache, which does not list the new icon.
 if [[ -f $hicolor/icon-theme.cache ]]; then
     gtk-update-icon-cache -q -t -f -- "$hicolor" 2>/dev/null || touch -- "$hicolor"

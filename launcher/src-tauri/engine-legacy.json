@@ -1,0 +1,20 @@
+{
+  "url": "https://github.com/DKSus17/Suspect/releases/download/v1.1.0/VIctory-Suspect-v1.1.0.zip",
+  "size": 23092029,
+  "sha256": "89db3d9f6e05f832a0081085dbf3efae98ac9d4d8a8d93c07aebee67e7fa693e",
+  "version": "1.1.0",
+  "tag": "v1.1.0",
+  "exe_sha256": "6ff27fc28c5f268f1e5ef3a23a58f0a371c00d3f9244c2ea2db1ade19d1def06",
+  "runtime": {
+    "url": "https://github.com/DKSus17/Suspect/releases/download/v1.1.0/VIctory-Suspect-v1.1.0.zip",
+    "size": 58658420,
+    "sha256": "c7666711f2722f485ebd3a9cf6cb9b0651f24b5ac0a4944521f26ff9f87f47b1",
+    "files": {
+      "D3D12/D3D12Core.dll": "70a6d47d335b4a15180544c01a35b84474522a369dc582d85fe057313a3aeaa0",
+      "SDL3.dll": "6cffcf8abea2d0368ac7685e1e9bdf02a4f8d02bc33f623801f5898de70c9aa1",
+      "fsr/amd_fidelityfx_loader_dx12.dll": "e2191d3c0828be45eb8affd4e3ec0378f2293adc345b772a7170edcf3b021ecb",
+      "fsr/amd_fidelityfx_upscaler_dx12.dll": "aad4fccccb29084a655f9a4f9f613bd22c8c03fb4a0f8840148cc6543b4ccace",
+      "fsr/amd_fidelityfx_framegeneration_dx12.dll": "e6843252f58b0341a0d80f6a20bc0d840643ee95bc48c22cac08745344577bb6"
+    }
+  }
+}

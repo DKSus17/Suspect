@@ -14,26 +14,38 @@ When shaders need preparation, the launcher opens to show progress and starts th
 
 ## How do I change the language?
 
-Use the sidebar selector below Discord. The 13 choices are English, Spanish, French, Brazilian Portuguese, Russian, German, Romanian, Arabic, Italian, Turkish, Polish, Simplified Chinese and Japanese. Eleven translations received one review pass after machine translation. For wording corrections, include the screen, language and suggested text.
+Open Settings to select a language. The sidebar also offers a language selector when there is room. The 13 choices are English, Spanish, French, Brazilian Portuguese, Russian, German, Romanian, Arabic, Italian, Turkish, Polish, Simplified Chinese and Japanese. Eleven translations received one review pass after machine translation. For wording corrections, include the screen, language and suggested text.
 
 ## Will I lose my saves when I upgrade?
 
-Replacing the v1.0 or v1.0.1 launcher preserves saves, settings and NVIDIA files. Before using the story mode mod menu, choose **Saved Games → Make a copy**. Changes made in the menu can persist in your save.
+Keep your data folder and make a backup before upgrading. Before using the story mode mod menu, choose **Saved Games → Make a copy**. Changes made in the menu can persist in your save.
 
 ## Where are the in-game controls?
 
-- **F2** opens **Bogdy Menu** in story mode. On a controller, use **RB + D-pad left**. The menu is on by default in v1.1.0. You can disable it under **Mods**.
+- **F2** opens **SUSPECT Menu** in story mode. Enable or disable it in **Mods** before launch.
 - **F9** cycles through compact, advanced, developer and hidden views.
 - **F10** (or **View + Menu** on a controller) stages changes before applying them. **Optimize for my PC** suggests settings. **Benchmark** records a 60-second run.
 
 ## Which performance profile should I pick on an 8 GB card?
 
-Start with **v1.0.1 as it comes** under **Performance**. It is the default, and our RTX 3070 test PC uses it. If textures load late or the city stutters, try **v1.0.1 + 8 GB optimisations**. It is made for 8 GB cards, and switching to it prepares no shaders again. We have not measured the profiles against each other yet. To compare two on your PC, use **Benchmarks** with the same save and route.
+Start with the default profile and check memory use in **F9**. If the city stutters or textures arrive late, test one change at a time. Repeat the same route with the same save after the first launch has prepared the cache. [How to compare builds](ROADMAP.md).
 
 ## Does the launcher update itself?
 
-The v1.1.0 launcher downloads its assigned engine. Check [Releases](https://github.com/DKSus17/Suspect/releases) for a new launcher. [Switch engines](INSTALLATION.md#upgrade-or-switch-engines) if you need to return to an earlier build.
+Open **Library → Versions → Check GitHub**. Use the launcher update button when an update is available. Engine downloads are separate. [Switch engines](INSTALLATION.md#upgrade-or-switch-engines) to return to a previous installation.
+
+## What does Discord show?
+
+The integration can show that you are playing. With SUSPECT Menu loaded, it can also show the character, travel mode, approximate in-game district and wanted stars, if available. Its text follows the Windows language where supported.
+
+For Rich Presence, open Discord Desktop, allow activity sharing and make sure Windows can find PowerShell 7 as `pwsh.exe` on `PATH`. The game works without Rich Presence.
+
+Choose **Settings → Game → Show on Discord → Off** before playing to disable the SUSPECT integration. Discord also has its own activity detection and sharing controls. [See the privacy switch](media/v1.2.0/discord.png).
+
+## Does the FSR provider change DLSS?
+
+Changing the FSR provider leaves DLSS unchanged. **Official FSR** is the default. The optional **FSR 4 INT8** provider is an unsigned and uncertified modification from fsr4xyz. [Review the limitations and rollback instructions](COMPATIBILITY.md#fsr-providers).
 
 ---
 
-[← All guides](README.md) &nbsp; · &nbsp; [Troubleshooting →](TROUBLESHOOTING.md)
+[All guides](README.md) · [Español](GUIA.md) · [Troubleshooting](TROUBLESHOOTING.md)

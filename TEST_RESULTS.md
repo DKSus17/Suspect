@@ -4,7 +4,41 @@
 
 # VIctory Suspect · Test results
 
-[v1.0.1 release notes](https://github.com/DKSus17/Suspect/releases/tag/v1.0.1) · [Changelog](CHANGELOG.md) · [Earlier tests](#earlier-tests)
+[v1.2.0](#v120) / [v1.0.1 release notes](https://github.com/DKSus17/Suspect/releases/tag/v1.0.1) · [Changelog](CHANGELOG.md) · [Earlier tests](#earlier-tests)
+
+## v1.2.0
+
+**Windows startup and feature checks.** The release executable reached an active game scene on one Windows PC with a Ryzen 5 5600X, GeForce RTX 3070 8 GB and 16 GB of DDR4 RAM. The first launch prepared shaders and pipelines. We excluded it from performance measurements.
+
+| Check | Evidence | Limit |
+| --- | --- | --- |
+| Display and title | The window opened on the selected secondary BenQ display in SDR. The title reported Real FPS. | HDR and other monitor layouts were outside this check. |
+| Image processing | The engine reported DLSS at 1920 × 1080 input and output, preset K, with RCAS sharpening at 0.20. Frame generation and ray tracing were off. | The logs confirm the active path. They do not measure perceived image quality. |
+| Story mode menu | The loaded ViceHook DLL and SUSPECT Menu ASI matched the package by SHA-256, including the temporary ASI copy. | This verifies module loading. Menu actions still need interactive testing. |
+| Discord | Rich Presence was disabled for the game run. A separate local simulation checked the connection signal and its release after disconnect. | No activity was posted to a live profile during this check. |
+| Exit | The test requested a normal close after entering the world. The engine returned exit code 0. | The original test wrapper expected its own completion marker. We confirmed the normal close independently. |
+
+The selected GPU and input test groups passed **843 tests**. Another **16 tests** in those groups were marked as ignored. This count excludes a nested test process. The checks include F9/F10 controls, keyboard and mouse handling, DLSS and the Discord ID parser.
+
+We have no verified performance claim for FSR 4 INT8 from this run. [See the test plan](docs/ROADMAP.md) and [report your own results](https://github.com/DKSus17/Suspect/issues/new?template=04-benchmark.yml).
+
+### Nine-interval comparison
+
+We ran each engine once with a warm cache on the same PC with an AMD Ryzen 5 5600X (6 cores, 12 threads), an NVIDIA GeForce RTX 3070 with 8 GB of VRAM and 16 GB of DDR4-3200 RAM (2 × 8 GB). We used the same scene on a 1920 × 1080 SDR display with DLSS at native resolution, preset K, full texture detail, VSync off, frame generation off and mods disabled. We excluded loading and the first three gameplay intervals, then compared the next nine complete intervals of roughly five seconds each.
+
+| Engine | Frames | Seconds | Real FPS ↑ | Large frame time swings ↓ | Frames over 65 ms ↓ |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| **SUSPECT v1.2.0** | 1,190 | 45.807 | **25.98** | 24.70 ms | **4** |
+| VODKA 0.8.1 | 1,167 | 46.013 | 25.36 | 32.60 ms | 12 |
+| LMB 0.7.0 Experimental | 1,039 | 46.189 | 22.49 | **8.30 ms** | Unavailable |
+
+- **Real FPS** equals the total frame count divided by total elapsed time. We used unrounded rates to compute SUSPECT’s lead of **2.43% over VODKA** and **15.49% over LMB**. LMB’s duration comes from the interval timestamps. The other engines reported elapsed microseconds.
+- **Large frame time swings** measure consistency. For each interval, take the 95th percentile of the absolute differences in duration between consecutive frames. Report the median of the nine percentiles in milliseconds. Lower is steadier.
+- **Frames over 65 ms** counts individual frames across all nine intervals. SUSPECT’s frame records showed 4 and VODKA’s hitch log showed 12, a **66.7% lower count** for SUSPECT. LMB lacked comparable individual frame records, so its count is unknown.
+
+**Limits.** The amount of drawing work varied within the scene. The median draw counts sampled at the ends of the intervals were 6,567 for SUSPECT, 6,639 for VODKA and 7,443 for LMB. SUSPECT and VODKA used RCAS sharpening and LMB used CAS. The SUSPECT run had no browser, Discord or peripheral apps open. Discord and peripheral apps were present during the LMB run. A complete process list was unavailable for VODKA. One run per engine cannot establish how consistent these differences are across runs or PCs.
+
+[Source bundle for v1.2.0](https://github.com/DKSus17/Suspect/releases/download/v1.2.0/VIctory-Suspect-v1.2.0-source.zip) · [Release files and notices](https://github.com/DKSus17/Suspect/releases/tag/v1.2.0)
 
 ## v1.0.1 · December 18, 2026
 

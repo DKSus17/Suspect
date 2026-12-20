@@ -45,7 +45,7 @@ pub enum Target {
     /// to 1.
     Sharpening,
     /// Which sharpening filter runs on DLSS output (`bogdy_gpu::sharpen`):
-    /// 0 RCAS (default), 1 CAS.
+    /// 0 AMD RCAS (default), 1 AMD CAS, 2 NVIDIA NIS.
     Sharpener,
     /// DLSS Ray Reconstruction: 0 off, 1 on.
     RayReconstruction,
@@ -1072,7 +1072,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "upscaler_sharpening",
         page: Page::Picture,
         label: "Upscaler sharpening",
-        about: "Sharpening strength for the upscaled picture (off to 1.0): RCAS or CAS with DLSS, FSR's own RCAS with FSR, none with the title's own upscaler.",
+        about: "Sharpening strength for the upscaled picture (off to 1.0): RCAS or NIS with DLSS and FSR, CAS with DLSS only.",
         target: Target::Sharpening,
         choices: &[
             c("off", 0.0),
@@ -1094,9 +1094,9 @@ pub const SETTINGS: &[Setting] = &[
         key: "upscaler_sharpener",
         page: Page::Picture,
         label: "DLSS sharpener",
-        about: "Sharpening filter used with DLSS: RCAS (no ringing, less noise; default) or CAS (contrast-adaptive, more micro-contrast). Switches live.",
+        about: "RCAS (default) or NIS with DLSS and FSR. CAS requires DLSS. Switches live.",
         target: Target::Sharpener,
-        choices: &[c("rcas", 0.0), c("cas", 1.0)],
+        choices: &[c("rcas", 0.0), c("cas", 1.0), c("nis", 2.0)],
         when: When::Now,
         env: Some("SUSPECT_SHARPENER"),
     },
@@ -1785,6 +1785,25 @@ mod tests {
             }
         }
         lines
+    }
+
+    #[test]
+    fn frame_rate_offers_120_as_a_u32_cap_with_matching_text() {
+        let def = SETTINGS.iter().find(|s| s.key == "frame_rate").unwrap();
+        assert_eq!(def.target, Target::Field { at: 0x660, kind: Kind::U32 });
+        assert_eq!(def.env, Some("SUSPECT_FRAME_RATE"));
+        let caps: Vec<_> = def.choices.iter().map(|c| (c.text, c.value)).collect();
+        // Suspect's own last choice (V2.1's): unlimited asks for 240.
+        assert_eq!(
+            caps,
+            [("20", 20.0), ("30", 30.0), ("40", 40.0), ("60", 60.0), ("120", 120.0), ("unlimited", 240.0)]
+        );
+        for c in def.choices {
+            if c.text != "unlimited" {
+                assert_eq!(c.text.parse::<f64>().unwrap(), c.value);
+            }
+            assert_eq!(c.value.fract(), 0.0);
+        }
     }
 
     #[test]

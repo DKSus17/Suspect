@@ -59,11 +59,13 @@ pub mod running;
 pub mod sensors;
 mod vblanks;
 pub mod vramzones;
+mod vram;
 mod hostmem;
 mod prio;
 mod zeroretry;
 mod poolheap;
 mod ownedslab;
+mod directslab;
 pub mod heapfeed;
 /// What ends the host's render passes, counted.
 #[cfg(feature = "diagnostics")]
@@ -156,6 +158,7 @@ pub mod shader_cache;
 pub mod shader_replace;
 pub mod sharpen;
 mod memory;
+mod lmb_compat;
 mod shadow;
 mod safecopy;
 mod staging;

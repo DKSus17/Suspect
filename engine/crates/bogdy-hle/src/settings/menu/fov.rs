@@ -26,7 +26,7 @@ impl Slider {
 fn preview(s: &mut State, o: usize, index: usize) {
     let def = s.opts[o].def;
     s.menu.edit = Some(index);
-    ours(def.target, pick(index).map(|i| def.choices[i].value));
+    ours(def, pick(index).map(|i| def.choices[i].value));
 }
 
 pub(super) fn cancel(s: &mut State) {
@@ -35,7 +35,7 @@ pub(super) fn cancel(s: &mut State) {
     {
         slider.dragging = false;
         let opt = &s.opts[slider.option];
-        ours(opt.def.target, opt.written());
+        ours(opt.def, opt.written());
     }
 }
 
@@ -148,7 +148,7 @@ mod tests {
             live: false,
             applied: false,
         };
-        ours(def.target, s.opts[0].written());
+        ours(def, s.opts[0].written());
         assert_eq!(first_person_fov(), Some(91.0));
         show(&mut s);
         #[cfg(windows)]

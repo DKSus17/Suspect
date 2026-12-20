@@ -187,12 +187,37 @@ fn output_desc() -> Option<DXGI_OUTPUT_DESC1> {
             }
         }
     }
-    let picked = pick_output(&all, |d| d.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020)?;
-    Some(all[picked])
+    // A launcher's explicit target is useful when HDR is queried before
+    // the first window. Otherwise follow the process's actual game window.
+    use windows::Win32::Graphics::Gdi::{MonitorFromWindow, MONITOR_DEFAULTTONEAREST};
+    let display = std::env::var("SUSPECT_OUTPUT_DISPLAY").ok().filter(|s| !s.trim().is_empty());
+    let window = crate::host::title_window();
+    let monitor = window.map(|hwnd| unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) });
+    let matching = if let Some(name) = display.as_deref() {
+        all.iter().position(|d| {
+            let end = d.DeviceName.iter().position(|&x| x == 0).unwrap_or(d.DeviceName.len());
+            String::from_utf16_lossy(&d.DeviceName[..end]).eq_ignore_ascii_case(name.trim())
+        })
+    } else {
+        monitor.and_then(|m| all.iter().position(|d| d.Monitor == m))
+    };
+    let modes: Vec<bool> = all.iter().map(|d| d.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020).collect();
+    let index = suspect_output_index(&modes, matching, hdr_auto(), display.is_some() || monitor.is_some())?;
+    tracing::info!(outputs=all.len(), selected=index, matched=matching.is_some(), hdr_output=modes[index],
+        "SUSPECT display selection");
+    Some(all[index])
 }
 
-fn pick_output<T>(all: &[T], hdr: impl Fn(&T) -> bool) -> Option<usize> {
-    all.iter().position(hdr).or((!all.is_empty()).then_some(0))
+fn suspect_output_index(modes: &[bool], matched: Option<usize>, auto: bool, targeted: bool) -> Option<usize> {
+    if targeted {
+        return matched.filter(|&index| index < modes.len());
+    }
+    // Mixed HDR and SDR before any HWND exists. Auto must not publish the
+    // HDR capability of a different screen. Explicit On may use an HDR output.
+    if auto && modes.contains(&false) && modes.contains(&true) {
+        return modes.iter().position(|&hdr| !hdr);
+    }
+    modes.iter().position(|&hdr| hdr).or_else(|| (!modes.is_empty()).then_some(0))
 }
 
 fn metadata([min, max, max_full]: [f32; 3]) -> DXGI_HDR_METADATA_HDR10 {
@@ -336,10 +361,23 @@ mod tests {
     }
 
     #[test]
-    fn an_hdr_display_is_picked_before_the_first() {
-        assert_eq!(pick_output(&[false, true, true], |&h| h), Some(1));
-        assert_eq!(pick_output(&[false, false], |&h| h), Some(0));
-        assert_eq!(pick_output::<bool>(&[], |&h| h), None);
+    fn suspect_r7_hdr_respects_destination() {
+        let modes = [true, false, true];
+        assert_eq!(suspect_output_index(&modes, Some(1), true, true), Some(1));
+        assert_eq!(suspect_output_index(&modes, Some(2), true, true), Some(2));
+        assert_eq!(suspect_output_index(&modes, None, true, true), None);
+        assert_eq!(suspect_output_index(&modes, Some(8), false, true), None);
+        assert_eq!(suspect_output_index(&modes, Some(1), false, true), Some(1));
+    }
+
+    #[test]
+    fn suspect_r7_hdr_before_window() {
+        assert_eq!(suspect_output_index(&[true,false], None,true,false), Some(1));
+        assert_eq!(suspect_output_index(&[true,false], None,false,false), Some(0));
+        assert_eq!(suspect_output_index(&[false,true], None,true,false), Some(0));
+        assert_eq!(suspect_output_index(&[true], None,true,false), Some(0));
+        assert_eq!(suspect_output_index(&[true,true], None,true,false), Some(0));
+        assert_eq!(suspect_output_index(&[], None,true,false), None);
     }
 
     #[test]

@@ -63,6 +63,7 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Graphics::Direct3D12::*;
+use windows::Win32::Graphics::Dxgi::DXGI_ERROR_DEVICE_REMOVED;
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_SAMPLE_DESC,
 };
@@ -920,7 +921,8 @@ fn pause(reason: u32) {
         match reason {
             MEMORY => tracing::warn!("DLSS neural rendering: paused for GPU memory pressure"),
             DIRECT => tracing::warn!(
-                "DLSS neural rendering: paused for openNR with DLSS FG and MFG Unlocker"
+                "DLSS neural rendering: openNR paused to avoid a known GPU hang with DLSS FG \
+                 and MFG Unlocker (#2435/#3756). Set SUSPECT_NR_DIRECT_LEGACY=1 at your own risk."
             ),
             _ => tracing::info!("DLSS neural rendering: resuming with fresh guides"),
         }
@@ -1038,7 +1040,7 @@ impl State {
         // SAFETY: our fence.
         let finished = unsafe { self.fence.GetCompletedValue() };
         let Some(finished) = reap_completed(finished, &mut self.retiring) else {
-            crate::host::fail(format_args!(
+            crate::host::fail_hr(DXGI_ERROR_DEVICE_REMOVED, format_args!(
                 "DLSS neural rendering: device removed while checking the submission fence"
             ));
         };
@@ -1126,7 +1128,7 @@ impl State {
         // The queue may have accepted the list before signalling failed:
         // what it names cannot be let go without the fence.
         if let Err(error) = host.run_own_over_picture(&own.list, &self.fence, self.sent + 1) {
-            crate::host::fail(format_args!(
+            crate::host::fail_hr(error.code(), format_args!(
                 "DLSS neural rendering: a submitted list could not be tracked ({error})"
             ));
         }

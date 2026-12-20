@@ -488,7 +488,7 @@ mod tests {
             "crate::show_queue::turn()",
             "GetCurrentBackBufferIndex()",
             "self.run_shown(host, turn, made, record)",
-            "self.present(turn, shown)",
+            "self.present(turn, shown, mark_reflex)",
         ]);
         in_order("a list of ours on the presents' queue", body(&fg, "    fn run_shown(", "\n    }\n"), &[
             "turn.run(list, (fence, made), shown, value)",

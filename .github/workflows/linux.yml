@@ -3,9 +3,16 @@ on:
   push:
     branches: [main]
     paths: &paths
-      - 'launcher/**'
+      - 'launcher/linux/**'
+      - 'launcher-linux/**'
       # The launcher compiles this engine file through #[path].
       - 'engine/crates/bogdy-game/src/adaptive.rs'
+      # Its tests also check these files against the engine in this checkout.
+      - 'engine/crates/bogdy-game/src/settings.rs'
+      - 'engine/crates/bogdy-hle/src/modules/xstore.rs'
+      - 'engine/crates/bogdy-shader/src/lib.rs'
+      - 'engine/crates/bogdy-ultrawide/src/lib.rs'
+      - 'engine/scripts/engine-switches.txt'
       - 'engine/rust-toolchain.toml'
       - '.github/workflows/linux.yml'
       - '.github/ci/*workspace*.py'
@@ -50,5 +57,5 @@ jobs:
           "$HOME/.local/bin/victory-suspect-launcher" --version
       - name: Run locked workspace tests
         if: ${{ !cancelled() && env.RUSTUP_TOOLCHAIN != '' }}
-        working-directory: launcher/src-tauri
+        working-directory: launcher-linux/src-tauri
         run: python3 -E -s -B -X utf8 ../../.github/ci/workspace_tests.py

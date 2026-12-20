@@ -25,6 +25,101 @@ $script:ProbeOnly=$ProbeOnly
 $script:acknowledgedEver=$false
 $script:artworkAcknowledged=$false
 
+
+$script:watchPresence = $false
+$script:presenceLanguage = [Globalization.CultureInfo]::CurrentUICulture.TwoLetterISOLanguageName
+$script:presenceSignal = $null
+$script:allowPresenceSignal = $false
+function Start-PresenceSignal {
+    if (-not $script:allowPresenceSignal -or $null -ne $script:presenceSignal) { return }
+    try {
+        $name = "Local\SUSPECT_PresenceReady_$($script:RuntimePid)"
+        $script:presenceSignal = [Threading.EventWaitHandle]::new(
+            $false, [Threading.EventResetMode]::ManualReset, $name
+        )
+        [void]$script:presenceSignal.Set()
+    } catch {
+        Stop-PresenceSignal
+    }
+}
+function Stop-PresenceSignal {
+    $eventHandle = $script:presenceSignal
+    $script:presenceSignal = $null
+    if ($null -eq $eventHandle) { return }
+    try { [void]$eventHandle.Reset() } catch {}
+    try { $eventHandle.Dispose() } catch {}
+}
+
+function Read-PresenceMap {
+    $map = $view = $null
+    try {
+        $map = [IO.MemoryMappedFiles.MemoryMappedFile]::OpenExisting(('Local\SUSPECT_Presence_' + $script:RuntimePid), [IO.MemoryMappedFiles.MemoryMappedFileRights]::Read)
+        $view = $map.CreateViewAccessor(0, 256, [IO.MemoryMappedFiles.MemoryMappedFileAccess]::Read)
+        $generation = $view.ReadUInt32(0)
+        if (!$generation -or ($generation -band 1)) { return }
+        [Threading.Thread]::MemoryBarrier()
+        $data = [byte[]]::new(256)
+        for ($i = 0; $i -lt 84; $i++) { $data[$i] = $view.ReadByte($i) }
+        [Threading.Thread]::MemoryBarrier()
+        if ($view.ReadUInt32(0) -ne $generation -or [BitConverter]::ToUInt32($data,0) -ne $generation) { return }
+        $age = [Environment]::TickCount64 - [BitConverter]::ToInt64($data,8)
+        if ($age -lt 0 -or $age -gt 20000) { return }
+        $end = [Array]::IndexOf($data,[byte]0,20,64)
+        $zone = ''
+        if ($end -gt 20) {
+            $candidate = [Text.Encoding]::ASCII.GetString($data,20,($end-20))
+            if ($candidate -cmatch '\A[A-Za-z0-9 ._-]+\z') { $zone = $candidate.Trim() }
+        }
+        return [pscustomobject]@{ Wanted=$data[16]; Mode=$data[17]; Actor=$data[18]; Zone=$zone }
+    } catch { return } finally {
+        if ($null -ne $view) { $view.Dispose() }
+        if ($null -ne $map) { $map.Dispose() }
+    }
+}
+
+function Get-PresenceText {
+    $words = @{
+        es=@('Jugando a','A pie','Conduciendo','De pasajero')
+        en=@('Playing','On foot','Driving','Passenger')
+        fr=@('Joue à','À pied','Au volant','Passager')
+        pt=@('Jogando','A pé','Dirigindo','Passageiro')
+        de=@('Spielt','Zu Fuß','Am Steuer','Beifahrer')
+        it=@('Gioca a','A piedi','Alla guida','Passeggero')
+        ru=@('Играет в','Пешком','За рулём','Пассажир')
+        pl=@('Gra w','Pieszo','Za kierownicą','Pasażer')
+        tr=@('Oynuyor','Yaya','Direksiyonda','Yolcu')
+        zh=@('正在玩','步行','驾驶','乘客')
+        ja=@('プレイ中','徒歩','運転中','同乗中')
+        ko=@('플레이 중','도보','운전 중','동승 중')
+    }
+    $w = $words[$script:presenceLanguage]
+    if (!$w) { $w = $words.en }
+    $m = Read-PresenceMap
+    $details = $w[0] + ' VIctory Suspect'
+    $state = 'VIctory Suspect 1.2.0'
+    if ($null -ne $m) {
+        $movement = @()
+        if ($m.Actor -in 1,2,3) { $movement += @('','Jason','Lucia','Mandy')[$m.Actor] }
+        if ($m.Mode -in 1,2,3) { $movement += $w[$m.Mode] }
+        if ($movement.Count) { $details = $movement -join ' · ' }
+        $city = @()
+        if ($m.Zone) { $city += $m.Zone }
+        if ($m.Wanted -ge 1 -and $m.Wanted -le 5) { $city += ('★' * $m.Wanted) }
+        if ($city.Count) { $state = $city -join ' · ' }
+    }
+    return @{ details=$details; state=$state }
+}
+
+function Update-PresenceIfChanged($Pipe) {
+    if (!$script:watchPresence -or $script:clock.ElapsedMilliseconds -lt $script:nextPresence) { return }
+    $script:nextPresence = $script:clock.ElapsedMilliseconds + 15000
+    $new = Get-PresenceText
+    if ($new.details -ceq $script:presenceText.details -and $new.state -ceq $script:presenceText.state) { return }
+    $script:presenceText = $new
+    $script:presenceNonce = [Guid]::NewGuid().ToString('N')
+    Send-PresenceActivity $Pipe $script:presenceArt $script:presenceNonce $script:presenceButton
+}
+
 function Get-PresenceField($Object, [string]$Name) {
     if ($null -eq $Object) { return $null }
     $property = $Object.PSObject.Properties[$Name]
@@ -65,6 +160,7 @@ function Receive-PresenceBytes($Pipe, [int]$Length, [long]$DeadlineMs) {
         $read = $Pipe.ReadAsync($bytes,$offset,$Length-$offset)
         while (!$read.Wait(100)) {
             if (!(Test-PresenceLifetime)) { return $null }
+            if ($DeadlineMs -eq [long]::MaxValue) { Update-PresenceIfChanged $Pipe }
             if ($script:clock.ElapsedMilliseconds -ge $DeadlineMs) { throw 'ReadTimeout' }
         }
         $count = $read.GetAwaiter().GetResult()
@@ -92,10 +188,11 @@ function Read-PresenceJson($Frame) {
     return ([Text.UTF8Encoding]::new($false,$true)).GetString($Frame.Payload) | ConvertFrom-Json -Depth 32
 }
 function New-PresenceActivity([bool]$Artwork, [bool]$Button = $true) {
+    $text = if ($script:watchPresence) { $script:presenceText } else { Get-PresenceText }
     $activity = [ordered]@{
         type=0
-        details='VIctory Suspect - NVIDIA Edition'
-        state='VIctory Suspect 1.0'
+        details = $text.details
+        state = $text.state
         timestamps=@{start=$script:started}
         instance=$false
     }
@@ -122,10 +219,17 @@ function Invoke-PresenceSession($Pipe) {
     $nonce = [Guid]::NewGuid().ToString('N')
     $artwork = ![string]::IsNullOrEmpty($script:ImageKey)
     $button = $true
+    $script:presenceText = Get-PresenceText
+    $script:presenceArt = $artwork
+    $script:presenceButton = $button
+    $script:presenceNonce = $nonce
+    $script:nextPresence = $script:clock.ElapsedMilliseconds + 15000
+    $script:watchPresence = $true
     Send-PresenceActivity $Pipe $artwork $nonce
     $acknowledged = $false
     try {
         while (Test-PresenceLifetime) {
+            if ($acknowledged) { Update-PresenceIfChanged $Pipe }
             $frame = Receive-PresenceFrame $Pipe $(if($acknowledged){0}else{3000})
             if ($null -eq $frame) { break }
             if ($frame.Opcode -eq 3) {
@@ -134,21 +238,27 @@ function Invoke-PresenceSession($Pipe) {
             }
             if ($frame.Opcode -ne 1) { break }
             $response = Read-PresenceJson $frame
-            if ((Get-PresenceField $response 'nonce') -ne $nonce) { continue }
+            if ((Get-PresenceField $response 'nonce') -ne $script:presenceNonce) { continue }
             if ((Get-PresenceField $response 'evt') -eq 'ERROR') {
                 if (!$artwork -and !$button) { throw 'ActivityRejected' }
                 # An unavailable asset, then refused buttons, must not prevent text-only presence.
                 if ($artwork) { $artwork=$false } else { $button=$false }
                 $nonce=[Guid]::NewGuid().ToString('N')
+                $script:presenceNonce = $nonce
+                $script:presenceArt = $false
+                $script:presenceButton = $button
                 Send-PresenceActivity $Pipe $false $nonce $button
                 continue
             }
             if ((Get-PresenceField $response 'cmd') -eq 'SET_ACTIVITY') {
                 $acknowledged=$true
+                Start-PresenceSignal
                 Set-PresenceStatus 'Acknowledged' $artwork
             }
         }
     } finally {
+        Stop-PresenceSignal
+        $script:watchPresence = $false
         try {
             # Clear only this title process's activity; disconnect also clears RPC presence.
             Send-PresenceJson $Pipe 1 @{cmd='SET_ACTIVITY';args=@{pid=$script:RuntimePid;activity=$null};nonce='clear'}
@@ -166,12 +276,14 @@ if (!$StatusFile) {
     $StatusFile=Join-Path $env:LOCALAPPDATA "VIctorySuspect/presence/status-$RuntimePid.json"
 }
 $script:StatusFile=$StatusFile
+$script:allowPresenceSignal = -not $ProbeOnly
 $script:clock=[Diagnostics.Stopwatch]::StartNew()
 $script:started=[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
 try {
     while (Test-PresenceLifetime) {
         $pipe=$null
         try {
+            $script:watchPresence = $false
             for($index=0;$index -lt $PipeCount -and !$pipe;$index++) {
                 $options=[IO.Pipes.PipeOptions]::Asynchronous -bor [IO.Pipes.PipeOptions]::CurrentUserOnly
                 $candidate=[IO.Pipes.NamedPipeClientStream]::new('.',$PipePrefix+$index,[IO.Pipes.PipeDirection]::InOut,$options)
@@ -184,6 +296,7 @@ try {
         while ((Test-PresenceLifetime) -and $script:clock.ElapsedMilliseconds -lt $retry) { Start-Sleep -Milliseconds 200 }
     }
 } finally {
+    Stop-PresenceSignal
     if (!$ProbeOnly) { Set-PresenceStatus 'Stopped' }
     $script:runtime.Dispose()
 }

@@ -1,0 +1,9 @@
+VIctory Suspect 1.2.0 - optional Discord activity
+Based on the original MIT-licensed menu. Existing attribution is retained.
+SUSPECT added src/suspect_presence.cpp and integration points in src/main.cpp
+and src/locations.cpp. Build the release configuration with build.bat.
+No other Discord mod or client DLL is included.
+The game thread never contacts a network. An active engine helper requests a
+single local snapshot. Coordinates and custom labels never leave the menu.
+The district is estimated from nearby built-in points, not exact boundaries.
+The helper stops sharing details when the player data is absent or outdated.

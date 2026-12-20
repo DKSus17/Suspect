@@ -1,6 +1,8 @@
 # VIctory Suspect Launcher for Linux
 
-The launcher runs the Windows engine through Proton with umu-launcher. Linux support is experimental: releases are tested on Windows only.
+The launcher runs the Windows engine through Proton with umu-launcher. Linux support is experimental. Releases are tested on Windows only.
+
+The installer builds the [Linux client](../../launcher-linux/PLATFORM.md) from `launcher-linux/`. This client remains on version 1.1.0. The native Windows launcher has its own release cycle. Keep the full checkout so Cargo can read the shared engine source.
 
 ## Install
 

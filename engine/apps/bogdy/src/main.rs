@@ -16,6 +16,7 @@ mod mips;
 mod mods;
 mod pieces;
 mod rain;
+mod record_room;
 mod run;
 mod shader;
 mod spinfix;
@@ -189,6 +190,9 @@ enum Command {
     /// using the exact same host device limits and cache key as `run`.
     PrepareShaders {
         paths: Vec<PathBuf>,
+        /// Match the console selected for gameplay.
+        #[arg(long, value_enum, default_value_t = Console::SeriesX)]
+        console: Console,
         /// Also warm host D3D12 pipelines for each translated shader (alias for full).
         #[arg(long, conflicts_with = "prepare_mode")]
         pipelines: bool,
@@ -344,6 +348,7 @@ fn main() -> Result<()> {
         }
         Command::PrepareShaders {
             paths,
+            console,
             pipelines,
             prepare_mode,
             jobs,
@@ -352,6 +357,9 @@ fn main() -> Result<()> {
             // Include the faulting module in the launcher's current-run diagnostics.
             bogdy_loader::report_unhandled_crashes();
             let mode = prepare_mode.unwrap_or(if pipelines { PrepareMode::Full } else { PrepareMode::Fast });
+            if matches!(console, Console::SeriesS) {
+                bogdy_gpu::console::set(bogdy_gpu::console::Console::SeriesS);
+            }
             translate::prepare_shaders(paths, mode, jobs)
         }
         Command::Run {
@@ -473,6 +481,7 @@ mod tests {
             assert!(matches!(cli.command, Command::Nvprofile { check: true }), "{name}");
             let help = Cli::try_parse_from(["bogdy", name, "--help"]).err().expect("subcommand help");
             assert_eq!(help.kind(), ErrorKind::DisplayHelp, "{name}");
+            assert!(help.to_string().contains("shader heap"), "{help}");
         }
         assert!(Cli::try_parse_from(["bogdy", "nv_profile"]).is_err());
     }

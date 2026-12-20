@@ -23,7 +23,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::mem::offset_of;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::object::{self, E_INVALIDARG, HRESULT, Iid, Object, PIPELINE, Table, This, guid};
@@ -60,6 +60,53 @@ pub(crate) struct ComputeHead {
     stage: Bytecode,
 }
 
+/// Read only when initializing a cache, never on a cache hit.
+pub(crate) fn hot_flags_cache() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !std::env::var_os("SUSPECT_HOT_FLAGS_CACHE").is_some_and(|v| v == "0"))
+}
+
+/// Non-owning shortcut to an immutable OnceLock result, including a terminal
+/// failure. Only the append-only maps can opt in. Standalone values (including
+/// synthetic quad stages) can move and always use the owning cell directly.
+struct Published<T> {
+    ptr: AtomicPtr<Option<T>>,
+    enabled: bool,
+}
+
+impl<T> Published<T> {
+    fn new(enabled: bool) -> Self {
+        Self { ptr: AtomicPtr::new(std::ptr::null_mut()), enabled }
+    }
+
+    #[inline(always)]
+    fn get(&self) -> Option<&Option<T>> {
+        // SAFETY: publish requires a permanent cell. Acquire pairs with its
+        // Release store, and a null pointer means there is no shortcut yet.
+        unsafe { self.ptr.load(Ordering::Acquire).as_ref() }
+    }
+
+    /// SAFETY: when enabled, the initialized cell must never move or be
+    /// cleared, and must remain alive and safe to share across all readers.
+    unsafe fn publish(&self, result: &Option<T>) {
+        if self.enabled {
+            self.ptr.store(std::ptr::from_ref(result).cast_mut(), Ordering::Release);
+        }
+    }
+}
+
+#[derive(Default)]
+struct CompileState {
+    bits: AtomicU8,
+    translation: Published<Translated>,
+}
+
+impl<T> Default for Published<T> {
+    fn default() -> Self {
+        Self::new(false)
+    }
+}
+
 /// A shader container a title passed, shared by every pipeline with the
 /// same bytes.
 pub(crate) struct Shader {
@@ -71,9 +118,9 @@ pub(crate) struct Shader {
     container: Vec<u8>,
     /// Cached [`Shader::is_builder_spilled`] result (#1700).
     builder_spilled: OnceLock<bool>,
-    /// First use by the pipeline workers, one bit each for the regular
-    /// program and the pixel program with a quad mask. Updated under QUEUE.
-    compile_started: std::sync::atomic::AtomicU8,
+    /// Worker first-use bits (regular and quad, updated under QUEUE) and
+    /// the independently published regular translation.
+    compile_started: CompileState,
     translated: OnceLock<Option<Translated>>,
     /// Pure translation without `shader_replace`, made only if D3D12 refuses a
     /// pipeline that used a shader replacement.
@@ -184,7 +231,10 @@ fn shared_shader(stage: &'static str, full: blake3::Hash, bytes: Cow<'_, [u8]>) 
                 container: bytes.into_owned(),
                 builder_spilled: OnceLock::new(),
                 translated: OnceLock::new(),
-                compile_started: Default::default(),
+                compile_started: CompileState {
+                    translation: Published::new(hot_flags_cache()),
+                    ..Default::default()
+                },
                 unreplaced: OnceLock::new(),
                 quad: OnceLock::new(),
             });
@@ -306,16 +356,20 @@ impl Shader {
     /// translate is logged once.
     #[inline(always)]
     pub(crate) fn translated(&self) -> Option<&Translated> {
-        if let Some(t) = self.translated.get() {
+        if let Some(t) = self.compile_started.translation.get() {
             return t.as_ref();
         }
-        self.translated_slow()
+        let result = self.translated.get().unwrap_or_else(|| self.translated_slow());
+        // SAFETY: only shared_shader enables publication. SHADERS owns an
+        // Arc permanently, and shedding only takes the inner DXIL bytes.
+        unsafe { self.compile_started.translation.publish(result) };
+        result.as_ref()
     }
 
     #[cold]
     #[inline(never)]
-    fn translated_slow(&self) -> Option<&Translated> {
-        timed(
+    fn translated_slow(&self) -> &Option<Translated> {
+        timed_result(
             &self.translated,
             || {
                 let spill_cell = (self.stage == "compute").then_some(&self.builder_spilled);
@@ -618,8 +672,12 @@ pub(crate) static TRANSLATION_NS: [std::sync::atomic::AtomicU64; 2] =
 /// `cell`'s translation, made by `init` on first use, its time counted in
 /// [`TRANSLATION_NS`] unless it was there already.
 fn timed(cell: &OnceLock<Option<Translated>>, init: impl FnOnce() -> Option<Translated>) -> Option<&Translated> {
+    timed_result(cell, init).as_ref()
+}
+
+fn timed_result(cell: &OnceLock<Option<Translated>>, init: impl FnOnce() -> Option<Translated>) -> &Option<Translated> {
     if let Some(t) = cell.get() {
-        return t.as_ref();
+        return t;
     }
     let began = std::time::Instant::now();
     let mut made_here = false;
@@ -629,7 +687,7 @@ fn timed(cell: &OnceLock<Option<Translated>>, init: impl FnOnce() -> Option<Tran
     });
     let ns = u64::try_from(began.elapsed().as_nanos()).unwrap_or(u64::MAX);
     TRANSLATION_NS[usize::from(!made_here)].fetch_add(ns, std::sync::atomic::Ordering::Relaxed);
-    t.as_ref()
+    t
 }
 
 /// Whether the console depth-tests the pixel program of `container` before it
@@ -922,6 +980,9 @@ struct Pipeline {
     quad: OnceLock<Arc<make::Pending>>,
     /// One of the ray-tracing structure builder's ([`of_builder`]): never made nor run.
     builder: bool,
+    // The slot belongs to this object and is dropped with its owning Arc.
+    // No lookup by a previously issued guest address.
+    suspect_direct: Published<host::HostPipeline>,
 }
 const _: () = assert!(offset_of!(Pipeline, packet) == 0x10);
 
@@ -951,6 +1012,20 @@ pub(crate) fn bound(this: This) {
     for shader in &p.shaders {
         tracing::trace!(pipeline = ?this, frame, stage = shader.stage, size = shader.container.len(), hash = %shader.hash, "pipeline: first bind");
     }
+}
+
+/// Process-local diagnostic ID for a retained host pipeline's name. The
+/// address is an opaque key only, never dereferenced or written to disk.
+#[inline(always)]
+pub(crate) fn pipeline_id(name: &Arc<str>) -> u64 {
+    name.as_ptr() as u64
+}
+
+/// Resolve at report time only. Use the original Arc path when the hot
+/// cache is disabled. A busy index can leave a diagnostic ID unresolved.
+#[allow(dead_code)]
+pub(crate) fn pipeline_name(id: u64) -> Option<Arc<str>> {
+    make::pipeline_name(id)
 }
 
 /// The host pipeline of a title pipeline; `None` if one of its shaders does
@@ -1023,12 +1098,27 @@ fn parse_skip_hashes(value: &str) -> Vec<String> {
         .collect()
 }
 
+#[inline(always)]
 fn skipped_shader(shaders: &[Arc<Shader>]) -> Option<&str> {
+    static HAS_SKIPPED_SHADERS: AtomicU8 = AtomicU8::new(0);
     static HASHES: OnceLock<Vec<String>> = OnceLock::new();
+    // This byte only answers "empty". The cell still synchronizes all
+    // accesses to the actual hashes, including racing first lookups.
+    if HAS_SKIPPED_SHADERS.load(Ordering::Relaxed) == 1 {
+        return None;
+    }
     let hashes = HASHES.get_or_init(|| {
         let value = std::env::var("SUSPECT_SKIP_PIPELINES").unwrap_or_default();
-        parse_skip_hashes(&value)
+        let hashes = parse_skip_hashes(&value);
+        if hot_flags_cache() {
+            HAS_SKIPPED_SHADERS.store(if hashes.is_empty() { 1 } else { 2 }, Ordering::Relaxed);
+        }
+        hashes
     });
+    find_skipped(shaders, hashes)
+}
+
+fn find_skipped<'a>(shaders: &'a [Arc<Shader>], hashes: &[String]) -> Option<&'a str> {
     if hashes.is_empty() || shaders.iter().any(|shader| shader.cull) {
         return None;
     }
@@ -1036,6 +1126,24 @@ fn skipped_shader(shaders: &[Arc<Shader>]) -> Option<&str> {
         .iter()
         .find(|shader| hashes.contains(&shader.hash))
         .map(|shader| shader.hash.as_str())
+}
+
+#[test]
+fn hot_flags_follow_the_runtime_switch_and_preserve_terminal_results() {
+    let enabled = std::env::var_os("SUSPECT_HOT_FLAGS_CACHE").as_deref() != Some(std::ffi::OsStr::new("0"));
+    assert_eq!(hot_flags_cache(), enabled);
+    static SUCCESS: Option<u32> = Some(42);
+    static FAILURE: Option<u32> = None;
+    for result in [&SUCCESS, &FAILURE] {
+        for cache in [false, true] {
+            let slot = Published::new(cache);
+            assert!(slot.get().is_none());
+            // SAFETY: each slot publishes one immutable static value.
+            unsafe { slot.publish(result) };
+            assert_eq!(slot.get().is_some(), cache);
+            assert!(std::ptr::eq(slot.get().unwrap_or(result), result));
+        }
+    }
 }
 
 pub(crate) fn is_skipped(this: This) -> bool {
@@ -1143,6 +1251,7 @@ fn hand_out(
         host,
         quad,
         builder,
+        suspect_direct: Published::new(!builder && !shaders.is_empty() && hot_flags_cache() && suspect_r5(1)),
         shaders,
         bound: std::sync::atomic::AtomicBool::new(false),
     });
@@ -1723,6 +1832,24 @@ mod shed_tests {
         }
     }
     #[test]
+    fn shared_translation_keeps_one_identity_across_readers_and_shedding() {
+        let _fixture = DXIL_FIXTURES.lock().unwrap_or_else(|e| e.into_inner());
+        let shader = super::shader("pixel", b"shared-translation-fixture");
+        assert!(shader.translated.set(Some(translated(vec![1, 2], false))).is_ok());
+        let original = shader.translated.get().unwrap().as_ref().unwrap();
+        assert!(shader.compile_started.translation.get().is_none());
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| assert!(std::ptr::eq(shader.translated().unwrap(), original)));
+            }
+        });
+        assert_eq!(shader.compile_started.translation.get().is_some(), hot_flags_cache());
+        assert_eq!(shader.shed_dxil_if_safe_with(false, true, &|_, _| Some(vec![1, 2])), Some(2));
+        assert!(std::ptr::eq(shader.translated().unwrap(), original));
+        assert!(original.dxil.lock().unwrap().is_none());
+    }
+
+    #[test]
     fn shed_dxil_flag_parser_defaults_on_and_accepts_off_values() {
         assert!(shed_dxil_enabled_from(None));
         assert!(shed_dxil_enabled_from(Some("1")));
@@ -1824,5 +1951,69 @@ mod shed_tests {
         };
         assert_eq!(r.shed_unreplaced_if_safe_with(true, &persisted), Some(1));
         rebalance(r.translated().unwrap());
+    }
+}
+
+
+// 1 = drawn graphics pipeline, 2 = active vertex inputs, 4 = upload batching,
+// 8 = same shape before hashing. Flags are immutable for this process.
+#[inline]
+pub(crate) fn suspect_r5(mask: u8) -> bool {
+    static OPTIONS: OnceLock<u8> = OnceLock::new();
+    *OPTIONS.get_or_init(|| std::env::var("SUSPECT_R5").ok()
+        .and_then(|v| v.parse::<u8>().ok()).unwrap_or(15)) & mask != 0
+}
+
+#[inline]
+pub(crate) fn suspect_graphics<'a>(this: This) -> Result<Option<&'a host::HostPipeline>, ()> {
+    if this.is_null() { return Ok(None); }
+    let source = pipeline(this);
+    if let Some(ready) = source.suspect_direct.get() {
+        return Ok(ready.as_ref());
+    }
+    if skipped_shader(&source.shaders).is_some() { return Err(()); }
+    let pso = make::ready(&source.host);
+    if source.suspect_direct.enabled && pso.is_some()
+        && let Some(published @ Some(_)) = make::suspect_published(&source.host) {
+        // SAFETY: identical frozen result to Pending.drawn, in the same allocation
+        // owned by source.host for at least as long as source.suspect_direct.
+        // Do not publish peek, skipped, pending, builder or failed results.
+        unsafe { source.suspect_direct.publish(published) };
+    }
+    Ok(pso)
+}
+
+#[cfg(test)]
+mod suspect_r5_pipeline {
+    use super::*;
+    #[test]
+    fn disabled_and_new_instances_start_empty() {
+        let value = Some(41usize);
+        let mut fast = Published::<usize>::new(true);
+        assert!(fast.get().is_none());
+        // SAFETY: value outlives both slots.
+        unsafe { fast.publish(&value) };
+        assert_eq!(fast.get(), Some(&Some(41)));
+        fast = Published::new(false);
+        unsafe { fast.publish(&value) };
+        assert!(fast.get().is_none());
+        fast = Published::new(true);
+        assert!(fast.get().is_none());
+    }
+    #[test]
+    fn concurrent_publication_is_stable() {
+        let result = Some(93u32);
+        let fast = Published::new(true);
+        std::thread::scope(|s| {
+            for _ in 0..4 {
+                s.spawn(|| {
+                    for _ in 0..1000 {
+                        // SAFETY: same immutable value, lives past join and cache.
+                        unsafe { fast.publish(&result) };
+                        assert_eq!(fast.get(), Some(&Some(93)));
+                    }
+                });
+            }
+        });
     }
 }

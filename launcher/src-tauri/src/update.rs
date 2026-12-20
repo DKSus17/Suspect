@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! This edition's own updates: a manifest for each channel, signed with Ed25519, under `BASE`. Not in
-//! use: `update-keys.txt` has no key, so nothing is asked of that address. Nothing of another project is
-//! an update here: the manifest names its project, and every address must be under that folder.
+// Signed release metadata is loaded from the latest GitHub release. Only this
+// project's pinned components may be installed. See redirect_allowed for the
+// strictly limited handoff to GitHub's release CDN.
 //!
 //! A manifest counts only when its signature is of a key built into the launcher, it has not
 //! expired and it is not older than the last one seen (so an old one cannot be served again). A
@@ -19,10 +19,17 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-pub const BASE: &str = "https://download.victorybogdy.com/suspect/";
+#[path = "partial.rs"]
+mod partial;
+#[path = "component_runtime.rs"]
+mod runtime;
+pub use runtime::Runtime;
+pub(crate) use runtime::{engine_package, install_package, runtime_bytes, runtime_installed};
+
+pub const BASE: &str = "https://github.com/DKSus17/Suspect/releases/latest/download/";
 pub const PROJECT: &str = "victory-suspect";
 /// Where the project publishes its releases.
-pub const RELEASES: &str = "https://git.victorybogdy.com/victory-bogdy/victory-suspect/releases/download/";
+pub const RELEASES: &str = "https://github.com/DKSus17/Suspect/releases/download/";
 /// The engine this launcher came out with. It needs no manifest: its size and SHA-256 are in the program.
 const ENGINE: &str = include_str!("../engine-release.json");
 /// The public keys (hex, one a line, `#` comments). Empty until the publisher makes theirs.
@@ -44,6 +51,8 @@ pub struct Release {
     pub min_launcher: String,
     #[serde(default)]
     pub notes: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<Runtime>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -90,7 +99,11 @@ pub fn configured() -> bool {
 /// The engine this launcher can download by itself.
 pub fn own_engine() -> Option<Release> {
     let r: Release = serde_json::from_str(ENGINE).ok()?;
-    (own_address(&r.url, RELEASES) && engine::tag_ok(&r.tag) && hex64(&r.sha256) && hex64(&r.exe_sha256) && r.size > 0 && r.size <= DOWNLOAD_MOST).then_some(r)
+    let pinned = partial::matches(&r) && own_address(&r.url, RELEASES)
+        && r.runtime.as_ref().is_some_and(|rt| rt.valid(&r, RELEASES, true))
+        && engine::tag_ok(&r.tag) && hex64(&r.sha256) && hex64(&r.exe_sha256)
+        && (1..=DOWNLOAD_MOST).contains(&r.size);
+    (pinned || release_address(&r, RELEASES, true)).then_some(r)
 }
 
 fn hex64(s: &str) -> bool {
@@ -100,6 +113,81 @@ fn hex64(s: &str) -> bool {
 /// Letters, digits and `-._/` after the base, with no `..`: an address that can only be ours.
 fn own_address(url: &str, base: &str) -> bool {
     url.strip_prefix(base).is_some_and(|rest| !rest.is_empty() && !rest.contains("..") && !rest.contains("//") && rest.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._/".contains(&b)))
+}
+
+fn release_address(r: &Release, base: &str, engine_package: bool) -> bool {
+    if !own_address(&r.url, base) || !hex64(&r.sha256) || !(1..=DOWNLOAD_MOST).contains(&r.size) {
+        return false;
+    }
+    let Some((release, file)) = r.url[base.len()..].split_once('/') else { return false };
+    if release.starts_with('.') || release.is_empty() || file.contains('/') {
+        return false;
+    }
+    let version = r.version.strip_prefix('v').unwrap_or(&r.version);
+    if !version.starts_with(|c: char| c.is_ascii_digit())
+        || version.contains("..")
+        || !version.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-' | b'_'))
+    {
+        return false;
+    }
+    if engine_package {
+        engine::tag_ok(&r.tag) && !r.tag.ends_with('.') && hex64(&r.exe_sha256)
+            && file == format!("VIctory-Suspect-Engine-{version}.zip")
+            && r.runtime.as_ref().is_none_or(|rt| rt.valid(r, base, false))
+    } else {
+        file == "VIctory-Suspect-Launcher.exe" && r.runtime.is_none()
+    }
+}
+
+pub fn recommended<'a>(m: &'a Manifest, selected: Option<&Installed>) -> Option<&'a Release> {
+    m.engines.iter()
+        .filter(|r| selected.is_none_or(|i| engine::version_key(&r.version) > engine::version_key(&i.version)))
+        .max_by_key(|r| engine::version_key(&r.version))
+}
+
+fn channel_name(channel: &str) -> &'static str {
+    if channel == "experimental" { "experimental" } else { "stable" }
+}
+
+// GitHub resolves /latest/download via the tagged release, then a short-lived URL.
+// Only that asset can follow the tag hop. Never forward a request to another repo.
+fn redirect_allowed(previous: &[reqwest::Url], next: &reqwest::Url) -> bool {
+    let Some(from) = previous.last() else { return false };
+    if previous.len() > 2 || next.scheme() != "https" || next.port().is_some()
+        || !next.username().is_empty() || next.password().is_some() || next.fragment().is_some()
+    {
+        return false;
+    }
+    let url = from.as_str();
+    if let Some(name) = url.strip_prefix(BASE) {
+        if !matches!(name, "stable.json" | "stable.json.sig" | "experimental.json" | "experimental.json.sig") {
+            return false;
+        }
+        if let Some((tag, asset)) = next.as_str().strip_prefix(RELEASES).and_then(|v| v.split_once('/')) {
+            return !tag.is_empty() && !tag.starts_with('.') && asset == name && own_address(next.as_str(), RELEASES);
+        }
+    } else if !own_address(url, RELEASES) {
+        return false;
+    }
+    matches!(next.host_str(), Some("release-assets.githubusercontent.com" | "objects.githubusercontent.com"))
+        && next.path().starts_with("/github-production-release-asset")
+}
+
+fn load_seen(home: &Home) -> Result<Seen, String> {
+    match std::fs::read(seen_file(home)) {
+        Ok(b) => serde_json::from_slice(&b).map_err(|_| "manifest_wrong".to_string()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Seen::default()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+pub fn current(home: &Home, m: &Manifest, channel: &str) -> Result<(), String> {
+    if m.channel != channel_name(channel) { return Err("manifest_changed".into()); }
+    if m.expires <= home::now() { return Err("manifest_expired".into()); }
+    if load_seen(home)?.serials.get(&m.channel) != Some(&m.serial) {
+        return Err("manifest_changed".into());
+    }
+    Ok(())
 }
 
 /// The manifest in `bytes`, checked in full; an error names what is wrong.
@@ -118,12 +206,10 @@ pub fn verify(bytes: &[u8], signature: &str, keys: &[VerifyingKey], channel: &st
     if m.serial < last_serial {
         return Err("manifest_older".into());
     }
-    for r in m.engines.iter().chain(&m.launcher) {
-        if !own_address(&r.url, base) || !hex64(&r.sha256) || r.size == 0 || r.size > DOWNLOAD_MOST {
-            return Err("manifest_wrong".into());
-        }
-    }
-    if m.engines.iter().any(|r| !engine::tag_ok(&r.tag) || !hex64(&r.exe_sha256)) {
+    let mut tags = std::collections::BTreeSet::new();
+    if m.engines.iter().any(|r| !release_address(r, base, true) || !tags.insert(r.tag.to_ascii_lowercase()))
+        || m.launcher.as_ref().is_some_and(|r| !release_address(r, base, false))
+    {
         return Err("manifest_wrong".into());
     }
     Ok(m)
@@ -143,8 +229,10 @@ fn client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .user_agent(concat!("VIctory-Suspect-Launcher/", env!("CARGO_PKG_VERSION")))
         .https_only(true)
-        // An address is ours by its text: a redirect would leave that check behind.
-        .redirect(reqwest::redirect::Policy::none())
+        .referer(false)
+        .redirect(reqwest::redirect::Policy::custom(|hop| {
+            if redirect_allowed(hop.previous(), hop.url()) { hop.follow() } else { hop.stop() }
+        }))
         .connect_timeout(std::time::Duration::from_secs(15))
         .read_timeout(std::time::Duration::from_secs(30))
         .build()
@@ -153,6 +241,7 @@ fn client() -> Result<reqwest::Client, String> {
 
 async fn small(c: &reqwest::Client, url: &str) -> Result<Vec<u8>, String> {
     let mut r = c.get(url).send().await.map_err(|_| "offline")?;
+    if r.status().as_u16() == 404 { return Err("channel_unpublished".into()); }
     if !r.status().is_success() {
         return Err(format!("server:{}", r.status().as_u16()));
     }
@@ -172,13 +261,13 @@ pub async fn fetch(home: &Home, channel: &str) -> Result<Manifest, String> {
     if keys.is_empty() {
         return Err("not_configured".into());
     }
-    let channel = if channel == "experimental" { "experimental" } else { "stable" };
+    let channel = channel_name(channel);
     let c = client()?;
-    let bytes = small(&c, &format!("{BASE}manifest/{channel}.json")).await?;
-    let sig = small(&c, &format!("{BASE}manifest/{channel}.json.sig")).await?;
-    let mut seen: Seen = std::fs::read(seen_file(home)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let bytes = small(&c, &format!("{BASE}{channel}.json")).await?;
+    let sig = small(&c, &format!("{BASE}{channel}.json.sig")).await?;
+    let mut seen = load_seen(home)?;
     let last = seen.serials.get(channel).copied().unwrap_or(0);
-    let m = verify(&bytes, &String::from_utf8_lossy(&sig), &keys, channel, home::now(), last, BASE)?;
+    let m = verify(&bytes, &String::from_utf8_lossy(&sig), &keys, channel, home::now(), last, RELEASES)?;
     seen.serials.insert(channel.into(), m.serial);
     home::write_atomic(&seen_file(home), serde_json::to_string(&seen).map_err(|e| e.to_string())?.as_bytes())?;
     Ok(m)
@@ -218,21 +307,43 @@ fn resumes(status: u16, have: u64, content_range: Option<&str>, size: u64) -> Re
 /// Downloads `r` into the downloads folder, going on from a part left by an earlier try, and
 /// returns the file once its size and SHA-256 are the signed ones.
 pub async fn download(home: &Home, r: &Release, say: &(dyn Fn(u64, u64) + Sync)) -> Result<PathBuf, String> {
-    use tokio::io::AsyncWriteExt;
     CANCEL.store(false, Ordering::SeqCst);
+    download_blob(home, r, say, None).await
+}
+
+async fn download_blob(
+    home: &Home,
+    r: &Release,
+    say: &(dyn Fn(u64, u64) + Sync),
+    runtime_parent: Option<&Release>,
+) -> Result<PathBuf, String> {
+    use tokio::io::AsyncWriteExt;
+    if CANCEL.swap(false, Ordering::SeqCst) { return Err("cancelled".into()); }
     let dir = home.downloads();
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     // Named by the content: a part is never continued with another file's bytes.
     let done = dir.join(format!("{}.bin", r.sha256.to_ascii_lowercase()));
     let part = done.with_extension("part");
-    if done.is_file() && sha256_file(&done)? == r.sha256.to_ascii_lowercase() {
+    if done.is_file() && std::fs::metadata(&done).is_ok_and(|m| m.len() == r.size)
+        && sha256_file(&done)? == r.sha256.to_ascii_lowercase() {
+        say(r.size, r.size);
         return Ok(done);
+    }
+    #[cfg(test)]
+    if std::env::var_os("VS_TEST_PACKAGE_DIR").is_some() {
+        return Err("unseeded_cache".into());
     }
     if crate::gpu::free_gb(&dir).is_some_and(|g| g < (r.size >> 30) * 3 + 2) {
         return Err("disk".into());
     }
     let c = client()?;
+    if let Some(parent) = runtime_parent {
+        if !partial::matches(parent) { return Err("manifest_wrong".into()); }
+        return partial::download_runtime(&c, parent, &part, &done, say).await;
+    }
+    if partial::matches(r) { return partial::download(&c, r, &part, &done, say).await; }
     for attempt in 0..5u32 {
+        if CANCEL.swap(false, Ordering::SeqCst) { return Err("cancelled".into()); }
         let mut have = std::fs::metadata(&part).map_or(0, |m| m.len());
         if have > r.size {
             let _ = std::fs::remove_file(&part);
@@ -284,6 +395,7 @@ pub async fn download(home: &Home, r: &Release, say: &(dyn Fn(u64, u64) + Sync))
             file.flush().await.map_err(|e| e.to_string())?;
             file.sync_all().await.map_err(|e| e.to_string())?;
         }
+        if CANCEL.swap(false, Ordering::SeqCst) { return Err("cancelled".into()); }
         if have == r.size {
             let p = part.clone();
             let sha = tokio::task::spawn_blocking(move || sha256_file(&p)).await.map_err(|e| e.to_string())??;
@@ -504,7 +616,10 @@ mod tests {
     use std::io::Write;
 
     fn release(tag: &str) -> Release {
-        Release { version: tag.trim_start_matches('v').into(), tag: tag.into(), url: format!("{BASE}engine/{tag}/x.zip"), size: 10, sha256: "ab".repeat(32), exe_sha256: "cd".repeat(32), ..Release::default() }
+        let version = tag.trim_start_matches('v');
+        Release { version: version.into(), tag: tag.into(),
+            url: format!("{RELEASES}{tag}/VIctory-Suspect-Engine-{version}.zip"), size: 10,
+            sha256: "ab".repeat(32), exe_sha256: "cd".repeat(32), ..Default::default() }
     }
     fn manifest() -> Manifest {
         Manifest { schema: 1, project: PROJECT.into(), channel: "stable".into(), serial: 5, expires: 2000, engines: vec![release("v1.0.0")], ..Manifest::default() }
@@ -515,20 +630,83 @@ mod tests {
     }
     fn check(m: &Manifest, signer: &SigningKey, now: u64, last: u64) -> Result<Manifest, String> {
         let bytes = serde_json::to_vec(m).unwrap();
-        verify(&bytes, &hex::encode(signer.sign(&bytes).to_bytes()), &[key(1).verifying_key()], "stable", now, last, BASE)
+        verify(&bytes, &hex::encode(signer.sign(&bytes).to_bytes()), &[key(1).verifying_key()], "stable", now, last, RELEASES)
     }
 
     #[test]
-    fn should_know_the_engine_it_came_out_with() {
-        let r = own_engine().unwrap();
-        assert_eq!(r.tag, format!("v{}", r.version));
-        assert_eq!(r.url, format!("{RELEASES}{0}/VIctory-Suspect-{0}.zip", r.tag));
-        if std::env::var_os("SUSPECT_STRICT_RELEASE").is_some() {
-            assert_eq!(r.version, crate::VERSION);
-            assert_eq!(r.tag, std::env::var("SUSPECT_TAG").unwrap());
-        } else if r.tag == "v1.1.0" {
-            assert!(r.exe_sha256.starts_with("6ff27fc2"));
+    fn embedded_engine_is_optional_and_must_be_a_pinned_component() {
+        let v: serde_json::Value = serde_json::from_str(ENGINE).unwrap();
+        if v.is_null() || v.as_object().is_some_and(|o| o.is_empty()) {
+            assert!(own_engine().is_none());
+        } else {
+            assert!(own_engine().is_some(), "embedded release must be a GitHub engine asset");
         }
+    }
+
+    #[test]
+    fn only_a_named_component_can_be_downloaded() {
+        let mut r = release("v1.2.0");
+        assert!(release_address(&r, RELEASES, true));
+        assert!(!release_address(&r, RELEASES, false));
+        for other in ["VIctory-Suspect-v1.2.0.zip", "Source.zip", "nested/x.zip", "../other.zip",
+                      "VIctory-Suspect-Engine-1.2.1.zip", "VIctory-Suspect-Engine-1.2.0.zip?token=other"] {
+            r.url = format!("{RELEASES}v1.2.0/{other}");
+            assert!(!release_address(&r, RELEASES, true));
+        }
+        r.url = format!("{RELEASES}v1.2.0/VIctory-Suspect-Launcher.exe");
+        assert!(release_address(&r, RELEASES, false));
+        assert!(!release_address(&r, RELEASES, true));
+        r.url = r.url.replace("DKSus17/Suspect", "other/other");
+        assert!(!release_address(&r, RELEASES, false));
+    }
+
+    #[test]
+    fn latest_redirects_only_to_the_same_manifest_or_the_release_cdn() {
+        let url = |v: &str| reqwest::Url::parse(v).unwrap();
+        let latest = url(&format!("{BASE}stable.json.sig"));
+        let tagged = url(&format!("{RELEASES}v1.2.0/stable.json.sig"));
+        let cdn = url("https://release-assets.githubusercontent.com/github-production-release-asset/1/x?sig=test");
+        assert!(redirect_allowed(std::slice::from_ref(&latest), &tagged));
+        assert!(redirect_allowed(&[latest.clone(), tagged.clone()], &cdn));
+        assert!(redirect_allowed(std::slice::from_ref(&tagged), &cdn));
+        for other in [
+            &format!("{RELEASES}v1.2.0/stable.json"),
+            "https://github.com/other/other/releases/download/v1/stable.json.sig",
+            "https://release-assets.githubusercontent.com.example.org/github-production-release-asset/x",
+            "https://release-assets.githubusercontent.com:9443/github-production-release-asset/x",
+            "http://objects.githubusercontent.com/github-production-release-asset/x",
+            "https://user@objects.githubusercontent.com/github-production-release-asset/x",
+        ] {
+            assert!(!redirect_allowed(std::slice::from_ref(&latest), &url(other)));
+        }
+        assert!(!redirect_allowed(&[latest, tagged, cdn.clone()], &cdn));
+    }
+
+    #[test]
+    fn independent_engine_recommendation_uses_versions_not_manifest_order() {
+        let mut m = manifest();
+        m.engines = vec![release("v1.10.0"), release("v1.9.9"), release("v1.10.0-beta")];
+        assert_eq!(recommended(&m, None).unwrap().tag, "v1.10.0");
+        let mut installed = Installed { version: "1.10.0-beta".into(), ..Default::default() };
+        assert_eq!(recommended(&m, Some(&installed)).unwrap().tag, "v1.10.0");
+        installed.version = "1.10.0".into();
+        assert!(recommended(&m, Some(&installed)).is_none());
+    }
+
+    #[test]
+    fn check_cached_download_again_before_applying() {
+        let s = Scratch::new("cached-manifest");
+        let mut m = manifest();
+        m.expires = home::now() + 120;
+        let mut seen = Seen::default();
+        seen.serials.insert(m.channel.clone(), m.serial);
+        home::write_atomic(&seen_file(&s.0), &serde_json::to_vec(&seen).unwrap()).unwrap();
+        assert!(current(&s.0, &m, "stable").is_ok());
+        assert_eq!(current(&s.0, &m, "experimental").unwrap_err(), "manifest_changed");
+        m.serial -= 1;
+        assert_eq!(current(&s.0, &m, "stable").unwrap_err(), "manifest_changed");
+        m.expires = 0;
+        assert_eq!(current(&s.0, &m, "stable").unwrap_err(), "manifest_expired");
     }
 
     #[test]
@@ -551,8 +729,9 @@ mod tests {
             (|m: &mut Manifest| m.project = "victory-bogdy".into()) as fn(&mut Manifest),
             |m| m.channel = "experimental".into(),
             |m| m.engines[0].url = "https://download.victorybogdy.com/bogdy/v2.5.0/x.zip".into(),
-            |m| m.engines[0].url = format!("{BASE}../bogdy/x.zip"),
-            |m| m.engines[0].url = format!("{BASE}x.zip?y=1"),
+            |m| m.engines[0].url = format!("{RELEASES}../other/x.zip"),
+            |m| m.engines[0].url = format!("{RELEASES}v1.0.0/x.zip?y=1"),
+            |m| m.engines.push(m.engines[0].clone()),
             |m| m.engines[0].tag = r"v1\..\..".into(),
             |m| m.engines[0].sha256 = "00".into(),
             |m| m.launcher = Some(Release { url: "https://example.com/a.exe".into(), ..release("launcher-v1.0") }),

@@ -12,3 +12,10 @@ not loaded.
 `scripts/build-menu.ps1 -Source <clone of the menu> -ViceHook <ViceHook.dll>` builds it with Visual Studio 2022 or its Build
 Tools. `ViceHook.dll` is the one in the menu's own release; the script checks its SHA-256. The result goes to `dist\menu`, where
 `scripts/build-launcher.ps1` takes it from.
+
+## Discord activity in 1.2.0
+
+The bundled F2 menu includes the SUSPECT presence adapter. Its source is already
+in this tree. Use the complete source directory to reproduce the shipped menu.
+The original patch only documents the earlier changes. See
+[the adapter notes](source/SUSPECT-DISCORD.txt) for the privacy and sampling rules.

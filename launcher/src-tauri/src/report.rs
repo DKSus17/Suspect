@@ -14,7 +14,7 @@ const RUNS: usize = 3;
 const PREPARATIONS: usize = 1;
 const MOST_BYTES: u64 = 2 << 20;
 /// What a run's log has beside it.
-const BESIDE: [&str; 4] = [".stdout.log", ".launch.json", ".exit.json", ".proton.log"];
+const BESIDE: [&str; 3] = [".stdout.log", ".launch.json", ".exit.json"];
 /// Log lines that tell of a crash or a hang.
 const CRASH_MARKS: [&str; 8] = ["panicked", "unhandled exception", "exception_", "access violation", "device removed", "DEVICE_HUNG", "DEVICE_REMOVED", "stall: no frame"];
 const CRASH_LINES: usize = 80;
@@ -227,9 +227,7 @@ pub fn text(launcher: &str, pc: &crate::gpu::Pc, s: Option<&crate::sessions::Ses
     t += &format!("## Version / Versión\n- VIctory Suspect (NVIDIA Edition) {} (launcher {launcher})\n\n", s.map_or("-", |s| s.engine.as_str()));
     t += &format!("## PC / Equipo\n- GPU and driver / GPU y driver: {} {} ({} MB VRAM), driver {}\n", card.name, card.arch_name, card.vram_mb, card.driver);
     t += &format!("- CPU (cores/threads): {} ({}/{})\n- RAM / VRAM: {} MB / {} MB\n", pc.cpu, pc.cores, pc.threads, pc.ram_mb, card.vram_mb);
-    let system = if cfg!(windows) { "Windows build" } else { "System" };
-    let refresh = if pc.refresh > 0 { format!(" @ {} Hz", pc.refresh) } else { String::new() };
-    t += &format!("- {system}: {}\n- Monitor: {}x{}{refresh}\n\n", pc.windows, pc.width, pc.height);
+    t += &format!("- Windows build: {}\n- Monitor: {}x{} @ {} Hz\n\n", pc.windows, pc.width, pc.height, pc.refresh);
     let Some(s) = s else {
         t += "## Numbers / Cifras\n- (no session recorded yet / aún no hay sesiones)\n";
         return crate::redact::sanitize(&t, secrets);
@@ -263,29 +261,11 @@ pub fn text(launcher: &str, pc: &crate::gpu::Pc, s: Option<&crate::sessions::Ses
 pub fn secrets(home: &crate::home::Home, game_dir: &str) -> Vec<String> {
     let mut out: Vec<String> = ["USERPROFILE", "LOCALAPPDATA", "APPDATA", "USERNAME", "COMPUTERNAME", "USERDOMAIN"].iter().filter_map(|k| std::env::var(k).ok()).collect();
     out.extend([home.root.display().to_string(), home.cache().display().to_string(), game_dir.to_string()]);
-    #[cfg(target_os = "linux")]
-    out.extend(linux_secrets(home, game_dir));
     let more: Vec<String> = out.iter().flat_map(|s| [s.replace('\\', "/"), s.replace('\\', "\\\\")]).collect();
     out.extend(more);
     out.retain(|s| s.trim().len() >= 3);
     out
 }
-/// The user, the PC's name and the `Z:` paths the engine prints.
-#[cfg(target_os = "linux")]
-fn linux_secrets(home: &crate::home::Home, game_dir: &str) -> Vec<String> {
-    use crate::home::engine_path;
-    let mut out: Vec<String> = ["HOME", "USER", "LOGNAME"].iter().filter_map(|k| std::env::var(k).ok()).collect();
-    out.extend(["/etc/hostname", "/proc/sys/kernel/hostname"].iter().filter_map(|f| std::fs::read_to_string(f).ok()).map(|h| h.trim().to_string()).find(|h| !h.is_empty()));
-    out.extend([engine_path(&home.root), engine_path(&home.cache())]);
-    if !game_dir.is_empty() {
-        out.push(engine_path(Path::new(game_dir)));
-    }
-    if let Ok(h) = std::env::var("HOME") {
-        out.push(engine_path(Path::new(&h)));
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -401,46 +381,5 @@ mod tests {
         assert!(holds_private(b"xxCOMPUTER-1xx", &["computer-1".to_string()]));
         assert!(!holds_private(b"nothing here", &["computer-1".to_string()]));
         assert!(!holds_private(b"abc", &["ab".to_string()]), "short values are not looked for");
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn should_hide_linux_names_and_the_wine_paths_the_engine_prints() {
-        let s = crate::home::scratch::Scratch::new("secrets");
-        let hidden = secrets(&s.0, "/mnt/games/The Game/game");
-        for want in [crate::home::engine_path(&s.0.root), r"Z:\mnt\games\The Game\game".to_string(), "Z:/mnt/games/The Game/game".to_string()] {
-            assert!(hidden.contains(&want), "{want}");
-        }
-        if let Ok(home) = std::env::var("HOME") {
-            assert!(hidden.contains(&home));
-        }
-        let text = crate::redact::sanitize(r"open Z:\mnt\games\The Game\game\x.rpf", &hidden);
-        assert!(!text.contains("The Game"), "{text}");
-    }
-
-    #[test]
-    fn should_carry_the_proton_log_beside_its_run() {
-        let dir = scratch("proton-log");
-        std::fs::write(dir.join("20261218-runtime.log"), "x").unwrap();
-        std::fs::write(dir.join("20261218-runtime.log.proton.log"), "y").unwrap();
-        assert!(runs(&dir).iter().any(|(name, _)| name == "logs/20261218-runtime.log.proton.log"));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn should_leave_out_a_refresh_rate_that_is_not_known() {
-        let pc = |refresh| crate::gpu::Pc { width: 3840, height: 2160, refresh, ..Default::default() };
-        let known = text("1.0", &pc(144), None, &[]);
-        assert!(known.contains("- Monitor: 3840x2160 @ 144 Hz\n"), "{known}");
-        let unknown = text("1.0", &pc(0), None, &[]);
-        assert!(unknown.contains("- Monitor: 3840x2160\n") && !unknown.contains(" Hz"), "{unknown}");
-    }
-
-    #[test]
-    fn should_name_the_system_the_report_comes_from() {
-        let pc = crate::gpu::Pc { windows: "Linux 6.1".into(), ..Default::default() };
-        let t = text("1.0", &pc, None, &[]);
-        let want = if cfg!(windows) { "- Windows build: Linux 6.1\n" } else { "- System: Linux 6.1\n" };
-        assert!(t.contains(want), "{t}");
     }
 }

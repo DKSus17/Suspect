@@ -81,6 +81,11 @@ def verify(folder, tag):
     check(TAG.fullmatch(tag), "Invalid version")
     stem = "VIctory-Suspect-" + tag
     required = {LAUNCHER, MENU, stem + ".zip", stem + "-source.zip", stem + "-licenses.zip", "README.txt", "LEEME.txt"}
+    signed = tag == "v1.2.0"
+    if signed:
+        compact = {"VIctory-Suspect-Engine-1.2.0.zip", "VIctory-Suspect-Runtime-1.2.0.zip"}
+        required.update(compact | {"stable.json", "stable.json.sig", "VIctory-Suspect-1.2.0-NVIDIA-fuentes.zip",
+                                   "VIctory-Suspect-Launcher-1.2.0-source.zip"})
     rows = (folder / "SHA256SUMS.txt").read_text("ascii").splitlines()
     hashes = {name: digest for digest, name in (line.split("  ", 1) for line in rows)}
     check(len(rows) == len(required) and set(hashes) == required, "Incomplete checksum list")
@@ -89,11 +94,17 @@ def verify(folder, tag):
         check(f.is_file() and not f.is_symlink() and f.stat().st_size, "Invalid release file")
         if f.name in hashes:
             check(sha(f.read_bytes()) == hashes[f.name], "Wrong checksum for " + f.name)
-        if f.suffix == ".zip":
+        if f.suffix == ".zip" and not (signed and f.name in compact):
             with zipfile.ZipFile(f) as z:
                 check(not z.testzip(), f"Damaged ZIP {f.name}")
     with zipfile.ZipFile(folder / (stem + "-source.zip")) as src:
         manifest = json.loads(src.read(stem + "-source/launcher/src-tauri/engine-release.json"))
+    if signed:
+        import runpy
+        verify_parts = runpy.run_path(str(Path(__file__).with_name("signed_components.py")))["check_components"]
+        verify_parts(folder, tag, hashes, manifest)
+        hashes["SHA256SUMS.txt"] = sha((folder / "SHA256SUMS.txt").read_bytes())
+        return hashes
     zipname = stem + ".zip"
     with zipfile.ZipFile(folder / zipname) as z:
         info = json.loads(z.read("build-info.json"))

@@ -1,0 +1,61 @@
+VIctory Suspect 1.2.0 | NVIDIA Edition
+
+Necesitas Windows x64, una gráfica NVIDIA y tu propia copia del juego.
+El paquete no incluye archivos del juego ni las bibliotecas DLSS de NVIDIA.
+
+INSTALACIÓN Y PRIMER ARRANQUE
+
+1. Abre VIctory-Suspect-Launcher.exe. Si ya tienes el launcher, ciérralo
+   antes de sustituir el archivo.
+2. En Ajustes (rueda dentada) > Carpeta del juego, elige la carpeta que
+   contiene game_scarlett_master.exe.
+3. Abre Biblioteca > Versiones e instala el motor por una de estas dos vías.
+
+   Desde GitHub, una vez publicada la versión
+   Pulsa Comprobar en GitHub. Cuando aparezca la versión 1.2.0, pulsa
+   Descargar motor en su tarjeta. El launcher se actualiza por separado.
+
+   Desde un archivo local
+   Pulsa Añadir ZIP local y elige VIctory-Suspect-v1.2.0.zip sin
+   descomprimirlo. En Motores instalados, comprueba que la 1.2.0 figura
+   como En uso. Si hace falta, pulsa Usar.
+
+4. Revisa las opciones de abajo antes de empezar. Pulsa JUGAR y deja que
+   termine la primera preparación de shaders y pipelines. El juego se
+   abrirá automáticamente.
+
+GRÁFICOS
+
+Para usar DLSS con una GeForce RTX compatible, instala primero el motor.
+Abre Herramientas > Ajustes NVIDIA > Archivos de NVIDIA. En Página de
+descarga de NVIDIA, descarga el ZIP del SDK de Streamline 2.14.16. Pulsa
+Elegir ZIP y comprueba si falta algún archivo. Las funciones disponibles
+dependen de tu gráfica. Puedes comprobar el reescalado activo con F10.
+
+En Gráficos > Proveedor de FSR, la opción predeterminada es FSR oficial.
+FSR 4 INT8 es una modificación comunitaria opcional de fsr4xyz, sin firma
+ni certificación. Cambiar de proveedor mantiene DLSS intacto. Reinicia el
+juego para aplicar el cambio. Para volver al original, elige FSR oficial
+y reinicia el juego.
+
+MODO HISTORIA Y DISCORD
+
+Pulsa F2 en el modo historia para abrir SUSPECT Menu. Para activarlo o
+desactivarlo, cambia Mods > Menú de mods en el juego antes de jugar.
+
+Solo la presencia en Discord requiere PowerShell 7. Windows debe poder
+encontrar pwsh.exe en PATH. Abre Discord en el PC y permite compartir
+tu actividad. Para desactivar esta función, abre Ajustes > Juego >
+Mostrar en Discord y elige Desactivado antes de jugar.
+
+Si el menú de mods está cargado y dispone de los datos, pueden aparecer el
+personaje, el modo de desplazamiento, el barrio aproximado del juego y
+las estrellas de búsqueda.
+
+CRÉDITOS
+
+VIctory Suspect se basa en VIctory Bogdy, bajo GPL-3.0-or-later. Bogdy Menu,
+de ByBogdy, se basa en Kerosene, de ACDevkit, y usa ViceHook, de Ethan
+Aldrich. VIctory Suspect adaptó el menú para esta edición. Consulta los
+créditos completos en las licencias, los avisos y los paquetes de código
+fuente adjuntos.

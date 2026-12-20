@@ -46,7 +46,7 @@ use std::hash::{BuildHasherDefault, Hash, Hasher};
 use std::os::windows::fs::{FileExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering::{Acquire, Relaxed, Release}};
-use std::sync::{Condvar, Mutex, OnceLock, RwLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, RwLock};
 
 use super::scratch::{RETAIN_CAP, Scratch};
 use super::{BCPACK, MEMORY_SOURCE, Request, ZLIB};
@@ -1135,20 +1135,37 @@ enum Unread {
     Bad,
 }
 
-/// Decoded bytes held for the writer; their room in its queue is given
-/// back when they are dropped.
+enum Payload {
+    Owned(Vec<u8>),
+    Shared(Arc<Vec<u8>>),
+}
+
+impl std::ops::Deref for Payload {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        match self {
+            Self::Owned(data) => data,
+            Self::Shared(data) => data,
+        }
+    }
+}
+
+/// Drop the payload before releasing the reservation. Another producer
+/// may claim the whole allowance immediately, even during shutdown.
 pub(crate) struct Kept {
-    data: Vec<u8>,
+    data: Payload,
+    reservation: Reservation,
+}
+
+struct Reservation {
+    bytes: u64,
     store: &'static Store,
 }
 
-impl Drop for Kept {
+impl Drop for Reservation {
     fn drop(&mut self) {
-        let n = self.data.len() as u64;
-        // Return the reservation only after freeing the payload. Another
-        // producer may claim the entire allowance immediately.
-        drop(std::mem::take(&mut self.data));
-        self.store.pending.fetch_sub(n, Relaxed);
+        self.store.pending.fetch_sub(self.bytes, Relaxed);
     }
 }
 
@@ -1163,11 +1180,9 @@ enum Refused {
 }
 
 impl Store {
-    fn keep(&'static self, bytes: &[u8]) -> Option<Kept> {
-        self.try_keep(bytes).ok()
-    }
-
-    fn try_keep(&'static self, bytes: &[u8]) -> Result<Kept, Refused> {
+    /// Room for `n` bytes in the writer's queue (given back when the
+    /// reservation drops), unless the store takes no copy now.
+    fn reserve(&'static self, n: u64) -> Result<Reservation, Refused> {
         if !self.writing.load(Acquire) {
             return Err(Refused::NotWriting);
         }
@@ -1176,7 +1191,6 @@ impl Store {
             return Err(Refused::Full);
         }
         // A rejected reservation must never consume another producer's room.
-        let n = bytes.len() as u64;
         let reserved = self.pending.fetch_update(Relaxed, Relaxed, |used| {
             used.checked_add(n).filter(|&total| total <= QUEUE_BYTES)
         });
@@ -1184,26 +1198,58 @@ impl Store {
             self.dropped.fetch_add(1, Relaxed);
             return Err(Refused::QueueFull);
         }
+        Ok(Reservation { store: self, bytes: n })
+    }
+
+    #[cfg(test)]
+    fn keep(&'static self, bytes: &[u8]) -> Option<Kept> {
+        self.try_keep(bytes).ok()
+    }
+
+    fn try_keep(&'static self, bytes: &[u8]) -> Result<Kept, Refused> {
+        let reservation = self.reserve(bytes.len() as u64)?;
         // A disk cache is optional. A failed copy allocation must leave
         // the decoded destination and all future reservations usable.
         let mut data = Vec::new();
         if data.try_reserve_exact(bytes.len()).is_err() {
-            self.pending.fetch_sub(n, Relaxed);
             self.dropped.fetch_add(1, Relaxed);
             return Err(Refused::QueueFull);
         }
         data.extend_from_slice(bytes);
-        Ok(Kept { data, store: self })
+        Ok(Kept { data: Payload::Owned(data), reservation })
     }
 
     /// A copy of `bytes` for the writer, for an entry under `key` whose path
     /// is `path_len` bytes long. A plain zlib record that cannot fit its cap
     /// is refused before the copy; the writer checks again.
     fn keep_for(&'static self, key: &Key, path_len: usize, bytes: &[u8]) -> Option<Kept> {
+        self.keep_with(key, path_len, bytes.len(), || self.try_keep(bytes))
+    }
+
+    /// As [`Store::keep_for`] without a copy: the writer shares `bytes` with
+    /// the RAM cache (VODKA d0456a4). Only the verified prefix goes to disk,
+    /// but the writer may outlive RAM eviction, so its queue room is charged
+    /// for the full allocation until it lets go.
+    fn keep_shared_for(&'static self, key: &Key, path_len: usize, bytes: &Arc<Vec<u8>>) -> Option<Kept> {
+        self.keep_with(key, path_len, bytes.len(), || {
+            let reservation = self.reserve(bytes.capacity() as u64)?;
+            Ok(Kept { data: Payload::Shared(Arc::clone(bytes)), reservation })
+        })
+    }
+
+    /// The cap check of a plain zlib record of `len` payload bytes, and the
+    /// counting of why `make` took none.
+    fn keep_with(
+        &'static self,
+        key: &Key,
+        path_len: usize,
+        len: usize,
+        make: impl FnOnce() -> Result<Kept, Refused>,
+    ) -> Option<Kept> {
         if !key.plain_zlib() {
-            return self.keep(bytes);
+            return make().ok();
         }
-        let len = (RECORD_HEAD + path_len + bytes.len()) as u64;
+        let len = (RECORD_HEAD + path_len + len) as u64;
         let zlib_bytes = self.zlib_bytes.load(Relaxed);
         if !self.fits(key, len, 0, zlib_bytes) {
             self.over_cap.fetch_add(1, Relaxed);
@@ -1211,7 +1257,7 @@ impl Store {
             self.zlib_cap_reached(zlib_bytes);
             return None;
         }
-        let refused = match self.try_keep(bytes) {
+        let refused = match make() {
             Ok(kept) => return Some(kept),
             Err(Refused::NotWriting) => return None,
             Err(Refused::Full) => &self.zlib.over_cap,
@@ -1295,10 +1341,15 @@ impl Wanted<'_> {
         STORE.get()?.keep_for(&self.key, self.file.path.len(), bytes)
     }
 
+    /// The same for decoded bytes the RAM cache holds too: shared, not copied.
+    pub(super) fn keep_shared(&self, bytes: &Arc<Vec<u8>>) -> Option<Kept> {
+        STORE.get()?.keep_shared_for(&self.key, self.file.path.len(), bytes)
+    }
+
     /// Hands a request's decoded bytes (its decode and destination done) to
     /// the writer.
     pub(crate) fn put(self, bytes: Kept) {
-        let store = bytes.store;
+        let store = bytes.reservation.store;
         let entry = Entry {
             key: self.key,
             path: self.file.path.clone(),
@@ -1546,6 +1597,31 @@ mod tests {
         assert_eq!(store.pending.fetch_sub(QUEUE_BYTES - 1, Relaxed), QUEUE_BYTES - 1);
 
         assert_eq!(store.pending.load(Relaxed), 0);
+    }
+
+    /// Decoded bytes the RAM cache also holds go to the writer shared, not
+    /// copied; the queue is charged their whole allocation until it lets go
+    /// (VODKA d0456a4).
+    #[test]
+    fn shared_bytes_are_charged_their_capacity_and_given_back() {
+        static LOCAL: LazyLock<Store> = LazyLock::new(|| Store::new(Path::new(""), u64::MAX));
+        let store = &*LOCAL;
+        let file = fake_file("shared.rpf");
+        let key = fake_key(&file, 0, 4);
+        let mut bytes = Vec::with_capacity(64);
+        bytes.extend_from_slice(&[7; 4]);
+        let bytes = Arc::new(bytes);
+        let capacity = bytes.capacity() as u64;
+        let kept = store.keep_shared_for(&key, file.path.len(), &bytes).expect("room in the queue");
+        assert_eq!(&kept.data[..], &[7; 4]);
+        assert_eq!(kept.data.as_ptr(), bytes.as_ptr(), "shared, not copied");
+        assert_eq!(store.pending.load(Relaxed), capacity);
+        drop(kept);
+        assert_eq!(store.pending.load(Relaxed), 0);
+        store.pending.store(QUEUE_BYTES - 1, Relaxed);
+        assert!(store.keep_shared_for(&key, file.path.len(), &bytes).is_none());
+        assert_eq!(store.pending.load(Relaxed), QUEUE_BYTES - 1);
+        store.pending.store(0, Relaxed);
     }
 
     #[test]

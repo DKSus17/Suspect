@@ -14,7 +14,7 @@
 
 ## The engine download failed
 
-Download the engine ZIP for your launcher version from [Releases](https://github.com/DKSus17/Suspect/releases). In **Versions → Add local ZIP**, choose the unopened archive. For v1.0.1 the filename is `VIctory-Suspect-v1.0.1.zip`. A source ZIP does not contain an installable engine.
+Download [VIctory-Suspect-v1.2.0.zip](https://github.com/DKSus17/Suspect/releases/download/v1.2.0/VIctory-Suspect-v1.2.0.zip). In **Library → Versions → Add local ZIP**, choose the unopened archive. Source and license ZIPs cannot be installed as engines.
 
 ## Play is unavailable or the wrong version starts
 
@@ -28,13 +28,27 @@ If F9 shows **Not running** next to **Upscaler** or **Neural Rendering (DLSS 5)*
 
 If only the road briefly loses detail while driving fast, CPU-limited systems can still show this behavior. A short pause of about one second when the world loads is also a known issue. Report persistent flickering with the location and graphics settings.
 
+## The picture looks too bright
+
+Make sure Windows is using the intended display and check the HDR setting for that display. Use SDR for a screen without HDR. Restart before fine-tuning brightness in **F10**.
+
+## A problem started after switching FSR providers
+
+Return to **Graphics → FSR provider → Official FSR** and restart the game. The optional FSR 4 INT8 provider is an unsigned and uncertified modification by fsr4xyz. Please record the GPU, driver, active upscaler and provider when reporting the issue. [Provider details](COMPATIBILITY.md#fsr-providers).
+
+## Discord activity is missing or unexpected
+
+- To disable Rich Presence, set **Settings → Game → Show on Discord → Off** before playing. Also check the activity detection settings in Discord itself.
+- To use it, open Discord Desktop with activity sharing enabled. Check that PowerShell 7 is available by running `Get-Command pwsh.exe` in PowerShell. This integration is optional.
+- Additional story details depend on the in-game menu being enabled and data being available. [Review the privacy settings](FAQ.md#what-does-discord-show).
+
 ## The FPS counters disagree
 
-F9 distinguishes engine-rendered frames from generated frames. Record both numbers, the cap, resolution, upscaler and scene. For comparisons, repeat the same route with the same save and settings. A dash means the counter could not measure that value.
+**Real FPS** in the window title measures the rendering rate before frame generation. **F9** distinguishes rendered and generated frames. Record both numbers, the cap, resolution, upscaler and scene. For comparisons, repeat the same route with the same save and settings. A dash means the counter could not measure that value.
 
 ## A problem started after enabling mods
 
-Make a backup under **Saved Games → Make a copy**. Disable the in-game menu under **Mods** and repeat the same steps. If the problem persists, include the engine version and active mods in your report.
+Make a backup under **Saved Games → Make a copy**. Disable **Mod menu in the game** under **Mods**, restart and repeat the same steps. If the problem persists, include the engine version and active mods in your report.
 
 ## Still stuck?
 

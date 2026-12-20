@@ -51,7 +51,7 @@ for (const [name,width,height] of [["desktop",1440,900], ["mobile",390,844]]) {
     await expect(page.locator("#plan-heading")).toBeInViewport();
     await capture(page,name+"-settings");
     await page.evaluate(()=>location.hash="#benchmarks");
-    await expect(page.locator("#benchmarks h2")).toBeInViewport();
+    await expect(page.locator("#benchmarks #vs-title")).toBeInViewport();
     await capture(page,name+"-benchmarks");
     await audit(page);
   });
@@ -88,10 +88,11 @@ test("setup guides, keyboard gallery and walkthrough", async ({page})=>{
   await page.keyboard.press("Escape");
   await page.click("#start-demo");
   await expect(page.locator("#viewer-title")).toContainText("Play");
-  for(let i=0;i<5;i++){
+  await expect(page.locator(".demo-nav button")).toHaveCount(7);
+  for(let i=0;i<7;i++){
     await page.locator(".demo-nav button").nth(i).click();
     await page.locator("#large").evaluate(img=>img.decode());
-    await expect(page.locator("#viewer-title")).toContainText((i+1)+" / 5");
+    await expect(page.locator("#viewer-title")).toContainText((i+1)+" / 7");
     for(const point of await page.locator(".hot").all()){
       await point.click();
       await expect(page.locator(".demo-note strong")).toHaveCount(1);
@@ -100,7 +101,7 @@ test("setup guides, keyboard gallery and walkthrough", async ({page})=>{
   }
   await audit(page);
   await page.setViewportSize({width:360,height:720});
-  await page.locator(".demo-nav button").nth(3).click();
+  await page.locator(".demo-nav button").nth(5).click();
   await page.locator(".hot").first().click();
   await expect(page.locator(".demo-note")).toContainText("ZIP");
   await capture(page,"mobile-walkthrough");
@@ -181,19 +182,57 @@ test("all releases, file targets and checksums match the published catalog",asyn
   await page.click("#refresh");
   await expect(page.locator("#count-status")).toContainText("unavailable");
   await expect(page.locator("#stars")).toHaveText("123");
-  expect(catalog.releases.map(r=>r.tag)).toEqual(expect.arrayContaining(["v1.0.0","v1.0.1"]));
+  expect(catalog.releases.map(r=>r.tag)).toEqual(expect.arrayContaining(["v1.0.0","v1.0.1","v1.1.0"]));
   for (const [i,r] of catalog.releases.entries()){
     const panel=page.locator(".bundle").nth(i);
     if(i) await panel.locator("summary").click();
     await expect(panel.locator(".file-row")).toHaveCount(r.files.length);
     for(const f of r.files){
-      const row=panel.locator(".file-row").filter({hasText:f.name});
+      const row=panel.getByRole("link",{name:"Download "+f.name,exact:true}).locator("..");
       await expect(row.locator(".get")).toHaveAttribute("href",repo+"/releases/download/"+r.tag+"/"+encodeURIComponent(f.name));
       await row.locator(".hash").click();
       expect(await page.evaluate(()=>window.copied)).toBe(f.sha);
       expect(f.sha).toMatch(/^[a-f0-9]{64}$/);
     }
   }
+});
+for (const released of [false,true]) test("release transition with v1.2.0 "+(released?"published":"pending"),async({page})=>{
+  const tag=released?"v1.2.0":"v1.1.0";
+  const makeRelease=(tag,names)=>({
+    tag,published:"2026-12-20T00:00:00Z",
+    files:names.map(name=>({name,size:1048576,sha:"a".repeat(64),url:repo+"/releases/download/"+tag+"/"+name}))
+  });
+  const stable=makeRelease("v1.1.0",[launcher,"VIctory-Suspect-v1.1.0.zip","SHA256SUMS.txt"]);
+  const next=makeRelease("v1.2.0",[launcher,"VIctory-Suspect-v1.2.0.zip","SHA256SUMS.txt","stable.json","stable.json.sig",
+    "VIctory-Suspect-Engine-1.2.0.zip","VIctory-Suspect-Runtime-1.2.0.zip","BogdyMenu-1.0.0-suspect-source.zip",
+    "VIctory-Suspect-1.2.0-NVIDIA-fuentes.zip","VIctory-Suspect-Launcher-1.2.0-source.zip",
+    "VIctory-Suspect-v1.2.0-source.zip","VIctory-Suspect-v1.2.0-licenses.zip","README.txt","LEEME.txt"]);
+  await page.route("**/catalog.json",route=>route.fulfill({json:{
+    updated:stable.published,downloads:1,stars:1,reports:[],releases:released?[next,stable]:[stable]
+  }}));
+  await open(page);
+  await expect(page.locator(".hero .version")).toHaveText(tag);
+  await expect(page.locator("#stable")).toHaveText(tag);
+  await expect(page.locator("[data-latest-engine]").first()).toHaveAttribute("href",repo+"/releases/download/"+tag+"/VIctory-Suspect-"+tag+".zip");
+  if(released){
+    await expect(page.locator("#release-120-status")).toContainText("2026");
+    await expect(page.locator("#release-120-links a")).toHaveCount(4);
+    await expect(page.locator("#catalog")).toContainText("Shared runtime");
+    await expect(page.locator("#catalog")).toContainText("Launcher source");
+    await expect(page.locator("#catalog")).toContainText("Update signature");
+    await expect(page.locator("#catalog")).toContainText("Menu source");
+    await expect(page.locator("#catalog")).toContainText("Engine source");
+    const newest=page.locator("#catalog .bundle").first();
+    await expect(newest.locator(".file-row")).toHaveCount(14);
+    await expect(newest).toContainText("Project source");
+    for (const file of next.files) {
+      await expect(newest.getByRole("link",{name:"Download "+file.name,exact:true})).toHaveAttribute("href",file.url);
+    }
+  } else {
+    await expect(page.locator("#release-120-status")).toHaveText("Preview");
+    await expect(page.locator('a[href*="/releases/download/v1.2.0/"], a[href$="/releases/tag/v1.2.0"]')).toHaveCount(0);
+  }
+  await fits(page);
 });
 test("download fallback and nested 404 routes",async({page})=>{
   await page.route("**/catalog.json",route=>route.abort());
@@ -225,4 +264,37 @@ test("motion preferences, parallax and mobile menu keyboard controls",async({pag
   await page.keyboard.press("Escape");
   await expect(page.locator("#menu")).toBeFocused();
   await expect(page.locator("#primary")).toBeHidden();
+});
+
+test("engine comparison keeps real FPS, frame times and missing data distinct in EN and ES", async ({page})=>{
+  await open(page);
+  await page.evaluate(()=>location.hash="#benchmarks");
+  const block=page.locator("#vs-comparison");
+  await expect(block).toBeVisible();
+  await expect(block.locator("tbody tr")).toHaveCount(3);
+  await expect(block.locator(".vs-fps b")).toHaveText(["25.98","25.36","22.49"]);
+  await expect(block.locator("tbody tr").last().locator("td").last()).toHaveText("No data");
+  await expect(block.locator(".vs-more a")).toHaveAttribute("href",repo+"/blob/main/TEST_RESULTS.md");
+  await expect(block.locator(".vs-gains b")).toHaveText(["+2.43%","+15.49%","−66.7%"]);
+  await expect(block.locator(".vs-best")).toContainText("8.30");
+  await block.screenshot({path:"artifacts/comparison-en.png",animations:"disabled"});
+  await block.getByRole("button",{name:"Español"}).click();
+  await expect(block).toHaveAttribute("lang","es");
+  await expect(block.locator(".vs-fps b")).toHaveText(["25,98","25,36","22,49"]);
+  await expect(block.locator(".vs-gains b")).toHaveText(["+2,43 %","+15,49 %","−66,7 %"]);
+  await expect(block.locator("#vs-note")).toContainText("16 GB DDR4-3200 (2 × 8 GB)");
+  await expect(block.locator("tbody tr").last().locator("td").last()).toHaveText("Sin datos");
+  await block.screenshot({path:"artifacts/comparison-es.png",animations:"disabled"});
+  for(const width of [320,360,390,540,640,760,1024]){
+    await page.setViewportSize({width,height:950});
+    await fits(page);
+    const overflow=await block.locator("th,td,.vs-gains div").evaluateAll(nodes=>nodes.filter(n=>n.scrollWidth>n.clientWidth+1).map(n=>n.textContent));
+    expect(overflow,"comparison at "+width).toEqual([]);
+    if(width===390) await block.screenshot({path:"artifacts/comparison-es-mobile.png",animations:"disabled"});
+  }
+  await block.locator("summary").click();
+  await expect(block.locator("details p").nth(1)).toContainText("percentil 95");
+  await block.getByRole("button",{name:"English"}).click();
+  await expect(block.locator("details p").nth(1)).toContainText("95th percentile");
+  await expect(block.locator(".vs-fps b")).toHaveText(["25.98","25.36","22.49"]);
 });

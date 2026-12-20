@@ -51,23 +51,34 @@ std::arch::global_asm!(
     ".seh_endprologue",
     ".globl bogdy_read_in_place_at",
     "bogdy_read_in_place_at:",
-    // Only volatile Windows x64 registers, no AVX state (from VODKA
-    // 8a34cee): loads and stores that never pass the range's last byte.
+    // Only volatile Windows x64 registers. No AVX state on this path.
+    "cmp r8, 64",
+    "jb 8f",
+    "2:",
+    "movdqu xmm0, [rdx]",
+    "movdqu xmm1, [rdx + 16]",
+    "movdqu xmm2, [rdx + 32]",
+    "movdqu xmm3, [rdx + 48]",
+    "movdqu [rcx], xmm0",
+    "movdqu [rcx + 16], xmm1",
+    "movdqu [rcx + 32], xmm2",
+    "movdqu [rcx + 48], xmm3",
+    "add rdx, 64",
+    "add rcx, 64",
+    "sub r8, 64",
+    "jz 7f",
+    "cmp r8, 64",
+    "jae 2b",
+    "8:",
     "cmp r8, 32",
     "jb 3f",
-    // 32 bytes a turn, then the last 32 again from the range's end (also
-    // long copies on a host without AVX2).
+    // Head and overlapping tail stay inside the remaining 32..63 bytes.
     "lea r9, [rdx + r8 - 32]",
     "lea r10, [rcx + r8 - 32]",
-    "2:",
     "movdqu xmm0, [rdx]",
     "movdqu xmm1, [rdx + 16]",
     "movdqu [rcx], xmm0",
     "movdqu [rcx + 16], xmm1",
-    "add rdx, 32",
-    "add rcx, 32",
-    "cmp r9, rdx",
-    "ja 2b",
     "movdqu xmm0, [r9]",
     "movdqu xmm1, [r9 + 16]",
     "movdqu [r10], xmm0",
@@ -124,64 +135,88 @@ std::arch::global_asm!(
     ".def bogdy_read_in_place_avx2; .scl 2; .type 32; .endef",
     ".seh_proc bogdy_read_in_place_avx2",
     "bogdy_read_in_place_avx2:",
-    "push rdi",
-    ".seh_pushreg rdi",
-    "push rsi",
-    ".seh_pushreg rsi",
     ".seh_endprologue",
-    "mov rdi, rcx",
-    "mov rsi, rdx",
-    "mov rcx, r8",
-    "shr rcx, 7",
     ".globl bogdy_read_in_place_avx2_at",
     "bogdy_read_in_place_avx2_at:",
-    "jz 3f",
-    "4:",
-    "vmovdqu ymm0, ymmword ptr [rsi]",
-    "vmovdqu ymm1, ymmword ptr [rsi + 32]",
-    "vmovdqu ymm2, ymmword ptr [rsi + 64]",
-    "vmovdqu ymm3, ymmword ptr [rsi + 96]",
-    "vmovdqu ymmword ptr [rdi], ymm0",
-    "vmovdqu ymmword ptr [rdi + 32], ymm1",
-    "vmovdqu ymmword ptr [rdi + 64], ymm2",
-    "vmovdqu ymmword ptr [rdi + 96], ymm3",
-    "add rsi, 128",
-    "add rdi, 128",
-    "dec rcx",
-    "jnz 4b",
+    // Keep the Windows x64 arguments in volatile registers, including on
+    // the fault exit. Two cache-line pairs per iteration, in store order.
+    "cmp r8, 256",
+    "jb 3f",
+    "2:",
+    "cmp r8, 512",
+    "jb 8f",
+    "prefetcht0 [rdx + 256]",
+    "prefetcht0 [rdx + 384]",
+    "8:",
+    "vmovdqu ymm0, [rdx]",
+    "vmovdqu ymm1, [rdx + 32]",
+    "vmovdqu ymm2, [rdx + 64]",
+    "vmovdqu ymm3, [rdx + 96]",
+    "vmovdqu [rcx], ymm0",
+    "vmovdqu [rcx + 32], ymm1",
+    "vmovdqu [rcx + 64], ymm2",
+    "vmovdqu [rcx + 96], ymm3",
+    "vmovdqu ymm0, [rdx + 128]",
+    "vmovdqu ymm1, [rdx + 160]",
+    "vmovdqu ymm2, [rdx + 192]",
+    "vmovdqu ymm3, [rdx + 224]",
+    "vmovdqu [rcx + 128], ymm0",
+    "vmovdqu [rcx + 160], ymm1",
+    "vmovdqu [rcx + 192], ymm2",
+    "vmovdqu [rcx + 224], ymm3",
+    "add rdx, 256",
+    "add rcx, 256",
+    "sub r8, 256",
+    "cmp r8, 256",
+    "jae 2b",
+    "test r8, r8",
+    "jz 6f",
     "3:",
-    "mov rcx, r8",
-    "and rcx, 127",
-    "shr rcx, 5",
+    "test r8b, 128",
+    "jz 4f",
+    "vmovdqu ymm0, [rdx]",
+    "vmovdqu ymm1, [rdx + 32]",
+    "vmovdqu ymm2, [rdx + 64]",
+    "vmovdqu ymm3, [rdx + 96]",
+    "vmovdqu [rcx], ymm0",
+    "vmovdqu [rcx + 32], ymm1",
+    "vmovdqu [rcx + 64], ymm2",
+    "vmovdqu [rcx + 96], ymm3",
+    "add rdx, 128",
+    "add rcx, 128",
+    "4:",
+    "test r8b, 64",
     "jz 5f",
-    "1:",
-    "vmovdqu ymm0, ymmword ptr [rsi]",
-    "vmovdqu ymmword ptr [rdi], ymm0",
-    "add rsi, 32",
-    "add rdi, 32",
-    "dec rcx",
-    "jnz 1b",
+    "vmovdqu ymm0, [rdx]",
+    "vmovdqu ymm1, [rdx + 32]",
+    "vmovdqu [rcx], ymm0",
+    "vmovdqu [rcx + 32], ymm1",
+    "add rdx, 64",
+    "add rcx, 64",
     "5:",
-    // At least 64 bytes on entry: the last bytes are read by one vector
-    // backed up over bytes copied already, never past the range's end.
+    "test r8b, 32",
+    "jz 7f",
+    "vmovdqu ymm0, [rdx]",
+    "vmovdqu [rcx], ymm0",
+    "add rdx, 32",
+    "add rcx, 32",
+    "7:",
+    // Entry is at least 64 bytes, so even a one-byte remainder has a
+    // complete final vector inside the original range.
     "and r8, 31",
     "jz 6f",
-    "vmovdqu ymm0, [rsi + r8 - 32]",
-    "vmovdqu [rdi + r8 - 32], ymm0",
+    "vmovdqu ymm0, [rdx + r8 - 32]",
+    "vmovdqu [rcx + r8 - 32], ymm0",
     "6:",
     "vzeroupper",
     ".globl bogdy_read_in_place_avx2_end",
     "bogdy_read_in_place_avx2_end:",
     "xor eax, eax",
-    "pop rsi",
-    "pop rdi",
     "ret",
     ".globl bogdy_read_in_place_avx2_fault",
     "bogdy_read_in_place_avx2_fault:",
     "vzeroupper",
     "mov eax, 1",
-    "pop rsi",
-    "pop rdi",
     "ret",
     ".seh_endproc",
 );
@@ -315,6 +350,16 @@ unsafe extern "C" {
 }
 
 #[cfg(target_arch = "x86_64")]
+fn sse2_cutoff(value: Option<&str>, avx2: bool) -> usize {
+    if !avx2 {
+        return usize::MAX;
+    }
+    // The AVX2 tail backs up into a previous vector. Never send tiny
+    // copies there, even with an out-of-range override.
+    value.and_then(|v| v.trim().parse().ok()).unwrap_or(256).max(64)
+}
+
+#[cfg(target_arch = "x86_64")]
 #[inline]
 unsafe fn read_in_place(dst: *mut u8, src: *const u8, len: usize) -> u32 {
     // Bit 0: known; bit 1: the host has AVX2; bit 2: bounded copies.
@@ -328,15 +373,27 @@ unsafe fn read_in_place(dst: *mut u8, src: *const u8, len: usize) -> u32 {
         }
         mode => mode,
     };
-    let avx2 = mode & 2 != 0 && len >= 64;
-    // SAFETY: caller guarantees `dst` is writable for `len` bytes and VEH handler is installed.
-    unsafe {
-        match (mode & 4 != 0, avx2) {
-            (true, true) => bogdy_read_in_place_avx2(dst, src, len),
-            (true, false) => bogdy_read_in_place(dst, src, len),
-            (false, true) => bogdy_read_rep_avx2(dst, src, len),
-            (false, false) => bogdy_read_rep(dst, src, len),
+    if mode & 4 == 0 {
+        // The `rep movs` routines of 1.0.0 (`SUSPECT_SAFECOPY_BOUNDED=0`).
+        // SAFETY: caller guarantees a writable destination and an installed VEH.
+        unsafe {
+            return if mode & 2 != 0 && len >= 64 {
+                bogdy_read_rep_avx2(dst, src, len)
+            } else {
+                bogdy_read_rep(dst, src, len)
+            };
         }
+    }
+    static CUTOFF: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    let cutoff = *CUTOFF.get_or_init(|| {
+        sse2_cutoff(std::env::var("SUSPECT_SAFECOPY_SSE2_CUTOFF").ok().as_deref(), mode & 2 != 0)
+    });
+    // SAFETY: caller guarantees a writable destination and an installed VEH.
+    // A valid copy cannot span usize::MAX bytes.
+    if len >= cutoff {
+        unsafe { bogdy_read_in_place_avx2(dst, src, len) }
+    } else {
+        unsafe { bogdy_read_in_place(dst, src, len) }
     }
 }
 
@@ -750,7 +807,40 @@ mod tests {
 
     #[cfg(target_arch = "x86_64")]
     #[test]
-    fn overlapping_tail_exact_0_to_260_and_page_boundaries() {
+    fn cutoff_respects_rollback_and_requires_avx2() {
+        assert_eq!(sse2_cutoff(None, true), 256);
+        assert_eq!(sse2_cutoff(Some("invalid"), true), 256);
+        assert_eq!(sse2_cutoff(Some(" 64 "), true), 64);
+        assert_eq!(sse2_cutoff(Some("0"), true), 64);
+        assert_eq!(sse2_cutoff(Some("513"), true), 513);
+        assert_eq!(sse2_cutoff(Some("64"), false), usize::MAX);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn avx2_exact_tails_across_multiple_blocks_and_short_overrides() {
+        if !std::arch::is_x86_feature_detected!("avx2") {
+            return;
+        }
+        install();
+        let src: Vec<u8> = (0..2048).map(|i| (i ^ (i >> 7)) as u8).collect();
+        let mut dst = [0xcc; 2048];
+        for len in 64..=1536 {
+            let from = len % 31;
+            let to = 1 + len % 37;
+            dst.fill(0xcc);
+            // SAFETY: installed VEH, AVX2, at least 64 bytes and both
+            // independent buffers have room for the complete range.
+            let result = unsafe { bogdy_read_in_place_avx2(dst[to..].as_mut_ptr(), src[from..].as_ptr(), len) };
+            assert_eq!(result, 0);
+            assert_eq!(&dst[to..to + len], &src[from..from + len]);
+            assert!(dst[..to].iter().chain(&dst[to + len..]).all(|&b| b == 0xcc));
+        }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn overlapping_tail_exact_0_to_512_and_page_boundaries() {
         use windows_sys::Win32::System::Memory::{
             MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_NOACCESS, PAGE_READWRITE, VirtualAlloc, VirtualFree, VirtualProtect,
         };
@@ -759,9 +849,9 @@ mod tests {
         let mut dst = [0xcc; PAGE + 66];
         let mut expected = dst;
         install();
-        for len in (0..=260).chain([PAGE - 1, PAGE, PAGE + 1]) {
+        for len in (0..=512).chain([PAGE - 1, PAGE, PAGE + 1]) {
             for from in 0..32 {
-                for to in 1..=32 {
+                for to in 0..32 {
                     let span = len + 65;
                     expected[..span].fill(0xcc);
                     expected[to..to + len].copy_from_slice(&src[from..from + len]);
@@ -787,7 +877,7 @@ mod tests {
             std::ptr::copy_nonoverlapping(src.as_ptr(), base, src.len());
             assert_ne!(VirtualProtect(base.add(src.len()).cast(), PAGE, PAGE_NOACCESS, &mut old), 0);
         }
-        for len in (1..=260).chain([PAGE - 1, PAGE, PAGE + 1]) {
+        for len in 1..=PAGE + 1 {
             let offset = src.len() - len;
             let start = base.wrapping_add(offset);
             // The last byte faults, then a copy ending exactly at the page succeeds.
@@ -831,15 +921,15 @@ mod tests {
     #[cfg(target_arch = "x86_64")]
     #[test]
     fn faulting_sources_return_failure_and_the_next_copy_succeeds() {
-        let mut dst = [0xcc; 128];
-        for len in [1, 8, 64, 128] {
+        let mut dst = [0xcc; 256];
+        for len in [1, 8, 64, 128, 255, 256] {
             // The null page is inaccessible. Exercise both the scalar and,
             // where available, AVX2 fault returns with a valid destination.
             assert!(!copy_known(std::ptr::null(), dst.as_mut_ptr(), len));
-            assert_eq!(dst, [0xcc; 128]);
+            assert_eq!(dst, [0xcc; 256]);
         }
-        assert!(copy_known([42; 128].as_ptr(), dst.as_mut_ptr(), dst.len()));
-        assert_eq!(dst, [42; 128]);
+        assert!(copy_known([42; 256].as_ptr(), dst.as_mut_ptr(), dst.len()));
+        assert_eq!(dst, [42; 256]);
     }
 
     #[cfg(feature = "diagnostics")]

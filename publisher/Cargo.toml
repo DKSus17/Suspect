@@ -1,0 +1,11 @@
+[package]
+name = "suspect-release-signer"
+version = "1.0.0"
+license = "GPL-3.0-or-later"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+ed25519-dalek = "=2.2.0"

@@ -34,7 +34,9 @@ The command above omits the menu. For a bundled build, [build the menu](../scrip
 
 [package-engine.ps1](../scripts/package-engine.ps1) takes the built engine directory as `-Artifact` and a matching unpacked runtime directory as `-RuntimeDlls`. It checks pinned runtime files. Keep the original ZIP intact if you also intend to install it through the launcher.
 
-[package-release.ps1](../scripts/package-release.ps1) prepares a local release directory. Supply the engine, launcher, license files and a guide directory containing both `README.txt` and `LEEME.txt`. The [v1.0.1 guide directory](v1.0.1/release/) retains these packaging inputs. Review the [engine](../engine/NOTICE.md) and [launcher](../launcher/NOTICE.md) notices before distribution.
+[package-release.ps1](../scripts/package-release.ps1) prepares a local release directory. Supply the engine, launcher, license files and a guide directory containing both `README.txt` and `LEEME.txt`. The [v1.0.1 guide directory](v1.0.1/release/) is a historical example. Use the current release guides when packaging v1.2.0. Review the [engine](../engine/NOTICE.md) and [launcher](../launcher/NOTICE.md) notices before distribution.
+
+The [Windows installation guide](INSTALLATION.md#windows) and [Spanish guide](GUIA.md) describe the v1.2.0 player setup. For an equivalent release build, check the selected menu revision, the optional FSR provider and its license, and the public Discord application ID. Keep the optional provider separate from the official FSR files. Do not include game files, personal data or NVIDIA DLSS binaries.
 
 ## Preview the interface
 

@@ -41,6 +41,11 @@ $env:GIT_CEILING_DIRECTORIES = $work
 Push-Location $src
 try { & git apply --ignore-whitespace --whitespace=nowarn $patch; if ($LASTEXITCODE) { throw 'menu\suspect.patch does not apply' } }
 finally { Pop-Location; $env:GIT_CEILING_DIRECTORIES = $ceiling }
+# The release menu includes the adapter and the matching call sites.
+$menuSource = Join-Path $repo 'menu\source'
+foreach ($file in 'src\main.cpp','src\locations.cpp','src\suspect_presence.cpp','SUSPECT-DISCORD.txt') {
+    Copy-Item -LiteralPath (Join-Path $menuSource $file) -Destination (Join-Path $src $file) -Force
+}
 $version = [regex]::Match([IO.File]::ReadAllText((Join-Path $src 'src\version.h')), 'MENU_VERSION_STRING "([^"]+)"').Groups[1].Value
 if ($version -notlike '*-suspect') { throw 'the patch did not change the version' }
 $sourceZip = Join-Path $out "BogdyMenu-$version-source.zip"
@@ -73,7 +78,7 @@ This Bogdy Menu is a modified build, made by VIctory Suspect from Bogdy Menu 1.0
 https://git.victorybogdy.com/victory-bogdy/bogdy-menu). It is not ByBogdy's own build.
 
 Changed: it knows victory-suspect.exe, so that its keys do not clash with the engine's; its version says
-"suspect"; without ViceHook.dll it is left out instead of ending the game. Nothing else. The change is menu/suspect.patch in the source of VIctory Suspect.
+"suspect"; without ViceHook.dll it is left out instead of ending the game. It includes the optional Discord activity bridge. See menu/suspect.patch and menu/source/SUSPECT-DISCORD.txt.
 
 Tell VIctory Suspect about problems with this build, not ByBogdy or the Kerosene authors.
 "@.Replace("`r`n", "`n").Replace("`n", "`r`n"))

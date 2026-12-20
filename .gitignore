@@ -35,3 +35,9 @@ node_modules/
 *.zip
 *.reg
 *.pow
+/launcher-linux/src-tauri/target/
+/launcher-linux/src-tauri/gen/
+/launcher-linux/src-tauri/icons/
+/publisher/target/
+*.dpapi
+__pycache__/

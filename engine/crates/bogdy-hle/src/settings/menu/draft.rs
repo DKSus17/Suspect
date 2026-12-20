@@ -143,7 +143,7 @@ pub(super) fn commit(s: &mut State, changes: &[(usize, Pick)]) -> bool {
         // is in force until the file has it, so it can be tried again.
         for &(o, _) in &all {
             if s.opts[o].def.target == Target::FirstPersonFov {
-                settings::ours(s.opts[o].def.target, s.opts[o].written());
+                settings::ours(s.opts[o].def, s.opts[o].written());
             }
         }
         s.menu.note = Some(say("menu.note.not_saved", &[]));
@@ -160,7 +160,7 @@ pub(super) fn commit(s: &mut State, changes: &[(usize, Pick)]) -> bool {
         let when = match effective {
             w @ (When::Now | When::Reset) if !def.target.in_block() => {
                 opt.running = to;
-                settings::ours(def.target, opt.written());
+                settings::ours(def, opt.written());
                 if w == When::Now { "at once, by the layer" } else { "at the title's frame reset, which the layer asks for" }
                     .to_owned()
             }
@@ -175,7 +175,7 @@ pub(super) fn commit(s: &mut State, changes: &[(usize, Pick)]) -> bool {
         // Its console is the launch script's, at the next start; the status
         // reads the switch at once.
         if def.target == Target::PictureMode {
-            settings::ours(def.target, to.map(|i| def.choices[i].value));
+            settings::ours(def, to.map(|i| def.choices[i].value));
         }
     }
     true

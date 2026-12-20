@@ -13,15 +13,34 @@ mod gi_ultra;
 fn start_pgo_flusher() {
     unsafe extern "C" {
         fn __llvm_profile_write_file() -> i32;
+        fn __llvm_profile_reset_counters();
     }
-    let _ = std::thread::Builder::new().name("pgo-flush".into()).spawn(|| {
+    let merges = profile_merges(std::env::var("LLVM_PROFILE_FILE").ok().as_deref());
+    let _ = std::thread::Builder::new().name("pgo-flush".into()).spawn(move || {
         loop {
             std::thread::sleep(std::time::Duration::from_secs(30));
             // SAFETY: libclang_rt.profile is linked when built with -Cprofile-generate.
             let rc = unsafe { __llvm_profile_write_file() };
-            tracing::info!(rc, "pgo: flushed llvm profile data");
+            // Merging (%m), a write first adds the file's counts to those in memory and then puts them over
+            // the file: without a reset each write doubled every count, and some passed 2^64 in an evening.
+            // Without %m each write puts a whole profile behind the ones before, and with no reset the last one
+            // holds every count so far (build-engine-pgo.ps1 Merge refuses a file of several).
+            if rc == 0 && merges {
+                // SAFETY: as above; the counts just written are on disk.
+                unsafe { __llvm_profile_reset_counters() };
+            }
+            tracing::info!(rc, merges, "pgo: flushed llvm profile data");
         }
     });
+}
+
+/// Whether the profile runtime merges each write into its file: the file name
+/// it takes (`LLVM_PROFILE_FILE` when set, else rustc's own `default_%m.profraw`)
+/// holds `%m` or `%<N>m`.
+#[cfg(any(test, feature = "pgo-flush", suspect_pgo_flush))]
+fn profile_merges(pattern: Option<&str>) -> bool {
+    let pattern = pattern.filter(|p| !p.is_empty()).unwrap_or("default_%m.profraw");
+    pattern.split('%').skip(1).any(|after| after.trim_start_matches(|c: char| c.is_ascii_digit()).starts_with('m'))
 }
 
 pub fn run(
@@ -361,6 +380,7 @@ pub fn run(
     crate::hooks::aim_vignette(&hash, image.base());
     crate::hooks::rain_height_range(&hash, image.base());
     crate::hooks::install_instance_list_guard(&hash, image.base(), image.info().size_of_image as usize);
+    crate::record_room::install(&hash, image.base());
     crate::weather::install(&hash, image.base());
     // VIctory Bogdy V2.2: `SUSPECT_NO_SPEED_DROP=1`: the title keeps rising texture bands at speed (off by default).
     // SAFETY: the mapped title image; the hold only writes one f32 global of it.
@@ -680,5 +700,22 @@ impl LoaderLock {
             self.free.notify_one();
         }
         result
+    }
+}
+
+#[cfg(test)]
+mod pgo_tests {
+    use super::profile_merges;
+
+    #[test]
+    fn should_reset_the_counts_only_where_the_profile_runtime_adds_the_file_to_them() {
+        // rustc's own name under -Cprofile-generate=<dir> is default_%m.profraw.
+        assert!(profile_merges(None));
+        assert!(profile_merges(Some("")));
+        assert!(profile_merges(Some(r"F:\pgo\raw\default_%m.profraw")));
+        assert!(profile_merges(Some(r"F:\pgo\raw\entreno-%4m-%p.profraw")));
+        // Without %m each write puts a whole profile behind the ones before; with no reset the last holds them all.
+        assert!(!profile_merges(Some(r"F:\pgo\raw\entreno-%p.profraw")));
+        assert!(!profile_merges(Some(r"F:\pgo\raw\m%p-%h.profraw")));
     }
 }

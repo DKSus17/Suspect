@@ -2,32 +2,33 @@
 
 [Home](../README.md)  ·  [Guides](README.md)  ·  [Releases](https://github.com/DKSus17/Suspect/releases)
 
-# GPU compatibility · v1.0.1
+# Graphics and display compatibility · v1.2.0
 
-Find your GPU series below, then use **F10** to check which settings are active.
+This edition targets Windows x64 PCs with an NVIDIA GPU. Use **F10** in the game to check the active settings. Features depend on the card, driver, runtime files and selected mode.
 
-| NVIDIA GPU | Upscaling | Frame generation | DLSS 5 at release |
-| --- | --- | --- | --- |
-| GTX 16 series | FSR | No documented mode | Unavailable |
-| RTX 20 series | DLSS | FSR 2× | Unavailable through driver |
-| RTX 30 series | DLSS | FSR 2× | Unavailable through driver |
-| RTX 40 series | DLSS | DLSS 2× | Unavailable through driver |
-| RTX 50 series | DLSS | DLSS 2× and up to 6× | Available through the driver |
+| Feature | What to check |
+| --- | --- |
+| DLSS | On a compatible GeForce RTX card, import the [NVIDIA files](INSTALLATION.md#windows) after installing the engine. Check **Tools → NVIDIA Settings** for missing files. |
+| FSR | Choose FSR as the upscaler if you want to use an FSR provider. Start with **Official FSR**. |
+| Frame generation | Check the available options on your card. Use **F9** to compare rendered and displayed FPS. Leave generation off when comparing real FPS. |
+| HDR | Check the selected display and Windows HDR state before adjusting HDR in **F10**. Use SDR on a non-HDR display. |
 
-These are the modes exposed by the release. **We have not tested Multi Frame Generation at 3× or higher.** The [measurement report](../TEST_RESULTS.md) covers one v1.0.1 session each on an RTX 3070 and RTX 5080.
+## FSR providers
+
+**Graphics → FSR provider** controls the FSR runtime. **Official FSR** is the default. Changing this setting leaves DLSS unchanged.
+
+**FSR 4 INT8** is an optional, unsigned and uncertified modification from fsr4xyz. Its inclusion does not establish NVIDIA support or a performance benefit. Results on other GPUs and drivers remain unverified. Restart the game after changing the provider. To undo the change, choose **Official FSR** and restart.
 
 ## Check what is active
 
-1. Import the [NVIDIA files](INSTALLATION.md#windows) for DLSS and Reflex. Check **NVIDIA Settings** for missing requirements, including hardware-accelerated GPU scheduling for DLSS frame generation.
-2. Open **F10**. Ray Reconstruction and DLSS 5 have separate controls. The engine requests DLSS 5 on every RTX generation, but the driver determines availability.
-3. Use **F9** to compare rendered frames, generated frames and displayed FPS. A dash means a value could not be measured.
-
-Only one frame generator runs at a time. The optional MFG Unlocker is unofficial and supplied separately. The launcher shows the selected file’s path, SHA-256 and signature status.
+1. Review the upscaler in **F10**. If an option is unavailable, check the missing requirements in **Tools → NVIDIA Settings**.
+2. Check **Real FPS** in the window title. **F9** provides more detail, including displayed FPS. A dash means the counter could not measure that value.
+3. For comparisons, use the same save, route, resolution, upscaler, frame cap, output display and graphics settings. Let the first launch finish preparing shaders before timing a run.
 
 ## Displays
 
-The launcher supports 21:9 and 32:9 displays. Review output resolution and ultrawide settings under **Graphics** before comparing frame rates.
+On a multi-monitor PC, check that the game window is on the intended display. A bright or washed-out image can result from an HDR mismatch. Check HDR in Windows for that display and restart the game before changing brightness controls. [Read the v1.2.0 checks](../TEST_RESULTS.md#v120).
 
 ---
 
-[← All guides](README.md) &nbsp; · &nbsp; [Launcher gallery →](GALLERY.md)
+[Installation](INSTALLATION.md) · [Español](GUIA.md) · [Launcher gallery](GALLERY.md)

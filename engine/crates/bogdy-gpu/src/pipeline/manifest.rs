@@ -60,6 +60,13 @@ const RECORD: usize = 32;
 /// runtime knobs, logging, UI/presentation toggles, stall and crash
 /// diagnostics, and this switch itself.
 const RUNTIME_ONLY: &[&str] = &[
+    // The view-age switch (`texevents`): whether a streamed texture's view
+    // is made ahead and its slot held, or the young ones only counted. It
+    // is read at record time and reaches no pipeline's description, so an
+    // A/B of it keeps the manifest.
+    "SUSPECT_VIEW_AGE",
+    // These waits affect command recording only, never the pipeline description.
+    "SUSPECT_RTAS_COPY_BARRIER",
     // Profile storage is independent of pipeline descriptions. The actual
     // post-processing settings are hashed separately in identity_now.
     "SUSPECT_DATA_DIR",
@@ -77,6 +84,31 @@ const RUNTIME_ONLY: &[&str] = &[
     "SUSPECT_TEXTURE_AT_CACHE",
     "SUSPECT_TEXHEAP_FAST_SEARCH",
     "SUSPECT_CARD_HEAP_MB",
+    "SUSPECT_GEOMETRY_CHUNK_MB",
+    "SUSPECT_GEOMETRY_FULLEST_FIRST",
+    "SUSPECT_FED_DIRECT",
+    "SUSPECT_RT_TRANSIENT_POOL",
+    "SUSPECT_RT_COMPACT_SEGREGATE",
+    "SUSPECT_RT_SCOPED_BARRIERS",
+    "SUSPECT_RT_PREBUILD_MEMO",
+    "SUSPECT_INDIRECT_ADAPTIVE_SPLIT",
+    "SUSPECT_TEXTURE_ASYNC_UPLOAD",
+    "SUSPECT_CARD_PRELUDE",
+    "SUSPECT_SAFECOPY_SSE2_CUTOFF",
+    "SUSPECT_DSTORAGE_STARVATION_GUARD",
+    "SUSPECT_OPUS_AVX2_SILK",
+    "SUSPECT_HOT_FLAGS_CACHE",
+    "SUSPECT_THIN_BOOST_CAP_STREAMING",
+    "SUSPECT_THIN_STEAL_SMALLEST",
+    "SUSPECT_THIN_PREFIX_FLUSH",
+    "SUSPECT_STAGE_QUICK_META",
+    "SUSPECT_COPY_SIMPLE_FAST_WRITE",
+    "SUSPECT_COMPACT_TRANSIENT_CACHE",
+    "SUSPECT_SWAP_BUFFERS",
+    "SUSPECT_BUFFER_SEQ_ISOLATE",
+    "SUSPECT_POOL_PACK",
+    "SUSPECT_UHD_PACK",
+    "SUSPECT_PLACED_UNMAP_EVICT",
     "SUSPECT_TEX_BLOCK_MB",
     "SUSPECT_RECORD_PRIORITY",
     "SUSPECT_TITLE_PRIORITY_MAX",
@@ -89,6 +121,12 @@ const RUNTIME_ONLY: &[&str] = &[
     "SUSPECT_THIN_EARLY_PRIORITY",
     "SUSPECT_THIN_LARGEST_FIRST",
     "SUSPECT_THIN_STREAM_YIELD",
+    "SUSPECT_SL_REFLEX_LIMIT",
+    "SUSPECT_SL_REFLEX_MARKERS_OPT",
+    "SUSPECT_SL_REFLEX_SLEEP",
+    "SUSPECT_D3D12_BG_MODE",
+    "SUSPECT_REFLEX_WITH_XEFG",
+    "SUSPECT_REFLEX_CPU_SLEEP",
     "SUSPECT_THIN_TRACE_MS",
     "SUSPECT_PSO_BIND_TRACE_US",
     "SUSPECT_PSO_PREBIND",
@@ -134,6 +172,7 @@ const RUNTIME_ONLY: &[&str] = &[
     "SUSPECT_HITCH_MS",
     "SUSPECT_RR_PREWARM_SR",
     "SUSPECT_RR_FRESH_FRAMES",
+    "SUSPECT_PREPARE_FORCE_PIPELINES",
     "SUSPECT_PRELOAD",
     "SUSPECT_KEEP_GRAPHICS_PIPELINES",
     "SUSPECT_DRIVER_CACHE_TRIM", "SUSPECT_KEEP_MIN_FREE_MB",
@@ -229,6 +268,7 @@ const RUNTIME_ONLY: &[&str] = &[
     "SUSPECT_SUBMIT_AHEAD",
     "SUSPECT_HIDE_PIPELINE_BANNER",
     "SUSPECT_GAME_LANGUAGE",
+    "SUSPECT_WEATHER",
     "SUSPECT_WEATHER_FIX",
     "SUSPECT_RAIN_FIX",
     "SUSPECT_VSYNC",
@@ -246,12 +286,25 @@ const RUNTIME_ONLY: &[&str] = &[
     "SUSPECT_HDR_PAPER_WHITE",
     "SUSPECT_HDR_MAX_NITS",
     "SUSPECT_HDR_REFRESH",
+    "SUSPECT_OVERLAY_THEME",
+    // VODKA 0.8.0: where the panels sit, how big the menu is and how clear the overlay is: what is drawn only.
+    "SUSPECT_PANEL_POSITION",
+    "SUSPECT_MENU_SCALE",
+    "SUSPECT_OVERLAY_OPACITY",
+    "SUSPECT_SHARPENING",
+    "SUSPECT_SHARPENER",
+    "SUSPECT_SHARPEN_RCAS_TILE",
     "SUSPECT_DLSS_PRESET",
     "SUSPECT_XESS_FG",
     // Which title patches are applied for the picture's shape; no description follows from it.
     "SUSPECT_ULTRAWIDE",
+    // Frame pacing does not change pipeline descriptions.
+    "SUSPECT_FRAME_CATCH_UP",
+    "SUSPECT_FLIP_REBASE",
+    "SUSPECT_PRESENT_MAX_INFLIGHT",
     // Runtime guards of the list recording (VODKA 0.7.7); no description follows from them.
     "SUSPECT_INSTANCE_LIST_GUARD",
+    "SUSPECT_RECORD_POOL",
     "SUSPECT_NR_DIRECT_LEGACY",
     // Input and prompts. Keep these exact so an unrelated new switch
     // still participates in the identity by default.
@@ -406,8 +459,6 @@ const RUNTIME_ONLY: &[&str] = &[
     // v1.0.1 frame pacing: the queue the swap chain presents on, and where
     // Reflex's markers go and what the driver does with them; no pipeline.
     "SUSPECT_FG_SHOW_QUEUE",
-    "SUSPECT_REFLEX_FG_OPTIMIZE",
-    "SUSPECT_REFLEX_MARKERS",
     // v1.0.1: the title's own locks, waits and wakes (LMB v0.7.0): threads only.
     "SUSPECT_LOCK_SHARD",
     "SUSPECT_TTAS_SPINFIX",
@@ -598,6 +649,9 @@ pub(crate) fn load() {
             ms,
             "pipeline warm manifest: loaded, pipelines with a blob on disk are passed over undescribed"
         );
+        if mode == Mode::On {
+            super::make::warm_manifest_loaded();
+        }
     } else {
         tracing::info!(file = found, ?mode, ms, "pipeline warm manifest: no entries");
     }
@@ -1158,7 +1212,16 @@ mod tests {
             "SUSPECT_LOADED_DETILE", "SUSPECT_SDL", "SUSPECT_HDR_PAPER_WHITE", "SUSPECT_HDR_MAX_NITS",
             "SUSPECT_UPLOAD_ARENA_SHARED", "SUSPECT_UPLOAD_ARENA_AHEAD", "SUSPECT_HEAP_GROW_ONE", "SUSPECT_UPLOAD_HEAP_RETAIN",
             "SUSPECT_ASYNC_RESIDENT", "SUSPECT_MIPS_READ_POOL", "SUSPECT_TEXTURE_ALLOC_INFO_CACHE", "SUSPECT_TEXHEAP_FAST_SEARCH",
+            "SUSPECT_GEOMETRY_CHUNK_MB", "SUSPECT_GEOMETRY_FULLEST_FIRST",
+            "SUSPECT_FED_DIRECT", "SUSPECT_RT_TRANSIENT_POOL",
+            "SUSPECT_RT_COMPACT_SEGREGATE", "SUSPECT_RT_SCOPED_BARRIERS",
+            "SUSPECT_RT_PREBUILD_MEMO", "SUSPECT_INDIRECT_ADAPTIVE_SPLIT",
+            "SUSPECT_TEXTURE_ASYNC_UPLOAD", "SUSPECT_CARD_PRELUDE",
+            "SUSPECT_SAFECOPY_SSE2_CUTOFF", "SUSPECT_DSTORAGE_STARVATION_GUARD", "SUSPECT_OPUS_AVX2_SILK", "SUSPECT_HOT_FLAGS_CACHE",
+            "SUSPECT_THIN_BOOST_CAP_STREAMING", "SUSPECT_THIN_STEAL_SMALLEST", "SUSPECT_THIN_PREFIX_FLUSH",
+            "SUSPECT_STAGE_QUICK_META", "SUSPECT_COPY_SIMPLE_FAST_WRITE", "SUSPECT_COMPACT_TRANSIENT_CACHE",
             "SUSPECT_CARD_HEAP_MB", "SUSPECT_TEX_BLOCK_MB", "SUSPECT_COMPACT_TIMING", "SUSPECT_COMPACT_TEXTURES",
+            "SUSPECT_PREPARE_FORCE_PIPELINES", "SUSPECT_WEATHER",
             "SUSPECT_PRELOAD", "SUSPECT_PRELOAD_FLUSH_S", "SUSPECT_KEEP_GRAPHICS_PIPELINES", "SUSPECT_KEEP_DRAWN_PIPELINES",
             "SUSPECT_KEEP_WORLD_LOAD", "SUSPECT_QUAD_PREWARM", "SUSPECT_QUAD_VARIANT_WAIT", "SUSPECT_PIPELINE_BLOBS_MEMORY_MB",
             "SUSPECT_PIPELINE_WAIT_MS", "SUSPECT_PIPELINE_HOLD_PRIORITY", "SUSPECT_WORKER_STACK_MB", "SUSPECT_LOG",
@@ -1183,6 +1246,7 @@ mod tests {
         for key in [
             "SUSPECT_LOADED_DETILE", "SUSPECT_SDL", "SUSPECT_HDR_PAPER_WHITE", "SUSPECT_HDR_MAX_NITS", "SUSPECT_HDR_REFRESH",
             "SUSPECT_NO_TEARING", "SUSPECT_PERF_OVERLAY", "SUSPECT_PANEL_SCALE", "SUSPECT_DLSS_PRESET",
+            "SUSPECT_PANEL_POSITION", "SUSPECT_MENU_SCALE", "SUSPECT_OVERLAY_OPACITY", "SUSPECT_OVERLAY_THEME",
             "SUSPECT_XESS_FG", "Suspect_Input_Script", "SUSPECT_PROMPTS", "SUSPECT_PROMPTS_ENV_WINS", "SUSPECT_MNK", "SUSPECT_MNK_BINDINGS", "SUSPECT_DS_TRIGGERS",
             "SUSPECT_DS_TRIGGER_STRENGTH", "SUSPECT_DS_TRIGGER_RUMBLE", "SUSPECT_DS_HAPTICS", "SUSPECT_DS_LIGHTBAR",
             "SUSPECT_DS_TOUCHPAD", "SUSPECT_DS_SDL", "SUSPECT_OWNED", "SUSPECT_DSTORAGE_CACHE_GB", "SUSPECT_DSTORAGE_PRIORITY",
@@ -1197,6 +1261,7 @@ mod tests {
             "SUSPECT_DATA_DIR", "SUSPECT_TILES_AFTER_COPIES", "SUSPECT_COMPILER_GUARD",
             "SUSPECT_SHADOW_SLABS", "SUSPECT_COPY_SLAB", "SUSPECT_DEFER_LISTS", "SUSPECT_ALLOCATOR_RESETS",
             "SUSPECT_DLSS_BIAS_MASK", "SUSPECT_ALIAS_SHARE", "SUSPECT_ALIAS_OWN", "SUSPECT_ALIAS_WHOLE", "SUSPECT_ALIAS_SHARE_MIN",
+            "SUSPECT_POOL_PACK", "SUSPECT_UHD_PACK", "SUSPECT_SWAP_BUFFERS", "SUSPECT_BUFFER_SEQ_ISOLATE", "SUSPECT_PLACED_UNMAP_EVICT",
             "SUSPECT_THIN_STREAM_YIELD", "SUSPECT_THIN_THREADS", "SUSPECT_THIN_EARLY_PRIORITY", "SUSPECT_THIN_LARGEST_FIRST", "SUSPECT_THIN_TRACE_MS",
             "SUSPECT_THIN_BOOST", "SUSPECT_THIN_REWRITE_BOOST", "SUSPECT_THIN_SLOW_MS", "SUSPECT_DSTORAGE_YIELD_MS",
             "SUSPECT_SKIP_EMPTY_DRAWS", "SUSPECT_FRAME_TIMES",
@@ -1245,7 +1310,7 @@ mod tests {
             "SUSPECT_DSTORAGE_KEEP_FREE_GB", "SUSPECT_DSTORAGE_ZLIB_CAP_MB",
             "SUSPECT_PHASES_LONG_FIRST", "SUSPECT_SMART_SPLIT",
             // v1.0.1 frame pacing.
-            "SUSPECT_FG_SHOW_QUEUE", "SUSPECT_REFLEX_FG_OPTIMIZE", "SUSPECT_REFLEX_MARKERS",
+            "SUSPECT_FG_SHOW_QUEUE",
             // v1.0.1 title synchronisation from LMB v0.7.0.
             "SUSPECT_LOCK_SHARD", "SUSPECT_TTAS_SPINFIX", "SUSPECT_TTAS_SPIN_CAP",
             "SUSPECT_JOB_FUTEX", "SUSPECT_SYSDEP_EXACT_WAKE", "SUSPECT_SYSDEP_LINKED_RECHECK",
@@ -1254,7 +1319,9 @@ mod tests {
             "SUSPECT_JOIN_WAKE_LEAN",
             // From VODKA v0.7.2: frame pacing, the log file, barrier and upload switches.
             "SUSPECT_FRAME_RATE", "SUSPECT_LOG_FILE",
+            "SUSPECT_FRAME_CATCH_UP", "SUSPECT_FLIP_REBASE", "SUSPECT_PRESENT_MAX_INFLIGHT",
             "SUSPECT_TRANSITION_RUNS", "SUSPECT_COALESCE_LIST_BARRIERS",
+            "SUSPECT_SHARPENING", "SUSPECT_SHARPENER", "SUSPECT_SHARPEN_RCAS_TILE",
             "SUSPECT_DLSS_PATH", "SUSPECT_FSR_PATH", "SUSPECT_XESS_PATH",
             "SUSPECT_STRIPED_SWEEP", "SUSPECT_UPLOAD_TAILS",
             // v1.0.1 CPU frame work from VODKA v0.7.4-v0.7.7.
@@ -1279,6 +1346,8 @@ mod tests {
             "SUSPECT_LIGHTING_SPLIT", "SUSPECT_LIGHTING_SPLIT_3WAY", "SUSPECT_LIGHTING_SPLIT_4WAY",
             "SUSPECT_LIGHTING_3WAY_SYNC", "SUSPECT_LIGHTING_BOOST", "SUSPECT_LIGHTING_PROF",
             "SUSPECT_P11_SPLIT", "SUSPECT_RT_PHASE_BOOST",
+            "SUSPECT_SL_REFLEX_LIMIT", "SUSPECT_SL_REFLEX_MARKERS_OPT", "SUSPECT_SL_REFLEX_SLEEP",
+            "SUSPECT_D3D12_BG_MODE", "SUSPECT_REFLEX_WITH_XEFG", "SUSPECT_REFLEX_CPU_SLEEP",
         ] {
             let entries = with(key).unwrap_or_else(|| panic!("{key} invalidated the manifest"));
             assert_eq!(entries.get(&name(1)), Some(&name(2)));
@@ -1316,12 +1385,12 @@ mod tests {
     }
 
     #[test]
-    fn runtime_guards_and_splits_preserve_blob_and_manifest_identity() {
+    fn runtime_switches_preserve_blob_and_manifest_identity() {
         let base = parts();
         let bytes = encode(&base.identity(), vec![(name(1), name(2))]);
         for key in [
-            "SUSPECT_INSTANCE_LIST_GUARD", "SUSPECT_NR_DIRECT_LEGACY",
-            "SUSPECT_LIGHTING_SPLIT", "SUSPECT_P11_SPLIT",
+            "SUSPECT_INSTANCE_LIST_GUARD", "SUSPECT_RECORD_POOL", "SUSPECT_NR_DIRECT_LEGACY",
+            "SUSPECT_LIGHTING_SPLIT", "SUSPECT_P11_SPLIT", "SUSPECT_FRAME_CATCH_UP",
         ] {
             for spelling in [key.to_owned(), key.replace("SUSPECT_", "Suspect_")] {
                 assert!(!affects_blobs(OsStr::new(&spelling)));
@@ -1376,8 +1445,33 @@ mod tests {
     }
 
     #[test]
+    fn view_age_and_rtas_copy_barrier_preserve_the_warm_manifest() {
+        for name in ["SUSPECT_VIEW_AGE", "SUSPECT_RTAS_COPY_BARRIER"] {
+            assert!(RUNTIME_ONLY.contains(&name));
+            assert!(!affects_blobs(OsStr::new(name)));
+        }
+    }
+
+    #[test]
+    fn worker_counts_preserve_the_warm_manifest() {
+        // A warm start adds workers unless one of the first three asks for a
+        // count. Asking must not itself make the next start a cold one.
+        for name in [
+            "SUSPECT_PIPELINE_WORKERS", "SUSPECT_PRELOAD_THREADS", "SUSPECT_PRELOAD_CPU",
+            "SUSPECT_IN_WORLD_PIPELINE_WORKERS", "SUSPECT_PIPELINE_RECOVERY",
+        ] {
+            assert!(!affects_blobs(OsStr::new(name)), "{name}");
+        }
+    }
+
+    #[test]
     fn runtime_knobs_never_name_a_description_input() {
-        let inputs = bogdy_shader::SWITCHES.iter().copied().chain(["SUSPECT_SHADER_REPLACE", "SUSPECT_PIPELINE_BLOBS"]);
+        let inputs = bogdy_shader::SWITCHES
+            .iter()
+            .chain(bogdy_shader::emit::key::LATER_SWITCHES)
+            .copied()
+            .filter(|&name| name != "SUSPECT_AMD_FAST_FP")
+            .chain(["SUSPECT_SHADER_REPLACE", "SUSPECT_PIPELINE_BLOBS"]);
         for input in inputs {
             assert!(affects_blobs(OsStr::new(input)), "{input} is left out of the identity");
             assert!(!RUNTIME_ONLY.contains(&input), "{input} is listed as runtime-only");

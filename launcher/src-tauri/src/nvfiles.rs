@@ -107,13 +107,10 @@ fn read(from: &From, p: &Pinned) -> Option<Vec<u8>> {
 /// Puts the pinned files that `from` has into the version's folder ([`FILES`], then [`EXTRA`]).
 /// Copied, never moved.
 pub fn put(version: &Path, from: &From) -> Result<State, String> {
+    // An explicit re-import also repairs damaged files of the correct length.
+    // Keep this verification out of the normal boot and frame paths.
     for p in FILES.iter().chain(EXTRA) {
-        if there(version, p) {
-            continue;
-        }
-        if let Some(bytes) = read(from, p) {
-            crate::home::write_atomic(&version.join(p.name), &bytes)?;
-        }
+        install_pin(version, from, p, true)?;
     }
     let s = state(version);
     if s.present == 0 && !EXTRA.iter().any(|p| there(version, p)) {
@@ -122,18 +119,54 @@ pub fn put(version: &Path, from: &From) -> Result<State, String> {
     Ok(s)
 }
 
+fn install_pin(version: &Path, from: &From, p: &Pinned, repair: bool) -> Result<(), String> {
+    let dest = version.join(p.name);
+    let exists = there(version, p);
+    if exists && (!repair || crate::update::sha256_file(&dest).is_ok_and(|hash| hash == p.sha256)) {
+        return Ok(());
+    }
+    if let Some(bytes) = read(from, p) {
+        crate::home::write_atomic(&dest, &bytes)?;
+    } else if exists && FILES.iter().any(|file| file.name == p.name) {
+        return Err("nv_none".into());
+    }
+    Ok(())
+}
+
 /// Every installed version gets the files another one already has.
 pub fn share(home: &Home, version: &Path) {
     if state(version).missing.is_empty() && EXTRA.iter().all(|p| there(version, p)) {
         return;
     }
     let others: Vec<PathBuf> = std::fs::read_dir(home.versions()).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p != version).collect();
-    let _ = put(version, &From::Folders(others));
+    let from = From::Folders(others);
+    for p in FILES.iter().chain(EXTRA) {
+        let _ = install_pin(version, &from, p, false);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reimport_repairs_same_length_damage_only_from_a_matching_source() {
+        let s = crate::home::scratch::Scratch::new("nvfiles-repair");
+        let version = s.0.root.join("v");
+        let from = s.0.root.join("sdk");
+        std::fs::create_dir_all(&from).unwrap();
+        std::fs::create_dir_all(version.join("dlss")).unwrap();
+        let p = pin("sample.bin", "dlss/sample.bin", 3, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        let dest = version.join(p.name);
+        std::fs::write(&dest, b"bad").unwrap();
+        let source = From::Folders(vec![from.clone()]);
+        std::fs::write(from.join(p.entry), b"xyz").unwrap();
+        install_pin(&version, &source, &p, true).unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), b"bad");
+        std::fs::write(from.join(p.entry), b"abc").unwrap();
+        install_pin(&version, &source, &p, true).unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), b"abc");
+    }
 
     #[test]
     fn should_see_the_dlss_5_model_where_the_engine_looks() {

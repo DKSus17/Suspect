@@ -9,7 +9,7 @@ foreach ($path in $engine,$launcher) {
     $bins = @(Get-ChildItem $path -File -Filter '*.exe')
     if ($bins.Count -ne 1 -or (Get-FileHash $bins[0].FullName).Hash -ne $info.sha256) { throw 'Executable mismatch' }
 }
-./scripts/package-engine.ps1 -Artifact (Resolve-Path $engine).Path -RuntimeDlls (Resolve-Path runtime/files).Path -Folder ci
+./scripts/package-engine.ps1 -Artifact (Resolve-Path $engine).Path -RuntimeDlls (Resolve-Path runtime/files).Path -Folder ci -NoMenu
 New-Item -ItemType Directory candidate | Out-Null
 Copy-Item -Path 'dist/engine/ci/*.zip' -Destination candidate
 Copy-Item -LiteralPath "$launcher/VIctory-Suspect-Launcher.exe","$launcher/build-info.json",'LICENSE','launcher/NOTICE.md' -Destination candidate

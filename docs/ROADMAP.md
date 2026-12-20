@@ -4,10 +4,12 @@
 
 # Validation priorities
 
-The [v1.0.1 results](../TEST_RESULTS.md) cover one session on each of two PCs. These are open test questions with no scheduled release dates.
+The [v1.2.0 checks](../TEST_RESULTS.md#v120) cover startup, SDR output and module loading. The earlier v1.0.1 results come from one session on each of two PCs. These are open questions for further testing.
 
 | Area | Current evidence | What to record next |
 | --- | --- | --- |
+| **Display selection** | One SDR monitor | Check primary and secondary screens with SDR, HDR and mixed configurations. |
+| **Story mode menu** | Module loading | Open F2 in story mode, try keyboard and controller input, and verify that opting out of Rich Presence clears the integration. |
 | **Texture streaming** | `Single sessions` | Repeat the same route at least three times per build. Keep the save, settings and stutter threshold fixed. |
 | **Frame generation at 3× or higher** | `Untested by the team` | GPU, driver, active multiplier, rendered FPS, displayed FPS and visible artifacts. |
 | **Linux compatibility** | `Setup details needed` | Distribution, driver, compatibility layer and steps from installation to gameplay. |

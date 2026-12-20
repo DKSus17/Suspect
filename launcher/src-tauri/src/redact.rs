@@ -467,10 +467,10 @@ exit 0xC0000005 in amd-preload-v1\\logs\\20261213-170000-runtime.log SUSPECT_DST
             assert_eq!(personal(&un(text)), un(clean));
         }
         // The launcher's own addresses and what a log says stay as they are.
-        let manifest = |channel: &str| format!("{}manifest/{channel}.json", crate::update::BASE);
+        let manifest = |channel: &str| format!("{}{channel}.json", crate::update::BASE);
         let own = [
             crate::update::RELEASES.to_string(),
-            crate::update::own_engine().expect("the engine this launcher came out with").url,
+            format!("{}v1.1.0/VIctory-Suspect-v1.1.0.zip", crate::update::RELEASES),
             format!("{}v1.10.12/VIctory-Suspect-v1.10.12.zip", crate::update::RELEASES),
             manifest("stable"),
             manifest("experimental") + ".sig",
@@ -490,6 +490,12 @@ exit 0xC0000005 in amd-preload-v1\\logs\\20261213-170000-runtime.log SUSPECT_DST
             "bogdy_gpu::host: x",
         ]) {
             assert_eq!(personal(kept), kept);
+        }
+        // Component names include a long mixed-case segment. Keep treating it
+        // as a potential secret, even on our own release URLs.
+        let prefix = format!("{}v1.2.0/", crate::update::RELEASES);
+        for name in ["VIctory-Suspect-Launcher.exe", "VIctory-Suspect-Engine-1.2.0.zip"] {
+            assert_eq!(personal(&format!("{prefix}{name}")), format!("{prefix}<key>"));
         }
     }
 }

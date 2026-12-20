@@ -49,6 +49,10 @@ Use **Re-run failed jobs** after a temporary network failure. This reuses the sa
 
 The publishing job alone can write releases. The GitHub environment `suspect-release` accepts version tags matching `v*.*.*`. It holds `BOGDY_RELEASE_TOKEN` for the restricted `suspect-releases` account with write access to this public mirror. Keep the token out of files and logs. To rotate it, update the environment secret with a replacement scoped to public repositories and repository writes, then revoke the old token in Gitea.
 
+### Check the v1.2.0 bundle
+
+Compare the output of the release tooling with the artifacts you intend to distribute. A successful build alone does not establish that the launcher, engine, story menu and optional FSR provider match. Verify the archive checksums, include the corresponding source and notices, and review the [installation instructions](INSTALLATION.md). Keep NVIDIA DLSS libraries and game files out of the distributable archive.
+
 ## Official website
 
 The [Pages workflow](../.github/workflows/pages.yml) validates the [static site](../site) on pull requests. A push to `main` that changes the site or its workflow triggers a deployment to [the official website](https://dksus17.github.io/Suspect/). Only the contents of `site/` are published. Downloads stay on GitHub Releases.

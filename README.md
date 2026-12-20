@@ -1,117 +1,73 @@
 <p align="center"><img src="docs/media/banner.png" width="100%" alt="VIctory Suspect · NVIDIA Edition"></p>
 
-<p align="center"><strong>v1.1.0 &nbsp; · &nbsp; Launcher and engine for NVIDIA GPUs</strong><br>
-  Game 1.0.2.1 &nbsp; · &nbsp; GTX 16 series and RTX &nbsp; · &nbsp; 13 languages</p>
+<p align="center"><strong>VIctory Suspect v1.2.0 · NVIDIA Edition</strong><br>
+Windows x64 &nbsp; · &nbsp; Game 1.0.2.1 &nbsp; · &nbsp; NVIDIA graphics</p>
 
 <p align="center"><a href="LEEME.md">Español</a> &nbsp; · &nbsp; <a href="https://dksus17.github.io/Suspect/">Official website</a> &nbsp; · &nbsp; <a href="#get-started">Install</a> &nbsp; · &nbsp; <a href="docs/COMPATIBILITY.md">Compatibility</a> &nbsp; · &nbsp; <a href="docs/GALLERY.md">Gallery</a> &nbsp; · &nbsp; <a href="TEST_RESULTS.md">Test results</a> &nbsp; · &nbsp; <a href="docs/FAQ.md">FAQ</a></p>
 
+<p align="center"><strong><a href="https://github.com/DKSus17/Suspect/releases/download/v1.2.0/VIctory-Suspect-Launcher.exe">Windows launcher</a> &nbsp; · &nbsp; <a href="https://github.com/DKSus17/Suspect/releases/download/v1.2.0/VIctory-Suspect-v1.2.0.zip">Engine v1.2.0 (ZIP)</a></strong><br>
+<a href="https://github.com/DKSus17/Suspect/releases/tag/v1.2.0">Release notes, checksums and source</a> &nbsp; · &nbsp; <a href="https://github.com/DKSus17/Suspect/releases/download/v1.2.0/VIctory-Suspect-v1.2.0-source.zip">Combined source ZIP</a></p>
+
 <p align="center">
-  <a href="https://github.com/DKSus17/Suspect/releases/latest/download/VIctory-Suspect-Launcher.exe"><img src="docs/buttons/download.svg" alt="Download v1.1.0 launcher for Windows x64"></a>
-  <a href="https://github.com/DKSus17/Suspect/releases"><img src="docs/buttons/releases.svg" alt="Browse releases, engine ZIPs and source"></a>
-  <br>
   <a href="https://discord.gg/RGYd5zhSEa"><img src="docs/buttons/discord.svg" alt="Join Discord"></a>
   <a href="https://x.com/DKSuspect"><img src="docs/buttons/x.svg" alt="Official X account @DKSuspect"></a>
   <a href="https://www.patreon.com/suspectproject"><img src="docs/buttons/patreon.svg" alt="Support the project on Patreon"></a>
 </p>
 
-<p align="center">
-  <a href="https://github.com/DKSus17/Suspect/releases/tag/v1.1.0">GitHub</a> &nbsp; · &nbsp;
-  <a href="https://git.victorybogdy.com/victory-bogdy/victory-suspect/releases/tag/v1.1.0">VIctory Bogdy</a> &nbsp; · &nbsp;
-  <a href="https://github.com/DKSus17/Suspect/releases/download/v1.1.0/SHA256SUMS.txt">Verify your download (SHA-256)</a>
-</p>
+[![Launcher home screen for VIctory Suspect v1.2.0](docs/media/v1.2.0/play.png)](docs/media/v1.2.0/play.png)
 
-<p align="center">
-  <a href="docs/media/v1.1.0/play.png"><img src="docs/media/v1.1.0/play.png" width="100%" alt="VIctory Suspect v1.1.0 with the active engine ready to play"></a><br>
-  <em>v1.1.0 interface with sample data</em> &nbsp; · &nbsp; <a href="docs/GALLERY.md">See all screenshots</a>
-</p>
+*Launcher preview with sample data. [View the gallery in English and Spanish](docs/GALLERY.md).*
 
-## What's new in v1.1.0
+## What's new in v1.2.0
 
-**Bogdy Menu** is built in. Press **F2** in story mode. Open **F10** to adjust HDR or restore open-world rain while you play.
+- **Launcher.** Look for the green VS icon. In **Library → Versions**, check GitHub for a new engine or import a local ZIP. Update the launcher separately.
+- **Real FPS.** The window title shows the engine version and its rendered frame rate before frame generation. The familiar **F9** monitor and **F10** settings remain available in the game.
+- **Story mode.** Open **SUSPECT Menu** with **F2**. The optional Discord integration can show your character, travel mode, approximate in-game district and wanted stars when the menu has those details.
+- **Graphics.** Official FSR is the default FSR provider. The optional **FSR 4 INT8** modification from fsr4xyz is unsigned and uncertified. Selecting that provider leaves DLSS unchanged. [Read the compatibility notes](docs/COMPATIBILITY.md#fsr-providers) before trying it.
 
-The team reported **5–7% more FPS** on an **RTX 3070 (8 GB)** at the same image quality. GPU usage fell from **88% to 66%**, with about **500 MB less VRAM** in use.
-
-| **Bogdy Menu · F2**<br>[![Bogdy Menu enabled in Mods](docs/media/v1.1.0/mods.png)](docs/media/v1.1.0/mods.png) | **Versions**<br>[![Engine v1.1.0 in use](docs/media/v1.1.0/versions.png)](docs/media/v1.1.0/versions.png) |
+| [![Engine selection](docs/media/v1.2.0/versions.png)](docs/media/v1.2.0/versions.png) | [![Story mode menu switch](docs/media/v1.2.0/mods.png)](docs/media/v1.2.0/mods.png) |
 | :---: | :---: |
-| **Settings · Game**<br>[![Rain fix enabled](docs/media/v1.1.0/rain.png)](docs/media/v1.1.0/rain.png) | **NVIDIA · RTX 50**<br>[![DLSS 5 model resolution set to 25%](docs/media/v1.1.0/nvidia.png)](docs/media/v1.1.0/nvidia.png) |
+| **Library → Versions** | **Mods → Mod menu in the game** |
+| [![NVIDIA settings](docs/media/v1.2.0/nvidia.png)](docs/media/v1.2.0/nvidia.png) | [![Discord privacy switch](docs/media/v1.2.0/discord.png)](docs/media/v1.2.0/discord.png) |
+| **Tools → NVIDIA Settings** | **Settings → Game → Show on Discord** |
 
-[Explore Graphics, Performance and Settings](docs/GALLERY.md#graphics) · [Check NVIDIA feature support](docs/COMPATIBILITY.md)
+## Real FPS and frame pacing
 
-<details>
-<summary><strong>Read the full v1.1.0 announcement</strong></summary>
+**SUSPECT v1.2.0 recorded the highest real frame rate at 25.98 FPS**, 2.43% ahead of VODKA and 15.49% ahead of LMB. LMB had the smallest swings in frame time.
 
-🚀 **VIctory Suspect v1.1.0 is now available!**
+| Engine | Real FPS ↑ | Large frame time swings ↓ | Frames over 65 ms ↓ |
+| --- | ---: | ---: | ---: |
+| **SUSPECT v1.2.0** | **25.98** | 24.70 ms | **4** |
+| VODKA 0.8.1 | 25.36 | 32.60 ms | 12 |
+| LMB 0.7.0 Experimental | 22.49 | **8.30 ms** | Unavailable |
 
-🎮 **Bogdy Menu included**  
-The mod menu is now built directly into the engine, enabled by default. Press **F2** to open it. No separate downloads required.
+*One run per engine across nine common intervals at 1920 × 1080 with frame generation off. We used the same PC with an AMD Ryzen 5 5600X, an NVIDIA GeForce RTX 3070 with 8 GB of VRAM and 16 GB of DDR4-3200 RAM (2 × 8 GB).* [Method and limitations](TEST_RESULTS.md#nine-interval-comparison)
 
-📈 **Better performance, same visual quality**  
-We've optimized the engine without sacrificing visual quality. Our tests on an **RTX 3070 (8 GB)** showed:
-
-- **5–7% FPS increase.**
-- GPU usage reduced from **88% to 66%.**
-- **20% less GPU workload per frame.**
-- Approximately **500 MB less VRAM usage.**
-
-Especially beneficial for GPUs with 8 GB of VRAM.
-
-🌧️ **Rain fix (optional)**  
-Restores the missing open-world rain in game version 1.0.2.1. Enable it through the launcher (Settings > Game) or instantly via F10.
-
-🌈 **Customize your HDR**  
-New F10 settings for peak brightness, black level, overall brightness and HUD brightness.
-
-🕹️ **Controller & Keyboard**
-
-- Individual stick sensitivity and response curves.
-- Press View + Menu simultaneously to open F10.
-- New “Map / View” action for mouse and keyboard.
-
-📸 **Photo Mode** now saves screenshots in PNG.  
-🪟 **Alt+Enter** no longer forces exclusive fullscreen.
-
-⚡ **NVIDIA**
-
-- DLSS 5 (RTX 50): New 25% option and automatic pause when VRAM runs low.
-- Reflex 2 Frame Warp (experimental): New range setting in F10, compatible with DLSS Frame Generation.
-- Improved FPS limiter and Frame Generation handling.
-
-🛡️ **Launcher & Security**
-
-- VirusTotal detections reduced from **4–5 to just 1** in our latest scan. The launcher is still digitally unsigned.
-- Full Windows manifest, standard user permissions and per-monitor DPI scaling.
-- Improved privacy protection in diagnostic reports.
-
-✨ **More FPS. Lower resource consumption. Same visual quality.**
-
-💚 **Thank you for supporting VIctory Suspect!**
-
-</details>
+For each interval, we took the 95th percentile of the absolute change in frame time between consecutive frames. The table shows the median of those nine values. Smaller swings mean steadier timing. SUSPECT recorded **66.7% fewer frames over 65 ms** than VODKA across these intervals.
 
 ## Get started
 
-Bring your own copy of the game. Download NVIDIA libraries separately if you plan to use DLSS or Reflex.
+You need your own game files. The engine ZIP excludes game data and NVIDIA DLSS libraries. [Check the downloads](docs/INSTALLATION.md#choose-your-download) before running them.
 
-**[Windows setup](docs/INSTALLATION.md#windows)** &nbsp; · &nbsp; **[Linux from source](docs/INSTALLATION.md#linux)** &nbsp; · &nbsp; **[Upgrade an existing installation](docs/INSTALLATION.md#upgrade-or-switch-engines)**
+1. Open `VIctory-Suspect-Launcher.exe`. Choose **Settings → Game folder** and select the folder containing `game_scarlett_master.exe`.
+2. Open **Library → Versions**. Select **Check GitHub** and then **Download engine** on the v1.2.0 card when available. If you already have the ZIP, use **Add local ZIP** without extracting it. Confirm the engine is marked **In use**.
+3. For DLSS on a compatible RTX card, import the [NVIDIA Streamline SDK 2.14.16 ZIP](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16) under **Tools → NVIDIA Settings → NVIDIA’s files → Choose ZIP**.
+4. Review **Graphics** and **Settings → Game**. To keep your activity private from this integration, set **Show on Discord** to **Off** before playing.
+5. Press **PLAY**. The first launch prepares shaders and pipelines. Leave it running while the counter advances. The game starts automatically.
 
-1. **Select the game.** Open the Windows launcher and choose **Settings → Game folder**.
-2. **Install the engine.** Choose **Versions → Download engine** or use **Add local ZIP** with the matching archive.
-3. **Start playing.** Pick a profile in **Graphics**, apply it and press **Play**. The first launch prepares shaders.
-
-On **Linux**, build the experimental launcher from [the current source](launcher/linux/README.md). It runs the Windows engine through Proton and umu-launcher.
-
-> [!NOTE]
-> Windows may warn you because the executables are unsigned. [Check your download](docs/INSTALLATION.md#choose-your-download) before running it.
+[Windows installation](docs/INSTALLATION.md#windows) · [Upgrade or switch engines](docs/INSTALLATION.md#upgrade-or-switch-engines) · [Experimental Linux build](launcher/linux/README.md)
 
 ## While playing
 
-| Shortcut | Control | What to look for |
-| :---: | --- | --- |
-| <kbd>F2</kbd> | **Bogdy Menu** | Open it in story mode. Back up your save before making changes. |
-| <kbd>F9</kbd> | **Performance monitor** | Compare rendered FPS with generated frames and displayed FPS. |
-| <kbd>F10</kbd> | **Graphics** | Adjust HDR, toggle the rain fix or run a 60-second benchmark. On a controller, press **View + Menu**. |
+| Key | What it does |
+| :---: | --- |
+| <kbd>F2</kbd> | Opens SUSPECT Menu in story mode when enabled under **Mods**. Back up your save before making changes. |
+| <kbd>F9</kbd> | Cycles the performance monitor. Compare real FPS with displayed FPS when frame generation is active. |
+| <kbd>F10</kbd> | Opens settings. Check the active upscaler and adjust graphics, HDR or controls. On a controller, press **View + Menu**. |
 
-[Check frame generation support](docs/COMPATIBILITY.md) · [Read the benchmark results](TEST_RESULTS.md) · [Troubleshoot a problem](docs/TROUBLESHOOTING.md)
+**Discord Rich Presence** requires Discord Desktop with activity sharing enabled and PowerShell 7 with `pwsh.exe` on `PATH`. Playing works without it. [Review what can be shared](docs/FAQ.md#what-does-discord-show).
+
+[Configuration and troubleshooting](docs/TROUBLESHOOTING.md) · [What we tested](TEST_RESULTS.md#v120) · [Credits and notices](#license-and-notices)
 
 ## Releases
 
@@ -124,7 +80,8 @@ On **Linux**, build the experimental launcher from [the current source](launcher
 
 | Version | Release notes and downloads | Source |
 | --- | --- | --- |
-| **v1.1.0** | [Bogdy Menu, GPU performance, HDR and rain](https://github.com/DKSus17/Suspect/releases/tag/v1.1.0) | [Browse v1.1.0](https://github.com/DKSus17/Suspect/tree/v1.1.0) |
+| **v1.2.0** | [Launcher, Real FPS, FSR providers and Discord controls](https://github.com/DKSus17/Suspect/releases/tag/v1.2.0) | [Browse v1.2.0](https://github.com/DKSus17/Suspect/tree/v1.2.0) |
+| v1.1.0 | [Bogdy Menu, GPU performance, HDR and rain](https://github.com/DKSus17/Suspect/releases/tag/v1.1.0) | [Browse v1.1.0](https://github.com/DKSus17/Suspect/tree/v1.1.0) |
 | v1.0.1 | [Frame generation, smoother streaming and direct launch](https://github.com/DKSus17/Suspect/releases/tag/v1.0.1) | [Browse v1.0.1](https://github.com/DKSus17/Suspect/tree/v1.0.1) |
 | v1.0.0 | [Initial release](https://github.com/DKSus17/Suspect/releases/tag/v1.0.0) | [Browse v1.0.0](https://github.com/DKSus17/Suspect/tree/v1.0.0) |
 
@@ -162,6 +119,8 @@ On **Linux**, build the experimental launcher from [the current source](launcher
 ---
 
 ### License and notices
+
+VIctory Suspect is based on VIctory Bogdy. SUSPECT Menu adapts Bogdy Menu by ByBogdy, based on Kerosene by ACDevkit, and uses ViceHook by Ethan Aldrich. The optional FSR 4 INT8 modification is by fsr4xyz. See the [menu source notes](menu/README.md) and the license files shipped with each component.
 
 [GPL-3.0 or later](LICENSE) · [Engine notices](engine/NOTICE.md) · [Launcher notices](launcher/NOTICE.md)
 

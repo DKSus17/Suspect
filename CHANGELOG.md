@@ -4,7 +4,18 @@
 
 # VIctory Suspect changelog
 
-[v1.1.0](#v110) · [v1.0.1](#v101) · [v1.0.0](#v100) · [Development history](#development-history)
+[v1.2.0](#v120) / [v1.1.0](#v110) · [v1.0.1](#v101) · [v1.0.0](#v100) · [Development history](#development-history)
+
+## v1.2.0
+
+- The green VS icon identifies the launcher and the game window. **Library → Versions** lets you check GitHub for updates and install a local ZIP. The launcher and engine have separate update controls.
+- The window title shows **v1.2.0** and **Real FPS**. This figure counts frames rendered before frame generation. The **F9** monitor and **F10** settings use the familiar layout.
+- **SUSPECT Menu** is available in story mode with **F2**. It adapts Bogdy Menu by ByBogdy, built on ACDevkit’s Kerosene with ViceHook by Ethan Aldrich.
+- **Settings → Game → Show on Discord** controls optional Rich Presence. With the menu loaded, the activity can include the current character, travel mode, approximate in-game district and wanted stars. The helper uses the Windows language where supported.
+- **Graphics → FSR provider** defaults to **Official FSR**. The optional **FSR 4 INT8** provider by fsr4xyz is an unsigned, uncertified community modification. Restart after changing providers. DLSS is configured separately.
+- The engine selects the display for SDR or HDR output. The [v1.2.0 checks](TEST_RESULTS.md#v120) cover one SDR display. HDR and other displays need separate testing.
+
+[Installation](docs/INSTALLATION.md) · [Guía en español](docs/GUIA.md) · [Release files](https://github.com/DKSus17/Suspect/releases/tag/v1.2.0)
 
 ## v1.1.0
 
