@@ -143,6 +143,11 @@ fn newest(logs: &Path, end: &str, most: usize) -> Vec<(String, PathBuf)> {
 fn crash_info(texts: &[(String, String)]) -> String {
     let mut out = String::new();
     for (name, text) in texts {
+        // Session history contains the key "panicked" even for normal exits.
+        // Keep the full history in its own ZIP entry, never in the crash excerpt.
+        if name == "sessions.json" {
+            continue;
+        }
         let lines: Vec<&str> = if name.ends_with(".exit.json") {
             text.lines().collect()
         } else {
@@ -269,6 +274,20 @@ pub fn secrets(home: &crate::home::Home, game_dir: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn crash_excerpt_ignores_session_history_but_keeps_log_evidence() {
+        let history = ("sessions.json".to_string(), r#"[{"panicked":false},{"panicked":true}]"#.to_string());
+        assert_eq!(crash_info(std::slice::from_ref(&history)), "Nothing about a crash found in the last runs.\n");
+        let text = crash_info(&[
+            history,
+            ("logs/test-runtime.log".into(), "thread panicked at test.rs".into()),
+            ("logs/test-runtime.log.exit.json".into(), r#"{"ExitCode":1}"#.into()),
+        ]);
+        assert!(!text.contains("sessions.json"));
+        assert!(text.contains("panicked at test.rs"));
+        assert!(text.contains("ExitCode"));
+    }
 
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("victory-suspect-report-{name}-{}", std::process::id()));

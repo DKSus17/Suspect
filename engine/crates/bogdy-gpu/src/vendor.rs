@@ -665,6 +665,11 @@ pub fn stand_in_for(profile: TranslationProfile) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// Streamline can log before adapter selection, when policy() still assumes native Windows.
+pub(crate) fn streamline_on_wine() -> bool {
+    crate::host::on_wine()
+}
+
 /// Pre-device probes and offline WARP must not initialize or lock in a real host.
 pub(crate) fn policy() -> &'static HostPolicy {
     /// Offline/pre-init fallback only. Assume native execution (wine = false)
@@ -1591,7 +1596,6 @@ mod tests {
                 "pipeline.rs",
                 "let mb = worker_stack_mb(crate::host::on_wine(), std::env::var(\"SUSPECT_WORKER_STACK_MB\").ok().as_deref());",
             ),
-            ("streamline.rs", "if !crate::host::on_wine() {"),
             ("watch.rs", "None if crate::host::on_wine() => 20.0,"),
             (
                 "shader/emit/bitcode/opt.rs",
