@@ -1,6 +1,6 @@
 # VIctory Suspect v1.2.0 para Windows
 
-[Inicio](../LEEME.md) · [English](INSTALLATION.md) · [Galería](GALLERY.md) · [Descargas de GitHub](https://github.com/DKSus17/Suspect/releases/tag/v1.2.0)
+[Inicio](../LEEME.md) · [Preguntas frecuentes](#preguntas-frecuentes) · [English](INSTALLATION.md) · [Galería](GALLERY.md) · [Descargas de GitHub](https://github.com/DKSus17/Suspect/releases/tag/v1.2.0)
 
 ## Descarga
 
@@ -68,6 +68,38 @@ Para desactivar la integración, selecciona **Ajustes → Juego → Mostrar en D
 Si quieres compartir actividad, abre Discord en el PC y permite compartirla en sus ajustes. Para esta función necesitas PowerShell 7 y que Windows encuentre `pwsh.exe` en `PATH`. El juego funciona sin esta integración.
 
 La actividad puede incluir el personaje, el modo de desplazamiento, la zona aproximada del mapa y las estrellas de búsqueda si el menú F2 está cargado y dispone de los datos. El texto sigue el idioma de Windows cuando hay una traducción disponible. El ajuste del launcher controla la integración de SUSPECT. Revisa también los ajustes de actividad de Discord si el cliente detecta el juego por su cuenta.
+
+## Preguntas frecuentes
+
+[Actualizar](#actualizar-desde-la-110) · [Cámara](#cómo-vuelvo-a-tercera-persona) · [Enviar registros](#cómo-envío-un-informe-de-la-partida) · [Primera carga](#por-qué-tarda-la-primera-carga) · [Procesador](#conviene-usar-solo-los-p-cores) · [FPS](#por-qué-veo-dos-cifras-de-fps) · [Discord](#privacidad-en-discord) · [English FAQ](FAQ.md)
+
+### ¿Cómo paso de la 1.1.0 o de la beta a la versión estable?
+
+Cierra el juego y el launcher anterior. Conserva el motor instalado. Abre el [launcher de la 1.2.0](https://github.com/DKSus17/Suspect/releases/download/v1.2.0/VIctory-Suspect-Launcher.exe) y ve a **Biblioteca → Versiones → Comprobar en GitHub**. Pulsa **Descargar motor** para la 1.2.0. Comprueba que **En uso** aparece junto a la versión estable. Si ya tienes el ZIP del motor, elige **Añadir ZIP local** sin descomprimirlo.
+
+### ¿Cómo vuelvo a tercera persona?
+
+Cierra los menús y pulsa **F7** una vez durante la partida. SUSPECT tiene su propio control de primera persona aunque el menú F2 indique que está desactivada. Para alternar entre las cámaras normales, mantén pulsada la **flecha abajo** y toca **Espacio**. Son las teclas predeterminadas.
+
+### ¿Cómo envío un informe de la partida?
+
+1. Cierra el juego después de la partida. El launcher guarda los registros automáticamente.
+2. Ve a **Herramientas → Diagnóstico → Informe para compartir** y pulsa **Crear ZIP**. Deja fuera el volcado de memoria.
+3. Se abrirá la carpeta de informes. Revisa el ZIP antes de enviarlo por privado a soporte. Indica el minuto aproximado, qué estabas haciendo y si se repite.
+
+El ZIP puede incluir varias sesiones recientes. El launcher filtra nombres y rutas personales. Evita publicar registros originales, partidas, archivos del juego o volcados de memoria. El archivo `crash.txt` también puede contener cierres normales.
+
+### ¿Por qué tarda la primera carga?
+
+El motor prepara los shaders y las instrucciones de dibujo. Si el contador avanza, deja que termine. Para comparar rendimiento, repite el recorrido con la misma partida después de esa primera carga. Si se detiene, indica en el informe el último paso visible y cuánto tiempo estuvo parado.
+
+### ¿Conviene usar solo los P-cores?
+
+Empieza con la afinidad predeterminada y deja activado Hyper-Threading o SMT si está disponible. Si detecta núcleos de ambos tipos y hay suficientes disponibles, SUSPECT puede usar los P-cores para el juego y el renderizado y los E-cores para tareas de fondo como la descompresión. Limitar todo el proceso a los P-cores impide ese reparto. Para comparar, cambia un solo ajuste y repite el mismo recorrido.
+
+### ¿Por qué veo dos cifras de FPS?
+
+**Real FPS** en el título de la ventana cuenta los fotogramas antes de la generación de fotogramas. El contador de pantalla puede incluir los generados. Si notas tirones, indica ambas cifras si las tienes, la resolución, el modo de DLSS o FSR, la generación de fotogramas y la zona donde ocurrió.
 
 ## Si tienes problemas
 
