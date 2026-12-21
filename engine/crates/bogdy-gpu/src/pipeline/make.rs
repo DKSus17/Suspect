@@ -4942,13 +4942,13 @@ mod tests {
             assert_eq!(text, ProgressText { headline, detail, meter: true });
         }
         let mut window = ProgressWindow::new(empty);
-        let checking = ProgressText { headline: "Checking shader cache...", detail: None, meter: false };
+        let checking = ProgressText { headline: "Checking the shader cache", detail: None, meter: false };
         for (of, listing) in [(0, true), (0, false), (10, true)] {
             assert_eq!(window.tick(empty, 0, of, listing), checking);
         }
         assert_eq!(
             window.tick(ProgressCounts { misses: 1, ..empty }, 0, 10, false),
-            ProgressText { headline: "Finishing startup...", detail: None, meter: true }
+            ProgressText { headline: "Finishing up", detail: None, meter: true }
         );
     }
 

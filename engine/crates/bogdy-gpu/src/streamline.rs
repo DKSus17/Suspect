@@ -764,7 +764,7 @@ unsafe extern "C" fn log_message(kind: u32, message: *const c_char) {
         tracing::debug!("Streamline: {text}");
         return;
     }
-    if let Some((known, first)) = reflex_sync_on_wine(text, crate::host::on_wine(), &REFLEX_SYNC_SAID) {
+    if let Some((known, first)) = reflex_sync_on_wine(text, crate::vendor::streamline_on_wine(), &REFLEX_SYNC_SAID) {
         let all = log_all();
         if all || first {
             let why = if known == 0 { REFLEX_SYNC_MISSING } else { AFTER_REFLEX_SYNC_MISSING };
@@ -948,7 +948,7 @@ fn load(device: &ID3D12Device) -> Result<Api, Refused> {
         return Err(Refused { cause: Cause::Files, why: format!("no {}", interposer.display()) });
     }
     verify_signature(&interposer)?;
-    if !crate::host::on_wine() {
+    if !crate::vendor::streamline_on_wine() {
         use std::path::{Path, PathBuf};
         let cache = crate::dlss::registry_text(
             r"SOFTWARE\NVIDIA Corporation\Global\NGXCore",

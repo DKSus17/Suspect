@@ -6,6 +6,8 @@
 //! translation and preparation on updating), and 6f225b64 is new in 0.7.7 (our DXC's bytes).
 //! The switch rename to SUSPECT_ (v1.1Beta) moved again every pin whose sources name a switch
 //! (only the names changed): the same single translation on updating.
+//! v1.2.0 (87c2568) updated the translator, per-program rules and 14 compute replacements.
+//! Keep the same 183 active files and check their release bytes individually.
 //! Run after building bogdy with the release DXC.
 //! Set SUSPECT_SHADER_REPLACE_DIR to check a staged package instead of the build tree.
 //! Before building, use `-- --skip shipped_replacements` to check just the source invariants.
@@ -84,7 +86,7 @@ fn pin(label: &str, inputs: impl IntoIterator<Item = impl AsRef<str>>, expected:
         hash.update(text.as_bytes());
     }
     let actual = hash.finalize().to_hex();
-    assert_eq!(actual.as_str(), expected, "{label} changed since v0.7.2");
+    assert_eq!(actual.as_str(), expected, "{label} changed from the Suspect release baseline");
 }
 
 fn files(dir: &Path) -> Vec<PathBuf> {
@@ -107,7 +109,7 @@ fn translation_inputs() {
     pin(
         "translator",
         bogdy_shader::sources().iter().copied().chain([SHADER]),
-        "a91ccd190d5fcba842692ed973e1815160b1080edbf77125a1d643ccaffea323",
+        "caa09f7f5dfc26d1336b00439797d5cf6b774bd691488b0d7278ab715ccdeacf",
     );
     // Per-program rules are deliberately excluded from sources().
     let src = repo().join("crates/bogdy-shader/src/emit");
@@ -123,7 +125,7 @@ fn translation_inputs() {
     pin(
         "per-program rules",
         rules,
-        "af4bfed0f5bbd37123cda6c3f847b411baf9c22a4a2f181c56d0d19bf8da7003",
+        "997937fa90b925d779ef169cf9e453305caba73869bb8c45507ed362594e16e1",
     );
 }
 
@@ -228,7 +230,7 @@ fn replacement_inputs() {
             section(build, "fn compile(", "fn stage_replacements(").to_owned(),
             section(build, "fn replacements()", "compile_pending(jobs,").to_owned(),
         ]),
-        "f87c959fe5bdd5e98029296a23d6c84dea30f9c9784c9a059db4f0f839fc480f",
+        "19d05c56a08a5502a2917a27c2f6ee81b5255f7bb410f5a10bfd9a760d7f61e0",
     );
 }
 
@@ -340,18 +342,17 @@ fn shipped_replacements() {
         assert_eq!(
             digest,
             expected[name.as_str()],
-            "v0.7.2 SHA-256 mismatch: {name}"
+            "Suspect SHA-256 mismatch: {name}"
         );
     }
 }
 
-// VIctory Suspect: the shader-replace folder of its first v1.0.2 delivery (engine 2fc13b21),
-// the same 182 names as VODKA's published v0.7.2 package; Suspect's own DXC build gives other bytes.
+// Active replacement files from VIctory Suspect v1.2.0, excluding RETIRED.
 const SHA256SUMS: &str = "\
 de3daa9ed4448c0a306cff3dc79f18f15428899816ecbdde098fea1123be51bd  002e93a6cc2aa355.compute.dxil
 6966a9bf74af8a97bd952c3130005f3454dd7bbd10531dcb146c7825ef1fa9b4  002e93a6cc2aa355.compute.interface
 0694d3cf4d668885086090694e2df4e54acd1b50ec8faba2c91b3738da7bc890  002e93a6cc2aa355.compute.views
-a816d566d25a98d70a5fdb757559012719fc289640f4438aa50d3e69509e1c3c  02737aba304c298a.compute.dxil
+3c8229cb935c48aac4aa437f4c009710399874f9bf46faab8859ea2409ae60e8  02737aba304c298a.compute.dxil
 5ce5d266ed52f99f228d49938d7b7ce23511aac1b999d70ef44da85c6875dac6  02737aba304c298a.compute.views
 26f77c07f86637ee3987ef438ac2899547018e2e54ed160f49fa37889f92f84f  07c93bfb77fecebb.compute.dxil
 5e27d940fcf62c283b5940330170041d732a099b5198be6e5400b9c504d07553  07c93bfb77fecebb.compute.interface
@@ -388,7 +389,7 @@ dfe47a046771e2ef0d32aa97f95b4f0436aff1466c0e82d0cba770dfaa011088  22f3f0f74693bf
 f9fa7c5a957679e82bbc71c58876bb8aa4f77ad3f1ff15df305e053498db89aa  2dc364df5d3278b8.compute.srvs
 e8a9e9e7c187d46b2fd4f1fe833448801e9fb10c3f51ab1284d0fe11795fd96a  2dc364df5d3278b8.compute.tsrvs
 b6278e47bf62a41455afea4ff537355986365a4b1d62f0801f4f44d2ce79db51  2dc364df5d3278b8.compute.tuavs
-84d09c1788e52824eefab322141f6557184310c8a40b3f1b297e1167d0e74428  306e8053bb5c7b83.compute.dxil
+07ee6b56b7f71352024b48cc9c8a18e1d67beead22201adf3b0e817ef4620075  306e8053bb5c7b83.compute.dxil
 559c0dc4c830eb3d4d08bcc072edd826633972a4d6e44e99d4c0436d274b221f  306e8053bb5c7b83.compute.views
 9a134469c1f4a7fb99836716156a1e447a0d028570c46be6d90446c638a9112e  32ed072b9f845048.compute.dxil
 fd77e535ebd0d5b9ff4979196d2648489921e3d2dfe803ebb327f0327de49d71  32ed072b9f845048.compute.views
@@ -397,15 +398,15 @@ fd77e535ebd0d5b9ff4979196d2648489921e3d2dfe803ebb327f0327de49d71  32ed072b9f8450
 588c9d502849876853d5342914ab70ed92d6b79eadc9757433ea4cc6d158b8e6  34fb51b8a0312e82.compute.srvs
 a4bf2c4862347108f0b6d3149dfb6c23be10d8b5634a5b20383949e820c53307  34fb51b8a0312e82.compute.tsrvs
 791a1e13ffb5dc1779fd1480c9444c4b10ea13feec9fbbf81265b21c74c3cdcc  34fb51b8a0312e82.compute.tuavs
-f2a8aef48421f319acd0d4879c49f3533487a39290951ee107bf76692c03b86e  3592426e3e9142d8.compute.dxil
+301a46a3632f2db0d94317812601579d2b8205996ed7e588abcfb9174be080f6  3592426e3e9142d8.compute.dxil
 a68d650b56dc0c9e07602d5956bf2a01d938e40254231dc3771727634b3d08e0  3592426e3e9142d8.compute.views
-902a6c9a1d339b99f06012e7904b6a577e026099aa4ed20b62fa5c3a96745a8f  36f04a4ed0ad1d9b.compute.dxil
+f5efde495cc6bef86088f5a1706e2e6e80a46d7caecb025c82a8fa3da3b9c73a  36f04a4ed0ad1d9b.compute.dxil
 9f7d6e95ea1400b4df9bb9795394dedf86ee5e64a3c9e9335efb9ab1be4ba45b  36f04a4ed0ad1d9b.compute.views
 caebb7be6d310d3d6967e051af9e959a5936b12b0a6110d733affb02b4a8c2f7  381ef16494cc782d.compute.dxil
 81aec84ef1ad0581d8176ffb27f2a625181fe34339918fa1a31140bbc3aa995d  381ef16494cc782d.compute.views
-4c356f4068619ce3f3feb8266b81052926fca10897f000f1a13e1d3a106f689c  3adb6fc86da11a5b.compute.dxil
+44ff0de05bd069200ae1184f64fa8cc2454031314dd3cedc92c706c782fa5b5c  3adb6fc86da11a5b.compute.dxil
 9a7d6f30c5e89433516bcf11dc51f94955c97702dae1ed276dd78b860bbc3f32  3adb6fc86da11a5b.compute.views
-5b81d949d5799d046b453cc3df6fd6ba65b676b3b82726f68c42cce2609592d2  3d121c93c7f9a057.compute.dxil
+8bd9b119a3ab8fc1edf3807469f1866562d3f67c403d2cb9ca71586645b96fd2  3d121c93c7f9a057.compute.dxil
 39bd22beeb4c3b6dfaa66ff3dc6b478ad8a2dd0c3b4fde249dc38d1798dbbbbe  3d121c93c7f9a057.compute.views
 88f8b9c12ec020b2c9c60d67da2870acbc8f9993215824b4c49c619fd4e70daa  41d9434155880e8a.compute.dxil
 c3a36e4999f2fa3c5f1a5836d523b9a617403ba7e40a1c8849f2bde9c2f3e069  41d9434155880e8a.compute.views
@@ -441,7 +442,7 @@ a5b0a7ef1da45cde0399b4eaff2c654e2c3dd583b5571698abe014867b2d18fa  813783478ebb80
 ff9e5c562d38e404780e46b3da5757695d3939524f32087eaba5875f23a824f7  881646f629ed5b13.compute.views
 ff62744528900a9dbee01da3279c061b99bd013f2af35eab40ad6c26294db92d  8e5d070d8d4793ea.compute.dxil
 a81f22f176a967040b0cf3218035a6033b7d8bd52f5312cb840a65e0a6623426  8e5d070d8d4793ea.compute.views
-2bc2c6622ee5ba9c828e5af93df8b1121d950ae5b5eeced709863e1bcb7cfeee  926c46bab3b86bd6.compute.dxil
+3c430989aace01a84b125431d5681badf04a48e0f3bc2b7334064eb8cfb37b72  926c46bab3b86bd6.compute.dxil
 07aa70956a08631f1ce8e2aa4c8352ee5bfb309f9b818f29bbf1ac5cd010a481  940c2635dc1312f4.compute.cbvs
 a51006becc1e6ade02297fd20beb8a7ce7adaf023b61b0d8f695f03919122e55  940c2635dc1312f4.compute.dxil
 4c37b06ab9fbcfd276dd1d231f4faf84997cb55a5f8384b83c6672dc1a092335  940c2635dc1312f4.compute.srvs
@@ -452,22 +453,22 @@ feac2e1a39a8ffdb4d10c533a45143e5dd6925b659978bb669379ed3e47e564a  940c2635dc1312
 c169b8c3c33f97d77cbe8df831bf2571ffb8859ad72f345a0f603f37ed197c7d  96ccb14ef981fd85.compute.views
 e66a81bddfeeaa03b1f306afc8d85043d3e886b9a8871f6d2c6c8ead0689f6a9  9701445db7a7e2f9.compute.dxil
 1e9a33983fcabb6cbd822feb4c5060d66d1cfa9cbf01db4bb8b84687cbd0cd42  9701445db7a7e2f9.compute.views
-65ba24d77d562cf3a9c44fa01ff92068dedda7bb3d1f9cfe5c00f1c9befda10f  9ac4b1d124bf5473.compute.dxil
+a3e09227665d9b9b03d617f8120d06ee11edddd0fe3929955cfdececdbee128e  9ac4b1d124bf5473.compute.dxil
 dfe1e22d022d76d22a95529637510e5bbd9d40fa6d9e657c217ba37736560196  9ac4b1d124bf5473.compute.views
 b5e3887eb4417a4ab9256bb5dc77f8db6831495d0e1c3b6b5e69a68e4c5fc93e  9ad3577822ed8af2.compute.dxil
 17d3659c4770899d12def69ca7b7795156439bacae4c65df6ff1a0669914f745  9ad3577822ed8af2.compute.views
 70b85e3682abffb7e2afe04718ea78eeadbf78c5f7635c23614e55633b88a0b5  a10179ab7eda0dc3.compute.dxil
-c24ae6b43243cb595dba289e468370713e01e3a98af8725f3a996817eb65ea4e  a1b20bc47e3c9597.compute.dxil
+b46d39629aecabbb7ba0e8c1bc0d2e951391d066636b614b6d980a168f943efe  a1b20bc47e3c9597.compute.dxil
 60a0ae625445f43508fc832a5c00c06c16f7d4dc029f5a442962a9ff39aa54ae  a1b20bc47e3c9597.compute.views
 137fb01372d10cba41ab9a55e625188f0c4c7a9b78bca747c21e0df4fb8fc420  a1bf269d5b19f025.compute.dxil
 e9824eed406c57bf1fdf534ec2b9eec782ca1053040653badf800a91ea6667b2  a25ed0e3d4d521ba.compute.dxil
 1291679f57035327ba286a46fd7c16853991a33bc721b3721653a3efeb1de955  a41f0b553a07e79d.compute.dxil
 1ef7a318a7708b89dacd840f5daefd0b86b8079c3025b8ac75e6325ca52025db  a41f0b553a07e79d.compute.views
-7ba8702c58bdb3d9149ab8785ce40f66d79fc5a2d0550481ec26c1905f1a8588  a74a0746279f960d.compute.dxil
+f163e1dbc102f45f6bd402241ed1a6a5b1e533737458c513057d6d4a576a7e35  a74a0746279f960d.compute.dxil
 36d34a66e2a89bb7e188a36582918c12d393a00448f8aa86ef84fe0153457b9e  a74a0746279f960d.compute.views
 72ccbe68966be4de78f26cb19f94b992a4648241700f5be5eb39df271a4dc6d1  a96bb7e19625fc8d.compute.dxil
 953d7d99daf34c87389230aff6d16bb19965c5714440f69f70d828fe566f4b9c  a96bb7e19625fc8d.compute.views
-e1405543ca1b984274df8d9f1833bfaa9eb6bd71d86cd74630688e11e2940efe  aeb93e0888250bd3.compute.dxil
+cf633fa546381802538fb374a6e04dc0f5018a9997e747a34f90ef61910204db  aeb93e0888250bd3.compute.dxil
 36d34a66e2a89bb7e188a36582918c12d393a00448f8aa86ef84fe0153457b9e  aeb93e0888250bd3.compute.views
 3ad7cc0fd3a05b143e66f68b75913da87566c7a8cd6ae5fcee9fc8d99f478514  afeea48bbb9913ad.compute.dxil
 1d8b63b9c006caec74bd5a99d07b43d3afa4855beeaf0887e136664b25fd22a7  afeea48bbb9913ad.compute.views
@@ -477,13 +478,13 @@ ee8235bac8ffa540313928b23fe373c9fdc2225ad6767073af8bc994cb8c0ce1  b1317a69b11072
 843b3e8bf17ecefe03b2c924062e2ce6f591178dd87d1acf4bc9413b466802b9  b1e1f8b58b12a8bb.compute.dxil
 59f7c3690e7f50a83e608c39038f4410b8fba6a11ae1dc55f973a86b1d4f22c9  b1e1f8b58b12a8bb.compute.views
 70482204b2e7d9a5cb3fd79e5f58ec31a6c479a9c5e2d8a60c094627e056f74f  b1eb5db361c10621.compute.dxil
-d4b35bc1c9ff6a49fed026e966b03c72ab26568eea13c760395c2bd7bd646171  b58eb3ca6ee46427.compute.dxil
+a0d292fe3d75ab0801b877908869264c13e5d88e0c619dc5e2b319fee4468bd3  b58eb3ca6ee46427.compute.dxil
 a68d650b56dc0c9e07602d5956bf2a01d938e40254231dc3771727634b3d08e0  b58eb3ca6ee46427.compute.views
 25fad1ab1456768fc2c18bc4e61ee03649a9c4b672d8fcb7abbf1783de2d88f9  b8f3f7979d6bbc50.compute.dxil
 2fd9bd4d7a58b80838af3304737f12a5adb18c7232322408ad27868a4bfae676  b96880482a17f632.compute.dxil
 27956a425722c1558879fc36b33493a3936a8941f30bbc03adf9cbf6ee109ebd  be1e7049f0bd75d0.compute.dxil
 220e6d1292fb91d352972a030aaab3fe1aa947aecf88a556de88013bb402695d  be1e7049f0bd75d0.compute.views
-bd0cc11a67ca5e379890e8cddfe7328543b680ff9554b20180f8998a2566a2c0  be59cd593738e557.compute.dxil
+8cffc939e1c54aee8f564c9d212e88521498d306fe140717c2ba742eea685ac9  be59cd593738e557.compute.dxil
 aabaf83916b7ba0df5302f9275d0a4ae4f0c11de99ce6a3dd3c24cdb7f6da018  be59cd593738e557.compute.views
 405b814f14ea04a727d42d1bf57f7f8a2bd86ebf573b3c2bf45758b2c5805cb5  c07823591d4c66c0.compute.dxil
 8789c1873ec8883a9be0c8d510f79c37eadb5e5a882ec5361b36b082511e04e6  c2d3fdeffa839418.compute.dxil
@@ -518,7 +519,7 @@ a05153ec4664ea219135db6cc2c1c12cb3b6d20056dd64c86865dd07cf71ef11  f0c91b4d2578f5
 96e9a094a8b6502b3fb389b4111a873eb9cac8d2c67b4ee31ba6169aa9ad7d03  f0c91b4d2578f5bf.compute.srvs
 25c26b541adf19c3eb0d890fea6ea1468dcd9dcfd05ae94db208d44670c3ab00  f0c91b4d2578f5bf.compute.tsrvs
 f17cb8e57c176cce1bea2ec88f95bd281ed8ef18a5480f1c4db6fb2c86e98b3d  f0c91b4d2578f5bf.compute.tuavs
-4f5ade5196f724327b6ba31cb6ae722628340daf18a2828bedee7f54aa8c30e5  f22a76fcb967ee59.compute.dxil
+c4908e3eec116755f718bfa680df59b483e23a4392bd260c298303ae67ed9f24  f22a76fcb967ee59.compute.dxil
 b7684cbc57897c4dffa4fa9a78878ab217da8b1f41a36294adc7383915543d7b  f22a76fcb967ee59.compute.views
 33fce96b0c054c9d1f43d0d3d04814a18ed43ac88250e75a38059279d0639133  f607780aa8e502d0.compute.dxil
 c7c66b35da4ad9482a3305119455e7685d0898106e492358a4663dd1267f721a  f607780aa8e502d0.compute.views
