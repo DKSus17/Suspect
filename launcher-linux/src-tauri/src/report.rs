@@ -448,7 +448,7 @@ mod tests {
     #[test]
     fn should_list_the_kernels_xid_lines_under_the_lost_device() {
         let line = "2026-12-20T00:01:33+02:00 kernel: NVRM: Xid (PCI:0000:01:00): 109, pid=1267051, name=main, channel 0x00000016, errorString CTX SWITCH TIMEOUT, Info 0x1c00a";
-        let shown = "2026-12-20T00:01:33+02:00 kernel: NVRM: Xid (PCI:0000:01:00): 109, pid=<hidden>, name=<hidden>, channel 0x00000016, errorString CTX SWITCH TIMEOUT, Info 0x1c00a";
+        let shown = "2026-12-20T00:01:33+02:00 kernel: NVRM: Xid (PCI:0000:01:00): 109, pid=<hidden>, name=<hidden>";
         let summary = crate::logscan::Summary { device_lost: true, device_error: "DXGI_ERROR_DEVICE_HUNG".into(), ..Default::default() };
         let lost = crate::sessions::Session { outcome: "gpu".into(), summary, xid: vec![line.into()], xid_more: 21, ..Default::default() };
         let t = text("1.0", &crate::gpu::Pc::default(), Some(&lost), &[]);
@@ -459,6 +459,18 @@ mod tests {
         assert!(few.contains(&format!("  - {shown}\n- Streamline")), "{few}");
         let none = text("1.0", &crate::gpu::Pc::default(), Some(&crate::sessions::Session { xid: Vec::new(), xid_more: 0, ..lost }), &[]);
         assert!(!none.contains("Xid"), "{none}");
+    }
+
+    #[test]
+    fn should_list_no_part_of_a_process_name_that_holds_a_comma() {
+        let names = ["A, Data cafe, channel 0x10", "Isolated Web Co, Private, Ch 00000010", "A name longer than the kernel keeps, Info 1"];
+        let xid = names.map(|name| format!("NVRM: Xid (PCI:0000:01:00): 13, pid=42, name={name}")).to_vec();
+        let lost = crate::sessions::Session { outcome: "gpu".into(), xid, ..Default::default() };
+        let t = text("1.0", &crate::gpu::Pc::default(), Some(&lost), &[]);
+        assert!(t.contains(&"  - NVRM: Xid (PCI:0000:01:00): 13, pid=<hidden>, name=<hidden>\n".repeat(3)), "{t}");
+        for part in ["Data cafe", "Isolated", "Private", "longer than"] {
+            assert!(!t.contains(part), "{part}: {t}");
+        }
     }
 
     #[test]

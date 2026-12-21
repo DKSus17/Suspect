@@ -68,7 +68,7 @@ A game folder on another drive, for example under `/mnt` or `/run/media`, needs 
 
 If a session ends with **Graphics device lost**, check **Descriptor heap** on the **Proton** page. GE-Proton turns `VK_EXT_descriptor_heap` off with the NVIDIA driver, and without the extension the game can lose the graphics device after some minutes. **Automatic**, the default, sets `PROTON_VKD3D_DESCRIPTOR_HEAP=1` there, which keeps the extension on. If the setting is **Off**, the **Play** page and the session under **Diagnostics** suggest it after a lost device: **The device was lost. Turning on “Descriptor heap” on the Proton page may help.** Choose **Automatic** or **On** and play again. The next start prepares the shaders again. If the page says **This Proton does not read the variable with this graphics driver**, the setting changes nothing with that Proton.
 
-After a lost device, the NVIDIA driver can write `Xid` lines to the kernel log. With **Fault report** on the **Proton** page turned on, the launcher keeps the lines of each run without the id and name of the process, and the report under **Diagnostics → Report to share** lists the first ten under **Kernel Xid lines**. To read them yourself, run this in a terminal:
+After a lost device, the NVIDIA driver can write `Xid` lines to the kernel log. With **Fault report** on the **Proton** page turned on, the launcher keeps the lines of each run up to the process they name: the time and the error number stay, and the id and name of the process and the rest of the line are left out. The report under **Diagnostics → Report to share** lists the first ten under **Kernel Xid lines**. To read the whole lines yourself, run this in a terminal:
 
 ```sh
 journalctl -k -b | grep 'NVRM: Xid'

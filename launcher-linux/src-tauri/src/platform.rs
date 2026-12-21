@@ -289,16 +289,20 @@ pub fn xid_lines(journal: &str) -> (Vec<String>, u32) {
 }
 
 /// An Xid line with the values of `pid=` and `name=` hidden: the process that hit the fault can be any
-/// program, not only the game. A value runs to the next `, `, the last one to the end of the line.
+/// program, not only the game. The value of `pid=` runs to the next `, `. A name can hold `, ` and text
+/// that reads as the driver's own fields, so where it ends is not known and nothing after `name=` stays.
 pub fn hide_process(line: &str) -> String {
-    let mut out = String::with_capacity(line.len());
-    let mut rest = line;
-    while let Some(at) = ["pid=", "name="].iter().filter_map(|k| rest.find(k).map(|i| i + k.len())).min() {
-        out.push_str(&rest[..at]);
-        out.push_str("<hidden>");
-        rest = rest[at..].find(", ").map_or("", |end| &rest[at + end..]);
+    match line.find("name=") {
+        Some(at) => hide_pid(&line[..at]) + "name=<hidden>",
+        None => hide_pid(line),
     }
-    out + rest
+}
+
+fn hide_pid(text: &str) -> String {
+    let Some(at) = text.find("pid=").map(|i| i + "pid=".len()) else {
+        return text.to_string();
+    };
+    format!("{}<hidden>{}", &text[..at], text[at..].find(", ").map_or("", |end| &text[at + end..]))
 }
 
 /// A scope's name in the desktop's form `app-<desktop entry, dashes escaped>-<random>`, unique by
@@ -1002,8 +1006,8 @@ mod tests {
     fn should_take_only_the_xid_lines_of_the_kernel_log() {
         let (lines, more) = xid_lines(KERNEL);
         assert_eq!(lines.len(), 2);
-        assert_eq!(lines[0], "2026-12-20T00:01:33+02:00 kernel: NVRM: Xid (PCI:0000:01:00): 109, pid=<hidden>, name=<hidden>, channel 0x00000016, errorString CTX SWITCH TIMEOUT, Info 0x1c00a");
-        assert!(lines[1].ends_with("UNRECOGNIZED_ACCESS_TYPE"), "{}", lines[1]);
+        assert_eq!(lines[0], "2026-12-20T00:01:33+02:00 kernel: NVRM: Xid (PCI:0000:01:00): 109, pid=<hidden>, name=<hidden>");
+        assert_eq!(lines[1], "2026-12-20T00:01:41+02:00 kernel: NVRM: Xid (PCI:0000:01:00): 31, pid=<hidden>, name=<hidden>");
         assert_eq!(more, 0);
         assert_eq!(xid_lines(""), (Vec::new(), 0));
         assert_eq!(xid_lines("-- No entries --\n"), (Vec::new(), 0));
@@ -1011,20 +1015,30 @@ mod tests {
 
     #[test]
     fn should_hide_which_process_an_xid_line_names() {
-        assert_eq!(hide_process("Xid (PCI:0000:01:00): 13, pid=776054, name=Isolated Web Co, Graphics Exception"), "Xid (PCI:0000:01:00): 13, pid=<hidden>, name=<hidden>, Graphics Exception");
-        assert_eq!(hide_process("Xid (PCI:0000:01:00): 79, pid='<unknown>', name=<unknown>, GPU has fallen off the bus."), "Xid (PCI:0000:01:00): 79, pid=<hidden>, name=<hidden>, GPU has fallen off the bus.");
+        assert_eq!(hide_process("Xid (PCI:0000:01:00): 13, pid=776054, name=Isolated Web Co, Graphics Exception"), "Xid (PCI:0000:01:00): 13, pid=<hidden>, name=<hidden>");
+        assert_eq!(hide_process("Xid (PCI:0000:01:00): 79, pid='<unknown>', name=<unknown>, GPU has fallen off the bus."), "Xid (PCI:0000:01:00): 79, pid=<hidden>, name=<hidden>");
         assert_eq!(hide_process("Xid (PCI:0000:01:00): 31, pid=42, Ch 00000010"), "Xid (PCI:0000:01:00): 31, pid=<hidden>, Ch 00000010");
-        assert_eq!(hide_process("Xid (PCI:0000:01:00): 31, pid=42, name=last"), "Xid (PCI:0000:01:00): 31, pid=<hidden>, name=<hidden>", "a name at the end takes the rest");
+        assert_eq!(hide_process("Xid (PCI:0000:01:00): 31, pid=42, name=last"), "Xid (PCI:0000:01:00): 31, pid=<hidden>, name=<hidden>");
         assert_eq!(hide_process("Xid (PCI:0000:01:00): 119, Timeout after 6s"), "Xid (PCI:0000:01:00): 119, Timeout after 6s");
-        assert_eq!(hide_process(&hide_process("Xid: 13, pid=1, name=main, x")), "Xid: 13, pid=<hidden>, name=<hidden>, x", "hiding twice changes nothing");
+        let whole = "Xid (PCI:0000:01:00): 109, pid=<hidden>, name=<hidden>";
+        assert_eq!(hide_process("Xid (PCI:0000:01:00): 109, pid=1267051, name=main, channel 0x00000016, errorString CTX SWITCH TIMEOUT, Info 0x1c00a"), whole);
+        assert_eq!(hide_process(whole), whole, "hiding twice changes nothing");
+    }
+
+    #[test]
+    fn should_drop_all_that_follows_a_process_name_as_the_name_can_hold_a_comma() {
+        for name in ["A, Data cafe", "Demo, Private", "a, Ch 1, secret", "a, pid=7, b", "Isolated Web Co, Private", "A name longer than the kernel keeps, Info 1"] {
+            assert_eq!(hide_process(&format!("Xid: 13, pid=42, name={name}, channel 0x10")), "Xid: 13, pid=<hidden>, name=<hidden>", "{name}");
+            assert_eq!(hide_process(&format!("Xid: 13, pid=42, name={name}")), "Xid: 13, pid=<hidden>, name=<hidden>", "{name}");
+        }
     }
 
     #[test]
     fn should_keep_the_first_xid_lines_and_count_the_rest() {
-        let journal: String = (0..31).map(|n| format!("2026-12-19T15:09:09+02:00 kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=776054, name=main, Graphics Exception {n}\n")).collect();
+        let journal: String = (0..31).map(|n| format!("2026-12-19T15:09:{n:02}+02:00 kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=776054, name=main, Graphics Exception\n")).collect();
         let (lines, more) = xid_lines(&journal);
         assert_eq!(lines.len(), XID_MOST);
-        assert!(lines[0].ends_with("Graphics Exception 0") && lines[XID_MOST - 1].ends_with(&format!("Graphics Exception {}", XID_MOST - 1)));
+        assert!(lines[0].starts_with("2026-12-19T15:09:00+") && lines[XID_MOST - 1].starts_with(&format!("2026-12-19T15:09:{:02}+", XID_MOST - 1)));
         assert_eq!(more as usize, 31 - XID_MOST);
     }
 
