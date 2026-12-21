@@ -805,7 +805,7 @@ PAGES.versions = async () => {
       fresh.map((e) => h('div', { class: 'opt' }, h('div', null, h('div', { class: 'name' }, e.tag), h('div', { class: 'hint' }, words(e.notes) || bytes(e.size))), btn(say('v_install'), () => get('engine_install', { tag: e.tag }, e.tag), 'primary', { disabled: !!S.down }))),
       m && !fresh.length && h('p', { class: 'note' }, say('v_up_to_date')), S.updateError && h('p', { class: 'badt' }, S.updateError), downPanel(), h('div', { style: 'margin-top:14px' }, btn(say('v_check'), async () => { await checkUpdates(); draw(); }))],
     ),
-    h('section', { class: 'panel spread' }, h('div', null, h('h2', null, say('v_launcher')), h('p', { class: 'sub' }, S.update?.launcher_newer ? say('v_launcher_new', m.launcher.version) : say('v_launcher_now', b.version))), S.update?.launcher_newer && btn(say('v_update'), () => get('launcher_update', {}, say('v_launcher')), 'primary', { disabled: !!S.down })))];
+    h('section', { class: 'panel spread' }, h('div', null, h('h2', null, say('v_launcher')), h('p', { class: 'sub' }, S.update?.launcher_newer ? say('v_launcher_new', m.launcher.version) : S.update?.launcher_to_build ? say('v_launcher_new_linux', m.launcher.version) : say('v_launcher_now', b.version))), S.update?.launcher_newer && btn(say('v_update'), () => get('launcher_update', {}, say('v_launcher')), 'primary', { disabled: !!S.down })))];
 };
 
 // ---- diagnostics ----
@@ -973,8 +973,7 @@ async function quickPanel() {
 }
 
 /** Linux: the Proton the game starts with, found automatically or a folder the player chose (`linux_proton`). */
-async function protonRow() {
-  const p = await attempt('linux_proton_look');
+function protonRow(p) {
   const set = async (path) => {
     if ((await attempt('linux_proton_set', { path })) !== undefined) {
       await reload();
@@ -992,8 +991,25 @@ async function protonRow() {
   return row;
 }
 
+/** Linux: `linux_descriptor_heap`, left to the launcher (no value), on or off. */
+function descriptorHeapRow(p) {
+  const now = cfg().linux_descriptor_heap;
+  const row = optionRow(say('descriptor_heap'), say('descriptor_heap_sub'), choice(now === true ? 'on' : now === false ? 'off' : '', ['on', 'off'], (v) => say(`v_${v}`), async (v) => {
+    row.classList.toggle('set', v !== '');
+    await save((c) => {
+      if (v) c.linux_descriptor_heap = v === 'on';
+      else delete c.linux_descriptor_heap;
+    });
+  }, say('proton_auto')), typeof now === 'boolean');
+  if (p?.found && !S.boot.descriptor_heap_used) row.firstChild.append(h('div', { class: 'hint' }, say('descriptor_heap_unused')));
+  return row;
+}
+
 /** Linux only: what the game's start through Proton uses. */
-PAGES.proton = async () => [head('proton'), h('div', { class: 'stack' }, panel(null, null, await protonRow(), toggle('linux_descriptor_heap', 'descriptor_heap', 'descriptor_heap_sub')))];
+PAGES.proton = async () => {
+  const p = await attempt('linux_proton_look');
+  return [head('proton'), h('div', { class: 'stack' }, panel(null, null, protonRow(p), descriptorHeapRow(p)))];
+};
 
 /** The launcher's language: in Settings and, always in sight, in the side menu under Settings. */
 const languageSelect = (attrs) => h('select', { ...attrs, onchange: async (event) => {
@@ -1039,7 +1055,7 @@ const ORDER = ['play', 'graphics', 'nvidia', 'proton', 'performance', 'mods', 'b
 
 function nav() {
   const news = S.update?.manifest.news?.[0];
-  const dots = { versions: S.update && (S.update.launcher_newer || S.update.manifest.engines.some((e) => !S.boot.engines.some((i) => i.tag === e.tag))), news: news && cfg().news_seen !== news.id };
+  const dots = { versions: S.update && (S.update.launcher_newer || S.update.launcher_to_build || S.update.manifest.engines.some((e) => !S.boot.engines.some((i) => i.tag === e.tag))), news: news && cfg().news_seen !== news.id };
   const c = S.boot.pc.card;
   $('nav').replaceChildren(...ORDER.filter((p) => p !== 'proton' || S.boot.os === 'linux').flatMap((p) => [h('button', { type: 'button', 'data-view': p, 'aria-label': say(`nav_${p}`), title: say(`nav_${p}`), 'aria-current': p === S.page ? 'page' : null, onclick: () => go(p) }, icon(p), h('span', null, say(`nav_${p}`)), dots[p] && h('i', { class: 'dot' })),
     p === 'discord' && languageSelect({ class: 'nav-lang', 'aria-label': say('s_language'), title: say('s_language') })].filter(Boolean)),

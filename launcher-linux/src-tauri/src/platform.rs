@@ -181,6 +181,12 @@ pub fn engine_line(line: &[u8]) -> bool {
     matches!(rest.first(), Some(b'Z' | b'+' | b'-'))
 }
 
+/// Whether `line` is the engine's, given whether the line before it was: a line with its time, or one
+/// indented two spaces right below one of the engine's, as its long reports go on (written in one piece).
+pub fn engine_part(line: &[u8], after_engine: bool) -> bool {
+    engine_line(line) || (after_engine && line.starts_with(b"  "))
+}
+
 /// Folders pressure-vessel's container shows without being asked.
 const SEEN: [&str; 9] = ["/home/", "/usr/", "/run/", "/tmp/", "/nix/", "/etc/", "/dev/", "/sys/", "/proc/"];
 
@@ -211,10 +217,21 @@ pub struct WineStart<'a> {
 
 const HEAP: &str = "PROTON_VKD3D_DESCRIPTOR_HEAP";
 
-/// "1" when the player turns it on, else the environment's value: vkd3d-proton keeps VK_EXT_descriptor_heap off on NVIDIA, and some PCs then lose the device (Xid 109).
-pub fn descriptor_heap(on: bool, env: Lookup) -> Option<(String, String)> {
-    let value = if on { Some("1".into()) } else { env(HEAP).filter(|v| !v.is_empty()) };
+/// "1" when the player turns it on, the environment's value when they turn it off. Left to the launcher: the environment's value,
+/// else "1" where this start has VK_EXT_descriptor_heap `turned_off`, because some PCs then lose the device (Xid 13, 31 or 109).
+pub fn descriptor_heap(choice: Option<bool>, turned_off: bool, env: Lookup) -> Option<(String, String)> {
+    let own = env(HEAP).filter(|v| !v.is_empty());
+    let value = match choice {
+        Some(true) => Some("1".into()),
+        Some(false) => own,
+        None => own.or_else(|| turned_off.then(|| "1".into())),
+    };
     value.map(|v| (HEAP.into(), v))
+}
+
+/// Whether a vkd3d-proton library (`d3d12core.dll`) reads the variable: GE-Proton's does, since 11-19 turns the extension off on NVIDIA's driver.
+pub fn reads_descriptor_heap(library: &[u8]) -> bool {
+    library.windows(HEAP.len()).any(|w| w == HEAP.as_bytes())
 }
 
 /// Whether a run that lost the device is worth trying again with the descriptor heap on.
@@ -461,17 +478,29 @@ pub fn parse_cpu_counts(text: &str) -> (u32, u32) {
     (if cores.is_empty() { threads } else { cores.len() as u32 }, threads)
 }
 
-/// A display mode from `xrandr --current`'s starred line: (width, height, refresh Hz).
+/// The primary output's current mode in `xrandr --current`, else the first current mode: (width,
+/// height, refresh Hz).
 pub fn parse_xrandr_mode(text: &str) -> Option<(u32, u32, u32)> {
-    text.lines().find_map(|l| {
-        let t = l.trim_start();
-        let (size, rest) = t.split_once(char::is_whitespace)?;
+    let starred = |l: &str| -> Option<(u32, u32, u32)> {
+        let (size, rest) = l.trim_start().split_once(char::is_whitespace)?;
         let (w, h) = size.split_once('x')?;
         let (w, h): (u32, u32) = (w.parse().ok()?, h.trim_end_matches(|c: char| !c.is_ascii_digit()).parse().ok()?);
         let rate = rest.split_whitespace().find(|f| f.contains('*'))?;
         let hz: f64 = rate.trim_matches(|c| c == '*' || c == '+').parse().ok()?;
         Some((w, h, hz.round() as u32))
-    })
+    };
+    let (mut first, mut primary) = (None, false);
+    for line in text.lines() {
+        if !line.starts_with(char::is_whitespace) {
+            primary = line.split('(').next().unwrap_or_default().split_whitespace().any(|w| w == "primary");
+        } else if let Some(mode) = starred(line) {
+            if primary {
+                return Some(mode);
+            }
+            first = first.or(Some(mode));
+        }
+    }
+    first
 }
 
 /// A connector's `status` and `modes` under `/sys/class/drm`: its first (preferred) mode.
@@ -582,6 +611,17 @@ mod tests {
     }
 
     #[test]
+    fn should_read_the_mode_of_the_primary_output_else_the_first_current_mode() {
+        let two = "Screen 0: minimum 8 x 8, current 6400 x 2160, maximum 32767 x 32767\nHDMI-0 connected 2560x1440+0+0 (normal left inverted right x axis y axis) 597mm x 336mm\n   2560x1440     59.95*+\n   1920x1080     60.00    59.94  \nDP-0 disconnected (normal left inverted right x axis y axis)\nDP-1 connected (normal left inverted right x axis y axis)\n   1920x1080     60.00 +  50.00  \nDP-2 connected primary 3840x2160+2560+0 (normal left inverted right x axis y axis) 600mm x 340mm\n   3840x2160     60.00 + 143.99*  119.98  \n   2560x1440    143.97  \n";
+        assert_eq!(parse_xrandr_mode(two), Some((3840, 2160, 144)));
+        assert_eq!(parse_xrandr_mode(&two.replace(" primary", "")), Some((2560, 1440, 60)));
+        assert_eq!(parse_xrandr_mode(&two.replace(" primary", "").replace("DP-1 connected", "DP-1 connected primary")), Some((2560, 1440, 60)), "a primary output that is off");
+        assert_eq!(parse_xrandr_mode(&two.replace("3840x2160+2560+0", "2160x3840+2560+0 left")), Some((3840, 2160, 144)), "a turned output gives its mode unturned");
+        let off = "Screen 0: minimum 8 x 8, current 1920 x 1080, maximum 32767 x 32767\nDP-1 disconnected (normal left inverted right x axis y axis)\n  1920x1080_60.00 (0x4a) 173.000MHz -HSync +VSync\n        h: width  1920 start 2048 end 2248 total 2576 skew    0 clock  67.16KHz\n        v: height 1080 start 1083 end 1088 total 1120           clock  59.96Hz\n";
+        assert_eq!(parse_xrandr_mode(off), None);
+    }
+
+    #[test]
     fn should_name_linux_paths_as_wine_does() {
         assert_eq!(wine_path("/home/a/Games/The Game/game/"), r"Z:\home\a\Games\The Game\game");
         assert_eq!(wine_path("/a//b/./c"), r"Z:\a\b\c");
@@ -676,6 +716,39 @@ mod tests {
     }
 
     #[test]
+    fn should_take_the_engine_report_that_goes_on_below_its_line_and_nothing_else() {
+        let printed: [&[u8]; 17] = [
+            b"  indented before any line of the engine\n",
+            b"\x1b[2m2026-12-19T23:48:01.123456Z\x1b[0m \x1b[31mERROR\x1b[0m \x1b[2mbogdy_gpu::host\x1b[0m\x1b[2m:\x1b[0m queue: device removed: 0x887A0006\n",
+            b"  removal summary: reason 0x887A0006 DXGI_ERROR_DEVICE_HUNG\n",
+            b"  the seconds before:\n",
+            b"  -15 s: 41.2 fps, 24.3 ms a frame, card busy 97%, waiting for it 0.4 ms\n",
+            b"  -1 s: 0.0 fps, 0.0 ms a frame, card busy 0%, waiting for it 0.0 ms; no debug layer messages\n",
+            b"85459.020:01a4:01a8:info:vkd3d-proton:d3d12_device_report_fault: Device lost observed\n",
+            b"  1 0x000000014000abcd in victory-suspect (+0xabcd)\n",
+            b"2026-12-19T23:48:07.000001Z ERROR bogdy_gpu::host: device removal: the process ends in 6 s\n",
+            b"wine: Unhandled page fault on read access to 0000000000000000\n",
+            b"2026-12-19T23:48:08Z  INFO bogdy: exit\n",
+            b" rip:000000014000abcd rsp:000000000011f8a0\n",
+            b"2026-12-19T23:48:08Z  INFO bogdy: exit\n",
+            b"\tat a tab\n",
+            b"2026-12-19T23:48:08Z  INFO bogdy: exit\n",
+            b"\n",
+            b"  after an empty line\n",
+        ];
+        let mut engine = false;
+        let kept: Vec<&[u8]> = printed
+            .into_iter()
+            .filter(|line| {
+                engine = engine_part(line, engine);
+                !engine
+            })
+            .collect();
+        let want = [0, 6, 7, 9, 11, 13, 15, 16].map(|i| printed[i]);
+        assert_eq!(String::from_utf8_lossy(&kept.concat()), String::from_utf8_lossy(&want.concat()));
+    }
+
+    #[test]
     fn should_expose_only_folders_the_container_does_not_see() {
         let p = Path::new;
         let got = exposed(&[p("/home/a/x"), p("/mnt/games/game"), p("/run/media/a/disk"), p("/run/user/1000"), p("/mnt/games/game"), p("/")], None);
@@ -714,12 +787,30 @@ mod tests {
     }
 
     #[test]
-    fn should_leave_the_descriptor_heap_unset_unless_the_player_turns_it_on() {
-        assert_eq!(descriptor_heap(false, &env_of(&[])), None);
-        assert_eq!(descriptor_heap(false, &env_of(&[("PROTON_VKD3D_DESCRIPTOR_HEAP", "")])), None);
-        assert_eq!(descriptor_heap(true, &env_of(&[])), Some(("PROTON_VKD3D_DESCRIPTOR_HEAP".to_string(), "1".to_string())));
-        assert_eq!(descriptor_heap(false, &env_of(&[("PROTON_VKD3D_DESCRIPTOR_HEAP", "0")])).unwrap().1, "0", "the environment's value is kept");
-        assert_eq!(descriptor_heap(true, &env_of(&[("PROTON_VKD3D_DESCRIPTOR_HEAP", "0")])).unwrap().1, "1", "the switch wins");
+    fn should_set_the_descriptor_heap_itself_only_where_proton_turns_the_extension_off() {
+        let one = Some(("PROTON_VKD3D_DESCRIPTOR_HEAP".to_string(), "1".to_string()));
+        assert_eq!(descriptor_heap(None, true, &env_of(&[])), one);
+        assert_eq!(descriptor_heap(None, false, &env_of(&[])), None);
+        assert_eq!(descriptor_heap(None, true, &env_of(&[("PROTON_VKD3D_DESCRIPTOR_HEAP", "")])), one);
+        assert_eq!(descriptor_heap(None, true, &env_of(&[("PROTON_VKD3D_DESCRIPTOR_HEAP", "0")])).unwrap().1, "0", "the environment's value comes first");
+        assert_eq!(descriptor_heap(None, false, &env_of(&[("PROTON_VKD3D_DESCRIPTOR_HEAP", "1")])).unwrap().1, "1", "the environment's value is kept");
+    }
+
+    #[test]
+    fn should_follow_the_players_choice_of_the_descriptor_heap() {
+        assert_eq!(descriptor_heap(Some(false), true, &env_of(&[])), None);
+        assert_eq!(descriptor_heap(Some(false), true, &env_of(&[("PROTON_VKD3D_DESCRIPTOR_HEAP", "")])), None);
+        assert_eq!(descriptor_heap(Some(true), false, &env_of(&[])), Some(("PROTON_VKD3D_DESCRIPTOR_HEAP".to_string(), "1".to_string())));
+        assert_eq!(descriptor_heap(Some(false), true, &env_of(&[("PROTON_VKD3D_DESCRIPTOR_HEAP", "0")])).unwrap().1, "0", "the environment's value is kept");
+        assert_eq!(descriptor_heap(Some(true), false, &env_of(&[("PROTON_VKD3D_DESCRIPTOR_HEAP", "0")])).unwrap().1, "1", "the switch wins");
+    }
+
+    #[test]
+    fn should_tell_a_vkd3d_proton_that_reads_the_descriptor_heap_variable() {
+        assert!(reads_descriptor_heap(b"\0Disabling VK_EXT_descriptor_heap on NVIDIA, set PROTON_VKD3D_DESCRIPTOR_HEAP=1 to keep it.\n\0"));
+        assert!(!reads_descriptor_heap(b"\0VK_EXT_descriptor_heap enabled (%zu / %zu size, raw uav counter %s).\n\0no_descriptor_heap\0"));
+        assert!(!reads_descriptor_heap(b"PROTON_VKD3D_DESCRIPTOR_HEA"));
+        assert!(!reads_descriptor_heap(b""));
     }
 
     #[test]

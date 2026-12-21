@@ -162,8 +162,10 @@ struct Boot {
     mods: mods::State,
     /// The last session ended in a crash or a lost device.
     last_bad: Option<sessions::Session>,
-    /// Linux: that session lost the device without the descriptor heap, which is still off.
+    /// Linux: that session lost the device without the descriptor heap, which the player turned off.
     descriptor_heap_advice: bool,
+    /// Linux: the descriptor heap setting changes the game with this Proton and this driver.
+    descriptor_heap_used: bool,
     /// When the engine last kept settings it played well with.
     stable: Option<u64>,
     updates_configured: bool,
@@ -193,7 +195,7 @@ fn keyed_plan(home: &Home, cfg: &Config, pc: &gpu::Pc, extra: &Extra) -> Answer<
 }
 
 fn heap_advice(cfg: &Config, last: Option<&sessions::Session>) -> bool {
-    cfg!(target_os = "linux") && !cfg.linux_descriptor_heap && last.is_some_and(|s| platform::suggest_descriptor_heap(s.summary.device_lost, &s.settings))
+    cfg!(target_os = "linux") && cfg.linux_descriptor_heap == Some(false) && last.is_some_and(|s| platform::suggest_descriptor_heap(s.summary.device_lost, &s.settings))
 }
 
 fn boot_now(again: bool) -> Answer<Boot> {
@@ -234,6 +236,10 @@ fn boot_now(again: bool) -> Answer<Boot> {
         mods: mods::state(&home, &config),
         chosen: chosen.map(|c| c.tag).unwrap_or_default(),
         descriptor_heap_advice: heap_advice(&config, last.as_ref()),
+        #[cfg(target_os = "linux")]
+        descriptor_heap_used: linux::heap_used(&config),
+        #[cfg(windows)]
+        descriptor_heap_used: false,
         last_bad: last,
         stable: agree::stable_since(&home),
         updates_configured: update::configured(),
@@ -781,6 +787,7 @@ async fn log_problems() -> Answer<Option<LogTail>> {
 struct UpdateView {
     manifest: update::Manifest,
     launcher_newer: bool,
+    launcher_to_build: bool,
 }
 
 #[tauri::command]
@@ -789,13 +796,24 @@ async fn update_check() -> Answer<UpdateView> {
     let cfg = Config::load(&home);
     let manifest = update::fetch(&home, &cfg.channel).await?;
     let launcher_newer = launcher_newer(&manifest);
+    let launcher_to_build = launcher_to_build(&manifest);
     *held(&MANIFEST) = Some(manifest.clone());
-    Ok(UpdateView { manifest, launcher_newer })
+    Ok(UpdateView { manifest, launcher_newer, launcher_to_build })
+}
+
+/// The manifest names a launcher newer than this one.
+fn newer_launcher_published(m: &update::Manifest) -> bool {
+    m.launcher.as_ref().is_some_and(|l| engine::version_key(&l.version) > engine::version_key(VERSION))
 }
 
 /// A newer launcher to install: the published one is a Windows program.
 fn launcher_newer(m: &update::Manifest) -> bool {
-    cfg!(windows) && m.launcher.as_ref().is_some_and(|l| engine::version_key(&l.version) > engine::version_key(VERSION))
+    cfg!(windows) && newer_launcher_published(m)
+}
+
+/// Linux: a newer launcher to build from the repository with `launcher/linux/install.sh`, never downloaded.
+fn launcher_to_build(m: &update::Manifest) -> bool {
+    cfg!(target_os = "linux") && newer_launcher_published(m)
 }
 
 #[derive(Serialize, Clone)]
@@ -1242,11 +1260,21 @@ mod tests {
     }
 
     #[test]
-    fn should_advise_the_descriptor_heap_on_the_play_page_after_a_lost_device_without_it() {
+    fn should_tell_a_linux_player_to_build_a_newer_launcher() {
+        let newer = update::Manifest { launcher: Some(update::Release { version: "99.0.0".into(), ..Default::default() }), ..Default::default() };
+        assert_eq!(launcher_to_build(&newer), cfg!(target_os = "linux"));
+        assert!(!(launcher_to_build(&newer) && launcher_newer(&newer)), "one offer at a time");
+        let same = update::Manifest { launcher: Some(update::Release { version: VERSION.into(), ..Default::default() }), ..Default::default() };
+        assert!(!launcher_to_build(&same) && !launcher_to_build(&update::Manifest::default()));
+    }
+
+    #[test]
+    fn should_advise_the_descriptor_heap_on_the_play_page_after_a_lost_device_with_it_turned_off() {
         let lost = sessions::Session { outcome: "gpu".into(), summary: logscan::Summary { device_lost: true, ..Default::default() }, ..Default::default() };
-        let off = Config::default();
+        let off = Config { linux_descriptor_heap: Some(false), ..Config::default() };
         assert_eq!(heap_advice(&off, Some(&lost)), cfg!(target_os = "linux"));
-        assert!(!heap_advice(&Config { linux_descriptor_heap: true, ..Config::default() }, Some(&lost)), "turned on since");
+        assert!(!heap_advice(&Config::default(), Some(&lost)), "the launcher sets it where it helps");
+        assert!(!heap_advice(&Config { linux_descriptor_heap: Some(true), ..Config::default() }, Some(&lost)), "turned on since");
         let with = sessions::Session { settings: [("PROTON_VKD3D_DESCRIPTOR_HEAP".to_string(), "1".to_string())].into(), ..lost.clone() };
         assert!(!heap_advice(&off, Some(&with)), "lost with it on");
         let crash = sessions::Session { outcome: "crash".into(), ..Default::default() };
