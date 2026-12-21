@@ -73,6 +73,12 @@ La actividad puede incluir el personaje, el modo de desplazamiento, la zona apro
 
 [Actualizar](#actualizar-desde-la-110) · [Cámara](#cómo-vuelvo-a-tercera-persona) · [Enviar registros](#cómo-envío-un-informe-de-la-partida) · [Primera carga](#por-qué-tarda-la-primera-carga) · [Procesador](#conviene-usar-solo-los-p-cores) · [FPS](#por-qué-veo-dos-cifras-de-fps) · [Discord](#privacidad-en-discord) · [English FAQ](FAQ.md)
 
+[Motor activo](#qué-motor-estoy-usando) · [Segunda carga](#por-qué-se-preparan-los-shaders-otra-vez) · [Resolución](#por-qué-aparecen-dos-resoluciones-en-f10) · [Sombras](#qué-puedo-probar-si-las-sombras-parpadean-en-4k) · [Cámara en el coche](#cómo-compruebo-si-la-mano-tiembla-en-primera-persona)
+
+### ¿Qué motor estoy usando?
+
+Abre **Biblioteca → Versiones → Motores instalados**. La fila marcada **En uso** indica qué motor arrancará. El launcher tiene su propia versión. Si te falta una opción después de actualizarlo, comprueba primero esa fila. Pulsa **Usar** junto al motor que quieras o **Añadir ZIP local** si tienes el archivo. Si la descarga incluye otro ZIP junto al launcher, selecciona ese ZIP interior sin descomprimirlo.
+
 ### ¿Cómo paso de la 1.1.0 o de la beta a la versión estable?
 
 Cierra el juego y el launcher anterior. Conserva el motor instalado. Abre el [launcher de la 1.2.0](https://github.com/DKSus17/Suspect/releases/download/v1.2.0/VIctory-Suspect-Launcher.exe) y ve a **Biblioteca → Versiones → Comprobar en GitHub**. Pulsa **Descargar motor** para la 1.2.0. Comprueba que **En uso** aparece junto a la versión estable. Si ya tienes el ZIP del motor, elige **Añadir ZIP local** sin descomprimirlo.
@@ -92,6 +98,22 @@ El ZIP puede incluir varias sesiones recientes. El launcher filtra nombres y rut
 ### ¿Por qué tarda la primera carga?
 
 El motor prepara los shaders y las instrucciones de dibujo. Si el contador avanza, deja que termine. Para comparar rendimiento, repite el recorrido con la misma partida después de esa primera carga. Si se detiene, indica en el informe el último paso visible y cuánto tiempo estuvo parado.
+
+### ¿Por qué se preparan los shaders otra vez?
+
+Conserva la caché. Cambiar de motor, carpeta del juego, resolución o ciertos ajustes gráficos puede provocar otra preparación. Si se repite, carga dos veces la misma partida con los mismos ajustes y cierra el juego normalmente entre pruebas. Anota cuánto tarda cada arranque, si el contador vuelve a cero y si aparece en el launcher o en el juego. Incluye la gráfica y la versión del controlador en el [informe privado](#cómo-envío-un-informe-de-la-partida).
+
+### ¿Por qué aparecen dos resoluciones en F10?
+
+Con el reescalado activo, la cabecera de **F10** muestra la resolución interna, el reescalador en uso y la resolución de salida. Con DLSS en Calidad a 4K, el juego puede dibujar a **2560 × 1440** y mostrar **3840 × 2160**. Si la última cifra difiere de lo que elegiste, indica ambas resoluciones y el modo de ventana al informar del problema.
+
+### ¿Qué puedo probar si las sombras parpadean en 4K?
+
+En la [incidencia #14](https://github.com/DKSus17/Suspect/issues/14), un jugador observó parpadeos en Calidad tanto con DLSS como con FSR. Prueba el modo equilibrado en la misma escena con el mismo reescalador y vuelve a Calidad. Anota las resoluciones que muestra **F10** en cada modo y si reaparece el parpadeo. La causa sigue en investigación.
+
+### ¿Cómo compruebo si la mano tiembla en primera persona?
+
+Aparca y deja la cámara quieta. Observa la mano del volante con el teléfono abierto y después con el teléfono guardado. Repite la prueba con la generación de fotogramas desactivada en **F10** sin cambiar nada más. Indica en la [incidencia #7](https://github.com/DKSus17/Suspect/issues/7) en qué caso tiembla la mano o el teléfono.
 
 ### ¿Conviene usar solo los P-cores?
 

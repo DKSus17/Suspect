@@ -10,6 +10,12 @@
 
 [Steam](#can-i-start-from-steam-or-the-desktop) · [Languages](#how-do-i-change-the-language) · [Saves](#will-i-lose-my-saves-when-i-upgrade) · [Shortcuts](#where-are-the-in-game-controls) · [8 GB cards](#which-performance-profile-should-i-pick-on-an-8-gb-card) · [Updates](#does-the-launcher-update-itself) · [Linux](#can-i-play-on-linux)
 
+[Active engine](#which-engine-am-i-running) · [Second launch](#why-is-the-game-preparing-shaders-again) · [Render size](#why-does-f10-show-two-resolutions) · [Shadow flicker](#what-can-i-try-if-shadows-flicker-at-4k) · [Vehicle camera](#how-can-i-check-for-jitter-in-first-person)
+
+## Which engine am I running?
+
+Open **Library → Versions → Installed engines**. The row marked **In use** tells you which engine will start. The launcher has its own version number. If an option is missing after updating the launcher, check this row first. Choose **Use** beside the engine you want, or **Add local ZIP** if you have its archive. If your download contains a second ZIP alongside the launcher, select that inner ZIP without extracting it.
+
 ## How do I upgrade from v1.1.0?
 
 1. Close the game and the old launcher. Keep the existing engine installed.
@@ -34,6 +40,22 @@ The report can include several recent sessions. The launcher filters personal pa
 ## Why is the first launch taking so long?
 
 The engine prepares shaders and graphics pipelines. Let preparation finish while the counter is moving. Compare performance on a repeat run with the same save and route. If progress stops, include the last visible step and how long it stayed there in your report.
+
+## Why is the game preparing shaders again?
+
+Keep the cache intact. A different engine build, game folder, resolution or graphics setting can trigger another preparation. If it repeats, load the same save twice with the same settings, exiting normally between runs. Note how long each start takes, whether the counter goes back to zero and whether it appears in the launcher or the game window. Include your GPU and driver version in a [private report](#how-do-i-send-a-session-report).
+
+## Why does F10 show two resolutions?
+
+With upscaling active, the **F10** header shows the internal render size, the active upscaler and the output size. At 4K, DLSS Quality can render at **2560 × 1440** and output **3840 × 2160**. If the last size differs from what you selected, include both numbers and your window mode when reporting it.
+
+## What can I try if shadows flicker at 4K?
+
+In [issue #14](https://github.com/DKSus17/Suspect/issues/14), a player saw flicker at Quality with both DLSS and FSR. Try Balanced in the same scene with the same upscaler, then switch back to Quality. Note the sizes shown by **F10** for each mode and whether the flicker returns. This is a comparison test. The cause is still under investigation.
+
+## How can I check for jitter in first person?
+
+Park the vehicle and keep the camera still. Compare the steering hand with the phone open and put away. Repeat with **Frame generation** off in **F10**, keeping everything else the same. In [issue #7](https://github.com/DKSus17/Suspect/issues/7), tell us which combination makes the hand or phone jump.
 
 ## Should I limit the game to P-cores?
 
