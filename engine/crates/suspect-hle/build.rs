@@ -385,12 +385,14 @@ fn archive(objects: &[PathBuf], lib: &Path) {
 }
 
 fn build_opus(compiler: Compiler, out_dir: &Path) {
+    // Cargo already supplies an absolute path. Windows canonicalization adds
+    // a verbatim prefix, which can break clang-cl's nested x86/... includes.
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("..")
+        .ancestors()
+        .nth(2)
+        .expect("suspect-hle must be under engine/crates")
         .join("third-party")
         .join("opus-1.5.2");
-    let root = root.canonicalize().unwrap_or(root);
     println!("cargo:rerun-if-changed={}", root.display());
     assert!(
         root.join("include").join("opus.h").exists(),
