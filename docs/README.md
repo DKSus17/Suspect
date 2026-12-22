@@ -5,7 +5,7 @@
 - [Install on Windows](v2.0.0/release/README.txt) · [Instalar en Windows](v2.0.0/release/LEEME.txt)
 - [FAQ and controls](FAQ.md) · [Guía en español](GUIA.md)
 - [Build from source](BUILDING.md) · [Troubleshooting](TROUBLESHOOTING.md)
-- [Discord](https://discord.gg/fN5pAaDZgJ) · [Fluxer](https://fluxer.gg/JFDI8D1K) · [Patreon](https://www.patreon.com/suspectproject)
+- [Discord](https://discord.gg/fN5pAaDZgJ) · [Fluxer](https://fluxer.gg/JFDI8D1K) · [Patreon](https://www.patreon.com/suspectproject) · [X](https://x.com/DKSuspect) · [TikTok](https://www.tiktok.com/@dksuspect)
 
 ---
 
