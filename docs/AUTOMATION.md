@@ -4,6 +4,13 @@
 
 # GitHub Actions
 
+## 2.0.0 on Windows
+
+Windows CI tests both programs. Its optional test package is unsigned and for testing only.
+The signed 2.0.0 build is published on GitHub with a separate engine ZIP, launcher, source, licences, guides, checksums and signed update list. Refresh the Official website workflow after publication to rebuild the download list. The legacy dual-host publishing workflow is excluded for this tag.
+
+## Historical 1.x automation
+
 [Workflow runs](https://github.com/DKSus17/Suspect/actions) · [Windows build guide](BUILDING.md)
 
 Builds and checks use read-only permissions. The release job can publish versioned downloads after verification. The Pages job deploys the website separately.

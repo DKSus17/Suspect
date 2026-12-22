@@ -1,5 +1,5 @@
-//! Install the signed engine (including its F2 package) and the independently
-//! pinned runtime in a staging directory. Never load a DLL to inspect it.
+//! Install the signed engine and the independently pinned runtime in a staging
+//! directory. Never load a DLL to inspect it.
 use super::*;
 use std::fs;
 use std::io::Read;
@@ -22,7 +22,7 @@ pub struct Runtime {
 }
 
 impl Runtime {
-    pub(super) fn valid(&self, r: &Release, base: &str, legacy: bool) -> bool {
+    pub(super) fn valid(&self, r: &Release, base: &str) -> bool {
         if self.files.len() != FILES.len()
             || !FILES.iter().all(|f| self.files.get(*f).is_some_and(|s| hex64(s)))
             || !hex64(&self.sha256)
@@ -31,11 +31,6 @@ impl Runtime {
             || !own_address(&self.url, base)
         {
             return false;
-        }
-        // Only the *embedded* legacy release may use ranges from one URL.
-        if legacy {
-            return self.url == r.url && partial::matches(r)
-                && serde_json::from_str::<Release>(ENGINE).is_ok_and(|pin| pin.runtime.as_ref() == Some(self));
         }
         let Some((tag, file)) = self.url[base.len()..].split_once('/') else { return false };
         if !engine::tag_ok(tag) || tag.ends_with('.') || file.contains('/') {
@@ -114,28 +109,51 @@ impl Package {
     }
 }
 
+/// The engine package in `dir`, where a player who got launcher and engine in one folder has
+/// it: under its name in the release, and only the very file the release names (size and
+/// SHA-256). A copy of it takes the download's place; the player's file stays.
+fn take_beside(home: &Home, dir: &Path, r: &Release) -> Option<PathBuf> {
+    let file = dir.join(r.url.rsplit('/').next()?);
+    let done = home.downloads().join(format!("{}.bin", r.sha256.to_ascii_lowercase()));
+    if verified(&done, r.size, &r.sha256) { return Some(done); }
+    if !verified(&file, r.size, &r.sha256) { return None; }
+    fs::create_dir_all(home.downloads()).ok()?;
+    let part = done.with_extension("beside");
+    let copied = fs::copy(&file, &part).and_then(|_| fs::rename(&part, &done));
+    if copied.is_err() { let _ = fs::remove_file(&part); }
+    copied.ok().map(|()| done)
+}
+
+/// GitHub's "not found" for an engine: the launcher may be out before its release is.
+fn unpublished(e: String) -> String {
+    if e == "server:404" { "engine_unpublished".into() } else { e }
+}
+
 pub(crate) async fn engine_package(
     home: &Home, r: &Release, say: &(dyn Fn(u64, u64) + Sync),
 ) -> Result<Package, String> {
-    if !release_address(r, RELEASES, true)
-        && !(partial::matches(r) && r.runtime.as_ref().is_some_and(|rt| rt.valid(r, RELEASES, true)))
-    {
+    if !release_address(r, RELEASES, true) {
         return Err("manifest_wrong".into());
     }
     CANCEL.store(false, Ordering::SeqCst);
+    // (what it leaves in the downloads folder, `download_blob` finds there and checks again)
+    let (h, release) = (home.clone(), r.clone());
+    tokio::task::spawn_blocking(move || {
+        let here = std::env::current_exe().ok()?.parent()?.to_path_buf();
+        take_beside(&h, &here, &release)
+    }).await.map_err(|e| e.to_string())?;
     let local = if let Some(rt) = r.runtime.clone() {
         let h = home.clone();
         tokio::task::spawn_blocking(move || rt.local(&h)).await.map_err(|e| e.to_string())?
     } else { None };
     let need = r.runtime.as_ref().filter(|_| local.is_none());
     let total = r.size + need.map_or(0, |rt| rt.size);
-    let engine = download_blob(home, r, &|done, _| say(done, total), None).await?;
+    let engine = download_blob(home, r, &|done, _| say(done, total)).await.map_err(unpublished)?;
     let runtime = if let Some(rt) = need {
         let runtime = Release {
             url: rt.url.clone(), size: rt.size, sha256: rt.sha256.clone(), ..Default::default()
         };
-        let parent = partial::matches(r).then_some(r);
-        let zip = download_blob(home, &runtime, &|done, _| say(r.size + done, total), parent).await?;
+        let zip = download_blob(home, &runtime, &|done, _| say(r.size + done, total)).await?;
         Some(Source::Archive(zip))
     } else {
         local.map(Source::Local)
@@ -201,10 +219,7 @@ pub(crate) fn install_package(home: &Home, package: &Package, r: &Release, sourc
     let stage = versions.join(format!(".component-{}-{}", std::process::id(), home::now()));
     fs::create_dir(&stage).map_err(|e| e.to_string())?;
     let result: Result<Installed, String> = (|| {
-        unpack(&package.engine, &stage, |_| true)?;
-        // The destination does not exist yet. Reuse the canonical F2 validator,
-        // including the menu's SHA-256 sidecar, its ASI and its host.
-        if !crate::mods::adds(&dir, &stage) { return Err("engine_missing".into()); }
+        unpack(&package.engine, &stage)?;
         complete(&stage, runtime, rt)?;
         let mut i = finish_install(&stage, &r.tag, &r.version, &r.exe_sha256, source)?;
         i.missing = engine::missing(&stage);
@@ -235,9 +250,7 @@ mod tests {
         writer.finish().unwrap().into_inner()
     }
 
-    fn fixture(home: &Home, menu_ok: bool) -> (Release, Package) {
-        let menu = zip_of(&[("BogdyMenu.asi", b"test"), ("ViceHook.dll", b"host")]);
-        let sidecar = if menu_ok { hash(&menu) } else { hash(b"bad") };
+    fn fixture(home: &Home) -> (Release, Package) {
         let core = zip_of(&[
             (ENGINE_EXE, b"engine"),
             ("shader-replace/fixture", b"shader"),
@@ -245,8 +258,6 @@ mod tests {
             ("vcruntime140_1.dll", b"test"),
             ("msvcp140.dll", b"test"),
             ("LICENSE", b"license"),
-            ("mods/BogdyMenu-1.0.0-suspect.zip", &menu),
-            ("mods/BogdyMenu-1.0.0-suspect.zip.sha256", sidecar.as_bytes()),
         ]);
         let entries = FILES.map(|name| (name, name.as_bytes()));
         let libs = zip_of(&entries);
@@ -271,9 +282,41 @@ mod tests {
     }
 
     #[test]
+    fn the_package_beside_the_launcher_takes_the_downloads_place_and_stays() {
+        let s = Scratch::new("beside");
+        let h = &s.0;
+        let (r, package) = fixture(h);
+        let here = h.root.join("from-the-zip");
+        fs::create_dir_all(&here).unwrap();
+        assert_eq!(take_beside(h, &here, &r), None);
+        // Another file under that name is not used.
+        let file = here.join("VIctory-Suspect-Engine-1.2.0.zip");
+        fs::write(&file, vec![0; r.size as usize]).unwrap();
+        assert_eq!(take_beside(h, &here, &r), None);
+        assert!(!h.downloads().join(format!("{}.bin", r.sha256)).exists());
+        fs::copy(&package.engine, &file).unwrap();
+        let done = take_beside(h, &here, &r).unwrap();
+        assert_eq!(done, h.downloads().join(format!("{}.bin", r.sha256)));
+        assert!(verified(&done, r.size, &r.sha256));
+        assert!(file.is_file());
+        // Installed and cleaned up: the player's file is still there.
+        let runtime = package.runtime;
+        let package = Package { engine: done.clone(), runtime };
+        install_package(h, &package, &r, "official").unwrap();
+        package.cleanup();
+        assert!(!done.exists() && file.is_file());
+    }
+
+    #[test]
+    fn an_engine_that_is_not_on_github_yet_says_so() {
+        assert_eq!(unpublished("server:404".into()), "engine_unpublished");
+        for other in ["server:500", "offline", "cancelled"] { assert_eq!(unpublished(other.into()), other); }
+    }
+
+    #[test]
     fn only_exactly_the_five_pinned_libraries_are_allowed() {
         let s = Scratch::new("compact-allowlist");
-        let (r, _) = fixture(&s.0, true);
+        let (r, _) = fixture(&s.0);
         assert!(release_address(&r, RELEASES, true));
         for change in 0..5 {
             let mut bad = r.clone();
@@ -293,7 +336,7 @@ mod tests {
     fn fresh_then_reused_runtime_keeps_the_old_version_independent() {
         let s = Scratch::new("compact-reuse");
         let h = &s.0;
-        let (mut r, mut package) = fixture(h, true);
+        let (mut r, mut package) = fixture(h);
         let bytes = r.runtime.as_ref().unwrap().size;
         assert_eq!(runtime_bytes(h, &r), bytes);
         install_package(h, &package, &r, "official").unwrap();
@@ -320,18 +363,17 @@ mod tests {
     }
 
     #[test]
-    fn activation_requires_a_valid_menu_runtime_and_engine() {
-        for case in 0..6 {
+    fn activation_requires_a_valid_runtime_and_engine() {
+        for case in 0..5 {
             let s = Scratch::new(&format!("compact-reject-{case}"));
-            let (mut r, package) = fixture(&s.0, case != 0);
+            let (mut r, package) = fixture(&s.0);
             let rt = r.runtime.as_mut().unwrap();
             let Some(Source::Archive(path)) = &package.runtime else { panic!() };
             match case {
-                0 => {}
-                1 => { rt.files.insert(FILES[1].into(), hash(b"wrong")); }
-                2 => { rt.sha256 = hash(b"wrong"); }
-                3 => { r.exe_sha256 = hash(b"wrong"); }
-                4 => { r.sha256 = hash(b"wrong"); }
+                0 => { rt.files.insert(FILES[1].into(), hash(b"wrong")); }
+                1 => { rt.sha256 = hash(b"wrong"); }
+                2 => { r.exe_sha256 = hash(b"wrong"); }
+                3 => { r.sha256 = hash(b"wrong"); }
                 _ => {
                     let mut entries = FILES.map(|name| (name, name.as_bytes())).to_vec();
                     entries.push(("../unsafe.dll", b"bad"));
@@ -407,7 +449,6 @@ mod tests {
             install_package(h, &p, release, "official").unwrap();
             p.cleanup();
             assert!(runtime_installed(release, &installed));
-            assert!(crate::mods::adds(&h.root.join("empty"), &installed));
             assert!(crate::fsr4xyz::available(&installed));
             let plan = engine::Start { root: installed.clone(), fsr4xyz: true, ..Default::default() };
             let (active, session) = crate::fsr4xyz::activate(h, &plan);

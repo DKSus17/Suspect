@@ -2,25 +2,27 @@
 //! VIctory Suspect's launcher (NVIDIA Edition): the window's commands. Each is a thin layer over
 //! the modules; the same start is used by the window, by `--play` and by the benchmarks.
 
-// The engine's own file, so that the game menu and this window recommend the same.
-#[allow(dead_code)]
-#[path = "../../../engine/crates/bogdy-game/src/adaptive.rs"]
-mod adaptive;
 mod addons;
 mod agree;
 mod bench;
 mod cachesize;
+mod carry;
 mod checks;
 mod component;
 mod cli;
+mod dialect;
 mod engine;
 mod frametimes;
 mod fsr4xyz;
+mod optiscaler;
+mod community;
+#[path = "../../../shared/vise.rs"]
+mod shared_vise;
 mod gpu;
 mod home;
-mod import;
 mod logscan;
 mod mods;
+mod music;
 mod nvfiles;
 mod options;
 mod redact;
@@ -30,14 +32,18 @@ mod screen;
 mod selfupdate;
 mod startup;
 mod sessions;
+mod settings;
 mod shortcut;
 mod storage;
+mod toml_start;
+mod tools;
 #[cfg(test)]
 mod uiacl;
 mod unlocker;
 mod update;
 mod vram;
 
+use dialect::Dialect;
 use engine::{Extra, Progress};
 use gpu::Pc;
 use home::{Config, Home};
@@ -49,8 +55,6 @@ use tauri::{AppHandle, Emitter, Manager};
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The version as it is shown: [`VERSION`] is the same one as tools order it.
 pub const LABEL: &str = concat!("v", env!("CARGO_PKG_VERSION"));
-/// VIctory Bogdy's site, the project this one is based on.
-const SITE: &str = "https://victorybogdy.com";
 const PATREON: &str = "https://www.patreon.com/suspectproject";
 
 type Answer<T> = Result<T, String>;
@@ -128,6 +132,9 @@ struct Boot {
     /// The engine this launcher can download, while it is not installed.
     engine_online: Option<update::Release>,
     chosen: String,
+    /// The settings file of the engine chosen: "suspect.toml" (the settings pages are `settings_view`), or
+    /// "settings.ini" (`options`, `experiments`, `vram` and the rest of here), or "" without an engine.
+    settings_file: &'static str,
     prepared: bool,
     game_ok: bool,
     busy: bool,
@@ -138,7 +145,10 @@ struct Boot {
     /// AMD's FidelityFX runtime (`fsr\`) is in the engine chosen: what generates the frames where
     /// NVIDIA's generation is not there.
     fsr_runtime: bool,
+    xess_sr: bool,
+    xess_fg: bool,
     fsr4xyz_available: bool,
+    optiscaler: Option<optiscaler::Selection>,
     /// The player's own MFG Unlocker, when one is chosen (`unlocker.rs`).
     mfg_unlocker: Option<unlocker::Unlocker>,
     /// The screen's shape and what each Ultrawide choice does at the next start.
@@ -169,6 +179,14 @@ fn backups_dir(cfg: &Config) -> PathBuf {
     }
 }
 
+/// The output size the recommendation goes by: the one chosen, else the screen's (`None`).
+fn suggested_size(home: &Home, cfg: &Config) -> Option<String> {
+    if engine::chosen(home, cfg).is_some_and(|c| dialect::of(&c) == Dialect::Toml) {
+        return engine::start_size(home, cfg).map(|(size, _)| size);
+    }
+    cfg.options.get(options::RESOLUTION).cloned()
+}
+
 fn boot_now(again: bool) -> Answer<Boot> {
     let home = Home::find()?;
     let config = agree::settled(&home);
@@ -178,6 +196,7 @@ fn boot_now(again: bool) -> Answer<Boot> {
     let chosen = engine::chosen(&home, &config);
     let start = engine::plan(&home, &config, &pc, &Extra::default()).ok();
     let last = sessions::load(&home).pop().filter(|s| matches!(s.outcome.as_str(), "crash" | "gpu"));
+    let toml = chosen.as_ref().is_some_and(|c| dialect::of(c) == Dialect::Toml);
     Ok(Boot {
         version: VERSION,
         label: LABEL,
@@ -185,8 +204,9 @@ fn boot_now(again: bool) -> Answer<Boot> {
         windows_lang: windows_lang().into(),
         tier: vram::tier(card.vram_mb),
         effective_tier: effective,
-        suggestion: vram::suggestion(&pc, config.options.get(options::RESOLUTION).map(String::as_str)),
+        suggestion: vram::suggestion(&pc, suggested_size(&home, &config).as_deref()),
         options: options::listed(&pc.features, unlocker::set(&config.mfg_unlocker)),
+        settings_file: if toml { dialect::TOML } else if chosen.is_some() { dialect::INI } else { "" },
         pictures: options::PICTURES,
         experiments: engine::EXPERIMENTS.iter().map(|e| ExperimentRow { key: e.key, values: e.values, aim: e.aim, since: e.since }).collect(),
         profiles: engine::PROFILES.iter().map(|&(key, set)| ProfileRow { key, set: set.iter().copied().collect() }).collect(),
@@ -198,7 +218,13 @@ fn boot_now(again: bool) -> Answer<Boot> {
         running: engine::running_game(),
         nvidia_files: chosen.as_ref().map(|c| nvfiles::state(&home.versions().join(&c.tag))),
         neural_model: chosen.as_ref().is_some_and(|c| nvfiles::neural_model(&home.versions().join(&c.tag))),
+        xess_sr: chosen.as_ref().is_some_and(|c| home.versions().join(&c.tag).join("xess/libxess.dll").is_file()),
+        xess_fg: chosen.as_ref().is_some_and(|c| {
+            let path = home.versions().join(&c.tag).join("xess");
+            path.join("libxess_fg.dll").is_file() && path.join("libxell.dll").is_file()
+        }),
         fsr_runtime: chosen.as_ref().is_some_and(|c| engine::fsr_runtime(&home.versions().join(&c.tag))),
+        optiscaler: chosen.as_ref().and_then(|c| optiscaler::selection(&home.versions().join(&c.tag), &c.tag)),
         fsr4xyz_available: start.as_ref().is_some_and(|s| s.fsr4xyz)
             || chosen.as_ref().is_some_and(|c| fsr4xyz::available(&home.versions().join(&c.tag))),
         mfg_unlocker: unlocker::look(&config.mfg_unlocker),
@@ -208,10 +234,10 @@ fn boot_now(again: bool) -> Answer<Boot> {
         mods: mods::state(&home, &config),
         chosen: chosen.map(|c| c.tag).unwrap_or_default(),
         last_bad: last,
-        stable: agree::stable_since(&home),
+        stable: if toml { settings::stable_since(&home) } else { agree::stable_since(&home) },
         updates_configured: update::configured(),
         update_failed: selfupdate::failed_version(&home.launcher()),
-        cache: home.cache().display().to_string(),
+        cache: home.chosen_cache(&config).display().to_string(),
         backups: backups_dir(&config).display().to_string(),
         quick_command: std::env::current_exe().map(|e| shortcut::command(&e)).unwrap_or_default(),
         config,
@@ -267,27 +293,10 @@ async fn save_config(mut config: Config) -> Answer<Config> {
         if config.channel != "experimental" {
             config.channel = "stable".into();
         }
-        // The window may only clear the MFG Unlocker; one is chosen through `mfg_unlocker_set`.
-        if !config.mfg_unlocker.is_empty() {
-            config.mfg_unlocker = old.mfg_unlocker.clone();
-        }
+        // The MFG Unlocker has its own two commands (`tools::mfg`).
+        config.mfg_unlocker = old.mfg_unlocker.clone();
         config.save(&home)?;
         Ok(config)
-    })
-    .await
-}
-
-/// The player's own MFG Unlocker: an existing `.dll` file they downloaded themselves. What the
-/// window then says of it: its SHA-256 and whether it is signed (it may well not be).
-#[tauri::command]
-async fn mfg_unlocker_set(path: String) -> Answer<unlocker::Unlocker> {
-    off(move || {
-        let home = Home::find()?;
-        let dll = unlocker::usable(&path)?;
-        let mut cfg = Config::load(&home);
-        cfg.mfg_unlocker = dll.display().to_string();
-        cfg.save(&home)?;
-        unlocker::look(&cfg.mfg_unlocker).ok_or_else(|| "mfg_none".into())
     })
     .await
 }
@@ -314,18 +323,17 @@ async fn get_checks() -> Answer<Vec<checks::Check>> {
         let chosen = engine::chosen(&home, &cfg);
         let start = engine::plan(&home, &cfg, &pc, &Extra::default()).ok();
         let exe = chosen.as_ref().map(|c| home.versions().join(&c.tag).join(home::ENGINE_EXE));
-        let menu = mods::state(&home, &cfg);
         Ok(checks::checks(&checks::Facts {
             driver_profile: exe.filter(|_| pc.features.verdict == "ok").and_then(|e| profile_set(&e)),
             pc: &pc,
             running: engine::running_game(),
             game_dir: &cfg.game_dir,
             engine: chosen.as_ref(),
-            prepared: start.as_ref().is_some_and(engine::prepared),
-            free_disk_gb: gpu::free_gb(&home.cache()),
+            prepared: start.as_ref().filter(|s| s.dialect != Dialect::Toml).map(engine::prepared),
+            free_disk_gb: gpu::free_gb(&home.chosen_cache(&cfg)),
             nvidia_missing: chosen.as_ref().map_or(0, |c| nvfiles::state(&home.versions().join(&c.tag)).missing.len()),
-            // What an installed version brings, or what an earlier start put in place and stays.
-            menu: cfg.mod_menu && (menu.available || menu.placed),
+            // This launcher brings it, so a start puts it in; unless the last one could not.
+            menu: cfg.mod_menu && chosen.is_some() && mods::state(&home, &cfg).problem.is_empty(),
         }))
     })
     .await
@@ -333,16 +341,26 @@ async fn get_checks() -> Answer<Vec<checks::Check>> {
 
 // ---- play ----
 
-/// Puts a start together with NVIDIA's files and the mod menu in their place first: a version that
-/// has none of the files yet gets those another one has, whatever way it was installed. The menu comes
-/// from the engine package of the version that plays, or of another installed one (`mods.rs`).
+/// Puts a start together with NVIDIA's files and the menu in the game in their place first: a version that
+/// has none of the files yet gets those another one has, whatever way it was installed. The menu is inside
+/// this launcher, and what could not be done about it stops no start (`mods.rs`). An engine with
+/// `suspect.toml` finds that file there, with the earlier choices the first time (`carry.rs`).
 pub(crate) fn planned(home: &Home, cfg: &Config, pc: &gpu::Pc, extra: &Extra) -> Answer<engine::Start> {
     if let Some(version) = engine::chosen(home, cfg) {
-        nvfiles::share(home, &home.versions().join(version.tag));
+        let root = home.versions().join(&version.tag);
+        nvfiles::share(home, &root);
+        if dialect::of(&version) == Dialect::Toml {
+            // Without its model DLSS 5 stays off, as the settings page says: no reason not to play.
+            let _ = nvfiles::place_model(&root);
+            carry::settle(home, cfg)?;
+        }
     }
-    // Our running game holds the menu's files, and no start goes on beside it.
-    if !extra.safe && engine::running_game() != "suspect" {
-        mods::settle(home, cfg)?;
+    // Our running game holds the menu's files, and no start goes on beside it; the radio's setup needs the menu
+    // where it is. One at a time with the buttons of the Mods page.
+    if !extra.safe && !extra.clean && engine::running_game() != "suspect" && !engine::radio_helpers_busy() {
+        if let Ok(_busy) = engine::Busy::take() {
+            mods::settle(home, cfg);
+        }
     }
     engine::plan(home, cfg, pc, extra)
 }
@@ -467,13 +485,14 @@ async fn shortcut_remove(app: AppHandle) -> Answer<ShortcutDone> {
     off(move || shortcut::remove(&desktop(&app)?, &launcher_exe()?).map(|gone| ShortcutDone { state: if gone.is_some() { "removed" } else { "absent" }, name: gone.unwrap_or_default() })).await
 }
 
+/// `safe`: once with gentle settings; `clean`: once without mods.
 #[tauri::command]
-fn play(app: AppHandle, safe: bool) -> Answer<()> {
+fn play(app: AppHandle, safe: bool, clean: bool) -> Answer<()> {
     let home = Home::find()?;
     if engine::busy() {
         return Err("busy".into());
     }
-    start_thread(app, move |say| run_once(&home, &agree::settled(&home), &Extra { safe, ..Extra::default() }, say).map(Some));
+    start_thread(app, move |say| run_once(&home, &agree::settled(&home), &Extra { safe, clean, ..Extra::default() }, say).map(Some));
     Ok(())
 }
 
@@ -485,7 +504,11 @@ async fn stable_restore() -> Answer<()> {
         if engine::busy() || !engine::running_game().is_empty() {
             return Err("running".into());
         }
-        agree::back_to_stable(&home, &mut Config::load(&home))
+        let mut cfg = Config::load(&home);
+        if engine::chosen(&home, &cfg).is_some_and(|c| dialect::of(&c) == Dialect::Toml) {
+            return settings::back_to_stable(&home);
+        }
+        agree::back_to_stable(&home, &mut cfg)
     })
     .await
 }
@@ -506,6 +529,107 @@ fn prepare(app: AppHandle) -> Answer<()> {
 #[tauri::command]
 fn cancel_prepare() {
     engine::cancel();
+}
+
+// ---- the settings of an engine with `suspect.toml` ----
+
+/// The home and the player's own settings, when the engine chosen has its settings in `suspect.toml`: with
+/// another one the file is not made yet, and what is chosen for that engine meanwhile still comes along.
+fn toml_home() -> Answer<(Home, Config, PathBuf)> {
+    let home = Home::find()?;
+    let cfg = Config::load(&home);
+    let version = engine::chosen(&home, &cfg).ok_or("no_engine")?;
+    if dialect::of(&version) != Dialect::Toml {
+        return Err("settings_other_engine".into());
+    }
+    let root = home.versions().join(version.tag);
+    Ok((home, cfg, root))
+}
+
+pub(crate) fn settings_now() -> Answer<settings::View> {
+    let (home, cfg, root) = toml_home()?;
+    carry::settle(&home, &cfg)?;
+    let doc = carry::document(&home, &cfg)?;
+    let pc = pc(false);
+    let effective = settings::effective(&root, &doc, &pc, unlocker::set(&cfg.mfg_unlocker));
+    Ok(settings::view(&home, &doc, &effective, &pc))
+}
+
+/// Does one thing to the settings file and answers what the pages show after it.
+pub(crate) fn settings_do(f: impl FnOnce(&Home) -> Answer<()>) -> Answer<settings::View> {
+    let (home, cfg, _) = toml_home()?;
+    carry::settle(&home, &cfg)?;
+    f(&home)?;
+    settings_now()
+}
+
+/// Every option with its words, default, value and when it applies, and the state of the file.
+#[tauri::command]
+async fn settings_view() -> Answer<settings::View> {
+    off(settings_now).await
+}
+
+/// New words for options (without one: back to the default).
+#[tauri::command]
+async fn settings_change(changes: Vec<settings::Change>) -> Answer<settings::View> {
+    off(move || settings_do(|home| settings::change(home, &changes))).await
+}
+
+/// Options back to their default: `ids`, or with `every` all of them.
+#[tauri::command]
+async fn settings_reset(ids: Vec<String>, every: bool) -> Answer<settings::View> {
+    off(move || settings_do(|home| settings::reset(home, &ids, every))).await
+}
+
+/// Takes back the last change made here; what F10 changed since stays.
+#[tauri::command]
+async fn settings_undo() -> Answer<settings::View> {
+    off(|| settings_do(settings::undo)).await
+}
+
+/// The window has shown what F10 changed.
+#[tauri::command]
+async fn settings_seen() -> Answer<settings::View> {
+    off(|| settings_do(settings::seen)).await
+}
+
+/// A variable that wins over the options (`[overrides]`): set, emptied ("") or taken out (none).
+#[tauri::command]
+async fn settings_variable(name: String, value: Option<String>) -> Answer<settings::View> {
+    off(move || settings_do(|home| settings::set_variable(home, &name, value.as_deref()))).await
+}
+
+#[tauri::command]
+async fn preset_apply(name: String) -> Answer<settings::View> {
+    off(move || settings_do(|home| settings::apply(home, &name))).await
+}
+
+/// Writes the present options as the preset file `path`.
+#[tauri::command]
+async fn preset_export(name: String, path: String) -> Answer<()> {
+    off(move || settings::export(&toml_home()?.0, &name, Path::new(&path))).await
+}
+
+/// Takes a preset file into the player's list; it is not applied.
+#[tauri::command]
+async fn preset_import(path: String) -> Answer<settings::ImportedPreset> {
+    off(move || settings::import(&toml_home()?.0, Path::new(&path))).await
+}
+
+/// Keeps the present options in the player's list under a name.
+#[tauri::command]
+async fn preset_save(name: String) -> Answer<settings::ImportedPreset> {
+    off(move || {
+        let (home, cfg, _) = toml_home()?;
+        carry::settle(&home, &cfg)?;
+        settings::save_preset(&home, &name)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn preset_forget(name: String) -> Answer<settings::View> {
+    off(move || settings_do(|home| settings::forget_preset(home, &name))).await
 }
 
 // ---- benchmarks ----
@@ -648,7 +772,7 @@ pub(crate) fn make_report(home: &Home, dump: bool) -> Answer<(PathBuf, report::D
         pc: serde_json::to_string_pretty(&pc).map_err(|e| e.to_string())?,
         config: serde_json::to_string_pretty(&shown).map_err(|e| e.to_string())?,
         logs_dir: home.logs(),
-        files: [("settings.ini", title.join("settings.ini")), ("settings.stable.ini", title.join("settings.stable.ini")), ("engine/crashes.log", title.join("crashes.log")), ("mods/ViceHook.log", home.mods().join("ViceHook.log")), ("sessions.json", home.launcher().join("sessions.json"))]
+        files: [("suspect.toml", settings::path(home)), ("settings-brought.json", home.launcher().join("settings-brought.json")), ("engine/first-build.json", home.logs().join("first-build.json")), ("engine/stalls.log", home.data().join("stalls.log")), ("settings.ini", title.join("settings.ini")), ("settings.stable.ini", title.join("settings.stable.ini")), ("engine/crashes.log", title.join("crashes.log")), ("mods/ViceHook.log", home.mods().join("ViceHook.log")), ("sessions.json", home.launcher().join("sessions.json"))]
             .map(|(name, path)| (name.to_string(), path))
             .into_iter()
             .chain(agree::benchmarks(home, 4))
@@ -699,6 +823,8 @@ struct UpdateView {
     launcher_newer: bool,
     engine_newer: bool,
     engine_tag: Option<String>,
+    /// By tag, the engines of which it is known whether they go on with the player's shaders.
+    shaders: std::collections::BTreeMap<String, bool>,
 }
 
 #[tauri::command]
@@ -710,9 +836,11 @@ async fn update_check() -> Answer<UpdateView> {
     let manifest = update::fetch(&home, &cfg.channel).await?;
     let launcher_newer = manifest.launcher.as_ref().is_some_and(|l| engine::version_key(&l.version) > engine::version_key(VERSION));
     let chosen = engine::chosen(&home, &cfg);
-    let engine_tag = update::recommended(&manifest, chosen.as_ref()).map(|r| r.tag.clone());
+    let engine_tag = update::offered(&manifest, chosen.as_ref(), update::own_engine().as_ref()).map(|r| r.tag.clone());
+    let cache = cachesize::toml_cache_in(&home.root);
+    let shaders = manifest.engines.iter().filter(|_| chosen.is_some()).filter_map(|r| Some((r.tag.clone(), update::keeps_shaders(r, &cache)?))).collect();
     *held(&MANIFEST) = Some(manifest.clone());
-    Ok(UpdateView { manifest, launcher_newer, engine_newer: engine_tag.is_some(), engine_tag })
+    Ok(UpdateView { manifest, launcher_newer, engine_newer: engine_tag.is_some(), engine_tag, shaders })
 }
 
 #[tauri::command]
@@ -908,14 +1036,15 @@ async fn nvidia_files_add(path: String) -> Answer<nvfiles::State> {
     .await
 }
 
-/// The engine's own `nvprofile` as administrator: one value of the driver's profile for the
-/// engine's program alone. Only when the player presses the button; Windows asks them.
+/// The engine's own command as administrator: the shader heap in the driver's profile for the engine's
+/// program alone. Only when the player presses the button; Windows asks them.
 #[tauri::command]
 async fn driver_profile() -> Answer<()> {
     off(|| {
         let home = Home::find()?;
         let version = engine::chosen(&home, &Config::load(&home)).ok_or("no_engine")?;
-        elevated(&home.versions().join(version.tag).join(home::ENGINE_EXE), "nvprofile")
+        let args = engine::driver_profile_args(dialect::of(&version));
+        elevated(&home.versions().join(version.tag).join(home::ENGINE_EXE), args)
     })
     .await
 }
@@ -1006,50 +1135,62 @@ async fn storage_do(what: String, path: String) -> Answer<String> {
         match what.as_str() {
             "backup" => storage::backup(&home.root, &backups, "").map(shown),
             "restore" => storage::restore(&home.root, Path::new(&path), &backups).map(shown),
-            "delete_cache" => storage::delete_cache(&home.root, "engine").map(|n| n.to_string()),
             "purge_driver" => storage::purge(&home.root, &home::local_app_data()?, true).map(|n| n.to_string()),
-            "cache_folder" => cachesize::choose_cache(&home.root, Some(Path::new(&path))).map(|()| home.cache().display().to_string()),
-            "cache_default" => cachesize::choose_cache(&home.root, None).map(|()| home.cache().display().to_string()),
             _ => Err("unknown".into()),
         }
     })
     .await
 }
 
-// ---- import ----
+// ---- music ----
 
 #[tauri::command]
-async fn import_look() -> Answer<import::Found> {
-    off(import::look).await
+fn music_song() -> Answer<Option<music::Song>> {
+    Ok(music::song(&Home::find()?))
 }
 
 #[tauri::command]
-async fn import_bring(parts: Vec<String>) -> Answer<Vec<String>> {
-    off(move || {
-        closed()?;
-        let home = Home::find()?;
-        let mut cfg = Config::load(&home);
-        let done = import::bring(&home, &mut cfg, &parts)?;
-        cfg.save(&home)?;
-        Ok(done)
-    })
-    .await
+async fn music_choose(path: String) -> Answer<music::Song> {
+    off(move || music::choose(&Home::find()?, Path::new(&path))).await
+}
+
+/// The song as bytes, not as text: some megabytes.
+#[tauri::command]
+async fn music_bytes() -> Answer<tauri::ipc::Response> {
+    off(|| music::bytes(&Home::find()?)).await.map(tauri::ipc::Response::new)
+}
+
+#[tauri::command]
+fn music_from(second: u32) -> Answer<()> {
+    music::start_at(&Home::find()?, second)
+}
+
+#[tauri::command]
+fn music_remove() -> Answer<()> {
+    music::remove(&Home::find()?)
+}
+
+/// Whether the game runs, whoever started it: a shortcut's start is another program's, and says nothing to this window.
+#[tauri::command]
+async fn game_on() -> Answer<bool> {
+    off(|| Ok(engine::running_game() == "suspect")).await
 }
 
 // ---- outside ----
 
-/// An address the launcher may open: VIctory Bogdy's site, our Patreon, NVIDIA's Streamline SDK
-/// release page (pinned here, never taken from the manifest), and a Discord invitation that the
-/// signed manifest names.
+/// An address the launcher may open: our own pages and communities, those of the mods on the Mods page and
+/// NVIDIA's Streamline SDK release page. All are pinned here, never taken from the manifest.
 fn link(which: &str) -> Option<String> {
-    let named = |k: &str| held(&MANIFEST).as_ref().and_then(|m| m.links.get(k).cloned());
     match which {
-        "site" => Some(SITE.into()),
+        "radio" => Some("https://github.com/alexguale0508/LARP-SpotifyRadio/releases/tag/v2.0.1".into()),
+        "emotes" => Some("https://github.com/skicarver522/VI-Emotes/releases/tag/v2.0.1".into()),
+        "vise" => Some("https://github.com/letilav0/VISE/releases/latest".into()),
         "x" => Some("https://x.com/DKSuspect".into()),
         "tiktok" => Some("https://www.tiktok.com/@dksuspect".into()),
         "patreon" => Some(PATREON.into()),
+        "discord" => Some("https://discord.gg/fN5pAaDZgJ".into()),
+        "fluxer" => Some("https://fluxer.gg/JFDI8D1K".into()),
         "streamline" => Some(nvfiles::SDK_PAGE.into()),
-        "discord" => named("discord").filter(|u| u.starts_with("https://discord.gg/") || u.starts_with("https://discord.com/invite/")),
         _ => None,
     }
 }
@@ -1059,6 +1200,8 @@ fn suspect_official_social_links() {
     assert_eq!(link("x").as_deref(), Some("https://x.com/DKSuspect"));
     assert_eq!(link("tiktok").as_deref(), Some("https://www.tiktok.com/@dksuspect"));
     assert_eq!(link("patreon").as_deref(), Some("https://www.patreon.com/suspectproject"));
+    assert_eq!(link("discord").as_deref(), Some("https://discord.gg/fN5pAaDZgJ"));
+    assert_eq!(link("fluxer").as_deref(), Some("https://fluxer.gg/JFDI8D1K"));
     for key in ["X", "tikTok", "https://x.com/DKSuspect", "tiktok?to=elsewhere", "patreon/"] {
         assert!(link(key).is_none());
     }
@@ -1067,7 +1210,7 @@ fn suspect_official_social_links() {
 #[test]
 fn links_are_fixed_https_addresses() {
     assert_eq!(link("streamline").as_deref(), Some("https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16"));
-    for which in ["site", "patreon", "x", "tiktok", "streamline"] {
+    for which in ["vise", "radio", "emotes", "patreon", "x", "tiktok", "discord", "fluxer", "streamline"] {
         assert!(link(which).is_some_and(|u| u.starts_with("https://")), "{which}");
     }
     for which in ["", "Streamline", "https://example.com", "file:///C:/Windows"] {
@@ -1101,13 +1244,84 @@ fn the_program_is_built_with_that_manifest() {
 }
 
 #[tauri::command]
-fn has_link(which: String) -> bool {
-    link(&which).is_some()
+fn open_link(which: String) -> Answer<()> {
+    tauri_plugin_opener::open_url(link(&which).ok_or("no_link")?, None::<&str>).map_err(|e| e.to_string())
+}
+
+fn selected_mod_root(tag: &str) -> Answer<PathBuf> {
+    let home = Home::find()?;
+    let chosen = engine::chosen(&home, &Config::load(&home)).ok_or("mod_changed")?;
+    if chosen.tag != tag || !engine::tag_ok(tag) { return Err("mod_changed".into()); }
+    let base = home.versions();
+    let dir = base.join(tag);
+    if !community::valid_root(&base, &dir) { return Err("mod_changed".into()); }
+    Ok(dir)
 }
 
 #[tauri::command]
-fn open_link(which: String) -> Answer<()> {
-    tauri_plugin_opener::open_url(link(&which).ok_or("no_link")?, None::<&str>).map_err(|e| e.to_string())
+fn community_state(tag: String) -> Answer<community::Overview> {
+    Ok(community::overview(&selected_mod_root(&tag)?))
+}
+
+#[tauri::command]
+fn community_set(tag: String, which: String, loader: String, enable: bool) -> Answer<()> {
+    let _operation = UPDATE_ACTION.try_lock().map_err(|_| "busy")?;
+    let _busy = engine::Busy::take()?;
+    if !engine::running_game().is_empty() || engine::radio_helpers_busy() {return Err("busy".into());}
+    community::set(&selected_mod_root(&tag)?, &which, &loader, enable)
+}
+
+#[tauri::command]
+async fn community_install(app: AppHandle, tag:String, which:String) -> Answer<()> {
+    let _operation=UPDATE_ACTION.try_lock().map_err(|_|"busy")?;
+    let _busy=engine::Busy::take()?;
+    if !engine::running_game().is_empty() || engine::radio_helpers_busy() {return Err("busy".into());}
+    let root=selected_mod_root(&tag)?;
+    let (radio,name)=match which.as_str(){
+        "radio" => (true,"Spotify Radio"),
+        "emotes" => (false,"VI Emotes"),
+        _=>return Err("mod_changed".into())
+    };
+    community::packages::fetch(&Home::find()?,&root,radio,&teller(app,name.into())).await?;
+    if radio {
+        if selected_mod_root(&tag)? != root || !engine::running_game().is_empty() || engine::radio_helpers_busy() {
+            return Err("busy".into());
+        }
+        community::open_setup(&root)?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn community_bundle(tag: String, action: String) -> Answer<()> {
+    let _operation = UPDATE_ACTION.try_lock().map_err(|_| "busy")?;
+    let _busy = engine::Busy::take()?;
+    if !engine::running_game().is_empty() || engine::radio_helpers_busy() {return Err("busy".into());}
+    let root=selected_mod_root(&tag)?;
+    match action.as_str() {
+        "radio" => community::open_setup(&root),
+        "shared" => shared_vise::install(&root).map_err(|e|format!("vise_shared:{e}")),
+        _ => Err("mod_changed".into())
+    }
+}
+
+#[tauri::command]
+fn community_folder(tag: String) -> Answer<()> {
+    tauri_plugin_opener::open_path(selected_mod_root(&tag)?, None::<&str>).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_optiscaler(tag: String, current: String, next: String) -> Answer<()> {
+    let _operation = UPDATE_ACTION.try_lock().map_err(|_| "busy")?;
+    if engine::busy() || !engine::running_game().is_empty() {
+        return Err("busy".into());
+    }
+    let home = Home::find()?;
+    let chosen = engine::chosen(&home, &Config::load(&home)).ok_or("opti_changed")?;
+    if chosen.tag != tag || !engine::tag_ok(&tag) {
+        return Err("opti_changed".into());
+    }
+    optiscaler::set(&home.versions().join(&chosen.tag), &current, &next)
 }
 
 #[tauri::command]
@@ -1117,11 +1331,13 @@ fn open_folder(which: String) -> Answer<()> {
         "home" => home.root.clone(),
         "logs" => home.logs(),
         "reports" => home.reports(),
-        "cache" => home.cache(),
+        "cache" => home.chosen_cache(&Config::load(&home)),
+        "screenshots" => home.screenshots(&Config::load(&home)),
         "saves" => storage::title_dir(&home.root),
         "versions" => home.versions(),
         "mods" => home.mods(),
-        "menu_licences" => mods::licences(&home, &Config::load(&home))?,
+        // Put there with VISE, whose menu it is.
+        "menu_licences" => home.versions().join(engine::chosen(&home, &Config::load(&home)).ok_or("no_engine")?.tag).join("community"),
         "backups" => backups_dir(&Config::load(&home)),
         _ => return Err("unknown".into()),
     };
@@ -1145,6 +1361,9 @@ async fn ready(window: tauri::WebviewWindow, failed: Option<bool>) {
 }
 
 pub fn run() {
+    if let Some(code) = tools::elevate::worker(&std::env::args().skip(1).collect::<Vec<_>>()) {
+        std::process::exit(code);
+    }
     if let Some(code) = cli::run(std::env::args().skip(1).collect()) {
         std::process::exit(code);
     }
@@ -1154,6 +1373,12 @@ pub fn run() {
         .on_window_event(startup::window_event)
         .invoke_handler(tauri::generate_handler![
             boot,
+            set_optiscaler,
+            community_state,
+            community_set,
+            community_folder,
+            community_install,
+            community_bundle,
             save_config,
             set_game,
             get_checks,
@@ -1161,6 +1386,17 @@ pub fn run() {
             stable_restore,
             prepare,
             cancel_prepare,
+            settings_view,
+            settings_change,
+            settings_reset,
+            settings_undo,
+            settings_seen,
+            settings_variable,
+            preset_apply,
+            preset_export,
+            preset_import,
+            preset_save,
+            preset_forget,
             bench_list,
             bench_new,
             bench_again,
@@ -1184,21 +1420,43 @@ pub fn run() {
             engine_download,
             launcher_update,
             nvidia_files_add,
-            mfg_unlocker_set,
             driver_profile,
             saves_list,
             saves_do,
             storage_state,
             storage_do,
-            import_look,
-            import_bring,
-            has_link,
+            music_song,
+            music_choose,
+            music_bytes,
+            music_from,
+            music_remove,
+            game_on,
             open_link,
             open_folder,
             quick_reason,
             shortcut_look,
             shortcut_make,
             shortcut_remove,
+            tools::large_pages_state,
+            tools::large_pages_allow,
+            tools::pagefile_state,
+            tools::pagefile_fix,
+            tools::pc_notices,
+            tools::open_windows_page,
+            tools::achievements_list,
+            tools::achievements_import,
+            tools::achievements_reset,
+            tools::shader_cache_state,
+            tools::shader_cache_clear,
+            tools::shader_cache_move,
+            tools::snapshots_list,
+            tools::snapshot_make,
+            tools::snapshot_restore,
+            tools::snapshot_remove,
+            tools::settings_file_show,
+            tools::mfg_state,
+            tools::mfg_install,
+            tools::mfg_remove,
             ready
         ])
         .run(tauri::generate_context!())

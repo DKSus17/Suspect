@@ -110,15 +110,15 @@ config.addEventListener("reset",()=>setTimeout(renderPlan,0));
 config.addEventListener("submit",event=>event.preventDefault());
 renderPlan();
 
-// Coordinates are percentages of each 1180 × 830 launcher screenshot.
+// Percentages of the 1280 × 840 launcher previews.
 const hotspotData = [
-  [[9.44,46.07,"Play","Start the selected engine. Leave the first shader preparation running until it finishes."],[23.96,46.07,"Launch options","Choose how to start this session."]],
-  [[73.67,47.86,"FSR upscaler","Official FSR is the default. The INT8 alternative is experimental."],[42.03,70.93,"Series S upscaled","Start with this profile when video memory is limited."]],
-  [[49.53,36.25,"GPU capabilities","Check which features your graphics card exposes."],[89.27,93.41,"NVIDIA DLSS","Check DLSS availability before changing the upscaler."]],
-  [[92,38.63,"Vertical sync","Synchronize frame presentation with the display."],[73.44,56.6,"Lighter world mode","Reduces world detail. Leave this off for a comparison at the same visual settings."]],
-  [[92.46,37.88,"Story mode menu","Switch the included menu on or off. Press F2 in story mode to open it."],[10.96,89.49,"Open mods folder","Review your local mods before starting the game."]],
-  [[19.82,71.79,"Add local ZIP","Select the full engine ZIP from GitHub without extracting it."],[89.18,26.70,"Check GitHub","Look for a signed update for your launcher or engine."]],
-  [[90.49,38.60,"Choose game folder","Choose the folder containing game_scarlett_master.exe."],[88.87,80.96,"Create shortcut","Start play from the desktop. The launcher can still appear to prepare shaders."]]
+  [[11,47,"Play","Start the selected engine. On the first run, shader preparation can take 30 minutes or more."],[25,47,"Launch options","Choose how to start this session."]],
+  [[45,34,"Picture mode","Select a preset such as Series S, Series X or PS5 Pro."],[46,45,"Ray tracing","Choose Off, Lite or Full."]],
+  [[43,34,"Upscaler","Select an upscaler supported by your graphics card."],[46,56,"Latency mode","Choose a Reflex mode on supported NVIDIA cards."]],
+  [[46,39,"Draw distance","Adjust how far into the scene objects are drawn."],[45,56,"VRAM cap","Set a limit for graphics memory."]],
+  [[25,28,"SUSPECT Menu","Enable the menu and press Insert in story mode. Back up your save before trying mods."],[25,57,"Radio & emotes","Review the optional downloads."]],
+  [[9,59,"Add local ZIP","Select the engine ZIP from GitHub without extracting it."],[12,66,"Updates","Update the launcher before installing the new engine."]],
+  [[51,38,"Language","Choose a launcher language or follow Windows."],[39,26,"Presets & copies","Manage presets and saved copies of your settings."]]
 ];
 const demoButtons = choices.map((choice,i)=>{
   const button = make("button",choice.querySelector("strong").textContent);

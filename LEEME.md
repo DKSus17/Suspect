@@ -12,6 +12,10 @@
 
 **La primera carga puede tardar media hora o más.** Deja que termine la preparación de shaders. Revisa las teclas personalizadas en F10. Haz una copia de tu partida antes de probar mods en el modo historia.
 
+[![Launcher 2.0.0](docs/media/v2.0.0/play-es.png)](docs/GALLERY.md)
+
+[Ver las capturas](docs/GALLERY.md) · Vista previa con datos de ejemplo. Los FPS de la imagen son ilustrativos.
+
 ## Motor
 - Motor nuevo, optimizado para NVIDIA.
 - Compilado con PGO a partir de partidas reales. En una compilación anterior de la 2.0.0 medimos **27,1 FPS con PGO y 26,1 FPS sin PGO**. Una prueba por variante en un Ryzen 5 5600X y una RTX 3070 a 1080p con DLSS y sin generación de fotogramas. Los resultados varían.
@@ -140,7 +144,7 @@ Solo la integración con Discord requiere PowerShell 7. [Guía de instalación, 
 
 ### Créditos
 
-VIctory Suspect se basa en VIctory Bogdy. El menú adapta Bogdy Menu de ByBogdy, basado en Kerosene de ACDevkit, y usa ViceHook de Ethan Aldrich. [Licencia](LICENSE) · [Avisos del motor](engine/NOTICE.md) · [Avisos del launcher](launcher/NOTICE.md) · [Colaboraciones](README.md#contribute)
+VIctory Suspect se basa en VIctory Bogdy. El menú adapta Bogdy Menu de ByBogdy, basado en Kerosene de ACDevkit, y usa ViceHook de Ethan Aldrich. [Licencia](LICENSE) · [Avisos del motor](legacy/1.x/engine/NOTICE.md) · [Avisos del launcher](legacy/1.x/launcher/NOTICE.md) · [Colaboraciones](README.md#contribute)
 
 [Anuncio anterior de la v1.1.0](https://github.com/DKSus17/Suspect/blob/v1.1.0/LEEME.md) · [Todas las versiones](https://github.com/DKSus17/Suspect/releases)
 

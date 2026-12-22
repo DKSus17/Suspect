@@ -3904,6 +3904,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
+name = "suspect-settings-core"
+version = "0.1.0"
+
+[[package]]
 name = "swift-rs"
 version = "1.0.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4782,7 +4786,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "victory-suspect-launcher"
-version = "1.2.0"
+version = "2.0.0"
 dependencies = [
  "ed25519-dalek",
  "hex",
@@ -4790,6 +4794,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "suspect-settings-core",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",

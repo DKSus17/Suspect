@@ -8,7 +8,7 @@
 
 ## Engine
 - New engine optimized for NVIDIA.
-- Profile-guided optimization (PGO) uses data from real gameplay. In an earlier 2.0.0 build we measured **27.1 FPS with PGO and 26.1 FPS without it**. One run per build on a Ryzen 5 5600X and RTX 3070 at 1080p with DLSS and Frame Generation off. Results vary.
+- Profile-guided optimization (PGO) uses data from real gameplay. In an earlier 2.0.0 build we measured **27.1 FPS with PGO and 26.1 FPS without it**. One run per build on a Ryzen 5 5600X and RTX 3070 at 1080p with DLSS enabled and Frame Generation disabled. Results vary.
 - Memory mode for PCs with 16 GB of RAM or less.
 - New loading screen while the shaders are prepared.
 

@@ -1,24 +1,22 @@
 # VIctory Suspect Launcher — third-party notices
 
-VIctory Suspect, NVIDIA Edition, is developed by Suspect. Launcher and engine are based on VIctory
-Bogdy (GPL-3.0-or-later). The credits below are the original's and are kept as they were; some name
-parts this edition does not have.
+VIctory Suspect, NVIDIA Edition, is developed by Suspect. This launcher is a version, modified by Suspect since
+2026-12-16, of the launcher of VIctory Bogdy V2.5.0 (GPL-3.0-or-later). The credits that came with it are kept
+below; some name parts this edition does not have.
 
-The launcher is GPL-3.0-or-later. It is a single program, its own code and the Rust libraries compiled into
-it (their licences come with each release), with no third-party binaries beside it. The files below come in
-the engine's package or from the player, and stay under their own licences.
+The launcher is GPL-3.0-or-later. It is a single program: its own code, the Rust libraries compiled into it
+(their licences come with each release) and VISE (below). The other files below come in the engine's package
+or from the player, and stay under their own licences.
 
 ## In the engine's package
 
-The launcher downloads the engine's package (`VIctory-Suspect-v<version>.zip`) from VIctory Suspect's own
+The launcher downloads the engine's package (`VIctory-Suspect-Engine-<version>.zip`) from VIctory Suspect's own
 releases and checks its SHA-256, or the player adds it from a local ZIP. Its third-party runtimes were each
 checked against a pinned SHA-256 when it was made (its `licenses\THIRD-PARTY.txt` lists them):
 
 - Microsoft DirectX Agility SDK 1.620.2 (`D3D12Core.dll`), NuGet `Microsoft.Direct3D.D3D12` — Microsoft licence.
 - AMD FidelityFX SDK 2.4.0 signed binaries (FSR) — AMD licence (redistribution in binary form with its notice).
 - SDL 3.4.22 (`SDL3.dll`) — zlib licence.
-
-It also holds the mod menu (below).
 
 ## Not included
 
@@ -29,25 +27,35 @@ It also holds the mod menu (below).
 - Microsoft Visual C++ Redistributable x64 — Microsoft licence. The launcher checks that it is installed and
   says how to install it from Microsoft.
 
-## Mod menu (optional, F2)
+## SUSPECT Menu (VISE, story mode only)
 
-It comes in the engine's package as `mods\BogdyMenu-<version>-suspect.zip`, with its SHA-256 beside it and
-its licence texts in `licenses\mod-menu`; it is never downloaded on its own. The launcher takes it from the
-engine version that plays (or from another installed one), checks it against that SHA-256 and puts it in
-the player's `mods` folder while it is on (it is, unless the player turns it off), with the licence texts in
-`mods\BogdyMenu\licenses`.
+It is inside the launcher, which puts it in the folder of the engine that plays while it is on (it is, unless the
+player turns it off), with the licence texts named here in that folder's `community`.
 
-- Bogdy Menu 1.0.0 by ByBogdy (https://git.victorybogdy.com/victory-bogdy/bogdy-menu) — MIT. Based on Kerosene
-  by ACDevkit (MIT, © 2026 the Kerosene authors). This is a build modified by VIctory Suspect so that it knows
-  `victory-suspect.exe` (`menu/suspect.patch`); it is not ByBogdy's own build.
-- ViceHook by Ethan Aldrich — MIT; it contains MinHook by Tsuda Kageyu — BSD-2-Clause.
-- NativeDB from ScriptHook VI (adapted) and place positions from GTADB.ORG (adapted) — CC BY 4.0.
-- QR Code generator library by Project Nayuki — MIT. Model names from ViceViewerVI / OpenVI-CE — MIT.
-- How the launcher turns it on and off (`mods.rs`) follows `menus.rs` of VIctory Bogdy's launcher.
+- VISE 0.9.5 by letilav0 (https://github.com/letilav0/VISE) — MIT (`VISE-0.9.5.txt`). Its menu is a build modified by
+  VIctory Suspect, with this program's name and colours, and so is its keyboard and mouse plugin, with a shorter list
+  of the programs it waits in (`vise/suspect.patch`); they are not letilav0's own builds.
+- In the menu: Dear ImGui by Omar Cornut, Kerosene by ACDevkit, a port of bcpack-rs by Ahmet Dedeler and tables of
+  Microsoft's silicon-rans — MIT (`VISE-menu-credits.txt`).
+- ViceHook by Ethan Aldrich (https://github.com/0x000NULL/vicehook) — MIT (`vicehook.txt`).
+- Luau by Roblox Corporation and Lua.org, PUC-Rio — MIT (`Luau.txt`).
 
 ## Images
 
 The background and the emblem of the window were made with OpenAI's image model for VIctory Suspect.
+
+## Ported code
+
+- The engine of 2.0.0 is that of larp-more-better v0.8.1 (commit `ec5b73a`, its launcher `dae869d`), GPL-3.0-or-later,
+  https://github.com/larp-more-better/larp-more-better; its authors and history are in `engine/docs/upstream/CREDITS.md`. From its launcher come,
+  modified by VIctory Suspect in December 2026 (rewritten for this launcher's modules, its settings file, its texts and
+  its checks): `src-tauri/src/tools/large_pages.rs` and `elevate.rs` (from its `large_pages.rs`), `pagefile.rs` (from
+  `pagefile.rs` and `preflight.rs`), `notices.rs` (from `preflight.rs` and `discover.rs`), `achievements.rs` and
+  `achievements/catalog.rs` (from `achievements.rs`), `mfg.rs` (from `mfg_unlocker.rs` and `mods/pe.rs`), the moving of
+  `shader_cache.rs` (from `gui.rs`), and the command, variables and preparations of a start in
+  `src-tauri/src/toml_start.rs` (from `frontier.rs`, `launch.rs` and `mods/vise.rs`). `snapshots.rs` follows the idea of its
+  `store.rs`. The names, words and reasons of the options are those of its shared settings crate
+  (`engine/crates/suspect-settings-core`), and some of their descriptions in `ui/options.js` are based on its texts.
 
 ## Ideas and prior work
 

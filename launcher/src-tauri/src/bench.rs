@@ -61,6 +61,9 @@ pub struct Plan {
     /// The first run's conditions; a run under others does not count.
     pub driver: String,
     pub settings: BTreeMap<String, String>,
+    /// The same of the first run of the other kind of engine, where one side has its settings in `settings.ini` and the
+    /// other in `suspect.toml`: the two note them under other names.
+    pub settings_other: Option<BTreeMap<String, String>>,
 }
 
 /// The sides of every run: ABAB… or ABBA ABBA….
@@ -76,7 +79,7 @@ pub fn make(mut p: Plan, rounds: usize) -> Result<Plan, String> {
     if p.variants[0].set == p.variants[1].set && p.variants[0].engine == p.variants[1].engine {
         return Err("bench_same".into());
     }
-    if p.variants.iter().any(|v| v.set.iter().any(|(k, x)| !k.starts_with("SUSPECT_") || x.len() > 64 || !x.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)))) {
+    if p.variants.iter().any(|v| v.set.iter().any(|(k, x)| !k.starts_with("SUSPECT_") || x.len() > 64 || !x.chars().all(|c| c.is_ascii_alphanumeric() || "._-%".contains(c)))) {
         return Err("bench_variants".into());
     }
     p.order = if p.order == "ab" { "ab" } else { "abba" }.into();
@@ -85,7 +88,7 @@ pub fn make(mut p: Plan, rounds: usize) -> Result<Plan, String> {
     p.length_s = p.length_s.clamp(30.0, 1800.0);
     p.id = home::now();
     p.runs = order(&p.order, rounds).into_iter().map(|side| Run { side, ..Run::default() }).collect();
-    (p.driver, p.settings) = Default::default();
+    (p.driver, p.settings, p.settings_other) = Default::default();
     Ok(p)
 }
 
@@ -172,6 +175,9 @@ pub fn finish(home: &Home, p: &mut Plan, run: usize, s: &crate::sessions::Sessio
     if p.driver.is_empty() {
         (p.driver, p.settings) = (s.driver.clone(), settings.clone());
     }
+    // Only a start of an engine with `settings.ini` notes this (`engine::plan`).
+    let earlier = |m: &BTreeMap<String, String>| m.contains_key("vram_profile");
+    let first = if earlier(&settings) == earlier(&p.settings) { p.settings.clone() } else { p.settings_other.get_or_insert_with(|| settings.clone()).clone() };
     let text = std::fs::read_to_string(home.logs().join(format!("{}.frames.txt", s.log))).unwrap_or_default();
     let (_, blocks) = frametimes::parse(&text);
     let stats = frametimes::stats(&frametimes::stretch(&blocks, p.skip_s, p.length_s));
@@ -187,7 +193,7 @@ pub fn finish(home: &Home, p: &mut Plan, run: usize, s: &crate::sessions::Sessio
         "short"
     } else if s.driver != p.driver {
         "driver"
-    } else if settings != p.settings {
+    } else if settings != first {
         "settings"
     } else {
         ""
@@ -333,5 +339,25 @@ mod tests {
         save(&s.0, &p).unwrap();
         assert_eq!(list(&s.0), [p.clone()]);
         assert!(extra(&s.0, &p, 1).real_frames && extra(&s.0, &p, 1).cache.is_none());
+    }
+
+    /// An engine with `settings.ini` against one with `suspect.toml`: each kind is held to its own first run.
+    #[test]
+    fn two_kinds_of_engine_are_each_compared_with_their_own_first_run() {
+        let s = Scratch::new("bench-kinds");
+        let sides = ["v1.2.0", "v2.0.0"].map(|engine| Variant { name: engine.into(), engine: engine.into(), ..Variant::default() });
+        let mut p = make(Plan { variants: sides.to_vec(), length_s: 60.0, ..Plan::default() }, 2).unwrap();
+        std::fs::create_dir_all(s.0.logs()).unwrap();
+        let text: String = (0..61).map(|i| format!("# {i}.0 startup=0 made_in_play=0 unix_ms=1\n{}", "20000\n".repeat(50))).collect();
+        std::fs::write(s.0.logs().join("a.frames.txt"), text).unwrap();
+        let ini = [("vram_profile", "auto"), ("upscaler", "dlss")];
+        let toml = [("graphics.upscaler_mode", "quality")];
+        let played: [&[(&str, &str)]; 8] = [&ini, &toml, &toml, &ini, &ini[..1], &[], &toml, &ini];
+        for (run, settings) in played.into_iter().enumerate() {
+            let settings = settings.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+            finish(&s.0, &mut p, run, &crate::sessions::Session { id: 5, log: "a".into(), driver: "621.47".into(), outcome: "clean".into(), settings, ..Default::default() });
+        }
+        assert_eq!(p.runs.iter().map(|r| r.excluded.as_str()).collect::<Vec<_>>(), ["", "", "", "", "settings", "settings", "", ""]);
+        assert_eq!(results(&p)[0].verdict, "unclear", "both sides have their runs");
     }
 }

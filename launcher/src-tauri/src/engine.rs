@@ -3,11 +3,15 @@
 //! for a preparation, because the switches are part of what a prepared pipeline is known by), the
 //! preparation with its progress, the run itself and what is noted when it ends.
 //!
-//! The engine keeps its `SUSPECT_*` names (it is a modified VIctory Bogdy and follows its source);
-//! none is taken from the PC's own environment, where another edition may have left some.
+//! The switches, `settings.ini` and the preparation are of the engines up to 2.0.0-beta. A later one is put
+//! together in `toml_start.rs` and shares the run itself (`dialect.rs` tells them apart).
+//!
+//! The engine's switches are named `SUSPECT_*`; none is taken from the PC's own environment, where another
+//! edition may have left some.
 
+use crate::dialect::{self, Dialect};
 use crate::gpu::Pc;
-use crate::home::{self, Config, Home, ENGINE_EXE, GAME_EXE};
+use crate::home::{self, Config, Home, ENGINE_EXE, ENGINE_ZEN5, GAME_EXE};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -31,23 +35,41 @@ pub struct Installed {
     pub source: String,
     pub exe_sha256: String,
     pub installed: u64,
+    /// The settings file its program reads ([`dialect::read_from`]); "" from a launcher that did not note it.
+    pub settings: String,
+    /// The word its package has for the shaders it makes; "" when it has none. Engines with the same word go on
+    /// with each other's (`scripts/package-engine.ps1` tries it before it gives one).
+    pub shaders: String,
     /// Files the version needs and does not have.
     #[serde(skip_deserializing)]
     pub missing: Vec<String>,
 }
 
 const NEEDED: [&str; 3] = ["SDL3.dll", "D3D12\\D3D12Core.dll", "shader-replace"];
+/// A later engine has its shaders inside; the folder is only for a player's own.
+const NEEDED_TOML: &[&str] = &["SDL3.dll", "D3D12\\D3D12Core.dll"];
 const VISUAL_C: [&str; 3] = ["msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll"];
 
 pub fn missing(dir: &Path) -> Vec<String> {
     let system = std::env::var_os("SystemRoot").map(|r| PathBuf::from(r).join("System32"));
     let here = |n: &str| dir.join(n).exists();
-    NEEDED
+    let needed = if dialect::of(&noted(dir)) == Dialect::Toml { NEEDED_TOML } else { &NEEDED };
+    needed
         .iter()
         .filter(|n| !here(n))
         .chain(VISUAL_C.iter().filter(|n| !here(n) && !system.as_ref().is_some_and(|s| s.join(n).is_file())))
         .map(|n| (*n).to_string())
         .collect()
+}
+
+/// The note of a version's folder, with its version from the folder's name when the note lacks it.
+pub fn noted(dir: &Path) -> Installed {
+    let mut i: Installed = std::fs::read(dir.join(NOTE)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    i.tag = dir.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    if i.version.is_empty() {
+        i.version = i.tag.trim_start_matches('v').to_string();
+    }
+    i
 }
 
 /// A version folder's name is its tag: letters, digits, dots and dashes only.
@@ -74,16 +96,15 @@ pub fn installed(home: &Home) -> Vec<Installed> {
             if !tag_ok(&tag) || !dir.join(ENGINE_EXE).is_file() {
                 return None;
             }
-            let mut i: Installed = std::fs::read(dir.join(NOTE)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-            if i.version.is_empty() {
-                i.version = tag.trim_start_matches('v').to_string();
-            }
-            i.tag = tag;
+            let mut i = noted(&dir);
             i.missing = missing(&dir);
+            i.settings = dialect::of(&i).settings().into();
             Some(i)
         })
         .collect();
-    out.sort_by(|a, b| version_key(&b.version).cmp(&version_key(&a.version)).then(b.installed.cmp(&a.installed)));
+    // An engine with `suspect.toml` is newer than one with `settings.ini`, whatever number its build has.
+    let order = |i: &Installed| (dialect::of(i) == Dialect::Toml, version_key(&i.version), i.installed);
+    out.sort_by_cached_key(|i| std::cmp::Reverse(order(i)));
     out
 }
 
@@ -125,7 +146,7 @@ pub fn note_installed(dir: &Path, i: &Installed) -> Result<(), String> {
 pub struct Experiment {
     pub key: &'static str,
     pub values: &'static [&'static str],
-    /// What it is for: "fps", "stutter", "vram" or "stability".
+    /// What it is for: "fps", "stutter", "vram", "startup" or "stability".
     pub aim: &'static str,
     /// The first engine version that reads it ("": every one). An older engine is not given it: one
     /// it does not know would rename its list of ready pipelines and make it prepare them all again.
@@ -153,6 +174,7 @@ pub const EXPERIMENTS: &[Experiment] = &[
     x("SUSPECT_NV_DSTORAGE_PRIORITY", &["above", "normal", "below"], "stutter"),
     x("SUSPECT_NV_DSTORAGE_YIELD_MS", &["1", "2", "4", "8"], "stutter"),
     x("SUSPECT_NV_PRELOAD_L3", &["1"], "stutter"),
+    Experiment { key: "SUSPECT_PIPELINE_HOLD", values: &["drawn"], aim: "startup", since: "2.0.0-beta" },
     x("SUSPECT_HEAP_KIND_LOCKS", &["1"], "stutter"),
     x("SUSPECT_VSYNC_HOLD", &["1"], "stutter"),
     x("SUSPECT_NV_ALIAS_SHARE_BY_NEED", &["1"], "vram"),
@@ -176,25 +198,19 @@ pub fn experiment_ok(key: &str, value: &str) -> bool {
     EXPERIMENTS.iter().any(|e| e.key == key && e.values.contains(&value))
 }
 
-/// The prefix engines before 1.1 read their switches with (renamed `SUSPECT_` in 1.1).
-const FORMER_PREFIX: &str = concat!("BOG", "DY_");
-
 /// Whether an engine of `version` reads its switches as `SUSPECT_*` (1.1 and later). An older
 /// engine is still started, with the same switches under their former names.
 pub fn names_switches_suspect(version: &str) -> bool {
     version_key(version) >= version_key("1.1.0-beta")
 }
 
-/// A switch's name for an engine before 1.1: `SUSPECT_X` becomes its former name.
-pub fn former_name(key: &str) -> String {
-    key.strip_prefix("SUSPECT_").map_or_else(|| key.to_string(), |rest| format!("{FORMER_PREFIX}{rest}"))
-}
-
-/// A switch saved by a launcher before 1.1 under its current name (`SUSPECT_X`).
+/// A switch saved by a launcher before 1.1 (in the settings or a benchmark plan) under its current name: those had
+/// another word where `SUSPECT` is now.
 pub fn current_name(key: &str) -> String {
-    key.strip_prefix(FORMER_PREFIX)
-        .or_else(|| key.strip_prefix("VODKA_"))
-        .map_or_else(|| key.to_string(), |rest| format!("SUSPECT_{rest}"))
+    match key.split_once('_') {
+        Some((word, rest)) if !matches!(word, "SUSPECT" | "VICTORY") => format!("SUSPECT_{rest}"),
+        _ => key.to_string(),
+    }
 }
 
 /// Whether an engine of `version` is given `key`: anything but an experiment newer than it.
@@ -233,7 +249,7 @@ const VRAM8: &[(&str, &str)] = &[
     ("SUSPECT_DSTORAGE_IO_HINT", "1"),
 ];
 
-/// Switches that change what the shaders are translated into (the engine's `bogdy_shader::SWITCHES`, the
+/// Switches that change what the shaders are translated into (the `SWITCHES` of their translator, the
 /// same list): set, the engine prepares its own pipelines, so the launcher prepares them before the game
 /// (a benchmark run included) and not on the loading screen.
 const TRANSLATION_SWITCHES: &[&str] = &[
@@ -310,11 +326,17 @@ const TRANSLATION_SWITCHES: &[&str] = &[
 
 // ---- the start's environment ----
 
+/// A run without mods: the engine's own switch, and VISE's two, because its loader beside the program is not
+/// one of the engine's mods.
+pub const NO_MODS: [(&str, &str); 3] = [("SUSPECT_NO_MODS", "1"), ("VISE_XINPUT_NO_BOOTSTRAP", "1"), ("VISE_DISABLE_BOOTSTRAP", "1")];
+
 /// What a start differs in from the player's settings.
 #[derive(Clone, Debug, Default)]
 pub struct Extra {
     /// Gentler values for this run only, after a crash.
     pub safe: bool,
+    /// This run alone goes without mods, with the player's own settings.
+    pub clean: bool,
     /// Switches of a benchmark or the command line, over everything else.
     pub set: BTreeMap<String, String>,
     /// Another cache folder (a cold-cache measurement).
@@ -343,8 +365,17 @@ pub struct Start {
     pub cache: PathBuf,
     /// The choices a session is noted with (no folders).
     pub settings: BTreeMap<String, String>,
-    /// An engine before 1.1: [`spawn`] gives it `env` under the switches' former names.
-    pub former_names: bool,
+    /// How this engine is started: before 1.1, [`spawn`] gives it `env` under the switches' former names, with this
+    /// word where `SUSPECT` is now ([`dialect::former_word`]; "": not known, they stay as they are).
+    pub dialect: Dialect,
+    pub former: String,
+    /// Of a later engine alone: the settings file it is given, what goes in it first when it is a file of this
+    /// run and not the player's, and where it says how far its shaders are.
+    pub config: PathBuf,
+    pub config_text: Option<String>,
+    pub progress: PathBuf,
+    /// Its [`Installed::shaders`].
+    pub shaders: String,
     /// A verified opt-in planned for this child, scoped by fsr4xyz::activate.
     pub fsr4xyz: bool,
 }
@@ -352,7 +383,8 @@ pub struct Start {
 impl Start {
     /// A switch's name as this start's engine reads it.
     pub fn name_for_engine(&self, key: &str) -> String {
-        if self.former_names { former_name(key) } else { key.to_string() }
+        let former = Some(&self.former).filter(|word| self.dialect == Dialect::Former && !word.is_empty());
+        former.zip(key.strip_prefix("SUSPECT_")).map_or_else(|| key.to_string(), |(word, rest)| format!("{word}_{rest}"))
     }
 }
 
@@ -375,7 +407,7 @@ pub fn picture_of(name: &str) -> Option<(&'static str, Option<&'static str>)> {
     match crate::options::picture_name(name) {
         "series-s-upscaled" | "series-s" => Some(("series-s", None)),
         "1080p-to-1440p" | "1080p-upscaled" | "native-1440p" => Some(("series-x", Some("2560x1440"))),
-        "series-x" => Some(("series-x", None)),
+        "series-x" | "ps5-pro" => Some(("series-x", None)),
         _ => None,
     }
 }
@@ -392,6 +424,7 @@ pub fn output_size(chosen: Option<&str>, picture: &str, ini: &str) -> Option<(St
     }
     let mode = picture_of(picture);
     let saved = saved_setting(ini, "resolution").filter(|v| size_ok(v));
+    if picture == "ps5-pro" { return saved.map(|v| (v, true)); }
     let picked = match (&saved, saved_setting(ini, "resolution_picked")) {
         (Some(_), Some(note)) => crate::options::picture_name(&note) == if mode.is_some() { crate::options::picture_name(picture) } else { "f10" },
         _ => false,
@@ -401,7 +434,7 @@ pub fn output_size(chosen: Option<&str>, picture: &str, ini: &str) -> Option<(St
 }
 
 /// The picture profile a start plays with: the one chosen here, else the game file's.
-fn shown_picture(cfg: &Config, ini: &str) -> String {
+pub(crate) fn shown_picture(cfg: &Config, ini: &str) -> String {
     let picture = if crate::options::PICTURES.contains(&cfg.picture.as_str()) { cfg.picture.clone() } else { String::new() };
     if picture.is_empty() {
         saved_setting(ini, "picture_mode").unwrap_or_default()
@@ -418,9 +451,18 @@ pub fn fsr_runtime(version: &Path) -> bool {
 
 /// The output size the next start uses and whether it is the player's own pick, as [`plan`] puts it.
 pub fn start_size(home: &Home, cfg: &Config) -> Option<(String, bool)> {
-    let ini = std::fs::read_to_string(ini_path(home)).unwrap_or_default();
+    if chosen(home, cfg).is_some_and(|i| dialect::of(&i) == Dialect::Toml) {
+        let doc = crate::carry::document(home, cfg).ok()?;
+        let size = crate::settings::find("display.resolution")?.read(&doc);
+        return size_ok(&size).then_some((size, true));
+    }
+    start_size_of(cfg, &std::fs::read_to_string(ini_path(home)).unwrap_or_default())
+}
+
+/// [`start_size`] of an engine with `settings.ini`.
+pub(crate) fn start_size_of(cfg: &Config, ini: &str) -> Option<(String, bool)> {
     let chosen = cfg.options.get(crate::options::RESOLUTION).filter(|v| crate::options::known(crate::options::RESOLUTION, v));
-    output_size(chosen.map(String::as_str), &shown_picture(cfg, &ini), &ini)
+    output_size(chosen.map(String::as_str), &shown_picture(cfg, ini), ini)
 }
 
 /// The values of one gentle run: nothing of them is written to the player's settings.
@@ -444,6 +486,10 @@ pub fn plan(home: &Home, cfg: &Config, pc: &Pc, extra: &Extra) -> Result<Start, 
     if !cfg.game_ok() {
         return Err("no_game".into());
     }
+    let dialect = dialect::of(&version);
+    if dialect == Dialect::Toml {
+        return crate::toml_start::plan(home, cfg, pc, extra, version);
+    }
     let root = home.versions().join(&version.tag);
     let cache = extra.cache.clone().unwrap_or_else(|| home.cache());
     let ini = std::fs::read_to_string(ini_path(home)).unwrap_or_default();
@@ -461,7 +507,7 @@ pub fn plan(home: &Home, cfg: &Config, pc: &Pc, extra: &Extra) -> Result<Start, 
     // With the player's data: beside the program it would go with each version.
     set("SUSPECT_MNK_BINDINGS", home.data().join("bindings.ini").display().to_string());
     // No SUSPECT_PROMPTS: with it the engine never used the icons chosen in F10 (bindings.ini).
-    set("SUSPECT_PRELOAD_THREADS", "max".into());
+    // Leave the pool on auto so the engine can scale to available RAM and commit.
     // The engine takes the NVIDIA card of its own accord; with two of them, the one picked here.
     if let Some(card) = pc.card.as_ref().filter(|_| pc.others.iter().any(|o| o.vendor == crate::gpu::NVIDIA)) {
         set("SUSPECT_ADAPTER", card.name.clone());
@@ -470,6 +516,7 @@ pub fn plan(home: &Home, cfg: &Config, pc: &Pc, extra: &Extra) -> Result<Start, 
     let picture = if crate::options::PICTURES.contains(&cfg.picture.as_str()) { cfg.picture.clone() } else { String::new() };
     if !picture.is_empty() {
         set("VICTORY_PICTURE_MODE", picture.clone());
+        set("VICTORY_PICTURE_EDITABLE", "1".into());
         settings.insert("picture".into(), picture.clone());
     }
     let shown = shown_picture(cfg, &ini);
@@ -528,11 +575,16 @@ pub fn plan(home: &Home, cfg: &Config, pc: &Pc, extra: &Extra) -> Result<Start, 
     set("VICTORY_SKIP_INTRO", if cfg.skip_intro { "1" } else { "0" }.into());
     if extra.safe {
         set("SUSPECT_NO_MODS", "1".into());
+    } else if extra.clean {
+        for (k, v) in NO_MODS {
+            set(k, v.into());
+        }
+        settings.insert("clean".into(), "1".into());
     } else {
         // Always, with or without mods: the engine's list of ready pipelines is named after its variables, so one
         // that came and went would make it go through all of them again.
         set("SUSPECT_MODS_DIR", home.mods().display().to_string());
-        if let Some(mods) = crate::mods::noted(home) {
+        if let Some(mods) = crate::mods::noted(home, &root) {
             settings.insert("mods".into(), mods);
         }
     }
@@ -555,7 +607,7 @@ pub fn plan(home: &Home, cfg: &Config, pc: &Pc, extra: &Extra) -> Result<Start, 
     // An empty value takes the switch out of this run (a benchmark side that is not given a profile the
     // player chose): unset, not "0", which would be another set of variables and another preparation.
     let mut unset = Vec::new();
-    // A benchmark plan saved by an earlier launcher names the switches the way engines before 1.1 did.
+    // A benchmark plan saved by a launcher before 1.1 has the switches' former names.
     let renamed: Vec<(String, String)> = extra.set.iter().map(|(k, v)| (current_name(k), v.clone())).collect();
     for (k, v) in &renamed {
         // This path is selected by the launcher, never by a benchmark override.
@@ -573,6 +625,18 @@ pub fn plan(home: &Home, cfg: &Config, pc: &Pc, extra: &Extra) -> Result<Start, 
         env.remove(k);
         settings.remove(k);
     }
+    // Replay the exact draw history with selective startup. Resolve the pair
+    // after benchmark overrides so a control run cannot inherit half of it.
+    // With no useful history the engine still waits for the full list.
+    if extra.safe {
+        for key in ["SUSPECT_PIPELINE_HOLD", "SUSPECT_LAZY_DRAWN_REPLAY"] {
+            env.remove(key);
+            settings.remove(key);
+        }
+    } else if env.get("SUSPECT_PIPELINE_HOLD").map(String::as_str) == Some("drawn") {
+        env.insert("SUSPECT_LAZY_DRAWN_REPLAY".into(), "1".into());
+        settings.insert("SUSPECT_LAZY_DRAWN_REPLAY".into(), "1".into());
+    }
 
     let mut args = vec!["run".into(), Path::new(&cfg.game_dir).join(GAME_EXE).display().to_string(), "--execute".into(), "--console".into(), console.into()];
     args.extend(memory.args);
@@ -580,9 +644,10 @@ pub fn plan(home: &Home, cfg: &Config, pc: &Pc, extra: &Extra) -> Result<Start, 
     if cfg.skip_intro {
         args.push("-skipToIIS".into());
     }
-    let former_names = !names_switches_suspect(&version.version);
-    let fsr4xyz = cfg.fsr4xyz_enabled && !extra.safe && !former_names && crate::fsr4xyz::available(&root);
-    Ok(Start { fsr4xyz, exe: root.join(ENGINE_EXE), root, tag: version.tag, exe_sha256: version.exe_sha256, console, picture: shown, env, args, cache, settings, former_names })
+    let fsr4xyz = cfg.fsr4xyz_enabled && !extra.safe && dialect != Dialect::Former && crate::fsr4xyz::available(&root);
+    let exe = root.join(ENGINE_EXE);
+    let former = if dialect == Dialect::Former { dialect::former_word(&exe) } else { String::new() };
+    Ok(Start { fsr4xyz, exe, root, tag: version.tag, exe_sha256: version.exe_sha256, console, picture: shown, env, args, cache, settings, dialect, former, ..Start::default() })
 }
 
 /// The first start's game settings (the version's `default-settings.ini`), never over a file that is there.
@@ -643,8 +708,19 @@ pub fn cancel() {
     CANCEL.store(true, Ordering::SeqCst);
 }
 
-/// The names of the running programs, lower case.
-fn processes() -> Vec<String> {
+/// Whether [`cancel`] was asked, once.
+pub(crate) fn cancelled() -> bool {
+    CANCEL.swap(false, Ordering::SeqCst)
+}
+
+/// A running program: its file's name in lower case, its number and the number of the one that started it.
+struct Running {
+    name: String,
+    id: u32,
+    parent: u32,
+}
+
+fn processes() -> Vec<Running> {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Diagnostics::ToolHelp::*;
     let mut out = Vec::new();
@@ -655,7 +731,11 @@ fn processes() -> Vec<String> {
         let mut more = Process32FirstW(snap, &mut e).is_ok();
         while more {
             let end = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(e.szExeFile.len());
-            out.push(String::from_utf16_lossy(&e.szExeFile[..end]).to_ascii_lowercase());
+            out.push(Running {
+                name: String::from_utf16_lossy(&e.szExeFile[..end]).to_ascii_lowercase(),
+                id: e.th32ProcessID,
+                parent: e.th32ParentProcessID,
+            });
             more = Process32NextW(snap, &mut e).is_ok();
         }
         let _ = CloseHandle(snap);
@@ -663,12 +743,56 @@ fn processes() -> Vec<String> {
     out
 }
 
+pub(crate) fn radio_helpers_busy() -> bool {
+    processes().iter().any(|p| matches!(p.name.as_str(),
+        "spotifyspatialaudio.exe" | "spotifyradiometadata.exe" |
+        "spotifyradiosetup.exe" | "suspect-spotifyradiosetup-2.0.1.exe"))
+}
+
+/// The program of the engine in `root` for this processor: the one for Zen 5 where the package has it and the
+/// engine says that the processor runs it. `asked` (`SUSPECT_CPU_VARIANT`) goes before what it says.
+pub fn program(root: &Path, asked: Option<&str>) -> PathBuf {
+    static RUNS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let zen5 = root.join(ENGINE_ZEN5);
+    let wanted = || match asked.map(str::trim).filter(|a| !a.is_empty()) {
+        Some(a) => a.eq_ignore_ascii_case(ZEN5),
+        None => *RUNS.get_or_init(|| variant(&root.join(ENGINE_EXE)).is_some_and(|v| v == ZEN5)),
+    };
+    if zen5.is_file() && wanted() { zen5 } else { root.join(ENGINE_EXE) }
+}
+
+const ZEN5: &str = "znver5";
+
+/// What the engine's `cpu-variant` answers: the build this processor should run.
+fn variant(exe: &Path) -> Option<String> {
+    use std::os::windows::process::CommandExt;
+    let mut child = Command::new(exe).arg("cpu-variant").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW).spawn().ok()?;
+    for _ in 0..100 {
+        if let Some(end) = child.try_wait().ok()? {
+            let mut said = String::new();
+            std::io::Read::read_to_string(&mut std::io::Read::take(child.stdout.take()?, 1024), &mut said).ok()?;
+            return end.success().then(|| said.trim().to_ascii_lowercase());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    None
+}
+
 /// "" when nothing runs, "suspect" for this engine, "other" for another edition's game.
 pub fn running_game() -> &'static str {
-    let all = processes();
-    if all.iter().any(|p| p == ENGINE_EXE) {
+    let started = *CHILD.lock().unwrap_or_else(|e| e.into_inner());
+    game_among(&processes(), std::process::id(), started)
+}
+
+/// `me` is this launcher, and `started` the game or the preparation it has going. It also runs the engine's program for
+/// a moment by itself, to ask about the driver's profile or the processor: those are no game.
+fn game_among(all: &[Running], me: u32, started: Option<u32>) -> &'static str {
+    let engine = |p: &Running| p.name == ENGINE_EXE || p.name == ENGINE_ZEN5;
+    if all.iter().any(|p| engine(p) && (p.parent != me || Some(p.id) == started)) {
         "suspect"
-    } else if all.iter().any(|p| p == "victory-amd.exe" || p == GAME_EXE) {
+    } else if all.iter().any(|p| p.name == "victory-amd.exe" || p.name == GAME_EXE) {
         "other"
     } else {
         ""
@@ -679,9 +803,10 @@ fn spawn(start: &Start, args: &[String], log: &Path, more: &[(&str, String)]) ->
     use std::os::windows::process::CommandExt;
     let file = |p: PathBuf| std::fs::File::create(p).map_err(|e| format!("log: {e}"));
     let mut c = Command::new(&start.exe);
+    let ours = start.name_for_engine("SUSPECT_");
     for (k, _) in std::env::vars_os() {
         let name = k.to_string_lossy().to_ascii_uppercase();
-        if name.starts_with("SUSPECT_") || name.starts_with(FORMER_PREFIX) || name.starts_with("VICTORY_") {
+        if name.starts_with("SUSPECT_") || name.starts_with(&ours) || name.starts_with("VICTORY_") {
             c.env_remove(&k);
         }
     }
@@ -714,6 +839,12 @@ pub fn driver_profile_set(exe: &Path) -> Option<bool> {
     let _ = child.kill();
     let _ = child.wait();
     None
+}
+
+/// What sets it, as administrator: the engines up to 2.0.0-beta put their own size, a later one needs 2 GB and
+/// leaves the driver's disk cache as it is.
+pub fn driver_profile_args(dialect: Dialect) -> &'static str {
+    if dialect == Dialect::Toml { "nv-profile --mb 2048 --heap-only --elevated" } else { "nvprofile" }
 }
 
 fn profile_answer(code: Option<i32>) -> Option<bool> {
@@ -756,7 +887,7 @@ pub fn progress_of(line: &str) -> Option<(&'static str, u64, u64)> {
     (total > 0 && done <= total).then_some((stage, done, total))
 }
 
-const MARKS: &str = "suspect-prepared.json";
+pub(crate) const MARKS: &str = "suspect-prepared.json";
 
 /// What a preparation is for: the program and the switches that change what it makes.
 pub fn prepare_key(start: &Start) -> String {
@@ -786,13 +917,32 @@ fn marks(cache: &Path) -> BTreeMap<String, u64> {
     std::fs::read(cache.join(MARKS)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
+const MADE: &str = "shaders:";
+
+/// The words ([`Installed::shaders`]) of the engines that have run with `cache`. They go when it is cleared.
+pub fn shaders_made(cache: &Path) -> Vec<String> {
+    marks(cache).into_keys().filter_map(|k| k.strip_prefix(MADE).map(str::to_string)).collect()
+}
+
+/// Notes that an engine with this word has its shaders in `cache`. A note that cannot be written costs only a notice.
+pub fn note_shaders(cache: &Path, word: &str) {
+    let mut all = marks(cache);
+    if !word.is_empty() && all.insert(format!("{MADE}{word}"), home::now()).is_none() {
+        let _ = serde_json::to_string(&all).map(|text| home::write_atomic(&cache.join(MARKS), text.as_bytes()));
+    }
+}
+
+/// A later engine has nothing to prepare: it makes its shaders itself, behind its own loading screen.
 pub fn prepared(start: &Start) -> bool {
-    marks(&start.cache).contains_key(&prepare_key(start))
+    start.dialect == Dialect::Toml || marks(&start.cache).contains_key(&prepare_key(start))
 }
 
 /// Makes the shaders and pipelines before the game. Blocking; `say` gets the progress.
 pub fn prepare(home: &Home, start: &Start, say: &dyn Fn(Progress)) -> Result<(), String> {
     let _busy = Busy::take()?;
+    if start.dialect == Dialect::Toml {
+        return Ok(());
+    }
     let (active, _fsr_session) = crate::fsr4xyz::activate(home, start);
     prepare_inner(home, &active, say)
 }
@@ -855,7 +1005,7 @@ fn new_lines(path: &Path, read: &mut u64) -> Vec<String> {
 }
 
 const DRED_NEXT: &str = "gpu-hang-dred-next.txt";
-const HANG_MARKS: [&str; 3] = ["host GPU device removed", "DXGI_ERROR_DEVICE_HUNG", "stall: no frame begun"];
+const HANG_MARKS: [&str; 4] = ["host GPU device removed", "DXGI_ERROR_DEVICE_HUNG", "0x887A0006", "stall: no frame begun"];
 /// Ctrl+C or the console closed: the player ended it.
 const CLOSED: u32 = 0xC000_013A;
 
@@ -876,7 +1026,8 @@ pub fn play(home: &Home, cfg: &Config, pc: &Pc, start: &Start, say: &dyn Fn(Prog
     }
     let saves = crate::saves::places(&home.root);
     crate::saves::backup_before_version(&saves, &start.tag, home::now())?;
-    first_settings(home, &start.root, pc)?;
+    let toml = start.dialect == Dialect::Toml;
+    let _running = if toml { Some(crate::toml_start::before(home, cfg, start)?) } else { first_settings(home, &start.root, pc).map(|()| None)? };
     // Keep the same, read-locked FSR files alive throughout both phases.
     let (active, _fsr_session) = crate::fsr4xyz::activate(home, start);
     let start = &active;
@@ -904,11 +1055,24 @@ pub fn play(home: &Home, cfg: &Config, pc: &Pc, start: &Start, say: &dyn Fn(Prog
     let launch = serde_json::json!({ "Engine": "suspect", "Version": start.tag, "Console": start.console, "Picture": start.picture, "Settings": start.settings });
     home::write_atomic(&with_end(&log, ".launch.json"), launch.to_string().as_bytes())?;
     let mut child = spawn(start, &start.args, &log, &more)?;
-    say(Progress { state: "running", ..Progress::default() });
-    let status = child.wait().map_err(|e| e.to_string())?;
+    let (status, window) = if toml {
+        let end = crate::toml_start::wait(&mut child, start, say)?;
+        (end.status, end.window)
+    } else {
+        say(Progress { state: "running", ..Progress::default() });
+        (child.wait().map_err(|e| e.to_string())?, None)
+    };
     let code = status.code().unwrap_or(-1) as u32;
     let note = serde_json::json!({ "ExitCode": code as i32, "ExitCodeHex": format!("0x{code:08X}"), "Ended": home::now() });
     let _ = home::write_atomic(&with_end(&log, ".exit.json"), note.to_string().as_bytes());
+    // Before the file of a run of its own goes, however the game ended. A failure there does not undo the session.
+    if toml {
+        let _ = crate::toml_start::keep(home, start);
+    }
+    // The player said no to the engine's own question about the driver's profile: nothing was played.
+    if code == 0 && window == Some(false) {
+        return Err("not_started".into());
+    }
     if code != 0 && code != CLOSED && hung(&log) {
         let _ = std::fs::write(&marker, log.file_name().unwrap_or_default().to_string_lossy().as_bytes());
     }
@@ -939,6 +1103,30 @@ mod tests {
     fn pc(arch: Arch) -> Pc {
         let card = Card { name: "NVIDIA GeForce".into(), vendor: NVIDIA, arch, vram_mb: 8018, feature_level_12: true, mesh_shaders: true, ray_tracing: 11, ..Card::default() };
         Pc { features: features(Some(&card), Some(true)), card: Some(card), height: 1080, ..Pc::default() }
+    }
+
+    #[test]
+    fn ps5_pro_keeps_user_size_and_boots_series_x() {
+        assert_eq!(picture_of("ps5-pro"), Some(("series-x", None)));
+        let ini = "resolution = 1920x1080\nresolution_picked = series-s\n";
+        assert_eq!(output_size(None, "ps5-pro", ini), Some(("1920x1080".into(), true)));
+        assert_eq!(output_size(Some("3840x2160"), "ps5-pro", ini), Some(("3840x2160".into(), true)));
+        assert_eq!(output_size(None, "ps5-pro", ""), None);
+    }
+
+    #[test]
+    fn a_question_to_the_engine_is_not_an_open_game() {
+        let run = |name: &str, id, parent| Running { name: name.into(), id, parent };
+        let asked = [run("explorer.exe", 4, 1), run(ENGINE_EXE, 30, 7)];
+        assert_eq!(game_among(&asked, 7, None), "", "this launcher asks about the driver's profile");
+        assert_eq!(game_among(&asked, 7, Some(31)), "", "and it may ask with a game of its own just closed");
+        assert_eq!(game_among(&asked, 7, Some(30)), "suspect", "the game that it started");
+        assert_eq!(game_among(&asked, 8, None), "suspect", "a game that a shortcut or another launcher started");
+        assert_eq!(game_among(&[run(ENGINE_EXE, 30, 7), run(ENGINE_ZEN5, 31, 7)], 7, Some(31)), "suspect");
+        assert_eq!(game_among(&[run(GAME_EXE, 9, 2)], 7, None), "other");
+        assert_eq!(game_among(&[], 7, None), "");
+        let mine = processes().into_iter().find(|p| p.id == std::process::id()).expect("this test is a running program");
+        assert!(mine.name.ends_with(".exe") && mine.parent != 0, "{} {}", mine.name, mine.parent);
     }
 
     #[test]
@@ -1087,6 +1275,39 @@ mod tests {
     }
 
     #[test]
+    fn selective_startup_is_paired_optional_and_scoped_to_the_engine() {
+        let (s, mut cfg) = ready("selective-startup");
+        let hold = "SUSPECT_PIPELINE_HOLD";
+        let replay = "SUSPECT_LAZY_DRAWN_REPLAY";
+        let check = |cfg: &Config, extra: &Extra, enabled: bool| {
+            let launch = plan(&s.0, cfg, &pc(Arch::Ampere), extra).unwrap();
+            for map in [&launch.env, &launch.settings] {
+                assert_eq!(map.get(hold).map(String::as_str), enabled.then_some("drawn"));
+                assert_eq!(map.get(replay).map(String::as_str), enabled.then_some("1"));
+            }
+        };
+        assert!(!given_to(hold, "1.2.1-beta.2.1"));
+        assert!(!experiment_ok(hold, "1"));
+        assert!(experiment_ok(hold, "drawn"));
+        let normal = Extra::default();
+        cfg.experiments.insert(hold.into(), "drawn".into());
+        check(&cfg, &normal, false);
+        cfg.selected = "v2.0.0-beta".into();
+        let dir = s.0.versions().join(&cfg.selected);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(ENGINE_EXE), "x").unwrap();
+        check(&cfg, &normal, true);
+        let mut extra = Extra::default();
+        extra.set.insert(hold.into(), String::new());
+        check(&cfg, &extra, false);
+        extra.set.insert(hold.into(), "drawn".into());
+        extra.safe = true;
+        check(&cfg, &extra, false);
+        cfg.experiments.clear();
+        check(&cfg, &normal, false);
+    }
+
+    #[test]
     fn should_start_the_nvidia_card_with_only_what_was_chosen() {
         let (s, mut cfg) = ready("plan");
         let start = plan(&s.0, &cfg, &pc(Arch::Ampere), &Extra::default()).unwrap();
@@ -1094,6 +1315,7 @@ mod tests {
         assert!(!start.env.contains_key("VICTORY_F10_START") && !start.env.contains_key("SUSPECT_ADAPTER"));
         assert!(start.env["SUSPECT_CACHE_DIR"].ends_with("suspect-cache"));
         // Named before NVIDIA's files are there: a first start once ran without DLSS for this.
+        assert!(!start.env.contains_key("SUSPECT_PRELOAD_THREADS"), "respect automatic pipeline sizing");
         assert!(!start.root.join("dlss").exists() && start.env["SUSPECT_DLSS_PATH"].ends_with("dlss"));
         assert_eq!(start.args[2..], ["--execute", "--console", "series-s", "--", "-skipToIIS"].map(String::from));
         cfg.options.insert("upscaler".into(), "dlss".into());
@@ -1102,7 +1324,7 @@ mod tests {
         cfg.experiments.insert("SUSPECT_NV_CORE_THREADS".into(), "nonsense".into());
         cfg.picture = "native-1440p".into();
         let start = plan(&s.0, &cfg, &pc(Arch::Ampere), &Extra::default()).unwrap();
-        assert_eq!(start.env["VICTORY_F10_START"], "upscaler=dlss;frame_generation=2x;frame_generator=dlss", "an RTX 30 generates with FSR in its place");
+        assert_eq!(start.env["VICTORY_F10_START"], "upscaler=dlss;frame_generation=2x", "the generator stays under F10 control");
         assert_eq!((start.env["SUSPECT_RESOLUTION"].as_str(), start.console), ("2560x1440", "series-x"));
         assert!(start.env.contains_key("SUSPECT_NV_FEED_QUEUES") && !start.env.contains_key("SUSPECT_NV_CORE_THREADS"));
     }
@@ -1116,6 +1338,8 @@ mod tests {
         let measured = plan(&s.0, &cfg, &pc(Arch::Ada), &Extra { real_frames: true, ..Extra::default() }).unwrap();
         let rows = &measured.env["VICTORY_F10_START"];
         assert!(rows.contains("motion_blur=off") && rows.ends_with(";!frame_generation=off"), "the last one counts: {rows}");
+        let clean = plan(&s.0, &cfg, &pc(Arch::Ada), &Extra { clean: true, ..Extra::default() }).unwrap();
+        assert!(NO_MODS.iter().all(|(k, v)| clean.env[*k] == *v) && !clean.env.contains_key("SUSPECT_MODS_DIR") && clean.env.contains_key("SUSPECT_NV_FEED_QUEUES"), "without mods, and nothing else");
         let safe = plan(&s.0, &cfg, &pc(Arch::Ada), &Extra { safe: true, ..Extra::default() }).unwrap();
         assert_eq!(safe.env["SUSPECT_ASYNC_COMPUTE"], "0");
         assert!(!safe.env.contains_key("SUSPECT_NV_FEED_QUEUES") && safe.env["VICTORY_F10_START"].contains("!ray_tracing=off"));
@@ -1357,14 +1581,13 @@ mod tests {
         assert!(given_to("SUSPECT_SOMETHING_ELSE", "1.0.0"));
     }
 
-    /// The launcher is shown as v1.2Beta; tools order it as 1.2.0-beta, newer than 1.1.0 and older than 1.2.0.
+    /// Later than every release and beta before it, its own beta included.
     #[test]
     fn the_shown_version_is_the_packages() {
-        assert_eq!((crate::LABEL, crate::VERSION), ("v1.2.0", "1.2.0"));
-        for earlier in ["1.1.0", "1.2.0-beta", "1.2.0-beta.9", "1.2.0-beta.9.1"] {
+        assert_eq!((crate::LABEL, crate::VERSION), ("v2.0.0", "2.0.0"));
+        for earlier in ["1.1.0", "1.2.0", "1.2.1-beta.2.1", "1.2.1", "1.2.0-beta", "1.2.0-beta.9", "1.2.0-beta.9.1", "2.0.0-beta"] {
             assert!(version_key(crate::VERSION) > version_key(earlier));
         }
-        assert!(version_key(crate::VERSION) < version_key("1.2.1"));
     }
 
     /// Engines before 1.1 get the same switches under their former names; 1.1 and later the new ones.
@@ -1375,15 +1598,29 @@ mod tests {
         assert!(names_switches_suspect("1.1.0-beta"));
         assert!(names_switches_suspect("1.1.0"));
         assert!(names_switches_suspect("1.2.0-beta.1"));
-        assert_eq!(former_name("SUSPECT_DSTORAGE_WORKERS"), concat!("BOG", "DY_DSTORAGE_WORKERS"));
-        assert_eq!(former_name("VICTORY_SUSPECT_HOME"), "VICTORY_SUSPECT_HOME");
-        assert_eq!(current_name(concat!("BOG", "DY_NV_HOLD_FREED_VIEWS")), "SUSPECT_NV_HOLD_FREED_VIEWS");
-        assert_eq!(current_name("VODKA_BATCH_DETILE"), "SUSPECT_BATCH_DETILE");
-        assert_eq!(current_name("SUSPECT_SDL"), "SUSPECT_SDL");
-        let old = Start { former_names: true, ..Start::default() };
-        assert_eq!(old.name_for_engine("SUSPECT_GAME_DIR"), concat!("BOG", "DY_GAME_DIR"));
-        assert_eq!(old.name_for_engine("VICTORY_F10_START"), "VICTORY_F10_START");
-        assert_eq!(Start::default().name_for_engine("SUSPECT_GAME_DIR"), "SUSPECT_GAME_DIR");
+        for (saved, now) in [
+            ("OLDER_NV_HOLD_FREED_VIEWS", "SUSPECT_NV_HOLD_FREED_VIEWS"),
+            ("OTHER_BATCH_DETILE", "SUSPECT_BATCH_DETILE"),
+            ("SUSPECT_SDL", "SUSPECT_SDL"),
+            ("VICTORY_F10_START", "VICTORY_F10_START"),
+            ("PLAIN", "PLAIN"),
+        ] {
+            assert_eq!(current_name(saved), now);
+        }
+        // Each is started with the word its own program has.
+        let (s, mut cfg) = ready("former-names");
+        let of = |cfg: &Config| plan(&s.0, cfg, &pc(Arch::Ampere), &Extra::default()).unwrap();
+        cfg.selected = "v1.0.0-alpha.1".into();
+        let unknown = of(&cfg);
+        assert_eq!((unknown.dialect, unknown.name_for_engine("SUSPECT_GAME_DIR").as_str()), (Dialect::Former, "SUSPECT_GAME_DIR"), "it says no word");
+        add_version(&s, "v1.0.1", "OLDER_GAME_DIR OLDER_DATA_DIR OLDER_CACHE_DIR", 300);
+        cfg.selected = "v1.0.1".into();
+        let old = of(&cfg);
+        assert_eq!((old.name_for_engine("SUSPECT_GAME_DIR").as_str(), old.name_for_engine("VICTORY_F10_START").as_str()), ("OLDER_GAME_DIR", "VICTORY_F10_START"));
+        assert!(old.env.contains_key("SUSPECT_GAME_DIR"), "only where it is started");
+        add_version(&s, "v1.2.0", "OLDER_GAME_DIR OLDER_DATA_DIR OLDER_CACHE_DIR", 400);
+        cfg.selected = "v1.2.0".into();
+        assert_eq!(of(&cfg).name_for_engine("SUSPECT_GAME_DIR"), "SUSPECT_GAME_DIR");
     }
 
     /// The preparation key of an engine before 1.1 is the one it had with a launcher before 1.1
@@ -1394,8 +1631,8 @@ mod tests {
             .iter()
             .map(|(k, v)| (format!("{p}{k}"), v.to_string()))
             .collect::<BTreeMap<_, _>>();
-        let before = Start { exe_sha256: "e".repeat(64), console: "series-x", env: env(concat!("BOG", "DY_")), ..Start::default() };
-        let now = Start { former_names: true, env: env("SUSPECT_"), ..before.clone() };
+        let before = Start { exe_sha256: "e".repeat(64), console: "series-x", env: env("OLDER_"), ..Start::default() };
+        let now = Start { dialect: Dialect::Former, former: "OLDER".into(), env: env("SUSPECT_"), ..before.clone() };
         // A launcher before 1.1 hashed its own names with its own list, which named them the old way.
         let mut h = sha2::Sha256::new();
         use sha2::Digest;
@@ -1426,23 +1663,55 @@ mod tests {
         assert_ne!(pack, prepare_key(&start(&[("SUSPECT_GAME_DIR", "G:\\game"), ("SUSPECT_LDS_JOIN", "1")])));
     }
 
-    /// Every switch offered is one the engine reads.
+    /// The switches and the preparation belong to engines that are out: 2.0.0-beta is the last of them, and a
+    /// change of either list would make a player prepare an engine again for nothing.
     #[test]
-    fn should_offer_only_switches_the_engine_has() {
-        let list = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine/scripts/engine-switches.txt");
-        let Ok(list) = std::fs::read_to_string(list) else { return };
-        for k in EXPERIMENTS.iter().map(|e| e.key).chain(["SUSPECT_NV_VRAM_GUARD", "SUSPECT_FRAME_TIMES", "SUSPECT_VRAM_TARGET_PCT", "SUSPECT_KEPT_MIPS_MB", "SUSPECT_INFLATE_CACHE_MB", "SUSPECT_ADAPTER", crate::unlocker::ENV]) {
-            assert!(list.lines().any(|l| l.trim() == k), "{k}");
-        }
+    fn the_lists_of_the_engines_that_are_out_do_not_change() {
+        use sha2::Digest;
+        let sum = |list: Vec<String>| (list.len(), hex::encode(sha2::Sha256::digest(list.join("\n")))[..16].to_string());
+        assert_eq!(sum(TRANSLATION_SWITCHES.iter().map(|s| s.to_string()).collect()), (69, "7a0aa8474e6d18a0".to_string()));
+        assert_eq!(sum(EXPERIMENTS.iter().map(|e| format!("{} {:?} {}", e.key, e.values, e.since)).collect()), (26, "c7bc2c420077827d".to_string()));
     }
 
-    /// The translator switches the preparation follows are the engine's own list, word for word.
+    /// A later engine is started its own way whatever was chosen for the earlier ones, and these as before.
     #[test]
-    fn translation_switches_are_the_engines() {
-        let lib = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine/crates/bogdy-shader/src/lib.rs");
-        let Ok(lib) = std::fs::read_to_string(lib) else { return };
-        let list = lib.split("pub const SWITCHES: &[&str] = &[").nth(1).and_then(|r| r.split("];").next()).expect("SWITCHES");
-        let theirs: Vec<&str> = list.split(',').map(|w| w.trim().trim_matches('"')).filter(|w| !w.is_empty()).collect();
-        assert_eq!(theirs, TRANSLATION_SWITCHES);
+    fn each_engine_is_started_in_its_own_way() {
+        let (s, mut cfg) = ready("dialects");
+        add_version(&s, "v2.0.0-beta", "a", 100);
+        add_version(&s, "v2.0.0-beta.2", "b", 200);
+        cfg.experiments.insert("SUSPECT_NV_FEED_QUEUES".into(), "1".into());
+        cfg.options.insert("upscaler".into(), "fsr".into());
+        let of = |cfg: &Config| plan(&s.0, cfg, &pc(Arch::Ampere), &Extra::default()).unwrap();
+        cfg.selected = "v2.0.0-beta".into();
+        let old = of(&cfg);
+        assert_eq!((old.dialect, old.env["VICTORY_F10_START"].as_str(), old.config.as_os_str().is_empty()), (Dialect::Switches, "upscaler=fsr", true));
+        assert!(!prepared(&old));
+        // Every variable and argument those engines were always given, and no other.
+        let given = [
+            "SUSPECT_CACHE_DIR", "SUSPECT_DATA_DIR", "SUSPECT_DLSS_PATH", "SUSPECT_FSR_PATH", "SUSPECT_GAME_DIR", "SUSPECT_MNK_BINDINGS", "SUSPECT_MODS_DIR",
+            "SUSPECT_NV_FEED_QUEUES", "SUSPECT_NV_VRAM_GUARD", "SUSPECT_STREAMLINE_DIR", "VICTORY_F10_START", "VICTORY_SKIP_INTRO", "VICTORY_ULTRAWIDE",
+        ];
+        assert_eq!(old.env.keys().map(String::as_str).collect::<Vec<_>>(), given);
+        assert_eq!(old.args[2..], ["--execute", "--console", "series-s", "--", "-skipToIIS"].map(String::from));
+        cfg.selected = "v2.0.0-beta.2".into();
+        let new = of(&cfg);
+        assert_eq!((new.dialect, new.console), (Dialect::Toml, "series-x"));
+        assert!(!new.env.keys().any(|k| k.starts_with("VICTORY_") || k == "SUSPECT_NV_FEED_QUEUES" || k == "SUSPECT_NV_VRAM_GUARD"), "{:?}", new.env);
+        assert!(new.args.contains(&"--config".to_string()) && !new.args.contains(&"-skipToIIS".to_string()));
+        assert_ne!(new.cache, old.cache, "their files have the same names and other contents");
+        assert!(prepared(&new), "nothing to prepare");
+        assert!(!s.0.data().exists(), "putting a start together writes nothing");
+        assert_eq!(driver_profile_args(new.dialect), "nv-profile --mb 2048 --heap-only --elevated");
+        assert_eq!(driver_profile_args(old.dialect), "nvprofile");
+    }
+
+    /// Its shaders are inside: the folder for a player's own is not a missing file.
+    #[test]
+    fn a_later_engine_needs_no_folder_of_shaders() {
+        let (s, _) = ready("needed");
+        add_version(&s, "v2.0.0", "b", 200);
+        let lacks = |tag: &str| missing(&s.0.versions().join(tag)).contains(&"shader-replace".to_string());
+        assert!(lacks("v1.0.0-alpha.1") && !lacks("v2.0.0"));
+        assert_eq!(installed(&s.0).iter().map(|i| i.settings.as_str()).collect::<Vec<_>>(), ["suspect.toml", "settings.ini"]);
     }
 }

@@ -189,6 +189,7 @@ pub fn write_with_dump(folder: &Path, parts: &Parts, secrets: &[String], now: u6
     ];
     for (name, path) in runs(&parts.logs_dir).into_iter().chain(parts.files.iter().cloned()) {
         if let Some(text) = end_of(&path) {
+            let text = if name.ends_with(".toml") { crate::redact::plain_toml(&text) } else { text };
             texts.push((name, text));
         }
     }
@@ -265,7 +266,7 @@ pub fn text(launcher: &str, pc: &crate::gpu::Pc, s: Option<&crate::sessions::Ses
 /// What must never leave in a text: the folders of the player and of the game, and the names.
 pub fn secrets(home: &crate::home::Home, game_dir: &str) -> Vec<String> {
     let mut out: Vec<String> = ["USERPROFILE", "LOCALAPPDATA", "APPDATA", "USERNAME", "COMPUTERNAME", "USERDOMAIN"].iter().filter_map(|k| std::env::var(k).ok()).collect();
-    out.extend([home.root.display().to_string(), home.cache().display().to_string(), game_dir.to_string()]);
+    out.extend([home.root.display().to_string(), home.cache().display().to_string(), crate::cachesize::toml_cache_in(&home.root).display().to_string(), game_dir.to_string()]);
     let more: Vec<String> = out.iter().flat_map(|s| [s.replace('\\', "/"), s.replace('\\', "\\\\")]).collect();
     out.extend(more);
     out.retain(|s| s.trim().len() >= 3);
@@ -346,10 +347,34 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// The settings file goes in readable, without the folders and names a value may hold.
+    #[test]
+    fn the_settings_file_goes_in_without_the_players_folders() {
+        use suspect_settings_core::toml::UnifiedDoc;
+        let dir = scratch("toml");
+        let mut doc = UnifiedDoc::new();
+        doc.set("graphics", "upscaler", "fsr");
+        doc.set("suspect", "fps_mode", "on");
+        // "~" is removed at run time: the source holds no text that looks like a real path.
+        for (key, value) in [("SUSPECT_DLSS_PATH", "C~:\\Users\\pepe\\dlss"), ("SUSPECT_XESS_PATH", "\\Users\\pepe\\xess"), ("SUSPECT_LOG_FILE", "D~:/users/pepe/a.log"), ("SUSPECT_X_TOKEN", "abc123")] {
+            doc.set("overrides", key, value.replace('~', "").as_str());
+        }
+        let file = dir.join("suspect.toml");
+        std::fs::write(&file, doc.to_toml()).unwrap();
+        let parts = Parts { summary: String::new(), pc: "{}".into(), config: "{}".into(), logs_dir: dir.join("logs"), files: vec![("suspect.toml".into(), file)], dump: None };
+        let zip = write(&dir.join("out"), &parts, &[], 1).unwrap();
+        let text = read(&zip).into_iter().find(|(n, _)| n == "suspect.toml").unwrap().1;
+        assert!(text.contains("upscaler = \"fsr\"") && text.contains("fps_mode = \"on\"") && text.contains("SUSPECT_DLSS_PATH"), "{text}");
+        for leak in ["pepe", "abc123"] {
+            assert!(!text.contains(leak), "{leak}: {text}");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     fn parts_with(dir: &Path, dump: Option<PathBuf>) -> Parts {
         let logs = dir.join("logs");
         std::fs::create_dir_all(&logs).unwrap();
-        std::fs::write(dir.join("crashes.log"), "unix time 1, process 2\nbogdy: panic on thread x: C~:\\Users\\pepe\\a\n".replace('~', "")).unwrap();
+        std::fs::write(dir.join("crashes.log"), "unix time 1, process 2\nsuspect: panic on thread x: C~:\\Users\\pepe\\a\n".replace('~', "")).unwrap();
         Parts {
             summary: "report".into(),
             pc: "{}".into(),

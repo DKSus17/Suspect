@@ -4,6 +4,12 @@
 
 # Contributing to VIctory Suspect
 
+## Windows 2.0.0
+
+See the [build guide](docs/BUILDING.md) to work on the [engine](engine), [launcher](launcher) and [shared components](shared). Keep changes for the experimental Linux client compatible with the [1.x sources](legacy/1.x). Please omit game files, personal data and signing keys from pull requests.
+
+## Historical 1.x workflow
+
 Search [existing issues](https://github.com/DKSus17/Suspect/issues) first. For help getting started, [join Discord](https://discord.gg/RGYd5zhSEa).
 
 - [Report a bug](https://github.com/DKSus17/Suspect/issues/new?template=01-bug-report.yml) with the launcher and engine versions, operating system, expected behavior and steps to reproduce.

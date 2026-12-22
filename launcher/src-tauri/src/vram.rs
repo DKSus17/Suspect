@@ -4,10 +4,10 @@
 //! only. Anything that would change the picture (texture detail, ray tracing, render scale) is a
 //! suggestion the player applies, never something done behind their back.
 
-use crate::adaptive::{self, Machine, Preference, Tier};
 use crate::gpu::Pc;
 use crate::home::VramChoice;
 use serde::Serialize;
+use suspect_settings_core::adaptive::{self, Machine, Preference, Tier};
 
 /// The class of a card of `vram_mb` in GB (`adaptive.rs`: 4 to 32, a driver's slightly smaller
 /// number allowed for).
@@ -77,6 +77,22 @@ pub struct Suggestion {
     pub tier: u32,
     pub picture: &'static str,
     pub options: Vec<(&'static str, &'static str)>,
+    /// The same for an engine with `suspect.toml`: options by id with their words (`settings.rs`), the console among
+    /// them.
+    pub settings: Vec<(String, &'static str)>,
+}
+
+/// A recommendation as the engines up to 2.0.0-beta name it.
+fn former(key: &'static str, value: &'static str) -> (&'static str, &'static str) {
+    match (key, value) {
+        ("latency_mode", "reflex") => ("reflex", "on"),
+        ("latency_mode", "reflex_boost") => ("reflex", "boost"),
+        ("latency_mode", _) => ("reflex", "off"),
+        ("fg_multiplier", _) => ("frame_generation", value),
+        ("upscaler_mode", "perf") => (key, "performance"),
+        ("upscaler_mode", "ultra-quality") => (key, "ultra quality"),
+        _ => (key, value),
+    }
 }
 
 /// The game menu's Balanced profile for this PC (`adaptive.rs`, the same there and here), and the
@@ -91,19 +107,21 @@ pub fn suggestion(pc: &Pc, output: Option<&str>) -> Suggestion {
     let tier = Tier::effective(card.vram_mb, card.budget_mb).gigabytes();
     let works = |key: &str| match key {
         "ray_tracing" => f.ray_tracing,
-        "reflex" => f.reflex,
-        "frame_generation" => f.frame_generation >= 2,
+        "latency_mode" => f.reflex,
+        "fg_multiplier" => f.frame_generation >= 2,
         _ => true,
     };
-    let options = adaptive::plan(&machine, Preference::Balanced)
+    let advice: Vec<_> = adaptive::plan(&machine, Preference::Balanced)
         .advice
-        .iter()
-        .map(|a| (a.key, if a.key == "upscaler" && !f.dlss { "fsr" } else { a.value }))
-        .filter(|(k, v)| works(k) && crate::options::known(k, v))
+        .into_iter()
+        .filter(|a| works(a.key))
+        .map(|a| if a.key == "upscaler" && !f.dlss { adaptive::Advice { value: "fsr", ..a } } else { a })
         .collect();
     // The larger console profile draws more: for the memory and the speed, not one of them.
     let picture = if tier >= 12 && speed.unwrap_or(3) >= 3 { "series-x" } else { "series-s" };
-    Suggestion { tier, picture, options }
+    let options = advice.iter().map(|a| former(a.key, a.value)).filter(|(k, v)| crate::options::known(k, v)).collect();
+    let settings = advice.iter().map(|a| (format!("{}.{}", a.section, a.key), a.value)).chain([("meta.console".to_string(), picture)]).collect();
+    Suggestion { tier, picture, options, settings }
 }
 
 /// How a session's peak use stands against its budget, in percent: "ok", "tight" (90 and over:
@@ -206,6 +224,21 @@ mod tests {
         let uhd = suggestion(&pc("RTX 3070", 8018, Arch::Ampere), Some("3840x2160"));
         assert_eq!(of(&uhd, "upscaler_mode"), Some("performance"), "by the size chosen here");
         assert_eq!(of(&suggestion(&pc("GTX 1650", 3962, Arch::TuringGtx), None), "upscaler"), Some("fsr"));
+        assert_eq!(of(&mine, "reflex"), Some("on"));
+    }
+
+    /// The same advice in the words of `suspect.toml`: every option and value is one it has.
+    #[test]
+    fn should_suggest_only_what_the_settings_file_takes() {
+        for (name, mb, arch) in [("GTX 1650", 3962, Arch::TuringGtx), ("RTX 3070", 8018, Arch::Ampere), ("RTX 5070 Ti", 16_048, Arch::Blackwell)] {
+            let s = suggestion(&pc(name, mb, arch), None);
+            for (id, value) in &s.settings {
+                let def = crate::settings::find(id).unwrap_or_else(|| panic!("{id}"));
+                assert_eq!(def.value(value).and_then(|v| def.word(&v)).as_deref(), Some(*value), "{id}");
+            }
+            assert_eq!(s.settings.iter().any(|(id, _)| id == "suspect.ray_tracing"), arch.rtx(), "{name}");
+            assert!(s.settings.len() >= s.options.len());
+        }
     }
 
     /// Community case 1: RTX 3060 Laptop 6 GB, 5491 MB used over a budget of 5155 (106%), guard off.

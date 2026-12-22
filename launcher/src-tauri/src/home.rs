@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! VIctory Suspect's own folders (`%LOCALAPPDATA%\VIctorySuspect`) and the launcher's settings file.
 //!
-//! Nothing of another edition is read or written here: the import (`import.rs`) is the only place
-//! that looks at a VIctory Bogdy installation, read-only and when the player asks.
+//! Nothing of another edition is read or written here.
 //!
 //! `VICTORY_SUSPECT_HOME=<absolute folder>` moves everything (tests and benchmark runs with
 //! separate data).
@@ -13,8 +12,12 @@ use std::path::{Path, PathBuf};
 
 pub const FOLDER: &str = "VIctorySuspect";
 pub const ENGINE_EXE: &str = "victory-suspect.exe";
+/// The same engine built for AMD's Zen 5 alone, beside the other in the packages that have it.
+pub const ENGINE_ZEN5: &str = "victory-suspect-znver5.exe";
 pub const GAME_EXE: &str = "game_scarlett_master.exe";
 pub const CACHE_FOLDER: &str = "suspect-cache";
+/// The engines after 2.0.0-beta (`cachesize.rs`).
+pub const TOML_CACHE_FOLDER: &str = "suspect-cache-2";
 
 #[derive(Clone, Debug)]
 pub struct Home {
@@ -54,13 +57,24 @@ impl Home {
     pub fn reports(&self) -> PathBuf {
         self.root.join("reports")
     }
-    /// The mod menu and the player's own mods (`mods.rs`).
+    /// The player's own mods (`mods.rs`).
     pub fn mods(&self) -> PathBuf {
         self.root.join("mods")
     }
     /// The engine's cache: the folder the player chose, else our own.
     pub fn cache(&self) -> PathBuf {
         crate::cachesize::engine_cache_in(&self.root)
+    }
+    /// The cache of the engine chosen ([`crate::engine::chosen`]).
+    pub fn chosen_cache(&self, cfg: &Config) -> PathBuf {
+        let toml = crate::engine::chosen(self, cfg).is_some_and(|i| crate::dialect::of(&i) == crate::dialect::Dialect::Toml);
+        if toml { crate::cachesize::toml_cache_in(&self.root) } else { self.cache() }
+    }
+    /// Where the pictures of the engine chosen are: those up to 2.0.0-beta keep the photo mode's in their data
+    /// folder and are told of no other (`toml_start.rs` names this one to the rest).
+    pub fn screenshots(&self, cfg: &Config) -> PathBuf {
+        let former = crate::engine::chosen(self, cfg).is_some_and(|i| crate::dialect::of(&i) != crate::dialect::Dialect::Toml);
+        if former { self.data().join("screenshots") } else { self.root.join("screenshots") }
     }
     pub fn config_file(&self) -> PathBuf {
         self.launcher().join("config.json")
@@ -131,18 +145,17 @@ pub struct Config {
     pub vram: VramChoice,
     /// Experimental engine switches the player turned on (`engine.rs` EXPERIMENTS).
     pub experiments: BTreeMap<String, String>,
-    /// The player's own MFG Unlocker DLL (`unlocker.rs`), set only through `mfg_unlocker_set`;
+    /// The player's own MFG Unlocker DLL (`unlocker.rs`), set only through `tools::mfg`;
     /// empty: none.
     pub mfg_unlocker: String,
     /// User opt-in only. Never inferred from the GPU, a preset or a previous engine.
     pub fsr4xyz_enabled: bool,
     pub skip_intro: bool,
-    /// Bogdy Menu in the game (`mods.rs`): on for every player from v1.0.1 (the owner's choice),
-    /// who can turn it off on the Mods page.
+    /// The menu in the game (`mods.rs`): on for every player (the owner's choice), who can turn it
+    /// off on the Mods page.
     pub mod_menu: bool,
-    /// The last round of new defaults this file was given ([`DEFAULTS_ROUND`]); VIctory Bogdy's
-    /// launcher keeps the same `defaults_round` in its config. Missing from a saved file means 0,
-    /// not the new file's round.
+    /// The last round of new defaults this file was given ([`DEFAULTS_ROUND`]). Missing from a
+    /// saved file means 0, not the new file's round.
     #[serde(default)]
     pub defaults_round: u32,
     /// Every time between presents to a file of its own: percentiles and lows.
@@ -195,7 +208,7 @@ impl Config {
             Ok(mut c) => {
                 c.picture = crate::options::picture_name(&c.picture).to_string();
                 let round = c.defaults_round;
-                new_defaults(&mut c);
+                new_defaults(home, &mut c);
                 // A file of an earlier launcher is written back at once, renamed switches included
                 // (round 2), so it says what this launcher starts with.
                 if c.defaults_round != round {
@@ -223,11 +236,13 @@ impl Config {
 /// 1 (v1.0.1): the mod menu on, which v1.0.0 wrote down as off for everyone.
 /// 2 (v1.1): the engine switches the player chose, under their new names (`SUSPECT_*`), with
 /// the values chosen.
-pub const DEFAULTS_ROUND: u32 = 2;
+/// 3 (v2.0.0): the switch was about another menu until now. Off stays off, except for a player
+/// who has VISE's in an engine: it would go with the first start.
+pub const DEFAULTS_ROUND: u32 = 3;
 
 /// The new defaults a saved file has not had yet, each round once: a player who turns the mod
 /// menu off afterwards keeps it off.
-fn new_defaults(c: &mut Config) {
+fn new_defaults(home: &Home, c: &mut Config) {
     if c.defaults_round < 1 {
         c.mod_menu = true;
     }
@@ -236,6 +251,9 @@ fn new_defaults(c: &mut Config) {
             .into_iter()
             .map(|(k, v)| (crate::engine::current_name(&k), v))
             .collect();
+    }
+    if c.defaults_round < 3 && !c.mod_menu {
+        c.mod_menu = crate::engine::installed(home).iter().any(|i| crate::community::vise_on(&home.versions().join(&i.tag)));
     }
     c.defaults_round = c.defaults_round.max(DEFAULTS_ROUND);
 }
@@ -313,14 +331,32 @@ mod tests {
     }
 
     #[test]
+    fn a_player_with_vise_keeps_its_menu_whatever_the_earlier_switch_said() {
+        let s = scratch::Scratch::new("defaults-vise");
+        let version = s.0.versions().join("v2.0.0");
+        for dir in [&version, &s.0.launcher()] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(version.join(ENGINE_EXE), "x").unwrap();
+        let earlier = || {
+            std::fs::write(s.0.config_file(), r#"{"mod_menu": false, "defaults_round": 2}"#).unwrap();
+            Config::load(&s.0)
+        };
+        assert_eq!((earlier().mod_menu, earlier().defaults_round), (false, DEFAULTS_ROUND), "off stays off");
+        crate::shared_vise::install(&version).unwrap();
+        let mut c = earlier();
+        assert!(c.mod_menu);
+        c.mod_menu = false;
+        c.save(&s.0).unwrap();
+        assert!(!Config::load(&s.0).mod_menu, "once");
+    }
+
+    #[test]
     fn should_rename_the_saved_switches_once_and_keep_their_values() {
         let s = scratch::Scratch::new("renamed");
         std::fs::create_dir_all(s.0.launcher()).unwrap();
         // A v1.0.1 file (round 1) with the switches its owner chose.
-        let old = concat!("BOG", "DY_");
-        let file = format!(
-            r#"{{"defaults_round": 1, "experiments": {{"{old}DSTORAGE_WORKERS": "4", "{old}NV_HOLD_FREED_VIEWS": "1"}}}}"#
-        );
+        let file = r#"{"defaults_round": 1, "experiments": {"OLDER_DSTORAGE_WORKERS": "4", "OLDER_NV_HOLD_FREED_VIEWS": "1"}}"#;
         std::fs::write(s.0.config_file(), file).unwrap();
         let c = Config::load(&s.0);
         let want: BTreeMap<String, String> = [("SUSPECT_DSTORAGE_WORKERS", "4"), ("SUSPECT_NV_HOLD_FREED_VIEWS", "1")]
@@ -332,6 +368,20 @@ mod tests {
         assert_eq!((saved.experiments, saved.defaults_round), (want.clone(), DEFAULTS_ROUND), "written back at once");
         c.save(&s.0).unwrap();
         assert_eq!(Config::load(&s.0).experiments, want, "saved under the new names, renamed once");
+    }
+
+    #[test]
+    fn should_open_the_pictures_where_the_chosen_engine_puts_them() {
+        let s = scratch::Scratch::new("screenshots");
+        let at = |selected: &str| s.0.screenshots(&Config { selected: selected.into(), ..Config::default() });
+        assert_eq!(at(""), s.0.root.join("screenshots"), "no engine yet");
+        for tag in ["v2.0.0-beta", "v2.0.0"] {
+            let version = s.0.versions().join(tag);
+            std::fs::create_dir_all(&version).unwrap();
+            std::fs::write(version.join(ENGINE_EXE), "x").unwrap();
+        }
+        assert_eq!(at("v2.0.0-beta"), s.0.data().join("screenshots"));
+        assert_eq!(at("v2.0.0"), s.0.root.join("screenshots"));
     }
 
     #[test]

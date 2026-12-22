@@ -1,6 +1,6 @@
 // Side-by-side component updates. The webview supplies only a release tag,
 // never a download address, launch command or executable path.
-use super::{engine, home, nvfiles, selfupdate, update, Answer, Config, Home, VERSION};
+use super::{dialect, engine, home, nvfiles, selfupdate, update, Answer, Config, Home, VERSION};
 use std::path::Path;
 use std::time::Duration;
 
@@ -29,6 +29,7 @@ pub(super) fn offer_pinned(release: &update::Release, installed: &[engine::Insta
         // Different versions may contain the same executable but newer assets.
         i.tag.eq_ignore_ascii_case(&release.tag)
             || engine::version_key(&i.version) >= engine::version_key(&release.version)
+            || dialect::of(i) == dialect::Dialect::Toml && !dialect::later(&release.version)
     })
 }
 
@@ -89,6 +90,8 @@ pub(super) fn restart_same(home: &Home) -> Answer<()> {
 pub(super) fn replace_launcher(home: &Home, r: &update::Release, file: &Path) -> Answer<()> {
     let program = std::env::current_exe().map_err(|e| e.to_string())?;
     let new = selfupdate::new_of(&program);
+    // Left by an update that was cut: with it there, none after it would ever go on.
+    let _ = std::fs::remove_file(&new);
     let mut source = std::fs::File::open(file).map_err(|e| e.to_string())?;
     let mut target = std::fs::OpenOptions::new().write(true).create_new(true)
         .open(&new).map_err(|e| e.to_string())?;

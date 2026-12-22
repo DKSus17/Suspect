@@ -16,7 +16,7 @@ use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-/// `LAUNCHER_PASSED_KEY` of `engine/crates/bogdy-game/src/settings.rs`.
+/// `LAUNCHER_PASSED_KEY` of the engines up to 2.0.0-beta, whose file this is.
 const PASSED: &str = "launcher_passed";
 
 /// A line's key and value (the engine's `settings/file.rs`: comments start with `;` or `#`).
@@ -38,10 +38,9 @@ fn noted(ini: &str) -> impl Iterator<Item = (&str, &str)> {
     said(ini, PASSED).unwrap_or_default().split(',').filter_map(|p| p.split_once('=')).map(|(k, v)| (k.trim(), v.trim())).filter(|(k, _)| !k.is_empty())
 }
 
-/// A row this window lists and holds as the player's choice. `frame_generator` is not one: it
-/// goes with frame generation, without being chosen here.
+/// Every launcher choice, including the independent frame generator.
 fn listed(key: &str) -> bool {
-    options::ROWS.iter().any(|r| r.key == key)
+    key == "picture_mode" || options::ROWS.iter().any(|r| r.key == key)
 }
 
 /// Takes into `cfg` what the game menu changed after it; whether the file noted a row of ours.
@@ -49,6 +48,17 @@ fn adopt(cfg: &mut Config, ini: &str) -> bool {
     let mut noted_here = false;
     for (key, ours) in noted(ini).filter(|(k, _)| listed(k)) {
         noted_here = true;
+        if key == "picture_mode" {
+            if cfg.picture == ours {
+                let mode = said(ini, key).map(options::picture_name).unwrap_or_default();
+                if options::PICTURES.contains(&mode) {
+                    cfg.picture = mode.into();
+                } else if mode == "default" {
+                    cfg.picture.clear();
+                }
+            }
+            continue;
+        }
         // Changed here as well since then: ours is the later one.
         if cfg.options.get(key).is_none_or(|v| v != ours) {
             continue;
@@ -62,9 +72,7 @@ fn adopt(cfg: &mut Config, ini: &str) -> bool {
     noted_here
 }
 
-/// The file with nothing noted but what a start sends without this window holding it as a choice
-/// (`frame_generator`): that note stays, so that the engine keeps the menu's later choice over the
-/// value a start sends (its `without_passed`) instead of taking ours again at every start.
+/// Keep notes for settings not exposed by this launcher.
 fn cleared(ini: &str) -> String {
     let kept: Vec<String> = noted(ini).filter(|(k, _)| !listed(k)).map(|(k, v)| format!("{k}={v}")).collect();
     let note = if kept.is_empty() { "none".to_string() } else { kept.join(", ") };
@@ -100,20 +108,24 @@ fn in_game_of(ini: &str, cfg: &Config) -> InGame {
     if let Some(m) = file_mode {
         values.insert("picture_mode".into(), m.into());
     }
-    let chosen = Some(cfg.picture.as_str()).filter(|p| options::PICTURES.contains(p));
-    let shown = chosen.or(file_mode).unwrap_or_default();
+    let shown = Some(cfg.picture.as_str()).filter(|p| options::PICTURES.contains(p)).or(file_mode).unwrap_or_default();
     match crate::engine::output_size(None, shown, ini) {
         Some((size, _)) => values.insert(options::RESOLUTION.into(), size),
         None => values.remove(options::RESOLUTION),
     };
     // The size apart (`output_size` has it), the profile's values are the ones the game will use.
-    let fresh = chosen.filter(|c| file_mode != Some(options::picture_name(c)));
     let mut profile = Vec::new();
-    for &(key, value) in fresh.map(options::profile_rows).unwrap_or_default().iter().filter(|p| p.0 != options::RESOLUTION) {
+    for &(key, value) in options::profile_rows(fresh_profile(cfg, ini)).iter().filter(|p| p.0 != options::RESOLUTION) {
         values.insert(key.into(), value.into());
         profile.push(key);
     }
     InGame { values, profile }
+}
+
+/// The console profile chosen here that the game's file has not seen yet ("": none).
+pub(crate) fn fresh_profile<'a>(cfg: &'a Config, ini: &str) -> &'a str {
+    let seen = said(ini, "picture_mode").map(options::picture_name);
+    Some(cfg.picture.as_str()).filter(|p| options::PICTURES.contains(p) && seen != Some(options::picture_name(p))).unwrap_or_default()
 }
 
 /// The launcher's settings, with what the game menu changed since the last start. While a game
@@ -144,7 +156,12 @@ fn stable_path(home: &Home) -> PathBuf {
 
 /// When the last stable settings were kept (seconds since 1970), if there are any.
 pub fn stable_since(home: &Home) -> Option<u64> {
-    let at = std::fs::metadata(stable_path(home)).ok().filter(|m| m.is_file() && m.len() > 0)?.modified().ok()?;
+    kept_since(&stable_path(home))
+}
+
+/// The date of a file that says something.
+pub(crate) fn kept_since(path: &Path) -> Option<u64> {
+    let at = std::fs::metadata(path).ok().filter(|m| m.is_file() && m.len() > 0)?.modified().ok()?;
     Some(at.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs())
 }
 
@@ -204,6 +221,22 @@ mod tests {
     fn file(home: &Home, name: &str) -> String {
         std::fs::read_to_string(crate::engine::ini_path(home).with_file_name(name)).unwrap()
     }
+    #[test]
+    fn picture_from_f10_wins_only_over_its_own_launch_choice() {
+        let mut cfg = Config::default();
+        cfg.picture = "series-s".into();
+        let note = "launcher_passed = picture_mode=series-s\npicture_mode = ps5-pro\n";
+        assert!(adopt(&mut cfg, note));
+        assert_eq!(cfg.picture, "ps5-pro");
+        assert!(!cleared(note).contains("picture_mode=series-s"));
+        cfg.picture = "native-1440p".into();
+        assert!(adopt(&mut cfg, note));
+        assert_eq!(cfg.picture, "native-1440p");
+        cfg.picture = "ps5-pro".into();
+        assert!(adopt(&mut cfg, "launcher_passed = picture_mode=ps5-pro\npicture_mode = series-x\n"));
+        assert_eq!(cfg.picture, "series-x");
+    }
+
     fn with(pairs: &[(&str, &str)]) -> Config {
         Config { options: pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), ..Config::default() }
     }
@@ -230,7 +263,7 @@ mod tests {
         let mut cfg = with(&[("upscaler", "dlss"), ("texture_detail", "full"), ("gamma", "15")]);
         let ini = "upscaler = xess\ntexture_detail = default\ngamma = 17\nlauncher_passed = upscaler=dlss, texture_detail=full, gamma=13\n";
         assert!(adopt(&mut cfg, ini));
-        assert_eq!(cfg.options, with(&[("gamma", "15")]).options, "gamma changed here after that start");
+        assert_eq!(cfg.options, with(&[("gamma", "15"), ("upscaler", "xess")]).options, "gamma changed here after that start");
         assert!(!adopt(&mut cfg, "gamma = 17\nlauncher_passed = none\n") && !adopt(&mut cfg, "gamma = 17\n"));
     }
 
@@ -244,20 +277,19 @@ mod tests {
         assert_eq!(cleared(ini).lines().last(), Some("launcher_passed = none"));
     }
 
-    /// `frame_generator` goes with frame generation without being a choice here: the menu's later
-    /// generator stays noted, so the engine keeps it over the one a start sends.
     #[test]
-    fn should_keep_the_menus_frame_generator_over_the_one_a_start_sends() {
+    fn generator_and_multiplier_follow_f10_without_overwriting_newer_launcher_choices() {
         let s = Scratch::new("agree-generator");
-        let mut cfg = with(&[("frame_generation", "2x")]);
-        put(&s.0, "settings.ini", "frame_generator = fsr\nlauncher_passed = frame_generator=dlss\n");
-        assert!(!adopt(&mut cfg, &file(&s.0, "settings.ini")), "nothing of ours to take");
+        let mut cfg = with(&[("frame_generator", "dlss"), ("frame_generation", "2x")]);
+        put(&s.0, "settings.ini", "frame_generator = xess\nlauncher_passed = frame_generator=dlss\n");
         settle(&s.0, &mut cfg).unwrap();
-        assert_eq!(file(&s.0, "settings.ini"), "frame_generator = fsr\nlauncher_passed = frame_generator=dlss\n", "left as it was");
+        assert_eq!(cfg.options["frame_generator"], "xess");
+        assert_eq!(cfg.options["frame_generation"], "2x");
+        assert!(file(&s.0, "settings.ini").contains("launcher_passed = none"));
         put(&s.0, "settings.ini", "frame_generation = 3x\nframe_generator = fsr\nlauncher_passed = frame_generation=2x, frame_generator=dlss\n");
         settle(&s.0, &mut cfg).unwrap();
         assert_eq!(cfg.options["frame_generation"], "3x");
-        assert_eq!(file(&s.0, "settings.ini"), "frame_generation = 3x\nframe_generator = fsr\nlauncher_passed = frame_generator=dlss\n");
+        assert_eq!(cfg.options["frame_generator"], "xess");
     }
 
     #[test]
@@ -280,12 +312,6 @@ mod tests {
         assert_eq!(in_game_of("", &Config::default()).values.len(), 1, "only ultrawide, which is auto");
     }
 
-    #[test]
-    fn should_write_the_line_the_engine_reads() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine/crates/bogdy-game/src/settings.rs");
-        let engine = std::fs::read_to_string(path).unwrap();
-        assert!(engine.contains(&format!("LAUNCHER_PASSED_KEY: &str = \"{PASSED}\"")));
-    }
 
     #[test]
     fn should_go_back_to_the_stable_settings_and_keep_the_former_ones() {

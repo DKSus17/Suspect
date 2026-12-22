@@ -9,14 +9,14 @@
   "theme_color": "#090b0d",
   "icons": [
     {
-      "src": "assets/icon-192.png",
-      "sizes": "192x192",
+      "src": "assets/logo-mark.png",
+      "sizes": "1024x1024",
       "type": "image/png"
     },
     {
-      "src": "assets/icon-512.png",
-      "sizes": "512x512",
-      "type": "image/png"
+      "src": "assets/v2/suspect.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
     }
   ]
 }

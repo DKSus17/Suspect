@@ -4,36 +4,37 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#090b0d">
-  <title>VIctory Suspect — Downloads &amp; settings for NVIDIA GPUs</title>
+  <title>VIctory Suspect 2.0.0 — Downloads &amp; settings for NVIDIA GPUs</title>
   <meta name="description" content="Download VIctory Suspect for NVIDIA GPUs. Explore the 2.0.0 engine, Beer RR and the redesigned F10 menu. Download the launcher and engine ZIP.">
   <link rel="canonical" href="https://dksus17.github.io/Suspect/">
   <meta property="og:url" content="https://dksus17.github.io/Suspect/">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="VIctory Suspect — NVIDIA Edition">
-  <meta property="og:description" content="A launcher and engine for NVIDIA GPUs on Windows and Linux. Get the latest release, setup guide and benchmarks.">
-  <meta property="og:image" content="https://dksus17.github.io/Suspect/assets/social.png">
-  <meta property="og:image:width" content="1280">
-  <meta property="og:image:height" content="640">
-  <meta property="og:image:alt" content="VIctory Suspect — NVIDIA Edition, launcher and engine for Windows and Linux">
+  <meta property="og:title" content="VIctory Suspect 2.0.0 — NVIDIA Edition">
+  <meta property="og:description" content="Explore VIctory Suspect 2.0.0 for Windows. Get the NVIDIA engine, launcher and installation guide.">
+  <meta property="og:image" content="https://dksus17.github.io/Suspect/assets/v2/suspect.png">
+  <meta property="og:image:width" content="1360">
+  <meta property="og:image:height" content="480">
+  <meta property="og:image:alt" content="SUSPECT wordmark and green S logo">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:site" content="@DKSuspect">
-  <meta name="twitter:image" content="https://dksus17.github.io/Suspect/assets/social.png">
-  <link rel="icon" type="image/png" sizes="16x16" href="assets/icon-16.png">
-  <link rel="icon" type="image/png" sizes="32x32" href="assets/icon-32.png">
-  <link rel="apple-touch-icon" sizes="180x180" href="assets/icon-180.png">
+  <meta name="twitter:image" content="https://dksus17.github.io/Suspect/assets/v2/suspect.png">
+  <link rel="icon" href="favicon.ico" sizes="any">
+  <link rel="icon" href="assets/v2/suspect.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="assets/logo-mark.png">
   <link rel="manifest" href="manifest.webmanifest">
   <meta property="og:site_name" content="VIctory Suspect">
-  <meta name="twitter:title" content="VIctory Suspect — NVIDIA Edition">
-  <meta name="twitter:description" content="Get the launcher, find graphics settings for your GPU and compare measured results.">
+  <meta name="twitter:title" content="VIctory Suspect 2.0.0 — NVIDIA Edition">
+  <meta name="twitter:description" content="Explore the NVIDIA engine, Beer RR, VISE and the new Windows launcher in VIctory Suspect 2.0.0.">
   <script type="application/ld+json">
 {
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
   "name": "VIctory Suspect",
   "applicationCategory": "UtilitiesApplication",
-  "operatingSystem": "Windows, Linux",
+  "operatingSystem": "Windows x64",
+  "softwareVersion": "2.0.0",
   "url": "https://dksus17.github.io/Suspect/",
-  "image": "https://dksus17.github.io/Suspect/assets/social.png",
+  "image": "https://dksus17.github.io/Suspect/assets/v2/suspect.png",
   "downloadUrl": "https://github.com/DKSus17/Suspect/releases/latest/download/VIctory-Suspect-Launcher.exe",
   "license": "https://github.com/DKSus17/Suspect/blob/main/LICENSE",
   "sameAs": [
@@ -135,7 +136,7 @@
       <div class="upgrade-downloads">
         <div class="upgrade-label">PGO · Earlier 2.0.0 build</div>
         <h3><b>27.1 FPS</b> <span>With gameplay profiles<br>26.1 FPS without PGO</span></h3>
-        <p>One run per build on a Ryzen 5 5600X and RTX 3070 at 1080p with DLSS and Frame Generation off. The comparison below with other engines covers v1.2.0.</p>
+        <p>One run per build on a Ryzen 5 5600X and RTX 3070 at 1080p with DLSS enabled and Frame Generation disabled. The comparison below with other engines covers v1.2.0.</p>
         <a class="text-link" href="#downloads">Browse downloads →</a>
       </div>
     </div>
@@ -208,7 +209,7 @@
   </section>
   <section class="wrap section" id="launcher" aria-labelledby="tour-title">
     <div class="section-top">
-      <div><div class="eyebrow">Archive · v1.2.0 interface</div><h2 id="tour-title">Inside the 1.2.0 launcher</h2></div>
+      <div><div class="eyebrow">Windows · Sample data</div><h2 id="tour-title">Inside the 2.0.0 launcher</h2></div>
       <div class="controls">
         <button class="btn secondary demo-button" id="start-demo"><svg class="icon " aria-hidden="true" focusable="false"><use href="#i-monitor"/></svg>Try demo</button>
         <span class="counter"><b id="slide-num">01</b> / 07</span>
@@ -218,20 +219,20 @@
     </div>
     <div class="tour">
       <div class="choices" role="group" aria-label="Launcher screenshots">
-        <button class="choice" data-image="assets/launcher.webp" aria-pressed="true"><span class="mono">01</span><span><strong>Play</strong><small>Check the active engine and shader status before you start.</small></span></button>
-        <button class="choice" data-image="assets/graphics.webp" aria-pressed="false"><span class="mono">02</span><span><strong>Graphics</strong><small>Pick a profile and adjust resolution, upscaling and ray tracing.</small></span></button>
-        <button class="choice" data-image="assets/nvidia.webp" aria-pressed="false"><span class="mono">03</span><span><strong>NVIDIA</strong><small>Check the files needed for DLSS, Reflex and frame generation.</small></span></button>
-        <button class="choice" data-image="assets/performance.webp" aria-pressed="false"><span class="mono">04</span><span><strong>Performance</strong><small>Choose a frame limit, vertical sync and graphics memory settings.</small></span></button>
-        <button class="choice" data-image="assets/mods.webp" aria-pressed="false"><span class="mono">05</span><span><strong>Mods</strong><small>Manage the included story mode menu and review installed mods.</small></span></button>
-        <button class="choice" data-image="assets/versions.webp" aria-pressed="false"><span class="mono">06</span><span><strong>Versions</strong><small>Update the launcher or engine, or add a full engine ZIP.</small></span></button>
-        <button class="choice" data-image="assets/settings.webp" aria-pressed="false"><span class="mono">07</span><span><strong>Settings</strong><small>Choose a language, select your game folder and create a shortcut.</small></span></button>
+        <button class="choice" data-image="assets/v2/play.png" aria-pressed="true"><span class="mono">01</span><span><strong>Play</strong><small>Check the active engine and launch options.</small></span></button>
+        <button class="choice" data-image="assets/v2/graphics.png" aria-pressed="false"><span class="mono">02</span><span><strong>Graphics</strong><small>Choose a picture mode, texture detail and ray tracing preset.</small></span></button>
+        <button class="choice" data-image="assets/v2/nvidia.png" aria-pressed="false"><span class="mono">03</span><span><strong>NVIDIA</strong><small>Choose your upscaler, latency mode and frame generation multiplier.</small></span></button>
+        <button class="choice" data-image="assets/v2/performance.png" aria-pressed="false"><span class="mono">04</span><span><strong>Performance</strong><small>Tune draw distance, crowd density, traffic and the VRAM limit.</small></span></button>
+        <button class="choice" data-image="assets/v2/mods.png" aria-pressed="false"><span class="mono">05</span><span><strong>Mods</strong><small>Manage the story mode menu, radio and emotes.</small></span></button>
+        <button class="choice" data-image="assets/v2/versions.png" aria-pressed="false"><span class="mono">06</span><span><strong>Versions</strong><small>Update the launcher or engine, or add a full engine ZIP.</small></span></button>
+        <button class="choice" data-image="assets/v2/settings.png" aria-pressed="false"><span class="mono">07</span><span><strong>Settings</strong><small>Choose a language, select your game folder and manage presets.</small></span></button>
       </div>
       <div class="preview">
         <button id="expand" aria-label="Open screenshot at full size">
-          <img id="shot" width="1180" height="830" src="assets/launcher.webp" alt="Play screen in the VIctory Suspect launcher" loading="lazy">
+          <img id="shot" width="1280" height="840" src="assets/v2/play.png" alt="Play screen in the VIctory Suspect launcher" loading="lazy">
           <span><svg class="icon " aria-hidden="true" focusable="false"><use href="#i-expand"/></svg></span>
         </button>
-        <p id="caption" aria-live="polite">Play · v1.2.0 launcher · Sample data</p>
+        <p id="caption" aria-live="polite">Play · v2.0.0 launcher · Sample data</p>
       </div>
     </div>
   </section>
@@ -429,7 +430,7 @@
         <button id="refresh" class="under" hidden>Refresh GitHub counters</button>
       </div>
       <p class="fine" id="count-status" role="status"></p>
-      <p class="fine install-help">Start with the <strong>Windows launcher</strong>. For manual installation, choose the <strong>full engine ZIP</strong> under the same release and add it in Versions.</p>
+      <p class="fine install-help">Start with the <strong>Windows launcher</strong>. For manual installation, choose the <strong>engine ZIP</strong> under the same release and add it in Versions.</p>
       <div id="catalog"><a class="text-link" href="https://github.com/DKSus17/Suspect/releases/latest">Latest files on GitHub <svg class="icon " aria-hidden="true" focusable="false"><use href="#i-external"/></svg></a></div>
       <p class="fine">Windows may warn you about unsigned files. <a href="https://github.com/DKSus17/Suspect/blob/main/docs/INSTALLATION.md#choose-your-download">Check the SHA-256</a> before running a download. Linux users should read the <a data-setup="linux" href="https://github.com/DKSus17/Suspect/blob/main/docs/INSTALLATION.md#linux">setup notes</a>.</p>
     </div>
@@ -518,7 +519,7 @@
           <li><span class="flag">Open</span> Road textures and frame pacing can vary with CPU load and the route you take.</li>
           <li><span class="flag">Untested</span> Multi Frame Generation at 3× or higher has not been tested by the team.</li>
           <li><span class="flag">Review needed</span> Please report awkward wording in your language and include the screen where it appears.</li>
-          <li><span class="flag">Unsigned</span> The executables are unsigned. Windows may show a warning when you open them.</li>
+          <li><span class="flag">Unsigned</span> The signed update list is separate from Windows code signing. The executables are unsigned. Windows may show a warning when you open them.</li>
         </ul>
         <div class="files"><a href="https://github.com/DKSus17/Suspect/blob/main/docs/TROUBLESHOOTING.md">Troubleshooting <svg class="icon " aria-hidden="true" focusable="false"><use href="#i-external"/></svg></a><a href="https://github.com/DKSus17/Suspect/issues/new/choose">Report an issue <svg class="icon " aria-hidden="true" focusable="false"><use href="#i-external"/></svg></a></div>
       </div>
@@ -605,21 +606,21 @@
       <p>Use your own copy of game version 1.0.2.1, 64-bit Windows 10 or 11, an x86-64-v3 CPU, a GTX 16 series or RTX GPU and about 10 GB free on the cache drive.</p>
       <ol>
         <li>Open the <a href="https://github.com/DKSus17/Suspect/releases/latest/download/VIctory-Suspect-Launcher.exe">launcher</a> in its own folder. Choose <strong>Settings → Game folder</strong> and select the directory containing <code>game_scarlett_master.exe</code>.</li>
-        <li>Choose <strong>Versions → Download engine</strong>. For manual installation, select <strong>Add local ZIP</strong> and choose the <a data-latest-engine href="https://github.com/DKSus17/Suspect/releases/latest">full engine ZIP</a> without extracting it.</li>
-        <li>For DLSS and Reflex, import the <a href="https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16">Streamline SDK v2.14.16 ZIP</a> in <strong>NVIDIA Settings → NVIDIA’s files</strong>.</li>
-        <li>Choose a starting profile in <strong>Graphics</strong>, apply it and press <strong>Play</strong>. Let the first shader preparation finish.</li>
+        <li>Choose <strong>Library → Versions → Download engine</strong>. Confirm that 2.0.0 says <strong>In use</strong>. For manual installation, select <strong>Add local ZIP</strong> and choose the <a data-latest-engine href="https://github.com/DKSus17/Suspect/releases/latest">engine ZIP</a> without extracting it.</li>
+        <li>For DLSS and Reflex, import the <a href="https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16">Streamline SDK v2.14.16 ZIP</a> in <strong>Graphics → NVIDIA settings → Advanced settings → NVIDIA’s files</strong>.</li>
+        <li>Choose a starting profile in <strong>Graphics</strong>, apply it and press <strong>Play</strong>. Allow 30 minutes or more for the first shader preparation.</li>
       </ol>
     </div>
     <div id="linux" hidden>
-      <p>The Windows engine runs through Proton. Linux support is experimental. Check the <a href="https://github.com/DKSus17/Suspect/blob/main/docs/INSTALLATION.md#linux">Linux setup guide</a> before you install.</p>
-      <p>For a manual engine install, open <strong>Versions → Add local ZIP</strong> and choose the <a data-latest-engine href="https://github.com/DKSus17/Suspect/releases/latest">full engine ZIP</a> for your release.</p>
+      <p>The Linux client remains experimental on 1.x. Windows 2.0.0 has not been validated with this client. Check the <a href="https://github.com/DKSus17/Suspect/blob/main/docs/INSTALLATION.md#linux">Linux setup guide</a> before you install.</p>
+      <p>For a manual install, open <strong>Versions → Add local ZIP</strong> and choose a compatible engine from the <a href="#downloads">release archive</a>.</p>
       <p>Need help? <a href="https://github.com/DKSus17/Suspect/issues/new?template=01-bug-report.yml">Report your setup</a> with your distribution, GPU driver, compatibility layer and version.</p>
     </div>
     <div id="upgrade" hidden>
       <p>In v1.2.0, update the launcher first. After it restarts, select v2.0.0 in <strong>Library → Versions</strong> and check for <strong>In use</strong>. Recheck your custom keys in F10.</p>
       <p>For an earlier version, close the launcher, replace its executable with the <a href="https://github.com/DKSus17/Suspect/releases/latest/download/VIctory-Suspect-Launcher.exe">latest launcher</a> and select your engine in Versions. Keep your existing data folder. You can switch back to another installed engine at any time.</p>
     </div>
-    <p class="notice">The executables are unsigned. Windows may show a warning. <a href="https://github.com/DKSus17/Suspect/blob/main/docs/INSTALLATION.md#choose-your-download">Verify your download</a> before running it.</p>
+    <p class="notice">The signed update list is separate from Windows code signing. The executables are unsigned. Windows may show a warning. <a href="https://github.com/DKSus17/Suspect/blob/main/docs/INSTALLATION.md#choose-your-download">Verify your download</a> before running it.</p>
     <a class="text-link" href="https://github.com/DKSus17/Suspect/blob/main/docs/INSTALLATION.md">Detailed installation guide <svg class="icon " aria-hidden="true" focusable="false"><use href="#i-external"/></svg></a>
   </div>
 </dialog>

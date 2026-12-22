@@ -1,8 +1,11 @@
 blank_issues_enabled: true
 contact_links:
   - name: Join the Discord community
-    url: https://discord.gg/RGYd5zhSEa
+    url: https://discord.gg/fN5pAaDZgJ
     about: Ask setup questions and compare configurations with other players.
+  - name: Join the Fluxer community
+    url: https://fluxer.gg/JFDI8D1K
+    about: Join the SUSPECT community on Fluxer.
   - name: Report a security vulnerability privately
     url: https://github.com/DKSus17/Suspect/security/advisories/new
     about: Send sensitive security reports directly to the maintainers.

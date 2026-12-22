@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The launcher's icon (window, taskbar, program file) is branding/victory-suspect.ico, copied to
-// icons/icon.ico where Tauri looks for it. The mod menu is not built into the program: it comes in the
-// engine package (src/mods.rs).
+// icons/icon.ico where Tauri looks for it.
 
 fn main() {
     let logo = std::path::Path::new("..").join("branding").join("victory-suspect.ico");

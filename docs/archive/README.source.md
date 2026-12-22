@@ -50,7 +50,7 @@ pwsh -ExecutionPolicy Bypass -File scripts\build-launcher.ps1 -NoMenu
 ```
 
 The engine goes to `build\engine` and the launcher to `dist\launcher`. `-NoMenu` leaves the mod menu out; to bring it, first
-run `scripts\build-menu.ps1` ([menu/README.md](../../menu/README.md)).
+run `scripts\build-menu.ps1` ([menu/README.md](../../legacy/1.x/menu/README.md)).
 
 To make the engine's ZIP, which the launcher installs:
 

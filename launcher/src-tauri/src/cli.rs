@@ -3,9 +3,13 @@
 //! (or goes to `--out <file>`) and ends with 0 when it worked.
 //!
 //! - `--gpu`: this PC's facts and the memory class.
-//! - `--play [--safe] [--set SUSPECT_X=1]... [--label text] [--real-frames]`: one run; waits for it.
+//! - `--play [--safe] [--no-mods] [--set SUSPECT_X=1]... [--label text] [--real-frames]`: one run; waits for it.
 //!   Without a console (a desktop shortcut, Steam's launch options) see [`quick`].
 //! - `--prepare`: the preparation alone.
+//! - `--plan [--safe] [--no-mods] [--set SUSPECT_X=1]...`: the program, arguments and variables of the next start, without
+//!   starting anything.
+//! - `--settings [--option section.key=word]...`: the options of an engine with `suspect.toml`, after changing the
+//!   ones named (an empty word: back to the default).
 //! - `--bench <id>`: the next run of a plan; `--bench-new <plan.json> [--rounds n]`: makes one.
 //! - `--analyze <log> [--frames <file>]`: a log's numbers.
 //! - `--add-engine <zip or folder>`: adds a local build.
@@ -23,6 +27,7 @@ struct Asked {
     command: String,
     value: String,
     safe: bool,
+    clean: bool,
     dump: bool,
     real_frames: bool,
     label: String,
@@ -30,13 +35,14 @@ struct Asked {
     frames: Option<PathBuf>,
     out: Option<PathBuf>,
     set: Vec<(String, String)>,
+    options: Vec<(String, String)>,
 }
 
 /// `None`: no command, the window opens.
 fn parse(args: &[String]) -> Option<Result<Asked, String>> {
     let first = args.first()?;
     let takes = ["--bench", "--bench-new", "--analyze", "--add-engine", "--add-nvidia"].contains(&first.as_str());
-    if !takes && !["--gpu", "--play", "--prepare", "--report", "--get-engine", "--version"].contains(&first.as_str()) {
+    if !takes && !["--gpu", "--play", "--prepare", "--plan", "--settings", "--report", "--get-engine", "--version"].contains(&first.as_str()) {
         return None;
     }
     let mut a = Asked { command: first[2..].into(), rounds: 1, ..Asked::default() };
@@ -49,6 +55,7 @@ fn parse(args: &[String]) -> Option<Result<Asked, String>> {
             let mut value = || rest.next().cloned().ok_or_else(|| format!("{word} needs a value"));
             match word.as_str() {
                 "--safe" => a.safe = true,
+                "--no-mods" => a.clean = true,
                 "--dump" => a.dump = true,
                 "--real-frames" => a.real_frames = true,
                 "--label" => a.label = value()?,
@@ -59,6 +66,11 @@ fn parse(args: &[String]) -> Option<Result<Asked, String>> {
                     let v = value()?;
                     let (k, v) = v.split_once('=').filter(|(k, _)| k.starts_with("SUSPECT_")).ok_or("--set needs SUSPECT_NAME=value")?;
                     a.set.push((k.into(), v.into()));
+                }
+                "--option" => {
+                    let v = value()?;
+                    let (id, word) = v.split_once('=').filter(|(id, _)| id.contains('.')).ok_or("--option needs section.key=word")?;
+                    a.options.push((id.into(), word.into()));
                 }
                 other => return Err(format!("unknown: {other}")),
             }
@@ -84,7 +96,7 @@ fn act(a: &Asked) -> Result<Value, String> {
             Ok(json!({ "tier": crate::vram::tier(c.vram_mb), "effective_tier": crate::vram::effective_tier(c.vram_mb, c.budget_mb), "pc": pc }))
         }
         "play" => {
-            let extra = Extra { safe: a.safe, real_frames: a.real_frames, label: a.label.clone(), set: a.set.iter().cloned().collect(), ..Extra::default() };
+            let extra = Extra { safe: a.safe, clean: a.clean, real_frames: a.real_frames, label: a.label.clone(), set: a.set.iter().cloned().collect(), ..Extra::default() };
             value(crate::run_once(&home, &cfg, &extra, &say)?)
         }
         "prepare" => {
@@ -92,6 +104,16 @@ fn act(a: &Asked) -> Result<Value, String> {
             let start = crate::planned(&home, &cfg, &crate::pc(true), &extra)?;
             engine::prepare(&home, &start, &say)?;
             Ok(json!({ "prepared": true }))
+        }
+        "plan" => {
+            let extra = Extra { safe: a.safe, clean: a.clean, real_frames: a.real_frames, set: a.set.iter().cloned().collect(), ..Extra::default() };
+            let start = engine::plan(&home, &cfg, &crate::pc(true), &extra)?;
+            let env: std::collections::BTreeMap<String, &String> = start.env.iter().map(|(k, v)| (start.name_for_engine(k), v)).collect();
+            Ok(json!({ "exe": start.exe, "args": start.args, "env": env, "settings_file": start.dialect.settings(), "settings": start.settings }))
+        }
+        "settings" => {
+            let changes: Vec<crate::settings::Change> = a.options.iter().map(|(id, word)| crate::settings::Change { id: id.clone(), value: Some(word.clone()).filter(|w| !w.is_empty()) }).collect();
+            serde_json::to_value(crate::settings_do(|home| crate::settings::change(home, &changes))?).map_err(|e| e.to_string())
         }
         "bench" => value(crate::run_bench(&home, &cfg, a.value.parse().map_err(|_| "a plan's number")?, &say)?),
         "bench-new" => {
@@ -155,7 +177,7 @@ fn quick(asked: Result<Asked, String>) -> Option<Result<Value, String>> {
         Ok(a) => a,
         Err(e) => return crate::quick_window(e),
     };
-    let extra = Extra { safe: a.safe, real_frames: a.real_frames, label: a.label.clone(), set: a.set.iter().cloned().collect(), ..Extra::default() };
+    let extra = Extra { safe: a.safe, clean: a.clean, real_frames: a.real_frames, label: a.label.clone(), set: a.set.iter().cloned().collect(), ..Extra::default() };
     let ran = std::cell::Cell::new(false);
     let say = |p: Progress| ran.set(ran.get() || p.state == "running");
     let result = Home::find().and_then(|home| {
@@ -221,6 +243,9 @@ mod tests {
         assert!(of("--bench").unwrap().is_err());
         assert_eq!(of("--bench 12").unwrap().unwrap().value, "12");
         assert!(of("--add-nvidia").unwrap().is_err());
+        let s = of("--settings --option graphics.upscaler=fsr --option suspect.fps_mode=").unwrap().unwrap();
+        assert_eq!(s.options, [("graphics.upscaler".to_string(), "fsr".to_string()), ("suspect.fps_mode".to_string(), String::new())]);
+        assert!(of("--settings --option upscaler=fsr").unwrap().is_err() && of("--plan --safe").unwrap().unwrap().safe && of("--plan --no-mods").unwrap().unwrap().clean);
         assert_eq!(of("--add-nvidia D:/sdk").unwrap().unwrap().command, "add-nvidia");
     }
 }

@@ -89,16 +89,17 @@ flag.touch()
             self.assertEqual(run.call_count, 1)
 
     def test_only_loader_runs_serially_and_both_suites_are_required(self):
-        with patch.object(engine_tests, "run_tests", side_effect=[(0, []), (101, LOG)]) as run:
+        with patch.object(engine_tests, "run_tests", side_effect=[(0, []), (0, [])]) as run:
             self.assertEqual(engine_tests.main(), 0)
             first, second = [call.args[0] for call in run.call_args_list]
-            self.assertEqual(first, runner.CARGO + ["-p", "bogdy-loader", "--", "--test-threads=1"])
-            self.assertEqual(second, runner.CARGO + ["--workspace", "--exclude", "bogdy-loader"])
+            self.assertEqual(first, runner.CARGO + ["-p", "suspect-loader", "--", "--test-threads=1"])
+            self.assertEqual(second, runner.CARGO + ["--workspace", "--exclude", "suspect-loader"])
             self.assertIn("--locked", runner.CARGO)
             self.assertIn("--no-fail-fast", runner.CARGO)
         for results, expected in (([(124, []), (101, LOG)], 124),
                                   ([(101, LOG), (0, [])], 101),
                                   ([(0, []), (124, LOG)], 124),
+                                  ([(0, []), (101, LOG)], 101),
                                   ([(0, []), (101, LOG[:-1])], 101)):
             with patch.object(engine_tests, "run_tests", side_effect=results) as run:
                 self.assertEqual(engine_tests.main(), expected)

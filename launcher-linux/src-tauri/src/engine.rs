@@ -1776,7 +1776,7 @@ mod tests {
     /// Every switch offered is one the engine reads.
     #[test]
     fn should_offer_only_switches_the_engine_has() {
-        let list = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine/scripts/engine-switches.txt");
+        let list = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../legacy/1.x/engine/scripts/engine-switches.txt");
         let Ok(list) = std::fs::read_to_string(list) else { return };
         for k in EXPERIMENTS.iter().map(|e| e.key).chain(["SUSPECT_NV_VRAM_GUARD", "SUSPECT_FRAME_TIMES", "SUSPECT_VRAM_TARGET_PCT", "SUSPECT_KEPT_MIPS_MB", "SUSPECT_INFLATE_CACHE_MB", "SUSPECT_ADAPTER", crate::unlocker::ENV]) {
             assert!(list.lines().any(|l| l.trim() == k), "{k}");
@@ -1786,7 +1786,7 @@ mod tests {
     /// The translator switches the preparation follows are the engine's own list, word for word.
     #[test]
     fn translation_switches_are_the_engines() {
-        let lib = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine/crates/bogdy-shader/src/lib.rs");
+        let lib = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../legacy/1.x/engine/crates/bogdy-shader/src/lib.rs");
         let Ok(lib) = std::fs::read_to_string(lib) else { return };
         let list = lib.split("pub const SWITCHES: &[&str] = &[").nth(1).and_then(|r| r.split("];").next()).expect("SWITCHES");
         let theirs: Vec<&str> = list.split(',').map(|w| w.trim().trim_matches('"')).filter(|w| !w.is_empty()).collect();

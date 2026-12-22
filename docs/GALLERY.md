@@ -1,5 +1,23 @@
 **Windows v2.0.0** · [Setup](v2.0.0/release/README.txt) · [Changes](v2.0.0/release/notes.md) · [Español](v2.0.0/release/notas.md)
 
+# Windows launcher 2.0.0
+
+Preview with sample data. The hardware, session and FPS values are examples.
+Vista previa con datos de ejemplo. El equipo, la sesión y los FPS son ilustrativos.
+
+| English | Español |
+| --- | --- |
+| [![Play](media/v2.0.0/play.png)](media/v2.0.0/play.png) | [![Jugar](media/v2.0.0/play-es.png)](media/v2.0.0/play-es.png) |
+| [![Graphics](media/v2.0.0/graphics.png)](media/v2.0.0/graphics.png) | [![Gráficos](media/v2.0.0/graphics-es.png)](media/v2.0.0/graphics-es.png) |
+| [![NVIDIA](media/v2.0.0/nvidia.png)](media/v2.0.0/nvidia.png) | [![NVIDIA](media/v2.0.0/nvidia-es.png)](media/v2.0.0/nvidia-es.png) |
+| [![Performance](media/v2.0.0/performance.png)](media/v2.0.0/performance.png) | [![Rendimiento](media/v2.0.0/performance-es.png)](media/v2.0.0/performance-es.png) |
+| [![Mods](media/v2.0.0/mods.png)](media/v2.0.0/mods.png) | [![Mods](media/v2.0.0/mods-es.png)](media/v2.0.0/mods-es.png) |
+| [![Versions](media/v2.0.0/versions.png)](media/v2.0.0/versions.png) | [![Versiones](media/v2.0.0/versions-es.png)](media/v2.0.0/versions-es.png) |
+| [![Settings](media/v2.0.0/settings.png)](media/v2.0.0/settings.png) | [![Ajustes](media/v2.0.0/settings-es.png)](media/v2.0.0/settings-es.png) |
+| [![Storage](media/v2.0.0/storage.png)](media/v2.0.0/storage.png) | [![Almacenamiento](media/v2.0.0/storage-es.png)](media/v2.0.0/storage-es.png) |
+
+## Archive
+
 The screenshots below show the 1.2.0 launcher. For 2.0.0, use the [new controls and setup guide](v2.0.0/release/notes.md).
 
 ---

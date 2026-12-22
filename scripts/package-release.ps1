@@ -1,15 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # The files of a release page: the launcher, the engine's ZIP as it was packaged (the launcher downloads it
-# from that page), the guide in Spanish and English, the licences, the source of those very programs and of
-# the mod menu in the engine package (GPL-3.0, section 6), and their SHA-256. Nothing of NVIDIA nor of the
-# game. It publishes nothing: it writes dist\<folder>\<name>.
+# from that page), the guide in Spanish and English, the licences, the source of those very programs
+# (GPL-3.0, section 6), and their SHA-256. Nothing of NVIDIA nor of the game. It publishes nothing: it writes dist\<folder>\<name>.
 param(
     # dist\engine\v<version>, as package-engine.ps1 leaves it.
     [Parameter(Mandatory)][string]$Engine,
     # The folder build-launcher.ps1 wrote.
     [Parameter(Mandatory)][string]$Launcher,
-    # The folder build-menu.ps1 wrote (dist\menu by default): the source of the engine package's mod menu.
-    [string]$MenuFolder,
     # The folder with LEEME.txt and README.txt.
     [Parameter(Mandatory)][string]$Guide,
     # Licences of the libraries compiled into the two programs (crate-licenses.py writes them).
@@ -40,7 +37,7 @@ $launcherInfo = Get-Content -LiteralPath (Join-Path $Launcher 'build-info.json')
 # The source given is the source of these programs: only texts may differ from what each was built from.
 foreach ($part in @(
         @{ Name = 'engine'; Info = $info; Paths = 'engine', 'scripts/build-engine.ps1', ':(exclude,glob)engine/**/*.md', ':(exclude)engine/packaging/licenses' }
-        @{ Name = 'launcher'; Info = $launcherInfo; Paths = 'launcher', 'scripts/build-launcher.ps1', ':(exclude)launcher/ui-preview' })) {
+        @{ Name = 'launcher'; Info = $launcherInfo; Paths = 'launcher', 'shared', 'engine/crates/suspect-settings-core', 'scripts/build-launcher.ps1', ':(exclude)launcher/ui-preview' })) {
     if ($part.Info.dirty) { throw "The $($part.Name) was built from uncommitted changes: its source cannot be given" }
     & git -C $repo diff --quiet $part.Info.commit $Commit -- @($part.Paths)
     if ($LASTEXITCODE) { throw "The $($part.Name)'s source at $Commit is not the one it was built from ($($part.Info.commit))" }
@@ -48,26 +45,9 @@ foreach ($part in @(
 
 # The engine the launcher downloads is this one.
 $wanted = & git -C $repo show "$($launcherInfo.commit):launcher/src-tauri/engine-release.json" | ConvertFrom-Json
-$engineZip = Join-Path $Engine "VIctory-Suspect-v$($info.version).zip"
+$engineZip = Join-Path $Engine "VIctory-Suspect-Engine-$($info.version).zip"
 if (!$Tester -and ($wanted.sha256 -ne (Get-FileHash -LiteralPath $engineZip -Algorithm SHA256).Hash -or $wanted.size -ne (Get-Item -LiteralPath $engineZip).Length -or (Split-Path -Leaf $wanted.url) -ne (Split-Path -Leaf $engineZip))) {
     throw 'The launcher downloads another engine (launcher\src-tauri\engine-release.json)'
-}
-
-# The mod menu comes in the engine package (package-engine.ps1), not inside the launcher. If the package has it,
-# its licences come with the engine's (licenses\mod-menu) and its source goes along.
-if ($launcherInfo.PSObject.Properties['menu_sha256'] -and $launcherInfo.menu_sha256) {
-    throw 'This launcher has the mod menu inside it: the menu goes in the engine package now (package-engine.ps1)'
-}
-$menu = $null
-if ($info.PSObject.Properties['menu_sha256'] -and $info.menu_sha256) {
-    $menu = $info
-    $menuDir = if ($MenuFolder) { $MenuFolder } else { Join-Path $repo 'dist\menu' }
-    $inPackage = Join-Path $Engine "package\$($menu.menu_zip)"
-    if ((Get-FileHash -LiteralPath $inPackage -Algorithm SHA256).Hash -ne $menu.menu_sha256) { throw "$inPackage is not the mod menu its build-info.json names" }
-    if ((Get-FileHash -LiteralPath (Join-Path $menuDir $menu.menu_source) -Algorithm SHA256).Hash -ne $menu.menu_source_sha256) {
-        throw "$($menu.menu_source) in $menuDir is not the source of the mod menu in the engine package"
-    }
-    if (!(Get-ChildItem -LiteralPath (Join-Path $Engine 'package\licenses\mod-menu') -File -ErrorAction SilentlyContinue)) { throw 'The engine package has the mod menu without its licences' }
 }
 
 # Each part is what its own SHA256SUMS.txt says.
@@ -85,7 +65,7 @@ $texts = Join-Path $stage 'texts'
 New-Item -ItemType Directory -Force $root, (Join-Path $texts 'licenses'), $out | Out-Null
 try {
     Copy-Checked $Launcher 'VIctory-Suspect-Launcher.exe' $root
-    Copy-Checked $Engine "VIctory-Suspect-v$($info.version).zip" $root
+    Copy-Checked $Engine "VIctory-Suspect-Engine-$($info.version).zip" $root
     # With a byte order mark and CRLF: any Notepad shows the accents and the lines.
     foreach ($f in 'LEEME.txt', 'README.txt') {
         $text = [IO.File]::ReadAllText((Join-Path $Guide $f)) -replace "`r?`n", "`r`n"
@@ -96,13 +76,11 @@ try {
     Copy-Item -Path (Join-Path $Licenses '*') -Destination (Join-Path $texts 'licenses') -Recurse
     Copy-Item -Path (Join-Path $Engine 'package\licenses\*') -Destination (Join-Path $texts 'licenses') -Recurse
     Copy-Item -LiteralPath (Join-Path $repo 'launcher\NOTICE.md') -Destination (Join-Path $texts 'licenses\LAUNCHER-NOTICE.md')
+    # The mod menu inside the launcher (VISE, Dear ImGui and the rest), VI Emotes, and RenoDX in the engine.
+    Copy-Item -Path (Join-Path $repo 'shared\payload\community\*.txt') -Destination (Join-Path $texts 'licenses')
+    Copy-Item -LiteralPath (Join-Path $repo 'launcher\src-tauri\src\community\VI-Emotes-MIT.txt') -Destination (Join-Path $texts 'licenses')
+    Copy-Item -LiteralPath (Join-Path $repo 'engine\shaders\hdr\renodx\LICENSE') -Destination (Join-Path $texts 'licenses\RenoDX-LICENSE.txt')
     $about = "$Name-source.zip is the source of both programs (commit $Commit).", "victory-suspect.exe was built from $($info.commit) and the launcher from $($launcherInfo.commit); what they are built from is the same.", 'How to build them: README.md inside it.'
-    if ($menu) {
-        # Its licences came with the engine package's, in licenses\mod-menu.
-        if (!(Get-ChildItem -LiteralPath (Join-Path $texts 'licenses\mod-menu') -File -ErrorAction SilentlyContinue)) { throw 'The mod menu has no licences' }
-        Copy-Item -LiteralPath (Join-Path $menuDir $menu.menu_source) -Destination $root
-        $about += "$($menu.menu_source) is the source of the mod menu in the engine package (Bogdy Menu, commit $($menu.menu_commit), with menu\suspect.patch)."
-    }
     $source = Join-Path $root "$Name-source.zip"
     & git -C $repo archive --format=zip "--prefix=$Name-source/" -o $source $Commit
     if ($LASTEXITCODE) { throw "git archive failed ($LASTEXITCODE)" }

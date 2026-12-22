@@ -28,7 +28,7 @@
 - **HDR sharpening.** The RCAS and CAS paths for DLSS adjust highlight handling and limit excessive peaks. This change only applies to the relevant HDR processing path.
 - **Optional NIS.** Choose **F10 → Picture → DLSS sharpener → NIS** and set **Upscaler sharpening** above zero. It works after DLSS or FSR. The menu may still display “DLSS only”. RCAS remains the DLSS default and CAS is available with DLSS. Turning sharpening off releases its work buffer.
 
-*Source files* · [rounded_point_samples.rs](../engine/crates/bogdy-shader/src/emit/by_hash/rounded_point_samples.rs) · [cube_arrays.rs](../engine/crates/bogdy-shader/src/emit/by_hash/cube_arrays.rs) · [lower.rs](../engine/crates/bogdy-shader/src/emit/lower.rs) · [rayquery.rs](../engine/crates/bogdy-shader/src/emit/rayquery.rs) · [hdr.rs](../engine/crates/bogdy-gpu/src/hdr.rs) · [sharpen.rs](../engine/crates/bogdy-gpu/src/sharpen.rs) · [settings.rs](../engine/crates/bogdy-hle/src/settings.rs)
+*Source files* · [rounded_point_samples.rs](../legacy/1.x/engine/crates/bogdy-shader/src/emit/by_hash/rounded_point_samples.rs) · [cube_arrays.rs](../legacy/1.x/engine/crates/bogdy-shader/src/emit/by_hash/cube_arrays.rs) · [lower.rs](../legacy/1.x/engine/crates/bogdy-shader/src/emit/lower.rs) · [rayquery.rs](../legacy/1.x/engine/crates/bogdy-shader/src/emit/rayquery.rs) · [hdr.rs](../legacy/1.x/engine/crates/bogdy-gpu/src/hdr.rs) · [sharpen.rs](../legacy/1.x/engine/crates/bogdy-gpu/src/sharpen.rs) · [settings.rs](../legacy/1.x/engine/crates/bogdy-hle/src/settings.rs)
 
 ## DLSS, FSR, frame generation and Reflex
 
@@ -40,7 +40,7 @@
 - **Timing and limits.** After a delayed frame, the engine resets the schedule instead of shortening the next interval to catch up. Handling of the existing 120 FPS setting changes when the game requests 60, while cutscenes retain their timing. Invalid manual frame-rate values produce a clearer warning.
 - **Advanced tuning.** Additional controls for presentation queue depth, swap buffers and Direct3D background work are available to developers. Reflex marker placement is consolidated. The old `SUSPECT_REFLEX_MARKERS` and `SUSPECT_REFLEX_FG_OPTIMIZE` switches are retired.
 
-*Source files* · [dlss.rs](../engine/crates/bogdy-gpu/src/dlss.rs) · [live.rs](../engine/crates/bogdy-gpu/src/dlssfg/live.rs) · [fsr.rs](../engine/crates/bogdy-gpu/src/fsr.rs) · [reflex.rs](../engine/crates/bogdy-gpu/src/reflex.rs) · [frame.rs](../engine/crates/bogdy-gpu/src/frame.rs) · [nvfiles.rs](../launcher/src-tauri/src/nvfiles.rs)
+*Source files* · [dlss.rs](../legacy/1.x/engine/crates/bogdy-gpu/src/dlss.rs) · [live.rs](../legacy/1.x/engine/crates/bogdy-gpu/src/dlssfg/live.rs) · [fsr.rs](../legacy/1.x/engine/crates/bogdy-gpu/src/fsr.rs) · [reflex.rs](../legacy/1.x/engine/crates/bogdy-gpu/src/reflex.rs) · [frame.rs](../legacy/1.x/engine/crates/bogdy-gpu/src/frame.rs) · [nvfiles.rs](../legacy/1.x/launcher/src-tauri/src/nvfiles.rs)
 
 ## Rendering and CPU work
 
@@ -50,7 +50,7 @@
 - **Resource updates.** Already written blocks can be used without waiting for unrelated writes. The engine groups transfers, tracks changed ranges and uses optimized copies when supported. Writes to the same block remain ordered.
 - **Render records.** Compatible memory layouts can hold 40,000 records by default, with separate temporary storage per thread if space runs out. This is rendering capacity. The population logic remains unchanged.
 
-*Source files* · [subrender.rs](../engine/apps/bogdy/src/subrender.rs) · [hooks.rs](../engine/apps/bogdy/src/hooks.rs) · [record_room.rs](../engine/apps/bogdy/src/record_room.rs) · [thin.rs](../engine/crates/bogdy-gpu/src/list/thin.rs) · [queue.rs](../engine/crates/bogdy-gpu/src/queue.rs) · [stage.rs](../engine/crates/bogdy-gpu/src/descriptor/stage.rs) · [draw.rs](../engine/crates/bogdy-gpu/src/draw.rs)
+*Source files* · [subrender.rs](../legacy/1.x/engine/apps/bogdy/src/subrender.rs) · [hooks.rs](../legacy/1.x/engine/apps/bogdy/src/hooks.rs) · [record_room.rs](../legacy/1.x/engine/apps/bogdy/src/record_room.rs) · [thin.rs](../legacy/1.x/engine/crates/bogdy-gpu/src/list/thin.rs) · [queue.rs](../legacy/1.x/engine/crates/bogdy-gpu/src/queue.rs) · [stage.rs](../legacy/1.x/engine/crates/bogdy-gpu/src/descriptor/stage.rs) · [draw.rs](../legacy/1.x/engine/crates/bogdy-gpu/src/draw.rs)
 
 ## Video memory, textures and stability
 
@@ -62,7 +62,7 @@
 - **Advanced options.** Adaptive splitting of indirect work, asynchronous texture upload, additional memory packing and some ray tracing caches or barriers require explicit selection. Their presence in the source does not establish a default performance gain.
 - **Diagnostics.** The engine adds detail to local measurements of command queues, texture transfers, memory groups and latency. It also distinguishes supported frame generation multipliers and the actual generator in use.
 
-*Source files* · [cardmem.rs](../engine/crates/bogdy-gpu/src/cardmem.rs) · [pager.rs](../engine/crates/bogdy-gpu/src/pager.rs) · [directslab.rs](../engine/crates/bogdy-gpu/src/directslab.rs) · [texevents.rs](../engine/crates/bogdy-gpu/src/texevents.rs) · [rt.rs](../engine/crates/bogdy-gpu/src/rt.rs) · [host.rs](../engine/crates/bogdy-gpu/src/host.rs)
+*Source files* · [cardmem.rs](../legacy/1.x/engine/crates/bogdy-gpu/src/cardmem.rs) · [pager.rs](../legacy/1.x/engine/crates/bogdy-gpu/src/pager.rs) · [directslab.rs](../legacy/1.x/engine/crates/bogdy-gpu/src/directslab.rs) · [texevents.rs](../legacy/1.x/engine/crates/bogdy-gpu/src/texevents.rs) · [rt.rs](../legacy/1.x/engine/crates/bogdy-gpu/src/rt.rs) · [host.rs](../legacy/1.x/engine/crates/bogdy-gpu/src/host.rs)
 
 ## Startup, streaming and audio
 
@@ -73,7 +73,7 @@
 - **File recovery.** Failed decompression can trigger a fresh, unbuffered read on supported Windows volumes. A fallback remains for drives that reject it. The disk writer can share verified decompressed data with the RAM cache and accounts for the entire allocation until it is released.
 - **Audio.** Faster XMA code reading and optimized Opus decoding on CPUs with AVX2 and FMA. Other CPUs keep the baseline path. Audio workers avoid a redundant lock on untimed queues.
 
-*Source files* · [prepare.rs](../engine/apps/bogdy/src/translate/prepare.rs) · [make.rs](../engine/crates/bogdy-gpu/src/pipeline/make.rs) · [dstorage.rs](../engine/crates/bogdy-hle/src/modules/dstorage.rs) · [inflate_cache.rs](../engine/crates/bogdy-hle/src/modules/dstorage/inflate_cache.rs) · [xma.rs](../engine/crates/bogdy-formats/src/xma.rs) · [lib.rs](../engine/crates/bogdy-opus/src/lib.rs)
+*Source files* · [prepare.rs](../legacy/1.x/engine/apps/bogdy/src/translate/prepare.rs) · [make.rs](../legacy/1.x/engine/crates/bogdy-gpu/src/pipeline/make.rs) · [dstorage.rs](../legacy/1.x/engine/crates/bogdy-hle/src/modules/dstorage.rs) · [inflate_cache.rs](../legacy/1.x/engine/crates/bogdy-hle/src/modules/dstorage/inflate_cache.rs) · [xma.rs](../legacy/1.x/engine/crates/bogdy-formats/src/xma.rs) · [lib.rs](../legacy/1.x/engine/crates/bogdy-opus/src/lib.rs)
 
 ## Controls, overlay and Discord
 
@@ -85,7 +85,7 @@
 - **Privacy.** The district comes from nearby built-in points. The menu uses a list of 59 zone labels and leaves off the district when the match is ambiguous. Coordinates and custom labels stay inside the menu. Missing or stale data falls back to general activity. Use **Settings → Game → Show on Discord** before playing or the control in F10 to turn sharing off.
 - **Discord setup.** Use Discord desktop with activity sharing enabled and PowerShell 7 available as `pwsh.exe`. The text follows Windows in English, Spanish, French, Portuguese, German, Italian, Russian, Polish, Turkish, Chinese, Japanese and Korean, with English fallback. Discord controls its own interface language. The game runs without the integration.
 
-*Source files* · [branding.rs](../engine/crates/bogdy-gpu/src/branding.rs) · [gameinput.rs](../engine/crates/bogdy-hle/src/modules/gameinput.rs) · [playstation.rs](../engine/crates/bogdy-hle/src/modules/gameinput/playstation.rs) · [mnk.rs](../engine/crates/bogdy-hle/src/modules/gameinput/mnk.rs) · [discord_presence.ps1](../engine/crates/bogdy-hle/src/discord_presence.ps1) · [suspect_presence.cpp](../menu/source/src/suspect_presence.cpp)
+*Source files* · [branding.rs](../legacy/1.x/engine/crates/bogdy-gpu/src/branding.rs) · [gameinput.rs](../legacy/1.x/engine/crates/bogdy-hle/src/modules/gameinput.rs) · [playstation.rs](../legacy/1.x/engine/crates/bogdy-hle/src/modules/gameinput/playstation.rs) · [mnk.rs](../legacy/1.x/engine/crates/bogdy-hle/src/modules/gameinput/mnk.rs) · [discord_presence.ps1](../legacy/1.x/engine/crates/bogdy-hle/src/discord_presence.ps1) · [suspect_presence.cpp](../legacy/1.x/menu/source/src/suspect_presence.cpp)
 
 ## Launcher and installation on Windows
 
@@ -100,7 +100,7 @@
 - **Provider isolation.** The launcher stages the optional INT8 files for a separate session, with their own preparation key. If files are missing or fail verification, the official provider remains available. A matching checksum confirms the expected file, without certifying the third-party modification. Safe mode and older engines keep the standard provider. The launcher now reserves `SUSPECT_FSR_PATH`, so custom launch options cannot replace this path.
 - **Update safeguards.** Downloads are limited to the expected GitHub sources and named components. The launcher checks the channel, expiry and release order, prevents conflicting installs during play or another update, and can activate an already verified engine without downloading it again.
 
-*Source files* · [vs-intro.js](../launcher/ui/vs-intro.js) · [motion.js](../launcher/ui/motion.js) · [component.rs](../launcher/src-tauri/src/component.rs) · [component_runtime.rs](../launcher/src-tauri/src/component_runtime.rs) · [selfupdate.rs](../launcher/src-tauri/src/selfupdate.rs) · [update.rs](../launcher/src-tauri/src/update.rs) · [fsr4xyz.rs](../launcher/src-tauri/src/fsr4xyz.rs)
+*Source files* · [vs-intro.js](../legacy/1.x/launcher/ui/vs-intro.js) · [motion.js](../legacy/1.x/launcher/ui/motion.js) · [component.rs](../legacy/1.x/launcher/src-tauri/src/component.rs) · [component_runtime.rs](../legacy/1.x/launcher/src-tauri/src/component_runtime.rs) · [selfupdate.rs](../legacy/1.x/launcher/src-tauri/src/selfupdate.rs) · [update.rs](../legacy/1.x/launcher/src-tauri/src/update.rs) · [fsr4xyz.rs](../legacy/1.x/launcher/src-tauri/src/fsr4xyz.rs)
 
 ## Rain and returning features
 
@@ -108,7 +108,7 @@
 - **Menus.** F2 still opens the bundled SUSPECT Menu in story mode when enabled. The Discord bridge is new. F9, F10, key rebinding, DLSS, HDR controls, the 120 FPS choice and field-of-view preview were already available.
 - **Scope.** The upgrade keeps your selected resolution and visual preset. The comparison found no new reduction to NPC activity or traffic density. Unconnected menu helpers and internal experiments are excluded from the list of available controls.
 
-*Source files* · [settings.rs](../engine/crates/bogdy-game/src/settings.rs) · [menu.rs](../engine/crates/bogdy-hle/src/settings/menu.rs) · [options.rs](../launcher/src-tauri/src/options.rs) · [README.md](../menu/README.md)
+*Source files* · [settings.rs](../legacy/1.x/engine/crates/bogdy-game/src/settings.rs) · [menu.rs](../legacy/1.x/engine/crates/bogdy-hle/src/settings/menu.rs) · [options.rs](../legacy/1.x/launcher/src-tauri/src/options.rs) · [README.md](../legacy/1.x/menu/README.md)
 
 ## Delivery, compatibility and documentation
 

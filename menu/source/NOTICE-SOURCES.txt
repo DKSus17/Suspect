@@ -1,5 +1,0 @@
-# Bogdy Menu - third-party sources the build scripts and CI download. Credits and licences: NOTICE.
-# Read by tools/fetch_vicehook.ps1 and .github/workflows/ci.yml (KEY=VALUE, one per line).
-VICEHOOK_REPO=https://github.com/ACDevkit/vicehook.git
-VICEHOOK_ZIP_URL=https://github.com/ACDevkit/Kerosene/releases/download/v0.12.0-alpha/Kerosene-0.12.0-alpha-victory-darner.zip
-VICEHOOK_ZIP_SHA256=59ee6ee07593ee42a1789b9b95c84107d9872a4ed154bbb1d72a64f3539e27ff

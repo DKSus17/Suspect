@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The screen's shape and what the Ultrawide option does with it, decided as the engine decides
-//! it at start (`engine/apps/bogdy/src/mods.rs`, `plan`; `engine/crates/bogdy-ultrawide`,
-//! `wider_than_16_9`), so that this window says beforehand what the game will do.
+//! The screen's shape and what the Ultrawide option of the engines up to 2.0.0-beta does with it, decided
+//! as they decide it at start, so that this window says beforehand what the game will do. A later engine
+//! has no such option: it plays in the shape of its output size, which is the screen's unless one is chosen.
 //!
 //! - Off: nothing, unless the output size is one the title does not list itself (21:9, 32:9,
 //!   16:10): such a size always gets its shape.
@@ -63,7 +63,7 @@ pub fn outcome(wish: &str, size: Option<(u32, u32)>, picked: bool, monitor: Opti
     }
 }
 
-/// The engine reads only monitors within these sizes (`bogdy_ultrawide::monitor`).
+/// The engine reads only monitors within these sizes.
 fn monitor(width: u32, height: u32) -> Option<(u32, u32)> {
     ((640..=7680).contains(&width) && (360..=4320).contains(&height)).then_some((width, height))
 }
@@ -108,7 +108,7 @@ pub fn screen(width: u32, height: u32, size: Option<(String, bool)>) -> Screen {
 mod tests {
     use super::*;
 
-    /// The engine's own lists (`bogdy-ultrawide`'s `wider_than_16_9` test).
+    /// The engine's own lists.
     #[test]
     fn should_call_wide_what_the_engine_calls_wide() {
         for s in [(2560, 1080), (3440, 1440), (3840, 1600), (3840, 1080), (5120, 1440), (5120, 2160), (4096, 2160)] {
@@ -180,19 +180,16 @@ mod tests {
         assert_eq!((unread.aspect.as_str(), unread.wide, unread.will["auto"], unread.size.as_str()), ("", false, "off", ""));
     }
 
-    /// The same sizes as the engine's `TITLE_SIZES`.
+    /// The engine's list of output sizes has the title's own five, and every size of its table has a shape.
     #[test]
     fn should_know_the_sizes_the_title_lists() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine/crates/bogdy-game/src/settings.rs");
-        let Ok(engine) = std::fs::read_to_string(path) else { return };
-        let at = engine.find("pub const TITLE_SIZES").unwrap();
-        let list = &engine[at..at + engine[at..].find("];").unwrap()];
-        assert!(list.contains(&format!("[(u32, u32); {}]", TITLE_SIZES.len())));
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine/crates/suspect-game/src/settings.rs");
+        let engine = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         for (w, h) in TITLE_SIZES {
-            assert!(list.contains(&format!("({w}, {h})")), "{w}x{h}");
+            assert!(engine.contains(&format!("c(\"{w}x{h}\", size({w}, {h}))")), "{w}x{h}");
         }
-        let lib = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine/crates/bogdy-ultrawide/src/lib.rs");
-        let lib = std::fs::read_to_string(lib).unwrap();
-        assert!(lib.contains("u64::from(w) * 100 > u64::from(h) * 185"), "the engine's test of a wide screen changed");
+        let def = suspect_settings_core::registry::setting(suspect_settings_core::registry::SettingId::Resolution);
+        let suspect_settings_core::registry::Kind::Enum(sizes) = def.kind else { panic!("not a list") };
+        assert!(sizes.iter().filter_map(|c| size_of(c.text)).all(|s| ["16:9", "16:10", "21:9", "32:9"].contains(&aspect(s).as_str())));
     }
 }

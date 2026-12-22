@@ -1,21 +1,22 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Makes VIctory-Suspect-v<version>.zip and SHA256SUMS.txt from a build-engine.ps1 folder, into
+# Makes VIctory-Suspect-Engine-<version>.zip and SHA256SUMS.txt from a build-engine.ps1 folder, into
 # dist\engine\v<version>\ (or -Folder: an earlier package of the same version stays; or -OutDirectory, any
 # other folder). Third-party runtime files are taken from -RuntimeDlls and checked against pinned SHA-256s.
-# The mod menu of build-menu.ps1 goes in as mods\BogdyMenu-<version>-suspect.zip with its .sha256 beside it,
-# as VIctory Bogdy's packages bring it: the engine does not load it, the launcher puts it in place while it is
-# on. Its licences go to licenses\mod-menu. -NoMenu leaves it out. Builds nothing and publishes nothing.
+# The mod menu is not in it: the launcher brings VISE's (shared\payload). Builds nothing and publishes nothing.
 param(
     [Parameter(Mandatory)][string]$Artifact,
-    # A folder with D3D12\D3D12Core.dll, SDL3.dll and fsr\ (see engine\packaging\licenses\THIRD-PARTY.txt).
+    # The same engine built with -CpuTarget znver5: it goes along as victory-suspect-znver5.exe, and the launcher
+    # plays it on AMD's Zen 5 (Ryzen 9000).
+    [string]$ArtifactZen5,
+    # A folder with D3D12\D3D12Core.dll, SDL3.dll, fsr\ and xess\ (see engine\packaging\licenses\THIRD-PARTY.txt).
     [Parameter(Mandatory)][string]$RuntimeDlls,
     [ValidatePattern('^[A-Za-z0-9.-]+$')][string]$Folder,
     # Where the package goes instead of dist\engine\<folder>, such as a test folder outside the repository.
     [string]$OutDirectory,
-    # The mod menu's ZIP and the build-info.json that build-menu.ps1 wrote with it.
-    [string]$MenuZip = (Join-Path (Split-Path -Parent $PSScriptRoot) 'dist\menu\BogdyMenu-1.0.0-suspect.zip'),
-    [string]$MenuInfo = (Join-Path (Split-Path -Parent $PSScriptRoot) 'dist\menu\build-info.json'),
-    [switch]$NoMenu,
+    # The suspect-cache-2 of a PC that played the engine published last (see "The shaders players have" below).
+    [string]$LastCache,
+    # Meant: players make their shaders again with this engine.
+    [switch]$NewShaders,
     [switch]$Force
 )
 $ErrorActionPreference = 'Stop'
@@ -31,12 +32,12 @@ $pinned = [ordered]@{
     'fsr\amd_fidelityfx_upscaler_dx12.dll' = 'aad4fccccb29084a655f9a4f9f613bd22c8c03fb4a0f8840148cc6543b4ccace'
     # FSR frame generation (2x) on every card, NVIDIA's DLSS frame generation aside: same SDK build 4555.
     'fsr\amd_fidelityfx_framegeneration_dx12.dll' = 'e6843252f58b0341a0d80f6a20bc0d840643ee95bc48c22cac08745344577bb6'
+    # Intel XeSS SDK 3.0.2: upscaling on every card, frame generation and its latency library.
+    'xess\libxess.dll' = '251659dd84a3e84de67c886a4186e01f3eca49b00641906fe38bb6b807e5d5b7'
+    'xess\libxess_fg.dll' = 'ec5e0c65e075570c6ede72618bb666d0be0c2e10b2ea9762c0fe8cb8e375ab27'
+    'xess\libxell.dll' = 'd2030dcd694fda8f2ec7e044b13e6db8f0b56d4ba9113a5efad334e3f3ded8c7'
 }
 function Get-Sha256([string]$Path) { (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant() }
-function Get-EntrySha256($Entry) {
-    $s = $Entry.Open()
-    try { [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($s)).ToLowerInvariant() } finally { $s.Dispose() }
-}
 
 $info = Get-Content -LiteralPath (Join-Path $Artifact 'build-info.json') -Raw | ConvertFrom-Json
 $exe = Join-Path $Artifact 'victory-suspect.exe'
@@ -47,34 +48,13 @@ if ($info.dirty) {
     Write-Warning 'Built from a tree with uncommitted changes.'
 }
 
-# The mod menu: the very ZIP build-menu.ps1 made, as the launcher takes it (launcher\src-tauri\src\mods.rs): its
-# two libraries at the root, and every name inside the folder it is unpacked to.
-$menu = $null
-if (!$NoMenu) {
-    # Full paths: .NET reads the ZIP, and it does not know PowerShell's current folder.
-    $MenuZip, $MenuInfo = $MenuZip, $MenuInfo | ForEach-Object { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($_) }
-    foreach ($f in $MenuZip, $MenuInfo) {
-        if (!(Test-Path -LiteralPath $f -PathType Leaf)) { throw "Missing: $f (scripts\build-menu.ps1 makes it; -NoMenu leaves the menu out)" }
-    }
-    $menu = Get-Content -LiteralPath $MenuInfo -Raw | ConvertFrom-Json
-    $menuName = Split-Path -Leaf $MenuZip
-    if ($menu.project -ne 'bogdy-menu') { throw "$MenuInfo is not the build-info.json of a Bogdy Menu build" }
-    if ($menuName -cnotmatch '^BogdyMenu-[A-Za-z0-9.-]+-suspect\.zip$' -or $menuName -cne $menu.zip -or $menuName -cne "BogdyMenu-$($menu.version).zip") {
-        throw "$menuName is not the ZIP $MenuInfo names ($($menu.zip))"
-    }
-    if ((Get-Sha256 $MenuZip) -ne $menu.sha256) { throw "$MenuZip does not match $MenuInfo" }
-    $inside = [IO.Compression.ZipFile]::OpenRead($MenuZip)
-    try {
-        $bad = @($inside.Entries | Where-Object { $_.FullName -eq '' -or $_.FullName -match '(^|[\\/])\.\.([\\/]|$)|^[\\/]|:' })
-        if ($bad) { throw "Names outside the folder in $menuName`: $($bad.FullName -join ', ')" }
-        foreach ($lib in @(@('BogdyMenu.asi', $menu.asi_sha256), @('ViceHook.dll', $menu.vicehook_sha256))) {
-            $e = $inside.GetEntry($lib[0])
-            if (!$e) { throw "$menuName has no $($lib[0]) at its root" }
-            if ((Get-EntrySha256 $e) -ne $lib[1]) { throw "The $($lib[0]) in $menuName is not the one $MenuInfo names" }
-        }
-        $menuLicences = @($inside.Entries | Where-Object { $_.FullName -cmatch '^BogdyMenu/licenses/[^\\/]+$' })
-        if (!$menuLicences) { throw "$menuName has no licences (BogdyMenu/licenses)" }
-    } finally { $inside.Dispose() }
+$zen5 = $null
+if ($ArtifactZen5) {
+    $zen5 = Get-Content -LiteralPath (Join-Path $ArtifactZen5 'build-info.json') -Raw | ConvertFrom-Json
+    $zen5Exe = Join-Path $ArtifactZen5 'victory-suspect.exe'
+    if ($zen5.sha256 -ne (Get-Sha256 $zen5Exe)) { throw 'The program for Zen 5 does not match its build-info.json' }
+    if ($zen5.cpuTarget -ne 'znver5' -or $info.cpuTarget -ne 'x86-64-v3') { throw "-Artifact is for x86-64-v3 and -ArtifactZen5 for znver5, not $($info.cpuTarget) and $($zen5.cpuTarget)" }
+    foreach ($k in 'project', 'version', 'commit', 'dirty', 'profile') { if ($zen5.$k -ne $info.$k) { throw "The two programs are not the same engine: $k is $($info.$k) and $($zen5.$k)" } }
 }
 
 if ($OutDirectory -and $Folder) { throw '-Folder and -OutDirectory both name the folder: give one' }
@@ -86,7 +66,7 @@ if (Test-Path -LiteralPath $package) {
 }
 New-Item -ItemType Directory -Force $package | Out-Null
 Copy-Item -LiteralPath $exe, (Join-Path $Artifact 'build-info.json') -Destination $package
-Copy-Item -Recurse -LiteralPath (Join-Path $Artifact 'shader-replace') -Destination $package
+if ($zen5) { Copy-Item -LiteralPath $zen5Exe -Destination (Join-Path $package 'victory-suspect-znver5.exe') }
 foreach ($rel in $pinned.Keys) {
     $from = Join-Path $RuntimeDlls $rel
     if (!(Test-Path -LiteralPath $from -PathType Leaf)) { throw "Missing: $from" }
@@ -96,40 +76,13 @@ foreach ($rel in $pinned.Keys) {
     New-Item -ItemType Directory -Force (Split-Path -Parent $to) | Out-Null
     Copy-Item -LiteralPath $from -Destination $to
 }
-Copy-Item -LiteralPath (Join-Path $engine 'scripts\default-settings.ini'), (Join-Path $engine 'LICENSE'), (Join-Path $engine 'NOTICE.md') -Destination $package
+# discord-app-id.txt: the public id under which Discord shows what is played (the engine's discord.rs reads it).
+Copy-Item -LiteralPath (Join-Path $engine 'LICENSE'), (Join-Path $engine 'NOTICE.md'), (Join-Path $engine 'packaging\discord-app-id.txt') -Destination $package
 Copy-Item -Recurse -LiteralPath (Join-Path $engine 'packaging\licenses') -Destination $package
+# The credits of the programs this engine comes from, word for word (NOTICE.md names them).
+Copy-Item -LiteralPath (Join-Path $engine 'docs\upstream\CREDITS.md') -Destination (Join-Path $package 'licenses\UPSTREAM-CREDITS.md')
+Copy-Item -LiteralPath (Join-Path $engine 'docs\upstream\NOTICE-previous-engine.md') -Destination (Join-Path $package 'licenses\PREVIOUS-ENGINE-NOTICE.md')
 $thirdParty = Join-Path $package 'licenses\THIRD-PARTY.txt'
-if ($menu) {
-    # The ZIP as it is, its SHA-256 beside it (`<sha256>  <name>`, what the launcher checks), its licences.
-    $mods = New-Item -ItemType Directory (Join-Path $package 'mods')
-    Copy-Item -LiteralPath $MenuZip -Destination $mods.FullName
-    [IO.File]::WriteAllText((Join-Path $mods.FullName "$menuName.sha256"), "$($menu.sha256)  $menuName`n")
-    $to = New-Item -ItemType Directory (Join-Path $package 'licenses\mod-menu')
-    $inside = [IO.Compression.ZipFile]::OpenRead($MenuZip)
-    try {
-        foreach ($e in $inside.Entries | Where-Object { $_.FullName -cmatch '^BogdyMenu/licenses/[^\\/]+$' }) {
-            [IO.Compression.ZipFileExtensions]::ExtractToFile($e, (Join-Path $to.FullName $e.Name))
-        }
-    } finally { $inside.Dispose() }
-    # What the menu is, for package-release.ps1 and for whoever checks the package.
-    $infoFile = Join-Path $package 'build-info.json'
-    $all = Get-Content -LiteralPath $infoFile -Raw | ConvertFrom-Json -AsHashtable -DateKind String
-    $added = [ordered]@{
-        menu = $menu.version; menu_commit = $menu.commit; menu_zip = "mods/$menuName"; menu_sha256 = $menu.sha256
-        asi_sha256 = $menu.asi_sha256; vicehook_sha256 = $menu.vicehook_sha256; menu_source = $menu.source; menu_source_sha256 = $menu.source_sha256
-    }
-    foreach ($k in $added.Keys) {
-        if ($all.Contains($k)) { throw "The engine's build-info.json already has $k" }
-        $all[$k] = $added[$k]
-    }
-    [IO.File]::WriteAllText($infoFile, ($all | ConvertTo-Json))
-} else {
-    # A package without the menu does not name it among its files.
-    $text = [IO.File]::ReadAllText($thirdParty)
-    $cut = [regex]::Replace($text, '(?m)^Bogdy Menu [^\r\n]*\r?\n(?:  [^\r\n]*\r?\n)*\r?\n', '')
-    if ($cut -eq $text -or $cut -match 'mod-menu\\|BogdyMenu') { throw 'THIRD-PARTY.txt: the mod menu paragraph was not found' }
-    [IO.File]::WriteAllText($thirdParty, $cut)
-}
 # GPL-3.0, section 6: where the source of exactly this program is.
 [IO.File]::WriteAllText((Join-Path $package 'SOURCE.txt'), @"
 VIctory Suspect $($info.version), commit $($info.commit)$(if ($info.dirty) { ' (with local changes: a test build, not for distribution)' })
@@ -137,27 +90,54 @@ Licence: GPL-3.0-or-later (LICENSE, NOTICE.md).
 Source: the engine folder of the VIctory Suspect repository at that commit. Whoever gives you this
 program has to give you that source as well (GPL-3.0, section 6).
 "@)
+# The shaders players have. Before an update the launcher tells them whether theirs serve on, by a word: an engine
+# that goes on with the shaders of the one published before it has the same word, any other a new one.
+# scripts\shader-words.json has the engines published, the last one at the end. What the engine says of
+# itself (shader-key.ps1) tells a change at once, but not every change: only the cache of the last one, tried here
+# (check-shader-reuse.ps1), gives the same word.
+$key = & (Join-Path $PSScriptRoot 'shader-key.ps1') -Engine $package
+$last = @(Get-Content -LiteralPath (Join-Path $PSScriptRoot 'shader-words.json') -Raw | ConvertFrom-Json -AsHashtable) | Where-Object { $_ -and $_.version -ne $info.version } | Select-Object -Last 1
+$own = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes("$($info.version) $($key.shaders)"))).ToLowerInvariant()
+if (!$last) { $word, $shaders = $own, 'the first engine with a word' }
+else {
+    $tried = $null
+    if ($key.host -eq $last.host -and $key.shaders -ne $last.key) { $why = 'its translator is another' }
+    elseif (!$LastCache) { $why = "-LastCache was not given: the suspect-cache-2 of a PC that played $($last.version), to try it with" }
+    else {
+        $tried = @(& (Join-Path $PSScriptRoot 'check-shader-reuse.ps1') -Engine $package -Cache $LastCache)
+        $tried | ForEach-Object { Write-Host "  $_" }
+        $why = "tried with $LastCache, it could not use all of it"
+    }
+    if ($tried -and $tried[-1] -eq 'REUSE=yes') { $word, $shaders = $last.shaders, "tried: players of $($last.version) keep theirs" }
+    elseif ($NewShaders) { $word, $shaders = $own, "players of $($last.version) make theirs again: $why" }
+    else { throw "With this engine the players of $($last.version) would make their shaders again, half an hour or more ($why). If that is meant, -NewShaders." }
+}
+$infoFile = Join-Path $package 'build-info.json'
+$all = Get-Content -LiteralPath $infoFile -Raw | ConvertFrom-Json -AsHashtable -DateKind String
+$all['shaders'] = $word
+if ($zen5) { $all['znver5_sha256'] = $zen5.sha256 }
+[IO.File]::WriteAllText($infoFile, ($all | ConvertTo-Json))
 $files = @(Get-ChildItem -LiteralPath $package -Recurse -File)
 $banned = $files | Where-Object { $_.Name -match '^(nvngx_|sl\.|d3d12SDKLayers|game_)|\.(pdb|log|dmp|rpf|ps1|cmd)$' }
 if ($banned) { throw "Must not ship: $($banned.Name -join ', ')" }
-# The engine loads every .asi and .dll of its mods folder: nothing but the menu's ZIP and its .sha256 goes there.
-$inMods = @($files | Where-Object { $_.FullName.StartsWith((Join-Path $package 'mods\'), [StringComparison]::OrdinalIgnoreCase) })
-$loose = @($inMods | Where-Object { !$menu -or ($_.Name -cne $menuName -and $_.Name -cne "$menuName.sha256") -or $_.DirectoryName -ne (Join-Path $package 'mods') })
-if ($loose -or ($menu -and $inMods.Count -ne 2)) { throw "Must not be in mods: $(($loose | ForEach-Object Name) -join ', ')" }
+# The engine loads every .asi and .dll of its mods folder: the package brings none.
+if (Test-Path -LiteralPath (Join-Path $package 'mods')) { throw 'Must not ship: a mods folder' }
 $thirdPartyText = [IO.File]::ReadAllText($thirdParty)
-foreach ($m in [regex]::Matches($thirdPartyText, 'mod-menu\\[A-Za-z0-9.-]+\.(?:txt|md)|[A-Za-z0-9.-]+-(?:LICENSE|license|NOTICE|files)\.(?:txt|md)')) {
+foreach ($m in [regex]::Matches($thirdPartyText, '[A-Za-z0-9.-]+-(?:LICENSE|license|NOTICE|files)\.(?:txt|md)')) {
     if (!(Test-Path -LiteralPath (Join-Path $package "licenses\$($m.Value)") -PathType Leaf)) { throw "THIRD-PARTY.txt names $($m.Value), not in the package" }
 }
-if ($menu -and !$thirdPartyText.Contains("mods\$menuName")) { throw "THIRD-PARTY.txt does not name mods\$menuName" }
-$zip = Join-Path $out "VIctory-Suspect-v$($info.version).zip"
+$zip = Join-Path $out "VIctory-Suspect-Engine-$($info.version).zip"
 if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
 [IO.Compression.ZipFile]::CreateFromDirectory($package, $zip, [IO.Compression.CompressionLevel]::Optimal, $false)
 $sha = Get-Sha256 $zip
 $sums = "$sha  $(Split-Path -Leaf $zip)`n$($info.sha256)  victory-suspect.exe`n"
-if ($menu) { $sums += "$($menu.sha256)  mods/$menuName`n" }
+if ($zen5) { $sums += "$($zen5.sha256)  victory-suspect-znver5.exe`n" }
 [IO.File]::WriteAllText((Join-Path $out 'SHA256SUMS.txt'), $sums)
 Write-Output "FILES=$($files.Count)"
 Write-Output "ZIP=$zip"
 Write-Output "SIZE=$((Get-Item -LiteralPath $zip).Length)"
 Write-Output "SHA256=$sha"
-if ($menu) { Write-Output "MENU=mods/$menuName $($menu.sha256)" }
+# `shaders` of the engine's entry in engine-release.json and in the signed manifest; once it is published, the
+# line goes at the end of scripts\shader-words.json.
+Write-Output "SHADERS=$word ($shaders)"
+Write-Output "SHADER_WORDS=$([ordered]@{ version = $info.version; shaders = $word; key = $key.shaders; host = $key.host } | ConvertTo-Json -Compress)"

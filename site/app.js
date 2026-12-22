@@ -62,7 +62,7 @@ function showSlide(index) {
   select(choices, slide);
   shot.src = choice.dataset.image;
   shot.alt = title + " screen in the VIctory Suspect launcher";
-  $("#caption").textContent = title + " · v1.2.0 launcher · Sample data";
+  $("#caption").textContent = title + " · v2.0.0 launcher · Sample data";
   $("#slide-num").textContent = String(slide + 1).padStart(2, "0");
   if (viewer.open) {
     large.src = choice.dataset.image;

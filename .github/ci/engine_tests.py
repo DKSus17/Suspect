@@ -1,8 +1,6 @@
-"""Run every engine test and allow only the recorded English ray-tracing mismatch."""
-import os
+"""Run both 2.x engine suites strictly. The 1.x diagnostic matcher is retained for archived test logs."""
 import re
 import sys
-from pathlib import Path
 from workspace_tests import CARGO, run_tests
 
 TEST = "settings::menu::tests::the_catalogs_have_every_text_of_the_menu"
@@ -46,20 +44,10 @@ def known_failure(code, lines):
 
 def main():
     # Run every package once. Only the loader needs serial crash-report tests.
-    loader = "bogdy-loader"
+    loader = "suspect-loader"
     loader_code, _ = run_tests(CARGO + ["-p", loader, "--", "--test-threads=1"], "engine loader")
-    code, lines = run_tests(CARGO + ["--workspace", "--exclude", loader], "remaining engine tests")
-    if loader_code:
-        return loader_code
-    if code == 0:
-        return 0
-    if os.getenv("SUSPECT_STRICT_RELEASE") == "1" or not known_failure(code, lines):
-        return code
-    print("::warning file=engine/locales/en.json,title=Known catalog mismatch::" + WARNING)
-    if os.getenv("GITHUB_STEP_SUMMARY"):
-        with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as summary:
-            summary.write(f"\n### Known test warning\n\n{WARNING}\n\nTest: `{TEST}`\n\nMissing text: *{MISSING.strip()}*\n")
-    return 0
+    code, _ = run_tests(CARGO + ["--workspace", "--exclude", loader], "remaining engine tests")
+    return loader_code or code
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-// Decorative only. Start timing after the real VS artwork has been painted.
+// Decorative only. Start timing after the real artwork has been painted.
 const mark = document.querySelector('.mark');
 const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
 
@@ -17,5 +17,5 @@ fillLogo().catch(() => {
   mark.className = 'mark complete';
 }).finally(() => {
   // The native window has no title bar and grants no commands to this page.
-  document.title = 'VS-ready';
+  document.title = 'SUSPECT-ready';
 });

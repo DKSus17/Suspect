@@ -183,7 +183,7 @@ mod tests {
     /// The same sizes as the engine's `TITLE_SIZES`.
     #[test]
     fn should_know_the_sizes_the_title_lists() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine/crates/bogdy-game/src/settings.rs");
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../legacy/1.x/engine/crates/bogdy-game/src/settings.rs");
         let Ok(engine) = std::fs::read_to_string(path) else { return };
         let at = engine.find("pub const TITLE_SIZES").unwrap();
         let list = &engine[at..at + engine[at..].find("];").unwrap()];
@@ -191,7 +191,7 @@ mod tests {
         for (w, h) in TITLE_SIZES {
             assert!(list.contains(&format!("({w}, {h})")), "{w}x{h}");
         }
-        let lib = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine/crates/bogdy-ultrawide/src/lib.rs");
+        let lib = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../legacy/1.x/engine/crates/bogdy-ultrawide/src/lib.rs");
         let lib = std::fs::read_to_string(lib).unwrap();
         assert!(lib.contains("u64::from(w) * 100 > u64::from(h) * 185"), "the engine's test of a wide screen changed");
     }

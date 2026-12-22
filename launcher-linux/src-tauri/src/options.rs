@@ -308,7 +308,7 @@ mod tests {
     /// The engine's own table names every key and value offered here.
     #[test]
     fn should_know_only_rows_the_engine_has() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine/crates/bogdy-game/src/settings.rs");
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../legacy/1.x/engine/crates/bogdy-game/src/settings.rs");
         let Ok(engine) = std::fs::read_to_string(path) else { return };
         for r in ROWS {
             assert!(engine.contains(&format!("\"{}\"", r.key)), "{} is not an engine row", r.key);
@@ -338,7 +338,7 @@ mod tests {
     /// choices: each value offered here is one of its choices.
     #[test]
     fn should_offer_the_engines_values_for_ultrawide_and_dlss_5() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine/crates/bogdy-game/src/settings.rs");
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../legacy/1.x/engine/crates/bogdy-game/src/settings.rs");
         let Ok(engine) = std::fs::read_to_string(path) else { return };
         for key in [ULTRAWIDE, "ray_reconstruction", "neural_rendering", "neural_rendering_scale", "frame_generation", "monitor_corner"] {
             let block = engine_row(&engine, key);
@@ -351,7 +351,7 @@ mod tests {
     /// The rows each console profile sets that this window lists are the ones it knows of.
     #[test]
     fn should_know_the_rows_a_console_profile_sets() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine/crates/bogdy-game/src/settings.rs");
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../legacy/1.x/engine/crates/bogdy-game/src/settings.rs");
         let Ok(engine) = std::fs::read_to_string(path) else { return };
         let at = engine.find("pub const PICTURE_MODES").unwrap();
         let modes = &engine[at..at + engine[at..].find("\n];").unwrap()];

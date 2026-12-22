@@ -1,4 +1,4 @@
-name: Build and verify release
+name: Build and verify legacy 1.x release
 on:
   workflow_dispatch:
   workflow_call:
@@ -23,6 +23,7 @@ jobs:
           tag=$(python3 -I .github/ci/release_files.py version)
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
   windows:
+    if: startsWith(needs.validate.outputs.tag, 'v1.')
     name: Build, test and package both Windows programs
     needs: validate
     runs-on: windows-2025

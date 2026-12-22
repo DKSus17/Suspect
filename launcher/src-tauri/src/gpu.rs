@@ -54,7 +54,7 @@ impl Arch {
     /// The most pictures NVIDIA's own frame generation (DLSS-G) makes a frame into on this card:
     /// none before RTX 40, 2x on RTX 40, up to 6x (Multi Frame Generation) on RTX 50 where the
     /// driver offers it; the engine steps down where it refuses (`MOST_GENERATED_NVIDIA` of
-    /// `engine/crates/bogdy-gpu/src/dlssfg.rs`).
+    /// its `dlssfg.rs`).
     pub fn frame_generation(self) -> u32 {
         match self {
             Arch::Ada => 2,
@@ -221,7 +221,7 @@ pub(crate) fn reg_string(key: HKEY, sub: &str, value: &str) -> Option<String> {
     Some(String::from_utf16_lossy(&buf[..len]).trim_end_matches('\0').trim().to_string())
 }
 
-fn reg_dword(key: HKEY, sub: &str, value: &str) -> Option<u32> {
+pub(crate) fn reg_dword(key: HKEY, sub: &str, value: &str) -> Option<u32> {
     let (sub, value) = (HSTRING::from(sub), HSTRING::from(value));
     let (mut v, mut size) = (0u32, 4u32);
     // SAFETY: a u32 and its size in bytes, ours for the call.

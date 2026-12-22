@@ -12,6 +12,7 @@ $hash = (Get-FileHash -LiteralPath "$src/$exe" -Algorithm SHA256).Hash.ToLowerIn
 if ($hash -ne $meta.sha256) { throw 'Build checksum mismatch' }
 New-Item -ItemType Directory staging | Out-Null
 Copy-Item -LiteralPath "$src/$exe","$src/build-info.json" -Destination staging
-if ($engine) { Copy-Item -LiteralPath "$src/shader-replace" -Recurse -Destination staging }
+if ($meta.version -notmatch '^2[.]') { throw 'Expected a 2.x build' }
+if ($engine -and $meta.cpuTarget -ne 'x86-64-v3') { throw 'Wrong CI CPU target' }
 "$hash  $exe" | Set-Content staging/SHA256SUMS.txt -Encoding ascii
 "**$Component $($meta.version)** · SHA-256: $hash" >> $env:GITHUB_STEP_SUMMARY

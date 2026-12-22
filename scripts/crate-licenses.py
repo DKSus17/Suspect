@@ -24,7 +24,7 @@ TARGET = "x86_64-pc-windows-msvc"
 CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
 PROGRAMS = [
     # title, manifest, package, extra cargo arguments (as scripts/build-*.ps1 build them), output
-    ("victory-suspect.exe", "engine/Cargo.toml", "bogdy", [], "crates-engine.txt"),
+    ("victory-suspect.exe", "engine/Cargo.toml", "suspect", [], "crates-engine.txt"),
     ("VIctory-Suspect-Launcher.exe", "launcher/src-tauri/Cargo.toml", "victory-suspect-launcher",
      ["--features", "tauri/custom-protocol"], "crates-launcher.txt"),
 ]
@@ -86,10 +86,10 @@ MIT_OF = {
 }
 # Code of others inside the engine's own source files: (title, file, first words of the notice, last words).
 PORTED = [
-    ("AMD address library (addrlib, from Mesa): the texture layouts in crates/bogdy-formats/src/texture.rs",
-     "engine/crates/bogdy-formats/src/texture.rs", "Copyright (C) 2007-", "EXPRESS OR IMPLIED."),
-    ("Mesa's ACO compiler (aco_opcodes.py): the opcode names in crates/bogdy-shader/src/gfx10/opcodes.rs",
-     "engine/crates/bogdy-shader/src/gfx10/opcodes.rs", "Copyright (c) 2018 Valve", "IN THE SOFTWARE."),
+    ("AMD address library (addrlib, from Mesa): the texture layouts in crates/suspect-formats/src/texture.rs",
+     "engine/crates/suspect-formats/src/texture.rs", "Copyright (C) 2007-", "EXPRESS OR IMPLIED."),
+    ("Mesa's ACO compiler (aco_opcodes.py): the opcode names in crates/suspect-shader/src/gfx10/opcodes.rs",
+     "engine/crates/suspect-shader/src/gfx10/opcodes.rs", "Copyright (c) 2018 Valve", "IN THE SOFTWARE."),
 ]
 
 

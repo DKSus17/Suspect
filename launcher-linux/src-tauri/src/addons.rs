@@ -200,7 +200,7 @@ mod tests {
     /// The id is the one the engine's offline store names for the Ultimate Edition Upgrade.
     #[test]
     fn should_use_the_store_id_the_engine_names() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine/crates/bogdy-hle/src/modules/xstore.rs");
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../legacy/1.x/engine/crates/bogdy-hle/src/modules/xstore.rs");
         let Ok(engine) = std::fs::read_to_string(path) else { return };
         assert!(engine.contains("`9PN4LLBR8RCH`, the Ultimate Edition Upgrade") && engine.contains("std::env::var(\"SUSPECT_OWNED\")"));
     }

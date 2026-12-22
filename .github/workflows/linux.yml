@@ -6,14 +6,14 @@ on:
       - 'launcher/linux/**'
       - 'launcher-linux/**'
       # The launcher compiles this engine file through #[path].
-      - 'engine/crates/bogdy-game/src/adaptive.rs'
+      - 'legacy/1.x/engine/crates/bogdy-game/src/adaptive.rs'
       # Its tests also check these files against the engine in this checkout.
-      - 'engine/crates/bogdy-game/src/settings.rs'
-      - 'engine/crates/bogdy-hle/src/modules/xstore.rs'
-      - 'engine/crates/bogdy-shader/src/lib.rs'
-      - 'engine/crates/bogdy-ultrawide/src/lib.rs'
-      - 'engine/scripts/engine-switches.txt'
-      - 'engine/rust-toolchain.toml'
+      - 'legacy/1.x/engine/crates/bogdy-game/src/settings.rs'
+      - 'legacy/1.x/engine/crates/bogdy-hle/src/modules/xstore.rs'
+      - 'legacy/1.x/engine/crates/bogdy-shader/src/lib.rs'
+      - 'legacy/1.x/engine/crates/bogdy-ultrawide/src/lib.rs'
+      - 'legacy/1.x/engine/scripts/engine-switches.txt'
+      - 'legacy/1.x/engine/rust-toolchain.toml'
       - '.github/workflows/linux.yml'
       - '.github/ci/*workspace*.py'
   pull_request:
@@ -47,7 +47,7 @@ jobs:
           sudo apt-get install --yes --no-install-recommends build-essential pkg-config libwebkit2gtk-4.1-dev
       - name: Install the pinned toolchain
         run: |
-          rust=$(sed -n 's/^channel *= *"\([0-9.]*\)"/\1/p' engine/rust-toolchain.toml)
+          rust=$(sed -n 's/^channel *= *"\([0-9.]*\)"/\1/p' legacy/1.x/engine/rust-toolchain.toml)
           [[ -n $rust ]] || { echo 'Missing Rust version' >&2; exit 1; }
           rustup toolchain install "$rust" --profile minimal --no-self-update
           echo "RUSTUP_TOOLCHAIN=$rust" >> "$GITHUB_ENV"

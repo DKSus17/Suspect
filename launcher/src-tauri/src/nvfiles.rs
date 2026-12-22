@@ -5,6 +5,7 @@
 //! place on this PC (NVIDIA's Streamline SDK ZIP, or another installation already accepted), and
 //! only the pinned files are taken, each by its size and SHA-256. Nothing is downloaded.
 
+use crate::dialect::{self, Dialect};
 use crate::home::Home;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -71,14 +72,30 @@ pub fn state(version: &Path) -> State {
     State { present: FILES.len() - missing.len(), total: FILES.len(), missing, model: neural_model(version) }
 }
 
-/// NVIDIA's DLSS 5 model, which neither the Streamline SDK nor this project brings. The engine
-/// looks for it beside its program and in `dlss`, and uses it only when NVIDIA's signature on it
-/// is valid, which it checks itself at start (`engine/crates/bogdy-gpu/src/dlss/nr.rs`).
+/// NVIDIA's DLSS 5 model, which neither the Streamline SDK nor this project brings. An engine up to
+/// 2.0.0-beta looks for it beside its program and in `dlss`, a later one in the folder of its number
+/// format ([`MODEL_FOLDERS`]); both use it only when NVIDIA's signature on it is valid, which they check
+/// themselves at start.
 pub const NEURAL_MODEL: &str = "nvngx_dlssnr.dll";
+/// Where a later engine looks. The pinned model is the one for RTX 50 (`fp8`); the other RTX cards need a
+/// build in `fp16` that this launcher does not know.
+const MODEL_FOLDERS: [&str; 3] = ["dlssnr/fp8", "dlssnr/fp16", "dlssnr/standard"];
 
 /// Whether a version has the DLSS 5 model where the engine looks. Only its presence is seen here.
 pub fn neural_model(version: &Path) -> bool {
-    [version.join("dlss").join(NEURAL_MODEL), version.join(NEURAL_MODEL)].iter().any(|p| p.is_file())
+    let folders: &[&str] = if dialect::of(&crate::engine::noted(version)) == Dialect::Toml { &MODEL_FOLDERS } else { &["dlss", ""] };
+    folders.iter().any(|f| version.join(f).join(NEURAL_MODEL).is_file())
+}
+
+/// Puts the pinned model where a later engine looks for it: the same file under a second name, or a copy where
+/// the drive has no such names.
+pub fn place_model(version: &Path) -> Result<(), String> {
+    let (from, to) = (version.join(EXTRA[0].name), version.join(MODEL_FOLDERS[0]).join(NEURAL_MODEL));
+    if dialect::of(&crate::engine::noted(version)) != Dialect::Toml || to.exists() || !there(version, &EXTRA[0]) {
+        return Ok(());
+    }
+    std::fs::create_dir_all(version.join(MODEL_FOLDERS[0])).map_err(|e| e.to_string())?;
+    std::fs::hard_link(&from, &to).or_else(|_| std::fs::copy(&from, &to).map(drop)).map_err(|e| e.to_string())
 }
 
 /// Where the pinned files can be read: a ZIP, or folders.
@@ -181,6 +198,16 @@ mod tests {
         std::fs::remove_file(version.join("dlss").join(NEURAL_MODEL)).unwrap();
         std::fs::write(version.join(NEURAL_MODEL), "x").unwrap();
         assert!(neural_model(&version), "beside the engine");
+        // A later engine has a folder for each number format, and is given the pinned file there.
+        let later = s.0.root.join("v2.0.0");
+        let model = &EXTRA[0];
+        std::fs::create_dir_all(later.join("dlss")).unwrap();
+        std::fs::File::create(later.join(model.name)).unwrap().set_len(model.size).unwrap();
+        assert!(!neural_model(&later), "not where it looks");
+        place_model(&later).unwrap();
+        assert!(neural_model(&later) && later.join("dlssnr/fp8").join(NEURAL_MODEL).is_file());
+        place_model(&version).unwrap();
+        assert!(!version.join("dlssnr").exists(), "an earlier engine is left as it is");
         assert!(!FILES.iter().any(|p| p.name.ends_with(NEURAL_MODEL)), "not one of the SDK's");
     }
 

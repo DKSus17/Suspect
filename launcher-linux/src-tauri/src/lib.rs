@@ -4,7 +4,7 @@
 
 // The engine's own file, so that the game menu and this window recommend the same.
 #[allow(dead_code)]
-#[path = "../../../engine/crates/bogdy-game/src/adaptive.rs"]
+#[path = "../../../legacy/1.x/engine/crates/bogdy-game/src/adaptive.rs"]
 mod adaptive;
 mod addons;
 mod agree;

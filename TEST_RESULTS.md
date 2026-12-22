@@ -2,7 +2,7 @@
 
 ## v2.0.0 PGO comparison
 
-Profile-guided optimization (PGO) uses data from real gameplay. In an earlier 2.0.0 build we measured **27.1 FPS with PGO and 26.1 FPS without it**. One run per build on a Ryzen 5 5600X and RTX 3070 at 1080p with DLSS and Frame Generation off. Results vary. The results below cover earlier releases.
+Profile-guided optimization (PGO) uses data from real gameplay. In an earlier 2.0.0 build we measured **27.1 FPS with PGO and 26.1 FPS without it**. One run per build on a Ryzen 5 5600X and RTX 3070 at 1080p with DLSS enabled and Frame Generation disabled. Results vary. The results below cover earlier releases.
 
 ![VIctory Suspect · Test sessions](docs/media/lab.svg)
 
@@ -19,7 +19,7 @@ Profile-guided optimization (PGO) uses data from real gameplay. In an earlier 2.
 | Windows engine path | Transfer | What is included |
 | --- | ---: | --- |
 | [v1.1.0 launcher](https://github.com/DKSus17/Suspect/blob/v1.1.0/launcher/src-tauri/engine-release.json) | 81,750,427 bytes | One complete engine ZIP |
-| [v1.2.0 launcher](launcher/src-tauri/engine-release.json), fresh installation | **50,006,870 bytes** | 23,643,364 bytes of engine files plus 26,363,506 bytes of shared libraries |
+| [v1.2.0 launcher](legacy/1.x/launcher/src-tauri/engine-release.json), fresh installation | **50,006,870 bytes** | 23,643,364 bytes of engine files plus 26,363,506 bytes of shared libraries |
 | v1.2.0 launcher, five verified libraries available | **23,643,364 bytes** | Engine files only |
 | v1.2.0 manual ZIP | 101,395,471 bytes | Engine and libraries together for local import |
 

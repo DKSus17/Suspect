@@ -6,6 +6,8 @@ on:
       - 'engine/**'
       - 'launcher/**'
       - 'scripts/**'
+      - 'shared/**'
+      - 'vise/**'
       - '.github/workflows/windows.yml'
       - '.github/ci/*.ps1'
       - '.github/ci/*engine*.py'
@@ -64,9 +66,9 @@ jobs:
           "DXC=$env:DXC" >> $env:GITHUB_ENV
           $sdk >> $env:GITHUB_PATH
           ./scripts/build-engine.ps1
-      - name: Build launcher without optional menu
+      - name: Build Windows launcher
         if: matrix.component == 'launcher'
-        run: ./scripts/build-launcher.ps1 -NoMenu
+        run: ./scripts/build-launcher.ps1
       - name: Check executable and stage build files
         shell: pwsh
         run: ./.github/ci/stage.ps1 -Component ${{ matrix.component }}
@@ -113,20 +115,22 @@ jobs:
         with:
           path: inputs
           pattern: '*-${{ github.sha }}'
-      - name: Fetch and verify the pinned runtime archive
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Package tested Windows builds for internal testing only
+        shell: pwsh
         run: |
-          gh release download v1.0.1 --repo $env:GITHUB_REPOSITORY --pattern 'VIctory-Suspect-v1.0.1.zip' --dir runtime
-          if ($LASTEXITCODE) { throw 'Runtime download failed' }
-          $zip = 'runtime/VIctory-Suspect-v1.0.1.zip'
-          if ((Get-FileHash $zip).Hash -ne '85595404a362a9f2ced2c08a0b4b8d42f97616006e4cdfe24acc52503cf63a88') { throw 'Runtime archive checksum mismatch' }
-          Expand-Archive $zip runtime/files
-      - name: Package locally without publishing
-        run: ./.github/ci/candidate.ps1
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory candidate | Out-Null
+          foreach ($component in 'engine','launcher') {
+            $src = "inputs/$component-${{ github.sha }}"
+            $meta = Get-Content -LiteralPath "$src/build-info.json" -Raw | ConvertFrom-Json
+            $exe = if ($component -eq 'engine') { 'victory-suspect.exe' } else { 'VIctory-Suspect-Launcher.exe' }
+            if ((Get-FileHash "$src/$exe").Hash -ne $meta.sha256) { throw 'Checksum mismatch' }
+            Copy-Item -LiteralPath "$src/$exe" -Destination candidate
+            Get-Content -LiteralPath "$src/SHA256SUMS.txt" | Add-Content -LiteralPath candidate/SHA256SUMS.txt -Encoding ascii
+          }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: candidate-no-menu-${{ github.sha }}
+          name: candidate-windows-${{ github.sha }}
           path: candidate/
           if-no-files-found: error
           retention-days: 7

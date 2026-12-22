@@ -12,9 +12,13 @@
 
 **First launch can take 30 minutes or more.** Let shader preparation finish. Review custom keybinds in F10. Back up your save before trying mods in story mode.
 
+[![Launcher 2.0.0](docs/media/v2.0.0/play.png)](docs/GALLERY.md)
+
+[Explore the launcher](docs/GALLERY.md) · Preview with sample data. The FPS shown here are illustrative.
+
 ## Engine
 - New engine optimized for NVIDIA.
-- Profile-guided optimization (PGO) uses data from real gameplay. In an earlier 2.0.0 build we measured **27.1 FPS with PGO and 26.1 FPS without it**. One run per build on a Ryzen 5 5600X and RTX 3070 at 1080p with DLSS and Frame Generation off. Results vary.
+- Profile-guided optimization (PGO) uses data from real gameplay. In an earlier 2.0.0 build we measured **27.1 FPS with PGO and 26.1 FPS without it**. One run per build on a Ryzen 5 5600X and RTX 3070 at 1080p with DLSS enabled and Frame Generation disabled. Results vary.
 - Memory mode for PCs with 16 GB of RAM or less.
 - New loading screen while the shaders are prepared.
 
@@ -199,9 +203,9 @@ You need your own game files. The engine ZIP excludes game data and NVIDIA DLSS 
 
 ### License and notices
 
-VIctory Suspect is based on VIctory Bogdy. SUSPECT Menu adapts Bogdy Menu by ByBogdy, based on Kerosene by ACDevkit, and uses ViceHook by Ethan Aldrich. The optional FSR 4 INT8 modification is by fsr4xyz. See the [menu source notes](menu/README.md) and the license files shipped with each component.
+VIctory Suspect is based on VIctory Bogdy. SUSPECT Menu adapts Bogdy Menu by ByBogdy, based on Kerosene by ACDevkit, and uses ViceHook by Ethan Aldrich. The optional FSR 4 INT8 modification is by fsr4xyz. See the [menu source notes](legacy/1.x/menu/README.md) and the license files shipped with each component.
 
-[GPL-3.0 or later](LICENSE) · [Engine notices](engine/NOTICE.md) · [Launcher notices](launcher/NOTICE.md)
+[GPL-3.0 or later](LICENSE) · [Engine notices](legacy/1.x/engine/NOTICE.md) · [Launcher notices](legacy/1.x/launcher/NOTICE.md)
 
 VIctory Suspect is an independent project with no affiliation with Rockstar Games, Take-Two, Microsoft or NVIDIA.
 

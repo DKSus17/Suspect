@@ -4,7 +4,8 @@
 //!
 //! Places (all below `%LOCALAPPDATA%\VIctorySuspect`, this edition's own):
 //! - `suspect-cache` (`SUSPECT_CACHE_DIR`): the translated shaders, the pipelines and their list, the
-//!   decoded DirectStorage store (`dstorage`) and the launcher's "prepared" marks;
+//!   decoded DirectStorage store (`dstorage`) and the launcher's "prepared" marks; the engines after
+//!   2.0.0-beta have theirs in `suspect-cache-2`;
 //! - `data\7952987A` (`SUSPECT_DATA_DIR`): the saved games (`saves`), the title's persistent local
 //!   storage (`storage`) and the game menu's `settings.ini`, all side by side.
 //!//! A cache may be deleted (the game makes it again; the next start prepares again). Saved games
@@ -42,6 +43,8 @@ pub struct StorageState {
     pub caches: Vec<Place>,
     pub saves: Place,
     pub settings: Place,
+    /// The settings of the engines after 2.0.0-beta.
+    pub settings_toml: Place,
     pub backups: String,
 }
 
@@ -76,6 +79,7 @@ pub fn measure(path: &Path) -> (u64, u64, u64) {
 pub fn cache_dirs(private: &Path) -> Vec<(&'static str, PathBuf)> {
     vec![
         ("engine", crate::cachesize::engine_cache_in(private)),
+        ("engine2", crate::cachesize::toml_cache_in(private)),
     ]
 }
 
@@ -134,6 +138,7 @@ pub fn state(private: &Path, backups: &Path, measure_it: bool) -> StorageState {
         caches: cache_dirs(private).into_iter().map(|(id, path)| place(id, &path, measure_it, true)).collect(),
         saves: saves_place(private, measure_it),
         settings: place("settings", &title_dir(private).join("settings.ini"), measure_it, false),
+        settings_toml: place("settings_toml", &private.join("data").join(crate::dialect::TOML), measure_it, false),
         backups: backups.display().to_string(),
     }
 }
@@ -142,8 +147,8 @@ pub fn state(private: &Path, backups: &Path, measure_it: bool) -> StorageState {
 /// folders, only a real folder (not a link) and only below `private`; the bytes freed.
 pub fn delete_cache(private: &Path, id: &str) -> Result<u64, String> {
     let (_, path) = cache_dirs(private).into_iter().find(|(i, _)| *i == id).ok_or("unknown cache")?;
-    // The engine's cache may sit where the player chose: then only its own `suspect-cache` folder.
-    let chosen = crate::cachesize::custom_cache(private).is_some_and(|c| c == path);
+    // The engines' caches may sit where the player chose: then only their own two folders.
+    let chosen = crate::cachesize::custom_cache(private).is_some_and(|c| c == path || c.with_file_name(crate::home::TOML_CACHE_FOLDER) == path);
     if !chosen && (!path.starts_with(private) || path == private) {
         return Err("that folder is not one of the game's caches".into());
     }
@@ -174,7 +179,7 @@ pub fn purge(private: &Path, local: &Path, driver: bool) -> Result<u64, String> 
         }
     }
     // The usual folders too, left behind when the cache was moved.
-    for name in [crate::home::CACHE_FOLDER] {
+    for name in [crate::home::CACHE_FOLDER, crate::home::TOML_CACHE_FOLDER] {
         let usual = private.join(name);
         if plain_dir(&usual) {
             let (bytes, _, _) = measure(&usual);
@@ -494,6 +499,14 @@ mod tests {
         assert_eq!(delete_cache(&private, "engine").unwrap(), 4);
         assert!(!private.join("suspect-cache").exists());
         assert_eq!(delete_cache(&private, "engine").unwrap(), 0);
+        // The later engines' cache is another one, wherever the player keeps them.
+        let drive = private.join("other drive");
+        std::fs::create_dir_all(&drive).unwrap();
+        crate::cachesize::choose_cache(&private, Some(&drive)).unwrap();
+        put(&drive.join("suspect-cache").join("a.bin"), "xx");
+        put(&drive.join("suspect-cache-2").join("a.bin"), "xxx");
+        assert_eq!(delete_cache(&private, "engine2").unwrap(), 3);
+        assert!(drive.join("suspect-cache").join("a.bin").is_file() && !drive.join("suspect-cache-2").exists());
         assert_eq!(story(&private), "s");
         let _ = std::fs::remove_dir_all(&private);
     }

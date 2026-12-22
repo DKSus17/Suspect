@@ -19,7 +19,7 @@ static CLOSED: AtomicBool = AtomicBool::new(false);
 #[cfg(windows)]
 fn show_logo(app: &AppHandle) -> bool {
     WebviewWindowBuilder::new(app, INTRO, tauri::WebviewUrl::App("vs-intro.html".into()))
-        .title("VS")
+        .title("SUSPECT")
         .inner_size(136.0, 96.0)
         .center()
         .resizable(false)
@@ -33,7 +33,7 @@ fn show_logo(app: &AppHandle) -> bool {
         .no_redirection_bitmap(true)
         // The frameless intro signals completion without any IPC permissions.
         .on_document_title_changed(|_, title| {
-            if title == "VS-ready" {
+            if title == "SUSPECT-ready" {
                 INTRO_FINISHED.notify_one();
             }
         })

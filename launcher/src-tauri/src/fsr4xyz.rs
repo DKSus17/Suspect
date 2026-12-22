@@ -1,6 +1,6 @@
 //! Optional FSR 4.1.1b INT8. The engine is the only process which loads FSR.
 //! The launcher's job is to pin the three files and scope the path to one child.
-use crate::{engine::Start, home::Home};
+use crate::{dialect::Dialect, engine::Start, home::Home};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io;
@@ -132,7 +132,7 @@ pub fn available(root: &Path) -> bool {
 
 fn with_pins(home: &Home, plan: &Start, pins: &Pins<'_>) -> (Start, Option<Session>) {
     let mut selected = plan.clone();
-    if plan.fsr4xyz && !plan.former_names {
+    if plan.fsr4xyz && plan.dialect != Dialect::Former {
         if let Some(session) = pins.stage(home, &plan.root) {
             if let Some(path) = session.folder.to_str() {
                 selected.env.insert(ENV.into(), path.to_owned());
@@ -141,7 +141,10 @@ fn with_pins(home: &Home, plan: &Start, pins: &Pins<'_>) -> (Start, Option<Sessi
         }
     }
     selected.fsr4xyz = false;
-    selected.env.insert(ENV.into(), plan.root.join("fsr").display().to_string());
+    // A later engine finds its own `fsr` folder: the variable is only for the other one.
+    if plan.dialect != Dialect::Toml {
+        selected.env.insert(ENV.into(), plan.root.join("fsr").display().to_string());
+    }
     (selected, None)
 }
 

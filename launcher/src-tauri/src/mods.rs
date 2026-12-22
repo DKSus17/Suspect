@@ -1,627 +1,427 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The mod menu (Bogdy Menu, story mode) and the player's own mods. After VIctory Bogdy's launcher
-//! (`menus.rs`, see NOTICE.md): put in place at each start while it is on (it is, unless the player
-//! turns it off), its settings and bookmarks kept when it is turned off. Here it is one folder of ours,
-//! `mods`, that every engine version loads (`SUSPECT_MODS_DIR`).
+//! The mods of a normal start: the menu in the game ("SUSPECT Menu", which is VISE's, for story mode) and the
+//! player's own, one folder of ours, `mods`, that every engine version loads (`SUSPECT_MODS_DIR`).
 //!
-//! The menu is neither inside this program nor downloaded: it comes in the engine package, the way
-//! VIctory Bogdy's launcher takes Bogdy Menu from a game version (`bundled_zip`). That is a version's
-//! `mods\BogdyMenu-<version>-suspect.zip`, with the ZIP's SHA-256 as the first word of the
-//! `<zip>.sha256` beside it. A start takes the selected version's own, else that of the newest other
-//! installed version that has one, else none: then the menu cannot be put in place and the folder is
-//! left as it is. A package of a program that is installed already gives that version the menu it
-//! brings, when it has none ([`add_to`]). The engine loads only the `.dll` and `.asi` files of its own
-//! `mods` folder, so the ZIP there never loads by itself: this launcher's switch alone puts the menu in
-//! place or takes it out.
+//! VISE is inside this program (`shared/vise.rs`) and goes into the folder of the engine that plays. While the
+//! switch is on (it is, unless the player turns it off) a start puts it there when it is missing or parked; with
+//! the switch off it is parked, by the rules of `community.rs`. Neither ever stops a start: what could not be done
+//! is noted for the Mods page and tried again at the next one.
 //!
-//! Only the menu's own files are replaced or taken out, and only where this launcher put them: a menu or
-//! a host of the player's own is set aside (`<name>.yours`) while ours is on, and put back after.
+//! Earlier launchers put another menu in `mods`, which would load beside VISE's. It is taken out once ([`retire`]):
+//! moved below the home's `backups`, never deleted.
 
-use crate::home::{Config, Home};
+use crate::home::{self, Config, Home};
+use crate::{community, shared_vise};
 use serde::Serialize;
-use sha2::Digest;
-use std::io::{Cursor, Read};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
-const MENU_ASI: &str = "BogdyMenu.asi";
-/// The plugin host; it also loads the player's own `.asi` files of the folder.
-const HOST: &str = "ViceHook.dll";
-const DATA: &str = "BogdyMenu";
-const LICENCES: &str = "BogdyMenu/licenses";
-/// In the menu's data folder: the SHA-256 of the ZIP its files came from (`-` until they are all
-/// there), then that of each library this launcher put in. It is written before them, so that a start
-/// that stopped half-way can be undone.
+/// VISE's menu as it is called here; a session is noted with it.
+pub const MENU: &str = "SUSPECT Menu";
+/// What an earlier launcher left in the data folder of its menu: after a first line of its own, the SHA-256 of each
+/// library it put in `mods`.
 const NOTE: &str = "victory-suspect.txt";
-/// The menu's ZIP in an engine version's `mods` folder (`scripts/package-engine.ps1`), named as
-/// VIctory Bogdy's `BogdyMenu-<version>-victory.zip`: `BogdyMenu-<version>-suspect.zip`.
-const ZIP_HEAD: &str = "BogdyMenu-";
-const ZIP_TAIL: &str = "-suspect.zip";
-/// The most a menu ZIP may weigh, as in VIctory Bogdy's launcher (ours is under 7 MB).
-const ZIP_MOST: u64 = 64 << 20;
+/// The plugin host it brought, which also loads the player's own `.asi` files of the folder.
+const HOST: &str = "ViceHook.dll";
+/// The end of the name under which a library of the player's own waited while one of those had its name.
+const WAITS: &str = ".yours";
 
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
 pub struct State {
-    /// An installed engine version brings the menu ([`found`]): a start can put it in place.
-    pub available: bool,
-    /// The menu this launcher put in the folder is there: it loads while it is on, and the switch can
-    /// take it out even when no version brings it any more.
-    pub placed: bool,
     /// The player's own mods in the folder.
     pub own: Vec<String>,
+    /// Why the last start of the engine chosen could not do with the menu what the switch says ("": it could).
+    pub problem: String,
 }
 
 fn is(name: &str, ext: &str) -> bool {
     Path::new(name).extension().is_some_and(|e| e.eq_ignore_ascii_case(ext))
 }
 
-/// What the engine loads from the folder: its `.asi` and `.dll` files.
-fn there(dir: &Path) -> Vec<String> {
+fn library(name: &str) -> bool {
+    is(name, "asi") || is(name, "dll")
+}
+
+fn files(dir: &Path) -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
-    let mut names: Vec<String> = entries.flatten().filter(|e| e.path().is_file()).map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| is(n, "asi") || is(n, "dll")).collect();
+    let mut names: Vec<String> = entries.flatten().filter(|e| e.path().is_file()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
     names.sort();
     names
 }
 
-fn note(dir: &Path) -> PathBuf {
-    dir.join(DATA).join(NOTE)
-}
-
-fn sha(bytes: &[u8]) -> String {
-    hex::encode(sha2::Sha256::digest(bytes))
-}
-
-/// A library of the folder that this launcher put there, going by what is in it.
-fn ours(dir: &Path, name: &str) -> bool {
-    let Ok(noted) = std::fs::read_to_string(note(dir)) else { return false };
-    [MENU_ASI, HOST].iter().any(|n| n.eq_ignore_ascii_case(name)) && std::fs::read(dir.join(name)).is_ok_and(|b| noted.lines().skip(1).any(|l| l == sha(&b)))
-}
-
-/// The folder's mods without the menu's two files.
-fn own(dir: &Path) -> Vec<String> {
-    there(dir).into_iter().filter(|n| !ours(dir, n)).collect()
-}
-
-/// Our menu's library is in the folder: an earlier start put it there.
-fn placed(dir: &Path) -> bool {
-    there(dir).iter().any(|n| n.eq_ignore_ascii_case(MENU_ASI) && ours(dir, n))
-}
-
-/// The version in a menu ZIP's name (`BogdyMenu-1.0.0-suspect.zip`: `1.0.0`); `None` for any other
-/// name. Only letters, digits, dots and dashes go between the two ends.
-fn zip_version(name: &str) -> Option<&str> {
-    let v = name.strip_prefix(ZIP_HEAD)?.strip_suffix(ZIP_TAIL)?;
-    (!v.is_empty() && v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')).then_some(v)
-}
-
-/// Where a menu ZIP's SHA-256 is written: `<zip>.sha256`.
-fn sidecar(zip: &Path) -> PathBuf {
-    let mut side = zip.as_os_str().to_owned();
-    side.push(".sha256");
-    PathBuf::from(side)
-}
-
-/// An entry's name below the folder it is unpacked to; `None` for a link, an empty name, or one that
-/// is absolute, names a drive or holds `..` anywhere.
-fn inside<R: Read>(f: &zip::read::ZipFile<'_, R>) -> Option<PathBuf> {
-    let simple = |n: &PathBuf| !n.as_os_str().is_empty() && n.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
-    f.enclosed_name().filter(|n| !f.is_symlink() && simple(n))
-}
-
-/// A ZIP the menu can come from: its two libraries at the root, and every name [`inside`] the folder.
-fn usable(zip: &[u8]) -> bool {
-    let Ok(mut z) = zip::ZipArchive::new(Cursor::new(zip)) else { return false };
-    [MENU_ASI, HOST].iter().all(|n| z.index_for_name(n).is_some()) && (0..z.len()).all(|i| z.by_index_raw(i).is_ok_and(|f| inside(&f).is_some()))
-}
-
-/// The bytes of a menu ZIP, when it and its `.sha256` are plain files (not links), the ZIP is at most
-/// [`ZIP_MOST`] and [`usable`], and its SHA-256 is the first word of the `.sha256` (in any case), as
-/// VIctory Bogdy's launcher reads it.
-fn checked(zip: &Path) -> Option<Vec<u8>> {
-    let side = sidecar(zip);
-    let plain = |p: &Path| std::fs::symlink_metadata(p).ok().filter(|m| m.file_type().is_file()).map(|m| m.len());
-    if plain(zip)? > ZIP_MOST || plain(&side)? > 4096 {
-        return None;
-    }
-    let want = std::fs::read_to_string(&side).ok()?.split_whitespace().next()?.to_ascii_lowercase();
-    if want.len() != 64 || !want.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return None;
-    }
-    let bytes = std::fs::read(zip).ok()?;
-    (sha(&bytes) == want && usable(&bytes)).then_some(bytes)
-}
-
-/// The menu ZIP of one version's folder that passes [`checked`], the newest by its name when there are
-/// several, with its bytes. Nothing but `mods\BogdyMenu-<version>-suspect.zip` names is looked at.
-fn menu_in(version: &Path) -> Option<(PathBuf, Vec<u8>)> {
-    let mods = version.join("mods");
-    let mut names: Vec<String> = std::fs::read_dir(&mods).ok()?.flatten().filter_map(|e| e.file_name().into_string().ok()).filter(|n| zip_version(n).is_some()).collect();
-    names.sort_by_cached_key(|n| std::cmp::Reverse(crate::engine::version_key(zip_version(n).unwrap_or_default())));
-    names.iter().map(|n| mods.join(n)).find_map(|zip| checked(&zip).map(|bytes| (zip, bytes)))
-}
-
-/// The menu ZIP for a start with `cfg`: the selected version's own (the one [`crate::engine::chosen`]
-/// plays), else that of the newest other installed version that has one, else none.
-fn found(home: &Home, cfg: &Config) -> Option<Vec<u8>> {
-    let chosen = crate::engine::chosen(home, cfg).map(|i| i.tag);
-    let others = crate::engine::installed(home).into_iter().map(|i| i.tag).filter(|t| Some(t) != chosen.as_ref());
-    chosen.clone().into_iter().chain(others).find_map(|tag| menu_in(&home.versions().join(tag)).map(|(_, bytes)| bytes))
-}
-
-/// A name inside an engine package that is one of the menu's two files there: `mods/<menu ZIP>` or
-/// `mods/<menu ZIP>.sha256`.
-pub fn in_package(name: &Path) -> bool {
-    let mut parts = name.components();
-    match (parts.next(), parts.next(), parts.next()) {
-        (Some(Component::Normal(dir)), Some(Component::Normal(file)), None) if dir == "mods" => file.to_str().is_some_and(|f| zip_version(f.strip_suffix(".sha256").unwrap_or(f)).is_some()),
-        _ => false,
-    }
-}
-
-/// `from` (an engine package's folder, or the menu's two files of one, [`in_package`]) brings a menu that
-/// passes [`checked`], and the installed `version` has none.
-pub fn adds(version: &Path, from: &Path) -> bool {
-    menu_in(version).is_none() && menu_in(from).is_some()
-}
-
-/// Gives an installed version the menu that `from` brings, when [`adds`]: a package made again with Bogdy
-/// Menu, of a program that is installed already, still brings it. Only the ZIP and its `.sha256` are
-/// copied, the ZIP first (one without the other is passed over). `Ok(false)`: nothing to add.
-pub fn add_to(version: &Path, from: &Path) -> Result<bool, String> {
-    if menu_in(version).is_some() {
-        return Ok(false);
-    }
-    let Some((zip, _)) = menu_in(from) else { return Ok(false) };
-    let to = version.join("mods").join(zip.file_name().ok_or("no name")?);
-    // Over a file of that name that failed its check, never over a link or a folder.
-    if [&to, &sidecar(&to)].iter().any(|p| std::fs::symlink_metadata(p).is_ok_and(|m| !m.file_type().is_file())) {
-        return Err("mods: not a file".into());
-    }
-    std::fs::create_dir_all(version.join("mods")).map_err(|e| e.to_string())?;
-    std::fs::copy(&zip, &to).map_err(|e| e.to_string())?;
-    std::fs::copy(sidecar(&zip), sidecar(&to)).map_err(|e| e.to_string())?;
-    Ok(menu_in(version).is_some())
+/// What the engine loads from the folder: its `.asi` and `.dll` files.
+fn there(dir: &Path) -> Vec<String> {
+    files(dir).into_iter().filter(|n| library(n)).collect()
 }
 
 pub fn state(home: &Home, cfg: &Config) -> State {
     let dir = home.mods();
-    State { available: found(home, cfg).is_some(), placed: placed(&dir), own: own(&dir) }
+    let (earlier, _) = put_in(&dir, &noted_folders(&dir));
+    let note = std::fs::read_to_string(problem_file(home)).unwrap_or_default();
+    let now = crate::engine::chosen(home, cfg).map(|i| asked(&i.tag, cfg));
+    let problem = note.split_once('\n').filter(|(of, _)| Some(*of) == now.as_deref()).map(|(_, why)| why.trim().to_string());
+    State { own: there(&dir).into_iter().filter(|n| !earlier.contains(n)).collect(), problem: problem.unwrap_or_default() }
 }
 
-/// What a session is noted with ("Bogdy Menu + 2": the menu and two mods of the player's), `None`
-/// when nothing would load.
-pub fn noted(home: &Home) -> Option<String> {
-    let dir = home.mods();
-    match (placed(&dir), own(&dir).len()) {
-        (true, 0) => Some("Bogdy Menu".into()),
-        (true, n) => Some(format!("Bogdy Menu + {n}")),
+/// What a session is noted with ("SUSPECT Menu + 2": the menu in the engine's folder and two mods of the player's),
+/// `None` when nothing would load.
+pub fn noted(home: &Home, engine: &Path) -> Option<String> {
+    match (community::vise_on(engine), there(&home.mods()).len()) {
+        (true, 0) => Some(MENU.into()),
+        (true, n) => Some(format!("{MENU} + {n}")),
         (false, 0) => None,
         (false, n) => Some(n.to_string()),
     }
 }
 
-/// Before a start. On: the menu's files in the folder, from the ZIP [`found`] gives; without one the
-/// folder is left as it is (the menu cannot be put in place, and what is there stays). Off: its two
-/// libraries out of the folder.
-pub fn settle(home: &Home, cfg: &Config) -> Result<(), String> {
+/// Before a start: an earlier menu out of `mods`, and VISE's as the switch says. While the earlier one cannot be moved
+/// VISE stays as it is, so that no start puts two menus side by side.
+pub fn settle(home: &Home, cfg: &Config) {
+    let Some(version) = crate::engine::chosen(home, cfg) else { return };
+    let note = problem_file(home);
+    match retire(home).and_then(|()| menu(&home.versions().join(&version.tag), cfg.mod_menu)) {
+        Ok(()) => drop(std::fs::remove_file(note)),
+        Err(why) => drop(home::write_atomic(&note, format!("{}\n{why}", asked(&version.tag, cfg)).as_bytes())),
+    }
+}
+
+/// In a file, because a start without the window (`--play`) has nobody else to tell.
+fn problem_file(home: &Home) -> PathBuf {
+    home.launcher().join("menu-problem.txt")
+}
+
+/// What a problem is of: with another engine or the switch the other way it is none any more.
+fn asked(tag: &str, cfg: &Config) -> String {
+    format!("{tag} {}", if cfg.mod_menu { "on" } else { "off" })
+}
+
+/// VISE in an engine's folder: in place, or parked while nothing else there needs it.
+fn menu(engine: &Path, on: bool) -> Result<(), String> {
+    if !on {
+        return if community::vise_on(engine) { community::sleep_vise(engine) } else { Ok(()) };
+    }
+    if shared_vise::ready(engine) {
+        return Ok(());
+    }
+    shared_vise::install(engine).map_err(|e| format!("vise_shared:{e}"))
+}
+
+// ---- the menu of an earlier launcher ----
+
+/// The data folders of an earlier menu: directly in `mods`, not links, with the note of the launcher that put it there.
+fn noted_folders(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    entries.flatten().map(|e| e.path()).filter(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir()) && p.join(NOTE).is_file()).collect()
+}
+
+/// The libraries of `mods` that those notes name, going by what is in them: one the player changed or put there is
+/// none of them. With them, whether everything could be read: what one that could not is stays unknown.
+fn put_in(dir: &Path, folders: &[PathBuf]) -> (Vec<String>, Result<(), String>) {
+    let (mut names, mut hashes, mut read) = (Vec::new(), Vec::new(), Ok(()));
+    if folders.is_empty() {
+        return (names, read);
+    }
+    for folder in folders {
+        match std::fs::read(folder.join(NOTE)) {
+            Ok(note) => hashes.extend(String::from_utf8_lossy(&note).lines().skip(1).map(|l| l.trim().to_ascii_lowercase())),
+            Err(e) => read = Err(e.to_string()),
+        }
+    }
+    for name in there(dir) {
+        match crate::update::sha256_file(&dir.join(&name)) {
+            Ok(sha) if hashes.contains(&sha) => names.push(name),
+            Ok(_) => {}
+            Err(e) => read = Err(e),
+        }
+    }
+    (names, read)
+}
+
+/// The names of the player's own libraries that wait.
+fn waiting(dir: &Path) -> Vec<String> {
+    files(dir).iter().filter_map(|n| n.strip_suffix(WAITS)).filter(|n| library(n)).map(str::to_string).collect()
+}
+
+/// Moves an earlier menu out of `mods`, all of it to one new folder of the backups, and gives the player's own
+/// libraries that waited their names back. The host stays while the player has other plugins for it and no host of
+/// their own waits. The data folder goes last: as long as it is there, the next start does the rest.
+fn retire(home: &Home) -> Result<(), String> {
     let dir = home.mods();
-    let done = match cfg.mod_menu.then(|| found(home, cfg)) {
-        None => take_out(&dir),
-        Some(Some(zip)) => put(&dir, &zip),
-        Some(None) => Ok(()),
-    };
+    let folders = noted_folders(&dir);
+    if folders.is_empty() {
+        return Ok(());
+    }
+    let ((mut names, read), waits) = (put_in(&dir, &folders), waiting(&dir));
+    let others = there(&dir).iter().filter(|n| !names.contains(n)).chain(&waits).any(|n| is(n, "asi"));
+    if others && !waits.iter().any(|n| n.eq_ignore_ascii_case(HOST)) {
+        names.retain(|n| !n.eq_ignore_ascii_case(HOST));
+    }
+    // What needs the host goes before it.
+    names.sort_by_key(|n| is(n, "dll"));
+    let to = backup(home);
+    let away = |from: &Path| std::fs::rename(from, to.join(from.file_name().unwrap_or_default())).map_err(|e| e.to_string());
+    let done = std::fs::create_dir_all(&to)
+        .map_err(|e| e.to_string())
+        .and_then(|()| {
+            let moved = names.iter().try_for_each(|n| away(&dir.join(n)));
+            // Whatever else went wrong, the player's own do not wait for it.
+            give_back(&dir, &waits).map_err(|e| e.to_string()).and(moved)
+        })
+        .and(read)
+        .and_then(|()| folders.iter().try_for_each(|f| away(f)));
+    // An empty one only: Windows refuses the others.
+    let _ = std::fs::remove_dir(&to);
     done.map_err(|e| format!("mods:{e}"))
 }
 
-/// The menu's licence texts: put in their folder from the ZIP [`found`] gives when they are not there
-/// yet, else the ones an earlier start put there.
-pub fn licences(home: &Home, cfg: &Config) -> Result<PathBuf, String> {
-    let dir = home.mods();
-    if let Some(zip) = found(home, cfg) {
-        unpack(&dir, &zip, |name| name.starts_with(LICENCES))?;
-    }
-    let at = dir.join(LICENCES);
-    if at.is_dir() {
-        Ok(at)
-    } else {
-        Err("menu_unavailable".into())
-    }
+/// A folder of the backups that is not there yet.
+fn backup(home: &Home) -> PathBuf {
+    let first = home.root.join("backups").join(format!("old-menu-{}", home::now()));
+    let more = (2..).map(|n| first.with_file_name(format!("{}-{n}", first.file_name().unwrap_or_default().to_string_lossy())));
+    std::iter::once(first.clone()).chain(more).find(|p| !p.exists()).unwrap_or(first)
 }
 
-fn put(dir: &Path, zip: &[u8]) -> Result<(), String> {
-    let whole = sha(zip);
-    let note = note(dir);
-    let before = std::fs::read_to_string(&note).unwrap_or_default();
-    let fresh = before.lines().next() == Some(whole.as_str());
-    let libraries = libraries(zip)?;
-    let write = |first: &str, shas: Vec<&str>| std::fs::write(&note, [&[first], &shas[..]].concat().join("\n")).map_err(|e| format!("{NOTE}: {e}"));
-    let new = || libraries.iter().map(|(_, sha)| sha.as_str());
-    for (name, sha_) in &libraries {
-        let file = dir.join(name);
-        if std::fs::read(&file).is_ok_and(|b| sha(&b) != *sha_) && !ours(dir, name) {
-            std::fs::rename(&file, aside(dir, name)).map_err(|e| format!("{name}: {e}"))?;
-        }
-    }
-    if !fresh {
-        std::fs::create_dir_all(dir.join(DATA)).map_err(|e| format!("{DATA}: {e}"))?;
-        write("-", before.lines().skip(1).chain(new()).collect())?;
-    }
-    // The two libraries are compared at each start (an antivirus may have taken one); the data only
-    // when the menu is another one, so that nothing of the player's is undone.
-    unpack(dir, zip, |name| !fresh || name.components().count() == 1)?;
-    if !fresh {
-        write(&whole, new().collect())?;
-    }
-    match [MENU_ASI, HOST].iter().find(|n| !dir.join(n).is_file()) {
-        Some(gone) => Err(format!("{gone} is missing")),
-        None => Ok(()),
-    }
-}
-
-/// The ZIP's libraries (they are not in a folder) with the SHA-256 of each.
-fn libraries(zip: &[u8]) -> Result<Vec<(String, String)>, String> {
-    let mut z = zip::ZipArchive::new(Cursor::new(zip)).map_err(|e| e.to_string())?;
-    let mut all = Vec::new();
-    for name in [MENU_ASI, HOST] {
-        let mut bytes = Vec::new();
-        z.by_name(name).map_err(|e| format!("{name}: {e}"))?.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
-        all.push((name.to_string(), sha(&bytes)));
-    }
-    Ok(all)
-}
-
-/// Where a library of the player's own waits; the first name is the one that is put back.
-fn aside(dir: &Path, name: &str) -> PathBuf {
-    let first = dir.join(format!("{name}.yours"));
-    if !first.exists() {
-        return first;
-    }
-    (2..).map(|n| dir.join(format!("{name}.yours-{n}"))).find(|p| !p.exists()).unwrap_or(first)
-}
-
-/// Writes the ZIP's files that `wanted` picks, where they are not already the same. A name that is not
-/// [`inside`] the folder stops it before anything is written.
-fn unpack(dir: &Path, zip: &[u8], wanted: impl Fn(&Path) -> bool) -> Result<(), String> {
-    let mut z = zip::ZipArchive::new(Cursor::new(zip)).map_err(|e| e.to_string())?;
-    for i in 0..z.len() {
-        z.by_index_raw(i).ok().and_then(|f| inside(&f)).ok_or("a name in the ZIP")?;
-    }
-    for i in 0..z.len() {
-        let mut f = z.by_index(i).map_err(|e| e.to_string())?;
-        let name = inside(&f).ok_or("a name in the ZIP")?;
-        if f.is_dir() || !wanted(&name) {
-            continue;
-        }
-        let mut bytes = Vec::new();
-        f.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
-        let to = dir.join(&name);
-        if std::fs::read(&to).is_ok_and(|b| b == bytes) {
-            continue;
-        }
-        std::fs::create_dir_all(to.parent().ok_or("no folder")?).map_err(|e| e.to_string())?;
-        std::fs::write(&to, &bytes).map_err(|e| format!("{}: {e}", name.display()))?;
-    }
-    Ok(())
-}
-
-fn take_out(dir: &Path) -> Result<(), String> {
-    if !note(dir).is_file() {
-        return Ok(());
-    }
-    let others = own(dir).iter().any(|n| is(n, "asi"));
-    for name in [MENU_ASI, HOST] {
-        let (file, theirs) = (dir.join(name), dir.join(format!("{name}.yours")));
-        if ours(dir, name) && (theirs.is_file() || !(name == HOST && others)) {
-            std::fs::remove_file(&file).map_err(|e| format!("{name}: {e}"))?;
-        }
-        if theirs.is_file() && !file.exists() {
-            std::fs::rename(&theirs, &file).map_err(|e| format!("{name}: {e}"))?;
-        }
-    }
-    Ok(())
+fn give_back(dir: &Path, waits: &[String]) -> std::io::Result<()> {
+    let back = |name: &String| {
+        let to = dir.join(name);
+        if to.exists() { Ok(()) } else { std::fs::rename(dir.join(format!("{name}{WAITS}")), to) }
+    };
+    // Each is tried; the first that failed is told.
+    waits.iter().map(back).fold(Ok(()), |all, one| all.and(one))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::home::scratch::Scratch;
-    use std::io::Write;
+    use sha2::Digest;
+    use std::collections::BTreeMap;
 
-    fn zip_of(entries: &[(&str, &str)]) -> Vec<u8> {
-        let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        for (name, text) in entries {
-            z.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
-            z.write_all(text.as_bytes()).unwrap();
-        }
-        z.finish().unwrap().into_inner()
+    fn sha(text: &str) -> String {
+        hex::encode(sha2::Sha256::digest(text))
     }
-    fn menu(asi: &str, words: &str) -> Vec<u8> {
-        zip_of(&[("BogdyMenu.asi", asi), ("ViceHook.dll", "host"), ("BogdyMenu/peds.txt", words), ("BogdyMenu/licenses/LICENSE.txt", "MIT")])
-    }
-    fn text(dir: &Path, name: &str) -> Option<String> {
-        std::fs::read_to_string(dir.join(name)).ok()
-    }
-    /// An installed engine version; with `zip`, its `mods` folder holds it as `name` and the `.sha256`
-    /// beside it holds `side` ("good": the ZIP's own SHA-256, in VIctory Bogdy's `<sha256>  <name>`).
-    fn version(home: &Home, tag: &str, zip: Option<(&str, &[u8], &str)>) -> PathBuf {
-        let dir = home.versions().join(tag);
-        std::fs::create_dir_all(dir.join("mods")).unwrap();
-        std::fs::write(dir.join(crate::home::ENGINE_EXE), "x").unwrap();
-        if let Some((name, bytes, side)) = zip {
-            let file = dir.join("mods").join(name);
-            std::fs::write(&file, bytes).unwrap();
-            let side = if side == "good" { format!("{}  {name}\n", sha(bytes)) } else { side.to_string() };
-            std::fs::write(sidecar(&file), side).unwrap();
-        }
-        dir
-    }
-    fn playing(tag: &str) -> Config {
-        Config { selected: tag.into(), mod_menu: true, ..Config::default() }
+    fn write(dir: &Path, name: &str, text: &str) {
+        let file = dir.join(name);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
     }
     /// Every file below `dir` with its bytes.
-    fn files(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
-        let mut all = Vec::new();
-        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-            if e.path().is_dir() {
-                all.extend(files(&e.path()));
-            } else {
-                all.push((e.path(), std::fs::read(e.path()).unwrap()));
+    fn tree(dir: &Path) -> BTreeMap<String, Vec<u8>> {
+        let mut all = BTreeMap::new();
+        let mut todo = vec![dir.to_path_buf()];
+        while let Some(d) = todo.pop() {
+            for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
+                if e.path().is_dir() {
+                    todo.push(e.path());
+                } else {
+                    all.insert(e.path().strip_prefix(dir).unwrap().display().to_string().replace('\\', "/"), std::fs::read(e.path()).unwrap());
+                }
             }
         }
-        all.sort();
         all
     }
-
-    const ZIP: &str = "BogdyMenu-1.0.0-suspect.zip";
+    fn names(dir: &Path) -> Vec<String> {
+        tree(dir).into_keys().collect()
+    }
+    /// `mods` as an earlier launcher left it with its menu on.
+    fn earlier(home: &Home) -> PathBuf {
+        let dir = home.mods();
+        write(&dir, "OldMenu.asi", "its menu");
+        write(&dir, "ViceHook.dll", "its host");
+        write(&dir, "OldMenu/settings.ini", "the player's settings");
+        write(&dir, "OldMenu/victory-suspect.txt", &[sha("the zip"), sha("its menu"), sha("its host")].join("\n"));
+        dir
+    }
+    fn backups(home: &Home) -> Vec<PathBuf> {
+        std::fs::read_dir(home.root.join("backups")).into_iter().flatten().flatten().map(|e| e.path()).collect()
+    }
+    /// The settings of a player with one engine, and its folder.
+    fn playing(home: &Home) -> (Config, PathBuf) {
+        let root = home.versions().join("v2.0.0");
+        write(&root, home::ENGINE_EXE, "x");
+        (Config { selected: "v2.0.0".into(), mod_menu: true, ..Config::default() }, root)
+    }
 
     #[test]
-    fn should_put_the_menu_in_and_take_it_out_with_the_players_data_kept() {
-        let s = Scratch::new("menu");
-        let dir = s.0.mods();
-        take_out(&dir).unwrap();
-        assert!(!dir.exists() && noted(&s.0).is_none(), "nothing is made for a menu that was never on");
-        put(&dir, &menu("one", "a")).unwrap();
-        assert_eq!((noted(&s.0), own(&dir)), (Some("Bogdy Menu".into()), Vec::new()));
-        std::fs::write(dir.join("BogdyMenu").join("settings.ini"), "mine").unwrap();
-        std::fs::write(dir.join("BogdyMenu").join("peds.txt"), "changed by the player").unwrap();
+    fn an_earlier_menu_is_taken_out_once_and_kept() {
+        let s = Scratch::new("menu-retired");
+        assert_eq!((retire(&s.0), s.0.mods().exists()), (Ok(()), false), "nothing is made without one");
+        let dir = earlier(&s.0);
+        assert!(state(&s.0, &Config::default()).own.is_empty(), "it is not shown as the player's");
+        retire(&s.0).unwrap();
+        assert!(names(&dir).is_empty() && !dir.join("OldMenu").exists());
+        let kept = backups(&s.0);
+        assert_eq!(kept.len(), 1);
+        assert!(kept[0].file_name().unwrap().to_string_lossy().starts_with("old-menu-"));
+        assert_eq!(names(&kept[0]), ["OldMenu.asi", "OldMenu/settings.ini", "OldMenu/victory-suspect.txt", "ViceHook.dll"]);
+        assert_eq!(std::fs::read_to_string(kept[0].join("OldMenu/settings.ini")).unwrap(), "the player's settings");
+        // The next start has nothing more to do, whatever the player puts there meanwhile.
+        write(&dir, "OldMenu.asi", "its menu");
+        let before = tree(&s.0.root);
+        retire(&s.0).unwrap();
+        assert_eq!(tree(&s.0.root), before);
+        // Another one in the same second gets a folder of its own.
+        earlier(&s.0);
+        std::fs::create_dir_all(backup(&s.0)).unwrap();
+        retire(&s.0).unwrap();
+        assert!(names(&dir).is_empty() && backups(&s.0).iter().filter(|b| names(b).len() == 4).count() == 2);
+    }
+
+    /// Its libraries went when it was turned off; its settings stayed.
+    #[test]
+    fn a_menu_that_was_off_leaves_its_folder() {
+        let s = Scratch::new("menu-retired-off");
+        let dir = earlier(&s.0);
+        std::fs::remove_file(dir.join("OldMenu.asi")).unwrap();
         std::fs::remove_file(dir.join("ViceHook.dll")).unwrap();
-        put(&dir, &menu("one", "a")).unwrap();
-        assert_eq!(text(&dir, "ViceHook.dll").as_deref(), Some("host"), "a library that went missing comes back");
-        assert_eq!(text(&dir, "BogdyMenu/peds.txt").as_deref(), Some("changed by the player"));
-        put(&dir, &menu("two", "b")).unwrap();
-        assert_eq!((text(&dir, "BogdyMenu.asi"), text(&dir, "BogdyMenu/peds.txt")), (Some("two".into()), Some("b".into())), "another menu brings its files");
-        take_out(&dir).unwrap();
-        assert!(there(&dir).is_empty() && noted(&s.0).is_none());
-        assert_eq!(text(&dir, "BogdyMenu/settings.ini").as_deref(), Some("mine"));
+        retire(&s.0).unwrap();
+        assert!(names(&dir).is_empty());
+        assert_eq!(names(&backups(&s.0)[0]), ["OldMenu/settings.ini", "OldMenu/victory-suspect.txt"]);
     }
 
     #[test]
-    fn should_leave_the_players_own_mods_and_what_they_need() {
-        let s = Scratch::new("own-mods");
-        let dir = s.0.mods();
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("BogdyMenu.asi"), "the player's").unwrap();
-        take_out(&dir).unwrap();
-        assert_eq!(text(&dir, "BogdyMenu.asi").as_deref(), Some("the player's"), "not ours: no note");
-        assert_eq!(noted(&s.0).as_deref(), Some("1"));
-        put(&dir, &menu("one", "a")).unwrap();
-        std::fs::write(dir.join("trainer.asi"), "x").unwrap();
-        std::fs::write(dir.join("readme.txt"), "x").unwrap();
-        assert_eq!(noted(&s.0).as_deref(), Some("Bogdy Menu + 1"));
-        take_out(&dir).unwrap();
-        assert_eq!(there(&dir), ["BogdyMenu.asi", "ViceHook.dll", "trainer.asi"], "the host stays for the player's plugin");
-        assert_eq!(text(&dir, "BogdyMenu.asi").as_deref(), Some("the player's"), "theirs is put back");
-        assert_eq!(noted(&s.0).as_deref(), Some("2"));
-        std::fs::write(dir.join("ViceHook.dll"), "the player's host").unwrap();
-        take_out(&dir).unwrap();
-        assert_eq!((text(&dir, "BogdyMenu.asi"), text(&dir, "ViceHook.dll")), (Some("the player's".into()), Some("the player's host".into())), "off again: nothing of theirs is taken");
-        put(&dir, &menu("one", "a")).unwrap();
-        take_out(&dir).unwrap();
-        assert_eq!(text(&dir, "ViceHook.dll").as_deref(), Some("the player's host"));
-    }
-
-    #[test]
-    fn should_undo_a_start_that_stopped_half_way() {
-        let s = Scratch::new("half-menu");
-        let dir = s.0.mods();
-        // A folder in the host's place: the menu's library is written and the host is refused.
-        std::fs::create_dir_all(dir.join("ViceHook.dll")).unwrap();
-        assert!(put(&dir, &menu("one", "a")).is_err());
-        assert_eq!(there(&dir), ["BogdyMenu.asi"]);
-        assert!(own(&dir).is_empty(), "it is not shown as the player's");
-        take_out(&dir).unwrap();
-        assert!(there(&dir).is_empty() && noted(&s.0).is_none());
-        std::fs::remove_dir(dir.join("ViceHook.dll")).unwrap();
-        put(&dir, &menu("one", "a")).unwrap();
-        assert_eq!((there(&dir).len(), noted(&s.0)), (2, Some("Bogdy Menu".into())), "the next start repairs it");
-        assert!(put(&dir, &menu("two", "b")).is_ok() && take_out(&dir).is_ok() && there(&dir).is_empty());
-    }
-
-    #[test]
-    fn should_refuse_a_name_outside_the_folder() {
-        let s = Scratch::new("menu-names");
-        let mods = s.0.mods();
-        for bad in ["../out.asi", "BogdyMenu/../../out.asi", "BogdyMenu/../out.asi", "/out.asi", "C:/out.asi", "C:out.asi"] {
-            let zip = zip_of(&[("BogdyMenu.asi", "one"), ("ViceHook.dll", "host"), ("BogdyMenu/peds.txt", "a"), (bad, "x")]);
-            assert!(put(&mods, &zip).is_err(), "{bad}");
-            assert!(!usable(&zip), "{bad}: not a menu a version may bring");
-            assert!(!s.0.root.join("out.asi").exists() && !mods.join("out.asi").exists(), "{bad}");
-            assert!(!mods.join("BogdyMenu").join("peds.txt").exists(), "{bad}: nothing of that ZIP is written");
+    fn the_players_own_files_stay_as_they_are() {
+        let s = Scratch::new("menu-own");
+        let dir = earlier(&s.0);
+        // Changed since it was put there; a library of the same words under another name is not: it is that library.
+        write(&dir, "OldMenu.asi", "changed by the player");
+        for (name, text) in [("trainer.asi", "x"), ("helper.dll", "x"), ("readme.txt", "its menu"), ("victory-suspect.txt", "not in a folder"), ("Trainer/data.ini", "x"), ("Trainer/deep/victory-suspect.txt", "-")] {
+            write(&dir, name, text);
         }
-        assert!(usable(&menu("one", "a")) && !usable(&zip_of(&[("BogdyMenu.asi", "one")])) && !usable(b"not a zip"));
+        let mut wanted = tree(&dir);
+        wanted.retain(|n, _| !n.starts_with("OldMenu/"));
+        retire(&s.0).unwrap();
+        assert_eq!(tree(&dir), wanted, "all but the folder of the earlier menu");
+        assert_eq!(state(&s.0, &Config::default()).own, ["OldMenu.asi", "ViceHook.dll", "helper.dll", "trainer.asi"]);
     }
 
     #[test]
-    fn should_take_the_menu_of_the_selected_version_first() {
-        let s = Scratch::new("menu-selected");
-        let (old, new) = (menu("old", "a"), menu("new", "b"));
-        version(&s.0, "v1.0.0", Some((ZIP, &old, "good")));
-        version(&s.0, "v1.1.0", Some(("BogdyMenu-1.0.1-suspect.zip", &new, "good")));
-        assert_eq!(found(&s.0, &playing("v1.0.0")), Some(old.clone()), "the selected one's own, not the newest");
-        assert_eq!(found(&s.0, &playing("v1.1.0")), Some(new.clone()));
-        assert_eq!(found(&s.0, &playing("")), Some(new), "none selected: the newest installed plays");
-        let cfg = playing("v1.0.0");
-        assert_eq!(state(&s.0, &cfg), State { available: true, placed: false, own: Vec::new() });
-        settle(&s.0, &cfg).unwrap();
-        assert_eq!((text(&s.0.mods(), "BogdyMenu.asi"), noted(&s.0)), (Some("old".into()), Some("Bogdy Menu".into())));
-        assert!(licences(&s.0, &cfg).unwrap().join("LICENSE.txt").is_file());
-        settle(&s.0, &Config { mod_menu: false, ..cfg }).unwrap();
-        assert!(there(&s.0.mods()).is_empty(), "off: taken out");
-    }
-
-    #[test]
-    fn should_fall_back_to_the_newest_other_version_with_a_good_menu() {
-        let s = Scratch::new("menu-fallback");
-        let (a, b, c) = (menu("a", "a"), menu("b", "b"), menu("c", "c"));
-        version(&s.0, "v1.0.1", None);
-        version(&s.0, "v1.0.0", Some((ZIP, &a, "good")));
-        let middle = version(&s.0, "v1.1.0", Some((ZIP, &b, "good")));
-        version(&s.0, "v1.2.0", Some((ZIP, &c, &"ab".repeat(32))));
-        let cfg = playing("v1.0.1");
-        assert_eq!(found(&s.0, &cfg), Some(b), "the newest whose ZIP passes its check");
-        std::fs::remove_file(middle.join("mods").join(ZIP)).unwrap();
-        assert_eq!(found(&s.0, &cfg), Some(a.clone()));
-        // The selected version's own ZIP, refused, is passed over like a missing one.
-        version(&s.0, "v1.0.1", Some((ZIP, &c, "0")));
-        assert_eq!(found(&s.0, &cfg), Some(a));
-    }
-
-    #[test]
-    fn should_refuse_a_menu_zip_its_sha256_file_does_not_name() {
-        let s = Scratch::new("menu-sidecar");
-        let zip = menu("one", "a");
-        let dir = version(&s.0, "v1.1.0", Some((ZIP, &zip, &"ab".repeat(32))));
-        let file = dir.join("mods").join(ZIP);
-        let cfg = playing("v1.1.0");
-        assert!(found(&s.0, &cfg).is_none(), "a SHA-256 of other bytes");
-        for (side, taken) in [
-            (sha(&zip).to_uppercase(), true),
-            (format!("{}  {ZIP}\r\n", sha(&zip)), true),
-            (format!("{}0", sha(&zip)), false),
-            (sha(&zip)[..63].to_string(), false),
-            (String::new(), false),
-            (format!("sha256:{}", sha(&zip)), false),
-        ] {
-            std::fs::write(sidecar(&file), &side).unwrap();
-            assert_eq!(found(&s.0, &cfg).is_some(), taken, "{side:?}");
+    fn a_library_that_waited_gets_its_name_back() {
+        let s = Scratch::new("menu-yours");
+        let dir = earlier(&s.0);
+        for (name, text) in [("OldMenu.asi.yours", "own menu"), ("ViceHook.dll.yours", "own host"), ("trainer.asi", "x"), ("trainer.asi.yours", "an older one"), ("notes.txt.yours", "x")] {
+            write(&dir, name, text);
         }
-        std::fs::remove_file(sidecar(&file)).unwrap();
-        assert!(found(&s.0, &cfg).is_none(), "no .sha256 beside it");
-        std::fs::remove_file(&file).unwrap();
-        // Only that name, in that folder.
-        for (name, at) in [("BogdyMenu-1.0.0-victory.zip", "mods"), ("bogdymenu-1.0.0-suspect.zip", "mods"), ("BogdyMenu--suspect.zip", "mods"), ("BogdyMenu-1 0-suspect.zip", "mods"), (ZIP, "."), (ZIP, "mods/sub")] {
-            let other = dir.join(at).join(name);
-            std::fs::create_dir_all(other.parent().unwrap()).unwrap();
-            std::fs::write(&other, &zip).unwrap();
-            std::fs::write(sidecar(&other), sha(&zip)).unwrap();
-            assert!(found(&s.0, &cfg).is_none(), "{at}/{name}");
-            std::fs::remove_file(&other).unwrap();
-            std::fs::remove_file(sidecar(&other)).unwrap();
-        }
-        // A folder by the ZIP's name, and a ZIP that is not a menu, though their .sha256 match.
-        std::fs::create_dir_all(&file).unwrap();
-        std::fs::write(sidecar(&file), sha(&zip)).unwrap();
-        assert!(found(&s.0, &cfg).is_none());
-        std::fs::remove_dir(&file).unwrap();
-        let not_menu = zip_of(&[("readme.txt", "x")]);
-        version(&s.0, "v1.1.0", Some((ZIP, &not_menu, "good")));
-        assert!(found(&s.0, &cfg).is_none());
-        version(&s.0, "v1.1.0", Some((ZIP, &zip, "good")));
-        assert_eq!(found(&s.0, &cfg), Some(zip), "and the right one is taken");
+        retire(&s.0).unwrap();
+        assert_eq!(names(&dir), ["OldMenu.asi", "ViceHook.dll", "notes.txt.yours", "trainer.asi", "trainer.asi.yours"]);
+        let text = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
+        assert_eq!((text("OldMenu.asi"), text("ViceHook.dll"), text("trainer.asi")), ("own menu".into(), "own host".into(), "x".into()));
+        assert_eq!(names(&backups(&s.0)[0]).len(), 4, "the earlier ones are kept apart");
     }
 
     #[test]
-    fn should_say_unavailable_and_write_nothing_without_a_menu() {
-        let s = Scratch::new("menu-none");
-        version(&s.0, "v1.0.1", None);
-        let cfg = playing("v1.0.1");
-        assert_eq!(state(&s.0, &cfg), State { available: false, placed: false, own: Vec::new() });
-        settle(&s.0, &cfg).unwrap();
-        assert!(!s.0.mods().exists(), "nothing is made");
-        assert!(licences(&s.0, &cfg).is_err() && !s.0.mods().exists());
-        // What the player has in the folder stays exactly as it is.
-        let dir = s.0.mods();
-        std::fs::create_dir_all(dir.join("BogdyMenu")).unwrap();
-        std::fs::write(dir.join("BogdyMenu.asi"), "the player's").unwrap();
-        std::fs::write(dir.join("trainer.asi"), "x").unwrap();
-        std::fs::write(dir.join("BogdyMenu").join("settings.ini"), "mine").unwrap();
-        let before = files(&dir);
-        settle(&s.0, &cfg).unwrap();
-        assert_eq!(files(&dir), before);
-        assert_eq!(state(&s.0, &cfg), State { available: false, placed: false, own: vec!["BogdyMenu.asi".into(), "trainer.asi".into()] });
-    }
-
-    #[test]
-    fn should_leave_a_menu_put_in_before_until_the_switch_takes_it_out() {
-        let s = Scratch::new("menu-placed");
-        let v = version(&s.0, "v1.1.0", Some((ZIP, &menu("one", "a"), "good")));
-        version(&s.0, "v1.0.1", None);
-        let cfg = playing("v1.1.0");
-        settle(&s.0, &cfg).unwrap();
-        // The version that brought it is gone, and v1.0.1 has none.
-        std::fs::remove_dir_all(v).unwrap();
-        let cfg = playing("v1.0.1");
-        assert_eq!(state(&s.0, &cfg), State { available: false, placed: true, own: Vec::new() });
-        let before = files(&s.0.mods());
-        settle(&s.0, &cfg).unwrap();
-        assert_eq!(files(&s.0.mods()), before, "on, and nothing to put in place: left as it is");
-        assert!(licences(&s.0, &cfg).unwrap().join("LICENSE.txt").is_file(), "the licences of the menu that is there");
-        settle(&s.0, &Config { mod_menu: false, ..cfg.clone() }).unwrap();
-        assert!(there(&s.0.mods()).is_empty() && !state(&s.0, &cfg).placed, "the switch still takes it out");
-    }
-
-    #[test]
-    fn should_add_to_a_version_only_a_good_menu_it_does_not_have() {
-        let s = Scratch::new("menu-add");
-        let zip = menu("one", "a");
-        let dir = version(&s.0, "v1.1.0", None);
-        let from = s.0.root.join("package");
-        std::fs::create_dir_all(from.join("mods")).unwrap();
-        assert!(!adds(&dir, &from) && !add_to(&dir, &from).unwrap(), "a package without the menu");
-        let file = from.join("mods").join(ZIP);
-        std::fs::write(&file, &zip).unwrap();
-        std::fs::write(sidecar(&file), "ab".repeat(32)).unwrap();
-        assert!(!adds(&dir, &from) && !add_to(&dir, &from).unwrap(), "a .sha256 of other bytes");
-        assert!(files(&dir.join("mods")).is_empty());
-        std::fs::write(sidecar(&file), sha(&zip)).unwrap();
-        // A folder where the ZIP would go is left as it is.
-        std::fs::create_dir_all(dir.join("mods").join(ZIP)).unwrap();
-        assert!(adds(&dir, &from) && add_to(&dir, &from).is_err());
-        std::fs::remove_dir(dir.join("mods").join(ZIP)).unwrap();
-        assert!(add_to(&dir, &from).unwrap());
-        let names: Vec<String> = std::fs::read_dir(dir.join("mods")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
-        assert_eq!(names.len(), 2, "{names:?}");
-        assert_eq!(found(&s.0, &playing("v1.1.0")), Some(zip));
-        assert!(!adds(&dir, &from) && !add_to(&dir, &from).unwrap(), "it has one now");
-        for (name, picked) in [
-            ("mods/BogdyMenu-1.0.0-suspect.zip", true),
-            ("mods/BogdyMenu-1.0.0-suspect.zip.sha256", true),
-            ("BogdyMenu-1.0.0-suspect.zip", false),
-            ("mods/sub/BogdyMenu-1.0.0-suspect.zip", false),
-            ("mods/BogdyMenu.asi", false),
-            ("mods/BogdyMenu-1.0.0-victory.zip", false),
-            ("mods/BogdyMenu-1.0.0-suspect.zip.txt", false),
-            ("victory-suspect.exe", false),
-        ] {
-            assert_eq!(in_package(Path::new(name)), picked, "{name}");
+    fn the_host_stays_for_the_players_other_plugins() {
+        for (own, stays) in [("trainer.asi", true), ("OldMenu.asi.yours", true), ("helper.dll", false)] {
+            let s = Scratch::new("menu-host");
+            let dir = earlier(&s.0);
+            write(&dir, own, "x");
+            retire(&s.0).unwrap();
+            assert_eq!(dir.join("ViceHook.dll").is_file(), stays, "{own}");
+            assert!(dir.join(own.trim_end_matches(".yours")).is_file() && !dir.join("OldMenu").exists(), "{own}");
         }
     }
 
-    /// With the real menu (SUSPECT_TEST_MENU_ZIP names the ZIP build-menu.ps1 made): what it holds is
-    /// what the launcher puts in place, taken from an engine version as package-engine.ps1 leaves it.
     #[test]
-    fn should_bring_the_whole_real_menu_from_an_engine_version() {
-        let Some(real) = std::env::var_os("SUSPECT_TEST_MENU_ZIP").filter(|v| !v.is_empty()) else { return };
-        let bytes = std::fs::read(&real).unwrap();
-        let s = Scratch::new("real-menu");
-        let name = Path::new(&real).file_name().unwrap().to_string_lossy().into_owned();
-        version(&s.0, "v1.1.0-beta", Some((&name, &bytes, "good")));
-        let cfg = playing("v1.1.0-beta");
-        assert!(state(&s.0, &cfg).available, "{name}");
-        settle(&s.0, &cfg).unwrap();
-        let dir = s.0.mods();
-        assert!(std::fs::read(dir.join(MENU_ASI)).unwrap().starts_with(b"MZ") && std::fs::read(dir.join(HOST)).unwrap().starts_with(b"MZ"));
-        assert!(dir.join(DATA).join("locales").join("es-MX.ini").is_file() && licences(&s.0, &cfg).unwrap().join("BogdyMenu-LICENSE.txt").is_file());
-        settle(&s.0, &Config { mod_menu: false, ..cfg }).unwrap();
-        assert!(there(&dir).is_empty());
+    fn a_menu_that_cannot_be_moved_stops_no_start() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let s = Scratch::new("menu-stuck");
+        let (cfg, root) = playing(&s.0);
+        let dir = earlier(&s.0);
+        write(&dir, "OldMenu.asi.yours", "own menu");
+        // No folder can be made where a file is: nothing is touched, VISE neither.
+        write(&s.0.root, "backups", "a file");
+        let before = tree(&dir);
+        settle(&s.0, &cfg);
+        assert_eq!((tree(&dir), names(&root)), (before, vec![home::ENGINE_EXE.to_string()]));
+        assert!(state(&s.0, &cfg).problem.starts_with("mods:"), "{:?}", state(&s.0, &cfg));
+        std::fs::remove_file(s.0.root.join("backups")).unwrap();
+        // Another program holds one of the two libraries: the note stays, and the next start does the rest.
+        let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(dir.join("ViceHook.dll")).unwrap();
+        settle(&s.0, &cfg);
+        assert!(dir.join("OldMenu/victory-suspect.txt").is_file() && !shared_vise::ready(&root));
+        assert_eq!(state(&s.0, &cfg).own, ["OldMenu.asi", "ViceHook.dll"], "what cannot be read is not known to be the earlier launcher's");
+        assert_eq!(std::fs::read_to_string(dir.join("OldMenu.asi")).unwrap(), "own menu", "it does not wait for the rest");
+        drop(held);
+        settle(&s.0, &cfg);
+        assert_eq!(names(&dir), ["OldMenu.asi", "ViceHook.dll"], "the player's own, and the host it needs");
+        assert!(shared_vise::ready(&root) && state(&s.0, &cfg).problem.is_empty());
+    }
+
+    #[test]
+    fn the_menu_goes_in_once_and_follows_the_switch() {
+        let s = Scratch::new("menu-switch");
+        let (mut cfg, root) = playing(&s.0);
+        settle(&s.0, &cfg);
+        assert!(shared_vise::ready(&root) && community::overview(&root).licences);
+        assert_eq!((noted(&s.0, &root).as_deref(), state(&s.0, &cfg)), (Some("SUSPECT Menu"), State::default()));
+        write(&s.0.mods(), "own.asi", "x");
+        assert_eq!(noted(&s.0, &root).as_deref(), Some("SUSPECT Menu + 1"));
+        write(&root, "vise.ini", "the player's settings");
+        let before = tree(&root);
+        settle(&s.0, &cfg);
+        assert_eq!(tree(&root), before, "in place already: nothing is written");
+        cfg.mod_menu = false;
+        settle(&s.0, &cfg);
+        assert!(!community::vise_on(&root) && !root.join("xinput1_4.dll").exists());
+        assert_eq!((noted(&s.0, &root).as_deref(), state(&s.0, &cfg).problem.as_str()), (Some("1"), ""));
+        let parked = tree(&root);
+        settle(&s.0, &cfg);
+        assert_eq!(tree(&root), parked, "off already");
+        cfg.mod_menu = true;
+        settle(&s.0, &cfg);
+        assert!(shared_vise::ready(&root));
+        assert_eq!(std::fs::read_to_string(root.join("vise.ini")).unwrap(), "the player's settings");
+    }
+
+    #[test]
+    fn a_file_of_the_players_own_in_its_place_stops_no_start() {
+        let s = Scratch::new("menu-conflict");
+        let (mut cfg, root) = playing(&s.0);
+        write(&root, "xinput1_4.dll", "another loader");
+        settle(&s.0, &cfg);
+        let now = state(&s.0, &cfg);
+        assert!(now.problem.starts_with("vise_shared:") && now.problem.contains("xinput1_4.dll"), "{now:?}");
+        assert_eq!(std::fs::read_to_string(root.join("xinput1_4.dll")).unwrap(), "another loader");
+        assert!(!root.join("vise_core.dll").exists() && noted(&s.0, &root).is_none());
+        // It is of that engine and of the switch as it was.
+        let other = s.0.versions().join("v2.0.1");
+        write(&other, home::ENGINE_EXE, "x");
+        assert!(state(&s.0, &Config { selected: "v2.0.1".into(), ..cfg.clone() }).problem.is_empty());
+        cfg.mod_menu = false;
+        assert!(state(&s.0, &cfg).problem.is_empty());
+        settle(&s.0, &cfg);
+        assert!(!problem_file(&s.0).exists() && root.join("xinput1_4.dll").is_file(), "off: it is left alone");
+        cfg.mod_menu = true;
+        std::fs::remove_file(root.join("xinput1_4.dll")).unwrap();
+        settle(&s.0, &cfg);
+        assert!(shared_vise::ready(&root) && state(&s.0, &cfg).problem.is_empty());
+    }
+
+    #[test]
+    fn it_stays_on_while_something_there_needs_it() {
+        let s = Scratch::new("menu-needed");
+        let (mut cfg, root) = playing(&s.0);
+        settle(&s.0, &cfg);
+        cfg.mod_menu = false;
+        std::fs::create_dir_all(root.join("mods/stream/vehicles/demo")).unwrap();
+        settle(&s.0, &cfg);
+        assert_eq!((community::vise_on(&root), state(&s.0, &cfg).problem.as_str()), (true, "vise_cars"));
+        std::fs::remove_dir_all(root.join("mods")).unwrap();
+        for name in ["SpotifyRadioVise.asi", "SpotifySpatialAudio.exe", "SpotifyRadioMetadata.exe", "SpotifyRadio.ini"] {
+            write(&root.join("plugins"), name, "x");
+        }
+        settle(&s.0, &cfg);
+        assert!(community::vise_on(&root) && community::overview(&root).radio.enabled);
+        community::set(&root, "radio", "VISE", false).unwrap();
+        settle(&s.0, &cfg);
+        assert!(!community::vise_on(&root) && state(&s.0, &cfg).problem.is_empty(), "with the radio off it goes");
+        community::set(&root, "radio", "VISE", true).unwrap();
+        assert!(community::vise_on(&root), "and comes back with it");
+    }
+
+    #[test]
+    fn nothing_is_done_without_an_engine() {
+        let s = Scratch::new("menu-no-engine");
+        settle(&s.0, &Config::default());
+        assert!(names(&s.0.root).is_empty());
     }
 }

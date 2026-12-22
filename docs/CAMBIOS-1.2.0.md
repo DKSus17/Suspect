@@ -28,7 +28,7 @@
 - **Nitidez en HDR.** Los filtros RCAS y CAS con DLSS ajustan el tratamiento de las zonas luminosas y limitan los picos excesivos. El cambio afecta a la ruta de imagen HDR correspondiente.
 - **NIS opcional.** En la interfaz inglesa elige **F10 → Picture → DLSS sharpener → NIS** y sube **Upscaler sharpening** por encima de cero. Funciona después de DLSS o FSR aunque F10 pueda indicar «solo DLSS». RCAS sigue de serie en DLSS y CAS está disponible con DLSS. Al desactivar el filtro se libera su memoria auxiliar.
 
-*Archivos de referencia* · [rounded_point_samples.rs](../engine/crates/bogdy-shader/src/emit/by_hash/rounded_point_samples.rs) · [cube_arrays.rs](../engine/crates/bogdy-shader/src/emit/by_hash/cube_arrays.rs) · [lower.rs](../engine/crates/bogdy-shader/src/emit/lower.rs) · [rayquery.rs](../engine/crates/bogdy-shader/src/emit/rayquery.rs) · [hdr.rs](../engine/crates/bogdy-gpu/src/hdr.rs) · [sharpen.rs](../engine/crates/bogdy-gpu/src/sharpen.rs) · [settings.rs](../engine/crates/bogdy-hle/src/settings.rs)
+*Archivos de referencia* · [rounded_point_samples.rs](../legacy/1.x/engine/crates/bogdy-shader/src/emit/by_hash/rounded_point_samples.rs) · [cube_arrays.rs](../legacy/1.x/engine/crates/bogdy-shader/src/emit/by_hash/cube_arrays.rs) · [lower.rs](../legacy/1.x/engine/crates/bogdy-shader/src/emit/lower.rs) · [rayquery.rs](../legacy/1.x/engine/crates/bogdy-shader/src/emit/rayquery.rs) · [hdr.rs](../legacy/1.x/engine/crates/bogdy-gpu/src/hdr.rs) · [sharpen.rs](../legacy/1.x/engine/crates/bogdy-gpu/src/sharpen.rs) · [settings.rs](../legacy/1.x/engine/crates/bogdy-hle/src/settings.rs)
 
 ## DLSS, FSR, generación de fotogramas y Reflex
 
@@ -40,7 +40,7 @@
 - **Ritmo y límites.** Tras un retraso, el motor reajusta el reloj para evitar que el intervalo siguiente se acorte al intentar recuperar tiempo. Se corrige cómo se respeta el límite de 120 FPS ya existente cuando el juego pide 60. Las cinemáticas mantienen su ritmo. Los valores manuales no válidos generan un aviso más claro.
 - **Ajustes avanzados.** Hay controles internos para la cola de presentación, los búferes de intercambio y el trabajo en segundo plano de Direct3D. Se unifica la ubicación de las marcas de Reflex y se retiran los antiguos parámetros `SUSPECT_REFLEX_MARKERS` y `SUSPECT_REFLEX_FG_OPTIMIZE`.
 
-*Archivos de referencia* · [dlss.rs](../engine/crates/bogdy-gpu/src/dlss.rs) · [live.rs](../engine/crates/bogdy-gpu/src/dlssfg/live.rs) · [fsr.rs](../engine/crates/bogdy-gpu/src/fsr.rs) · [reflex.rs](../engine/crates/bogdy-gpu/src/reflex.rs) · [frame.rs](../engine/crates/bogdy-gpu/src/frame.rs) · [nvfiles.rs](../launcher/src-tauri/src/nvfiles.rs)
+*Archivos de referencia* · [dlss.rs](../legacy/1.x/engine/crates/bogdy-gpu/src/dlss.rs) · [live.rs](../legacy/1.x/engine/crates/bogdy-gpu/src/dlssfg/live.rs) · [fsr.rs](../legacy/1.x/engine/crates/bogdy-gpu/src/fsr.rs) · [reflex.rs](../legacy/1.x/engine/crates/bogdy-gpu/src/reflex.rs) · [frame.rs](../legacy/1.x/engine/crates/bogdy-gpu/src/frame.rs) · [nvfiles.rs](../legacy/1.x/launcher/src-tauri/src/nvfiles.rs)
 
 ## Renderizado y trabajo del procesador
 
@@ -50,7 +50,7 @@
 - **Actualizaciones de recursos.** Se pueden usar bloques ya preparados sin esperar escrituras ajenas. El motor agrupa transferencias, localiza tramos modificados y utiliza copias optimizadas cuando el procesador lo admite. Las escrituras sobre un mismo bloque mantienen el orden.
 - **Registros de dibujo.** En configuraciones de memoria compatibles hay espacio para 40.000 registros de serie y almacenamiento provisional por hilo si se agota. Esta cifra describe el trabajo gráfico. La revisión del código de población no muestra recortes de personajes.
 
-*Archivos de referencia* · [subrender.rs](../engine/apps/bogdy/src/subrender.rs) · [hooks.rs](../engine/apps/bogdy/src/hooks.rs) · [record_room.rs](../engine/apps/bogdy/src/record_room.rs) · [thin.rs](../engine/crates/bogdy-gpu/src/list/thin.rs) · [queue.rs](../engine/crates/bogdy-gpu/src/queue.rs) · [stage.rs](../engine/crates/bogdy-gpu/src/descriptor/stage.rs) · [draw.rs](../engine/crates/bogdy-gpu/src/draw.rs)
+*Archivos de referencia* · [subrender.rs](../legacy/1.x/engine/apps/bogdy/src/subrender.rs) · [hooks.rs](../legacy/1.x/engine/apps/bogdy/src/hooks.rs) · [record_room.rs](../legacy/1.x/engine/apps/bogdy/src/record_room.rs) · [thin.rs](../legacy/1.x/engine/crates/bogdy-gpu/src/list/thin.rs) · [queue.rs](../legacy/1.x/engine/crates/bogdy-gpu/src/queue.rs) · [stage.rs](../legacy/1.x/engine/crates/bogdy-gpu/src/descriptor/stage.rs) · [draw.rs](../legacy/1.x/engine/crates/bogdy-gpu/src/draw.rs)
 
 ## Memoria de vídeo, texturas y estabilidad
 
@@ -62,7 +62,7 @@
 - **Opciones avanzadas.** La división adaptativa de órdenes indirectas, la subida asíncrona de texturas, determinadas formas de agrupación de memoria y algunas cachés o barreras de trazado de rayos requieren activación explícita. Su presencia en el código no demuestra una ganancia de serie.
 - **Diagnóstico.** Las mediciones locales ofrecen más detalle sobre las colas de órdenes, las subidas de texturas, los grupos de memoria y la latencia. También se distinguen los multiplicadores de generación admitidos y el generador que realmente está funcionando.
 
-*Archivos de referencia* · [cardmem.rs](../engine/crates/bogdy-gpu/src/cardmem.rs) · [pager.rs](../engine/crates/bogdy-gpu/src/pager.rs) · [directslab.rs](../engine/crates/bogdy-gpu/src/directslab.rs) · [texevents.rs](../engine/crates/bogdy-gpu/src/texevents.rs) · [rt.rs](../engine/crates/bogdy-gpu/src/rt.rs) · [host.rs](../engine/crates/bogdy-gpu/src/host.rs)
+*Archivos de referencia* · [cardmem.rs](../legacy/1.x/engine/crates/bogdy-gpu/src/cardmem.rs) · [pager.rs](../legacy/1.x/engine/crates/bogdy-gpu/src/pager.rs) · [directslab.rs](../legacy/1.x/engine/crates/bogdy-gpu/src/directslab.rs) · [texevents.rs](../legacy/1.x/engine/crates/bogdy-gpu/src/texevents.rs) · [rt.rs](../legacy/1.x/engine/crates/bogdy-gpu/src/rt.rs) · [host.rs](../legacy/1.x/engine/crates/bogdy-gpu/src/host.rs)
 
 ## Arranque, carga de datos y sonido
 
@@ -73,7 +73,7 @@
 - **Recuperación de archivos.** Si falla la descompresión, se puede releer el archivo sin pasar por la caché en unidades Windows compatibles. Hay una alternativa si la unidad lo rechaza. La escritura a disco comparte datos descomprimidos verificados con la caché de RAM y contabiliza toda la memoria hasta liberarla.
 - **Audio.** Se agiliza la lectura de códigos XMA y se optimiza la decodificación Opus en procesadores con AVX2 y FMA. Los demás conservan la ruta básica. Las colas de sonido sin medición evitan un bloqueo redundante.
 
-*Archivos de referencia* · [prepare.rs](../engine/apps/bogdy/src/translate/prepare.rs) · [make.rs](../engine/crates/bogdy-gpu/src/pipeline/make.rs) · [dstorage.rs](../engine/crates/bogdy-hle/src/modules/dstorage.rs) · [inflate_cache.rs](../engine/crates/bogdy-hle/src/modules/dstorage/inflate_cache.rs) · [xma.rs](../engine/crates/bogdy-formats/src/xma.rs) · [lib.rs](../engine/crates/bogdy-opus/src/lib.rs)
+*Archivos de referencia* · [prepare.rs](../legacy/1.x/engine/apps/bogdy/src/translate/prepare.rs) · [make.rs](../legacy/1.x/engine/crates/bogdy-gpu/src/pipeline/make.rs) · [dstorage.rs](../legacy/1.x/engine/crates/bogdy-hle/src/modules/dstorage.rs) · [inflate_cache.rs](../legacy/1.x/engine/crates/bogdy-hle/src/modules/dstorage/inflate_cache.rs) · [xma.rs](../legacy/1.x/engine/crates/bogdy-formats/src/xma.rs) · [lib.rs](../legacy/1.x/engine/crates/bogdy-opus/src/lib.rs)
 
 ## Controles, panel de rendimiento y Discord
 
@@ -85,7 +85,7 @@
 - **Privacidad.** La zona se estima mediante puntos conocidos del mapa. El menú usa una lista de 59 nombres de zona y omite la zona si hay dudas. Las coordenadas y las etiquetas personales se quedan en el menú. Si los datos faltan o han caducado, se muestra actividad genérica. Puedes desactivarla antes de jugar en **Ajustes → Juego → Mostrar en Discord** o desde F10.
 - **Requisitos de Discord.** Se necesita Discord de escritorio con la actividad permitida y PowerShell 7 disponible como `pwsh.exe`. El texto sigue el idioma de Windows en inglés, español, francés, portugués, alemán, italiano, ruso, polaco, turco, chino, japonés y coreano. Los demás usan inglés. Discord controla el idioma de su interfaz. El juego funciona sin esta integración.
 
-*Archivos de referencia* · [branding.rs](../engine/crates/bogdy-gpu/src/branding.rs) · [gameinput.rs](../engine/crates/bogdy-hle/src/modules/gameinput.rs) · [playstation.rs](../engine/crates/bogdy-hle/src/modules/gameinput/playstation.rs) · [mnk.rs](../engine/crates/bogdy-hle/src/modules/gameinput/mnk.rs) · [discord_presence.ps1](../engine/crates/bogdy-hle/src/discord_presence.ps1) · [suspect_presence.cpp](../menu/source/src/suspect_presence.cpp)
+*Archivos de referencia* · [branding.rs](../legacy/1.x/engine/crates/bogdy-gpu/src/branding.rs) · [gameinput.rs](../legacy/1.x/engine/crates/bogdy-hle/src/modules/gameinput.rs) · [playstation.rs](../legacy/1.x/engine/crates/bogdy-hle/src/modules/gameinput/playstation.rs) · [mnk.rs](../legacy/1.x/engine/crates/bogdy-hle/src/modules/gameinput/mnk.rs) · [discord_presence.ps1](../legacy/1.x/engine/crates/bogdy-hle/src/discord_presence.ps1) · [suspect_presence.cpp](../legacy/1.x/menu/source/src/suspect_presence.cpp)
 
 ## Launcher e instalación en Windows
 
@@ -100,7 +100,7 @@
 - **Aislamiento de proveedores.** El launcher prepara el módulo opcional INT8 en una sesión separada con su propia clave de preparación. Si falta un archivo o falla la verificación, se conserva el proveedor oficial. Una suma de comprobación identifica el archivo previsto, pero no certifica el módulo de terceros. El modo seguro y los motores antiguos usan el proveedor normal. El launcher reserva ahora `SUSPECT_FSR_PATH`, por lo que las opciones personalizadas de inicio ya no pueden sustituir esa ruta.
 - **Protecciones de actualización.** Las descargas se limitan a los orígenes previstos de GitHub y a los componentes identificados. El launcher comprueba el canal, la caducidad y el orden de versiones, evita instalaciones simultáneas o en plena partida y puede activar un motor verificado sin volver a descargarlo.
 
-*Archivos de referencia* · [vs-intro.js](../launcher/ui/vs-intro.js) · [motion.js](../launcher/ui/motion.js) · [component.rs](../launcher/src-tauri/src/component.rs) · [component_runtime.rs](../launcher/src-tauri/src/component_runtime.rs) · [selfupdate.rs](../launcher/src-tauri/src/selfupdate.rs) · [update.rs](../launcher/src-tauri/src/update.rs) · [fsr4xyz.rs](../launcher/src-tauri/src/fsr4xyz.rs)
+*Archivos de referencia* · [vs-intro.js](../legacy/1.x/launcher/ui/vs-intro.js) · [motion.js](../legacy/1.x/launcher/ui/motion.js) · [component.rs](../legacy/1.x/launcher/src-tauri/src/component.rs) · [component_runtime.rs](../legacy/1.x/launcher/src-tauri/src/component_runtime.rs) · [selfupdate.rs](../legacy/1.x/launcher/src-tauri/src/selfupdate.rs) · [update.rs](../legacy/1.x/launcher/src-tauri/src/update.rs) · [fsr4xyz.rs](../legacy/1.x/launcher/src-tauri/src/fsr4xyz.rs)
 
 ## Lluvia y funciones que se conservan
 
@@ -108,7 +108,7 @@
 - **Menús.** Si está activado, F2 sigue abriendo SUSPECT Menu en el modo historia. La conexión con Discord sí es nueva. F9, F10, la reasignación de teclas, DLSS, los controles HDR, la opción de 120 FPS y la vista previa del campo visual ya estaban disponibles.
 - **Alcance.** La actualización conserva la resolución y el perfil gráfico elegidos. La comparación del código no encontró un recorte nuevo de la actividad de personajes ni de la densidad de tráfico. Las funciones internas sin conexión al menú y los experimentos quedan fuera de la lista de controles disponibles.
 
-*Archivos de referencia* · [settings.rs](../engine/crates/bogdy-game/src/settings.rs) · [menu.rs](../engine/crates/bogdy-hle/src/settings/menu.rs) · [options.rs](../launcher/src-tauri/src/options.rs) · [README.md](../menu/README.md)
+*Archivos de referencia* · [settings.rs](../legacy/1.x/engine/crates/bogdy-game/src/settings.rs) · [menu.rs](../legacy/1.x/engine/crates/bogdy-hle/src/settings/menu.rs) · [options.rs](../legacy/1.x/launcher/src-tauri/src/options.rs) · [README.md](../legacy/1.x/menu/README.md)
 
 ## Distribución, compatibilidad y documentación
 

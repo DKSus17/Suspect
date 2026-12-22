@@ -4,7 +4,8 @@
 //! chosen one goes to the engine as `VICTORY_F10_START` (`key=value;...`): the start value of that
 //! row, which stays the player's to change in the game. The output size goes as `SUSPECT_RESOLUTION`.
 //!
-//! Keys and values are the engine's (`engine/crates/bogdy-game/src/settings.rs`).
+//! Keys and values are those of the engines up to 2.0.0-beta, which these rows are for alone; a later one has its
+//! settings in `suspect.toml` (`settings.rs`), and `carry.rs` says what each row is there.
 
 use crate::gpu::Features;
 use serde::Serialize;
@@ -19,7 +20,7 @@ pub enum Need {
     RayTracing,
     Reflex,
     /// Frame generation: every RTX card. NVIDIA's own on RTX 40 and 50; where it is not there the
-    /// engine generates with FSR at 2x (`pick` of `engine/crates/bogdy-gpu/src/dlssfg.rs`), and
+    /// engine generates with FSR at 2x (`pick` of its `dlssfg.rs`), and
     /// the player's MFG Unlocker can lift NVIDIA's limits ([`generation`]).
     FrameGeneration,
     /// DLSS 5 (neural rendering): every RTX card; NVIDIA's driver decides at the start whether it
@@ -50,7 +51,7 @@ pub const RESOLUTION: &str = "resolution";
 /// Picture, HUD and menus in the screen's shape: auto (screens wider than 16:9), on or off.
 /// It has no "as in the game": the window shows the game's value when nothing is chosen here.
 pub const ULTRAWIDE: &str = "ultrawide";
-pub const PICTURES: &[&str] = &["series-s", "series-s-upscaled", "1080p-to-1440p", "1080p-upscaled", "native-1440p", "series-x"];
+pub const PICTURES: &[&str] = &["series-s", "series-s-upscaled", "1080p-to-1440p", "1080p-upscaled", "native-1440p", "series-x", "ps5-pro"];
 
 /// A picture profile by its name of today: settings saved earlier may have the former one.
 pub fn picture_name(saved: &str) -> &str {
@@ -67,6 +68,7 @@ pub fn picture_name(saved: &str) -> &str {
 pub fn profile_rows(profile: &str) -> &'static [(&'static str, &'static str)] {
     match picture_name(profile) {
         "series-s-upscaled" => &[(RESOLUTION, "default"), ("upscaler", "default"), ("upscaler_mode", "quality")],
+        "ps5-pro" => &[("ray_tracing", "full"), ("rt_directional_shadows", "high"), ("rt_local_shadows", "high")],
         "series-s" | "series-x" => &[(RESOLUTION, "default"), ("upscaler", "off"), ("frame_generation", "off")],
         "1080p-to-1440p" | "native-1440p" => &[(RESOLUTION, "2560x1440"), ("upscaler", "off"), ("frame_generation", "off")],
         "1080p-upscaled" => &[(RESOLUTION, "2560x1440"), ("upscaler", "default"), ("upscaler_mode", "ultra quality")],
@@ -82,6 +84,7 @@ pub const ROWS: &[Row] = &[
     row("graphics", "picture", "exposure", Need::Any, &["-1.0", "-0.5", "-0.25", "0.0", "+0.25", "+0.5", "+1.0"]),
     row("graphics", "picture", "gamma", Need::Any, &["9", "11", "13", "15", "17", "19", "21"]),
     row("graphics", "detail", "texture_detail", Need::Any, &["full", "1 level down", "2 levels down"]),
+    row("graphics", "detail", "texture_bias", Need::Any, &["off", "nyquist", "crisp"]),
     row("graphics", "detail", "anisotropy", Need::Any, &["2x", "4x", "8x", "16x"]),
     row("graphics", "detail", "lod_scale", Need::Any, DETAIL),
     row("graphics", "rt", "ray_tracing", Need::RayTracing, &["off", "lite", "full"]),
@@ -93,14 +96,16 @@ pub const ROWS: &[Row] = &[
     row("graphics", "effects", "aim_vignette", Need::Any, OFF_ON),
     row("graphics", "effects", "dark_edges", Need::Any, OFF_ON),
     row("graphics", "effects", "heat_haze", Need::Any, OFF_ON),
-    row("nvidia", "upscaling", "upscaler", Need::Any, &["off", "dlss", "fsr"]),
-    row("nvidia", "upscaling", "upscaler_mode", Need::Any, &["native", "ultra quality", "quality", "balanced", "performance", "ultra performance"]),
+    row("nvidia", "upscaling", "upscaler", Need::Any, &["off", "dlss", "fsr", "xess"]),
+    row("nvidia", "upscaling", "upscaler_mode", Need::Any, &["native", "ultra quality", "70%", "quality", "balanced", "performance", "ultra performance"]),
     row("nvidia", "upscaling", "dlss_preset", Need::Dlss, &["J", "K", "L", "M"]),
     row("nvidia", "upscaling", "upscaler_sharpening", Need::Any, &["off", "0.2", "0.4", "0.6", "0.8", "1"]),
     row("nvidia", "upscaling", "ray_reconstruction", Need::Dlss, OFF_ON),
+    row("nvidia", "upscaling", "rr_raw", Need::Dlss, OFF_ON),
     row("nvidia", "neural", "neural_rendering", Need::NeuralRendering, OFF_ON),
     row("nvidia", "neural", "neural_rendering_scale", Need::NeuralRendering, &["100%", "75%", "50%", "25%"]),
     row("nvidia", "latency", "reflex", Need::Reflex, &["off", "on", "boost"]),
+    row("nvidia", "fg", "frame_generator", Need::FrameGeneration, &["auto", "dlss", "fsr", "xess"]),
     row("nvidia", "fg", "frame_generation", Need::FrameGeneration, &["off", "2x", "3x", "4x", "6x"]),
     row("performance", "limits", "frame_rate", Need::Any, &["20", "30", "40", "60", "120", "unlimited"]),
     row("performance", "limits", "vsync", Need::Any, OFF_ON),
@@ -136,13 +141,11 @@ fn has(f: &Features, need: Need) -> bool {
     }
 }
 
-/// Values only some cards take within a row. DLSS on RTX; FSR is listed only on an NVIDIA card
-/// without DLSS (GTX), where it is the upscaler there is. Every frame generation count goes: the
-/// engine steps down to what generates on the card ([`generation`] says what).
+/// DLSS requires RTX. FSR and XeSS are independent of that choice.
 fn value_works(key: &str, value: &str, f: &Features) -> bool {
     match (key, value) {
         ("upscaler", "dlss") => f.dlss,
-        ("upscaler", "fsr") => !f.dlss,
+        ("frame_generator", "dlss") => f.dlss,
         _ => true,
     }
 }
@@ -205,10 +208,6 @@ pub fn plan(chosen: &BTreeMap<String, String>, f: &Features) -> (Option<String>,
             continue;
         }
         pairs.push(format!("{}={value}", r.key));
-        // NVIDIA's generator by name: a settings file may still name another maker's.
-        if r.key == "frame_generation" && value != "off" {
-            pairs.push("frame_generator=dlss".into());
-        }
     }
     (size, (!pairs.is_empty()).then(|| pairs.join(";")))
 }
@@ -245,7 +244,7 @@ mod tests {
     #[test]
     fn should_list_only_what_the_card_supports() {
         let (rtx30, rtx40, rtx50, gtx) = (card(Arch::Ampere), card(Arch::Ada), card(Arch::Blackwell), card(Arch::TuringGtx));
-        assert!(offers(&rtx30, "upscaler", "dlss") && !offers(&rtx30, "upscaler", "fsr"));
+        assert!(offers(&rtx30, "upscaler", "dlss") && offers(&rtx30, "upscaler", "fsr"));
         for f in [&rtx30, &rtx40, &rtx50] {
             assert!(["off", "2x", "3x", "4x", "6x"].iter().all(|v| offers(f, "frame_generation", v)), "every count on every RTX card, said for what it gives");
         }
@@ -285,19 +284,24 @@ mod tests {
     }
 
     #[test]
-    fn should_have_no_row_of_another_maker() {
-        for r in ROWS {
-            assert!(!r.key.contains("antilag") && !r.key.contains("fsr") && !r.values.contains(&"xess"), "{}", r.key);
+    fn explicit_generator_and_multiplier_round_trip_independently() {
+        let f = card(Arch::Ampere);
+        for generator in ["auto", "dlss", "fsr", "xess"] {
+            let picks = chosen(&[("upscaler", "xess"), ("frame_generator", generator), ("frame_generation", "2x")]);
+            let sent = plan(&picks, &f).1.unwrap();
+            assert_eq!(sent, format!("upscaler=xess;frame_generator={generator};frame_generation=2x"));
         }
+        assert_eq!(plan(&chosen(&[("frame_generator","xess")]), &f).1.as_deref(), Some("frame_generator=xess"));
+        assert!(!known("frame_generator","unavailable"));
+        assert!(!known("texture_bias","unavailable"));
     }
 
     #[test]
     fn should_send_only_what_was_chosen_and_works_here() {
         let picks = chosen(&[("resolution", "1920x1080"), ("upscaler", "dlss"), ("upscaler_mode", "native"), ("frame_generation", "4x"), ("gamma", "99"), ("nope", "1")]);
-        let sent = "upscaler=dlss;upscaler_mode=native;frame_generation=4x;frame_generator=dlss";
+        let sent = "upscaler=dlss;upscaler_mode=native;frame_generation=4x";
         assert_eq!(plan(&picks, &card(Arch::Blackwell)).1.unwrap(), sent);
-        // NVIDIA's generator by name everywhere: the engine takes FSR where NVIDIA's is not there,
-        // and steps the count down to what generates (said here beforehand, in F9/F10 while playing).
+        // Changing the count alone must preserve the engine selection.
         assert_eq!(plan(&picks, &card(Arch::Ampere)), (Some("1920x1080".into()), Some(sent.into())));
         assert_eq!(plan(&picks, &card(Arch::Ada)).1.unwrap(), sent);
         assert_eq!(plan(&picks, &card(Arch::TuringGtx)).1.unwrap(), "upscaler_mode=native", "no DLSS and no frame generation without RTX");
@@ -305,71 +309,33 @@ mod tests {
         assert_eq!(plan(&chosen(&[]), &card(Arch::Ada)), (None, None));
     }
 
-    /// The engine's own table names every key and value offered here.
+    /// Every row, with each of its values, is an option of the later engines: a player who goes on to one keeps
+    /// the choice.
     #[test]
-    fn should_know_only_rows_the_engine_has() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine/crates/bogdy-game/src/settings.rs");
-        let Ok(engine) = std::fs::read_to_string(path) else { return };
+    fn every_row_is_an_option_of_the_later_engines() {
+        let carried = |key: &str, value: &str| {
+            let picks = crate::home::Config { options: chosen(&[(key, value)]), ..Default::default() };
+            let (_, report) = crate::carry::brought_from(&picks, "");
+            !report.left.iter().any(|l| l.old == key)
+        };
         for r in ROWS {
-            assert!(engine.contains(&format!("\"{}\"", r.key)), "{} is not an engine row", r.key);
-        }
-        for p in PICTURES {
-            assert!(engine.contains(&format!("key: \"{p}\"")), "{p} is not an engine picture profile");
-        }
-    }
-
-    /// An engine row's text from its key to the end of its choices: a `Setting { key: … }` or a
-    /// row of the Monitor page, `monitor("key", label, about, switch, &[choices])`.
-    fn engine_row<'a>(engine: &'a str, key: &str) -> &'a str {
-        if let Some(at) = engine.find(&format!("key: \"{key}\",")) {
-            return &engine[at..at + engine[at..].find("env:").unwrap()];
-        }
-        let quoted = format!("\"{key}\",");
-        let at = engine
-            .match_indices(&quoted)
-            .map(|(at, _)| at)
-            .find(|&at| engine[..at].trim_end().ends_with("monitor("))
-            .unwrap_or_else(|| panic!("{key}: no engine row"));
-        let choices = at + engine[at..].find("&[").unwrap();
-        &engine[at..choices + engine[choices..].find(']').unwrap()]
-    }
-
-    /// The engine's own rows for the ultrawide, Ray Reconstruction, DLSS 5 and monitor position
-    /// choices: each value offered here is one of its choices.
-    #[test]
-    fn should_offer_the_engines_values_for_ultrawide_and_dlss_5() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine/crates/bogdy-game/src/settings.rs");
-        let Ok(engine) = std::fs::read_to_string(path) else { return };
-        for key in [ULTRAWIDE, "ray_reconstruction", "neural_rendering", "neural_rendering_scale", "frame_generation", "monitor_corner"] {
-            let block = engine_row(&engine, key);
-            for v in ROWS.iter().find(|r| r.key == key).unwrap().values {
-                assert!(block.contains(&format!("c(\"{v}\",")), "{key}={v} is not an engine choice");
+            for v in r.values {
+                assert!(carried(r.key, v), "{}={v}", r.key);
             }
         }
     }
 
-    /// The rows each console profile sets that this window lists are the ones it knows of.
+    /// The console profiles' rows are values this window knows.
     #[test]
     fn should_know_the_rows_a_console_profile_sets() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine/crates/bogdy-game/src/settings.rs");
-        let Ok(engine) = std::fs::read_to_string(path) else { return };
-        let at = engine.find("pub const PICTURE_MODES").unwrap();
-        let modes = &engine[at..at + engine[at..].find("\n];").unwrap()];
-        let mut checked = 0;
-        for mode in modes.split("PictureMode {").skip(1) {
-            let key = mode.split("key: \"").nth(1).and_then(|k| k.split('"').next()).unwrap();
-            let sets = mode.split("sets: &[").nth(1).and_then(|s| s.split("]").next()).unwrap();
-            let listed: Vec<&str> = ROWS.iter().filter(|r| sets.contains(&format!("(\"{}\", ", r.key))).map(|r| r.key).collect();
-            assert_eq!(listed, profile_rows(key).iter().map(|p| p.0).collect::<Vec<_>>(), "{key}");
-            for (k, v) in profile_rows(key) {
-                assert!(sets.contains(&format!("(\"{k}\", \"{v}\")")), "{key}: {k}={v}");
+        for p in PICTURES {
+            for (k, v) in profile_rows(p) {
+                assert!(*v == "default" || known(k, v), "{p}: {k}={v}");
             }
-            checked += 1;
+            assert!(crate::engine::picture_of(p).is_some(), "{p}");
         }
-        assert_eq!(checked, PICTURES.len());
         assert!(profile_rows("").is_empty() && profile_rows("custom").is_empty());
     }
-
     /// DLSS 5 on every RTX card (NVIDIA's driver decides at the start), each one apart from Ray
     /// Reconstruction; neither without RTX.
     #[test]

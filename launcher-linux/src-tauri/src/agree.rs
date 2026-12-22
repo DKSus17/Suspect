@@ -282,7 +282,7 @@ mod tests {
 
     #[test]
     fn should_write_the_line_the_engine_reads() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine/crates/bogdy-game/src/settings.rs");
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../legacy/1.x/engine/crates/bogdy-game/src/settings.rs");
         let engine = std::fs::read_to_string(path).unwrap();
         assert!(engine.contains(&format!("LAUNCHER_PASSED_KEY: &str = \"{PASSED}\"")));
     }

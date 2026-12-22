@@ -6,12 +6,12 @@
 //! A manifest counts only when its signature is of a key built into the launcher, it has not
 //! expired and it is not older than the last one seen (so an old one cannot be served again). A
 //! download continues where it was cut and is used only with the signed size and SHA-256. An
-//! engine is unpacked beside the others and never over one (to a version of the same program, its
-//! package adds only the mod menu it brings); the launcher steps aside for its new file and comes
-//! back if that one does not start.
+//! engine is unpacked beside the others and never over one; the launcher steps aside for its new
+//! file and comes back if that one does not start.
 
+use crate::dialect::{self, Dialect};
 use crate::engine::{self, Installed};
-use crate::home::{self, Home, ENGINE_EXE};
+use crate::home::{self, Home, ENGINE_EXE, ENGINE_ZEN5};
 use ed25519_dalek::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -19,8 +19,6 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-#[path = "partial.rs"]
-mod partial;
 #[path = "component_runtime.rs"]
 mod runtime;
 pub use runtime::Runtime;
@@ -53,6 +51,9 @@ pub struct Release {
     pub notes: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime: Option<Runtime>,
+    /// An engine's [`Installed::shaders`].
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub shaders: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -99,11 +100,7 @@ pub fn configured() -> bool {
 /// The engine this launcher can download by itself.
 pub fn own_engine() -> Option<Release> {
     let r: Release = serde_json::from_str(ENGINE).ok()?;
-    let pinned = partial::matches(&r) && own_address(&r.url, RELEASES)
-        && r.runtime.as_ref().is_some_and(|rt| rt.valid(&r, RELEASES, true))
-        && engine::tag_ok(&r.tag) && hex64(&r.sha256) && hex64(&r.exe_sha256)
-        && (1..=DOWNLOAD_MOST).contains(&r.size);
-    (pinned || release_address(&r, RELEASES, true)).then_some(r)
+    release_address(&r, RELEASES, true).then_some(r)
 }
 
 fn hex64(s: &str) -> bool {
@@ -133,16 +130,44 @@ fn release_address(r: &Release, base: &str, engine_package: bool) -> bool {
     if engine_package {
         engine::tag_ok(&r.tag) && !r.tag.ends_with('.') && hex64(&r.exe_sha256)
             && file == format!("VIctory-Suspect-Engine-{version}.zip")
-            && r.runtime.as_ref().is_none_or(|rt| rt.valid(r, base, false))
+            && r.runtime.as_ref().is_none_or(|rt| rt.valid(r, base))
     } else {
         file == "VIctory-Suspect-Launcher.exe" && r.runtime.is_none()
     }
 }
 
 pub fn recommended<'a>(m: &'a Manifest, selected: Option<&Installed>) -> Option<&'a Release> {
+    // From an engine with `suspect.toml` never back to one without, which a build's number may hide.
+    let onward = |r: &Release, i: &Installed| dialect::of(i) != Dialect::Toml || dialect::later(&r.version);
     m.engines.iter()
-        .filter(|r| selected.is_none_or(|i| engine::version_key(&r.version) > engine::version_key(&i.version)))
+        .filter(|r| selected.is_none_or(|i| engine::version_key(&r.version) > engine::version_key(&i.version) && onward(r, i)))
         .max_by_key(|r| engine::version_key(&r.version))
+}
+
+/// The engine the channel offers: not one older than the launcher's own (`own`), installed or not. The
+/// channel may still name the release before this launcher's, and then the newest is the launcher's own.
+pub fn offered<'a>(m: &'a Manifest, selected: Option<&Installed>, own: Option<&Release>) -> Option<&'a Release> {
+    recommended(m, selected).filter(|r| own.is_none_or(|o| engine::version_key(&r.version) >= engine::version_key(&o.version)))
+}
+
+/// Whether `r` goes on with the shaders in `cache`, the one of every engine with `suspect.toml`: what is there
+/// counts, not which engine is chosen now. `None` when it cannot be told: `r` has no word, or none of the engines
+/// that made what is there had one.
+pub fn keeps_shaders(r: &Release, cache: &Path) -> Option<bool> {
+    if !dialect::later(&r.version) {
+        return None;
+    }
+    if !cache.join("shaders").is_dir() {
+        return Some(false);
+    }
+    let made = engine::shaders_made(cache);
+    (hex64(&r.shaders) && !made.is_empty()).then(|| made.iter().any(|word| word.eq_ignore_ascii_case(&r.shaders)))
+}
+
+/// A SHA-256 that the engine unpacked in `dir` says of itself; "" when it does not.
+fn said(dir: &Path, word: &str) -> String {
+    let info: Option<serde_json::Value> = std::fs::read(dir.join("build-info.json")).ok().and_then(|b| serde_json::from_slice(b.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&b)).ok());
+    info.as_ref().and_then(|v| v.get(word)?.as_str()).filter(|s| hex64(s)).unwrap_or_default().to_ascii_lowercase()
 }
 
 fn channel_name(channel: &str) -> &'static str {
@@ -166,7 +191,7 @@ fn redirect_allowed(previous: &[reqwest::Url], next: &reqwest::Url) -> bool {
         if let Some((tag, asset)) = next.as_str().strip_prefix(RELEASES).and_then(|v| v.split_once('/')) {
             return !tag.is_empty() && !tag.starts_with('.') && asset == name && own_address(next.as_str(), RELEASES);
         }
-    } else if !own_address(url, RELEASES) {
+    } else if !own_address(url, RELEASES) && !matches!(url, crate::community::packages::VISE | crate::community::packages::EMOTES | crate::community::packages::RADIO) {
         return false;
     }
     matches!(next.host_str(), Some("release-assets.githubusercontent.com" | "objects.githubusercontent.com"))
@@ -280,10 +305,8 @@ pub fn cancel() {
 }
 
 pub fn sha256_file(path: &Path) -> Result<String, String> {
-    sha256_of(std::fs::File::open(path).map_err(|e| e.to_string())?)
-}
-
-fn sha256_of(mut from: impl std::io::Read) -> Result<String, String> {
+    use std::io::Read;
+    let mut from = std::fs::File::open(path).map_err(|e| e.to_string())?;
     let (mut h, mut buf) = (Sha256::new(), vec![0u8; 1 << 20]);
     loop {
         let n = from.read(&mut buf).map_err(|e| e.to_string())?;
@@ -308,15 +331,10 @@ fn resumes(status: u16, have: u64, content_range: Option<&str>, size: u64) -> Re
 /// returns the file once its size and SHA-256 are the signed ones.
 pub async fn download(home: &Home, r: &Release, say: &(dyn Fn(u64, u64) + Sync)) -> Result<PathBuf, String> {
     CANCEL.store(false, Ordering::SeqCst);
-    download_blob(home, r, say, None).await
+    download_blob(home, r, say).await
 }
 
-async fn download_blob(
-    home: &Home,
-    r: &Release,
-    say: &(dyn Fn(u64, u64) + Sync),
-    runtime_parent: Option<&Release>,
-) -> Result<PathBuf, String> {
+async fn download_blob(home: &Home, r: &Release, say: &(dyn Fn(u64, u64) + Sync)) -> Result<PathBuf, String> {
     use tokio::io::AsyncWriteExt;
     if CANCEL.swap(false, Ordering::SeqCst) { return Err("cancelled".into()); }
     let dir = home.downloads();
@@ -337,11 +355,6 @@ async fn download_blob(
         return Err("disk".into());
     }
     let c = client()?;
-    if let Some(parent) = runtime_parent {
-        if !partial::matches(parent) { return Err("manifest_wrong".into()); }
-        return partial::download_runtime(&c, parent, &part, &done, say).await;
-    }
-    if partial::matches(r) { return partial::download(&c, r, &part, &done, say).await; }
     for attempt in 0..5u32 {
         if CANCEL.swap(false, Ordering::SeqCst) { return Err("cancelled".into()); }
         let mut have = std::fs::metadata(&part).map_or(0, |m| m.len());
@@ -411,21 +424,20 @@ async fn download_blob(
 }
 
 /// Unpacks an engine ZIP into `versions\<tag>`: complete and checked beside it first, never over
-/// a version that is there (of the same program, only its menu is added: [`add_menu`]).
-/// `exe_sha256`: the signed one ("" for a local build).
+/// a version that is there. `exe_sha256`: the signed one ("" for a local build).
 pub fn install_engine(home: &Home, zip: &Path, tag: &str, version: &str, exe_sha256: &str, source: &str) -> Result<Installed, String> {
     if !engine::tag_ok(tag) {
         return Err("tag".into());
     }
     let dir = home.versions().join(tag);
     if dir.exists() {
-        return add_menu(home, tag, exe_sha256, zip);
+        return Err("version_there".into());
     }
     let part = home.versions().join(format!("{tag}.unpacking"));
     let _ = std::fs::remove_dir_all(&part);
     std::fs::create_dir_all(&part).map_err(|e| e.to_string())?;
     let done = (|| {
-        unpack(zip, &part, |_| true)?;
+        unpack(zip, &part)?;
         finish_install(&part, tag, version, exe_sha256, source)
     })();
     match done.and_then(|i| std::fs::rename(&part, &dir).map(|()| i).map_err(|e| e.to_string())) {
@@ -440,50 +452,6 @@ pub fn install_engine(home: &Home, zip: &Path, tag: &str, version: &str, exe_sha
     }
 }
 
-/// A package (`from`: its ZIP or its folder) of the program that is installed already as `tag`: all it
-/// adds is the Bogdy Menu it brings, when that version has none (`mods.rs`), so that a package made
-/// again with the menu, around the same program, still brings it. Nothing else of the version is
-/// touched; with nothing to add, or another program, it is `version_there` as before.
-fn add_menu(home: &Home, tag: &str, exe_sha256: &str, from: &Path) -> Result<Installed, String> {
-    let same = |i: &Installed| i.tag == tag && !exe_sha256.is_empty() && i.exe_sha256.eq_ignore_ascii_case(exe_sha256);
-    let i = engine::installed(home).into_iter().find(same).ok_or("version_there")?;
-    let dir = home.versions().join(tag);
-    let part = home.versions().join(format!("{tag}.menu"));
-    let _ = std::fs::remove_dir_all(&part);
-    let added = (|| {
-        let menu = if from.is_dir() {
-            from.to_path_buf()
-        } else {
-            unpack(from, &part, crate::mods::in_package)?;
-            part.clone()
-        };
-        if !crate::mods::adds(&dir, &menu) {
-            return Ok(false);
-        }
-        // Checked as a whole install would check it, before anything is written.
-        if program_sha(from)? != exe_sha256.to_ascii_lowercase() {
-            return Err("download_wrong".to_string());
-        }
-        crate::mods::add_to(&dir, &menu)
-    })();
-    let _ = std::fs::remove_dir_all(&part);
-    if added? {
-        Ok(i)
-    } else {
-        Err("version_there".into())
-    }
-}
-
-/// The SHA-256 of the program in a package: its ZIP or its folder.
-fn program_sha(from: &Path) -> Result<String, String> {
-    if from.is_dir() {
-        return sha256_file(&from.join(ENGINE_EXE));
-    }
-    let mut z = zip::ZipArchive::new(std::fs::File::open(from).map_err(|e| e.to_string())?).map_err(|_| "not_engine")?;
-    let f = z.by_name(ENGINE_EXE).map_err(|_| "not_engine")?;
-    sha256_of(f)
-}
-
 fn finish_install(part: &Path, tag: &str, version: &str, exe_sha256: &str, source: &str) -> Result<Installed, String> {
     let exe = part.join(ENGINE_EXE);
     if !exe.is_file() {
@@ -493,7 +461,12 @@ fn finish_install(part: &Path, tag: &str, version: &str, exe_sha256: &str, sourc
     if !exe_sha256.is_empty() && sha != exe_sha256.to_ascii_lowercase() {
         return Err("download_wrong".into());
     }
-    let i = Installed { tag: tag.into(), version: version.into(), source: source.into(), exe_sha256: sha, installed: home::now(), missing: Vec::new() };
+    // The one for Zen 5 is the one its package names, or it is not played.
+    let zen5 = part.join(ENGINE_ZEN5);
+    if zen5.is_file() && sha256_file(&zen5)? != said(part, "znver5_sha256") {
+        return Err("download_wrong".into());
+    }
+    let i = Installed { tag: tag.into(), version: version.into(), source: source.into(), exe_sha256: sha, installed: home::now(), settings: dialect::read_from(&exe).into(), shaders: said(part, "shaders"), missing: Vec::new() };
     engine::note_installed(part, &i)?;
     Ok(i)
 }
@@ -527,7 +500,7 @@ pub fn install_build(home: &Home, from: &Path, source: &str) -> Result<Installed
     let plain = format!("v{version}");
     let there = engine::installed(home).into_iter().find(|i| i.tag == plain);
     if there.as_ref().is_some_and(|i| i.exe_sha256.eq_ignore_ascii_case(&sha)) {
-        return add_menu(home, &plain, &sha, from);
+        return Err("version_there".into());
     }
     let release = !version.contains('-') && value.get("dirty").and_then(|v| v.as_bool()) == Some(false);
     let base = if release && there.is_none() && !home.versions().join(&plain).exists() { plain } else { format!("v{version}-local-{}", &sha[..8]) };
@@ -537,7 +510,7 @@ pub fn install_build(home: &Home, from: &Path, source: &str) -> Result<Installed
     }
     let dir = home.versions().join(&tag);
     if dir.exists() {
-        return add_menu(home, &tag, &sha, from);
+        return Err("version_there".into());
     }
     let part = home.versions().join(format!("{tag}.unpacking"));
     let _ = std::fs::remove_dir_all(&part);
@@ -569,9 +542,8 @@ pub fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// The files of the ZIP that `wanted` picks, below `to`; a name that would leave it, a link or a huge
-/// archive is refused, whether it is picked or not.
-fn unpack(zip: &Path, to: &Path, wanted: impl Fn(&Path) -> bool) -> Result<(), String> {
+/// The files of the ZIP, below `to`; a name that would leave it, a link or a huge archive is refused.
+fn unpack(zip: &Path, to: &Path) -> Result<(), String> {
     let mut z = zip::ZipArchive::new(std::fs::File::open(zip).map_err(|e| e.to_string())?).map_err(|_| "not_engine")?;
     if z.len() > 20_000 {
         return Err("not_engine".into());
@@ -583,9 +555,6 @@ fn unpack(zip: &Path, to: &Path, wanted: impl Fn(&Path) -> bool) -> Result<(), S
         total += f.size();
         if total > 3 * DOWNLOAD_MOST {
             return Err("not_engine".into());
-        }
-        if !wanted(&name) {
-            continue;
         }
         let target = to.join(name);
         if f.is_dir() {
@@ -660,6 +629,25 @@ mod tests {
         assert!(!release_address(&r, RELEASES, false));
     }
 
+    /// The scripts that make a release give the engine's ZIP the name it is downloaded by, and look for that one.
+    #[test]
+    fn the_release_scripts_name_the_engine_as_it_is_downloaded() {
+        let named = |file: &str, version: &str| {
+            let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(file)).unwrap_or_else(|e| panic!("{file}: {e}"));
+            let names: Vec<String> = text.split("VIctory-Suspect-").skip(1).filter_map(|rest| Some(format!("VIctory-Suspect-{}.zip", rest.split_once(".zip")?.0))).filter(|n| n.contains(version)).collect();
+            assert!(!names.is_empty(), "{file} names no package");
+            for name in names {
+                let mut r = release("v2.0.0");
+                r.url = format!("{RELEASES}v2.0.0/{}", name.replace(version, "2.0.0"));
+                assert!(release_address(&r, RELEASES, true), "{file}: {name}");
+            }
+        };
+        named("scripts/package-engine.ps1", "$($info.version)");
+        named("scripts/package-engine.ps1", "<version>");
+        named("scripts/package-release.ps1", "$($info.version)");
+        named("launcher/NOTICE.md", "<version>");
+    }
+
     #[test]
     fn latest_redirects_only_to_the_same_manifest_or_the_release_cdn() {
         let url = |v: &str| reqwest::Url::parse(v).unwrap();
@@ -691,6 +679,65 @@ mod tests {
         assert_eq!(recommended(&m, Some(&installed)).unwrap().tag, "v1.10.0");
         installed.version = "1.10.0".into();
         assert!(recommended(&m, Some(&installed)).is_none());
+        // A build of the later engines may have any number: an earlier one is no step forward from it.
+        let build = Installed { version: "0.1.0".into(), settings: dialect::TOML.into(), ..Default::default() };
+        assert!(recommended(&m, Some(&build)).is_none());
+        m.engines.push(release("v2.0.0"));
+        assert_eq!(recommended(&m, Some(&build)).unwrap().tag, "v2.0.0");
+    }
+
+    #[test]
+    fn nobody_is_offered_an_engine_older_than_the_launchers_own() {
+        let mut m = manifest();
+        m.engines = vec![release("v1.2.0"), release("v1.1.0")];
+        let own = release("v2.0.0");
+        assert!(offered(&m, None, Some(&own)).is_none());
+        assert_eq!(offered(&m, None, None).unwrap().tag, "v1.2.0");
+        let installed = Installed { version: "1.1.0".into(), ..Default::default() };
+        assert!(offered(&m, Some(&installed), Some(&own)).is_none(), "the launcher's own is newer than both");
+        assert_eq!(offered(&m, Some(&installed), None).unwrap().tag, "v1.2.0");
+        m.engines.push(release("v2.0.0"));
+        assert_eq!(offered(&m, None, Some(&own)).unwrap().tag, "v2.0.0");
+        assert_eq!(offered(&m, Some(&installed), Some(&own)).unwrap().tag, "v2.0.0");
+        m.engines.push(release("v2.0.1"));
+        for has in ["1.1.0", "1.2.0", "2.0.0"] {
+            let i = Installed { version: has.into(), ..Default::default() };
+            assert_eq!(offered(&m, Some(&i), Some(&own)).unwrap().tag, "v2.0.1", "{has}");
+        }
+        assert_eq!(offered(&m, None, Some(&own)).unwrap().tag, "v2.0.1");
+        let last = Installed { version: "2.0.1".into(), ..Default::default() };
+        assert!(offered(&m, Some(&last), Some(&own)).is_none());
+    }
+
+    /// `mantenimiento/preparar_github.py` signs and checks the list of a release here, so that what a player's
+    /// launcher will say of it is known before it is published. The key's 32 bytes come by the standard input
+    /// and are never written or said.
+    #[test]
+    #[ignore = "run by mantenimiento/preparar_github.py"]
+    fn publishers_list() {
+        let of = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} is not set"));
+        let trusted = std::fs::read_to_string(of("SUSPECT_LIST_KEYS")).expect("LIST_KEYS_UNREADABLE");
+        let trusted = keys(trusted.trim_start_matches('\u{feff}'));
+        let list = PathBuf::from(of("SUSPECT_LIST"));
+        let bytes = std::fs::read(&list).expect("LIST_UNREADABLE");
+        let sig = PathBuf::from(format!("{}.sig", list.display()));
+        // `0` for the list published before: only its signature and its addresses count, not its day.
+        let now = if of("SUSPECT_LIST_DO") == "previous" { 0 } else { home::now() };
+        let last = of("SUSPECT_LIST_LAST").parse().expect("LIST_LAST");
+        if of("SUSPECT_LIST_DO") == "sign" {
+            use std::io::Read;
+            let mut seed = [0u8; 32];
+            std::io::stdin().read_exact(&mut seed).expect("LIST_NO_KEY");
+            let signer = SigningKey::from_bytes(&seed);
+            seed.fill(0);
+            assert!(trusted.contains(&signer.verifying_key()), "LIST_KEY_IS_NOT_THE_PAIR");
+            let signature = hex::encode(signer.sign(&bytes).to_bytes());
+            verify(&bytes, &signature, &trusted, "stable", now, last, RELEASES).expect("LIST_REFUSED");
+            std::fs::write(&sig, signature + "\n").expect("LIST_NOT_WRITTEN");
+        }
+        let signature = std::fs::read_to_string(&sig).expect("LIST_UNSIGNED");
+        let m = verify(&bytes, &signature, &trusted, "stable", now, last, RELEASES).expect("LIST_REFUSED");
+        println!("LIST_ACCEPTED serial={} engines={}", m.serial, m.engines.len());
     }
 
     #[test]
@@ -726,9 +773,9 @@ mod tests {
     #[test]
     fn should_refuse_another_project_channel_or_address() {
         for change in [
-            (|m: &mut Manifest| m.project = "victory-bogdy".into()) as fn(&mut Manifest),
+            (|m: &mut Manifest| m.project = "victory-other".into()) as fn(&mut Manifest),
             |m| m.channel = "experimental".into(),
-            |m| m.engines[0].url = "https://download.victorybogdy.com/bogdy/v2.5.0/x.zip".into(),
+            |m| m.engines[0].url = "https://example.com/other/v2.5.0/x.zip".into(),
             |m| m.engines[0].url = format!("{RELEASES}../other/x.zip"),
             |m| m.engines[0].url = format!("{RELEASES}v1.0.0/x.zip?y=1"),
             |m| m.engines.push(m.engines[0].clone()),
@@ -798,101 +845,99 @@ mod tests {
         assert_eq!(release(b"one").unwrap(), "v1.0.0");
         assert_eq!(release(b"one").unwrap_err(), "version_there");
         assert!(release(b"two").unwrap().starts_with("v1.0.0-local-"));
-        let other = info.replace(PROJECT, "victory-bogdy");
+        let other = info.replace(PROJECT, "victory-other");
         package(&zip, &[(ENGINE_EXE, b"program"), ("build-info.json", other.as_bytes())]);
         assert_eq!(install_local(&s.0, &zip).unwrap_err(), "not_engine");
     }
 
-    /// A package made again around the same program, now with Bogdy Menu in `mods` (package-engine.ps1).
     #[test]
-    fn should_add_the_menu_of_a_package_made_again_to_the_version_of_its_program() {
-        const MENU: &str = "mods/BogdyMenu-1.0.0-suspect.zip";
-        const SIDE: &str = "mods/BogdyMenu-1.0.0-suspect.zip.sha256";
-        let s = Scratch::new("menu-again");
-        let zip = s.0.root.join("a.zip");
-        let program: &[u8] = b"program";
-        let sha = hex::encode(Sha256::digest(program));
-        let menu = {
-            let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-            for name in ["BogdyMenu.asi", "ViceHook.dll"] {
-                z.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
-                z.write_all(b"x").unwrap();
-            }
-            z.finish().unwrap().into_inner()
-        };
-        let good = format!("{}  BogdyMenu-1.0.0-suspect.zip\n", hex::encode(Sha256::digest(&menu)));
-        let bad = format!("{}  BogdyMenu-1.0.0-suspect.zip\n", "ab".repeat(32));
-        let info = format!("{{\"project\":\"{PROJECT}\",\"version\":\"1.1.0-beta\",\"sha256\":\"{sha}\"}}");
-        let available = |tag: &str| crate::mods::state(&s.0, &crate::home::Config { selected: tag.into(), mod_menu: true, ..crate::home::Config::default() }).available;
-
-        // A beta added by hand, first without the menu.
-        package(&zip, &[(ENGINE_EXE, program), ("build-info.json", info.as_bytes())]);
-        let tag = install_local(&s.0, &zip).unwrap().tag;
-        let dir = s.0.versions().join(&tag);
-        assert!(!available(&tag));
-        // Again with the menu: a .sha256 of other bytes adds nothing.
-        package(&zip, &[(ENGINE_EXE, program), ("build-info.json", info.as_bytes()), (MENU, &menu), (SIDE, bad.as_bytes()), ("readme.txt", b"new")]);
-        assert_eq!(install_local(&s.0, &zip).unwrap_err(), "version_there");
-        assert!(!dir.join("mods").exists() && !available(&tag));
-        // Its own .sha256 around a program that is not the one its build-info names: refused as a whole
-        // install of it would be.
-        package(&zip, &[(ENGINE_EXE, b"another program"), ("build-info.json", info.as_bytes()), (MENU, &menu), (SIDE, good.as_bytes())]);
-        assert_eq!(install_local(&s.0, &zip).unwrap_err(), "download_wrong");
-        assert!(!dir.join("mods").exists() && !available(&tag));
-        // The right one: the menu is added under the same name, and nothing else of the package.
-        package(&zip, &[(ENGINE_EXE, program), ("build-info.json", info.as_bytes()), (MENU, &menu), (SIDE, good.as_bytes()), ("readme.txt", b"new")]);
-        assert_eq!(install_local(&s.0, &zip).unwrap().tag, tag);
-        assert!(available(&tag) && !dir.join("readme.txt").exists());
-        assert_eq!(std::fs::read_dir(s.0.versions()).unwrap().count(), 1, "nothing half made is left");
-        assert_eq!(install_local(&s.0, &zip).unwrap_err(), "version_there", "nothing more to add");
-
-        // A signed version: only with the program it was installed with.
-        package(&zip, &[(ENGINE_EXE, program)]);
-        install_engine(&s.0, &zip, "v1.1.0", "1.1.0", &sha, "signed").unwrap();
-        package(&zip, &[(ENGINE_EXE, program), (MENU, &menu), (SIDE, good.as_bytes())]);
-        for other in ["", "0".repeat(64).as_str()] {
-            assert_eq!(install_engine(&s.0, &zip, "v1.1.0", "1.1.0", other, "signed").unwrap_err(), "version_there");
+    fn an_update_says_whether_the_shaders_serve_on() {
+        let s = Scratch::new("update-words");
+        let cache = s.0.root.join("suspect-cache-2");
+        let (one, other) = ("ab".repeat(32), "cd".repeat(32));
+        let release = |version: &str, shaders: &str| Release { version: version.into(), shaders: shaders.into(), ..Default::default() };
+        let keeps = |version: &str, shaders: &str| keeps_shaders(&release(version, shaders), &cache);
+        assert_eq!((keeps("2.0.0", &one), keeps("2.0.0", ""), keeps("1.2.1", &one)), (Some(false), Some(false), None), "nothing there yet");
+        std::fs::create_dir_all(cache.join("shaders")).unwrap();
+        assert_eq!(keeps("2.0.1", &one), None, "made by an engine without a word");
+        engine::note_shaders(&cache, "");
+        assert_eq!(keeps("2.0.1", &one), None);
+        engine::note_shaders(&cache, &one);
+        assert_eq!((keeps("2.0.1", &one.to_uppercase()), keeps("2.1.0", &other), keeps("1.2.1", &one)), (Some(true), Some(false), None));
+        for unknown in ["", "ab", &"zz".repeat(32)] {
+            assert_eq!(keeps("2.0.1", unknown), None, "{unknown}");
         }
-        assert!(!s.0.versions().join("v1.1.0").join("mods").exists());
-        assert_eq!(install_engine(&s.0, &zip, "v1.1.0", "1.1.0", &sha.to_uppercase(), "signed").unwrap().tag, "v1.1.0");
-        assert!(s.0.versions().join("v1.1.0").join(MENU).is_file());
-
-        // A release's unpacked folder, under its plain name.
-        let folder = s.0.root.join("package");
-        std::fs::create_dir_all(&folder).unwrap();
-        let program: &[u8] = b"release";
-        let sha = hex::encode(Sha256::digest(program));
-        std::fs::write(folder.join(ENGINE_EXE), program).unwrap();
-        std::fs::write(folder.join("build-info.json"), format!("{{\"project\":\"{PROJECT}\",\"version\":\"1.2.0\",\"dirty\":false,\"sha256\":\"{sha}\"}}")).unwrap();
-        assert_eq!(install_local(&s.0, &folder).unwrap().tag, "v1.2.0");
-        assert_eq!(install_local(&s.0, &folder).unwrap_err(), "version_there");
-        std::fs::create_dir_all(folder.join("mods")).unwrap();
-        std::fs::write(folder.join(MENU), &menu).unwrap();
-        std::fs::write(folder.join(SIDE), &good).unwrap();
-        assert_eq!(install_local(&s.0, &folder).unwrap().tag, "v1.2.0");
-        assert!(s.0.versions().join("v1.2.0").join(SIDE).is_file());
+        // Back from another one: what the first made is still there.
+        engine::note_shaders(&cache, &other);
+        assert_eq!((keeps("2.0.1", &one), keeps("2.1.0", &other)), (Some(true), Some(true)));
+        // As `tools::shader_cache::clear` leaves it.
+        std::fs::remove_file(cache.join(engine::MARKS)).unwrap();
+        std::fs::remove_dir_all(cache.join("shaders")).unwrap();
+        assert_eq!((keeps("2.0.1", &one), engine::shaders_made(&cache).len()), (Some(false), 0), "cleared");
+        // A manifest without the word is read as before, and none is written into one.
+        let old: Release = serde_json::from_str(r#"{"version":"1.2.0","tag":"v1.2.0","url":"","size":1,"sha256":""}"#).unwrap();
+        assert!(old.shaders.is_empty() && !serde_json::to_string(&old).unwrap().contains("shaders"));
     }
 
-    /// With a real engine package (SUSPECT_TEST_ENGINE_ZIP names one that package-engine.ps1 made with the
-    /// menu): installed, its version left without the menu as a package made before would have left it,
-    /// and installed again, the menu comes back to that version and its program is not written again.
     #[test]
-    fn should_bring_the_menu_of_a_real_package_to_the_version_of_its_program() {
-        let Some(real) = std::env::var_os("SUSPECT_TEST_ENGINE_ZIP").filter(|v| !v.is_empty()) else { return };
-        let real = Path::new(&real);
-        let s = Scratch::new("real-package");
-        let i = install_local(&s.0, real).unwrap();
-        let dir = s.0.versions().join(&i.tag);
-        let cfg = crate::home::Config { selected: i.tag.clone(), mod_menu: true, ..crate::home::Config::default() };
-        assert!(crate::mods::state(&s.0, &cfg).available, "the package brings the menu");
-        std::fs::remove_dir_all(dir.join("mods")).unwrap();
-        assert!(!crate::mods::state(&s.0, &cfg).available);
-        let written = std::fs::metadata(dir.join(ENGINE_EXE)).unwrap().modified().unwrap();
-        assert_eq!(install_local(&s.0, real).unwrap().tag, i.tag);
-        assert!(crate::mods::state(&s.0, &cfg).available, "{}", i.tag);
-        assert_eq!(std::fs::metadata(dir.join(ENGINE_EXE)).unwrap().modified().unwrap(), written);
-        assert_eq!(install_local(&s.0, real).unwrap_err(), "version_there");
-        assert_eq!(std::fs::read_dir(s.0.versions()).unwrap().count(), 1, "nothing half made is left");
+    fn the_program_for_zen_5_has_to_be_the_one_its_package_names() {
+        let s = Scratch::new("update-zen5");
+        let (program, zen5) = (&b"MZ suspect.toml"[..], &b"MZ zen5"[..]);
+        let sha = |b: &[u8]| hex::encode(Sha256::digest(b));
+        let zip = |name: &str, word: &str| {
+            let at = s.0.root.join(name);
+            let info = format!("{{\"project\":\"{PROJECT}\",\"version\":\"2.0.1\",\"dirty\":false,\"sha256\":\"{}\"{word}}}", sha(program));
+            package(&at, &[(ENGINE_EXE, program), (ENGINE_ZEN5, zen5), ("build-info.json", info.as_bytes())]);
+            at
+        };
+        for (name, word) in [("without.zip", String::new()), ("other.zip", format!(",\"znver5_sha256\":\"{}\"", sha(b"another")))] {
+            assert_eq!(install_local(&s.0, &zip(name, &word)).unwrap_err(), "download_wrong", "{name}");
+            assert!(engine::installed(&s.0).is_empty(), "nothing of it stays");
+        }
+        let i = install_local(&s.0, &zip("right.zip", &format!(",\"znver5_sha256\":\"{}\"", sha(zen5)))).unwrap();
+        assert!(s.0.versions().join(&i.tag).join(ENGINE_ZEN5).is_file() && i.exe_sha256 == sha(program));
+    }
+
+    #[test]
+    fn an_installed_engine_keeps_what_its_package_says_of_the_shaders() {
+        let s = Scratch::new("update-shaders");
+        let (program, key) = (&b"MZ suspect.toml"[..], "AB".repeat(32));
+        let sha = hex::encode(Sha256::digest(program));
+        for (n, (word, noted)) in [(format!(",\"shaders\":\"{key}\""), key.to_lowercase()), (String::new(), String::new()), (",\"shaders\":\"no\"".into(), String::new())].into_iter().enumerate() {
+            let zip = s.0.root.join(format!("{n}.zip"));
+            let info = format!("{{\"project\":\"{PROJECT}\",\"version\":\"2.0.{n}\",\"dirty\":false,\"sha256\":\"{sha}\"{word}}}");
+            package(&zip, &[(ENGINE_EXE, program), ("build-info.json", info.as_bytes()), ("SDL3.dll", b"x"), ("D3D12/D3D12Core.dll", b"x")]);
+            let i = install_local(&s.0, &zip).unwrap();
+            assert_eq!(i.shaders, noted, "{info}");
+            assert_eq!(engine::noted(&s.0.versions().join(&i.tag)).shaders, noted, "in its folder too");
+        }
+    }
+
+    /// A build of this repository, as a folder or its ZIP: flat, with its `build-info.json`; its program says that
+    /// its settings are in `suspect.toml`, whatever its number.
+    #[test]
+    fn should_know_a_build_of_this_repository_by_its_program() {
+        let s = Scratch::new("local-later");
+        let program: &[u8] = b"MZ settings       suspect.toml: \0 settings.ini";
+        let sha = hex::encode(Sha256::digest(program));
+        let info = |version: &str| format!("{{\"project\":\"{PROJECT}\",\"version\":\"{version}\",\"commit\":\"12345678\",\"dirty\":true,\"sha256\":\"{sha}\"}}");
+        let folder = s.0.root.join("build");
+        std::fs::create_dir_all(folder.join("D3D12")).unwrap();
+        for (name, bytes) in [(ENGINE_EXE, program), ("build-info.json", info("0.1.0").as_bytes()), ("SDL3.dll", b"x"), ("D3D12/D3D12Core.dll", b"x")] {
+            std::fs::write(folder.join(name), bytes).unwrap();
+        }
+        let i = install_local(&s.0, &folder).unwrap();
+        assert_eq!((i.tag.as_str(), i.settings.as_str()), (format!("v0.1.0-local-{}", &sha[..8]).as_str(), dialect::TOML));
+        assert_eq!(install_local(&s.0, &folder).unwrap_err(), "version_there");
+        let zip = s.0.root.join("a.zip");
+        package(&zip, &[(ENGINE_EXE, program), ("build-info.json", info("2.0.0-beta").as_bytes())]);
+        assert_eq!(dialect::of(&install_local(&s.0, &zip).unwrap()), Dialect::Toml);
+        // An engine of before, with a higher number than the first of them.
+        package(&zip, &[(ENGINE_EXE, b"MZ settings.ini"), ("build-info.json", info("1.2.0").replace(&sha, &hex::encode(Sha256::digest(b"MZ settings.ini"))).as_bytes())]);
+        assert_eq!(dialect::of(&install_local(&s.0, &zip).unwrap()), Dialect::Switches);
+        let all: Vec<String> = engine::installed(&s.0).into_iter().map(|i| i.version).collect();
+        assert_eq!(all, ["2.0.0-beta", "0.1.0", "1.2.0"], "the later ones first");
+        assert!(engine::installed(&s.0)[1].missing.iter().all(|m| m.ends_with("140.dll") || m.ends_with("140_1.dll")), "nothing of its own missing");
     }
 
     #[test]

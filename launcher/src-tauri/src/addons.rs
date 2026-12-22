@@ -4,8 +4,8 @@
 //! An add-on counts as installed only when its own package is there: a folder of the player's
 //! game files with its own `MicrosoftGame.config` whose `Game/StoreId` is the add-on's store id.
 //! The base game's files never count, whatever content they carry, and nothing is unlocked from
-//! them. Only those found go to the engine (`SUSPECT_OWNED`, `engine/crates/bogdy-hle/src/modules/
-//! xstore.rs`), whose offline store then answers their licence as owned.
+//! them. Only those found go to the engine (`SUSPECT_OWNED`, or `[addons]` of a later one's `suspect.toml`),
+//! whose offline store (`xstore.rs`) then answers their licence as owned.
 //!
 //! This is not a licence check. The game runs without the store, so nothing here or in the engine
 //! can ask whether the player bought an add-on: what is seen is that its files are present.
@@ -17,9 +17,8 @@ use std::path::{Path, PathBuf};
 /// The game's manifest beside its program, and each package's own.
 const MANIFEST: &str = "MicrosoftGame.config";
 
-/// The add-ons this window knows, and their store ids where they are known: the Ultimate Edition
-/// Upgrade's is the one the engine names (`xstore.rs`). The Vice City Pack's is not known yet.
-pub const KNOWN: &[(&str, Option<&str>)] = &[("ultimate", Some("9PN4LLBR8RCH")), ("vice_city", None)];
+/// The add-ons this window knows, and their store ids: those the engine names (`unified_config.rs`).
+pub const KNOWN: &[(&str, Option<&str>)] = &[("ultimate", Some("9PN4LLBR8RCH")), ("vice_city", Some("9PLVSSH8849X"))];
 
 /// How deep the game folder is looked into, and how many folders at most.
 const DEPTH: usize = 2;
@@ -117,9 +116,10 @@ pub fn look(game_dir: &Path) -> Vec<Found> {
         .collect()
 }
 
-/// The store ids of the add-ons found, for `SUSPECT_OWNED` (`None`: none).
+/// The store ids of the add-ons found, for `SUSPECT_OWNED` (`None`: none). It goes to the engines up to
+/// 2.0.0-beta, which were only ever given the Ultimate Edition Upgrade's.
 pub fn owned(found: &[Found]) -> Option<String> {
-    let ids: Vec<&str> = found.iter().filter(|f| f.state == "installed").filter_map(|f| KNOWN.iter().find(|k| k.0 == f.key)?.1).collect();
+    let ids: Vec<&str> = found.iter().filter(|f| f.state == "installed" && f.key == "ultimate").filter_map(|f| KNOWN.iter().find(|k| k.0 == f.key)?.1).collect();
     (!ids.is_empty()).then(|| ids.join(","))
 }
 
@@ -164,7 +164,7 @@ mod tests {
         // A copy of the base manifest elsewhere in the game files is still the base game.
         put(&dir.join("Content").join("copy"), BASE);
         let found = look(&dir);
-        assert_eq!(states(&found), [("ultimate", "not_found"), ("vice_city", "unknown_id")]);
+        assert_eq!(states(&found), [("ultimate", "not_found"), ("vice_city", "not_found")]);
         assert_eq!(owned(&found), None);
     }
 
@@ -174,7 +174,7 @@ mod tests {
         let dir = game(&s);
         put(&dir.join("DLC").join("Ultimate"), &package("9PN4LLBR8RCH"));
         let found = look(&dir);
-        assert_eq!(states(&found), [("ultimate", "installed"), ("vice_city", "unknown_id")]);
+        assert_eq!(states(&found), [("ultimate", "installed"), ("vice_city", "not_found")]);
         assert_eq!(found[0].folder, Path::new("Game").join("DLC").join("Ultimate").display().to_string());
         assert_eq!(owned(&found).as_deref(), Some("9PN4LLBR8RCH"));
 
@@ -194,14 +194,20 @@ mod tests {
         std::fs::remove_file(dir.join(crate::home::GAME_EXE)).unwrap();
         put(&dir.join("DLC"), &package("9PN4LLBR8RCH"));
         assert_eq!(states(&look(&dir))[0], ("ultimate", "not_found"), "not a game folder");
-        assert_eq!(states(&look(Path::new(""))), [("ultimate", "not_found"), ("vice_city", "unknown_id")]);
+        assert_eq!(states(&look(Path::new(""))), [("ultimate", "not_found"), ("vice_city", "not_found")]);
     }
 
-    /// The id is the one the engine's offline store names for the Ultimate Edition Upgrade.
+    /// The ids are the ones the engine gives its offline store for each add-on.
     #[test]
-    fn should_use_the_store_id_the_engine_names() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine/crates/bogdy-hle/src/modules/xstore.rs");
-        let Ok(engine) = std::fs::read_to_string(path) else { return };
-        assert!(engine.contains("`9PN4LLBR8RCH`, the Ultimate Edition Upgrade") && engine.contains("std::env::var(\"SUSPECT_OWNED\")"));
+    fn should_use_the_store_ids_the_engine_names() {
+        let hle = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine/crates/suspect-hle/src");
+        let read = |name: &str| std::fs::read_to_string(hle.join(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert!(read("modules/xstore.rs").contains("std::env::var(\"SUSPECT_OWNED\")"));
+        let settings = read("settings/unified_config.rs");
+        for (option, key) in [("ultimate_edition", "ultimate"), ("vice_city_pack", "vice_city")] {
+            let id = KNOWN.iter().find(|k| k.0 == key).unwrap().1.unwrap();
+            let at = settings.find(&format!("doc.get_bool(\"addons\", \"{option}\")")).unwrap_or_else(|| panic!("{option}"));
+            assert!(settings[at..at + 160].contains(&format!("add_owned(\"{id}\")")), "{option}: {id}");
+        }
     }
 }
