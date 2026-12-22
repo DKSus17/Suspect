@@ -10,7 +10,7 @@
 
 [Steam](#can-i-start-from-steam-or-the-desktop) · [Languages](#how-do-i-change-the-language) · [Saves](#will-i-lose-my-saves-when-i-upgrade) · [Shortcuts](#where-are-the-in-game-controls) · [8 GB cards](#which-performance-profile-should-i-pick-on-an-8-gb-card) · [Updates](#does-the-launcher-update-itself) · [Linux](#can-i-play-on-linux)
 
-[Active engine](#which-engine-am-i-running) · [Second launch](#why-is-the-game-preparing-shaders-again) · [Render size](#why-does-f10-show-two-resolutions) · [Shadow flicker](#what-can-i-try-if-shadows-flicker-at-4k) · [Vehicle camera](#how-can-i-check-for-jitter-in-first-person)
+[Active engine](#which-engine-am-i-running) · [Second launch](#why-is-the-game-preparing-shaders-again) · [Render size](#why-does-f10-show-two-resolutions) · [Shadow flicker](#what-can-i-try-if-shadows-flicker-at-4k) · [Vehicle camera](#how-can-i-check-for-jitter-in-first-person) · [DLSS trails](#how-can-i-check-for-trails-with-dlss) · [Linux version](#why-does-the-linux-launcher-still-show-110)
 
 ## Which engine am I running?
 
@@ -53,9 +53,17 @@ With upscaling active, the **F10** header shows the internal render size, the ac
 
 In [issue #14](https://github.com/DKSus17/Suspect/issues/14), a player saw flicker at Quality with both DLSS and FSR. Try Balanced in the same scene with the same upscaler, then switch back to Quality. Note the sizes shown by **F10** for each mode and whether the flicker returns. This is a comparison test. The cause is still under investigation.
 
+## How can I check for trails with DLSS?
+
+To isolate the effect, turn **Frame generation** off in **F10** and pan past a thin object such as an antenna. Stop the camera and check whether the trails disappear. Turn **Motion blur** off, apply the change and repeat the same pan.
+
+If you still see trails with DLSS **Quality**, change only **Upscaler mode** to **Ultra Quality** and apply it. Compare the render sizes in the F10 header. In [issue #16](https://github.com/DKSus17/Suspect/issues/16), report what changed during motion and whether shadows flickered with the camera still. Restore your original settings afterwards. These checks help narrow down the cause.
+
 ## How can I check for jitter in first person?
 
 Park the vehicle and keep the camera still. Compare the steering hand with the phone open and put away. Repeat with **Frame generation** off in **F10**, keeping everything else the same. In [issue #7](https://github.com/DKSus17/Suspect/issues/7), tell us which combination makes the hand or phone jump.
+
+Mention whether you used **F7**, the separate **First Person In Vehicles** option in the mod menu, or another camera mod.
 
 ## Should I limit the game to P-cores?
 
@@ -110,6 +118,12 @@ Changing the FSR provider leaves DLSS unchanged. **Official FSR** is the default
 ## Can I play on Linux?
 
 Yes, with the experimental Linux launcher. Releases are tested on Windows only and include no Linux executable, so you build the launcher from source. It runs the Windows engine through Proton with umu-launcher. Follow [Installation → Linux](INSTALLATION.md#linux). To update it, pull the repository and run the install script again, as the [Linux launcher guide](../launcher/linux/README.md#update) shows. If the game does not start, see [Troubleshooting](TROUBLESHOOTING.md#the-game-will-not-start-on-linux).
+
+## Why does the Linux launcher still show 1.1.0?
+
+The [install script](../launcher/linux/install.sh) builds the Linux launcher, which is still at **1.1.0**. Check **Versions → Installed engines** for the engine marked **In use**. If v1.2.0 is active, you're done.
+
+If v1.2.0 is listed, select **Use**. If it is missing, choose **Add local ZIP**, select [VIctory-Suspect-v1.2.0.zip](https://github.com/DKSus17/Suspect/releases/download/v1.2.0/VIctory-Suspect-v1.2.0.zip) without extracting it and check **In use** again. You can keep your Proton prefix. See [issue #17](https://github.com/DKSus17/Suspect/issues/17).
 
 ---
 

@@ -73,7 +73,7 @@ La actividad puede incluir el personaje, el modo de desplazamiento, la zona apro
 
 [Actualizar](#actualizar-desde-la-110) · [Cámara](#cómo-vuelvo-a-tercera-persona) · [Enviar registros](#cómo-envío-un-informe-de-la-partida) · [Primera carga](#por-qué-tarda-la-primera-carga) · [Procesador](#conviene-usar-solo-los-p-cores) · [FPS](#por-qué-veo-dos-cifras-de-fps) · [Discord](#privacidad-en-discord) · [English FAQ](FAQ.md)
 
-[Motor activo](#qué-motor-estoy-usando) · [Segunda carga](#por-qué-se-preparan-los-shaders-otra-vez) · [Resolución](#por-qué-aparecen-dos-resoluciones-en-f10) · [Sombras](#qué-puedo-probar-si-las-sombras-parpadean-en-4k) · [Cámara en el coche](#cómo-compruebo-si-la-mano-tiembla-en-primera-persona)
+[Motor activo](#qué-motor-estoy-usando) · [Segunda carga](#por-qué-se-preparan-los-shaders-otra-vez) · [Resolución](#por-qué-aparecen-dos-resoluciones-en-f10) · [Sombras](#qué-puedo-probar-si-las-sombras-parpadean-en-4k) · [Cámara en el coche](#cómo-compruebo-si-la-mano-tiembla-en-primera-persona) · [Estelas con DLSS](#cómo-compruebo-las-estelas-en-movimiento-con-dlss) · [Versión de Linux](#por-qué-el-launcher-de-linux-sigue-en-la-110)
 
 ### ¿Qué motor estoy usando?
 
@@ -111,9 +111,17 @@ Con el reescalado activo, la cabecera de **F10** muestra la resolución interna,
 
 En la [incidencia #14](https://github.com/DKSus17/Suspect/issues/14), un jugador observó parpadeos en Calidad tanto con DLSS como con FSR. Prueba el modo equilibrado en la misma escena con el mismo reescalador y vuelve a Calidad. Anota las resoluciones que muestra **F10** en cada modo y si reaparece el parpadeo. La causa sigue en investigación.
 
+### ¿Cómo compruebo las estelas en movimiento con DLSS?
+
+Desactiva **Generación de fotogramas** en **F10** y gira la cámara frente a un objeto fino, como una antena. Comprueba si la estela desaparece al parar la cámara. Desactiva **Desenfoque de movimiento**, aplica el cambio y repite el giro.
+
+Si aún ves estelas con DLSS en **Calidad**, cambia solo **Modo del escalador** a **Ultra calidad** y aplica el cambio. Compara las resoluciones internas de la cabecera de F10. Indica en la [incidencia #16](https://github.com/DKSus17/Suspect/issues/16) qué cambió al girar y si las sombras parpadeaban con la cámara quieta. Al terminar, restaura tus ajustes. Estas pruebas ayudan a aislar la causa.
+
 ### ¿Cómo compruebo si la mano tiembla en primera persona?
 
 Aparca y deja la cámara quieta. Observa la mano del volante con el teléfono abierto y después con el teléfono guardado. Repite la prueba con la generación de fotogramas desactivada en **F10** sin cambiar nada más. Indica en la [incidencia #7](https://github.com/DKSus17/Suspect/issues/7) en qué caso tiembla la mano o el teléfono.
+
+Indica si activaste la primera persona con **F7**, con la opción independiente **First Person In Vehicles** del menú de mods o con otro mod de cámara.
 
 ### ¿Conviene usar solo los P-cores?
 
@@ -122,6 +130,12 @@ Empieza con la afinidad predeterminada y deja activado Hyper-Threading o SMT si 
 ### ¿Por qué veo dos cifras de FPS?
 
 **Real FPS** en el título de la ventana cuenta los fotogramas antes de la generación de fotogramas. El contador de pantalla puede incluir los generados. Si notas tirones, indica ambas cifras si las tienes, la resolución, el modo de DLSS o FSR, la generación de fotogramas y la zona donde ocurrió.
+
+### ¿Por qué el launcher de Linux sigue en la 1.1.0?
+
+El [script de instalación](../launcher/linux/install.sh) compila el launcher de Linux, que sigue en la **1.1.0**. Abre **Versiones → Motores instalados** y comprueba qué motor figura **En uso**. Si ya está activa la 1.2.0, has terminado.
+
+Si la 1.2.0 aparece en la lista, pulsa **Usar**. Si falta, pulsa **Añadir ZIP local**, selecciona [VIctory-Suspect-v1.2.0.zip](https://github.com/DKSus17/Suspect/releases/download/v1.2.0/VIctory-Suspect-v1.2.0.zip) sin extraerlo y vuelve a comprobar la fila **En uso**. Puedes conservar el prefijo de Proton. Consulta la [incidencia #17](https://github.com/DKSus17/Suspect/issues/17).
 
 ## Si tienes problemas
 
