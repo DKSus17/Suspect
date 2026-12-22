@@ -197,6 +197,8 @@ struct Look {
     frame: u64,
     at: Option<Instant>,
     figures: Option<Figures>,
+    /// The PC's memory the card works in: used and its budget.
+    shared: Option<(u64, u64)>,
     heaps: u64,
     slabs: u64,
     placed: u64,
@@ -204,7 +206,7 @@ struct Look {
 }
 
 static LOOK: Mutex<Look> = Mutex::new(Look {
-    frame: 0, at: None, figures: None, heaps: 0, slabs: 0, placed: 0, over_since: None,
+    frame: 0, at: None, figures: None, shared: None, heaps: 0, slabs: 0, placed: 0, over_since: None,
 });
 
 /// The figures of this frame and the streamed textures' heaps' bytes at the
@@ -224,7 +226,9 @@ fn refresh_look(l: &mut Look) {
     // Only published slabs may be absorbed by this sample. Reservations
     // still in CreateHeap remain charged across a frame boundary.
     l.slabs = crate::ownedslab::stats().1;
-    l.record(frame, fresh_figures());
+    let memory = crate::host::host().and_then(|h| h.video_memory());
+    l.record(frame, memory.map(figures_of));
+    l.shared = memory.map(|[_, _, budget, used]| (used, budget));
     l.heaps = crate::texheap::bytes().map_or(0, |[heaps, _]| heaps);
     l.placed = 0;
     l.at = Some(Instant::now());
@@ -251,11 +255,22 @@ fn capped_budget(system: u64, asked: u64) -> u64 {
 
 /// Sample after a large allocation without resetting this frame's placement accounting.
 pub(crate) fn fresh_figures() -> Option<Figures> {
-    crate::host::host().and_then(|h| h.video_memory()).map(|[system, used, ..]| Figures {
-        budget: effective_budget(system),
-        system,
-        used,
-    })
+    crate::host::host().and_then(|h| h.video_memory()).map(figures_of)
+}
+
+fn figures_of([system, used, ..]: [u64; 4]) -> Figures {
+    Figures { budget: effective_budget(system), system, used }
+}
+
+/// How old a look may be for [`seen`].
+const SEEN_MOST: Duration = Duration::from_secs(1);
+
+/// The figures of the last look, and the PC's memory the card works in (used
+/// and its budget), for a thread that only shows them. It asks the system
+/// itself only while no frame does: a frame would wait for its question.
+pub(crate) fn seen() -> (Option<Figures>, Option<(u64, u64)>) {
+    let mut l = LOOK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    l.seen(Instant::now(), refresh_look)
 }
 
 /// The card's memory as the layer goes by it this frame; `None`: the
@@ -975,6 +990,14 @@ pub(crate) fn may_place(bytes: u64) -> bool {
 }
 
 impl Look {
+    /// [`seen`], with `ask` to ask the system.
+    fn seen(&mut self, now: Instant, ask: impl FnOnce(&mut Look)) -> (Option<Figures>, Option<(u64, u64)>) {
+        if self.at.is_none_or(|at| now.saturating_duration_since(at) >= SEEN_MOST) {
+            ask(self);
+        }
+        (self.figures, self.shared)
+    }
+
     fn record(&mut self, frame: u64, figures: Option<Figures>) {
         if frame < self.frame || frame > self.frame.saturating_add(1) {
             self.over_since = None;
@@ -1797,6 +1820,23 @@ mod tests {
         let mut p = Pressure::default();
         assert_eq!(run(&mut p, sample(card.budget + 1), RAISE_FRAMES * MOST_PRESSURE), [1, 2, 3, 4]);
         assert_eq!(run(&mut p, sample(card.target() + 1), LOWER_FRAMES * 2), [3, 2]);
+    }
+
+    #[test]
+    fn the_monitor_asks_the_system_only_when_no_frame_did_for_a_second() {
+        let start = Instant::now();
+        let asks = std::cell::Cell::new(0);
+        let mut look = Look { shared: Some((1, 2)), ..Look::default() };
+        let mut seen = |now| {
+            look.seen(now, |l| {
+                asks.set(asks.get() + 1);
+                (l.at, l.shared) = (Some(now), Some((3, 4)));
+            })
+            .1
+        };
+        assert_eq!((seen(start), asks.get()), (Some((3, 4)), 1), "never asked before");
+        assert_eq!((seen(start + SEEN_MOST - Duration::from_millis(1)), asks.get()), (Some((3, 4)), 1));
+        assert_eq!((seen(start + SEEN_MOST), asks.get()), (Some((3, 4)), 2));
     }
 
     #[test]

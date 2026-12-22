@@ -398,11 +398,24 @@ fn anchor(x: f32, width: f32, align: Align) -> f32 {
 /// Draws `scene` at `s` pixels to a unit; with `opacity` (percent) its
 /// grounds let that much less than all of the game through.
 pub(super) fn raster(scene: &Scene, s: f32, opacity: Option<u32>) -> Picture {
+    raster_over(scene, s, opacity, None)
+}
+
+/// As [`raster`], in the memory of `before`, a picture no longer needed.
+pub(super) fn raster_over(scene: &Scene, s: f32, opacity: Option<u32>, before: Option<Picture>) -> Picture {
     let width = ((scene.width * s).round() as u32).max(1);
     let height = ((scene.height * s).round() as u32).max(1);
     let all = (width * height) as usize;
-    let alpha = opacity.map(|pct| vec![(pct.min(100) * 255 / 100) as u8; all]);
-    let mut canvas = Canvas { width, height, pixels: vec![super::theme::GROUND; all], alpha };
+    let (mut pixels, alpha) = before.map_or_else(Default::default, |p| (p.pixels, p.alpha));
+    pixels.clear();
+    pixels.resize(all, super::theme::GROUND);
+    let alpha = opacity.map(|pct| {
+        let mut alpha = alpha.unwrap_or_default();
+        alpha.clear();
+        alpha.resize(all, (pct.min(100) * 255 / 100) as u8);
+        alpha
+    });
+    let mut canvas = Canvas { width, height, pixels, alpha };
     // Edges on whole pixels, so hairlines and bars stay sharp at any scale.
     let bounds = |a: Area| {
         let (x, y) = ((a.x * s).round(), (a.y * s).round());

@@ -31,7 +31,7 @@
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard, TryLockError};
 use std::time::{Duration, Instant};
 
 // ---- Who asks --------------------------------------------------------------
@@ -104,15 +104,7 @@ struct Recording {
     stalls: u64,
 }
 
-static WINDOW: Mutex<Window> = Mutex::new(Window {
-    minute: VecDeque::new(),
-    play: VecDeque::new(),
-    minute_ms: 0.0,
-    gap: true,
-    filter: Play::NEW,
-    held_whole: false,
-    record: None,
-});
+static KEPT: Kept = Kept::new();
 
 // ---- Play and what is not ---------------------------------------------------
 
@@ -209,8 +201,53 @@ impl Play {
     }
 }
 
+/// The frames kept, and those that came while a reader held them.
+struct Kept {
+    window: Mutex<Window>,
+    /// Milliseconds and draws, oldest first. Held only to push or to take all.
+    late: Mutex<Vec<(f32, u64)>>,
+}
+
+impl Kept {
+    const fn new() -> Self {
+        Self { window: Mutex::new(Window::NEW), late: Mutex::new(Vec::new()) }
+    }
+
+    fn late(&self) -> MutexGuard<'_, Vec<(f32, u64)>> {
+        self.late.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn read(&self) -> MutexGuard<'_, Window> {
+        let mut w = self.window.lock().unwrap_or_else(|e| e.into_inner());
+        self.catch_up(&mut w);
+        w
+    }
+
+    fn catch_up(&self, w: &mut Window) {
+        let late = std::mem::take(&mut *self.late());
+        for (ms, draws) in late {
+            w.push(ms, draws);
+        }
+    }
+
+    /// The thread that presents: a reader that copies the minute does not hold
+    /// it back.
+    fn frame(&self, ms: f32, draws: u64) {
+        let mut w = match self.window.try_lock() {
+            Ok(w) => w,
+            Err(TryLockError::Poisoned(e)) => e.into_inner(),
+            Err(TryLockError::WouldBlock) => {
+                self.late().push((ms, draws));
+                return;
+            }
+        };
+        self.catch_up(&mut w);
+        w.push(ms, draws);
+    }
+}
+
 fn window() -> MutexGuard<'static, Window> {
-    WINDOW.lock().unwrap_or_else(|e| e.into_inner())
+    KEPT.read()
 }
 
 /// The title's frames presented so far, counted whoever asks: frame
@@ -224,7 +261,7 @@ static FRAMES: AtomicU64 = AtomicU64::new(0);
 pub(crate) fn frame(us: u32, draws: u64) {
     FRAMES.fetch_add(1, Ordering::Relaxed);
     if wanted() != 0 {
-        window().push(us as f32 / 1000.0, draws);
+        KEPT.frame(us as f32 / 1000.0, draws);
     }
 }
 
@@ -234,6 +271,16 @@ pub fn frames() -> u64 {
 }
 
 impl Window {
+    const NEW: Self = Self {
+        minute: VecDeque::new(),
+        play: VecDeque::new(),
+        minute_ms: 0.0,
+        gap: true,
+        filter: Play::NEW,
+        held_whole: false,
+        record: None,
+    };
+
     fn push(&mut self, ms: f32, draws: u64) {
         // The filter sees the interval begun before anybody asked too: a load
         // in it still leaves the next two seconds out.
@@ -857,6 +904,26 @@ mod tests {
             println!("{name}: {:.1} ns a frame", t.elapsed().as_nanos() as f64 / f64::from(FRAMES));
         }
         want(MONITOR, false);
+    }
+
+    #[test]
+    fn should_keep_a_frame_that_comes_while_the_minute_is_read() {
+        let kept = Kept::new();
+        // The first interval began before anybody asked.
+        kept.frame(5.0, 3000);
+        kept.frame(10.0, 3000);
+        let reader = kept.read();
+        // This thread holds the minute: a wait here would never end.
+        kept.frame(20.0, 3000);
+        kept.frame(30.0, 3000);
+        assert_eq!(reader.minute, [10.0]);
+        drop(reader);
+        kept.frame(40.0, 3000);
+        assert_eq!(kept.read().minute, [10.0, 20.0, 30.0, 40.0]);
+        let reader = kept.read();
+        kept.frame(50.0, 3000);
+        drop(reader);
+        assert_eq!(kept.read().minute.back(), Some(&50.0), "a reader sees them with no frame after");
     }
 
     fn near(a: f64, b: f64) -> bool {

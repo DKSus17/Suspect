@@ -31,9 +31,9 @@ mod readout;
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use super::{CornerOutput, Place, Prepared, hide_corner, mark_shown, prepare_corner};
+use super::{Corner, CornerOutput, Place, Prepared, Surfaces, hide_corner, mark_shown, prepare_corner};
 
 /// The monitor's size, in the order F9 goes through them from hidden.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Default)]
@@ -227,31 +227,87 @@ pub(super) fn drawn(output: CornerOutput) -> Option<Prepared> {
     None
 }
 
+/// The refreshes since the last log line: whether the surfaces are used again
+/// shows nowhere on the screen.
+struct Refreshes {
+    since: Instant,
+    panels: u32,
+    sets_made: u32,
+    busy: u32,
+}
+
+impl Refreshes {
+    const EVERY: Duration = Duration::from_secs(5);
+
+    fn new(since: Instant) -> Self {
+        Self { since, panels: 0, sets_made: 0, busy: 0 }
+    }
+
+    /// One refresh, which made this many sets.
+    fn count<T>(&mut self, made: &Corner<T>, sets_made: u32) {
+        self.sets_made += sets_made;
+        match made {
+            Corner::Ready(_) => self.panels += 1,
+            Corner::Busy => self.busy += 1,
+            Corner::Failed => {}
+        }
+    }
+
+    /// The line for the log, once [`Self::EVERY`] has passed.
+    fn line(&mut self, now: Instant) -> Option<String> {
+        if now.saturating_duration_since(self.since) < Self::EVERY {
+            return None;
+        }
+        let Self { panels, sets_made, busy, .. } = std::mem::replace(self, Self::new(now));
+        Some(format!("performance monitor: panels={panels} sets_made={sets_made} busy={busy}"))
+    }
+}
+
+/// The session and output to draw for, once `mode` is not hidden. While it is,
+/// no surface is kept, and the refreshes are counted anew after it.
+fn shown(mode: impl Fn() -> Mode, surfaces: &mut Surfaces, refreshes: &mut Refreshes) -> (u32, Option<CornerOutput>) {
+    let mut hidden = false;
+    let mut work = work();
+    while mode() == Mode::Hidden {
+        hidden = true;
+        if !surfaces.is_empty() {
+            drop(work);
+            *surfaces = Surfaces::new();
+            work = self::work();
+            continue;
+        }
+        work = WAKE.wait(work).unwrap_or_else(|e| e.into_inner());
+    }
+    if hidden {
+        *refreshes = Refreshes::new(Instant::now());
+    }
+    (work.session, work.output)
+}
+
 fn run() {
+    let mut refreshes = Refreshes::new(Instant::now());
     let mut keeper = readout::Keeper::default();
+    let mut surfaces = Surfaces::new();
     loop {
-        let (session, output) = {
-            let mut work = work();
-            while mode() == Mode::Hidden {
-                work = WAKE.wait(work).unwrap_or_else(|e| e.into_inner());
-            }
-            (work.session, work.output)
-        };
+        let (session, output) = shown(mode, &mut surfaces, &mut refreshes);
         let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let scene = panel::draw(&keeper.read(mode()));
-            prepare_corner(&scene, output?)
+            output.map_or(Corner::Failed, |output| prepare_corner(&scene, output, &mut surfaces))
         }));
-        let ready = made.unwrap_or_else(|_| {
+        let made = made.unwrap_or_else(|_| {
             tracing::warn!("performance monitor: drawing it panicked");
             keeper = readout::Keeper::default();
-            None
+            Corner::Failed
         });
+        refreshes.count(&made, surfaces.take_made());
+        if let Some(line) = refreshes.line(Instant::now()) {
+            tracing::info!("{line}");
+        }
         let mut work = work();
         if work.session == session && work.output == output {
-            let before = std::mem::replace(&mut work.drawn, ready);
+            made.show(&mut work.drawn);
             let (held, _) = WAKE.wait_timeout(work, REFRESH).unwrap_or_else(|e| e.into_inner());
             drop(held);
-            drop(before);
         }
     }
 }
@@ -277,6 +333,51 @@ pub fn cost_of_a_refresh(rounds: u32) -> Vec<(Mode, f64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn should_log_the_refreshes_every_five_seconds() {
+        let start = Instant::now();
+        let mut r = Refreshes { panels: 19, sets_made: 2, busy: 1, ..Refreshes::new(start) };
+        assert_eq!(r.line(start + Duration::from_millis(4_999)), None);
+        let line = r.line(start + Refreshes::EVERY);
+        assert_eq!(line.as_deref(), Some("performance monitor: panels=19 sets_made=2 busy=1"));
+        assert_eq!((r.panels, r.sets_made, r.busy), (0, 0, 0));
+        assert_eq!(r.line(start + Duration::from_secs(9)), None);
+        assert_eq!(r.line(start + Duration::from_secs(10)).as_deref(), Some("performance monitor: panels=0 sets_made=0 busy=0"));
+    }
+
+    #[test]
+    fn should_count_what_each_refresh_did() {
+        let mut r = Refreshes::new(Instant::now());
+        let counts = |r: &Refreshes| (r.panels, r.sets_made, r.busy);
+        r.count(&Corner::Ready(()), 1);
+        assert_eq!(counts(&r), (1, 1, 0));
+        r.count(&Corner::Ready(()), 0);
+        assert_eq!(counts(&r), (2, 1, 0));
+        r.count(&Corner::<()>::Busy, 0);
+        assert_eq!(counts(&r), (2, 1, 1));
+        r.count(&Corner::<()>::Failed, 1);
+        assert_eq!(counts(&r), (2, 2, 1));
+    }
+
+    #[test]
+    fn should_keep_nothing_from_before_it_was_hidden() {
+        let long_ago = Instant::now();
+        let mut surfaces = Surfaces::with_a_picture();
+        let mut r = Refreshes { panels: 7, sets_made: 2, busy: 1, ..Refreshes::new(long_ago) };
+        shown(|| Mode::Compact, &mut surfaces, &mut r);
+        assert!(!surfaces.is_empty() && r.panels == 7, "it was not hidden");
+        let asked = std::cell::Cell::new(0);
+        let hidden_at_first = || {
+            asked.set(asked.get() + 1);
+            if asked.get() == 1 { Mode::Hidden } else { Mode::Compact }
+        };
+        std::thread::sleep(Duration::from_millis(20));
+        shown(hidden_at_first, &mut surfaces, &mut r);
+        assert!(surfaces.is_empty());
+        assert_eq!((r.panels, r.sets_made, r.busy), (0, 0, 0));
+        assert!(r.since > long_ago, "the first line covers no hidden time");
+    }
 
     #[test]
     fn should_go_round_the_modes_in_order() {

@@ -205,7 +205,8 @@ impl Keeper {
         let rate = metrics::last_rate(&self.minute);
         let cpu = crate::cpuload::percent();
         // The card's memory as the manager reads it, so that both say the same.
-        let vram = crate::cardmem::figures().filter(|f| f.system != 0).map(|f| (f.used, f.system));
+        let (card, shared) = crate::cardmem::seen();
+        let vram = card.filter(|f| f.system != 0).map(|f| (f.used, f.system));
         let waiting = crate::pipeline::host_counts()[3];
         let sensors = (mode >= Mode::Advanced).then(crate::sensors::latest).flatten();
         let mut r = Readout {
@@ -245,7 +246,7 @@ impl Keeper {
             metrics::limit(second.map(|s| s.busy_pct), cpu.and_then(|c| c.2), f64::from(fps), crate::frame::limit_fps())
         });
         r.ram = crate::host::private_resident();
-        r.shared = crate::host::host().and_then(|h| h.video_memory_groups()).map(|g| (g[1][1], g[1][0]));
+        r.shared = shared;
         r.history = metrics::moments().iter().map(|m| m.vram.map(|(used, budget)| used as f32 / budget.max(1) as f32)).collect();
         r.sizes = crate::dlss::dispatch_sizes();
         if r.show & super::SHOW_MODES != 0 {
@@ -257,7 +258,7 @@ impl Keeper {
             let zone = crate::vramzones::now().name();
             r.inside = Some(Inside {
                 pools: vram.map(|(used, _)| pools(used)).unwrap_or_default(),
-                target: crate::cardmem::figures().map(|f| f.target()),
+                target: card.map(|f| f.target()),
                 streaming: crate::pager::pressure_sample().map(|(_, _, used, budget)| (used, budget)),
                 thinned: crate::cardmem::pressure_level(),
                 zone: (super::tr(zone.0, zone.1), crate::vramzones::active().is_some()),

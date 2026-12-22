@@ -325,10 +325,11 @@ pub(crate) fn record_to(
     viewed: DXGI_FORMAT,
     blend: bool,
 ) -> bool {
-    record_at(host, list, target, [0, 0], size, format, plane, viewed, blend)
+    record_at(host, list, target, [0, 0], size, size, format, plane, viewed, blend)
 }
 
-/// As [`record_to`], the plane's corner at `at` (a panel of the layer's own).
+/// As [`record_to`], the plane's corner at `at` and only its first `part`
+/// drawn (a panel of the layer's own, in a texture that may be larger).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn record_at(
     host: &crate::host::Host,
@@ -336,6 +337,7 @@ pub(crate) fn record_at(
     target: D3D12_CPU_DESCRIPTOR_HANDLE,
     at: [u32; 2],
     size: [u32; 2],
+    part: [u32; 2],
     format: DXGI_FORMAT,
     plane: &ID3D12Resource,
     viewed: DXGI_FORMAT,
@@ -380,8 +382,8 @@ pub(crate) fn record_at(
         list.RSSetScissorRects(&[RECT {
             left: at[0] as i32,
             top: at[1] as i32,
-            right: (at[0] + size[0]) as i32,
-            bottom: (at[1] + size[1]) as i32,
+            right: (at[0] + part[0]) as i32,
+            bottom: (at[1] + part[1]) as i32,
         }]);
         list.IASetPrimitiveTopology(windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY(4));
         list.DrawInstanced(3, 1, 0, 0);

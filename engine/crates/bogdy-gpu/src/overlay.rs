@@ -8,7 +8,8 @@
 //! copied into the swap chain's buffer.
 //!
 //! A panel is drawn into pixels on the processor once per change of its
-//! content, into an upload buffer of its own. An opaque one is copied into
+//! content, into an upload buffer. The monitor's, drawn anew four times a
+//! second, are used again ([`copy::Surfaces`]). An opaque one is copied into
 //! the back buffer by each present while it shows (`CopyTextureRegion`); a
 //! translucent one is copied once into a texture, which each present draws
 //! over the picture (`crate::planes`). Both on either path a picture
@@ -304,7 +305,7 @@ fn changed_panel(place: Place, drawn: u64) -> Option<(u64, Arc<Scene>)> {
 }
 
 pub(crate) use copy::record;
-use copy::{Output as CornerOutput, Prepared, prepare_corner};
+use copy::{Corner, Output as CornerOutput, Prepared, Surfaces, prepare_corner};
 
 /// The copy of the drawn panel into the back buffer (D3D12).
 mod copy {
@@ -371,21 +372,239 @@ mod copy {
 
     #[derive(Clone)]
     pub(super) struct Prepared {
-        buffer: ID3D12Resource,
+        surface: Arc<Surface>,
         footprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT,
         inset: u32,
+    }
+
+    /// What a panel is copied or drawn from. Whoever has a list that reads it
+    /// holds it until that list has run, so it is written again only by its
+    /// one holder.
+    pub(crate) struct Surface {
+        buffer: ID3D12Resource,
+        /// `buffer`, mapped for as long as it lives, and its bytes.
+        data: *mut u8,
+        bytes: u64,
         /// A translucent panel's texture.
         over: Option<Over>,
     }
 
+    // SAFETY: D3D12 resources are free-threaded, and the mapping is written
+    // through `&mut` only.
+    unsafe impl Send for Surface {}
+    // SAFETY: as above.
+    unsafe impl Sync for Surface {}
+
     /// The texture a translucent panel is drawn from. It is in the common
     /// state between lists (a simultaneous-access texture goes back to it by
     /// itself), so no list depends on another having run.
-    #[derive(Clone)]
     struct Over {
         texture: ID3D12Resource,
-        /// How many lists copied the buffer into it.
-        copies: Arc<AtomicU8>,
+        size: [u32; 2],
+        /// How many lists copied the buffer into it since it was written.
+        copies: AtomicU8,
+    }
+
+    /// What a panel needs of a [`Surface`].
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    struct Need {
+        size: [u32; 2],
+        texel_bytes: u32,
+        /// Drawn from a texture, not copied from the buffer.
+        over: bool,
+    }
+
+    impl Need {
+        fn of(picture: &Picture, texel: Texel) -> Self {
+            let over = picture.alpha.is_some();
+            Self { size: [picture.width, picture.height], texel_bytes: if over { 4 } else { texel.bytes() as u32 }, over }
+        }
+
+        fn pitch(self) -> u32 {
+            (self.size[0] * self.texel_bytes).next_multiple_of(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT)
+        }
+
+        fn bytes(self) -> u64 {
+            u64::from(self.pitch()) * u64::from(self.size[1])
+        }
+
+        /// Whether a buffer of `bytes` and a texture of `texture` hold it.
+        fn fits(self, bytes: u64, texture: Option<[u32; 2]>) -> bool {
+            self.bytes() <= bytes
+                && match texture {
+                    Some(room) => self.over && self.size[0] <= room[0] && self.size[1] <= room[1],
+                    None => !self.over,
+                }
+        }
+    }
+
+    impl Surface {
+        fn new(host: &crate::host::Host, need: Need) -> Option<Self> {
+            let bytes = need.bytes();
+            let (buffer, data) = host.upload_buffer(crate::hostmem::Pool::Upload, bytes)?;
+            let over = if need.over { Some(Over::new(host, need.size)?) } else { None };
+            Some(Self { buffer, data, bytes, over })
+        }
+
+        fn holds(&self, need: Need) -> bool {
+            need.fits(self.bytes, self.over.as_ref().map(|o| o.size))
+        }
+
+        /// Writes `picture`, which this surface [`Self::holds`], and says how
+        /// it lies in the buffer.
+        fn write(&mut self, picture: &Picture, output: Output, texel: Texel) -> D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
+            let need = Need::of(picture, texel);
+            assert!(self.holds(need));
+            let pitch = need.pitch();
+            // SAFETY: the mapping has `pitch` bytes for each row, and nobody
+            // else holds this surface.
+            unsafe {
+                match &picture.alpha {
+                    Some(alpha) => encode_over(picture, alpha, self.data, pitch as usize),
+                    None => encode_with_white(picture, texel, self.data, pitch as usize, output.pq_white),
+                }
+            }
+            if let Some(over) = &mut self.over {
+                *over.copies.get_mut() = 0;
+            }
+            D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
+                Offset: 0,
+                Footprint: D3D12_SUBRESOURCE_FOOTPRINT {
+                    Format: if need.over { DXGI_FORMAT_R8G8B8A8_UNORM } else { output.format },
+                    Width: picture.width,
+                    Height: picture.height,
+                    Depth: 1,
+                    RowPitch: pitch,
+                },
+            }
+        }
+    }
+
+    impl Over {
+        fn new(host: &crate::host::Host, size: [u32; 2]) -> Option<Self> {
+            let heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
+            let desc = D3D12_RESOURCE_DESC {
+                Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+                Width: u64::from(size[0]),
+                Height: size[1],
+                DepthOrArraySize: 1,
+                MipLevels: 1,
+                Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                Flags: D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS,
+                ..Default::default()
+            };
+            let mut texture: Option<ID3D12Resource> = None;
+            // SAFETY: a plain creation; the result is ours.
+            let made = unsafe {
+                host.device.CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON, None, &mut texture)
+            };
+            if let Err(e) = made {
+                tracing::warn!(error = %e, "overlay: no texture for a translucent panel");
+                return None;
+            }
+            let texture = texture?;
+            crate::hostmem::committed(crate::hostmem::Pool::Upload, &heap, &texture);
+            Some(Self { texture, size, copies: AtomicU8::new(0) })
+        }
+    }
+
+    /// What is written again and again without being made each time. A thing
+    /// is free once only the ring holds it.
+    struct Ring<T> {
+        kept: Vec<Arc<T>>,
+    }
+
+    /// One on show, the one before it with the frames in flight, one to write
+    /// and one spare.
+    const RING_MOST: usize = 4;
+
+    #[derive(Debug, PartialEq, Eq)]
+    enum Taken {
+        At(usize),
+        /// All are held by lists that have not run.
+        Busy,
+        Failed,
+    }
+
+    impl<T> Ring<T> {
+        const fn new() -> Self {
+            Self { kept: Vec::new() }
+        }
+
+        /// A free one that `fits`, or a new one in place of one that does not.
+        fn take(&mut self, fits: impl Fn(&T) -> bool, make: impl FnOnce() -> Option<T>) -> Taken {
+            if let Some(at) = self.kept.iter_mut().position(|k| Arc::get_mut(k).is_some_and(|k| fits(k))) {
+                return Taken::At(at);
+            }
+            self.kept.retain_mut(|k| Arc::get_mut(k).is_none());
+            if self.kept.len() >= RING_MOST {
+                return Taken::Busy;
+            }
+            let Some(made) = make() else { return Taken::Failed };
+            self.kept.push(Arc::new(made));
+            Taken::At(self.kept.len() - 1)
+        }
+    }
+
+    /// The monitor's surfaces. Making and releasing one makes the driver
+    /// allocate and free card memory, which held frames back at each refresh.
+    pub(super) struct Surfaces {
+        ring: Ring<Surface>,
+        /// The room a new surface is made with.
+        most: [u32; 2],
+        /// The last panel's pixels, whose memory the next one is drawn in.
+        picture: Option<Picture>,
+        /// Surfaces made since [`Self::take_made`].
+        made: u32,
+    }
+
+    impl Surfaces {
+        pub(super) const fn new() -> Self {
+            Self { ring: Ring::new(), most: [0; 2], picture: None, made: 0 }
+        }
+
+        #[cfg(test)]
+        pub(super) fn with_a_picture() -> Self {
+            let picture = Picture { width: 1, height: 1, pixels: vec![[0; 3]], alpha: None };
+            Self { picture: Some(picture), ..Self::new() }
+        }
+
+        pub(super) fn is_empty(&self) -> bool {
+            self.ring.kept.is_empty() && self.picture.is_none()
+        }
+
+        pub(super) fn take_made(&mut self) -> u32 {
+            std::mem::take(&mut self.made)
+        }
+    }
+
+    /// Room for a panel of `size`: `most` if that holds it, else some 64 rows
+    /// more, so that an alert makes no new surface.
+    fn room_for(size: [u32; 2], most: [u32; 2]) -> [u32; 2] {
+        [
+            if size[0] <= most[0] { most[0] } else { size[0].next_multiple_of(64) },
+            if size[1] <= most[1] { most[1] } else { (size[1] + 64).next_multiple_of(128) },
+        ]
+    }
+
+    /// The corner's panel after a refresh.
+    pub(super) enum Corner<T = Prepared> {
+        Ready(T),
+        /// Every surface is still read.
+        Busy,
+        Failed,
+    }
+
+    impl<T> Corner<T> {
+        /// What shows from now on; with [`Corner::Busy`] the panel before stays.
+        pub(super) fn show(self, drawn: &mut Option<T>) {
+            match self {
+                Corner::Ready(panel) => *drawn = Some(panel),
+                Corner::Busy => {}
+                Corner::Failed => *drawn = None,
+            }
+        }
     }
 
     /// The first lists copy the buffer again: one recorded may not be run.
@@ -468,82 +687,34 @@ mod copy {
         None
     }
 
-    /// A translucent panel: its pixels in an upload buffer and the texture
-    /// they go to.
-    fn prepare_over(host: &crate::host::Host, picture: &Picture, alpha: &[u8], inset: u32) -> Option<Prepared> {
-        let pitch = (u64::from(picture.width) * 4).next_multiple_of(u64::from(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT));
-        let (buffer, data) = host.upload_buffer(crate::hostmem::Pool::Upload, pitch * u64::from(picture.height))?;
-        // SAFETY: the new mapped buffer holds pitch bytes for each row.
-        unsafe { encode_over(picture, alpha, data, pitch as usize) };
-        let heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
-        let desc = D3D12_RESOURCE_DESC {
-            Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
-            Width: u64::from(picture.width),
-            Height: picture.height,
-            DepthOrArraySize: 1,
-            MipLevels: 1,
-            Format: DXGI_FORMAT_R8G8B8A8_UNORM,
-            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
-            Flags: D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS,
-            ..Default::default()
-        };
-        let mut texture: Option<ID3D12Resource> = None;
-        // SAFETY: a plain creation; the result is ours.
-        let made = unsafe {
-            host.device.CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON, None, &mut texture)
-        };
-        if let Err(e) = made {
-            tracing::warn!(error = %e, "overlay: no texture for a translucent panel");
-            return None;
-        }
-        let texture = texture?;
-        crate::hostmem::committed(crate::hostmem::Pool::Upload, &heap, &texture);
-        let footprint = D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
-            Offset: 0,
-            Footprint: D3D12_SUBRESOURCE_FOOTPRINT {
-                Format: DXGI_FORMAT_R8G8B8A8_UNORM,
-                Width: picture.width,
-                Height: picture.height,
-                Depth: 1,
-                RowPitch: pitch as u32,
-            },
-        };
-        Some(Prepared { buffer, footprint, inset, over: Some(Over { texture, copies: Arc::default() }) })
+    /// A panel with a surface of its own.
+    fn prepare(host: &crate::host::Host, picture: &Picture, output: Output, texel: Texel, inset: u32) -> Option<Prepared> {
+        let mut surface = Surface::new(host, Need::of(picture, texel))?;
+        let footprint = surface.write(picture, output, texel);
+        Some(Prepared { surface: Arc::new(surface), footprint, inset })
     }
 
-    fn prepare(
-        host: &crate::host::Host,
-        picture: &Picture,
-        output: Output,
-        texel: Texel,
-        inset: u32,
-    ) -> Option<Prepared> {
-        if let Some(alpha) = &picture.alpha {
-            return prepare_over(host, picture, alpha, inset);
-        }
-        let pitch = (u64::from(picture.width) * texel.bytes() as u64)
-            .next_multiple_of(u64::from(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT));
-        let (buffer, data) = host.upload_buffer(crate::hostmem::Pool::Upload, pitch * u64::from(picture.height))?;
-        let footprint = D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
-            Offset: 0,
-            Footprint: D3D12_SUBRESOURCE_FOOTPRINT {
-                Format: output.format,
-                Width: picture.width,
-                Height: picture.height,
-                Depth: 1,
-                RowPitch: pitch as u32,
-            },
+    /// The monitor's panel, in one of `surfaces`.
+    pub(super) fn prepare_corner(panel: &Scene, output: Output, surfaces: &mut Surfaces) -> Corner {
+        let (Some(host), Some(texel), Some(s)) = (crate::host::host(), texel(output.format), corner_scale(panel, output)) else {
+            return Corner::Failed;
         };
-        // SAFETY: the new mapped buffer holds pitch bytes for each row.
-        unsafe { encode_with_white(picture, texel, data, pitch as usize, output.pq_white) };
-        Some(Prepared { buffer, footprint, inset, over: None })
-    }
-
-    pub(super) fn prepare_corner(panel: &Scene, output: Output) -> Option<Prepared> {
-        let host = crate::host::host()?;
-        let format = output.format;
-        let s = corner_scale(panel, output)?;
-        prepare(host, &scene::raster(panel, s, see_through(output)), output, texel(format)?, px(CORNER_INSET, s))
+        let Surfaces { ring, most, picture, made } = surfaces;
+        let before = picture.take();
+        let picture = &*picture.insert(scene::raster_over(panel, s, see_through(output), before));
+        let need = Need::of(picture, texel);
+        *most = room_for(need.size, *most);
+        let room = Need { size: *most, ..need };
+        let make = || Surface::new(host, room).inspect(|_| *made += 1);
+        let at = match ring.take(|k| k.holds(need), make) {
+            Taken::At(at) => at,
+            Taken::Busy => return Corner::Busy,
+            Taken::Failed => return Corner::Failed,
+        };
+        let kept = &mut ring.kept[at];
+        let Some(surface) = Arc::get_mut(kept) else { return Corner::Busy };
+        let footprint = surface.write(picture, output, texel);
+        Corner::Ready(Prepared { surface: kept.clone(), footprint, inset: px(CORNER_INSET, s) })
     }
 
     fn see_through(output: Output) -> Option<u32> {
@@ -643,7 +814,7 @@ mod copy {
 
     /// Records into `list` the copies of the panels shown into `back` (in
     /// the copy-destination state, `width` x `height` of `format`), drawing
-    /// a panel first if it changed. Returns the buffers copied from, which
+    /// a panel first if it changed. Returns the surfaces read, which
     /// the caller keeps until the list has run; `None` if nothing was
     /// recorded.
     pub(crate) fn record(
@@ -653,11 +824,11 @@ mod copy {
         format: DXGI_FORMAT,
         width: u32,
         height: u32,
-    ) -> Option<Vec<ID3D12Resource>> {
+    ) -> Option<Vec<Arc<Surface>>> {
         let texel = texel(format)?;
         // All visible panels share one snapshot, even during a live adjustment.
         let hdr_white = crate::hdr::hdr_active().then(crate::hdr::paper_white);
-        let buffers: Vec<ID3D12Resource> = PLACES
+        let surfaces: Vec<Arc<Surface>> = PLACES
             .iter()
             .filter(|&&place| SLOTS[place as usize].shown.load(Ordering::Acquire))
             .filter_map(|&place| {
@@ -670,9 +841,8 @@ mod copy {
                 }
                 recorded
             })
-            .flatten()
             .collect();
-        (!buffers.is_empty()).then_some(buffers)
+        (!surfaces.is_empty()).then_some(surfaces)
     }
 
     /// [`record`] for the panel at `place`.
@@ -683,7 +853,7 @@ mod copy {
         output: Output,
         texel: Texel,
         place: Place,
-    ) -> Option<Vec<ID3D12Resource>> {
+    ) -> Option<Arc<Surface>> {
         let Output { width, height, .. } = output;
         if place == Place::Corner {
             return record_prepared(host, list, back, output, place, &perf::drawn(output)?);
@@ -725,9 +895,10 @@ mod copy {
         output: Output,
         place: Place,
         panel: &Prepared,
-    ) -> Option<Vec<ID3D12Resource>> {
+    ) -> Option<Arc<Surface>> {
         let Output { width, height, format, .. } = output;
-        let Prepared { buffer, footprint, inset, over } = panel;
+        let Prepared { surface, footprint, inset } = panel;
+        let Surface { buffer, over, .. } = &**surface;
         let inset = *inset;
         let f = footprint.Footprint;
         if f.Width + inset > width || f.Height + inset > height {
@@ -758,7 +929,7 @@ mod copy {
             Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
             Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
         };
-        if let Some(Over { texture, copies }) = over {
+        if let Some(Over { texture, size: room, copies }) = over {
             use crate::host::transition;
             // SAFETY: an open list of the layer's own; the texture is in the
             // common state as each list begins and is promoted by its use;
@@ -771,17 +942,17 @@ mod copy {
                 }
                 list.ResourceBarrier(&[transition(back, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_RENDER_TARGET)]);
                 let target = host.rtv(0, Some(back), None);
-                let size = [f.Width, f.Height];
-                crate::planes::record_at(host, list, target, [x, y], size, format, texture, DXGI_FORMAT_R8G8B8A8_UNORM, true);
+                let part = [f.Width, f.Height];
+                crate::planes::record_at(host, list, target, [x, y], *room, part, format, texture, DXGI_FORMAT_R8G8B8A8_UNORM, true);
                 list.ResourceBarrier(&[transition(back, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_DEST)]);
             }
-            return Some(vec![buffer.clone(), texture.clone()]);
+            return Some(surface.clone());
         }
         // SAFETY: an open list; the back buffer is a copy destination and
         // holds the footprint at (x, y); the caller keeps the buffer until
         // the list has run.
         unsafe { list.CopyTextureRegion(&whole(back), x, y, 0, &from, None) };
-        Some(vec![buffer.clone()])
+        Some(surface.clone())
     }
 
     #[cfg(test)]
@@ -875,6 +1046,206 @@ mod copy {
             assert_eq!(pixel(new), crate::hdr::pq_word([255; 3], 203.0));
             assert_eq!(pixel(old), crate::hdr::pq_word([255; 3], 150.0));
             assert_eq!(pixel(snapshot(None)), u32::MAX);
+        }
+
+        fn back_buffer(output: Output) -> ID3D12Resource {
+            let host = crate::host::host().expect("D3D12 host");
+            let heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
+            let desc = D3D12_RESOURCE_DESC {
+                Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+                Width: output.width.into(),
+                Height: output.height,
+                DepthOrArraySize: 1,
+                MipLevels: 1,
+                Format: output.format,
+                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                Flags: D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+                ..Default::default()
+            };
+            let mut back = None;
+            // SAFETY: a plain creation; the result is ours.
+            unsafe {
+                host.device
+                    .CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_RENDER_TARGET, None, &mut back)
+                    .unwrap();
+            }
+            back.unwrap()
+        }
+
+        /// The texels of `back` after `panel` is drawn on it.
+        fn drawn_on_the_card(output: Output, back: &ID3D12Resource, panel: &Prepared) -> Vec<u32> {
+            use windows::Win32::Foundation::CloseHandle;
+            use windows::Win32::System::Threading::{CreateEventW, INFINITE, WaitForSingleObject};
+            let host = crate::host::host().expect("D3D12 host");
+            // SAFETY: live objects; the fence is waited for before any of them
+            // is dropped or read.
+            unsafe {
+                let queue: ID3D12CommandQueue = host.device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC::default()).unwrap();
+                let allocator: ID3D12CommandAllocator = host.device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT).unwrap();
+                let list: ID3D12GraphicsCommandList =
+                    host.device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &allocator, None).unwrap();
+                list.ClearRenderTargetView(host.rtv(0, Some(back), None), &[0.2, 0.4, 0.6, 1.0], None);
+                let change = |from, to| list.ResourceBarrier(&[crate::host::transition(back, from, to)]);
+                change(D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_DEST);
+                let read = record_prepared(host, &list, back, output, Place::Corner, panel).expect("recorded");
+                change(D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE);
+                let (buffer, footprint) = crate::capture::read_back(&host.device, &list, back).expect("read back");
+                change(D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+                list.Close().unwrap();
+                queue.ExecuteCommandLists(&[Some(windows::core::Interface::cast(&list).unwrap())]);
+                let fence: ID3D12Fence = host.device.CreateFence(0, D3D12_FENCE_FLAG_NONE).unwrap();
+                let event = CreateEventW(None, false, false, None).unwrap();
+                queue.Signal(&fence, 1).unwrap();
+                fence.SetEventOnCompletion(1, event).unwrap();
+                WaitForSingleObject(event, INFINITE);
+                let _ = CloseHandle(event);
+                drop(read);
+                let mut at = std::ptr::null_mut();
+                buffer.Map(0, None, Some(&mut at)).unwrap();
+                let pitch = footprint.Footprint.RowPitch as usize;
+                let row = |y: u32| at.cast::<u8>().add(footprint.Offset as usize + y as usize * pitch).cast::<u32>();
+                let texels = (0..output.width * output.height).map(|i| row(i / output.width).add((i % output.width) as usize).read()).collect();
+                buffer.Unmap(0, None);
+                texels
+            }
+        }
+
+        #[test]
+        #[ignore = "requires a D3D12 device"]
+        fn a_surface_used_again_gives_the_picture_of_a_new_one() {
+            let host = crate::host::host().expect("D3D12 host");
+            let format = DXGI_FORMAT_R8G8B8A8_UNORM;
+            let opaque = Output { width: 640, height: 480, format, panel_percent: Some(100), opacity: 100, pq_white: None };
+            // One for all: the host keeps the view of a target by its address.
+            let back = back_buffer(opaque);
+            for opacity in [85, 100] {
+                let output = Output { opacity, ..opaque };
+                let mut surfaces = Surfaces::new();
+                let mut on_show = None;
+                for n in 0..12u32 {
+                    // Rows come and go, as with an alert.
+                    let (w, h) = (300.0, [200.0, 230.0, 180.0][n as usize % 3]);
+                    let mut panel = Scene::new(w, h);
+                    panel.rect(scene::area(0.0, 0.0, w, h), 12.0, [20, 24, 30]);
+                    panel.rect(scene::area(10.0 + 9.0 * n as f32, 20.0, 60.0, h - 40.0), 0.0, [240, 200 - 9 * n as u8, 60]);
+                    let Corner::Ready(again) = prepare_corner(&panel, output, &mut surfaces) else { panic!("refresh {n}: no panel") };
+                    let s = corner_scale(&panel, output).unwrap();
+                    let picture = scene::raster(&panel, s, see_through(output));
+                    let new = prepare(host, &picture, output, Texel::Rgba8, px(CORNER_INSET, s)).unwrap();
+                    // More lists than copy the buffer.
+                    for list in 0..=COPIES {
+                        let (a, b) = (drawn_on_the_card(output, &back, &again), drawn_on_the_card(output, &back, &new));
+                        let other: Vec<_> = (0..a.len()).filter(|&i| a[i] != b[i]).collect();
+                        let first = other.first().map(|&i| (i % 640, i / 640, a[i].to_le_bytes(), b[i].to_le_bytes()));
+                        let most = other.iter().flat_map(|&i| std::iter::zip(a[i].to_le_bytes(), b[i].to_le_bytes())).map(|(a, b)| a.abs_diff(b)).max();
+                        assert!(
+                            other.is_empty(),
+                            "opacity {opacity}, refresh {n}, list {list}: {} texels, by {most:?}, first {first:?}, size {:?}",
+                            other.len(),
+                            Need::of(&picture, Texel::Rgba8).size
+                        );
+                        assert!(a.iter().any(|t| *t != a[0]), "nothing drawn");
+                    }
+                    on_show = Some(again);
+                }
+                assert_eq!(surfaces.take_made(), 2, "one on show and one to write");
+                drop(on_show);
+            }
+        }
+
+        #[test]
+        fn a_refresh_writes_again_into_what_no_list_reads() {
+            let made = std::cell::Cell::new(0);
+            let make = |size: u32| {
+                made.set(made.get() + 1);
+                Some(size)
+            };
+            let mut ring = Ring::<u32>::new();
+            // On show, and with the frame in flight before it.
+            let mut held = std::collections::VecDeque::new();
+            for _ in 0..100 {
+                let Taken::At(at) = ring.take(|&k| k >= 10, || make(10)) else { panic!("nothing free") };
+                held.push_back(ring.kept[at].clone());
+                if held.len() > 2 {
+                    held.pop_front();
+                }
+            }
+            assert_eq!(made.get(), 3);
+            // A larger panel: each is replaced once, when it is free.
+            for _ in 0..100 {
+                let Taken::At(at) = ring.take(|&k| k >= 20, || make(20)) else { panic!("nothing free") };
+                assert_eq!(*ring.kept[at], 20);
+                held.push_back(ring.kept[at].clone());
+                held.pop_front();
+            }
+            assert_eq!(made.get(), 6);
+            assert!(ring.kept.iter().all(|k| **k == 20));
+        }
+
+        #[test]
+        fn a_surface_still_read_is_never_given_out() {
+            let mut ring = Ring::<u32>::new();
+            let mut held = Vec::new();
+            for n in 0..RING_MOST {
+                assert_eq!(ring.take(|_| true, || Some(n as u32)), Taken::At(n));
+                held.push(ring.kept[n].clone());
+            }
+            assert_eq!(ring.take(|_| true, || panic!("no more are made")), Taken::Busy);
+            held.remove(2);
+            assert_eq!(ring.take(|_| true, || panic!("one is free")), Taken::At(2));
+            assert_eq!(Ring::<u32>::new().take(|_| true, || None), Taken::Failed);
+        }
+
+        #[test]
+        fn a_busy_refresh_keeps_the_panel_and_a_failed_one_takes_it_away() {
+            let mut drawn = None;
+            Corner::Ready(1).show(&mut drawn);
+            assert_eq!(drawn, Some(1));
+            Corner::Busy.show(&mut drawn);
+            assert_eq!(drawn, Some(1));
+            Corner::Ready(2).show(&mut drawn);
+            assert_eq!(drawn, Some(2));
+            Corner::Failed.show(&mut drawn);
+            assert_eq!(drawn, None);
+        }
+
+        #[test]
+        fn a_panel_drawn_in_the_memory_of_another_is_the_same() {
+            let panel = |w: f32, h: f32| {
+                let mut panel = Scene::new(w, h);
+                panel.rect(scene::area(4.0, 4.0, w / 2.0, h / 2.0), 3.0, [200, 90, 30]);
+                panel
+            };
+            let old = panel(120.0, 90.0);
+            for (w, h) in [(120.0, 90.0), (60.0, 40.0), (150.0, 100.0)] {
+                for (before, now) in [(Some(85), Some(85)), (None, Some(85)), (Some(85), None)] {
+                    let own = scene::raster(&panel(w, h), 1.0, now);
+                    let again = scene::raster_over(&panel(w, h), 1.0, now, Some(scene::raster(&old, 1.0, before)));
+                    assert_eq!((own.width, own.height), (again.width, again.height));
+                    assert!(own.pixels == again.pixels && own.alpha == again.alpha, "{w} x {h}, {before:?} to {now:?}");
+                }
+            }
+        }
+
+        #[test]
+        fn a_surface_has_room_for_a_panel_that_grows_a_little() {
+            let need = |size, over| Need { size, texel_bytes: 4, over };
+            assert_eq!(need([100, 10], true).pitch(), 512);
+            let room = room_for([384, 700], [0; 2]);
+            assert_eq!(room, [384, 768]);
+            assert_eq!(room_for([300, 768], room), room, "never smaller again");
+            assert_eq!(room_for([300, 800], room), [384, 896]);
+            assert_eq!(room_for([384, 640], [0; 2]), [384, 768], "spare rows for a height that is a step already");
+            let (bytes, texture) = (need(room, true).bytes(), Some(room));
+            assert!(need([384, 700], true).fits(bytes, texture));
+            assert!(need([384, 768], true).fits(bytes, texture));
+            assert!(!need([384, 769], true).fits(bytes, texture));
+            assert!(!need([385, 700], true).fits(bytes, texture));
+            assert!(!need([384, 700], false).fits(bytes, texture), "an opaque panel has no texture");
+            assert!(!need([384, 700], true).fits(bytes, None));
+            assert!(need([384, 700], false).fits(bytes, None));
+            let wide = Need { size: [384, 700], texel_bytes: 8, over: false };
+            assert!(!wide.fits(bytes, None), "half floats take twice the bytes");
         }
 
         #[test]
