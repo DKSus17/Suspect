@@ -1,8 +1,8 @@
 name: Publish to GitHub and VIctory Bogdy
 on:
   push:
-    # v1.2.0 is a GitHub-only, pre-signed release. Never mirror this tag.
-    tags: ['v*.*.*', '!v1.2.0']
+    # These two pre-signed releases are distributed through GitHub only.
+    tags: ['v*.*.*', '!v1.2.0', '!v2.0.0']
   workflow_dispatch:
     inputs:
       build:
@@ -54,7 +54,7 @@ jobs:
     uses: ./.github/workflows/build-release.yml
   publish:
     name: Publish verified release files to both hosts
-    if: github.event_name == 'push' && github.ref_type == 'tag' && github.ref != 'refs/tags/v1.2.0' && github.repository == 'DKSus17/Suspect'
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.ref != 'refs/tags/v1.2.0' && github.ref != 'refs/tags/v2.0.0' && github.repository == 'DKSus17/Suspect'
     needs: [docs, integrity, quality, build]
     runs-on: ubuntu-latest
     timeout-minutes: 30

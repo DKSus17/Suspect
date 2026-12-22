@@ -1,8 +1,98 @@
 {
-  "updated": "2026-12-20T20:11:11+00:00",
-  "downloads": 3490,
-  "stars": 29,
+  "updated": "2026-12-22T20:50:37+00:00",
+  "downloads": 23081,
+  "stars": 50,
   "releases": [
+    {
+      "tag": "v1.2.0",
+      "published": "2026-12-20T22:03:30Z",
+      "files": [
+        {
+          "name": "BogdyMenu-1.0.0-suspect-source.zip",
+          "size": 5950088,
+          "sha": "b15c48a68ab331668e6d717a9f9dbbd0987db6eb0627b2c7ec56a5e86a9555b2",
+          "url": "https://github.com/DKSus17/Suspect/releases/download/v1.2.0/BogdyMenu-1.0.0-suspect-source.zip"
+        },
+        {
+          "name": "LEEME.txt",
+          "size": 2783,
+          "sha": "400bf67547b5b27d971ca0c347e8b8d081305ba7bf671d5edc0a218dd08b43db",
+          "url": "https://github.com/DKSus17/Suspect/releases/download/v1.2.0/LEEME.txt"
+        },
+        {
+          "name": "README.txt",
+          "size": 2531,
+          "sha": "983d8242c8d14888bae0492b7affa783139565acd4c0bd4d3a1a5dcfe92ec18c",
+          "url": "https://github.com/DKSus17/Suspect/releases/download/v1.2.0/README.txt"
+        },
+        {
+          "name": "SHA256SUMS.txt",
+          "size": 1218,
+          "sha": "e77e5b90510f9d134fcc2724026340889c3dc582414f81f86b607f6d86c87131",
+          "url": "https://github.com/DKSus17/Suspect/releases/download/v1.2.0/SHA256SUMS.txt"
+        },
+        {
+          "name": "stable.json",
+          "size": 1609,
+          "sha": "bc8b1a398e1251c0704ab18d223a3d59f8fc5326cf6774500a941b1f37292992",
+          "url": "https://github.com/DKSus17/Suspect/releases/download/v1.2.0/stable.json"
+        },
+        {
+          "name": "stable.json.sig",
+          "size": 130,
+          "sha": "6e9c5e079f113339af2641cb057ae586ccf73e73ad5296f68bb610d5af59e837",
+          "url": "https://github.com/DKSus17/Suspect/releases/download/v1.2.0/stable.json.sig"
+        },
+        {
+          "name": "VIctory-Suspect-1.2.0-NVIDIA-fuentes.zip",
+          "size": 13310004,
+          "sha": "97c8ea4cfdd8e9efd43d6564478cb41d53d5cd4b56bf34d85111340d798d0b9f",
+          "url": "https://github.com/DKSus17/Suspect/releases/download/v1.2.0/VIctory-Suspect-1.2.0-NVIDIA-fuentes.zip"
+        },
+        {
+          "name": "VIctory-Suspect-Engine-1.2.0.zip",
+          "size": 23643364,
+          "sha": "7f2df9eb0ad3c9e2eb44125a3cf9fce6e83a7d46f738f7cb2685f932566dae5d",
+          "url": "https://github.com/DKSus17/Suspect/releases/download/v1.2.0/VIctory-Suspect-Engine-1.2.0.zip"
+        },
+        {
+          "name": "VIctory-Suspect-Launcher-1.2.0-source.zip",
+          "size": 4441318,
+          "sha": "7dad1ad3441a7b4bf380fd42ab84d73a9c1bfa8428ac91c0e89edf5b8b667f6e",
+          "url": "https://github.com/DKSus17/Suspect/releases/download/v1.2.0/VIctory-Suspect-Launcher-1.2.0-source.zip"
+        },
+        {
+          "name": "VIctory-Suspect-Launcher.exe",
+          "size": 18872832,
+          "sha": "d2c382bf12006b8f2d9764b22653a349a83407e066e1c6cc74deaf03cf2ecf09",
+          "url": "https://github.com/DKSus17/Suspect/releases/download/v1.2.0/VIctory-Suspect-Launcher.exe"
+        },
+        {
+          "name": "VIctory-Suspect-Runtime-1.2.0.zip",
+          "size": 26363506,
+          "sha": "7def1643b1407501a3eaf43d4bd2bfb59855b4931c509e08d2b0874a9c73d22c",
+          "url": "https://github.com/DKSus17/Suspect/releases/download/v1.2.0/VIctory-Suspect-Runtime-1.2.0.zip"
+        },
+        {
+          "name": "VIctory-Suspect-v1.2.0-licenses.zip",
+          "size": 236340,
+          "sha": "4685572b43a8bea59b54bbb3bcf5c4fb59cf4f3dd91c52b12fcf7efb42a96ca9",
+          "url": "https://github.com/DKSus17/Suspect/releases/download/v1.2.0/VIctory-Suspect-v1.2.0-licenses.zip"
+        },
+        {
+          "name": "VIctory-Suspect-v1.2.0-source.zip",
+          "size": 23535259,
+          "sha": "6bf1ccafacb27b52b4068b7fd767fe5febee8bf616f2fc4c4c4c7f45c009cee4",
+          "url": "https://github.com/DKSus17/Suspect/releases/download/v1.2.0/VIctory-Suspect-v1.2.0-source.zip"
+        },
+        {
+          "name": "VIctory-Suspect-v1.2.0.zip",
+          "size": 101395471,
+          "sha": "cdd51a3b4a0a8766efdab82426bdf4603afc1af0ab6f4357db5e44a23c88ddd3",
+          "url": "https://github.com/DKSus17/Suspect/releases/download/v1.2.0/VIctory-Suspect-v1.2.0.zip"
+        }
+      ]
+    },
     {
       "tag": "v1.1.0",
       "published": "2026-12-19T19:09:33Z",

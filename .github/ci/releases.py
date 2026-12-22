@@ -38,6 +38,10 @@ for tag, release in tags.items():
             raise ValueError(f"{tag}: invalid or duplicate checksum entry")
         hashes[row[2]] = row[1].lower()
     required = {"VIctory-Suspect-Launcher.exe", f"VIctory-Suspect-{tag}.zip", f"VIctory-Suspect-{tag}-source.zip"}
+    if tag == "v2.0.0":
+        required.remove(f"VIctory-Suspect-{tag}.zip")
+        required.update({"VIctory-Suspect-Engine-2.0.0.zip", "stable.json", "stable.json.sig",
+                         "VIctory-Suspect-v2.0.0-licenses.zip", "README.txt", "LEEME.txt"})
     if set(hashes) != set(files) or not required.issubset(files):
         raise ValueError(f"{tag}: manifest and release file list disagree or a required asset is missing")
     for name, asset in files.items():

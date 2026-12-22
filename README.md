@@ -1,5 +1,64 @@
 <p align="center"><img src="docs/media/banner.png" width="100%" alt="VIctory Suspect · NVIDIA Edition"></p>
 
+# VIctory Suspect v2.0.0 · NVIDIA Edition
+
+[Español](LEEME.md) · [Website](https://dksus17.github.io/Suspect/) · [GitHub Releases](https://github.com/DKSus17/Suspect/releases/tag/v2.0.0) · [Setup guide](docs/v2.0.0/release/README.txt)
+
+**[Windows launcher](https://github.com/DKSus17/Suspect/releases/download/v2.0.0/VIctory-Suspect-Launcher.exe) · [Engine ZIP](https://github.com/DKSus17/Suspect/releases/download/v2.0.0/VIctory-Suspect-Engine-2.0.0.zip) · [SHA-256](https://github.com/DKSus17/Suspect/releases/download/v2.0.0/SHA256SUMS.txt)**
+
+[Discord](https://discord.gg/fN5pAaDZgJ) · [Fluxer](https://fluxer.gg/JFDI8D1K) · [Patreon](https://www.patreon.com/suspectproject) · [X](https://x.com/DKSuspect) · [TikTok](https://www.tiktok.com/@dksuspect)
+
+**Upgrading from v1.2.0?** Update the launcher first. After it restarts, open **Library → Versions**, install the engine and check that **v2.0.0** is marked **In use**. For a manual install, put the unopened engine ZIP next to the new launcher and choose **Add local ZIP**. Keep the previous engine installed if you want to switch back.
+
+**First launch can take 30 minutes or more.** Let shader preparation finish. Review custom keybinds in F10. Back up your save before trying mods in story mode.
+
+## Engine
+- New engine optimized for NVIDIA.
+- Profile-guided optimization (PGO) uses data from real gameplay. In an earlier 2.0.0 build we measured **27.1 FPS with PGO and 26.1 FPS without it**. One run per build on a Ryzen 5 5600X and RTX 3070 at 1080p with DLSS and Frame Generation off. Results vary.
+- Memory mode for PCs with 16 GB of RAM or less.
+- New loading screen while the shaders are prepared.
+
+## Graphics
+- **Beer RR (Raw Reflections)**, available on RTX cards under **F10 → NVIDIA and upscaling**.
+- DLSS, Ray Reconstruction, Reflex and frame generation (NVIDIA's on RTX 40 and 50, FSR on the rest).
+- Picture modes: Series S, Series X, PS5 Pro, 1080p and 1440p. Presets for consoles, 8 GB cards and high-end PCs.
+- Ray tracing off, lite or full. HDR with adjustable peak brightness, paper white and tone mapping.
+- Separate options for shadows, reflections, water, textures, draw distance, traffic, pedestrians and ultrawide.
+
+## In the game
+- The new F10 menu explains each setting and includes **Optimize for my PC**.
+- F9 cycles through Compact, Advanced, Developer and hidden.
+- DualSense support includes haptics, adaptive triggers, the speaker and the light bar.
+- Remap keys, drive with the keyboard and use a controller and keyboard together.
+- Achievements kept on your PC.
+- VISE 0.9.5 mod menu in Suspect's style, on Insert. The old F2 menu is gone.
+
+## Launcher
+- New design and logo, in 13 languages. Engine option names are available in English and Spanish.
+- Search engine settings, apply presets and back up your configuration.
+- Launcher and engine updates from GitHub Releases.
+- Back up saves, manage disk space, switch engines, create reports and run benchmarks.
+- Your own music, with volume and start time controls. Links to Discord and Fluxer.
+
+## Fixed
+- Addressed a GPU hang during firefights with explosions.
+- Addressed a suspected cause of flicker with Lite ray tracing.
+- Fixed a crash when retrieving a Vehicle Workshop vehicle a second time.
+
+## Before you play
+- Your saves and settings stay. Check your keys in F10 if you had changed them.
+- The first launch rebuilds shaders and can take 30 minutes or more.
+- With frame generation on, shadows and map icons can jump a little.
+- You need 64-bit Windows, an NVIDIA GTX 16, RTX 20 or newer, about 10 GB free and your own copy of the game. No game files are included.
+
+GPL-3.0-or-later · Engine based on larp-more-better v0.8.1 · VISE 0.9.5 by letilav0 (MIT). [Credits and licenses](https://github.com/DKSus17/Suspect/releases/download/v2.0.0/VIctory-Suspect-v2.0.0-licenses.zip) · [Source](https://github.com/DKSus17/Suspect/releases/download/v2.0.0/VIctory-Suspect-v2.0.0-source.zip)
+
+---
+
+<details>
+<summary>Previous version · v1.2.0 guides, benchmarks and credits</summary>
+
+
 <p align="center"><strong>VIctory Suspect v1.2.0 · NVIDIA Edition</strong><br>
 Windows x64 &nbsp; · &nbsp; Game 1.0.2.1 &nbsp; · &nbsp; NVIDIA graphics</p>
 
@@ -9,7 +68,7 @@ Windows x64 &nbsp; · &nbsp; Game 1.0.2.1 &nbsp; · &nbsp; NVIDIA graphics</p>
 <a href="https://github.com/DKSus17/Suspect/releases/tag/v1.2.0">Release notes, checksums and source</a> &nbsp; · &nbsp; <a href="https://github.com/DKSus17/Suspect/releases/download/v1.2.0/VIctory-Suspect-v1.2.0-source.zip">Combined source ZIP</a></p>
 
 <p align="center">
-  <a href="https://discord.gg/RGYd5zhSEa"><img src="docs/buttons/discord.svg" alt="Join Discord"></a>
+  <a href="https://discord.gg/fN5pAaDZgJ"><img src="docs/buttons/discord.svg" alt="Join Discord"></a>
   <a href="https://x.com/DKSuspect"><img src="docs/buttons/x.svg" alt="Official X account @DKSuspect"></a>
   <a href="https://www.patreon.com/suspectproject"><img src="docs/buttons/patreon.svg" alt="Support the project on Patreon"></a>
 </p>
@@ -111,7 +170,7 @@ You need your own game files. The engine ZIP excludes game data and NVIDIA DLSS 
 
 | What would you like to do? | Where to go |
 | --- | --- |
-| Get help with setup | [Troubleshooting](docs/TROUBLESHOOTING.md) · [Discord](https://discord.gg/RGYd5zhSEa) |
+| Get help with setup | [Troubleshooting](docs/TROUBLESHOOTING.md) · [Discord](https://discord.gg/fN5pAaDZgJ) |
 | Report a problem | [Crash or bug](https://github.com/DKSus17/Suspect/issues/new?template=01-bug-report.yml) · [Performance issue](https://github.com/DKSus17/Suspect/issues/new?template=03-performance.yml) |
 | Share your results | [Submit a benchmark](https://github.com/DKSus17/Suspect/issues/new?template=04-benchmark.yml) · [Compare test sessions](TEST_RESULTS.md) |
 | Improve the project | [Suggest a feature](https://github.com/DKSus17/Suspect/issues/new?template=02-feature-request.yml) · [Contribution guide](CONTRIBUTING.md) |
@@ -145,3 +204,5 @@ VIctory Suspect is based on VIctory Bogdy. SUSPECT Menu adapts Bogdy Menu by ByB
 [GPL-3.0 or later](LICENSE) · [Engine notices](engine/NOTICE.md) · [Launcher notices](launcher/NOTICE.md)
 
 VIctory Suspect is an independent project with no affiliation with Rockstar Games, Take-Two, Microsoft or NVIDIA.
+
+</details>

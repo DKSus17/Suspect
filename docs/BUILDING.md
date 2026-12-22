@@ -1,3 +1,16 @@
+**Windows v2.0.0** · [Setup](v2.0.0/release/README.txt) · [Changes](v2.0.0/release/notes.md) · [Español](v2.0.0/release/notas.md)
+
+## Build the 2.0.0 Windows release
+
+Download the [2.0.0 source archive](https://github.com/DKSus17/Suspect/releases/download/v2.0.0/VIctory-Suspect-v2.0.0-source.zip) and follow its root README. That tree includes the 2.0.0 engine, launcher, build scripts and VISE patch. The previous build instructions below apply to the 1.x tree.
+
+Use Windows x64, PowerShell 7, Git, Visual Studio 2022 Build Tools with Desktop development with C++ and the Rust toolchain specified in the archive. Follow the source README to initialize the extracted tree before running the build scripts. The PGO steps are documented in the source archive under scripts/build-engine-pgo.ps1.
+
+---
+
+**1.x archive**
+
+
 ![VIctory Suspect · Development](media/dev.svg)
 
 [Home](../README.md)  ·  [Guides](README.md)  ·  [Releases](https://github.com/DKSus17/Suspect/releases)

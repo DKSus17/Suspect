@@ -1,3 +1,14 @@
+**Windows v2.0.0** · [Setup](v2.0.0/release/README.txt) · [Changes](v2.0.0/release/notes.md) · [Español](v2.0.0/release/notas.md)
+
+## Windows and NVIDIA hardware
+
+The 2.0.0 engine targets x86-64-v3. Use 64-bit Windows, an NVIDIA GTX 16 series, RTX 20 series or newer, and about 10 GB of free cache space. You need your own game files. RTX users can import the Streamline SDK 2.14.16 ZIP in Graphics → NVIDIA settings → Advanced settings. NVIDIA Frame Generation is for RTX 40 and 50 series. FSR Frame Generation is available on other supported cards. The Windows release does not establish Linux compatibility.
+
+---
+
+**1.x archive**
+
+
 ![VIctory Suspect · Player guide](media/play.svg)
 
 [Home](../README.md)  ·  [Guides](README.md)  ·  [Releases](https://github.com/DKSus17/Suspect/releases)

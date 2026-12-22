@@ -222,6 +222,7 @@ const sizeOf=bytes=>bytes>=1048576?(bytes/1048576).toFixed(1)+" MiB":bytes>=1024
 function fileInfo(name) {
   if (name==="VIctory-Suspect-Launcher.exe") return [0,"Windows launcher"];
   if (/^VIctory-Suspect-v[\d.]+\.zip$/.test(name)) return [1,"Full engine ZIP"];
+  if (name==="VIctory-Suspect-Engine-2.0.0.zip") return [1,"Engine ZIP"];
   if (name==="SHA256SUMS.txt") return [2,"Checksum list"];
   if (name==="README.txt") return [3,"English instructions"];
   if (name==="LEEME.txt") return [4,"Spanish instructions"];
@@ -291,9 +292,20 @@ function showCatalog(data) {
   $("#refresh").onclick=()=>updateCounts(data);
   const latest=data.releases[0];
   const exe=latest.files.find(f=>f.name==="VIctory-Suspect-Launcher.exe");
-  const manual=latest.files.find(f=>f.name==="VIctory-Suspect-"+latest.tag+".zip");
+  const manual=latest.files.find(f=>f.name==="VIctory-Suspect-"+latest.tag+".zip")
+    || latest.files.find(f=>f.name==="VIctory-Suspect-Engine-"+latest.tag.slice(1)+".zip");
   if (manual) all("[data-latest-engine]").forEach(a=>a.href=manual.url);
   // Release links must come from the public catalog, never from a planned date.
+  const v2=data.releases.find(r=>r.tag==="v2.0.0");
+  if (v2) {
+    $("#release-200-status").textContent=formatDate(v2.published);
+    const links=$("#release-200-links");
+    links.replaceChildren(link("Release notes",repo+"/releases/tag/"+v2.tag));
+    for (const [name,label] of [["VIctory-Suspect-Launcher.exe","Launcher EXE"],["VIctory-Suspect-Engine-2.0.0.zip","Engine ZIP"],["SHA256SUMS.txt","SHA-256"]]) {
+      const file=v2.files.find(f=>f.name===name);
+      if (file) links.append(link(label,file.url));
+    }
+  }
   const current=data.releases.find(r=>r.tag==="v1.2.0");
   if (current) {
     $("#release-120-status").textContent=formatDate(current.published);

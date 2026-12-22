@@ -1,3 +1,14 @@
+**Windows v2.0.0** · [Setup](v2.0.0/release/README.txt) · [Changes](v2.0.0/release/notes.md) · [Español](v2.0.0/release/notas.md)
+
+## First launch and recovery
+
+Give the first shader build at least 30 minutes if the counter is advancing. If the game crashes after a settings change, try restoring stable settings in Diagnostics or starting once with lighter settings and mods disabled. If map icons jump, try disabling Frame Generation in F10. For support, create a diagnostic ZIP without a memory dump and review it before sharing privately.
+
+---
+
+**1.x archive**
+
+
 ![VIctory Suspect · Player guide](media/play.svg)
 
 [Home](../README.md)  ·  [Guides](README.md)  ·  [Releases](https://github.com/DKSus17/Suspect/releases)

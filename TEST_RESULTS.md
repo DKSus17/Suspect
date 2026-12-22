@@ -1,3 +1,9 @@
+**Windows v2.0.0** · [Setup](docs/v2.0.0/release/README.txt) · [Changes](docs/v2.0.0/release/notes.md) · [Español](docs/v2.0.0/release/notas.md)
+
+## v2.0.0 PGO comparison
+
+Profile-guided optimization (PGO) uses data from real gameplay. In an earlier 2.0.0 build we measured **27.1 FPS with PGO and 26.1 FPS without it**. One run per build on a Ryzen 5 5600X and RTX 3070 at 1080p with DLSS and Frame Generation off. Results vary. The results below cover earlier releases.
+
 ![VIctory Suspect · Test sessions](docs/media/lab.svg)
 
 [Home](README.md)  ·  [Guides](docs/README.md)  ·  [Releases](https://github.com/DKSus17/Suspect/releases)

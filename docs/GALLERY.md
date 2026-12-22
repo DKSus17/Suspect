@@ -1,3 +1,12 @@
+**Windows v2.0.0** · [Setup](v2.0.0/release/README.txt) · [Changes](v2.0.0/release/notes.md) · [Español](v2.0.0/release/notas.md)
+
+The screenshots below show the 1.2.0 launcher. For 2.0.0, use the [new controls and setup guide](v2.0.0/release/notes.md).
+
+---
+
+**1.x archive**
+
+
 ![VIctory Suspect · Player guide](media/play.svg)
 
 [Home](../README.md)  ·  [Guides](README.md)  ·  [Releases](https://github.com/DKSus17/Suspect/releases)

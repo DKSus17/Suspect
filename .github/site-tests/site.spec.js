@@ -336,3 +336,19 @@ test("v1.2.0 upgrade distinguishes the signed install, manual ZIP and existing f
   await page.locator("#release-120 .upgrade-back").click();
   await expect(upgrade.locator("h2")).toBeInViewport();
 });
+
+test("2.0.0 standalone engine ZIP and release links",async({page})=>{
+  const tag="v2.0.0";
+  const engine="VIctory-Suspect-Engine-2.0.0.zip";
+  const release={tag,published:"2026-12-22T23:00:00Z",files:[launcher,engine,"SHA256SUMS.txt"].map(name=>({
+    name,size:1024,sha:"a".repeat(64),url:repo+"/releases/download/"+tag+"/"+name
+  }))};
+  await page.route("**/catalog.json",route=>route.fulfill({json:{
+    releases:[release],updated:release.published,downloads:1,stars:1,reports:[]
+  }}));
+  await open(page);
+  await expect(page.locator("#release-200-links a")).toHaveCount(4);
+  await expect(page.locator("[data-latest-engine]").first()).toHaveAttribute("href",release.files[1].url);
+  await expect(page.locator("#engine-200")).toContainText("Insert");
+  await expect(page.locator("#engine-200")).toContainText("Earlier 2.0.0 build");
+});

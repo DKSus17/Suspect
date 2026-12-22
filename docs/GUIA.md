@@ -1,3 +1,15 @@
+## Windows v2.0.0
+
+[Instalación](v2.0.0/release/LEEME.txt) · [Novedades](v2.0.0/release/notas.md)
+
+**¿Vienes de la 1.2.0?** Actualiza primero el launcher. Tras el reinicio, abre **Biblioteca → Versiones**, instala el motor y comprueba que la **v2.0.0** aparece **En uso**. Para instalarlo manualmente, deja el ZIP del motor sin extraer junto al launcher nuevo y pulsa **Añadir ZIP local**. Conserva el motor anterior si quieres volver a usarlo.
+
+**La primera carga puede tardar media hora o más.** Deja que termine la preparación de shaders. Revisa las teclas personalizadas en F10. Haz una copia de tu partida antes de probar mods en el modo historia.
+
+El nuevo menú de mods VISE se abre con **Insert** o con **RB + cruceta izquierda**. F9 alterna entre tres vistas y oculto. En F10 puedes probar **Optimizar mi PC**. Si ves saltos en sombras o iconos del mapa, desactiva la generación de fotogramas para comparar.
+
+---
+
 # VIctory Suspect v1.2.0 para Windows
 
 [Inicio](../LEEME.md) · [Preguntas frecuentes](#preguntas-frecuentes) · [English](INSTALLATION.md) · [Galería](GALLERY.md) · [Descargas de GitHub](https://github.com/DKSus17/Suspect/releases/tag/v1.2.0)
