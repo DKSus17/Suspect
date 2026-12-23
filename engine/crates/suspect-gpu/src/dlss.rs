@@ -5625,7 +5625,7 @@ mod rr_tests {
         let mut device: Option<ID3D12Device> = None;
         let mut texture: Option<ID3D12Resource> = None;
         unsafe {
-            D3D12CreateDevice(None, D3D_FEATURE_LEVEL_11_0, &mut device).unwrap();
+            D3D12CreateDevice(crate::host::test_adapter().as_ref(), D3D_FEATURE_LEVEL_11_0, &mut device).unwrap();
             device
                 .as_ref()
                 .unwrap()

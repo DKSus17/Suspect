@@ -1174,7 +1174,7 @@ mod tests {
 
                 let mut device: Option<ID3D12Device> = None;
                 // SAFETY: the output is live and a null adapter selects the default.
-                unsafe { D3D12CreateDevice(None, D3D_FEATURE_LEVEL_11_0, &mut device) }.unwrap();
+                unsafe { D3D12CreateDevice(crate::host::test_adapter().as_ref(), D3D_FEATURE_LEVEL_11_0, &mut device) }.unwrap();
                 let device = device.unwrap();
                 let pool = hostmem::Pool::Copies;
                 for (kind, state) in [

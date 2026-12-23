@@ -78,6 +78,12 @@ pub(super) const STARTS: &[Start] = &[
         first: Some("SUSPECT_MFG_UNLOCKER"),
     },
     Start {
+        key: "fg_camera",
+        store: Store::Menu,
+        values: &[("projection", "Projection"), ("synced", "Synced"), ("real", "Real")],
+        first: Some("SUSPECT_FG_CAMERA"),
+    },
+    Start {
         key: "fg_backend",
         store: Store::Menu,
         values: &[("ngx", "look.fg_backend.suspect"), ("streamline", "Streamline")],

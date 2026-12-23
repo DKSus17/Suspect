@@ -2525,6 +2525,8 @@ pub(crate) fn fail(what: std::fmt::Arguments) -> ! {
         tracing::error!("device removal: the process ends in 6 s, after vkd3d-proton's fault report (VKD3D_CONFIG={config})");
         std::thread::sleep(std::time::Duration::from_secs(6));
     }
+    #[cfg(test)]
+    eprintln!("D3D12 test failure: {text}");
     match ON_FAILURE.get() {
         Some(report) => report(&text),
         None => std::process::abort(),
@@ -2990,12 +2992,38 @@ fn create() -> windows::core::Result<Host> {
     }
 }
 
+/// Unit tests on GPU-less Windows runners explicitly request WARP. Never
+/// redirect hardware probes or any device in a shipping engine.
+#[cfg(test)]
+pub(crate) fn test_adapter() -> Option<windows::core::IUnknown> {
+    if std::env::var_os("SUSPECT_TEST_WARP").as_deref() != Some(std::ffi::OsStr::new("1")) {
+        return None;
+    }
+    // SAFETY: DXGI returns owned interfaces and the factory stays alive for enumeration.
+    unsafe {
+        let factory = CreateDXGIFactory2::<IDXGIFactory4>(DXGI_CREATE_FACTORY_FLAGS(0)).expect("DXGI test factory");
+        Some(factory.EnumWarpAdapter::<IDXGIAdapter1>().expect("Windows CI requires a WARP adapter").into())
+    }
+}
+
 /// Selects the first high-performance hardware D3D12 adapter that supports
 /// enhanced barriers (`#852`), so hybrid-GPU laptops do not stall on an iGPU
 /// that lacks `D3D12_OPTIONS12.EnhancedBarriersSupported`. The card
 /// `SUSPECT_ADAPTER` asks for is tried first ([`crate::adapter`]). Falls back
 /// to the default adapter if `IDXGIFactory6` enumeration yields none.
 unsafe fn create_host_device() -> windows::core::Result<(ID3D12Device, bool)> {
+    #[cfg(test)]
+    if let Some(warp) = test_adapter() {
+        let mut device: Option<ID3D12Device> = None;
+        // SAFETY: retained DXGI adapter and valid output pointer. Require the same features as hardware.
+        unsafe { D3D12CreateDevice(&warp, D3D_FEATURE_LEVEL_12_0, &mut device)? };
+        let device = device.ok_or_else(windows::core::Error::empty)?;
+        let dynamic_depth_bias = enhanced_barriers(&device)?;
+        // SAFETY: live D3D12 device.
+        crate::mfg::set_device_adapter(unsafe { device.GetAdapterLuid() });
+        return Ok((device, dynamic_depth_bias));
+    }
+
     let mut last_err: Option<windows::core::Error> = None;
     if let Ok(factory) = unsafe { CreateDXGIFactory2::<IDXGIFactory6>(DXGI_CREATE_FACTORY_FLAGS(0)) } {
         for (idx, adapter) in (1u32..).zip(crate::adapter::by_performance::<IDXGIAdapter1>(&factory)) {

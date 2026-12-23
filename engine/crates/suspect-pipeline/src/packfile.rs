@@ -3117,7 +3117,10 @@ mod tests {
         let path = dir.0.join("blobs.index");
         let file = OpenOptions::new().create(true).truncate(true).read(true).write(true).open(&path).unwrap();
         let claimed = 256u64 << 30;
-        file.set_len(claimed).unwrap();
+        // try_load_index takes the claimed length separately. Supply a complete
+        // first chunk of invalid records so the reader must reject it without
+        // hitting EOF. set_len(256 GiB) reserves real disk space on NTFS.
+        file.set_len(FILE_HEADER_LEN + (INDEX_CHUNK_RECORDS * INDEX_RECORD_LEN) as u64).unwrap();
         assert!(try_load_index(&file, claimed, claimed).unwrap().is_none());
     }
 

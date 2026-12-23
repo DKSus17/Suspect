@@ -1,4 +1,4 @@
-"""Run both 2.x engine suites strictly. The 1.x diagnostic matcher is retained for archived test logs."""
+"""Run all engine suites strictly. The 1.x diagnostic matcher is retained for archived test logs."""
 import re
 import sys
 from workspace_tests import CARGO, run_tests
@@ -43,11 +43,14 @@ def known_failure(code, lines):
 
 
 def main():
-    # Run every package once. Only the loader needs serial crash-report tests.
-    loader = "suspect-loader"
-    loader_code, _ = run_tests(CARGO + ["-p", loader, "--", "--test-threads=1"], "engine loader")
-    code, _ = run_tests(CARGO + ["--workspace", "--exclude", loader], "remaining engine tests")
-    return loader_code or code
+    # The loader changes crash-report state and GPU tests share one device,
+    # submission queues and global settings. Other suites stay parallel.
+    serial = ["suspect-loader", "suspect-gpu"]
+    packages = [arg for name in serial for arg in ("-p", name)]
+    exclusions = [arg for name in serial for arg in ("--exclude", name)]
+    serial_code, _ = run_tests(CARGO + packages + ["--", "--test-threads=1"], "loader and GPU")
+    code, _ = run_tests(CARGO + ["--workspace"] + exclusions, "remaining engine tests")
+    return serial_code or code
 
 
 if __name__ == "__main__":
