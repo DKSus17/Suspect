@@ -52,6 +52,6 @@ Casi todo lo nuevo lo hemos comprobado con pruebas automáticas. En una RTX 3070
 
 Haz una copia en **Biblioteca → Partidas**. Actualiza primero el launcher y después usa **Biblioteca → Versiones** para instalar el motor **v2.1.0**. Comprueba que pone **En uso**. Conserva la carpeta AppData: ahí están tus partidas, tus ajustes y tus shaders. Para instalarlo a mano, pon `VIctory-Suspect-Engine-2.1.0.zip` junto al launcher nuevo, sin descomprimirlo. Para volver, pulsa **Usar** en la v2.0.1. Los pasos están en `LEEME.txt`.
 
-[Discord](https://discord.gg/fN5pAaDZgJ) · [Fluxer](https://fluxer.gg/JFDI8D1K) · [Patreon](https://www.patreon.com/suspectproject)
+[Discord](https://discord.gg/fN5pAaDZgJ) · [Fluxer](https://fluxer.gg/yH120KAu) · [Patreon](https://www.patreon.com/suspectproject)
 
 GPL-3.0-or-later · larp-more-better v0.8.1, con arreglos posteriores suyos y de VODKA v0.9.0 · VISE 0.9.5, de letilav0 (MIT) · NOTICE.md

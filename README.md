@@ -17,7 +17,7 @@ Windows x64 &nbsp; · &nbsp; Game 1.0.2.1 &nbsp; · &nbsp; NVIDIA graphics</p>
 
 <p align="center">
   <a href="https://discord.gg/fN5pAaDZgJ"><img src="docs/buttons/discord.svg" alt="Discord"></a>
-  <a href="https://fluxer.gg/JFDI8D1K"><img src="docs/buttons/fluxer.svg" alt="Fluxer"></a><br>
+  <a href="https://fluxer.gg/yH120KAu"><img src="docs/buttons/fluxer.svg" alt="Fluxer"></a><br>
   <a href="https://x.com/DKSuspect"><img src="docs/buttons/x.svg" alt="X · @DKSuspect"></a>
   <a href="https://www.tiktok.com/@dksuspect"><img src="docs/buttons/tiktok.svg" alt="TikTok · @dksuspect"></a>
   <a href="https://www.patreon.com/suspectproject"><img src="docs/buttons/patreon.svg" alt="Patreon"></a>
@@ -31,12 +31,14 @@ Windows x64 &nbsp; · &nbsp; Game 1.0.2.1 &nbsp; · &nbsp; NVIDIA graphics</p>
 
 - **Automatic adjustment** — F10 → **Optimize for my PC**. Choose the FPS you want and stand still. The game measures your PC and proposes settings. Nothing is saved until you press **Apply**.
 - **Settings as a short code** — Copy yours, or use another player's, in F10 → **Display** or in the launcher under **Settings → Presets & copies**. You see the changes before you apply them.
-- **Before and after in one picture** — Prepare a change in F10 and press **Compare** in **Benchmark**. Then F3 swaps the two as you play.
+- **Before and after in one picture** — Prepare a change in F10 and press **Compare** in **Benchmark**. Each side shows its FPS. Press **F3** to switch between the two while playing.
 - **Find which option spoils the picture** — F10 → **Image**. The game changes a few options at a time and asks if it looks better.
-- **Saved games** — The launcher makes a copy after each session with something new, in **Library → Saved games**.
+- **Saved games** — The launcher backs up new or changed saves after each session. Restore an earlier copy in **Library → Saved games**.
 - **Shaders** — The launcher can prepare the shaders needed to reach the game's menu and, if you ask for it, turn the PC off when it ends.
-- **Keys** — **Your keys from 1.x** brings those back. In a minigame, double-tap Alt to keep the mouse on the right stick.
+- **Keys** — Use **Restore keys** for the standard layout or **Your keys from 1.x** for your earlier bindings. In a minigame, double-tap Alt to keep the mouse on the right stick.
 - **Monitor** — The game opens on the monitor chosen in the launcher.
+- **Frame Generation** — Fixed jumping world icons with FSR and MVFG at 2× on the RTX 3070. Streamline and XeSS may still show this issue.
+- **Kerosene 0.14.0** — Optional story mode download in **Mods**. In-game testing is still pending.
 - **5.1 and 7.1 sound** — **Sound output → Surround (5.1 / 7.1)** asks the game for the other speakers too. It is off until you choose it. We have not heard it on real speakers yet.
 - **DLSS 5 Neural Rendering (experimental)** — We changed the picture it gets, and there is a second way to try. We have not seen either on an RTX 50 yet. It needs a file from NVIDIA that is not included.
 - **Linux (experimental)** — The [Linux launcher](launcher/linux/README.md) starts the 2.x engines. Nobody has tried it on Linux yet.
@@ -160,7 +162,7 @@ For each interval, we took the 95th percentile of the absolute change in frame t
 
 | What would you like to do? | Where to go |
 | --- | --- |
-| Get help with setup | [Troubleshooting](docs/TROUBLESHOOTING.md) · [Discord](https://discord.gg/fN5pAaDZgJ) · [Fluxer](https://fluxer.gg/JFDI8D1K) |
+| Get help with setup | [Troubleshooting](docs/TROUBLESHOOTING.md) · [Discord](https://discord.gg/fN5pAaDZgJ) · [Fluxer](https://fluxer.gg/yH120KAu) |
 | Report a problem | [Crash or bug](https://github.com/DKSus17/Suspect/issues/new?template=01-bug-report.yml) · [Performance issue](https://github.com/DKSus17/Suspect/issues/new?template=03-performance.yml) |
 | Share your results | [Submit a benchmark](https://github.com/DKSus17/Suspect/issues/new?template=04-benchmark.yml) · [Compare test sessions](TEST_RESULTS.md) |
 | Improve the project | [Suggest a feature](https://github.com/DKSus17/Suspect/issues/new?template=02-feature-request.yml) · [Contribution guide](CONTRIBUTING.md) |

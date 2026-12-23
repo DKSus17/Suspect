@@ -354,7 +354,7 @@ test("2.0.0 standalone engine ZIP and release links",async({page})=>{
   await expect(page.locator("#launcher .choice[data-image^='assets/v2/']")).toHaveCount(7);
   await expect(page.locator("#windows")).toContainText("30 minutes");
   await expect(page.locator("#windows")).toContainText("Advanced settings");
-  await expect(page.locator("a[href='https://fluxer.gg/JFDI8D1K']").first()).toHaveAttribute("href","https://fluxer.gg/JFDI8D1K");
+  await expect(page.locator("a[href='https://fluxer.gg/yH120KAu']").first()).toHaveAttribute("href","https://fluxer.gg/yH120KAu");
   await expect(page.locator("[data-latest-engine]").first()).toHaveAttribute("href",release.files[1].url);
   await expect(page.locator("#engine-200")).toContainText("Insert");
   await expect(page.locator("#engine-200")).toContainText("Earlier 2.0.0 build");
@@ -377,7 +377,7 @@ test("2.0.1 standalone engine ZIP and release links",async({page})=>{
   await expect(page.locator("#launcher .choice[data-image^='assets/v2/']")).toHaveCount(7);
   await expect(page.locator("#windows")).toContainText("30 minutes");
   await expect(page.locator("#windows")).toContainText("Advanced settings");
-  await expect(page.locator("a[href='https://fluxer.gg/JFDI8D1K']").first()).toHaveAttribute("href","https://fluxer.gg/JFDI8D1K");
+  await expect(page.locator("a[href='https://fluxer.gg/yH120KAu']").first()).toHaveAttribute("href","https://fluxer.gg/yH120KAu");
   await expect(page.locator("[data-latest-engine]").first()).toHaveAttribute("href",release.files[1].url);
   await expect(page.locator("#engine-200")).toContainText("Insert");
   await expect(page.locator("#engine-200")).toContainText("Earlier 2.0.0 build");
@@ -400,7 +400,7 @@ test("2.1.0 standalone engine ZIP and release links",async({page})=>{
   await expect(page.locator("#launcher .choice[data-image^='assets/v2/']")).toHaveCount(7);
   await expect(page.locator("#windows")).toContainText("30 minutes");
   await expect(page.locator("#windows")).toContainText("Advanced settings");
-  await expect(page.locator("a[href='https://fluxer.gg/JFDI8D1K']").first()).toHaveAttribute("href","https://fluxer.gg/JFDI8D1K");
+  await expect(page.locator("a[href='https://fluxer.gg/yH120KAu']").first()).toHaveAttribute("href","https://fluxer.gg/yH120KAu");
   await expect(page.locator("[data-latest-engine]").first()).toHaveAttribute("href",release.files[1].url);
   await expect(page.locator("#engine-200 h2")).toContainText("2.1.0");
   await expect(page.locator("#release-210")).toContainText("may still be there");

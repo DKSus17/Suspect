@@ -17,7 +17,7 @@ Windows x64 &nbsp; · &nbsp; Juego 1.0.2.1 &nbsp; · &nbsp; Gráfica NVIDIA</p>
 
 <p align="center">
   <a href="https://discord.gg/fN5pAaDZgJ"><img src="docs/buttons/discord.svg" alt="Discord"></a>
-  <a href="https://fluxer.gg/JFDI8D1K"><img src="docs/buttons/fluxer.svg" alt="Fluxer"></a><br>
+  <a href="https://fluxer.gg/yH120KAu"><img src="docs/buttons/fluxer.svg" alt="Fluxer"></a><br>
   <a href="https://x.com/DKSuspect"><img src="docs/buttons/x.svg" alt="X · @DKSuspect"></a>
   <a href="https://www.tiktok.com/@dksuspect"><img src="docs/buttons/tiktok.svg" alt="TikTok · @dksuspect"></a>
   <a href="https://www.patreon.com/suspectproject"><img src="docs/buttons/patreon.svg" alt="Patreon"></a>
@@ -31,12 +31,14 @@ Windows x64 &nbsp; · &nbsp; Juego 1.0.2.1 &nbsp; · &nbsp; Gráfica NVIDIA</p>
 
 - **Ajuste automático** — F10 → **Optimizar mi PC**. Elige los FPS que quieres y quédate quieto. El juego mide tu PC y propone ajustes. No se guarda nada hasta que pulses **Aplicar**.
 - **Ajustes con un código corto** — Copia los tuyos, o usa los de otra persona, en F10 → **Pantalla** o en el launcher, en **Ajustes → Presets y copias**. Ves los cambios antes de aplicarlos.
-- **Antes y después en una imagen** — Prepara un cambio en F10 y pulsa **Comparar** en **Benchmark**. Después, F3 cambia entre las dos mientras juegas.
+- **Antes y después en una imagen** — Prepara un cambio en F10 y pulsa **Comparar** en **Benchmark**. Cada lado muestra sus FPS. Pulsa **F3** para alternar entre los dos ajustes mientras juegas.
 - **Buscar qué opción estropea la imagen** — F10 → **Imagen**. El juego cambia unas pocas opciones cada vez y te pregunta si se ve mejor.
-- **Partidas** — El launcher hace una copia al terminar cada sesión con algo nuevo, en **Biblioteca → Partidas**.
+- **Partidas** — El launcher guarda los cambios al terminar cada sesión. Recupera una copia anterior en **Biblioteca → Partidas**.
 - **Shaders** — El launcher puede preparar los que hacen falta hasta el menú del juego y, si se lo pides, apagar el PC al acabar.
-- **Teclas** — **Tus teclas de 1.x** recupera aquellas. En un minijuego, dos toques de Alt dejan el ratón en el stick derecho.
+- **Teclas** — Puedes restablecer las teclas o recuperar las anteriores con **Tus teclas de 1.x**. En un minijuego, dos toques de Alt dejan el ratón en el stick derecho.
 - **Monitor** — El juego se abre en el monitor elegido en el launcher.
+- **Generación de fotogramas** — Corregidos los saltos de los iconos sobre el mundo con FSR y MVFG a 2× en la RTX 3070. Con Streamline y XeSS aún pueden aparecer.
+- **Kerosene 0.14.0** — Descarga opcional en **Mods** para el modo historia. Falta probarlo en partida.
 - **Sonido 5.1 y 7.1** — **Salida de sonido → Envolvente (5.1 / 7.1)** le pide al juego también los demás altavoces. Está apagado hasta que lo elijas. Aún no lo hemos oído en altavoces de verdad.
 - **DLSS 5 Neural Rendering (experimental)** — Hemos cambiado la imagen que recibe y hay una segunda forma que puedes probar. Aún no hemos visto ninguna de las dos en una RTX 50. Necesita un archivo de NVIDIA que no viene incluido.
 - **Linux (experimental)** — El [launcher de Linux](launcher/linux/README.md) arranca los motores 2.x. Nadie lo ha probado todavía en Linux.

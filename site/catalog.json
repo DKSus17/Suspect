@@ -1,8 +1,188 @@
 {
-  "updated": "2026-12-22T20:50:37+00:00",
-  "downloads": 23081,
-  "stars": 50,
+  "updated": "2026-12-23T23:46:03+00:00",
+  "downloads": 42860,
+  "stars": 73,
   "releases": [
+    {
+      "tag": "v2.1.0",
+      "published": "2026-12-23T23:45:46Z",
+      "files": [
+        {
+          "name": "LEEME.txt",
+          "size": 11920,
+          "sha": "7d2418a32631360251d2553eebbc333fbdf4f7d68901b78ed2497eab4ddd59b4",
+          "url": "https://github.com/DKSus17/Suspect/releases/download/v2.1.0/LEEME.txt"
+        },
+        {
+          "name": "README.txt",
+          "size": 11524,
+          "sha": "2863ea56074173c01aca2b089b785bdecc6ab8154308763205936706750a2c42",
+          "url": "https://github.com/DKSus17/Suspect/releases/download/v2.1.0/README.txt"
+        },
+        {
+          "name": "SHA256SUMS.txt",
+          "size": 709,
+          "sha": "940755363f597270ad4a980d9ad8357ac54d96d5b74cbcb1954d60620dabdc5f",
+          "url": "https://github.com/DKSus17/Suspect/releases/download/v2.1.0/SHA256SUMS.txt"
+        },
+        {
+          "name": "stable.json",
+          "size": 3058,
+          "sha": "9d91cdc74532ee53ab38be772ddf4cd930246764f85016740aeab3f493735c7b",
+          "url": "https://github.com/DKSus17/Suspect/releases/download/v2.1.0/stable.json"
+        },
+        {
+          "name": "stable.json.sig",
+          "size": 129,
+          "sha": "428227b79fe6644a89be6eb5fb01df989ddfb011e9e238b3a833512aba57f04d",
+          "url": "https://github.com/DKSus17/Suspect/releases/download/v2.1.0/stable.json.sig"
+        },
+        {
+          "name": "VIctory-Suspect-Engine-2.1.0.zip",
+          "size": 146027347,
+          "sha": "fcf2e7369740864806f3fde7ca6565430da5942f0d9b64ced96e9d3209379e3f",
+          "url": "https://github.com/DKSus17/Suspect/releases/download/v2.1.0/VIctory-Suspect-Engine-2.1.0.zip"
+        },
+        {
+          "name": "VIctory-Suspect-Launcher.exe",
+          "size": 46707712,
+          "sha": "0301b0536cde0a0ef93e9d5e8faf38388b782754ec10374d29718e0fe5940c01",
+          "url": "https://github.com/DKSus17/Suspect/releases/download/v2.1.0/VIctory-Suspect-Launcher.exe"
+        },
+        {
+          "name": "VIctory-Suspect-v2.1.0-licenses.zip",
+          "size": 316187,
+          "sha": "3d6a2b5ed5189d1975f16ae54620f486c6a01716704de65d08d78a8cd949e65f",
+          "url": "https://github.com/DKSus17/Suspect/releases/download/v2.1.0/VIctory-Suspect-v2.1.0-licenses.zip"
+        },
+        {
+          "name": "VIctory-Suspect-v2.1.0-source.zip",
+          "size": 92420084,
+          "sha": "409d1599cdd57743880786085a1cb6e2bd147f124efdaf8c59f415ef7b6b7284",
+          "url": "https://github.com/DKSus17/Suspect/releases/download/v2.1.0/VIctory-Suspect-v2.1.0-source.zip"
+        }
+      ]
+    },
+    {
+      "tag": "v2.0.1",
+      "published": "2026-12-23T01:14:30Z",
+      "files": [
+        {
+          "name": "LEEME.txt",
+          "size": 10733,
+          "sha": "be8b519e9ea06a647cfefc94446e2dbedc27960b49d25b9abd79662395669de3",
+          "url": "https://github.com/DKSus17/Suspect/releases/download/v2.0.1/LEEME.txt"
+        },
+        {
+          "name": "README.txt",
+          "size": 10281,
+          "sha": "1c14b1e4c94c05f0e51cc9a1f8670f7a584d841a3c4390ae43ece457cd4e15f6",
+          "url": "https://github.com/DKSus17/Suspect/releases/download/v2.0.1/README.txt"
+        },
+        {
+          "name": "SHA256SUMS.txt",
+          "size": 709,
+          "sha": "fad3006a5b8433be645958abfc28f8ea50671e4660c03dbbf801b7234f5e0b40",
+          "url": "https://github.com/DKSus17/Suspect/releases/download/v2.0.1/SHA256SUMS.txt"
+        },
+        {
+          "name": "stable.json",
+          "size": 2575,
+          "sha": "919ace28185fb2c169b145aa2ddfe43c70a7b15728619cb6cba9cfca4810a7ef",
+          "url": "https://github.com/DKSus17/Suspect/releases/download/v2.0.1/stable.json"
+        },
+        {
+          "name": "stable.json.sig",
+          "size": 129,
+          "sha": "8f8558f319bcac2021d8a15a164e9618415ca56b387a5ce7f9c25a96bbb4f0c1",
+          "url": "https://github.com/DKSus17/Suspect/releases/download/v2.0.1/stable.json.sig"
+        },
+        {
+          "name": "VIctory-Suspect-Engine-2.0.1.zip",
+          "size": 145652585,
+          "sha": "c864adb622d66e4b7263403806a6bf8d8f195dee6030e382ccc00460df36afd5",
+          "url": "https://github.com/DKSus17/Suspect/releases/download/v2.0.1/VIctory-Suspect-Engine-2.0.1.zip"
+        },
+        {
+          "name": "VIctory-Suspect-Launcher.exe",
+          "size": 45917184,
+          "sha": "4153d6d0e48c79c1cc5b14acd3a9938759639a8308732603ec1b48c5fbc5ecda",
+          "url": "https://github.com/DKSus17/Suspect/releases/download/v2.0.1/VIctory-Suspect-Launcher.exe"
+        },
+        {
+          "name": "VIctory-Suspect-v2.0.1-licenses.zip",
+          "size": 313413,
+          "sha": "425f75b8607f619984b4fbeee56fc02ae2a11b9cd0492e39a9bfbc6854c2a9a0",
+          "url": "https://github.com/DKSus17/Suspect/releases/download/v2.0.1/VIctory-Suspect-v2.0.1-licenses.zip"
+        },
+        {
+          "name": "VIctory-Suspect-v2.0.1-source.zip",
+          "size": 30378853,
+          "sha": "be2160c1ac006db4c3f4204542b1eda20fe7ee9c49dc545af98b78ef8543a11e",
+          "url": "https://github.com/DKSus17/Suspect/releases/download/v2.0.1/VIctory-Suspect-v2.0.1-source.zip"
+        }
+      ]
+    },
+    {
+      "tag": "v2.0.0",
+      "published": "2026-12-22T22:02:52Z",
+      "files": [
+        {
+          "name": "LEEME.txt",
+          "size": 9087,
+          "sha": "0611b89533a6e4c5f6653902af22a6b0c74be1bd8887e18254e4fc117ca2d8c6",
+          "url": "https://github.com/DKSus17/Suspect/releases/download/v2.0.0/LEEME.txt"
+        },
+        {
+          "name": "README.txt",
+          "size": 8765,
+          "sha": "2a43f427b2204a226d3253c0155caf52392986f571762e70085acfd1f7eef6ed",
+          "url": "https://github.com/DKSus17/Suspect/releases/download/v2.0.0/README.txt"
+        },
+        {
+          "name": "SHA256SUMS.txt",
+          "size": 709,
+          "sha": "bbabd166f7babe15b4084e24ffbe3b08977008c40dc09d2528927c48c57361f4",
+          "url": "https://github.com/DKSus17/Suspect/releases/download/v2.0.0/SHA256SUMS.txt"
+        },
+        {
+          "name": "stable.json",
+          "size": 2092,
+          "sha": "69e3b27416f6e12245a1d440cfb64fe1b73fe0d4d4bcec36ffae0f599eb45733",
+          "url": "https://github.com/DKSus17/Suspect/releases/download/v2.0.0/stable.json"
+        },
+        {
+          "name": "stable.json.sig",
+          "size": 129,
+          "sha": "1b60c248a68aa5e8ebd1b61908edd15405403a73171cc31571965be1d7cb3444",
+          "url": "https://github.com/DKSus17/Suspect/releases/download/v2.0.0/stable.json.sig"
+        },
+        {
+          "name": "VIctory-Suspect-Engine-2.0.0.zip",
+          "size": 145545645,
+          "sha": "b6b2057b4ef263112fe8c09cc499d6b4a5aa32b870176fb9485f56e35b8c685c",
+          "url": "https://github.com/DKSus17/Suspect/releases/download/v2.0.0/VIctory-Suspect-Engine-2.0.0.zip"
+        },
+        {
+          "name": "VIctory-Suspect-Launcher.exe",
+          "size": 45917184,
+          "sha": "52def86e55dad4c65404ebabe2ca673cc647c6be1311dcfa5a5898d7d6ccf220",
+          "url": "https://github.com/DKSus17/Suspect/releases/download/v2.0.0/VIctory-Suspect-Launcher.exe"
+        },
+        {
+          "name": "VIctory-Suspect-v2.0.0-licenses.zip",
+          "size": 313412,
+          "sha": "493e69989e0a29e6dab50991fe8f6f40d432dc22d3d33baeb3f91a307f8634cc",
+          "url": "https://github.com/DKSus17/Suspect/releases/download/v2.0.0/VIctory-Suspect-v2.0.0-licenses.zip"
+        },
+        {
+          "name": "VIctory-Suspect-v2.0.0-source.zip",
+          "size": 30369658,
+          "sha": "66f839394063f2823d96fa0daad220ea9cb3936b7debda488365e4ba8b89f519",
+          "url": "https://github.com/DKSus17/Suspect/releases/download/v2.0.0/VIctory-Suspect-v2.0.0-source.zip"
+        }
+      ]
+    },
     {
       "tag": "v1.2.0",
       "published": "2026-12-20T22:03:30Z",
