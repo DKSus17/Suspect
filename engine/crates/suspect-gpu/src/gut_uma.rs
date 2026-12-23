@@ -1489,7 +1489,7 @@ mod tests {
         use windows::Win32::Graphics::Direct3D12::D3D12CreateDevice;
         let _g = global();
         let mut device: Option<ID3D12Device> = None;
-        unsafe { D3D12CreateDevice(None, D3D_FEATURE_LEVEL_11_0, &mut device) }.expect("a D3D12 device under the test runner");
+        unsafe { D3D12CreateDevice(crate::host::test_adapter().as_ref(), D3D_FEATURE_LEVEL_11_0, &mut device) }.expect("a D3D12 device under the test runner");
         let va = ReverseVa::on_device(&device.unwrap());
         eprintln!("gut_uma wine caps {:?} support {:?} low blocks {:?}", va.caps(), reverse_va::support(), va.block_low_4gib());
         let live_before = reverse_va::live();
@@ -1617,6 +1617,12 @@ mod tests {
             let made = counters().promoted_copies;
             touch_b(at + offset);
             assert!(SPAN_TABLE.demoted(gate));
+            // Windows can report the first demand-zero read of a committed
+            // 4 KiB page as a write. Fault the pages in before the baseline
+            // copy resets write watch, without changing the later assertions.
+            for byte in (0..size).step_by(4096) {
+                touch_a(at + byte);
+            }
             for (from, len) in [(at + 0x100, 0), (at, size), (at + offset, size - offset)] {
                 let copy = crate::shadow::find(from, len).expect("a copy of the promoted range");
                 assert_eq!(copy.span(), (at, size));

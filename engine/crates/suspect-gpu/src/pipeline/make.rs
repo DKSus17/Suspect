@@ -4999,6 +4999,8 @@ mod tests {
                     .env(CHILD, mode)
                     .env("SUSPECT_KEEP_DRAWN_PIPELINES", "0")
                     .env("SUSPECT_PRELOAD", if mode == "preload" { "1" } else { "0 " })
+                    // The test checks the normal memory profile even on a <=32 GiB runner.
+                    .env("SUSPECT_LOW_MEMORY", "0")
                     .env_remove("SUSPECT_KEEP_LASTING_PIPELINES")
                     .env_remove("SUSPECT_SHADOW_WAIT")
                     .env_remove("SUSPECT_CULL_FIRST");

@@ -2077,10 +2077,18 @@ mod driver_probe_tests {
         let before = DriverProbe::now();
         let mut spun = 0u64;
         let began = Instant::now();
-        while began.elapsed() < Duration::from_millis(40) {
-            spun = std::hint::black_box(spun.wrapping_add(1));
-        }
-        let after = DriverProbe::now();
+        // A VM can deschedule this thread for the entire sampling interval.
+        // Do user-mode work between probes until Windows accounts a tick.
+        // Keep a deadline so a broken GetThreadTimes still fails the test.
+        let after = loop {
+            for _ in 0..65_536 {
+                spun = std::hint::black_box(spun.wrapping_add(1));
+            }
+            let sample = DriverProbe::now();
+            if sample.user_cpu_100ns > before.user_cpu_100ns || began.elapsed() >= Duration::from_secs(3) {
+                break sample;
+            }
+        };
         assert!(after.page_faults >= before.page_faults, "{before:?} {after:?}");
         assert!(after.user_cpu_100ns > before.user_cpu_100ns, "{before:?} {after:?}");
     }

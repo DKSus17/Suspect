@@ -14,6 +14,14 @@ fn blake3_hex(bytes: &[u8]) -> String {
 }
 
 fn find_tool(name: &str) -> Option<PathBuf> {
+    if name == "dxc"
+        && let Some(path) = std::env::var_os("DXC").map(PathBuf::from)
+        && path.is_file()
+    {
+        return Some(path);
+    }
+    let executable = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+    let name = executable.as_str();
     if let Some(tools) = std::env::var_os("SUSPECT_TOOLS") {
         let base = PathBuf::from(tools);
         for sub in [

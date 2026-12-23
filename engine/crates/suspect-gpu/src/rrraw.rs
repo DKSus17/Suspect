@@ -400,10 +400,23 @@ fn snapshot_water_bias(list: &HostList, source: energy::BufferSlice<'_>) -> Opti
         D3D12_RESOURCE_STATE_COMMON,
     ).ok()?;
     crate::barriers::flush(list);
-    crate::barriers::card_copy_before(list, Some(source.resource), &buffer, false);
+    // A copy-only constant buffer cannot be named in a UAV access barrier.
+    // Preserve the copy dependency in both directions even without UAV access.
+    use crate::barriers::{ACCESS_COPY_DEST, ACCESS_COPY_SOURCE, Buffer, SYNC_COPY, record_buffers};
+    // SAFETY: validate_slice checked this live buffer and the range above.
+    let uav = unsafe { source.resource.GetDesc() }.Flags.contains(D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    let writers = uav.then_some(source.resource);
+    if uav {
+        crate::barriers::card_copy_before(list, writers, &buffer, false);
+    } else {
+        record_buffers(list, &[Buffer::whole([SYNC_COPY; 2], [ACCESS_COPY_DEST, ACCESS_COPY_SOURCE], source.resource)]);
+    }
     // SAFETY: the validated source range and the dedicated destination are kept by the list.
     unsafe { list.list.CopyBufferRegion(&buffer, 0, source.resource, source.offset, size) };
-    crate::barriers::card_copy_after(list, Some(source.resource), &buffer);
+    crate::barriers::card_copy_after(list, writers, &buffer);
+    if !uav {
+        record_buffers(list, &[Buffer::whole([SYNC_COPY; 2], [ACCESS_COPY_SOURCE, ACCESS_COPY_DEST], source.resource)]);
+    }
     list.mark_work();
     list.keep(source.resource);
     list.keep(&buffer);
@@ -1672,11 +1685,17 @@ mod tests {
 
     #[test]
     fn rrraw_gpu_water_bias_uses_a_dedicated_snapshot() {
+        for flags in [D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS] {
+            check_water_snapshot(flags);
+        }
+    }
+
+    fn check_water_snapshot(flags: D3D12_RESOURCE_FLAGS) {
         let host = crate::host::host().unwrap();
         let list = host.new_list().unwrap();
         let size = surfaces::BIAS_BYTES as u64;
         let source = hit::make_buffer(
-            &host.device, size, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_NONE,
+            &host.device, size, D3D12_HEAP_TYPE_DEFAULT, flags,
             D3D12_RESOURCE_STATE_COMMON,
         ).unwrap();
         let (upload, mapped) = host.upload_buffer(crate::hostmem::Pool::Bind, size).unwrap();

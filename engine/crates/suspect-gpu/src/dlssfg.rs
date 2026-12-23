@@ -6301,7 +6301,7 @@ mod xefg_keep_tests {
     #[test]
     fn xess_inputs_keep_their_pooled_copies_until_released() {
         let mut device: Option<ID3D12Device> = None;
-        unsafe { D3D12CreateDevice(None, D3D_FEATURE_LEVEL_11_0, &mut device) }.expect("a device");
+        unsafe { D3D12CreateDevice(crate::host::test_adapter().as_ref(), D3D_FEATURE_LEVEL_11_0, &mut device) }.expect("a device");
         let device = device.expect("a device");
         let copies = Arc::new(InputCopies { depth: buffer(&device), vectors: buffer(&device), made_for: [(256, 1, 0); 2] });
         let XefgInputs { depth, vectors, keep, .. } = xefg_inputs(submitted(copies.clone()));
@@ -6350,7 +6350,7 @@ mod xefg_keep_tests {
         use crate::slfg::abi;
 
         let mut device: Option<ID3D12Device> = None;
-        unsafe { D3D12CreateDevice(None, D3D_FEATURE_LEVEL_11_0, &mut device) }.expect("a device");
+        unsafe { D3D12CreateDevice(crate::host::test_adapter().as_ref(), D3D_FEATURE_LEVEL_11_0, &mut device) }.expect("a device");
         let device = device.expect("a device");
 
         let view = View::projection_only([0.15, 5000.0], 1.0, [2560, 1440], true).expect("projection_only view");

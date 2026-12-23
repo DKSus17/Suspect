@@ -765,7 +765,9 @@ mod alias_refresh_tests {
         let pitch = footprint.Footprint.RowPitch as usize;
         let width = footprint.Footprint.Width as usize;
         let height = footprint.Footprint.Height as usize;
-        let range = D3D12_RANGE { Begin: 0, End: footprint.Offset as usize + pitch * height };
+        // GetCopyableFootprints omits trailing padding on the last row.
+        // SAFETY: this test owns a live readback buffer.
+        let range = D3D12_RANGE { Begin: 0, End: unsafe { buffer.GetDesc() }.Width as usize };
         // SAFETY: readback buffer after completed execute.
         unsafe {
             buffer.Map(0, Some(&range), Some(&mut ptr)).expect("map readback");
