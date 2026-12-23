@@ -281,9 +281,7 @@ pub(crate) fn pq_word([r, g, b]: [u8; 3], white: f32) -> u32 {
     cr | cg << 10 | cb << 20 | 3 << 30
 }
 
-/// The display to go by: the first output (of any card) in HDR, else the
-/// first. Only card 0's first output was asked, so a second monitor in HDR,
-/// or a monitor on the CPU's graphics, left HDR off.
+/// Use the same GDI target as Windows HDR switching, even when adapters differ.
 fn output_desc() -> Option<DXGI_OUTPUT_DESC1> {
     let mut all = Vec::new();
     // SAFETY: DXGI calls on interfaces we own.
@@ -297,13 +295,22 @@ fn output_desc() -> Option<DXGI_OUTPUT_DESC1> {
             }
         }
     }
-    let picked = pick_output(&all, |d| d.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020)?;
-    Some(all[picked])
+    let device = crate::monitor::device_for_hdr();
+    pick_output(&all, &device)
 }
 
-/// Which of the displays to go by: the first in HDR, else the first.
-fn pick_output<T>(all: &[T], hdr: impl Fn(&T) -> bool) -> Option<usize> {
-    all.iter().position(hdr).or((!all.is_empty()).then_some(0))
+/// Never borrow another display's colour space or luminance. If GDI failed,
+/// a single attached output is unambiguous. Mixed desktops default to SDR.
+fn pick_output(all: &[DXGI_OUTPUT_DESC1], device: &str) -> Option<DXGI_OUTPUT_DESC1> {
+    let mut attached = all.iter().filter(|d| d.AttachedToDesktop.as_bool());
+    if device.is_empty() {
+        let first = *attached.next()?;
+        return attached.next().is_none().then_some(first);
+    }
+    attached.find(|d| {
+        let end = d.DeviceName.iter().position(|&c| c == 0).unwrap_or(d.DeviceName.len());
+        String::from_utf16_lossy(&d.DeviceName[..end]).eq_ignore_ascii_case(device)
+    }).copied()
 }
 
 /// HDR10 static metadata for the swap chain: BT.2020 primaries, D65, and the
@@ -457,10 +464,23 @@ mod tests {
     }
 
     #[test]
-    fn an_hdr_display_is_picked_before_the_first() {
-        assert_eq!(pick_output(&[false, true, true], |&h| h), Some(1));
-        assert_eq!(pick_output(&[false, false], |&h| h), Some(0));
-        assert_eq!(pick_output::<bool>(&[], |&h| h), None);
+    fn hdr_tracks_the_game_display_and_ignores_detached_outputs() {
+        let display = |id: &str, hdr: bool| {
+            let mut d = DXGI_OUTPUT_DESC1::default();
+            d.AttachedToDesktop = true.into();
+            d.ColorSpace = if hdr { DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 } else { DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709 };
+            for (dst, src) in d.DeviceName.iter_mut().zip(id.encode_utf16()) { *dst = src; }
+            d
+        };
+        let mut a = display(r"\\.\DISPLAY1", true);
+        let b = display(r"\\.\DISPLAY2", false);
+        assert_eq!(pick_output(&[a, b], r"\\.\display2").unwrap().ColorSpace, b.ColorSpace);
+        assert_eq!(pick_output(&[b, a], r"\\.\DISPLAY1").unwrap().ColorSpace, a.ColorSpace);
+        assert!(pick_output(&[a, b], "").is_none());
+        assert!(pick_output(&[a], r"\\.\DISPLAY3").is_none());
+        a.AttachedToDesktop = false.into();
+        assert_eq!(pick_output(&[a, b], "").unwrap().ColorSpace, b.ColorSpace);
+        assert!(pick_output(&[], "").is_none());
     }
 
     #[test]

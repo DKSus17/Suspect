@@ -3764,6 +3764,30 @@ pub fn handle_window_message(
     window_message(hwnd, message, wparam, lparam, suspect_gpu::overlay::ingame::is_open, mnk_enabled)
 }
 
+/// End switches the existing F10 input gate for this session. Keep the
+/// handler reachable when that gate is off, and leave the numeric keypad alone.
+#[cfg(windows)]
+fn end_toggle(key: usize, flags: isize, menu: bool, foreground: bool, fixed_pad: bool) -> bool {
+    key == 0x23 && flags & (1 << 24) != 0 && flags & (1 << 30) == 0
+        && !menu && foreground && !fixed_pad
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn end_toggles_once_in_game_without_stealing_menu_or_keypad_input() {
+    let end = 1 << 24;
+    let mut enabled = true;
+    for (flags, expected) in [(end, false), (end | (1 << 30), false), (end, true)] {
+        if end_toggle(0x23, flags, false, true, false) { enabled = !enabled; }
+        assert_eq!(enabled, expected);
+    }
+    assert!(!end_toggle(0x23, 0, false, true, false));
+    assert!(!end_toggle(0x24, end, false, true, false));
+    assert!(!end_toggle(0x23, end, true, true, false));
+    assert!(!end_toggle(0x23, end, false, false, false));
+    assert!(!end_toggle(0x23, end, false, true, true));
+}
+
 /// [`handle_window_message`] with whether the Quick Sheet is open and whether the mouse drives the game.
 #[cfg(windows)]
 fn window_message(
@@ -3865,6 +3889,22 @@ fn window_message(
             unsafe { wm::DefWindowProcW(hwnd, message, wparam, lparam) };
         }
         return true;
+    }
+    if message == wm::WM_KEYDOWN && wparam == 0x23
+        && wparam != usize::from(crate::settings::menu::key())
+        && end_toggle(wparam, lparam, crate::settings::is_open(), unsafe { wm::GetForegroundWindow() == hwnd },
+                      controls_mode() == ControlsMode::Pad)
+    {
+        let enable = !mouse;
+        if set_live_enabled_ephemeral(enable).is_ok() {
+            if enable && !USER_RELEASED.load(Ordering::Relaxed) && !crate::mapmouse::is_map_active() {
+                if !REGISTERED.load(Ordering::Relaxed) { register_raw_mouse(hwnd); }
+                set_capture(hwnd, true);
+            }
+            sync_cursor_at_pointer(hwnd, enable && arrow_may_hide_now());
+            tracing::info!(enabled = enable, "End: mouse and keyboard for this session");
+            return true;
+        }
     }
     if !mouse {
         if CAPTURED.load(Ordering::Relaxed) {

@@ -580,6 +580,10 @@ fn parent(args: &Args, effective_settings: Option<&Path>, pipelines: &Path, shad
         .translate(&pending, translate_threads(logical, ram))
         .map_err(anyhow::Error::msg)?;
     suspect_gpu::shader_cache::flush();
+    // The release build may filter tracing. Report real parent counters on stdout
+    // so the updater's cache check includes work done before workers start.
+    let (hits, misses) = suspect_gpu::shader_cache::counts();
+    println!("precompile: shader cache: flushed hits={hits} misses={misses}");
     println!(
         "precompile: translated {} of {} shaders ({} failed) and {} quad mask variants in {:.1} s",
         translation.translated,

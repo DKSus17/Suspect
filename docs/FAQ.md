@@ -1,10 +1,42 @@
-**Windows v2.0.0** · [Setup](v2.0.0/release/README.txt) · [Changes](v2.0.0/release/notes.md) · [Español](v2.0.0/release/notas.md)
+**Windows v2.0.1** · [Setup](v2.0.1/release/README.txt) · [Changes](v2.0.1/release/notes.md) · [Español](v2.0.1/release/notas.md)
 
-**Upgrading from v1.2.0?** Update the launcher first. After it restarts, open **Library → Versions**, install the engine and check that **v2.0.0** is marked **In use**. For a manual install, put the unopened engine ZIP next to the new launcher and choose **Add local ZIP**. Keep the previous engine installed if you want to switch back.
+**Upgrading from v1.2.0?** Update the launcher first. After it restarts, open **Library → Versions**, install the engine and check that **v2.0.1** is marked **In use**. For a manual install, put the unopened engine ZIP next to the new launcher and choose **Add local ZIP**. Keep the previous engine installed if you want to switch back.
 
 **First launch can take 30 minutes or more.** Let shader preparation finish. Review custom keybinds in F10. Back up your save before trying mods in story mode.
 
-**Controls in 2.0.0** · Insert or RB + D-pad left opens VISE in story mode. F9 cycles through Compact, Advanced, Developer and hidden. In F10, try **Optimize for my PC**. If shadows or map icons jump, compare with Frame Generation disabled.
+**Controls in 2.0.1** · Insert or RB + D-pad left opens VISE in story mode. F9 cycles through Compact, Advanced, Developer and hidden. In F10, try **Optimize for my PC**. If shadows or map icons jump, compare with Frame Generation disabled.
+
+### Can I play on a controller without accidental mouse input?
+
+**Controller shortcut** — With the game focused and menus closed, press **End** to turn off keyboard and mouse gameplay input. Press it again to restore them. This lasts for the session and leaves your saved controls alone. F6 still controls cursor capture. Third-party input plugins can read keys independently. If you have forced gamepad-only mode, change that setting before using this shortcut.
+
+### Why do I need Alt for fishing or lockpicking?
+
+In direct camera mode, holding Alt temporarily steers the right stick. To try stick emulation throughout the game, close the game and launcher, back up your active suspect.toml and add this line **inside the existing [overrides] section**. Create the section once if it is missing.
+
+```toml
+SUSPECT_MOUSE_CAMERA = "stick"
+```
+
+Restart and try the same minigame. Remove that line and restart to restore direct camera control. This also changes how the mouse feels during normal gameplay. Please mention the minigame and mouse sensitivity when reporting differences in [#24](https://github.com/DKSus17/Suspect/issues/24).
+
+### Why do I see shader preparation again?
+
+Keep the same cache directory when updating from 2.0.0. The game checks what it can reuse locally. A new GPU or driver, new scenes or different graphics settings can require more work. If the entire preparation repeats on consecutive launches with identical settings, please send reports from both sessions in [#12](https://github.com/DKSus17/Suspect/issues/12). Avoid deleting AppData.
+
+### Where is the Linux profile?
+
+Use the [Proton guide](../launcher/linux/PROTON.md) for the Windows 2.0.1 engine on Linux. The native Linux launcher is a separate 1.x build.
+
+### My ultrawide HUD is centered or the output size is wrong
+
+Choose your picture preset first, then **Match monitor** and **Ultrawide → Auto**. Restart the game. To lower the rendering load, pick a smaller 16:9 size and set **Ultrawide → On**. For several screens, Windows must expose one combined display. Series S can reduce the output size. The engine scales very wide outputs to fit the 16,384-pixel texture limit. Available VRAM can limit practical resolutions.
+
+In F10, check HUD Placement. Select Screen edges if you previously chose Centered. Restart the game after changing the resolution.
+
+### Stuck on Preparing with Streamline?
+
+Install the official v2.0.1 engine and confirm it is in use. Keep AppData. If the counter advances, let preparation finish. If it stops, send a session report with the driver version and the last visible message.
 
 ### Where is Beer RR?
 

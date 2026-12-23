@@ -1,10 +1,10 @@
-**Windows v2.0.0** · [Setup](v2.0.0/release/README.txt) · [Changes](v2.0.0/release/notes.md) · [Español](v2.0.0/release/notas.md)
+**Windows v2.0.1** · [Setup](v2.0.1/release/README.txt) · [Changes](v2.0.1/release/notes.md) · [Español](v2.0.1/release/notas.md)
 
-**Upgrading from v1.2.0?** Update the launcher first. After it restarts, open **Library → Versions**, install the engine and check that **v2.0.0** is marked **In use**. For a manual install, put the unopened engine ZIP next to the new launcher and choose **Add local ZIP**. Keep the previous engine installed if you want to switch back.
+**Upgrading from v1.2.0?** Update the launcher first. After it restarts, open **Library → Versions**, install the engine and check that **v2.0.1** is marked **In use**. For a manual install, put the unopened engine ZIP next to the new launcher and choose **Add local ZIP**. Keep the previous engine installed if you want to switch back.
 
 **First launch can take 30 minutes or more.** Let shader preparation finish. Review custom keybinds in F10. Back up your save before trying mods in story mode.
 
-**Controls in 2.0.0** · Insert or RB + D-pad left opens VISE in story mode. F9 cycles through Compact, Advanced, Developer and hidden. In F10, try **Optimize for my PC**. If shadows or map icons jump, compare with Frame Generation disabled.
+**Controls in 2.0.1** · Insert or RB + D-pad left opens VISE in story mode. F9 cycles through Compact, Advanced, Developer and hidden. In F10, try **Optimize for my PC**. If shadows or map icons jump, compare with Frame Generation disabled.
 
 **Previous versions** · The following documentation covers the earlier launcher and engine.
 

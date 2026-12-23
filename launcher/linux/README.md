@@ -1,8 +1,10 @@
 # VIctory Suspect Launcher for Linux
 
+**Windows engine 2.0.1 on Proton** - [Optional NVIDIA profile, SDK import and HDR guide](PROTON.md). The native Linux client below remains experimental on 1.x.
+
 The launcher runs the Windows engine through Proton with umu-launcher. Linux support is experimental. Releases are tested on Windows only.
 
-The installer builds the [Linux client](../../launcher-linux/PLATFORM.md) from `launcher-linux/`. This client remains on version 1.1.0. The native Windows launcher has its own release cycle. Keep the full checkout so Cargo can read the shared source in legacy/1.x/engine. The Windows 2.0.0 release does not update this experimental client.
+The installer builds the [Linux client](../../launcher-linux/PLATFORM.md) from `launcher-linux/`. This client remains on version 1.1.0. The native Windows launcher has its own release cycle. Keep the full checkout so Cargo can read the shared source in legacy/1.x/engine. The Windows 2.0.1 release does not update this experimental client.
 
 ## Install
 

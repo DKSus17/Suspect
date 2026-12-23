@@ -54,6 +54,11 @@ try {
     $warm = ![int]$made.Groups[1].Value -and [int]$made.Groups[3].Value
     if (!$warm -and !$shaders.Success) { throw "The engine did not say what it found: $($err.Result)" }
     $hits, $misses = if ($warm) { 0, 0 } else { [int]$shaders.Groups[1].Value, [int]$shaders.Groups[2].Value }
+    if (!$warm) {
+        $workers = [regex]::Match($text, 'workers found (\d+) shader translations in their copies and translated (\d+) themselves')
+        if (!$workers.Success) { throw 'No worker cache counters' }
+        $misses += [int]$workers.Groups[2].Value
+    }
     $new = [Math]::Max(0, [int]$kept - [int]$made.Groups[2].Value)
     Write-Output "SHADERS_FOUND=$hits"
     Write-Output "SHADERS_TRANSLATED=$misses"

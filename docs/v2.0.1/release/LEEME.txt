@@ -1,0 +1,169 @@
+VICTORY SUSPECT 2.0.1
+=====================
+(English: README.txt)
+
+Motor y launcher para Windows, optimizados para NVIDIA, que ejecutan tu propia copia del juego. Es gratis y de código
+abierto. Aquí no viene ningún archivo del juego.
+
+v2.0.1 · Streamline, HDR y ultrapanorámico
+
+- Arranque — Corregido un bloqueo que podía dejar el launcher en Preparando cuando Streamline buscaba los archivos de renderizado neuronal de DLSS 5 al iniciar la gráfica.
+- HDR — El motor consulta el HDR y el brillo del monitor elegido. Si no puede identificarlo de forma fiable, utiliza SDR.
+- Atajo para mando — Con el juego en primer plano y los menús cerrados, pulsa FIN para desactivar el teclado y el ratón durante la partida. Pulsa FIN otra vez para recuperarlos. Solo afecta a la sesión actual. F6 sigue controlando la captura del cursor.
+- Ultrapanorámico — El ajuste de resolución del monitor admite tamaños panorámicos fuera de la lista fija. En los modos compatibles de Series X, la interfaz ocupa el ancho de la pantalla por defecto. Puedes volver a centrarla en F10. El launcher reconoce pantallas 32:10, 48:9 y 64:9.
+
+Actualiza el launcher y entra en Biblioteca → Versiones para instalar y seleccionar el motor oficial v2.0.1. Si probaste una solución local, comprueba qué motor figura En uso. Conserva la carpeta AppData y tus partidas.
+
+Elige primero el perfil de imagen. Después ajusta la resolución a la del monitor, selecciona Ultrapanorámico → Auto y reinicia el juego. Para reducir la carga, elige una resolución 16:9 inferior y activa el modo ultrapanorámico. Si usas varias pantallas, Windows debe mostrarlas como una sola. Series S puede reducir la resolución. El motor adapta las salidas muy anchas al límite de 16.384 píxeles por textura. La VRAM disponible también influye.
+
+
+QUÉ NECESITAS
+-------------
+- Windows de 64 bits y una tarjeta NVIDIA: GTX 16, RTX 20 o posterior.
+- Tu propia copia del juego, mejor en tu disco más rápido.
+- Unos 10 GB libres en el disco de la caché. Si te falta sitio, puedes moverla en Almacenamiento.
+- Si el launcher dice que faltan archivos del motor, vcruntime140.dll o msvcp140.dll, instala esto de Microsoft, abre
+  otra vez el launcher y, en Versiones, pulsa "Usar" en la 2.0.1 si no está "En uso":
+  https://aka.ms/vs/17/release/vc_redist.x64.exe
+
+En el launcher, Partidas, Almacenamiento y Versiones están en el menú "Biblioteca"; Diagnóstico y "Windows y PC", en
+"Herramientas"; Ajustes es la rueda dentada de arriba.
+
+
+SI YA USABAS UNA VERSIÓN ANTERIOR
+---------------------------------
+Cierra el juego y el launcher. Cambia VIctory-Suspect-Launcher.exe por el nuevo y pon en esa misma carpeta
+VIctory-Suspect-Engine-2.0.1.zip, sin descomprimirlo. Abre el launcher y sigue desde el paso 4.
+- Tus partidas y tus ajustes se conservan. Si habías cambiado teclas, revísalas en F10 > "Ratón y teclado": puede que
+  tengas que elegirlas otra vez.
+- Con la caché vacía el primer arranque puede tardar media hora o más.
+- El motor anterior sigue en Versiones, por si quieres volver a él.
+
+
+INSTALAR
+--------
+1. Si lo has descargado todo en un ZIP, descomprímelo primero (clic derecho > "Extraer todo"); no abras el launcher desde
+   dentro del ZIP. Deja todos los archivos en una misma carpeta. No descomprimas VIctory-Suspect-Engine-2.0.1.zip.
+
+2. Abre VIctory-Suspect-Launcher.exe. No está firmado, así que Windows puede mostrar un aviso azul. Si quieres continuar:
+   "Más información" > "Ejecutar de todas formas". Si tu antivirus lo bloquea, no lo desactives: comprueba el archivo
+   (mira COMPROBAR LOS ARCHIVOS) y dínoslo.
+
+3. Ajustes > "Carpeta del juego" > elige la carpeta que contiene game_scarlett_master.exe.
+
+4. Biblioteca > Versiones > "Descargar motor". Si el ZIP del motor está en la misma carpeta que el launcher, lo coge de
+   ahí y no descarga nada. Si ya tenías un motor, el botón puede llamarse "Actualizar y reiniciar".
+   Comprueba que la 2.0.1 queda "En uso". Si encima del botón sale una versión anterior a la 2.0.1, no lo pulses: usa
+   "Añadir ZIP local" y elige VIctory-Suspect-Engine-2.0.1.zip.
+
+5. DLSS y Reflex (solo RTX). Son archivos de NVIDIA y no podemos incluirlos:
+   - Gráficos > pestaña "Ajustes NVIDIA" > abre "Ajustes avanzados" > "Archivos de NVIDIA" > "Página de descarga de
+     NVIDIA". Descarga el ZIP del SDK Streamline 2.14.16 (263 MB), no el de "Source code".
+   - En el mismo sitio, "Elegir ZIP" y selecciónalo sin descomprimirlo.
+   - Si ya los tenías en una versión anterior, el launcher los copia de ella.
+
+6. Gráficos > abre "Ajustes avanzados" > "Punto de partida" para tu tarjeta > "Aplicar". Si pone "En uso", ya está.
+
+7. Recomendado: Herramientas > "Windows y PC" > "Perfil del driver" > "Configurar el perfil". Sin él, el juego puede
+   cerrarse solo. Cambia un solo valor del driver, y solo para victory-suspect.exe. Windows pide permiso de
+   administrador.
+
+
+PRIMER ARRANQUE
+---------------
+Pulsa JUGAR. El motor crea los shaders y el primer arranque es el más largo. No lo cierres mientras prepara: el juego se
+abre solo cuando están listos. Al principio puede haber tirones; es normal.
+
+
+DÓNDE ESTÁN LAS OPCIONES
+------------------------
+- Launcher: tiene todas las opciones del motor, en español e inglés. El idioma se cambia en Ajustes.
+- Actualizaciones: al abrirse, el launcher mira en nuestro GitHub (github.com/DKSus17/Suspect) si hay una versión nueva
+  del launcher o del motor. Si la hay, lo dice en la primera página: pulsa "Ver actualización" y luego "Actualizar y
+  reiniciar". También puedes mirarlo tú en Biblioteca > Versiones > "Comprobar en GitHub".
+- F10: menú de ajustes dentro del juego, con una explicación de cada opción. En el mando, Vista y Menú a la vez.
+  Cambia lo que quieras y pulsa "Aplicar". Algunas opciones se aplican en el próximo arranque, y el menú lo dice.
+- F10 > "Optimizar mi PC": propone valores para tu equipo.
+- F9: monitor de rendimiento. Cada pulsación pasa por compacto, avanzado, desarrollador y oculto.
+- Música del launcher: el botón de la nota, arriba. Elige una canción tuya, su volumen y el minuto en que empieza. Suena
+  al abrir el launcher y se apaga al entrar al juego.
+- Insert: menú de mods. En el mando, RB y cruceta izquierda.
+
+
+MENÚ DE MODS
+------------
+Es VISE 0.9.5, de letilav0, con el nombre y los colores de Suspect. Viene con el launcher y está encendido. El antiguo
+menú de F2 ya no está.
+- Solo para el modo historia. Antes de usarlo, haz una copia en Partidas > "Hacer una copia": lo que cambies se queda en
+  tu partida.
+- Para apagarlo: launcher > Mods > "Menú de mods en el juego". Se aplica en el siguiente arranque.
+- Un coche añadido puede fallar o cerrar el juego. Si te pasa, quítalo y cuéntanoslo.
+
+
+RENDIMIENTO
+-----------
+El motor está compilado con PGO: el compilador se ha entrenado con partidas reales. En el mismo sitio, con la misma cámara
+y una carga parecida, medimos 27,1 FPS, frente a 26,1 sin PGO. Es una medición
+por motor, con una compilación anterior de la 2.0.0 y en un solo PC (Ryzen 5 5600X, RTX 3070, 1080p con DLSS, sin
+generación de fotogramas). Los resultados varían de un equipo a otro.
+
+
+YA LO SABEMOS
+-------------
+- Con la generación de fotogramas activada, las sombras y los iconos del mapa pueden dar pequeños saltos. Si te molesta,
+  apágala en F10 > "NVIDIA y escalado" > "Generación de fotogramas".
+
+
+SI ALGO VA MAL
+--------------
+- El primer arranque parece atascado: puede tardar mucho. Déjalo abierto.
+- La imagen se ve borrosa con una RTX: mira en F10 > "NVIDIA y escalado" si DLSS está funcionando. Si no, repite el paso 5.
+- El juego hace algo raro: apaga primero el menú de mods y prueba otra vez.
+- No arranca tras cambiar un ajuste: Diagnóstico > "Recuperar ajustes estables". Funciona si antes habías jugado cinco
+  minutos sin cambiar nada.
+- La última sesión terminó mal: en Jugar, usa "Arrancar una vez con ajustes suaves". Baja los gráficos y no carga mods,
+  solo en esa partida.
+- Hay tirones o falta memoria: cierra el navegador y otros programas antes de jugar.
+
+
+AVISAR DE UN FALLO
+------------------
+1. Launcher > Diagnóstico > "Crear ZIP". No se envía solo: lo mandas tú. El launcher quita tu nombre de usuario, el del
+   equipo y tus carpetas. No uses "ZIP con volcado de memoria" si no te lo pedimos: puede llevar datos personales.
+2. Cuenta qué hacías, tu tarjeta y tu procesador. Con los fallos de imagen, una foto o un vídeo ayuda mucho.
+3. Escríbenos donde prefieras. En el launcher tienes un botón para cada sitio:
+   Discord: https://discord.gg/fN5pAaDZgJ
+   Fluxer:  https://fluxer.gg/JFDI8D1K
+   Patreon: https://www.patreon.com/suspectproject
+
+
+COMPROBAR LOS ARCHIVOS
+----------------------
+SHA256SUMS.txt tiene el SHA-256 de cada archivo. Para comprobar uno, abre PowerShell en la carpeta donde lo tienes y
+escribe, por ejemplo:
+  Get-FileHash .\VIctory-Suspect-Launcher.exe
+El "Hash" que sale debe ser el mismo que el de SHA256SUMS.txt. Da igual que las letras salgan en mayúsculas.
+
+
+DESINSTALAR
+-----------
+Casi todo se guarda en %LOCALAPPDATA%\VIctorySuspect, también tus partidas y las copias que hiciste en Partidas. Si
+quieres conservar tus partidas, antes de borrar nada ve a Almacenamiento > "Copias de seguridad" > "Hacer una copia" y
+comprueba que el ZIP está en la carpeta que sale ahí (si no la cambiaste, Documentos\VIctory Suspect Backups). Lleva las
+partidas en uso, no las copias de Partidas. En VIctorySuspect también están tus capturas (carpeta screenshots) y tus mods
+(carpeta mods): copia fuera lo que quieras guardar.
+Después cierra el launcher y borra %LOCALAPPDATA%\VIctorySuspect, %LOCALAPPDATA%\com.suspect.victory.launcher y el
+launcher. Para llegar a esas carpetas, escribe %LOCALAPPDATA% en la barra de direcciones del Explorador de archivos. Si
+moviste la caché, está donde la pusiste. Si hiciste el paso 7, el perfil del driver se queda; no afecta a otros juegos.
+
+
+LICENCIA Y CRÉDITOS
+-------------------
+VIctory Suspect es software libre, con licencia GPL-3.0 o posterior. Parte de otros proyectos libres, que
+están nombrados en NOTICE.md. El menú de mods es una versión modificada de
+VISE 0.9.5, de letilav0 (licencia MIT). Los créditos completos (NOTICE.md) y las licencias de terceros están en el ZIP de
+licencias. El código fuente va en su propio ZIP. No tiene relación con Rockstar Games, Take-Two, Microsoft ni NVIDIA.
+
+
+Linux / Proton (experimental)
+https://github.com/DKSus17/Suspect/blob/v2.0.1/launcher/linux/PROTON.md

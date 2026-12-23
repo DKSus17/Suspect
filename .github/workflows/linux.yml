@@ -41,6 +41,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Check the optional Proton profile and SDK importer offline
+        run: python3 -I -B launcher/linux/test_proton.py
       - name: Install the WebKitGTK development files
         run: |
           sudo apt-get update

@@ -1,4 +1,14 @@
-**Windows v2.0.0** · [Setup](docs/v2.0.0/release/README.txt) · [Changes](docs/v2.0.0/release/notes.md) · [Español](docs/v2.0.0/release/notas.md)
+**Windows v2.0.1** · [Setup](docs/v2.0.1/release/README.txt) · [Changes](docs/v2.0.1/release/notes.md) · [Español](docs/v2.0.1/release/notas.md)
+
+## v2.0.1 startup checks
+
+On an RTX 3070, a standalone test using the engine's graphics code requested Streamline 2× and loaded the NVIDIA libraries. Direct3D device initialization completed in two fresh processes, with the DLSS 5 Neural Rendering setting off and on. The test stops before presentation. It does not confirm in-game frame generation, model output or HDR on an RTX 5080.
+
+The automated display tests cover aspect ratios up to 64:9. Physical extreme-width displays still need testing. Five control tests passed, including the End shortcut, held input and saved F10 settings.
+
+### Upgrading from v2.0.0
+
+A preliminary run on a partial cache needed one shader translation and one new pipeline. We prepared a fresh copy of the same cache with the official v2.0.0 executable and passed a copy of that warmed cache to the final v2.0.1 engine on the same PC and driver. All 83,532 pipeline entries were already warm. The engine skipped translation and added zero pipelines. This checks cache compatibility on a warm installation. It does not measure first-launch time.
 
 ## v2.0.0 PGO comparison
 

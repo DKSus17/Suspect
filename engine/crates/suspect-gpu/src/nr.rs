@@ -193,7 +193,9 @@ fn find_dll_dir(
 }
 
 fn probed_builds(s: &Settings) -> Vec<&str> {
-    let blackwell = crate::host::host().is_some_and(crate::host::Host::is_nvidia_blackwell)
+    // Streamline requests the NR model path from inside Host::create.
+    // Never re-enter HOST.get_or_init here. DXGI can identify the GPU before publication.
+    let blackwell = crate::host::host_if_initialized().is_some_and(crate::host::Host::is_nvidia_blackwell)
         || matches!(crate::mfg::arch(), crate::mfg::Arch::Blackwell);
     build_folders(&s.build, s.build_named, blackwell)
 }

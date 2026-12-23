@@ -177,7 +177,7 @@ fn is_native_ultrawide(res: (u32, u32)) -> bool {
 }
 
 fn should_auto_enable_virtual_hud(res: (u32, u32), series_s: bool, hash: &str) -> bool {
-    u64::from(res.0) * 9 < u64::from(res.1) * 16 && !series_s && crate::hud_virtual::supports(hash)
+    is_native_ultrawide(res) && !series_s && crate::hud_virtual::supports(hash)
 }
 
 pub fn run(
@@ -1509,7 +1509,11 @@ mod output_tests {
             assert!(!should_auto_enable_virtual_hud(res, true, retail), "{res:?}");
             assert!(!should_auto_enable_virtual_hud(res, false, "other"), "{res:?}");
         }
-        assert!(!should_auto_enable_virtual_hud((3440, 1440), false, retail));
+        for res in [(3440, 1440), (5120, 1440), (11520, 2160), (15360, 2160)] {
+            assert!(should_auto_enable_virtual_hud(res, false, retail));
+            assert!(!should_auto_enable_virtual_hud(res, true, retail));
+            assert!(!should_auto_enable_virtual_hud(res, false, "other"));
+        }
         assert!(!should_auto_enable_virtual_hud((2560, 1440), false, retail));
     }
 }

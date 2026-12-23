@@ -118,7 +118,7 @@ fn program_inputs_of(flags: u8, rules: &[u8; 32], container: &[u8]) -> [u8; 32] 
 }
 
 /// Shaders found in the cache and translated since the start.
-pub(crate) fn counts() -> (u64, u64) {
+pub fn counts() -> (u64, u64) {
     (HITS.load(Ordering::Relaxed), MISSES.load(Ordering::Relaxed))
 }
 

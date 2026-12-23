@@ -4,13 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#090b0d">
-  <title>VIctory Suspect 2.0.0 — Downloads &amp; settings for NVIDIA GPUs</title>
-  <meta name="description" content="Download VIctory Suspect for NVIDIA GPUs. Explore the 2.0.0 engine, Beer RR and the redesigned F10 menu. Download the launcher and engine ZIP.">
+  <title>VIctory Suspect 2.0.1 — Downloads &amp; settings for NVIDIA GPUs</title>
+  <meta name="description" content="Download VIctory Suspect for NVIDIA GPUs. Explore the 2.0.1 engine, Beer RR and the redesigned F10 menu. Download the launcher and engine ZIP.">
   <link rel="canonical" href="https://dksus17.github.io/Suspect/">
   <meta property="og:url" content="https://dksus17.github.io/Suspect/">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="VIctory Suspect 2.0.0 — NVIDIA Edition">
-  <meta property="og:description" content="Explore VIctory Suspect 2.0.0 for Windows. Get the NVIDIA engine, launcher and installation guide.">
+  <meta property="og:title" content="VIctory Suspect 2.0.1 — NVIDIA Edition">
+  <meta property="og:description" content="Explore VIctory Suspect 2.0.1 for Windows. Get the NVIDIA engine, launcher and installation guide.">
   <meta property="og:image" content="https://dksus17.github.io/Suspect/assets/v2/suspect.png">
   <meta property="og:image:width" content="1360">
   <meta property="og:image:height" content="480">
@@ -23,8 +23,8 @@
   <link rel="apple-touch-icon" href="assets/logo-mark.png">
   <link rel="manifest" href="manifest.webmanifest">
   <meta property="og:site_name" content="VIctory Suspect">
-  <meta name="twitter:title" content="VIctory Suspect 2.0.0 — NVIDIA Edition">
-  <meta name="twitter:description" content="Explore the NVIDIA engine, Beer RR, VISE and the new Windows launcher in VIctory Suspect 2.0.0.">
+  <meta name="twitter:title" content="VIctory Suspect 2.0.1 — NVIDIA Edition">
+  <meta name="twitter:description" content="Explore the NVIDIA engine, Beer RR, VISE and the new Windows launcher in VIctory Suspect 2.0.1.">
   <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -32,7 +32,7 @@
   "name": "VIctory Suspect",
   "applicationCategory": "UtilitiesApplication",
   "operatingSystem": "Windows x64",
-  "softwareVersion": "2.0.0",
+  "softwareVersion": "2.0.1",
   "url": "https://dksus17.github.io/Suspect/",
   "image": "https://dksus17.github.io/Suspect/assets/v2/suspect.png",
   "downloadUrl": "https://github.com/DKSus17/Suspect/releases/latest/download/VIctory-Suspect-Launcher.exe",
@@ -125,17 +125,17 @@
   <section class="section wrap" id="engine-200" aria-labelledby="engine-200-title">
     <div class="section-top">
       <div><div class="eyebrow">NVIDIA Edition · Windows x64</div>
-      <h2 id="engine-200-title">What’s new in <span>2.0.0</span></h2></div>
-      <a class="text-link" href="#release-200">Release details ↓</a>
+      <h2 id="engine-200-title">What’s new in <span>2.0.1</span></h2></div>
+      <a class="text-link" href="#release-201">Release details ↓</a>
     </div>
     <div class="upgrade-grid">
       <div class="upgrade-changes">
         <div><svg class="icon" aria-hidden="true"><use href="#i-sliders"/></svg>
-          <div><h3>Start with your hardware</h3><p>Open F10 and choose Optimize for my PC. Try the PS5 Pro preset, a profile for 8 GB graphics cards or the memory mode for systems with 16 GB of RAM or less.</p></div></div>
+          <div><h3>Streamline startup</h3><p>Fixed a startup freeze when Streamline looks for the DLSS 5 Neural Rendering files. Select the official 2.0.1 engine under Library → Versions.</p></div></div>
         <div><svg class="icon" aria-hidden="true"><use href="#i-layers"/></svg>
-          <div><h3>Beer RR on RTX</h3><p>Send raw reflections to Ray Reconstruction in F10 → NVIDIA and upscaling. Adjust HDR, shadows, water and draw distance separately.</p></div></div>
+          <div><h3>HDR on the right display</h3><p>The engine reads HDR and peak brightness from your chosen monitor. An HDR display on another output can no longer override an SDR target.</p></div></div>
         <div><svg class="icon" aria-hidden="true"><use href="#i-monitor"/></svg>
-          <div><h3>Controls and monitoring</h3><p>Cycle F9 through three views. Try DualSense haptics, adaptive triggers or your own key bindings. In story mode, Insert opens VISE 0.9.5.</p></div></div>
+          <div><h3>Beyond 32:9</h3><p>Choose Match monitor and Ultrawide → Auto, then restart. For a lower resolution, choose a 16:9 size and Ultrawide → On. F9, F10 and Insert keep their shortcuts.</p></div></div>
       </div>
       <div class="upgrade-downloads">
         <div class="upgrade-label">PGO · Earlier 2.0.0 build</div>
@@ -144,7 +144,7 @@
         <a class="text-link" href="#downloads">Browse downloads →</a>
       </div>
     </div>
-    <div class="upgrade-kept"><strong>Before playing</strong><span>Update the launcher first</span><span>Check key bindings in F10</span><span>Allow 30 minutes or more for shaders</span></div>
+    <div class="upgrade-kept"><strong>Before playing</strong><span>Update the launcher first</span><span>Check key bindings in F10</span><span>Keep your existing shader cache</span></div>
   </section>
   <section id="whats-new" aria-labelledby="upgrade-title">
     <div class="wrap">
@@ -444,6 +444,15 @@
       <div><div class="eyebrow">Version history</div><h2 id="release-title">Release notes</h2></div>
       <a class="text-link" href="https://github.com/DKSus17/Suspect/releases">All files on GitHub <svg class="icon " aria-hidden="true" focusable="false"><use href="#i-external"/></svg></a>
     </div>
+    <details class="release" open id="release-201">
+      <summary><span class="release-version">v2.0.1</span><span class="release-title">Streamline startup, HDR and ultrawide</span><span class="date" id="release-201-status">Check GitHub</span><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-plus"/></svg></summary>
+      <div class="release-body"><ul>
+        <li>Update both components. Check that the official v2.0.1 engine is in use, especially if you tried a local workaround. Keep your saves and AppData.</li>
+        <li>Playing on a controller? Press <strong>End</strong> in gameplay to disable keyboard and mouse input for this session. Press it again to restore them.</li>
+        <li>Custom wide modes now use the monitor aspect ratio. Windows must expose a multi-screen span as one display. Rendering is limited to 16,384 pixels per axis and depends on available VRAM.</li>
+        <li>Resolution routing was tested in software up to 64:9. Physical extreme displays and RTX 50 HDR output still need player confirmation.</li>
+      </ul><div class="files" id="release-201-links"><a href="#downloads">See published downloads</a></div></div>
+    </details>
     <details class="release" open id="release-200">
       <summary><span class="release-version">v2.0.0</span><span class="release-title">New NVIDIA engine, Beer RR and VISE</span><span class="date" id="release-200-status">Preview</span><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></summary>
       <div class="release-body"><ul>
@@ -611,18 +620,18 @@
       <p>Use your own copy of game version 1.0.2.1, 64-bit Windows 10 or 11, an x86-64-v3 CPU, a GTX 16 series or RTX GPU and about 10 GB free on the cache drive.</p>
       <ol>
         <li>Open the <a href="https://github.com/DKSus17/Suspect/releases/latest/download/VIctory-Suspect-Launcher.exe">launcher</a> in its own folder. Choose <strong>Settings → Game folder</strong> and select the directory containing <code>game_scarlett_master.exe</code>.</li>
-        <li>Choose <strong>Library → Versions → Download engine</strong>. Confirm that 2.0.0 says <strong>In use</strong>. For manual installation, select <strong>Add local ZIP</strong> and choose the <a data-latest-engine href="https://github.com/DKSus17/Suspect/releases/latest">engine ZIP</a> without extracting it.</li>
+        <li>Choose <strong>Library → Versions → Download engine</strong>. Confirm that 2.0.1 says <strong>In use</strong>. For manual installation, select <strong>Add local ZIP</strong> and choose the <a data-latest-engine href="https://github.com/DKSus17/Suspect/releases/latest">engine ZIP</a> without extracting it.</li>
         <li>For DLSS and Reflex, import the <a href="https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16">Streamline SDK v2.14.16 ZIP</a> in <strong>Graphics → NVIDIA settings → Advanced settings → NVIDIA’s files</strong>.</li>
         <li>Choose a starting profile in <strong>Graphics</strong>, apply it and press <strong>Play</strong>. Allow 30 minutes or more for the first shader preparation.</li>
       </ol>
     </div>
     <div id="linux" hidden>
-      <p>The Linux client remains experimental on 1.x. Windows 2.0.0 has not been validated with this client. Check the <a href="https://github.com/DKSus17/Suspect/blob/main/docs/INSTALLATION.md#linux">Linux setup guide</a> before you install.</p>
+      <p>For the Windows engine on Proton, see the <a href="https://github.com/DKSus17/Suspect/blob/v2.0.1/launcher/linux/PROTON.md">experimental NVIDIA profile</a>. The native Linux launcher remains on 1.x. Check the <a href="https://github.com/DKSus17/Suspect/blob/main/docs/INSTALLATION.md#linux">Linux setup guide</a> before you install.</p>
       <p>For a manual install, open <strong>Versions → Add local ZIP</strong> and choose a compatible engine from the <a href="#downloads">release archive</a>.</p>
       <p>Need help? <a href="https://github.com/DKSus17/Suspect/issues/new?template=01-bug-report.yml">Report your setup</a> with your distribution, GPU driver, compatibility layer and version.</p>
     </div>
     <div id="upgrade" hidden>
-      <p>In v1.2.0, update the launcher first. After it restarts, select v2.0.0 in <strong>Library → Versions</strong> and check for <strong>In use</strong>. Recheck your custom keys in F10.</p>
+      <p>In v1.2.0, update the launcher first. After it restarts, select v2.0.1 in <strong>Library → Versions</strong> and check for <strong>In use</strong>. Recheck your custom keys in F10.</p>
       <p>For an earlier version, close the launcher, replace its executable with the <a href="https://github.com/DKSus17/Suspect/releases/latest/download/VIctory-Suspect-Launcher.exe">latest launcher</a> and select your engine in Versions. Keep your existing data folder. You can switch back to another installed engine at any time.</p>
     </div>
     <p class="notice">The signed update list is separate from Windows code signing. The executables are unsigned. Windows may show a warning. <a href="https://github.com/DKSus17/Suspect/blob/main/docs/INSTALLATION.md#choose-your-download">Verify your download</a> before running it.</p>

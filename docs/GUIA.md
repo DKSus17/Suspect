@@ -1,8 +1,14 @@
-## Windows v2.0.0
+## Windows v2.0.1
 
-[Instalación](v2.0.0/release/LEEME.txt) · [Novedades](v2.0.0/release/notas.md)
+Elige primero el perfil de imagen. Después ajusta la resolución a la del monitor, selecciona **Ultrapanorámico → Auto** y reinicia el juego. Para reducir la carga, elige una resolución 16:9 inferior y activa el modo ultrapanorámico. Si usas varias pantallas, Windows debe mostrarlas como una sola. Series S puede reducir la resolución. El motor adapta las salidas muy anchas al límite de 16.384 píxeles por textura. La VRAM disponible también influye.
 
-**¿Vienes de la 1.2.0?** Actualiza primero el launcher. Tras el reinicio, abre **Biblioteca → Versiones**, instala el motor y comprueba que la **v2.0.0** aparece **En uso**. Para instalarlo manualmente, deja el ZIP del motor sin extraer junto al launcher nuevo y pulsa **Añadir ZIP local**. Conserva el motor anterior si quieres volver a usarlo.
+[Instalación](v2.0.1/release/LEEME.txt) · [Novedades](v2.0.1/release/notas.md)
+
+**Ratón en minijuegos.** Con la cámara directa, mantén Alt para controlar la palanca derecha al pescar o abrir cerraduras. Para probar la emulación de palanca en todo el juego, cierra el juego y el launcher, guarda una copia de suspect.toml y añade `SUSPECT_MOUSE_CAMERA = "stick"` dentro de `[overrides]`. Crea la sección solo si falta. Reinicia y prueba. Para recuperar la cámara directa, elimina esa línea y reinicia.
+
+**Caché.** Conserva la carpeta de caché al actualizar desde la 2.0.0. Si se repite toda la preparación dos veces seguidas sin cambiar los ajustes ni el controlador, adjunta los dos informes en [#12](https://github.com/DKSus17/Suspect/issues/12).
+
+**¿Vienes de la 1.2.0?** Actualiza primero el launcher. Tras el reinicio, abre **Biblioteca → Versiones**, instala el motor y comprueba que la **v2.0.1** aparece **En uso**. Para instalarlo manualmente, deja el ZIP del motor sin extraer junto al launcher nuevo y pulsa **Añadir ZIP local**. Conserva el motor anterior si quieres volver a usarlo.
 
 **La primera carga puede tardar media hora o más.** Deja que termine la preparación de shaders. Revisa las teclas personalizadas en F10. Haz una copia de tu partida antes de probar mods en el modo historia.
 

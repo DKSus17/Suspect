@@ -1109,7 +1109,7 @@ fn ours(target: Target, value: Option<f64>) {
         Target::RrPreset => suspect_gpu::dlss::ask_rr_preset(value.map(|v| v.round() as u32)),
         Target::Sharpening => suspect_gpu::sharpen::ask(value.unwrap_or(0.0)),
         Target::Exposure => suspect_gpu::planes::ask_exposure(value.unwrap_or(0.0)),
-        Target::HudPlacement => suspect_gpu::hud_layout::ask_placement(value.unwrap_or(0.0)),
+        Target::HudPlacement => suspect_gpu::hud_layout::ask_placement(value),
         Target::HudScale => suspect_gpu::hud_layout::ask_scale(value.unwrap_or(1.0)),
         Target::FrameGenerator => suspect_gpu::dlssfg::ask_generator(value.map(|v| v as u32)),
         Target::TextureDetail => suspect_gpu::cardmem::ask_texture_drop(value.unwrap_or(0.0) as u32),

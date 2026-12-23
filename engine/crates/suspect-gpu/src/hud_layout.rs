@@ -1,7 +1,7 @@
 //! Experimental minimap placement and scale, applied before HUD composition.
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
-static EDGES: AtomicBool = AtomicBool::new(false);
+static PLACEMENT: AtomicU32 = AtomicU32::new(0);
 static SCALE: AtomicU32 = AtomicU32::new(1.0f32.to_bits());
 static LIVE: AtomicBool = AtomicBool::new(false);
 static AUTO_VIRTUAL: AtomicBool = AtomicBool::new(false);
@@ -31,8 +31,13 @@ pub fn active_virtual_size() -> Option<(u32, u32)> {
     (value != 0).then_some((value as u32, (value >> 32) as u32))
 }
 
-pub fn ask_placement(value: f64) {
-    EDGES.store(value == 1.0, Ordering::Relaxed);
+pub fn ask_placement(value: Option<f64>) {
+    // Preserve the difference between the default and an explicit Centered choice.
+    PLACEMENT.store(match value { None => 0, Some(1.0) => 2, _ => 1 }, Ordering::Relaxed);
+}
+
+fn use_edges((w, h): (u32, u32), placement: u32) -> bool {
+    placement == 2 || (placement == 0 && h != 0 && u64::from(w) * 900 > u64::from(h) * 1616)
 }
 
 pub fn ask_scale(value: f64) {
@@ -63,7 +68,7 @@ fn virtual_hud_explicit(value: Option<&str>) -> Option<bool> {
 pub(crate) fn active() -> bool {
     !virtual_hud()
         && suspect_core::NATIVE_OUTPUT.get().is_some()
-        && (EDGES.load(Ordering::Relaxed) || f32::from_bits(SCALE.load(Ordering::Relaxed)) != 1.0)
+        && (selected_edges() || f32::from_bits(SCALE.load(Ordering::Relaxed)) != 1.0)
 }
 
 /// Virtual dimensions used for layout. A larger virtual surface makes the
@@ -89,6 +94,11 @@ pub(crate) fn virtual_size(output: (u32, u32), edges: bool, scale: f32) -> Optio
         };
         (base_width, base_height)
     };
+    // Very wide desktops at small HUD scales exceed the maximum texture width.
+    // Reduce both axes together to retain map coordinates and the screen aspect.
+    if edges && height >= 720 && base_width > 16384.0 && width <= 16384 {
+        return Some((16384, (base_height * 16384.0 / base_width).round() as u32));
+    }
     if base_width > 16384.0 || base_height > 16384.0 {
         return None;
     }
@@ -97,14 +107,14 @@ pub(crate) fn virtual_size(output: (u32, u32), edges: bool, scale: f32) -> Optio
 
 /// Whether the screen-edge layout was selected for this run.
 pub fn selected_edges() -> bool {
-    EDGES.load(Ordering::Relaxed)
+    use_edges(suspect_core::NATIVE_OUTPUT.get().copied().unwrap_or_default(), PLACEMENT.load(Ordering::Relaxed))
 }
 
 /// Read the choices fixed for this run before title initialization.
 pub fn selected_virtual_size(output: (u32, u32)) -> Option<(u32, u32)> {
     virtual_size(
         output,
-        EDGES.load(Ordering::Relaxed),
+        use_edges(output, PLACEMENT.load(Ordering::Relaxed)),
         f32::from_bits(SCALE.load(Ordering::Relaxed)),
     )
 }
@@ -117,7 +127,7 @@ pub(crate) fn viewport(
         return None;
     }
     let &(width, height) = suspect_core::NATIVE_OUTPUT.get()?;
-    let edges = EDGES.load(Ordering::Relaxed);
+    let edges = selected_edges();
     let scale = f32::from_bits(SCALE.load(Ordering::Relaxed));
     let (left, top, viewport_width, viewport_height) =
         viewport_rect((width, height), minimap, edges, scale)?;
@@ -192,7 +202,21 @@ mod tests {
         assert_eq!(virtual_size((2560, 1440), true, 1.0), Some((3840, 2160)));
         assert_eq!(virtual_size((0, 1440), true, 1.0), None);
         assert_eq!(virtual_size((3440, 1440), true, f32::NAN), None);
+        assert_eq!(virtual_size((15360, 2160), true, 0.5), Some((16384, 2304)));
+        assert_eq!(virtual_size((11520, 2160), true, 0.5), Some((16384, 3072)));
         assert_eq!(virtual_size((16384, 360), true, 0.5), None);
+    }
+
+    #[test]
+    fn wide_hud_defaults_to_edges_but_respects_centered() {
+        for (res, stage) in [((3440, 1440), (5160, 2160)), ((5120, 1440), (7680, 2160)),
+                              ((11520, 2160), (11520, 2160)), ((15360, 2160), (15360, 2160))] {
+            assert_eq!(virtual_size(res, super::use_edges(res, 0), 1.0), Some(stage));
+            assert_eq!(virtual_size(res, super::use_edges(res, 1), 1.0), Some((3840, 2160)));
+            assert!(super::use_edges(res, 2));
+        }
+        assert!(!super::use_edges((1920, 1080), 0));
+        assert!(!super::use_edges((2560, 1600), 0));
     }
 
     #[test]

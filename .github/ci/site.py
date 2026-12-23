@@ -77,13 +77,13 @@ for release in data["releases"]:
     tag = release["tag"]
     if not re.fullmatch(r"v\d+\.\d+\.\d+", tag):
         raise ValueError("Invalid release tag")
-    if tag == "v2.0.0":
-        required = {"VIctory-Suspect-Launcher.exe", "VIctory-Suspect-Engine-2.0.0.zip",
-                    "VIctory-Suspect-v2.0.0-source.zip", "VIctory-Suspect-v2.0.0-licenses.zip",
+    if tag.startswith("v2."):
+        required = {"VIctory-Suspect-Launcher.exe", f"VIctory-Suspect-Engine-{tag[1:]}.zip",
+                    f"VIctory-Suspect-{tag}-source.zip", f"VIctory-Suspect-{tag}-licenses.zip",
                     "README.txt", "LEEME.txt", "SHA256SUMS.txt", "stable.json", "stable.json.sig"}
         missing = required.difference(item["name"] for item in release["files"])
         if missing:
-            raise ValueError(f"Incomplete v2.0.0 release: {sorted(missing)}")
+            raise ValueError(f"Incomplete {tag} release: {sorted(missing)}")
     if tag == "v1.2.0":
         required = {
             "VIctory-Suspect-Launcher.exe", "VIctory-Suspect-v1.2.0.zip", "SHA256SUMS.txt",

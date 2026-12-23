@@ -23,7 +23,7 @@ pub fn size_of(v: &str) -> Option<(u32, u32)> {
 
 /// The engine's own test: wider than 16:9 beyond 1366x768's rounding. 16:10 is not.
 pub fn wider_than_16_9((w, h): (u32, u32)) -> bool {
-    u64::from(w) * 100 > u64::from(h) * 185
+    u64::from(w) * 900 > u64::from(h) * 1616
 }
 
 /// The shape as screens are sold: "16:9", "16:10", "21:9" (2.33 to 2.40 to 1), "32:9", "4:3",
@@ -35,6 +35,9 @@ pub fn aspect((w, h): (u32, u32)) -> String {
     // In thousandths, to compare without floating point.
     let r = u64::from(w) * 1000 / u64::from(h);
     let name = match r {
+        7100..=7120 => "64:9",
+        5330..=5340 => "48:9",
+        3190..=3210 => "32:10",
         3300..=3800 => "32:9",
         2200..=2500 => "21:9",
         1740..=1800 => "16:9",
@@ -65,7 +68,7 @@ pub fn outcome(wish: &str, size: Option<(u32, u32)>, picked: bool, monitor: Opti
 
 /// The engine reads only monitors within these sizes.
 fn monitor(width: u32, height: u32) -> Option<(u32, u32)> {
-    ((640..=7680).contains(&width) && (360..=4320).contains(&height)).then_some((width, height))
+    (width >= 640 && height >= 360).then_some((width, height))
 }
 
 #[derive(Serialize, Debug, Default, PartialEq)]
@@ -139,7 +142,7 @@ mod tests {
             ((1024, 768), "4:3"),
             ((1280, 1024), "5:4"),
             ((4096, 2160), "1.90:1"),
-            ((5760, 1080), "5.33:1"),
+            ((5760, 1080), "48:9"),
         ] {
             assert_eq!(aspect(s), name, "{s:?}");
         }
@@ -164,6 +167,15 @@ mod tests {
         for wish in ["off", "auto", "on"] {
             assert_eq!(outcome(wish, Some((3440, 1440)), true, hd), "shape");
             assert_eq!(outcome(wish, Some((5120, 1440)), false, uw), "shape");
+        }
+    }
+
+    #[test]
+    fn spanning_desktops_are_detected() {
+        for (w, h, expected) in [(5120, 1600, "32:10"), (11520, 2160, "48:9"), (15360, 2160, "64:9")] {
+            let s = screen(w, h, None);
+            assert_eq!(s.aspect, expected);
+            assert_eq!(s.will["auto"], "wide");
         }
     }
 
