@@ -141,6 +141,9 @@ pub struct Scene {
     pub veil: Option<Veil>,
     /// The game is softened behind what is not opaque (the menu alone).
     pub glass: bool,
+    /// A small panel at its own size (the menu alone): the shares of the output's free room at its left and over it, 0.5
+    /// the middle. `None`: at the output's left side, as large as fits.
+    pub at: Option<[f32; 2]>,
 }
 
 /// The grounds' cover, 0 to 1: `opacity[0]` up to `x[0]` and `opacity[1]` from `x[1]` on.
@@ -152,7 +155,7 @@ pub struct Veil {
 
 impl Scene {
     pub fn new(width: f32, height: f32) -> Scene {
-        Scene { width, height, items: Vec::new(), outline: Vec::new(), aside: Vec::new(), veil: None, glass: false }
+        Scene { width, height, items: Vec::new(), outline: Vec::new(), aside: Vec::new(), veil: None, glass: false, at: None }
     }
 
     pub fn rect(&mut self, area: Area, radius: f32, colour: Rgb) {
@@ -278,9 +281,11 @@ const MARK: f32 = 7.0;
 const RUN_GAP: f32 = 6.0;
 
 /// The scale at which a scene at the side of a `width` x `height` output
-/// goes from its top to its bottom, or as much smaller as its width asks.
+/// goes from its top to its bottom, or as much smaller as its width asks. One
+/// with a place of its own ([`Scene::at`]) is as large as it says at 1080p.
 pub fn side_scale(scene: &Scene, width: u32, height: u32) -> f32 {
-    (height as f32 / scene.height).min(width as f32 * 0.98 / scene.width)
+    let tall = if scene.at.is_some() { scene.height.max(1080.0) } else { scene.height };
+    (height as f32 / tall).min(width as f32 * 0.98 / scene.width)
 }
 
 /// A scene drawn, rows top to bottom.
@@ -679,6 +684,16 @@ fn draw_stack(canvas: &mut Canvas, a: Area, pitch: f32, blocks: &[Block], s: f32
 /// grounds let that much less than all of the game through.
 pub(super) fn raster(scene: &Scene, s: f32, opacity: Option<u32>) -> Picture {
     let (width, height) = scene.pixels(s);
+    raster_on(scene, s, opacity, (width, height), vec![super::theme::GROUND; (width * height) as usize])
+}
+
+/// Draws `scene` at `s` pixels to a unit over `under`, a picture of `size`, in place of the panels' ground.
+pub(super) fn over(scene: &Scene, s: f32, size: (u32, u32), under: Vec<Rgb>) -> Vec<Rgb> {
+    debug_assert_eq!(under.len(), (size.0 * size.1) as usize);
+    raster_on(scene, s, None, size, under).pixels
+}
+
+fn raster_on(scene: &Scene, s: f32, opacity: Option<u32>, (width, height): (u32, u32), under: Vec<Rgb>) -> Picture {
     let all = (width * height) as usize;
     let alpha = match (scene.veil, opacity) {
         (Some(Veil { x: [start, end], opacity: [from, to] }), _) => {
@@ -689,7 +704,7 @@ pub(super) fn raster(scene: &Scene, s: f32, opacity: Option<u32>) -> Picture {
         (None, Some(pct)) => Some(vec![(pct.min(100) * 255 / 100) as u8; all]),
         (None, None) => (!scene.outline.is_empty()).then(|| vec![255; all]),
     };
-    let mut canvas = Canvas { width, height, pixels: vec![super::theme::GROUND; all], alpha };
+    let mut canvas = Canvas { width, height, pixels: under, alpha };
     let scaled = |points: &[[f32; 2]]| points.iter().map(|p| [p[0] * s, p[1] * s]).collect::<Vec<_>>();
     // Edges on whole pixels, so hairlines and bars stay sharp at any scale.
     let bounds = |a: Area| {

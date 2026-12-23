@@ -87,9 +87,11 @@ pub mod slfg;
 pub mod ffx;
 pub mod fsr;
 mod fsrfg;
+mod fgui;
 pub mod xess;
 pub mod xefg;
 mod mvfg;
+mod shadowmotion;
 pub mod capture;
 mod card_pool;
 pub mod console;
@@ -132,7 +134,7 @@ pub mod monitor;
 pub mod tonemap;
 pub(crate) mod hudless;
 mod host;
-pub use host::probe_primary_gpu;
+pub use host::{on_wine, probe_primary_gpu};
 pub mod nvapi;
 mod indirect;
 pub mod list;
@@ -324,7 +326,7 @@ fn submit_and_present_pgo_boundaries_preserve_zen5_l1i_budget() {
             "    pub(crate) fn present(",
             "    fn resize_presenter(",
             "    fn present_plain(",
-            "    fn execute_own(",
+            "    pub(crate) fn execute_own(",
         ][..]),
         (include_str!("rt.rs"), &[
             "fn record_jobs(",

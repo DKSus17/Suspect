@@ -331,7 +331,8 @@ pub fn run(
         };
         suspect_game::prompts::hook::set_mode(mode);
         let looks = Looks::Live(Box::new(prompt_switch::follow_inputs(auto_prompt_style())));
-        if suspect_hle::modules::gameinput::mouse::mnk_enabled() {
+        // Also with mouse and keyboard off now: F10 can turn it on while playing, and the names are given once.
+        if suspect_hle::modules::gameinput::mouse::controls_mode() != suspect_hle::modules::gameinput::mouse::ControlsMode::Pad {
             suspect_game::prompts::use_bound_keys(suspect_hle::modules::gameinput::mouse::bound_keys());
         }
         if let Some(b) = build {
@@ -1515,6 +1516,80 @@ mod output_tests {
             assert!(!should_auto_enable_virtual_hud(res, false, "other"));
         }
         assert!(!should_auto_enable_virtual_hud((2560, 1440), false, retail));
+    }
+
+    /// From the settings file to the size the interface is laid out in, by the steps of `run`: the PS5 Pro settings leave
+    /// a 3440x1440 monitor its own size and the interface its edges. With a 16:9 size that the player picked himself the
+    /// picture is 16:9, and the interface with it.
+    #[test]
+    fn the_ps5_pro_settings_leave_the_interface_the_edges_of_a_3440x1440_monitor() {
+        use suspect_hle::modules::d3d12x::{enable_auto_virtual_hud, selected_virtual_size, virtual_hud};
+        use suspect_hle::settings::{self, unified_config};
+        use suspect_settings_core::presets::{BUILTIN_PRESETS, apply_picture_mode, apply_preset};
+        use suspect_settings_core::toml::UnifiedDoc;
+
+        const CHILD: &str = "SUSPECT_TEST_WIDE_HUD";
+        const MONITOR: (u32, u32) = (3440, 1440);
+        let retail = "b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93";
+        let Ok(case) = std::env::var(CHILD) else {
+            for case in ["preset", "mode", "picked"] {
+                let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+                child
+                    .args(["--exact", "run::output_tests::the_ps5_pro_settings_leave_the_interface_the_edges_of_a_3440x1440_monitor"])
+                    .env(CHILD, case);
+                for var in [
+                    "SUSPECT_RESOLUTION",
+                    "SUSPECT_NATIVE_OUTPUT",
+                    "SUSPECT_NATIVE_SIZE",
+                    "SUSPECT_HUD_PLACEMENT",
+                    "SUSPECT_HUD_SCALE",
+                    "SUSPECT_EXPERIMENTAL_VIRTUAL_HUD",
+                ] {
+                    child.env_remove(var);
+                }
+                let output = child.output().unwrap();
+                let said = String::from_utf8_lossy(&output.stdout);
+                assert!(
+                    output.status.success() && said.contains("1 passed"),
+                    "{case}: {said}{}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+            }
+            return;
+        };
+
+        let mut doc = UnifiedDoc::new();
+        if case == "mode" {
+            assert!(apply_picture_mode(&mut doc, "ps5-pro"));
+        } else {
+            apply_preset(&mut doc, BUILTIN_PRESETS.iter().find(|preset| preset.name == "ps5_pro").unwrap());
+        }
+        if case == "picked" {
+            doc.set("display", "resolution", "2560x1440");
+        }
+        let dir = std::env::temp_dir().join(format!("suspect-wide-hud-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let config = dir.join("suspect.toml");
+        std::fs::write(&config, doc.to_toml()).unwrap();
+        unified_config::set_active_path(unified_config::resolve_active_path(Some(&config)));
+        let _ = settings::own::start(&doc);
+        let beside = dir.join("settings.ini");
+        settings::load(beside.clone());
+
+        let series_s = settings::chosen_console(&beside) == Some(true);
+        let picked = settings::requested_resolution();
+        assert_eq!((series_s, picked), (false, (case == "picked").then_some((2560, 1440))));
+        let res = picked.unwrap_or_else(|| super::resolve_match_monitor(MONITOR.0, MONITOR.1, series_s));
+        let shaped = crate::ultrawide::shape(settings::own::get("ultrawide"), res, picked.is_some(), Some(MONITOR));
+        assert_eq!(shaped, None, "the size stays as it is");
+        assert_eq!(should_auto_enable_virtual_hud(res, series_s, retail), case != "picked");
+        if case != "picked" {
+            assert_eq!(res, MONITOR);
+            enable_auto_virtual_hud();
+            assert!(virtual_hud(), "no setting turns it off");
+            assert_eq!(selected_virtual_size(res), Some((5160, 2160)), "to the edges; the 16:9 area is 3840x2160");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 

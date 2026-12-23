@@ -1623,11 +1623,11 @@ fn parse_alias_share_override(value: Option<&std::ffi::OsStr>) -> Option<bool> {
 /// ([`share_pool`]): as a Series S, with a host copy each, the layer held
 /// 9.4 to 9.7 GB on the card. (The system's budget is under the card's
 /// size: a card of 10 GB has about 9.)
-const SHARE_UNDER: u64 = 10 << 30;
+const SHARE_UNDER: u64 = suspect_settings_core::pipeline::SHARE_UNDER;
 
 /// The budget under which the alias pool's host copies share memory under
 /// Wine ([`share_pool`]). A 16 GB card's budget is under this line and shares.
-const SHARE_UNDER_WINE: u64 = 16 << 30;
+const SHARE_UNDER_WINE: u64 = suspect_settings_core::pipeline::SHARE_UNDER_WINE;
 
 /// The percentage of the budget past which the members of the alias pool
 /// share memory on a constrained native Windows card ([`shares_by_need`]).

@@ -97,6 +97,8 @@ pub fn ge_version(name: &str) -> Option<(u32, u32)> {
 }
 
 pub const GE_MINIMUM: (u32, u32) = (11, 16);
+/// Withdrawn by their author, who asks not to use them.
+pub const GE_WITHDRAWN: [(u32, u32); 1] = [(11, 18)];
 
 /// `path` is a folder with an executable `proton` in it.
 #[derive(Clone, Debug, PartialEq)]
@@ -117,11 +119,62 @@ pub fn ge_name(folder: &str, version_file: Option<&str>) -> Option<String> {
     ge_version(name).is_some().then(|| name.to_string())
 }
 
+/// The name in a Proton's `version` file ("<time> <name>").
+fn named(version_file: Option<&str>) -> &str {
+    let text = version_file.unwrap_or_default().trim();
+    text.split_once(char::is_whitespace).map_or(text, |(_, n)| n.trim())
+}
+
+/// How well CachyOS' own Proton suits umu, which runs it in Steam's container: 2 for the build made for it
+/// (`slr`), 1 for one that does not say. None for the one built for the system's libraries (`native`), for one
+/// before Proton 11 and for any other tool.
+pub fn cachyos_rank(folder: &str, version_file: Option<&str>) -> Option<u8> {
+    let names = [folder.to_ascii_lowercase(), named(version_file).to_ascii_lowercase()];
+    if !names.iter().any(|n| n.starts_with("proton-cachyos")) {
+        return None;
+    }
+    let major = |n: &String| n.strip_prefix("proton-cachyos-")?.split(['.', '-']).next()?.parse::<u32>().ok();
+    if names.iter().any(|n| n.contains("native")) || names.iter().rev().find_map(major).is_some_and(|m| m < GE_MINIMUM.0) {
+        return None;
+    }
+    Some(if names.iter().any(|n| n.contains("slr")) { 2 } else { 1 })
+}
+
+fn folder_name(path: &Path) -> String {
+    path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+/// The Proton a start uses among `tools` (each folder with its `version` file, in the order of Steam's folders)
+/// and Proton Experimental: what [`choose_proton`] takes, and CachyOS' own before a GE-Proton that is too old.
+pub fn pick_proton(tools: &[(PathBuf, Option<String>)], experimental: Option<&Path>) -> Option<ProtonPick> {
+    let ge: Vec<(PathBuf, String)> = tools.iter().filter_map(|(p, v)| Some((p.clone(), ge_name(&folder_name(p), v.as_deref())?))).collect();
+    let pick = choose_proton(&ge, experimental);
+    if pick.as_ref().is_some_and(|p| !p.old) {
+        return pick;
+    }
+    // `max_by_key` keeps the last of equals.
+    let own = tools.iter().rev().filter_map(|(p, v)| Some((cachyos_rank(&folder_name(p), v.as_deref())?, p))).max_by_key(|(rank, _)| *rank);
+    own.map(|(_, p)| ProtonPick { path: p.clone(), name: folder_name(p), old: false }).or(pick)
+}
+
+/// What a public report may say of a Proton: its maker's name for it, never a folder the player named.
+pub fn proton_label(folder: &str, version_file: Option<&str>) -> String {
+    let own = named(version_file);
+    match ge_name(folder, version_file) {
+        Some(_) if ge_version(own).is_some() => own.into(),
+        Some(_) => ge_version(folder).map_or_else(|| "GE-Proton".into(), |(major, minor)| format!("GE-Proton{major}-{minor}")),
+        None if own.starts_with("proton-cachyos") => own.into(),
+        None if folder.starts_with("proton-cachyos") => "proton-cachyos".into(),
+        None if folder == "Proton - Experimental" => folder.into(),
+        None => "custom".into(),
+    }
+}
+
 /// The newest GE-Proton from `GE_MINIMUM` on, else Proton Experimental, else the newest GE-Proton (old).
-/// `ge`: each folder with its GE name, the first of one version preferred.
+/// `ge`: each folder with its GE name, the first of one version preferred. None that was withdrawn.
 pub fn choose_proton(ge: &[(PathBuf, String)], experimental: Option<&Path>) -> Option<ProtonPick> {
     // `max_by_key` keeps the last of equals.
-    let best = ge.iter().rev().filter_map(|(p, name)| Some((ge_version(name)?, p, name))).max_by_key(|(v, ..)| *v);
+    let best = ge.iter().rev().filter_map(|(p, name)| Some((ge_version(name)?, p, name))).filter(|(v, ..)| !GE_WITHDRAWN.contains(v)).max_by_key(|(v, ..)| *v);
     let pick = |p: &Path, name: String, old: bool| ProtonPick { path: p.to_path_buf(), name, old };
     match (best, experimental) {
         (Some((v, p, name)), _) if v >= GE_MINIMUM => Some(pick(p, name.clone(), false)),
@@ -137,10 +190,30 @@ pub fn steam_roots(env: Lookup) -> Vec<PathBuf> {
     if let Some(h) = home(env) {
         out.push(h.join(".local/share/Steam"));
         out.push(h.join(".steam/root"));
+        out.push(h.join(".steam/steam"));
         out.push(h.join(".var/app/com.valvesoftware.Steam/.local/share/Steam"));
+        out.push(h.join(".var/app/com.valvesoftware.Steam/data/Steam"));
         out.push(h.join("snap/steam/common/.local/share/Steam"));
+        out.push(h.join("snap/steam/common/.steam/steam"));
     }
     out.push(PathBuf::from("/usr/share/steam"));
+    out
+}
+
+/// How Steam is installed for this user, by which of its folders are `there`.
+pub fn steam_kinds(env: Lookup, there: &dyn Fn(&Path) -> bool) -> Vec<&'static str> {
+    let mut out = Vec::new();
+    for root in steam_roots(env) {
+        let kind = match root.to_string_lossy() {
+            r if r.contains(".var/app/") => "flatpak",
+            r if r.contains("snap/steam/common") => "snap",
+            r if r.starts_with("/usr/") => continue,
+            _ => "native",
+        };
+        if !out.contains(&kind) && there(&root) {
+            out.push(kind);
+        }
+    }
     out
 }
 
@@ -227,6 +300,23 @@ pub fn descriptor_heap(choice: Option<bool>, turned_off: bool, env: Lookup) -> O
         None => own.or_else(|| turned_off.then(|| "1".into())),
     };
     value.map(|v| (HEAP.into(), v))
+}
+
+const DRS: &str = "DXVK_NVAPI_DRS_SETTINGS";
+/// Read by the engine's start (`nvprofile.rs`): its question about the driver's profile is answered.
+pub const SKIP_HEAP_QUESTION: &str = "SUSPECT_SKIP_NV_PROFILE_PROMPT";
+
+/// What an engine after 2.0.0-beta is told about NVIDIA's shader heap, which it asks the driver's profile for: under
+/// Proton that answer is dxvk-nvapi's, from this list, and there is no profile to write. With `PROTON_DLSS_UPGRADE`
+/// the list is left to Proton, which only fills it while it is empty.
+pub fn heap_answer(env: Lookup) -> Vec<(String, String)> {
+    let mut out = vec![(SKIP_HEAP_QUESTION.to_string(), "1".to_string())];
+    if env("PROTON_DLSS_UPGRADE").is_none_or(|v| v.is_empty() || v == "0") {
+        let given = env(DRS).unwrap_or_default();
+        let others = given.split(',').filter(|s| !s.trim().is_empty() && !s.split('=').next().unwrap_or_default().trim().eq_ignore_ascii_case("0x001abc0f"));
+        out.push((DRS.into(), others.chain(["0x001ABC0F=0x80000000"]).collect::<Vec<_>>().join(",")));
+    }
+    out
 }
 
 /// Whether a vkd3d-proton library (`d3d12core.dll`) reads the variable: GE-Proton's does, since 11-19 turns the extension off on NVIDIA's driver.
@@ -392,10 +482,11 @@ pub fn program_name(argv0: &str) -> String {
     argv0.rsplit(['/', '\\']).next().unwrap_or_default().to_ascii_lowercase()
 }
 
-/// The engines preparing among `procs` (pid, arguments): Proton's own programs name the engine
-/// in their arguments, the engine alone has it as its program.
+/// The engines making shaders among `procs` (pid, arguments), in a preparation or behind the game's loading
+/// screen: Proton's own programs name the engine in their arguments, the engine alone has it as its program.
 pub fn prepare_pids(procs: &[(u32, Vec<String>)], exe: &str) -> Vec<u32> {
-    procs.iter().filter(|(_, argv)| argv.first().is_some_and(|a| program_name(a) == exe) && argv.get(1).is_some_and(|a| a == "prepare")).map(|(pid, _)| *pid).collect()
+    let making = |argv: &[String]| argv.first().is_some_and(|a| program_name(a) == exe) && argv.get(1).is_some_and(|a| a == "prepare" || a == "run");
+    procs.iter().filter(|(_, argv)| making(argv)).map(|(pid, _)| *pid).collect()
 }
 
 /// `PPid` of `/proc/<pid>/status`.
@@ -770,12 +861,91 @@ mod tests {
         let want = [
             "/home/a/.local/share/Steam",
             "/home/a/.steam/root",
+            "/home/a/.steam/steam",
             "/home/a/.var/app/com.valvesoftware.Steam/.local/share/Steam",
+            "/home/a/.var/app/com.valvesoftware.Steam/data/Steam",
             "/home/a/snap/steam/common/.local/share/Steam",
+            "/home/a/snap/steam/common/.steam/steam",
             "/usr/share/steam",
         ]
         .map(PathBuf::from);
         assert_eq!(steam_roots(&env_of(&[("HOME", "/home/a")])), want);
+    }
+
+    #[test]
+    fn should_say_how_steam_is_installed() {
+        let env = env_of(&[("HOME", "/home/a")]);
+        let kinds = |there: &[&str]| steam_kinds(&env, &|p| there.iter().any(|t| p == Path::new(t)));
+        assert_eq!(kinds(&["/home/a/.local/share/Steam", "/home/a/.steam/root", "/usr/share/steam"]), ["native"]);
+        assert_eq!(kinds(&["/home/a/.steam/steam", "/home/a/.var/app/com.valvesoftware.Steam/data/Steam"]), ["native", "flatpak"]);
+        assert_eq!(kinds(&["/home/a/snap/steam/common/.local/share/Steam"]), ["snap"]);
+        assert!(kinds(&["/usr/share/steam"]).is_empty(), "a package's tools are not Steam");
+    }
+
+    fn tools_of(tools: &[(&str, &str)]) -> Vec<(PathBuf, Option<String>)> {
+        tools.iter().map(|(p, v)| (PathBuf::from(p), (!v.is_empty()).then(|| v.to_string()))).collect()
+    }
+
+    #[test]
+    fn should_take_cachyos_own_proton_where_there_is_no_better_one() {
+        let name = |tools: &[(&str, &str)], experimental: Option<&str>| pick_proton(&tools_of(tools), experimental.map(Path::new)).map(|p| (p.name, p.old));
+        let s = |n: &str, old: bool| Some((n.to_string(), old));
+        let slr = ("/usr/share/steam/compatibilitytools.d/proton-cachyos-slr", "1797999999 proton-cachyos-11.0-20261218-slr\n");
+        let native = ("/usr/share/steam/compatibilitytools.d/proton-cachyos-native", "1797999999 proton-cachyos-11.0-20261218-native\n");
+        // A PC as CachyOS' gaming packages leave it.
+        assert_eq!(name(&[native, slr], None), s("proton-cachyos-slr", false));
+        assert_eq!(name(&[native], None), None, "made for the system's libraries, not for the container");
+        assert_eq!(name(&[("/a/proton-cachyos", ""), slr], None), s("proton-cachyos-slr", false));
+        assert_eq!(name(&[("/a/proton-cachyos", ""), ("/b/proton-cachyos", "")], None).unwrap().0, "proton-cachyos");
+        assert_eq!(pick_proton(&tools_of(&[("/a/proton-cachyos", ""), ("/b/proton-cachyos", "")]), None).unwrap().path, PathBuf::from("/a/proton-cachyos"), "the first of equals");
+        // GE-Proton and Proton Experimental come first, an old GE-Proton after it.
+        assert_eq!(name(&[slr, ("/s/GE-Proton11-19", "")], None), s("GE-Proton11-19", false));
+        assert_eq!(name(&[slr], Some("/s/Proton - Experimental")), s("Proton - Experimental", false));
+        assert_eq!(name(&[slr, ("/s/GE-Proton10-30", "")], None), s("proton-cachyos-slr", false));
+        assert_eq!(name(&[("/s/GE-Proton10-30", ""), ("/s/proton-cachyos-10.0-20250714-slr", "")], None), s("GE-Proton10-30", true));
+        assert_eq!(name(&[], None), None);
+    }
+
+    #[test]
+    fn should_rank_cachyos_protons_by_folder_and_version_file() {
+        assert_eq!(cachyos_rank("proton-cachyos-slr", None), Some(2));
+        assert_eq!(cachyos_rank("proton-cachyos-11.0-20261218-slr-x86_64_v3", None), Some(2));
+        assert_eq!(cachyos_rank("Proton-CachyOS Latest", Some("1 proton-cachyos-11.0-20261218-slr")), Some(2));
+        assert_eq!(cachyos_rank("proton-cachyos", Some("1 proton-cachyos-11.0-20261218")), Some(1));
+        assert_eq!(cachyos_rank("proton-cachyos-slr", Some("1 proton-cachyos-10.0-20261218-slr")), None, "before Proton 11");
+        for other in ["proton-cachyos-native", "GE-Proton11-19", "Proton - Experimental", "proton-tkg", ""] {
+            assert_eq!(cachyos_rank(other, None), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn should_never_choose_a_ge_proton_its_author_withdrew() {
+        let name = |ge: &[&str], experimental: Option<&Path>| choose_proton(&ge_of(ge), experimental).map(|p| p.name);
+        assert_eq!(name(&["/s/GE-Proton11-16", "/s/GE-Proton11-18-x86_64"], None).as_deref(), Some("GE-Proton11-16"));
+        assert_eq!(name(&["/s/GE-Proton11-18"], None), None, "better none than one that does not work");
+        assert_eq!(name(&["/s/GE-Proton11-18"], Some(Path::new("/s/Proton - Experimental"))).as_deref(), Some("Proton - Experimental"));
+    }
+
+    #[test]
+    fn should_name_a_proton_in_a_report_without_the_players_folder() {
+        assert_eq!(proton_label("GE-Proton11-19-x86_64", Some("1797275376 GE-Proton11-19\n")), "GE-Proton11-19");
+        assert_eq!(proton_label("GE-Proton11-19-of-maria", None), "GE-Proton11-19");
+        assert_eq!(proton_label("maria", Some("1797275376 GE-Proton11-19")), "GE-Proton11-19");
+        assert_eq!(proton_label("proton-cachyos-slr", Some("1 proton-cachyos-11.0-20261218-slr")), "proton-cachyos-11.0-20261218-slr");
+        assert_eq!((proton_label("proton-cachyos-slr", None).as_str(), proton_label("Proton - Experimental", Some("1 experimental-11.0")).as_str()), ("proton-cachyos", "Proton - Experimental"));
+        assert_eq!(proton_label("maria", Some("1 maria's own")), "custom");
+    }
+
+    #[test]
+    fn should_answer_the_engines_question_about_the_shader_heap() {
+        let of = |pairs: &[(&str, &str)]| heap_answer(&env_of(pairs)).into_iter().collect::<BTreeMap<_, _>>();
+        let plain = of(&[]);
+        assert_eq!((plain[SKIP_HEAP_QUESTION].as_str(), plain["DXVK_NVAPI_DRS_SETTINGS"].as_str()), ("1", "0x001ABC0F=0x80000000"));
+        let kept = of(&[("DXVK_NVAPI_DRS_SETTINGS", "0x10E41DF3=0x00FFFFFF, 0x001abc0f = 0x1,,NGX_X=on")]);
+        assert_eq!(kept["DXVK_NVAPI_DRS_SETTINGS"], "0x10E41DF3=0x00FFFFFF,NGX_X=on,0x001ABC0F=0x80000000", "the others stay and ours counts");
+        let upgrade = of(&[("PROTON_DLSS_UPGRADE", "1"), ("DXVK_NVAPI_DRS_SETTINGS", "a=b")]);
+        assert_eq!(upgrade.keys().map(String::as_str).collect::<Vec<_>>(), [SKIP_HEAP_QUESTION], "Proton fills the list");
+        assert!(of(&[("PROTON_DLSS_UPGRADE", "0")]).contains_key("DXVK_NVAPI_DRS_SETTINGS"));
     }
 
     #[test]

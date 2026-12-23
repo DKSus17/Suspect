@@ -105,17 +105,23 @@ static FPS: AtomicUsize = AtomicUsize::new(0);
 static RT: AtomicUsize = AtomicUsize::new(0);
 /// The draw distance scale's bits (0: none).
 static SCALE: AtomicU64 = AtomicU64::new(0);
+/// The draw distance tried now in place of the option's, its bits (0: none).
+static TRIAL: AtomicU64 = AtomicU64::new(0);
 /// The scale changed while the title runs: [`super::asking`] gives the title its fields again.
 static CHANGED: AtomicBool = AtomicBool::new(false);
 /// Every value given to a field, so that one read back from the title's block is not taken for the title's.
 static GIVEN: Mutex<Vec<(&'static str, f32)>> = Mutex::new(Vec::new());
 
 fn wants() -> Wants {
-    let scale = SCALE.load(Ordering::Acquire);
+    let scale = match TRIAL.load(Ordering::Acquire) {
+        0 => SCALE.load(Ordering::Acquire),
+        trial => trial,
+    };
     Wants {
         fps: FPS.load(Ordering::Relaxed),
         rt: RT.load(Ordering::Relaxed),
-        scale: (scale != 0).then(|| f64::from_bits(scale)),
+        // (100% tried is no scale, and not no trial.)
+        scale: (scale != 0).then(|| f64::from_bits(scale)).filter(|&scale| scale != 1.0),
     }
 }
 
@@ -161,7 +167,22 @@ pub(super) fn give(key: &'static str, value: f64) {
     }
 }
 
-pub(super) fn changed() -> bool {
+/// Tries a draw distance over the option's, which stays as it is; `None` gives it back. The title has it from its
+/// next frame, when [`changed`] is false again.
+pub(crate) fn try_draw_scale(scale: Option<f64>) {
+    let bits = scale.map_or(0, f64::to_bits);
+    if TRIAL.swap(bits, Ordering::AcqRel) != bits {
+        CHANGED.store(true, Ordering::Release);
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn tried() -> Option<f64> {
+    Some(TRIAL.load(Ordering::Acquire)).filter(|&bits| bits != 0).map(f64::from_bits)
+}
+
+/// Whether the title has yet to take the scale.
+pub(crate) fn changed() -> bool {
     CHANGED.load(Ordering::Acquire)
 }
 
@@ -190,7 +211,7 @@ pub(super) fn scale_text() -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use suspect_game::settings::{BLOCK_SIZE, SETTINGS, Target};
 
     use super::super::{Opt, State, applying, asking, file, get, put, state, store};
@@ -362,6 +383,32 @@ mod tests {
             // SAFETY: as above.
             assert!((unsafe { get(next.as_ptr(), target(GRASS)) }.unwrap() - grass).abs() < 1e-6, "{word}");
         }
+
+        // A distance tried over the option's, which never changes; then the option's again.
+        let given = || {
+            // SAFETY: as above.
+            unsafe { asking(at) };
+            assert!(!changed(), "the title has it");
+            // SAFETY: the copy the manager took, BLOCK_SIZE bytes.
+            TAKEN.lock().unwrap().take().map(|taken| [LOD, GRASS].map(|key| unsafe { get(taken.as_ptr(), target(key)) }.unwrap() as f32))
+        };
+        assert!(own::set("draw_scale", "60%"));
+        assert_eq!(given(), Some([0.6, 0.6]));
+        for (tried, expected) in [(Some(0.5), [0.5, 0.5]), (Some(1.0), [1.0, 1.0]), (None, [0.6, 0.6])] {
+            try_draw_scale(tried);
+            assert!(changed());
+            assert_eq!((given(), own::get("draw_scale")), (Some(expected), "60%"), "{tried:?}");
+            try_draw_scale(tried);
+            assert_eq!(given(), None, "tried once");
+        }
+        assert!(super::super::draw_scale_counts());
+        for key in DRAW_FIELDS {
+            let mut state = state();
+            let o = state.as_mut().unwrap().opts.iter_mut().find(|o| o.def.key == key).unwrap();
+            (o.wanted, o.running) = (Some(0), Some(0));
+            drop(state);
+            assert_eq!(super::super::draw_scale_counts(), key != SMALL_CULL, "with {key} set by hand too");
+        }
     }
 
     static TAKEN: Mutex<Option<Vec<u8>>> = Mutex::new(None);
@@ -373,7 +420,7 @@ mod tests {
         1
     }
 
-    static TEST_MANAGER: suspect_game::hooks::SettingsManager = {
+    pub(in crate::settings) static TEST_MANAGER: suspect_game::hooks::SettingsManager = {
         const NEVER: suspect_game::hooks::Function = suspect_game::hooks::Function { rva: 0, entry: &[], rip_relative: &[] };
         suspect_game::hooks::SettingsManager {
             apply: NEVER,

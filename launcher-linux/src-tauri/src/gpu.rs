@@ -192,6 +192,9 @@ pub struct Pc {
     pub free_ram_mb: u64,
     pub commit_free_mb: u64,
     pub windows: String,
+    /// Linux: what NVIDIA's driver answers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub linux: Option<crate::doctor::Driver>,
 }
 
 /// The card this edition runs on: NVIDIA's, with the most memory of its own.

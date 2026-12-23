@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Starts the engine: the installed versions, the environment and arguments of a start (the same
 //! for a preparation, because the switches are part of what a prepared pipeline is known by), the
-//! preparation with its progress, the run itself and what is noted when it ends.
+//! preparation with its progress, the run itself and what is noted when it ends. An engine after
+//! 2.0.0-beta is started another way (`toml_start.rs`).
 //!
 //! The engine keeps its `SUSPECT_*` names (it is a modified VIctory Bogdy and follows its source);
 //! none is taken from the PC's own environment, where another edition may have left some.
 
 use crate::gpu::Pc;
 use crate::home::{self, Config, Home, ENGINE_EXE, GAME_EXE};
+use crate::toml_start::{self, takes_toml};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -37,18 +39,31 @@ pub struct Installed {
     pub missing: Vec<String>,
 }
 
-const NEEDED: [&str; 3] = ["SDL3.dll", "D3D12\\D3D12Core.dll", "shader-replace"];
+const NEEDED: [&str; 2] = ["SDL3.dll", "D3D12\\D3D12Core.dll"];
+/// Only the engines started with variables: a later one has its shaders inside.
+const NEEDED_BEFORE: &str = "shader-replace";
 const VISUAL_C: [&str; 3] = ["msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll"];
 
-pub fn missing(dir: &Path) -> Vec<String> {
+pub fn missing(dir: &Path, version: &str) -> Vec<String> {
     let system = std::env::var_os("SystemRoot").map(|r| PathBuf::from(r).join("System32"));
     let here = |n: &str| n.split('\\').fold(dir.to_path_buf(), |p, part| p.join(part)).exists();
     NEEDED
         .iter()
+        .chain((!takes_toml(version)).then_some(&NEEDED_BEFORE))
         .filter(|n| !here(n))
         .chain(VISUAL_C.iter().filter(|_| cfg!(windows)).filter(|n| !here(n) && !system.as_ref().is_some_and(|s| s.join(n).is_file())))
         .map(|n| (*n).to_string())
         .collect()
+}
+
+/// The note of a version's folder, with its version from the folder's name when the note lacks it.
+pub fn noted(dir: &Path) -> Installed {
+    let mut i: Installed = std::fs::read(dir.join(NOTE)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    i.tag = dir.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    if i.version.is_empty() {
+        i.version = i.tag.trim_start_matches('v').to_string();
+    }
+    i
 }
 
 /// A version folder's name is its tag: letters, digits, dots and dashes only.
@@ -75,12 +90,8 @@ pub fn installed(home: &Home) -> Vec<Installed> {
             if !tag_ok(&tag) || !dir.join(ENGINE_EXE).is_file() {
                 return None;
             }
-            let mut i: Installed = std::fs::read(dir.join(NOTE)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-            if i.version.is_empty() {
-                i.version = tag.trim_start_matches('v').to_string();
-            }
-            i.tag = tag;
-            i.missing = missing(&dir);
+            let mut i = noted(&dir);
+            i.missing = missing(&dir, &i.version);
             Some(i)
         })
         .collect();
@@ -350,6 +361,13 @@ pub struct Start {
     pub runtime: String,
     /// The NVIDIA driver on Linux, empty on Windows: vkd3d-proton keeps pipelines per driver.
     pub driver: String,
+    /// An engine with a settings file of its own ([`takes_toml`]): it is not prepared.
+    pub toml: bool,
+    /// The settings file such an engine is given, and what goes in it when it is this run's alone.
+    pub config: PathBuf,
+    pub config_text: Option<String>,
+    /// Where such an engine says how far it is.
+    pub progress: PathBuf,
 }
 
 impl Start {
@@ -446,6 +464,9 @@ pub fn plan(home: &Home, cfg: &Config, pc: &Pc, extra: &Extra) -> Result<Start, 
     }
     if !cfg.game_ok() {
         return Err("no_game".into());
+    }
+    if takes_toml(&version.version) {
+        return Ok(toml_start::plan(home, cfg, pc, extra, version));
     }
     let root = home.versions().join(&version.tag);
     let cache = extra.cache.clone().unwrap_or_else(|| home.cache());
@@ -582,7 +603,7 @@ pub fn plan(home: &Home, cfg: &Config, pc: &Pc, extra: &Extra) -> Result<Start, 
         args.push("-skipToIIS".into());
     }
     let former_names = !names_switches_suspect(&version.version);
-    Ok(Start { exe: root.join(ENGINE_EXE), root, tag: version.tag, exe_sha256: version.exe_sha256, console, picture: shown, env, args, cache, settings, former_names, runtime: String::new(), driver: String::new() })
+    Ok(Start { exe: root.join(ENGINE_EXE), root, tag: version.tag, exe_sha256: version.exe_sha256, console, picture: shown, env, args, cache, settings, former_names, ..Start::default() })
 }
 
 /// The first start's game settings (the version's `default-settings.ini`), never over a file that is there.
@@ -635,9 +656,14 @@ pub fn busy() -> bool {
     BUSY.load(Ordering::SeqCst)
 }
 
-/// Ends a preparation (never the game).
+/// Ends a preparation, or an engine that makes its shaders behind its loading screen (never the game).
 pub fn cancel() {
     CANCEL.store(true, Ordering::SeqCst);
+}
+
+/// Whether the player asked for it since the last look.
+pub fn cancelled() -> bool {
+    CANCEL.swap(false, Ordering::SeqCst)
 }
 
 /// The names of the running programs, lower case.
@@ -875,8 +901,9 @@ pub fn unmark(cache: &Path, keys: &[String]) -> Result<(), String> {
     home::write_atomic(&cache.join(MARKS), serde_json::to_string(&m).map_err(|e| e.to_string())?.as_bytes())
 }
 
+/// Whether the game can start with no preparation before it.
 pub fn prepared(start: &Start) -> bool {
-    marks(&start.cache).contains_key(&prepare_key(start))
+    start.toml || marks(&start.cache).contains_key(&prepare_key(start))
 }
 
 /// Notes the pipeline folder a run used, by the engine's log (`pipelines.rs`).
@@ -888,6 +915,9 @@ fn note_host(start: &Start, log: &Path) {
 
 /// Makes the shaders and pipelines before the game. Blocking; `say` gets the progress.
 pub fn prepare(home: &Home, start: &Start, say: &dyn Fn(Progress)) -> Result<(), String> {
+    if start.toml {
+        return Ok(());
+    }
     let _busy = Busy::take()?;
     let done = prepare_inner(home, start, say);
     crate::pipelines::remove_stale(&start.cache, home::now());
@@ -928,7 +958,7 @@ fn prepare_inner(home: &Home, start: &Start, say: &dyn Fn(Progress)) -> Result<(
             let eta_s = (total > done && done > first && spent > 5.0).then(|| (spent / (done - first) as f64 * (total - done) as f64) as u64);
             say(Progress { state: "preparing", stage, done, total, eta_s, message: String::new() });
         }
-        if CANCEL.swap(false, Ordering::SeqCst) {
+        if cancelled() {
             #[cfg(target_os = "linux")]
             crate::linux::stop_prepare(&mut child);
             let _ = child.kill();
@@ -970,7 +1000,7 @@ fn new_lines(path: &Path, read: &mut u64) -> Vec<String> {
 }
 
 const DRED_NEXT: &str = "gpu-hang-dred-next.txt";
-const HANG_MARKS: [&str; 3] = ["host GPU device removed", "DXGI_ERROR_DEVICE_HUNG", "stall: no frame begun"];
+const HANG_MARKS: [&str; 4] = ["host GPU device removed", "DXGI_ERROR_DEVICE_HUNG", "0x887A0006", "stall: no frame begun"];
 /// Ctrl+C or the console closed: the player ended it.
 const CLOSED: u32 = 0xC000_013A;
 
@@ -995,7 +1025,9 @@ pub fn play(home: &Home, cfg: &Config, pc: &Pc, start: &Start, say: &dyn Fn(Prog
     crate::sessions::prune_logs(home);
     let saves = crate::saves::places(&home.root);
     crate::saves::backup_before_version(&saves, &start.tag, home::now())?;
-    first_settings(home, &start.root, pc)?;
+    CANCEL.store(false, Ordering::SeqCst);
+    // Kept to the end of the run: what a run has for itself alone goes with it.
+    let _run = if start.toml { Some(toml_start::before(home, start)?) } else { first_settings(home, &start.root, pc).map(|()| None)? };
     if !prepared(start) {
         match prepare_inner(home, start, say) {
             Ok(()) => {}
@@ -1020,18 +1052,26 @@ pub fn play(home: &Home, cfg: &Config, pc: &Pc, start: &Start, say: &dyn Fn(Prog
     home::write_atomic(&with_end(&log, ".launch.json"), launch_note(start).to_string().as_bytes())?;
     let started = home::now();
     let mut child = spawn(start, &start.args, &log, &more)?;
-    say(Progress { state: "running", ..Progress::default() });
-    let status = child.wait().map_err(|e| e.to_string())?;
+    let ended = if start.toml {
+        toml_start::wait(&mut child, start, say)
+    } else {
+        say(Progress { state: "running", ..Progress::default() });
+        child.wait().map_err(|e| e.to_string())
+    };
+    #[cfg(target_os = "linux")]
+    crate::linux::drop_engine_lines(&stderr_log(&log));
+    let status = ended?;
     let code = status.code().unwrap_or(-1) as u32;
     let note = serde_json::json!({ "ExitCode": code as i32, "ExitCodeHex": format!("0x{code:08X}"), "Ended": home::now() });
     let _ = home::write_atomic(&with_end(&log, ".exit.json"), note.to_string().as_bytes());
     if code != 0 && code != CLOSED && hung(&log) {
         let _ = std::fs::write(&marker, log.file_name().unwrap_or_default().to_string_lossy().as_bytes());
     }
-    note_host(start, &log);
-    #[cfg(target_os = "linux")]
-    crate::linux::drop_engine_lines(&stderr_log(&log));
-    crate::pipelines::remove_stale(&start.cache, home::now());
+    // A later engine looks after its own cache.
+    if !start.toml {
+        note_host(start, &log);
+        crate::pipelines::remove_stale(&start.cache, home::now());
+    }
     Ok(Ended { log, code, frames: frames.filter(|f| f.is_file()), dred, started })
 }
 
@@ -1225,12 +1265,17 @@ mod tests {
         std::fs::create_dir_all(dir.join("shader-replace")).unwrap();
         std::fs::write(dir.join("SDL3.dll"), "x").unwrap();
         std::fs::write(dir.join("D3D12").join("D3D12Core.dll"), "x").unwrap();
-        assert!(missing(&dir).iter().all(|n| !NEEDED.contains(&n.as_str())), "{:?}", missing(&dir));
+        // What Visual C++ the PC has is not looked at here.
+        let missing = |version: &str| missing(&dir, version).into_iter().filter(|n| !VISUAL_C.contains(&n.as_str())).collect::<Vec<_>>();
+        assert!(missing("1.1.0").is_empty() && missing("2.1.0").is_empty());
         if cfg!(not(windows)) {
-            assert!(missing(&dir).is_empty(), "Proton brings its own Visual C++ runtime");
+            assert!(super::missing(&dir, "1.1.0").is_empty(), "Proton brings its own Visual C++ runtime");
         }
+        std::fs::remove_dir(dir.join("shader-replace")).unwrap();
+        assert_eq!(missing("1.1.0"), ["shader-replace"]);
+        assert!(missing("2.1.0").is_empty(), "a later engine has its shaders inside");
         std::fs::remove_file(dir.join("D3D12").join("D3D12Core.dll")).unwrap();
-        assert!(missing(&dir).contains(&r"D3D12\D3D12Core.dll".to_string()));
+        assert_eq!(missing("2.1.0"), [r"D3D12\D3D12Core.dll"]);
     }
 
     #[cfg(target_os = "linux")]
@@ -1335,8 +1380,9 @@ mod tests {
             (12, w(&[r"Z:\v\victory-suspect.exe", "prepare"])),
             (13, w(&[r"Z:\v\VICTORY-SUSPECT.EXE", "run", r"Z:\g\game_scarlett_master.exe"])),
             (14, w(&[r"Z:\b\victory-amd.exe", "prepare"])),
+            (15, w(&[r"Z:\v\victory-suspect.exe", "nvprofile", "--check"])),
         ];
-        assert_eq!(prepare_pids(&procs, ENGINE_EXE), [12]);
+        assert_eq!(prepare_pids(&procs, ENGINE_EXE), [12, 13]);
         assert_eq!(running_of(&w(&["python3", "start.exe"])), "");
         assert_eq!(running_of(&w(&["victory-amd.exe"])), "other");
         assert_eq!(running_of(&w(&["victory-amd.exe", ENGINE_EXE])), "suspect");

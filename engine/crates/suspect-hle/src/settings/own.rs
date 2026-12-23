@@ -14,6 +14,7 @@ use suspect_settings_core::registry::When;
 use suspect_settings_core::toml::UnifiedDoc;
 
 use super::unified_config::{self, UnifiedValue};
+use crate::speakers;
 
 type Listener = fn(&'static OwnDef, &'static str);
 
@@ -49,7 +50,9 @@ fn read(doc: &UnifiedDoc, var: impl Fn(&str) -> Option<String>) -> Values {
 
 /// Whether what reads the option's variable takes `text`, which is none of the option's words.
 fn reader_takes(def: &OwnDef, text: &str) -> bool {
-    def.takes_number(text) || (def.key == "vram_zones" && suspect_gpu::vramzones::Lines::parse(text).is_some())
+    def.takes_number(text)
+        || (def.key == "vram_zones" && suspect_gpu::vramzones::Lines::parse(text).is_some())
+        || (def.key == speakers::KEY && speakers::Asked::parse(text).is_some())
 }
 
 /// Takes the options from the settings file, before any thread reads them. Gives back the variables that the
@@ -149,13 +152,29 @@ pub fn set_saved(key: &str, text: &str) -> std::io::Result<bool> {
         }
     }
     if def.when == When::Live {
-        let listeners: Vec<Listener> = lock(&LISTENERS).iter().filter(|(of, _)| *of == def.key).map(|&(_, f)| f).collect();
-        for listener in listeners {
-            listener(def, word);
-        }
+        tell(def, word);
     }
     save(def, word)?;
     Ok(true)
+}
+
+fn tell(def: &'static OwnDef, word: &'static str) {
+    let listeners: Vec<Listener> = lock(&LISTENERS).iter().filter(|(of, _)| *of == def.key).map(|&(_, f)| f).collect();
+    for listener in listeners {
+        listener(def, word);
+    }
+}
+
+/// Has what follows a live option go by `text`, to try it, or by the option's own word again (`None`). The option keeps
+/// that word: a tried one is neither held nor saved. `false` where the option does not take it.
+pub fn try_word(key: &str, text: Option<&str>) -> bool {
+    let def = def_of(key);
+    if def.when != When::Live || locked(key) {
+        return false;
+    }
+    let Some(word) = text.map_or_else(|| Some(word_of(def)), |text| def.word(text)) else { return false };
+    tell(def, word);
+    true
 }
 
 fn save(def: &'static OwnDef, word: &'static str) -> std::io::Result<()> {
@@ -291,6 +310,9 @@ mod tests {
             unified_config::flush_unified_writes_sync().expect("flushed");
             UnifiedDoc::parse(&std::fs::read_to_string(&path).unwrap())
         };
+        // The place where Neural Rendering works: nothing is said of it unless the player chose the other one.
+        assert_eq!(start(&UnifiedDoc::parse("[suspect]\nneural_rendering_place = \"picture\"\n")), [("SUSPECT_DLSS_NR_PLACE", "picture")]);
+        assert_eq!(start(&UnifiedDoc::parse("[suspect]\nneural_rendering_place = \"light\"\n")), []);
         assert!(start(&saved()).contains(&("SUSPECT_RT_PRESET", "off")));
         assert_eq!((get(PICTURE_MODE), get("ray_tracing")), ("custom", "off"));
 

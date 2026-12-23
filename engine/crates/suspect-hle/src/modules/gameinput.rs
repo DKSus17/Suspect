@@ -688,13 +688,38 @@ fn bug_bundle_key(mut keys: Vec<KeyState>) -> Vec<KeyState> {
 }
 
 /// The performance monitor's key, F9 unless the player chose another
-/// (`suspect_gpu::overlay::perf`). The title is not given the key.
+/// (`suspect_gpu::overlay::perf`). The title is not given the key; the menu
+/// is while it waits for one, to say that this one is taken.
 fn perf_key(mut keys: Vec<KeyState>) -> Vec<KeyState> {
     let key = suspect_gpu::overlay::perf::key_code();
     let held = keys.iter().any(|k| k.virtual_key == key);
     suspect_gpu::overlay::perf::key(held);
-    keys.retain(|k| k.virtual_key != key);
+    if !crate::settings::menu::capturing() {
+        keys.retain(|k| k.virtual_key != key);
+    }
     keys
+}
+
+/// The key that goes from one side of a comparison to the other
+/// (`settings::menu`), F3 unless the player chose another or none. Who is
+/// given the key is as with the monitor's.
+fn compare_key(mut keys: Vec<KeyState>) -> Vec<KeyState> {
+    let key = crate::settings::monitor::compare_key();
+    if key == 0 {
+        return keys;
+    }
+    crate::settings::menu::compare_key(keys.iter().any(|k| k.virtual_key == key));
+    if !crate::settings::menu::capturing() {
+        keys.retain(|k| k.virtual_key != key);
+    }
+    keys
+}
+
+/// What the menu's poll gets of `held` once the two keys above were looked at.
+#[cfg(test)]
+pub(crate) fn after_own_keys(held: &[u8]) -> Vec<u8> {
+    let keys = held.iter().map(|&virtual_key| KeyState { virtual_key, ..KeyState::default() }).collect();
+    compare_key(perf_key(keys)).iter().map(|key| key.virtual_key).collect()
 }
 
 /// Diagnostics: F7 captures the next frame with its targets
@@ -1093,7 +1118,7 @@ impl Hub {
         };
         #[cfg(feature = "diagnostics")]
         let keys = record_keys(keys);
-        let keys = perf_key(keys);
+        let keys = compare_key(perf_key(keys));
         let keys = hdr_shot_key(keys);
         let mut keys = bug_bundle_key(keys);
         let raw_pads = pads;

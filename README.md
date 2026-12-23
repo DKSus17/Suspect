@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/media/banner.png" width="100%" alt="VIctory Suspect · NVIDIA Edition"></p>
 
-<p align="center"><strong>VIctory Suspect v2.0.1 · NVIDIA Edition</strong><br>
+<p align="center"><strong>VIctory Suspect v2.1.0 · NVIDIA Edition</strong><br>
 Windows x64 &nbsp; · &nbsp; Game 1.0.2.1 &nbsp; · &nbsp; NVIDIA graphics</p>
 
 <p align="center">
@@ -12,8 +12,8 @@ Windows x64 &nbsp; · &nbsp; Game 1.0.2.1 &nbsp; · &nbsp; NVIDIA graphics</p>
 
 <p align="center"><a href="LEEME.md">Español</a> &nbsp; · &nbsp; <a href="https://dksus17.github.io/Suspect/">Official website</a> &nbsp; · &nbsp; <a href="#get-started">Install</a> &nbsp; · &nbsp; <a href="docs/COMPATIBILITY.md">Compatibility</a> &nbsp; · &nbsp; <a href="docs/GALLERY.md">Gallery</a> &nbsp; · &nbsp; <a href="TEST_RESULTS.md">Test results</a> &nbsp; · &nbsp; <a href="docs/FAQ.md">FAQ</a></p>
 
-<p align="center"><strong><a href="https://github.com/DKSus17/Suspect/releases/download/v2.0.1/VIctory-Suspect-Launcher.exe">Windows launcher</a> &nbsp; · &nbsp; <a href="https://github.com/DKSus17/Suspect/releases/download/v2.0.1/VIctory-Suspect-Engine-2.0.1.zip">Engine v2.0.1 (ZIP)</a></strong><br>
-<a href="https://github.com/DKSus17/Suspect/releases/tag/v2.0.1">Release notes</a> &nbsp; · &nbsp; <a href="https://github.com/DKSus17/Suspect/releases/download/v2.0.1/VIctory-Suspect-v2.0.1-source.zip">Source ZIP</a> &nbsp; · &nbsp; <a href="https://github.com/DKSus17/Suspect/releases/download/v2.0.1/SHA256SUMS.txt">SHA-256</a></p>
+<p align="center"><strong><a href="https://github.com/DKSus17/Suspect/releases/download/v2.1.0/VIctory-Suspect-Launcher.exe">Windows launcher</a> &nbsp; · &nbsp; <a href="https://github.com/DKSus17/Suspect/releases/download/v2.1.0/VIctory-Suspect-Engine-2.1.0.zip">Engine v2.1.0 (ZIP)</a></strong><br>
+<a href="https://github.com/DKSus17/Suspect/releases/tag/v2.1.0">Release notes</a> &nbsp; · &nbsp; <a href="https://github.com/DKSus17/Suspect/releases/download/v2.1.0/VIctory-Suspect-v2.1.0-source.zip">Source ZIP</a> &nbsp; · &nbsp; <a href="https://github.com/DKSus17/Suspect/releases/download/v2.1.0/SHA256SUMS.txt">SHA-256</a></p>
 
 <p align="center">
   <a href="https://discord.gg/fN5pAaDZgJ"><img src="docs/buttons/discord.svg" alt="Discord"></a>
@@ -27,6 +27,24 @@ Windows x64 &nbsp; · &nbsp; Game 1.0.2.1 &nbsp; · &nbsp; NVIDIA graphics</p>
 
 *Launcher preview with sample data. [View the gallery in English and Spanish](docs/GALLERY.md).*
 
+## v2.1.0 · Automatic adjustment, settings codes and saved games
+
+- **Automatic adjustment** — F10 → **Optimize for my PC**. Choose the FPS you want and stand still. The game measures your PC and proposes settings. Nothing is saved until you press **Apply**.
+- **Settings as a short code** — Copy yours, or use another player's, in F10 → **Display** or in the launcher under **Settings → Presets & copies**. You see the changes before you apply them.
+- **Before and after in one picture** — Prepare a change in F10 and press **Compare** in **Benchmark**. Then F3 swaps the two as you play.
+- **Find which option spoils the picture** — F10 → **Image**. The game changes a few options at a time and asks if it looks better.
+- **Saved games** — The launcher makes a copy after each session with something new, in **Library → Saved games**.
+- **Shaders** — The launcher can prepare the shaders needed to reach the game's menu and, if you ask for it, turn the PC off when it ends.
+- **Keys** — **Your keys from 1.x** brings those back. In a minigame, double-tap Alt to keep the mouse on the right stick.
+- **Monitor** — The game opens on the monitor chosen in the launcher.
+- **5.1 and 7.1 sound** — **Sound output → Surround (5.1 / 7.1)** asks the game for the other speakers too. It is off until you choose it. We have not heard it on real speakers yet.
+- **DLSS 5 Neural Rendering (experimental)** — We changed the picture it gets, and there is a second way to try. We have not seen either on an RTX 50 yet. It needs a file from NVIDIA that is not included.
+- **Linux (experimental)** — The [Linux launcher](launcher/linux/README.md) starts the 2.x engines. Nobody has tried it on Linux yet.
+
+Update the launcher, then use **Library → Versions** to install the **v2.1.0** engine and check that it says **In use**. Keep your AppData folder and saves.
+
+Pink squares, flicker at night, and shadows that jump with frame generation may still be there. See [everything that is new and what is not confirmed](docs/v2.1.0/release/notes.md).
+
 ## v2.0.1 · Streamline, HDR and ultrawide
 
 - **Startup** — Fixed a deadlock that could leave the launcher on *Preparing* when Streamline looked for DLSS 5 Neural Rendering files during graphics initialization.
@@ -34,8 +52,6 @@ Windows x64 &nbsp; · &nbsp; Game 1.0.2.1 &nbsp; · &nbsp; NVIDIA graphics</p>
 - **Controller shortcut** — With the game focused and menus closed, press **End** to turn off keyboard and mouse gameplay input. Press it again to restore them. This lasts for the session and leaves your saved controls alone. F6 still controls cursor capture.
 - **Ultrawide** — Match monitor now accepts custom wide resolutions beyond the fixed list. On supported Series X layouts the HUD follows the wide frame by default. You can still select **Centered** in F10. The launcher recognizes 32:10, 48:9 and 64:9 displays.
 - **Linux / Proton** — [Optional NVIDIA profile](https://github.com/DKSus17/Suspect/blob/v2.0.1/launcher/linux/PROTON.md) with a verified SDK importer, shader heap settings, native compiler, HDR and foliage options. Experimental.
-
-Update the launcher, then use **Library → Versions** to install and select the official **v2.0.1** engine. If you tried a local workaround, check which engine says **In use**. Keep your AppData folder and saves.
 
 Choose your picture preset first, then **Match monitor** and **Ultrawide → Auto**. Restart the game. To lower the rendering load, pick a smaller 16:9 size and set **Ultrawide → On**. For several screens, Windows must expose one combined display. Series S can reduce the output size. The engine scales very wide outputs to fit the 16,384-pixel texture limit. Available VRAM can limit practical resolutions.
 
@@ -89,14 +105,14 @@ Software tests cover resolution and HUD calculations through 64:9. We still need
 
 ## Get started
 
-**Upgrading from v1.2.0 or v2.0.0?** Update the launcher first. After it restarts, open **Library → Versions**, install the engine and check that **v2.0.1** is marked **In use**. For a manual install, put the unopened engine ZIP next to the new launcher and choose **Add local ZIP**. Keep the previous engine installed if you want to switch back.
+**Upgrading from v1.2.0, v2.0.0 or v2.0.1?** Update the launcher first. After it restarts, open **Library → Versions**, install the engine and check that **v2.1.0** is marked **In use**. For a manual install, put the unopened engine ZIP next to the new launcher and choose **Add local ZIP**. Keep the previous engine installed if you want to switch back.
 
 1. Open the launcher and choose **Settings → Game folder**. Select the folder containing `game_scarlett_master.exe`.
-2. Choose **Library → Versions → Download engine**. Confirm that 2.0.1 is marked **In use**.
+2. Choose **Library → Versions → Download engine**. Confirm that 2.1.0 is marked **In use**.
 3. For DLSS and Reflex on RTX, import the [NVIDIA Streamline SDK 2.14.16 ZIP](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16) under **Graphics → NVIDIA settings → Advanced settings → NVIDIA’s files**.
 4. Review your profile in **Graphics** and press **Play**. First launch can take **30 minutes or more**.
 
-[Windows installation](docs/v2.0.1/release/README.txt) · [Troubleshooting](docs/TROUBLESHOOTING.md) · [Experimental Linux client 1.x](launcher/linux/README.md)
+[Windows installation](docs/v2.1.0/release/README.txt) · [Troubleshooting](docs/TROUBLESHOOTING.md) · [Experimental Linux client](launcher/linux/README.md)
 
 - Your saves and settings stay. Check your keys in F10 if you had changed them.
 - With frame generation on, shadows and map icons can jump a little.
@@ -130,6 +146,7 @@ For each interval, we took the 95th percentile of the absolute change in frame t
 
 | Version | Release notes and downloads | Source |
 | --- | --- | --- |
+| **v2.1.0** | [Automatic adjustment, settings codes and saved games](https://github.com/DKSus17/Suspect/releases/tag/v2.1.0) | [Browse v2.1.0](https://github.com/DKSus17/Suspect/tree/v2.1.0) |
 | **v2.0.1** | [Streamline, HDR and ultrawide](https://github.com/DKSus17/Suspect/releases/tag/v2.0.1) | [Browse v2.0.1](https://github.com/DKSus17/Suspect/tree/v2.0.1) |
 | **v2.0.0** | [New NVIDIA engine, Beer RR, redesigned launcher and VISE](https://github.com/DKSus17/Suspect/releases/tag/v2.0.0) | [Browse v2.0.0](https://github.com/DKSus17/Suspect/tree/v2.0.0) |
 | v1.2.0 | [Launcher, Real FPS, FSR providers and Discord controls](https://github.com/DKSus17/Suspect/releases/tag/v1.2.0) | [Browse v1.2.0](https://github.com/DKSus17/Suspect/tree/v1.2.0) |
@@ -171,7 +188,7 @@ For each interval, we took the 95th percentile of the absolute change in frame t
 
 ### License and notices
 
-GPL-3.0-or-later · Engine based on larp-more-better v0.8.1 · VISE 0.9.5 by letilav0 (MIT). [Credits and licenses](https://github.com/DKSus17/Suspect/releases/download/v2.0.1/VIctory-Suspect-v2.0.1-licenses.zip) · [Source](https://github.com/DKSus17/Suspect/releases/download/v2.0.1/VIctory-Suspect-v2.0.1-source.zip)
+GPL-3.0-or-later · Engine based on larp-more-better v0.8.1, with later fixes of it and of VODKA v0.9.0 · VISE 0.9.5 by letilav0 (MIT). [Credits and licenses](https://github.com/DKSus17/Suspect/releases/download/v2.1.0/VIctory-Suspect-v2.1.0-licenses.zip) · [Source](https://github.com/DKSus17/Suspect/releases/download/v2.1.0/VIctory-Suspect-v2.1.0-source.zip)
 
 [License](LICENSE) · [Engine notices](engine/NOTICE.md) · [Launcher notices](launcher/NOTICE.md)
 

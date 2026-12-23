@@ -1,0 +1,13 @@
+/* "Prepare now", its question and the countdown before the PC is turned off (prepare.js). */
+.dialog.prep h2 { margin-bottom: 10px; }
+.dialog.prep .note { margin-top: 10px; }
+.prep-picks { display: grid; gap: 10px; margin-top: 18px; }
+.btn.prep-pick { display: grid; justify-items: start; gap: 4px; width: 100%; padding: 12px 16px; text-align: start; white-space: normal; }
+.btn.prep-pick span { color: var(--text2); font-size: .88em; line-height: 1.35; }
+.prep-then { margin-top: 6px; }
+/* Over every other dialog: it is the one that must be seen. */
+.prep-off { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; background: rgba(4, 6, 4, .86); }
+.prep-off .dialog { display: grid; justify-items: center; gap: 14px; text-align: center; padding: 34px; }
+.prep-off .dialog > p:first-child { font-size: clamp(18px, 1.5vw, 28px); }
+.prep-left { font-size: clamp(84px, 9vw, 170px); line-height: 1; color: var(--green); font-variant-numeric: tabular-nums; }
+.btn.prep-stop { justify-content: center; width: 100%; min-height: clamp(64px, 8vh, 96px); margin-top: 8px; font-size: clamp(20px, 1.7vw, 32px); white-space: normal; }

@@ -794,7 +794,8 @@ fn flat(m: [[f32; 4]; 4]) -> [f32; 16] {
 const IDENTITY: [f32; 16] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
 
 /// Tags the frame about to be presented, on `list` (the one that copies it into the back buffer): its depth and
-/// motion vectors, `hudless` (the picture before the interface planes, in `hudless_state`, `size`) and constants.
+/// motion vectors, `hudless` (the picture before the interface planes, in `hudless_state`, `size`; `without_interface`
+/// unless the title drew its interface into it and no copy from before is there) and constants.
 /// Without inputs (no dispatch of the layer's upscaler this frame) generation pauses.
 ///
 /// Returns the depth and motion vector copies tagged: the caller holds them on the list until it has run. Intel's
@@ -808,6 +809,7 @@ pub(crate) fn tag(
     hudless: &ID3D12Resource,
     hudless_state: D3D12_RESOURCE_STATES,
     size: [u32; 2],
+    without_interface: bool,
 ) -> Option<Box<dyn std::any::Any + Send>> {
     let mut running = held();
     let r = running.as_mut()?;
@@ -864,6 +866,9 @@ pub(crate) fn tag(
         resource: res.as_raw(),
         incoming_state: state.0,
     };
+    // Between a picture with the interface and one without it, the interface would be taken for a change of the scene.
+    static WAS_WITHOUT: AtomicBool = AtomicBool::new(false);
+    let other_kind = WAS_WITHOUT.swap(without_interface, Relaxed) != without_interface;
     let rest = crate::dlssfg::XEFG_INPUT_STATE;
     let (view, projection) = input.camera.map_or((IDENTITY, IDENTITY), |(v, p)| (flat(v), flat(p)));
     let constants = FrameConstants {
@@ -871,7 +876,7 @@ pub(crate) fn tag(
         projection,
         jitter: input.jitter,
         motion_scale: input.vectors_scale,
-        reset_history: u32::from(input.reset || !r.enabled),
+        reset_history: u32::from(input.reset || !r.enabled || other_kind),
         frame_render_time: 0.0,
     };
     let raw = list.as_raw();

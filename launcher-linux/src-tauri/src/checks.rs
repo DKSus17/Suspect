@@ -3,13 +3,15 @@
 //! start: the game already runs, there is no NVIDIA card the engine can run on, no engine, or the
 //! game folder lacks a file the game cannot start without. The rest is said and the player decides.
 
+use crate::doctor::{self, Distro, Driver};
 use crate::engine::Installed;
 use crate::gpu::Pc;
 use serde::Serialize;
 use std::path::Path;
 
 pub const LOW_FREE_RAM_MB: u64 = 6 * 1024;
-/// RAM and page file together: the game commits about 9 to 12 GB.
+/// Free RAM and swap. On Windows the game takes about 18 GB of RAM and page file together, but Linux counts memory
+/// when it is used and not when it is asked for: that figure is no limit here, and the one that is was not measured.
 pub const LOW_COMMIT_MB: u64 = 8 * 1024;
 pub const LOW_DISK_GB: u64 = 10;
 /// `data\ttdb\graphics\ttdb_graphics.ttpf` of the game build the engine runs (1.0.2.1).
@@ -25,6 +27,8 @@ pub struct Check {
     pub level: &'static str,
     /// What the text names: a number, or file names.
     pub value: String,
+    /// Linux: the command or the address that puts it right, the same in every language ("": none).
+    pub fix: &'static str,
 }
 
 pub struct Facts<'a> {
@@ -46,21 +50,33 @@ pub struct Facts<'a> {
 /// What a start through Proton needs on Linux.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub struct LinuxFacts {
+    pub distro: Distro,
     pub umu: bool,
     pub proton: Option<crate::platform::ProtonPick>,
     /// Microsoft's shader compiler is kept, checked by its hash.
     pub compiler: bool,
     pub cabextract: bool,
+    /// The launcher can write in its data folder.
+    pub writable: bool,
+    pub driver: Driver,
 }
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn linux_checks(f: &LinuxFacts) -> Vec<Check> {
     let mut out = Vec::new();
-    let mut say = |code, level, value: String| out.push(Check { code, level, value });
+    let mut say = |code, level, value: String| out.push(Check { code, level, value, fix: if level == "ok" { "" } else { doctor::fix(f.distro, code) } });
+    if !f.writable {
+        say("data_folder", "block", String::new());
+    }
+    if let Some((code, level)) = doctor::driver_problem(&f.driver) {
+        say(code, level, String::new());
+    }
     if !f.umu {
         say("umu", "block", String::new());
     }
     match &f.proton {
+        // Only one the player chose or `PROTONPATH` names: it is never found by itself.
+        Some(p) if crate::platform::ge_version(&p.name).is_some_and(|v| crate::platform::GE_WITHDRAWN.contains(&v)) => say("proton_withdrawn", "warn", p.name.clone()),
         Some(p) => say("proton", if p.old { "warn" } else { "ok" }, p.name.clone()),
         None => say("proton", "block", String::new()),
     }
@@ -73,7 +89,7 @@ pub fn linux_checks(f: &LinuxFacts) -> Vec<Check> {
 
 pub fn checks(f: &Facts) -> Vec<Check> {
     let mut out = Vec::new();
-    let mut say = |code, level, value: String| out.push(Check { code, level, value });
+    let mut say = |code, level, value: String| out.push(Check { code, level, value, fix: "" });
     let none = String::new;
     match f.running {
         "suspect" => say("running", "block", none()),
@@ -104,6 +120,8 @@ pub fn checks(f: &Facts) -> Vec<Check> {
     match f.engine {
         None => say("no_engine", "block", none()),
         Some(e) if !e.missing.is_empty() => say("engine_files", "warn", e.missing.join(", ")),
+        // There is nothing to prepare before the start, and "ready" would be wrong on a first one.
+        Some(e) if crate::toml_start::takes_toml(&e.version) => say("own_shaders", "info", none()),
         Some(_) => say(if f.prepared { "prepared" } else { "will_prepare" }, if f.prepared { "ok" } else { "info" }, none()),
     }
     if f.engine.is_some() && f.pc.features.dlss && f.nvidia_missing > 0 {
@@ -148,6 +166,10 @@ mod tests {
         let base = Facts { pc: &good, running: "", game_dir: "", engine: Some(&engine), prepared: false, free_disk_gb: Some(3), nvidia_missing: 10, driver_profile: None, menu: true };
         assert_eq!((level(&base, "folder"), level(&base, "gpu"), level(&base, "disk")), (Some("block"), Some("ok"), Some("warn")));
         assert_eq!((level(&base, "will_prepare"), level(&base, "nvidia_files"), level(&base, "menu")), (Some("info"), Some("info"), Some("info")));
+        let later = Installed { tag: "v2.1.0".into(), version: "2.1.0".into(), ..Installed::default() };
+        let start = Facts { engine: Some(&later), prepared: true, ..base };
+        assert_eq!((level(&start, "own_shaders"), level(&start, "prepared"), level(&start, "will_prepare")), (Some("info"), None, None));
+        let base = Facts { engine: Some(&engine), prepared: false, ..start };
         assert_eq!(level(&Facts { running: "suspect", ..base }, "running"), Some("block"));
         let base = Facts { pc: &none, running: "other", game_dir: "", engine: None, prepared: false, free_disk_gb: None, nvidia_missing: 0, driver_profile: None, menu: false };
         assert_eq!((level(&base, "no_nvidia"), level(&base, "no_engine"), level(&base, "other_running")), (Some("block"), Some("block"), Some("warn")));
@@ -198,11 +220,17 @@ mod tests {
         let ge = ProtonPick { path: "/s/GE-Proton11-19-x86_64".into(), name: "GE-Proton11-19-x86_64".into(), old: false };
         let all = |f: &LinuxFacts| linux_checks(f).into_iter().map(|c| (c.code, c.level, c.value)).collect::<Vec<_>>();
         let s = |v: &str| v.to_string();
-        let good = LinuxFacts { umu: true, proton: Some(ge.clone()), compiler: true, cabextract: false };
+        let driver = Driver { module: Some("620.85.02".into()), open_module: true, card: true, smi: Some(true), vulkan: Some(true) };
+        let good = LinuxFacts { distro: Distro::Arch, umu: true, proton: Some(ge.clone()), compiler: true, cabextract: false, writable: true, driver: driver.clone() };
         assert_eq!(all(&good), [("proton", "ok", s("GE-Proton11-19-x86_64")), ("compiler", "ok", s(""))]);
-        let none = LinuxFacts { umu: false, proton: None, compiler: false, cabextract: false };
-        assert_eq!(all(&none), [("umu", "block", s("")), ("proton", "block", s("")), ("compiler", "info", s("")), ("cabextract", "block", s(""))]);
-        let old = LinuxFacts { proton: Some(ProtonPick { old: true, ..ge }), compiler: false, cabextract: true, ..good };
+        let none = LinuxFacts { distro: Distro::Cachyos, umu: false, proton: None, compiler: false, cabextract: false, writable: false, driver: Driver { vulkan: Some(false), ..driver.clone() } };
+        assert_eq!(all(&none), [("data_folder", "block", s("")), ("no_vulkan", "warn", s("")), ("umu", "block", s("")), ("proton", "block", s("")), ("compiler", "info", s("")), ("cabextract", "block", s(""))]);
+        let fixes: Vec<_> = linux_checks(&none).into_iter().map(|c| c.fix).filter(|f| !f.is_empty()).collect();
+        assert_eq!(fixes, ["sudo pacman -Syu --needed umu-launcher", "sudo pacman -Syu --needed proton-cachyos-slr", "sudo pacman -Syu --needed cabextract"]);
+        assert!(linux_checks(&good).iter().all(|c| c.fix.is_empty()), "nothing to put right");
+        let old = LinuxFacts { proton: Some(ProtonPick { old: true, ..ge.clone() }), compiler: false, cabextract: true, ..good };
         assert_eq!(all(&old), [("proton", "warn", s("GE-Proton11-19-x86_64")), ("compiler", "info", s(""))]);
+        let withdrawn = LinuxFacts { proton: Some(ProtonPick { name: "GE-Proton11-18".into(), ..ge }), compiler: true, ..old };
+        assert_eq!(all(&withdrawn), [("proton_withdrawn", "warn", s("GE-Proton11-18")), ("compiler", "ok", s(""))]);
     }
 }

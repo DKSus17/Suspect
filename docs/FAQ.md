@@ -1,18 +1,26 @@
-**Windows v2.0.1** · [Setup](v2.0.1/release/README.txt) · [Changes](v2.0.1/release/notes.md) · [Español](v2.0.1/release/notas.md)
+**Windows v2.1.0** · [Setup](v2.1.0/release/README.txt) · [Changes](v2.1.0/release/notes.md) · [Español](v2.1.0/release/notas.md)
 
-**Upgrading from v1.2.0?** Update the launcher first. After it restarts, open **Library → Versions**, install the engine and check that **v2.0.1** is marked **In use**. For a manual install, put the unopened engine ZIP next to the new launcher and choose **Add local ZIP**. Keep the previous engine installed if you want to switch back.
+**Upgrading from v1.2.0?** Update the launcher first. After it restarts, open **Library → Versions**, install the engine and check that **v2.1.0** is marked **In use**. For a manual install, put the unopened engine ZIP next to the new launcher and choose **Add local ZIP**. Keep the previous engine installed if you want to switch back.
 
 **First launch can take 30 minutes or more.** Let shader preparation finish. Review custom keybinds in F10. Back up your save before trying mods in story mode.
 
-**Controls in 2.0.1** · Insert or RB + D-pad left opens VISE in story mode. F9 cycles through Compact, Advanced, Developer and hidden. In F10, try **Optimize for my PC**. If shadows or map icons jump, compare with Frame Generation disabled.
+**Controls in 2.1.0** · Insert or RB + D-pad left opens VISE in story mode. F9 cycles through Compact, Advanced, Developer and hidden. In F10, try **Optimize for my PC**. If shadows or map icons jump, compare with Frame Generation disabled.
 
 ### Can I play on a controller without accidental mouse input?
 
 **Controller shortcut** — With the game focused and menus closed, press **End** to turn off keyboard and mouse gameplay input. Press it again to restore them. This lasts for the session and leaves your saved controls alone. F6 still controls cursor capture. Third-party input plugins can read keys independently. If you have forced gamepad-only mode, change that setting before using this shortcut.
 
+### My keys changed after updating from 1.x. How do I get them back?
+
+With 2.1.0, open **Controls** in the launcher with the game closed. **Your keys from 1.x** brings them back. If it shows two buttons, choose the one that matches the control setting in the game's own menu, because 1.x moved run, jump, crouch and reload to fit it. **Undo** takes it back.
+
+**Restore keys** goes back to the Standard layout instead. That one is made for the game's **Classic** control setting. The other two layouts are made for its **Default** setting. With the other setting the same key does something else. The key names on screen follow at the next start. To go back to the keys you made in the game, choose **Your own** in **Key layout**.
+
 ### Why do I need Alt for fishing or lockpicking?
 
-In direct camera mode, holding Alt temporarily steers the right stick. To try stick emulation throughout the game, close the game and launcher, back up your active suspect.toml and add this line **inside the existing [overrides] section**. Create the section once if it is missing.
+The mouse turns the camera directly, so the right stick needs a key of its own. Hold Alt and move the mouse. From 2.1.0 the stick stays where you leave it, and pressing Alt twice keeps it on without holding the key. Press it twice again to give the mouse back to the camera.
+
+To try stick emulation throughout the game instead, close the game and launcher, back up your active suspect.toml and add this line **inside the existing [overrides] section**. Create the section once if it is missing.
 
 ```toml
 SUSPECT_MOUSE_CAMERA = "stick"
@@ -22,11 +30,11 @@ Restart and try the same minigame. Remove that line and restart to restore direc
 
 ### Why do I see shader preparation again?
 
-Keep the same cache directory when updating from 2.0.0. The game checks what it can reuse locally. A new GPU or driver, new scenes or different graphics settings can require more work. If the entire preparation repeats on consecutive launches with identical settings, please send reports from both sessions in [#12](https://github.com/DKSus17/Suspect/issues/12). Avoid deleting AppData.
+Keep the same cache directory when updating from 2.0.0 or 2.0.1. The game checks what it can reuse locally. A new GPU or driver, new scenes or different graphics settings can require more work. If the entire preparation repeats on consecutive launches with identical settings, please send reports from both sessions in [#12](https://github.com/DKSus17/Suspect/issues/12). Avoid deleting AppData.
 
 ### Where is the Linux profile?
 
-Use the [Proton guide](../launcher/linux/PROTON.md) for the Windows 2.0.1 engine on Linux. The native Linux launcher is a separate 1.x build.
+The experimental [Linux launcher](../launcher/linux/README.md) sets up Proton itself. If you start the engine with a Proton command of your own, use the [Proton guide](../launcher/linux/PROTON.md).
 
 ### My ultrawide HUD is centered or the output size is wrong
 
@@ -36,7 +44,7 @@ In F10, check HUD Placement. Select Screen edges if you previously chose Centere
 
 ### Stuck on Preparing with Streamline?
 
-Install the official v2.0.1 engine and confirm it is in use. Keep AppData. If the counter advances, let preparation finish. If it stops, send a session report with the driver version and the last visible message.
+Install the official v2.1.0 engine and confirm it is in use. Keep AppData. If the counter advances, let preparation finish. If it stops, send a session report with the driver version and the last visible message.
 
 ### Where is Beer RR?
 
@@ -58,7 +66,7 @@ On RTX, open **F10 → NVIDIA and upscaling** and select **Beer RR (Raw Reflecti
 
 [Steam](#can-i-start-from-steam-or-the-desktop) · [Languages](#how-do-i-change-the-language) · [Saves](#will-i-lose-my-saves-when-i-upgrade) · [Shortcuts](#where-are-the-in-game-controls) · [8 GB cards](#which-performance-profile-should-i-pick-on-an-8-gb-card) · [Updates](#does-the-launcher-update-itself) · [Linux](#can-i-play-on-linux)
 
-[Active engine](#which-engine-am-i-running) · [Second launch](#why-is-the-game-preparing-shaders-again) · [Render size](#why-does-f10-show-two-resolutions) · [Shadow flicker](#what-can-i-try-if-shadows-flicker-at-4k) · [Vehicle camera](#how-can-i-check-for-jitter-in-first-person) · [DLSS trails](#how-can-i-check-for-trails-with-dlss) · [Linux version](#why-does-the-linux-launcher-still-show-110)
+[Active engine](#which-engine-am-i-running) · [Second launch](#why-is-the-game-preparing-shaders-again) · [Render size](#why-does-f10-show-two-resolutions) · [Shadow flicker](#what-can-i-try-if-shadows-flicker-at-4k) · [Vehicle camera](#how-can-i-check-for-jitter-in-first-person) · [DLSS trails](#how-can-i-check-for-trails-with-dlss) · [Linux update](#how-do-i-update-the-linux-launcher-from-110)
 
 ## Which engine am I running?
 
@@ -109,7 +117,7 @@ If you still see trails with DLSS **Quality**, change only **Upscaler mode** to 
 
 ## How can I check for jitter in first person?
 
-Park the vehicle and keep the camera still. Compare the steering hand with the phone open and put away. Repeat with **Frame generation** off in **F10**, keeping everything else the same. In [issue #7](https://github.com/DKSus17/Suspect/issues/7), tell us which combination makes the hand or phone jump.
+Park the vehicle and keep the camera still. Compare the steering hand with the phone open and put away. Repeat with **Frame generation** off in **F10**, keeping everything else the same. In a [new issue](https://github.com/DKSus17/Suspect/issues), tell us which combination makes the hand or phone jump.
 
 Mention whether you used **F7**, the separate **First Person In Vehicles** option in the mod menu, or another camera mod.
 
@@ -167,11 +175,11 @@ Changing the FSR provider leaves DLSS unchanged. **Official FSR** is the default
 
 Yes, with the experimental Linux launcher. Releases are tested on Windows only and include no Linux executable, so you build the launcher from source. It runs the Windows engine through Proton with umu-launcher. Follow [Installation → Linux](INSTALLATION.md#linux). To update it, pull the repository and run the install script again, as the [Linux launcher guide](../launcher/linux/README.md#update) shows. If the game does not start, see [Troubleshooting](TROUBLESHOOTING.md#the-game-will-not-start-on-linux).
 
-## Why does the Linux launcher still show 1.1.0?
+## How do I update the Linux launcher from 1.1.0?
 
-The [install script](../launcher/linux/install.sh) builds the Linux launcher, which is still at **1.1.0**. Check **Versions → Installed engines** for the engine marked **In use**. If v1.2.0 is active, you're done.
+Pull the repository and run the [install script](../launcher/linux/install.sh) again, then restart the launcher. **Settings → About** shows its version. Then choose **Versions → Download engine** and check which engine is marked **In use**.
 
-If v1.2.0 is listed, select **Use**. If it is missing, choose **Add local ZIP**, select [VIctory-Suspect-v1.2.0.zip](https://github.com/DKSus17/Suspect/releases/download/v1.2.0/VIctory-Suspect-v1.2.0.zip) without extracting it and check **In use** again. You can keep your Proton prefix. See [issue #17](https://github.com/DKSus17/Suspect/issues/17).
+Keep your Proton prefix and your saved games: both launchers use the same folder. The 2.x engine keeps its settings in a file of its own, so set them once with **F10**. The engines you already have stay installed and you can go back to one with **Use**.
 
 ---
 

@@ -75,6 +75,9 @@ jobs:
       - name: Check test supervision and catalog warning rules
         if: matrix.component == 'engine'
         run: python -I -B -m unittest discover -s .github/ci -p 'test_*.py' -v
+      - name: Install pinned Direct3D runtimes for headless tests
+        if: matrix.component == 'engine'
+        run: ./.github/ci/windows-graphics.ps1
       - name: Run locked workspace tests
         if: ${{ !cancelled() && env.RUSTUP_TOOLCHAIN != '' }}
         working-directory: ${{ matrix.component == 'engine' && 'engine' || 'launcher/src-tauri' }}
@@ -87,6 +90,10 @@ jobs:
         shell: pwsh
         run: |
           if ('${{ matrix.component }}' -eq 'engine') {
+            $env:SUSPECT_TEST_WARP = '1'
+            # The Streamline writer tests count informational messages.
+            $env:SUSPECT_LOG = 'info'
+            Write-Output '::notice::Public CI checks RR Raw program IDs and ABI fields. The 25 shader translations require a local SUSPECT_CORPUS_DXBC_DIR.'
             python -E -s -B -X utf8 ../.github/ci/engine_tests.py
           } else {
             python -E -s -B -X utf8 ../../.github/ci/workspace_tests.py

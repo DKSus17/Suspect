@@ -72,10 +72,30 @@ fn folder(asked: Option<std::ffi::OsString>, data: impl FnOnce() -> Folder) -> F
     Ok(dir)
 }
 
-fn save_screenshot() -> Screenshot {
-    let folder = folder(std::env::var_os("SUSPECT_SCREENSHOTS"), || {
+fn pictures() -> Folder {
+    folder(std::env::var_os("SUSPECT_SCREENSHOTS"), || {
         Ok(suspect_core::config::Config::load()?.data_subdir("screenshots")?)
-    })?;
+    })
+}
+
+/// Saves a comparison of the F10 menu among the other pictures, as
+/// `compare-<time>.png`: nothing in the name says whose it is. Its file name.
+pub(crate) fn save_comparison(png: &[u8]) -> Result<String, Box<dyn std::error::Error>> {
+    comparison_in(&pictures()?, png)
+}
+
+fn comparison_in(folder: &std::path::Path, png: &[u8]) -> Result<String, Box<dyn std::error::Error>> {
+    let time = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
+    let name = format!("compare-{time}.png");
+    let path = folder.join(&name);
+    suspect_core::policy::ensure_outside_repo(&path)?;
+    write_new(&path, |file| file.write_all(png))?;
+    tracing::info!(%name, "comparison saved in the screenshots folder");
+    Ok(name)
+}
+
+fn save_screenshot() -> Screenshot {
+    let folder = pictures()?;
     let (id, png) = suspect_gpu::capture::photo::capture_png()?;
     let timestamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
     let local_id = format!("photo-{timestamp}-{}-{id}", std::process::id());
@@ -141,6 +161,19 @@ mod tests {
         for none in [None, Some(" ".into())] {
             assert_eq!(folder(none, || Ok(data.clone())).unwrap(), data);
         }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A comparison's name has the time and nothing else.
+    #[test]
+    fn a_comparison_is_saved_beside_the_other_pictures() {
+        let root = std::env::temp_dir().join(format!("compare-folder-test-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let name = comparison_in(&root, b"picture").unwrap();
+        let time = name.strip_prefix("compare-").and_then(|n| n.strip_suffix(".png")).unwrap();
+        assert!(time.len() >= 13 && time.bytes().all(|b| b.is_ascii_digit()), "{name}");
+        assert_eq!(std::fs::read(root.join(&name)).unwrap(), b"picture");
+        assert!(comparison_in(&root.join("missing"), b"picture").is_err());
         std::fs::remove_dir_all(root).unwrap();
     }
 

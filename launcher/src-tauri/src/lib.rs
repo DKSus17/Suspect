@@ -24,7 +24,9 @@ mod logscan;
 mod mods;
 mod music;
 mod nvfiles;
+mod old_keys;
 mod options;
+mod poweroff;
 mod redact;
 mod report;
 mod saves;
@@ -50,6 +52,8 @@ use home::{Config, Home};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
+use suspect_settings_core::pipeline::SystemCaps;
+use suspect_settings_core::toml::UnifiedDoc;
 use tauri::{AppHandle, Emitter, Manager};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -90,9 +94,31 @@ fn pc(again: bool) -> Pc {
     kept.clone().unwrap_or_default()
 }
 
+/// How many of the window's requests are being worked on: the PC is not turned off in the middle of one (`poweroff.rs`).
+static WORKING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+struct Working;
+impl Working {
+    fn begin() -> Working {
+        WORKING.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Working
+    }
+}
+impl Drop for Working {
+    fn drop(&mut self) {
+        WORKING.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 /// Runs blocking work off the window's thread.
 async fn off<T: Send + 'static>(f: impl FnOnce() -> Answer<T> + Send + 'static) -> Answer<T> {
-    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
+    let working = Working::begin();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _working = working;
+        f()
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 // ---- state ----
@@ -136,12 +162,20 @@ struct Boot {
     /// "settings.ini" (`options`, `experiments`, `vram` and the rest of here), or "" without an engine.
     settings_file: &'static str,
     prepared: bool,
+    /// How much of what a later engine makes at its first start is there (`toml_start::ready::standing`): "none",
+    /// "partly" or "".
+    shaders: &'static str,
+    /// Whether the engine chosen says at the end of a preparation that everything was saved
+    /// (`toml_start::ready::says_whole`). The PC is turned off after no other.
+    says_whole: bool,
     game_ok: bool,
     busy: bool,
     running: &'static str,
     nvidia_files: Option<nvfiles::State>,
     /// NVIDIA's DLSS 5 model is beside the engine chosen (its signature is the engine's to check).
     neural_model: bool,
+    /// The openNR build of it, for RTX 20 to 40, is where a later engine looks.
+    open_neural: bool,
     /// AMD's FidelityFX runtime (`fsr\`) is in the engine chosen: what generates the frames where
     /// NVIDIA's generation is not there.
     fsr_runtime: bool,
@@ -213,11 +247,14 @@ fn boot_now(again: bool) -> Answer<Boot> {
         engine_online: update::own_engine().filter(|r| component::offer_pinned(r, &engine::installed(&home))),
         engines: engine::installed(&home),
         prepared: start.as_ref().is_some_and(engine::prepared),
+        shaders: start.as_ref().filter(|s| s.dialect == Dialect::Toml).map_or("", toml_start::ready::standing),
+        says_whole: chosen.as_ref().is_some_and(|c| toml_start::ready::says_whole(&c.version)),
         game_ok: config.game_ok(),
         busy: engine::busy(),
         running: engine::running_game(),
         nvidia_files: chosen.as_ref().map(|c| nvfiles::state(&home.versions().join(&c.tag))),
         neural_model: chosen.as_ref().is_some_and(|c| nvfiles::neural_model(&home.versions().join(&c.tag))),
+        open_neural: chosen.as_ref().is_some_and(|c| nvfiles::open_model(&home.versions().join(&c.tag))),
         xess_sr: chosen.as_ref().is_some_and(|c| home.versions().join(&c.tag).join("xess/libxess.dll").is_file()),
         xess_fg: chosen.as_ref().is_some_and(|c| {
             let path = home.versions().join(&c.tag).join("xess");
@@ -513,24 +550,6 @@ async fn stable_restore() -> Answer<()> {
     .await
 }
 
-#[tauri::command]
-fn prepare(app: AppHandle) -> Answer<()> {
-    let home = Home::find()?;
-    if engine::busy() {
-        return Err("busy".into());
-    }
-    start_thread(app, move |say| {
-        let start = planned(&home, &agree::settled(&home), &pc(true), &Extra::default())?;
-        engine::prepare(&home, &start, say).map(|()| None)
-    });
-    Ok(())
-}
-
-#[tauri::command]
-fn cancel_prepare() {
-    engine::cancel();
-}
-
 // ---- the settings of an engine with `suspect.toml` ----
 
 /// The home and the player's own settings, when the engine chosen has its settings in `suspect.toml`: with
@@ -587,6 +606,12 @@ async fn settings_undo() -> Answer<settings::View> {
     off(|| settings_do(settings::undo)).await
 }
 
+/// The keys of 1.x in the place of the present ones, for the control setting the game has.
+#[tauri::command]
+async fn old_keys_bring(pad: old_keys::Pad) -> Answer<settings::View> {
+    off(move || settings_do(|home| old_keys::bring(home, pad))).await
+}
+
 /// The window has shown what F10 changed.
 #[tauri::command]
 async fn settings_seen() -> Answer<settings::View> {
@@ -630,6 +655,37 @@ async fn preset_save(name: String) -> Answer<settings::ImportedPreset> {
 #[tauri::command]
 async fn preset_forget(name: String) -> Answer<settings::View> {
     off(move || settings_do(|home| settings::forget_preset(home, &name))).await
+}
+
+/// The present options as one short code (`settings::share`).
+#[tauri::command]
+async fn share_make() -> Answer<settings::share::Shared> {
+    off(|| Ok(settings::share::make(&shared_here()?.1))).await
+}
+
+/// What the code in `text` would change here; nothing is written.
+#[tauri::command]
+async fn share_look(text: String) -> Answer<settings::share::Look> {
+    off(move || shared_here().and_then(|(_, doc, caps)| settings::share::look(&doc, &text, &caps))).await
+}
+
+#[tauri::command]
+async fn share_use(text: String) -> Answer<settings::View> {
+    off(move || {
+        let (home, _, caps) = shared_here()?;
+        settings::share::take(&home, &text, &caps)?;
+        settings_now()
+    })
+    .await
+}
+
+/// The home, its options as they are now and what this PC can do.
+fn shared_here() -> Answer<(Home, UnifiedDoc, SystemCaps)> {
+    let (home, cfg, root) = toml_home()?;
+    carry::settle(&home, &cfg)?;
+    let doc = carry::document(&home, &cfg)?;
+    let caps = settings::share::caps(&root, &doc, &pc(false), unlocker::set(&cfg.mfg_unlocker));
+    Ok((home, doc, caps))
 }
 
 // ---- benchmarks ----
@@ -700,8 +756,7 @@ struct SessionView {
 
 fn session_view(s: sessions::Session) -> SessionView {
     let m = &s.summary;
-    let guard = s.settings.get("vram_profile").is_none_or(|p| p != "engine");
-    let advice = vram::advice(m.vram_peak_mb, m.vram_budget_mb, m.shared_peak_mb, m.device_lost, m.streamline_errors, guard);
+    let advice = vram::advice(m.vram_peak_mb, m.vram_budget_mb, m.shared_peak_mb, m.device_lost, m.streamline_errors, vram::guarded(&s.engine, &s.settings));
     let vram_state = vram::state(m.vram_peak_mb, m.vram_budget_mb);
     SessionView { advice, vram_state, session: s }
 }
@@ -1099,19 +1154,7 @@ async fn saves_list() -> Answer<saves::Saves> {
 /// One change of the saved games: each keeps a copy of them first.
 #[tauri::command]
 async fn saves_do(what: String, id: String) -> Answer<()> {
-    off(move || {
-        let p = closed()?;
-        match what.as_str() {
-            "keep" => saves::keep(&p, &id, false).and_then(|k| k.map(drop).ok_or_else(|| "no_saves".into())),
-            "delete_slot" => saves::delete_slot(&p, &id),
-            "start_over" => saves::start_over(&p),
-            "restore" => saves::restore(&p, &id),
-            "delete_copy" => saves::delete_copy(&p, &id),
-            "import" => saves::import(&p, Path::new(&id)).map(drop),
-            _ => Err("unknown".into()),
-        }
-    })
-    .await
+    off(move || saves::change(&closed()?, &what, &id, &|| closed().is_err())).await
 }
 
 // ---- storage ----
@@ -1128,6 +1171,9 @@ async fn storage_state(measure: bool) -> Answer<storage::StorageState> {
 #[tauri::command]
 async fn storage_do(what: String, path: String) -> Answer<String> {
     off(move || {
+        let p = closed()?;
+        // Another window may be copying the saved games now; the driver's cache has nothing to do with them.
+        let _held = if what == "purge_driver" { None } else { Some(saves::hold(&p)?) };
         closed()?;
         let home = Home::find()?;
         let backups = backups_dir(&Config::load(&home));
@@ -1135,7 +1181,7 @@ async fn storage_do(what: String, path: String) -> Answer<String> {
         match what.as_str() {
             "backup" => storage::backup(&home.root, &backups, "").map(shown),
             "restore" => storage::restore(&home.root, Path::new(&path), &backups).map(shown),
-            "purge_driver" => storage::purge(&home.root, &home::local_app_data()?, true).map(|n| n.to_string()),
+            "purge_driver" => Ok(storage::empty_driver_caches(&home::local_app_data()?).to_string()),
             _ => Err("unknown".into()),
         }
     })
@@ -1184,6 +1230,7 @@ fn link(which: &str) -> Option<String> {
     match which {
         "radio" => Some("https://github.com/alexguale0508/LARP-SpotifyRadio/releases/tag/v2.0.1".into()),
         "emotes" => Some("https://github.com/skicarver522/VI-Emotes/releases/tag/v2.0.1".into()),
+        "kerosene" => Some("https://github.com/ACDevkit/Kerosene/releases/tag/v0.14.0-alpha".into()),
         "vise" => Some("https://github.com/letilav0/VISE/releases/latest".into()),
         "x" => Some("https://x.com/DKSuspect".into()),
         "tiktok" => Some("https://www.tiktok.com/@dksuspect".into()),
@@ -1210,7 +1257,7 @@ fn suspect_official_social_links() {
 #[test]
 fn links_are_fixed_https_addresses() {
     assert_eq!(link("streamline").as_deref(), Some("https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16"));
-    for which in ["vise", "radio", "emotes", "patreon", "x", "tiktok", "discord", "fluxer", "streamline"] {
+    for which in ["vise", "radio", "emotes", "kerosene", "patreon", "x", "tiktok", "discord", "fluxer", "streamline"] {
         assert!(link(which).is_some_and(|u| u.starts_with("https://")), "{which}");
     }
     for which in ["", "Streamline", "https://example.com", "file:///C:/Windows"] {
@@ -1258,9 +1305,26 @@ fn selected_mod_root(tag: &str) -> Answer<PathBuf> {
     Ok(dir)
 }
 
+/// The optional mods of an engine, and what the window says of Kerosene.
+#[derive(Serialize)]
+struct Community {
+    #[serde(flatten)]
+    mods: community::Overview,
+    kerosene_info: community::kerosene::Info,
+    /// Another engine with mods this one lacks ([`community::elsewhere`]).
+    elsewhere: String,
+}
+
 #[tauri::command]
-fn community_state(tag: String) -> Answer<community::Overview> {
-    Ok(community::overview(&selected_mod_root(&tag)?))
+fn community_state(tag: String) -> Answer<Community> {
+    let root = selected_mod_root(&tag)?;
+    let home = Home::find()?;
+    Ok(Community { mods: community::overview(&root), kerosene_info: community::kerosene::info(&home, &root), elsewhere: community::elsewhere(&home, &root) })
+}
+
+/// Beside a file of the player's mods folders Kerosene does not load, or loads twice.
+fn kerosene_alone(root: &Path) -> Answer<()> {
+    community::kerosene::outside(&Home::find()?, root).map_or(Ok(()), |p| Err(format!("kero_outside:{}", p.display())))
 }
 
 #[tauri::command]
@@ -1268,7 +1332,21 @@ fn community_set(tag: String, which: String, loader: String, enable: bool) -> An
     let _operation = UPDATE_ACTION.try_lock().map_err(|_| "busy")?;
     let _busy = engine::Busy::take()?;
     if !engine::running_game().is_empty() || engine::radio_helpers_busy() {return Err("busy".into());}
-    community::set(&selected_mod_root(&tag)?, &which, &loader, enable)
+    let root = selected_mod_root(&tag)?;
+    if enable && which == "kerosene" { kerosene_alone(&root)?; }
+    let _guard = community::packages::hold(&root)?;
+    community::set(&root, &which, &loader, enable)
+}
+
+#[tauri::command]
+fn community_remove(tag: String, which: String) -> Answer<()> {
+    let _operation = UPDATE_ACTION.try_lock().map_err(|_| "busy")?;
+    let _busy = engine::Busy::take()?;
+    if !engine::running_game().is_empty() || engine::radio_helpers_busy() {return Err("busy".into());}
+    let root = selected_mod_root(&tag)?;
+    if which != "kerosene" { return Err("mod_changed".into()); }
+    let _guard = community::packages::hold(&root)?;
+    community::kerosene::remove(&Home::find()?, &root, community::packages::engine_idle)
 }
 
 #[tauri::command]
@@ -1277,13 +1355,10 @@ async fn community_install(app: AppHandle, tag:String, which:String) -> Answer<(
     let _busy=engine::Busy::take()?;
     if !engine::running_game().is_empty() || engine::radio_helpers_busy() {return Err("busy".into());}
     let root=selected_mod_root(&tag)?;
-    let (radio,name)=match which.as_str(){
-        "radio" => (true,"Spotify Radio"),
-        "emotes" => (false,"VI Emotes"),
-        _=>return Err("mod_changed".into())
-    };
-    community::packages::fetch(&Home::find()?,&root,radio,&teller(app,name.into())).await?;
-    if radio {
+    let what=community::packages::Package::of(&which).ok_or("mod_changed")?;
+    if which=="kerosene" { kerosene_alone(&root)?; }
+    community::packages::fetch(&Home::find()?,&root,what,&teller(app,what.name().into())).await?;
+    if which=="radio" {
         if selected_mod_root(&tag)? != root || !engine::running_game().is_empty() || engine::radio_helpers_busy() {
             return Err("busy".into());
         }
@@ -1378,18 +1453,22 @@ pub fn run() {
             community_set,
             community_folder,
             community_install,
+            community_remove,
             community_bundle,
             save_config,
             set_game,
             get_checks,
             play,
             stable_restore,
-            prepare,
-            cancel_prepare,
+            poweroff::prepare,
+            poweroff::poweroff_count,
+            poweroff::poweroff_cancel,
+            poweroff::cancel_prepare,
             settings_view,
             settings_change,
             settings_reset,
             settings_undo,
+            old_keys_bring,
             settings_seen,
             settings_variable,
             preset_apply,
@@ -1397,6 +1476,9 @@ pub fn run() {
             preset_import,
             preset_save,
             preset_forget,
+            share_make,
+            share_look,
+            share_use,
             bench_list,
             bench_new,
             bench_again,

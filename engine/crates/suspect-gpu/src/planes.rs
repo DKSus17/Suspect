@@ -90,22 +90,8 @@ float4 fetch(Texture2D<float4> t, float2 uv) {
     }
     return sum / max(total, 1e-6);
 }
-float4 texel(Corner c) : SV_Target {
-    float2 uv = c.uv;
-    if (bar_u_scale != 0.0) {
-        uv.x = (uv.x - 0.5) * bar_u_scale + 0.5;
-    }
-    float4 col = fetch(plane, saturate(uv));
-    if (uv.x < 0.0 || uv.x > 1.0) {
-        float4 l = plane.SampleLevel(stretch, float2(0.0, uv.y), 0);
-        float4 r = plane.SampleLevel(stretch, float2(1.0, uv.y), 0);
-        float a = min(l.a, r.a);
-        float m = max(max(l.r, max(l.g, l.b)), max(r.r, max(r.g, r.b)));
-        if (a < 0.90 || m > 0.03) {
-            discard;
-        }
-        col = float4(0.0, 0.0, 0.0, a);
-    }
+// What is written of a colour of the plane.
+float4 shown(float4 col) {
     // flags & 2: SDR UI plane over HDR10 PQ back buffer (un-premultiply before sRGB->PQ, then re-premultiply)
     if ((flags & 2u) != 0u) {
         float alpha = saturate(col.a);
@@ -127,6 +113,86 @@ float4 texel(Corner c) : SV_Target {
             float3 lin = pow(max(col.rgb, 0.0), 2.2) * exposure_mul;
             col.rgb = pow(saturate(lin), 1.0 / 2.2);
         }
+    }
+    return col;
+}
+float4 texel(Corner c) : SV_Target {
+    float2 uv = c.uv;
+    if (bar_u_scale != 0.0) {
+        uv.x = (uv.x - 0.5) * bar_u_scale + 0.5;
+    }
+    float4 col = fetch(plane, saturate(uv));
+    if (uv.x < 0.0 || uv.x > 1.0) {
+        float4 l = plane.SampleLevel(stretch, float2(0.0, uv.y), 0);
+        float4 r = plane.SampleLevel(stretch, float2(1.0, uv.y), 0);
+        float a = min(l.a, r.a);
+        float m = max(max(l.r, max(l.g, l.b)), max(r.r, max(r.g, r.b)));
+        if (a < 0.90 || m > 0.03) {
+            discard;
+        }
+        col = float4(0.0, 0.0, 0.0, a);
+    }
+    return shown(col);
+}"#;
+
+/// Added to [`SOURCE`] for the interface of a generated frame ([`crate::fgui`]): `rest` draws the plane without the
+/// pieces that move, `piece` and `piece_texel` each of those (an instance) on its way.
+const MOVED: &str = r#"
+#define MOST 256
+struct Move {
+    uint4 box;
+    float2 back;
+    uint state;
+    uint veto;
+    uint twin;
+    float cost;
+    uint other;
+    uint pad;
+};
+StructuredBuffer<uint> piece_of : register(t1);
+StructuredBuffer<Move> moves : register(t2);
+cbuffer Moved : register(b1) {
+    float2 cells;   // the plane's size in cells
+    uint2 grid;     // the cells it is cut into
+    float way;      // how much of the way back to the frame before
+};
+struct Piece {
+    float4 at : SV_Position;
+    float2 uv : TEXCOORD0;
+    nointerpolation uint n : TEXCOORD1;
+};
+uint piece_at(float2 uv) {
+    uint2 c = min(uint2(saturate(uv) * cells), grid - 1);
+    return piece_of[c.y * grid.x + c.x];
+}
+float4 rest(Corner c) : SV_Target {
+    float2 uv = c.uv;
+    if (bar_u_scale != 0.0) {
+        uv.x = (uv.x - 0.5) * bar_u_scale + 0.5;
+    }
+    float4 col = texel(c);
+    uint n = uv.x < 0.0 || uv.x > 1.0 ? 0 : piece_at(uv);
+    if (n != 0 && n <= MOST && moves[min(n - 1, MOST)].state == 1) {
+        discard;
+    }
+    return col;
+}
+Piece piece(uint i : SV_VertexID, uint k : SV_InstanceID) {
+    Move m = moves[k];
+    Piece p;
+    p.uv = min((float2(m.box.xy) + float2(i & 1, i >> 1) * float2(m.box.zw - m.box.xy + 1)) / cells, 1.0);
+    p.n = k + 1;
+    float2 to = p.uv + m.back * way / cells;
+    if (bar_u_scale != 0.0) {
+        to.x = (to.x - 0.5) / bar_u_scale + 0.5;
+    }
+    p.at = m.state == 1 ? float4(to.x * 2.0 - 1.0, 1.0 - to.y * 2.0, 0.0, 1.0) : float4(2.0, 2.0, 0.0, 1.0);
+    return p;
+}
+float4 piece_texel(Piece p) : SV_Target {
+    float4 col = shown(fetch(plane, saturate(p.uv)));
+    if (piece_at(p.uv) != p.n) {
+        discard;
     }
     return col;
 }
@@ -165,7 +231,7 @@ pub fn exposure_status() -> String {
 
 /// Views of planes, in a heap of ours used as a ring: a view lasts until
 /// its list has run, and a present records one for each plane it draws.
-const VIEWS: u32 = 64;
+const VIEWS: u32 = 128;
 
 /// What the planes are drawn with: the heap of their views, the root
 /// signature, and a pipeline for each back buffer format, blending or not
@@ -178,6 +244,10 @@ struct Pass {
     next: AtomicU32,
     root: ID3D12RootSignature,
     made: Mutex<Vec<(i32, bool, Option<ID3D12PipelineState>)>>,
+    /// For the interface of a generated frame ([`MOVED`]), made when the first is drawn: the root signature, and the
+    /// two pipelines for a back buffer format.
+    moved: OnceLock<Option<ID3D12RootSignature>>,
+    moved_made: Mutex<Vec<(i32, Option<[ID3D12PipelineState; 2]>)>>,
 }
 
 // SAFETY: D3D12 objects are free-threaded.
@@ -269,6 +339,8 @@ impl Pass {
                 next: AtomicU32::new(0),
                 root,
                 made: Mutex::default(),
+                moved: OnceLock::new(),
+                moved_made: Mutex::default(),
             })
         }
     }
@@ -291,10 +363,49 @@ impl Pass {
         pipeline
     }
 
+    /// What draws the interface with pieces of it on their way ([`MOVED`]) into a target of `format`: all but those
+    /// pieces, and the pieces. None: the host refused, and the plane is drawn as it is.
+    fn moved(&self, device: &ID3D12Device, format: DXGI_FORMAT) -> Option<(&ID3D12RootSignature, [ID3D12PipelineState; 2])> {
+        use windows::core::s;
+        let root = self
+            .moved
+            .get_or_init(|| {
+                crate::fgui::draw_root(device).inspect_err(|e| tracing::warn!(error = %e, "interface motion: no root signature to draw with")).ok()
+            })
+            .as_ref()?;
+        let mut made = self.moved_made.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, both)) = made.iter().find(|m| m.0 == format.0) {
+            return both.clone().map(|both| (root, both));
+        }
+        let source = format!("{SOURCE}{MOVED}");
+        let both = (|| -> windows::core::Result<[ID3D12PipelineState; 2]> {
+            let code = |entry, target| crate::host::compile(&source, entry, target);
+            let rest = self.make_of(device, format, true, root, &code(s!("corner"), s!("vs_5_1"))?, &code(s!("rest"), s!("ps_5_1"))?)?;
+            let piece = self.make_of(device, format, true, root, &code(s!("piece"), s!("vs_5_1"))?, &code(s!("piece_texel"), s!("ps_5_1"))?)?;
+            Ok([rest, piece])
+        })()
+        .inspect_err(|e| tracing::warn!(error = %e, format = format.0, "interface motion: no pipelines to draw with"))
+        .ok();
+        made.push((format.0, both.clone()));
+        both.map(|both| (root, both))
+    }
+
     fn make(&self, device: &ID3D12Device, format: DXGI_FORMAT, blend: bool) -> windows::core::Result<ID3D12PipelineState> {
         use windows::core::s;
         let vs = crate::host::compile(SOURCE, s!("corner"), s!("vs_5_1"))?;
         let ps = crate::host::compile(SOURCE, s!("texel"), s!("ps_5_1"))?;
+        self.make_of(device, format, blend, &self.root, &vs, &ps)
+    }
+
+    fn make_of(
+        &self,
+        device: &ID3D12Device,
+        format: DXGI_FORMAT,
+        blend: bool,
+        root: &ID3D12RootSignature,
+        vs: &[u8],
+        ps: &[u8],
+    ) -> windows::core::Result<ID3D12PipelineState> {
         let code = |bytes: &[u8]| D3D12_SHADER_BYTECODE { pShaderBytecode: bytes.as_ptr().cast(), BytecodeLength: bytes.len() };
         let mut blending = D3D12_BLEND_DESC::default();
         blending.RenderTarget[0] = D3D12_RENDER_TARGET_BLEND_DESC {
@@ -314,7 +425,7 @@ impl Pass {
         // SAFETY: the description points at live data through the call.
         unsafe {
             let desc = D3D12_GRAPHICS_PIPELINE_STATE_DESC {
-                pRootSignature: std::mem::transmute_copy(&self.root),
+                pRootSignature: std::mem::transmute_copy(root),
                 VS: code(&vs[..]),
                 PS: code(&ps[..]),
                 BlendState: blending,
@@ -454,7 +565,32 @@ pub(crate) fn record(
     viewed: DXGI_FORMAT,
     blend: bool,
 ) -> bool {
+    record_moved(host, list, back, size, format, plane, viewed, blend, None)
+}
+
+/// Makes what [`record_moved`] draws into `format` with, where the compiler holds up no present ([`crate::fgui::ready`]).
+pub(crate) fn make_moved(device: &ID3D12Device, format: DXGI_FORMAT) {
+    if let Some(pass) = pass(device) {
+        pass.moved(device, format);
+    }
+}
+
+/// As [`record`]; and with `moved`, the plane's pieces and how much of their way back to the frame before they are
+/// drawn at, the pieces that moved are drawn there ([`crate::fgui`]). As it is where that cannot be done.
+#[inline(never)]
+pub(crate) fn record_moved(
+    host: &crate::host::Host,
+    list: &ID3D12GraphicsCommandList,
+    back: &ID3D12Resource,
+    size: [u32; 2],
+    format: DXGI_FORMAT,
+    plane: &ID3D12Resource,
+    viewed: DXGI_FORMAT,
+    blend: bool,
+    moved: Option<(&crate::fgui::Survey, f32)>,
+) -> bool {
     let Some(pass) = pass(&host.device) else { return false };
+    let moved = moved.and_then(|(survey, way)| Some((survey, way, pass.moved(&host.device, format)?)));
     let Some(pipeline) = pass.pipeline(&host.device, format, blend) else { return false };
     let slot = pass.next.fetch_add(1, Ordering::Relaxed) % VIEWS;
     let view = D3D12_SHADER_RESOURCE_VIEW_DESC {
@@ -474,8 +610,16 @@ pub(crate) fn record(
         host.device.CreateShaderResourceView(plane, Some(&view), cpu);
         crate::shows::wrote(cpu, Some(plane), "as a pass's view of a plane");
         list.SetDescriptorHeaps(&[Some(pass.views.clone())]);
-        list.SetGraphicsRootSignature(&pass.root);
-        list.SetPipelineState(&pipeline);
+        match &moved {
+            Some((_, _, (root, [rest, _]))) => {
+                list.SetGraphicsRootSignature(*root);
+                list.SetPipelineState(rest);
+            }
+            None => {
+                list.SetGraphicsRootSignature(&pass.root);
+                list.SetPipelineState(&pipeline);
+            }
+        }
         list.SetGraphicsRootDescriptorTable(0, gpu);
         let hdr = crate::hdr::hdr_active();
         let exposure_mul = if blend { 1.0f32 } else { exposure_ev().exp2() };
@@ -512,7 +656,20 @@ pub(crate) fn record(
         list.RSSetViewports(&[vp]);
         list.RSSetScissorRects(&[RECT { left: 0, top: 0, right: size[0] as i32, bottom: size[1] as i32 }]);
         list.IASetPrimitiveTopology(windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY(4));
+        if let Some((survey, way, _)) = &moved {
+            survey.bind(list, *way, |view| {
+                let slot = pass.next.fetch_add(1, Ordering::Relaxed) % VIEWS;
+                let cpu = D3D12_CPU_DESCRIPTOR_HANDLE { ptr: pass.cpu + (slot * pass.step) as usize };
+                host.device.CreateShaderResourceView(view.0, Some(&view.1), cpu);
+                D3D12_GPU_DESCRIPTOR_HANDLE { ptr: pass.gpu + u64::from(slot * pass.step) }
+            });
+        }
         list.DrawInstanced(3, 1, 0, 0);
+        if let Some((_, _, (_, [_, piece]))) = &moved {
+            list.SetPipelineState(piece);
+            list.IASetPrimitiveTopology(windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY(5));
+            list.DrawInstanced(4, crate::fgui::MOST, 0, 0);
+        }
     }
     true
 }

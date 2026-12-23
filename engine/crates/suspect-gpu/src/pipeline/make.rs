@@ -184,6 +184,7 @@ impl Pending {
         let keep_resident = compute || keep_quad || keep_graphics_pipelines() || keep_for_draws;
         let warming = self.needs_blob_only(keep_resident);
         if warming && !super::blobs::can_keep_blobs() && self.leave_unmade() {
+            NOT_MADE.fetch_add(1, Ordering::Relaxed);
             notify_done();
             return;
         }
@@ -194,6 +195,9 @@ impl Pending {
                 return;
             }
             made = host();
+        }
+        if made.is_none() {
+            NOT_MADE.fetch_add(1, Ordering::Relaxed);
         }
         if !releases_after_warmup(made.is_some(), warmed) || !self.release_if_unasked(keep_resident) {
             let kept = if compute { &KEPT_COMPUTE } else { &KEPT_FOR_DRAWS };
@@ -741,11 +745,25 @@ pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
             }
             BudgetedWait::Wait(budget) => {
                 wait_budgeted(p, frame, budget);
-                if p.made.get().is_none() && crate::viking_drop::over(Arc::as_ptr(p) as usize) {
-                    // This pipeline has exhausted its compile grace window;
-                    // the next ask waits in full so an unknown one-time draw
-                    // can never be lost forever.
-                    p.dropped_once.store(true, Ordering::Relaxed);
+                if p.made.get().is_none() {
+                    let known = Arc::as_ptr(p) as usize;
+                    if crate::viking_drop::first_loss(known) {
+                        let pixel = p.shaders.iter().find(|s| s.stage == "pixel").map_or("none", |s| s.hash.as_str());
+                        tracing::info!(
+                            pipeline = %p.key,
+                            pixel,
+                            frame,
+                            "pipelines: a draw is left out while its pipeline is being made (said once a pipeline, \
+                             {} at most)",
+                            crate::viking_drop::SAID_MOST
+                        );
+                    }
+                    if crate::viking_drop::over(known) {
+                        // This pipeline has exhausted its compile grace window;
+                        // the next ask waits in full so an unknown one-time draw
+                        // can never be lost forever.
+                        p.dropped_once.store(true, Ordering::Relaxed);
+                    }
                 }
             }
             BudgetedWait::DefaultPath => {
@@ -1263,10 +1281,16 @@ fn make_caught(p: &Pending, work: impl FnOnce()) {
             panic = %panic_summary(&*payload),
             "pipeline: compile worker panicked; marking pipeline failed so waiters and menu hold do not hang"
         );
+        NOT_MADE.fetch_add(1, Ordering::Relaxed);
         p.maker.store(0, Ordering::Release);
         p.finish_with(None);
     }
 }
+
+/// Pipelines that left the queue without having been made: refused by the host, ended by a panic, or left for a draw to
+/// ask for because no blob could be kept. The queue counts them as finished, and a preload run may not
+/// ([`not_kept`]). One left out on purpose is not among them.
+static NOT_MADE: AtomicU64 = AtomicU64::new(0);
 
 fn make_here(p: &Pending) {
     HERE_NOW.fetch_add(1, Ordering::Relaxed);
@@ -1410,7 +1434,7 @@ fn until_made(p: &Pending, left: Duration) {
 }
 
 /// The key of the quad mask variant of the pipeline with `key`.
-fn quad_key(key: &str) -> String {
+pub(super) fn quad_key(key: &str) -> String {
     blake3::hash(format!("{key} quad mask").as_bytes()).to_hex()[..32].to_owned()
 }
 
@@ -1495,6 +1519,8 @@ fn drains_left_out(tier: PrewarmTier, drain: impl FnOnce() -> bool) -> bool {
 
 static DEFERRED: AtomicU64 = AtomicU64::new(0);
 static DRAINED_DEFERRED: AtomicU64 = AtomicU64::new(0);
+/// How many times the drain found too little memory and waited, a second each ([`DRAIN_RETRY`]).
+static DRAIN_SHORT: AtomicU64 = AtomicU64::new(0);
 const DRAIN_WORKERS: usize = 2;
 const DEFERRED_SCAN: usize = 32;
 const DRAIN_RETRY: Duration = Duration::from_secs(1);
@@ -1534,10 +1560,37 @@ fn say_deferred_drained() {
 fn prewarm_tier() -> PrewarmTier {
     static TIER: OnceLock<PrewarmTier> = OnceLock::new();
     *TIER.get_or_init(|| {
-        let tier = parse_prewarm_tier(std::env::var("SUSPECT_PREWARM_TIER").ok().as_deref());
-        tracing::info!(?tier, "pipelines: prewarm tier (SUSPECT_PREWARM_TIER=full|essential|fast|off)");
+        let asked = parse_prewarm_tier(std::env::var("SUSPECT_PREWARM_TIER").ok().as_deref());
+        let first = super::first_start::begin(|| asked == PrewarmTier::Full && deferred_drain()).is_some();
+        let tier = tier_of(asked, first, preload_run());
+        tracing::info!(?tier, ?asked, "pipelines: prewarm tier (SUSPECT_PREWARM_TIER=full|essential|fast|off)");
         tier
     })
+}
+
+/// A first start makes the essential ones before play (`super::first_start`); a preload run, all that was asked for.
+fn tier_of(asked: PrewarmTier, first_start: bool, preload: bool) -> PrewarmTier {
+    if first_start && !preload && asked == PrewarmTier::Full { PrewarmTier::Essential } else { asked }
+}
+
+/// The heading of the progress while a first start makes its first step: the text's key, or none on any other start.
+/// The title is held twice, at its menu and at the entry to its world.
+pub(super) fn first_step() -> Option<&'static str> {
+    let first = super::first_start::current()?;
+    if first.is_over() || preload_run() {
+        return None;
+    }
+    if HOLD.load(Ordering::Relaxed) {
+        Some("overlay.first_step")
+    } else {
+        // Whatever is made in play is step 2, with no wait of its own.
+        crate::overlay::ingame::on_loading_screen().then_some("overlay.first_step_world")
+    }
+}
+
+/// Whether the first start's second step is over: nothing listed is left, queued or put aside.
+fn first_start_done(listed: bool, waiting: u64, held: bool, deferred: impl FnOnce() -> usize) -> bool {
+    listed && waiting == 0 && !held && deferred() == 0
 }
 
 fn parse_prewarm_tier(value: Option<&str>) -> PrewarmTier {
@@ -1648,6 +1701,8 @@ fn listed() {
         return;
     }
     QUEUE.set_hold(true);
+    // Whether this is a first start is settled before anything can be listed.
+    prewarm_tier();
     let spawned = std::thread::Builder::new().name("suspect-pipelines-listed".into()).spawn(|| {
         let began = Instant::now();
         let catalog = super::created::container_catalog();
@@ -1774,6 +1829,9 @@ fn await_drained(
 /// returns at once; in a first run the title stands on its loading screen
 /// until the batch is made, the count at the top ([`progress`]).
 pub fn wait_until_all_made() {
+    if let Some(first) = super::first_start::current() {
+        first.world_entered();
+    }
     if !waits_for_phases() {
         return;
     }
@@ -1827,6 +1885,9 @@ fn progress() {
         let mut shown: Option<(u64, u64, bool)> = None;
         let mut last_commit_sample = Instant::now();
         let mut commit_warning_active = false;
+        let mut last_first_start = Instant::now();
+        let mut last_left_said = Instant::now();
+        crate::progress::set_step((HOLD.load(Ordering::Relaxed) && first_step().is_some()).then_some((1, 2)));
         let bench = crate::overlay::ingame::bench_mode(std::env::vars());
         loop {
             std::thread::sleep(Duration::from_millis(250));
@@ -1850,6 +1911,19 @@ fn progress() {
             let loaded = super::blobs::LOADED.load(Ordering::Relaxed).saturating_sub(batch_loaded_from);
             let loading_cache = loaded > 0 && loaded >= compiled;
             let hold = HOLD.load(Ordering::Relaxed);
+            if last_first_start.elapsed() >= FIRST_START_CHECK {
+                last_first_start = Instant::now();
+                if let Some(first) = super::first_start::current().filter(|first| !first.is_over()) {
+                    let left = QUEUE.lock().deferred.len();
+                    if first_start_done(LISTED_QUEUED.load(Ordering::Relaxed), waiting, hold, || left) {
+                        first.nothing_left();
+                    }
+                    if !hold && last_left_said.elapsed() >= FIRST_START_SAID {
+                        last_left_said = Instant::now();
+                        say_second_step(left);
+                    }
+                }
+            }
             if waiting == 0 {
                 let since = *empty_since.get_or_insert_with(Instant::now);
                 if hold && LISTED_QUEUED.load(Ordering::Relaxed) && since.elapsed() >= HOLD_EMPTY {
@@ -1932,6 +2006,25 @@ fn progress() {
     }
 }
 
+/// How often the progress looks whether a first start has made everything it left for later.
+const FIRST_START_CHECK: Duration = Duration::from_secs(10);
+/// How often the log says how far the second step of a first start is.
+const FIRST_START_SAID: Duration = Duration::from_secs(60);
+
+/// What the measurement of a first start in two steps needs: whether the rest gets made while the game is played, and
+/// how often a PC with little memory makes it wait.
+fn say_second_step(left: usize) {
+    let room = Headroom::sample();
+    tracing::info!(
+        left,
+        made = DRAINED_DEFERRED.load(Ordering::Relaxed),
+        waited_for_memory = DRAIN_SHORT.load(Ordering::Relaxed),
+        commit_free_mb = room.commit.map(|bytes| bytes >> 20),
+        ram_free_mb = room.phys_mb(),
+        "pipelines: the first start's second step goes on"
+    );
+}
+
 /// A batch smaller than this after the hold is not shown: a handful
 /// made in play would flash the bar.
 const SHOWN_FROM: u64 = 10;
@@ -1962,7 +2055,7 @@ fn show_compile_banner_in_gameplay() -> bool {
 fn progress_panel(made: u64, of: u64, loading_cache: bool) -> crate::overlay::Panel {
     use crate::overlay::{Band, Panel, Row, Span, Tone};
     const COLUMNS: u16 = 40;
-    let key = if loading_cache { "overlay.loading_pipelines" } else { "overlay.compiling_pipelines" };
+    let key = first_step().unwrap_or(if loading_cache { "overlay.loading_pipelines" } else { "overlay.compiling_pipelines" });
     let title = suspect_core::i18n::text(key);
     let count = format!("{made} / {of}");
     let count_w = suspect_core::i18n::display_width(&count) as u16;
@@ -2357,6 +2450,7 @@ impl CompileQueue {
                     }
                     continue;
                 }
+                DRAIN_SHORT.fetch_add(1, Ordering::Relaxed);
             }
 
             let mut retry = has_deferred.then_some(DRAIN_RETRY);
@@ -2662,7 +2756,7 @@ pub(super) fn blob_writers_raised() -> bool {
     bulk_building() || preload_run()
 }
 
-fn preload_run() -> bool {
+pub(crate) fn preload_run() -> bool {
     static PRELOAD: OnceLock<bool> = OnceLock::new();
     *PRELOAD.get_or_init(|| preload_asked(std::env::var("SUSPECT_PRELOAD").ok().as_deref()))
 }
@@ -3473,9 +3567,11 @@ fn left_out(shaders: &[Arc<Shader>]) -> Option<&'static str> {
 /// list of earlier runs names, then leaves before any input, once the
 /// list and the blobs are on disk; the next start finds them all and its
 /// hold at the menu is short. `SUSPECT_PRELOAD_FLUSH_S` (default 120): how long
-/// it waits at most for the blob writer before leaving.
+/// it waits at most for the blob writer before leaving. The last word in the
+/// progress file is how many were made and how many did not reach the disk:
+/// the exit code is 0 either way.
 fn preload_done(made: u64) -> ! {
-    super::blobs::save_created();
+    let listed = super::blobs::save_created();
     // The blobs are written by their own thread: until it has none left.
     let limit = Duration::from_secs(flush_limit_s(std::env::var("SUSPECT_PRELOAD_FLUSH_S").ok().as_deref()));
     let began = Instant::now();
@@ -3483,10 +3579,44 @@ fn preload_done(made: u64) -> ! {
         std::thread::sleep(Duration::from_millis(100));
     }
     let pack_flushed = super::blobs::flush_pack(limit.saturating_sub(began.elapsed()));
-    let not_written = super::blobs::queued_writes();
-    tracing::info!(made, blobs_not_written = not_written, pack_flushed, "pipelines: preload done, leaving");
+    let translations_flushed = crate::shader_cache::flush_timeout(limit.saturating_sub(began.elapsed()));
+    let not_written = unsaved(made, [listed, pack_flushed, translations_flushed]);
+    let first_start_over = not_written == 0
+        && prewarm_tier() == PrewarmTier::Full
+        && super::first_start::current().is_some_and(super::first_start::FirstStart::nothing_left);
+    tracing::info!(
+        made,
+        not_kept = not_kept(),
+        not_made = NOT_MADE.load(Ordering::Relaxed),
+        pack_flushed,
+        list_saved = listed,
+        translations_flushed,
+        not_written,
+        first_start_over,
+        "pipelines: preload done, leaving"
+    );
+    crate::progress::emit_preload_done(made, not_written);
     suspect_core::logging::flush(suspect_core::logging::FLUSH_LIMIT);
     std::process::exit(0);
+}
+
+/// How many of the `made` pipelines of a preload run the next one will not find on the disk, as far as this run knows.
+/// The launcher turns the PC off when it is 0. `whole`: whether the last write of each of its other files ended.
+fn unsaved(made: u64, whole: [bool; 3]) -> u64 {
+    let missing = not_on_disk(not_kept(), whole);
+    // Nothing was kept, or nothing any more since some moment that is not known: all of them count.
+    if super::blobs::can_keep_blobs() { missing } else { missing.max(made) }
+}
+
+/// The pipelines of this run that are not on the disk: not made, not given out by the driver, or not written.
+fn not_kept() -> u64 {
+    NOT_MADE.load(Ordering::Relaxed) + super::blobs::queued_writes() + super::blobs::lost_writes()
+}
+
+/// What a preload run could not keep: the blobs that are not on disk, and one for each file whose last write did not
+/// end, of which no count is known.
+fn not_on_disk(blobs: u64, whole: [bool; 3]) -> u64 {
+    blobs + whole.iter().filter(|whole| !**whole).count() as u64
 }
 
 const PRELOAD_FLUSH_S: u64 = 120;
@@ -4458,6 +4588,88 @@ mod tests {
         }
     }
 
+    /// The player who has a cache is in no first start: every tier stays the one asked for.
+    #[test]
+    fn only_a_first_start_that_asked_for_all_of_them_makes_the_essential_ones_first() {
+        use PrewarmTier::*;
+        for asked in [Full, Essential, Fast, Off] {
+            assert_eq!(tier_of(asked, false, false), asked);
+            assert_eq!(tier_of(asked, false, true), asked);
+            assert_eq!(tier_of(asked, true, true), asked, "a preload run makes all that was asked for");
+        }
+        assert_eq!(tier_of(Full, true, false), Essential);
+        assert_eq!([Essential, Fast, Off].map(|asked| tier_of(asked, true, false)), [Essential, Fast, Off]);
+    }
+
+    #[test]
+    fn a_first_start_is_not_over_while_anything_is_queued_put_aside_or_still_being_listed() {
+        assert!(first_start_done(true, 0, false, || 0));
+        assert!(!first_start_done(true, 0, false, || 1));
+        for (listed, waiting, held) in [(false, 0, false), (true, 3, false), (true, 0, true)] {
+            assert!(!first_start_done(listed, waiting, held, || 0), "{listed} {waiting} {held}");
+        }
+    }
+
+    #[test]
+    fn a_preload_run_owns_up_to_everything_that_is_not_on_disk() {
+        assert_eq!(not_on_disk(0, [true; 3]), 0);
+        assert_eq!(not_on_disk(5_722, [true; 3]), 5_722);
+        for lost in 0..3 {
+            let mut whole = [true; 3];
+            whole[lost] = false;
+            assert_eq!(not_on_disk(0, whole), 1, "a file whose last write did not end counts");
+        }
+    }
+
+    /// Runs `test` of this module alone in a process with these variables. `true` in the one that asked for it.
+    fn in_a_run_with(test: &str, variables: &[(&str, &str)]) -> bool {
+        const CHILD: &str = "SUSPECT_TEST_PRELOAD_CHILD";
+        if std::env::var(CHILD).as_deref() == Ok(test) {
+            return false;
+        }
+        let run = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &format!("pipeline::make::tests::{test}"), "--test-threads=1", "--nocapture"])
+            .env(CHILD, test)
+            .envs(variables.iter().copied())
+            .status()
+            .unwrap();
+        assert!(run.success(), "{test}: {run}");
+        true
+    }
+
+    /// The PC is turned off when nothing is missing: a run that keeps nothing may not say so.
+    #[test]
+    fn a_preload_run_that_can_keep_nothing_says_that_all_of_it_is_missing() {
+        if in_a_run_with(
+            "a_preload_run_that_can_keep_nothing_says_that_all_of_it_is_missing",
+            &[("SUSPECT_PRELOAD", "1"), ("SUSPECT_PIPELINE_BLOBS", "0")],
+        ) {
+            return;
+        }
+        let p = pending("mesh", "left unmade");
+        p.queue_state.store(MAKING, Ordering::Relaxed);
+        make_caught(&p, || p.make());
+        assert!(p.made.get().is_none(), "nothing is made for a blob that cannot be kept");
+        assert_eq!(unsaved(60_619, [true; 3]), 60_619);
+        assert_eq!(unsaved(0, [true; 3]), 1, "the one that was left");
+    }
+
+    /// One that the driver did not make, or that ended its worker, counts as made in the queue and is not on the disk.
+    #[test]
+    fn a_preload_run_owns_up_to_the_pipelines_it_did_not_make() {
+        if in_a_run_with("a_preload_run_owns_up_to_the_pipelines_it_did_not_make", &[("SUSPECT_PRELOAD", "1")]) {
+            return;
+        }
+        let none = Pending::new(Vec::new(), None);
+        none.asked.store(1, Ordering::Relaxed);
+        make_caught(&none, || none.make());
+        assert!(matches!(none.made.get(), Some(None)), "there is no pipeline without a shader");
+        assert_eq!(not_kept(), 1);
+        let ended = pending("mesh", "ended its worker");
+        make_caught(&ended, || panic!("simulated compile worker panic"));
+        assert_eq!(not_kept(), 2);
+    }
+
     #[test]
     fn prewarm_off_leaves_every_pipeline_to_its_first_draw() {
         assert!(!drains_left_out(PrewarmTier::Off, || unreachable!("off never asks for the background drain")));
@@ -4999,6 +5211,8 @@ mod tests {
                     .env(CHILD, mode)
                     .env("SUSPECT_KEEP_DRAWN_PIPELINES", "0")
                     .env("SUSPECT_PRELOAD", if mode == "preload" { "1" } else { "0 " })
+                    // The test checks the normal memory profile even on a <=32 GiB runner.
+                    .env("SUSPECT_LOW_MEMORY", "0")
                     .env_remove("SUSPECT_KEEP_LASTING_PIPELINES")
                     .env_remove("SUSPECT_SHADOW_WAIT")
                     .env_remove("SUSPECT_CULL_FIRST");
@@ -5381,6 +5595,15 @@ mod tests {
             BudgetedWait::Wait(Duration::from_millis(8))
         );
         assert_eq!(budgeted_wait(false, false, true, b, true), BudgetedWait::DefaultPath);
+    }
+
+    #[test]
+    fn the_ground_virtual_texture_write_is_never_left_out() {
+        let p = Pending::new(vec![shader("vertex", "1c03e8fd7afed32d"), shader("pixel", "7684dd778f02c82f")], None);
+        assert!(p.bakes() && p.lasting() && p.blocks_draw());
+        assert!(essential(&p, &std::collections::HashSet::new()));
+        let budget = Some(Duration::from_millis(1));
+        assert_eq!(budgeted_wait(p.blocks_draw(), false, false, budget, false), BudgetedWait::DefaultPath);
     }
 
     #[test]

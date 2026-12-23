@@ -14,6 +14,17 @@ on:
       - 'legacy/1.x/engine/crates/bogdy-ultrawide/src/lib.rs'
       - 'legacy/1.x/engine/scripts/engine-switches.txt'
       - 'legacy/1.x/engine/rust-toolchain.toml'
+      # The engine and the key this launcher downloads and trusts: the Windows launcher's own files.
+      - 'launcher/src-tauri/engine-release.json'
+      - 'launcher/src-tauri/update-keys.txt'
+      # What it hands to a 2.x engine and reads from it.
+      - 'engine/apps/suspect/src/main.rs'
+      - 'engine/apps/suspect/src/nvprofile.rs'
+      - 'engine/crates/suspect-gpu/src/host.rs'
+      - 'engine/crates/suspect-gpu/src/progress.rs'
+      - 'engine/crates/suspect-gpu/src/slfg.rs'
+      - 'engine/crates/suspect-gpu/src/stall.rs'
+      - 'engine/crates/suspect-hle/src/settings/copies.rs'
       - '.github/workflows/linux.yml'
       - '.github/ci/*workspace*.py'
   pull_request:
@@ -43,6 +54,8 @@ jobs:
           persist-credentials: false
       - name: Check the optional Proton profile and SDK importer offline
         run: python3 -I -B launcher/linux/test_proton.py
+      - name: Check the installer's syntax
+        run: bash -n launcher/linux/install.sh
       - name: Install the WebKitGTK development files
         run: |
           sudo apt-get update
@@ -57,7 +70,32 @@ jobs:
         run: |
           bash launcher/linux/install.sh
           "$HOME/.local/bin/victory-suspect-launcher" --version
+          "$HOME/.local/bin/victory-suspect-launcher" --doctor
       - name: Run locked workspace tests
         if: ${{ !cancelled() && env.RUSTUP_TOOLCHAIN != '' }}
         working-directory: launcher-linux/src-tauri
         run: python3 -E -s -B -X utf8 ../../.github/ci/workspace_tests.py
+
+  arch:
+    name: launcher build on Arch Linux
+    runs-on: ubuntu-24.04
+    container: archlinux:base-devel
+    timeout-minutes: 30
+    steps:
+      # Without umu-launcher: it is in multilib, which this image leaves off.
+      - name: Install the packages of the guide
+        run: pacman -Syu --noconfirm --needed git rust webkit2gtk-4.1 cabextract vulkan-tools xorg-xrandr
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The installer refuses root, which this container runs as.
+      - name: Build and install the launcher as a player does
+        run: |
+          useradd -m player
+          chown -R player: "$GITHUB_WORKSPACE"
+          runuser -l player -c "bash '$GITHUB_WORKSPACE/launcher/linux/install.sh'"
+      - name: Ask it what is missing here, without a name or a folder of the player's
+        run: |
+          runuser -l player -c '.local/bin/victory-suspect-launcher --doctor' > doctor.json
+          cat doctor.json
+          if grep -q -e /home -e player doctor.json; then exit 1; fi

@@ -81,7 +81,9 @@
 //! (`crate::host::Host::send_groups`), the waiter's list is sent after it,
 //! and D3D12 finishes and flushes a call's work at its completion
 //! (DirectX-Specs `D3D12EnhancedBarriers.md`). The layer orders only what it
-//! writes itself, the clamp's scratch ([`Wait::ClampAfter`]).
+//! writes itself, the clamp's scratch ([`Wait::ClampAfter`]), and one title
+//! pass whose own barriers do not suffice, the distant windows'
+//! ([`Wait::WindowMask`]).
 //!
 //! With diagnostics each call and each wait of the layer's own is a line of
 //! the frame dump's ops file, and the diagnostics report counts them.
@@ -1829,6 +1831,10 @@ pub(crate) enum Wait {
     CopyAfter,
     /// After a buffer-only copy on the card.
     BufferCopyAfter,
+    /// Before an indirect draw of the distant windows' emissive mask
+    /// (`PS_DistantWindowEmissivesDeferred`, `SUSPECT_WINDOW_FENCE`): its
+    /// culling dispatch wrote both the arguments and what the shaders read.
+    WindowMask,
     /// Before the byte dump's copies (`SUSPECT_DUMP_DRAW_BYTES`).
     #[cfg(feature = "diagnostics")]
     Dump,
@@ -1879,6 +1885,13 @@ impl Wait {
             Wait::CopyAfter | Wait::BufferCopyAfter => {
                 Global { sync: [SYNC_COPY, SYNC_ALL], access: [ACCESS_COPY_SOURCE | ACCESS_COPY_DEST, ACCESS_COMMON] }
             }
+            // The culling's compute writes before; the argument fetch and the
+            // shaders' reads after. ALL_SHADING holds the compute read of the
+            // arguments by a rectangle expansion too.
+            Wait::WindowMask => Global {
+                sync: [SYNC_COMPUTE_SHADING, SYNC_EXECUTE_INDIRECT | SYNC_ALL_SHADING],
+                access: [ACCESS_UNORDERED_ACCESS, ACCESS_INDIRECT_ARGUMENT | ACCESS_SHADER_RESOURCE],
+            },
             #[cfg(feature = "diagnostics")]
             Wait::Dump => Global { sync: [SYNC_ALL, SYNC_COPY], access: [ACCESS_COMMON, ACCESS_COMMON] },
         }
@@ -1892,6 +1905,7 @@ impl Wait {
             Wait::CopyBetween => "between the copies through a list buffer",
             Wait::CopyAfter => "after a copy on the card",
             Wait::BufferCopyAfter => "after a buffer copy on the card",
+            Wait::WindowMask => "before a distant window draw",
             Wait::Dump => "before the dump's copies of the draw above",
         }
     }
@@ -1902,6 +1916,7 @@ impl Wait {
             Wait::CopyBefore | Wait::BufferCopyBefore => stats::SITE_COPY_BEFORE,
             Wait::CopyBetween => stats::SITE_COPY_BETWEEN,
             Wait::CopyAfter | Wait::BufferCopyAfter => stats::SITE_COPY_AFTER,
+            Wait::WindowMask => stats::SITE_WINDOW_MASK,
             Wait::Dump => stats::SITE_DUMP,
         }
     }
@@ -4441,13 +4456,27 @@ pub(crate) fn sync_on(list: &ID3D12GraphicsCommandList) -> windows::core::Result
     Ok(())
 }
 
-/// The title's dispatches a list records between two full barriers of [`before_dispatch`]: `SUSPECT_COMPUTE_RUN`,
-/// 0 (none) when it is no number. Asked once. (After larp-more-better's pull request 551: a long list of dispatches
-/// with no barrier can lose an NVIDIA card.)
+/// The title's dispatches a list records between two full barriers of [`before_dispatch`] on an NVIDIA card under
+/// Wine: a long list of dispatches without them lost such cards (0x887A0005, at times with Xid 13
+/// `SKEDCHECK36_DEPENDENCE_COUNTER_UNDERFLOW`; reported with driver 620.85.02).
+const COMPUTE_RUN_NVIDIA_WINE: u32 = 64;
+
+/// The dispatches between two full barriers, 0 for none: `var` (`SUSPECT_COMPUTE_RUN`) if it is a number, else
+/// [`COMPUTE_RUN_NVIDIA_WINE`] on an NVIDIA card under Wine and 0 elsewhere.
+fn compute_run_limit_from(var: Option<&str>, wine: bool, nvidia: bool) -> u32 {
+    var.and_then(|v| v.trim().parse().ok()).unwrap_or(if wine && nvidia { COMPUTE_RUN_NVIDIA_WINE } else { 0 })
+}
+
+/// This host's [`compute_run_limit_from`]; asked once. (After larp-more-better's pull request 551, by Bionov, from
+/// OpusOfRivia's change in VODKA.)
 fn compute_run_limit() -> u32 {
     static LIMIT: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *LIMIT.get_or_init(|| {
-        let limit = std::env::var("SUSPECT_COMPUTE_RUN").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+        let limit = compute_run_limit_from(
+            std::env::var("SUSPECT_COMPUTE_RUN").ok().as_deref(),
+            crate::host::on_wine(),
+            crate::hardware::nvidia(),
+        );
         if limit != 0 {
             tracing::info!("compute runs: a full barrier every {limit} dispatches of a list (SUSPECT_COMPUTE_RUN; 0: none)");
         }
@@ -4797,7 +4826,8 @@ pub(crate) mod stats {
     pub(crate) const TWINS_IN: usize = 31;
     pub(crate) const TWINS_OUT: usize = 32;
     pub(crate) const TWINS_NOT: usize = 33;
-    const COUNTERS: usize = 34;
+    pub(crate) const SITE_WINDOW_MASK: usize = 34;
+    const COUNTERS: usize = 35;
 
     static COUNT: [AtomicU64; COUNTERS] = [const { AtomicU64::new(0) }; COUNTERS];
     /// Entries by their four values (all read, kept or not).
@@ -4965,7 +4995,7 @@ pub(crate) mod stats {
         tracing::debug!(
             "  host barrier calls per frame by site: {:.1} for the title's groups, {:.1} before, {:.1} between and \
              {:.1} after copies on the card, {:.1} before the dump's copies, {:.1} for pipeline syncs, {:.1} after a \
-             clamp; {:.1} of these between \
+             clamp, {:.1} before distant window draws; {:.1} of these between \
              two draws of one target set in a host list (an upper bound on the render passes they end); pipeline \
              syncs seen: {:.1} 0x420, {:.1} 0x418",
             c[SITE_TITLE],
@@ -4975,6 +5005,7 @@ pub(crate) mod stats {
             c[SITE_DUMP],
             c[SITE_SYNC],
             c[SITE_CLAMP_AFTER],
+            c[SITE_WINDOW_MASK],
             c[BETWEEN_DRAWS],
             c[SYNC_420],
             c[SYNC_418],
@@ -4994,6 +5025,19 @@ mod s3_fastclear_test;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_compute_runs_are_cut_on_nvidia_under_wine_only() {
+        assert_eq!(compute_run_limit_from(None, true, true), COMPUTE_RUN_NVIDIA_WINE);
+        for (wine, nvidia) in [(true, false), (false, true), (false, false)] {
+            assert_eq!(compute_run_limit_from(None, wine, nvidia), 0);
+            // The variable decides everywhere.
+            assert_eq!(compute_run_limit_from(Some(" 16 "), wine, nvidia), 16);
+        }
+        assert_eq!(compute_run_limit_from(Some("0"), true, true), 0);
+        // What is no number counts as unset.
+        assert_eq!(compute_run_limit_from(Some("on"), true, true), COMPUTE_RUN_NVIDIA_WINE);
+    }
 
     #[test]
     fn a_barrier_goes_before_the_dispatch_past_each_full_run() {
@@ -6224,6 +6268,18 @@ mod tests {
         assert!(!can_collapse_copy_wait(None, Wait::CopyBefore, true));
         assert!(!can_collapse_copy_wait(None, Wait::BufferCopyBefore, false));
         assert!(!can_collapse_copy_wait(Some(Wait::CopyAfter), Wait::CopyAfter, false));
+    }
+
+    #[test]
+    fn window_mask_wait_covers_the_argument_fetch_and_shader_reads() {
+        use windows::Win32::Graphics::Direct3D12::*;
+        let g = Wait::WindowMask.global();
+        assert!(g.orders_indirect());
+        assert!(g.global_takes());
+        let indirect_and_shaders = D3D12_BARRIER_SYNC_EXECUTE_INDIRECT.0 | D3D12_BARRIER_SYNC_ALL_SHADING.0;
+        assert_eq!(g.sync, [D3D12_BARRIER_SYNC_COMPUTE_SHADING.0 as u32, indirect_and_shaders as u32]);
+        let reads = D3D12_BARRIER_ACCESS_INDIRECT_ARGUMENT.0 | D3D12_BARRIER_ACCESS_SHADER_RESOURCE.0;
+        assert_eq!(g.access, [D3D12_BARRIER_ACCESS_UNORDERED_ACCESS.0 as u32, reads as u32]);
     }
 
     #[test]

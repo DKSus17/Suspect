@@ -17,31 +17,42 @@ def prepare(target):
     old = version()[1:]
     check(TAG.fullmatch("v" + target) and len(target) < 64, "Use a version such as 1.2.0 or 1.2.0-beta.1")
     check(target != old, "This version is already set")
+    # The Linux launcher had versions of its own up to 1.1.0, and may be at the target before the others.
+    linux = tomllib.loads(Path("launcher-linux/src-tauri/Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
+    launchers = [("launcher", old)] + [("launcher-linux", linux)] * (linux != target)
+    core, _, stage = target.partition("-")
+    shown = f"{core} {stage.replace('.', ' ').capitalize()}".rstrip()
     changes = {}
 
-    def replace(name, pattern, count):
+    def replace(name, old, pattern, count):
         path = Path(name)
         original = path.read_text(encoding="utf-8")
         new, total = re.subn(pattern + re.escape(old) + r'(?=")', lambda m: m[1] + target, original, flags=re.M)
         check(total == count, f"Unexpected layout in {name}")
         changes[path] = new
 
-    for folder in ("engine", "launcher/src-tauri"):
-        replace(folder + "/Cargo.toml", r'^(version = ")', 1)
+    for folder, now in [("engine", old)] + [(name + "/src-tauri", now) for name, now in launchers]:
+        replace(folder + "/Cargo.toml", now, r'^(version = ")', 1)
         lock = folder + "/Cargo.lock"
         packages = tomllib.loads(Path(lock).read_text(encoding="utf8"))["package"]
-        local = [re.escape(p["name"]) for p in packages if "source" not in p and p["version"] == old]
+        local = [re.escape(p["name"]) for p in packages if "source" not in p and p["version"] == now]
         check(local, f"No local crates found in {lock}")
-        replace(lock, r'^(name = "(?:' + "|".join(local) + r')"\nversion = ")', len(local))
+        replace(lock, now, r'^(name = "(?:' + "|".join(local) + r')"\nversion = ")', len(local))
 
-    for name in ("launcher/src-tauri/tauri.conf.json", "launcher/package.json", "launcher/package-lock.json"):
+    for name, now in [(f"{folder}/{file}", now) for folder, now in launchers
+                      for file in ("src-tauri/tauri.conf.json", "package.json", "package-lock.json")]:
         path = Path(name)
         original = path.read_text(encoding="utf-8")
         data = json.loads(original)
         data["version"] = target
         if name.endswith("package-lock.json"):
             data["packages"][""]["version"] = target
-        new = original.replace(f'"version": "{old}"', f'"version": "{target}"', 2 if "package-lock" in name else 1)
+        new = original.replace(f'"version": "{now}"', f'"version": "{target}"', 2 if "package-lock" in name else 1)
+        # The window's title shows it as well, with the stage as a word. The Linux one has no number.
+        for window in data.get("app", {}).get("windows", []):
+            title = window["title"]
+            window["title"] = re.sub(r"(?<= Edition )\d.*", shown, title)
+            new = new.replace(json.dumps(title), json.dumps(window["title"]))
         check(json.loads(new) == data, f"Unexpected layout in {name}")
         changes[path] = new
 

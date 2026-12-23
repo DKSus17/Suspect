@@ -717,6 +717,18 @@ mod tests {
         true
     }
 
+    /// The host device; with none it is said and the test is skipped, as the crate's other tests on the card do.
+    /// The test program names the bundled D3D12 runtime (`D3D12SDKVersion`, `crate::draw`), so without a
+    /// `D3D12\D3D12Core.dll` beside it Windows makes it no device on any card.
+    fn device() -> Option<&'static crate::host::Host> {
+        let host = crate::host::host();
+        if host.is_none() {
+            assert!(std::env::var_os("SUSPECT_TEST_REQUIRE_GPU").is_none(), "no D3D12 device");
+            eprintln!("skip: no D3D12 device (is D3D12\\D3D12Core.dll beside the test program?)");
+        }
+        host
+    }
+
     pub(super) fn textures_on_card() -> u64 {
         crate::hostmem::now().pools[crate::hostmem::Pool::Textures as usize][crate::hostmem::Place::Card as usize]
     }
@@ -877,7 +889,7 @@ mod tests {
             return;
         }
         suspect_core::logging::init();
-        let host = crate::host::host().expect("D3D12 device");
+        let Some(host) = device() else { return };
         let device = host.device10().expect("ID3D12Device10");
         let before = textures_on_card();
         let d = desc(DXGI_FORMAT_R8G8B8A8_UNORM, RT, 256, 200, 2, 0);
@@ -901,7 +913,7 @@ mod tests {
             return;
         }
         suspect_core::logging::init();
-        let host = crate::host::host().expect("D3D12 device");
+        let Some(host) = device() else { return };
         let device = host.device10().expect("ID3D12Device10");
         let d = desc(DXGI_FORMAT_B8G8R8A8_UNORM, RT, 128, 128, 1, 1);
         WATCHING.set(true);
@@ -939,7 +951,7 @@ mod tests {
             return;
         }
         suspect_core::logging::init();
-        let host = crate::host::host().expect("D3D12 device");
+        let Some(host) = device() else { return };
         let (card, was) = (textures_on_card(), counts());
         let target: [u32; 14] = [3, 0, 0, 0, 640, 0, 360, 1 | 1 << 16, 28, 1, 0, 0, 1, 0];
         let texture = crate::resource::title_texture_for_test(&target).expect("a host render target");

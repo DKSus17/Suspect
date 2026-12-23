@@ -16,6 +16,8 @@ use windows::core::BOOL;
 pub(crate) struct Monitor {
     pub(crate) device: String,
     pub(crate) area: RECT,
+    /// Its rect without the taskbar.
+    pub(crate) work: RECT,
     pub(crate) physical: (u32, u32),
     pub(crate) primary: bool,
 }
@@ -64,6 +66,7 @@ fn all() -> Vec<Monitor> {
             list.push(Monitor {
                 device: String::from_utf16_lossy(&info.szDevice[..len]),
                 area,
+                work: info.monitorInfo.rcWork,
                 physical,
                 primary: info.monitorInfo.dwFlags & 1 != 0,
             });
@@ -113,6 +116,40 @@ pub(crate) fn chosen() -> Option<&'static Monitor> {
             found
         })
         .as_ref()
+}
+
+/// Where the title's window opens when a monitor other than the primary one
+/// was asked for: its rect without the taskbar, as `[left, top, right, bottom]`.
+/// `None`: the primary monitor, where Windows puts a new window by itself.
+/// Borderless then covers the monitor the window is on. Asked of Windows
+/// again each time: since the start the monitor may have been unplugged (the
+/// primary one is used) or have another place.
+pub fn chosen_place() -> Option<[i32; 4]> {
+    place_among(&chosen()?.device, &all())
+}
+
+fn place_among(device: &str, there: &[Monitor]) -> Option<[i32; 4]> {
+    place_of(there.iter().find(|m| m.device.eq_ignore_ascii_case(device))?)
+}
+
+fn place_of(m: &Monitor) -> Option<[i32; 4]> {
+    let there = |r: RECT| r.right > r.left && r.bottom > r.top;
+    let r = if there(m.work) { m.work } else { m.area };
+    (!m.primary && there(r)).then_some([r.left, r.top, r.right, r.bottom])
+}
+
+/// `[left, top, width, height]` of a window of `width` x `height` in the
+/// middle of `place`, made smaller, with its shape, if it does not fit: one
+/// that reached over the next monitor could count as being on that one.
+pub(crate) fn window_in(place: [i32; 4], width: i32, height: i32) -> [i32; 4] {
+    let (pw, ph) = (place[2] - place[0], place[3] - place[1]);
+    let (w, h) = if width <= pw && height <= ph {
+        (width, height)
+    } else {
+        let scale = f64::min(f64::from(pw) / f64::from(width), f64::from(ph) / f64::from(height));
+        ((f64::from(width) * scale) as i32, (f64::from(height) * scale) as i32)
+    };
+    [place[0] + (pw - w) / 2, place[1] + (ph - h) / 2, w, h]
 }
 
 /// Physical pixel resolution `(width, height)` of the chosen monitor (or primary),
@@ -193,9 +230,50 @@ mod tests {
         Monitor {
             device: device.to_owned(),
             area: RECT { left: 0, top: 0, right: physical.0 as i32, bottom: physical.1 as i32 },
+            work: RECT { left: 0, top: 0, right: physical.0 as i32, bottom: physical.1 as i32 - 40 },
             physical,
             primary,
         }
+    }
+
+    #[test]
+    fn the_window_is_placed_only_on_a_monitor_that_is_not_the_primary_one() {
+        let mut second = mk(r"\\.\DISPLAY2", false, (1920, 1080));
+        second.area = RECT { left: -1920, top: 0, right: 0, bottom: 1080 };
+        second.work = RECT { left: -1920, top: 0, right: 0, bottom: 1040 };
+        assert_eq!(place_of(&second), Some([-1920, 0, 0, 1040]));
+        // Windows did not give the part without the taskbar.
+        second.work = RECT::default();
+        assert_eq!(place_of(&second), Some([-1920, 0, 0, 1080]));
+        assert_eq!(place_of(&mk(r"\\.\DISPLAY1", true, (1920, 1080))), None);
+    }
+
+    #[test]
+    fn the_place_is_the_one_the_monitor_has_now() {
+        let primary = mk(r"\\.\DISPLAY1", true, (1920, 1080));
+        let mut second = mk(r"\\.\DISPLAY2", false, (1920, 1080));
+        second.work = RECT { left: 1920, top: 0, right: 3840, bottom: 1040 };
+        let asked = second.device.clone();
+        assert_eq!(place_among(&asked, &[primary.clone(), second.clone()]), Some([1920, 0, 3840, 1040]));
+        // Unplugged since the start.
+        assert_eq!(place_among(&asked, &[primary.clone()]), None);
+        // Made the primary one since the start.
+        second.primary = true;
+        assert_eq!(place_among(&asked, &[second]), None);
+    }
+
+    #[test]
+    fn a_window_larger_than_the_monitor_does_not_reach_the_next_one() {
+        for place in [[-1920, 0, 0, 1040], [0, -1080, 1920, -40], [1920, 200, 4480, 1600]] {
+            for (width, height) in [(1296, 759), (1936, 1119), (2576, 1479), (3456, 1479), (3856, 2199)] {
+                let [x, y, w, h] = window_in(place, width, height);
+                assert!(x >= place[0] && y >= place[1] && x + w <= place[2] && y + h <= place[3], "{place:?} {width}x{height}: {x},{y} {w}x{h}");
+                let shape = |w: i32, h: i32| f64::from(w) / f64::from(h);
+                assert!((shape(w, h) - shape(width, height)).abs() < 0.01, "{width}x{height}: {w}x{h}");
+            }
+        }
+        // One that fits keeps its size.
+        assert_eq!(window_in([-1920, 0, 0, 1040], 1296, 760), [-1608, 140, 1296, 760]);
     }
 
     #[test]

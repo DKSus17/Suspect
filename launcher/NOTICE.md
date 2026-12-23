@@ -40,6 +40,11 @@ player turns it off), with the licence texts named here in that folder's `commun
 - ViceHook by Ethan Aldrich (https://github.com/0x000NULL/vicehook) — MIT (`vicehook.txt`).
 - Luau by Roblox Corporation and Lua.org, PUC-Rio — MIT (`Luau.txt`).
 
+Optional, and in none of our packages: Kerosene 0.14.0 by ACDevkit and its contributors
+(https://github.com/ACDevkit/Kerosene) — MIT (`Kerosene-MIT.txt`). When the player asks for it, the launcher
+downloads the release its author publishes, checks its SHA-256 and takes the plugin and its data only, with the
+notices of what it is made of (`Kerosene-THIRD-PARTY.txt`).
+
 ## Images
 
 The background and the emblem of the window were made with OpenAI's image model for VIctory Suspect.

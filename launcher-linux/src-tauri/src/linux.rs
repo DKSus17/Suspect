@@ -2,6 +2,7 @@
 //! What the Linux build asks of the system: the environment, programs, Proton and processes.
 
 use crate::checks::LinuxFacts;
+use crate::doctor;
 use crate::engine::{Progress, Start};
 use crate::gpu::Pc;
 use crate::home::{Config, Home};
@@ -67,18 +68,16 @@ fn find_proton_in(roots: &[PathBuf], env: Lookup, chosen: &str) -> Option<Proton
     if let Some(p) = env("PROTONPATH").filter(|p| Path::new(p).is_absolute()) {
         return fixed(&p);
     }
-    let mut ge: Vec<(PathBuf, String)> = Vec::new();
+    let mut tools: Vec<(PathBuf, Option<String>)> = Vec::new();
     for root in roots {
-        let mut tools: Vec<PathBuf> = std::fs::read_dir(root.join("compatibilitytools.d")).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| is_proton(p)).collect();
-        tools.sort();
-        for p in tools {
-            let folder = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            if let Some(name) = platform::ge_name(&folder, version_of(&p).as_deref()) {
-                ge.push((p, name));
-            }
-        }
+        let mut here: Vec<PathBuf> = std::fs::read_dir(root.join("compatibilitytools.d")).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| is_proton(p)).collect();
+        here.sort();
+        tools.extend(here.into_iter().map(|p| {
+            let version = version_of(&p);
+            (p, version)
+        }));
     }
-    platform::choose_proton(&ge, experimental_in(roots).as_deref())
+    platform::pick_proton(&tools, experimental_in(roots).as_deref())
 }
 
 /// Proton Experimental in a Steam folder or in a library it lists.
@@ -249,6 +248,9 @@ pub fn ready(home: &Home, cfg: &Config, pc: &Pc, start: &mut Start, say: &dyn Fn
     let card = pc.card.as_ref().filter(|_| pc.hybrid).map(|c| c.name.as_str());
     let wine = WineStart { prefix: &prefix, proton: &proton.path, install: &start.root, card, folders: &folders };
     start.env.extend(platform::wine_env(&wine, &env));
+    if start.toml {
+        start.env.extend(platform::heap_answer(&env));
+    }
     // Only with no engine of ours running: its driver would go on writing to the deleted files.
     if let Some(own) = platform::own_driver_cache(&prefix, &env).filter(|_| crate::engine::running_game() != "suspect") {
         crate::storage::empty_full_driver_cache(&home.root, &own, platform::DRIVER_CACHE_FILE_LIMIT);
@@ -390,8 +392,50 @@ pub fn stop_prepare(child: &mut Child) {
     let _ = child.wait();
 }
 
-pub fn facts(home: &Home, cfg: &Config) -> LinuxFacts {
-    LinuxFacts { umu: which("umu-run"), proton: find_proton(&env, &cfg.linux_proton), compiler: have_compiler(home), cabextract: which("cabextract") }
+fn os_release() -> String {
+    ["/etc/os-release", "/usr/lib/os-release"].iter().find_map(|p| std::fs::read_to_string(p).ok()).unwrap_or_default()
+}
+
+pub fn facts(home: &Home, cfg: &Config, pc: &Pc) -> LinuxFacts {
+    LinuxFacts {
+        distro: doctor::distro(&os_release()),
+        umu: which("umu-run"),
+        proton: find_proton(&env, &cfg.linux_proton),
+        compiler: have_compiler(home),
+        cabextract: which("cabextract"),
+        writable: crate::home::writable(&home.root),
+        driver: pc.linux.clone().unwrap_or_default(),
+    }
+}
+
+/// Where distributions put the library with which NVIDIA's driver gives DLSS to Wine: beside its `libGLX_nvidia`, where Proton looks for it.
+const DRIVER_DLSS: [&str; 4] = ["/usr/lib/nvidia/wine", "/usr/lib64/nvidia/wine", "/usr/lib/x86_64-linux-gnu/nvidia/wine", "/usr/lib/x86_64-linux-gnu/nvidia/current/nvidia/wine"];
+
+/// `--doctor` ([`doctor::report`]).
+pub fn doctor_report(home: &Home, cfg: &Config, pc: &Pc) -> serde_json::Value {
+    let start = facts(home, cfg, pc);
+    let engine = crate::engine::chosen(home, cfg);
+    let os = os_release();
+    let kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
+    let proton = start.proton.as_ref().map(|p| {
+        let folder = p.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        platform::proton_label(&folder, version_of(&p.path).as_deref())
+    });
+    doctor::report(&doctor::Found {
+        os: &os,
+        kernel: &kernel,
+        session: env("XDG_SESSION_TYPE"),
+        desktop: env("XDG_CURRENT_DESKTOP"),
+        cards: pc.card.iter().chain(&pc.others).map(|c| c.name.clone()).collect(),
+        steam: platform::steam_kinds(&env, &|p| p.is_dir()),
+        proton,
+        ntsync: Path::new("/dev/ntsync").exists(),
+        driver_dlss: DRIVER_DLSS.iter().any(|d| Path::new(d).join("nvngx.dll").is_file()),
+        nvidia_missing: engine.as_ref().map(|e| crate::nvfiles::state(&home.versions().join(&e.tag)).missing.len()),
+        engine: engine.as_ref(),
+        game_ok: cfg.game_ok(),
+        start: &start,
+    })
 }
 
 /// The program's standard output when it exits with 0, else "".

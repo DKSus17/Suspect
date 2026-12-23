@@ -110,6 +110,11 @@ pub fn selected_edges() -> bool {
     use_edges(suspect_core::NATIVE_OUTPUT.get().copied().unwrap_or_default(), PLACEMENT.load(Ordering::Relaxed))
 }
 
+/// Whether this run's output is one whose interface goes to the edges where nobody chose a placement.
+pub fn edges_by_default() -> bool {
+    use_edges(suspect_core::NATIVE_OUTPUT.get().copied().unwrap_or_default(), 0)
+}
+
 /// Read the choices fixed for this run before title initialization.
 pub fn selected_virtual_size(output: (u32, u32)) -> Option<(u32, u32)> {
     virtual_size(

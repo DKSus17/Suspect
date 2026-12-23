@@ -143,6 +143,10 @@ fn newest(logs: &Path, end: &str, most: usize) -> Vec<(String, PathBuf)> {
 fn crash_info(texts: &[(String, String)]) -> String {
     let mut out = String::new();
     for (name, text) in texts {
+        // Session history contains the key "panicked" even for normal exits: it has its own entry in the ZIP.
+        if name == "sessions.json" {
+            continue;
+        }
         let lines: Vec<&str> = if name.ends_with(".exit.json") {
             text.lines().collect()
         } else {
@@ -184,6 +188,7 @@ pub fn write_with_dump(folder: &Path, parts: &Parts, secrets: &[String], now: u6
     ];
     for (name, path) in runs(&parts.logs_dir).into_iter().chain(parts.files.iter().cloned()) {
         if let Some(text) = end_of(&path) {
+            let text = if name.ends_with(".toml") { crate::redact::plain_toml(&text) } else { text };
             texts.push((name, text));
         }
     }
@@ -271,7 +276,7 @@ pub fn text(launcher: &str, pc: &crate::gpu::Pc, s: Option<&crate::sessions::Ses
 /// What must never leave in a text: the folders of the player and of the game, and the names.
 pub fn secrets(home: &crate::home::Home, game_dir: &str) -> Vec<String> {
     let mut out: Vec<String> = ["USERPROFILE", "LOCALAPPDATA", "APPDATA", "USERNAME", "COMPUTERNAME", "USERDOMAIN"].iter().filter_map(|k| std::env::var(k).ok()).collect();
-    out.extend([home.root.display().to_string(), home.cache().display().to_string(), game_dir.to_string()]);
+    out.extend([home.root.display().to_string(), home.cache().display().to_string(), crate::cachesize::toml_cache_in(&home.root).display().to_string(), game_dir.to_string()]);
     #[cfg(target_os = "linux")]
     out.extend(linux_secrets(home, game_dir));
     let more: Vec<String> = out.iter().flat_map(|s| [s.replace('\\', "/"), s.replace('\\', "\\\\")]).collect();
@@ -285,7 +290,7 @@ fn linux_secrets(home: &crate::home::Home, game_dir: &str) -> Vec<String> {
     use crate::home::engine_path;
     let mut out: Vec<String> = ["HOME", "USER", "LOGNAME"].iter().filter_map(|k| std::env::var(k).ok()).collect();
     out.extend(["/etc/hostname", "/proc/sys/kernel/hostname"].iter().filter_map(|f| std::fs::read_to_string(f).ok()).map(|h| h.trim().to_string()).find(|h| !h.is_empty()));
-    out.extend([engine_path(&home.root), engine_path(&home.cache())]);
+    out.extend([engine_path(&home.root), engine_path(&home.cache()), engine_path(&crate::cachesize::toml_cache_in(&home.root))]);
     if !game_dir.is_empty() {
         out.push(engine_path(Path::new(game_dir)));
     }
@@ -298,6 +303,43 @@ fn linux_secrets(home: &crate::home::Home, game_dir: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn crash_excerpt_ignores_session_history_but_keeps_log_evidence() {
+        let history = ("sessions.json".to_string(), r#"[{"panicked":false},{"panicked":true}]"#.to_string());
+        assert_eq!(crash_info(std::slice::from_ref(&history)), "Nothing about a crash found in the last runs.\n");
+        let text = crash_info(&[
+            history,
+            ("logs/test-runtime.log".into(), "thread panicked at test.rs".into()),
+            ("logs/test-runtime.log.exit.json".into(), r#"{"ExitCode":1}"#.into()),
+        ]);
+        assert!(!text.contains("sessions.json"));
+        assert!(text.contains("panicked at test.rs"));
+        assert!(text.contains("ExitCode"));
+    }
+
+    /// A settings file as the engine's F10 writes it: readable, without the folders and names a value may hold.
+    #[test]
+    fn the_settings_file_goes_in_without_the_players_folders() {
+        let dir = scratch("toml");
+        // "~" is removed at run time: the source holds no text that looks like a real path.
+        let toml = concat!(
+            "[graphics]\nupscaler = \"fsr\"\n\n[suspect]\nfps_mode = \"on\"\n\n[overrides]\n",
+            "SUSPECT_DLSS_PATH = \"C\\u003A~\\\\Users\\\\pepe\\\\dlss\"\n",
+            "SUSPECT_XESS_PATH = \"\\u005CUsers~\\\\pepe\\\\xess\"\n",
+            "SUSPECT_LOG_FILE = \"D:/users~/pepe/a.log\"\nSUSPECT_FFX_PATH = \"/home~/pepe/fsr\"\nSUSPECT_X_TOKEN = \"abc123\"\n",
+        );
+        let file = dir.join("suspect.toml");
+        std::fs::write(&file, toml.replace('~', "")).unwrap();
+        let parts = Parts { summary: String::new(), pc: "{}".into(), config: "{}".into(), logs_dir: dir.join("logs"), files: vec![("suspect.toml".into(), file)], dump: None };
+        let zip = write(&dir.join("out"), &parts, &[], 1).unwrap();
+        let text = read(&zip).into_iter().find(|(n, _)| n == "suspect.toml").unwrap().1;
+        assert!(text.contains("upscaler = \"fsr\"") && text.contains("fps_mode = \"on\"") && text.contains("SUSPECT_DLSS_PATH"), "{text}");
+        for leak in ["pepe", "abc123"] {
+            assert!(!text.contains(leak), "{leak}: {text}");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("victory-suspect-report-{name}-{}", std::process::id()));

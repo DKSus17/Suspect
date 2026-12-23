@@ -1,6 +1,15 @@
 //! Keys of the graphics pipelines draws asked for in earlier runs of a
 //! build, shipped so a first run keeps and warms them before its own cache
-//! lists them. Only `make::key_of` digests: no shader or state bytes.
+//! lists them. Only `make::key_of` digests: no shader or state bytes, no
+//! path, name or date.
+//!
+//! The lists of the master build are the list before them and what two
+//! caches of this engine's own runs drew with on the developer's PC (menus,
+//! city, driving, interiors, night, a shoot-out). Each key is one that this
+//! engine works out from a creation those caches recorded, or of the quad
+//! mask variant of one (`the_keys_of_a_recorded_list` in `suspect-gpu`). A
+//! list recorded by another program, or of which that cannot be told, is
+//! not added.
 
 /// The drawn and quad mask variant pipeline keys of one build, one
 /// 32-digit lowercase hex key per line.
@@ -45,7 +54,7 @@ mod tests {
     fn the_master_build_seeds_its_frontier_draws_and_every_quad_was_drawn() {
         let drawn = keys(XBOX_SERIES_MASTER.drawn);
         let quads = keys(XBOX_SERIES_MASTER.quads);
-        assert_eq!((drawn.len(), quads.len()), (2403, 283));
+        assert_eq!((drawn.len(), quads.len()), (4330, 533));
         assert!(
             drawn
                 .binary_search(&"fe82fb68eae0270d80818df967132d79")

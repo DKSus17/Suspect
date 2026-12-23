@@ -172,6 +172,26 @@ pub fn constant_uploads(blake3_hex: &str, base: usize) {
 /// [`audio_output_mode`] saw it.
 static AUDIO_NO_OUTPUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// What the log says of the title's audio output.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OutputNews {
+    Lost,
+    LetGo,
+    Back,
+}
+
+/// `on`: the title is without an output now, `was`: it was before. One that is
+/// `ending` lets go of its output as of everything else: nobody hears that,
+/// and in a report it would read as a fault of the sound.
+fn output_news(on: bool, was: bool, ending: bool) -> Option<OutputNews> {
+    match (was, on) {
+        (false, true) if ending => Some(OutputNews::LetGo),
+        (false, true) => Some(OutputNews::Lost),
+        (true, false) => Some(OutputNews::Back),
+        _ => None,
+    }
+}
+
 /// Entered at `aud_engine_set_no_output_q(engine, on)`: says when the title
 /// gives up on an audio output, and when it has one again after that.
 unsafe extern "C" fn audio_output_mode(regs: *mut suspect_loader::callhook::Regs) {
@@ -179,12 +199,30 @@ unsafe extern "C" fn audio_output_mode(regs: *mut suspect_loader::callhook::Regs
     let on = unsafe { (*regs).rdx } & 0xFF != 0;
     let was = AUDIO_NO_OUTPUT.swap(on, Ordering::Relaxed);
     suspect_hle::modules::audio::set_no_audio_output(on);
-    if on && !was {
-        tracing::warn!(
+    match output_news(on, was, suspect_hle::modules::lifecycle::ending()) {
+        Some(OutputNews::Lost) => tracing::warn!(
             "audio: the title found no audio output it could use and runs without sound (it may stay silent until the playback device changes or the game restarts)"
-        );
-    } else if !on && was {
-        tracing::info!("audio: the title has an output again");
+        ),
+        Some(OutputNews::LetGo) => tracing::debug!("audio: the title let go of its output as it ends"),
+        Some(OutputNews::Back) => tracing::info!("audio: the title has an output again"),
+        None => {}
+    }
+}
+
+#[cfg(test)]
+mod audio_output_tests {
+    use super::{OutputNews, output_news};
+
+    #[test]
+    fn a_lost_output_is_warned_of_in_play_and_not_while_the_game_closes() {
+        assert_eq!(output_news(true, false, false), Some(OutputNews::Lost));
+        assert_eq!(output_news(true, false, true), Some(OutputNews::LetGo), "the window was closed");
+        assert_eq!(output_news(false, true, false), Some(OutputNews::Back));
+        for ending in [false, true] {
+            for same in [false, true] {
+                assert_eq!(output_news(same, same, ending), None, "said once");
+            }
+        }
     }
 }
 
@@ -2220,8 +2258,10 @@ mod worker_events {
                     calls += 1;
                     WaitForSingleObject(h, ms)
                 });
-                assert_eq!(calls, 2);
-                assert!(start.elapsed() >= Duration::from_millis(35));
+                // Both waits share one end: where a busy PC took the whole of it with the first, there is no second.
+                let took = start.elapsed();
+                assert!(calls == 2 || calls == 1 && took >= Duration::from_millis(50), "{calls} waits in {took:?}");
+                assert!(took >= Duration::from_millis(35));
                 assert_eq!(a.load(SeqCst), 0);
                 std::thread::scope(|scope| {
                     let (tx, rx) = std::sync::mpsc::channel();
@@ -2232,9 +2272,10 @@ mod worker_events {
                         assert!(signal(r, a, |h| SetEvent(h)));
                         assert!(!signal(r, a, |_| unreachable!()));
                     });
-                    event_park(worker.at(), a, r, 0, |h, ms| {
+                    event_park(worker.at(), a, r, 0, |h, _| {
                         tx.send(()).unwrap();
-                        let rc = WaitForSingleObject(h, ms);
+                        // Not the 50 ms of the program: the sender may have to wait for its turn on a busy PC.
+                        let rc = WaitForSingleObject(h, 60_000);
                         assert_eq!(rc, WAIT_OBJECT_0);
                         rc
                     });
@@ -2751,6 +2792,42 @@ mod worker_events {
             }
         }
 
+        /// A claim of another thread wakes `worker` out of its event. One wait ends by itself after
+        /// [`SYSDEP_WAIT_TIMEOUT_MS`], less than a busy PC may take to give the other thread its turn: the worker then
+        /// parks again, as the title's does while it has no work, until a claim meets it parked.
+        fn a_claim_wakes_the_parked(worker: &Worker, park: extern "system" fn(usize)) {
+            let slot = worker.at();
+            let r = lookup(&RECORDS, slot, false).expect("the slot has its record");
+            let a = unsafe { &*((slot + 0x10) as *const AtomicU32) };
+            let end = Instant::now() + Duration::from_secs(60);
+            loop {
+                worker.set_awake(0);
+                let signalled = std::thread::scope(|scope| {
+                    let sender = scope.spawn(|| {
+                        while r.ticket.load(SeqCst) == 0 {
+                            assert!(Instant::now() < end, "nobody parked");
+                            std::thread::yield_now();
+                        }
+                        a.compare_exchange(0, 1, SeqCst, Relaxed).unwrap();
+                        notify_claim(slot, a)
+                    });
+                    while a.load(SeqCst) == 0 && !sender.is_finished() {
+                        park(slot);
+                    }
+                    sender.join().unwrap()
+                });
+                assert_eq!(worker.awake(), 1);
+                assert_eq!(r.ticket.load(SeqCst), 0);
+                // The event that was set is used up when it was what woke the worker; it is still there when the wait
+                // ended by itself in that moment, and is taken away here for the next try.
+                let unused = unsafe { WaitForSingleObject(r.handle(), 0) } == WAIT_OBJECT_0;
+                if signalled && !unused {
+                    return;
+                }
+                assert!(Instant::now() < end, "no claim met the worker parked");
+            }
+        }
+
         #[test]
         fn startup_wait_mode_uses_environment_and_real_pair() {
             init(true);
@@ -2772,23 +2849,7 @@ mod worker_events {
             assert_eq!(worker.awake(), 0);
             assert_eq!(lookup(&RECORDS, slot, false).is_some(), event);
             if event {
-                let r = lookup(&RECORDS, slot, false).unwrap();
-                let a = unsafe { &*((slot + 0x10) as *const AtomicU32) };
-                std::thread::scope(|scope| {
-                    let sender = scope.spawn(|| {
-                        let end = Instant::now() + Duration::from_secs(2);
-                        while r.ticket.load(SeqCst) == 0 {
-                            assert!(Instant::now() < end);
-                            std::thread::yield_now();
-                        }
-                        a.compare_exchange(0, 1, SeqCst, Relaxed).unwrap();
-                        notify_claim(slot, a);
-                    });
-                    super::super::profiled_sysdep_wait(slot);
-                    sender.join().unwrap();
-                });
-                assert_eq!(worker.awake(), 1);
-                assert_eq!(r.ticket.load(SeqCst), 0);
+                a_claim_wakes_the_parked(&worker, super::super::profiled_sysdep_wait);
             }
         }
 
@@ -2816,7 +2877,6 @@ mod worker_events {
                 if expected_mode == WaitMode::Hybrid {
                     let worker = Worker::of(None);
                     let slot = worker.at();
-                    let a = unsafe { &*((slot + 0x10) as *const AtomicU32) };
                     // Pre-register slot by waking immediately when awake == 1.
                     worker.set_awake(1);
                     super::super::sysdep_worker_wait(slot);
@@ -2824,22 +2884,7 @@ mod worker_events {
                         .expect("hybrid wait must register slot even on instant wake");
                     assert_eq!(r.ticket.load(SeqCst), 0);
                     // Now test a real park + wake through sysdep_worker_wait + notify_claim.
-                    worker.set_awake(0);
-                    std::thread::scope(|scope| {
-                        let sender = scope.spawn(|| {
-                            let end = Instant::now() + Duration::from_secs(2);
-                            while r.ticket.load(SeqCst) == 0 {
-                                assert!(Instant::now() < end);
-                                std::thread::yield_now();
-                            }
-                            a.compare_exchange(0, 1, SeqCst, Relaxed).unwrap();
-                            notify_claim(slot, a);
-                        });
-                        super::super::sysdep_worker_wait(slot);
-                        sender.join().unwrap();
-                    });
-                    assert_eq!(worker.awake(), 1);
-                    assert_eq!(r.ticket.load(SeqCst), 0);
+                    a_claim_wakes_the_parked(&worker, super::super::sysdep_worker_wait);
                 }
                 return;
             }

@@ -405,9 +405,100 @@ static NEED_CURSOR_SYNC: AtomicBool = AtomicBool::new(false);
 static CURSOR_REFRESH_MESSAGE: OnceLock<u32> = OnceLock::new();
 #[cfg(windows)]
 static CURSOR_HWND: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-/// True while the player holds `right_stick_mouse` (default Alt) under
+/// True while a stick override (held or toggled) takes control under
 /// `SUSPECT_MOUSE_CAMERA=direct` to steer the 360-degree Right Stick with the mouse.
 static RIGHT_STICK_MOUSE_ACTIVE: AtomicBool = AtomicBool::new(false);
+static STICK_TAP: Mutex<StickTap> = Mutex::new(StickTap {
+    binding: 0, pressed: None, last_tap: None, latched: false,
+});
+
+/// Poll time is monotonic microseconds. A normal press acts immediately. Only
+/// two complete short presses latch the stick, so a held key never repeats.
+#[derive(Default)]
+struct StickTap {
+    binding: u8,
+    pressed: Option<u64>,
+    last_tap: Option<u64>,
+    latched: bool,
+}
+
+impl StickTap {
+    fn sample(&mut self, binding: u8, down: bool, now: u64) -> bool {
+        if binding != self.binding || binding == 0 {
+            *self = Self { binding, ..Self::default() };
+        }
+        if binding == 0 {
+            return false;
+        }
+        if down {
+            self.pressed.get_or_insert(now);
+        } else if let Some(start) = self.pressed.take() {
+            if now.saturating_sub(start) > 200_000 {
+                self.last_tap = None;
+            } else if self.last_tap.is_some_and(|t| now.saturating_sub(t) <= 380_000) {
+                self.latched = !self.latched;
+                self.last_tap = None;
+            } else {
+                self.last_tap = Some(now);
+            }
+        }
+        down || self.latched
+    }
+}
+
+/// Whether a double tap can keep the stick: the map, the weapon wheel and the pause menu give the mouse back,
+/// whatever key opened them.
+fn stick_may_stay(map: bool, wheel: bool, pause: suspect_ingame_ui::GamePauseState) -> bool {
+    !map && !wheel && pause != suspect_ingame_ui::GamePauseState::NativePauseMenu
+}
+
+#[test]
+fn minigame_stick_ends_with_the_pause_menu_whatever_key_opened_it() {
+    use suspect_ingame_ui::GamePauseState::*;
+    let mut tap = StickTap::default();
+    let mut poll = |down, ms, pause| {
+        let key = if stick_may_stay(false, false, pause) { 0x12 } else { 0 };
+        tap.sample(key, down, ms * 1000u64)
+    };
+    for (down, ms) in [(true, 0), (false, 60), (true, 140), (false, 200)] {
+        poll(down, ms, Playing);
+    }
+    assert!(poll(false, 900, Playing), "kept without the key");
+    assert!(poll(false, 950, Cutscene) && poll(false, 960, Frontend), "only a menu ends it");
+    // `P` opens the menu too, and no key of it is held here.
+    assert!(!poll(false, 1000, NativePauseMenu));
+    assert!(!poll(false, 2000, Playing), "and it does not come back with the game");
+    assert!(!stick_may_stay(true, false, Playing) && !stick_may_stay(false, true, Playing));
+}
+
+#[test]
+fn minigame_stick_double_tap_toggles_and_a_hold_never_repeats() {
+    let mut tap = StickTap::default();
+    let mut sample = |down, ms| tap.sample(0x12, down, ms * 1000u64);
+    assert!(sample(true, 0));
+    assert!(sample(true, 700));
+    assert!(!sample(false, 750));
+    for (t, enabled) in [(800, true), (2000, false)] {
+        assert!(sample(true, t));
+        assert_eq!(sample(false, t + 60), !enabled);
+        assert!(sample(true, t + 140));
+        assert_eq!(sample(false, t + 200), enabled);
+        assert_eq!(sample(false, t + 900), enabled);
+    }
+}
+
+#[test]
+fn minigame_stick_respects_binding_changes_timeouts_and_interruption() {
+    let mut tap = StickTap::default();
+    for (i, key) in [5, 5, 0, 5, 6, 6].into_iter().enumerate() {
+        let start = [0, 600, 700, 800, 900, 1000][i] * 1000u64;
+        assert_eq!(tap.sample(key, true, start), key != 0);
+        assert_eq!(tap.sample(key, false, start + 40_000), i == 5);
+    }
+    assert!(!tap.sample(0, true, 1_100_000));
+    assert!(!tap.sample(6, false, 1_200_000));
+}
+
 /// Cached map-open flag updated every 8 ms poll so high-rate `WM_INPUT` packets
 /// avoid calling `mapmouse::is_map_active()` during live captured gameplay (with
 /// a 50 ms staleness guard for hybrid `HOST_PAD_USED` sessions).
@@ -2258,18 +2349,16 @@ fn store() -> &'static Mutex<LiveStore> {
         // A profile file from before a preset gained keys: take the new ones
         // (in memory, and in the text written on the next save).
         let filled = with_preset_additions(&custom, profile);
-        if filled.len() != custom.len() {
-            for &k in PRESET_ADDITIONS {
-                if !custom.contains_key(k)
-                    && let Some(v) = filled.get(k)
-                {
-                    raw_text = upsert_ini_key(&raw_text, k, &[], v);
-                }
+        if filled != custom {
+            let mut taken: Vec<_> = filled.iter().filter(|(k, v)| custom.get(*k) != Some(*v)).collect();
+            taken.sort();
+            for (k, v) in &taken {
+                raw_text = upsert_ini_key(&raw_text, k, &[], v);
             }
             tracing::info!(
                 profile = profile.as_str(),
-                added = filled.len() - custom.len(),
-                "controls profile: new preset bindings taken (puzzle drag, flight keys)"
+                taken = taken.len(),
+                "controls profile: new preset bindings taken (puzzle drag, flight keys, reload)"
             );
             custom = filled;
         }
@@ -2721,6 +2810,10 @@ const VODKA_PRESET: &[(&str, &str)] = &[
     ("flight_gear", "G"),
 ];
 
+const CLASSIC_JUMP: &str = "R, MOUSE3, B";
+/// The keys of [`CLASSIC_JUMP`] until 2.0.1, which had none to reload.
+const CLASSIC_JUMP_BEFORE_R: [u8; 2] = [0x04, b'B'];
+
 /// The Classic PC layout, mapped onto the title's Default pad scheme.
 ///
 /// `controls.ini` names follow the pad buttons (`sprint` is Xbox A, ...).
@@ -2735,8 +2828,8 @@ const CLASSIC_PRESET: &[(&str, &str)] = &[
     ("walk", "G"),
     // Space -> A (jump / climb; handbrake in a vehicle): the ini's `sprint`.
     ("sprint", "SPACE"),
-    // The ini's `jump` is X, which is melee in this game: Mouse3 / B.
-    ("jump", "MOUSE3, B"),
+    // The ini's `jump` is X, which reloads and strikes under this scheme: R, Mouse3 and B.
+    ("jump", CLASSIC_JUMP),
     // Shift -> L3 (run). Not `sprint` (that is A).
     ("crouch", "SHIFT"),
     // Ctrl -> B (crouch / rest; headlights in a vehicle, superseded by headlights=H).
@@ -2804,12 +2897,20 @@ const PRESET_ADDITIONS: &[&str] = &[
     "flight_gear",
 ];
 
-/// `entries` with every [`PRESET_ADDITIONS`] key it lacks set to `p`'s value.
+/// `entries` with every [`PRESET_ADDITIONS`] key it lacks set to `p`'s value,
+/// and with R where a Classic file from before it has the old keys.
 fn with_preset_additions(entries: &HashMap<String, String>, p: Profile) -> HashMap<String, String> {
     let mut filled = entries.clone();
     for &(k, v) in p.preset() {
         if PRESET_ADDITIONS.contains(&k) && !filled.contains_key(k) {
             filled.insert(k.to_owned(), v.to_owned());
+        }
+    }
+    if p == Profile::Classic {
+        for name in ["jump", "x"] {
+            if let Some(v) = filled.get_mut(name).filter(|v| parse_rebind_vks(v) == CLASSIC_JUMP_BEFORE_R) {
+                *v = CLASSIC_JUMP.to_owned();
+            }
         }
     }
     filled
@@ -3036,6 +3137,8 @@ pub fn mouse_captured() -> bool {
 }
 
 pub(super) fn discard_motion() {
+    *STICK_TAP.lock().unwrap_or_else(|e| e.into_inner()) = StickTap::default();
+    RIGHT_STICK_MOUSE_ACTIVE.store(false, Ordering::Relaxed);
     RAW_DX.store(0, Ordering::Relaxed);
     RAW_DY.store(0, Ordering::Relaxed);
     WHEEL_ACCUM.store(0, Ordering::Relaxed);
@@ -3061,7 +3164,6 @@ pub(super) fn discard_motion() {
 /// without needing an eaten left click (#66).
 pub(super) fn clear_latched_state() {
     MOUSE_BUTTONS.store(0, Ordering::Relaxed);
-    RIGHT_STICK_MOUSE_ACTIVE.store(false, Ordering::Relaxed);
     discard_motion();
 }
 
@@ -4328,6 +4430,9 @@ const DRAG_DEAD_ZONE: f32 = 0.24;
 /// Drags shorter than this (stick units) stay centered.
 const DRAG_REST: f32 = 0.02;
 const DEFAULT_DRAG_RANGE: f32 = 400.0;
+/// Mouse counts from the center to a full stick for `right_stick_mouse` at
+/// sensitivity 1: what 1.x had (0.135 * 0.06 of the stick for each count).
+const HOLD_RANGE: f32 = 123.0;
 
 /// `stick_drag_range` / `SUSPECT_STICK_DRAG_RANGE`: mouse counts from the center
 /// to a full stick (400 by default: about half an inch at 800 DPI).
@@ -4375,6 +4480,18 @@ fn advance_drag(slot: &mut Option<(f32, f32)>, held: bool, dx: f32, dy: f32, ran
     let pos = drag_step(slot.unwrap_or((0.0, 0.0)), dx, dy, range, invert_y);
     *slot = Some(pos);
     Some(drag_output(pos))
+}
+
+/// How the mouse places the right stick: (counts to a full stick, inverted).
+/// The drag key goes over the minigame key, which took no inversion in 1.x.
+fn right_place(drag: bool, hold: bool, range: f32, sens: f32, invert_y: bool) -> Option<(f32, bool)> {
+    if drag {
+        Some((range, invert_y))
+    } else if hold {
+        Some(((HOLD_RANGE / sens.max(0.01)).clamp(40.0, 600.0), false))
+    } else {
+        None
+    }
 }
 
 fn partial_trigger_level_from(custom: &HashMap<String, String>) -> f32 {
@@ -4613,15 +4730,25 @@ pub(super) fn mnk_pad(keys: &[KeyState], seat: SeatContext) -> PadState {
     let ui_or_wheel = ui_or_wheel || wheel_open || map_open;
     let flight_mouse = flying && captured && !map_open && FLIGHT_MOUSE.load(Ordering::Relaxed);
 
-    // Right-Stick mouse hold (default Alt) for carjacking / lockpicking / fishing
-    // under `SUSPECT_MOUSE_CAMERA=direct`: temporarily pauses direct camera look and
-    // steers the 360-degree analog right stick directly with the mouse.
-    let rs_mouse_held = direct_active
-        && captured
-        && cfg.right_stick_mouse_vk != 0
-        && bound_vk_held(keys, mb, cfg.right_stick_mouse_vk)
-        && !key_held(keys, 0x0D) // don't collide with Alt+Enter
-        && !key_held(keys, 0x09); // don't collide with Alt+Tab
+    // Keep hold-to-use. Double-tap the same binding to play a longer
+    // minigame hands-free. Never synthesize Alt itself or latch the triggers.
+    let stick_key = cfg.right_stick_mouse_vk;
+    let stick_ok = direct_active && captured && stick_key != 0
+        && !key_held(keys, 0x0D) && !key_held(keys, 0x09);
+    let held = stick_ok && bound_vk_held(keys, mb, stick_key);
+    let gesture_ok = stick_ok && !flight_mouse
+        && stick_may_stay(map_open, wheel_open, crate::mousehook::pause_state())
+        && !key_held(keys, 0x1B)
+        && !(matches!(stick_key, 0x12 | 0xA4 | 0xA5) && key_held(keys, 0x11));
+    let rs_mouse_held = {
+        let mut tap = STICK_TAP.lock().unwrap_or_else(|e| e.into_inner());
+        let kept = tap.latched;
+        let on = tap.sample(if gesture_ok { stick_key } else { 0 }, held, super::now()) || held;
+        if tap.latched != kept {
+            tracing::info!(kept = tap.latched, "mouse: right stick kept on by a double tap");
+        }
+        on
+    };
     // Puzzle drag (`left_stick_drag` / `right_stick_drag`): while held the
     // mouse places that stick, and it stays where the mouse leaves it.
     let drag_ok = captured && !map_open;
@@ -4746,17 +4873,23 @@ pub(super) fn mnk_pad(keys: &[KeyState], seat: SeatContext) -> PadState {
     let dy = RAW_DY.swap(0, Ordering::Relaxed) as f32;
     let sens = camera_look_sensitivity();
     let invert_y = INVERT_Y.load(Ordering::Relaxed);
+    // For a minigame the mouse places the stick and it stays there: one that
+    // goes back to the center needs the mouse moving for as long as the turn
+    // lasts, and the desk ends first.
+    let hold_stick = rs_mouse_held && !map_open && !wheel_open && !flight_mouse && !left_drag_held;
     let (left_drag, right_drag) = {
         let mut d = DRAG.lock().unwrap_or_else(|e| e.into_inner());
         let range = drag_range();
+        let place = right_place(right_drag_held, hold_stick, range, sens, invert_y);
+        let (right_range, right_invert) = place.unwrap_or((range, invert_y));
         (
             advance_drag(&mut d.left, left_drag_held, dx, dy, range, invert_y),
-            advance_drag(&mut d.right, right_drag_held, dx, dy, range, invert_y),
+            advance_drag(&mut d.right, place.is_some(), dx, dy, right_range, right_invert),
         )
     };
     // With the direct camera (SUSPECT_MOUSE_CAMERA=direct) live, the mouse turns the camera
     // itself (`mousehook`), not the stick; in menus, the map, the weapon wheel, and while
-    // holding `right_stick_mouse` (Alt) for minigames it stays here.
+    // using the mouse as the right stick for minigames it stays here.
     let (mut rx, mut ry) = if let Some(r) = right_drag {
         r
     } else if left_drag.is_some() {
@@ -5315,8 +5448,8 @@ mod tests {
         // F / E interact or enter (Y), not D-pad Right.
         assert_eq!(press(b'F'), Y);
         assert_eq!(press(b'E'), Y);
-        // R is unbound (no reload button); Q is cover (RB); C looks behind (R3).
-        assert_eq!(press(b'R'), 0);
+        // R reloads (X, which also strikes); Q is cover (RB); C looks behind (R3).
+        assert_eq!(press(b'R'), X);
         assert_eq!(press(b'Q'), RIGHT_SHOULDER);
         assert_eq!(press(b'C'), RIGHT_STICK);
         // Tab is the loadout / holster (LB); CapsLock is focus (LS+RS).
@@ -5333,6 +5466,69 @@ mod tests {
         // On foot G walks (no pad button) and H is only headlights in a vehicle.
         assert_eq!(press(b'G'), 0);
         assert_eq!(press(b'H'), 0);
+    }
+
+    /// The stock keys of 1.x as the launcher writes them for the game on Default (`old_keys.rs`, whose test looks for
+    /// this text here).
+    const OLD_KEYS_ON_DEFAULT: &str = r#"[controls]
+bindings_rev = 2
+preset = "custom"
+
+[controls.bindings]
+aim_key = "Mouse2"
+cancel = "Backspace"
+confirm = "Enter"
+cover = "Q, Mouse5"
+crouch = "Shift"
+dpad_down = "Down"
+dpad_left = "Left"
+dpad_right = "Right"
+dpad_up = "Up"
+enter_vehicle = "F"
+flight_fire = "Space"
+flight_gear = "G"
+flight_pitch_down = "Shift"
+flight_pitch_up = "Ctrl"
+flight_throttle_down = "S"
+flight_throttle_up = "W"
+flight_yaw_left = "Q"
+flight_yaw_right = "E"
+focus = "CapsLock, Mouse4"
+handbrake = "Space"
+headlights = "H"
+horn = "N"
+interact = "E"
+jump = "R"
+look_behind = "C, Mouse3"
+menu = "Esc"
+move_down = "S"
+move_left = "A"
+move_right = "D"
+move_up = "W"
+partial_trigger = "none"
+reload = "Ctrl"
+right_stick_mouse = "Alt"
+shoot_key = "Mouse1"
+sprint = "Space, X"
+view = "V"
+weapon_wheel = "Tab"
+"#;
+
+    #[test]
+    fn the_keys_the_launcher_brings_from_1x_do_what_they_did() {
+        let (bindings, controls) = parse_unified_controls_doc(&crate::settings::unified_config::UnifiedDocument::parse(OLD_KEYS_ON_DEFAULT));
+        let merged = merge_bindings_and_controls(&bindings, &controls);
+        assert_eq!(infer_profile(&merged), Profile::Custom);
+        let b = &build_bindings(&merged);
+        let foot = |vk: u8| eval_buttons(b, &[ks(vk)], 0, false, false, false);
+        assert_eq!([0x20, 0x10, 0x11, b'R', b'X'].map(foot), [A, LEFT_STICK, B, X, A], "jump, run, crouch, reload");
+        assert_eq!([0x0D, 0x08, b'F', b'E', 0x09, b'Q', b'C', 0x1B].map(foot), [A, B, Y, RIGHT, LEFT_SHOULDER, RIGHT_SHOULDER, RIGHT_STICK, MENU]);
+        assert_eq!((b.left_trigger_vk, b.right_trigger_vk, b.right_stick_mouse_vk), (2, 1, 0x12));
+        assert_eq!((foot(b'N'), b.partial_trigger_vks.is_empty()), (0, true));
+        let wheel = |vk: u8| eval_buttons(b, &[ks(vk)], 0, true, false, false);
+        assert_eq!([0x20, b'N', b'H'].map(wheel), [A, LEFT_STICK, B], "handbrake, horn, headlights");
+        assert_eq!(b.flight.pitch_down, [0x10]);
+        assert_eq!((b.flight.throttle_up.as_slice(), b.flight.gear.as_slice(), b.flight.fire.as_slice()), (&[b'W'][..], &[b'G'][..], &[0x20][..]));
     }
 
     #[test]
@@ -5802,9 +5998,18 @@ mod tests {
         for k in PRESET_ADDITIONS {
             old.remove(*k);
         }
+        old.insert("jump".to_owned(), "MOUSE3, B".to_owned());
         old.insert("profile".to_owned(), "classic".to_owned());
         assert_eq!(infer_profile(&old), Profile::Classic);
         let filled = with_preset_additions(&old, Profile::Classic);
+        assert_eq!(filled.get("jump").map(String::as_str), Some("R, MOUSE3, B"), "it had no key to reload");
+        // The same with the button's own name.
+        let mut alias = old.clone();
+        alias.remove("jump");
+        alias.insert("x".to_owned(), "mouse3,b".to_owned());
+        assert_eq!(infer_profile(&alias), Profile::Classic);
+        // The player's own layout keeps the keys it has.
+        assert_eq!(with_preset_additions(&old, Profile::Custom), old);
         assert_eq!(filled.get("flight_pitch_down").map(String::as_str), Some("W, NUM8"));
         assert_eq!(filled.get("left_stick_drag").map(String::as_str), Some("MOUSE4"));
         // Without the profile line, the old exact layout is Classic PC too.
@@ -5956,6 +6161,23 @@ mod tests {
         assert_eq!(slot, None);
         let again = advance_drag(&mut slot, true, 0.0, 0.0, 400.0, false);
         assert_eq!(again, Some((0.0, 0.0)), "a new hold starts centered");
+    }
+
+    #[test]
+    fn the_minigame_key_holds_the_stick_with_little_desk() {
+        let (range, invert) = right_place(false, true, 400.0, 1.0, true).unwrap();
+        assert_eq!((range, invert), (HOLD_RANGE, false));
+        let mut slot = None;
+        let down = advance_drag(&mut slot, true, 0.0, 123.0, range, invert).unwrap();
+        assert!(down.1 < -0.99, "a short pull is the whole stick: {down:?}");
+        assert_eq!(advance_drag(&mut slot, true, 0.0, 0.0, range, invert), Some(down), "it stays with the mouse still");
+        let back = advance_drag(&mut slot, true, 0.0, -123.0, range, invert).unwrap();
+        assert!(back.1.abs() < 0.01, "and goes back as far: {back:?}");
+        assert_eq!(advance_drag(&mut slot, false, 0.0, 0.0, range, invert), None);
+        assert_eq!(right_place(true, true, 400.0, 1.0, true), Some((400.0, true)), "the drag key first");
+        assert_eq!(right_place(false, false, 400.0, 1.0, false), None);
+        assert!(right_place(false, true, 400.0, 2.0, false).unwrap().0 < range, "a faster mouse needs less");
+        assert!(right_place(false, true, 400.0, 0.0, false).unwrap().0.is_finite());
     }
 
     #[test]
@@ -6927,6 +7149,15 @@ reload = "T"
         reload_from_disk_texts(&mut live, None, Some(&saved.serialize()));
         assert_eq!(live.profile, Profile::Modern);
         assert!(live.bindings.buttons.contains(&(0x20, X)), "Modern default jump=Space restored");
+
+        // 5. What the launcher leaves when a layout is chosen or put back there: that layout, whatever keys
+        //    F10 had saved before.
+        reload_from_disk_texts(&mut live, None, Some("[controls]\npreset = \"classic\"\nbindings_rev = 2\n"));
+        assert_eq!(live.profile, Profile::Classic);
+        assert!(live.bindings.buttons.contains(&(0x10, LEFT_STICK)), "Classic seeds Shift = run");
+        reload_from_disk_texts(&mut live, None, Some("[controls]\nbindings_rev = 2\n[controls.bindings]\nstick_drag_range = \"300\"\n"));
+        assert_eq!(live.profile, Profile::Modern);
+        assert!(live.bindings.buttons.contains(&(0x20, X)), "and without a layout the standard one");
     }
 
     #[test]

@@ -251,6 +251,19 @@ fn adopt_headings(shell: &mut OverlayShell) -> Option<TextSystem> {
     Some(text)
 }
 
+/// The headings of the progress for a start in steps (`step`, a text's key) or for any other. A language whose letters
+/// the overlay lacks keeps the English ones.
+fn change_headings(shell: &mut OverlayShell, text: &TextSystem, step: Option<&'static str>) {
+    let shown = |key: &'static str| {
+        let own = suspect_core::i18n::text(key);
+        if heading_drawable(text, own) { own } else { suspect_core::i18n::english(key) }
+    };
+    match step {
+        Some(key) => shell.set_prewarm_titles(shown(key), shown(key)),
+        None => shell.set_prewarm_titles(shown("overlay.compiling_pipelines"), shown("overlay.loading_pipelines")),
+    }
+}
+
 /// Seconds on the clock every overlay event and frame is stamped with.
 pub fn now() -> f64 {
     static EPOCH: OnceLock<Instant> = OnceLock::new();
@@ -272,6 +285,7 @@ pub fn install(host: Box<dyn OverlayHost + Send>, saved: Settings, bench: bool) 
         shell,
         host,
         text,
+        step: None,
         packet: None,
         revision: 0,
         drained: PRESENT.head.load(Relaxed),
@@ -279,6 +293,7 @@ pub fn install(host: Box<dyn OverlayHost + Send>, saved: Settings, bench: bool) 
         status_at: f64::NEG_INFINITY,
         queued: Replays::default(),
         draw: None,
+        retired: Vec::new(),
         in_flight: false,
         displayed: None,
     };
@@ -678,6 +693,7 @@ pub(crate) fn finish(host: &Host, pending: Option<Pending>, sent: Sent) {
     // The pending frame pins Draw (and therefore its submitting queue) until finish.
     let bound = d.present.clone();
     let done = bound.as_ref().map_or(Queue::Graphics, Queue::Present).with(host, |_| settle(d, sent));
+    o.bury(host);
     match done {
         Ok(true) => {
             o.shell.presented(pending.stamp, pending.drawn_mask);
@@ -699,6 +715,9 @@ fn settle(d: &mut Draw, sent: Sent) -> Result<bool, RenderError> {
         Sent::NotSubmitted => return d.renderer.abandon().map(|()| false),
         Sent::Unfenced => None,
     };
+    if let Some(fence) = fenced {
+        d.first_fence.get_or_insert(fence);
+    }
     match fenced {
         Some(fence) => d.renderer.submitted(fence),
         None => {
@@ -779,9 +798,38 @@ struct Draw {
     mode: OutputMode,
     size: (u32, u32),
     epoch: u32,
+    /// Made after every renderer retired before it (`NEXT_DRAW`).
+    serial: u64,
+    /// The fence after this renderer's first submitted draw on its queue.
+    first_fence: Option<u64>,
 }
 
 unsafe impl Send for Draw {}
+
+static NEXT_DRAW: AtomicU64 = AtomicU64::new(1);
+
+static HOLDS_RETIRED: OnceLock<bool> = OnceLock::new();
+
+/// Whether a replaced renderer is held until its queue has drawn with a newer one
+/// ([`Ingame::retire_draw`]): under Wine. Held, it keeps its targets on the card (at 4K some 33 MB,
+/// 130 MB in HDR10) for as long as the overlay draws on another queue, which with frame generation
+/// is the rest of the session: elsewhere, where nothing needs that, it is freed at once.
+fn holds_retired() -> bool {
+    *HOLDS_RETIRED.get_or_init(crate::host::on_wine)
+}
+
+impl Draw {
+    /// The queue the renderer draws on: the graphics queue (`None`) or a present queue's.
+    fn queue_key(&self) -> Option<usize> {
+        self.present.as_ref().map(|pq| windows::core::Interface::as_raw(pq.queue()) as usize)
+    }
+
+    /// Whether its queue has finished a draw of this renderer, so a heap retired there before it
+    /// is no longer the last one the queue bound.
+    fn moved_on(&self) -> bool {
+        self.first_fence.is_some_and(|fence| self.gpu.completed().is_ok_and(|done| done >= fence))
+    }
+}
 
 enum Generation {
     Streamline { shown: u32, asked: u32, on: bool },
@@ -810,6 +858,8 @@ struct Ingame {
     shell: OverlayShell,
     host: Box<dyn OverlayHost + Send>,
     text: Option<TextSystem>,
+    /// The heading of a start in steps that the progress has now.
+    step: Option<&'static str>,
     packet: Option<FramePacket>,
     revision: u64,
     drained: u64,
@@ -817,6 +867,9 @@ struct Ingame {
     status_at: f64,
     queued: Replays,
     draw: Option<Draw>,
+    /// Retired renderers whose descriptor heap may still be the last one bound on their queue
+    /// ([`holds_retired`]).
+    retired: Vec<Draw>,
     in_flight: bool,
     displayed: Option<Stamp>,
 }
@@ -827,6 +880,12 @@ impl Ingame {
         self.drain(t);
         // Suspect's menu is drawn under this layer, and the bar would cross it.
         let report = if super::suspect::menu_open() { PrewarmReport::IDLE } else { reported_prewarm() };
+        // Not while the last count fades out: its heading stays with it.
+        let step = crate::pipeline::first_step();
+        if report != PrewarmReport::IDLE && step != self.step {
+            self.step = step;
+            change_headings(&mut self.shell, self.text.get_or_insert_with(TextSystem::new), step);
+        }
         self.shell.set_prewarm(report, t);
         if t - self.status_at >= STATUS_EVERY_S {
             self.status_at = t;
@@ -905,7 +964,19 @@ impl Ingame {
                         Queue::Graphics => None,
                         Queue::Present(pq) => Some(Arc::clone(pq)),
                     };
-                    self.draw.insert(Draw { present, gpu, renderer, atlas: None, rtv: target.rtv, mode, size, epoch: 1 })
+                    let serial = NEXT_DRAW.fetch_add(1, Relaxed);
+                    self.draw.insert(Draw {
+                        present,
+                        gpu,
+                        renderer,
+                        atlas: None,
+                        rtv: target.rtv,
+                        mode,
+                        size,
+                        epoch: 1,
+                        serial,
+                        first_fence: None,
+                    })
                 }
             };
             if d.size != size {
@@ -929,11 +1000,58 @@ impl Ingame {
     fn retire_draw(&mut self, host: &Host) -> Result<(), RenderError> {
         let Some(mut d) = self.draw.take() else { return Ok(()) };
         let bound = d.present.clone();
-        bound.as_ref().map_or(Queue::Graphics, Queue::Present).with(host, |_| {
-            let result = d.renderer.release_after_idle(&mut d.gpu);
-            drop(d);
-            result
-        })
+        let queue = bound.as_ref().map_or(Queue::Graphics, Queue::Present);
+        if !holds_retired() {
+            return queue.with(host, |_| {
+                let result = d.renderer.release_after_idle(&mut d.gpu);
+                drop(d);
+                result
+            });
+        }
+        let result = queue.with(host, |_| d.renderer.release_after_idle(&mut d.gpu));
+        // Its draws have finished, but freeing its descriptor heap now is an Xid 31 front-end
+        // write fault into that heap when its queue runs on (#287, vkd3d-proton's
+        // VK_EXT_descriptor_heap path on NVIDIA; as far as measured, the queue still holds it
+        // as the last heap it bound). It is held until its queue has finished a draw of a newer
+        // renderer, which this one proves for those retired before it when it drew at all (its
+        // queue is idle).
+        let newer = d.moved_on().then(|| (d.queue_key(), d.serial));
+        self.retired.push(d);
+        if let Some((queue, serial)) = newer {
+            self.free_retired(host, queue, serial);
+        }
+        result
+    }
+
+    /// Frees the retired renderers whose queue has since finished a draw of the current one.
+    fn bury(&mut self, host: &Host) {
+        if self.retired.is_empty() {
+            return;
+        }
+        let Some((queue, serial)) = self.draw.as_ref().filter(|d| d.moved_on()).map(|d| (d.queue_key(), d.serial)) else {
+            return;
+        };
+        self.free_retired(host, queue, serial);
+    }
+
+    /// Frees the retired renderers of `queue` made before the renderer `serial`, whose draw there
+    /// has finished.
+    fn free_retired(&mut self, host: &Host, queue: Option<usize>, serial: u64) {
+        let older = |r: &Draw| r.queue_key() == queue && r.serial < serial;
+        if !self.retired.iter().any(older) {
+            return;
+        }
+        let (gone, kept): (Vec<Draw>, Vec<Draw>) = std::mem::take(&mut self.retired).into_iter().partition(older);
+        self.retired = kept;
+        tracing::info!(
+            freed = gone.len(),
+            still_held = self.retired.len(),
+            "in-game overlay: retired renderers freed after their queue finished a newer renderer's draw"
+        );
+        for r in gone {
+            let bound = r.present.clone();
+            bound.as_ref().map_or(Queue::Graphics, Queue::Present).with(host, |_| drop(r));
+        }
     }
 
     fn set_pause(&mut self, pause: GamePauseState, t: f64) {

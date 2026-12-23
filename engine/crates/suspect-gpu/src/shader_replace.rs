@@ -360,7 +360,7 @@ pub fn open() -> Result<(), String> {
 /// shader is the translation's, to tell a fault that goes with a
 /// replacement from one that does not without moving the folder.
 pub(crate) fn switched_off() -> bool {
-    std::env::var("SUSPECT_SHADER_REPLACE").is_ok_and(|v| off_value(&v))
+    asked(std::env::var_os("SUSPECT_SHADER_REPLACE").as_deref()) == Asked::Off
 }
 
 /// Whether a `SUSPECT_SHADER_REPLACE` value is an off value: `0`, `off` or
@@ -371,15 +371,46 @@ fn off_value(value: &str) -> bool {
     ["0", "off", "none"].iter().any(|off| value.eq_ignore_ascii_case(off))
 }
 
+/// Whether a `SUSPECT_SHADER_REPLACE` value only says that the replacements
+/// are wanted, and names no folder: `1`, `on`, `true`, `yes`, `auto` or
+/// `default`, in any case, the spaces around it left out, and nothing or
+/// spaces alone. (`1` was taken for a folder of that name, and `suspect run`
+/// stopped at the start.) A folder of such a name is written `.\on`.
+fn default_value(value: &str) -> bool {
+    let value = value.trim();
+    value.is_empty() || ["1", "on", "true", "yes", "auto", "default"].iter().any(|word| value.eq_ignore_ascii_case(word))
+}
+
 /// The folder a `SUSPECT_SHADER_REPLACE` value names, the spaces around it
 /// left out: a cmd line's `set X=<folder> && ...` keeps the one before
 /// `&&`, no Windows name ends in a space, and the folder with it could not
-/// be read, which stopped `suspect run` at the start. Spaces alone name none
-/// (the default folders are looked for, as when it is unset).
+/// be read, which stopped `suspect run` at the start. None for a
+/// [`default_value`] (the default folders are looked for, as when it is
+/// unset).
 fn named_folder(value: &std::ffi::OsStr) -> Option<PathBuf> {
     match value.to_str() {
-        Some(text) => Some(text.trim()).filter(|t| !t.is_empty()).map(PathBuf::from),
+        Some(text) => (!default_value(text)).then(|| PathBuf::from(text.trim())),
         None => Some(PathBuf::from(value)),
+    }
+}
+
+/// What a `SUSPECT_SHADER_REPLACE` value makes [`open`] do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Asked {
+    /// No replacement is read.
+    Off,
+    /// The replacements beside the executable are read where there are any, and it starts without them where not.
+    BesideTheProgram,
+    /// This folder is read, and the start stops where it cannot be.
+    Folder(PathBuf),
+}
+
+/// What `value` of `SUSPECT_SHADER_REPLACE` asks for (`None`: the variable is not set).
+pub fn asked(value: Option<&std::ffi::OsStr>) -> Asked {
+    match value {
+        Some(value) if value.to_str().is_some_and(off_value) => Asked::Off,
+        Some(value) => named_folder(value).map_or(Asked::BesideTheProgram, Asked::Folder),
+        None => Asked::BesideTheProgram,
     }
 }
 
@@ -465,11 +496,10 @@ pub(super) fn missing_wide_variants() -> usize {
         .map_or(0, |files| files.values().filter(|file| file.wide.is_none()).count())
 }
 
-/// The replacements' folder: `SUSPECT_SHADER_REPLACE` when set (and not
-/// [`switched_off`]), else the
-/// first that exists of [`candidates`].
+/// The replacements' folder: the one `SUSPECT_SHADER_REPLACE` names, else
+/// the first that exists of [`candidates`].
 fn folder() -> Result<Option<PathBuf>, String> {
-    if let Some(dir) = std::env::var_os("SUSPECT_SHADER_REPLACE").as_deref().and_then(named_folder) {
+    if let Asked::Folder(dir) = asked(std::env::var_os("SUSPECT_SHADER_REPLACE").as_deref()) {
         return Ok(Some(dir));
     }
     let exe = std::env::current_exe()
@@ -2097,7 +2127,7 @@ mod identity_tests {
 
 #[cfg(test)]
 mod env_tests {
-    use super::{named_folder, off_value};
+    use super::{Asked, asked, named_folder, off_value};
     use std::ffi::OsStr;
     use std::path::PathBuf;
 
@@ -2119,6 +2149,21 @@ mod env_tests {
         assert_eq!(named_folder(OsStr::new(r"D:\suspect\shader-replace")), Some(PathBuf::from(r"D:\suspect\shader-replace")));
         // Only spaces: as if unset, the default folders are looked for.
         assert_eq!(named_folder(OsStr::new("  ")), None);
+    }
+
+    /// `1` was a folder's name, and the start stopped for want of it.
+    #[test]
+    fn a_word_that_only_says_yes_is_not_the_name_of_a_folder() {
+        for v in ["1", "on", "On", "TRUE", "yes", " auto ", "default", "1 ", ""] {
+            assert_eq!(asked(Some(OsStr::new(v))), Asked::BesideTheProgram, "{v:?}");
+        }
+        assert_eq!(asked(None), Asked::BesideTheProgram);
+        for v in ["0", "off", " None "] {
+            assert_eq!(asked(Some(OsStr::new(v))), Asked::Off, "{v:?}");
+        }
+        for v in [r"D:\shaders", r".\on", "online", "10"] {
+            assert_eq!(asked(Some(OsStr::new(v))), Asked::Folder(PathBuf::from(v)), "{v:?}");
+        }
     }
 }
 

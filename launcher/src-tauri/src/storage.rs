@@ -166,41 +166,12 @@ pub fn delete_cache(private: &Path, id: &str) -> Result<u64, String> {
 /// The graphics driver's own shader caches, shared with every other game.
 const DRIVER_CACHES: [[&str; 2]; 3] = [["NVIDIA", "DXCache"], ["NVIDIA", "GLCache"], ["D3DSCache", ""]];
 
-/// Deletes every cache of the game, and with `driver` the driver's shader caches below `local`
-/// (files in use are left): the bytes freed.
-pub fn purge(private: &Path, local: &Path, driver: bool) -> Result<u64, String> {
-    let mut freed = 0;
-    // One cache that cannot go (a file in use, a link) does not keep the others.
-    let mut failed = None;
-    for (id, _) in cache_dirs(private) {
-        match delete_cache(private, id) {
-            Ok(n) => freed += n,
-            Err(e) => failed = Some(e),
-        }
-    }
-    // The usual folders too, left behind when the cache was moved.
-    for name in [crate::home::CACHE_FOLDER, crate::home::TOML_CACHE_FOLDER] {
-        let usual = private.join(name);
-        if plain_dir(&usual) {
-            let (bytes, _, _) = measure(&usual);
-            match std::fs::remove_dir_all(&usual) {
-                Ok(()) => freed += bytes,
-                Err(e) => failed = Some(e.to_string()),
-            }
-        }
-    }
-    if driver {
-        for [a, b] in DRIVER_CACHES {
-            let root = if b.is_empty() { local.join(a) } else { local.join(a).join(b) };
-            if plain_dir(&root) {
-                freed += empty(&root);
-            }
-        }
-    }
-    match failed {
-        Some(e) => Err(e),
-        None => Ok(freed),
-    }
+/// Empties the driver's shader caches below `local` (files in use are left): the bytes freed. The game's
+/// own caches stay: they take long to make again, the window asks about the driver's alone, and they have a
+/// button of their own.
+pub fn empty_driver_caches(local: &Path) -> u64 {
+    let roots = DRIVER_CACHES.iter().map(|[a, b]| if b.is_empty() { local.join(a) } else { local.join(a).join(b) });
+    roots.filter(|d| plain_dir(d)).map(|d| empty(&d)).sum()
 }
 
 fn empty(dir: &Path) -> u64 {
@@ -234,7 +205,7 @@ pub fn stamp(now: std::time::SystemTime) -> String {
 }
 
 /// The local time's offset from UTC in seconds (Windows' own clock settings; 0 when unknown).
-fn local_offset_s() -> i64 {
+pub(crate) fn local_offset_s() -> i64 {
     use windows::Win32::System::Time::{GetTimeZoneInformation, TIME_ZONE_INFORMATION};
     let mut tz = TIME_ZONE_INFORMATION::default();
     // SAFETY: the structure is ours and lives through the call.
@@ -436,6 +407,28 @@ mod tests {
     fn story(private: &Path) -> String {
         let c = title_dir(private).join("saves").join("0009000000000001").join("00000000-0000-0000-0000-00007952987a");
         std::fs::read_to_string(c.join("SARC0015~f3ad35e1a05a7da0").join("data")).unwrap()
+    }
+
+    #[test]
+    fn the_driver_cache_button_leaves_the_games_shaders() {
+        let private = std::env::temp_dir().join(format!("suspect-driver-cache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&private);
+        let local = private.join("local");
+        let put = |f: &Path, text: &str| {
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, text).unwrap();
+        };
+        let made = [crate::home::CACHE_FOLDER, crate::home::TOML_CACHE_FOLDER].map(|c| private.join(c).join("shaders").join("a.bin"));
+        made.iter().for_each(|f| put(f, "123456"));
+        for [a, b] in DRIVER_CACHES {
+            put(&local.join(a).join(b).join("x.bin"), "abc");
+        }
+        put(&local.join("other").join("y.bin"), "1");
+        assert_eq!(empty_driver_caches(&local), 3 * DRIVER_CACHES.len() as u64);
+        assert!(made.iter().all(|f| f.is_file()), "the window asked about the driver's cache");
+        assert!(local.join("other").join("y.bin").is_file());
+        assert_eq!(empty_driver_caches(&local), 0);
+        let _ = std::fs::remove_dir_all(&private);
     }
 
     #[test]

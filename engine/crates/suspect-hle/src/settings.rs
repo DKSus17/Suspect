@@ -24,6 +24,8 @@ mod canonical;
 pub mod copies;
 #[cfg(test)]
 mod contract;
+#[cfg(test)]
+mod words_sent;
 mod extra;
 mod file;
 mod hdr_fields;
@@ -118,6 +120,18 @@ impl Opt {
             }
             When::Reset if matches!(self.def.target, Target::Upscaler | Target::UpscalerScale | Target::RrScale | Target::RrPreset) && !suspect_gpu::dlss::live() => {
                 When::Start("neither DLSS nor FSR is there, or no hook of the title's frame reset")
+            }
+            // `dlss::ask_upscaler` takes no other then.
+            When::Reset if self.def.target == Target::Upscaler
+                && suspect_gpu::rrraw::state::boot_mode()
+                && pick.is_none_or(|i| self.def.choices[i].value as u32 != suspect_gpu::dlss::DLSS_RR) =>
+            {
+                When::Start("Beer RR keeps the upscaler it started with")
+            }
+            When::Reset if matches!(self.def.target, Target::UpscalerScale | Target::RrScale)
+                && pick.is_some_and(|i| !suspect_gpu::rrraw::takes(self.def.choices[i].value)) =>
+            {
+                When::Start("Beer RR has no room for so large a render size on this card")
             }
             When::Now if self.def.target == Target::FrameGeneration
                 && pick.is_some_and(|i| self.def.choices[i].value > 0.0)
@@ -2248,11 +2262,7 @@ pub unsafe fn asking(manager: usize) {
 /// # Safety
 /// `block` must be a writable settings block of [`BLOCK_SIZE`] bytes.
 unsafe fn give_draw_scale(block: *mut u8, opts: &[Opt]) {
-    let raw = boot::boot_raw_stamps();
-    for o in opts.iter().filter(|o| own_fields::DRAW_FIELDS.contains(&o.def.key)) {
-        if o.written().is_some() || raw.iter().any(|stamp| stamp.key == o.def.key) {
-            continue;
-        }
+    for o in free_draw_fields(opts) {
         let own = own_fields::unset(o.def.key, o.title, lod_default());
         let stands_in = own.or_else(|| if o.def.key == "lod_scale" { lod_default() } else { None });
         if o.def.key == "lod_scale" {
@@ -2265,6 +2275,19 @@ unsafe fn give_draw_scale(block: *mut u8, opts: &[Opt]) {
         // SAFETY: the caller's.
         unsafe { put(block, o.def.target, value) };
     }
+}
+
+/// The fields the draw distance scale governs that nobody set.
+fn free_draw_fields(opts: &[Opt]) -> impl Iterator<Item = &Opt> {
+    let raw = boot::boot_raw_stamps();
+    opts.iter().filter(move |o| {
+        own_fields::DRAW_FIELDS.contains(&o.def.key) && o.written().is_none() && !raw.iter().any(|stamp| stamp.key == o.def.key)
+    })
+}
+
+/// Whether the draw distance scale reaches any field: with all of them set by the player it changes nothing.
+pub(crate) fn draw_scale_counts() -> bool {
+    state().as_ref().is_some_and(|s| free_draw_fields(&s.opts).next().is_some())
 }
 
 /// Resolves the legacy UI surface size (`+0x63C/+0x640`) for sub-4K outputs.

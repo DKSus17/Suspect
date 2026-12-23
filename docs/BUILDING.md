@@ -1,12 +1,12 @@
-**Windows v2.0.1** · [Setup](v2.0.1/release/README.txt) · [Changes](v2.0.1/release/notes.md) · [Español](v2.0.1/release/notas.md)
+**Windows v2.1.0** · [Setup](v2.1.0/release/README.txt) · [Changes](v2.1.0/release/notes.md) · [Español](v2.1.0/release/notas.md)
 
-## Build the 2.0.1 Windows release
+## Build the 2.1.0 Windows release
 
 Start at the repository root with a clean Windows checkout. Install the Rust toolchain specified in [rust-toolchain.toml](../engine/rust-toolchain.toml), MSVC with the C++ tools, the Windows SDK with DXC and WebView2.
 
 Run [build-engine.ps1](../scripts/build-engine.ps1) and [build-launcher.ps1](../scripts/build-launcher.ps1) in PowerShell. Outputs go to build/engine and dist/launcher. These developer builds do not include the gameplay training step for the PGO release. See [engine credits](../engine/NOTICE.md), [launcher credits](../launcher/NOTICE.md) and [the VISE patch](../vise/suspect.patch).
 
-Alternatively, download the [2.0.1 source archive](https://github.com/DKSus17/Suspect/releases/download/v2.0.1/VIctory-Suspect-v2.0.1-source.zip) and follow its root README. That tree includes the 2.0.1 engine, launcher, build scripts and VISE patch. The previous build instructions below apply to the 1.x tree.
+Alternatively, download the [2.1.0 source archive](https://github.com/DKSus17/Suspect/releases/download/v2.1.0/VIctory-Suspect-v2.1.0-source.zip) and follow its root README. That tree includes the 2.1.0 engine, launcher, build scripts and VISE patch. The previous build instructions below apply to the 1.x tree.
 
 Use Windows x64, PowerShell 7, Git, Visual Studio 2022 Build Tools with Desktop development with C++ and the Rust toolchain specified in the archive. Follow the source README to initialize the extracted tree before running the build scripts. The PGO steps are documented in the source archive under scripts/build-engine-pgo.ps1.
 

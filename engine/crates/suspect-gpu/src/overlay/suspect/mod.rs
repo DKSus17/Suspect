@@ -1,5 +1,6 @@
 //! VIctory Suspect's own panels: the F10 menu down the left side of the picture
-//! and the F9 monitor in a corner of it (or the middle of its top).
+//! (or a small card in its place) and the F9 monitor in a corner of it (or the
+//! middle of its top).
 //!
 //! Who owns a panel lays it out as a [`Scene`], on any thread, and gives it
 //! here. A thread of this module draws it at the size the presents ask for and
@@ -12,6 +13,7 @@
 //! [`super::ingame`] is called under it, so any thread may call in here with
 //! its own locks held.
 
+pub mod compare;
 mod font;
 pub mod perf;
 pub mod scene;
@@ -28,8 +30,16 @@ use super::{Content, Painter, Place};
 
 /// Shows `scene` as the menu, in place of the one shown: from the first present
 /// after it is drawn.
-pub fn show_menu(scene: Scene) {
-    show(Kind::Menu, scene);
+pub fn show_menu(scene: Scene) -> Shown {
+    Shown(show(Kind::Menu, scene))
+}
+
+/// A scene that was shown as the menu, for who takes away its own later and no other's ([`hide_shown`]).
+pub struct Shown(Arc<Scene>);
+
+/// Takes `shown` away from the next present on; `false` where it is not what is shown any more, which stays as it is.
+pub fn hide_shown(shown: &Shown) -> bool {
+    hide_if(Kind::Menu, |scene| scene.is_some_and(|scene| Arc::ptr_eq(scene, &shown.0)))
 }
 
 /// Takes the menu away from the next present on.
@@ -174,7 +184,7 @@ fn work() -> MutexGuard<'static, Work> {
     WORK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn show(kind: Kind, scene: Scene) {
+fn show(kind: Kind, scene: Scene) -> Arc<Scene> {
     let scene = Arc::new(scene);
     let threaded = start();
     let mut work = work();
@@ -183,22 +193,34 @@ fn show(kind: Kind, scene: Scene) {
     (panel.stale, panel.spent) = (true, if opened { 0 } else { panel.spent });
     if !threaded {
         // The presents draw it then: slow, but a menu that has the input must show.
-        super::put_content(kind.place(), Content::Painted(Arc::new(move |w, h| draw(kind, &scene, Target::now(w, h)))));
+        let scene = scene.clone();
+        let drawn = move |w, h| draw(kind, &scene, Target::now(w, h)).inspect(|_| Look::of(&scene).note(kind));
+        super::put_content(kind.place(), Content::Painted(Arc::new(drawn)));
     } else if opened {
         super::put_content(kind.place(), Content::Painted(waiting(kind)));
     }
     drop(work);
     WAKE.notify_one();
+    scene
 }
 
 fn hide(kind: Kind) {
+    hide_if(kind, |_| true);
+}
+
+/// Hides `kind` where `is` says so of the scene it shows, looked at and taken away in one.
+fn hide_if(kind: Kind, is: impl Fn(Option<&Arc<Scene>>) -> bool) -> bool {
     {
         let mut work = work();
         let panel = &mut work.panels[kind as usize];
+        if !is(panel.scene.as_ref()) {
+            return false;
+        }
         (panel.scene, panel.stale) = (None, false);
         super::take_away(kind.place());
     }
     super::forget(kind.place());
+    true
 }
 
 fn draw_again(kind: Kind) {
@@ -231,14 +253,15 @@ fn waiting(kind: Kind) -> Painter {
 /// Gives `drawing`, made for `target`, to the present that asks for it. The
 /// pixels are given once and not kept: a present that comes back for them (its
 /// upload failed, or the swap chain changed) has them drawn again.
-fn ready(kind: Kind, target: Target, number: u64, drawing: Drawing) -> Painter {
+fn ready(kind: Kind, target: Target, number: u64, drawing: Drawing, look: Look) -> Painter {
     let drawing = Mutex::new(Some(drawing));
     Arc::new(move |width, height| {
         let now = Target::now(width, height);
         let taken =
             if now == target { drawing.lock().unwrap_or_else(|e| e.into_inner()).take() } else { None };
-        if taken.is_none() {
-            ask(kind, now, number);
+        match taken {
+            Some(_) => look.note(kind),
+            None => ask(kind, now, number),
         }
         taken
     })
@@ -294,7 +317,7 @@ fn run() {
             }
             // A newer scene is drawn next; until then this one shows.
             let painter = match drawing {
-                Some(drawing) => ready(kind, target, number, drawing),
+                Some(drawing) => ready(kind, target, number, drawing, Look::of(&scene)),
                 None => {
                     panel.spent = 0;
                     waiting(kind)
@@ -318,24 +341,61 @@ const MENU_OPACITY: u32 = 94;
 
 /// The game is softened behind the menu shown ([`Scene::glass`]).
 static GLASS: AtomicBool = AtomicBool::new(false);
+/// Where the menu shown is ([`Scene::at`]), as the bits of its two shares.
+static AT: AtomicU64 = AtomicU64::new(AT_THE_SIDE);
+/// (Not a number, twice.)
+const AT_THE_SIDE: u64 = u64::MAX;
+
+/// What the presents need of a menu's scene beside its pixels. It is noted as they take those: until then the picture
+/// before stays as it was.
+#[derive(Clone, Copy)]
+struct Look {
+    glass: bool,
+    at: Option<[f32; 2]>,
+}
+
+impl Look {
+    fn of(scene: &Scene) -> Look {
+        Look { glass: scene.glass, at: scene.at }
+    }
+
+    fn note(self, kind: Kind) {
+        if kind == Kind::Menu {
+            GLASS.store(self.glass, Ordering::Relaxed);
+            let bits = |[x, y]: [f32; 2]| u64::from(x.to_bits()) << 32 | u64::from(y.to_bits());
+            AT.store(self.at.map_or(AT_THE_SIDE, bits), Ordering::Relaxed);
+        }
+    }
+}
 
 pub(super) fn menu_on_glass() -> bool {
     GLASS.load(Ordering::Relaxed)
 }
 
-/// Where the menu's picture of `size` goes on `output`: against its left side.
+/// Where the menu's picture of `size` goes on `output`.
 pub(super) fn menu_at(size: (u32, u32), output: (u32, u32)) -> (u32, u32) {
-    (0, output.1.saturating_sub(size.1) / 2)
+    let bits = AT.load(Ordering::Relaxed);
+    let at = (bits != AT_THE_SIDE).then(|| [f32::from_bits((bits >> 32) as u32), f32::from_bits(bits as u32)]);
+    origin(at, size, output)
+}
+
+/// Where a menu's picture of `size` goes on `output`: against its left side, or at a place of its own.
+fn origin(at: Option<[f32; 2]>, size: (u32, u32), output: (u32, u32)) -> (u32, u32) {
+    let room = (output.0.saturating_sub(size.0), output.1.saturating_sub(size.1));
+    match at {
+        None => (0, room.1 / 2),
+        Some([x, y]) => {
+            let of = |room: u32, share: f32| (room as f32 * share.clamp(0.0, 1.0)).round() as u32;
+            (of(room.0, x), of(room.1, y))
+        }
+    }
 }
 
 /// `scene` as it goes over `target`'s picture; `None` where it does not fit.
 fn draw(kind: Kind, scene: &Scene, target: Target) -> Option<Drawing> {
     let (width, height) = target.output;
     let (scale, opacity) = match kind {
-        Kind::Menu => {
-            GLASS.store(scene.glass, Ordering::Relaxed);
-            (scene::side_scale(scene, width, height), MENU_OPACITY)
-        }
+        Kind::Menu => (scene::side_scale(scene, width, height), MENU_OPACITY),
         Kind::Monitor => {
             let (dpi, client_height) = crate::host::shown_dpi().unwrap_or((96, height));
             let percent = PERCENT.load(Ordering::Relaxed);
@@ -374,7 +434,7 @@ fn point_on(scene: &Scene, target: Target, [x, y]: [f32; 2]) -> Option<[f32; 2]>
     // The window stretches the whole buffer over its client area, so the
     // cursor's share of the one is its share of the other.
     let (w, h) = squeezed(scene.pixels(scale), target);
-    let origin = menu_at((w, h), (width, height));
+    let origin = origin(scene.at, (w, h), (width, height));
     Some([
         (x * width as f32 - origin.0 as f32) / w as f32 * scene.width,
         (y * height as f32 - origin.1 as f32) / h as f32 * scene.height,

@@ -109,11 +109,11 @@ function toast(text, bad) {
   setTimeout(() => el.remove(), bad ? 9000 : 3200);
 }
 
-/** A question in the window's own dialog. Resolves to true/false, or with `input` to the text/null. */
-function dialog(text, { input, yes = say('ok'), no = say('cancel'), danger } = {}) {
+/** A question in the window's own dialog. Resolves to true/false, or with `input` to the text/null, of `max` letters. */
+function dialog(text, { input, max = 48, yes = say('ok'), no = say('cancel'), danger } = {}) {
   return new Promise((resolve) => {
     const before = document.activeElement;
-    const field = input != null ? h('input', { type: 'text', value: input, maxlength: 48, 'aria-label': text }) : null;
+    const field = input != null ? h('input', { type: 'text', value: input, maxlength: max, 'aria-label': text }) : null;
     const end = (answer) => {
       $('modal').hidden = true;
       $('modal').replaceChildren();
@@ -384,6 +384,7 @@ async function offerProfile() {
 async function doPlay(safe, quick = false, clean = false) {
   if (!quick) S.quick = null;
   await offerProfile();
+  Object.assign(prep, { after: '', ended: null });
   S.engine = { state: 'preparing', stage: '' };
   draw();
   if ((await attempt('play', { safe, clean })) === undefined) {
@@ -418,8 +419,8 @@ function playButton() {
     const pct = e.total ? (100 * e.done) / e.total : 0;
     return [h('button', { class: 'play', disabled: true }, h('i', { class: 'fill', style: `width:${pct}%` }), h('span', null, say('preparing'))),
       h('div', { class: 'progress' },
-        h('div', { class: 'spread note num' }, h('span', null, `${say(`stage_${e.stage || ''}`)}${e.total ? `: ${num(e.done)} / ${num(e.total)}` : e.done ? `: ${num(e.done)}` : ''}`), h('span', null, eta(e.eta_s))),
-        h('div', { class: 'spread' }, h('div', { class: 'meter', style: 'flex:1' }, h('i', { style: `width:${pct}%` })), btn(say('cancel'), () => attempt('cancel_prepare'), 'quiet')))];
+        h('div', { class: 'spread note num' }, h('span', null, `${say(e.step ? 'step_first' : `stage_${e.stage || ''}`)}${e.total ? `: ${num(e.done)} / ${num(e.total)}` : e.done ? `: ${num(e.done)}` : ''}`), h('span', null, eta(e.eta_s))),
+        h('div', { class: 'spread' }, h('div', { class: 'meter', style: 'flex:1' }, h('i', { style: `width:${pct}%` })), btn(say('cancel'), () => attempt('cancel_prepare'), 'quiet')), prepareLine() || '')];
   }
   if (working()) return [h('button', { class: 'play', disabled: true }, h('span', null, say('playing')))];
   if (S.down) return [h('button', {class:'play',disabled:true},h('span',null,say('v_getting'))),downPanel()];
@@ -437,7 +438,7 @@ function playButton() {
 
 function playText() {
   const b = S.boot;
-  if (S.engine.state === 'preparing') return say(toml() ? 'play_build' : 'play_first');
+  if (S.engine.state === 'preparing') return say(prep.after && toml() ? 'prepare_running' : toml() ? 'play_build' : 'play_first');
   if (working()) return say('play_running');
   if (S.down) return say('downloading', S.down.what);
   if (!b.chosen && (b.updates_configured || b.engine_online)) {
@@ -460,7 +461,7 @@ function checkLine(c) {
   let key = `c_${c.code}`;
   if (c.level === 'ok' && has(`${key}_ok`)) key += '_ok';
   if (c.level === 'warn' && has(`${key}_low`)) key += '_low';
-  return h('li', { class: `${c.level}-c` }, icon(c.level), h('span', null, say(key, c.value)));
+  return h('li', { class: `${c.level}-c` }, icon(c.level), h('span', null, say(key, c.value, c.of)));
 }
 
 function fact(list, name, text) {
@@ -508,17 +509,14 @@ PAGES.play = async () => {
     vsHome(b,sessions[0]),
     h('div',{class:'vs-warnings'},
     h('div',{id:'vs-update'},updateNotice()),
+    prepareNotice(),
     S.quick && h('div', { class: `callout ${S.quick === 'prepare_first' ? '' : 'bad'}`, style: 'margin-top:16px' }, h('span', null, S.quick === 'prepare_first' ? say('quick_prepare') : say('quick_failed', errorText(S.quick)))),
     bad && h('div', { class: 'callout bad', style: 'margin-top:16px' }, h('span', null, say('play_safe_why', say(`end_${b.last_bad.outcome}`).toLowerCase())), h('div', { class: 'row-flex', style: 'flex-shrink:0' }, b.stable && btn(say('stable_go'), backToStable, 'quiet'), btn(say('play_safe'), () => doPlay(true))))),
     h('div',{id:'vs-info',hidden:true},h('div',{class:'vs-info-inner'},
       h('button',{type:'button',class:'vs-back','aria-label':say('close'),onclick:()=>vsToggleInfo(false)},'×'),
       h('div', { class: 'cols dashboard' },
       h('section', { class: 'panel' }, h('h2', null, say('before_play')), h('ul', { class: 'checks' }, S.checks.map(checkLine)),
-        b.chosen && b.game_ok && !b.prepared && !working() && h('div', { style: 'margin-top:16px' }, btn(say('prepare_now'), async () => {
-          S.engine = { state: 'preparing', stage: '' };
-          draw();
-          if ((await attempt('prepare')) === undefined) S.engine = { state: 'idle' };
-        })), onceButtons()),
+        prepareBlock(), onceButtons()),
       pcPanel(), lastPanel(sessions[0]))))
 ,
   ];
@@ -622,11 +620,16 @@ function capsPanel() {
   const native = f.frame_generation >= 2;
   const hags = f.frame_generation_why === 'hags';
   const unlocked = b.mfg_unlocker?.there && f.dlss && !hags;
+  // A later engine passes 2x on RTX 40 by itself, and has DLSS 5 on RTX 20 to 40 through the openNR build the player brings.
+  const later = toml();
+  const byItself = later && f.frame_generation === 2;
+  const openNr = later && f.neural_rendering === 'driver';
+  const openReady = openNr && b.open_neural && optionById('suspect.neural_rendering_route')?.value === 'opennr';
   return panel(say('caps'), b.pc.card?.name, h('div', { class: 'caps' },
     cap('dlss', f.dlss, say('cap_no')), cap('dlaa', f.dlaa, say('cap_no')), cap('ray_reconstruction', f.ray_reconstruction, say('cap_no')), cap('reflex', f.reflex, say('cap_no')),
     cap('fg', f.dlss, say('cap_no'), native && files, native ? 'cap_files' : hags ? 'cap_fg_hags' : 'cap_fg_fsr'),
-    cap('mfg', f.frame_generation >= 3 || unlocked, hags ? say('cap_hags') : say('cap_mfg_why'), f.frame_generation >= 3 && files, f.frame_generation >= 3 ? 'cap_files' : 'cap_mfg_unlocker'),
-    cap('dlss5', !!f.neural_rendering, say('cap_no'), b.neural_model && f.neural_rendering === 'native', b.neural_model ? 'cap_nr_driver' : 'cap_nr_model')));
+    cap('mfg', f.frame_generation >= 3 || byItself || unlocked, hags ? say('cap_hags') : say(later ? 'cap_mfg_why_later' : 'cap_mfg_why'), f.frame_generation >= 3 && files, f.frame_generation >= 3 || (byItself && !files) ? 'cap_files' : byItself && !unlocked ? 'cap_mfg_builtin' : 'cap_mfg_unlocker'),
+    cap('dlss5', !!f.neural_rendering, say('cap_no'), openReady || (b.neural_model && f.neural_rendering === 'native'), openNr ? 'cap_nr_open' : b.neural_model ? 'cap_nr_driver' : 'cap_nr_model')));
 }
 
 /** NVIDIA's files, which the player brings. */
@@ -816,7 +819,7 @@ function benchPanel({ plan, next, results }) {
     ready && h('div', { class: 'tw', style: 'margin-top:3.7vh' }, h('table', null, h('tr', null, h('th', null, say('m_metric')), h('th', { class: 'r' }, 'A'), h('th', { class: 'r' }, 'B'), h('th', { class: 'r' }, say('m_change')), h('th', null, say('m_result'))),
       results.map((r) => h('tr', null, h('td', null, say(`m_${r.key}`)), h('td', { class: 'r' }, cell(r.a, r.key)), h('td', { class: 'r' }, cell(r.b, r.key)), h('td', { class: 'r' }, r.a.runs && r.b.runs ? `${r.change_pct > 0 ? '+' : ''}${percent(r.change_pct, 1)}` : '-'), h('td', null, h('span', { class: `tag ${cls[r.verdict]}` }, say(`vd_${r.verdict}`))))))),
     h('div', { class: 'row-flex', style: 'margin-top:16px' }, next != null ? btn(say('bench_run', next + 1, plan.runs.length), async () => {
-      if ((await attempt('bench_run', { id: plan.id })) !== undefined) { S.engine = { state: 'preparing', stage: '' }; go('play'); }
+      if ((await attempt('bench_run', { id: plan.id })) !== undefined) { Object.assign(prep, { after: '', ended: null }); S.engine = { state: 'preparing', stage: '' }; go('play'); }
     }, 'primary', { disabled: working() || !S.boot.game_ok || !S.boot.chosen }) : h('span', { class: 'tag on' }, say('bench_complete')),
     btn(say('yes_delete'), async () => {
       if (await ask(say('bench_remove_q'), { yes: say('yes_delete'), danger: true })) { await attempt('bench_remove', { id: plan.id }); draw(); }
@@ -837,6 +840,34 @@ async function savesDo(what, id, question, danger) {
   draw();
 }
 
+/** The copies by the day they were made, the newest first. What the launcher made after a session is said in the
+ * window's language; the others have the name they were given. */
+function copiesPanel(s) {
+  const now = new Date();
+  const day = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const named = (d) => {
+    if (day(d) === day(now)) return say('saves_today');
+    if (day(d) === day(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1))) return say('saves_yesterday');
+    const text = d.toLocaleDateString(locale(), { dateStyle: 'full' });
+    return text.charAt(0).toLocaleUpperCase(locale()) + text.slice(1);
+  };
+  const row = (c) => {
+    const played = c.kind === 'played';
+    const asked = played ? `${say('saves_played')}, ${when(c.created)}` : c.name;
+    return h('tr', null, h('td', null, played ? say('saves_played') : h('bdi', null, c.name), c.kind === 'safety' && h('span', { class: 'tag' }, say('saves_auto'))),
+      h('td', { class: 'note' }, new Date(c.created * 1000).toLocaleTimeString(locale(), { timeStyle: 'short' })), h('td', { class: 'r note' }, say(c.slots === 1 ? 'saves_slots_1' : 'saves_slots', c.slots)),
+      h('td', { class: 'r' }, btn(say(played ? 'saves_back' : 'v_use'), () => savesDo('restore', c.id, say('saves_q_use', asked)), '', { title: say('saves_use') }), btn(say('yes_delete'), () => savesDo('delete_copy', c.id, say('saves_q_copy', asked), true), 'quiet danger')));
+  };
+  const days = new Map();
+  for (const c of s.copies) {
+    const at = new Date(c.created * 1000);
+    if (!days.has(day(at))) days.set(day(at), [h('tr', null, h('th', { colspan: 4, scope: 'colgroup' }, named(at)))]);
+    days.get(day(at)).push(row(c));
+  }
+  return panel(say('saves_copies'), say('saves_copies_sub'), s.failed && h('p', { class: 'note', style: 'color:var(--warn);margin-bottom:12px' }, say('saves_play_failed', s.failed)),
+    days.size ? h('div', { class: 'tw' }, h('table', null, [...days.values()].map((rows) => h('tbody', null, rows)))) : h('p', { class: 'note' }, say('saves_no_copies')));
+}
+
 PAGES.saves = async () => {
   const s = (await attempt('saves_list')) || { slots: [], copies: [] };
   const bring = async (options) => {
@@ -849,8 +880,7 @@ PAGES.saves = async () => {
   }, 'primary', { disabled: !s.slots.length }), btn(say('saves_import_zip'), () => bring({ filters: [{ name: 'ZIP', extensions: ['zip'] }] })), btn(say('saves_import'), () => bring({ directory: true }))), h('div', { class: 'stack' },
     panel(say('saves_now'), null, s.slots.length ? h('div', { class: 'tw' }, h('table', null, s.slots.map((x) => h('tr', null, h('td', null, x.name), h('td', { class: 'note' }, when(x.modified)), h('td', { class: 'r note' }, bytes(x.bytes)), h('td', { class: 'r' }, btn(say('yes_delete'), () => savesDo('delete_slot', x.id, say('saves_q_slot', x.name), true), 'quiet danger')))))) : h('p', { class: 'note' }, say('saves_none')),
       s.slots.length > 0 && h('div', { style: 'margin-top:12px' }, btn(say('saves_start_over'), () => savesDo('start_over', '', say('saves_q_start'))))),
-    panel(say('saves_copies'), null, s.copies.length ? h('div', { class: 'tw' }, h('table', null, s.copies.map((c) => h('tr', null, h('td', null, h('bdi', null, c.name), c.automatic && h('span', { class: 'tag' }, say('saves_auto'))), h('td', { class: 'note' }, when(c.created)), h('td', { class: 'r note' }, say(c.slots === 1 ? 'saves_slots_1' : 'saves_slots', c.slots)),
-      h('td', { class: 'r' }, btn(say('v_use'), () => savesDo('restore', c.id, say('saves_q_use', c.name)), '', { title: say('saves_use') }), btn(say('yes_delete'), () => savesDo('delete_copy', c.id, say('saves_q_copy', c.name), true), 'quiet danger')))))) : h('p', { class: 'note' }, say('saves_no_copies'))))];
+    copiesPanel(s))];
 };
 
 PAGES.storage = async () => {
@@ -1277,7 +1307,7 @@ function menuPanel(tag, status) {
     if (earlier) return ['warn', errorText(problem)];
     if (on) return status.shared ? ['ok', say('mm_ready')] : problem ? ['warn', errorText(problem)] : ['info', say('mm_next')];
     if (!status.vise_on) return null;
-    if (status.radio.enabled || status.emotes.enabled || status.vehicles) return ['info', say('mm_needed')];
+    if (status.radio.enabled || status.emotes.enabled || status.kerosene.enabled || status.vehicles) return ['info', say('mm_needed')];
     return problem ? ['warn', say('mm_stuck')] : null;
   };
   const [level, text] = line() || [];
@@ -1295,8 +1325,14 @@ function menuPanel(tag, status) {
     h('p', { class: 'note', style: 'margin-top:14px' }, say('mm_story')));
 }
 
-/** Spotify Radio and VI Emotes, which VISE loads. */
+/** The mods that VISE loads: [name, its size, what is asked before, what is said after]. */
+const MODS = {
+  radio: ['Spotify Radio', 'cm_small', 'cm_radio_info', 'cm_imported'],
+  emotes: ['VI Emotes', 'cm_size', 'cm_get_info', 'cm_installed'],
+  kerosene: ['Kerosene', 'cm_kero_size', 'cm_kero_info', 'cm_kero_installed'],
+};
 function communityPanel(tag, status) {
+  const kero = status?.kerosene_info;
   const locked = modsLocked(tag, status);
   const refresh = refreshMods;
   const setup = async () => {
@@ -1306,23 +1342,33 @@ function communityPanel(tag, status) {
   };
   const install = async which => {
     if (locked || releaseBusy()) return;
-    const radio = which === 'radio';
-    if (!await ask(say(radio ? 'cm_radio_info' : 'cm_get_info'), {yes:say('cm_get')}) || releaseBusy()) return;
-    S.down = {what:radio ? 'Spotify Radio' : 'VI Emotes',done:0,total:0};
+    const [name, , info, done] = MODS[which];
+    if (!await ask(say(info, kero.key), {yes:say('cm_get')}) || releaseBusy()) return;
+    S.down = {what:name,done:0,total:0};
     try {
       if (S.page === 'mods') await draw(false);
       const result = await attempt('community_install', {tag, which});
-      if (result !== undefined) toast(say(radio ? 'cm_imported' : 'cm_installed'));
+      if (result !== undefined) toast(say(done));
     } finally { S.down = null; await refresh(); }
   };
-  const entry = (key, title) => {
+  const remove = async () => {
+    if (!await ask(say('cm_kero_remove_q'), {yes:say('cm_kero_remove')})) return;
+    if ((await attempt('community_remove', {tag, which:'kerosene'})) !== undefined) toast(say('cm_kero_removed'));
+    await refresh();
+  };
+  const entry = (key) => {
+    const [title, size] = MODS[key];
     const mod = status?.[key];
     if (mod?.state === 'missing') {
       const radio = key === 'radio';
       const there = radio && status.setup;
-      return optionRow(title, say(there ? 'cm_imported' : radio ? 'cm_small' : 'cm_size'),
+      return optionRow(title, say(there ? 'cm_imported' : size),
         btn(say(there ? 'cm_run' : 'cm_get'),
           () => there ? setup() : install(key), 'quiet', {disabled:locked || !status.shared}), false);
+    }
+    // What is missing of the one the launcher put there is put back.
+    if (key === 'kerosene' && kero?.ours && !mod.enabled && ['bridge', 'parts'].includes(mod.state)) {
+      return optionRow(title, say('cm_' + mod.state), btn(say('cm_get'), () => install(key), 'quiet', {disabled:locked || !status.shared}), false);
     }
     const state = mod?.state === 'ready' ? (mod.enabled ? 'on' : 'off') : (mod?.state || 'missing');
     const control = h('input', { type: 'checkbox', class: 'switch', checked: !!mod?.enabled,
@@ -1339,13 +1385,17 @@ function communityPanel(tag, status) {
   };
   const link = (name, which) => btn(name, () => attempt('open_link', { which }), 'quiet');
   return panel(say('cm_title'), tag ? say('cm_intro', tag) : say('cm_choose'),
+    status?.elsewhere && h('p', {class:'note', style:'margin-bottom:12px'}, say('cm_elsewhere', status.elsewhere)),
     status?.vehicles && cfg().mod_menu && h('p',{class:'note',style:'margin-bottom:12px'},say('cm_vehicles')),
-    entry('radio', 'Spotify Radio'), entry('emotes', 'VI Emotes'),
-    status && !status.shared && [status.radio, status.emotes].some(m => m.state === 'missing') &&
+    Object.keys(MODS).map(entry),
+    kero && status.kerosene.enabled && h('p', {class:'note', style:'margin-top:12px'}, say(kero.hidden ? 'cm_kero_hidden' : 'cm_kero_keys', kero.key)),
+    kero?.outside && status.kerosene.state !== 'missing' && h('p', {class:'note', style:'margin-top:12px'}, say('e_kero_outside', kero.outside)),
+    status && !status.shared && Object.keys(MODS).map(k => status[k]).some(m => m.state === 'missing') &&
       h('p',{class:'note', style:'margin-top:12px'},say('e_vise_first')),
     S.down && downPanel(),
     status?.setup && status.radio.state !== 'missing' &&
       btn(say('cm_manage'), setup, 'quiet', {disabled:locked || !status.radio.enabled}),
+    kero?.ours && btn(say('cm_kero_remove'), remove, 'quiet', {disabled:locked}),
     tag && locked && !S.down && h('p', { class: 'note', role:'status' }, say(status ? 'cm_close' : 'cm_error')),
     h('div', { class: 'row-flex', style: 'margin-top:14px' },
       tag ? btn(say('cm_folder'), () => attempt('community_folder', { tag }), 'quiet') :
@@ -1356,7 +1406,7 @@ function communityPanel(tag, status) {
       h('p', { class: 'sub', style: 'margin:10px 0' }, say('cm_install')),
       h('p', { class: 'sub', style: 'margin:10px 0' }, say('cm_audio')),
       h('p', { class: 'note', style: 'margin:10px 0' }, say('cm_warning')),
-      h('div', { class:'row-flex' }, link('VISE', 'vise'), link('VI Emotes', 'emotes'), link(say('cm_source'), 'radio'))));
+      h('div', { class:'row-flex' }, link('VISE', 'vise'), link('VI Emotes', 'emotes'), link('Kerosene', 'kerosene'), link(say('cm_source'), 'radio'))));
 }
 
 PAGES.mods = async () => {
@@ -1405,7 +1455,8 @@ async function quickPanel() {
       await navigator.clipboard.writeText('--play');
       toast(say('copied'));
     })),
-    h('p', { class: 'note', style: 'margin-top:12px' }, say('sc_prepare_note')));
+    // A later engine prepares its shaders behind its own loading screen.
+    !toml() && h('p', { class: 'note', style: 'margin-top:12px' }, say('sc_prepare_note')));
 }
 
 /** The launcher's language: in Settings and, always in sight, in the side menu under Settings. */
@@ -1910,6 +1961,7 @@ async function start() {
       return;
     }
     S.engine = { state: 'idle' };
+    prep.after = '';
     S.quick = null;
     S.cache = null;
     if (p.state === 'failed') toast(errorText(p.message), true);
@@ -1917,6 +1969,8 @@ async function start() {
     await refreshChecks();
     draw();
   });
+  T.event.listen('prepared', prepareEnded);
+  T.event.listen('poweroff', countTo);
   T.event.listen('session', ({ payload }) => { S.open = payload.id; });
   T.event.listen('download', ({ payload }) => {
     S.down = payload;

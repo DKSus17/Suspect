@@ -11,6 +11,8 @@ use anyhow::{Context, Result, bail, ensure};
 use windows::Win32::Graphics::Direct3D12::{D3D12_PLACED_SUBRESOURCE_FOOTPRINT, D3D12_RANGE, ID3D12Resource};
 use windows::Win32::Graphics::Dxgi::Common::*;
 
+pub use crate::overlay::suspect::compare::Shot;
+
 const PRESENT_TIMEOUT: Duration = Duration::from_secs(2);
 
 struct PhotoFrame {
@@ -84,10 +86,22 @@ pub(crate) fn taken(id: u64, buffer: &ID3D12Resource, footprint: &D3D12_PLACED_S
 /// Wait up to two seconds for a presented frame, then encode it at full
 /// resolution as an SDR PNG. Returns the request number and file bytes.
 pub fn capture_png() -> Result<(u64, Vec<u8>)> {
+    let (id, photo) = capture_rgb()?;
+    Ok((id, png(&photo)))
+}
+
+/// A frame as it was presented, as 8-bit SDR and without the engine's own
+/// panels. It waits as [`capture_png`] does.
+pub fn capture_rgb() -> Result<(u64, Shot)> {
     let (id, receive) = PHOTOS.request()?;
     let photo = PHOTOS.wait(id, receive, PRESENT_TIMEOUT)?;
     let f = photo.footprint.Footprint;
-    Ok((id, super::png_bytes(f.Width, f.Height, &photo.rgb()?)))
+    Ok((id, Shot { width: f.Width, height: f.Height, rgb: photo.rgb()? }))
+}
+
+/// The bytes of `shot`'s file.
+pub fn png(shot: &Shot) -> Vec<u8> {
+    super::png_bytes(shot.width, shot.height, &shot.rgb)
 }
 
 fn pixel_size(format: DXGI_FORMAT) -> Result<usize> {

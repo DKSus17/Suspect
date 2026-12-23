@@ -42,11 +42,24 @@ pub(crate) const INTERFACE_COMPOSITE: [&str; 2] = ["0602c2384acbb3b2", "a78d088f
 pub(crate) const PQ_OUTPUT: [&str; 2] = ["76cf21306691cd0c", "6c948c6e56430fb7"];
 
 static WANTED: AtomicBool = AtomicBool::new(false);
+/// Something other than DLSS 5 on the finished picture (`crate::nr`) takes the copies at the present.
+static FOR_GENERATORS: AtomicBool = AtomicBool::new(false);
+/// That model read them (`crate::nr::reads_the_present`) at the last [`update_wanted`].
+static FOR_THE_MODEL: AtomicBool = AtomicBool::new(false);
+/// The model has gone and nothing else takes the copies ([`let_go`]): a draw that asked just before makes none.
+static LET_GO: AtomicBool = AtomicBool::new(false);
 
 /// The draw path only reads the cached capture state.
 #[inline]
 pub(crate) fn wanted() -> bool {
     WANTED.load(Ordering::Relaxed)
+}
+
+/// Follows DLSS 5 on the finished picture, which comes and goes with the upscaler the player chooses in play.
+pub(crate) fn follow_the_model() {
+    if FOR_THE_MODEL.load(Ordering::Relaxed) != crate::nr::reads_the_present() {
+        update_wanted();
+    }
 }
 
 /// Called at startup and when FG requests, running counts, or the proxy change.
@@ -72,8 +85,32 @@ pub(crate) fn update_wanted() {
         crate::dlssfg::asked_count(),
         crate::framewarp::wanted(),
         crate::mv_flicker::enabled(),
-    );
-    WANTED.store(needed, Ordering::Relaxed);
+    ) || (!off && crate::xefg::presents() && crate::xefg::requested_generated() != 0);
+    let model = crate::nr::reads_the_present();
+    let wanted = needed || (!off && model);
+    LET_GO.store(false, Ordering::Relaxed);
+    FOR_GENERATORS.store(needed, Ordering::Relaxed);
+    WANTED.store(wanted, Ordering::Relaxed);
+    if FOR_THE_MODEL.swap(model, Ordering::Relaxed) && !model {
+        let_go(wanted);
+    }
+}
+
+/// The model reads the copies no more: what was made for it goes, once nothing in flight uses it. The generators keep the
+/// textures they have without it.
+fn let_go(generators: bool) {
+    if generators {
+        let more = lock(&HUD_TEXTURES).as_mut().map(|t| t.textures.split_off(t.textures.len().min(at_first())));
+        crate::host::retire(more);
+        return;
+    }
+    LET_GO.store(true, Ordering::Relaxed);
+    lock(&HUD_PENDING).clear();
+    lock(&HUD_SUBMITTED).clear();
+    lock(&BEFORE_INTERFACE).clear();
+    let textures = lock(&HUD_TEXTURES).take();
+    let scratch = lock(&SCRATCH).take();
+    crate::host::retire((textures, scratch));
 }
 
 /// Opt-in gate for direct `BUFFER_UI_COLOR_AND_ALPHA (23)` / `DLSSG.UI` tagging
@@ -362,6 +399,9 @@ fn scratch(target: &ID3D12Resource) -> Option<Arc<Scratch>> {
     }
     let size = [desc.Width as u32, desc.Height];
     let mut slot = lock(&SCRATCH);
+    if LET_GO.load(Ordering::Relaxed) {
+        return None;
+    }
     if slot.as_ref().is_none_or(|s| s.size != size || s.format != desc.Format.0) {
         *slot = Some(ScratchSets { size, format: desc.Format.0, sets: Vec::new() });
     }
@@ -503,10 +543,21 @@ impl PqReplay {
     }
 }
 
+/// The textures [`HUD_TEXTURES`] is made with.
+fn at_first() -> usize {
+    if crate::framewarp::wanted() {
+        6
+    } else if crate::slfg::ready() {
+        5
+    } else {
+        4
+    }
+}
+
 /// One of the capture textures the colour without the interface is copied to
 /// (the first of them, from `id` on, that no pending or submitted copy
 /// still names), made like `target` in the swap chain's format; `None` if
-/// `target` is no plain 2D texture of a format that is shown, or all four
+/// `target` is no plain 2D texture of a format that is shown, or all of them
 /// are in use.
 fn hudless_texture(target: &ID3D12Resource, id: u64) -> Option<Arc<ID3D12Resource>> {
     // SAFETY: a live texture.
@@ -531,19 +582,15 @@ fn hudless_texture(target: &ID3D12Resource, id: u64) -> Option<Arc<ID3D12Resourc
     };
     let size = [desc.Width as u32, desc.Height];
     let mut slot = lock(&HUD_TEXTURES);
+    if LET_GO.load(Ordering::Relaxed) {
+        return None;
+    }
     if slot.as_ref().is_none_or(|t| t.size != size || t.format != format.0) {
         let mut ours = desc;
         ours.Format = format;
         ours.Flags = D3D12_RESOURCE_FLAG_NONE;
         ours.Alignment = 0;
-        let count = if crate::framewarp::wanted() {
-            6
-        } else if crate::slfg::ready() {
-            5
-        } else {
-            4
-        };
-        let textures = (0..count)
+        let textures = (0..at_first())
             .map(|_| crate::dlssfg::texture(&ours, D3D12_RESOURCE_STATE_COPY_DEST).map(Arc::new))
             .collect::<Option<Vec<_>>>()?;
         *slot = Some(HudlessTextures { size, format: format.0, textures });
@@ -556,8 +603,60 @@ fn hudless_texture(target: &ID3D12Resource, id: u64) -> Option<Arc<ID3D12Resourc
             return Some(textures[pick].clone());
         }
     }
+    // With DLSS 5 on the finished picture a frame takes two: the title's copy, and the one that goes with the model's
+    // picture ([`stand_in`]). Those are made as they are needed.
+    if crate::nr::reads_the_present() && textures.len() < WITH_THE_MODEL {
+        // SAFETY: a live texture of ours.
+        let ours = unsafe { textures[0].GetDesc() };
+        let made = Arc::new(crate::dlssfg::texture(&ours, D3D12_RESOURCE_STATE_COPY_DEST)?);
+        slot.as_mut()?.textures.push(made.clone());
+        return Some(made);
+    }
     HUD_COUNTS[HUD_BUSY].fetch_add(1, Ordering::Relaxed);
     None
+}
+
+/// The most textures of [`HUD_TEXTURES`] with DLSS 5 on the finished picture: two a frame, with a generator, for four
+/// presents on the card and two recorded ahead, and some to spare.
+const WITH_THE_MODEL: usize = 16;
+
+/// Gives the generators back the copy a present took ([`presented`]) for the model, which then did not run.
+pub(crate) fn put_back(shown: &ID3D12Resource, copy: Arc<ID3D12Resource>) {
+    if FOR_GENERATORS.load(Ordering::Relaxed) {
+        lock(&HUD_SUBMITTED).insert(0, Copied { id: 0, target: shown.as_raw() as usize, texture: copy });
+    }
+}
+
+/// Whether the generators take the colour without the interface: then the model's picture needs one of its own.
+pub(crate) fn for_generators() -> bool {
+    FOR_GENERATORS.load(Ordering::Relaxed)
+}
+
+/// Copies `bare`, a picture of ours without the interface (in the copy source state), to a texture of [`HUD_TEXTURES`]
+/// on `list`: it goes with `shown`, which has the interface. [`stands_in`] once the list is submitted.
+pub(crate) fn stand_in(list: &HostList, shown: &ID3D12Resource, bare: &ID3D12Resource) -> Option<Arc<ID3D12Resource>> {
+    let copy = hudless_texture(shown, HUD_NEXT_ID.fetch_add(1, Ordering::Relaxed) + 1)?;
+    // SAFETY: an open list; `bare` is a copy's source, by the caller, and ours a copy's destination, of one size and format.
+    unsafe { list.list.CopyResource(copy.as_ref(), bare) };
+    list.hold(Box::new(copy.clone()));
+    Some(copy)
+}
+
+/// `copy` ([`stand_in`]), submitted, is the colour without the interface of the coming present of `shown`, in place of any
+/// an earlier present left.
+pub(crate) fn stands_in(shown: &ID3D12Resource, copy: Arc<ID3D12Resource>) {
+    let target = shown.as_raw() as usize;
+    let mut submitted = lock(&HUD_SUBMITTED);
+    submitted.retain(|c| c.target != target);
+    submitted.push(Copied { id: 0, target, texture: copy });
+}
+
+/// As if the title's list had copied `texture` for its picture `shown`, with or without generators to take it.
+#[cfg(test)]
+pub(crate) fn as_if_copied(shown: &ID3D12Resource, texture: Arc<ID3D12Resource>, for_generators: bool) {
+    WANTED.store(true, Ordering::Relaxed);
+    FOR_GENERATORS.store(for_generators, Ordering::Relaxed);
+    lock(&HUD_SUBMITTED).push(Copied { id: 0, target: shown.as_raw() as usize, texture });
 }
 
 pub(crate) fn copy_presented(list: &HostList, shown: &ID3D12Resource) -> u64 {
@@ -858,7 +957,9 @@ mod tests {
             let mut ptr = null_mut();
             let pitch = footprint.Footprint.RowPitch as usize;
             let rows = footprint.Footprint.Height as usize;
-            let range = D3D12_RANGE { Begin: 0, End: footprint.Offset as usize + pitch * rows };
+            // GetCopyableFootprints omits trailing padding on the last row.
+            // SAFETY: this test owns a live readback buffer.
+            let range = D3D12_RANGE { Begin: 0, End: unsafe { buffer.GetDesc() }.Width as usize };
             unsafe { buffer.Map(0, Some(&range), Some(&mut ptr)) }.expect("map read back");
             let mut words = Vec::new();
             for y in 0..rows {

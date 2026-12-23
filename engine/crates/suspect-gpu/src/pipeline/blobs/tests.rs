@@ -242,6 +242,27 @@ fn a_warmup_whose_blob_was_empty_failed_or_had_no_store_is_reported_unkept() {
     assert!(store.on_disk(PSO));
 }
 
+/// What a preload run ends with: a pipeline whose blob the driver gives out empty, or not at all, is made again by the
+/// next run, and the launcher turns the PC off only when there is none.
+#[test]
+fn a_blob_the_driver_does_not_give_is_a_lost_write() {
+    if crate::overlay::ingame::tests::run_in_child_of(
+        "pipeline::blobs::tests",
+        "a_blob_the_driver_does_not_give_is_a_lost_write",
+    ) {
+        return;
+    }
+    let scratch = Scratch::new();
+    let store = Store::new_with_packfile(&scratch.0, Scope::NativeWindows(Some(A)), true);
+    assert_eq!(lost_writes(), 0);
+    warm_with(Some(&store), |_| Err(windows::core::Error::from(windows::Win32::Foundation::E_FAIL)));
+    assert_eq!(lost_writes(), 1);
+    warm_with(Some(&store), |_| Ok(Arc::from(&[][..])));
+    assert_eq!(lost_writes(), 2);
+    warm_with(Some(&store), |pso| Ok(pso.clone()));
+    assert_eq!(lost_writes(), 2);
+}
+
 #[test]
 fn a_blob_the_memory_cache_cannot_hold_is_reported_unkept() {
     let mut store = Store::new(Path::new("unused"), Scope::NativeWindows(None));

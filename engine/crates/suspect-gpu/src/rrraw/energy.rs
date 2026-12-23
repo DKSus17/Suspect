@@ -1355,7 +1355,7 @@ pub(super) mod tests {
     impl Fixture {
         pub fn new() -> Self {
             let mut device = None;
-            unsafe { D3D12CreateDevice(None, D3D_FEATURE_LEVEL_11_0, &mut device).unwrap() };
+            unsafe { D3D12CreateDevice(crate::host::test_adapter().as_ref(), D3D_FEATURE_LEVEL_11_0, &mut device).unwrap() };
             Self::on_device(device.unwrap())
         }
 

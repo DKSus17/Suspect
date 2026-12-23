@@ -6,14 +6,16 @@ use std::time::{Duration, Instant};
 use suspect_gpu::metrics;
 use suspect_gpu::vramzones::Zone;
 use suspect_ingame_ui::GamePauseState;
+use suspect_settings_core::own::{PICTURE_MODE, SECTION};
+use suspect_settings_core::presets::picture_mode_in;
 use suspect_settings_core::registry::REGISTRY;
 use suspect_settings_core::toml::{UnifiedDoc, UnifiedValue};
 
 use super::held::file_now;
-use super::rows::{self, Row, at_once};
+use super::rows::{self, Row, at_once, is_a_set};
 use super::saved::Loose;
 use super::words::t;
-use super::{Menu, saved};
+use super::{Menu, compare, culprit, saved};
 use crate::settings::{copies, unified_config};
 
 /// How long the game runs with the same settings before they count as stable.
@@ -93,10 +95,11 @@ pub(super) fn name(key: &str) -> &'static str {
     BESIDE.iter().find(|(_, of, _)| *of == key).map_or("", |(.., name)| t(name))
 }
 
-/// The options of [`BESIDE`] back at their default, where the file has another word.
+/// The options of [`BESIDE`] back at their default, where the file has another word, and those that are not offered.
 pub(super) fn defaults(menu: &Menu) -> Vec<Loose> {
-    let changed = BESIDE.iter().filter(|(section, key, _)| word_of(menu.held.file(), section, key) != usual(section, key));
-    changed.map(|&(section, key, _)| (section, key, None)).collect()
+    let file = menu.held.file();
+    let changed = BESIDE.iter().filter(|(section, key, _)| word_of(file, section, key) != usual(section, key));
+    changed.map(|&(section, key, _)| (section, key, None)).chain(saved::untold(&UnifiedDoc::new(), file, rows::unlisted())).collect()
 }
 
 /// At each poll of the input: once a second, counts the play; after [`AFTER`] of it what this run really runs with is
@@ -106,7 +109,8 @@ pub(super) fn tick(menu: &mut Menu) {
     if !menu.watch.due(now) {
         return;
     }
-    let playing = !menu.open && is_play(crate::mousehook::pause_state(), metrics::last_second(), metrics::zone_of(metrics::vram()).0);
+    let trying = crate::autotune::running() || compare::is_trying(menu) || culprit::is_running(menu);
+    let playing = !menu.open && !trying && is_play(crate::mousehook::pause_state(), metrics::last_second(), metrics::zone_of(metrics::vram()).0);
     if !menu.watch.step(now, playing) {
         return;
     }
@@ -135,9 +139,8 @@ pub(super) fn ran(menu: &Menu, mut doc: UnifiedDoc) -> UnifiedDoc {
             None => saved::place(row).into_iter().for_each(|(section, key)| as_begun(&mut doc, section, key)),
         }
     }
-    for (section, key, _) in BESIDE {
-        as_begun(&mut doc, section, key);
-    }
+    let without_a_line = BESIDE.iter().map(|&(section, key, _)| (section, key)).chain(rows::unlisted().filter_map(saved::place));
+    without_a_line.for_each(|(section, key)| as_begun(&mut doc, section, key));
     doc
 }
 
@@ -151,22 +154,63 @@ fn kept_rows() -> impl Iterator<Item = Row> {
 pub(super) struct Stable {
     /// The rows whose value in the copy is not the present one.
     pub(super) picks: Vec<(Row, u16)>,
-    /// What else goes back with them: the options no row has, and the values no choice stands for.
+    /// What else goes back with them: the options no row has, the values no choice stands for, and the picture mode's
+    /// name.
     pub(super) beside: Vec<Loose>,
+    /// How many of the options stay, for a variable fixes them for this start.
+    pub(super) fixed: usize,
 }
 
 /// The last stable settings; `None` while there are none.
 pub(super) fn read(menu: &Menu) -> Option<Stable> {
     let doc = copies::read(&copies::stable_path(&unified_config::active_path()?))?;
-    let picks: Vec<(Row, u16)> = kept_rows()
+    Some(difference(menu, doc))
+}
+
+/// What the whole copy `doc` of the settings changes. The picture mode as the choice of its row would write its whole
+/// set again and leave nothing to undo: the options are those of the copy, and only the name goes beside them.
+pub(super) fn difference(menu: &Menu, mut doc: UnifiedDoc) -> Stable {
+    let rows = || kept_rows().filter(|&row| !is_a_set(row));
+    let picks: Vec<(Row, u16)> = rows()
         .filter_map(|row| Some((row, saved::value_or(&doc, row, menu.held.default_of(row))?)))
         .filter(|&(row, v)| !menu.held.has(row, v))
         .collect();
     let file = menu.held.file();
-    let mut beside = saved::beside(&doc, file, kept_rows().filter(|&row| menu.held.lock(row).is_none()), &picks);
+    let mut beside = saved::beside(&doc, file, rows().filter(|&row| menu.held.lock(row).is_none()), &picks);
     let differ = BESIDE.iter().filter(|(section, key, _)| word_of(&doc, section, key) != word_of(file, section, key));
     beside.extend(differ.map(|&(section, key, _)| (section, key, doc.get(section, key).cloned())));
-    Some(Stable { picks, beside })
+    beside.extend(saved::untold(&doc, file, rows::unlisted()));
+
+    let mut fixed: Vec<_> = picks.iter().filter(|&&(row, v)| menu.held.lock_for(row, v).is_some()).filter_map(|&(row, _)| saved::place(row)).collect();
+    fixed.sort_unstable();
+    fixed.dedup();
+    let in_file = |(section, key): (&'static str, &'static str)| (section, key, file.get(section, key).cloned());
+    // A mode whose set is not whole here, for a variable fixes an option of it, is not named.
+    fixed.iter().for_each(|&at| saved::put_loose(&mut doc, &in_file(at)));
+    let mode = picture_mode_in(&doc);
+    // The name the file has may be of a mode that its options had left and those of the copy bring back.
+    saved::put_loose(&mut doc, &in_file((SECTION, PICTURE_MODE)));
+    if [picture_mode_in(file), picture_mode_in(&doc)].iter().any(|now| *now != mode) {
+        beside.push(mode_name(mode));
+    }
+    Stable { picks, beside, fixed: fixed.len() }
+}
+
+/// The picture mode by its name alone.
+pub(super) fn mode_name(mode: &str) -> Loose {
+    (SECTION, PICTURE_MODE, Some(UnifiedValue::from(mode)))
+}
+
+/// Without stable settings yet, what this run has now is kept as such: the way back from another player's.
+pub(super) fn keep_now(menu: &mut Menu) {
+    if there() {
+        return;
+    }
+    let Some(settings) = unified_config::active_path() else { return };
+    match copies::write(&copies::stable_path(&settings), &ran(menu, menu.held.file().clone())) {
+        Ok(()) => menu.has_stable = true,
+        Err(e) => tracing::warn!(%e, "settings: the stable ones are not kept"),
+    }
 }
 
 pub(super) fn there() -> bool {
@@ -193,6 +237,18 @@ mod tests {
         watch.restart();
         watch.stop();
         assert!(!(1400..1900).any(|s| watch.step(at(s), true)), "with a set written for the next start");
+    }
+
+    /// A code is prepared as a copy of the settings is: an option it carries that no row and nothing beside them has
+    /// would be left as it is without a word. One that is not offered goes with the others (`saved::untold`).
+    #[test]
+    fn every_option_of_a_code_can_be_prepared() {
+        let rows: Vec<Row> = kept_rows().chain(rows::unlisted()).collect();
+        for shared in suspect_settings_core::share::ROWS {
+            let (section, key) = (shared.section, shared.key);
+            let there = saved::row_of(section, key).is_some_and(|row| rows.contains(&row)) || BESIDE.iter().any(|(s, k, _)| (*s, *k) == (section, key));
+            assert!(there, "{}", shared.name());
+        }
     }
 
     #[test]

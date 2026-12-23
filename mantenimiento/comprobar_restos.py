@@ -16,7 +16,7 @@ WIDE = re.compile(rb"l\0a\0r\0p\0", re.I)
 SPELLED = re.compile(rb"b'L' as u16, b'A' as u16, b'R' as u16, b'P' as u16")
 CREDIT = re.compile(
     rb"larp ?city|rickestrickster/larp|crates/larp-gpu/src/dlssrr\.rs|larp-frontier|larp #\d{3,5}|GPL-3\.0, as larp"
-    rb"|larp-more-better|LARP-SpotifyRadio", re.I)
+    rb"|larp-more-better|LARP-SpotifyRadio|Amelo32's larp", re.I)
 # Whole files that are credits, and VISE's own programs, which are other people's and shipped as they are.
 CREDIT_FILES = re.compile(r"(^|/)(payload/plugins/vise-|docs/upstream/|NOTICE\.md$|CREDITS\.md$|licenses?/|SOURCE\.txt$|LEEME\.md$|README\.md$)")
 

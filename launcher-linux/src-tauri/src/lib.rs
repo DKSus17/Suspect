@@ -12,6 +12,7 @@ mod bench;
 mod cachesize;
 mod checks;
 mod cli;
+mod doctor;
 mod engine;
 mod frametimes;
 mod gpu;
@@ -38,6 +39,7 @@ mod shortcut;
 #[cfg(target_os = "linux")]
 mod steam;
 mod storage;
+mod toml_start;
 #[cfg(test)]
 mod uiacl;
 mod unlocker;
@@ -61,8 +63,8 @@ pub const LABEL: &str = match (
     ([b'0'], []) => concat!("v", env!("CARGO_PKG_VERSION_MAJOR"), ".", env!("CARGO_PKG_VERSION_MINOR")),
     _ => concat!("v", env!("CARGO_PKG_VERSION")),
 };
-/// VIctory Bogdy's site, the project this one is based on.
-const SITE: &str = "https://victorybogdy.com";
+/// This project's page: its releases, its guides and the engine this launcher downloads.
+const SITE: &str = "https://github.com/DKSus17/Suspect";
 const PATREON: &str = "https://www.patreon.com/suspectproject";
 
 type Answer<T> = Result<T, String>;
@@ -141,6 +143,8 @@ struct Boot {
     /// The engine this launcher can download, while it is not installed.
     engine_online: Option<update::Release>,
     chosen: String,
+    /// The engine chosen makes its shaders itself and has its settings in its own file, which F10 changes.
+    own_shaders: bool,
     prepared: bool,
     game_ok: bool,
     busy: bool,
@@ -194,6 +198,20 @@ fn keyed_plan(home: &Home, cfg: &Config, pc: &gpu::Pc, extra: &Extra) -> Answer<
     Ok(start)
 }
 
+/// Whether the engine chosen is one with `suspect.toml` (`toml_start.rs`).
+fn own_shaders(home: &Home, cfg: &Config) -> bool {
+    engine::chosen(home, cfg).is_some_and(|e| toml_start::takes_toml(&e.version))
+}
+
+/// The cache of the engine chosen.
+fn cache_shown(home: &Home, cfg: &Config) -> PathBuf {
+    if own_shaders(home, cfg) {
+        cachesize::toml_cache_in(&home.root)
+    } else {
+        home.cache()
+    }
+}
+
 fn heap_advice(cfg: &Config, last: Option<&sessions::Session>) -> bool {
     cfg!(target_os = "linux") && cfg.linux_descriptor_heap == Some(false) && last.is_some_and(|s| platform::suggest_descriptor_heap(s.summary.device_lost, &s.settings))
 }
@@ -204,6 +222,7 @@ fn boot_now(again: bool) -> Answer<Boot> {
     let pc = pc(again);
     let card = pc.card.clone().unwrap_or_default();
     let effective = vram::effective_tier(card.vram_mb, card.budget_mb);
+    let own = own_shaders(&home, &config);
     let chosen = engine::chosen(&home, &config);
     let start = keyed_plan(&home, &config, &pc, &Extra::default()).ok();
     let last = sessions::load(&home).pop().filter(|s| matches!(s.outcome.as_str(), "crash" | "gpu"));
@@ -234,6 +253,7 @@ fn boot_now(again: bool) -> Answer<Boot> {
         in_game: agree::in_game(&home, &config),
         addons: addons::look(Path::new(&config.game_dir)),
         mods: mods::state(&home, &config),
+        own_shaders: own,
         chosen: chosen.map(|c| c.tag).unwrap_or_default(),
         descriptor_heap_advice: heap_advice(&config, last.as_ref()),
         #[cfg(target_os = "linux")]
@@ -241,10 +261,10 @@ fn boot_now(again: bool) -> Answer<Boot> {
         #[cfg(windows)]
         descriptor_heap_used: false,
         last_bad: last,
-        stable: agree::stable_since(&home),
+        stable: if own { toml_start::stable_since(&home) } else { agree::stable_since(&home) },
         updates_configured: update::configured(),
         update_failed: selfupdate::failed_version(&home.launcher()),
-        cache: home.cache().display().to_string(),
+        cache: cache_shown(&home, &config).display().to_string(),
         backups: backups_dir(&config).display().to_string(),
         #[cfg(windows)]
         quick_command: std::env::current_exe().map(|e| shortcut::command(&e)).unwrap_or_default(),
@@ -390,13 +410,13 @@ async fn get_checks() -> Answer<Vec<checks::Check>> {
             game_dir: &cfg.game_dir,
             engine: chosen.as_ref(),
             prepared: start.as_ref().is_some_and(engine::prepared),
-            free_disk_gb: gpu::free_gb(&home.cache()),
+            free_disk_gb: gpu::free_gb(&cache_shown(&home, &cfg)),
             nvidia_missing: chosen.as_ref().map_or(0, |c| nvfiles::state(&home.versions().join(&c.tag)).missing.len()),
             // What an installed version brings, or what an earlier start put in place and stays.
-            menu: cfg.mod_menu && (menu.available || menu.placed),
+            menu: cfg.mod_menu && !own_shaders(&home, &cfg) && (menu.available || menu.placed),
         });
         #[cfg(target_os = "linux")]
-        out.extend(checks::linux_checks(&linux::facts(&home, &cfg)));
+        out.extend(checks::linux_checks(&linux::facts(&home, &cfg, &pc)));
         Ok(out)
     })
     .await
@@ -406,15 +426,24 @@ async fn get_checks() -> Answer<Vec<checks::Check>> {
 
 /// Puts a start together with NVIDIA's files and the mod menu in their place first: a version that
 /// has none of the files yet gets those another one has, whatever way it was installed. The menu comes
-/// from the engine package of the version that plays, or of another installed one (`mods.rs`).
+/// from the engine package of the version that plays, or of another installed one (`mods.rs`), and only
+/// for an engine up to 2.0.0-beta.
 #[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
 pub(crate) fn planned(home: &Home, cfg: &Config, pc: &gpu::Pc, extra: &Extra, say: &dyn Fn(Progress)) -> Answer<engine::Start> {
+    let own = own_shaders(home, cfg);
     if let Some(version) = engine::chosen(home, cfg) {
-        nvfiles::share(home, &home.versions().join(version.tag));
+        let root = home.versions().join(version.tag);
+        nvfiles::share(home, &root);
+        // Without its model DLSS 5 stays off: no reason not to play.
+        let _ = nvfiles::place_model(&root);
     }
     // Our running game holds the menu's files, and no start goes on beside it.
     if !extra.safe && engine::running_game() != "suspect" {
-        mods::settle(home, cfg)?;
+        if own {
+            mods::retire(home)?;
+        } else {
+            mods::settle(home, cfg)?;
+        }
     }
     #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
     let mut start = engine::plan(home, cfg, pc, extra)?;
@@ -570,7 +599,11 @@ async fn stable_restore() -> Answer<()> {
         if engine::busy() || !engine::running_game().is_empty() {
             return Err("running".into());
         }
-        agree::back_to_stable(&home, &mut Config::load(&home))
+        let mut cfg = Config::load(&home);
+        if own_shaders(&home, &cfg) {
+            return toml_start::back_to_stable(&home);
+        }
+        agree::back_to_stable(&home, &mut cfg)
     })
     .await
 }
@@ -744,7 +777,7 @@ pub(crate) fn make_report(home: &Home, dump: bool) -> Answer<(PathBuf, report::D
         pc: serde_json::to_string_pretty(&pc).map_err(|e| e.to_string())?,
         config: serde_json::to_string_pretty(&shown).map_err(|e| e.to_string())?,
         logs_dir: home.logs(),
-        files: [("settings.ini", title.join("settings.ini")), ("settings.stable.ini", title.join("settings.stable.ini")), ("engine/crashes.log", title.join("crashes.log")), ("mods/ViceHook.log", home.mods().join("ViceHook.log")), ("sessions.json", home.launcher().join("sessions.json"))]
+        files: [("suspect.toml", toml_start::path(home)), ("engine/first-build.json", home.logs().join("first-build.json")), ("engine/stalls.log", home.data().join("stalls.log")), ("settings.ini", title.join("settings.ini")), ("settings.stable.ini", title.join("settings.stable.ini")), ("engine/crashes.log", title.join("crashes.log")), ("mods/ViceHook.log", home.mods().join("ViceHook.log")), ("sessions.json", home.launcher().join("sessions.json"))]
             .map(|(name, path)| (name.to_string(), path))
             .into_iter()
             .chain(agree::benchmarks(home, 4))
@@ -859,10 +892,19 @@ async fn engine_install(app: AppHandle, tag: String) -> Answer<engine::Installed
     .await
 }
 
+/// GitHub's "not found" for the engine: the launcher may be out before its release is.
+fn unpublished(e: String) -> String {
+    if e == "server:404" {
+        "engine_unpublished".into()
+    } else {
+        e
+    }
+}
+
 /// Downloads the engine this launcher came out with, checks it, installs it and chooses it.
 async fn get_own_engine(home: &Home, say: &(dyn Fn(u64, u64) + Sync)) -> Answer<engine::Installed> {
     let r = update::own_engine().ok_or("no_release")?;
-    let zip = update::download(home, &r, say).await?;
+    let zip = update::download(home, &r, say).await.map_err(unpublished)?;
     let home = home.clone();
     off(move || {
         let i = update::install_build(&home, &zip, "official")?;
@@ -1050,7 +1092,12 @@ async fn saves_do(what: String, id: String) -> Answer<()> {
 async fn storage_state(measure: bool) -> Answer<storage::StorageState> {
     off(move || {
         let home = Home::find()?;
-        Ok(storage::state(&home.root, &backups_dir(&Config::load(&home)), measure))
+        let cfg = Config::load(&home);
+        let mut state = storage::state(&home.root, &backups_dir(&cfg), measure);
+        if own_shaders(&home, &cfg) {
+            state.settings = storage::place("settings", &toml_start::path(&home), measure, false);
+        }
+        Ok(state)
     })
     .await
 }
@@ -1065,8 +1112,9 @@ async fn storage_do(what: String, path: String) -> Answer<String> {
         match what.as_str() {
             "backup" => storage::backup(&home.root, &backups, "").map(shown),
             "restore" => storage::restore(&home.root, Path::new(&path), &backups).map(shown),
-            "delete_cache" => storage::delete_cache(&home.root, "engine").map(|n| n.to_string()),
-            "purge_driver" => storage::purge(&home.root, &storage::driver_caches_root()?, true).map(|n| n.to_string()),
+            // `path`: which of the caches the page shows.
+            "delete_cache" => storage::delete_cache(&home.root, &path).map(|n| n.to_string()),
+            "purge_driver" => Ok(storage::empty_driver_caches(&home.root, &storage::driver_caches_root()?).to_string()),
             "cache_folder" => cachesize::choose_cache(&home.root, Some(Path::new(&path))).map(|()| home.cache().display().to_string()),
             "cache_default" => cachesize::choose_cache(&home.root, None).map(|()| home.cache().display().to_string()),
             _ => Err("unknown".into()),
@@ -1097,7 +1145,7 @@ async fn import_bring(parts: Vec<String>) -> Answer<Vec<String>> {
 
 // ---- outside ----
 
-/// An address the launcher may open: VIctory Bogdy's site, our Patreon, NVIDIA's Streamline SDK
+/// An address the launcher may open: this project's page, our Patreon, NVIDIA's Streamline SDK
 /// release page (pinned here, never taken from the manifest), and a Discord invitation that the
 /// signed manifest names.
 fn link(which: &str) -> Option<String> {
@@ -1164,7 +1212,7 @@ fn open_folder(which: String) -> Answer<()> {
         "home" => home.root.clone(),
         "logs" => home.logs(),
         "reports" => home.reports(),
-        "cache" => home.cache(),
+        "cache" => cache_shown(&home, &Config::load(&home)),
         "saves" => storage::title_dir(&home.root),
         "versions" => home.versions(),
         "mods" => home.mods(),
@@ -1264,6 +1312,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn should_say_that_the_engine_is_not_on_github_yet() {
+        assert_eq!(unpublished("server:404".into()), "engine_unpublished");
+        assert_eq!(unpublished("server:503".into()), "server:503");
+        assert_eq!(unpublished("offline".into()), "offline");
+    }
+
+    /// English and Spanish are together in one file, the other languages in another: a text that is only in the first is
+    /// shown in English, and one that is not changed with it says something of before.
+    #[test]
+    fn should_have_every_text_in_every_language() {
+        let ui = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ui");
+        let read = |name: &str| std::fs::read_to_string(ui.join(name)).unwrap();
+        let (own, others) = (read("i18n.js"), read("locales.js"));
+        let others = others.split_once("window.SUSPECT_LOCALES = ").unwrap().1.trim_end().trim_end_matches(';');
+        let others: std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>> = serde_json::from_str(others).unwrap();
+        assert_eq!(others.len(), 11);
+        let name = |before: &str| before.rsplit(|c: char| !c.is_ascii_alphanumeric() && c != '_').next().unwrap_or_default().to_owned();
+        let texts: Vec<String> = own.split(": [").map(name).filter(|key| !key.is_empty()).collect();
+        assert!(texts.len() > 700 && texts.iter().any(|key| key == "e_engine_unpublished"));
+        for (language, said) in &others {
+            let missing: Vec<&String> = texts.iter().filter(|key| !said.contains_key(*key)).collect();
+            assert!(missing.is_empty(), "{language}: {missing:?}");
+            for key in ["c_proton", "e_no_proton"] {
+                assert!(["GE-Proton 11-19", "proton-cachyos-slr"].iter().all(|proton| said[key].contains(proton)), "{language}: {}", said[key]);
+            }
+        }
+    }
+
+    #[test]
     fn should_never_offer_the_windows_launcher_on_linux() {
         let m = update::Manifest { launcher: Some(update::Release { version: "99.0.0".into(), ..Default::default() }), ..Default::default() };
         assert_eq!(launcher_newer(&m), cfg!(windows));
@@ -1316,6 +1393,11 @@ mod tests {
         linux::identify(&cfg, &mut played).unwrap();
         engine::mark_prepared(&played).unwrap();
         assert!(!unprepared(&s.0, &cfg, &pc, &extra).unwrap());
+        // An engine that makes its shaders itself starts at once, also the first time.
+        let later = s.0.versions().join("v2.1.0");
+        std::fs::create_dir_all(&later).unwrap();
+        std::fs::write(later.join(home::ENGINE_EXE), "x").unwrap();
+        assert!(!unprepared(&s.0, &Config { selected: "v2.1.0".into(), ..cfg }, &pc, &extra).unwrap());
     }
 
     #[test]

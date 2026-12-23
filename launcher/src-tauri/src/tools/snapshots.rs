@@ -115,21 +115,30 @@ pub fn list(home: &Home) -> Vec<Snapshot> {
 /// Copies the settings file as it is. One made before a change is not made again when the newest copy
 /// holds the same.
 pub fn make(home: &Home, kind: &str, note: &str) -> Result<Snapshot, String> {
+    make_at(home, kind, note, home::now())
+}
+
+fn make_at(home: &Home, kind: &str, note: &str, made: u64) -> Result<Snapshot, String> {
     if !KINDS.contains(&kind) {
         return Err("unknown".into());
     }
     let bytes = std::fs::read(settings::path(home)).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { "no_settings".to_string() } else { e.to_string() })?;
-    let (before, sha256, made) = (all(home), sha(&bytes), home::now());
+    let (before, sha256) = (all(home), sha(&bytes));
     if let Some(same) = before.first().filter(|s| kind != "own" && s.sha256 == sha256) {
         return Ok(same.clone());
     }
-    let mut n = 0;
+    // Pruning may leave gaps. Reusing an old suffix would sort the new copy behind older ones.
+    // A u64::MAX suffix can only come from altered snapshot metadata.
+    let prefix = format!("{made}-");
+    let mut n = before.iter()
+        .filter_map(|s| s.id.strip_prefix(&prefix)?.parse::<u64>().ok())
+        .max().map_or(Ok(0), |last| last.checked_add(1).ok_or("snapshot_changed"))?;
     let id = loop {
         let id = format!("{made}-{n}");
         if !dir(home).join(format!("{id}.toml")).exists() {
             break id;
         }
-        n += 1;
+        n = n.checked_add(1).ok_or("snapshot_changed")?;
     };
     let note = note.chars().filter(|c| !c.is_control()).take(NOTE_LENGTH).collect::<String>().trim().to_string();
     let snapshot = Snapshot { id, made, kind: kind.into(), note, sha256, differs: Vec::new() };
@@ -233,11 +242,13 @@ mod tests {
     fn should_keep_the_players_own_and_the_newest_of_the_rest() {
         let s = Scratch::new("snapshots-many");
         put(&s.0, "[graphics]\nn = 0\n");
-        let own = make(&s.0, "own", "").unwrap();
+        // Exercise pruning within a single second on both slow and fast machines.
+        let second = 1_798_000_000;
+        let own = make_at(&s.0, "own", "", second).unwrap();
         for n in 1..=KEPT + 5 {
             put(&s.0, &format!("[graphics]\nn = {n}\n"));
-            make(&s.0, "settings", "").unwrap();
-            make(&s.0, "settings", "").unwrap();
+            make_at(&s.0, "settings", "", second).unwrap();
+            make_at(&s.0, "settings", "", second).unwrap();
         }
         let left = all(&s.0);
         assert_eq!(left.len(), KEPT + 1, "the same file is copied once, and the oldest go");

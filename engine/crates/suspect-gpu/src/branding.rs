@@ -3,10 +3,10 @@
 /// The product name shown to the player (overlay headers, message boxes).
 pub const PRODUCT_NAME: &str = "VICTORY SUSPECT";
 pub const EDITION: &str = "NVIDIA Edition";
-/// The release's, engine and launcher alike: the crates keep the number of the engine they come from.
-pub const VERSION: &str = "2.0.0";
+/// The release's, engine and launcher alike: the workspace's own, so a release cannot show an older one.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The version as it is shown.
-pub const LABEL: &str = "v2.0.0";
+pub const LABEL: &str = concat!("v", env!("CARGO_PKG_VERSION"));
 
 /// The caption of the title's window: the edition is named on the cards it is made for.
 fn window_title(nvidia: bool) -> String {
@@ -44,8 +44,8 @@ mod tests {
     #[test]
     fn the_window_title_has_the_version_and_the_edition_only_on_its_cards() {
         assert_eq!(LABEL, format!("v{VERSION}"));
-        assert_eq!(window_title(true), "VIctory Suspect - NVIDIA Edition v2.0.0");
-        assert_eq!(window_title(false), "VIctory Suspect v2.0.0");
+        assert_eq!(window_title(true), format!("VIctory Suspect - NVIDIA Edition {LABEL}"));
+        assert_eq!(window_title(false), format!("VIctory Suspect {LABEL}"));
     }
 
     #[test]
@@ -53,7 +53,10 @@ mod tests {
         let v = caption(&window_title(true), 26.236);
         assert_eq!(v.last(), Some(&0));
         assert_eq!(v.iter().filter(|&&c| c == 0).count(), 1);
-        assert_eq!(String::from_utf16(&v[..v.len() - 1]).unwrap(), "VIctory Suspect - NVIDIA Edition v2.0.0 | 26.2 Real FPS");
+        assert_eq!(
+            String::from_utf16(&v[..v.len() - 1]).unwrap(),
+            format!("VIctory Suspect - NVIDIA Edition {LABEL} | 26.2 Real FPS")
+        );
     }
 
     #[test]

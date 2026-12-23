@@ -1,14 +1,16 @@
-## Windows v2.0.1
+## Windows v2.1.0
 
 Elige primero el perfil de imagen. Después ajusta la resolución a la del monitor, selecciona **Ultrapanorámico → Auto** y reinicia el juego. Para reducir la carga, elige una resolución 16:9 inferior y activa el modo ultrapanorámico. Si usas varias pantallas, Windows debe mostrarlas como una sola. Series S puede reducir la resolución. El motor adapta las salidas muy anchas al límite de 16.384 píxeles por textura. La VRAM disponible también influye.
 
-[Instalación](v2.0.1/release/LEEME.txt) · [Novedades](v2.0.1/release/notas.md)
+[Instalación](v2.1.0/release/LEEME.txt) · [Novedades](v2.1.0/release/notas.md)
 
-**Ratón en minijuegos.** Con la cámara directa, mantén Alt para controlar la palanca derecha al pescar o abrir cerraduras. Para probar la emulación de palanca en todo el juego, cierra el juego y el launcher, guarda una copia de suspect.toml y añade `SUSPECT_MOUSE_CAMERA = "stick"` dentro de `[overrides]`. Crea la sección solo si falta. Reinicia y prueba. Para recuperar la cámara directa, elimina esa línea y reinicia.
+**Tus teclas de la 1.x.** Con la 2.1.0, abre **Controles** en el launcher con el juego cerrado. **Tus teclas de 1.x** las recupera. Si ves dos botones, elige el que coincida con el ajuste de controles del menú del propio juego, porque la 1.x movía correr, saltar, agacharse y recargar según ese ajuste. **Deshacer** lo revierte. **Restaurar teclas** vuelve a la distribución Estándar, hecha para el ajuste **Clásico** del juego. Las otras dos distribuciones están hechas para el ajuste **Predeterminado**. Los nombres de las teclas en pantalla cambian en el siguiente arranque. Para volver a las teclas que hiciste en el juego, elige **La tuya** en **Distribución de las teclas**.
 
-**Caché.** Conserva la carpeta de caché al actualizar desde la 2.0.0. Si se repite toda la preparación dos veces seguidas sin cambiar los ajustes ni el controlador, adjunta los dos informes en [#12](https://github.com/DKSus17/Suspect/issues/12).
+**Ratón en minijuegos.** Con la cámara directa, mantén Alt y mueve el ratón para controlar la palanca derecha al pescar o abrir cerraduras. Desde la 2.1.0 la palanca se queda donde la dejas, y con dos pulsaciones de Alt sigue activa sin mantener la tecla. Otras dos devuelven el ratón a la cámara. Para probar la emulación de palanca en todo el juego, cierra el juego y el launcher, guarda una copia de suspect.toml y añade `SUSPECT_MOUSE_CAMERA = "stick"` dentro de `[overrides]`. Crea la sección solo si falta. Reinicia y prueba. Para recuperar la cámara directa, elimina esa línea y reinicia.
 
-**¿Vienes de la 1.2.0?** Actualiza primero el launcher. Tras el reinicio, abre **Biblioteca → Versiones**, instala el motor y comprueba que la **v2.0.1** aparece **En uso**. Para instalarlo manualmente, deja el ZIP del motor sin extraer junto al launcher nuevo y pulsa **Añadir ZIP local**. Conserva el motor anterior si quieres volver a usarlo.
+**Caché.** Conserva la carpeta de caché al actualizar desde la 2.0.0 o la 2.0.1. Si se repite toda la preparación dos veces seguidas sin cambiar los ajustes ni el controlador, adjunta los dos informes en [#12](https://github.com/DKSus17/Suspect/issues/12).
+
+**¿Vienes de la 1.2.0?** Actualiza primero el launcher. Tras el reinicio, abre **Biblioteca → Versiones**, instala el motor y comprueba que la **v2.1.0** aparece **En uso**. Para instalarlo manualmente, deja el ZIP del motor sin extraer junto al launcher nuevo y pulsa **Añadir ZIP local**. Conserva el motor anterior si quieres volver a usarlo.
 
 **La primera carga puede tardar media hora o más.** Deja que termine la preparación de shaders. Revisa las teclas personalizadas en F10. Haz una copia de tu partida antes de probar mods en el modo historia.
 
@@ -91,7 +93,7 @@ La actividad puede incluir el personaje, el modo de desplazamiento, la zona apro
 
 [Actualizar](#actualizar-desde-la-110) · [Cámara](#cómo-vuelvo-a-tercera-persona) · [Enviar registros](#cómo-envío-un-informe-de-la-partida) · [Primera carga](#por-qué-tarda-la-primera-carga) · [Procesador](#conviene-usar-solo-los-p-cores) · [FPS](#por-qué-veo-dos-cifras-de-fps) · [Discord](#privacidad-en-discord) · [English FAQ](FAQ.md)
 
-[Motor activo](#qué-motor-estoy-usando) · [Segunda carga](#por-qué-se-preparan-los-shaders-otra-vez) · [Resolución](#por-qué-aparecen-dos-resoluciones-en-f10) · [Sombras](#qué-puedo-probar-si-las-sombras-parpadean-en-4k) · [Cámara en el coche](#cómo-compruebo-si-la-mano-tiembla-en-primera-persona) · [Estelas con DLSS](#cómo-compruebo-las-estelas-en-movimiento-con-dlss) · [Versión de Linux](#por-qué-el-launcher-de-linux-sigue-en-la-110)
+[Motor activo](#qué-motor-estoy-usando) · [Segunda carga](#por-qué-se-preparan-los-shaders-otra-vez) · [Resolución](#por-qué-aparecen-dos-resoluciones-en-f10) · [Sombras](#qué-puedo-probar-si-las-sombras-parpadean-en-4k) · [Cámara en el coche](#cómo-compruebo-si-la-mano-tiembla-en-primera-persona) · [Estelas con DLSS](#cómo-compruebo-las-estelas-en-movimiento-con-dlss) · [Actualizar en Linux](#cómo-actualizo-el-launcher-de-linux-desde-la-110)
 
 ### ¿Qué motor estoy usando?
 
@@ -137,7 +139,7 @@ Si aún ves estelas con DLSS en **Calidad**, cambia solo **Modo del escalador** 
 
 ### ¿Cómo compruebo si la mano tiembla en primera persona?
 
-Aparca y deja la cámara quieta. Observa la mano del volante con el teléfono abierto y después con el teléfono guardado. Repite la prueba con la generación de fotogramas desactivada en **F10** sin cambiar nada más. Indica en la [incidencia #7](https://github.com/DKSus17/Suspect/issues/7) en qué caso tiembla la mano o el teléfono.
+Aparca y deja la cámara quieta. Observa la mano del volante con el teléfono abierto y después con el teléfono guardado. Repite la prueba con la generación de fotogramas desactivada en **F10** sin cambiar nada más. Indica en una [incidencia nueva](https://github.com/DKSus17/Suspect/issues) en qué caso tiembla la mano o el teléfono.
 
 Indica si activaste la primera persona con **F7**, con la opción independiente **First Person In Vehicles** del menú de mods o con otro mod de cámara.
 
@@ -149,11 +151,11 @@ Empieza con la afinidad predeterminada y deja activado Hyper-Threading o SMT si 
 
 **Real FPS** en el título de la ventana cuenta los fotogramas antes de la generación de fotogramas. El contador de pantalla puede incluir los generados. Si notas tirones, indica ambas cifras si las tienes, la resolución, el modo de DLSS o FSR, la generación de fotogramas y la zona donde ocurrió.
 
-### ¿Por qué el launcher de Linux sigue en la 1.1.0?
+### ¿Cómo actualizo el launcher de Linux desde la 1.1.0?
 
-El [script de instalación](../launcher/linux/install.sh) compila el launcher de Linux, que sigue en la **1.1.0**. Abre **Versiones → Motores instalados** y comprueba qué motor figura **En uso**. Si ya está activa la 1.2.0, has terminado.
+Actualiza el repositorio con `git pull`, vuelve a ejecutar el [script de instalación](../launcher/linux/install.sh) y reinicia el launcher. **Ajustes → Acerca de** muestra su versión. Después pulsa **Versiones → Descargar motor** y comprueba qué motor figura **En uso**.
 
-Si la 1.2.0 aparece en la lista, pulsa **Usar**. Si falta, pulsa **Añadir ZIP local**, selecciona [VIctory-Suspect-v1.2.0.zip](https://github.com/DKSus17/Suspect/releases/download/v1.2.0/VIctory-Suspect-v1.2.0.zip) sin extraerlo y vuelve a comprobar la fila **En uso**. Puedes conservar el prefijo de Proton. Consulta la [incidencia #17](https://github.com/DKSus17/Suspect/issues/17).
+Conserva el prefijo de Proton y tus partidas: los dos launchers usan la misma carpeta. El motor 2.x guarda sus ajustes en un archivo propio, así que ponlos una vez con **F10**. Los motores que ya tenías siguen instalados y puedes volver a uno con **Usar**. El soporte de Linux es experimental: nadie había jugado a la 2.1.0 en Linux cuando se publicó.
 
 ## Si tienes problemas
 

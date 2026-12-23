@@ -10,8 +10,8 @@ const toml = () => S.boot?.settings_file === 'suspect.toml';
 /** Where the options go: page, sections in their order, and their options; `*` ends a common beginning. */
 const OPTION_PAGES = {
   graphics: [
-    ['picture', ['suspect.picture_mode', 'meta.console', 'suspect.ultrawide', 'graphics.scaling_mode', 'graphics.taa', 'display.exposure', 'display.gamma', 'graphics.ui_half']],
-    ['detail', ['graphics.texture_detail', 'graphics.texture_bias', 'suspect.anisotropy', 'graphics.aniso_16', 'graphics.view_distance', 'graphics.lod_scale', 'graphics.water_quality', 'graphics.reflection_quality', 'graphics.volumetrics_quality', 'graphics.tree_tessellation']],
+    ['picture', ['suspect.picture_mode', 'meta.console', 'suspect.ultrawide', 'graphics.scaling_mode', 'graphics.taa', 'display.exposure', 'display.gamma']],
+    ['detail', ['graphics.texture_detail', 'graphics.texture_bias', 'suspect.anisotropy', 'graphics.aniso_16', 'graphics.view_distance', 'graphics.lod_scale', 'graphics.water_quality', 'graphics.reflection_quality', 'graphics.volumetrics_quality']],
     ['shadows', ['graphics.directional_shadow_quality', 'graphics.local_shadow_quality', 'graphics.soft_shadows', 'graphics.hair_tile_shadows']],
     ['rt', ['suspect.ray_tracing', 'suspect.host_ray_tracing', 'graphics.rt_ultra', 'graphics.rt_gi_ultra']],
     ['effects', ['graphics.motion_blur*', 'graphics.depth_of_field', 'graphics.vignette', 'graphics.aim_vignette', 'suspect.dark_edges', 'graphics.heatwave']],
@@ -20,7 +20,7 @@ const OPTION_PAGES = {
   ],
   display: [
     ['screen', ['display.resolution', 'display.window_mode', 'display.monitor']],
-    ['limits', ['display.frame_rate', 'display.background_fps', 'display.vsync', 'display.no_tearing', 'display.sync_interval', 'display.frame_pacing']],
+    ['limits', ['display.frame_rate', 'display.background_fps', 'display.vsync', 'display.no_tearing', 'display.sync_interval']],
     ['hdr', ['display.hdr', 'suspect.hdr_with_windows', 'display.hdr_*', 'suspect.game_hdr_*']],
   ],
   nvidia: [
@@ -32,7 +32,7 @@ const OPTION_PAGES = {
   performance: [
     ['world', ['suspect.fps_mode', 'suspect.draw_scale', 'suspect.crowd_density', 'suspect.traffic_density']],
     ['memory', ['graphics.vram_limit', 'suspect.texture_thinning', 'suspect.vram_zones', 'graphics.card_budget', 'graphics.stream_budget', 'suspect.kept_textures_mb', 'suspect.inflate_cache_mb', 'graphics.low_memory', 'graphics.nvapi_cvv']],
-    ['shaders', ['graphics.prewarm_tier', 'graphics.shader_replace']],
+    ['shaders', ['graphics.prewarm_tier']],
   ],
   controls: [
     ['keyboard', ['controls.kbm_enabled', 'controls.preset', 'controls.keyboard_driving', 'controls.mixed_input', 'controls.prompts', 'suspect.native_*']],
@@ -43,11 +43,12 @@ const OPTION_PAGES = {
   ],
   overlay: [
     ['monitor', ['suspect.monitor', 'suspect.monitor_*']],
-    ['interface', ['ui.language', 'suspect.menu_key', 'ui.pad_chord', 'ui.shader_toast', 'ui.reduce_motion']],
+    ['interface', ['ui.language', 'suspect.menu_key', 'suspect.compare_key', 'ui.pad_chord', 'ui.reduce_motion']],
   ],
   achievements: [['notices', ['achievements.*']]],
   settings: [
     ['start', ['graphics.movies', 'suspect.discord_presence']],
+    ['sound', ['suspect.audio_output']],
     ['addons', ['addons.*']],
   ],
   presets: [['presets', ['meta.profile']]],
@@ -104,7 +105,7 @@ const optionAbout = (row) => (spanish() ? OPTION_TEXT[row.id]?.[2] : OPTION_TEXT
 /** The name of an option by its id; the id itself when there is none. */
 function nameOf(id) {
   const row = optionById(id);
-  return row ? optionName(row) : OPTION_TEXT[id]?.[spanish() ? 0 : 3] || id;
+  return row ? optionName(row) : (OPTION_TEXT[id] ? OPTION_TEXT[id][spanish() ? 0 : 3] : GAME_TEXT[id]?.[spanish() ? 1 : 0]) || id;
 }
 /** The unit as it is written beside a number. */
 const unitOf = (row) => ({ fps: 'FPS', refreshes: '' }[row.unit] ?? row.unit);
@@ -197,6 +198,8 @@ function optionNotes(row) {
     const other = optionById(row.idle[0]);
     notes.push([say('opt_idle', nameOf(row.idle[0]), other ? wordOf(other, row.idle[1]) : row.idle[1]), false]);
   }
+  if (row.short_of_memory) notes.push([say('opt_memory'), row.value !== 'off']);
+  if (row.id === PICTURE_MODE) notes.push(...modeSizes());
   if (row.set && row.default !== 'default' && row.kind !== 'text' && !switchOn(row)) notes.push([say('opt_default', wordOf(row, row.default)), false]);
   return notes;
 }
@@ -272,7 +275,8 @@ function optionEditor(page) {
   const notes = () => {
     const { width, height } = S.boot.screen;
     const [w, y] = String(draft['display.resolution'] ?? optionById('display.resolution')?.value ?? '').split('x').map(Number);
-    note.textContent = page === 'display' && width && (w > width || y > height) ? say('pro_driver') : '';
+    const mode = !draft['display.resolution'] && draft[PICTURE_MODE];
+    note.textContent = page === 'display' && width && (w > width || y > height) ? say('pro_driver') : (mode && modeSize(mode)?.[0]) || '';
   };
   const lines = rows.map((row) => {
     const control = optionControl(row, draft[row.id] ?? row.value, (word) => {
@@ -326,11 +330,14 @@ function givesPanel() {
       f.why && h('div', { class: 'note' }, f.state === 'override' ? say('opt_overridden', f.why) : reasonOf(f.why))))))));
 }
 
-const PICTURE_MODE = 'suspect.picture_mode';
 function picturePanel() {
   const row = optionById(PICTURE_MODE);
   if (!row) return null;
-  const cards = row.choices.filter((p) => p !== 'ps5-pro' || S.boot.pc.features.ray_tracing).map((p) => h('button', { type: 'button', class: 'card', 'data-focus': `picture-${p}`, disabled: S.view.running, 'aria-pressed': String(p === row.value), onclick: () => setOption(row, p) }, h('b', null, say(`p_${p}`)), h('span', null, say(`pd_${p}`))));
+  const sizeNote = (mode) => {
+    const [text, changes] = modeSize(mode) ?? [];
+    return text && h('span', { class: `p-size ${changes ? 'warn-t' : ''}` }, text);
+  };
+  const cards = row.choices.filter((p) => p !== 'ps5-pro' || S.boot.pc.features.ray_tracing).map((p) => h('button', { type: 'button', class: 'card', 'data-focus': `picture-${p}`, disabled: S.view.running, 'aria-pressed': String(p === row.value), onclick: () => setOption(row, p) }, h('b', null, say(`p_${p}`)), h('span', null, say(`pd_${p}`)), sizeNote(p)));
   return panel(optionName(row), optionAbout(row), h('div', { class: 'cards', 'data-option': row.id }, cards));
 }
 
@@ -346,7 +353,27 @@ function suggestedPanel() {
 PAGES_TOML.graphics = optionPage('graphics', () => ({ before: [suggestedPanel(), picturePanel(), fsrProviderPanel(), optiScalerPanel()] }));
 PAGES_TOML.display = optionPage('display');
 PAGES_TOML.performance = optionPage('performance');
-PAGES_TOML.controls = optionPage('controls');
+
+/** Under the keyboard's options: the way back to the standard keys, and to those of 1.x. */
+function keysPanel() {
+  const { undo, running, old_keys: old } = S.view;
+  const keys = (id) => id === 'controls.preset' || id.startsWith('controls.bindings.');
+  const restore = async () => {
+    if (await ask(say('keys_default_q'), { yes: say('keys_default_do'), danger: true }) && await settingsDo('settings_reset', { ids: ['controls.preset'], every: false })) toast(say('done'));
+  };
+  const bring = (label, pad) => btn(say(label), async () => {
+    if (await ask(say('keys_old_q'), { yes: say('keys_old_do'), danger: true }) && await settingsDo('old_keys_bring', { pad })) toast(say('keys_old_done'));
+  }, '', { disabled: running, 'data-focus': `keys-old-${pad}` });
+  // 1.x moved the keys with the game's own setting, which this window does not know.
+  const about = old && (!old.read ? say('keys_old_unread') : [say(old.follows ? 'keys_old_sub' : 'keys_old_own'), !old.whole && say('keys_old_part')].filter(Boolean).join(' '));
+  return h('div', null, optionRow(say('keys_default'), say('keys_default_sub'), h('div', { class: 'row-flex' },
+    undo?.[1].some(keys) && btn(say('opt_undo'), () => settingsDo('settings_undo'), 'quiet', { disabled: running, 'data-focus': 'keys-undo' }),
+    btn(say('keys_default_do'), restore, '', { disabled: running, 'data-focus': 'keys-default' }))),
+  old && optionRow(say('keys_old'), about, h('div', { class: 'row-flex' },
+    old.read && (old.follows ? [bring('keys_old_default', 'default'), bring('keys_old_classic', 'classic')] : bring('keys_old_do', 'classic')))));
+}
+PAGES_TOML.controls = optionPage('controls', () => ({ below: { keyboard: keysPanel() } }));
+
 PAGES_TOML.overlay = optionPage('overlay');
 PAGES_TOML.nvidia = optionPage('nvidia', async () => {
   const unlocker = await attempt('mfg_state');
@@ -400,10 +427,14 @@ PAGES_TOML.options = async () => {
   return [head('options'), box];
 };
 
+function undoButton() {
+  const { undo, running } = S.view;
+  const what = undo && (undo[0] === 'share' ? say('share_undo') : undo[0].startsWith('preset:') ? say('undo_preset', presetName(undo[0].slice(7))) : undo[1].length === 1 ? nameOf(undo[1][0]) : undo[0] === 'keys' ? say('keys_old') : say('undo_many', undo[1].length));
+  return btn(undo ? say('opt_undo_do', what) : say('opt_undo'), () => settingsDo('settings_undo'), '', { disabled: !undo || running, 'data-focus': 'undo' });
+}
 function undoRow() {
-  const { undo, running, path } = S.view;
-  const what = undo && (undo[0].startsWith('preset:') ? say('undo_preset', presetName(undo[0].slice(7))) : undo[1].length === 1 ? nameOf(undo[1][0]) : say('undo_many', undo[1].length));
-  return h('div', { class: 'row-flex', style: 'margin-top:12px' }, btn(undo ? say('opt_undo_do', what) : say('opt_undo'), () => settingsDo('settings_undo'), '', { disabled: !undo || running, 'data-focus': 'undo' }),
+  const { running, path } = S.view;
+  return h('div', { class: 'row-flex', style: 'margin-top:12px' }, undoButton(),
     btn(say('opt_reset_all'), async () => {
       if (await ask(say('opt_reset_all_q'), { yes: say('pro_reset'), danger: true })) await settingsDo('settings_reset', { ids: [], every: true });
     }, 'quiet', { disabled: running }), btn(say('opt_file'), () => attempt('settings_file_show'), 'quiet', { title: path }));
@@ -420,6 +451,18 @@ function variablesPanel() {
       h('div', { class: 'o-find', style: 'margin-top:12px' }, name, value, btn(say('var_add'), () => { if (name.value.trim()) set(name.value.trim(), value.value.trim()); }))));
 }
 
+/** What a copy or a code changes: each option with its word now and the one it would have. */
+function differences(all) {
+  const one = (d) => {
+    const row = optionById(d.key);
+    const word = (w) => (w === '' ? say('v_default') : wordOf(row || { id: d.key }, { true: 'on', false: 'off' }[w] ?? w));
+    return h('li', null, `${nameOf(d.key)}: ${word(d.now)} → ${word(d.then)}`, row?.overridden_by && ` · ${say('opt_overridden', row.overridden_by)}`);
+  };
+  return h('ul', { class: 'o-diff' }, all.slice(0, 40).map(one), all.length > 40 && h('li', null, say('opt_and_more', all.length - 40)));
+}
+
+/** What a preset is, and what of it this card's memory may leave off. */
+const presetAbout = (p, about) => (p.short_of_memory ? [about, h('div', { class: 'o-note warn-t' }, say('opt_memory'))] : about);
 const presetName = (name) => (has(`prn_${name}`) ? say(`prn_${name}`) : WORD_TEXT[name] ? WORD_TEXT[name][spanish() ? 1 : 0] : name);
 
 PAGES_TOML.presets = async () => {
@@ -449,14 +492,9 @@ PAGES_TOML.presets = async () => {
     const path = await T.dialog.save({ defaultPath: 'VIctory-Suspect.toml', filters: [{ name: 'TOML', extensions: ['toml'] }] });
     if (path && (await attempt('preset_export', { name: path.split(/[\\/]/).pop().replace(/\.toml$/i, ''), path })) !== undefined) toast(say('done'));
   };
-  const difference = (d) => {
-    const row = optionById(d.key);
-    const word = (w) => (w === '' ? say('v_default') : row ? wordOf(row, { true: 'on', false: 'off' }[w] ?? w) : w);
-    return h('li', null, `${row ? optionName(row) : d.key}: ${word(d.now)} → ${word(d.then)}`);
-  };
-  return [head('presets'), h('div', { class: 'stack' }, optionNews(),
-    panel(say('presets_engine'), say('presets_engine_sub'), engines.map((p) => optionRow(presetName(p.name), has(`prd_${p.name}`) ? say(`prd_${p.name}`) : null, use(p)))),
-    panel(say('presets_own'), say('presets_own_sub'), own.map((p) => optionRow(p.name, say(p.options === 1 ? 'preset_options_1' : 'preset_options', p.options), h('div', { class: 'row-flex' }, use(p), btn(say('yes_delete'), async () => { if (await ask(say('preset_q', p.name), { yes: say('yes_delete'), danger: true })) await settingsDo('preset_forget', { name: p.name }); }, 'quiet danger')))),
+  return [head('presets'), h('div', { class: 'stack' }, optionNews(), sharePanel(),
+    panel(say('presets_engine'), say('presets_engine_sub'), engines.map((p) => optionRow(presetName(p.name), presetAbout(p, has(`prd_${p.name}`) && say(`prd_${p.name}`)), use(p)))),
+    panel(say('presets_own'), say('presets_own_sub'), own.map((p) => optionRow(p.name, presetAbout(p, say(p.options === 1 ? 'preset_options_1' : 'preset_options', p.options)), h('div', { class: 'row-flex' }, use(p), btn(say('yes_delete'), async () => { if (await ask(say('preset_q', p.name), { yes: say('yes_delete'), danger: true })) await settingsDo('preset_forget', { name: p.name }); }, 'quiet danger')))),
       !own.length && h('p', { class: 'note' }, say('presets_none')), h('div', { class: 'row-flex', style: 'margin-top:14px' }, btn(say('preset_save'), save, 'primary'), btn(say('preset_import'), bring), btn(say('preset_export'), give))),
     more.length > 0 && panel(sectionTitle('more'), null, optionRows(more)),
     panel(say('copies'), say('copies_sub'), h('div', { class: 'row-flex', style: 'margin-bottom:12px' }, btn(say('copy_make'), async () => {
@@ -464,7 +502,7 @@ PAGES_TOML.presets = async () => {
       if (note != null) await again('snapshot_make', { note }, say('done'));
     }, 'primary')),
       copies.map((c) => h('div', { class: 'opt' }, h('div', null, h('div', { class: 'name' }, when(c.made), ' ', h('span', { class: 'tag' }, say(`copy_${c.kind}`))), h('div', { class: 'hint' }, [c.note, c.differs.length ? say(c.differs.length === 1 ? 'copy_differs_1' : 'copy_differs', c.differs.length) : say('copy_same')].filter(Boolean).join(' · ')),
-        c.differs.length > 0 && h('details', { class: 'hint' }, h('summary', null, say('copy_see')), h('ul', { class: 'o-diff' }, c.differs.slice(0, 40).map(difference), c.differs.length > 40 && h('li', null, say('opt_and_more', c.differs.length - 40))))),
+        c.differs.length > 0 && h('details', { class: 'hint' }, h('summary', null, say('copy_see')), differences(c.differs))),
         h('div', { class: 'row-flex' }, btn(say('copy_use'), async () => { if (await ask(say('copy_q'), { yes: say('copy_use') })) await again('snapshot_restore', { id: c.id }, say('done')); }, '', { disabled: v.running || !c.differs.length }), btn(say('yes_delete'), async () => { if (await ask(say('copy_delete_q'), { yes: say('yes_delete'), danger: true })) await again('snapshot_remove', { id: c.id }); }, 'quiet danger')))),
       !copies.length && h('p', { class: 'note' }, say('copies_none'))),
     broughtPanel())];

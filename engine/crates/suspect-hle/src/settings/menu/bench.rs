@@ -1,5 +1,5 @@
-//! The benchmark's page of the menu: where the player is, the start, and the results, two of which can be put side by
-//! side.
+//! The benchmark's page of the menu: the comparison's picture ([`compare`]), where the player is, the start, and the
+//! results, two of which can be put side by side.
 
 use std::sync::Mutex;
 
@@ -11,7 +11,7 @@ use suspect_ingame_ui::SettingId;
 use super::rows::{self, Page, Row, page_of};
 use super::view::{Control, Fact, Help, RowView};
 use super::words::{say, t};
-use super::{CONFIRM, LEFT, Menu, RIGHT, TOGGLE, draft, optimize, saved};
+use super::{CONFIRM, LEFT, Menu, RIGHT, TOGGLE, compare, draft, optimize, saved};
 use crate::benchmark::{self, Bench, Value};
 
 /// Places to repeat a run at; the last is the player's own words.
@@ -23,6 +23,8 @@ const LONGEST: usize = 40;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Line {
+    /// The picture of before and after.
+    Compare,
     Scene,
     Start,
     /// A saved result, the newest first.
@@ -144,13 +146,14 @@ fn scene(menu: &Menu) -> String {
 
 pub(super) fn lines(menu: &Menu) -> Vec<Row> {
     let results = (0..menu.bench.results.len()).map(Line::Result);
-    [Line::Scene, Line::Start].into_iter().chain(results).map(Row::Bench).collect()
+    [Line::Compare, Line::Scene, Line::Start].into_iter().chain(results).map(Row::Bench).collect()
 }
 
 pub(super) fn act(menu: &mut Menu, line: Line, held: u32) {
     let n = SCENES.len();
     let desk = &mut menu.bench;
     match line {
+        Line::Compare if held & CONFIRM != 0 => compare::ask(menu),
         Line::Scene if held & LEFT != 0 => desk.scene = (desk.scene + n - 1) % n,
         Line::Scene if held & RIGHT != 0 => desk.scene = (desk.scene + 1) % n,
         Line::Scene if held & CONFIRM != 0 => {
@@ -246,6 +249,7 @@ fn figure(bench: &Bench, key: &str) -> String {
 pub(super) fn row_view(menu: &Menu, line: Line) -> RowView {
     let desk = &menu.bench;
     match line {
+        Line::Compare => compare::row_view(),
         Line::Scene => RowView {
             label: t("bench.scene").to_owned(),
             value: desk.typing.as_ref().map_or_else(|| scene(menu), |typing| format!("{}_", typing.text)),
@@ -271,6 +275,7 @@ pub(super) fn row_view(menu: &Menu, line: Line) -> RowView {
 
 pub(super) fn help(menu: &Menu, line: Line) -> Help {
     match line {
+        Line::Compare => compare::help(menu),
         Line::Result(i) if i < menu.bench.results.len() => result_help(menu, i),
         _ => Help {
             name: t("bench.title").to_owned(),

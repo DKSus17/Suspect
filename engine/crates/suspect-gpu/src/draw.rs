@@ -197,12 +197,15 @@ thread_local! {
 /// `PS_BakeDecorations_*`), by the first 16 hex digits of their hash as the
 /// frame listings print it. They draw into a 256x256 corner of 2048x2048
 /// targets and name no texture in a table.
-pub(crate) const BAKE_PIXEL_SHADERS: [&str; 12] = [
+pub(crate) const BAKE_PIXEL_SHADERS: [&str; 16] = [
     // PS_BakeDecorations_*
     "c0a7fe77b1862e10",
     "0d1575a396dfe513",
     "b7cfd8dda91ebb6b",
     "280967ad158cee0b",
+    "1415170c15189363",
+    "519f4440b7429d67",
+    "2cdb8b7466ba0b3f",
     // PS_DecorationBlend_* (one-time character decoration passes, #335)
     "fcee612943c008e0",
     "d126bcae5d5d8d26",
@@ -214,6 +217,9 @@ pub(crate) const BAKE_PIXEL_SHADERS: [&str; 12] = [
     "1b86ffadd1d70850",
     "8919e24c5ce2816a",
     "2a0d503ba0532798",
+    // PS_VirtualTextureWrite: writes pages of the ground's cached atlas. A draw
+    // left out may leave its page unwritten until the title bakes it again.
+    "7684dd778f02c82f",
 ];
 
 // A buffer range a shader names through an unordered access view is given
@@ -6621,7 +6627,7 @@ impl State {
         let changed_pipeline = self.host_pipeline != pso.as_raw() as usize;
         if changed_pipeline {
             // SAFETY: an open list and a live pipeline.
-            unsafe { l.SetPipelineState(pso) };
+            p.bind_first(pso, || unsafe { l.SetPipelineState(pso) });
             self.host_pipeline = pso.as_raw() as usize;
             self.host_depth_bias = None;
             // The title may release the pipeline before it submits the list.
@@ -8799,7 +8805,7 @@ impl State {
         // verified guard profile. The aligned predicate slot remains live.
         unsafe {
             list.list.SetPredication(&slot, offset, D3D12_PREDICATION_OP_NOT_EQUAL_ZERO);
-            list.list.SetPipelineState(&twin.pso);
+            twin.first_bind.run(twin.pso.as_raw() as usize, || list.list.SetPipelineState(&twin.pso));
             command();
             list.list.SetPredication(&slot, offset, D3D12_PREDICATION_OP_EQUAL_ZERO);
             list.list.SetPipelineState(bound_pso);
@@ -14065,6 +14071,15 @@ impl State {
         let parts = split_param.zip(split_n).and_then(|split| {
             host_signature(DISPATCH, crate::indirect::PART_BYTES as u32).map(|signature| (split, signature))
         });
+        // Ahead of the refresh, any rectangle expansion and the fetch. It
+        // advances `indirect_epoch`, so nothing cached of these arguments
+        // from before it is reused.
+        if needs_window_mask_wait(
+            p.stages.iter().map(|s| (s.shader.stage, s.shader.hash.as_str())),
+            crate::perf_flags::window_fence,
+        ) {
+            crate::barriers::wait(list, crate::barriers::Wait::WindowMask);
+        }
         let (clamped, at, exec_stride) = {
             let needs_rect_expand = rect_mesh || rect_expand;
             let batched_rect_expand = needs_rect_expand && rect_wave.is_some();
@@ -14384,6 +14399,22 @@ impl State {
         }
         true
     }
+}
+
+/// `PS_DistantWindowEmissivesDeferred`: its indirect draws read arguments
+/// and instances the distant window culling dispatch wrote (VODKA #3340).
+const WINDOW_MASK_PIXEL: &str = "a09dcf112c9345a7";
+
+/// Whether an indirect draw by `stages` (stage, title hash) needs
+/// [`crate::barriers::Wait::WindowMask`] ahead of it. The switch is asked
+/// only for the one program. From VODKA #4360 (BUZZARDGTA), the barrier's
+/// design by Obuk0.
+#[inline]
+fn needs_window_mask_wait<'a>(
+    mut stages: impl Iterator<Item = (&'a str, &'a str)>,
+    enabled: impl FnOnce() -> bool,
+) -> bool {
+    stages.any(|(stage, hash)| stage == "pixel" && hash == WINDOW_MASK_PIXEL) && enabled()
 }
 
 fn far_gather_barriers(p: &HostPipeline, compute: bool) -> crate::bvh::GatherBarriers {
@@ -16379,6 +16410,28 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn window_mask_wait_is_only_for_the_distant_window_pixel_shader() {
+        for geometry in ["vertex", "mesh"] {
+            let target = [(geometry, "1111111111111111"), ("pixel", "a09dcf112c9345a7")];
+            assert!(needs_window_mask_wait(target.into_iter(), || true));
+            assert!(!needs_window_mask_wait(target.into_iter(), || false));
+        }
+        // Nothing else gets a barrier, or as much as asks the switch.
+        let others: [&[(&str, &str)]; 6] = [
+            &[],
+            &[("compute", "2dc364df5d3278b8")],
+            &[("compute", "a09dcf112c9345a7")],
+            &[("mesh", "a09dcf112c9345a7"), ("pixel", "0000000000000000")],
+            &[("vertex", "1111111111111111"), ("pixel", "a09dcf112c9345a6")],
+            &[("vertex", "a09dcf112c9345a7")],
+        ];
+        for stages in others {
+            let wait = needs_window_mask_wait(stages.iter().copied(), || panic!("switch asked for {stages:?}"));
+            assert!(!wait, "{stages:?}");
+        }
+    }
 
     #[test]
     fn hud_radar_group_excludes_trailing_stat_bar_heart_icon() {

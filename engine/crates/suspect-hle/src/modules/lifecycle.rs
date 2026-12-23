@@ -206,8 +206,16 @@ pub extern "system" fn CreateWindowExA(
 /// the title: 3840x2160 on a Series X), which can exceed the host's screen.
 /// A top-level window larger than the work area is shrunk to fit, keeping
 /// its proportions, and centred; what it shows is scaled to it (the swap
-/// chain stretches).
+/// chain stretches). With another monitor than the primary one asked for
+/// (`SUSPECT_MONITOR`) it opens in the middle of that one, whatever its size.
 fn fit(parent: HWND, x: i32, y: i32, width: i32, height: i32) -> (i32, i32, i32, i32) {
+    if parent.is_null()
+        && let Some([left, top, right, bottom]) = suspect_gpu::monitor::chosen_place()
+    {
+        let to = in_the_middle(&RECT { left, top, right, bottom }, width, height);
+        tracing::info!(width, height, ?to, "title window: opened on the monitor asked for");
+        return to;
+    }
     let mut area = RECT::default();
     // SAFETY: `area` receives the primary monitor's work area.
     let known =
@@ -217,7 +225,17 @@ fn fit(parent: HWND, x: i32, y: i32, width: i32, height: i32) -> (i32, i32, i32,
         return (x, y, width, height);
     }
     tracing::debug!(width, height, to = ?fitted, "title window: fitted to the screen");
-    let (w, h) = fitted;
+    in_the_middle(&area, width, height)
+}
+
+/// The place in the middle of `area` of a window of `width` x `height`, made
+/// smaller if it does not fit; one that leaves its size to Windows
+/// (`CW_USEDEFAULT`) gets the corner of `area`.
+fn in_the_middle(area: &RECT, width: i32, height: i32) -> (i32, i32, i32, i32) {
+    let (w, h) = fit_into(area, width, height);
+    if w <= 0 || h <= 0 {
+        return (area.left, area.top, w, h);
+    }
     let left = area.left + (area.right - area.left - w) / 2;
     let top = area.top + (area.bottom - area.top - h) / 2;
     (left, top, w, h)
@@ -238,6 +256,35 @@ fn fit_into(area: &RECT, width: i32, height: i32) -> (i32, i32) {
         (f64::from(width) * scale) as i32,
         (f64::from(height) * scale) as i32,
     )
+}
+
+#[cfg(test)]
+mod place_tests {
+    use super::*;
+
+    /// A second monitor at the left of the primary one, with its taskbar.
+    const SECOND: RECT = RECT { left: -1920, top: 0, right: 0, bottom: 1040 };
+
+    #[test]
+    fn the_window_opens_inside_the_monitor_asked_for() {
+        // One that fits keeps its size.
+        assert_eq!(in_the_middle(&SECOND, 1280, 720), (-1600, 160, 1280, 720));
+        // The render target of a Series X, larger than the screen, keeps its shape.
+        let (x, y, w, h) = in_the_middle(&SECOND, 3840, 2160);
+        assert_eq!((w, h), (1848, 1040));
+        assert!(x >= SECOND.left && y >= SECOND.top && x + w <= SECOND.right && y + h <= SECOND.bottom, "{x},{y}");
+        // A size left to Windows stays so.
+        assert_eq!(in_the_middle(&SECOND, wm::CW_USEDEFAULT, 0), (-1920, 0, wm::CW_USEDEFAULT, 0));
+    }
+
+    #[test]
+    fn a_child_window_and_the_primary_monitor_are_left_as_the_title_asks() {
+        let parent = 1 as HWND;
+        assert_eq!(fit(parent, 10, 20, 9000, 9000), (10, 20, 9000, 9000));
+        if std::env::var_os("SUSPECT_MONITOR").is_none() {
+            assert_eq!(fit(std::ptr::null_mut(), 10, 20, 320, 200), (10, 20, 320, 200));
+        }
+    }
 }
 
 /// Puts our procedure in front of the title's.
@@ -416,10 +463,17 @@ extern "system" fn window_proc(
     }
 }
 
+static ENDING: AtomicBool = AtomicBool::new(false);
+
+/// Whether the title is being ended ([`end_title`]): what it lets go of from
+/// then on, its audio output among it, is no fault to warn of.
+pub fn ending() -> bool {
+    ENDING.load(Ordering::SeqCst)
+}
+
 /// Suspends the title as the console does when it ends it, runs `then`
 /// (once), then ends the process. Returns at once; later calls do nothing.
 pub(crate) fn end_title(why: &'static str, then: Box<dyn FnOnce() + Send>) {
-    static ENDING: AtomicBool = AtomicBool::new(false);
     if ENDING.swap(true, Ordering::SeqCst) {
         return;
     }
@@ -454,6 +508,30 @@ pub(crate) fn end_title(why: &'static str, then: Box<dyn FnOnce() + Send>) {
 /// of the process it replaces.
 const RELAUNCHED_FROM: &str = "SUSPECT_RELAUNCHED_FROM";
 
+/// `exe` with `args`. What this run set in the environment from the settings
+/// file is left out: the new one reads the file again, with what was changed
+/// since (the window mode of Alt+Enter, the rows of F10).
+fn relaunch_command(exe: &std::path::Path, args: &[std::ffi::OsString]) -> std::process::Command {
+    let mut command = std::process::Command::new(exe);
+    command.args(args);
+    crate::settings::remove_menu_env_on(&mut command);
+    command
+}
+
+#[cfg(test)]
+mod relaunch_tests {
+    use super::relaunch_command;
+
+    #[test]
+    fn a_relaunched_title_reads_the_settings_file_again() {
+        const VAR: &str = "SUSPECT_TEST_RELAUNCH_MODE";
+        crate::settings::set_by_menu(VAR);
+        let command = relaunch_command(std::path::Path::new("suspect.exe"), &["run".into(), "title.exe".into()]);
+        assert_eq!(command.get_args().collect::<Vec<_>>(), ["run", "title.exe"]);
+        assert!(command.get_envs().any(|(name, value)| name == VAR && value.is_none()), "{command:?}");
+    }
+}
+
 /// Starts `suspect` again with `args` (after the title has suspended); the
 /// new process waits until this one has ended.
 pub(crate) fn relaunch(args: Vec<std::ffi::OsString>) {
@@ -472,8 +550,7 @@ pub(crate) fn relaunch(args: Vec<std::ffi::OsString>) {
         )
     } != 0;
     let spawned = std::env::current_exe().and_then(|exe| {
-        let mut command = std::process::Command::new(exe);
-        command.args(&args);
+        let mut command = relaunch_command(&exe, &args);
         if duplicated {
             command.env(RELAUNCHED_FROM, (me as usize).to_string());
         }
@@ -554,9 +631,108 @@ fn end() {
     write_profile();
     suspect_gpu::nvtex_store::shutdown();
     report_exit(0);
+    let clean = suspect_gpu::on_wine() && prepare_clean_exit();
     suspect_core::logging::flush(suspect_core::logging::FLUSH_LIMIT);
+    if clean {
+        // SAFETY: ends this process with its libraries' and the host's exit
+        // routines, where NVIDIA's driver for Linux writes its shader cache.
+        unsafe {
+            windows_sys::Win32::System::Diagnostics::Debug::SetUnhandledExceptionFilter(Some(end_quietly));
+            windows_sys::Win32::System::Threading::ExitProcess(0)
+        };
+    }
     // SAFETY: ends this process, as the console ends a suspended title.
     unsafe { TerminateProcess(GetCurrentProcess(), 0) };
+}
+
+/// A fault in a library's exit routine is no crash of the title, which has
+/// ended: no report, no dump.
+unsafe extern "system" fn end_quietly(
+    _: *const windows_sys::Win32::System::Diagnostics::Debug::EXCEPTION_POINTERS,
+) -> i32 {
+    // SAFETY: ends this process, as `end` does.
+    unsafe { TerminateProcess(GetCurrentProcess(), 0) };
+    0
+}
+
+/// How long `ExitProcess` may take before the watchdog ends the process with
+/// `TerminateProcess`. A relaunched `suspect` waits 30 s for this one.
+const CLEAN_EXIT_MOST: Duration = Duration::from_secs(20);
+
+/// Under Wine: whether `end` ends the process with `ExitProcess` instead of
+/// `TerminateProcess`, for the sake of NVIDIA's driver. Only when asked
+/// (`SUSPECT_CLEAN_EXIT=1`): an exit routine that stalls leaves the process
+/// behind without a window ([`watch_exit`]), and nobody has tried it on Linux.
+/// Adapted from VODKA 479e0db (HombaGay420, VODKA #3844), where it is on.
+fn clean_exit(switch: Option<&str>) -> bool {
+    switch.map(str::trim) == Some("1")
+}
+
+/// Decides for `ExitProcess` and gets ready for it: the windows go first,
+/// since the exit can take long, and a watchdog starts. False: end with
+/// `TerminateProcess`, as ever.
+fn prepare_clean_exit() -> bool {
+    let nvidia = suspect_gpu::host_started() && suspect_gpu::adapter_info().is_some_and(|(vendor, _)| vendor == 0x10de);
+    let swap_chain_held = suspect_gpu::dlssfg::swap_chain_held();
+    let switch = std::env::var("SUSPECT_CLEAN_EXIT").ok();
+    let clean = clean_exit(switch.as_deref());
+    tracing::info!(nvidia, swap_chain_held, ?switch, "title: ending with {}", if clean { "ExitProcess" } else { "TerminateProcess" });
+    if !clean {
+        return false;
+    }
+    if let Err(error) = watch_exit(CLEAN_EXIT_MOST) {
+        tracing::warn!(%error, "title: no watchdog for ExitProcess, ending with TerminateProcess");
+        return false;
+    }
+    hide_windows();
+    true
+}
+
+/// Ends the process with `TerminateProcess` if `ExitProcess` has not done so
+/// after `most`. It covers a stall before `ExitProcess` ends the other
+/// threads (one at the loader lock); after that this thread is gone too.
+fn watch_exit(most: Duration) -> std::io::Result<()> {
+    std::thread::Builder::new()
+        .name("suspect: exit watchdog".into())
+        .spawn(move || {
+            std::thread::sleep(most);
+            // SAFETY: ends this process, as `end` does without a clean exit.
+            unsafe { TerminateProcess(GetCurrentProcess(), 0) };
+        })
+        .map(drop)
+}
+
+/// Hides this process's visible top-level windows. Those of other threads
+/// are only asked to go (their thread may be busy), so this waits a moment
+/// for them.
+fn hide_windows() {
+    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+    unsafe extern "system" fn collect(hwnd: HWND, windows: LPARAM) -> i32 {
+        let mut process = 0u32;
+        // SAFETY: a window `EnumWindows` gave; `windows` is the `Vec` below.
+        unsafe {
+            wm::GetWindowThreadProcessId(hwnd, &mut process);
+            if process == GetCurrentProcessId() && wm::IsWindowVisible(hwnd) != 0 {
+                (*(windows as *mut Vec<HWND>)).push(hwnd);
+            }
+        }
+        1
+    }
+    let mut windows: Vec<HWND> = Vec::new();
+    // SAFETY: `collect` only pushes to `windows`, which outlives the call;
+    // the rest are plain calls on windows of this process.
+    unsafe {
+        wm::EnumWindows(Some(collect), &raw mut windows as LPARAM);
+        for &hwnd in &windows {
+            wm::ShowWindowAsync(hwnd, wm::SW_HIDE);
+        }
+        for _ in 0..25 {
+            if windows.iter().all(|&hwnd| wm::IsWindowVisible(hwnd) == 0) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
 }
 
 std::arch::global_asm!(
@@ -641,6 +817,107 @@ mod pgo_noop_tests {
     fn a_build_without_counters_links_and_has_none_to_write_or_reset() {
         assert_eq!(write_counters(), None);
         assert!(!reset_pgo_counters());
+    }
+}
+
+#[cfg(test)]
+mod clean_exit_tests {
+    use super::{clean_exit, watch_exit};
+    use std::ffi::c_void;
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    use std::time::Duration;
+    use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, ExitProcess, FlsAlloc, FlsSetValue};
+
+    /// Where the second process stalls.
+    const STALL: &str = "LIFECYCLE_TEST_STALL";
+
+    #[test]
+    fn only_the_switch_ends_with_exit_process() {
+        assert!(clean_exit(Some("1")));
+        assert!(clean_exit(Some(" 1 ")));
+        for off in [None, Some(""), Some("0"), Some("junk")] {
+            assert!(!clean_exit(off), "{off:?}");
+        }
+    }
+
+    /// Longer than the test below looks, and not for ever if it fails.
+    fn stall() {
+        std::thread::sleep(Duration::from_secs(30));
+    }
+
+    unsafe extern "system" fn exit_routine(_: *const c_void) {
+        stall();
+    }
+
+    /// The second process of the test below. Without its variable it has
+    /// nothing to do.
+    #[test]
+    fn the_second_process_of_a_test() {
+        let Ok(at) = std::env::var(STALL) else { return };
+        watch_exit(Duration::from_millis(200)).unwrap();
+        if at == "exit routine" {
+            // SAFETY: a slot of this thread, whose routine runs in
+            // `ExitProcess`, when the watchdog's thread is gone.
+            unsafe {
+                assert_ne!(FlsSetValue(FlsAlloc(Some(exit_routine)), std::ptr::dangling()), 0);
+                ExitProcess(0);
+            }
+        }
+        stall();
+    }
+
+    /// Why the clean exit is not on by itself.
+    #[test]
+    fn the_watchdog_ends_a_stall_before_the_exit_routines_but_not_in_one() {
+        let mut stalled = ["before", "exit routine"].map(|at| {
+            Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "modules::lifecycle::clean_exit_tests::the_second_process_of_a_test", "--nocapture"])
+                .env(STALL, at)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn()
+                .unwrap()
+        });
+        std::thread::sleep(Duration::from_secs(4));
+        let ended = stalled.each_mut().map(|process| process.try_wait().unwrap().is_some());
+        for process in &mut stalled {
+            let _ = process.kill();
+            let _ = process.wait();
+        }
+        assert_eq!(ended, [true, false]);
+    }
+}
+
+#[cfg(test)]
+mod ending_tests {
+    use super::{end_title, ending};
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+
+    const CHILD: &str = "LIFECYCLE_TEST_ENDING";
+    const NAME: &str = "modules::lifecycle::ending_tests::the_title_is_ending_from_its_end_on_and_not_before";
+
+    #[test]
+    fn the_title_is_ending_from_its_end_on_and_not_before() {
+        if std::env::var_os(CHILD).is_none() {
+            let child = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", NAME, "--nocapture"])
+                .env(CHILD, "1")
+                .stdin(Stdio::null())
+                .creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW)
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&child.stdout) + String::from_utf8_lossy(&child.stderr);
+            assert_eq!(child.status.code(), Some(7), "{said}");
+            return;
+        }
+        assert!(!ending());
+        // Leaves before `end`: a test writes nothing of the player's.
+        end_title("test", Box::new(|| std::process::exit(if ending() { 7 } else { 8 })));
+        std::thread::sleep(std::time::Duration::from_secs(30));
     }
 }
 

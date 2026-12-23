@@ -6,6 +6,8 @@ use crate::registry::{BlockKind, Kind, PresetScope, RAW_BLOCK_REGISTRY, REGISTRY
 use crate::toml::migration::canonical_value;
 use crate::toml::{UnifiedDoc, UnifiedValue, ParseIssue, migrate_in_place, parse_tolerant_bool};
 
+pub mod size;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Preset {
     pub name: String,
@@ -255,8 +257,9 @@ fn upscales_already(doc: &UnifiedDoc, set: (&str, &str, &str)) -> bool {
         })
 }
 
-/// Writes a picture mode's whole set and its name into `doc`; every other option stays as it is. `custom` only takes
-/// the name off. `false` when no mode has that name.
+/// Writes a picture mode's whole set and its name into `doc`; every other option stays as it is, and so does a size
+/// the player chose where the mode names none ([`size`]). `custom` only takes the name off. `false` when no mode
+/// has that name.
 pub fn apply_picture_mode(doc: &mut UnifiedDoc, key: &str) -> bool {
     use crate::own;
     if key.trim().eq_ignore_ascii_case("custom") {
@@ -266,7 +269,7 @@ pub fn apply_picture_mode(doc: &mut UnifiedDoc, key: &str) -> bool {
     let Some(mode) = picture_mode(key) else { return false };
     migrate_in_place(doc);
     for &(section, key, word) in mode.sets {
-        if upscales_already(doc, (section, key, word)) {
+        if upscales_already(doc, (section, key, word)) || size::stays(doc, (section, key, word)) {
             continue;
         }
         if default_word(section, key) == Some(word) {
@@ -277,9 +280,23 @@ pub fn apply_picture_mode(doc: &mut UnifiedDoc, key: &str) -> bool {
             doc.set(section, key, value.unwrap_or_else(|| UnifiedValue::from(word)));
         }
     }
+    reconstruction_off(doc);
     doc.set("meta", "profile", "custom");
     doc.set(own::SECTION, own::PICTURE_MODE, mode.key);
     true
+}
+
+/// Ray Reconstruction and the raw reflections are of DLSS. Left on where a mode has just taken DLSS out, the menus show
+/// them on, and a change of theirs or a code would bring DLSS back.
+fn reconstruction_off(doc: &mut UnifiedDoc) {
+    let dlss = doc.get("graphics", "upscaler").and_then(UnifiedValue::as_str).is_none_or(|word| word.trim().eq_ignore_ascii_case("dlss"));
+    if dlss {
+        return;
+    }
+    if doc.get("graphics", "ray_reconstruction").is_some() {
+        doc.set("graphics", "ray_reconstruction", UnifiedValue::Bool(false));
+    }
+    doc.remove("graphics", "rr_raw");
 }
 
 /// The picture mode the file names, as long as every key of its set still holds; else `custom`.
@@ -288,7 +305,7 @@ pub fn picture_mode_in(doc: &UnifiedDoc) -> &'static str {
     let named = doc.get(own::SECTION, own::PICTURE_MODE).and_then(UnifiedValue::as_str).and_then(picture_mode);
     let holds = |&(section, key, word): &(&'static str, &'static str, &'static str)| match doc.get(section, key) {
         None => default_word(section, key) == Some(word),
-        Some(_) if upscales_already(doc, (section, key, word)) => true,
+        Some(_) if upscales_already(doc, (section, key, word)) || size::asks_for_the_monitors((section, key, word)) => true,
         Some(_) if section == own::SECTION => own::find(key).is_some_and(|def| def.read(doc) == word),
         Some(value) => {
             let wanted = validated(section, key, &UnifiedValue::from(word));
@@ -334,7 +351,7 @@ pub fn clear_governed(doc: &mut UnifiedDoc, key: &str, word: &str) {
 }
 
 /// What an option is without a key in the file; `None` for a title field, which is then the title's own.
-fn default_word(section: &str, key: &str) -> Option<&'static str> {
+pub(crate) fn default_word(section: &str, key: &str) -> Option<&'static str> {
     if section == crate::own::SECTION {
         return crate::own::find(key).map(|def| def.default);
     }
@@ -403,7 +420,8 @@ fn is_default_or_inherited(section: &str, key: &str, value: &UnifiedValue) -> bo
     expected.is_some() && canonical_value(def, value) == expected
 }
 
-/// Compare template-owned values, independent of the previous preset label.
+/// Compare template-owned values, independent of the previous preset label. A key a built-in template sets and the file
+/// does not have counts as its default: a shared code, as the picture modes, leaves none for an option at its default.
 pub fn detect_active_preset<'a>(doc: &UnifiedDoc, presets: &'a [Preset]) -> &'a str {
     presets
         .iter()
@@ -416,10 +434,11 @@ pub fn detect_active_preset<'a>(doc: &UnifiedDoc, presets: &'a [Preset]) -> &'a 
                     };
                     let actual = doc.get(section, key);
                     actual == Some(expected)
-                        || actual.is_some_and(|actual| {
+                        || {
+                            let unset = default_word(section, key).filter(|_| !preset.inherit.is_empty()).map(UnifiedValue::from);
                             let expected = validated(section, key, expected);
-                            expected.is_some() && validated(section, key, actual) == expected
-                        })
+                            expected.is_some() && actual.or(unset.as_ref()).and_then(|value| validated(section, key, value)) == expected
+                        }
                 })
                 && preset.inherit.iter().all(|&(section, key)| {
                     doc.get(section, key)
@@ -508,7 +527,7 @@ fn looks_like_path(value: &str) -> bool {
                 .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit())))
 }
 
-fn validated(section: &str, key: &str, value: &UnifiedValue) -> Option<UnifiedValue> {
+pub(crate) fn validated(section: &str, key: &str, value: &UnifiedValue) -> Option<UnifiedValue> {
     if section == "raw_block" {
         let raw = RAW_BLOCK_REGISTRY.iter().find(|raw| raw.key == key)?;
         let token = value.scalar_text()?;
@@ -712,6 +731,25 @@ mod picture_mode_tests {
         apply_picture_mode(&mut doc, "1080p-upscaled");
         doc.set("graphics", "upscaler", "off");
         assert_eq!(picture_mode_in(&doc), "custom", "no upscaler is no upscaled mode");
+    }
+
+    /// Both are of DLSS: a mode without it leaves neither on, and one with it does not touch them.
+    #[test]
+    fn a_mode_without_dlss_takes_ray_reconstruction_with_it() {
+        for mode in PICTURE_MODES {
+            for had in ["dlss", "fsr"] {
+                let mut doc = UnifiedDoc::parse("[graphics]\nray_reconstruction = true\nrr_raw = true\n");
+                doc.set("graphics", "upscaler", had);
+                assert!(apply_picture_mode(&mut doc, mode.key));
+                let on = |key: &str| doc.get("graphics", key).and_then(UnifiedValue::as_bool) == Some(true);
+                let dlss = doc.get("graphics", "upscaler").is_none_or(|word| word.as_str() == Some("dlss"));
+                assert_eq!((on("ray_reconstruction"), on("rr_raw")), (dlss, dlss), "{had} then {}", mode.key);
+                assert_eq!(picture_mode_in(&doc), mode.key);
+            }
+            let mut plain = UnifiedDoc::new();
+            apply_picture_mode(&mut plain, mode.key);
+            assert_eq!(plain.get("graphics", "ray_reconstruction"), None, "nobody set it");
+        }
     }
 
     #[test]

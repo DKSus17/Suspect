@@ -146,6 +146,16 @@ pub const KEYS: &[Choice] = &[
     c("Insert", 0x2D as f64),
     c("Home", 0x24 as f64),
 ];
+/// The keys that go from one side of a comparison to the other, and their virtual keys; 0 for none.
+pub const COMPARE_KEYS: &[Choice] = &[
+    c("off", 0.0),
+    c("F1", 0x70 as f64),
+    c("F2", 0x71 as f64),
+    c("F3", 0x72 as f64),
+    c("F4", 0x73 as f64),
+    c("Insert", 0x2D as f64),
+    c("Home", 0x24 as f64),
+];
 /// The pad's buttons, in the order of the `pad_*` options.
 pub const PAD_BUTTONS: &[Choice] = &[
     c("A", 0.0),
@@ -273,11 +283,21 @@ pub const OWN: &[OwnDef] = &[
     shows("monitor_gpu", "Show the GPU", "How busy the card is and the time it works on a frame."),
     shows("monitor_cpu", "Show the CPU", "The processor's use by the game and the whole PC, the busiest thread and what probably limits the rate."),
     shows("monitor_memory", "Show the memory", "VRAM used and its budget, its last two minutes, and RAM."),
-    shows("monitor_sensors", "Show the sensors", "Temperature, power and clock as the driver gives them. Developer only."),
+    shows("monitor_sensors", "Show the sensors", "Temperature, power and clock as the driver gives them, on NVIDIA cards only. Developer only."),
     shows("monitor_graph", "Show the frame graph", "The last frames' times as a line, with a mark at 30 FPS (and at 60 in Developer). Advanced and Developer only."),
     shows("monitor_modes", "Show the active options", "The main graphics options in force, in words. Developer only."),
     own(Monitor, "monitor_key", "Monitor key", "The key that changes the monitor's size. It cannot be the menu's key.", Live, Kind::Enum(KEYS), "F9", None),
     own(Monitor, "menu_key", "Menu key", "The key that opens and closes the settings menu. It cannot be the monitor's key.", Live, Kind::Enum(KEYS), "F10", None),
+    own(
+        Monitor,
+        "compare_key",
+        "Compare key",
+        "While playing, swaps your settings with the ones you last compared; nothing is saved. In the settings menu, it compares what is prepared. It cannot be the menu's key, the monitor's or one of the game's actions.",
+        Live,
+        Kind::Enum(COMPARE_KEYS),
+        "F3",
+        None,
+    ),
     own(
         Game,
         "crowd_density",
@@ -307,6 +327,16 @@ pub const OWN: &[OwnDef] = &[
         Kind::Bool,
         "on",
         Some("VICTORY_DISCORD_PRESENCE"),
+    ),
+    own(
+        Game,
+        "audio_output",
+        "Sound output",
+        "Game's own: most often only the two front channels. Surround: for 5.1 or 7.1 speakers set up in Windows; if voices are missing, there is no centre speaker: choose another. Stereo: always the two front channels (game version 1.0.2.1).",
+        Restart,
+        Kind::Enum(&[c("game", 0.0), c("surround", 1.0), c("stereo", 2.0)]),
+        "game",
+        Some("SUSPECT_AUDIO_OUTPUT"),
     ),
     own(
         Performance,
@@ -352,7 +382,7 @@ pub const OWN: &[OwnDef] = &[
         Picture,
         PICTURE_MODE,
         "Picture mode",
-        "A named set of the options below: console, resolution, upscaler, mode, frame generation and, for PS5 Pro, ray tracing. Picking one writes them; each can still be changed afterwards. PS5 Pro keeps your resolution and upscaler.",
+        "A named set of the options below: console, upscaler, mode, frame generation and, for PS5 Pro, ray tracing. The ones with 1440p in the name also set that resolution; the others keep the one you chose. Each option can still be changed afterwards. PS5 Pro keeps your upscaler too.",
         Restart,
         Kind::Enum(&[
             c("custom", 0.0),
@@ -466,6 +496,16 @@ pub const OWN: &[OwnDef] = &[
         Kind::Enum(&[c("nvidia", 0.0), c("opennr", 1.0)]),
         "nvidia",
         Some("SUSPECT_DLSS_NR_ROUTE"),
+    ),
+    own(
+        Picture,
+        "neural_rendering_place",
+        "Where Neural Rendering works",
+        "Experimental. The game's light: before its exposure and colours. The finished picture: on the image as you see it, to try if colours or lights look wrong with Neural Rendering; it may also change the game's interface. Needs DLSS 5 Neural Rendering on.",
+        Restart,
+        Kind::Enum(&[c("light", 0.0), c("picture", 1.0)]),
+        "light",
+        Some("SUSPECT_DLSS_NR_PLACE"),
     ),
     own(
         Memory,

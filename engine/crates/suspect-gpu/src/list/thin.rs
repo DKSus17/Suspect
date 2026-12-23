@@ -3295,6 +3295,44 @@ mod tests {
         assert!(ran.load(Acquire));
     }
 
+    /// With the lists written down first (`SUSPECT_DEFER_LISTS`), a present between the submission of the water and glass
+    /// passes and that of the evaluate gave the two different numbers.
+    #[test]
+    fn rrraw_a_present_between_two_submissions_of_a_frame_does_not_lose_its_surfaces() {
+        let recorded = FrameKey::Boot { generation: crate::rrraw::state::boot_generation(), sequence: 71_000 };
+        let init = |list: &mut List| {
+            let f = list.thin.get_mut().unwrap();
+            f.begin(0, std::ptr::null());
+            f.recording = Some(Arc::new(Recording::with_surface_key(0, Some(recorded))));
+        };
+        let evaluate = |presents: u32| {
+            let mut producer = boxed(0, std::ptr::null(), Made::Front);
+            init(&mut producer);
+            let f = producer.thin.get_mut().unwrap();
+            let capture: RrEvaluate = Box::new(move |_| surfaces::test_capture_owners(recorded));
+            f.recording.as_ref().unwrap().surface_producer.store(true, Release);
+            f.put([RR_EVALUATE, Box::into_raw(Box::new(capture)) as u64]);
+            let producer_ptr: This = (&raw const *producer).cast();
+            assert_eq!(submitted(&[producer_ptr], true).len(), 1);
+            (0..presents).for_each(|_| crate::queue::record_present_for_test());
+
+            let mut evaluation = boxed(0, std::ptr::null(), Made::Front);
+            init(&mut evaluation);
+            let seen = Arc::new(AtomicBool::new(false));
+            let found = seen.clone();
+            let evaluation_ptr: This = (&raw const *evaluation).cast();
+            assert!(defer_rr_evaluate(evaluation_ptr, &[], move |_| {
+                found.store(surfaces::test_eval_takes_owners(surfaces::capture_key().unwrap()), Release);
+            }));
+            list_close(evaluation_ptr);
+            assert_eq!(submitted(&[evaluation_ptr], true).len(), 1);
+            seen.load(Acquire)
+        };
+        assert!(evaluate(0), "the control: no present between them");
+        assert!(evaluate(1), "one present between them");
+        assert!(!evaluate(2), "older than the frame just before");
+    }
+
     #[test]
     fn rrraw_prefix_scans_earlier_host_parts_in_recording_order() {
         use crate::barriers::{ACCESS_SHADER_RESOURCE, LAYOUT_COMMON, LAYOUT_UNORDERED_ACCESS};

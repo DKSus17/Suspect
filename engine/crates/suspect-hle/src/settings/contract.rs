@@ -561,3 +561,33 @@ fn law3_saved_ultra_rt_rows_never_bypass_the_guards_either() {
     }
     assert_eq!(covered.len(), GUARDED.len(), "{covered:?}");
 }
+
+/// The start reads the file through [`UnifiedDocument::from_file_text`], which fills in the table's usual values: with
+/// nothing chosen the engine is told those, and so are the launcher and F10. The engine's own, for a start whose file
+/// does not turn DLSS 5 on, are the same.
+#[test]
+fn the_strengths_of_dlss_5_are_the_same_in_the_table_the_menu_and_the_engine() {
+    use suspect_ingame_ui::SettingId as Row;
+    let told = |text: &str| -> Vec<String> {
+        let of_one = |name: &str| ["INTENSITY", "STRUCTURE", "TONE", "SKIN"].iter().any(|of| name == format!("SUSPECT_DLSS_NR_{of}"));
+        let plan = unified_config::build_startup_plan(&UnifiedDocument::from_file_text(text), false).resolve(|_| false);
+        plan.into_iter().filter_map(|change| if let StartupEnv::Menu(name, value) = change { of_one(name).then_some(value) } else { None }).collect()
+    };
+    assert_eq!(told("[graphics]\ndlss_nr = true\n"), ["1.00", "0.50", "0.50", "0.50"], "nothing chosen: the picture of 2.0.1");
+    assert_eq!(told("[graphics]\ndlss_nr = true\ndlss_nr_intensity = 10\ndlss_nr_skin = 18\n"), ["0.10", "0.50", "0.50", "0.18"], "what the player wrote stays his");
+
+    let rows = [
+        (SettingId::DlssNrIntensity, Row::DlssNrIntensity),
+        (SettingId::DlssNrStructure, Row::DlssNrStructure),
+        (SettingId::DlssNrTone, Row::DlssNrTone),
+        (SettingId::DlssNrSkin, Row::DlssNrSkin),
+    ];
+    let mut said = Vec::new();
+    for ((id, row), engine) in rows.into_iter().zip(suspect_gpu::nr::STRENGTHS) {
+        let def = REGISTRY.iter().find(|def| def.id == id).unwrap();
+        let spec = row.spec();
+        let menu = spec.options[usize::from(spec.default)].trim_end_matches('%').parse::<u32>().unwrap();
+        said.push([def.default.parse::<u32>().unwrap(), menu, (engine * 100.0).round() as u32]);
+    }
+    assert_eq!(said, [[100; 3], [50; 3], [50; 3], [50; 3]], "intensity, structure, tone and skin");
+}

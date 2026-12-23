@@ -18,8 +18,9 @@ use super::{Link, apply, apply_pending_unified_edit, boot_from, link, shown, sta
 const CHILD: &str = "SUSPECT_TEST_CONTRACT_F10";
 const OVERRIDES: &str = "\n[overrides]\nSUSPECT_CONTRACT_SENTINEL = \"kept verbatim\"\nSUSPECT_SKIP_INTRO = \"\"\n";
 
-// All engine/F10 contract pins burned to zero!
-const PINNED_LAW2: &[&str] = &[];
+// "on" is what the replacements are with no word at all, so it does what "auto" does. The option is not offered
+// (`suspect_settings_core::offered`), and the word stays readable for the files that have it.
+const PINNED_LAW2: &[&str] = &["graphics.shader_replace=on: no observable effect"];
 const PINNED_F10_DISPLAY: &[&str] = &[];
 const PINNED_F10_SAVES: &[&str] = &[];
 const PINNED_UNOFFERED: &[&str] = &[];

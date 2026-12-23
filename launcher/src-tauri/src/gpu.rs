@@ -63,8 +63,8 @@ impl Arch {
         }
     }
     /// DLSS 5: "native" where NVIDIA's driver makes it today (RTX 50), "driver" on the other RTX
-    /// cards (the engine asks the driver for it at the start on any card: `dlss/nr.rs` has no gate
-    /// of its own), "" without RTX.
+    /// cards (an engine up to 2.0.0-beta asks the driver for it at the start on any card; a later one
+    /// has it there through the openNR build, `nvfiles::OPENNR_FOLDER`), "" without RTX.
     pub fn neural_rendering(self) -> &'static str {
         match self {
             Arch::Blackwell => "native",

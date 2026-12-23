@@ -217,7 +217,7 @@ impl Shown {
     }
 }
 
-fn inside(a: Area, [x, y]: [f32; 2]) -> bool {
+pub(super) fn inside(a: Area, [x, y]: [f32; 2]) -> bool {
     x >= a.x && x < a.x + a.w && y >= a.y && y < a.y + a.h
 }
 
@@ -370,7 +370,7 @@ fn about_wide(text: &str, size: f32) -> f32 {
 }
 
 /// The name of a group: small capitals after a stroke.
-fn heading(s: &mut Scene, x: f32, y: f32, text: &str) {
+pub(super) fn heading(s: &mut Scene, x: f32, y: f32, text: &str) {
     s.flow(x, y, Align::Left, 8.0, vec![
         Part::Stroke { height: 12.0, colour: theme::GREEN },
         Part::Text { text: text.to_uppercase(), size: 11.5, weight: Weight::Bold, colour: theme::GREEN, spacing: 1.4 },
@@ -592,10 +592,13 @@ fn row(s: &mut Scene, a: Area, r: &RowView, selected: bool) {
     value(s, middle, r, selected);
 }
 
+/// The width of the help under the rows, and the lines a reason has there: more of it is cut.
+pub(super) const WIDE: f32 = 492.0;
+pub(super) const REASON_LINES: usize = 2;
+
 /// What the selected row does: under the rows, each piece where the one before it ends.
 fn help(s: &mut Scene, h: &Help) {
     const X: f32 = LEFT + 18.0;
-    const WIDE: f32 = 492.0;
     s.shape(
         vec![[LEFT + 3.0, HELP[0]], [LEFT + 6.0, HELP[0]], [LEFT + 1.0, HELP[1]], [LEFT - 2.0, HELP[1]]],
         Fill::falling(theme::GREEN, 1.0, 0.12),
@@ -609,7 +612,7 @@ fn help(s: &mut Scene, h: &Help) {
         say(&h.about, 14.0, Weight::Regular, theme::TEXT, if h.reason.is_some() { 4 } else { 5 });
     }
     if let Some((text, colour)) = &h.reason {
-        say(text, 13.0, Weight::Semibold, *colour, 2);
+        say(text, 13.0, Weight::Semibold, *colour, REASON_LINES);
     }
     if !blocks.is_empty() {
         blocks.push(Block::Space(4.0));
@@ -643,7 +646,7 @@ fn help(s: &mut Scene, h: &Help) {
 }
 
 /// The text's lines in `width` at `size`, about, and rather one more: how much of the card they are given.
-fn lines(text: &str, width: f32, size: f32) -> usize {
+pub(super) fn lines(text: &str, width: f32, size: f32) -> usize {
     (about_wide(text, size) * 0.92 / width + 0.2).ceil() as usize
 }
 
@@ -695,7 +698,7 @@ fn card(s: &mut Scene, h: &Help) {
     }
 }
 
-fn button(s: &mut Scene, a: Area, text: &str, focused: bool, usable: bool, main: bool) {
+pub(super) fn button(s: &mut Scene, a: Area, text: &str, focused: bool, usable: bool, main: bool) {
     let (fill, colour, weight) = if usable && focused {
         (Fill::solid(theme::BRIGHT), theme::INK, Weight::Bold)
     } else if usable && main {

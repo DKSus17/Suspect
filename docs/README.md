@@ -1,8 +1,8 @@
-**Windows v2.0.1** · [Setup](v2.0.1/release/README.txt) · [Changes](v2.0.1/release/notes.md) · [Español](v2.0.1/release/notas.md)
+**Windows v2.1.0** · [Setup](v2.1.0/release/README.txt) · [Changes](v2.1.0/release/notes.md) · [Español](v2.1.0/release/notas.md)
 
-## Start here for 2.0.1
+## Start here for 2.1.0
 
-- [Install on Windows](v2.0.1/release/README.txt) · [Instalar en Windows](v2.0.1/release/LEEME.txt)
+- [Install on Windows](v2.1.0/release/README.txt) · [Instalar en Windows](v2.1.0/release/LEEME.txt)
 - [FAQ and controls](FAQ.md) · [Guía en español](GUIA.md)
 - [Build from source](BUILDING.md) · [Troubleshooting](TROUBLESHOOTING.md)
 - [Discord](https://discord.gg/fN5pAaDZgJ) · [Fluxer](https://fluxer.gg/JFDI8D1K) · [Patreon](https://www.patreon.com/suspectproject) · [X](https://x.com/DKSuspect) · [TikTok](https://www.tiktok.com/@dksuspect)

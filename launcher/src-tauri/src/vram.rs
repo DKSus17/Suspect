@@ -7,6 +7,7 @@
 use crate::gpu::Pc;
 use crate::home::VramChoice;
 use serde::Serialize;
+use std::collections::BTreeMap;
 use suspect_settings_core::adaptive::{self, Machine, Preference, Tier};
 
 /// The class of a card of `vram_mb` in GB (`adaptive.rs`: 4 to 32, a driver's slightly smaller
@@ -138,6 +139,17 @@ pub fn state(peak_mb: u64, budget_mb: u64) -> &'static str {
     }
 }
 
+/// Whether a session was played with something that keeps the game within the card's memory: `settings`, what it was
+/// noted with. An engine with `suspect.toml` has it by its options, off unless the player chose them and noted only
+/// then; one of before by its profile, always noted.
+pub fn guarded(engine: &str, settings: &BTreeMap<String, String>) -> bool {
+    match settings.get("vram_profile") {
+        Some(profile) => profile != "engine",
+        None if crate::dialect::later(engine.trim_start_matches('v')) => ["graphics.vram_limit", "suspect.vram_zones", "graphics.card_budget"].iter().any(|id| settings.contains_key(*id)),
+        None => true,
+    }
+}
+
 /// What is worth trying after a session, as codes the page explains. It separates a card whose
 /// memory overflowed from a device lost with memory to spare, which lowering textures would not fix.
 pub fn advice(peak_mb: u64, budget_mb: u64, shared_mb: u64, device_lost: bool, streamline_errors: u32, guard: bool) -> Vec<&'static str> {
@@ -238,6 +250,24 @@ mod tests {
             }
             assert_eq!(s.settings.iter().any(|(id, _)| id == "suspect.ray_tracing"), arch.rtx(), "{name}");
             assert!(s.settings.len() >= s.options.len());
+        }
+    }
+
+    /// The advice to set a limit is for who has none, with an engine of either kind.
+    #[test]
+    fn a_session_says_whether_something_kept_its_memory_in_check() {
+        let noted = |all: &[(&str, &str)]| all.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<BTreeMap<_, _>>();
+        for engine in ["v2.1.0-beta", "2.1.0", "v2.0.0"] {
+            assert!(!guarded(engine, &noted(&[("graphics.upscaler", "fsr")])), "{engine}");
+            assert!(!guarded(engine, &noted(&[])), "{engine}: all at its default");
+            for own in [("graphics.vram_limit", "85"), ("suspect.vram_zones", "standard"), ("graphics.card_budget", "7000")] {
+                assert!(guarded(engine, &noted(&[own])), "{engine} {own:?}");
+            }
+        }
+        assert!(guarded("v1.1.0", &noted(&[("vram_profile", "auto")])) && !guarded("v1.1.0", &noted(&[("vram_profile", "engine")])));
+        assert!(guarded("v1.0.0", &noted(&[])), "a launcher that did not note it");
+        for (id, off) in [("graphics.vram_limit", "off"), ("suspect.vram_zones", "off"), ("graphics.card_budget", "0")] {
+            assert_eq!(crate::settings::find(id).unwrap().default(), off, "{id}: noted only when it is on");
         }
     }
 

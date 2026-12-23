@@ -1405,6 +1405,19 @@ pub fn ended(object: usize, system: usize) {
     }
 }
 
+/// The system copy at `system` into `into` (upload memory). Returns whether
+/// all of it was read. If not, `into` is all zeros: the reader may have
+/// written part of it before it stopped, and the rest is whatever the upload
+/// memory held before. The upload is sent all the same, for a piece that may
+/// still be live. Adapted from VODKA a9ddea7 (skuzadev).
+fn read_system(system: usize, into: &mut [u8], read: impl FnOnce(*const u8, &mut [u8]) -> bool) -> bool {
+    let whole = read(system as *const u8, into);
+    if !whole {
+        into.fill(0);
+    }
+    whole
+}
+
 /// `len` bytes of the system copy at `system` go up to `at` bytes into the
 /// piece `id` at `address`, queued for the next submission; dropped if the
 /// piece is gone by then.
@@ -1423,7 +1436,7 @@ fn go_up(address: u64, id: u64, system: usize, len: usize, at: u64) {
     };
     // SAFETY: the upload memory cut for these `len` bytes.
     let into = unsafe { std::slice::from_raw_parts_mut(data, len) };
-    if !crate::host::read_title(system as *const u8, into) {
+    if !read_system(system, into, crate::host::read_title) {
         add(UNREADABLE, 1);
     }
     let mut g = state();
@@ -1839,6 +1852,49 @@ mod whole_reclaim_tests {
             assert!(s.retiring.is_empty());
             assert!(dropped.is_empty());
         });
+    }
+}
+
+#[cfg(test)]
+mod system_read_tests {
+    use super::*;
+
+    #[test]
+    fn a_system_copy_not_all_read_goes_up_as_zeros() {
+        let mut into = [0xDDu8; 64];
+        let whole = read_system(0x1000, &mut into, |_, out| {
+            out[..16].fill(0xEE);
+            false
+        });
+        assert!(!whole);
+        assert_eq!(into, [0; 64]);
+    }
+
+    #[test]
+    fn a_readable_system_copy_goes_up_unchanged() {
+        let from: Vec<u8> = (0..=255).collect();
+        let mut into = vec![0xDDu8; from.len()];
+        assert!(read_system(from.as_ptr() as usize, &mut into, crate::host::read_title));
+        assert_eq!(into, from);
+    }
+
+    #[test]
+    fn a_page_gone_in_the_middle_zeroes_the_whole_upload() {
+        use windows_sys::Win32::System::Memory::{
+            MEM_COMMIT, MEM_DECOMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc, VirtualFree,
+        };
+        const PAGE: usize = 4096;
+        // SAFETY: the test's own pages; the middle one is given back before the read.
+        unsafe {
+            let base = VirtualAlloc(std::ptr::null(), 3 * PAGE, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+            assert!(!base.is_null());
+            std::slice::from_raw_parts_mut(base.cast::<u8>(), 3 * PAGE).fill(0xEE);
+            assert_ne!(VirtualFree(base.cast::<u8>().add(PAGE).cast(), PAGE, MEM_DECOMMIT), 0);
+            let mut into = vec![0xDDu8; 3 * PAGE];
+            assert!(!read_system(base as usize, &mut into, crate::host::read_title));
+            assert!(into.iter().all(|&b| b == 0));
+            VirtualFree(base, 0, MEM_RELEASE);
+        }
     }
 }
 

@@ -1,10 +1,10 @@
-**Windows v2.0.1** · [Setup](v2.0.1/release/README.txt) · [Changes](v2.0.1/release/notes.md) · [Español](v2.0.1/release/notas.md)
+**Windows v2.1.0** · [Setup](v2.1.0/release/README.txt) · [Changes](v2.1.0/release/notes.md) · [Español](v2.1.0/release/notas.md)
 
-**Upgrading from v1.2.0?** Update the launcher first. After it restarts, open **Library → Versions**, install the engine and check that **v2.0.1** is marked **In use**. For a manual install, put the unopened engine ZIP next to the new launcher and choose **Add local ZIP**. Keep the previous engine installed if you want to switch back.
+**Upgrading from v1.2.0?** Update the launcher first. After it restarts, open **Library → Versions**, install the engine and check that **v2.1.0** is marked **In use**. For a manual install, put the unopened engine ZIP next to the new launcher and choose **Add local ZIP**. Keep the previous engine installed if you want to switch back.
 
 **First launch can take 30 minutes or more.** Let shader preparation finish. Review custom keybinds in F10. Back up your save before trying mods in story mode.
 
-**Controls in 2.0.1** · Insert or RB + D-pad left opens VISE in story mode. F9 cycles through Compact, Advanced, Developer and hidden. In F10, try **Optimize for my PC**. If shadows or map icons jump, compare with Frame Generation disabled.
+**Controls in 2.1.0** · Insert or RB + D-pad left opens VISE in story mode. F9 cycles through Compact, Advanced, Developer and hidden. In F10, try **Optimize for my PC**. If shadows or map icons jump, compare with Frame Generation disabled.
 
 **Previous versions** · The following documentation covers the earlier launcher and engine.
 
@@ -49,14 +49,14 @@ Use Windows x64, an NVIDIA graphics card and your own game files for version 1.0
 
 ## Linux
 
-Linux support is experimental: releases are tested on Windows only. The release has no Linux executable. On Linux, you build the launcher from this repository, and it runs the Windows engine through Proton with umu-launcher. You need the same processor, memory, NVIDIA GPU and game files as on Windows.
+Linux support is experimental: releases are tested on Windows only, and nobody had played 2.1.0 on Linux when it was published. The release has no Linux executable. On Linux, you build the launcher from this repository, and it runs the Windows engine through Proton with umu-launcher. You need the same processor, memory, NVIDIA GPU and game files as on Windows.
 
 1. Install the dependencies and the launcher as the [Linux launcher guide](../launcher/linux/README.md) describes. The install script needs no administrator rights and adds **VIctory Suspect Launcher** to the applications menu.
-2. Start the launcher, then do steps 1 to 6 of [Windows](#windows), starting at **Settings → Game folder**. On the first start, the launcher also downloads Microsoft's shader compiler.
+2. Start the launcher and follow step 4 of that guide: **Versions → Download engine**, the game folder and **PLAY**. The launcher downloads the same engine as the Windows one. On the first start, it also downloads Microsoft's shader compiler and sets up Proton.
 
 The Linux launcher has no self-update or NVIDIA driver profile. To update it, pull the repository and run the install script again.
 
-For a setup problem, check [Troubleshooting](TROUBLESHOOTING.md#the-game-will-not-start-on-linux) first. If that does not help, [report your configuration](https://github.com/DKSus17/Suspect/issues/new?template=01-bug-report.yml) with the distribution, GPU driver, compatibility layer and version, and the step that failed.
+For a setup problem, check [Troubleshooting](TROUBLESHOOTING.md#the-game-will-not-start-on-linux) first. If that does not help, [report your configuration](https://github.com/DKSus17/Suspect/issues/new?template=01-bug-report.yml) with the output of `victory-suspect-launcher --doctor`, which has no folders or names, and the step that failed.
 
 ## Upgrade or switch engines
 

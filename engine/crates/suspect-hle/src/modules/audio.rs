@@ -1726,6 +1726,7 @@ fn xma_no_endpoint_skip_active() -> bool {
 
 /// Records whether the title currently has no audio output device (`aud_engine_set_no_output_q`).
 pub fn set_no_audio_output(no_output: bool) {
+    crate::speakers::status::gave_up(no_output);
     let was = NO_AUDIO_OUTPUT.swap(no_output, Ordering::Relaxed);
     let skip = xma_no_endpoint_skip_enabled();
     if skip && no_output != was {
@@ -2097,6 +2098,28 @@ pub(super) mod telemetry;
 #[cfg(test)]
 #[path = "audio/virtual_clock.rs"]
 mod virtual_clock;
+
+/// Follows the spatial streams of an output the title is about to use: the one watched from the start is the default
+/// one of that moment, which may have been none.
+#[cfg(windows)]
+pub(crate) fn watch_output(device: *mut std::ffi::c_void) {
+    device::watch(device);
+}
+
+/// What the hooks of [`watch_output`] know of the outputs of other tests.
+#[cfg(all(windows, test))]
+pub(crate) fn forget_outputs() {
+    device::forget();
+}
+
+/// An update of the stream of `speakers::stream`, counted with those of Windows' own.
+#[cfg(windows)]
+pub(crate) fn count_spatial_update(frames: u32) {
+    telemetry::SPATIAL_UPDATES.hit();
+    if frames == 0 {
+        telemetry::SPATIAL_ZERO_FRAMES.hit();
+    }
+}
 
 pub(crate) fn module() -> HleModule {
     #[cfg(windows)]

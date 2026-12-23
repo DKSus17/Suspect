@@ -126,6 +126,10 @@ static EFFECTIVE_SCALE: AtomicU32 = AtomicU32::new(SCALE_NOT_TAKEN);
 static BOOT_RESET_PENDING: AtomicBool = AtomicBool::new(false);
 static BOOT_MISMATCH_SYNCED: AtomicU64 = AtomicU64::new(NOT_TAKEN);
 
+/// The render size the title was last told ([`render_size`], [`pack_dims`]); 0 before it asked. It asks within its
+/// frame reset, before it makes the alias pool's targets.
+static TOLD_RENDER: AtomicU64 = AtomicU64::new(0);
+
 fn note_boot_mismatch(asked: u64) {
     if BOOT_MISMATCH_SYNCED.swap(asked, Relaxed) != asked {
         BOOT_RESET_PENDING.store(true, Relaxed);
@@ -146,6 +150,31 @@ fn expected_render_for_asked(asked: u64, output: [u32; 2]) -> Option<[u32; 2]> {
         lit_scale(output[0] as i32, output[1] as i32, scale),
     );
     Some([w as u32, h as u32])
+}
+
+/// The render size of what is asked for, for an output of `output`.
+pub(crate) fn asked_render(output: [u32; 2]) -> Option<[u32; 2]> {
+    expected_render_for_asked(asked_for(), output)
+}
+
+/// The render size of `scale` of an output of `output`.
+pub(crate) fn render_at(output: [u32; 2], scale: f64) -> Option<[u32; 2]> {
+    expected_render_for_asked(u64::from((scale as f32).to_bits()) | u64::from(DLSS_RR) << UPSCALER_SHIFT, output)
+}
+
+pub(crate) fn told_render() -> Option<[u32; 2]> {
+    let told = TOLD_RENDER.load(Relaxed);
+    (told != 0).then(|| unpack_dims(told))
+}
+
+/// Asks the title for a frame reset with nothing of the upscaler's changed: it places its alias pool and makes its
+/// targets again. `false`: it cannot be asked while it runs.
+pub(crate) fn ask_frame_reset() -> bool {
+    let live = live();
+    if live {
+        BOOT_RESET_PENDING.store(true, Relaxed);
+    }
+    live
 }
 
 /// Why DLSS, FSR, DittoSR, XeSS, and DLSS-RR, by their number less one, cannot answer in this run.
@@ -240,7 +269,14 @@ pub fn effective_upscaler() -> u32 {
     asked_upscaler()
 }
 
+/// The render scale tried now in place of every asked one (0: none). Not an option: nothing reads it back or saves it.
+static TRIAL_SCALE: AtomicU32 = AtomicU32::new(0);
+
 fn asked_scale_bits(upscaler: u32) -> u32 {
+    let trial = TRIAL_SCALE.load(Relaxed);
+    if trial != 0 {
+        return trial;
+    }
     if upscaler == DLSS_RR {
         let rr = ASKED_RR_SCALE.load(Relaxed);
         if rr != 0 {
@@ -272,6 +308,15 @@ pub fn ask_upscaler(which: Option<u32>) {
 pub fn ask_rr_scale(scale: Option<f64>) {
     let bits = scale.map_or(0, |s| (s as f32).to_bits());
     if ASKED_RR_SCALE.swap(bits, Relaxed) != bits {
+        crate::sampler::render_scale_changed();
+    }
+}
+
+/// Tries a render scale over what the options ask for, which stay as they are; `None` gives them back. Taken at the
+/// title's frame reset, as [`ask_scale`]'s.
+pub fn try_scale(scale: Option<f64>) {
+    let bits = scale.map_or(0, |s| (s as f32).to_bits());
+    if TRIAL_SCALE.swap(bits, Relaxed) != bits {
         crate::sampler::render_scale_changed();
     }
 }
@@ -431,6 +476,18 @@ pub(crate) fn evaluated_count() -> u64 {
 pub(crate) fn has_pending_reset() -> bool {
     let taken = TAKEN.load(Ordering::Acquire);
     taken != NOT_TAKEN && taken != asked_for()
+}
+
+/// The title's request for its frame reset is raised at every frame ([`render_frame_begins`]) until the reset takes what
+/// was asked: an upscaler, a scale, or DLSS's preset, which [`has_pending_reset`] does not tell.
+fn asks_for_reset() -> bool {
+    has_pending_reset() || BOOT_RESET_PENDING.load(Relaxed)
+}
+
+/// What was asked of the upscaler is not what the frames are drawn with yet, and will be. `false` where nothing can
+/// take it while the title runs.
+pub fn reset_awaited() -> bool {
+    live() && asks_for_reset()
 }
 
 /// Public readback of the active upscaler mode ([`OWN`], [`DLSS`], [`FSR`], [`DITTO`], [`XESS`], [`DLSS_RR`]).
@@ -658,9 +715,7 @@ pub fn render_frame_begins(token: u64) {
         crate::rrraw::guides::surfaces::render_frame_begins();
     }
     let request = RESET_REQUEST.load(Relaxed);
-    let taken = TAKEN.load(Relaxed);
-    let boot_pending = BOOT_RESET_PENDING.load(Relaxed);
-    if request != 0 && ((taken != NOT_TAKEN && taken != asked_for()) || boot_pending) {
+    if request != 0 && asks_for_reset() {
         // SAFETY: the title's global in its mapped image, a byte its own
         // code sets to 1 (`frame_reset_request`) and reads on its update
         // and render threads.
@@ -688,6 +743,11 @@ pub(crate) fn on() -> bool {
 /// layer's can in this run.
 pub(crate) fn answering() -> u32 {
     if NOT_USED.get().is_some() { OWN } else { upscaler() }
+}
+
+/// [`answering`] in words, for the log.
+pub(crate) fn answering_name() -> &'static str {
+    name(answering())
 }
 
 /// The upscaler asked for by name that cannot answer in this run.
@@ -775,6 +835,8 @@ pub(crate) fn rr_standing() -> crate::running::State {
             "running.why.rr_missing"
         } else if RR_BROKEN.load(Relaxed) {
             "running.why.rr_refused"
+        } else if crate::rrraw::state::failing() {
+            "running.why.raw_failed"
         } else {
             "running.why.rr_waiting"
         })
@@ -826,6 +888,7 @@ pub fn resetting() {
         RESET_REQ_GEN.fetch_add(1, Ordering::AcqRel);
     }
     let was = TAKEN.swap(asked, Ordering::Release);
+    crate::hudless::follow_the_model();
     if was != asked {
         crate::sampler::render_scale_changed();
         tracing::info!(
@@ -849,6 +912,7 @@ pub fn render_size(width: i32, height: i32) -> (i32, i32) {
     let asked = f64::from(f32::from_bits(taken() as u32));
     let scale = lit_scale(width, height, asked);
     let size = scaled_size(width, height, scale);
+    TOLD_RENDER.store(pack_dims([size.0, size.1].map(|side| side.max(0) as u32)), Relaxed);
     let next_effective = if scale < asked { (scale as f32).to_bits() } else { SCALE_NOT_TAKEN };
     if EFFECTIVE_SCALE.swap(next_effective, Relaxed) != next_effective {
         crate::sampler::render_scale_changed();
@@ -1861,6 +1925,31 @@ pub(crate) fn core_for_test() -> Result<Ngx, String> {
     Ok(Ngx { capability, allocate, destroy, create, evaluate, release, layout, preset: 0, negate_jitter: false, rr: false, rr_preset: 0 })
 }
 
+/// A test's own functions in place of the core's, and the table its parameter maps need: `whole` numbers, `real` ones,
+/// a `pointer` (a resource too) and what gets any of them.
+#[cfg(test)]
+pub(crate) fn stand_in(functions: (GetParams, DestroyParams, CreateFeature, EvaluateFeature, ReleaseFeature)) -> Ngx {
+    let (made, destroy, create, evaluate, release) = functions;
+    Ngx { capability: made, allocate: made, destroy, create, evaluate, release, layout: LAYOUTS[0], preset: 0, negate_jitter: false, rr: false, rr_preset: 0 }
+}
+
+#[cfg(test)]
+pub(crate) fn stand_in_table([whole, real, pointer, get]: [usize; 4]) -> [usize; 17] {
+    let at = LAYOUTS[0];
+    let mut table = [0; 17];
+    for (slots, function) in [
+        (&[at.set_u32, at.set_i32][..], whole),
+        (&[at.set_f32], real),
+        (&[at.set_d3d12, at.set_pointer], pointer),
+        (&[at.get_u32, at.get_i32, at.get_f32], get),
+    ] {
+        for &slot in slots {
+            table[slot] = function;
+        }
+    }
+    table
+}
+
 fn parse_negate_jitter(value: Option<&str>) -> bool {
     value.is_some_and(|value| value.trim() == "negate")
 }
@@ -2522,6 +2611,7 @@ pub extern "system" fn create_context(context: *mut *mut c_void, desc: *const u8
     };
     if ctx.fsr.is_none() && ctx.xess.is_none() {
         crate::sharpen::prewarm_in_background(ctx.flags & FFX_HDR != 0);
+        crate::nr::prewarm_in_background(ctx.flags & FFX_HDR != 0);
     }
     if ctx.rr {
         crate::rrdecode::prepare();
@@ -2592,7 +2682,7 @@ fn sync_live_max_sizes(contexts: &[(usize, [u32; 2], [u32; 2], bool)]) {
     }
 }
 
-fn record_dispatched_sizes(render: [u32; 2], upscale: [u32; 2]) {
+pub(crate) fn record_dispatched_sizes(render: [u32; 2], upscale: [u32; 2]) {
     if render[0] == 0 || render[1] == 0 || upscale[0] == 0 || upscale[1] == 0 {
         return;
     }
@@ -3532,10 +3622,13 @@ fn dispatch_recorded(ctx: &Context, desc: *const u8, title_list: This) -> u32 {
             code = FFX_OK;
             crate::dlssfg::dispatched(
                 list,
+                state,
                 title_list,
                 &crate::dlssfg::Dispatched {
                     depth,
                     vectors,
+                    // XeSS reads it where shaders read it, and leaves its inputs as it found them.
+                    color: crate::resource::host_resource(color),
                     render,
                     upscale,
                     vectors_scale: scale,
@@ -3728,6 +3821,9 @@ fn dispatch_recorded(ctx: &Context, desc: *const u8, title_list: This) -> u32 {
             if raw_route {
                 raw_rr_failed(why, result);
             }
+            if let Some(frame) = boot_raw {
+                raw_frame_without_rr(frame, why);
+            }
             if latch_rr_broken(raw_route, &RR_BROKEN, &RR_EVER_BROKEN) {
                 tracing::warn!(
                     active = ?render,
@@ -3864,7 +3960,7 @@ fn dispatch_recorded(ctx: &Context, desc: *const u8, title_list: This) -> u32 {
             .flatten();
         let mut rr_decode_why: Option<&'static str> = None;
         let mut raw_hit_recorded = false;
-        let sharpened = crate::sharpen::prepare(list, out, upscale, ctx.flags & FFX_HDR != 0, !crate::nr::on());
+        let sharpened = crate::sharpen::prepare(list, out, upscale, ctx.flags & FFX_HDR != 0, !crate::nr::over_the_upscaler());
         let evaluated = sharpened.evaluate(list, |ngx_out| evaluate_with_sr_fallback(try_rr, |rr| {
             let wanted_preset = current_preset(ngx, rr);
             let (feature, old, recreate) = {
@@ -3901,6 +3997,9 @@ fn dispatch_recorded(ctx: &Context, desc: *const u8, title_list: This) -> u32 {
                 if fits {
                     (slot.feature.clone(), None, None)
                 } else if slot.refused == Some(asked) {
+                    if rr && let Some(frame) = boot_raw {
+                        raw_frame_without_rr(frame, RR_NOT_MADE);
+                    }
                     (None, slot.feature.take(), None)
                 } else {
                     if !rr && sr_still_draining(&slot.idle.draining, dispatch) {
@@ -4212,13 +4311,14 @@ fn dispatch_recorded(ctx: &Context, desc: *const u8, title_list: This) -> u32 {
                 note_reset_done(reset_req);
             }
             code = FFX_OK;
-            if crate::nr::on() {
+            if crate::nr::over_the_upscaler() {
                 crate::nr::record(
                     list,
                     state,
                     ngx,
                     &crate::nr::Frame {
                         output: out,
+                        hdr: ctx.flags & FFX_HDR != 0,
                         depth,
                         vectors,
                         render,
@@ -4251,10 +4351,12 @@ fn dispatch_recorded(ctx: &Context, desc: *const u8, title_list: This) -> u32 {
             // generated at its present.
             crate::dlssfg::dispatched(
                 list,
+                state,
                 title_list,
                 &crate::dlssfg::Dispatched {
                     depth: title_depth,
                     vectors: title_vectors,
+                    color: color_res,
                     render,
                     upscale,
                     vectors_scale: scale,
@@ -4413,11 +4515,18 @@ fn transition_rr_guides<'a>(list: &'a crate::host::HostList, plan: &GuidePlan) -
 
 const RR_NO_CAMERA: &str = "no matching camera record (camera hook)";
 const RR_GUIDE_UNDEFINED: &str = "a guide has no defined layout this frame";
+const RR_NOT_MADE: &str = "it was refused at these sizes";
 
 static RR_FELL_BACK: Mutex<Option<&'static str>> = Mutex::new(None);
 static RR_BROKEN: AtomicBool = AtomicBool::new(false);
 static RR_EVER_BROKEN: AtomicBool = AtomicBool::new(false);
 static RECONSTRUCTED: AtomicU64 = AtomicU64::new(0);
+
+/// Why Super Resolution answers for Ray Reconstruction, as [`status`] says it.
+#[cfg(test)]
+pub(crate) fn rr_fallback() -> Option<&'static str> {
+    *RR_FELL_BACK.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 fn rr_fell_back(why: Option<&'static str>) {
     let was = std::mem::replace(&mut *RR_FELL_BACK.lock().unwrap_or_else(|e| e.into_inner()), why);
@@ -4452,6 +4561,13 @@ fn raw_rr_failed(why: &'static str, result: Option<u32>) {
     if !SAID.swap(true, Relaxed) {
         tracing::warn!(ngx = ?result.map(result_text), "SUSPECT_RR_RAW_RR_FAILED why=\"{why}\" (said once; the raw chain stands down, stock Ray Reconstruction is left as it was)");
     }
+}
+
+/// Ray Reconstruction could not be made or did not run for a frame of Beer RR. Nothing is latched for it, as is for
+/// stock ([`latch_rr_broken`]), so the frame itself says it to the menus: else they wait for the scene for ever.
+pub(crate) fn raw_frame_without_rr(frame: crate::rrraw::state::BootFrame, why: &'static str) {
+    crate::rrraw::state::boot_refused(frame, why);
+    rr_fell_back(Some(why));
 }
 
 struct RawExit {
@@ -4936,6 +5052,46 @@ mod tests {
     }
 
     #[test]
+    fn a_scale_tried_wins_over_the_asked_ones_and_gives_them_back() {
+        use super::{
+            DLSS, DLSS_RR, OWN, ask_rr_scale, ask_scale, asked_scale_for_upscaler, has_pending_reset, set_taken_for_test,
+            try_scale,
+        };
+
+        // What is asked is the process's: give this one of its own.
+        const CHILD: &str = "SUSPECT_TEST_TRIAL_SCALE_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", std::thread::current().name().unwrap()])
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(output.status.success() && stdout.contains("1 passed"), "{stdout}");
+            return;
+        }
+        let asked = || [DLSS, DLSS_RR].map(asked_scale_for_upscaler);
+        ask_scale(2.0 / 3.0);
+        ask_rr_scale(Some(0.58));
+        set_taken_for_test(Some(OWN), Some(2.0 / 3.0));
+        assert_eq!((asked(), has_pending_reset()), ([2.0 / 3.0, 0.58], false));
+
+        try_scale(Some(0.5));
+        assert_eq!((asked(), has_pending_reset()), ([0.5, 0.5], true), "one frame reset takes it");
+        set_taken_for_test(Some(OWN), Some(0.5));
+        assert!(!has_pending_reset());
+
+        // The options changed meanwhile: what is tried stays, and they are what comes back.
+        ask_scale(0.77);
+        ask_rr_scale(None);
+        assert_eq!((asked(), has_pending_reset()), ([0.5, 0.5], false));
+        try_scale(None);
+        assert_eq!((asked(), has_pending_reset()), ([0.77, 0.77], true));
+        set_taken_for_test(Some(OWN), Some(0.77));
+        assert!(!has_pending_reset());
+    }
+
+    #[test]
     fn the_last_lighting_tile_round_trips_through_the_packed_index() {
         for (width, height) in [(5120, 1440), (5120, 2160), (7680, 2160), (7680, 4320), (2160, 5120), (2160, 7680)] {
             for scale in [1.0, 0.95, 0.81, 0.8, 0.77, 0.58, 1.0 / 3.0] {
@@ -5093,6 +5249,39 @@ mod tests {
         assert_eq!(reset_req_gen(), told + 1);
         resetting();
         assert_eq!(reset_req_gen(), told + 1);
+    }
+
+    #[test]
+    fn a_preset_is_awaited_until_the_frame_reset_that_takes_it() {
+        use super::{DLSS, PRESET_K, ask_scale, ask_upscaler, asks_for_reset, dispatch_preset, live, reset_awaited, resetting, set_sr_preset};
+
+        const CHILD: &str = "SUSPECT_TEST_PRESET_AWAITED_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", std::thread::current().name().unwrap()])
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(output.status.success() && stdout.contains("1 passed"), "{stdout}");
+            return;
+        }
+
+        ask_upscaler(Some(DLSS));
+        ask_scale(0.5);
+        resetting();
+        assert!(!asks_for_reset());
+        set_sr_preset("k");
+        assert_ne!(dispatch_preset(false), PRESET_K, "the frames have the one before");
+        assert!(asks_for_reset());
+        // Without the hooks nothing will take it: nobody waits for it then.
+        assert!(!live() && !reset_awaited());
+        resetting();
+        assert_eq!((dispatch_preset(false), asks_for_reset()), (PRESET_K, false));
+        ask_scale(0.77);
+        assert!(asks_for_reset());
+        resetting();
+        assert!(!asks_for_reset());
     }
 
     #[test]
@@ -5625,7 +5814,7 @@ mod rr_tests {
         let mut device: Option<ID3D12Device> = None;
         let mut texture: Option<ID3D12Resource> = None;
         unsafe {
-            D3D12CreateDevice(None, D3D_FEATURE_LEVEL_11_0, &mut device).unwrap();
+            D3D12CreateDevice(crate::host::test_adapter().as_ref(), D3D_FEATURE_LEVEL_11_0, &mut device).unwrap();
             device
                 .as_ref()
                 .unwrap()

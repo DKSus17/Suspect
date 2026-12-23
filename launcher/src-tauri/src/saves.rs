@@ -7,6 +7,14 @@
 //! Nothing here is deleted for good: every change first copies the whole
 //! `saves` folder to the launcher's library (`launcher\saves\<id>`), where the
 //! player can choose a copy to play again. Never while the game runs.
+//!
+//! [`keep_played`] also makes one after each session (`saves/played.rs`). What keeps all of this whole when
+//! something else happens meanwhile is in `saves/safe.rs`.
+
+mod played;
+mod safe;
+pub use played::{keep_missed, keep_played};
+pub use safe::hold;
 
 use serde::Serialize;
 use std::io::Read;
@@ -14,10 +22,11 @@ use std::path::{Path, PathBuf};
 
 /// The title's folder of the runtime's data.
 const TITLE: &str = "7952987A";
-/// Copies the launcher made on its own that are kept (the player's own copies always are).
+/// Copies made before a change that are kept (the player's own copies always are; `saves/played.rs` has its own rule).
 const AUTOMATIC_KEPT: usize = 10;
 const AUTOMATIC: &str = "auto-";
 const OWN: &str = "copy-";
+const PLAYED: &str = "play-";
 
 #[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct Slot {
@@ -34,6 +43,9 @@ pub struct Slot {
 pub struct Copy {
     id: String,
     name: String,
+    /// `own`: the player's; `safety`: before a change of the saves; `played`: after a session.
+    kind: &'static str,
+    /// The launcher made it on its own.
     automatic: bool,
     created: u64,
     slots: usize,
@@ -43,6 +55,8 @@ pub struct Copy {
 pub struct Saves {
     slots: Vec<Slot>,
     copies: Vec<Copy>,
+    /// Why the last copy after a session could not be made; empty when it could.
+    failed: String,
 }
 
 /// Where the saves and their copies are.
@@ -141,7 +155,9 @@ fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
         if kind.is_symlink() {
             return Err("the saves folder holds a link: nothing was changed".into());
         } else if kind.is_dir() {
-            copy_tree(&e.path(), &target)?;
+            if !safe::unfinished(&e.file_name()) {
+                copy_tree(&e.path(), &target)?;
+            }
         } else {
             std::fs::copy(e.path(), &target).map_err(|e| e.to_string())?;
         }
@@ -152,6 +168,7 @@ fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
 fn valid_copy(id: &str) -> bool {
     id.strip_prefix(AUTOMATIC)
         .or_else(|| id.strip_prefix(OWN))
+        .or_else(|| id.strip_prefix(PLAYED))
         .is_some_and(|rest| {
             !rest.is_empty()
                 && rest.len() <= 24
@@ -159,40 +176,56 @@ fn valid_copy(id: &str) -> bool {
         })
 }
 
+fn kind_of(id: &str) -> &'static str {
+    if id.starts_with(OWN) {
+        "own"
+    } else if id.starts_with(PLAYED) {
+        "played"
+    } else {
+        "safety"
+    }
+}
+
 fn valid_name(name: &str) -> bool {
     !name.trim().is_empty() && name.chars().count() <= 48 && !name.chars().any(char::is_control)
 }
 
+/// Copies the current saves to the library with the time `at`; the copy's id.
+/// The copy is complete and compared before it gets its name: a copy cut short is never listed.
+fn store(p: &Places, prefix: &str, at: u64, name: &str) -> Result<String, String> {
+    let id = (0..1000)
+        .map(|n| format!("{prefix}{at}-{n}"))
+        .find(|id| !p.library.join(id).exists())
+        .ok_or("too many copies at once")?;
+    let part = p.library.join(format!("{id}.part"));
+    let done = safe::copy_whole(&p.saves, &part.join("saves"))
+        .and_then(|()| std::fs::write(part.join("name.txt"), name).map_err(|e| e.to_string()))
+        .and_then(|()| safe::rename(&part, &p.library.join(&id)));
+    if done.is_err() {
+        let _ = std::fs::remove_dir_all(&part);
+    }
+    done.map(|()| id)
+}
+
 /// Copies the current saves to the library; the copy's id, or none when there is nothing to copy.
-/// The copy is complete before it gets its name: a copy cut short is never listed.
-pub fn keep(p: &Places, name: &str, automatic: bool) -> Result<Option<String>, String> {
+fn keep(p: &Places, name: &str, automatic: bool) -> Result<Option<String>, String> {
     if !valid_name(name) {
         return Err("the name of the copy is not valid".into());
     }
+    let failed = |why| format!("the copy failed, nothing was changed: {why}");
+    // Games behind a link are not "nothing to copy": what comes next could take them away.
+    safe::patiently(|| safe::tree(&p.saves)).map_err(failed)?;
     if containers(&p.saves).is_empty() {
         return Ok(None);
     }
     let now = seconds(std::time::SystemTime::now());
     let prefix = if automatic { AUTOMATIC } else { OWN };
-    let id = (0..1000)
-        .map(|n| format!("{prefix}{now}-{n}"))
-        .find(|id| !p.library.join(id).exists())
-        .ok_or("too many copies at once")?;
-    let part = p.library.join(format!("{id}.part"));
-    let done = copy_tree(&p.saves, &part.join("saves")).and_then(|()| {
-        std::fs::write(part.join("name.txt"), name.trim()).map_err(|e| e.to_string())
-    });
-    if let Err(why) =
-        done.and_then(|()| std::fs::rename(&part, p.library.join(&id)).map_err(|e| e.to_string()))
-    {
-        let _ = std::fs::remove_dir_all(&part);
-        return Err(format!("the copy failed, nothing was changed: {why}"));
-    }
+    let id = safe::patiently(|| store(p, prefix, now, name.trim())).map_err(failed)?;
     if automatic {
-        let mut old: Vec<Copy> = copies(p).into_iter().filter(|c| c.automatic).collect();
-        old.sort_by(|a, b| b.id.cmp(&a.id));
-        for c in old.iter().skip(AUTOMATIC_KEPT) {
-            let _ = std::fs::remove_dir_all(p.library.join(&c.id));
+        safe::sweep(&p.library);
+        let others = copies(p).into_iter().filter(|c| c.kind == "safety" && c.id != id).map(|c| (c.id, c.created)).collect();
+        for old in safe::too_old(others, now, AUTOMATIC_KEPT) {
+            let _ = safe::take_away(&p.library.join(old));
         }
     }
     Ok(Some(id))
@@ -221,26 +254,31 @@ pub fn backup_before_version(p: &Places, tag: &str, now: u64) -> Result<Option<P
     if done.is_file() {
         return Ok(None);
     }
+    let _held = hold(p)?;
     std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
     let mut made = None;
     if plain_dir(&p.saves) && measure(&p.saves).0 > 0 {
         let target = root.join(format!("{now:011}-{tag}"));
         let part = root.join(format!("{now:011}-{tag}.part"));
         let _ = std::fs::remove_dir_all(&part);
-        if let Err(why) = copy_tree(&p.saves, &part.join("saves")).and_then(|()| std::fs::rename(&part, &target).map_err(|e| e.to_string())) {
+        if let Err(why) = safe::patiently(|| safe::copy_whole(&p.saves, &part.join("saves"))).and_then(|()| safe::rename(&part, &target)) {
             let _ = std::fs::remove_dir_all(&part);
             return Err(format!("Saves backup failed, the game was not started / La copia de seguridad de tus partidas falló, el juego no se inició: {why}"));
         }
-        let mut all: Vec<PathBuf> = subdirs(&root).into_iter().filter(|d| !name_of(d).ends_with(".part")).collect();
-        all.sort_by_key(|d| std::cmp::Reverse(name_of(d)));
-        for old in all.iter().skip(VERSION_BACKUPS_KEPT) {
-            let _ = std::fs::remove_dir_all(old);
+        safe::sweep(&root);
+        let at = |d: &Path| name_of(d).split('-').next().and_then(|s| s.parse().ok()).unwrap_or(0);
+        let others = subdirs(&root).into_iter().filter(|d| *d != target && !name_of(d).ends_with(".part")).map(|d| (at(&d), d)).map(|(at, d)| (d, at)).collect();
+        for old in safe::too_old(others, now, VERSION_BACKUPS_KEPT) {
+            let _ = safe::take_away(&old);
         }
         std::fs::write(&done, now.to_string()).map_err(|e| e.to_string())?;
         made = Some(target);
     }
     Ok(made)
 }
+
+/// Of the year 9999: a name with a larger number is of nobody's clock.
+const LAST_SECOND: u64 = 253_402_300_799;
 
 fn copies(p: &Places) -> Vec<Copy> {
     let mut out: Vec<Copy> = subdirs(&p.library)
@@ -252,10 +290,12 @@ fn copies(p: &Places) -> Vec<Copy> {
                 .split('-')
                 .nth(1)
                 .and_then(|s| s.parse().ok())
-                .unwrap_or(0);
+                .unwrap_or(0)
+                .min(LAST_SECOND);
             Copy {
                 name: std::fs::read_to_string(d.join("name.txt")).unwrap_or_else(|_| id.clone()),
-                automatic: id.starts_with(AUTOMATIC),
+                kind: kind_of(&id),
+                automatic: !id.starts_with(OWN),
                 created,
                 slots: containers(&d.join("saves"))
                     .iter()
@@ -265,7 +305,8 @@ fn copies(p: &Places) -> Vec<Copy> {
             }
         })
         .collect();
-    out.sort_by(|a, b| b.created.cmp(&a.created).then_with(|| b.id.cmp(&a.id)));
+    // Those of one second by their count, where `-10` comes after `-9`.
+    out.sort_by(|a, b| b.created.cmp(&a.created).then_with(|| (b.id.len(), &b.id).cmp(&(a.id.len(), &a.id))));
     out
 }
 
@@ -288,6 +329,7 @@ pub fn list(p: &Places) -> Saves {
     Saves {
         slots,
         copies: copies(p),
+        failed: played::failed(p),
     }
 }
 
@@ -300,8 +342,26 @@ fn remove_containers(p: &Places, which: impl Fn(&str) -> bool) -> Result<usize, 
     Ok(gone)
 }
 
+/// One change the player asks for, with the game closed. `in_use` is asked again once the saves are held: the game may
+/// have been started from another window meanwhile.
+pub fn change(p: &Places, what: &str, id: &str, in_use: &dyn Fn() -> bool) -> Result<(), String> {
+    let _held = hold(p)?;
+    if in_use() {
+        return Err("running".into());
+    }
+    match what {
+        "keep" => keep(p, id, false).and_then(|k| k.map(drop).ok_or_else(|| "no_saves".into())),
+        "delete_slot" => delete_slot(p, id),
+        "start_over" => start_over(p),
+        "restore" => restore(p, id),
+        "delete_copy" => delete_copy(p, id),
+        "import" => import(p, Path::new(id)).map(drop),
+        _ => Err("unknown".into()),
+    }
+}
+
 /// Takes one saved game away (a copy of all of them is kept first).
-pub fn delete_slot(p: &Places, id: &str) -> Result<(), String> {
+fn delete_slot(p: &Places, id: &str) -> Result<(), String> {
     if slot_name(id).is_none() || !containers(&p.saves).iter().any(|c| name_of(c) == id) {
         return Err("that saved game is not there".into());
     }
@@ -310,15 +370,16 @@ pub fn delete_slot(p: &Places, id: &str) -> Result<(), String> {
 }
 
 /// The next start begins the story from zero (a copy is kept first; the game's settings stay).
-pub fn start_over(p: &Places) -> Result<(), String> {
+fn start_over(p: &Places) -> Result<(), String> {
     keep(p, "Before starting from zero", true)?;
     remove_containers(p, story).map(drop)
 }
 
 /// Plays a copy of the library: the current saves are kept first, then replaced.
-pub fn restore(p: &Places, id: &str) -> Result<(), String> {
+fn restore(p: &Places, id: &str) -> Result<(), String> {
     let from = p.library.join(id).join("saves");
-    if !valid_copy(id) || !plain_dir(&from) {
+    // One with nothing in it is no copy of the launcher's: it was emptied since.
+    if !valid_copy(id) || !plain_dir(&from) || containers(&from).is_empty() {
         return Err("that copy is not there".into());
     }
     // Complete beside the saves before they are swapped.
@@ -331,33 +392,29 @@ pub fn restore(p: &Places, id: &str) -> Result<(), String> {
             std::fs::remove_dir_all(left).map_err(|e| e.to_string())?;
         }
     }
-    if let Err(why) = copy_tree(&from, &next) {
-        let _ = std::fs::remove_dir_all(&next);
-        return Err(why);
-    }
-    // After `next` is made: keeping this one may push the oldest automatic copy out.
-    keep(p, "Before choosing another saved game", true)?;
-    let had = p.saves.exists();
-    if had {
-        std::fs::rename(&p.saves, &before).map_err(|e| e.to_string())?;
-    }
-    if let Err(e) = std::fs::rename(&next, &p.saves) {
+    let swap = || {
+        safe::patiently(|| safe::copy_whole(&from, &next))?;
+        // After `next` is made: keeping this one may push the oldest automatic copy out.
+        keep(p, "Before choosing another saved game", true)?;
+        let had = p.saves.exists();
         if had {
-            let _ = std::fs::rename(&before, &p.saves);
+            safe::rename(&p.saves, &before)?;
         }
-        return Err(e.to_string());
-    }
-    let _ = std::fs::remove_dir_all(&before);
-    Ok(())
+        // Should this fail too, the next change or start finds them set aside (`safe::hold`).
+        safe::rename(&next, &p.saves).inspect_err(|_| if had { let _ = safe::rename(&before, &p.saves); })
+    };
+    let done = swap();
+    let _ = std::fs::remove_dir_all(if done.is_ok() { &before } else { &next });
+    done
 }
 
 /// Deletes a copy of the library for good (the player confirmed it in the page).
-pub fn delete_copy(p: &Places, id: &str) -> Result<(), String> {
+fn delete_copy(p: &Places, id: &str) -> Result<(), String> {
     let dir = p.library.join(id);
     if !valid_copy(id) || !plain_dir(&dir) {
         return Err("that copy is not there".into());
     }
-    std::fs::remove_dir_all(dir).map_err(|e| e.to_string())
+    safe::take_away(&dir)
 }
 
 /// Where the containers go when an import brings them loose: the runtime's own user and service.
@@ -510,7 +567,7 @@ fn import_dir(p: &Places, dir: &Path, name: &str) -> Result<String, String> {
 /// Brings saved games from outside (a folder or a `.zip`, from another PC or a friend) into the
 /// library as a new copy of the player's own; the saves of the game are not touched until the
 /// player chooses that copy. The copy's id.
-pub fn import(p: &Places, from: &Path) -> Result<String, String> {
+fn import(p: &Places, from: &Path) -> Result<String, String> {
     let label: String = from
         .file_stem()
         .map(|n| n.to_string_lossy().into_owned())
@@ -546,6 +603,9 @@ pub fn import(p: &Places, from: &Path) -> Result<String, String> {
     let _ = std::fs::remove_dir_all(&unpacked);
     out
 }
+
+#[cfg(test)]
+mod harm;
 
 #[cfg(test)]
 mod tests {

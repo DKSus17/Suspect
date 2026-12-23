@@ -5,7 +5,7 @@ use suspect_ingame_ui::settings::value;
 use suspect_ingame_ui::{HostError, SettingId, When as Takes};
 
 use super::super::{Opt, State, file, store};
-use super::{Link, apply, boot_from, fixed, kept_text, link, persist, upscaler_index};
+use super::{Link, apply, boot_from, fixed, kept_text, link, persist, timing, upscaler_index};
 
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("suspect-overlay-host-{}-{name}", std::process::id()));
@@ -432,13 +432,13 @@ fn dlss_auto_and_all_four_presets_round_trip_through_menu_style() {
 
     for (i, preset) in ["j", "k", "l", "m"].into_iter().enumerate() {
         let v = i as u16 + 1;
-        assert_eq!(change(&mut s, id, v), Ok(Takes::Reset));
+        assert_eq!(change(&mut s, id, v), Ok(Takes::Start), "with no frame reset hook nothing takes it in this run");
         let menu_file = kept(&path, "menu_style.ini");
         assert!(menu_file.lines().any(|l| l.trim() == format!("dlss_preset = {preset}")), "{menu_file}");
         assert_eq!(boot_from(&fresh(path.clone())).known(id), Some(v));
     }
 
-    assert_eq!(change(&mut s, id, 0), Ok(Takes::Reset));
+    assert_eq!((change(&mut s, id, 0), timing(&s, id)), (Ok(Takes::Start), Takes::Start));
     assert!(!kept(&path, "menu_style.ini").contains("dlss_preset"));
     assert_eq!(boot_from(&fresh(path.clone())).label(id), "Auto");
 
@@ -691,7 +691,7 @@ fn v070_2560x1080_preset_m_dlss_rr_paper_white_and_unified_unlock_semantics() {
     // 3. DLSS Preset M stays explicit in both saved and override values.
     let path = scratch("v070-preset-m").join("settings.ini");
     let mut s = fresh(path.clone());
-    assert_eq!(change(&mut s, SettingId::DlssPreset, 4), Ok(Takes::Reset));
+    assert_eq!(change(&mut s, SettingId::DlssPreset, 4), Ok(Takes::Start));
     assert_eq!(kept_text("dlss_preset", Some(Some("m".to_owned())), None).as_deref(), Some("m"));
     assert_eq!(kept_text("dlss_preset", None, Some("m".to_owned())).as_deref(), Some("m"));
     assert_eq!(boot_from(&s).label(SettingId::DlssPreset), "Preset M");

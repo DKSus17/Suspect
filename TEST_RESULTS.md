@@ -1,4 +1,4 @@
-**Windows v2.0.1** · [Setup](docs/v2.0.1/release/README.txt) · [Changes](docs/v2.0.1/release/notes.md) · [Español](docs/v2.0.1/release/notas.md)
+**Windows v2.1.0** · [Setup](docs/v2.1.0/release/README.txt) · [Changes](docs/v2.1.0/release/notes.md) · [Español](docs/v2.1.0/release/notas.md)
 
 ## v2.0.1 startup checks
 

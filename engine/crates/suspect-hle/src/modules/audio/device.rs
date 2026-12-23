@@ -215,6 +215,18 @@ fn ole(name: &[u8]) -> usize {
     }
 }
 
+/// Hooks the class of the title's `IMMDevice`, as [`probe`] does that of the default output at the start.
+pub(super) fn watch(device: Obj) {
+    if !device.is_null() && !spatial::install(device) {
+        tracing::warn!("audio spatial output: diagnostics hook unavailable");
+    }
+}
+
+#[cfg(test)]
+pub(super) fn forget() {
+    spatial::forget();
+}
+
 /// Discover vtables in a separate COM apartment, once.
 pub(super) fn install() {
     static ONCE: std::sync::Once = std::sync::Once::new();

@@ -8,6 +8,7 @@ use suspect_ingame_ui::{
     AchievementFilter, AchievementRowView, AchievementSettingsView, AchievementToastPosition, AchievementToastsMode, AchievementsSnapshot,
     IdSet, OverlayHost, PipelineBase, SettingId, Settings, When,
 };
+use suspect_settings_core::offered;
 use suspect_settings_core::own::OWN;
 use suspect_settings_core::presets;
 use suspect_settings_core::registry::When as OwnWhen;
@@ -60,6 +61,8 @@ pub(super) struct Held {
     pub(super) output: (u32, u32),
 }
 
+/// The latency's choice that is frame warp.
+pub(super) const WARP: u16 = 3;
 const VOLUME_STEPS: u16 = 11;
 const FILTERS: [AchievementFilter; 3] = AchievementFilter::ALL;
 const TOASTS: [AchievementToastsMode; 3] = [AchievementToastsMode::Auto, AchievementToastsMode::On, AchievementToastsMode::Off];
@@ -265,10 +268,11 @@ impl Held {
         if nobodys { usual } else { self.value(row) }
     }
 
-    /// The value a row runs with, where it waits for the next start.
+    /// The value a row runs with: this start's where a change waits for the next one.
     pub(super) fn running(&self, row: Row) -> Option<u16> {
         match row {
             Row::Engine(id) => self.running.applied().known(id),
+            Row::Own(i) if OWN[i].when == OwnWhen::Live => self.value(row),
             Row::Own(i) => words::own_words(&OWN[i]).iter().position(|word| *word == self.own_running[i]).and_then(|i| u16::try_from(i).ok()),
             _ => self.value(row),
         }
@@ -283,9 +287,19 @@ impl Held {
         }
     }
 
-    /// The choices of a row in the order the player goes through them. A list of figures the table does not have in
-    /// order is put in it, and the places for saved presets without one are left out.
+    /// The choices of a row in the order the player goes through them, without the words that are not offered
+    /// ([`offered`]) unless one of them is what the row has now.
     pub(super) fn choices(&self, row: Row) -> Vec<u16> {
+        let mut list = self.every_choice(row);
+        if let Some((section, key)) = saved::place(row) {
+            list.retain(|&v| saved::word(row, v).is_none_or(|word| offered::word(section, key, word)) || self.has(row, v));
+        }
+        list
+    }
+
+    /// A list of figures the table does not have in order is put in it, and the places for saved presets without one
+    /// are left out.
+    fn every_choice(&self, row: Row) -> Vec<u16> {
         let all = |n: usize| (0..u16::try_from(n).unwrap_or(u16::MAX)).collect::<Vec<u16>>();
         match row {
             Row::Engine(SettingId::GraphicsPreset) => {
@@ -381,6 +395,21 @@ impl Held {
             Row::Own(i) if own::locked(OWN[i].key) => Some(Lock::Variable(OWN[i].env.unwrap_or_default())),
             _ => None,
         }
+    }
+
+    /// What keeps `row` from `v`: its own lock, or that of another option the engine would have to change with it, for
+    /// it refuses both then.
+    pub(super) fn lock_for(&self, row: Row, v: u16) -> Option<Lock> {
+        use SettingId::{FrameWarp, Reflex, RrRaw, RtQuality, Upscaler};
+        let now = |id: SettingId| self.engine.known(id);
+        let changes = |id: SettingId, it_does: bool| self.lock(Row::Engine(id)).filter(|_| it_does);
+        self.lock(row).or_else(|| match row {
+            Row::Engine(RrRaw) if v == value::ON => {
+                changes(Upscaler, now(Upscaler) != Some(value::UPSCALER_DLSS_RR)).or_else(|| changes(RtQuality, now(RtQuality) == Some(value::RT_STOCK)))
+            }
+            Row::Engine(Reflex) => changes(FrameWarp, (v == WARP) != (now(FrameWarp) == Some(value::ON))),
+            _ => None,
+        })
     }
 
     /// When choosing `v` for `row` would be in force.

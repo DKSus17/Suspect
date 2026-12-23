@@ -57,7 +57,7 @@ use super::catalog::{Catalog, ContainerBytes};
 use super::host::GraphicsState;
 use super::make::{PipelineKey, ShaderKey};
 
-const FILE: &str = "created-pipelines.bin";
+pub(super) const FILE: &str = "created-pipelines.bin";
 const TAG: &[u8; 8] = b"VICPSOS1";
 /// The containers of the listed creations' shaders, each behind its length.
 const SHADERS_FILE: &str = "created-shaders.bin";
@@ -689,6 +689,11 @@ impl<'a> ListedShaders<'a> {
     }
 }
 
+/// Whether a run ever listed a creation in `dir`: a player's cache, against an empty folder.
+pub(super) fn listed_in(dir: &Path) -> bool {
+    std::fs::metadata(dir.join(FILE)).is_ok_and(|m| m.len() > TAG.len() as u64)
+}
+
 /// The keys of the pipelines a draw of some run asked a quad mask variant
 /// of.
 pub(crate) fn quads() -> HashSet<String> {
@@ -967,6 +972,10 @@ mod registration_tests;
 #[cfg(test)]
 #[path = "created/retry_tests.rs"]
 mod retry_tests;
+
+#[cfg(test)]
+#[path = "created/seed_tests.rs"]
+mod seed_tests;
 
 #[cfg(test)]
 mod tests {

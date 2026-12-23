@@ -3,7 +3,7 @@
 // for the backend. Query: ?lang=en, ?new (nothing set up), ?bad (last session crashed), ?files (?somefiles: three missing), ?updates,
 // ?card=20|30|40|50 (or ?rtx50), ?nr (the DLSS 5 model there), ?uw (a 21:9 screen), ?dlc (an add-on package found),
 // ?mfg / ?mfggone (an MFG Unlocker chosen / moved away), ?nohags, ?nofsr; ?later: an engine with suspect.toml, with
-// ?rich and ?running (mock.js). Its options come from `options.json`, beside this file, which
+// ?rich, ?running and ?shaders=none|partly (mock.js). Its options come from `options.json`, beside this file, which
 // `cargo test -- --ignored the_options_for_the_preview` writes.
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';

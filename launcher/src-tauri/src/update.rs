@@ -191,7 +191,7 @@ fn redirect_allowed(previous: &[reqwest::Url], next: &reqwest::Url) -> bool {
         if let Some((tag, asset)) = next.as_str().strip_prefix(RELEASES).and_then(|v| v.split_once('/')) {
             return !tag.is_empty() && !tag.starts_with('.') && asset == name && own_address(next.as_str(), RELEASES);
         }
-    } else if !own_address(url, RELEASES) && !matches!(url, crate::community::packages::VISE | crate::community::packages::EMOTES | crate::community::packages::RADIO) {
+    } else if !own_address(url, RELEASES) && !matches!(url, crate::community::packages::VISE | crate::community::packages::EMOTES | crate::community::packages::RADIO | crate::community::kerosene::URL) {
         return false;
     }
     matches!(next.host_str(), Some("release-assets.githubusercontent.com" | "objects.githubusercontent.com"))
@@ -568,12 +568,13 @@ fn unpack(zip: &Path, to: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Deletes a version's own folder (the caches and saved games are elsewhere).
+/// Deletes a version's own folder (the caches and saved games are elsewhere, and what the player has in Kerosene is kept).
 pub fn remove_engine(home: &Home, tag: &str) -> Result<(), String> {
     let dir = home.versions().join(tag);
     if !engine::tag_ok(tag) || !std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
         return Err("tag".into());
     }
+    crate::community::kerosene::keep(home, &dir, tag)?;
     std::fs::remove_dir_all(dir).map_err(|e| e.to_string())
 }
 
@@ -668,6 +669,11 @@ mod tests {
             assert!(!redirect_allowed(std::slice::from_ref(&latest), &url(other)));
         }
         assert!(!redirect_allowed(&[latest, tagged, cdn.clone()], &cdn));
+        // The mods of others go from their one address to that same place, and to no other.
+        let mod_of = url(crate::community::kerosene::URL);
+        assert!(redirect_allowed(std::slice::from_ref(&mod_of), &cdn));
+        assert!(!redirect_allowed(std::slice::from_ref(&mod_of), &url("https://kerosene.gg/Kerosene.zip")));
+        assert!(!redirect_allowed(&[url(&crate::community::kerosene::URL.replace("0.14.0", "0.14.5"))], &cdn));
     }
 
     #[test]
@@ -709,6 +715,26 @@ mod tests {
         assert!(offered(&m, Some(&last), Some(&own)).is_none());
     }
 
+    /// What the players have when 2.1.0 comes out: 2.0.1, or its beta added by hand. Both go on to it, launcher and
+    /// engine, and nobody who has it goes back to the beta.
+    #[test]
+    fn a_finished_version_follows_its_beta_and_the_one_before() {
+        let has = |version: &str| Installed { version: version.into(), settings: dialect::TOML.into(), ..Default::default() };
+        let mut m = manifest();
+        m.engines = vec![release("v2.1.0")];
+        for (version, own) in [("2.0.1", "v2.0.1"), ("2.1.0-beta", "v2.1.0-beta"), ("2.1.0-beta", "v2.0.1"), ("2.0.1", "v2.1.0")] {
+            let tag = offered(&m, Some(&has(version)), Some(&release(own))).map(|r| r.tag.as_str());
+            assert_eq!(tag, Some("v2.1.0"), "{version} with the launcher of {own}");
+            // The launcher asks the same of its own number.
+            assert!(engine::version_key("2.1.0") > engine::version_key(version), "{version}");
+        }
+        assert!(offered(&m, Some(&has("2.1.0")), Some(&release("v2.1.0"))).is_none());
+        for older in ["v2.1.0-beta", "v2.0.1"] {
+            m.engines = vec![release(older)];
+            assert!(offered(&m, Some(&has("2.1.0")), Some(&release("v2.1.0"))).is_none(), "{older}");
+            assert!(offered(&m, None, Some(&release("v2.1.0"))).is_none(), "{older}, and no engine yet");
+        }
+    }
     /// `mantenimiento/preparar_github.py` signs and checks the list of a release here, so that what a player's
     /// launcher will say of it is known before it is published. The key's 32 bytes come by the standard input
     /// and are never written or said.
@@ -798,6 +824,25 @@ mod tests {
         assert_eq!(resumes(404, 0, None, 1000), Err("server:404".into()));
     }
 
+    /// What a download is once it is whole, without asking the network for anything.
+    #[test]
+    fn a_whole_download_is_kept_only_when_it_is_the_one_asked_for() {
+        let s = Scratch::new("download");
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let r = Release { url: "http://127.0.0.1/x.zip".into(), size: 4, sha256: hex::encode(Sha256::digest(b"good")), ..Default::default() };
+        let done = s.0.downloads().join(format!("{}.bin", r.sha256));
+        let part = done.with_extension("part");
+        std::fs::create_dir_all(s.0.downloads()).unwrap();
+        std::fs::write(&part, b"evil").unwrap();
+        assert_eq!(runtime.block_on(download_blob(&s.0, &r, &|_, _| {})), Err("download_wrong".into()));
+        assert!(!part.exists() && !done.exists());
+        std::fs::write(&part, b"good").unwrap();
+        assert_eq!(runtime.block_on(download_blob(&s.0, &r, &|_, _| {})), Ok(done.clone()));
+        // One that was changed after it was kept is not taken for it, whatever the download beside it is.
+        std::fs::write(&done, b"evil").unwrap();
+        std::fs::write(&part, b"bad!").unwrap();
+        assert_eq!(runtime.block_on(download_blob(&s.0, &r, &|_, _| {})), Err("download_wrong".into()));
+    }
     fn package(path: &Path, entries: &[(&str, &[u8])]) {
         let mut z = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
         for (name, bytes) in entries {

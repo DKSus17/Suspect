@@ -56,6 +56,22 @@ fn item(name: &str) -> &'static Item {
 fn matches_file(root: &Path, rel: &str) -> bool {
     read(root, rel).is_ok_and(|b| b.as_deref() == Some(item(rel).bytes))
 }
+/// The bridge that loads the plugins made for ViceHook. VISE goes in without it: a mod that needs it brings it.
+pub const BRIDGE: &str = "ViceHook.dll";
+pub fn bridge() -> &'static [u8] {
+    item(BRIDGE).bytes
+}
+/// Whether VISE has a file of this name.
+pub fn has(name: &str) -> bool {
+    FILES.iter().any(|f| f.name.eq_ignore_ascii_case(name))
+}
+/// `None` when the engine's folder has none; whether it is this one when it has.
+pub fn bridge_there(root: &Path) -> Option<bool> {
+    match read(root, BRIDGE) {
+        Ok(None) => None,
+        there => Some(there.is_ok_and(|b| b.as_deref() == Some(item(BRIDGE).bytes))),
+    }
+}
 pub fn ready(root: &Path) -> bool {
     [
         MARK,
@@ -305,6 +321,20 @@ mod tests {
             b"somebody's"
         );
         assert!(!as_published("plugins/vise-menu.asi", b"somebody's"));
+        fs::remove_dir_all(p).unwrap();
+    }
+    /// A mod that needs the bridge puts it there: another install leaves it, and never takes another one for it.
+    #[test]
+    fn the_bridge_stays_where_a_mod_put_it() {
+        let p = fixture();
+        install(&p).unwrap();
+        assert_eq!(bridge_there(&p), None);
+        fs::write(p.join(BRIDGE), bridge()).unwrap();
+        fs::remove_file(p.join("plugins/vise-luau.asi")).unwrap();
+        install(&p).unwrap();
+        assert_eq!(bridge_there(&p), Some(true));
+        fs::write(p.join(BRIDGE), "another").unwrap();
+        assert_eq!((bridge_there(&p), ready(&p)), (Some(false), true));
         fs::remove_dir_all(p).unwrap();
     }
     #[test]

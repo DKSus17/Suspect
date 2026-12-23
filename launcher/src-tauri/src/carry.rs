@@ -7,6 +7,7 @@
 //! the note of what was brought and what has no equivalent (`launcher\settings-brought.json`).
 
 use crate::home::{self, Config, Home};
+use crate::old_keys;
 use crate::settings::{self, Def};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -31,7 +32,7 @@ pub struct Left {
     pub old: String,
     pub value: String,
     /// "none" (these engines have no such option), "value" (they have it without that value) or "keys" (the
-    /// keyboard and mouse keys, which are set again in F10).
+    /// keyboard and mouse keys, which the player brings or chooses again on the Controls page).
     pub why: String,
 }
 
@@ -43,6 +44,8 @@ pub struct Report {
     pub left: Vec<Left>,
     /// The folder with the copies of the earlier files ("": there was nothing to copy).
     pub copies: String,
+    /// The keys of 1.x were looked at too. Not by the launchers before 2.1.0, which only listed them as left.
+    pub keys: bool,
 }
 
 fn note(home: &Home) -> PathBuf {
@@ -256,8 +259,12 @@ fn earlier_ini(home: &Home) -> String {
 /// The settings a start uses now: the file's, with the earlier choices still to be brought. Writes nothing.
 pub fn document(home: &Home, cfg: &Config) -> Result<UnifiedDoc, String> {
     let mut doc = settings::load(&settings::path(home))?;
-    if report(home).is_none() {
+    let done = report(home);
+    if done.is_none() {
         bring_into(&mut doc, cfg, &earlier_ini(home));
+    }
+    if done.is_none_or(|r| !r.keys) {
+        old_keys::at_first(home, &mut doc);
     }
     own_addons(&mut doc, cfg);
     Ok(doc)
@@ -291,9 +298,6 @@ pub fn settle(home: &Home, cfg: &Config) -> Result<(), String> {
         let ini = earlier_ini(home);
         let mut r = bring_into(&mut doc, cfg, &ini);
         r.at = home::now();
-        if home.data().join("bindings.ini").is_file() {
-            r.left.push(Left { old: "bindings.ini".into(), value: String::new(), why: "keys".into() });
-        }
         r.copies = copies(home)?;
         brought = Some(r);
     }
@@ -306,7 +310,32 @@ pub fn settle(home: &Home, cfg: &Config) -> Result<(), String> {
         // After the file: a start cut between the two brings the same again.
         home::write_atomic(&note(home), serde_json::to_string_pretty(&r).map_err(|e| e.to_string())?.as_bytes())?;
     }
+    // Keys that cannot be written stop no start: they wait for the next time.
+    let _ = bring_keys(home);
     Ok(())
+}
+
+/// The keys and the mouse options of 1.x, once and apart from the rest: the player can undo them, and those who
+/// updated before 2.1.0 get them too.
+fn bring_keys(home: &Home) -> Result<(), String> {
+    let Some(mut r) = report(home).filter(|r| !r.keys) else { return Ok(()) };
+    let (mut put, mut whole) = (Vec::new(), false);
+    settings::edit(home, "keys", |doc| {
+        (put, whole) = old_keys::at_first(home, doc);
+        Ok(())
+    })?;
+    // The mouse's have no row in this window.
+    let shown = put.into_iter().filter(|(_, id, _)| settings::find(id).is_some());
+    r.brought.extend(shown.map(|(old, id, word)| Brought { old: old.into(), value: String::new(), id: id.into(), word }));
+    let file = "bindings.ini";
+    r.left.retain(|l| l.old != file);
+    if whole {
+        r.brought.push(Brought { old: file.into(), value: String::new(), id: settings::PRESET.into(), word: "custom".into() });
+    } else if home.data().join(file).is_file() {
+        r.left.push(Left { old: file.into(), value: String::new(), why: "keys".into() });
+    }
+    r.keys = true;
+    home::write_atomic(&note(home), serde_json::to_string_pretty(&r).map_err(|e| e.to_string())?.as_bytes())
 }
 
 /// Copies of the files the choices are read from (and of a `suspect.toml` that was there), in a folder of their own.
@@ -453,7 +482,10 @@ mod tests {
         assert!(!settings::path(home).exists() && report(home).is_none());
         settle(home, &cfg).unwrap();
         let r = report(home).unwrap();
-        assert!(r.at > 0 && r.left.iter().any(|l| l.old == "bindings.ini" && l.why == "keys"));
+        assert!(r.at > 0 && r.keys && r.left.iter().any(|l| l.old == "bindings.ini" && l.why == "keys"));
+        // Driving with the keyboard was on there without a word, and it is off here.
+        assert_eq!(word(&settings::load(&settings::path(home)).unwrap(), "controls.keyboard_driving"), "on");
+        assert!(r.brought.iter().any(|b| b.id == "controls.keyboard_driving"));
         for name in ["config.json", "settings.ini", "bindings.ini"] {
             assert!(Path::new(&r.copies).join(name).is_file(), "{name}");
         }
@@ -465,6 +497,58 @@ mod tests {
         settle(home, &cfg).unwrap();
         let doc = settings::load(&settings::path(home)).unwrap();
         assert_eq!((word(&doc, "suspect.monitor"), word(&doc, "graphics.vignette")), ("off".into(), "off".into()));
+    }
+
+    /// The keys of 1.x that did not depend on the game: in 2.0 they were only listed as left.
+    #[test]
+    fn who_updated_before_gets_the_keys_once_and_can_undo_them() {
+        let keys = "AutoPadLayout = 0\nInvertY = 1\nMoveUp = W\nMoveDown = S\nMoveLeft = A\nMoveRight = D\nRT = Mouse1\nLT = Mouse2\nA = LAlt\nB = R\nX = Space\nY = F\nLB = Tab\nRB = Q\nLS = Ctrl\nRS = C\nMenu = Esc\nView = V\nDpadUp = Up\nDpadDown = Down\nDpadLeft = Left\nDpadRight = Right\n";
+        let updated = |name: &str, toml: &str| {
+            let s = Scratch::new(name);
+            std::fs::create_dir_all(s.0.data()).unwrap();
+            std::fs::create_dir_all(s.0.launcher()).unwrap();
+            std::fs::write(s.0.data().join("bindings.ini"), keys).unwrap();
+            std::fs::write(settings::path(&s.0), toml).unwrap();
+            std::fs::write(note(&s.0), r#"{"at":5,"brought":[],"left":[{"old":"bindings.ini","value":"","why":"keys"}],"copies":""}"#).unwrap();
+            s
+        };
+        let now = |home: &Home| settings::load(&settings::path(home)).unwrap();
+        let key = |doc: &UnifiedDoc| doc.get(settings::KEYS, "sprint").and_then(UnifiedValue::scalar_text);
+        let s = updated("carry-keys", "[meta]\nschema_version = 1\n[graphics]\nvignette = false\n");
+        assert_eq!(key(&document(&s.0, &Config::default()).unwrap()).as_deref(), Some("LAlt"), "a start knows them before");
+        // Beside a running engine nothing is written, and they wait.
+        let running = settings::using(&settings::path(&s.0));
+        settle(&s.0, &Config::default()).unwrap();
+        assert!(key(&now(&s.0)).is_none() && !report(&s.0).unwrap().keys);
+        drop(running);
+        settle(&s.0, &Config::default()).unwrap();
+        assert_eq!((key(&now(&s.0)).as_deref(), word(&now(&s.0), "controls.preset"), word(&now(&s.0), "graphics.vignette")), (Some("LAlt"), "custom".into(), "off".into()));
+        let r = report(&s.0).unwrap();
+        assert!(r.at == 5 && r.keys && r.left.is_empty() && r.brought.iter().any(|b| b.id == "controls.preset"));
+        settings::undo(&s.0).unwrap();
+        settle(&s.0, &Config::default()).unwrap();
+        assert!(key(&now(&s.0)).is_none() && now(&s.0).get("controls", "invert_y").is_none(), "undone, they do not come again");
+
+        // Who chose keys or options here keeps them.
+        let s = updated("carry-keys-chosen", "[controls]\npreset = \"default\"\nbindings_rev = 2\nkeyboard_driving = false\ninvert_y = false\n[controls.bindings]\nsprint = \"T\"\n");
+        let before = now(&s.0);
+        settle(&s.0, &Config::default()).unwrap();
+        assert_eq!(now(&s.0), before);
+        assert!(report(&s.0).unwrap().keys && document(&s.0, &Config::default()).unwrap() == before);
+    }
+
+    /// Whatever is in the file of keys, the settings open and a start goes on.
+    #[test]
+    fn a_bad_file_of_keys_stops_nothing() {
+        for (at, bytes) in [&b""[..], b"\xFF\xFE\x00", b"A = \nB\n", b"A = Shift\nWhat = 1\n"].into_iter().enumerate() {
+            let s = Scratch::new(&format!("carry-bad-{at}"));
+            std::fs::create_dir_all(s.0.data()).unwrap();
+            std::fs::write(s.0.data().join("bindings.ini"), bytes).unwrap();
+            settle(&s.0, &Config::default()).unwrap();
+            let doc = settings::load(&settings::path(&s.0)).unwrap();
+            assert!(doc.section(settings::KEYS).next().is_none() && doc.get("controls", "preset").is_none(), "{at}");
+            assert_eq!(report(&s.0).unwrap().left.len(), 1, "{at}: the page says so");
+        }
     }
 
     #[test]

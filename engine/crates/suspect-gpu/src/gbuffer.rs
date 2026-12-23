@@ -144,6 +144,7 @@ pub(crate) fn targets_bound(formats: &[u32; 9], slots: &[usize; 8], depth: usize
         }
     }
     keep(&mut all, seen);
+    publish(&all);
 }
 
 fn area(size: [u32; 2]) -> u64 {
@@ -177,6 +178,7 @@ pub(crate) fn clear() {
         target.store(0, Relaxed);
     }
     seen.clear();
+    publish(&seen);
 }
 
 fn pairs(seen: (usize, usize), dispatch: (usize, usize)) -> bool {
@@ -237,12 +239,38 @@ fn not_own_taken(seen: (usize, usize), dispatch: (usize, usize), size: [u32; 2])
 
 static GUIDE_TARGETS: [AtomicUsize; 3] = [const { AtomicUsize::new(0) }; 3];
 
-/// The guide slot title resource `resource` is bound to in the G-buffer kept, while binds are watched.
+/// The guide targets of every G-buffer in [`SEEN`], for [`guide_slot`] without its lock.
+static KEPT_TARGETS: [[AtomicUsize; 3]; KEPT] = [const { [const { AtomicUsize::new(0) }; 3] }; KEPT];
+
+/// Shows [`guide_slot`] the G-buffers kept. Called with [`SEEN`] locked.
+fn publish(all: &[Seen]) {
+    for (at, targets) in KEPT_TARGETS.iter().enumerate() {
+        let slots = all.get(at).map_or([0; 3], |seen| seen.slots);
+        for (target, resource) in targets.iter().zip(slots) {
+            target.store(resource, Relaxed);
+        }
+    }
+}
+
+/// Guides of another G-buffer than the last one bound that [`guide_slot`] knew.
+static OTHER_PASS_GUIDES: AtomicU64 = AtomicU64::new(0);
+
+/// The guide slot title resource `resource` is bound to in a G-buffer kept, while binds are watched. Any of them, not
+/// only the last one bound: with a mirror or door glass on screen the title fills a second G-buffer, and the scene's
+/// guides are still read this frame. (After larp-more-better's issue 424, by LionelDerBoven.)
 pub(crate) fn guide_slot(resource: usize) -> Option<usize> {
     if resource == 0 || !watching() {
         return None;
     }
-    GUIDE_TARGETS.iter().position(|target| target.load(Relaxed) == resource)
+    let slot_in = |targets: &[AtomicUsize; 3]| targets.iter().position(|target| target.load(Relaxed) == resource);
+    slot_in(&GUIDE_TARGETS).or_else(|| {
+        let slot = KEPT_TARGETS.iter().find_map(slot_in)?;
+        let known = OTHER_PASS_GUIDES.fetch_add(1, Relaxed) + 1;
+        if known.is_power_of_two() {
+            tracing::info!(slot, known, "DLSS Ray Reconstruction: a guide of another G-buffer pass than the last one bound is kept");
+        }
+        Some(slot)
+    })
 }
 
 /// Whether a title entry taking a guide target to the undefined layout keeps the host layout: no discard flag
@@ -504,6 +532,33 @@ mod tests {
         keep(&mut all, pass(100, [2560, 1440], 0x1000));
         assert_eq!(all.len(), KEPT);
         assert_eq!(all.iter().filter(|s| s.vectors == 0x1000).count(), 1);
+    }
+
+    #[test]
+    fn the_scenes_guides_stay_guides_while_a_mirrors_gbuffer_is_the_last_bound() {
+        let _watch = WATCH_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        clear();
+        watch(true);
+        let (scene, mirror) = (pass(100, [2560, 1440], 0x1000), pass(100, [2560, 1440], 0x2000));
+        let mut all = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+        keep(&mut all, scene);
+        keep(&mut all, mirror);
+        publish(&all);
+        drop(all);
+        // The mirror's is the last one bound.
+        for (target, resource) in GUIDE_TARGETS.iter().zip([0x2001, 0x2002, 0x2003]) {
+            target.store(resource, Relaxed);
+        }
+        assert_eq!([0x2001, 0x2002, 0x2003].map(guide_slot), [Some(0), Some(1), Some(2)]);
+        assert_eq!([0x1001, 0x1002, 0x1003].map(guide_slot), [Some(0), Some(1), Some(2)]);
+        // Neither the vectors nor the depth is a guide, nor anything unknown.
+        assert_eq!([0x1000, 0x1004, 0x3001, 0].map(guide_slot), [None; 4]);
+        watch(false);
+        assert_eq!(guide_slot(0x1001), None);
+        watch(true);
+        clear();
+        assert_eq!([0x1001, 0x2001].map(guide_slot), [None; 2]);
+        watch(false);
     }
 
     #[test]

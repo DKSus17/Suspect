@@ -369,6 +369,43 @@ pub fn resolve_pipeline_intent(
     intent
 }
 
+/// The part of the card's memory a program may use (its budget, in bytes) under which the engine makes the game's
+/// passing textures share it (`suspect-gpu` `cardmem`): on Windows, and under Wine. A card of 10 GB has a budget of
+/// about 9.
+pub const SHARE_UNDER: u64 = 10 << 30;
+pub const SHARE_UNDER_WINE: u64 = 16 << 30;
+
+/// The least budget with which the raw reflections (`graphics.rr_raw`) run beside textures that share memory: their own
+/// get memory apart (`suspect-gpu` `rrraw::own`). Cards of 8 GB have some 6.7 to 7.1 GiB, those of 6 GB less than this.
+pub const RAW_BESIDE_SHARED: u64 = 6 << 30;
+
+/// Whether they run there where `SUSPECT_RR_RAW_SHARED_POOL` says nothing. **This line turns it on for everyone**, in
+/// the engine and in what is said beforehand: to be `true` once the game was seen right with that variable at `1`, not
+/// before. `false`: a card that shares has them off, as in 2.0.1.
+pub const RAW_BESIDE_SHARED_ON: bool = false;
+
+/// Whether the engine may leave the raw reflections off for want of memory with this budget; `false` for one that is
+/// not known. `shares` is what `SUSPECT_ALIAS_SHARE` says of the sharing, which goes before the budget, and `beside` what
+/// `SUSPECT_RR_RAW_SHARED_POOL` says of running beside it, which goes before [`RAW_BESIDE_SHARED_ON`]. All that a
+/// launcher says beforehand follows from this line. The engine also leaves them off at very large render sizes, which
+/// is not said here; what really became of them it says in its own menu (`suspect-gpu` `rrraw::state::standing`).
+pub const fn raw_reflections_may_not_fit(budget_mib: u64, shares: Option<bool>, beside: Option<bool>, wine: bool) -> bool {
+    let beside = match beside {
+        Some(beside) => beside,
+        None => RAW_BESIDE_SHARED_ON,
+    };
+    raw_may_not_fit(beside, budget_mib, shares, wine)
+}
+
+const fn raw_may_not_fit(beside: bool, budget_mib: u64, shares: Option<bool>, wine: bool) -> bool {
+    let budget = budget_mib << 20;
+    let shares = match shares {
+        Some(shares) => shares,
+        None => budget != 0 && budget < if wine { SHARE_UNDER_WINE } else { SHARE_UNDER },
+    };
+    shares && !(beside && budget >= RAW_BESIDE_SHARED)
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct SystemCaps {
     pub gpu_vendor: GpuVendor,
@@ -595,7 +632,7 @@ pub fn caps_from_facts(facts: &RawSystemFacts) -> SystemCaps {
 }
 
 impl SystemCaps {
-    fn rtx(&self) -> bool {
+    pub(crate) fn rtx(&self) -> bool {
         self.gpu_vendor == GpuVendor::Nvidia
             && matches!(
                 self.nvidia_arch,
@@ -1166,6 +1203,27 @@ mod tests {
         facts.is_windows_11_or_newer = false;
         facts.hags_registry_value = Some(true);
         assert!(caps_from_facts(&facts).hags_enabled);
+    }
+
+    #[test]
+    fn the_raw_reflections_may_be_left_off_where_memory_is_shared() {
+        // `little`: too little for them even where they run beside what is shared.
+        for (budget_mib, native, wine, little) in [
+            (0, false, false, false), (3_300, true, true, true), (6_143, true, true, true), (6_144, true, true, false),
+            (7_250, true, true, false), (9_285, true, true, false), (10_239, true, true, false), (10_240, false, true, false),
+            (15_200, false, true, false), (16_384, false, false, false),
+        ] {
+            for (on_wine, shared) in [(false, native), (true, wine)] {
+                assert_eq!(raw_may_not_fit(false, budget_mib, None, on_wine), shared, "{budget_mib} MiB, Wine {on_wine}");
+                assert_eq!(raw_may_not_fit(true, budget_mib, None, on_wine), little, "{budget_mib} MiB, Wine {on_wine}, beside it");
+                assert_eq!(raw_reflections_may_not_fit(budget_mib, None, None, on_wine), if RAW_BESIDE_SHARED_ON { little } else { shared });
+                for beside in [false, true] {
+                    assert!(!raw_may_not_fit(beside, budget_mib, Some(false), on_wine), "{budget_mib} MiB, and the variable says that nothing is shared");
+                    let short = !beside || budget_mib < 6_144;
+                    assert_eq!(raw_may_not_fit(beside, budget_mib, Some(true), on_wine), short, "{budget_mib} MiB, and the variable says that it is");
+                }
+            }
+        }
     }
 
     #[test]

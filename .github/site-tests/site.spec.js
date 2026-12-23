@@ -382,3 +382,28 @@ test("2.0.1 standalone engine ZIP and release links",async({page})=>{
   await expect(page.locator("#engine-200")).toContainText("Insert");
   await expect(page.locator("#engine-200")).toContainText("Earlier 2.0.0 build");
 });
+
+test("2.1.0 standalone engine ZIP and release links",async({page})=>{
+  const tag="v2.1.0";
+  const engine="VIctory-Suspect-Engine-2.1.0.zip";
+  const release={tag,published:"2026-12-24T00:00:00Z",files:[launcher,engine,"SHA256SUMS.txt","stable.json","stable.json.sig","LEEME.txt","README.txt","VIctory-Suspect-v2.1.0-source.zip","VIctory-Suspect-v2.1.0-licenses.zip"].map(name=>({
+    name,size:1024,sha:"a".repeat(64),url:repo+"/releases/download/"+tag+"/"+name
+  }))};
+  await page.route("**/catalog.json",route=>route.fulfill({json:{
+    releases:[release],updated:release.published,downloads:1,stars:1,reports:[]
+  }}));
+  await open(page);
+  await expect(page.locator("#release-210-links a")).toHaveCount(4);
+  await expect(page.locator(".bundle .file-row")).toHaveCount(9);
+  await expect(page.locator("#stable")).toHaveText("v2.1.0");
+  await expect(page.locator("#caption")).toContainText("v2.0.0");
+  await expect(page.locator("#launcher .choice[data-image^='assets/v2/']")).toHaveCount(7);
+  await expect(page.locator("#windows")).toContainText("30 minutes");
+  await expect(page.locator("#windows")).toContainText("Advanced settings");
+  await expect(page.locator("a[href='https://fluxer.gg/JFDI8D1K']").first()).toHaveAttribute("href","https://fluxer.gg/JFDI8D1K");
+  await expect(page.locator("[data-latest-engine]").first()).toHaveAttribute("href",release.files[1].url);
+  await expect(page.locator("#engine-200 h2")).toContainText("2.1.0");
+  await expect(page.locator("#release-210")).toContainText("may still be there");
+  await expect(page.locator("#engine-200")).toContainText("Insert");
+  await expect(page.locator("#engine-200")).toContainText("Earlier 2.0.0 build");
+});

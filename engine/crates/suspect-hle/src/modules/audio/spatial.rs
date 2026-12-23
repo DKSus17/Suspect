@@ -1,7 +1,8 @@
 //! Windows spatial-audio diagnostics and 5.1 Side->Back channel remap (#275).
 //! On 6-channel Windows 5.1 endpoints configured as Back L/R (`dwChannelMask == 0x3F`,
-//! no Side speakers), Windows Sonic/Spatial Audio discards `AudioObjectType_SideLeft` (0x20)
-//! and `AudioObjectType_SideRight` (0x40) unless relabeled to `BackLeft` (0x80) / `BackRight` (0x100).
+//! no Side speakers), Windows splits `AudioObjectType_SideLeft` (0x20) and `AudioObjectType_SideRight`
+//! (0x40) between the front and the back speakers, so the surrounds are heard from the front too, unless
+//! relabeled to `BackLeft` (0x80) / `BackRight` (0x100). `SUSPECT_AUDIO_51_REMAP=0` leaves them.
 //! Stereo, 5.1-side (0x60F), 7.1 (0x63F), and Atmos/Spatial endpoints are left untouched.
 
 use std::cell::{Cell, RefCell};
@@ -20,6 +21,7 @@ use windows::core::{GUID, Interface};
 
 use super::{E_FAIL, Hook, Obj, release, table};
 use crate::modules::audio::telemetry;
+use crate::speakers::status::{self, Said, Sent};
 
 type Activate =
     unsafe extern "system" fn(Obj, *const GUID, u32, *const PROPVARIANT, *mut Obj) -> i32;
@@ -181,6 +183,14 @@ static ENDPOINT_IS_51_BACK: Mutex<RecentFlags> = RecentFlags::new();
 static STREAM_RATE: Mutex<RecentRates> = RecentRates::new();
 static RELABELED_STREAMS: Mutex<RecentFlags> = RecentFlags::new();
 
+/// The next test's clients and streams may be where another's were.
+#[cfg(test)]
+pub(super) fn forget() {
+    for flags in [&ENDPOINT_IS_51_BACK, &RELABELED_STREAMS] {
+        *flags.lock().unwrap_or_else(|e| e.into_inner()) = RecentFlags { values: [(0, false); 8], next: 0 };
+    }
+}
+
 pub(super) fn install(device: Obj) -> bool {
     // SAFETY: the probe passes its live IMMDevice.
     DEVICE.install(
@@ -286,7 +296,7 @@ struct Format {
     channels: u16,
     bits: u16,
     tag: u16,
-    static_objects: u32,
+    static_mask: u32,
     min_dynamic: u32,
     max_dynamic: u32,
 }
@@ -316,7 +326,7 @@ unsafe fn stream_format(params: *const PROPVARIANT) -> Option<Format> {
             channels: wave.nChannels,
             bits: wave.wBitsPerSample,
             tag: wave.wFormatTag,
-            static_objects: ((*activation).StaticObjectTypeMask.0 as u32).count_ones(),
+            static_mask: (*activation).StaticObjectTypeMask.0 as u32,
             min_dynamic: (*activation).MinDynamicObjectCount,
             max_dynamic: (*activation).MaxDynamicObjectCount,
         })
@@ -395,17 +405,21 @@ unsafe extern "system" fn activate_stream(
             try_build_51_back_params(params, endpoint_is_51_back)
         {
             let relabeled_hr = original(this, &*modified, iid, out);
+            static NOT_RELABELED: Said = Said::new();
             if relabeled_hr >= 0 {
+                NOT_RELABELED.went_well();
                 relabeled = true;
                 mask_remap = Some((orig_mask, new_mask));
                 relabeled_hr
             } else {
-                tracing::warn!(
-                    hresult = format_args!("{:#010x}", relabeled_hr as u32),
-                    orig_mask = format_args!("{orig_mask:#x}"),
-                    new_mask = format_args!("{new_mask:#x}"),
-                    "audio spatial stream: 5.1 Side->Back relabeled activation failed; falling back to original mask"
-                );
+                if NOT_RELABELED.news(relabeled_hr) {
+                    tracing::warn!(
+                        hresult = format_args!("{:#010x}", relabeled_hr as u32),
+                        orig_mask = format_args!("{orig_mask:#x}"),
+                        new_mask = format_args!("{new_mask:#x}"),
+                        "audio spatial stream: 5.1 Side->Back relabeled activation failed; falling back to original mask"
+                    );
+                }
                 original(this, params, iid, out)
             }
         } else {
@@ -446,7 +460,8 @@ unsafe extern "system" fn activate_stream(
                 channels = format.channels,
                 bits = format.bits,
                 format_tag = format.tag,
-                static_objects = format.static_objects,
+                static_objects = format.static_mask.count_ones(),
+                static_mask = format_args!("{:#x}", format.static_mask),
                 min_dynamic = format.min_dynamic,
                 max_dynamic = format.max_dynamic,
                 endpoint_is_51_back,
@@ -456,6 +471,14 @@ unsafe extern "system" fn activate_stream(
                 pcm_observed,
                 "audio spatial stream activated"
             );
+            status::stream(Sent {
+                objects: mask_remap.map_or(format.static_mask, |(_, to)| to as u32),
+                dynamic: format.max_dynamic,
+                relabeled,
+                own_mix: false,
+            });
+        } else if hr < 0 && is_render_stream {
+            status::refused(hr);
         }
         hr
     }

@@ -2525,6 +2525,8 @@ pub(crate) fn fail(what: std::fmt::Arguments) -> ! {
         tracing::error!("device removal: the process ends in 6 s, after vkd3d-proton's fault report (VKD3D_CONFIG={config})");
         std::thread::sleep(std::time::Duration::from_secs(6));
     }
+    #[cfg(test)]
+    eprintln!("D3D12 test failure: {text}");
     match ON_FAILURE.get() {
         Some(report) => report(&text),
         None => std::process::abort(),
@@ -2990,12 +2992,38 @@ fn create() -> windows::core::Result<Host> {
     }
 }
 
+/// Unit tests on GPU-less Windows runners explicitly request WARP. Never
+/// redirect hardware probes or any device in a shipping engine.
+#[cfg(test)]
+pub(crate) fn test_adapter() -> Option<windows::core::IUnknown> {
+    if std::env::var_os("SUSPECT_TEST_WARP").as_deref() != Some(std::ffi::OsStr::new("1")) {
+        return None;
+    }
+    // SAFETY: DXGI returns owned interfaces and the factory stays alive for enumeration.
+    unsafe {
+        let factory = CreateDXGIFactory2::<IDXGIFactory4>(DXGI_CREATE_FACTORY_FLAGS(0)).expect("DXGI test factory");
+        Some(factory.EnumWarpAdapter::<IDXGIAdapter1>().expect("Windows CI requires a WARP adapter").into())
+    }
+}
+
 /// Selects the first high-performance hardware D3D12 adapter that supports
 /// enhanced barriers (`#852`), so hybrid-GPU laptops do not stall on an iGPU
 /// that lacks `D3D12_OPTIONS12.EnhancedBarriersSupported`. The card
 /// `SUSPECT_ADAPTER` asks for is tried first ([`crate::adapter`]). Falls back
 /// to the default adapter if `IDXGIFactory6` enumeration yields none.
 unsafe fn create_host_device() -> windows::core::Result<(ID3D12Device, bool)> {
+    #[cfg(test)]
+    if let Some(warp) = test_adapter() {
+        let mut device: Option<ID3D12Device> = None;
+        // SAFETY: retained DXGI adapter and valid output pointer. Require the same features as hardware.
+        unsafe { D3D12CreateDevice(&warp, D3D_FEATURE_LEVEL_12_0, &mut device)? };
+        let device = device.ok_or_else(windows::core::Error::empty)?;
+        let dynamic_depth_bias = enhanced_barriers(&device)?;
+        // SAFETY: live D3D12 device.
+        crate::mfg::set_device_adapter(unsafe { device.GetAdapterLuid() });
+        return Ok((device, dynamic_depth_bias));
+    }
+
     let mut last_err: Option<windows::core::Error> = None;
     if let Ok(factory) = unsafe { CreateDXGIFactory2::<IDXGIFactory6>(DXGI_CREATE_FACTORY_FLAGS(0)) } {
         for (idx, adapter) in (1u32..).zip(crate::adapter::by_performance::<IDXGIAdapter1>(&factory)) {
@@ -7495,6 +7523,50 @@ mod upload_pool_idle_tests {
 fn push_unique_upload(out: &mut Vec<std::sync::Arc<PooledUpload>>, u: &std::sync::Arc<PooledUpload>) {
     if !out.iter().any(|e| std::sync::Arc::ptr_eq(e, u)) {
         out.push(u.clone());
+    }
+}
+
+/// The one copy of [`Host::read_now`]. If the signal behind it or the wait
+/// fails, both resources stay here, with the list and its allocator, until
+/// the fence says the copy has finished: the card may still be at it. No
+/// other read starts meanwhile, so nothing piles up behind it. From VODKA
+/// 2757e8c (harkis123); that a submission can be refused is ours.
+struct ReadNow<T> {
+    sent: u64,
+    /// The texture and the buffer of the copy sent last.
+    pending: Option<(T, T)>,
+}
+
+impl<T> ReadNow<T> {
+    /// The buffer of the copy sent last, once the fence is at `done`.
+    /// `u64::MAX` is a lost device, not an end.
+    fn take_completed(&mut self, done: u64) -> Option<T> {
+        if done == u64::MAX || done < self.sent {
+            return None;
+        }
+        self.pending.take().map(|(_, buffer)| buffer)
+    }
+
+    /// Records a copy, hands it to the card (`send`; an error: the card did
+    /// not get it) and waits for it (`signal_and_wait`). None: it, or the one
+    /// before it, has not finished.
+    fn run<C, E>(
+        &mut self,
+        completed: impl Fn() -> u64,
+        record: impl FnOnce() -> Result<(C, T, T), E>,
+        send: impl FnOnce(C) -> Result<(), E>,
+        signal_and_wait: impl FnOnce(u64) -> Result<(), E>,
+    ) -> Result<Option<T>, E> {
+        if self.pending.is_some() && self.take_completed(completed()).is_none() {
+            return Ok(None);
+        }
+        let (cmd, texture, buffer) = record()?;
+        send(cmd)?;
+        self.sent += 1;
+        self.pending = Some((texture, buffer));
+        signal_and_wait(self.sent)?;
+        // The wake alone does not say that it is this copy that finished.
+        Ok(self.take_completed(completed()))
     }
 }
 
@@ -13351,10 +13423,11 @@ impl Host {
         total: u64,
     ) -> Option<Vec<u8>> {
         struct Own {
-            list: Prelude,
+            /// None: to be made (again).
+            list: Option<Prelude>,
             fence: ID3D12Fence,
             event: HANDLE,
-            sent: u64,
+            copy: ReadNow<ID3D12Resource>,
         }
         // SAFETY: D3D12 objects and an event handle, used under the lock.
         unsafe impl Send for Own {}
@@ -13362,23 +13435,25 @@ impl Host {
         let _zone = suspect_tracy::zone!("mips: a level read back");
         let mut own = OWN.lock().unwrap_or_else(|e| e.into_inner());
         if own.is_none() {
-            let list = self.own_pair()?;
             // SAFETY: plain objects of our own.
             *own = unsafe {
                 let fence: ID3D12Fence = self.device.CreateFence(0, D3D12_FENCE_FLAG_NONE).ok()?;
                 let event = CreateEventW(None, false, false, None).ok()?;
-                Some(Own { list, fence, event, sent: 0 })
+                Some(Own { list: None, fence, event, copy: ReadNow { sent: 0, pending: None } })
             };
         }
         let o = own.as_mut()?;
-        let buffer = self.read_back_buffer(Pool::ReadBack, total)?;
-        o.sent += 1;
-        let ((allocator, list), fence, event, sent) = (&o.list, &o.fence, o.event, o.sent);
-        // SAFETY: the list's last run was waited for under this lock; a live
-        // texture and buffer, footprints inside the buffer, subresources of
-        // the texture; the fence and the event are ours.
+        if o.list.is_none() {
+            o.list = self.own_pair();
+        }
+        let ((allocator, list), fence, event) = (o.list.as_ref()?, &o.fence, o.event);
+        // SAFETY: `ReadNow` lets the list be reset only once its last copy
+        // has finished, and keeps both resources until then; a live texture
+        // and buffer, footprints inside the buffer, subresources of the
+        // texture; the fence and the event are ours.
         let ran = unsafe {
-            (|| -> windows::core::Result<()> {
+            let record = || -> windows::core::Result<_> {
+                let buffer = self.read_back_buffer(Pool::ReadBack, total).ok_or_else(windows::core::Error::empty)?;
                 allocator.Reset()?;
                 list.Reset(allocator, None)?;
                 for (sub, footprint) in parts {
@@ -13395,22 +13470,31 @@ impl Host {
                     list.CopyTextureRegion(&to, 0, 0, 0, &from, None);
                 }
                 list.Close()?;
-                let cmd = list.cast::<ID3D12CommandList>()?;
-                self.with_queue(crate::queues::GRAPHICS, |graphics| -> windows::core::Result<()> {
-                    crate::residency::execute(graphics, &[Some(cmd)])?;
-                    graphics.Signal(fence, sent)
-                })?;
+                Ok((list.cast::<ID3D12CommandList>()?, texture.clone(), buffer))
+            };
+            let send = |cmd| self.with_queue(crate::queues::GRAPHICS, |graphics| crate::residency::execute(graphics, &[Some(cmd)]));
+            o.copy.run(|| fence.GetCompletedValue(), record, send, |sent| {
+                self.with_queue(crate::queues::GRAPHICS, |graphics| graphics.Signal(fence, sent))?;
                 self.card_sent(crate::queues::GRAPHICS);
                 fence.SetEventOnCompletion(sent, event)?;
                 let _waiting = suspect_tracy::zone!("wait: the card (a level read back)");
                 wait_card(event, "a mip level read back");
                 Ok(())
-            })()
+            })
         };
-        if let Err(e) = ran {
-            tracing::warn!(error = %e, "mips: a level could not be read back from the card");
-            return None;
-        }
+        let buffer = match ran {
+            Ok(Some(buffer)) => buffer,
+            Ok(None) => return None,
+            Err(e) => {
+                // A failed Close leaves the list of no use. It may go only
+                // if the card does not have it.
+                if o.copy.pending.is_none() {
+                    o.list = None;
+                }
+                tracing::warn!(error = %e, "mips: a level could not be read back from the card");
+                return None;
+            }
+        };
         let mut data = std::ptr::null_mut();
         let read = D3D12_RANGE { Begin: 0, End: total as usize };
         let written = D3D12_RANGE::default();
@@ -15222,7 +15306,7 @@ impl Host {
     /// submission whose number comes back has finished ([`FINISHED`]); 0 if
     /// it ran and was waited for after all.
     #[inline(never)]
-    fn execute_own(&self, list: &HostList) -> u64 {
+    pub(crate) fn execute_own(&self, list: &HostList) -> u64 {
         late_threads();
         let Some((submitted, sent)) = self.submit(&[list], true, true, crate::queues::GRAPHICS, [0; 2]) else {
             return 0;
@@ -15326,6 +15410,39 @@ impl Host {
             let _ = reaper.flush_ready(std::time::Duration::from_millis(50));
         }
         crate::poolheap::replaced_looked(now, &heaps, &let_go);
+    }
+
+    /// Has the heaps of the replaced layouts of the alias pool let go now,
+    /// and waits for it for `most` at the longest: whether they are gone.
+    /// The flights are settled once; their lists hold what they used until
+    /// [`lander`] has reset them, which nothing else waits for. The slots are
+    /// looked at as a submission does ([`Host::let_replaced_pools_go`]), when
+    /// a look is due. The submission lock is free between the looks. Not from
+    /// inside a submission.
+    #[inline(never)]
+    pub(crate) fn let_replaced_pools_go_first(&self, most: std::time::Duration) -> bool {
+        let began = std::time::Instant::now();
+        let mut settled = false;
+        loop {
+            {
+                let mut submitted = self.submitted.lock().unwrap_or_else(|e| e.into_inner());
+                if !std::mem::replace(&mut settled, true) {
+                    self.settle(&mut submitted, WHY_POOL);
+                }
+                self.let_replaced_pools_go(&mut submitted, now_ms());
+                bury(finished());
+                if let Some(reaper) = completion_reaper() {
+                    let _ = reaper.flush_ready(std::time::Duration::from_millis(5));
+                }
+                if crate::poolheap::replaced_gone() {
+                    return true;
+                }
+            }
+            if began.elapsed() >= most {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
     }
 
     /// [`Host::let_replaced_pools_go`] at time `now`, as a submission then
@@ -20819,14 +20936,14 @@ unsafe extern "system" {
     ) -> i32;
 }
 
-/// Whether we run under Wine (ntdll exports `wine_get_version`).
 /// Whether the initialized host device reports a Unified Memory Architecture,
 /// without initializing D3D12 if it is not yet ready.
 pub(crate) fn is_uma_if_ready() -> bool {
     HOST.get().and_then(Option::as_ref).is_some_and(Host::is_uma)
 }
 
-pub(crate) fn on_wine() -> bool {
+/// Whether we run under Wine (ntdll exports `wine_get_version`).
+pub fn on_wine() -> bool {
     static WINE: OnceLock<bool> = OnceLock::new();
     *WINE.get_or_init(|| {
         use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
@@ -21646,6 +21763,9 @@ struct Presenter {
     /// Dedicated present queue bound to THIS swap chain instance (`None` when
     /// owned by `GRAPHICS` or a Streamline / Skodar / XeSS proxy).
     present_queue: Option<std::sync::Arc<crate::present_queue::PresentQueue>>,
+    /// The queue Streamline's swap chain was made on, where it has one of its own
+    /// ([`crate::present_queue::create_for_streamline`]); it goes after the swap chain.
+    streamline_queue: Option<std::sync::Arc<crate::present_queue::PresentQueue>>,
     width: u32,
     height: u32,
     format: DXGI_FORMAT,
@@ -21657,6 +21777,14 @@ struct Presenter {
     paced: std::collections::VecDeque<u64>,
     hwnd: HWND,
     meter: Meter,
+}
+
+impl Presenter {
+    /// Before the swap chain's buffers or the swap chain go: the presents on Streamline's own queue have run. On the
+    /// graphics queue they are waited for with everything else there.
+    fn streamline_presents_end(&self) -> crate::present_queue::DrainOutcome {
+        self.streamline_queue.as_deref().map_or(crate::present_queue::DrainOutcome::Drained, |own| own.idle())
+    }
 }
 
 /// The profiler's plots (`suspect_tracy`), at each present: the frame's
@@ -23732,7 +23860,9 @@ impl Host {
     fn resize_presenter(&self, p: &mut Presenter, width: u32, height: u32, format: DXGI_FORMAT, frame: u64) -> Option<()> {
         // Presents sent ahead hold back buffers until they have run.
         settle_now(WHY_SYNC);
-        if !drained(crate::dlssfg::before_resize(self, p.present_queue.as_deref(), false), frame, Some((width, height))) {
+        if !drained(crate::dlssfg::before_resize(self, p.present_queue.as_deref(), false), frame, Some((width, height)))
+            || !drained(p.streamline_presents_end(), frame, Some((width, height)))
+        {
             return None;
         }
         crate::slfg::resizing();
@@ -23840,7 +23970,9 @@ impl Host {
             say_window_gone(p.hwnd, frame);
             // As before a resize: nothing of ours still holds a back buffer.
             settle_now(WHY_SYNC);
-            if !drained(crate::dlssfg::before_resize(self, p.present_queue.as_deref(), true), frame, None) {
+            if !drained(crate::dlssfg::before_resize(self, p.present_queue.as_deref(), true), frame, None)
+                || !drained(p.streamline_presents_end(), frame, None)
+            {
                 return None;
             }
             crate::slfg::resizing();
@@ -23866,6 +23998,10 @@ impl Host {
         // Frame generation shows the frame itself, behind the frames it
         // generates before it, unless the frame is read back at once.
         let shots = read_now(frame);
+        // DLSS 5 over the finished picture, where the player chose that place for it (`crate::nr::on_the_picture`): from
+        // here on the frame is the model's picture. Without it, nothing is asked, made or sent.
+        let painted = if crate::nr::on_the_picture() { crate::nr::paint(self, shown, !over.is_empty(), shots.scene) } else { None };
+        let shown = painted.as_deref().unwrap_or(shown);
         let laid: Vec<crate::dlssfg::Over> = over.iter().map(|plane| (plane.0, plane.1)).collect();
         // Streamline's frame generation (`crate::slfg`): the swap chain is
         // its own and generates at our present; suspect's own stays out.
@@ -23875,6 +24011,10 @@ impl Host {
         crate::hdr::refresh_metadata_if_needed(&p.swap_chain);
         if streamline || xefg {
             crate::dlssfg::flush_carried(self, &p.swap_chain);
+        } else if crate::dlssfg::running().is_some() {
+            // Ahead of the generation, as the plain present's list is ahead of its Present: the next frame's lists are
+            // checked against the clock this writes.
+            self.rrraw_present(&mut p.ahead);
         }
         if !streamline
             && !xefg
@@ -23892,6 +24032,8 @@ impl Host {
                 frame,
             )
         {
+            // The first frame that is generated, and Frame Warp without frame generation.
+            self.rrraw_present(&mut p.ahead);
             if crate::mini_pix::active() {
                 let render_wh = crate::dlss::live_sizes().map_or([own.0, own.1], |(r, _)| r);
                 let backend = crate::dlssfg::running().map_or_else(|| "dlssfg".to_owned(), |g| g.name().to_owned());
@@ -23911,6 +24053,35 @@ impl Host {
             return Some(false);
         }
         self.present_plain(p, shown, &over, frame, (whole, shots), (streamline, xefg))
+    }
+
+    /// The raw reflections' work at a present that frame generation shows itself, on a list of its own: the one that
+    /// carries it otherwise ([`Host::present_plain`]) is not made then. Without it their stamps are never read back and
+    /// their slots never given back, so Ray Reconstruction gave way to Super Resolution after eight frames.
+    ///
+    /// After pull request 452 of larp-more-better (spartaque12, GPL-3.0-or-later).
+    pub(crate) fn rrraw_present(&self, ahead: &mut Vec<(HostList, u64)>) {
+        if !crate::rrraw::owes_present() {
+            return;
+        }
+        let finished = FINISHED.load(Ordering::Acquire);
+        let free = ahead.iter().position(|(_, flown)| *flown <= finished).or_else(|| {
+            let list = self.new_list().ok()?;
+            list.close();
+            ahead.push((list, 0));
+            Some(ahead.len() - 1)
+        });
+        let Some((list, flown)) = free.map(|i| &mut ahead[i]) else { return };
+        list.reset();
+        list.mark_work();
+        crate::rrraw::present(list);
+        list.close();
+        *flown = if late() {
+            self.execute_own(list)
+        } else {
+            self.execute(&[list]);
+            0
+        };
     }
 
     #[inline(never)]
@@ -23947,6 +24118,11 @@ impl Host {
             } else {
                 None
             };
+            if let Some(own) = p.streamline_queue.as_deref() {
+                // The list below writes a back buffer and the tags' copies, which the last present may still read. A
+                // refusal is a lost device: on with the frame, as without this queue, to where that is found out.
+                self.with_queue(crate::queues::GRAPHICS, |g| own.before_copy(g));
+            }
             let back = staged.clone().unwrap_or_else(|| buffer.clone());
             // Sent ahead ([`late`]) unless the frame is to be
             // read back at once (a saved or listed frame): then a list of
@@ -24000,6 +24176,13 @@ impl Host {
                 None
             };
             let mvf_present_seq = crate::qa_remote::present_seq().wrapping_add(1);
+            // Intel's generator is told which picture is without the interface. Where that is no plane of its own the
+            // title has drawn it into its picture, and only the copy from before then (`crate::hudless`) is without it.
+            let copied = if xefg { crate::hudless::presented(texture) } else { None };
+            let bare = copied.as_ref().filter(|copy| whole && over.is_empty() && {
+                let of = copy.GetDesc();
+                (of.Width, of.Height, of.Format) == (u64::from(width), height, format)
+            });
             let drawn = !whole || !over.is_empty();
             let mut state = D3D12_RESOURCE_STATE_PRESENT;
             let to = |state: &mut D3D12_RESOURCE_STATES, next: D3D12_RESOURCE_STATES| {
@@ -24010,8 +24193,17 @@ impl Host {
                 to(&mut state, D3D12_RESOURCE_STATE_COPY_DEST);
                 list.CopyResource(&back, texture);
                 if xefg {
-                    if let Some(inputs) = crate::xefg::tag(list, texture, D3D12_RESOURCE_STATE_COPY_SOURCE, [width, height]) {
+                    if let Some(bare) = bare {
+                        list.ResourceBarrier(&[transition(bare, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE)]);
+                        copy.hold(Box::new(bare.clone()));
+                    }
+                    let hudless = bare.map_or(texture, |bare| &**bare);
+                    let without = bare.is_some() || !over.is_empty();
+                    if let Some(inputs) = crate::xefg::tag(list, hudless, D3D12_RESOURCE_STATE_COPY_SOURCE, [width, height], without) {
                         copy.hold(inputs);
+                    }
+                    if let Some(bare) = bare {
+                        list.ResourceBarrier(&[transition(bare, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COPY_DEST)]);
                     }
                 }
             }
@@ -24023,7 +24215,8 @@ impl Host {
                     crate::planes::record(self, list, &back, [width, height], format, texture, format, false);
                     if xefg {
                         to(&mut state, D3D12_RESOURCE_STATE_COPY_SOURCE);
-                        if let Some(inputs) = crate::xefg::tag(list, &back, D3D12_RESOURCE_STATE_COPY_SOURCE, [width, height]) {
+                        let without = !over.is_empty();
+                        if let Some(inputs) = crate::xefg::tag(list, &back, D3D12_RESOURCE_STATE_COPY_SOURCE, [width, height], without) {
                             copy.hold(inputs);
                         }
                         if !over.is_empty() {
@@ -24093,7 +24286,9 @@ impl Host {
                 crate::flicker::marker(self, list, &back, width, height, frame);
             }
             let mvf_ticket = if crate::mv_flicker::enabled() {
-                let mvf_hudless = if crate::hudless::watchdog_peeks(streamline) {
+                let mvf_hudless = if xefg {
+                    copied.clone()
+                } else if crate::hudless::watchdog_peeks(streamline) {
                     crate::hudless::peek_presented(&shown.texture)
                 } else {
                     crate::hudless::presented(&shown.texture)
@@ -24246,6 +24441,15 @@ impl Host {
                         crate::pacing::unpaced!(warn, "presents: skipping Present after failed staging->backbuffer copy on PresentQueue");
                         return held;
                     }
+                } else if let Some(own) = p.streamline_queue.as_deref() {
+                    // Behind the picture and its tags; the title's next frame goes on beside it.
+                    self.with_queue(crate::queues::GRAPHICS, |g| own.behind(g));
+                    let turn = own.present();
+                    suspect_core::flight::note_present_call();
+                    let hr = self.with_present(|| p.swap_chain.Present(sync_interval, flags));
+                    presented(hr);
+                    turn.presented();
+                    hr
                 } else {
                     suspect_core::flight::note_present_call();
                     let hr = self.with_present(|| p.swap_chain.Present(sync_interval, flags));
@@ -24372,15 +24576,27 @@ impl Host {
             // Intel XeSS FG swap chain when SUSPECT_XESS_FG=2..4, else Streamline
             // proxy swap chain, else plain swap chain. Dedicated PresentQueue
             // ownership is recorded strictly on the native swap-chain instance.
+            let mut streamline_queue = None;
             let (swap_chain, present_queue) = if let Some(intel) =
                 crate::xefg::swap_chain(&factory, &self.device, &self.queues[crate::queues::GRAPHICS], hwnd, &desc)
             {
                 (intel, None)
             } else {
+                let graphics = &self.queues[crate::queues::GRAPHICS];
                 let proxied = crate::slfg::swap_chain_factory(&factory).map(|proxy| {
-                    proxy
-                        .CreateSwapChainForHwnd(&self.queues[crate::queues::GRAPHICS], hwnd, &desc, None, None)
-                        .and_then(|s| s.cast::<IDXGISwapChain3>())
+                    let on = |queue: &ID3D12CommandQueue| {
+                        proxy.CreateSwapChainForHwnd(queue, hwnd, &desc, None, None).and_then(|s| s.cast::<IDXGISwapChain3>())
+                    };
+                    if let Some(own) = crate::present_queue::create_for_streamline(&self.device, graphics) {
+                        match on(own.queue()) {
+                            Ok(swap_chain) => {
+                                streamline_queue = Some(own);
+                                return Ok(swap_chain);
+                            }
+                            Err(e) => tracing::warn!(error = %e, "Streamline: no swap chain on a queue of its own; trying the graphics queue"),
+                        }
+                    }
+                    on(graphics)
                 });
                 match proxied {
                     Some(Ok(swap_chain)) => {
@@ -24394,6 +24610,8 @@ impl Host {
                     None => native_swap_chain()?,
                 }
             };
+            // Intel's generator takes the copies too, from its swap chain on.
+            crate::hudless::update_wanted();
             crate::indirect::set_output_size(width, height);
             crate::hdr::apply_swap_chain(&swap_chain, format);
             // DXGI's own Alt+Enter puts the swap chain into its full-screen
@@ -24458,12 +24676,14 @@ impl Host {
                 refresh_den = refresh.map_or(0, |r| r.den),
                 refresh_hz = format_args!("{:.3}", refresh.map_or(0.0, |r| f64::from(r.num) / f64::from(r.den.max(1)))),
                 present_queue = present_queue.is_some(),
+                streamline_queue = streamline_queue.is_some(),
                 "swap chain: presenting to a window"
             );
             self.log_video_memory("right after the swap chain is made");
             Ok(Presenter {
                 swap_chain,
                 present_queue,
+                streamline_queue,
                 width,
                 height,
                 format,
@@ -25739,14 +25959,14 @@ pub fn alt_enter(hwnd: *mut std::ffi::c_void, message: u32, wparam: usize, lpara
         return true;
     }
     if message == WM_APP_BORDERLESS {
-        if WINDOWED.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
+        if !is_borderless(HWND(hwnd)) {
             switch_borderless(HWND(hwnd));
         }
         refocus_if_foreground(HWND(hwnd));
         return true;
     }
     if message == WM_APP_WINDOWED {
-        if WINDOWED.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
+        if is_borderless(HWND(hwnd)) {
             switch_borderless(HWND(hwnd));
         }
         refocus_if_foreground(HWND(hwnd));
@@ -25857,6 +26077,12 @@ struct Windowed {
 unsafe impl Send for Windowed {}
 
 static WINDOWED: Mutex<Option<Windowed>> = Mutex::new(None);
+
+/// Whether [`switch_borderless`] made `hwnd` cover its monitor. [`WINDOWED`]
+/// can still be of a window that is gone, whose place another took (#1325).
+fn is_borderless(hwnd: HWND) -> bool {
+    WINDOWED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|w| w.hwnd == hwnd.0 as usize)
+}
 
 /// What decides whether a borderless window stays a pixel short of its
 /// monitor ([`Borderless::stays_short`]).
@@ -25986,8 +26212,8 @@ mod alt_enter_tests {
     use std::sync::atomic::{AtomicU8, Ordering};
 
     use super::{
-        SHOWN_IN, WA_ACTIVE, WA_INACTIVE, WINDOWED, WINDOWPLACEMENT, WM_ACTIVATE, WM_ACTIVATEAPP, WM_SETFOCUS, Windowed,
-        alt_enter, heal_focus_if_foreground, report_key_switch,
+        SHOWN_IN, WA_ACTIVE, WA_INACTIVE, WINDOWED, WINDOWPLACEMENT, WM_ACTIVATE, WM_ACTIVATEAPP, WM_APP_BORDERLESS,
+        WM_APP_WINDOWED, WM_SETFOCUS, Windowed, alt_enter, heal_focus_if_foreground, report_key_switch,
     };
     use crate::frame::{apply_unfocused_fps, set_window_focused, unfocused_throttled, window_focused};
 
@@ -26125,11 +26351,29 @@ mod alt_enter_tests {
         Windowed { hwnd: 1, style: 0, ex_style: 0, placement: WINDOWPLACEMENT::default(), topmost: false }
     }
 
+    /// The title's first window went while it covered its monitor and another
+    /// took its place (#1325): what is asked of the new one goes by the new one.
+    #[test]
+    fn a_window_that_is_gone_does_not_answer_for_the_next_one() {
+        let _state = FocusState::take(0);
+        let kept = || WINDOWED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|w| w.hwnd);
+        set_windowed(Some(a_window_before()));
+        // The new one is in its frame already.
+        assert!(send(SHOWN, WM_APP_WINDOWED, 0));
+        let after_windowed = kept();
+        // Its switch is tried (this handle is no window, so it is not made).
+        assert!(send(SHOWN, WM_APP_BORDERLESS, 0));
+        let after_borderless = kept();
+        set_windowed(None);
+        assert_eq!((after_windowed, after_borderless), (Some(1), None));
+    }
+
     /// The callback gets the mode the window ended in: borderless after a
     /// switch to it, windowed after the way back, the unchanged mode after a
     /// switch that could not be made, and nothing is called without one.
     #[test]
     fn the_key_switch_reports_the_resulting_mode() {
+        let _state = FocusState::take(0);
         let switched: fn(bool) = record;
         // Windowed -> borderless succeeded: `WINDOWED` keeps how it was.
         set_windowed(Some(a_window_before()));
@@ -26176,15 +26420,18 @@ fn make_window(width: u32, height: u32) -> windows::core::Result<HWND> {
             bottom: height as i32,
         };
         AdjustWindowRect(&mut rect, WS_OVERLAPPEDWINDOW, false)?;
+        let (width, height) = (rect.right - rect.left, rect.bottom - rect.top);
+        let [left, top, width, height] = crate::monitor::chosen_place()
+            .map_or([CW_USEDEFAULT, CW_USEDEFAULT, width, height], |place| crate::monitor::window_in(place, width, height));
         CreateWindowExW(
             WINDOW_EX_STYLE(0),
             CLASS,
             PCWSTR(crate::branding::window_title_wide().as_ptr()),
             WS_OVERLAPPEDWINDOW | WS_VISIBLE,
-            CW_USEDEFAULT,
-            CW_USEDEFAULT,
-            rect.right - rect.left,
-            rect.bottom - rect.top,
+            left,
+            top,
+            width,
+            height,
             None,
             None,
             Some(instance.into()),
@@ -26387,6 +26634,69 @@ mod initialized_host_tests {
         assert!(cell.get().is_none());
         cell.set(Some(7)).expect("set test host");
         assert_eq!(initialized(&cell), Some(&7));
+    }
+}
+
+#[cfg(test)]
+mod read_now_tests {
+    use super::ReadNow;
+    use std::sync::Arc;
+
+    #[test]
+    fn read_now_keeps_both_resources_and_blocks_reset_until_the_copy_finishes() {
+        let mut read = ReadNow { sent: 0, pending: None };
+        let source = Arc::new("source");
+        let dest = Arc::new("destination");
+        let record = || Ok(((), source.clone(), dest.clone()));
+        // A failed signal or event registration after ExecuteCommandLists.
+        assert_eq!(read.run(|| 0, record, |()| Ok(()), Err), Err(1));
+        for done in [0, u64::MAX, 0] {
+            assert_eq!(Arc::strong_count(&source), 2);
+            assert_eq!(Arc::strong_count(&dest), 2);
+            let blocked = read.run(
+                || done,
+                || -> Result<((), _, _), u64> { panic!("reset before completion") },
+                |()| panic!("overwrote a pending read"),
+                |_| panic!("overwrote a pending read"),
+            );
+            assert_eq!(blocked, Ok(None));
+        }
+        // Delayed completion permits reuse. A wake before the next fence
+        // value must not hand back the second buffer for mapping.
+        let wake = read.run(|| 1, record, |()| Ok(()), |sent| {
+            assert_eq!(sent, 2);
+            Ok(())
+        });
+        assert_eq!(wake, Ok(None));
+        assert_eq!(Arc::strong_count(&source), 2);
+        assert_eq!(Arc::strong_count(&dest), 2);
+        let done = std::cell::Cell::new(2);
+        let buffer = read
+            .run(|| done.get(), record, |()| Ok(()), |sent| {
+                assert_eq!(sent, 3);
+                done.set(sent);
+                Ok(())
+            })
+            .unwrap()
+            .unwrap();
+        assert!(Arc::ptr_eq(&buffer, &dest));
+        drop(buffer);
+        assert_eq!(Arc::strong_count(&source), 1);
+        assert_eq!(Arc::strong_count(&dest), 1);
+    }
+
+    #[test]
+    fn a_read_now_the_card_never_got_leaves_the_slot_available() {
+        let mut read = ReadNow { sent: 0, pending: None };
+        let recorded = || Ok::<_, &str>(((), 1, 2));
+        assert_eq!(read.run(|| 0, || Err("close"), |()| panic!("submitted"), |_| panic!("waited")), Err("close"));
+        assert_eq!(read.run(|| 0, recorded, |()| Err("refused"), |_| panic!("waited")), Err("refused"));
+        assert!(read.pending.is_none());
+        let next = read.run(|| 1, recorded, |()| Ok(()), |sent| {
+            assert_eq!(sent, 1);
+            Ok(())
+        });
+        assert_eq!(next, Ok(Some(2)));
     }
 }
 

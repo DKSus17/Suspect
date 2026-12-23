@@ -2466,38 +2466,72 @@ fn read_from(request: &Request, out: &mut [u8]) -> Result<(), HRESULT> {
 }
 
 fn read_exact_at(file: &std::fs::File, out: &mut [u8], offset: u64) -> Result<(), (usize, HRESULT)> {
-    read_exact_with(out, offset, |buf, at| file.seek_read(buf, at), release_decoded_under_pressure)
+    read_exact_with(out, offset, |buf, at| file.seek_read(buf, at), release_decoded_under_pressure, std::thread::sleep)
 }
 
+/// Waits between the tries of a read refused for lack of memory, in
+/// milliseconds (about 1.5 s in all, on a DirectStorage worker).
+const RETRY_WAITS_MS: [u64; 8] = [2, 5, 10, 20, 50, 100, 300, 1000];
+
 const ERROR_NO_SYSTEM_RESOURCES: i32 = 1450;
+
+/// Errors a read may get over once memory is freed or some time passes:
+/// `ERROR_NOT_ENOUGH_MEMORY`, `ERROR_OUTOFMEMORY`, `ERROR_NO_SYSTEM_RESOURCES`,
+/// `ERROR_NONPAGED_SYSTEM_RESOURCES`, `ERROR_PAGED_SYSTEM_RESOURCES`,
+/// `ERROR_WORKING_SET_QUOTA`, `ERROR_COMMITMENT_LIMIT`.
+const TRANSIENT_READ_ERRORS: [i32; 7] = [8, 14, ERROR_NO_SYSTEM_RESOURCES, 1451, 1452, 1453, 1455];
+
+fn is_transient_resource_error(error: &std::io::Error) -> bool {
+    error.raw_os_error().is_some_and(|code| TRANSIENT_READ_ERRORS.contains(&code))
+}
 
 #[cold]
 fn release_decoded_under_pressure() {
     let freed = inflate_cache::purge_inflate_cache();
-    tracing::warn!(freed, "dstorage: archive read hit ERROR_NO_SYSTEM_RESOURCES; released decoded zlib cache");
+    tracing::warn!(freed, "dstorage: an archive read was refused for lack of memory; released decoded zlib cache");
 }
 
+#[cold]
+fn note_transient_retry(error: &std::io::Error) {
+    static WARNED: AtomicBool = AtomicBool::new(false);
+    if !WARNED.swap(true, Ordering::Relaxed) {
+        tracing::warn!(%error, "dstorage: a read is still refused for lack of memory; tried again after short waits (said once)");
+    }
+}
+
+/// Reads all of `out` from `offset`. A read refused for lack of memory first
+/// frees the decoded cache and goes on at the first unread byte; refused
+/// again, it waits as [`RETRY_WAITS_MS`] says, and only then fails (the
+/// title stops at a failed request).
+/// The waits are adapted from VODKA PR 4657 (VGLALALA), the recovery itself
+/// from VODKA PR 2619 (Elijah-J).
 fn read_exact_with(
     out: &mut [u8],
     offset: u64,
     mut read: impl FnMut(&mut [u8], u64) -> std::io::Result<usize>,
     release: impl FnOnce(),
+    mut wait: impl FnMut(std::time::Duration),
 ) -> Result<(), (usize, HRESULT)> {
     if offset.checked_add(out.len() as u64).is_none() {
         return Err((0, END_OF_FILE));
     }
     let mut done = 0;
     let mut reclaim = Some(release);
+    let mut waits = RETRY_WAITS_MS.into_iter();
     while done < out.len() {
         match read(&mut out[done..], offset + done as u64) {
             Ok(0) => return Err((done, END_OF_FILE)),
             Ok(n) => done += n,
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
-            Err(error) if error.raw_os_error() == Some(ERROR_NO_SYSTEM_RESOURCES) => {
-                let Some(release) = reclaim.take() else {
+            Err(error) if is_transient_resource_error(&error) => {
+                if let Some(release) = reclaim.take() {
+                    release();
+                } else if let Some(ms) = waits.next() {
+                    note_transient_retry(&error);
+                    wait(std::time::Duration::from_millis(ms));
+                } else {
                     return Err((done, from_win32(&error)));
-                };
-                release();
+                }
             }
             Err(error) => return Err((done, from_win32(&error))),
         }
@@ -2651,6 +2685,7 @@ mod queue_tests {
                 }
             },
             || released.set(released.get() + 1),
+            |_| unreachable!("the first refusal is tried again at once"),
         );
         assert_eq!(result, Ok(()));
         assert_eq!(&out, b"abcd");
@@ -2661,21 +2696,22 @@ mod queue_tests {
     fn archive_pressure_is_bounded_and_other_errors_pass_through() {
         let pressure = 0x8007_05aa_u32 as i32;
         let denied = 0x8007_0005_u32 as i32;
-        for (first, last, expected, done, reclaims) in [
-            (5, Ok(0), denied, 2, 0),
-            (1450, Err(1450), pressure, 3, 1),
-            (1450, Err(5), denied, 3, 1),
-            (1450, Ok(0), END_OF_FILE, 3, 1),
+        for (first, last, expected, done, reclaims, waited) in [
+            (5, Ok(0), denied, 2, 0, 0),
+            (1450, Err(1450), pressure, 3, 1, RETRY_WAITS_MS.len()),
+            (1450, Err(5), denied, 3, 1, 0),
+            (1450, Ok(0), END_OF_FILE, 3, 1, 0),
         ] {
             let mut out = [0; 4];
-            let mut steps = [Ok(2), Err(first), Ok(1), last].into_iter();
+            let mut steps = [Ok(2), Err(first), Ok(1)].into_iter();
             let mut releases = 0;
+            let mut waits = Vec::new();
             let result = read_exact_with(
                 &mut out,
                 17,
                 |buf, at| {
                     assert_eq!(at + buf.len() as u64, 21);
-                    match steps.next().unwrap() {
+                    match steps.next().unwrap_or(last) {
                         Ok(n) => {
                             buf[..n].fill(1);
                             Ok(n)
@@ -2684,11 +2720,47 @@ mod queue_tests {
                     }
                 },
                 || releases += 1,
+                |d| waits.push(d),
             );
             assert_eq!(result, Err((done, expected)));
             assert_eq!(releases, reclaims);
+            assert_eq!(waits, RETRY_WAITS_MS.map(std::time::Duration::from_millis)[..waited]);
             assert_eq!(out, if done == 2 { [1, 1, 0, 0] } else { [1, 1, 1, 0] });
         }
+    }
+
+    #[test]
+    fn a_read_refused_for_lack_of_memory_waits_and_recovers() {
+        for code in [8, 14, 1450, 1451, 1452, 1453, 1455] {
+            assert!(is_transient_resource_error(&std::io::Error::from_raw_os_error(code)), "{code}");
+        }
+        for code in [2, 5, 38, 1454] {
+            assert!(!is_transient_resource_error(&std::io::Error::from_raw_os_error(code)), "{code}");
+        }
+        assert!(RETRY_WAITS_MS.iter().sum::<u64>() < 2000);
+
+        let mut out = [0; 4];
+        let mut steps = [Err(1455), Err(8), Err(14), Ok(4)].into_iter();
+        let (mut releases, mut waits) = (0, Vec::new());
+        let result = read_exact_with(
+            &mut out,
+            100,
+            |buf, at| {
+                assert_eq!(at, 100);
+                match steps.next().unwrap() {
+                    Ok(n) => {
+                        buf.copy_from_slice(b"wxyz");
+                        Ok(n)
+                    }
+                    Err(code) => Err(std::io::Error::from_raw_os_error(code)),
+                }
+            },
+            || releases += 1,
+            |d| waits.push(d),
+        );
+        assert_eq!(result, Ok(()));
+        assert_eq!((&out, releases), (b"wxyz", 1));
+        assert_eq!(waits, [2, 5].map(std::time::Duration::from_millis));
     }
 
     #[test]
@@ -2711,11 +2783,13 @@ mod queue_tests {
                 step.inspect(|&n| buf[..n].fill(4))
             },
             || releases += 1,
+            |_| unreachable!(),
         );
         assert_eq!(result, Ok(()));
         assert_eq!(out, [4, 4, 4]);
         assert_eq!(releases, 1);
-        assert_eq!(read_exact_with(&mut out, u64::MAX, |_, _| unreachable!(), || unreachable!()), Err((0, END_OF_FILE)));
+        let past_the_end = read_exact_with(&mut out, u64::MAX, |_, _| unreachable!(), || unreachable!(), |_| unreachable!());
+        assert_eq!(past_the_end, Err((0, END_OF_FILE)));
     }
 
     #[test]

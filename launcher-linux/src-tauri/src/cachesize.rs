@@ -2,13 +2,18 @@
 //! Where the engine's cache is: `suspect-cache` in our own folder, or inside a folder the player
 //! chose (a drive with more room). Never another edition's cache.
 
-use crate::home::CACHE_FOLDER;
+use crate::home::{CACHE_FOLDER, TOML_CACHE_FOLDER};
 use std::path::{Path, PathBuf};
 
 const CACHE_CHOICE: &str = "cache-folder.txt";
 
 pub fn engine_cache_in(root: &Path) -> PathBuf {
     custom_cache(root).unwrap_or_else(|| root.join(CACHE_FOLDER))
+}
+
+/// The cache of the engines after 2.0.0-beta, on the same drive.
+pub fn toml_cache_in(root: &Path) -> PathBuf {
+    engine_cache_in(root).with_file_name(TOML_CACHE_FOLDER)
 }
 
 /// The `suspect-cache` folder inside the one chosen; `None` when not chosen, or its drive is gone.
@@ -45,7 +50,7 @@ mod tests {
         std::fs::create_dir_all(&other).unwrap();
         assert_eq!(engine_cache_in(&root), root.join(CACHE_FOLDER));
         choose_cache(&root, Some(&other)).unwrap();
-        assert_eq!(engine_cache_in(&root), other.join(CACHE_FOLDER));
+        assert_eq!((engine_cache_in(&root), toml_cache_in(&root)), (other.join(CACHE_FOLDER), other.join(TOML_CACHE_FOLDER)));
         choose_cache(&root, None).unwrap();
         choose_cache(&root, None).unwrap();
         assert_eq!(engine_cache_in(&root), root.join(CACHE_FOLDER));

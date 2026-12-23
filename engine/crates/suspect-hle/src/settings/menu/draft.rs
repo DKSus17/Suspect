@@ -5,15 +5,16 @@ use std::time::{Duration, Instant};
 
 use suspect_ingame_ui::settings::value;
 use suspect_ingame_ui::{OverlayHost, SettingId, When};
-use suspect_settings_core::own::OWN;
+use suspect_settings_core::own::{OWN, PICTURE_MODE, SECTION};
 use suspect_settings_core::presets;
+use suspect_settings_core::toml::UnifiedValue;
 
-use super::held::Failure;
+use super::held::{Failure, WARP};
 use super::rows::{self, Page, Press, Row, at_once, is_a_set, of_the_screen, on_page, page_of};
 use super::saved::{self, Loose};
 use super::view::{Action, DialogView};
 use super::words::{label, say, t};
-use super::{BACK, CONFIRM, DOWN, LEFT, Menu, NEXT_PAGE, PREV_PAGE, RIGHT, TOGGLE, UP, reasons, stable};
+use super::{BACK, CONFIRM, DOWN, LEFT, Menu, NEXT_PAGE, PREV_PAGE, RIGHT, TOGGLE, UP, culprit, reasons, share, stable};
 use crate::modules::gameinput::mouse::rebind;
 use crate::settings::{OverlaySettings, unified_config};
 
@@ -31,11 +32,12 @@ pub(super) fn staged(menu: &Menu, row: Row) -> bool {
     menu.draft.iter().any(|(of, _)| *of == row) || loose_text(menu, row).is_some()
 }
 
-/// What is prepared for `row`, as the file has it, where that is none of its choices.
+/// What is prepared for `row`, as the file has it, where that is none of its choices or only its name goes in the file.
 pub(super) fn loose_text(menu: &Menu, row: Row) -> Option<String> {
     let at = saved::place(row)?;
     let (_, _, value) = menu.beside.iter().find(|loose| (loose.0, loose.1) == at && saved::counts(loose))?;
-    value.as_ref()?.scalar_text()
+    let text = value.as_ref()?.scalar_text()?;
+    Some(saved::of_word(row, &text).map_or(text, |v| menu.held.text(row, Some(v))))
 }
 
 /// How many changes are prepared.
@@ -48,7 +50,7 @@ fn put(menu: &mut Menu, row: Row, v: u16) {
     // What was prepared for the same key goes, and what the choice takes out of the file.
     let (at, fields) = (saved::place(row), saved::governed(row, v));
     menu.beside.retain(|loose| Some((loose.0, loose.1)) != at && !fields.contains(&(loose.0, loose.1)));
-    if menu.held.lock(row).is_none() && menu.held.value(row) != Some(v) && menu.held.before(row) != Some(v) {
+    if menu.held.lock_for(row, v).is_none() && menu.held.value(row) != Some(v) && menu.held.before(row) != Some(v) {
         menu.draft.push((row, v));
     }
 }
@@ -61,13 +63,16 @@ pub(super) fn put_beside(menu: &mut Menu, keys: Vec<Loose>) {
         menu.beside.retain(|other| (other.0, other.1) != at);
         menu.beside.push(loose);
     }
+    // What is not told goes with a change that is, not by itself.
+    if prepared(menu) == 0 {
+        menu.beside.clear();
+    }
 }
 
 /// The other rows that change with `id`: rows that are two views of one option in the engine, or that one of its
 /// switches sets with it. `None` where the engine would refuse the choice.
-fn linked(menu: &Menu, id: SettingId, v: u16) -> Option<Vec<(SettingId, u16)>> {
+pub(super) fn linked(menu: &Menu, id: SettingId, v: u16) -> Option<Vec<(SettingId, u16)>> {
     use SettingId::{FrameWarp, MotionBlur, MotionBlurScale, RayReconstruction, Reflex, RrRaw, RtQuality, Upscaler};
-    const WARP: u16 = 3;
     let now = |id: SettingId| chosen(menu, Row::Engine(id));
     Some(match id {
         Upscaler => {
@@ -100,7 +105,7 @@ fn linked(menu: &Menu, id: SettingId, v: u16) -> Option<Vec<(SettingId, u16)>> {
 
 /// Prepares `v` for `row`; the value it has already takes what was prepared away.
 pub(super) fn stage(menu: &mut Menu, row: Row, v: u16) {
-    if let Some(lock) = menu.held.lock(row) {
+    if let Some(lock) = menu.held.lock_for(row, v) {
         menu.note = Some(reasons::of_lock(lock));
         return;
     }
@@ -120,26 +125,27 @@ pub(super) fn stage(menu: &mut Menu, row: Row, v: u16) {
     put(menu, row, v);
 }
 
-/// Who has the key `v` gives the menu or the monitor already; `None` for any other row and for a free key.
-fn key_taken(menu: &Menu, row: Row, v: u16) -> Option<String> {
+/// The options that are a key of the menu's.
+const KEYS: [&str; 3] = ["menu_key", "monitor_key", "compare_key"];
+
+/// The virtual key `v` stands for in `row`, one of [`KEYS`]; `None` for any other row and for no key.
+fn key_of(row: Row, v: u16) -> Option<u8> {
     let Row::Own(i) = row else { return None };
-    let other = match OWN[i].key {
-        "menu_key" => "monitor_key",
-        "monitor_key" => "menu_key",
-        _ => return None,
-    };
-    let other = rows::own(other)?;
-    if chosen(menu, other) == Some(v) {
-        return Some(label(other).to_owned());
-    }
-    used_by_a_bind(row, v)
+    let word = super::words::own_words(&OWN[i]).get(usize::from(v)).copied().filter(|_| KEYS.contains(&OWN[i].key))?;
+    OWN[i].number(word).map(|vk| vk as u8).filter(|&vk| vk != 0)
 }
 
-/// The action of the game's that has the key `v` stands for in `row`, the menu's key or the monitor's.
+/// Who has the key `v` gives one of [`KEYS`] already; `None` for any other row and for a free key.
+fn key_taken(menu: &Menu, row: Row, v: u16) -> Option<String> {
+    let vk = key_of(row, v)?;
+    let mut others = KEYS.into_iter().filter_map(rows::own).filter(|&other| other != row);
+    let other = others.find(|&other| chosen(menu, other).and_then(|v| key_of(other, v)) == Some(vk));
+    other.map(|other| label(other).to_owned()).or_else(|| used_by_a_bind(row, v))
+}
+
+/// The action of the game's that has the key `v` stands for in `row`, one of [`KEYS`].
 fn used_by_a_bind(row: Row, v: u16) -> Option<String> {
-    let Row::Own(i) = row else { return None };
-    let word = super::words::own_words(&OWN[i]).get(usize::from(v)).copied()?;
-    let vk = OWN[i].number(word)? as u8;
+    let vk = key_of(row, v)?;
     let bind = rebind::binds().iter().position(|key| rebind::keys_of(key).contains(&vk))?;
     Some(label(Row::Bind(bind)).to_owned())
 }
@@ -165,7 +171,7 @@ pub(super) fn put_all(menu: &mut Menu, picks: &[(Row, u16)]) {
 
 /// The order of what is applied together: a set of options before each of them by hand, one that takes fields out before
 /// those fields, and what two rows share before the row that asks for it.
-fn turn(row: Row) -> u8 {
+pub(super) fn turn(row: Row) -> u8 {
     match row {
         Row::Engine(SettingId::GraphicsPreset) => 0,
         Row::Own(_) if is_a_set(row) => 1,
@@ -273,6 +279,8 @@ fn for_the_next_start(menu: &Menu) -> Vec<&'static str> {
     let rows = menu.draft.iter().filter(|&&(row, v)| menu.held.timing(row, v) == When::Start).map(|&(row, _)| label(row));
     let beside = menu.beside.iter().filter(|loose| saved::counts(loose)).filter_map(|(section, key, _)| match saved::row_of(section, key) {
         Some(Row::Engine(id)) if OverlaySettings.timing(id) != When::Start => None,
+        // Only the name of the set: what it changes is told by itself.
+        Some(row) if is_a_set(row) => None,
         Some(row) => Some(label(row)),
         None => Some(stable::name(key)),
     });
@@ -296,7 +304,8 @@ fn way_back(menu: &Menu, draft: &[(Row, u16)], beside: &[Loose]) -> (Vec<(Row, u
     let file = menu.held.file();
     let in_file = |section: &'static str, key: &'static str| (section, key, file.get(section, key).cloned());
     let (mut rows, mut keys) = (Vec::new(), Vec::new());
-    let changed = beside.iter().filter(|loose| saved::counts(loose));
+    let name = (SECTION, PICTURE_MODE);
+    let changed = beside.iter().filter(|loose| saved::counts(loose) && (loose.0, loose.1) != name);
     let more: Vec<_> = changed.map(|&(section, key, _)| (saved::row_of(section, key), section, key)).collect();
     keys.extend(more.iter().filter(|(row, ..)| row.is_none()).map(|&(_, section, key)| in_file(section, key)));
     for row in draft.iter().map(|&(row, _)| row).chain(more.iter().filter_map(|(row, ..)| *row)) {
@@ -304,6 +313,11 @@ fn way_back(menu: &Menu, draft: &[(Row, u16)], beside: &[Loose]) -> (Vec<(Row, u
         keys.extend(saved::loose(file, row));
         rows.extend(menu.held.before(row).map(|v| (row, v)));
     }
+    // The name of a picture mode goes back by itself: as the choice of its row it would write its whole set.
+    if beside.iter().any(|loose| (loose.0, loose.1) == name) {
+        keys.push((SECTION, PICTURE_MODE, Some(UnifiedValue::from(presets::picture_mode_in(file)))));
+    }
+    keys.extend(beside.iter().filter(|loose| !saved::counts(loose)).map(|&(section, key, _)| in_file(section, key)));
     let fields = draft.iter().flat_map(|&(row, v)| saved::governed(row, v));
     keys.extend(fields.map(|&(section, key)| in_file(section, key)).filter(|(.., value)| value.is_some()));
     (rows, keys)
@@ -327,17 +341,27 @@ fn apply_now(menu: &mut Menu) -> bool {
     });
     // What was not taken stays prepared: it is told apart and can be tried again.
     menu.draft = draft.iter().filter(|(row, _)| outcome.refused.contains(row)).copied().collect();
-    // Putting a set back does not undo what it wrote.
-    (menu.undo, menu.undo_beside) = if draft.iter().any(|&(row, _)| is_a_set(row)) {
-        (Vec::new(), Vec::new())
-    } else {
-        (before.into_iter().filter(|(row, _)| !outcome.refused.contains(row)).collect(), before_beside)
-    };
+    // Where nothing was taken, what there was to undo still is.
+    if outcome.done > 0 || !beside.is_empty() {
+        // Putting a set back does not undo what it wrote.
+        (menu.undo, menu.undo_beside) = if draft.iter().any(|&(row, _)| is_a_set(row)) {
+            (Vec::new(), Vec::new())
+        } else {
+            (before.into_iter().filter(|(row, _)| !outcome.refused.contains(row)).collect(), before_beside)
+        };
+    }
     let screen: Vec<_> = screen.into_iter().filter(|(row, _)| !outcome.refused.contains(row)).collect();
     if !screen.is_empty() {
         menu.dialog = Some(Dialog { ask: Ask::Keep { until: Instant::now() + KEEP_WITHIN, back: screen }, at: 0 });
     }
     outcome.unsaved == 0
+}
+
+/// Applies `picks` at once, of which none waits for the next start; they can be undone as any others. `false` if one was
+/// refused or could not be saved: the note says it.
+pub(super) fn keep(menu: &mut Menu, picks: &[(Row, u16)]) -> bool {
+    stage_all(menu, picks);
+    prepared(menu) > 0 && apply_now(menu) && menu.draft.is_empty()
 }
 
 // ---- The actions under the rows ----------------------------------------------------
@@ -424,6 +448,8 @@ pub(super) fn press_row(menu: &mut Menu, press: Press) {
             }
             Err(_) => t("menu.note.preset_not_saved").to_owned(),
         },
+        Press::ShareCopy => share::copy(menu),
+        Press::SharePaste => share::paste(menu),
         // Through the engine's overlay, which says how it ends.
         Press::Bundle if suspect_gpu::overlay::ingame::bug_bundle_key() => t("menu.note.bundle_asked").to_owned(),
         Press::Bundle => t("menu.note.bundle_refused").to_owned(),
@@ -439,6 +465,7 @@ pub(super) fn press_row(menu: &mut Menu, press: Press) {
             reset_controls(menu);
             return;
         }
+        Press::Culprit => return culprit::ask(menu),
     });
 }
 
@@ -565,7 +592,8 @@ fn reset(menu: &mut Menu, only_page: bool) {
         Page::Achievements if only_page => menu.rows(),
         _ => rows::options().filter(|&row| if only_page { page_of(row) == Some(page) } else { !at_once(row) }).collect(),
     };
-    let picks: Vec<(Row, u16)> = rows.into_iter().filter_map(|row| Some((row, menu.held.default_of(row)?))).collect();
+    let mut picks: Vec<(Row, u16)> = rows.into_iter().filter_map(|row| Some((row, menu.held.default_of(row)?))).collect();
+    let mode = picks.iter().position(|&(row, _)| is_a_set(row)).map(|i| picks.remove(i));
     let (now, later): (Vec<_>, Vec<_>) = picks.into_iter().partition(|&(row, _)| at_once(row));
     let now: Vec<_> = now.into_iter().filter(|&(row, v)| menu.held.lock(row).is_none() && menu.held.value(row) != Some(v)).collect();
     let now = if now.is_empty() { Outcome::default() } else { commit(menu, &now) };
@@ -576,8 +604,22 @@ fn reset(menu: &mut Menu, only_page: bool) {
     if keys.iter().all(|&(row, v)| menu.held.lock(row).is_none() && used_by_a_bind(row, v).is_none()) {
         keys.iter().for_each(|&(row, v)| put(menu, row, v));
     }
+    // The comparison's may be one that they had until now.
+    let compare = rows::own("compare_key").and_then(|key| later.iter().copied().find(|(row, _)| *row == key));
+    if let Some((row, v)) = compare.filter(|&(row, v)| key_taken(menu, row, v).is_none()) {
+        put(menu, row, v);
+    }
     if !only_page {
         menu.beside.clear();
+    }
+    // The mode in force goes by its name alone: as the choice of its row, nothing of this could be undone.
+    if let Some((row, v)) = mode.filter(|&(row, _)| menu.held.lock(row).is_none()) {
+        match presets::picture_mode_in(menu.held.file()) {
+            "custom" => put(menu, row, v),
+            _ => put_beside(menu, vec![stable::mode_name("custom")]),
+        }
+    }
+    if !only_page {
         let defaults = stable::defaults(menu);
         put_beside(menu, defaults);
     }

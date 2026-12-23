@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/media/banner.png" width="100%" alt="VIctory Suspect · NVIDIA Edition"></p>
 
-<p align="center"><strong>VIctory Suspect v2.0.1 · NVIDIA Edition</strong><br>
+<p align="center"><strong>VIctory Suspect v2.1.0 · NVIDIA Edition</strong><br>
 Windows x64 &nbsp; · &nbsp; Juego 1.0.2.1 &nbsp; · &nbsp; Gráfica NVIDIA</p>
 
 <p align="center">
@@ -12,8 +12,8 @@ Windows x64 &nbsp; · &nbsp; Juego 1.0.2.1 &nbsp; · &nbsp; Gráfica NVIDIA</p>
 
 <p align="center"><a href="README.md">English</a> &nbsp; · &nbsp; <a href="https://dksus17.github.io/Suspect/">Web oficial</a> &nbsp; · &nbsp; <a href="#instalación-y-actualización">Instalación</a> &nbsp; · &nbsp; <a href="docs/GUIA.md#preguntas-frecuentes">Preguntas frecuentes</a> &nbsp; · &nbsp; <a href="docs/GALLERY.md">Galería</a> &nbsp; · &nbsp; <a href="TEST_RESULTS.md">Pruebas</a></p>
 
-<p align="center"><strong><a href="https://github.com/DKSus17/Suspect/releases/download/v2.0.1/VIctory-Suspect-Launcher.exe">Launcher para Windows</a> &nbsp; · &nbsp; <a href="https://github.com/DKSus17/Suspect/releases/download/v2.0.1/VIctory-Suspect-Engine-2.0.1.zip">Motor v2.0.1 (ZIP)</a></strong><br>
-<a href="https://github.com/DKSus17/Suspect/releases/tag/v2.0.1">Notas de la versión</a> &nbsp; · &nbsp; <a href="https://github.com/DKSus17/Suspect/releases/download/v2.0.1/VIctory-Suspect-v2.0.1-source.zip">Código fuente completo (ZIP)</a> &nbsp; · &nbsp; <a href="https://github.com/DKSus17/Suspect/releases/download/v2.0.1/SHA256SUMS.txt">SHA-256</a></p>
+<p align="center"><strong><a href="https://github.com/DKSus17/Suspect/releases/download/v2.1.0/VIctory-Suspect-Launcher.exe">Launcher para Windows</a> &nbsp; · &nbsp; <a href="https://github.com/DKSus17/Suspect/releases/download/v2.1.0/VIctory-Suspect-Engine-2.1.0.zip">Motor v2.1.0 (ZIP)</a></strong><br>
+<a href="https://github.com/DKSus17/Suspect/releases/tag/v2.1.0">Notas de la versión</a> &nbsp; · &nbsp; <a href="https://github.com/DKSus17/Suspect/releases/download/v2.1.0/VIctory-Suspect-v2.1.0-source.zip">Código fuente completo (ZIP)</a> &nbsp; · &nbsp; <a href="https://github.com/DKSus17/Suspect/releases/download/v2.1.0/SHA256SUMS.txt">SHA-256</a></p>
 
 <p align="center">
   <a href="https://discord.gg/fN5pAaDZgJ"><img src="docs/buttons/discord.svg" alt="Discord"></a>
@@ -27,6 +27,24 @@ Windows x64 &nbsp; · &nbsp; Juego 1.0.2.1 &nbsp; · &nbsp; Gráfica NVIDIA</p>
 
 *Vista previa con datos de ejemplo. [Ver la galería en español e inglés](docs/GALLERY.md).*
 
+## v2.1.0 · Ajuste automático, códigos de ajustes y copias de partidas
+
+- **Ajuste automático** — F10 → **Optimizar mi PC**. Elige los FPS que quieres y quédate quieto. El juego mide tu PC y propone ajustes. No se guarda nada hasta que pulses **Aplicar**.
+- **Ajustes con un código corto** — Copia los tuyos, o usa los de otra persona, en F10 → **Pantalla** o en el launcher, en **Ajustes → Presets y copias**. Ves los cambios antes de aplicarlos.
+- **Antes y después en una imagen** — Prepara un cambio en F10 y pulsa **Comparar** en **Benchmark**. Después, F3 cambia entre las dos mientras juegas.
+- **Buscar qué opción estropea la imagen** — F10 → **Imagen**. El juego cambia unas pocas opciones cada vez y te pregunta si se ve mejor.
+- **Partidas** — El launcher hace una copia al terminar cada sesión con algo nuevo, en **Biblioteca → Partidas**.
+- **Shaders** — El launcher puede preparar los que hacen falta hasta el menú del juego y, si se lo pides, apagar el PC al acabar.
+- **Teclas** — **Tus teclas de 1.x** recupera aquellas. En un minijuego, dos toques de Alt dejan el ratón en el stick derecho.
+- **Monitor** — El juego se abre en el monitor elegido en el launcher.
+- **Sonido 5.1 y 7.1** — **Salida de sonido → Envolvente (5.1 / 7.1)** le pide al juego también los demás altavoces. Está apagado hasta que lo elijas. Aún no lo hemos oído en altavoces de verdad.
+- **DLSS 5 Neural Rendering (experimental)** — Hemos cambiado la imagen que recibe y hay una segunda forma que puedes probar. Aún no hemos visto ninguna de las dos en una RTX 50. Necesita un archivo de NVIDIA que no viene incluido.
+- **Linux (experimental)** — El [launcher de Linux](launcher/linux/README.md) arranca los motores 2.x. Nadie lo ha probado todavía en Linux.
+
+Actualiza el launcher y entra en **Biblioteca → Versiones** para instalar el motor **v2.1.0**. Comprueba que pone **En uso**. Conserva la carpeta AppData y tus partidas.
+
+Los cuadros rosas, el parpadeo de noche y los saltos de las sombras con la generación de fotogramas pueden seguir ahí. Mira [todo lo nuevo y lo que está sin confirmar](docs/v2.1.0/release/notas.md).
+
 ## v2.0.1 · Streamline, HDR y ultrapanorámico
 
 - **Arranque** — Corregido un bloqueo que podía dejar el launcher en *Preparando* cuando Streamline buscaba los archivos de renderizado neuronal de DLSS 5 al iniciar la gráfica.
@@ -34,8 +52,6 @@ Windows x64 &nbsp; · &nbsp; Juego 1.0.2.1 &nbsp; · &nbsp; Gráfica NVIDIA</p>
 - **Atajo para mando** — Con el juego en primer plano y los menús cerrados, pulsa **FIN** para desactivar el teclado y el ratón durante la partida. Pulsa **FIN** otra vez para recuperarlos. Solo afecta a la sesión actual. F6 sigue controlando la captura del cursor.
 - **Ultrapanorámico** — El ajuste de resolución del monitor admite tamaños panorámicos fuera de la lista fija. En los modos compatibles de Series X, la interfaz ocupa el ancho de la pantalla por defecto. Puedes volver a centrarla en F10. El launcher reconoce pantallas 32:10, 48:9 y 64:9.
 - **Linux / Proton** — [Perfil opcional de NVIDIA](https://github.com/DKSus17/Suspect/blob/v2.0.1/launcher/linux/PROTON.md) con importación verificada del SDK, ajustes de memoria de shaders, compilador nativo y opciones de HDR y vegetación. Experimental.
-
-Actualiza el launcher y entra en **Biblioteca → Versiones** para instalar y seleccionar el motor oficial **v2.0.1**. Si probaste una solución local, comprueba qué motor figura **En uso**. Conserva la carpeta AppData y tus partidas.
 
 Elige primero el perfil de imagen. Después ajusta la resolución a la del monitor, selecciona **Ultrapanorámico → Auto** y reinicia el juego. Para reducir la carga, elige una resolución 16:9 inferior y activa el modo ultrapanorámico. Si usas varias pantallas, Windows debe mostrarlas como una sola. Series S puede reducir la resolución. El motor adapta las salidas muy anchas al límite de 16.384 píxeles por textura. La VRAM disponible también influye.
 
@@ -89,14 +105,14 @@ Las pruebas por software cubren los cálculos de resolución e interfaz hasta 64
 
 ## Instalación y actualización
 
-**¿Vienes de la 1.2.0 o la 2.0.0?** Actualiza primero el launcher. Tras el reinicio, abre **Biblioteca → Versiones**, instala el motor y comprueba que la **v2.0.1** aparece **En uso**. Para instalarlo manualmente, deja el ZIP del motor sin extraer junto al launcher nuevo y pulsa **Añadir ZIP local**. Conserva el motor anterior si quieres volver a usarlo.
+**¿Vienes de la 1.2.0, la 2.0.0 o la 2.0.1?** Actualiza primero el launcher. Tras el reinicio, abre **Biblioteca → Versiones**, instala el motor y comprueba que la **v2.1.0** aparece **En uso**. Para instalarlo manualmente, deja el ZIP del motor sin extraer junto al launcher nuevo y pulsa **Añadir ZIP local**. Conserva el motor anterior si quieres volver a usarlo.
 
 1. Abre el launcher y ve a **Ajustes → Carpeta del juego**. Selecciona la carpeta que contiene `game_scarlett_master.exe`.
-2. En **Biblioteca → Versiones**, pulsa **Descargar motor**. Comprueba que la 2.0.1 figura **En uso**.
+2. En **Biblioteca → Versiones**, pulsa **Descargar motor**. Comprueba que la 2.1.0 figura **En uso**.
 3. Para DLSS y Reflex en RTX, importa el [ZIP de NVIDIA Streamline SDK 2.14.16](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16) en **Gráficos → Ajustes NVIDIA → Ajustes avanzados → Archivos de NVIDIA**.
 4. Revisa tu perfil en **Gráficos** y pulsa **Jugar**. El primer arranque puede tardar **30 minutos o más**.
 
-[Guía de instalación](docs/v2.0.1/release/LEEME.txt) · [Ajustes y ayuda](docs/GUIA.md) · [Linux experimental 1.x](launcher/linux/README.md)
+[Guía de instalación](docs/v2.1.0/release/LEEME.txt) · [Ajustes y ayuda](docs/GUIA.md) · [Linux (experimental)](launcher/linux/README.md)
 
 - Tus partidas y ajustes se conservan. Revisa tus teclas en F10 si las habías cambiado.
 - Con la caché vacía, la primera carga compila los shaders y puede tardar media hora o más.
@@ -131,6 +147,7 @@ Para medir los saltos grandes calculamos cuánto cambia la duración de un fotog
 
 | Versión | Cambios y descargas | Código |
 | --- | --- | --- |
+| **v2.1.0** | [Ajuste automático, códigos de ajustes y copias de partidas](https://github.com/DKSus17/Suspect/releases/tag/v2.1.0) | [Ver v2.1.0](https://github.com/DKSus17/Suspect/tree/v2.1.0) |
 | **v2.0.1** | [Streamline, HDR y ultrapanorámico](https://github.com/DKSus17/Suspect/releases/tag/v2.0.1) | [Ver v2.0.1](https://github.com/DKSus17/Suspect/tree/v2.0.1) |
 | **v2.0.0** | [Motor NVIDIA, Beer RR y VISE](https://github.com/DKSus17/Suspect/releases/tag/v2.0.0) | [Ver v2.0.0](https://github.com/DKSus17/Suspect/tree/v2.0.0) |
 | v1.2.0 | [Launcher, FPS reales y opciones de Discord](https://github.com/DKSus17/Suspect/releases/tag/v1.2.0) | [Ver v1.2.0](https://github.com/DKSus17/Suspect/tree/v1.2.0) |
@@ -148,7 +165,7 @@ Para medir los saltos grandes calculamos cuánto cambia la duración de un fotog
 
 ### Créditos
 
-GPL-3.0-or-later · Motor basado en larp-more-better v0.8.1 · VISE 0.9.5 de letilav0 (MIT). [Créditos y licencias](https://github.com/DKSus17/Suspect/releases/download/v2.0.1/VIctory-Suspect-v2.0.1-licenses.zip) · [Código fuente](https://github.com/DKSus17/Suspect/releases/download/v2.0.1/VIctory-Suspect-v2.0.1-source.zip)
+GPL-3.0-or-later · Motor basado en larp-more-better v0.8.1, con arreglos posteriores suyos y de VODKA v0.9.0 · VISE 0.9.5 de letilav0 (MIT). [Créditos y licencias](https://github.com/DKSus17/Suspect/releases/download/v2.1.0/VIctory-Suspect-v2.1.0-licenses.zip) · [Código fuente](https://github.com/DKSus17/Suspect/releases/download/v2.1.0/VIctory-Suspect-v2.1.0-source.zip)
 
 [Licencia](LICENSE) · [Avisos del motor](engine/NOTICE.md) · [Avisos del launcher](launcher/NOTICE.md)
 

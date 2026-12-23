@@ -188,17 +188,35 @@ fn hdr_with(picture: DXGI_FORMAT, hdr_active: bool) -> bool {
         || (picture == DXGI_FORMAT_R10G10B10A2_UNORM && hdr_active)
 }
 
+/// The brightest an HDR picture is said to be, in nits: the display's own peak or the player's within these. The dimmest
+/// step of DisplayHDR, for a display that names less than it shows, and more than any display on sale shows.
+const PEAK_NITS: [f32; 2] = [400.0, 4000.0];
+/// A display that names no peak (`crate::hdr::display_info` answers with the same).
+const PEAK_UNKNOWN: f32 = 1000.0;
+
 fn transfer_and_luminance(picture: DXGI_FORMAT) -> (u32, [f32; 2]) {
-    transfer_and_luminance_with(picture, crate::hdr::hdr_active())
+    let hdr_active = crate::hdr::hdr_active();
+    let peak = || crate::hdr::display_info().map(|[_, max, _]| max);
+    transfer_and_luminance_with(picture, hdr_active, if hdr(picture) { peak() } else { None })
 }
 
-fn transfer_and_luminance_with(picture: DXGI_FORMAT, hdr_active: bool) -> (u32, [f32; 2]) {
+/// The transfer function and the luminance range [min, max] in nits AMD's runtime is told of a picture. `peak`: the
+/// display's or the player's, `None` where there is none.
+///
+/// The runtime divides the picture's light by the maximum before it takes the perceived brightness its optical flow
+/// compares, in 255 steps (FidelityFX SDK 1.1.4, `ffx_opticalflow_prepare_luma.h`: `ffxLinearFromPQ(pq) * (10000 /
+/// maxLuminance)`), and to weigh the samples of a pixel, not for the colour it writes (`ffx_frameinterpolation.h` mixes
+/// the pictures as they are). Told 10000 nits, 10 nits fall on step 2 of 255 and a shadow in the dark has nothing for
+/// the flow to follow. AMD's own swap chain gives the display's `MaxLuminance`, or `MaxMasteringLuminance` once the
+/// HDR10 metadata is set (`FrameInterpolationSwapchainDX12.cpp`), which here is that same peak (`crate::hdr`).
+fn transfer_and_luminance_with(picture: DXGI_FORMAT, hdr_active: bool, peak: Option<f32>) -> (u32, [f32; 2]) {
+    let most = |peak: f32| if peak.is_finite() { peak.clamp(PEAK_NITS[0], PEAK_NITS[1]) } else { PEAK_UNKNOWN };
     if picture == DXGI_FORMAT_R10G10B10A2_UNORM && hdr_active {
-        (TRANSFER_PQ, [0.0, 10000.0])
+        (TRANSFER_PQ, [0.0, most(peak.unwrap_or(PEAK_UNKNOWN))])
     } else if picture == DXGI_FORMAT_R16G16B16A16_FLOAT {
-        // scRGB's 1.0 is 80 nits: a range of 0 to 80 leaves its values
-        // as they are in the runtime's linear colour.
-        (TRANSFER_SCRGB, [0.0, 80.0])
+        // scRGB's 1.0 is 80 nits: with no HDR display a range of 0 to 80 leaves its values as they are in the runtime's
+        // linear colour.
+        (TRANSFER_SCRGB, [0.0, peak.map_or(80.0, most)])
     } else {
         (TRANSFER_SRGB, [0.0, 0.0])
     }
@@ -529,10 +547,38 @@ mod tests {
         assert!(hdr_with(DXGI_FORMAT_R16G16B16A16_FLOAT, false));
         assert!(!hdr_with(DXGI_FORMAT_R8G8B8A8_UNORM, true));
 
-        assert_eq!(transfer_and_luminance_with(DXGI_FORMAT_R10G10B10A2_UNORM, true), (TRANSFER_PQ, [0.0, 10000.0]));
-        assert_eq!(transfer_and_luminance_with(DXGI_FORMAT_R10G10B10A2_UNORM, false), (TRANSFER_SRGB, [0.0, 0.0]));
-        assert_eq!(transfer_and_luminance_with(DXGI_FORMAT_R16G16B16A16_FLOAT, false), (TRANSFER_SCRGB, [0.0, 80.0]));
-        assert_eq!(transfer_and_luminance_with(DXGI_FORMAT_R8G8B8A8_UNORM, true), (TRANSFER_SRGB, [0.0, 0.0]));
+        let told = transfer_and_luminance_with;
+        for (peak, most) in [
+            (Some(1300.0), 1300.0),
+            (Some(250.0), 400.0),
+            (Some(10_000.0), 4000.0),
+            (Some(f32::NAN), 1000.0),
+            (None, 1000.0),
+        ] {
+            assert_eq!(told(DXGI_FORMAT_R10G10B10A2_UNORM, true, peak), (TRANSFER_PQ, [0.0, most]), "{peak:?}");
+        }
+        assert_eq!(told(DXGI_FORMAT_R16G16B16A16_FLOAT, true, Some(1300.0)), (TRANSFER_SCRGB, [0.0, 1300.0]));
+        // Without an HDR display, and in SDR, what was always told.
+        assert_eq!(told(DXGI_FORMAT_R16G16B16A16_FLOAT, false, None), (TRANSFER_SCRGB, [0.0, 80.0]));
+        for peak in [None, Some(1300.0)] {
+            assert_eq!(told(DXGI_FORMAT_R10G10B10A2_UNORM, false, peak), (TRANSFER_SRGB, [0.0, 0.0]));
+            assert_eq!(told(DXGI_FORMAT_R8G8B8A8_UNORM, true, peak), (TRANSFER_SRGB, [0.0, 0.0]));
+        }
+    }
+
+    /// AMD's formula for the brightness its optical flow compares (`ffx_opticalflow_prepare_luma.h`), of a grey of `nits`.
+    #[test]
+    fn the_dark_keeps_its_steps_for_the_optical_flow() {
+        let step = |nits: f64, most: f32| {
+            let y = nits / f64::from(most);
+            let perceived = if y <= 216.0 / 24389.0 { y * (24389.0 / 27.0) } else { y.powf(1.0 / 3.0) * 116.0 - 16.0 };
+            (perceived * 0.01 * 255.0) as u32
+        };
+        let (_, [_, most]) = transfer_and_luminance_with(DXGI_FORMAT_R10G10B10A2_UNORM, true, Some(1000.0));
+        // A shadow of 5 nits on a ground of 10.
+        assert_eq!((step(5.0, 10_000.0), step(10.0, 10_000.0)), (1, 2));
+        assert_eq!((step(5.0, most), step(10.0, most)), (11, 22));
+        assert_eq!(step(f64::from(most), most), 255);
     }
 
     #[test]

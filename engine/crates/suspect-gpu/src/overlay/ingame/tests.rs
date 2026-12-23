@@ -742,6 +742,74 @@ fn frontend_hud_and_sheet_survive_staging_and_direct_queue_changes() {
     unsafe { host.device.GetDeviceRemovedReason().unwrap() };
 }
 
+/// Draws a frame of the overlay on `queue` and hands it in: how many replaced renderers are still held.
+fn held_after_a_draw(rig: &mut Rig, queue: Queue) -> usize {
+    use suspect_ui_d3d12::renderer::OneShot;
+    let back = rig.target.keep_alive().0;
+    let shot = OneShot::new(&rig.host.device).unwrap();
+    rig.target.restore(&shot.list, D3D12_RESOURCE_STATE_PRESENT);
+    let format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    let buffer =
+        BackBuffer { resource: &back, hdr: false, format, width: WIDTH, height: HEIGHT, state: D3D12_RESOURCE_STATE_PRESENT };
+    update_back_buffer(format);
+    let pending = record(rig.host, &shot.list, buffer, queue).expect("overlay recorded");
+    unsafe { shot.list.Close().unwrap() };
+    queue.with(rig.host, |q| unsafe {
+        use windows::core::Interface;
+        q.ExecuteCommandLists(&[Some(shot.list.cast().unwrap())]);
+    });
+    finish(rig.host, Some(pending), Sent::Submitted);
+    let state = lock();
+    let o = state.as_ref().unwrap();
+    let draw = o.draw.as_ref().unwrap();
+    assert!(queue.matches(&draw.present));
+    draw.gpu.wait(draw.renderer.frame().last_fence()).unwrap();
+    o.retired.len()
+}
+
+#[test]
+fn a_replaced_renderer_is_freed_at_once_off_wine() {
+    if run_in_child("a_replaced_renderer_is_freed_at_once_off_wine") {
+        return;
+    }
+    let host = crate::host::host().expect("device");
+    let pq = crate::present_queue::create(&host.device, 8 << 30, true, false).expect("dedicated queue");
+    let mut rig = Rig::new(host);
+    assert!(install(Box::new(RecordingHost::default()), quiet_saved(), false));
+    set_pause(GamePauseState::Playing);
+    show_hud(value::HUD_COMPACT);
+    std::thread::sleep(Duration::from_millis(350));
+    // Frame generation is on from the third frame: the overlay stays on the present queue.
+    for (queue, frames) in [(Queue::Graphics, 2), (Queue::Present(&pq), 4), (Queue::Graphics, 2)] {
+        for frame in 0..frames {
+            assert_eq!(held_after_a_draw(&mut rig, queue), 0, "frame {frame} after a change of queue holds a renderer");
+        }
+    }
+}
+
+#[test]
+fn under_wine_a_replaced_renderer_is_held_until_its_queue_draws_with_a_newer_one() {
+    if run_in_child("under_wine_a_replaced_renderer_is_held_until_its_queue_draws_with_a_newer_one") {
+        return;
+    }
+    super::HOLDS_RETIRED.set(true).unwrap();
+    let host = crate::host::host().expect("device");
+    let pq = crate::present_queue::create(&host.device, 8 << 30, true, false).expect("dedicated queue");
+    let mut rig = Rig::new(host);
+    assert!(install(Box::new(RecordingHost::default()), quiet_saved(), false));
+    set_pause(GamePauseState::Playing);
+    show_hud(value::HUD_COMPACT);
+    std::thread::sleep(Duration::from_millis(350));
+    let mut held = |queue: Queue| [(); 4].map(|()| held_after_a_draw(&mut rig, queue));
+    assert_eq!(held(Queue::Graphics), [0; 4]);
+    // The graphics queue's renderer stays while the overlay draws on the other queue.
+    assert_eq!(held(Queue::Present(&pq)), [1; 4]);
+    // Back on a queue, its older renderer goes by the second draw: one is held at most, however often it changes.
+    for _ in 0..3 {
+        assert_eq!(held(Queue::Graphics)[1..], [1; 3]);
+        assert_eq!(held(Queue::Present(&pq))[1..], [1; 3]);
+    }
+}
 fn key(key: Key, down: bool) -> InputEvent {
     InputEvent { t: super::now(), kind: InputKind::Key { key, down } }
 }

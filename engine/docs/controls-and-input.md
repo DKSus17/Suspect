@@ -4,7 +4,7 @@
 
 ## 1. Mouse & Keyboard (`SUSPECT_CONTROLS=auto|mnk|pad`)
 
-Auto mode accepts keyboard, mouse and controller input together by default (`mixed_input = on` in `options.ini`). Customize keyboard bindings in `bindings.ini`.
+Auto mode accepts keyboard, mouse and controller input together by default (`mixed_input` under `[controls]` in `suspect.toml`). The keys are changed in **F10 → Mouse and keyboard** and kept under `[controls.bindings]` in `suspect.toml`; the launcher's **Controls** page chooses the layout and puts the default keys back.
 
 ### Capturing & Releasing the Mouse
 
@@ -31,12 +31,13 @@ Auto mode accepts keyboard, mouse and controller input together by default (`mix
 | **Cycle Weapons / D-Pad Left-Right** | **Mouse Scroll Wheel** | D-Pad Left / Right |
 | **Crouch / Stealth** | `Left Ctrl` | Left Stick Click (`L3`) |
 | **Look Behind** | `C` / **Middle Mouse Click** | Right Stick Click (`R3`) |
-| **Focus / Special** | `CapsLock` *(default; configurable as `focus` in `bindings.ini`)* | Left + Right Stick Click (`LS+RS`) |
+| **Focus / Special** | `CapsLock` *(default; configurable as `focus` under `[controls.bindings]`)* | Left + Right Stick Click (`LS+RS`) |
 | **Phone / D-Pad** | `1` `2` `3` `4` *(or Arrow Keys)* | D-Pad Up / Down / Left / Right |
 | **Camera Mode / View** | `V` | View / Select |
 | **Pause / Map** | `Esc` / `P` / `M` | Menu / Start |
 | **Settings menu** | **`F10`** (`menu_key` of `[suspect]`) | View + Menu |
 | **Performance monitor** (compact, advanced, developer, off) | **`F9`** (`monitor_key` of `[suspect]`) | — |
+| **Compare settings** (yours and the last ones compared) | **`F3`** (`compare_key` of `[suspect]`; `off` for none) | — |
 | **Borderless Window Toggle** | **`Alt + Enter`** | — |
 
 **F10** opens VIctory Suspect's settings menu; **Monitoring** in it has the keys of the menu and of the performance monitor. It is driven with the arrows, `Enter`, `Esc`, `Tab`, the page keys, `Space` (apply) and `Backspace` (discard), with a controller (d-pad or left stick, `A`, `B`, `X` apply, `Y` discard, `LB` / `RB`), or with the mouse. What you change is prepared and applied together; changes that wait for the next start say so, and a change of the screen goes back by itself unless you keep it within 15 seconds. **Mouse and keyboard**, **Achievements** and the first-person field of view are applied at once. While the menu is open the game gets no input.
@@ -44,7 +45,17 @@ Auto mode accepts keyboard, mouse and controller input together by default (`mix
 With **Controller Menu Chord** off (**Controller** page), View and Menu go straight to the game and only the key opens the menu. With it on, View pressed alone waits 80 ms for Menu.
 
 ### Controls profiles
-`F10` → **Mouse and keyboard** has a **Keyboard & Mouse Preset** row, and below it every action with its key: press `Enter` on one and then the new key or mouse button (`Delete` leaves it without a key, `Esc` cancels). **Modern PC (default)** is the built-in layout above (the ini names follow Xbox buttons: `sprint` is A, `jump` is X, `crouch` is L3). **Classic PC** maps traditional PC action-game keys onto the title's Default pad scheme so the in-game *effects* match: `Shift` runs (L3, not A), `Space` jumps (A, not X), `Ctrl` crouches (B, not L3), `F`/`E` interact or enter (Y), `Q` takes cover (RB), `Tab` is the loadout (LB), `C` looks behind (R3), `Caps Lock` is Focus, `Mouse3`/`B` melee (X), `V`/`M` the map (View), `T` the phone, and — in a vehicle — `G` horn (L3), `Q` radio / vehicle menu (D-pad Left), `H` headlights (B), `Space` handbrake (A); in an aircraft's pilot seat the flight keys (below); `Mouse4` / `Mouse5` held for the puzzle drag (below). A `profile = classic` file written before those keys existed stays Classic PC and takes them at the next start. Picking a preset replaces every binding (sensitivity and the other options stay); changing even one binding turns the profile into **Custom**. It is saved as `profile = modern|classic|custom` in `bindings.ini`; a file without that line is Modern PC when it binds nothing, Classic PC when it holds exactly that layout, and Custom otherwise, so existing files keep working unchanged. This Classic PC mapping is for the title's **Default** control scheme (not Classic).
+`F10` → **Mouse and keyboard** has a **Keyboard & Mouse Preset** row, and below it every action with its key: press `Enter` on one and then the new key or mouse button (`Delete` leaves it without a key, `Esc` cancels). **Stock** (Standard in the launcher) is the built-in layout above (the names follow Xbox buttons: `sprint` is A, `jump` is X, `crouch` is L3); it is made for the control setting **Classic** in the game's own menu. **Classic** and **Vodka** are made for the game's **Default**. With the other setting the same key does something else, because the engine sends the button and the game decides what it means. **Classic** maps traditional PC action-game keys onto the title's Default pad scheme so the in-game *effects* match: `Shift` runs (L3, not A), `Space` jumps (A, not X), `Ctrl` crouches (B, not L3), `F`/`E` interact or enter (Y), `Q` takes cover (RB), `Tab` is the loadout (LB), `C` looks behind (R3), `Caps Lock` is Focus, `R` reloads (X, which also strikes, as `Mouse3`/`B` do), `V`/`M` the map (View), `T` the phone, and — in a vehicle — `G` horn (L3), `Q` radio / vehicle menu (D-pad Left), `H` headlights (B), `Space` handbrake (A); in an aircraft's pilot seat the flight keys (below); `Mouse4` / `Mouse5` held for the puzzle drag (below). A file with this layout from before those keys and `R` existed stays Classic and takes them at the next start. Picking a preset replaces every binding (sensitivity and the other options stay); changing even one binding turns the profile into **Custom**. It is saved as `preset = "default"`, `"classic"`, `"vodka"` or `"custom"` under `[controls]`, and the keys under `[controls.bindings]`. The key names in the game's prompts follow at the next start.
+
+### Comparing before and after
+Prepare a change of the picture in **F10** (sharpening, DLSS mode or model, ray reconstruction, motion blur, vignette, depth of field, texture detail, gamma, HDR), then press **Compare** at the top of the **Benchmark** page, or the compare key (`F3`) anywhere in the menu. The engine photographs the spot with your settings, puts the prepared ones in force for some seconds, photographs it again and goes back to yours. The two are put together as `compare-<time>.png` in the screenshots folder, with the frame rate and the card's time of each at that spot (two seconds, not a benchmark; seconds in which shaders were being prepared are not counted, and there is no picture if that does not end in time). Nothing is written to `suspect.toml`: what was prepared still waits for **Apply** or **Discard**. `Esc` or the menu's key cancels.
+
+Frame generation, what needs a restart and Suspect's own options are left out, and the page says which. Afterwards, while you play, the compare key goes from your settings to the compared ones and back, for as long as the game runs; opening the menu goes back to yours.
+
+### Finding which option spoils the picture
+**F10** → **Image** → **Find which option spoils the picture** is for a flicker or a fault that is there to be looked at. Go where it is seen and press `Enter`: the menu closes, some of the options that are not at their default go to it, and a small card asks **Is it better now?** Answer with the arrows and `Enter`, the d-pad and `A`, or the mouse; **Look around first** gives the controls back to the game until the menu's key (or View + Menu). Some questions come with nothing changed, to check the answers, and an option is named only after it looked better with it changed twice and not better with it as you have it. Vignette, depth of field, motion blur, the rain fix and the upscaler are also tried off when they are at their default.
+
+It ends with **It was this one** (or two that only do it together), with the choice of leaving it so or putting everything back, or with **It is none of them**, and then it names the options that need a restart, which it does not try. Nothing is written to `suspect.toml` until you choose **Leave it so**, which can be undone as any other change. `Esc`, `B`, the menu's key and going back to the title screen put everything back. It only finds a fault that one of those options causes, or two; most faults of the engine itself are none of them, and for those a bug report is offered.
 
 ### Recommendations, your own profiles and the last stable settings
 **F10** → **Optimize for my PC** has five recommendations worked out from the NVIDIA card's memory and speed and the output size you chose (Competitive, Performance, Balanced, Quality, Ultra), and three profiles of your own. Each line says what an option is now and what it would be; **Prepare every change**, or `Enter` on one line, only prepares them, and you apply them as any other change. They are starting points, not measurements, and never change the resolution. **Keep my settings here** keeps the present graphics options in the profile shown, as `profiles\personal-1.toml` to `personal-3.toml` beside `suspect.toml`; the screen, the language, the keys, the controller and the monitor are not part of a profile.
@@ -58,14 +69,17 @@ After five minutes of play (menus and loading screens do not count) without chan
 **F10** → **Display** → **Save as a preset** writes the settings in `suspect.toml` to `presets\exported-<date>.toml` beside it. The first four files of that folder are the saved presets of the **Graphics Preset** row above it, after the five built in; a file copied there from another PC shows the same way. A preset holds the graphics options, not the keys, folders or memory budgets.
 
 ### Optional Vehicle Controls (off by default)
-- **Keyboard driving** (`keyboard_driving = 1` in `bindings.ini`, or `SUSPECT_KEYBOARD_DRIVING=1`): in the driver's seat (not aircraft), `W` / `S` are gas / brake, `Shift` / `Ctrl` lean, and the right / left mouse buttons are `LB` / `RB`.
-- **No vehicle camera auto-center** (`vehicle_auto_center = 0`, or `SUSPECT_VEHICLE_AUTO_CENTER=0`): in a vehicle the camera stays where you left it.
+- **Keyboard driving** (`keyboard_driving = true` under `[controls]` in `suspect.toml`, or `SUSPECT_KEYBOARD_DRIVING=1`): in the driver's seat (not aircraft), `W` / `S` are gas / brake, `Shift` / `Ctrl` lean, and the right / left mouse buttons are `LB` / `RB`.
+- **No vehicle camera auto-center** (`vehicle_auto_center = "off"` there, or `SUSPECT_VEHICLE_AUTO_CENTER=0`): in a vehicle the camera stays where you left it.
 
-- **Horn / radio / headlights** (`horn = G`, `radio_wheel = Q`, `headlights = H` in `bindings.ini`; unbound by default): while driving with `keyboard_driving` on, hold to sound the horn (`LS`), send D-pad Left (radio on foot, indicator / vehicle menu at the wheel), or toggle headlights (`B`). The key's on-foot action is replaced at the wheel.
+- **Horn / radio / headlights** (`horn = G`, `radio_wheel = Q`, `headlights = H` under `[controls.bindings]`; unbound by default): while driving with `keyboard_driving` on, hold to sound the horn (`LS`), send D-pad Left (radio on foot, indicator / vehicle menu at the wheel), or toggle headlights (`B`). The key's on-foot action is replaced at the wheel.
 
 - **Pilot-seat flight keys** (`flight_throttle_up/down`, `flight_yaw_left/right`, `flight_pitch_down/up`, `flight_roll_left/right`, `flight_fire`, `flight_gear`; unbound by default, the **Classic PC** profile binds the keys below): in the pilot's seat of a plane or helicopter the keys send the pad inputs of the game's aircraft scheme: throttle / climb `RT`, brake / descend `LT`, yaw left / right `X` / `B`, pitch and roll on the left stick, fire `RB`, landing gear `L3`. Classic PC profile defaults (the keys of upstream PRs #482 / #794 plus the numpad as alternates): `W` or `Num8` nose down, `S` or `Num5` nose up, `A` or `Num4` roll left, `D` or `Num6` roll right, `Q` or `Num7` yaw left, `E` or `Num9` yaw right, `Num+` / `Num-` throttle up / down (`LMB` / `RMB` are `RT` / `LT` as always), `Space` or `Num0` fire, `G` landing gear. NumLock must be on for the numpad keys. A key bound to flying does only that while flying; `LMB` / `RMB` stay `RT` / `LT`. `flight_mouse = 1` (or `SUSPECT_FLIGHT_MOUSE=1`, off by default) flies pitch / roll with the mouse instead of turning the camera. Not yet verified in game: the aircraft pad mapping follows the scheme described in upstream PRs #482 and #794.
 
 These need build 1.0.2.1 (checked at start) and change nothing when left off.
+
+### The right stick for minigames (`Alt`)
+With the direct camera (the default) the mouse turns the camera and not the right stick. Hold `right_stick_mouse` (`Alt`) and the mouse places the right stick: it stays where you leave it and goes back to the center when you let go. About 123 counts of the mouse are a full stick at sensitivity 1, fewer with a higher one. Two short presses keep it on without holding the key, and the camera waits until two more; the map, the weapon wheel, a menu and leaving the window end it too.
 
 ### Puzzle drag (swipe / drag / turn minigames)
 Mouse movement normally feeds the right stick as a *speed* (it springs back to the center about 40 ms after the mouse stops) or, with `SUSPECT_MOUSE_CAMERA=direct`, the camera only; the move keys give the left stick eight full-length directions. Minigames that want a stick *held* at an angle, pushed part-way, or turned round smoothly are hard that way.
@@ -88,7 +102,16 @@ Your key bindings come first: a key they already use does nothing here, and the 
 
 ### Customizing keybinds and sensitivity
 
-Edit the bundled `bindings.ini` beside `options.ini` or change the keys in **F10 → Mouse and keyboard**. Set `SUSPECT_BINDINGS_INI` in `env.ini` to use another bindings file. Existing `controls.ini` files are also supported.
+Change the keys in **F10 → Mouse and keyboard**, or edit `[controls.bindings]` in `suspect.toml` with the game closed. **Reset controls** there, and **Restore keys** on the launcher's **Controls** page, go back to the Stock layout. `bindings.ini` and `controls.ini` are read only when the engine runs without a `suspect.toml` (`SUSPECT_BINDINGS_INI` names another one); the launcher always uses `suspect.toml`.
+
+### Keys from 1.x
+1.x kept its keys in `bindings.ini`, by pad button, and with `AutoPadLayout` it moved run, jump, crouch and reload to match the control setting of the game. These engines do not read that setting. The launcher looks at that file once, and never changes it:
+
+- Keyboard driving (on in 1.x unless its file said otherwise), inverted vertical look, the mouse's sensitivity and the style of the icons come over where `suspect.toml` says nothing about them.
+- Keys that did not depend on the game's setting come over by themselves if you have chosen no layout and no key here. That is one change, and **Undo** takes it back.
+- The others wait on the **Controls** page, under **Your keys from 1.x**: choose the setting the game has.
+
+The mouse wheel cannot be bound here, moving, aiming and shooting take one key each, and the keys 1.x had for its native actions (`QuickThrow`, `SwitchShoulder`, `Dive`, `VehicleAim`) and for the right stick (`LookUp` and the rest) are not brought.
 
 ### Live button icons
 

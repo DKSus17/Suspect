@@ -10,15 +10,15 @@ the engine's package, from the player or, on Linux, from Microsoft, and stay und
 
 ## In the engine's package
 
-The launcher downloads the engine's package (`VIctory-Suspect-v<version>.zip`) from VIctory Suspect's own
-releases and checks its SHA-256, or the player adds it from a local ZIP. Its third-party runtimes were each
+The launcher downloads the engine's package (`VIctory-Suspect-Engine-<version>.zip`) from VIctory Suspect's own
+releases on GitHub and checks its SHA-256, or the player adds it from a local ZIP. Its third-party runtimes were each
 checked against a pinned SHA-256 when it was made (its `licenses\THIRD-PARTY.txt` lists them):
 
 - Microsoft DirectX Agility SDK 1.620.2 (`D3D12Core.dll`), NuGet `Microsoft.Direct3D.D3D12` — Microsoft licence.
 - AMD FidelityFX SDK 2.4.0 signed binaries (FSR) — AMD licence (redistribution in binary form with its notice).
 - SDL 3.4.22 (`SDL3.dll`) — zlib licence.
 
-It also holds the mod menu (below).
+Those up to 2.0.0-beta also hold the mod menu (below).
 
 ## Not included
 
@@ -35,7 +35,7 @@ It also holds the mod menu (below).
 
 It comes in the engine's package as `mods\BogdyMenu-<version>-suspect.zip`, with its SHA-256 beside it and
 its licence texts in `licenses\mod-menu`; it is never downloaded on its own. The launcher takes it from the
-engine version that plays (or from another installed one), checks it against that SHA-256 and puts it in
+engine version that plays, up to 2.0.0-beta (or from another installed one), checks it against that SHA-256 and puts it in
 the player's `mods` folder while it is on (it is, unless the player turns it off), with the licence texts in
 `mods\BogdyMenu\licenses`.
 

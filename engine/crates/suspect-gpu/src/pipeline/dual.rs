@@ -8,6 +8,7 @@ use super::host::Stage;
 
 pub(crate) struct Twin {
     pub(crate) pso: ID3D12PipelineState,
+    pub(crate) first_bind: super::host::FirstBind,
     pub(crate) assumptions: ConstAssumptions,
 }
 
@@ -28,7 +29,7 @@ impl Candidate {
     }
 
     pub(crate) fn finish(self, pso: ID3D12PipelineState) -> Twin {
-        Twin { pso, assumptions: self.assumptions }
+        Twin { pso, first_bind: Default::default(), assumptions: self.assumptions }
     }
 }
 
@@ -144,9 +145,7 @@ mod abi_tests {
             .ok_or_else(|| format!("no title corpus: set SUSPECT_CORPUS_DXBC_DIR (no {CORPUS} above {})", from.display()))
     }
 
-    fn title_program(hash: u64) -> Vec<u8> {
-        let named = std::env::var_os("SUSPECT_CORPUS_DXBC_DIR").map(std::path::PathBuf::from);
-        let dir = corpus_dir(named, &std::env::current_dir().unwrap()).unwrap();
+    fn title_program(dir: &std::path::Path, hash: u64) -> Vec<u8> {
         let bytes = std::fs::read(dir.join(format!("{hash:016x}.dxbc"))).unwrap();
         assert_eq!(&blake3::hash(&bytes).as_bytes()[..8], &hash.to_be_bytes());
         bytes
@@ -169,11 +168,30 @@ mod abi_tests {
     }
 
     #[test]
-    fn rr_raw_siblings_match_the_stock_abi_for_every_keep_mask() {
+    fn rr_raw_programs_match_the_emitter_and_check_siblings_when_available() {
+        assert_eq!(crate::rrraw::state::PROGRAMS, suspect_shader::emit::RR_RAW);
+        assert!(KEEP_MASKS.contains(&RrRaw::default().keep));
+        // Same opt-in contract as suspect-shader/tests/rr_raw_siblings.rs.
+        // Public checkouts contain no title binaries. A named, required or
+        // partially installed corpus must still fail closed.
+        let named = std::env::var_os("SUSPECT_CORPUS_DXBC_DIR").map(std::path::PathBuf::from);
+        let required = named.is_some() || std::env::var("SUSPECT_RR_RAW_REQUIRE").as_deref() == Ok("1");
+        let dir = match corpus_dir(named, &std::env::current_dir().unwrap()) {
+            Ok(dir) => dir,
+            Err(error) if required => panic!("{error}"),
+            Err(error) => {
+                eprintln!("RR Raw title comparison unavailable: {error}");
+                return;
+            }
+        };
+        check_sibling_abi(&dir);
+    }
+
+    fn check_sibling_abi(dir: &std::path::Path) {
         as_the_shipping_host();
         let mut compared = Vec::new();
         for hash in crate::rrraw::state::PROGRAMS {
-            let bytes = title_program(hash);
+            let bytes = title_program(dir, hash);
             let stock = suspect_shader::emit::translate(&bytes).unwrap();
             for keep in KEEP_MASKS {
                 let sibling = suspect_shader::emit::translate_rr_raw(&bytes, RrRaw { keep }).unwrap();

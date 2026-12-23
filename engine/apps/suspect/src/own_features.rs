@@ -119,17 +119,25 @@ fn population(blake3_hex: &str, base: usize) {
 /// success is returned as it is. `SUSPECT_SPATIAL_FALLBACK=0` leaves the title alone.
 /// Ported from upstream v1.3.0 (#3179).
 fn spatial_audio_init(blake3_hex: &str, base: usize) {
+    if !detour_spatial_audio_init(blake3_hex, base) {
+        // `audio_output` acts only through it, and F10 says so.
+        suspect_hle::speakers::status::leave_alone();
+    }
+}
+
+fn detour_spatial_audio_init(blake3_hex: &str, base: usize) -> bool {
     if suspect_core::switch::word("SUSPECT_SPATIAL_FALLBACK", &["0", "off", "1", "on"]).is_some_and(|w| matches!(w, "0" | "off")) {
         tracing::info!("hook: the spatial audio fallback is off (SUSPECT_SPATIAL_FALLBACK=0)");
-        return;
+        return false;
     }
     let Some(spec) = suspect_game::spatial_audio::spatial_audio_init(blake3_hex) else {
         tracing::debug!("hook: none for this build (spatial audio fallback)");
-        return;
+        return false;
     };
     // SAFETY: `spec` is looked up by this image's BLAKE3 hash and no title
     // thread runs yet.
-    match unsafe { suspect_hle::spatial_fallback::install(base, spec) } {
+    let placed = unsafe { suspect_hle::spatial_fallback::install(base, spec) };
+    match &placed {
         Ok(()) => tracing::info!(
             "hook: spatial audio initializer at title+{:#x} hooked for COM diagnostics and endpoint fallback",
             spec.init.rva
@@ -139,11 +147,20 @@ fn spatial_audio_init(blake3_hex: &str, base: usize) {
             spec.init.rva
         ),
     }
+    placed.is_ok()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The option for the speakers acts through the detour alone: F10 is told where there is none.
+    #[test]
+    fn a_build_without_the_sound_hook_is_said_to_the_menu() {
+        assert!(!suspect_hle::speakers::status::left_alone());
+        spatial_audio_init("no build of the title", 0);
+        assert!(suspect_hle::speakers::status::left_alone());
+    }
     use std::sync::atomic::Ordering;
 
     #[test]

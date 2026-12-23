@@ -952,7 +952,7 @@ fn beer() -> MutexGuard<'static, Beer> {
     BEER.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-pub(crate) fn boot_mode() -> bool {
+pub fn boot_mode() -> bool {
     BEER_BOOT.load(Relaxed)
 }
 
@@ -1030,12 +1030,20 @@ pub(crate) fn boot_refused(frame: BootFrame, why: &'static str) {
 pub(crate) fn boot_evaluated(frame: BootFrame, hit: bool, reconstructed: bool, submitted: bool) {
     let mut beer = beer();
     let frame = if submitted { submitted_boot_frame(&mut beer, frame) } else { frame };
-    if let Some(work) = beer.work(frame) {
-        work.hit = hit;
-        work.reconstructed = reconstructed;
-    }
-    if !(hit && reconstructed) && frame.generation == beer.generation {
-        beer.reset_pending = true;
+    beer.note_evaluation(frame, hit, reconstructed);
+}
+
+impl Beer {
+    /// A frame that missed asks for no reset: the upscaler sees by itself that a feature missed a dispatch
+    /// (`History::needs_reset` in `crate::dlss`), and a reset asked for here also restarts the frame generation's
+    /// history, which then only repeats the title's frame.
+    ///
+    /// After pull request 531 of larp-more-better (isitrunningonounce, GPL-3.0-or-later).
+    fn note_evaluation(&mut self, frame: BootFrame, hit: bool, reconstructed: bool) {
+        if let Some(work) = self.work(frame) {
+            work.hit = hit;
+            work.reconstructed = reconstructed;
+        }
     }
 }
 
@@ -1956,6 +1964,8 @@ static TAINT_SHOWN: Mutex<Option<Taint>> = Mutex::new(None);
 static ARM_BITS: AtomicU32 = AtomicU32::new(0);
 static ARM_DECIDED: AtomicBool = AtomicBool::new(false);
 static BEER_BOOT: AtomicBool = AtomicBool::new(false);
+/// Why the last report did not arm the boot.
+static ARM_REFUSED: Mutex<&str> = Mutex::new("");
 
 const WANTED_FROM_BOOT: u8 = 0;
 const WANTED_OFF: u8 = 1;
@@ -2060,6 +2070,7 @@ fn arm_when(asked: bool, report: ArmReport) -> bool {
     if armed {
         WANTED.store(if wanted { WANTED_ON } else { WANTED_OFF }, Relaxed);
     }
+    *ARM_REFUSED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = reason;
     ARMED.store(armed, Relaxed);
     ARM_DECIDED.store(true, Relaxed);
     tracing::info!("{}", arm_line(armed, report, siblings, host_pso, reason));
@@ -2070,6 +2081,99 @@ fn arm_when(asked: bool, report: ArmReport) -> bool {
         tracing::info!("Beer RR overrides SUSPECT_RR_RT_BLEND while raw reflections are enabled");
     }
     armed
+}
+
+/// What this run made of the raw reflections it was asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Outcome {
+    /// They were not armed, for this reason of the report.
+    Refused(&'static str),
+    /// A frame of the last ones is proven raw: every step ran, and Ray Reconstruction took it.
+    Raw,
+    /// None of the last frames is, and one of them says why.
+    Failing(Taint),
+    /// Armed, and the last frames say nothing yet.
+    Waiting,
+}
+
+impl Outcome {
+    /// The text that says it, in the menu's words.
+    fn key(self) -> &'static str {
+        match self {
+            Self::Raw => "menu.choice.on",
+            Self::Waiting => "running.why.rr_waiting",
+            // The programs are still being made.
+            Self::Failing(Taint::Refused(crate::rrraw::SIBLING_ABSENT)) => "running.why.starting",
+            Self::Failing(_) => "running.why.raw_failed",
+            Self::Refused("alias_pool_shared") => "running.why.raw_memory",
+            Self::Refused("render_too_large") => "running.why.raw_size",
+            Self::Refused("boot_upscaler_not_rr" | "rr_not_there") => "running.why.raw_needs_rr",
+            // Its places in the game are not the ones known, or a hook they need is missing.
+            Self::Refused(_) => "running.why.raw_build",
+        }
+    }
+}
+
+impl Beer {
+    /// What the frames up to `presented` say, of the last ones as [`crate::running`] counts them.
+    fn outcome(&self, presented: u64) -> Outcome {
+        let lately = || self.frames.iter().rev().filter(|work| {
+            work.frame.sequence <= presented && presented - work.frame.sequence <= crate::running::RECENT
+        });
+        if lately().any(|work| work.raw()) {
+            return Outcome::Raw;
+        }
+        lately().find_map(|work| work.failure).map_or(Outcome::Waiting, Outcome::Failing)
+    }
+}
+
+fn outcome() -> Outcome {
+    if !armed() {
+        return Outcome::Refused(*ARM_REFUSED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
+    }
+    if boot_mode() {
+        let outcome = beer().outcome(crate::queue::presented());
+        // A program that was refused is not made any more.
+        let given_up = outcome == Outcome::Failing(Taint::Refused(crate::rrraw::SIBLING_ABSENT)) && chain().ledger.refused.is_some();
+        return if given_up { Outcome::Failing(Taint::Unverified) } else { outcome };
+    }
+    let probe = probe();
+    match probe.reason {
+        _ if probe.engaged => Outcome::Raw,
+        Reason::NotReady(_) => Outcome::Failing(Taint::Unverified),
+        Reason::Tainted(taint) => Outcome::Failing(taint),
+        _ => Outcome::Waiting,
+    }
+}
+
+/// How the raw reflections stand this moment ([`crate::running`]), from what this run did and never from what was
+/// chosen: on only where a late frame is proven raw, and why not where they were refused or a step of them fails.
+pub(crate) fn standing() -> crate::running::State {
+    use crate::running::State;
+    use suspect_core::i18n::own::text;
+    if !requested() {
+        return State::Off;
+    }
+    if !ARM_DECIDED.load(Relaxed) {
+        return State::Held(text("running.why.starting").to_owned());
+    }
+    let outcome = outcome();
+    let words = text(outcome.key()).to_owned();
+    match outcome {
+        Outcome::Raw => State::On(words),
+        // What Ray Reconstruction waits for, or was refused for, stops these too.
+        Outcome::Waiting => match crate::dlss::rr_standing() {
+            State::Off => State::Held(text("menu.why.rr_off").to_owned()),
+            State::Held(why) => State::Held(why),
+            State::On(_) => State::Held(words),
+        },
+        _ => State::Held(words),
+    }
+}
+
+/// Whether the raw reflections are armed and a step of them fails: Ray Reconstruction may get no frame then.
+pub(crate) fn failing() -> bool {
+    armed() && outcome().key() == "running.why.raw_failed"
 }
 
 /// Decides the title frame that publishes this reflection frame counter; true asks the title for the raw state, which the frame token follows only after `CONFIRM_FRAMES` frames were seen in it.
@@ -2625,6 +2729,7 @@ pub fn present_row() -> Option<Row> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows::Win32::Graphics::Direct3D12::*;
 
     #[test]
     fn cull_has_its_own_role_but_keeps_the_sibling_bit() {
@@ -2632,6 +2737,25 @@ mod tests {
         assert_eq!(role_in(CULL, &[]), Some(Role::Cull));
         assert_eq!(role_in(CULL, &[CULL]), Some(Role::StockOnly));
         assert_eq!(program_bit(CULL), 1 << 3);
+    }
+
+    /// The slots of evaluates the card has done are taken back by the evaluate that finds none, whatever kept the
+    /// presents from it; one still in use never is.
+    #[test]
+    fn an_evaluate_that_finds_no_slot_takes_back_those_the_card_is_done_with() {
+        if !alone_in_a_beer_boot() {
+            return;
+        }
+        assert!(arm(ArmReport { sites: ArmReport::ALL_SITES, hooks: 0, title: TitleMode::Beer, reason: "ok" }));
+        let host = crate::host::host().unwrap();
+        eight_evaluates_done(host);
+        assert!(crate::rrraw::distance::reserve().is_ok());
+
+        let ring = crate::rrraw::hit::mismatch_ring().unwrap();
+        while ring.poll(|_| u64::MAX - 1).unwrap().is_some() {}
+        let held: Vec<_> = std::iter::from_fn(|| ring.acquire().ok()).collect();
+        assert_eq!(held.len(), 8);
+        assert!(crate::rrraw::distance::reserve().is_err(), "all of them in lists not submitted yet");
     }
 
     #[test]
@@ -2668,6 +2792,194 @@ mod tests {
         assert_eq!(row.words, Some(words));
         assert!(row.to_string().contains("raw_sentinel_words=12 raw_canon_nan_words=0"));
         assert_eq!(present_row().unwrap().words, None);
+    }
+
+    /// Every reason a boot is left stock for says itself in the menu, and none of them as if it ran.
+    #[test]
+    fn a_boot_that_was_refused_says_why() {
+        use suspect_core::i18n::own::{lookup, text};
+        for (reason, key) in [
+            ("alias_pool_shared", "running.why.raw_memory"),
+            ("render_too_large", "running.why.raw_size"),
+            ("boot_upscaler_not_rr", "running.why.raw_needs_rr"),
+            ("rr_not_there", "running.why.raw_needs_rr"),
+            ("bytes_differ", "running.why.raw_build"),
+            ("not_placed", "running.why.raw_build"),
+            ("no_image_base", "running.why.raw_build"),
+            ("settings_hook_missing", "running.why.raw_build"),
+            ("reset_hook_missing", "running.why.raw_build"),
+            ("not_retail_build", "running.why.raw_build"),
+        ] {
+            assert_eq!(Outcome::Refused(reason).key(), key, "{reason}");
+            assert!(lookup(key).is_some() && !crate::running::passing(text(key)), "{key}");
+        }
+        for outcome in [Outcome::Failing(Taint::Stamp), Outcome::Failing(Taint::Refused(super::super::SHARED_BINDING))] {
+            assert_eq!(outcome.key(), "running.why.raw_failed");
+            assert!(!crate::running::passing(text(outcome.key())));
+        }
+        for outcome in [Outcome::Waiting, Outcome::Failing(Taint::Refused(super::super::SIBLING_ABSENT))] {
+            assert!(crate::running::passing(text(outcome.key())), "{outcome:?} passes by itself");
+        }
+    }
+
+    /// Raw reflections are on only from a frame every step of which is proven, and only for as long as one is recent.
+    #[test]
+    fn they_run_only_from_a_late_frame_that_is_proven_raw() {
+        let mut beer = Beer::new();
+        assert_eq!(beer.outcome(500), Outcome::Waiting);
+        let frame = beer.frame(500, Knobs::BOOT);
+        let work = beer.work(frame).unwrap();
+        (work.hit, work.reconstructed) = (true, true);
+        assert_eq!(beer.outcome(500), Outcome::Waiting, "Ray Reconstruction took it, and nothing proves that it was raw");
+        let work = beer.work(frame).unwrap();
+        work.stamp = Some(true);
+        for hash in [OPAQUE, MATERIAL, CULL] {
+            work.completed.note(BootNote::Dispatch { program: hash, sibling: true });
+        }
+        for producer in [Producer::Rays, Producer::Energy] {
+            work.completed.note(BootNote::Producer(producer));
+        }
+        assert!(work.raw(), "{work:?}");
+        assert_eq!(beer.outcome(500), Outcome::Raw);
+        assert_eq!(beer.outcome(500 + crate::running::RECENT), Outcome::Raw);
+        assert_eq!(beer.outcome(501 + crate::running::RECENT), Outcome::Waiting, "long ago");
+        let failed = beer.frame(510, Knobs::BOOT);
+        beer.work(failed).unwrap().failure = Some(Taint::Refused("the exposure is not bound"));
+        assert_eq!(beer.outcome(510), Outcome::Raw, "one frame that fails among those that do not");
+        assert_eq!(beer.outcome(510 + crate::running::RECENT), Outcome::Failing(Taint::Refused("the exposure is not bound")));
+    }
+
+    /// Each reset also started the frame generation's history anew: it then only repeats the title's frame. The upscaler
+    /// sees by itself that a feature missed a dispatch (`History::needs_reset`).
+    #[test]
+    fn a_missed_evaluate_asks_for_no_reset() {
+        let mut beer = Beer::new();
+        assert!(std::mem::take(&mut beer.reset_pending), "a new generation does");
+        let frame = beer.frame(1, Knobs::BOOT);
+        for _ in 0..8 {
+            beer.note_evaluation(frame, false, false);
+            assert!(!beer.reset_pending);
+        }
+        beer.note_evaluation(frame, true, true);
+        assert!(beer.work(frame).unwrap().evaluated());
+        assert!(!beer.reset_pending);
+    }
+
+    /// Whether this is the process of the calling test alone, started as one that asks for Beer RR; else that process
+    /// runs, and has to pass.
+    fn alone_in_a_beer_boot() -> bool {
+        const CASE: &str = "SUSPECT_TEST_RR_RAW_STANDING";
+        if std::env::var_os(CASE).is_some() {
+            return true;
+        }
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
+            .env(CASE, "1")
+            .env("SUSPECT_RR_RAW", "1")
+            .env("SUSPECT_RR_RAW_TITLE", "beer")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success() && stdout.contains("1 passed;"), "{stdout}{}", String::from_utf8_lossy(&output.stderr));
+        false
+    }
+
+    /// Ray Reconstruction refused by the card's driver, or for want of memory, at every frame: both rows said that they
+    /// waited for the scene, for as long as the game ran.
+    #[test]
+    fn a_frame_that_ray_reconstruction_does_not_take_is_a_failure_and_no_wait() {
+        use crate::running::{State, Which, standing};
+        use suspect_core::i18n::own::text;
+        if !alone_in_a_beer_boot() {
+            return;
+        }
+        assert!(arm(ArmReport { sites: ArmReport::ALL_SITES, hooks: 0, title: TitleMode::Beer, reason: "ok" }));
+        let frame = beer().frame(crate::queue::presented(), Knobs::BOOT);
+        assert!(!failing());
+        crate::dlss::raw_frame_without_rr(frame, "DLSSD evaluation failed");
+        boot_evaluated(frame, true, false, false);
+        assert_eq!(standing(Which::RawReflections), State::Held(text("running.why.raw_failed").to_owned()));
+        assert!(failing(), "and Ray Reconstruction's own row says it too");
+        assert_eq!(crate::dlss::rr_fallback(), Some("DLSSD evaluation failed"), "nor does the upscaler's status say that it answers");
+    }
+
+    #[test]
+    fn a_shared_pool_leaves_the_raw_reflections_held_back_and_says_it() {
+        use crate::running::{State, Which, standing};
+        use suspect_core::i18n::own::text;
+        if !alone_in_a_beer_boot() {
+            assert_eq!(standing(Which::RawReflections), State::Off, "nothing asked for them");
+            return;
+        }
+        let held = |key: &str| State::Held(text(key).to_owned());
+        let now = || standing(Which::RawReflections);
+        assert_eq!(now(), held("running.why.starting"));
+        assert!(!arm(ArmReport { sites: 0, hooks: 0, title: TitleMode::Beer, reason: "alias_pool_shared" }));
+        assert_eq!(now(), held("running.why.raw_memory"));
+        assert!(!failing(), "Ray Reconstruction goes on with its normal reflections");
+        assert!(arm(ArmReport { sites: ArmReport::ALL_SITES, hooks: 0, title: TitleMode::Beer, reason: "ok" }));
+        assert_eq!(now(), held("menu.why.rr_off"), "armed, and nothing upscales here");
+        let frame = beer().frame(crate::queue::presented(), Knobs::BOOT);
+        boot_refused(frame, super::super::SHARED_BINDING);
+        assert_eq!(now(), held("running.why.raw_failed"));
+        assert!(failing());
+    }
+
+    /// Every slot for the read back of a stamp taken by an evaluate the card has done: what eight frames leave behind
+    /// that nothing at the presents reads.
+    fn eight_evaluates_done(host: &crate::host::Host) {
+        let list = host.new_list().unwrap();
+        while let Ok(slot) = crate::rrraw::hit::mismatch_ring().unwrap().acquire() {
+            list.after_signal(slot.finish(&list.list, 9));
+        }
+        list.mark_work();
+        list.close();
+        host.wait_for_t4_test(&[&list]);
+        assert!(crate::rrraw::hit::mismatch_ring().unwrap().acquire().is_err(), "the control: no slot is left");
+    }
+
+    /// The present's own list carries this work. When frame generation shows the title's frame that list is not made:
+    /// from the ninth frame on Ray Reconstruction gave way to Super Resolution, starting anew at every frame.
+    #[test]
+    fn the_present_work_is_done_too_when_frame_generation_shows_the_frame() {
+        if !alone_in_a_beer_boot() {
+            return;
+        }
+        let host = crate::host::host().unwrap();
+        let mut ahead = Vec::new();
+        host.rrraw_present(&mut ahead);
+        assert!(ahead.is_empty(), "without raw reflections nothing is made or sent");
+        assert!(arm(ArmReport { sites: ArmReport::ALL_SITES, hooks: 0, title: TitleMode::Beer, reason: "ok" }));
+        let free = || crate::rrraw::hit::mismatch_ring().unwrap().acquire().is_ok();
+        eight_evaluates_done(host);
+        host.rrraw_present(&mut ahead);
+        assert!(free(), "the slots are given back");
+
+        // The next frame's number for the card's check of the stamp.
+        let read = crate::rrraw::hit::make_buffer(
+            &host.device, 4, D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST,
+        )
+        .unwrap();
+        let list = host.new_list().unwrap();
+        // SAFETY: two live buffers; the read back is mapped once the list has run.
+        let clock = unsafe {
+            list.list.CopyBufferRegion(&read, 0, &crate::rrraw::hit::clock().unwrap(), 0, 4);
+            list.mark_work();
+            list.close();
+            host.wait_for_t4_test(&[&list]);
+            let mut mapped = std::ptr::null_mut();
+            read.Map(0, None, Some(&mut mapped)).unwrap();
+            mapped.cast::<u32>().read()
+        };
+        assert_eq!(u64::from(clock), crate::queue::presented() + 1);
+
+        eight_evaluates_done(host);
+        host.rrraw_present(&mut ahead);
+        assert!(!free(), "once a present: a frame that is shown plainly after all does not do it again");
+        crate::queue::record_present_for_test();
+        host.rrraw_present(&mut ahead);
+        assert!(free());
+        assert!(ahead.len() <= 2, "its lists are used again");
     }
 
     const STEADY: Inputs = Inputs { presents: 0, rr_denoising: true, rr_broken: false };

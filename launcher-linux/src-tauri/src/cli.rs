@@ -3,6 +3,7 @@
 //! (or goes to `--out <file>`) and ends with 0 when it worked.
 //!
 //! - `--gpu`: this PC's facts and the memory class.
+//! - `--doctor` (Linux): what a start through Proton lacks here and the command that gets it (`doctor.rs`).
 //! - `--play [--safe] [--set SUSPECT_X=1]... [--label text] [--real-frames]`: one run; waits for it.
 //!   Without a console (a desktop shortcut, Steam's launch options) see [`quick`].
 //! - `--prepare`: the preparation alone.
@@ -36,7 +37,7 @@ struct Asked {
 fn parse(args: &[String]) -> Option<Result<Asked, String>> {
     let first = args.first()?;
     let takes = ["--bench", "--bench-new", "--analyze", "--add-engine", "--add-nvidia"].contains(&first.as_str());
-    if !takes && !["--gpu", "--play", "--prepare", "--report", "--get-engine", "--version"].contains(&first.as_str()) {
+    if !takes && !["--gpu", "--doctor", "--play", "--prepare", "--report", "--get-engine", "--version"].contains(&first.as_str()) {
         return None;
     }
     let mut a = Asked { command: first[2..].into(), rounds: 1, ..Asked::default() };
@@ -83,6 +84,8 @@ fn act(a: &Asked) -> Result<Value, String> {
             let c = pc.card.clone().unwrap_or_default();
             Ok(json!({ "tier": crate::vram::tier(c.vram_mb), "effective_tier": crate::vram::effective_tier(c.vram_mb, c.budget_mb), "pc": pc }))
         }
+        #[cfg(target_os = "linux")]
+        "doctor" => Ok(crate::linux::doctor_report(&home, &cfg, &crate::pc(true))),
         "play" => {
             let extra = Extra { safe: a.safe, real_frames: a.real_frames, label: a.label.clone(), set: a.set.iter().cloned().collect(), ..Extra::default() };
             value(crate::run_once(&home, &cfg, &extra, &say)?)
@@ -226,5 +229,9 @@ mod tests {
         assert_eq!(of("--bench 12").unwrap().unwrap().value, "12");
         assert!(of("--add-nvidia").unwrap().is_err());
         assert_eq!(of("--add-nvidia D:/sdk").unwrap().unwrap().command, "add-nvidia");
+        assert_eq!(of("--doctor").unwrap().unwrap().command, "doctor");
+        // The A/B runs of a tester on Linux.
+        let a = of("--play --set SUSPECT_RT_KEEP_WHOLE=0 --set SUSPECT_RT_COPY_BARRIER=0 --label B").unwrap().unwrap();
+        assert_eq!(a.set.len(), 2);
     }
 }

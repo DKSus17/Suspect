@@ -615,10 +615,13 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
         // generated at its present.
         crate::dlssfg::dispatched(
             list,
+            state,
             title_list,
             &crate::dlssfg::Dispatched {
                 depth: named[1],
                 vectors: named[2],
+                // Back in a state of the title's that shaders may not read, where it had to be moved for the runtime.
+                color: prepared.host[0].filter(|_| !prepared.moved.iter().any(|&(i, ..)| named[i] == named[0])),
                 render: title.render,
                 upscale: title.upscale,
                 vectors_scale: title.vectors_scale,

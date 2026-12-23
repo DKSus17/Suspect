@@ -1432,6 +1432,8 @@ pub(crate) struct HostTexture {
     /// or committed with memory of its own (e.g., 16-32 GB GPUs with
     /// `SUSPECT_ALIAS_SHARE=0`).
     in_alias_pool: bool,
+    /// How far its address lies into its reservation of the alias pool, if in one.
+    pool_at: Option<usize>,
     /// True when S3 fast-clear added `D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET`
     /// to a title UAV-only alias-pool texture so `DISCARD_ZERO` uses ROP
     /// fast-clear (`Taken::Cleared`) instead of `CopyTextureRegion`.
@@ -2177,7 +2179,8 @@ fn hosted(this: This, make: bool) -> Option<Made> {
         );
     }
     let mut host = HostTexture::new(texture, layout);
-    host.in_alias_pool = host.pooled || (at != 0 && crate::regions::pool_range_of(at).is_some());
+    host.pool_at = (at != 0).then(|| crate::regions::pool_range_of(at)).flatten().map(|range| at - range.0);
+    host.in_alias_pool = host.pooled || host.pool_at.is_some();
     host.init_s3_birth_state(s3_upgraded_rtv, r);
     let depth = windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
     if r.desc.flags & depth.0 as u32 == 0 {
@@ -2502,6 +2505,7 @@ impl HostTexture {
             view_bounds: (u32::from(desc.MipLevels).max(1), u32::from(desc.DepthOrArraySize).max(1)),
             pooled: crate::poolheap::pooled(&texture),
             in_alias_pool: false,
+            pool_at: None,
             s3_upgraded_rtv: false,
             known_zero_at_birth: std::sync::atomic::AtomicBool::new(false),
             format,
@@ -2527,7 +2531,7 @@ impl HostTexture {
 
     /// A texture of the layer's own that rests in legacy state `rest`
     /// ([`HostTexture::rest`]).
-    fn own(texture: windows::Win32::Graphics::Direct3D12::ID3D12Resource, rest: u32) -> HostTexture {
+    pub(crate) fn own(texture: windows::Win32::Graphics::Direct3D12::ID3D12Resource, rest: u32) -> HostTexture {
         let mut own = HostTexture::new(texture, crate::barriers::LAYOUT_COMMON);
         own.rest = Some(rest);
         own
@@ -2562,6 +2566,12 @@ impl HostTexture {
     /// sharing is off on 16-32 GB GPUs).
     pub(crate) fn in_alias_pool(&self) -> bool {
         self.pooled || self.in_alias_pool
+    }
+
+    /// How far into the alias pool's reservation its address lies: where the
+    /// title's next placement of the same targets has it again.
+    pub(crate) fn pool_at(&self) -> Option<usize> {
+        self.pool_at
     }
 
     /// Whether S3 fast-clear upgraded this texture from title UAV-only to
@@ -3477,9 +3487,11 @@ fn host_texture(
         d.flags = flags.0 as u32;
         pooled_upgrade
     } else {
-        // Away from shared layouts, preserve the existing S3 creation policy.
+        // Away from shared layouts, preserve the existing S3 creation policy. What Beer RR has kept out of one is
+        // made as where the pool does not share.
         title.is_some() && at != 0 && crate::regions::pool_range_of(at).is_some()
-            && !crate::cardmem::share_pool() && s3_upgrade_alias_pool_desc(&mut d, at)
+            && (!crate::cardmem::share_pool() || crate::poolheap::kept_out(object, at))
+            && s3_upgrade_alias_pool_desc(&mut d, at)
     };
     if desc.flags & DEPTH != 0 && desc.flags & UNORDERED != 0 {
         DEPTH_UNORDERED[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);

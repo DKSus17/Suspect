@@ -68,7 +68,7 @@ pub(crate) fn folder() -> Option<PathBuf> {
 /// Starts a run named `scene`, written into `folder`. `conditions` are the
 /// menu's share of what the result says of the run.
 pub(crate) fn start(folder: PathBuf, scene: String, conditions: Vec<(String, Value)>) -> bool {
-    if STATE.compare_exchange(IDLE, RUNNING, Ordering::AcqRel, Ordering::Acquire).is_err() {
+    if crate::autotune::running() || STATE.compare_exchange(IDLE, RUNNING, Ordering::AcqRel, Ordering::Acquire).is_err() {
         return false;
     }
     let spawned = std::thread::Builder::new().name("suspect-benchmark".into()).spawn(move || {
@@ -77,22 +77,19 @@ pub(crate) fn start(folder: PathBuf, scene: String, conditions: Vec<(String, Val
         metrics::want(metrics::BENCHMARK, false);
         suspect_gpu::sensors::want(metrics::BENCHMARK, false);
         STATE.store(IDLE, Ordering::Release);
-        match &end {
+        let last = match &end {
             Ok((stem, stats)) => {
                 tracing::info!(avg = stats.avg_fps, p99_ms = stats.p99_ms, frames = stats.frames, "benchmark: written as {stem}");
-                card(tr("bench.done"), &summary_line(stats), theme::GREEN);
+                card(tr("bench.done"), &summary_line(stats), theme::GREEN)
             }
             Err(why) => {
                 tracing::info!("benchmark: no result ({why})");
-                card(tr("bench.none"), tr(why), theme::AMBER);
+                card(tr("bench.none"), tr(why), theme::AMBER)
             }
-        }
+        };
         *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(end.map(|e| e.0));
         std::thread::sleep(Duration::from_secs(5));
-        // (Not a menu opened meanwhile, nor another run's countdown.)
-        if !running() && !menu::is_open() {
-            panel::hide_menu();
-        }
+        leave(last);
     });
     if spawned.is_err() {
         STATE.store(IDLE, Ordering::Release);
@@ -108,16 +105,20 @@ fn one(v: f64) -> String {
     format!("{v:.1}")
 }
 
-/// A small card in the middle; not while the menu is open.
-fn card(title: &str, line: &str, colour: Rgb) {
-    if menu::is_open() {
-        return;
-    }
-    panel::show_menu(card_scene(title, line, colour));
+/// A small card in the upper part of the picture; not while the menu is open. What is given takes it away ([`leave`]).
+pub(crate) fn card(title: &str, line: &str, colour: Rgb) -> Option<panel::Shown> {
+    (!menu::is_open()).then(|| panel::show_menu(card_scene(title, line, colour)))
 }
 
-fn card_scene(title: &str, line: &str, colour: Rgb) -> Scene {
+/// Takes `card` away. What came in its place meanwhile stays: a menu, another run's card, the question of a search.
+pub(crate) fn leave(card: Option<panel::Shown>) -> bool {
+    card.is_some_and(|card| panel::hide_shown(&card))
+}
+
+pub(crate) fn card_scene(title: &str, line: &str, colour: Rgb) -> Scene {
     let mut s = Scene::new(560.0, 116.0);
+    // (Below a monitor at the top and over the middle of the picture, which is what one looks at.)
+    s.at = Some([0.5, 0.16]);
     s.rect(area(0.0, 0.0, 560.0, 116.0), 0.0, theme::GROUND);
     s.rect(area(0.0, 0.0, 4.0, 116.0), 0.0, colour);
     s.text(280.0, 42.0, title, 24.0, Weight::Semibold, theme::WHITE, Align::Center);

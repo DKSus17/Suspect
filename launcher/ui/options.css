@@ -41,6 +41,8 @@
 .o-find input[type=text]{flex:1 1 200px;min-width:0;font-size:clamp(14px,1.16vw,21px)}
 .o-h3{font-size:clamp(14px,1.16vw,20px);font-weight:600;margin:12px 0 4px}
 .o-diff{margin:6px 0 0;padding-inline-start:1.3em;color:#c3c4c4;font-size:clamp(12px,1.04vw,18px);line-height:1.5}
+.share-code{width:max-content;max-width:100%;user-select:all}
+.share-look{margin-top:14px}
 .g-scroll details.panel>summary h2{margin:0}
 .g-scroll details.hint>summary{justify-content:flex-start;color:#ddd}
 .g-tabs{flex-wrap:wrap;row-gap:.6vh}

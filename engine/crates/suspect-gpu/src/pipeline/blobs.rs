@@ -378,21 +378,26 @@ fn acquire_created_save(timeout: Option<Duration>) -> Option<CreatedSaveGuard> {
     }
 }
 
-fn save_created_inner() {
+/// Whether the list on disk now has all it should.
+fn save_created_inner() -> bool {
     match super::created::save() {
         Some(Ok((new, listed))) if new > 0 => {
             tracing::debug!(new, listed, "pipeline creations: listed for the next start")
         }
-        Some(Err(e)) => tracing::warn!(error = %e, "pipeline creations: the list for the next start is not saved"),
+        Some(Err(e)) => {
+            tracing::warn!(error = %e, "pipeline creations: the list for the next start is not saved");
+            return false;
+        }
         _ => {}
     }
+    true
 }
 
 /// Appends the title's creations the list on disk lacks
-/// (`super::created::save`), and says so.
-pub(crate) fn save_created() {
+/// (`super::created::save`), and says so; `false` when it could not.
+pub(crate) fn save_created() -> bool {
     let _guard = acquire_created_save(None);
-    save_created_inner();
+    save_created_inner()
 }
 
 /// Bounded variant used during exit so a stalled background `Job::Created`
@@ -1659,6 +1664,14 @@ pub(crate) fn queued_writes() -> u64 {
     COUNTS.queue.load(Relaxed)
 }
 
+/// The entries this run made that are not on disk and are not waiting for the writer either: refused by a full queue,
+/// or their write failed, or the host gave no blob to write. The next run makes them again.
+pub(super) fn lost_writes() -> u64 {
+    let pack_failed = store().and_then(|s| s.pack.as_ref()).is_some_and(|pack| pack.failed());
+    let lost = [&COUNTS.queue_dropped, &COUNTS.write_failed, &COUNTS.blob_failed];
+    lost.iter().map(|count| count.load(Relaxed)).sum::<u64>() + u64::from(pack_failed)
+}
+
 /// Removes a completed job's blob if a later job has not replaced it.
 fn forget(pending: &Pending, name: &str, blob: &Arc<[u8]>) {
     {
@@ -2077,10 +2090,18 @@ mod driver_probe_tests {
         let before = DriverProbe::now();
         let mut spun = 0u64;
         let began = Instant::now();
-        while began.elapsed() < Duration::from_millis(40) {
-            spun = std::hint::black_box(spun.wrapping_add(1));
-        }
-        let after = DriverProbe::now();
+        // A VM can deschedule this thread for the entire sampling interval.
+        // Do user-mode work between probes until Windows accounts a tick.
+        // Keep a deadline so a broken GetThreadTimes still fails the test.
+        let after = loop {
+            for _ in 0..65_536 {
+                spun = std::hint::black_box(spun.wrapping_add(1));
+            }
+            let sample = DriverProbe::now();
+            if sample.user_cpu_100ns > before.user_cpu_100ns || began.elapsed() >= Duration::from_secs(3) {
+                break sample;
+            }
+        };
         assert!(after.page_faults >= before.page_faults, "{before:?} {after:?}");
         assert!(after.user_cpu_100ns > before.user_cpu_100ns, "{before:?} {after:?}");
     }

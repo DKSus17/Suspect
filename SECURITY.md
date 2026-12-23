@@ -13,4 +13,4 @@ Include the affected release, platform, observed impact and any safe reproductio
 
 ## Release files
 
-The v2.0.1 executables do not carry a Windows code signature. The launcher checks the signature on the stable update list and verifies the hashes of downloaded components. [Compare your download](docs/INSTALLATION.md#choose-your-download) with the SHA-256 list for the same release. A checksum match confirms that the bytes match the listed file. It does not identify the publisher.
+The v2.1.0 executables do not carry a Windows code signature. The launcher checks the signature on the stable update list and verifies the hashes of downloaded components. [Compare your download](docs/INSTALLATION.md#choose-your-download) with the SHA-256 list for the same release. A checksum match confirms that the bytes match the listed file. It does not identify the publisher.

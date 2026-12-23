@@ -1,5 +1,7 @@
 //! Optional, user-installed mods in the selected runner. No arbitrary paths from the UI.
+pub(crate) mod kerosene;
 pub(crate) mod packages;
+use crate::{engine, home::Home};
 use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,6 +17,7 @@ pub struct Status {
 pub struct Overview {
     pub radio: Status,
     pub emotes: Status,
+    pub kerosene: Status,
     pub setup: bool,
     pub vise_on: bool,
     pub shared: bool,
@@ -27,6 +30,7 @@ pub struct Overview {
 enum Kind {
     Radio,
     Emotes,
+    Kerosene,
 }
 struct Target {
     kind: Kind,
@@ -74,6 +78,7 @@ impl Target {
                 vec![pair(&self.host.join("plugins"), "SpotifyRadioVise.asi")]
             }
             Kind::Radio => vec![pair(&self.host.join("mods"), "zSpotifyRadioTrial.dll")],
+            Kind::Kerosene => vec![pair(&self.host.join("plugins"), kerosene::ASI)],
         }
     }
     fn loader(&self) -> &'static str {
@@ -135,6 +140,14 @@ impl Target {
                     return "parts";
                 }
             }
+            Kind::Kerosene => {
+                if crate::shared_vise::bridge_there(root) != Some(true) {
+                    return "bridge";
+                }
+                if !kerosene::complete(root) {
+                    return "parts";
+                }
+            }
         }
         "ready"
     }
@@ -159,7 +172,7 @@ fn inspect(root: &Path, kind: Kind) -> (Status, Vec<Pair>) {
         (root.join("vise"), true),
         (root.to_owned(), false),
     ] {
-        if !vise && kind == Kind::Emotes {
+        if (!vise && kind != Kind::Radio) || (kind == Kind::Kerosene && host != root) {
             continue;
         }
         if !optional_dir(&host) {
@@ -199,6 +212,8 @@ fn inspect(root: &Path, kind: Kind) -> (Status, Vec<Pair>) {
             "parts"
         } else if active > 0 && inactive > 0 {
             "mixed"
+        } else if kind == Kind::Kerosene && !kerosene::ours(root) {
+            "own"
         } else {
             target.dependencies(root)
         };
@@ -208,7 +223,7 @@ fn inspect(root: &Path, kind: Kind) -> (Status, Vec<Pair>) {
                 state,
                 loader: target.loader(),
                 enabled,
-                can_toggle: enabled || state == "ready",
+                can_toggle: state != "own" && (enabled || state == "ready"),
             },
             items,
         ));
@@ -225,7 +240,23 @@ pub fn overview(root: &Path) -> Overview {
         licences: managed(root),
         radio: inspect(root, Kind::Radio).0,
         emotes: inspect(root, Kind::Emotes).0,
+        kerosene: inspect(root, Kind::Kerosene).0,
     }
+}
+
+/// The newest other engine with a mod of the player's that this one has not: each has its own folder, and an update
+/// starts without them. Empty: there is none.
+pub fn elsewhere(home: &Home, root: &Path) -> String {
+    let has = |dir: &Path| {
+        let [radio, emotes, kerosene] = [Kind::Radio, Kind::Emotes, Kind::Kerosene].map(|kind| inspect(dir, kind).0.state != "missing");
+        [radio, emotes, kerosene, has_vehicles(dir)]
+    };
+    let (here, base) = (has(root), home.versions());
+    let more = |tag: &String| {
+        let dir = base.join(tag);
+        dir != root && valid_root(&base, &dir) && has(&dir).into_iter().zip(here).any(|(there, here)| there && !here)
+    };
+    engine::installed(home).into_iter().map(|one| one.tag).find(more).unwrap_or_default()
 }
 
 const SETUP: &str = "community/SUSPECT-SpotifyRadioSetup-2.0.1.exe";
@@ -274,6 +305,8 @@ pub fn sleep_vise(root: &Path) -> Result<(), String> {
     let view = overview(root);
     if view.vehicles { return Err("vise_cars".into()); }
     if !view.vise_on
+        || view.kerosene.enabled
+        || view.kerosene.state == "conflict"
         || [view.radio, view.emotes]
             .iter()
             .any(|m| m.enabled || !matches!(m.state, "ready" | "missing"))
@@ -338,6 +371,7 @@ pub fn set(root: &Path, which: &str, loader: &str, enable: bool) -> Result<(), S
     let kind = match which {
         "radio" => Kind::Radio,
         "emotes" => Kind::Emotes,
+        "kerosene" => Kind::Kerosene,
         _ => return Err("mod_changed".into()),
     };
     let (status, items) = inspect(root, kind);
@@ -441,6 +475,25 @@ mod tests {
             write(dir, &format!("scripts/lib/vi_emotes_{n}.luau"));
         }
     }
+    #[test]
+    fn an_engine_without_the_mods_of_another_says_which_has_them() {
+        let s = crate::home::scratch::Scratch::new("mods-elsewhere");
+        let home = &s.0;
+        let [old, last, new] = ["v2.0.0", "v2.0.1", "v2.1.0-beta"].map(|tag| home.versions().join(tag));
+        for dir in [&old, &last, &new] {
+            write(dir, crate::home::ENGINE_EXE);
+        }
+        assert_eq!(elsewhere(home, &new), "");
+        emotes(&old);
+        assert_eq!(elsewhere(home, &new), "v2.0.0");
+        write(&last, "mods/stream/vehicles/car.rpf");
+        assert_eq!(elsewhere(home, &new), "v2.0.1", "the newest");
+        assert_eq!(elsewhere(home, &last), "v2.0.0", "what this one lacks");
+        emotes(&new);
+        write(&new, "mods/stream/vehicles/car.rpf");
+        assert_eq!(elsewhere(home, &new), "");
+    }
+
     #[test]
     fn rejects_fake_setup_and_preserves_foreign_loader() {
         fixture(|root| {

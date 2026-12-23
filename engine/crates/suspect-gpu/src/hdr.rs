@@ -157,6 +157,11 @@ pub fn set_paper_white(nits: f32) {
     }
 }
 
+/// The HUD's paper white is the start's again (`SUSPECT_HDR_PAPER_WHITE`).
+pub(crate) fn paper_white_of_the_start() {
+    PAPER_WHITE_SET.store(0, Ordering::Relaxed);
+}
+
 /// Sentinel for `PEAK_NITS_SET` when the user explicitly clears peak nits back to auto/EDID.
 const PEAK_NITS_AUTO: u32 = u32::MAX;
 static PEAK_NITS_SET: AtomicU32 = AtomicU32::new(0);

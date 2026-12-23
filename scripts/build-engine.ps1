@@ -23,6 +23,8 @@ if (!$version) { throw 'No version in engine\Cargo.toml' }
 $commit = (& git -C $repo rev-parse --short=8 HEAD).Trim()
 $dirty = [bool]@(& git -C $repo status --porcelain -- engine scripts).Count
 if ($dirty -and !$AllowDirty) { throw 'engine\ has uncommitted changes: commit them, or use -AllowDirty for a test build.' }
+# Told before the long part: package-release.ps1 stops at it.
+if ($CargoProfile -eq 'dist') { try { & (Join-Path $PSScriptRoot 'check-share-table.ps1') } catch { Write-Warning $_.Exception.Message } }
 $suffix = if ($Tag) { "-$Tag" } else { '' }
 $out = Join-Path $repo "build\engine\$version-$commit$suffix-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
 New-Item -ItemType Directory -Force $out | Out-Null

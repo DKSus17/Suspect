@@ -1,4 +1,4 @@
-**Windows v2.0.1** · [Setup](v2.0.1/release/README.txt) · [Changes](v2.0.1/release/notes.md) · [Español](v2.0.1/release/notas.md)
+**Windows v2.1.0** · [Setup](v2.1.0/release/README.txt) · [Changes](v2.1.0/release/notes.md) · [Español](v2.1.0/release/notas.md)
 
 ## First launch and recovery
 
@@ -63,11 +63,14 @@ Make a backup under **Saved Games → Make a copy**. Disable **Mod menu in the g
 
 ## The game will not start on Linux
 
-The [Linux launcher](../launcher/linux/README.md) lists what Proton needs under **Before you play** on the **Play** page. **Play** stays unavailable while a line there blocks it. The list updates when you open the **Play** page again.
+The [Linux launcher](../launcher/linux/README.md) lists what Proton needs under **Before you play** on the **Play** page. **Play** stays unavailable while a line there blocks it. Below a line is the command that installs what is missing, or the page where it is. The list updates when you open the **Play** page again. `victory-suspect-launcher --doctor` prints the same in a terminal.
 
 - If it says **umu-run is not installed**, install umu-launcher as the [Linux launcher guide](../launcher/linux/README.md#install) describes. The launcher looks for `umu-run` in your `PATH`.
-- If it says **No Proton found**, put GE-Proton 11-16 or newer in Steam's `compatibilitytools.d` folder, or install Proton Experimental in Steam. The launcher finds these two by itself. For another Proton build, open the **Proton** page, press **Choose…** and pick the folder that contains the `proton` program. **Automatic** returns to the automatic choice.
+- If it says **No Proton found**, put GE-Proton 11-19 in Steam's `compatibilitytools.d` folder, install Proton Experimental in Steam, or on CachyOS install `proton-cachyos-slr`. The launcher finds these by itself. GE-Proton 11-18 was withdrawn by its author, so the launcher never picks it. For another Proton build, open the **Proton** page, press **Choose…** and pick the folder that contains the `proton` program. **Automatic** returns to the automatic choice.
 - If the Proton line says **is older than GE-Proton 11-16: the game may not start**, the launcher found only older GE-Proton builds and no Proton Experimental. Install a newer GE-Proton or Proton Experimental.
+- If it says that **NVIDIA’s own driver is not loaded** or **NVIDIA’s driver does not answer**, install the driver as your distribution says and restart the PC. After an update of the driver the PC has to be restarted too.
+- If it says that **Vulkan does not list the NVIDIA card**, a part of the driver is missing: on Arch, `nvidia-utils` and `lib32-nvidia-utils`.
+- If it says that **the launcher cannot write in its own folder**, look at the owner and the permissions of `~/.local/share/VIctorySuspect`, and at the free space.
 - If it says **cabextract is not installed**, install `cabextract`. The first start needs it once, to unpack Microsoft's shader compiler.
 - If a start ends with **Microsoft’s shader compiler could not be set up**, make sure that `cabextract` is installed and press **Play** again.
 - If the download of Microsoft's shader compiler ends with **No connection to the update server**, the launcher could not reach Microsoft's download server. Check your connection and press **Play** again.
