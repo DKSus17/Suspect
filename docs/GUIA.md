@@ -93,6 +93,28 @@ La actividad puede incluir el personaje, el modo de desplazamiento, la zona apro
 
 [Motor activo](#qué-motor-estoy-usando) · [Segunda carga](#por-qué-se-preparan-los-shaders-otra-vez) · [Resolución](#por-qué-aparecen-dos-resoluciones-en-f10) · [Sombras](#qué-puedo-probar-si-las-sombras-parpadean-en-4k) · [Cámara en el coche](#cómo-compruebo-si-la-mano-tiembla-en-primera-persona) · [Estelas con DLSS](#cómo-compruebo-las-estelas-en-movimiento-con-dlss) · [Versión de Linux](#por-qué-el-launcher-de-linux-sigue-en-la-110)
 
+### ¿Cómo uso el clonador de llaves sin arrastrar tanto el ratón?
+
+En la v2.0.1, deja el ratón quieto y prueba a mantener **K** para tirar hacia abajo. Cuando la palanca derecha está en reposo, **I / J / K / L** simulan arriba, izquierda, abajo y derecha. Es una alternativa mientras se investiga el [problema del ratón en los minijuegos](https://github.com/DKSus17/Suspect/issues/24). Si desactivaste el teclado y el ratón con **Fin**, vuelve a pulsarla antes de probar.
+
+### ¿Por qué falta shader-replace o falla el comando prepare?
+
+Si al usar la v2.0.1 aparece `Missing beside the engine: shader-replace` o el registro dice `unrecognized subcommand 'prepare'`, comprueba también la versión del launcher. Ambos avisos pueden aparecer si se utiliza el método de arranque antiguo. El motor 2.0.1 incluye los shaders y se ocupa de prepararlos.
+
+Actualiza primero el launcher. En **Biblioteca → Versiones**, comprueba qué motor figura **En uso**. Si añadiste una carpeta a mano, prueba **Añadir ZIP local** con el [ZIP original del motor v2.0.1](https://github.com/DKSus17/Suspect/releases/tag/v2.0.1). Conserva la caché y las partidas. Si el error continúa, indica ambas versiones y cómo instalaste el motor.
+
+### ¿Por qué sigue centrado el radar en mi ultrapanorámico?
+
+En la v2.0.1, el radar se coloca por defecto en el borde con la resolución ultrapanorámica nativa. Si guardaste **Centrado**, se respeta esa elección. Prueba **F10 → Juego → Posición del HUD → Bordes de la pantalla** y reinicia. Si [el problema continúa](https://github.com/DKSus17/Suspect/issues/23), indica qué elementos siguen desplazados y la resolución de salida que muestra F9.
+
+### ¿Por qué se ven luces quemadas o de varios colores con DLSS 5?
+
+En la v2.0.1 desactiva solo **F10 → NVIDIA y escalado → DLSS 5 Neural Rendering (exp.)**. Reinicia y compara las mismas luces desde el mismo lugar. Deja Beer RR y HDR como estaban. [Un usuario con una RTX 5070](https://github.com/DKSus17/Suspect/issues/25) recuperó los colores normales con Beer RR activo. La causa sigue en investigación.
+
+### ¿Ayuda desactivar la generación de fotogramas si hay parpadeos?
+
+En una prueba con la v2.0.0, desactivarla redujo el [parpadeo del suelo al caminar](https://github.com/DKSus17/Suspect/issues/21). Los [semáforos lejanos](https://github.com/DKSus17/Suspect/issues/20) seguían parpadeando al conducir y se estabilizaban al parar. En el caso de las [hojas de los árboles](https://github.com/DKSus17/Suspect/issues/22), comprueba si cambia el brillo incluso con la cámara quieta. Al informar del problema, indica qué parpadea y si cambia al detenerte o al desactivar la generación de fotogramas.
+
 ### ¿Qué motor estoy usando?
 
 Abre **Biblioteca → Versiones → Motores instalados**. La fila marcada **En uso** indica qué motor arrancará. El launcher tiene su propia versión. Si te falta una opción después de actualizarlo, comprueba primero esa fila. Pulsa **Usar** junto al motor que quieras o **Añadir ZIP local** si tienes el archivo. Si la descarga incluye otro ZIP junto al launcher, selecciona ese ZIP interior sin descomprimirlo.
