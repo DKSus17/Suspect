@@ -28,6 +28,16 @@ SUSPECT_MOUSE_CAMERA = "stick"
 
 Restart and try the same minigame. Remove that line and restart to restore direct camera control. This also changes how the mouse feels during normal gameplay. Please mention the minigame and mouse sensitivity when reporting differences in [#24](https://github.com/DKSus17/Suspect/issues/24).
 
+### What if the key cloner needs more mouse travel than I have?
+
+In v2.0.1, stop moving the mouse and try holding **K** for a steady downward pull. When the right stick is idle, **I / J / K / L** send up, left, down and right. This keyboard fallback is worth trying while the [minigame mouse issue](https://github.com/DKSus17/Suspect/issues/24) is open. **End** disables keyboard input as well as mouse input, so leave both enabled for this test.
+
+### Why do I see a missing shader-replace folder or an unknown prepare command?
+
+If the launcher reports `Missing beside the engine: shader-replace` or the log says `unrecognized subcommand 'prepare'` with v2.0.1, check the launcher version separately. Both messages are consistent with the older launch method. The v2.0.1 engine includes its shaders and handles preparation itself.
+
+Update the launcher first. In **Library → Versions**, check which engine is **In use**. If you imported a folder by hand, try **Add local ZIP** with the original [v2.0.1 engine ZIP](https://github.com/DKSus17/Suspect/releases/tag/v2.0.1). Keep your cache and saves. If the error persists, report both versions and how you installed the engine.
+
 ### Why do I see shader preparation again?
 
 Keep the same cache directory when updating from 2.0.0 or 2.0.1. The game checks what it can reuse locally. A new GPU or driver, new scenes or different graphics settings can require more work. If the entire preparation repeats on consecutive launches with identical settings, please send reports from both sessions in [#12](https://github.com/DKSus17/Suspect/issues/12). Avoid deleting AppData.
@@ -40,7 +50,23 @@ The experimental [Linux launcher](../launcher/linux/README.md) sets up Proton it
 
 Choose your picture preset first, then **Match monitor** and **Ultrawide → Auto**. Restart the game. To lower the rendering load, pick a smaller 16:9 size and set **Ultrawide → On**. For several screens, Windows must expose one combined display. Series S can reduce the output size. The engine scales very wide outputs to fit the 16,384-pixel texture limit. Available VRAM can limit practical resolutions.
 
-In F10, check HUD Placement. Select Screen edges if you previously chose Centered. Restart the game after changing the resolution.
+In v2.0.1 the radar defaults to the edges on a native ultrawide output. A saved **Centered** choice takes priority. Try **F10 → Game → HUD Placement → Screen edges**, then restart. If [the HUD is still inset](https://github.com/DKSus17/Suspect/issues/23), tell us which elements are affected and the output size shown in F9.
+
+### Why do bright signs look washed out or multicolored with DLSS 5?
+
+On v2.0.1, try turning off only **F10 → NVIDIA and upscaling → DLSS 5 Neural Rendering (Exp.)**. Restart and check the same lights from the same spot. Leave Beer RR and HDR as they were. [An RTX 5070 user](https://github.com/DKSus17/Suspect/issues/25) reported normal lighting after this change with Beer RR still on. The cause is still under investigation.
+
+In **v2.1.0**, if you want to test the experimental path on an RTX 50, enable Neural Rendering and compare **Where Neural Rendering works → The game’s light** with **The finished picture**. Restart after each change. The second option runs after exposure and tone mapping and may also affect the HUD. A fix for the reported colors is unconfirmed.
+
+### Does turning off Frame Generation help with flicker?
+
+In one v2.0.0 report, disabling Frame Generation reduced [shimmer on the ground while walking](https://github.com/DKSus17/Suspect/issues/21). The same player saw much less shimmer with Ray Reconstruction off and DLSS Super Resolution on, even with 2× Frame Generation. Compare the same walk and check that F9 shows the same render size.
+
+[Distant traffic lights](https://github.com/DKSus17/Suspect/issues/20) still pulsed while driving with Frame Generation off and settled when parked. For [flickering leaves](https://github.com/DKSus17/Suspect/issues/22), check whether the brightness changes even with the camera still.
+
+### How can I report changes in road detail while driving?
+
+For [road detail changes in v2.1.0](https://github.com/DKSus17/Suspect/issues/29), stop the car and keep the camera still for a few seconds. Then tilt the camera without moving the car. Tell us whether the surface sharpens while you wait or the boundary moves with the camera. Include your GPU and the settings code from **F10 → Display**. The code omits memory limits, so mention any custom streaming budget separately.
 
 ### Stuck on Preparing with Streamline?
 

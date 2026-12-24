@@ -95,6 +95,36 @@ La actividad puede incluir el personaje, el modo de desplazamiento, la zona apro
 
 [Motor activo](#qué-motor-estoy-usando) · [Segunda carga](#por-qué-se-preparan-los-shaders-otra-vez) · [Resolución](#por-qué-aparecen-dos-resoluciones-en-f10) · [Sombras](#qué-puedo-probar-si-las-sombras-parpadean-en-4k) · [Cámara en el coche](#cómo-compruebo-si-la-mano-tiembla-en-primera-persona) · [Estelas con DLSS](#cómo-compruebo-las-estelas-en-movimiento-con-dlss) · [Actualizar en Linux](#cómo-actualizo-el-launcher-de-linux-desde-la-110)
 
+### ¿Cómo uso el clonador de llaves sin arrastrar tanto el ratón?
+
+En la v2.0.1, deja el ratón quieto y prueba a mantener **K** para tirar hacia abajo. Cuando la palanca derecha está en reposo, **I / J / K / L** simulan arriba, izquierda, abajo y derecha. Es una alternativa mientras se investiga el [problema del ratón en los minijuegos](https://github.com/DKSus17/Suspect/issues/24). Si desactivaste el teclado y el ratón con **Fin**, vuelve a pulsarla antes de probar.
+
+### ¿Por qué falta shader-replace o falla el comando prepare?
+
+Si al usar la v2.0.1 aparece `Missing beside the engine: shader-replace` o el registro dice `unrecognized subcommand 'prepare'`, comprueba también la versión del launcher. Ambos avisos pueden aparecer si se utiliza el método de arranque antiguo. El motor 2.0.1 incluye los shaders y se ocupa de prepararlos.
+
+Actualiza primero el launcher. En **Biblioteca → Versiones**, comprueba qué motor figura **En uso**. Si añadiste una carpeta a mano, prueba **Añadir ZIP local** con el [ZIP original del motor v2.0.1](https://github.com/DKSus17/Suspect/releases/tag/v2.0.1). Conserva la caché y las partidas. Si el error continúa, indica ambas versiones y cómo instalaste el motor.
+
+### ¿Por qué sigue centrado el radar en mi ultrapanorámico?
+
+En la v2.0.1, el radar se coloca por defecto en el borde con la resolución ultrapanorámica nativa. Si guardaste **Centrado**, se respeta esa elección. Prueba **F10 → Juego → Posición del HUD → Bordes de la pantalla** y reinicia. Si [el problema continúa](https://github.com/DKSus17/Suspect/issues/23), indica qué elementos siguen desplazados y la resolución de salida que muestra F9.
+
+### ¿Por qué se ven luces quemadas o de varios colores con DLSS 5?
+
+En la v2.0.1 desactiva solo **F10 → NVIDIA y escalado → DLSS 5 Neural Rendering (exp.)**. Reinicia y compara las mismas luces desde el mismo lugar. Deja Beer RR y HDR como estaban. [Un usuario con una RTX 5070](https://github.com/DKSus17/Suspect/issues/25) recuperó los colores normales con Beer RR activo. La causa sigue en investigación.
+
+En la **v2.1.0**, si quieres probar la opción experimental con una RTX 50, activa Neural Rendering y compara **Dónde trabaja Neural Rendering → La luz del juego** con **La imagen terminada**. Reinicia después de cada cambio. La segunda opción se aplica después de ajustar la exposición y el mapeo de tonos. También puede afectar a la interfaz. Aún no se ha confirmado si corrige los colores.
+
+### ¿Ayuda desactivar la generación de fotogramas si hay parpadeos?
+
+En una prueba con la v2.0.0, desactivarla redujo el [parpadeo del suelo al caminar](https://github.com/DKSus17/Suspect/issues/21). El mismo jugador vio una gran mejora al desactivar Ray Reconstruction y usar DLSS Super Resolution, incluso con generación de fotogramas 2×. Repite el recorrido y comprueba en F9 que la resolución de renderizado sea la misma.
+
+Los [semáforos lejanos](https://github.com/DKSus17/Suspect/issues/20) seguían parpadeando al conducir sin generación de fotogramas y se estabilizaban al parar. En el caso de las [hojas de los árboles](https://github.com/DKSus17/Suspect/issues/22), comprueba si cambia el brillo incluso con la cámara quieta.
+
+### ¿Cómo informo de cambios en el detalle de la carretera al conducir?
+
+Si ves [cambios en la carretera en la v2.1.0](https://github.com/DKSus17/Suspect/issues/29), detén el coche y deja la cámara quieta unos segundos. Después inclina la cámara sin mover el coche. Indica si el asfalto gana nitidez mientras esperas o si la zona de transición se mueve con la cámara. Incluye tu tarjeta gráfica y el código de ajustes de **F10 → Pantalla**. El código omite los límites de memoria. Si cambiaste el presupuesto de carga de texturas, indícalo aparte.
+
 ### ¿Qué motor estoy usando?
 
 Abre **Biblioteca → Versiones → Motores instalados**. La fila marcada **En uso** indica qué motor arrancará. El launcher tiene su propia versión. Si te falta una opción después de actualizarlo, comprueba primero esa fila. Pulsa **Usar** junto al motor que quieras o **Añadir ZIP local** si tienes el archivo. Si la descarga incluye otro ZIP junto al launcher, selecciona ese ZIP interior sin descomprimirlo.
