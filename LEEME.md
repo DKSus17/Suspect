@@ -10,7 +10,7 @@ Windows x64 &nbsp; · &nbsp; Juego 1.0.2.1 &nbsp; · &nbsp; Gráfica NVIDIA</p>
   <a href="https://github.com/DKSus17/Suspect/releases/latest"><img src="https://img.shields.io/github/release-date/DKSus17/Suspect?label=released&amp;labelColor=161D25&amp;color=B6FA38&amp;style=flat" alt="Latest release date"></a>
 </p>
 
-<p align="center"><a href="README.md">English</a> &nbsp; · &nbsp; <a href="https://dksus17.github.io/Suspect/">Web oficial</a> &nbsp; · &nbsp; <a href="#instalación-y-actualización">Instalación</a> &nbsp; · &nbsp; <a href="docs/GUIA.md#preguntas-frecuentes">Preguntas frecuentes</a> &nbsp; · &nbsp; <a href="docs/GALLERY.md">Galería</a> &nbsp; · &nbsp; <a href="TEST_RESULTS.md">Pruebas</a></p>
+<p align="center"><a href="README.md">English</a> &nbsp; · &nbsp; <a href="https://dksus17.github.io/Suspect/">Web oficial</a> &nbsp; · &nbsp; <a href="#instalación-y-actualización">Instalación</a> &nbsp; · &nbsp; <a href="#importar-una-partida-de-vodka">Importar de VODKA</a> &nbsp; · &nbsp; <a href="docs/GUIA.md#preguntas-frecuentes">Preguntas frecuentes</a> &nbsp; · &nbsp; <a href="docs/GALLERY.md">Galería</a> &nbsp; · &nbsp; <a href="TEST_RESULTS.md">Pruebas</a></p>
 
 <p align="center"><strong><a href="https://github.com/DKSus17/Suspect/releases/download/v2.1.0/VIctory-Suspect-Launcher.exe">Launcher para Windows</a> &nbsp; · &nbsp; <a href="https://github.com/DKSus17/Suspect/releases/download/v2.1.0/VIctory-Suspect-Engine-2.1.0.zip">Motor v2.1.0 (ZIP)</a></strong><br>
 <a href="https://github.com/DKSus17/Suspect/releases/tag/v2.1.0">Notas de la versión</a> &nbsp; · &nbsp; <a href="https://github.com/DKSus17/Suspect/releases/download/v2.1.0/VIctory-Suspect-v2.1.0-source.zip">Código fuente completo (ZIP)</a> &nbsp; · &nbsp; <a href="https://github.com/DKSus17/Suspect/releases/download/v2.1.0/SHA256SUMS.txt">SHA-256</a></p>
@@ -120,6 +120,17 @@ Las pruebas por software cubren los cálculos de resolución e interfaz hasta 64
 - Con la caché vacía, la primera carga compila los shaders y puede tardar media hora o más.
 - Con la generación de fotogramas, las sombras y los iconos del mapa pueden dar pequeños saltos.
 - Necesitas Windows de 64 bits, una NVIDIA GTX 16, RTX 20 o posterior, unos 10 GB libres y tu propia copia del juego. No se incluye ningún archivo del juego.
+
+## Importar una partida de VODKA
+
+1. Cierra el juego. En VODKA, consulta **Settings → Launcher → Folders** para ver dónde se guardan las partidas. En Windows, prueba a pegar `%APPDATA%\app.skuza.vodka\data\7952987A\saves` en el Explorador de archivos. Si usas una carpeta de datos personalizada o portátil, busca `7952987A\saves` dentro de ella. En instalaciones antiguas, prueba con `%LOCALAPPDATA%\larp\data\7952987A\saves`.
+2. Copia la carpeta `saves` completa a un lugar seguro. En VIctory Suspect, abre **Biblioteca → Partidas**. Si ya tienes progreso aquí, pulsa **Hacer una copia** y ponle el nombre `Antes de VODKA`.
+3. Pulsa **Importar carpeta** y selecciona la copia de `saves`. Si la has comprimido en un ZIP, pulsa **Importar ZIP**. La importación añade una copia a la biblioteca y deja intactas las partidas en uso.
+4. En **Copias**, comprueba el número de partidas de la nueva entrada `Imported: …`. Pulsa **Usar** y confirma. **Esto sustituye las partidas en uso sin mezclar las ranuras.** Inicia el juego y comprueba tu progreso en el menú de carga.
+
+**¿No encuentra partidas?** Busca en la copia carpetas con nombres como `SARC0001~abcdef`. Selecciona la carpeta que las contiene o la carpeta `saves` completa. Conserva los nombres originales. Si tienes varios perfiles, elige solo la carpeta que contiene las partidas del perfil que quieres importar.
+
+**Para volver atrás**, cierra el juego y pulsa **Usar** junto a `Antes de VODKA` en **Copias**.
 
 ## Durante la partida
 
