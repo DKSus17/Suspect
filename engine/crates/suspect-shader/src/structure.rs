@@ -1940,6 +1940,9 @@ impl<'a> Lanes<'a> {
             return false;
         };
         let (mut todo, mut seen) = (vec![k.0], HashSet::default());
+        if k.1 != k.0 {
+            todo.push(k.1);
+        }
         while let Some(v) = todo.pop() {
             if let Some(&(b, i)) = self.phis.get(&v) {
                 if seen.insert(v) {
@@ -1948,7 +1951,7 @@ impl<'a> Lanes<'a> {
             } else if let Some(&(b, i)) = self.defs.get(&v) {
                 let def = &self.p.blocks[b].insts[i];
                 // `op` itself loaded or computed was never taken for a mask by a join.
-                if takes_constant_bits(def) || (v != k.0 && makes_number(def)) {
+                if takes_constant_bits(def) || (v != k.0 && v != k.1 && makes_number(def)) {
                     return true;
                 }
             }
@@ -2444,6 +2447,31 @@ mod live_quads_tls_tests {
 #[cfg(test)]
 mod joined_number_tests {
     use super::*;
+    #[test]
+    fn wave64_number_in_either_half_at_a_join_is_uniform() {
+        for (lo, hi) in [(0xBE86_0384, 0xBE87_0380), (0xBE86_0380, 0xBE87_0384)] {
+            let words: [u32; 10] = [
+                0xBE86_047E, // s_mov_b64 s[6:7], exec
+                0xBF06_8000, // s_cmp_eq_u32 s0, 0
+                0xBF85_0002, // skip the next two writes
+                lo, hi,      // pair set to 4 or 4 << 32
+                0xBF12_8006, // s_cmp_eq_u64 s[6:7], 0
+                0xBF85_0002,
+                0x7E00_0281,
+                0xBF80_0000,
+                0xBF81_0000,
+            ];
+            let code: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+            let p = crate::ir::build(&code, true, 4).unwrap();
+            let s = structure(&p).unwrap();
+            let last = s.exits.iter().filter_map(|e| match e {
+                LaneExit::Branch { when, .. } => Some(s.bools.support(*when)),
+                _ => None,
+            }).last().unwrap();
+            assert!(matches!(last[..], [Atom::Uniform(_)]), "lo={lo:x} hi={hi:x} {last:?}");
+        }
+    }
+
 
     /// The atoms of each branch of a wave32 program.
     fn atoms(words: &[u32]) -> Vec<Vec<Atom>> {
