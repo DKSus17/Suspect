@@ -15,6 +15,8 @@ pub const FOLDER: &str = "VIctorySuspect";
 pub const ENGINE_EXE: &str = "victory-suspect.exe";
 pub const GAME_EXE: &str = "game_scarlett_master.exe";
 pub const CACHE_FOLDER: &str = "suspect-cache";
+/// The cache of the engines after 2.0.0-beta, beside the older one.
+pub const TOML_CACHE_FOLDER: &str = "suspect-cache-2";
 
 #[derive(Clone, Debug)]
 pub struct Home {
@@ -90,6 +92,15 @@ pub fn engine_path(path: &Path) -> String {
 
 pub fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// Whether a file can be made in `dir`, which is made when it is not there.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn writable(dir: &Path) -> bool {
+    let file = dir.join(format!(".write-{}", std::process::id()));
+    let made = std::fs::create_dir_all(dir).and_then(|()| std::fs::write(&file, b"")).is_ok();
+    let _ = std::fs::remove_file(file);
+    made
 }
 
 /// Writes a whole file or leaves the old one: a temporary file beside it, then a rename.

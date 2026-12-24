@@ -8,9 +8,42 @@ pub(crate) const EMOTES: &str =
 pub(crate) const RADIO:&str="https://github.com/alexguale0508/LARP-SpotifyRadio/releases/download/v2.0.1/SpotifyRadioSetup.exe";
 const RHASH: &str = "7be2d41eb5a03fd77779fdb0e3b287ce3f14d21a988234ef5e756f4eb92111fd";
 const EHASH: &str = "7812e1754d6a95b3b2e4d2173a0cd0e122dea43dd109e8db102c2d680005c652";
-const ERR: &str = "mod_write";
-const CONFLICT: &str = "mod_changed";
-fn check(p: &Path, hash: &str) -> Result<(), String> {
+pub(super) const ERR: &str = "mod_write";
+pub(super) const CONFLICT: &str = "mod_changed";
+
+/// What the Mods page downloads.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Package {
+    Radio,
+    Emotes,
+    Kerosene,
+}
+impl Package {
+    pub(crate) fn of(which: &str) -> Option<Package> {
+        Some(match which {
+            "radio" => Package::Radio,
+            "emotes" => Package::Emotes,
+            "kerosene" => Package::Kerosene,
+            _ => return None,
+        })
+    }
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Package::Radio => "Spotify Radio",
+            Package::Emotes => "VI Emotes",
+            Package::Kerosene => "Kerosene",
+        }
+    }
+    /// Its address, its size and its SHA-256.
+    fn source(self) -> (&'static str, u64, &'static str) {
+        match self {
+            Package::Radio => (RADIO, 43_057_152, RHASH),
+            Package::Emotes => (EMOTES, 594_091_764, EHASH),
+            Package::Kerosene => (kerosene::URL, kerosene::SIZE, kerosene::SHA),
+        }
+    }
+}
+pub(super) fn check(p: &Path, hash: &str) -> Result<(), String> {
     if file(p) && update::sha256_file(p)? == hash {
         Ok(())
     } else {
@@ -54,7 +87,7 @@ fn plan(stage: &Path, root: &Path, moves: &mut Vec<(PathBuf, PathBuf)>) -> Resul
     }
     Ok(())
 }
-fn require_shared(root: &Path) -> Result<(), String> {
+pub(super) fn require_shared(root: &Path) -> Result<(), String> {
     if !crate::shared_vise::ready(root) {
         return Err("vise_first".into());
     }
@@ -78,8 +111,13 @@ fn assemble_radio(src: &Path, destination: &Path) -> Result<(), String> {
     drop(output);
     check(destination, SETUP_SHA)
 }
-fn install(root: &Path, payload: &Path, radio: bool) -> Result<(), String> {
+fn install(root: &Path, payload: &Path, what: Package, home: &Home, idle: &dyn Fn() -> bool) -> Result<(), String> {
     require_shared(root)?;
+    let radio = match what {
+        Package::Radio => true,
+        Package::Emotes => false,
+        Package::Kerosene => return kerosene::install(root, payload, home, idle),
+    };
     if inspect(root, if radio { Kind::Radio } else { Kind::Emotes })
         .0
         .state
@@ -116,15 +154,14 @@ fn install(root: &Path, payload: &Path, radio: bool) -> Result<(), String> {
 pub async fn fetch(
     home: &Home,
     root: &Path,
-    radio: bool,
+    what: Package,
     say: &(dyn Fn(u64, u64) + Sync),
 ) -> Result<(), String> {
     require_shared(root)?;
-    let (url, bytes, hash) = if radio {
-        (RADIO, 43_057_152, RHASH)
-    } else {
-        (EMOTES, 594_091_764, EHASH)
-    };
+    if what == Package::Kerosene && crate::shared_vise::bridge_there(root) == Some(false) {
+        return Err("kero_bridge".into());
+    }
+    let (url, bytes, hash) = what.source();
     let total = bytes;
     let release = |url: &str, size, sha: &str| update::Release {
         url: url.into(),
@@ -133,15 +170,23 @@ pub async fn fetch(
         ..Default::default()
     };
     let payload = update::download(home, &release(url, bytes, hash), &|n, _| say(n, total)).await?;
-    if !engine_idle() {
+    land(home, root, what, &payload, engine_idle)
+}
+/// After the download, during which the game may have been opened. What was downloaded stays for the next try.
+pub(super) fn land(home: &Home, root: &Path, what: Package, payload: &Path, idle: impl Fn() -> bool) -> Result<(), String> {
+    if !idle() {
         return Err("busy".into());
     }
-    let _guard = crate::shared_vise::lock(root).map_err(|_| "busy")?;
-    install(root, &payload, radio)?;
+    let _guard = hold(root)?;
+    install(root, payload, what, home, &idle)?;
     let _ = fs::remove_file(payload);
     Ok(())
 }
-fn engine_idle() -> bool {
+/// The engine's folder for ourselves. One that cannot be written in is not a game that is open.
+pub(crate) fn hold(root: &Path) -> Result<fs::File, String> {
+    crate::shared_vise::lock(root).map_err(|e| if e.kind() == io::ErrorKind::PermissionDenied { ERR } else { "busy" }.into())
+}
+pub(crate) fn engine_idle() -> bool {
     crate::engine::running_game().is_empty() && !crate::engine::radio_helpers_busy()
 }
 #[cfg(test)]
@@ -160,7 +205,7 @@ fn github_packages() {
         .build()
         .unwrap();
     runtime
-        .block_on(fetch(&home, &base, false, &|_, _| {}))
+        .block_on(fetch(&home, &base, Package::Emotes, &|_, _| {}))
         .unwrap();
     assert!(overview(&base).shared && overview(&base).emotes.can_toggle);
     assert!(!overview(&base).emotes.enabled);
@@ -177,11 +222,12 @@ fn real_packages() {
     crate::shared_vise::install(&base).unwrap();
     let e = source.join("VI-Emotes-v2.0.1.zip");
     let r = source.join("SpotifyRadioSetup-upstream-2.0.1.exe");
-    assert!(install(&base, &e, true).is_err());
-    install(&base, &e, false).unwrap();
+    let home = Home { root: base.join("home") };
+    assert!(install(&base, &e, Package::Radio, &home, &|| true).is_err());
+    install(&base, &e, Package::Emotes, &home, &|| true).unwrap();
     assert!(overview(&base).shared && overview(&base).emotes.can_toggle);
-    assert!(install(&base, &e, false).is_err());
-    install(&base, &r, true).unwrap();
+    assert!(install(&base, &e, Package::Emotes, &home, &|| true).is_err());
+    install(&base, &r, Package::Radio, &home, &|| true).unwrap();
     assert!(setup_path(&base).is_ok());
     set(&base, "emotes", "VISE", true).unwrap();
     assert!(overview(&base).emotes.enabled);
@@ -208,7 +254,7 @@ fn github_radio() {
         .build()
         .unwrap();
     runtime
-        .block_on(fetch(&home, &base, true, &|_, _| {}))
+        .block_on(fetch(&home, &base, Package::Radio, &|_, _| {}))
         .unwrap();
     assert!(overview(&base).shared && overview(&base).setup && !overview(&base).radio.enabled);
     assert!(setup_path(&base).is_ok());

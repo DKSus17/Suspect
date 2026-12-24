@@ -78,6 +78,12 @@ pub(super) const STARTS: &[Start] = &[
         first: Some("SUSPECT_MFG_UNLOCKER"),
     },
     Start {
+        key: "fg_camera",
+        store: Store::Menu,
+        values: &[("projection", "Projection"), ("synced", "Synced"), ("real", "Real")],
+        first: Some("SUSPECT_FG_CAMERA"),
+    },
+    Start {
         key: "fg_backend",
         store: Store::Menu,
         values: &[("ngx", "look.fg_backend.suspect"), ("streamline", "Streamline")],
@@ -542,12 +548,21 @@ pub(super) fn alt_enter_switched(s: &mut State, borderless: bool) {
         return;
     }
     let o = &STARTS[i];
+    // The row shows what is kept, not the start's environment, from here on.
+    s.store.edited.insert(o.key);
     let wanted = if borderless { "borderless" } else { "windowed" };
     let to = o.values.iter().position(|(v, _)| *v == wanted).unwrap_or(0);
-    if current(s, i) == to {
+    // Without a mode suspect.toml starts borderless and the menu's own file in a window:
+    // in the first a window has to be written.
+    let unified = super::unified_config::active_path().is_some();
+    let same = match store::value(s, o.key) {
+        Some(mode) => (mode != "windowed") == borderless,
+        None => !unified && !borderless,
+    };
+    if same {
         return;
     }
-    store::set_value(s, o.key, (to != 0).then_some(o.values[to].0));
+    store::set_value(s, o.key, (to != 0 || unified).then_some(o.values[to].0));
     println!("settings       Alt+Enter: display_mode -> {} (kept for the next start)", name(o.values[to].1));
 }
 

@@ -189,13 +189,19 @@ pub fn keep(p: &Places, name: &str, automatic: bool) -> Result<Option<String>, S
         return Err(format!("the copy failed, nothing was changed: {why}"));
     }
     if automatic {
-        let mut old: Vec<Copy> = copies(p).into_iter().filter(|c| c.automatic).collect();
-        old.sort_by(|a, b| b.id.cmp(&a.id));
-        for c in old.iter().skip(AUTOMATIC_KEPT) {
-            let _ = std::fs::remove_dir_all(p.library.join(&c.id));
+        let others = copies(p).into_iter().filter(|c| c.automatic && c.id != id).map(|c| (c.id, c.created)).collect();
+        for old in too_old(others, now, AUTOMATIC_KEPT) {
+            let _ = std::fs::remove_dir_all(p.library.join(old));
         }
     }
     Ok(Some(id))
+}
+
+/// Which of the other copies go so that `most` are left with the one just made, which always stays. The oldest do,
+/// and before them those dated after tomorrow: the clock was ahead then, or is behind now.
+fn too_old<T>(mut others: Vec<(T, u64)>, now: u64, most: usize) -> Vec<T> {
+    others.sort_by_key(|(_, at)| (*at > now.saturating_add(86_400), std::cmp::Reverse(*at)));
+    others.into_iter().skip(most - 1).map(|(id, _)| id).collect()
 }
 
 /// Safety copies made before a version's first start: the newest are kept, never the originals touched.
@@ -231,9 +237,9 @@ pub fn backup_before_version(p: &Places, tag: &str, now: u64) -> Result<Option<P
             let _ = std::fs::remove_dir_all(&part);
             return Err(format!("Saves backup failed, the game was not started / La copia de seguridad de tus partidas falló, el juego no se inició: {why}"));
         }
-        let mut all: Vec<PathBuf> = subdirs(&root).into_iter().filter(|d| !name_of(d).ends_with(".part")).collect();
-        all.sort_by_key(|d| std::cmp::Reverse(name_of(d)));
-        for old in all.iter().skip(VERSION_BACKUPS_KEPT) {
+        let at = |d: &Path| name_of(d).split('-').next().and_then(|s| s.parse().ok()).unwrap_or(0);
+        let others = subdirs(&root).into_iter().filter(|d| *d != target && !name_of(d).ends_with(".part")).map(|d| (at(&d), d)).map(|(at, d)| (d, at)).collect();
+        for old in too_old(others, now, VERSION_BACKUPS_KEPT) {
             let _ = std::fs::remove_dir_all(old);
         }
         std::fs::write(&done, now.to_string()).map_err(|e| e.to_string())?;
@@ -241,6 +247,9 @@ pub fn backup_before_version(p: &Places, tag: &str, now: u64) -> Result<Option<P
     }
     Ok(made)
 }
+
+/// Of the year 9999: a name with a larger number is of nobody's clock.
+const LAST_SECOND: u64 = 253_402_300_799;
 
 fn copies(p: &Places) -> Vec<Copy> {
     let mut out: Vec<Copy> = subdirs(&p.library)
@@ -252,7 +261,8 @@ fn copies(p: &Places) -> Vec<Copy> {
                 .split('-')
                 .nth(1)
                 .and_then(|s| s.parse().ok())
-                .unwrap_or(0);
+                .unwrap_or(0)
+                .min(LAST_SECOND);
             Copy {
                 name: std::fs::read_to_string(d.join("name.txt")).unwrap_or_else(|_| id.clone()),
                 automatic: id.starts_with(AUTOMATIC),
@@ -265,7 +275,8 @@ fn copies(p: &Places) -> Vec<Copy> {
             }
         })
         .collect();
-    out.sort_by(|a, b| b.created.cmp(&a.created).then_with(|| b.id.cmp(&a.id)));
+    // Those of one second by their count, where `-10` comes after `-9`.
+    out.sort_by(|a, b| b.created.cmp(&a.created).then_with(|| (b.id.len(), &b.id).cmp(&(a.id.len(), &a.id))));
     out
 }
 
@@ -547,6 +558,8 @@ pub fn import(p: &Places, from: &Path) -> Result<String, String> {
     out
 }
 
+#[cfg(test)]
+mod harm;
 #[cfg(test)]
 mod tests {
     use super::*;

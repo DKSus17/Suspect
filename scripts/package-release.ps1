@@ -32,6 +32,8 @@ if (Test-Path -LiteralPath $out) {
 
 $Commit = (& git -C $repo rev-parse --verify --short=8 "$Commit^{commit}").Trim()
 if ($LASTEXITCODE) { throw 'No such commit' }
+# The settings codes of this version have to last.
+& (Join-Path $PSScriptRoot 'check-share-table.ps1') -Commit $Commit
 $info = Get-Content -LiteralPath (Join-Path $Engine 'package\build-info.json') -Raw | ConvertFrom-Json
 $launcherInfo = Get-Content -LiteralPath (Join-Path $Launcher 'build-info.json') -Raw | ConvertFrom-Json
 # The source given is the source of these programs: only texts may differ from what each was built from.
@@ -79,6 +81,7 @@ try {
     # The mod menu inside the launcher (VISE, Dear ImGui and the rest), VI Emotes, and RenoDX in the engine.
     Copy-Item -Path (Join-Path $repo 'shared\payload\community\*.txt') -Destination (Join-Path $texts 'licenses')
     Copy-Item -LiteralPath (Join-Path $repo 'launcher\src-tauri\src\community\VI-Emotes-MIT.txt') -Destination (Join-Path $texts 'licenses')
+    Copy-Item -LiteralPath (Join-Path $repo 'launcher\src-tauri\src\community\Kerosene-MIT.txt') -Destination (Join-Path $texts 'licenses')
     Copy-Item -LiteralPath (Join-Path $repo 'engine\shaders\hdr\renodx\LICENSE') -Destination (Join-Path $texts 'licenses\RenoDX-LICENSE.txt')
     $about = "$Name-source.zip is the source of both programs (commit $Commit).", "victory-suspect.exe was built from $($info.commit) and the launcher from $($launcherInfo.commit); what they are built from is the same.", 'How to build them: README.md inside it.'
     $source = Join-Path $root "$Name-source.zip"

@@ -1,6 +1,6 @@
-# NVIDIA on Linux with Proton · 2.0.1
+# NVIDIA on Linux with Proton · 2.x
 
-This optional profile targets the **Windows engine running under Proton**. The native Linux launcher remains on 1.x. A community member reported the settings below. We tested the helper with synthetic inputs. We have not verified rendering, HDR or frame generation on Linux.
+This optional profile is for people who start the **Windows engine with their own Proton command**. The [Linux launcher](README.md) sets the same shader heap answer by itself: you do not need this page with it. A community member reported the settings below. We tested the helper with synthetic inputs. We have not verified rendering, HDR or frame generation on Linux.
 
 Use [proton.py](proton.py) from this tag with Python 3.9 or later. Run as your own user. Keep your existing game command, Wine prefix, data and cache paths. The helper does not download drivers, clear caches, edit your registry or change system defaults.
 
@@ -18,14 +18,14 @@ Prefix your working command with the helper. For instance, in Steam launch optio
 python3 "/full/path/to/Suspect/launcher/linux/proton.py" -- %command%
 ```
 
-This sets `PROTON_ENABLE_NVAPI=1` and requests `DXVK_NVAPI_DRS_SETTINGS=0x001ABC0F=0x80000000`. The latter reports a 2 GiB shader heap setting through [DXVK-NVAPI](https://github.com/jp7677/dxvk-nvapi#configuration) instead of the 512 MiB value reported on the affected setup. It does not reserve 2 GiB or guarantee that the host driver changes its allocation. Other DRS overrides are retained.
+This sets `PROTON_ENABLE_NVAPI=1` and requests `DXVK_NVAPI_DRS_SETTINGS=0x001ABC0F=0x80000000`. The latter reports a 2 GiB shader heap setting through [DXVK-NVAPI](https://github.com/jp7677/dxvk-nvapi#configuration) instead of the 512 MiB value reported on the affected setup. It does not reserve 2 GiB or guarantee that the host driver changes its allocation. Other DRS overrides are retained. It also sets `SUSPECT_SKIP_NV_PROFILE_PROMPT=1`, because the engine's question about that setting cannot change it under Proton.
 
 ## NVIDIA libraries
 
 Download the official [Streamline 2.14.16 SDK](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16) separately and review NVIDIA's terms. Close the game and use the extracted engine folder containing victory-suspect.exe.
 
 ```sh
-python3 launcher/linux/proton.py --sdk "$HOME/Downloads/streamline-2.14.16.zip" --engine "/path/to/engine"
+python3 launcher/linux/proton.py --sdk "$HOME/Downloads/streamline-sdk-v2.14.16.zip" --engine "/path/to/engine"
 ```
 
 The importer verifies sizes and SHA-256 against the Windows launcher's pins before writing the nine DLLs and three notices. It refuses to overwrite different files. The dlss folder receives nvngx_dlss.dll and nvngx_dlssd.dll. The streamline folder receives nvngx_dlssg.dll, sl.common.dll, sl.dlss.dll, sl.dlss_g.dll, sl.interposer.dll, sl.pcl.dll and sl.reflex.dll. The separate Neural Rendering model is outside this SDK. Do not mix DLLs from different builds.
@@ -39,6 +39,10 @@ WINEPREFIX="/absolute/path/to/the/game/pfx" winetricks -q d3dcompiler_47
 ```
 
 Then add `--native-compiler` before the helper's `--` separator. This sets `WINEDLLOVERRIDES="d3dcompiler_47=n"` while preserving unrelated overrides. Remove the flag if the library cannot load. Restore the prefix backup to undo installation.
+
+## In-game mod menu
+
+VISE's menu loads through an `xinput1_4.dll` beside victory-suspect.exe. Wine uses its own one unless you say otherwise. If you copied that menu into the engine folder by hand, add `--mod-menu`: it sets `WINEDLLOVERRIDES="xinput1_4=n,b"` and keeps a rule of your own for that library. Nobody has told us yet whether the menu then works under Proton.
 
 ## HDR and trees
 

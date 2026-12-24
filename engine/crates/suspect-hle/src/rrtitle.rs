@@ -100,7 +100,7 @@ pub(crate) fn startup_backend(boot_upscaler: Option<u32>) -> Result<(), &'static
     backend_for(boot_upscaler, || {
         dlss::effective_upscaler() == dlss::DLSS_RR && dlss::answers()
     })?;
-    if suspect_gpu::cardmem::share_pool() { Err("alias_pool_shared") } else { Ok(()) }
+    suspect_gpu::rrraw::fits_the_pool(crate::settings::effective_resolution())
 }
 
 pub(crate) fn backend_for(

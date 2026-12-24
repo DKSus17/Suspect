@@ -125,6 +125,9 @@ pub(crate) struct Frame<'a> {
     pub planes: [f32; 2],
     pub depth_inverted: bool,
     pub reset: bool,
+    /// `picture` is without the title's interface ([`interface`] puts it back over the outputs). A frame of the other
+    /// kind than the one before starts anew: between the two the interface would be taken for a change of the scene.
+    pub bare: bool,
 }
 
 /// The root signature, the pipelines and the heap, made once for the run.
@@ -255,6 +258,7 @@ struct History {
     vectors: Option<ID3D12Resource>,
     render: [u32; 2],
     vectors_scale: [f32; 2],
+    bare: bool,
     valid: bool,
 }
 
@@ -415,6 +419,7 @@ impl Context {
                 vectors: None,
                 render: [0, 0],
                 vectors_scale: [0.0, 0.0],
+                bare: false,
                 valid: false,
             }),
             memory,
@@ -487,7 +492,7 @@ impl Context {
         let (Some(depth_a), Some(vectors_a)) = (history.depth.clone(), history.vectors.clone()) else {
             return Err("no copies of the frame before".to_owned());
         };
-        let show_b = !history.valid || f.reset;
+        let show_b = !history.valid || f.reset || history.bare != f.bare;
         let mut flags = switches();
         if f.depth_inverted {
             flags |= F_DEPTH_INVERTED;
@@ -664,6 +669,7 @@ impl Context {
         }
         history.render = f.render;
         history.vectors_scale = f.vectors_scale;
+        history.bare = f.bare;
         history.valid = true;
         Ok(())
     }
@@ -770,6 +776,146 @@ mod tests {
                 .unwrap_or_else(|e| panic!("mvfg pass {pass} failed to compile: {e}"));
             assert!(!code.is_empty(), "mvfg pass {pass} compiled to empty bytecode");
         }
+    }
+
+    /// On the card: the ground goes 8 px to the right a frame under a label that is part of the picture and has moved
+    /// 16 px itself (a marker). Given the picture with the label, the generator moves the label's pixels with the
+    /// ground; given the one without it, the frame between has the ground half way and the label of the frame it leads up to.
+    #[test]
+    fn a_label_drawn_into_the_picture_is_not_moved_with_the_ground() {
+        const W: usize = 256;
+        const H: usize = 128;
+        let Some(host) = crate::host::host() else {
+            eprintln!("skip: no D3D12 device");
+            return;
+        };
+        if let Err(why) = shared(&host.device) {
+            panic!("the passes: {why}");
+        }
+        let size = [W as u32, H as u32];
+        // Broad stripes of the ground's own colours, whose place 4 px on is told from their place now.
+        let ground = |x: i32, y: i32| -> [u8; 4] {
+            let wave = |v: i32, period: i32| ((v.rem_euclid(period) * 2 - period).abs() * 160 / period) as u8;
+            [40 + wave(x, 64), 40 + wave(x + 2 * y, 48), 40 + wave(y - x, 80), 255]
+        };
+        let label = |x: i32, y: i32, at: i32| (at..at + 40).contains(&x) && (50..66).contains(&y);
+        let picture = |moved: i32, at: Option<i32>| {
+            move |x: i32, y: i32| match at {
+                Some(at) if label(x, y, at) => if (x - at) / 4 % 2 == 0 { [250, 250, 250, 255] } else { [5, 5, 5, 255] },
+                _ => ground(x - moved, y),
+            }
+        };
+        let footprint = |texture: &ID3D12Resource| {
+            let mut footprint = D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default();
+            let mut total = 0u64;
+            // SAFETY: a live texture and room for the answers.
+            unsafe {
+                host.device.GetCopyableFootprints(&texture.GetDesc(), 0, 1, 0, Some(&mut footprint), None, None, Some(&mut total));
+            }
+            (footprint, total)
+        };
+        let run = |bare: bool| -> Vec<[u8; 4]> {
+            let list = host.new_list().expect("a list");
+            list.mark_work();
+            let filled = |format: DXGI_FORMAT, texel: &dyn Fn(i32, i32) -> [u8; 4]| {
+                let texture = make_resource(&texture_desc(size, format, D3D12_RESOURCE_FLAG_NONE), D3D12_RESOURCE_STATE_COPY_DEST, "a test's").unwrap();
+                let (placed, total) = footprint(&texture);
+                let (upload, ptr) = list.upload(host, total).expect("upload buffer");
+                for y in 0..H {
+                    for x in 0..W {
+                        let at = placed.Offset as usize + y * placed.Footprint.RowPitch as usize + x * 4;
+                        // SAFETY: inside the upload buffer of `total` bytes.
+                        unsafe { ptr.add(at).cast::<[u8; 4]>().write_unaligned(texel(x as i32, y as i32)) };
+                    }
+                }
+                let dst = D3D12_TEXTURE_COPY_LOCATION {
+                    // SAFETY: a borrow of a live texture for the call.
+                    pResource: unsafe { std::mem::transmute_copy(&texture) },
+                    Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+                    Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+                };
+                let src = D3D12_TEXTURE_COPY_LOCATION {
+                    // SAFETY: as above.
+                    pResource: unsafe { std::mem::transmute_copy(&upload) },
+                    Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
+                    Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { PlacedFootprint: placed },
+                };
+                // SAFETY: an open list and live resources, held until it has run.
+                unsafe {
+                    list.list.CopyTextureRegion(&dst, 0, 0, 0, &src, None);
+                    list.list.ResourceBarrier(&[transition(&texture, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)]);
+                }
+                list.hold(Box::new(texture.clone()));
+                texture
+            };
+            let context = Context::make(size, DXGI_FORMAT_R8G8B8A8_UNORM, size).expect("a context");
+            let depth = filled(DXGI_FORMAT_R32_FLOAT, &|_, _| 0.01f32.to_le_bytes());
+            // From this frame's place to the one before: 8 px to the left, as half floats.
+            let vectors = filled(DXGI_FORMAT_R16G16_FLOAT, &|_, _| 0x0000_C800u32.to_le_bytes());
+            let output = make_resource(
+                &texture_desc(size, DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS),
+                D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                "a test's",
+            )
+            .unwrap();
+            let outputs = [output.clone()];
+            for (moved, at) in [(0, 100), (8, 116)] {
+                let shown = filled(DXGI_FORMAT_R8G8B8A8_UNORM, &picture(moved, Some(at)));
+                let without = filled(DXGI_FORMAT_R8G8B8A8_UNORM, &picture(moved, None));
+                let frame = Frame {
+                    depth: &depth,
+                    vectors: &vectors,
+                    picture: if bare { &without } else { &shown },
+                    outputs: &outputs,
+                    size,
+                    format: DXGI_FORMAT_R8G8B8A8_UNORM,
+                    render: size,
+                    vectors_scale: [1.0, 1.0],
+                    planes: [0.1, 1000.0],
+                    depth_inverted: true,
+                    reset: false,
+                    bare,
+                };
+                context.generate(&list.list, &frame).expect("generated");
+                if bare {
+                    interface(&list.list, &shown, &without, &outputs, size, DXGI_FORMAT_R8G8B8A8_UNORM).expect("the interface");
+                }
+            }
+            // SAFETY: as above.
+            unsafe { list.list.ResourceBarrier(&[transition(&output, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE)]) };
+            let (buffer, placed) = crate::capture::read_back(&host.device, &list.list, &output).expect("read back");
+            list.close();
+            host.execute(&[&list]);
+            // SAFETY: a live device.
+            unsafe { host.device.GetDeviceRemovedReason() }.expect("device removed");
+            drop((context, outputs, depth, vectors));
+            let mut ptr = std::ptr::null_mut();
+            // SAFETY: a live readback buffer of this test's, whose list has run.
+            unsafe { buffer.Map(0, None, Some(&mut ptr)) }.expect("map");
+            (0..W * H)
+                .map(|n| {
+                    let at = placed.Offset as usize + n / W * placed.Footprint.RowPitch as usize + n % W * 4;
+                    // SAFETY: inside the mapped buffer.
+                    unsafe { ptr.cast::<u8>().add(at).cast::<[u8; 4]>().read_unaligned() }
+                })
+                .collect()
+        };
+        // The ground half way, the label where the frame led up to has it. The edges of the frame are left out: there
+        // one of the two frames does not have the ground.
+        let truth = picture(4, Some(116));
+        let wrong = |made: &[[u8; 4]]| {
+            (0..W * H)
+                .filter(|n| (16..W - 16).contains(&(n % W)))
+                .filter(|&n| {
+                    let want = truth((n % W) as i32, (n / W) as i32);
+                    (0..3).any(|c| made[n][c].abs_diff(want[c]) > 12)
+                })
+                .count()
+        };
+        let (with, without) = (wrong(&run(false)), wrong(&run(true)));
+        println!("pixels wrong: {with} given the picture with the label, {without} given the one without it");
+        assert!(with > 300, "the fault is not shown: {with}");
+        assert!(without < 20, "{without} pixels wrong without the interface in the picture");
     }
 
     fn depth(width: u64, height: u32) -> D3D12_RESOURCE_DESC {

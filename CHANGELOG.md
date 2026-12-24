@@ -4,7 +4,36 @@
 
 # VIctory Suspect changelog
 
-[v2.0.1](#v201) · [v2.0.0](#v200) · [v1.2.0](#v120) / [v1.1.0](#v110) · [v1.0.1](#v101) · [v1.0.0](#v100) · [Development history](#development-history)
+[v2.1.0](#v210) · [v2.0.1](#v201) · [v2.0.0](#v200) · [v1.2.0](#v120) / [v1.1.0](#v110) · [v1.0.1](#v101) · [v1.0.0](#v100) · [Development history](#development-history)
+
+## v2.1.0
+
+We checked almost everything new with automatic tests; not all of it has been tried in the game.
+
+- **Settings codes** — Share your graphics settings as one short code that starts with VS. Copy yours, or use another player's, in F10 → **Display** or in the launcher under **Settings → Presets & copies**. Both read the same codes. You see the changes before anything is saved, and you can undo them. Your resolution, FPS limit, VSync, HDR, memory limit, DLSS 5, language and controls are not in a code. An option your card cannot run stays as you have it.
+- **Automatic adjustment** — In F10 → **Optimize for my PC**, choose the FPS you want and stand still. The game measures this PC and prepares what suits it, or says that nothing helps. Nothing changes until you apply it.
+- **Before and after in one picture** — Prepare a change in F10, stand still and press **Compare** in **Benchmark**. The picture has half of the scene with each, and the FPS of both. Then F3 swaps the two as you play. Frame generation, and what needs a restart, cannot be compared.
+- **Find which option spoils the picture** — In F10 → **Image**. The game changes a few options at a time and asks if it looks better. It only finds what comes from an option that needs no restart. Nothing is saved until you choose.
+- **Saved games** — The launcher makes a copy after each session with something new. They are in **Library → Saved games**, by day. Going back to one brings the game's settings of that moment too, and copies what you have now first. A wrong PC clock no longer makes a copy disappear.
+- **Shaders** — The launcher can prepare the shaders needed to reach the game's menu and, if you ask for it, turn the PC off when it ends. The rest are made as you play. The first start is still the longest.
+- **Keys** — **Restore keys** goes back to the Standard layout, and **Your keys from 1.x** brings those back. A layout chosen in the launcher now replaces the keys saved in F10. In a minigame, double-tap Alt to keep the mouse on the right stick without holding the key; we have not tried every minigame. R reloads in the Classic layout.
+- **DLSS 5** — We changed the picture that Neural Rendering gets. We have not seen it on an RTX 50 yet. It still needs a file from NVIDIA that is not included. A new engine now takes the model files you put in an earlier one. It is not the DLSS upscaler: you can turn off DLSS 5 alone and DLSS keeps working.
+- **DLSS 5, a second way (experimental)** — **Where Neural Rendering works** can be set to **The finished picture** in F10 → **NVIDIA and upscaling**, to try if colours or lights look wrong with the first one. It may also change the game's interface. It is off by default and needs a restart. We have not seen it on an RTX 50 yet.
+- **Picture modes and HDR** — Each picture mode says what it does with your resolution. Three of them set 2560×1440, and tell you so; the others keep the one you chose. **HDR Paper White** now changes the HUD and the menus at once too.
+- **Monitor** — The monitor chosen in the launcher is now the one where the game opens. Before, it usually opened on the primary one. Changing to a window with Alt+Enter is also kept for the next start.
+- **5.1 and 7.1 sound** — With 5.1 or 7.1 speakers chosen in Windows, **Sound output → Surround (5.1 / 7.1)**, in F10 → **Game** and in the launcher, asks the game for the centre, the subwoofer and the surround speakers too, from the next start. It is off until you choose it: without it, the sound is that of 2.0.1. **Stereo** keeps the two front channels. We have not heard it on real 5.1 speakers yet.
+- **Options** — F10 and the launcher offer only the options that change something in this engine, and say what each one needs. **Shader replacements** is gone: with it on, the game could fail to start. The NVIDIA cache button no longer deletes the game's shaders.
+- **Loading** — On cards with little memory, the engine shares it in another way while a game loads. We need to know if it helps on 6 to 8 GB cards. The launcher now warns you when less than about 18 GB are free between memory and page file.
+- **Picture** — On a first run, the game now waits for the shaders of the ground and of some details of the characters, which could be left undrawn before. Ray Reconstruction keeps the main view's data when a mirror is on screen. Distant windows and night reflections are drawn in another order; we do not know yet if that changes the flicker.
+- **Beer RR** — It never ran on 8 and 10 GB cards, although F10 showed it as on. F10 now says whether it is really running and, if not, why. On those cards it stays off; the notes say how to try it. With frame generation on, Ray Reconstruction could turn itself off after a few frames: corrected, not seen in the game yet.
+- **Frame generation** — With FSR and MVFG, the icons that float over places in the world no longer jump. With NVIDIA's through Streamline and with XeSS they still can, and so can moving shadows. On RTX 40 and 50, NVIDIA's frames now go out through a queue of their own; we have not tried it on those cards.
+- **HUD on ultrawide screens** — **HUD Placement**, in F10 → **Game**, shows where it really is, and you can choose **Centered** directly.
+- **Kerosene** — Another mod menu, as an optional download in **Mods**. Story mode only. It is installed turned off, and frame generation may not work with it. We have not tried it in the game.
+- **Linux (experimental)** — The Linux launcher starts the 2.x engines and says what is missing on the PC, with the command that installs it. Nobody has tried it on Linux yet.
+
+Update the launcher, then use **Library → Versions** to install the **v2.1.0** engine and check that it says **In use**. Keep your AppData folder and saves.
+
+[What is new and what is not confirmed](docs/v2.1.0/release/notes.md) · [Español](docs/v2.1.0/release/notas.md)
 
 ## v2.0.1
 

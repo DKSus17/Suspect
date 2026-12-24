@@ -45,6 +45,10 @@ pub const MONITOR: u32 = 1;
 pub const MENU: u32 = 2;
 /// The benchmark counts down or records.
 pub const BENCHMARK: u32 = 4;
+/// The automatic adjustment counts down or measures.
+pub const TUNER: u32 = 8;
+/// A comparison of the menu measures its two sides.
+pub const COMPARE: u32 = 16;
 
 static WANTED: AtomicU32 = AtomicU32::new(0);
 

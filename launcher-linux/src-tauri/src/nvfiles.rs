@@ -6,6 +6,7 @@
 //! only the pinned files are taken, each by its size and SHA-256. Nothing is downloaded.
 
 use crate::home::Home;
+use crate::toml_start::takes_toml;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::io::Read;
@@ -71,14 +72,45 @@ pub fn state(version: &Path) -> State {
     State { present: FILES.len() - missing.len(), total: FILES.len(), missing, model: neural_model(version) }
 }
 
-/// NVIDIA's DLSS 5 model, which neither the Streamline SDK nor this project brings. The engine
-/// looks for it beside its program and in `dlss`, and uses it only when NVIDIA's signature on it
-/// is valid, which it checks itself at start (`engine/crates/bogdy-gpu/src/dlss/nr.rs`).
+/// NVIDIA's DLSS 5 model, which neither the Streamline SDK nor this project brings. An engine up to
+/// 2.0.0-beta looks for it beside its program and in `dlss`, a later one in the folder of its number
+/// format ([`MODEL_FOLDERS`]); both use it only when NVIDIA's signature on it is valid, which they check
+/// themselves at start.
 pub const NEURAL_MODEL: &str = "nvngx_dlssnr.dll";
+/// Where a later engine looks. The pinned model is the one for RTX 50 (`fp8`); the other RTX cards need a
+/// build in `fp16` that this launcher does not know.
+const MODEL_FOLDERS: [&str; 3] = ["dlssnr/fp8", "dlssnr/fp16", "dlssnr/standard"];
+/// Where it looks for the openNR build of the model, which the player brings (`nr/opennr.rs` of its `suspect-gpu`).
+const OPENNR_FOLDER: &str = "dlss-nr-compat";
 
 /// Whether a version has the DLSS 5 model where the engine looks. Only its presence is seen here.
 pub fn neural_model(version: &Path) -> bool {
-    [version.join("dlss").join(NEURAL_MODEL), version.join(NEURAL_MODEL)].iter().any(|p| p.is_file())
+    let folders: &[&str] = if takes_toml(&crate::engine::noted(version).version) { &MODEL_FOLDERS } else { &["dlss", ""] };
+    folders.iter().any(|f| version.join(f).join(NEURAL_MODEL).is_file())
+}
+
+/// Puts the pinned model where a later engine looks for it: the same file under a second name, or a copy where
+/// the drive has no such names.
+pub fn place_model(version: &Path) -> Result<(), String> {
+    let (from, to) = (version.join(EXTRA[0].name), version.join(MODEL_FOLDERS[0]).join(NEURAL_MODEL));
+    if !takes_toml(&crate::engine::noted(version).version) || to.exists() || !there(version, &EXTRA[0]) {
+        return Ok(());
+    }
+    second_name(&from, &to).map_err(|e| e.to_string())
+}
+
+/// The same file under a second name, or a whole copy where the drive has no such names.
+fn second_name(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to.parent().unwrap_or(to))?;
+    if std::fs::hard_link(from, to).is_ok() {
+        return Ok(());
+    }
+    let part = to.with_extension("part");
+    let copied = std::fs::copy(from, &part).and_then(|_| std::fs::rename(&part, to));
+    if copied.is_err() {
+        let _ = std::fs::remove_file(part);
+    }
+    copied
 }
 
 /// Where the pinned files can be read: a ZIP, or folders.
@@ -107,13 +139,10 @@ fn read(from: &From, p: &Pinned) -> Option<Vec<u8>> {
 /// Puts the pinned files that `from` has into the version's folder ([`FILES`], then [`EXTRA`]).
 /// Copied, never moved.
 pub fn put(version: &Path, from: &From) -> Result<State, String> {
+    // An explicit re-import also repairs damaged files of the correct length.
+    // Keep this verification out of the normal boot and frame paths.
     for p in FILES.iter().chain(EXTRA) {
-        if there(version, p) {
-            continue;
-        }
-        if let Some(bytes) = read(from, p) {
-            crate::home::write_atomic(&version.join(p.name), &bytes)?;
-        }
+        install_pin(version, from, p, true)?;
     }
     let s = state(version);
     if s.present == 0 && !EXTRA.iter().any(|p| there(version, p)) {
@@ -122,18 +151,70 @@ pub fn put(version: &Path, from: &From) -> Result<State, String> {
     Ok(s)
 }
 
+fn install_pin(version: &Path, from: &From, p: &Pinned, repair: bool) -> Result<(), String> {
+    let dest = version.join(p.name);
+    let exists = there(version, p);
+    if exists && (!repair || crate::update::sha256_file(&dest).is_ok_and(|hash| hash == p.sha256)) {
+        return Ok(());
+    }
+    if let Some(bytes) = read(from, p) {
+        crate::home::write_atomic(&dest, &bytes)?;
+    } else if exists && FILES.iter().any(|file| file.name == p.name) {
+        return Err("nv_none".into());
+    }
+    Ok(())
+}
+
 /// Every installed version gets the files another one already has.
 pub fn share(home: &Home, version: &Path) {
+    let mut others: Vec<PathBuf> = std::fs::read_dir(home.versions()).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p != version).collect();
+    others.sort_by_cached_key(|dir| std::cmp::Reverse(crate::engine::version_key(&crate::engine::noted(dir).version)));
+    if takes_toml(&crate::engine::noted(version).version) {
+        share_models(&others, version);
+    }
     if state(version).missing.is_empty() && EXTRA.iter().all(|p| there(version, p)) {
         return;
     }
-    let others: Vec<PathBuf> = std::fs::read_dir(home.versions()).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p != version).collect();
-    let _ = put(version, &From::Folders(others));
+    let from = From::Folders(others);
+    for p in FILES.iter().chain(EXTRA) {
+        let _ = install_pin(version, &from, p, false);
+    }
+}
+
+/// The DLSS 5 models the player put in another version, of the first that has each: no download brings them, and the new
+/// engine would start without DLSS 5. The engine checks them itself.
+fn share_models(others: &[PathBuf], version: &Path) {
+    for folder in MODEL_FOLDERS.into_iter().chain([OPENNR_FOLDER]) {
+        let at = |dir: &Path| dir.join(folder).join(NEURAL_MODEL);
+        let to = at(version);
+        if let Some(from) = others.iter().map(|dir| at(dir)).find(|file| file.is_file()).filter(|_| !to.exists()) {
+            let _ = second_name(&from, &to);
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reimport_repairs_same_length_damage_only_from_a_matching_source() {
+        let s = crate::home::scratch::Scratch::new("nvfiles-repair");
+        let version = s.0.root.join("v");
+        let from = s.0.root.join("sdk");
+        std::fs::create_dir_all(&from).unwrap();
+        std::fs::create_dir_all(version.join("dlss")).unwrap();
+        let p = pin("sample.bin", "dlss/sample.bin", 3, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        let dest = version.join(p.name);
+        std::fs::write(&dest, b"bad").unwrap();
+        let source = From::Folders(vec![from.clone()]);
+        std::fs::write(from.join(p.entry), b"xyz").unwrap();
+        install_pin(&version, &source, &p, true).unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), b"bad");
+        std::fs::write(from.join(p.entry), b"abc").unwrap();
+        install_pin(&version, &source, &p, true).unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), b"abc");
+    }
 
     #[test]
     fn should_see_the_dlss_5_model_where_the_engine_looks() {
@@ -148,6 +229,16 @@ mod tests {
         std::fs::remove_file(version.join("dlss").join(NEURAL_MODEL)).unwrap();
         std::fs::write(version.join(NEURAL_MODEL), "x").unwrap();
         assert!(neural_model(&version), "beside the engine");
+        // A later engine has a folder for each number format, and is given the pinned file there.
+        let later = s.0.root.join("v2.0.0");
+        let model = &EXTRA[0];
+        std::fs::create_dir_all(later.join("dlss")).unwrap();
+        std::fs::File::create(later.join(model.name)).unwrap().set_len(model.size).unwrap();
+        assert!(!neural_model(&later), "not where it looks");
+        place_model(&later).unwrap();
+        assert!(neural_model(&later) && later.join("dlssnr/fp8").join(NEURAL_MODEL).is_file());
+        place_model(&version).unwrap();
+        assert!(!version.join("dlssnr").exists(), "an earlier engine is left as it is");
         assert!(!FILES.iter().any(|p| p.name.ends_with(NEURAL_MODEL)), "not one of the SDK's");
     }
 
@@ -165,6 +256,34 @@ mod tests {
         drop(f);
         assert_eq!(put(&version, &From::Folders(vec![from])).unwrap_err(), "nv_none");
         assert!(!state(&version).model);
+    }
+
+    /// An update of the engine is another folder: the model files the player put in the last one go with it.
+    #[test]
+    fn a_new_version_has_the_model_files_the_player_put_in_another() {
+        let s = crate::home::scratch::Scratch::new("nvfiles-carried");
+        let home = &s.0;
+        let at = |tag: &str, folder: &str| home.versions().join(tag).join(folder).join(NEURAL_MODEL);
+        let put = |tag: &str, folder: &str, text: &str| {
+            std::fs::create_dir_all(home.versions().join(tag).join(folder)).unwrap();
+            std::fs::write(at(tag, folder), text).unwrap();
+        };
+        put("v2.0.0", "dlss-nr-compat", "open, older");
+        put("v2.0.0", "dlssnr/standard", "standard");
+        put("v2.0.1", "dlss-nr-compat", "open");
+        put("v2.0.1", "dlssnr/fp16", "half");
+        put("v2.0.1", "dlssnr/fp8", "of the player");
+        put("v2.1.0-beta", "dlssnr/fp16", "its own");
+        std::fs::create_dir_all(home.versions().join("v1.5.0")).unwrap();
+        let said = |tag: &str| ["dlss-nr-compat", "dlssnr/fp16", "dlssnr/standard", "dlssnr/fp8"].map(|folder| std::fs::read_to_string(at(tag, folder)).unwrap_or_default());
+        for _ in 0..2 {
+            share(home, &home.versions().join("v2.1.0-beta"));
+            assert_eq!(said("v2.1.0-beta"), ["open", "its own", "standard", "of the player"], "of the newest that has it");
+        }
+        std::fs::remove_dir_all(home.versions().join("v2.0.1")).unwrap();
+        assert_eq!(said("v2.1.0-beta")[0], "open", "it does not go with the version it came from");
+        share(home, &home.versions().join("v1.5.0"));
+        assert_eq!(said("v1.5.0"), [""; 4], "an engine of before looks elsewhere");
     }
 
     #[test]

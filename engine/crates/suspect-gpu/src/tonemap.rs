@@ -454,6 +454,9 @@ pub fn ask(field: u8, value: Option<f64>) {
             VALUES[Field::VignetteOverride as usize]
                 .store(DEFAULTS[Field::VignetteOverride as usize].load(Relaxed), Relaxed);
         }
+        if i == Field::GameNits as usize && hud_follows_the_scene() {
+            crate::hdr::paper_white_of_the_start();
+        }
         return;
     };
     if i == Field::ToneMapper as usize {
@@ -478,7 +481,17 @@ pub fn ask(field: u8, value: Option<f64>) {
         put(Field::VignetteOverride, f32::from((clamped - 1.0).abs() > 0.001 || vignette_off()));
         return;
     }
+    // The option is the paper white of both, the scene and the HUD and menus over it. The start's own value changes
+    // nothing: each has it from its own variable.
+    if i == Field::GameNits as usize && v != get(Field::GameNits) && hud_follows_the_scene() {
+        crate::hdr::set_paper_white(v);
+    }
     VALUES[i].store(v.to_bits(), Relaxed);
+}
+
+/// Whether the HUD's paper white goes with the scene's: not where `SUSPECT_HDR_PAPER_WHITE` was given a value of its own.
+fn hud_follows_the_scene() -> bool {
+    env_f32("SUSPECT_HDR_PAPER_WHITE").is_none_or(|hud| hud.to_bits() == DEFAULTS[Field::GameNits as usize].load(Relaxed))
 }
 
 /// For the F10 menu: whether the tone mapping runs in this run, and with what.
@@ -514,6 +527,28 @@ pub fn status() -> String {
 pub fn peak_in_use() -> f32 {
     start();
     f32::from_bits(constants()[Field::PeakNits as usize])
+}
+
+/// The nits of the scene's white in the title's own HDR10 picture.
+const TITLES_WHITE: f32 = 203.0;
+
+/// The nits the scene's white has in the presented HDR10 picture, as the shaders made it (`shaders/hdr/join.hlsl`): the
+/// player's, never above the peak, where they touch the picture; the title's own where they do not.
+pub(crate) fn scene_white() -> f32 {
+    if wanted() { white_of(&constants()) } else { TITLES_WHITE }
+}
+
+fn white_of(values: &[u32; LAYER_CONSTANTS_DWORDS as usize]) -> f32 {
+    let of = |field: Field| f32::from_bits(values[field as usize]);
+    let graded = [Field::Exposure, Field::Highlights, Field::Shadows, Field::Contrast, Field::Saturation, Field::HighlightSaturation]
+        .into_iter()
+        .any(|field| (of(field) - 1.0).abs() > 0.001);
+    let touched = of(Field::ToneMapper).round() != 0.0
+        || graded
+        || of(Field::Blowout) > 0.001
+        || of(Field::Flare) > 0.001
+        || (of(Field::GameNits) - TITLES_WHITE).abs() > 0.5;
+    if of(Field::Flags) > 0.5 && touched { of(Field::GameNits).clamp(50.0, of(Field::PeakNits).max(100.0)) } else { TITLES_WHITE }
 }
 
 /// Explicit user-configured peak brightness in nits when set by `suspect.toml`, `settings.ini`,
@@ -589,6 +624,29 @@ mod tests {
         assert_eq!(Field::HeapViewSlot as usize, 3);
         assert_eq!(tone_mapper_of("RenoDRT"), Some(1.0));
         assert_eq!(tone_mapper_of("off"), None);
+    }
+
+    /// As `shaders/hdr/join.hlsl` has it: `rdx_eff_game` where the picture is touched, else the title's 203.
+    #[test]
+    fn the_scenes_white_is_the_one_the_shaders_gave_it() {
+        let of = |mapper: f32, game: f32, peak: f32, flags: f32, contrast: f32| {
+            let mut values = [1.0f32; LAYER_CONSTANTS_DWORDS as usize];
+            for (field, value) in [(Field::ToneMapper, mapper), (Field::GameNits, game), (Field::PeakNits, peak), (Field::Flags, flags), (Field::Contrast, contrast), (Field::Blowout, 0.0), (Field::Flare, 0.0)] {
+                values[field as usize] = value;
+            }
+            white_of(&values.map(f32::to_bits))
+        };
+        assert_eq!(of(1.0, 203.0, 1000.0, 1.0, 1.0), 203.0);
+        assert_eq!(of(1.0, 400.0, 1000.0, 1.0, 1.0), 400.0);
+        assert_eq!(of(0.0, 80.0, 1000.0, 1.0, 1.0), 80.0, "the title's own curve with another white");
+        // Never above the display's peak, nor under 50 nits.
+        assert_eq!(of(1.0, 600.0, 400.0, 1.0, 1.0), 400.0);
+        assert_eq!(of(0.0, 203.0, 150.0, 1.0, 1.2), 150.0, "a grade alone brings the peak in too");
+        assert_eq!(of(1.0, 20.0, 1000.0, 1.0, 1.0), 50.0);
+        assert_eq!(of(1.0, 80.0, 0.0, 1.0, 1.0), 80.0);
+        // The title's own picture: with nothing changed, or the layer's tone mapping off.
+        assert_eq!(of(0.0, 203.0, 150.0, 1.0, 1.0), 203.0);
+        assert_eq!(of(1.0, 400.0, 1000.0, 0.0, 1.0), 203.0);
     }
 
     #[test]

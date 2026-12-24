@@ -80,11 +80,19 @@ pub const NEURAL_MODEL: &str = "nvngx_dlssnr.dll";
 /// Where a later engine looks. The pinned model is the one for RTX 50 (`fp8`); the other RTX cards need a
 /// build in `fp16` that this launcher does not know.
 const MODEL_FOLDERS: [&str; 3] = ["dlssnr/fp8", "dlssnr/fp16", "dlssnr/standard"];
+/// Where a later engine looks for the openNR build of the model, which RTX 20, 30 and 40 need (`nr/opennr.rs` of its
+/// `suspect-gpu`). The player brings it; the engine checks it by its SHA-256.
+pub const OPENNR_FOLDER: &str = "dlss-nr-compat";
 
 /// Whether a version has the DLSS 5 model where the engine looks. Only its presence is seen here.
 pub fn neural_model(version: &Path) -> bool {
     let folders: &[&str] = if dialect::of(&crate::engine::noted(version)) == Dialect::Toml { &MODEL_FOLDERS } else { &["dlss", ""] };
     folders.iter().any(|f| version.join(f).join(NEURAL_MODEL).is_file())
+}
+
+/// Whether a version has an openNR build where a later engine looks. Only its presence is seen here.
+pub fn open_model(version: &Path) -> bool {
+    version.join(OPENNR_FOLDER).join(NEURAL_MODEL).is_file()
 }
 
 /// Puts the pinned model where a later engine looks for it: the same file under a second name, or a copy where
@@ -94,8 +102,21 @@ pub fn place_model(version: &Path) -> Result<(), String> {
     if dialect::of(&crate::engine::noted(version)) != Dialect::Toml || to.exists() || !there(version, &EXTRA[0]) {
         return Ok(());
     }
-    std::fs::create_dir_all(version.join(MODEL_FOLDERS[0])).map_err(|e| e.to_string())?;
-    std::fs::hard_link(&from, &to).or_else(|_| std::fs::copy(&from, &to).map(drop)).map_err(|e| e.to_string())
+    second_name(&from, &to).map_err(|e| e.to_string())
+}
+
+/// The same file under a second name, or a whole copy where the drive has no such names.
+fn second_name(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to.parent().unwrap_or(to))?;
+    if std::fs::hard_link(from, to).is_ok() {
+        return Ok(());
+    }
+    let part = to.with_extension("part");
+    let copied = std::fs::copy(from, &part).and_then(|_| std::fs::rename(&part, to));
+    if copied.is_err() {
+        let _ = std::fs::remove_file(part);
+    }
+    copied
 }
 
 /// Where the pinned files can be read: a ZIP, or folders.
@@ -152,13 +173,29 @@ fn install_pin(version: &Path, from: &From, p: &Pinned, repair: bool) -> Result<
 
 /// Every installed version gets the files another one already has.
 pub fn share(home: &Home, version: &Path) {
+    let mut others: Vec<PathBuf> = std::fs::read_dir(home.versions()).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p != version).collect();
+    others.sort_by_cached_key(|dir| std::cmp::Reverse(crate::engine::version_key(&crate::engine::noted(dir).version)));
+    if dialect::of(&crate::engine::noted(version)) == Dialect::Toml {
+        share_models(&others, version);
+    }
     if state(version).missing.is_empty() && EXTRA.iter().all(|p| there(version, p)) {
         return;
     }
-    let others: Vec<PathBuf> = std::fs::read_dir(home.versions()).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p != version).collect();
     let from = From::Folders(others);
     for p in FILES.iter().chain(EXTRA) {
         let _ = install_pin(version, &from, p, false);
+    }
+}
+
+/// The DLSS 5 models the player put in another version, of the first that has each: no download brings them, and the new
+/// engine would start without DLSS 5. The engine checks them itself.
+fn share_models(others: &[PathBuf], version: &Path) {
+    for folder in MODEL_FOLDERS.into_iter().chain([OPENNR_FOLDER]) {
+        let at = |dir: &Path| dir.join(folder).join(NEURAL_MODEL);
+        let to = at(version);
+        if let Some(from) = others.iter().map(|dir| at(dir)).find(|file| file.is_file()).filter(|_| !to.exists()) {
+            let _ = second_name(&from, &to);
+        }
     }
 }
 
@@ -212,6 +249,18 @@ mod tests {
     }
 
     #[test]
+    fn should_look_for_the_opennr_build_where_the_engine_does() {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine/crates/suspect-gpu/src/nr/opennr.rs");
+        assert!(std::fs::read_to_string(source).unwrap().contains(&format!("pub const FOLDER: &str = \"{OPENNR_FOLDER}\";")));
+        let s = crate::home::scratch::Scratch::new("nvfiles-open");
+        let version = s.0.root.join("v2.1.0");
+        std::fs::create_dir_all(version.join(OPENNR_FOLDER)).unwrap();
+        assert!(!open_model(&version));
+        std::fs::write(version.join(OPENNR_FOLDER).join(NEURAL_MODEL), "x").unwrap();
+        assert!(open_model(&version) && !neural_model(&version), "not NVIDIA's own");
+    }
+
+    #[test]
     fn should_take_the_dlss_5_model_only_by_its_pin_and_never_count_it_missing() {
         let s = crate::home::scratch::Scratch::new("nvfiles-extra");
         let (version, from) = (s.0.root.join("v"), s.0.root.join("from"));
@@ -225,6 +274,34 @@ mod tests {
         drop(f);
         assert_eq!(put(&version, &From::Folders(vec![from])).unwrap_err(), "nv_none");
         assert!(!state(&version).model);
+    }
+
+    /// An update of the engine is another folder: the model files the player put in the last one go with it.
+    #[test]
+    fn a_new_version_has_the_model_files_the_player_put_in_another() {
+        let s = crate::home::scratch::Scratch::new("nvfiles-carried");
+        let home = &s.0;
+        let at = |tag: &str, folder: &str| home.versions().join(tag).join(folder).join(NEURAL_MODEL);
+        let put = |tag: &str, folder: &str, text: &str| {
+            std::fs::create_dir_all(home.versions().join(tag).join(folder)).unwrap();
+            std::fs::write(at(tag, folder), text).unwrap();
+        };
+        put("v2.0.0", "dlss-nr-compat", "open, older");
+        put("v2.0.0", "dlssnr/standard", "standard");
+        put("v2.0.1", "dlss-nr-compat", "open");
+        put("v2.0.1", "dlssnr/fp16", "half");
+        put("v2.0.1", "dlssnr/fp8", "of the player");
+        put("v2.1.0-beta", "dlssnr/fp16", "its own");
+        std::fs::create_dir_all(home.versions().join("v1.5.0")).unwrap();
+        let said = |tag: &str| ["dlss-nr-compat", "dlssnr/fp16", "dlssnr/standard", "dlssnr/fp8"].map(|folder| std::fs::read_to_string(at(tag, folder)).unwrap_or_default());
+        for _ in 0..2 {
+            share(home, &home.versions().join("v2.1.0-beta"));
+            assert_eq!(said("v2.1.0-beta"), ["open", "its own", "standard", "of the player"], "of the newest that has it");
+        }
+        std::fs::remove_dir_all(home.versions().join("v2.0.1")).unwrap();
+        assert_eq!(said("v2.1.0-beta")[0], "open", "it does not go with the version it came from");
+        share(home, &home.versions().join("v1.5.0"));
+        assert_eq!(said("v1.5.0"), [""; 4], "an engine of before looks elsewhere");
     }
 
     #[test]

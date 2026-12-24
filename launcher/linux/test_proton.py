@@ -1,4 +1,4 @@
-"""Offline checks for the experimental 2.0.1 profile. No game, SDK or Wine required."""
+"""Offline checks for the experimental 2.x profile. No game, SDK or Wine required."""
 import hashlib
 from pathlib import Path
 import runpy
@@ -21,6 +21,15 @@ class Profile(unittest.TestCase):
         self.assertEqual(profile(env, compiler=True), env)
         self.assertNotIn("DXVK_HDR", env)
         self.assertNotIn("SUSPECT_ALLOW_TREE_TESSELLATION", env)
+        self.assertEqual(env["SUSPECT_SKIP_NV_PROFILE_PROMPT"], "1")
+
+    def test_mod_menu(self):
+        self.assertNotIn("WINEDLLOVERRIDES", profile({}))
+        self.assertEqual(profile({}, menu=True)["WINEDLLOVERRIDES"], "xinput1_4=n,b")
+        for own in ["XInput1_4.dll=b", "x,xinput1_4=n;y=b"]:
+            self.assertEqual(profile({"WINEDLLOVERRIDES": own}, menu=True)["WINEDLLOVERRIDES"], own)
+        env = profile({"WINEDLLOVERRIDES": "winhttp=n,b;"}, compiler=True, menu=True)
+        self.assertEqual(env["WINEDLLOVERRIDES"], "winhttp=n,b;d3dcompiler_47=n;xinput1_4=n,b")
 
     def test_hdr_modes(self):
         self.assertEqual(profile({}, wayland=True)["PROTON_ENABLE_WAYLAND"], "1")
@@ -45,6 +54,8 @@ class Profile(unittest.TestCase):
                     with ZipFile(sdk, "w") as archive:
                         archive.writestr("SDK/a", b"a")
                         archive.writestr("SDK/b", payload)
+                        # NVIDIA's ZIP has two license.txt of different sizes.
+                        archive.writestr("SDK/external/x/b", b"longer")
                         archive.writestr("../outside", b"never extracted")
                     if payload == b"c":
                         with self.assertRaises(ValueError):
@@ -58,6 +69,21 @@ class Profile(unittest.TestCase):
                         with self.assertRaises(ValueError):
                             install(sdk, root)
                         self.assertEqual((root / "dlss/a").read_bytes(), b"x")
+
+    def test_find_never_guesses(self):
+        with tempfile.TemporaryDirectory() as folder:
+            sdk = Path(folder) / "sdk.zip"
+            with ZipFile(sdk, "w") as archive:
+                archive.writestr("license.txt", b"right")
+                archive.writestr("external/ngx-sdk/license.txt", b"right")
+                archive.writestr("one/twin", b"same")
+                archive.writestr("two/twin", b"same")
+            with ZipFile(sdk) as archive:
+                find = helper["find"]
+                self.assertEqual(find(archive, "license.txt", 5).filename, "license.txt")
+                self.assertIsNone(find(archive, "license.txt", 6))
+                self.assertIsNone(find(archive, "twin", 4))
+                self.assertIsNone(find(archive, "none", 4))
 
 
 if __name__ == "__main__":

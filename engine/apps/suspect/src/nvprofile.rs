@@ -670,9 +670,16 @@ fn heap_mb_in(drs: &Drs, exe: &str) -> Option<Option<u32>> {
     Some(bytes.map(|b| b >> 20))
 }
 
+/// The heap as the startup guard, the advisor and the reports take it: `None` under Wine, without opening the
+/// profile store. The heap is a setting of NVIDIA's Windows D3D12 driver; D3D12 is vkd3d-proton there, which never
+/// reads it, and dxvk-nvapi answers "not set" and refuses the write, so the player was asked for what cannot be done.
+/// (After larp-more-better's pull request 467, by Bionov.)
+fn heap_reading(wine: bool, read: impl FnOnce() -> Option<Option<u32>>) -> Option<Option<u32>> {
+    if wine { None } else { read() }
+}
+
 pub fn query_heap_mb(exe: &str) -> Option<Option<u32>> {
-    let drs = Drs::open().ok()?;
-    heap_mb_in(&drs, exe)
+    heap_reading(suspect_gpu::on_wine(), || heap_mb_in(&Drs::open().ok()?, exe))
 }
 
 pub fn running_heap_mb() -> Option<Option<u32>> {
@@ -705,7 +712,7 @@ pub fn startup_shader_heap() -> Option<Option<u32>> {
         .as_deref()
         .and_then(std::path::Path::parent)
         .is_some_and(|d| d.join("D3D12").join("D3D12Core.dll").is_file());
-    let (own, suspect) = query_startup_heaps(&exe);
+    let (own, suspect) = if suspect_gpu::on_wine() { (None, None) } else { query_startup_heaps(&exe) };
     let (warn, line) = shader_heap_report(&exe, own, suspect, agility_core);
     if warn {
         tracing::warn!("{line}");
@@ -1791,6 +1798,23 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn under_wine_the_driver_profile_is_neither_read_nor_required() {
+        let read = heap_reading(true, || panic!("the profile store is not opened under Wine"));
+        assert_eq!(read, None);
+        assert_eq!(missing_required_heap(read), None);
+        let (warn, line) = shader_heap_report("victory-suspect.exe", read, read, true);
+        assert!(!warn, "{line}");
+    }
+
+    #[test]
+    fn on_windows_the_driver_profile_is_read_and_required_as_before() {
+        for read in [None, Some(None), Some(Some(512)), Some(Some(2048))] {
+            assert_eq!(heap_reading(false, || read), read);
+        }
+        assert_eq!(missing_required_heap(heap_reading(false, || Some(None))), Some(None));
     }
 
     #[test]

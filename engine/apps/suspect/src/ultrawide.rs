@@ -70,7 +70,7 @@ pub fn shaped(resolved: Option<(u32, u32)>, series_s: bool) -> Option<(u32, u32)
 /// The size `ultrawide` puts in place of `res`; `None`: it stays. `auto` is the engine's own way. `on` gives a 16:9
 /// size the monitor's shape where a native output has it: as high on a wider monitor, as wide on a taller one. `off`
 /// keeps the title's 16:9 inside a monitor of another shape; a size the player picked stays as picked.
-fn shape(choice: &str, res: (u32, u32), picked: bool, monitor: Option<(u32, u32)>) -> Option<(u32, u32)> {
+pub(crate) fn shape(choice: &str, res: (u32, u32), picked: bool, monitor: Option<(u32, u32)>) -> Option<(u32, u32)> {
     if !picked && choice != "off" && wide(res) && res.0 > 16384 {
         return fit_wide(res, res.1).or(Some((3840, 2160)));
     }

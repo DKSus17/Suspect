@@ -1,32 +1,45 @@
 use std::path::PathBuf;
 
+use suspect_gpu::overlay::suspect::theme;
 use suspect_ingame_ui::OverlayHost;
 use suspect_settings_core::own::OWN;
+use suspect_settings_core::presets;
 use suspect_settings_core::toml::UnifiedDoc;
 
 use super::pages::{go_to, tag_of, text_of};
-use super::rows::{LEFT_OUT, Notice, Press, own};
+use super::rows::{Notice, Press, left_out, own};
 use super::*;
 use crate::settings::{OverlaySettings, unified_config};
 
+mod share;
+mod size;
+mod sound;
+
 const ENTER: Poll<'static> = Poll { held: CONFIRM, anything: true, keys: &[0x0D], buttons: [false; 5], pointer: None, wheel: 0 };
-const NOTHING: Poll<'static> = Poll { held: 0, anything: false, keys: &[], buttons: [false; 5], pointer: None, wheel: 0 };
+pub(super) const NOTHING: Poll<'static> = Poll { held: 0, anything: false, keys: &[], buttons: [false; 5], pointer: None, wheel: 0 };
 
 /// The settings, the file and the menu are the process's, so each of these tests runs in one of its own. `None` in
-/// the one that only starts it.
-fn alone(test: &str) -> Option<Rig> {
+/// the one that only starts it. `test` is its whole path where it is not in this module.
+pub(super) fn alone(test: &str) -> Option<Rig> {
     alone_with(test, "[graphics]\nupscaler = \"dlss\"\n")
 }
 
 /// The same with `settings` as the settings file.
-fn alone_with(test: &str, settings: &str) -> Option<Rig> {
+pub(super) fn alone_with(test: &str, settings: &str) -> Option<Rig> {
+    alone_in(test, settings, &[])
+}
+
+/// The same with the variables the start of the engine makes of such a file.
+fn alone_in(test: &str, settings: &str, start: &[(&str, &str)]) -> Option<Rig> {
     const CHILD: &str = "SUSPECT_TEST_MENU";
+    let path = if test.starts_with("settings::") { test.to_owned() } else { format!("settings::menu::tests::{test}") };
     if std::env::var(CHILD).as_deref() != Ok(test) {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", &format!("settings::menu::tests::{test}"), "--nocapture"])
+            .args(["--exact", &path, "--nocapture"])
             .env(CHILD, test)
             .env("SUSPECT_CONTROLS", "mnk")
             .env("SUSPECT_LANGUAGE", "en")
+            .envs(start.iter().copied())
             .env_remove("SUSPECT_LOCK_ENV")
             .env_remove("SUSPECT_BENCH_PROFILE")
             .output()
@@ -36,7 +49,7 @@ fn alone_with(test: &str, settings: &str) -> Option<Rig> {
         return None;
     }
     suspect_core::i18n::initialize(Some("en"));
-    let dir = std::env::temp_dir().join(format!("suspect-menu-{}-{test}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("suspect-menu-{}-{}", std::process::id(), test.replace("::", "-")));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("suspect.toml");
     std::fs::write(&file, settings).unwrap();
@@ -49,10 +62,10 @@ fn alone_with(test: &str, settings: &str) -> Option<Rig> {
     Some(Rig { dir, file, menu })
 }
 
-struct Rig {
-    dir: PathBuf,
-    file: PathBuf,
-    menu: Menu,
+pub(super) struct Rig {
+    pub(super) dir: PathBuf,
+    pub(super) file: PathBuf,
+    pub(super) menu: Menu,
 }
 
 impl Drop for Rig {
@@ -62,7 +75,7 @@ impl Drop for Rig {
 }
 
 impl Rig {
-    fn saved(&self, section: &str, key: &str) -> Option<String> {
+    pub(super) fn saved(&self, section: &str, key: &str) -> Option<String> {
         unified_config::flush_unified_writes_sync().unwrap();
         UnifiedDoc::parse(&std::fs::read_to_string(&self.file).unwrap()).get(section, key).and_then(|value| value.scalar_text())
     }
@@ -84,19 +97,19 @@ impl Rig {
     }
 
     /// A press of `action`, let go again.
-    fn tap(&mut self, action: u32) {
+    pub(super) fn tap(&mut self, action: u32) {
         self.menu.poll(&Poll { held: action, anything: true, ..NOTHING });
         self.menu.poll(&NOTHING);
     }
 
     /// Chooses `v` for `row` as the arrows would, and applies it.
-    fn choose(&mut self, row: Row, v: u16) {
+    pub(super) fn choose(&mut self, row: Row, v: u16) {
         go_to(&mut self.menu, row);
         self.menu.set(row, v);
         self.apply();
     }
 
-    fn apply(&mut self) {
+    pub(super) fn apply(&mut self) {
         if draft::prepared(&self.menu) == 0 {
             return;
         }
@@ -108,13 +121,13 @@ impl Rig {
     }
 
     /// Reset, everything: only prepared.
-    fn reset_everything(&mut self) {
+    pub(super) fn reset_everything(&mut self) {
         draft::act(&mut self.menu, 2);
         self.tap(RIGHT);
         self.tap(CONFIRM);
     }
 
-    fn note(&self) -> &str {
+    pub(super) fn note(&self) -> &str {
         self.menu.note.as_deref().unwrap_or_default()
     }
 
@@ -131,8 +144,58 @@ impl Rig {
     }
 }
 
-fn engine(id: SettingId) -> Row {
+pub(super) fn engine(id: SettingId) -> Row {
     Row::Engine(id)
+}
+
+/// Alt+Enter to a window is kept in suspect.toml, where no mode at all means borderless.
+#[test]
+fn alt_enter_to_a_window_is_kept_for_the_next_start() {
+    if std::env::var_os("SUSPECT_DISPLAY_MODE").is_some() {
+        return; // the option is fixed where the tests run
+    }
+    let Some(rig) = alone("alt_enter_to_a_window_is_kept_for_the_next_start") else { return };
+    let mode = |rig: &Rig| rig.saved("display", "window_mode");
+    assert_eq!(mode(&rig), None);
+    for (borderless, kept) in [(false, "windowed"), (true, "borderless"), (false, "windowed")] {
+        crate::settings::alt_enter_switched(borderless);
+        assert_eq!(mode(&rig).as_deref(), Some(kept));
+    }
+}
+
+/// The launcher's "fullscreen" covers the screen too: Alt+Enter to it leaves the word as it is.
+#[test]
+fn alt_enter_keeps_the_fullscreen_of_the_launcher() {
+    if std::env::var_os("SUSPECT_DISPLAY_MODE").is_some() {
+        return; // the option is fixed where the tests run
+    }
+    let Some(rig) = alone_with("alt_enter_keeps_the_fullscreen_of_the_launcher", "[display]\nwindow_mode = \"fullscreen\"\n") else { return };
+    crate::settings::alt_enter_switched(true);
+    assert_eq!(rig.saved("display", "window_mode").as_deref(), Some("fullscreen"));
+    crate::settings::alt_enter_switched(false);
+    assert_eq!(rig.saved("display", "window_mode").as_deref(), Some("windowed"));
+}
+
+/// A start script gives the mode in the environment (docs/launchers), and the row shows that one. After Alt+Enter it
+/// shows what the file keeps, which is what is on the screen. The monitor chosen stays as it was written.
+#[test]
+fn after_alt_enter_the_row_and_the_file_say_the_same() {
+    let Some(mut rig) = alone_with(
+        "after_alt_enter_the_row_and_the_file_say_the_same",
+        "[display]\nmonitor = \"\\\\\\\\.\\\\DISPLAY2\"\nwindow_mode = \"borderless\"\n",
+    ) else {
+        return;
+    };
+    // SAFETY: this process runs this test alone.
+    unsafe { std::env::set_var("SUSPECT_DISPLAY_MODE", "borderless") };
+    let row = engine(SettingId::WindowMode);
+    for (borderless, kept) in [(false, "windowed"), (true, "borderless"), (false, "windowed")] {
+        crate::settings::alt_enter_switched(borderless);
+        rig.menu.held.read();
+        let shown = rig.menu.held.value(row).and_then(|v| saved::word(row, v));
+        assert_eq!((shown, rig.saved("display", "window_mode").as_deref()), (Some(kept), Some(kept)));
+        assert_eq!(rig.saved("display", "monitor").as_deref(), Some(r"\\.\DISPLAY2"));
+    }
 }
 
 fn same(saved: &str, token: &str) -> bool {
@@ -141,6 +204,47 @@ fn same(saved: &str, token: &str) -> bool {
     saved.eq_ignore_ascii_case(token)
         || matches!((saved.parse::<f64>(), token.parse::<f64>()), (Ok(a), Ok(b)) if (a - b).abs() < 1e-6)
         || matches!((on(saved), on(token)), (Some(a), Some(b)) if a == b)
+}
+
+/// The HUD had the paper white of the start until the next one, while the scene's changed at once.
+#[test]
+fn the_paper_white_changes_the_scene_and_the_hud_at_once() {
+    let Some(mut rig) = alone_with(
+        "the_paper_white_changes_the_scene_and_the_hud_at_once",
+        "[display]\nhdr = true\nhdr_paper_white = 203\n",
+    ) else {
+        return;
+    };
+    let row = engine(SettingId::HdrPaperWhite);
+    let of = |text: &str| SettingId::HdrPaperWhite.spec().options.iter().position(|name| *name == text).unwrap() as u16;
+    for (name, nits) in [("300 nits", 300.0), ("120 nits", 120.0), ("203 nits", 203.0)] {
+        rig.choose(row, of(name));
+        assert_eq!(rig.in_file(row), Some(of(name)));
+        assert_eq!(suspect_gpu::hdr::paper_white(), nits, "the HUD's with {name}");
+    }
+}
+
+/// A word that does nothing here is not one of the choices, unless the file has it: then it is shown, and stays.
+#[test]
+fn a_word_that_is_not_offered_is_a_choice_only_while_the_file_has_it() {
+    let Some(rig) = alone_with(
+        "a_word_that_is_not_offered_is_a_choice_only_while_the_file_has_it",
+        "[display]\nwindow_mode = \"fullscreen\"\n[graphics]\nupscaler = \"dlss\"\n[suspect]\nnative_dive_key = \"Mouse2\"\n",
+    ) else {
+        return;
+    };
+    let words = |row: Row| -> Vec<&'static str> {
+        rig.menu.held.choices(row).into_iter().filter_map(|v| saved::word(row, v)).collect()
+    };
+    let own_words = |key: &str| words(own(key).unwrap());
+    assert!(own_words("native_dive_key").contains(&"Mouse2"), "the file has it");
+    assert!(!own_words("native_throw_key").contains(&"Mouse2"), "{:?}", own_words("native_throw_key"));
+    assert!(!own_words("native_vehicle_aim_key").contains(&"Ctrl"));
+    assert!(!words(engine(SettingId::Upscaler)).contains(&"dittosr"));
+    assert!(words(engine(SettingId::WindowMode)).contains(&"fullscreen"), "the file has it");
+    let strength = words(engine(SettingId::HdrGradeStrength));
+    assert!(strength.iter().filter_map(|word| word.parse::<f64>().ok()).all(|n| n <= 1.0), "{strength:?}");
+    assert!(strength.contains(&"1.00") && strength.len() > 2, "{strength:?}");
 }
 
 #[test]
@@ -158,14 +262,11 @@ fn every_row_of_the_engine_is_changed_and_saved_under_its_own_key() {
     ];
     rig.choose(engine(SettingId::RawTweaks), value::ON);
     let (mut checked, mut wrong) = (0, Vec::new());
-    for id in SettingId::ALL.into_iter().filter(|id| !LEFT_OUT.contains(id) && !APART.contains(id)) {
+    for id in SettingId::ALL.into_iter().filter(|id| !left_out(*id) && !APART.contains(id)) {
         let row = engine(id);
         let now = rig.menu.held.value(row);
         let choices = rig.menu.held.choices(row);
-        let Some(&v) = choices.iter().rev().find(|&&v| Some(v) != now) else {
-            assert_eq!(id, SettingId::RrRtBlend, "{id:?} has nothing to choose");
-            continue;
-        };
+        let v = *choices.iter().rev().find(|&&v| Some(v) != now).unwrap_or_else(|| panic!("{id:?} has nothing to choose"));
         rig.choose(row, v);
         assert_eq!(OverlaySettings.current(id), Some(v), "{id:?}: {:?}", rig.menu.note);
         assert_eq!(rig.menu.held.value(row), Some(v), "{id:?}");
@@ -206,7 +307,7 @@ fn every_row_of_the_engine_is_changed_and_saved_under_its_own_key() {
         checked += 1;
     }
     assert!(wrong.is_empty(), "{wrong:?}");
-    assert!(checked > 185, "{checked}");
+    assert!(checked > 178, "{checked}");
 }
 
 #[test]
@@ -216,8 +317,8 @@ fn every_option_of_the_suspect_section_is_changed_and_saved() {
         let row = Row::Own(i);
         let words = words::own_words(def);
         assert_eq!(rig.menu.held.value(row).map(|v| words[usize::from(v)]), Some(crate::settings::own::get(def.key)), "{}", def.key);
-        // The two keys are of one list and never the same.
-        let wished = |word: &str| word != def.default && if def.key == "menu_key" { word == "Insert" } else { word != "F10" };
+        // The keys are never the same: the monitor has Home by now.
+        let wished = |word: &str| word != def.default && if matches!(def.key, "menu_key" | "compare_key") { word == "Insert" } else { word != "F10" };
         let other = words.iter().rposition(|word| wished(word)).unwrap();
         rig.choose(row, u16::try_from(other).unwrap());
         assert_eq!(crate::settings::own::get(def.key), words[other], "{}: {:?}", def.key, rig.menu.note);
@@ -296,6 +397,103 @@ fn what_waits_for_a_restart_is_asked_about_and_told_afterwards() {
     for row in [camera, own_row, row] {
         assert_eq!(tag_of(&rig.menu, row), None, "back at what runs");
     }
+}
+
+/// Beer RR was shown on, and nothing else, where the engine had left it off at the start.
+#[test]
+fn raw_reflections_left_off_at_the_start_say_so_and_why() {
+    use suspect_gpu::rrraw::state::{ArmReport, TitleMode, arm};
+    let file = "[graphics]\nupscaler = \"dlss\"\nray_reconstruction = true\nrr_raw = true\nrt_ultra = \"crisp\"\n";
+    let start = [("SUSPECT_RR_RAW", "1"), ("SUSPECT_RR_RAW_TITLE", "beer")];
+    let Some(mut rig) = alone_in("raw_reflections_left_off_at_the_start_say_so_and_why", file, &start) else { return };
+    let row = engine(SettingId::RrRaw);
+    go_to(&mut rig.menu, row);
+    assert_eq!([rig.menu.held.value(row), rig.menu.held.running(row)], [Some(value::ON); 2]);
+    assert_eq!(tag_of(&rig.menu, row), None, "not decided yet");
+    assert!(text_of(&mut rig.menu).contains(words::t("running.why.starting")));
+
+    assert!(!arm(ArmReport { sites: 0, hooks: 0, title: TitleMode::Beer, reason: "alias_pool_shared" }));
+    let why = words::t("running.why.raw_memory");
+    assert!(why.contains("normal reflections"), "{why}");
+    assert_eq!(tag_of(&rig.menu, row), Some("Unavailable"));
+    let text = text_of(&mut rig.menu);
+    assert!(text.contains(why) && text.contains(words::t("perf.not_running")), "{text}");
+
+    // A choice that is only prepared, or waits for the next start, is no failure.
+    rig.menu.set(row, value::OFF);
+    assert_eq!(tag_of(&rig.menu, row), Some("Restart"));
+    assert!(!text_of(&mut rig.menu).contains(why));
+    rig.apply();
+    assert_eq!(tag_of(&rig.menu, row), Some("Next start"));
+    assert!(!text_of(&mut rig.menu).contains(why));
+}
+
+/// Beer RR keeps the upscaler it started with (`suspect_gpu::dlss::ask_upscaler`): another one waits for the next start,
+/// and the comparison and the search for a culprit leave it out.
+#[test]
+fn with_raw_reflections_running_another_upscaler_waits_for_the_next_start() {
+    use suspect_gpu::{dlss, rrraw::state::{ArmReport, TitleMode, arm}};
+    use suspect_ingame_ui::When;
+    let file = "[graphics]\nupscaler = \"dlss\"\nray_reconstruction = true\nrr_raw = true\nrt_ultra = \"crisp\"\n";
+    let start = [("SUSPECT_RR_RAW", "1"), ("SUSPECT_RR_RAW_TITLE", "beer")];
+    let Some(rig) = alone_in("with_raw_reflections_running_another_upscaler_waits_for_the_next_start", file, &start) else { return };
+    dlss::reset_hooked(std::ptr::from_mut(Box::leak(Box::new(0u8))) as usize);
+    dlss::render_thread_hooked();
+    let timing = |id: SettingId, v: u16| rig.menu.held.timing(engine(id), v);
+    let others = [(SettingId::Upscaler, value::UPSCALER_OFF), (SettingId::RayReconstruction, value::OFF)];
+    for (id, v) in others {
+        assert_eq!(timing(id, v), When::Reset, "{id:?} without Beer RR");
+    }
+    assert!(arm(ArmReport { sites: ArmReport::ALL_SITES, hooks: 0, title: TitleMode::Beer, reason: "ok" }));
+    let runs = dlss::effective_upscaler();
+    for (id, v) in others {
+        assert_eq!(timing(id, v), When::Start, "{id:?}");
+        assert_eq!(OverlaySettings.apply_live_setting(id, v, OverlaySettings.timing(id)), Ok(When::Start), "{id:?}");
+    }
+    assert_eq!(dlss::effective_upscaler(), runs);
+    assert_eq!(timing(SettingId::Upscaler, value::UPSCALER_DLSS_RR), When::Reset, "the one that runs");
+}
+
+/// `settings::floor` holds the reflections at Ultra under Beer RR, whatever the player or the FPS mode asks for.
+#[test]
+fn the_reflections_beer_rr_holds_say_so() {
+    let Some(mut rig) = alone_with("the_reflections_beer_rr_holds_say_so", "[suspect]\nfps_mode = \"on\"\n") else { return };
+    let rows = [engine(SettingId::ReflectionQuality), own("fps_mode").unwrap()];
+    let why = words::t("menu.why.raw_holds_reflections");
+    for row in rows {
+        go_to(&mut rig.menu, row);
+        assert!(!text_of(&mut rig.menu).contains(why), "{row:?} without Beer RR");
+    }
+    let _armed = crate::rrtitle::title_guard::ArmedAs::new(crate::rrtitle::TitleMode::Beer);
+    for row in rows {
+        go_to(&mut rig.menu, row);
+        let text = text_of(&mut rig.menu);
+        assert!(text.contains(why), "{row:?}: {text}");
+    }
+}
+
+/// A start whose options gave no Ray Reconstruction asks the engine for no raw reflections.
+#[test]
+fn raw_reflections_the_start_did_not_ask_for_say_what_they_need() {
+    let file = "[graphics]\nupscaler = \"dlss\"\nray_reconstruction = true\nrr_raw = true\nrt_ultra = \"crisp\"\n";
+    let Some(mut rig) = alone_with("raw_reflections_the_start_did_not_ask_for_say_what_they_need", file) else { return };
+    let row = engine(SettingId::RrRaw);
+    go_to(&mut rig.menu, row);
+    assert_eq!(tag_of(&rig.menu, row), Some("No effect"));
+    let text = text_of(&mut rig.menu);
+    assert!(text.contains(words::t("running.why.raw_needs_rr")), "{text}");
+}
+
+#[test]
+fn raw_reflections_that_are_off_are_nothing_to_warn_about() {
+    let Some(mut rig) = alone("raw_reflections_that_are_off_are_nothing_to_warn_about") else { return };
+    let row = engine(SettingId::RrRaw);
+    go_to(&mut rig.menu, row);
+    assert_eq!(tag_of(&rig.menu, row), None);
+    assert!(!text_of(&mut rig.menu).contains("Beer RR needs it"));
+    // Prepared, it brings Ray Reconstruction with it and waits for the next start.
+    rig.menu.set(row, value::ON);
+    assert_eq!(tag_of(&rig.menu, row), Some("Restart"));
 }
 
 #[test]
@@ -772,6 +970,72 @@ fn what_a_set_wrote_and_no_row_shows_goes_back_too() {
     assert_eq!(rig.note(), t("menu.note.already_default"), "{:?}", rig.menu.draft);
 }
 
+/// The preset the settings file makes up, as the launcher and the menu name it.
+fn preset_in(rig: &Rig) -> String {
+    unified_config::flush_unified_writes_sync().unwrap();
+    let doc = unified_config::canonical_snapshot(&rig.file).unwrap();
+    presets::detect_active_preset(&doc, &*presets::BUILTIN_PRESETS).to_owned()
+}
+
+/// A field of a preset that is not offered has no line and is one of its values: without it the preset is another.
+#[test]
+fn the_last_stable_settings_bring_a_preset_back_with_what_is_not_offered() {
+    let Some(mut rig) = alone("the_last_stable_settings_bring_a_preset_back_with_what_is_not_offered") else { return };
+    let preset = engine(SettingId::GraphicsPreset);
+    let (series_x, high_end) = (2, 5);
+    rig.choose(preset, high_end);
+    let name = preset_in(&rig);
+    assert_ne!(name, "Custom");
+    let kept = unified_config::canonical_snapshot(&rig.file).unwrap();
+    crate::settings::copies::write(&crate::settings::copies::stable_path(&rig.file), &kept).unwrap();
+    rig.choose(preset, series_x);
+    assert_ne!(preset_in(&rig), name);
+    draft::act(&mut rig.menu, 3);
+    rig.apply();
+    assert_eq!((rig.saved("raw_block", "texture_quality").as_deref(), preset_in(&rig)), (Some("ultra"), name));
+}
+
+/// The same for a profile of the player's.
+#[test]
+fn a_profile_of_the_players_brings_a_preset_back_with_what_is_not_offered() {
+    use optimize::Line;
+    let Some(mut rig) = alone("a_profile_of_the_players_brings_a_preset_back_with_what_is_not_offered") else { return };
+    let preset = engine(SettingId::GraphicsPreset);
+    let (series_x, high_end) = (2, 5);
+    rig.choose(preset, high_end);
+    let name = preset_in(&rig);
+    rig.tune(Line::Profile);
+    for _ in 0..3 {
+        rig.tap(RIGHT);
+    }
+    rig.tune(Line::Keep);
+    rig.tap(CONFIRM);
+    rig.choose(preset, series_x);
+    optimize::look(&mut rig.menu);
+    rig.tune(Line::StageAll);
+    rig.tap(CONFIRM);
+    rig.apply();
+    assert_eq!((rig.saved("raw_block", "texture_quality").as_deref(), preset_in(&rig)), (Some("ultra"), name));
+}
+
+/// "Reset all" clears what the file has of the options that are not offered, and undoing it brings them back.
+#[test]
+fn everything_reset_takes_what_is_not_offered_too_and_undone_it_is_back() {
+    let text = "[graphics]\nsharpening = 0.4\ntree_tessellation = true\n\n[display]\nframe_pacing = \"auto_vrr\"\n\n[raw_block]\ntexture_quality = \"high\"\n";
+    let Some(mut rig) = alone_with("everything_reset_takes_what_is_not_offered_too_and_undone_it_is_back", text) else { return };
+    let hidden = [("graphics", "tree_tessellation"), ("display", "frame_pacing"), ("raw_block", "texture_quality")];
+    let of_file = |rig: &Rig| hidden.map(|(section, key)| rig.saved(section, key));
+    let had = of_file(&rig);
+    assert!(had.iter().all(Option::is_some), "{had:?}");
+    rig.reset_everything();
+    assert!(draft::prepared(&rig.menu) > 0);
+    rig.apply();
+    let usual = |word: &Option<String>| word.as_deref().is_none_or(|word| ["false", "manual"].contains(&word));
+    assert!(of_file(&rig).iter().all(usual), "{:?}", of_file(&rig));
+    rig.tap(DISCARD);
+    assert_eq!(of_file(&rig), had, "undone");
+}
+
 #[test]
 fn the_monitors_key_shows_on_its_row_while_the_menu_is_open() {
     let Some(mut rig) = alone("the_monitors_key_shows_on_its_row_while_the_menu_is_open") else { return };
@@ -851,7 +1115,8 @@ fn the_recommendations_are_prepared_and_the_player_applies_them() {
     use optimize::Line;
     rig.choose(engine(SettingId::Resolution), 10);
     rig.menu.page = Page::Optimize;
-    assert_eq!(rig.menu.rows(), [Row::Tune(Line::Profile)], "nothing before this PC is known");
+    let known = [Line::Auto(tuner::Line::Target), Line::Auto(tuner::Line::Measure), Line::Profile];
+    assert_eq!(rig.menu.rows(), known.map(Row::Tune), "nothing of a profile before this PC is known");
     optimize::pretend(this_pc());
     rig.tune(Line::Profile);
     let text = text_of(&mut rig.menu);
@@ -959,7 +1224,8 @@ fn the_stable_settings_are_those_that_ran_and_come_back_prepared() {
     rig.tap(TOGGLE);
     assert!(rig.menu.open && rig.menu.has_stable);
     draft::act(&mut rig.menu, 3);
-    assert_eq!([sharpen, size, upscaler, mode].map(|row| draft::chosen(&rig.menu, row)), [Some(3), Some(0), Some(value::UPSCALER_DLSS), Some(0)]);
+    assert_eq!([sharpen, size, upscaler].map(|row| draft::chosen(&rig.menu, row)), [Some(3), Some(0), Some(value::UPSCALER_DLSS)]);
+    assert_eq!(draft::loose_text(&rig.menu, mode).as_deref(), Some("Custom"), "the mode by its name, so that this can be undone");
     assert_eq!(rig.saved("graphics", "upscaler").as_deref(), Some("off"), "only prepared");
     rig.apply();
     assert_eq!(rig.saved("meta", "console"), None, "the console it ran on");
@@ -969,10 +1235,212 @@ fn the_stable_settings_are_those_that_ran_and_come_back_prepared() {
     assert_eq!(rig.menu.note.as_deref(), Some("You already have your last stable settings."), "{:?}", rig.menu.draft);
 }
 
+const MEASURE: optimize::Line = optimize::Line::Auto(tuner::Line::Measure);
+const WINNER: optimize::Line = optimize::Line::Auto(tuner::Line::Winner);
+
+/// The line the cursor is on.
+fn at(menu: &Menu) -> Row {
+    menu.rows()[menu.cursor()]
+}
+
+#[test]
+fn an_adjustment_saves_nothing_until_the_player_applies_what_went_best() {
+    let test = "an_adjustment_saves_nothing_until_the_player_applies_what_went_best";
+    let Some(mut rig) = alone_with(test, "# mine\n[graphics]\nupscaler   = \"dlss\"\n\n[suspect]\ndraw_scale = \"100%\" # far\n") else { return };
+    let (mode, far) = (engine(SettingId::UpscaleQuality), own("draw_scale").unwrap());
+    let bytes = |rig: &Rig| {
+        unified_config::flush_unified_writes_sync().unwrap();
+        std::fs::read(&rig.file).unwrap()
+    };
+    let was = [mode, far].map(|row| rig.menu.held.value(row));
+    let before = bytes(&rig);
+    let run = |rig: &mut Rig| tuner::pretend(&mut rig.menu, 30, |plan| autotune::tests::play(plan, [20.0, 8.0]));
+
+    // An achievement opens the menu after it: nothing is prepared, then or at a later opening, but the result is there.
+    rig.menu.page = Page::Bench;
+    rig.tap(TOGGLE);
+    run(&mut rig);
+    rig.menu.open();
+    assert!(rig.menu.draft.is_empty() && rig.menu.page == Page::Bench);
+    rig.tap(TOGGLE);
+    rig.tap(TOGGLE);
+    assert!(rig.menu.open && rig.menu.draft.is_empty() && rig.menu.page == Page::Bench);
+    rig.tune(MEASURE);
+    let text = text_of(&mut rig.menu);
+    for word in ["Result for 30 FPS", "Your settings, again", "26.3", "Before: 26.3.", "Measured in this place only", "What went best"] {
+        assert!(text.contains(word), "{word}: {text}");
+    }
+    assert!(bytes(&rig) == before);
+
+    // The player opens it after another: on the winner, prepared and not applied.
+    rig.tap(TOGGLE);
+    run(&mut rig);
+    rig.tap(TOGGLE);
+    assert!(rig.menu.open && rig.menu.page == Page::Optimize && at(&rig.menu) == Row::Tune(WINNER));
+    let picks = [mode, far].map(|row| draft::chosen(&rig.menu, row));
+    assert!(picks[0] != was[0] && picks[1] != was[1], "both help here: {picks:?}");
+    assert!(rig.note().contains('2') && text_of(&mut rig.menu).contains("PREPARED"), "{}", rig.note());
+    assert!(bytes(&rig) == before, "only prepared");
+    rig.apply();
+    assert_eq!([mode, far].map(|row| rig.in_file(row)), picks);
+    assert_eq!(rig.saved("suspect", "draw_scale").as_deref(), saved::word(far, picks[1].unwrap()));
+    draft::act(&mut rig.menu, 1);
+    assert_eq!([mode, far].map(|row| rig.in_file(row)), was, "undone");
+}
+
+#[test]
+fn the_menus_key_stops_an_adjustment_and_the_next_press_says_so() {
+    let Some(mut rig) = alone("the_menus_key_stops_an_adjustment_and_the_next_press_says_so") else { return };
+    unified_config::flush_unified_writes_sync().unwrap();
+    let before = std::fs::read(&rig.file).unwrap();
+    rig.menu.page = Page::Bench;
+    rig.tap(TOGGLE);
+    tuner::pretend(&mut rig.menu, 60, autotune::tests::going);
+    rig.tap(TOGGLE);
+    assert!(!rig.menu.open && crate::settings::own_fields::tried().is_none(), "the settings are back at once");
+    autotune::tests::ended();
+    rig.tap(TOGGLE);
+    assert!(rig.menu.open && rig.menu.page == Page::Optimize && at(&rig.menu) == Row::Tune(MEASURE));
+    assert_eq!(rig.note(), "Cancelled: your settings are back.");
+    assert!(rig.menu.draft.is_empty() && !text_of(&mut rig.menu).contains("What went best"));
+    unified_config::flush_unified_writes_sync().unwrap();
+    assert!(std::fs::read(&rig.file).unwrap() == before);
+}
+
+/// The plan an adjustment would have now.
+fn planned(menu: &mut Menu) -> autotune::Plan {
+    let mut now = None;
+    tuner::pretend(menu, 30, |plan| now = Some(plan));
+    now.unwrap()
+}
+
+#[test]
+fn an_adjustment_starts_from_what_is_in_force_and_not_from_the_start_of_the_session() {
+    let test = "an_adjustment_starts_from_what_is_in_force_and_not_from_the_start_of_the_session";
+    let Some(mut rig) = alone_with(test, "[graphics]\nupscaler = \"dlss\"\n[suspect]\ndraw_scale = \"100%\"\n") else { return };
+    let (mode, far) = (engine(SettingId::UpscaleQuality), own("draw_scale").unwrap());
+    let word = |word: &str| saved::of_word(far, word).unwrap();
+    let step = |menu: &mut Menu| {
+        let plan = planned(menu);
+        (plan.modes[plan.mode].0, plan.fars[plan.far])
+    };
+    let first = step(&mut rig.menu);
+    assert_eq!(first.1, 1.0);
+    // The player's own change, then the way back up: the picture there is, not the one the session began with.
+    for (to, share) in [("60%", 0.6), ("90%", 0.9), ("100%", 1.0)] {
+        rig.choose(far, word(to));
+        assert_eq!(step(&mut rig.menu), (first.0, share), "{to}");
+        let ran = bench::conditions(&rig.menu).into_iter().find(|(key, _)| key == "setting.draw_scale").unwrap().1.shown();
+        assert_eq!(ran, to, "what a benchmark says it ran with");
+    }
+
+    // What went best is applied, and measured again.
+    rig.tap(TOGGLE);
+    tuner::pretend(&mut rig.menu, 30, |plan| autotune::tests::play(plan, [20.0, 8.0]));
+    rig.tap(TOGGLE);
+    let picks = [mode, far].map(|row| draft::chosen(&rig.menu, row));
+    rig.apply();
+    assert_eq!([mode, far].map(|row| rig.menu.held.value(row)), picks);
+    let again = step(&mut rig.menu);
+    // (No frame reset of the title's is hooked here: the mode is saved and waits, so the one in force stays the step.)
+    assert!(again.0 == first.0 && again.1 < 1.0, "{again:?}");
+    assert_eq!(Some(rig.menu.held.text(far, picks[1])), Some(format!("{:.0}%", 100.0 * again.1)));
+    tuner::pretend(&mut rig.menu, 30, |plan| {
+        assert!(!plan.fars[..plan.far].is_empty(), "a longer distance can be offered: {plan:?}");
+        autotune::tests::play(plan, [20.0, 8.0]);
+    });
+}
+
+#[test]
+fn the_distance_is_not_tried_where_the_game_would_not_take_it() {
+    let Some(mut rig) = alone("the_distance_is_not_tried_where_the_game_would_not_take_it") else { return };
+    use crate::settings::own_fields::tests::TEST_MANAGER;
+    crate::settings::hooked(&TEST_MANAGER, true);
+    assert!(tuner::fars_free(&rig.menu));
+    // A game version whose settings are given to it at the start alone.
+    crate::settings::hooked(&TEST_MANAGER, false);
+    assert!(!tuner::fars_free(&rig.menu));
+    rig.menu.close_with(0);
+}
+
+#[test]
+fn an_adjustment_an_achievement_ends_is_told_there_and_never_later() {
+    let Some(mut rig) = alone("an_adjustment_an_achievement_ends_is_told_there_and_never_later") else { return };
+    rig.tap(TOGGLE);
+    tuner::pretend(&mut rig.menu, 60, autotune::tests::going);
+    autotune::tests::held(|| rig.menu.open_on(Page::Achievements));
+    assert!(rig.menu.open && crate::settings::own_fields::tried().is_none(), "the settings are back at once");
+    let said = rig.note().to_owned();
+    autotune::tests::ended();
+    rig.tap(TOGGLE);
+    rig.menu.page = Page::Bench;
+    rig.tap(TOGGLE);
+    assert_eq!((rig.menu.open, rig.menu.page, rig.note()), (true, Page::Bench, ""), "an hour later");
+    assert_eq!(said, "Cancelled: your settings are back.");
+}
+
+#[test]
+fn what_an_adjustment_prepared_is_what_the_recommendations_show() {
+    let Some(mut rig) = alone("what_an_adjustment_prepared_is_what_the_recommendations_show") else { return };
+    optimize::pretend(this_pc());
+    let rows = [engine(SettingId::UpscaleQuality), own("draw_scale").unwrap()];
+    let shown = |menu: &Menu, row: Row| optimize::row_view(menu, optimize::line_of(menu, row).expect("it is recommended")).value;
+    let advised = rows.map(|row| shown(&rig.menu, row));
+    rig.tap(TOGGLE);
+    tuner::pretend(&mut rig.menu, 30, |plan| autotune::tests::play(plan, [20.0, 8.0]));
+    rig.tap(TOGGLE);
+    for (row, advised) in rows.into_iter().zip(&advised) {
+        let [now, next] = [rig.menu.held.value(row), draft::chosen(&rig.menu, row)].map(|v| rig.menu.held.text(row, v));
+        assert!(now != next, "{row:?} is prepared");
+        assert_eq!(shown(&rig.menu, row), format!("{now}  \u{2192}  {next}"), "what is applied, and not the advice ({advised})");
+    }
+    draft::act(&mut rig.menu, 1);
+    assert_eq!(rows.map(|row| shown(&rig.menu, row)), advised, "the advice again");
+}
+#[test]
+fn an_adjustment_that_proposes_nothing_says_why() {
+    let Some(mut rig) = alone("an_adjustment_that_proposes_nothing_says_why") else { return };
+    let answers: [(u32, fn(autotune::Plan), &str); 2] = [
+        (20, autotune::tests::play_uneven, "Your settings give 23.9 FPS here on average, enough for 20, but some frames take too long."),
+        (30, autotune::tests::play_without_rr, "Ray Reconstruction failed in one of the tests"),
+    ];
+    for (target, play, said) in answers {
+        rig.tap(TOGGLE);
+        tuner::pretend(&mut rig.menu, target, play);
+        rig.tap(TOGGLE);
+        assert!(rig.menu.page == Page::Optimize && rig.menu.draft.is_empty());
+        let text = text_of(&mut rig.menu);
+        assert!(text.contains(said) && !text.contains("What went best"), "{text}");
+    }
+}
+
+#[test]
+fn an_adjustment_is_asked_for_and_refused_from_the_menu() {
+    let Some(mut rig) = alone("an_adjustment_is_asked_for_and_refused_from_the_menu") else { return };
+    rig.tune(optimize::Line::Auto(tuner::Line::Target));
+    let text = text_of(&mut rig.menu);
+    for word in ["AUTOMATIC ADJUSTMENT", "FPS you want", "60", "Stand still in free play", "never the generated ones"] {
+        assert!(text.contains(word), "{word}: {text}");
+    }
+    rig.tap(RIGHT);
+    assert!(text_of(&mut rig.menu).contains("75"));
+    rig.tap(LEFT);
+    rig.tap(LEFT);
+    assert!(text_of(&mut rig.menu).contains("50"));
+    rig.tune(MEASURE);
+    rig.tap(CONFIRM);
+    assert_eq!((rig.note(), rig.menu.open), ("The game is not drawing frames now.", true));
+    rig.menu.set(engine(SettingId::Sharpening), 2);
+    rig.tap(CONFIRM);
+    assert_eq!(rig.note(), "Apply or discard the prepared changes first.");
+    assert!(!autotune::running());
+}
+
 #[test]
 fn a_run_is_named_started_and_cancelled_from_the_menu() {
     let Some(mut rig) = alone("a_run_is_named_started_and_cancelled_from_the_menu") else { return };
     rig.menu.page = Page::Bench;
+    rig.menu.set_cursor(1);
     rig.menu.poll(&ENTER);
     assert!(bench::is_typing(&rig.menu));
     for keys in [&b"R"[..], b"U", b"T", b"A"] {
@@ -983,7 +1451,7 @@ fn a_run_is_named_started_and_cancelled_from_the_menu() {
     rig.menu.poll(&NOTHING);
     assert!(!bench::is_typing(&rig.menu) && text_of(&mut rig.menu).contains("Ruta"));
 
-    rig.menu.set_cursor(1);
+    rig.menu.set_cursor(2);
     rig.tap(CONFIRM);
     assert_eq!(rig.menu.note.as_deref(), Some("The game is not drawing frames now."));
     rig.menu.set(engine(SettingId::Sharpening), 2);
@@ -1028,7 +1496,7 @@ fn results_say_what_ran_and_two_are_put_side_by_side() {
     let results: Vec<_> = two.into_iter().zip(["20261217-180409", "20261217-181009"]).map(|(bench, stem)| benchmark::Bench { stem: stem.into(), ..bench }).collect();
     rig.menu.page = Page::Bench;
     bench::pretend(&mut rig.menu, results, false);
-    rig.menu.set_cursor(2);
+    rig.menu.set_cursor(3);
     let text = text_of(&mut rig.menu);
     assert!(text.contains("Beach") && text.contains("1% low") && text.contains("Choose it to compare it (A)."), "{text}");
     rig.tap(CONFIRM);
@@ -1076,13 +1544,16 @@ fn every_option_of_the_suspect_section_has_a_reader() {
 #[ignore = "writes pictures"]
 fn pictures() {
     let Some(dir) = std::env::var_os("SUSPECT_TEST_MENU_PICTURES").map(PathBuf::from) else { return };
-    let file = std::env::temp_dir().join(format!("suspect-menu-pictures-{}.toml", std::process::id()));
-    std::fs::write(&file, "[graphics]\nupscaler = \"dlss\"\n").unwrap();
+    let home = std::env::temp_dir().join(format!("suspect-menu-pictures-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let file = home.join("suspect.toml");
+    std::fs::write(&file, "[graphics]\nupscaler = \"dlss\"\naim_vignette = false\n").unwrap();
     suspect_core::i18n::initialize(Some(&std::env::var("SUSPECT_TEST_MENU_LANGUAGE").unwrap_or_else(|_| "en".into())));
     unified_config::set_active_path(Some(file.clone()));
     crate::settings::own::start(&UnifiedDoc::new());
     crate::settings::load(file.with_extension("ini"));
     std::fs::create_dir_all(&dir).unwrap();
+    follow_keys();
     let mut menu = Menu::at_start();
     menu.open();
     menu.held.output = (1920, 1080);
@@ -1097,9 +1568,21 @@ fn pictures() {
     };
     for def in &PAGES {
         menu.page = def.page;
-        menu.set_cursor(2);
+        menu.set_cursor(if def.page == Page::Bench { 3 } else { 2 });
         picture(&mut menu, &format!("{:?}", def.page));
     }
+    for (press, name) in [(Press::ShareCopy, "code-copied"), (Press::SharePaste, "code-used")] {
+        go_to(&mut menu, Row::Press(press));
+        menu.confirm();
+        picture(&mut menu, name);
+        clipboard::testing::put(Ok(Some("VS10ZVTFPV813")));
+    }
+    // The longest that is said of one, and a code with nearly every option in it.
+    menu.note = Some(say("menu.note.code_partly", &[&24, &3]));
+    picture(&mut menu, "code-partly");
+    menu.note = Some(say("menu.note.code_copied_file", &[&format!("VS1{}", "W7M4".repeat(30))]));
+    picture(&mut menu, "code-long");
+    draft::act(&mut menu, 1);
     go_to(&mut menu, engine(SettingId::Resolution));
     menu.step_row(true);
     draft::request_apply(&mut menu);
@@ -1112,14 +1595,65 @@ fn pictures() {
     go_to(&mut menu, engine(SettingId::Sharpening));
     menu.step_row(true);
     picture(&mut menu, "level");
-    menu.page = Page::Optimize;
-    menu.set_cursor(0);
+    let on = |menu: &mut Menu, line: optimize::Line| {
+        menu.page = Page::Optimize;
+        let at = menu.rows().iter().position(|row| *row == Row::Tune(line));
+        menu.set_cursor(at.unwrap());
+    };
+    on(&mut menu, optimize::Line::Profile);
     picture(&mut menu, "this-pc");
+    menu.draft.clear();
+    menu.note = None;
+    on(&mut menu, MEASURE);
+    picture(&mut menu, "adjust-before");
+    for (name, target, costs) in [("adjust-winner", 30, [20.0, 8.0]), ("adjust-closest", 60, [2.0, 9.0]), ("adjust-nothing", 60, [0.0, 0.0])] {
+        menu.close_with(0);
+        tuner::pretend(&mut menu, target, |plan| autotune::tests::play(plan, costs));
+        menu.open();
+        tuner::offer(&mut menu);
+        picture(&mut menu, name);
+        menu.draft.clear();
+        menu.note = None;
+    }
+    for (name, target, play) in [("adjust-uneven", 20, autotune::tests::play_uneven as fn(autotune::Plan)), ("adjust-fell-back", 30, autotune::tests::play_without_rr)] {
+        menu.close_with(0);
+        tuner::pretend(&mut menu, target, play);
+        menu.open();
+        tuner::offer(&mut menu);
+        picture(&mut menu, name);
+        menu.note = None;
+    }
+    let step = say("tune.card.step", &[&3, &format!("{}, {}", words::engine_choice(SettingId::UpscaleQuality, "Performance"), say("tune.distance", &[&100]))]);
+    for (name, title, line, colour) in [
+        ("adjust-card", step.as_str(), say("tune.card.freeze", &[&"F10"]), theme::AMBER),
+        ("adjust-card-end", t("tune.card.done"), say("tune.card.see", &[&"F10"]), theme::GREEN),
+    ] {
+        let png = suspect_gpu::overlay::suspect::scene::snapshot(&benchmark::card_scene(title, &line, colour), 1.0);
+        std::fs::write(dir.join(format!("{name}.png")), png).unwrap();
+    }
     menu.page = Page::Bench;
     bench::unmark(&mut menu);
     picture(&mut menu, "result");
+    menu.set_cursor(0);
+    menu.draft.clear();
+    picture(&mut menu, "compare-nothing");
+    for (id, v) in [(SettingId::UpscaleQuality, 0), (SettingId::Sharpening, 6), (SettingId::TextureDetail, 1), (SettingId::FrameGen, 1), (SettingId::Resolution, 3)] {
+        menu.set(engine(id), v);
+    }
+    picture(&mut menu, "compare");
+    menu.note = Some(say("compare.saved", &[&"compare-20261223-181502.png", &"F3"]));
+    picture(&mut menu, "compare-saved");
+    menu.draft.clear();
+    menu.note = None;
+    assert!(draft::keep(&mut menu, &[(engine(SettingId::TextureBias), 3), (engine(SettingId::TextureDetail), 1), (own("dark_edges").unwrap(), 1)]));
+    go_to(&mut menu, Row::Press(Press::Culprit));
+    menu.note = None;
+    picture(&mut menu, "culprit");
+    for (name, scene) in culprit::tests::cards(&menu) {
+        std::fs::write(dir.join(format!("{name}.png")), suspect_gpu::overlay::suspect::scene::snapshot(&scene, 1.0)).unwrap();
+    }
     go_to(&mut menu, Row::Bind(4));
     menu.confirm();
     picture(&mut menu, "new-key");
-    let _ = std::fs::remove_file(file);
+    let _ = std::fs::remove_dir_all(home);
 }

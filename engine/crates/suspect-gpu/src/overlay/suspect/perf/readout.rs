@@ -393,7 +393,7 @@ pub(super) mod tests {
                     (Which::HostRayTracing, on("Hardware")),
                 ]
             },
-            modes: ["Ray tracing preset: Full", "Textures: Game's own"].map(str::to_owned).to_vec(),
+            modes: ["Ray tracing preset: Full", "Textures: Game's own", "Sound: 6 channels (5.1)"].map(str::to_owned).to_vec(),
             inside: (mode == Mode::Developer).then(|| Inside {
                 pools: pool_parts(
                     [Pool::Streamed, Pool::Textures, Pool::Geometry, Pool::RayTracing, Pool::Copies, Pool::FrameGen]

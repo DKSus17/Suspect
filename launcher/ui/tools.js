@@ -147,7 +147,7 @@ function unlockerRow(state) {
   };
   const off = working();
   const control = h('div', { class: 'row-flex' }, state.other && btn(say('mfg_take'), () => install(state.other), 'primary', { disabled: off, title: state.other }), btn(say(u ? 'mfg_change' : 'mfg_choose'), choose, '', { disabled: off }), u && btn(say('mfg_remove'), remove, 'quiet', { disabled: off }));
-  const row = optionRow(say('o_mfg_unlocker'), `${say(later ? 'h_mfg_file' : 'h_mfg_unlocker')} ${say(`mfg_here_${state.use_here}`)}`, control, !!u && !u.why);
+  const row = optionRow(say('o_mfg_unlocker'), `${say(later ? 'h_mfg_file' : 'h_mfg_unlocker')} ${say(later && state.use_here === 'extra' ? 'mfg_here_extra_later' : `mfg_here_${state.use_here}`)}`, control, !!u && !u.why);
   row.classList.add('o-file');
   if (u) {
     row.querySelector('.name').append(' ', h('span', { class: `tag ${u.why ? 'warn' : 'on'}` }, say(u.why ? 'mfg_gone' : 'mfg_on')));

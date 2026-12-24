@@ -1,13 +1,14 @@
 //! Atomic JSON startup & shader-prewarm progress writer (`--progress-file` / `SUSPECT_PROGRESS_FILE`).
 //!
-//! Polled by `victory-suspect-launcher.exe` on the Launching screen until `phase == "window_ready"`.
+//! Polled by `victory-suspect-launcher.exe` on the Launching screen until `phase == "window_ready"`, or
+//! `"preload_done"` in a run that only makes the pipelines (`SUSPECT_PRELOAD`), which never says the other one.
 //! Zero external dependencies; writes atomically via sibling temp file + `sync_all` + replace,
 //! throttled to ~4 Hz within the same phase and immediate on phase transitions.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 const THROTTLE: Duration = Duration::from_millis(250);
@@ -21,6 +22,24 @@ struct ProgressState {
 static STATE: Mutex<Option<ProgressState>> = Mutex::new(None);
 static WINDOW_READY_EMITTED: AtomicBool = AtomicBool::new(false);
 static NONCE: AtomicU64 = AtomicU64::new(1);
+/// The step that is counted and how many there are, a byte each; 0 where the start goes in one.
+static STEP: AtomicU16 = AtomicU16::new(0);
+const PRELOAD_DONE: &str = "preload_done";
+
+/// Says which of how many steps is being counted from now on, for a start that goes in several.
+pub fn set_step(step: Option<(u8, u8)>) {
+    STEP.store(step.map_or(0, |(step, of)| u16::from_be_bytes([step, of])), Ordering::Relaxed);
+}
+
+/// `json` with whole numbers added at its end.
+fn with_numbers(mut json: String, numbers: &[(&str, u64)]) -> String {
+    json.pop();
+    for (name, value) in numbers {
+        json.push_str(&format!(",\"{name}\":{value}"));
+    }
+    json.push('}');
+    json
+}
 
 /// Initializes the progress writer from `SUSPECT_PROGRESS_FILE` if set and non-empty.
 pub fn init_from_env() {
@@ -86,7 +105,7 @@ pub fn emit(phase: &str, done: u64, total: u64, message: &str) {
     let Some(st) = guard.as_mut() else {
         return;
     };
-    if st.last_phase == "window_ready" {
+    if st.last_phase == "window_ready" || st.last_phase == PRELOAD_DONE {
         return;
     }
     let (phase, done, total, message) = if WINDOW_READY_EMITTED.load(Ordering::Acquire) {
@@ -107,7 +126,11 @@ pub fn emit(phase: &str, done: u64, total: u64, message: &str) {
     st.last_phase.push_str(phase);
     st.last_sent = Some(now);
 
-    let json = format_json(phase, done, total, message, std::process::id());
+    let mut json = format_json(phase, done, total, message, std::process::id());
+    let [step, steps] = STEP.load(Ordering::Relaxed).to_be_bytes();
+    if step != 0 && phase != "window_ready" {
+        json = with_numbers(json, &[("step", step.into()), ("steps", steps.into())]);
+    }
     if let Err(e) = write_atomic(&st.path, json.as_bytes()) {
         tracing::debug!(path = %st.path.display(), error = %e, "progress file write skipped");
         // Not written (the launcher may have the file open): the next update tries again, with
@@ -116,8 +139,34 @@ pub fn emit(phase: &str, done: u64, total: u64, message: &str) {
     }
 }
 
-/// Emits `"window_ready"` once when the game window presents its first frame.
+/// The last word of a run that only makes the pipelines: how many it made and how many of them, as far as it knows,
+/// did not reach the disk. Said again while the reader has the file open: what comes after a preparation goes by it.
+pub(crate) fn emit_preload_done(made: u64, not_written: u64) {
+    let mut guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(st) = guard.as_mut() else {
+        return;
+    };
+    let kept = made.saturating_sub(not_written);
+    let json = format_json(PRELOAD_DONE, kept, made, "Shaders prepared", std::process::id());
+    let json = with_numbers(json, &[("not_written", not_written)]);
+    st.last_phase.clear();
+    st.last_phase.push_str(PRELOAD_DONE);
+    for _ in 0..50 {
+        match write_atomic(&st.path, json.as_bytes()) {
+            Ok(()) => return,
+            Err(e) => tracing::debug!(path = %st.path.display(), error = %e, "the last progress is written again"),
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    tracing::warn!(path = %st.path.display(), "the end of the preparation could not be said");
+}
+
+/// Emits `"window_ready"` once when the game window presents its first frame. Not in a run that only makes the
+/// pipelines: its window is no game to play, and the count goes on behind it.
 pub fn emit_window_ready_once() {
+    if crate::pipeline::make::preload_run() {
+        return;
+    }
     if !WINDOW_READY_EMITTED.swap(true, Ordering::AcqRel) {
         emit("window_ready", 1, 1, "Game window ready");
     }
@@ -213,6 +262,86 @@ mod tests {
         let text3 = std::fs::read_to_string(&path).unwrap();
         assert!(text3.contains("\"phase\":\"window_ready\""), "{text3}");
 
+        set_path(None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The launcher turns the PC off by this: the count goes on after the first picture, its last word stays, and what
+    /// is not on disk is in it.
+    #[test]
+    fn a_preload_run_never_says_the_window_and_ends_with_what_was_not_written() {
+        const NAME: &str = "a_preload_run_never_says_the_window_and_ends_with_what_was_not_written";
+        // SAFETY: set for the child alone, which runs this one test on one thread; it is not read here.
+        if std::env::var_os("SUSPECT_PRELOAD").is_none() {
+            let name = format!("progress::tests::{NAME}");
+            let run = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", &name, "--test-threads=1", "--nocapture"])
+                .env("SUSPECT_PRELOAD", "1")
+                .status()
+                .unwrap();
+            assert!(run.success(), "{run}");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("suspect-prog-preload-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("first-build.json");
+        let text = || std::fs::read_to_string(&path).unwrap();
+        set_path(Some(path.clone()));
+        emit("prewarm", 3, 9, "Warming shaders (3 / 9)...");
+        emit_window_ready_once();
+        assert!(text().contains("\"phase\":\"prewarm\""), "{}", text());
+        emit("loading_cache", 4, 9, "Loading shader cache (4 / 9)...");
+        assert!(text().contains("\"done\":4"), "the count goes on: {}", text());
+
+        emit_preload_done(9, 2);
+        let last = text();
+        assert!(last.starts_with(r#"{"phase":"preload_done","done":7,"total":9,"#) && last.ends_with(r#","not_written":2}"#), "{last}");
+        emit("prewarm", 9, 9, "Warming shaders (9 / 9)...");
+        emit_window_ready_once();
+        assert_eq!(text(), last, "nothing is said after it");
+
+        set_path(Some(path.clone()));
+        emit_preload_done(9, 0);
+        assert!(text().contains(r#""done":9,"total":9"#) && text().ends_with(r#""not_written":0}"#), "{}", text());
+
+        // A reader that has the file open for a moment does not lose the last word.
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            set_path(Some(path.clone()));
+            let reader = std::fs::OpenOptions::new().read(true).share_mode(1).open(&path).unwrap();
+            let held = std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(400));
+                drop(reader);
+            });
+            emit_preload_done(5, 1);
+            held.join().unwrap();
+            assert!(text().contains(r#""done":4,"total":5"#), "{}", text());
+        }
+        set_path(None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_start_in_steps_says_which_one_is_counted_and_any_other_start_says_nothing_of_steps() {
+        if crate::overlay::ingame::tests::run_in_child_of(
+            "progress::tests",
+            "a_start_in_steps_says_which_one_is_counted_and_any_other_start_says_nothing_of_steps",
+        ) {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("suspect-prog-step-{}", std::process::id()));
+        let path = dir.join("first-build.json");
+        let text = || std::fs::read_to_string(&path).unwrap();
+        set_path(Some(path.clone()));
+        emit("prewarm", 3, 9, "one");
+        assert!(!text().contains("step"), "{}", text());
+        set_step(Some((1, 2)));
+        emit("loading_cache", 3, 9, "two");
+        assert!(text().ends_with(r#","step":1,"steps":2}"#), "{}", text());
+        emit_window_ready_once();
+        assert!(!text().contains("step"), "{}", text());
+        set_step(None);
         set_path(None);
         let _ = std::fs::remove_dir_all(&dir);
     }

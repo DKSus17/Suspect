@@ -20,15 +20,17 @@ pub(super) fn say(key: &str, args: &[&dyn std::fmt::Display]) -> String {
     own::format(key, args)
 }
 
-/// The engine's rows whose English is Suspect's too: the table says nothing, or speaks of its first menu or of a
-/// file the settings are no longer kept in.
-const REWORDED: [SettingId; 6] = [
+/// The engine's rows whose English is Suspect's too: the table says nothing, speaks of its first menu or of a
+/// file the settings are no longer kept in, or leaves out what the option needs.
+const REWORDED: [SettingId; 8] = [
+    SettingId::DlssNr,
     SettingId::FgCamera,
     SettingId::ReduceMotion,
     SettingId::PadChord,
     SettingId::LookSensitivity,
     SettingId::InvertY,
     SettingId::WheelInvert,
+    SettingId::ControlPreset,
 ];
 
 /// The names the engine's catalogs may have a row's texts under.
@@ -98,7 +100,7 @@ pub(super) fn about(row: Row) -> String {
 
 /// The name of the option the settings file has under `key`, for what is said outside the menu.
 pub(crate) fn option_name(key: &str) -> Option<&'static str> {
-    rows::options().find(|&row| saved::place(row).is_some_and(|(_, of)| of == key)).map(label)
+    rows::options().chain(rows::unlisted()).find(|&row| saved::place(row).is_some_and(|(_, of)| of == key)).map(label)
 }
 
 /// What a field of the game's settings block is, and where it is in it.
@@ -128,10 +130,13 @@ fn notice_keys(notice: Notice) -> [&'static str; 2] {
 fn press_keys(press: Press) -> [&'static str; 2] {
     match press {
         Press::SavePreset => ["press.save_preset.label", "press.save_preset.about"],
+        Press::ShareCopy => ["press.share_copy.label", "press.share_copy.about"],
+        Press::SharePaste => ["press.share_paste.label", "press.share_paste.about"],
         Press::Bundle => ["press.bundle.label", "press.bundle.about"],
         Press::ExitGame => ["press.exit_game.label", "press.exit_game.about"],
         Press::TestToast => ["press.test_toast.label", "press.test_toast.about"],
         Press::ResetKeys => ["menu.control.reset", "menu.control.reset.about"],
+        Press::Culprit => ["press.culprit.label", "press.culprit.about"],
     }
 }
 
@@ -148,7 +153,7 @@ pub(super) fn own_words(def: &OwnDef) -> Vec<&'static str> {
     }
 }
 
-fn capital(text: &str) -> String {
+pub(super) fn capital(text: &str) -> String {
     let mut rest = text.chars();
     rest.next().map(|first| first.to_uppercase().chain(rest).collect()).unwrap_or_default()
 }
@@ -190,7 +195,7 @@ pub(super) fn keys(vks: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::super::rows::LEFT_OUT;
+    use super::super::rows::left_out;
     use super::*;
     use crate::modules::gameinput::mouse::rebind;
 
@@ -213,7 +218,7 @@ mod tests {
     #[test]
     fn every_row_of_the_engine_has_its_spanish_and_the_english_is_the_tables() {
         let (en, es) = (catalog("en"), catalog("es"));
-        for id in SettingId::ALL.into_iter().filter(|id| !LEFT_OUT.contains(id) && !id.is_raw()) {
+        for id in SettingId::ALL.into_iter().filter(|&id| !left_out(id) && !id.is_raw()) {
             for part in ["label", "about"] {
                 let key = named(id, part);
                 let (Some(english), Some(spanish)) = (en.get(&key), es.get(&key)) else { panic!("no {key}") };
@@ -259,13 +264,24 @@ mod tests {
             figure || short || NAMES.contains(&text) || es.contains_key(&format!("menu.choice.{scope}.{key}")) || es.contains_key(&format!("menu.choice.{key}"))
         };
         let mut missing: Vec<String> = Vec::new();
-        for id in SettingId::ALL.into_iter().filter(|id| !LEFT_OUT.contains(id) && *id != SettingId::Language) {
+        for id in SettingId::ALL.into_iter().filter(|&id| !left_out(id) && id != SettingId::Language) {
             missing.extend(id.spec().options.iter().filter(|text| !text.is_empty() && !known("", text)).map(|text| format!("{id:?}: {text}")));
         }
         for def in OWN {
             missing.extend(own_words(def).into_iter().filter(|word| !known(def.key, word)).map(|word| format!("{}: {word}", def.key)));
         }
         assert!(missing.is_empty(), "{missing:?}");
+    }
+
+    /// A longer one ends in dots, and its end is what the player gets instead.
+    #[test]
+    fn every_reason_has_room_under_the_rows() {
+        use super::super::view::{REASON_LINES, WIDE, lines};
+        for tag in ["en", "es"] {
+            let of_a_reason = |key: &str| ["menu.why.", "menu.lock.", "running.why.", "truth."].iter().any(|part| key.starts_with(part));
+            let cut: Vec<_> = catalog(tag).into_iter().filter(|(key, text)| of_a_reason(key) && lines(text, WIDE, 13.0) > REASON_LINES).collect();
+            assert!(cut.is_empty(), "{tag}: {cut:?}");
+        }
     }
 
     #[test]

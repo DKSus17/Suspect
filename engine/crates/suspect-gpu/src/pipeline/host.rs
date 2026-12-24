@@ -944,9 +944,75 @@ fn shadow_pipeline(
     Ok((pso, Some(slot)))
 }
 
+/// Serializes the first `SetPipelineState` of each host pipeline across
+/// threads (VODKA #2624 and #911; by HombaGay420, VODKA #2656).
+///
+/// Several recording threads can bind the same new pipeline at the same
+/// moment. On NVIDIA drivers two such first binds are said to have faulted
+/// together on one driver object (`nvwgf2umx.dll` reads `0x444` from a null
+/// pointer, or fast-fails with 0xC0000409 a moment later); not seen here.
+/// D3D12 allows the overlap; the driver presumably finishes work on the
+/// first bind and does not guard it. One thread now binds first while the
+/// others for that pipeline wait; every later bind skips the lock after one
+/// acquire load. The locks are striped by address, so first binds of
+/// different pipelines mostly still run in parallel.
+/// `SUSPECT_PSO_FIRST_BIND_LOCK=0` turns this off.
+#[derive(Default)]
+pub(crate) struct FirstBind(std::sync::atomic::AtomicBool);
+
+/// Lock stripes for [`FirstBind`]: a power of two.
+const FIRST_BIND_STRIPES: usize = 64;
+
+static FIRST_BIND_LOCKS: [Mutex<()>; FIRST_BIND_STRIPES] = [const { Mutex::new(()) }; FIRST_BIND_STRIPES];
+
+/// The stripe for the object at `key`: its low bits are alignment, so mix
+/// the address before taking the stripe.
+fn first_bind_stripe(key: usize) -> usize {
+    let mixed = (key as u64 >> 4).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    (mixed >> 58) as usize & (FIRST_BIND_STRIPES - 1)
+}
+
+impl FirstBind {
+    /// Runs `bind` for the object at `key`: under its stripe's lock until a
+    /// first bind of it has returned, then without any lock.
+    #[inline]
+    pub(crate) fn run<R>(&self, key: usize, bind: impl FnOnce() -> R) -> R {
+        self.run_if(crate::perf_flags::pso_first_bind_lock, key, bind)
+    }
+
+    /// [`FirstBind::run`], with the lock only if `enabled`, which is asked
+    /// only while no first bind has returned.
+    #[inline]
+    fn run_if<R>(&self, enabled: impl FnOnce() -> bool, key: usize, bind: impl FnOnce() -> R) -> R {
+        // Acquire: whatever the finished first bind did happens before ours.
+        if self.0.load(std::sync::atomic::Ordering::Acquire) || !enabled() {
+            return bind();
+        }
+        self.run_locked(key, bind)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn run_locked<R>(&self, key: usize, bind: impl FnOnce() -> R) -> R {
+        // `SetPipelineState` returns nothing and does not call back into the
+        // layer, so a poisoned stripe guards nothing broken.
+        let _held = FIRST_BIND_LOCKS[first_bind_stripe(key)].lock().unwrap_or_else(|e| e.into_inner());
+        let result = bind();
+        self.0.store(true, std::sync::atomic::Ordering::Release);
+        result
+    }
+
+    #[cfg(test)]
+    fn done(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::Acquire)
+    }
+}
+
 pub(crate) struct HostPipeline {
     pub(crate) depth_bias: Option<[f32; 3]>,
     _shared_shadow: Option<Arc<ShadowSlot>>,
+    /// Of `pso` alone, not of a variant of it ([`Self::bind_first`]).
+    first_bind: FirstBind,
     /// A compute pipeline (else graphics).
     pub(crate) compute: bool,
     /// A mesh pipeline (graphics without vertex input).
@@ -1354,6 +1420,20 @@ impl HostPipeline {
                 crate::dlss::rr_denoising(),
                 crate::rrhit::full_res_reflections(),
             ),
+        }
+    }
+
+    /// Runs `bind`, which binds `pso`, the pipeline [`Self::bound_pso`] gave:
+    /// one thread at a time until a first bind of it has returned.
+    #[inline]
+    pub(crate) fn bind_first(&self, pso: &ID3D12PipelineState, bind: impl FnOnce()) {
+        let key = pso.as_raw() as usize;
+        if key == self.pso.as_raw() as usize {
+            self.first_bind.run(key, bind);
+        } else {
+            // A Ray Reconstruction variant: a handful of binds a frame. It
+            // has no flag of its own, so each of them takes its stripe.
+            FirstBind::default().run(key, bind);
         }
     }
 
@@ -2249,6 +2329,7 @@ impl HostPipeline {
                 t4_shader_facts: Default::default(),
                 depth_bias: None,
                 _shared_shadow: None,
+                first_bind: Default::default(),
                 compute: true,
                 mesh: false,
                 pso,
@@ -2369,6 +2450,7 @@ impl HostPipeline {
                 t4_shader_facts: Default::default(),
                 depth_bias,
                 _shared_shadow: shared,
+                first_bind: Default::default(),
                 compute: false,
                 mesh: false,
                 pso,
@@ -2472,6 +2554,7 @@ impl HostPipeline {
                 t4_shader_facts: Default::default(),
                 depth_bias,
                 _shared_shadow: shared,
+                first_bind: Default::default(),
                 compute: false,
                 mesh: true,
                 pso,
@@ -2674,6 +2757,7 @@ impl HostPipeline {
             t4_shader_facts: Default::default(),
             depth_bias,
             _shared_shadow: shared,
+            first_bind: Default::default(),
             compute: false,
             mesh: false,
             pso,
@@ -3846,6 +3930,82 @@ mod tests {
 }
 
 #[cfg(test)]
+mod first_bind_tests {
+    use super::*;
+
+    const KEY: usize = 0x7ff0_1234_5670;
+
+    #[test]
+    fn first_bind_stripes_spread_aligned_addresses() {
+        let used: HashSet<usize> = (0..256usize).map(|i| first_bind_stripe(0x1_2340_0000 + i * 0x100)).collect();
+        assert!(used.iter().all(|&s| s < FIRST_BIND_STRIPES));
+        assert!(used.len() > FIRST_BIND_STRIPES / 2, "{} stripes used", used.len());
+    }
+
+    #[test]
+    fn first_binds_of_one_pso_never_overlap_and_later_binds_skip_the_lock() {
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+        use std::sync::mpsc::channel;
+        let stripe = &FIRST_BIND_LOCKS[first_bind_stripe(KEY)];
+        let (first, finished) = (&FirstBind::default(), &AtomicBool::new(false));
+        std::thread::scope(|scope| {
+            let (entered, is_in) = channel();
+            let (let_go, go) = channel::<()>();
+            scope.spawn(move || {
+                first.run_if(|| true, KEY, || {
+                    entered.send(()).unwrap();
+                    go.recv().unwrap();
+                    finished.store(true, SeqCst);
+                });
+            });
+            is_in.recv().unwrap();
+            // The first bind is held open: it runs under its stripe, and
+            // none has returned, so the others below have to take that too.
+            assert!(stripe.try_lock().is_err(), "the first bind runs without its lock");
+            assert!(!first.done(), "done before it returned");
+            let (asked, asking) = channel();
+            let others: Vec<_> = (0..7)
+                .map(|_| {
+                    let asked = asked.clone();
+                    scope.spawn(move || {
+                        // `enabled` is asked on the way to the lock alone.
+                        let enabled = || {
+                            asked.send(()).unwrap();
+                            true
+                        };
+                        first.run_if(enabled, KEY, || finished.load(SeqCst))
+                    })
+                })
+                .collect();
+            for _ in &others {
+                asking.recv().unwrap();
+            }
+            // All seven saw no bind done and are on the locked path.
+            let_go.send(()).unwrap();
+            for other in others {
+                assert!(other.join().unwrap(), "a bind ran beside the first");
+            }
+        });
+        assert!(first.done());
+        // Once a bind has finished, others run side by side, even while the
+        // stripe is held (here by this thread), and do not ask for the policy.
+        let _held = stripe.lock().unwrap_or_else(|e| e.into_inner());
+        assert_eq!(first.run_if(|| unreachable!(), KEY, || 7), 7);
+    }
+
+    #[test]
+    fn a_first_bind_with_the_lock_turned_off_takes_none() {
+        // On another stripe than the test above, which asserts on its own.
+        let key = KEY + 0x100;
+        assert_ne!(first_bind_stripe(key), first_bind_stripe(KEY));
+        let first = FirstBind::default();
+        let _held = FIRST_BIND_LOCKS[first_bind_stripe(key)].lock().unwrap_or_else(|e| e.into_inner());
+        assert_eq!(first.run_if(|| false, key, || 7), 7);
+        assert!(!first.done(), "nothing is noted of it");
+    }
+}
+
+#[cfg(test)]
 mod mesh_fallback_cache_tests {
     use super::*;
 
@@ -4004,6 +4164,7 @@ impl HostPipeline {
             t4_shader_facts: Default::default(),
             depth_bias: None,
             _shared_shadow: None,
+            first_bind: Default::default(),
             compute: true,
             mesh: false,
             pso,

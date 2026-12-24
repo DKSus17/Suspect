@@ -1,8 +1,8 @@
 name: Publish to GitHub and VIctory Bogdy
 on:
   push:
-    # These pre-signed releases are distributed through GitHub only.
-    tags: ['v*.*.*', '!v1.2.0', '!v2.0.0', '!v2.0.1']
+    # From 2.0.0 on, releases are signed on the owner's PC and go through GitHub only.
+    tags: ['v1.*.*', '!v1.2.0']
   workflow_dispatch:
     inputs:
       build:
@@ -54,7 +54,7 @@ jobs:
     uses: ./.github/workflows/build-release.yml
   publish:
     name: Publish verified release files to both hosts
-    if: github.event_name == 'push' && github.ref_type == 'tag' && github.ref != 'refs/tags/v1.2.0' && github.ref != 'refs/tags/v2.0.0' && github.ref != 'refs/tags/v2.0.1' && github.repository == 'DKSus17/Suspect'
+    if: github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v1.') && github.ref != 'refs/tags/v1.2.0' && github.repository == 'DKSus17/Suspect'
     needs: [docs, integrity, quality, build]
     runs-on: ubuntu-latest
     timeout-minutes: 30

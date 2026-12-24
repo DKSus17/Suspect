@@ -1,4 +1,4 @@
-**Windows v2.0.1** · [Setup](v2.0.1/release/README.txt) · [Changes](v2.0.1/release/notes.md) · [Español](v2.0.1/release/notas.md)
+**Windows v2.1.0** · [Setup](v2.1.0/release/README.txt) · [Changes](v2.1.0/release/notes.md) · [Español](v2.1.0/release/notas.md)
 
 # Windows launcher 2.0.0
 

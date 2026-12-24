@@ -1780,6 +1780,7 @@ pub(crate) use blobs::name_with_hdr as test_blob_name_with_hdr;
 pub(crate) use blobs::{WindowsIdentity, set_windows_identity};
 mod catalog;
 mod created;
+mod first_start;
 pub(crate) mod host;
 pub(crate) mod replaced;
 pub(crate) mod dual;
@@ -1834,6 +1835,11 @@ pub fn holding_input() -> bool {
 /// (`make::wait_until_all_made`).
 pub fn wait_until_all_made() {
     make::wait_until_all_made();
+}
+
+/// The key of the heading that the progress has while a first start makes its first step (`make::first_step`).
+pub(crate) fn first_step() -> Option<&'static str> {
+    make::first_step()
 }
 
 /// Before the host device is made (`blobs::prepare_host`).

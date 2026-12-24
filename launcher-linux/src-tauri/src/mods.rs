@@ -213,6 +213,11 @@ pub fn settle(home: &Home, cfg: &Config) -> Result<(), String> {
     done.map_err(|e| format!("mods:{e}"))
 }
 
+/// Before a start of an engine after 2.0.0-beta: this menu is for the ones before it, and would load there too.
+pub fn retire(home: &Home) -> Result<(), String> {
+    take_out(&home.mods()).map_err(|e| format!("mods:{e}"))
+}
+
 /// The menu's licence texts: put in their folder from the ZIP [`found`] gives when they are not there
 /// yet, else the ones an earlier start put there.
 pub fn licences(home: &Home, cfg: &Config) -> Result<PathBuf, String> {

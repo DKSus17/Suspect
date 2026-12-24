@@ -10,12 +10,12 @@ use suspect_ingame_ui::SettingId;
 use suspect_settings_core::adaptive::{self, Machine, PREFERENCES, Plan, Tier, Why};
 use suspect_settings_core::toml::UnifiedDoc;
 
-use super::draft::{chosen, prepared, put_all, put_beside, stage, stage_all, staged};
+use super::draft::{chosen, loose_text, prepared, put_all, put_beside, stage, stage_all, staged};
 use super::rows::{self, Page, Row, page_of};
 use super::saved::Loose;
 use super::view::{Control, Help, RowView};
 use super::words::{about, label, say, t};
-use super::{CONFIRM, LEFT, Menu, RIGHT, saved};
+use super::{CONFIRM, LEFT, Menu, RIGHT, saved, tuner};
 use crate::settings::{copies, unified_config};
 
 /// Balanced, where the player has not looked at another.
@@ -24,6 +24,8 @@ const PROFILES: usize = PREFERENCES.len() + copies::SLOTS;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Line {
+    /// A line of the automatic adjustment.
+    Auto(tuner::Line),
     Profile,
     StageAll,
     Keep,
@@ -34,6 +36,7 @@ pub(super) enum Line {
 /// What the page keeps while the game runs.
 #[derive(Default)]
 pub(super) struct Desk {
+    pub(super) auto: tuner::Desk,
     /// The profile shown: the computed ones, then the player's.
     shown: Option<usize>,
     /// The player's profiles as they were kept; `None` for an empty one.
@@ -56,6 +59,7 @@ fn machine() -> MutexGuard<'static, Option<Hardware>> {
 
 /// Asks the hardware again, as the menu opens (the budget and the battery change), and reads the player's profiles.
 pub(super) fn look(menu: &mut Menu) {
+    tuner::look(menu);
     if let Some(settings) = unified_config::active_path() {
         for (slot, kept) in menu.tune.slots.iter_mut().enumerate() {
             *kept = copies::read(&copies::slot_path(&settings, slot)).map(|doc| Kept {
@@ -95,6 +99,11 @@ fn options() -> impl Iterator<Item = Row> {
             && *row != Row::Engine(SettingId::RawTweaks)
     };
     rows::options().filter(of_a_profile)
+}
+
+/// The options of a profile that are not offered: kept and given back with the others, without a line.
+fn unlisted() -> impl Iterator<Item = Row> {
+    rows::unlisted().filter(|&row| matches!(saved::place(row), Some(("graphics" | "raw_block", _))))
 }
 
 /// The output size the recommendations are for: the resolution chosen, else this run's or the screen's.
@@ -156,8 +165,10 @@ fn items(menu: &Menu, profile: usize) -> Option<Vec<Item>> {
 
 /// What a profile of the player's would give besides the choices of its rows.
 fn beside(menu: &Menu, profile: usize, picks: &[(Row, u16)]) -> Vec<Loose> {
-    let kept = profile.checked_sub(PREFERENCES.len()).and_then(|slot| menu.tune.slots[slot].as_ref());
-    kept.map_or_else(Vec::new, |kept| saved::beside(&kept.doc, menu.held.file(), options().filter(|&row| menu.held.lock(row).is_none()), picks))
+    let Some(kept) = profile.checked_sub(PREFERENCES.len()).and_then(|slot| menu.tune.slots[slot].as_ref()) else { return Vec::new() };
+    let mut beside = saved::beside(&kept.doc, menu.held.file(), options().filter(|&row| menu.held.lock(row).is_none()), picks);
+    beside.extend(saved::untold(&kept.doc, menu.held.file(), unlisted()));
+    beside
 }
 
 /// Whether the row with `now` already is what the item says. (DLSS is said of Ray Reconstruction too: a recommendation
@@ -194,8 +205,9 @@ fn shown(menu: &Menu) -> usize {
 
 pub(super) fn lines(menu: &Menu) -> Vec<Row> {
     let items = items(menu, shown(menu)).map_or(0, |items| items.len());
-    let mut lines = vec![Line::Profile];
-    if items > 0 || !beside(menu, shown(menu), &[]).is_empty() {
+    let mut lines: Vec<Line> = tuner::lines(menu).map(Line::Auto).collect();
+    lines.push(Line::Profile);
+    if items > 0 || beside(menu, shown(menu), &[]).iter().any(saved::counts) {
         lines.push(Line::StageAll);
     }
     if shown(menu) >= PREFERENCES.len() {
@@ -209,6 +221,7 @@ pub(super) fn lines(menu: &Menu) -> Vec<Row> {
 pub(super) fn act(menu: &mut Menu, line: Line, held: u32) {
     let profile = shown(menu);
     match line {
+        Line::Auto(line) => tuner::act(menu, line, held),
         Line::Profile if held & LEFT != 0 => menu.tune.shown = Some((profile + PROFILES - 1) % PROFILES),
         Line::Profile if held & (RIGHT | CONFIRM) != 0 => menu.tune.shown = Some((profile + 1) % PROFILES),
         Line::StageAll if held & CONFIRM != 0 => {
@@ -260,6 +273,11 @@ fn keep(menu: &mut Menu, slot: usize) -> std::io::Result<()> {
             doc.set(section, key, value.clone());
         }
     }
+    for (section, key) in unlisted().filter_map(saved::place) {
+        if let Some(value) = menu.held.file().get(section, key) {
+            doc.set(section, key, value.clone());
+        }
+    }
     copies::write(&copies::slot_path(&settings, slot), &doc)?;
     menu.tune.slots[slot] = Some(Kept { picks: kept, doc });
     Ok(())
@@ -275,6 +293,7 @@ pub(super) fn row_view(menu: &Menu, line: Line) -> RowView {
         ..RowView::default()
     };
     match line {
+        Line::Auto(line) => tuner::row_view(menu, line),
         Line::Profile => RowView { label: t("adapt.profile").to_owned(), value: profile_name(shown(menu)), arrows: true, ..RowView::default() },
         Line::StageAll => button("adapt.stage_all", "adapt.prepare"),
         Line::Keep => button("adapt.keep", "adapt.save"),
@@ -286,7 +305,12 @@ fn item_view(menu: &Menu, item: &Item) -> RowView {
     let staged = staged(menu, item.row);
     let same = !staged && same(item, chosen(menu, item.row));
     let now = menu.held.text(item.row, menu.held.value(item.row));
-    let next = menu.held.text(item.row, Some(item.to));
+    // What is prepared may be another value than this profile's: then it is what is applied.
+    let next = if staged {
+        loose_text(menu, item.row).unwrap_or_else(|| menu.held.text(item.row, chosen(menu, item.row)))
+    } else {
+        menu.held.text(item.row, Some(item.to))
+    };
     RowView {
         label: label(item.row).to_owned(),
         value: if same { now } else { format!("{now}  \u{2192}  {next}") },
@@ -302,6 +326,9 @@ fn item_view(menu: &Menu, item: &Item) -> RowView {
 }
 
 pub(super) fn help(menu: &Menu, line: Line) -> Help {
+    if let Line::Auto(line) = line {
+        return tuner::help(menu, line);
+    }
     let profile = shown(menu);
     if let Line::Item(i) = line
         && let Some(item) = items(menu, profile).and_then(|items| items.into_iter().nth(i))

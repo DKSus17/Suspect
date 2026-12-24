@@ -134,7 +134,13 @@ fn fold_group(base: &mut UnifiedDoc, doc: &UnifiedDocument, group: Group) {
                 base.set(GRAPHICS, "upscaler", "dlss");
                 base.set(GRAPHICS, "ray_reconstruction", core::UnifiedValue::Bool(upscaler != "dlss"));
             }
-            _ => copy(base, GRAPHICS, "upscaler"),
+            other => {
+                copy(base, GRAPHICS, "upscaler");
+                // Reconstruction is of DLSS: left on here, the launcher would show it on and a code would carry it.
+                if other.is_some() && base.get(GRAPHICS, "ray_reconstruction").is_some() {
+                    base.set(GRAPHICS, "ray_reconstruction", core::UnifiedValue::Bool(false));
+                }
+            }
         },
         Group::Tessellation => {
             copy(base, GRAPHICS, "tree_tessellation_enabled");
@@ -354,6 +360,20 @@ jump = { key = "space", hold = false }
         }
         assert_eq!(saved.section(GAME).count(), 0);
         assert!(saved.get("controls.bindings", "jump").is_some());
+    }
+
+    #[test]
+    fn reconstruction_goes_off_with_dlss_and_is_not_written_where_nobody_set_it() {
+        for upscaler in ["off", "fsr", "xess"] {
+            let mut view = load(CANONICAL);
+            set_game_setting(&mut view, "upscaler", upscaler);
+            let saved = UnifiedDoc::parse(&save(&view));
+            assert_eq!(text(&saved, GRAPHICS, "upscaler").as_deref(), Some(upscaler));
+            assert_eq!(text(&saved, GRAPHICS, "ray_reconstruction").as_deref(), Some("false"), "{upscaler}");
+        }
+        let mut view = load("[graphics]\nupscaler = \"fsr\"\nfg_backend = \"auto\"\n");
+        set_game_setting(&mut view, "upscaler", "xess");
+        assert_eq!(UnifiedDoc::parse(&save(&view)).get(GRAPHICS, "ray_reconstruction"), None);
     }
 
     #[test]

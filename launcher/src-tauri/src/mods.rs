@@ -157,7 +157,7 @@ fn retire(home: &Home) -> Result<(), String> {
     }
     // What needs the host goes before it.
     names.sort_by_key(|n| is(n, "dll"));
-    let to = backup(home);
+    let to = backup(home, "old-menu");
     let away = |from: &Path| std::fs::rename(from, to.join(from.file_name().unwrap_or_default())).map_err(|e| e.to_string());
     let done = std::fs::create_dir_all(&to)
         .map_err(|e| e.to_string())
@@ -174,8 +174,8 @@ fn retire(home: &Home) -> Result<(), String> {
 }
 
 /// A folder of the backups that is not there yet.
-fn backup(home: &Home) -> PathBuf {
-    let first = home.root.join("backups").join(format!("old-menu-{}", home::now()));
+pub(crate) fn backup(home: &Home, what: &str) -> PathBuf {
+    let first = home.root.join("backups").join(format!("{what}-{}", home::now()));
     let more = (2..).map(|n| first.with_file_name(format!("{}-{n}", first.file_name().unwrap_or_default().to_string_lossy())));
     std::iter::once(first.clone()).chain(more).find(|p| !p.exists()).unwrap_or(first)
 }
@@ -261,7 +261,7 @@ mod tests {
         assert_eq!(tree(&s.0.root), before);
         // Another one in the same second gets a folder of its own.
         earlier(&s.0);
-        std::fs::create_dir_all(backup(&s.0)).unwrap();
+        std::fs::create_dir_all(backup(&s.0, "old-menu")).unwrap();
         retire(&s.0).unwrap();
         assert!(names(&dir).is_empty() && backups(&s.0).iter().filter(|b| names(b).len() == 4).count() == 2);
     }
@@ -416,6 +416,22 @@ mod tests {
         assert!(!community::vise_on(&root) && state(&s.0, &cfg).problem.is_empty(), "with the radio off it goes");
         community::set(&root, "radio", "VISE", true).unwrap();
         assert!(community::vise_on(&root), "and comes back with it");
+    }
+
+    #[test]
+    fn it_stays_on_with_kerosene_whoever_put_it() {
+        let s = Scratch::new("menu-kerosene");
+        let (mut cfg, root) = playing(&s.0);
+        settle(&s.0, &cfg);
+        cfg.mod_menu = false;
+        write(&root, "plugins/Kerosene.asi", "x");
+        settle(&s.0, &cfg);
+        assert_eq!((community::vise_on(&root), state(&s.0, &cfg).problem.as_str()), (true, "mod_changed"));
+        // Turned off by hand it needs nothing.
+        std::fs::create_dir_all(root.join("plugins/disabled")).unwrap();
+        std::fs::rename(root.join("plugins/Kerosene.asi"), root.join("plugins/disabled/Kerosene.asi")).unwrap();
+        settle(&s.0, &cfg);
+        assert!(!community::vise_on(&root) && state(&s.0, &cfg).problem.is_empty());
     }
 
     #[test]

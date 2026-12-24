@@ -4,8 +4,10 @@ pub(crate) mod guides;
 pub(crate) mod hit;
 pub(crate) mod indirect;
 pub(crate) mod layers;
+pub(crate) mod own;
 pub mod state;
 
+pub use own::{fits_the_pool, takes};
 pub use state::{ArmReport, TitleMode, arm, armed, frame_token, issue_token, requested, wanted};
 
 use crate::descriptor::View;
@@ -98,8 +100,13 @@ struct Seen {
 }
 
 impl Seen {
+    /// The ray words the prepass of `frame` left, once. A present can come between the recording of the prepass and that
+    /// of what reads its words, so those of the frame just before are taken too while nothing has used them.
     fn take_boot_prepass_rays(&mut self, frame: BootFrame) -> Option<(BootFrame, Arc<HostTexture>, [u32; 2])> {
-        if self.boot_prepass_rays.as_ref().is_some_and(|(pending, _, _)| *pending == frame) {
+        let of = |pending: &BootFrame| {
+            *pending == frame || (pending.generation == frame.generation && pending.sequence.checked_add(1) == Some(frame.sequence))
+        };
+        if self.boot_prepass_rays.as_ref().is_some_and(|(pending, _, _)| of(pending)) {
             self.boot_prepass_rays.take()
         } else {
             None
@@ -204,7 +211,39 @@ impl Bound {
 pub(super) const SHARED_BINDING: &str = "a raw reflection binding lies in shared pool memory";
 
 pub(super) fn require_own(copy: &HostTexture) -> Result<(), &'static str> {
-    if copy.pooled() { Err(SHARED_BINDING) } else { Ok(()) }
+    if copy.pooled() {
+        own::refused(copy);
+        Err(SHARED_BINDING)
+    } else {
+        Ok(())
+    }
+}
+
+/// After a refusal for shared memory, notes all that `slots` bind, whatever comes of the pass (`own`).
+fn note_bindings(lookup: Lookup<'_>, slots: &[Slot]) {
+    if !own::learning() {
+        return;
+    }
+    for &slot in slots {
+        let Some(binding) = bound(lookup, slot) else { continue };
+        own::note(&binding.copy);
+        if let Some(source) = crate::resource::alias_of(binding.title).and_then(crate::resource::host_copy) {
+            own::note(&source);
+        }
+    }
+    own::learnt_enough();
+}
+
+/// What the chain takes from a dispatch of `role`; the trace says its own ([`boot_trace`]).
+fn slots_of(role: Role) -> &'static [Slot] {
+    const OPAQUE: [Slot; 5] = [SAMPLES, MATERIAL, EXPOSURE, OUTPUTS[0], OUTPUTS[1]];
+    const LAYER: [Slot; 4] = [LAYER_SAMPLES, LAYER_OWNERS, LAYER_OUTPUTS[0], LAYER_OUTPUTS[1]];
+    match role {
+        Role::Prepass => &[RAYS],
+        Role::Resolve => &OPAQUE,
+        Role::Water | Role::Alpha => &LAYER,
+        _ => &[],
+    }
 }
 
 fn bound(lookup: Lookup<'_>, slot: Slot) -> Option<Bound> {
@@ -400,10 +439,23 @@ fn snapshot_water_bias(list: &HostList, source: energy::BufferSlice<'_>) -> Opti
         D3D12_RESOURCE_STATE_COMMON,
     ).ok()?;
     crate::barriers::flush(list);
-    crate::barriers::card_copy_before(list, Some(source.resource), &buffer, false);
+    // A copy-only constant buffer cannot be named in a UAV access barrier.
+    // Preserve the copy dependency in both directions even without UAV access.
+    use crate::barriers::{ACCESS_COPY_DEST, ACCESS_COPY_SOURCE, Buffer, SYNC_COPY, record_buffers};
+    // SAFETY: validate_slice checked this live buffer and the range above.
+    let uav = unsafe { source.resource.GetDesc() }.Flags.contains(D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    let writers = uav.then_some(source.resource);
+    if uav {
+        crate::barriers::card_copy_before(list, writers, &buffer, false);
+    } else {
+        record_buffers(list, &[Buffer::whole([SYNC_COPY; 2], [ACCESS_COPY_DEST, ACCESS_COPY_SOURCE], source.resource)]);
+    }
     // SAFETY: the validated source range and the dedicated destination are kept by the list.
     unsafe { list.list.CopyBufferRegion(&buffer, 0, source.resource, source.offset, size) };
-    crate::barriers::card_copy_after(list, Some(source.resource), &buffer);
+    crate::barriers::card_copy_after(list, writers, &buffer);
+    if !uav {
+        record_buffers(list, &[Buffer::whole([SYNC_COPY; 2], [ACCESS_COPY_SOURCE, ACCESS_COPY_DEST], source.resource)]);
+    }
     list.mark_work();
     list.keep(source.resource);
     list.keep(&buffer);
@@ -639,6 +691,7 @@ pub(crate) fn dispatched(list: &HostList, program: u64, lookup: Lookup<'_>, boot
 
 fn boot_dispatched(list: &HostList, frame: BootFrame, role: Role, lookup: Lookup<'_>) -> bool {
     let token = frame.token;
+    note_bindings(lookup, slots_of(role));
     let recorded = match role {
         Role::Prepass => {
             if let Err(why) = live_render().and_then(|render| remember_boot_prepass(frame, render, lookup)) {
@@ -1042,6 +1095,7 @@ fn boot_trace(
     slots: [Slot; 3],
     viewport: Option<[f32; 4]>,
 ) {
+    note_bindings(lookup, &[DEPTH, slots[0], slots[1]]);
     let capture = || {
         let render = live_render()?;
         if viewport.is_some_and(|viewport| !matches_viewport(render, viewport)) {
@@ -1302,6 +1356,7 @@ fn present_armed(list: &HostList) {
             water_unused = counts.water_unused, glass_unused = counts.glass_unused,
             water_superseded = counts.water_superseded, glass_superseded = counts.glass_superseded,
             ring_miss = counts.ring_miss, predicated_captures = counts.predicated_captures,
+            frame_before = counts.frame_before,
             "SUSPECT_RR_RAW_SURFACES"
         );
     }
@@ -1323,9 +1378,21 @@ fn present_with(armed: bool, run: impl FnOnce()) {
     }
 }
 
+/// The present whose work was done last, by [`crate::queue::presented`]'s count.
+static PRESENT_DONE: AtomicU64 = AtomicU64::new(u64::MAX);
+
+/// Whether the present under way still owes the work of [`present`]: it is done once, on the list of the frame
+/// generation's present or on that of the plain one, which a frame can get after all.
+pub(crate) fn owes_present() -> bool {
+    armed() && PRESENT_DONE.load(Relaxed) != crate::queue::presented()
+}
+
 /// The present-time work of an armed boot: host passes are prepared once, late reports are read and the clock of the next frame is written.
 pub(crate) fn present(list: &HostList) {
-    present_with(armed(), || present_armed(list));
+    present_with(owes_present(), || {
+        PRESENT_DONE.store(crate::queue::presented(), Relaxed);
+        present_armed(list);
+    });
 }
 
 /// The token an upscaler evaluate runs under: the one the opaque resolve of this frame ran under.
@@ -1640,13 +1707,17 @@ mod tests {
         let lookup = |table, word| ((table, word) == RAYS).then_some(View::Unordered(producer as usize, 0, None));
         let frame = BootFrame { generation: state::boot_generation(), sequence: 1, id: 1, token: Token::STOCK };
         let next = BootFrame { sequence: 2, id: 2, ..frame };
+        let later = BootFrame { sequence: 3, id: 3, ..frame };
         let host = crate::host::host().unwrap();
 
         remember_boot_prepass(frame, render, &lookup).unwrap();
         assert!(seen().boot_rays.is_none(), "Prepass keeps only the pending title source");
         let other = host.new_list().unwrap();
-        assert!(!boot_dispatched(&other, next, Role::Cull, &forbidden));
+        assert!(!boot_dispatched(&other, later, Role::Cull, &forbidden));
         assert!(other.untouched(), "Cull on another frame leaves the pending source alone");
+        let retired = BootFrame { generation: frame.generation + 1, ..next };
+        assert!(!boot_dispatched(&other, retired, Role::Cull, &forbidden));
+        assert!(other.untouched() && seen().boot_prepass_rays.is_some(), "and so does one of another generation");
 
         let cull = host.new_list().unwrap();
         assert!(!boot_dispatched(&cull, frame, Role::Cull, &forbidden));
@@ -1665,6 +1736,17 @@ mod tests {
         assert!(seen().boot_prepass_rays.is_none(), "Resolve consumes the pending source");
         assert!(!boot_dispatched(&other, next, Role::Cull, &forbidden));
         assert!(other.untouched(), "Resolve avoids a snapshot when Cull was skipped");
+
+        // A present between the recording of Prepass and that of Cull: the words are still this frame's.
+        remember_boot_prepass(next, render, &lookup).unwrap();
+        let slipped = host.new_list().unwrap();
+        assert!(!boot_dispatched(&slipped, later, Role::Cull, &forbidden));
+        assert!(!slipped.untouched(), "Cull takes what the frame just before left");
+        assert!(seen().boot_prepass_rays.is_none(), "once");
+        remember_boot_prepass(next, render, &lookup).unwrap();
+        let (live, title) = boot_opaque_rays(&other, later, render).unwrap();
+        assert!(live == source.texture && title.is_some(), "and so does Resolve when Cull was skipped");
+        slipped.close();
         cull.close();
         other.close();
         release_paging_test_texture(producer);
@@ -1672,11 +1754,17 @@ mod tests {
 
     #[test]
     fn rrraw_gpu_water_bias_uses_a_dedicated_snapshot() {
+        for flags in [D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS] {
+            check_water_snapshot(flags);
+        }
+    }
+
+    fn check_water_snapshot(flags: D3D12_RESOURCE_FLAGS) {
         let host = crate::host::host().unwrap();
         let list = host.new_list().unwrap();
         let size = surfaces::BIAS_BYTES as u64;
         let source = hit::make_buffer(
-            &host.device, size, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_NONE,
+            &host.device, size, D3D12_HEAP_TYPE_DEFAULT, flags,
             D3D12_RESOURCE_STATE_COMMON,
         ).unwrap();
         let (upload, mapped) = host.upload_buffer(crate::hostmem::Pool::Bind, size).unwrap();

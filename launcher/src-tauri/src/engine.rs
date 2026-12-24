@@ -672,6 +672,8 @@ pub struct Progress {
     pub state: &'static str,
     /// "scanning", "translating" or "making" while preparing.
     pub stage: &'static str,
+    /// 1 while a first start in two steps makes what is needed to play; 0 for any other.
+    pub step: u8,
     pub done: u64,
     pub total: u64,
     pub eta_s: Option<u64>,
@@ -707,6 +709,10 @@ pub fn busy() -> bool {
 pub fn cancel() {
     CANCEL.store(true, Ordering::SeqCst);
 }
+
+/// The tests that ask for a cancel share the one there is.
+#[cfg(test)]
+pub(crate) static CANCEL_TESTS: Mutex<()> = Mutex::new(());
 
 /// Whether [`cancel`] was asked, once.
 pub(crate) fn cancelled() -> bool {
@@ -780,6 +786,16 @@ fn variant(exe: &Path) -> Option<String> {
     None
 }
 
+/// Whether this launcher is open a second time: what that window is doing is not known here (`poweroff.rs`).
+pub(crate) fn another_launcher() -> bool {
+    let own = std::env::current_exe().ok().and_then(|e| Some(e.file_name()?.to_string_lossy().to_ascii_lowercase()));
+    own.is_some_and(|own| launcher_among(&processes(), std::process::id(), &own))
+}
+
+fn launcher_among(all: &[Running], me: u32, own: &str) -> bool {
+    all.iter().any(|p| p.id != me && p.name == own)
+}
+
 /// "" when nothing runs, "suspect" for this engine, "other" for another edition's game.
 pub fn running_game() -> &'static str {
     let started = *CHILD.lock().unwrap_or_else(|e| e.into_inner());
@@ -799,7 +815,7 @@ fn game_among(all: &[Running], me: u32, started: Option<u32>) -> &'static str {
     }
 }
 
-fn spawn(start: &Start, args: &[String], log: &Path, more: &[(&str, String)]) -> Result<Child, String> {
+pub(crate) fn spawn(start: &Start, args: &[String], log: &Path, more: &[(&str, String)]) -> Result<Child, String> {
     use std::os::windows::process::CommandExt;
     let file = |p: PathBuf| std::fs::File::create(p).map_err(|e| format!("log: {e}"));
     let mut c = Command::new(&start.exe);
@@ -862,7 +878,7 @@ pub fn with_end(log: &Path, end: &str) -> PathBuf {
     name.into()
 }
 
-fn log_name(end: &str) -> String {
+pub(crate) fn log_name(end: &str) -> String {
     use std::sync::atomic::AtomicU32;
     static N: AtomicU32 = AtomicU32::new(0);
     let now = std::time::SystemTime::now();
@@ -937,7 +953,8 @@ pub fn prepared(start: &Start) -> bool {
     start.dialect == Dialect::Toml || marks(&start.cache).contains_key(&prepare_key(start))
 }
 
-/// Makes the shaders and pipelines before the game. Blocking; `say` gets the progress.
+/// Makes the shaders and pipelines before the game. Blocking; `say` gets the progress. A later engine makes them in a
+/// run of its own (`toml_start::ready`).
 pub fn prepare(home: &Home, start: &Start, say: &dyn Fn(Progress)) -> Result<(), String> {
     let _busy = Busy::take()?;
     if start.dialect == Dialect::Toml {
@@ -972,7 +989,7 @@ fn prepare_inner(home: &Home, start: &Start, say: &dyn Fn(Progress)) -> Result<(
             }
             let spent = since.elapsed().as_secs_f64();
             let eta_s = (total > done && done > first && spent > 5.0).then(|| (spent / (done - first) as f64 * (total - done) as f64) as u64);
-            say(Progress { state: "preparing", stage, done, total, eta_s, message: String::new() });
+            say(Progress { state: "preparing", stage, done, total, eta_s, ..Progress::default() });
         }
         if CANCEL.swap(false, Ordering::SeqCst) {
             let _ = child.kill();
@@ -1026,6 +1043,8 @@ pub fn play(home: &Home, cfg: &Config, pc: &Pc, start: &Start, say: &dyn Fn(Prog
     }
     let saves = crate::saves::places(&home.root);
     crate::saves::backup_before_version(&saves, &start.tag, home::now())?;
+    // What a session left that ended while this launcher was closed. Like the copy after this one, it stops nothing.
+    let _ = crate::saves::keep_missed(&saves, home::now(), crate::storage::local_offset_s(), &|| running_game() == "suspect");
     let toml = start.dialect == Dialect::Toml;
     let _running = if toml { Some(crate::toml_start::before(home, cfg, start)?) } else { first_settings(home, &start.root, pc).map(|()| None)? };
     // Keep the same, read-locked FSR files alive throughout both phases.
@@ -1069,6 +1088,8 @@ pub fn play(home: &Home, cfg: &Config, pc: &Pc, start: &Start, say: &dyn Fn(Prog
     if toml {
         let _ = crate::toml_start::keep(home, start);
     }
+    // The player's way back to this session, after a crash too; the page of the saved games says it when it fails.
+    let _ = crate::saves::keep_played(&saves, home::now(), crate::storage::local_offset_s(), &|| running_game() == "suspect");
     // The player said no to the engine's own question about the driver's profile: nothing was played.
     if code == 0 && window == Some(false) {
         return Err("not_started".into());
@@ -1114,6 +1135,19 @@ mod tests {
         assert_eq!(output_size(None, "ps5-pro", ""), None);
     }
 
+    /// The copy of the saved games after a session waits for this: the launcher still has its hold of the program then.
+    #[test]
+    fn a_program_that_ended_is_not_running() {
+        use std::os::windows::process::CommandExt;
+        let mut child = Command::new("cmd").args(["/d", "/c", "set /p x="]).stdin(Stdio::piped()).stdout(Stdio::null()).creation_flags(CREATE_NO_WINDOW).spawn().unwrap();
+        let id = child.id();
+        let there = || processes().iter().any(|p| p.id == id);
+        assert!(there(), "it waits for an answer");
+        drop(child.stdin.take());
+        child.wait().unwrap();
+        assert!(!there());
+        assert_eq!(child.id(), id, "held until here");
+    }
     #[test]
     fn a_question_to_the_engine_is_not_an_open_game() {
         let run = |name: &str, id, parent| Running { name: name.into(), id, parent };
@@ -1127,6 +1161,14 @@ mod tests {
         assert_eq!(game_among(&[], 7, None), "");
         let mine = processes().into_iter().find(|p| p.id == std::process::id()).expect("this test is a running program");
         assert!(mine.name.ends_with(".exe") && mine.parent != 0, "{} {}", mine.name, mine.parent);
+    }
+
+    #[test]
+    fn another_window_of_this_launcher_is_seen_and_this_one_is_not_it() {
+        let run = |name: &str, id: u32| Running { name: name.into(), id, parent: 1 };
+        assert!(!launcher_among(&[run("suspect-launcher.exe", 7), run("explorer.exe", 1)], 7, "suspect-launcher.exe"));
+        assert!(launcher_among(&[run("suspect-launcher.exe", 7), run("suspect-launcher.exe", 9)], 7, "suspect-launcher.exe"));
+        assert!(!another_launcher(), "this test runs once");
     }
 
     #[test]
@@ -1584,8 +1626,10 @@ mod tests {
     /// Later than every release and beta before it, its own beta included.
     #[test]
     fn the_shown_version_is_the_packages() {
-        assert_eq!((crate::LABEL, crate::VERSION), ("v2.0.0", "2.0.0"));
-        for earlier in ["1.1.0", "1.2.0", "1.2.1-beta.2.1", "1.2.1", "1.2.0-beta", "1.2.0-beta.9", "1.2.0-beta.9.1", "2.0.0-beta"] {
+        let package: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        assert_eq!(package["version"].as_str(), Some(crate::VERSION));
+        assert_eq!(crate::LABEL, format!("v{}", crate::VERSION));
+        for earlier in ["1.1.0", "1.2.0", "1.2.1-beta.2.1", "1.2.1", "1.2.0-beta", "1.2.0-beta.9", "1.2.0-beta.9.1", "2.0.0-beta", "2.0.0", "2.0.1"] {
             assert!(version_key(crate::VERSION) > version_key(earlier));
         }
     }

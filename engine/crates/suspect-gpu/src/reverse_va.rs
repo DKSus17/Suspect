@@ -1577,7 +1577,7 @@ mod tests {
         unsafe { UnmapViewOfFile(other) };
 
         let mut device: Option<ID3D12Device> = None;
-        let parts = unsafe { D3D12CreateDevice(None, D3D_FEATURE_LEVEL_11_0, &mut device) }.ok().and(device).and_then(|device| {
+        let parts = unsafe { D3D12CreateDevice(crate::host::test_adapter().as_ref(), D3D_FEATURE_LEVEL_11_0, &mut device) }.ok().and(device).and_then(|device| {
             let desc = D3D12_HEAP_DESC { SizeInBytes: ALIGN, Properties: heap_properties(D3D12_HEAP_TYPE_DEFAULT), ..Default::default() };
             let mut heap: Option<ID3D12Heap> = None;
             unsafe { device.CreateHeap(&desc, &mut heap) }.ok()?;
@@ -1629,7 +1629,7 @@ mod tests {
         let _va = VA.lock().unwrap_or_else(|e| e.into_inner());
         let s = support_line();
         let mut device: Option<ID3D12Device> = None;
-        let Some(device) = unsafe { D3D12CreateDevice(None, D3D_FEATURE_LEVEL_11_0, &mut device) }.ok().and(device) else {
+        let Some(device) = unsafe { D3D12CreateDevice(crate::host::test_adapter().as_ref(), D3D_FEATURE_LEVEL_11_0, &mut device) }.ok().and(device) else {
             eprintln!("SKIP: no D3D12 device here");
             return;
         };

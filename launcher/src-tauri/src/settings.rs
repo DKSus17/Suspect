@@ -13,13 +13,16 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use suspect_settings_core::lock::{classify_marker, lock_path, LockProbe};
+use suspect_settings_core::offered;
 use suspect_settings_core::own::{self, OwnDef, OWN};
-use suspect_settings_core::pipeline::{self, EffectivePipeline, FeatureStatus, NvidiaArch, RawHardwareProbe};
+use suspect_settings_core::pipeline::{self, EffectivePipeline, FeatureStatus, NvidiaArch, RawHardwareProbe, SystemCaps};
 use suspect_settings_core::presets::{self, Preset};
 use suspect_settings_core::registry::{Backend, BlockKind, Choice, Kind, PresetScope, RawBlockDef, SettingDef, SettingId, Surface, Tab, Tier, When, RAW_BLOCK_REGISTRY, REGISTRY};
 use suspect_settings_core::toml::{migrate_in_place, save_atomic, UnifiedDoc, UnifiedValue};
 
 pub mod fit;
+pub mod picture;
+pub mod share;
 
 const RAW: &str = "raw_block";
 /// The key that says which layout the file has: no option, and there in every file ([`save`]).
@@ -27,6 +30,9 @@ const LAYOUT: (&str, &str) = ("meta", "schema_version");
 pub const OVERRIDES: &str = "overrides";
 /// Where the engine's menu keeps what it changes of the title and its tables do not list.
 pub const TITLE: &str = "graphics.game";
+/// The keys as F10 saves them, one by one: they win over the layout ([`PRESET`]).
+pub const KEYS: &str = "controls.bindings";
+pub const PRESET: &str = "controls.preset";
 const PRESET_MOST: u64 = 1 << 20;
 
 pub fn path(home: &Home) -> PathBuf {
@@ -44,6 +50,10 @@ fn seen_file(home: &Home) -> PathBuf {
 }
 fn undo_file(home: &Home) -> PathBuf {
     home.launcher().join("settings-undo.json")
+}
+/// The keys the player made, from when a layout or the keys of 1.x took their place ([`own_keys_back`]).
+fn own_keys_file(home: &Home) -> PathBuf {
+    home.launcher().join("own-keys.toml")
 }
 fn preset_dir(home: &Home) -> PathBuf {
     home.launcher().join("presets")
@@ -99,9 +109,10 @@ pub fn all() -> impl Iterator<Item = Def> {
 /// which is not drawn any more (F9's monitor has its own), and the updates, which are the launcher's.
 const LEFT_OUT: [&str; 7] = ["ui.perf_overlay", "ui.perf_overlay_style", "ui.panel_corner", "ui.hud_specs", "ui.boot_hint", "updates.check_on_startup", "updates.channel"];
 
-/// The options this window offers.
+/// The options this window offers: not those above, and not what changes nothing in the engine
+/// (`suspect_settings_core::offered`), which a file that has it keeps.
 pub fn shown() -> impl Iterator<Item = Def> {
-    all().filter(|d| !LEFT_OUT.contains(&d.id().as_str()))
+    all().filter(|d| !LEFT_OUT.contains(&d.id().as_str()) && offered::option(d.section(), d.key()))
 }
 
 /// The option of an id (`graphics.upscaler`, `suspect.fps_mode`, `raw_block.tree_quality`).
@@ -433,7 +444,7 @@ impl Diff {
 
 /// The sections with options.
 pub fn sections() -> Vec<&'static str> {
-    let mut all: Vec<&str> = REGISTRY.iter().map(|d| d.section).chain([own::SECTION, RAW, TITLE, "controls.bindings", OVERRIDES]).collect();
+    let mut all: Vec<&str> = REGISTRY.iter().map(|d| d.section).chain([own::SECTION, RAW, TITLE, KEYS, OVERRIDES]).collect();
     all.sort_unstable();
     all.dedup();
     all
@@ -491,6 +502,10 @@ pub fn edit(home: &Home, what: &str, f: impl FnOnce(&mut UnifiedDoc) -> Result<(
         return Ok(());
     }
     keep_unreadable(home, &path);
+    // What an undo takes out was put there by the change before it, which kept those of the player.
+    if what != "undo" {
+        keep_own_keys(home, &before, &after)?;
+    }
     let mut seen = load(&seen_file(home)).ok().filter(|_| seen_file(home).is_file()).unwrap_or_else(|| before.clone());
     let (mut old, mut new) = (UnifiedDoc::new(), UnifiedDoc::new());
     for d in &changed {
@@ -545,7 +560,7 @@ pub fn take_changes(home: &Home, before: &UnifiedDoc, after: &UnifiedDoc) -> Res
             presets::apply_preset(doc, preset);
         }
         if let Some(mode) = mode {
-            presets::apply_picture_mode(doc, mode);
+            picture::apply_from_a_run(doc, mode);
         }
         for d in &changed {
             put(doc, &d.section, &d.key, d.after.as_ref());
@@ -567,13 +582,29 @@ fn keep_unreadable(home: &Home, path: &Path) {
     }
 }
 
+/// Whether a key still says what a change here left in it. The engine writes its defaults out, and its numbers as it
+/// holds them, in 32 bits.
+fn still_says(section: &str, key: &str, left: Option<&UnifiedValue>, now: Option<&UnifiedValue>) -> bool {
+    if let (Some(UnifiedValue::Float(a)), Some(UnifiedValue::Float(b))) = (left, now) {
+        return *a as f32 == *b as f32;
+    }
+    Diff { section: section.into(), key: key.into(), before: left.cloned(), after: now.cloned() }.words().is_none()
+}
+
 /// Takes back the last change made here. A key that F10 changed since stays as F10 left it.
 pub fn undo(home: &Home) -> Result<(), String> {
     let last: Undo = std::fs::read(undo_file(home)).ok().and_then(|b| serde_json::from_slice(&b).ok()).ok_or("settings_no_undo")?;
     let (before, after) = (parse(&last.before), parse(&last.after));
     edit(home, "undo", |doc| {
-        for (section, key) in &last.keys {
-            if doc.get(section, key) == after.get(section, key) {
+        let still: Vec<bool> = last.keys.iter().map(|(s, k)| still_says(s, k, after.get(s, k), doc.get(s, k))).collect();
+        // While the layout chosen here is the file's, its keys are those the engine wrote for it: one changed in F10
+        // makes the layout the player's own.
+        let layout = last.keys.iter().zip(&still).any(|((s, k), still)| *still && format!("{s}.{k}") == PRESET) && layout_of(&after) != "custom";
+        if layout {
+            forget_keys(doc);
+        }
+        for ((section, key), still) in last.keys.iter().zip(still) {
+            if still || (layout && section == KEYS) {
                 put(doc, section, key, before.get(section, key));
             }
         }
@@ -598,6 +629,61 @@ pub struct Change {
     pub value: Option<String>,
 }
 
+/// What the engine takes from `[controls.bindings]` beside the keys: numbers and switches, which no layout replaces.
+const NOT_KEYS: [&str; 15] = [
+    "sensitivity", "mouse_sensitivity", "invert_y", "inverty", "wheel_invert", "vehicle_auto_center", "keyboard_driving", "enabled", "shift_sprint_toggle",
+    "lmb_melee", "ads_sensitivity", "walk_scale", "flight_mouse", "stick_drag_range", "partial_trigger_level",
+];
+
+fn keys_in(doc: &UnifiedDoc) -> Vec<(String, UnifiedValue)> {
+    doc.section(KEYS).filter(|(k, _)| !NOT_KEYS.iter().any(|n| k.eq_ignore_ascii_case(n))).map(|(k, v)| (k.to_string(), v.clone())).collect()
+}
+
+/// Takes out the keys F10 saved: they win over the layout.
+pub fn forget_keys(doc: &mut UnifiedDoc) {
+    for (k, _) in keys_in(doc) {
+        doc.remove(KEYS, &k);
+    }
+}
+
+/// The word of the layout the file names.
+fn layout_of(doc: &UnifiedDoc) -> String {
+    find(PRESET).map(|def| def.read(doc)).unwrap_or_default()
+}
+
+/// Whether the keys of the file can be the engine's own: it writes the whole set of these layouts with any change of
+/// the controls.
+fn has_its_set(doc: &UnifiedDoc) -> bool {
+    matches!(layout_of(doc).as_str(), "classic" | "vodka")
+}
+
+/// Keeps the player's keys that a change is about to take out or replace. The undo of the change is gone with the next
+/// one, and trying a layout is no reason to lose them.
+fn keep_own_keys(home: &Home, before: &UnifiedDoc, after: &UnifiedDoc) -> Result<(), String> {
+    let keys = keys_in(before);
+    if keys.is_empty() || keys == keys_in(after) || (has_its_set(before) && own_keys_file(home).is_file()) {
+        return Ok(());
+    }
+    let mut kept = UnifiedDoc::new();
+    for (k, v) in keys {
+        kept.set(KEYS, &k, v);
+    }
+    home::write_atomic(&own_keys_file(home), kept.to_toml().as_bytes())
+}
+
+/// Puts the kept keys back when the player goes from another layout to their own. Keys that are there and may be
+/// theirs stay.
+fn own_keys_back(home: &Home, doc: &mut UnifiedDoc) {
+    let kept = load(&own_keys_file(home)).map(|kept| keys_in(&kept)).unwrap_or_default();
+    if layout_of(doc) == "custom" || kept.is_empty() || !(has_its_set(doc) || keys_in(doc).is_empty()) {
+        return;
+    }
+    forget_keys(doc);
+    for (k, v) in kept {
+        doc.set(KEYS, &k, v);
+    }
+}
+
 pub fn change(home: &Home, changes: &[Change]) -> Result<(), String> {
     if let [Change { id, value: Some(name) }] = changes {
         if id == "meta.profile" && builtin(name).is_some() {
@@ -618,9 +704,15 @@ pub fn change(home: &Home, changes: &[Change]) -> Result<(), String> {
         for c in ordered {
             let def = find(&c.id).ok_or_else(|| format!("settings_unknown:{}", c.id))?;
             leaves_preset |= def.quality();
+            if c.id == PRESET && c.value.as_deref() == Some("custom") {
+                own_keys_back(home, doc);
+            }
             match &c.value {
                 Some(text) => def.set(doc, text)?,
                 None => drop(doc.remove(def.section(), def.key())),
+            }
+            if c.id == PRESET && c.value.as_deref() != Some("custom") {
+                forget_keys(doc);
             }
         }
         raw_reflections(doc, changes)?;
@@ -647,7 +739,8 @@ fn raw_reflections(doc: &mut UnifiedDoc, changes: &[Change]) -> Result<(), Strin
     Ok(())
 }
 
-/// Options back to their default: the ones given, or every one the window lists.
+/// Options back to their default: the ones given, or every one the window lists or an earlier one listed, with what F10
+/// or a code changed of the title ([`TITLE`]).
 pub fn reset(home: &Home, ids: &[String], every: bool) -> Result<(), String> {
     let mut defs = Vec::new();
     for id in ids {
@@ -655,11 +748,18 @@ pub fn reset(home: &Home, ids: &[String], every: bool) -> Result<(), String> {
     }
     if every {
         keep_copy(home);
-        defs = shown().collect();
+        defs = all().filter(|d| !LEFT_OUT.contains(&d.id().as_str())).collect();
     }
     edit(home, "reset", |doc| {
         for def in &defs {
             doc.remove(def.section(), def.key());
+        }
+        let of_the_title: Vec<String> = doc.section(TITLE).filter(|_| every).map(|(key, _)| key.to_owned()).collect();
+        for key in of_the_title {
+            doc.remove(TITLE, &key);
+        }
+        if defs.iter().any(|d| (d.section(), d.key()) == ("controls", "preset")) {
+            forget_keys(doc);
         }
         Ok(())
     })
@@ -729,6 +829,8 @@ pub struct Row {
     pub overridden_by: Option<String>,
     /// Why it does nothing on this card ([`fit::on_card`]).
     pub no_use: &'static str,
+    /// The engine may leave it off for want of the card's memory ([`fit::short_of_memory`]).
+    pub short_of_memory: bool,
     /// The option, and its word, that keeps it from doing anything now ([`fit::idle`]).
     pub idle: Option<(String, String)>,
     /// The variable that takes the option's own words for one start: what a benchmark compares it with.
@@ -746,7 +848,7 @@ fn row(def: Def, doc: &UnifiedDoc, pc: &Pc) -> Row {
         Def::Raw(d) => Kind::Enum(d.choices),
     };
     let (mut min, mut max, mut step, mut unit) = (None, None, None, "");
-    let (kind, choices) = match kind {
+    let (kind, mut choices) = match kind {
         Kind::Bool => switch(),
         Kind::Enum(c) => ("choice", texts(c)),
         Kind::FloatStep { values } => ("choice", values.iter().map(f64::to_string).collect()),
@@ -784,6 +886,8 @@ fn row(def: Def, doc: &UnifiedDoc, pc: &Pc) -> Row {
     // A picture mode counts only while every option of its set still has its word.
     let word = if def.is_picture_mode() { word.map(|_| def.read(doc)).filter(|w| w != def.default()) } else { word };
     let refused = held.filter(|v| def.word(v).is_none());
+    // A word that is not offered stays a choice while the file has it.
+    choices.retain(|w| offered::word(def.section(), def.key(), w) || word.as_ref() == Some(w));
     Row {
         id: def.id(),
         section: def.section(),
@@ -818,6 +922,7 @@ fn row(def: Def, doc: &UnifiedDoc, pc: &Pc) -> Row {
         launcher_only: matches!(def, Def::Main(d) if d.surface == Surface::LauncherOnly),
         overridden_by: variables(def).into_iter().find(|v| override_of(doc, v).is_some()).map(str::to_string),
         no_use: fit::on_card(&def.id(), pc),
+        short_of_memory: fit::short_of_memory(&def.id(), pc, doc),
         idle: fit::idle(&def.id(), doc),
         variable: if let Def::Own(d) = def { d.env.filter(|e| e.starts_with("SUSPECT_")) } else { None },
     }
@@ -858,6 +963,8 @@ pub struct PresetRow {
     pub kind: &'static str,
     /// How many options it sets.
     pub options: usize,
+    /// It turns something on that the engine may leave off for want of the card's memory ([`fit::short_of_memory`]).
+    pub short_of_memory: bool,
 }
 
 #[derive(Serialize, Debug)]
@@ -891,8 +998,12 @@ pub struct View {
     pub pipeline: Vec<Feature>,
     /// What was brought over from the settings of earlier engines, the first time.
     pub brought: Option<crate::carry::Report>,
+    /// The keys of 1.x, if their file is there.
+    pub old_keys: Option<crate::old_keys::State>,
     /// The screens `display.monitor` can name.
     pub monitors: Vec<fit::Monitor>,
+    /// What each picture mode does with the output's size.
+    pub picture_sizes: Vec<picture::ModeSize>,
 }
 
 pub fn view(home: &Home, doc: &UnifiedDoc, pipeline: &EffectivePipeline, pc: &Pc) -> View {
@@ -904,12 +1015,14 @@ pub fn view(home: &Home, doc: &UnifiedDoc, pipeline: &EffectivePipeline, pc: &Pc
         rows: rows(doc, pc),
         variables: doc.section(OVERRIDES).map(|(k, v)| (k.to_string(), v.scalar_text().unwrap_or_default())).collect(),
         preset: if active == "Custom" { "custom".into() } else { active.into() },
-        presets: list_presets(home),
+        presets: list_presets(home, pc, doc),
         outside: outside(home, doc),
         undo: undo.map(|u| (u.what, u.keys.iter().map(|(s, k)| format!("{s}.{k}")).collect())),
         pipeline: features(pipeline),
         brought: crate::carry::report(home),
+        old_keys: crate::old_keys::state(home),
         monitors: fit::monitors(),
+        picture_sizes: picture::sizes(doc),
     }
 }
 
@@ -973,9 +1086,16 @@ fn saved_presets(home: &Home) -> Vec<(PathBuf, String, Preset)> {
     out
 }
 
-fn list_presets(home: &Home) -> Vec<PresetRow> {
-    let engines = presets::BUILTIN_PRESETS.iter().map(|p| PresetRow { name: p.name.clone(), kind: "builtin", options: options_of(p) });
-    engines.chain(saved_presets(home).into_iter().map(|(_, name, p)| PresetRow { name, kind: "own", options: options_of(&p) })).collect()
+fn list_presets(home: &Home, pc: &Pc, doc: &UnifiedDoc) -> Vec<PresetRow> {
+    let short = |p: &Preset| {
+        // As the options would stay after it.
+        let mut after = doc.clone();
+        presets::apply_preset(&mut after, p);
+        all().any(|d| p.settings.get(d.section(), d.key()) == Some(&UnifiedValue::Bool(true)) && fit::short_of_memory(&d.id(), pc, &after))
+    };
+    let row = |name: String, kind: &'static str, p: &Preset| PresetRow { name, kind, options: options_of(p), short_of_memory: short(p) };
+    let engines = presets::BUILTIN_PRESETS.iter().map(|p| row(p.name.clone(), "builtin", p));
+    engines.chain(saved_presets(home).into_iter().map(|(_, name, p)| row(name, "own", &p))).collect()
 }
 
 /// Puts a preset over the options: one of the engine's resets every graphics option it does not set, one of
@@ -1045,7 +1165,7 @@ fn take(home: &Home, text: &str) -> Result<ImportedPreset, String> {
     let plain: String = named.chars().filter(|c| c.is_alphanumeric() || " -_.()".contains(*c)).take(60).collect();
     let plain = plain.trim().trim_matches('.').to_string();
     let plain = if plain.is_empty() { "Imported".to_string() } else { plain };
-    let taken: Vec<String> = list_presets(home).into_iter().map(|p| p.name.to_lowercase()).chain(["custom".into()]).collect();
+    let taken: Vec<String> = list_presets(home, &Pc::default(), &UnifiedDoc::new()).into_iter().map(|p| p.name.to_lowercase()).chain(["custom".into()]).collect();
     let name = std::iter::once(plain.clone()).chain((2..).map(|n| format!("{plain} ({n})"))).find(|n| !taken.contains(&n.to_lowercase())).unwrap_or(plain);
     let mut doc = preset.settings.clone();
     doc.set("meta", "name", name.as_str());
@@ -1072,25 +1192,37 @@ fn arch(a: crate::gpu::Arch) -> NvidiaArch {
     }
 }
 
+/// The folder of the openNR build in `root`, where that route is chosen and the build is there: the engine names it to
+/// its resolver as the DLSS 5 model's (`opennr_folder` of its `run.rs`).
+fn opennr_folder(root: &Path, doc: &UnifiedDoc) -> Option<PathBuf> {
+    let chosen = find("suspect.neural_rendering_route").is_some_and(|d| d.read(doc) == "opennr");
+    (chosen && crate::nvfiles::open_model(root)).then(|| root.join(crate::nvfiles::OPENNR_FOLDER))
+}
+
 /// What the engine in `root` would make of the file's choices here, by its own resolver. `unlocker`: a start
 /// puts the player's MFG Unlocker beside it.
-pub fn effective(root: &Path, doc: &UnifiedDoc, pc: &crate::gpu::Pc, unlocker: bool) -> EffectivePipeline {
+pub fn effective(root: &Path, doc: &UnifiedDoc, pc: &Pc, unlocker: bool) -> EffectivePipeline {
+    let caps = caps(root, doc, pc, unlocker, pc.card.as_ref());
+    pipeline::resolve_pipeline(&pipeline::resolve_pipeline_intent(doc, |name| override_of(doc, name)), &caps)
+}
+
+/// What this PC can do with `card`, as the engine's resolver asks for it.
+fn caps(root: &Path, doc: &UnifiedDoc, pc: &Pc, unlocker: bool, card: Option<&crate::gpu::Card>) -> SystemCaps {
     let dir = |name: &str| override_of(doc, name).filter(|v| !v.trim().is_empty()).map(|v| root.join(v.trim()));
-    let nr = dir("SUSPECT_DLSS_NR_PATH").or_else(|| dir("SUSPECT_DLSS_NR_DIR"));
+    let nr = dir("SUSPECT_DLSS_NR_PATH").or_else(|| dir("SUSPECT_DLSS_NR_DIR")).or_else(|| opennr_folder(root, doc));
     let mut dlls = pipeline::probe_install_dlls_with_overrides(root, dir("SUSPECT_STREAMLINE_DIR").as_deref(), dir("SUSPECT_DLSS_PATH").as_deref(), nr.as_deref());
     dlls.has_external_mfg_dll |= unlocker;
-    let caps = pipeline::normalize_caps(&RawHardwareProbe {
-        vendor_id: pc.card.as_ref().map(|c| c.vendor),
-        nvidia_arch: pc.card.as_ref().filter(|c| c.vendor == crate::gpu::NVIDIA).map(|c| arch(c.arch)),
-        vram_mib: pc.card.as_ref().map_or(0, |c| c.vram_mb as u32),
+    pipeline::normalize_caps(&RawHardwareProbe {
+        vendor_id: card.map(|c| c.vendor),
+        nvidia_arch: card.filter(|c| c.vendor == crate::gpu::NVIDIA).map(|c| arch(c.arch)),
+        vram_mib: card.map_or(0, |c| c.vram_mb as u32),
         hags_registry_value: pc.hags,
         is_windows_11_or_newer: pc.windows.split('.').next().and_then(|b| b.parse::<u32>().ok()).is_some_and(|b| b >= 22_000),
         dlls,
         hdr_capable: None,
         vrr_capable: None,
         refresh_hz: (pc.refresh > 0).then_some(pc.refresh),
-    });
-    pipeline::resolve_pipeline(&pipeline::resolve_pipeline_intent(doc, |name| override_of(doc, name)), &caps)
+    })
 }
 
 fn features(p: &EffectivePipeline) -> Vec<Feature> {
@@ -1147,7 +1279,7 @@ mod tests {
         let doc = UnifiedDoc::new();
         let rows: Vec<Row> = all().map(|d| row(d, &doc, &pc(Arch::Ampere))).collect();
         assert_eq!(rows.len(), REGISTRY.len() + OWN.len() + MORE.len() + RAW_BLOCK_REGISTRY.len());
-        assert_eq!(shown().count(), rows.len() - LEFT_OUT.len(), "each one left out is an option");
+        assert_eq!(shown().count(), rows.len() - LEFT_OUT.len() - offered::OPTIONS.len(), "each one left out is an option");
         let mut ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
         ids.sort_unstable();
         ids.dedup();
@@ -1169,6 +1301,32 @@ mod tests {
         assert_eq!((of("meta.console").group, of("meta.console").launcher_only), ("before_start", true));
         assert_eq!((of("suspect.monitor").group, of("suspect.monitor").when), ("monitor", "live"));
         assert_eq!((of("raw_block.tree_quality").tier, of("raw_block.tree_quality").default), ("raw", ""));
+    }
+
+    /// What changes nothing in the engine is not there to be chosen; a file that has it keeps it until everything goes
+    /// back to its default.
+    #[test]
+    fn what_changes_nothing_is_not_offered_and_stays_in_the_file() {
+        let s = Scratch::new("settings-offered");
+        let home = &s.0;
+        std::fs::create_dir_all(home.data()).unwrap();
+        std::fs::write(path(home), "[graphics]\nshader_replace = \"on\"\nui_half = \"off\"\nupscaler = \"dittosr\"\n[display]\nwindow_mode = \"fullscreen\"\n").unwrap();
+        let has = |v: &View, id: &str, word: &str| v.rows.iter().find(|r| r.id == id).unwrap().choices.iter().any(|w| w == word);
+        let v = seen_now(home);
+        for (section, key) in offered::OPTIONS {
+            assert!(!v.rows.iter().any(|r| r.id == format!("{section}.{key}")), "{section}.{key}");
+        }
+        assert!(has(&v, "graphics.upscaler", "dittosr") && has(&v, "display.window_mode", "fullscreen"), "the file has them");
+        assert!(!has(&v, "meta.profile", "low-end") && !has(&v, "suspect.native_throw_key", "Mouse2") && !has(&v, "suspect.native_vehicle_aim_key", "Ctrl"));
+        change(home, &[to("graphics.upscaler", "fsr"), to("display.window_mode", "borderless")]).unwrap();
+        let v = seen_now(home);
+        assert!(!has(&v, "graphics.upscaler", "dittosr") && !has(&v, "display.window_mode", "fullscreen"));
+        assert_eq!((word(home, "graphics.shader_replace"), word(home, "graphics.ui_half")), ("on".into(), "off".into()), "another option written leaves them");
+        reset(home, &[], true).unwrap();
+        assert!(offered::OPTIONS.iter().all(|(section, key)| now(home).get(section, key).is_none()));
+        // A new file does not come to have them.
+        change(home, &[to("graphics.vignette", "off")]).unwrap();
+        assert!(offered::OPTIONS.iter().all(|(section, key)| now(home).get(section, key).is_none()));
     }
 
     #[test]
@@ -1196,6 +1354,168 @@ mod tests {
         assert_eq!((word(home, "raw_block.tree_quality"), word(home, "suspect.crowd_density")), ("ultra".into(), "50%".into()));
     }
 
+    /// What F10 and a code change of the title has no row in the window: only "everything" takes it out, and its undo
+    /// brings it back.
+    #[test]
+    fn everything_back_is_of_the_options_of_the_title_too() {
+        let s = Scratch::new("settings-title");
+        let home = &s.0;
+        std::fs::create_dir_all(home.data()).unwrap();
+        std::fs::write(path(home), "[graphics]\nupscaler = \"fsr\"\n[graphics.game]\nhud_scale = \"125%\"\nrr_preset = \"e\"\n").unwrap();
+        let title = |home: &Home| now(home).section(TITLE).map(|(key, value)| format!("{key}={}", value.scalar_text().unwrap_or_default())).collect::<Vec<_>>();
+        let had = title(home);
+        assert_eq!(had.len(), 2);
+        reset(home, &["graphics.upscaler".into()], false).unwrap();
+        assert_eq!(title(home), had, "one option alone");
+        reset(home, &[], true).unwrap();
+        assert_eq!(title(home), [""; 0]);
+        undo(home).unwrap();
+        assert_eq!(title(home), had);
+    }
+
+    /// The keys F10 saved win over the layout: choosing one here, or going back to the default, takes them out.
+    #[test]
+    fn a_layout_takes_out_the_keys_of_f10() {
+        let s = Scratch::new("settings-keys");
+        let home = &s.0;
+        let write = || {
+            std::fs::create_dir_all(path(home).parent().unwrap()).unwrap();
+            std::fs::write(path(home), "[controls]\npreset = \"custom\"\nbindings_rev = 2\n[controls.bindings]\njump = \"J\"\nY = \"G\"\nstick_drag_range = \"300\"\n").unwrap();
+        };
+        let left = || now(home).section(KEYS).map(|(k, _)| k.to_string()).collect::<Vec<_>>();
+        write();
+        change(home, &[to(PRESET, "classic")]).unwrap();
+        assert_eq!((word(home, PRESET), left()), ("classic".into(), vec!["stick_drag_range".to_string()]));
+        undo(home).unwrap();
+        assert_eq!((word(home, PRESET), left().len()), ("custom".into(), 3), "undo brings the keys back");
+        change(home, &[to(PRESET, "custom")]).unwrap();
+        assert_eq!(left().len(), 3, "the player's own keys are what custom means");
+        // The window says the default by taking the option out.
+        change(home, &[Change { id: PRESET.into(), value: None }]).unwrap();
+        assert_eq!((word(home, PRESET), left().len()), ("default".into(), 1));
+        write();
+        reset(home, &[PRESET.into()], false).unwrap();
+        assert_eq!(left().len(), 1);
+        write();
+        reset(home, &["controls.keyboard_driving".into()], false).unwrap();
+        change(home, &[to("controls.keyboard_driving", "on")]).unwrap();
+        assert_eq!(left().len(), 3, "other options leave the keys alone");
+        reset(home, &[], true).unwrap();
+        assert_eq!(left().len(), 1, "and all of them take the keys along");
+        // What stays is what the engine reads there and is no key.
+        let engine = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine/crates/suspect-hle/src/modules/gameinput/mouse.rs");
+        let engine = std::fs::read_to_string(engine).unwrap();
+        assert!(NOT_KEYS.iter().all(|n| engine.contains(&format!("\"{n}\""))));
+    }
+
+    /// `[controls]` as the engine leaves it: any change of the controls there writes all of it (`mutate_and_save`).
+    fn the_game_saves(home: &Home, preset: &str, keys: &[(&str, &str)]) {
+        std::fs::create_dir_all(home.data()).unwrap();
+        let mut doc = now(home);
+        let sens = if let Some(UnifiedValue::Float(v)) = doc.get("controls", "sensitivity") { *v as f32 } else { 1.0 };
+        doc.set("controls", "sensitivity", UnifiedValue::Float(f64::from(sens)));
+        for key in ["keyboard_driving", "invert_y", "wheel_invert"] {
+            let on = doc.get("controls", key).and_then(UnifiedValue::as_bool).unwrap_or(false);
+            doc.set("controls", key, UnifiedValue::Bool(on));
+        }
+        doc.set("controls", "kbm_enabled", UnifiedValue::Bool(true));
+        doc.set("controls", "preset", preset);
+        doc.set("controls", "bindings_rev", UnifiedValue::Int(2));
+        let old: Vec<String> = doc.section(KEYS).map(|(k, _)| k.to_string()).collect();
+        for k in &old {
+            doc.remove(KEYS, k);
+        }
+        for (k, v) in keys {
+            doc.set(KEYS, k, *v);
+        }
+        save_atomic(path(home), &doc).unwrap();
+    }
+    fn keys_now(home: &Home) -> Vec<(String, String)> {
+        now(home).section(KEYS).map(|(k, v)| (k.to_string(), v.scalar_text().unwrap())).collect()
+    }
+    fn named(keys: &[(&str, &str)]) -> Vec<(String, String)> {
+        keys.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    }
+    const MINE: &[(&str, &str)] = &[("jump", "J"), ("reload", "T")];
+    const CLASSIC: &[(&str, &str)] = &[("jump", "R, MOUSE3, B"), ("reload", "CTRL"), ("sprint", "SPACE")];
+
+    /// Trying another layout is no reason to lose the keys made in F10: "your own" is still theirs.
+    #[test]
+    fn the_players_own_keys_come_back_with_their_layout() {
+        let s = Scratch::new("settings-own-keys");
+        let home = &s.0;
+        let away = |id: &str, word: Option<&str>| Change { id: id.into(), value: word.map(Into::into) };
+        for (word, set) in [(Some("classic"), CLASSIC), (Some("vodka"), CLASSIC), (Some("default"), &[]), (None, &[])] {
+            for played in [false, true] {
+                the_game_saves(home, "custom", MINE);
+                change(home, &[away(PRESET, word)]).unwrap();
+                assert!(keys_now(home).is_empty());
+                if played {
+                    the_game_saves(home, word.unwrap_or("default"), set);
+                }
+                // The one step back is taken by another change.
+                change(home, &[to("graphics.vignette", if played { "off" } else { "on" }), to("display.vsync", if played { "on" } else { "off" })]).unwrap();
+                change(home, &[to(PRESET, "custom")]).unwrap();
+                assert_eq!((word_of(home), keys_now(home)), ("custom".into(), named(MINE)), "{word:?} {played}");
+            }
+        }
+        // Through two layouts, by the button and by all of them at once.
+        change(home, &[to(PRESET, "classic")]).unwrap();
+        the_game_saves(home, "classic", CLASSIC);
+        change(home, &[to(PRESET, "vodka")]).unwrap();
+        change(home, &[to(PRESET, "custom")]).unwrap();
+        assert_eq!(keys_now(home), named(MINE));
+        reset(home, &[PRESET.into()], false).unwrap();
+        change(home, &[to(PRESET, "custom")]).unwrap();
+        assert_eq!(keys_now(home), named(MINE));
+        reset(home, &[], true).unwrap();
+        change(home, &[to(PRESET, "custom")]).unwrap();
+        assert_eq!(keys_now(home), named(MINE));
+        // The last ones made are those that come back, and keys that are there are not replaced.
+        the_game_saves(home, "custom", &[("jump", "K")]);
+        change(home, &[to(PRESET, "classic")]).unwrap();
+        change(home, &[to(PRESET, "custom")]).unwrap();
+        assert_eq!(keys_now(home), named(&[("jump", "K")]));
+        the_game_saves(home, "default", MINE);
+        change(home, &[to(PRESET, "custom")]).unwrap();
+        assert_eq!(keys_now(home), named(MINE));
+    }
+    fn word_of(home: &Home) -> String {
+        word(home, PRESET)
+    }
+
+    /// The engine writes the whole layout with any change of the controls, a sensitivity key among them: that is not the
+    /// player changing keys after the change here.
+    #[test]
+    fn an_undo_brings_the_keys_back_after_the_game_saved_its_controls() {
+        let s = Scratch::new("settings-undo-keys");
+        let home = &s.0;
+        the_game_saves(home, "custom", MINE);
+        change(home, &[to(PRESET, "classic")]).unwrap();
+        the_game_saves(home, "classic", CLASSIC);
+        undo(home).unwrap();
+        assert_eq!((word_of(home), keys_now(home)), ("custom".into(), named(MINE)));
+        // The button leaves no layout in the file, and the engine writes the name of the standard one.
+        reset(home, &[PRESET.into()], false).unwrap();
+        the_game_saves(home, "default", &[]);
+        undo(home).unwrap();
+        assert_eq!((word_of(home), keys_now(home)), ("custom".into(), named(MINE)));
+        // A key changed there afterwards is a choice.
+        change(home, &[to(PRESET, "classic")]).unwrap();
+        the_game_saves(home, "custom", &[("jump", "K"), ("reload", "CTRL")]);
+        undo(home).unwrap();
+        assert_eq!((word_of(home), keys_now(home)), ("custom".into(), named(&[("jump", "K"), ("reload", "CTRL")])));
+        // Those of 1.x go back with their options, whose number the engine keeps in 32 bits.
+        the_game_saves(home, "custom", MINE);
+        std::fs::write(home.data().join("bindings.ini"), "A = LAlt\nX = Space\nAimSensitivity = 0.0022\n").unwrap();
+        crate::old_keys::bring(home, crate::old_keys::Pad::Classic).unwrap();
+        let brought = keys_now(home);
+        let brought: Vec<(&str, &str)> = brought.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        the_game_saves(home, "custom", &brought);
+        assert!(matches!(now(home).get("controls", "sensitivity"), Some(UnifiedValue::Float(v)) if (v - 1.467).abs() < 1e-6));
+        undo(home).unwrap();
+        assert_eq!((keys_now(home), now(home).get("controls", "sensitivity").cloned()), (named(MINE), Some(UnifiedValue::Float(1.0))));
+    }
     /// The options of the achievements' notices are those the engine reads, with its words and defaults.
     #[test]
     fn the_notice_options_are_the_engines() {
@@ -1420,6 +1740,34 @@ mod tests {
         assert_eq!((word(home, "graphics.rt_ultra"), word(home, "graphics.ray_reconstruction")), ("max".into(), "off".into()), "said otherwise in the same change");
     }
 
+    /// The presets keep Beer RR on where the engine may leave it off, and say it before one is applied.
+    #[test]
+    fn a_preset_says_beforehand_what_the_cards_memory_may_not_do() {
+        let s = Scratch::new("presets-memory");
+        let flagged = |vram_mb: u64, text: &str| {
+            let doc = parse(text);
+            let mut pc = pc(Arch::Ampere);
+            pc.card.as_mut().unwrap().vram_mb = vram_mb;
+            let v = view(&s.0, &doc, &effective(Path::new("nowhere"), &doc, &pc, false), &pc);
+            let rows: Vec<String> = v.rows.into_iter().filter(|r| r.short_of_memory).map(|r| r.id).collect();
+            (v.presets.into_iter().filter(|p| p.short_of_memory).map(|p| p.name).collect::<Vec<_>>(), rows)
+        };
+        let beer = || vec!["ps5_pro".to_string(), "high_end_pc".into()];
+        let option = || vec!["graphics.rr_raw".to_string()];
+        assert_eq!(flagged(6018, ""), (beer(), option()));
+        let beside = suspect_settings_core::pipeline::RAW_BESIDE_SHARED_ON;
+        assert_eq!(flagged(8018, ""), if beside { (vec![], vec![]) } else { (beer(), option()) });
+        assert_eq!(flagged(16_303, ""), (vec![], vec![]));
+        // What the player set holds for a preset as it would stay after it: the variable and the card's budget do, the
+        // limit of the graphics options goes with the preset.
+        assert_eq!(flagged(6018, "[overrides]\nSUSPECT_ALIAS_SHARE = \"0\"\n"), (vec![], vec![]));
+        assert_eq!(flagged(16_303, "[graphics]\ncard_budget = 5000\n"), (beer(), option()));
+        assert_eq!(flagged(12_052, "[graphics]\nvram_limit = \"50\"\n"), (vec![], option()));
+        for name in ["ps5_pro", "high_end_pc"] {
+            assert_eq!(builtin(name).unwrap().settings.get("graphics", "rr_raw"), Some(&UnifiedValue::Bool(true)), "{name} keeps it on");
+        }
+    }
+
     #[test]
     fn a_preset_of_the_engine_owns_the_graphics_and_leaves_the_rest() {
         let s = Scratch::new("settings-preset");
@@ -1492,5 +1840,25 @@ mod tests {
         assert_eq!((of("frame_generation").state, of("frame_generation").gives.as_str()), ("adjusted", "fsr 2x"), "an RTX 30 without the unlocker");
         set_variable(home, "SUSPECT_UPSCALER", Some("fsr")).unwrap();
         assert_eq!(seen_now(home).pipeline[0].state, "override");
+    }
+
+    /// RTX 20 to 40 have DLSS 5 through the openNR build alone: its folder counts as the model's where it is chosen.
+    #[test]
+    fn dlss_5_counts_the_opennr_build_where_it_is_chosen() {
+        let s = Scratch::new("settings-opennr");
+        let root = s.0.root.join("engine");
+        std::fs::create_dir_all(root.join("dlss")).unwrap();
+        std::fs::write(root.join("dlss").join("nvngx_dlss.dll"), "x").unwrap();
+        let of = |text: &str| {
+            let given = effective(&root, &parse(&format!("[graphics]\ndlss_nr = true\n{text}")), &pc(Arch::Ampere), false);
+            (matches!(given.dlss5_nr.status, FeatureStatus::Blocked { .. }), given.dlss5_nr.effective)
+        };
+        let chosen = "[suspect]\nneural_rendering_route = \"opennr\"\n";
+        assert!(of(chosen).0, "without the file");
+        std::fs::create_dir_all(root.join(crate::nvfiles::OPENNR_FOLDER)).unwrap();
+        std::fs::write(root.join(crate::nvfiles::OPENNR_FOLDER).join(crate::nvfiles::NEURAL_MODEL), "x").unwrap();
+        assert!(of("").0, "NVIDIA's own, for RTX 50");
+        assert_eq!(of(chosen), (false, "fp16".into()));
+        assert!(of(&format!("{chosen}[overrides]\nSUSPECT_DLSS_NR_DIR = \"elsewhere\"\n")).0, "the player's own folder goes first");
     }
 }

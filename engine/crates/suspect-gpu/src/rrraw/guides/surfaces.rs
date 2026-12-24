@@ -34,17 +34,17 @@ pub(crate) const GLASS_OWNERS: Slot = (1, 40);
 pub(crate) const BIAS_BYTES: usize = water::BIAS_AT as usize + 4;
 
 const FRAMES_KEPT: usize = 8;
-const SURFACE_FORMATS: &[DXGI_FORMAT] =
+pub(in crate::rrraw) const SURFACE_FORMATS: &[DXGI_FORMAT] =
     &[DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R8G8B8A8_TYPELESS];
-const DEPTH_FORMATS: &[DXGI_FORMAT] = &[
+pub(in crate::rrraw) const DEPTH_FORMATS: &[DXGI_FORMAT] = &[
     DXGI_FORMAT_R32_FLOAT,
     DXGI_FORMAT_R32_TYPELESS,
     DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS,
     DXGI_FORMAT_R32G8X24_TYPELESS,
 ];
-const RAY_FORMATS: &[DXGI_FORMAT] = &[DXGI_FORMAT_R16G16_FLOAT];
-const OWNER_FORMATS: &[DXGI_FORMAT] = &[DXGI_FORMAT_R32_UINT, DXGI_FORMAT_R32_TYPELESS];
-const LAYER_FORMATS: &[DXGI_FORMAT] = &[DXGI_FORMAT_R32G32_UINT, DXGI_FORMAT_R32G32_TYPELESS];
+pub(in crate::rrraw) const RAY_FORMATS: &[DXGI_FORMAT] = &[DXGI_FORMAT_R16G16_FLOAT];
+pub(in crate::rrraw) const OWNER_FORMATS: &[DXGI_FORMAT] = &[DXGI_FORMAT_R32_UINT, DXGI_FORMAT_R32_TYPELESS];
+pub(in crate::rrraw) const LAYER_FORMATS: &[DXGI_FORMAT] = &[DXGI_FORMAT_R32G32_UINT, DXGI_FORMAT_R32G32_TYPELESS];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum GuidePolicy {
@@ -291,6 +291,8 @@ fn held(layout: u32, usage: Use) -> bool {
     }
 }
 
+const NO_LAYOUT: &str = "a raw reflection surface has no defined layout";
+
 pub(crate) fn plan_access(subjects: &[Facts<'_>]) -> Result<Vec<Step>, &'static str> {
     let mut steps = Vec::new();
     for (subject, facts) in subjects.iter().enumerate() {
@@ -309,7 +311,7 @@ pub(crate) fn plan_access(subjects: &[Facts<'_>]) -> Result<Vec<Step>, &'static 
         }
         let before = match facts.layout {
             None | Some(barriers::LAYOUT_UNDEFINED) => {
-                return Err("a raw reflection surface has no defined layout");
+                return Err(NO_LAYOUT);
             }
             Some(layout) => layout,
         };
@@ -380,6 +382,9 @@ fn planned(
     list: &HostList,
     requests: &[Request<'_>],
 ) -> Result<Vec<[barriers::Texture; 2]>, &'static str> {
+    if crate::rrraw::own::learning() {
+        requests.iter().for_each(|request| crate::rrraw::own::note(&request.view.copy));
+    }
     for request in requests {
         crate::rrraw::require_own(&request.view.copy)?;
     }
@@ -529,8 +534,14 @@ pub(crate) fn submitted<T>(key: FrameKey, layouts: Arc<PrefixLayouts>, run: impl
 
 pub(crate) fn prefix_views(frame: FrameKey) -> PrefixLayouts {
     let frames = frames();
-    let Some((_, held)) = frames.iter().find(|(key, _)| *key == frame) else { return Vec::new() };
-    held.views().into_iter().filter(|view| !view.copy.pooled()).map(|view| (view.copy.clone(), None)).collect()
+    [Some(frame), frame.before()]
+        .into_iter()
+        .flatten()
+        .filter_map(|of| frames.iter().find(|(key, _)| *key == of))
+        .flat_map(|(_, held)| held.views())
+        .filter(|view| !view.copy.pooled())
+        .map(|view| (view.copy.clone(), None))
+        .collect()
 }
 
 pub(crate) fn translating<T>(
@@ -558,6 +569,16 @@ impl FrameKey {
         match self {
             Self::Boot { generation, .. } => generation == state::boot_generation(),
             Self::Legacy(_) => true,
+        }
+    }
+
+    /// The frame just before. The number can change between the recording (or, with `SUSPECT_DEFER_LISTS`, the
+    /// submission) of a frame's water and glass passes and that of its evaluate. Where it does so at every frame, each
+    /// evaluate finds nothing and each capture goes unused: `ring_miss` in the log grows with the presents.
+    fn before(self) -> Option<Self> {
+        match self {
+            Self::Boot { generation, sequence } => Some(Self::Boot { generation, sequence: sequence.checked_sub(1)? }),
+            Self::Legacy(_) => None,
         }
     }
 }
@@ -608,6 +629,23 @@ impl Held {
             GLASS_SUPERSEDED.fetch_add(u64::from(self.glass.is_some()), Relaxed);
             self.glass = later.glass;
         }
+    }
+
+    /// Takes from `before` what was not seen here; whether a layer came of it.
+    fn fill_from(&mut self, before: &mut Self) -> bool {
+        let had = (self.water.is_some(), self.glass.is_some());
+        if !self.water_seen {
+            self.water_seen = before.water_seen;
+            self.water = before.water.take();
+        }
+        if !self.water_owners_seen {
+            self.water_owners_seen = before.water_owners_seen;
+            self.water_owners = before.water_owners.take();
+        }
+        if self.glass.is_none() {
+            self.glass = before.glass.take();
+        }
+        had != (self.water.is_some(), self.glass.is_some())
     }
 
     fn is_empty(&self) -> bool {
@@ -751,7 +789,10 @@ pub(crate) fn take(frame: FrameKey) -> Held {
 }
 
 /// A Beer evaluate consumes only the submitted app frame (or earlier passes of
-/// its own list). Captures after this evaluate cannot be charged to it.
+/// its own list). Captures after this evaluate cannot be charged to it. A layer
+/// the frame has no capture of comes from the frame just before, if no evaluate
+/// used it ([`FrameKey::before`]); what is left of that frame is dropped, so
+/// that no later evaluate goes back to it.
 pub(crate) fn take_for_eval(frame: FrameKey) -> Held {
     if matches!(frame, FrameKey::Legacy(_)) {
         return take(frame);
@@ -760,12 +801,20 @@ pub(crate) fn take_for_eval(frame: FrameKey) -> Held {
         RING_MISS.fetch_add(1, Relaxed);
         return Held::default();
     }
-    let mut held = lookup_frame(&mut frames(), frame, true);
+    let (mut held, mut before) = {
+        let mut frames = frames();
+        let held = lookup_frame(&mut frames, frame, true);
+        (held, frame.before().map(|before| lookup_frame(&mut frames, before, true)).unwrap_or_default())
+    };
     LOCAL.with(|local| {
         if let Some(local) = local.borrow().as_ref() {
             held.merge(std::mem::take(&mut *local.lock().unwrap_or_else(|e| e.into_inner())));
         }
     });
+    if held.fill_from(&mut before) {
+        FRAME_BEFORE.fetch_add(1, Relaxed);
+    }
+    before.note_unused();
     if held.is_empty() {
         RING_MISS.fetch_add(1, Relaxed);
     }
@@ -802,6 +851,11 @@ pub(crate) fn test_has_owners(key: FrameKey) -> bool {
     take(key).water_owners.is_some()
 }
 
+#[cfg(test)]
+pub(crate) fn test_eval_takes_owners(key: FrameKey) -> bool {
+    take_for_eval(key).water_owners.is_some()
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Counts {
     pub water_captured: u64,
@@ -818,6 +872,8 @@ pub(crate) struct Counts {
     pub water_superseded: u64,
     pub glass_superseded: u64,
     pub ring_miss: u64,
+    /// Evaluates that took a layer from the frame just before.
+    pub frame_before: u64,
     pub predicated_captures: u64,
 }
 
@@ -836,6 +892,7 @@ static GLASS_UNUSED: AtomicU64 = AtomicU64::new(0);
 static WATER_SUPERSEDED: AtomicU64 = AtomicU64::new(0);
 static GLASS_SUPERSEDED: AtomicU64 = AtomicU64::new(0);
 static RING_MISS: AtomicU64 = AtomicU64::new(0);
+static FRAME_BEFORE: AtomicU64 = AtomicU64::new(0);
 static PREDICATED_CAPTURES: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) fn counts() -> Counts {
@@ -854,6 +911,7 @@ pub(crate) fn counts() -> Counts {
         water_superseded: WATER_SUPERSEDED.load(Relaxed),
         glass_superseded: GLASS_SUPERSEDED.load(Relaxed),
         ring_miss: RING_MISS.load(Relaxed),
+        frame_before: FRAME_BEFORE.load(Relaxed),
         predicated_captures: PREDICATED_CAPTURES.load(Relaxed),
     }
 }
@@ -937,7 +995,7 @@ fn owners_of<'a>(
         .then_some(())
         .ok_or("the ray owners do not match the ray grid")
         .and_then(|_| check_texture(owners.resource(), grid, DXGI_FORMAT_R32_UINT))
-        .and_then(|_| plan_access(&[facts]).map(|_| ()));
+        .and_then(|_| check_read(list, request, NO_LAYOUT));
     if let Err(why) = validation {
         dropped(&OWNERS_DROPPED, "owners", why);
         return None;
@@ -945,9 +1003,10 @@ fn owners_of<'a>(
     Some(request)
 }
 
+/// One in shared memory has no layout to go by either: it is refused as what it is, which has it learnt.
 fn check_read(list: &HostList, request: Request<'_>, no_layout: &'static str) -> Result<(), &'static str> {
     plan_access(&[request.facts(list)]).map(|_| ()).map_err(|why| {
-        if why == "a raw reflection surface has no defined layout" { no_layout } else { why }
+        if why == NO_LAYOUT { crate::rrraw::require_own(&request.view.copy).err().unwrap_or(no_layout) } else { why }
     })
 }
 
@@ -1050,6 +1109,9 @@ impl Held {
             return Layers::none(list);
         }
         barriers::flush(list);
+        if crate::rrraw::own::learning() {
+            self.views().into_iter().for_each(|view| crate::rrraw::own::note(&view.copy));
+        }
         let mut requests = Vec::new();
         let water = self.water.as_ref().and_then(|noted| {
             let layer = water_layer(list, noted, self.water_owners.as_ref(), &scene);
@@ -1556,6 +1618,40 @@ mod tests {
         list.close();
     }
 
+    /// Beside a pool that shares: a layer's texture that was not kept out of it is learnt (`crate::rrraw::own`), with all
+    /// that the layers bind, and is not taken for one the title left without a layout.
+    #[test]
+    fn rrraw_surfaces_a_layer_in_shared_memory_is_refused_as_such_and_learnt() {
+        use crate::rrraw::{ArmReport, SHARED_BINDING, TitleMode, arm, own};
+        let name = concat!(module_path!(), "::rrraw_surfaces_a_layer_in_shared_memory_is_refused_as_such_and_learnt");
+        let env = [("SUSPECT_RR_RAW", Some("1")), ("SUSPECT_RR_RAW_SHARED_POOL", Some("1"))];
+        crate::cardmem::isolated_gpu_test_env(name, None, &env, || {
+            assert!(arm(ArmReport { sites: ArmReport::ALL_SITES, hooks: 0, title: TitleMode::Beer, reason: "ok" }));
+            let host = crate::host::host().unwrap();
+            let list = host.new_list().unwrap();
+            let mut f = Fixture::on_device(host.device.clone());
+            let mut stage = stage(&mut f, DXGI_FORMAT_R8G8B8A8_UNORM, [4, 2]);
+            let water = stage.held.water.as_mut().unwrap();
+            let texture = water.depth.resource().clone();
+            let of = |copy| TitleView::of_copy(Arc::new(copy), Kind::Shader);
+            let why = |view: &TitleView| check_read(&list, Request::read(view, DEPTH_FORMATS, [4, 2]), "no layout");
+
+            let undefined = of(HostTexture::new_for_test(texture.clone(), barriers::LAYOUT_UNDEFINED));
+            assert_eq!(why(&undefined), Err("no layout"));
+            assert!(!own::learning(), "its memory is its own");
+
+            water.depth = of(HostTexture::new_pooled_for_test(texture, SHADER_RESOURCE));
+            for shapes in [4, 6] {
+                let layers = stage.held.layers(&list, scene(&stage, GuidePolicy::Surfaces));
+                assert!(layers.water.is_none() && layers.glass.is_some());
+                assert!(own::learning());
+                assert_eq!(own::shapes_for_test(), shapes);
+            }
+            assert_eq!(why(&stage.held.water.as_ref().unwrap().depth), Err(SHARED_BINDING));
+            list.close();
+        });
+    }
+
     #[test]
     fn rrraw_surfaces_boot_sequence_records_the_captured_water_and_glass() {
         // The real chain reserves a slot in the process-wide stamp feedback ring.
@@ -1731,6 +1827,72 @@ mod tests {
             "glass runs after water on the same pixel"
         );
         frames().retain(|(frame, _)| *frame != key);
+    }
+
+    /// The frame's number can change between the recording (or the submission) of the water and glass passes and that of
+    /// the evaluate of the same frame. In the game, on 2026-12-23, some 1,200 evaluates found nothing in the last 50
+    /// seconds of a session while the captures of every frame went unused; the log does not say in which order they came.
+    #[test]
+    fn rrraw_surfaces_an_evaluate_takes_what_the_frame_just_before_left_and_only_once() {
+        let key = |sequence| FrameKey::Boot { generation: state::boot_generation(), sequence };
+        let picture = || TitleView::of_copy(test_owners_copy(), Kind::Shader);
+        let water = |at, surface: &TitleView| {
+            held_of(&mut frames(), key(at)).merge(Held {
+                water: Some(WaterPrepass { surface: surface.clone(), depth: picture(), hit: picture(), bias: Bias::Cpu(0.0) }),
+                water_seen: true,
+                ..Held::default()
+            });
+        };
+        let glass = |at, layer: &TitleView| {
+            held_of(&mut frames(), key(at)).merge(Held {
+                glass: Some(GlassResolve { layer: layer.clone(), distance: picture(), owners: None }),
+                ..Held::default()
+            });
+        };
+        let same = |a: &TitleView, b: &TitleView| Arc::ptr_eq(&a.copy, &b.copy);
+        let is_water = |held: &Held, of: &TitleView| held.water.as_ref().is_some_and(|water| same(&water.surface, of));
+        let is_glass = |held: &Held, of: &TitleView| held.glass.as_ref().is_some_and(|glass| same(&glass.layer, of));
+        let [one, two, three] = [picture(), picture(), picture()];
+
+        // Each evaluate one ahead of its frame's captures, frame after frame.
+        for (at, of) in [(80_000, &one), (80_001, &two), (80_002, &three)] {
+            water(at, of);
+            glass(at, of);
+            assert_eq!(prefix_views(key(at + 1)).len(), 5, "their layouts are asked for under the evaluate's number too");
+            let held = take_for_eval(key(at + 1));
+            assert!(is_water(&held, of) && is_glass(&held, of), "the evaluate uses its own frame's captures");
+            assert!(take_for_eval(key(at + 1)).is_empty(), "never one twice");
+        }
+
+        // Never an older one.
+        water(80_010, &one);
+        assert!(take_for_eval(key(80_012)).is_empty());
+
+        // The frame's own come first, and what it passed over is not gone back to.
+        water(80_020, &one);
+        glass(80_020, &one);
+        water(80_021, &two);
+        glass(80_021, &two);
+        let held = take_for_eval(key(80_021));
+        assert!(is_water(&held, &two) && is_glass(&held, &two));
+        assert!(take_for_eval(key(80_021)).is_empty());
+
+        // The number changed between the two passes: each layer from where it is.
+        water(80_030, &one);
+        glass(80_031, &two);
+        let held = take_for_eval(key(80_031));
+        assert!(is_water(&held, &one) && is_glass(&held, &two));
+
+        // Water refused in this frame stays refused.
+        water(80_040, &one);
+        held_of(&mut frames(), key(80_041)).merge(Held { water_seen: true, ..Held::default() });
+        assert!(take_for_eval(key(80_041)).water.is_none());
+
+        // Nor one of a generation that has ended.
+        let of_before = FrameKey::Boot { generation: state::boot_generation() + 1, sequence: 80_050 };
+        held_of(&mut frames(), of_before).water_owners_seen = true;
+        assert!(take_for_eval(key(80_051)).is_empty());
+        frames().retain(|(of, _)| !matches!(of, FrameKey::Boot { sequence: 80_000..=80_060, .. }));
     }
 
     #[test]

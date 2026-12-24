@@ -1,4 +1,4 @@
-use suspect_game::settings::When;
+use suspect_game::settings::{Target, When};
 use suspect_ingame_ui::settings::value;
 use suspect_ingame_ui::{BundleNotice, DisplayInfo, HostError, OverlayHost, SettingId, Settings, ToastKind, When as Takes};
 
@@ -397,7 +397,10 @@ pub(super) fn effective(o: &Opt) -> Option<&str> {
     }
     chosen(o)
         .or_else(|| o.title.and_then(|v| o.def.choices.iter().find(|c| c.value == v)).map(|c| c.text))
-        .or_else(|| o.def.target.layer_default())
+        .or_else(|| match o.def.target {
+            Target::HudPlacement if suspect_gpu::hud_layout::edges_by_default() => Some("screen edges"),
+            target => target.layer_default(),
+        })
 }
 
 pub(super) fn set_pick(s: &mut State, o: usize, text: Option<&str>) -> Result<Takes, HostError> {
@@ -1179,6 +1182,9 @@ pub(super) fn vignette_live() -> bool {
 fn kept_timing(id: SettingId, takes: Takes) -> Takes {
     if id == SettingId::Vignette && vignette_live() {
         Takes::Now
+    } else if id == SettingId::DlssPreset && !suspect_gpu::dlss::live() {
+        // As the upscaler and its mode (`Opt::when_for`): nothing takes it but the title's frame reset.
+        Takes::Start
     } else { takes }
 }
 
@@ -1212,6 +1218,7 @@ pub(super) fn timing_for(id: SettingId, v: u16) -> Takes {
     let told = match link(id) {
         Link::Opt { key, picks } => picks.get(choice).and_then(|text| picked(key, Some(*text).filter(|t| !t.is_empty()))),
         Link::Upscaler => UPSCALERS.get(choice).and_then(|text| picked(UPSCALER, Some(text))),
+        Link::RayReconstruction => rr_text(s, v).ok().flatten().and_then(|text| picked(UPSCALER, Some(text))),
         Link::Latency if v == FRAME_WARP_CHOICE || frame_warp_on(s) => Some(Takes::Start),
         Link::Latency => REFLEX_PICKS.get(choice).and_then(|text| picked(REFLEX, Some(text))),
         _ => None,

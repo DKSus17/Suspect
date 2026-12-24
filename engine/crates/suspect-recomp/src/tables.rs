@@ -919,6 +919,7 @@ mod tests {
                 }
             }
         };
+        let _guard = super::super::check::MISMATCH_TEST_LOCK.lock().unwrap();
         let site = super::super::check::GFX_FILL;
         let before = super::super::check::counts(site);
         assert_eq!(unsafe { check_fill(site, ctx, layout.as_ptr(), dst, 0, true, title(None)) }, None);

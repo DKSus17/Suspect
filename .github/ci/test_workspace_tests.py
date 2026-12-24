@@ -88,12 +88,12 @@ flag.touch()
             self.assertEqual(runner.run_tests(runner.CARGO, "fixture"), (124, []))
             self.assertEqual(run.call_count, 1)
 
-    def test_only_loader_runs_serially_and_both_suites_are_required(self):
+    def test_loader_and_gpu_run_serially_and_both_suites_are_required(self):
         with patch.object(engine_tests, "run_tests", side_effect=[(0, []), (0, [])]) as run:
             self.assertEqual(engine_tests.main(), 0)
             first, second = [call.args[0] for call in run.call_args_list]
-            self.assertEqual(first, runner.CARGO + ["-p", "suspect-loader", "--", "--test-threads=1"])
-            self.assertEqual(second, runner.CARGO + ["--workspace", "--exclude", "suspect-loader"])
+            self.assertEqual(first, runner.CARGO + ["-p", "suspect-loader", "-p", "suspect-gpu", "--", "--test-threads=1"])
+            self.assertEqual(second, runner.CARGO + ["--workspace", "--exclude", "suspect-loader", "--exclude", "suspect-gpu"])
             self.assertIn("--locked", runner.CARGO)
             self.assertIn("--no-fail-fast", runner.CARGO)
         for results, expected in (([(124, []), (101, LOG)], 124),

@@ -447,12 +447,17 @@ impl Mem for Journal {
     }
 }
 
+// Tests that deliberately record a mismatch share last_mismatch() across all sites.
+#[cfg(test)]
+pub(crate) static MISMATCH_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn equal_bytes_count_exact_and_a_flipped_byte_reports_its_offset() {
+        let _guard = MISMATCH_TEST_LOCK.lock().unwrap();
         let site = BUMP_FAST;
         let before = counts(site);
         let a = [7u8; 64];
@@ -469,6 +474,7 @@ mod tests {
 
     #[test]
     fn a_journal_holds_writes_back_and_reads_through_them() {
+        let _guard = MISMATCH_TEST_LOCK.lock().unwrap();
         let mut mem = [0u8; 32];
         let base = mem.as_mut_ptr() as usize;
         let mut j = Journal::new();
@@ -486,5 +492,6 @@ mod tests {
         assert_eq!(unsafe { j.verify(site, base) }, None);
         unsafe { *((base + 5) as *mut u8) = 0x12 };
         assert_eq!(unsafe { j.verify(site, base) }, Some(5));
+        assert_eq!(last_mismatch(), Some((site, 5)));
     }
 }

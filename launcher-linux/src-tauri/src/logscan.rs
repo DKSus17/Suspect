@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What a session's log says, read a line at a time after the game closes: the five-second frame
 //! lines, the card's memory against its budget, hitches, errors, and how a crash looks. Only what
-//! the engine wrote: nothing is estimated here.
+//! the engine wrote: nothing is estimated here. The engines up to 2.0.0-beta and the later ones say
+//! some things in other words: both are read.
 
 use serde::{Deserialize, Serialize};
 
@@ -78,6 +79,33 @@ fn before(text: &str, suffix: &str) -> Option<f64> {
     head[start..].parse().ok()
 }
 
+/// The reasons Direct3D gives for a lost device, which the later engines write as Windows' own text and the number.
+const LOST: [(&str, &str); 4] =
+    [("0x887A0005", "DXGI_ERROR_DEVICE_REMOVED"), ("0x887A0006", "DXGI_ERROR_DEVICE_HUNG"), ("0x887A0007", "DXGI_ERROR_DEVICE_RESET"), ("0x887A0020", "DXGI_ERROR_DRIVER_INTERNAL_ERROR")];
+
+/// The card's memory in use, its budget and the PC's memory the card uses, of a later engine's lines: the one after
+/// each frame line (`card_memory_line` of its `host.rs`) and the one it says at a moment (`log_video_memory`).
+fn card_memory(line: &str) -> Option<[u64; 3]> {
+    if let Some(at) = line.find("the card's own in use ") {
+        let text = &line[at..];
+        return Some([after(text, "own in use")?, after(text, "of a budget of")?, after(text, "shared with the card in use")?].map(|n| n as u64));
+    }
+    let own = &line[line.find("the card's own: budget ")?..];
+    let shared = &own[own.find("shared with the card: budget ")?..];
+    Some([after(own, "in use")?, after(own, "own: budget")?, after(shared, "in use")?].map(|n| n as u64))
+}
+
+/// Streamline's own errors, which the later engines log under its name, or a call to it that failed. That a feature
+/// is not there on this card is said as a warning too, and is no error.
+fn streamline_error(line: &str, level: Option<&str>) -> bool {
+    // A part of its own in the engines up to 2.0.0-beta, whose crates had other names once.
+    if line.contains("_gpu::streamline") {
+        return matches!(level, Some("ERROR" | "WARN")) && line.contains("[error]");
+    }
+    let failed = |at: usize| ["failed", "slSet", "could not"].iter().any(|w| line[at..].contains(w));
+    level == Some("ERROR") && line.contains(" streamline: ") || level == Some("WARN") && line.find("slfg: Streamline: ").is_some_and(failed)
+}
+
 /// The line without terminal colour codes (`ESC [ ... m`).
 fn plain(line: &str) -> std::borrow::Cow<'_, str> {
     if !line.contains('\x1b') {
@@ -133,9 +161,7 @@ impl Scanner {
             Some("WARN") => s.warnings += 1,
             _ => {}
         }
-        if line.contains("bogdy_gpu::streamline") && matches!(level, Some("ERROR" | "WARN")) && line.contains("[error]") {
-            s.streamline_errors += 1;
-        }
+        s.streamline_errors += u32::from(streamline_error(line, level));
         if let Some(at) = line.find("times between presents over ") {
             let text = &line[at..];
             if let (Some(frames), Some(median_ms)) = (after(text, "presents over"), after(text, "median")) {
@@ -168,9 +194,20 @@ impl Scanner {
         } else if line.contains("shared memory in use") {
             // The engine says it on a line of its own beside each summary (NVIDIA cards only).
             s.shared_peak_mb = s.shared_peak_mb.max(after(line, " shared_mb=").unwrap_or(0.0) as u64);
+        } else if let Some([used, budget, shared]) = card_memory(line) {
+            if used > s.vram_peak_mb {
+                (s.vram_peak_mb, s.vram_budget_mb) = (used, budget);
+            }
+            s.vram_over_budget |= budget > 0 && used > budget;
+            s.shared_peak_mb = s.shared_peak_mb.max(shared);
         }
-        if line.contains("DXGI_ERROR_DEVICE_") || line.contains("host GPU device removed") {
+        // A question about the device after its loss, not a loss: "no breadcrumbs (0x887A0004)".
+        let code = LOST.iter().find(|(code, _)| line.contains("device removed") && line.contains(code));
+        if line.contains("DXGI_ERROR_DEVICE_") || line.contains("host GPU device removed") || code.is_some() {
             s.device_lost = true;
+            if let Some((_, name)) = code.filter(|_| s.device_error.is_empty() && !line.contains("DXGI_ERROR_")) {
+                s.device_error = (*name).into();
+            }
             if let Some(at) = line.find("DXGI_ERROR_") {
                 let name: String = line[at..].chars().take_while(|c| c.is_ascii_uppercase() || *c == '_').collect();
                 // The first name is the cause; a later "removed" is what every call answers after it.
@@ -237,22 +274,22 @@ mod tests {
         s.finish()
     }
 
-    const LOG: &str = "2026-12-16T01:00:00.000000Z  INFO bogdy_gpu::host: times between presents over 248 frames: shortest 1.0 ms, median 4.0, 95th percentile 17.2, 99th 17.6, longest 577.0; change\n\
-2026-12-16T01:00:00.000000Z  INFO bogdy_gpu::host: 250.0 fps, 4.0 ms/frame (0.3 ms preparing: copies 0.0 ms 0.0 MB; 0.0 ms on the GPU; 0.0 ms copying back 0.0 MB), 2 draws/frame; dropped per frame: 0\n\
-2026-12-16T01:02:00.000000Z  INFO bogdy_gpu::host: times between presents over 125 frames: shortest 34.4 ms, median 40.0, 95th percentile 49.7, 99th 50.0, longest 56.7; change\n\
-\x1b[2m2026-12-16T01:02:00.000000Z\x1b[0m \x1b[32m INFO\x1b[0m bogdy_gpu::host: 25.0 fps, 40.0 ms/frame (6.5 ms preparing: copies 0.4 ms 1.0 MB; 21.5 ms on the GPU; 0.0 ms copying back 0.0 MB), 6300 draws/frame; dropped per frame: 0\n\
-2026-12-16T01:02:01.000000Z  WARN bogdy_gpu::host: hitch: frame interval exceeded threshold dt_ms=179.5 present_ms=0.2\n\
-2026-12-16T01:02:02.000000Z  INFO bogdy_gpu::cardmem: card memory summary pools=Streamed 995 card_mb=2878 budget_mb=7250 target_mb=7023 pool_mb=0\n\
-2026-12-16T01:02:02.000000Z  INFO bogdy_gpu::cardmem: card memory: the PC's shared memory in use (NVIDIA) shared_mb=212 shared_budget_mb=15000\n\
-2026-12-16T01:02:03.000000Z  INFO bogdy_gpu::cardmem: card memory summary pools=Streamed 995 card_mb=5491 budget_mb=5155 target_mb=4995 pool_mb=0\n\
-\x1b[2m2026-12-16T01:02:03.000000Z\x1b[0m \x1b[32m INFO\x1b[0m \x1b[2mbogdy_gpu::cardmem\x1b[0m\x1b[2m:\x1b[0m card memory: the PC's shared memory in use (NVIDIA) \x1b[3mshared_mb\x1b[0m\x1b[2m=\x1b[0m900 \x1b[3mshared_budget_mb\x1b[0m\x1b[2m=\x1b[0m15000\n";
+    const LOG: &str = "2026-12-16T01:00:00.000000Z  INFO suspect_gpu::host: times between presents over 248 frames: shortest 1.0 ms, median 4.0, 95th percentile 17.2, 99th 17.6, longest 577.0; change\n\
+2026-12-16T01:00:00.000000Z  INFO suspect_gpu::host: 250.0 fps, 4.0 ms/frame (0.3 ms preparing: copies 0.0 ms 0.0 MB; 0.0 ms on the GPU; 0.0 ms copying back 0.0 MB), 2 draws/frame; dropped per frame: 0\n\
+2026-12-16T01:02:00.000000Z  INFO suspect_gpu::host: times between presents over 125 frames: shortest 34.4 ms, median 40.0, 95th percentile 49.7, 99th 50.0, longest 56.7; change\n\
+\x1b[2m2026-12-16T01:02:00.000000Z\x1b[0m \x1b[32m INFO\x1b[0m suspect_gpu::host: 25.0 fps, 40.0 ms/frame (6.5 ms preparing: copies 0.4 ms 1.0 MB; 21.5 ms on the GPU; 0.0 ms copying back 0.0 MB), 6300 draws/frame; dropped per frame: 0\n\
+2026-12-16T01:02:01.000000Z  WARN suspect_gpu::host: hitch: frame interval exceeded threshold dt_ms=179.5 present_ms=0.2\n\
+2026-12-16T01:02:02.000000Z  INFO suspect_gpu::cardmem: card memory summary pools=Streamed 995 card_mb=2878 budget_mb=7250 target_mb=7023 pool_mb=0\n\
+2026-12-16T01:02:02.000000Z  INFO suspect_gpu::cardmem: card memory: the PC's shared memory in use (NVIDIA) shared_mb=212 shared_budget_mb=15000\n\
+2026-12-16T01:02:03.000000Z  INFO suspect_gpu::cardmem: card memory summary pools=Streamed 995 card_mb=5491 budget_mb=5155 target_mb=4995 pool_mb=0\n\
+\x1b[2m2026-12-16T01:02:03.000000Z\x1b[0m \x1b[32m INFO\x1b[0m \x1b[2msuspect_gpu::cardmem\x1b[0m\x1b[2m:\x1b[0m card memory: the PC's shared memory in use (NVIDIA) \x1b[3mshared_mb\x1b[0m\x1b[2m=\x1b[0m900 \x1b[3mshared_budget_mb\x1b[0m\x1b[2m=\x1b[0m15000\n";
 
     #[test]
     fn should_read_the_played_windows_and_leave_menus_out() {
         let s = scan(LOG);
         assert_eq!((s.real_fps, s.world_fps, s.light_fps, s.windows), (Some(25.0), Some(25.0), None, 1));
         assert_eq!((s.prep_ms, s.gpu_ms, s.gpu_wait_ms, s.draws), (Some(6.5), None, Some(21.5), Some(6300.0)));
-        let rates = scan(&format!("{LOG}2026-12-16T01:02:03.100000Z  INFO bogdy_gpu::overlay::perf: frame rates: presented_fps=50.0 card_busy_pct=95 card_busy_ms=38.0\n"));
+        let rates = scan(&format!("{LOG}2026-12-16T01:02:03.100000Z  INFO suspect_gpu::overlay::perf: frame rates: presented_fps=50.0 card_busy_pct=95 card_busy_ms=38.0\n"));
         assert_eq!((rates.presented_fps, rates.gpu_ms), (Some(50.0), Some(38.0)));
         assert_eq!((s.hitches, s.hitches_100, s.worst_hitch_ms, s.minutes), (1, 1, 179.5, 2.0));
         assert_eq!(s.presented_fps, None, "not said: not made up");
@@ -268,12 +305,59 @@ mod tests {
     #[test]
     fn should_name_a_lost_device_and_streamline_errors() {
         let s = scan(
-            "2026-12-16T01:00:00.000000Z  WARN bogdy_gpu::streamline: Streamline: [01-43-20][streamline][error][tid:1912] slSetTag failed\n\
-2026-12-16T01:00:01.000000Z ERROR bogdy_gpu::host: host GPU device removed: DXGI_ERROR_DEVICE_HUNG (0x887A0006); page fault at GPU address 0x1\n\
-2026-12-16T01:00:01.000000Z ERROR bogdy_gpu::host: Present: DXGI_ERROR_DEVICE_REMOVED\n",
+            "2026-12-16T01:00:00.000000Z  WARN suspect_gpu::streamline: Streamline: [01-43-20][streamline][error][tid:1912] slSetTag failed\n\
+2026-12-16T01:00:01.000000Z ERROR suspect_gpu::host: host GPU device removed: DXGI_ERROR_DEVICE_HUNG (0x887A0006); page fault at GPU address 0x1\n\
+2026-12-16T01:00:01.000000Z ERROR suspect_gpu::host: Present: DXGI_ERROR_DEVICE_REMOVED\n",
         );
         assert!(s.device_lost && s.dred && !s.panicked);
         assert_eq!((s.device_error.as_str(), s.streamline_errors, s.errors, s.warnings), ("DXGI_ERROR_DEVICE_HUNG", 1, 2, 1));
+        let older = scan("2026-12-14T01:00:00.000000Z  WARN older_gpu::streamline: Streamline: [01-43-20][streamline][error][tid:1912] slSetTag failed\n");
+        assert_eq!(older.streamline_errors, 1);
+    }
+
+    /// The words of the later engines, from their sources.
+    #[test]
+    fn should_read_the_lines_of_the_later_engines() {
+        let s = scan(
+            "2026-12-22T01:00:00.000000Z  INFO suspect_gpu::host: times between presents over 125 frames: shortest 34.4 ms, median 40.0, 95th percentile 49.7, 99th 50.0, longest 56.7; change\n\
+2026-12-22T01:00:00.000000Z  INFO suspect_gpu::host: 25.0 fps, 40.0 ms/frame (6.5 ms preparing: copies 0.4 ms 1.0 MB; 21.5 ms on the GPU; 0.0 ms copying back 0.0 MB), 6300 draws/frame; dropped per frame: 0 without a host pipeline (0 being made), 0 indirect executions; card 95% busy\n  \
+card memory, the system's count: the card's own in use 9012 MB of a budget of 10300 MB, the PC's shared with the card in use 312 MB of 15000 MB\n\
+2026-12-22T01:00:05.000000Z  INFO suspect_gpu::host: video memory as the system counts it, at the end: the card's own: budget 8000 MB, in use 10400 MB, 100 MB could still be reserved, 0 MB reserved; the PC's shared with the card: budget 15000 MB, in use 700 MB, 7000 MB could still be reserved, 0 MB reserved\n\
+2026-12-22T01:00:06.000000Z  WARN suspect_gpu::slfg: Streamline: DLSS-G is not supported here: the adapter is not supported (5)\n\
+2026-12-22T01:00:06.000000Z  WARN suspect_gpu::slfg: Streamline: slSetD3DDevice failed: invalid state (12); frame generation through it stays off\n\
+2026-12-22T01:00:06.000000Z ERROR streamline: [01-43-20][streamline][error] slSetTag failed\n",
+        );
+        assert_eq!((s.world_fps, s.draws, s.prep_ms, s.gpu_wait_ms, s.windows), (Some(25.0), Some(6300.0), Some(6.5), Some(21.5), 1));
+        assert_eq!((s.vram_peak_mb, s.vram_budget_mb, s.vram_over_budget, s.shared_peak_mb), (10_400, 8000, true, 700));
+        assert_eq!((s.streamline_errors, s.device_lost), (2, false), "a card without the feature is no error");
+        let lost = scan(
+            "2026-12-22T01:00:07.000000Z ERROR suspect_gpu::host: host GPU device removed after a submission of 3 lists; device removed: The GPU will not respond to more commands (0x887A0006); page fault at GPU address 0x1\n\
+2026-12-22T01:00:07.000000Z ERROR suspect_gpu::host: CreateCommandList; device removed: The device was removed (0x887A0005); no breadcrumbs (0x887A0004)\n",
+        );
+        assert!(lost.device_lost && lost.dred);
+        assert_eq!(lost.device_error, "DXGI_ERROR_DEVICE_HUNG", "the first one is the cause");
+    }
+
+    /// The lines above are the engine's: its sources still write them so.
+    #[test]
+    fn the_later_engines_still_write_those_lines() {
+        let gpu = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine/crates/suspect-gpu/src");
+        let read = |name: &str| std::fs::read_to_string(gpu.join(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let host = read("host.rs");
+        for words in [
+            "times between presents over {} frames",
+            "the card's own in use {} MB of a budget of {} MB, the PC's shared with the",
+            "the card's own: budget {} MB, in use {} MB",
+            "the PC's shared with the card: budget {} MB, in use {} MB",
+            "; device removed: {e}",
+            "{:.0} draws/frame; dropped per frame",
+            "ms preparing: copies",
+        ] {
+            assert!(host.contains(words), "{words}");
+        }
+        let slfg = read("slfg.rs");
+        assert!(slfg.contains("tracing::error!(target: \"streamline\"") && slfg.contains("Streamline: slSetD3DDevice failed"));
+        assert!(read("stall.rs").contains("\"stall: {why};") && read("stall.rs").contains("no frame begun for {s} s"));
     }
 
     /// Reads a real log (VICTORY_SUSPECT_TEST_LOG) and prints its numbers (run with --ignored).

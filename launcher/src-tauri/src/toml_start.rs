@@ -4,8 +4,8 @@
 //! before its first line runs, and the exceptions of the file's `[overrides]`. A variable of an ordinary
 //! setting would win over the file and undo at each start what the player changed in F10.
 //!
-//! There is no preparation: the engine makes its shaders behind its own loading screen and says how far it is
-//! in the progress file ([`wait`]).
+//! No start needs a preparation: the engine makes its shaders behind its own loading screen and says how far it is
+//! in the progress file ([`wait`]). The player may ask for one all the same ([`ready`]).
 //!
 //! The command, the variables and what is put in place before a start follow the launcher of the project the
 //! engine comes from (GPL-3.0-or-later).
@@ -22,14 +22,19 @@ use std::process::{Child, ExitStatus};
 use suspect_settings_core::pipeline::{EffectivePipeline, FgBackend};
 use suspect_settings_core::toml::UnifiedDoc;
 
+pub mod ready;
+
 /// mimalloc reads it before the program's first line, so the engine cannot take it from its file.
 const LARGE_PAGES: &str = "MIMALLOC_ALLOW_LARGE_OS_PAGES";
 /// Up to this much RAM the automatic memory mode counts as low.
 const LOW_RAM_MB: u64 = 16_384;
+/// The first engine that starts with the replacement shaders turned on.
+const TAKES_SHADERS_ON: &str = "2.1.0-beta";
+const SHADER_REPLACE: &str = "graphics.shader_replace";
 
 /// The values of one gentle run after a crash. They go in a file of that run alone, with nothing of the
 /// `[overrides]` and the title's own fields.
-const GENTLE: [(&str, &str); 11] = [
+const GENTLE: [(&str, &str); 12] = [
     ("graphics.fg_multiplier", "off"),
     ("graphics.upscaler_mode", "perf"),
     ("graphics.ray_reconstruction", "off"),
@@ -40,6 +45,8 @@ const GENTLE: [(&str, &str); 11] = [
     ("graphics.mfg_unlocker", "off"),
     ("graphics.latency_mode", "off"),
     ("graphics.texture_detail", "1 level down"),
+    // "on" stops an engine of before 2.1.0 at its start, which takes the word for the name of a folder.
+    (SHADER_REPLACE, "off"),
     ("suspect.ray_tracing", "off"),
 ];
 
@@ -97,6 +104,11 @@ pub fn plan(home: &Home, cfg: &Config, pc: &Pc, extra: &Extra, version: Installe
     let unlocker = unlocker && !extra.safe;
     let effective = settings::effective(&root, &doc, pc, unlocker);
     let mut env = environment(home, &cache, &doc, pc, &effective, unlocker, &|name| std::env::var(name).ok());
+    // Such an engine takes "on" for the name of a folder and ends there, and the option is in no window any more
+    // (`suspect_settings_core::offered`). No package has a folder of them, so nothing is missed.
+    if crate::engine::version_key(&version.version) < crate::engine::version_key(TAKES_SHADERS_ON) && word(&doc, SHADER_REPLACE) == "on" {
+        env.entry("SUSPECT_SHADER_REPLACE".into()).or_insert_with(|| "0".into());
+    }
     let mut noted = noted(&doc);
 
     // Folders: beside the program they would go with each version.
@@ -431,6 +443,10 @@ struct Build {
     done: u64,
     total: u64,
     pid: u32,
+    /// Which step is counted, in a first start that goes in two.
+    step: u8,
+    /// Of the last word of a preparation alone: how many are not on the disk.
+    not_written: u64,
 }
 
 fn build(file: &Path) -> Option<Build> {
@@ -454,9 +470,10 @@ impl Pace {
 
 /// What the window says of a phase before the game's own window is there.
 fn said(b: &Build, pace: &mut Pace) -> Progress {
-    let mut p = Progress { state: "preparing", stage: if b.phase == "prewarm" { "making" } else { "" }, message: b.phase.clone(), ..Progress::default() };
+    let mut p = Progress { state: "preparing", stage: if b.phase == "prewarm" { "making" } else { "" }, step: b.step, message: b.phase.clone(), ..Progress::default() };
     if b.total > 0 && b.done <= b.total {
-        (p.done, p.total, p.eta_s) = (b.done, b.total, pace.left(&b.phase, b.done, b.total));
+        // A first start is not timed: its pace so far says little of the rest, and minutes are taken for a promise.
+        (p.done, p.total, p.eta_s) = (b.done, b.total, pace.left(&b.phase, b.done, b.total).filter(|_| b.step == 0));
     }
     p
 }
@@ -590,10 +607,11 @@ mod tests {
         assert!(FOLDERS.iter().chain(&OURS).all(|k| plain.env.contains_key(*k)) && rest(&plain).is_empty(), "{:?}", plain.env);
         assert!(plain.env["SUSPECT_CACHE_DIR"].ends_with("suspect-cache-2") && plain.env["SUSPECT_DATA_DIR"].ends_with("data"));
         assert!(plain.settings.is_empty(), "nothing chosen: {:?}", plain.settings);
-        // Every option at another word than its default, but the two that need a variable by themselves.
+        // Every option at another word than its default, but the two that need a variable by themselves and the one that
+        // stops this engine, of before 2.1.0 (it has no row in F10, so nothing changed there is undone).
         let mut doc = settings::load(&settings::path(&s.0)).unwrap();
         let mut changed = 0;
-        for def in settings::all().filter(|d| !["graphics.rr_raw", "graphics.low_memory"].contains(&d.id().as_str())) {
+        for def in settings::all().filter(|d| !["graphics.rr_raw", "graphics.low_memory", SHADER_REPLACE].contains(&d.id().as_str())) {
             for text in ["on", "off", "xess", "series-s", "low", "90", "50%", "1", "2", "4", "windowed", "all", "B"] {
                 if let Some(v) = def.value(text).filter(|v| def.word(v).as_deref() != Some(def.default())) {
                     doc.set(def.section(), def.key(), v);
@@ -646,6 +664,30 @@ mod tests {
         assert!(plain.env.contains_key("SUSPECT_MODS_DIR") && !clean.env.contains_key("SUSPECT_MODS_DIR"));
         assert_eq!((&clean.config, clean.config_text.is_none(), &clean.args), (&plain.config, true, &plain.args), "the player's own file");
         assert_eq!((clean.settings["clean"].as_str(), clean.settings["graphics.upscaler"].as_str()), ("1", "fsr"));
+    }
+
+    /// What is prepared is what the player's own start asks for: their file, their folders, and no option changed.
+    #[test]
+    fn a_preparation_is_the_players_own_start_that_makes_everything_and_leaves() {
+        let (s, cfg) = ready("toml-prepare");
+        choose(&s.0, &[("graphics.upscaler", "fsr"), ("graphics.fg_multiplier", "2x")]);
+        let machine = pc(Arch::Ada, 32_000);
+        let (plain, made) = (start(&s, &cfg, &machine, &Extra::default()), start(&s, &cfg, &machine, &self::ready::extra(&s.0, &cfg).unwrap()));
+        let mut expected = BTreeMap::from(CLEAN);
+        expected.extend([("SUSPECT_PRELOAD", "1")]);
+        assert_eq!(rest(&made), expected, "the player's own tier is in their file");
+        assert_eq!((&made.args, &made.config, made.config_text.is_none(), &made.cache, &made.shaders), (&plain.args, &plain.config, true, &plain.cache, &plain.shaders));
+        assert!(!rest(&plain).contains_key("SUSPECT_PRELOAD"), "no game is ever started that way");
+        // Little memory: the engine makes the essential ones, and is not told otherwise. Making none is told otherwise.
+        let of = |choices: &[(&str, &str)]| {
+            choose(&s.0, choices);
+            self::ready::extra(&s.0, &cfg).unwrap().set.into_iter().find(|(k, _)| k == "SUSPECT_PREWARM_TIER").map(|(_, v)| v)
+        };
+        assert_eq!(of(&[("graphics.low_memory", "on")]), None);
+        assert_eq!(of(&[("graphics.prewarm_tier", "off")]).as_deref(), Some("essential"));
+        assert_eq!(of(&[("graphics.low_memory", "auto")]).as_deref(), Some("full"));
+        settings::set_variable(&s.0, "SUSPECT_PREWARM_TIER", Some("fast")).unwrap();
+        assert_eq!(of(&[]), None, "the file's variable wins over its option");
     }
 
     #[test]
@@ -737,6 +779,41 @@ mod tests {
         let doc = settings::parse(measured.config_text.as_deref().unwrap());
         assert_eq!((word(&doc, "graphics.fg_multiplier"), word(&doc, "suspect.ray_tracing")), ("off".into(), "full".into()));
         assert!(measured.env["SUSPECT_REFLEX"] == "boost" && measured.env.contains_key("SUSPECT_MODS_DIR"));
+    }
+
+    /// The replacement shaders turned on stopped the start of an engine of before 2.1.0: the start after a crash goes
+    /// without them.
+    #[test]
+    fn a_gentle_run_goes_without_the_replacement_shaders() {
+        let (s, cfg) = ready("toml-gentle-shaders");
+        choose(&s.0, &[("graphics.shader_replace", "on")]);
+        let of = |extra: &Extra| start(&s, &cfg, &pc(Arch::Ada, 32_000), extra);
+        let safe = settings::parse(of(&Extra { safe: true, ..Extra::default() }).config_text.as_deref().unwrap());
+        assert_eq!(word(&safe, "graphics.shader_replace"), "off");
+        assert_eq!(of(&Extra::default()).settings["graphics.shader_replace"], "on", "an ordinary start has the player's");
+    }
+
+    /// An engine of before 2.1.0 takes "on" for a folder named "1" and ends there, and no window lists the option now.
+    #[test]
+    fn an_engine_that_stops_at_the_replacement_shaders_turned_on_starts_without_them() {
+        let (s, mut cfg) = ready("toml-shaders-on");
+        choose(&s.0, &[("graphics.shader_replace", "on")]);
+        let sent = |cfg: &Config, extra: &Extra| start(&s, cfg, &pc(Arch::Ada, 32_000), extra).env.get("SUSPECT_SHADER_REPLACE").cloned();
+        assert_eq!(sent(&cfg, &Extra::default()).as_deref(), Some("0"));
+        assert_eq!(settings::find("graphics.shader_replace").unwrap().read(&settings::load(&settings::path(&s.0)).unwrap()), "on", "the file is the player's");
+        let given = Extra { set: BTreeMap::from([("SUSPECT_SHADER_REPLACE".into(), "D:\\shaders".into())]), ..Extra::default() };
+        assert_eq!(sent(&cfg, &given).as_deref(), Some("D:\\shaders"), "a folder that was given");
+        choose(&s.0, &[("graphics.shader_replace", "auto")]);
+        assert_eq!(sent(&cfg, &Extra::default()), None);
+        // The later ones take the word for what it says.
+        choose(&s.0, &[("graphics.shader_replace", "on")]);
+        for tag in ["v2.1.0-beta", "v2.1.0"] {
+            let version = s.0.versions().join(tag);
+            std::fs::create_dir_all(&version).unwrap();
+            std::fs::write(version.join(ENGINE_EXE), "x").unwrap();
+            cfg.selected = tag.into();
+            assert_eq!(sent(&cfg, &Extra::default()), None, "{tag}");
+        }
     }
 
     /// What the player does in F10 during a run with a file of its own is theirs; the run's own values are not.
@@ -987,6 +1064,7 @@ mod tests {
     /// The whole of a first start as the window sees it, with a program that only waits in the engine's place.
     #[test]
     fn the_window_follows_the_shaders_until_the_game_is_there() {
+        let _alone = crate::held(&crate::engine::CANCEL_TESTS);
         let s = Scratch::new("toml-wait");
         let progress = s.0.root.join("first-build.json");
         let run = Start { progress: progress.clone(), root: s.0.root.clone(), ..Start::default() };
@@ -1029,8 +1107,15 @@ mod tests {
         assert!(pace.left("prewarm", 200, 1000).is_some_and(|s| (78..=82).contains(&s)));
         assert_eq!(pace.left("prewarm", 1000, 1000), None);
         assert_eq!(pace.left("loading_cache", 500, 1000), None, "another count, from its own beginning");
-        let odd = said(&Build { phase: "prewarm".into(), done: 9, total: 3, pid: 0 }, &mut pace);
+        let odd = said(&Build { phase: "prewarm".into(), done: 9, total: 3, ..Build::default() }, &mut pace);
         assert_eq!((odd.stage, odd.total), ("making", 0));
+        // The first of two steps says which one it is, and no time.
+        let paced = |step| {
+            let mut pace = Pace(Some(("prewarm".into(), 100, std::time::Instant::now() - std::time::Duration::from_secs(10))));
+            let p = said(&serde_json::from_str(&format!(r#"{{"phase":"prewarm","done":200,"total":1000,"message":"","pid":1{step}}}"#)).unwrap(), &mut pace);
+            (p.step, p.eta_s.is_some())
+        };
+        assert_eq!((paced(""), paced(r#","step":1,"steps":2"#)), ((0, true), (1, false)));
     }
 
     #[test]

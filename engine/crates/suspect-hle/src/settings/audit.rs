@@ -247,7 +247,7 @@ fn collect() -> Audit {
         sync_interval: swapchain.explicit_sync_interval,
         hdr_peak_nits: suspect_gpu::tonemap::explicit_peak_nits(),
         hdr_paper_white: suspect_gpu::tonemap::value(suspect_gpu::tonemap::Field::GameNits),
-        rr_raw: suspect_gpu::rrraw::state::requested(),
+        rr_raw: suspect_gpu::rrraw::state::armed(),
         raw_block: raw_block_counts(&doc),
         frame_rate: settings_facts::frame_rate_facts(),
         swapchain,

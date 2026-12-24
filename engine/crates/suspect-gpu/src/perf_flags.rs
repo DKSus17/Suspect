@@ -91,6 +91,8 @@ pub(crate) const OWNED_SLAB_BUDGET: &str = "SUSPECT_OWNED_SLAB_BUDGET";
 pub(crate) const BARRIERS_SORTED_RT: &str = "SUSPECT_BARRIERS_SORTED_RT";
 pub(crate) const ASYNC_RESIDENT: &str = "SUSPECT_ASYNC_RESIDENT";
 pub(crate) const REBAR_UPLOADED: &str = "SUSPECT_REBAR_UPLOADED";
+pub(crate) const WINDOW_FENCE: &str = "SUSPECT_WINDOW_FENCE";
+pub(crate) const PSO_FIRST_BIND_LOCK: &str = "SUSPECT_PSO_FIRST_BIND_LOCK";
 
 #[cfg(test)]
 thread_local! {
@@ -943,6 +945,20 @@ pub(crate) fn owned_slab_budget() -> bool {
     env_bool_default_off(&ON, OWNED_SLAB_BUDGET, "gate owned slab growth on the card budget")
 }
 
+/// `SUSPECT_WINDOW_FENCE=0` leaves the distant windows to the title's own barriers.
+#[inline]
+pub(crate) fn window_fence() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    env_bool_default_on(&ON, WINDOW_FENCE, "barrier before the distant windows' indirect draws")
+}
+
+/// `SUSPECT_PSO_FIRST_BIND_LOCK=0` lets several threads make the first bind of one pipeline at once.
+#[inline]
+pub(crate) fn pso_first_bind_lock() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    env_bool_default_on(&ON, PSO_FIRST_BIND_LOCK, "one thread at a time for a pipeline's first bind")
+}
+
 /// Snapshot entry for `state/runtime_truth.json` describing every `perf_flags` toggle.
 #[derive(Clone, Debug)]
 pub(crate) struct PerfFlagEntry {
@@ -1008,6 +1024,8 @@ pub(crate) fn snapshot() -> Vec<PerfFlagEntry> {
         PerfFlagEntry { name: OWNED_SLAB, label: "place small host copies in reusable heaps", default_on: true, value: owned_slab() },
         PerfFlagEntry { name: OWNED_SLAB_BUDGET, label: "gate owned slab growth on the card budget", default_on: false, value: owned_slab_budget() },
         PerfFlagEntry { name: REBAR_UPLOADED, label: "direct GPU_UPLOAD first fills of small uploaded buffer objects", default_on: false, value: rebar_uploaded() },
+        PerfFlagEntry { name: WINDOW_FENCE, label: "barrier before the distant windows' indirect draws", default_on: true, value: window_fence() },
+        PerfFlagEntry { name: PSO_FIRST_BIND_LOCK, label: "one thread at a time for a pipeline's first bind", default_on: true, value: pso_first_bind_lock() },
     ]
 }
 

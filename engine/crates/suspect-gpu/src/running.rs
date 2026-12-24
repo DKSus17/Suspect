@@ -33,9 +33,12 @@ pub enum Which {
     Sharpening,
     Hdr,
     HostRayTracing,
+    /// Ray Reconstruction on unfiltered reflections (Beer RR): the menu has a row of it, the monitor none.
+    RawReflections,
 }
 
 impl Which {
+    /// Those the monitor lists.
     pub const ALL: [Which; 9] = [
         Which::Upscaler,
         Which::RayReconstruction,
@@ -60,6 +63,7 @@ impl Which {
             Which::Sharpening => ("setting.upscaler_sharpening.label", "Upscaler sharpening"),
             Which::Hdr => ("setting.hdr.label", "HDR10"),
             Which::HostRayTracing => ("setting.host_ray_tracing.label", "Ray tracing (host)"),
+            Which::RawReflections => ("row.rrraw.label", "Beer RR (Raw Reflections)"),
         };
         suspect_core::i18n::own::lookup(key).unwrap_or(en)
     }
@@ -77,6 +81,7 @@ pub fn standing(which: Which) -> State {
         Which::Sharpening => crate::sharpen::standing(),
         Which::Hdr => crate::hdr::standing(),
         Which::HostRayTracing => crate::rt::rays_standing(),
+        Which::RawReflections => crate::rrraw::state::standing(),
     }
 }
 
@@ -117,7 +122,7 @@ static SEEN: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 
 /// The title's frames after which work not done again is no longer "on":
 /// half a second at 60 frames a second, longer than a hitch.
-const RECENT: u64 = 30;
+pub(crate) const RECENT: u64 = 30;
 
 /// `work` was done for the title's frame being made (0 is never: the count
 /// is the frames presented before, plus one).

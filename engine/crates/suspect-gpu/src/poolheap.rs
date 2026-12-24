@@ -48,10 +48,13 @@
 //! not write it again: so a replaced layout is kept here ([`Replaced`]) while
 //! a submission has the slots that still show a resource in its heaps made
 //! again from their records (`crate::host` `let_replaced_pools_go`), and
-//! until nothing is placed in them.
+//! until nothing is placed in them. The next layout waits for that a moment
+//! ([`make_way`]): the card may have no room for both.
 //!
 //! Sharing is for a card that has no room for a host copy each
 //! (`crate::cardmem::share_pool`); with room, nothing here is used.
+//! Where Beer RR is on, the members it reads and writes are left out of the
+//! heap and have memory of their own (`crate::rrraw::own`).
 //!
 //! The memory of a texture taken into use holds what the member before it
 //! left: `crate::barriers` gives it zeros where the title's shaders may read
@@ -142,6 +145,10 @@ struct Layout {
     placement: u64,
     heaps: Vec<ID3D12Heap>,
     places: HashMap<usize, Place>,
+    /// The members that have no place here because Beer RR needs them with memory of their own (`crate::rrraw::own`),
+    /// by address and object, and the bytes they take.
+    kept: Vec<(usize, usize)>,
+    kept_bytes: u64,
     heap_bytes: u64,
     own_bytes: u64,
     lifetimes: Vec<HeapLifetime>,
@@ -223,6 +230,7 @@ impl State {
             if layout.places.get(&address).is_some_and(|p| p.object == object) {
                 layout.places.remove(&address);
             }
+            layout.kept.retain(|&kept| kept != (address, object));
         }
     }
 
@@ -288,6 +296,15 @@ impl State {
             ended.push(Ended { left, layout });
         }
         ended
+    }
+
+    /// The next submission looks for the slots of every replaced layout, and
+    /// the looks are counted from it: those of [`make_way`] do not make it
+    /// wait.
+    fn look_afresh(&mut self) {
+        for r in &mut self.replaced {
+            (r.looks, r.due) = (0, 0);
+        }
     }
 
     fn check_lingering(&mut self, now: u64) {
@@ -364,7 +381,75 @@ pub(crate) fn member(object: usize, address: usize, end: usize, desc: D3D12_RESO
     if crate::regions::pool_range_of(address).is_none() {
         return;
     }
+    make_way();
     state().get_or_insert_with(State::default).register(address, Member { object, end, desc, casts });
+}
+
+/// The longest the title waits at the first object of a placement for the
+/// heaps of the placement before to go ([`make_way`]).
+const MAKE_WAY: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// The last placement whose first object came to [`make_way`].
+static WAY_MADE: AtomicU64 = AtomicU64::new(0);
+
+/// At the title's first object of a placement of the pool: the heaps of the
+/// placements before go now, before this one has any. The title has released
+/// all that lay in them and has not used anything of the new one, but view
+/// slots, the flights in the air and the lists they left to be reset still
+/// hold it. Left to the submissions that follow ([`replaced_due`]), the old
+/// heap and the new one were there together for up to 2.4 seconds: on an
+/// 8 GB card that is more than it has, Windows made the new one in the PC's
+/// memory, and the picture stood at 2 frames a second until Windows brought
+/// it back, seconds later or never.
+/// What still holds a heap after [`MAKE_WAY`] is left to the submissions, as
+/// before. At the cost of two loads for every other object.
+/// Whether this is the first object goes by [`WAY_MADE`], not by whether a
+/// layout is still to be replaced: a submission between the placement and
+/// its first object has replaced it already ([`replaced_due`]), and its heap
+/// is there as before.
+fn make_way() {
+    let placement = crate::regions::pool_placements();
+    if WAY_MADE.load(Relaxed) >= placement || WAY_MADE.fetch_max(placement, Relaxed) >= placement {
+        return;
+    }
+    {
+        let mut g = state();
+        let Some(s) = g.as_mut() else { return };
+        s.replace(placement, &crate::regions::pool_ranges());
+        s.publish();
+        if s.replaced.is_empty() {
+            return;
+        }
+    }
+    let Some(host) = crate::host::host() else { return };
+    let began = std::time::Instant::now();
+    let gone = host.let_replaced_pools_go_first(MAKE_WAY);
+    if !gone && let Some(s) = state().as_mut() {
+        s.look_afresh();
+        s.publish();
+    }
+    tracing::info!(
+        placement,
+        waited_ms = began.elapsed().as_millis() as u64,
+        gone,
+        "alias pool: this placement gets its heap {}",
+        if gone { "after the one before let its own go" } else { "beside the one before, which something still holds" },
+    );
+}
+
+/// Lets the replaced layouts go that have nothing placed in their heaps any
+/// more, whenever their next look is due. Whether none is left. Called under
+/// the submission lock, as [`replaced_due`].
+pub(crate) fn replaced_gone() -> bool {
+    let (ended, gone) = {
+        let mut g = state();
+        let Some(s) = g.as_mut() else { return true };
+        let ended = s.ended(left);
+        s.publish();
+        (ended, s.replaced.is_empty())
+    };
+    ended.into_iter().for_each(Ended::say);
+    gone
 }
 
 /// `object` at `address` ended.
@@ -385,6 +470,12 @@ pub(crate) fn texture(
         COUNT[PLACED_TEXTURES].fetch_add(1, Relaxed);
     }
     found
+}
+
+/// Whether the texture `object` at `address` was kept out of a layout for Beer RR (`crate::rrraw::own`).
+pub(crate) fn kept_out(object: usize, address: usize) -> bool {
+    crate::rrraw::armed()
+        && state().as_ref().is_some_and(|s| s.layouts.iter().any(|l| l.kept.contains(&(address, object))))
 }
 
 /// As [`texture`], for the host copy of the buffer at `address` of `size`
@@ -551,7 +642,8 @@ mod replaced_tests {
     /// A state with a layout per (range, placement); no heaps.
     fn laid_out(layouts: &[((usize, usize), u64)]) -> State {
         let layout = |&(range, placement): &_| Layout {
-            range, placement, heaps: Vec::new(), places: HashMap::new(), heap_bytes: 0, own_bytes: 0, lifetimes: Vec::new(),
+            range, placement, heaps: Vec::new(), places: HashMap::new(), kept: Vec::new(), kept_bytes: 0, heap_bytes: 0,
+            own_bytes: 0, lifetimes: Vec::new(),
         };
         State { layouts: layouts.iter().map(layout).collect(), ..Default::default() }
     }
@@ -676,6 +768,21 @@ mod replaced_tests {
         assert_eq!(ended.iter().map(|e| (e.layout.placement, e.layout.looks, e.left)).collect::<Vec<_>>(), [(1, LOOKS, 1)]);
         assert_eq!(placements(&s).1, [2]);
         assert_eq!((s.replaced[0].looks, s.replaced[0].due), (0, 0));
+    }
+
+    /// Looks made before the next placement has its heap put off none of the
+    /// submissions' own.
+    #[test]
+    fn looks_before_the_next_heap_do_not_put_off_the_submissions_own() {
+        let mut s = laid_out(&[(POOL, 1)]);
+        s.replace(2, &[POOL]);
+        for now in [0, 100, 250, 500] {
+            assert!(s.looked(now, |_| Some(1), |_| 1).is_empty());
+        }
+        assert_eq!((s.replaced[0].looks, s.replaced[0].due), (4, 1_000));
+        s.look_afresh();
+        assert_eq!((s.replaced[0].looks, s.replaced[0].due, s.replaced[0].slots), (0, 0, 4));
+        assert_eq!(s.due_times(), (0, 0));
     }
 
     #[test]
@@ -873,7 +980,8 @@ fn place(
             }
             return None;
         }
-        match lay_out(&s.members, range, placement, s.shared_bytes()) {
+        let kept_bytes = s.layouts.iter().filter(|l| l.placement == placement).map(|l| l.kept_bytes).sum();
+        match lay_out(&s.members, range, placement, s.shared_bytes(), kept_bytes) {
             Ok(layout) => {
                 if placement != crate::regions::pool_placements() {
                     return None;
@@ -894,6 +1002,9 @@ fn place(
         }
     }
     let layout = s.layouts.iter().find(|l| l.range == range && l.placement == placement)?;
+    if layout.kept.contains(&(address, object)) {
+        return None;
+    }
     let Some(place) = layout.places.get(&address) else {
         COUNT[LATE].fetch_add(1, Relaxed);
         return None;
@@ -1270,9 +1381,10 @@ fn kind(desc: &D3D12_RESOURCE_DESC) -> usize {
 }
 
 /// The layout of reservation `range`, the pool's `placement`th, for
-/// `members` (module comment).
+/// `members` (module comment). `already_kept`: the bytes this placement's
+/// other layouts keep out for Beer RR.
 fn lay_out(
-    members: &BTreeMap<usize, Vec<Member>>, range: (usize, usize), placement: u64, already_shared: u64,
+    members: &BTreeMap<usize, Vec<Member>>, range: (usize, usize), placement: u64, already_shared: u64, already_kept: u64,
 ) -> Result<Layout, Why> {
     let host = crate::host::host().ok_or(Why::NoHeap)?;
     let pages = crate::regions::pool_pages(range.0, range.1).ok_or(Why::Busy)?;
@@ -1372,6 +1484,34 @@ fn lay_out(
         }
         return Err(Why::Room);
     };
+    let (mut kept, mut kept_bytes) = (Vec::new(), 0u64);
+    let keep = crate::rrraw::own::kept_out(ones.iter().map(|o| (&o.desc, o.address - range.0, o.size)), already_kept);
+    if keep.contains(&true) {
+        let mut each = keep.iter();
+        ones.retain(|one| {
+            let out = each.next() == Some(&true);
+            if out {
+                kept.push((one.address, one.member.object));
+                kept_bytes += one.size;
+            }
+            !out
+        });
+        let mut each = keep.iter();
+        pages_of.retain(|_| each.next() != Some(&true));
+        by_page.clear();
+        for (i, its) in pages_of.iter().enumerate() {
+            for &page in its {
+                by_page.entry(page).or_default().push(i);
+            }
+        }
+    }
+    let own = own - kept_bytes;
+    if ones.is_empty() && !kept.is_empty() {
+        return Ok(Layout {
+            range, placement, heaps: Vec::new(), places: HashMap::new(), kept, kept_bytes, heap_bytes: 0, own_bytes: 0,
+            lifetimes: Vec::new(),
+        });
+    }
     for one in &mut ones {
         if clearable_uav_rtv(&one.desc) {
             let mut promoted = one.desc;
@@ -1534,7 +1674,7 @@ fn lay_out(
             desc: o.member.desc, flags: o.desc.Flags, tiles,
         }))
         .collect();
-    Ok(Layout { range, placement, heaps, places, heap_bytes: held, own_bytes: own, lifetimes })
+    Ok(Layout { range, placement, heaps, places, kept, kept_bytes, heap_bytes: held, own_bytes: own, lifetimes })
 }
 
 /// Evaluates one deterministic placement `(order, max_overlap_fit)` for
@@ -1819,6 +1959,19 @@ pub(crate) fn same_tiles_for_test(first: usize, second: usize) -> bool {
         let tiles = |at| l.places.get(&at)?.tiles.as_ref().map(|m| m.tiles.as_ref());
         matches!((tiles(first), tiles(second)), (Some(a), Some(b)) if !a.is_empty() && a == b)
     }))
+}
+
+/// Where the layouts' members lie, by address: the heap, the offset and the tiles.
+#[cfg(test)]
+pub(crate) fn places_for_test() -> Vec<(usize, usize, u64, Option<Vec<u32>>)> {
+    let guard = state();
+    let layouts = guard.iter().flat_map(|s| &s.layouts);
+    let mut places: Vec<_> = layouts
+        .flat_map(|l| &l.places)
+        .map(|(&at, p)| (at, p.heap, p.offset, p.tiles.as_ref().map(|map| map.tiles.to_vec())))
+        .collect();
+    places.sort_unstable();
+    places
 }
 
 /// The diagnostics report's line.

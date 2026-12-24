@@ -10,6 +10,7 @@
 //! draws) and `cullfirst` shaders still wait in full.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -18,6 +19,9 @@ pub(crate) const SWITCH: &str = "VIKING_PIPELINE_DROP_MS";
 
 /// Pipelines remembered at once; past it the oldest knowledge is dropped.
 const MOST: usize = 4096;
+
+/// Pipelines whose first lost draw is said, a run at most.
+pub(crate) const SAID_MOST: u32 = 256;
 
 /// Default grace window when the switch is unset.
 const GRACE_MS: u64 = 3000;
@@ -89,6 +93,16 @@ fn used_up(lost: &Lost, now: Instant, grace: Duration) -> bool {
 
 static FIRST: Mutex<Option<HashMap<usize, Lost>>> = Mutex::new(None);
 
+/// Whether the pipeline known by `key` has just lost its first draw and is
+/// still to be said ([`SAID_MOST`]). Asked before [`over`], which starts to
+/// count the loss.
+pub(crate) fn first_loss(key: usize) -> bool {
+    static SAID: AtomicU32 = AtomicU32::new(0);
+    let held = FIRST.lock().unwrap_or_else(|e| e.into_inner());
+    let known = held.as_ref().is_some_and(|held| held.contains_key(&key));
+    !known && SAID.fetch_add(1, Relaxed) < SAID_MOST
+}
+
 /// A pipeline, known by `key`, has just lost a draw to the frame's budget:
 /// returns `true` once its grace is over so the next ask waits in full.
 pub(crate) fn over(key: usize) -> bool {
@@ -131,6 +145,14 @@ mod tests {
         assert_eq!(budget_for(None, false), None);
         assert_eq!(budget_for(Some("0".to_owned()), true), Some("0".to_owned()));
         assert_eq!(budget_for(Some("16".to_owned()), true), Some("16".to_owned()));
+    }
+
+    #[test]
+    fn a_pipeline_is_said_at_its_first_loss_only() {
+        let key = usize::MAX - 7; // no pipeline's address
+        assert!(first_loss(key));
+        assert!(!over(key));
+        assert!(!first_loss(key));
     }
 
     fn lost(first: Instant, frames: u32) -> Lost {

@@ -4,10 +4,10 @@
 
 # GitHub Actions
 
-## 2.0.1 on Windows
+## 2.1.0 on Windows
 
 Windows CI tests both programs. Its optional test package is unsigned and for testing only.
-The 2.0.1 build is published on GitHub with a separate engine ZIP, launcher, source, licences, guides, checksums and signed update list. Refresh the Official website workflow after publication to rebuild the download list. The legacy dual-host publishing workflow is excluded for this tag.
+The 2.1.0 build is published on GitHub with a separate engine ZIP, launcher, source, licences, guides, checksums and signed update list. Refresh the Official website workflow after publication to rebuild the download list. The legacy dual-host publishing workflow is excluded for this tag.
 
 ## Historical 1.x automation
 

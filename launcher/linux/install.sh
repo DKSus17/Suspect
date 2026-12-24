@@ -41,19 +41,65 @@ if [[ $remove ]]; then
     exit 0
 fi
 
-if ! command -v cargo >/dev/null; then
-    echo 'cargo was not found. Install Rust 1.98 or newer, then run this again: see launcher/linux/README.md.' >&2
-    exit 1
-fi
-if ! pkg-config --exists webkit2gtk-4.1 2>/dev/null; then
-    echo 'The webkit2gtk-4.1 development files were not found through pkg-config.' >&2
-    echo 'Install them, then run this again: see launcher/linux/README.md.' >&2
-    exit 1
-fi
-
 here=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
 repo=$(cd -- "$here/../.." && pwd)
 client="$repo/launcher-linux/src-tauri"
+
+# The packages of README.md for this distribution.
+packages() {
+    local id='' like=''
+    if [[ -r /etc/os-release ]]; then
+        id=$(. /etc/os-release; printf '%s' "${ID:-}")
+        like=$(. /etc/os-release; printf '%s' "${ID_LIKE:-}")
+    fi
+    case " $id $like " in
+        *' cachyos '*)
+            echo '  sudo pacman -Syu --needed base-devel git rust webkit2gtk-4.1 cabextract vulkan-tools xorg-xrandr umu-launcher proton-cachyos-slr'
+            echo '  With rustup installed, leave out rust and run: rustup default stable && rustup update' ;;
+        *' arch '*)
+            echo '  sudo pacman -Syu --needed base-devel git rust webkit2gtk-4.1 cabextract vulkan-tools xorg-xrandr umu-launcher nvidia-utils lib32-nvidia-utils'
+            echo '  umu-launcher and lib32-nvidia-utils are in multilib: enable it in /etc/pacman.conf first.'
+            echo '  With rustup installed, leave out rust and run: rustup default stable && rustup update' ;;
+        *' fedora '*)
+            echo '  sudo dnf install gcc git pkgconf-pkg-config rust cargo webkit2gtk4.1-devel cabextract vulkan-tools xrandr'
+            echo '  umu-launcher: https://github.com/Open-Wine-Components/umu-launcher/releases' ;;
+        *' debian '* | *' ubuntu '*)
+            echo '  sudo apt install build-essential git pkg-config libwebkit2gtk-4.1-dev cabextract vulkan-tools x11-xserver-utils rustup'
+            echo '  rustup default stable'
+            echo '  umu-launcher: https://github.com/Open-Wine-Components/umu-launcher/releases' ;;
+        *) echo '  See launcher/linux/README.md.' ;;
+    esac
+}
+
+need_rust=1.98
+missing=()
+for tool in cargo rustc cc pkg-config; do
+    command -v "$tool" >/dev/null || missing+=("$tool")
+done
+if command -v pkg-config >/dev/null && ! pkg-config --exists webkit2gtk-4.1 2>/dev/null; then
+    missing+=('the webkit2gtk-4.1 development files')
+fi
+if command -v rustc >/dev/null; then
+    # rustup without a toolchain has a rustc that only fails. Asked in the client's folder, as the build is.
+    rust=$( (cd -- "$client" && rustc --version 2>/dev/null) | sed -n 's/^rustc \([0-9]*\.[0-9]*\).*/\1/p') || rust=
+    oldest=$(printf '%s\n' "$need_rust" "${rust:-0}" | sort -V | sed -n 1p)
+    [[ $oldest == "$need_rust" ]] || missing+=("Rust $need_rust or newer (found: ${rust:-no toolchain})")
+fi
+if ((${#missing[@]})); then
+    printf 'Missing: %s\n' "${missing[@]}" >&2
+    echo 'Install what the launcher needs, then run this again:' >&2
+    packages >&2
+    exit 1
+fi
+
+# Said now, not after minutes of building.
+for folder in "${program%/*}" "${icon%/*}" "${entry%/*}"; do
+    if ! mkdir -p -- "$folder" 2>/dev/null || [[ ! -w $folder ]]; then
+        echo "Cannot write in $folder. The launcher installs into your home folder: make it writable, then run this again." >&2
+        exit 1
+    fi
+done
+
 target=${CARGO_TARGET_DIR:-$repo/target/launcher-linux}
 [[ $target == /* ]] || target=$PWD/$target
 host=$(rustc -vV | sed -n 's/^host: //p')
@@ -76,18 +122,29 @@ quoted=$program
 for c in '\' '`' '$' '"'; do quoted=${quoted//"$c"/"\\$c"}; done
 quoted=${quoted//'\'/'\\'}
 quoted=${quoted//'%'/'%%'}
-mkdir -p -- "${entry%/*}"
 for e in "$entry" "$window_entry"; do
     template=$(<"$here/${e##*/}")
     printf '%s\n' "${template//@PROGRAM@/"$quoted"}" > "$e"
     chmod 0644 -- "$e"
 done
 
-if ! command -v umu-run >/dev/null; then
-    echo 'Warning: umu-run was not found. The launcher needs it to start the game: see launcher/linux/README.md.' >&2
+# Not needed to build, but to play.
+lacking=()
+for tool in umu-run cabextract vulkaninfo xrandr; do
+    command -v "$tool" >/dev/null || lacking+=("$tool")
+done
+if ((${#lacking[@]})); then
+    echo "Warning: not found: ${lacking[*]}. The launcher needs them to set up and start the game:" >&2
+    packages >&2
 fi
 case :$PATH: in
     *":$HOME/.local/bin:"* | *":$HOME/.local/bin/:"*) ;;
     *) echo "Note: $HOME/.local/bin is not in PATH. The menu entry works anyway." >&2 ;;
 esac
-echo "Installed $program. Start \"VIctory Suspect Launcher\" from the applications menu."
+if ! version=$("$program" --version | sed -n 's/.*"launcher": *"\([^"]*\)".*/\1/p') || [[ ! $version ]]; then
+    echo "Installed $program, but it does not start here: run it in a terminal to see why." >&2
+    exit 1
+fi
+echo "Installed version $version as $program. Start \"VIctory Suspect Launcher\" from the applications menu."
+echo "At the first start, choose Versions: Add local ZIP if you were given the engine as a ZIP, or Download engine for the public one, from this project's GitHub releases."
+echo "If something does not work: \"$program\" --doctor"

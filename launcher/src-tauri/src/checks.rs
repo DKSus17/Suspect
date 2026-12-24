@@ -9,8 +9,12 @@ use serde::Serialize;
 use std::path::Path;
 
 pub const LOW_FREE_RAM_MB: u64 = 6 * 1024;
-/// RAM and page file together: the game commits about 9 to 12 GB.
-pub const LOW_COMMIT_MB: u64 = 8 * 1024;
+/// What the game takes of RAM and page file together. With less left, Windows has to make the page file larger
+/// while it plays, and where it may not the game ends (0x80000003). Measured with engine 2.0.0 on a PC with 16 GB,
+/// the game alone in runs of two minutes and a half in the world: at most 17.4 to 18.3 GB in eight of them with
+/// the memory mode on "auto", 17.8 to 18.9 GB in five with it "on". So the mode does not lower this limit: a single
+/// earlier reading of 12.5 GB with it was not seen again.
+pub const GAME_COMMIT_MB: u64 = 18 * 1024;
 pub const LOW_DISK_GB: u64 = 10;
 /// `data\ttdb\graphics\ttdb_graphics.ttpf` of the game build the engine runs (1.0.2.1).
 pub const TTPF_BYTES: u64 = 34_411_776;
@@ -25,6 +29,8 @@ pub struct Check {
     pub level: &'static str,
     /// What the text names: a number, or file names.
     pub value: String,
+    /// The number that one is set against, where the text names both.
+    pub of: String,
 }
 
 pub struct Facts<'a> {
@@ -46,7 +52,7 @@ pub struct Facts<'a> {
 
 pub fn checks(f: &Facts) -> Vec<Check> {
     let mut out = Vec::new();
-    let mut say = |code, level, value: String| out.push(Check { code, level, value });
+    let mut say = |code, level, value: String| out.push(Check { code, level, value, of: String::new() });
     let none = String::new;
     match f.running {
         "suspect" => say("running", "block", none()),
@@ -95,12 +101,17 @@ pub fn checks(f: &Facts) -> Vec<Check> {
     if let Some(gb) = f.free_disk_gb {
         say("disk", if gb >= LOW_DISK_GB { "ok" } else { "warn" }, gb.to_string());
     }
-    if f.pc.free_ram_mb > 0 {
-        let low = f.pc.free_ram_mb < LOW_FREE_RAM_MB || f.pc.commit_free_mb < LOW_COMMIT_MB;
-        say("ram", if low { "warn" } else { "ok" }, (f.pc.free_ram_mb / 1024).to_string());
+    // One line for the memory: that there is not enough for the game says more than how much RAM is free.
+    let short = f.pc.free_ram_mb > 0 && f.pc.commit_free_mb < GAME_COMMIT_MB;
+    if f.pc.free_ram_mb > 0 && !short {
+        say("ram", if f.pc.free_ram_mb < LOW_FREE_RAM_MB { "warn" } else { "ok" }, (f.pc.free_ram_mb / 1024).to_string());
     }
     if let Some(c) = f.pc.card.as_ref().filter(|c| c.budget_mb > 0 && c.budget_mb * 100 < c.vram_mb * 75) {
         say("vram_taken", "warn", c.budget_mb.to_string());
+    }
+    // Never more than a warning: a page file that Windows manages grows, and what is free changes until the start.
+    if short {
+        out.push(Check { code: "commit", level: "warn", value: (f.pc.commit_free_mb / 1024).to_string(), of: (GAME_COMMIT_MB / 1024).to_string() });
     }
     out
 }
@@ -167,5 +178,26 @@ mod tests {
         p.free_ram_mb = 2000;
         let f = Facts { pc: &p, running: "", game_dir: "", engine: None, prepared: Some(false), free_disk_gb: None, nvidia_missing: 0, driver_profile: None, menu: false };
         assert_eq!((level(&f, "vram_taken"), level(&f, "ram")), (Some("warn"), Some("warn")));
+    }
+
+    /// Set against what the game was measured to take; and never a stop.
+    #[test]
+    fn should_warn_when_ram_and_page_file_have_less_left_than_the_game_takes() {
+        let said = |free_ram_mb: u64, commit_free_mb: u64| {
+            let p = Pc { free_ram_mb, commit_free_mb, ..pc() };
+            let f = Facts { pc: &p, running: "", game_dir: "", engine: None, prepared: None, free_disk_gb: None, nvidia_missing: 0, driver_profile: None, menu: false };
+            checks(&f).into_iter().filter(|c| ["ram", "commit"].contains(&c.code)).map(|c| (c.code, c.level, c.value, c.of)).collect::<Vec<_>>()
+        };
+        let line = |code, level, value: &str, of: &str| vec![(code, level, value.to_string(), of.to_string())];
+        assert_eq!(said(12_000, 18 * 1024), line("ram", "ok", "11", ""));
+        assert_eq!(said(12_000, 18 * 1024 - 1), line("commit", "warn", "17", "18"));
+        // What the notice let pass before: 9 GB left for a game that takes 18.
+        assert_eq!(said(12_000, 9 * 1024), line("commit", "warn", "9", "18"));
+        // One line, also when both are short; little RAM with a page file that is large enough is still said.
+        assert_eq!(said(2_000, 5_000), line("commit", "warn", "4", "18"));
+        assert_eq!(said(2_000, 20_000), line("ram", "warn", "1", ""));
+        assert_eq!(said(1, 0), line("commit", "warn", "0", "18"));
+        // Not read: nothing is said.
+        assert_eq!(said(0, 0), vec![]);
     }
 }

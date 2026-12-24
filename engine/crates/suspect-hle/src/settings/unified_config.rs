@@ -2132,7 +2132,6 @@ pub fn build_startup_plan(doc: &UnifiedDocument, bench: bool) -> UnifiedStartupP
     }
     if let Some(peak) = doc.get_i64("display", "hdr_peak_nits") {
         if peak > 0 {
-            push("SUSPECT_HDR_MAX_NITS", peak.to_string());
             push("SUSPECT_HDR_PEAK_NITS", peak.to_string());
         }
     }
@@ -2221,9 +2220,9 @@ pub fn build_startup_plan(doc: &UnifiedDocument, bench: bool) -> UnifiedStartupP
             }
         }
     }
-    if doc.get_bool("graphics", "frame_warp_with_fg").unwrap_or(false) {
-        push("SUSPECT_FRAME_WARP_WITH_FG", "1".to_owned());
-    }
+    // Without the variable the runtime takes it as on, and frame generation can be turned on while the game runs.
+    let warp_with_fg = doc.get_bool("graphics", "frame_warp_with_fg").unwrap_or(false);
+    push("SUSPECT_FRAME_WARP_WITH_FG", if warp_with_fg { "1" } else { "0" }.to_owned());
 
     if let Some(camera) = doc.get_str("graphics", "fg_camera") {
         let camera = camera.trim().to_ascii_lowercase();
@@ -2380,12 +2379,10 @@ pub fn build_startup_plan(doc: &UnifiedDocument, bench: bool) -> UnifiedStartupP
         Some("full") => push("SUSPECT_PREWARM_TIER", "full".to_owned()),
         _ => {}
     }
-    if let Some(sr) = doc.get_str("graphics", "shader_replace") {
-        match sr.trim().to_ascii_lowercase().as_str() {
-            "on" | "1" => push("SUSPECT_SHADER_REPLACE", "1".to_owned()),
-            "off" | "0" => push("SUSPECT_SHADER_REPLACE", "0".to_owned()),
-            _ => {}
-        }
+    // The variable names a folder. The replacements beside the program are read with no variable at all, so "on" is the
+    // same as "auto" and nothing is sent for it.
+    if doc.get_bool("graphics", "shader_replace") == Some(false) {
+        push("SUSPECT_SHADER_REPLACE", "0".to_owned());
     }
     if let Some(percent) = doc.get_str("graphics", "vram_limit")
         .and_then(|value| value.trim().parse::<u32>().ok())
@@ -3428,22 +3425,23 @@ vignette = true
 
         let stop = Arc::new(AtomicBool::new(false));
         let allow_success = Arc::new(AtomicBool::new(false));
-        let attempts = Arc::new(AtomicU64::new(0));
-        let warns = Arc::new(AtomicU64::new(0));
+        let attempts = Arc::new(Mutex::new(Vec::<Instant>::new()));
+        let warns = Arc::new(Mutex::new(Vec::<(u32, Duration)>::new()));
 
         let bg_writer = Arc::clone(&writer);
         let bg_stop = Arc::clone(&stop);
         let bg_allow = Arc::clone(&allow_success);
         let bg_attempts = Arc::clone(&attempts);
         let bg_warns = Arc::clone(&warns);
+        let [initial, max] = [60, 240].map(Duration::from_millis);
         let handle = std::thread::spawn(move || {
             async_writer_loop_with(
                 &bg_writer,
                 Some(&bg_stop),
-                Duration::from_millis(60),
-                Duration::from_millis(240),
+                initial,
+                max,
                 move |_p, _bytes| {
-                    bg_attempts.fetch_add(1, Ordering::Relaxed);
+                    bg_attempts.lock().unwrap().push(Instant::now());
                     if bg_allow.load(Ordering::Acquire) {
                         Ok(())
                     } else {
@@ -3453,34 +3451,36 @@ vignette = true
                         ))
                     }
                 },
-                move |_p, _failures, _backoff, _err| {
-                    bg_warns.fetch_add(1, Ordering::Relaxed);
+                move |_p, failures, backoff, _err| {
+                    bg_warns.lock().unwrap().push((failures, backoff));
                 },
             );
         });
 
-        // Over ~220ms with 60ms -> 120ms -> 240ms backoff, persistent failure must only
-        // attempt ~2-3 times (never hot-spin hundreds/thousands of times).
-        std::thread::sleep(Duration::from_millis(220));
-        let count_during_failure = attempts.load(Ordering::Relaxed);
-        let warns_during_failure = warns.load(Ordering::Relaxed);
-        assert!(
-            (1..=4).contains(&count_during_failure),
-            "expected exponential backoff (1..=4 attempts), got {count_during_failure}"
-        );
-        assert!(
-            (1..=count_during_failure).contains(&warns_during_failure),
-            "expected warnings on first failure and post-backoff only, got {warns_during_failure}"
-        );
-        // Slot stays dirty so a final sync flush on exit can still make one last attempt.
+        // It goes on trying, however slow the PC is, and each time only once the wait it told is over: a busy PC can
+        // make a wait longer, never shorter.
+        const FAILURES: usize = 4;
+        let limit = Instant::now() + Duration::from_secs(60);
+        while warns.lock().unwrap().len() < FAILURES {
+            assert!(Instant::now() < limit, "it stopped trying: {:?}", warns.lock().unwrap());
+            std::thread::sleep(Duration::from_millis(5));
+        }
         {
+            // No attempt is noted while the slots are held: these are of one moment.
             let guard = writer.state.lock().unwrap();
             let slot = guard.get(&path).unwrap();
+            let failed = slot.consecutive_errors as usize;
+            let tried = attempts.lock().unwrap().clone();
+            // Slot stays dirty so a final sync flush on exit can still make one last attempt.
             assert!(slot.dirty);
-            assert!(slot.consecutive_errors >= 1);
-            assert!(slot.deadline > Instant::now());
+            assert!(failed >= FAILURES && tried.len() >= failed);
+            assert!(slot.deadline >= tried[failed - 1] + max, "the next attempt waits for the whole of the longest wait");
+            let told: Vec<(u32, Duration)> = warns.lock().unwrap()[..FAILURES].to_vec();
+            assert_eq!(told, [(1, initial), (2, initial * 2), (3, max), (4, max)], "one warning for each failure");
+            for (pair, (failure, wait)) in tried.windows(2).zip(&told) {
+                assert!(pair[1] - pair[0] >= *wait, "attempt {} came {:?} after the one before", failure + 1, pair[1] - pair[0]);
+            }
         }
-
         // Flip to writable and verify explicit sync flush clears dirty & resets error backoff.
         allow_success.store(true, Ordering::Release);
         flush_slot_under_io_lock_with(&writer, &path, |_p, _bytes| Ok(())).unwrap();

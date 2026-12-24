@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use suspect_ingame_ui::prewarm::boot_bar;
+use suspect_ingame_ui::prewarm::{boot_bar, upper};
 use suspect_ingame_ui::settings::{SettingId, Settings, value};
 use suspect_ingame_ui::showcase::{RecordingHost, display_4k};
 use suspect_ingame_ui::{OverlayShell, PrewarmLook, PrewarmReport};
@@ -35,9 +35,16 @@ fn bright_scene() -> Image {
 }
 
 fn shot(report: PrewarmReport, backdrop: &Image) -> Image {
+    shot_with(report, backdrop, None)
+}
+
+fn shot_with(report: PrewarmReport, backdrop: &Image, heading: Option<&str>) -> Image {
     let quiet = Settings::defaults().with(SettingId::BootHint, value::OFF).with(SettingId::PerfHud, value::HUD_OFF);
     let spec = OutputSpec::new(W, H, 1);
     let mut shell = OverlayShell::new(quiet, display_4k(), 0.0);
+    if let Some(heading) = heading {
+        shell.set_prewarm_titles(heading, heading);
+    }
     let mut host = RecordingHost::default();
     let mut text = TextSystem::new();
     let mut packet = FramePacket::with_capacity();
@@ -100,6 +107,39 @@ fn the_boot_screen_sits_in_the_middle_of_the_slate_boot_backdrop() {
         assert!(green.len() > 2000 && (y1 as f32) < bar.y - 40.0, "{name}: the logo has {} pixels, down to row {y1}", green.len());
         assert!((((x0 + x1) / 2) as i64 - W as i64 / 2).abs() <= 2, "{name}: the logo spans {x0}..{x1}");
         save(name, &img);
+    }
+}
+
+/// What a first start in two steps says over its count, whole in every language.
+#[test]
+fn the_first_of_two_steps_fits_the_boot_screen_in_every_language() {
+    let backdrop = solid(BOOT_SLATE);
+    for (language, texts) in [
+        ("en", include_str!("../../../locales/en.json")),
+        ("es", include_str!("../../../locales/es.json")),
+        ("fr", include_str!("../../../locales/fr.json")),
+        ("de", include_str!("../../../locales/de.json")),
+        ("pl", include_str!("../../../locales/pl.json")),
+        ("pt-BR", include_str!("../../../locales/pt-BR.json")),
+        ("ru", include_str!("../../../locales/ru.json")),
+        ("tr", include_str!("../../../locales/tr.json")),
+        ("zh-CN", include_str!("../../../locales/zh-CN.json")),
+        ("zh-TW", include_str!("../../../locales/zh-TW.json")),
+    ] {
+        for (number, key) in [(5, "overlay.first_step"), (6, "overlay.first_step_world")] {
+            let after = texts.split_once(&format!("\"{key}\": \"")).unwrap_or_else(|| panic!("{language}: {key}")).1;
+            let heading = after.split_once('"').unwrap().0;
+            assert_eq!(upper(heading).as_str(), heading.to_uppercase(), "{language}: {key} is cut");
+            assert!(heading.contains('1') && heading.contains('2'), "{language}: {key} says which step it is");
+            let img = shot_with(PrewarmReport::active(1_964, 5_525, false, PrewarmLook::Boot), &backdrop, Some(heading));
+            let px = changed(&img, &backdrop);
+            let (x0, y0, x1, y1) = bounds(&px);
+            assert!(((x0 + x1) as i64 / 2 - W as i64 / 2).abs() <= 2, "{language}: {key} spans {x0}..{x1}");
+            assert!(x1 - x0 <= W * 6 / 10 && y0 >= H * 37 / 100 && y1 <= H * 60 / 100, "{language}: {key} spans {x0}..{x1}, {y0}..{y1}");
+            if matches!(language, "en" | "es") {
+                save(&format!("{number:02}_boot_{}_{language}_1080p.png", key.trim_start_matches("overlay.")), &img);
+            }
+        }
     }
 }
 

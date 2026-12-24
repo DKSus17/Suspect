@@ -15,7 +15,9 @@ const rows = JSON.parse(readFileSync(process.argv[2] || at('options.json'), 'utf
 /** A window with the scripts loaded and a home that answers as `query` says (mock.js). */
 async function open(query) {
   const document = makeDocument();
-  const context = vm.createContext({ document, console, URLSearchParams, structuredClone, setTimeout, clearTimeout, CSS: { escape: (s) => s }, navigator: { language: 'es' }, location: { search: query }, localStorage: { getItem: () => null, setItem() {} }, Image: class { decode() { return Promise.resolve(); } } });
+  const copied = [];
+  const clipboard = { writeText: async (t) => { if (query.includes('noclipboard')) throw new Error('refused'); copied.push(t); } };
+  const context = vm.createContext({ document, console, URLSearchParams, structuredClone, setTimeout, clearTimeout, CSS: { escape: (s) => s }, navigator: { language: 'es', clipboard }, location: { search: query }, localStorage: { getItem: () => null, setItem() {} }, Image: class { decode() { return Promise.resolve(); } } });
   context.window = context;
   context.addEventListener = () => {};
   context.SuspectMotion = { capture() {}, mount() {} };
@@ -27,16 +29,16 @@ async function open(query) {
   }
   const run = (name, source = text(name)) => vm.runInContext(source, context, { filename: name });
   run('mock.js');
-  for (const name of ['i18n.js', 'options.js', 'locales.js', 'settings.js', 'tools.js']) run(`../ui/${name}`);
+  for (const name of ['i18n.js', 'options.js', 'locales.js', 'picture.js', 'settings.js', 'share.js', 'tools.js', 'prepare.js']) run(`../ui/${name}`);
   // The window's own start needs its page; here each part is asked for by itself.
-  run('../ui/app.js', `${text('../ui/app.js').split('\nstart().catch(')[0]}\nglobalThis.app = { S, PAGES, ORDER, TOML_ONLY, TEXT, OPTION_TEXT, WORD_TEXT, REASON_TEXT, pageOf, pageThere, go, draw, reload, initMusic, applyLanguage, errorText, loadView, placeOf, offered };`);
+  run('../ui/app.js', `${text('../ui/app.js').split('\nstart().catch(')[0]}\nglobalThis.app = { S, PAGES, ORDER, TOML_ONLY, TEXT, OPTION_TEXT, WORD_TEXT, REASON_TEXT, pageOf, pageThere, go, draw, reload, prep, prepareEnded, countTo, playText, playButton, doPlay, initMusic, applyLanguage, errorText, loadView, placeOf, offered, modeSize };`);
   const missing = new Set();
   const words = context.TEXT;
   context.TEXT = new Proxy(words, { get: (o, k) => { if (!(k in o)) missing.add(String(k)); return o[k]; } });
   const { app } = context;
   app.S.musicInit = true;
   await app.reload();
-  return { ...app, app, missing, document, words, locales: context.SUSPECT_LOCALES, calls: context.PREVIEW_CALLS, main: document.getElementById('main'), use: (lang) => { context.PREVIEW_LANG = lang; app.applyLanguage(lang); } };
+  return { ...app, app, missing, document, copied, words, locales: context.SUSPECT_LOCALES, calls: context.PREVIEW_CALLS, main: document.getElementById('main'), use: (lang) => { context.PREVIEW_LANG = lang; app.applyLanguage(lang); } };
 }
 const drawn = (main) => main.querySelectorAll('[data-option]').map((el) => el.getAttribute('data-option'));
 
@@ -77,7 +79,15 @@ for (const r of rows) {
     assert.ok(plain || later.WORD_TEXT[w] || later.WORD_TEXT[`${r.id}=${w}`], `${r.id}: the word "${w}" lacks its text in ui/options.js`);
   }
 }
-for (const [id] of Object.entries(later.OPTION_TEXT)) assert.ok(rows.some((r) => r.id === id), `${id} is no option any more`);
+// What changes nothing in the engine is not offered, and has its name all the same: a file or a copy may have it.
+const offeredBy = text('../../engine/crates/suspect-settings-core/src/offered.rs').split('const WORDS')[0];
+const hidden = [...offeredBy.matchAll(/^\s*\("([\w.]+)", "(\w+)"\),$/gm)].map((m) => `${m[1]}.${m[2]}`);
+assert.ok(hidden.includes('graphics.shader_replace') && hidden.length >= 10, 'the options left out were not found');
+for (const id of hidden) {
+  assert.ok(!rows.some((r) => r.id === id) && later.OPTION_TEXT[id], `${id}: not offered, with its name`);
+  assert.ok(!text('../ui/settings.js').includes(`'${id}'`), `${id} is on no page`);
+}
+for (const [id] of Object.entries(later.OPTION_TEXT)) assert.ok(rows.some((r) => r.id === id) || hidden.includes(id), `${id} is no option any more`);
 const resolver = text('../../engine/crates/suspect-settings-core/src/pipeline.rs').split('#[cfg(test)]')[0];
 const reasons = [...resolver.matchAll(/^\s*(?:Some\(|\(?.*, Some\(|return FeatureTruth::blocked\(requested, )?"([A-Z][^"]{20,})"/gm)].map((m) => m[1]);
 assert.ok(reasons.length > 20, 'the reasons of the resolver were not found');
@@ -93,8 +103,9 @@ for (const [lang, texts] of Object.entries(later.locales)) {
 
 // The codes the program answers a failure with.
 const rust = '../src-tauri/src/';
-const sources = ['mods.rs', 'settings.rs', 'toml_start.rs', 'unlocker.rs', ...readdirSync(at(`${rust}tools`)).filter((f) => f.endsWith('.rs')).map((f) => `tools/${f}`)];
-const inside = new Set(['no folder', 'encoding', 'no name']);
+const sources = ['community.rs', 'community/kerosene.rs', 'community/packages.rs', 'mods.rs', 'old_keys.rs', 'settings.rs', 'settings/share.rs', 'toml_start.rs', 'toml_start/ready.rs', 'unlocker.rs', ...readdirSync(at(`${rust}tools`)).filter((f) => f.endsWith('.rs')).map((f) => `tools/${f}`)];
+// (with vehicles of Vehicle Workshop the page says why VISE stays, `mm_needed`)
+const inside = new Set(['no folder', 'encoding', 'no name', 'vise_cars']);
 for (const file of sources) {
   const code = text(rust + file).split('#[cfg(test)]')[0];
   for (const m of code.matchAll(/(?:Err|ok_or|map_err\(\|\w*\|)\s*\(?\s*(?:format!\()?"([a-z][a-z_ ]+?)(?::\{?[^"]*)?"/g)) {
@@ -104,7 +115,7 @@ for (const file of sources) {
 
 // ---- languages, and the engines of before ----
 
-for (const query of ['?later&menu&rich&updates&stable', '?later&files&card=50&nr&dlc&mfg', '?later&running', '?menu&bad&stable', '?new', '?new&updates', '?mfggone&uw&nohags']) {
+for (const query of ['?later&menu&rich&updates&stable', '?later&files&card=50&nr&dlc&mfg', '?later&running', '?later&shaders=none', '?later&shaders=partly', '?menu&bad&stable', '?new', '?new&updates', '?mfggone&uw&nohags']) {
   const w = await open(query);
   for (const lang of ['en', 'es', 'ar']) {
     w.use(lang);
@@ -130,6 +141,65 @@ for (const query of ['?later&menu&rich&updates&stable', '?later&files&card=50&nr
   assert.ok(!later.main.textContent.includes(later.words.exp[1]) && !later.main.textContent.includes(later.words.vram_guard[1]));
 }
 
+// ---- what the card can do ----
+
+for (const [query, mfg, dlss5, file] of [
+  // RTX 40 passes 2x without a file, RTX 20 and 30 with it, and DLSS 5 is there with the openNR build.
+  ['?later&files&card=40', 'cap_mfg_builtin', 'cap_nr_open', 'mfg_here_extra_later'],
+  ['?later&files&card=40&mfg', 'cap_mfg_unlocker', 'cap_nr_open', 'mfg_here_extra_later'],
+  ['?later&card=40', 'cap_files', 'cap_nr_open', 'mfg_here_extra_later'],
+  ['?later&files&card=30', 'cap_mfg_why_later', 'cap_nr_open', 'mfg_here_needed'],
+  ['?later&files&card=30&mfg&opennr', 'cap_mfg_unlocker', 'cap_yes', 'mfg_here_needed'],
+  ['?later&files&card=30&opennr=off', 'cap_mfg_why_later', 'cap_nr_open', 'mfg_here_needed'],
+  ['?later&files&card=50', 'cap_yes', 'cap_nr_model', 'mfg_here_no'],
+  ['?later&files&card=50&nr', 'cap_yes', 'cap_yes', 'mfg_here_no'],
+  // An engine of before: the unlocker is always a file, and the driver decides on DLSS 5.
+  ['?files&card=40', 'cap_mfg_why', 'cap_nr_model', 'mfg_here_extra'],
+  ['?files&card=40&nr&mfg', 'cap_mfg_unlocker', 'cap_nr_driver', 'mfg_here_extra'],
+]) {
+  const w = await open(query);
+  w.use('en');
+  await w.go('nvidia');
+  const cap = (name) => w.main.querySelectorAll('div.cap').find((c) => c.querySelector('b').textContent === w.words[`cap_${name}`][0]).querySelector('span').textContent;
+  assert.deepEqual([cap('mfg'), cap('dlss5')], [w.words[mfg][0], w.words[dlss5][0]], query);
+  assert.ok(w.main.textContent.includes(w.words[file][0]), `${query}: the unlocker's file`);
+  // The shaders of a later engine are made in its own window.
+  await w.go('settings');
+  assert.equal(w.main.textContent.includes(w.words.sc_prepare_note[0]), !query.includes('later'), `${query}: a preparation before the start`);
+}
+
+// ---- the copies of the saved games ----
+
+{
+  const w = await open('?later&menu&rich&bad');
+  w.use('en');
+  await w.go('saves');
+  const days = w.main.querySelectorAll('tbody');
+  const lines = days.map((d) => d.querySelectorAll('tr').slice(1).map((r) => r.querySelector('td').textContent));
+  const [played, automatic] = [w.words.saves_played[0], w.words.saves_auto[0]];
+  assert.deepEqual(lines, [[played, `Before choosing another saved game${automatic}`], [played, 'Before the bank'], [played], [`Before update${automatic}`]], 'by day, the newest first');
+  const titles = days.map((d) => d.querySelector('th').textContent);
+  assert.deepEqual(titles.slice(0, 2), [w.words.saves_today[0], w.words.saves_yesterday[0]]);
+  assert.ok(titles.slice(2).every((t) => new RegExp(`\\b20\\d\\d$`).test(t)), `older days by their date: ${titles}`);
+  assert.ok(w.main.textContent.includes('(os error 112)'), 'why the last one could not be made');
+
+  // Going back is asked first, says of when the copy is, and hands over that one.
+  const back = days[1].querySelector('button');
+  assert.equal(back.textContent, w.words.saves_back[0]);
+  const answered = back.fire('click');
+  const modal = w.document.getElementById('modal');
+  assert.match(modal.textContent, new RegExp(`${played}, .*20\\d\\d.*\\d:\\d\\d`));
+  await modal.querySelectorAll('button').at(-1).fire('click');
+  await answered;
+  assert.deepEqual(JSON.parse(JSON.stringify(w.calls.filter(([name]) => name === 'saves_do'))), [['saves_do', { what: 'restore', id: 'play-2-0' }]]);
+
+  await w.go('play');
+  assert.ok(w.main.textContent.includes('11\u00a0GB free and the game takes about 18\u00a0GB'), 'the memory that is left and what the game takes');
+  const none = await open('?new');
+  await none.go('saves');
+  assert.equal(none.main.querySelectorAll('tbody').length, 0);
+}
+
 // ---- the menu in the game ----
 
 {
@@ -150,6 +220,9 @@ for (const query of ['?later&menu&rich&updates&stable', '?later&files&card=50&nr
     ['?later&menu&menuproblem=mods:in use', words.e_mods[0].replace('{0}', 'in use'), false],
     ['?later&vise&radio&menuproblem=mod_changed', words.mm_needed[0], false],
     ['?later&vise&radio=off&menuproblem=mod_changed', words.mm_stuck[0], false],
+    ['?later&vise&kerosene&menuproblem=mod_changed', words.mm_needed[0], false],
+    ['?later&vise&kerosene&keroown', words.mm_needed[0], false],
+    ['?later&vise&kerosene=off', '', false],
     ['?later&vise', '', false],
     ['?later', '', false],
     ['?new&menu', '', false],
@@ -172,8 +245,376 @@ for (const query of ['?later&menu&rich&updates&stable', '?later&files&card=50&nr
   assert.deepEqual([asked('save_config').at(-1).config.mod_menu, asked('community_bundle').length, w.state()], [false, 1, '']);
 }
 
-// ---- what a press asks for ----
+// ---- preparing the shaders, and the PC turned off afterwards ----
 
+{
+  const words = later.words;
+  const calls = (w, name) => [...w.calls].filter((c) => c[0] === name).map((c) => JSON.parse(JSON.stringify(c[1] ?? null)));
+  const press = (el, label) => el.querySelectorAll('button').find((b) => b.textContent === label);
+  const tick = () => new Promise((r) => setTimeout(r));
+  const start = async (query, after) => {
+    const w = await open(query);
+    w.use('en');
+    await w.go('play');
+    const modal = w.document.getElementById('modal');
+    const asking = press(w.main, words.prepare_now[0]).fire('click');
+    await tick();
+    const picks = modal.querySelectorAll('[data-after]');
+    if (picks.length) {
+      // Asked every time, with none of them chosen beforehand.
+      assert.deepEqual(picks.map((b) => b.getAttribute('data-after')), ['tell', 'off', 'nothing']);
+      assert.ok(picks.every((b) => b.getAttribute('aria-pressed') == null && !b.classList.contains('primary')));
+      assert.equal(w.document.activeElement.textContent, words.cancel[0], 'Enter alone starts nothing');
+      await (after ? picks.find((b) => b.getAttribute('data-after') === after) : press(modal, words.cancel[0])).fire('click');
+    }
+    await asking;
+    return w;
+  };
+  const end = async (w, more) => {
+    const ended = w.prepareEnded({ payload: { after: 'tell', made: 0, missing: null, error: '', off: false, ...more } });
+    const box = w.document.getElementById('poweroff');
+    if (more.off) {
+      assert.ok(box, 'the countdown is on the screen before it is asked for');
+      w.countTo({ payload: 41 });
+      assert.equal(w.document.getElementById('poweroff-left').textContent, '41');
+      const cancel = w.document.getElementById('poweroff-stop');
+      assert.equal(cancel.textContent, words.poweroff_stop[0]);
+      assert.ok(cancel.classList.contains('prep-stop'));
+    } else assert.equal(box, null);
+    await ended;
+    w.S.engine = { state: 'idle' };
+    await w.go('play');
+    return w.main.querySelector('[role=status]')?.querySelector('span').textContent ?? '';
+  };
+
+  // A cancelled question starts nothing, and what was picked goes with that one preparation.
+  let w = await start('?later&shaders=none', '');
+  assert.equal(calls(w, 'prepare').length, 0);
+  for (const after of ['off', 'nothing', 'tell']) {
+    w = await start('?later&shaders=none', after);
+    assert.deepEqual(calls(w, 'prepare'), [{ after }]);
+    assert.equal(calls(w, 'save_config').length, 0, 'kept in no setting');
+    assert.equal(w.playText(), words.prepare_running[0]);
+    assert.equal(!!press(w.main, words.prepare_keep_on[0]), after === 'off');
+  }
+  // The PC can be left on while the shaders are still being made.
+  w = await start('?later&shaders=partly', 'off');
+  await press(w.main, words.prepare_keep_on[0]).fire('click');
+  assert.deepEqual([calls(w, 'poweroff_cancel').length, w.prep.after, !!press(w.main, words.prepare_keep_on[0])], [1, 'tell', false]);
+
+  // How it ended, and the countdown only when the program says so.
+  w = await start('?later&shaders=none', 'tell');
+  assert.equal(await end(w, { made: 60619, missing: 0 }), words.prepared_done[0].replace('{0}', '60,619'));
+  assert.equal(calls(w, 'poweroff_count').length, 0);
+  w = await start('?later&shaders=none', 'off');
+  assert.equal(await end(w, { after: 'off', made: 60619, missing: 7 }), `${words.prepared_missing[0].replace('{0}', '60,619').replace('{1}', '7')} ${words.poweroff_stays[0]}`);
+  assert.equal(calls(w, 'poweroff_count').length, 0);
+  w = await start('?later&shaders=none', 'off');
+  assert.ok((await end(w, { after: 'off', error: 'prepare_failed:0x00000001' })).endsWith(words.poweroff_stays[0]));
+  assert.equal(calls(w, 'poweroff_count').length, 0);
+  w = await start('?later&shaders=none', 'off');
+  assert.equal(await end(w, { after: 'off', error: 'cancelled' }), '', 'who stopped it needs no word on it');
+  assert.ok(w.main.textContent.includes(words.shaders_none[0]));
+  assert.equal(calls(w, 'poweroff_count').length, 0);
+  for (const [answer, said] of [['cancelled', 'poweroff_stays'], ['start', 'poweroff_busy'], ['game', 'poweroff_busy'], ['download', 'poweroff_busy'], ['work', 'poweroff_busy'], ['launcher', 'poweroff_launcher'], ['refused', 'poweroff_refused']]) {
+    w = await start(`?later&shaders=none&poweroff=${answer}`, 'off');
+    assert.ok((await end(w, { after: 'off', made: 9, missing: 0, off: true })).endsWith(words[said][0]), answer);
+    assert.deepEqual([calls(w, 'poweroff_count').length, w.document.getElementById('poweroff')], [1, null]);
+  }
+  // Its large Cancel, and Escape.
+  w = await start('?later&shaders=none', 'off');
+  const counting = w.prepareEnded({ payload: { after: 'off', made: 9, missing: 0, error: '', off: true } });
+  const stopped = w.document.getElementById('poweroff-stop').fire('click');
+  for (const f of w.document.listeners.keydown) f({ key: 'Escape' });
+  await Promise.all([counting, stopped]);
+  assert.ok(calls(w, 'poweroff_cancel').length >= 2);
+
+  // The game's window closed halfway: not prepared, whatever had been made.
+  w = await start('?later&shaders=none', 'off');
+  assert.equal(await end(w, { after: 'off', error: 'prepare_closed' }), `${words.prepared_failed[0].replace('{0}', words.e_prepare_closed[0])} ${words.poweroff_stays[0]}`);
+  // The PC slept while they were being made: it stays on, and the window says when they are ready.
+  w = await start('?later&shaders=none', 'off');
+  w.countTo({ payload: null });
+  assert.deepEqual([w.prep.after, !!press(w.main, words.prepare_keep_on[0])], ['tell', false]);
+
+  // What was picked goes with that preparation alone: the game started after it says nothing of it.
+  const said = () => [w.playText(), !!press(w.main, words.prepare_keep_on[0]), w.main.textContent.includes(words.prepare_then_off[0])];
+  w = await start('?later&shaders=none', 'off');
+  assert.deepEqual(said(), [words.prepare_running[0], true, true]);
+  w.S.engine = { state: 'idle' };
+  await w.doPlay(false);
+  assert.deepEqual(said(), [words.play_build[0], false, false], 'an earlier preparation that never said how it ended');
+  w = await start('?later&shaders=none&rich', 'off');
+  await end(w, { after: 'off', error: 'prepare_closed' });
+  await w.doPlay(false);
+  assert.equal(w.prep.ended, null, 'and what is said of the last one goes away');
+  w = await start('?later&shaders=none', 'off');
+  w.S.engine = { state: 'idle' };
+  await w.go('bench');
+  await press(w.main, words.bench_run[0].replace('{0}', '4').replace('{1}', '4')).fire('click');
+  assert.deepEqual(said(), [words.play_build[0], false, false], 'a run of a comparison neither');
+  assert.match(text('../ui/app.js'), /S\.engine = \{ state: 'idle' \};\r?\n\s*prep\.after = '';\r?\n\s*S\.quick = null;/, 'the end of whatever ran ends it');
+
+  // The engines from before 2.1.0 do not say whether everything was saved: the PC would stay on, so it is not offered.
+  w = await open('?later&shaders=none&before210');
+  w.use('en');
+  await w.go('play');
+  const modal = w.document.getElementById('modal');
+  const asking = press(w.main, words.prepare_now[0]).fire('click');
+  await tick();
+  const off = modal.querySelector('[data-after=off]');
+  assert.ok(off.disabled && off.textContent.includes(words.prepare_off_old[0]) && !off.textContent.includes(words.prepare_off_about[0]));
+  await off.fire('click');
+  assert.ok(!modal.hidden, 'pressing it chooses nothing');
+  assert.ok(!modal.querySelector('[data-after=tell]').disabled);
+  await modal.querySelector('[data-after=tell]').fire('click');
+  await asking;
+  assert.deepEqual(calls(w, 'prepare'), [{ after: 'tell' }]);
+  // No text of the first page promises steps that the engine does not take.
+  for (const key of ['shaders_none', 'prepare_first']) {
+    for (const t of [...words[key], ...Object.values(w.locales).map((l) => l[key])]) assert.ok(!/\btwo\b|dos pasos|deux|duas|два|zwei|doi pa|خطوتين|due passi|iki|dwóch|两步|2つ/i.test(t), `${key}: ${t}`);
+  }
+  // One that did start in steps says what is left, on the first page.
+  w = await open('?later&shaders=partly');
+  w.use('en');
+  await w.go('play');
+  const left = w.main.querySelectorAll('.callout').find((c) => c.textContent.includes(words.shaders_partly[0]));
+  assert.ok(press(left, words.prepare_now[0]));
+
+  // An engine of before has its own preparation, followed by nothing.
+  w = await open('?later&shaders=none');
+  w.use('en');
+  w.S.boot.shaders = '';
+  await w.go('play');
+  assert.ok(!w.main.querySelector('.callout')?.textContent.includes(words.shaders_none[0]), 'nothing to say about a cache like any other');
+  assert.ok(press(w.main, words.prepare_now[0]), 'and it can be asked for all the same');
+  w = await open('?menu');
+  w.use('en');
+  w.S.boot.prepared = false;
+  await w.go('play');
+  await press(w.main, words.prepare_now[0]).fire('click');
+  assert.deepEqual(calls(w, 'prepare'), [{ after: 'nothing' }]);
+
+  // The first of two steps says so, without a time; no other start does.
+  const line = (e) => { w.S.engine = { state: 'preparing', stage: 'making', done: 10, total: 400, eta_s: null, ...e }; const box = w.document.createElement('div'); box.append(...w.playButton()); return box.querySelector('.note').textContent; };
+  assert.equal(line({ step: 1 }), `${words.step_first[0]}: 10 / 400`);
+  assert.equal(line({ step: 0 }), `${words.stage_making[0]}: 10 / 400`);
+  for (const key of ['step_first', 'prepare_about', 'prepare_first', 'shaders_none', 'shaders_partly', 'play_first', 'play_build', 'prepare_running']) {
+    for (const t of [...words[key], ...Object.values(w.locales).map((l) => l[key])]) assert.ok(!/\d+\s*(min|мин|dakik|دق|分|h\b|hour|hora)/i.test(t), `${key} promises no time: ${t}`);
+  }
+}
+
+// ---- Kerosene ----
+
+{
+  const words = later.words;
+  const mods = async (query) => {
+    const w = await open(query);
+    w.use('en');
+    await w.go('mods');
+    const panel = () => w.main.querySelectorAll('section.panel').find((p) => p.querySelector('h2')?.textContent === words.cm_title[0]);
+    const button = (label) => panel().querySelectorAll('button').filter((b) => b.textContent === label);
+    const modal = async (answer, label) => {
+      const asks = w.document.getElementById('modal');
+      const said = asks.textContent;
+      await asks.querySelectorAll('button').find((b) => b.textContent === label).fire('click');
+      await answer;
+      return said;
+    };
+    const asked = (name) => [...w.calls].filter((c) => c[0] === name).map((c) => JSON.parse(JSON.stringify(c[1])));
+    return { ...w, panel, button, modal, asked, box: () => panel().querySelectorAll('input') };
+  };
+  const off = (b) => !!b.disabled;
+
+  // It is asked for, with the key that opens it, and goes in turned off.
+  let w = await mods('?later&menu&vise');
+  assert.equal(w.button(words.cm_get[0]).length, 3);
+  assert.equal(w.button(words.cm_kero_remove[0]).length, 0);
+  const said = await w.modal(w.button(words.cm_get[0])[2].fire('click'), words.cm_get[0]);
+  assert.ok(said.includes(words.cm_kero_info[0].split('10 MB. ')[1].replace('{0}', 'F4')), said);
+  assert.deepEqual(w.asked('community_install'), [{ tag: 'v2.0.0', which: 'kerosene' }]);
+  assert.deepEqual([w.box().length, w.button(words.cm_kero_remove[0]).length], [1, 1]);
+  assert.ok(!w.panel().textContent.includes(words.cm_kero_keys[0].split('{0}')[1]), 'off: no keys to say');
+  w.box()[0].checked = true;
+  await w.box()[0].fire('change');
+  assert.deepEqual(w.asked('community_set'), [{ tag: 'v2.0.0', which: 'kerosene', loader: 'VISE', enable: true }]);
+  assert.ok(w.panel().textContent.includes(words.cm_kero_keys[0].replace('{0}', 'F4')));
+  const gone = await w.modal(w.button(words.cm_kero_remove[0])[0].fire('click'), words.cm_kero_remove[0]);
+  assert.ok(gone.includes(words.cm_kero_remove_q[0]));
+  assert.deepEqual(w.asked('community_remove'), [{ tag: 'v2.0.0', which: 'kerosene' }]);
+  assert.deepEqual([w.box().length, w.button(words.cm_get[0]).length], [0, 3]);
+
+  // Not without VISE, and not with the game open.
+  w = await mods('?later&menu');
+  assert.ok(w.button(words.cm_get[0]).every(off) && w.panel().textContent.includes(words.e_vise_first[0]));
+  w = await mods('?later&vise&kerosene');
+  w.S.boot.running = 'suspect';
+  await w.draw(false);
+  assert.ok(off(w.box()[0]) && w.button(words.cm_kero_remove[0]).every(off));
+  // One of the player's own is only shown.
+  w = await mods('?later&vise&kerosene&keroown');
+  assert.ok(off(w.box()[0]) && w.panel().textContent.includes(words.cm_own[0]) && w.button(words.cm_kero_remove[0]).length === 0);
+  // What is missing of ours is put back; what keeps it from working is said.
+  w = await mods('?later&vise&kerosene=off&kerostate=bridge');
+  assert.deepEqual([w.panel().textContent.includes(words.cm_bridge[0]), w.button(words.cm_get[0]).length, w.box().length], [true, 3, 0]);
+  w = await mods('?later&vise&kerosene&kerohidden&kerooutside');
+  assert.ok(w.panel().textContent.includes(words.cm_kero_hidden[0]) && w.panel().textContent.includes('mods\\ViceHook.dll'));
+  assert.deepEqual([...w.missing].filter((k) => k !== 'undefined'), []);
+}
+
+// ---- mods of another engine ----
+
+for (const query of ['?later&menu', '?later&menu&elsewhere']) {
+  const w = await open(query);
+  await w.go('mods');
+  const [, there] = w.words.cm_elsewhere;
+  assert.equal(w.main.textContent.includes(there.replace('{0}', 'v2.0.1')), query.includes('elsewhere'), query);
+}
+
+// ---- what the card's memory may leave off is said beforehand ----
+
+for (const [query, short] of [['?later', true], ['?later&card=50', false]]) {
+  const w = await open(query);
+  for (const lang of ['en', 'es', 'fr']) {
+    w.use(lang);
+    const words = { en: w.words.opt_memory[0], es: w.words.opt_memory[1], fr: w.locales.fr.opt_memory }[lang];
+    const noted = () => w.main.querySelectorAll('.opt').filter((o) => o.textContent.includes(words)).map((o) => o.querySelector('.name').textContent);
+    await w.go('presets');
+    assert.equal(noted().length, short ? 2 : 0, `${query} ${lang}: PS5 Pro and the high-end PC, ${noted()}`);
+    await w.go(w.placeOf({ id: 'graphics.rr_raw', group: 'graphics' })[0]);
+    assert.equal(noted().length, short ? 1 : 0, `${query} ${lang}: the option itself, ${noted()}`);
+  }
+}
+
+// ---- the settings as a short code ----
+
+for (const query of ['?later&rich', '?later&running', '?later&noclipboard']) {
+  const w = await open(query);
+  w.use('en');
+  await w.go('presets');
+  const panel = () => w.main.querySelectorAll('section.panel').find((s) => s.querySelector('h2')?.textContent === w.words.share_title[0]);
+  const press = (key, ...fill) => panel().querySelectorAll('button').find((b) => b.textContent === w.words[key][0].replace('{0}', fill[0]));
+  const said = (name) => [...w.calls].filter((c) => c[0] === name).map((c) => JSON.parse(JSON.stringify(c[1] ?? null)));
+  assert.equal(w.main.querySelectorAll('section.panel').filter((s) => !s.classList.contains('o-news')).indexOf(panel()), 0, 'the first of its page');
+
+  // The code is on the panel whether or not the clipboard takes it.
+  await press('share_copy').fire('click');
+  const code = panel().querySelector('pre').textContent;
+  assert.match(code, /^VS1[0-9A-Z]+$/);
+  assert.deepEqual(w.copied, query.includes('noclipboard') ? [] : [code]);
+  assert.equal(w.document.getElementById('toasts').textContent.includes(code), !query.includes('noclipboard'));
+  assert.equal(panel().textContent.includes('HUD scale'), query.includes('rich'), 'an option of F10 alone by its name');
+
+  // Another player's: a whole message goes to the program as it was pasted.
+  const look = async (text) => {
+    const done = press('share_paste').fire('click');
+    const modal = w.document.getElementById('modal');
+    const field = modal.querySelector('input');
+    assert.ok(Number(field.getAttribute('maxlength')) >= text.length, 'the field cuts nothing');
+    field.value = text;
+    await modal.querySelectorAll('button').at(-1).fire('click');
+    await done;
+  };
+  const message = `${'try mine, '.repeat(29)}VS1CF7`.padEnd(300, '!');
+  await look(message);
+  assert.deepEqual(said('share_look'), [{ text: message }]);
+  const list = panel().querySelectorAll('li').map((l) => l.textContent);
+  assert.equal(list.length, 3);
+  assert.ok(list[0].startsWith('Upscaler: ') || list[0].startsWith(`${w.OPTION_TEXT['graphics.upscaler'][3] || rows.find((r) => r.id === 'graphics.upscaler').label}: `), list[0]);
+  assert.equal(list[0].includes('SUSPECT_UPSCALER'), query.includes('rich'), 'a variable that wins over it is said');
+  assert.equal(list[2], 'HUD placement: Default → Screen edges');
+  assert.ok(!/undefined|\{\d\}|graphics\./.test(panel().textContent), panel().textContent);
+  assert.equal(panel().querySelector('pre'), null, 'one thing at a time');
+
+  // With the game open it can only be looked at.
+  assert.equal(!!press('apply').disabled, query.includes('running'));
+  assert.equal(w.main.textContent.includes(w.words.opt_running[0]), query.includes('running'));
+  if (query.includes('running')) continue;
+  await press('apply').fire('click');
+  assert.deepEqual(said('share_use'), [{ text: message }]);
+  assert.equal(panel().querySelectorAll('li').length, 0);
+  await press('opt_undo_do', w.words.share_undo[0]).fire('click');
+  assert.equal(said('settings_undo').length, 1);
+
+  // The same settings, a wrong code, and no code at all.
+  await look(code);
+  // With something of it left out, the player does not have the settings of the code.
+  const [here, other] = query.includes('rich') ? ['share_no_change', 'share_same'] : ['share_same', 'share_no_change'];
+  assert.ok(panel().textContent.includes(w.words[here][0]) && !panel().textContent.includes(w.words[other][0]) && !press('apply'));
+  await press('ok').fire('click');
+  assert.ok(!panel().textContent.includes(w.words[here][0]));
+  await look('hello');
+  assert.ok(w.document.getElementById('toasts').textContent.includes(w.words.e_share_none[0]));
+  const looked = said('share_look').length;
+  await look('  ');
+  assert.equal(said('share_look').length, looked);
+
+  // A code made before a change is not shown after it.
+  await press('share_copy').fire('click');
+  await w.main.querySelectorAll('button').find((b) => b.textContent === w.words.apply[0]).fire('click');
+  assert.equal(panel().querySelector('pre'), null);
+}
+
+// ---- what a picture mode does with the player's resolution ----
+
+{
+  const changes = (w, from, to) => w.words.p_size[0].replace('{0}', from).replace('{1}', to);
+  const keeps = (w, size) => w.words.p_size_own[0].replace('{0}', size);
+  const said = (w) => Object.fromEntries(w.main.querySelectorAll('.card').filter((c) => c.getAttribute('data-focus')?.startsWith('picture-')).map((c) => [c.getAttribute('data-focus').slice(8), c.querySelector('.p-size')?.textContent ?? '']));
+  const pick = async (w, mode) => {
+    const list = w.main.querySelectorAll('.g-row').map((r) => r.querySelector('select')).filter(Boolean)[0];
+    list.value = mode;
+    await list.fire('change');
+    return w.main.querySelector('.g-notes').textContent;
+  };
+  const sized = ['1080p-to-1440p', '1080p-upscaled', 'native-1440p'];
+  for (const [query, change, keep] of [
+    // The player's own size, on a monitor of 1920 × 1080.
+    ['?later&size=1680x1050', ['1680 × 1050', '2560 × 1440'], '1680 × 1050'],
+    // The monitor's, in pixels: a size nobody chose is not said to stay.
+    ['?later', ['1920 × 1080', '2560 × 1440'], ''],
+    // What it writes is what there is.
+    ['?later&size=2560x1440', null, '2560 × 1440'],
+  ]) {
+    const w = await open(query);
+    w.use('en');
+    await w.go('graphics');
+    const cards = said(w);
+    for (const mode of sized) assert.equal(cards[mode], change ? changes(w, ...change) : '', `${query} ${mode}`);
+    for (const mode of ['series-s', 'series-s-upscaled', 'series-x']) assert.equal(cards[mode], keep ? keeps(w, keep) : '', `${query} ${mode}`);
+    assert.deepEqual([cards.custom, cards['ps5-pro']], ['', ''], `${query}: they say nothing of the size`);
+    // In the first list it is said before "Apply".
+    assert.equal(w.main.querySelector('.g-notes').textContent, '');
+    assert.equal(await pick(w, 'native-1440p'), change ? changes(w, ...change) : '', query);
+    assert.equal(await pick(w, 'series-x'), keep ? keeps(w, keep) : '', query);
+    assert.equal(w.calls.filter((c) => c[0] === 'settings_change').length, 0, 'said before anything is written');
+    // Beside its list among all the options, by what each one does.
+    w.S.draft = null;
+    await w.go('options');
+    const line = w.main.querySelector('[data-option=suspect.picture_mode]').textContent;
+    const names = (modes) => modes.map((m) => w.words[`p_${m}`][0]).join(' · ');
+    if (change) assert.ok(line.includes(`${names(sized)}. ${changes(w, ...change)}`), line);
+    assert.equal(line.includes(keep ? `${names(['series-s-upscaled', 'series-s', 'series-x'])}. ${keeps(w, keep)}` : w.words.p_size_own[0].split('{0}')[0]), !!keep, line);
+    for (const lang of [...Object.keys(w.locales), 'es']) {
+      w.use(lang);
+      await w.go('graphics');
+      const own = said(w)['series-x'];
+      assert.ok(!keep || (own.includes(keep) && !own.includes('{0}')), `${lang}: ${own}`);
+    }
+  }
+  // The monitor of the player's choice, not the main one.
+  const w = await open('?later');
+  w.use('en');
+  await w.go('graphics');
+  const { monitors, rows: options } = w.S.view;
+  monitors[0] = { ...monitors[0], width: 3840, height: 2160 };
+  monitors[1] = { ...monitors[1], width: 2560, height: 1440 };
+  assert.equal(w.modeSize('native-1440p')[0], changes(w, '3840 × 2160', '2560 × 1440'));
+  options.find((r) => r.id === 'display.monitor').value = monitors[1].device;
+  assert.equal(w.modeSize('native-1440p'), null, 'it has 2560 × 1440 already');
+}
+
+// ---- what a press asks for ----
 const asked = (name) => later.calls.filter((c) => c[0] === name).map((c) => JSON.parse(JSON.stringify(c[1])));
 const button = (label) => later.main.querySelectorAll('button').find((b) => b.textContent === label);
 {
@@ -239,6 +680,40 @@ const button = (label) => later.main.querySelectorAll('button').find((b) => b.te
   await limit.fire('change');
   assert.deepEqual(asked('settings_change').at(-1), { changes: [{ id: 'display.frame_rate', value: '1000' }] });
 
+  // The standard keys come back from the page of the keys, with a question and a way back beside them.
+  await later.go('controls');
+  assert.equal(button(later.words.opt_undo[0]), undefined, 'the last change was no key');
+  const restored = button(later.words.keys_default_do[0]).fire('click');
+  const question = later.document.getElementById('modal');
+  assert.ok(question.textContent.includes(later.words.keys_default_q[0]));
+  await question.querySelectorAll('button').at(-1).fire('click');
+  await restored;
+  assert.deepEqual(asked('settings_reset').at(-1), { ids: ['controls.preset'], every: false });
+  await button(later.words.opt_undo[0]).fire('click');
+  assert.equal(later.calls.filter((c) => c[0] === 'settings_undo').length, 1);
+  // Those of 1.x: which setting the game had is asked only when it decided them.
+  for (const [query, buttons, about, pads] of [
+    ['?later&rich', ['keys_old_default', 'keys_old_classic'], ['keys_old_sub'], ['default', 'classic']],
+    ['?later&rich&ownkeys', ['keys_old_do'], ['keys_old_own', 'keys_old_part'], ['classic']],
+    ['?later&rich&badkeys', [], ['keys_old_unread'], []],
+    ['?later', [], [], []],
+  ]) {
+    const w = await open(query);
+    w.use('en');
+    await w.go('controls');
+    const words = ['keys_old_default', 'keys_old_classic', 'keys_old_do', 'keys_old_sub', 'keys_old_own', 'keys_old_part', 'keys_old_unread', 'keys_old'];
+    const shown = words.filter((k) => w.main.querySelectorAll('.opt').some((o) => o.textContent.includes(w.words[k][0])));
+    assert.deepEqual(shown, words.filter((k) => [...buttons, ...about, ...(about.length ? ['keys_old'] : [])].includes(k)), query);
+    for (const [at, label] of buttons.entries()) {
+      const answered = w.main.querySelectorAll('button').find((b) => b.textContent === w.words[label][0]).fire('click');
+      const modal = w.document.getElementById('modal');
+      assert.ok(modal.textContent.includes(w.words.keys_old_q[0]), label);
+      await modal.querySelectorAll('button').at(-1).fire('click');
+      await answered;
+      assert.deepEqual(JSON.parse(JSON.stringify(w.calls.filter((c) => c[0] === 'old_keys_bring').at(-1)[1])), { pad: pads[at] });
+      assert.ok(w.main.querySelectorAll('button').some((b) => b.textContent === w.words.opt_undo[0]), 'and it can be undone there');
+    }
+  }
   // The settings the engine played well with can be put back: from Diagnostics, and beside the notice of a crash.
   const kept = await open('?later&bad&stable');
   kept.use('en');

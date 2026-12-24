@@ -5,9 +5,11 @@
 //! Places (all below `%LOCALAPPDATA%\VIctorySuspect`, this edition's own):
 //! - `suspect-cache` (`SUSPECT_CACHE_DIR`): the translated shaders, the pipelines and their list, the
 //!   decoded DirectStorage store (`dstorage`) and the launcher's "prepared" marks;
+//! - `suspect-cache-2`: the same of the engines after 2.0.0-beta, which take nothing from the other;
 //! - `data\7952987A` (`SUSPECT_DATA_DIR`): the saved games (`saves`), the title's persistent local
 //!   storage (`storage`) and the game menu's `settings.ini`, all side by side.
-//!//! A cache may be deleted (the game makes it again; the next start prepares again). Saved games
+//!
+//! A cache may be deleted (the game makes it again; the next start prepares again). Saved games
 //! are never deleted: a backup is a `.zip` of `saves` and `storage`, and a restore first zips
 //! what is there now, then moves it aside (`launcher\restore-previous\<time>`) before putting the
 //! backup's copy in its place.
@@ -74,16 +76,14 @@ pub fn measure(path: &Path) -> (u64, u64, u64) {
 
 /// The cache folders, by id.
 pub fn cache_dirs(private: &Path) -> Vec<(&'static str, PathBuf)> {
-    vec![
-        ("engine", crate::cachesize::engine_cache_in(private)),
-    ]
+    vec![("engine", crate::cachesize::engine_cache_in(private)), ("engine2", crate::cachesize::toml_cache_in(private))]
 }
 
 pub fn title_dir(private: &Path) -> PathBuf {
     private.join("data").join(TITLE)
 }
 
-fn place(id: &'static str, path: &Path, measure_it: bool, parts: bool) -> Place {
+pub fn place(id: &'static str, path: &Path, measure_it: bool, parts: bool) -> Place {
     let exists = path.exists();
     let mut p = Place { id, path: path.display().to_string(), exists, bytes: None, files: None, modified: 0, parts: Vec::new() };
     if measure_it && exists {
@@ -142,8 +142,8 @@ pub fn state(private: &Path, backups: &Path, measure_it: bool) -> StorageState {
 /// folders, only a real folder (not a link) and only below `private`; the bytes freed.
 pub fn delete_cache(private: &Path, id: &str) -> Result<u64, String> {
     let (_, path) = cache_dirs(private).into_iter().find(|(i, _)| *i == id).ok_or("unknown cache")?;
-    // The engine's cache may sit where the player chose: then only its own `suspect-cache` folder.
-    let chosen = crate::cachesize::custom_cache(private).is_some_and(|c| c == path);
+    // The engines' caches may sit where the player chose: then only their own two folders there.
+    let chosen = crate::cachesize::custom_cache(private).is_some_and(|c| c.parent() == path.parent());
     if !chosen && (!path.starts_with(private) || path == private) {
         return Err("that folder is not one of the game's caches".into());
     }
@@ -182,38 +182,10 @@ fn driver_caches(private: &Path, local: &Path) -> Vec<PathBuf> {
     shared.chain(own.filter(|d| own_dir(private, d))).collect()
 }
 
-/// Deletes every cache of the game, and with `driver` the driver's shader caches (files in use
-/// are left): the bytes freed.
-pub fn purge(private: &Path, local: &Path, driver: bool) -> Result<u64, String> {
-    let mut freed = 0;
-    // One cache that cannot go (a file in use, a link) does not keep the others.
-    let mut failed = None;
-    for (id, _) in cache_dirs(private) {
-        match delete_cache(private, id) {
-            Ok(n) => freed += n,
-            Err(e) => failed = Some(e),
-        }
-    }
-    // The usual folders too, left behind when the cache was moved.
-    for name in [crate::home::CACHE_FOLDER] {
-        let usual = private.join(name);
-        if plain_dir(&usual) {
-            let (bytes, _, _) = measure(&usual);
-            match std::fs::remove_dir_all(&usual) {
-                Ok(()) => freed += bytes,
-                Err(e) => failed = Some(e.to_string()),
-            }
-        }
-    }
-    if driver {
-        for root in driver_caches(private, local) {
-            freed += empty(&root);
-        }
-    }
-    match failed {
-        Some(e) => Err(e),
-        None => Ok(freed),
-    }
+/// Empties the driver's shader caches (files in use are left): the bytes freed. The game's own caches stay: they
+/// take long to make again, the window asks about the driver's alone, and they have a button of their own.
+pub fn empty_driver_caches(private: &Path, local: &Path) -> u64 {
+    driver_caches(private, local).iter().map(|d| empty(d)).sum()
 }
 
 /// Whether a regular `.bin` file below `dir`, links not followed, has `limit` bytes or more.
@@ -568,6 +540,22 @@ mod tests {
     }
 
     #[test]
+    fn should_delete_the_cache_of_the_later_engines_alone_also_where_the_player_moved_it() {
+        let private = scratch("caches-2");
+        let other = private.join("other drive");
+        for root in [&private, &other] {
+            put(&root.join("suspect-cache").join("a.bin"), "xx");
+            put(&root.join("suspect-cache-2").join("b.bin"), "yyy");
+        }
+        assert_eq!(delete_cache(&private, "engine2").unwrap(), 3);
+        assert!(private.join("suspect-cache").exists() && other.join("suspect-cache-2").exists());
+        crate::cachesize::choose_cache(&private, Some(&other)).unwrap();
+        assert_eq!(delete_cache(&private, "engine2").unwrap(), 3);
+        assert!(!other.join("suspect-cache-2").exists() && other.join("suspect-cache").exists());
+        let _ = std::fs::remove_dir_all(&private);
+    }
+
+    #[test]
     fn should_empty_only_the_driver_caches() {
         let private = scratch("driver");
         let local = private.join("local");
@@ -579,8 +567,11 @@ mod tests {
         let own = crate::platform::driver_cache(&prefix);
         put(&own.join("GLCache").join("z.bin"), "12345");
         put(&prefix.join("shadercache").join("other.bin"), "67");
+        let made = ["suspect-cache", "suspect-cache-2"].map(|c| private.join(c).join("shaders").join("a.bin"));
+        made.iter().for_each(|f| put(f, "123456"));
         let own_bytes = if cfg!(target_os = "linux") { 5 } else { 0 };
-        assert_eq!(purge(&private, &local, true).unwrap(), 3 * DRIVER_CACHES.len() as u64 + own_bytes);
+        assert_eq!(empty_driver_caches(&private, &local), 3 * DRIVER_CACHES.len() as u64 + own_bytes);
+        assert!(made.iter().all(|f| f.is_file()), "the game's shaders stay: the window asked about the driver's cache");
         assert!(local.join("other").join("y.bin").is_file());
         assert!(prefix.join("shadercache").join("other.bin").is_file(), "the rest of the prefix stays");
         assert_eq!(own.join("GLCache").join("z.bin").is_file(), cfg!(windows), "the game's own driver cache is Linux's");
@@ -645,7 +636,7 @@ mod tests {
         symlink(private.join("elsewhere"), prefix.join("shadercache")).unwrap();
         assert!(!empty_full_driver_cache(&root, &crate::platform::driver_cache(&prefix), 5), "shadercache is a link");
         let local = private.join("local");
-        assert_eq!(purge(&root, &local, true).unwrap(), 0, "nor does the Storage page's button empty it");
+        assert_eq!(empty_driver_caches(&root, &local), 0, "nor does the Storage page's button empty it");
         assert!(elsewhere.join("sentinel").is_file() && elsewhere.join("GLCache").join("steamapp_shader_cache0.bin").is_file());
         let own = |root: &Path| crate::platform::driver_cache(&crate::platform::wine_prefix(root));
         let moved = private.join("moved");
@@ -654,7 +645,7 @@ mod tests {
         let here = private.join("moved-here");
         assert!(empty_full_driver_cache(&here, &own(&here), 5), "the data folder itself may be a link");
         put(&own(&moved).join("GLCache").join("small.bin"), "1");
-        assert_eq!(purge(&here, &local, true).unwrap(), 1, "the button still empties the game's own cache");
+        assert_eq!(empty_driver_caches(&here, &local), 1, "the button still empties the game's own cache");
         assert!(!own(&moved).join("GLCache").join("small.bin").exists());
         let _ = std::fs::remove_dir_all(&private);
     }

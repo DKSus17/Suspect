@@ -1,10 +1,21 @@
 # Experimental Proton client
 
 This directory keeps the Linux and Steam client from revision 8cadb431, including
-its shortcuts and Proton settings. The command from the repository root remains
-unchanged.
+its shortcuts and Proton settings. From 2.1.0 on it starts the 2.x engines as the
+Windows client does: `suspect.toml` through `--config`, the engine's own loading
+screen and the `suspect-cache-2` cache (`src-tauri/src/toml_start.rs`). It reads
+two files of the Windows client, so both download the same engine and trust the
+same key: `launcher/src-tauri/engine-release.json` and `update-keys.txt`.
+
+`scripts/prepare-version.py` sets its version with the other programs.
+
+    victory-suspect-launcher --doctor
+
+says what a PC lacks for a start through Proton (`src-tauri/src/doctor.rs`). The
+command that installs the client, from the repository root:
 
     bash launcher/linux/install.sh
 
-The native Windows client in launcher/ has a separate updater and release cycle.
-Linux CI builds and tests this client. Its existing Linux support is experimental.
+The native Windows client in launcher/ has its own updater. Linux CI builds this
+client on Ubuntu and on Arch and tests it. No start through Proton is tested there:
+Linux support is experimental.

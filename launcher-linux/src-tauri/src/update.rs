@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! This edition's own updates: a manifest for each channel, signed with Ed25519, under `BASE`. Not in
-//! use: `update-keys.txt` has no key, so nothing is asked of that address. Nothing of another project is
-//! an update here: the manifest names its project, and every address must be under that folder.
+//! This edition's own updates: a manifest for each channel, signed with Ed25519, in the latest release on
+//! the project's GitHub. Nothing of another project is an update here: the manifest names its project, and
+//! every address must be one of its releases.
+//!
+//! The manifest, the engine this launcher came out with and the public key are the Windows launcher's own
+//! files: what a release pins there holds here too.
 //!
 //! A manifest counts only when its signature is of a key built into the launcher, it has not
 //! expired and it is not older than the last one seen (so an old one cannot be served again). A
@@ -19,14 +22,14 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-pub const BASE: &str = "https://download.victorybogdy.com/suspect/";
+pub const BASE: &str = "https://github.com/DKSus17/Suspect/releases/latest/download/";
 pub const PROJECT: &str = "victory-suspect";
 /// Where the project publishes its releases.
-pub const RELEASES: &str = "https://git.victorybogdy.com/victory-bogdy/victory-suspect/releases/download/";
+pub const RELEASES: &str = "https://github.com/DKSus17/Suspect/releases/download/";
 /// The engine this launcher came out with. It needs no manifest: its size and SHA-256 are in the program.
-const ENGINE: &str = include_str!("../engine-release.json");
-/// The public keys (hex, one a line, `#` comments). Empty until the publisher makes theirs.
-const KEYS: &str = include_str!("../update-keys.txt");
+const ENGINE: &str = include_str!("../../../launcher/src-tauri/engine-release.json");
+/// The public keys (hex, one a line, `#` comments).
+const KEYS: &str = include_str!("../../../launcher/src-tauri/update-keys.txt");
 const MANIFEST_MOST: u64 = 1 << 20;
 const DOWNLOAD_MOST: u64 = 4 << 30;
 
@@ -44,6 +47,9 @@ pub struct Release {
     pub min_launcher: String,
     #[serde(default)]
     pub notes: BTreeMap<String, String>,
+    /// An engine whose runtime is a second ZIP, which this launcher does not put together.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<serde_json::Value>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -90,7 +96,7 @@ pub fn configured() -> bool {
 /// The engine this launcher can download by itself.
 pub fn own_engine() -> Option<Release> {
     let r: Release = serde_json::from_str(ENGINE).ok()?;
-    (own_address(&r.url, RELEASES) && engine::tag_ok(&r.tag) && hex64(&r.sha256) && hex64(&r.exe_sha256) && r.size > 0 && r.size <= DOWNLOAD_MOST).then_some(r)
+    (own_address(&r.url, RELEASES) && r.runtime.is_none() && engine::tag_ok(&r.tag) && hex64(&r.sha256) && hex64(&r.exe_sha256) && r.size > 0 && r.size <= DOWNLOAD_MOST).then_some(r)
 }
 
 fn hex64(s: &str) -> bool {
@@ -139,12 +145,33 @@ fn seen_file(home: &Home) -> PathBuf {
     home.launcher().join("update-seen.json")
 }
 
+/// GitHub answers `latest/download` with the tagged release and that with a short-lived address of its own
+/// storage. Only the file asked for may go that way, and nothing else is followed.
+fn redirect_allowed(previous: &[reqwest::Url], next: &reqwest::Url) -> bool {
+    let Some(from) = previous.last() else { return false };
+    if previous.len() > 2 || next.scheme() != "https" || next.port().is_some() || !next.username().is_empty() || next.password().is_some() || next.fragment().is_some() {
+        return false;
+    }
+    if let Some(name) = from.as_str().strip_prefix(BASE) {
+        if !matches!(name, "stable.json" | "stable.json.sig" | "experimental.json" | "experimental.json.sig") {
+            return false;
+        }
+        if let Some((tag, asset)) = next.as_str().strip_prefix(RELEASES).and_then(|v| v.split_once('/')) {
+            return !tag.is_empty() && !tag.starts_with('.') && asset == name && own_address(next.as_str(), RELEASES);
+        }
+    } else if !own_address(from.as_str(), RELEASES) {
+        return false;
+    }
+    matches!(next.host_str(), Some("release-assets.githubusercontent.com" | "objects.githubusercontent.com")) && next.path().starts_with("/github-production-release-asset")
+}
+
 fn client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .user_agent(concat!("VIctory-Suspect-Launcher/", env!("CARGO_PKG_VERSION")))
         .https_only(true)
+        .referer(false)
         // An address is ours by its text: a redirect would leave that check behind.
-        .redirect(reqwest::redirect::Policy::none())
+        .redirect(reqwest::redirect::Policy::custom(|hop| if redirect_allowed(hop.previous(), hop.url()) { hop.follow() } else { hop.stop() }))
         .connect_timeout(std::time::Duration::from_secs(15))
         .read_timeout(std::time::Duration::from_secs(30))
         .build()
@@ -153,6 +180,9 @@ fn client() -> Result<reqwest::Client, String> {
 
 async fn small(c: &reqwest::Client, url: &str) -> Result<Vec<u8>, String> {
     let mut r = c.get(url).send().await.map_err(|_| "offline")?;
+    if r.status().as_u16() == 404 {
+        return Err("channel_unpublished".into());
+    }
     if !r.status().is_success() {
         return Err(format!("server:{}", r.status().as_u16()));
     }
@@ -166,7 +196,7 @@ async fn small(c: &reqwest::Client, url: &str) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// Reads a channel's manifest from the project's server. Nothing about the player or the PC is sent.
+/// Reads a channel's manifest from the project's latest release. Nothing about the player or the PC is sent.
 pub async fn fetch(home: &Home, channel: &str) -> Result<Manifest, String> {
     let keys = keys(KEYS);
     if keys.is_empty() {
@@ -174,11 +204,12 @@ pub async fn fetch(home: &Home, channel: &str) -> Result<Manifest, String> {
     }
     let channel = if channel == "experimental" { "experimental" } else { "stable" };
     let c = client()?;
-    let bytes = small(&c, &format!("{BASE}manifest/{channel}.json")).await?;
-    let sig = small(&c, &format!("{BASE}manifest/{channel}.json.sig")).await?;
+    let bytes = small(&c, &format!("{BASE}{channel}.json")).await?;
+    let sig = small(&c, &format!("{BASE}{channel}.json.sig")).await?;
     let mut seen: Seen = std::fs::read(seen_file(home)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
     let last = seen.serials.get(channel).copied().unwrap_or(0);
-    let m = verify(&bytes, &String::from_utf8_lossy(&sig), &keys, channel, home::now(), last, BASE)?;
+    let mut m = verify(&bytes, &String::from_utf8_lossy(&sig), &keys, channel, home::now(), last, RELEASES)?;
+    m.engines.retain(|r| r.runtime.is_none());
     seen.serials.insert(channel.into(), m.serial);
     home::write_atomic(&seen_file(home), serde_json::to_string(&seen).map_err(|e| e.to_string())?.as_bytes())?;
     Ok(m)
@@ -318,7 +349,7 @@ pub fn install_engine(home: &Home, zip: &Path, tag: &str, version: &str, exe_sha
     })();
     match done.and_then(|i| std::fs::rename(&part, &dir).map(|()| i).map_err(|e| e.to_string())) {
         Ok(mut i) => {
-            i.missing = engine::missing(&dir);
+            i.missing = engine::missing(&dir, &i.version);
             Ok(i)
         }
         Err(e) => {
@@ -432,7 +463,7 @@ pub fn install_build(home: &Home, from: &Path, source: &str) -> Result<Installed
     let done = copy_tree(from, &part).and_then(|()| finish_install(&part, &tag, &version, &sha, source));
     match done.and_then(|i| std::fs::rename(&part, &dir).map(|()| i).map_err(|e| e.to_string())) {
         Ok(mut i) => {
-            i.missing = engine::missing(&dir);
+            i.missing = engine::missing(&dir, &i.version);
             Ok(i)
         }
         Err(e) => {
@@ -504,7 +535,7 @@ mod tests {
     use std::io::Write;
 
     fn release(tag: &str) -> Release {
-        Release { version: tag.trim_start_matches('v').into(), tag: tag.into(), url: format!("{BASE}engine/{tag}/x.zip"), size: 10, sha256: "ab".repeat(32), exe_sha256: "cd".repeat(32), ..Release::default() }
+        Release { version: tag.trim_start_matches('v').into(), tag: tag.into(), url: format!("{RELEASES}{tag}/x.zip"), size: 10, sha256: "ab".repeat(32), exe_sha256: "cd".repeat(32), ..Release::default() }
     }
     fn manifest() -> Manifest {
         Manifest { schema: 1, project: PROJECT.into(), channel: "stable".into(), serial: 5, expires: 2000, engines: vec![release("v1.0.0")], ..Manifest::default() }
@@ -515,20 +546,52 @@ mod tests {
     }
     fn check(m: &Manifest, signer: &SigningKey, now: u64, last: u64) -> Result<Manifest, String> {
         let bytes = serde_json::to_vec(m).unwrap();
-        verify(&bytes, &hex::encode(signer.sign(&bytes).to_bytes()), &[key(1).verifying_key()], "stable", now, last, BASE)
+        verify(&bytes, &hex::encode(signer.sign(&bytes).to_bytes()), &[key(1).verifying_key()], "stable", now, last, RELEASES)
     }
 
     #[test]
     fn should_know_the_engine_it_came_out_with() {
         let r = own_engine().unwrap();
         assert_eq!(r.tag, format!("v{}", r.version));
-        assert_eq!(r.url, format!("{RELEASES}{0}/VIctory-Suspect-{0}.zip", r.tag));
+        assert_eq!(r.url, format!("{RELEASES}{}/VIctory-Suspect-Engine-{}.zip", r.tag, r.version));
+        assert!(crate::toml_start::takes_toml(&r.version) && configured());
         if std::env::var_os("SUSPECT_STRICT_RELEASE").is_some() {
             assert_eq!(r.version, crate::VERSION);
             assert_eq!(r.tag, std::env::var("SUSPECT_TAG").unwrap());
-        } else if r.tag == "v1.1.0" {
-            assert!(r.exe_sha256.starts_with("6ff27fc2"));
         }
+    }
+
+    #[test]
+    fn should_follow_the_latest_release_only_to_the_same_file_or_githubs_storage() {
+        let url = |v: &str| reqwest::Url::parse(v).unwrap();
+        let latest = url(&format!("{BASE}stable.json.sig"));
+        let tagged = url(&format!("{RELEASES}v2.1.0/stable.json.sig"));
+        let cdn = url("https://release-assets.githubusercontent.com/github-production-release-asset/1/x?sig=test");
+        assert!(redirect_allowed(std::slice::from_ref(&latest), &tagged));
+        assert!(redirect_allowed(&[latest.clone(), tagged.clone()], &cdn));
+        let engine = url(&own_engine().unwrap().url);
+        assert!(redirect_allowed(std::slice::from_ref(&engine), &cdn));
+        for other in [
+            &format!("{RELEASES}v2.1.0/stable.json"),
+            "https://github.com/other/other/releases/download/v1/stable.json.sig",
+            "https://release-assets.githubusercontent.com.example.org/github-production-release-asset/x",
+            "https://release-assets.githubusercontent.com:9443/github-production-release-asset/x",
+            "http://objects.githubusercontent.com/github-production-release-asset/x",
+            "https://user@objects.githubusercontent.com/github-production-release-asset/x",
+        ] {
+            assert!(!redirect_allowed(std::slice::from_ref(&latest), &url(other)), "{other}");
+        }
+        assert!(!redirect_allowed(&[latest, tagged, cdn.clone()], &cdn));
+        let microsoft = url("https://download.microsoft.com/download/x/y.cab");
+        assert!(!redirect_allowed(std::slice::from_ref(&microsoft), &cdn), "the shader compiler comes from the address itself");
+    }
+
+    #[test]
+    fn should_know_an_engine_in_two_files() {
+        let two = r#"{"version":"1.2.0","tag":"v1.2.0","url":"x","size":1,"sha256":"","shaders":"ab","runtime":{"url":"y"}}"#;
+        let one = r#"{"version":"2.1.0","tag":"v2.1.0","url":"x","size":1,"sha256":""}"#;
+        let read = |text: &str| serde_json::from_str::<Release>(text).unwrap().runtime;
+        assert!(read(two).is_some() && read(one).is_none());
     }
 
     #[test]
@@ -541,8 +604,8 @@ mod tests {
         let sig = hex::encode(key(1).sign(&bytes).to_bytes());
         let mut changed = bytes.clone();
         *changed.last_mut().unwrap() = b' ';
-        assert_eq!(verify(&changed, &sig, &[key(1).verifying_key()], "stable", 1, 0, BASE).unwrap_err(), "manifest_signature");
-        assert_eq!(verify(&bytes, &sig, &[], "stable", 1, 0, BASE).unwrap_err(), "manifest_signature");
+        assert_eq!(verify(&changed, &sig, &[key(1).verifying_key()], "stable", 1, 0, RELEASES).unwrap_err(), "manifest_signature");
+        assert_eq!(verify(&bytes, &sig, &[], "stable", 1, 0, RELEASES).unwrap_err(), "manifest_signature");
     }
 
     #[test]
@@ -550,9 +613,9 @@ mod tests {
         for change in [
             (|m: &mut Manifest| m.project = "victory-bogdy".into()) as fn(&mut Manifest),
             |m| m.channel = "experimental".into(),
-            |m| m.engines[0].url = "https://download.victorybogdy.com/bogdy/v2.5.0/x.zip".into(),
-            |m| m.engines[0].url = format!("{BASE}../bogdy/x.zip"),
-            |m| m.engines[0].url = format!("{BASE}x.zip?y=1"),
+            |m| m.engines[0].url = "https://github.com/another/project/releases/download/v2.5.0/x.zip".into(),
+            |m| m.engines[0].url = format!("{RELEASES}../x.zip"),
+            |m| m.engines[0].url = format!("{RELEASES}x.zip?y=1"),
             |m| m.engines[0].tag = r"v1\..\..".into(),
             |m| m.engines[0].sha256 = "00".into(),
             |m| m.launcher = Some(Release { url: "https://example.com/a.exe".into(), ..release("launcher-v1.0") }),

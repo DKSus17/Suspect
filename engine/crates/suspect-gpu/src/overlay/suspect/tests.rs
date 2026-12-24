@@ -23,7 +23,7 @@ fn target(output: (u32, u32), client: (u32, u32)) -> Target {
 }
 
 /// Where the red of `drawing`, where the menu goes on `output`, has its middle: a share of the output.
-fn middle_of_red(drawing: &Drawing, output: (u32, u32)) -> [f32; 2] {
+fn middle_of_red(scene: &Scene, drawing: &Drawing, output: (u32, u32)) -> [f32; 2] {
     let (width, height, pixels) = drawing;
     let (mut sum, mut count) = ([0f64; 2], 0f64);
     for (i, p) in pixels.iter().enumerate() {
@@ -34,7 +34,7 @@ fn middle_of_red(drawing: &Drawing, output: (u32, u32)) -> [f32; 2] {
         }
     }
     assert!(count > 0.0, "the mark was drawn");
-    let origin = menu_at((*width, *height), output);
+    let origin = origin(scene.at, (*width, *height), output);
     [
         (f64::from(origin.0) + sum[0] / count) as f32 / output.0 as f32,
         (f64::from(origin.1) + sum[1] / count) as f32 / output.1 as f32,
@@ -56,7 +56,7 @@ fn a_click_lands_on_what_is_drawn_under_it_whatever_the_windows_shape() {
         let target = target(output, client);
         let drawing = draw(Kind::Menu, &scene, target).expect("the menu fits");
         assert_eq!((drawing.0, drawing.1), squeezed(scene.pixels(scene::side_scale(&scene, output.0, output.1)), target));
-        let [x, y] = point_on(&scene, target, middle_of_red(&drawing, output)).unwrap();
+        let [x, y] = point_on(&scene, target, middle_of_red(&scene, &drawing, output)).unwrap();
         assert!((x - 720.0).abs() < 1.5 && (y - 80.0).abs() < 1.5, "{output:?} in {client:?}: {x} {y}");
         assert_eq!(point_on(&scene, target, [0.0, 0.5]).unwrap()[0], 0.0, "against the left side");
         let beside = point_on(&scene, target, [0.999, 0.5]).unwrap();
@@ -64,6 +64,31 @@ fn a_click_lands_on_what_is_drawn_under_it_whatever_the_windows_shape() {
     }
     assert_eq!(target((1920, 1080), (1920, 1080)).squeeze, (4096, 4096));
     assert_eq!(target((3840, 2160), (3440, 1440)).squeeze.1, 4096);
+}
+
+#[test]
+fn a_small_card_keeps_its_size_and_its_place_and_takes_the_clicks_on_it() {
+    let mut scene = Scene::new(560.0, 116.0);
+    scene.at = Some([0.5, 0.9]);
+    scene.rect(area(500.0, 80.0, 20.0, 20.0), 0.0, [255, 0, 0]);
+    for (output, client, size) in [
+        ((1920, 1080), (1920, 1080), (560, 116)),
+        ((1280, 720), (1920, 1080), (373, 77)),
+        ((3840, 2160), (3840, 2160), (1120, 232)),
+        ((3440, 1440), (3440, 1440), (747, 155)),
+        ((3840, 2160), (3440, 1440), (833, 232)),
+    ] {
+        let target = target(output, client);
+        let drawing = draw(Kind::Menu, &scene, target).expect("the card fits");
+        assert_eq!((drawing.0, drawing.1), size, "{output:?} in {client:?}");
+        let (x, y) = origin(scene.at, size, output);
+        assert_eq!(x, (output.0 - size.0).div_ceil(2), "in the middle, across");
+        assert!(y + size.1 < output.1 && y > output.1 * 3 / 4, "near the bottom: {y} of {output:?}");
+        let [x, y] = point_on(&scene, target, middle_of_red(&scene, &drawing, output)).unwrap();
+        assert!((x - 510.0).abs() < 1.5 && (y - 90.0).abs() < 1.5, "{output:?} in {client:?}: {x} {y}");
+    }
+    // Narrower than the card is at its size.
+    assert!(draw(Kind::Menu, &scene, target((400, 1080), (400, 1080))).is_some_and(|drawing| drawing.0 <= 400));
 }
 
 #[test]
@@ -151,6 +176,24 @@ fn a_panel_is_drawn_off_the_present_and_its_pixels_are_given_once() {
     assert_eq!((picture.width, picture.height), (1600, 2160));
     assert!(first < again && again < larger);
 
+    // A card in the menu's place: the picture before it stays where it was until a present takes the card's.
+    let card = |at: Option<[f32; 2]>| {
+        let mut scene = Scene::new(400.0, 100.0);
+        (scene.at, scene.glass) = (at, at.is_none());
+        scene
+    };
+    let output = (3840, 2160);
+    assert_eq!((menu_at((1600, 2160), output), menu_on_glass()), ((0, 0), false));
+    show_menu(card(Some([0.5, 0.25])));
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(menu_at((1600, 2000), output), (0, 80), "not taken yet");
+    let (small, picture) = until_drawn(Place::Middle, larger, output);
+    assert_eq!((picture.width, picture.height), (800, 200));
+    assert_eq!(menu_at((800, 200), output), (1520, 490));
+    show_menu(card(None));
+    let (larger, _) = until_drawn(Place::Middle, small, output);
+    assert_eq!((menu_at((800, 200), output), menu_on_glass()), ((0, 980), true), "at the side again");
+
     // The monitor beside it, and drawn again as its look changes.
     ask_monitor_opacity(100);
     show_monitor(Scene::new(300.0, 100.0));
@@ -174,8 +217,13 @@ fn a_panel_is_drawn_off_the_present_and_its_pixels_are_given_once() {
     hide_monitor();
     assert!(!super::super::shown());
     // Shown again, it is drawn for the output known from before.
-    show_menu(menu());
+    let first = show_menu(menu());
     until_drawn(Place::Middle, larger, (3840, 2160));
+    // Who takes its own card away leaves the one that came after it.
+    let second = show_menu(card(None));
+    assert!(!hide_shown(&first) && super::super::shown());
+    assert!(hide_shown(&second) && !super::super::shown());
+    assert!(!hide_shown(&second));
 }
 
 #[test]

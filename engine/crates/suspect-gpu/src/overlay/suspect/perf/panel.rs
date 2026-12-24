@@ -1001,6 +1001,8 @@ mod tests {
             s.held.heat = true;
         }
         r.sizes = Some([2560, 1440, 3840, 2160]);
+        // As `suspect-hle` says it of a 7.1 output with a spatial format of Windows on, in the longer language.
+        r.modes[2] = "Sonido: 12 canales, sonido espacial de Windows (7.1)".to_owned();
         for (i, why) in [(0, "running.why.fg_needs_rtx40"), (1, "running.why.rr_missing"), (3, "running.why.reflex_missing")] {
             if let Some(tech) = r.techs.get_mut(i) {
                 tech.1 = State::Held(suspect_core::i18n::own::text(why).to_owned());

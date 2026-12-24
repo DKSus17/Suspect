@@ -9,10 +9,10 @@ use suspect_ingame_ui::settings::{Control as Kind, value};
 use suspect_ingame_ui::{Settings, Truth, When};
 
 use super::reasons::{self, Reason, standing, why_not};
-use super::rows::{self, Notice, PAGES, Row, def_of, group_of};
+use super::rows::{self, Notice, PAGES, Press, Row, def_of, group_of};
 use super::view::{self, Control, Help, RowView, Shown, Tag, View};
 use super::words::{self, about, keys, label, say, t};
-use super::{Device, Menu, bench, draft, optimize, when_words};
+use super::{Device, Menu, bench, compare, culprit, draft, optimize, tuner, when_words};
 use crate::modules::gameinput::mouse::rebind;
 
 /// A list of levels: it ends at its ends and the mouse drags it.
@@ -80,7 +80,11 @@ pub(super) fn scene(menu: &mut Menu) -> Scene {
 fn group(row: Row) -> Option<&'static str> {
     match row {
         Row::Medal(0) => Some(t("menu.group.achievements")),
+        Row::Tune(optimize::Line::Auto(tuner::Line::Target)) => Some(t("tune.group")),
+        Row::Tune(optimize::Line::Profile) => Some(t("adapt.title")),
         Row::Tune(optimize::Line::Item(0)) => Some(t("adapt.changes")),
+        Row::Bench(bench::Line::Compare) => Some(t("compare.group")),
+        Row::Bench(bench::Line::Scene) => Some(t("bench.title")),
         Row::Bench(bench::Line::Result(0)) => Some(t("bench.results")),
         _ => group_of(row).map(t),
     }
@@ -185,6 +189,9 @@ fn hints(menu: &Menu) -> Vec<(&'static str, &'static str)> {
     let back = by("B", "Esc");
     let arrows = "\u{2190} \u{2192}";
     let menu_key = super::super::own::get("menu_key");
+    if compare::is_running(menu) {
+        return vec![(back, t("menu.hint.cancel"))];
+    }
     if menu.rebind.is_some() {
         return vec![(t("menu.key.any"), t("menu.hint.bind")), ("Esc", t("menu.hint.cancel")), (t("menu.key.delete"), t("menu.hint.clear"))];
     }
@@ -304,6 +311,7 @@ fn help(menu: &Menu, row: Row, all: &Standing) -> Help {
     match row {
         Row::Medal(i) => return medal_help(menu, i),
         Row::Bind(i) => return bind_help(menu, row, i, all),
+        Row::Press(Press::Culprit) => return culprit::help(menu),
         Row::Press(_) => return Help { name: label(row).to_owned(), about: about(row), ..Help::default() },
         Row::Tune(line) => return optimize::help(menu, line),
         Row::Bench(line) => return bench::help(menu, line),

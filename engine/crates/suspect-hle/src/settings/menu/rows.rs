@@ -4,9 +4,10 @@
 //! own tab or group.
 
 use suspect_ingame_ui::{SettingId, Tab};
+use suspect_settings_core::offered;
 use suspect_settings_core::own::{Group, OWN, PICTURE_MODE};
 
-use super::{bench, optimize};
+use super::{bench, optimize, saved, tuner};
 use crate::modules::gameinput::mouse::rebind;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,14 +44,19 @@ pub(super) enum Notice {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Press {
     SavePreset,
+    ShareCopy,
+    SharePaste,
     Bundle,
     ExitGame,
     TestToast,
     ResetKeys,
+    /// The search for the option that spoils the picture.
+    Culprit,
 }
 
 impl Press {
-    pub(super) const ALL: [Press; 5] = [Press::SavePreset, Press::Bundle, Press::ExitGame, Press::TestToast, Press::ResetKeys];
+    pub(super) const ALL: [Press; 8] =
+        [Press::SavePreset, Press::ShareCopy, Press::SharePaste, Press::Bundle, Press::ExitGame, Press::TestToast, Press::ResetKeys, Press::Culprit];
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,13 +114,19 @@ pub(super) fn def_of(page: Page) -> &'static PageDef {
 
 /// The engine's rows that only described its first performance HUD and the hint of its first menu, which are
 /// never drawn: the monitor (F9) has its own page.
-pub(super) const LEFT_OUT: [SettingId; 5] = [
+const FIRST_HUD: [SettingId; 5] = [
     SettingId::PerfHud,
     SettingId::PerfOverlayStyle,
     SettingId::PerfCorner,
     SettingId::HudSpecs,
     SettingId::BootHint,
 ];
+
+/// Whether the menu has no line for the engine's row: one of its first HUD, or an option that is not offered
+/// ([`offered`]). The file's value of it is read and kept.
+pub(super) fn left_out(id: SettingId) -> bool {
+    FIRST_HUD.contains(&id) || saved::place(Row::Engine(id)).is_some_and(|(section, key)| !offered::option(section, key))
+}
 
 /// A row as the tables below name it.
 #[derive(Clone, Copy, PartialEq)]
@@ -134,6 +146,8 @@ const ORDER: [(Page, &[Name]); 10] = [
         &[
             E(SettingId::GraphicsPreset),
             P(Press::SavePreset),
+            P(Press::ShareCopy),
+            P(Press::SharePaste),
             O("picture_mode"),
             E(SettingId::Resolution),
             O("ultrawide"),
@@ -141,7 +155,6 @@ const ORDER: [(Page, &[Name]); 10] = [
             E(SettingId::Refresh),
             E(SettingId::Vsync),
             E(SettingId::NoTearing),
-            E(SettingId::FramePacing),
             E(SettingId::SyncInterval),
             E(SettingId::BackgroundFps),
             E(SettingId::Language),
@@ -180,6 +193,7 @@ const ORDER: [(Page, &[Name]); 10] = [
             E(SettingId::RrRaw),
             E(SettingId::DlssNr),
             O("neural_rendering_route"),
+            O("neural_rendering_place"),
             O("neural_rendering_scale"),
             E(SettingId::DlssNrBuild),
             E(SettingId::DlssNrIntensity),
@@ -202,6 +216,7 @@ const ORDER: [(Page, &[Name]); 10] = [
     (
         Page::Image,
         &[
+            P(Press::Culprit),
             E(SettingId::Exposure),
             E(SettingId::Gamma),
             E(SettingId::Taa),
@@ -220,12 +235,11 @@ const ORDER: [(Page, &[Name]); 10] = [
             E(SettingId::VolumetricsQuality),
             E(SettingId::ReflectionQuality),
             E(SettingId::WaterQuality),
-            E(SettingId::TreeTessellation),
         ],
     ),
     (
         Page::RayTracing,
-        &[O("ray_tracing"), O("host_ray_tracing"), E(SettingId::RtQuality), E(SettingId::RtGiUltra), E(SettingId::RrRtBlend)],
+        &[O("ray_tracing"), O("host_ray_tracing"), E(SettingId::RtQuality), E(SettingId::RtGiUltra)],
     ),
     (
         Page::Textures,
@@ -254,6 +268,7 @@ const ORDER: [(Page, &[Name]); 10] = [
             E(SettingId::WeatherFix),
             E(SettingId::RainFix),
             E(SettingId::WaterDisturberOrder),
+            O("audio_output"),
             O("discord_presence"),
             P(Press::Bundle),
             P(Press::ExitGame),
@@ -305,7 +320,7 @@ const ORDER: [(Page, &[Name]); 10] = [
             E(SettingId::ControlPreset),
         ],
     ),
-    (Page::Monitor, &[E(SettingId::ShaderToast), E(SettingId::ReduceMotion)]),
+    (Page::Monitor, &[E(SettingId::ReduceMotion)]),
 ];
 
 /// The rows a group starts at within its category, with the key of the group's name.
@@ -322,6 +337,8 @@ const GROUPS: &[(Name, &str)] = &[
     (E(SettingId::Reflex), "menu.group.latency"),
     (E(SettingId::RayReconstruction), "menu.group.neural"),
     (E(SettingId::DlssNr), "menu.group.dlss5"),
+    (P(Press::Culprit), "menu.group.culprit"),
+    (E(SettingId::Exposure), "menu.group.look"),
     (E(SettingId::DirectionalShadowQuality), "menu.group.quality"),
     (E(SettingId::VramLimit), "menu.group.memory"),
     (P(Press::Bundle), "menu.group.session"),
@@ -333,8 +350,7 @@ const GROUPS: &[(Name, &str)] = &[
     (O("monitor"), "menu.group.panel"),
     (O("monitor_gpu"), "menu.group.shown"),
     (O("monitor_key"), "menu.group.keys"),
-    (E(SettingId::ShaderToast), "menu.group.notices"),
-    (E(SettingId::RrRtBlend), "menu.group.legacy"),
+    (E(SettingId::ReduceMotion), "menu.group.notices"),
 ];
 
 fn name_of(row: Row) -> Option<Name> {
@@ -359,10 +375,10 @@ fn placed(name: Name) -> Option<(Page, usize)> {
     ORDER.iter().find_map(|(page, names)| Some((*page, names.iter().position(|n| *n == name)?)))
 }
 
-/// The category `row` is in; `None` for the engine's rows that are [`LEFT_OUT`].
+/// The category `row` is in; `None` for the engine's rows that are [`left_out`].
 pub(super) fn page_of(row: Row) -> Option<Page> {
     if let Row::Engine(id) = row
-        && LEFT_OUT.contains(&id)
+        && left_out(id)
     {
         return None;
     }
@@ -402,13 +418,22 @@ pub(super) fn options() -> impl Iterator<Item = Row> {
     engine.chain((0..OWN.len()).map(Row::Own)).filter(|&row| page_of(row).is_some())
 }
 
+/// The options that are not offered and have a row: no line of the menu's, but part of what a copy of the settings
+/// holds, a preset's values among them.
+pub(super) fn unlisted() -> impl Iterator<Item = Row> {
+    offered::OPTIONS.iter().filter_map(|(section, key)| saved::row_of(section, key))
+}
+
 /// The rows of `page` from top to bottom. The fields of the game's settings block (`raw`) are listed only while
 /// the player has asked for them. The two pages that are no list of options have here the lines that are always on
 /// them: the menu lists the rest ([`optimize::lines`], [`bench::lines`]).
 pub(super) fn on_page(page: Page, raw: bool, medals: usize) -> Vec<Row> {
     let mut list: Vec<Row> = match page {
-        Page::Optimize => return vec![Row::Tune(optimize::Line::Profile)],
-        Page::Bench => return vec![Row::Bench(bench::Line::Scene), Row::Bench(bench::Line::Start)],
+        Page::Optimize => {
+            use optimize::Line::{Auto, Profile};
+            return [Auto(tuner::Line::Target), Auto(tuner::Line::Measure), Profile].map(Row::Tune).into();
+        }
+        Page::Bench => return [bench::Line::Compare, bench::Line::Scene, bench::Line::Start].map(Row::Bench).into(),
         Page::Achievements => vec![Row::Engine(SettingId::Achievements)],
         _ => {
             let shown = |row: &Row| page_of(*row) == Some(page) && (raw || !matches!(row, Row::Engine(id) if id.is_raw()));
@@ -479,11 +504,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_row_of_the_engines_menu_is_on_one_page_but_those_of_its_first_hud() {
+    fn every_row_of_the_engines_menu_is_on_one_page_but_those_left_out() {
         for id in SettingId::ALL {
             let row = Row::Engine(id);
             let pages: Vec<Page> = PAGES.iter().map(|def| def.page).filter(|&page| on_page(page, true, 0).contains(&row)).collect();
-            if LEFT_OUT.contains(&id) {
+            if left_out(id) {
                 assert!(pages.is_empty(), "{id:?} is on {pages:?}");
             } else {
                 assert_eq!(pages, [page_of(row).unwrap()], "{id:?}");
@@ -524,17 +549,37 @@ mod tests {
         let listed: Vec<&str> =
             rows.iter().filter_map(|row| if let Row::Engine(id) = row { id.canon() } else { None }).filter(|c| c.section == "raw_block").map(|c| c.key).collect();
         assert_eq!(listed.len(), raw(&rows));
-        assert_eq!(listed.len(), 76);
+        assert_eq!(listed.len(), RAW_BLOCK_REGISTRY.iter().filter(|raw| offered::option("raw_block", raw.key)).count());
         for key in listed {
             assert!(RAW_BLOCK_REGISTRY.iter().any(|raw| raw.key == key), "{key}");
         }
     }
 
     #[test]
-    fn the_order_names_each_row_once() {
+    fn the_order_names_each_row_once_and_none_that_is_left_out() {
         let names: Vec<Name> = ORDER.iter().flat_map(|(_, names)| names.iter().copied()).collect();
         for (i, name) in names.iter().enumerate() {
             assert!(!names[..i].contains(name), "name {i}");
+        }
+        let groups = GROUPS.iter().map(|&(name, _)| name);
+        for id in names.iter().copied().chain(groups).filter_map(|name| if let E(id) = name { Some(id) } else { None }) {
+            assert!(!left_out(id), "{id:?}");
+        }
+    }
+
+    /// What changes nothing has no line on any page, and the file's reader still finds its row.
+    #[test]
+    fn an_option_that_is_not_offered_has_no_line() {
+        use suspect_settings_core::registry::{REGISTRY, Surface};
+        for &(section, key) in offered::OPTIONS {
+            let def = REGISTRY.iter().find(|def| (def.section, def.key) == (section, key));
+            let Some(row) = saved::row_of(section, key) else {
+                assert!(def.is_some_and(|def| def.surface == Surface::LauncherOnly), "[{section}] {key}");
+                continue;
+            };
+            assert_eq!(page_of(row), None, "[{section}] {key}");
+            assert!(PAGES.iter().all(|def| !on_page(def.page, true, 0).contains(&row)), "[{section}] {key}");
+            assert_eq!(super::super::words::option_name(key), Some(super::super::words::label(row)), "{key}: a result of an earlier run names it");
         }
     }
 

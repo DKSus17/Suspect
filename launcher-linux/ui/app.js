@@ -367,7 +367,7 @@ async function doPlay(safe, quick = false) {
 
 /** The last settings the engine played well with; the former ones are kept beside them. */
 async function backToStable() {
-  if (!(await ask(say('stable_q', when(S.boot.stable)), { yes: say('stable_go') }))) return;
+  if (!(await ask(say(S.boot.own_shaders ? 'stable_q_own' : 'stable_q', when(S.boot.stable)), { yes: say('stable_go') }))) return;
   if ((await attempt('stable_restore')) === undefined) return;
   await reload();
   toast(say('stable_done'));
@@ -404,7 +404,7 @@ function playButton() {
 
 function playText() {
   const b = S.boot;
-  if (S.engine.state === 'preparing') return say('play_first');
+  if (S.engine.state === 'preparing') return say(b.own_shaders ? 'play_own' : 'play_first');
   if (working()) return say('play_running');
   if (!b.game_ok) return say('play_no_game');
   if (!b.chosen) return b.engine_online ? say('play_get_engine', bytes(b.engine_online.size)) : say('play_no_engine');
@@ -412,11 +412,15 @@ function playText() {
   return b.prepared ? say('play_ready') : say('play_first');
 }
 
+/** On the pages with the launcher's own options for the engines up to 2.0.0-beta, when the one chosen is later: it reads none of them. */
+const ownSettings = (more) => S.boot.own_shaders && h('div', { class: 'callout' }, h('span', null, say('own_settings'), more && ` ${say(more)}`));
+
+/** A check, and below it the command or the address that puts it right (Linux, `doctor.rs`). */
 function checkLine(c) {
   let key = `c_${c.code}`;
   if (c.level === 'ok' && has(`${key}_ok`)) key += '_ok';
   if (c.level === 'warn' && has(`${key}_low`)) key += '_low';
-  return h('li', { class: `${c.level}-c` }, icon(c.level), h('span', null, say(key, c.value)));
+  return h('li', { class: `${c.level}-c` }, icon(c.level), h('span', null, say(key, c.value), c.fix && h('div', { class: 'path' }, c.fix)));
 }
 
 function fact(list, name, text) {
@@ -495,7 +499,7 @@ PAGES.graphics = async () => {
   }, h('b', null, say(`p_${p}`)), h('span', null, say(`pd_${p}`))));
   const filePicture = b.in_game.values.picture_mode;
   const list = [say(`p_${s.picture}`), ...s.options.map(([k, v]) => `${say(`o_${k}`)}: ${value(v)}`)].join(', ');
-  return [head('graphics', resetButton('graphics')), h('div', { class: 'stack' },
+  return [head('graphics', resetButton('graphics')), h('div', { class: 'stack' }, ownSettings(),
     b.pc.card && h('section', { class: 'panel spread' }, h('div', null, h('h2', null, say('suggested', s.tier)), h('p', { class: 'sub' }, list), h('p', { class: 'note', style: 'margin-top:4px' }, say('suggested_sub'))),
       btn(say('apply'), async () => {
         await saveAndReload((c) => {
@@ -533,7 +537,7 @@ PAGES.nvidia = async () => {
   const unlocked = b.mfg_unlocker?.there && f.dlss && !hags;
   const found = await attempt('import_look');
   const profile = S.checks.find((c) => c.code === 'driver_profile')?.level;
-  return [head('nvidia', resetButton('nvidia')), h('div', { class: 'stack' },
+  return [head('nvidia', resetButton('nvidia')), h('div', { class: 'stack' }, ownSettings('own_settings_nvidia'),
     panel(say('caps'), b.pc.card?.name, h('div', { class: 'caps' },
       cap('dlss', f.dlss, say('cap_no')), cap('dlaa', f.dlaa, say('cap_no')), cap('ray_reconstruction', f.ray_reconstruction, say('cap_no')), cap('reflex', f.reflex, say('cap_no')),
       cap('fg', f.dlss, say('cap_no'), native && files, native ? 'cap_files' : hags ? 'cap_fg_hags' : 'cap_fg_fsr'),
@@ -576,7 +580,7 @@ function vramPanel() {
 
 PAGES.performance = async () => {
   const aim = { fps: 'on', stutter: '', vram: '', stability: 'warn' };
-  return [head('performance', resetButton('performance')), h('div', { class: 'stack' }, optionPanels('performance'), vramPanel(), profilePanel(),
+  return [head('performance', resetButton('performance')), h('div', { class: 'stack' }, ownSettings(), optionPanels('performance'), vramPanel(), profilePanel(),
     panel(say('exp'), say('exp_sub'), S.boot.experiments.map((x) => {
       const control = choice(cfg().experiments[x.key], x.values, (v) => (has(`ev_${v}`) ? say(`ev_${v}`) : `${v} ms`), async (v) => {
         row.classList.toggle('set', v !== '');
@@ -697,7 +701,7 @@ function benchPanel({ plan, next, results }) {
 
 PAGES.bench = async () => {
   const list = (await attempt('bench_list')) || [];
-  return [head('bench'), h('div', { class: 'stack' }, benchForm(), list.length ? list.map(benchPanel) : h('p', { class: 'note' }, say('bench_empty')))];
+  return [head('bench'), h('div', { class: 'stack' }, S.boot.own_shaders && h('div', { class: 'callout' }, h('span', null, say('own_bench'))), benchForm(), list.length ? list.map(benchPanel) : h('p', { class: 'note' }, say('bench_empty')))];
 };
 
 // ---- saved games and storage ----
@@ -735,11 +739,15 @@ PAGES.storage = async () => {
     draw();
   };
   const size = (p) => h('b', { class: 'num' }, !p.exists ? say('st_empty') : p.bytes == null ? '' : bytes(p.bytes));
-  const cache = s.caches[0];
+  // The engines after 2.0.0-beta have a cache of their own: the one of the engine chosen first, the other while it takes room.
+  const id = S.boot.own_shaders ? 'engine2' : 'engine';
+  const cache = s.caches.find((c) => c.id === id);
+  const other = s.caches.find((c) => c.id !== id && c.exists);
   return [head('storage', btn(say('st_measure'), () => { S.measured = true; draw(); })), h('div', { class: 'stack' },
     h('section', { class: 'panel' }, h('div', { class: 'spread' }, h('h2', null, say('st_cache')), cache && size(cache)), h('p', { class: 'sub' }, say('st_cache_sub')), h('p', { class: 'path', style: 'margin:8px 0 12px' }, S.boot.cache),
       cache?.parts.length > 0 && h('p', { class: 'note num', style: 'margin-bottom:12px' }, cache.parts.map(([n, b]) => `${n} ${bytes(b)}`).join(' · ')),
-      h('div', { class: 'row-flex' }, btn(say('st_move'), async () => { const p = await T.dialog.open({ directory: true }); if (p) await act('cache_folder', p); }), btn(say('st_default'), () => act('cache_default'), 'quiet'), btn(say('open_folder'), () => attempt('open_folder', { which: 'cache' }), 'quiet'), btn(say('st_delete'), () => act('delete_cache', '', say('st_q_cache'), true), 'quiet danger', { disabled: working() }))),
+      h('div', { class: 'row-flex' }, btn(say('st_move'), async () => { const p = await T.dialog.open({ directory: true }); if (p) await act('cache_folder', p); }), btn(say('st_default'), () => act('cache_default'), 'quiet'), btn(say('open_folder'), () => attempt('open_folder', { which: 'cache' }), 'quiet'), btn(say('st_delete'), () => act('delete_cache', id, say('st_q_cache'), true), 'quiet danger', { disabled: working() })),
+      other && h('div', { class: 'spread', style: 'margin-top:14px' }, h('p', { class: 'note' }, say(`st_cache_${other.id}`), ' ', size(other)), btn(say('st_delete'), () => act('delete_cache', other.id, say('st_q_cache'), true), 'quiet danger', { disabled: working() }))),
     h('div', { class: 'cols' },
       h('section', { class: 'panel' }, h('div', { class: 'spread' }, h('h2', null, say('st_saves')), size(s.saves)), h('p', { class: 'path', style: 'margin-top:6px' }, s.saves.path)),
       h('section', { class: 'panel' }, h('div', { class: 'spread' }, h('h2', null, say('st_settings')), size(s.settings)), h('p', { class: 'path', style: 'margin-top:6px' }, s.settings.path))),
@@ -917,10 +925,12 @@ PAGES.diag = async () => {
  * an earlier start put there can still be turned off. */
 PAGES.mods = async () => {
   const { available, placed, own } = S.boot.mods;
-  const there = available || placed;
+  // Made for the engines up to 2.0.0-beta: a later one starts without it.
+  const later = S.boot.own_shaders;
+  const there = !later && (available || placed);
   const keys = [['F2', 'mk_menu'], ['F3', 'mk_clean'], ['F4', 'mk_ghost'], ['F11', 'mk_noclip'], ['F12', 'mk_first'], [say('mk_home_key'), 'mk_spooner'], ['Tab', 'mk_pin']];
   return [head('mods'), h('div', { class: 'stack' },
-    panel('Bogdy Menu', say(available ? 'mm_about' : 'mm_unavailable'), there && [
+    panel('Bogdy Menu', say(later ? 'mm_later' : available ? 'mm_about' : 'mm_unavailable'), there && [
       toggle('mod_menu', 'mm_switch', 'mm_switch_sub'),
       h('p', { class: 'note', style: 'margin:14px 0' }, say('mm_story')),
       h('dl', { class: 'facts', style: 'max-width:420px' }, keys.map(([key, does]) => [h('dt', null, key), h('dd', null, say(does))]))]),
@@ -935,7 +945,7 @@ PAGES.news = async () => {
   const news = m?.news || [];
   if (news[0] && cfg().news_seen !== news[0].id) { await save((c) => { c.news_seen = news[0].id; }); nav(); }
   return [head('news'), h('div', { class: 'stack' }, news.map((n) => panel(words(n.title), n.date, h('p', { style: 'white-space:pre-line;max-width:72ch' }, words(n.body)))),
-    panel(`${say('news_local')} ${S.boot.label || S.boot.version}`, null, h('ul', { class: 'checks' }, ['news_l1', 'news_l2', 'news_l3', 'news_l4', 'news_l5'].map((k) => h('li', { class: 'ok-c' }, icon(k === 'news_l5' ? 'info' : 'ok'), say(k))))),
+    panel(`${say('news_local')} ${S.boot.label || S.boot.version}`, null, h('ul', { class: 'checks' }, ['news_linux_1', 'news_linux_2', 'news_linux_3', 'news_linux_4'].map((k) => h('li', { class: 'ok-c' }, icon(k === 'news_linux_4' ? 'info' : 'ok'), say(k))))),
     !news.length && h('p', { class: 'note' }, say(S.boot.updates_configured ? 'news_none' : 'news_offline')))];
 };
 
@@ -969,7 +979,7 @@ async function quickPanel() {
     !linux && optionRow(say('sc_desktop'), there ? say('sc_on_desktop', there) : say('sc_desktop_sub'), there ? btn(say('sc_remove'), () => change('shortcut_remove')) : btn(say('sc_make'), () => change('shortcut_make'))),
     optionRow(say('sc_steam'), say(linux ? 'sc_steam_sub_linux' : 'sc_steam_sub'), linux ? h('div', { class: 'row-flex' }, btn(say('sc_steam_add'), toSteam), copy) : copy),
     h('p', { class: 'path', style: 'margin-top:4px' }, S.boot.quick_command),
-    h('p', { class: 'note', style: 'margin-top:12px' }, say('sc_prepare_note')));
+    h('p', { class: 'note', style: 'margin-top:12px' }, say(S.boot.own_shaders ? 'sc_first_note' : 'sc_prepare_note')));
 }
 
 /** Linux: the Proton the game starts with, found automatically or a folder the player chose (`linux_proton`). */
@@ -1028,6 +1038,7 @@ PAGES.settings = async () => {
       optionRow(say('s_game'), cfg().game_dir || say('s_game_none'), btn(say('choose'), chooseGame)), toggle('skip_intro', 's_skip'), toggle('close_to_game', 's_min'), b.updates_configured && toggle('check_updates', 's_updates')),
     await quickPanel(),
     addonsPanel(),
+    ownSettings(),
     optionPanels('settings'),
     panel(say('s_import'), say(found?.there ? 's_import_sub' : 's_import_none'), boxes.length > 0 && [h('div', { class: 'row-flex', style: 'gap:22px;margin-bottom:14px' }, boxes.map(([k, box]) => h('label', { class: 'row-flex' }, box, say(`im_${k}`)))), found.own_saves && found.saves && h('p', { class: 'note', style: 'margin-bottom:12px' }, say('im_saves_note')),
       btn(say('im_do'), async () => {

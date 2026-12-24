@@ -3,6 +3,7 @@
 
 use suspect_ingame_ui::SettingId;
 use suspect_ingame_ui::settings::value;
+use suspect_settings_core::offered;
 use suspect_settings_core::own::{OWN, PICTURE_MODE, SECTION};
 use suspect_settings_core::presets::{self, picture_mode_in};
 use suspect_settings_core::toml::{UnifiedDoc, UnifiedValue};
@@ -157,14 +158,25 @@ pub(super) fn loose(doc: &UnifiedDoc, row: Row) -> Option<Loose> {
     Some((section, key, Some(value.clone())))
 }
 
-/// The fields of the title's that choosing `v` for `row` takes out of the file.
+/// The fields of the title's that choosing `v` for `row` takes out of the file; of a picture mode, the player's size.
 pub(super) fn governed(row: Row, v: u16) -> &'static [(&'static str, &'static str)] {
     let Row::Own(i) = row else { return &[] };
-    OWN.get(i).zip(word(row, v)).map_or(&[], |(def, word)| presets::governed(def.key, word))
+    OWN.get(i).zip(word(row, v)).map_or(&[], |(def, word)| match def.key {
+        PICTURE_MODE => presets::size::may_take_out(word),
+        key => presets::governed(key, word),
+    })
 }
 
-/// Whether it is a change of its own; a field that goes with the option that takes it out is told with that one.
+/// Whether it is a change of its own; a field that goes with the option that takes it out is told with that one, and an
+/// option that is not offered is not told at all.
 pub(super) fn counts((section, key, value): &Loose) -> bool {
+    // The name of a picture mode whose options are told one by one, or are here already.
+    if (*section, *key) == (SECTION, PICTURE_MODE) {
+        return true;
+    }
+    if !offered::option(section, key) {
+        return false;
+    }
     let Some(row) = row_of(section, key) else { return true };
     let mut alone = UnifiedDoc::new();
     if let Some(value) = value {
@@ -187,6 +199,15 @@ pub(super) fn beside(doc: &UnifiedDoc, file: &UnifiedDoc, rows: impl Iterator<It
     numbers.chain(fields).collect()
 }
 
+/// What the copy `doc` has of `rows`, options that are not offered, where `file` has something else.
+pub(super) fn untold(doc: &UnifiedDoc, file: &UnifiedDoc, rows: impl Iterator<Item = Row>) -> Vec<Loose> {
+    let said = |doc: &UnifiedDoc, section: &str, key: &str| {
+        doc.get(section, key).filter(|value| value.scalar_text().is_none_or(|text| text != TITLES_OWN)).cloned()
+    };
+    let keys = rows.filter_map(place).map(|(section, key)| (section, key, said(doc, section, key)));
+    keys.filter(|(section, key, value)| *value != said(file, section, key)).collect()
+}
+
 pub(super) fn put_loose(doc: &mut UnifiedDoc, (section, key, value): &Loose) {
     match value {
         Some(value) => doc.set(section, key, value.clone()),
@@ -202,6 +223,8 @@ pub(super) fn write(keys: &[Loose]) -> std::io::Result<()> {
             keys.iter().for_each(|key| put_loose(&mut canonical, key));
             *doc = unified_config::UnifiedDocument::from_file_text(&canonical.to_toml());
         })?;
+        // Some of them are of a graphics preset: its row's name is of the file as it is now.
+        crate::settings::store::saved_options_changed();
     }
     for (section, key, value) in keys {
         let number = value.as_ref().and_then(UnifiedValue::scalar_text).and_then(|text| text.trim().parse().ok());
@@ -214,7 +237,7 @@ pub(super) fn write(keys: &[Loose]) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::rows::{LEFT_OUT, options};
+    use super::super::rows::{left_out, options, unlisted};
     use super::*;
 
     /// Rows without a value of their own in the file: a set of the others, and a switch of the menu.
@@ -263,7 +286,7 @@ mod tests {
             }
         }
         assert_eq!(row_of("graphics", "latency_mode"), Some(Row::Engine(SettingId::Reflex)));
-        assert!(LEFT_OUT.iter().all(|id| place(Row::Engine(*id)).is_some()));
+        assert!(SettingId::ALL.into_iter().filter(|&id| left_out(id)).all(|id| place(Row::Engine(id)).is_some()));
         assert_eq!(row_of("graphics", "nothing"), None);
     }
 
@@ -281,6 +304,18 @@ mod tests {
         assert_eq!(found[0].2, Some(UnifiedValue::Int(144)));
         assert!(beside(&copy, &copy, options(), &[]).is_empty());
         assert!(counts(&("meta", "console", None)) && governed(tracing, of_word(tracing, "full").unwrap()).is_empty());
+    }
+
+    #[test]
+    fn what_is_not_offered_goes_with_a_copy_and_is_not_told() {
+        let copy = UnifiedDoc::parse("[display]\nframe_pacing = \"auto_vrr\"\n\n[raw_block]\ntexture_quality = \"ultra\"\nsharpen_intensity = \"default\"\n");
+        let file = UnifiedDoc::parse("[raw_block]\ndesired_fps = \"60\"\n");
+        let found = untold(&copy, &file, unlisted());
+        let mut keys: Vec<(&str, Option<String>)> = found.iter().map(|(_, key, value)| (*key, value.as_ref().and_then(UnifiedValue::scalar_text))).collect();
+        keys.sort_unstable();
+        assert_eq!(keys, [("desired_fps", None), ("frame_pacing", Some("auto_vrr".into())), ("texture_quality", Some("ultra".into()))]);
+        assert!(!found.iter().any(counts));
+        assert!(untold(&copy, &copy, unlisted()).is_empty());
     }
 
     #[test]

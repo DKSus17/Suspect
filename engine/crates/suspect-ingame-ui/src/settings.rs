@@ -984,16 +984,16 @@ pub const CATALOG: [SettingSpec; SETTING_COUNT] = [
         OverlayHud,
         Slider,
         "HUD Scale",
-        "Changes the size of the radar at the bottom left.",
-        "100% keeps its original size."
+        "Changes the size of the radar at the bottom left, only on",
+        "an ultrawide output. 100% keeps its original size."
     ),
     game_row!(
         Language,
         OverlayHud,
         Choice,
         "Language",
-        "Sets the language for the menu and performance HUD.",
-        "Default follows the system language."
+        "Default follows the system. F9 and most of F10 are in",
+        "English and Spanish only; others change a few rows."
     ),
     SettingSpec {
         id: SettingId::PerfHud,
@@ -1107,7 +1107,7 @@ pub const CATALOG: [SettingSpec; SETTING_COUNT] = [
         default: 6,
         blurb: [
             "Controls midtone and non-peak brightness in HDR.",
-            "200 nits is reference; adjust live to match room lighting.",
+            "203 nits is reference; adjust live to match room lighting.",
         ],
     },
     SettingSpec {
@@ -1219,8 +1219,8 @@ pub const CATALOG: [SettingSpec; SETTING_COUNT] = [
         options: OFF_ON,
         default: 0,
         blurb: [
-            "Improves the quality of ray-traced indirect light.",
-            "Uses more GPU time and video memory. Restart to apply.",
+            "Lets the field Global illumination quality be Ultra, which",
+            "must be chosen there too. Uses more GPU time. Next start.",
         ],
     },
     SettingSpec {
@@ -1306,7 +1306,7 @@ pub const CATALOG: [SettingSpec; SETTING_COUNT] = [
         control: Control::Choice,
         options: &["NVIDIA NIS", "FidelityFX CAS", "FidelityFX RCAS"],
         default: value::SHARPEN_CAS,
-        blurb: ["Chooses the filter that sharpens the upscaled image.", "Changes apply straight away."],
+        blurb: ["Chooses the filter that sharpens the DLSS or XeSS image.", "FSR has its own. Changes apply straight away."],
     },
     SettingSpec {
         id: SettingId::DsTriggers,
@@ -1369,7 +1369,7 @@ pub const CATALOG: [SettingSpec; SETTING_COUNT] = [
         default: 1,
         blurb: [
             "Darkens edges when aiming or moving fast.",
-            "Also off when Vignette is off. Next start.",
+            "Takes effect the next time the game starts.",
         ],
     },
     SettingSpec {
@@ -1531,7 +1531,7 @@ pub const CATALOG: [SettingSpec; SETTING_COUNT] = [
         control: Control::Choice,
         options: &["75%", "100%", "125%", "150%"],
         default: 1,
-        blurb: ["How far out the game keeps full scenery detail.", "Takes effect the next time the game starts."],
+        blurb: ["How far out the game keeps full scenery detail. Level of", "Detail Scale goes first when it is chosen. Next start."],
     },
     SettingSpec {
         id: SettingId::SoftShadows,
@@ -1674,7 +1674,7 @@ pub const CATALOG: [SettingSpec; SETTING_COUNT] = [
         control: Control::Choice,
         options: &["Default", "1/1", "1/2", "2/3", "3/4", "4/5", "5/6", "7/8", "9/10", "11/12", "14/15", "29/30"],
         default: 0,
-        blurb: ["The game's own render scale before upscaling.", "Applies at the next frame reset."],
+        blurb: ["The game's own render scale, used while Upscaler is Off.", "Applies at the next frame reset."],
     },
     SettingSpec {
         id: SettingId::Taa,
@@ -1707,7 +1707,7 @@ pub const CATALOG: [SettingSpec; SETTING_COUNT] = [
         control: Control::Choice,
         options: &["Default", "2000 MB", "3000 MB", "4000 MB", "5000 MB", "6000 MB"],
         default: 0,
-        blurb: ["Memory kept for streaming the world as you move.", "Takes effect the next time the game starts."],
+        blurb: ["Memory kept for streaming the world as you move. Above the", "game's own needs 14 GB of VRAM, 24 GB of RAM. Next start."],
     },
     SettingSpec {
         id: SettingId::MotionBlurLimit,
@@ -1773,7 +1773,7 @@ pub const CATALOG: [SettingSpec; SETTING_COUNT] = [
         control: Control::Toggle,
         options: OFF_ON,
         default: 1,
-        blurb: ["Turns HDR on when Windows has it on for the display.", "Takes effect the next time the game starts."],
+        blurb: ["With HDR on, turns HDR on in Windows for the game and", "off again when it ends. Takes effect at the next start."],
     },
     SettingSpec {
         id: SettingId::HdrTonemap,
@@ -1793,9 +1793,10 @@ pub const CATALOG: [SettingSpec; SETTING_COUNT] = [
         advanced: true,
         when: When::Start,
         control: Control::Choice,
-        options: &["-12 dB", "-11 dB", "-10 dB", "-9 dB", "-8 dB", "-7 dB", "-6 dB", "-5 dB", "-4 dB", "-3 dB", "-2 dB", "-1 dB", "0 dB", "+1 dB", "+2 dB", "+3 dB", "+4 dB", "+5 dB", "+6 dB", "+7 dB", "+8 dB", "+9 dB", "+10 dB", "+11 dB", "+12 dB"],
+        // 0 is not sent: the engine then uses its own level, which is more than 0 dB without the PS5 feel.
+        options: &["-12 dB", "-11 dB", "-10 dB", "-9 dB", "-8 dB", "-7 dB", "-6 dB", "-5 dB", "-4 dB", "-3 dB", "-2 dB", "-1 dB", "Auto", "+1 dB", "+2 dB", "+3 dB", "+4 dB", "+5 dB", "+6 dB", "+7 dB", "+8 dB", "+9 dB", "+10 dB", "+11 dB", "+12 dB"],
         default: 12,
-        blurb: ["Strength of DualSense haptic feedback.", "Takes effect the next time the game starts."],
+        blurb: ["Strength of DualSense haptic feedback. Auto is the", "engine's own level. Takes effect at the next start."],
     },
     SettingSpec {
         id: SettingId::DsTriggerStrength,
@@ -1861,7 +1862,7 @@ pub const CATALOG: [SettingSpec; SETTING_COUNT] = [
         control: Control::Toggle,
         options: OFF_ON,
         default: 1,
-        blurb: ["Lights the controller bar to match the game.", "Takes effect the next time the game starts."],
+        blurb: ["Lights the controller bar to match the game. Needs the", "adaptive triggers on. Takes effect at the next start."],
     },
     SettingSpec {
         id: SettingId::HudSpecs,
@@ -2842,7 +2843,7 @@ pub const CATALOG: [SettingSpec; SETTING_COUNT] = [
         Slider,
         "HDR Shadows",
         "Changes brightness in the darkest parts of the scene.",
-        "Applies live while HDR grading is active."
+        "Above 2.00 only with RenoDX or PsychoV. Applies live."
     ),
     game_row!(
         HdrContrast,
@@ -2881,7 +2882,7 @@ pub const CATALOG: [SettingSpec; SETTING_COUNT] = [
         DisplayHdr,
         Slider,
         "HDR Black Floor",
-        "Raises the darkest black level in the HDR scene.",
+        "Lowers raised blacks toward true black.",
         "Applies live while HDR grading is active."
     ),
     game_row!(
@@ -2890,7 +2891,7 @@ pub const CATALOG: [SettingSpec; SETTING_COUNT] = [
         Slider,
         "HDR Vignette",
         "Changes how much the edges of the picture darken.",
-        "Applies live while HDR grading is active."
+        "To remove the dark edges for good, turn Vignette off."
     ),
     game_row!(
         HdrDither,
@@ -2905,8 +2906,8 @@ pub const CATALOG: [SettingSpec; SETTING_COUNT] = [
         DisplayHdr,
         Slider,
         "HDR Hue Correction",
-        "Adjusts how closely bright colors keep their hue.",
-        "Applies live while HDR grading is active."
+        "Adjusts how closely bright colors keep their hue. Not",
+        "with the Game or PsychoV tone mapping. Applies live."
     ),
     game_row!(
         HdrGradeStrength,
@@ -2914,7 +2915,7 @@ pub const CATALOG: [SettingSpec; SETTING_COUNT] = [
         Slider,
         "HDR Grade Strength",
         "Adjusts how strongly the game's color grade is applied.",
-        "Applies live while HDR grading is active."
+        "Not with the Game tone mapping. Applies live."
     ),
     game_row!(
         HdrWhiteClip,
@@ -2922,7 +2923,7 @@ pub const CATALOG: [SettingSpec; SETTING_COUNT] = [
         Slider,
         "HDR White Clip",
         "Adjusts where the tone mapper clips bright whites.",
-        "Applies live while HDR grading is active."
+        "Only with RenoDX or PsychoV. Applies live."
     ),
     game_row!(
         HdrGammaCorrection,
@@ -2930,7 +2931,7 @@ pub const CATALOG: [SettingSpec; SETTING_COUNT] = [
         Choice,
         "HDR Gamma Correction",
         "Chooses the gamma correction applied to the grade.",
-        "Applies live while HDR grading is active."
+        "Only with RenoDX or PsychoV. Applies live."
     ),
     game_row!(
         HdrHueProcessor,
@@ -2938,7 +2939,7 @@ pub const CATALOG: [SettingSpec; SETTING_COUNT] = [
         Choice,
         "HDR Hue Processor",
         "Chooses the color model used for hue correction.",
-        "Applies live while HDR grading is active."
+        "Only with RenoDX. Applies live."
     ),
     game_row!(
         HdrPerChannel,
@@ -2946,7 +2947,7 @@ pub const CATALOG: [SettingSpec; SETTING_COUNT] = [
         Choice,
         "HDR Per-Channel Tone Mapping",
         "Tone-maps each color channel separately when enabled.",
-        "Applies live while HDR grading is active."
+        "Only with RenoDX. Applies live."
     ),
     game_row!(
         HdrBlowoutRestoration,
@@ -2954,7 +2955,7 @@ pub const CATALOG: [SettingSpec; SETTING_COUNT] = [
         Slider,
         "HDR Blowout Restoration",
         "Restores color in bright areas during tone mapping.",
-        "Applies live while HDR grading is active."
+        "Only with RenoDX or PsychoV and their grade upgrade on."
     ),
     game_row!(
         HdrSaturationCorrection,
@@ -2962,7 +2963,7 @@ pub const CATALOG: [SettingSpec; SETTING_COUNT] = [
         Slider,
         "HDR Saturation Correction",
         "Adjusts saturation compensation in the HDR grade.",
-        "Applies live while HDR grading is active."
+        "Only with RenoDX or PsychoV and their grade upgrade on."
     ),
     game_row!(
         HdrGradeHueCorrection,
@@ -2970,7 +2971,7 @@ pub const CATALOG: [SettingSpec; SETTING_COUNT] = [
         Slider,
         "HDR Grade Hue Correction",
         "Reduces hue shifts from the game's color grade.",
-        "Applies live while HDR grading is active."
+        "Only with RenoDX or PsychoV and their grade upgrade on."
     ),
     game_row!(
         HdrRenodxUpgrade,
@@ -2978,7 +2979,7 @@ pub const CATALOG: [SettingSpec; SETTING_COUNT] = [
         Choice,
         "HDR Grade Upgrade (RenoDX)",
         "Uses RenoDX to carry the game's SDR grade into HDR.",
-        "Applies live while HDR grading is active."
+        "Only with RenoDX or PsychoV. Applies live."
     ),
     SettingSpec {
         id: SettingId::MotionBlurScale,

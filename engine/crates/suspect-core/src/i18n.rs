@@ -147,6 +147,11 @@ pub fn text(key: &str) -> &str {
     lookup(key).unwrap_or(key)
 }
 
+/// `key`'s English text, for where the selected language's letters cannot be drawn.
+pub fn english(key: &str) -> &str {
+    CATALOGS[ENGLISH].message(key).unwrap_or(key)
+}
+
 /// `key`'s text in the selected language itself, not the English one that stands in for it.
 pub fn translated(key: &str) -> Option<&'static str> {
     current_catalog().message(key)

@@ -22,7 +22,8 @@
 //! holds `sl.interposer.dll`. `SUSPECT_STREAMLINE_VERIFY=0` skips the
 //! signature check of the interposer and the Ada DLSS-G preload. `SUSPECT_STREAMLINE_LOG=<folder>`:
 //! Streamline's own verbose log there. `SUSPECT_SL_BUFFERS` (2..8, default 2):
-//! back buffers of the swap chain while Streamline owns it.
+//! back buffers of the swap chain while Streamline owns it. `SUSPECT_SL_PRESENT_QUEUE=0`:
+//! that swap chain on the graphics queue, not on a queue of its own.
 //!
 //! How many frames are generated follows the layer's frame generation
 //! setting (its menu: 2x to 6x), within what DLSS-G says this card gives.
@@ -276,6 +277,11 @@ pub fn live() -> bool {
         return true;
     }
     FG_READY.load(Acquire) && SWAP_CHAIN_PROXIED.load(Acquire)
+}
+
+/// Streamline's library is in this process, whatever came of it since.
+pub(crate) fn loaded() -> bool {
+    SL.get().is_some()
 }
 
 /// The device was handed to Streamline for frame generation (its swap chain
@@ -1107,8 +1113,9 @@ pub(crate) fn device_made(device: &ID3D12Device) {
     }
 }
 
-/// Streamline's proxy of `factory` for creating the swap chain with the host's
-/// native direct command queue; `None` where Streamline FG is not ready.
+/// Streamline's proxy of `factory` for creating the swap chain, with a native direct queue
+/// ([`crate::present_queue::create_for_streamline`], else the graphics queue); `None` where
+/// Streamline FG is not ready.
 pub(crate) fn swap_chain_factory(factory: &IDXGIFactory2) -> Option<IDXGIFactory2> {
     if !FG_READY.load(Acquire) {
         return None;

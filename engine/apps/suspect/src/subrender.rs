@@ -687,6 +687,20 @@ fn c_after_a1_enabled() -> bool {
     })
 }
 
+/// `SUSPECT_LIGHTING_REFLECTION_SYNC` (default on; `0`/`false`/`off`/`no` disables):
+/// Part B waits for `PAST_46` before the reflection lighting ([`light_at_62eb`]), and
+/// what it waited is left out of its weight in the scheduler ([`part_b_work_us`]).
+fn reflection_sync_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| parse_default_on_switch(std::env::var("SUSPECT_LIGHTING_REFLECTION_SYNC").ok().as_deref()))
+}
+
+/// Part B's time for the scheduler's average. A wait counted as work makes B look
+/// heavier than the part it waits for: B is started ahead of it and waits longer.
+fn part_b_work_us(dt: u64, blocked: u64, leave_out_waits: bool) -> u64 {
+    if leave_out_waits { dt.saturating_sub(blocked) } else { dt }
+}
+
 /// Moves `first` to the head of `tasks`; every other task keeps its order.
 fn order_lighting_first(tasks: &mut [usize], first: usize) {
     if let Some(at) = tasks.iter().position(|&task| task == first) {
@@ -1811,8 +1825,10 @@ fn lighting_prof_enabled() -> bool {
 //     `title_tex_track` cross-list barrier resolution. Executes Prolog, binds
 //     per-thread `gctx` globals (`0x50ccb70`, `0x1d9c50`, `0x1d9cf0`), sets
 //     `rdi = rbx`, jumps to `0x15b5c3c`, runs `0x49..0x4b` concurrently with
-//     Part A, waits for `PAST_46` before `49b` (`0x15b6207`) and `PART_A_DONE`
-//     before `0x4e` (`0x15b644a`), then completes `0x4e..0x53` + Epilog.
+//     Part A, waits for `PAST_46` before `49b` (`0x15b6207`, only with a mirror
+//     on screen) and before the reflection lighting (`0x15b62eb`, always), and
+//     for `PART_A_DONE` before `0x4e` (`0x15b644a`), then completes
+//     `0x4e..0x53` + Epilog.
 
 #[repr(C, align(64))]
 struct RagePhase {
@@ -2056,17 +2072,34 @@ fn light_signal_part_b_done() {
 }
 
 fn light_wait_past_46() {
+    light_wait_past_46_for(None);
+}
+
+/// Waits until Part A / A2 is past marker `0x47`, has ended, or the frame is over; with
+/// `most`, no longer than that. False if that time ran out first.
+fn light_wait_past_46_for(most: Option<std::time::Duration>) -> bool {
     if PAST_46_FAST.load(Ordering::Acquire) {
-        return;
+        return true;
     }
     let my_epoch = TLS_LIGHT_EPOCH.with(|c| c.get());
     let prof = lighting_prof_enabled();
     let phase_log = suspect_core::phase::enabled();
-    let time_wait = prof || phase_log || a2_first_enabled();
+    let time_wait = prof || phase_log || a2_first_enabled() || reflection_sync_enabled();
     let start = time_wait.then(light_prof_now_us);
+    let deadline = most.map(|most| std::time::Instant::now() + most);
+    let mut in_time = true;
     let mut g = LIGHT_SYNC.0.lock().unwrap_or_else(|e| e.into_inner());
     while g.0 == my_epoch && !g.1 {
-        g = LIGHT_SYNC.1.wait(g).unwrap_or_else(|e| e.into_inner());
+        let Some(deadline) = deadline else {
+            g = LIGHT_SYNC.1.wait(g).unwrap_or_else(|e| e.into_inner());
+            continue;
+        };
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            in_time = false;
+            break;
+        }
+        g = LIGHT_SYNC.1.wait_timeout(g, left).unwrap_or_else(|e| e.into_inner()).0;
     }
     drop(g);
     if let Some(start) = start {
@@ -2079,6 +2112,7 @@ fn light_wait_past_46() {
             suspect_core::phase::subrender_role_wait(elapsed);
         }
     }
+    in_time
 }
 
 fn light_wait_part_c() {
@@ -2708,6 +2742,64 @@ extern "system" fn light_at_49b(a: usize, b: usize, c: usize, d: usize) -> u64 {
     result
 }
 
+const REFLECTION_CALL_RVA: usize = 0x015B_62EB;
+const REFLECTION_CALL_OLD: [u8; 5] = [0xE8, 0x30, 0x40, 0xFE, 0x01];
+const REFLECTION_LIGHTING_RVA: usize = 0x0359_A320;
+
+/// The longest Part B waits before the reflection lighting. Part A / A2 always lets it
+/// go, at marker `0x47` or when it ends, but only once a worker has taken it. This is
+/// for a frame where none does: that frame is recorded in the order of 2.0.x.
+const REFLECTION_WAIT_MOST: std::time::Duration = std::time::Duration::from_millis(100);
+/// After this many such frames in a row Part B only looks, and waits again once it finds
+/// Part A / A2 past the marker.
+const REFLECTION_LATE_MOST: u32 = 8;
+/// The frames in a row where Part B went on first.
+static REFLECTION_LATE: AtomicU32 = AtomicU32::new(0);
+
+/// Replaces `0x15b62eb: call 0x359a320`, which lights the reflection rays. It takes
+/// no arguments and the title ignores what it returns.
+///
+/// The first bind of a global block in a frame runs the block's setter on the binding
+/// thread's context. For the reflection block (`0x2f`) that bind belongs to Part A / A2
+/// (`0x358f643`, called from `0x15b5723`). Part B's wait at `0x15b6207` keeps that order
+/// only with a mirror on screen: `0x15b61f4` jumps past it otherwise. The setter could
+/// then run in the middle of Part B's pass and replace the views bound there.
+/// Adapted from VODKA 7de8424 (skuzadev; VODKA #5123, reported by Baboi2). The limits of
+/// the wait are ours.
+extern "system" fn light_at_62eb() -> u64 {
+    // SAFETY: the target of the call this replaces, compared byte for byte when hooked.
+    let f: extern "system" fn() -> u64 =
+        unsafe { std::mem::transmute(LPT_BASE.load(Ordering::Relaxed) + REFLECTION_LIGHTING_RVA) };
+    reflection_lighting_in_order(REFLECTION_WAIT_MOST, || f())
+}
+
+/// Runs `run`; in Part B, once Part A / A2 is past marker `0x47` or has ended, or after `most`.
+#[inline]
+fn reflection_lighting_in_order(most: std::time::Duration, run: impl FnOnce() -> u64) -> u64 {
+    if TLS_LIGHT_ROLE.with(|c| c.get()) == 2 {
+        let waits = REFLECTION_LATE.load(Ordering::Relaxed) < REFLECTION_LATE_MOST;
+        if light_wait_past_46_for(Some(if waits { most } else { std::time::Duration::ZERO })) {
+            REFLECTION_LATE.store(0, Ordering::Relaxed);
+        } else {
+            note_reflection_late(most);
+        }
+    }
+    run()
+}
+
+#[cold]
+fn note_reflection_late(most: std::time::Duration) {
+    static ALL: AtomicU64 = AtomicU64::new(0);
+    let row = REFLECTION_LATE.fetch_add(1, Ordering::Relaxed) + 1;
+    let n = ALL.fetch_add(1, Ordering::Relaxed) + 1;
+    if n == 1 || (n >= 64 && n.is_power_of_two()) {
+        tracing::warn!(
+            "lighting split: Part B lit the reflections first, Part A had not passed marker 0x47 in {} ms (frames so {n}, {row} in a row)",
+            most.as_millis(),
+        );
+    }
+}
+
 /// Replaces `0x15b644a: call 0x369a50` (`Marker 0x4e`). In 2-way mode, Part B
 /// waits for `PART_A_DONE`; in 3-way mode, Part C syncs at `0x15b63b4` via
 /// `SUSPECT_LIGHTING_3WAY_SYNC` (see `parse_3way_sync` for its default).
@@ -3065,7 +3157,11 @@ extern "system" fn lpt_exec_task(task: usize, gctx: usize, async_ctx: usize) -> 
 
     // SAFETY: `base + 0x43c4370` is `subrender_exec_task`.
     let exec: extern "system" fn(usize, usize, usize) -> u64 = unsafe { std::mem::transmute(base + 0x43C_4370) };
-    let res = exec(task, gctx, async_ctx);
+    let res = {
+        // The scope in which `waits` skips the task's `Sleep(0)`.
+        let _task = SKIP_YIELD_ARMED.load(Ordering::Relaxed).then(suspect_hle::modules::waits::RecordingTask::enter);
+        exec(task, gctx, async_ctx)
+    };
     // Unblock waiters and clear TLS immediately upon return (also runs on unwind).
     drop(lighting_guard);
 
@@ -3075,8 +3171,9 @@ extern "system" fn lpt_exec_task(task: usize, gctx: usize, async_ctx: usize) -> 
     }
     if track_ema {
         if let Some(slot) = ema_slot {
-            let elapsed = if is_4way && light_kind == 2 && a2_first_enabled() {
-                dt.saturating_sub(TLS_B_BLOCKED_US.with(std::cell::Cell::get))
+            let elapsed = if light_kind == 2 {
+                let leave_out = reflection_sync_enabled() || (is_4way && a2_first_enabled());
+                part_b_work_us(dt, TLS_B_BLOCKED_US.with(std::cell::Cell::get), leave_out)
             } else {
                 dt
             };
@@ -3152,6 +3249,113 @@ extern "system" fn lpt_exec_task(task: usize, gctx: usize, async_ctx: usize) -> 
     res
 }
 
+/// Bytes of the title a hook relies on.
+#[derive(Clone, Copy)]
+struct ByteCheck {
+    name: &'static str,
+    rva: usize,
+    expected: &'static [u8],
+}
+
+/// # Safety
+/// Every checked range is readable mapped memory at `base + rva`.
+unsafe fn verify_byte_checks(base: usize, checks: &[ByteCheck]) -> Result<(), String> {
+    for check in checks {
+        let at = base + check.rva;
+        // SAFETY: the caller's promise.
+        let live = unsafe { std::slice::from_raw_parts(at as *const u8, check.expected.len()) };
+        // The loader rewrites TLS loads and may change what follows them:
+        // compare the image's own bytes.
+        let actual = suspect_loader::title_code_before_tls(at, live);
+        if actual != check.expected {
+            return Err(format!("{} at title+{:#x}: {actual:02x?}, expected {:02x?}", check.name, check.rva, check.expected));
+        }
+    }
+    Ok(())
+}
+
+// The recording task's `Sleep(0)` (`SUSPECT_SUBRENDER_SKIP_YIELD`). A phase
+// function (`0x986af0`) begins with `call 0x11fa20(1)`, which stores the
+// index in the thread's TLS block, claims byte 1 of a flag table with
+// `lock cmpxchg` and, when it took the flag, tail-jumps to `0x4fb0e90`:
+// `xor ecx, ecx; jmp [Sleep]`. The worker that takes the flag so gives up
+// its time slice in the middle of a recording task, while the render thread
+// waits for that task. With the switch that one `Sleep(0)` returns at once
+// (`suspect_hle::modules::waits`): it is known by its return address and
+// honoured only inside `lpt_exec_task`. The TLS store, the claim and the
+// phase run as the title wrote them. From VODKA d16acab (skuzadev).
+
+/// Where that `Sleep(0)` returns: the instruction after
+/// `0x986afe: call 0x11fa20`, reached through two tail jumps.
+const TASK_YIELD_RETURN: usize = 0x0098_6B03;
+const TASK_YIELD_CHECKS: [ByteCheck; 3] = [
+    // push rsi; push rdi; sub rsp, 0x28; mov rsi, rcx; mov ecx, 1;
+    // call 0x11fa20; mov edx, [rsi + 8]; mov rcx, rsi; mov r8b, 1
+    ByteCheck {
+        name: "task yield caller",
+        rva: 0x0098_6AF0,
+        expected: &[
+            0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x89, 0xCE, 0xB9, 0x01, 0x00, 0x00, 0x00,
+            0xE8, 0x1D, 0x8F, 0x79, 0xFF, 0x8B, 0x56, 0x08, 0x48, 0x89, 0xF1, 0x41, 0xB0, 0x01,
+        ],
+    },
+    // `0x11fa20` after its TLS array load (9 bytes, which the loader rewrites):
+    // lea rdx, [rip + 0x987a6ec]; mov r8b, 1; mov rax, [rax];
+    // mov [rax + 0xff0], ecx; mov ecx, ecx; xor eax, eax;
+    // lock cmpxchg [rcx + rdx], r8b; je 0x4fb0e90; ret
+    ByteCheck {
+        name: "task yield flag claim",
+        rva: 0x0011_FA29,
+        expected: &[
+            0x48, 0x8D, 0x15, 0xEC, 0xA6, 0x87, 0x09, 0x41, 0xB0, 0x01, 0x48, 0x8B, 0x00, 0x89, 0x88, 0xF0, 0x0F, 0x00,
+            0x00, 0x89, 0xC9, 0x31, 0xC0, 0xF0, 0x44, 0x0F, 0xB0, 0x04, 0x11, 0x0F, 0x84, 0x44, 0x14, 0xE9, 0x04, 0xC3,
+        ],
+    },
+    // xor ecx, ecx; jmp [rip + 0x17e2cff]: the import slot of `Sleep` (`0x6793b98`).
+    ByteCheck {
+        name: "task yield sleep",
+        rva: 0x04FB_0E90,
+        expected: &[0x31, 0xC9, 0x48, 0xFF, 0x25, 0xFF, 0x2C, 0x7E, 0x01],
+    },
+];
+
+/// The checks passed and `waits` has the place: `lpt_exec_task` marks its scope.
+static SKIP_YIELD_ARMED: AtomicBool = AtomicBool::new(false);
+
+/// `SUSPECT_SUBRENDER_SKIP_YIELD` (off unless `1`/`on`/`true`/`yes`): the
+/// `Sleep(0)` at [`TASK_YIELD_RETURN`] returns at once inside a recording task.
+fn skip_yield_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| parse_split_opt_in(std::env::var("SUSPECT_SUBRENDER_SKIP_YIELD").ok().as_deref()))
+}
+
+/// Arms the skipped yield. The exec wrapper marks the task's scope, so
+/// without it (`exec_ok`) nothing is armed.
+///
+/// # Safety
+/// `base` is the mapped image of the title whose hash the table is for, and
+/// no title thread runs yet.
+unsafe fn arm_skip_yield(base: usize, exec_ok: bool) {
+    if !skip_yield_enabled() {
+        return;
+    }
+    if !exec_ok {
+        tracing::warn!("subrender yield skip: exec hook missing, the title's Sleep(0) stays");
+        return;
+    }
+    // SAFETY: the ranges lie in the title's mapped code (the caller's promise).
+    match unsafe { verify_byte_checks(base, &TASK_YIELD_CHECKS) } {
+        Ok(()) => {
+            suspect_hle::modules::waits::skip_task_yield_at(TASK_YIELD_RETURN);
+            SKIP_YIELD_ARMED.store(true, Ordering::Release);
+            tracing::info!(
+                "subrender yield skip: Sleep(0) at title+{TASK_YIELD_RETURN:#x} returns at once inside recording tasks (SUSPECT_SUBRENDER_SKIP_YIELD)"
+            );
+        }
+        Err(e) => tracing::warn!("subrender yield skip: not armed, the title's Sleep(0) stays: {e}"),
+    }
+}
+
 fn install_lpt_scheduler(s: &Subrender, base: usize, threads: usize) {
     if s.run_phases != 0x43C_38A0 {
         return;
@@ -3199,6 +3403,7 @@ fn install_lpt_scheduler(s: &Subrender, base: usize, threads: usize) {
         let pop = suspect_loader::call_site(base + 0x43C_42AC, &POP_LOCK_OLD, lpt_worker_lock_and_pick as *const () as usize);
         let exec = suspect_loader::call_site(base + 0x43C_430F, &EXEC_OLD, lpt_exec_task as *const () as usize);
         CREDIT_HOOKS_READY.store(pop.is_ok() && exec.is_ok(), Ordering::Release);
+        arm_skip_yield(base, exec.is_ok());
         if let Err(e) = pop {
             tracing::warn!("subrender LPT: worker pop-lock hook not placed: {e}");
         }
@@ -3249,6 +3454,13 @@ fn install_lpt_scheduler(s: &Subrender, base: usize, threads: usize) {
             match (&free_ok, h1, h2, h3, h4, h5) {
                 (Ok(()), Ok(()), Ok(()), Ok(()), Ok(()), Ok(())) => {
                     SPLIT_INSTALLED.store(true, Ordering::Release);
+                    // Not one of the split's own sites: without it the split works as in 2.0.x.
+                    if reflection_sync_enabled() {
+                        match suspect_loader::call_site(base + REFLECTION_CALL_RVA, &REFLECTION_CALL_OLD, light_at_62eb as *const () as usize) {
+                            Ok(()) => tracing::info!("lighting split: Part B waits before the reflection lighting (SUSPECT_LIGHTING_REFLECTION_SYNC)"),
+                            Err(e) => tracing::warn!("lighting split: reflection wait not placed: {e}"),
+                        }
+                    }
                     let h6 = suspect_loader::call_site(base + 0x015B_5C14, &AT_48_OLD, light_at_48 as *const () as usize);
                     let h7 = suspect_loader::call_site(base + 0x015B_63B4, &AT_63B4_OLD, suspect_light_at_63b4 as *const () as usize);
                     if h6.is_ok() && h7.is_ok() {
@@ -4068,9 +4280,173 @@ mod tests {
         }
     }
 
+    #[test]
+    fn task_yield_checks_cover_the_call_the_claim_and_the_sleep_tail() {
+        /// `mov rax, gs:[0x58]`.
+        const TLS_LOAD_LEN: usize = 9;
+        let [caller, claim, tail] = &TASK_YIELD_CHECKS;
+        let rel32 = |check: &ByteCheck, at: usize| {
+            let rel = i32::from_le_bytes(check.expected[at..at + 4].try_into().unwrap());
+            (check.rva + at + 4).wrapping_add_signed(rel as isize)
+        };
+        // The call whose return address the `Sleep` hook sees.
+        let call = TASK_YIELD_RETURN - 5 - caller.rva;
+        assert_eq!(caller.expected[call], 0xE8);
+        let callee = rel32(caller, call + 1);
+        assert_eq!(callee, 0x0011_FA20);
+        assert!(caller.rva + caller.expected.len() > TASK_YIELD_RETURN);
+        // The claim is checked from the end of the callee's TLS load to its
+        // `ret`: the flag taken (`je`) goes on to the tail without a call.
+        assert_eq!(claim.rva, callee + TLS_LOAD_LEN);
+        let n = claim.expected.len();
+        assert_eq!(claim.expected[n - 13..n - 7], [0xF0, 0x44, 0x0F, 0xB0, 0x04, 0x11]);
+        assert_eq!(claim.expected[n - 7..n - 5], [0x0F, 0x84]);
+        assert_eq!(rel32(claim, n - 5), tail.rva);
+        assert_eq!(claim.expected[n - 1], 0xC3);
+        // The tail: `Sleep(0)` by a jump through the import slot.
+        assert_eq!(tail.expected[..5], [0x31, 0xC9, 0x48, 0xFF, 0x25]);
+        assert_eq!(rel32(tail, 5), 0x0679_3B98);
+
+        // Any changed byte leaves the title's yield alone.
+        for check in &TASK_YIELD_CHECKS {
+            let local = ByteCheck { rva: 0, ..*check };
+            let mut image = check.expected.to_vec();
+            // SAFETY: the fixture maps the entire range at offset zero.
+            let verify = |bytes: &[u8]| unsafe { verify_byte_checks(bytes.as_ptr() as usize, &[local]) };
+            verify(&image).unwrap();
+            for i in 0..image.len() {
+                image[i] ^= 1;
+                assert!(verify(&image).unwrap_err().contains(check.name));
+                image[i] ^= 1;
+            }
+        }
+    }
+
+    /// The lighting split's sync primitives are static: the tests that use them run one at a time.
+    static LIGHT_SYNC_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// The reflection lighting (7) by the part `role` of the frame `epoch`, on a thread of its own.
+    fn reflection_pass(role: u8, epoch: u64, most: std::time::Duration) -> (std::sync::mpsc::Receiver<u64>, std::thread::JoinHandle<()>) {
+        let (said, heard) = std::sync::mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            TLS_LIGHT_ROLE.with(|c| c.set(role));
+            TLS_LIGHT_EPOCH.with(|c| c.set(epoch));
+            said.send(reflection_lighting_in_order(most, || 7)).unwrap();
+        });
+        (heard, thread)
+    }
+
+    #[test]
+    fn part_b_lights_reflections_only_after_part_a_passes_marker_47_or_ends() {
+        let _one = LIGHT_SYNC_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        REFLECTION_LATE.store(0, Ordering::Relaxed);
+        let soon = std::time::Duration::from_millis(80);
+        let late = std::time::Duration::from_secs(10);
+        // Marker 0x47, one that left it out, the end of the part by any path in a 2/3-way
+        // and in a 4-way frame, the end of `run_phases`, and the next frame.
+        let releases: [fn(); 6] = [
+            light_signal_past_46,
+            light_signal_past_47,
+            || drop(LightingExitGuard { light_kind: 1, is_4way: false, parity_phase_1: false }),
+            || drop(LightingExitGuard { light_kind: 5, is_4way: true, parity_phase_1: false }),
+            light_sync_release_all,
+            || {
+                light_sync_reset(true);
+            },
+        ];
+        for (i, release) in releases.into_iter().enumerate() {
+            let epoch = light_sync_reset(true);
+            let (heard, thread) = reflection_pass(2, epoch, late * 6);
+            let early = heard.recv_timeout(soon);
+            release();
+            assert!(early.is_err(), "case {i}: Part B did not wait for Part A / A2");
+            assert_eq!(heard.recv_timeout(late), Ok(7), "case {i}");
+            thread.join().unwrap();
+        }
+        // The end of Part A1 in a 4-way frame, and of Part C, let nobody go.
+        let epoch = light_sync_reset(true);
+        let (heard, thread) = reflection_pass(2, epoch, late * 6);
+        drop(LightingExitGuard { light_kind: 1, is_4way: true, parity_phase_1: false });
+        drop(LightingExitGuard { light_kind: 3, is_4way: true, parity_phase_1: false });
+        let early = heard.recv_timeout(soon);
+        light_signal_past_46();
+        assert!(early.is_err());
+        assert_eq!(heard.recv_timeout(late), Ok(7));
+        thread.join().unwrap();
+        // A frame already over on arrival.
+        let old = light_sync_reset(true);
+        light_sync_reset(true);
+        let (heard, thread) = reflection_pass(2, old, late * 6);
+        assert_eq!(heard.recv_timeout(late), Ok(7));
+        thread.join().unwrap();
+        assert_eq!(REFLECTION_LATE.load(Ordering::Relaxed), 0);
+        light_sync_release_all();
+    }
+
+    #[test]
+    fn a_part_a_that_never_runs_holds_the_reflection_lighting_a_bounded_time() {
+        let _one = LIGHT_SYNC_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        REFLECTION_LATE.store(0, Ordering::Relaxed);
+        let most = std::time::Duration::from_millis(20);
+        let pass = |epoch: u64| {
+            let began = std::time::Instant::now();
+            let (heard, thread) = reflection_pass(2, epoch, most);
+            assert_eq!(heard.recv_timeout(std::time::Duration::from_secs(10)), Ok(7));
+            thread.join().unwrap();
+            began.elapsed()
+        };
+        // Late once, then in time: the count starts again.
+        assert!(pass(light_sync_reset(true)) >= most);
+        assert_eq!(REFLECTION_LATE.load(Ordering::Relaxed), 1);
+        let epoch = light_sync_reset(true);
+        light_signal_past_46();
+        pass(epoch);
+        assert_eq!(REFLECTION_LATE.load(Ordering::Relaxed), 0);
+        // Late in every frame: Part B stops waiting, with Part A's marker still to come.
+        for _ in 0..REFLECTION_LATE_MOST {
+            assert!(pass(light_sync_reset(true)) >= most);
+        }
+        let epoch = light_sync_reset(true);
+        let (heard, thread) = reflection_pass(2, epoch, std::time::Duration::from_secs(60));
+        assert_eq!(heard.recv_timeout(std::time::Duration::from_secs(10)), Ok(7), "no wait any more");
+        thread.join().unwrap();
+        assert!(!PAST_46_FAST.load(Ordering::Acquire));
+        // Part A ahead by itself once: Part B waits for it again.
+        light_signal_past_46();
+        pass(epoch);
+        assert!(pass(light_sync_reset(true)) >= most);
+        REFLECTION_LATE.store(0, Ordering::Relaxed);
+        light_sync_release_all();
+    }
+
+    #[test]
+    fn only_part_b_waits_before_the_reflection_lighting() {
+        let _one = LIGHT_SYNC_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        REFLECTION_LATE.store(0, Ordering::Relaxed);
+        let epoch = light_sync_reset(true);
+        // 0 is the title's own unsplit phase.
+        for role in [0, 1, 3, 4] {
+            let (heard, thread) = reflection_pass(role, epoch, std::time::Duration::from_secs(60));
+            assert_eq!(heard.recv_timeout(std::time::Duration::from_secs(10)), Ok(7), "role {role}");
+            thread.join().unwrap();
+        }
+        assert!(!PAST_46_FAST.load(Ordering::Acquire));
+        light_sync_release_all();
+    }
+
+    #[test]
+    fn the_reflection_call_site_and_part_b_weight() {
+        let rel = i32::from_le_bytes(REFLECTION_CALL_OLD[1..].try_into().unwrap());
+        assert_eq!(REFLECTION_CALL_RVA + 5 + rel as usize, REFLECTION_LIGHTING_RVA);
+        assert_eq!(part_b_work_us(9_000, 6_000, true), 3_000);
+        assert_eq!(part_b_work_us(9_000, 6_000, false), 9_000);
+        assert_eq!(part_b_work_us(5, 6, true), 0);
+    }
+
     /// One test: the cases share the lighting split's static sync primitives.
     #[test]
     fn four_way_part_c_waits_for_part_a1_and_never_deadlocks() {
+        let _one = LIGHT_SYNC_TEST.lock().unwrap_or_else(|e| e.into_inner());
         fn waiter(epoch: u64) -> (std::sync::mpsc::Receiver<()>, std::thread::JoinHandle<()>) {
             let (said, heard) = std::sync::mpsc::channel();
             let thread = std::thread::spawn(move || {

@@ -11,15 +11,21 @@
 //! the settings and the engine's overlay take locks of their own while it is held and never call in here.
 
 mod bench;
+mod clipboard;
+mod compare;
+mod culprit;
 mod draft;
 mod held;
 mod mouse;
 mod optimize;
 mod pages;
+mod picture;
 mod reasons;
 mod rows;
 mod saved;
+mod share;
 mod stable;
+mod tuner;
 mod view;
 mod words;
 
@@ -36,9 +42,10 @@ use self::held::{Failure, Held};
 use self::rows::{PAGES, Page, Row, at_once};
 use self::view::Shown;
 use self::words::{label, say, t};
+pub(crate) use self::compare::key as compare_key;
 pub(crate) use self::words::option_name;
-use crate::benchmark;
 use crate::modules::gameinput::mouse::rebind;
+use crate::{autotune, benchmark};
 
 /// The menu's actions, as bits of what is held.
 pub(crate) const UP: u32 = 1;
@@ -117,13 +124,14 @@ pub(crate) fn key() -> u8 {
     KEY.load(Ordering::Relaxed)
 }
 
-/// Follows the menu's and the monitor's keys from now on.
+/// Follows the menu's key, the monitor's and the comparison's from now on.
 fn follow_keys() {
     fn vk(def: &OwnDef, word: &str) -> u8 {
         def.number(word).unwrap_or_default() as u8
     }
     super::own::on_change("menu_key", |def, word| KEY.store(vk(def, word), Ordering::Relaxed));
     super::own::on_change("monitor_key", |_, _| suspect_gpu::overlay::perf::ask_key(super::monitor::keys().1));
+    super::monitor::follow_compare_key();
 }
 
 pub(crate) fn chord() -> bool {
@@ -230,6 +238,10 @@ pub(super) struct Menu {
     /// What the pages of the recommendations and of the benchmark keep.
     tune: optimize::Desk,
     bench: bench::Desk,
+    /// Before and after, and which of the two is in force.
+    compare: compare::Desk,
+    /// The search for the option that spoils the picture.
+    culprit: culprit::Desk,
     /// How long the settings have held, and whether there are stable ones to go back to.
     watch: stable::Watch,
     has_stable: bool,
@@ -262,6 +274,8 @@ impl Menu {
             drawn: None,
             tune: optimize::Desk::default(),
             bench: bench::Desk::default(),
+            compare: compare::Desk::default(),
+            culprit: culprit::Desk::default(),
             watch: stable::Watch::at_start(),
             has_stable: false,
         };
@@ -311,6 +325,13 @@ impl Menu {
             self.device = Device::Pad;
         }
         stable::tick(self);
+        if let Some(all) = culprit::tick(self, poll, pressed) {
+            return all;
+        }
+        if compare::tick(self, pressed) {
+            self.repeat = None;
+            return true;
+        }
         if suspect_gpu::overlay::ingame::take_open_achievements() {
             self.open_on(Page::Achievements);
             return true;
@@ -321,12 +342,14 @@ impl Menu {
             if self.open {
                 draft::leave(self, TOGGLE);
                 self.show_if_open();
-            } else if benchmark::running() {
+            } else if benchmark::running() || autotune::running() {
                 // The same press stops a run; the menu opens with the next.
                 benchmark::cancel();
+                autotune::cancel();
                 self.swallow = Some(CloseHold { sources: TOGGLE, deadline: Instant::now() + SWALLOW_MAX });
             } else {
                 self.open();
+                tuner::offer(self);
             }
             return true;
         }
@@ -418,6 +441,10 @@ impl Menu {
 
     fn open(&mut self) {
         benchmark::cancel();
+        autotune::cancel();
+        culprit::go_home(self);
+        compare::go_home(self);
+        super::monitor::settle_compare_key();
         self.held.read();
         self.follow_switches();
         self.open = true;
@@ -434,13 +461,18 @@ impl Menu {
     fn open_on(&mut self, page: Page) {
         self.leave_row();
         self.dialog = None;
+        let ended = autotune::dismiss();
         self.open();
         self.page = page;
+        if ended {
+            self.note = Some(t(autotune::Stop::Cancelled.key()).to_owned());
+        }
         self.show();
     }
 
     fn close_with(&mut self, sources: u32) {
         self.leave_row();
+        super::monitor::settle_compare_key();
         self.mouse = mouse::Mouse::default();
         self.open = false;
         OPEN.store(false, Ordering::Release);
@@ -684,9 +716,9 @@ impl Menu {
     }
 }
 
-/// Whether the engine keeps `vk` for itself: F5 to F8, F11, and the menu's and the monitor's keys.
+/// Whether the engine keeps `vk` for itself: F5 to F8, F11, and the menu's, the monitor's and the comparison's keys.
 fn reserved(vk: u8) -> bool {
-    matches!(vk, 0x74..=0x77 | 0x7A) || [key(), suspect_gpu::overlay::perf::key_code()].contains(&vk)
+    matches!(vk, 0x74..=0x77 | 0x7A) || [key(), suspect_gpu::overlay::perf::key_code(), super::monitor::compare_key()].contains(&vk)
 }
 
 /// Gives action `bind` the key `vk`, none with Delete, and says what came of it.

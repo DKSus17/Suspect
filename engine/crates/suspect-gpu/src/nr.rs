@@ -1,10 +1,22 @@
 //! Experimental DLSS 5 neural rendering over DLSS's upscaled picture, off unless `SUSPECT_DLSS_NR` opts in.
 //! A missing `nvngx_dlssnr.dll`, an unsupported GPU or an old driver turns it off for the run with a warning.
+//!
+//! The upscaled picture is scene-linear: the model is shown a display's picture made from it, and its change is laid
+//! back on the title's light ([`scale`]). `SUSPECT_DLSS_NR_ENCODE=0` gives it the raw picture, as 2.0.0 and 2.0.1 did:
+//! with openNR on an RTX 3070 its answer then stops near 1 in each channel, however bright the light. NVIDIA's signed
+//! model, which runs on RTX 50 cards, has not been measured.
+//!
+//! `SUSPECT_DLSS_NR_PLACE=picture` has it work on the finished picture at the present in place of all that
+//! ([`present`]): the two never run in one session.
 
 mod opennr;
+mod present;
 mod scale;
+#[cfg(test)]
+mod whole_way;
 
 pub use opennr::{FOLDER as OPENNR_FOLDER, session_ended, session_mark};
+pub(crate) use present::paint;
 pub use scale::ask as ask_scale;
 
 use std::ffi::c_void;
@@ -69,6 +81,35 @@ fn parse_auto_mask(value: Option<&str>) -> bool {
     }
 }
 
+/// Whether a scene-linear picture is turned into a display's for the model (`SUSPECT_DLSS_NR_ENCODE`, on by default).
+fn parse_encode(value: Option<&str>) -> bool {
+    !value.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
+}
+
+fn encode() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| parse_encode(std::env::var("SUSPECT_DLSS_NR_ENCODE").ok().as_deref()))
+}
+
+/// Builds our passes on a thread of its own once an upscaler for a scene-linear picture is made: compiling them takes
+/// about a tenth of a second, which the first frame's list would wait for. A frame that comes sooner waits for the rest.
+pub(crate) fn prewarm_in_background(hdr: bool) {
+    static STARTED: AtomicBool = AtomicBool::new(false);
+    if on_the_picture() {
+        return present::prewarm_in_background();
+    }
+    if !on() || !hdr || !encode() || STARTED.swap(true, Relaxed) {
+        return;
+    }
+    let build = || {
+        if let Some(host) = crate::host::host_if_initialized() {
+            // Why it failed is said on the first frame, which finds the same.
+            let _ = scale::passes(&host.device);
+        }
+    };
+    let _ = std::thread::Builder::new().name("suspect-nr-prewarm".into()).spawn(build);
+}
+
 #[doc(hidden)]
 pub fn resolve_build(value: Option<&str>, arch: crate::mfg::Arch) -> String {
     match value.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
@@ -109,6 +150,11 @@ fn number<T: std::str::FromStr>(name: &str, default: T) -> T {
     std::env::var(name).ok().and_then(|v| v.trim().parse().ok()).unwrap_or(default)
 }
 
+/// The model's intensity, structure, tone and skin where nothing says any. A start whose settings file turns DLSS 5 on
+/// is always told them, the table's usual ones where the player chose none; these are for one that a variable turns on,
+/// and the same (`suspect-hle`, `settings/contract.rs`, holds the table, F10 and these together).
+pub const STRENGTHS: [f32; 4] = [1.0, 0.5, 0.5, 0.5];
+
 fn settings() -> Option<&'static Settings> {
     static S: OnceLock<Option<Settings>> = OnceLock::new();
     S.get_or_init(|| {
@@ -120,10 +166,10 @@ fn settings() -> Option<&'static Settings> {
             .filter(|v| !v.trim().is_empty())
             .or_else(|| std::env::var("SUSPECT_DLSS_NR_NETWORK").ok());
         let s = Settings {
-            intensity: number("SUSPECT_DLSS_NR_INTENSITY", 0.09f32).clamp(0.0, 1.0),
-            structure: number("SUSPECT_DLSS_NR_STRUCTURE", 0.26f32).clamp(0.0, 1.0),
-            tone: number("SUSPECT_DLSS_NR_TONE", 0.16f32).clamp(0.0, 1.0),
-            skin: number("SUSPECT_DLSS_NR_SKIN", 0.18f32).clamp(0.0, 1.0),
+            intensity: number("SUSPECT_DLSS_NR_INTENSITY", STRENGTHS[0]).clamp(0.0, 1.0),
+            structure: number("SUSPECT_DLSS_NR_STRUCTURE", STRENGTHS[1]).clamp(0.0, 1.0),
+            tone: number("SUSPECT_DLSS_NR_TONE", STRENGTHS[2]).clamp(0.0, 1.0),
+            skin: number("SUSPECT_DLSS_NR_SKIN", STRENGTHS[3]).clamp(0.0, 1.0),
             model: parse_model(std::env::var("SUSPECT_DLSS_NR_MODEL").ok().as_deref()),
             preset: parse_preset(preset_raw.as_deref()),
             auto_mask: parse_auto_mask(std::env::var("SUSPECT_DLSS_NR_AUTOMASK").ok().as_deref()),
@@ -260,12 +306,37 @@ pub(crate) fn on() -> bool {
     settings().is_some() && GIVEN_UP.get().is_none()
 }
 
+/// Whether it works on the upscaler's picture, before the game's own exposure and tone mapping: where it does unless
+/// the player chose the other place.
+pub(crate) fn over_the_upscaler() -> bool {
+    on() && !present::chosen()
+}
+
+/// Whether it works on the finished picture, at the present. What that needs of the rest of the engine asks this first
+/// and does nothing without it.
+pub(crate) fn on_the_picture() -> bool {
+    // The place first: with the other one the settings are not read before their time, at the frame generators' start.
+    present::chosen() && on()
+}
+
+/// Whether it works on the finished picture with the upscaler that answers now: with another one, or the title's own, the
+/// present is shown as the title made it, and neither the inputs nor the copies of the interface are made for the model.
+pub(crate) fn reads_the_present() -> bool {
+    on_the_picture() && matches!(crate::dlss::answering(), crate::dlss::DLSS | crate::dlss::DLSS_RR)
+}
+
 static GIVEN_UP: OnceLock<String> = OnceLock::new();
 
 fn give_up(why: String) {
     if GIVEN_UP.set(why.clone()).is_ok() {
         tracing::warn!("DLSS 5 neural rendering: off for this run: {why}");
     }
+}
+
+/// [`give_up`] from a frame: no later one uses the model's pictures, so they go too.
+fn stop(why: String) {
+    give_up(why);
+    scale::clear();
 }
 
 /// How neural rendering stands this moment ([`crate::running`]).
@@ -415,8 +486,11 @@ fn make(ngx: &Ngx, s: &Settings, list: *mut c_void, output: [u32; 2], through: O
         map.set_u32(c"DLSSNR.Height", output[1]);
         map.set_i32(c"DLSSNR.Hint.Render.Preset", s.preset as i32);
         map.set_i32(c"FreeMemOnReleaseFeature", 1);
-        if through.is_some() {
+        if through.is_some() || present::chosen() {
             opennr::configure(&map);
+        }
+        if present::chosen() {
+            tuned(&map, s);
         }
         let mut handle = std::ptr::null_mut();
         // SAFETY: open host list, valid parameter map, and out pointer under NGX lock.
@@ -490,8 +564,26 @@ fn copy_for(device: &ID3D12Device, desc: &D3D12_RESOURCE_DESC) -> Option<ID3D12R
     Some(made)
 }
 
+/// What the log says of the picture and of the one the model is shown.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Picture {
+    output: [u32; 2],
+    work: [u32; 2],
+    format: i32,
+    hdr: bool,
+    display: bool,
+    hdr10: bool,
+}
+
+/// Whether `now` is another picture than the `last` one said, which it becomes: a new size, or HDR10 switched in play.
+fn news(last: &Mutex<Option<Picture>>, now: Picture) -> bool {
+    last.lock().unwrap_or_else(|e| e.into_inner()).replace(now) != Some(now)
+}
+
 pub(crate) struct Frame {
     pub output: *mut c_void,
+    /// The title says its picture is scene-linear.
+    pub hdr: bool,
     pub depth: *mut c_void,
     pub vectors: *mut c_void,
     pub render: [u32; 2],
@@ -530,6 +622,11 @@ fn give(map: &Map, s: &Settings, frame: &Frame, [color, target]: [*mut c_void; 2
     map.set_i32(c"DLSSNR.Reset", i32::from(frame.reset));
     map.set_i32(c"DLSSNR.DepthInverted", i32::from(frame.depth_inverted));
     map.set_i32(c"DLSSNR.Enabled", 1);
+    tuned(map, s);
+}
+
+/// The player's settings of the look, as they stand.
+fn tuned(map: &Map, s: &Settings) {
     let auto_mask = live(5, if s.auto_mask { 1.0 } else { 0.0 }) >= 0.5;
     map.set_f32(c"DLSSNR.Intensity", live(0, s.intensity).clamp(0.0, 1.0));
     map.set_f32(c"DLSSNR.LocalStructureStrength", live(1, s.structure).clamp(0.0, 1.0));
@@ -542,16 +639,60 @@ fn give(map: &Map, s: &Settings, frame: &Frame, [color, target]: [*mut c_void; 2
     map.set_i32(c"DLSSNR.UseAutoMask", i32::from(auto_mask));
 }
 
+/// The model's feature for pictures of `work`, made on `list` where there is none yet, and whether it is new; `None` where
+/// it cannot be made, and then the model is off for the run.
+fn feature(ngx: &Ngx, s: &Settings, list: &HostList, work: [u32; 2], through: Option<&Arc<opennr::Session>>) -> Option<(Arc<Feature>, bool)> {
+    let cached = MADE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|f| f.output == work).cloned();
+    if let Some(cached) = cached {
+        return Some((cached, false));
+    }
+    let made = {
+        let _held = crate::dlss::lock();
+        list.foreign(|| make(ngx, s, list.list.as_raw(), work, through))
+    };
+    let made = Arc::new(made?);
+    let old = MADE.lock().unwrap_or_else(|e| e.into_inner()).replace(made.clone());
+    if let Some(old) = old {
+        list.hold(Box::new(old));
+    }
+    Some((made, true))
+}
+
+/// Runs the model over `pictures`, the one it is shown and the one it answers in, of `work` pixels; `more` is given to it
+/// beside the rest. NGX's answer.
+#[allow(clippy::too_many_arguments)]
+fn evaluate(ngx: &Ngx, s: &Settings, list: &HostList, feature: &Feature, frame: &Frame, pictures: [*mut c_void; 2], work: [u32; 2], more: impl FnOnce(&Map)) -> u32 {
+    let raw = list.list.as_raw();
+    let map = Map { params: feature.params as *mut Params, layout: ngx.layout };
+    let _held = crate::dlss::lock();
+    give(&map, s, frame, pictures, work);
+    more(&map);
+    // SAFETY: open host list, live feature, and parameter map under NGX lock.
+    list.foreign(|| unsafe {
+        match &feature.through {
+            Some(session) => session.evaluate(raw, feature.handle as *const c_void, map.params),
+            None => (ngx.evaluate)(raw, feature.handle as *const c_void, map.params, std::ptr::null()),
+        }
+    })
+}
+
+/// Why there is no model to run, if there is none.
+fn no_model(s: &Settings) -> Option<String> {
+    (!opennr::wanted() && ngx_dir().is_none()).then(|| {
+        format!(
+            "{DLL_NAME} not found (expected in SUSPECT_DLSS_NR_PATH, SUSPECT_DLSS_NR_DIR, bin\\dlssnr\\{}, bin\\dlssnr, SUSPECT_DLSS_PATH or bin\\dlss)",
+            probed_builds(s).join(", bin\\dlssnr\\")
+        )
+    })
+}
+
 pub(crate) fn record(list: &HostList, state: &mut crate::draw::State, ngx: &Ngx, frame: &Frame) {
     let Some(s) = settings() else { return };
     if GIVEN_UP.get().is_some() {
         return;
     }
-    if !opennr::wanted() && ngx_dir().is_none() {
-        give_up(format!(
-            "{DLL_NAME} not found (expected in SUSPECT_DLSS_NR_PATH, SUSPECT_DLSS_NR_DIR, bin\\dlssnr\\{}, bin\\dlssnr, SUSPECT_DLSS_PATH or bin\\dlss)",
-            probed_builds(s).join(", bin\\dlssnr\\")
-        ));
+    if let Some(why) = no_model(s) {
+        give_up(why);
         return;
     }
     if frame.output.is_null()
@@ -576,48 +717,35 @@ pub(crate) fn record(list: &HostList, state: &mut crate::draw::State, ngx: &Ngx,
         return;
     }
     let work = scale::work_size(size, scale::now());
-    // The model's own pictures and our passes where it works at a part of the size; without them, not this frame.
-    let part = if work == size {
-        None
-    } else {
-        let (Some(passes), Some(small)) = (scale::passes(&host.device), scale::small(&host.device, work, desc.Format)) else {
-            return;
-        };
-        Some((passes, small))
-    };
+    let display = frame.hdr && encode();
     let through = if opennr::wanted() {
         match opennr::session(&host.device, ngx, work) {
             Ok(Some(session)) => Some(session),
+            // It waits or is paused: nothing is made for it meanwhile. What it had stays with its feature.
             Ok(None) => return,
-            Err(why) => return give_up(why),
+            Err(why) => return stop(why),
         }
     } else {
         None
     };
-    let raw = list.list.as_raw();
-    let cached = MADE
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_ref()
-        .filter(|f| f.output == work)
-        .cloned();
-    let feature = if let Some(f) = cached {
-        f
+    // The model's own pictures and our passes, where it is shown a display's picture or works at a part of the size;
+    // without them, not this frame.
+    let part = if work == size && !display {
+        None
     } else {
-        let made = {
-            let _held = crate::dlss::lock();
-            list.foreign(|| make(ngx, s, raw, work, through.as_ref()))
-        };
-        state.after_foreign(list);
-        let Some(made) = made else { return };
-        let made = Arc::new(made);
-        let old = MADE.lock().unwrap_or_else(|e| e.into_inner()).replace(made.clone());
-        if let Some(old) = old {
-            list.hold(Box::new(old));
+        match scale::passes(&host.device).and_then(|passes| Ok((passes, scale::small(&host.device, work, desc.Format, display)?))) {
+            Ok(part) => Some(part),
+            // Never the raw picture in its place: the model cuts its lights. A larger one does not fit where this did not.
+            Err(why) if display => return stop(format!("the picture for the model could not be made: {why}")),
+            Err(why) => return scale::broken(&why),
         }
-        made
     };
-    let Some(copy) = copy_for(&host.device, &desc) else { return };
+    let made = feature(ngx, s, list, work, through.as_ref());
+    if made.as_ref().is_none_or(|(_, fresh)| *fresh) {
+        state.after_foreign(list);
+    }
+    let Some((feature, fresh)) = made else { return scale::clear() };
+    let Some(copy) = copy_for(&host.device, &desc) else { return scale::clear() };
     let location = |texture: &ID3D12Resource| D3D12_TEXTURE_COPY_LOCATION {
         // SAFETY: borrowed pointer not released by D3D12_TEXTURE_COPY_LOCATION.
         pResource: unsafe { std::mem::transmute_copy(texture) },
@@ -640,27 +768,19 @@ pub(crate) fn record(list: &HostList, state: &mut crate::draw::State, ngx: &Ngx,
         crate::barriers::record_textures(l, &[read_there]);
     }
     if let Some((passes, small)) = &part {
-        // SAFETY: an open list; the copy, readable by shaders now, and the small pictures live until it has run.
-        list.foreign(|| unsafe { passes.down(&host.device, l, &copy, size, small) });
+        // SAFETY: an open list; the copy, readable by shaders now, and the model's pictures live until it has run.
+        list.foreign(|| unsafe { passes.down(&host.device, l, &copy, size, small, frame.reset || fresh) });
         list.keep(&small.shown);
         list.keep(&small.given);
+        if let Some(light) = &small.light {
+            list.keep(light);
+        }
     }
     let (color, target) = match &part {
         Some((_, small)) => (small.shown.as_raw(), small.given.as_raw()),
         None => (copy.as_raw(), frame.output),
     };
-    let map = Map { params: feature.params as *mut Params, layout: ngx.layout };
-    let result = {
-        let _held = crate::dlss::lock();
-        give(&map, s, frame, [color, target], work);
-        // SAFETY: open host list, live feature, and parameter map under NGX lock.
-        list.foreign(|| unsafe {
-            match &feature.through {
-                Some(session) => session.evaluate(raw, feature.handle as *const c_void, map.params),
-                None => (ngx.evaluate)(raw, feature.handle as *const c_void, map.params, std::ptr::null()),
-            }
-        })
-    };
+    let result = evaluate(ngx, s, list, &feature, frame, [color, target], work, |_| ());
     if let Some((passes, small)) = part.as_ref().filter(|_| succeeded(result)) {
         // SAFETY: as for the pass before; the title's output is in its unordered access layout, as NGX takes it.
         list.foreign(|| unsafe { passes.lay(&host.device, l, &copy, output, size, small) });
@@ -671,18 +791,33 @@ pub(crate) fn record(list: &HostList, state: &mut crate::draw::State, ngx: &Ngx,
     state.after_foreign(list);
     if succeeded(result) {
         crate::running::saw(crate::running::Work::Rendered);
-        let n = RUNS.fetch_add(1, Relaxed);
-        if n == 0 {
+        let first = RUNS.fetch_add(1, Relaxed) == 0;
+        static SAID: Mutex<Option<Picture>> = Mutex::new(None);
+        let hdr10 = crate::hdr::hdr_active();
+        let meter_reset = display && (frame.reset || fresh);
+        if news(&SAID, Picture { output: size, work, format: desc.Format.0, hdr: frame.hdr, display, hdr10 }) {
+            let shown_space = if display { "display sRGB 0..1, metered to 0.18" } else { "as the title has it" };
             tracing::info!(
                 output = format_args!("{}x{}", size[0], size[1]),
                 works_at = format_args!("{}x{}", work[0], work[1]),
                 upscale = format_args!("{}x{}", frame.upscale[0], frame.upscale[1]),
                 render = format_args!("{}x{}", frame.render[0], frame.render[1]),
-                "DLSS 5 neural rendering: first frame evaluated"
+                picture_format = desc.Format.0,
+                picture_space = if frame.hdr { "scene-linear HDR" } else { "not linear, as the title has it" },
+                shown_format = part.as_ref().map_or(desc.Format, |(_, small)| small.inside).0,
+                shown_space,
+                answer = if part.is_some() { "only the change, laid on the picture" } else { "as the model gave it" },
+                encode = encode(),
+                hdr10_output = hdr10,
+                route = if opennr::wanted() { "opennr" } else { "nvidia" },
+                reset = frame.reset,
+                meter_reset,
+                "DLSS 5 neural rendering: first frame evaluated{}",
+                if first { "" } else { " with this picture" }
             );
         }
     } else {
-        give_up(format!("evaluation failed ({})", result_text(result)));
+        stop(format!("evaluation failed ({})", result_text(result)));
     }
 }
 
@@ -694,6 +829,7 @@ pub(crate) fn clear() {
         crate::host::retire(old);
     }
     scale::clear();
+    present::clear();
     opennr::clear();
     let copy = COPY.lock().unwrap_or_else(|e| e.into_inner()).take();
     if let Some(copy) = copy {
@@ -723,7 +859,8 @@ mod tests {
     use super::*;
 
     /// Makes the feature with `session`, runs it over a picture as the engine does and lets it go (`opennr`'s test on a
-    /// real card).
+    /// real card). The picture is light from 0 to 8 across, as grey and in each channel, given both ways: raw, as 2.0.0
+    /// and 2.0.1 did, and as a display's. Only the second has to keep every light; what the first does is said.
     pub(super) fn runs_over_a_picture(device: &ID3D12Device, ngx: &Ngx, session: Arc<opennr::Session>) {
         use windows::Win32::Graphics::Dxgi::Common::*;
         use windows::Win32::System::Threading::{CreateEventW, INFINITE, WaitForSingleObject};
@@ -767,15 +904,17 @@ mod tests {
         let depth = texture(DXGI_FORMAT_R32_FLOAT, read);
         let vectors = texture(DXGI_FORMAT_R16G16_FLOAT, read);
         let (up, back) = (buffer(D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ), buffer(D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_STATE_COPY_DEST));
-        /// Half floats of 0, 0.25, 0.5, 1 and 2.
-        const HALVES: [u16; 5] = [0, 0x3400, 0x3800, 0x3C00, 0x4000];
+        const MOST: f32 = 8.0;
+        /// The channels each quarter of the height has light in.
+        const BANDS: [[f32; 3]; 4] = [[1.0, 1.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
         unsafe {
             let mut at = std::ptr::null_mut();
             up.Map(0, None, Some(&mut at)).unwrap();
             for y in 0..SIZE[1] {
                 for x in 0..SIZE[0] {
-                    let pixel = [HALVES[(x / 90 % 5) as usize], HALVES[(y / 90 % 5) as usize], HALVES[((x + y) / 160 % 4) as usize], 0x3C00];
-                    at.cast::<[u16; 4]>().add((y * SIZE[0] + x) as usize).write(pixel);
+                    let light = (x as f32 + 0.5) / SIZE[0] as f32 * MOST;
+                    let [r, g, b] = BANDS[(y * 4 / SIZE[1]) as usize].map(|on| crate::primitive::f32_to_half(on * light));
+                    at.cast::<[u16; 4]>().add((y * SIZE[0] + x) as usize).write([r, g, b, 0x3C00]);
                 }
             }
             up.Unmap(0, None);
@@ -819,64 +958,80 @@ mod tests {
         });
         let feature = feature.unwrap_or_else(|| panic!("no feature: {}", GIVEN_UP.get().map_or("no reason", String::as_str)));
         let map = Map { params: feature.params as *mut Params, layout: ngx.layout };
-        let started = std::time::Instant::now();
+        let passes = scale::passes(device).expect("the passes");
+        let small = scale::small(device, SIZE, DXGI_FORMAT_R16G16B16A16_FLOAT, true).expect("the model's pictures");
         const FRAMES: u32 = 8;
-        for n in 0..FRAMES {
-            let frame = Frame {
-                output: output.as_raw(),
-                depth: depth.as_raw(),
-                vectors: vectors.as_raw(),
-                render: SIZE,
-                upscale: SIZE,
-                vectors_scale: [1.0; 2],
-                jitter: [0.0; 2],
-                reset: n == 0,
-                depth_inverted: true,
-            };
+        const STEPS: u32 = 16;
+        // The mean light of each step across, by band, in the band's own channel.
+        let answers = [false, true].map(|display| {
+            let (shown, given) = if display { (&small.shown, &small.given) } else { (&color, &output) };
+            let started = std::time::Instant::now();
+            for n in 0..FRAMES {
+                let frame = Frame {
+                    output: output.as_raw(),
+                    hdr: true,
+                    depth: depth.as_raw(),
+                    vectors: vectors.as_raw(),
+                    render: SIZE,
+                    upscale: SIZE,
+                    vectors_scale: [1.0; 2],
+                    jitter: [0.0; 2],
+                    reset: n == 0,
+                    depth_inverted: true,
+                };
+                run(&mut |list| unsafe {
+                    if display {
+                        passes.down(device, list, &color, SIZE, &small, frame.reset);
+                    }
+                    let _held = crate::dlss::lock();
+                    give(&map, &s, &frame, [shown.as_raw(), given.as_raw()], SIZE);
+                    let result = session.evaluate(list.as_raw(), feature.handle as *const c_void, map.params);
+                    assert!(succeeded(result), "evaluation {n}: {}", result_text(result));
+                    if display {
+                        passes.lay(device, list, &color, &output, SIZE, &small);
+                    }
+                });
+            }
+            eprintln!("openNR, display {display}: {FRAMES} frames of {}x{} in {:.1} ms each, with the waits", SIZE[0], SIZE[1], started.elapsed().as_secs_f64() * 1000.0 / f64::from(FRAMES));
             run(&mut |list| unsafe {
-                let _held = crate::dlss::lock();
-                give(&map, &s, &frame, [color.as_raw(), output.as_raw()], SIZE);
-                let result = session.evaluate(list.as_raw(), feature.handle as *const c_void, map.params);
-                assert!(succeeded(result), "evaluation {n}: {}", result_text(result));
+                list.ResourceBarrier(&[transition(&output, write, D3D12_RESOURCE_STATE_COPY_SOURCE)]);
+                list.CopyTextureRegion(&place(&back), 0, 0, 0, &whole(&output), None);
+                list.ResourceBarrier(&[transition(&output, D3D12_RESOURCE_STATE_COPY_SOURCE, write)]);
             });
-        }
-        eprintln!("openNR: {FRAMES} frames of {}x{} in {:.1} ms each, with the waits", SIZE[0], SIZE[1], started.elapsed().as_secs_f64() * 1000.0 / f64::from(FRAMES));
-        run(&mut |list| unsafe {
-            list.ResourceBarrier(&[transition(&output, write, D3D12_RESOURCE_STATE_COPY_SOURCE)]);
-            list.CopyTextureRegion(&place(&back), 0, 0, 0, &whole(&output), None);
+            let mut sums = [[0.0f64; STEPS as usize]; 4];
+            unsafe {
+                let mut at = std::ptr::null_mut();
+                back.Map(0, None, Some(&mut at)).unwrap();
+                for y in 0..SIZE[1] {
+                    for x in 0..SIZE[0] {
+                        let pixel = at.cast::<[u16; 4]>().add((y * SIZE[0] + x) as usize).read().map(crate::primitive::half_to_f32);
+                        assert!(pixel[..3].iter().all(|v| v.is_finite()), "pixel {x}, {y} is not a number");
+                        let band = (y * 4 / SIZE[1]) as usize;
+                        sums[band][(x * STEPS / SIZE[0]) as usize] += f64::from(pixel[band.saturating_sub(1)]);
+                    }
+                }
+                back.Unmap(0, None);
+            }
+            sums.map(|band| band.map(|sum| (sum / f64::from(SIZE[0] / STEPS * SIZE[1] / 4)) as f32))
         });
         drop(feature);
         drop(session);
-        let value = |half: u16| {
-            let (exponent, fraction) = (i32::from(half >> 10 & 31), f32::from(half & 1023));
-            let size = if exponent == 0 { fraction * 2f32.powi(-24) } else { (1.0 + fraction / 1024.0) * 2f32.powi(exponent - 15) };
-            if exponent == 31 { f32::NAN } else if half >> 15 != 0 { -size } else { size }
-        };
-        let (mut sums, mut apart) = ([[0.0f64; 3]; 2], 0u32);
-        unsafe {
-            let (mut given, mut shown) = (std::ptr::null_mut(), std::ptr::null_mut());
-            back.Map(0, None, Some(&mut given)).unwrap();
-            up.Map(0, None, Some(&mut shown)).unwrap();
-            for i in 0..(SIZE[0] * SIZE[1]) as usize {
-                let (was, is) = (shown.cast::<[u16; 4]>().add(i).read(), given.cast::<[u16; 4]>().add(i).read());
-                for channel in 0..3 {
-                    let (was, is) = (value(was[channel]), value(is[channel]));
-                    assert!(is.is_finite(), "pixel {i} is not a number");
-                    sums[0][channel] += f64::from(was);
-                    sums[1][channel] += f64::from(is);
-                    apart += u32::from((was - is).abs() > 0.01);
-                }
+        let light = |step: usize| (step as f32 + 0.5) / STEPS as f32 * MOST;
+        const NAMES: [&str; 4] = ["grey", "red", "green", "blue"];
+        for (band, name) in NAMES.into_iter().enumerate() {
+            eprintln!("openNR, {name}: light, raw answer, through a display's picture");
+            for step in 0..STEPS as usize {
+                eprintln!("  {:.2}  {:.3}  {:.3}", light(step), answers[0][band][step], answers[1][band][step]);
             }
         }
-        let pixels = f64::from(SIZE[0] * SIZE[1]);
-        let mean = sums.map(|sum| sum.map(|v| v / pixels));
-        eprintln!("openNR: mean of the picture {:.3?}, of the answer {:.3?}; {:.1} % of the values changed", mean[0], mean[1], f64::from(apart) * 100.0 / pixels / 3.0);
-        assert!(apart > 0, "the model changed nothing");
-        for channel in 0..3 {
-            let (was, is) = (mean[0][channel], mean[1][channel]);
-            assert!(is > was * 0.5 && is < was * 2.0, "channel {channel}: the answer is another picture ({was} to {is})");
+        for (name, laid) in NAMES.into_iter().zip(&answers[1]) {
+            assert!(laid.windows(2).all(|two| two[1] > two[0]), "{name}: a light went flat, {laid:?}");
+            assert!(laid[STEPS as usize - 1] > MOST * 0.5, "{name}: the lights are gone, {laid:?}");
         }
+        let changed = answers[1].iter().any(|band| band.iter().enumerate().any(|(step, is)| (is / light(step) - 1.0).abs() > 0.01));
+        assert!(changed, "the model changed nothing, so this says nothing of its answer's way back");
     }
+
     #[test]
     fn strict_opt_in_and_option_parsing() {
         assert!(!parse_enabled(None));
@@ -897,6 +1052,12 @@ mod tests {
         assert_eq!(parse_model(Some("c")), 2);
         assert_eq!(parse_model(Some("0")), 0);
         assert_eq!(parse_model(Some("9")), 2);
+        for v in [None, Some(""), Some("1"), Some("on")] {
+            assert!(parse_encode(v), "{v:?}");
+        }
+        for v in ["0", "off", "FALSE", " no "] {
+            assert!(!parse_encode(Some(v)), "{v}");
+        }
         assert!(parse_auto_mask(None));
         assert!(parse_auto_mask(Some("on")));
         assert!(parse_auto_mask(Some("1")));
@@ -911,6 +1072,17 @@ mod tests {
         assert_eq!(resolve_build(Some("FP16"), crate::mfg::Arch::Blackwell), "fp16");
         assert_eq!(resolve_build(Some(" fp8 "), crate::mfg::Arch::Ada), "fp8");
         assert_eq!(resolve_build(Some("int4"), crate::mfg::Arch::Ada), "standard");
+    }
+
+    #[test]
+    fn the_log_says_a_picture_again_only_when_it_is_another() {
+        let last = Mutex::new(None);
+        let full = Picture { output: [2560, 1440], work: [2560, 1440], format: 10, hdr: true, display: true, hdr10: false };
+        assert!(news(&last, full) && !news(&last, full) && !news(&last, full));
+        for other in [Picture { output: [3840, 2160], ..full }, Picture { work: [1280, 720], ..full }, Picture { hdr10: true, ..full }] {
+            assert!(news(&last, other) && !news(&last, other), "{other:?}");
+            assert!(news(&last, full), "and back");
+        }
     }
 
     #[test]
@@ -954,6 +1126,29 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// Streamline is told the folders of NVIDIA's models while the device is being made, inside the cell that keeps the
+    /// host: one of them that asked for the host there would wait for itself, and the game would hang at its start.
+    #[test]
+    fn the_folders_streamline_is_told_are_found_without_asking_for_the_device() {
+        crate::cardmem::isolated_gpu_test_env(
+            concat!(module_path!(), "::the_folders_streamline_is_told_are_found_without_asking_for_the_device"),
+            None,
+            &[
+                ("SUSPECT_DLSS_NR", Some("1")),
+                ("SUSPECT_DLSS_NR_ROUTE", None),
+                ("SUSPECT_DLSS_NR_BUILD", None),
+                ("SUSPECT_FRAME_WARP", Some("ngx")),
+            ],
+            || {
+                assert!(wanted() && !opennr::wanted(), "NVIDIA's own way, the one that looks for a folder");
+                let _ = crate::dlss::model_folder();
+                let _ = crate::framewarp::ngx_dir();
+                let _ = ngx_dir();
+                // Also true of a host that could not be made, on a PC without a card.
+                assert!(!crate::host::host_started(), "a folder asked for the device");
+            },
+        );
+    }
 
     #[test]
     fn the_launcher_nr_folder_and_fp8_build_are_found() {

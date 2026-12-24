@@ -44,6 +44,21 @@ pub(crate) struct Plan<'a> {
     serial: u64,
 }
 
+/// A slot for the read back of a stamp. With none free, the evaluates the card is done with are read here, whatever kept
+/// the presents from it. Beer only: in the older chain a mismatch found here could taint the evaluate under way.
+///
+/// After pull request 531 of larp-more-better (isitrunningonounce, GPL-3.0-or-later).
+pub(super) fn reserve() -> Result<MismatchSlot<'static>, &'static str> {
+    let ring = mismatch_ring()?;
+    ring.acquire().or_else(|full| {
+        if !super::state::boot_mode() {
+            return Err(full);
+        }
+        super::poll_stamps();
+        ring.acquire()
+    })
+}
+
 pub(crate) fn plan<'a>(
     trace: &'a Matched,
     depth: &'a ID3D12Resource,
@@ -54,7 +69,7 @@ pub(crate) fn plan<'a>(
     serial: u16,
 ) -> Result<Plan<'a>, &'static str> {
     let (reads, [output], words) = bindings(trace, depth, normals, output, render, jitter)?;
-    let mismatch = mismatch_ring()?.acquire()?;
+    let mismatch = reserve()?;
     let pass = pass()?.plan(
         reads,
         [output, mismatch.view()],

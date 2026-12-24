@@ -1,8 +1,8 @@
-**Windows v2.0.1** · [Setup](v2.0.1/release/README.txt) · [Changes](v2.0.1/release/notes.md) · [Español](v2.0.1/release/notas.md)
+**Windows v2.1.0** · [Setup](v2.1.0/release/README.txt) · [Changes](v2.1.0/release/notes.md) · [Español](v2.1.0/release/notas.md)
 
 ## Windows and NVIDIA hardware
 
-The 2.0.1 engine targets x86-64-v3. Use 64-bit Windows, an NVIDIA GTX 16 series, RTX 20 series or newer, and about 10 GB of free cache space. You need your own game files. RTX users can import the Streamline SDK 2.14.16 ZIP in Graphics → NVIDIA settings → Advanced settings. NVIDIA Frame Generation is for RTX 40 and 50 series. FSR Frame Generation is available on other supported cards. The Windows release does not establish Linux compatibility.
+The 2.1.0 engine targets x86-64-v3. Use 64-bit Windows, an NVIDIA GTX 16 series, RTX 20 series or newer, and about 10 GB of free cache space. You need your own game files. RTX users can import the Streamline SDK 2.14.16 ZIP in Graphics → NVIDIA settings → Advanced settings. NVIDIA Frame Generation is for RTX 40 and 50 series. FSR Frame Generation is available on other supported cards. The Windows release does not establish Linux compatibility.
 
 ---
 
@@ -48,7 +48,7 @@ On a multi-monitor PC, check that the game window is on the intended display. A 
 
 ## Linux
 
-The [Linux launcher](../launcher/linux/README.md) runs the same Windows engine through Proton and needs the same NVIDIA GPU as on Windows. Linux support is experimental: releases are tested on Windows only. The Linux launcher has no NVIDIA driver profile. Its guide lists [what is untested under Proton](../launcher/linux/README.md#limitations).
+The [Linux launcher](../launcher/linux/README.md) runs the same Windows engine through Proton and needs the same NVIDIA GPU as on Windows. Linux support is experimental: releases are tested on Windows only, and nobody had played 2.1.0 on Linux when it was published. The Linux launcher has no NVIDIA driver profile. Its guide lists [its limits and what is untested under Proton](../launcher/linux/README.md#limitations).
 
 ---
 

@@ -16,7 +16,7 @@ body:
     attributes:
       label: Launcher and engine versions
       description: Check Library → Versions for both version numbers. If the launcher will not open, share what you know.
-      placeholder: "Launcher 2.0.1, engine v2.0.1"
+      placeholder: "Launcher 2.1.0, engine v2.1.0"
     validations:
       required: true
   - type: dropdown
@@ -56,7 +56,7 @@ body:
     id: setup
     attributes:
       label: Hardware and settings
-      description: For graphics or performance issues, include your GPU, driver, CPU, RAM, resolution and graphics settings. On Linux, add your distribution and compatibility layer if applicable.
+      description: For graphics or performance issues, include your GPU, driver, CPU, RAM, resolution and graphics settings. On Linux, add your distribution and compatibility layer, or what `victory-suspect-launcher --doctor` prints (it has no folders or names).
       placeholder: |
         GPU and driver:
         CPU and RAM:

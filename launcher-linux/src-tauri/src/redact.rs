@@ -334,6 +334,12 @@ pub fn sanitize(text: &str, secrets: &[String]) -> String {
     clean
 }
 
+/// A `suspect.toml` for [`sanitize`]: its writer spells the backslash a text starts with, and the colon of a drive
+/// alone, as numbers, which would hide a folder from what looks for it.
+pub fn plain_toml(text: &str) -> String {
+    text.replace("\\u005C", "\\\\").replace("\\u003A", ":")
+}
+
 fn replace_ignore_case(text: &str, what: &str, with: &str) -> String {
     let (lt, lw) = (text.to_lowercase(), what.to_lowercase());
     if lt.len() != text.len() || lw.is_empty() {
@@ -397,7 +403,7 @@ mod tests {
 
     #[test]
     fn should_leave_what_a_log_says_about_the_game() {
-        let log = "2026-12-13T17:00:05.000000Z  INFO bogdy_gpu::host: 23.6 fps, 42.3 ms/frame; driver 32.0.21025.1000\n\
+        let log = "2026-12-13T17:00:05.000000Z  INFO suspect_gpu::host: 23.6 fps, 42.3 ms/frame; driver 32.0.21025.1000\n\
 exit 0xC0000005 in amd-preload-v1\\logs\\20261213-170000-runtime.log SUSPECT_DSTORAGE_STAGING_MB=256 token count 3\n";
         assert_eq!(personal(log), log);
     }
@@ -467,10 +473,10 @@ exit 0xC0000005 in amd-preload-v1\\logs\\20261213-170000-runtime.log SUSPECT_DST
             assert_eq!(personal(&un(text)), un(clean));
         }
         // The launcher's own addresses and what a log says stay as they are.
-        let manifest = |channel: &str| format!("{}manifest/{channel}.json", crate::update::BASE);
+        let manifest = |channel: &str| format!("{}{channel}.json", crate::update::BASE);
         let own = [
             crate::update::RELEASES.to_string(),
-            crate::update::own_engine().expect("the engine this launcher came out with").url,
+            format!("{}v1.1.0/VIctory-Suspect-v1.1.0.zip", crate::update::RELEASES),
             format!("{}v1.10.12/VIctory-Suspect-v1.10.12.zip", crate::update::RELEASES),
             manifest("stable"),
             manifest("experimental") + ".sig",
@@ -487,9 +493,15 @@ exit 0xC0000005 in amd-preload-v1\\logs\\20261213-170000-runtime.log SUSPECT_DST
             "logs/20261213-runtime.log",
             "D3D12/D3D12Core.dll",
             "42.3 ms/frame;",
-            "bogdy_gpu::host: x",
+            "suspect_gpu::host: x",
         ]) {
             assert_eq!(personal(kept), kept);
+        }
+        // Component names include a long mixed-case segment. Keep treating it
+        // as a potential secret, even on our own release URLs.
+        let prefix = format!("{}v1.2.0/", crate::update::RELEASES);
+        for name in ["VIctory-Suspect-Launcher.exe", "VIctory-Suspect-Engine-1.2.0.zip"] {
+            assert_eq!(personal(&format!("{prefix}{name}")), format!("{prefix}<key>"));
         }
     }
 }

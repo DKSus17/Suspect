@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""SUSPECT 2.0.1 experimental per-process NVIDIA profile. Python 3.9+."""
+"""SUSPECT 2.x experimental per-process NVIDIA profile. Python 3.9+."""
 import argparse
 import hashlib
 import os
@@ -24,12 +24,18 @@ FILES = [
 ]
 
 
-def profile(previous, compiler=False, wayland=False, legacy_hdr=False, trees=False):
+def xinput(name):
+    return name.strip().lower() in ("xinput1_4", "xinput1_4.dll")
+
+
+def profile(previous, compiler=False, wayland=False, legacy_hdr=False, trees=False, menu=False):
     env = dict(previous)
     drs = [x for x in env.get("DXVK_NVAPI_DRS_SETTINGS", "").split(",")
            if x and x.partition("=")[0].strip().lower() != "0x001abc0f"]
     env["PROTON_ENABLE_NVAPI"] = "1"
     env["DXVK_NVAPI_DRS_SETTINGS"] = ",".join(drs + ["0x001ABC0F=0x80000000"])
+    # The engine's question about that setting writes to the NVIDIA profile, which DXVK-NVAPI cannot do.
+    env["SUSPECT_SKIP_NV_PROFILE_PROMPT"] = "1"
     if compiler:
         rules = []
         for rule in env.get("WINEDLLOVERRIDES", "").split(";"):
@@ -38,6 +44,11 @@ def profile(previous, compiler=False, wayland=False, legacy_hdr=False, trees=Fal
             if names and keep:
                 rules.append(",".join(keep) + sep + modes)
         env["WINEDLLOVERRIDES"] = ";".join(rules + ["d3dcompiler_47=n"])
+    if menu:
+        # The in-game menu loads through the xinput1_4.dll beside the engine. A rule of the player's for it stays.
+        rules = [r for r in env.get("WINEDLLOVERRIDES", "").split(";") if r]
+        if not any(xinput(n) for r in rules for n in r.partition("=")[0].split(",")):
+            env["WINEDLLOVERRIDES"] = ";".join(rules + ["xinput1_4=n,b"])
     if wayland or legacy_hdr:
         env["PROTON_ENABLE_WAYLAND"] = "1"
     if legacy_hdr:
@@ -45,6 +56,14 @@ def profile(previous, compiler=False, wayland=False, legacy_hdr=False, trees=Fal
     if trees:
         env["SUSPECT_ALLOW_TREE_TESSELLATION"] = "1"
     return env
+
+
+def find(sdk, entry, size):
+    """The SDK has a file of the same name in another folder (external/ngx-sdk/license.txt)."""
+    exact = [z for z in sdk.infolist() if z.filename == entry]
+    named = exact or [z for z in sdk.infolist() if z.filename.endswith("/" + entry)]
+    good = [z for z in named if z.file_size == size]
+    return good[0] if len(good) == 1 else None
 
 
 def install_sdk(archive, engine):
@@ -55,10 +74,10 @@ def install_sdk(archive, engine):
     pending = []
     with zipfile.ZipFile(archive) as sdk:
         for entry, name, size, digest in FILES:
-            matches = [z for z in sdk.infolist() if z.filename == entry or z.filename.endswith("/" + entry)]
-            if len(matches) != 1 or matches[0].file_size != size:
+            found = find(sdk, entry, size)
+            if found is None:
                 raise ValueError("Missing, ambiguous or wrong SDK file: " + entry)
-            data = sdk.read(matches[0])
+            data = sdk.read(found)
             if hashlib.sha256(data).hexdigest() != digest:
                 raise ValueError("Unexpected SDK digest: " + entry)
             dest = root / name
@@ -79,18 +98,19 @@ def install_sdk(archive, engine):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sdk", type=Path, help="Local Streamline 2.14.16 SDK ZIP")
-    parser.add_argument("--engine", type=Path, help="Extracted 2.0.1 engine directory for --sdk")
+    parser.add_argument("--engine", type=Path, help="Extracted 2.x engine directory for --sdk")
     parser.add_argument("--native-compiler", action="store_true", help="Requires d3dcompiler_47 installed in the same Wine prefix")
     parser.add_argument("--wayland", action="store_true", help="Use Wayland on supported Proton builds")
     parser.add_argument("--legacy-hdr", action="store_true", help="Community Wayland HDR overrides for older builds only")
     parser.add_argument("--trees", action="store_true", help="Allow the tree tessellation setting. May cause flicker.")
+    parser.add_argument("--mod-menu", action="store_true", help="Let Wine load the in-game menu's xinput1_4.dll beside the engine. Not tested on Linux yet.")
     parser.add_argument("--preview", action="store_true", help="Print changes without installing or launching")
     parser.add_argument("command", nargs=argparse.REMAINDER, help="-- followed by your existing Proton command")
     a = parser.parse_args()
     cmd = a.command[1:] if a.command[:1] == ["--"] else a.command
     if bool(a.sdk) != bool(a.engine):
         parser.error("--sdk and --engine must be used together")
-    env = profile(os.environ, a.native_compiler, a.wayland, a.legacy_hdr, a.trees)
+    env = profile(os.environ, a.native_compiler, a.wayland, a.legacy_hdr, a.trees, a.mod_menu)
     if a.preview:
         for key, value in env.items():
             if os.environ.get(key) != value:

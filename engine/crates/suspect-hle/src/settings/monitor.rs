@@ -1,10 +1,13 @@
 //! The `[suspect]` options of the F9 monitor, handed to it at the start and at each change, and its key.
 
+use std::sync::atomic::{AtomicU8, Ordering};
+
 use suspect_core::i18n::own::{known, text};
 use suspect_gpu::overlay::perf as key;
 use suspect_gpu::overlay::suspect::{self, perf};
 
 use super::own;
+use crate::modules::gameinput::mouse::rebind;
 
 const GROUPS: [(&str, u32); 6] = [
     ("monitor_gpu", perf::SHOW_GPU),
@@ -64,15 +67,44 @@ fn two_keys(menu: u8, monitor: u8) -> (u8, u8) {
     }
 }
 
+/// The key that swaps the two sides of a comparison, as a virtual key; 0 for none.
+static COMPARE: AtomicU8 = AtomicU8::new(0);
+
+pub fn compare_key() -> u8 {
+    COMPARE.load(Ordering::Relaxed)
+}
+
+/// Follows the option of that key and the two that go before it.
+pub(super) fn follow_compare_key() {
+    for option in ["compare_key", "menu_key", "monitor_key"] {
+        own::on_change(option, |_, _| settle_compare_key());
+    }
+}
+
+/// None while one of the player's actions has it, which it may since before there was this option: the key is the
+/// game's then. The actions change in the menu, which asks again.
+pub(super) fn settle_compare_key() {
+    let key = third_key(own::number("compare_key") as u8, keys());
+    let is_bound = key != 0 && rebind::binds().iter().any(|action| rebind::keys_of(action).contains(&key));
+    COMPARE.store(if is_bound { 0 } else { key }, Ordering::Relaxed);
+}
+
+/// None where the menu or the monitor has the same: a file of before this option may give them any of its keys.
+fn third_key(compare: u8, (menu, monitor): (u8, u8)) -> u8 {
+    if [menu, monitor].contains(&compare) { 0 } else { compare }
+}
+
 /// The title's own options in force that say most about a run, in the player's words. The layer's technologies
 /// (upscaler, frame generation, Reflex and the rest) are said from what runs (`suspect_gpu::running`), not from these.
 fn modes_in_words() -> Vec<String> {
     let choice = |word| known("menu.choice", word);
     let textures = ["full", "1 level down", "2 levels down"][suspect_gpu::cardmem::texture_drop().min(2) as usize];
-    vec![
+    let mut said = vec![
         format!("{}: {}", text("perf.mode_rt"), choice(own::get("ray_tracing"))),
         format!("{}: {}", text("perf.mode_textures"), choice(textures)),
-    ]
+    ];
+    said.extend(crate::speakers::status::words().map(|channels| format!("{}: {channels}", text("perf.mode_sound"))));
+    said
 }
 
 #[cfg(test)]
@@ -85,6 +117,8 @@ mod tests {
         assert_eq!(two_keys(0x70, 0x2D), (0x70, 0x2D));
         assert_eq!(two_keys(0x70, 0x70), (0x70, 0x78));
         assert_eq!(two_keys(0x78, 0x78), (0x78, 0x79));
+        assert_eq!((third_key(0x72, (0x79, 0x78)), third_key(0, (0x79, 0x78))), (0x72, 0));
+        assert_eq!((third_key(0x72, (0x72, 0x78)), third_key(0x72, (0x79, 0x72))), (0, 0), "theirs go first");
     }
 
     /// Every option of the monitor reaches it, at the start and when it changes; F9 goes on from the one shown and the
@@ -137,6 +171,15 @@ mod tests {
 
         assert!(own::set("menu_key", "Insert"));
         assert_eq!((keys(), key::key_code()), ((0x2D, 0x78), 0x78), "the menu's wins");
+
+        follow_compare_key();
+        assert_eq!(compare_key(), 0x72, "the usual one");
+        assert!(own::set("menu_key", "F3"));
+        assert_eq!(compare_key(), 0, "the menu's");
+        assert!(own::set("compare_key", "Home"));
+        assert_eq!(compare_key(), 0x24);
+        assert!(own::set("monitor_key", "Home") && compare_key() == 0);
+        assert!(own::set("monitor_key", "F9") && own::set("compare_key", "off") && compare_key() == 0);
     }
 
     #[test]

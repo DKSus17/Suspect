@@ -29,6 +29,7 @@ macro_rules! assert_layout {
 }
 
 pub mod achievements;
+mod autotune;
 mod benchmark;
 pub mod crashguard;
 pub mod discord;
@@ -49,6 +50,7 @@ pub mod native_pause;
 pub mod population;
 pub mod settings;
 pub mod spatial_fallback;
+pub mod speakers;
 pub mod spin_floor;
 pub mod water_order;
 pub mod vehicle;
