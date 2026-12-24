@@ -456,7 +456,8 @@ fn the_whole_saves_folder_may_be_a_link() {
 #[test]
 fn a_very_long_path_works_like_any_other() {
     let top = std::env::temp_dir().join(format!("victory-suspect-harm-{}-long", std::process::id()));
-    let mut h = at((0..3).fold(top.clone(), |d, _| d.join("l".repeat(110))));
+    // Exceed 400 characters even with a short runner TEMP and a one-digit PID.
+    let mut h = at((0..4).fold(top.clone(), |d, _| d.join("l".repeat(110))));
     // All of it goes at the end, and not only the deepest folder.
     h.1 = top;
     let p = &h.0;
