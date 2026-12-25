@@ -442,8 +442,10 @@ pub fn run(
     drop(original);
     suspect_gpu::gut_uma::arm();
     suspect_loader::report_crashes();
-    suspect_loader::parachute_guard_if_asked(&hash, image.base());
+    suspect_loader::parachute_guard_unless_off(&hash, image.base());
     suspect_loader::script_guard_unless_off(&hash, image.base());
+    // SAFETY: the mapped title image; no title thread runs yet.
+    unsafe { suspect_loader::kind_lookup_guard_unless_off(&hash, image.base()) };
     // Map markers where they are pressed, whoever has the mouse (SUSPECT_MAP_MARK).
     // SAFETY: the mapped title image; no title thread runs yet.
     unsafe { suspect_hle::mapmark::install(&hash, image.base()) };

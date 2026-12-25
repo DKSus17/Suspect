@@ -19,7 +19,8 @@
 // The curve, the resolve and its limit are VIctory Suspect 1.x's (its `nr/shader.hlsl`; resolution scaling by Jx275),
 // which ran on the finished picture. Metering the picture here, after the upscaler, and laying only the change back was
 // first described in public by intergalactic-pirate (larp-more-better's issue 367). The order of the passes and the
-// lights given back to the title are after NVIDIA's RTX Remix (MIT). GPL-3.0-or-later.
+// lights given back to the title are after NVIDIA's RTX Remix (MIT). The rule that keeps the lights the model darkens
+// ([`keep_lights`]) is the Coroq contributors', who have it over the finished picture. GPL-3.0-or-later.
 
 cbuffer Params : register(b0) {
     uint g_lay;     // 0 down, 1 lay
@@ -30,6 +31,7 @@ cbuffer Params : register(b0) {
     float g_most;   // the most a pixel's light is raised, as a factor
     uint g_display; // 1: the model is shown a display's picture
     uint g_reset;   // meter: 1 forgets the light before
+    float g_lights; // lay, with g_display: the least of each channel of a light that is kept, as a part; 0 keeps none
 };
 
 Texture2D<float4> g_full : register(t0);  // the picture
@@ -43,6 +45,8 @@ SamplerState g_linear : register(s0);
 static const float3 LUMA = float3(0.2126, 0.7152, 0.0722);
 static const float K = 0.05;
 static const float D = 0.01;
+/// The sRGB code, as the model was shown it, from which a pixel starts to be a light, and from which it is one whole.
+static const float2 LIT = float2(0.6, 0.9);
 
 float3 finite_or(float3 v, float3 other) {
     return float3(isfinite(v.x) ? v.x : other.x, isfinite(v.y) ? v.y : other.y, isfinite(v.z) ? v.z : other.z);
@@ -76,6 +80,16 @@ float gain() {
 float3 pressed(float3 v) {
     float m = highest(v);
     return v * rsqrt(m * m + 1.0);
+}
+
+/// The model answers a lamp in the dark with a grey: 255 comes back as 160, and signs and beacons lose their colour. So a
+/// pixel it was shown bright keeps `g_lights` of each of its channels: it goes back toward the title's by the smallest
+/// part that is enough, so that its colour comes back with it. What the model does not darken stays its own.
+float3 keep_lights(float3 before, float3 result) {
+    float level = highest(linear_to_srgb(pressed(before * gain())));
+    float3 least = before * (g_lights * smoothstep(LIT.x, LIT.y, level));
+    float3 part = result < least ? (least - result) / max(before - result, 1e-6) : 0.0;
+    return lerp(result, before, highest(part));
 }
 
 /// A pixel of the picture for "down", for a display with its lights under 1; an infinite one is as bright as any.
@@ -147,13 +161,16 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     if (g_display != 0) {
         // The brightest lights stay the title's: the model sees them all as white, and a tint it gives one would come
-        // back multiplied by all of its light. The band between, a lamp's glow, still takes a part of such a tint.
+        // back multiplied by all of its light. The band between, a lamp's glow, takes a part of such a tint without `g_lights`.
         result = lerp(result, before, smoothstep(1.0, 8.0, highest(before) * gain()));
     }
-    // An infinite light makes no number of the sums above and stays the title's: `max` alone would turn it black. Colour
-    // below zero, which the model does not see, stays. So does the alpha, as the upscaler left it.
-    result = max(finite_or(result, before), 0.0) + min(source.rgb, 0.0);
-    g_out[at] = float4(result, source.a);
+    // An infinite light makes no number of the sums above and stays the title's: `max` alone would turn it black.
+    result = max(finite_or(result, before), 0.0);
+    if (g_display != 0 && g_lights > 0.0) {
+        result = finite_or(keep_lights(before, result), before);
+    }
+    // Colour below zero, which the model does not see, stays. So does the alpha, as the upscaler left it.
+    g_out[at] = float4(result + min(source.rgb, 0.0), source.a);
 }
 
 // ---- the light the picture is shown with ----

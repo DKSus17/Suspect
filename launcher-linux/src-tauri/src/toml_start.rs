@@ -171,6 +171,9 @@ struct Build {
     phase: String,
     done: u64,
     total: u64,
+    /// The same in work, from an engine that says it: its longest pipelines are made first.
+    work_done: u64,
+    work_total: u64,
 }
 
 fn build(file: &Path) -> Option<Build> {
@@ -202,11 +205,13 @@ impl Follow {
         if self.window() {
             return Some(Progress { state: "running", ..Progress::default() });
         }
-        let Build { phase, done, total } = &self.last;
-        let (first, since) = *self.origin.get_or_insert((*done, at));
+        let Build { phase, done, total, work_done, work_total } = &self.last;
+        let (made, of) = (*done, *total);
+        let (done, total) = if *work_total > 0 && work_done <= work_total && made < of { (*work_done, *work_total) } else { (made, of) };
+        let (first, since) = *self.origin.get_or_insert((done, at));
         let spent = at.duration_since(since).as_secs_f64();
-        let eta_s = (total > done && *done > first && spent > 5.0).then(|| (spent / (done - first) as f64 * (total - done) as f64) as u64);
-        Some(Progress { state: "preparing", stage: if phase == "prewarm" { "making" } else { "" }, done: *done, total: *total, eta_s, ..Progress::default() })
+        let eta_s = (total > done && done > first && spent > 5.0).then(|| (spent / (done - first) as f64 * (total - done) as f64) as u64);
+        Some(Progress { state: "preparing", stage: if phase == "prewarm" { "making" } else { "" }, done: made, total: of, percent: (total > 0).then(|| 100.0 * done as f64 / total as f64), eta_s, ..Progress::default() })
     }
 }
 
@@ -366,6 +371,10 @@ mod tests {
         assert_eq!((p.stage, p.done, p.total, p.eta_s), ("making", 100, 1000, None));
         assert_eq!(f.next(making(100), at), None, "nothing new");
         assert_eq!(f.next(making(200), at + Duration::from_secs(10)).unwrap().eta_s, Some(80));
+        let by_work = |done: u64, work: u64| read(&format!(r#"{{"phase":"prewarm","done":{done},"total":1001,"work_done":{work},"work_total":3800}}"#));
+        f.next(by_work(0, 0), at).unwrap();
+        let p = f.next(by_work(1, 3000), at + Duration::from_secs(15)).unwrap();
+        assert_eq!((p.done, p.total, p.percent.map(|p| p.round()), p.eta_s), (1, 1001, Some(79.0), Some(4)));
         assert!(!f.window());
         assert_eq!(f.next(read(r#"{"phase":"window_ready","done":1,"total":1}"#), at).unwrap().state, "running");
         assert!(f.window() && f.next(making(300), at).is_none(), "it only counts what the game makes while it runs");
@@ -381,7 +390,7 @@ mod tests {
         assert_eq!(build(&file), None, "half a file is no news");
         // As `format_json` of this checkout's engine writes it.
         std::fs::write(&file, r#"{"phase":"prewarm","done":412,"total":1280,"message":"Warming \"shaders\" (412 / 1280)...","pid":12345}"#).unwrap();
-        assert_eq!(build(&file), Some(Build { phase: "prewarm".into(), done: 412, total: 1280 }));
+        assert_eq!(build(&file), Some(Build { phase: "prewarm".into(), done: 412, total: 1280, ..Build::default() }));
     }
 
     /// The words this file and `platform.rs` share with the engine, in this checkout's own source.

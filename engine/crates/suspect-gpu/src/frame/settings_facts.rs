@@ -12,7 +12,7 @@ pub struct PresentFacts {
     pub flags: u32,
 }
 
-/// The frame interval the pacer holds and the one the title asked for, in microseconds.
+/// The frame interval held, by the pacer or Reflex, and the one the title asked for, in microseconds.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FrameRateFacts {
     pub effective_us: u64,
@@ -34,9 +34,15 @@ pub fn present_facts() -> PresentFacts {
     }
 }
 
-/// Reads the paced and the title-asked frame intervals.
+/// Whether what holds the title's frames is the cap of the shown ones (the frame pacing Auto, `SUSPECT_FRAME_CAP`), and
+/// not the frame rate limit.
+pub fn held_by_shown_cap() -> bool {
+    crate::pacing::base_cap().is_some_and(|cap| cap >= super::held_interval())
+}
+
+/// Reads the held and the title-asked frame intervals.
 pub fn frame_rate_facts() -> FrameRateFacts {
-    let effective = super::paced_interval();
+    let effective = super::held_interval();
     let asked = super::clock().as_ref().map_or_else(super::fallback_title, |clock| clock.interval);
     FrameRateFacts { effective_us: micros(effective), title_asked_us: micros(asked) }
 }

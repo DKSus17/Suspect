@@ -1541,6 +1541,96 @@ fn sleep_enabled() -> bool {
     })
 }
 
+/// `SUSPECT_SL_REFLEX_SLEEP`: the driver's sleep before a tick while an external MFG Unlocker has an RTX 20 or 30
+/// generate frames, which Streamline paces by itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UnlockedSleep {
+    /// As with any other card.
+    Always,
+    /// Left out, with Reflex's options and markers as they are. The rule of VIctory Suspect 1.2.0 and of tequila, whose
+    /// notes say that it made the frames of an RTX 3070 with the unlocker more even. Coroq had it and went back to the
+    /// sleep, "which avoids driver faults", and without a sleep a frame is shown later after its tick: not the default
+    /// until it is measured in this engine.
+    Auto,
+}
+
+fn parse_unlocked_sleep(value: Option<&str>) -> UnlockedSleep {
+    match value.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+        Some("auto") => UnlockedSleep::Auto,
+        None | Some("" | "1" | "on" | "true" | "yes" | "always") => UnlockedSleep::Always,
+        Some(value) => {
+            tracing::warn!(value, "Reflex: SUSPECT_SL_REFLEX_SLEEP is not auto or 1; the driver's sleep stays");
+            UnlockedSleep::Always
+        }
+    }
+}
+
+/// What decides whether a tick goes without the driver's sleep ([`UnlockedSleep`]).
+#[derive(Clone, Copy, Debug)]
+struct Unlocked {
+    /// An RTX 20 or 30 with an external unlocker: with none it generates nothing through Streamline.
+    card: bool,
+    generating: bool,
+    /// A frame rate limit of the engine or the title, whatever holds it. One in the driver's settings is not seen.
+    limited: bool,
+    /// Presents are asked to wait for the screen: without the sleep the frames pile up in front of it. VSync forced in the
+    /// driver's settings does the same and is not seen: Coroq (a0bdf85a) finds it by the swap chain's queue, but only while
+    /// nothing generates, and what that queue says behind DLSS-G's own presents was not looked into.
+    synced: bool,
+    /// DLSS-G said that it sees no Reflex.
+    missed: bool,
+}
+
+const fn goes_without_sleep(policy: UnlockedSleep, now: Unlocked) -> bool {
+    matches!(policy, UnlockedSleep::Auto) && now.card && now.generating && !now.limited && !now.synced && !now.missed
+}
+
+/// Whether DLSS-G lost sight of Reflex because of the missing sleep: `told` is the frame whose present it said so after
+/// (`crate::slfg::misses_reflex`), `since` the first frame whose tick went without (0: none). What it says of the frames before
+/// that, or of the few after them while its own presents come later than the engine's, is not the sleep's doing.
+const fn missed_without_sleep(since: u64, told: Option<u64>) -> bool {
+    const LATER: u64 = 8;
+    match told {
+        Some(frame) => since != 0 && frame >= since + LATER,
+        None => false,
+    }
+}
+
+fn unlocked_without_sleep(frame: u64) -> bool {
+    static POLICY: OnceLock<UnlockedSleep> = OnceLock::new();
+    static MISSED: AtomicBool = AtomicBool::new(false);
+    /// The first frame of this stretch without the sleep, 0 with it.
+    static SINCE: AtomicU64 = AtomicU64::new(0);
+    let policy = *POLICY.get_or_init(|| parse_unlocked_sleep(std::env::var("SUSPECT_SL_REFLEX_SLEEP").ok().as_deref()));
+    if policy == UnlockedSleep::Always {
+        return false;
+    }
+    // Once is enough: DLSS-G generates nothing without Reflex.
+    let since = SINCE.load(Relaxed);
+    if missed_without_sleep(since, crate::slfg::misses_reflex()) && !MISSED.swap(true, Relaxed) {
+        tracing::warn!("Reflex: DLSS-G does not see Reflex without the driver's sleep; the sleep is back until the next start");
+    }
+    let without = goes_without_sleep(
+        policy,
+        Unlocked {
+            card: crate::mfg::external_loaded() && crate::mfg::arch() == crate::mfg::Arch::AmpereTuring,
+            generating: crate::slfg::is_on(),
+            limited: crate::pacing::active() || applied().setting.interval_us != 0 || crate::frame::limit_fps().is_some(),
+            synced: crate::host::sync_asked(),
+            missed: MISSED.load(Relaxed),
+        },
+    );
+    if (since != 0) != without {
+        SINCE.store(if without { frame } else { 0 }, Relaxed);
+        tracing::info!(
+            without,
+            "Reflex: the driver's sleep before a tick with frames generated through MFG Unlocker (SUSPECT_SL_REFLEX_SLEEP=auto; \
+             VSync and a frame rate limit of the driver's settings are not seen and have to be off)"
+        );
+    }
+    without
+}
+
 fn say_unpaced_boot() {
     if crate::pacing::boot_said() || given_mode().is_none() {
         return;
@@ -1596,6 +1686,11 @@ fn sleep_before_tick(api: &Api, frame: u64) -> Option<u64> {
         false
     };
     if !api.streamline && !cap_pacing && CPU_BYPASS_ACTIVE.load(Relaxed) && cpu_bypass_enabled() {
+        SLEEP_BYPASSED_COUNT.fetch_add(1, Relaxed);
+        arm_after_sleep(paced, None);
+        return None;
+    }
+    if api.streamline && unlocked_without_sleep(frame) {
         SLEEP_BYPASSED_COUNT.fetch_add(1, Relaxed);
         arm_after_sleep(paced, None);
         return None;
@@ -3295,6 +3390,42 @@ mod tests {
         assert_eq!(parse_use_markers(Some("1")), 1);
         assert_eq!(parse_use_markers(Some("0")), 0);
         assert_eq!(parse_use_markers(Some("off")), 0);
+    }
+
+    #[test]
+    fn the_sleep_stays_with_an_unlocker_unless_asked_otherwise() {
+        for value in [None, Some(""), Some("1"), Some("on"), Some("ALWAYS"), Some("0"), Some("maybe")] {
+            assert_eq!(parse_unlocked_sleep(value), UnlockedSleep::Always, "{value:?}");
+        }
+        assert_eq!(parse_unlocked_sleep(Some(" Auto ")), UnlockedSleep::Auto);
+    }
+
+    #[test]
+    fn a_tick_goes_without_the_sleep_only_while_an_unlocked_card_generates_and_nothing_needs_it() {
+        let now = Unlocked { card: true, generating: true, limited: false, synced: false, missed: false };
+        assert!(goes_without_sleep(UnlockedSleep::Auto, now));
+        assert!(!goes_without_sleep(UnlockedSleep::Always, now));
+        for other in [
+            Unlocked { card: false, ..now },
+            Unlocked { generating: false, ..now },
+            Unlocked { limited: true, ..now },
+            Unlocked { synced: true, ..now },
+            Unlocked { missed: true, ..now },
+        ] {
+            assert!(!goes_without_sleep(UnlockedSleep::Auto, other), "{other:?}");
+        }
+    }
+
+    #[test]
+    fn only_what_dlss_g_says_of_frames_without_the_sleep_brings_it_back() {
+        // With the sleep, or a status from before it was left out, of the last stretch or as generation began.
+        assert!(!missed_without_sleep(0, Some(500)));
+        assert!(!missed_without_sleep(100, Some(0)));
+        assert!(!missed_without_sleep(100, Some(99)));
+        // DLSS-G presents later than the engine: this may still be of a frame with the sleep.
+        assert!(!missed_without_sleep(100, Some(101)));
+        assert!(!missed_without_sleep(100, None));
+        assert!(missed_without_sleep(100, Some(108)));
     }
 
     #[test]

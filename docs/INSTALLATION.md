@@ -8,11 +8,11 @@
 
 ## Choose your download
 
-| File in [v2.2.1](https://github.com/DKSus17/Suspect/releases/tag/v2.2.1) | When to use it |
+| File in [v2.3.0](https://github.com/DKSus17/Suspect/releases/tag/v2.3.0) | When to use it |
 | --- | --- |
-| [VIctory-Suspect-Launcher.exe](https://github.com/DKSus17/Suspect/releases/download/v2.2.1/VIctory-Suspect-Launcher.exe) | Start here. The launcher downloads the engine for you. |
-| [VIctory-Suspect-Engine-2.2.1.zip](https://github.com/DKSus17/Suspect/releases/download/v2.2.1/VIctory-Suspect-Engine-2.2.1.zip) | Only to install the engine by hand. It is about 371 MB (389 million bytes). Do not extract it. |
-| [SHA256SUMS.txt](https://github.com/DKSus17/Suspect/releases/download/v2.2.1/SHA256SUMS.txt) | To check that a download is the published file. |
+| [VIctory-Suspect-Launcher.exe](https://github.com/DKSus17/Suspect/releases/download/v2.3.0/VIctory-Suspect-Launcher.exe) | Start here. The launcher downloads the engine for you. |
+| [VIctory-Suspect-Engine-2.3.0.zip](https://github.com/DKSus17/Suspect/releases/download/v2.3.0/VIctory-Suspect-Engine-2.3.0.zip) | Only to install the engine by hand. It is about 371 MB (389 million bytes). Do not extract it. |
+| [SHA256SUMS.txt](https://github.com/DKSus17/Suspect/releases/download/v2.3.0/SHA256SUMS.txt) | To check that a download is the published file. |
 | Archives ending in `-source.zip` or `-licenses.zip` | To read or build the source and review the licenses. They cannot be installed as engines. |
 
 > [!IMPORTANT]
@@ -27,7 +27,7 @@ Get-FileHash -Algorithm SHA256 -LiteralPath .\VIctory-Suspect-Launcher.exe
 **You need** 64-bit Windows 10 or 11, an NVIDIA GTX 16, RTX 20 or newer, about 10 GB free for the cache and your own copy of the game, version 1.0.2.1. No game files are included.
 
 1. Open `VIctory-Suspect-Launcher.exe`. Choose **Settings → Game folder** and select the folder that has `game_scarlett_master.exe`.
-2. Open **Library → Versions** and choose **Download engine**. To install it by hand, choose **Add local ZIP** and select `VIctory-Suspect-Engine-2.2.1.zip` without extracting it. Check that 2.2.1 says **In use**.
+2. Open **Library → Versions** and choose **Download engine**. To install it by hand, choose **Add local ZIP** and select `VIctory-Suspect-Engine-2.3.0.zip` without extracting it. Check that 2.3.0 says **In use**.
 3. In **Graphics → Advanced settings**, apply the **Starting point** for your card.
 4. Recommended: in **Tools → Windows & PC → Driver profile**, choose **Set the profile**. Without it the game may close by itself. It changes a single driver value, for `victory-suspect.exe` only, and Windows asks for administrator permission.
 5. Press **Play**. The first launch prepares the shaders and can take 30 minutes or more. Do not close it: the game opens by itself when they are ready.
@@ -47,7 +47,7 @@ DLSS 5 stays off until you turn on **DLSS 5 Neural Rendering (Exp.)** in **F10 �
 
 ## Linux
 
-Linux support is experimental: releases are tested on Windows only, and nobody had played 2.2.1 on Linux when it was published. The release has no Linux executable. On Linux, you build the launcher from this repository, and it runs the Windows engine through Proton with umu-launcher. You need the same processor, memory, NVIDIA GPU and game files as on Windows.
+Linux support is experimental: releases are tested on Windows only, and nobody had played 2.3.0 on Linux when it was published. The release has no Linux executable. On Linux, you build the launcher from this repository, and it runs the Windows engine through Proton with umu-launcher. You need the same processor, memory, NVIDIA GPU and game files as on Windows.
 
 1. Install the dependencies and the launcher as the [Linux launcher guide](../launcher/linux/README.md) describes. The install script needs no administrator rights and adds **VIctory Suspect Launcher** to the applications menu.
 2. Start the launcher and follow step 4 of that guide: **Versions → Download engine**, the game folder and **PLAY**. The launcher downloads the same engine as the Windows one. On the first start, it also downloads Microsoft's shader compiler and sets up Proton.
@@ -60,9 +60,9 @@ For a setup problem, check [Troubleshooting](TROUBLESHOOTING.md#the-game-will-no
 
 First make a copy in **Library → Saved games → Make a copy**.
 
-**From v1.2.0 or newer.** Update the launcher first. After it restarts, open **Library → Versions**, install the engine and check that **v2.2.1** says **In use**. Update both: the fixes for saved games are split between them.
+**From v1.2.0 or newer.** Update the launcher first. After it restarts, open **Library → Versions**, install the engine and check that **v2.3.0** says **In use**. Update both.
 
-**From an earlier version.** Close the launcher, replace `VIctory-Suspect-Launcher.exe` with the [new one](https://github.com/DKSus17/Suspect/releases/download/v2.2.1/VIctory-Suspect-Launcher.exe) and install the engine in **Library → Versions**.
+**From an earlier version.** Close the launcher, replace `VIctory-Suspect-Launcher.exe` with the [new one](https://github.com/DKSus17/Suspect/releases/download/v2.3.0/VIctory-Suspect-Launcher.exe) and install the engine in **Library → Versions**.
 
 - Keep your AppData folder. It has your saves, your settings and your shaders.
 - If you come from 1.x, check your keys in F10. The launcher can [bring back the ones you had](FAQ.md#my-keys-changed-after-updating-from-1x-how-do-i-get-them-back).

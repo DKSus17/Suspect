@@ -55,26 +55,36 @@ const SAID: Duration = Duration::from_secs(8);
 
 // ---- What is asked and what came of it --------------------------------------------------------
 
+/// What holds the title's rate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Holds {
+    /// The frame rate limit.
+    Limit,
+    VSync,
+    /// The frame pacing Auto (VRR): the shown frames stay just under the screen's refresh.
+    Pacing,
+}
+
 /// The rate the title is held to now, and by what.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Cap {
     pub(crate) fps: f64,
-    /// V-Sync, and not the frame rate limit.
-    pub(crate) vsync: bool,
+    pub(crate) by: Holds,
 }
 
 pub(crate) fn cap() -> Option<Cap> {
     let present = settings_facts::present_facts();
     let shown = suspect_gpu::dlssfg::generating().map_or(1, |(_, shown)| shown.max(1));
-    cap_of(settings_facts::frame_rate_facts().effective_us, present.refresh_hz, present.sync_interval, shown)
+    let by = if settings_facts::held_by_shown_cap() { Holds::Pacing } else { Holds::Limit };
+    cap_of((settings_facts::frame_rate_facts().effective_us, by), present.refresh_hz, present.sync_interval, shown)
 }
 
 /// `shown`: the frames shown to each of the title's, all of them on the screen's beats under V-Sync.
-fn cap_of(limit_us: u64, refresh_hz: Option<u32>, sync_interval: u32, shown: u32) -> Option<Cap> {
+fn cap_of((limit_us, by): (u64, Holds), refresh_hz: Option<u32>, sync_interval: u32, shown: u32) -> Option<Cap> {
     // (Under two milliseconds nothing holds the title.)
-    let limit = (limit_us > 2_000).then(|| Cap { fps: 1e6 / limit_us as f64, vsync: false });
+    let limit = (limit_us > 2_000).then(|| Cap { fps: 1e6 / limit_us as f64, by });
     let beats = f64::from(sync_interval) * f64::from(shown.max(1));
-    let vsync = refresh_hz.filter(|&hz| hz > 0 && beats > 0.0).map(|hz| Cap { fps: f64::from(hz) / beats, vsync: true });
+    let vsync = refresh_hz.filter(|&hz| hz > 0 && beats > 0.0).map(|hz| Cap { fps: f64::from(hz) / beats, by: Holds::VSync });
     limit.into_iter().chain(vsync).min_by(|a, b| a.fps.total_cmp(&b.fps))
 }
 
@@ -1063,13 +1073,15 @@ pub(crate) mod tests {
 
     #[test]
     fn a_cap_is_the_lower_of_the_limit_and_the_screens() {
-        let cap = |fps, vsync| Some(Cap { fps, vsync });
-        assert_eq!(cap_of(0, Some(144), 0, 1), None);
-        assert_eq!(cap_of(1_000, None, 1, 1), None, "a thousand a second holds nothing");
-        assert_eq!(cap_of(25_000, Some(144), 0, 1), cap(40.0, false));
-        assert_eq!(cap_of(25_000, Some(60), 2, 1), cap(30.0, true));
-        assert_eq!(cap_of(10_000, Some(144), 1, 2), cap(72.0, true), "half of what is shown is the title's");
-        let hold = |target, fps| Plan { cap: cap(fps, true), ..plan(target) }.hold();
+        use Holds::{Limit, Pacing, VSync};
+        let cap = |fps, by| Some(Cap { fps, by });
+        assert_eq!(cap_of((0, Limit), Some(144), 0, 1), None);
+        assert_eq!(cap_of((1_000, Limit), None, 1, 1), None, "a thousand a second holds nothing");
+        assert_eq!(cap_of((25_000, Limit), Some(144), 0, 1), cap(40.0, Limit));
+        assert_eq!(cap_of((25_000, Limit), Some(60), 2, 1), cap(30.0, VSync));
+        assert_eq!(cap_of((10_000, Limit), Some(144), 1, 2), cap(72.0, VSync), "half of what is shown is the title's");
+        assert_eq!(cap_of((20_000, Pacing), Some(120), 0, 2), cap(50.0, Pacing));
+        let hold = |target, fps| Plan { cap: cap(fps, VSync), ..plan(target) }.hold();
         assert_eq!(hold(60.0, 1e6 / 16_667.0), Some(60.0), "a limit of 60 allows 60");
         assert_eq!((hold(60.0, 59.0), hold(60.0, 50.0), hold(60.0, 144.0)), (Some(60.0), Some(50.0), Some(144.0)));
     }

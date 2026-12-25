@@ -31,6 +31,7 @@ mod askwhy;
 mod texheap;
 mod keptagain;
 mod ui_half;
+mod backdrop;
 mod barriers;
 mod byteviews;
 mod pix;

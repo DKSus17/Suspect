@@ -83,9 +83,31 @@ The background and the emblem of the window were made with OpenAI's image model 
   `src-tauri/src/toml_start.rs` (from `frontier.rs`, `launch.rs` and `mods/vise.rs`). `snapshots.rs` follows the idea of its
   `store.rs`. The names, words and reasons of the options are those of its shared settings crate
   (`engine/crates/suspect-settings-core`), and some of their descriptions in `ui/options.js` are based on its texts.
+- The import from other launchers (`src-tauri/src/elsewhere.rs`, `elsewhere/reading.rs` and `elsewhere/reading/coroq.rs`,
+  December 2026) was written for this launcher, and takes from the sources of those projects how their files are named,
+  laid out and worded, and what each one writes by default:
+  - Tequila 0.6.0 (https://github.com/recompdev/tequila), GPL-3.0-or-later: its launcher's `config.rs`, `share.rs`, `bindings.rs` and
+    `migrate.rs`, and the table of settings of its engine. What is read of VODKA (skuza-oss/vodka, GPL-3.0) is what
+    Tequila's `migrate.rs` reads of it.
+  - larp-more-better 0.8.1, GPL-3.0-or-later: `lmb_config.rs` for `lmb.toml`, and `migrate.rs` for how the files of 0.6 and before
+    became one, which `lmb_06` follows.
+  - Coroq 1.5.1, by the Coroq contributors (https://git.gtahub.st/InternalEXE/coroq), GPL-3.0-or-later: the settings of its
+    engine (`engine/crates/coroq-hle/src/settings`) for `graphics.json` and `overlay.toml`, with their names, values, defaults
+    and keys, and its launcher for where they are and for `settings`.
+  - Kelvaroq, by the Kelvaroq contributors, GPL-3.0-or-later, which Coroq is a fork of: its files are read as Coroq reads them.
+    Its own source was not at hand, and no real file of it has been tried.
+
+- The warning about an old microcode on Intel Core desktop processors of the 13th and 14th generations (`src-tauri/src/gpu.rs`
+  and `checks.rs`): the list of models, the number that corrects them and where Windows keeps it are from the launcher of
+  Coroq 1.5.1 (commit `3f3040e2`), GPL-3.0-or-later, Copyright (C) 2026 the Coroq contributors. Written again in Rust, with
+  texts of our own after theirs.
 
 ## Ideas and prior work
 
+- Trying again, for some seconds, a rename that another program holds up during an update (`src-tauri/src/update.rs` and
+  `selfupdate.rs`), and keeping the marker for the traces of a lost card until the game is there, for three starts at most
+  (`src-tauri/src/engine.rs`), follow Coroq 1.5.1 by the Coroq contributors (commits `f3e42d5b`, `29a4f14d`, `4bbeb3e6`,
+  `7615a905`, `4726387b` and `bb2ac3b4`; and `064e0dae`), GPL-3.0-or-later. The code here is our own.
 - The Linux build (experimental, `launcher/src-tauri/src/{platform,linux,pcinfo_linux}.rs`, `launcher/linux/`) follows the
   Linux layer of the launcher of skuza-oss/vodka v0.7.3 (`launcher/src-tauri/src/platform/linux`, GPL-3.0): Linux
   folders by the XDG rules, a start through the package's own script under Proton, the hardware read from

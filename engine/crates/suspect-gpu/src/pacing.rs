@@ -1,6 +1,6 @@
-//! Shown-frame cap (`SUSPECT_FRAME_CAP`): one owner paces the base frame so
-//! base x (generated + 1) stays at the shown limit, Reflex's frame limiter
-//! when the driver takes it, else the frame clock.
+//! Shown-frame cap (`SUSPECT_FRAME_CAP`, or `SUSPECT_FRAME_PACING=auto`): one
+//! owner paces the base frame so base x (generated + 1) stays at the shown
+//! limit, Reflex's frame limiter when the driver takes it, else the frame clock.
 
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock, PoisonError};
@@ -16,6 +16,7 @@ macro_rules! unpaced {
 pub(crate) use unpaced;
 
 pub const ENV: &str = "SUSPECT_FRAME_CAP";
+const PACING_ENV: &str = "SUSPECT_FRAME_PACING";
 
 const MIN_SHOWN_MILLIHZ: u32 = 10_000;
 const MAX_SHOWN_MILLIHZ: u32 = 1_000_000;
@@ -135,6 +136,35 @@ pub fn parse_request(raw: Option<&str>) -> Result<CapRequest, String> {
     } else {
         Err(invalid())
     }
+}
+
+/// The cap the environment asks for. The saved frame pacing "Auto (VRR)" starts
+/// the engine with `SUSPECT_FRAME_PACING=auto`, which asks for a cap just under the
+/// display's refresh; a `SUSPECT_FRAME_CAP` of its own, `off` included, wins.
+fn request_from(cap: Option<&str>, pacing: Option<&str>) -> Result<CapRequest, String> {
+    if by_pacing(cap, pacing) { Ok(CapRequest::Auto) } else { parse_request(cap) }
+}
+
+fn by_pacing(cap: Option<&str>, pacing: Option<&str>) -> bool {
+    cap.is_none_or(|c| c.trim().is_empty()) && pacing.is_some_and(|p| p.trim().eq_ignore_ascii_case("auto"))
+}
+
+/// The least the saved pacing leaves of the title's own frames a second where
+/// nothing else says it (`SUSPECT_FG_MIN_FPS`): its cap is shared out among the
+/// frames shown, and 60 Hz with 4x would leave 14. The multiplier goes down
+/// instead ([`policy_generated`]).
+const LEAST_BASE_FPS: u32 = 30;
+
+fn least_from(cap: Option<&str>, pacing: Option<&str>) -> u32 {
+    if by_pacing(cap, pacing) { LEAST_BASE_FPS } else { 0 }
+}
+
+fn read(name: &str) -> Option<String> {
+    std::env::var(name).ok()
+}
+
+pub(crate) fn least_base_fps() -> u32 {
+    least_from(read(ENV).as_deref(), read(PACING_ENV).as_deref())
 }
 
 fn ceil_div(num: u128, den: u128) -> Option<u128> {
@@ -322,7 +352,7 @@ pub fn request() -> CapRequest {
     if let Some(forced) = *testing::REQUEST.lock().unwrap_or_else(PoisonError::into_inner) {
         return forced;
     }
-    *REQUEST.get_or_init(|| match parse_request(std::env::var(ENV).ok().as_deref()) {
+    *REQUEST.get_or_init(|| match request_from(read(ENV).as_deref(), read(PACING_ENV).as_deref()) {
         Ok(request) => request,
         Err(why) => {
             tracing::warn!("frame cap: {why}; the cap stays off");
@@ -471,6 +501,14 @@ pub(crate) fn last_reflex_cap_fps() -> u16 {
     LAST_REFLEX_CAP_FPS.load(Relaxed)
 }
 
+static BASE_CAP_NS: AtomicU64 = AtomicU64::new(0);
+
+/// The interval the plan in force holds the title's own frames to, whoever
+/// does it: with Reflex the frame clock knows nothing of it.
+pub(crate) fn base_cap() -> Option<Duration> {
+    Some(BASE_CAP_NS.load(Relaxed)).filter(|&ns| ns != 0).map(Duration::from_nanos)
+}
+
 pub(crate) fn refresh_plan(request: CapRequest, seen: Observed, names: Names) -> (CapPlan, bool) {
     let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(l) = last.as_ref()
@@ -492,6 +530,11 @@ pub(crate) fn refresh_plan(request: CapRequest, seen: Observed, names: Names) ->
         _ => 0,
     };
     LAST_REFLEX_CAP_FPS.store(cap, Relaxed);
+    let base = match (next.owner, next.resolved) {
+        (Owner::Off, _) | (_, Err(_)) => 0,
+        (_, Ok(r)) => r.fallback_ns,
+    };
+    BASE_CAP_NS.store(base, Relaxed);
     *last = Some(Last { seen, names, plan: next });
     (next, changed)
 }
@@ -754,6 +797,7 @@ pub(crate) mod testing {
         *super::LAST.lock().unwrap() = None;
         super::EPOCH.store(0, super::Relaxed);
         super::LAST_REFLEX_CAP_FPS.store(0, super::Relaxed);
+        super::BASE_CAP_NS.store(0, super::Relaxed);
         super::REFRESH.store(0, super::Relaxed);
         super::FG.store(0, super::Relaxed);
         super::ARMED.store(0, super::Relaxed);
@@ -775,6 +819,90 @@ mod tests {
 
     fn auto(hz: Refresh, m: u32) -> Resolved {
         resolve_cap(CapRequest::Auto, Some(hz), m, CapPolicy::default()).unwrap()
+    }
+
+    #[test]
+    fn auto_vrr_pacing_caps_just_under_the_refresh() {
+        let seen = |generated| Observed {
+            refresh: Some(Refresh { num: 120_600_000, den: 1_004_800 }),
+            requested_generated: generated,
+            confirmed_generated: generated,
+            vendor_pacer: false,
+            dynamic_target: false,
+            reflex_can_limit: true,
+            title_interval_ns: UNLIMITED_TITLE_NS,
+        };
+        let request = request_from(None, Some("auto")).unwrap();
+        let native = plan(request, seen(0), 0, CapPolicy::default());
+        assert_eq!((native.owner, native.resolved.unwrap().base_millihz), (Owner::Reflex, 116_000));
+        let doubled = plan(request, seen(1), 0, CapPolicy::default());
+        assert_eq!((doubled.owner, doubled.resolved.unwrap().base_millihz), (Owner::Reflex, 58_000));
+
+        assert_eq!(request_from(Some(" "), Some(" AUTO ")), Ok(CapRequest::Auto));
+        assert_eq!(request_from(Some("off"), Some("auto")), Ok(CapRequest::Off));
+        assert_eq!(request_from(Some("90"), Some("auto")), Ok(CapRequest::ShownMilliHz(90_000)));
+        for pacing in [None, Some(""), Some("cap"), Some("smooth"), Some("static")] {
+            assert_eq!(request_from(None, pacing), Ok(CapRequest::Off), "{pacing:?}");
+        }
+    }
+
+    #[test]
+    fn auto_vrr_pacing_and_a_frame_rate_limit_hold_the_slower_of_the_two() {
+        let request = request_from(None, Some("auto")).unwrap();
+        let held = |generated, limit: u64| {
+            let title_interval_ns = 1_000_000_000 / limit;
+            let seen = Observed {
+                refresh: Some(Refresh::hz(120)),
+                requested_generated: generated,
+                confirmed_generated: generated,
+                vendor_pacer: false,
+                dynamic_target: false,
+                reflex_can_limit: true,
+                title_interval_ns,
+            };
+            let p = plan(request, seen, 0, CapPolicy::default());
+            (p.owner, p.clock_override().map(|d| 1_000_000_000 / d.as_nanos() as u64))
+        };
+        assert_eq!(held(1, 90), (Owner::FallbackClock, Some(57)), "90 of the game's would be 180 shown");
+        assert_eq!(held(0, 240), (Owner::FallbackClock, Some(115)));
+        assert_eq!(held(0, 90), (Owner::Title, None), "a limit under the cap holds by itself");
+    }
+
+    #[test]
+    fn auto_vrr_pacing_lowers_the_multiplier_before_the_game_goes_under_thirty() {
+        assert_eq!(least_from(None, Some("auto")), 30);
+        for (cap, pacing) in [(Some("auto"), Some("auto")), (Some("off"), Some("auto")), (Some("auto"), None), (None, None), (None, Some("cap"))] {
+            assert_eq!(least_from(cap, pacing), 0, "{cap:?} {pacing:?}: as asked");
+        }
+        let shown = |hz, times: u32| policy_generated(CapRequest::Auto, Some(Refresh::hz(hz)), times - 1, 30) + 1;
+        assert_eq!((shown(60, 4), shown(60, 2)), (1, 1), "29 of the game's own at most");
+        assert_eq!((shown(120, 6), shown(144, 6), shown(240, 6)), (3, 4, 6));
+        assert_eq!((shown(120, 2), shown(144, 4)), (2, 4), "what leaves enough stays");
+    }
+
+    #[test]
+    fn the_cap_in_force_is_told_whoever_holds_it() {
+        let _one = testing::TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        testing::reset();
+        let seen = Observed {
+            refresh: Some(Refresh::hz(120)),
+            requested_generated: 1,
+            confirmed_generated: 1,
+            vendor_pacer: false,
+            dynamic_target: false,
+            reflex_can_limit: true,
+            title_interval_ns: UNLIMITED_TITLE_NS,
+        };
+        let told = |seen| {
+            let (p, _) = refresh_plan(CapRequest::Auto, seen, ("x", "y"));
+            (p.owner, base_cap().map(|d| (1.0 / d.as_secs_f64()).round()))
+        };
+        assert_eq!(base_cap(), None);
+        assert_eq!(told(seen), (Owner::Reflex, Some(58.0)));
+        assert_eq!(told(Observed { reflex_can_limit: false, ..seen }), (Owner::FallbackClock, Some(58.0)));
+        assert_eq!(told(Observed { vendor_pacer: true, ..seen }), (Owner::Off, None));
+        assert_eq!(told(Observed { refresh: None, ..seen }), (Owner::Off, None));
+        testing::reset();
     }
 
     #[test]

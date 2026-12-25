@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/media/banner.png" width="100%" alt="VIctory Suspect · NVIDIA Edition"></p>
 
-<p align="center"><strong>VIctory Suspect v2.2.1 · NVIDIA Edition</strong><br>
+<p align="center"><strong>VIctory Suspect v2.3.0 · NVIDIA Edition</strong><br>
 Windows x64 &nbsp; · &nbsp; Game 1.0.2.1 &nbsp; · &nbsp; NVIDIA graphics</p>
 
 <p align="center">
@@ -10,10 +10,10 @@ Windows x64 &nbsp; · &nbsp; Game 1.0.2.1 &nbsp; · &nbsp; NVIDIA graphics</p>
   <a href="https://github.com/DKSus17/Suspect/releases/latest"><img src="https://img.shields.io/github/release-date/DKSus17/Suspect?label=released&amp;labelColor=161D25&amp;color=B6FA38&amp;style=flat" alt="Latest release date"></a>
 </p>
 
-<p align="center"><a href="LEEME.md">Español</a> &nbsp; · &nbsp; <a href="https://dksus17.github.io/Suspect/">Official website</a> &nbsp; · &nbsp; <a href="#get-started">Install</a> &nbsp; · &nbsp; <a href="#whats-new-in-221">What's new</a> &nbsp; · &nbsp; <a href="#import-a-vodka-save">Import VODKA saves</a> &nbsp; · &nbsp; <a href="docs/COMPATIBILITY.md">Compatibility</a> &nbsp; · &nbsp; <a href="docs/GALLERY.md">Gallery</a> &nbsp; · &nbsp; <a href="TEST_RESULTS.md">Test results</a> &nbsp; · &nbsp; <a href="docs/FAQ.md">FAQ</a></p>
+<p align="center"><a href="LEEME.md">Español</a> &nbsp; · &nbsp; <a href="https://dksus17.github.io/Suspect/">Official website</a> &nbsp; · &nbsp; <a href="#get-started">Install</a> &nbsp; · &nbsp; <a href="#whats-new-in-230">What's new</a> &nbsp; · &nbsp; <a href="#import-a-vodka-save">Import VODKA saves</a> &nbsp; · &nbsp; <a href="docs/COMPATIBILITY.md">Compatibility</a> &nbsp; · &nbsp; <a href="docs/GALLERY.md">Gallery</a> &nbsp; · &nbsp; <a href="TEST_RESULTS.md">Test results</a> &nbsp; · &nbsp; <a href="docs/FAQ.md">FAQ</a></p>
 
-<p align="center"><strong><a href="https://github.com/DKSus17/Suspect/releases/download/v2.2.1/VIctory-Suspect-Launcher.exe">Windows launcher</a> &nbsp; · &nbsp; <a href="https://github.com/DKSus17/Suspect/releases/download/v2.2.1/VIctory-Suspect-Engine-2.2.1.zip">Engine v2.2.1 (ZIP)</a></strong><br>
-<a href="https://github.com/DKSus17/Suspect/releases/tag/v2.2.1">Release notes</a> &nbsp; · &nbsp; <a href="https://github.com/DKSus17/Suspect/releases/download/v2.2.1/VIctory-Suspect-v2.2.1-source.zip">Source ZIP</a> &nbsp; · &nbsp; <a href="https://github.com/DKSus17/Suspect/releases/download/v2.2.1/SHA256SUMS.txt">SHA-256</a></p>
+<p align="center"><strong><a href="https://github.com/DKSus17/Suspect/releases/download/v2.3.0/VIctory-Suspect-Launcher.exe">Windows launcher</a> &nbsp; · &nbsp; <a href="https://github.com/DKSus17/Suspect/releases/download/v2.3.0/VIctory-Suspect-Engine-2.3.0.zip">Engine v2.3.0 (ZIP)</a></strong><br>
+<a href="https://github.com/DKSus17/Suspect/releases/tag/v2.3.0">Release notes</a> &nbsp; · &nbsp; <a href="https://github.com/DKSus17/Suspect/releases/download/v2.3.0/VIctory-Suspect-v2.3.0-source.zip">Source ZIP</a> &nbsp; · &nbsp; <a href="https://github.com/DKSus17/Suspect/releases/download/v2.3.0/SHA256SUMS.txt">SHA-256</a></p>
 
 <p align="center">
   <a href="https://fluxer.gg/yH120KAu"><img src="docs/buttons/fluxer.svg" alt="Fluxer"></a><br>
@@ -32,14 +32,14 @@ VIctory Suspect is an engine and a launcher for Windows that run your own copy o
 
 ## Get started
 
-1. Download the [launcher](https://github.com/DKSus17/Suspect/releases/download/v2.2.1/VIctory-Suspect-Launcher.exe) and open it. It is not signed, so Windows may show a warning. You can [check the file](docs/INSTALLATION.md#choose-your-download) first.
+1. Download the [launcher](https://github.com/DKSus17/Suspect/releases/download/v2.3.0/VIctory-Suspect-Launcher.exe) and open it. It is not signed, so Windows may show a warning. You can [check the file](docs/INSTALLATION.md#choose-your-download) first.
 2. Choose **Settings → Game folder** and select the folder that has `game_scarlett_master.exe`.
-3. Choose **Library → Versions → Download engine**. Check that 2.2.1 says **In use**.
+3. Choose **Library → Versions → Download engine**. Check that 2.3.0 says **In use**.
 4. Review your profile in **Graphics** and press **Play**. The first launch prepares the shaders and can take **30 minutes or more**.
 
-**Upgrading from v1.2.0 or newer?** Update the launcher first. After it restarts, open **Library → Versions**, install the engine and check that **v2.2.1** says **In use**. Update both: the fixes for saved games are split between them. Your saves and settings stay, and so does the earlier engine if you want to go back.
+**Upgrading from v1.2.0 or newer?** Update the launcher first. After it restarts, open **Library → Versions**, install the engine and check that **v2.3.0** says **In use**. Update both. Your saves and settings stay, and so does the earlier engine if you want to go back.
 
-**Installing by hand?** Put the [engine ZIP](https://github.com/DKSus17/Suspect/releases/download/v2.2.1/VIctory-Suspect-Engine-2.2.1.zip) next to the launcher without extracting it, and choose **Add local ZIP** in **Versions**.
+**Installing by hand?** Put the [engine ZIP](https://github.com/DKSus17/Suspect/releases/download/v2.3.0/VIctory-Suspect-Engine-2.3.0.zip) next to the launcher without extracting it, and choose **Add local ZIP** in **Versions**.
 
 [Installation guide](docs/INSTALLATION.md) · [Troubleshooting](docs/TROUBLESHOOTING.md) · [Linux (experimental)](launcher/linux/README.md)
 
@@ -56,25 +56,20 @@ DLSS, Ray Reconstruction, Frame Generation, Reflex and Streamline come with the 
 
 DLSS 5 stays off until you turn it on in **F10 → NVIDIA and upscaling**. The openNR build is not NVIDIA's. If you already have it on the PC, the launcher finds it by itself and puts it in place, and you can also drop it on the window. [More about each card](docs/COMPATIBILITY.md)
 
-## What's new in 2.2.1
+## What's new in 2.3.0
 
-2.2.0 was not published on GitHub, and this version takes its place. This is what changes since 2.1.0. What has a ✔ we have seen in the game, on an RTX 3070 with 8 GB. The rest still has to be seen in play.
+- **Broken lighting on processors with 8 cores or more** — The engine records the lighting in several parts at the same time, and they could write over each other's data. Each one now has its own.
+- **Frame generation on RTX 40 and 50** — NVIDIA's frame generation got the motion in the wrong unit, and what moves fast left a trail. We have no RTX 40 or 50: tell us how it looks.
+- **3x and 4x on RTX 20 and 30** — They still need an external MFG Unlocker. The engine now keeps the multiplier you ask for when it can, and goes down one step at a time when it cannot.
+- **Import from another launcher** — In **Settings**, bring your options and keys from VODKA, Tequila, larp-more-better, VIctory Bogdy, Coroq or Kelvaroq. You see every change first and you can undo it.
+- **Borderless on ultrawide screens** — A 16:9 picture on a 21:9 or 32:9 screen is no longer blurry.
+- **Crashes** — Fixes for the title screen and for the parachute part of a mission.
+- **Shaders** — The progress bar and the time left go by the work that is left. A start that stands still for 240 seconds goes on.
+- **DLSS 5** — Lamps and signs keep their brightness at night.
+- **Shift five times** — Windows no longer opens its Sticky Keys question over the game.
+- **Intel 13th and 14th generation** — The launcher warns you if your processor does not have the microcode that corrects its instability.
 
-- **Saved games** — If another program, such as an antivirus, has the save open just as the game saves, the engine tries again for up to a second. Before, that save was lost.
-- **Best picture** ✔ — A new preset in F10 → **Display** → **Graphics Preset**. It sets the best picture that fits in your card's memory. It costs frame rate: on our RTX 3070 at 1080p, from 25–30 to about 20.
-- **Shadows of street lights and lamps** ✔ — At night, hedges and plants cast their shadow. Best picture turns them on.
-- **Drop to 2 FPS** ✔ — Fixed. It happened on 8 GB cards when you changed the upscaling or the resolution while playing.
-- **NVIDIA's files, included** — DLSS, Reflex and the DLSS 5 model for RTX 50 come with the engine.
-- **DLSS 5 style** — If DLSS 5 looks too strong, try **Standard**.
-- **Ray Reconstruction** — It gets more data about water, wet ground and cars. Reflections should look sharper and steadier as you move.
-- **Light, shadows, trees and hair** — Changes to stop dark trails, dots in shadows, blocks that flash in glass, trees that vanish for an instant and hair that changes colour.
-- **Mod menu and antivirus** — If the antivirus takes the mod menu away, the launcher tells you, and the game starts without it.
-- **Memory and loading** — Changes for less stutter on 8 GB cards. Textures should appear sooner when you drive.
-- **Minigames** — The mouse moves the right stick by itself, without holding Alt. If a minigame does not work, hold Alt.
-- **Crashes** — The engine catches four known faults that closed the game.
-- **Screen** — You can choose 3840×1080. With Windows scaling above 100%, the game uses your screen's real pixels. Ultrawide screens show loading pictures whole.
-
-If you used the **High-End PC** preset, choose it again. Once is enough. [Everything that is new](docs/v2.2.1/release/notes.md)
+You keep your shaders, your saves and your settings. [Everything that is new](docs/v2.3.0/release/notes.md)
 
 ### Known issues
 
@@ -83,9 +78,9 @@ If you used the **High-End PC** preset, choose it again. Once is enough. [Everyt
 - We can only try Best picture with 8 GB. If your card has more, tell us how it runs.
 - We do not know if every minigame can be finished with keyboard and mouse.
 - Beer RR stays off on 8 and 10 GB cards.
-- Nobody has tried 2.2.1 on Linux yet.
+- Nobody has tried 2.3.0 on Linux yet.
 
-[Everything that is not confirmed](docs/v2.2.1/release/notes.md#not-confirmed) · [Tell us what you see](https://github.com/DKSus17/Suspect/issues/new?template=01-bug-report.yml)
+[Everything that is not confirmed](docs/v2.3.0/release/notes.md#not-confirmed) · [Tell us what you see](https://github.com/DKSus17/Suspect/issues/new?template=01-bug-report.yml)
 
 ## Features
 
@@ -146,7 +141,7 @@ If you used the **High-End PC** preset, choose it again. Once is enough. [Everyt
 
 ## Performance
 
-These are earlier measurements. We have not repeated them with 2.2.1, and results vary from one PC to another.
+These are earlier measurements. We have not repeated them with 2.3.0, and results vary from one PC to another.
 
 In v1.2.0, **SUSPECT recorded the highest real frame rate**, 2.43% ahead of VODKA and 15.49% ahead of LMB. LMB had the smallest swings in frame time.
 
@@ -162,6 +157,7 @@ In v1.2.0, **SUSPECT recorded the highest real frame rate**, 2.43% ahead of VODK
 
 | Version | Release notes and downloads | Source |
 | --- | --- | --- |
+| **v2.3.0** | [Frame generation, broken lighting and settings from other launchers](https://github.com/DKSus17/Suspect/releases/tag/v2.3.0) | [Browse v2.3.0](https://github.com/DKSus17/Suspect/tree/v2.3.0) |
 | **v2.2.1** | [Best picture, reflections and fixes for saving](https://github.com/DKSus17/Suspect/releases/tag/v2.2.1) | [Browse v2.2.1](https://github.com/DKSus17/Suspect/tree/v2.2.1) |
 | **v2.1.0** | [Automatic adjustment, settings codes and saved games](https://github.com/DKSus17/Suspect/releases/tag/v2.1.0) | [Browse v2.1.0](https://github.com/DKSus17/Suspect/tree/v2.1.0) |
 | **v2.0.1** | [Streamline, HDR and ultrawide](https://github.com/DKSus17/Suspect/releases/tag/v2.0.1) | [Browse v2.0.1](https://github.com/DKSus17/Suspect/tree/v2.0.1) |
@@ -216,7 +212,7 @@ This version has work and ideas of other free projects. Thank you to everybody i
 - **RenoDX and openNR, by clshortfuse, and VI-Ultrawide, by outcome** (MIT) — The HDR method, the DLSS 5 build for RTX 20, 30 and 40 (not included) and the loading pictures on wide screens.
 - **[klizas](https://github.com/klizas)** — The Linux launcher, its fixes under Proton and its checks on GitHub, in [pull requests to this project](https://github.com/DKSus17/Suspect/pulls?q=is%3Apr+author%3Aklizas+is%3Amerged).
 
-GPL-3.0-or-later · Engine based on larp-more-better v0.8.1, with later fixes of it and of VODKA · VISE 0.9.5 by letilav0 (MIT). [Credits and licenses](https://github.com/DKSus17/Suspect/releases/download/v2.2.1/VIctory-Suspect-v2.2.1-licenses.zip) · [Source](https://github.com/DKSus17/Suspect/releases/download/v2.2.1/VIctory-Suspect-v2.2.1-source.zip)
+GPL-3.0-or-later · Engine based on larp-more-better v0.8.1, with later fixes of it and of VODKA · VISE 0.9.5 by letilav0 (MIT). [Credits and licenses](https://github.com/DKSus17/Suspect/releases/download/v2.3.0/VIctory-Suspect-v2.3.0-licenses.zip) · [Source](https://github.com/DKSus17/Suspect/releases/download/v2.3.0/VIctory-Suspect-v2.3.0-source.zip)
 
 [License](LICENSE) · [Engine notices](engine/NOTICE.md) · [Launcher notices](launcher/NOTICE.md)
 

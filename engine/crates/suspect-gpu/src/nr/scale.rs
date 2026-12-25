@@ -20,6 +20,8 @@ use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_FORMAT_R16G16B16A
 
 /// The most a pixel's light is raised by the model's change: a highlight in a part it brightened as a whole.
 const MOST: f32 = 2.0;
+/// The least of each channel of a light the model's change leaves, as a part (`keep_lights` of the two shaders).
+const LEAST_KEPT: f32 = 0.95;
 /// The display's picture for the model and its answer: sRGB codes from 0 to 1 in half floats, as NVIDIA's RTX Remix
 /// gives and takes them. In 8 bits a step of the answer is up to 3 % of the light, which shows as bands in a glow.
 const DISPLAY: DXGI_FORMAT = DXGI_FORMAT_R16G16B16A16_FLOAT;
@@ -33,6 +35,23 @@ const GIVEN_REST: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
 static ASKED: AtomicU32 = AtomicU32::new(1.0f32.to_bits());
 /// The smaller pictures could not be made: full size for the rest of the run.
 static BROKEN: AtomicBool = AtomicBool::new(false);
+
+/// What the shaders keep of a light the model darkens, here and in [`super::present`]; 0 keeps nothing of it
+/// (`SUSPECT_DLSS_NR_LIGHTS=0`, read once).
+pub(super) fn lights() -> f32 {
+    static KEPT: OnceLock<f32> = OnceLock::new();
+    *KEPT.get_or_init(|| {
+        let kept = lights_kept(std::env::var("SUSPECT_DLSS_NR_LIGHTS").ok().as_deref());
+        tracing::info!(kept, "DLSS 5 neural rendering: the least of a light that is left when its model darkens one (SUSPECT_DLSS_NR_LIGHTS)");
+        kept
+    })
+}
+
+/// On unless it is switched off.
+fn lights_kept(value: Option<&str>) -> f32 {
+    let off = value.is_some_and(|v| ["0", "off", "false", "no"].iter().any(|no| v.trim().eq_ignore_ascii_case(no)));
+    if off { 0.0 } else { LEAST_KEPT }
+}
 
 /// The working size from now on, each side as a part of the picture's; `None`: all of it. The nearest one offered.
 pub fn ask(scale: Option<f64>) {
@@ -192,6 +211,7 @@ struct Constants {
     most: f32,
     display: u32,
     reset: u32,
+    lights: f32,
 }
 
 const CONSTANTS: u32 = (size_of::<Constants>() / 4) as u32;
@@ -369,7 +389,7 @@ impl Passes {
     /// As [`Kit::dispatch`]; the model's pictures at rest, where they are left.
     pub(super) unsafe fn down(&self, device: &ID3D12Device, list: &ID3D12GraphicsCommandList, picture: &ID3D12Resource, full: [u32; 2], small: &Small, reset: bool) {
         let display = u32::from(small.light.is_some());
-        let constants = Constants { lay: 0, full, work: small.size, most: MOST, display, reset: u32::from(reset) };
+        let constants = Constants { lay: 0, full, work: small.size, most: MOST, display, reset: u32::from(reset), lights: 0.0 };
         let write = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
         let picture = Some((picture, small.picture));
         // SAFETY: the caller's.
@@ -390,8 +410,18 @@ impl Passes {
     /// # Safety
     /// As [`Self::down`]; `out` in the unordered access state and not `picture`.
     pub(super) unsafe fn lay(&self, device: &ID3D12Device, list: &ID3D12GraphicsCommandList, picture: &ID3D12Resource, out: &ID3D12Resource, full: [u32; 2], small: &Small) {
+        // SAFETY: the caller's.
+        unsafe { self.lay_keeping(device, list, picture, out, full, small, lights()) };
+    }
+
+    /// [`Self::lay`] with `lights` of a light kept.
+    ///
+    /// # Safety
+    /// As there.
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn lay_keeping(&self, device: &ID3D12Device, list: &ID3D12GraphicsCommandList, picture: &ID3D12Resource, out: &ID3D12Resource, full: [u32; 2], small: &Small, lights: f32) {
         let display = u32::from(small.light.is_some());
-        let constants = Constants { lay: 1, full, work: small.size, most: MOST, display, reset: 0 };
+        let constants = Constants { lay: 1, full, work: small.size, most: MOST, display, reset: 0, lights };
         let read = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
         let reads = [Some((picture, small.picture)), Some((&small.shown, small.inside)), Some((&small.given, small.inside)), small.gain()];
         // SAFETY: the caller's.
@@ -423,6 +453,16 @@ pub(super) fn groups(size: [u32; 2]) -> [u32; 2] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_lights_are_kept_unless_it_is_switched_off() {
+        for on in [None, Some(""), Some("1"), Some("on"), Some("yes")] {
+            assert_eq!(lights_kept(on), LEAST_KEPT, "{on:?}");
+        }
+        for off in ["0", " off ", "FALSE", "no"] {
+            assert_eq!(lights_kept(Some(off)), 0.0, "{off}");
+        }
+    }
 
     #[test]
     fn the_working_size_is_even_and_never_tiny() {
@@ -530,6 +570,8 @@ mod tests {
             device: ID3D12Device,
             queue: ID3D12CommandQueue,
             passes: Passes,
+            /// What "lay" keeps of a light.
+            lights: f32,
         }
 
         impl Bench {
@@ -553,7 +595,7 @@ mod tests {
                 };
                 let device = device.unwrap();
                 let passes = Passes::new(&device).expect("the passes");
-                Bench { device, queue, passes }
+                Bench { device, queue, passes, lights: LEAST_KEPT }
             }
 
             fn run(&self, record: &dyn Fn(&ID3D12GraphicsCommandList)) {
@@ -654,7 +696,7 @@ mod tests {
                 let shown = self.read(&small.shown, SHOWN_REST);
                 self.fill(&small.given, GIVEN_REST, &|x, y| model(shown[(y * small.size[0] + x) as usize]));
                 let out = texture(&self.device, size, format, D3D12_RESOURCE_STATE_UNORDERED_ACCESS).unwrap();
-                self.run(&|list| unsafe { self.passes.lay(&self.device, list, &picture, &out, size, &small) });
+                self.run(&|list| unsafe { self.passes.lay_keeping(&self.device, list, &picture, &out, size, &small, self.lights) });
                 Run {
                     gain: small.light.as_ref().map_or(1.0, |light| self.read(light, SHOWN_REST)[0][0]),
                     picture: self.read(&picture, SHOWN_REST),
@@ -966,7 +1008,7 @@ mod tests {
         }
 
         /// The brightest lights go back to the title's from 1 to 8 on the metered light: all of the model's change under
-        /// it, half of it midway, none above.
+        /// it, half of it midway, none above. Without the rule that keeps the lights a model darkens, which acts lower.
         #[test]
         fn a_change_fades_out_from_one_to_eight_times_white() {
             const STREET: f32 = 0.045;
@@ -977,7 +1019,8 @@ mod tests {
                 let light = light.unwrap_or(STREET);
                 [light, light, light, 1.0]
             };
-            let run = Bench::new().through([128, 64], 1.0, true, None, &pixel, &|p| p.map(|v| code(linear(v) * 0.5)));
+            let bench = Bench { lights: 0.0, ..Bench::new() };
+            let run = bench.through([128, 64], 1.0, true, None, &pixel, &|p| p.map(|v| code(linear(v) * 0.5)));
             assert!((run.gain / 4.0 - 1.0).abs() < 0.05, "{}", run.gain);
             for (at, light, all, part) in [(20, lights[0], 0.507, 1.0), (60, lights[1], 0.505, 0.5), (100, lights[2], 0.505, 0.0)] {
                 let is = run.out[30 * 128 + at + 1][0] / light;
@@ -986,7 +1029,54 @@ mod tests {
             }
         }
 
-        /// What the band above leaves: round a white lamp's core its glow takes the tint the model gave it, and no more.
+        /// Lamps, a sign and a beacon the model answers with a grey of 160 of 255 keep 95 % of each of their channels; the
+        /// street, a lit wall and what the model brightens are its own, to the bit.
+        #[test]
+        fn a_light_the_model_turns_grey_keeps_its_brightness_and_its_colour() {
+            const STREET: f32 = 0.045;
+            // On the metered light: a lamp, an orange sign, a red beacon, a brighter lamp, and a wall that is no light.
+            let small = [[1.5f32; 3], [2.0, 1.2, 0.2], [1.6, 0.1, 0.05], [3.0; 3], [0.3; 3]];
+            let of = |x: u32, y: u32| if (28..32).contains(&y) && x % 24 >= 20 { small.get(x as usize / 24) } else { None };
+            let pixel = |x: u32, y: u32| {
+                let [r, g, b] = of(x, y).map_or([STREET; 3], |light| light.map(|v| v * STREET / 0.18));
+                [r, g, b, 1.0]
+            };
+            let grey = |p: Pixel| if p[0] > 0.5 { [160.0 / 255.0, 160.0 / 255.0, 160.0 / 255.0, 1.0] } else { p.map(|v| v * 0.9) };
+            let kept = Bench::new();
+            let as_given = Bench { lights: 0.0, ..Bench::new() };
+            for scale in SCALES {
+                let [with, without] = [&kept, &as_given].map(|bench| bench.through([128, 64], scale, true, None, &pixel, &grey));
+                for i in 0..with.out.len() {
+                    for c in 0..3 {
+                        let (was, is) = (with.picture[i][c], with.out[i][c]);
+                        let given = without.out[i][c];
+                        let between = is >= given.min(was) * 0.999 && is <= given.max(was) * 1.001;
+                        assert!(between, "{scale}: pixel {i}, channel {c}: {is} is not between the model's {given} and {was}");
+                        match of(i as u32 % 128, i as u32 / 128) {
+                            Some(light) if light[0] > 1.4 => assert!(is >= was * 0.94, "{scale}: channel {c} of {light:?}: {is} of {was}"),
+                            _ => assert_eq!(is, without.out[i][c], "{scale}: pixel {i} is the model's"),
+                        }
+                    }
+                }
+                if scale == 1.0 {
+                    let lamp = 30 * 128 + 21;
+                    assert!(without.out[lamp][0] < with.picture[lamp][0] * 0.7, "without it the lamp is dimmed: {:?}", without.out[lamp]);
+                }
+            }
+            let brighter = |p: Pixel| p.map(|v| code(linear(v) * 1.3));
+            let [with, without] = [&kept, &as_given].map(|bench| bench.through([128, 64], 1.0, true, None, &pixel, &brighter).out);
+            assert!(with == without, "what the model brightens is its own");
+        }
+
+        #[test]
+        fn a_raw_picture_has_no_level_to_know_a_light_by() {
+            let half = |p: Pixel| p.map(|v| v * 0.5);
+            let [with, without] = [LEAST_KEPT, 0.0].map(|lights| Bench { lights, ..Bench::new() }.through([128, 64], 0.5, false, None, &lamps, &half).out);
+            assert!(with == without);
+        }
+
+        /// What the band above leaves: round a white lamp's core its glow takes the tint the model gave it, and no more;
+        /// next to none of it with the lights kept.
         #[test]
         fn a_lamps_glow_takes_no_more_tint_than_the_model_gave_it() {
             let lamp = |x: u32, y: u32| {
@@ -995,18 +1085,22 @@ mod tests {
                 [light, light, light, 1.0]
             };
             let paints = |p: Pixel| if p[0] > 0.9 { [p[0] * 0.55, p[1] * 0.6, p[2], 1.0] } else { p };
-            let run = Bench::new().through([128, 64], 1.0, true, None, &lamp, &paints);
             let least = linear(0.55 * 0.9) / linear(0.9);
-            let mut tinted = 0;
-            for (was, is) in run.picture.iter().zip(&run.out) {
-                assert!(is[0] / is[2] > least * 0.9, "{is:?} of {was:?}");
-                assert!(is[2] <= was[2] * 1.002, "no light is added: {is:?} of {was:?}");
-                if was[0] * run.gain > 8.0 {
-                    assert!((is[0] / is[2] - 1.0).abs() < 1e-3, "the core stays white: {is:?}");
+            let [ring, kept] = [0.0, LEAST_KEPT].map(|lights| {
+                let run = Bench { lights, ..Bench::new() }.through([128, 64], 1.0, true, None, &lamp, &paints);
+                let mut tinted = 0;
+                for (was, is) in run.picture.iter().zip(&run.out) {
+                    assert!(is[0] / is[2] > least * 0.9, "{is:?} of {was:?}");
+                    assert!(is[2] <= was[2] * 1.002, "no light is added: {is:?} of {was:?}");
+                    if was[0] * run.gain > 8.0 {
+                        assert!((is[0] / is[2] - 1.0).abs() < 1e-3, "the core stays white: {is:?}");
+                    }
+                    tinted += u32::from(is[0] / is[2] < 0.8);
                 }
-                tinted += u32::from(is[0] / is[2] < 0.8);
-            }
-            assert!(tinted > 0, "with this model there is a ring; without one the comment in the shader is out of date");
+                tinted
+            });
+            assert!(ring > 0, "with this model there is a ring; without one the comment in the shader is out of date");
+            assert_eq!(kept, 0, "of {ring} pixels without the rule");
         }
 
         /// The meter's rule again, for a picture of 64 x 64: each of its points is a pixel.

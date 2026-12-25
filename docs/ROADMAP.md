@@ -4,7 +4,7 @@
 
 # What still has to be tested
 
-We test on an RTX 3070 with 8 GB. These are open questions that you can help with. For 2.2.1, see also [what is not confirmed](v2.2.1/release/notes.md#not-confirmed) and the [test results](../TEST_RESULTS.md).
+We test on an RTX 3070 with 8 GB. These are open questions that you can help with. For 2.3.0, see also [what is not confirmed](v2.3.0/release/notes.md#not-confirmed) and the [test results](../TEST_RESULTS.md).
 
 | Area | Current evidence | What to record next |
 | --- | --- | --- |

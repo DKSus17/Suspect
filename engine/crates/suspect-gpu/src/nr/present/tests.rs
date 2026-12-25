@@ -88,6 +88,21 @@ mod sums {
         v.map(|v| srgb(v / pressed))
     }
 
+    fn smooth(part: f64) -> f64 {
+        let part = part.clamp(0.0, 1.0);
+        part * part * (3.0 - 2.0 * part)
+    }
+
+    /// `to`, with 95 % of each channel of a light left: one from a code of 0.6 on, whole from 0.9.
+    fn kept(before: Light, to: Light, hdr10: bool) -> Light {
+        let most = before.into_iter().fold(0.0, f64::max);
+        let level = srgb(if hdr10 { most / (most * most + 1.0).sqrt() } else { most });
+        let least = before.map(|v| v * 0.95 * smooth((level - 0.6) / 0.3));
+        let part = |c: usize| if to[c] < least[c] { (least[c] - to[c]) / (before[c] - to[c]).max(1e-6) } else { 0.0 };
+        let part = part(0).max(part(1)).max(part(2));
+        std::array::from_fn(|c| to[c] + (before[c] - to[c]) * part)
+    }
+
     /// The pixel with the model's change on it.
     pub fn laid(was: Light, shown: Light, given: Light, white: Option<f64>) -> Light {
         if given == shown {
@@ -103,8 +118,8 @@ mod sums {
                 to = to.map(|v| v * most / now);
             }
         }
-        let there = (before.into_iter().fold(0.0, f64::max) / BLACK).min(1.0);
-        let there = there * there * (3.0 - 2.0 * there);
+        let to = kept(before, to.map(|v| v.max(0.0)), white.is_some());
+        let there = smooth(before.into_iter().fold(0.0, f64::max) / BLACK);
         let to = std::array::from_fn(|c| from[c] + (to[c].max(0.0) + from[c].min(0.0) - from[c]) * there);
         // The published matrices undo each other to six digits, which on a dark channel of a strong colour is some codes
         // of PQ: only the difference counts.
@@ -355,6 +370,11 @@ fn upscaled_by(upscaler: u32) {
 
 /// `test` in a process of its own on the software device, with neural rendering on over the finished picture.
 fn on_warp(name: &str, test: impl FnOnce(&'static Host)) {
+    on_warp_with_lights(name, None, test);
+}
+
+/// [`on_warp`] with this `SUSPECT_DLSS_NR_LIGHTS`.
+fn on_warp_with_lights(name: &str, lights: Option<&str>, test: impl FnOnce(&'static Host)) {
     let folder = std::env::temp_dir().join(format!("suspect-nr-present-{}", name.rsplit("::").next().unwrap()));
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(folder.join(DLL_NAME), b"stub").unwrap();
@@ -365,6 +385,7 @@ fn on_warp(name: &str, test: impl FnOnce(&'static Host)) {
         ("SUSPECT_DLSS_NR_ROUTE", None),
         ("SUSPECT_DLSS_NR_PATH", None),
         ("SUSPECT_DLSS_NR_DIR", folder.to_str()),
+        ("SUSPECT_DLSS_NR_LIGHTS", lights),
         // A PC short of memory would only wait.
         ("SUSPECT_DLSS_NR_COMMIT_MB", Some("0")),
         ("SUSPECT_HDR", Some("1")),
@@ -589,6 +610,53 @@ fn the_models_picture_and_its_change_are_right_in_sdr_and_hdr10() {
             let of = |nits_of: f64| sums::shown([crate::hdr::pq_encode(nits_of); 3], Some(nits))[0];
             assert!((of(nits) - 0.858).abs() < 0.002 && of(4000.0) < 1.0 && of(4000.0) > of(1000.0), "{nits}");
         }
+    });
+}
+
+/// Every grey of an SDR picture answered with 160 of 255, and lights of HDR10 answered with 90: what is shown, and the
+/// nits.
+fn answered_with_a_grey(host: &'static Host) -> (Vec<u32>, Vec<f64>) {
+    crate::hdr::set_active(false);
+    answer(Answer::Even(160.0 / 255.0));
+    let greys = Stage::new(host, [256, 64], SDR);
+    greys.show(&|x, _| [x, x, x, 255]);
+    let laid = greys.paint(1, false).unwrap_or_else(|| panic!("SDR: {}", status()));
+    let shown = read(host, &laid.texture, D3D12_RESOURCE_STATE_COMMON)[..256].iter().map(|p| p[0]).collect();
+    crate::hdr::set_active(true);
+    crate::tonemap::set(crate::tonemap::Field::GameNits, 200.0);
+    answer(Answer::Even(90.0 / 255.0));
+    let lights = Stage::new(host, [256, 64], TEN);
+    let nits = |x: u32| [1000.0, 400.0, 20.0, 2.0][x as usize / 64];
+    lights.show(&|x, _| {
+        let code = (crate::hdr::pq_encode(nits(x)) * 1023.0).round() as u32;
+        [code, code, code, 3]
+    });
+    let laid = lights.paint(2, false).unwrap_or_else(|| panic!("HDR10: {}", status()));
+    let out = read(host, &laid.texture, D3D12_RESOURCE_STATE_COMMON);
+    (shown, [32, 96, 160, 224].map(|x| sums::nits(f64::from(out[x][1]) / 1023.0)).to_vec())
+}
+
+#[test]
+fn a_light_the_model_turns_grey_keeps_its_brightness() {
+    on_warp(concat!(module_path!(), "::a_light_the_model_turns_grey_keeps_its_brightness"), |host| {
+        let (shown, nits) = answered_with_a_grey(host);
+        assert!((248..=250).contains(&shown[255]), "255 answered with 160 is shown as {}", shown[255]);
+        for (was, is) in shown.iter().enumerate().skip(8) {
+            // Up to 0.6 of white, and where the model does not darken, the answer is shown as it is.
+            assert!(*is >= 159 && (was > 160 || is.abs_diff(160) <= 1), "{was} is shown as {is}");
+            assert!(is.abs_diff(shown[was - 1]) <= 6, "no edge between {} and {was}", was - 1);
+        }
+        assert!(nits[0] > 920.0 && nits[1] > 365.0, "{nits:?}");
+        assert!(nits[2] < 45.0 && nits[3] < 25.0, "the rest keeps the answer, {nits:?}");
+    });
+}
+
+#[test]
+fn a_light_the_model_turns_grey_is_shown_grey_when_the_rule_is_off() {
+    on_warp_with_lights(concat!(module_path!(), "::a_light_the_model_turns_grey_is_shown_grey_when_the_rule_is_off"), Some("0"), |host| {
+        let (shown, nits) = answered_with_a_grey(host);
+        assert!(shown[8..].iter().all(|is| is.abs_diff(160) <= 1), "{shown:?}");
+        assert!(nits[0] < 250.0, "{nits:?}");
     });
 }
 

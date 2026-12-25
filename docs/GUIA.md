@@ -2,7 +2,7 @@
 
 [Inicio](../LEEME.md)  ·  [Guías en inglés](README.md)  ·  [Descargas](https://github.com/DKSus17/Suspect/releases)
 
-# Guía de VIctory Suspect 2.2.1
+# Guía de VIctory Suspect 2.3.0
 
 [Descarga](#descarga) · [Instalación](#instalación) · [Actualizar](#actualizar) · [Gráficos](#gráficos) · [Controles](#menús-y-controles) · [Discord](#privacidad-en-discord) · [Preguntas](#preguntas-frecuentes) · [Problemas](#si-tienes-problemas) · [English](INSTALLATION.md)
 
@@ -10,11 +10,11 @@
 
 Necesitas Windows 10 u 11 de 64 bits, una NVIDIA GTX 16, RTX 20 o posterior, unos 10 GB libres para la caché y tu propia copia del juego, versión 1.0.2.1. No se incluye ningún archivo del juego.
 
-| Archivo de la [v2.2.1](https://github.com/DKSus17/Suspect/releases/tag/v2.2.1) | Para qué sirve |
+| Archivo de la [v2.3.0](https://github.com/DKSus17/Suspect/releases/tag/v2.3.0) | Para qué sirve |
 | --- | --- |
-| [VIctory-Suspect-Launcher.exe](https://github.com/DKSus17/Suspect/releases/download/v2.2.1/VIctory-Suspect-Launcher.exe) | Empieza por aquí. El launcher descarga el motor por ti. |
-| [VIctory-Suspect-Engine-2.2.1.zip](https://github.com/DKSus17/Suspect/releases/download/v2.2.1/VIctory-Suspect-Engine-2.2.1.zip) | Solo si quieres instalar el motor a mano. Pesa unos 371 MB (389 millones de bytes). No lo extraigas. |
-| [SHA256SUMS.txt](https://github.com/DKSus17/Suspect/releases/download/v2.2.1/SHA256SUMS.txt) | Para comprobar que una descarga es el archivo publicado. |
+| [VIctory-Suspect-Launcher.exe](https://github.com/DKSus17/Suspect/releases/download/v2.3.0/VIctory-Suspect-Launcher.exe) | Empieza por aquí. El launcher descarga el motor por ti. |
+| [VIctory-Suspect-Engine-2.3.0.zip](https://github.com/DKSus17/Suspect/releases/download/v2.3.0/VIctory-Suspect-Engine-2.3.0.zip) | Solo si quieres instalar el motor a mano. Pesa unos 371 MB (389 millones de bytes). No lo extraigas. |
+| [SHA256SUMS.txt](https://github.com/DKSus17/Suspect/releases/download/v2.3.0/SHA256SUMS.txt) | Para comprobar que una descarga es el archivo publicado. |
 
 > [!IMPORTANT]
 > Los ejecutables no están firmados, así que Windows puede mostrar un aviso. Para comprobar una descarga, ejecuta esto en PowerShell desde su carpeta y compara el resultado entero con la línea del mismo archivo en la lista. Si no coinciden, no lo abras.
@@ -26,7 +26,7 @@ Get-FileHash -Algorithm SHA256 -LiteralPath .\VIctory-Suspect-Launcher.exe
 ## Instalación
 
 1. Abre `VIctory-Suspect-Launcher.exe`. En **Ajustes → Carpeta del juego**, elige la carpeta que contiene `game_scarlett_master.exe`.
-2. En **Biblioteca → Versiones**, pulsa **Descargar motor**. Para instalarlo a mano, pulsa **Añadir ZIP local** y elige `VIctory-Suspect-Engine-2.2.1.zip` sin extraerlo. Comprueba que la 2.2.1 pone **En uso**.
+2. En **Biblioteca → Versiones**, pulsa **Descargar motor**. Para instalarlo a mano, pulsa **Añadir ZIP local** y elige `VIctory-Suspect-Engine-2.3.0.zip` sin extraerlo. Comprueba que la 2.3.0 pone **En uso**.
 3. En **Gráficos → Ajustes avanzados**, aplica el **Punto de partida** de tu tarjeta.
 4. Recomendado: en **Herramientas → Windows y PC → Perfil del driver**, pulsa **Configurar el perfil**. Sin él, el juego puede cerrarse solo. Cambia un único valor del driver, solo para `victory-suspect.exe`, y Windows pide permiso de administrador.
 5. Pulsa **Jugar**. El primer arranque prepara los shaders y puede tardar 30 minutos o más. No lo cierres: el juego se abre solo cuando están listos.
@@ -37,9 +37,9 @@ En el juego, pulsa **F10** para ver qué ajustes están funcionando de verdad.
 
 Antes de nada, haz una copia en **Biblioteca → Partidas → Hacer una copia**.
 
-**Desde la 1.2.0 o una posterior.** Actualiza primero el launcher. Tras el reinicio, abre **Biblioteca → Versiones**, instala el motor y comprueba que la **v2.2.1** pone **En uso**. Actualiza los dos: los arreglos de las partidas están repartidos entre ellos.
+**Desde la 1.2.0 o una posterior.** Actualiza primero el launcher. Tras el reinicio, abre **Biblioteca → Versiones**, instala el motor y comprueba que la **v2.3.0** pone **En uso**. Actualiza los dos.
 
-**Desde una anterior.** Cierra el launcher, sustituye `VIctory-Suspect-Launcher.exe` por el [nuevo](https://github.com/DKSus17/Suspect/releases/download/v2.2.1/VIctory-Suspect-Launcher.exe) e instala el motor en **Biblioteca → Versiones**.
+**Desde una anterior.** Cierra el launcher, sustituye `VIctory-Suspect-Launcher.exe` por el [nuevo](https://github.com/DKSus17/Suspect/releases/download/v2.3.0/VIctory-Suspect-Launcher.exe) e instala el motor en **Biblioteca → Versiones**.
 
 - Conserva tu carpeta de AppData. Tiene tus partidas, tus ajustes y tus shaders.
 - Si vienes de la 1.x, revisa tus teclas en F10. El launcher puede [recuperar las que tenías](#cómo-recupero-mis-teclas-de-la-1x).
@@ -87,6 +87,7 @@ Necesita Discord abierto en el PC, con la actividad compartida, y PowerShell 7 c
 
 - [¿Qué motor estoy usando?](#qué-motor-estoy-usando)
 - [¿Pierdo mis partidas al actualizar?](#pierdo-mis-partidas-al-actualizar)
+- [¿Puedo traer mis ajustes de otro launcher?](#puedo-traer-mis-ajustes-de-otro-launcher)
 - [¿Puedo arrancar desde Steam o desde el escritorio?](#puedo-arrancar-desde-steam-o-desde-el-escritorio)
 - [¿Por qué tarda la primera carga?](#por-qué-tarda-la-primera-carga)
 - [¿Por qué se preparan los shaders otra vez?](#por-qué-se-preparan-los-shaders-otra-vez)
@@ -114,6 +115,30 @@ Abre **Biblioteca → Versiones → Motores instalados**. La fila que pone **En 
 ### ¿Pierdo mis partidas al actualizar?
 
 No, si conservas tu carpeta de datos. Además, el launcher guarda una copia de las partidas nuevas o cambiadas al terminar cada sesión. Para volver a una anterior, abre **Biblioteca → Partidas** y elige **Usar esta copia**. Antes de probar mods, pulsa ahí **Hacer una copia**.
+
+### ¿Puedo traer mis ajustes de otro launcher?
+
+Sí, desde la 2.3.0. Con un motor posterior al 2.0.0-beta en uso y el juego cerrado, abre **Ajustes → Importar de otro launcher**. Ahí salen los que encuentra en este PC. Si el tuyo es portable o tienes un archivo de otro PC, usa **Elegir carpeta** o **Elegir archivo**.
+
+| Launcher | Qué lee |
+| --- | --- |
+| **Tequila** 0.6 | Opciones de arranque, opciones de F10, teclas y el archivo que exportas con **Compartir ajustes** |
+| **VODKA** | Opciones de arranque, opciones de F10 y teclas |
+| **larp-more-better** 0.7 y 0.8 | `lmb.toml`, con todo lo que lleva |
+| **larp-more-better** 0.6 y anteriores | Sus archivos `.ini`. Elige la carpeta del launcher |
+| **VIctory Bogdy** 2.5 | Opciones de arranque, opciones de F10 y teclas |
+| **Coroq** 1.5 | `graphics.json`, `overlay.toml` y la carpeta del juego. Si varios juegos tienen sus propias opciones, las del último que jugaste |
+| **Kelvaroq** | Los mismos archivos que Coroq. Aún no se ha probado con uno real: si algo llega mal, dínoslo |
+
+Ves cada cambio antes de hacerlo: lo que se trae, lo que se queda como está porque tu tarjeta no puede usarlo y lo que no tiene sitio en este motor. Puedes dejar fuera **Gráficos y pantalla** o **Controles y teclas**. La carpeta del juego solo se toma si no tienes ninguna o si la activas.
+
+- Si te pregunta por el ajuste de controles del juego, míralo en los ajustes del propio juego. Esas teclas dependían de él.
+- No se traen las opciones que el otro launcher tenía por defecto. Si alguna pudo escribirla él solo, la lista te lo dice.
+- No se trae el blanco del papel en HDR de Tequila, Coroq y Kelvaroq: allí solo cambia la interfaz y aquí, toda la imagen.
+- La tecla de una acción nativa (cambiar de hombro, bucear, lanzamiento rápido) se queda como la tienes aquí si la que usabas ya tiene otro uso en este motor. Elige otra en **Controles**.
+- De Coroq y Kelvaroq, las teclas que cambiaste a pie vienen con el resto de esa distribución. Las de vehículos, aeronaves y menús no, y tampoco un límite de FPS usado con generación de frames: allí cuenta los frames que se ven y aquí, los que hace el juego.
+- Tampoco se traen variables de entorno, cuentas, partidas, complementos que allí se activan solos, mods ni shaders.
+- Los archivos del otro launcher solo se leen. Antes se guarda una copia de tus ajustes, y **Deshacer** revierte la importación. La carpeta del juego va aparte: cámbiala en **Ajustes → Carpeta del juego**.
 
 ### ¿Puedo arrancar desde Steam o desde el escritorio?
 
@@ -151,7 +176,7 @@ Cierra los menús y pulsa **F7** una vez. SUSPECT tiene su propia primera person
 
 ### ¿Por qué se ven luces quemadas o de varios colores con DLSS 5?
 
-Prueba primero **Estándar** en la opción nueva **Estilo de Neural Rendering**. Si no basta, desactiva solo **F10 → NVIDIA y escalado → DLSS 5 Neural Rendering (exp.)**, reinicia y mira las mismas luces. En la 2.0.1, [un jugador con una RTX 5070](https://github.com/DKSus17/Suspect/issues/25) recuperó así los colores normales, con Beer RR activo. No sabemos si la 2.2.1 lo arregla: cuéntanoslo, por favor.
+Prueba primero **Estándar** en la opción nueva **Estilo de Neural Rendering**. Si no basta, desactiva solo **F10 → NVIDIA y escalado → DLSS 5 Neural Rendering (exp.)**, reinicia y mira las mismas luces. En la 2.0.1, [un jugador con una RTX 5070](https://github.com/DKSus17/Suspect/issues/25) recuperó así los colores normales, con Beer RR activo. No sabemos si la 2.3.0 lo arregla: cuéntanoslo, por favor.
 
 ### ¿Ayuda desactivar la generación de fotogramas si hay parpadeos?
 

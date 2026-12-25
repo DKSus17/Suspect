@@ -46,6 +46,9 @@
 //! The driver call that makes a heap is made with no lock held; the heap is
 //! installed under the lock afterwards, its number looked for again there
 //! ([`take`]). A heap is released after the lock is let go ([`put_back`]).
+//!
+//! **A refused heap** is asked for again after a while ([`Pool::closed`]);
+//! until then the kind's buffers are committed on their own.
 
 use std::collections::BTreeMap;
 use std::ffi::c_void;
@@ -65,6 +68,11 @@ const LOW_END: u64 = 10 << 30;
 pub(crate) const TINY_CARD: u64 = 7 << 30;
 const LOW_RAM: u64 = 16 << 30;
 const HEAP_RETRY_DELAY: Duration = Duration::from_secs(1);
+/// How long a PC heap refused for lack of memory is not asked for again: one
+/// refusal while Windows' commit was used up for a moment closed the kind
+/// for the session, each of its buffers committed on its own from then on
+/// (Coroq's `REFUSE_COOLDOWN`).
+const PC_HEAP_RETRY_DELAY: Duration = Duration::from_secs(5);
 
 pub(crate) fn low_end(dedicated: u64) -> bool {
     dedicated != 0 && dedicated < LOW_END
@@ -328,12 +336,30 @@ struct Pool {
     /// By number; `None`: released, the number free for the next heap made.
     heaps: Vec<Option<Heap>>,
     refused_at: Option<Instant>,
+    /// Whether that refusal was for lack of memory.
+    refused_oom: bool,
+}
+
+impl Pool {
+    /// Whether no heap of `kind` is asked for now: for a second after any
+    /// refusal of a card heap, or of a PC heap with `retry_pc`; else for
+    /// five seconds after a PC heap refused for lack of memory, and for good
+    /// after another error.
+    fn closed(&self, kind: Kind, retry_pc: bool, now: impl Fn() -> Instant) -> bool {
+        let Some(when) = self.refused_at else { return false };
+        let delay = match (kind.on_card() || retry_pc, self.refused_oom) {
+            (true, _) => HEAP_RETRY_DELAY,
+            (false, true) => PC_HEAP_RETRY_DELAY,
+            (false, false) => return true,
+        };
+        now().saturating_duration_since(when) < delay
+    }
 }
 
 type Pools = [Mutex<Pool>; KIND_COUNT];
 
 const fn empty_pools() -> Pools {
-    [const { Mutex::new(Pool { heaps: Vec::new(), refused_at: None }) }; KIND_COUNT]
+    [const { Mutex::new(Pool { heaps: Vec::new(), refused_at: None, refused_oom: false }) }; KIND_COUNT]
 }
 
 static POOLS: Pools = empty_pools();
@@ -504,7 +530,7 @@ fn take_with_commit_retry(
             h.empty_since = None;
             return Some(Some((h.heap.clone(), i, at)));
         }
-        if pool.refused_at.is_some_and(|when| (!kind.on_card() && !retry_pc) || now().saturating_duration_since(when) < HEAP_RETRY_DELAY) {
+        if pool.closed(kind, retry_pc, &now) {
             return Some(None);
         }
         None
@@ -519,6 +545,10 @@ fn take_with_commit_retry(
     if let Some(found) = try_existing() {
         return Ok(found);
     }
+    // A PC kind asked again after a refusal gets one plain try: the reclaim
+    // ran at the first one, and run every five seconds it would empty the
+    // card's idle textures and the caches for as long as commit stays short.
+    let asked_again = !kind.on_card() && !retry_pc && lock_pool(table, kind).refused_at.is_some();
     let desc = D3D12_HEAP_DESC {
         SizeInBytes: heap_size,
         Properties: match kind {
@@ -541,7 +571,7 @@ fn take_with_commit_retry(
     if matches!(grown, Grown::RefusedOom) {
         let mut first_refusal = true;
         let retried = crate::cardmem::commit::retry_once_with(
-            commit_give_back,
+            commit_give_back && !asked_again,
             "placed buffer heap",
             heap_size,
             |_| true,
@@ -572,12 +602,14 @@ fn take_with_commit_retry(
     let (heap, ledgered) = match grown {
         Grown::Made(heap, ledgered) => (heap, ledgered),
         Grown::Denied => return Err(Denied),
-        Grown::Refused | Grown::RefusedOom => {
+        refused @ (Grown::Refused | Grown::RefusedOom) => {
+            let oom = matches!(refused, Grown::RefusedOom);
             let mut pool = lock_pool(table, kind);
             if pool.refused_at.is_none() {
-                tracing::warn!(?kind, "no heap for placed buffers: committing buffers of this kind");
+                tracing::warn!(?kind, out_of_memory = oom, "no heap for placed buffers: committing buffers of this kind");
             }
             pool.refused_at = Some(now());
+            pool.refused_oom = oom;
             return Ok(None);
         }
     };
@@ -587,7 +619,9 @@ fn take_with_commit_retry(
     }
     let made = Heap { heap: heap.clone(), size: heap_size, free, free_bytes: heap_size - len, empty_since: None, ledgered };
     let mut pool = lock_pool(table, kind);
-    pool.refused_at = None;
+    if pool.refused_at.take().is_some() {
+        tracing::info!(?kind, "heaps for placed buffers are made again");
+    }
     let number = match pool.heaps.iter().position(Option::is_none) {
         Some(i) => {
             pool.heaps[i] = Some(made);
@@ -1499,6 +1533,84 @@ mod lifetime_heap_tests {
             assert_eq!(calls.get(), 1, "{kind:?} cooling down");
             assert!(matches!(take_at(start + HEAP_RETRY_DELAY), Ok(None)));
             assert_eq!(calls.get(), 2, "{kind:?} retries CreateHeap");
+        }
+    }
+
+    #[test]
+    fn a_pc_heap_refused_for_lack_of_memory_is_asked_for_again_after_five_seconds() {
+        let start = Instant::now();
+        let ms = Duration::from_millis(1);
+        for (retry_pc, delay) in [(false, PC_HEAP_RETRY_DELAY), (true, HEAP_RETRY_DELAY)] {
+            let table = empty_pools();
+            for kind in PC_KINDS {
+                let calls = std::cell::Cell::new(0);
+                let take_at = |now| {
+                    let taken = take_with(&table, kind, HEAP, STEP, retry_pc, || now, |_| {
+                        calls.set(calls.get() + 1);
+                        Grown::RefusedOom
+                    });
+                    assert!(matches!(taken, Ok(None)));
+                    calls.get()
+                };
+                assert_eq!(take_at(start), 1, "{kind:?}");
+                assert_eq!(take_at(start + delay - ms), 1, "{kind:?} cooling down");
+                assert_eq!(take_at(start + delay), 2, "{kind:?} asks again");
+                assert_eq!(take_at(start + delay + delay - ms), 2, "{kind:?} cools down from its last refusal");
+                assert_eq!(take_at(start + delay + delay), 3, "{kind:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_pc_heap_asked_for_again_does_not_run_the_reclaim_again() {
+        let start = Instant::now();
+        for (retry_pc, delay) in [(false, PC_HEAP_RETRY_DELAY), (true, HEAP_RETRY_DELAY)] {
+            let table = empty_pools();
+            for kind in PC_KINDS {
+                let (mut calls, mut reclaims) = (0, 0);
+                for i in 0..5 {
+                    let taken = take_with_commit_retry(
+                        &table,
+                        kind,
+                        HEAP,
+                        STEP,
+                        retry_pc,
+                        || start + delay * i,
+                        true,
+                        || {
+                            reclaims += 1;
+                            0
+                        },
+                        |_| {
+                            calls += 1;
+                            Grown::RefusedOom
+                        },
+                    );
+                    assert!(matches!(taken, Ok(None)));
+                }
+                // A PC short of memory (`retry_pc`) keeps its own rule: a reclaim at each.
+                assert_eq!((calls, reclaims), if retry_pc { (10, 5) } else { (6, 1) }, "{kind:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_pc_heap_refused_by_another_error_stays_closed() {
+        let table = empty_pools();
+        let start = Instant::now();
+        for kind in PC_KINDS {
+            let calls = std::cell::Cell::new(0);
+            let take_at = |now, oom| {
+                let taken = take_with(&table, kind, HEAP, STEP, false, || now, |_| {
+                    calls.set(calls.get() + 1);
+                    if oom { Grown::RefusedOom } else { Grown::Refused }
+                });
+                assert!(matches!(taken, Ok(None)));
+                calls.get()
+            };
+            assert_eq!(take_at(start, true), 1);
+            assert_eq!(take_at(start + PC_HEAP_RETRY_DELAY, false), 2);
+            assert_eq!(take_at(start + Duration::from_secs(3600), false), 2, "{kind:?}");
         }
     }
 

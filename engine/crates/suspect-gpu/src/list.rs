@@ -4196,6 +4196,12 @@ pub(crate) struct ValueWait {
 }
 
 impl ValueWait {
+    /// A 64-bit wait for the value at `address` to be `reference` or above.
+    #[cfg(test)]
+    pub(crate) fn at_least(address: u64, reference: u64) -> ValueWait {
+        ValueWait { address, comparison: 7, reference, mask: None }
+    }
+
     /// Whether the memory holds what is waited for now.
     /// shortcut: the comparison codes are taken to be the comparison
     /// functions' (1 never .. 8 always, value against reference); one not

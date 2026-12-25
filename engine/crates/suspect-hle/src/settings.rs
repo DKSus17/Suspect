@@ -184,6 +184,7 @@ impl Opt {
             None if self.def.key == "taa" && suspect_gpu::dlss::external_active() && !keep_game_taa() => {
                 "default (0)".to_owned()
             }
+            None if title_mip_bias_left_out(self.def.key, None, self.title, leaves_out_title_mip_bias) => "default (0)".to_owned(),
             None => match self.title {
                 Some(v) => format!("title ({})", self.number(v)),
                 None => "title".to_owned(),
@@ -465,7 +466,67 @@ fn raw_reflections_held(key: &str, armed: bool) -> bool {
 /// that `suspect_settings_core::presets::FULL_SHADOWS_FROM` names.
 const FULL_SHADOW_SWITCHES: [&str; 2] = ["SUSPECT_RT_SUN_ABOVE_LOW", "SUSPECT_RT_LOCAL_SHADOWS_ABOVE_RETAIL"];
 
+/// The sharpness that the title's presets lay over every texture, by its key in the settings block.
+const MIP_BIAS: &str = "manual_mip_bias";
+
+/// Whether the title's own [`MIP_BIAS`] is left out. Its Series S preset asks for -1.5, over a small picture that its own
+/// upscaler enlarges. DLSS, FSR and XeSS have the bias of their input size already (`suspect_gpu::sampler`), and with both
+/// the textures shimmer in motion. The Series X preset has 0, and a value that was set by hand (`written`) stays.
+///
+/// After recompdev's Tequila (e314476), GPL-3.0-or-later.
+fn title_mip_bias_left_out(key: &str, written: Option<f64>, title: Option<f64>, left_out: impl FnOnce() -> bool) -> bool {
+    key == MIP_BIAS && written.is_none() && title.is_some_and(|bias| bias < 0.0) && left_out()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Stands for an upscaler of ours that is in use: none is in a test.
+    static UPSCALED: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// Whether an upscaler of ours is in use and `SUSPECT_TITLE_MIP_BIAS=1` does not keep the title's value.
+fn leaves_out_title_mip_bias() -> bool {
+    #[cfg(test)]
+    if let Some(upscaled) = UPSCALED.get() {
+        return upscaled;
+    }
+    static KEPT: OnceLock<bool> = OnceLock::new();
+    !*KEPT.get_or_init(|| std::env::var("SUSPECT_TITLE_MIP_BIAS").is_ok_and(|v| v.trim() == "1"))
+        && suspect_gpu::dlss::external_active()
+}
+
+/// [`leaves_out_title_mip_bias`] when the title was last given its block or asked: 2 before the first time.
+static MIP_BIAS_LEFT_OUT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(2);
+
+/// Whether an upscaler of ours came or went since the last call: chosen in F10, by the file of `SUSPECT_HOT_SWAP_FILE`,
+/// or ready only after the title's first apply.
+fn title_mip_bias_turned() -> bool {
+    let now = u8::from(leaves_out_title_mip_bias());
+    let was = MIP_BIAS_LEFT_OUT.swap(now, Ordering::Relaxed);
+    was != 2 && was != now
+}
+
+/// The upscaler was changed in play ([`title_mip_bias_turned`]): the title is given [`MIP_BIAS`] anew, 0 or its own
+/// value ([`asking`]), unless it was set by hand.
+fn mip_bias_follows_upscaler(opts: &mut [Opt]) {
+    let Some(o) = opts.iter_mut().find(|o| o.def.key == MIP_BIAS) else { return };
+    let by_hand = o.written().is_some() || boot::boot_raw_stamps().iter().any(|stamp| stamp.key == MIP_BIAS);
+    if !by_hand && o.queued.is_none() && o.title.is_some_and(|bias| bias < 0.0) {
+        o.queued = Some(None);
+        QUEUED.store(true, Ordering::Release);
+    }
+}
+
 fn floor(key: &str, written: Option<f64>, title: Option<f64>) -> Option<f64> {
+    if title_mip_bias_left_out(key, written, title, leaves_out_title_mip_bias) {
+        static SAID: std::sync::Once = std::sync::Once::new();
+        SAID.call_once(|| println!(
+            "settings       manual_mip_bias held at 0 with an upscaler of ours, which has its own (SUSPECT_TITLE_MIP_BIAS=1 keeps the title's)"
+        ));
+        // So that the 0 read back from the title's block is not taken for the title's own.
+        own_fields::give(MIP_BIAS, 0.0);
+        return Some(0.0);
+    }
     if raw_reflections_held(key, crate::rrtitle::armed()) {
         static SAID: std::sync::Once = std::sync::Once::new();
         SAID.call_once(|| println!("settings       reflection_quality held at Ultra: raw reflections run only at that level"));
@@ -2012,6 +2073,7 @@ unsafe fn apply_ours(block: *mut u8, raw: &[boot::RawStamp]) -> Option<(Option<f
     let mut ours = Vec::new();
     let mut startup_frame_rate: Option<u32> = None;
     let ext_upscaler = suspect_gpu::dlss::external_active();
+    title_mip_bias_turned();
     let keep_taa = keep_game_taa();
     let (mut reflection, mut gi) = (None, None);
     for o in &mut s.opts {
@@ -2152,6 +2214,11 @@ pub unsafe fn asking(manager: usize) {
     crate::rrtitle::probe();
     #[cfg(feature = "diagnostics")]
     count::asked();
+    if title_mip_bias_turned()
+        && let Some(s) = state().as_mut()
+    {
+        mip_bias_follows_upscaler(&mut s.opts);
+    }
     if !QUEUED.load(Ordering::Acquire) && !own_fields::changed() {
         return;
     }
@@ -2692,6 +2759,17 @@ mod tests {
         assert_eq!(super::floor("alpha_transmission", Some(3.0), Some(2.0)), Some(2.0));
         super::set_tree_quality_hook(false);
         assert_eq!(super::floor("tree_quality", Some(3.0), Some(1.0)), Some(1.0));
+    }
+
+    #[test]
+    fn only_the_titles_own_sharpness_is_left_out_and_only_under_an_upscaler_of_ours() {
+        let left_out = |key, written, title, upscaled| super::title_mip_bias_left_out(key, written, title, || upscaled);
+        assert!(left_out("manual_mip_bias", None, Some(-1.5), true), "Series S");
+        assert!(!left_out("manual_mip_bias", None, Some(-1.5), false), "the title's own upscaler");
+        assert!(!left_out("manual_mip_bias", None, Some(0.0), true), "Series X");
+        assert!(!left_out("manual_mip_bias", None, None, true), "not read yet");
+        assert!(!left_out("manual_mip_bias", Some(-1.5), Some(-1.5), true), "the player's");
+        assert!(!left_out("lod_scale", None, Some(-1.5), true));
     }
 
     /// The two variables Best picture would send are the ones that lift the two holds, and no others.

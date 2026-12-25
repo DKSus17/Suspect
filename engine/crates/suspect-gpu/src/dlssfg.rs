@@ -554,9 +554,27 @@ fn rate_policy() -> (TargetRate, u32) {
         } else {
             rate(&target).map_or(TargetRate::Fixed, TargetRate::Fps)
         };
-        let min = std::env::var("SUSPECT_FG_MIN_FPS").ok().as_deref().and_then(rate).unwrap_or(0);
-        (target, min)
+        (target, std::env::var("SUSPECT_FG_MIN_FPS").ok().as_deref().and_then(rate).unwrap_or(0))
     })
+}
+
+/// Whether `SUSPECT_FG_MIN_FPS` chooses a least: a number, 0 for none.
+/// `launch.ps1` sets `off` at every start, chosen or not.
+fn says_a_least(raw: Option<&str>) -> bool {
+    raw.is_some_and(|v| v.trim().parse::<u32>().is_ok())
+}
+
+/// The least of the title's own frames a second under a cap of the shown ones
+/// ([`crate::pacing`]). Unsaid it is the saved pacing's, and only where that
+/// caps: not with a generator that paces itself, nor with a dynamic target.
+fn least_under_the_cap() -> u32 {
+    static UNSAID: OnceLock<u32> = OnceLock::new();
+    let (target, said) = rate_policy();
+    let unsaid = *UNSAID.get_or_init(|| {
+        let said = std::env::var("SUSPECT_FG_MIN_FPS").ok();
+        if says_a_least(said.as_deref()) { 0 } else { crate::pacing::least_base_fps() }
+    });
+    if unsaid != 0 && matches!(target, TargetRate::Fixed) && !crate::xefg::on() { unsaid } else { said }
 }
 
 static DISPLAY_REVISION: AtomicU64 = AtomicU64::new(0);
@@ -581,7 +599,19 @@ impl DisplayCap {
     pub(crate) fn limit(&mut self, swap_chain: &IDXGISwapChain3, generated: u32) -> u32 {
         let (target, min) = rate_policy();
         if crate::pacing::active() {
-            return crate::pacing::policy_generated(crate::pacing::request(), crate::pacing::refresh(), generated, min);
+            let (refresh, least) = (crate::pacing::refresh(), least_under_the_cap());
+            let limited = crate::pacing::policy_generated(crate::pacing::request(), refresh, generated, least);
+            if limited < generated {
+                static SAID: AtomicBool = AtomicBool::new(false);
+                if !SAID.swap(true, Relaxed) {
+                    tracing::info!(
+                        ?refresh, minimum_game_fps = least,
+                        requested_multiplier = generated + 1, effective_multiplier = limited + 1,
+                        "frame generation: the cap just under the display's refresh would leave the game too few frames of its own; multiplier reduced"
+                    );
+                }
+            }
+            return limited;
         }
         if generated == 0 || (min == 0 && !matches!(target, TargetRate::Fps(_))) {
             return generated;
@@ -654,6 +684,13 @@ fn frame_generation_respects_the_base_rate_floor() {
     assert_eq!(limit_generated(1, 116, 60), 0);
     assert_eq!(limit_generated(3, 0, 60), 3);
     assert_eq!(limit_generated(3, 116, 0), 3);
+}
+
+#[cfg(test)]
+#[test]
+fn only_a_number_chooses_the_least_game_rate() {
+    assert_eq!([None, Some(""), Some("off")].map(says_a_least), [false; 3]);
+    assert_eq!([Some("0"), Some(" 45 ")].map(says_a_least), [true; 2]);
 }
 
 /// The frames generated to each of the title's as of its last present (0:
@@ -1529,6 +1566,63 @@ fn take_pooled<T>(set: &mut VecDeque<Arc<T>>, limit: usize, fits: impl Fn(&T) ->
     if set.len() >= limit { Pooled::Full } else { Pooled::Room }
 }
 
+/// How many pairs of [`COPIES`] are in use at once while frames are generated, so that the ones a moment of many left
+/// over go: until now they stayed until frame generation was turned off.
+struct Working {
+    /// The most in use at once in this stretch.
+    most: usize,
+    taken: u32,
+}
+
+impl Working {
+    /// The dispatches of a stretch, a minute at 60 a second: a busy moment that comes back every half a minute then finds its
+    /// pairs, and does not make them again while the card is behind.
+    const STRETCH: u32 = 3600;
+
+    const fn new() -> Self {
+        Self { most: 0, taken: 0 }
+    }
+
+    /// One was taken: `busy` of the `held` are in use, with it. How many of the idle ones may go: at the end of a stretch,
+    /// all but one past the most it had in use.
+    fn surplus(&mut self, busy: usize, held: usize) -> usize {
+        self.most = self.most.max(busy);
+        self.taken += 1;
+        if self.taken < Self::STRETCH {
+            return 0;
+        }
+        std::mem::replace(self, Self::new()).keep(held)
+    }
+
+    /// One is made, as the others are in use: `busy` with it.
+    fn one_more(&mut self, busy: usize) {
+        self.most = self.most.max(busy);
+    }
+
+    fn keep(self, held: usize) -> usize {
+        held.saturating_sub(self.most + 1)
+    }
+}
+
+/// Takes `n` idle ones out of `set`.
+fn take_idle<T>(set: &mut VecDeque<Arc<T>>, n: usize) -> Vec<Arc<T>> {
+    let mut out = Vec::new();
+    while out.len() < n
+        && let Some(at) = set.iter().position(|c| Arc::strong_count(c) == 1)
+        && let Some(idle) = set.remove(at)
+    {
+        out.push(idle);
+    }
+    out
+}
+
+/// The card's memory in use is near what the engine aims to stay under, by the last look at it. The size of the card alone
+/// does not count: with room to spare the pairs are better kept than made again.
+const fn short_of_memory(headroom: crate::cardmem::Headroom) -> bool {
+    use crate::cardmem::Headroom;
+    matches!(headroom, Headroom::NearTarget | Headroom::PastTarget)
+}
+
 fn copies_refused(limit: usize) {
     COPIES_REFUSED.fetch_add(1, Relaxed);
     static SAID: Once = Once::new();
@@ -1592,13 +1686,24 @@ fn input_copies(epoch: u64, depth: &ID3D12Resource, vectors: &ID3D12Resource, sh
     let fits = |c: &InputCopies| {
         c.made_for == keys && (c.writable || !writable) && (c.title_vectors.is_some() || !keep_title)
     };
+    static WORKING: Mutex<Working> = Mutex::new(Working::new());
     match take_pooled(&mut set, COPY_SLOTS, fits) {
-        Pooled::Reused(copies) => return Some(copies),
+        Pooled::Reused(copies) => {
+            let busy = set.iter().filter(|c| Arc::strong_count(c) > 1).count();
+            let surplus = held(&WORKING).surplus(busy, set.len());
+            if surplus != 0 && short_of_memory(crate::cardmem::headroom()) {
+                let idle = take_idle(&mut set, surplus);
+                drop(set);
+                tracing::debug!(released = idle.len(), "frame generation: copies of depth and motion vectors nobody used for a while released");
+                crate::host::retire(idle);
+            }
+            return Some(copies);
+        }
         Pooled::Full => {
             copies_refused(COPY_SLOTS);
             return None;
         }
-        Pooled::Room => {}
+        Pooled::Room => held(&WORKING).one_more(set.len() + 1),
     }
     // As the title's, less what only its own use needs: a copy is written
     // by copies and read by the feature.
@@ -3774,13 +3879,35 @@ struct Evaluation<'a> {
     ui: Option<&'a ID3D12Resource>,
 }
 
-/// NGX DLSS-G takes screen-normalized motion vectors and render-pixel jitter.
+/// `SUSPECT_FG_MVEC_NORMALIZE=1`: the motion vectors on the direct route divided by their size, as Streamline is told
+/// them and as up to 2.2.1.
+fn mvec_normalized() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var("SUSPECT_FG_MVEC_NORMALIZE").is_ok_and(|v| v.trim() == "1");
+        tracing::info!(
+            on,
+            "DLSS frame generation (NGX): motion vectors {} (SUSPECT_FG_MVEC_NORMALIZE: in pixels unless 1)",
+            if on { "divided by their size, as Streamline is told them" } else { "in pixels, as DLSS itself reads them" }
+        );
+        on
+    })
+}
+
+/// Called without Streamline, DLSS-G takes the motion vectors and the jitter in pixels of the render size, as DLSS
+/// itself does: NVIDIA's own code that calls it so (dxvk-remix, `rtx_dlfg.cpp`) gives both the same vectors with a
+/// scale of 1. Divided by the size (`normalized`) they are as good as no motion at all.
 fn ngx_motion_params(
     vectors_scale: [f32; 2],
     vectors_size: [u32; 2],
     jitter: [f32; 2],
+    normalized: bool,
 ) -> [(&'static std::ffi::CStr, f32); 4] {
-    let [mvec_x, mvec_y] = streamline_mvec_scale(vectors_scale, vectors_size);
+    let [mvec_x, mvec_y] = if normalized {
+        streamline_mvec_scale(vectors_scale, vectors_size)
+    } else {
+        vectors_scale.map(|s| if s == 0.0 { 1.0 } else { s })
+    };
     [
         (c"DLSSG.JitterOffsetX", jitter[0]),
         (c"DLSSG.JitterOffsetY", jitter[1]),
@@ -3841,7 +3968,7 @@ fn evaluate(list: &ID3D12GraphicsCommandList, e: &Evaluation, index: u32) -> u32
     map.set_pointer(c"DLSSG.ClipToLensClip", identity.as_ptr().cast());
     map.set_pointer(c"DLSSG.ClipToPrevClip", e.clip_to_earlier.as_ptr().cast());
     map.set_pointer(c"DLSSG.PrevClipToClip", e.earlier_to_clip.as_ptr().cast());
-    for (name, value) in ngx_motion_params(inputs.vectors_scale, inputs.vectors_size, inputs.jitter) {
+    for (name, value) in ngx_motion_params(inputs.vectors_scale, inputs.vectors_size, inputs.jitter, mvec_normalized()) {
         map.set_f32(name, value);
     }
     map.set_f32(c"DLSSG.CameraPinholeOffsetX", 0.0);
@@ -6098,16 +6225,25 @@ mod camera_math_tests {
     }
 
     #[test]
-    fn ngx_motion_params_normalize_scale_and_keep_pixel_jitter() {
+    fn ngx_motion_params_are_in_pixels_unless_the_former_unit_is_asked_for() {
         let size = [2560, 1440];
         let jitter = [0.25, -0.375];
-        assert_eq!(ngx_motion_params([2560.0, 1440.0], size, jitter), [
+        // Vectors in pixels already (scale 1, or none said), and vectors that are a share of the picture.
+        for (scale, told) in [([1.0, 1.0], [1.0, 1.0]), ([0.0, 0.0], [1.0, 1.0]), ([-2560.0, 1440.0], [-2560.0, 1440.0])] {
+            assert_eq!(ngx_motion_params(scale, size, jitter, false), [
+                (c"DLSSG.JitterOffsetX", 0.25),
+                (c"DLSSG.JitterOffsetY", -0.375),
+                (c"DLSSG.MvecScaleX", told[0]),
+                (c"DLSSG.MvecScaleY", told[1]),
+            ]);
+        }
+        assert_eq!(ngx_motion_params([2560.0, 1440.0], size, jitter, true), [
             (c"DLSSG.JitterOffsetX", 0.25),
             (c"DLSSG.JitterOffsetY", -0.375),
             (c"DLSSG.MvecScaleX", 1.0),
             (c"DLSSG.MvecScaleY", 1.0),
         ]);
-        assert_eq!(ngx_motion_params([-1280.0, 720.0], size, jitter).map(|(_, value)| value), [
+        assert_eq!(ngx_motion_params([-1280.0, 720.0], size, jitter, true).map(|(_, value)| value), [
             0.25, -0.375, -0.5, 0.5,
         ]);
     }
@@ -7325,6 +7461,48 @@ mod resize_drain_tests {
         assert_eq!(super::backing_render_extent([2560, 1440], backing_1440p), [2560, 1440]);
         assert_eq!(super::backing_render_extent([2176, 1224], backing_1440p), [2560, 1440]);
         assert_eq!(super::backing_render_extent([1707, 960], backing_1440p), [2560, 1440]);
+    }
+
+    #[test]
+    fn pairs_a_busy_moment_left_over_go_after_a_stretch_and_the_ones_in_use_stay() {
+        use super::Working;
+        let stretch = |w: &mut Working, busy: usize, held: usize| {
+            (0..Working::STRETCH).map(|_| w.surplus(busy, held)).sum::<usize>()
+        };
+        let mut w = Working::new();
+        // The stretch with the busy moment in it keeps them all; the next keeps one to spare.
+        w.one_more(10);
+        assert_eq!(stretch(&mut w, 4, 10), 0);
+        assert_eq!(stretch(&mut w, 4, 10), 5);
+        assert_eq!(stretch(&mut w, 4, 5), 0);
+        assert_eq!(stretch(&mut w, 5, 5), 0);
+        assert_eq!(stretch(&mut w, 1, 0), 0);
+    }
+
+    #[test]
+    fn pairs_go_only_while_the_cards_memory_is_nearly_full() {
+        use crate::cardmem::Headroom;
+        for (headroom, short) in [
+            (Headroom::NearTarget, true),
+            (Headroom::PastTarget, true),
+            (Headroom::Clear, false),
+            (Headroom::Unreported, false),
+            (Headroom::Unpublished, false),
+        ] {
+            assert_eq!(super::short_of_memory(headroom), short);
+        }
+    }
+
+    #[test]
+    fn only_idle_pairs_are_taken_out_of_the_pool() {
+        use std::collections::VecDeque;
+        use std::sync::Arc;
+        let mut pool: VecDeque<Arc<u32>> = (0..5).map(Arc::new).collect();
+        let in_use = [pool[0].clone(), pool[3].clone()];
+        let gone = super::take_idle(&mut pool, 2);
+        assert_eq!(gone.iter().map(|c| **c).collect::<Vec<_>>(), [1, 2]);
+        assert_eq!(super::take_idle(&mut pool, 9).len(), 1);
+        assert_eq!(pool.iter().map(|c| **c).collect::<Vec<_>>(), in_use.map(|c| *c));
     }
 
     fn run_frames_in_flight(limit: usize, in_flight: usize, frames: usize) -> (usize, usize, usize) {

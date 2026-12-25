@@ -251,6 +251,7 @@ struct Constants {
     decoded: u32,
     apart: u32,
     white: f32,
+    lights: f32,
 }
 
 /// The passes of `present.hlsl`, which live as long as the process.
@@ -463,6 +464,7 @@ fn record(
         decoded: u32::from(kind.decoded),
         apart: 0,
         white: crate::tonemap::scene_white(),
+        lights: super::scale::lights(),
     };
     let model: [Seen; 2] = [(&pictures.shown, kind.inside()), (&pictures.given, kind.inside())];
     let laid = &pictures.laid.texture;

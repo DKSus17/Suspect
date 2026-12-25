@@ -74,6 +74,7 @@ unsafe fn put<T>(at: usize, value: T) {
 /// said, then the process stops.
 fn stop(what: &str, why: &str) -> ! {
     tracing::error!("copies back: {what}: {why}; stopping");
+    suspect_core::shortcuts::put_back_for_good();
     std::process::abort()
 }
 

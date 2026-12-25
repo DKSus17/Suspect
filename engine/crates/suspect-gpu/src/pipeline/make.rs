@@ -78,6 +78,11 @@ pub(crate) struct Pending {
     /// made with its graphics state.
     base: Option<Arc<Pending>>,
     drain_queued: AtomicBool,
+    /// [`GIVEN_UP`] as it was when a worker or a title thread took it to make ([`taken`]).
+    taken_at: AtomicU32,
+    /// Whether the one being made is among [`WAITING`], and among [`LEFT`] of those: [`UNCOUNTED`], [`COUNTED`] or
+    /// [`COUNTED_LEFT`].
+    counted: AtomicU8,
 }
 
 impl Pending {
@@ -98,6 +103,8 @@ impl Pending {
             done: AtomicBool::new(false),
             base: None,
             drain_queued: AtomicBool::new(false),
+            taken_at: AtomicU32::new(0),
+            counted: AtomicU8::new(UNCOUNTED),
         }
     }
 
@@ -120,6 +127,8 @@ impl Pending {
             done: AtomicBool::new(false),
             base: Some(base.clone()),
             drain_queued: AtomicBool::new(false),
+            taken_at: AtomicU32::new(0),
+            counted: AtomicU8::new(UNCOUNTED),
         }
     }
 
@@ -272,6 +281,11 @@ impl Pending {
     /// Estimate compile work without touching shader translation or driver blobs.
     fn largest_stage(&self) -> usize {
         self.shaders.iter().map(|s| s.container.len()).max().unwrap_or(0)
+    }
+
+    /// What making it costs next to the others, by how long its shaders are and what they are ([`stage_work`]).
+    fn work(&self) -> u64 {
+        1 + self.shaders.iter().map(|s| stage_work(s.stage, s.container.len())).sum::<u64>()
     }
 
     fn is_done(&self) -> bool {
@@ -692,6 +706,19 @@ pub(crate) fn waiting() -> u64 {
     WAITING.load(Ordering::Relaxed)
 }
 
+/// Of [`WAITING`], those a worker or a title thread was making all through a standstill ([`give_up`]) and still is. A
+/// driver that never returns keeps them there for the whole run.
+static LEFT: AtomicU64 = AtomicU64::new(0);
+
+/// [`WAITING`] without [`LEFT`]: what somebody still waits for, shows or puts other work off for.
+fn to_come() -> u64 {
+    WAITING.load(Ordering::Relaxed).saturating_sub(LEFT.load(Ordering::Relaxed))
+}
+
+const UNCOUNTED: u8 = 0;
+const COUNTED: u8 = 1;
+const COUNTED_LEFT: u8 = 2;
+
 fn first_ask(p: &Pending, frame: u64) -> bool {
     let first = p.asked.load(Ordering::Relaxed) == u64::MAX
         && p.asked.compare_exchange(u64::MAX, frame, Ordering::Relaxed, Ordering::Relaxed).is_ok();
@@ -1001,7 +1028,9 @@ fn wait_for(p: &Arc<Pending>, frame: u64) {
             let (lock, done) = &DONE;
             let mut held = lock.lock().unwrap_or_else(|e| e.into_inner());
             let mut said = Duration::from_secs(60);
-            while !p.is_done() {
+            // One that is not done when nothing has moved for long ([`give_up`]) never may be: this frame goes
+            // on without it, and it is used if it is made after all.
+            while !p.is_done() && !left_behind(p) {
                 held = done.wait_timeout(held, Duration::from_secs(1)).unwrap_or_else(|e| e.into_inner()).0;
                 if started.elapsed() >= said {
                     said *= 2;
@@ -1138,7 +1167,7 @@ fn tell_episode() {
 }
 
 /// Starts, once, the thread that feeds the title's watchdog twice a second
-/// while pipelines are queued or being made ([`WAITING`]) or a title thread
+/// while pipelines are queued or being made ([`to_come`]) or a title thread
 /// waits for one, or all the time ([`feeds_always`]) (its heartbeat changes,
 /// as when the title advances: the watchdog ends the title after 30 seconds
 /// without a change), and ends the wait episodes ([`end_episode`]).
@@ -1169,7 +1198,7 @@ fn feeder() {
 fn feed_tick(fed: &mut bool) {
     let at = HEARTBEAT.load(Ordering::Relaxed);
     let pipelines =
-        WAITING.load(Ordering::Relaxed) != 0 || IN_WAIT.load(Ordering::Relaxed) != 0 || QUEUE.at_phases() || feeds_always();
+        to_come() != 0 || IN_WAIT.load(Ordering::Relaxed) != 0 || QUEUE.at_phases() || feeds_always();
     if feeds_now(at, pipelines, crate::stall::feeds_title_watchdog()) {
         // SAFETY: the heartbeat of this build of the title
         // (`suspect_loader::watchdog_heartbeat`), an aligned
@@ -1250,7 +1279,7 @@ fn claim(p: &Pending) -> bool {
     if state != QUEUED && state != REQUESTED {
         return false;
     }
-    p.queue_state.store(MAKING, Ordering::Relaxed);
+    taken(p);
     true
 }
 
@@ -1297,7 +1326,7 @@ fn make_here(p: &Pending) {
     make_caught(p, || super::blobs::in_play(|| p.make()));
     HERE_NOW.fetch_sub(1, Ordering::Relaxed);
     MADE_HERE.fetch_add(1, Ordering::Relaxed);
-    finished();
+    finished(p);
 }
 
 /// Pipelines made by the title's threads that waited for them ([`claim`]).
@@ -1331,6 +1360,11 @@ static WORKERS: AtomicU64 = AtomicU64::new(0);
 /// Pipelines being made now, by workers and by title threads.
 pub(crate) fn making_now() -> u64 {
     BUSY.load(Ordering::Relaxed) + HERE_NOW.load(Ordering::Relaxed)
+}
+
+/// [`making_now`] without those that were given up on ([`LEFT`]).
+fn making_to_come() -> u64 {
+    making_now().saturating_sub(LEFT.load(Ordering::Relaxed))
 }
 
 /// What all of a frame's waits past its budget may take ([`wait_lasting`]).
@@ -1786,27 +1820,159 @@ fn waits_for_phases() -> bool {
 const STUCK_LEFT: u64 = 16;
 const STUCK_AFTER: Duration = Duration::from_secs(90);
 
+/// `SUSPECT_PIPELINE_STUCK_S`, in seconds, 30 at least: how long without any progress ([`progress_so_far`]) before the
+/// title goes on without the pipelines that are left, however many ([`await_drained`], [`progress`]). `0` or `off`: for
+/// ever. A driver that never returns from a compile keeps [`WAITING`] above 0 for good, and with it the title at its
+/// menu, where nothing but an empty queue gave it its input. VIctory Suspect 1.x had the same switch, at 180.
+///
+/// It is the time of one standstill, not of the whole start: the menu, the loading screen and a draw each wait for what
+/// is left at their time, but not again for one given up on before ([`LEFT`], [`left_behind`]).
+///
+/// After recompdev's Tequila (87c5686), which follows larp-more-better 0.8.1; GPL-3.0-or-later.
+const STUCK_S: u64 = 240;
+
+fn parse_stuck_s(value: Option<&str>) -> Option<Duration> {
+    let value = value.map(str::trim).unwrap_or_default();
+    let seconds = if value.eq_ignore_ascii_case("off") { 0 } else { value.parse().unwrap_or(STUCK_S) };
+    (seconds != 0).then(|| Duration::from_secs(seconds.max(30)))
+}
+
+fn stuck_limit() -> Option<Duration> {
+    static LIMIT: OnceLock<Option<Duration>> = OnceLock::new();
+    *LIMIT.get_or_init(|| parse_stuck_s(std::env::var("SUSPECT_PIPELINE_STUCK_S").ok().as_deref()))
+}
+
+/// Pipelines taken to be made, by workers and by title threads.
+static TAKEN: AtomicU64 = AtomicU64::new(0);
+
+/// `p` is being made from now on. Under the queue's lock, where it has one.
+fn taken(p: &Pending) {
+    TAKEN.fetch_add(1, Ordering::Relaxed);
+    p.taken_at.store(GIVEN_UP.load(Ordering::Relaxed), Ordering::Relaxed);
+    // (One left for later, or made ahead of its draw, comes from no queue that is counted.)
+    let counted = matches!(p.queue_state.load(Ordering::Relaxed), QUEUED | REQUESTED);
+    p.counted.store(if counted { COUNTED } else { UNCOUNTED }, Ordering::Relaxed);
+    p.queue_state.store(MAKING, Ordering::Relaxed);
+}
+
+/// A number that changes with every step of the work on pipelines: one taken, a shader of it translated, a call of the
+/// driver that returned, one finished. On a slow PC the steps are far apart; where nothing moves there is none.
+///
+/// `None` while the pipelines on disk are being opened ([`super::blobs::opening`]): every worker waits for that, and a
+/// slow disk takes minutes for a large store whose index was lost. It is work, and no time of it is a standstill.
+fn progress_so_far() -> Option<u64> {
+    if super::blobs::opening() {
+        return None;
+    }
+    let translated = super::TRANSLATION_NS.iter().map(|ns| ns.load(Ordering::Relaxed));
+    let steps = [TAKEN.load(Ordering::Relaxed), FINISHED.load(Ordering::Relaxed), made_so_far()];
+    Some(steps.into_iter().chain(translated).fold(0, u64::wrapping_add))
+}
+
+/// For how long nothing has moved.
+struct Standstill {
+    progress: Option<u64>,
+    idle: Duration,
+    seen: Instant,
+}
+
+impl Standstill {
+    /// The most that one look adds. They come every second or more often: a longer gap is a PC that slept.
+    const STEP: Duration = Duration::from_secs(2);
+
+    fn new(progress: Option<u64>, now: Instant) -> Self {
+        Self { progress, idle: Duration::ZERO, seen: now }
+    }
+
+    /// With no `progress` to look at, nothing stands still ([`progress_so_far`]).
+    fn look(&mut self, progress: Option<u64>, now: Instant) -> Duration {
+        let step = now.saturating_duration_since(self.seen).min(Self::STEP);
+        self.seen = now;
+        if progress.is_some() && progress == self.progress {
+            self.idle += step;
+        } else {
+            *self = Self::new(progress, now);
+        }
+        self.idle
+    }
+}
+
+/// Whether a wait for `left` pipelines ends after `idle` without progress: `few` is the limit for the last ones
+/// ([`STUCK_LEFT`]), `any` the one for any number.
+fn stuck(left: u64, idle: Duration, few: Duration, any: Option<Duration>) -> bool {
+    (left <= STUCK_LEFT && idle >= few) || any.is_some_and(|any| idle >= any)
+}
+
+/// How many times nothing had moved for [`stuck_limit`].
+static GIVEN_UP: AtomicU32 = AtomicU32::new(0);
+
+/// Whether `p` was being made already when the work on pipelines was last found at a standstill: taking it counts as
+/// progress, so it had been for the whole of [`stuck_limit`]. Not for what culls: without it the indirect draws after
+/// it read the counts of another frame.
+fn left_behind(p: &Pending) -> bool {
+    p.taken_at.load(Ordering::Relaxed) < GIVEN_UP.load(Ordering::Relaxed) && !p.shaders.iter().any(|s| s.cull)
+}
+
+/// Adds `p` to [`LEFT`] if it is being made and among [`WAITING`]; [`finished`] takes it out again. Added before it is
+/// marked: whoever finishes it meanwhile takes out no more than there is.
+fn leave(p: &Pending) {
+    LEFT.fetch_add(1, Ordering::Relaxed);
+    if p.counted.compare_exchange(COUNTED, COUNTED_LEFT, Ordering::Relaxed, Ordering::Relaxed).is_err() {
+        LEFT.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// Nothing has moved for `idle`: whoever waits for one that is being made goes on without it ([`left_behind`]), and
+/// nothing is put off for it any more ([`to_come`]). What is made after all is used from then on.
+fn give_up(left: u64, idle: Duration, held: bool) {
+    let nth = GIVEN_UP.fetch_add(1, Ordering::Relaxed) + 1;
+    if let Some(shared) = SHARED.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        shared.values().filter(|p| p.counted.load(Ordering::Relaxed) == COUNTED).for_each(|p| leave(p));
+    }
+    notify_done();
+    if nth <= 4 || nth.is_power_of_two() {
+        let making: Vec<String> = SHARED
+            .try_lock()
+            .ok()
+            .and_then(|shared| {
+                let being_made = |p: &&Arc<Pending>| p.queue_state.load(Ordering::Relaxed) == MAKING && !p.is_done();
+                let of = shared.as_ref()?.values().filter(being_made).take(4);
+                Some(of.map(|p| format!("{:?}", p.shaders)).collect())
+            })
+            .unwrap_or_default();
+        tracing::warn!(
+            left,
+            s = idle.as_secs(),
+            making_now = making_now(),
+            workers = WORKERS.load(Ordering::Relaxed),
+            left_for_good_unless_made = LEFT.load(Ordering::Relaxed),
+            held_at_the_menu = held,
+            nth,
+            some_being_made = ?making,
+            "pipelines: at a standstill, the title goes on without the ones left (SUSPECT_PIPELINE_STUCK_S)"
+        );
+    }
+}
+
 /// Waits until `waiting` reaches 0, signalled on `done` under `lock` by
 /// whoever brings it there ([`finished`]), with a periodic 1 s check for
-/// stalled compiles (`left <= STUCK_LEFT` with no progress for `stuck_after`).
+/// stalled compiles ([`stuck`]): how many were left then.
 fn await_drained(
     lock: &Mutex<()>,
     done: &Condvar,
-    waiting: &AtomicU64,
-    finished: &AtomicU64,
-    stuck_after: Duration,
+    waiting: impl Fn() -> u64,
+    progress: impl Fn() -> Option<u64>,
+    few: Duration,
+    any: Option<Duration>,
 ) -> u64 {
-    let mut last = (finished.load(Ordering::Relaxed), Instant::now());
+    let mut standstill = Standstill::new(progress(), Instant::now());
     let mut held = lock.lock().unwrap_or_else(|e| e.into_inner());
     loop {
-        let left = waiting.load(Ordering::Relaxed);
+        let left = waiting();
         if left == 0 {
             return 0;
         }
-        let now_finished = finished.load(Ordering::Relaxed);
-        if now_finished != last.0 {
-            last = (now_finished, Instant::now());
-        } else if left <= STUCK_LEFT && last.1.elapsed() >= stuck_after {
+        if stuck(left, standstill.look(progress(), Instant::now()), few, any) {
             return left;
         }
         let (guard, _) = done
@@ -1836,10 +2002,10 @@ pub fn wait_until_all_made() {
         return;
     }
     let began = Instant::now();
-    let waiting = WAITING.load(Ordering::Relaxed);
+    let waiting = to_come();
     feeder();
     let phase = QUEUE.phase_wait();
-    let left = await_drained(&DRAINED.0, &DRAINED.1, &WAITING, &FINISHED, STUCK_AFTER);
+    let left = await_drained(&DRAINED.0, &DRAINED.1, to_come, progress_so_far, STUCK_AFTER, stuck_limit());
     drop(phase);
     if left > 0 {
         tracing::warn!(left, "pipelines: stuck, the title goes on without them");
@@ -1854,9 +2020,42 @@ pub fn wait_until_all_made() {
 /// Pipelines made of those ever queued (by workers and by title threads).
 static FINISHED: AtomicU64 = AtomicU64::new(0);
 
-/// One left the queue made.
-fn finished() {
+/// The work ([`Pending::work`]) of all that were ever queued, and of those [`finished`]. The longest are made first, so
+/// their number alone says little of how much is left at the beginning.
+static WORK_QUEUED: AtomicU64 = AtomicU64::new(0);
+static WORK_FINISHED: AtomicU64 = AtomicU64::new(0);
+
+/// A driver's work for `len` bytes of one stage's code. Only how the stages compare counts: a millisecond of a thread
+/// per KiB, as Polka measured it over 1,500 pipelines of the title.
+fn stage_work(stage: &str, len: usize) -> u64 {
+    let each = match stage {
+        "compute" => 15,
+        "mesh" => 11,
+        "vertex" => 2,
+        _ => 8,
+    };
+    (len as u64).saturating_mul(each) / 1024
+}
+
+/// Of the work queued and finished since `from`, both as (queued, finished): how much is finished and how much there is.
+fn work_since(from: (u64, u64), now: (u64, u64)) -> (u64, u64) {
+    let of = now.0.saturating_sub(from.0);
+    (now.1.saturating_sub(from.1).min(of), of)
+}
+
+fn work_now() -> (u64, u64) {
+    // (The finished first: one queued and finished between the two is then in neither or in the first alone.)
+    let finished = WORK_FINISHED.load(Ordering::Acquire);
+    (WORK_QUEUED.load(Ordering::Relaxed), finished)
+}
+
+/// `p` left the queue made.
+fn finished(p: &Pending) {
     FINISHED.fetch_add(1, Ordering::Relaxed);
+    WORK_FINISHED.fetch_add(p.work(), Ordering::Release);
+    if p.counted.swap(UNCOUNTED, Ordering::Relaxed) == COUNTED_LEFT {
+        LEFT.fetch_sub(1, Ordering::Relaxed);
+    }
     if WAITING.fetch_sub(1, Ordering::Relaxed) == 1 {
         // The last one out wakes [`wait_until_all_made`]: signalled under
         // DRAINED's lock, after the decrement, so a waiter that checked
@@ -1879,6 +2078,7 @@ fn progress() {
     let spawned = std::thread::Builder::new().name("suspect-pipelines-progress".into()).spawn(|| {
         // What was finished when the batch began, and since when the queue is empty.
         let mut batch_from = FINISHED.load(Ordering::Relaxed);
+        let mut batch_work_from = work_now();
         let mut batch_made_from = super::blobs::MADE.load(Ordering::Relaxed);
         let mut batch_loaded_from = super::blobs::LOADED.load(Ordering::Relaxed);
         let mut empty_since: Option<Instant> = None;
@@ -1889,6 +2089,9 @@ fn progress() {
         let mut last_left_said = Instant::now();
         crate::progress::set_step((HOLD.load(Ordering::Relaxed) && first_step().is_some()).then_some((1, 2)));
         let bench = crate::overlay::ingame::bench_mode(std::env::vars());
+        let mut standstill = Standstill::new(progress_so_far(), Instant::now());
+        // The hold ended with pipelines still to be made: what its end starts is owed until they are.
+        let mut warmup_owed = false;
         loop {
             std::thread::sleep(Duration::from_millis(250));
             if last_commit_sample.elapsed() >= COMMIT_SAMPLE_INTERVAL {
@@ -1904,18 +2107,39 @@ fn progress() {
                     apply_drawn_commit_guard(&commit);
                 }
             }
-            let waiting = WAITING.load(Ordering::Relaxed);
+            let waiting = to_come();
             let made = FINISHED.load(Ordering::Relaxed).saturating_sub(batch_from);
             let of = made + waiting;
             let compiled = super::blobs::MADE.load(Ordering::Relaxed).saturating_sub(batch_made_from);
             let loaded = super::blobs::LOADED.load(Ordering::Relaxed).saturating_sub(batch_loaded_from);
             let loading_cache = loaded > 0 && loaded >= compiled;
             let hold = HOLD.load(Ordering::Relaxed);
+            let nothing_waits = waiting == 0 && IN_WAIT.load(Ordering::Relaxed) == 0;
+            if nothing_waits || (hold && !LISTED_QUEUED.load(Ordering::Relaxed)) {
+                standstill.look(None, Instant::now());
+            } else {
+                let idle = standstill.look(progress_so_far(), Instant::now());
+                if stuck_limit().is_some_and(|limit| idle >= limit) {
+                    standstill.look(None, Instant::now());
+                    give_up(waiting, idle, hold);
+                    if hold {
+                        if preload_asked(std::env::var("SUSPECT_PRELOAD").ok().as_deref()) {
+                            preload_done(made, waiting);
+                        }
+                        // (`start_post_warmup` lets go of the translated code, which the ones queued still need.)
+                        warmup_owed = true;
+                        QUEUE.set_hold(false);
+                        crate::drivercache::gameplay_entered();
+                        lower_all_workers_below_normal();
+                        continue;
+                    }
+                }
+            }
             if last_first_start.elapsed() >= FIRST_START_CHECK {
                 last_first_start = Instant::now();
                 if let Some(first) = super::first_start::current().filter(|first| !first.is_over()) {
                     let left = QUEUE.lock().deferred.len();
-                    if first_start_done(LISTED_QUEUED.load(Ordering::Relaxed), waiting, hold, || left) {
+                    if first_start_done(LISTED_QUEUED.load(Ordering::Relaxed), WAITING.load(Ordering::Relaxed), hold, || left) {
                         first.nothing_left();
                     }
                     if !hold && last_left_said.elapsed() >= FIRST_START_SAID {
@@ -1939,12 +2163,22 @@ fn progress() {
                         "pipelines: every queued one is made, the title gets its input"
                     );
                     if preload_asked(std::env::var("SUSPECT_PRELOAD").ok().as_deref()) {
-                        preload_done(made);
+                        preload_done(made, 0);
                     }
                     super::start_post_warmup();
                 }
+                if warmup_owed && since.elapsed() >= HOLD_EMPTY {
+                    warmup_owed = false;
+                    tracing::info!(
+                        left = LEFT.load(Ordering::Relaxed),
+                        "pipelines: the ones queued when the title was let go on are made"
+                    );
+                    super::start_post_warmup();
+                }
                 if !HOLD.load(Ordering::Relaxed) {
+                    super::shed_late_dxil();
                     batch_from = FINISHED.load(Ordering::Relaxed);
+                    batch_work_from = work_now();
                     batch_made_from = super::blobs::MADE.load(Ordering::Relaxed);
                     batch_loaded_from = super::blobs::LOADED.load(Ordering::Relaxed);
                     crate::overlay::ingame::end_prewarm();
@@ -1965,11 +2199,12 @@ fn progress() {
                         &format!("Loading shader cache ({made} / {of})..."),
                     );
                 } else {
-                    crate::progress::emit(
+                    crate::progress::emit_with_work(
                         "prewarm",
                         made,
                         of,
                         &format!("Warming shaders ({made} / {of})..."),
+                        Some(work_since(batch_work_from, work_now())),
                     );
                 }
             }
@@ -2276,7 +2511,7 @@ impl Queue {
                 self.compiling.push((worker, key));
             }
         }
-        p.queue_state.store(MAKING, Ordering::Relaxed);
+        taken(p);
         p.maker.store(worker_id(worker), Ordering::Release);
     }
 
@@ -2516,6 +2751,7 @@ fn start(p: &Arc<Pending>, priority: u8) {
     }
     if !workers() {
         if p.queue_state.swap(MAKING, Ordering::Relaxed) == NOT_QUEUED {
+            taken(p);
             make_caught(p, || p.make());
         }
         return;
@@ -2523,6 +2759,7 @@ fn start(p: &Arc<Pending>, priority: u8) {
     let mut queue = QUEUE.lock();
     if let Some(new) = queue.push(p, priority) {
         if new {
+            WORK_QUEUED.fetch_add(p.work(), Ordering::Relaxed);
             PEAK.fetch_max(WAITING.fetch_add(1, Ordering::Relaxed) + 1, Ordering::Relaxed);
         }
         QUEUE.available.notify_one();
@@ -2989,9 +3226,9 @@ impl Drop for BlobBackground {
 /// work, yield if a draw, phase drain or normal compile showed up.
 fn hydrate_can_read() -> bool {
     !bulk_building()
-        && WAITING.load(Ordering::Relaxed) == 0
+        && to_come() == 0
         && DONE_WAITERS.load(Ordering::Relaxed) == 0
-        && making_now() == 1
+        && making_to_come() == 1
 }
 
 pub(super) fn can_wait_for_blob_writer(responsive: bool) -> bool {
@@ -3045,7 +3282,7 @@ fn workers() -> bool {
                                 let limit = active_workers(pool, steady, play_cap, crate::queue::presented(), held, phases);
                                 (limit, held || phases)
                             },
-                            || WAITING.load(Ordering::Relaxed),
+                            to_come,
                             || wait_for_commit_headroom(i),
                             hydration.as_mut(),
                         );
@@ -3097,7 +3334,7 @@ fn workers() -> bool {
                                 DRAINED_DEFERRED.fetch_add(1, Ordering::Relaxed);
                             }
                             Lane::Hydrate => {}
-                            Lane::Queued | Lane::Requested => finished(),
+                            Lane::Queued | Lane::Requested => finished(&p),
                         }
                     }
                 });
@@ -3570,8 +3807,9 @@ fn left_out(shaders: &[Arc<Shader>]) -> Option<&'static str> {
 /// hold at the menu is short. `SUSPECT_PRELOAD_FLUSH_S` (default 120): how long
 /// it waits at most for the blob writer before leaving. The last word in the
 /// progress file is how many were made and how many did not reach the disk:
-/// the exit code is 0 either way.
-fn preload_done(made: u64) -> ! {
+/// the exit code is 0 either way. `left` were given up on ([`give_up`]) and did not reach the disk either.
+fn preload_done(made: u64, left: u64) -> ! {
+    NOT_MADE.fetch_add(left, Ordering::Relaxed);
     let listed = super::blobs::save_created();
     // The blobs are written by their own thread: until it has none left.
     let limit = Duration::from_secs(flush_limit_s(std::env::var("SUSPECT_PRELOAD_FLUSH_S").ok().as_deref()));
@@ -3598,6 +3836,12 @@ fn preload_done(made: u64) -> ! {
     );
     crate::progress::emit_preload_done(made, not_written);
     suspect_core::logging::flush(suspect_core::logging::FLUSH_LIMIT);
+    if left != 0 {
+        // A thread is still in the driver: an ordinary exit would run the driver's own end over it, and may not return.
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+        // SAFETY: the pseudo handle always names this process.
+        unsafe { TerminateProcess(GetCurrentProcess(), 0) };
+    }
     std::process::exit(0);
 }
 
@@ -4636,6 +4880,138 @@ mod tests {
             .unwrap();
         assert!(run.success(), "{test}: {run}");
         true
+    }
+
+    #[test]
+    fn a_standstill_is_time_without_any_step_and_neither_a_slow_pc_nor_one_that_slept() {
+        let start = Instant::now();
+        let at = |s| start + Duration::from_secs(s);
+        let mut still = Standstill::new(Some(5), start);
+        // One step every 200 s, for an hour, looked at every second.
+        for s in 1..=3600 {
+            assert!(still.look(Some(5 + s / 200), at(s)) < Duration::from_secs(200), "{s}");
+        }
+        let mut still = Standstill::new(Some(5), start);
+        assert_eq!(still.look(Some(5), at(1)), Duration::from_secs(1));
+        assert_eq!(still.look(Some(5), at(9_000)), Duration::from_secs(3), "the PC slept");
+        assert_eq!(still.look(Some(6), at(9_001)), Duration::ZERO);
+        let idle = (9_002..=9_241).map(|s| still.look(Some(6), at(s))).last().unwrap();
+        assert_eq!(idle, Duration::from_secs(240));
+        assert!(parse_stuck_s(None).is_some_and(|limit| stuck(58_000, idle, STUCK_AFTER, Some(limit))));
+        // The store on disk is opened for an hour: no standstill, and the time begins once it is open.
+        assert!((9_242..=12_842).all(|s| still.look(None, at(s)).is_zero()));
+        assert_eq!(still.look(Some(6), at(12_843)), Duration::ZERO);
+        assert_eq!(still.look(Some(6), at(12_844)), Duration::from_secs(1));
+    }
+
+    /// A pipeline that the driver never gives back is out of every count that others wait on, and back in order if it is.
+    #[test]
+    fn the_work_left_goes_by_how_long_the_shaders_are_and_not_by_their_number() {
+        assert_eq!(["compute", "mesh", "pixel", "vertex"].map(|s| stage_work(s, 2048)), [30, 22, 16, 4]);
+        assert_eq!(stage_work("compute", 0), 0);
+        // One heavy pipeline first and a hundred light ones: one of 101 is most of the work.
+        let (heavy, light) = (stage_work("compute", 200 * 1024), stage_work("pixel", 1024));
+        let queued = heavy + 100 * light;
+        assert_eq!(work_since((50, 50), (50 + queued, 50 + heavy)), (3000, 3800));
+        assert_eq!(work_since((50, 50), (60, 80)), (10, 10), "never more than there is");
+        assert_eq!(pending("compute", "no code").work(), 1, "each counts for something");
+    }
+
+    #[test]
+    fn a_pipeline_given_up_on_holds_up_nothing_else() {
+        if in_a_run_with("a_pipeline_given_up_on_holds_up_nothing_else", &[]) {
+            return;
+        }
+        let queued = |name: &str| {
+            let p = shared(Pending::new(pending("mesh", name).shaders.clone(), None));
+            assert_eq!(QUEUE.lock().push(&p, QUEUED), Some(true));
+            WAITING.fetch_add(1, Ordering::Relaxed);
+            p
+        };
+        let heartbeat: &'static AtomicU64 = Box::leak(Box::new(AtomicU64::new(0)));
+        HEARTBEAT.store(std::ptr::from_ref(heartbeat) as usize, Ordering::Relaxed);
+        let feeds = || {
+            let before = heartbeat.load(Ordering::Relaxed);
+            feed_tick(&mut false);
+            heartbeat.load(Ordering::Relaxed) != before
+        };
+        let wait = |few| await_drained(&DRAINED.0, &DRAINED.1, to_come, progress_so_far, few, None);
+
+        let (hung, behind) = (queued("hung"), queued("behind it"));
+        // One from the lane that is not counted, being made as well.
+        let later = shared(Pending::new(pending("mesh", "later").shaders.clone(), None));
+        taken(&later);
+        assert!(claim(&hung));
+        HERE_NOW.fetch_add(1, Ordering::Relaxed);
+        assert!(feeds() && to_come() == 2 && making_to_come() == 1);
+        assert_eq!(wait(Duration::ZERO), 2);
+
+        for _ in 0..2 {
+            give_up(waiting(), Duration::from_secs(240), true);
+            assert_eq!((waiting(), to_come(), making_to_come()), (2, 1, 0), "the one still queued counts");
+        }
+        assert!(feeds());
+        assert!(claim(&behind));
+        finished(&behind);
+        assert_eq!((waiting(), to_come()), (1, 0));
+        assert!(!feeds(), "the title's watchdog sees a later hang");
+        assert_eq!(wait(Duration::from_secs(90)), 0, "the loading screen does not wait for it again");
+
+        finished(&hung);
+        HERE_NOW.fetch_sub(1, Ordering::Relaxed);
+        assert_eq!((waiting(), to_come(), LEFT.load(Ordering::Relaxed)), (0, 0, 0));
+        // Asked for again, it counts as any other.
+        hung.queue_state.store(NOT_QUEUED, Ordering::Relaxed);
+        let again = queued("hung");
+        assert!(Arc::ptr_eq(&again, &hung) && claim(&again));
+        assert_eq!(to_come(), 1);
+    }
+
+    #[test]
+    fn the_wait_ends_after_90_s_for_the_last_ones_and_after_the_longer_limit_for_any() {
+        let s = Duration::from_secs;
+        let over = |left, idle| stuck(left, s(idle), STUCK_AFTER, parse_stuck_s(None));
+        assert!(over(STUCK_LEFT, 90) && !over(STUCK_LEFT, 89));
+        assert!(!over(STUCK_LEFT + 1, 239) && over(STUCK_LEFT + 1, 240));
+        assert!(!stuck(STUCK_LEFT + 1, s(100_000), STUCK_AFTER, parse_stuck_s(Some("0"))), "switched off");
+        assert_eq!(["", "x", " 600 ", "5", "off", " OFF "].map(|v| parse_stuck_s(Some(v))),
+            [Some(s(240)), Some(s(240)), Some(s(600)), Some(s(30)), None, None]);
+    }
+
+    /// Only what was being made through the whole standstill is left behind, and never what culls.
+    #[test]
+    fn a_draw_that_waits_goes_on_when_the_work_on_pipelines_is_at_a_standstill() {
+        if in_a_run_with("a_draw_that_waits_goes_on_when_the_work_on_pipelines_is_at_a_standstill", &[]) {
+            return;
+        }
+        let taking = || {
+            let p = pending("compute", "never made");
+            let before = progress_so_far();
+            taken(&p);
+            assert_ne!(progress_so_far(), before, "a step");
+            p
+        };
+        let old = taking();
+        let (went_on, wait) = std::sync::mpsc::channel();
+        let waiter = std::thread::spawn({
+            let old = old.clone();
+            move || {
+                wait_for(&old, 0);
+                went_on.send(()).unwrap();
+            }
+        });
+        assert!(wait.recv_timeout(Duration::from_millis(300)).is_err(), "waited for in full until then");
+        give_up(1, Duration::from_secs(240), false);
+        wait.recv_timeout(Duration::from_secs(20)).expect("the waiter goes on");
+        waiter.join().unwrap();
+        assert!(left_behind(&old) && !old.is_done());
+        assert!(!left_behind(&taking()), "taken after it");
+        old.finish_with(None);
+        assert!(old.is_done(), "used if it is made after all");
+        let mut culls = pending("compute", "culls");
+        let shader = Arc::get_mut(&mut Arc::get_mut(&mut culls).unwrap().shaders[0]).unwrap();
+        shader.cull = true;
+        assert!(!left_behind(&culls));
     }
 
     /// The PC is turned off when nothing is missing: a run that keeps nothing may not say so.
@@ -5720,7 +6096,8 @@ mod leave_out_tests {
             let (lock, done, waiting, finished, tx) =
                 (lock.clone(), done.clone(), waiting.clone(), finished.clone(), tx);
             std::thread::spawn(move || {
-                let left = super::await_drained(&lock, &done, &waiting, &finished, Duration::from_secs(90));
+                let progress = || Some(finished.load(Ordering::Relaxed));
+                let left = super::await_drained(&lock, &done, || waiting.load(Ordering::Relaxed), progress, Duration::from_secs(90), None);
                 let _ = tx.send(left);
             })
         };
@@ -5735,16 +6112,11 @@ mod leave_out_tests {
         waiter.join().unwrap();
 
         // Stuck-pipeline breaker returns non-zero left count when <= STUCK_LEFT stalls.
-        let stuck_waiting = AtomicU64::new(2);
-        let stuck_finished = AtomicU64::new(10);
-        let left = super::await_drained(
-            &Mutex::new(()),
-            &Condvar::new(),
-            &stuck_waiting,
-            &stuck_finished,
-            Duration::ZERO,
-        );
+        let left = super::await_drained(&Mutex::new(()), &Condvar::new(), || 2, || Some(10), Duration::ZERO, None);
         assert_eq!(left, 2);
+        // Any number of them, by the longer limit.
+        let left = super::await_drained(&Mutex::new(()), &Condvar::new(), || 58_000, || Some(10), Duration::ZERO, Some(Duration::ZERO));
+        assert_eq!(left, 58_000);
     }
 
     #[test]

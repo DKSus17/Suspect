@@ -26,6 +26,7 @@ mod crash;
 mod detour;
 mod fixup_miss;
 mod hooks;
+mod kind_lookup;
 mod minidump;
 mod parachute_guard;
 pub mod prepare;
@@ -52,8 +53,9 @@ pub use crash::{
 };
 pub use after::call_after;
 pub use detour::{DetourError, call_site, call_stub, detour, jmp_site, near_data, patch, replace};
+pub use kind_lookup::kind_lookup_guard_unless_off;
 pub use minidump::crash_dump_for_another;
-pub use parachute_guard::parachute_guard_if_asked;
+pub use parachute_guard::parachute_guard_unless_off;
 pub use prepare::{PrepareError, PreparedImage, prepare};
 pub use relocate::{MoveError, Moved, function_ends, move_data};
 pub use replay::{MAX_ADDED, detour_found, replay_bytes, replay_dirty, replay_for, replay_install, replayed};

@@ -162,7 +162,7 @@ impl Store {
     }
 
     fn open(root: &Path, scope: Scope<'_>) -> Self {
-        Self::new_with_packfile(root, scope, blobs_pack::enabled())
+        while_opening(|| Self::new_with_packfile(root, scope, blobs_pack::enabled()))
     }
 
     #[cfg(test)]
@@ -198,7 +198,7 @@ impl Store {
     }
 
     fn disk_index(&self, dir: &Path) -> &DiskIndex {
-        self.index.get_or_init(|| DiskIndex::scan(dir))
+        self.index.get_or_init(|| while_opening(|| DiskIndex::scan(dir)))
     }
 
     fn invalidate_indexed(&self, name: &str) {
@@ -228,6 +228,28 @@ impl Store {
         }
         std::fs::metadata(path_of(dir, name)).is_ok_and(|m| m.is_file() && m.len() > HEADER as u64)
     }
+}
+
+/// How many threads open the store or look through its folder now ([`while_opening`]).
+static OPENING: AtomicUsize = AtomicUsize::new(0);
+
+/// Runs `open`, which reads the disk for as long as it takes: a packfile whose index is missing or damaged is read
+/// whole, many gigabytes, and every worker waits for it with no pipeline taken or made ([`opening`]).
+fn while_opening<T>(open: impl FnOnce() -> T) -> T {
+    struct Ends;
+    impl Drop for Ends {
+        fn drop(&mut self) {
+            OPENING.fetch_sub(1, Relaxed);
+        }
+    }
+    OPENING.fetch_add(1, Relaxed);
+    let _ends = Ends;
+    open()
+}
+
+/// Whether the store is being opened: work on pipelines that shows no step until it is done.
+pub(super) fn opening() -> bool {
+    OPENING.load(Relaxed) != 0
 }
 
 fn store() -> Option<&'static Store> {
@@ -1703,7 +1725,7 @@ fn send(job: Job) -> bool {
                     super::make::follow_blob_writer_priority(&mut raised);
                     match job {
                         Job::Entry { dir, pending, index, name, blob, replace } => {
-                            let idx = index.get_or_init(|| DiskIndex::scan(&dir));
+                            let idx = index.get_or_init(|| while_opening(|| DiskIndex::scan(&dir)));
                             write_indexed(&dir, Some(idx), &name, &blob, replace);
                             forget(&pending, &name, &blob);
                         }

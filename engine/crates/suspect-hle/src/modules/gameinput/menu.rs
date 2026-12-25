@@ -16,7 +16,7 @@ const _: () = assert!(PADS as u32 == menu::BACK_PADS);
 
 /// How long after the other a button of the chord still makes it.
 const CHORD_WINDOW: Duration = Duration::from_millis(80);
-/// How long a View given back is held for the title: past a frame of its.
+/// How long a View given back is held for the title at least: past a frame of its.
 const GIVEN_BACK: Duration = Duration::from_millis(50);
 /// How far the left stick goes before it is a direction.
 const STICK: f32 = 0.5;
@@ -57,7 +57,7 @@ struct Chord {
     menu_at: Option<Instant>,
     /// When View went down alone and is kept from the title for now.
     waiting: Option<Instant>,
-    /// The title gets View until then: it was let go before its wait was over.
+    /// The title gets View until then, held or not: its wait ended, let go or over.
     given_back: Option<Instant>,
     /// The two opened or closed the menu: the title gets neither until both are let go.
     made: bool,
@@ -74,17 +74,17 @@ impl Chord {
         }
         let partner_just_came = self.menu_at.is_some_and(|at| now.saturating_duration_since(at) <= CHORD_WINDOW);
         if held == BOTH && (new & MENU != 0 || new & VIEW != 0 && partner_just_came) {
-            (self.made, self.waiting) = (true, None);
+            (self.made, self.waiting, self.given_back) = (true, None, None);
         }
+        let over = held == 0 || self.waiting.is_some_and(|since| now.saturating_duration_since(since) > CHORD_WINDOW);
         if held == 0 {
             self.made = false;
-            if self.waiting.take().is_some() {
-                self.given_back = Some(now + GIVEN_BACK);
-            }
-        } else if held == VIEW && new == VIEW && waits && !self.made {
+        }
+        if held == VIEW && new == VIEW && waits && !self.made {
             self.waiting = Some(now);
-        } else if self.waiting.is_some_and(|since| now.saturating_duration_since(since) > CHORD_WINDOW) {
-            self.waiting = None;
+        } else if over && self.waiting.take().is_some() {
+            // (Let go right after its wait, it would be down for less than a frame of the title's.)
+            self.given_back = Some(now + GIVEN_BACK);
         }
         self.made && held == BOTH
     }
@@ -283,12 +283,35 @@ mod tests {
 
     #[test]
     fn menu_alone_passes_at_once_and_view_alone_a_moment_later() {
-        let (title, made) = chord(&[(0, MENU), (10, MENU), (20, 0), (30, VIEW), (60, VIEW), (120, VIEW), (130, 0)]);
+        let (title, made) = chord(&[(0, MENU), (10, MENU), (20, 0), (30, VIEW), (60, VIEW), (120, VIEW), (175, 0)]);
         assert_eq!(title, [MENU, MENU, 0, 0, 0, VIEW, 0]);
         assert!(!made.contains(&true));
         // A short press of View is given back when it ends.
         let (title, _) = chord(&[(0, VIEW), (40, 0), (60, 0), (95, 0)]);
         assert_eq!(title, [0, VIEW, VIEW, 0]);
+    }
+
+    /// View waits for Menu for 80 ms, and a title at 30 frames a second looks at the pad every 33.
+    #[test]
+    fn a_press_of_view_of_any_length_reaches_the_title_once() {
+        const POLL: u64 = 2;
+        for frame in [8, 16, 33, 40] {
+            for held in 5..=250 {
+                for phase in (0..frame).step_by(POLL as usize) {
+                    let polls: Vec<(u64, u32)> =
+                        (0..500).step_by(POLL as usize).map(|ms| (ms, if (100..100 + held).contains(&ms) { VIEW } else { 0 })).collect();
+                    let (title, made) = chord(&polls);
+                    assert!(!made.contains(&true));
+                    let seen: Vec<bool> =
+                        (phase..500).step_by(frame as usize).map(|ms| title[(ms / POLL) as usize] == VIEW).collect();
+                    let presses = seen.windows(2).filter(|pair| !pair[0] && pair[1]).count();
+                    assert_eq!((presses, seen.last()), (1, Some(&false)), "held for {held} ms, frames of {frame} ms from {phase}");
+                }
+            }
+        }
+        // Menu right after the wait makes the chord, and the title gets neither.
+        let (title, made) = chord(&[(0, VIEW), (90, VIEW), (100, BOTH), (120, VIEW), (130, 0)]);
+        assert_eq!((title, made[2]), (vec![0, VIEW, 0, 0, 0], true));
     }
 
     #[test]

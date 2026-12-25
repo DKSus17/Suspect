@@ -13,7 +13,8 @@
 //
 // The curve, the resolve and its limit in HDR10 are those of larp-more-better's pull requests 444 (dcastell1) and 704
 // (LooNiEOG, typewordgorkem), after Deepy's custom build and Vodka, themselves after bangforyourbuck-sudo, somacoder,
-// Git-Uzair, morphberry, Giuseppe Barchetta and Jx275. GPL-3.0-or-later.
+// Git-Uzair, morphberry, Giuseppe Barchetta and Jx275. The rule that keeps the lights ([`keep_lights`]) is the Coroq
+// contributors'. GPL-3.0-or-later.
 
 cbuffer Params : register(b0) {
     uint g_lay;     // 0 down, 1 lay
@@ -25,6 +26,7 @@ cbuffer Params : register(b0) {
     uint g_decoded; // the view of the picture has decoded its sRGB codes
     uint g_apart;   // lay: there is a picture without the interface to compare with
     float g_white;  // HDR10: the nits of the game's paper white
+    float g_lights; // lay: the least of each channel of a light that is kept, as a part; 0 keeps none
 };
 
 Texture2D<float4> g_full : register(t0);  // the picture
@@ -45,6 +47,8 @@ static const float BLACK = 0.0005;
 /// From this difference between the picture and the one without the interface on a pixel starts to be the interface's,
 /// and from the second it is all its own, which the model does not touch.
 static const float2 INTERFACE = float2(2.0, 10.0) / 255.0;
+/// The sRGB code, as the model was shown it, from which a pixel starts to be a light, and from which it is one whole.
+static const float2 LIT = float2(0.6, 0.9);
 
 float3 finite_or(float3 v, float3 other) {
     return float3(isfinite(v.x) ? v.x : other.x, isfinite(v.y) ? v.y : other.y, isfinite(v.z) ? v.z : other.z);
@@ -120,6 +124,17 @@ float3 taken(float3 v) {
     return v;
 }
 
+/// The model answers a lamp in the dark with a grey: 255 comes back as 160, and signs and beacons lose their colour. So a
+/// pixel the picture shows bright keeps `g_lights` of each of its channels: it goes back toward the picture's by the
+/// smallest part that is enough, so that its colour comes back with it. What the model does not darken stays its own.
+float3 keep_lights(float3 before, float3 result) {
+    float m = highest(before);
+    float level = highest(linear_to_srgb(g_hdr10 != 0 ? before * rsqrt(m * m + 1.0) : before));
+    float3 least = before * (g_lights * smoothstep(LIT.x, LIT.y, level));
+    float3 part = result < least ? (least - result) / max(before - result, 1e-6) : 0.0;
+    return lerp(result, before, highest(part));
+}
+
 /// The picture at `at`, counted in its pixels, between the four nearest, each taken before they are mixed.
 float3 tapped(float2 at) {
     float2 low = floor(at - 0.5);
@@ -166,8 +181,12 @@ void lay(uint2 at) {
             result *= most / now;
         }
     }
+    result = max(finite_or(result, before), 0.0);
+    if (g_lights > 0.0) {
+        result = keep_lights(before, result);
+    }
     // Colour outside BT.709, which the model does not see, stays.
-    result = max(finite_or(result, before), 0.0) + min(light, 0.0);
+    result += min(light, 0.0);
     result = lerp(light, result, smoothstep(0.0, BLACK, highest(before)));
     // Only the difference is added to the picture's own code: what the two conversions round is not in it. The sums above
     // round too, which PQ makes a code or two of on a channel near black: a model that changed nothing is not asked them.

@@ -3808,6 +3808,9 @@ fn host_texture(
     }
     match made {
         Ok(Some(t)) => {
+            if in_alias_pool && !pooled.get() {
+                crate::poolheap::made_own(host, &t);
+            }
             // (One placed in the alias pool's heap is counted with the heap.)
             if !pooled.get() && !placed_rt.get() {
                 crate::hostmem::committed(crate::hostmem::Pool::Textures, &heap, &t);

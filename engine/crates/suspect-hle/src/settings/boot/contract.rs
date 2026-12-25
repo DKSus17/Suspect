@@ -466,9 +466,6 @@ fn boot_env(text: &str, caps: &SystemCaps) -> (BTreeMap<String, String>, Vec<Str
         }
     }
     let get = |var: &str| env.get(var).map(String::as_str);
-    if get("SUSPECT_FRAME_RATE").is_some() && get("SUSPECT_FRAME_PACING") == Some("auto") {
-        problems.push("SUSPECT_FRAME_PACING=auto next to SUSPECT_FRAME_RATE".to_owned());
-    }
     if get("SUSPECT_VSYNC") == Some("0") && get("SUSPECT_SYNC_INTERVAL").is_some_and(|n| n != "0") {
         problems.push("SUSPECT_VSYNC=0 next to a forced SUSPECT_SYNC_INTERVAL".to_owned());
     }
@@ -542,7 +539,7 @@ fn law4_poisoned_display_rows_boot_without_a_zero_sync_interval_and_keep_the_cap
         assert_eq!(problems, Vec::<String>::new(), "vsync {vsync}");
         assert_eq!(env.get("SUSPECT_VSYNC").map(String::as_str), Some(if vsync { "1" } else { "0" }), "{env:?}");
         assert_eq!(env.get("SUSPECT_SYNC_INTERVAL"), None, "{env:?}");
-        assert_eq!(env.get("SUSPECT_FRAME_PACING"), None, "{env:?}");
+        assert_eq!(env.get("SUSPECT_FRAME_PACING").map(String::as_str), Some("auto"), "{env:?}");
     }
 }
 

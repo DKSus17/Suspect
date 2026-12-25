@@ -12,7 +12,7 @@ use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::*;
 use windows::Win32::Graphics::Gdi::{EnumDisplaySettingsW, DEVMODEW, ENUM_CURRENT_SETTINGS};
 use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
-use windows::Win32::System::Registry::{RegGetValueW, HKEY, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ};
+use windows::Win32::System::Registry::{RegGetValueW, HKEY, HKEY_LOCAL_MACHINE, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD, RRF_RT_REG_SZ};
 use windows::Win32::System::SystemInformation::{
     GetLogicalProcessorInformation, GlobalMemoryStatusEx, RelationProcessorCore, MEMORYSTATUSEX, SYSTEM_LOGICAL_PROCESSOR_INFORMATION,
 };
@@ -171,6 +171,8 @@ pub struct Pc {
     /// Hardware-accelerated GPU scheduling (Frame Generation needs it).
     pub hags: Option<bool>,
     pub cpu: String,
+    /// The microcode the processor runs with now (0: not known).
+    pub microcode: u32,
     pub cores: u32,
     pub threads: u32,
     pub ram_mb: u64,
@@ -227,6 +229,47 @@ pub(crate) fn reg_dword(key: HKEY, sub: &str, value: &str) -> Option<u32> {
     // SAFETY: a u32 and its size in bytes, ours for the call.
     let r = unsafe { RegGetValueW(key, &sub, &value, RRF_RT_REG_DWORD, None, Some((&mut v as *mut u32).cast()), Some(&mut size)) };
     (r == ERROR_SUCCESS).then_some(v)
+}
+
+/// The number in Windows' "Update Revision": four bytes, or eight with the number in the last four. 0 for anything else.
+fn microcode_of(value: &[u8]) -> u32 {
+    match value.len() {
+        4 | 8 => value.last_chunk().map_or(0, |b| u32::from_le_bytes(*b)),
+        _ => 0,
+    }
+}
+
+/// The processor's microcode as Windows keeps it in the registry, 0 when it cannot be read.
+fn microcode() -> u32 {
+    let (sub, value) = (HSTRING::from(r"HARDWARE\DESCRIPTION\System\CentralProcessor\0"), HSTRING::from("Update Revision"));
+    let mut buf = [0u8; 16];
+    let mut size = buf.len() as u32;
+    // SAFETY: the buffer and its size in bytes are ours and live through the call.
+    let r = unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, &sub, &value, RRF_RT_REG_BINARY, None, Some(buf.as_mut_ptr().cast()), Some(&mut size)) };
+    if r == ERROR_SUCCESS { microcode_of(&buf[..(size as usize).min(buf.len())]) } else { 0 }
+}
+
+/// The microcode in which Intel corrected the instability of the Core desktop processors of [`unstable_intel`].
+pub const MICROCODE_FIXED: u32 = 0x12B;
+
+/// Whether `cpu` is one of the 24 Core desktop models of the 13th and 14th generations that Intel lists as unstable
+/// until their microcode is [`MICROCODE_FIXED`]. The laptop ones (HX, H) and the smaller ones (T, i5-13600) are not.
+fn unstable_intel(cpu: &str) -> bool {
+    cpu.contains("Intel") && cpu.split(|c: char| !c.is_ascii_alphanumeric() && c != '-').any(|word| {
+        let Some((family, model)) = word.split_once('-') else { return false };
+        let Some(rest) = model.strip_prefix("13").or_else(|| model.strip_prefix("14")) else { return false };
+        match family {
+            "i9" => matches!(rest, "900" | "900F" | "900K" | "900KF" | "900KS"),
+            "i7" => matches!(rest, "700" | "700F" | "700K" | "700KF" | "790F"),
+            "i5" => matches!(rest, "600K" | "600KF"),
+            _ => false,
+        }
+    })
+}
+
+/// Whether the processor needs its BIOS update. A microcode that could not be read is not taken for an old one.
+pub fn old_microcode(pc: &Pc) -> bool {
+    (1..MICROCODE_FIXED).contains(&pc.microcode) && unstable_intel(&pc.cpu)
 }
 
 /// Asks a D3D12 device for one feature structure.
@@ -368,6 +411,7 @@ pub fn read() -> Pc {
         (pc.width, pc.height, pc.refresh) = (mode.dmPelsWidth, mode.dmPelsHeight, mode.dmDisplayFrequency);
     }
     pc.cpu = reg_string(HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0", "ProcessorNameString").unwrap_or_default();
+    pc.microcode = microcode();
     (pc.cores, pc.threads) = cores_threads();
     if let Some((total, free, commit)) = memory_now() {
         (pc.ram_mb, pc.free_ram_mb, pc.commit_free_mb) = (total, free, commit);
@@ -438,6 +482,39 @@ mod tests {
         let gtx16 = f("NVIDIA GeForce GTX 1660", 0x2184, None);
         assert!(!gtx16.dlss && !gtx16.ray_tracing && gtx16.reflex && gtx16.verdict == "ok" && gtx16.neural_rendering.is_empty());
         assert_eq!(f("NVIDIA GeForce GTX 1080", 0x1B80, None).verdict, "unsupported");
+    }
+
+    #[test]
+    fn should_read_the_microcode_as_windows_keeps_it() {
+        assert_eq!(microcode_of(&[0, 0, 0, 0, 0x2B, 1, 0, 0]), 0x12B);
+        assert_eq!(microcode_of(&[0x1D, 1, 0, 0]), 0x11D);
+        for other in [&[][..], &[1, 2, 3], &[1; 5], &[1; 16]] {
+            assert_eq!(microcode_of(other), 0, "{other:?}");
+        }
+    }
+
+    #[test]
+    fn should_know_the_intel_processors_that_need_their_bios_update() {
+        let old = |cpu: &str, microcode: u32| old_microcode(&Pc { cpu: cpu.into(), microcode, ..Pc::default() });
+        let mut listed = 0;
+        for (family, models) in [("i9", &["900", "900F", "900K", "900KF", "900KS"][..]), ("i7", &["700", "700F", "700K", "700KF", "790F"]), ("i5", &["600K", "600KF"])] {
+            for (model, name) in models.iter().flat_map(|m| [(m, "13th Gen Intel(R) Core(TM)"), (m, "Intel(R) Core(TM)")]) {
+                let cpu = format!("{name} {family}-{}{model}", if name.starts_with("13") { 13 } else { 14 });
+                assert!(old(&cpu, 1) && old(&cpu, 0x11D) && old(&cpu, 0x129) && old(&cpu, 0x12A), "{cpu}");
+                assert!(!old(&cpu, 0x12B) && !old(&cpu, 0x12F) && !old(&cpu, u32::MAX), "{cpu}: corrected");
+                assert!(!old(&cpu, 0), "{cpu}: not read");
+                listed += 1;
+            }
+        }
+        assert_eq!(listed, 24);
+        assert!(old("13th Gen Intel(R) Core(TM) i9-13900K @ 3.00GHz", 0x129), "with its speed after it");
+        for cpu in [
+            "13th Gen Intel(R) Core(TM) i9-13980HX", "13th Gen Intel(R) Core(TM) i9-13900HX", "Intel(R) Core(TM) i9-14900HX", "13th Gen Intel(R) Core(TM) i9-13900T",
+            "13th Gen Intel(R) Core(TM) i7-13700H", "13th Gen Intel(R) Core(TM) i7-13700T", "13th Gen Intel(R) Core(TM) i5-13600", "13th Gen Intel(R) Core(TM) i5-13400F",
+            "12th Gen Intel(R) Core(TM) i9-12900K", "Intel(R) Core(TM) i7-1370P", "Intel(R) Core(TM) Ultra 9 285K", "AMD Ryzen 9 7950X 16-Core Processor", "",
+        ] {
+            assert!(!old(cpu, 0x11D), "{cpu}");
+        }
     }
 
     /// Reads this PC (run with --ignored).

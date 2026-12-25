@@ -130,6 +130,28 @@
       return { changes: text.includes(SHARED) ? [] : changes, kept: q.has('rich') ? ['graphics.ray_reconstruction', 'graphics.game.rr_preset'] : [], unknown: q.has('rich') ? 2 : 0 };
     },
     share_use: () => { set('graphics.upscaler', 'fsr'); set('suspect.crowd_density', '50%'); undo = ['share', ['graphics.upscaler', 'suspect.crowd_density']]; return view(); },
+    // ?import: other launchers on this PC, one of them with a broken file; ?import=keys: its keys went by the game's own setting; ?import=changed: something moved meanwhile;
+    // ?import=many: sixty options; ?import=slow: the looks without the picture, and the import, take their time; ?import=empty: one with nothing that has a place here.
+    import_find: async ({ asked }) => (q.get('import') === 'slow' && !asked && await new Promise((done) => setTimeout(done, 30)), { offer: q.has('import') && q.get('import') !== 'empty' && !config.import_seen, found: q.get('import') === 'empty' ? [{ source: 'lmb', path: 'L', version: '0.8.1', at: now, problem: '', brings: false }] : q.has('import') && (asked || !config.import_seen) ? [{ source: 'vodka', path: 'V', version: '', at: now - 86400, problem: '', brings: true }, { source: 'lmb', path: 'L', version: '0.8.1', at: now - 9 * 86400, problem: '', brings: true }, { source: 'bogdy', path: 'B', version: '', at: 0, problem: 'import_broken', brings: false }] : [] }),
+    import_look: async ({ path, ask }) => {
+      if (q.get('import') === 'slow' && !ask.picture) await new Promise((done) => setTimeout(done, 30));
+      if (path === 'bad') throw 'import_unknown';
+      const asks = q.get('import') === 'keys';
+      const picture = [{ key: 'graphics.upscaler', now: 'dlss', then: 'xess' }, { key: 'display.frame_rate', now: '0', then: '60' }, ...(q.get('import') === 'many' ? rows.slice(0, 58).map((r) => ({ key: r.id, now: '', then: '1' })) : [])];
+      const keys = ['jump|Space|J', 'melee|R|none', 'headlights|H|', 'cover|Q|Q, Mouse5', 'reload|R|T', 'sprint|Shift|CapsLock', 'map|M|L'].map((k) => k.split('|')).map(([key, was, then]) => ({ key: `controls.bindings.${key}`, now: was, then }));
+      const controls = [{ key: 'controls.sensitivity', now: '', then: '1.5' }];
+      return { source: path === 'L' ? 'lmb' : path === 'V' ? 'vodka' : 'file', version: path === 'L' ? '0.8.1' : '', at: now - 86400, changes: [...(ask.picture ? picture : []), ...(ask.controls ? controls : [])], kept: ask.picture && q.has('rich') ? ['graphics.dlss_preset'] : [],
+        left: [{ old: 'perf_alerts', value: 'always', why: 'none' }, { old: 'panel_opacity', value: '65%', why: 'value' }], keys: { there: true, asks, whole: false, changes: ask.controls && (!asks || ask.pad) ? keys : [] }, game: { there: true, path: 'E:\\Games\\Example VI', ours: !!config.game_dir }, notes: q.has('rich') ? ['newer', 'lines', 'options_broken', 'data_elsewhere', 'keys_elsewhere', 'file_broken'] : [], stamp: JSON.stringify(ask) };
+    },
+    import_use: async ({ ask, stamp }) => {
+      if (q.get('import') === 'slow') await new Promise((done) => setTimeout(done, 30));
+      if (stamp !== JSON.stringify(ask) || q.get('import') === 'changed') throw 'import_changed';
+      if (ask.picture) { set('graphics.upscaler', 'xess'); set('display.frame_rate', '60'); }
+      config.import_seen = true;
+      if (ask.game) config.game_dir = 'E:\\Games\\Example VI';
+      undo = ['import', ['graphics.upscaler', 'display.frame_rate']];
+      return view();
+    },
     snapshots_list: () => (q.has('rich') ? [{ id: '2-0', made: now - 600, kind: 'settings', note: '', sha256: '', differs: [{ key: 'graphics.upscaler_mode', now: 'balanced', then: '' }, { key: 'display.vsync', now: 'false', then: 'true' }] }, { id: '1-0', made: now - 90000, kind: 'own', note: 'Before the trip', sha256: '', differs: [] }] : []), snapshot_make: () => ({}), snapshot_restore: () => null, snapshot_remove: () => null, settings_file_show: () => null,
     pc_notices: () => (q.has('bad') || q.has('rich') ? [{ code: 'power_saver', level: 'warn', value: '', open: 'power' }, { code: 'hags', level: 'warn', value: '', open: 'graphics' }, { code: 'developer_mode', level: 'info', value: '', open: 'developer' }, { code: 'ram_speed', level: 'info', value: '2133', open: '' }, { code: 'driver_old', level: 'warn', value: '572.42', open: '' }] : []), open_windows_page: () => null,
     large_pages_state: () => ({ status: q.has('bad') ? 'admin_start' : q.has('rich') ? 'missing' : 'ready', granted: false, right: 'SeLockMemoryPrivilege' }), large_pages_allow: () => ({ status: 'missing', granted: true, right: 'SeLockMemoryPrivilege' }),
@@ -158,7 +180,7 @@
     },
     mfg_state: () => ({ installed: mfg, other: !mfg && q.has('rich') ? 'C:\\...\\versions\\v2.0.0\\mfg\\winmm.dll' : null, use_here: { 20: 'needed', 30: 'needed', 40: 'extra' }[series] || 'no' }), mfg_install: () => ({ file: 'MFGUnlocker.dll', settings: [], settings_failed: '' }), mfg_remove: () => ({ file: 'MFGUnlocker.dll', settings: [['graphics.fg_backend', 'auto']], settings_failed: '' }),
     boot, save_config: ({ config: c }) => Object.assign(config, c), session_list: () => (q.has('new') ? [] : sessions), report_text: () => '## Version / Versión\n- VIctory Suspect (NVIDIA Edition) preview\n',
-    get_checks: () => (q.has('new') ? [{ code: 'gpu', level: 'ok', value: 'NVIDIA GeForce RTX 3070' }, { code: 'folder', level: 'block', value: '' }, { code: 'no_engine', level: 'block', value: '' }] : [['gpu', 'ok', 'NVIDIA GeForce RTX 3070'], ['folder', 'ok', ''], ...(later ? [] : [['prepared', 'ok', '']]), ['nvidia_files', 'info', '12'], ['driver_profile', q.has('noprofile') ? 'warn' : 'ok', ''], ...menuCheck(), ['disk', 'ok', '212'], q.has('rich') ? ['commit', 'warn', '11', '18'] : ['ram', 'warn', '5']].map(([code, level, value, of = '']) => ({ code, level, value, of }))),
+    get_checks: () => (q.has('new') ? [{ code: 'gpu', level: 'ok', value: 'NVIDIA GeForce RTX 3070' }, { code: 'folder', level: 'block', value: '' }, { code: 'no_engine', level: 'block', value: '' }] : [['gpu', 'ok', 'NVIDIA GeForce RTX 3070'], ['folder', 'ok', ''], ...(later ? [] : [['prepared', 'ok', '']]), ['nvidia_files', 'info', '12'], ['driver_profile', q.has('noprofile') ? 'warn' : 'ok', ''], ...menuCheck(), ['disk', 'ok', '212'], q.has('rich') ? ['commit', 'warn', '11', '18'] : ['ram', 'warn', '5'], ...(q.has('microcode') ? [['microcode', 'warn', '0x129', '0x12B']] : [])].map(([code, level, value, of = '']) => ({ code, level, value, of }))),
     session_curve: () => Array.from({ length: 600 }, (_, i) => 29 + 4 * Math.sin(i / 30) + ((i * 7919) % 13) / 4 + (i % 151 === 0 ? 120 : 0)),
     session_compare: () => ({ lines: [{ key: 'real_fps', a: 31.2, b: 33.6, change_pct: 7.7, higher_is_better: true }, { key: 'p95_ms', a: 41, b: 39.5, change_pct: -3.7, higher_is_better: false }], different: [['upscaler', 'fsr', 'dlss'], ['graphics.upscaler_mode', 'quality', 'balanced']], same_engine: true, same_driver: true }),
     bench_list: () => [{ plan: { id: 1, name: 'Preview', route: '', variants: [{ name: 'A', set: { SUSPECT_SHADER_PACK_101: '', SUSPECT_COMPACT_TIGHT: '' }, engine: 'v1.0.1', tag: 'v1.0.1-local-283ec7ed', exe_sha256: '283ec7ed' + 'a'.repeat(56) }, { name: 'B', set: { SUSPECT_SHADER_PACK_101: '1', SUSPECT_COMPACT_TIGHT: '1' }, engine: 'v1.0.1', tag: 'v1.0.1-local-283ec7ed', exe_sha256: '283ec7ed' + 'a'.repeat(56) }], order: 'abba', cache: 'warm', skip_s: 60, length_s: 180, driver: '621.47', settings: {}, runs: [0, 1, 1, 0].map((s, i) => ({ side: s, session: i < 3 ? i + 1 : null, stats: i < 3 ? stats(31 + s) : null, excluded: i === 2 ? 'short' : i === 1 ? 'engine' : '', engine: i < 3 ? (i === 1 ? 'v1.0.1-local-0f1e2d3c' : 'v1.0.1-local-283ec7ed') : '', exe_sha256: i < 3 ? (i === 1 ? '0f1e2d3c' : '283ec7ed') + 'a'.repeat(56) : '' })) }, next: 3, results: [{ key: 'real_fps', a: side(31), b: side(32), change_pct: 3.2, verdict: 'few' }, { key: 'p95_ms', a: side(42), b: side(41), change_pct: -2.4, verdict: 'unclear' }] }],
@@ -198,7 +220,7 @@
       invoke: async (name, args) => {
         window.PREVIEW_CALLS.push([name, args]);
         if (window.PREVIEW_LANG != null) config.lang = window.PREVIEW_LANG;
-        return structuredClone((answers[name] || (() => null))(args || {}));
+        return structuredClone(await (answers[name] || (() => null))(args || {}));
       },
     },
     event: { listen: async (name, f) => { (window.say_ ??= {})[name] = (payload) => f({ payload }); } },

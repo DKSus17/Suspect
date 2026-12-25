@@ -493,6 +493,7 @@ fn warn(kind: Warn, what: impl FnOnce() -> String) {
 /// itself stops at a breakpoint. Said, then the process stops.
 fn unreached(address: u64, what: &str) -> ! {
     tracing::error!("mips: the title's branch at {address:#x} was reached ({what}), which is not transcribed; stopping");
+    suspect_core::shortcuts::put_back_for_good();
     std::process::abort()
 }
 

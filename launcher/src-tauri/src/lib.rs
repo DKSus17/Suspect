@@ -11,6 +11,7 @@ mod checks;
 mod component;
 mod cli;
 mod dialect;
+mod elsewhere;
 mod engine;
 mod frametimes;
 mod fsr4xyz;
@@ -679,6 +680,52 @@ async fn share_use(text: String) -> Answer<settings::View> {
         settings_now()
     })
     .await
+}
+
+/// The other launchers found on this PC, and whether to offer them without being asked.
+#[derive(Serialize)]
+struct Elsewhere {
+    found: Vec<elsewhere::Found>,
+    offer: bool,
+}
+
+/// `asked`: the player is where they are listed. Otherwise nothing of theirs is looked at but to offer it.
+#[tauri::command]
+async fn import_find(asked: bool) -> Answer<Elsewhere> {
+    off(move || {
+        let (home, cfg, _) = toml_home()?;
+        let offer = elsewhere::offered(&cfg, &carry::document(&home, &cfg)?);
+        let found = if asked || offer { elsewhere::find(&elsewhere::roots(&cfg), &home, &cfg.game_dir, &pc(false)) } else { Vec::new() };
+        Ok(Elsewhere { offer: offer && found.iter().any(|f| f.brings), found })
+    })
+    .await
+}
+
+/// What the settings in `path`, a folder or a file of another launcher, would change here; nothing is written.
+#[tauri::command]
+async fn import_look(path: String, ask: elsewhere::Ask) -> Answer<elsewhere::Look> {
+    off(move || imported(&path, |place, here| elsewhere::look(place, &ask, here))).await
+}
+
+/// Brings them, as they were looked at (`stamp`).
+#[tauri::command]
+async fn import_use(path: String, ask: elsewhere::Ask, stamp: String) -> Answer<settings::View> {
+    off(move || {
+        if engine::busy() || !engine::running_game().is_empty() {
+            return Err("settings_running".into());
+        }
+        imported(&path, |place, here| elsewhere::take(place, &ask, &stamp, here))?;
+        settings_now()
+    })
+    .await
+}
+
+fn imported(path: &str, f: impl FnOnce(&elsewhere::Place, &elsewhere::Here) -> Answer<elsewhere::Look>) -> Answer<elsewhere::Look> {
+    let (home, cfg, _) = toml_home()?;
+    let place = elsewhere::what(Path::new(path), &home)?;
+    carry::settle(&home, &cfg)?;
+    let doc = carry::document(&home, &cfg)?;
+    f(&place, &elsewhere::Here { home: &home, game_dir: &cfg.game_dir, doc: &doc, pc: &pc(false) })
 }
 
 /// The home, its options as they are now and what this PC can do.
@@ -1537,6 +1584,9 @@ pub fn run() {
             share_make,
             share_look,
             share_use,
+            import_find,
+            import_look,
+            import_use,
             bench_list,
             bench_new,
             bench_again,

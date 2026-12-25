@@ -1532,9 +1532,10 @@ pub(crate) fn may_share_by_need() -> bool {
         && figures().is_some_and(|f| f.budget < SHARE_BY_NEED_UNDER)
 }
 
-pub(crate) fn share_pool_of(own: u64, figures: Option<Figures>, non_alias_local: u64) -> Option<&'static str> {
+pub(crate) fn share_pool_of(own: u64, figures: Option<Figures>, non_alias_local: u64, replaced: u64) -> Option<&'static str> {
     share_pool_why().or_else(|| {
-        let need = shares_by_need(!crate::host::on_wine() && share_asked().is_none(), figures?.budget, own, non_alias_local, crate::rrraw::armed())?;
+        let native_auto = !crate::host::on_wine() && share_asked().is_none();
+        let need = shares_by_need(native_auto, figures?.budget, own, non_alias_local, replaced, crate::rrraw::armed())?;
         let why = need.why();
         // Member size is stable across placements. A pressure sample can
         // include transient caches and own backing from the previous layout.
@@ -1567,7 +1568,14 @@ impl ShareNeed {
     }
 }
 
-pub(crate) fn shares_by_need(native_auto: bool, budget: u64, own: u64, non_alias_local: u64, raw_title_armed: bool) -> Option<ShareNeed> {
+/// Why a pool whose members take `own` bytes shares, with `non_alias_local`
+/// more in use on the card, `replaced` of them by the members of placements
+/// before. An option that places the pool again has those still allocated for
+/// a moment. With the title in its raw state they do not count against the
+/// headroom: raw reflections refuse shared textures.
+pub(crate) fn shares_by_need(
+    native_auto: bool, budget: u64, own: u64, non_alias_local: u64, replaced: u64, raw_title_armed: bool,
+) -> Option<ShareNeed> {
     if !by_need_budget(native_auto, budget) {
         return None;
     }
@@ -1575,7 +1583,8 @@ pub(crate) fn shares_by_need(native_auto: bool, budget: u64, own: u64, non_alias
         return Some(ShareNeed::Size);
     }
     let total = own.saturating_add(non_alias_local);
-    if total > budget * 85 / 100 {
+    let leaving = if raw_title_armed { replaced.min(non_alias_local) } else { 0 };
+    if total - leaving > budget * 85 / 100 {
         return Some(ShareNeed::Headroom);
     }
     if budget < 9 << 30 && total.saturating_add(3 << 30) > budget {
@@ -1769,38 +1778,57 @@ mod share_tests {
     fn raw_title_mode_keeps_own_memory_over_the_size_line() {
         let budget = 15209 << 20;
         let own = 3_441_229_824;
-        assert_eq!(shares_by_need(true, budget, own, 0, false), Some(ShareNeed::Size));
-        assert_eq!(shares_by_need(true, budget, own, 0, true), None);
-        assert_eq!(shares_by_need(true, budget, own, budget * 85 / 100, true), Some(ShareNeed::Headroom));
-        assert_eq!(shares_by_need(true, 8192 << 20, 2048 << 20, 3200 << 20, true), Some(ShareNeed::WorldReserve));
+        assert_eq!(shares_by_need(true, budget, own, 0, 0, false), Some(ShareNeed::Size));
+        assert_eq!(shares_by_need(true, budget, own, 0, 0, true), None);
+        assert_eq!(shares_by_need(true, budget, own, budget * 85 / 100, 0, true), Some(ShareNeed::Headroom));
+        assert_eq!(shares_by_need(true, 8192 << 20, 2048 << 20, 3200 << 20, 0, true), Some(ShareNeed::WorldReserve));
+        // 4K native at the start of the game: over a third of the budget, and there is room.
+        assert_eq!(shares_by_need(true, 15179 << 20, 6_280_904_704, 6500 << 20, 0, true), None);
+    }
+
+    #[test]
+    fn with_raw_reflections_the_placement_being_replaced_does_not_count_against_the_next() {
+        // From balanced to quality at 4K, on 16 GB: 97% of the budget for a moment, 75% after it.
+        let (balanced, quality, native) = (3_441_229_824, 4_086_038_528, 6_280_904_704);
+        let (budget, others) = (15280 << 20, 10900 << 20);
+        assert_eq!(shares_by_need(true, budget, quality, others, 0, true), Some(ShareNeed::Headroom));
+        assert_eq!(shares_by_need(true, budget, quality, others, balanced, true), None);
+        // To native, or on 12 GB, what stays is too much.
+        assert_eq!(shares_by_need(true, 15179 << 20, native, others, balanced, true), Some(ShareNeed::Headroom));
+        assert_eq!(shares_by_need(true, 12712 << 20, quality, 11019 << 20, balanced, true), Some(ShareNeed::Headroom));
+        // The figures may be older than what is replaced: it takes nothing off the new pool.
+        assert_eq!(shares_by_need(true, budget, budget, 0, balanced, true), Some(ShareNeed::Headroom));
+        // Without raw reflections, and for the world's reserve, all counts as before.
+        assert_eq!(shares_by_need(true, budget, 1 << 30, budget * 85 / 100, balanced, false), Some(ShareNeed::Headroom));
+        assert_eq!(shares_by_need(true, 8192 << 20, 2048 << 20, 3200 << 20, 3200 << 20, true), Some(ShareNeed::WorldReserve));
     }
 
     #[test]
     fn a_larger_card_shares_its_pool_only_where_the_pool_takes_much_of_it() {
         let mb = |n: u64| n << 20;
         // A 2,774 MiB layout at this budget exceeds 20%.
-        assert_eq!(shares_by_need(true, mb(11229), mb(2774), 0, false), Some(ShareNeed::Size));
-        assert!(shares_by_need(true, mb(31419), mb(7000), mb(30000), false).is_none());
-        assert!(shares_by_need(true, mb(14500), mb(1000), mb(11325), false).is_none());
-        assert_eq!(shares_by_need(true, mb(14500), mb(1000), mb(11325) + 1, false), Some(ShareNeed::Headroom));
-        assert!(shares_by_need(true, mb(8192), mb(1000), mb(4120), false).is_none());
-        assert_eq!(shares_by_need(true, mb(8192), mb(1000), mb(4120) + 1, false), Some(ShareNeed::WorldReserve));
-        assert!(shares_by_need(true, mb(9216), mb(1000), mb(5400), false).is_none());
-        assert!(shares_by_need(true, mb(11323), mb(5500), 0, false).is_some());
-        assert!(shares_by_need(true, mb(11323), mb(3400), 0, false).is_some());
-        assert!(shares_by_need(true, mb(12200), mb(3400), 0, false).is_some());
-        assert!(shares_by_need(true, mb(11323), mb(1800), 0, false).is_none());
+        assert_eq!(shares_by_need(true, mb(11229), mb(2774), 0, 0, false), Some(ShareNeed::Size));
+        assert!(shares_by_need(true, mb(31419), mb(7000), mb(30000), 0, false).is_none());
+        assert!(shares_by_need(true, mb(14500), mb(1000), mb(11325), 0, false).is_none());
+        assert_eq!(shares_by_need(true, mb(14500), mb(1000), mb(11325) + 1, 0, false), Some(ShareNeed::Headroom));
+        assert!(shares_by_need(true, mb(8192), mb(1000), mb(4120), 0, false).is_none());
+        assert_eq!(shares_by_need(true, mb(8192), mb(1000), mb(4120) + 1, 0, false), Some(ShareNeed::WorldReserve));
+        assert!(shares_by_need(true, mb(9216), mb(1000), mb(5400), 0, false).is_none());
+        assert!(shares_by_need(true, mb(11323), mb(5500), 0, 0, false).is_some());
+        assert!(shares_by_need(true, mb(11323), mb(3400), 0, 0, false).is_some());
+        assert!(shares_by_need(true, mb(12200), mb(3400), 0, 0, false).is_some());
+        assert!(shares_by_need(true, mb(11323), mb(1800), 0, 0, false).is_none());
         // The by-need gate ends at a 16 GiB process budget.
-        assert!(shares_by_need(true, mb(14400), mb(3800), 0, false).is_some());
-        assert!(shares_by_need(true, mb(15200), mb(5855), 0, false).is_some());
-        assert!(shares_by_need(true, mb(16383), mb(5855), 0, false).is_some());
-        assert!(shares_by_need(true, mb(16384), mb(5855), 0, false).is_none());
-        assert!(shares_by_need(true, mb(16384), u64::MAX, 0, false).is_none());
-        assert!(shares_by_need(true, mb(23400), mb(5855), 0, false).is_none());
-        assert!(shares_by_need(true, mb(31000), mb(5855), 0, false).is_none());
+        assert!(shares_by_need(true, mb(14400), mb(3800), 0, 0, false).is_some());
+        assert!(shares_by_need(true, mb(15200), mb(5855), 0, 0, false).is_some());
+        assert!(shares_by_need(true, mb(16383), mb(5855), 0, 0, false).is_some());
+        assert!(shares_by_need(true, mb(16384), mb(5855), 0, 0, false).is_none());
+        assert!(shares_by_need(true, mb(16384), u64::MAX, 0, 0, false).is_none());
+        assert!(shares_by_need(true, mb(23400), mb(5855), 0, 0, false).is_none());
+        assert!(shares_by_need(true, mb(31000), mb(5855), 0, 0, false).is_none());
         // An explicit override or Wine bypasses the by-need policy.
-        assert!(shares_by_need(false, mb(11323), mb(5500), 0, false).is_none());
-        assert!(shares_by_need(false, mb(15500), mb(15000), 0, false).is_none());
+        assert!(shares_by_need(false, mb(11323), mb(5500), 0, 0, false).is_none());
+        assert!(shares_by_need(false, mb(15500), mb(15000), 0, 0, false).is_none());
     }
 
     #[test]
@@ -1816,7 +1844,7 @@ mod share_tests {
                 use_test_card([budget, budget, 0]);
                 let figures = Some(Figures { budget, system: budget, used: 0, non_local: [0, 0] });
                 assert_eq!(may_share_by_need(), !wine);
-                let decision = |own: u64, local: u64| share_pool_of(own << 20, figures, local << 20);
+                let decision = |own: u64, local: u64| share_pool_of(own << 20, figures, local << 20, 0);
                 if wine {
                     assert!(share_pool());
                     assert_eq!(decision(1000, 0), Some("the card's budget is under 16 GB"));
@@ -2251,6 +2279,75 @@ mod share_hardware_tests {
                 assert!(copy.pooled() && crate::cardmem::share_pool());
             },
         );
+    }
+
+    /// The title's own calls on a real device, with made-up figures of a card.
+    #[test]
+    #[ignore = "requires a D3D12 adapter"]
+    fn d3d12_raw_reflections_keep_own_memory_while_the_replaced_targets_are_still_there() {
+        const NAME: &str = concat!(module_path!(), "::d3d12_raw_reflections_keep_own_memory_while_the_replaced_targets_are_still_there");
+        const RAW: &str = "SUSPECT_TEST_RAW_ARMED";
+        let Ok(raw) = std::env::var(RAW) else {
+            for raw in ["1", "0"] {
+                let env = [(RAW, Some(raw)), ("SUSPECT_ALIAS_SHARE", None), ("SUSPECT_UMA", Some("0")), ("SUSPECT_RR_RAW", Some("1"))];
+                crate::cardmem::isolated_gpu_test_env(NAME, None, &env, || unreachable!("the child has a case"));
+            }
+            return;
+        };
+        let raw = raw == "1";
+        let host = crate::host::host().expect("real D3D12 host");
+        // A texture of 128 MiB, and one more puts what is in use past the line.
+        let (budget, own, side) = (14_500u64 << 20, 128u64 << 20, 4096);
+        crate::cardmem::use_test_card([16 << 30, budget, budget * 85 / 100 - own / 2]);
+        if !crate::cardmem::may_share_by_need() || crate::cardmem::share_pool() {
+            eprintln!("skipped: the pool of this host shares by the card alone, or never");
+            return;
+        }
+        if raw {
+            assert!(crate::rrraw::arm(crate::rrraw::ArmReport {
+                sites: crate::rrraw::ArmReport::ALL_SITES,
+                hooks: 0,
+                title: crate::rrraw::TitleMode::Beer,
+                reason: "ok",
+            }));
+        }
+        let (kind, flags, protect) = crate::regions::POOL;
+        crate::regions::mapped_pages_from(same_pages);
+        let place = || crate::regions::reserved(BASE, 2 * PART, kind, flags, protect, false);
+        let made = || {
+            let texture = title_texture(&host.device, BASE, side);
+            let copy = crate::resource::host_copy(texture.as_raw().cast()).expect("texture");
+            (texture, copy)
+        };
+        crate::cardmem::use_test_card([16 << 30, budget, 1 << 30]);
+        crate::frame::begin_next();
+        place();
+        let first = made();
+        assert!(!first.1.pooled(), "there is room for the first");
+        assert_eq!(crate::poolheap::replaced_own(), 0, "it is of this placement");
+
+        crate::cardmem::use_test_card([16 << 30, budget, budget * 85 / 100 - own / 2]);
+        crate::frame::begin_next();
+        place();
+        assert_eq!(crate::poolheap::replaced_own(), if raw { own } else { 0 });
+        let second = made();
+        assert_eq!(second.1.pooled(), !raw, "only the targets being replaced are over the line");
+        drop(second);
+        drop(first);
+        // (The host's copies go on a thread of their own, once no submission reads them.)
+        let begun = std::time::Instant::now();
+        while crate::poolheap::replaced_own() != 0 && begun.elapsed() < std::time::Duration::from_secs(10) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(crate::poolheap::replaced_own(), 0, "gone with the textures");
+
+        if !raw {
+            // (The heap the second shared is taken off what is in use, and these figures never had it.)
+            return;
+        }
+        place();
+        let third = made();
+        assert!(third.1.pooled(), "with nothing being replaced the headroom counts with raw reflections too");
     }
 }
 

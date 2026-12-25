@@ -4,7 +4,33 @@
 
 # VIctory Suspect changelog
 
-[v2.2.1](#v221) · [v2.2.0](#v220) · [v2.1.0](#v210) · [v2.0.1](#v201) · [v2.0.0](#v200) · [v1.2.0](#v120) / [v1.1.0](#v110) · [v1.0.1](#v101) · [v1.0.0](#v100) · [Development history](#development-history)
+[v2.3.0](#v230) · [v2.2.1](#v221) · [v2.2.0](#v220) · [v2.1.0](#v210) · [v2.0.1](#v201) · [v2.0.0](#v200) · [v1.2.0](#v120) / [v1.1.0](#v110) · [v1.0.1](#v101) · [v1.0.0](#v100) · [Development history](#development-history)
+
+## v2.3.0
+
+The changes pass their automatic tests. In the game, on an RTX 3070 with 8 GB, we have seen the lighting recorded as on a PC of 8 cores, by day and at night, in one place of the map. The rest still has to be seen in play.
+
+- **Lighting** — On processors with 8 cores or more, the parts of the lighting that are recorded at the same time no longer share data, and each one waits for the one it needs. It is the cause we found for a picture with blocks and wrong light that a player sent us. `SUSPECT_LIGHTING_SPLIT=0` records the lighting in one part.
+- **Frame generation, RTX 40 and 50** — On the route these cards use by default, NVIDIA's frame generation got the motion in the wrong unit, as if nothing moved. What moves fast left a trail. `SUSPECT_FG_MVEC_NORMALIZE=1` goes back.
+- **Frame generation above 2x on RTX 20 and 30** — With an external MFG Unlocker, a multiplier the driver refuses goes down one step at a time, and is tried again when you ask for it. Being short of the card's memory no longer costs a frame its generation.
+- **Frame generation with black bars or an exposure offset** — Through Streamline, the picture without the interface now matches the frame.
+- **Auto (VRR) frame pacing** — It now works, just under the screen's refresh rate. It lowers the multiplier of frame generation before it leaves the game under 30 FPS of its own.
+- **Borderless** — On ultrawide screens the window takes the shape of the picture, and the picture is no longer squeezed. `SUSPECT_BORDERLESS_FIT=0` goes back.
+- **Textures** — The game's own sharpening for the Series S is left out under DLSS, FSR and XeSS, unless you chose a value.
+- **DLSS 5** — Lamps, signs and beacons keep their brightness at night.
+- **Crashes** — A guard for a crash on the title screen, and the guard of the parachute part of a mission is on by default.
+- **Shaders** — The progress goes by the work that is left. A start that stands still for 240 seconds goes on without the shaders that are stuck.
+- **Memory and loading** — Memory that is no longer used is given back, and memory that Windows refused is asked for again. A frame that is asked for before the game has sent its data now sends it first.
+- **Controls** — Shift five times no longer opens the Sticky Keys question over the game. A short press of View is seen at low FPS.
+- **Beer RR** — It stays on when you change the quality while you play, if there is room in the card's memory.
+- **Import from another launcher** — Options and keys of VODKA, Tequila, larp-more-better, VIctory Bogdy, Coroq and Kelvaroq, in **Settings**. You see every change first, and you can undo it. Not tried yet with the real folders of VODKA, VIctory Bogdy, Coroq or Kelvaroq.
+- **Launcher** — A warning for Intel processors of the 13th and 14th generation without the microcode that corrects their instability. An install waits for an antivirus that holds a file and goes on.
+
+This version has work of Tequila, Coroq, Kelvaroq, Polka, VODKA and larp-more-better and its contributors. [NOTICE.md](engine/NOTICE.md) names each part.
+
+Update the launcher, then use **Library → Versions** to install the **v2.3.0** engine and check that it says **In use**. Keep your AppData folder and saves.
+
+[What is new and what is not confirmed](docs/v2.3.0/release/notes.md) · [Español](docs/v2.3.0/release/notas.md)
 
 ## v2.2.1
 

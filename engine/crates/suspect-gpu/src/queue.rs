@@ -664,10 +664,97 @@ fn release_held_at_present(late: bool) {
     if late {
         drain_held(false);
     }
+    send_late_heaps();
     drain_held(true);
     drop(guard);
     if crate::perf_flags::opt_release_held() && RECHECK.load(Ordering::SeqCst) {
         release_held(false, Releaser::Present);
+    }
+}
+
+/// Whether what a queue holds stands behind a memory value nothing has
+/// stored yet, or has sent the card to store.
+fn behind_a_value(held: &[Held], met: impl Fn(&crate::list::ValueWait) -> bool) -> bool {
+    held.iter().any(|h| matches!(h, Held::Value(wait) if !met(wait)))
+}
+
+/// At a present, before the waits are passed unmet: if a queue still stands
+/// behind a memory value, the title's job that writes the frame's heaps
+/// back and then stores that value may be late, and the frame about to run
+/// would read what the card had at these addresses two or three frames
+/// before. The bytes are final by then, so the ranges the job would announce
+/// and has not are announced here (`crate::heapfeed::send_late_heaps`);
+/// nothing waits. The value may also be another held list's, with the job
+/// long done: nothing is sent then, nor counted. Every value held counts,
+/// not only the one a queue stands at: the forced pass goes on past a fence
+/// wait to the value behind it. Call with [`RELEASING`] held.
+fn send_late_heaps() {
+    let queues = lock(&WAITING).clone();
+    let behind = queues.into_iter().any(|q| {
+        // SAFETY: a live queue: one is freed and taken off the list only
+        // with `RELEASING` held, which the caller holds ([`release`]).
+        let queue = unsafe { &*(q as *const Queue) };
+        behind_a_value(&lock(&queue.held).items, |wait| value_met(wait).is_some())
+    });
+    if !behind {
+        return;
+    }
+    let started = std::time::Instant::now();
+    let Some(sent) = crate::heapfeed::send_late_heaps() else { return };
+    let took = started.elapsed().as_micros() as u64;
+    static TIMES: LateTimes = LateTimes::new();
+    let so_far = TIMES.count(sent, took);
+    if so_far.times <= 4 || so_far.times.is_power_of_two() {
+        tracing::info!(
+            times = so_far.times,
+            next_frame_open = so_far.next_frame_open,
+            bytes = sent.bytes,
+            took_us = took,
+            all_us = so_far.us,
+            longest_us = so_far.longest_us,
+            "queues: a present came before the title's job that writes the frame's heaps back; the present sent them to \
+             the card (said four times, then at each power of two; next_frame_open: how often the title was already \
+             filling the next frame's, and only the pool was sent)"
+        );
+    }
+}
+
+/// How often a present sent the frame's heaps itself since the start, how
+/// often of those the next frame's were already open, and the microseconds
+/// it took: together and the longest.
+struct LateTimes {
+    times: AtomicU64,
+    next_frame_open: AtomicU64,
+    us: AtomicU64,
+    longest_us: AtomicU64,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct LateSoFar {
+    times: u64,
+    next_frame_open: u64,
+    us: u64,
+    longest_us: u64,
+}
+
+impl LateTimes {
+    const fn new() -> LateTimes {
+        LateTimes {
+            times: AtomicU64::new(0),
+            next_frame_open: AtomicU64::new(0),
+            us: AtomicU64::new(0),
+            longest_us: AtomicU64::new(0),
+        }
+    }
+
+    fn count(&self, sent: crate::heapfeed::LateHeaps, took: u64) -> LateSoFar {
+        let open = u64::from(sent.next_frame_open);
+        LateSoFar {
+            times: self.times.fetch_add(1, Ordering::Relaxed) + 1,
+            next_frame_open: self.next_frame_open.fetch_add(open, Ordering::Relaxed) + open,
+            us: self.us.fetch_add(took, Ordering::Relaxed) + took,
+            longest_us: self.longest_us.fetch_max(took, Ordering::Relaxed).max(took),
+        }
     }
 }
 
@@ -1225,7 +1312,9 @@ extern "system" fn present(
     // present, everything a queue still holds, the wait passed unmet. A
     // run's log shows when it happens: "a wait for a memory value was not
     // met at a present" (each wait passed so, the first 16) and "a queue
-    // still held a submission at a present" (once).
+    // still held a submission at a present" (once). What the late job would
+    // have announced is announced first ([`send_late_heaps`]), so the frame
+    // is drawn from its own bytes all the same.
     release_held_at_present(crate::host::late());
     let frame = FRAMES.fetch_add(1, Ordering::Relaxed) + 1;
     crate::hot_swap::poll_present(frame);
@@ -1634,5 +1723,29 @@ mod tests {
         assert!(resolve_held_fence_wait(false, true, true));
         assert!(resolve_held_fence_wait(true, true, true));
         assert!(!resolve_held_fence_wait(false, true, false));
+    }
+
+    #[test]
+    fn a_queue_is_behind_a_value_until_every_value_it_holds_is_stored() {
+        let word = AtomicU64::new(4);
+        let held = |reference| Held::Value(crate::list::ValueWait::at_least(word.as_ptr() as u64, reference));
+        let behind = |held: &[Held]| behind_a_value(held, crate::list::ValueWait::met);
+        assert!(!behind(&[]));
+        assert!(!behind(&[Held::Run(Vec::new(), Vec::new())]));
+        assert!(!behind(&[held(4)]));
+        assert!(behind(&[held(5)]));
+        assert!(behind(&[held(4), Held::Run(Vec::new(), Vec::new()), held(5)]));
+        word.store(5, Ordering::Release);
+        assert!(!behind(&[held(4), held(5)]));
+    }
+
+    #[test]
+    fn heaps_sent_at_a_present_are_counted_with_their_time() {
+        let times = LateTimes::new();
+        let sent = |next_frame_open| crate::heapfeed::LateHeaps { next_frame_open, bytes: 1 };
+        let so_far = |times, next_frame_open, us, longest_us| LateSoFar { times, next_frame_open, us, longest_us };
+        assert_eq!(times.count(sent(false), 300), so_far(1, 0, 300, 300));
+        assert_eq!(times.count(sent(true), 50), so_far(2, 1, 350, 300));
+        assert_eq!(times.count(sent(false), 400), so_far(3, 1, 750, 400));
     }
 }

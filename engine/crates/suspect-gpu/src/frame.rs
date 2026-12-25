@@ -174,7 +174,8 @@ static PACING_OVERRIDE_NS: AtomicU64 = AtomicU64::new(0);
 static VBLANK_HOLD_NS: AtomicU64 = AtomicU64::new(0);
 
 /// Frame pacing mode (`SUSPECT_FRAME_PACING`, #72):
-/// - `Cap` (default): preserve existing fixed-tick frame cap behavior.
+/// - `Cap` (default): preserve existing fixed-tick frame cap behavior. Also `auto`, whose cap is
+///   the shown frames' (`crate::pacing`).
 /// - `Smooth`: EMA-smoothed dynamic frame interval with bounded slew so
 ///   oscillating scenes stay even while respecting active frame & focus caps.
 /// - `Static`: steady phase-locked interval (`SUSPECT_FRAME_PACING_FPS` or active cap),
@@ -588,10 +589,16 @@ pub(crate) fn paced_interval() -> Duration {
     paced(guard.as_ref().map_or_else(fallback_title, |c| c.interval))
 }
 
+/// The interval the title's frames are held to, by the frame clock or by the
+/// cap of the shown frames that Reflex holds ([`crate::pacing::base_cap`]).
+pub(crate) fn held_interval() -> Duration {
+    paced_interval().max(crate::pacing::base_cap().unwrap_or_default())
+}
+
 /// The rate the title's frames are held to, a second; `None` where nothing
 /// holds them under 500.
 pub(crate) fn limit_fps() -> Option<f64> {
-    let interval = paced_interval().as_secs_f64();
+    let interval = held_interval().as_secs_f64();
     (interval > 1.0 / 500.0).then(|| 1.0 / interval)
 }
 

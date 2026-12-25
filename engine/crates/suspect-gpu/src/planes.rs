@@ -458,15 +458,16 @@ impl Pass {
 /// 21:9 (`3440x1440`), or 32:9 (`5120x1440`) monitors produces unstretched square pixels
 /// with black letterbox/pillarbox bars (Issue #22). Returns `None` when the aspect ratio
 /// already matches within 1% (all 16:9 monitors) or when `SUSPECT_STRETCH=1` is set.
+/// A borderless window has the picture's shape where bars would take a lot of the buffer (`crate::backdrop`): this is
+/// then for framed windows, monitors of nearly the picture's shape, Wine and `SUSPECT_BORDERLESS_FIT=0`.
 fn aspect_viewport_for(buf: [u32; 2], win: [u32; 2]) -> Option<D3D12_VIEWPORT> {
     if buf[0] == 0 || buf[1] == 0 || win[0] == 0 || win[1] == 0 {
         return None;
     }
-    let buf_ar = buf[0] as f32 / buf[1] as f32;
-    let win_ar = win[0] as f32 / win[1] as f32;
-    if (win_ar - buf_ar).abs() / buf_ar < 0.01 {
+    if same_shape(buf, win) {
         return None;
     }
+    let (buf_ar, win_ar) = (shape(buf), shape(win));
     let (bw, bh) = (buf[0] as f32, buf[1] as f32);
     let (x, y, w, h) = if win_ar < buf_ar {
         // Taller monitor (e.g. 1920x1200 16:10): letterbox top & bottom.
@@ -487,7 +488,16 @@ fn aspect_viewport_for(buf: [u32; 2], win: [u32; 2]) -> Option<D3D12_VIEWPORT> {
     })
 }
 
-fn stretch() -> bool {
+fn shape([width, height]: [u32; 2]) -> f32 {
+    width as f32 / height as f32
+}
+
+/// Whether a picture of `buf` fills a window or a monitor of `win` without bars: within 1 %. Neither may be empty.
+pub(crate) fn same_shape(buf: [u32; 2], win: [u32; 2]) -> bool {
+    (shape(win) - shape(buf)).abs() / shape(buf) < 0.01
+}
+
+pub(crate) fn stretch() -> bool {
     static STRETCH: OnceLock<bool> = OnceLock::new();
     *STRETCH.get_or_init(|| std::env::var("SUSPECT_STRETCH").is_ok_and(|v| v.trim() == "1"))
 }

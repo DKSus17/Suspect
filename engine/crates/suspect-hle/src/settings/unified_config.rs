@@ -2000,7 +2000,6 @@ impl UnifiedStartupPlan {
     /// The environment changes startup makes, given which variables the process already has. The
     /// shell wins over `[overrides]`, `[overrides]` wins over normal settings, a cleared variable is
     /// never set again. The retired RR blend defaults off unless the file overrides it.
-    /// Automatic frame pacing is skipped when a frame rate cap is already effective.
     pub fn resolve(&self, inherited: impl Fn(&str) -> bool) -> Vec<StartupEnv> {
         let mut out = Vec::new();
         let mut set: Vec<String> = Vec::new();
@@ -2029,16 +2028,6 @@ impl UnifiedStartupPlan {
                 .any(|(key, _)| key.eq_ignore_ascii_case("SUSPECT_RR_RT_BLEND"))
         {
             out.push(StartupEnv::Menu("SUSPECT_RR_RT_BLEND", "off".to_owned()));
-        }
-        if effective(&set, "SUSPECT_FRAME_RATE") {
-            let auto_pacing = |var: &str, value: &str| {
-                var.eq_ignore_ascii_case("SUSPECT_FRAME_PACING") && value.trim().eq_ignore_ascii_case("auto")
-            };
-            out.retain(|change| match change {
-                StartupEnv::Override(var, value) => !auto_pacing(var, value),
-                StartupEnv::Menu(var, value) => !auto_pacing(var, value),
-                StartupEnv::Unset(_) => true,
-            });
         }
         out
     }
@@ -2092,9 +2081,10 @@ pub fn build_startup_plan(doc: &UnifiedDocument, bench: bool) -> UnifiedStartupP
         Some("borderless") | None => push("SUSPECT_DISPLAY_MODE", "borderless".to_owned()),
         Some(_) => {}
     }
-    let frame_rate = doc.get_i64("display", "frame_rate").unwrap_or(0);
     if let Some(fp) = doc.get_str("display", "frame_pacing") {
-        if fp.trim().eq_ignore_ascii_case("auto_vrr") && frame_rate <= 0 {
+        // (Beside a frame rate limit too: that is of the game's own frames, this of the shown ones, and the engine
+        // holds the slower.)
+        if fp.trim().eq_ignore_ascii_case("auto_vrr") {
             push("SUSPECT_FRAME_PACING", "auto".to_owned());
         }
     }
@@ -3114,16 +3104,17 @@ vignette = true
     }
 
     #[test]
-    fn auto_vrr_pacing_never_joins_an_effective_frame_rate() {
-        let auto_vrr = "[display]\nframe_pacing = \"auto_vrr\"\nframe_rate = 0\n";
-        assert_eq!(set_by(&startup(auto_vrr, &[]), "SUSPECT_FRAME_PACING").as_deref(), Some("auto"));
-        assert_eq!(set_by(&startup(auto_vrr, &["SUSPECT_FRAME_RATE"]), "SUSPECT_FRAME_PACING"), None);
-        let pinned = format!("{auto_vrr}[overrides]\nSUSPECT_FRAME_RATE = \"141\"\nSUSPECT_FRAME_PACING = \"auto\"\n");
-        let changes = startup(&pinned, &[]);
-        assert_eq!(set_by(&changes, "SUSPECT_FRAME_RATE").as_deref(), Some("141"));
-        assert_eq!(set_by(&changes, "SUSPECT_FRAME_PACING"), None);
-        let cleared = format!("{auto_vrr}[overrides]\nSUSPECT_FRAME_RATE = \"\"\n");
-        assert_eq!(set_by(&startup(&cleared, &["SUSPECT_FRAME_RATE"]), "SUSPECT_FRAME_PACING").as_deref(), Some("auto"));
+    fn auto_vrr_pacing_starts_beside_a_frame_rate_limit_too() {
+        let auto_vrr = "[display]\nframe_pacing = \"auto_vrr\"\n";
+        let pacing = |text: &str, inherited: &[&str]| set_by(&startup(text, inherited), "SUSPECT_FRAME_PACING");
+        for text in [auto_vrr.to_owned(), format!("{auto_vrr}frame_rate = 0\n"), format!("{auto_vrr}frame_rate = 90\n")] {
+            assert_eq!(pacing(&text, &[]).as_deref(), Some("auto"), "{text}");
+            assert_eq!(pacing(&text, &["SUSPECT_FRAME_RATE"]).as_deref(), Some("auto"), "{text}");
+        }
+        let pinned = format!("{auto_vrr}[overrides]\nSUSPECT_FRAME_RATE = \"141\"\n");
+        assert_eq!(set_by(&startup(&pinned, &[]), "SUSPECT_FRAME_RATE").as_deref(), Some("141"));
+        assert_eq!(pacing(&pinned, &[]).as_deref(), Some("auto"));
+        assert_eq!(pacing("[display]\nframe_pacing = \"manual\"\nframe_rate = 90\n", &[]), None);
     }
 
     #[test]

@@ -630,6 +630,8 @@ pub struct Progress {
     pub stage: &'static str,
     pub done: u64,
     pub total: u64,
+    /// How far the bar is, where that is not `done` of `total`.
+    pub percent: Option<f64>,
     pub eta_s: Option<u64>,
     pub message: String,
 }
@@ -956,7 +958,7 @@ fn prepare_inner(home: &Home, start: &Start, say: &dyn Fn(Progress)) -> Result<(
             }
             let spent = since.elapsed().as_secs_f64();
             let eta_s = (total > done && done > first && spent > 5.0).then(|| (spent / (done - first) as f64 * (total - done) as f64) as u64);
-            say(Progress { state: "preparing", stage, done, total, eta_s, message: String::new() });
+            say(Progress { state: "preparing", stage, done, total, eta_s, ..Progress::default() });
         }
         if cancelled() {
             #[cfg(target_os = "linux")]

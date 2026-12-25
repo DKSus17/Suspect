@@ -1,4 +1,5 @@
-//! Opt-in recovery for the Series X 1.0.2.1 parachute stage.
+//! Recovery for the Series X 1.0.2.1 parachute stage. On by default, as the
+//! alternative is a certain crash; `SUSPECT_PARACHUTE_GUARD=0` turns it off.
 //! The stage can clear its optional object before one unchecked virtual call.
 //! Other exceptions continue through the ordinary crash diagnostics.
 
@@ -28,24 +29,19 @@ const SLOT_BYTES: usize = size_of::<u64>();
 
 static TITLE_BASE: AtomicUsize = AtomicUsize::new(0);
 
-/// `SUSPECT_PARACHUTE_GUARD=1`, off otherwise: [`enable`] for the mapped image,
-/// said in the log.
-pub fn parachute_guard_if_asked(hash: &str, base: usize) {
-    if !asked(std::env::var("SUSPECT_PARACHUTE_GUARD").ok().as_deref()) {
-        return;
-    }
-    if enable(hash, base) {
-        tracing::info!("parachute mission guard enabled");
-    } else {
-        tracing::warn!("parachute mission guard unavailable for this title image");
+/// `SUSPECT_PARACHUTE_GUARD`, on unless it is `0`: [`enable`] for the mapped
+/// image, said in the log.
+pub fn parachute_guard_unless_off(hash: &str, base: usize) {
+    if !crate::crash::default_on(std::env::var("SUSPECT_PARACHUTE_GUARD").ok().as_deref()) {
+        tracing::info!("parachute mission guard off (SUSPECT_PARACHUTE_GUARD)");
+    } else if enable(hash, base) {
+        tracing::info!("parachute mission guard on (SUSPECT_PARACHUTE_GUARD=0 turns it off)");
+    } else if hash == TITLE_HASH {
+        tracing::warn!("parachute mission guard: not the code expected, left out");
     }
 }
 
-fn asked(value: Option<&str>) -> bool {
-    value.is_some_and(|v| v.trim() == "1")
-}
-
-/// Enables the diagnostic recovery for one mapped Series X 1.0.2.1 image.
+/// Enables the recovery for one mapped Series X 1.0.2.1 image.
 /// Call before running title code, with the original title hash and mapped base.
 fn enable(hash: &str, base: usize) -> bool {
     let enabled = hash == TITLE_HASH && matches_image(base);
@@ -165,11 +161,14 @@ mod tests {
     use windows_sys::Win32::System::Diagnostics::Debug::EXCEPTION_POINTERS;
 
     #[test]
-    fn the_guard_is_off_unless_asked_for() {
-        for off in [None, Some(""), Some("0"), Some("on"), Some("11")] {
-            assert!(!asked(off), "{off:?}");
+    fn the_guard_is_on_for_the_known_title_alone_unless_it_is_turned_off() {
+        for on in [None, Some(""), Some("1"), Some("on")] {
+            assert!(crate::crash::default_on(on), "{on:?}");
         }
-        assert!(asked(Some("1")) && asked(Some(" 1 ")));
+        assert!(!crate::crash::default_on(Some(" 0 ")) && !crate::crash::default_on(Some("off")));
+        // An image with other code at the two places, whatever it says it is.
+        let image = vec![0u8; DISPATCH_RVA - FAULT_RVA + DISPATCH_CODE.len()];
+        assert!(!enable(TITLE_HASH, image.as_ptr() as usize - FAULT_RVA));
     }
 
     #[test]
@@ -238,6 +237,27 @@ mod tests {
         code[NEXT_PC] ^= 1;
         assert!(!recover_for(base, &fault, &mut ctx));
         code[NEXT_PC] ^= 1;
+        // Every register the call has, one at a time, and the two other arguments.
+        let registers: [(&str, fn(&mut CONTEXT) -> &mut u64); 5] = [
+            ("rip", |c| &mut c.Rip),
+            ("r13", |c| &mut c.R13),
+            ("r14", |c| &mut c.R14),
+            ("rbx", |c| &mut c.Rbx),
+            ("rbp", |c| &mut c.Rbp),
+        ];
+        for (name, register) in registers {
+            *register(&mut ctx) ^= 8;
+            assert!(!recover_for(base, &fault, &mut ctx), "{name}");
+            *register(&mut ctx) ^= 8;
+        }
+        for argument in [1, 3] {
+            stack[argument] ^= 1;
+            assert!(!recover_for(base, &fault, &mut ctx), "argument {argument}");
+            stack[argument] ^= 1;
+        }
+        fault.ExceptionInformation[1] = 8;
+        assert!(!recover_for(base, &fault, &mut ctx), "a read at another address");
+        fault.ExceptionInformation[1] = 0;
         assert_eq!(program[0x10 / SLOT_BYTES], PROGRAM_ID as usize);
         assert_eq!(vm[0x90 / SLOT_BYTES], stack_top);
 

@@ -57,7 +57,7 @@ pub fn report(home: &Home) -> Option<Report> {
 }
 
 /// What an earlier option is in the new file.
-enum To {
+pub(crate) enum To {
     /// Options by id with their words.
     Is(Vec<(&'static str, String)>),
     /// It asks for what these engines do anyway, or it was no choice.
@@ -69,7 +69,8 @@ fn is(id: &'static str, word: impl Into<String>) -> To {
     To::Is(vec![(id, word.into())])
 }
 
-fn to(key: &str, value: &str) -> To {
+/// The option here of one of the engines before the one file, whichever launcher it had (`elsewhere.rs`).
+pub(crate) fn to(key: &str, value: &str) -> To {
     let on = value == "on";
     match (key, value) {
         (_, "default" | "") => To::Nothing,
@@ -84,6 +85,8 @@ fn to(key: &str, value: &str) -> To {
         ("hdr_peak_brightness", _) => is("suspect.game_hdr_peak", value),
         ("hdr_brightness", _) => is("suspect.game_hdr_brightness", value),
         ("hdr_black_level", _) => is("suspect.game_hdr_black_level", value),
+        // Only the interface's there, and the picture went by a white of its own. Here one is for both.
+        ("hdr_paper_white", _) => To::Left("none"),
         ("frame_rate", _) => is("display.frame_rate", if value == "unlimited" { "0" } else { value }),
         ("texture_bias", "off") => is("graphics.texture_bias", "0"),
         ("heat_haze", _) => is("graphics.heatwave", value),
@@ -129,7 +132,7 @@ fn ids() -> &'static [String] {
     IDS.get_or_init(|| settings::all().map(Def::id).collect())
 }
 
-fn values(ini: &str) -> impl Iterator<Item = (String, String)> + '_ {
+pub(crate) fn values(ini: &str) -> impl Iterator<Item = (String, String)> + '_ {
     ini.lines().filter_map(|line| {
         let line = line.trim_start_matches('\u{feff}').trim();
         if line.starts_with([';', '#', '[']) {

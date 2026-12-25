@@ -62,8 +62,8 @@ const OTHER_NAMES: &[(&str, &str)] = &[("quick_throw", "QuickThrow"), ("switch_s
 const WHEEL: [u8; 2] = [0x0E, 0x0F];
 /// The names 1.x knew; the first one of a key is the one these engines write.
 const NAMES: &[(&str, u8)] = &[
-    ("Mouse1", 1), ("LMB", 1), ("LeftMouse", 1), ("Mouse2", 2), ("RMB", 2), ("RightMouse", 2), ("Mouse3", 4), ("MMB", 4), ("Mouse4", 5), ("XButton1", 5), ("Mouse5", 6), ("XButton2", 6),
-    ("WheelUp", 0x0E), ("WheelDown", 0x0F), ("Backspace", 8), ("Back", 8), ("Tab", 9), ("Enter", 13), ("Return", 13),
+    ("Mouse1", 1), ("LMB", 1), ("LeftMouse", 1), ("Mouse2", 2), ("RMB", 2), ("RightMouse", 2), ("Mouse3", 4), ("MMB", 4), ("Mouse4", 5), ("XButton1", 5), ("MB4", 5), ("Mouse5", 6), ("XButton2", 6), ("MB5", 6),
+    ("WheelUp", 0x0E), ("WheelDown", 0x0F), ("Backspace", 8), ("Back", 8), ("Bksp", 8), ("Tab", 9), ("Enter", 13), ("Return", 13),
     ("Shift", 0x10), ("LShift", 0xA0), ("Left_Shift", 0xA0), ("LeftShift", 0xA0), ("RShift", 0xA1), ("Right_Shift", 0xA1), ("RightShift", 0xA1),
     ("Ctrl", 0x11), ("Control", 0x11), ("LCtrl", 0xA2), ("LControl", 0xA2), ("Left_Ctrl", 0xA2), ("LeftCtrl", 0xA2), ("RCtrl", 0xA3), ("RControl", 0xA3), ("Right_Ctrl", 0xA3), ("RightCtrl", 0xA3),
     ("Alt", 0x12), ("Menu", 0x12), ("LAlt", 0xA4), ("LMenu", 0xA4), ("Left_Alt", 0xA4), ("LeftAlt", 0xA4), ("RAlt", 0xA5), ("RMenu", 0xA5), ("Right_Alt", 0xA5), ("RightAlt", 0xA5),
@@ -108,7 +108,8 @@ pub struct State {
     pub whole: bool,
 }
 
-fn key(token: &str) -> Option<u8> {
+/// The key of a name, the wheel too.
+pub(crate) fn key(token: &str) -> Option<u8> {
     let name = token.trim();
     let number = |text: &str| text.parse::<u8>().ok();
     let upper = name.to_ascii_uppercase();
@@ -420,6 +421,24 @@ impl OldKeys {
     }
 }
 
+impl OldKeys {
+    /// Whether these keys, once here, leave `vk` to a native action, as the engine sees it (`mouse.rs`, `leaves_free`):
+    /// the mouse buttons always press something, but for the right one at the wheel.
+    fn leaves_free(&self, vk: u8, at_the_wheel: bool) -> bool {
+        if matches!(vk, 1 | 2 | 4..=6) {
+            return at_the_wheel && vk == 2;
+        }
+        let mut doc = UnifiedDoc::new();
+        self.write(&mut doc, Pad::Classic);
+        let named = doc.section(KEYS).filter_map(|(_, v)| v.scalar_text()).flat_map(|keys| keys.split(',').filter_map(key).collect::<Vec<_>>());
+        let own = OWN.iter().filter(|(action, _)| doc.get(KEYS, action).is_none()).filter_map(|(_, own)| key(own));
+        // The numbers are the d-pad, these letters the camera, and at the wheel one leans with Shift and Ctrl.
+        let always = b"1234IJKL".iter().copied().chain([0x10, 0x11].into_iter().filter(|_| at_the_wheel));
+        let free = !named.chain(own).chain(always).any(|used| meet(used, vk));
+        free
+    }
+}
+
 /// The text of the file, if it is there. One that cannot be a file of keys says nothing that reads.
 fn file(home: &Home) -> Option<String> {
     let path = home.data().join("bindings.ini");
@@ -444,6 +463,70 @@ pub fn at_first(home: &Home, doc: &mut UnifiedDoc) -> (Vec<Put>, bool) {
         old.write(doc, Pad::Classic);
     }
     (put, sure)
+}
+
+/// [`State`] of the keys in `text`, which another launcher wrote (`elsewhere.rs`).
+pub fn state_of(text: &str) -> State {
+    let old = read(text);
+    State { read: old.is_some(), follows: old.as_ref().is_some_and(OldKeys::follows), whole: old.is_none_or(|o| o.whole()) }
+}
+
+/// The engine's name of a key of the file. `None`: these engines have no such key.
+pub fn known(token: &str) -> Option<String> {
+    key(token).filter(|vk| !WHEEL.contains(vk)).map(name)
+}
+
+/// What a file of keys says beside them.
+#[derive(Default)]
+pub struct Said {
+    /// The options, each with its name there.
+    pub put: Vec<Put>,
+    /// The native actions whose key is one of the keys brought, with that key: this engine leaves it to those.
+    pub taken: Vec<(&'static str, String)>,
+}
+
+/// The options that `text` says beside the keys. `None`: the engine refused the file. `native`: what that engine
+/// does with the native actions when the file says nothing of them, if it is known.
+pub fn says(text: &str, mut native: Option<bool>) -> Option<Said> {
+    let old = read(text)?;
+    let (mut put, mut taken) = (old.options(&mut UnifiedDoc::new(), false), Vec::new());
+    for line in text.trim_start_matches('\u{FEFF}').lines() {
+        let Some((left, right)) = line.split('#').next().and_then(|l| l.split_once('=')) else { continue };
+        let on = flag(right.trim());
+        let word = |on: bool| if on { "on" } else { "off" }.to_string();
+        match (left.trim().to_ascii_lowercase().as_str(), on) {
+            ("nativeaim", Some(false)) => put.push(("NativeAim", "controls.native_aim", word(false))),
+            ("menumouse", Some(false)) => put.push(("MenuMouse", "controls.menu_mouse", word(false))),
+            ("nativeactions" | "native_actions", Some(on)) => native = Some(on),
+            ("wheelweaponswitch" | "wheel_weapon_switch", Some(on)) => put.push(("WheelWeaponSwitch", "suspect.native_wheel", word(on))),
+            ("vehicleautocenter" | "vehicle_auto_center", on) => {
+                let auto = matches!(right.trim().to_ascii_lowercase().as_str(), "auto" | "delay" | "pc");
+                let on = on.unwrap_or_else(|| !right.trim().eq_ignore_ascii_case("never"));
+                put.push(("VehicleAutoCenter", "controls.vehicle_auto_center", if auto { "auto".into() } else { word(on) }));
+            }
+            _ => {}
+        }
+    }
+    // Which key throws or dives only counts with these actions on.
+    if native == Some(true) {
+        put.push(("NativeActions", "suspect.native_actions", "on".into()));
+        for (there, id) in [("SwitchShoulder", "suspect.native_shoulder_key"), ("Dive", "suspect.native_dive_key"), ("QuickThrow", "suspect.native_throw_key"), ("VehicleAim", "suspect.native_vehicle_aim_key")] {
+            // There the same key could be both: while aiming, the one of the shoulder did not jump.
+            match old.of(there).first() {
+                None => put.push((there, id, "none".into())),
+                Some(vk) if old.leaves_free(*vk, there == "VehicleAim") => put.push((there, id, name(*vk))),
+                Some(vk) => taken.push((there, name(*vk))),
+            }
+        }
+    }
+    Some(Said { put, taken })
+}
+
+/// Puts the keys of `text` in the place of those of `doc`, as they were with the game's controls on `pad`.
+pub fn put(doc: &mut UnifiedDoc, text: &str, pad: Pad) {
+    if let Some(old) = read(text) {
+        old.write(doc, pad);
+    }
 }
 
 /// The player asks for them, and says how the game has its controls.

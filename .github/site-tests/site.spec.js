@@ -413,10 +413,10 @@ test("2.1.0 standalone engine ZIP and release links",async({page})=>{
   await expect(page.locator("#engine-200")).toContainText("Earlier 2.0.0 build");
 });
 
-test("2.2.1 standalone engine ZIP and release links",async({page})=>{
-  const tag="v2.2.1";
-  const engine="VIctory-Suspect-Engine-2.2.1.zip";
-  const release={tag,published:"2026-12-24T00:00:00Z",files:[launcher,engine,"SHA256SUMS.txt","stable.json","stable.json.sig","LEEME.txt","README.txt","VIctory-Suspect-v2.2.1-source.zip","VIctory-Suspect-v2.2.1-licenses.zip"].map(name=>({
+test("2.3.0 standalone engine ZIP and release links",async({page})=>{
+  const tag="v2.3.0";
+  const engine="VIctory-Suspect-Engine-2.3.0.zip";
+  const release={tag,published:"2026-12-24T00:00:00Z",files:[launcher,engine,"SHA256SUMS.txt","stable.json","stable.json.sig","LEEME.txt","README.txt","VIctory-Suspect-v2.3.0-source.zip","VIctory-Suspect-v2.3.0-licenses.zip"].map(name=>({
     name,size:1024,sha:"a".repeat(64),url:repo+"/releases/download/"+tag+"/"+name
   }))};
   await page.route("**/catalog.json",route=>route.fulfill({json:{
@@ -425,14 +425,14 @@ test("2.2.1 standalone engine ZIP and release links",async({page})=>{
   await open(page);
   await expect(page.locator("#release-221-links a")).toHaveCount(4);
   await expect(page.locator(".bundle .file-row")).toHaveCount(9);
-  await expect(page.locator("#stable")).toHaveText("v2.2.1");
+  await expect(page.locator("#stable")).toHaveText("v2.3.0");
   await expect(page.locator("#caption")).toContainText("v2.2.1");
   await expect(page.locator("#launcher .choice[data-image^='assets/v2/']")).toHaveCount(7);
   await expect(page.locator("#windows")).toContainText("30 minutes");
   await expect(page.locator("#windows")).toContainText("Advanced settings");
   await expect(page.locator("a[href='https://fluxer.gg/yH120KAu']").first()).toHaveAttribute("href","https://fluxer.gg/yH120KAu");
   await expect(page.locator("[data-latest-engine]").first()).toHaveAttribute("href",release.files[1].url);
-  await expect(page.locator("#engine-200 h2")).toContainText("2.2.1");
+  await expect(page.locator("#engine-200 h2")).toContainText("2.3.0");
   await expect(page.locator("#release-221")).toContainText("may still be there");
   await expect(page.locator("#release-221")).toContainText("on an RTX 3070 with 8 GB");
   // 2.2.0 was not published on GitHub: a link to it would lead nowhere.

@@ -21,9 +21,10 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering}
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use windows::Win32::Graphics::Direct3D12::{
-    D3D12_RESOURCE_DIMENSION_TEXTURE2D, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST,
+    D3D12_RESOURCE_DESC, D3D12_RESOURCE_DIMENSION_TEXTURE2D, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST,
     ID3D12Resource,
 };
+use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_SAMPLE_DESC};
 use windows::core::Interface;
 
 use crate::host::HostList;
@@ -96,6 +97,9 @@ pub(crate) fn update_wanted() {
     LET_GO.store(false, Ordering::Relaxed);
     FOR_GENERATORS.store(needed, Ordering::Relaxed);
     WANTED.store(wanted, Ordering::Relaxed);
+    if !needed {
+        let_go_of_the_drawn();
+    }
     if FOR_THE_MODEL.swap(model, Ordering::Relaxed) && !model {
         let_go(wanted);
     }
@@ -105,7 +109,7 @@ pub(crate) fn update_wanted() {
 /// textures they have without it.
 fn let_go(generators: bool) {
     if generators {
-        let more = lock(&HUD_TEXTURES).as_mut().map(|t| t.textures.split_off(t.textures.len().min(at_first())));
+        let more = lock(&HUD_TEXTURES).as_mut().map(|t| t.textures.split_off(t.textures.len().min(for_the_generators())));
         crate::host::retire(more);
         return;
     }
@@ -167,10 +171,113 @@ pub(crate) fn presented_ui(_shown: &ID3D12Resource, _size: [u32; 2]) -> Option<(
     None
 }
 
+/// The picture without the interface that goes with the back buffer of a present Streamline generates from.
+pub(crate) enum Bare {
+    /// The back buffer is the title's picture as it is, and so is the copy ([`presented`]).
+    AsItIs,
+    /// The back buffer is drawn from the title's picture (another size, black bars, the exposure offset). Only a picture
+    /// drawn the same way ([`copy_drawn`]) goes with it: beside the title's copy, all of the frame looks like interface.
+    Drawn(Option<Arc<ID3D12Resource>>),
+}
+
+/// What [`copy_drawn`] copies at a present, and when.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DrawnFrom {
+    /// The back buffer with the first plane drawn, before the interface's own planes go over it.
+    FirstPlane,
+    /// The back buffer with the title's copy drawn, before its picture is drawn over that.
+    TitlesCopy,
+}
+
+/// `None`: the title's copy goes with the back buffer as it is, or nothing generates from this one ([`draws_too`]).
+pub(crate) fn drawn_from(generates: bool, whole: bool, planes_over: bool) -> Option<DrawnFrom> {
+    match (generates && !whole, planes_over) {
+        (false, _) => None,
+        (true, true) => Some(DrawnFrom::FirstPlane),
+        (true, false) => Some(DrawnFrom::TitlesCopy),
+    }
+}
+
+/// Whether Streamline has a use for the copy at this present: a generator takes the copies ([`for_generators`]), and that is
+/// DLSS-G, asked for a number of frames and not stopped by a menu. Otherwise nothing is tagged, and the draw and the copy
+/// would be for nothing.
+const fn takes_the_drawn(taken: bool, asked_of_dlss: u32, menu_paused: bool) -> bool {
+    taken && asked_of_dlss != 0 && !menu_paused
+}
+
+/// `SUSPECT_FG_HUDLESS_DRAWN` (on unless told not to), while DLSS-G is to generate from the present.
+pub(crate) fn draws_too() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    takes_the_drawn(for_generators(), crate::dlssfg::asked_of_dlss(), crate::slfg::menu_fg_pause_active())
+        && *ON.get_or_init(|| {
+            let on = parse_hdr_pair(std::env::var("SUSPECT_FG_HUDLESS_DRAWN").ok().as_deref());
+            if !on {
+                tracing::info!("hudless: SUSPECT_FG_HUDLESS_DRAWN=0, the title's copy goes as it is with a picture that is drawn");
+            }
+            on
+        })
+}
+
+/// The texture of [`copy_drawn`]. One is enough: Streamline copies what it is tagged with on the list that writes this,
+/// and those lists run one after another on the graphics queue.
+static DRAWN: Mutex<Option<HudlessTextures>> = Mutex::new(None);
+
+pub(crate) fn let_go_of_the_drawn() {
+    let old = lock(&DRAWN).take();
+    if old.is_some() {
+        crate::host::retire(old);
+    }
+}
+
+fn drawn_texture(size: [u32; 2], format: DXGI_FORMAT) -> Option<Arc<ID3D12Resource>> {
+    let mut slot = lock(&DRAWN);
+    if let Some(t) = slot.as_ref().filter(|t| t.size == size && t.format == format.0) {
+        return t.textures.first().cloned();
+    }
+    let desc = D3D12_RESOURCE_DESC {
+        Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+        Width: u64::from(size[0]),
+        Height: size[1],
+        DepthOrArraySize: 1,
+        MipLevels: 1,
+        Format: format,
+        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        ..Default::default()
+    };
+    let old = slot.take();
+    if old.is_some() {
+        crate::host::retire(old);
+    }
+    let made = Arc::new(crate::dlssfg::texture(&desc, D3D12_RESOURCE_STATE_COPY_DEST)?);
+    *slot = Some(HudlessTextures { size, format: format.0, textures: vec![made.clone()] });
+    Some(made)
+}
+
+/// Copies `back` (in the copy source state), drawn so far without the interface, on `list`. The copy rests in the copy
+/// destination state, as [`presented`]'s do.
+pub(crate) fn copy_drawn(list: &HostList, back: &ID3D12Resource, size: [u32; 2], format: DXGI_FORMAT) -> Option<Arc<ID3D12Resource>> {
+    let copy = drawn_texture(size, format)?;
+    // SAFETY: an open list; both of one size and format, in the states of a copy.
+    unsafe { list.list.CopyResource(copy.as_ref(), back) };
+    list.hold(Box::new(copy.clone()));
+    static ONCE: AtomicBool = AtomicBool::new(false);
+    if !ONCE.swap(true, Ordering::Relaxed) {
+        tracing::info!(
+            width = size[0],
+            height = size[1],
+            format = format.0,
+            "frame generation: the picture is drawn to the window (another size, black bars or the exposure offset), and so \
+             is the colour without the interface (first time)"
+        );
+    }
+    Some(copy)
+}
+
 /// Estimated VRAM bytes currently committed in `HUD_TEXTURES` (for 1 Hz `fg_state` telemetry).
 pub(crate) fn estimated_vram_bytes() -> u64 {
+    let drawn = lock(&DRAWN).as_ref().map_or(0, |t| u64::from(t.size[0]) * u64::from(t.size[1]) * texel_bytes(t.format));
     let slot = lock(&HUD_TEXTURES);
-    let Some(t) = slot.as_ref() else { return 0 };
+    let Some(t) = slot.as_ref() else { return drawn };
     let bpp: u64 = match t.format {
         9..=14 => 8, // R16G16B16A16_FLOAT
         _ => 4,      // R8G8B8A8 / B8G8R8A8 / R10G10B10A2
@@ -178,7 +285,7 @@ pub(crate) fn estimated_vram_bytes() -> u64 {
     let scratch = lock(&SCRATCH).as_ref().map_or(0, |s| {
         u64::from(s.size[0]) * u64::from(s.size[1]) * texel_bytes(s.format) * 2 * (s.sets.len() as u64)
     });
-    u64::from(t.size[0]) * u64::from(t.size[1]) * bpp * (t.textures.len() as u64) + scratch
+    u64::from(t.size[0]) * u64::from(t.size[1]) * bpp * (t.textures.len() as u64) + scratch + drawn
 }
 
 fn texel_bytes(format: i32) -> u64 {
@@ -620,8 +727,9 @@ impl PqReplay {
     }
 }
 
-/// The textures [`HUD_TEXTURES`] is made with.
-fn at_first() -> usize {
+/// The most textures of [`HUD_TEXTURES`] for the generators alone. Each has the size of the title's picture and is made when
+/// the ones there are in use. None goes again in play, so a busy stretch can leave them all.
+fn for_the_generators() -> usize {
     if crate::framewarp::wanted() {
         6
     } else if crate::slfg::ready() {
@@ -663,16 +771,9 @@ fn hudless_texture(target: &ID3D12Resource, id: u64) -> Option<Arc<ID3D12Resourc
         return None;
     }
     if slot.as_ref().is_none_or(|t| t.size != size || t.format != format.0) {
-        let mut ours = desc;
-        ours.Format = format;
-        ours.Flags = D3D12_RESOURCE_FLAG_NONE;
-        ours.Alignment = 0;
-        let textures = (0..at_first())
-            .map(|_| crate::dlssfg::texture(&ours, D3D12_RESOURCE_STATE_COPY_DEST).map(Arc::new))
-            .collect::<Option<Vec<_>>>()?;
-        *slot = Some(HudlessTextures { size, format: format.0, textures });
+        *slot = Some(HudlessTextures { size, format: format.0, textures: Vec::new() });
     }
-    let textures = &slot.as_ref()?.textures;
+    let textures = &mut slot.as_mut()?.textures;
     // Recording, GPU submission, and tagging each keep a lease on the slot.
     for i in 0..textures.len() {
         let pick = (id as usize + i) % textures.len();
@@ -681,12 +782,12 @@ fn hudless_texture(target: &ID3D12Resource, id: u64) -> Option<Arc<ID3D12Resourc
         }
     }
     // With DLSS 5 on the finished picture a frame takes two: the title's copy, and the one that goes with the model's
-    // picture ([`stand_in`]). Those are made as they are needed.
-    if crate::nr::reads_the_present() && textures.len() < WITH_THE_MODEL {
-        // SAFETY: a live texture of ours.
-        let ours = unsafe { textures[0].GetDesc() };
+    // picture ([`stand_in`]).
+    let most = if crate::nr::reads_the_present() { WITH_THE_MODEL } else { for_the_generators() };
+    if textures.len() < most {
+        let ours = D3D12_RESOURCE_DESC { Format: format, Flags: D3D12_RESOURCE_FLAG_NONE, Alignment: 0, ..desc };
         let made = Arc::new(crate::dlssfg::texture(&ours, D3D12_RESOURCE_STATE_COPY_DEST)?);
-        slot.as_mut()?.textures.push(made.clone());
+        textures.push(made.clone());
         return Some(made);
     }
     HUD_COUNTS[HUD_BUSY].fetch_add(1, Ordering::Relaxed);
@@ -885,6 +986,54 @@ mod tests {
     use windows::Win32::Graphics::Direct3D12::*;
     use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_SAMPLE_DESC};
     use windows::core::{IUnknown, Interface};
+
+    #[test]
+    fn a_picture_that_is_drawn_has_its_copy_without_the_interface_drawn_too() {
+        use super::{DrawnFrom, drawn_from};
+        // Copied as it is: the title's copy, or that of its first plane.
+        assert_eq!(drawn_from(true, true, false), None);
+        assert_eq!(drawn_from(true, true, true), None);
+        // Black bars or the exposure offset.
+        assert_eq!(drawn_from(true, false, true), Some(DrawnFrom::FirstPlane));
+        assert_eq!(drawn_from(true, false, false), Some(DrawnFrom::TitlesCopy));
+        for (whole, over) in [(true, true), (true, false), (false, true), (false, false)] {
+            assert_eq!(drawn_from(false, whole, over), None);
+        }
+    }
+
+    #[test]
+    fn nothing_is_drawn_twice_while_dlss_generates_nothing() {
+        use super::takes_the_drawn;
+        assert!(takes_the_drawn(true, 2, false));
+        assert!(!takes_the_drawn(false, 2, false), "SUSPECT_FG_HUDLESS=0");
+        assert!(!takes_the_drawn(true, 0, false), "another generator, or Frame Warp alone");
+        assert!(!takes_the_drawn(true, 2, true), "a menu holds generation");
+    }
+
+    #[test]
+    fn the_copies_are_made_as_they_are_needed_and_used_again() {
+        use super::{HUD_TEXTURES, for_the_generators, hudless_texture};
+        if crate::host::host().is_none() {
+            eprintln!("skip: no D3D12 device");
+            return;
+        }
+        let _alone = lock(&ONE_AT_A_TIME);
+        drop(lock(&HUD_TEXTURES).take());
+        let source = Drawn::new();
+        let made = || lock(&HUD_TEXTURES).as_ref().map_or(0, |t| t.textures.len());
+        for id in 0..8 {
+            assert!(hudless_texture(source.texture(), id).is_some());
+        }
+        assert_eq!(made(), 1, "one is enough while none is in use");
+        let most = for_the_generators();
+        let leases: Vec<_> = (0..most as u64).map(|id| hudless_texture(source.texture(), id).expect("a copy")).collect();
+        assert_eq!(made(), most);
+        assert!(hudless_texture(source.texture(), 9).is_none(), "no more than before");
+        drop(leases);
+        assert!(hudless_texture(source.texture(), 9).is_some());
+        assert_eq!(made(), most);
+        drop(lock(&HUD_TEXTURES).take());
+    }
 
     #[test]
     fn mv_flicker_takes_the_hudless_copy_unless_streamline_takes_it_later_in_the_present() {
@@ -1146,6 +1295,68 @@ mod tests {
         assert!(words[0].iter().all(|&w| w == BEFORE), "the copy is the output of the colour before the interface");
         assert!(words[1].iter().all(|&w| w == WITH), "the presented texture is the output of the colour with it");
         assert!(words[2].iter().all(|&w| w == WITH), "the pass's source gets its interface back");
+    }
+
+    /// As `host::present_plain` does it: the copy without the interface drawn and taken, then the picture drawn over it.
+    #[test]
+    fn the_drawn_copy_has_no_interface_and_the_back_buffer_has() {
+        use super::{DRAWN, copy_drawn, drawn_texture, hudless_texture, let_go_of_the_drawn};
+        use crate::host::transition;
+        const BARE: u32 = 0xFF20_4060;
+        const WITH: u32 = 0xFFA0_C0E0;
+        const SIZE: [u32; 2] = [48, 40];
+        const FORMAT: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT = DXGI_FORMAT_R8G8B8A8_UNORM;
+        let Some(host) = crate::host::host() else {
+            eprintln!("skip: no D3D12 device");
+            return;
+        };
+        let _alone = lock(&ONE_AT_A_TIME);
+        let_go_of_the_drawn();
+        let title = Drawn::new();
+        let shown = Drawn::new();
+        let desc = D3D12_RESOURCE_DESC {
+            Flags: D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+            ..unsafe { shown.texture().GetDesc() }
+        };
+        let back = crate::dlssfg::texture(&desc, D3D12_RESOURCE_STATE_RENDER_TARGET).expect("a back buffer");
+        let list = host.new_list().expect("direct command list");
+        list.mark_work();
+        fill(host, &list, title.texture(), BARE);
+        fill(host, &list, shown.texture(), WITH);
+        let before = hudless_texture(title.texture(), 0).expect("a copy");
+        let around = crate::barriers::around;
+        let whole = crate::barriers::WHOLE;
+        let [to, from] = around(title.texture(), whole, COMMON, crate::barriers::ACCESS_COPY_SOURCE);
+        crate::barriers::record_textures7(&list.list7, &[to]);
+        unsafe { list.list.CopyResource(&*before, title.texture()) };
+        crate::barriers::record_textures7(&list.list7, &[from]);
+
+        let (rest, read) = (D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        let (target, source) = (D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        unsafe { list.list.ResourceBarrier(&[transition(&before, rest, read)]) };
+        assert!(crate::planes::record(host, &list.list, &back, SIZE, FORMAT, &before, FORMAT, false));
+        unsafe { list.list.ResourceBarrier(&[transition(&before, read, rest), transition(&back, target, source)]) };
+        let bare = copy_drawn(&list, &back, SIZE, FORMAT).expect("the drawn copy");
+        unsafe { list.list.ResourceBarrier(&[transition(&back, source, target)]) };
+        let [to, from] = around(shown.texture(), whole, COMMON, crate::barriers::ACCESS_SHADER_RESOURCE);
+        crate::barriers::record_textures7(&list.list7, &[to]);
+        assert!(crate::planes::record(host, &list.list, &back, SIZE, FORMAT, shown.texture(), FORMAT, false));
+        crate::barriers::record_textures7(&list.list7, &[from]);
+        unsafe { list.list.ResourceBarrier(&[transition(&back, target, rest)]) };
+        let snaps = [&*bare, &back].map(|t| snapshot(host, &list, t, crate::barriers::LAYOUT_COPY_DEST));
+        list.close();
+        host.execute(&[&list]);
+        unsafe { host.device.GetDeviceRemovedReason() }.expect("device removed");
+        let near = |a: u32, b: u32| a.to_le_bytes().iter().zip(b.to_le_bytes()).all(|(&a, b)| a.abs_diff(b) <= 1);
+        let [without, with] = snaps.map(words);
+        assert!(without.iter().all(|&w| near(w, BARE)), "{:#x}", without[0]);
+        assert!(with.iter().all(|&w| near(w, WITH)), "{:#x}", with[0]);
+
+        assert!(Arc::ptr_eq(&bare, &drawn_texture(SIZE, FORMAT).expect("the same one")));
+        assert!(!Arc::ptr_eq(&bare, &drawn_texture([64, 40], FORMAT).expect("one of the new size")));
+        let_go_of_the_drawn();
+        assert!(lock(&DRAWN).is_none());
+        drop(lock(&super::HUD_TEXTURES).take());
     }
 
     #[test]

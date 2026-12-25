@@ -105,7 +105,7 @@ const optionAbout = (row) => (spanish() ? OPTION_TEXT[row.id]?.[2] : OPTION_TEXT
 /** The name of an option by its id; the id itself when there is none. */
 function nameOf(id) {
   const row = optionById(id);
-  return row ? optionName(row) : (OPTION_TEXT[id] ? OPTION_TEXT[id][spanish() ? 0 : 3] : GAME_TEXT[id]?.[spanish() ? 1 : 0]) || id;
+  return row ? optionName(row) : (OPTION_TEXT[id] ? OPTION_TEXT[id][spanish() ? 0 : 3] : GAME_TEXT[id]?.[spanish() ? 1 : 0]) || (has(`n_${id}`) ? say(`n_${id}`) : id);
 }
 /** The unit as it is written beside a number. */
 const unitOf = (row) => ({ fps: 'FPS', refreshes: '' }[row.unit] ?? row.unit);
@@ -389,7 +389,7 @@ PAGES_TOML.settings = async () => {
   const more = Object.fromEntries(sectionsOf('settings').map(([section, rows]) => [section, panel(sectionTitle(section), has(`sec_${section}_sub`) && say(`sec_${section}_sub`), optionRows(rows, extra), section === 'addons' && h('p', { class: 'note', style: 'margin-top:12px' }, say('dlc_licence')))]));
   const { start, addons, ...others } = more;
   if (start) start.id = 'o-start';
-  return [head('settings'), h('div', { class: 'stack' }, optionNews(), launcherPanel(), start, await quickPanel(), addons, Object.values(others), foldersPanel(), aboutPanel())];
+  return [head('settings'), h('div', { class: 'stack' }, optionNews(), launcherPanel(), await importPanel(), start, await quickPanel(), addons, Object.values(others), foldersPanel(), aboutPanel())];
 };
 
 // ---- every option, presets and copies ----
@@ -429,7 +429,7 @@ PAGES_TOML.options = async () => {
 
 function undoButton() {
   const { undo, running } = S.view;
-  const what = undo && (undo[0] === 'share' ? say('share_undo') : undo[0].startsWith('preset:') ? say('undo_preset', presetName(undo[0].slice(7))) : undo[1].length === 1 ? nameOf(undo[1][0]) : undo[0] === 'keys' ? say('keys_old') : say('undo_many', undo[1].length));
+  const what = undo && (undo[0] === 'share' ? say('share_undo') : undo[0] === 'import' ? say('import_undo') : undo[0].startsWith('preset:') ? say('undo_preset', presetName(undo[0].slice(7))) : undo[1].length === 1 ? nameOf(undo[1][0]) : undo[0] === 'keys' ? say('keys_old') : say('undo_many', undo[1].length));
   return btn(undo ? say('opt_undo_do', what) : say('opt_undo'), () => settingsDo('settings_undo'), '', { disabled: !undo || running, 'data-focus': 'undo' });
 }
 function undoRow() {
@@ -451,14 +451,17 @@ function variablesPanel() {
       h('div', { class: 'o-find', style: 'margin-top:12px' }, name, value, btn(say('var_add'), () => { if (name.value.trim()) set(name.value.trim(), value.value.trim()); }))));
 }
 
-/** What a copy or a code changes: each option with its word now and the one it would have. */
-function differences(all) {
+/** What a copy or a code changes: each option with its word now and the one it would have. `whole`: those after the
+ * first ones can be seen too. */
+function differences(all, whole) {
   const one = (d) => {
     const row = optionById(d.key);
     const word = (w) => (w === '' ? say('v_default') : wordOf(row || { id: d.key }, { true: 'on', false: 'off' }[w] ?? w));
     return h('li', null, `${nameOf(d.key)}: ${word(d.now)} → ${word(d.then)}`, row?.overridden_by && ` · ${say('opt_overridden', row.overridden_by)}`);
   };
-  return h('ul', { class: 'o-diff' }, all.slice(0, 40).map(one), all.length > 40 && h('li', null, say('opt_and_more', all.length - 40)));
+  const more = all.length > 40 && say('opt_and_more', all.length - 40);
+  const first = h('ul', { class: 'o-diff' }, all.slice(0, 40).map(one), more && !whole && h('li', null, more));
+  return more && whole ? [first, h('details', null, h('summary', null, more), h('ul', { class: 'o-diff' }, all.slice(40).map(one)))] : first;
 }
 
 /** What a preset is, and what of it this card's memory may leave off. */

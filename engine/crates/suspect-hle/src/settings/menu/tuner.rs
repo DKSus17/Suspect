@@ -14,7 +14,7 @@ use super::rows::{Page, Row, own};
 use super::view::{Control, Help, RowView};
 use super::words::{capital, label, own_words, say, t};
 use super::{CONFIRM, LEFT, Menu, RIGHT, TOGGLE, optimize};
-use crate::autotune::{self, Cap, Plan, Report, Stop};
+use crate::autotune::{self, Cap, Holds, Plan, Report, Stop};
 use crate::benchmark;
 
 const TARGETS: [u32; 7] = [30, 40, 50, 60, 75, 90, 120];
@@ -208,7 +208,11 @@ fn refused(now: &Now, target: u32) -> Option<String> {
 }
 
 fn held_to(cap: Cap, target: u32) -> String {
-    let by = label(Row::Engine(if cap.vsync { SettingId::Vsync } else { SettingId::Refresh }));
+    let by = label(Row::Engine(match cap.by {
+        Holds::Limit => SettingId::Refresh,
+        Holds::VSync => SettingId::Vsync,
+        Holds::Pacing => SettingId::FramePacing,
+    }));
     say("tune.cap", &[&format!("{:.0}", cap.fps), &target, &by])
 }
 
@@ -430,7 +434,7 @@ mod tests {
 
     #[test]
     fn the_first_target_is_the_next_one_up() {
-        let at = |fps, cap: Option<f64>| TARGETS[first_target(fps, cap.map(|fps| Cap { fps, vsync: true }))];
+        let at = |fps, cap: Option<f64>| TARGETS[first_target(fps, cap.map(|fps| Cap { fps, by: Holds::VSync }))];
         assert_eq!((at(Some(27.0), None), at(Some(45.0), None), at(None, None)), (30, 50, 60));
         assert_eq!((at(Some(200.0), None), at(Some(8.0), None)), (120, 30));
         assert_eq!((at(Some(59.6), Some(59.0)), at(Some(60.2), Some(60.0)), at(Some(29.0), Some(25.0))), (60, 60, 30), "not over what holds it");
@@ -439,15 +443,16 @@ mod tests {
     #[test]
     fn every_refusal_says_its_own_text_in_its_order() {
         suspect_core::i18n::initialize(Some("en"));
-        let mut now = Now { staged: true, cap: Some(Cap { fps: 30.0, vsync: false }), busy: true, ..Now::default() };
+        let mut now = Now { staged: true, cap: Some(Cap { fps: 30.0, by: Holds::Limit }), busy: true, ..Now::default() };
         let mut said = Vec::new();
         for mend in [
             |now: &mut Now| now.staged = false,
             |now: &mut Now| now.drawn = true,
             |now: &mut Now| now.playing = true,
             |now: &mut Now| now.busy = false,
-            |now: &mut Now| now.cap = Some(Cap { fps: 60.0, vsync: true }),
-            |now: &mut Now| now.cap = Some(Cap { fps: 74.0, vsync: true }),
+            |now: &mut Now| now.cap = Some(Cap { fps: 60.0, by: Holds::VSync }),
+            |now: &mut Now| now.cap = Some(Cap { fps: 58.0, by: Holds::Pacing }),
+            |now: &mut Now| now.cap = Some(Cap { fps: 74.0, by: Holds::VSync }),
             |now: &mut Now| now.free = true,
         ] {
             said.push(refused(&now, 75).unwrap());
@@ -463,6 +468,7 @@ mod tests {
                 "A benchmark or an adjustment is already running.",
                 "The game is held to 30 FPS now, under the 75 you want. Change \"Frame Rate Limit\" first.",
                 "The game is held to 60 FPS now, under the 75 you want. Change \"VSync\" first.",
+                "The game is held to 58 FPS now, under the 75 you want. Change \"Frame Pacing\" first.",
                 "Nothing can be tried now: the upscaler mode and the draw distance are fixed on this PC.",
             ]
         );

@@ -609,6 +609,13 @@ fn gpu_upload(host: &crate::host::Host) -> bool {
     card_mapped_supported(d3d12, d3d12 || host.verified_cvv_local_vram())
 }
 
+/// Whether the look at the card's memory forbids a new slab: only past the
+/// budget. Refused past the target alone, each small buffer took 64 KiB of
+/// its own instead, more than the slab it saved.
+fn slab_growth_blocked(state: crate::cardmem::LookState) -> bool {
+    state == crate::cardmem::LookState::PastBudget
+}
+
 fn alloc_slice(host: &crate::host::Host, kind: PoolKind, alloc_len: u64, first_len: Option<u64>) -> Option<DirectAlloc> {
     let finished = crate::host::finished();
     let mut dropped = Vec::new();
@@ -624,8 +631,7 @@ fn alloc_slice(host: &crate::host::Host, kind: PoolKind, alloc_len: u64, first_l
         None => {
             let figures = crate::cardmem::figures_readonly(false);
             let card_budget = figures.map_or(0, |f| f.budget);
-            let over_budget = crate::cardmem::look_state() == crate::cardmem::LookState::PastBudget
-                || figures.is_some_and(|f| f.budget != 0 && f.used.saturating_add(SLAB_SIZE) > f.target());
+            let over_budget = slab_growth_blocked(crate::cardmem::look_state());
             if !may_grow_slab(STATS[3].load(Ordering::Relaxed), STATS[1].load(Ordering::Relaxed), card_budget, over_budget) {
                 return None;
             }
@@ -858,6 +864,11 @@ mod tests {
         assert!(!may_grow_slab(64 << 20, 4 << 20, 12 * gib, true));
         // Hard cap stops growth even with huge live slice bytes.
         assert!(!may_grow_slab(512 << 20, SLAB_CAP_MAX, 16 * gib, false));
+        // Past the target alone a slab may still be made; past the budget none.
+        assert!(!slab_growth_blocked(crate::cardmem::LookState::Unknown));
+        assert!(!slab_growth_blocked(crate::cardmem::LookState::UnderTarget));
+        assert!(!slab_growth_blocked(crate::cardmem::LookState::PastTarget));
+        assert!(slab_growth_blocked(crate::cardmem::LookState::PastBudget));
     }
 
     #[test]

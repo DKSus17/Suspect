@@ -4,7 +4,7 @@
 //! fetch (`crate::shadow::find` / `found`), which can stall recording threads.
 //! The title writes the buffer view's record before drawing with it
 //! (`descriptor::host::HostHeap::make_from`, `By::Write`). When `SUSPECT_BUFFER_AHEAD=1`,
-//! the written buffer range is handed to a below-normal-priority background
+//! the written buffer range is handed to a normal-priority background
 //! worker (`suspect-bufahead`) that pre-creates the host copy via
 //! `crate::shadow::find` ahead of the draw, bounded per-frame (`SUSPECT_BUFFER_AHEAD_FRAME_MB`,
 //! `SUSPECT_BUFFER_AHEAD_FRAME_N`) and by idle budget (`SUSPECT_BUFFER_AHEAD_IDLE_MB`).
@@ -225,10 +225,19 @@ unsafe extern "system" {
     fn GetCurrentThread() -> *mut std::ffi::c_void;
 }
 
+/// The worker's priority: THREAD_PRIORITY_NORMAL, or, with
+/// `SUSPECT_BUFFER_AHEAD_PACE=0`, THREAD_PRIORITY_BELOW_NORMAL as before
+/// 2.3.0. Below normal it came too late on a busy processor, and the draw
+/// made the copy itself (Coroq a7403fcf). Both are below the recording
+/// threads, which run at 2.
+fn priority(pace: Option<&str>) -> i32 {
+    if pace.is_some_and(|v| v.trim() == "0") { -1 } else { 0 }
+}
+
 fn worker() {
-    // THREAD_PRIORITY_BELOW_NORMAL: stay below recording threads.
+    let priority = priority(std::env::var("SUSPECT_BUFFER_AHEAD_PACE").ok().as_deref());
     // SAFETY: current thread pseudo handle.
-    unsafe { SetThreadPriority(GetCurrentThread(), -1) };
+    unsafe { SetThreadPriority(GetCurrentThread(), priority) };
     let mut frame = 0u64;
     let (mut frame_bytes, mut frame_count) = (0u64, 0u64);
     loop {
@@ -375,5 +384,15 @@ pub(crate) fn fetch_end(began: Option<Instant>, address: u64, len: u64, copy: us
             }
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_worker_runs_at_normal_priority_unless_told_otherwise() {
+        assert_eq!(super::priority(None), 0);
+        assert_eq!(super::priority(Some("1")), 0);
+        assert_eq!(super::priority(Some(" 0 ")), -1);
     }
 }

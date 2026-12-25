@@ -100,7 +100,12 @@ fn push_json_escaped(out: &mut String, s: &str) {
 /// `"window_ready"` is the last phase: pipelines are still made while the game runs, and their
 /// updates would take it from the launcher before it reads the file.
 pub fn emit(phase: &str, done: u64, total: u64, message: &str) {
-    // Held through the write, so that an update begun before the window cannot land after it.
+    emit_with_work(phase, done, total, message, None);
+}
+
+/// [`emit`] with how much of the work is done and how much there is, where what is counted differs much in cost: the
+/// bar and the time left go by it.
+pub(crate) fn emit_with_work(phase: &str, done: u64, total: u64, message: &str, work: Option<(u64, u64)>) {    // Held through the write, so that an update begun before the window cannot land after it.
     let mut guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
     let Some(st) = guard.as_mut() else {
         return;
@@ -127,6 +132,9 @@ pub fn emit(phase: &str, done: u64, total: u64, message: &str) {
     st.last_sent = Some(now);
 
     let mut json = format_json(phase, done, total, message, std::process::id());
+    if let Some((work_done, work_total)) = work.filter(|_| phase != "window_ready") {
+        json = with_numbers(json, &[("work_done", work_done), ("work_total", work_total)]);
+    }
     let [step, steps] = STEP.load(Ordering::Relaxed).to_be_bytes();
     if step != 0 && phase != "window_ready" {
         json = with_numbers(json, &[("step", step.into()), ("steps", steps.into())]);
@@ -339,8 +347,11 @@ mod tests {
         set_step(Some((1, 2)));
         emit("loading_cache", 3, 9, "two");
         assert!(text().ends_with(r#","step":1,"steps":2}"#), "{}", text());
+        std::thread::sleep(THROTTLE);
+        emit_with_work("loading_cache", 4, 9, "two", Some((30, 40)));
+        assert!(text().ends_with(r#","work_done":30,"work_total":40,"step":1,"steps":2}"#), "{}", text());
         emit_window_ready_once();
-        assert!(!text().contains("step"), "{}", text());
+        assert!(!text().contains("step") && !text().contains("work"), "{}", text());
         set_step(None);
         set_path(None);
         let _ = std::fs::remove_dir_all(&dir);

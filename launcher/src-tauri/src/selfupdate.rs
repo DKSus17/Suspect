@@ -3,7 +3,9 @@
 //! renamed, so the swap is two renames. If the new one does not start, the old one comes back and
 //! that version is not offered again on its own.
 
+use crate::update::{patiently, while_held, HELD_MOST};
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 /// Where the program being replaced waits to be deleted.
 pub fn old_of(program: &Path) -> PathBuf {
@@ -15,13 +17,23 @@ pub fn new_of(program: &Path) -> PathBuf {
     program.with_extension("new")
 }
 
-/// Puts the checked `new` in the place of `program`; if it cannot, `program` is as it was.
+/// Whether nobody keeps `file` from being renamed: it is opened for that and let go.
+fn movable(file: &Path) -> std::io::Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const DELETE: u32 = 0x0001_0000;
+    std::fs::OpenOptions::new().access_mode(DELETE).open(file).map(drop)
+}
+
+/// Puts the checked `new` in the place of `program`; if it cannot, `program` is as it was. A file that another program
+/// holds is waited for, the new one before `program` leaves its place: there is a launcher there in the meantime.
 pub fn swap(program: &Path, new: &Path) -> Result<(), String> {
     let old = old_of(program);
     let _ = std::fs::remove_file(&old);
-    std::fs::rename(program, &old).map_err(|e| e.to_string())?;
-    if let Err(e) = std::fs::rename(new, program) {
-        std::fs::rename(&old, program).map_err(|back| format!("{e}; {back}"))?;
+    let end = Instant::now() + HELD_MOST;
+    while_held(end, || movable(new)).map_err(|e| e.to_string())?;
+    while_held(end, || std::fs::rename(program, &old)).map_err(|e| e.to_string())?;
+    if let Err(e) = while_held(end, || std::fs::rename(new, program)) {
+        patiently(|| std::fs::rename(&old, program)).map_err(|back| format!("{e}; {back}"))?;
         return Err(e.to_string());
     }
     Ok(())
@@ -72,12 +84,12 @@ pub fn revert(program: &Path) -> Result<(), String> {
     }
     let failed = program.with_extension("failed");
     let _ = std::fs::remove_file(&failed);
-    match std::fs::rename(program, &failed) {
+    match patiently(|| std::fs::rename(program, &failed)) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
         _ => {}
     }
-    if let Err(e) = std::fs::rename(&old, program) {
-        let _ = std::fs::rename(&failed, program);
+    if let Err(e) = patiently(|| std::fs::rename(&old, program)) {
+        let _ = patiently(|| std::fs::rename(&failed, program));
         return Err(e.to_string());
     }
     let _ = std::fs::remove_file(&failed);
@@ -160,6 +172,51 @@ mod tests {
         assert_eq!(std::fs::read_to_string(old_of(&program)).unwrap(), "one");
         std::fs::remove_dir_all(&dir).unwrap();
     }
+
+    #[test]
+    fn a_swap_and_its_way_back_wait_for_a_held_file() {
+        use std::os::windows::fs::OpenOptionsExt;
+        use std::time::Duration;
+        let scratch = crate::home::scratch::Scratch::new("component-held");
+        let program = scratch.0.root.join("launcher.exe");
+        let new = new_of(&program);
+        let hold = |file: &Path, ms: u64| {
+            let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(file).unwrap();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(ms));
+                drop(held);
+            })
+        };
+        std::fs::write(&program, b"before").unwrap();
+        std::fs::write(&new, b"after").unwrap();
+        let other = hold(&new, 1200);
+        std::thread::scope(|s| {
+            let swapped = s.spawn(|| swap(&program, &new));
+            std::thread::sleep(Duration::from_millis(400));
+            assert_eq!(std::fs::read(&program).unwrap(), b"before", "in its place while the new one is held");
+            assert!(!old_of(&program).exists());
+            swapped.join().unwrap().unwrap();
+        });
+        other.join().unwrap();
+        assert_eq!((std::fs::read(&program).unwrap(), std::fs::read(old_of(&program)).unwrap()), (b"after".to_vec(), b"before".to_vec()));
+        for held in [program.clone(), old_of(&program)] {
+            let other = hold(&held, 600);
+            revert(&program).unwrap();
+            other.join().unwrap();
+            assert_eq!(std::fs::read(&program).unwrap(), b"before");
+            std::fs::write(&new, b"after").unwrap();
+            swap(&program, &new).unwrap();
+        }
+        // Held for as long as it is waited for: the program that works is where it was, and the new one is not lost here.
+        revert(&program).unwrap();
+        std::fs::write(&new, b"after").unwrap();
+        let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(&new).unwrap();
+        assert!(swap(&program, &new).is_err());
+        drop(held);
+        assert_eq!((std::fs::read(&program).unwrap(), std::fs::read(&new).unwrap()), (b"before".to_vec(), b"after".to_vec()));
+        assert!(!old_of(&program).exists());
+    }
+
     #[test]
     fn component_fixture_child() {
         let Some(dir) = std::env::var_os("SUSPECT_TEST_WATCH_CHILD") else { return };

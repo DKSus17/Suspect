@@ -7,11 +7,11 @@
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering, fence};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering, fence};
 use std::sync::{Condvar, Mutex, OnceLock, PoisonError};
 
-use suspect_game::hooks::{Function, HeapEvents, ViewItems};
-use suspect_hle::heapfeed::{self, Event};
+use suspect_game::hooks::{FrameHeapGlobals, Function, HeapEvents, ViewItems};
+use suspect_hle::heapfeed::{self, Event, LateHeaps};
 
 mod view_guard;
 
@@ -132,10 +132,68 @@ impl Pool {
 /// the only releases of a page to the free list.
 struct Marks {
     heaps: Mutex<[(usize, usize); 3]>,
+    /// The job wrote the gpupool back too, since the last flip.
+    gpupool: AtomicBool,
+    /// The job of the frame the last flip ended has written everything back.
+    ended: AtomicBool,
     pool: OnceLock<Pool>,
 }
 
-static MARKS: Marks = Marks { heaps: Mutex::new([(0, 0); 3]), pool: OnceLock::new() };
+impl Marks {
+    const fn new() -> Marks {
+        Marks {
+            heaps: Mutex::new([(0, 0); 3]),
+            gpupool: AtomicBool::new(false),
+            ended: AtomicBool::new(false),
+            pool: OnceLock::new(),
+        }
+    }
+}
+
+static MARKS: Marks = Marks::new();
+
+/// How often the byte that says the frame's heaps are open
+/// (`FrameHeapGlobals::open`) was 0 and was not, by the places below. Its
+/// address comes from another project's table, so it is trusted only once
+/// both have been seen: until then no present sends the heaps
+/// ([`late_ranges`]) and no mark is withheld ([`job_range`]).
+struct Opens([[AtomicU64; 2]; 4]);
+const AT_FLIP: usize = 0;
+const AFTER_FLIP: usize = 1;
+const AT_VIEW_FINISH: usize = 2;
+const AT_JOB: usize = 3;
+
+static OPENS: Opens = Opens::new();
+
+impl Opens {
+    const fn new() -> Opens {
+        Opens([const { [const { AtomicU64::new(0) }; 2] }; 4])
+    }
+
+    fn note(&self, place: usize, open: bool) {
+        self.0[place][usize::from(open)].fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn seen(&self, open: bool) -> bool {
+        self.0.iter().any(|place| place[usize::from(open)].load(Ordering::Relaxed) != 0)
+    }
+
+    /// Whether the byte changes, as it does if the address is right.
+    fn change(&self) -> bool {
+        self.seen(false) && self.seen(true)
+    }
+}
+
+impl std::fmt::Display for Opens {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let names = ["at a flip", "after it", "at a view's finish", "at the write-back job"];
+        for (i, (name, place)) in names.iter().zip(&self.0).enumerate() {
+            let [closed, open] = [0, 1].map(|o| place[o].load(Ordering::Relaxed));
+            write!(f, "{}{name} {open} of {}", if i == 0 { "" } else { ", " }, open + closed)?;
+        }
+        Ok(())
+    }
+}
 
 impl Marks {
     /// The write-back job wrote heap `i` back from its base to `end`.
@@ -148,6 +206,19 @@ impl Marks {
     fn job_end(&self, i: usize, base: usize) -> Option<usize> {
         let (of, end) = std::mem::take(&mut self.heaps.lock().unwrap_or_else(PoisonError::into_inner)[i]);
         (of == base && base != 0).then_some(end)
+    }
+
+    /// Whether the job wrote heap `i` back whole: `len` bytes from `base`.
+    fn job_did(&self, i: usize, (base, len): (usize, usize)) -> bool {
+        let (of, end) = self.heaps.lock().unwrap_or_else(PoisonError::into_inner)[i];
+        base == 0 || len == 0 || of == base && end >= base + len
+    }
+
+    /// At a flip, before the heaps' marks are taken: whether the job of the
+    /// frame that ends was done with these heaps and the pool.
+    fn ends(&self, heaps: &[(usize, usize)]) {
+        let heaps = heaps.iter().enumerate().all(|(i, &range)| self.job_did(i, range));
+        self.ended.store(self.gpupool.swap(false, Ordering::AcqRel) && heaps, Ordering::Release);
     }
 
     /// The transient pool, once the title has made it.
@@ -177,7 +248,7 @@ impl Marks {
 /// In place of `xmem_cache_writeback_range(address, len)`: the range is
 /// final; a range from the current base of a heap the job writes back is
 /// the job's (no other writer starts there), and its end is that heap's
-/// mark. Then the function.
+/// mark ([`job_range`]). Then the function.
 extern "system" fn written_back(address: usize, len: usize) -> u64 {
     if let Some(done) = suspect_gpu::gut_uma::written_back(address, len) {
         return done;
@@ -191,16 +262,12 @@ extern "system" fn written_back(address: usize, len: usize) -> u64 {
         return original(address, len);
     }
     if let Some((t, image)) = TABLE.get() {
-        if len > 0 {
-            heapfeed::written(address, len, Event::WriteBack);
-        }
-        let f = &t.frame_heaps;
-        for (i, &heap) in f.written_back.iter().enumerate() {
-            // SAFETY: the title's global, eight bytes per heap.
-            let base: usize = unsafe { global(image + f.base + size_of::<u64>() * heap) };
-            if base != 0 && base == address {
-                MARKS.job_wrote(i, base, address + len);
-            }
+        // SAFETY: the table is of the image at `image`.
+        unsafe {
+            let marks = (&MARKS, &OPENS, heapfeed::late_heaps_on());
+            job_range(&t.frame_heaps, *image, marks, (address, len), |address, len| {
+                heapfeed::written(address, len, Event::WriteBack);
+            });
         }
     }
     // On Xbox UMA, `xmem_cache_writeback_range` (`0x4e4b670`) only runs a
@@ -209,6 +276,134 @@ extern "system" fn written_back(address: usize, len: usize) -> u64 {
     // title memory directly (Suspect already copied the range to upload memory
     // via CPU), so skipping `clwb` avoids evicting hot CPU cache lines.
     0
+}
+
+/// Sends one range of a write-back, and marks the heap it starts as written
+/// back up to its end, if the heaps were closed before the bytes were
+/// taken. A job that runs after the title has gone on reads the next
+/// frame's heaps while they are being filled; a mark from it would have the
+/// next flip leave out bytes that were not final when they went up. The
+/// heaps may close while the bytes are being taken, so the state is read
+/// before (Coroq c46e1383). Without the last of `marks`
+/// (`SUSPECT_PRESENT_SENDS_HEAPS=0`) every range is marked, as up to 2.2.1.
+///
+/// # Safety
+/// `f` is the table of the image at `image`.
+unsafe fn job_range(
+    f: &FrameHeapGlobals,
+    image: usize,
+    (marks, opens, asks): (&Marks, &Opens, bool),
+    (address, len): (usize, usize),
+    send: impl FnOnce(usize, usize),
+) {
+    // SAFETY: by the contract.
+    let closed = unsafe { heaps_closed(f, image) };
+    fence(Ordering::Acquire);
+    if len > 0 {
+        send(address, len);
+    }
+    for (i, &heap) in f.written_back.iter().enumerate() {
+        // SAFETY: the title's global, eight bytes per heap.
+        let base: usize = unsafe { global(image + f.base + size_of::<u64>() * heap) };
+        if base != 0 && base == address {
+            opens.note(AT_JOB, !closed);
+            if closed || !asks || !opens.seen(false) {
+                marks.job_wrote(i, base, address + len);
+            }
+        }
+    }
+    // SAFETY: by the contract, eight bytes each.
+    let (pool, bytes) = unsafe { (global::<usize>(image + f.gpupool), global::<u64>(image + f.gpupool_size) as usize) };
+    if pool != 0 && pool == address && len >= bytes {
+        // With the next frame's heaps open it is the job of the frame before.
+        (if closed { &marks.gpupool } else { &marks.ended }).store(true, Ordering::Release);
+    }
+}
+
+/// Whether the frame's heaps are closed: their bytes are final.
+///
+/// # Safety
+/// `f` is the table of the image at `image`.
+unsafe fn heaps_closed(f: &FrameHeapGlobals, image: usize) -> bool {
+    // SAFETY: by the contract, one byte.
+    unsafe { global::<u8>(image + f.open) == 0 }
+}
+
+/// The ranges the title's write-back job writes back, as they stand:
+/// heaps 1 to 3 from their base up to their bottom cursor, and the whole
+/// gpupool region.
+///
+/// # Safety
+/// `f` is the table of the image at `image`.
+unsafe fn job_ranges(f: &FrameHeapGlobals, image: usize) -> [(usize, usize); 4] {
+    // SAFETY: by the contract, eight bytes each; the state's low dword is
+    // the bottom cursor.
+    unsafe {
+        let [a, b, c] = f.written_back.map(|heap| {
+            let at = image + size_of::<u64>() * heap;
+            (global(at + f.base), global::<u64>(at + f.state) as u32 as usize)
+        });
+        [a, b, c, (global(image + f.gpupool), global::<u64>(image + f.gpupool_size) as usize)]
+    }
+}
+
+/// What a present that comes before the job sends in its place
+/// ([`job_ranges`]), and whether the next frame's heaps were open. Then the
+/// heaps are left out: the flip that opened them announced what the job had
+/// not, and a copy of bytes still being filled could land in the card's
+/// memory after the final ones. The heaps count as closed only if they were
+/// so before and after their ranges were read, so that the ranges are the
+/// frame's; and only once the byte that says so has been seen to change
+/// ([`Opens`]). What the job has written back already is left out too: a
+/// queue can stand at another queue's value while the job is long done.
+///
+/// # Safety
+/// `f` is the table of the image at `image`.
+unsafe fn late_ranges(
+    f: &FrameHeapGlobals,
+    image: usize,
+    marks: &Marks,
+    opens: &Opens,
+) -> (Vec<(usize, usize)>, bool) {
+    // SAFETY: by the contract.
+    let (ranges, closed) = unsafe {
+        let before = heaps_closed(f, image);
+        fence(Ordering::Acquire);
+        let ranges = job_ranges(f, image);
+        fence(Ordering::Acquire);
+        (ranges, before && heaps_closed(f, image))
+    };
+    let [heaps @ .., pool] = ranges;
+    let mut late = Vec::new();
+    if closed && opens.change() {
+        late.extend(heaps.iter().enumerate().filter(|&(i, &heap)| !marks.job_did(i, heap)).map(|(_, &heap)| heap));
+    }
+    let pool_done = if closed { &marks.gpupool } else { &marks.ended };
+    if pool.0 != 0 && pool.1 != 0 && !pool_done.load(Ordering::Acquire) {
+        late.push(pool);
+    }
+    (late, !closed)
+}
+
+/// For a present that comes before the title's write-back job
+/// (`heapfeed::send_late_heaps`): announces the job's ranges as the job's
+/// own call would ([`written_back`]), but leaves the marks alone: the job
+/// is still to come and says itself how far it went.
+fn send_for_late_job() -> Option<LateHeaps> {
+    let (t, image) = TABLE.get()?;
+    // SAFETY: the table is of the image at `image`, whose heaps are laid out:
+    // a list of the title's has been given to a queue.
+    let (mut ranges, next_frame_open) = unsafe { late_ranges(&t.frame_heaps, *image, &MARKS, &OPENS) };
+    if ranges.is_empty() {
+        return None;
+    }
+    ranges.retain(|&(address, len)| suspect_gpu::gut_uma::written_back(address, len).is_none());
+    if suspect_gpu::uma_harvest::on() {
+        suspect_gpu::uma_harvest::ranges_published(&ranges);
+    }
+    let sent: Vec<_> = ranges.iter().map(|&(address, len)| (address, len, Event::WriteBack)).collect();
+    heapfeed::written_all(&sent);
+    Some(LateHeaps { next_frame_open, bytes: ranges.iter().map(|r| r.1 as u64).sum() })
 }
 
 /// In place of `frameheap_flip()`: before the function, the bottom-up
@@ -228,13 +423,36 @@ extern "system" fn flipping() -> u64 {
         // SAFETY: the table's globals of this image; the flip runs on the
         // update thread with the render thread idle, so each heap's base and
         // cursors are those of the ending frame.
-        unsafe { flip_ranges(t, *image) };
+        unsafe {
+            OPENS.note(AT_FLIP, !heaps_closed(&t.frame_heaps, *image));
+            flip_ranges(t, *image);
+        }
         let flips = FLIPS.fetch_add(1, Ordering::Relaxed) + 1;
         if flips % FLIPS_PER_LINE == 0 {
             print_seen();
         }
+        if flips == FLIPS_PER_LINE {
+            print_opens();
+        }
+        let result = original();
+        // SAFETY: the table is of the image at `image`.
+        OPENS.note(AFTER_FLIP, !unsafe { heaps_closed(&t.frame_heaps, *image) });
+        return result;
     }
     original()
+}
+
+/// Once, after the first [`FLIPS_PER_LINE`] flips: whether the byte that
+/// says the frame's heaps are open changes ([`Opens`]).
+fn print_opens() {
+    if OPENS.change() {
+        tracing::info!("heap events: the frame's heaps were open: {OPENS}");
+    } else {
+        tracing::warn!(
+            "heap events: the byte that says the frame's heaps are open never changes, so its address is wrong or it is \
+             read at the wrong moments; a present does not send the heaps itself. Open: {OPENS}"
+        );
+    }
 }
 
 /// The names of the frame heaps' buffers, by heap and buffer slot, for the
@@ -253,6 +471,9 @@ const FRAME_HEAP_BUFFERS: [[&str; 3]; 6] = [
 /// laid out.
 unsafe fn flip_ranges(t: &HeapEvents, image: usize) {
     let f = &t.frame_heaps;
+    // SAFETY: by the contract.
+    let [heaps @ .., _] = unsafe { job_ranges(f, image) };
+    MARKS.ends(&heaps);
     for (i, &heap) in f.written_back.iter().enumerate() {
         // SAFETY: by the contract, eight bytes per heap each; the state's
         // low dword is the bottom cursor.
@@ -320,7 +541,7 @@ fn print_seen() {
         "heap events: since the start: page walks stopped at the pool's length {}, pages or cursors outside the \
          pool {}, marks of a page's earlier lifetime {}; bytes below the trimmed cursor at the nested enqueue: \
          kicks {}, ends of phase {}; transient bytes allocated inside an async kick {}; material binds ended while a \
-         material setter ran {}, waiting for a setter of the bound material {}",
+         material setter ran {}, waiting for a setter of the bound material {}; the frame's heaps were open {OPENS}",
         n(WALK_STOPPED),
         n(OUTSIDE),
         n(STALE_MARK),
@@ -1571,6 +1792,8 @@ extern "system" fn view_finished(vis: usize) -> u64 {
     let Some((t, image)) = TABLE.get() else {
         return result;
     };
+    // SAFETY: the table is of the image at `image`.
+    OPENS.note(AT_VIEW_FINISH, !unsafe { heaps_closed(&t.frame_heaps, *image) });
     if vis == 0 {
         return result;
     }
@@ -1717,6 +1940,7 @@ pub fn heap_events(blake3_hex: &str, base: usize) {
             Err(e) => tracing::debug!("hook: the hit records' builder at title+{:#x} not placed: {e}", f.rva),
         }
     }
+    heapfeed::set_late_heaps(send_for_late_job);
     heapfeed::hooked();
     // Bounded probe guard on `frameheap_view_finish_fill_items` (SUSPECT_VIEW_FINISH_GUARD=0 disables).
     // SAFETY: mapped title image; no title thread runs yet.
@@ -1975,5 +2199,170 @@ mod enqueue_sends_tests {
         assert_eq!(released(Some(&p), base + 0x10, page), Some((base + 0x10, page)));
         assert_eq!(released(None, base, page), Some((base, page)));
         assert_eq!(released(Some(&p), 0, page), None);
+    }
+}
+
+#[cfg(test)]
+mod late_job_tests {
+    use super::*;
+
+    const LAYOUT: FrameHeapGlobals = FrameHeapGlobals {
+        base: 0,
+        state: 48,
+        buffers: 0,
+        buffer_stride: 0,
+        buffer_slots: 0,
+        sizes: 0,
+        counts: 0,
+        written_back: [1, 2, 3],
+        cards: [4],
+        gpupool: 96,
+        gpupool_size: 104,
+        open: 114,
+    };
+
+    /// An image of the layout's globals: bases, states, the pool, and the
+    /// byte that says whether the heaps are open.
+    fn image() -> [AtomicU64; 15] {
+        let image = [const { AtomicU64::new(0) }; 15];
+        for heap in 0..6 {
+            image[heap].store(0x10_0000 * (heap as u64 + 1), Ordering::Relaxed);
+            image[6 + heap].store(0x7_0000_0000 | 0x100 * heap as u64, Ordering::Relaxed);
+        }
+        image[12].store(0x900_0000, Ordering::Relaxed);
+        image[13].store(0x40_0000, Ordering::Relaxed);
+        image
+    }
+
+    fn open(image: &[AtomicU64; 15], open: bool) {
+        // Its neighbours are not 0: only the one byte counts.
+        image[14].store(!(0xFF << 16) | u64::from(open) << 16, Ordering::Relaxed);
+    }
+
+    const HEAPS: [(usize, usize); 3] = [(0x20_0000, 0x100), (0x30_0000, 0x200), (0x40_0000, 0x300)];
+    const POOL: (usize, usize) = (0x900_0000, 0x40_0000);
+
+    /// A byte seen both ways, as with the right address.
+    fn changing() -> Opens {
+        let opens = Opens::new();
+        opens.note(AT_FLIP, false);
+        opens.note(AFTER_FLIP, true);
+        opens
+    }
+
+    fn late(image: &[AtomicU64; 15], marks: &Marks, opens: &Opens) -> (Vec<(usize, usize)>, bool) {
+        unsafe { late_ranges(&LAYOUT, image.as_ptr() as usize, marks, opens) }
+    }
+
+    fn job(image: &[AtomicU64; 15], marks: &Marks, range: (usize, usize)) {
+        unsafe { job_range(&LAYOUT, image.as_ptr() as usize, (marks, &changing(), true), range, |_, _| ()) }
+    }
+
+    #[test]
+    fn a_late_jobs_ranges_are_its_heaps_up_to_their_bottom_cursor_and_the_whole_pool() {
+        let (image, marks, opens) = (image(), Marks::new(), changing());
+        open(&image, false);
+        assert_eq!(late(&image, &marks, &opens), (vec![HEAPS[0], HEAPS[1], HEAPS[2], POOL], false));
+        // A heap with nothing in it, or not laid out yet, has no range.
+        image[6 + 2].store(0x7_0000_0000, Ordering::Relaxed);
+        image[3].store(0, Ordering::Relaxed);
+        assert_eq!(late(&image, &marks, &opens).0, [HEAPS[0], POOL]);
+    }
+
+    #[test]
+    fn heaps_that_are_being_filled_again_are_not_sent_at_a_present() {
+        let image = image();
+        open(&image, true);
+        assert_eq!(late(&image, &Marks::new(), &changing()), (vec![POOL], true));
+    }
+
+    #[test]
+    fn what_the_job_has_written_back_is_not_sent_again_at_a_present() {
+        let (image, marks, opens) = (image(), Marks::new(), changing());
+        open(&image, false);
+        job(&image, &marks, HEAPS[0]);
+        assert_eq!(late(&image, &marks, &opens).0, [HEAPS[1], HEAPS[2], POOL]);
+        // Not as far as the cursor: the heap is sent whole.
+        job(&image, &marks, (HEAPS[1].0, HEAPS[1].1 - 8));
+        job(&image, &marks, HEAPS[2]);
+        assert_eq!(late(&image, &marks, &opens).0, [HEAPS[1], POOL]);
+        job(&image, &marks, HEAPS[1]);
+        assert_eq!(late(&image, &marks, &opens).0, [POOL]);
+        job(&image, &marks, POOL);
+        assert_eq!(late(&image, &marks, &opens).0, []);
+        // The flip: a present that still comes for the frame that ended has nothing to send, the next frame's has.
+        marks.ends(&HEAPS);
+        for (i, heap) in HEAPS.iter().enumerate() {
+            marks.job_end(i, heap.0);
+        }
+        open(&image, true);
+        assert_eq!(late(&image, &marks, &opens).0, []);
+        open(&image, false);
+        assert_eq!(late(&image, &marks, &opens).0, [HEAPS[0], HEAPS[1], HEAPS[2], POOL]);
+        // A job that has not run by the flip leaves the pool to send, until it has run.
+        marks.ends(&HEAPS);
+        open(&image, true);
+        assert_eq!(late(&image, &marks, &opens).0, [POOL]);
+        job(&image, &marks, POOL);
+        assert_eq!(late(&image, &marks, &opens).0, []);
+        open(&image, false);
+        assert_eq!(late(&image, &marks, &opens).0.last(), Some(&POOL), "the pool of the frame after is its own");
+    }
+
+    #[test]
+    fn a_byte_that_never_changes_is_not_trusted() {
+        let (image, marks) = (image(), Marks::new());
+        let at = image.as_ptr() as usize;
+        // Always 0: no heap is sent at a present.
+        let zero = Opens::new();
+        zero.note(AT_FLIP, false);
+        open(&image, false);
+        assert_eq!(late(&image, &marks, &zero), (vec![POOL], false));
+        // Never 0: the job's marks stand.
+        let one = Opens::new();
+        one.note(AT_FLIP, true);
+        open(&image, true);
+        unsafe { job_range(&LAYOUT, at, (&marks, &one, true), HEAPS[1], |_, _| ()) };
+        assert_eq!(marks.job_end(1, HEAPS[1].0), Some(0x30_0200));
+        assert_eq!(
+            one.to_string(),
+            "at a flip 1 of 1, after it 0 of 0, at a view's finish 0 of 0, at the write-back job 1 of 1"
+        );
+    }
+
+    #[test]
+    fn with_the_switch_off_the_job_marks_as_before() {
+        let (image, marks) = (image(), Marks::new());
+        open(&image, true);
+        for (asks, end) in [(true, None), (false, Some(0x30_0200))] {
+            unsafe { job_range(&LAYOUT, image.as_ptr() as usize, (&marks, &changing(), asks), HEAPS[1], |_, _| ()) };
+            assert_eq!(marks.job_end(1, HEAPS[1].0), end, "{asks}");
+        }
+    }
+
+    #[test]
+    fn a_heap_is_marked_only_when_it_was_closed_before_its_bytes_were_taken() {
+        let image = image();
+        let at = image.as_ptr() as usize;
+        let (marks, opens) = (Marks::new(), changing());
+        let sent = Cell::new(0);
+        let job = |closes: bool| unsafe {
+            job_range(&LAYOUT, at, (&marks, &opens, true), HEAPS[1], |address, len| {
+                sent.set(sent.get() + 1);
+                assert_eq!((address, len), HEAPS[1]);
+                if closes {
+                    open(&image, false);
+                }
+            });
+        };
+        open(&image, false);
+        job(false);
+        assert_eq!(marks.job_end(1, HEAPS[1].0), Some(0x30_0200));
+        open(&image, true);
+        job(false);
+        assert_eq!(marks.job_end(1, HEAPS[1].0), None);
+        job(true);
+        assert_eq!(marks.job_end(1, HEAPS[1].0), None, "closed while its bytes were being taken");
+        assert_eq!(sent.get(), 3, "the bytes go up all the same");
     }
 }

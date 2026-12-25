@@ -16,9 +16,9 @@ fn enabled(ram: Option<u64>, setting: Option<&str>) -> bool {
 pub(super) fn idle() -> bool {
     crate::host::world_entered()
         && crate::queue::presented() >= IN_PLAY_AFTER_PRESENTS
-        && WAITING.load(Ordering::Relaxed) == 0
+        && to_come() == 0
         && DONE_WAITERS.load(Ordering::Relaxed) == 0
-        && making_now() == 0
+        && making_to_come() == 0
 }
 
 fn enough_room(room: Headroom, video: Option<u64>) -> bool {
@@ -109,7 +109,7 @@ impl Pass {
         let pending = self.pending.as_mut()?;
         while let Some(p) = pending.pop() {
             if p.queue_state.load(Ordering::Relaxed) == NOT_QUEUED && eligible(&p) {
-                p.queue_state.store(MAKING, Ordering::Relaxed);
+                taken(&p);
                 p.maker.store(worker_id(worker), Ordering::Release);
                 return Some(p);
             }

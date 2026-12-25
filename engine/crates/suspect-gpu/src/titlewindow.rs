@@ -80,7 +80,8 @@ pub(crate) fn find() -> Option<HWND> {
         // SAFETY: a window handle from the enumeration; `windows` is the vector of the call below, which outlives it.
         unsafe {
             GetWindowThreadProcessId(hwnd, Some(&mut process));
-            if process == GetCurrentProcessId() {
+            // Not the black behind a fitted window either: it is the layer's own.
+            if process == GetCurrentProcessId() && !crate::backdrop::is(hwnd.0 as usize) {
                 (*(windows.0 as *mut Vec<(usize, bool)>)).push((hwnd.0 as usize, IsWindowVisible(hwnd).as_bool()));
             }
         }

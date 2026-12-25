@@ -134,6 +134,7 @@ pub(crate) fn reclaim_emergency() -> u64 {
     super::trim_spill_caches();
     reclaimed = reclaimed.saturating_add(crate::texheap::drain_spare(0));
     reclaimed = reclaimed.saturating_add(crate::heaps::drain_empty_card_heaps(0));
+    reclaimed = reclaimed.saturating_add(crate::ownedslab::drain_empty());
     crate::rt::trim_spare_slabs();
     crate::card_pool::trim(0);
     crate::mips::trim_idle(Instant::now(), Duration::ZERO);

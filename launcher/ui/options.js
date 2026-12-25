@@ -48,7 +48,7 @@ window.OPTION_TEXT = {
   'graphics.motion_blur_limit': ['Límite del desenfoque', 'The longest streak that is drawn.', 'La estela más larga que se dibuja.'],
   'display.resolution': ['Resolución', 'The output size. “Same as the monitor” takes your screen’s.', 'El tamaño de salida. «La del monitor» usa el de tu pantalla.'],
   'display.window_mode': ['Modo de ventana', 'How the game fills the screen.', 'Cómo ocupa el juego la pantalla.'],
-  'display.frame_pacing': ['Ritmo de fotogramas', 'With a variable refresh screen (G-SYNC), auto keeps the rate just under its limit.', 'Con una pantalla de refresco variable (G-SYNC), automático mantiene los FPS justo por debajo de su límite.'],
+  'display.frame_pacing': ['Ritmo de fotogramas', 'With a variable refresh screen (G-SYNC), auto keeps the rate just under its limit. With frame generation it lowers the multiplier before leaving the game under 30 FPS of its own.', 'Con una pantalla de refresco variable (G-SYNC), automático mantiene los FPS justo por debajo de su límite. Con generación de fotogramas, baja el multiplicador antes que dejar el juego por debajo de 30 FPS propios.'],
   'display.frame_rate': ['Límite de FPS', 'A limit keeps the rhythm steady and the card cooler. 0: no limit.', 'Un límite mantiene el ritmo estable y la tarjeta más fría. 0: sin límite.'],
   'display.vsync': ['VSync', 'Shows each frame with the screen’s refresh. It adds delay.', 'Muestra cada fotograma con el refresco de la pantalla. Añade retardo.'],
   'display.no_tearing': ['Sin cortes en la imagen', 'Waits for the screen so that a frame is never cut.', 'Espera a la pantalla para que ningún fotograma salga cortado.'],

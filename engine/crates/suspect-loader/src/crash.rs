@@ -40,6 +40,8 @@ pub fn log_crashes_to(file: std::path::PathBuf) {
     if LOG.set(file).is_ok() {
         let print = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
+            // A panic that cannot unwind ends the process with no filter run.
+            suspect_core::shortcuts::put_back_now();
             print(info);
             append_to_log(&format!(
                 "suspect: panic on thread {:?}: {info}\n{}",
@@ -487,6 +489,8 @@ pub(crate) fn default_on(value: Option<&str>) -> bool {
 /// # Safety
 /// `info` comes from the system, for an exception being dispatched.
 pub unsafe fn report_unhandled(info: *const EXCEPTION_POINTERS) {
+    // First: the report and the dump below can fail. It takes no lock another thread holds.
+    suspect_core::shortcuts::put_back_for_good();
     // SAFETY: forwarded from the caller.
     unsafe { report("unhandled exception", info, true) };
     // Last, with the report already in the file: the dump starts a thread and can fail.

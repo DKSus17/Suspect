@@ -26,6 +26,7 @@ extern "system" fn create_device(
 /// then the process ends as the console ends a title.
 fn host_gpu_failed(what: &str) -> ! {
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+    suspect_core::shortcuts::put_back_for_good();
     super::gameinput::shutdown();
     super::xgamesave::drain_on_exit();
     crate::settings::boot::release_lock();

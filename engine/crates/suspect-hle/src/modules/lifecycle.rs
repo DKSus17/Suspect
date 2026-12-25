@@ -435,6 +435,10 @@ extern "system" fn window_proc(
     if message == wm::WM_SETFOCUS {
         detach_ime(hwnd);
     }
+    // Ahead of Alt+Enter's, which may answer the message itself.
+    if message == wm::WM_ACTIVATEAPP {
+        suspect_core::shortcuts::window_in_front(wparam != 0);
+    }
     if !super::gameinput::script::physical_input_locked()
         && suspect_gpu::alt_enter(hwnd, message, wparam, lparam)
     {
@@ -606,6 +610,7 @@ pub fn log_at_exit(summary: fn()) {
 }
 
 pub(crate) fn report_exit(code: u32) {
+    suspect_core::shortcuts::put_back_for_good();
     let summaries = EXIT_SUMMARIES.lock().unwrap_or_else(|e| e.into_inner()).clone();
     for summary in summaries {
         summary();
@@ -618,6 +623,8 @@ pub(crate) fn report_exit(code: u32) {
 }
 
 fn end() {
+    // First: whatever below stalls or fails, Windows has its keyboard shortcuts back.
+    suspect_core::shortcuts::put_back_for_good();
     // Release any stiff DualSense triggers and stop pad rumble before terminating.
     super::gameinput::shutdown();
     // Stop live settings inbox poller and flush any coalesced settings writes before terminating.

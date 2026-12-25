@@ -246,8 +246,21 @@ pub extern "C" fn exit(code: i32) -> ! {
     host::exit(code)
 }
 
+/// The CRT's `_exit`, which runs nothing on its way out: logged, with
+/// Windows' keyboard shortcuts put back.
+pub extern "C" fn _exit(code: i32) -> ! {
+    suspect_core::shortcuts::put_back_for_good();
+    tracing::info!(code, from = %host::callers(), "title: exits at once");
+    suspect_core::logging::flush(suspect_core::logging::FLUSH_LIMIT);
+    host::exit_at_once(code)
+}
+
 /// The CRT's `abort` (also reached from `terminate`): logged like [`exit`].
+/// It ends in a fast fail, which no exception filter sees, so the keyboard
+/// shortcuts are put back here, as in the two below and in
+/// [`report_host_aborts`].
 pub extern "C" fn abort() -> ! {
+    suspect_core::shortcuts::put_back_for_good();
     tracing::error!(from = %host::callers(), "title: aborts");
     super::gameinput::shutdown();
     crate::settings::boot::release_lock();
@@ -257,6 +270,7 @@ pub extern "C" fn abort() -> ! {
 /// The CRT's `terminate` and the STL's invalid-argument exit: logged, then
 /// the host's `abort`.
 pub extern "C" fn terminate() -> ! {
+    suspect_core::shortcuts::put_back_for_good();
     tracing::error!(from = %host::callers(), "title: calls terminate");
     super::gameinput::shutdown();
     crate::settings::boot::release_lock();
@@ -265,6 +279,7 @@ pub extern "C" fn terminate() -> ! {
 
 /// See [`terminate`].
 pub extern "C" fn _invalid_parameter_noinfo_noreturn() -> ! {
+    suspect_core::shortcuts::put_back_for_good();
     tracing::error!(from = %host::callers(), "title: passed an invalid parameter");
     host::abort()
 }
@@ -281,6 +296,7 @@ pub fn report_host_aborts() {
         fn signal(sig: i32, handler: extern "C" fn(i32)) -> usize;
     }
     extern "C" fn on_abort(_: i32) {
+        suspect_core::shortcuts::put_back_for_good();
         let mut frames = [std::ptr::null_mut(); 40];
         // SAFETY: fills at most `frames.len()` return addresses.
         let n = unsafe {
@@ -495,6 +511,7 @@ pub(crate) fn module() -> HleModule {
             hle_export!(OutputDebugStringA),
             hle_export!(OutputDebugStringW),
             hle_export!(exit),
+            hle_export!(_exit),
             hle_export!(abort),
             hle_export!(terminate),
             hle_export!(_invalid_parameter_noinfo_noreturn),
@@ -527,6 +544,8 @@ mod host {
     unsafe extern "C" {
         #[link_name = "exit"]
         fn crt_exit(code: i32) -> !;
+        #[link_name = "_exit"]
+        fn crt_exit_at_once(code: i32) -> !;
         #[link_name = "abort"]
         fn crt_abort() -> !;
     }
@@ -594,6 +613,11 @@ mod host {
     pub(super) fn exit(code: i32) -> ! {
         // SAFETY: see above.
         unsafe { crt_exit(code) }
+    }
+
+    pub(super) fn exit_at_once(code: i32) -> ! {
+        // SAFETY: see above.
+        unsafe { crt_exit_at_once(code) }
     }
 
     pub(super) fn abort() -> ! {

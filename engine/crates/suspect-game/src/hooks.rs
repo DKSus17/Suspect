@@ -1051,6 +1051,12 @@ pub struct FrameHeapGlobals {
     /// each), which the write-back job writes back whole.
     pub gpupool: usize,
     pub gpupool_size: usize,
+    /// One byte: 0 while the frame's heaps are closed (their bytes are
+    /// final; the title closes them before its render thread starts on the
+    /// frame), not 0 while the next frame's are being filled. The offset is
+    /// Coroq's for this same image (see NOTICE.md); nothing here has
+    /// compared it with the image's code.
+    pub open: usize,
 }
 
 /// The transient pool (R2) and what the enqueues read of its pages.
@@ -2116,6 +2122,7 @@ const HOOKS: &[Hooks] = &[Hooks {
             cards: [4],
             gpupool: 0x77A_E390,
             gpupool_size: 0x77A_E398,
+            open: 0x77A_E3A4,
         },
         transient: TransientPages {
             pool_base: 0x75D_F1B8,

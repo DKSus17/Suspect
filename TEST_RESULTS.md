@@ -1,4 +1,24 @@
-**Windows v2.2.1** · [Setup](docs/v2.2.1/release/README.txt) · [Changes](docs/v2.2.1/release/notes.md) · [Español](docs/v2.2.1/release/notas.md)
+**Windows v2.3.0** · [Setup](docs/v2.3.0/release/README.txt) · [Changes](docs/v2.3.0/release/notes.md) · [Español](docs/v2.3.0/release/notas.md)
+
+## v2.3.0
+
+The automatic tests of the engine and of both launchers pass: 7,756, with no failure. Another 245 are not run by themselves, because they need the game, a certain card or a file of the user.
+
+### Lighting on processors with 8 cores or more
+
+One PC with a Ryzen 5 5600X and an RTX 3070 with 8 GB, at 1080p with DLSS Quality, Ray Reconstruction and the Best picture preset, frame generation off. The camera stood still in one place of the map, by day and at night. This PC records with five threads: we also made it record with eight, as a PC of 8 cores does, with the lighting in parts and in one part.
+
+| Start | 16:30 | 23:00 |
+| --- | ---: | ---: |
+| Five threads | 21.4 FPS | 20.2 FPS |
+| Eight threads, lighting in parts | 24.8 FPS | 24.7 FPS |
+| Eight threads, lighting in one part | 26.2 FPS | 25.9 FPS |
+
+The picture is right in the three, and it flickers the same. These are single runs on a processor with 6 cores: they say nothing about the frame rate of one with 8.
+
+### Upgrading
+
+With the shaders of an earlier installation, the 2.3.0 engine makes 27 of 83,532 again.
 
 ## v2.0.1 startup checks
 

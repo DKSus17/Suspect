@@ -21462,12 +21462,17 @@ pub(crate) fn tearing_allowed() -> bool {
 }
 
 fn tearing_allowed_with(tearing: bool, vsync: bool, explicit_sync: Option<u32>) -> bool {
-    tearing
-        && match explicit_sync {
-            Some(0) => true,
-            Some(_) => false,
-            None => !vsync,
-        }
+    tearing && !sync_asked_with(vsync, explicit_sync)
+}
+
+/// Whether presents are asked to wait for the screen, by the VSync setting or a present interval, and whatever DLSS-G lets
+/// through ([`present_sync_and_flags`]). VSync of the driver's own settings is not seen here.
+pub(crate) fn sync_asked() -> bool {
+    sync_asked_with(vsync_on(), explicit_sync_interval())
+}
+
+fn sync_asked_with(vsync: bool, explicit_sync: Option<u32>) -> bool {
+    explicit_sync.map_or(vsync, |interval| interval != 0)
 }
 
 /// Whether explicit VSync is requested (`SUSPECT_VSYNC=1`).
@@ -21654,6 +21659,22 @@ fn drain_flips(swap_chain: &IDXGISwapChain3, vblanks: u32) {
 fn serialize_graphics_queue<R>(lock: &Mutex<()>, f: impl FnOnce() -> R) -> R {
     let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
     f()
+}
+
+#[cfg(test)]
+#[test]
+fn a_sync_that_is_asked_for_counts_though_dlss_g_does_not_let_it_through() {
+    for (vsync, explicit, asked) in [
+        (false, None, false),
+        (true, None, true),
+        (true, Some(0), false),
+        (false, Some(0), false),
+        (false, Some(1), true),
+        (true, Some(2), true),
+    ] {
+        assert_eq!(sync_asked_with(vsync, explicit), asked, "{vsync} {explicit:?}");
+        assert_eq!(generated_present_policy_with_sync(vsync, true, true, false, explicit).0, 0, "{vsync} {explicit:?}");
+    }
 }
 
 #[cfg(test)]
@@ -23919,6 +23940,8 @@ impl Host {
             Ok(()) => {
                 (p.width, p.height, p.format) = (width, height, format);
                 set_shown_swap_size(width, height);
+                // A borderless window of the old picture's shape would squeeze a new one.
+                post_fit(p.hwnd);
                 crate::indirect::set_output_size(width, height);
                 crate::hdr::apply_swap_chain(&p.swap_chain, format);
                 tracing::info!(
@@ -24227,6 +24250,13 @@ impl Host {
                 (of.Width, of.Height, of.Format) == (u64::from(width), height, format)
             });
             let drawn = !whole || !over.is_empty();
+            // The same for Streamline where the picture is drawn: its copy of it has to be drawn too.
+            let bare_from = crate::hudless::drawn_from(streamline && crate::hudless::draws_too(), whole, !over.is_empty());
+            let mut drawn_bare = None;
+            // A menu only holds generation: its texture stays for after it.
+            if streamline && (whole || crate::dlssfg::asked_of_dlss() == 0) {
+                crate::hudless::let_go_of_the_drawn();
+            }
             let mut state = D3D12_RESOURCE_STATE_PRESENT;
             let to = |state: &mut D3D12_RESOURCE_STATES, next: D3D12_RESOURCE_STATES| {
                 list.ResourceBarrier(&[transition(&back, *state, next)]);
@@ -24255,7 +24285,25 @@ impl Host {
             if drawn {
                 to(&mut state, D3D12_RESOURCE_STATE_RENDER_TARGET);
                 if !whole {
-                    crate::planes::record(self, list, &back, [width, height], format, texture, format, false);
+                    if bare_from == Some(crate::hudless::DrawnFrom::TitlesCopy)
+                        && let Some(before) = crate::hudless::peek_presented(texture)
+                    {
+                        list.ResourceBarrier(&[transition(&before, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)]);
+                        let made = crate::planes::record(self, list, &back, [width, height], format, &before, format, false);
+                        list.ResourceBarrier(&[transition(&before, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST)]);
+                        copy.hold(Box::new(before));
+                        if made {
+                            to(&mut state, D3D12_RESOURCE_STATE_COPY_SOURCE);
+                            drawn_bare = crate::hudless::copy_drawn(copy, &back, [width, height], format);
+                            to(&mut state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+                        }
+                    }
+                    let made = crate::planes::record(self, list, &back, [width, height], format, texture, format, false);
+                    if made && bare_from == Some(crate::hudless::DrawnFrom::FirstPlane) {
+                        to(&mut state, D3D12_RESOURCE_STATE_COPY_SOURCE);
+                        drawn_bare = crate::hudless::copy_drawn(copy, &back, [width, height], format);
+                        to(&mut state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+                    }
                     if xefg {
                         to(&mut state, D3D12_RESOURCE_STATE_COPY_SOURCE);
                         let without = !over.is_empty();
@@ -24382,7 +24430,11 @@ impl Host {
             // open command list before submission on the native `DIRECT` queue.
             crate::hudless::submitted(plane_hudless);
             let sl_prepared = if streamline {
-                crate::slfg::tag_on_list(crate::reflex::presenting(), [width, height], &shown.texture, &p.swap_chain, copy)
+                let bare = match bare_from {
+                    Some(_) => crate::hudless::Bare::Drawn(drawn_bare),
+                    None => crate::hudless::Bare::AsItIs,
+                };
+                crate::slfg::tag_on_list(crate::reflex::presenting(), [width, height], &shown.texture, bare, &p.swap_chain, copy)
             } else {
                 None
             };
@@ -25971,6 +26023,15 @@ pub fn on_alt_enter(switched: fn(bool)) {
 /// The window back as it was, if it is borderless ([`set_borderless`]).
 const WM_APP_WINDOWED: u32 = 0x8000 + 0x4D;
 
+/// Private message: a borderless window looks for its place again
+/// ([`fit_again`]), after the title's own procedure is done with what changed.
+pub(crate) const WM_APP_FIT: u32 = 0x8000 + 0x4E;
+
+pub(crate) fn post_fit(hwnd: HWND) {
+    // SAFETY: a plain post to the window the swap chain was made for.
+    let _ = unsafe { PostMessageW(Some(hwnd), WM_APP_FIT, WPARAM(0), LPARAM(0)) };
+}
+
 /// Makes the shown window borderless over its monitor (`on`) or puts it
 /// back as it was, as Alt+Enter does, on the window's own thread. False if
 /// no window is shown yet.
@@ -26010,6 +26071,11 @@ pub fn alt_enter(hwnd: *mut std::ffi::c_void, message: u32, wparam: usize, lpara
         refocus_if_foreground(HWND(hwnd));
         return true;
     }
+    if message == WM_APP_FIT {
+        fit_again(HWND(hwnd));
+        return true;
+    }
+    follow_monitor(HWND(hwnd), message, wparam);
     if hwnd as usize == SHOWN_IN.load(Ordering::Acquire) {
         let active = match message {
             WM_ACTIVATE => Some((wparam & 0xFFFF) != WA_INACTIVE as usize),
@@ -26050,12 +26116,15 @@ pub fn alt_enter(hwnd: *mut std::ffi::c_void, message: u32, wparam: usize, lpara
 fn apply_window_focus(hwnd: HWND, active: bool) {
     crate::frame::set_window_focused(active);
     crate::slfg::on_focus_changed(active);
-    let topmost = WINDOWED
+    let (topmost, fitted) = WINDOWED
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .as_ref()
-        .is_some_and(|w| w.hwnd == hwnd.0 as usize && w.topmost);
-    if topmost {
+        .filter(|w| w.hwnd == hwnd.0 as usize)
+        .map_or((false, false), |w| (w.topmost, w.fitted));
+    if fitted {
+        crate::backdrop::stack(hwnd, active);
+    } else if topmost {
         let z_after = if active { HWND_TOPMOST } else { HWND_NOTOPMOST };
         // SAFETY: the shown window on its own thread; Z-order update only.
         unsafe {
@@ -26109,6 +26178,10 @@ struct Windowed {
     ex_style: isize,
     placement: WINDOWPLACEMENT,
     topmost: bool,
+    /// It has the picture's shape, with black behind it (`crate::backdrop`).
+    fitted: bool,
+    /// The monitor it is on (an `HMONITOR` as a number).
+    monitor: isize,
 }
 
 // SAFETY: a window's handle as a number and plain values.
@@ -26147,8 +26220,118 @@ impl Borderless {
     }
 }
 
+/// What a borderless window does about its place when something changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Again {
+    /// It covers a monitor of the picture's shape: left where it is, as ever.
+    Stay,
+    /// The picture has another shape than the monitor.
+    Fit,
+    /// It was fitted, and the shapes match now.
+    Cover,
+}
+
+fn again(fitted: bool, fits: bool) -> Again {
+    match (fitted, fits) {
+        (_, true) => Again::Fit,
+        (true, false) => Again::Cover,
+        (false, false) => Again::Stay,
+    }
+}
+
+/// Puts a borderless `hwnd` in its place again: the picture, the display or
+/// the monitor it is on changed. On the window's thread.
+fn fit_again(hwnd: HWND) {
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
+    // SAFETY: our caller's window, on its own thread; plain calls on it.
+    unsafe {
+        // A minimized one is looked at when it comes back ([`follow_monitor`]).
+        if IsIconic(hwnd).as_bool() {
+            return;
+        }
+        let on = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        let picture = shown_swap_size();
+        // Not held while the window is moved: that sends it messages. The
+        // monitor is noted first, so that they ask for nothing again.
+        let what = {
+            let mut windowed = WINDOWED.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(w) = windowed.as_mut().filter(|w| w.hwnd == hwnd.0 as usize) else { return };
+            w.monitor = on.0 as isize;
+            again(w.fitted, crate::backdrop::fits(on, picture))
+        };
+        let (fitted, topmost) = match what {
+            Again::Stay => return,
+            Again::Fit if crate::backdrop::fit(hwnd, on, picture, false) => (true, true),
+            Again::Fit => return,
+            Again::Cover => {
+                let mut monitor = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+                if !GetMonitorInfoW(on, &mut monitor).as_bool() {
+                    return;
+                }
+                crate::backdrop::stack(hwnd, false);
+                crate::backdrop::hide();
+                // In the order it has: it may not be the window in use.
+                (false, cover(hwnd, monitor.rcMonitor, SWP_NOACTIVATE | SWP_NOZORDER))
+            }
+        };
+        if let Some(w) = WINDOWED.lock().unwrap_or_else(|e| e.into_inner()).as_mut().filter(|w| w.hwnd == hwnd.0 as usize) {
+            (w.fitted, w.topmost) = (fitted, topmost);
+        }
+        if fitted {
+            crate::backdrop::stack(hwnd, GetForegroundWindow() == hwnd);
+        } else if topmost {
+            refocus_if_foreground(hwnd);
+        }
+    }
+}
+
+/// The borderless window was minimized and looks for its place when it comes
+/// back: the display may have changed meanwhile.
+static MINIMIZED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// For [`alt_enter`]: what of `message` can change a borderless window's place
+/// or the black behind it.
+fn follow_monitor(hwnd: HWND, message: u32, wparam: usize) {
+    use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
+    if !matches!(message, WM_DISPLAYCHANGE | WM_DPICHANGED | WM_WINDOWPOSCHANGED | WM_SIZE | WM_DESTROY) {
+        return;
+    }
+    if message == WM_DESTROY {
+        crate::backdrop::game_gone(hwnd);
+        return;
+    }
+    let of = WINDOWED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .filter(|w| w.hwnd == hwnd.0 as usize)
+        .map(|w| (w.fitted, w.monitor));
+    let Some((fitted, monitor)) = of else { return };
+    match message {
+        WM_DISPLAYCHANGE | WM_DPICHANGED => post_fit(hwnd),
+        WM_SIZE if wparam == SIZE_MINIMIZED as usize => {
+            MINIMIZED.store(true, Ordering::Relaxed);
+            if fitted {
+                crate::backdrop::hide();
+            }
+        }
+        // Only then: placing it at every size it gets would never end if
+        // the title's procedure wanted another one.
+        WM_SIZE if MINIMIZED.swap(false, Ordering::Relaxed) => post_fit(hwnd),
+        // SAFETY: plain queries of our caller's window.
+        WM_WINDOWPOSCHANGED
+            if unsafe { !IsIconic(hwnd).as_bool() && MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST).0 as isize != monitor } =>
+        {
+            post_fit(hwnd);
+        }
+        _ => {}
+    }
+}
+
 /// Makes `hwnd` a borderless window over the monitor it is on, or, if it
-/// is one, puts back its frame, place and size. On the window's thread.
+/// is one, puts back its frame, place and size. Where the picture has another
+/// shape than the monitor the window gets the picture's, with black behind it
+/// (`crate::backdrop`). On the window's thread.
 fn switch_borderless(hwnd: HWND) {
     use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
     // Not held while the window is moved: that sends it messages.
@@ -26156,6 +26339,9 @@ fn switch_borderless(hwnd: HWND) {
     // SAFETY: our caller's window, on its own thread; plain calls on it.
     unsafe {
         if let Some(was) = was.filter(|w| w.hwnd == hwnd.0 as usize) {
+            if was.fitted {
+                crate::backdrop::hide();
+            }
             SetWindowLongPtrW(hwnd, GWL_STYLE, was.style);
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, was.ex_style);
             let _ = SetWindowPlacement(hwnd, &was.placement);
@@ -26172,9 +26358,8 @@ fn switch_borderless(hwnd: HWND) {
         }
         let mut placement = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
         let mut monitor = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-        if GetWindowPlacement(hwnd, &mut placement).is_err()
-            || !GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut monitor).as_bool()
-        {
+        let on = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        if GetWindowPlacement(hwnd, &mut placement).is_err() || !GetMonitorInfoW(on, &mut monitor).as_bool() {
             tracing::warn!("Alt+Enter: the window's place or its monitor is not known; the window stays as it is");
             return;
         }
@@ -26185,6 +26370,41 @@ fn switch_borderless(hwnd: HWND) {
         SetWindowLongPtrW(hwnd, GWL_STYLE, style & !frame);
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex_style & !edges);
         let m = monitor.rcMonitor;
+        let fitted = crate::backdrop::fit(hwnd, on, shown_swap_size(), true);
+        let topmost = fitted || cover(hwnd, m, SET_WINDOW_POS_FLAGS(0));
+        if DISPLAY_MODE_STATE.load(Ordering::Relaxed) != crate::qa_remote::DISPLAY_FULLSCREEN {
+            DISPLAY_MODE_STATE.store(crate::qa_remote::DISPLAY_BORDERLESS, Ordering::Release);
+        }
+        *WINDOWED.lock().unwrap_or_else(|e| e.into_inner()) = Some(Windowed {
+            hwnd: hwnd.0 as usize,
+            style,
+            ex_style,
+            placement,
+            topmost,
+            fitted,
+            monitor: on.0 as isize,
+        });
+        // Minimized before it was borderless: [`follow_monitor`] did not see it.
+        MINIMIZED.store(IsIconic(hwnd).as_bool(), Ordering::Relaxed);
+        if fitted {
+            crate::backdrop::stack(hwnd, GetForegroundWindow() == hwnd);
+        }
+        tracing::debug!(
+            left = m.left,
+            top = m.top,
+            width = m.right - m.left,
+            height = m.bottom - m.top,
+            fitted,
+            "Alt+Enter: the window covers its monitor, without a frame"
+        );
+    }
+}
+
+/// Lays the frameless `hwnd` over the whole of a monitor, `m`; whether it is
+/// topmost while it is in use. `more`: further flags of the move.
+fn cover(hwnd: HWND, m: RECT, more: SET_WINDOW_POS_FLAGS) -> bool {
+    // SAFETY: our caller's window, on its own thread; a plain call on it.
+    unsafe {
         // Only trim 1px off borderless height when the swap chain exceeds the monitor's
         // dimensions (or opted in via SUSPECT_NO_TEARING=1 / SUSPECT_BORDERLESS_COMPOSED=1),
         // keeping full monitor height for normal native-resolution / G-SYNC setups
@@ -26223,25 +26443,9 @@ fn switch_borderless(hwnd: HWND) {
             m.top,
             m.right - m.left,
             borderless_h,
-            SWP_NOOWNERZORDER | SWP_FRAMECHANGED,
+            SWP_NOOWNERZORDER | SWP_FRAMECHANGED | more,
         );
-        if DISPLAY_MODE_STATE.load(Ordering::Relaxed) != crate::qa_remote::DISPLAY_FULLSCREEN {
-            DISPLAY_MODE_STATE.store(crate::qa_remote::DISPLAY_BORDERLESS, Ordering::Release);
-        }
-        *WINDOWED.lock().unwrap_or_else(|e| e.into_inner()) = Some(Windowed {
-            hwnd: hwnd.0 as usize,
-            style,
-            ex_style,
-            placement,
-            topmost: short,
-        });
-        tracing::debug!(
-            left = m.left,
-            top = m.top,
-            width = m.right - m.left,
-            height = m.bottom - m.top,
-            "Alt+Enter: the window covers its monitor, without a frame"
-        );
+        short
     }
 }
 
@@ -26386,7 +26590,7 @@ mod alt_enter_tests {
     }
 
     fn a_window_before() -> Windowed {
-        Windowed { hwnd: 1, style: 0, ex_style: 0, placement: WINDOWPLACEMENT::default(), topmost: false }
+        Windowed { hwnd: 1, style: 0, ex_style: 0, placement: WINDOWPLACEMENT::default(), topmost: false, fitted: false, monitor: 0 }
     }
 
     /// The title's first window went while it covered its monitor and another
@@ -26404,6 +26608,105 @@ mod alt_enter_tests {
         let after_borderless = kept();
         set_windowed(None);
         assert_eq!((after_windowed, after_borderless), (Some(1), None));
+    }
+
+    /// The whole way with a real window that is never shown: the picture's
+    /// shape changes under it, then its monitor "changes", then it is gone.
+    #[test]
+    fn a_borderless_window_follows_the_shape_of_the_picture() {
+        use super::*;
+        use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
+        let _state = FocusState::take(0);
+        let _alone = crate::backdrop::tests::ONE_BACKDROP.lock().unwrap_or_else(|e| e.into_inner());
+        // SAFETY: a hidden window of a predefined class, of this thread; plain calls on it.
+        crate::backdrop::in_real_pixels(|| unsafe {
+            let hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, w!("STATIC"), w!("suspect fit test"), WS_POPUP, 0, 0, 160, 90, None, None, None, None).unwrap();
+            let on = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            let mut monitor = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+            if on_wine() || !GetMonitorInfoW(on, &mut monitor).as_bool() {
+                return;
+            }
+            let m = monitor.rcMonitor;
+            let (mw, mh) = ((m.right - m.left) as u32, (m.bottom - m.top) as u32);
+            let place = || {
+                let mut rect = RECT::default();
+                GetWindowRect(hwnd, &mut rect).unwrap();
+                [rect.left - m.left, rect.top - m.top, rect.right - rect.left, rect.bottom - rect.top]
+            };
+            // Where the black is, from the monitor's corner, and whether it is seen.
+            let black = || {
+                let black = crate::backdrop::backdrop()?;
+                let mut rect = RECT::default();
+                GetWindowRect(black, &mut rect).unwrap();
+                Some(([rect.left - m.left, rect.top - m.top, rect.right - rect.left, rect.bottom - rect.top], IsWindowVisible(black).as_bool()))
+            };
+            let asked_to_fit = || {
+                let mut msg = MSG::default();
+                PeekMessageW(&mut msg, Some(hwnd), WM_APP_FIT, WM_APP_FIT, PM_REMOVE).as_bool()
+            };
+            let h = hwnd.0 as usize;
+            let fitted = || WINDOWED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|w| (w.fitted, w.topmost));
+            let (size, oversized) = (shown_swap_size(), OVERSIZED_SWAPCHAIN.swap(false, Ordering::Relaxed));
+            // It covers its monitor, showing a picture of its shape.
+            SetWindowPos(hwnd, None, m.left, m.top, mw as i32, mh as i32, SWP_NOZORDER | SWP_NOACTIVATE).unwrap();
+            set_windowed(Some(Windowed { hwnd: h, monitor: on.0 as isize, ..a_window_before() }));
+            set_shown_swap_size(mw, mh);
+            send(h, WM_APP_FIT, 0);
+            let mut seen = vec![(place(), fitted())];
+            let mut blacks = Vec::new();
+            // Half as wide, then half as high.
+            for picture in [(mw / 2, mh), (mw, mh / 2), (mw, mh)] {
+                set_shown_swap_size(picture.0, picture.1);
+                send(h, WM_APP_FIT, 0);
+                seen.push((place(), fitted()));
+                blacks.push(black());
+            }
+            while asked_to_fit() {}
+            // What asks for it: not a new size, but a new display and coming back from being minimized.
+            let asks = [(WM_SIZE, SIZE_RESTORED), (WM_DISPLAYCHANGE, 0), (WM_SIZE, SIZE_MINIMIZED), (WM_SIZE, SIZE_RESTORED), (WM_WINDOWPOSCHANGED, 0)]
+                .map(|(message, wparam)| {
+                    send(h, message, wparam as usize);
+                    asked_to_fit()
+                });
+            // On another monitor than the one it was put on.
+            set_windowed(Some(Windowed { hwnd: h, monitor: 0, ..a_window_before() }));
+            send(h, WM_WINDOWPOSCHANGED, 0);
+            let moved = asked_to_fit();
+            // In its frame nothing is asked for.
+            set_windowed(None);
+            send(h, WM_DISPLAYCHANGE, 0);
+            let framed = asked_to_fit();
+            // The switch comes while it is minimized: it looks for its place when it comes back.
+            let mode = DISPLAY_MODE_STATE.load(Ordering::Relaxed);
+            set_shown_swap_size(mw / 2, mh);
+            SetWindowLongPtrW(hwnd, GWL_STYLE, GetWindowLongPtrW(hwnd, GWL_STYLE) | WS_MINIMIZE.0 as isize);
+            let minimized = IsIconic(hwnd).as_bool();
+            send(h, WM_APP_BORDERLESS, 0);
+            while asked_to_fit() {}
+            let switched = (fitted(), black());
+            send(h, WM_SIZE, SIZE_RESTORED as usize);
+            let restored = asked_to_fit();
+            set_windowed(None);
+            DISPLAY_MODE_STATE.store(mode, Ordering::Relaxed);
+            send(h, WM_DESTROY, 0);
+            let left = black();
+            set_shown_swap_size(size[0], size[1]);
+            OVERSIZED_SWAPCHAIN.store(oversized, Ordering::Relaxed);
+            DestroyWindow(hwnd).unwrap();
+            let (w, h) = (mw as i32, mh as i32);
+            let whole = [0, 0, w, h];
+            assert_eq!(seen[0], (whole, Some((false, false))));
+            assert_eq!(seen[1], ([(w - w / 2) / 2, 0, w / 2, h], Some((true, true))));
+            assert_eq!(seen[2], ([0, (h - h / 2) / 2, w, h / 2], Some((true, true))));
+            assert_eq!(seen[3], (whole, Some((false, false))));
+            // The black covers the whole monitor behind each; the window is hidden, so the black is.
+            assert_eq!(blacks, [Some((whole, false)); 3]);
+            assert_eq!((minimized, switched, restored), (true, (Some((true, true)), Some((whole, false))), true));
+            assert_eq!(left, None);
+            assert_eq!(asks, [false, true, false, true, false]);
+            assert!(moved);
+            assert!(!framed);
+        });
     }
 
     /// The callback gets the mode the window ended in: borderless after a
@@ -26523,6 +26826,17 @@ mod borderless_tests {
         assert!(short(false, true, false));
         assert!(!short(false, false, false));
         assert!(!short(true, true, false));
+    }
+
+    /// A window that covers a monitor of the picture's shape is never touched
+    /// by what changes around it; only one that was fitted goes back.
+    #[test]
+    fn a_window_that_covers_its_monitor_is_left_alone() {
+        use super::{Again, again};
+        assert_eq!(again(false, false), Again::Stay);
+        assert_eq!(again(false, true), Again::Fit);
+        assert_eq!(again(true, true), Again::Fit);
+        assert_eq!(again(true, false), Again::Cover);
     }
 
     #[test]

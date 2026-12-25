@@ -17,10 +17,10 @@
 | Fix a launch, graphics or performance problem | [Troubleshooting](TROUBLESHOOTING.md) |
 | See the launcher | [Gallery](GALLERY.md) |
 
-## Version 2.2.1
+## Version 2.3.0
 
-- [Everything that is new and what is not confirmed](v2.2.1/release/notes.md) · [Español](v2.2.1/release/notas.md)
-- The guide that comes with the download: [README.txt](v2.2.1/release/README.txt) · [LEEME.txt](v2.2.1/release/LEEME.txt)
+- [Everything that is new and what is not confirmed](v2.3.0/release/notes.md) · [Español](v2.3.0/release/notas.md)
+- The guide that comes with the download: [README.txt](v2.3.0/release/README.txt) · [LEEME.txt](v2.3.0/release/LEEME.txt)
 - [Changelog](../CHANGELOG.md) — changes and known issues of every version.
 
 ## Compare and test

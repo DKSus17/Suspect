@@ -113,6 +113,10 @@ pub fn checks(f: &Facts) -> Vec<Check> {
     if let Some(c) = f.pc.card.as_ref().filter(|c| c.budget_mb > 0 && c.budget_mb * 100 < c.vram_mb * 75) {
         say("vram_taken", "warn", c.budget_mb.to_string());
     }
+    // A processor that fails by itself looks like a fault of the game. Never more than a warning.
+    if crate::gpu::old_microcode(f.pc) {
+        out.push(Check { code: "microcode", level: "warn", value: format!("0x{:X}", f.pc.microcode), of: format!("0x{:X}", crate::gpu::MICROCODE_FIXED) });
+    }
     // Never more than a warning: a page file that Windows manages grows, and what is free changes until the start.
     if short {
         out.push(Check { code: "commit", level: "warn", value: (f.pc.commit_free_mb / 1024).to_string(), of: (GAME_COMMIT_MB / 1024).to_string() });
@@ -193,6 +197,21 @@ mod tests {
         p.free_ram_mb = 2000;
         let f = Facts { pc: &p, running: "", game_dir: "", engine: None, prepared: Some(false), free_disk_gb: None, nvidia_missing: 0, driver_profile: None, menu: "" };
         assert_eq!((level(&f, "vram_taken"), level(&f, "ram")), (Some("warn"), Some("warn")));
+    }
+
+    #[test]
+    fn should_warn_about_an_intel_processor_that_needs_its_bios_update_and_stop_nothing() {
+        let said = |cpu: &str, microcode: u32| {
+            let p = Pc { cpu: cpu.into(), microcode, ..pc() };
+            let f = Facts { pc: &p, running: "", game_dir: "", engine: None, prepared: None, free_disk_gb: None, nvidia_missing: 0, driver_profile: None, menu: "" };
+            checks(&f).into_iter().find(|c| c.code == "microcode").map(|c| (c.level, c.value, c.of))
+        };
+        let core = "Intel(R) Core(TM) i7-14700K";
+        assert_eq!(said(core, 0x129), Some(("warn", "0x129".into(), "0x12B".into())));
+        assert_eq!(said(core, 0x2C), Some(("warn", "0x2C".into(), "0x12B".into())));
+        for (cpu, microcode) in [(core, 0x12B), (core, 0), ("AMD Ryzen 5 5600X 6-Core Processor", 0x129)] {
+            assert_eq!(said(cpu, microcode), None, "{cpu} {microcode:#x}");
+        }
     }
 
     /// Set against what the game was measured to take; and never a stop.

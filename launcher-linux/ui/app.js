@@ -388,7 +388,7 @@ function playButton() {
   const e = S.engine;
   const blocked = S.checks.some((c) => c.level === 'block');
   if (e.state === 'preparing') {
-    const pct = e.total ? (100 * e.done) / e.total : 0;
+    const pct = e.percent ?? (e.total ? (100 * e.done) / e.total : 0);
     return [h('button', { class: 'play', disabled: true }, h('i', { class: 'fill', style: `width:${pct}%` }), h('span', null, say('preparing'))),
       h('div', { class: 'progress' },
         h('div', { class: 'spread note num' }, h('span', null, `${say(`stage_${e.stage || ''}`)}${e.total ? `: ${num(e.done)} / ${num(e.total)}` : e.done ? `: ${num(e.done)}` : ''}`), h('span', null, eta(e.eta_s))),

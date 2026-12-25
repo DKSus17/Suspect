@@ -164,9 +164,9 @@ pub fn keeps_shaders(r: &Release, cache: &Path) -> Option<bool> {
     (hex64(&r.shaders) && !made.is_empty()).then(|| made.iter().any(|word| word.eq_ignore_ascii_case(&r.shaders)))
 }
 
-/// A SHA-256 that the engine unpacked in `dir` says of itself; "" when it does not.
-fn said(dir: &Path, word: &str) -> String {
-    let info: Option<serde_json::Value> = std::fs::read(dir.join("build-info.json")).ok().and_then(|b| serde_json::from_slice(b.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&b)).ok());
+/// A SHA-256 that an engine says of itself in its `build-info.json`; "" when it does not.
+fn said(info: &[u8], word: &str) -> String {
+    let info: Option<serde_json::Value> = serde_json::from_slice(info.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(info)).ok();
     info.as_ref().and_then(|v| v.get(word)?.as_str()).filter(|s| hex64(s)).unwrap_or_default().to_ascii_lowercase()
 }
 
@@ -298,6 +298,41 @@ pub async fn fetch(home: &Home, channel: &str) -> Result<Manifest, String> {
     Ok(m)
 }
 
+/// How long a file that another program holds is waited for.
+pub(crate) const HELD_MOST: std::time::Duration = std::time::Duration::from_secs(8);
+
+/// `act` again while another program (an antivirus that looks at what was just written, a sync program) holds the file:
+/// Windows' errors 5, 32 and 33 only, until `end`. Any other error, and the last of those, is given back as it is.
+pub(crate) fn while_held<T>(end: std::time::Instant, mut act: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    let mut wait = std::time::Duration::from_millis(25);
+    loop {
+        match act() {
+            Err(e) if matches!(e.raw_os_error(), Some(5 | 32 | 33)) => {
+                let left = end.saturating_duration_since(std::time::Instant::now());
+                if left.is_zero() {
+                    return Err(e);
+                }
+                std::thread::sleep(wait.min(left));
+                wait = (wait * 2).min(std::time::Duration::from_millis(400));
+            }
+            other => return other,
+        }
+    }
+}
+
+/// [`while_held`] for [`HELD_MOST`] from now. Blocking.
+pub(crate) fn patiently<T>(act: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    while_held(std::time::Instant::now() + HELD_MOST, act)
+}
+
+/// Takes away what an earlier try left in `part`: nothing of it may end up among the files of this one.
+fn clear(part: &Path) -> Result<(), String> {
+    match patiently(|| std::fs::remove_dir_all(part)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+        _ => Ok(()),
+    }
+}
+
 static CANCEL: AtomicBool = AtomicBool::new(false);
 
 pub fn cancel() {
@@ -416,7 +451,9 @@ async fn download_blob(home: &Home, r: &Release, say: &(dyn Fn(u64, u64) + Sync)
                 let _ = std::fs::remove_file(&part);
                 return Err("download_wrong".into());
             }
-            std::fs::rename(&part, &done).map_err(|e| e.to_string())?;
+            // The whole download stays in `part` when this fails: the next try only checks it again.
+            let (from, to) = (part.clone(), done.clone());
+            tokio::task::spawn_blocking(move || patiently(|| std::fs::rename(&from, &to))).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
             return Ok(done);
         }
     }
@@ -424,7 +461,9 @@ async fn download_blob(home: &Home, r: &Release, say: &(dyn Fn(u64, u64) + Sync)
 }
 
 /// Unpacks an engine ZIP into `versions\<tag>`: complete and checked beside it first, never over
-/// a version that is there. `exe_sha256`: the signed one ("" for a local build).
+/// a version that is there. `exe_sha256`: the signed one ("" for a local build). What was unpacked goes only when it is
+/// not right: when another program holds it up (its note, its last step) it stays for the next try, which takes it if it
+/// is the ZIP's, file by file.
 pub fn install_engine(home: &Home, zip: &Path, tag: &str, version: &str, exe_sha256: &str, source: &str) -> Result<Installed, String> {
     if !engine::tag_ok(tag) {
         return Err("tag".into());
@@ -433,23 +472,82 @@ pub fn install_engine(home: &Home, zip: &Path, tag: &str, version: &str, exe_sha
     if dir.exists() {
         return Err("version_there".into());
     }
-    let part = home.versions().join(format!("{tag}.unpacking"));
-    let _ = std::fs::remove_dir_all(&part);
-    std::fs::create_dir_all(&part).map_err(|e| e.to_string())?;
+    let part = home.versions().join(format!("{tag}{}", engine::UNPACKING));
+    let mut wrong = false;
     let done = (|| {
-        unpack(zip, &part)?;
-        finish_install(&part, tag, version, exe_sha256, source)
-    })();
-    match done.and_then(|i| std::fs::rename(&part, &dir).map(|()| i).map_err(|e| e.to_string())) {
-        Ok(mut i) => {
-            i.missing = engine::missing(&dir);
-            Ok(i)
+        if !unpacked(zip, &part).map_err(|e| e.to_string())? {
+            clear(&part)?;
+            std::fs::create_dir_all(&part).map_err(|e| e.to_string())?;
+            unpack(zip, &part).inspect_err(|_| wrong = true)?;
         }
-        Err(e) => {
-            let _ = std::fs::remove_dir_all(&part);
-            Err(e)
+        finish_install(&part, tag, version, exe_sha256, source).inspect_err(|e| wrong = matches!(e.as_str(), "not_engine" | "download_wrong"))
+    })();
+    if wrong {
+        let _ = std::fs::remove_dir_all(&part);
+    }
+    let mut i = done?;
+    patiently(|| std::fs::rename(&part, &dir)).map_err(|e| e.to_string())?;
+    i.missing = engine::missing(&dir);
+    sweep(home, std::time::SystemTime::now());
+    Ok(i)
+}
+
+/// Takes away, as far as it can, what installs of other versions left unpacked and nobody came back for: the window does
+/// not show it. One touched in the last hour stays, for another launcher may be at it (`--cli add-engine` holds no lock).
+fn sweep(home: &Home, now: std::time::SystemTime) {
+    let old = |m: std::fs::Metadata| m.is_dir() && m.modified().is_ok_and(|at| now.duration_since(at).is_ok_and(|d| d.as_secs() > 3600));
+    for e in std::fs::read_dir(home.versions()).into_iter().flatten().flatten() {
+        if e.file_name().to_string_lossy().ends_with(engine::UNPACKING) && std::fs::symlink_metadata(e.path()).is_ok_and(old) {
+            let _ = std::fs::remove_dir_all(e.path());
         }
     }
+}
+
+/// Whether `part` has every file of the ZIP as it is in it, and nothing else but the note of the install: what an
+/// earlier try unpacked and could not put in its place. An error: another program still holds a file, so it is not known.
+fn unpacked(zip: &Path, part: &Path) -> std::io::Result<bool> {
+    fn count(dir: &Path) -> Option<usize> {
+        let mut files = 0;
+        for e in std::fs::read_dir(dir).ok()? {
+            let e = e.ok()?;
+            let kind = e.file_type().ok()?;
+            files += if kind.is_dir() { count(&e.path())? } else if kind.is_file() { 1 } else { return None };
+        }
+        Some(files)
+    }
+    if !std::fs::symlink_metadata(part).is_ok_and(|m| m.is_dir()) {
+        return Ok(false);
+    }
+    let mut held = None;
+    let mut open = |file: &Path| patiently(|| std::fs::File::open(file)).map_err(|e| held = Some(e).filter(|e| matches!(e.raw_os_error(), Some(32 | 33)))).ok();
+    let mut same = || -> Option<bool> {
+        let mut z = zip::ZipArchive::new(open(zip)?).ok()?;
+        let note = PathBuf::from(engine::NOTE);
+        let mut names = std::collections::BTreeSet::new();
+        for i in 0..z.len() {
+            let mut f = z.by_index(i).ok()?;
+            let name = f.enclosed_name().filter(|_| !f.is_symlink())?;
+            if f.is_dir() {
+                continue;
+            }
+            let file = part.join(&name);
+            // The same name twice, or the note's: not told apart here.
+            if name == note || !names.insert(name) || std::fs::symlink_metadata(&file).ok()?.len() != f.size() {
+                return Some(false);
+            }
+            // (open from here on, so that nobody shuts it before it is read)
+            let _open = open(&file)?;
+            let mut h = Sha256::new();
+            std::io::copy(&mut f, &mut h).ok()?;
+            if sha256_file(&file).ok()? != hex::encode(h.finalize()) {
+                return Some(false);
+            }
+        }
+        // The note may not have come to be written.
+        Some(count(part)? == names.len() + usize::from(part.join(note).is_file()))
+    };
+    let same = same() == Some(true);
+    held.map_or(Ok(same), Err)
 }
 
 fn finish_install(part: &Path, tag: &str, version: &str, exe_sha256: &str, source: &str) -> Result<Installed, String> {
@@ -457,16 +555,26 @@ fn finish_install(part: &Path, tag: &str, version: &str, exe_sha256: &str, sourc
     if !exe.is_file() {
         return Err("not_engine".into());
     }
+    // Each is held open while it is looked at: from then on no other program can shut it.
+    let open = |file: &Path| patiently(|| std::fs::File::open(file)).map_err(|e| e.to_string());
+    let _exe = open(&exe)?;
     let sha = sha256_file(&exe)?;
     if !exe_sha256.is_empty() && sha != exe_sha256.to_ascii_lowercase() {
         return Err("download_wrong".into());
     }
     // The one for Zen 5 is the one its package names, or it is not played.
+    let info = match patiently(|| std::fs::read(part.join("build-info.json"))) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
+        info => info.unwrap_or_default(),
+    };
     let zen5 = part.join(ENGINE_ZEN5);
-    if zen5.is_file() && sha256_file(&zen5)? != said(part, "znver5_sha256") {
-        return Err("download_wrong".into());
+    if zen5.is_file() {
+        let _zen5 = open(&zen5)?;
+        if sha256_file(&zen5)? != said(&info, "znver5_sha256") {
+            return Err("download_wrong".into());
+        }
     }
-    let i = Installed { tag: tag.into(), version: version.into(), source: source.into(), exe_sha256: sha, installed: home::now(), settings: dialect::read_from(&exe).into(), shaders: said(part, "shaders"), missing: Vec::new() };
+    let i = Installed { tag: tag.into(), version: version.into(), source: source.into(), exe_sha256: sha, installed: home::now(), settings: dialect::read_from(&exe).into(), shaders: said(&info, "shaders"), missing: Vec::new() };
     engine::note_installed(part, &i)?;
     Ok(i)
 }
@@ -512,12 +620,14 @@ pub fn install_build(home: &Home, from: &Path, source: &str) -> Result<Installed
     if dir.exists() {
         return Err("version_there".into());
     }
-    let part = home.versions().join(format!("{tag}.unpacking"));
-    let _ = std::fs::remove_dir_all(&part);
+    let part = home.versions().join(format!("{tag}{}", engine::UNPACKING));
+    clear(&part)?;
     let done = copy_tree(from, &part).and_then(|()| finish_install(&part, &tag, &version, &sha, source));
-    match done.and_then(|i| std::fs::rename(&part, &dir).map(|()| i).map_err(|e| e.to_string())) {
+    // (when this fails only the copy goes: the player's own folder is as it was)
+    match done.and_then(|i| patiently(|| std::fs::rename(&part, &dir)).map(|()| i).map_err(|e| e.to_string())) {
         Ok(mut i) => {
             i.missing = engine::missing(&dir);
+            sweep(home, std::time::SystemTime::now());
             Ok(i)
         }
         Err(e) => {
@@ -870,6 +980,170 @@ mod tests {
         assert_eq!(std::fs::read_dir(s.0.versions()).unwrap().count(), 1, "nothing half made is left");
         remove_engine(&s.0, "v1.0.0").unwrap();
         assert!(remove_engine(&s.0, r"..\data").is_err());
+    }
+
+    /// As an antivirus or a sync program does: the file open, and nobody else let near it.
+    fn hold(file: &Path) -> std::fs::File {
+        use std::os::windows::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new().read(true).share_mode(0).open(file).unwrap()
+    }
+
+    #[test]
+    fn a_file_held_for_a_moment_is_waited_for() {
+        use std::time::{Duration, Instant};
+        let s = Scratch::new("update-held");
+        let (from, to) = (s.0.root.join("a"), s.0.root.join("b"));
+        std::fs::write(&from, "x").unwrap();
+        let (held, start) = (hold(&from), Instant::now());
+        let other = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(1600));
+            drop(held);
+        });
+        patiently(|| std::fs::rename(&from, &to)).unwrap();
+        assert!(start.elapsed() >= Duration::from_millis(1500) && start.elapsed() < HELD_MOST, "{:?}", start.elapsed());
+        other.join().unwrap();
+        // Held all along: Windows' own error once the time is over, and the file is where it was.
+        let (held, start) = (hold(&to), Instant::now());
+        let e = while_held(start + Duration::from_millis(300), || std::fs::rename(&to, &from)).unwrap_err();
+        assert!(e.raw_os_error() == Some(32) && start.elapsed() >= Duration::from_millis(300) && start.elapsed() < Duration::from_secs(3), "{e} {:?}", start.elapsed());
+        drop(held);
+        assert!(to.is_file() && !from.exists());
+        // Any other error is no reason to wait.
+        let start = Instant::now();
+        assert_eq!(patiently(|| std::fs::rename(&from, &to)).unwrap_err().kind(), std::io::ErrorKind::NotFound);
+        let mut tries = 0;
+        assert!(patiently(|| -> std::io::Result<()> { tries += 1; Err(std::io::Error::from_raw_os_error(112)) }).is_err());
+        assert!(tries == 1 && start.elapsed() < Duration::from_secs(1), "a full disk is said at once");
+        for code in [5, 32, 33] {
+            let mut tries = 0;
+            patiently(|| { tries += 1; if tries < 3 { Err(std::io::Error::from_raw_os_error(code)) } else { Ok(()) } }).unwrap();
+            assert_eq!(tries, 3, "{code}");
+        }
+    }
+
+    #[test]
+    fn an_install_waits_for_a_held_file_and_what_was_unpacked_is_not_lost() {
+        use std::time::Duration;
+        let s = Scratch::new("update-kept");
+        let zip = s.0.root.join("e.zip");
+        let sha = hex::encode(Sha256::digest(b"program"));
+        package(&zip, &[(ENGINE_EXE, b"program"), ("D3D12/D3D12Core.dll", b"core"), ("SDL3.dll", b"sdl")]);
+        let install = |tag: &str| install_engine(&s.0, &zip, tag, "1.0.0", &sha, "signed");
+        install("v0.9.0").unwrap();
+        // Unpacked by a try whose last step failed; a file of it is still held for a moment.
+        let part = s.0.versions().join("v1.0.0.unpacking");
+        let again = || {
+            let _ = std::fs::remove_dir_all(&part);
+            std::fs::create_dir_all(&part).unwrap();
+            unpack(&zip, &part).unwrap();
+            finish_install(&part, "v1.0.0", "1.0.0", &sha, "signed").unwrap();
+        };
+        again();
+        assert!(unpacked(&zip, &part).unwrap());
+        assert_eq!(engine::installed(&s.0).len(), 1, "not a version to play before it is in its place");
+        use std::os::windows::fs::OpenOptionsExt;
+        // (read by another, as a scanner does: it can be read here too, and its folder cannot be moved)
+        let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(part.join("D3D12").join("D3D12Core.dll")).unwrap();
+        let other = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(1200));
+            drop(held);
+        });
+        let made = std::fs::metadata(part.join("SDL3.dll")).unwrap().modified().unwrap();
+        install("v1.0.0").unwrap();
+        other.join().unwrap();
+        let dir = s.0.versions().join("v1.0.0");
+        assert_eq!(std::fs::metadata(dir.join("SDL3.dll")).unwrap().modified().unwrap(), made, "not unpacked again");
+        assert!(!part.exists() && engine::installed(&s.0).len() == 2);
+
+        // Held for as long as it is waited for: the error, what was unpacked, and the version before as it was.
+        remove_engine(&s.0, "v1.0.0").unwrap();
+        again();
+        let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(part.join("SDL3.dll")).unwrap();
+        assert!(install("v1.0.0").is_err());
+        assert!(!dir.exists() && unpacked(&zip, &part).unwrap());
+        assert_eq!(engine::installed(&s.0).iter().map(|i| i.tag.as_str()).collect::<Vec<_>>(), ["v0.9.0"]);
+        assert_eq!(std::fs::read(s.0.versions().join("v0.9.0").join(ENGINE_EXE)).unwrap(), b"program");
+        drop(held);
+        install("v1.0.0").unwrap();
+        remove_engine(&s.0, "v1.0.0").unwrap();
+
+        // Only the ZIP's own files are taken: one changed, added or missing and all is unpacked afresh.
+        for spoil in [
+            &(|| std::fs::write(part.join("SDL3.dll"), "bad").unwrap()) as &dyn Fn(),
+            &|| std::fs::write(part.join("D3D12").join("more.dll"), "x").unwrap(),
+            &|| std::fs::remove_file(part.join("SDL3.dll")).unwrap(),
+        ] {
+            again();
+            spoil();
+            assert!(!unpacked(&zip, &part).unwrap());
+            install("v1.0.0").unwrap();
+            assert!(std::fs::read(dir.join("SDL3.dll")).unwrap() == b"sdl" && !dir.join("D3D12").join("more.dll").exists());
+            remove_engine(&s.0, "v1.0.0").unwrap();
+        }
+        // And the signed SHA-256 counts as before.
+        again();
+        assert_eq!(install_engine(&s.0, &zip, "v1.0.0", "1.0.0", &"0".repeat(64), "signed").unwrap_err(), "download_wrong");
+        assert!(!part.exists() && !dir.exists());
+    }
+
+    /// The note is written last, just when a scanner looks at what is new.
+    #[test]
+    fn a_held_note_or_file_does_not_take_what_was_unpacked_with_it() {
+        use std::time::{Duration, Instant};
+        let s = Scratch::new("update-note");
+        let zip = s.0.root.join("e.zip");
+        let sha = hex::encode(Sha256::digest(b"program"));
+        package(&zip, &[(ENGINE_EXE, b"program"), ("build-info.json", b"{}"), ("SDL3.dll", b"sdl")]);
+        let install = || install_engine(&s.0, &zip, "v1.0.0", "1.0.0", &sha, "signed");
+        let (part, dir) = (s.0.versions().join("v1.0.0.unpacking"), s.0.versions().join("v1.0.0"));
+        std::fs::create_dir_all(&part).unwrap();
+        unpack(&zip, &part).unwrap();
+        assert!(unpacked(&zip, &part).unwrap(), "without a note yet");
+        let made = std::fs::metadata(part.join("SDL3.dll")).unwrap().modified().unwrap();
+        let there = || std::fs::metadata(part.join("SDL3.dll")).is_ok_and(|m| m.modified().unwrap() == made);
+        std::fs::write(part.join(engine::NOTE), "half").unwrap();
+        // The whole time: the error, and all of it stays. The program as much as the note.
+        for name in [engine::NOTE, ENGINE_EXE] {
+            let (held, start) = (hold(&part.join(name)), Instant::now());
+            let e = install().unwrap_err();
+            assert!(e.contains("32") && start.elapsed() < HELD_MOST + Duration::from_secs(4), "{name}: {e} {:?}", start.elapsed());
+            drop(held);
+            assert!(there() && !dir.exists(), "{name}");
+        }
+        // For a moment: waited for, and nothing is unpacked again.
+        let held = hold(&part.join(engine::NOTE));
+        let other = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(700));
+            drop(held);
+        });
+        install().unwrap();
+        other.join().unwrap();
+        assert_eq!(std::fs::metadata(dir.join("SDL3.dll")).unwrap().modified().unwrap(), made);
+        assert_eq!(engine::noted(&dir).exe_sha256, sha);
+    }
+
+    #[test]
+    fn what_another_version_left_unpacked_goes_after_an_install() {
+        use std::time::{Duration, SystemTime};
+        let s = Scratch::new("update-sweep");
+        let zip = s.0.root.join("e.zip");
+        package(&zip, &[(ENGINE_EXE, b"program")]);
+        let left = |tag: &str, ago: u64| {
+            use std::os::windows::fs::OpenOptionsExt;
+            let dir = s.0.versions().join(tag);
+            std::fs::create_dir_all(dir.join("D3D12")).unwrap();
+            std::fs::write(dir.join(ENGINE_EXE), "x").unwrap();
+            // (FILE_FLAG_BACKUP_SEMANTICS: a folder can be opened)
+            let open = std::fs::OpenOptions::new().write(true).custom_flags(0x0200_0000).open(&dir).unwrap();
+            open.set_modified(SystemTime::now() - Duration::from_secs(ago)).unwrap();
+            dir
+        };
+        let (old, recent, version) = (left("v0.9.0.unpacking", 7200), left("v0.9.1.unpacking", 60), left("v0.8.0", 7200));
+        assert!(install_engine(&s.0, &zip, "v1.0.0", "1.0.0", &"0".repeat(64), "signed").is_err());
+        assert!(old.exists(), "only after one that went well");
+        install_engine(&s.0, &zip, "v1.0.0", "1.0.0", "", "signed").unwrap();
+        assert!(!old.exists() && recent.exists() && version.join(ENGINE_EXE).is_file());
+        assert_eq!(engine::installed(&s.0).len(), 2);
     }
 
     #[test]

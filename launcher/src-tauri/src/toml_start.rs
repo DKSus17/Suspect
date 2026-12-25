@@ -443,6 +443,9 @@ struct Build {
     done: u64,
     total: u64,
     pid: u32,
+    /// The same in work, from an engine that says it: its longest pipelines are made first.
+    work_done: u64,
+    work_total: u64,
     /// Which step is counted, in a first start that goes in two.
     step: u8,
     /// Of the last word of a preparation alone: how many are not on the disk.
@@ -451,6 +454,13 @@ struct Build {
 
 fn build(file: &Path) -> Option<Build> {
     serde_json::from_slice(&std::fs::read(file).ok()?).ok()
+}
+
+impl Build {
+    /// What the bar and the time left go by: the work, or the count where the engine says no work.
+    fn part(&self) -> (u64, u64) {
+        if self.work_total > 0 && self.work_done <= self.work_total && self.done < self.total { (self.work_done, self.work_total) } else { (self.done, self.total) }
+    }
 }
 
 /// When the count of a phase began, for how long the rest of it takes at that pace.
@@ -473,7 +483,9 @@ fn said(b: &Build, pace: &mut Pace) -> Progress {
     let mut p = Progress { state: "preparing", stage: if b.phase == "prewarm" { "making" } else { "" }, step: b.step, message: b.phase.clone(), ..Progress::default() };
     if b.total > 0 && b.done <= b.total {
         // A first start is not timed: its pace so far says little of the rest, and minutes are taken for a promise.
-        (p.done, p.total, p.eta_s) = (b.done, b.total, pace.left(&b.phase, b.done, b.total).filter(|_| b.step == 0));
+        let (done, total) = b.part();
+        (p.done, p.total, p.eta_s) = (b.done, b.total, pace.left(&b.phase, done, total).filter(|_| b.step == 0));
+        p.percent = Some(100.0 * done as f64 / total as f64);
     }
     p
 }
@@ -1110,6 +1122,16 @@ mod tests {
         let odd = said(&Build { phase: "prewarm".into(), done: 9, total: 3, ..Build::default() }, &mut pace);
         assert_eq!((odd.stage, odd.total), ("making", 0));
         // The first of two steps says which one it is, and no time.
+        // One heavy pipeline of 101 first: by the number the rest would take a thousand seconds.
+        let mut pace = Pace::default();
+        let first: Build = serde_json::from_str(r#"{"phase":"prewarm","done":0,"total":101,"work_done":0,"work_total":3800,"message":"","pid":1}"#).unwrap();
+        assert_eq!(said(&first, &mut pace).percent, Some(0.0));
+        pace.0.as_mut().unwrap().2 -= std::time::Duration::from_secs(10);
+        let p = said(&Build { done: 1, work_done: 3000, ..first.clone() }, &mut pace);
+        assert_eq!((p.done, p.total, p.percent.map(|p| p.round())), (1, 101, Some(79.0)));
+        assert!(p.eta_s.is_some_and(|s| s <= 3), "{:?}", p.eta_s);
+        assert_eq!(said(&Build { done: 101, work_done: 3700, ..first }, &mut pace).percent, Some(100.0), "all made is all of it");
+
         let paced = |step| {
             let mut pace = Pace(Some(("prewarm".into(), 100, std::time::Instant::now() - std::time::Duration::from_secs(10))));
             let p = said(&serde_json::from_str(&format!(r#"{{"phase":"prewarm","done":200,"total":1000,"message":"","pid":1{step}}}"#)).unwrap(), &mut pace);

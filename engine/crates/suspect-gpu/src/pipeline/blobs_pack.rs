@@ -390,6 +390,51 @@ mod tests {
         .unwrap();
     }
 
+    /// The packfile says that it is open from within the opening: what [`opening`] answers then.
+    struct Opened(std::sync::Mutex<Vec<bool>>);
+
+    impl tracing::Subscriber for &'static Opened {
+        fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+            true
+        }
+        fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+        fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+        fn event(&self, event: &tracing::Event<'_>) {
+            if event.metadata().fields().field("rebuilt").is_some() {
+                self.0.lock().unwrap().push(opening());
+            }
+        }
+        fn enter(&self, _: &tracing::span::Id) {}
+        fn exit(&self, _: &tracing::span::Id) {}
+    }
+
+    #[test]
+    fn a_packfile_read_whole_for_its_lost_index_is_seen_as_being_opened() {
+        // (Alone in its process: another test's thread can be the first to reach the event, with nobody listening.)
+        crate::cardmem::isolated_gpu_test(
+            concat!(module_path!(), "::a_packfile_read_whole_for_its_lost_index_is_seen_as_being_opened"),
+            None,
+            opens_a_packfile_with_no_index,
+        );
+    }
+
+    fn opens_a_packfile_with_no_index() {
+        let dir = TempDir::new("lost-index");
+        let store = Store::new_with_packfile(&dir.0, Scope::NativeWindows(Some(ID_A)), true);
+        assert!(store.pack.as_ref().unwrap().write(PSO_1, b"blob", false, Duration::ZERO, || false));
+        store.pack.as_ref().unwrap().flush_blocking();
+        let index = store.entries.as_deref().unwrap().join("blobs.index");
+        drop(store);
+        fs::remove_file(index).unwrap();
+        let opened: &'static Opened = Box::leak(Box::new(Opened(Default::default())));
+        let store = tracing::subscriber::with_default(opened, || Store::open(&dir.0, Scope::NativeWindows(Some(ID_A))));
+        assert!(store.on_disk(PSO_1), "read back from the data alone");
+        assert_eq!(*opened.0.lock().unwrap(), [true]);
+    }
+
     #[test]
     fn shard_sink_blobs_and_markers_merge_into_two_files() {
         let dir = TempDir::new("shard-sink");

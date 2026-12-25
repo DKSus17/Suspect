@@ -29,7 +29,7 @@ async function open(query) {
   }
   const run = (name, source = text(name)) => vm.runInContext(source, context, { filename: name });
   run('mock.js');
-  for (const name of ['i18n.js', 'options.js', 'locales.js', 'picture.js', 'settings.js', 'share.js', 'tools.js', 'prepare.js']) run(`../ui/${name}`);
+  for (const name of ['i18n.js', 'options.js', 'locales.js', 'picture.js', 'settings.js', 'share.js', 'import.js', 'tools.js', 'prepare.js']) run(`../ui/${name}`);
   // The window's own start needs its page; here each part is asked for by itself.
   run('../ui/app.js', `${text('../ui/app.js').split('\nstart().catch(')[0]}\nglobalThis.app = { S, PAGES, ORDER, TOML_ONLY, TEXT, OPTION_TEXT, WORD_TEXT, REASON_TEXT, pageOf, pageThere, go, draw, reload, prep, prepareEnded, countTo, playText, playButton, doPlay, initMusic, applyLanguage, errorText, loadView, placeOf, offered, modeSize, dlss5ByItself, dlss5Dropped };`);
   const missing = new Set();
@@ -38,7 +38,7 @@ async function open(query) {
   const { app } = context;
   app.S.musicInit = true;
   await app.reload();
-  return { ...app, app, missing, document, copied, words, locales: context.SUSPECT_LOCALES, calls: context.PREVIEW_CALLS, main: document.getElementById('main'), use: (lang) => { context.PREVIEW_LANG = lang; app.applyLanguage(lang); } };
+  return { ...app, app, missing, document, copied, words, locales: context.SUSPECT_LOCALES, calls: context.PREVIEW_CALLS, dialog: context.window.__TAURI__.dialog, main: document.getElementById('main'), use: (lang) => { context.PREVIEW_LANG = lang; app.applyLanguage(lang); } };
 }
 const drawn = (main) => main.querySelectorAll('[data-option]').map((el) => el.getAttribute('data-option'));
 
@@ -103,7 +103,7 @@ for (const [lang, texts] of Object.entries(later.locales)) {
 
 // The codes the program answers a failure with.
 const rust = '../src-tauri/src/';
-const sources = ['community.rs', 'community/kerosene.rs', 'community/packages.rs', 'mods.rs', 'old_keys.rs', 'settings.rs', 'settings/share.rs', 'toml_start.rs', 'toml_start/ready.rs', 'unlocker.rs', ...readdirSync(at(`${rust}tools`)).filter((f) => f.endsWith('.rs')).map((f) => `tools/${f}`)];
+const sources = ['community.rs', 'community/kerosene.rs', 'community/packages.rs', 'elsewhere.rs', 'elsewhere/reading.rs', 'mods.rs', 'old_keys.rs', 'settings.rs', 'settings/share.rs', 'toml_start.rs', 'toml_start/ready.rs', 'unlocker.rs', ...readdirSync(at(`${rust}tools`)).filter((f) => f.endsWith('.rs')).map((f) => `tools/${f}`)];
 // (with vehicles of Vehicle Workshop the page says why VISE stays, `mm_needed`)
 const inside = new Set(['no folder', 'encoding', 'no name', 'vise_cars']);
 for (const file of sources) {
@@ -115,7 +115,7 @@ for (const file of sources) {
 
 // ---- languages, and the engines of before ----
 
-for (const query of ['?later&menu&rich&updates&stable', '?later&files&card=50&nr&dlc&mfg', '?later&running', '?later&shaders=none', '?later&shaders=partly', '?menu&bad&stable', '?new', '?new&updates', '?mfggone&uw&nohags']) {
+for (const query of ['?later&menu&rich&updates&stable', '?later&files&card=50&nr&dlc&mfg', '?later&running', '?later&import&rich', '?later&shaders=none', '?later&shaders=partly', '?menu&bad&stable', '?new', '?new&updates', '?mfggone&uw&nohags']) {
   const w = await open(query);
   for (const lang of ['en', 'es', 'ar']) {
     w.use(lang);
@@ -133,6 +133,23 @@ for (const query of ['?later&menu&rich&updates&stable', '?later&files&card=50&nr
     assert.equal(drawn(w.main).length, 0);
     const old = w.main.textContent.includes(w.words.o_heat_haze[1]) || w.main.textContent.includes(w.words.o_heat_haze[0]) || w.main.querySelectorAll('.g-row').length > 0;
     assert.equal(old, !query.includes('new'), `${query}: the rows of the earlier engines only with one of them`);
+  }
+}
+{
+  // An Intel processor that needs its BIOS update: said before PLAY with both numbers in every language, and PLAY is as it was.
+  for (const lang of ['en', 'es', ...Object.keys(later.locales)]) {
+    const said = [];
+    for (const query of ['?later&microcode', '?later']) {
+      const w = await open(query);
+      w.use(lang);
+      await w.go('play');
+      const text = { en: w.words.c_microcode[0], es: w.words.c_microcode[1] }[lang] ?? w.locales[lang].c_microcode;
+      const line = w.main.querySelectorAll('li').find((li) => li.textContent === text.replace('{0}', '0x129').replace('{1}', '0x12B'));
+      assert.equal(line?.getAttribute('class'), query.includes('microcode') ? 'warn-c' : undefined, `${lang} ${query}`);
+      said.push([w.S.checks.some((c) => c.level === 'block'), [...w.main.querySelectorAll('button')].find((b) => /\bplay\b/.test(b.getAttribute('class') ?? ''))?.getAttribute('disabled') ?? null]);
+    }
+    assert.deepEqual(said[0], said[1], `${lang}: a warning, never a stop`);
+    assert.equal(said[0][0], false, lang);
   }
 }
 {
@@ -529,6 +546,10 @@ for (const [query, mfg, dlss5, file] of [
   const line = (e) => { w.S.engine = { state: 'preparing', stage: 'making', done: 10, total: 400, eta_s: null, ...e }; const box = w.document.createElement('div'); box.append(...w.playButton()); return box.querySelector('.note').textContent; };
   assert.equal(line({ step: 1 }), `${words.step_first[0]}: 10 / 400`);
   assert.equal(line({ step: 0 }), `${words.stage_making[0]}: 10 / 400`);
+  // The bar goes by the work where the engine says it, and the count stays the count.
+  const bar = (e) => { w.S.engine = { state: 'preparing', stage: 'making', done: 10, total: 400, eta_s: null, ...e }; const box = w.document.createElement('div'); box.append(...w.playButton()); return box.querySelector('.fill').getAttribute('style'); };
+  assert.equal(bar({ percent: 79 }), 'width:79%');
+  assert.equal(bar({ percent: null }), 'width:2.5%');
   for (const key of ['step_first', 'prepare_about', 'prepare_first', 'shaders_none', 'shaders_partly', 'play_first', 'play_build', 'prepare_running']) {
     for (const t of [...words[key], ...Object.values(w.locales).map((l) => l[key])]) assert.ok(!/\d+\s*(min|мин|dakik|دق|分|h\b|hour|hora)/i.test(t), `${key} promises no time: ${t}`);
   }
@@ -683,6 +704,193 @@ for (const query of ['?later&rich', '?later&running', '?later&noclipboard']) {
   await press('share_copy').fire('click');
   await w.main.querySelectorAll('button').find((b) => b.textContent === w.words.apply[0]).fire('click');
   assert.equal(panel().querySelector('pre'), null);
+}
+
+// ---- the settings of another launcher ----
+
+const soon = (ms) => new Promise((done) => setTimeout(done, ms));
+for (const query of ['?later&import', '?later&import&rich', '?later&import=keys', '?later&import=changed', '?later&import&running', '?later']) {
+  const w = await open(query);
+  w.use('en');
+  const said = (name) => [...w.calls].filter((c) => c[0] === name).map((c) => JSON.parse(JSON.stringify(c[1] ?? null)));
+  const toasts = () => w.document.getElementById('toasts').textContent;
+  const on = (key) => w.main.querySelectorAll('button').find((b) => b.getAttribute('data-focus') === key);
+
+  // Offered on the first page, and never again once it is refused.
+  await w.go('play');
+  await soon();
+  assert.equal(!!on('import-later'), query.includes('import'), query);
+  assert.deepEqual(said('import_find'), [{ asked: false }]);
+  if (query.includes('import')) {
+    assert.ok(w.main.textContent.includes(w.words.import_offer[0].replace('{0}', 'VODKA, larp-more-better')), 'the ones that can be read');
+    await on('import-later').fire('click');
+    assert.equal(said('save_config').at(-1).config.import_seen, true);
+    assert.ok(!on('import-later'));
+    await w.go('play');
+    await soon();
+    assert.ok(!on('import-later') && said('import_find').length === 1, 'and nothing is read for it');
+  }
+  assert.deepEqual([said('import_look'), said('import_use')], [[], []], 'nothing by itself');
+
+  await w.go('settings');
+  const panel = () => w.main.querySelectorAll('section.panel').find((s) => s.querySelector('h2')?.textContent === w.words.import_title[0]);
+  const tick = (key) => panel().querySelectorAll('input').find((i) => i.getAttribute('data-focus') === `import-${key}`);
+  const button = (key) => panel().querySelectorAll('button').find((b) => b.getAttribute('data-focus') === key);
+  const turn = (key, checked) => { const el = tick(key); el.checked = checked; return el.fire('change'); };
+  assert.equal(panel().textContent.includes(w.words.import_none[0]), !query.includes('import'));
+  if (!query.includes('import')) {
+    // Chosen by hand: a folder without settings, a file, and nothing.
+    const dialogs = [];
+    const picked = [null, 'bad', 'mine.toml'];
+    w.dialog.open = async (what) => { dialogs.push(what); return picked.shift(); };
+    await button('import-folder').fire('click');
+    assert.equal(said('import_look').length, 0);
+    await button('import-folder').fire('click');
+    assert.ok(toasts().includes(w.words.e_import_unknown[0]) && !tick('picture'));
+    await button('import-file').fire('click');
+    assert.ok(tick('picture') && dialogs[1].directory && dialogs[2].filters[0].extensions.includes('toml'));
+    continue;
+  }
+  assert.ok(panel().textContent.includes('larp-more-better 0.8.1') && panel().textContent.includes(w.words.e_import_broken[0]) && button('import-B').disabled);
+  await button('import-V').fire('click');
+  assert.deepEqual(said('import_look'), [{ path: 'V', ask: { picture: true, controls: true, game: false, pad: null } }], 'the folder of the game stays where there is one');
+  const list = () => panel().querySelectorAll('ul.o-diff')[0].querySelectorAll('li').map((l) => l.textContent);
+  assert.equal(list().length, 3);
+  assert.equal(list()[2], `${w.words['n_controls.sensitivity'][0]}: Default → 1.5`);
+  assert.ok(panel().textContent.includes('perf_alerts: always') && !/undefined|\{\d\}|controls\.[a-z]/.test(panel().textContent), panel().textContent);
+  if (query.includes('rich')) for (const n of ['newer', 'lines', 'options_broken', 'data_elsewhere', 'keys_elsewhere', 'file_broken']) assert.ok(panel().textContent.includes(w.words[`import_n_${n}`][0]), n);
+
+  // The game's control setting has to be said for keys that went by it.
+  const say = async (key) => {
+    await panel().querySelectorAll('button').find((b) => b.textContent === w.words[key][0]).fire('click');
+    await new Promise((done) => setTimeout(done));
+  };
+  const keys = query.includes('=keys');
+  assert.equal(!!button('import-apply').disabled, keys || query.includes('running'));
+  if (keys) {
+    await say('keys_old_classic');
+    assert.equal(said('import_look').at(-1).ask.pad, 'classic');
+    assert.ok(!button('import-apply').disabled);
+  }
+  const parts = () => panel().querySelectorAll('details').map((d) => [d.querySelector('summary').textContent, d.querySelectorAll('li').map((l) => l.textContent)]);
+  const byKey = parts().find(([name]) => name === w.words.import_keys[0].replace('{0}', '7'))[1];
+  assert.deepEqual([byKey.length, ...byKey.slice(0, 3)], [7, 'Jump (X): Space → J', `Another key for X: R → ${w.words.opt_no_key[0]}`, 'Headlights: H → Default'], 'each key can be seen');
+  // Each group can be left out, and the look is made again.
+  await turn('picture', false);
+  assert.equal(list().length, 1);
+  await turn('controls', false);
+  assert.ok(panel().textContent.includes(w.words.import_same[0]) && !button('import-apply'));
+  await turn('picture', true);
+  assert.ok(!panel().textContent.includes(w.words.import_game_undo[0]) && tick('game').parentNode.parentNode.textContent.includes('E:\\Games\\Example VI'), 'which folder it is');
+  await turn('game', true);
+  assert.ok(panel().textContent.includes(w.words.import_game_undo[0]));
+  assert.deepEqual(said('import_look').at(-1).ask, { picture: true, controls: false, game: true, pad: keys ? 'classic' : null });
+  assert.equal(said('import_use').length, 0);
+  if (query.includes('running')) { assert.ok(button('import-apply').disabled && panel().textContent.includes(w.words.opt_running[0])); continue; }
+
+  // Cancelled, nothing is asked for.
+  await button('import-close').fire('click');
+  assert.ok(!tick('picture') && said('import_use').length === 0);
+  assert.equal(w.document.activeElement, button('import-V'), 'the keyboard goes on from the one that was looked at');
+  await button('import-L').fire('click');
+  if (keys) await say('keys_old_default');
+  await turn('game', true);
+  await button('import-apply').fire('click');
+  assert.equal(said('import_use').length, 1);
+  assert.equal(said('import_use')[0].stamp, JSON.stringify(said('import_use')[0].ask), 'what was looked at');
+  if (query.includes('changed')) { assert.ok(toasts().includes(w.words.e_import_changed[0]) && tick('picture') && w.document.activeElement === button('import-apply')); continue; }
+  assert.ok(!tick('picture') && panel().textContent.includes(w.words.import_done[0].replace('{0}', 'larp-more-better 0.8.1')) && list().length === 3);
+  assert.equal(w.S.boot.config.game_dir, 'E:\\Games\\Example VI', 'the window knows the new folder');
+  assert.equal(w.S.boot.config.import_seen, true);
+  assert.ok(panel().textContent.includes(w.words.import_game_undo[0]), 'an undo does not reach the folder');
+  assert.ok(w.main.contains(w.document.activeElement) && w.document.activeElement.localName === 'button');
+  await panel().querySelectorAll('button').find((b) => b.textContent === w.words.opt_undo_do[0].replace('{0}', w.words.import_undo[0])).fire('click');
+  assert.equal(said('settings_undo').length, 1);
+  assert.ok(!panel().textContent.includes(w.words.import_done[0].replace('{0}', 'larp-more-better 0.8.1')), 'the result is of what was');
+}
+
+/** The settings page of a window where one of them is being looked at. */
+async function importing(query) {
+  const w = await open(query);
+  w.use('en');
+  await w.go('settings');
+  const box = () => w.document.getElementById('o-import');
+  const part = (key) => box().querySelectorAll('button, input').find((el) => el.getAttribute('data-focus') === key);
+  const turn = (key, checked) => { const el = part(`import-${key}`); el.checked = checked; return el.fire('change'); };
+  await part('import-L').fire('click');
+  return { ...w, box, part, turn, used: () => [...w.calls].filter((c) => c[0] === 'import_use').map((c) => JSON.parse(JSON.stringify(c[1]))) };
+}
+{
+  // The first page is there before anybody knows what the other launchers have, and the offer comes to it later.
+  const w = await open('?later&import=slow');
+  await w.go('play');
+  assert.ok(w.main.textContent.length > 40 && !w.main.querySelector('[data-focus=import-later]'));
+  await soon(60);
+  assert.ok(w.main.querySelector('[data-focus=import-later]'));
+  await w.draw();
+  assert.ok(w.main.querySelector('[data-focus=import-later]'), 'and stays when the page is drawn again');
+  assert.equal([...w.calls].filter((c) => c[0] === 'import_find').length, 1);
+}
+{
+  // Two switches, one after the other, before the first look comes back: the later one takes both into account.
+  const w = await importing('?later&import=slow');
+  const slow = w.turn('picture', false);
+  assert.ok(w.part('import-apply').disabled, 'what is on screen is not what would be done');
+  await w.part('import-apply').fire('click');
+  assert.equal(w.used().length, 0);
+  const quick = w.turn('game', true);
+  await Promise.all([slow, quick]);
+  assert.ok(!w.part('import-picture').checked && w.part('import-game').checked && !w.part('import-apply').disabled);
+  // An older look that comes back last says nothing any more.
+  const older = w.turn('controls', false);
+  await w.turn('picture', true);
+  await w.turn('controls', true);
+  await older;
+  assert.ok(w.part('import-picture').checked && w.part('import-controls').checked && w.box().textContent.includes('60'), w.box().textContent);
+  // Cancelled in the middle of a look, it does not come back.
+  const gone = w.turn('picture', false);
+  await w.part('import-close').fire('click');
+  await gone;
+  assert.ok(!w.part('import-picture'));
+  // Pressed twice, it is brought once.
+  await w.part('import-L').fire('click');
+  const apply = w.part('import-apply');
+  const both = [apply.fire('click'), apply.fire('click')];
+  assert.ok(w.part('import-V').disabled && w.part('import-picture').disabled, 'nothing else meanwhile');
+  await Promise.all(both);
+  assert.equal(w.used().length, 1);
+}
+{
+  // Every option that changes can be seen, also after the first forty.
+  const w = await importing('?later&import=many');
+  assert.equal(w.box().querySelectorAll('ul.o-diff').slice(0, 2).flatMap((l) => l.querySelectorAll('li')).length, 61);
+  assert.ok(w.box().querySelectorAll('summary').some((s) => s.textContent === w.words.opt_and_more[0].replace('{0}', '21')));
+}
+{
+  // Only the folder of the game: no copy is made and there is nothing to undo, and that is not said.
+  const w = await importing('?later&import');
+  await w.turn('picture', false);
+  await w.turn('controls', false);
+  await w.turn('game', true);
+  assert.ok(!w.box().textContent.includes(w.words.import_copy[0]) && w.box().textContent.includes(w.words.import_game_undo[0]));
+  const was = w.S.boot.config.game_dir;
+  await w.part('import-apply').fire('click');
+  assert.ok(was && w.box().textContent.includes(w.words.import_game_was[0].replace('{0}', was)), 'how to go back');
+  assert.ok(!w.part('undo') && w.document.activeElement === w.part('import-L'), w.box().textContent);
+}
+{
+  // One with nothing for here is listed and not offered. An older engine has no such page, and says why.
+  const w = await open('?later&import=empty');
+  await w.go('play');
+  await soon();
+  assert.ok(!w.main.querySelector('[data-focus=import-later]'));
+  const old = await open('?import');
+  old.use('en');
+  await old.go('settings');
+  assert.ok(old.main.textContent.includes(old.words.import_title[0]) && old.main.textContent.includes(old.words.import_engine[0]));
+  await old.main.querySelector('[data-focus=import-versions]').fire('click');
+  assert.equal(old.S.page, 'versions');
+  assert.deepEqual([...old.calls].filter((c) => c[0].startsWith('import_')), []);
 }
 
 // ---- what a picture mode does with the player's resolution ----

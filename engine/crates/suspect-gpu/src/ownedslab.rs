@@ -149,6 +149,20 @@ impl<H> ReuseSlabs<H> {
         drop(pools);
         drop(gone);
     }
+
+    /// Lets go of every empty heap now, unless another thread has the pools:
+    /// the bytes given back.
+    fn drain_empty(&self) -> u64 {
+        let mut gone = Vec::new();
+        let Ok(mut pools) = self.pools.try_lock() else { return 0 };
+        for pool in pools.iter_mut() {
+            gone.extend(pool.extract_if(.., |h| h.live_bytes == 0));
+        }
+        drop(pools);
+        let reclaimed = gone.iter().map(|h| h.size).sum();
+        drop(gone);
+        reclaimed
+    }
 }
 
 impl<H: Clone> ReuseSlabs<H> {
@@ -339,13 +353,33 @@ pub(crate) fn log_mode() {
     crate::perf_flags::owned_slab_budget();
 }
 
+/// The empty heaps given back at once, for a refused allocation.
+pub(crate) fn drain_empty() -> u64 {
+    if !crate::perf_flags::owned_slab() {
+        return 0;
+    }
+    REUSE_SLABS.drain_empty()
+}
+
+/// How long a heap is empty before it goes on a card short of memory, in
+/// milliseconds and frames: the next small buffer may need it again.
+const IDLE: (u64, u64) = (2_000, 60);
+
+/// The heaps empty for [`IDLE`] given back, for the trim of a card under
+/// pressure ([`sweep`] looks at none of 12 GB and more until past the target).
+pub(crate) fn sweep_idle() {
+    if crate::perf_flags::owned_slab() {
+        REUSE_SLABS.sweep(|stamp| crate::host::long_ago(stamp, IDLE.0, IDLE.1));
+    }
+}
+
 pub(crate) fn sweep() {
     if !crate::perf_flags::owned_slab() {
         return;
     }
     let Some(f) = crate::cardmem::figures().filter(|f| f.budget != 0) else { return };
     let (ms, frames) = if f.used > f.target() {
-        (2_000, 60)
+        IDLE
     } else if f.tight_budget() {
         (10_000, 300)
     } else {
@@ -446,6 +480,21 @@ mod tests {
         assert!(may_grow(ALIGN, SLACK, 0, 2 * ALIGN));
         assert!(!may_grow(ALIGN, SLACK, 0, 2 * ALIGN + 1));
         assert!(may_grow(u64::MAX, u64::MAX, u64::MAX, 1));
+    }
+
+    #[test]
+    fn drain_empty_releases_only_empty_heaps_and_reports_reclaimed_bytes() {
+        let slabs = reusable(|| false);
+        let live = slot(slabs, PoolKind::Owned, ALIGN);
+        let idle = slot(slabs, PoolKind::Uploaded, ALIGN);
+        drop(idle);
+        assert_eq!(slabs.counts.kept.load(Relaxed), 8 * ALIGN);
+        assert_eq!(slabs.drain_empty(), 4 * ALIGN);
+        assert_eq!(slabs.counts.kept.load(Relaxed), 4 * ALIGN);
+        assert_eq!(slabs.drain_empty(), 0);
+        drop(live);
+        assert_eq!(slabs.drain_empty(), 4 * ALIGN);
+        assert_eq!(slabs.counts.reserved.load(Relaxed), 0);
     }
 
     #[test]

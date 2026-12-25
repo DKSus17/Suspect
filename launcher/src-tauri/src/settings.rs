@@ -9,6 +9,7 @@
 
 use crate::gpu::Pc;
 use crate::home::{self, Home};
+use crate::tools::snapshots::Difference;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -467,6 +468,11 @@ fn diff(a: &UnifiedDoc, b: &UnifiedDoc) -> Vec<Diff> {
     out
 }
 
+/// What the options say in `after` and did not in `before`, in their own words.
+pub(crate) fn told(before: &UnifiedDoc, after: &UnifiedDoc) -> Vec<Difference> {
+    diff(before, after).iter().filter_map(|d| d.words().map(|(now, then)| Difference { key: format!("{}.{}", d.section, d.key), now, then })).collect()
+}
+
 fn put(doc: &mut UnifiedDoc, section: &str, key: &str, v: Option<&UnifiedValue>) {
     match v {
         Some(v) => doc.set(section, key, v.clone()),
@@ -485,6 +491,38 @@ struct Undo {
     after: String,
 }
 
+/// The files a change writes, byte for byte as they are now (`None`: not there). One that cannot be read is left alone.
+pub(crate) struct Before(Vec<(PathBuf, Option<Vec<u8>>)>);
+
+impl Before {
+    pub(crate) fn of(home: &Home) -> Before {
+        let one = |path: PathBuf| match std::fs::read(&path) {
+            Ok(bytes) => Some((path, Some(bytes))),
+            Err(e) => (e.kind() == std::io::ErrorKind::NotFound).then_some((path, None)),
+        };
+        Before([path(home), undo_file(home), seen_file(home), own_keys_file(home)].into_iter().filter_map(one).collect())
+    }
+
+    /// Puts them back. One that could not be written is as it was already.
+    fn put_back(&self) -> Result<(), String> {
+        let mut done = Ok(());
+        for (path, bytes) in self.0.iter().filter(|(path, bytes)| std::fs::read(path).ok() != *bytes) {
+            let one = match bytes {
+                Some(bytes) => home::write_atomic(path, bytes),
+                None => std::fs::remove_file(path).map_err(|e| e.to_string()),
+            };
+            done = done.and(one);
+        }
+        done
+    }
+}
+
+/// Everything as `before` has it, when what goes with a change has failed.
+pub(crate) fn back_to(before: &Before) -> Result<(), String> {
+    let _one = held(&WRITE);
+    before.put_back()
+}
+
 /// Changes the file through `f`, keeps what it replaced for [`undo`] and leaves what F10 changed, and this
 /// window has not said yet, to be said.
 pub fn edit(home: &Home, what: &str, f: impl FnOnce(&mut UnifiedDoc) -> Result<(), String>) -> Result<(), String> {
@@ -501,11 +539,8 @@ pub fn edit(home: &Home, what: &str, f: impl FnOnce(&mut UnifiedDoc) -> Result<(
     if changed.is_empty() {
         return Ok(());
     }
+    let files = Before::of(home);
     keep_unreadable(home, &path);
-    // What an undo takes out was put there by the change before it, which kept those of the player.
-    if what != "undo" {
-        keep_own_keys(home, &before, &after)?;
-    }
     let mut seen = load(&seen_file(home)).ok().filter(|_| seen_file(home).is_file()).unwrap_or_else(|| before.clone());
     let (mut old, mut new) = (UnifiedDoc::new(), UnifiedDoc::new());
     for d in &changed {
@@ -513,10 +548,19 @@ pub fn edit(home: &Home, what: &str, f: impl FnOnce(&mut UnifiedDoc) -> Result<(
         put(&mut old, &d.section, &d.key, d.before.as_ref());
         put(&mut new, &d.section, &d.key, d.after.as_ref());
     }
-    save(&path, &after)?;
     let undo = Undo { what: what.into(), at: home::now(), keys: changed.into_iter().map(|d| (d.section, d.key)).collect(), before: old.to_toml(), after: new.to_toml() };
-    home::write_atomic(&undo_file(home), serde_json::to_string_pretty(&undo).map_err(|e| e.to_string())?.as_bytes())?;
-    home::write_atomic(&seen_file(home), seen.to_toml().as_bytes())
+    let undo = serde_json::to_string_pretty(&undo).map_err(|e| e.to_string())?;
+    let written = || {
+        // What an undo takes out was put there by the change before it, which kept those of the player.
+        if what != "undo" {
+            keep_own_keys(home, &before, &after)?;
+        }
+        save(&path, &after)?;
+        home::write_atomic(&undo_file(home), undo.as_bytes())?;
+        home::write_atomic(&seen_file(home), seen.to_toml().as_bytes())
+    };
+    // Without its undo a change that failed halfway could not be taken back.
+    written().inspect_err(|_| drop(files.put_back()))
 }
 
 /// Puts a whole file in place of the present one, byte for byte, as this window's own doing. There is no undo
@@ -695,37 +739,40 @@ pub fn change_on(home: &Home, changes: &[Change], vram_mb: u64) -> Result<(), St
             return apply(home, name, vram_mb);
         }
     }
-    edit(home, "change", |doc| {
-        let mut leaves_preset = false;
-        // A picture mode writes other options, and the ray tracing preset and FPS mode take fields out: what the
-        // same change says of those goes over them.
-        let turn = |c: &&Change| match find(&c.id) {
-            Some(def) if def.is_picture_mode() => 0,
-            Some(Def::Own(d)) if presets::GOVERNING.contains(&d.key) => 1,
-            _ => 2,
-        };
-        let mut ordered: Vec<&Change> = changes.iter().collect();
-        ordered.sort_by_key(turn);
-        for c in ordered {
-            let def = find(&c.id).ok_or_else(|| format!("settings_unknown:{}", c.id))?;
-            leaves_preset |= def.quality();
-            if c.id == PRESET && c.value.as_deref() == Some("custom") {
-                own_keys_back(home, doc);
-            }
-            match &c.value {
-                Some(text) => def.set(doc, text)?,
-                None => drop(doc.remove(def.section(), def.key())),
-            }
-            if c.id == PRESET && c.value.as_deref() != Some("custom") {
-                forget_keys(doc);
-            }
+    edit(home, "change", |doc| change_in(home, doc, changes))
+}
+
+/// [`change`] in the options themselves: nothing is written, so a preview shows what a change does.
+pub(crate) fn change_in(home: &Home, doc: &mut UnifiedDoc, changes: &[Change]) -> Result<(), String> {
+    let mut leaves_preset = false;
+    // A picture mode writes other options, and the ray tracing preset and FPS mode take fields out: what the
+    // same change says of those goes over them.
+    let turn = |c: &&Change| match find(&c.id) {
+        Some(def) if def.is_picture_mode() => 0,
+        Some(Def::Own(d)) if presets::GOVERNING.contains(&d.key) => 1,
+        _ => 2,
+    };
+    let mut ordered: Vec<&Change> = changes.iter().collect();
+    ordered.sort_by_key(turn);
+    for c in ordered {
+        let def = find(&c.id).ok_or_else(|| format!("settings_unknown:{}", c.id))?;
+        leaves_preset |= def.quality();
+        if c.id == PRESET && c.value.as_deref() == Some("custom") {
+            own_keys_back(home, doc);
         }
-        raw_reflections(doc, changes)?;
-        if leaves_preset && doc.get("meta", "profile").is_some() {
-            doc.set("meta", "profile", "custom");
+        match &c.value {
+            Some(text) => def.set(doc, text)?,
+            None => drop(doc.remove(def.section(), def.key())),
         }
-        Ok(())
-    })
+        if c.id == PRESET && c.value.as_deref() != Some("custom") {
+            forget_keys(doc);
+        }
+    }
+    raw_reflections(doc, changes)?;
+    if leaves_preset && doc.get("meta", "profile").is_some() {
+        doc.set("meta", "profile", "custom");
+    }
+    Ok(())
 }
 
 /// Raw reflections turned on bring what they need, as the engine's menu does: DLSS with Ray Reconstruction and
@@ -1497,6 +1544,28 @@ mod tests {
     }
     fn word_of(home: &Home) -> String {
         word(home, PRESET)
+    }
+
+    /// The second and the third file of a change cannot be written: the first is as it was.
+    #[test]
+    fn a_change_that_cannot_be_finished_leaves_every_file_as_it_was() {
+        for stuck in ["settings-undo.json", "settings-seen.toml"] {
+            let s = Scratch::new(&format!("half-{stuck}"));
+            std::fs::create_dir_all(s.0.data()).unwrap();
+            let ours = "# mine\n[graphics]\nupscaler = \"fsr\"\n";
+            std::fs::write(path(&s.0), ours).unwrap();
+            let place = [undo_file(&s.0), seen_file(&s.0)].into_iter().find(|p| p.ends_with(stuck)).unwrap();
+            std::fs::create_dir_all(place.join("in the way")).unwrap();
+            edit(&s.0, "import", |doc| {
+                doc.set("graphics", "upscaler", "xess");
+                doc.set("display", "vsync", UnifiedValue::Bool(true));
+                Ok(())
+            })
+            .unwrap_err();
+            assert_eq!(std::fs::read_to_string(path(&s.0)).unwrap(), ours, "{stuck}");
+            assert!(place.is_dir());
+            assert_eq!([undo_file(&s.0), seen_file(&s.0), own_keys_file(&s.0)].iter().filter(|p| p.is_file()).count(), 0, "nothing of it stays");
+        }
     }
 
     /// The engine writes the whole layout with any change of the controls, a sensitivity key among them: that is not the

@@ -107,7 +107,7 @@ use windows::Win32::Graphics::Direct3D12::{
     D3D12_RESOURCE_HEAP_TIER_2, D3D12_RESOURCE_STATE_COMMON,
     D3D12_TEXTURE_LAYOUT_ROW_MAJOR, D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE, D3D12_TILE_MAPPING_FLAG_NONE, D3D12_TILE_REGION_SIZE,
     D3D12_TILED_RESOURCE_COORDINATE, D3D12_TILED_RESOURCES_TIER_2, D3D12_TILED_RESOURCES_TIER_3, ID3D12CommandAllocator,
-    ID3D12CommandQueue, ID3D12Device, ID3D12Fence, ID3D12GraphicsCommandList, ID3D12Heap, ID3D12Resource,
+    ID3D12CommandQueue, ID3D12Device, ID3D12Fence, ID3D12GraphicsCommandList, ID3D12Heap, ID3D12Object, ID3D12Resource,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT_R8G8B8A8_TYPELESS, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
@@ -242,6 +242,9 @@ struct State {
     /// Reservations not tried again during this placement, either by policy
     /// or because heap creation failed.
     refused: Vec<RefusedRange>,
+    /// The members' textures made with memory of their own, by placement
+    /// ([`made_own`]).
+    own: Vec<(u64, HeapLifetime)>,
 }
 // SAFETY: D3D12 objects are free-threaded.
 unsafe impl Send for State {}
@@ -292,6 +295,19 @@ impl State {
         self.layouts.iter().map(|l| l.heap_bytes).sum::<u64>()
             + self.replaced.iter().map(|r| r.heap_bytes).sum::<u64>()
             + self.lingering.iter().flat_map(|l| &l.heaps).filter(|h| h.alive()).map(|h| h.bytes).sum::<u64>()
+    }
+
+    /// The bytes of textures of placements before `placement`, with memory of
+    /// their own, that the host has not destroyed.
+    fn replaced_own(&self, placement: u64) -> u64 {
+        self.own.iter().filter(|(of, texture)| *of < placement && texture.alive()).map(|(_, texture)| texture.bytes).sum()
+    }
+
+    fn note_own(&mut self, placement: u64, texture: HeapLifetime) {
+        if self.own.len() == self.own.capacity() {
+            self.own.retain(|(_, texture)| texture.alive());
+        }
+        self.own.push((placement, texture));
     }
 
     /// The layouts of placements before `placement`, and of reservations
@@ -686,6 +702,28 @@ pub(crate) fn buffer(address: usize, size: u64) -> Option<(ID3D12Heap, u64)> {
     found
 }
 
+/// The host copy `texture` of a member was made with memory of its own. The
+/// next placement tells by it what is still there of this one
+/// ([`State::replaced_own`]), which only raw reflections ask.
+pub(crate) fn made_own(host: &crate::host::Host, texture: &ID3D12Resource) {
+    if !crate::rrraw::armed() || !crate::cardmem::may_share_by_need() {
+        return;
+    }
+    // SAFETY: plain queries on live objects.
+    let bytes = unsafe { host.device.GetResourceAllocationInfo(0, &[texture.GetDesc()]) }.SizeInBytes;
+    if bytes == u64::MAX {
+        return;
+    }
+    if let Some(lifetime) = HeapTag::attach(texture, bytes) {
+        state().get_or_insert_with(State::default).note_own(crate::regions::pool_placements(), lifetime);
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn replaced_own() -> u64 {
+    state().as_ref().map_or(0, |s| s.replaced_own(crate::regions::pool_placements()))
+}
+
 /// A placement the host refused: the caller made the copy on its own.
 pub(crate) fn refused() {
     COUNT[REFUSED].fetch_add(1, Relaxed);
@@ -856,6 +894,25 @@ mod replaced_tests {
 
     fn placements(s: &State) -> (Vec<u64>, Vec<u64>) {
         (s.layouts.iter().map(|l| l.placement).collect(), s.replaced.iter().map(|r| r.placement).collect())
+    }
+
+    #[test]
+    fn only_textures_of_earlier_placements_that_still_live_are_being_replaced() {
+        let mut s = State::default();
+        let mut texture = |placement, bytes| {
+            let token = Arc::new(());
+            s.note_own(placement, HeapLifetime { token: Arc::downgrade(&token), bytes });
+            token
+        };
+        let (old, gone, new) = (texture(1, 100), texture(1, 10), texture(2, 1));
+        drop(gone);
+        assert_eq!((s.replaced_own(1), s.replaced_own(2), s.replaced_own(3)), (0, 100, 101));
+        drop((old, new));
+        for _ in 0..1000 {
+            s.note_own(3, HeapLifetime { token: Weak::new(), bytes: 1 });
+        }
+        assert_eq!(s.replaced_own(4), 0);
+        assert!(s.own.len() < 100, "those gone are forgotten: {}", s.own.len());
     }
 
     /// The same range placed again replaces the layout it had; a thread
@@ -1062,7 +1119,8 @@ mod replaced_tests {
     }
 }
 
-/// The heap owns the only strong lifetime token through COM private data.
+/// The heap, or a texture with memory of its own, owns the only strong
+/// lifetime token through COM private data.
 struct HeapLifetime {
     token: Weak<()>,
     bytes: u64,
@@ -1094,18 +1152,18 @@ impl HeapTag {
         Release: Self::release,
     };
 
-    fn attach(heap: &ID3D12Heap, bytes: u64) -> Option<HeapLifetime> {
+    fn attach(object: &ID3D12Object, bytes: u64) -> Option<HeapLifetime> {
         let token = Arc::new(());
         let lifetime = HeapLifetime { token: Arc::downgrade(&token), bytes };
         let tag = Box::new(Self { vtable: &Self::VTABLE, refs: AtomicU32::new(1), _token: token });
         // SAFETY: first field is the IUnknown vtable; the wrapper takes our reference.
         let unknown = unsafe { IUnknown::from_raw(Box::into_raw(tag).cast()) };
-        // SAFETY: a live heap takes its own reference on success.
-        match unsafe { heap.SetPrivateDataInterface(&Self::KEY, &unknown) } {
+        // SAFETY: a live object takes its own reference on success.
+        match unsafe { object.SetPrivateDataInterface(&Self::KEY, &unknown) } {
             Ok(()) => Some(lifetime),
             Err(error) => {
                 static SAID: std::sync::Once = std::sync::Once::new();
-                SAID.call_once(|| tracing::warn!(%error, "alias pool: heap would not accept a lifetime tag"));
+                SAID.call_once(|| tracing::warn!(%error, "alias pool: a heap or texture would not accept a lifetime tag"));
                 None
             }
         }
@@ -1254,7 +1312,8 @@ fn place(
         }
         let kept_bytes = s.layouts.iter().filter(|l| l.placement == placement).map(|l| l.kept_bytes).sum();
         let shared_bytes = s.shared_bytes();
-        let laid_out = lay_out(&s.members, &mut s.replaced, range, placement, shared_bytes, kept_bytes);
+        let replaced_own = s.replaced_own(placement);
+        let laid_out = lay_out(&s.members, &mut s.replaced, range, placement, shared_bytes, kept_bytes, replaced_own);
         s.publish();
         match laid_out {
             Ok(layout) => {
@@ -1712,10 +1771,10 @@ fn kind(desc: &D3D12_RESOURCE_DESC) -> usize {
 /// The layout of reservation `range`, the pool's `placement`th, for
 /// `members` (module comment). It takes the heaps of one of `replaced` over
 /// if they do for it. `already_kept`: the bytes this placement's other
-/// layouts keep out for Beer RR.
+/// layouts keep out for Beer RR. `replaced_own`: [`State::replaced_own`].
 fn lay_out(
     members: &BTreeMap<usize, Vec<Member>>, replaced: &mut Vec<Replaced>, range: (usize, usize), placement: u64,
-    already_shared: u64, already_kept: u64,
+    already_shared: u64, already_kept: u64, replaced_own: u64,
 ) -> Result<Layout, Why> {
     let host = crate::host::host().ok_or(Why::NoHeap)?;
     let pages = crate::regions::pool_pages(range.0, range.1).ok_or(Why::Busy)?;
@@ -1808,8 +1867,16 @@ fn lay_out(
     let own: u64 = ones.iter().map(|o| o.size).sum();
     let figures = crate::cardmem::figures();
     let non_alias_local = figures.map_or(0, |f| f.used.saturating_sub(already_shared));
-    let sharing = crate::cardmem::share_pool_of(own, figures, non_alias_local);
+    let sharing = crate::cardmem::share_pool_of(own, figures, non_alias_local, replaced_own);
     let Some((why, tiled)) = shared_backing(sharing, || tiled_gate(one_heap, tier, host.is_discrete_nvidia(), crate::host::on_wine())) else {
+        if replaced_own != 0 {
+            tracing::info!(
+                own_mb = own >> 20,
+                in_use_mb = non_alias_local >> 20,
+                replaced_mb = replaced_own >> 20,
+                "alias pool: own memory for each member, with raw reflections; the targets being replaced do not count"
+            );
+        }
         if crate::hostmem::telemetry_enabled() {
             tracing::info!(target: "vram_telemetry", own_bytes = own, "alias_pool_layout: own backing");
         }
@@ -2552,7 +2619,7 @@ mod tiled_tests {
         let tier3 = D3D12_TILED_RESOURCES_TIER_3.0;
         let tier1 = D3D12_TILED_RESOURCES_TIER_1.0;
         for (budget, own) in [(14500, 4277), (11229, 2774)] {
-            let why = crate::cardmem::shares_by_need(true, budget << 20, own << 20, 0, false)
+            let why = crate::cardmem::shares_by_need(true, budget << 20, own << 20, 0, 0, false)
                 .map(crate::cardmem::ShareNeed::why);
             let first = |vendor, tier| shared_backing(why, || tiled_gate(true, tier, vendor == 0x10de, false));
             assert_eq!(first(0x10de, tier2).map(|(_, tiled)| tiled), Some(true));
@@ -2560,7 +2627,7 @@ mod tiled_tests {
             assert_eq!(first(0x1002, tier2).map(|(_, tiled)| tiled), Some(false));
             assert_eq!(first(0x8086, tier2).map(|(_, tiled)| tiled), Some(false));
         }
-        let flagship = crate::cardmem::shares_by_need(true, 31419 << 20, 8000 << 20, 0, false)
+        let flagship = crate::cardmem::shares_by_need(true, 31419 << 20, 8000 << 20, 0, 0, false)
             .map(crate::cardmem::ShareNeed::why);
         assert_eq!(shared_backing(flagship, || panic!("an unshared layout cannot tile")), None);
         assert!(!tiled_gate(false, tier2, true, false));

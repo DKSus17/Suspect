@@ -129,6 +129,52 @@ pub fn hooked() {
     HOOKED.store(true, Ordering::Relaxed);
 }
 
+/// What the title-side hooks found when a present had them send the frame's
+/// heaps itself ([`send_late_heaps`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LateHeaps {
+    /// The title had already gone on to fill the next frame's heaps: those
+    /// of the frame went up at the flip, and at most the pool was sent.
+    pub next_frame_open: bool,
+    /// The bytes announced.
+    pub bytes: u64,
+}
+
+static LATE_HEAPS: OnceLock<fn() -> Option<LateHeaps>> = OnceLock::new();
+
+/// The title-side function that announces the ranges of the title's own
+/// write-back job, for a present that comes before that job.
+pub fn set_late_heaps(send: fn() -> Option<LateHeaps>) {
+    let _ = LATE_HEAPS.set(send);
+}
+
+/// `SUSPECT_PRESENT_SENDS_HEAPS=0`: a present that comes before the title's
+/// write-back job lets the frame run on what the card has of its heaps, and
+/// the job marks what it wrote back without asking whether the heaps were
+/// closed, as before 2.3.0.
+pub fn late_heaps_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var("SUSPECT_PRESENT_SENDS_HEAPS").map_or(true, |v| v.trim() != "0");
+        tracing::info!(
+            on,
+            "the title's graphics heap: when a present comes before the title's job that writes the frame's heaps back, \
+             the present {} (SUSPECT_PRESENT_SENDS_HEAPS)",
+            if on { "sends them to the card itself" } else { "lets the frame run on what the card has of them" }
+        );
+        on
+    })
+}
+
+/// A present's queue stands at a value the title's write-back job has not
+/// stored: announces the ranges that job would, and says what was sent
+/// (none: the job had written it all back, the heap is not fed or the switch
+/// is off).
+pub(crate) fn send_late_heaps() -> Option<LateHeaps> {
+    let send = LATE_HEAPS.get()?;
+    if on() && late_heaps_on() { send() } else { None }
+}
+
 /// Whether the heap is fed here (or is to be, once its title buffer is
 /// asked for): otherwise a hook has nothing to tell.
 pub fn on() -> bool {

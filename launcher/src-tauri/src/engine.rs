@@ -20,7 +20,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 pub const TITLE: &str = crate::storage::TITLE;
-const NOTE: &str = "suspect-install.json";
+pub(crate) const NOTE: &str = "suspect-install.json";
+/// After its tag, the name of the folder a version is unpacked in (`update.rs`).
+pub(crate) const UNPACKING: &str = ".unpacking";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 // ---- installed versions ----
@@ -93,7 +95,8 @@ pub fn installed(home: &Home) -> Vec<Installed> {
         .flatten()
         .filter_map(|e| {
             let (dir, tag) = (e.path(), e.file_name().into_string().ok()?);
-            if !tag_ok(&tag) || !dir.join(ENGINE_EXE).is_file() {
+            // (one that is still being unpacked, or whose install was cut, is no version to play)
+            if !tag_ok(&tag) || tag.ends_with(UNPACKING) || !dir.join(ENGINE_EXE).is_file() {
                 return None;
             }
             let mut i = noted(&dir);
@@ -138,7 +141,11 @@ pub fn chosen(home: &Home, cfg: &Config) -> Option<Installed> {
 }
 
 pub fn note_installed(dir: &Path, i: &Installed) -> Result<(), String> {
-    home::write_atomic(&dir.join(NOTE), serde_json::to_string_pretty(i).map_err(|e| e.to_string())?.as_bytes())
+    use std::io::Write;
+    let (note, text) = (dir.join(NOTE), serde_json::to_string_pretty(i).map_err(|e| e.to_string())?);
+    // Written in its place: nobody looks into the folder before it has its name. One of before may be read-only.
+    let _ = std::fs::remove_file(&note);
+    crate::update::patiently(|| std::fs::File::create(&note).and_then(|mut f| f.write_all(text.as_bytes()).and_then(|()| f.sync_all()))).map_err(|e| format!("{NOTE}: {e}"))
 }
 
 // ---- the experimental switches ----
@@ -676,6 +683,8 @@ pub struct Progress {
     pub step: u8,
     pub done: u64,
     pub total: u64,
+    /// How far the bar is, where that is not `done` of `total`.
+    pub percent: Option<f64>,
     pub eta_s: Option<u64>,
     pub message: String,
 }
@@ -1062,10 +1071,10 @@ pub fn play(home: &Home, cfg: &Config, pc: &Pc, start: &Start, say: &dyn Fn(Prog
     std::fs::create_dir_all(home.logs()).map_err(|e| e.to_string())?;
     let mut more = Vec::new();
     let marker = home.logs().join(DRED_NEXT);
-    let dred = cfg.dred || marker.is_file();
+    let dred = traced(&marker) || cfg.dred;
+    let say = &served(&marker, say);
     if dred {
         more.push(("SUSPECT_D3D12_DRED", "1".to_string()));
-        let _ = std::fs::remove_file(&marker);
     }
     let frames = cfg.measure.then(|| with_end(&log, ".frames.txt"));
     if let Some(f) = &frames {
@@ -1090,14 +1099,51 @@ pub fn play(home: &Home, cfg: &Config, pc: &Pc, start: &Start, say: &dyn Fn(Prog
     }
     // The player's way back to this session, after a crash too; the page of the saved games says it when it fails.
     let _ = crate::saves::keep_played(&saves, home::now(), crate::storage::local_offset_s(), &|| running_game() == "suspect");
+    after_run(&marker, &log, code, window)?;
+    Ok(Ended { log, code, frames: frames.filter(|f| f.is_file()), dred })
+}
+
+/// How many starts one mark serves that do not come to the game: the traces may be what stops them.
+const TRACED_MOST: u32 = 3;
+
+/// Whether the mark of a lost card asks for the traces of this start, which is counted in it, below the name of the log.
+fn traced(marker: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(marker) else { return false };
+    let mut lines = text.lines();
+    let (log, starts) = (lines.next().unwrap_or_default(), lines.next().and_then(|n| n.trim().parse().ok()).unwrap_or(0u32));
+    if starts >= TRACED_MOST {
+        let _ = std::fs::remove_file(marker);
+        return false;
+    }
+    let _ = std::fs::write(marker, format!("{log}\n{}", starts + 1));
+    true
+}
+
+/// `say`, and the mark goes as soon as the game is there: this launcher may be closed before the game is.
+fn served<'a>(marker: &'a Path, say: &'a dyn Fn(Progress)) -> impl Fn(Progress) + 'a {
+    move |p| {
+        if p.state == "running" {
+            let _ = std::fs::remove_file(marker);
+        }
+        say(p)
+    }
+}
+
+/// A start that never came to the game leaves the mark, with its count, for the next one. A run that lost the card puts
+/// a new one there.
+fn after_run(marker: &Path, log: &Path, code: u32, window: Option<bool>) -> Result<(), String> {
     // The player said no to the engine's own question about the driver's profile: nothing was played.
     if code == 0 && window == Some(false) {
         return Err("not_started".into());
     }
-    if code != 0 && code != CLOSED && hung(&log) {
-        let _ = std::fs::write(&marker, log.file_name().unwrap_or_default().to_string_lossy().as_bytes());
+    let came = window != Some(false);
+    if came {
+        let _ = std::fs::remove_file(marker);
     }
-    Ok(Ended { log, code, frames: frames.filter(|f| f.is_file()), dred })
+    if code != 0 && code != CLOSED && hung(log) && (came || !marker.is_file()) {
+        let _ = std::fs::write(marker, log.file_name().unwrap_or_default().to_string_lossy().as_bytes());
+    }
+    Ok(())
 }
 
 pub fn hung(log: &Path) -> bool {
@@ -1148,6 +1194,62 @@ mod tests {
         assert!(!there());
         assert_eq!(child.id(), id, "held until here");
     }
+    #[test]
+    fn the_traces_of_a_lost_card_wait_for_a_run_that_was_played() {
+        let s = Scratch::new("dred-mark");
+        let (marker, log) = (s.0.root.join(DRED_NEXT), s.0.root.join("runtime.log"));
+        std::fs::write(&log, "all well").unwrap();
+        std::fs::write(&marker, "before.log").unwrap();
+        assert_eq!(after_run(&marker, &log, 0, Some(false)).unwrap_err(), "not_started");
+        assert_eq!(std::fs::read_to_string(&marker).unwrap(), "before.log", "nothing was played: kept as it was");
+        // A start that broke, or that the player ended, before the game was there has nothing to tell either.
+        for code in [1, CLOSED] {
+            after_run(&marker, &log, code, Some(false)).unwrap();
+            assert_eq!(std::fs::read_to_string(&marker).unwrap(), "before.log", "{code:#x}");
+        }
+        for (code, window) in [(0, Some(true)), (0, None), (CLOSED, Some(true)), (1, Some(true)), (1, None)] {
+            std::fs::write(&marker, "before.log").unwrap();
+            after_run(&marker, &log, code, window).unwrap();
+            assert!(!marker.exists(), "{code} {window:?}: used");
+        }
+        std::fs::write(&log, format!("{}\n", HANG_MARKS[0])).unwrap();
+        after_run(&marker, &log, CLOSED, Some(true)).unwrap();
+        assert!(!marker.exists(), "the player ended it");
+        std::fs::write(&marker, "before.log").unwrap();
+        after_run(&marker, &log, 1, Some(true)).unwrap();
+        assert_eq!(std::fs::read_to_string(&marker).unwrap(), "runtime.log", "lost again: for the next one");
+    }
+
+    #[test]
+    fn the_traces_of_a_lost_card_end_by_themselves() {
+        let s = Scratch::new("dred-count");
+        let (marker, log) = (s.0.root.join(DRED_NEXT), s.0.root.join("runtime.log"));
+        assert!(!traced(&marker) && !marker.exists(), "no card was lost");
+        // The game is there: used, though the launcher is closed before it ends.
+        std::fs::write(&marker, "before.log").unwrap();
+        assert!(traced(&marker));
+        let states = std::cell::RefCell::new(Vec::new());
+        let note = |p: Progress| states.borrow_mut().push((p.state, marker.is_file()));
+        let say = served(&marker, &note);
+        for state in ["preparing", "running"] {
+            say(Progress { state, ..Progress::default() });
+        }
+        drop(say);
+        assert_eq!(*states.borrow(), [("preparing", true), ("running", false)]);
+        assert!(!traced(&marker));
+        // Starts that never come to it, the card lost in them too: a few with the traces, and then one without.
+        std::fs::write(&log, format!("{}\n", HANG_MARKS[0])).unwrap();
+        std::fs::write(&marker, "before.log").unwrap();
+        for n in 1..=TRACED_MOST {
+            assert!(traced(&marker), "{n}");
+            after_run(&marker, &log, 1, Some(false)).unwrap();
+            assert_eq!(std::fs::read_to_string(&marker).unwrap(), format!("before.log\n{n}"));
+        }
+        assert!(!traced(&marker) && !marker.exists());
+        after_run(&marker, &log, 1, Some(false)).unwrap();
+        assert!(traced(&marker), "that one lost the card without them");
+    }
+
     #[test]
     fn a_question_to_the_engine_is_not_an_open_game() {
         let run = |name: &str, id, parent| Running { name: name.into(), id, parent };

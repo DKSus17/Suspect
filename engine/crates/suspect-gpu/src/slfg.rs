@@ -1214,6 +1214,7 @@ pub(crate) mod testing {
         pub(crate) static REFLEX_SET: std::cell::Cell<Option<super::abi::SlReflexSetOptions>> = const { std::cell::Cell::new(None) };
         pub(crate) static REFLEX_SLEEP: std::cell::Cell<Option<SleepParts>> = const { std::cell::Cell::new(None) };
         pub(crate) static LIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        pub(crate) static EXTERNAL_UNLOCKER: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
     }
 
     pub(crate) fn reset_rearm_for_test() {
@@ -1503,8 +1504,11 @@ struct State {
     cap: crate::dlssfg::DisplayCap,
     /// The most the card generates, within DLSS-G and MFG unlocker limits (0 not asked yet).
     most: u32,
-    /// True after `slDLSSGSetOptions` stepped down from a rejected higher count.
+    /// True after `slDLSSGSetOptions` stepped down from a rejected higher count, until the player asks for another one
+    /// ([`State::note_asked`]).
     stepped_down: bool,
+    /// The count the player asks for, as of the last present.
+    asked: u32,
     /// True once an external MFG unlocker or older Streamline plugin rejected
     /// explicit buffer formats / mvec-depth dimensions and accepted minimal options.
     minimal_options: bool,
@@ -1532,6 +1536,19 @@ struct State {
 }
 
 impl State {
+    /// A refused count is not asked again at every present, but it is once the player turns frame generation off and on or
+    /// picks another multiplier: a refusal that passed held the lower one until the game was started again. `most_of` gives
+    /// the most of the card (`crate::mfg::effective_max_generated`): this present's count is taken from it, and not first
+    /// from the lower one and at the next present from this.
+    fn note_asked(&mut self, asked: u32, most_of: impl FnOnce(u32) -> u32) {
+        if std::mem::replace(&mut self.asked, asked) != asked
+            && std::mem::take(&mut self.stepped_down)
+            && self.native_most != 0
+        {
+            self.most = most_of(self.native_most).clamp(1, 5);
+        }
+    }
+
     fn resolved_formats(&self) -> abi::DlssgFormats {
         self.pending_formats
             .unwrap_or_else(|| normalize_dlssg_formats(0, None, None, None, None))
@@ -1628,6 +1645,8 @@ const fn decide_before_present(
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 static FG_PER: AtomicU32 = AtomicU32::new(1);
 static FG_STATUS: AtomicU32 = AtomicU32::new(0);
+/// The frame presented when [`FG_STATUS`] was last asked for. The status stays when generation goes off.
+static FG_STATUS_FRAME: AtomicU64 = AtomicU64::new(0);
 static LAST_FLIGHT_FG_STATE: AtomicU32 = AtomicU32::new(0);
 static TAGGED: AtomicU64 = AtomicU64::new(0);
 static UNTAGGED: AtomicU64 = AtomicU64::new(0);
@@ -1769,6 +1788,7 @@ pub(crate) fn tag_on_list(
     frame: u64,
     size: [u32; 2],
     shown: &ID3D12Resource,
+    bare: crate::hudless::Bare,
     swap_chain: &IDXGISwapChain3,
     copy: &crate::host::HostList,
 ) -> Option<PreparedPresent> {
@@ -1788,12 +1808,19 @@ pub(crate) fn tag_on_list(
     FG_WIN_REAL.fetch_add(1, Relaxed);
     let state = state_guard.get_or_insert_with(State::default);
     absorb_focus_reset(state);
+    state.note_asked(asked, crate::mfg::effective_max_generated);
     let menu_paused = menu_fg_pause_active();
     let asked_now = if menu_paused { 0 } else { state.cap.limit(swap_chain, asked) };
     let wanted = if menu_paused { 0 } else { gate(state, asked_now) };
     // SAFETY: `shown` is the live backbuffer/shown texture for this present.
     let shown_format = unsafe { shown.GetDesc().Format.0 };
-    let hudless_with_fmt = crate::hudless::presented(shown).and_then(|color| {
+    // The title's copy is taken at every present, used or not: none is left for a later one.
+    let titles = crate::hudless::presented(shown);
+    let bare = match bare {
+        crate::hudless::Bare::AsItIs => titles,
+        crate::hudless::Bare::Drawn(drawn) => drawn,
+    };
+    let hudless_with_fmt = bare.and_then(|color| {
         // SAFETY: the captured texture remains live through this tag.
         let desc = unsafe { color.GetDesc() };
         ([desc.Width as u32, desc.Height] == size).then_some((color, desc.Format.0))
@@ -1865,7 +1892,7 @@ pub(crate) fn tag_on_list(
         let constants = f.constants(reset_needed);
         // SAFETY: constants for this frame and viewport.
         let code = unsafe { (sl.set_constants)(&constants, token, &viewport) };
-        if code != 0 {
+        if !frame_call_ok(code) {
             once!(warn, "Streamline: slSetConstants: {} ({code})", abi::result_name(code));
             return false;
         }
@@ -1925,7 +1952,7 @@ pub(crate) fn tag_on_list(
                 )]);
             }
         }
-        if code != 0 {
+        if !frame_call_ok(code) {
             once!(warn, "Streamline: slSetTagForFrame: {} ({code})", abi::result_name(code));
             return false;
         }
@@ -2060,6 +2087,35 @@ const fn dlssg_result_ok(code: i32) -> bool {
     code == abi::RESULT_OK || code == abi::RESULT_WARN_OUT_OF_VRAM
 }
 
+/// Whether Streamline took a frame's constants or tags. `eWarnOutOfVRAM` is a warning here too ([`dlssg_result_ok`]):
+/// taken for a refusal it switched frame generation off for that frame, and on again at the next.
+fn frame_call_ok(code: i32) -> bool {
+    if code == abi::RESULT_WARN_OUT_OF_VRAM {
+        once!(info, "Streamline: a frame's constants or tags were taken with a warning: the card's memory is full");
+    }
+    dlssg_result_ok(code)
+}
+
+/// The counts to ask for, in turn, after `generated` was refused. With an external unlocker each one below it: what
+/// DLSS-G itself reports there is the card's own limit, 1, and going to it at once made 2x of a 4x or a 6x that the
+/// unlocker only gives up to 3x or 4x. Without one, the card's own limit, then 1.
+fn fallbacks(generated: u32, native: u32, external: bool) -> [Option<u32>; STEPS] {
+    let mut counts = [None; STEPS];
+    if external {
+        for (slot, count) in counts.iter_mut().zip((1..generated).rev()) {
+            *slot = Some(count);
+        }
+    } else {
+        let first = (generated > native).then_some(native);
+        counts[0] = first;
+        counts[1] = (first.unwrap_or(generated) > 1).then_some(1);
+    }
+    counts
+}
+
+/// The most of [`fallbacks`]: from the five generated of 6x down to one.
+const STEPS: usize = 4;
+
 fn realizable(state: &State, asked: u32) -> u32 {
     if state.most == 0 { asked } else { asked.min(state.most) }
 }
@@ -2089,7 +2145,7 @@ struct Attempt {
     code: i32,
     set_options_us: u64,
     dynamic_rejected: Option<(u32, i32)>,
-    steps: [Option<(u32, i32)>; 2],
+    steps: [Option<(u32, i32)>; STEPS],
     rearmed: bool,
 }
 
@@ -2364,9 +2420,7 @@ fn set_switch(functions: &Functions, state: &mut State, on: bool, wanted: u32, s
     }
     if on && generated > 1 {
         let native = state.native_most.clamp(1, 5);
-        let first = (generated > native).then_some(native);
-        let fallbacks = [first, (first.unwrap_or(generated) > 1).then_some(1)];
-        for (slot, fallback) in fallbacks.into_iter().enumerate() {
+        for (slot, fallback) in fallbacks(generated, native, external_unlocker()).into_iter().enumerate() {
             let Some(fallback) = fallback else { continue };
             let was_minimal = minimal;
             let code = try_set(true, fallback, target, &mut minimal);
@@ -2421,6 +2475,21 @@ fn set_switch(functions: &Functions, state: &mut State, on: bool, wanted: u32, s
         }
     }
     Some(attempt)
+}
+
+fn external_unlocker() -> bool {
+    #[cfg(test)]
+    if let Some(on) = testing::EXTERNAL_UNLOCKER.get() {
+        return on;
+    }
+    crate::mfg::external_loaded()
+}
+
+/// The frame (its Reflex number) of the last present that DLSS-G gave a status after, if that says that it sees no Reflex.
+pub(crate) fn misses_reflex() -> Option<u64> {
+    // The frame first: the status is then that frame's or a later one's.
+    let frame = FG_STATUS_FRAME.load(Acquire);
+    (FG_STATUS.load(Relaxed) & abi::DLSSG_FAIL_REFLEX_NOT_DETECTED_AT_RUNTIME != 0).then_some(frame)
 }
 
 fn should_lock_step_down(was_unlocked: bool, now_unlocked: bool, switched_to_minimal: bool) -> bool {
@@ -2500,6 +2569,7 @@ pub(crate) fn after_present() {
     FG_WIN_PRESENTED.fetch_add(u64::from(presented_now), Relaxed);
     LAST_VRAM_BYTES.store(state.estimated_vram_usage_in_bytes, Relaxed);
     note_status(state.status);
+    FG_STATUS_FRAME.store(crate::reflex::presenting(), Release);
     let focused = crate::frame::window_focused();
     let now = std::time::Instant::now();
     let triggered = {
@@ -3159,6 +3229,75 @@ pub(crate) mod tests {
         s.num_frames_to_generate_max = 3;
         s.is_dynamic_mfg_supported = abi::TRUE;
         abi::RESULT_OK
+    }
+
+    #[test]
+    fn a_refused_count_is_followed_by_each_one_below_it_with_an_external_unlocker_and_by_the_cards_own_without() {
+        assert_eq!(fallbacks(5, 1, true), [Some(4), Some(3), Some(2), Some(1)]);
+        assert_eq!(fallbacks(3, 1, true), [Some(2), Some(1), None, None]);
+        assert_eq!(fallbacks(2, 1, true), [Some(1), None, None, None]);
+        assert_eq!(fallbacks(5, 1, false), [Some(1), None, None, None]);
+        assert_eq!(fallbacks(5, 3, false), [Some(3), Some(1), None, None]);
+        assert_eq!(fallbacks(3, 5, false), [None, Some(1), None, None]);
+        assert_eq!(fallbacks(1, 1, true), [None; STEPS]);
+        assert_eq!(fallbacks(1, 1, false), [None; STEPS]);
+    }
+
+    #[test]
+    fn a_6x_the_unlocker_refuses_becomes_the_most_it_gives_and_not_2x() {
+        let _one = crate::pacing::testing::TEST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let functions = scripted();
+        let landed = [true, false].map(|external| {
+            super::testing::EXTERNAL_UNLOCKER.set(Some(external));
+            MOST_TAKEN.set(2);
+            ASKED.with_borrow_mut(Vec::clear);
+            // `stepped_down`: this machine's own card does not set the most.
+            let mut state = State { native_most: 1, most: 5, stepped_down: true, ..State::default() };
+            set_switch(&functions, &mut state, true, 5, [1920, 1080], None).expect("a switch");
+            let asked: Vec<u32> = ASKED.take().into_iter().map(|(_, count)| count).collect();
+            let got = (asked, state.generated, state.most, state.stepped_down);
+            set_switch(&functions, &mut state, false, 0, [1920, 1080], None);
+            got
+        });
+        MOST_TAKEN.set(5);
+        super::testing::EXTERNAL_UNLOCKER.set(None);
+        assert_eq!(landed, [(vec![5, 4, 3, 2], 2, 2, true), (vec![5, 1], 1, 1, true)]);
+    }
+
+    #[test]
+    fn a_lower_count_that_was_kept_is_let_go_when_the_player_asks_for_another() {
+        let unlocked = |native: u32| {
+            assert_eq!(native, 1);
+            5
+        };
+        let mut state = State { stepped_down: true, native_most: 1, most: 1, asked: 2, ..State::default() };
+        state.note_asked(2, unlocked);
+        assert!(state.stepped_down, "not asked again at every present");
+        assert_eq!(realizable(&state, 2), 1);
+        // Off and on: the first present that is on asks for 3x at once, not for 2x and then for 3x.
+        state.note_asked(0, unlocked);
+        state.note_asked(2, unlocked);
+        assert!(!state.stepped_down);
+        assert_eq!(realizable(&state, 2), 2);
+        // From one multiplier to another.
+        (state.stepped_down, state.most) = (true, 1);
+        state.note_asked(3, unlocked);
+        assert!(!state.stepped_down);
+        assert_eq!(realizable(&state, 3), 3);
+        // Nothing was refused: the most stays as `set_switch` left it, asked of the card or not yet.
+        for (native_most, most) in [(1, 2), (0, 0)] {
+            let mut state = State { native_most, most, ..State::default() };
+            state.note_asked(2, |_| panic!("not asked"));
+            assert_eq!(state.most, most);
+        }
+    }
+
+    #[test]
+    fn a_warning_about_the_cards_memory_does_not_cost_a_frame_its_tags() {
+        assert!(frame_call_ok(abi::RESULT_OK));
+        assert!(frame_call_ok(abi::RESULT_WARN_OUT_OF_VRAM));
+        assert!(!frame_call_ok(-1));
+        assert!(!frame_call_ok(1));
     }
 
     #[test]

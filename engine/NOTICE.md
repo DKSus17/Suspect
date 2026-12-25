@@ -104,6 +104,20 @@ Modified by Suspect since 2026-12-22:
   request 491 of larp-more-better (GPL-3.0).
 - With raw reflections, the title's own dither picks the pixels a reflection is traced for: after luoshengjin's change in
   Darner (1161), as 808squigg's Fidelity (GPL-3.0-or-later) has it.
+- A buffer table the game fills again in place with a view of another length gets a view of that length: after
+  voiceovarian1-max's pull request 779 of larp-more-better (GPL-3.0). The cause and the test are mattebad's.
+- With raw reflections, the render targets an option makes again keep memory of their own where there is room once the ones they
+  replace are gone: after brunofgmag's pull request 769 of larp-more-better (GPL-3.0), which found the cause.
+- Small buffers go on being packed together while the card is past its memory target but not its budget, and the empty heaps of
+  the buffers' copies are given back when memory is short: after duykamke's pull request 822 of larp-more-better (GPL-3.0).
+- Translated shader code made after the warmup is let go too, where the PC has little memory: after davemathews12's pull
+  request 796 of larp-more-better (GPL-3.0).
+- The look for streamed textures to move out of sparse heaps reads the texture slots in parts: after davemathews12's pull
+  request 792 of larp-more-better (GPL-3.0).
+- The frame pacing Auto (VRR) caps the shown frames just under the display's refresh rate, except with XeSS Frame Generation:
+  after davemathews12's pull request 791 of larp-more-better (GPL-3.0). Amelo32 found the cause.
+- A press of View let go just after the wait for Menu stays down long enough for the game to read it: the case is of brunofgmag's
+  pull request 766 of larp-more-better (GPL-3.0); the change is in Suspect's own chord.
 
 The parts taken from VIctory Suspect's earlier engine descend from VIctory Bogdy V2.5.0 (GPL-3.0-or-later), modified by
 Suspect since 2026-12-16, and, through it, from other GPL-3.0 programs. Their notice, with every author, is in
@@ -183,6 +197,17 @@ Frame generation's motion of moving shadows (`crates/suspect-gpu/src/shadowmotio
 (https://github.com/Amelo32/larp, d3b3ea8c3f, GPL-3.0-or-later), adapted by hand on 2026-12-23. How it tells a moving
 shadow was written anew by Suspect on 2026-12-24. The head of the file says what is theirs and what was changed.
 
+DLSS frame generation through Streamline (`crates/suspect-gpu/src/slfg.rs`, `reflex.rs`, `hudless.rs`, `dlssfg.rs`), written anew
+by hand on 2026-12-25 after siblings of this engine (GPL-3.0-or-later):
+
+- A number of generated frames that is refused with an external unlocker goes down one by one: recompdev's tequila. That a
+  lower one is let go when the player asks for another is Suspect's.
+- The warning that the card's memory is full does not count as a refusal of a frame's constants and tags: the Coroq
+  contributors' `streamline/recovery.rs`.
+- Copies of depth and motion vectors that a busy moment left over are released in play: recompdev's tequila (e34fc02).
+- The choice to leave the driver's sleep out with an external unlocker (`SUSPECT_SL_REFLEX_SLEEP`): the rule of VIctory
+  Suspect 1.2.0, which tequila (bbcd7a5) and Coroq also had, after VODKA v0.8.0.
+
 Fixes of play and of the picture on other screens, adapted by hand on 2026-12-24 (GPL-3.0-or-later). The numbers with # are
 pull requests of larp-more-better, unless another program is named:
 
@@ -201,6 +226,32 @@ pull requests of larp-more-better, unless another program is named:
   1d09592, 99fc71d), after LinkoArts and ka1qux, with @sanleesam's 3781.
 - Phone photos read at the row pitch of their copy: Aintor (VGLALALA/vodka-rdna 118), in VODKA since 0.8.1, in the port of
   recompdev/tequila (5caa26f) and davemathews12's #605.
+
+The lighting recorded in parts (`apps/suspect/src/subrender.rs`) and the tables that the recording threads share
+(`apps/suspect/src/hooks.rs`), adapted by hand on 2026-12-25 (GPL-3.0-or-later), most of it by way of VIctory Suspect 1.x:
+
+- A viewport of its own for each part of the lighting: @uttogg's 3051 in VODKA, also in recompdev/tequila (738e80b).
+- The mirror's constants bound after the wait, from the bytes that the first part sent: recompdev's 3543 in VODKA, and
+  recompdev/tequila (b46acf2, 9c5a9bd).
+- The last part held until the first one's task has returned, its epilogue too: recompdev/tequila (65bd3a5).
+- The order of the parts in the queue, the waits left out of their weights, and no new split while a part of the last one
+  runs: VODKA v0.8.0 and recompdev/tequila. The order was written anew here for the parts this engine has.
+- The gate that lets no thread read a shared table before it is whole: VODKA v0.8.0 and recompdev/tequila (738e80b); its way
+  past the locks for a table that is whole is recompdev/tequila's f519449.
+
+Three small fixes, adapted by hand on 2026-12-25 from recompdev's Tequila (recompdev/tequila, GPL-3.0-or-later):
+
+- The recovery from the crash of the parachute stage is on without being asked for
+  (`crates/suspect-loader/src/parachute_guard.rs`): 3914159, after VODKA v0.7.0.
+- The game's own Series S texture sharpness is left out under DLSS, FSR and XeSS (`crates/suspect-hle/src/settings.rs`): e314476.
+- A start whose pipelines stand still goes on without them (`crates/suspect-gpu/src/pipeline/make.rs`): 87c5686, over
+  larp-more-better 0.8.1. The switch and the end of the hold at the menu are from VIctory Suspect 1.x.
+
+The guard for a search of a type that finds nothing (`crates/suspect-loader/src/kind_lookup.rs`) is adapted on 2026-12-25 from
+tomk134's Polka (tomk134/polka, `native/crates/darner-pc/src/engine/kind_lookup.rs`, GPL-3.0-or-later). The crash was reported in
+VODKA's #206; Coroq (InternalEXE/coroq) cures the same one by another way, and its list of the bytes there agreed. The progress of
+the pipelines by their work and not by their number (`crates/suspect-gpu/src/pipeline/make.rs`), and what each stage's code costs
+next to the others, are Polka's too (`native/crates/darner-pc/src/render/pipelines.rs`).
 
 The engine's own resolve of the indirect light over the frames (`crates/suspect-gpu/src/shader_replace/probe_resolve.rs`, the
 `.hlsl` and the tests beside it) is adapted on 2026-12-24 from 808squigg's Fidelity (9785735, GPL-3.0-or-later). Fidelity has it
@@ -221,6 +272,26 @@ The settings of the game's block, adapted by hand on 2026-12-24:
 - The graphics preset Best picture, whose values go by the memory of the card
   (`crates/suspect-settings-core/src/presets.rs`): the idea is the Kelvaroq contributors', and which fields the game
   reads and what each level does come from the trace by 808squigg (Fidelity 1.7.2). The values are DKSuspect's.
+
+Brought by hand on 2026-12-25 from Coroq 1.5.1 (https://git.gtahub.st/InternalEXE/coroq, ebbf1040, GPL-3.0-or-later),
+Copyright (C) 2026 the Coroq contributors. Coroq is a fork of Kelvaroq by the Kelvaroq contributors; its own notice names
+nobody else for these parts:
+
+- The frame's heaps sent to the card by a present that comes before the game's job that writes them back, and a heap marked
+  as written back only if it was closed before its bytes were taken (`apps/suspect/src/heap_events.rs`,
+  `crates/suspect-gpu/src/queue.rs` and `heapfeed.rs`, `crates/suspect-game/src/hooks.rs`): cbf675cc and c46e1383. Heaps the
+  game is already filling again and what the job has already sent are left out here, the byte that says so is trusted only
+  once it has been seen to change, and the time it takes is counted.
+- A heap of the PC's memory refused for lack of memory is asked for again after five seconds
+  (`crates/suspect-gpu/src/heaps.rs`): the rule of its `memory/heaps/pool.rs`.
+- The thread that copies buffers ahead at normal priority (`crates/suspect-gpu/src/bufahead.rs`): a7403fcf.
+- The lights of the picture that keep their brightness under DLSS 5 (`keep_lights` in
+  `crates/suspect-gpu/src/nr/present.hlsl` and `scale.hlsl`): 7ee90311 and e59e7c88. Its use on the picture before the
+  game's exposure, by the light metered there, is DKSuspect's.
+- Windows' Sticky Keys question kept from opening over the game (`crates/suspect-core/src/shortcuts.rs`): 8b28a0c2. What a
+  killed run left is put back by the next one, which is DKSuspect's, in place of Coroq's watcher process.
+- DLSS frame generation called directly gets the motion vectors in pixels (`crates/suspect-gpu/src/dlssfg.rs`): 7e47c551. That
+  this is the unit was checked in NVIDIA's dxvk-remix (`rtx_dlfg.cpp`, `rtx_dlss.cpp`), of which nothing was taken.
 
 Corrections of the game's own picture, brought by hand on 2026-12-24 from Fidelity 1.7.2 by 808squigg
 (`9785735`, GPL-3.0-or-later), which has them from PengVIn (unstable `ca1766e`, GPL-3.0-or-later):

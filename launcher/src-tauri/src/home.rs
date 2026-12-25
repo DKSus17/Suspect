@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! VIctory Suspect's own folders (`%LOCALAPPDATA%\VIctorySuspect`) and the launcher's settings file.
 //!
-//! Nothing of another edition is read or written here.
+//! Nothing of another edition is written. The settings of other launchers are only read: when the player asks, and to
+//! offer them on the first page while nothing has been chosen here (`elsewhere.rs`).
 //!
 //! `VICTORY_SUSPECT_HOME=<absolute folder>` moves everything (tests and benchmark runs with
 //! separate data).
@@ -167,6 +168,8 @@ pub struct Config {
     pub close_to_game: bool,
     /// The versions whose saved games were copied before their first start, and news already seen.
     pub news_seen: String,
+    /// The settings of another launcher found on this PC were offered (`elsewhere.rs`): once is enough.
+    pub import_seen: bool,
     /// What a later version keeps here and this one does not know: handed back as it was.
     #[serde(flatten)]
     pub later: BTreeMap<String, serde_json::Value>,
@@ -194,6 +197,7 @@ impl Default for Config {
             check_updates: true,
             close_to_game: false,
             news_seen: String::new(),
+            import_seen: false,
             later: BTreeMap::new(),
         }
     }

@@ -6,7 +6,7 @@
 
 [Español](GUIA.md#gráficos) · [Cards](#graphics-cards) · [FSR](#fsr-providers) · [Sharpening](#sharpening) · [Displays](#displays) · [Linux](#linux)
 
-VIctory Suspect 2.2.1 needs 64-bit Windows 10 or 11, a CPU with AVX2 (x86-64-v3), an NVIDIA GTX 16, RTX 20 or newer, and about 10 GB free for the cache.
+VIctory Suspect 2.3.0 needs 64-bit Windows 10 or 11, a CPU with AVX2 (x86-64-v3), an NVIDIA GTX 16, RTX 20 or newer, and about 10 GB free for the cache.
 
 ## Graphics cards
 
@@ -49,7 +49,7 @@ Software tests cover resolutions and HUD positions up to 64:9. Physical displays
 
 ## Linux
 
-The [Linux launcher](../launcher/linux/README.md) runs the same Windows engine through Proton and needs the same NVIDIA GPU as on Windows. Linux support is experimental: releases are tested on Windows only, and nobody had played 2.2.1 on Linux when it was published. The Linux launcher has no NVIDIA driver profile. Its guide lists [its limits and what is untested under Proton](../launcher/linux/README.md#limitations).
+The [Linux launcher](../launcher/linux/README.md) runs the same Windows engine through Proton and needs the same NVIDIA GPU as on Windows. Linux support is experimental: releases are tested on Windows only, and nobody had played 2.3.0 on Linux when it was published. The Linux launcher has no NVIDIA driver profile. Its guide lists [its limits and what is untested under Proton](../launcher/linux/README.md#limitations).
 
 ---
 

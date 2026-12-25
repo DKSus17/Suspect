@@ -119,7 +119,7 @@ fn take_beside(home: &Home, dir: &Path, r: &Release) -> Option<PathBuf> {
     if !verified(&file, r.size, &r.sha256) { return None; }
     fs::create_dir_all(home.downloads()).ok()?;
     let part = done.with_extension("beside");
-    let copied = fs::copy(&file, &part).and_then(|_| fs::rename(&part, &done));
+    let copied = fs::copy(&file, &part).and_then(|_| patiently(|| fs::rename(&part, &done)));
     if copied.is_err() { let _ = fs::remove_file(&part); }
     copied.ok().map(|()| done)
 }
@@ -224,10 +224,10 @@ pub(crate) fn install_package(home: &Home, package: &Package, r: &Release, sourc
         let mut i = finish_install(&stage, &r.tag, &r.version, &r.exe_sha256, source)?;
         i.missing = engine::missing(&stage);
         if !i.missing.is_empty() { return Err("engine_missing".into()); }
-        fs::rename(&stage, &dir).map_err(|e| e.to_string())?;
+        patiently(|| fs::rename(&stage, &dir)).map_err(|e| e.to_string())?;
         Ok(i)
     })();
-    if result.is_err() { let _ = fs::remove_dir_all(&stage); }
+    if result.is_err() { let _ = fs::remove_dir_all(&stage); } else { sweep(home, std::time::SystemTime::now()); }
     result
 }
 

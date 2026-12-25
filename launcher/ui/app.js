@@ -416,7 +416,7 @@ function playButton() {
   const e = S.engine;
   const blocked = S.checks.some((c) => c.level === 'block');
   if (e.state === 'preparing') {
-    const pct = e.total ? (100 * e.done) / e.total : 0;
+    const pct = e.percent ?? (e.total ? (100 * e.done) / e.total : 0);
     return [h('button', { class: 'play', disabled: true }, h('i', { class: 'fill', style: `width:${pct}%` }), h('span', null, say('preparing'))),
       h('div', { class: 'progress' },
         h('div', { class: 'spread note num' }, h('span', null, `${say(e.step ? 'step_first' : `stage_${e.stage || ''}`)}${e.total ? `: ${num(e.done)} / ${num(e.total)}` : e.done ? `: ${num(e.done)}` : ''}`), h('span', null, eta(e.eta_s))),
@@ -508,6 +508,8 @@ PAGES.play = async () => {
   return [
     vsHome(b,sessions[0]),
     h('div',{class:'vs-warnings'},
+    // First: the room is little, and this is for who has just arrived.
+    importOffer(),
     h('div',{id:'vs-update'},updateNotice()),
     prepareNotice(),
     S.quick && h('div', { class: `callout ${S.quick === 'prepare_first' ? '' : 'bad'}`, style: 'margin-top:16px' }, h('span', null, S.quick === 'prepare_first' ? say('quick_prepare') : say('quick_failed', errorText(S.quick)))),
@@ -1583,7 +1585,7 @@ function aboutPanel() {
   return panel(say('s_about'), null, ['about_1', 'about_2', 'about_3'].map((k) => h('p', { class: 'sub', style: 'margin-top:8px' }, say(k))), h('p', { class: 'note num', style: 'margin-top:10px' }, `${say('v_launcher')} ${b.label || b.version}${b.chosen ? ` · ${say('engine')} ${b.chosen}` : ''}`));
 }
 
-PAGES.settings = async () => [head('settings'), h('div', { class: 'stack' }, launcherPanel(), await quickPanel(), addonsPanel(), S.boot.chosen && optionPanels('settings'), foldersPanel(), aboutPanel())];
+PAGES.settings = async () => [head('settings'), h('div', { class: 'stack' }, launcherPanel(), importNotHere(), await quickPanel(), addonsPanel(), S.boot.chosen && optionPanels('settings'), foldersPanel(), aboutPanel())];
 
 /** A button to one of our communities, with the mark that it has at the top of the window. */
 const community = (which, name) => btn([$(`btn-${which}`)?.querySelector('svg')?.cloneNode(true), name], () => attempt('open_link', { which }), 'marked');
@@ -2039,7 +2041,7 @@ async function go(page) {
   if (!pageThere(page)) page = 'settings';
   S.page = page;
   // The game's menu may have written the file since.
-  S.view = null;
+  S.view = S.importAsked = null;
   nav();
   if (['play', 'nvidia', 'pc'].includes(page)) await refreshChecks();
   if (page === 'mods') await reload();

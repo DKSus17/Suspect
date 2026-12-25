@@ -411,6 +411,95 @@ pub(super) mod tests {
         }
     }
 
+    /// The title's Series S sharpness through its block, in a process of its own as well: out while an upscaler of
+    /// ours is in use, back with the title's, and the player's own value stays.
+    #[test]
+    fn the_titles_sharpness_is_left_out_under_our_upscalers_and_the_players_stays() {
+        const CHILD: &str = "SUSPECT_TEST_MIP_BIAS";
+        const NAME: &str = "settings::own_fields::tests::the_titles_sharpness_is_left_out_under_our_upscalers_and_the_players_stays";
+        if std::env::var_os(CHILD).is_none() {
+            let status =
+                std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", NAME]).env(CHILD, "1").status().unwrap();
+            assert!(status.success());
+            return;
+        }
+        use super::super::{MIP_BIAS, UPSCALED};
+        *state() = Some(State {
+            path: std::path::PathBuf::new(),
+            file: file::File::parse(""),
+            opts: SETTINGS
+                .iter()
+                .map(|def| Opt { def, wanted: None, running: None, launch_value: None, queued: None, title: None, env: None })
+                .collect(),
+            store: store::Store::default(),
+            manager: Some(&TEST_MANAGER),
+            live: true,
+            applied: false,
+        });
+        let at = SETTINGS.iter().position(|s| s.key == MIP_BIAS).unwrap();
+        let target = SETTINGS[at].target;
+        // What the title's block holds after an apply of `block`.
+        let applied = |block: &mut Vec<u128>| {
+            let block = block.as_mut_ptr().cast::<u8>();
+            // SAFETY: our block, BLOCK_SIZE bytes, on this thread only.
+            unsafe {
+                applying(block);
+                get(block, target).unwrap()
+            }
+        };
+        let series_s = || {
+            let mut block = vec![0u128; BLOCK_SIZE.div_ceil(16)];
+            // SAFETY: as above.
+            unsafe { put(block.as_mut_ptr().cast(), target, -1.5) };
+            block
+        };
+        UPSCALED.set(Some(true));
+        let mut block = series_s();
+        for _ in 0..3 {
+            assert_eq!(applied(&mut block), 0.0);
+            assert_eq!(state().as_ref().unwrap().opts[at].title, Some(-1.5), "our 0 read back is not the title's");
+        }
+
+        // The upscaler is changed in play, to the title's and back.
+        let mut manager = vec![0u128; 1024];
+        let address = manager.as_mut_ptr() as usize;
+        let vtable = [taken as *const () as usize; 1];
+        // SAFETY: our stand-in for the manager, with its table and its current block.
+        unsafe {
+            (address as *mut usize).write(vtable.as_ptr() as usize);
+            std::ptr::copy_nonoverlapping(
+                block.as_ptr().cast::<u8>(),
+                (address + TEST_MANAGER.current_at) as *mut u8,
+                BLOCK_SIZE,
+            );
+        }
+        for (upscaled, expected) in [(false, -1.5), (true, 0.0)] {
+            UPSCALED.set(Some(upscaled));
+            // Whoever changed it, the title's next frame sees it.
+            // SAFETY: as above.
+            unsafe { asking(address) };
+            let given = TAKEN.lock().unwrap().take().expect("given to the title");
+            // SAFETY: the copy the manager took, BLOCK_SIZE bytes.
+            assert_eq!(unsafe { get(given.as_ptr(), target) }, Some(expected), "{upscaled}");
+            // SAFETY: as above.
+            unsafe { asking(address) };
+            assert!(TAKEN.lock().unwrap().is_none(), "given once");
+        }
+
+        // The player's own value stays, and a change of the upscaler does not touch it.
+        let (pick, own) = SETTINGS[at].choices.iter().enumerate().find(|(_, c)| c.value < 0.0).map(|(i, c)| (i, c.value)).unwrap();
+        {
+            let mut state = state();
+            let o = &mut state.as_mut().unwrap().opts[at];
+            (o.wanted, o.running) = (Some(pick), Some(pick));
+        }
+        assert!((applied(&mut series_s()) - own).abs() < 1e-6);
+        UPSCALED.set(Some(false));
+        // SAFETY: as above.
+        unsafe { asking(address) };
+        assert!(TAKEN.lock().unwrap().is_none());
+    }
+
     static TAKEN: Mutex<Option<Vec<u8>>> = Mutex::new(None);
 
     extern "system" fn taken(_manager: usize, block: usize) -> u8 {

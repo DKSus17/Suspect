@@ -288,7 +288,7 @@ function showCatalog(data) {
     || latest.files.find(f=>f.name==="VIctory-Suspect-Engine-"+latest.tag.slice(1)+".zip");
   if (manual) all("[data-latest-engine]").forEach(a=>a.href=manual.url);
   // Release links must come from the public catalog, never from a planned date.
-  for (const [tag,id] of [["v2.2.1","221"],["v2.1.0","210"],["v2.0.1","201"],["v2.0.0","200"]]) {
+  for (const [tag,id] of [["v2.3.0","230"],["v2.2.1","221"],["v2.1.0","210"],["v2.0.1","201"],["v2.0.0","200"]]) {
     const v2=data.releases.find(r=>r.tag===tag);
     if (!v2) continue;
     $("#release-"+id+"-status").textContent=formatDate(v2.published);

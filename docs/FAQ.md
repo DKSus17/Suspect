@@ -4,11 +4,11 @@
 
 # Frequently asked questions
 
-**VIctory Suspect 2.2.1 for Windows** · [Español](GUIA.md#preguntas-frecuentes) · [Troubleshooting](TROUBLESHOOTING.md)
+**VIctory Suspect 2.3.0 for Windows** · [Español](GUIA.md#preguntas-frecuentes) · [Troubleshooting](TROUBLESHOOTING.md)
 
 | | |
 | --- | --- |
-| **Install and update** | [Which engine am I running?](#which-engine-am-i-running)<br>[How do I upgrade?](#how-do-i-upgrade)<br>[Does the launcher update itself?](#does-the-launcher-update-itself)<br>[Will I lose my saves when I upgrade?](#will-i-lose-my-saves-when-i-upgrade)<br>[Can I start from Steam or the desktop?](#can-i-start-from-steam-or-the-desktop)<br>[How do I change the language?](#how-do-i-change-the-language)<br>[Can I play on Linux?](#can-i-play-on-linux)<br>[How do I update the Linux launcher from 1.1.0?](#how-do-i-update-the-linux-launcher-from-110) |
+| **Install and update** | [Which engine am I running?](#which-engine-am-i-running)<br>[How do I upgrade?](#how-do-i-upgrade)<br>[Does the launcher update itself?](#does-the-launcher-update-itself)<br>[Will I lose my saves when I upgrade?](#will-i-lose-my-saves-when-i-upgrade)<br>[Can I bring my settings from another launcher?](#can-i-bring-my-settings-from-another-launcher)<br>[Can I start from Steam or the desktop?](#can-i-start-from-steam-or-the-desktop)<br>[How do I change the language?](#how-do-i-change-the-language)<br>[Can I play on Linux?](#can-i-play-on-linux)<br>[How do I update the Linux launcher from 1.1.0?](#how-do-i-update-the-linux-launcher-from-110) |
 | **Shaders** | [Why is the first launch taking so long?](#why-is-the-first-launch-taking-so-long)<br>[Why is the game preparing shaders again?](#why-is-the-game-preparing-shaders-again)<br>[Why do I see a missing shader-replace folder or an unknown prepare command?](#why-do-i-see-a-missing-shader-replace-folder-or-an-unknown-prepare-command) |
 | **Controls** | [Where are the in-game controls?](#where-are-the-in-game-controls)<br>[Can I play on a controller without accidental mouse input?](#can-i-play-on-a-controller-without-accidental-mouse-input)<br>[My keys changed after updating from 1.x. How do I get them back?](#my-keys-changed-after-updating-from-1x-how-do-i-get-them-back)<br>[Do I need Alt for fishing or lockpicking?](#do-i-need-alt-for-fishing-or-lockpicking)<br>[How do I get back to third person?](#how-do-i-get-back-to-third-person) |
 | **Picture** | [What do I need for DLSS 5?](#what-do-i-need-for-dlss-5)<br>[Why do bright signs look washed out or multicolored with DLSS 5?](#why-do-bright-signs-look-washed-out-or-multicolored-with-dlss-5)<br>[Where is Beer RR?](#where-is-beer-rr)<br>[Does the FSR provider change DLSS?](#does-the-fsr-provider-change-dlss)<br>[Why does F10 show two resolutions?](#why-does-f10-show-two-resolutions)<br>[My ultrawide HUD is centered or the output size is wrong](#my-ultrawide-hud-is-centered-or-the-output-size-is-wrong)<br>[Does turning off Frame Generation help with flicker?](#does-turning-off-frame-generation-help-with-flicker)<br>[What can I try if shadows flicker at 4K?](#what-can-i-try-if-shadows-flicker-at-4k)<br>[How can I check for trails with DLSS?](#how-can-i-check-for-trails-with-dlss)<br>[How can I check for jitter in first person?](#how-can-i-check-for-jitter-in-first-person)<br>[How can I report changes in road detail while driving?](#how-can-i-report-changes-in-road-detail-while-driving) |
@@ -32,6 +32,30 @@ The launcher tells you when there is a new version. Update it with its button in
 ### Will I lose my saves when I upgrade?
 
 No, if you keep your data folder. The launcher also backs up new or changed saves after each session. To go back to an earlier copy, open **Library → Saved games** and choose **Use this copy**. Before trying mods, press **Make a copy** there.
+
+### Can I bring my settings from another launcher?
+
+Yes, from 2.3.0. With an engine later than 2.0.0-beta in use and the game closed, open **Settings → Import from another launcher**. It lists the ones it finds on this PC. For a portable one, or a file from another PC, use **Choose folder** or **Choose file**.
+
+| Launcher | What it reads |
+| --- | --- |
+| **Tequila** 0.6 | Launch options, F10 options, keys, and the file you export with **Share settings** |
+| **VODKA** | Launch options, F10 options and keys |
+| **larp-more-better** 0.7 and 0.8 | `lmb.toml`, with everything in it |
+| **larp-more-better** 0.6 and earlier | Its `.ini` files. Choose the folder of the launcher |
+| **VIctory Bogdy** 2.5 | Launch options, F10 options and keys |
+| **Coroq** 1.5 | `graphics.json`, `overlay.toml` and the game folder. If several games have their own options, those of the last one played |
+| **Kelvaroq** | The same files as Coroq. Not tried with a real one yet: if something comes over wrong, tell us |
+
+You see each change before it is made: what comes over, what stays because your card cannot use it, and what has no place in this engine. Leave out **Graphics and display** or **Controls and keys** if you do not want them. The game folder is only taken if you have none, or if you turn it on.
+
+- If it asks for the control setting of the game, look it up in the game's own settings. Those keys depended on it.
+- Options that the other launcher left at its own default are not brought. If it may have written one by itself, the list says so.
+- The HDR paper white of Tequila, Coroq and Kelvaroq is not brought: there it only changes the interface, and here the whole picture.
+- A key of a native action (switch shoulder, dive, quick throw) stays as you have it here if the key you used has another use in this engine. Choose another in **Controls**.
+- From Coroq and Kelvaroq, the keys you changed on foot come over with the rest of that layout. The keys of vehicles, aircraft and menus do not, nor does a frame rate limit used with frame generation: there it counts the frames shown, and here the ones the game makes.
+- Environment variables, accounts, saves, add-ons turned on there by themselves, mods and shaders are not brought either.
+- The other launcher's files are only read. A copy of your settings is made first, and **Undo** takes the import back. The game folder is not part of it: change it in **Settings → Game folder**.
 
 ### Can I start from Steam or the desktop?
 
@@ -120,7 +144,7 @@ On an RTX 50, nothing else: NVIDIA's model comes with the engine since 2.2.1. An
 
 ### Why do bright signs look washed out or multicolored with DLSS 5?
 
-Try **Standard** first in the new **Neural Rendering style** option. If it does not help, turn off only **F10 → NVIDIA and upscaling → DLSS 5 Neural Rendering (Exp.)**, restart and look at the same lights again. In 2.0.1, [a player with an RTX 5070](https://github.com/DKSus17/Suspect/issues/25) got normal lighting that way, with Beer RR still on. We do not know if 2.2.1 fixes it: please tell us.
+Try **Standard** first in the new **Neural Rendering style** option. If it does not help, turn off only **F10 → NVIDIA and upscaling → DLSS 5 Neural Rendering (Exp.)**, restart and look at the same lights again. In 2.0.1, [a player with an RTX 5070](https://github.com/DKSus17/Suspect/issues/25) got normal lighting that way, with Beer RR still on. We do not know if 2.3.0 fixes it: please tell us.
 
 ### Where is Beer RR?
 
