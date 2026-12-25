@@ -9,7 +9,7 @@ header.scrolled{background:#090c10c9;box-shadow:0 6px 24px #0004;backdrop-filter
 .file-info{flex-wrap:wrap}
 .file-info .down{transform:rotate(90deg)}
 .file-info a:last-child{color:var(--lime)}
-.hero .main,.demo-button,.settings-grid .btn,.get,.patron .btn{transition:box-shadow .23s,transform .23s,background-color .23s,border-color .23s}
+.hero .main,.demo-button,.settings-grid .btn,.get{transition:box-shadow .23s,transform .23s,background-color .23s,border-color .23s}
 .main:hover,.main:focus-visible{box-shadow:0 0 30px #b6fa3638}
 .secondary:hover,.get:hover{border-color:var(--accent-line);box-shadow:0 0 22px #b6fa3615}
 .under,.support-grid p a{font-size:14px;font-weight:600;color:var(--lime);text-underline-offset:4px}
@@ -36,7 +36,7 @@ h3{font-size:clamp(21px,1.8vw,27px);letter-spacing:-.037em;line-height:1.28}
 .demo-button{min-height:44px;padding:10px 18px;font-size:14px;margin-right:16px;color:var(--lime);border-color:#697a48;background:#192017}
 .demo-stage{position:relative;width:fit-content;margin-inline:auto}
 #viewer.demo{max-width:min(96vw,1350px)}
-.demo #large{max-height:calc(94dvh - 219px);max-width:calc(96vw - 3px);min-height:0}
+.demo #large{max-height:calc(94dvh - 219px);max-width:min(1347px,calc(96vw - 3px));min-height:0}
 .demo .dialog-top{border-bottom:1px solid var(--line)}
 .demo-panel{padding:12px 16px 14px;background:#15191e;border-top:1px solid var(--line)}
 .demo-panel small{color:var(--soft);font-size:12px}
@@ -46,14 +46,11 @@ h3{font-size:clamp(21px,1.8vw,27px);letter-spacing:-.037em;line-height:1.28}
 .demo-nav button[aria-pressed=true],.switches button[aria-pressed=true]{color:var(--lime);border-color:#a6e4317a;background:#b6fa360e}
 .demo-note{font-size:14px;min-height:44px;display:block;padding:9px 0;color:#e3e7ed}
 .demo-note strong{color:var(--lime)}
-.hot,.spot-link{position:absolute}
+.hot{position:absolute}
 .hot{display:grid;place-items:center;transform:translate(-50%,-50%);background:var(--lime);color:#101509;border-radius:50%;font:800 13px Inter,sans-serif;width:30px;height:30px;border:2px solid #0b1008;box-shadow:0 0 0 5px #b6fa3655,0 0 23px #090e00}
 .hot[aria-pressed=true],.hot:focus-visible,.hot:hover{background:white;box-shadow:0 0 0 6px #b6fa3690}
-.spot-link{top:3.83%;width:7.6%;height:4.7%;transform:translate(-50%,-50%);border-radius:3px}
-.spot-link:nth-child(7){width:3.9%}
-.spot-link:hover,.spot-link:focus-visible{background:#b6fa3620;outline:1px solid var(--lime)}
 /* Configuration */
-.settings-grid,.data-grid,.support-grid,.road-grid,.backstage{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(20px,3vw,48px)}
+.settings-grid,.data-grid,.support-grid,.road-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(20px,3vw,48px)}
 .settings-grid{align-items:center;gap:6%;margin:36px 0 54px}
 .form-grid,.stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
 label{display:grid;gap:7px;align-content:start;color:#cbd1d9;font-size:14px;font-weight:600}
@@ -155,8 +152,6 @@ select:hover{border-color:#94b267}
 .backstage .fine{font-size:13px;margin:12px 0 0;color:var(--muted)}
 .backstage p:not(.fine){margin-bottom:14px}
 .backstage p .text-link{margin-right:12px}
-.backstage .patron{background:radial-gradient(ellipse at 100% 0%,#b6fa3610,transparent 65%),#121715;border-color:#37412a}
-.patron .btn{min-height:44px;font-size:15px;margin-top:8px;padding:12px 18px}
 .plan dd{text-align:right}
 #viewer .demo-panel{max-width:min(96vw,1350px)}
 .demo #large{max-height:max(210px,calc(94dvh - 219px))}
@@ -178,7 +173,7 @@ select:hover{border-color:#94b267}
   .road-grid{gap:28px}
 }
 @media(max-width:840px){
-  .settings-grid,.support-grid,.road-grid,.backstage,.data-grid{grid-template-columns:minmax(0,1fr)}
+  .settings-grid,.support-grid,.road-grid,.data-grid{grid-template-columns:minmax(0,1fr)}
   .settings-grid{margin:24px 0 36px}
   .road-grid{align-items:start}
   .support-grid h2{margin-bottom:14px}
@@ -206,7 +201,6 @@ select:hover{border-color:#94b267}
   .demo-nav button{font-size:12px;padding:5px 8px;min-height:36px}
   .demo-panel{padding:12px}
   .demo-note{min-height:88px}
-  .spot-link{display:none}
   .demo .dialog-top{font-size:14px;padding:10px;gap:6px}
   .demo #large{max-width:calc(96vw - 3px)}
   .bundle summary{gap:10px}
@@ -242,7 +236,6 @@ select:hover{border-color:#94b267}
   .bars button{gap:10px}
   .support-grid summary,#road-picks button{font-size:15px}
   .support-grid p,#road-help,.backstage p{font-size:14px}
-  .backstage .patron .btn{width:100%}
   #road-picks button{padding:14px 12px;gap:14px}
   .legend{gap:10px;font-size:12px}
 }

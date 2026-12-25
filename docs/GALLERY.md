@@ -1,102 +1,22 @@
-**Windows v2.1.0** · [Setup](v2.1.0/release/README.txt) · [Changes](v2.1.0/release/notes.md) · [Español](v2.1.0/release/notas.md)
-
-# Windows launcher 2.0.0
-
-Preview with sample data. The hardware, session and FPS values are examples.
-Vista previa con datos de ejemplo. El equipo, la sesión y los FPS son ilustrativos.
-
-| English | Español |
-| --- | --- |
-| [![Play](media/v2.0.0/play.png)](media/v2.0.0/play.png) | [![Jugar](media/v2.0.0/play-es.png)](media/v2.0.0/play-es.png) |
-| [![Graphics](media/v2.0.0/graphics.png)](media/v2.0.0/graphics.png) | [![Gráficos](media/v2.0.0/graphics-es.png)](media/v2.0.0/graphics-es.png) |
-| [![NVIDIA](media/v2.0.0/nvidia.png)](media/v2.0.0/nvidia.png) | [![NVIDIA](media/v2.0.0/nvidia-es.png)](media/v2.0.0/nvidia-es.png) |
-| [![Performance](media/v2.0.0/performance.png)](media/v2.0.0/performance.png) | [![Rendimiento](media/v2.0.0/performance-es.png)](media/v2.0.0/performance-es.png) |
-| [![Mods](media/v2.0.0/mods.png)](media/v2.0.0/mods.png) | [![Mods](media/v2.0.0/mods-es.png)](media/v2.0.0/mods-es.png) |
-| [![Versions](media/v2.0.0/versions.png)](media/v2.0.0/versions.png) | [![Versiones](media/v2.0.0/versions-es.png)](media/v2.0.0/versions-es.png) |
-| [![Settings](media/v2.0.0/settings.png)](media/v2.0.0/settings.png) | [![Ajustes](media/v2.0.0/settings-es.png)](media/v2.0.0/settings-es.png) |
-| [![Storage](media/v2.0.0/storage.png)](media/v2.0.0/storage.png) | [![Almacenamiento](media/v2.0.0/storage-es.png)](media/v2.0.0/storage-es.png) |
-
-## Archive
-
-The screenshots below show the 1.2.0 launcher. For 2.0.0, use the [new controls and setup guide](v2.0.0/release/notes.md).
-
----
-
-**1.x archive**
-
-
 ![VIctory Suspect · Player guide](media/play.svg)
 
 [Home](../README.md)  ·  [Guides](README.md)  ·  [Releases](https://github.com/DKSus17/Suspect/releases)
 
-# Launcher gallery · v1.2.0
+# Launcher gallery
 
-These are launcher previews with sample data. They show where to find each control. [Test results](../TEST_RESULTS.md#v120) describe a separate Windows gameplay check.
+These are pages of the 2.2.1 launcher, with sample data: the settings, the game folder and the graphics card are examples. Some links of the top bar are not shown.
 
-[Play](#play) · [Versions](#versions) · [Graphics](#graphics) · [NVIDIA](#nvidia) · [Performance](#performance) · [Mods](#mods) · [Discord](#discord) · [Settings](#settings)
+Son páginas del launcher 2.2.1 con datos de ejemplo: los ajustes, la carpeta del juego y la tarjeta gráfica son ilustrativos. Algún enlace de la barra de arriba no se muestra.
 
-## Play
+| English | Español |
+| :---: | :---: |
+| [![Play page: the Play button and the launch options](media/v2.2.1/play.webp)](media/v2.2.1/play.webp)<br>**Play** | [![Página Jugar: el botón Jugar y las opciones de inicio](media/v2.2.1/play-es.webp)](media/v2.2.1/play-es.webp)<br>**Jugar** |
+| [![Graphics page: picture mode, textures, ray tracing and view distance](media/v2.2.1/graphics.webp)](media/v2.2.1/graphics.webp)<br>**Graphics** | [![Página Gráficos: modo de imagen, texturas, trazado de rayos y distancia de visión](media/v2.2.1/graphics-es.webp)](media/v2.2.1/graphics-es.webp)<br>**Gráficos** |
+| [![Screen and HDR page: resolution, window mode, VSync, HDR and ultrawide](media/v2.2.1/display.webp)](media/v2.2.1/display.webp)<br>**Graphics → Screen & HDR** | [![Página Pantalla y HDR: resolución, modo de ventana, VSync, HDR y ultrapanorámico](media/v2.2.1/display-es.webp)](media/v2.2.1/display-es.webp)<br>**Gráficos → Pantalla y HDR** |
+| [![NVIDIA settings page: DLSS, Ray Reconstruction, Reflex and frame generation](media/v2.2.1/nvidia.webp)](media/v2.2.1/nvidia.webp)<br>**Graphics → NVIDIA settings** | [![Página Ajustes NVIDIA: DLSS, Ray Reconstruction, Reflex y generación de fotogramas](media/v2.2.1/nvidia-es.webp)](media/v2.2.1/nvidia-es.webp)<br>**Gráficos → Ajustes NVIDIA** |
+| [![Performance page: FPS mode, draw distance, crowds, traffic and VRAM cap](media/v2.2.1/performance.webp)](media/v2.2.1/performance.webp)<br>**Performance** | [![Página Rendimiento: modo FPS, distancia de dibujado, peatones, tráfico y límite de memoria de vídeo](media/v2.2.1/performance-es.webp)](media/v2.2.1/performance-es.webp)<br>**Rendimiento** |
+| [![Mods page: SUSPECT Menu, Spotify Radio, VI Emotes and Kerosene](media/v2.2.1/mods.webp)](media/v2.2.1/mods.webp)<br>**Mods** | [![Página Mods: SUSPECT Menu, Spotify Radio, VI Emotes y Kerosene](media/v2.2.1/mods-es.webp)](media/v2.2.1/mods-es.webp)<br>**Mods** |
+| [![Versions page: the 2.2.1 engine in use, local ZIP and updates](media/v2.2.1/versions.webp)](media/v2.2.1/versions.webp)<br>**Library → Versions** | [![Página Versiones: el motor 2.2.1 en uso, ZIP local y actualizaciones](media/v2.2.1/versions-es.webp)](media/v2.2.1/versions-es.webp)<br>**Biblioteca → Versiones** |
+| [![Settings page: language, game folder, updates and startup movies](media/v2.2.1/settings.webp)](media/v2.2.1/settings.webp)<br>**Settings** | [![Página Ajustes: idioma, carpeta del juego, actualizaciones y vídeos de inicio](media/v2.2.1/settings-es.webp)](media/v2.2.1/settings-es.webp)<br>**Ajustes** |
 
-Check the selected engine before starting. The first launch prepares shaders and pipelines.
-
-[![Play panel in the English launcher](media/v1.2.0/play.png)](media/v1.2.0/play.png)
-
-[Español · Jugar](media/v1.2.0/play-es.png)
-
-## Versions
-
-Use **Library → Versions** to check GitHub or import a local engine ZIP. Look for **In use**.
-
-[![Versions panel in the English launcher](media/v1.2.0/versions.png)](media/v1.2.0/versions.png)
-
-[Español · Versiones](media/v1.2.0/versions-es.png)
-
-## Graphics
-
-Review the display, resolution and [FSR provider](COMPATIBILITY.md#fsr-providers).
-
-[![Graphics panel in the English launcher](media/v1.2.0/graphics.png)](media/v1.2.0/graphics.png)
-
-[Español · Gráficos](media/v1.2.0/graphics-es.png)
-
-## NVIDIA
-
-Check the imported NVIDIA files. This example uses a simulated GeForce RTX 4060.
-
-[![NVIDIA panel in the English launcher](media/v1.2.0/nvidia.png)](media/v1.2.0/nvidia.png)
-
-[Español · Ajustes NVIDIA](media/v1.2.0/nvidia-es.png)
-
-## Performance
-
-Check the frame cap and graphics memory settings before comparing runs.
-
-[![Performance panel in the English launcher](media/v1.2.0/performance.png)](media/v1.2.0/performance.png)
-
-[Español · Rendimiento](media/v1.2.0/performance-es.png)
-
-## Mods
-
-Enable SUSPECT Menu before launch to use **F2** in story mode. Back up your save first.
-
-[![Mods panel in the English launcher](media/v1.2.0/mods.png)](media/v1.2.0/mods.png)
-
-[Español · Mods](media/v1.2.0/mods-es.png)
-
-## Discord
-
-The preview shows **Show on Discord** set to **Off**. [Check what may be shared](FAQ.md#what-does-discord-show).
-
-[![Discord panel in the English launcher](media/v1.2.0/discord.png)](media/v1.2.0/discord.png)
-
-[Español · Privacidad de Discord](media/v1.2.0/discord-es.png)
-
-## Settings
-
-Choose the game folder containing `game_scarlett_master.exe`.
-
-[![Settings panel in the English launcher](media/v1.2.0/settings.png)](media/v1.2.0/settings.png)
-
-[Español · Ajustes](media/v1.2.0/settings-es.png)
-
-[All guides](README.md) · [Guía en español](GUIA.md) · [Frequently asked questions](FAQ.md)
+[All guides](README.md) · [Guía en español](GUIA.md) · [Frequently asked questions](FAQ.md) · [Gallery of 1.2.0](https://github.com/DKSus17/Suspect/blob/v1.2.0/docs/GALLERY.md)

@@ -31,6 +31,11 @@ pub(super) mod stand_in {
     }
 
     pub static ANSWER: Mutex<Answer> = Mutex::new(Answer::Same);
+    /// The maps of the makings asked for, and whether one that says the model is on is refused.
+    pub static MAKINGS: Mutex<Vec<HashMap<Vec<u8>, u64>>> = Mutex::new(Vec::new());
+    pub static REFUSES_THE_WHOLE: AtomicBool = AtomicBool::new(false);
+    /// Whether every making is refused.
+    pub static REFUSES_ALL: AtomicBool = AtomicBool::new(false);
     /// What the last evaluation's map held.
     pub static GIVEN: Mutex<Option<HashMap<Vec<u8>, u64>>> = Mutex::new(None);
     pub const GREY: f32 = 0.5;
@@ -82,8 +87,17 @@ pub(super) mod stand_in {
         DONE
     }
 
-    unsafe extern "C" fn create(_: *mut c_void, _: i32, _: *mut Params, handle: *mut *mut c_void) -> u32 {
-        unsafe { handle.write(std::ptr::dangling_mut::<u64>().cast()) };
+    unsafe extern "C" fn create(_: *mut c_void, _: i32, map: *mut Params, handle: *mut *mut c_void) -> u32 {
+        // SAFETY: a map of `made`, and room for the handle.
+        unsafe {
+            let kept = (*map.cast::<Values>()).kept.clone();
+            let whole = kept.contains_key(&b"DLSSNR.Enabled"[..]);
+            MAKINGS.lock().unwrap().push(kept);
+            if whole && REFUSES_THE_WHOLE.load(Relaxed) || REFUSES_ALL.load(Relaxed) {
+                return REFUSED;
+            }
+            handle.write(std::ptr::dangling_mut::<u64>().cast());
+        }
         DONE
     }
 
@@ -297,6 +311,8 @@ fn a_frame_comes_through_and_a_model_that_refuses_leaves_nothing_behind() {
         ("SUSPECT_DLSS_NR_ENCODE", None),
         ("SUSPECT_DLSS_NR_PATH", None),
         ("SUSPECT_DLSS_NR_DIR", folder.to_str()),
+        // A PC short of memory would only wait.
+        ("SUSPECT_DLSS_NR_COMMIT_MB", Some("0")),
     ];
     let name = concat!(module_path!(), "::a_frame_comes_through_and_a_model_that_refuses_leaves_nothing_behind");
     isolated_gpu_test_env(name, None, &env, || {
@@ -331,6 +347,156 @@ fn a_frame_comes_through_and_a_model_that_refuses_leaves_nothing_behind() {
         assert!(!scale::kept(), "nothing is made for a model that is off");
     });
     let _ = std::fs::remove_dir_all(&folder);
+}
+
+/// `then` in a process of its own with the stand-in for NVIDIA's model, the settings being `more`.
+fn alone(name: &str, folder: &str, more: &[(&str, Option<&str>)], then: impl FnOnce(&Card, &Ngx)) {
+    let folder = std::env::temp_dir().join(folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join(DLL_NAME), b"stub").unwrap();
+    let mut env = vec![
+        ("SUSPECT_DLSS_NR", Some("1")),
+        ("SUSPECT_DLSS_NR_ROUTE", None),
+        ("SUSPECT_DLSS_NR_ENCODE", None),
+        ("SUSPECT_DLSS_NR_PATH", None),
+        ("SUSPECT_DLSS_NR_DIR", folder.to_str()),
+    ];
+    env.extend_from_slice(more);
+    isolated_gpu_test_env(name, None, &env, || {
+        let ngx = stand_in::ngx();
+        let card = Card::new([640, 360]);
+        prewarm_in_background(true);
+        settle(1.0);
+        then(&card, &ngx);
+    });
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+#[test]
+#[ignore = "requires a D3D12 device"]
+fn a_driver_that_refuses_the_whole_making_gets_the_one_of_before() {
+    let name = concat!(module_path!(), "::a_driver_that_refuses_the_whole_making_gets_the_one_of_before");
+    let env = [("SUSPECT_DLSS_NR_CREATE", None), ("SUSPECT_DLSS_NR_COMMIT_MB", Some("0"))];
+    alone(name, "suspect-nr-whole-making", &env, |card, ngx| {
+        let makings = || std::mem::take(&mut *stand_in::MAKINGS.lock().unwrap());
+        is(&card.frame(ngx, true, &night), card.size, night, "made whole");
+        let whole = makings();
+        assert_eq!((whole.len(), made_as(), RUNS.load(Relaxed)), (1, Some(Making::Whole), 1), "{}", status());
+        assert_eq!(whole[0].get(&b"DLSSNR.UICorrection"[..]), Some(&1));
+        // Another size on a driver that refuses it: made as before at once, and the model goes on.
+        stand_in::REFUSES_THE_WHOLE.store(true, Relaxed);
+        settle(0.5);
+        is(&card.frame(ngx, true, &night), card.size, night, "made as before");
+        let tried = makings();
+        assert_eq!((tried.len(), made_as(), RUNS.load(Relaxed)), (2, Some(Making::AsBefore), 2), "{}", status());
+        assert!(tried[0].contains_key(&b"DLSSNR.Enabled"[..]) && !tried[1].contains_key(&b"DLSSNR.Enabled"[..]));
+    });
+}
+
+#[test]
+#[ignore = "requires a D3D12 device"]
+fn a_model_with_too_little_room_waits_and_leaves_the_picture() {
+    let name = concat!(module_path!(), "::a_model_with_too_little_room_waits_and_leaves_the_picture");
+    alone(name, "suspect-nr-room", &[("SUSPECT_DLSS_NR_COMMIT_MB", None)], |card, ngx| {
+        let makings = || stand_in::MAKINGS.lock().unwrap().len();
+        *room::SAYS.lock().unwrap() = Some(207);
+        for n in 0..3 {
+            is(&card.frame(ngx, n == 0, &night), card.size, night, "it waits");
+        }
+        assert!(on() && room::waits() && status().contains("waits"), "a wait gives nothing up: {}", status());
+        assert!(!scale::kept(), "nothing is made for a model that waits");
+        assert_eq!((makings(), RUNS.load(Relaxed)), (0, 0));
+        // Room again: made at the next look, and what there is stays when it gets short once more.
+        *room::SAYS.lock().unwrap() = Some(4096);
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        is(&card.frame(ngx, true, &night), card.size, night, "made");
+        assert_eq!((makings(), RUNS.load(Relaxed), room::waits()), (1, 1, false), "{}", status());
+        *room::SAYS.lock().unwrap() = Some(207);
+        is(&card.frame(ngx, false, &night), card.size, night, "goes on");
+        assert_eq!((makings(), RUNS.load(Relaxed), room::waits()), (1, 2, false), "{}", status());
+    });
+}
+
+/// A look changed in play reaches the frame at once and a new making once it stands, and never costs the model that runs.
+#[test]
+#[ignore = "requires a D3D12 device"]
+fn a_look_changed_in_play_is_what_the_model_is_made_with() {
+    let name = concat!(module_path!(), "::a_look_changed_in_play_is_what_the_model_is_made_with");
+    let env = [
+        ("SUSPECT_DLSS_NR_COMMIT_MB", None),
+        ("SUSPECT_DLSS_NR_REMAKE", None),
+        ("SUSPECT_DLSS_NR_CREATE", None),
+        ("SUSPECT_DLSS_NR_MODEL", None),
+        ("SUSPECT_DLSS_NR_TONE", None),
+    ];
+    alone(name, "suspect-nr-look", &env, |card, ngx| {
+        const STYLE: &[u8] = b"DLSSNR.Style";
+        const TONE: &[u8] = b"DLSSNR.LocalToneStrength";
+        let made = || stand_in::MAKINGS.lock().unwrap().iter().map(|map| (map[STYLE], f32::from_bits(map[TONE] as u32))).collect::<Vec<_>>();
+        let given = || stand_in::GIVEN.lock().unwrap().as_ref().map(|map| (map[STYLE], f32::from_bits(map[TONE] as u32))).unwrap();
+        let mut frames = 0;
+        let mut frame = |what: &str| {
+            is(&card.frame(ngx, false, &night), card.size, night, what);
+            frames += 1;
+            assert_eq!(RUNS.load(Relaxed), frames, "{what}: {}", status());
+        };
+        let stand = || std::thread::sleep(std::time::Duration::from_millis(300));
+        let says = |key: &str| match standing() {
+            crate::running::State::On(words) => assert_eq!(words, suspect_core::i18n::own::text(key)),
+            other => panic!("{other:?}"),
+        };
+        *room::SAYS.lock().unwrap() = Some(9000);
+        frame("the look of the start");
+        assert_eq!((made(), given()), (vec![(2, 0.5)], (2, 0.5)));
+        // A slider on its way: each frame has it, and no model is made for a step.
+        for tone in [0.4, 0.3] {
+            ask(2, Some(tone));
+            frame("on its way");
+            assert_eq!((made().len(), given()), (1, (2, tone as f32)));
+        }
+        ask(4, Some(1.0));
+        frame("another style");
+        assert_eq!((made().len(), given()), (1, (1, 0.3)));
+        stand();
+        frame("it stands");
+        frame("and is made once");
+        assert_eq!(made(), [(2, 0.5), (1, 0.3)]);
+        // With no room for a second model the first goes on, and nothing says that it waits.
+        *room::SAYS.lock().unwrap() = Some(207);
+        ask(4, Some(0.0));
+        frame("no room");
+        stand();
+        frame("no room still");
+        assert_eq!((made().len(), given(), room::waits()), (2, (0, 0.3), false));
+        says("running.nr_look_memory");
+        *room::SAYS.lock().unwrap() = Some(9000);
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        frame("room again");
+        assert_eq!(made(), [(2, 0.5), (1, 0.3), (0, 0.3)]);
+        says("menu.choice.on");
+        // Refused: the model there is goes on, and is asked for no other.
+        stand_in::REFUSES_ALL.store(true, Relaxed);
+        ask(2, None);
+        frame("refused");
+        stand();
+        frame("refused still");
+        // Both ways to make it, once.
+        let tried = || stand_in::MAKINGS.lock().unwrap().len();
+        assert!(tried() == 5 && on(), "{}: {}", tried(), status());
+        ask(2, Some(0.0));
+        frame("the next look");
+        stand();
+        frame("the next look, which stands");
+        assert_eq!((tried(), given()), (5, (0, 0.0)));
+        // The player is told, until the look is the one it was made with.
+        says("running.nr_look_restart");
+        ask(2, Some(0.3));
+        frame("back");
+        stand();
+        frame("back at the look it has");
+        assert_eq!(tried(), 5);
+        says("menu.choice.on");
+    });
 }
 
 /// As [`super::tests::runs_over_a_picture`], through `record`: light from 0 to 8 across, as grey and in each channel.

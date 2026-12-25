@@ -52,7 +52,5 @@ todas las RTX y el menú de mods encendido para todos.
 v1.0, basta con cambiar el launcher: tus ajustes, tus partidas y los archivos de NVIDIA se quedan. El resto de pasos está
 en `LEEME.txt`.
 
-**Problemas y apoyo**: https://www.patreon.com/suspectproject
-
 Licencia: GPL-3.0 o posterior. El código fuente está en este repositorio. Basado en VIctory Bogdy V2.5.0; todos los
 créditos están en `NOTICE.md`. No tiene relación con Rockstar Games, Take-Two, Microsoft ni NVIDIA.

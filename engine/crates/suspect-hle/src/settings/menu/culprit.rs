@@ -30,8 +30,16 @@ use super::words::{label, own_words, say, t};
 use super::{BACK, BACK_SOURCES, CONFIRM, CloseHold, Device, LEFT, Menu, Poll, RIGHT, SWALLOW_MAX, TOGGLE, draft, reasons};
 
 /// Suspect's own options that are of the picture and in force as they change.
-const OWN_ONES: [&str; 7] =
-    ["dark_edges", "draw_scale", "frame_warp_reach", "neural_rendering_scale", "game_hdr_peak", "game_hdr_black_level", "game_hdr_brightness"];
+const OWN_ONES: [&str; 8] = [
+    "dark_edges",
+    "draw_scale",
+    "frame_warp_reach",
+    "neural_rendering_scale",
+    "neural_rendering_style",
+    "game_hdr_peak",
+    "game_hdr_black_level",
+    "game_hdr_brightness",
+];
 
 /// What is tried of an option that is at its default: effects that some see as a fault, and what draws the frame.
 const THE_OTHER_WAY: [(SettingId, u16); 5] = [

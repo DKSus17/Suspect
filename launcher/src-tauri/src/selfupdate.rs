@@ -63,7 +63,8 @@ pub fn failed_version(dir: &Path) -> Option<String> {
     std::fs::read_to_string(dir.join(FAILED)).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
 }
 
-/// Puts the program that stepped aside back in its place (the new one that did not start leaves).
+/// Puts the program that stepped aside back in its place (the new one that did not start leaves). A new one that
+/// is not there any more, taken by an antivirus as it started, is in nobody's way.
 pub fn revert(program: &Path) -> Result<(), String> {
     let old = old_of(program);
     if !old.is_file() {
@@ -71,7 +72,10 @@ pub fn revert(program: &Path) -> Result<(), String> {
     }
     let failed = program.with_extension("failed");
     let _ = std::fs::remove_file(&failed);
-    std::fs::rename(program, &failed).map_err(|e| e.to_string())?;
+    match std::fs::rename(program, &failed) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
+        _ => {}
+    }
     if let Err(e) = std::fs::rename(&old, program) {
         let _ = std::fs::rename(&failed, program);
         return Err(e.to_string());
@@ -196,5 +200,28 @@ mod tests {
         assert!(result.is_err());
         assert_eq!(std::fs::read(&program).unwrap(), b"before");
         assert_eq!(failed_version(&dir).as_deref(), Some("1.2.1"));
+    }
+
+    /// An antivirus that takes the new program as it starts leaves nothing to move away: the one before still
+    /// comes back, so that the shortcuts and `--play` find a launcher.
+    #[test]
+    fn the_previous_launcher_comes_back_when_the_new_one_is_gone() {
+        let scratch = crate::home::scratch::Scratch::new("component-revert-gone");
+        let program = scratch.0.root.join("launcher.exe");
+        std::fs::write(&program, b"before").unwrap();
+        std::fs::write(new_of(&program), b"after").unwrap();
+        swap(&program, &new_of(&program)).unwrap();
+        let dir = scratch.0.launcher();
+        let result = start_and_watch(&program, &dir, "1.2.1", std::time::Duration::from_secs(2), || {
+            std::fs::remove_file(&program)?;
+            Err(std::io::Error::from_raw_os_error(225))
+        });
+        assert!(result.as_ref().is_err_and(|e| e.ends_with("The previous version was restored.")), "{result:?}");
+        assert_eq!(std::fs::read(&program).unwrap(), b"before");
+        assert!(!old_of(&program).exists() && !program.with_extension("failed").exists());
+        assert_eq!(failed_version(&dir).as_deref(), Some("1.2.1"));
+        // With neither of the two there is nothing to put back, and it is said.
+        std::fs::remove_file(&program).unwrap();
+        assert_eq!(revert(&program), Err("the previous program is not there".into()));
     }
 }

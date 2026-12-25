@@ -1,197 +1,219 @@
-## Windows v2.1.0
+![VIctory Suspect · Player guide](media/play.svg)
 
-Elige primero el perfil de imagen. Después ajusta la resolución a la del monitor, selecciona **Ultrapanorámico → Auto** y reinicia el juego. Para reducir la carga, elige una resolución 16:9 inferior y activa el modo ultrapanorámico. Si usas varias pantallas, Windows debe mostrarlas como una sola. Series S puede reducir la resolución. El motor adapta las salidas muy anchas al límite de 16.384 píxeles por textura. La VRAM disponible también influye.
+[Inicio](../LEEME.md)  ·  [Guías en inglés](README.md)  ·  [Descargas](https://github.com/DKSus17/Suspect/releases)
 
-[Instalación](v2.1.0/release/LEEME.txt) · [Novedades](v2.1.0/release/notas.md)
+# Guía de VIctory Suspect 2.2.1
 
-**Tus teclas de la 1.x.** Con la 2.1.0, abre **Controles** en el launcher con el juego cerrado. **Tus teclas de 1.x** las recupera. Si ves dos botones, elige el que coincida con el ajuste de controles del menú del propio juego, porque la 1.x movía correr, saltar, agacharse y recargar según ese ajuste. **Deshacer** lo revierte. **Restaurar teclas** vuelve a la distribución Estándar, hecha para el ajuste **Clásico** del juego. Las otras dos distribuciones están hechas para el ajuste **Predeterminado**. Los nombres de las teclas en pantalla cambian en el siguiente arranque. Para volver a las teclas que hiciste en el juego, elige **La tuya** en **Distribución de las teclas**.
-
-**Ratón en minijuegos.** Con la cámara directa, mantén Alt y mueve el ratón para controlar la palanca derecha al pescar o abrir cerraduras. Desde la 2.1.0 la palanca se queda donde la dejas, y con dos pulsaciones de Alt sigue activa sin mantener la tecla. Otras dos devuelven el ratón a la cámara. Para probar la emulación de palanca en todo el juego, cierra el juego y el launcher, guarda una copia de suspect.toml y añade `SUSPECT_MOUSE_CAMERA = "stick"` dentro de `[overrides]`. Crea la sección solo si falta. Reinicia y prueba. Para recuperar la cámara directa, elimina esa línea y reinicia.
-
-**Caché.** Conserva la carpeta de caché al actualizar desde la 2.0.0 o la 2.0.1. Si se repite toda la preparación dos veces seguidas sin cambiar los ajustes ni el controlador, adjunta los dos informes en [#12](https://github.com/DKSus17/Suspect/issues/12).
-
-**¿Vienes de la 1.2.0?** Actualiza primero el launcher. Tras el reinicio, abre **Biblioteca → Versiones**, instala el motor y comprueba que la **v2.1.0** aparece **En uso**. Para instalarlo manualmente, deja el ZIP del motor sin extraer junto al launcher nuevo y pulsa **Añadir ZIP local**. Conserva el motor anterior si quieres volver a usarlo.
-
-**La primera carga puede tardar media hora o más.** Deja que termine la preparación de shaders. Revisa las teclas personalizadas en F10. Haz una copia de tu partida antes de probar mods en el modo historia.
-
-El nuevo menú de mods VISE se abre con **Insert** o con **RB + cruceta izquierda**. F9 alterna entre tres vistas y oculto. En F10 puedes probar **Optimizar mi PC**. Si ves saltos en sombras o iconos del mapa, desactiva la generación de fotogramas para comparar.
-
----
-
-# VIctory Suspect v1.2.0 para Windows
-
-[Inicio](../LEEME.md) · [Preguntas frecuentes](#preguntas-frecuentes) · [English](INSTALLATION.md) · [Galería](GALLERY.md) · [Descargas de GitHub](https://github.com/DKSus17/Suspect/releases/tag/v1.2.0)
+[Descarga](#descarga) · [Instalación](#instalación) · [Actualizar](#actualizar) · [Gráficos](#gráficos) · [Controles](#menús-y-controles) · [Discord](#privacidad-en-discord) · [Preguntas](#preguntas-frecuentes) · [Problemas](#si-tienes-problemas) · [English](INSTALLATION.md)
 
 ## Descarga
 
-Necesitas Windows x64, una gráfica NVIDIA y tu propia copia del juego 1.0.2.1. El paquete del motor no incluye los archivos del juego ni las bibliotecas DLSS de NVIDIA.
+Necesitas Windows 10 u 11 de 64 bits, una NVIDIA GTX 16, RTX 20 o posterior, unos 10 GB libres para la caché y tu propia copia del juego, versión 1.0.2.1. No se incluye ningún archivo del juego.
 
-| Archivo | Para qué sirve |
+| Archivo de la [v2.2.1](https://github.com/DKSus17/Suspect/releases/tag/v2.2.1) | Para qué sirve |
 | --- | --- |
-| [VIctory-Suspect-Launcher.exe](https://github.com/DKSus17/Suspect/releases/download/v1.2.0/VIctory-Suspect-Launcher.exe) | Abre y configura el launcher. Si ya tenías una versión, ciérrala antes de sustituir el archivo. |
-| [VIctory-Suspect-v1.2.0.zip](https://github.com/DKSus17/Suspect/releases/download/v1.2.0/VIctory-Suspect-v1.2.0.zip) | Instala el motor sin descomprimir el ZIP. |
-| [SHA256SUMS.txt](https://github.com/DKSus17/Suspect/releases/download/v1.2.0/SHA256SUMS.txt) | Permite comprobar que el archivo coincide con el de la versión publicada. |
+| [VIctory-Suspect-Launcher.exe](https://github.com/DKSus17/Suspect/releases/download/v2.2.1/VIctory-Suspect-Launcher.exe) | Empieza por aquí. El launcher descarga el motor por ti. |
+| [VIctory-Suspect-Engine-2.2.1.zip](https://github.com/DKSus17/Suspect/releases/download/v2.2.1/VIctory-Suspect-Engine-2.2.1.zip) | Solo si quieres instalar el motor a mano. Pesa unos 371 MB (389 millones de bytes). No lo extraigas. |
+| [SHA256SUMS.txt](https://github.com/DKSus17/Suspect/releases/download/v2.2.1/SHA256SUMS.txt) | Para comprobar que una descarga es el archivo publicado. |
 
-Antes de abrir los archivos, ejecuta en PowerShell desde la carpeta de descarga los comandos correspondientes y compara los 64 caracteres de cada resultado con la línea del mismo archivo. Si hay diferencias, detente y revisa la descarga.
+> [!IMPORTANT]
+> Los ejecutables no están firmados, así que Windows puede mostrar un aviso. Para comprobar una descarga, ejecuta esto en PowerShell desde su carpeta y compara el resultado entero con la línea del mismo archivo en la lista. Si no coinciden, no lo abras.
 
 ```powershell
 Get-FileHash -Algorithm SHA256 -LiteralPath .\VIctory-Suspect-Launcher.exe
-Get-FileHash -Algorithm SHA256 -LiteralPath .\VIctory-Suspect-v1.2.0.zip
 ```
 
 ## Instalación
 
-1. Abre el launcher y pulsa el engranaje. En **Ajustes → Carpeta del juego**, elige la carpeta que contiene `game_scarlett_master.exe`.
-2. En **Biblioteca → Versiones**, pulsa **Comprobar en GitHub**. Cuando aparezca la versión 1.2.0, pulsa **Descargar motor**. Si ya tienes el ZIP, usa **Añadir ZIP local** y selecciónalo directamente.
-3. En los motores instalados, busca **En uso** junto a la versión 1.2.0. Para cambiar de versión pulsa **Usar** en la que quieras probar. El launcher se actualiza por separado.
-4. Si tienes una GeForce RTX compatible y quieres DLSS, sigue los pasos de [Gráficos](#gráficos). Comprueba también tus [ajustes de privacidad](#privacidad-en-discord).
-5. Pulsa **JUGAR**. El primer inicio prepara los shaders y las instrucciones de dibujo. Puede tardar varios minutos. Si el contador avanza, espera a que el juego arranque automáticamente.
+1. Abre `VIctory-Suspect-Launcher.exe`. En **Ajustes → Carpeta del juego**, elige la carpeta que contiene `game_scarlett_master.exe`.
+2. En **Biblioteca → Versiones**, pulsa **Descargar motor**. Para instalarlo a mano, pulsa **Añadir ZIP local** y elige `VIctory-Suspect-Engine-2.2.1.zip` sin extraerlo. Comprueba que la 2.2.1 pone **En uso**.
+3. En **Gráficos → Ajustes avanzados**, aplica el **Punto de partida** de tu tarjeta.
+4. Recomendado: en **Herramientas → Windows y PC → Perfil del driver**, pulsa **Configurar el perfil**. Sin él, el juego puede cerrarse solo. Cambia un único valor del driver, solo para `victory-suspect.exe`, y Windows pide permiso de administrador.
+5. Pulsa **Jugar**. El primer arranque prepara los shaders y puede tardar 30 minutos o más. No lo cierres: el juego se abre solo cuando están listos.
 
-[Ver la pantalla de versiones](media/v1.2.0/versions-es.png) · [Ver la carpeta del juego](media/v1.2.0/settings-es.png)
+En el juego, pulsa **F10** para ver qué ajustes están funcionando de verdad.
 
-## Actualizar desde la 1.1.0
+## Actualizar
 
-1. Cierra el launcher anterior y abre el [nuevo ejecutable de Windows](https://github.com/DKSus17/Suspect/releases/download/v1.2.0/VIctory-Suspect-Launcher.exe). Conserva la instalación del motor anterior.
-2. En **Biblioteca → Versiones**, busca la versión de GitHub y descarga el motor 1.2.0. El launcher valida las cinco bibliotecas compartidas antes de reutilizarlas. Si no las encuentra o no coinciden, descarga también el paquete de bibliotecas.
-3. Tras el reinicio, comprueba la versión activa. Al iniciar el juego verás **v1.2.0** y **Real FPS** en el título de la ventana. Si prefieres volver a la anterior, selecciónala entre los motores instalados.
+Antes de nada, haz una copia en **Biblioteca → Partidas → Hacer una copia**.
 
-El ZIP manual ya contiene todo el motor y el menú F2. Para la instalación local, usa **Añadir ZIP local** con el ZIP completo sin extraerlo. Los archivos Engine y Runtime individuales son para el actualizador.
+**Desde la 1.2.0 o una posterior.** Actualiza primero el launcher. Tras el reinicio, abre **Biblioteca → Versiones**, instala el motor y comprueba que la **v2.2.1** pone **En uso**. Actualiza los dos: los arreglos de las partidas están repartidos entre ellos.
+
+**Desde una anterior.** Cierra el launcher, sustituye `VIctory-Suspect-Launcher.exe` por el [nuevo](https://github.com/DKSus17/Suspect/releases/download/v2.2.1/VIctory-Suspect-Launcher.exe) e instala el motor en **Biblioteca → Versiones**.
+
+- Conserva tu carpeta de AppData. Tiene tus partidas, tus ajustes y tus shaders.
+- Si vienes de la 1.x, revisa tus teclas en F10. El launcher puede [recuperar las que tenías](#cómo-recupero-mis-teclas-de-la-1x).
+- Si usabas el preset **PC de gama alta**, elígelo otra vez. Basta con una vez.
+
+**Para volver atrás**, pulsa **Usar** junto a la versión que tenías, en **Motores instalados**.
 
 ## Gráficos
 
-**DLSS.** Instala primero el motor. En **Herramientas → Ajustes NVIDIA → Archivos de NVIDIA**, usa la página de descarga de NVIDIA para obtener el [SDK Streamline 2.14.16](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16). Pulsa **Elegir ZIP** y revisa si queda algún archivo pendiente. Ya en partida, comprueba el reescalado activo con **F10**.
+| Tarjeta | Escalado | Ray Reconstruction | Generación de fotogramas | DLSS 5 (experimental) |
+| --- | --- | --- | --- | --- |
+| **RTX 50** | DLSS | Sí | NVIDIA | El modelo de NVIDIA viene con el motor |
+| **RTX 40** | DLSS | Sí | NVIDIA | Necesita la compilación openNR, no incluida |
+| **RTX 20 y 30** | DLSS | Sí | FSR | Necesita la compilación openNR, no incluida |
+| **GTX 16** | FSR | No | Sin modo documentado | No |
 
-**FSR.** El proveedor predeterminado en **Gráficos → Proveedor de FSR** es **FSR oficial**. El modo opcional **FSR 4 INT8** de fsr4xyz es una modificación de la comunidad sin firma ni certificación. Su inclusión no acredita compatibilidad oficial con NVIDIA ni una mejora de rendimiento. El cambio de proveedor se aplica al reiniciar el juego y deja DLSS como estaba. Para volver al original, elige **FSR oficial** y reinicia el juego.
+Lo probamos en una RTX 3070 de 8 GB. No tenemos ninguna RTX 50, así que no hemos visto DLSS 5 funcionar ahí.
 
-En una RTX, si quieres probar INT8, elige también **FSR** como reescalador en **F10** después de reiniciar. El selector de proveedor por sí solo conserva el reescalador actual. La generación de fotogramas se configura aparte.
+**DLSS y Reflex.** Vienen con el motor desde la 2.2.1: no hay que descargar ni importar nada. Solo si el launcher dice que faltan archivos, instala el motor otra vez, o entra en **Gráficos → Ajustes NVIDIA → Ajustes avanzados → Archivos de NVIDIA** y elige con **Elegir ZIP** el [SDK Streamline 2.14.16](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16).
 
-**Pantallas.** Si la imagen aparece demasiado blanca, comprueba qué monitor usa el juego y si el HDR de Windows coincide con ese monitor. En una pantalla sin HDR utiliza SDR antes de ajustar el brillo.
+**DLSS 5.** Está apagado hasta que enciendes **DLSS 5 Neural Rendering (exp.)** en **F10 → NVIDIA y escalado**. Gasta FPS y memoria de vídeo. En una RTX 20, 30 o 40 necesitas la compilación openNR de `nvngx_dlssnr.dll`, que no es de NVIDIA, y el driver 610.88 o posterior. Si ya la tienes en el PC, el launcher la encuentra solo al abrirse, la comprueba y la coloca. También puedes soltar el archivo, su ZIP o su carpeta en la ventana, o pulsar **Buscar DLSS 5 en este PC** en **Gráficos → Ajustes NVIDIA**. El launcher no descarga nada. Después elige **openNR** en **Modelo de Neural Rendering**.
 
-## Nitidez
+**FSR.** El proveedor predeterminado en **Gráficos → Proveedor de FSR** es **FSR oficial**. **FSR 4 INT8**, de fsr4xyz, es una modificación opcional sin firma ni certificación. Venía con el motor 1.2.0 y no viene con los motores 2.x. Con ellos, el launcher dice que falta el archivo opcional y usa el FSR oficial. El proveedor de FSR no toca DLSS.
 
-El filtro opcional NIS se aplica después del reescalado. DLSS mantiene RCAS de serie. Para probar NIS con DLSS o FSR, busca **F10 → Picture → DLSS sharpener** en la interfaz en inglés, elige **NIS** y sube **Upscaler sharpening** por encima de cero. En la 1.2.0 el menú puede indicar «solo DLSS» aunque tengas FSR activo. Puedes seleccionar NIS igualmente. Puedes empezar por 0,1 y comparar los bordes al mover la cámara. Con el valor a cero se desactiva la nitidez adicional.
+**Nitidez.** RCAS es el filtro de serie. Para probar NIS con DLSS o FSR, elígelo en **F10** y sube la nitidez por encima de cero. Empieza por 0,1 y compara los bordes al mover la cámara.
+
+**HDR.** El motor lee el HDR y el brillo del monitor donde está el juego. Si la imagen sale demasiado blanca, comprueba el HDR de Windows en ese monitor. En una pantalla sin HDR, usa SDR.
 
 ## Menús y controles
 
-**Lluvia.** Se mantiene el arreglo de la 1.1.0 para el mundo abierto de la versión 1.0.2.1 del juego. Entra en **Ajustes → Juego → Arreglo de la lluvia**. En partida puedes cambiarlo al instante desde **F10 → Picture → Rain Fix** en la interfaz inglesa. El valor predeterminado recupera lo elegido en el launcher. Las misiones y cinemáticas mantienen su propia lluvia.
-
 | Tecla | Uso |
-| --- | --- |
-| **F2** | Abre SUSPECT Menu en el modo historia. Actívalo o desactívalo en **Mods → Menú de mods en el juego** antes de iniciar la partida. Guarda una copia de tu partida antes de hacer cambios. |
-| **F9** | Cambia la vista del monitor de rendimiento. **Real FPS** también aparece en la barra de la ventana y cuenta los fotogramas que dibuja el motor antes de generar otros adicionales. |
-| **F10** | Permite revisar los gráficos y los controles durante la partida. Con mando pulsa **Vista + Menú** a la vez. |
+| :---: | --- |
+| <kbd>Insert</kbd> | Abre el menú de mods VISE en el modo historia. Con mando, RB + cruceta izquierda. El antiguo de F2 ya no está. |
+| <kbd>F9</kbd> | Alterna entre el monitor compacto, avanzado, de desarrollador y oculto. |
+| <kbd>F10</kbd> | Abre los ajustes y **Optimizar mi PC**. Con mando, Vista + Menú a la vez. |
+| <kbd>Fin</kbd> | Apaga el teclado y el ratón durante la partida, para jugar con mando. Púlsala otra vez para recuperarlos. |
 
 ## Privacidad en Discord
 
-Para desactivar la integración, selecciona **Ajustes → Juego → Mostrar en Discord → Desactivado** antes de jugar. [Ver el ajuste en español](media/v1.2.0/discord-es.png).
+Si lo permites, Discord puede mostrar que estás jugando, tu personaje, cómo te mueves, la zona aproximada y tus estrellas de búsqueda. Para apagarlo, usa la opción de Discord en **Ajustes → General**. Discord tiene además su propia detección de actividad, con su propio ajuste.
 
-Si quieres compartir actividad, abre Discord en el PC y permite compartirla en sus ajustes. Para esta función necesitas PowerShell 7 y que Windows encuentre `pwsh.exe` en `PATH`. El juego funciona sin esta integración.
-
-La actividad puede incluir el personaje, el modo de desplazamiento, la zona aproximada del mapa y las estrellas de búsqueda si el menú F2 está cargado y dispone de los datos. El texto sigue el idioma de Windows cuando hay una traducción disponible. El ajuste del launcher controla la integración de SUSPECT. Revisa también los ajustes de actividad de Discord si el cliente detecta el juego por su cuenta.
+Necesita Discord abierto en el PC, con la actividad compartida, y PowerShell 7 como `pwsh.exe` en `PATH`. El juego funciona sin ello.
 
 ## Preguntas frecuentes
 
-[Actualizar](#actualizar-desde-la-110) · [Cámara](#cómo-vuelvo-a-tercera-persona) · [Enviar registros](#cómo-envío-un-informe-de-la-partida) · [Primera carga](#por-qué-tarda-la-primera-carga) · [Procesador](#conviene-usar-solo-los-p-cores) · [FPS](#por-qué-veo-dos-cifras-de-fps) · [Discord](#privacidad-en-discord) · [English FAQ](FAQ.md)
-
-[Motor activo](#qué-motor-estoy-usando) · [Segunda carga](#por-qué-se-preparan-los-shaders-otra-vez) · [Resolución](#por-qué-aparecen-dos-resoluciones-en-f10) · [Sombras](#qué-puedo-probar-si-las-sombras-parpadean-en-4k) · [Cámara en el coche](#cómo-compruebo-si-la-mano-tiembla-en-primera-persona) · [Estelas con DLSS](#cómo-compruebo-las-estelas-en-movimiento-con-dlss) · [Actualizar en Linux](#cómo-actualizo-el-launcher-de-linux-desde-la-110)
-
-### ¿Cómo uso el clonador de llaves sin arrastrar tanto el ratón?
-
-En la v2.0.1, deja el ratón quieto y prueba a mantener **K** para tirar hacia abajo. Cuando la palanca derecha está en reposo, **I / J / K / L** simulan arriba, izquierda, abajo y derecha. Es una alternativa mientras se investiga el [problema del ratón en los minijuegos](https://github.com/DKSus17/Suspect/issues/24). Si desactivaste el teclado y el ratón con **Fin**, vuelve a pulsarla antes de probar.
-
-### ¿Por qué falta shader-replace o falla el comando prepare?
-
-Si al usar la v2.0.1 aparece `Missing beside the engine: shader-replace` o el registro dice `unrecognized subcommand 'prepare'`, comprueba también la versión del launcher. Ambos avisos pueden aparecer si se utiliza el método de arranque antiguo. El motor 2.0.1 incluye los shaders y se ocupa de prepararlos.
-
-Actualiza primero el launcher. En **Biblioteca → Versiones**, comprueba qué motor figura **En uso**. Si añadiste una carpeta a mano, prueba **Añadir ZIP local** con el [ZIP original del motor v2.0.1](https://github.com/DKSus17/Suspect/releases/tag/v2.0.1). Conserva la caché y las partidas. Si el error continúa, indica ambas versiones y cómo instalaste el motor.
-
-### ¿Por qué sigue centrado el radar en mi ultrapanorámico?
-
-En la v2.0.1, el radar se coloca por defecto en el borde con la resolución ultrapanorámica nativa. Si guardaste **Centrado**, se respeta esa elección. Prueba **F10 → Juego → Posición del HUD → Bordes de la pantalla** y reinicia. Si [el problema continúa](https://github.com/DKSus17/Suspect/issues/23), indica qué elementos siguen desplazados y la resolución de salida que muestra F9.
-
-### ¿Por qué se ven luces quemadas o de varios colores con DLSS 5?
-
-En la v2.0.1 desactiva solo **F10 → NVIDIA y escalado → DLSS 5 Neural Rendering (exp.)**. Reinicia y compara las mismas luces desde el mismo lugar. Deja Beer RR y HDR como estaban. [Un usuario con una RTX 5070](https://github.com/DKSus17/Suspect/issues/25) recuperó los colores normales con Beer RR activo. La causa sigue en investigación.
-
-En la **v2.1.0**, si quieres probar la opción experimental con una RTX 50, activa Neural Rendering y compara **Dónde trabaja Neural Rendering → La luz del juego** con **La imagen terminada**. Reinicia después de cada cambio. La segunda opción se aplica después de ajustar la exposición y el mapeo de tonos. También puede afectar a la interfaz. Aún no se ha confirmado si corrige los colores.
-
-### ¿Ayuda desactivar la generación de fotogramas si hay parpadeos?
-
-En una prueba con la v2.0.0, desactivarla redujo el [parpadeo del suelo al caminar](https://github.com/DKSus17/Suspect/issues/21). El mismo jugador vio una gran mejora al desactivar Ray Reconstruction y usar DLSS Super Resolution, incluso con generación de fotogramas 2×. Repite el recorrido y comprueba en F9 que la resolución de renderizado sea la misma.
-
-Los [semáforos lejanos](https://github.com/DKSus17/Suspect/issues/20) seguían parpadeando al conducir sin generación de fotogramas y se estabilizaban al parar. En el caso de las [hojas de los árboles](https://github.com/DKSus17/Suspect/issues/22), comprueba si cambia el brillo incluso con la cámara quieta.
-
-### ¿Cómo informo de cambios en el detalle de la carretera al conducir?
-
-Si ves [cambios en la carretera en la v2.1.0](https://github.com/DKSus17/Suspect/issues/29), detén el coche y deja la cámara quieta unos segundos. Después inclina la cámara sin mover el coche. Indica si el asfalto gana nitidez mientras esperas o si la zona de transición se mueve con la cámara. Incluye tu tarjeta gráfica y el código de ajustes de **F10 → Pantalla**. El código omite los límites de memoria. Si cambiaste el presupuesto de carga de texturas, indícalo aparte.
+- [¿Qué motor estoy usando?](#qué-motor-estoy-usando)
+- [¿Pierdo mis partidas al actualizar?](#pierdo-mis-partidas-al-actualizar)
+- [¿Puedo arrancar desde Steam o desde el escritorio?](#puedo-arrancar-desde-steam-o-desde-el-escritorio)
+- [¿Por qué tarda la primera carga?](#por-qué-tarda-la-primera-carga)
+- [¿Por qué se preparan los shaders otra vez?](#por-qué-se-preparan-los-shaders-otra-vez)
+- [¿Por qué falta shader-replace o falla el comando prepare?](#por-qué-falta-shader-replace-o-falla-el-comando-prepare)
+- [¿Cómo recupero mis teclas de la 1.x?](#cómo-recupero-mis-teclas-de-la-1x)
+- [¿Hace falta Alt en los minijuegos?](#hace-falta-alt-en-los-minijuegos)
+- [¿Cómo vuelvo a tercera persona?](#cómo-vuelvo-a-tercera-persona)
+- [¿Por qué se ven luces quemadas o de varios colores con DLSS 5?](#por-qué-se-ven-luces-quemadas-o-de-varios-colores-con-dlss-5)
+- [¿Ayuda desactivar la generación de fotogramas si hay parpadeos?](#ayuda-desactivar-la-generación-de-fotogramas-si-hay-parpadeos)
+- [¿Por qué aparecen dos resoluciones en F10?](#por-qué-aparecen-dos-resoluciones-en-f10)
+- [¿Por qué el HUD está centrado en mi ultrapanorámico?](#por-qué-el-hud-está-centrado-en-mi-ultrapanorámico)
+- [¿Qué puedo probar si las sombras parpadean en 4K?](#qué-puedo-probar-si-las-sombras-parpadean-en-4k)
+- [¿Cómo compruebo las estelas en movimiento con DLSS?](#cómo-compruebo-las-estelas-en-movimiento-con-dlss)
+- [¿Cómo compruebo si la mano tiembla en primera persona?](#cómo-compruebo-si-la-mano-tiembla-en-primera-persona)
+- [¿Cómo informo de cambios en el detalle de la carretera?](#cómo-informo-de-cambios-en-el-detalle-de-la-carretera)
+- [¿Conviene usar solo los P-cores?](#conviene-usar-solo-los-p-cores)
+- [¿Por qué veo dos cifras de FPS?](#por-qué-veo-dos-cifras-de-fps)
+- [¿Cómo envío un informe de la partida?](#cómo-envío-un-informe-de-la-partida)
+- [¿Cómo actualizo el launcher de Linux desde la 1.1.0?](#cómo-actualizo-el-launcher-de-linux-desde-la-110)
 
 ### ¿Qué motor estoy usando?
 
-Abre **Biblioteca → Versiones → Motores instalados**. La fila marcada **En uso** indica qué motor arrancará. El launcher tiene su propia versión. Si te falta una opción después de actualizarlo, comprueba primero esa fila. Pulsa **Usar** junto al motor que quieras o **Añadir ZIP local** si tienes el archivo. Si la descarga incluye otro ZIP junto al launcher, selecciona ese ZIP interior sin descomprimirlo.
+Abre **Biblioteca → Versiones → Motores instalados**. La fila que pone **En uso** es el motor que arrancará. El launcher tiene su propia versión. Si te falta una opción después de actualizar el launcher, mira primero esa fila.
 
-### ¿Cómo paso de la 1.1.0 o de la beta a la versión estable?
+### ¿Pierdo mis partidas al actualizar?
 
-Cierra el juego y el launcher anterior. Conserva el motor instalado. Abre el [launcher de la 1.2.0](https://github.com/DKSus17/Suspect/releases/download/v1.2.0/VIctory-Suspect-Launcher.exe) y ve a **Biblioteca → Versiones → Comprobar en GitHub**. Pulsa **Descargar motor** para la 1.2.0. Comprueba que **En uso** aparece junto a la versión estable. Si ya tienes el ZIP del motor, elige **Añadir ZIP local** sin descomprimirlo.
+No, si conservas tu carpeta de datos. Además, el launcher guarda una copia de las partidas nuevas o cambiadas al terminar cada sesión. Para volver a una anterior, abre **Biblioteca → Partidas** y elige **Usar esta copia**. Antes de probar mods, pulsa ahí **Hacer una copia**.
 
-### ¿Cómo vuelvo a tercera persona?
+### ¿Puedo arrancar desde Steam o desde el escritorio?
 
-Cierra los menús y pulsa **F7** una vez durante la partida. SUSPECT tiene su propio control de primera persona aunque el menú F2 indique que está desactivada. Para alternar entre las cámaras normales, mantén pulsada la **flecha abajo** y toca **Espacio**. Son las teclas predeterminadas.
-
-### ¿Cómo envío un informe de la partida?
-
-1. Cierra el juego después de la partida. El launcher guarda los registros automáticamente.
-2. Ve a **Herramientas → Diagnóstico → Informe para compartir** y pulsa **Crear ZIP**. Deja fuera el volcado de memoria.
-3. Se abrirá la carpeta de informes. Revisa el ZIP antes de enviarlo por privado a soporte. Indica el minuto aproximado, qué estabas haciendo y si se repite.
-
-El ZIP puede incluir varias sesiones recientes. El launcher filtra nombres y rutas personales. Evita publicar registros originales, partidas, archivos del juego o volcados de memoria. El archivo `crash.txt` también puede contener cierres normales.
+Sí, cuando ya hayas jugado una vez desde el launcher. Para el escritorio, usa **Ajustes → Arrancar sin el launcher → Crear acceso directo**. Para Steam, añade `VIctory-Suspect-Launcher.exe` como juego que no es de Steam y pon `--play` en **Propiedades → Parámetros de lanzamiento**. Si hay que preparar shaders, se abre el launcher, enseña el progreso y después arranca el juego.
 
 ### ¿Por qué tarda la primera carga?
 
-El motor prepara los shaders y las instrucciones de dibujo. Si el contador avanza, deja que termine. Para comparar rendimiento, repite el recorrido con la misma partida después de esa primera carga. Si se detiene, indica en el informe el último paso visible y cuánto tiempo estuvo parado.
+El motor prepara los shaders, y puede tardar 30 minutos o más. Mientras el contador avance, déjalo terminar. Si se para, dinos el último paso que ves y cuánto tiempo estuvo parado.
 
 ### ¿Por qué se preparan los shaders otra vez?
 
-Conserva la caché. Cambiar de motor, carpeta del juego, resolución o ciertos ajustes gráficos puede provocar otra preparación. Si se repite, carga dos veces la misma partida con los mismos ajustes y cierra el juego normalmente entre pruebas. Anota cuánto tarda cada arranque, si el contador vuelve a cero y si aparece en el launcher o en el juego. Incluye la gráfica y la versión del controlador en el [informe privado](#cómo-envío-un-informe-de-la-partida).
+Un motor, una tarjeta o un driver nuevos, otra resolución u otros ajustes gráficos pueden necesitar más trabajo. Conserva la carpeta de caché y no borres AppData. Si se prepara todo otra vez en dos arranques seguidos con los mismos ajustes, mándanos los informes de las dos sesiones en la [#12](https://github.com/DKSus17/Suspect/issues/12).
+
+### ¿Por qué falta shader-replace o falla el comando prepare?
+
+Los dos avisos salen al usar un launcher antiguo con un motor 2.x. Actualiza el launcher. Si añadiste el motor como carpeta, instálalo otra vez con **Añadir ZIP local** y el ZIP original.
+
+### ¿Cómo recupero mis teclas de la 1.x?
+
+Abre **Controles** en el launcher con el juego cerrado. **Tus teclas de 1.x** las recupera. Si ves dos botones, elige el que coincida con el ajuste de controles del menú del propio juego, porque la 1.x movía correr, saltar, agacharse y recargar según ese ajuste. **Deshacer** lo revierte.
+
+**Restaurar teclas** vuelve a la distribución Estándar, hecha para el ajuste **Clásico** del juego. Las otras dos están hechas para el ajuste **Predeterminado**. Los nombres de las teclas en pantalla cambian en el siguiente arranque. Para volver a las teclas que hiciste en el juego, elige **La tuya** en **Distribución de las teclas**.
+
+### ¿Hace falta Alt en los minijuegos?
+
+No, desde la 2.2.1. En los minijuegos que el motor conoce, como abrir cerraduras y coches, hacer un puente, abrir cajas fuertes y pescar, el ratón mueve por sí solo el stick derecho. Al terminar vuelve a la cámara.
+
+Alt sigue funcionando: si un minijuego no va, mantén Alt y mueve el ratón. El stick se queda donde lo dejas, y con dos pulsaciones de Alt sigue activo sin mantener la tecla. Otras dos devuelven el ratón a la cámara. Con el stick en reposo también puedes usar **I / J / K / L** como arriba, izquierda, abajo y derecha.
+
+Si el ratón deja de mover la cámara donde no hay ningún minijuego, añade `SUSPECT_MINIGAME_MOUSE = "0"` dentro de `[overrides]` en suspect.toml y dinos dónde te pasó. Para probar la emulación del stick en todo el juego, cierra el juego y el launcher, guarda una copia de suspect.toml y añade `SUSPECT_MOUSE_CAMERA = "stick"` en esa misma sección. Créala solo si falta. Para volver, quita la línea y reinicia.
+
+### ¿Cómo vuelvo a tercera persona?
+
+Cierra los menús y pulsa **F7** una vez. SUSPECT tiene su propia primera persona, aparte de la del menú de mods. Para alternar entre las cámaras normales del juego, mantén pulsada la **flecha abajo** y toca **Espacio**. Son las teclas predeterminadas.
+
+### ¿Por qué se ven luces quemadas o de varios colores con DLSS 5?
+
+Prueba primero **Estándar** en la opción nueva **Estilo de Neural Rendering**. Si no basta, desactiva solo **F10 → NVIDIA y escalado → DLSS 5 Neural Rendering (exp.)**, reinicia y mira las mismas luces. En la 2.0.1, [un jugador con una RTX 5070](https://github.com/DKSus17/Suspect/issues/25) recuperó así los colores normales, con Beer RR activo. No sabemos si la 2.2.1 lo arregla: cuéntanoslo, por favor.
+
+### ¿Ayuda desactivar la generación de fotogramas si hay parpadeos?
+
+Puede ayudar. Con ella, las sombras pueden salir dobles y los iconos pueden saltar, así que prueba en el mismo sitio con ella apagada en F10. A [un jugador](https://github.com/DKSus17/Suspect/issues/21) también le ayudó apagar Ray Reconstruction. Con los [semáforos lejanos](https://github.com/DKSus17/Suspect/issues/20) o las [hojas](https://github.com/DKSus17/Suspect/issues/22), dinos si el brillo cambia con la cámara quieta.
 
 ### ¿Por qué aparecen dos resoluciones en F10?
 
-Con el reescalado activo, la cabecera de **F10** muestra la resolución interna, el reescalador en uso y la resolución de salida. Con DLSS en Calidad a 4K, el juego puede dibujar a **2560 × 1440** y mostrar **3840 × 2160**. Si la última cifra difiere de lo que elegiste, indica ambas resoluciones y el modo de ventana al informar del problema.
+Con el escalado activo, la cabecera de **F10** muestra la resolución interna, el escalador en uso y la resolución de salida. Con DLSS en Calidad a 4K, el juego puede dibujar a **2560 × 1440** y mostrar **3840 × 2160**. Si la última cifra no es la que elegiste, dinos las dos y el modo de ventana.
+
+### ¿Por qué el HUD está centrado en mi ultrapanorámico?
+
+Elige primero el perfil de imagen. Después ajusta la resolución a la del monitor, selecciona **Ultrapanorámico → Auto** y reinicia el juego. El radar va por defecto al borde. Si guardaste **Centrado**, se respeta: prueba **F10 → Juego → Posición del HUD → Bordes de la pantalla** y reinicia. Para reducir la carga, elige una resolución 16:9 inferior y activa el modo ultrapanorámico. Si usas varias pantallas, Windows debe mostrarlas como una sola. Si [sigue centrado](https://github.com/DKSus17/Suspect/issues/23), dinos qué elementos y la resolución de salida que muestra F9.
 
 ### ¿Qué puedo probar si las sombras parpadean en 4K?
 
-En la [incidencia #14](https://github.com/DKSus17/Suspect/issues/14), un jugador observó parpadeos en Calidad tanto con DLSS como con FSR. Prueba el modo equilibrado en la misma escena con el mismo reescalador y vuelve a Calidad. Anota las resoluciones que muestra **F10** en cada modo y si reaparece el parpadeo. La causa sigue en investigación.
+En la [incidencia #14](https://github.com/DKSus17/Suspect/issues/14), un jugador vio parpadeos en Calidad tanto con DLSS como con FSR. Prueba el modo equilibrado en la misma escena y vuelve a Calidad. Anota las resoluciones que muestra **F10** en cada modo y si vuelve el parpadeo. Seguimos buscando la causa.
 
 ### ¿Cómo compruebo las estelas en movimiento con DLSS?
 
-Desactiva **Generación de fotogramas** en **F10** y gira la cámara frente a un objeto fino, como una antena. Comprueba si la estela desaparece al parar la cámara. Desactiva **Desenfoque de movimiento**, aplica el cambio y repite el giro.
-
-Si aún ves estelas con DLSS en **Calidad**, cambia solo **Modo del escalador** a **Ultra calidad** y aplica el cambio. Compara las resoluciones internas de la cabecera de F10. Indica en la [incidencia #16](https://github.com/DKSus17/Suspect/issues/16) qué cambió al girar y si las sombras parpadeaban con la cámara quieta. Al terminar, restaura tus ajustes. Estas pruebas ayudan a aislar la causa.
+Desactiva **Generación de fotogramas** en **F10** y gira la cámara frente a un objeto fino, como una antena. Mira si la estela desaparece al parar. Desactiva **Desenfoque de movimiento** y repite el giro. Si aún ves estelas en **Calidad**, cambia solo **Modo del escalador** a **Ultra calidad**. Cuéntanos en la [incidencia #16](https://github.com/DKSus17/Suspect/issues/16) qué cambió.
 
 ### ¿Cómo compruebo si la mano tiembla en primera persona?
 
-Aparca y deja la cámara quieta. Observa la mano del volante con el teléfono abierto y después con el teléfono guardado. Repite la prueba con la generación de fotogramas desactivada en **F10** sin cambiar nada más. Indica en una [incidencia nueva](https://github.com/DKSus17/Suspect/issues) en qué caso tiembla la mano o el teléfono.
+Aparca y deja la cámara quieta. Mira la mano del volante con el teléfono abierto y con el teléfono guardado. Repite con la generación de fotogramas desactivada en **F10**. Cuéntanos en una [incidencia nueva](https://github.com/DKSus17/Suspect/issues) en qué caso tiembla y si usaste **F7**, la opción **First Person In Vehicles** del menú de mods u otro mod de cámara.
 
-Indica si activaste la primera persona con **F7**, con la opción independiente **First Person In Vehicles** del menú de mods o con otro mod de cámara.
+### ¿Cómo informo de cambios en el detalle de la carretera?
+
+Detén el coche y deja la cámara quieta unos segundos. Después inclina la cámara sin mover el coche. Dinos en la [incidencia #29](https://github.com/DKSus17/Suspect/issues/29) si el asfalto gana nitidez mientras esperas o si la zona de transición se mueve con la cámara. Incluye tu tarjeta y el código de ajustes de **F10 → Pantalla**. El código no lleva los límites de memoria: si los cambiaste, dilo aparte.
 
 ### ¿Conviene usar solo los P-cores?
 
-Empieza con la afinidad predeterminada y deja activado Hyper-Threading o SMT si está disponible. Si detecta núcleos de ambos tipos y hay suficientes disponibles, SUSPECT puede usar los P-cores para el juego y el renderizado y los E-cores para tareas de fondo como la descompresión. Limitar todo el proceso a los P-cores impide ese reparto. Para comparar, cambia un solo ajuste y repite el mismo recorrido.
+Empieza con la afinidad predeterminada y con Hyper-Threading o SMT activado. Si tu procesador tiene núcleos de los dos tipos, SUSPECT puede usar los P-cores para el juego y los E-cores para tareas de fondo, como la descompresión. Limitar todo a los P-cores lo impide. Para comparar, cambia un solo ajuste y repite el mismo recorrido.
 
 ### ¿Por qué veo dos cifras de FPS?
 
-**Real FPS** en el título de la ventana cuenta los fotogramas antes de la generación de fotogramas. El contador de pantalla puede incluir los generados. Si notas tirones, indica ambas cifras si las tienes, la resolución, el modo de DLSS o FSR, la generación de fotogramas y la zona donde ocurrió.
+**Real FPS**, en el título de la ventana, cuenta los fotogramas antes de la generación de fotogramas. El contador de pantalla puede incluir los generados. Si notas tirones, dinos las dos cifras, la resolución, el modo de DLSS o FSR y dónde ocurrió.
+
+### ¿Cómo envío un informe de la partida?
+
+1. Cierra el juego después de la partida. El launcher guarda los registros solo.
+2. Ve a **Herramientas → Diagnóstico → Informe para compartir** y pulsa **Crear ZIP**. Deja fuera el volcado de memoria.
+3. Se abre la carpeta de informes. Revisa el ZIP antes de enviarlo en privado. Di el minuto aproximado, qué estabas haciendo y si se repite.
+
+El launcher quita nombres y rutas personales. No publiques registros originales, partidas, archivos del juego ni volcados de memoria.
 
 ### ¿Cómo actualizo el launcher de Linux desde la 1.1.0?
 
-Actualiza el repositorio con `git pull`, vuelve a ejecutar el [script de instalación](../launcher/linux/install.sh) y reinicia el launcher. **Ajustes → Acerca de** muestra su versión. Después pulsa **Versiones → Descargar motor** y comprueba qué motor figura **En uso**.
-
-Conserva el prefijo de Proton y tus partidas: los dos launchers usan la misma carpeta. El motor 2.x guarda sus ajustes en un archivo propio, así que ponlos una vez con **F10**. Los motores que ya tenías siguen instalados y puedes volver a uno con **Usar**. El soporte de Linux es experimental: nadie había jugado a la 2.1.0 en Linux cuando se publicó.
+Actualiza el repositorio con `git pull`, vuelve a ejecutar el [script de instalación](../launcher/linux/install.sh) y reinicia el launcher. **Ajustes → Acerca de** muestra su versión. Después pulsa **Versiones → Descargar motor** y comprueba qué motor pone **En uso**. Tus partidas se conservan. El motor 2.x guarda sus ajustes en un archivo propio, así que ponlos una vez con **F10**.
 
 ## Si tienes problemas
 
-- **Falla la descarga.** Comprueba que has elegido el ZIP del motor. Los paquetes de código fuente o licencias se distribuyen por separado.
-- **No aparece F2.** Comprueba el interruptor de Mods, reinicia y prueba en el modo historia. Si el fallo empezó al activar un mod, desactívalo y repite los mismos pasos.
-- **Quiero comparar los FPS.** Deja terminar la primera carga. Repite el mismo recorrido y conserva la resolución, la generación de fotogramas, el tráfico, la distancia de dibujo y los programas abiertos. Anota por separado los FPS reales y los mostrados.
-- **Necesito ayuda.** [Describe el fallo](https://github.com/DKSus17/Suspect/issues/new?template=01-bug-report.yml) con la versión, el equipo y los pasos para reproducirlo. Oculta nombres de usuario, identificadores y rutas personales. Evita adjuntar partidas, archivos del juego o volcados de memoria.
+- **El launcher no se abre.** Si Windows dice que falta `vcruntime140.dll` o `msvcp140.dll`, instala [Microsoft Visual C++ x64](https://aka.ms/vs/17/release/vc_redist.x64.exe). Si en Windows 10 no aparece la ventana, revisa [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/).
+- **Falla la descarga.** Descarga el ZIP del motor a mano y añádelo con **Añadir ZIP local**. Los paquetes de código fuente o licencias no se pueden instalar como motor.
+- **El juego se cierra solo.** Comprueba el **Perfil del driver** en **Herramientas → Windows y PC**. Si empezó al cambiar un ajuste, usa **Recuperar ajustes estables** en **Diagnóstico**.
+- **Falta un escalador.** Los archivos de NVIDIA vienen con el motor. Cierra el juego e instala el motor otra vez.
+- **No se abre el menú de mods.** Comprueba su interruptor en **Mods**, reinicia y pulsa **Insert** en el modo historia. Si el antivirus lo ha quitado, el launcher te lo dice y el juego arranca sin él.
+- **Falla desde que activé un mod.** Desactívalo, reinicia y repite los mismos pasos.
+- **Quiero comparar los FPS.** Deja terminar la primera carga. Repite el mismo recorrido con la misma partida y los mismos ajustes, sin generación de fotogramas.
+- **Necesito ayuda.** [Cuéntanos el fallo](https://github.com/DKSus17/Suspect/issues/new?template=01-bug-report.yml) con la versión, tu equipo y los pasos para repetirlo, o pregunta en [Fluxer](https://fluxer.gg/yH120KAu). Quita nombres de usuario y rutas personales. No adjuntes partidas, archivos del juego ni volcados de memoria.
 
-[Créditos](../LEEME.md#créditos) · [Pruebas realizadas](../TEST_RESULTS.md#v120) · [Guías en inglés](README.md)
+La guía de Linux y la solución de sus problemas están [en inglés](TROUBLESHOOTING.md#the-game-will-not-start-on-linux).
+
+---
+
+[Créditos](../LEEME.md#créditos) · [Pruebas realizadas](../TEST_RESULTS.md) · [Guía de la 1.2.0](https://github.com/DKSus17/Suspect/blob/v1.2.0/docs/GUIA.md)

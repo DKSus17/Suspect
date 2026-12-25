@@ -170,7 +170,9 @@
 //! kept after). Looked
 //! at once a frame, where a texture is kept or a submission is sent
 //! ([`submission`]); the bytes dropped count as free until their textures
-//! can have gone. Nothing a user holds is dropped. The title's pool count never holds a kept texture: the release
+//! can have gone. A card that is not large counts whole empty heaps alone as
+//! free space; while its use is not past the target a quarter of the reserve
+//! stays kept ([`kept_under_target`]). Nothing a user holds is dropped. The title's pool count never holds a kept texture: the release
 //! counts as before.
 //!
 //! **Loaded handles.** A third kind beside the two above: a loaded
@@ -765,7 +767,7 @@ pub(crate) fn trim_kept_now() {
     if let Some(m) = g.as_mut()
         && !m.store.kept.is_empty()
     {
-        m.store.trim_forced();
+        m.store.trim_drain();
     }
 }
 
@@ -2648,6 +2650,20 @@ struct Stored {
 static KEPT_BYTES_APPROX: AtomicU64 = AtomicU64::new(0);
 const TRIMMED_RECENT_CAP: usize = 2048;
 
+/// Makes room in [`Store::trimmed_recent`]: the half trimmed longest ago is
+/// forgotten. One asked for since (0) is on its way back and counts as the
+/// newest.
+fn forget_older_half(recent: &mut HashMap<Name, u64>) {
+    let age = |at: u64| at.wrapping_sub(1);
+    let mut ages: Vec<u64> = recent.values().map(|&at| age(at)).collect();
+    let half = ages.len() / 2;
+    if half == 0 {
+        return;
+    }
+    let (_, &mut newest_gone, _) = ages.select_nth_unstable(half - 1);
+    recent.retain(|_, at| age(*at) > newest_gone);
+}
+
 /// Every complete mip texture on the card by its name (module comment,
 /// "Kept textures"). Under the handles' lock.
 #[derive(Default)]
@@ -2777,14 +2793,20 @@ impl Store {
     /// is kept. The card is queried once a frame. The ceiling is enforced
     /// at every keep because a frame can release tens of textures.
     fn trim(&mut self) {
-        self.trim_inner(false);
+        self.trim_inner(false, false);
     }
 
     fn trim_forced(&mut self) {
-        self.trim_inner(true);
+        self.trim_inner(true, false);
     }
 
-    fn trim_inner(&mut self, force: bool) {
+    /// A trim for an allocation that found no room: nothing is spared for
+    /// being under the target ([`kept_under_target`]).
+    fn trim_drain(&mut self) {
+        self.trim_inner(true, true);
+    }
+
+    fn trim_inner(&mut self, force: bool, drain: bool) {
         if self.kept.is_empty() {
             return;
         }
@@ -2820,7 +2842,9 @@ impl Store {
         let large = crate::heaps::large_card(dedicated);
         let Some(free) = free_block_bytes(large, crate::texheap::bytes, crate::texheap::empty_bytes) else { return };
         let short = kept_deficit(asked, self.going_bytes, free);
-        let floor = kept_floor().min(self.limit);
+        let floor = kept_floor()
+            .unwrap_or_else(|| if drain || large { 0 } else { kept_under_target(f.used, f.target(), f.reserve()) })
+            .min(self.limit);
         self.drop_for(frame, short, floor);
     }
 
@@ -2991,7 +3015,7 @@ impl Store {
             self.kept.remove(&since);
             if let Some(s) = self.take_named(frame, name) {
                 if self.trimmed_recent.len() >= TRIMMED_RECENT_CAP {
-                    self.trimmed_recent.clear();
+                    forget_older_half(&mut self.trimmed_recent);
                 }
                 self.trimmed_recent.insert(name, now);
                 if self.again.active() {
@@ -3103,34 +3127,44 @@ fn parse_kept_cap(value: Option<&str>) -> Option<u64> {
     Some(mb.min(1 << 20) << 20)
 }
 
-/// Minimum kept mip textures retained even while over the VRAM target
-/// (`SUSPECT_KEPT_FLOOR_MB`, default `0` MiB — full cache eviction under VRAM
-/// pressure; previously `384` MiB >= `kept_limit` on 8-10 GB cards, which
-/// disabled over-budget eviction completely).
-fn kept_floor() -> u64 {
-    static FLOOR: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+/// `SUSPECT_KEPT_FLOOR_MB=<n>`: the kept mip textures a trim leaves whatever
+/// the card's use, in MiB, in place of [`kept_under_target`]. `0`: a trim
+/// may drop every one. (Once `384` MiB by default, at or past `kept_limit`
+/// on 8-10 GB cards, which turned over-budget eviction off.)
+fn kept_floor() -> Option<u64> {
+    static FLOOR: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
     *FLOOR.get_or_init(|| {
-        let bytes = parse_kept_floor(std::env::var("SUSPECT_KEPT_FLOOR_MB").ok().as_deref());
-        if bytes > 0 {
-            tracing::info!(
-                mb = bytes >> 20,
-                "kept mip levels: over-budget retention floor (SUSPECT_KEPT_FLOOR_MB)"
-            );
+        let floor = parse_kept_floor(std::env::var("SUSPECT_KEPT_FLOOR_MB").ok().as_deref());
+        if let Some(bytes) = floor {
+            tracing::info!(mb = bytes >> 20, "kept mip levels: retention floor of every trim (SUSPECT_KEPT_FLOOR_MB)");
         }
-        bytes
+        floor
     })
 }
 
-fn parse_kept_floor(value: Option<&str>) -> u64 {
-    let mb = value
-        .and_then(|v| v.trim().parse::<u64>().ok())
-        .unwrap_or(0);
-    mb.min(1 << 20) << 20
+fn parse_kept_floor(value: Option<&str>) -> Option<u64> {
+    let mb: u64 = value?.trim().parse().ok()?;
+    Some(mb.min(1 << 20) << 20)
+}
+
+/// The kept textures a trim leaves while the card's use is not past the
+/// target, on a card that is not large: a quarter of the reserve; past the
+/// target, none.
+///
+/// Such a card counts only whole empty heaps as free, and near the target it
+/// may have none for a whole session. The reserve was then never met, every
+/// texture was dropped as it was kept, and the title asked for nine in ten
+/// of them again, with no heap given back for it.
+///
+/// Only [`Store::trim`]'s passes spare it: the trim by age
+/// (`crate::cardmem::trim`) takes a texture nobody asked for in a while.
+fn kept_under_target(used: u64, target: u64, reserve: u64) -> u64 {
+    if used > target { 0 } else { reserve / 4 }
 }
 
 #[cfg(test)]
 mod kept_cap_tests {
-    use super::{kept_limit, parse_kept_cap, parse_kept_floor, parse_precreate_flag};
+    use super::{kept_limit, kept_under_target, parse_kept_cap, parse_kept_floor, parse_precreate_flag};
 
     #[test]
     fn large_kept_limit_requires_ram_and_commit_with_hysteresis() {
@@ -3153,16 +3187,68 @@ mod kept_cap_tests {
     }
 
     #[test]
-    fn kept_floor_defaults_to_zero_so_over_budget_eviction_drains_on_all_cards() {
-        assert_eq!(parse_kept_floor(None), 0);
-        assert_eq!(parse_kept_floor(Some("0")), 0);
-        assert_eq!(parse_kept_floor(Some(" 256 ")), 256 << 20);
-        assert_eq!(parse_kept_floor(Some("invalid")), 0);
-        // 8 GB and 10 GB cards must have a positive evictable window under target/24.
-        let limit_8g = kept_limit(6750 << 20, None, false, 8 << 30);
-        let limit_10g = kept_limit(8532 << 20, None, false, 10 << 30);
-        assert!(parse_kept_floor(None) < limit_8g, "8 GB floor must not disable eviction");
-        assert!(parse_kept_floor(None) < limit_10g, "10 GB floor must not disable eviction");
+    fn the_kept_floor_is_none_past_the_target_and_below_the_ceiling_under_it() {
+        assert_eq!(parse_kept_floor(None), None);
+        assert_eq!(parse_kept_floor(Some("0")), Some(0));
+        assert_eq!(parse_kept_floor(Some(" 256 ")), Some(256 << 20));
+        assert_eq!(parse_kept_floor(Some("invalid")), None);
+        for budget_mb in [3_300u64, 5_200, 6_929, 9_100, 14_500] {
+            let f = crate::cardmem::Figures {
+                budget: budget_mb << 20,
+                system: budget_mb << 20,
+                used: 0,
+                non_local: [0; 2],
+            };
+            let (target, reserve) = (f.target(), f.reserve());
+            assert_eq!(kept_under_target(target + 1, target, reserve), 0, "past the target every one may go");
+            let floor = kept_under_target(target, target, reserve);
+            assert!(floor >= 64 << 20);
+            // The ceiling of a card of this budget: an evictable window stays.
+            let limit = kept_limit(target, None, false, (budget_mb + 1_000) << 20);
+            assert!(floor * 3 <= limit * 2, "{budget_mb} MB: floor {} of {}", floor >> 20, limit >> 20);
+        }
+    }
+
+    /// The figures of a player's 8 GB card, minute 12 of 37: under the
+    /// target, 119 MB free in used heaps and no whole heap empty.
+    #[test]
+    fn an_eight_gib_card_under_its_target_keeps_textures() {
+        let mb = |n: u64| n << 20;
+        let f = crate::cardmem::Figures { budget: mb(6_929), system: mb(6_929), used: mb(6_160), non_local: [0; 2] };
+        let asked = f.used + f.reserve() - f.target();
+        let short = super::kept_deficit(asked, 0, 0);
+        assert!(f.used < f.target() && short > mb(90), "{}", short >> 20);
+
+        // The title goes round 600 textures of 128 KB, each let go and asked
+        // for again before the next.
+        let run = |floor: u64| {
+            let mut store = super::Store { again: crate::keptagain::Guard::forced(true), ..Default::default() };
+            store.limit = kept_limit(f.target(), None, false, 8_018 << 20);
+            let mut made = 0;
+            for ask in 0..6_000u32 {
+                let name = super::Name { path: ask % 600, index: 0, first: 0 };
+                let hosted = match store.find(name, &[0; 14], 0) {
+                    Some((hosted, _)) => hosted,
+                    None => {
+                        made += 1;
+                        let hosted = super::Hosted::for_test(0);
+                        assert!(store.enter(name, [0; 14], &hosted, None));
+                        hosted
+                    }
+                };
+                let s = store.by_name.get_mut(&name).unwrap();
+                assert!(std::sync::Arc::ptr_eq(&s.hosted, &hosted));
+                store.tick += 1;
+                (s.users, s.since, s.bytes) = (0, store.tick, 128 << 10);
+                store.kept.insert(store.tick, name);
+                store.kept_bytes += 128 << 10;
+                store.trim_to_limit(u64::from(ask));
+                store.drop_for(u64::from(ask), short, floor.min(store.limit));
+            }
+            made
+        };
+        assert_eq!(run(0), 6_000, "nothing kept: every ask makes its texture again");
+        assert_eq!(run(kept_under_target(f.used, f.target(), f.reserve())), 600, "each is made once");
     }
 
     #[test]
@@ -3318,7 +3404,7 @@ pub(crate) fn try_trim_for_pressure() {
     if let Some(m) = guard.as_mut()
         && !m.store.kept.is_empty()
     {
-        m.store.trim_forced();
+        m.store.trim_drain();
     }
 }
 
@@ -4031,6 +4117,38 @@ mod compaction_tests {
         assert!(store.enter(n(1), [0; 14], &re_hosted, None));
         assert!(store.by_name[&n(1)].back, "re-entered trimmed mip must carry back=true protection");
         drop(h_held);
+    }
+
+    /// Making room for one more trimmed texture keeps the latest ones, so
+    /// one asked for again soon is still known and protected.
+    #[test]
+    fn trimmed_textures_past_the_cap_forget_the_oldest_not_the_latest() {
+        let mut store = Store { again: crate::keptagain::Guard::forced(false), ..Store::default() };
+        let n = |path| Name { path, index: 0, first: 0 };
+        let most = TRIMMED_RECENT_CAP as u32;
+        for path in 0..most {
+            store.trimmed_recent.insert(n(path), 1 + u64::from(path));
+        }
+        // The oldest was asked for since: its read is on the way.
+        assert!(store.find(n(0), &[0; 14], 0).is_none());
+
+        drop(stored(&mut store, n(most), 7, 0, 4 << 20));
+        store.by_name.get_mut(&n(most)).unwrap().kept_moment = 0;
+        let mut offered = Vec::new();
+        store.trim_offer(0, 0, &mut offered);
+        assert_eq!(store.trim_let_go(&offered, 100, 1 + u64::from(most)).len(), 1);
+
+        assert_eq!(store.trimmed_recent.len(), TRIMMED_RECENT_CAP / 2 + 1);
+        for (path, known) in [(0, true), (1, false), (most / 2, false), (most / 2 + 1, true), (most - 1, true), (most, true)] {
+            assert_eq!(store.trimmed_recent.contains_key(&n(path)), known, "{path}");
+        }
+        assert!(store.enter(n(most - 1), [0; 14], &Hosted::for_test(7), None));
+        assert!(store.by_name[&n(most - 1)].back);
+
+        // All of one moment: still bounded.
+        let mut same = (0..most).map(|p| (n(p), 5)).collect();
+        forget_older_half(&mut same);
+        assert!(same.len() <= TRIMMED_RECENT_CAP / 2);
     }
 
     #[test]
@@ -5279,7 +5397,11 @@ mod wddm_spill_tests {
     }
 
     fn keep(bytes: u64) -> Name {
-        let name = Name { path: 1, index: 0, first: 0 };
+        keep_as(1, bytes)
+    }
+
+    fn keep_as(path: u32, bytes: u64) -> Name {
+        let name = Name { path, index: 0, first: 0 };
         with_mips(|m| {
             m.store.again = crate::keptagain::Guard::forced(false);
             m.store.tick += 1;
@@ -5482,7 +5604,7 @@ mod wddm_spill_tests {
         crate::cardmem::isolated_gpu_test_env(
             name,
             None,
-            &[("SUSPECT_KEPT_MIPS_MB", None), ("SUSPECT_KEPT_FLOOR_MB", None)],
+            &[("SUSPECT_KEPT_MIPS_MB", None), ("SUSPECT_KEPT_FLOOR_MB", Some("0"))],
             move || {
                 let host = crate::host::host().expect("D3D12 host");
                 crate::cardmem::use_test_card(SMALL_4G);
@@ -5520,6 +5642,43 @@ mod wddm_spill_tests {
         );
     }
 
+    /// The trims as they run, with the floor unset, on a 4 GB card at its target with no heap empty.
+    #[test]
+    fn a_trim_at_the_target_spares_the_floor_and_one_past_it_or_for_an_allocation_none() {
+        crate::cardmem::isolated_gpu_test_env(
+            concat!(
+                module_path!(),
+                "::a_trim_at_the_target_spares_the_floor_and_one_past_it_or_for_an_allocation_none"
+            ),
+            Some("4096"),
+            // (The trim by age is a thread of its own and would take these, as old as the run.)
+            &[("SUSPECT_KEPT_MIPS_MB", None), ("SUSPECT_KEPT_FLOOR_MB", None), ("SUSPECT_VRAM_TRIM", Some("0"))],
+            || {
+                crate::host::host().expect("D3D12 host");
+                let kept = || with_mips(|m| m.store.kept.values().map(|name| name.path).collect::<Vec<_>>());
+                let two_kept_at = |past: u64| {
+                    crate::cardmem::use_test_card(SMALL_4G);
+                    crate::frame::begin_next();
+                    let target = crate::cardmem::figures().expect("test figures").target();
+                    crate::cardmem::use_test_card([SMALL_4G[0], SMALL_4G[1], target + past]);
+                    crate::frame::begin_next();
+                    keep_as(1, 48 << 20);
+                    keep_as(2, 48 << 20);
+                    assert_eq!(kept(), [1, 2]);
+                };
+                two_kept_at(0);
+                assert_eq!(crate::texheap::empty_bytes(), 0);
+                with_mips(|m| m.store.trim_forced());
+                assert_eq!(kept(), [2], "a quarter of the 256 MB reserve stays, the latest of it");
+                trim_kept_now();
+                assert!(kept().is_empty(), "nothing is spared from an allocation that found no room");
+                two_kept_at(1);
+                with_mips(|m| m.store.trim_forced());
+                assert!(kept().is_empty(), "nor past the target");
+            },
+        );
+    }
+
     #[test]
     fn a_submission_with_nothing_kept_leaves_the_card_unlooked() {
         crate::cardmem::isolated_gpu_test(
@@ -5548,7 +5707,7 @@ mod wddm_spill_tests {
                 "::a_release_whose_look_leaves_the_empty_heap_trim_pending_is_trimmed_again_after_the_drain"
             ),
             None,
-            &[("SUSPECT_KEPT_MIPS_MB", None), ("SUSPECT_KEPT_FLOOR_MB", None)],
+            &[("SUSPECT_KEPT_MIPS_MB", None), ("SUSPECT_KEPT_FLOOR_MB", Some("0"))],
             || {
                 let host = crate::host::host().expect("D3D12 host");
                 crate::cardmem::use_test_card(SMALL_4G);

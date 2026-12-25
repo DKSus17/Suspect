@@ -797,7 +797,7 @@ fn only_what_is_seen_and_not_written_at_once_is_compared() {
     for id in [SettingId::Resolution, SettingId::WindowMode, SettingId::Vsync, SettingId::Refresh, SettingId::Hdr, SettingId::HdrAuto, SettingId::ControlPreset, SettingId::KbmEnabled, SettingId::GraphicsPreset, SettingId::FrameGen, SettingId::Language, SettingId::FirstPersonFov] {
         assert!(!is_seen(id), "{id:?}");
     }
-    for id in [SettingId::HdrContrast, SettingId::HdrRenodxUpgrade, SettingId::HdrExposure, SettingId::Vignette, SettingId::RrPreset] {
+    for id in [SettingId::HdrContrast, SettingId::HdrRenodxUpgrade, SettingId::HdrExposure, SettingId::Vignette, SettingId::RrPreset, SettingId::DlssNrTone] {
         assert!(is_seen(id), "{id:?}");
     }
     assert!(shortened(&"x".repeat(60)).chars().count() <= 40 && shortened("B: Sharpening") == "B: Sharpening");

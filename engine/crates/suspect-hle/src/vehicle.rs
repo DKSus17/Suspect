@@ -450,6 +450,13 @@ pub fn is_cinematic_camera_active() -> bool {
     active
 }
 
+/// Only the title's own Cinematic Camera is rendering: a script's camera, as in a minigame, is not it.
+pub fn is_true_cinematic_camera_active() -> bool {
+    let base = BASE.load(Ordering::Acquire);
+    // SAFETY: `BASE` is set only for build 1.0.2.1; all director globals lie in `.data`.
+    base != 0 && in_play(base) && unsafe { cinematic_camera_active_in(base) }.1.starts_with("cinematic")
+}
+
 /// # Safety
 /// `map` and `pools` may be any values.
 unsafe fn ecs_slot_ptr_with_size(

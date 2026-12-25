@@ -174,8 +174,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     bool filled = (word & (1u << 29u)) != 0u;
     if (word == 0xffffffffu || (filled && count == 0u && (flags & 1u) != 0u)) return;
 
-    float3 color = samples[id.xy].rgb;
-    if (!all(color > -65000.0 && color < 48.0)) color = 0.0;
+    float3 color = layer_radiance(samples[id.xy].rgb);
     float scale = 1.0;
     if ((word & (1u << 31u)) != 0u) {
         uint tag = (word >> 24u) & 3u;
@@ -203,6 +202,7 @@ void main(uint3 id : SV_DispatchThreadID) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rrraw::energy::BRIGHT_TO_BLACK;
     use crate::rrraw::energy::tests::{Fixture, READ, bytes_u32, packed, r11g11b10_power};
     use windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_STATE_UNORDERED_ACCESS as UAV;
 
@@ -297,6 +297,82 @@ mod tests {
                 [sentinel, four_times_own, 0, own, sentinel]
             );
             assert_eq!(control.u32_words()[4], four_times_own);
+        }
+    }
+
+    #[test]
+    fn rrraw_layers_keep_bright_samples_bright() {
+        let size = [6, 1];
+        let rgb = |r: u32, g: u32, b: u32| (r << 6) | (g << 17) | (b << 27);
+        let nan = 0x7c1 | (0x7c1 << 11) | (0x3e1 << 22);
+        let mut f = Fixture::new();
+        let pass = f.pass(ROOT, PACKING, SOURCE);
+        let before = f.pass(ROOT, &format!("{BRIGHT_TO_BLACK}{PACKING}"), SOURCE);
+        let samples = f.texture(
+            size,
+            DXGI_FORMAT_R11G11B10_FLOAT,
+            4,
+            &bytes_u32([
+                r11g11b10_power(5),
+                r11g11b10_power(6),
+                // 128, 64 and 0: the hue stays.
+                rgb(22, 21, 0),
+                r11g11b10_power(15),
+                // Infinity in the three channels.
+                rgb(31, 31, 31),
+                nan,
+            ]),
+            READ,
+            false,
+        );
+        let owners = f.texture(
+            size,
+            DXGI_FORMAT_R32_UINT,
+            4,
+            &bytes_u32([0x40000000; 6]),
+            READ,
+            false,
+        );
+        let mut results = Vec::new();
+        for (pass, expected) in [
+            (&pass, [0xac020100, 0xae030180, 0xa8018180, 0xae030180, 0xae030180, 0x00000000]),
+            // As in 2.1.0: all but the first, which is under 48, a black hole.
+            (&before, [0xac020100, 0, 0, 0, 0, 0]),
+        ] {
+            let targets: [ID3D12Resource; 2] = std::array::from_fn(|_| {
+                f.texture(
+                    size,
+                    DXGI_FORMAT_R32_UINT,
+                    4,
+                    &bytes_u32([u32::MAX; 6]),
+                    UAV,
+                    true,
+                )
+            });
+            let (reads, writes, words) = bindings(
+                Layer::Alpha,
+                Inputs {
+                    samples: &samples,
+                    sample_format: DXGI_FORMAT_R11G11B10_FLOAT,
+                    sample_srv: None,
+                    owners: &owners,
+                    owner_srv: None,
+                },
+                targets.each_ref().map(packed),
+                size,
+                0x444,
+                1.0,
+            )
+            .unwrap();
+            f.dispatch(pass, &reads, &writes, &words, [1, 1], OutputState::Uav);
+            // The targets too: the list writes them as it runs.
+            results.push((targets.each_ref().map(|out| f.read(out, 4, UAV)), targets, expected));
+        }
+        f.run();
+        for (reads, _, expected) in results {
+            for read in reads {
+                assert_eq!(read.u32_words(), expected);
+            }
         }
     }
 

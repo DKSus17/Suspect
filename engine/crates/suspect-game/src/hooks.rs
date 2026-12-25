@@ -421,6 +421,10 @@ pub struct CopyBack {
     /// `tex_water_query_readback_step_q` (state 3): a query target's address,
     /// read right after.
     pub query_read: CallSite,
+    /// The phone photo's three readers (its export, its JPEG and the cropped
+    /// JPEG): their calls of `tex_linear_layout_init_q(layout, item + 8)`, by
+    /// whose layout (vt+0x10) they then read the memory at the item's +0x18.
+    pub linear_layout_inits: [CallSite; 3],
     pub calls: CopyBackCalls,
     pub globals: CopyBackGlobals,
     /// The read points the check judges: `tex_water_region_map_sample_q(query,
@@ -493,6 +497,8 @@ pub struct CopyBackCalls {
     pub cmdlist_begin: usize,
     /// `j_j_xmem_free_any_allocator_0(memory)`.
     pub free: usize,
+    /// `tex_linear_layout_init_q(layout, desc)` (`0x141F7A220`).
+    pub linear_layout_init: usize,
 }
 
 /// Title globals and offsets the copy-back replacements read.
@@ -568,7 +574,8 @@ pub struct VideoPlanes {
 }
 
 /// Mip streaming's decisions, for the diagnostics counts that follow each
-/// mip slot (`suspect_gpu` `texevents` `mips`). Read in the title's code;
+/// mip slot (`suspect_gpu` `texevents` `mips`), and, in every build, the last of
+/// `scales` (`suspect_gpu::cardmem::title_term_at`). Read in the title's code;
 /// a mip slot is named by the u16 at texinfo+6, the index into the slot array.
 #[derive(Debug, Clone, Copy)]
 pub struct MipCounts {
@@ -1336,6 +1343,11 @@ pub struct Hooks {
     /// upscaler/FG ghosting and character breakup. NOPed so fast turns keep
     /// accurate motion vectors.
     pub turn_limit: Option<Load>,
+    /// The far corners of the area in which nearby things are drawn at full detail, worked out in double precision
+    /// (`crate::cull_area`).
+    pub cull_area: Option<CullArea>,
+    /// The phone's exposure reset left out (`crate::phone_exposure`).
+    pub phone_exposure: Option<PhoneExposure>,
     /// The title's startup store that turns on dynamic BLAS compaction (`[0x840d8b1]`), with its
     /// neighbours checked; `new` makes that one store a nop of its length under `SUSPECT_GUT_DYN_COMPACTION=1`.
     pub dyn_compaction: Option<Load>,
@@ -1417,6 +1429,53 @@ pub struct FrameRing {
     pub page_size: usize,
     /// `DAT_14a943914` (u32 transient page count; stock `0xD8` = 216, fallback `0x20` = 32).
     pub page_count: usize,
+}
+
+/// The build of the cull view (title+0xA1C600), each frame, from a view slot asks a function for the points of the
+/// viewport's four corners at depth 0 and depth 1, and builds from them and the player's point the area in which nearby
+/// objects take their most detailed level. That function inverts the product of the slot's three matrices in f32, which
+/// moves the far corners by hundreds of units from frame to frame with the camera still (`crate::cull_area`). Its calls go
+/// to a hook that calls it, then works the far point out again in f64 (`apps/suspect` `hooks/cull_area.rs`). From PengVIn
+/// (`cull_area.rs`, GPL-3.0-or-later).
+#[derive(Debug, Clone, Copy)]
+pub struct CullArea {
+    /// `view_corner(slot, x, y, near, far)`: the point at depth 0 of the viewport's `(x, y)` out at `near`, the one at
+    /// depth 1 at `far` (`[f32; 4]` each, `w` 1).
+    pub corner: usize,
+    /// Its prologue and its loads of the camera and projection from the slot (`rcx`), compared before any call is changed.
+    pub corner_code: &'static [u8],
+    /// The cull view build's eight direct calls of it (`E8` and a 32-bit displacement): four for the area of five points,
+    /// four for the one of eight.
+    pub calls: [(usize, [u8; 5]); 8],
+    /// Where the slot keeps its camera, projection and viewport: row-vector 4x4 matrices of f32.
+    pub camera: usize,
+    pub projection: usize,
+    pub viewport: usize,
+}
+
+/// The phone's script sets a timecycle modifier as the phone comes up and clears it as the phone goes away; both ask the
+/// title to drop the auto exposure's history for 3 frames, which steps the scene's brightness (`crate::phone_exposure`).
+/// The set and the clear are detoured (`apps/suspect` `hooks/phone_exposure.rs`). From PengVIn (`phone_exposure.rs`,
+/// GPL-3.0-or-later).
+#[derive(Debug, Clone, Copy)]
+pub struct PhoneExposure {
+    /// `timecycle_set_script_modifier_by_hash(hash)`, the native `_SET_TIMECYCLE_MODIFIER_BY_HASH`'s only callee.
+    pub set: Function,
+    /// `timecycle_clear_script_modifier()`, `CLEAR_TIMECYCLE_MODIFIER`.
+    pub clear: Function,
+    /// Offset in the image of the reset counter (u32): while above 0, the exposure's update drops its averaged history and
+    /// counts it down.
+    pub counter: usize,
+    /// Offset in the image of the script's modifier index (i32, -1 for none).
+    pub script_modifier: usize,
+    /// What the set and the clear write in the counter.
+    pub request: u32,
+    /// The phone's modifier (its hash).
+    pub phone: u32,
+    /// The stretches of the title's code the fix reads, `(offset, length, FNV-1a 64)`, compared before anything is
+    /// written: the set and the clear whole (their writes of the script's modifier and their request of 3), the request
+    /// (the counter's write) and the counter's reader (history dropped, counted down).
+    pub checked: [(usize, usize, u64); 4],
 }
 
 const HOOKS: &[Hooks] = &[Hooks {
@@ -1892,6 +1951,11 @@ const HOOKS: &[Hooks] = &[Hooks {
         // push rsi, rdi, rbx; sub rsp, 30h.
         query_item_create: Function { rva: 0x292_60E0, entry: &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30], rip_relative: &[] },
         query_read: CallSite { rva: 0x149_1356, bytes: [0xE8, 0xE5, 0x15, 0xB4, 0x03] },
+        linear_layout_inits: [
+            CallSite { rva: 0x249_ABBA, bytes: [0xE8, 0x61, 0xF6, 0xAD, 0xFF] },
+            CallSite { rva: 0x249_C28C, bytes: [0xE8, 0x8F, 0xDF, 0xAD, 0xFF] },
+            CallSite { rva: 0x249_C75B, bytes: [0xE8, 0xC0, 0xDA, 0xAD, 0xFF] },
+        ],
         calls: CopyBackCalls {
             bits_per_element: 0x4D9_F3C0,
             thread_id: 0x63F0,
@@ -1904,6 +1968,7 @@ const HOOKS: &[Hooks] = &[Hooks {
             gpu_address: 0x4EC_C8F0,
             cmdlist_begin: 0x18_8430,
             free: 0x4D9_C130,
+            linear_layout_init: 0x1F7_A220,
         },
         globals: CopyBackGlobals {
             region_map_layout: 0x7EC_8940,
@@ -2139,6 +2204,53 @@ const HOOKS: &[Hooks] = &[Hooks {
     }),
     // ja +326h becomes nops (fast mouse turns keep full motion vectors).
     turn_limit: Some(Load { rva: 0x87_52D4, old: &[0x0F, 0x87, 0x26, 0x03, 0, 0], new: &[0x90; 6] }),
+    cull_area: Some(CullArea {
+        corner: 0x55C_A220,
+        // sub rsp, 88h; vmovaps [rsp+70h..0], xmm13..xmm6 (eight); vmovaps xmm5, [rcx+90h];
+        // vbroadcastss xmm0, [rcx+44h]; vmovaps xmm8, [rcx+0B0h]; vbroadcastss xmm9, [rcx+4Ch];
+        // vmovaps xmm6, [rcx+80h]; vbroadcastss xmm3, [rcx+40h]; vmovaps xmm7, [rcx+0A0h].
+        corner_code: &[
+            0x48, 0x81, 0xEC, 0x88, 0x00, 0x00, 0x00, 0xC5, 0x78, 0x29, 0x6C, 0x24, 0x70, 0xC5, 0x78, 0x29, 0x64, 0x24,
+            0x60, 0xC5, 0x78, 0x29, 0x5C, 0x24, 0x50, 0xC5, 0x78, 0x29, 0x54, 0x24, 0x40, 0xC5, 0x78, 0x29, 0x4C, 0x24,
+            0x30, 0xC5, 0x78, 0x29, 0x44, 0x24, 0x20, 0xC5, 0xF8, 0x29, 0x7C, 0x24, 0x10, 0xC5, 0xF8, 0x29, 0x34, 0x24,
+            0xC5, 0xF8, 0x28, 0xA9, 0x90, 0x00, 0x00, 0x00, 0xC4, 0xE2, 0x79, 0x18, 0x41, 0x44, 0xC5, 0x78, 0x28, 0x81,
+            0xB0, 0x00, 0x00, 0x00, 0xC4, 0x62, 0x79, 0x18, 0x49, 0x4C, 0xC5, 0xF8, 0x28, 0xB1, 0x80, 0x00, 0x00, 0x00,
+            0xC4, 0xE2, 0x79, 0x18, 0x59, 0x40, 0xC5, 0xF8, 0x28, 0xB9, 0xA0, 0x00, 0x00, 0x00,
+        ],
+        calls: [
+            (0xA1_C6C9, [0xE8, 0x52, 0xDB, 0xBA, 0x04]),
+            (0xA1_C6E6, [0xE8, 0x35, 0xDB, 0xBA, 0x04]),
+            (0xA1_C703, [0xE8, 0x18, 0xDB, 0xBA, 0x04]),
+            (0xA1_C720, [0xE8, 0xFB, 0xDA, 0xBA, 0x04]),
+            (0xA1_C8AB, [0xE8, 0x70, 0xD9, 0xBA, 0x04]),
+            (0xA1_C8CD, [0xE8, 0x4E, 0xD9, 0xBA, 0x04]),
+            (0xA1_C8EF, [0xE8, 0x2C, 0xD9, 0xBA, 0x04]),
+            (0xA1_C914, [0xE8, 0x07, 0xD9, 0xBA, 0x04]),
+        ],
+        camera: 0x40,
+        projection: 0x80,
+        viewport: 0x200,
+    }),
+    phone_exposure: Some(PhoneExposure {
+        // sub rsp, 28h; mov edx, ecx.
+        set: Function { rva: 0x3C2_3680, entry: &[0x48, 0x83, 0xEC, 0x28, 0x89, 0xCA], rip_relative: &[] },
+        // mov rax, 3F800000FFFFFFFFh (no modifier, strength 1).
+        clear: Function {
+            rva: 0x3C3_5F40,
+            entry: &[0x48, 0xB8, 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x80, 0x3F],
+            rip_relative: &[],
+        },
+        counter: 0x765_9800,
+        script_modifier: 0xAB4_BB04,
+        request: 3,
+        phone: 0x89FC_4A95,
+        checked: [
+            (0x3C2_3680, 0x30, 0x2ED4_31B6_379C_CEA2),
+            (0x3C3_5F40, 0x2C, 0xAC2B_57C5_5CDE_C7C1),
+            (0x5B7_D8F0, 7, 0x6479_7BED_5051_5227),
+            (0x555_30A0, 0x1A5, 0x9E59_3AF1_0098_09AC),
+        ],
+    }),
     dyn_compaction: Some(Load {
         rva: 0xCC_552C,
         old: &[
@@ -2328,6 +2440,12 @@ const HOOKS: &[Hooks] = &[Hooks {
             rip_relative: &[3],
         },
         record32_pool_index: 9,
+        record48_taken: Function {
+            rva: 0x4F3_FC06,
+            entry: &[0x89, 0x06, 0x48, 0x89, 0xF8],
+            rip_relative: &[],
+        },
+        record48_none: 0x6BA_7C30,
     }),
     pool_full: Some(PoolFull {
         take: Function {
@@ -2537,7 +2655,8 @@ pub struct WeatherGlobals {
 /// Boot-time expansion of the 48-byte render record pool (`g_heap_events_pool`,
 /// backed by GPU slab R3) and the 32-byte GPU record pool (`pool[9]`, hash
 /// `0x037D22C8`, backed by GPU slab R4) to prevent `0xC0000005` write `+0x10`
-/// exhaustion crashes at `title+0x4F3FC13` (`apps/suspect` `poolfix.rs`).
+/// exhaustion crashes at `title+0x4F3FC13` (`apps/suspect` `poolfix.rs`), and
+/// what the 48-byte pool's allocator does at its end (`poolend.rs`).
 #[derive(Debug, Clone, Copy)]
 pub struct RecordPools {
     /// `FUN_145c5ff00() -> u64`: allocates GPU slabs R3 and R4 from the u64 byte
@@ -2555,6 +2674,14 @@ pub struct RecordPools {
     pub gpupool_count_lookup: Function,
     /// Index of the 32-byte GPU record pool in `DAT_146500890[0..24]` (stride 32).
     pub record32_pool_index: u32,
+    /// In the 48-byte pool's allocator (title+0x4F3FAD0), behind its lock:
+    /// `mov [rsi], eax` (the record's index, to the caller) and `mov rax, rdi`
+    /// (its address). With no record left rdi is null here, and the record is
+    /// written next. Not the entry of a function: a stub takes the place of both.
+    pub record48_taken: Function,
+    /// The index (`u32`) of the 48-byte record that stands for none: made first,
+    /// what a set of resources is created with, never given back.
+    pub record48_none: usize,
 }
 
 /// A title pool whose take traps (`int3`) when its free list is empty or
@@ -2656,6 +2783,21 @@ pub fn hooks(blake3_hex: &str) -> Option<&'static Hooks> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn photo_layout_sites_call_the_same_retail_initializer() {
+        let build = "b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93";
+        let copy = hooks(build).unwrap().copy_back.unwrap();
+        assert_eq!(copy.calls.linear_layout_init, 0x1F7_A220);
+        assert_eq!(copy.linear_layout_inits.map(|s| s.rva), [0x249_ABBA, 0x249_C28C, 0x249_C75B]);
+        for site in copy.linear_layout_inits {
+            assert_eq!(site.bytes[0], 0xE8);
+            let delta = i32::from_le_bytes(site.bytes[1..].try_into().unwrap());
+            assert_eq!((site.rva + 5).checked_add_signed(delta as isize), Some(copy.calls.linear_layout_init));
+        }
+        assert_eq!(copy.query_read.rva, 0x149_1356);
+        assert!(hooks(&build[..63]).and_then(|h| h.copy_back).is_none());
+    }
+
     /// The early return's `je` is retargeted from the plain epilogue to the
     /// unlocking exit, and nothing else about the instruction changes.
     #[test]
@@ -2692,6 +2834,52 @@ mod tests {
             .expect("1.0.2.1 turn_limit entry");
         assert_eq!(l.rva, 0x87_52D4);
         assert_eq!(l.old, [0x0F, 0x87, 0x26, 0x03, 0x00, 0x00]);
+    }
+
+    /// Every call the cull area's hook takes over is a direct call of the
+    /// corner function, so the hook stands in for that function and no
+    /// other; the slot's three matrices do not overlap.
+    #[test]
+    fn the_cull_area_calls_all_call_the_corner_function() {
+        for h in HOOKS {
+            let Some(c) = h.cull_area else { continue };
+            for (at, call) in c.calls {
+                assert_eq!(call[0], 0xE8, "a call rel32 at title+{at:#x}");
+                let rel = i32::from_le_bytes(call[1..].try_into().unwrap()) as i64;
+                assert_eq!(at as i64 + 5 + rel, c.corner as i64, "the call at title+{at:#x}");
+            }
+            let mut matrices = [c.camera, c.projection, c.viewport];
+            matrices.sort_unstable();
+            assert!(matrices.windows(2).all(|w| w[1] - w[0] >= 64), "three 4x4 matrices of f32");
+            assert!(c.corner_code.len() >= 5);
+        }
+        let c = hooks("b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93")
+            .and_then(|h| h.cull_area)
+            .expect("1.0.2.1 cull_area entry");
+        assert_eq!(c.corner, 0x55C_A220);
+        assert_eq!(c.corner_code.len(), 104);
+    }
+
+    /// The phone's set and clear are detoured over their first whole
+    /// instructions, which are the start of the stretches checked for
+    /// them, and hold nothing RIP-relative.
+    #[test]
+    fn the_phone_exposure_detours_start_the_checked_stretches() {
+        for h in HOOKS {
+            let Some(p) = h.phone_exposure else { continue };
+            for f in [p.set, p.clear] {
+                assert!((5..=19).contains(&f.entry.len()), "detour prologue of title+{:#x}", f.rva);
+                assert!(f.rip_relative.is_empty());
+                let (at, len, _) = p.checked.iter().find(|c| c.0 == f.rva).expect("a checked stretch");
+                assert!(*len >= f.entry.len(), "the stretch at title+{at:#x} covers the detour");
+            }
+            assert_eq!(p.request, 3);
+        }
+        let p = hooks("b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93")
+            .and_then(|h| h.phone_exposure)
+            .expect("1.0.2.1 phone_exposure entry");
+        assert_eq!((p.set.rva, p.clear.rva), (0x3C2_3680, 0x3C3_5F40));
+        assert_eq!((p.counter, p.script_modifier, p.phone), (0x765_9800, 0xAB4_BB04, 0x89FC_4A95));
     }
 
     #[test]
@@ -2755,6 +2943,12 @@ mod tests {
         for &off in rp.gpupool_count_lookup.rip_relative {
             assert!(off + 4 <= rp.gpupool_count_lookup.entry.len());
         }
+        // The two instructions before the allocator's write that crashed at title+0x4F3FC13, moved to a stub as they
+        // are: long enough for a call, and nothing in them says where it is.
+        assert_eq!(rp.record48_taken.entry, [0x89, 0x06, 0x48, 0x89, 0xF8]);
+        assert!((0x4F3_FAD0..0x4F3_FC13).contains(&(rp.record48_taken.rva + rp.record48_taken.entry.len())));
+        assert!(rp.record48_taken.rip_relative.is_empty());
+        assert_eq!(rp.record48_none % 4, 0);
 
         // #65: letterbox patch is an in-place 4-byte VEX vmulps -> vxorps rewrite.
         let lb = h.letterbox.expect("letterbox entry");

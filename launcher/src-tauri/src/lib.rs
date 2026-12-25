@@ -333,6 +333,9 @@ async fn save_config(mut config: Config) -> Answer<Config> {
         // The MFG Unlocker has its own two commands (`tools::mfg`).
         config.mfg_unlocker = old.mfg_unlocker.clone();
         config.save(&home)?;
+        if config.mod_menu != old.mod_menu {
+            mods::switched(&home);
+        }
         Ok(config)
     })
     .await
@@ -369,8 +372,7 @@ async fn get_checks() -> Answer<Vec<checks::Check>> {
             prepared: start.as_ref().filter(|s| s.dialect != Dialect::Toml).map(engine::prepared),
             free_disk_gb: gpu::free_gb(&home.chosen_cache(&cfg)),
             nvidia_missing: chosen.as_ref().map_or(0, |c| nvfiles::state(&home.versions().join(&c.tag)).missing.len()),
-            // This launcher brings it, so a start puts it in; unless the last one could not.
-            menu: cfg.mod_menu && chosen.is_some() && mods::state(&home, &cfg).problem.is_empty(),
+            menu: mods::before_play(&home, &cfg),
         }))
     })
     .await
@@ -591,7 +593,7 @@ async fn settings_view() -> Answer<settings::View> {
 /// New words for options (without one: back to the default).
 #[tauri::command]
 async fn settings_change(changes: Vec<settings::Change>) -> Answer<settings::View> {
-    off(move || settings_do(|home| settings::change(home, &changes))).await
+    off(move || settings_do(|home| settings::change_on(home, &changes, settings::card_memory(&pc(false))))).await
 }
 
 /// Options back to their default: `ids`, or with `every` all of them.
@@ -626,7 +628,7 @@ async fn settings_variable(name: String, value: Option<String>) -> Answer<settin
 
 #[tauri::command]
 async fn preset_apply(name: String) -> Answer<settings::View> {
-    off(move || settings_do(|home| settings::apply(home, &name))).await
+    off(move || settings_do(|home| settings::apply(home, &name, settings::card_memory(&pc(false))))).await
 }
 
 /// Writes the present options as the preset file `path`.
@@ -827,14 +829,22 @@ pub(crate) fn make_report(home: &Home, dump: bool) -> Answer<(PathBuf, report::D
         pc: serde_json::to_string_pretty(&pc).map_err(|e| e.to_string())?,
         config: serde_json::to_string_pretty(&shown).map_err(|e| e.to_string())?,
         logs_dir: home.logs(),
-        files: [("suspect.toml", settings::path(home)), ("settings-brought.json", home.launcher().join("settings-brought.json")), ("engine/first-build.json", home.logs().join("first-build.json")), ("engine/stalls.log", home.data().join("stalls.log")), ("settings.ini", title.join("settings.ini")), ("settings.stable.ini", title.join("settings.stable.ini")), ("engine/crashes.log", title.join("crashes.log")), ("mods/ViceHook.log", home.mods().join("ViceHook.log")), ("sessions.json", home.launcher().join("sessions.json"))]
-            .map(|(name, path)| (name.to_string(), path))
-            .into_iter()
-            .chain(agree::benchmarks(home, 4))
-            .collect(),
+        files: report_files(home),
         dump: dump.then(|| title.join("crash.dmp")),
     };
     report::write_with_dump(&home.reports(), &parts, &secrets, home::now())
+}
+
+/// The files of the home that go into a report beside the runs' logs, with their names in it.
+pub(crate) fn report_files(home: &Home) -> Vec<(String, PathBuf)> {
+    let title = storage::title_dir(&home.root);
+    [("suspect.toml", settings::path(home)), ("settings-brought.json", home.launcher().join("settings-brought.json")), ("engine/first-build.json", home.logs().join("first-build.json")), ("engine/stalls.log", home.data().join("stalls.log")), ("settings.ini", title.join("settings.ini")), ("settings.stable.ini", title.join("settings.stable.ini")), ("engine/crashes.log", title.join("crashes.log")), ("mods/ViceHook.log", home.mods().join("ViceHook.log")), ("sessions.json", home.launcher().join("sessions.json")),
+        // What the last start could not do with the menu in the game, and of which engine (`mods.rs`).
+        ("launcher/menu-problem.txt", home.launcher().join("menu-problem.txt"))]
+        .map(|(name, path)| (name.to_string(), path))
+        .into_iter()
+        .chain(agree::benchmarks(home, 4))
+        .collect()
 }
 
 #[tauri::command]
@@ -1091,6 +1101,45 @@ async fn nvidia_files_add(path: String) -> Answer<nvfiles::State> {
     .await
 }
 
+/// "Look for DLSS 5 on this PC": the model the player already has (`open`: the openNR build, for RTX 20 to 40) is
+/// looked for in the usual places, taken only by its pinned size and SHA-256 and copied to where the engine looks
+/// (`nvfiles/find.rs`). Nothing is downloaded, and the answer names no path.
+#[tauri::command]
+async fn nvidia_model_find(open: bool) -> Answer<nvfiles::find::Found> {
+    off(move || {
+        let home = Home::find()?;
+        let version = engine::chosen(&home, &Config::load(&home)).ok_or("no_engine")?;
+        nvfiles::find::find(&home, &home.versions().join(version.tag), open)
+    })
+    .await
+}
+
+/// The same without being asked: at the launcher's start, and (`quick`) when the player comes back to its window,
+/// where only Downloads and the Desktop are looked in. Nothing while a game runs.
+#[tauri::command]
+async fn nvidia_model_auto(open: bool, quick: bool) -> Answer<Option<nvfiles::find::Found>> {
+    off(move || {
+        let home = Home::find()?;
+        if !engine::running_game().is_empty() {
+            return Ok(None);
+        }
+        let Some(version) = engine::chosen(&home, &Config::load(&home)) else { return Ok(None) };
+        nvfiles::find::by_itself(&home, &home.versions().join(version.tag), open, quick).map(Some)
+    })
+    .await
+}
+
+/// The file, ZIP or folder the player dropped on the window.
+#[tauri::command]
+async fn nvidia_model_take(path: String, open: bool) -> Answer<nvfiles::find::Found> {
+    off(move || {
+        let home = Home::find()?;
+        let version = engine::chosen(&home, &Config::load(&home)).ok_or("no_engine")?;
+        nvfiles::find::given(&home.versions().join(version.tag), open, Path::new(&path))
+    })
+    .await
+}
+
 /// The engine's own command as administrator: the shader heap in the driver's profile for the engine's
 /// program alone. Only when the player presses the button; Windows asks them.
 #[tauri::command]
@@ -1235,8 +1284,9 @@ fn link(which: &str) -> Option<String> {
         "x" => Some("https://x.com/DKSuspect".into()),
         "tiktok" => Some("https://www.tiktok.com/@dksuspect".into()),
         "patreon" => Some(PATREON.into()),
-        "discord" => Some("https://discord.gg/fN5pAaDZgJ".into()),
-        "fluxer" => Some("https://fluxer.gg/JFDI8D1K".into()),
+        "fluxer" => Some("https://fluxer.gg/yH120KAu".into()),
+        // The community's channel where the way to get the DLSS 5 model is explained (for who is on the server: "fluxer" invites).
+        "dlss5_help" => Some("https://fluxer.com/channels/1584997119159173126/1585448198913138692".into()),
         "streamline" => Some(nvfiles::SDK_PAGE.into()),
         _ => None,
     }
@@ -1247,8 +1297,7 @@ fn suspect_official_social_links() {
     assert_eq!(link("x").as_deref(), Some("https://x.com/DKSuspect"));
     assert_eq!(link("tiktok").as_deref(), Some("https://www.tiktok.com/@dksuspect"));
     assert_eq!(link("patreon").as_deref(), Some("https://www.patreon.com/suspectproject"));
-    assert_eq!(link("discord").as_deref(), Some("https://discord.gg/fN5pAaDZgJ"));
-    assert_eq!(link("fluxer").as_deref(), Some("https://fluxer.gg/JFDI8D1K"));
+    assert_eq!(link("fluxer").as_deref(), Some("https://fluxer.gg/yH120KAu"));
     for key in ["X", "tikTok", "https://x.com/DKSuspect", "tiktok?to=elsewhere", "patreon/"] {
         assert!(link(key).is_none());
     }
@@ -1257,12 +1306,18 @@ fn suspect_official_social_links() {
 #[test]
 fn links_are_fixed_https_addresses() {
     assert_eq!(link("streamline").as_deref(), Some("https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16"));
-    for which in ["vise", "radio", "emotes", "kerosene", "patreon", "x", "tiktok", "discord", "fluxer", "streamline"] {
+    for which in ["vise", "radio", "emotes", "kerosene", "patreon", "x", "tiktok", "fluxer", "streamline"] {
         assert!(link(which).is_some_and(|u| u.starts_with("https://")), "{which}");
     }
     for which in ["", "Streamline", "https://example.com", "file:///C:/Windows"] {
         assert_eq!(link(which), None, "{which}");
     }
+}
+
+/// Where the owner sends who asks how to get the DLSS 5 model: that channel of the community, and no other address.
+#[test]
+fn the_dlss_5_help_is_the_community_s_channel() {
+    assert_eq!(link("dlss5_help").as_deref(), Some("https://fluxer.com/channels/1584997119159173126/1585448198913138692"));
 }
 
 #[test]
@@ -1375,7 +1430,10 @@ fn community_bundle(tag: String, action: String) -> Answer<()> {
     let root=selected_mod_root(&tag)?;
     match action.as_str() {
         "radio" => community::open_setup(&root),
-        "shared" => shared_vise::install(&root).map_err(|e|format!("vise_shared:{e}")),
+        "shared" => {
+            let home = Home::find()?;
+            mods::put(&home, &Config::load(&home), &tag)
+        }
         _ => Err("mod_changed".into())
     }
 }
@@ -1502,6 +1560,9 @@ pub fn run() {
             engine_download,
             launcher_update,
             nvidia_files_add,
+            nvidia_model_find,
+            nvidia_model_auto,
+            nvidia_model_take,
             driver_profile,
             saves_list,
             saves_do,

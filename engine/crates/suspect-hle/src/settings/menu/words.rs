@@ -278,7 +278,7 @@ mod tests {
     fn every_reason_has_room_under_the_rows() {
         use super::super::view::{REASON_LINES, WIDE, lines};
         for tag in ["en", "es"] {
-            let of_a_reason = |key: &str| ["menu.why.", "menu.lock.", "running.why.", "truth."].iter().any(|part| key.starts_with(part));
+            let of_a_reason = |key: &str| ["menu.why.", "menu.lock.", "running.why.", "running.nr_look_", "truth."].iter().any(|part| key.starts_with(part));
             let cut: Vec<_> = catalog(tag).into_iter().filter(|(key, text)| of_a_reason(key) && lines(text, WIDE, 13.0) > REASON_LINES).collect();
             assert!(cut.is_empty(), "{tag}: {cut:?}");
         }

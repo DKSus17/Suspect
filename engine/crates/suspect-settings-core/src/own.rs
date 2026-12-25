@@ -10,6 +10,8 @@ pub const SECTION: &str = "suspect";
 /// The option whose words are the sets of [`crate::presets::PICTURE_MODES`]: picking one writes the whole set
 /// ([`crate::presets::apply_picture_mode`]).
 pub const PICTURE_MODE: &str = "picture_mode";
+/// The style of DLSS 5. Its variable is older than the option and also holds the style's number or letter.
+const NEURAL_STYLE: &str = "neural_rendering_style";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Group {
@@ -508,6 +510,16 @@ pub const OWN: &[OwnDef] = &[
         Some("SUSPECT_DLSS_NR_PLACE"),
     ),
     own(
+        Picture,
+        NEURAL_STYLE,
+        "Neural Rendering style",
+        "How DLSS 5 changes the picture. Standard stays closest to the game's. Natural keeps more colour than Cinematic and darkens bright parts. Cinematic, the usual one, mutes colours and softens fine detail. If it looks too strong, try Standard, then less DLSS 5 Tone. Needs DLSS 5 Neural Rendering on.",
+        Live,
+        Kind::Enum(&[c("standard", 0.0), c("natural", 1.0), c("cinematic", 2.0)]),
+        "cinematic",
+        Some("SUSPECT_DLSS_NR_MODEL"),
+    ),
+    own(
         Memory,
         "kept_textures_mb",
         "Kept fine textures (MB)",
@@ -643,7 +655,12 @@ impl OwnDef {
         let text = text.trim();
         match self.kind {
             Kind::Bool => crate::toml::parse_tolerant_bool(text).map(|on| if on { "on" } else { "off" }),
-            Kind::Enum(choices) => choices.iter().find(|choice| choice.text.eq_ignore_ascii_case(text)).map(|choice| choice.text),
+            Kind::Enum(choices) => {
+                let by_letter = || ["a", "b", "c"].iter().zip(choices).find(|(letter, _)| letter.eq_ignore_ascii_case(text)).map(|(_, choice)| choice);
+                let by_number = || choices.iter().find(|choice| text.parse() == Ok(choice.value));
+                let known = choices.iter().find(|choice| choice.text.eq_ignore_ascii_case(text));
+                known.or_else(|| (self.key == NEURAL_STYLE).then(|| by_letter().or_else(by_number)).flatten()).map(|choice| choice.text)
+            }
             _ => None,
         }
     }

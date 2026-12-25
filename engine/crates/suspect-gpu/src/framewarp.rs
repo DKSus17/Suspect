@@ -4,7 +4,7 @@ mod pose;
 
 use std::sync::{
     OnceLock,
-    atomic::{AtomicU64, Ordering::Relaxed},
+    atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering::Relaxed},
 };
 use windows::Win32::Graphics::{Direct3D12::*, Dxgi::Common::*};
 use windows::core::s;
@@ -238,9 +238,18 @@ pub struct Input {
     pub anchor: MouseAnchor,
     pub stick: [f64; 2],
     pub stick_age_us: u64,
+    /// When the title last asked for the player's look, which the camera drawn is turned by; 0: not known.
+    pub look_us: u64,
     pub gameplay: bool,
     pub first_person: bool,
     pub vehicle: bool,
+}
+
+/// Whether the right stick is followed however the pad is read, and its turn counted from the title's last look
+/// (`SUSPECT_FRAME_WARP_SDL_STICK`, on by default).
+pub fn follows_every_stick() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| parse_with_fg(std::env::var("SUSPECT_FRAME_WARP_SDL_STICK").ok().as_deref()))
 }
 
 static SOURCE: OnceLock<fn() -> Input> = OnceLock::new();
@@ -351,6 +360,56 @@ pub(crate) fn overlay_stats() -> Option<OverlayStats> {
     })
 }
 
+/// What a frame in play is without that Frame Warp needs of it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Lacks {
+    Nothing,
+    /// The picture without the interface (`crate::hudless`), so that it is not turned with the scene.
+    Interface,
+    /// That picture has another size or format than the one presented.
+    Fit,
+}
+
+/// The frames in play without it ([`Lacks`]) one after another, and what the last one was without.
+static LACKING: AtomicU32 = AtomicU32::new(0);
+static LACKED: AtomicU8 = AtomicU8::new(Lacks::Nothing as u8);
+/// A frame or two without are nothing to tell: a picture changes size, or a list was not in time.
+const LACKING_MOST: u32 = 60;
+
+/// Notes what a frame in play is without; `picture`: the sizes and formats, for the log. Said once for each.
+pub(crate) fn lacks(what: Lacks, picture: impl FnOnce() -> String) {
+    if what == Lacks::Nothing {
+        LACKING.store(0, Relaxed);
+        return;
+    }
+    if LACKED.swap(what as u8, Relaxed) != what as u8 {
+        LACKING.store(0, Relaxed);
+    }
+    if LACKING.fetch_add(1, Relaxed) + 1 != LACKING_MOST {
+        return;
+    }
+    static SAID: AtomicU8 = AtomicU8::new(0);
+    let bit = 1u8 << what as u8;
+    if SAID.fetch_or(bit, Relaxed) & bit == 0 {
+        let picture = picture();
+        tracing::warn!(
+            hdr = crate::hdr::hdr_active(),
+            picture,
+            "Reflex 2 Frame Warp: held, {} (said once)",
+            match what {
+                Lacks::Fit => "the picture without the interface has another size or format than the presented one",
+                _ => "the frames come without their picture without the interface (the lines \"frame generation: HDR10\" \
+                      and \"hudless\" say what was found)",
+            }
+        );
+    }
+}
+
+/// Whether frames have come without it for a while.
+fn lacking() -> bool {
+    LACKING.load(Relaxed) >= LACKING_MOST
+}
+
 /// How Frame Warp stands this moment ([`crate::running`]).
 pub(crate) fn standing() -> crate::running::State {
     use crate::running::{State, capital};
@@ -362,6 +421,8 @@ pub(crate) fn standing() -> crate::running::State {
         State::Held(text("running.why.needs_upscaler").to_owned())
     } else if !with_fg() && crate::dlssfg::asked_count() > 0 {
         State::Held(capital(text("perf.warp_fg_off")))
+    } else if lacking() {
+        State::Held(text("running.why.warp_interface").to_owned())
     } else {
         State::On(capital(text("perf.warp_ready")))
     }
@@ -1164,6 +1225,36 @@ mod tests {
         assert!(Due::default().reached_by(Due::default()));
     }
 
+    #[test]
+    fn frames_in_play_without_the_bare_picture_hold_it_only_after_a_while() {
+        let text = || String::new();
+        lacks(Lacks::Nothing, || unreachable!("nothing is missing"));
+        for _ in 1..LACKING_MOST {
+            lacks(Lacks::Interface, || unreachable!("too few to tell"));
+        }
+        assert!(!lacking());
+        let mut asked = false;
+        lacks(Lacks::Interface, || {
+            asked = true;
+            text()
+        });
+        assert!(lacking() && asked);
+        // Another reason starts its own count.
+        lacks(Lacks::Fit, || unreachable!("too few to tell"));
+        assert!(!lacking());
+        for _ in 1..LACKING_MOST {
+            lacks(Lacks::Fit, text);
+        }
+        assert!(lacking());
+        // One frame that has it ends the hold; the line is not said again.
+        lacks(Lacks::Nothing, text);
+        assert!(!lacking());
+        for _ in 0..LACKING_MOST {
+            lacks(Lacks::Fit, || unreachable!("said once"));
+        }
+        assert!(lacking());
+        lacks(Lacks::Nothing, text);
+    }
     #[test]
     fn disabled_mode_is_opt_in_even_if_an_ngx_backend_is_installed() {
         assert_eq!(parse_mode(None, Some("ngx")), Mode::Off);

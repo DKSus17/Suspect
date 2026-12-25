@@ -35,8 +35,9 @@ pub(crate) const VIEW: (usize, u64) = (1, 16);
 /// Bytes `0..8` hold `[reflection_width, reflection_height]` as little-endian `f32`.
 pub(crate) const REFL_CBV: (usize, u64) = (0, 1032);
 /// Its GPU-synchronous camera constant buffer view: second root table, 152 dwords (+608 bytes) in.
-/// Holds 51 `u32` words: row-major RH rotation (`0..16`), projection scale (`16, 21`),
-/// transpose inverse (`32..48`), and world camera position (`48..51`) (verified against Vodka `rr.rs:318-346`).
+/// Holds 51 `u32` words: row-major RH rotation (`0..16`), projection (`16..32`, its scale at `16` and `21`),
+/// transpose inverse (`32..48`), and at `48..51` the world's origin as seen from the eye, which is the camera's
+/// position negated ([`eye_of`]).
 pub(crate) const CAMERA_CBV: (usize, u64) = (1, 152);
 /// Minimum dword count read from [`CAMERA_CBV`].
 pub(crate) const CAMERA_CBV_WORDS: usize = 51;
@@ -404,6 +405,27 @@ pub(crate) fn checked_descriptor_handle(
     (handle >= heap_start && record_end <= heap_end).then_some(handle)
 }
 
+/// `SUSPECT_RR_CAMERA_ORIGIN=old` reads the camera's position with the sign it had before 2.2.0.
+fn parse_old_origin(raw: Option<&str>) -> bool {
+    raw.is_some_and(|value| value.trim().eq_ignore_ascii_case("old"))
+}
+
+pub(crate) fn old_origin() -> bool {
+    static OLD: OnceLock<bool> = OnceLock::new();
+    *OLD.get_or_init(|| parse_old_origin(std::env::var("SUSPECT_RR_CAMERA_ORIGIN").ok().as_deref()))
+}
+
+/// The camera's position in the world from words 48..51 of the resolve's camera constants.
+///
+/// The title keeps them relative to the eye. The reflections' trace reads the same block, and
+/// `rrraw::hit::Camera::of_bytes` negates it: its position was seen to be the title's own viewport
+/// camera's (the log line `SUSPECT_RR_RAW_CAMERA_ORIGIN origin=Position`). Read without the sign, the
+/// camera handed to NGX was mirrored through the world's origin and moved the wrong way each frame.
+/// The correction is skuzadev's in VODKA (ddbaffe, GPL-3.0-or-later).
+fn eye_of(words: [f32; 3], old: bool) -> [f32; 3] {
+    if old { words } else { words.map(|offset| -offset) }
+}
+
 /// GPU-synchronous camera view extracted from `71883e40620a567a` CBV `(1, 152)`,
 /// converted from GTA VI's right-handed camera basis (`-Z` forward) into left-handed
 /// row-vector view space (`+Z` forward, matching `dlssfg::View` and `rrdecode`).
@@ -414,7 +436,7 @@ pub(crate) struct GpuCamera {
 }
 
 impl GpuCamera {
-    pub(crate) fn of_constants(words: &[u32]) -> Option<Self> {
+    pub(crate) fn of_constants(words: &[u32], old_origin: bool) -> Option<Self> {
         if words.len() < CAMERA_CBV_WORDS {
             return None;
         }
@@ -433,7 +455,7 @@ impl GpuCamera {
         if !(rotation_rows && no_translation && transposed) {
             return None;
         }
-        let position = [w(48), w(49), w(50)];
+        let position = eye_of([w(48), w(49), w(50)], old_origin);
         if !position.iter().all(|p| p.is_finite()) {
             return None;
         }
@@ -712,6 +734,23 @@ pub(crate) struct ResolveCamera {
     pub pose: crate::rrraw::hit::Camera,
 }
 
+/// The two forms of the resolve's camera: what Ray Reconstruction gets and the pose that frame
+/// generation takes with `SUSPECT_FG_CAMERA=synced`.
+fn camera_of_words(words: &[u32; CAMERA_CBV_WORDS], old_origin: bool) -> Option<ResolveCamera> {
+    let rr = GpuCamera::of_constants(words, old_origin)?;
+    let word = |i: usize| f32::from_bits(words[i]);
+    let matrix = |at| std::array::from_fn(|r| std::array::from_fn(|c| word(at + r * 4 + c)));
+    let mut projection: [[f32; 4]; 4] = matrix(16);
+    let jitter = [projection[2][0], projection[2][1]];
+    projection[2][0] = 0.0;
+    projection[2][1] = 0.0;
+    let pose = crate::rrraw::hit::Camera {
+        world_to_view: matrix(0), view_to_world: matrix(32), projection, jitter,
+        position: eye_of([word(48), word(49), word(50)], old_origin),
+    };
+    Some(ResolveCamera { rr, pose })
+}
+
 pub(crate) fn read_cbv_camera(addr: u64, size: u32) -> Option<ResolveCamera> {
     let want = CAMERA_CBV_WORDS * 4;
     if addr == 0 || (size as usize) < want {
@@ -727,18 +766,7 @@ pub(crate) fn read_cbv_camera(addr: u64, size: u32) -> Option<ResolveCamera> {
     let words: [u32; CAMERA_CBV_WORDS] = std::array::from_fn(|i| {
         u32::from_le_bytes([bytes[i * 4], bytes[i * 4 + 1], bytes[i * 4 + 2], bytes[i * 4 + 3]])
     });
-    let rr = GpuCamera::of_constants(&words)?;
-    let word = |i: usize| f32::from_bits(words[i]);
-    let matrix = |at| std::array::from_fn(|r| std::array::from_fn(|c| word(at + r * 4 + c)));
-    let mut projection: [[f32; 4]; 4] = matrix(16);
-    let jitter = [projection[2][0], projection[2][1]];
-    projection[2][0] = 0.0;
-    projection[2][1] = 0.0;
-    let pose = crate::rrraw::hit::Camera {
-        world_to_view: matrix(0), view_to_world: matrix(32), projection, jitter,
-        position: [word(48), word(49), word(50)],
-    };
-    Some(ResolveCamera { rr, pose })
+    camera_of_words(&words, old_origin())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1902,11 +1930,12 @@ mod tests {
         }
         words[16] = 1.25f32.to_bits();
         words[21] = 2.222f32.to_bits();
-        words[48] = pos[0].to_bits();
-        words[49] = pos[1].to_bits();
-        words[50] = pos[2].to_bits();
+        // The title keeps the world's origin as seen from the eye: the position negated.
+        words[48] = (-pos[0]).to_bits();
+        words[49] = (-pos[1]).to_bits();
+        words[50] = (-pos[2]).to_bits();
 
-        let cam = GpuCamera::of_constants(&words).expect("valid GPU camera CBV");
+        let cam = GpuCamera::of_constants(&words, false).expect("valid GPU camera CBV");
         assert_eq!(cam.scale, [1.25, 2.222]);
         // Camera position transforms to origin in view space.
         let p = [pos[0], pos[1], pos[2], 1.0f32];
@@ -1920,9 +1949,56 @@ mod tests {
         for (a, e) in ahead_view.iter().zip([0.0f32, 0.0, 1.0, 1.0]) {
             assert!((a - e).abs() < 1e-5, "forward +Z mismatch: {ahead_view:?}");
         }
+        // `SUSPECT_RR_CAMERA_ORIGIN=old`: the same block read as a position, mirrored through the world's origin.
+        let old = GpuCamera::of_constants(&words, true).expect("valid GPU camera CBV");
+        assert_eq!(old.world_to_view_lh[..3], cam.world_to_view_lh[..3]);
+        for axis in 0..3 {
+            assert_eq!(old.world_to_view_lh[3][axis], -cam.world_to_view_lh[3][axis]);
+            assert!(cam.world_to_view_lh[3][axis].abs() > 1.0);
+        }
+        assert!(parse_old_origin(Some(" Old ")));
+        assert!(!parse_old_origin(Some("1")) && !parse_old_origin(None));
         // Reject non-orthonormal garbage.
         words[0] = 5.0f32.to_bits();
-        assert!(GpuCamera::of_constants(&words).is_none());
+        assert!(GpuCamera::of_constants(&words, false).is_none());
+    }
+
+    /// The title fills the same block for the resolve and for the trace: both decoders of this tree must
+    /// find the same eye in it, and hand NGX the same view of the world.
+    #[test]
+    fn the_resolve_and_the_trace_read_the_same_eye_from_the_same_words() {
+        let (sin, cos) = 0.7f32.sin_cos();
+        let rotation = [[cos, 0.0, sin, 0.0], [sin, 0.0, -cos, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
+        let projection = [[1.2, 0.0, 0.0, 0.0], [0.0, 2.1, 0.0, 0.0], [0.004, -0.003, 0.0, -1.0], [0.0, 0.0, 0.1, 0.0]];
+        let eye = [-1204.5f32, 2310.25, 41.5];
+        let mut words = [0u32; 120];
+        for r in 0..4 {
+            for c in 0..4 {
+                words[r * 4 + c] = f32::to_bits(rotation[r][c]);
+                words[16 + r * 4 + c] = f32::to_bits(projection[r][c]);
+                words[32 + r * 4 + c] = f32::to_bits(rotation[c][r]);
+            }
+        }
+        for axis in 0..3 {
+            words[48 + axis] = (-eye[axis]).to_bits();
+        }
+        let mut bytes = [0u8; 480];
+        for (at, word) in words.iter().enumerate() {
+            bytes[at * 4..at * 4 + 4].copy_from_slice(&word.to_le_bytes());
+        }
+        let trace = crate::rrraw::hit::Camera::of_bytes(&bytes).expect("the trace's decoder");
+        let block: [u32; CAMERA_CBV_WORDS] = std::array::from_fn(|i| words[i]);
+        let resolve = camera_of_words(&block, false).expect("the resolve's decoder");
+
+        assert_eq!(trace.position, eye);
+        assert_eq!(resolve.pose, trace);
+        let of_trace = GpuCamera::from_rh_pose(trace.world_to_view, trace.position, [1.2, 2.1]).unwrap();
+        assert_eq!(resolve.rr, of_trace);
+
+        // As it was, the eye is on the other side of the world's origin in both forms.
+        let old = camera_of_words(&block, true).unwrap();
+        assert_eq!(old.pose.position, eye.map(|at| -at));
+        assert_ne!(old.rr, of_trace);
     }
 
     #[test]

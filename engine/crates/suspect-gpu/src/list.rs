@@ -2623,9 +2623,61 @@ pub(crate) struct CopyLocation {
     footprint: crate::resource::PlacedFootprint,
 }
 
+/// [`CopyLocation::kind`] of a place in a buffer.
+const FOOTPRINT: u32 = 1;
+
+/// The bytes a copy from `src` puts into a colour table of the hair
+/// (`crate::hairtables`), as they are now, for a list whose calls are made
+/// later on another thread ([`thin`]). None for every other copy, and where
+/// they cannot be read: it is then made as any other.
+fn table_rows(dst: &CopyLocation, src: &CopyLocation) -> Option<Box<[u8]>> {
+    if !crate::hairtables::fills(dst.kind == FOOTPRINT, dst.resource as usize) || src.kind != FOOTPRINT {
+        return None;
+    }
+    let bytes = src.footprint.bytes()?;
+    let data = buffer_range(src.resource, src.footprint.offset, bytes)?;
+    if on_card(data as u64, bytes) || card_only(data as u64, bytes) {
+        return None;
+    }
+    let len = usize::try_from(bytes).ok()?;
+    let mut rows = Vec::new();
+    rows.try_reserve_exact(len).ok()?;
+    crate::hairtables::read(rows.as_mut_ptr(), data, len).then(|| {
+        // SAFETY: all `len` bytes of the room asked for above were written.
+        unsafe { rows.set_len(len) };
+        rows.into_boxed_slice()
+    })
+}
+
+/// Fills `to`, the upload memory of a copy into a colour table of the hair,
+/// now: with `rows`, what the source held when the title recorded the copy
+/// ([`table_rows`]), or else with what it holds. False where the submission
+/// must do it: the list writes the source itself before the copy, or it
+/// cannot be read here.
+#[cold]
+#[inline(never)]
+fn fill_table(this: This, to: *mut u8, data: *const u8, len: usize, rows: Option<&[u8]>) -> bool {
+    // SAFETY: the title's list or a translator's back list, as in `host_list`.
+    let list = unsafe { &*thin::for_external(this).cast::<List>() };
+    let hosts = list.earlier.iter().map(|part| part.host.as_ref()).chain(list.host.as_deref());
+    if hosts.into_iter().any(|host| host.writes_later(data as usize, len)) {
+        crate::hairtables::written_first();
+        return false;
+    }
+    match rows {
+        Some(rows) if rows.len() == len => {
+            // SAFETY: `to` is the list's own upload memory of `len` bytes.
+            unsafe { std::ptr::copy_nonoverlapping(rows.as_ptr(), to, len) };
+            true
+        }
+        Some(_) => false,
+        None => crate::hairtables::read(to, data, len),
+    }
+}
+
 /// Texture to texture on the GPU; buffer to texture through an upload
-/// buffer filled at submission. Texture to buffer (read back) is not done
-/// yet.
+/// buffer filled at submission (a colour table of the hair's: here, see
+/// `crate::hairtables`). Texture to buffer (read back) is not done yet.
 extern "system" fn copy_texture_region(
     this: This,
     dst: *const CopyLocation,
@@ -2635,11 +2687,25 @@ extern "system" fn copy_texture_region(
     src: *const CopyLocation,
     source_box: *const [u32; 6],
 ) {
+    copy_texture_region_of(this, dst, x, y, z, src, source_box, None);
+}
+
+/// [`copy_texture_region`], with the bytes [`table_rows`] kept of its source.
+#[allow(clippy::too_many_arguments)] // the method's own arguments
+fn copy_texture_region_of(
+    this: This,
+    dst: *const CopyLocation,
+    x: u32,
+    y: u32,
+    z: u32,
+    src: *const CopyLocation,
+    source_box: *const [u32; 6],
+    rows: Option<&[u8]>,
+) {
     let _zone = suspect_tracy::zone_fine!("list: copy texture region");
     note_rect_wave_hazard(this);
     use windows::Win32::Graphics::Direct3D12::{D3D12_BOX, D3D12_TEXTURE_COPY_LOCATION};
     use windows::core::Interface;
-    const FOOTPRINT: u32 = 1;
     // SAFETY: the title passes both locations (null is tolerated).
     let (Some(list), Some(&dst), Some(&src)) = (host_list(this), unsafe { dst.as_ref() }, unsafe {
         src.as_ref()
@@ -2706,7 +2772,10 @@ extern "system" fn copy_texture_region(
             };
             // The list owns this mapped D3D12 upload buffer. Wine can report
             // its address as MEM_FREE, so use the host-upload path.
-            list.defer_fill(staging, data, bytes as usize, crate::host::StepFrom::FillFootprint);
+            let table = rows.is_some() || crate::hairtables::fills(dst.kind == FOOTPRINT, dst.resource as usize);
+            if !(table && fill_table(this, staging, data, bytes as usize, rows)) {
+                list.defer_fill(staging, data, bytes as usize, crate::host::StepFrom::FillFootprint);
+            }
             (buffer, 0)
         };
         from.resource = buffer.as_raw().cast_const().cast();
@@ -2840,7 +2909,6 @@ fn read_back(
 ) -> Result<(), &'static str> {
     use windows::Win32::Graphics::Direct3D12::D3D12_BOX;
     use windows::core::Interface;
-    const FOOTPRINT: u32 = 1;
     if dst.kind != FOOTPRINT || src.kind == FOOTPRINT {
         return Err("not a texture subresource into a placed footprint");
     }
@@ -4568,6 +4636,8 @@ pub(crate) fn submitted_key(this: This) -> This {
     if thin::on() { thin::for_external_key(this) } else { this }
 }
 
+#[cfg(test)]
+mod hair_table_tests;
 #[cfg(test)]
 mod wait_tests;
 

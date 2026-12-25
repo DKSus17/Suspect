@@ -46,6 +46,8 @@ const NOT_LOCAL: &str = "openNR needs a local folder without links";
 const UNVERIFIED: &str = "the openNR file in dlss-nr-compat cannot be checked";
 const MISSING: &str = "no openNR build in dlss-nr-compat beside the program";
 const BAD_HASH: &str = "the file in dlss-nr-compat is not the openNR 310.9.16 build";
+const SHORT: &str = "paused while the card is short of memory";
+const BESIDE: &str = "paused while the MFG Unlocker's frames are generated";
 const UPDATE: &str = "openNR needs the NVIDIA driver 610.88 or newer";
 
 /// Whether the player chose this route.
@@ -247,7 +249,7 @@ fn dlss_frames(asked: u32, ngx: u32, shown: u32) -> u32 {
 }
 
 /// Room for the model's pictures at least, `work` pixels of it, within the card's budget.
-fn fits(figures: Option<crate::cardmem::Figures>, work: [u32; 2]) -> bool {
+pub(super) fn fits(figures: Option<crate::cardmem::Figures>, work: [u32; 2]) -> bool {
     let bytes = u64::from(work[0]) * u64::from(work[1]) * 24;
     figures.is_some_and(|f| f.budget > f.used && f.budget - f.used >= bytes)
 }
@@ -516,12 +518,18 @@ pub(super) fn session(device: &ID3D12Device, ngx: &Ngx, work: [u32; 2]) -> Resul
     let arch = crate::mfg::arch();
     let unlocker = crate::mfg::gate_patched() || crate::mfg::external_loaded();
     if conflicts(arch, unlocker, dlss_frames_now()) {
-        said("paused while the MFG Unlocker's frames are generated");
+        said(BESIDE);
         return Ok(None);
     }
-    if crate::cardmem::pressure_level() >= 3 {
-        said("paused while the card is short of memory");
-        return Ok(None);
+    match super::pause::turn(work) {
+        super::pause::Turn::Runs => {}
+        turn => {
+            if turn == super::pause::Turn::LetGo {
+                super::let_go();
+            }
+            said(SHORT);
+            return Ok(None);
+        }
     }
     if let Some(open) = OPEN.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
         runs();
@@ -570,6 +578,15 @@ static PAUSED: Mutex<Option<&'static str>> = Mutex::new(None);
 
 pub(super) fn paused() -> Option<&'static str> {
     *PAUSED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The text of the menu for it, where it has one of its own.
+pub(super) fn paused_text() -> Option<&'static str> {
+    match paused()? {
+        SHORT => Some("running.why.nr_paused_memory"),
+        BESIDE => Some("running.why.nr_paused_direct"),
+        _ => None,
+    }
 }
 
 fn runs() {
@@ -659,11 +676,19 @@ mod tests {
 
     #[test]
     fn the_menu_hears_why_it_does_not_run_until_it_does() {
-        said("paused while the card is short of memory");
-        assert_eq!(paused(), Some("paused while the card is short of memory"));
+        said(SHORT);
+        assert_eq!(paused(), Some(SHORT));
         assert!(super::super::status_with(None, 5, paused()).contains("openNR paused"));
+        assert_eq!(paused_text(), Some("running.why.nr_paused_memory"));
+        said(BESIDE);
+        assert_eq!(paused_text(), Some("running.why.nr_paused_direct"));
+        for key in ["running.why.nr_paused_memory", "running.why.nr_paused_direct"] {
+            assert_ne!(suspect_core::i18n::own::text(key), key, "it has its text");
+        }
+        said("waits for room in the card's memory");
+        assert_eq!(paused_text(), None);
         runs();
-        assert_eq!(paused(), None);
+        assert_eq!((paused(), paused_text()), (None, None));
         assert_eq!(super::super::status_with(None, 5, paused()), "DLSS 5 neural rendering active.");
     }
 

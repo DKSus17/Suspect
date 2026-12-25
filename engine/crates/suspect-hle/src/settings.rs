@@ -29,6 +29,7 @@ mod words_sent;
 mod extra;
 mod file;
 mod hdr_fields;
+mod hidden;
 pub mod inbox;
 pub mod unified_config;
 pub(crate) mod menu;
@@ -349,7 +350,7 @@ fn env_flag_on(raw: Option<&str>) -> bool {
     })
 }
 
-fn env_flag_off(raw: Option<&str>) -> bool {
+pub(crate) fn env_flag_off(raw: Option<&str>) -> bool {
     raw.map(str::trim).is_some_and(|v| {
         v == "0"
             || v.eq_ignore_ascii_case("false")
@@ -439,7 +440,7 @@ fn clamp_ultra_setting(
     {
         static SAID: std::sync::Once = std::sync::Once::new();
         SAID.call_once(|| {
-            println!("settings       rt_local_shadows held at the title's own ({t}): local lights cast blocky tiles above it (SUSPECT_RT_LOCAL_SHADOWS_ABOVE_RETAIL=1 lets it run)");
+            println!("settings       rt_local_shadows held at the title's own ({t}): SUSPECT_RT_LOCAL_SHADOWS_ABOVE_RETAIL=0 asks for it");
         });
         return Some(t);
     }
@@ -459,6 +460,10 @@ pub fn tree_quality_hook() -> bool {
 fn raw_reflections_held(key: &str, armed: bool) -> bool {
     armed && key == "reflection_quality"
 }
+
+/// The two holds of [`floor`], the sun's and the lamps', that Best picture lifts with full ray-traced shadows on the cards
+/// that `suspect_settings_core::presets::FULL_SHADOWS_FROM` names.
+const FULL_SHADOW_SWITCHES: [&str; 2] = ["SUSPECT_RT_SUN_ABOVE_LOW", "SUSPECT_RT_LOCAL_SHADOWS_ABOVE_RETAIL"];
 
 fn floor(key: &str, written: Option<f64>, title: Option<f64>) -> Option<f64> {
     if raw_reflections_held(key, crate::rrtitle::armed()) {
@@ -488,7 +493,9 @@ fn floor(key: &str, written: Option<f64>, title: Option<f64>) -> Option<f64> {
     let trees_free = tree_quality_hook()
         || *TREES_FREE.get_or_init(|| std::env::var("SUSPECT_TREES_ABOVE_RETAIL").is_ok_and(|v| v.trim() == "1"));
     let thin_free = *THIN_FREE.get_or_init(|| std::env::var("SUSPECT_THIN_LIGHT_ABOVE_RETAIL").is_ok_and(|v| v.trim() == "1"));
-    let local_free = *LOCAL_FREE.get_or_init(|| std::env::var("SUSPECT_RT_LOCAL_SHADOWS_ABOVE_RETAIL").is_ok_and(|v| v.trim() == "1"));
+    // Its blocky tiles came from the layout of the shadow-mask atlas, which the replaced programs now write and read alike
+    // (suspect-shader, emit/by_hash/code.rs): seen without them in the game on 24-12-2026. 0 holds it as before 2.2.0.
+    let local_free = *LOCAL_FREE.get_or_init(|| !std::env::var("SUSPECT_RT_LOCAL_SHADOWS_ABOVE_RETAIL").is_ok_and(|v| v.trim() == "0"));
     let gi_ultra_free = gi_ultra_requested() || crate::rtultra::experimental();
     clamp_ultra_setting(
         key,
@@ -647,6 +654,9 @@ fn effective_block_value(
     title: Option<f64>,
     tree_tessellation_allowed: bool,
 ) -> Option<f64> {
+    if hidden::left_alone(key, title) {
+        return None;
+    }
     if key == "tree_tessellation_enabled" && explicit.is_none() {
         static NOTE: std::sync::Once = std::sync::Once::new();
         NOTE.call_once(|| println!(
@@ -2501,10 +2511,11 @@ mod tests {
     }
 
     #[test]
-    fn native_24_by_10_and_16_by_10_output_sizes_are_accepted() {
+    fn native_output_sizes_that_are_not_16_by_9_are_accepted() {
         let res = SETTINGS.iter().find(|s| s.key == "resolution").unwrap();
         for (name, expected) in [
             ("3840x1600", (3840, 1600)),
+            ("3840x1080", (3840, 1080)),
             ("2560x1080", (2560, 1080)),
             ("2560x1600", (2560, 1600)),
             ("1920x1200", (1920, 1200)),
@@ -2516,7 +2527,7 @@ mod tests {
             assert_eq!(size_of(res.choices[pick].value), expected, "{name}");
             assert_eq!(super::env_value(res, name).map(size_of), Some(expected), "{name}");
         }
-        for refused in ["2880x1800", "3840x1080"] {
+        for refused in ["2880x1800", "3840x1000"] {
             assert_eq!(parse(res, refused), None, "{refused}");
             assert_eq!(super::env_value(res, refused), None, "{refused}");
         }
@@ -2683,6 +2694,29 @@ mod tests {
         assert_eq!(super::floor("tree_quality", Some(3.0), Some(1.0)), Some(1.0));
     }
 
+    /// The two variables Best picture would send are the ones that lift the two holds, and no others.
+    #[test]
+    fn the_switches_of_the_full_ray_traced_shadows_are_the_ones_the_holds_read() {
+        const NAME: &str = "settings::tests::the_switches_of_the_full_ray_traced_shadows_are_the_ones_the_holds_read";
+        const CHILD: &str = "SUSPECT_TEST_FULL_SHADOWS_CHILD";
+        let Some(on) = std::env::var_os(CHILD) else {
+            for on in ["0", "1"] {
+                let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+                child.args(["--exact", NAME, "--nocapture"]).env(CHILD, on);
+                for switch in super::FULL_SHADOW_SWITCHES {
+                    child.env(switch, on);
+                }
+                assert!(child.status().unwrap().success(), "{on}");
+            }
+            return;
+        };
+        let level = if on == "1" { 2.0 } else { 0.0 };
+        for key in ["rt_directional_shadows", "rt_local_shadows"] {
+            assert_eq!(super::floor(key, Some(2.0), Some(0.0)), Some(level), "{key}");
+        }
+        assert_eq!(super::floor("alpha_transmission", Some(3.0), Some(2.0)), Some(2.0));
+    }
+
     #[test]
     fn shadow_clamp_env_helpers_default_pass_through_and_honor_opt_ins() {
         use super::{soft_shadows_clamped, sun_shadows_clamped};
@@ -2766,11 +2800,7 @@ mod tests {
                 let mut child = std::process::Command::new(std::env::current_exe().unwrap());
                 child.args(["--exact", NAME]).env(CHILD, if opted_in { "1" } else { "0" });
                 for var in OPT_INS {
-                    if opted_in {
-                        child.env(var, "1");
-                    } else {
-                        child.env_remove(var);
-                    }
+                    child.env(var, if opted_in { "1" } else { "0" });
                 }
                 assert!(child.status().unwrap().success(), "opted in: {opted_in}");
             }

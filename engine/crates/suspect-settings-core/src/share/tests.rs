@@ -1,7 +1,7 @@
 use super::tool::{CODES, on_disk};
 use super::*;
 use crate::pipeline::NvidiaArch;
-use crate::presets::{PICTURE_MODES, apply_picture_mode, apply_preset};
+use crate::presets::{PICTURE_MODES, Preset, apply_picture_mode, apply_preset};
 
 fn card(gpu_vendor: GpuVendor, nvidia_arch: NvidiaArch) -> SystemCaps {
     SystemCaps {
@@ -54,7 +54,7 @@ fn say(doc: &UnifiedDoc, name: &str) -> Option<&'static str> {
 
 fn from_start(name: &str) -> UnifiedDoc {
     let mut doc = UnifiedDoc::new();
-    if let Some(preset) = BUILTIN_PRESETS.iter().find(|preset| preset.name == name) {
+    if let Some((_, preset)) = BUILTIN_PRESETS.iter().flat_map(Preset::named_sizes).find(|(of, _)| of == name) {
         apply_preset(&mut doc, preset);
     } else if name != "defaults" {
         assert!(apply_picture_mode(&mut doc, name), "{name}");
@@ -470,12 +470,12 @@ fn options_that_go_together_are_left_as_the_menu_leaves_them() {
 #[test]
 fn the_code_of_a_preset_or_a_picture_mode_brings_its_name() {
     let profile = |doc: &UnifiedDoc| doc.get("meta", "profile").and_then(UnifiedValue::as_str).map(str::to_owned);
-    for preset in BUILTIN_PRESETS.iter() {
-        let code = read(&make(&from_start(&preset.name)).code).unwrap();
+    for (size, preset) in BUILTIN_PRESETS.iter().flat_map(Preset::named_sizes) {
+        let code = read(&make(&from_start(&size)).code).unwrap();
         let mut doc = UnifiedDoc::new();
         code.put(&mut doc, &best());
         let memory = preset.name == "low_spec_8gb";
-        assert_eq!(detect_active_preset(&doc, &BUILTIN_PRESETS[..]) == preset.name, !memory, "{}", preset.name);
+        assert_eq!(detect_active_preset(&doc, &BUILTIN_PRESETS[..]) == preset.name, !memory, "{size}");
         if memory {
             // Its memory options are no code's business; with them it is that preset.
             doc = from_start(&preset.name);

@@ -58,6 +58,27 @@ uint pack_title_rgb9e5(float3 color) {
     return m.r | (m.g << 9u) | (m.b << 18u) | exponent;
 }
 
+// What a sample counts for before it is weighed. NaN and negative values become 0. Infinity, a very bright
+// sample, stays bright: a 0 there shows as a black hole.
+float3 finite_radiance(float3 color) {
+#ifdef RR_BRIGHT_TO_BLACK
+    return isfinite(color) ? max(color, 0.0) : 0.0;
+#else
+    return min(max(color, 0.0), 65504.0);
+#endif
+}
+
+// The same of a layer's sample, glass's or water's: one brighter than 48 is brought down to 48 with its hue.
+float3 layer_radiance(float3 color) {
+#ifdef RR_BRIGHT_TO_BLACK
+    if (!all(color > -65000.0 && color < 48.0)) color = 0.0;
+    return color;
+#else
+    color = finite_radiance(color);
+    return color * (48.0 / max(48.0, max(color.r, max(color.g, color.b))));
+#endif
+}
+
 float tint_scale(uint flags) {
     return asfloat(0x3f800000u | (flags >> 8u));
 }
@@ -344,6 +365,21 @@ pub(super) struct ComputePass {
     ring: Arc<DescriptorRing>,
 }
 
+/// What [`RADIANCE_SWITCH`] is by itself.
+const BRIGHT_STAYS_BRIGHT: bool = true;
+
+/// `keep`: a very bright sample of a reflection stays bright. `black`: it becomes 0, as in 2.1.0.
+///
+/// After pull request 554 of larp-more-better (Bionov, GPL-3.0-or-later), without its way back.
+const RADIANCE_SWITCH: &str = "SUSPECT_RR_RAW_BRIGHT";
+
+/// The way back's define in the passes' helpers.
+pub(super) const BRIGHT_TO_BLACK: &str = "#define RR_BRIGHT_TO_BLACK 1\n";
+
+fn bright_stays_bright(value: Option<&std::ffi::OsStr>) -> bool {
+    suspect_core::switch::word_in(RADIANCE_SWITCH, value, &["keep", "black"]).map_or(BRIGHT_STAYS_BRIGHT, |word| word == "keep")
+}
+
 pub(super) fn cached_pass(
     pass: &'static OnceLock<Result<ComputePass, &'static str>>,
     root: &str,
@@ -361,9 +397,12 @@ pub(super) fn cached_pass(
             .map_err(|_| "raw reflection descriptor ring creation failed")
     });
     let ring = ring.as_ref().map_err(|&why| why)?;
-    pass.get_or_init(|| ComputePass::new(&host.device, ring.clone(), root, helpers, source))
-        .as_ref()
-        .map_err(|&why| why)
+    pass.get_or_init(|| {
+        let before = if bright_stays_bright(std::env::var_os(RADIANCE_SWITCH).as_deref()) { "" } else { BRIGHT_TO_BLACK };
+        ComputePass::new(&host.device, ring.clone(), root, &format!("{before}{helpers}"), source)
+    })
+    .as_ref()
+    .map_err(|&why| why)
 }
 
 #[derive(Clone, Copy)]
@@ -667,6 +706,8 @@ pub(super) enum ReadView<'a> {
     Texture(Option<&'a ID3D12Resource>, D3D12_SHADER_RESOURCE_VIEW_DESC),
     Raw(Option<BufferSlice<'a>>),
     Stamp(&'a ID3D12Resource),
+    /// What another shader has just written, still in unordered access: the shader has it as a `u`.
+    Unordered(&'a ID3D12Resource, DXGI_FORMAT),
 }
 
 impl<'a> ReadView<'a> {
@@ -698,7 +739,7 @@ impl<'a> ReadView<'a> {
         match self {
             Self::Texture(resource, _) => *resource,
             Self::Raw(slice) => slice.as_ref().map(|slice| slice.resource),
-            Self::Stamp(resource) => Some(resource),
+            Self::Stamp(resource) | Self::Unordered(resource, _) => Some(resource),
         }
     }
 
@@ -706,6 +747,9 @@ impl<'a> ReadView<'a> {
         match self {
             Self::Texture(resource, desc) => unsafe {
                 device.CreateShaderResourceView(*resource, Some(desc), at)
+            },
+            Self::Unordered(resource, format) => unsafe {
+                WriteView { resource: Some(resource), format: *format, elements: None }.write(device, at)
             },
             Self::Raw(_) | Self::Stamp(_) => {
                 let (first, count) = match self {
@@ -1156,7 +1200,7 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : SV
                     if (isfinite(mat.a) && mat.a >= 0.0 && mat.a <= 1.0) {
                         bool own = ox == 0u && oy == 0u;
                         float3 c = own ? own_rgb : samples[uint2(coord)].rgb;
-                        c = isfinite(c) ? max(c, 0.0) : 0.0;
+                        c = finite_radiance(c);
                         if (own) {
                             InterlockedOr(tile_has_traced, 1u);
                         }
@@ -1203,7 +1247,7 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : SV
 #ifdef RR_BLEND_UNIT
                 scale = blend_factor(scale);
 #endif
-                raw = (isfinite(raw) ? max(raw, 0.0) : 0.0) * scale;
+                raw = finite_radiance(raw) * scale;
             }
             store_sample(dtid.xy, filled ? 0.0 : raw);
         }
@@ -1304,13 +1348,13 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : SV
 #ifdef RR_BLEND_UNIT
     factor = blend_factor(factor);
 #endif
-    float3 weighted = isfinite(own_rgb) ? max(own_rgb, 0.0) : 0.0;
+    float3 weighted = finite_radiance(own_rgb);
     store_sample(dtid.xy, weighted * factor);
 }
 "#;
 
 #[cfg(test)]
-pub(super) mod tests {
+pub(crate) mod tests {
     use std::time::{Duration, Instant};
 
     use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_11_0;
@@ -1321,7 +1365,7 @@ pub(super) mod tests {
     pub(in super::super) const READ: D3D12_RESOURCE_STATES =
         D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
 
-    pub(in super::super) struct Fixture {
+    pub(crate) struct Fixture {
         pub device: ID3D12Device,
         pub list: ID3D12GraphicsCommandList,
         queue: ID3D12CommandQueue,
@@ -1331,7 +1375,7 @@ pub(super) mod tests {
         uploads: Vec<ID3D12Resource>,
     }
 
-    pub(in super::super) struct Readback {
+    pub(crate) struct Readback {
         resource: ID3D12Resource,
         size: [u32; 2],
         bpp: usize,
@@ -1344,12 +1388,47 @@ pub(super) mod tests {
         }
     }
 
-    pub(in super::super) fn bytes_u32(words: impl IntoIterator<Item = u32>) -> Vec<u8> {
+    pub(crate) fn bytes_u32(words: impl IntoIterator<Item = u32>) -> Vec<u8> {
         words.into_iter().flat_map(u32::to_le_bytes).collect()
     }
 
-    pub(in super::super) fn bytes_u16(words: impl IntoIterator<Item = u16>) -> Vec<u8> {
+    pub(crate) fn bytes_u16(words: impl IntoIterator<Item = u16>) -> Vec<u8> {
         words.into_iter().flat_map(u16::to_le_bytes).collect()
+    }
+
+    /// A half float's value.
+    pub(crate) fn from_half(bits: u16) -> f32 {
+        let sign = if bits >> 15 == 0 { 1.0 } else { -1.0 };
+        let (exponent, fraction) = (i32::from(bits >> 10 & 31), f32::from(bits & 1023) / 1024.0);
+        sign * match exponent {
+            0 => fraction * 2f32.powi(-14),
+            31 if fraction == 0.0 => f32::INFINITY,
+            31 => f32::NAN,
+            _ => (1.0 + fraction) * 2f32.powi(exponent - 15),
+        }
+    }
+
+    /// The half float nearest to `value`, for what fits in one.
+    pub(crate) fn to_half(value: f32) -> u16 {
+        let size = value.abs();
+        assert!(size <= 65504.0);
+        let word = if size < 2f32.powi(-14) {
+            (size * 2f32.powi(24)).round() as u16
+        } else {
+            let exponent = (size.to_bits() >> 23) as i32 - 127;
+            // A fraction that rounds up to one carries into the exponent.
+            ((exponent + 15) as u16) * 1024 + ((size / 2f32.powi(exponent) - 1.0) * 1024.0).round() as u16
+        };
+        word | u16::from(value.is_sign_negative()) << 15
+    }
+
+    #[test]
+    fn rrraw_half_floats_come_back() {
+        for bits in (0..0x7c00).chain(0x8000..0xfc00) {
+            assert_eq!(to_half(from_half(bits)), bits);
+        }
+        assert_eq!([1.0, 0.5, -2.0, 65504.0, 1.9999].map(to_half), [0x3c00, 0x3800, 0xc000, 0x7bff, 0x4000]);
+        assert!(from_half(0x7c00).is_infinite() && from_half(0x7e00).is_nan());
     }
 
     impl Fixture {
@@ -1878,6 +1957,46 @@ pub(super) mod tests {
                 .all(|read| read.u32_words().into_iter().all(|word| red(word) == 8.0))
         );
         assert!((mean(&oracle) - mean(&two_stage(&original, frame[0], 0.0, 3))).abs() > 0.01);
+    }
+
+    #[test]
+    fn rrraw_energy_keeps_an_infinite_sample_bright_and_drops_nan() {
+        let mut f = Fixture::new();
+        let pass = f.pass(ROOT, PACKING, SOURCE);
+        let before = f.pass(ROOT, &format!("{BRIGHT_TO_BLACK}{PACKING}"), SOURCE);
+        // An exponent of 16 is the format's infinity.
+        let make = |f: &mut Fixture| EnergyTextures::make(f, &[16], &[0x40000000], &[0.5]);
+        let (infinite, black) = (make(&mut f), make(&mut f));
+        let mut nan = EnergyTextures::make(&mut f, &[0], &[0x40000000], &[0.5]);
+        let samples = f.texture(
+            [1, 1],
+            DXGI_FORMAT_R11G11B10_FLOAT,
+            4,
+            &bytes_u32([r11g11b10_power(16) | 1 | (1 << 11) | (1 << 22)]),
+            READ,
+            false,
+        );
+        // The list still writes the texture it replaces, so that one lives until the list has run.
+        let replaced = std::mem::replace(&mut nan.samples, samples);
+        for (textures, pass) in [(&infinite, &pass), (&nan, &pass), (&black, &before)] {
+            textures.dispatch(&mut f, pass, [1.0, 1.0, 1.0], 0.0);
+        }
+        let results = [infinite.read(&f), nan.read(&f), black.read(&f)];
+        f.run();
+        drop(replaced);
+        for (reads, expected) in results.iter().zip([65408.0, 0.0, 0.0]) {
+            for read in reads {
+                assert_eq!(red(read.u32_words()[0]), expected);
+            }
+        }
+    }
+
+    #[test]
+    fn rrraw_bright_samples_go_black_only_where_asked() {
+        let says = |value: &str| bright_stays_bright(Some(std::ffi::OsStr::new(value)));
+        assert!(bright_stays_bright(None));
+        assert!(says("keep") && says("") && says("dim"), "a word it does not know changes nothing");
+        assert!(!says("black") && !says(" BLACK "));
     }
 
     #[test]

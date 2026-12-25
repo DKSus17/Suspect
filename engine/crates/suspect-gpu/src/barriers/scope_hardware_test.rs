@@ -626,30 +626,67 @@ fn a_replaced_pool_goes_once_no_live_view_shows_it_on_hardware() {
 }
 
 
-/// The title places its pool again with everything of the one before
-/// released, as at a change of render scale or upscaler: the old heap is gone
-/// before the new one is made, though view slots still showed what lay in it
-/// and the submissions that drew there were not waited for. Two at once do
-/// not fit an 8 GB card, and Windows then keeps the new one in the PC's
-/// memory: 2 frames a second.
+/// What a member of a pool holds, read by the title with no discard before.
+fn texels_of(host: &'static Host, texture: &TitleTexture, from: (u32, u32, u32)) -> Vec<u16> {
+    let list = host.new_list().unwrap();
+    list.mark_work();
+    title_barrier(&list, texture.entry(from, (SYNC_COPY, ACCESS_COPY_SOURCE, LAYOUT_COPY_SOURCE), 0));
+    super::flush(&list);
+    let (buffer, placed) = crate::capture::read_back(&host.device, &list.list, &texture.1.texture).unwrap();
+    let shape = placed.Footprint;
+    let (row, rows) = (shape.Width as usize * 8, shape.Height as usize);
+    let mut texels = vec![0xAAAAu16; row / 2 * rows];
+    list.defer_read_back(buffer, texels.as_mut_ptr().cast(), [row, rows, shape.RowPitch as usize]);
+    list.close();
+    host.execute(&[&list]);
+    texels
+}
+
+/// A list that takes `texture` into use as a target and clears it to `value`.
+fn painted(host: &'static Host, texture: &TitleTexture, value: f32) -> HostList {
+    let list = host.new_list().unwrap();
+    list.mark_work();
+    title_barrier(
+        &list,
+        texture.entry(
+            (SYNC_NONE, ACCESS_NO_ACCESS, LAYOUT_UNDEFINED),
+            (SYNC_RENDER_TARGET, ACCESS_RENDER_TARGET, LAYOUT_RENDER_TARGET),
+            1,
+        ),
+    );
+    let rtv = host.rtv(0, Some(&texture.1.texture), None);
+    unsafe { list.list.ClearRenderTargetView(rtv, &[value; 4], None) };
+    list
+}
+
+/// The title places its pool again as at a change of render scale or
+/// upscaler: everything of the one before is released, and then every object
+/// of the next is made and used on the same thread. A list that the title
+/// recorded and did not send still holds something of the old pool until that
+/// thread comes to reset it, so the old heap cannot go in between, however
+/// long the title waits. The next pool has that heap then, with zeros in it,
+/// and there are never two: an 8 GB card has no room for both.
+/// A pool that does not fit there gets a heap of its own.
 #[test]
 #[ignore = "requires hardware D3D12 enhanced barriers; run in isolation"]
-fn a_released_pool_goes_before_the_next_gets_its_heap_on_hardware() {
+fn a_released_pools_heap_goes_to_the_next_placement_on_hardware() {
     use crate::{descriptor, hostmem};
     // As in the test above.
     unsafe { std::env::set_var("SUSPECT_ALIAS_SHARE", "1") };
+    suspect_core::logging::init();
     let host = host().expect("D3D12 host with enhanced barriers");
-    const HALF: usize = 64 << 20;
+    const HALF: usize = 128 << 20;
     let room = std::alloc::Layout::from_size_align(2 * HALF, 64 << 10).unwrap();
     let base = unsafe { std::alloc::alloc_zeroed(room) } as usize;
     assert_ne!(base, 0);
     POOL_AT.store(base, Relaxed);
     POOL_PART.store(HALF, Relaxed);
     crate::regions::mapped_pages_from(parts_share);
-    let member = D3D12_RESOURCE_DESC1 {
+    // 8 bytes a texel: 14, 32 and 1 MiB.
+    let member = |width: u64, height: u32| D3D12_RESOURCE_DESC1 {
         Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
-        Width: 256,
-        Height: 256,
+        Width: width,
+        Height: height,
         DepthOrArraySize: 1,
         MipLevels: 1,
         Format: DXGI_FORMAT_R16G16B16A16_FLOAT,
@@ -660,7 +697,8 @@ fn a_released_pool_goes_before_the_next_gets_its_heap_on_hardware() {
         Flags: D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
         ..Default::default()
     };
-    let members = [(base, &member), (base + (16 << 20), &member)];
+    let (same, large, small) = (member(2048, 896), member(2048, 2048), member(512, 256));
+    let pool = |desc| [(base, desc), (base + (48 << 20), desc)];
     let desc = [descriptor::HeapDesc::views(8); 2];
     let mut views = null();
     let made = descriptor::create_heap(null(), desc.as_ptr(), &resource::PAGEABLE_IIDS[0], &mut views);
@@ -673,88 +711,235 @@ fn a_released_pool_goes_before_the_next_gets_its_heap_on_hardware() {
         let pool = |p: &&(hostmem::Pool, u64)| matches!(p.0, hostmem::Pool::AliasPool);
         held.iter().find(pool).map_or(0, |p| p.1)
     };
+    const NOTHING: (u32, u32, u32) = (SYNC_NONE, ACCESS_NO_ACCESS, LAYOUT_UNDEFINED);
+    // The title makes every object before any is used. How long that takes.
+    let place = |desc| {
+        place_pool(base, 2);
+        let began = std::time::Instant::now();
+        let made = pool(desc).map(|(address, desc)| TitleTexture::made_in_pool(address, desc));
+        let took = began.elapsed();
+        let used = made.map(|owner| {
+            let copy = resource::host_copy(owner.as_raw().cast()).expect("host texture");
+            TitleTexture(owner, copy)
+        });
+        assert!(used.iter().all(|t| t.1.pooled()));
+        (used, took)
+    };
 
-    place_pool(base, 2);
-    let mut last = TitleTexture::in_pool(members);
+    let ranked = crate::residency::counts();
+    let (mut last, _) = place(&same);
     let one = shared();
     assert_ne!(one, 0);
+    // The heap of the start as well as those made later, on every card.
+    assert!(crate::residency::counts()[0] > ranked[0], "the first heap is ranked high");
+    assert_eq!(crate::residency::counts()[3], ranked[3], "the driver takes the rank");
+    let first = crate::poolheap::heap_of(&last[0].1.texture).expect("placed in the pool's heap");
     // Several changes one behind the other, as the search for a setting makes.
     for change in 1..=3 {
         for (slot, texture) in last.iter().enumerate() {
             descriptor::create_srv(null(), texture.guest(), null(), views.handle(slot as u32).unwrap());
             assert_eq!(slots.kept_by(slot as u32).as_ref(), Some(&texture.1.texture));
         }
-        let list = host.new_list().unwrap();
-        list.mark_work();
-        title_barrier(
-            &list,
-            last[0].entry(
-                (SYNC_NONE, ACCESS_NO_ACCESS, LAYOUT_UNDEFINED),
-                (SYNC_RENDER_TARGET, ACCESS_RENDER_TARGET, LAYOUT_RENDER_TARGET),
-                1,
-            ),
-        );
-        let rtv = host.rtv(0, Some(&last[0].1.texture), None);
-        unsafe { list.list.ClearRenderTargetView(rtv, &[1.0; 4], None) };
-        list.close();
-        assert_ne!(host.execute_own(&list), 0, "sent and not waited for");
+        for texture in &last {
+            let sent = painted(host, texture, 1.0);
+            sent.close();
+            assert_ne!(host.execute_own(&sent), 0, "sent and not waited for");
+        }
+        let unsent = painted(host, &last[0], 0.5);
+        let old = last[0].1.texture.clone();
         drop(last);
-        drop(list);
+        assert!(crate::host::references(&old) > 1, "the list still holds it");
+        drop(old);
 
-        place_pool(base, 2);
-        // The title makes every object before any is used.
-        let next = members.map(|(address, desc)| TitleTexture::made_in_pool(address, desc));
-        assert_eq!(shared(), 0, "change {change}: the heap before is gone and there is no other yet");
-        last = next.map(|owner| {
-            let copy = resource::host_copy(owner.as_raw().cast()).expect("host texture");
-            TitleTexture(owner, copy)
-        });
-        assert!(last.iter().all(|t| t.1.pooled()));
-        assert_eq!(shared(), one, "change {change}: one heap");
+        let (next, took) = place(&same);
+        assert!(took.as_millis() < 250, "change {change}: the title's thread stood for {took:?}");
+        assert_eq!(shared(), one, "change {change}: one heap, never two");
+        assert_eq!(crate::poolheap::heap_of(&next[0].1.texture), Some(first), "change {change}");
+        for texture in &next {
+            let stale = texels_of(host, texture, NOTHING).iter().filter(|&&t| t != 0).count();
+            assert_eq!(stale, 0, "change {change}: texels of the placement before");
+        }
+        // Now the title's thread comes to the list.
+        drop(unsent);
+        last = next;
     }
 
-    // Something of the layer's still holds a texture of the pool: the title
-    // waits a moment for it, not for good, and the submissions go on looking.
-    let held = last[0].1.texture.clone();
-    drop(last);
+    // One of the old objects is let go only once the next ones are made, as
+    // where the title makes an object in place of another: its heap goes to
+    // the next placement all the same.
+    let unsent = painted(host, &last[0], 0.5);
+    let [early, late] = last;
+    let sent = painted(host, &late, 1.0);
+    sent.close();
+    assert_ne!(host.execute_own(&sent), 0, "sent and not waited for");
+    drop((sent, early));
     place_pool(base, 2);
-    let began = std::time::Instant::now();
-    let beside = TitleTexture::in_pool(members);
-    let waited = began.elapsed();
-    assert!((400..3_000).contains(&waited.as_millis()), "waited {waited:?}");
-    assert!(beside.iter().all(|t| t.1.pooled()));
-    assert_eq!(shared(), 2 * one);
-    // The one the test holds, and the texture events of one never drawn to,
-    // which the next submission takes.
-    assert_eq!(crate::host::references(&held), 2);
-    let list = host.new_list().unwrap();
-    list.mark_work();
-    list.close();
-    host.execute(&[&list]);
-    assert_eq!(crate::host::references(&held), 1);
-    drop(held);
-    host.let_replaced_pools_go_at(crate::host::now_ms() + 20_000);
-    assert_eq!(shared(), one);
-
-    // A submission comes between the placement and its first object, and has
-    // found the layout before replaced: the title waits for its heap as well.
-    let held = beside[0].1.texture.clone();
-    drop(beside);
-    place_pool(base, 2);
-    let list = host.new_list().unwrap();
-    list.mark_work();
-    list.close();
-    host.execute(&[&list]);
-    assert_eq!(shared(), one, "still held");
-    let release = std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(100));
-        drop(held);
+    let owners = pool(&same).map(|(address, desc)| TitleTexture::made_in_pool(address, desc));
+    drop(late);
+    let last = owners.map(|owner| {
+        let copy = resource::host_copy(owner.as_raw().cast()).expect("host texture");
+        TitleTexture(owner, copy)
     });
-    let _first = TitleTexture::made_in_pool(base, &member);
-    assert_eq!(shared(), 0, "the heap before is gone and there is no other yet");
-    release.join().unwrap();
+    assert_eq!(shared(), one, "one heap, never two, though an object went late");
+    assert_eq!(crate::poolheap::heap_of(&last[0].1.texture), Some(first));
+    for texture in &last {
+        assert!(texels_of(host, texture, NOTHING).iter().all(|&t| t == 0), "texels of the placement before");
+    }
+    drop(unsent);
+    let mut last = last;
+
+    // A pool that does not fit gets a heap of its own, and so does one that
+    // would leave most of it unused. The one before goes once the list does.
+    for desc in [&large, &small] {
+        let before = shared();
+        let unsent = painted(host, &last[0], 0.5);
+        drop(last);
+        let (next, took) = place(desc);
+        assert!(took.as_millis() < 250, "the title's thread stood for {took:?}");
+        let both = shared();
+        assert!(both > before, "{} MB, {} MB before", both >> 20, before >> 20);
+        drop(unsent);
+        // (Where one lies in the heap is told to the card by a submission,
+        // which holds it until then.)
+        for texture in &next {
+            let sent = painted(host, texture, 1.0);
+            sent.close();
+            host.execute(&[&sent]);
+        }
+        for later in 1..=2 {
+            host.let_replaced_pools_go_at(crate::host::now_ms() + later * 20_000);
+        }
+        assert_eq!(shared(), both - before);
+        last = next;
+    }
+
+    // What the title still has an object in stays as it is.
+    let [kept, other] = last;
+    let sent = painted(host, &kept, 1.0);
+    sent.close();
+    host.execute(&[&sent]);
+    drop((sent, other));
+    let before = shared();
+    let (next, _) = place(&small);
+    assert_eq!(shared(), 2 * before);
+    assert_ne!(crate::poolheap::heap_of(&next[0].1.texture), crate::poolheap::heap_of(&kept.1.texture));
+    let sent = painted(host, &next[0], 0.0);
+    sent.close();
+    host.execute(&[&sent]);
+    let target = (SYNC_RENDER_TARGET, ACCESS_RENDER_TARGET, LAYOUT_RENDER_TARGET);
+    assert!(texels_of(host, &kept, target).iter().all(|&t| t == 0x3C00), "the texels of an object the title kept");
 }
 
+/// The same change on a card as full as the game has it: what the next
+/// placement has is in the card's memory at once. With a heap of its own
+/// beside the old one it was not, whatever Windows says of its use: copies in
+/// it took some twenty times as long, for seconds, which is the 2 frames a
+/// second of the game.
+#[test]
+#[ignore = "fills the card's memory for some seconds; requires a card with a budget under 10 GiB and enhanced barriers; run in isolation"]
+fn a_change_on_a_full_card_keeps_the_pool_in_its_memory_on_hardware() {
+    unsafe { std::env::set_var("SUSPECT_ALIAS_SHARE", "1") };
+    suspect_core::logging::init();
+    let host = host().expect("D3D12 host with enhanced barriers");
+    let figures = || crate::cardmem::figures_readonly(true).expect("the card's memory figures");
+    let start = figures();
+    if start.system >= 10 << 30 || start.system < 4 << 30 {
+        eprintln!("skipped: needs a card with a budget of 4 to 10 GiB (here: {} MB)", start.system >> 20);
+        return;
+    }
+    // Addresses alone: the card owns this memory, no byte of it is the title's.
+    const PART: usize = 1 << 30;
+    let base = 0x7000_0000_0000usize;
+    POOL_AT.store(base, Relaxed);
+    POOL_PART.store(PART, Relaxed);
+    crate::regions::mapped_pages_from(parts_share);
+    // 384 MiB each, as large together as the game's pool.
+    let member = D3D12_RESOURCE_DESC1 {
+        Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+        Width: 8192,
+        Height: 6144,
+        DepthOrArraySize: 1,
+        MipLevels: 1,
+        Format: DXGI_FORMAT_R16G16B16A16_FLOAT,
+        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        Flags: D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+        ..Default::default()
+    };
+    let members = [(base, &member), (base + (PART / 2), &member)];
+    const NOTHING: (u32, u32, u32) = (SYNC_NONE, ACCESS_NO_ACCESS, LAYOUT_UNDEFINED);
+    const FROM: (u32, u32, u32) = (SYNC_COPY, ACCESS_COPY_SOURCE, LAYOUT_COPY_SOURCE);
+    const TO: (u32, u32, u32) = (SYNC_COPY, ACCESS_COPY_DEST, LAYOUT_COPY_DEST);
+
+    place_pool(base, 1);
+    let mut last = TitleTexture::in_pool(members);
+    assert!(last.iter().all(|t| t.1.pooled()));
+    // The rest of the game: the card is full but for less than another pool.
+    const PIECE: u64 = 64 << 20;
+    let mut rest = Vec::new();
+    while figures().used + (700 << 20) < start.system {
+        let desc = D3D12_RESOURCE_DESC {
+            Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
+            Width: PIECE,
+            Height: 1,
+            DepthOrArraySize: 1,
+            MipLevels: 1,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+            ..Default::default()
+        };
+        let own = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
+        let mut made = None::<ID3D12Resource>;
+        unsafe {
+            host.device
+                .CreateCommittedResource(&own, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON, None, &mut made)
+        }
+        .expect("a piece of the rest");
+        rest.extend(made);
+        assert!(rest.len() < 200);
+    }
+    // A frame: the pool copied within itself, and a little of all the rest.
+    let frame = |pool: &[TitleTexture; 2], new: bool| {
+        let list = host.new_list().unwrap();
+        list.mark_work();
+        let from = if new { [NOTHING; 2] } else { [FROM, TO] };
+        title_barriers(&list, &[pool[0].entry(from[0], FROM, u32::from(new)), pool[1].entry(from[1], TO, u32::from(new))]);
+        super::flush(&list);
+        unsafe {
+            list.list.CopyResource(&pool[1].1.texture, &pool[0].1.texture);
+            for piece in &rest {
+                list.list.CopyBufferRegion(piece, PIECE / 2, piece, 0, 1 << 20);
+            }
+        }
+        list.close();
+        let began = std::time::Instant::now();
+        host.execute(&[&list]);
+        began.elapsed().as_secs_f64() * 1e3
+    };
+    let median = |mut times: Vec<f64>| {
+        times.sort_by(f64::total_cmp);
+        times[times.len() / 2]
+    };
+    frame(&last, true);
+    // (Long enough each time that the card has its full clocks.)
+    let usual = median((0..400).map(|_| frame(&last, false)).collect());
+    let mut after = Vec::new();
+    for _ in 0..4 {
+        let unsent = painted(host, &last[0], 0.5);
+        drop(last);
+        place_pool(base, 1);
+        last = TitleTexture::in_pool(members);
+        assert!(last.iter().all(|t| t.1.pooled()));
+        frame(&last, true);
+        // The title's thread has gone on.
+        drop(unsent);
+        after.push(median((0..60).map(|_| frame(&last, false)).collect()));
+        // Until all is quick again, or for five seconds.
+        let began = std::time::Instant::now();
+        while frame(&last, false) > usual * 2.0 && began.elapsed().as_secs() < 5 {}
+        eprintln!("a frame took {usual:.1} ms before, {:.1} ms after; quick {:?} later", after[after.len() - 1], began.elapsed());
+    }
+    assert!(after.iter().all(|&after| after < usual * 5.0), "{usual:.1} ms a frame before, after each change {after:.1?}");
+}
 /// End-to-end hardware verification of `W5B-1a` (`HostTexture` cached
 /// `ZeroCopyPlan`, persistent CPU RTV arena handles, `HostList::stated_all`,
 /// and `DZ-1` `(SYNC_NONE, ACCESS_NO_ACCESS, LAYOUT_UNDEFINED)` + companion

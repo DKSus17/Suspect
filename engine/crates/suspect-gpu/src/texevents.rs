@@ -5433,6 +5433,14 @@ pub(crate) fn take_objects() -> Vec<ObjectUpload> {
     with_queue(|q| std::mem::take(&mut q.objects))
 }
 
+/// The heaps of the title's alias pool, by address, that an upload into a
+/// title texture object's host copy still waits to write in
+/// (`crate::poolheap`): the next submission sends it.
+pub(crate) fn pools_waiting() -> Vec<usize> {
+    let waiting: Vec<_> = with_queue(|q| q.objects.iter().map(|upload| upload.host.clone()).collect());
+    waiting.iter().filter_map(|host| crate::poolheap::heap_of(&host.texture)).collect()
+}
+
 /// An upload a drain records.
 pub(crate) struct Upload {
     pub(crate) hosted: Arc<Hosted>,

@@ -1,44 +1,38 @@
-**Windows v2.1.0** · [Setup](v2.1.0/release/README.txt) · [Changes](v2.1.0/release/notes.md) · [Español](v2.1.0/release/notas.md)
-
-## Start here for 2.1.0
-
-- [Install on Windows](v2.1.0/release/README.txt) · [Instalar en Windows](v2.1.0/release/LEEME.txt)
-- [FAQ and controls](FAQ.md) · [Guía en español](GUIA.md)
-- [Build from source](BUILDING.md) · [Troubleshooting](TROUBLESHOOTING.md)
-- [Discord](https://discord.gg/fN5pAaDZgJ) · [Fluxer](https://fluxer.gg/yH120KAu) · [Patreon](https://www.patreon.com/suspectproject) · [X](https://x.com/DKSuspect) · [TikTok](https://www.tiktok.com/@dksuspect)
-
----
-
-**1.x archive**
-
-
 ![VIctory Suspect · Guide library](media/guides.svg)
 
-[Home](../README.md)  ·  [Releases](https://github.com/DKSus17/Suspect/releases)  ·  [Patreon](https://www.patreon.com/suspectproject)
+[Home](../README.md)  ·  [Releases](https://github.com/DKSus17/Suspect/releases)  ·  [Fluxer](https://fluxer.gg/yH120KAu)
 
 # VIctory Suspect guides
 
-[All changes since v1.1.0](UPGRADE-1.2.0.md) · [Todos los cambios frente a la 1.1.0](CAMBIOS-1.2.0.md)
+**New here?** Follow the [installation guide](INSTALLATION.md). En español: [guía completa](GUIA.md).
 
-[Guía en español](GUIA.md) · [v1.2.0 release files](https://github.com/DKSus17/Suspect/releases/tag/v1.2.0)
-
-**First launch.** Bring your own game files. Install the engine from **Library → Versions**, check the [NVIDIA files](INSTALLATION.md#windows) for DLSS and review **Settings → Game → Show on Discord** before playing.
-
-## Start playing
+## Play
 
 | I want to… | Guide |
 | --- | --- |
-| Set up the game or switch engines | [Windows](INSTALLATION.md#windows) · [Linux](INSTALLATION.md#linux) · [Upgrades](INSTALLATION.md#upgrade-or-switch-engines) |
-| Choose graphics settings for my GPU | [GPU compatibility](COMPATIBILITY.md) · [Launcher gallery](GALLERY.md) |
-| Use Steam, change language or back up a save | [Frequently asked questions](FAQ.md) |
-| Fix a launch, graphics or performance issue | [Troubleshooting](TROUBLESHOOTING.md) |
+| Install, upgrade or switch engines | [Windows](INSTALLATION.md#windows) · [Linux](INSTALLATION.md#linux) · [Upgrades](INSTALLATION.md#upgrade-or-switch-engines) |
+| Know what my graphics card can do | [Compatibility](COMPATIBILITY.md) |
+| Learn the controls, use Steam or change the language | [Frequently asked questions](FAQ.md) |
+| Bring my saves from VODKA | [Import a VODKA save](../README.md#import-a-vodka-save) |
+| Fix a launch, graphics or performance problem | [Troubleshooting](TROUBLESHOOTING.md) |
+| See the launcher | [Gallery](GALLERY.md) |
 
-## Compare builds
+## Version 2.2.1
 
-- [Test results](../TEST_RESULTS.md) — hardware, settings, frame rates and stutters for each session. [Share your own benchmark](https://github.com/DKSus17/Suspect/issues/new?template=04-benchmark.yml).
-- [Changelog](../CHANGELOG.md) — changes and known issues by version.
-- [Historical material](archive/README.md) — earlier guides and beta screenshots.
+- [Everything that is new and what is not confirmed](v2.2.1/release/notes.md) · [Español](v2.2.1/release/notas.md)
+- The guide that comes with the download: [README.txt](v2.2.1/release/README.txt) · [LEEME.txt](v2.2.1/release/LEEME.txt)
+- [Changelog](../CHANGELOG.md) — changes and known issues of every version.
+
+## Compare and test
+
+- [Test results](../TEST_RESULTS.md) — hardware, settings, frame rates and stutters for each session.
+- [Testing roadmap](ROADMAP.md) — what still has to be tried. [Share your own benchmark](https://github.com/DKSus17/Suspect/issues/new?template=04-benchmark.yml).
 
 ## Work on the project
 
-[Build on Windows](BUILDING.md) · [Build on Linux](../launcher/linux/README.md) · [GitHub Actions](AUTOMATION.md) · [Testing roadmap](ROADMAP.md) · [Contributing](../CONTRIBUTING.md) · [Security](../SECURITY.md)
+[Build on Windows](BUILDING.md) · [Build on Linux](../launcher/linux/README.md) · [GitHub Actions](AUTOMATION.md) · [Contributing](../CONTRIBUTING.md) · [Security](../SECURITY.md)
+
+## Older versions
+
+- [What changed in 1.2.0](UPGRADE-1.2.0.md) · [Español](CAMBIOS-1.2.0.md) · [Guides of 1.2.0](https://github.com/DKSus17/Suspect/tree/v1.2.0/docs)
+- [Historical material](archive/README.md) — earlier guides and beta screenshots.

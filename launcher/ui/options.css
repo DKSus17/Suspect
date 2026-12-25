@@ -55,7 +55,7 @@ html:is([data-vs-page=options],[data-vs-page=presets],[data-vs-page=controls],[d
 /* The picture begins where those lines end. */
 html:is([data-vs-page=settings],[data-vs-page=controls],[data-vs-page=overlay],[data-vs-page=options],[data-vs-page=presets]) .g-art img{mask-image:linear-gradient(to right,transparent 17%,#000 34%)}
 html[data-vs-page=achievements] .g-art img{mask-image:linear-gradient(to right,transparent 9%,#000 26%)}
-html:is([data-vs-page=diag],[data-vs-page=news],[data-vs-page=discord],[data-vs-page=pc]) .g-art img{mask-image:linear-gradient(to right,transparent 3%,#000 20%)}
+html:is([data-vs-page=diag],[data-vs-page=news],[data-vs-page=community],[data-vs-page=pc]) .g-art img{mask-image:linear-gradient(to right,transparent 3%,#000 20%)}
 .trophy-side{text-align:end;white-space:nowrap}
 .trophy-side b{display:block;color:#fff;font-weight:600}
 .trophy.done .name{color:var(--accent)}

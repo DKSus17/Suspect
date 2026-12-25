@@ -110,15 +110,15 @@ config.addEventListener("reset",()=>setTimeout(renderPlan,0));
 config.addEventListener("submit",event=>event.preventDefault());
 renderPlan();
 
-// Percentages of the 1280 × 840 launcher previews.
+// Percentages of the 1320 × 820 launcher previews.
 const hotspotData = [
-  [[11,47,"Play","Start the selected engine. On the first run, shader preparation can take 30 minutes or more."],[25,47,"Launch options","Choose how to start this session."]],
-  [[45,34,"Picture mode","Select a preset such as Series S, Series X or PS5 Pro."],[46,45,"Ray tracing","Choose Off, Lite or Full."]],
-  [[43,34,"Upscaler","Select an upscaler supported by your graphics card."],[46,56,"Latency mode","Choose a Reflex mode on supported NVIDIA cards."]],
-  [[46,39,"Draw distance","Adjust how far into the scene objects are drawn."],[45,56,"VRAM cap","Set a limit for graphics memory."]],
-  [[25,28,"SUSPECT Menu","Enable the menu and press Insert in story mode. Back up your save before trying mods."],[25,57,"Radio & emotes","Review the optional downloads."]],
-  [[9,59,"Add local ZIP","Select the engine ZIP from GitHub without extracting it."],[12,66,"Updates","Update the launcher before installing the new engine."]],
-  [[51,38,"Language","Choose a launcher language or follow Windows."],[39,26,"Presets & copies","Manage presets and saved copies of your settings."]]
+  [[2.6,48,"Play","Start the selected engine. On the first run, shader preparation can take 30 minutes or more."],[33,48,"Launch options","Choose how to start this session."]],
+  [[39,34,"Picture mode","Select a preset such as Series S, Series X or PS5 Pro."],[39,45,"Ray tracing","Choose Off, Lite or Full."]],
+  [[36,34,"Upscaler","Select an upscaler supported by your graphics card."],[36,56,"Latency mode","Choose a Reflex mode on supported NVIDIA cards."]],
+  [[39,40,"Draw distance","Adjust how far into the scene objects are drawn."],[39,56,"VRAM cap","Set a limit for graphics memory."]],
+  [[17,28,"SUSPECT Menu","Enable the menu and press Insert in story mode. Back up your save before trying mods."],[17,62,"Optional mods","Review the optional downloads."]],
+  [[2.6,46,"Add local ZIP","Select the engine ZIP from GitHub without extracting it."],[19,54,"Updates","Update the launcher before installing the new engine."]],
+  [[45,35,"Language","Choose a launcher language or follow Windows."],[45.5,26,"Presets & copies","Manage presets and saved copies of your settings."]]
 ];
 const demoButtons = choices.map((choice,i)=>{
   const button = make("button",choice.querySelector("strong").textContent);
@@ -133,14 +133,6 @@ function syncDemo() {
   note.textContent="Select a numbered point to learn what the control does.";
   const spots=$("#spots");
   spots.replaceChildren();
-  const navX = [13.31,21.5,60.44,32.72,42.53,51.36,83.66];
-  demoButtons.forEach((button,i)=>{
-    const el=make("button",null,"spot-link");
-    el.style.left=navX[i]+"%";
-    el.setAttribute("aria-label","Show "+button.textContent+" screen");
-    el.onclick=()=>{showSlide(i); demoButtons[i].focus({preventScroll:true});};
-    spots.append(el);
-  });
   const hot = hotspotData[slide].map(([x,y,name,description],i)=>{
     const button=make("button",String(i+1),"hot");
     button.style.left=x+"%";
@@ -296,7 +288,7 @@ function showCatalog(data) {
     || latest.files.find(f=>f.name==="VIctory-Suspect-Engine-"+latest.tag.slice(1)+".zip");
   if (manual) all("[data-latest-engine]").forEach(a=>a.href=manual.url);
   // Release links must come from the public catalog, never from a planned date.
-  for (const [tag,id] of [["v2.1.0","210"],["v2.0.1","201"],["v2.0.0","200"]]) {
+  for (const [tag,id] of [["v2.2.1","221"],["v2.1.0","210"],["v2.0.1","201"],["v2.0.0","200"]]) {
     const v2=data.releases.find(r=>r.tag===tag);
     if (!v2) continue;
     $("#release-"+id+"-status").textContent=formatDate(v2.published);

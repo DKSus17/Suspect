@@ -167,6 +167,16 @@ pub(crate) fn told_render() -> Option<[u32; 2]> {
     (told != 0).then(|| unpack_dims(told))
 }
 
+/// The render size the title's passes are made for from the frame reset on that is going on, or the last one's: what the
+/// title was told where a PC upscaler answers, else the whole output, which the title's own scaling never passes. `None`
+/// before either is known. Nothing is taken or noted by asking.
+pub fn reset_render_size() -> Option<[u32; 2]> {
+    if answers() && let Some(told) = told_render() {
+        return Some(told);
+    }
+    crate::pager::largest_output_size()
+}
+
 /// Asks the title for a frame reset with nothing of the upscaler's changed: it places its alias pool and makes its
 /// targets again. `false`: it cannot be asked while it runs.
 pub(crate) fn ask_frame_reset() -> bool {
@@ -851,6 +861,9 @@ fn teardown_rr_globals() {
     crate::rrhit::clear_camera();
     clear_rr_camera();
     crate::rrdecode::clear();
+    crate::rrraw::guides::specular_motion::clear();
+    crate::rrraw::guides::kept_water::clear();
+    crate::rrraw::guides::kept_finish::clear();
     crate::rrraw::clear();
     *RR_FELL_BACK.lock().unwrap_or_else(|e| e.into_inner()) = None;
     reset_rr_denoising();
@@ -1360,6 +1373,70 @@ impl Map {
 
     pub(crate) fn get_u32(&self, name: &std::ffi::CStr) -> Option<u32> {
         self.get(self.layout.get_u32, name).map(|v| v as u32)
+    }
+}
+
+/// A map that keeps what it is given, by name and kind, for the tests.
+#[cfg(test)]
+pub(crate) mod kept {
+    use super::{LAYOUTS, Map, Params};
+    use std::collections::BTreeMap;
+    use std::ffi::{CStr, c_void};
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub(crate) enum Value {
+        U32(u32),
+        I32(i32),
+        F32(f32),
+        Resource(usize),
+    }
+
+    #[repr(C)]
+    pub(crate) struct Kept {
+        head: Params,
+        table: Box<[usize; 17]>,
+        pub(crate) values: BTreeMap<String, Value>,
+    }
+
+    /// # Safety
+    /// `params` is a [`Kept`]'s and `name` a terminated string.
+    unsafe fn keep(params: *mut Params, name: *const u8, value: Value) {
+        // SAFETY: the caller's.
+        let (kept, name) = unsafe { (&mut *params.cast::<Kept>(), CStr::from_ptr(name.cast())) };
+        kept.values.insert(name.to_str().expect("a plain name").to_owned(), value);
+    }
+
+    unsafe extern "C" fn set_u32(params: *mut Params, name: *const u8, value: u32) {
+        unsafe { keep(params, name, Value::U32(value)) }
+    }
+
+    unsafe extern "C" fn set_i32(params: *mut Params, name: *const u8, value: i32) {
+        unsafe { keep(params, name, Value::I32(value)) }
+    }
+
+    unsafe extern "C" fn set_f32(params: *mut Params, name: *const u8, value: f32) {
+        unsafe { keep(params, name, Value::F32(value)) }
+    }
+
+    unsafe extern "C" fn set_resource(params: *mut Params, name: *const u8, value: *mut c_void) {
+        unsafe { keep(params, name, Value::Resource(value as usize)) }
+    }
+
+    impl Kept {
+        pub(crate) fn new() -> Box<Self> {
+            let layout = LAYOUTS[0];
+            let mut table = Box::new([0usize; 17]);
+            table[layout.set_u32] = set_u32 as *const () as usize;
+            table[layout.set_i32] = set_i32 as *const () as usize;
+            table[layout.set_f32] = set_f32 as *const () as usize;
+            table[layout.set_d3d12] = set_resource as *const () as usize;
+            Box::new(Self { head: Params { vtable: table.as_ptr() }, table, values: BTreeMap::new() })
+        }
+
+        pub(crate) fn map(&mut self) -> Map {
+            debug_assert_eq!(self.head.vtable, self.table.as_ptr());
+            Map { params: (&raw mut *self).cast(), layout: LAYOUTS[0] }
+        }
     }
 }
 
@@ -1995,6 +2072,8 @@ struct Feature {
     quality: i32,
     /// Persistent Ray Reconstruction camera matrices.
     camera: Mutex<[[[f32; 4]; 4]; 2]>,
+    /// The ordinary Ray Reconstruction's camera of the last evaluation.
+    seen: crate::rrmotion::History,
     idle_release: AtomicBool,
 }
 
@@ -3153,6 +3232,7 @@ fn make_feature(
         preset,
         quality,
         camera: Mutex::new([[[0.0; 4]; 4]; 2]),
+        seen: crate::rrmotion::History::default(),
         idle_release: AtomicBool::new(false),
     })
 }
@@ -3764,6 +3844,9 @@ fn dispatch_recorded(ctx: &Context, desc: *const u8, title_list: This) -> u32 {
                 teardown_rr_globals();
             }
         }
+        // Asked of every frame: what is kept is kept for the size of the last that asked.
+        let water = active_rr.then(|| crate::rrraw::guides::kept_water::take(render)).flatten();
+        let finish = active_rr.then(|| crate::rrraw::guides::kept_finish::take(render)).flatten();
         if RR_BROKEN.load(Relaxed)
             && let Some(old_rr) = detach_idle_rr(&ctx.rr_feature, true, true, 0)
         {
@@ -3911,7 +3994,7 @@ fn dispatch_recorded(ctx: &Context, desc: *const u8, title_list: This) -> u32 {
             let (_, bind_tex) = resolve_exposure_contract(
                 rr,
                 ctx.flags & FFX_AUTO_EXPOSURE != 0,
-                exposure.is_some(),
+                exposure_offered(rr, exposure.is_some(), rr_takes_exposure()),
                 sr_auto_exposure,
             );
             if bind_tex { exposure.unwrap_or(std::ptr::null_mut()) } else { std::ptr::null_mut() }
@@ -4143,8 +4226,13 @@ fn dispatch_recorded(ctx: &Context, desc: *const u8, title_list: This) -> u32 {
                     planes,
                     depth_inverted,
                     camera,
+                    if raw_route { crate::rrdecode::Extras::default() } else { crate::rrdecode::Extras::wanted() },
+                    water.as_ref().filter(|_| !raw_route),
+                    finish.as_ref().filter(|_| !raw_route),
                 );
                 drop(_restore_guides);
+                let now = crate::rrraw::hit::Camera::from_lh(*camera).with_jitter_pixels(title_jitter, render);
+                let before = feature.seen.step((!raw_route).then_some(now), !feature.history.needs_reset(dispatch, reset));
                 match decoded {
                     Ok((outputs, _)) if raw_route => {
                         let targets = crate::rrraw::guides::Targets {
@@ -4176,9 +4264,33 @@ fn dispatch_recorded(ctx: &Context, desc: *const u8, title_list: This) -> u32 {
                             )
                         };
                         raw_hit_recorded = has_hit;
-                        Some((outputs, has_hit))
+                        Some((outputs, has_hit, None))
                     }
-                    Ok(outputs) => Some(outputs),
+                    Ok((outputs, has_hit)) => {
+                        // The motion of the reflections, where the title's own is one texel for each of ours
+                        // and has no jitter in it.
+                        let motion = before
+                            .filter(|_| has_hit && crate::rrhit::wanted() && crate::rrmotion::wanted())
+                            .filter(|_| ctx.flags & (FFX_DISPLAY_RESOLUTION_MV | FFX_MV_JITTERED) == 0)
+                            .zip(input_resource(list, title_depth).zip(input_resource(list, title_vectors)))
+                            .and_then(|(before, (scene_depth, primary_motion))| {
+                                crate::rrmotion::record(
+                                    list,
+                                    crate::rrraw::guides::specular_motion::Inputs {
+                                        scene_depth,
+                                        reflector: None,
+                                        primary_motion,
+                                        hit_distance: &outputs.hit_distance,
+                                        normals: &outputs.normal_roughness,
+                                    },
+                                    render,
+                                    [&now, &before],
+                                    scale,
+                                    crate::rrmotion::far_distance(crate::rrdecode::hit_filter(), planes[1]),
+                                )
+                            });
+                        Some((outputs, has_hit, motion))
+                    }
                     Err(err) => {
                         handle_rrdecode_error(
                             err,
@@ -4207,7 +4319,7 @@ fn dispatch_recorded(ctx: &Context, desc: *const u8, title_list: This) -> u32 {
                     }
                 }
                 let reset = feature.history.needs_reset(dispatch, reset);
-                if let (Some((outputs, has_hit)), Some((_, camera))) = (&guides, &rr_inputs) {
+                if let (Some((outputs, has_hit, motion)), Some((_, camera))) = (&guides, &rr_inputs) {
                     let mut kept = feature.camera.lock().unwrap_or_else(|e| e.into_inner());
                     *kept = if rr_camera_rh() { apply_rr_camera_rh(*camera) } else { *camera };
                     bind_rr_guide_params(
@@ -4216,6 +4328,7 @@ fn dispatch_recorded(ctx: &Context, desc: *const u8, title_list: This) -> u32 {
                         outputs.hit_distance.as_raw(),
                         raw_route || crate::rrhit::wanted(),
                         *has_hit,
+                        motion.as_ref().map_or(std::ptr::null_mut(), ID3D12Resource::as_raw),
                         &*kept,
                     );
                 }
@@ -4642,6 +4755,29 @@ pub fn resolve_exposure_contract(
     }
 }
 
+/// `SUSPECT_RR_EXPOSURE_TEXTURE=0`: Ray Reconstruction is not given the title's exposure texture, only the
+/// pre-exposure. NVIDIA's DLSS-RR guide (3.7) says it takes none; Fidelity and Kelvaroq give it none.
+fn parse_rr_takes_exposure(value: Option<&str>) -> bool {
+    !matches!(value.map(|v| v.trim().to_ascii_lowercase()).as_deref(), Some("0" | "off" | "false" | "no"))
+}
+
+fn rr_takes_exposure() -> bool {
+    static TAKES: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *TAKES.get_or_init(|| {
+        let takes = parse_rr_takes_exposure(std::env::var("SUSPECT_RR_EXPOSURE_TEXTURE").ok().as_deref());
+        if !takes {
+            tracing::info!("DLSS Ray Reconstruction: no exposure texture, the pre-exposure only (SUSPECT_RR_EXPOSURE_TEXTURE=0)");
+        }
+        takes
+    })
+}
+
+/// Whether an evaluation is offered the title's exposure texture. Super Resolution always is, as the
+/// fallback of a frame too.
+fn exposure_offered(rr: bool, given: bool, rr_takes: bool) -> bool {
+    given && (!rr || rr_takes)
+}
+
 /// `SUSPECT_RR_CAMERA_RH=1`: opt-in right-handed (`-Z` forward) view/clip matrix sanity check for 5090 A/B.
 #[doc(hidden)]
 pub fn parse_rr_camera_rh(value: Option<&str>) -> bool {
@@ -4723,30 +4859,63 @@ fn stock_rr_camera_matrices(
     let mut cpu_matrices = || -> Option<[[[f32; 4]; 4]; 2]> {
         *cpu_cached.get_or_insert_with(|| crate::dlssfg::camera_matrices(planes, fov, depth_inverted))
     };
-    let fresh = crate::rrhit::take_camera_for_frame(crate::frame::current(), || cpu_matrices().map(|m| m[0]))
-        .and_then(|cam| gpu_camera_matrices(cam, render, planes, fov, depth_inverted))
-        .or_else(cpu_matrices);
+    let resolve = crate::rrhit::take_camera_for_frame(crate::frame::current(), || cpu_matrices().map(|m| m[0]))
+        .and_then(|cam| gpu_camera_matrices(cam, render, planes, fov, depth_inverted));
+    if let Some(matrices) = resolve {
+        note_resolve_camera_origin(matrices, || cpu_matrices().map(|m| m[0]));
+    }
+    let fresh = resolve.or_else(cpu_matrices);
     LAST_VALID_RR_CAMERA.lock().unwrap_or_else(|e| e.into_inner())
         .resolve(sizes, fresh)
         .ok_or(RR_NO_CAMERA)
+}
+
+/// Judges once, while the camera moves, whether a decoded eye is the title's viewport camera's.
+struct OriginNote {
+    reported: AtomicBool,
+    previous: Mutex<Option<[f32; 3]>>,
+}
+
+impl OriginNote {
+    const fn new() -> Self {
+        Self { reported: AtomicBool::new(false), previous: Mutex::new(None) }
+    }
+
+    fn judge(
+        &self,
+        camera: impl FnOnce() -> crate::rrraw::hit::Camera,
+        hint: impl FnOnce() -> Option<[[f32; 4]; 4]>,
+    ) -> Option<crate::rrraw::guides::surfaces::Origin> {
+        if self.reported.load(Relaxed) {
+            return None;
+        }
+        let camera = camera();
+        let previous = self.previous.lock().unwrap_or_else(|e| e.into_inner()).replace(camera.position);
+        if !previous.is_some_and(|prior| camera.position.iter().zip(prior).any(|(at, prior)| (at - prior).abs() > 0.01)) {
+            return None;
+        }
+        let origin = crate::rrraw::guides::surfaces::eye_origin_from_hint(&camera, &hint()?)?;
+        (!self.reported.swap(true, Relaxed)).then_some(origin)
+    }
 }
 
 fn note_raw_camera_origin(
     camera: &crate::rrraw::hit::Camera,
     hint: impl FnOnce() -> Option<[[f32; 4]; 4]>,
 ) {
-    static REPORTED: AtomicBool = AtomicBool::new(false);
-    static PREVIOUS_POSITION: Mutex<Option<[f32; 3]>> = Mutex::new(None);
-    if REPORTED.load(Relaxed) {
-        return;
-    }
-    let previous = PREVIOUS_POSITION.lock().unwrap_or_else(|e| e.into_inner()).replace(camera.position);
-    if previous.is_some_and(|prior| camera.position.iter().zip(prior).any(|(at, prior)| (at - prior).abs() > 0.01))
-        && let Some(hint) = hint()
-        && let Some(origin) = crate::rrraw::guides::surfaces::eye_origin_from_hint(camera, &hint)
-        && !REPORTED.swap(true, Relaxed)
-    {
+    static NOTE: OriginNote = OriginNote::new();
+    if let Some(origin) = NOTE.judge(|| *camera, hint) {
         tracing::info!("SUSPECT_RR_RAW_CAMERA_ORIGIN origin={origin:?}");
+    }
+}
+
+/// The same check of the camera that the reflections' resolve gives (`crate::rrhit`), on the ordinary
+/// path: `Position`, its eye is the title's viewport camera's; `Offset`, it is that eye negated, which
+/// is what `SUSPECT_RR_CAMERA_ORIGIN=old` must say.
+fn note_resolve_camera_origin(matrices: RrCameraMatrices, hint: impl FnOnce() -> Option<[[f32; 4]; 4]>) {
+    static NOTE: OriginNote = OriginNote::new();
+    if let Some(origin) = NOTE.judge(|| crate::rrraw::hit::Camera::from_lh(matrices), hint) {
+        tracing::info!(old = crate::rrhit::old_origin(), "SUSPECT_RR_CAMERA_ORIGIN origin={origin:?}");
     }
 }
 
@@ -4838,24 +5007,28 @@ fn evaluate_with_sr_fallback<T>(
 /// Populates all Ray Reconstruction guide resources and camera pointers on the persistent NGX
 /// parameter map, unconditionally writing `DLSSD.SpecularHitDistance` (to `null_mut()` whenever
 /// the hit-distance guide is disabled or unavailable) so stale bindings never persist (P1-RR1).
+/// The same for `GBuffer.SpecularMvec`: with the reflections' own motion (`crate::rrmotion`) the network
+/// needs no distance to work it out from, and gets none.
 fn bind_rr_guide_params(
     map: &Map,
     guides: [*mut c_void; 3],
     hit_distance_raw: *mut c_void,
     wanted: bool,
     has_hit: bool,
+    motion_raw: *mut c_void,
     camera: &[[[f32; 4]; 4]; 2],
 ) {
     map.set_resource(c"DLSS.Input.DiffuseAlbedo", guides[0]);
     map.set_resource(c"DLSS.Input.SpecularAlbedo", guides[1]);
     map.set_resource(c"GBuffer.Normals", guides[2]);
-    let hit = if wanted && has_hit {
+    map.set_resource(c"GBuffer.SpecularMvec", motion_raw);
+    let hit = if wanted && has_hit && motion_raw.is_null() {
         hit_distance_raw
     } else {
         std::ptr::null_mut()
     };
     map.set_resource(c"DLSSD.SpecularHitDistance", hit);
-    crate::flicker::specular_hit_guide(!hit.is_null());
+    crate::flicker::specular_hit_guide(!hit.is_null() || !motion_raw.is_null());
     let [to_view, to_clip] = camera;
     map.set_pointer(c"WorldToViewMatrix", to_view.as_ptr().cast());
     map.set_pointer(c"ViewToClipMatrix", to_clip.as_ptr().cast());
@@ -5889,29 +6062,38 @@ mod rr_tests {
         let tex_c = 0x3000_3000usize as *mut c_void;
 
         // Frame 1: valid guide -> binds guides, camera matrices, and tex_a.
-        bind_rr_guide_params(&map, guides, tex_a, true, true, &camera);
+        bind_rr_guide_params(&map, guides, tex_a, true, true, std::ptr::null_mut(), &camera);
         assert_eq!(fake.entries.get("DLSS.Input.DiffuseAlbedo").copied(), Some(guides[0] as usize));
         assert_eq!(fake.entries.get("DLSSD.SpecularHitDistance").copied(), Some(tex_a as usize));
         assert_eq!(fake.entries.get("WorldToViewMatrix").copied(), Some(camera[0].as_ptr() as usize));
 
         // Frame 2: failed snapshot -> MUST explicitly clear persistent map entry to null (not retain tex_a).
-        bind_rr_guide_params(&map, guides, tex_a, true, false, &camera);
+        bind_rr_guide_params(&map, guides, tex_a, true, false, std::ptr::null_mut(), &camera);
         assert_eq!(fake.entries.get("DLSSD.SpecularHitDistance").copied(), Some(0));
 
         // Frame 3: valid guide after recovery -> binds tex_b.
-        bind_rr_guide_params(&map, guides, tex_b, true, true, &camera);
+        bind_rr_guide_params(&map, guides, tex_b, true, true, std::ptr::null_mut(), &camera);
         assert_eq!(fake.entries.get("DLSSD.SpecularHitDistance").copied(), Some(tex_b as usize));
 
         // Frame 4: resize allocates new output tex_c, followed by failed snapshot -> clears to null.
-        bind_rr_guide_params(&map, guides, tex_c, true, true, &camera);
+        bind_rr_guide_params(&map, guides, tex_c, true, true, std::ptr::null_mut(), &camera);
         assert_eq!(fake.entries.get("DLSSD.SpecularHitDistance").copied(), Some(tex_c as usize));
-        bind_rr_guide_params(&map, guides, tex_c, true, false, &camera);
+        bind_rr_guide_params(&map, guides, tex_c, true, false, std::ptr::null_mut(), &camera);
         assert_eq!(fake.entries.get("DLSSD.SpecularHitDistance").copied(), Some(0));
 
         // Frame 5: wanted=false even with has_hit=true -> explicitly null.
-        bind_rr_guide_params(&map, guides, tex_c, true, true, &camera);
-        bind_rr_guide_params(&map, guides, tex_c, false, true, &camera);
+        bind_rr_guide_params(&map, guides, tex_c, true, true, std::ptr::null_mut(), &camera);
+        bind_rr_guide_params(&map, guides, tex_c, false, true, std::ptr::null_mut(), &camera);
         assert_eq!(fake.entries.get("DLSSD.SpecularHitDistance").copied(), Some(0));
+
+        // The reflections' own motion takes the distance's place, for as long as each frame brings one.
+        assert_eq!(fake.entries.get("GBuffer.SpecularMvec").copied(), Some(0));
+        bind_rr_guide_params(&map, guides, tex_c, true, true, tex_a, &camera);
+        assert_eq!(fake.entries.get("GBuffer.SpecularMvec").copied(), Some(tex_a as usize));
+        assert_eq!(fake.entries.get("DLSSD.SpecularHitDistance").copied(), Some(0));
+        bind_rr_guide_params(&map, guides, tex_c, true, true, std::ptr::null_mut(), &camera);
+        assert_eq!(fake.entries.get("GBuffer.SpecularMvec").copied(), Some(0));
+        assert_eq!(fake.entries.get("DLSSD.SpecularHitDistance").copied(), Some(tex_c as usize));
     }
 
     #[test]
@@ -5953,6 +6135,30 @@ mod rr_tests {
         );
         unregister_live_context(sr_ptr);
         assert!(!crate::gbuffer::watching());
+    }
+
+    #[test]
+    fn the_resolve_camera_is_judged_once_against_the_viewport_camera_while_it_moves() {
+        use crate::rrraw::guides::surfaces::Origin;
+        let rotation = [[0.0, 0.0, -1.0, 0.0], [-1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
+        let projection = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.8, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 0.1, 0.0]];
+        let view = |eye: [f32; 3]| {
+            crate::rrhit::GpuCamera::from_rh_pose(rotation, eye, [1.0, 1.8]).unwrap().world_to_view_lh
+        };
+        let judge = |note: &super::OriginNote, eye: [f32; 3], hint: [f32; 3]| {
+            note.judge(|| crate::rrraw::hit::Camera::from_lh([view(eye), projection]), || Some(view(hint)))
+        };
+        let (still, moved) = ([12.0, -34.0, 7.0], [12.5, -34.0, 7.0]);
+
+        let right = super::OriginNote::new();
+        assert_eq!(judge(&right, still, still), None, "one frame says nothing");
+        assert_eq!(judge(&right, still, still), None, "a camera at rest says nothing");
+        assert_eq!(judge(&right, moved, moved), Some(Origin::Position));
+        assert_eq!(judge(&right, still, still), None, "said once");
+
+        let wrong = super::OriginNote::new();
+        assert_eq!(judge(&wrong, still.map(|at| -at), still), None);
+        assert_eq!(judge(&wrong, moved.map(|at| -at), moved), Some(Origin::Offset));
     }
 
     #[test]
@@ -6084,6 +6290,7 @@ mod rr_tests {
                 preset: 0,
                 quality: 2,
                 camera: Mutex::new([[[0.0; 4]; 4]; 2]),
+                seen: crate::rrmotion::History::default(),
                 idle_release: AtomicBool::new(false),
             })),
             refused: None,
@@ -6211,6 +6418,7 @@ mod sr_idle_tests {
             preset: 0,
             quality: 0,
             camera: Mutex::new([[[0.0; 4]; 4]; 2]),
+            seen: crate::rrmotion::History::default(),
             idle_release: AtomicBool::new(false),
         })
     }
@@ -6814,6 +7022,20 @@ mod sr_idle_tests {
         assert_eq!(resolve_exposure_contract(false, false, false, false), (true, false));
         assert_eq!(resolve_exposure_contract(false, false, true, true), (true, false));
         assert_eq!(resolve_exposure_contract(false, false, true, false), (false, true));
+
+        // `SUSPECT_RR_EXPOSURE_TEXTURE=0` takes the texture from Ray Reconstruction alone.
+        use super::{exposure_offered, parse_rr_takes_exposure};
+        let bound = |rr, value| {
+            resolve_exposure_contract(rr, false, exposure_offered(rr, true, parse_rr_takes_exposure(value)), false)
+        };
+        for as_it_was in [None, Some("1"), Some("")] {
+            assert_eq!(bound(true, as_it_was), (false, true), "{as_it_was:?}");
+        }
+        for off in ["0", " off ", "FALSE"] {
+            assert_eq!(bound(true, Some(off)), (false, false), "{off}");
+            assert_eq!(bound(false, Some(off)), (false, true), "Super Resolution keeps it with {off}");
+        }
+        assert!(!exposure_offered(true, false, true) && !exposure_offered(false, false, false));
     }
 
     #[test]

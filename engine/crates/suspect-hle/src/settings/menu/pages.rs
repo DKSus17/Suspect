@@ -4,6 +4,7 @@
 use suspect_gpu::metrics;
 use suspect_gpu::overlay::suspect::scene::{Rgb, Scene};
 use suspect_gpu::overlay::suspect::theme;
+use suspect_gpu::running;
 use suspect_gpu::vramzones::Zone;
 use suspect_ingame_ui::settings::{Control as Kind, value};
 use suspect_ingame_ui::{Settings, Truth, When};
@@ -330,8 +331,11 @@ fn help(menu: &Menu, row: Row, all: &Standing) -> Help {
         let to = draft::loose_text(menu, row).unwrap_or_else(|| held.text(row, draft::chosen(menu, row)));
         fact("menu.fact.staged", to, theme::BRIGHT);
     }
+    let mut sentence = None;
     if let Some((words, colour)) = reasons::running_now(menu, row) {
-        fact("menu.fact.running", words, colour);
+        let (line, whole) = running_line(words);
+        fact("menu.fact.running", line, colour);
+        sentence = whole;
     }
     if let Some(v) = held.default_of(row) {
         fact("menu.fact.default", held.text(row, Some(v)), theme::TEXT);
@@ -354,6 +358,7 @@ fn help(menu: &Menu, row: Row, all: &Standing) -> Help {
     };
     // A bare "No." says less than the value above it.
     let status = Some((status, theme::DIM)).filter(|(text, _)| text.split_whitespace().count() > 1);
+    let (reason, status) = with_sentence(sentence, reason, status);
     Help {
         name: label(row).to_owned(),
         about: about(row),
@@ -364,6 +369,23 @@ fn help(menu: &Menu, row: Row, all: &Standing) -> Help {
         status,
         reason,
         ..Help::default()
+    }
+}
+
+/// What the line of what runs says for `words`, and the words themselves where they are a sentence, which it would cut.
+pub(super) fn running_line(words: String) -> (String, Option<String>) {
+    if running::is_a_sentence(&words) { (t("menu.choice.on").to_owned(), Some(words)) } else { (words, None) }
+}
+
+type Said = Option<(String, Rgb)>;
+
+/// The reason and the status with a technology's own `sentence`: under the rows, or on the card where a reason is there
+/// already, in place of the engine's words.
+pub(super) fn with_sentence(sentence: Option<String>, reason: Said, status: Said) -> (Said, Said) {
+    match sentence.map(|words| (words, theme::AMBER)) {
+        None => (reason, status),
+        said if reason.is_none() => (said, status),
+        said => (reason, said),
     }
 }
 

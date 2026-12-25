@@ -283,7 +283,7 @@ high-end|graphics.game|fur_display_quality|s:ultra
 high-end|graphics.game|hair_gpu_memory_budget|s:ultra
 high-end|graphics.game|hair_simulation_quality|s:ultra
 high-end|graphics.game|local_shadow_quality|s:ultra
-high-end|graphics.game|manual_mip_bias|s:0
+high-end|graphics.game|manual_mip_bias|<removed>
 high-end|graphics.game|max_tex_upgrades_per_frame|s:40
 high-end|graphics.game|particle_quality|s:ultra
 high-end|graphics.game|ped_max_texture_quality|s:ultra
@@ -295,7 +295,7 @@ high-end|graphics.game|shadow_long_shadows|s:on
 high-end|graphics.game|shadow_particle_shadows|s:on
 high-end|graphics.game|shadow_quality|<removed>
 high-end|graphics.game|shadow_soft_shadows|s:ultra
-high-end|graphics.game|small_cull_threshold|s:4
+high-end|graphics.game|small_cull_threshold|<removed>
 high-end|graphics.game|ssro_sample_count|s:8
 high-end|graphics.game|subsurface_scatter_quality|s:ultra
 high-end|graphics.game|sync_interval|<removed>

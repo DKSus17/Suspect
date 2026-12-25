@@ -33,8 +33,6 @@ VIctory Bogdy solo para tarjetas NVIDIA, con launcher propio. Primera versión p
 **Instalar**: descarga `VIctory-Suspect-Launcher.exe`, ábrelo y pulsa «Descargar motor» en Versiones. El resto de pasos está en
 `LEEME.txt`. No necesitas descargar nada más de esta página.
 
-**Fallos y apoyo**: https://www.patreon.com/suspectproject
-
 Licencia GPL-3.0 o posterior. El código fuente está en este repositorio. Basado en VIctory Bogdy V2.5.0, con
 correcciones de VODKA y de otros proyectos libres: todos los créditos están en `NOTICE.md`. No tiene relación con Rockstar
 Games, Take-Two, Microsoft ni NVIDIA.

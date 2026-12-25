@@ -10,6 +10,7 @@ mod census;
 mod copyback;
 #[cfg(windows)]
 mod cpu_guard;
+mod dpi;
 mod first_person_fov;
 mod hair;
 mod heap_events;
@@ -19,12 +20,15 @@ mod hud_virtual;
 mod inspect;
 mod jobpool;
 mod letterbox;
+mod loading_art;
 mod mips;
+mod model_check;
 mod mods;
 #[cfg(windows)]
 mod nvprofile;
 mod own_features;
 mod pieces;
+mod poolend;
 mod poolfix;
 mod poolfull;
 #[cfg(windows)]
@@ -661,6 +665,10 @@ fn main() -> Result<()> {
             progress_file,
             title_args,
         } => {
+            // First: it has to come before any window, a mod's included.
+            if execute {
+                dpi::declare();
+            }
             let active_cfg = suspect_hle::settings::unified_config::resolve_active_path(config.as_deref());
             suspect_gpu::bug_bundle::set_unified_config_path(active_cfg.clone());
             suspect_gpu::bug_bundle::set_runtime_meta_provider(collect_host_runtime_meta);

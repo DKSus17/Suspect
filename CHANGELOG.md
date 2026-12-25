@@ -4,7 +4,55 @@
 
 # VIctory Suspect changelog
 
-[v2.1.0](#v210) · [v2.0.1](#v201) · [v2.0.0](#v200) · [v1.2.0](#v120) / [v1.1.0](#v110) · [v1.0.1](#v101) · [v1.0.0](#v100) · [Development history](#development-history)
+[v2.2.1](#v221) · [v2.2.0](#v220) · [v2.1.0](#v210) · [v2.0.1](#v201) · [v2.0.0](#v200) · [v1.2.0](#v120) / [v1.1.0](#v110) · [v1.0.1](#v101) · [v1.0.0](#v100) · [Development history](#development-history)
+
+## v2.2.1
+
+2.2.0 was not published on GitHub. This version takes its place: it has everything listed under [v2.2.0](#v220), and the changes below. We have not seen what follows in the game yet: if something looks wrong, tell us.
+
+- **Saving while another program looks at the save** — Windows does not let a save finish if another program, such as an antivirus or a backup, has one of its files open, and that save was lost. The engine now tries again for up to a second. If the other program takes longer, the save fails as before and the one before it stays.
+- **Saved games page** — With the game open, the launcher also looked inside the save that the game was writing, and that save could be lost. It no longer touches it.
+- **Mod menu and antivirus** — When an antivirus takes the mod menu away, the launcher says so in **Play** and in **Mods**, in place of saying that the menu is on. The game starts without it. The launcher does not put it back at every start, only now and then: **Put it in now**, in **Mods**, tries at once. Tested by removing the file on purpose, not with a real antivirus.
+- **Launcher updates** — If an antivirus takes the new launcher away during an update, the one you had comes back. This works for updates made from 2.2.1 on.
+- **DLSS 5** — NVIDIA's model for RTX 50 comes with the engine. We have not seen it on any RTX 50. An RTX 20, 30 or 40 needs the openNR build of that file, which is not NVIDIA's and is not included. If you already have it on the PC, the launcher finds it by itself when it opens, checks it and copies it to its place. You can also drop the file, its ZIP or its folder on the window, or press the new button **Look for DLSS 5 on this PC** in **Graphics → NVIDIA settings**. The launcher does not take NVIDIA's file in place of the openNR build, or the other way round, and it downloads nothing.
+- **DLSS and Reflex, included** — DLSS, Ray Reconstruction, NVIDIA's frame generation and Reflex come with the engine: there is nothing to download or import. With the DLSS 5 model they are 13 files, counting NVIDIA's licences. They are unmodified and under NVIDIA's own licence. The engine's ZIP is about 371 MB (389 million bytes).
+- **Ultra Ray-Traced GI** — In 2.2.0, turning it on also changed the indirect light of a game set to High or lower. It no longer does. A player saw dark silhouettes behind people with those settings, and we do not know yet why they appear.
+- **Frame generation** — Changes for the double shadow of what moves, the smear while driving and the icons that jump.
+- **Community** — We are only on [Fluxer](https://fluxer.gg/yH120KAu). The launchers, the guides and the page take you there.
+- **Shaders** — You keep yours: very few are made again.
+
+Update the launcher, then use **Library → Versions** to install the **v2.2.1** engine and check that it says **In use**. Update both: the fixes for saved games are split between them. Keep your AppData folder and saves.
+
+[What is new and what is not confirmed](docs/v2.2.1/release/notes.md) · [Español](docs/v2.2.1/release/notas.md)
+
+## v2.2.0
+
+This version is mostly about the picture. What has a ✔ we have seen in the game, on an RTX 3070 with 8 GB. The rest is done and passes its automatic tests, but still has to be seen in play: if something looks wrong, tell us.
+
+- **Best picture** ✔ — A new graphics preset, in F10 → **Display** → **Graphics Preset** and in the launcher under **Settings → Presets & copies**. It sets the best picture that fits in your card's memory: one set of values for 8 GB, one for 10 to 12 GB and one for 16 GB or more. It costs frame rate, and it goes by the card's memory, not by its speed. With 8 GB it turns frame generation off. Only those who choose it get it.
+- **Ray Reconstruction** — It now gets the surface of the water, the wet film on the ground and the clear coat of cars, and how what they reflect moves. Reflections should look sharper and steadier as you move. Wet ground with bumps may look a little softer, so that it does not sparkle.
+- **Beer RR** — Very bright spots stay bright in reflections in place of turning black, and the edge between what reflects and what does not is softer. On 8 and 10 GB cards it still stays off.
+- **Indirect light** — What has just come into view gets its light in another way, to remove the dark trail with bright specks behind people, cars and door frames. **Ultra Ray-Traced GI** has more detail and costs more. At native 4K or more, the whole screen is worked out.
+- **Shadows** — A change to stop dots in the ray-traced shadow of the sun.
+- **Lamp shadows** ✔ — At night, hedges and plants cast their shadow in the light of the street lights. **Best picture** turns them on. You can also choose them alone in the launcher, in **Settings → All options → Ray-traced local shadows**: set them to Medium or more and restart the game. Until now the engine did not let them go up. In our tests they cost up to about 20% of the frame rate, depending on the place. If you already had them on Medium or more, they now really run and you may notice that cost. The **PS5 Pro** picture mode sets them to High: if you use it, or used it before, they may come on by themselves when you update, and they take up to about 370 MB more of the card's memory. To turn them off, set that option to Low and restart the game.
+- **Trees, flowers, hair and reflections** — Changes to stop far trees and near flowers from vanishing for an instant, hair from changing colour at low FPS, and blocks from flashing in reflections of fences and leaves.
+- **Textures** — On cards with 12 GB or more, an upscaler no longer makes the game load textures for a smaller screen. Signs, buildings and the ground should look sharper at middle distance.
+- **High-End PC preset** — It hid more small objects than the game itself does, and it made textures blurrier. It now leaves both values to the game. If you already used it, choose it again once: until then your settings hold the earlier values and show as **Custom**.
+- **Brightness and HDR** — The scene keeps its brightness when you take the phone out or put it away. In HDR10 the engine looks for the picture without the interface, for frame generation and for Frame Warp, which did nothing there until now. Nobody has tried it in the game yet. If the screen refuses HDR10, the game goes to SDR and F10 says why.
+- **DLSS 5** — It has a new option, **Neural Rendering style**, in F10 and in the launcher: Standard, Natural or Cinematic. Until now it was always Cinematic, which mutes colours. If it looks too strong, try **Standard**. The style and the strengths change while you play, without a restart. On an RTX 20, 30 or 40, it waits longer when the card is short of memory, in place of turning on and off. On an RTX 50, it waits while Windows has less than 4 GB of memory left to give, and F10 says so: a larger page file makes room. There the picture may also change when you update, because the style now applies from the start. We have no RTX 50: if you have one, please confirm how it looks. It needs a file from NVIDIA that is not included.
+- **Drop to 2 FPS** ✔ — Fixed. On 8 GB cards, changing the upscaling or the resolution while playing could take the FPS down to 2 and leave them there. Seen in the game on an RTX 3070 with 8 GB: the engine moved its memory eight times and the FPS came back to about 30 every time.
+- **Memory and loading** — On 8 GB cards, the engine asks Windows to keep part of the card's memory for it, and protects the memory it draws with. The game's files are read in the order the game asks for them, so textures and buildings should appear sooner.
+- **Minigames** — In the minigames the engine knows, the mouse moves the right stick without holding Alt, and goes back to the camera at the end. Alt still works. We do not know if all of them can be finished with keyboard and mouse.
+- **Crashes** — The engine catches four known faults that closed the game: two while loading or drawing objects, and two in missions. A mission where it happens may be stuck, and then you need an earlier save.
+- **Controls** — The mouse buttons work in the weapon and radio wheels when you drive with the keyboard. Map markers go where the cursor is. Frame Warp also follows the right stick of controllers that are not Xbox ones.
+- **Screen** — 3840×1080 can be chosen as the resolution. If the game cannot draw your monitor's size, it uses the largest that fits. With Windows scaling above 100%, the game uses the screen's real pixels; in a window it looks smaller than before. Loading pictures are shown whole on ultrawide screens.
+- **Phone photos** — The engine reads them in another way, so that they do not come out slanted at some resolutions.
+- **Settings codes** — The ones you had still work. One made in 2.2.0 may not open in 2.1.0.
+- **Shaders** ✔ — You keep yours: very few are made again, fewer than a hundred in our test.
+
+2.2.0 is from 24 December 2026 and was not published on GitHub: [v2.2.1](#v221) takes its place.
+
+[What is new and what is not confirmed](docs/v2.2.0/release/notes.md) · [Español](docs/v2.2.0/release/notas.md)
 
 ## v2.1.0
 

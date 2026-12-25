@@ -65,7 +65,7 @@ const ICONS = {
   performance: 'M4 17a8 8 0 1 1 16 0M12 17l4-6', mods: 'M4 4h7v7H4zM4 13h7v7H4zM13 13h7v7h-7zM16.5 4v7M13 7.5h7', bench: 'M5 20V10M12 20V4M19 20v-7', saves: 'M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6',
   storage: 'M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3', versions: 'M12 3l9 5-9 5-9-5zM3 12l9 5 9-5M3 16l9 5 9-5',
   diag: 'M3 12h4l3-8 4 16 3-8h4', news: 'M4 5h13v14H6a2 2 0 0 1-2-2zM17 9h3v8a2 2 0 0 1-2 2M7 9h7M7 13h7M7 16h4', settings: 'M4 7h10M18 7h2M4 17h2M10 17h10M14 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0M6 17a2 2 0 1 0 4 0 2 2 0 1 0-4 0',
-  discord: 'M4 5h16v11H11l-5 4v-4H4zM9 10.5h.01M12 10.5h.01M15 10.5h.01', ok: 'M4 12.5l5 5L20 6.5', info: 'M12 11v6M12 7h.01M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0', warn: 'M12 4l9 16H3zM12 10v5M12 17.5h.01', block: 'M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M8 8l8 8M16 8l-8 8', no: 'M6 12h12',
+  community: 'M4 5h16v11H11l-5 4v-4H4zM9 10.5h.01M12 10.5h.01M15 10.5h.01', ok: 'M4 12.5l5 5L20 6.5', info: 'M12 11v6M12 7h.01M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0', warn: 'M12 4l9 16H3zM12 10v5M12 17.5h.01', block: 'M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M8 8l8 8M16 8l-8 8', no: 'M6 12h12',
 };
 function icon(name) {
   const NS = 'http://www.w3.org/2000/svg';
@@ -938,7 +938,7 @@ PAGES.mods = async () => {
     there && panel(say('mm_credits'), say('mm_credits_text'), btn(say('mm_licences'), () => attempt('open_folder', { which: 'menu_licences' }), 'quiet')))];
 };
 
-// ---- news, settings, discord ----
+// ---- news, settings, community ----
 
 PAGES.news = async () => {
   const m = S.update?.manifest;
@@ -1053,23 +1053,22 @@ PAGES.settings = async () => {
     panel(say('s_about'), null, ['about_1', 'about_2', 'about_3'].map((k) => h('p', { class: 'sub', style: 'margin-top:8px' }, say(k))), h('p', { class: 'note num', style: 'margin-top:10px' }, `${say('v_launcher')} ${b.label || b.version}${b.chosen ? ` · ${say('engine')} ${b.chosen}` : ''}`), h('div', { style: 'margin-top:14px' }, btn(say('about_site'), () => attempt('open_link', { which: 'site' })))))];
 };
 
-PAGES.discord = async () => {
-  const invited = await attempt('has_link', { which: 'discord' });
+PAGES.community = async () => {
   const text = (await attempt('report_text', { id: null })) || '';
-  return [head('discord'), h('div', { class: 'stack' }, panel(say('dc_join'), invited ? null : say('dc_none'), invited && btn(say('dc_open'), () => attempt('open_link', { which: 'discord' }), 'primary')),
+  return [head('community'), h('div', { class: 'stack' }, panel(say('dc_join'), null, btn(say('dc_open'), () => attempt('open_link', { which: 'fluxer' }), 'primary')),
     panel(say('d_share'), say('d_share_sub'), copyButton(text), h('p', { class: 'note', style: 'margin-top:12px' }, say('dc_preview')), h('pre', null, text)))];
 };
 
 // ---- frame ----
 
-const ORDER = ['play', 'graphics', 'nvidia', 'proton', 'performance', 'mods', 'bench', 'saves', 'storage', 'versions', 'diag', 'news', 'settings', 'discord'];
+const ORDER = ['play', 'graphics', 'nvidia', 'proton', 'performance', 'mods', 'bench', 'saves', 'storage', 'versions', 'diag', 'news', 'settings', 'community'];
 
 function nav() {
   const news = S.update?.manifest.news?.[0];
   const dots = { versions: S.update && (S.update.launcher_newer || S.update.launcher_to_build || S.update.manifest.engines.some((e) => !S.boot.engines.some((i) => i.tag === e.tag))), news: news && cfg().news_seen !== news.id };
   const c = S.boot.pc.card;
   $('nav').replaceChildren(...ORDER.filter((p) => p !== 'proton' || S.boot.os === 'linux').flatMap((p) => [h('button', { type: 'button', 'data-view': p, 'aria-label': say(`nav_${p}`), title: say(`nav_${p}`), 'aria-current': p === S.page ? 'page' : null, onclick: () => go(p) }, icon(p), h('span', null, say(`nav_${p}`)), dots[p] && h('i', { class: 'dot' })),
-    p === 'discord' && languageSelect({ class: 'nav-lang', 'aria-label': say('s_language'), title: say('s_language') })].filter(Boolean)),
+    p === 'community' && languageSelect({ class: 'nav-lang', 'aria-label': say('s_language'), title: say('s_language') })].filter(Boolean)),
     h('div', { class: 'gap' }), h('div', { class: 'nav-card' }, h('b', null, c ? c.name.replace('NVIDIA GeForce ', '') : say('c_no_nvidia')), c && `${say('pc_driver')} ${c.driver}`));
 }
 

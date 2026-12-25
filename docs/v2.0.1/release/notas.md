@@ -16,6 +16,6 @@ Elige primero el perfil de imagen. Después ajusta la resolución a la del monit
 
 Las pruebas por software cubren los cálculos de resolución e interfaz hasta 64:9. Falta confirmar el resultado en monitores físicos extremos y en una RTX 5080 con HDR. Si los blancos aparecen quemados, indica el monitor, el estado del HDR en Windows y los ajustes de F10, y adjunta un informe de sesión. El primer arranque con la caché vacía puede tardar 30 minutos o más.
 
-[Discord](https://discord.gg/fN5pAaDZgJ) · [Fluxer](https://fluxer.gg/JFDI8D1K) · [Patreon](https://www.patreon.com/suspectproject)
+[Fluxer](https://fluxer.gg/JFDI8D1K)
 
 GPL-3.0-or-later · larp-more-better v0.8.1 · VISE 0.9.5 by letilav0 (MIT) · NOTICE.md

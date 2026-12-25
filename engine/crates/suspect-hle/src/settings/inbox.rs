@@ -38,7 +38,7 @@ use suspect_gpu::rrraw::state as rrraw;
 use suspect_gpu::sampler;
 use suspect_ingame_ui::SettingId as UiSettingId;
 use suspect_ingame_ui::settings::value as ui_value;
-use suspect_settings_core::presets::{BUILTIN_PRESETS, apply_preset};
+use suspect_settings_core::presets::{BUILTIN_PRESETS, apply_preset, memory_asked};
 use suspect_settings_core::registry::{BlockKind, Kind, RAW_BLOCK_REGISTRY, REGISTRY, RawBlockDef, SettingDef, SettingId as CoreId, When as CoreWhen};
 use suspect_settings_core::toml::{UnifiedValue, parse_tolerant_bool};
 
@@ -1276,7 +1276,7 @@ fn apply_registry_setting(
         );
     }
 
-    // All 59 When::Restart settings (including graphics.rr_raw) are recognized and reported as
+    // All 58 When::Restart settings (including graphics.rr_raw) are recognized and reported as
     // "start". With @persist = false (the default), nothing on disk is touched. With @persist = true,
     // persist atomically to suspect.toml through the unified canonical document path.
     if def.when == CoreWhen::Restart {
@@ -1349,7 +1349,7 @@ fn apply_preset_command(raw: &str, persist: bool, state: Option<&mut State>) -> 
     };
     let _ = unified_config::flush_unified_writes_sync();
     if let Err(err) = unified_config::update_canonical_atomic(&unified_path, |doc| {
-        apply_preset(doc, preset);
+        apply_preset(doc, preset.for_card(memory_asked(doc, super::overlay::card_memory_mb())));
         doc.set("meta", "profile", preset.name.as_str());
     }) {
         return SettingResult::bad("preset", raw, format!("failed to persist preset: {err}"));
@@ -2408,6 +2408,35 @@ fn apply_live_or_reset_setting(
             }
             SettingResult::ok(key, raw, ApplyStatus::Now, Some(bool_str(super::rain_fix_enabled())))
         }
+        CoreId::DlssNrIntensity | CoreId::DlssNrStructure | CoreId::DlssNrTone | CoreId::DlssNrSkin => {
+            let id = match def.id {
+                CoreId::DlssNrIntensity => UiSettingId::DlssNrIntensity,
+                CoreId::DlssNrStructure => UiSettingId::DlssNrStructure,
+                CoreId::DlssNrTone => UiSettingId::DlssNrTone,
+                _ => UiSettingId::DlssNrSkin,
+            };
+            if let Err(err) = check_ui_lock(s, id, def) {
+                return SettingResult::bad(key, raw, err);
+            }
+            let Some(value) = typed_registry_value(def, &lower) else {
+                return SettingResult::bad(key, raw, format!("invalid value {raw:?} for {key}"));
+            };
+            // F10 has every fifth of them; one between is none of its choices, as with the same number in the file.
+            let place = id.canon().and_then(|canon| overlay::token_index(canon, &value)).and_then(|i| u16::try_from(i).ok());
+            if persist {
+                if let Err(err) = persist_canonical_entry(Some(&mut *s), def.section, def.key, Some(value)) {
+                    return SettingResult::bad(key, raw, err);
+                }
+                s.store.canon_edits.remove(&id.index());
+            } else if let Some(v) = place {
+                s.store.canon_edits.insert(id.index(), v);
+            }
+            if overlay::tell_nr(id, lower.parse().ok()) {
+                SettingResult::ok(key, raw, ApplyStatus::Now, Some(lower))
+            } else {
+                SettingResult::start(key, raw, Some(lower))
+            }
+        }
         // All remaining variants in REGISTRY are When::Restart and handled above.
         _ => SettingResult::start(key, raw, None),
     }
@@ -2561,9 +2590,9 @@ bad_line_without_equals
         let reset_count = REGISTRY.iter().filter(|d| d.when == CoreWhen::FrameReset).count();
         let restart_count = REGISTRY.iter().filter(|d| d.when == CoreWhen::Restart).count();
         assert_eq!(REGISTRY.len(), 110);
-        assert_eq!(live_count, 38);
+        assert_eq!(live_count, 42);
         assert_eq!(reset_count, 10);
-        assert_eq!(restart_count, 62);
+        assert_eq!(restart_count, 58);
 
         for def in REGISTRY {
             let full = format!("{}.{}", def.section, def.key);
@@ -3010,6 +3039,16 @@ bad_line_without_equals
         assert_eq!(off[0].effective.as_deref(), Some("0"));
         assert_eq!(suspect_gpu::explicit_sync_interval(), None);
         suspect_gpu::set_sync_interval(sync_before);
+
+        // DLSS 5's strengths, by any whole percent; F10 shows those it has.
+        let strengths = parse_batch("graphics.dlss_nr_intensity = 40\ngraphics.dlss_nr_structure = 7\ngraphics.dlss_nr_tone = 0\ngraphics.dlss_nr_skin = 101\n");
+        let (nr, _) = apply_batch(&strengths, Some(&mut s));
+        assert_eq!([0, 1, 2, 3].map(|i| nr[i].status), [ApplyStatus::Now, ApplyStatus::Now, ApplyStatus::Now, ApplyStatus::Bad], "{nr:?}");
+        assert_eq!([0, 1, 2, 3].map(suspect_gpu::nr::asked), [Some(0.4), Some(0.07), Some(0.0), None]);
+        assert_eq!([UiSettingId::DlssNrIntensity, UiSettingId::DlssNrTone].map(|id| s.store.canon_edits.get(&id.index()).copied()), [Some(8), Some(0)]);
+        for field in 0..3 {
+            suspect_gpu::nr::ask(field, None);
+        }
 
         // Verify ray_reconstruction=on rejects non-DLSS upscaler cleanly as "bad".
         let o = overlay::opt(&s, "upscaler").unwrap();

@@ -15,6 +15,7 @@ mod played;
 mod safe;
 pub use played::{keep_missed, keep_played};
 pub use safe::hold;
+pub(crate) use safe::unfinished;
 
 use serde::Serialize;
 use std::io::Read;
@@ -126,7 +127,8 @@ fn story(container: &str) -> bool {
     slot_name(container).is_some() || container.starts_with("Player~")
 }
 
-/// Size and newest change of what is below `dir`.
+/// Size and newest change of what is below `dir`, without what is in an [`unfinished`] save. The page asks for them
+/// with the game open too: what an entry is comes from the listing of its folder, and no file is opened for it.
 fn measure(dir: &Path) -> (u64, u64) {
     let (mut bytes, mut newest) = (0, 0);
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -134,10 +136,12 @@ fn measure(dir: &Path) -> (u64, u64) {
     };
     for e in entries.flatten() {
         let Ok(meta) = e.metadata() else { continue };
-        if plain_dir(&e.path()) {
-            let (b, n) = measure(&e.path());
-            bytes += b;
-            newest = newest.max(n);
+        if meta.is_dir() {
+            if !unfinished(&e.file_name()) {
+                let (b, n) = measure(&e.path());
+                bytes += b;
+                newest = newest.max(n);
+            }
         } else if meta.is_file() {
             bytes += meta.len();
             newest = newest.max(meta.modified().map_or(0, seconds));
@@ -155,7 +159,7 @@ fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
         if kind.is_symlink() {
             return Err("the saves folder holds a link: nothing was changed".into());
         } else if kind.is_dir() {
-            if !safe::unfinished(&e.file_name()) {
+            if !unfinished(&e.file_name()) {
                 copy_tree(&e.path(), &target)?;
             }
         } else {

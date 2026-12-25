@@ -172,6 +172,7 @@ pub extern "system" fn CreateWindowExW(
             ex_style, class, name, style, x, y, width, height, parent, menu, instance, param,
         )
     };
+    suspect_gpu::title_window_made(hwnd as usize);
     hook(hwnd);
     hwnd
 }
@@ -198,6 +199,7 @@ pub extern "system" fn CreateWindowExA(
             ex_style, class, name, style, x, y, width, height, parent, menu, instance, param,
         )
     };
+    suspect_gpu::title_window_made(hwnd as usize);
     hook(hwnd);
     hwnd
 }
@@ -440,6 +442,9 @@ extern "system" fn window_proc(
     }
     if super::gameinput::mouse::handle_window_message(hwnd, message, wparam, lparam) {
         return isize::from(message == wm::WM_SETCURSOR);
+    }
+    if message == wm::WM_NCDESTROY {
+        suspect_gpu::title_window_gone(hwnd as usize);
     }
     let title = {
         let mut procs = TITLE_PROCS.lock().unwrap_or_else(|e| e.into_inner());
@@ -994,6 +999,9 @@ mod wndproc_tests {
         );
         assert!(!hwnd.is_null(), "CreateWindowExA failed: {}", std::io::Error::last_os_error());
 
+        // The picture goes to the windows noted here, not to a mod's.
+        assert!(suspect_gpu::is_title_window(hwnd as usize));
+
         // Must not depend on `SetPropW(hwnd, L"suspect.wndproc", ...)`.
         // SAFETY: querying property on a live HWND we own.
         assert!(unsafe { wm::GetPropW(hwnd, w!("suspect.wndproc")) }.is_null());
@@ -1028,6 +1036,7 @@ mod wndproc_tests {
             !TITLE_PROCS.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&(hwnd as usize)),
             "WM_NCDESTROY must remove the TITLE_PROCS entry"
         );
+        assert!(!suspect_gpu::is_title_window(hwnd as usize), "a destroyed window is no longer the title's");
 
         // SAFETY: unregistering our test class after its window is destroyed.
         unsafe { wm::UnregisterClassA(class_name.as_ptr().cast(), instance) };

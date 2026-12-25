@@ -1381,7 +1381,7 @@ fn raw_rows_templates_and_exports_round_trip_through_unified_toml() {
         return;
     }
     const SERIES_X: u16 = 2;
-    const FIRST_SAVED: u16 = 6;
+    const FIRST_SAVED: u16 = 7;
     let dir = scratch("raw-templates");
     let cfg = dir.join("suspect.toml");
     let original = "[meta]\nprofile = \"custom\"\n\n[graphics]\nupscaler = \"dlss\"\n";

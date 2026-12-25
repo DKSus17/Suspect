@@ -1,21 +1,12 @@
-**Windows v2.1.0** · [Setup](v2.1.0/release/README.txt) · [Changes](v2.1.0/release/notes.md) · [Español](v2.1.0/release/notas.md)
-
-## First launch and recovery
-
-Give the first shader build at least 30 minutes if the counter is advancing. If the game crashes after a settings change, try restoring stable settings in Diagnostics or starting once with lighter settings and mods disabled. If map icons jump, try disabling Frame Generation in F10. For support, create a diagnostic ZIP without a memory dump and review it before sharing privately.
-
----
-
-**1.x archive**
-
-
 ![VIctory Suspect · Player guide](media/play.svg)
 
 [Home](../README.md)  ·  [Guides](README.md)  ·  [Releases](https://github.com/DKSus17/Suspect/releases)
 
 # Troubleshooting
 
-[Startup](#the-launcher-will-not-open) · [Downloads](#the-engine-download-failed) · [Play](#play-is-unavailable-or-the-wrong-version-starts) · [Image quality](#dlss-is-unavailable-or-the-picture-looks-blurry) · [FPS](#the-fps-counters-disagree) · [Mods](#a-problem-started-after-enabling-mods) · [Linux start](#the-game-will-not-start-on-linux) · [Linux lost device](#the-graphics-device-was-lost-on-linux) · [Linux logs](#where-are-the-logs-on-linux) · [Get help](#still-stuck)
+For VIctory Suspect 2.2.1. En español: [si tienes problemas](GUIA.md#si-tienes-problemas).
+
+[Startup](#the-launcher-will-not-open) · [First launch](#the-first-launch-takes-very-long-or-stops) · [Downloads](#the-engine-download-failed) · [Play](#play-is-unavailable-or-the-wrong-version-starts) · [Crashes](#the-game-closes-by-itself) · [Image quality](#dlss-is-unavailable-or-the-picture-looks-blurry) · [FPS](#the-fps-counters-disagree) · [Mods](#a-problem-started-after-enabling-mods) · [Linux start](#the-game-will-not-start-on-linux) · [Linux lost device](#the-graphics-device-was-lost-on-linux) · [Linux logs](#where-are-the-logs-on-linux) · [Get help](#still-stuck)
 
 ## The launcher will not open
 
@@ -25,17 +16,26 @@ Give the first shader build at least 30 minutes if the counter is advancing. If 
 
 ## The engine download failed
 
-Download [VIctory-Suspect-v1.2.0.zip](https://github.com/DKSus17/Suspect/releases/download/v1.2.0/VIctory-Suspect-v1.2.0.zip). In **Library → Versions → Add local ZIP**, choose the unopened archive. Source and license ZIPs cannot be installed as engines.
+Download [VIctory-Suspect-Engine-2.2.1.zip](https://github.com/DKSus17/Suspect/releases/download/v2.2.1/VIctory-Suspect-Engine-2.2.1.zip). In **Library → Versions → Add local ZIP**, choose it without extracting it. Source and license ZIPs cannot be installed as engines.
+
+## The first launch takes very long or stops
+
+The first launch prepares the shaders and can take 30 minutes or more. If the counter is moving, let it finish. If it stops, send a [session report](FAQ.md#how-do-i-send-a-session-report) with your driver version and the last message you see.
 
 ## Play is unavailable or the wrong version starts
 
-Check **Settings → Game folder** for the folder containing `game_scarlett_master.exe`. Review missing files under **Before you play**. Under **Versions**, confirm the desired engine has the **In use** label.
+Check **Settings → Game folder** for the folder containing `game_scarlett_master.exe`. Review missing files under **Before you play**. In **Library → Versions**, check that the engine you want says **In use**.
+
+## The game closes by itself
+
+- In **Tools → Windows & PC → Driver profile**, choose **Set the profile**. Without it the game may close by itself. It changes a single driver value, for `victory-suspect.exe` only.
+- If it began after you changed a setting, restore stable settings under **Diagnostics**, or start once with lighter settings and the mods off.
 
 ## DLSS is unavailable or the picture looks blurry
 
-Check **F10 → NVIDIA and upscaling → Upscaler**. GTX 16 series cards use FSR. On RTX, close the game and check the [NVIDIA files](INSTALLATION.md#windows) if the selected upscaler is missing. **Working now** shows the active settings.
+Check **F10 → NVIDIA and upscaling → Upscaler**. GTX 16 series cards use FSR. On an RTX card, [NVIDIA's files](INSTALLATION.md#dlss-and-dlss-5) come with the engine since 2.2.1. If the upscaler you want is missing, close the game and install the engine again. **Running now** shows the active settings.
 
-If F9 shows **Not running** next to **Upscaler** or **Neural Rendering (DLSS 5)**, the amber line under it gives the reason. Include that line in your report. Neural Rendering pauses while video memory runs low and resumes after 300 stable frames.
+If F9 shows **Not running** next to **Upscaler** or **Neural Rendering (DLSS 5)**, the amber line under it gives the reason. Include that line in your report. With openNR (RTX 20, 30 and 40), Neural Rendering pauses while video memory runs low and comes back by itself once there is room. If it keeps pausing, it waits longer each time: lower the Neural Rendering size or the textures.
 
 If only the road briefly loses detail while driving fast, CPU-limited systems can still show this behavior. A short pause of about one second when the world loads is also a known issue. Report persistent flickering with the location and graphics settings.
 
@@ -45,13 +45,13 @@ Make sure Windows is using the intended display and check the HDR setting for th
 
 ## A problem started after switching FSR providers
 
-Return to **Graphics → FSR provider → Official FSR** and restart the game. The optional FSR 4 INT8 provider is an unsigned and uncertified modification by fsr4xyz. Please record the GPU, driver, active upscaler and provider when reporting the issue. [Provider details](COMPATIBILITY.md#fsr-providers).
+This can only happen with the 1.2.0 engine: the 2.x engines do not have the optional FSR 4 INT8 provider, an unsigned and uncertified modification by fsr4xyz. Return to **Graphics → FSR provider → Official FSR** and restart the game. Please record the GPU, driver, active upscaler and provider when reporting the issue. [Provider details](COMPATIBILITY.md#fsr-providers).
 
 ## Discord activity is missing or unexpected
 
-- To disable Rich Presence, set **Settings → Game → Show on Discord → Off** before playing. Also check the activity detection settings in Discord itself.
-- To use it, open Discord Desktop with activity sharing enabled. Check that PowerShell 7 is available by running `Get-Command pwsh.exe` in PowerShell. This integration is optional.
-- Additional story details depend on the in-game menu being enabled and data being available. [Review the privacy settings](FAQ.md#what-does-discord-show).
+- To turn off Rich Presence, use **Settings → General → Discord Rich Presence**. Also check the activity detection settings in Discord itself.
+- To use it, open Discord Desktop with activity sharing on. Check that PowerShell 7 is there by running `Get-Command pwsh.exe` in PowerShell. This integration is optional.
+- [What it can show](FAQ.md#what-does-discord-show).
 
 ## The FPS counters disagree
 
@@ -59,7 +59,9 @@ Return to **Graphics → FSR provider → Official FSR** and restart the game. T
 
 ## A problem started after enabling mods
 
-Make a backup under **Saved Games → Make a copy**. Disable **Mod menu in the game** under **Mods**, restart and repeat the same steps. If the problem persists, include the engine version and active mods in your report.
+Make a backup in **Library → Saved games → Make a copy**. Turn off the mod menu in **Mods**, restart and repeat the same steps. If the problem is still there, tell us the engine version and which mods are on.
+
+If the mod menu does not open, press **Insert** in story mode. If the antivirus has taken it away, the launcher tells you and the game starts without it.
 
 ## The game will not start on Linux
 
@@ -113,3 +115,5 @@ The logs are in `~/.local/share/VIctorySuspect/logs`, unless [`XDG_DATA_HOME` or
 ## Still stuck?
 
 [Open a bug report](https://github.com/DKSus17/Suspect/issues/new?template=01-bug-report.yml) with the shortest steps that reproduce the problem. Remove usernames and personal paths from screenshots and logs. Keep game files, saves and memory dumps out of Issues.
+
+You can also ask on [Fluxer](https://fluxer.gg/yH120KAu).

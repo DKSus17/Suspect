@@ -365,6 +365,8 @@ fn on_warp(name: &str, test: impl FnOnce(&'static Host)) {
         ("SUSPECT_DLSS_NR_ROUTE", None),
         ("SUSPECT_DLSS_NR_PATH", None),
         ("SUSPECT_DLSS_NR_DIR", folder.to_str()),
+        // A PC short of memory would only wait.
+        ("SUSPECT_DLSS_NR_COMMIT_MB", Some("0")),
         ("SUSPECT_HDR", Some("1")),
         ("SUSPECT_HDR_TONEMAP", None),
         ("SUSPECT_HDR_GAME_NITS", None),
@@ -992,5 +994,175 @@ fn opennr_runs_over_the_finished_picture() {
         }
         super::super::clear();
         assert!(!kept());
+    });
+}
+
+/// Which of the look's values the openNR model reads at its making and which at its frames: one made with a look and run
+/// with another has to answer as one made with that other, for [`super::super::Feature::outdated`] makes it anew for none.
+#[test]
+#[ignore = "needs an RTX 20, 30 or 40 card, a driver of 610.88 or newer and the openNR build beside the test program"]
+fn opennr_reads_the_look_at_every_frame() {
+    let env = [
+        ("SUSPECT_DLSS_NR", Some("1")),
+        ("SUSPECT_DLSS_NR_PLACE", Some("picture")),
+        ("SUSPECT_DLSS_NR_ROUTE", Some("opennr")),
+        ("SUSPECT_HDR_GAME_NITS", None),
+        ("SUSPECT_TEST_WARP", None),
+    ];
+    isolated_gpu_test_env(concat!(module_path!(), "::opennr_reads_the_look_at_every_frame"), None, &env, || {
+        use super::super::{ask, clear};
+        const SIZE: [u32; 2] = [1280, 720];
+        suspect_core::logging::init();
+        let host = crate::host::host().expect("a D3D12 device");
+        let ngx = crate::dlss::core_for_test().expect("NGX's core");
+        crate::hdr::set_active(false);
+        let stage = Stage::new(host, SIZE, SDR);
+        // Slopes of light with edges, blocks and a warm round thing, for the model to have something to change.
+        stage.show(&|x: u32, y: u32| {
+            let slope = 30 + x * 120 / SIZE[0] + y * 60 / SIZE[1];
+            let block = if (x / 40 + y / 40) % 3 == 0 { 45 } else { 0 };
+            let grain = (x * 7 + y * 13) % 11;
+            let (dx, dy) = (x.abs_diff(640), y.abs_diff(360));
+            if dx * dx + dy * dy < 150 * 150 {
+                return [190 - dx / 4 - grain, 130 - dx / 4 - grain, 100 - dx / 4 - grain, 255];
+            }
+            [slope + block, slope + block / 2 + grain, slope + 20 - block / 3, 255]
+        });
+        let mut serial = 0;
+        let mut ten = || {
+            let before = RUNS.load(Relaxed);
+            let mut waited = 0;
+            loop {
+                let _ = crate::cardmem::figures();
+                serial += 1;
+                let painted = painted(host, &ngx, &stage.shown, Hud::Within, &stage.guides(serial, false));
+                assert!(on() && waited < 200, "{}", status());
+                match painted {
+                    Some(laid) if RUNS.load(Relaxed) >= before + 10 => break read(host, &laid.texture, D3D12_RESOURCE_STATE_COMMON),
+                    Some(_) => {}
+                    None => {
+                        waited += 1;
+                        std::thread::sleep(std::time::Duration::from_millis(100));
+                    }
+                }
+            }
+        };
+        const START: [f64; 6] = [1.0, 0.5, 0.5, 0.5, 2.0, 1.0];
+        let look = |to: [f64; 6]| to.into_iter().enumerate().for_each(|(field, value)| ask(field as u8, Some(value)));
+        let apart = |a: &[Codes], b: &[Codes]| a.iter().zip(b).map(|(a, b)| (0..3).map(|c| f64::from(a[c].abs_diff(b[c]))).sum::<f64>()).sum::<f64>() / (a.len() * 3) as f64;
+        look(START);
+        let first = ten();
+        for (field, name, value) in [(0, "intensity", 0.2), (1, "structure", 1.0), (2, "tone", 0.0), (4, "standard", 0.0), (4, "natural", 1.0)] {
+            let mut to = START;
+            to[field] = value;
+            // Made with the look of the start, run with the other; then made with the other too.
+            clear();
+            look(START);
+            let _ = ten();
+            look(to);
+            let kept = ten();
+            clear();
+            let fresh = ten();
+            let (moved, off) = (apart(&fresh, &first), apart(&kept, &fresh));
+            eprintln!("openNR, {name}: {moved:.3} codes from the look of the start, {off:.3} between a model kept and one made anew");
+            assert!(moved > 0.2, "{name} changes nothing in this picture, so this says nothing");
+            assert!(off < moved * 0.1, "{name} is kept from the making: {off} of {moved}");
+        }
+        for field in 0..6 {
+            ask(field, None);
+        }
+        clear();
+        assert!(!kept());
+    });
+}
+
+/// A card that is short of memory again right after the model's return gets the model's memory back, and the model comes
+/// back by itself after the longer quiet ([`super::super::pause`]).
+#[test]
+#[ignore = "needs an RTX 20, 30 or 40 card, a driver of 610.88 or newer and the openNR build beside the test program"]
+fn opennr_gives_its_memory_back_while_it_does_not_fit() {
+    let env = [
+        ("SUSPECT_DLSS_NR", Some("1")),
+        ("SUSPECT_DLSS_NR_PLACE", Some("picture")),
+        ("SUSPECT_DLSS_NR_ROUTE", Some("opennr")),
+        ("SUSPECT_DLSS_NR_BACKOFF", None),
+        ("SUSPECT_HDR_GAME_NITS", None),
+        ("SUSPECT_TEST_WARP", None),
+    ];
+    isolated_gpu_test_env(concat!(module_path!(), "::opennr_gives_its_memory_back_while_it_does_not_fit"), None, &env, || {
+        use super::super::{MADE, clear};
+        use crate::cardmem::pressure_for_test;
+        suspect_core::logging::init();
+        let host = crate::host::host().expect("a D3D12 device");
+        let ngx = crate::dlss::core_for_test().expect("NGX's core");
+        crate::hdr::set_active(false);
+        let model = || MADE.lock().unwrap().as_ref().map(|made| Arc::as_ptr(made) as usize);
+        let used = || crate::cardmem::figures_readonly(true).expect("the card's figures").used >> 20;
+        // `land`: nothing is on the card's way when the model goes; without it the last frame still is, as in play.
+        for (size, land) in [([1920, 1080], true), ([2560, 1440], true), ([1920, 1080], false)] {
+            let stage = Stage::new(host, size, SDR);
+            stage.show(&|x, y| [x * 255 / size[0], y * 255 / size[1], 90, 255]);
+            let mut serial = 0;
+            let mut frame = || {
+                crate::frame::begin_next();
+                let _ = crate::cardmem::figures();
+                serial += 1;
+                let laid = painted(host, &ngx, &stage.shown, Hud::Within, &stage.guides(serial, false));
+                assert!(on(), "{}", status());
+                laid
+            };
+            // Reading a picture waits for the card.
+            let landed = |laid: &HostTexture| assert!(read(host, &laid.texture, D3D12_RESOURCE_STATE_COMMON).iter().any(|p| p[0] > 0));
+            let bare = used();
+            let mut waited = 0;
+            let laid = loop {
+                if let Some(laid) = frame() {
+                    break laid;
+                }
+                waited += 1;
+                assert!(waited < 200, "{}", status());
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            };
+            landed(&laid);
+            let (first, with) = (model(), used());
+            assert!(first.is_some() && with > bare + 100, "{with} MB of {bare}");
+
+            // Once: it stands still and is back with the end of the shortage, the same one.
+            pressure_for_test(3);
+            assert!(frame().is_none() && frame().is_none() && model() == first, "{}", status());
+            assert_eq!(super::super::opennr::paused_text(), Some("running.why.nr_paused_memory"));
+            pressure_for_test(2);
+            let laid = frame().expect("it is back");
+            assert!(model() == first && super::super::opennr::paused().is_none());
+            if land {
+                landed(&laid);
+            }
+            drop(laid);
+
+            // Again: it goes.
+            pressure_for_test(3);
+            assert!(frame().is_none() && model() == first, "not in the frame it stopped in");
+            assert!(frame().is_none() && model().is_none() && !kept());
+            let without = used();
+            pressure_for_test(2);
+            let quiet = (1..400).find_map(|n| frame().map(|laid| (n, laid)));
+            let (quiet, laid) = quiet.expect("it is back");
+            landed(&laid);
+            let again = used();
+            assert!(quiet == 300 && model().is_some(), "{quiet}");
+            drop(laid);
+            clear();
+            assert!(!kept() && model().is_none());
+            let _ = (landed(&stage.shown), stage);
+            eprintln!(
+                "openNR at {}x{}: the card holds {bare} MB before it, {with} with the model, {without} in the pause, {again} with \
+                 the next model, {} at the end",
+                size[0], size[1], used()
+            );
+            if land {
+                assert!(without < bare + (with - bare) / 2, "its memory is the card's again: {without} MB of {with}");
+            }
+        }
+        pressure_for_test(0);
     });
 }

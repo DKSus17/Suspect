@@ -5595,6 +5595,13 @@ pub(super) fn make(view: &View, at: D3D12_CPU_DESCRIPTOR_HANDLE) -> Option<(Kept
     Some((kept, shift))
 }
 
+/// The host's sampler description in the words of a [`View::Sampler`].
+fn sampler_desc(words: &[u32; 13]) -> D3D12_SAMPLER_DESC {
+    const { assert!(size_of::<D3D12_SAMPLER_DESC>() == size_of::<[u32; 13]>()) };
+    // SAFETY: 13 words in the host's layout, as many bytes as it has (above).
+    unsafe { std::ptr::from_ref(words).cast::<D3D12_SAMPLER_DESC>().read_unaligned() }
+}
+
 fn make_into(
     view: &View,
     at: D3D12_CPU_DESCRIPTOR_HANDLE,
@@ -5747,12 +5754,7 @@ fn make_into(
             Some(0)
         }
         View::Sampler(words) => {
-            // SAFETY: 13 words in the host's layout.
-            let desc = unsafe {
-                std::ptr::from_ref(words)
-                    .cast::<D3D12_SAMPLER_DESC>()
-                    .read_unaligned()
-            };
+            let desc = sampler_desc(words);
             // SAFETY: a slot of our sampler heap.
             unsafe { device.CreateSampler(&desc, at) };
             crate::sampler::written(at.ptr, None);
@@ -8172,6 +8174,18 @@ mod tests {
         assert_eq!((count, old), (1, vec![5]));
         let old = give_back(&next, &kept, 2, 4, 9, 1, |_| panic!("nothing to give back"));
         assert!(old.is_empty());
+    }
+
+    /// The words are the title's, not those of the `Arc` that holds them.
+    #[test]
+    fn a_sampler_is_made_from_the_titles_words() {
+        let [bias, border, least, most] = [0.5f32, 0.25, 1.0, 8.0].map(f32::to_bits);
+        let view = View::Sampler(std::sync::Arc::new([0x55, 1, 2, 3, bias, 16, 4, border, 0, least, border, least, most]));
+        let View::Sampler(words) = &view else { unreachable!() };
+        let d = sampler_desc(words);
+        assert_eq!((d.Filter.0, d.AddressU.0, d.AddressV.0, d.AddressW.0), (0x55, 1, 2, 3));
+        assert_eq!((d.MipLODBias, d.MaxAnisotropy, d.ComparisonFunc.0), (0.5, 16, 4));
+        assert_eq!((d.BorderColor, d.MinLOD, d.MaxLOD), ([0.25, 0.0, 1.0, 0.25], 1.0, 8.0));
     }
 
     /// Only a sampler's records are taken for one in a heap of views.

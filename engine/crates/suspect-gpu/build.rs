@@ -1,11 +1,15 @@
 //! Compiles D3D12 Memory Allocator and the layer's two C functions over it (`d3d12ma/`), for
-//! `src/texheap.rs`. Only a Windows target has D3D12.
+//! `src/texheap.rs`, and the engine's own shaders (`build/embedded_shaders.rs`). Only a Windows target has D3D12.
+
+#[path = "build/embedded_shaders.rs"]
+mod embedded_shaders;
 
 fn main() {
     println!("cargo:rerun-if-changed=d3d12ma");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
+    embedded_shaders::build();
     println!("cargo:rustc-link-arg=/EXPORT:D3D12SDKVersion,DATA");
     println!("cargo:rustc-link-arg=/EXPORT:D3D12SDKPath,DATA");
     cc::Build::new()

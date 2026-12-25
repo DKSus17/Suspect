@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # The files of a release page: the launcher, the engine's ZIP as it was packaged (the launcher downloads it
 # from that page), the guide in Spanish and English, the licences, the source of those very programs
-# (GPL-3.0, section 6), and their SHA-256. Nothing of NVIDIA nor of the game. It publishes nothing: it writes dist\<folder>\<name>.
+# (GPL-3.0, section 6), and their SHA-256. Nothing of the game; of NVIDIA only the SDK
+# files that package-engine.ps1 put in the engine's ZIP. It publishes nothing: it writes dist\<folder>\<name>.
 param(
     # dist\engine\v<version>, as package-engine.ps1 leaves it.
     [Parameter(Mandatory)][string]$Engine,

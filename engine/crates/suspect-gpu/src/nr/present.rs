@@ -375,6 +375,9 @@ fn over(host: &Host, ngx: &Ngx, s: &Settings, shown: &HostTexture, interface: Hu
     } else {
         None
     };
+    if super::waits_for_room(fit.work, through.as_ref()) {
+        return Ok(None);
+    }
     let passes = passes(&host.device)?;
     // Of another size it is no picture of this one.
     let interface = match interface {
@@ -576,6 +579,7 @@ fn said(fit: Fit, format: DXGI_FORMAT, interface: &Hud, guides: &Guides, reset: 
             interface = interface.text(),
             frame_generation = generated,
             route = if opennr::wanted() { "opennr" } else { "nvidia" },
+            creation = ?super::made_as(),
             reset,
             "DLSS 5 neural rendering: first frame evaluated{}",
             if first { "" } else { " with this picture" }

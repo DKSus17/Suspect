@@ -129,7 +129,7 @@ AVISAR DE UN FALLO
    equipo y tus carpetas. No uses "Crear ZIP con volcado de memoria" si no te lo pedimos: puede llevar datos
    personales.
 2. Cuenta qué hacías, tu tarjeta y tu procesador. Con los fallos de imagen, una foto o un vídeo ayuda mucho.
-3. Escríbenos en https://www.patreon.com/suspectproject. Ahí también puedes apoyar el proyecto.
+3. Escríbenos.
 
 
 DESINSTALAR

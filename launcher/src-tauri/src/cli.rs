@@ -113,7 +113,7 @@ fn act(a: &Asked) -> Result<Value, String> {
         }
         "settings" => {
             let changes: Vec<crate::settings::Change> = a.options.iter().map(|(id, word)| crate::settings::Change { id: id.clone(), value: Some(word.clone()).filter(|w| !w.is_empty()) }).collect();
-            serde_json::to_value(crate::settings_do(|home| crate::settings::change(home, &changes))?).map_err(|e| e.to_string())
+            serde_json::to_value(crate::settings_do(|home| crate::settings::change_on(home, &changes, crate::settings::card_memory(&crate::pc(false))))?).map_err(|e| e.to_string())
         }
         "bench" => value(crate::run_bench(&home, &cfg, a.value.parse().map_err(|_| "a plan's number")?, &say)?),
         "bench-new" => {

@@ -19,6 +19,34 @@ pub const MATERIAL: u64 = 0xf0c9_1b4d_2578_f5bf;
 pub const PROGRAMS: [u64; 5] = [OPAQUE, WATER, WATER_SSR, CULL, MATERIAL];
 const EVERY_FRAME: [u64; 2] = [OPAQUE, MATERIAL];
 
+/// Which program picks the pixels a reflection is traced for between a surface that reflects and one that does not
+/// ([`MATERIAL`]): `title`, the title's own, by a dither that thins the rays out; `beer`, its raw sibling, by a fixed
+/// threshold, which draws an edge there, as before 2.2.0.
+///
+/// After luoshengjin's change in Darner (1161), as 808squigg/Fidelity has it (GPL-3.0-or-later).
+const DITHER_SWITCH: &str = "SUSPECT_RR_RAW_DITHER";
+
+/// What [`DITHER_SWITCH`] is by itself.
+const TITLES_DITHER: bool = true;
+
+fn parse_titles_dither(value: Option<&std::ffi::OsStr>) -> bool {
+    suspect_core::switch::word_in(DITHER_SWITCH, value, &["title", "beer"]).map_or(TITLES_DITHER, |word| word == "title")
+}
+
+fn titles_dither() -> bool {
+    static TITLES: OnceLock<bool> = OnceLock::new();
+    *TITLES.get_or_init(|| parse_titles_dither(std::env::var_os(DITHER_SWITCH).as_deref()))
+}
+
+/// Whether a raw frame runs the title's own `program`, one of the five, so that no sibling of it is made or waited for.
+pub(crate) fn runs_as_the_titles(program: u64) -> bool {
+    runs_as_the_titles_with(program, titles_dither())
+}
+
+fn runs_as_the_titles_with(program: u64, titles_dither: bool) -> bool {
+    program == MATERIAL && titles_dither
+}
+
 /// The bit of one of the five programs in the row masks: its place in `PROGRAMS`, zero for any other program.
 pub const fn program_bit(program: u64) -> u8 {
     let mut index = 0;
@@ -582,6 +610,10 @@ impl Ledger {
     }
 
     fn readiness(&self, keep: u16) -> Reason {
+        self.readiness_with(keep, titles_dither())
+    }
+
+    fn readiness_with(&self, keep: u16, titles_dither: bool) -> Reason {
         if let Some(piece) = self.refused {
             return Reason::NotReady(piece);
         }
@@ -594,7 +626,8 @@ impl Ledger {
             None => return Reason::SiblingPending,
         }
         let made = |hash: u64| PROGRAMS.iter().position(|program| *program == hash).and_then(|index| self.siblings[index]) == Some(Ok(()));
-        if EVERY_FRAME.into_iter().all(made) { Reason::None } else { Reason::SiblingPending }
+        let there = |hash: u64| runs_as_the_titles_with(hash, titles_dither) || made(hash);
+        if EVERY_FRAME.into_iter().all(there) { Reason::None } else { Reason::SiblingPending }
     }
 
     fn siblings_made(&self, keep: u16) -> u32 {
@@ -781,6 +814,9 @@ impl BeerPasses {
     }
 }
 
+/// See [`BeerWork::stamp_verdict`].
+type StampVerdict = (bool, bool, u32, u32);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct BeerWork {
     frame: BootFrame,
@@ -789,7 +825,6 @@ struct BeerWork {
     hit: bool,
     reconstructed: bool,
     stamp: Option<bool>,
-    stamp_logged: Option<(bool, bool, u32, u32)>,
     pending_reports: usize,
     failure: Option<Taint>,
 }
@@ -837,22 +872,11 @@ impl BeerWork {
         (self.completed.layers, self.completed.layer_attempts)
     }
 
-    fn log_stamp_verdict(&mut self) {
-        if let Some(matched) = self.stamp && self.pending_reports == 0 {
-            let raw = self.raw();
-            let (layers_ok, layers_attempted) = self.layer_counts();
-            let verdict = (matched, raw, layers_ok, layers_attempted);
-            if self.stamp_logged.replace(verdict) == Some(verdict) {
-                return;
-            }
-            tracing::info!(
-                frame = self.frame.sequence, generation = self.frame.generation,
-                serial = self.frame.id, matched, raw, energy = self.completed.energy,
-                layers_ok, layers_attempted,
-                hit = self.hit, reconstructed = self.reconstructed, siblings = self.completed.siblings,
-                "SUSPECT_RR_RAW_STAMP_VERDICT"
-            );
-        }
+    /// Whether the stamp matched, whether the frame is raw, and its layers recorded and attempted, once all are known.
+    fn stamp_verdict(&self) -> Option<StampVerdict> {
+        let matched = self.stamp.filter(|_| self.pending_reports == 0)?;
+        let (layers_ok, layers_attempted) = self.layer_counts();
+        Some((matched, self.raw(), layers_ok, layers_attempted))
     }
 }
 
@@ -862,6 +886,8 @@ struct Beer {
     reset_pending: bool,
     frames: std::collections::VecDeque<BeerWork>,
     reports: std::collections::VecDeque<BootReport>,
+    /// The verdict logged last, of any frame.
+    stamp_logged: Option<StampVerdict>,
 }
 
 struct BootReport {
@@ -878,7 +904,10 @@ pub(crate) enum BootNote {
 
 impl Beer {
     const fn new() -> Self {
-        Self { generation: 1, next_id: 0, reset_pending: true, frames: std::collections::VecDeque::new(), reports: std::collections::VecDeque::new() }
+        Self {
+            generation: 1, next_id: 0, reset_pending: true, frames: std::collections::VecDeque::new(),
+            reports: std::collections::VecDeque::new(), stamp_logged: None,
+        }
     }
 
     fn frame(&mut self, sequence: u64, knobs: Knobs) -> BootFrame {
@@ -903,7 +932,7 @@ impl Beer {
         self.frames.retain(|work| work.frame.sequence.saturating_add(64) >= sequence);
         self.frames.push_back(BeerWork {
             frame, recorded: BeerPasses::default(), completed: BeerPasses::default(),
-            hit: false, reconstructed: false, stamp: None, stamp_logged: None, pending_reports: 0, failure: None,
+            hit: false, reconstructed: false, stamp: None, pending_reports: 0, failure: None,
         });
         frame
     }
@@ -928,7 +957,7 @@ impl Beer {
             if ran == Some(true) && let Some(failure) = work.completed.note(report.note) {
                 work.failure.get_or_insert(failure);
             }
-            work.log_stamp_verdict();
+            self.log_stamp_verdict(report.frame);
         }
     }
 
@@ -943,6 +972,27 @@ impl Beer {
 
     fn work(&mut self, frame: BootFrame) -> Option<&mut BeerWork> {
         self.frames.iter_mut().find(|work| work.frame == frame)
+    }
+
+    /// Logs `frame`'s verdict where it differs from the one logged last, and says whether it did: the same line every
+    /// frame would push the rest out of the log a bug report keeps.
+    ///
+    /// After pull request 491 of larp-more-better (GPL-3.0-or-later).
+    fn log_stamp_verdict(&mut self, frame: BootFrame) -> bool {
+        let Some(work) = self.work(frame).copied() else { return false };
+        let Some(verdict) = work.stamp_verdict() else { return false };
+        if self.stamp_logged.replace(verdict) == Some(verdict) {
+            return false;
+        }
+        let (matched, raw, layers_ok, layers_attempted) = verdict;
+        tracing::info!(
+            frame = frame.sequence, generation = frame.generation,
+            serial = frame.id, matched, raw, energy = work.completed.energy,
+            layers_ok, layers_attempted,
+            hit = work.hit, reconstructed = work.reconstructed, siblings = work.completed.siblings,
+            "SUSPECT_RR_RAW_STAMP_VERDICT"
+        );
+        true
     }
 }
 
@@ -1071,9 +1121,9 @@ pub(crate) fn submitted_stamp_serial(serial: u64) -> u64 {
 pub(crate) fn stamped(serial: u64, matched: bool) {
     if boot_mode() {
         let mut beer = beer();
-        if let Some(work) = beer.completed_stamp(serial, matched) {
+        if let Some(frame) = beer.completed_stamp(serial, matched).map(|work| work.frame) {
             // The original present may already have logged while its fence was pending.
-            work.log_stamp_verdict();
+            beer.log_stamp_verdict(frame);
         }
         return;
     }
@@ -2017,9 +2067,15 @@ fn keep_refused_line(asked: &str, why: KeepError, used: u16) -> String {
     format!("SUSPECT_RR_RAW_KEEP_REFUSED asked={asked} reason={why} keep={used:03x}")
 }
 
-fn arm_line(ok: bool, report: ArmReport, siblings: u32, host_pso: u32, reason: &str) -> String {
+/// How many raw siblings a boot makes: one for each of the five programs that a raw frame does not run as the title's.
+fn siblings_wanted(titles_dither: bool) -> usize {
+    PROGRAMS.into_iter().filter(|&program| !runs_as_the_titles_with(program, titles_dither)).count()
+}
+
+fn arm_line(ok: bool, report: ArmReport, siblings: (u32, usize), host_pso: u32, reason: &str) -> String {
+    let (siblings, wanted) = siblings;
     format!(
-        "SUSPECT_RR_RAW_ARM ok={} sites={:07b} hooks={:02b} title={} siblings={siblings}/5 host_pso={host_pso}/4 reason={}",
+        "SUSPECT_RR_RAW_ARM ok={} sites={:07b} hooks={:02b} title={} siblings={siblings}/{wanted} host_pso={host_pso}/4 reason={}",
         u8::from(ok),
         report.sites & ArmReport::ALL_SITES,
         report.hooks & ArmReport::ALL_HOOKS,
@@ -2073,7 +2129,7 @@ fn arm_when(asked: bool, report: ArmReport) -> bool {
     *ARM_REFUSED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = reason;
     ARMED.store(armed, Relaxed);
     ARM_DECIDED.store(true, Relaxed);
-    tracing::info!("{}", arm_line(armed, report, siblings, host_pso, reason));
+    tracing::info!("{}", arm_line(armed, report, (siblings, siblings_wanted(titles_dither())), host_pso, reason));
     if armed {
         say_readiness(&chain());
     }
@@ -2271,10 +2327,8 @@ fn say_readiness(chain: &Chain) {
     let report = ArmReport::from_bits(ARM_BITS.load(Relaxed));
     let ready = readiness == Reason::None;
     let reason = if ready { "ok".to_owned() } else { readiness.to_string() };
-    tracing::info!(
-        "{}",
-        arm_line(ready, report, chain.ledger.siblings_made(chain.knobs.keep), chain.ledger.host_made(), &reason)
-    );
+    let siblings = (chain.ledger.siblings_made(chain.knobs.keep), siblings_wanted(titles_dither()));
+    tracing::info!("{}", arm_line(ready, report, siblings, chain.ledger.host_made(), &reason));
 }
 
 /// Records how making the raw program of `hash` went; one refusal keeps the boot stock.
@@ -3175,8 +3229,28 @@ mod tests {
         for recorded in [true, false] {
             assert_eq!(work.completed.note(BootNote::Producer(Producer::Layer { recorded })), None);
         }
-        work.log_stamp_verdict();
-        assert_eq!(work.stamp_logged, Some((true, true, 1, 2)));
+        assert_eq!(work.stamp_verdict(), Some((true, true, 1, 2)));
+        assert!(beer.log_stamp_verdict(frame));
+        assert_eq!(beer.stamp_logged, Some((true, true, 1, 2)));
+    }
+
+    /// Frames that end the same way log once between them; a change logs, and so does the change back.
+    #[test]
+    fn the_verdict_is_logged_when_it_changes_not_every_frame() {
+        let mut beer = Beer::new();
+        let mut logged = |sequence: u64, matched: bool| {
+            let frame = beer.frame(sequence, Knobs::BOOT);
+            let work = beer.work(frame).unwrap();
+            work.hit = true;
+            work.reconstructed = true;
+            work.completed.energy = 1;
+            work.completed.siblings = program_bit(OPAQUE) | program_bit(MATERIAL);
+            assert!(!beer.log_stamp_verdict(frame), "no verdict without a stamp");
+            beer.completed_stamp(frame.id, matched).unwrap();
+            beer.log_stamp_verdict(frame)
+        };
+        let lines = (0..300).filter(|&at| logged(at, at != 200)).collect::<Vec<_>>();
+        assert_eq!(lines, [0, 200, 201]);
     }
 
     #[test]
@@ -3270,6 +3344,33 @@ mod tests {
         theirs.sort_unstable();
         assert_eq!(ours, theirs);
         assert_eq!(DEFAULT_KEEP, suspect_shader::emit::RrRaw::default().keep);
+    }
+
+    #[test]
+    fn rr_raw_the_dither_is_the_titles_unless_the_threshold_is_asked_for() {
+        let says = |value: &str| parse_titles_dither(Some(std::ffi::OsStr::new(value)));
+        assert!(parse_titles_dither(None));
+        assert!(says("title") && says("") && says("mine"), "a word it does not know changes nothing");
+        assert!(!says("beer") && !says(" Beer "));
+        for program in PROGRAMS {
+            assert_eq!(runs_as_the_titles_with(program, true), program == MATERIAL, "{program:016x}");
+            assert!(!runs_as_the_titles_with(program, false), "{program:016x}");
+        }
+    }
+
+    #[test]
+    fn rr_raw_waits_for_the_material_sibling_only_where_it_runs() {
+        let mut ledger = Ledger::new();
+        for pass in HostPass::ALL {
+            ledger.host(pass, true);
+        }
+        ledger.sibling(CULL, DEFAULT_KEEP, DEFAULT_KEEP, Ok(()));
+        assert_eq!(ledger.readiness_with(DEFAULT_KEEP, true), Reason::SiblingPending, "the opaque trace's is wanted always");
+        ledger.sibling(OPAQUE, 0, DEFAULT_KEEP, Ok(()));
+        assert_eq!(ledger.readiness_with(DEFAULT_KEEP, true), Reason::None);
+        assert_eq!(ledger.readiness_with(DEFAULT_KEEP, false), Reason::SiblingPending);
+        ledger.sibling(MATERIAL, 0, DEFAULT_KEEP, Ok(()));
+        assert_eq!(ledger.readiness_with(DEFAULT_KEEP, false), Reason::None);
     }
 
     #[test]
@@ -4381,13 +4482,13 @@ mod tests {
     fn rr_raw_arm_and_sibling_lines_keep_their_field_names() {
         let report = ArmReport { sites: 0x7f, hooks: 0b11, title: TitleMode::Hooks, reason: "ok" };
         assert_eq!(
-            arm_line(true, report, 0, 4, "ok"),
+            arm_line(true, report, (0, siblings_wanted(false)), 4, "ok"),
             "SUSPECT_RR_RAW_ARM ok=1 sites=1111111 hooks=11 title=hooks siblings=0/5 host_pso=4/4 reason=ok"
         );
         let failed = ArmReport { sites: 0b101_1111, hooks: 0, title: TitleMode::Beer, reason: "site 6 bytes differ" };
         assert_eq!(
-            arm_line(false, failed, 0, 0, failed.reason),
-            "SUSPECT_RR_RAW_ARM ok=0 sites=1011111 hooks=00 title=beer siblings=0/5 host_pso=0/4 reason=site_6_bytes_differ"
+            arm_line(false, failed, (4, siblings_wanted(true)), 0, failed.reason),
+            "SUSPECT_RR_RAW_ARM ok=0 sites=1011111 hooks=00 title=beer siblings=4/4 host_pso=0/4 reason=site_6_bytes_differ"
         );
         assert!(!failed.complete());
         assert_eq!(sibling_line(OPAQUE, 0, Ok(())), "SUSPECT_RR_RAW_SIBLING hash=fd8393c7f4e0e3da result=ok");

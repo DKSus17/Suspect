@@ -495,6 +495,17 @@ fn prepare_dispatch_resources<T>(
     PreparedResources { host, moved, stated }
 }
 
+/// Of the transitions made for the runtime, the last first, those to undo at once or, with `later`, those that wait for the
+/// reader of the colour: its own where there is one (`read`). A texture may be given in more places than one, and is moved once.
+fn to_put_back<T: Copy + PartialEq>(
+    moved: &[(usize, u32, u32)],
+    named: &[T; 7],
+    read: bool,
+    later: bool,
+) -> impl Iterator<Item = (usize, u32, u32)> {
+    moved.iter().rev().copied().filter(move |&(i, ..)| (read && named[i] == named[0]) == later)
+}
+
 pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_list: This, force_reset_gen: u64) -> u32 {
     let _zone = suspect_tracy::zone!("upscaler: FSR dispatch");
     // SAFETY: the title's description of this type.
@@ -587,10 +598,17 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
                 ctx_flags & HDR != 0,
             );
         }
-        for &(i, from, to) in prepared.moved.iter().rev() {
-            crate::barriers::title_transition(list, named[i] as usize, u32::MAX, to, from);
-        }
+        // Where frame generation reads the colour (`crate::shadowmotion`) it stays readable by shaders until then; the rest goes
+        // back to the title's states at once. Whatever way this ends from here on, the colour goes back too.
+        let colour_read = crate::dlssfg::reads_the_colour();
+        let put_back = |later: bool| {
+            for (i, from, to) in to_put_back(&prepared.moved, &named, colour_read, later) {
+                crate::barriers::title_transition(list, named[i] as usize, u32::MAX, to, from);
+            }
+        };
+        put_back(false);
         let Some((result, reset)) = result else {
+            put_back(true);
             crate::dlssfg::missed_upscale(Some(title_list));
             crate::cardzones::own(list, crate::cardzones::AFTER_UPSCALER);
             return;
@@ -600,6 +618,7 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
         // The list's run needs the context: destroyed only after it.
         list.hold(Box::new(runtime.clone()));
         if result != ffx::OK {
+            put_back(true);
             crate::dlssfg::missed_upscale(Some(title_list));
             once_failed("dispatching", result);
             crate::cardzones::own(list, crate::cardzones::AFTER_UPSCALER);
@@ -620,8 +639,8 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
             &crate::dlssfg::Dispatched {
                 depth: named[1],
                 vectors: named[2],
-                // Back in a state of the title's that shaders may not read, where it had to be moved for the runtime.
-                color: prepared.host[0].filter(|_| !prepared.moved.iter().any(|&(i, ..)| named[i] == named[0])),
+                // Not where the title has it upscaled in place: written over, and in the state of what is written.
+                color: prepared.host[0].filter(|_| colour_read && named[0] != named[OUTPUT]),
                 render: title.render,
                 upscale: title.upscale,
                 vectors_scale: title.vectors_scale,
@@ -635,6 +654,7 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
                 synced_view: None,
             },
         );
+        put_back(true);
         crate::cardzones::own(list, crate::cardzones::AFTER_UPSCALER);
     });
     if !ran {
@@ -797,6 +817,28 @@ mod tests {
         assert_eq!(prepared.stated[2], ffx::STATE_COMPUTE_READ);
         assert_eq!(prepared.stated[4], ffx::STATE_COMPUTE_READ);
         assert_eq!(prepared.stated[OUTPUT], ffx::STATE_UNORDERED_ACCESS);
+    }
+
+    #[test]
+    fn every_texture_moved_goes_back_once_and_the_colour_last() {
+        use super::to_put_back;
+        let back = |moved: &[(usize, u32, u32)], named: [usize; 7], read| {
+            let of = |later| to_put_back(moved, &named, read, later).collect::<Vec<_>>();
+            (of(false), of(true))
+        };
+        // The colour first, last or among the others.
+        let moved = [(2, 0x8, 0x40), (6, 0x4, 0x8), (0, 0, 0x40), (4, 0, 0x40)];
+        let (rest, colour) = back(&moved, [10, 11, 12, 0, 14, 15, 16], true);
+        assert_eq!(rest, [(4, 0, 0x40), (6, 0x4, 0x8), (2, 0x8, 0x40)]);
+        assert_eq!(colour, [(0, 0, 0x40)]);
+        // It did not have to be moved.
+        assert_eq!(back(&moved[..2], [10, 11, 12, 0, 14, 15, 16], true), (vec![(6, 0x4, 0x8), (2, 0x8, 0x40)], vec![]));
+        // The same texture in another place, moved there: the colour still waits.
+        let twice = [(1, 0x4, 0x40), (4, 0, 0x40)];
+        assert_eq!(back(&twice, [10, 11, 12, 0, 10, 0, 16], true), (vec![(1, 0x4, 0x40)], vec![(4, 0, 0x40)]));
+        // Nobody reads it: all go back at once, the last first.
+        assert_eq!(back(&moved, [10, 11, 12, 0, 14, 15, 16], false), (moved.iter().rev().copied().collect(), vec![]));
+        assert_eq!(back(&twice, [10, 11, 12, 0, 10, 0, 16], false), (vec![(4, 0, 0x40), (1, 0x4, 0x40)], vec![]));
     }
 
     #[test]

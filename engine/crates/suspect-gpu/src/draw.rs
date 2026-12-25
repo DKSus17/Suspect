@@ -8551,6 +8551,9 @@ impl State {
             once!("dispatch: dropped, with a graphics pipeline");
             return;
         }
+        if p.hair_resolve {
+            self.note_hair_tables();
+        }
         let use_bind_plan = bind_plan_enabled();
         let read_only = crate::perf_flags::store_provenance() && p.uber.is_none() && !p.stages.is_empty()
             && p.stages.iter().all(|s| {
@@ -8674,6 +8677,18 @@ impl State {
         self.local_dispatched += 1;
         if crate::rrraw::armed() && x != 0 && y != 0 && z != 0 {
             self.raw_dispatched(list, p);
+        }
+        if p.water_rays || p.material_masks {
+            self.guides_dispatched(list, p);
+        }
+    }
+
+    /// Behind a program of the title that knows what the G-buffer does not, whose tables are still bound.
+    fn guides_dispatched(&mut self, list: &HostList, p: &HostPipeline) {
+        use crate::rrraw::guides::{kept_finish, kept_water};
+        let keep = if p.water_rays { kept_water::dispatched } else { kept_finish::dispatched };
+        if keep(list, &|slot, dwords| self.raw_view(true, slot, dwords)) {
+            self.set_again(list);
         }
     }
 
@@ -13628,8 +13643,11 @@ impl State {
         if lost {
             once!("rectangles: indexed ones not drawn");
         }
-        if crate::hudless::wanted() {
-            self.before_shown_target(list, false);
+        if crate::hudless::wanted()
+            && let Some(replay) = self.before_shown_target(list, false)
+        {
+            // No indexed draw is drawn twice: its source gets the interface back before it.
+            replay.finish(list, false, || {});
         }
         let flicker = crate::flicker::Draw::begin();
         // Invariant #8: indexed TOPO(19) draws may carry arbitrary IB permutations;
@@ -13774,6 +13792,28 @@ impl State {
             crate::descriptor::View::Shader(source, _) | crate::descriptor::View::Unordered(source, ..) => Some(source),
             _ => None,
         }
+    }
+
+    /// The bound pipeline is the pass that puts hair into the G-buffer: its
+    /// table names the hair's two colour textures (`crate::hairtables`).
+    #[cold]
+    #[inline(never)]
+    fn note_hair_tables(&self) {
+        let (slot, places) = crate::hairtables::VIEWS_AT;
+        crate::hairtables::note(|| {
+            places.map(|dwords| {
+                let heap = match self.heaps[0] {
+                    0 => return None,
+                    h => crate::descriptor::heap(h as This),
+                };
+                let (heap_start, heap_end) = heap.checked_view_bounds()?;
+                let Root::Table(base) = self.roots_ref(true).get(slot)? else {
+                    return None;
+                };
+                let handle = crate::rrhit::checked_descriptor_handle(*base, dwords, heap_start, heap_end)?;
+                crate::descriptor::view_safe(handle, heap.owns_memory())
+            })
+        });
     }
 
     fn capture_resolve_camera(&self, list: &HostList, rr_frame: Option<u64>, unconditional: bool) {
@@ -14007,6 +14047,9 @@ impl State {
             ));
             return dropped(Reason::PipelineMismatch);
         }
+        if p.hair_resolve {
+            self.note_hair_tables();
+        }
         let len = u64::from(stride) * u64::from(max.max(1));
         let Some(args) = self.memo.find_held(arguments, len, Asker::Indirect) else {
             why("arguments outside title buffers");
@@ -14156,9 +14199,9 @@ impl State {
                         }
                     }
                 }
-            } else if parts.is_some() {
+            } else if let Some(((_, n_parts), _)) = &parts {
                 ran_compute = true;
-                match indirect_bound_split(list, (&args.buffer, offset)) {
+                match indirect_bound_split(list, (&args.buffer, offset), *n_parts) {
                     Some((buf, at)) => (Some(buf), at, stride),
                     None => {
                         why("not bounded (no clamp, or arguments not 4-byte aligned)");
@@ -14391,6 +14434,9 @@ impl State {
                     None => {}
                 }
             }
+            if p.water_rays || p.material_masks {
+                self.guides_dispatched(list, p);
+            }
         } else {
             self.local_drawn += 1;
             if let Some(flicker) = flicker {
@@ -14524,8 +14570,8 @@ fn stage_heap_structures(list: &HostList, hash: &str) -> bool {
 }
 
 #[inline(never)]
-fn indirect_bound_split(list: &HostList, source: (&ID3D12Resource, u64)) -> Option<(ID3D12Resource, u64)> {
-    crate::indirect::bound_split(list, source)
+fn indirect_bound_split(list: &HostList, source: (&ID3D12Resource, u64), parts: u32) -> Option<(ID3D12Resource, u64)> {
+    crate::indirect::bound_split(list, source, parts)
 }
 
 #[inline(never)]

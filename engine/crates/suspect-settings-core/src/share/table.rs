@@ -186,6 +186,14 @@ pub const STARTS: &[Start] = &[
     ("series-x", &[(2, "off"), (23, "series-x")]),
     // 12
     ("ps5-pro", &[(23, "ps5-pro"), (68, "high"), (77, "ultra"), (108, "high"), (109, "high"), (110, "on"), (112, "high")]),
+    // 13
+    ("high_end_pc", &[(1, "balanced"), (3, "2x"), (5, "on"), (10, "reflex_boost"), (25, "crisp"), (30, "ultra"), (31, "ultra"), (32, "ultra"), (33, "ultra"), (34, "high"), (35, "ultra"), (41, "on"), (68, "high"), (69, "ultra"), (70, "ultra"), (71, "ultra"), (72, "ultra"), (73, "ultra"), (74, "ultra"), (75, "off"), (77, "ultra+"), (78, "on"), (79, "ultra"), (80, "0"), (81, "high"), (82, "3"), (83, "ultra"), (85, "ultra"), (86, "ultra"), (87, "4"), (88, "1"), (89, "2"), (90, "2"), (91, "2"), (92, "2"), (93, "4"), (94, "4"), (95, "8"), (96, "16"), (97, "32"), (98, "64"), (99, "128"), (101, "40"), (102, "ultra"), (105, "ultra"), (106, "ultra"), (107, "ultra"), (108, "low"), (110, "on"), (111, "on"), (112, "high"), (113, "on"), (114, "ultra"), (115, "on"), (116, "on"), (117, "8"), (121, "-0.5"), (122, "ultra"), (123, "8"), (124, "ultra"), (126, "on"), (127, "ultra"), (131, "ultra"), (132, "ultra"), (133, "ultra"), (134, "ultra"), (136, "on"), (137, "off"), (138, "ultra")]),
+    // 14
+    ("best_picture", &[(5, "on"), (10, "reflex_boost"), (25, "crisp"), (30, "high"), (31, "medium"), (32, "high"), (35, "high"), (67, "high"), (68, "high"), (69, "high"), (70, "high"), (71, "high"), (72, "high"), (73, "high"), (77, "high"), (78, "on"), (79, "high"), (80, "0"), (81, "high"), (82, "2"), (83, "high"), (85, "high"), (86, "high"), (101, "20"), (102, "high"), (104, "medium"), (106, "ultra"), (108, "low"), (109, "high"), (110, "on"), (111, "on"), (112, "high"), (113, "on"), (114, "high"), (116, "on"), (119, "high"), (120, "high"), (122, "ultra"), (123, "2"), (124, "high"), (125, "high"), (126, "off"), (127, "high"), (131, "high"), (132, "high"), (133, "high"), (134, "high"), (137, "off"), (138, "high")]),
+    // 15
+    ("best_picture_10gb", &[(3, "2x"), (5, "on"), (10, "reflex_boost"), (25, "crisp"), (26, "1.25"), (30, "ultra"), (31, "ultra"), (32, "ultra"), (35, "ultra"), (41, "on"), (67, "ultra"), (68, "high"), (69, "ultra"), (70, "ultra"), (71, "ultra"), (72, "ultra"), (73, "ultra"), (77, "ultra"), (78, "on"), (79, "ultra"), (80, "0"), (81, "high"), (82, "3"), (83, "ultra"), (85, "ultra"), (86, "ultra"), (88, "0.5"), (89, "1"), (90, "2"), (91, "2"), (92, "2"), (93, "2"), (94, "2"), (95, "4"), (96, "8"), (97, "16"), (98, "32"), (99, "64"), (101, "40"), (102, "ultra"), (104, "high"), (106, "ultra"), (108, "low"), (109, "high"), (110, "on"), (111, "on"), (112, "high"), (113, "on"), (114, "ultra"), (116, "on"), (119, "ultra"), (120, "ultra"), (121, "-0.5"), (122, "ultra"), (123, "4"), (124, "ultra"), (125, "ultra"), (126, "on"), (127, "ultra"), (131, "ultra"), (132, "ultra"), (133, "ultra"), (134, "ultra"), (137, "off"), (138, "ultra")]),
+    // 16
+    ("best_picture_16gb", &[(3, "2x"), (5, "on"), (10, "reflex_boost"), (25, "crisp"), (26, "1.5"), (30, "ultra"), (31, "ultra"), (32, "ultra"), (35, "ultra"), (41, "on"), (55, "on"), (67, "ultra"), (68, "ultra"), (69, "ultra"), (70, "ultra"), (71, "ultra"), (72, "ultra"), (73, "ultra"), (77, "ultra+"), (78, "on"), (79, "ultra"), (80, "0"), (81, "high"), (82, "3"), (83, "ultra"), (85, "ultra"), (86, "ultra"), (88, "1"), (89, "2"), (90, "4"), (91, "4"), (92, "4"), (93, "4"), (94, "4"), (95, "8"), (96, "16"), (97, "32"), (98, "64"), (99, "128"), (101, "40"), (102, "ultra"), (104, "ultra"), (106, "ultra"), (108, "low"), (109, "high"), (110, "on"), (111, "on"), (112, "high"), (113, "on"), (114, "ultra"), (116, "on"), (119, "ultra"), (120, "ultra"), (121, "-0.5"), (122, "ultra"), (123, "8"), (124, "ultra"), (125, "ultra"), (126, "on"), (127, "ultra"), (131, "ultra"), (132, "ultra"), (133, "ultra"), (134, "ultra"), (137, "off"), (138, "ultra")]),
 ];
 
 pub const CLEARS: &[Clear] = &[
@@ -285,7 +293,7 @@ pub const NOT_SHARED: &[(&str, &[&str])] = &[
     ]),
     ("DLSS 5: needs files of this PC and is not right for everybody yet", &[
         "graphics.dlss_nr", "graphics.dlss_nr_intensity", "graphics.dlss_nr_structure", "graphics.dlss_nr_tone", "graphics.dlss_nr_skin",
-        "suspect.neural_rendering_scale", "suspect.neural_rendering_place",
+        "suspect.neural_rendering_scale", "suspect.neural_rendering_place", "suspect.neural_rendering_style",
     ]),
     ("the title has no reader for it", &[
         "raw_block.desired_fps", "raw_block.graphics_quality_preset", "raw_block.sharpen_intensity",

@@ -103,7 +103,7 @@ REPORT A PROBLEM
 1. Launcher > Diagnostics > "Create ZIP". It is not sent by itself: you send it. The launcher removes your user name, PC
    name and folders. Do not use "Create ZIP with memory dump" unless we ask for it: it can contain personal data.
 2. Say what you were doing, your card and your processor. For picture problems, a photo or a video helps a lot.
-3. Write to us at https://www.patreon.com/suspectproject. You can support the project there too.
+3. Write to us.
 
 
 UNINSTALL

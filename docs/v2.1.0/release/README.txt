@@ -154,9 +154,7 @@ REPORT A PROBLEM
    name and folders. Do not use "Create ZIP with memory dump" unless we ask for it: it can contain personal data.
 2. Say what you were doing, your card and your processor. For picture problems, a photo or a video helps a lot.
 3. Write to us wherever you like. The launcher has a button for each:
-   Discord: https://discord.gg/fN5pAaDZgJ
    Fluxer:  https://fluxer.gg/JFDI8D1K
-   Patreon: https://www.patreon.com/suspectproject
 
 
 CHECK THE FILES

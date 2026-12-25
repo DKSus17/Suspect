@@ -1119,6 +1119,11 @@ mod gpu {
         })
         .expect("lower");
         check(&l);
+        host_shader(l, &res)
+    }
+
+    /// The shader of a compute program lowered once, validated where `dxil.dll` is.
+    fn host_shader(l: lower::Lowered, res: &resource::Resources) -> HostShader {
         let shader = HostShader {
             stage: HwStage::Cs,
             dxil: l.dxil,
@@ -2334,6 +2339,243 @@ mod gpu {
             assert!(!ops.iter().any(|o| o.starts_with("handle 0x100a")), "no typed handle: {ops:?}");
             assert_eq!(ops.iter().filter(|o| *o == name).count(), 1, "{ops:?}");
         }
+    }
+
+    // The rules of `by_hash/code.rs` for `SUSPECT_RR_RAW_DIRECT` ("Raw reflections given straight to Ray
+    // Reconstruction"), translated and run: their own words, in small programs with the shape they have in the title's.
+
+    /// One of the two spatial filters: its code's key, and where and in which registers its rules work.
+    struct Filter {
+        name: &'static str,
+        code: (usize, u64),
+        /// The VGPRs its header gives it; its rules' mark is the first past them.
+        vgprs: u16,
+        count: u8,
+        flag: u8,
+        init: usize,
+        shift: usize,
+        flag_at: usize,
+        fill: usize,
+        /// The title's words at `shift`: the mask saved, the count tested, the branch, a wait; then an `s_nop`.
+        title_shift: [u32; 5],
+    }
+
+    const FILTERS: [Filter; 2] = [
+        Filter {
+            name: "SpatialFilter_Std",
+            code: (5504, 0x5760_82ff_a6c8_171c),
+            vgprs: 56,
+            count: 32,
+            flag: 7,
+            init: 0x694,
+            shift: 0x728,
+            flag_at: 0x10fc,
+            fill: 0x1294,
+            title_shift: [0xBE98_047E, 0x7DA4_4080, 0xBF88_000A, 0xBF8C_C07F, S_NOP],
+        },
+        Filter {
+            name: "SpatialFilter",
+            code: (14336, 0x0af3_8db4_05c5_9ec3),
+            vgprs: 66,
+            count: 17,
+            flag: 10,
+            init: 0x2810,
+            shift: 0x2864,
+            flag_at: 0x338c,
+            fill: 0x3524,
+            title_shift: [0xBEAA_047E, 0x7DA4_2280, 0xBF88_000A, 0xBF8C_C07F, S_NOP],
+        },
+    ];
+
+    const BILATERAL_BLUR: (usize, u64) = (2304, 0x6721_298c_9635_0f88);
+    const S_NOP: u32 = 0xBF80_0000;
+    const S_CBRANCH_EXECZ: u32 = 0xBF88_0000;
+    /// `s_mov_b64 s[26:27], exec` and `s_mov_b64 exec, s[26:27]`.
+    const KEEP_EXEC: u32 = 0xBE9A_047E;
+    const ALL_AGAIN: u32 = 0xBEFE_041A;
+    /// The multiplier of the neighbours' loop, by which `Module::bypass_rt_spatial_filter` knows it.
+    const PCG: u32 = 0x915F_77F5;
+    /// What the programs store: a pixel took its own ray, or its neighbours' samples.
+    const OWN: u32 = 0x100;
+    const NEIGHBOURS: u32 = 0x200;
+
+    /// The words of the rule that starts at `from` in the program `code`.
+    fn raw_rule((len, fnv): (usize, u64), from: usize) -> &'static [u32] {
+        let mut rules = super::super::by_hash::CODE.iter().filter(|r| (r.len, r.fnv, r.from) == (len, fnv, from));
+        let rule = rules.next().unwrap_or_else(|| panic!("{fnv:#018x}: no rule at {from:#x}"));
+        assert!(rules.next().is_none(), "{fnv:#018x}: two rules at {from:#x}");
+        rule.words
+    }
+
+    /// `v_cmpx_ne_u32 exec, 0, v<n>`.
+    const fn v_cmpx_ne_zero(n: u8) -> u32 {
+        0x7C00_0000 | 0xD5 << 17 | (n as u32) << 9 | 0x80
+    }
+
+    /// VOP2 `op vdst, src0, v<src1>`.
+    const fn vop2(op: u32, vdst: u8, src0: u16, src1: u8) -> u32 {
+        op << 25 | (vdst as u32) << 17 | (src1 as u32) << 9 | src0 as u32
+    }
+
+    const V_LSHLREV: u32 = 0x1A;
+    const V_AND: u32 = 0x1B;
+    const V_OR: u32 = 0x1C;
+    const LITERAL: u16 = 255;
+
+    /// A program of 64-lane waves of one thread with the title's root signature: a table at user-data dword 4, whose
+    /// first view takes `v0`, and four root constants at 6 to 9. `words` ends with `s[8:11]` the view.
+    fn reflections(mut words: Vec<u32>, vgprs: u16) -> HostShader {
+        words.extend(buffer_store_dword(0, 8, 0));
+        words.push(S_ENDPGM);
+        let table = RootParam {
+            root: RootType::Table, table_offset_dwords: 0, sgprs: 1, base_register: 0, user_data: 4, slot: 1,
+        };
+        let native = NativeProgram {
+            stage: HwStage::Cs,
+            wave64: true,
+            vgprs,
+            layout: vec![table, RootParam { root: RootType::Constants, sgprs: 4, user_data: 6, slot: 0, ..table }],
+            used: vec![UsedResource {
+                kind: ResourceType::Uav,
+                root: RootType::Table,
+                table_offset_dwords: 0,
+                lower_bound: 0,
+                stride: 0,
+                dwords: 4,
+                user_data: 4,
+                slot: 1,
+            }],
+            io: StageIo::Cs(ComputeIo { rsrc2: 10 << 1, threads: [1, 1, 1] }),
+            code: words.iter().flat_map(|w| w.to_le_bytes()).collect(),
+        };
+        let p = ir::build(&native.code, native.wave64, native.vgprs).expect("ir::build");
+        let st = structure::structure(&p).expect("structure");
+        let res = resource::track(&p, &native.layout, native.stage, Some(&st)).expect("resource::track");
+        let io = io::raise(&p, &native).expect("io::raise");
+        let l = lower::lower(&lower::Parts {
+            native: &native,
+            p: &p,
+            st: &st,
+            io: &io,
+            res: &res,
+            inputs: Vec::new(),
+            outputs: Vec::new(),
+            prims: Vec::new(),
+            mesh_stride: 0,
+        })
+        .expect("lower");
+        host_shader(l, &res)
+    }
+
+    /// A filter's pixel. Root constants: the word, the title's count of the neighbours' samples, not 0 for a pixel with
+    /// a ray of its own, not 0 where a neighbour's distance is taken for a ray that missed. Stores the count that is left
+    /// (its low 4 bits), the flag of the hit distance's sign (bit 4), and [`OWN`] or [`NEIGHBOURS`]. `titles`: with the
+    /// title's words where the count is first read, in place of the rules'.
+    fn filter(f: &Filter, titles: bool) -> HostShader {
+        let rule = |from| raw_rule(f.code, from).iter().copied();
+        let mut w: Vec<u32> = rule(0x1c).chain(rule(0x20)).collect();
+        w.extend([vop1(1, f.count, sgpr(7)), vop1(1, 1, sgpr(8)), vop1(1, 2, sgpr(9))]);
+        // The title's code writes over `s6` from here on.
+        w.extend([s_mov_b32(6, LITERAL as u8), 0xDEAD_BEEF, s_mov_b32(5, 0x80)]);
+        w.extend(s_load_dwordx4(8, 4));
+        w.push(vop1(1, 0, 128));
+        w.extend(rule(f.init));
+        // Only the pixels with a ray of their own; then those with no count, which take it. The branch of the words at
+        // `shift` goes nine words past the fifth: to the end of this part.
+        w.extend([KEEP_EXEC, v_cmpx_ne_zero(1), S_CBRANCH_EXECZ | 14]);
+        if titles {
+            w.extend(f.title_shift);
+        } else {
+            w.extend(rule(f.shift).chain(rule(f.shift + 0x10)));
+        }
+        w.extend([vop1(1, 0, LITERAL), OWN]);
+        w.extend([S_NOP; 7]);
+        w.push(ALL_AGAIN);
+        // Every pixel with a count takes its neighbours' samples.
+        w.extend([v_cmpx_ne_zero(f.count), S_CBRANCH_EXECZ | 7]);
+        w.extend([0xD569_0005, u32::from(vgpr(f.count)) | u32::from(LITERAL) << 9, PCG]);
+        w.extend([vop2(V_OR, 0, LITERAL, 0), NEIGHBOURS, vop2(V_AND, 5, 128, 5), vop2(V_OR, 0, vgpr(5), 0)]);
+        w.push(ALL_AGAIN);
+        w.extend(rule(f.flag_at));
+        w.extend([v_cmpx_ne_zero(2), S_CBRANCH_EXECZ | 1]);
+        w.extend(rule(f.fill));
+        w.push(ALL_AGAIN);
+        w.extend([
+            vop2(V_AND, f.flag, 129, f.flag),
+            vop2(V_LSHLREV, f.flag, 132, f.flag),
+            vop2(V_OR, 0, vgpr(f.flag), 0),
+            vop2(V_OR, 0, vgpr(f.count), 0),
+        ]);
+        reflections(w, f.vgprs)
+    }
+
+    /// Every pixel of a filter, with the word 0 and 31: the counts the title makes are 0 or 2 and more.
+    fn filter_cases() -> Vec<[u32; 4]> {
+        let mut cases = Vec::new();
+        for word in [0, 31] {
+            for count in [0, 2, 8] {
+                cases.extend([[word, count, 0, 0], [word, count, 0, 1], [word, count, 1, 0], [word, count, 1, 1]]);
+            }
+        }
+        cases
+    }
+
+    #[test]
+    fn the_raw_reflections_rules_translate_and_a_filter_keeps_each_ray_only_by_the_word() {
+        for f in &FILTERS {
+            let shader = filter(f, false);
+            // `suspect-gpu`'s `rr_direct` finds the word by its place on the console, among root constants.
+            let word: Vec<_> = shader.user_data.iter().filter(|u| u.sparse == 6).collect();
+            assert!(matches!(word[..], [u] if u.root == RootType::Constants && u.dword == 0), "{}: {word:?}", f.name);
+            run_cases(&shader, &filter_cases(), |backend, case, got| {
+                let [word, count, own, fill] = case;
+                let left = if own != 0 && word != 0 { 0 } else { count };
+                let takes_own = own != 0 && left == 0;
+                let flag = word == 0 || (takes_own && fill == 0);
+                let want = left
+                    | u32::from(flag) << 4
+                    | if takes_own { OWN } else { 0 }
+                    | if left != 0 { NEIGHBOURS } else { 0 };
+                assert_eq!(got, want, "{} on {backend}: word, count, own, fill {case:?}: {got:#x}, want {want:#x}", f.name);
+            });
+        }
+    }
+
+    /// `SUSPECT_RR_RT_BLEND`'s sibling of a filter has no neighbours' samples: each pixel with a ray of its own takes it.
+    /// The rules give the count such a pixel tests a value of its own, which that sibling's pass does not reach, so it
+    /// is the word that must empty it: `suspect-gpu`'s `rr_direct` gives 31 where the sibling is bound.
+    #[test]
+    fn the_stripped_filter_keeps_each_ray_by_the_word_and_loses_it_without() {
+        for f in &FILTERS {
+            let stripped = |titles| super::super::shader::with_rt_temporal_cap(None, true, || filter(f, titles));
+            for (titles, shader) in [(true, stripped(true)), (false, stripped(false))] {
+                run_cases(&shader, &filter_cases(), |backend, case, got| {
+                    let [word, count, own, _] = case;
+                    let takes_own = own != 0 && (titles || word != 0 || count == 0);
+                    let want = if takes_own { OWN } else { 0 };
+                    let got = got & (OWN | NEIGHBOURS);
+                    assert_eq!(got, want, "{} on {backend}: title's words {titles}: {case:?}: {got:#x}, want {want:#x}", f.name);
+                });
+            }
+        }
+    }
+
+    #[test]
+    fn the_raw_reflections_rules_translate_and_the_blur_takes_no_mean_by_the_word() {
+        let mut w = raw_rule(BILATERAL_BLUR, 0x0).to_vec();
+        w.extend([vop1(1, 2, sgpr(7)), s_mov_b32(6, LITERAL as u8), 0xDEAD_BEEF, s_mov_b32(5, 0x80)]);
+        w.extend(s_load_dwordx4(8, 4));
+        w.extend([vop1(1, 0, LITERAL), OWN]);
+        w.extend(raw_rule(BILATERAL_BLUR, 0x110));
+        // `v_cmpx_eq_u32 exec, 0, v2`, as the title's at 0x124; then `exec` back from the rule's `s[52:53]`.
+        w.extend([0x7DA4_0480, S_CBRANCH_EXECZ | 2, vop1(1, 0, LITERAL), NEIGHBOURS, 0xBEFE_0434]);
+        let shader = reflections(w, 24);
+        let cases: Vec<[u32; 4]> =
+            [0, 31].into_iter().flat_map(|word| [0, 1, 4, 5, 0xFFFF_FFFB].map(|packed| [word, packed, 0, 0])).collect();
+        run_cases(&shader, &cases, |backend, case, got| {
+            let want = if case[0] == 0 && case[1] & 4 == 0 { NEIGHBOURS } else { OWN };
+            assert_eq!(got, want, "BilateralBlur on {backend}: word, packed word {case:x?}: {got:#x}, want {want:#x}");
+        });
     }
 }
 

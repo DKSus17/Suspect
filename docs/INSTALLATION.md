@@ -1,34 +1,22 @@
-**Windows v2.1.0** · [Setup](v2.1.0/release/README.txt) · [Changes](v2.1.0/release/notes.md) · [Español](v2.1.0/release/notas.md)
-
-**Upgrading from v1.2.0?** Update the launcher first. After it restarts, open **Library → Versions**, install the engine and check that **v2.1.0** is marked **In use**. For a manual install, put the unopened engine ZIP next to the new launcher and choose **Add local ZIP**. Keep the previous engine installed if you want to switch back.
-
-**First launch can take 30 minutes or more.** Let shader preparation finish. Review custom keybinds in F10. Back up your save before trying mods in story mode.
-
-**Controls in 2.1.0** · Insert or RB + D-pad left opens VISE in story mode. F9 cycles through Compact, Advanced, Developer and hidden. In F10, try **Optimize for my PC**. If shadows or map icons jump, compare with Frame Generation disabled.
-
-**Previous versions** · The following documentation covers the earlier launcher and engine.
-
----
-
 ![VIctory Suspect · Player guide](media/play.svg)
 
 [Home](../README.md)  ·  [Guides](README.md)  ·  [Releases](https://github.com/DKSus17/Suspect/releases)
 
 # Installation and upgrades
 
-[Español](GUIA.md) / [Downloads](#choose-your-download) · [Windows](#windows) · [Linux](#linux) · [Upgrades](#upgrade-or-switch-engines)
+[Español](GUIA.md) · [Downloads](#choose-your-download) · [Windows](#windows) · [DLSS 5](#dlss-and-dlss-5) · [Linux](#linux) · [Upgrades](#upgrade-or-switch-engines)
 
 ## Choose your download
 
-| File in [v1.2.0 Assets](https://github.com/DKSus17/Suspect/releases/tag/v1.2.0) | When to use it |
+| File in [v2.2.1](https://github.com/DKSus17/Suspect/releases/tag/v2.2.1) | When to use it |
 | --- | --- |
-| [VIctory-Suspect-Launcher.exe](https://github.com/DKSus17/Suspect/releases/download/v1.2.0/VIctory-Suspect-Launcher.exe) | Start here for a Windows installation. |
-| [VIctory-Suspect-v1.2.0.zip](https://github.com/DKSus17/Suspect/releases/download/v1.2.0/VIctory-Suspect-v1.2.0.zip) | Install the engine locally if automatic download is unavailable. |
-| [SHA256SUMS.txt](https://github.com/DKSus17/Suspect/releases/download/v1.2.0/SHA256SUMS.txt) | Compare file checksums with the release list. |
-| Archives ending in `-source.zip` or `-licenses.zip` | Read or build the source and review licenses. These archives cannot be installed as engines. |
+| [VIctory-Suspect-Launcher.exe](https://github.com/DKSus17/Suspect/releases/download/v2.2.1/VIctory-Suspect-Launcher.exe) | Start here. The launcher downloads the engine for you. |
+| [VIctory-Suspect-Engine-2.2.1.zip](https://github.com/DKSus17/Suspect/releases/download/v2.2.1/VIctory-Suspect-Engine-2.2.1.zip) | Only to install the engine by hand. It is about 371 MB (389 million bytes). Do not extract it. |
+| [SHA256SUMS.txt](https://github.com/DKSus17/Suspect/releases/download/v2.2.1/SHA256SUMS.txt) | To check that a download is the published file. |
+| Archives ending in `-source.zip` or `-licenses.zip` | To read or build the source and review the licenses. They cannot be installed as engines. |
 
 > [!IMPORTANT]
-> The executables are unsigned. Windows may show a warning. To check a download in PowerShell, run the command below in the download folder and compare the entire hash with the matching filename in the checksum list. Stop if they differ.
+> The executables are unsigned, so Windows may show a warning. To check a download, run the command below in PowerShell in the download folder and compare the entire hash with the one of the same file in the list. Stop if they differ.
 
 ```powershell
 Get-FileHash -Algorithm SHA256 -LiteralPath .\VIctory-Suspect-Launcher.exe
@@ -36,20 +24,30 @@ Get-FileHash -Algorithm SHA256 -LiteralPath .\VIctory-Suspect-Launcher.exe
 
 ## Windows
 
-Use Windows x64, an NVIDIA graphics card and your own game files for version 1.0.2.1. The engine ZIP excludes game data and the NVIDIA DLSS libraries. Leave room for generated shaders and pipeline caches. Their size varies by setup.
+**You need** 64-bit Windows 10 or 11, an NVIDIA GTX 16, RTX 20 or newer, about 10 GB free for the cache and your own copy of the game, version 1.0.2.1. No game files are included.
 
-1. Open `VIctory-Suspect-Launcher.exe`. Choose **Settings → Game folder** and select the directory containing `game_scarlett_master.exe`.
-2. Open **Library → Versions → Check GitHub**. When the v1.2.0 engine appears, choose **Download engine**. For a local install, choose **Add local ZIP** and select `VIctory-Suspect-v1.2.0.zip` without extracting it. Look for **In use** under **Installed engines**.
-3. For DLSS on a compatible RTX card, open **Tools → NVIDIA Settings → NVIDIA’s files**. Download the [NVIDIA Streamline SDK 2.14.16 ZIP](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16), select **Choose ZIP** and check for missing files.
-4. Check **Graphics**. **Official FSR** is the default FSR provider. [Read about the optional INT8 modification](COMPATIBILITY.md#fsr-providers) before changing providers. Restart the game to apply changes.
-5. Check **Mods → Mod menu in the game** for the optional story mode menu. To disable Rich Presence before playing, choose **Settings → Game → Show on Discord → Off**. [What does Discord show?](FAQ.md#what-does-discord-show)
-6. Click **PLAY**. Shader and pipeline preparation can take several minutes on first launch. If the counter advances, let it finish. The game starts automatically. Press **F10** to check the active graphics settings.
+1. Open `VIctory-Suspect-Launcher.exe`. Choose **Settings → Game folder** and select the folder that has `game_scarlett_master.exe`.
+2. Open **Library → Versions** and choose **Download engine**. To install it by hand, choose **Add local ZIP** and select `VIctory-Suspect-Engine-2.2.1.zip` without extracting it. Check that 2.2.1 says **In use**.
+3. In **Graphics → Advanced settings**, apply the **Starting point** for your card.
+4. Recommended: in **Tools → Windows & PC → Driver profile**, choose **Set the profile**. Without it the game may close by itself. It changes a single driver value, for `victory-suspect.exe` only, and Windows asks for administrator permission.
+5. Press **Play**. The first launch prepares the shaders and can take 30 minutes or more. Do not close it: the game opens by itself when they are ready.
 
-[Versions screen](media/v1.2.0/versions.png) · [NVIDIA settings](media/v1.2.0/nvidia.png) · [Discord privacy](media/v1.2.0/discord.png)
+In the game, press **F10** to check which settings are really running. If the launcher says that `vcruntime140.dll` or `msvcp140.dll` is missing, see [Troubleshooting](TROUBLESHOOTING.md#the-launcher-will-not-open).
+
+## DLSS and DLSS 5
+
+DLSS, Ray Reconstruction, Frame Generation, Reflex and Streamline come with the engine since 2.2.1. There is nothing to download or import. Only if the launcher says that files are missing, install the engine again, or open **Graphics → NVIDIA settings → Advanced settings → NVIDIA's files** and choose the [Streamline SDK 2.14.16 ZIP](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16) with **Choose ZIP**.
+
+DLSS 5 is experimental, and you can play without it. What you need depends on your card:
+
+- **RTX 50** — NVIDIA's model comes with the engine. We have no RTX 50, so we have not seen it run.
+- **RTX 20, 30 or 40** — You need the openNR build of `nvngx_dlssnr.dll`. It is not NVIDIA's and it is not included. If you already have it on the PC, the launcher finds it by itself when it opens, checks it and puts it in place. You can also drop the file, its ZIP or its folder on the window, or press **Look for DLSS 5 on this PC** in **Graphics → NVIDIA settings**. The launcher downloads nothing. Then choose **openNR** in **Neural Rendering model**.
+
+DLSS 5 stays off until you turn on **DLSS 5 Neural Rendering (Exp.)** in **F10 → NVIDIA and upscaling**. It costs FPS and video memory.
 
 ## Linux
 
-Linux support is experimental: releases are tested on Windows only, and nobody had played 2.1.0 on Linux when it was published. The release has no Linux executable. On Linux, you build the launcher from this repository, and it runs the Windows engine through Proton with umu-launcher. You need the same processor, memory, NVIDIA GPU and game files as on Windows.
+Linux support is experimental: releases are tested on Windows only, and nobody had played 2.2.1 on Linux when it was published. The release has no Linux executable. On Linux, you build the launcher from this repository, and it runs the Windows engine through Proton with umu-launcher. You need the same processor, memory, NVIDIA GPU and game files as on Windows.
 
 1. Install the dependencies and the launcher as the [Linux launcher guide](../launcher/linux/README.md) describes. The install script needs no administrator rights and adds **VIctory Suspect Launcher** to the applications menu.
 2. Start the launcher and follow step 4 of that guide: **Versions → Download engine**, the game folder and **PLAY**. The launcher downloads the same engine as the Windows one. On the first start, it also downloads Microsoft's shader compiler and sets up Proton.
@@ -60,13 +58,17 @@ For a setup problem, check [Troubleshooting](TROUBLESHOOTING.md#the-game-will-no
 
 ## Upgrade or switch engines
 
-**Coming from v1.1.0?** Close the old launcher and run the [new Windows launcher](https://github.com/DKSus17/Suspect/releases/download/v1.2.0/VIctory-Suspect-Launcher.exe) first. Leave your existing engine installed. When the new launcher finds five matching libraries, it verifies each file and reuses them. Otherwise it downloads the shared package automatically. The manual ZIP already contains both components and the F2 menu.
+First make a copy in **Library → Saved games → Make a copy**.
 
-If replacing the launcher manually, close it before replacing the EXE. An engine update and a launcher update are separate actions in **Library → Versions**. Select **Check GitHub** to see available updates. Use the launcher update button for the launcher itself. Use **Download engine** for the engine.
+**From v1.2.0 or newer.** Update the launcher first. After it restarts, open **Library → Versions**, install the engine and check that **v2.2.1** says **In use**. Update both: the fixes for saved games are split between them.
 
-Under **Installed engines**, click **Use** beside the desired version. Check **In use** and verify the version in the game window. Keep your earlier engine installed until you have tested the new one. Make a backup before using story mode mods.
+**From an earlier version.** Close the launcher, replace `VIctory-Suspect-Launcher.exe` with the [new one](https://github.com/DKSus17/Suspect/releases/download/v2.2.1/VIctory-Suspect-Launcher.exe) and install the engine in **Library → Versions**.
 
-[Launch directly from Steam](FAQ.md#can-i-start-from-steam-or-the-desktop) · [Troubleshooting](TROUBLESHOOTING.md) · [Español](GUIA.md)
+- Keep your AppData folder. It has your saves, your settings and your shaders.
+- If you come from 1.x, check your keys in F10. The launcher can [bring back the ones you had](FAQ.md#my-keys-changed-after-updating-from-1x-how-do-i-get-them-back).
+- If you used the **High-End PC** preset, choose it again. Once is enough.
+
+**To go back**, press **Use** beside the version you had, under **Installed engines**. Keep your earlier engine until you have tried the new one.
 
 ---
 

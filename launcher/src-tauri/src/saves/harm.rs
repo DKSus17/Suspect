@@ -179,6 +179,120 @@ fn a_copy_made_while_the_game_saves_is_whole_or_is_not_there() {
     assert!(made > 0, "and copies are made in between");
 }
 
+/// Plays a game that gives a save its name over and over while `look` goes on beside it, and counts how often Windows
+/// refuses. The engine asks only once (`commit` in `xgamesave.rs`): each of these is a save the player loses. The save
+/// has many files, so that who looks into it is in there for long, and the first ones are those of the version before,
+/// as the engine shares what did not change.
+fn refused_while(p: &Places, look: impl Fn() + Sync) -> usize {
+    let dir = below(&p.saves, GAMES[1]);
+    let (before, writing, saved) = (dir.join("v1"), dir.join("v2.new"), dir.join("v2"));
+    std::fs::create_dir_all(&writing).unwrap();
+    for n in 0..200 {
+        let file = writing.join(n.to_string());
+        if n < BLOBS {
+            std::fs::hard_link(before.join(n.to_string()), file).unwrap();
+        } else {
+            std::fs::write(file, "new").unwrap();
+        }
+    }
+    let stop = AtomicBool::new(false);
+    std::thread::scope(|s| {
+        let looks = s.spawn(|| {
+            let mut looks = 0;
+            while !stop.load(Ordering::SeqCst) {
+                look();
+                looks += 1;
+            }
+            looks
+        });
+        let (began, mut refused) = (Instant::now(), 0);
+        while began.elapsed() < Duration::from_millis(1500) {
+            // The save is still being written most of the time, and has its name only for a moment.
+            let writes = Instant::now();
+            while writes.elapsed() < Duration::from_micros(300) {
+                std::hint::spin_loop();
+            }
+            refused += usize::from(std::fs::rename(&writing, &saved).is_err());
+            // Back for the next time, once nobody reads it: a save that has its name may be read.
+            while saved.exists() && std::fs::rename(&saved, &writing).is_err() {
+                std::thread::yield_now();
+            }
+        }
+        stop.store(true, Ordering::SeqCst);
+        assert!(looks.join().unwrap() > 0);
+        refused
+    })
+}
+
+/// The page of the saved games can be opened with the game running.
+#[test]
+fn the_list_of_the_page_costs_the_game_no_save() {
+    let h = home("refused-list");
+    assert_eq!(refused_while(&h.0, || drop(list(&h.0))), 0, "saves the game lost");
+}
+
+/// The game can be opened again while the copy of the last session is made.
+#[test]
+fn the_copy_after_a_session_costs_the_game_no_save() {
+    let h = home("refused-copy");
+    let p = &h.0;
+    let look = || {
+        // Without the last one, or the next is not made: nothing would be new.
+        let _ = std::fs::remove_dir_all(&p.library);
+        let _ = keep_played(p, NOON, 0);
+    };
+    assert_eq!(refused_while(p, look), 0, "saves the game lost");
+}
+
+/// The page of the storage can measure with the game running.
+#[test]
+fn the_sizes_of_the_storage_page_cost_the_game_no_save() {
+    let h = home("refused-sizes");
+    assert_eq!(refused_while(&h.0, || drop(crate::storage::state(&h.1, &h.1.join("backups"), true))), 0, "saves the game lost");
+}
+
+/// The game can be opened while the backup is written.
+#[test]
+fn the_backup_in_a_zip_costs_the_game_no_save() {
+    let h = home("refused-zip");
+    assert_eq!(refused_while(&h.0, || drop(crate::storage::backup(&h.1, &h.1.join("backups"), ""))), 0, "saves the game lost");
+}
+
+/// What the page says of a saved game is of what the game would load, not of a save cut short beside it.
+#[test]
+fn an_unfinished_save_is_not_in_the_size_of_the_game() {
+    let h = home("half-size");
+    let p = &h.0;
+    let size = |s: Saves| s.slots.into_iter().find(|s| s.id == GAMES[1]).unwrap().bytes;
+    let whole = size(list(p));
+    let half = below(&p.saves, GAMES[1]).join("v2.new");
+    std::fs::create_dir_all(&half).unwrap();
+    std::fs::write(half.join("0"), "half a save").unwrap();
+    assert_eq!(size(list(p)), whole);
+}
+
+/// Nor does the copy after a session take its time from one: it is of when the player last saved.
+#[test]
+fn an_unfinished_save_does_not_give_the_copy_its_time() {
+    let h = home("half-time");
+    let p = &h.0;
+    let dated = |file: &Path, at: u64| {
+        let f = std::fs::OpenOptions::new().write(true).open(file).unwrap();
+        f.set_modified(UNIX_EPOCH + Duration::from_secs(at)).unwrap();
+    };
+    for g in GAMES {
+        for n in (0..BLOBS).map(|n| n.to_string()).chain(["manifest".into()]) {
+            dated(&below(&p.saves, g).join("v1").join(n), NOON);
+        }
+    }
+    let half = below(&p.saves, GAMES[1]).join("v2.new");
+    std::fs::create_dir_all(&half).unwrap();
+    std::fs::write(half.join("0"), "half a save").unwrap();
+    dated(&half.join("0"), NOON + 3600);
+    keep_missed(p, NOON + DAY, 0).unwrap().unwrap();
+    assert_eq!(listed(p)[0].created, NOON);
+}
+
 // ---- two windows of the launcher ----
 
 #[test]

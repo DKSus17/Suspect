@@ -7,7 +7,8 @@
 //! Submitted requests of every queue run on one pool of workers, as the
 //! console's hardware runs them: in parallel, started in queue order,
 //! queues served by weighted round robin over their priorities (about 10x
-//! per level, counted in bytes), with at most the staging buffer's worth of
+//! per level, counted in bytes; the real-time ones in the order they were
+//! submitted, [`ring_fifo`]), with at most the staging buffer's worth of
 //! compressed source in flight. Each request reads its source (a file or
 //! memory), inflates zlib data and/or unpacks BCPack data, and writes the
 //! destination, an address (a request whose destination is physical pages
@@ -196,10 +197,9 @@ extern "system" fn create_status_array(
         iid = iid_text(iid),
         "dstorage: status array"
     );
-    let entries = (0..capacity).map(|_| AtomicI32::new(S_OK)).collect();
     let array = Instance::create(
         Object::new("dstorage status array", &STATUS_VTABLE),
-        StatusArray { entries },
+        StatusArray::new(capacity as usize, ring_fifo()),
     );
     put(out, array)
 }
@@ -325,11 +325,14 @@ fn on_wine() -> bool {
     })
 }
 
+/// Whether the pooled handles read at low disk priority: only when asked.
+/// Windows' disk driver takes such reads as idle ones: one at a time, and
+/// hardly any while others read or write (its idle priority support), so
+/// streamed textures and geometry came late on a busy disk (a page file's
+/// too). After pull request 623 of larp-more-better (GPL-3.0).
 fn low_io_priority(value: Option<&str>, wine: bool) -> bool {
-    !wine && value.is_none_or(|v| {
-        let v = v.trim();
-        v != "0" && !v.eq_ignore_ascii_case("off")
-    })
+    !wine
+        && value.is_some_and(|v| ["1", "on", "true", "yes"].iter().any(|on| v.trim().eq_ignore_ascii_case(on)))
 }
 
 fn low_io_priority_enabled() -> bool {
@@ -358,8 +361,9 @@ pub fn log_low_io_priority_summary() {
     );
 }
 
-/// Lower bulk reads relative to the title's synchronous reads. The original
-/// handle keeps its default priority for serial reads and archive recovery.
+/// Lowers bulk reads below the title's synchronous reads, if asked
+/// ([`low_io_priority`]). The original handle keeps its default priority for
+/// serial reads and archive recovery.
 fn hint_bulk_reader(reader: &std::fs::File) -> std::io::Result<()> {
     if !low_io_priority_enabled() {
         return Ok(());
@@ -569,6 +573,61 @@ static FILE_VTABLE: Methods<8> = Methods([
 
 struct StatusArray {
     entries: Box<[AtomicI32]>,
+    /// By entry, a number that grows from one to the next over all arrays:
+    /// odd, given when the entry was enqueued; even, when the title first
+    /// asked for it since and was told it is pending ([`Lanes::asked_for`]).
+    /// Empty without [`ring_fifo`].
+    asked: Box<[AtomicU64]>,
+}
+
+impl StatusArray {
+    fn new(capacity: usize, asked: bool) -> Self {
+        StatusArray {
+            entries: (0..capacity).map(|_| AtomicI32::new(S_OK)).collect(),
+            asked: (0..if asked { capacity } else { 0 }).map(|_| AtomicU64::new(0)).collect(),
+        }
+    }
+
+    /// An even number above every one given before.
+    fn turn() -> u64 {
+        static TURN: AtomicU64 = AtomicU64::new(2);
+        TURN.fetch_add(2, Ordering::Relaxed)
+    }
+
+    /// Entry `index` waits for requests from now on; false past the array.
+    fn enqueued(&self, index: usize) -> bool {
+        let Some(entry) = self.entries.get(index) else {
+            return false;
+        };
+        if let Some(asked) = self.asked.get(index) {
+            asked.store(Self::turn() | 1, Ordering::Release);
+        }
+        entry.store(E_PENDING, Ordering::Release);
+        true
+    }
+
+    fn result(&self, index: usize) -> HRESULT {
+        let Some(entry) = self.entries.get(index) else {
+            return E_INVALIDARG;
+        };
+        // (Read before the entry: what the pending result is of.)
+        let seen = self.asked.get(index).map(|asked| asked.load(Ordering::Acquire));
+        let result = entry.load(Ordering::Acquire);
+        if result == E_PENDING
+            && let Some(seen) = seen
+        {
+            self.note_asked(index, seen);
+        }
+        result
+    }
+
+    /// The title was told entry `index` is pending, its number being `seen`:
+    /// noted once, and not if it was completed and enqueued again meanwhile.
+    fn note_asked(&self, index: usize, seen: u64) {
+        if seen & 1 != 0 {
+            let _ = self.asked[index].compare_exchange(seen, Self::turn(), Ordering::Relaxed, Ordering::Relaxed);
+        }
+    }
 }
 
 type Array = *mut Instance<StatusArray>;
@@ -577,10 +636,7 @@ type Array = *mut Instance<StatusArray>;
 /// failure, or success.
 extern "system" fn status_result(this: Array, index: u32) -> HRESULT {
     // SAFETY: an array we created and the title still holds.
-    let entries = &unsafe { &*this }.state.entries;
-    entries
-        .get(index as usize)
-        .map_or(E_INVALIDARG, |e| e.load(Ordering::Acquire))
+    unsafe { &*this }.state.result(index as usize)
 }
 
 /// The title polls this (entry 0, a `Sleep(1)` loop) and never
@@ -631,6 +687,24 @@ const STAGING: u64 = 32 << 20;
 /// Maximum smaller requests that may bypass a blocked minimum-virtual-time
 /// winner before `Lanes::start` pauses bypasses so in-flight staging drains.
 const MAX_HOL_BYPASS: usize = 4;
+/// The class of the real-time queues: one for each of the 16 places of the
+/// title's streaming ring, which it empties in the order it filled them, and
+/// one for the package reads it waits for.
+const REALTIME: usize = 3;
+/// How many real-time reads in a row go before the oldest one because the
+/// title waits for them ([`Lanes::asked_for`]).
+const MAX_ASKED_FOR: usize = 3;
+
+/// `SUSPECT_DSTORAGE_RING_FIFO=0`: the real-time queues take turns by the
+/// bytes each has started, as every other class. The places of the streaming
+/// ring filled last then finish before the one the title waits for, and none
+/// of them can be used again until it does.
+/// After skuzadev's change in VODKA (e06be48, GPL-3.0-or-later) and
+/// LarpCity's (#3791).
+fn ring_fifo() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    default_on(&ON, "SUSPECT_DSTORAGE_RING_FIFO")
+}
 
 #[derive(Clone, Copy)]
 struct BlockedWinner {
@@ -652,6 +726,10 @@ struct Lanes {
     starved: bool,
     /// Blocked minimum-virtual-time winner and its bypass count for HoL fairness.
     blocked: Option<BlockedWinner>,
+    /// [`ring_fifo`], and the real-time reads that went before the oldest one
+    /// since the last that did not ([`MAX_ASKED_FOR`]).
+    ring_fifo: bool,
+    ahead: usize,
     /// Weighted round robin: each class's virtual time (bytes × cost), and
     /// the time of the last start; within a class, the lane clock of the
     /// last start.
@@ -754,6 +832,8 @@ fn scheduler() -> Option<&'static Scheduler> {
                     staging: effective_staging(STAGING, staging_override(), total_ram_gib()),
                     starved: false,
                     blocked: None,
+                    ring_fifo: ring_fifo(),
+                    ahead: 0,
                     clock: [0; PRIORITY_CLASSES],
                     now: 0,
                     lane_now: [0; PRIORITY_CLASSES],
@@ -775,7 +855,8 @@ fn scheduler() -> Option<&'static Scheduler> {
                     .is_ok()
             })
             .count();
-        tracing::debug!(workers = started, "dstorage: workers");
+        // (Said in a release build too: a comparison in the game needs to know which way a run went.)
+        tracing::info!(workers = started, ring_fifo = ring_fifo(), "dstorage: workers (SUSPECT_DSTORAGE_RING_FIFO)");
         #[cfg(feature = "diagnostics")]
         suspect_gpu::on_report(stats::report);
     });
@@ -909,8 +990,28 @@ fn work(scheduler: &'static Scheduler) {
 }
 
 impl Lanes {
+    /// The real-time lane other than `oldest` that the title waits for, the
+    /// one it first asked for if several: its next read fits and comes before
+    /// the status entry the title was told is pending. (A place of the ring
+    /// behind the one the title waits for is not asked for, so this is a
+    /// package read, which would wait behind the whole ring.)
+    fn asked_for(&self, oldest: u64, fits: impl Fn(u64) -> bool) -> Option<u64> {
+        self.lanes
+            .iter()
+            .filter_map(|(&id, l)| {
+                let (seq, request, ..) = l.reads.front()?;
+                let (until, status) = l.statuses.front()?;
+                let waits = l.class == REALTIME && id != oldest && seq < until && fits(staging_bytes(request));
+                waits.then(|| Some((status.asked()?, id))).flatten()
+            })
+            .min()
+            .map(|(_, id)| id)
+    }
+
     /// Starts the next read of the class with the least virtual time, from
-    /// its lane that has started the fewest bytes, if the staging buffer
+    /// its lane that has started the fewest bytes (of the real-time lanes,
+    /// the one submitted first, or up to [`MAX_ASKED_FOR`] times in a row the
+    /// one the title waits for, [`ring_fifo`]), if the staging buffer
     /// has room for it (or nothing else holds any). If the winning lane's
     /// front request exceeds remaining staging, allows up to `MAX_HOL_BYPASS`
     /// smaller front requests from other lanes to bypass, then pauses bypasses
@@ -932,7 +1033,11 @@ impl Lanes {
         let clock = self.clock;
         let staged = self.staged;
         let staging = self.staging;
-        let key = |l: &Lane, seq: u64| (clock[l.class], l.class, l.clock, seq);
+        let ring_fifo = self.ring_fifo;
+        let key = |l: &Lane, seq: u64| {
+            let started = if ring_fifo && l.class == REALTIME { 0 } else { l.clock };
+            (clock[l.class], l.class, started, seq)
+        };
         let fits = |bytes: u64| staged == 0 || staged.saturating_add(bytes) <= staging;
 
         let (_, winner_id, winner_seq, winner_staging) = self
@@ -945,10 +1050,15 @@ impl Lanes {
             .min_by_key(|&(k, _, _, _)| k)?;
 
         let id = if fits(winner_staging) {
-            if self.blocked.is_some_and(|b| b.seq == winner_seq) {
-                self.blocked = None;
+            // One that had to wait for space goes now, whatever is asked for.
+            let waited = self.blocked.take_if(|b| b.seq == winner_seq).is_some();
+            if ring_fifo && self.lanes.get(&winner_id)?.class == REALTIME {
+                let first = (!waited && self.ahead < MAX_ASKED_FOR).then(|| self.asked_for(winner_id, fits)).flatten();
+                self.ahead = if first.is_some() { self.ahead + 1 } else { 0 };
+                first.unwrap_or(winner_id)
+            } else {
+                winner_id
             }
-            winner_id
         } else {
             // Preserve accumulated bypasses if another blocked leader takes
             // over while `staged > 0` so alternating leaders cannot starve.
@@ -1347,9 +1457,21 @@ impl Drop for Status {
 }
 
 impl Status {
+    fn state(&self) -> &StatusArray {
+        // SAFETY: we hold a reference.
+        &unsafe { &*self.array }.state
+    }
+
     fn entry(&self) -> &AtomicI32 {
-        // SAFETY: we hold a reference; the index was checked when enqueued.
-        &unsafe { &*self.array }.state.entries[self.index as usize]
+        // (The index was checked when enqueued.)
+        &self.state().entries[self.index as usize]
+    }
+
+    /// When the title first asked for it and was told it is pending
+    /// ([`StatusArray::asked`]); none while it has not.
+    fn asked(&self) -> Option<u64> {
+        let asked = self.state().asked.get(self.index as usize)?.load(Ordering::Relaxed);
+        (asked & 1 == 0).then_some(asked)
     }
 }
 
@@ -1367,14 +1489,13 @@ extern "system" fn enqueue_request(this: QueueRef, request: *const RawRequest) {
 
 extern "system" fn enqueue_status(this: QueueRef, array: Array, index: u32) {
     // SAFETY: the title passes an array we created (null tolerated).
-    let Some(entries) = (unsafe { array.as_ref() }).map(|a| &a.state.entries) else {
+    let Some(state) = (unsafe { array.as_ref() }).map(|a| &a.state) else {
         return;
     };
-    let Some(entry) = entries.get(index as usize) else {
+    if !state.enqueued(index as usize) {
         tracing::warn!(index, "dstorage: status entry out of range");
         return;
-    };
-    entry.store(E_PENDING, Ordering::Release);
+    }
     add_ref_instance(array);
     queue(
         this,
@@ -2854,14 +2975,14 @@ mod queue_tests {
     }
 
     #[test]
-    fn bulk_priority_defaults_on_only_on_native_windows() {
-        assert!(low_io_priority(None, false));
-        assert!(low_io_priority(Some("1"), false));
-        for off in ["0", "off", " OFF "] {
-            assert!(!low_io_priority(Some(off), false));
+    fn bulk_priority_is_low_only_when_asked_and_never_under_wine() {
+        for on in ["1", "on", " True ", "YES"] {
+            assert!(low_io_priority(Some(on), false), "{on}");
+            assert!(!low_io_priority(Some(on), true), "{on}");
         }
-        assert!(!low_io_priority(None, true));
-        assert!(!low_io_priority(Some("1"), true));
+        for off in [None, Some(""), Some("0"), Some("off"), Some(" OFF "), Some("false"), Some("no")] {
+            assert!(!low_io_priority(off, false), "{off:?}");
+        }
     }
 
     #[test]
@@ -2873,8 +2994,8 @@ mod queue_tests {
 
     #[test]
     fn native_windows_accepts_the_bulk_priority_hint() {
-        if !low_io_priority_enabled() {
-            return; // Wine or explicit opt-out
+        if on_wine() {
+            return;
         }
         let path = std::env::temp_dir().join(format!("suspect-dstorage-native-{}", std::process::id()));
         std::fs::write(&path, b"abcdef").unwrap();
@@ -3185,6 +3306,8 @@ mod queue_tests {
             staging,
             starved: false,
             blocked: None,
+            ring_fifo: false,
+            ahead: 0,
             clock: [0; PRIORITY_CLASSES],
             now: 0,
             lane_now: [0; PRIORITY_CLASSES],
@@ -3214,6 +3337,190 @@ mod queue_tests {
             .unsubmitted
             .push(Command::Read(QueuedRequest::new(test_req(source_size, 0)), None));
         lanes.submit(id);
+    }
+
+    /// A status entry after what lane `id` has, in an array of its own; the
+    /// one given back stands for the title's hold on the array.
+    fn push_status(lanes: &mut Lanes, id: u64) -> Status {
+        let state = StatusArray::new(1, lanes.ring_fifo);
+        assert!(state.enqueued(0));
+        let array: Array = Instance::create(Object::new("dstorage status array", &STATUS_VTABLE), state).cast();
+        let status = || Status { array, index: 0, submitted: Stamp::now() };
+        let held = status();
+        add_ref_instance(array);
+        lanes.lanes.get_mut(&id).unwrap().unsubmitted.push(Command::Status(status()));
+        lanes.submit(id);
+        held
+    }
+
+    /// Starts and finishes `n` reads; the lanes they were of.
+    fn run(lanes: &mut Lanes, n: usize) -> Vec<u64> {
+        (0..n)
+            .map(|_| {
+                let job = lanes.start().expect("a read to start");
+                lanes.finish(&job, Ok(()));
+                job.lane
+            })
+            .collect()
+    }
+
+    /// Real-time lanes 1 and 2: one read in 1, then `reads` and a status entry
+    /// in 2.
+    fn ring(fifo: bool, reads: usize) -> (Lanes, Status) {
+        let mut lanes = test_lanes(STAGING);
+        lanes.ring_fifo = fifo;
+        for id in [1, 2] {
+            lanes.lanes.insert(id, Lane::new(2, 128));
+        }
+        push_read(&mut lanes, 1, 32);
+        for _ in 0..reads {
+            push_read(&mut lanes, 2, 32);
+        }
+        let status = push_status(&mut lanes, 2);
+        (lanes, status)
+    }
+
+    #[test]
+    fn realtime_reads_start_in_the_order_they_were_submitted() {
+        for (fifo, expected) in [(true, [1, 1, 1, 2]), (false, [2, 1, 1, 1])] {
+            let mut lanes = test_lanes(STAGING);
+            lanes.ring_fifo = fifo;
+            for id in [1, 2] {
+                lanes.lanes.insert(id, Lane::new(2, 8));
+            }
+            for _ in 0..4 {
+                push_read(&mut lanes, 1, 64);
+            }
+            // The ring's next place is filled once the first has started.
+            assert_eq!(run(&mut lanes, 1), [1]);
+            push_read(&mut lanes, 2, 16);
+            assert_eq!(run(&mut lanes, 4), expected, "fifo {fifo}");
+        }
+        // The other classes go on taking turns.
+        let mut lanes = test_lanes(STAGING);
+        lanes.ring_fifo = true;
+        for id in [1, 2] {
+            lanes.lanes.insert(id, Lane::new(1, 8));
+        }
+        for id in [1, 1, 2, 2] {
+            push_read(&mut lanes, id, 64);
+        }
+        assert_eq!(run(&mut lanes, 4), [1, 2, 1, 2]);
+    }
+
+    #[test]
+    fn a_realtime_read_the_title_waits_for_goes_first() {
+        for (fifo, asked, reads, expected) in
+            [(false, true, 1, 1), (true, false, 1, 1), (true, true, 1, 2), (true, true, 40, 2)]
+        {
+            let (mut lanes, status) = ring(fifo, reads);
+            assert_eq!(status.asked(), None);
+            if asked {
+                assert!(!is_complete(status.array, 0));
+            }
+            assert_eq!(run(&mut lanes, 1), [expected], "fifo {fifo}, asked {asked}, {reads} reads");
+        }
+        // Not before a read of another class whose turn it is.
+        for class in 0..REALTIME {
+            let (mut lanes, status) = ring(true, 1);
+            lanes.lanes.get_mut(&1).unwrap().class = class;
+            assert!(!is_complete(status.array, 0));
+            assert_eq!(run(&mut lanes, 1), [1]);
+        }
+        // Of two, the one asked for first. The reads after its status entry
+        // are not waited for.
+        let (mut lanes, status) = ring(true, 2);
+        push_read(&mut lanes, 2, 32);
+        lanes.lanes.insert(3, Lane::new(2, 8));
+        push_read(&mut lanes, 3, 32);
+        let other = push_status(&mut lanes, 3);
+        for status in [&other, &status] {
+            assert_eq!(status_result(status.array, 0), E_PENDING);
+        }
+        assert_eq!(run(&mut lanes, 1), [3]);
+        assert_eq!(status_result(other.array, 0), S_OK);
+        assert_eq!(run(&mut lanes, 2), [2, 2]);
+        assert_eq!(status_result(status.array, 0), S_OK);
+        assert_eq!(run(&mut lanes, 2), [1, 2]);
+    }
+
+    #[test]
+    fn reads_the_title_waits_for_leave_the_oldest_every_fourth_turn() {
+        let (mut lanes, status) = ring(true, 8);
+        assert!(!is_complete(status.array, 0));
+        assert_eq!(run(&mut lanes, 5), [2, 2, 2, 1, 2]);
+        // The turns of other classes between do not count anew.
+        let (mut lanes, status) = ring(true, 8);
+        assert!(!is_complete(status.array, 0));
+        lanes.lanes.insert(3, Lane::new(1, 8));
+        // Each 30 ticks, just under the 32 of a real-time read.
+        for _ in 0..4 {
+            push_read(&mut lanes, 3, 3);
+        }
+        assert_eq!(run(&mut lanes, 8), [3, 2, 3, 2, 3, 2, 3, 1]);
+    }
+
+    #[test]
+    fn a_read_the_title_waits_for_never_changes_who_gets_staging_space() {
+        for (sizes, expected) in [([64, 16, 16], 2), ([16, 16, 64], 1)] {
+            let mut lanes = test_lanes(64);
+            lanes.ring_fifo = true;
+            lanes.staged = 32;
+            for (id, size) in [1, 2, 3].into_iter().zip(sizes) {
+                lanes.lanes.insert(id, Lane::new(2, 8));
+                push_read(&mut lanes, id, size);
+            }
+            let status = push_status(&mut lanes, 3);
+            assert!(!is_complete(status.array, 0));
+            let job = lanes.start().unwrap();
+            assert_eq!((job.lane, lanes.staged, lanes.ahead), (expected, 48, 0));
+            if expected == 2 {
+                // The oldest waited for space: it goes as soon as it fits.
+                assert_eq!(lanes.blocked.map(|b| (b.lane, b.bypasses)), Some((1, 1)));
+                lanes.staged = 0;
+                assert_eq!(run(&mut lanes, 1), [1]);
+                assert!(lanes.blocked.is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn a_status_the_title_waits_for_keeps_its_first_failure() {
+        let (mut lanes, status) = ring(true, 2);
+        push_read(&mut lanes, 2, 32);
+        assert!(!is_complete(status.array, 0));
+        let [a, b] = std::array::from_fn(|_| lanes.start().unwrap());
+        assert_eq!((a.lane, b.lane), (2, 2));
+        // Both run and it is pending still: a read after its entry brings it no nearer.
+        assert_eq!(lanes.start().unwrap().lane, 1);
+        lanes.finish(&b, Err(E_INVALIDARG));
+        assert_eq!(status_result(status.array, 0), E_PENDING);
+        lanes.finish(&a, Err(END_OF_FILE));
+        assert_eq!(status_result(status.array, 0), END_OF_FILE);
+    }
+
+    #[test]
+    fn a_status_is_noted_as_asked_for_once_each_time_it_is_enqueued() {
+        let state = StatusArray::new(1, true);
+        let asked = || state.asked[0].load(Ordering::Relaxed);
+        assert_eq!((state.result(0), state.result(1), asked()), (S_OK, E_INVALIDARG, 0));
+        assert!(!state.enqueued(1) && state.enqueued(0));
+        let first = asked();
+        assert_eq!((state.result(0), first & 1), (E_PENDING, 1));
+        let noted = asked();
+        assert!(noted & 1 == 0 && noted > first);
+        assert_eq!((state.result(0), asked()), (E_PENDING, noted));
+        // A poll that was told of the first one while it was enqueued again.
+        assert!(state.enqueued(0));
+        let second = asked();
+        state.note_asked(0, first);
+        assert_eq!(asked(), second);
+        state.entries[0].store(END_OF_FILE, Ordering::Release);
+        assert_eq!((state.result(0), asked()), (END_OF_FILE, second));
+        // Nothing is kept with the switch off.
+        let off = StatusArray::new(1, false);
+        assert!(off.asked.is_empty() && off.enqueued(0));
+        assert_eq!(off.result(0), E_PENDING);
     }
 
     #[test]

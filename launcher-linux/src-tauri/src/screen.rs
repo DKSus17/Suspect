@@ -174,6 +174,7 @@ mod tests {
         assert_eq!((s.will["auto"], s.will["on"], s.will["off"]), ("wide", "wide", "off"));
         assert_eq!((s.sizes["3440x1440"].as_str(), s.sizes["5120x1440"].as_str(), s.sizes["1920x1200"].as_str()), ("21:9", "32:9", "16:10"));
         assert!(s.sizes.contains_key("2560x1080") && s.sizes.contains_key("3840x1600"), "21:9 sizes offered");
+        assert_eq!(s.sizes["3840x1080"], "32:9");
         let flat = screen(1920, 1080, Some(("2560x1440".into(), true)));
         assert_eq!((flat.aspect.as_str(), flat.wide, flat.will["auto"], flat.will["on"]), ("16:9", false, "off", "wide"));
         let unread = screen(0, 0, None);

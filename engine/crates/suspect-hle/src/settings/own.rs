@@ -251,6 +251,12 @@ mod tests {
         assert_eq!(values.words["crowd_density"], "75%");
         assert_eq!(values.words["traffic_density"], "25%");
         assert_eq!(values.locked, ["crowd_density"]);
+        // The style of DLSS 5 by the number that its variable had before there was an option.
+        let doc = UnifiedDoc::parse("[suspect]\nneural_rendering_style = \"standard\"\n");
+        for (text, style, locked) in [(Some("1"), "natural", true), (Some("c"), "cinematic", true), (Some("warm"), "standard", false), (None, "standard", false)] {
+            let values = read(&doc, |name| text.filter(|_| name == "SUSPECT_DLSS_NR_MODEL").map(str::to_owned));
+            assert_eq!((values.words["neural_rendering_style"], !values.locked.is_empty()), (style, locked), "{text:?}");
+        }
     }
 
     #[test]

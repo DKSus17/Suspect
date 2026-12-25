@@ -1,0 +1,783 @@
+// LARP native-loader prototype. New runtime entry; no archive or save writes.
+#include <windows.h>
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <intrin.h>
+#include <thread>
+
+#ifdef SPOTIFY_VISE
+#define RADIO_IMPORT
+#else
+#define RADIO_IMPORT __declspec(dllimport)
+extern "C" RADIO_IMPORT void scriptRegister(HMODULE, void (*)());
+#endif
+extern "C" {
+RADIO_IMPORT void scriptWait(DWORD);
+RADIO_IMPORT uint32_t getGameVersion();
+RADIO_IMPORT void* getGameBase();
+RADIO_IMPORT BOOL nativeExists(uint64_t);
+RADIO_IMPORT void nativeInit(uint64_t);
+RADIO_IMPORT void nativePush64(uint64_t);
+RADIO_IMPORT uint64_t* nativeCall();
+RADIO_IMPORT void logLine(const char*);
+RADIO_IMPORT void showNotification(const char*);
+}
+
+#include "../spatial-radio/AudioSource.h"
+#include "../spatial-radio/FolderControls.h"
+#include "../spatial-radio/ModuleDirectory.h"
+#include "../spatial-radio/RadioLifetime.h"
+#include "DesktopBridge.h"
+#include "RadioClaim.h"
+#include "../spatial-radio/VehiclePosition.h"
+#include "../spatial-radio/SpatialSettings.h"
+#include "PortableUi.h"
+#include "PersonalRadioInput.h"
+namespace {
+std::atomic<bool> radioStopping{false};
+HANDLE stopEvent = nullptr;
+bool stationInstalled = false;
+constexpr uint32_t xboxBuild = 1794606036;
+constexpr uint32_t spotifyKey = 0x8aa15692; // WKTT
+constexpr uint32_t spotifyIndex = 20;
+uintptr_t replacementStation = 0;
+constexpr uint32_t templateKey = 0xc774fde1;
+constexpr uint32_t templateCategory = 0x10;
+constexpr uint32_t templateTracks = 0;
+constexpr size_t templateSize = 80;
+constexpr uint32_t noStation = 255;
+constexpr uint32_t stockCount = 141;
+constexpr uint32_t stockUnlocked = 22;
+constexpr uint32_t categoryMask = 0x3c;
+
+constexpr uintptr_t managerGlobal = 0xab5cdf8;
+constexpr uintptr_t nativeLock = 0xaad44e0;
+constexpr uintptr_t enterLockCode = 0x4b40;
+constexpr uintptr_t leaveLockCode = 0x4d9dab0;
+constexpr uintptr_t stationAllocator = 0x4f97130;
+constexpr uintptr_t stationConstructor = 0x1984410;
+constexpr uintptr_t stationInitializer = 0x242ecb0;
+constexpr size_t tableOffset = 0x40;
+constexpr size_t tableCountOffset = 0x840;
+constexpr size_t unlockedOffset = 0x964;
+constexpr size_t tableCapacity = (tableCountOffset - tableOffset) / sizeof(uintptr_t);
+static_assert(stockCount + 1 <= tableCapacity);
+constexpr size_t stationMetadataOffset = 0x360;
+constexpr size_t metadataFlagsOffset = 1;
+constexpr size_t metadataKeyOffset = 8;
+constexpr size_t metadataOrderOffset = 12;
+constexpr size_t metadataTrackCountOffset = 0x3c;
+constexpr size_t stationSize = 0x660;
+constexpr uint64_t countNative = 0xAF1FE2180E9DF134ull;
+constexpr uint64_t indexNative = 0x3F95236C1750883Bull;
+constexpr uint64_t nameNative = 0xFB9357464D7135EAull;
+constexpr uint64_t retuningNative = 0xB5DEB19A5EAE58C6ull;
+constexpr uintptr_t localRadioPowerQuery = 0x4c083b0;
+constexpr uint64_t pedNative = 0x6471F11FF69D8A77ull;
+constexpr uint64_t seatedNative = 0x124601077D955A79ull;
+
+template <class T>
+bool read(uintptr_t address, T& result) {
+    SIZE_T got = 0;
+    return address && ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(address),
+                                         &result, sizeof(result), &got) && got == sizeof(result);
+}
+
+template <size_t N>
+bool matches(uintptr_t address, const uint8_t (&wanted)[N]) {
+    uint8_t actual[N]{};
+    return read(address, actual) && std::memcmp(actual, wanted, N) == 0;
+}
+
+#include "MetadataPreview.h"
+#include "NativeMetadata.h"
+
+bool supported(uintptr_t base) {
+    constexpr uint8_t count[]{0x48,0x8b,0x05,0x61,0x4a,0xf5,0x05,0x8b,0x80,0x64,0x09,0,0,0xc3};
+    constexpr uint8_t lookup[]{0x39,0x91,0x40,0x08,0,0,0x76,0x08,0x89,0xd0,0x48,0x8b,0x44,0xc1,0x40,0xc3,0x31,0xc0,0xc3};
+    constexpr uint8_t allocate[]{0xba,0x10,0,0,0,0xe9,0x36,0x50,0xe0,0xff};
+    constexpr uint8_t construct[]{0x41,0x56,0x56,0x57,0x53,0x48,0x83,0xec,0x38,0xc5,0xf8,0x29,0x74,0x24,0x20,0x48,0x89,0xd7,0x48,0x89,0xce,0xe8};
+    constexpr uint8_t initialize[]{0x41,0x57,0x41,0x56,0x41,0x54,0x56,0x57,0x55,0x53,0x48,0x81,0xec,0x80,0,0,0,0xc5,0xf9,0x7f,0x7c,0x24,0x70,0xc5};
+    constexpr uint8_t append[]{0x48,0x63,0x87,0x40,0x08,0,0,0x8d,0x48,0x01,0x89,0x8f,0x40,0x08,0,0,0x4c,0x89,0x64,0xc7,0x40};
+    constexpr uint8_t enter[]{0x41,0x57,0x41,0x56,0x56,0x57,0x55,0x53,0x48,0x83,0xec,0x28,0x8b,0x69,0x1c,0x48};
+    constexpr uint8_t leave[]{0x48,0x8b,0x01,0xff,0x49,0x10,0x75,0x2a,0x49,0xb8,0,0,0,0,0xff,0xff};
+    return base && getGameVersion() == xboxBuild &&
+        matches(base + 0x4c08390, count) && matches(base + 0x5335960, lookup) &&
+        matches(base + stationAllocator, allocate) && matches(base + stationConstructor, construct) &&
+        matches(base + stationInitializer, initialize) && matches(base + 0x19843c9, append) &&
+        matches(base + enterLockCode, enter) && matches(base + leaveLockCode, leave) &&
+        nativeExists(countNative) && nativeExists(indexNative) && nativeExists(nameNative) &&
+        nativeExists(retuningNative) && nativeExists(pedNative) && nativeExists(seatedNative);
+}
+
+#include "PauseSignal.h"
+
+uint32_t call(uint64_t id) {
+    nativeInit(id);
+    return static_cast<uint32_t>(nativeCall()[0]);
+}
+
+uint32_t selectedName(uint32_t index) {
+    nativeInit(nameNative);
+    nativePush64(index);
+    return static_cast<uint32_t>(nativeCall()[0]);
+}
+
+using LockRoutine = void (*)(void*);
+using Allocate = void* (*)(size_t);
+using Construct = void* (*)(void*, const void*);
+using Initialize = void (*)(void*);
+
+class RadioLock {
+public:
+    explicit RadioLock(uintptr_t base)
+        : release(reinterpret_cast<LockRoutine>(base + leaveLockCode)),
+          object(reinterpret_cast<void*>(base + nativeLock)) {
+        reinterpret_cast<LockRoutine>(base + enterLockCode)(object);
+    }
+    ~RadioLock() { release(object); }
+    RadioLock(const RadioLock&) = delete;
+    RadioLock& operator=(const RadioLock&) = delete;
+private:
+    LockRoutine release;
+    void* object;
+};
+
+bool localRadioPowerSupported(uintptr_t base) {
+    constexpr uint8_t query[]{0x48,0x83,0xec,0x28,0x48,0x8b,0x05,0x3d,0x4a,0xf5,0x05};
+    constexpr uint8_t power[]{0x48,0x85,0xc0,0x74,0x08,0x8a,0x80,0xd7,0x03,0,0};
+    return matches(base + localRadioPowerQuery, query) && matches(base + 0x4c083cd, power);
+}
+
+bool localRadioOff(uintptr_t base) {
+    RadioLock guard(base); // AUDIO::_GET_LOCAL_PLAYER_RADIO_IS_ON uses the same lock and query.
+    return reinterpret_cast<uint8_t (*)()>(base + localRadioPowerQuery)() == 0;
+}
+
+struct MetadataHeader {
+    uint32_t flags;
+    uint32_t key;
+    uint32_t order;
+};
+
+bool readHeader(uintptr_t station, uintptr_t& address, MetadataHeader& out) {
+    uint8_t classId = 0;
+    return read(station + stationMetadataOffset, address) && address &&
+        read(address, classId) && classId == 0x10 &&
+        read(address + metadataFlagsOffset, out.flags) &&
+        read(address + metadataKeyOffset, out.key) &&
+        read(address + metadataOrderOffset, out.order);
+}
+
+template <class T>
+void store(void* address, size_t offset, const T& value) {
+    std::memcpy(static_cast<uint8_t*>(address) + offset, &value, sizeof(value));
+}
+
+bool replaceWktt(uintptr_t base, uintptr_t manager) {
+    RadioLock guard(base);
+    uintptr_t currentManager = 0;
+    uint32_t total = 0, unlocked = 0;
+    std::array<uintptr_t, stockCount> stations{};
+    if (!read(base + managerGlobal, currentManager) || currentManager != manager) {
+        logLine("[RadioTrial] Radio manager changed while entering the native lock.");
+        return false;
+    }
+    if (!read(manager + tableCountOffset, total) || total != stockCount ||
+        !read(manager + unlockedOffset, unlocked) || unlocked != stockUnlocked) {
+        logLine("[RadioTrial] Station counts changed while entering the native lock.");
+        return false;
+    }
+    if (!read(manager + tableOffset, stations)) {
+        logLine("[RadioTrial] Could not read the active station pointers.");
+        return false;
+    }
+
+    std::array<uint8_t, templateSize> descriptor{};
+    uintptr_t templateAddress = 0;
+    uint32_t order = 0;
+    for (uint32_t i = 0; i < total; ++i) {
+        uintptr_t data = 0;
+        MetadataHeader header{};
+        if (!stations[i] || !readHeader(stations[i], data, header) || (header.key == spotifyKey) != (i == spotifyIndex) ||
+            (i < unlocked && (header.flags & categoryMask) != 0)) {
+            char detail[160]{};
+            std::snprintf(detail, sizeof(detail),
+                "[RadioTrial] Registry identity/category check failed: index=%u key=%08x flags=%08x.",
+                i, header.key, header.flags);
+            logLine(detail);
+            return false;
+        }
+        if (i == spotifyIndex) order = header.order;
+        if (header.key == templateKey && (header.flags & categoryMask) == templateCategory) {
+            uint32_t tracks = UINT32_MAX;
+            if (read(data + metadataTrackCountOffset, tracks) && tracks == templateTracks &&
+                read(data, descriptor)) {
+                templateAddress = data;
+            }
+        }
+    }
+    if (!templateAddress || order != 22000) return false;
+
+    // Keep our descriptor alive until process exit, including after script reload.
+    void* metadata = VirtualAlloc(nullptr, descriptor.size(), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (!metadata) return false;
+    std::memcpy(metadata, descriptor.data(), descriptor.size());
+    uint32_t flags = 0;
+    std::memcpy(&flags, descriptor.data() + metadataFlagsOffset, sizeof(flags));
+    flags &= ~categoryMask; // use the same broadcast category as the 22 originals
+    store(metadata, metadataFlagsOffset, flags);
+    store(metadata, metadataKeyOffset, spotifyKey);
+    store(metadata, metadataOrderOffset, order);
+
+    void* station = reinterpret_cast<Allocate>(base + stationAllocator)(stationSize);
+    if (!station) {
+        VirtualFree(metadata, 0, MEM_RELEASE);
+        return false;
+    }
+    reinterpret_cast<Construct>(base + stationConstructor)(station, metadata);
+    reinterpret_cast<Initialize>(base + stationInitializer)(station);
+
+    auto* table = reinterpret_cast<uintptr_t*>(manager + tableOffset);
+    replacementStation = reinterpret_cast<uintptr_t>(station);
+    table[spotifyIndex] = replacementStation;
+    return true;
+}
+
+[[maybe_unused]] bool isSeated() {
+    nativeInit(pedNative);
+    const auto* cells = nativeCall();
+    const auto first = cells[0], second = cells[1];
+    if (!first && !second) return false;
+    nativeInit(seatedNative);
+    nativePush64(first);
+    nativePush64(second);
+    return (nativeCall()[0] & 0xff) != 0;
+}
+
+constexpr uintptr_t resolveRadioEntity = 0x350170;
+constexpr uintptr_t resolveEntityReceiver = 0x1be5130;
+constexpr uintptr_t vehicleRadioCanPlay = 0x51235f0;
+constexpr uintptr_t vehicleEngineAudioBit = 0x260400;
+
+struct EntryRadioSample {
+    int engineAudio = -1;
+    int receiverEnabled = -1;
+    int powerRequest = -1;
+    int stockCanPlay = -1;
+    uint32_t stationKey = 0;
+    bool spotifyReceiver = false;
+    bool receiverAllowed = false;
+};
+
+bool receiverSupported(uintptr_t base) {
+    constexpr uint8_t entity[]{0x56,0x48,0x83,0xec,0x20,0xe8,0x56,0x71,0x0e,0x00};
+    constexpr uint8_t receiver[]{0x0f,0xb6,0x41,0x30,0x49,0x89,0xc8,0x83,0xf8,0x02,0x75,0x08};
+    constexpr uint8_t enabled[]{0x8a,0x80,0xd7,0x03,0,0};
+    constexpr uint8_t station[]{0x48,0x8b,0x80,0xc0,0x01,0,0,0x48,0x85,0xc0};
+    return matches(base + resolveRadioEntity, entity) && matches(base + resolveEntityReceiver, receiver) &&
+           matches(base + 0x4c083d2, enabled) && matches(base + 0x4c087fe, station);
+}
+
+bool vehicleRadioPowerSupported(uintptr_t base) {
+    constexpr uint8_t stockCall[]{0xe8,0x6b,0xe0,0x0c,0x05,0x84,0xc0,0x74,0x38};
+    constexpr uint8_t predicate[]{0x56,0x57,0x48,0x83,0xec,0x28,0x48,0x85,0xc9,0x74,0x3f};
+    constexpr uint8_t powerPath[]{0x8b,0x80,0x00,0x02,0x00,0x00,0x85,0xc0,0x0f,0x45,0xf8};
+    return matches(base + 0x55580, stockCall) && matches(base + vehicleRadioCanPlay, predicate) &&
+           matches(base + 0x5123651, powerPath);
+}
+
+bool spotifyReceiverOn(uintptr_t base, const vehicle_position::Entity& handle, bool& off,
+                       bool seated, bool canCheckVehiclePower, bool canReadEngineAudio,
+                       bool& powerSuppressed, EntryRadioSample& sample) {
+    // These are the same read-only lookups used by the title's per-entity radio query.
+    RadioLock guard(base);
+    uintptr_t manager = 0;
+    if (!read(base + managerGlobal, manager) || !manager) return false;
+    using ResolveEntity = uintptr_t (*)(const vehicle_position::Entity*);
+    using ResolveReceiver = uintptr_t (*)(uintptr_t);
+    const auto entity = reinterpret_cast<ResolveEntity>(base + resolveRadioEntity)(&handle);
+    if (!entity) return false;
+    using Query = uint8_t (*)(uintptr_t);
+    if (seated && canReadEngineAudio) {
+        sample.engineAudio = reinterpret_cast<Query>(base + vehicleEngineAudioBit)(entity) != 0;
+    }
+    if (seated && canCheckVehiclePower) {
+        sample.stockCanPlay = reinterpret_cast<Query>(base + vehicleRadioCanPlay)(entity) != 0;
+    }
+    const auto receiver = reinterpret_cast<ResolveReceiver>(base + resolveEntityReceiver)(entity);
+    uint8_t enabled = 0;
+    if (!receiver || !read(receiver + 0x3d7, enabled)) return false;
+    sample.receiverEnabled = enabled;
+    uint32_t powerRequest = 0;
+    if (seated && read(receiver + 0x200, powerRequest) && powerRequest <= 2) {
+        sample.powerRequest = static_cast<int>(powerRequest);
+    }
+    off = enabled != 1;
+    uintptr_t station = 0, descriptor = 0;
+    uint32_t key = 0;
+    const bool hasStation = read(receiver + 0x1c0, station) && station &&
+        read(station + stationMetadataOffset, descriptor) && descriptor &&
+        read(descriptor + metadataKeyOffset, key);
+    if (hasStation) sample.stationKey = key;
+    sample.spotifyReceiver = hasStation && station == replacementStation && key == spotifyKey;
+    if (off || !sample.spotifyReceiver) return false;
+    if (seated) {
+        // The station and enabled flag can be retained while the stock
+        // receiver is unable to emit. Require a definite positive sample.
+        powerSuppressed = sample.stockCanPlay != 1;
+    } else if (canCheckVehiclePower) {
+        powerSuppressed = !reinterpret_cast<Query>(base + vehicleRadioCanPlay)(entity);
+    }
+    sample.receiverAllowed = !powerSuppressed;
+    return sample.receiverAllowed;
+}
+
+SpatialBridge* startSpatial() {
+    const auto pid = std::to_wstring(GetCurrentProcessId());
+    const auto name = L"Local\\LarpSpotifySpatial-" + pid;
+    HANDLE mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0,
+                                        sizeof(SpatialBridge), name.c_str());
+    if (!mapping) return nullptr;
+    if (GetLastError() == ERROR_ALREADY_EXISTS) { CloseHandle(mapping); return nullptr; }
+    auto* bridge = static_cast<SpatialBridge*>(MapViewOfFile(mapping, FILE_MAP_WRITE, 0, 0, sizeof(SpatialBridge)));
+    wchar_t modulePath[MAX_PATH]{};
+    const auto length = GetModuleFileNameW(radioModule, modulePath, MAX_PATH);
+    if (bridge && length && length < MAX_PATH) {
+        const std::wstring full(modulePath, length);
+        const auto slash = full.find_last_of(L"\\/");
+        if (slash != std::wstring::npos) {
+            const auto executable = full.substr(0, slash) + L"\\SpotifySpatialAudio.exe";
+            auto command = L"\"" + executable + L"\" " + pid;
+            STARTUPINFOW startup{sizeof(STARTUPINFOW)};
+            PROCESS_INFORMATION process{};
+            if (CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+                               nullptr, nullptr, &startup, &process)) {
+                CloseHandle(process.hThread);
+                CloseHandle(process.hProcess);
+                return bridge;
+            }
+        }
+    }
+    if (bridge) UnmapViewOfFile(bridge);
+    CloseHandle(mapping);
+    return nullptr;
+}
+
+void trial() {
+    const auto base = reinterpret_cast<uintptr_t>(getGameBase());
+    auto* spatial = startSpatial();
+    if (!spatial) {
+        logLine("[RadioSpatial] Could not launch spatial audio helper.");
+        return;
+    }
+    vehicle_position::Emitter emitter;
+    constexpr uint8_t cameraFrameSignature[]{
+        0xc5,0xf9,0x6f,0x15,0xd8,0x11,0xe2,0x04,0xc5,0xfc,0x10,0x05,0xb0,0x11,0xe2,0x04,
+        0xc5,0xfc,0x10,0x1d,0x98,0x11,0xe2,0x04
+    };
+    const bool hasCameraFrame = matches(base + vehicle_position::cameraFrameCode, cameraFrameSignature);
+    if (!hasCameraFrame) logLine("[RadioSpatial] Camera transform unavailable. Exterior pan is centered.");
+    const auto readCamera = [base, hasCameraFrame] {
+        vehicle_position::CameraFrame frame{};
+        if (hasCameraFrame) {
+            // Match the game's camera native, which holds this lock around the accessor.
+            RadioLock guard(base);
+            using GetFrame = void (*)(vehicle_position::CameraFrame*);
+            reinterpret_cast<GetFrame>(base + vehicle_position::cameraFrameCode)(&frame);
+        }
+        return frame;
+    };
+    bool lastReceiverOff = false;
+    bool lastPowerSuppressed = false;
+    const bool canCheckVehiclePower = vehicleRadioPowerSupported(base);
+    constexpr uint8_t engineBitSignature[]{
+        0x8a,0x40,0x10,0x24,0x04,0xc0,0xe8,0x02
+    };
+    const bool canReadEngineAudio = matches(base + 0x260419, engineBitSignature);
+    if (!canCheckVehiclePower) logLine("[RadioSpatial] Vehicle radio power predicate unavailable.");
+    const float radioRange = spotify_radio::SpatialSettings::load(radioModule).range;
+    constexpr uint64_t dialogueNative = 0x0FE6A1905D353621ull;
+    constexpr uint64_t cinematicNative = 0xCE552407408387F8ull;
+    const bool canReadDialogue = nativeExists(dialogueNative) != FALSE;
+    const bool canReadCinematic = nativeExists(cinematicNative) != FALSE;
+    logLine(canReadDialogue && canReadCinematic ? "[RadioSpatial] Dialogue and cinematic signals available."
+                                               : "[RadioSpatial] A dialogue or cinematic signal is unavailable.");
+
+    logLine("[RadioTrial] Armed. Waiting for the original registry and no active station.");
+    while (!radioStopping.load()) {
+        uintptr_t manager = 0;
+        uint32_t total = 0;
+        if (read(base + managerGlobal, manager) && manager &&
+            read(manager + tableCountOffset, total) && total == stockCount &&
+            call(countNative) == stockUnlocked && call(indexNative) == noStation) {
+            if (selectedName(spotifyIndex) != spotifyKey || !replaceWktt(base, manager)) {
+                logLine("[RadioTrial] Registration refused; no entry published.");
+                return;
+            }
+            stationInstalled = true;
+            break;
+        }
+        scriptWait(250);
+    }
+
+    if (radioStopping.load()) return;
+    char message[128]{};
+    std::snprintf(message, sizeof(message), "[RadioTrial] Replaced WKTT at runtime (0x%08x), index %u, native unlocked=%u.",
+                  spotifyKey, spotifyIndex, call(countNative));
+    logLine(message);
+    const auto settingsFile = moduleDirectory(radioModule) + L"SpotifyRadio.ini";
+    const auto sourceMode = AudioSource::load(settingsFile.c_str()).mode;
+    metadata_preview::setStationSource(sourceMode);
+    wchar_t metadataBackend[48]{};
+    GetPrivateProfileStringW(L"Compatibility", L"MetadataBackend", L"LayoutRefresh",
+        metadataBackend, static_cast<DWORD>(std::size(metadataBackend)), settingsFile.c_str());
+    const bool useNativeMetadata = _wcsicmp(metadataBackend, L"NativeQuery") == 0;
+    if (!useNativeMetadata && _wcsicmp(metadataBackend, L"LayoutRefresh") != 0) {
+        logLine("[SpotifyMetadata] Unknown MetadataBackend value; using LayoutRefresh.");
+    }
+    const bool metadataStaticAbiValid = !useNativeMetadata || metadata_native::validateStaticAbi(base);
+    if (useNativeMetadata && !metadataStaticAbiValid) {
+        logLine("[SpotifyMetadataNative] Static executable signature/ABI check failed; metadata hooks will not be installed.");
+    }
+    metadata_preview::setNativeBackend(useNativeMetadata);
+    bool selectorUiAvailable = false;
+    bool nativeBackendActive = false;
+    if (!metadata_preview::install(base)) {
+        logLine("[SpotifyMetadataPreview] Native UI verification failed.");
+    } else if (useNativeMetadata) {
+        if (metadataStaticAbiValid && metadata_native::start(base)) {
+            nativeBackendActive = true;
+            logLine("[SpotifyMetadataNative] Waiting for a runtime-validated text object before enabling title/artist queries.");
+        } else {
+            metadata_preview::setNativeBackend(false);
+            selectorUiAvailable = metadata_preview::installUiPass(base);
+            logLine(selectorUiAvailable
+                ? "[SpotifyMetadataNative] Native setup was unavailable; LayoutRefresh fallback enabled."
+                : "[SpotifyMetadataNative] Native setup and LayoutRefresh fallback are unavailable.");
+        }
+    } else if (!(selectorUiAvailable = metadata_preview::installUiPass(base))) {
+        logLine("[SpotifyMetadataPreview] Live refresh unavailable on this executable.");
+    }
+    auto* bridge = startDesktop();
+    metadata_preview::desktop.store(bridge, std::memory_order_release);
+    if (!bridge) logLine("[RadioTrial] Spotify desktop audio is unavailable.");
+    const auto notifications = NotificationSettings::load();
+    const bool entryDiagnostics = GetPrivateProfileIntW(L"Diagnostics", L"RadioEntry", 0, settingsFile.c_str()) == 1;
+    const bool controlsEnabled = GetPrivateProfileIntW(L"Controls", L"Enabled", 1, settingsFile.c_str()) == 1;
+    const bool personalEnabled = GetPrivateProfileIntW(L"PersonalRadio", L"Enabled", 1, settingsFile.c_str()) == 1;
+    const bool canReadLocalRadioPower = personalEnabled && localRadioPowerSupported(base);
+    const bool canReadRadioSelector = controlsEnabled && pause_signal::selectorSupported(base);
+    if (controlsEnabled && !canReadRadioSelector) logLine("[RadioTrial] Native radio selector unavailable; direct track controls disabled.");
+    folder_radio::ControlInput trackControls(settingsFile);
+    const DWORD pid = GetCurrentProcessId();
+    const auto pidText = std::to_wstring(pid);
+    const bool folderSource = sourceMode == AudioSource::Mode::Folder;
+    const auto folderMapping = L"Local\\LarpRadioFolder-" + pidText;
+    const auto transportName = L"Local\\SpotifyRadio-Transport-" + pidText;
+    const HANDLE trackReady = canReadRadioSelector && !folderSource
+        ? CreateEventW(nullptr, FALSE, FALSE, transportName.c_str()) : nullptr;
+    constexpr uint64_t onFootNative = 0x4C80A64DFE011982ull;
+    const bool hasOnFoot = personalEnabled && nativeExists(onFootNative);
+    if (personalEnabled) logLine(hasOnFoot
+        ? "[SpotifyPersonal] Native on-foot tuning enabled."
+        : "[SpotifyPersonal] On-foot native unavailable. Manual device shortcuts only.");
+    spotify_radio::PersonalRadio personal;
+    spotify_radio::ReceiverTransport receiverTransport;
+    personal_radio_input::Input personalInput;
+    auto previousDevice = spotify_radio::FootMode::Off;
+    auto previousIntent = spotify_radio::DeviceTransport::Idle;
+    unsigned previousPortableVolume = 100;
+    uint32_t deviceSerial = 0;
+    if ((bridge || spatial) && pause_signal::supported(base)) {
+        try {
+            std::thread(pause_signal::run, base, bridge, stopEvent, spatial).detach();
+        } catch (...) {
+            logLine("[RadioTrial] Could not start pause synchronization.");
+        }
+    }
+    LONG displayedSequence = 0;
+    bool wasSelected = false;
+    bool wasSeated = false;
+    uint32_t lastStationIndex = noStation;
+    std::array<int64_t, 11> previousEntryState{};
+    LONG observedBridgeSequence = 0;
+    ULONGLONG observedSelectorLabelAt = 0;
+    ULONGLONG nativeFallbackDeadline = 0;
+    while (!radioStopping.load()) {
+        ULONGLONG now = GetTickCount64();
+        if (nativeBackendActive && metadataStaticAbiValid) {
+            metadata_native::tick();
+            selectorUiAvailable = metadata_native::ready();
+        }
+        const uint32_t index = call(indexNative);
+        const bool selected = index == spotifyIndex && selectedName(index) == spotifyKey;
+        if (nativeBackendActive && bridge) {
+            if (selected && !wasSelected) nativeFallbackDeadline = now + 400;
+            const LONG sequence = InterlockedCompareExchange(const_cast<volatile LONG*>(&bridge->sequence), 0, 0);
+            if (sequence && !(sequence & 1) && sequence != observedBridgeSequence) {
+                observedBridgeSequence = sequence;
+                if (selected) nativeFallbackDeadline = now + 400;
+            }
+            const auto selectorLabelAt = metadata_preview::selectorLabelAt.load(std::memory_order_acquire);
+            if (selectorLabelAt != observedSelectorLabelAt) {
+                observedSelectorLabelAt = selectorLabelAt;
+                if (selected && selectorLabelAt) nativeFallbackDeadline = now + 400;
+            }
+            if (metadata_native::pairResolvedFor(sequence)) {
+                nativeFallbackDeadline = 0;
+            } else if (selected && nativeFallbackDeadline && now >= nativeFallbackDeadline) {
+                metadata_native::disableOverride();
+                metadata_preview::setNativeBackend(false);
+                selectorUiAvailable = metadata_preview::installUiPass(base);
+                nativeBackendActive = false;
+                nativeFallbackDeadline = 0;
+                logLine(selectorUiAvailable
+                    ? "[SpotifyMetadataNative] Current title/artist labels were not resolved; native substitution disabled and LayoutRefresh fallback enabled."
+                    : "[SpotifyMetadataNative] Current title/artist labels were not resolved and LayoutRefresh could not be installed.");
+            }
+        }
+        const bool seated = isSeated();
+        bool receiverOff = false;
+        bool powerSuppressed = false;
+        vehicle_position::Entity nativeTarget{};
+        EntryRadioSample sample;
+        const bool retuning = (call(retuningNative) & 0xff) != 0;
+        auto gain = emitter.update(seated, selected, retuning, radioRange, receiverOff,
+            [&](const auto& vehicle, bool& off) {
+                const bool isSpotifyReceiver = spotifyReceiverOn(base, vehicle, off, seated,
+                    canCheckVehiclePower, canReadEngineAudio, powerSuppressed, sample);
+                if (isSpotifyReceiver && selected) nativeTarget = vehicle;
+                return isSpotifyReceiver;
+            }, readCamera);
+        if (nativeBackendActive && metadataStaticAbiValid)
+            metadata_native::setTargetEntity(nativeTarget.a, nativeTarget.b);
+
+        const bool paused = spatialPaused(*spatial);
+        const bool vehicleAudio = gain.left > 0 || gain.right > 0;
+        using spotify_radio::FootMode;
+        auto device = FootMode::Off;
+        bool headgearMuted = false;
+        if (personalEnabled) {
+            vehicle_position::Entity ped{};
+            if (!seated) ped = vehicle_position::call<vehicle_position::Entity>(vehicle_position::player);
+            const bool onFoot = ped && hasOnFoot && (vehicle_position::call<uint32_t>(onFootNative, ped.a, ped.b) & 0xff);
+            if (!paused) portable_ui::setEnabled(onFoot);
+            spotify_radio::PersonalRadioInput input{};
+            input.now = GetTickCount64();
+            input.eligible = ped && (onFoot || !hasOnFoot);
+            input.nativeOnFoot = onFoot;
+            input.tunerIdle = index == noStation;
+            input.selected = selected;
+            input.otherStation = index < stockCount && !selected;
+            input.retuning = retuning;
+            input.headgearReceiverOff = canReadLocalRadioPower && onFoot && !paused && !retuning &&
+                input.tunerIdle && personal.current() == FootMode::Headgear && localRadioOff(base);
+            input.paused = paused;
+            input.hints = portable_ui::current();
+            input.shortcut = personalInput.shortcut(input.eligible && !paused && controlsEnabled);
+            if (controlsEnabled && !paused && personal.pollPowerButton(input))
+                input.powerButton = personalInput.powerButton(input.now);
+            const bool place = personal.step(input);
+            device = personal.current();
+            headgearMuted = personal.headgearMuted(input);
+            if (headgearMuted) {
+                gain = {};
+            } else if (device == FootMode::Headgear) {
+                gain = {1, 1};
+            } else if (device == FootMode::Portable && ped) {
+                const auto here = vehicle_position::call<vehicle_position::Vector>(vehicle_position::coords, ped.a, ped.b, 1ull).xyz();
+                if (place) personal.place(here);
+                const auto camera = readCamera();
+                gain = personal.gain(here, camera.position.xyz(), camera.right.xyz(), radioRange);
+            }
+            if (device != FootMode::Off) {
+                receiverOff = false; // The last vehicle cannot mute a personal device.
+                powerSuppressed = false;
+            }
+            const auto portableVolume = personal.portableVolume();
+            if (device != previousDevice || portableVolume != previousPortableVolume) {
+                char line[176]{};
+                const char* name = device == FootMode::Headgear ? "headgear" : device == FootMode::Portable ? "portable" : "off";
+                std::snprintf(line, sizeof(line), "[SpotifyPersonal] device=%s level=%u nativeOnFoot=%d station=%u prompt=%u.",
+                    name, portableVolume, onFoot, static_cast<unsigned>(input.hints.station),
+                    static_cast<unsigned>(input.hints.prompt));
+                logLine(line);
+                previousDevice = device;
+                previousPortableVolume = portableVolume;
+            }
+        }
+        if (!paused) {
+            const bool vehicleListening = !headgearMuted &&
+                (vehicleAudio || (seated && selected && sample.spotifyReceiver && !receiverOff));
+            const bool switchedOff = seated && receiverOff && (selected || sample.spotifyReceiver || index == noStation);
+            const bool otherStation = index < stockCount && !selected;
+            const bool stationChanging = retuning || otherStation;
+            // During an inconclusive headset tuner sample retain the receiver,
+            // but keep its game audio muted until our station is confirmed.
+            const bool personalListening = device != FootMode::Off && (!headgearMuted || !stationChanging);
+            receiverTransport.step(vehicleListening || personalListening,
+                !stationChanging && (switchedOff || personal.poweredOff()), GetTickCount64());
+        }
+        if (powerSuppressed && !lastPowerSuppressed) {
+            logLine(seated ? "[RadioSpatial] Stock vehicle radio predicate blocked cabin playback."
+                           : "[RadioSpatial] Stock vehicle radio predicate blocked exterior playback.");
+        }
+        lastPowerSuppressed = powerSuppressed;
+        metadata_preview::receiverOff.store(receiverOff, std::memory_order_relaxed);
+        if (receiverOff != lastReceiverOff) {
+            logLine(receiverOff ? "[RadioSpatial] Native receiver off; Spotify output muted."
+                                : "[RadioSpatial] Native receiver mute cleared.");
+            lastReceiverOff = receiverOff;
+        }
+        const bool audible = gain.left > 0 || gain.right > 0;
+        if (entryDiagnostics && seated) {
+            const std::array<int64_t, 11> state{sample.engineAudio, sample.receiverEnabled,
+                sample.powerRequest, sample.stockCanPlay, sample.stationKey, index, selected,
+                sample.spotifyReceiver, sample.receiverAllowed, retuning, audible};
+            if (!wasSeated || state != previousEntryState) {
+                char entryLog[480]{};
+                std::snprintf(entryLog, sizeof(entryLog),
+                    "[RadioEntryDiag] %s lastIndex=%u engineAudio=%d receiverEnabled=%d powerRequest=%d "
+                    "stockCanPlay=%d receiverKey=%08x nativeIndex=%u selected=%d spotifyReceiver=%d allowed=%d "
+                    "retuning=%d spatial=%d bridgeActive=%d Emitter::update=%s",
+                    wasSeated ? "state" : "entry", lastStationIndex, sample.engineAudio, sample.receiverEnabled,
+                    sample.powerRequest, sample.stockCanPlay, sample.stationKey, index, selected,
+                    sample.spotifyReceiver, sample.receiverAllowed, retuning, audible, bridge && audible,
+                    audible ? "cabin_gain_1: receiverAllowed+selected+notRetuning" : "silent");
+                logLine(entryLog);
+                previousEntryState = state;
+            }
+        }
+        if (index != noStation) lastStationIndex = index;
+        wasSeated = seated;
+        const bool dialogue = audible && canReadDialogue &&
+            (vehicle_position::call<uint32_t>(dialogueNative, 0ull) & 0xff) != 0;
+        const bool cinematic = audible && canReadCinematic && (call(cinematicNative) & 0xff) != 0;
+        const bool gameplay = bridge && InterlockedCompareExchange(&bridge->pauseStatus, 0, 0) == 1;
+        const bool personalActive = device != FootMode::Off && !headgearMuted;
+        const bool listening = selected || personalActive;
+        const bool watchSelector = controlsEnabled && ((seated && selected) || personalActive) && !receiverOff && bridge &&
+            gameplay && selectorUiAvailable;
+        metadata_preview::watchSelector.store(watchSelector, std::memory_order_relaxed);
+        if (!watchSelector) metadata_preview::selectorLayoutAt.store(0, std::memory_order_relaxed);
+        const bool trackContext = canReadRadioSelector && selected && gameplay && bridge;
+        const auto ownSelectorOpen = [&] {
+            return trackContext && metadata_preview::selectorOwnLabel.load(std::memory_order_relaxed) &&
+                !spatialPaused(*spatial) && pause_signal::selectorOpen(base);
+        };
+        const bool selector = ownSelectorOpen();
+        publishSpatial(*spatial, gain, seated || device == FootMode::Headgear, dialogue, cinematic,
+            receiverOff || headgearMuted, listening, selector);
+        if (bridge) {
+            metadata_preview::diagnosticSelected.store(listening, std::memory_order_relaxed);
+            metadata_preview::queueTrackChange(*bridge, ((selected && seated) || personalActive) && !receiverOff);
+            const bool active = gain.left > 0 || gain.right > 0;
+            InterlockedExchange(&bridge->active, active ? 1 : 0);
+            InterlockedExchange(&bridge->selected, listening ? 1 : 0);
+            InterlockedExchange64(&bridge->tick, static_cast<LONG64>(GetTickCount64()));
+            const auto intent = receiverTransport.current();
+            if (intent != previousIntent) {
+                const auto command = spotify_radio::deviceTransportWord(++deviceSerial, intent);
+                InterlockedExchange(&bridge->deviceTransport, static_cast<LONG>(command));
+                previousIntent = intent;
+            }
+            if (notifications.multimedia && listening && InterlockedExchange(&bridge->mediaNotice, 0))
+                showNotification("Spotify Radio: media session unavailable.");
+            if (notifications.track && listening && active) showNowPlaying(*bridge, displayedSequence);
+            if (!listening) displayedSequence = 0;
+        }
+        if (selected && !wasSelected) {
+            logLine("[RadioTrial] Confirmed selection: spotify_radio.");
+            if (notifications.station) showNotification("Spotify Radio");
+        } else if (!selected && wasSelected) {
+            logLine("[RadioTrial] Left spotify_radio.");
+        }
+        wasSelected = selected;
+        // Sample direct input on the game thread. The remaining work keeps its 50 ms cadence.
+        const auto nextUpdate = GetTickCount64() + 50;
+        do {
+            const bool open = ownSelectorOpen();
+            const auto pressed = trackControls.pollTrack(pid, open);
+            if (pressed && call(indexNative) == spotifyIndex && selectedName(spotifyIndex) == spotifyKey && ownSelectorOpen()) {
+                if (folderSource) {
+                    const HANDLE mapping = OpenFileMappingW(FILE_MAP_WRITE, FALSE, folderMapping.c_str());
+                    if (mapping) {
+                        auto* folder = static_cast<folder_radio::Bridge*>(MapViewOfFile(mapping, FILE_MAP_WRITE, 0, 0,
+                            sizeof(folder_radio::Bridge)));
+                        if (folder) {
+                            if (folder->magic == folder_radio::kMagic) {
+                                const LONG command = ((pressed & 2) ? folder_radio::kNext : 0) |
+                                    ((pressed & 4) ? folder_radio::kPrev : 0);
+                                InterlockedOr(&folder->cmd, command);
+                            }
+                            UnmapViewOfFile(folder);
+                        }
+                        CloseHandle(mapping);
+                    }
+                } else {
+                    folder_radio::publishDesktopCommand(bridge->commands, pressed);
+                    if (trackReady) SetEvent(trackReady);
+                }
+            }
+            const auto sampledAt = GetTickCount64();
+            if (sampledAt >= nextUpdate) break;
+            const auto remaining = static_cast<DWORD>(nextUpdate - sampledAt);
+            scriptWait(open ? (std::min)(remaining, folder_radio::selectorInputInterval) : remaining);
+        } while (!radioStopping.load() && GetTickCount64() < nextUpdate);
+    }
+    if (trackReady) CloseHandle(trackReady);
+}
+}
+
+void requestRadioStop() {
+    radioStopping.store(true);
+    portable_ui::setEnabled(false);
+    metadata_preview::watchSelector.store(false, std::memory_order_release);
+    metadata_preview::desktop.store(nullptr, std::memory_order_release);
+    if (stopEvent) SetEvent(stopEvent);
+}
+
+void runRadio(HMODULE module) {
+    const DWORD pid = GetCurrentProcessId();
+    const auto base = reinterpret_cast<uintptr_t>(getGameBase());
+    if (!supported(base) || !vehicle_position::available() || !receiverSupported(base)) {
+        logLine("[SpotifyRadio] Required build signatures or natives are unavailable.");
+        return;
+    }
+    const HANDLE claim = claimRadioProcess();
+    if (!claim) {
+        logLine("[SpotifyRadio] The radio could not claim this process.");
+        return;
+    }
+    radioModule = module;
+    HMODULE pinned = nullptr;
+    // The stock registry and verified UI hooks retain references for the game session.
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+                           reinterpret_cast<LPCWSTR>(&runRadio), &pinned)) {
+        CloseHandle(claim);
+        return;
+    }
+    stopEvent = CreateEventW(nullptr, TRUE, FALSE, radioStopName(pid).c_str());
+    if (stopEvent) {
+        trial();
+        requestRadioStop();
+    }
+    if (!stationInstalled) CloseHandle(claim);
+}
+
+#ifndef SPOTIFY_VISE
+void viceHookEntry() { runRadio(radioModule); }
+
+BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, void*) {
+    if (reason == DLL_PROCESS_ATTACH) {
+        radioModule = module;
+        scriptRegister(module, viceHookEntry);
+    }
+    return TRUE;
+}
+#endif

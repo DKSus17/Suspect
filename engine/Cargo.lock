@@ -609,7 +609,7 @@ checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
 
 [[package]]
 name = "suspect"
-version = "2.1.0"
+version = "2.2.1"
 dependencies = [
  "anyhow",
  "blake3",
@@ -636,7 +636,7 @@ dependencies = [
 
 [[package]]
 name = "suspect-core"
-version = "2.1.0"
+version = "2.2.1"
 dependencies = [
  "anyhow",
  "thiserror",
@@ -647,18 +647,18 @@ dependencies = [
 
 [[package]]
 name = "suspect-deflate"
-version = "2.1.0"
+version = "2.2.1"
 dependencies = [
  "cc",
 ]
 
 [[package]]
 name = "suspect-formats"
-version = "2.1.0"
+version = "2.2.1"
 
 [[package]]
 name = "suspect-game"
-version = "2.1.0"
+version = "2.2.1"
 dependencies = [
  "memchr",
  "suspect-core",
@@ -672,7 +672,7 @@ dependencies = [
 
 [[package]]
 name = "suspect-gpu"
-version = "2.1.0"
+version = "2.2.1"
 dependencies = [
  "anyhow",
  "blake3",
@@ -695,7 +695,7 @@ dependencies = [
 
 [[package]]
 name = "suspect-hle"
-version = "2.1.0"
+version = "2.2.1"
 dependencies = [
  "blake3",
  "loom",
@@ -719,7 +719,7 @@ dependencies = [
 
 [[package]]
 name = "suspect-ingame-ui"
-version = "2.1.0"
+version = "2.2.1"
 dependencies = [
  "suspect-settings-core",
  "suspect-ui",
@@ -727,7 +727,7 @@ dependencies = [
 
 [[package]]
 name = "suspect-loader"
-version = "2.1.0"
+version = "2.2.1"
 dependencies = [
  "anyhow",
  "blake3",
@@ -742,7 +742,7 @@ dependencies = [
 
 [[package]]
 name = "suspect-pe"
-version = "2.1.0"
+version = "2.2.1"
 dependencies = [
  "object",
  "thiserror",
@@ -750,7 +750,7 @@ dependencies = [
 
 [[package]]
 name = "suspect-pipeline"
-version = "2.1.0"
+version = "2.2.1"
 dependencies = [
  "anyhow",
  "blake3",
@@ -762,7 +762,7 @@ dependencies = [
 
 [[package]]
 name = "suspect-recomp"
-version = "2.1.0"
+version = "2.2.1"
 dependencies = [
  "blake3",
  "suspect-loader",
@@ -776,7 +776,7 @@ version = "0.1.0"
 
 [[package]]
 name = "suspect-shader"
-version = "2.1.0"
+version = "2.2.1"
 dependencies = [
  "blake3",
  "suspect-tracy",
@@ -789,7 +789,7 @@ dependencies = [
 
 [[package]]
 name = "suspect-tracy"
-version = "2.1.0"
+version = "2.2.1"
 dependencies = [
  "tracy-client",
  "tracy-client-sys",
@@ -798,7 +798,7 @@ dependencies = [
 
 [[package]]
 name = "suspect-ui"
-version = "2.1.0"
+version = "2.2.1"
 dependencies = [
  "bytemuck",
  "fontdue",
@@ -808,7 +808,7 @@ dependencies = [
 
 [[package]]
 name = "suspect-ui-d3d12"
-version = "2.1.0"
+version = "2.2.1"
 dependencies = [
  "bytemuck",
  "sha2",
@@ -818,7 +818,7 @@ dependencies = [
 
 [[package]]
 name = "suspect-weather"
-version = "2.1.0"
+version = "2.2.1"
 dependencies = [
  "cc",
  "suspect-loader",

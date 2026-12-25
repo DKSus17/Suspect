@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::LazyLock;
 
+use crate::adaptive::Tier;
 use crate::registry::{BlockKind, Kind, PresetScope, RAW_BLOCK_REGISTRY, REGISTRY, Surface};
 use crate::toml::migration::canonical_value;
 use crate::toml::{UnifiedDoc, UnifiedValue, ParseIssue, migrate_in_place, parse_tolerant_bool};
@@ -13,6 +14,8 @@ pub struct Preset {
     pub name: String,
     pub settings: UnifiedDoc,
     inherit: BTreeSet<(&'static str, &'static str)>,
+    /// The same choice for cards of these classes and up, from the smallest: only [`BEST_PICTURE`] has any.
+    larger: Vec<(Tier, Preset)>,
 }
 
 impl Preset {
@@ -21,7 +24,27 @@ impl Preset {
             name: name.into(),
             settings,
             inherit: BTreeSet::new(),
+            larger: Vec::new(),
         }
+    }
+
+    /// What this choice is on a card of `vram_mb`: itself, but for [`BEST_PICTURE`], which goes by the card's memory.
+    /// With a memory nobody knows (0), the least it can be.
+    pub fn for_card(&self, vram_mb: u64) -> &Preset {
+        let card = Tier::of(vram_mb);
+        self.larger.iter().rev().find(|(least, _)| card >= *least).map_or(self, |(_, preset)| preset)
+    }
+
+    /// What this choice can be, whatever the card, from the least.
+    fn sizes(&self) -> impl Iterator<Item = &Preset> {
+        std::iter::once(self).chain(self.larger.iter().map(|(_, preset)| preset))
+    }
+
+    /// [`Preset::sizes`] with a name for each: a shared code starts from the one that is nearest.
+    #[cfg(test)]
+    pub(crate) fn named_sizes(&self) -> impl Iterator<Item = (String, &Preset)> {
+        let larger = self.larger.iter().map(|(least, preset)| (format!("{}_{}gb", self.name, least.gigabytes()), preset));
+        std::iter::once((self.name.clone(), self)).chain(larger)
     }
 }
 
@@ -53,7 +76,7 @@ impl fmt::Display for PresetError {
 
 impl std::error::Error for PresetError {}
 
-pub static BUILTIN_PRESETS: LazyLock<[Preset; 5]> = LazyLock::new(|| {
+pub static BUILTIN_PRESETS: LazyLock<[Preset; 6]> = LazyLock::new(|| {
     [
         builtin("ps5_pro", "series-x", "balanced", true, true, PS5_PRO_GAME),
         builtin("series_x", "series-x", "quality", false, true, &[]),
@@ -67,8 +90,72 @@ pub static BUILTIN_PRESETS: LazyLock<[Preset; 5]> = LazyLock::new(|| {
             true,
             HIGH_END_GAME,
         ),
+        best_picture(FULL_SHADOWS_FROM),
     ]
 });
+
+/// The choice of the best picture the card's memory holds ([`Preset::for_card`]).
+pub const BEST_PICTURE: &str = "best_picture";
+
+/// THE ONE PLACE that gives Best picture full ray-traced shadows of the sun and of the lamps, in this order: the class of
+/// card each starts at. `None` gives them to none, `Some(Tier::HighQuality)` is from 16 GB, `Some(Tier::BalancedPlus)`
+/// from 10 GB and `Some(Tier::Essential)` every card.
+///
+/// It does all of it: the preset then asks for them, and the engine lets that field run for who chose the preset
+/// ([`full_shadows_asked`]), while for everybody else it goes on holding the sun at Low and the lamps at the title's own.
+/// Before one is turned on somebody has to see in the game, with `SUSPECT_RT_SUN_ABOVE_LOW=1` or
+/// `SUSPECT_RT_LOCAL_SHADOWS_ABOVE_RETAIL=1`, that hair does not glow in the sun or that lamps cast no blocky tiles.
+/// The lamps were seen on an RTX 3070 on 24-12-2026: no tiles, no more flicker, and 2 to 14 % of the frame rate. The
+/// sun was not worth it there: the shade of leaves was one solid patch, and with `SUSPECT_SUN_LEAF_ALPHA=1`, which gives it
+/// their shape, it still let less light through than at Low, for 6 % more.
+/// After a change, `share::tool::write_the_table` makes the table of codes again.
+pub const FULL_SHADOWS_FROM: [Option<Tier>; 2] = [None, Some(Tier::Essential)];
+
+/// The fields of [`FULL_SHADOWS_FROM`]. The title does the same at Medium, High and Ultra.
+const FULL_SHADOWS: [&str; 2] = ["rt_directional_shadows", "rt_local_shadows"];
+
+fn best_picture(full_shadows_from: [Option<Tier>; 2]) -> Preset {
+    let size = |card: Tier, tables: &[&[(&'static str, &str)]]| {
+        let mut game = tables.concat();
+        for (key, from) in FULL_SHADOWS.into_iter().zip(full_shadows_from) {
+            if from.is_some_and(|least| card >= least) {
+                game.push((key, "high"));
+            }
+        }
+        builtin(BEST_PICTURE, "series-x", "quality", true, true, &game)
+    };
+    let mut least = size(Tier::Balanced, &[BEST_PICTURE_8GB]);
+    least.larger = vec![
+        (Tier::BalancedPlus, size(Tier::BalancedPlus, &[BEST_PICTURE_8GB, FROM_10GB])),
+        (Tier::HighQuality, size(Tier::HighQuality, &[BEST_PICTURE_8GB, FROM_10GB, FROM_16GB])),
+    ];
+    least
+}
+
+/// Which of the full ray-traced shadows of [`FULL_SHADOWS_FROM`], the sun's and the lamps', `doc` asks for: those of Best
+/// picture, while `doc` is as it left it.
+pub fn full_shadows_asked(doc: &UnifiedDoc) -> [bool; 2] {
+    full_shadows_of(doc, &BUILTIN_PRESETS[..])
+}
+
+fn full_shadows_of(doc: &UnifiedDoc, presets: &[Preset]) -> [bool; 2] {
+    let chosen = active_preset(doc, presets).filter(|preset| preset.name == BEST_PICTURE);
+    FULL_SHADOWS.map(|key| chosen.is_some_and(|preset| preset.settings.get("raw_block", key).and_then(UnifiedValue::as_str) == Some("high")))
+}
+
+/// The variable that names a size of [`BEST_PICTURE`], in gigabytes, whatever the card has.
+pub const BEST_PICTURE_GB: &str = "SUSPECT_BEST_PICTURE_GB";
+
+/// The memory a preset's size goes by: what [`BEST_PICTURE_GB`] names, as a variable of the program or of the file's
+/// `[overrides]`, else the card's.
+pub fn memory_asked(doc: &UnifiedDoc, vram_mb: u64) -> u64 {
+    let named = std::env::var(BEST_PICTURE_GB).ok().or_else(|| doc.get("overrides", BEST_PICTURE_GB)?.scalar_text());
+    named_memory(named.as_deref()).unwrap_or(vram_mb)
+}
+
+fn named_memory(gigabytes: Option<&str>) -> Option<u64> {
+    gigabytes?.trim().parse::<u64>().ok().filter(|gb| (1..=1024).contains(gb)).map(|gb| gb * 1024)
+}
 
 /// Every setting key owned by built-in graphics presets: every `PresetScope::Quality`
 /// row in `REGISTRY` plus all 73 `RAW_BLOCK_REGISTRY` keys.
@@ -151,6 +238,7 @@ fn builtin(
         name: name.into(),
         settings: doc,
         inherit: owned,
+        larger: Vec::new(),
     }
 }
 
@@ -319,7 +407,8 @@ pub fn picture_mode_in(doc: &UnifiedDoc) -> &'static str {
 pub const GOVERNING: [&str; 2] = ["ray_tracing", "fps_mode"];
 
 /// The title's fields that the option `key` of `[suspect]` sets with `word`. One of them in the file wins over the
-/// option. FPS mode's small objects are not here: the presets leave out more of them than it does.
+/// option. FPS mode's small objects are not here: no preset sets them. A file of the High-end one of 2.1.0 may still have 4,
+/// which leaves out more of them than it does.
 pub fn governed(key: &str, word: &str) -> &'static [(&'static str, &'static str)] {
     match (key, word) {
         ("ray_tracing", "off" | "lite") => &[
@@ -375,7 +464,8 @@ fn game_location(key: &'static str) -> (&'static str, &'static str) {
 
 /// Copy the template's settings. Built-in templates remove every `PresetScope::Quality`
 /// and `[raw_block]` key not stamped by the template before applying its values,
-/// while leaving all `PresetScope::UserPersonal` settings untouched.
+/// while leaving all `PresetScope::UserPersonal` settings untouched. A player's choice goes
+/// through [`Preset::for_card`] first.
 pub fn apply_preset(doc: &mut UnifiedDoc, preset: &Preset) {
     migrate_in_place(doc);
     for &(section, key) in &preset.inherit {
@@ -423,29 +513,33 @@ fn is_default_or_inherited(section: &str, key: &str, value: &UnifiedValue) -> bo
 /// Compare template-owned values, independent of the previous preset label. A key a built-in template sets and the file
 /// does not have counts as its default: a shared code, as the picture modes, leaves none for an option at its default.
 pub fn detect_active_preset<'a>(doc: &UnifiedDoc, presets: &'a [Preset]) -> &'a str {
-    presets
-        .iter()
-        .find(|preset| {
-            let entries = preset.settings.entries();
-            !entries.is_empty()
-                && entries.into_iter().all(|(path, key, expected)| {
-                    let [section] = path.as_slice() else {
-                        return false;
-                    };
-                    let actual = doc.get(section, key);
-                    actual == Some(expected)
-                        || {
-                            let unset = default_word(section, key).filter(|_| !preset.inherit.is_empty()).map(UnifiedValue::from);
-                            let expected = validated(section, key, expected);
-                            expected.is_some() && actual.or(unset.as_ref()).and_then(|value| validated(section, key, value)) == expected
-                        }
-                })
-                && preset.inherit.iter().all(|&(section, key)| {
-                    doc.get(section, key)
-                        .is_none_or(|value| is_default_or_inherited(section, key, value))
-                })
+    active_preset(doc, presets).map_or("Custom", |preset| preset.name.as_str())
+}
+
+/// The preset [`detect_active_preset`] names, in the size the file has.
+pub fn active_preset<'a>(doc: &UnifiedDoc, presets: &'a [Preset]) -> Option<&'a Preset> {
+    presets.iter().flat_map(Preset::sizes).find(|preset| holds(doc, preset))
+}
+
+fn holds(doc: &UnifiedDoc, preset: &Preset) -> bool {
+    let entries = preset.settings.entries();
+    !entries.is_empty()
+        && entries.into_iter().all(|(path, key, expected)| {
+            let [section] = path.as_slice() else {
+                return false;
+            };
+            let actual = doc.get(section, key);
+            actual == Some(expected)
+                || {
+                    let unset = default_word(section, key).filter(|_| !preset.inherit.is_empty()).map(UnifiedValue::from);
+                    let expected = validated(section, key, expected);
+                    expected.is_some() && actual.or(unset.as_ref()).and_then(|value| validated(section, key, value)) == expected
+                }
         })
-        .map_or("Custom", |preset| preset.name.as_str())
+        && preset.inherit.iter().all(|&(section, key)| {
+            doc.get(section, key)
+                .is_none_or(|value| is_default_or_inherited(section, key, value))
+        })
 }
 
 /// Export a partial TOML file with only values on the portable settings allowlist.
@@ -586,7 +680,6 @@ const HIGH_END_GAME: &[(&str, &str)] = &[
     ("tex_lod_scale_slod2", "32"),
     ("tex_lod_scale_slod3", "64"),
     ("tex_lod_scale_slod4", "128"),
-    ("small_cull_threshold", "4"),
     ("max_tex_upgrades_per_frame", "40"),
     ("texture_streaming_quality", "ultra"),
     ("ped_max_texture_quality", "ultra"),
@@ -611,7 +704,6 @@ const HIGH_END_GAME: &[(&str, &str)] = &[
     ("map_msaa", "on"),
     ("vrs_enabled", "off"),
     ("timecycle_quality", "ultra"),
-    ("manual_mip_bias", "0"),
     ("bvh_quality", "ultra+"),
     ("rt_directional_shadows", "low"),
     ("rt_lod_light_shadows", "on"),
@@ -674,6 +766,293 @@ const PS5_PRO_GAME: &[(&str, &str)] = &[
     ("shadow_soft_shadows", "high"),
     ("directional_screen_space_shadow_quality", "2"),
 ];
+
+/// Best picture on a card of 8 GB, as an RTX 3070 holds it at 1920x1080 with DLSS at Quality. The values, here and below,
+/// are from what the title does with each level and what its textures and structures take; nobody has timed them.
+///
+/// Only fields that build 1.0.2.1 of the title reads are here: `tests/contracts.rs` has the list of the others.
+/// `small_cull_threshold` and `manual_mip_bias` stay the title's own (1 and -1.5 on a Series S). `0` and `-2` would
+/// draw more small objects and sharper textures than that, but nobody has seen or timed them.
+const BEST_PICTURE_8GB: &[(&str, &str)] = &[
+    ("rt_ultra", "crisp"),
+    // The frames it makes take memory that this card needs for the picture.
+    ("fg_multiplier", "off"),
+    ("lighting_quality", "high"),
+    ("ambient_lighting_quality", "high"),
+    ("particle_quality", "high"),
+    ("particle_lighting_quality", "medium"),
+    ("subsurface_scatter_quality", "high"),
+    ("tessellation", "high"),
+    ("damage_models_enabled", "on"),
+    ("decal_quality", "high"),
+    ("decoration_resolution_shift", "0"),
+    ("deepsurface_quality", "high"),
+    ("fur_display_quality", "high"),
+    ("hair_gpu_memory_budget", "high"),
+    ("hair_simulation_quality", "high"),
+    ("max_tex_upgrades_per_frame", "20"),
+    ("texture_streaming_quality", "high"),
+    ("ped_prop_max_texture_quality", "ultra"),
+    ("vehicle_max_texture_quality", "ultra"),
+    ("weapon_max_texture_quality", "high"),
+    ("vehicle_hd_count", "2"),
+    ("tree_quality", "high"),
+    ("imposter_quality", "high"),
+    ("shadow_alpha_shadow_quality", "high"),
+    ("shadow_alpha_tinted_shadows", "on"),
+    ("shadow_grass_shadows", "high"),
+    ("shadow_particle_shadows", "on"),
+    // More steps through the haze, at the resolution the title has for it.
+    ("volumetrics_lighting_quality", "high"),
+    ("volumetrics_raymarch_quality", "high"),
+    ("volumetrics_raymarch_resolution_unclamped", "off"),
+    ("water_lighting_quality", "high"),
+    ("water_simulation_quality", "high"),
+    ("water_surface_wave_sim_quality", "high"),
+    ("water_tessellation_quality", "high"),
+    ("vrs_enabled", "off"),
+    ("timecycle_quality", "high"),
+    ("bvh_quality", "high"),
+    ("rt_directional_shadows", "low"),
+    ("rt_lod_light_shadows", "on"),
+    ("rt_dynamic_shadows", "on"),
+    ("global_illumination_quality", "high"),
+    ("reflection_quality", "high"),
+    ("mirror_quality", "high"),
+    ("directional_shadow_quality", "high"),
+    ("local_shadow_quality", "medium"),
+    ("shadow_soft_shadows", "high"),
+    ("directional_screen_space_shadow_quality", "2"),
+];
+
+/// What cards of 10 and 12 GB have over [`BEST_PICTURE_8GB`].
+const FROM_10GB: &[(&str, &str)] = &[
+    ("rr_raw", "on"),
+    ("fg_multiplier", "2x"),
+    ("view_distance", "1.25"),
+    ("lighting_quality", "ultra"),
+    ("ambient_lighting_quality", "ultra"),
+    ("particle_quality", "ultra"),
+    ("particle_lighting_quality", "high"),
+    ("subsurface_scatter_quality", "ultra"),
+    ("tessellation", "ultra"),
+    ("decal_quality", "ultra"),
+    ("fur_display_quality", "ultra"),
+    ("hair_gpu_memory_budget", "ultra"),
+    ("hair_simulation_quality", "ultra"),
+    ("max_tex_upgrades_per_frame", "40"),
+    ("texture_streaming_quality", "ultra"),
+    ("weapon_max_texture_quality", "ultra"),
+    // Twice the title's own.
+    ("tex_lod_scale_mat_high", "0.5"),
+    ("tex_lod_scale_mat_med", "1"),
+    ("tex_lod_scale_mat_low", "2"),
+    ("tex_lod_scale_buildings", "2"),
+    ("tex_lod_scale_objects", "2"),
+    ("tex_lod_scale_hd", "2"),
+    ("tex_lod_scale_orphan_hd", "2"),
+    ("tex_lod_scale_lod", "4"),
+    ("tex_lod_scale_slod1", "8"),
+    ("tex_lod_scale_slod2", "16"),
+    ("tex_lod_scale_slod3", "32"),
+    ("tex_lod_scale_slod4", "64"),
+    ("vehicle_hd_count", "4"),
+    ("vehicle_lod_bias", "-0.5"),
+    ("tree_quality", "ultra"),
+    ("imposter_quality", "ultra"),
+    ("shadow_grass_shadows", "ultra"),
+    ("volumetrics_lighting_quality", "ultra"),
+    ("volumetrics_raymarch_quality", "ultra"),
+    ("volumetrics_raymarch_resolution_unclamped", "on"),
+    ("water_lighting_quality", "ultra"),
+    ("water_simulation_quality", "ultra"),
+    ("water_surface_wave_sim_quality", "ultra"),
+    ("water_tessellation_quality", "ultra"),
+    ("timecycle_quality", "ultra"),
+    ("bvh_quality", "ultra"),
+    ("reflection_quality", "ultra"),
+    ("mirror_quality", "ultra"),
+    ("directional_shadow_quality", "ultra"),
+    ("local_shadow_quality", "ultra"),
+    ("shadow_soft_shadows", "ultra"),
+    ("directional_screen_space_shadow_quality", "3"),
+];
+
+/// What cards of 16 GB and up have over [`FROM_10GB`].
+const FROM_16GB: &[(&str, &str)] = &[
+    ("view_distance", "1.5"),
+    // With screen probes of 16 pixels, closer than the 32 of High, and the rest of Ultra (`suspect-hle` `rtultra.rs`).
+    ("rt_gi_ultra", "on"),
+    ("global_illumination_quality", "ultra"),
+    ("particle_lighting_quality", "ultra"),
+    ("bvh_quality", "ultra+"),
+    ("vehicle_hd_count", "8"),
+    // Four times the title's own.
+    ("tex_lod_scale_mat_high", "1"),
+    ("tex_lod_scale_mat_med", "2"),
+    ("tex_lod_scale_mat_low", "4"),
+    ("tex_lod_scale_buildings", "4"),
+    ("tex_lod_scale_objects", "4"),
+    ("tex_lod_scale_hd", "4"),
+    ("tex_lod_scale_orphan_hd", "4"),
+    ("tex_lod_scale_lod", "8"),
+    ("tex_lod_scale_slod1", "16"),
+    ("tex_lod_scale_slod2", "32"),
+    ("tex_lod_scale_slod3", "64"),
+    ("tex_lod_scale_slod4", "128"),
+];
+
+#[cfg(test)]
+mod best_picture_tests {
+    use super::*;
+
+    const GB: u64 = 1024;
+
+    fn chosen() -> &'static Preset {
+        BUILTIN_PRESETS.iter().find(|preset| preset.name == BEST_PICTURE).unwrap()
+    }
+
+    fn word(preset: &Preset, section: &str, key: &str) -> String {
+        preset.settings.get(section, key).and_then(UnifiedValue::scalar_text).unwrap_or_default()
+    }
+
+    /// As the drivers say the memory: a little under the name.
+    #[test]
+    fn the_cards_memory_chooses_the_size_and_an_unknown_one_the_least() {
+        let bvh = |vram_mb: u64| word(chosen().for_card(vram_mb), "raw_block", "bvh_quality");
+        for (vram_mb, want) in [
+            (0, "high"),
+            (6 * GB, "high"),
+            (8018, "high"),
+            (8 * GB, "high"),
+            (10_053, "ultra"),
+            (11 * GB, "ultra"),
+            (12_052, "ultra"),
+            (15_000, "ultra"),
+            (16_303, "ultra+"),
+            (24 * GB, "ultra+"),
+            (32 * GB, "ultra+"),
+        ] {
+            assert_eq!(bvh(vram_mb), want, "{vram_mb} MB");
+        }
+        for preset in BUILTIN_PRESETS.iter().filter(|preset| preset.name != BEST_PICTURE) {
+            assert!([0, 8 * GB, 32 * GB].into_iter().all(|mb| std::ptr::eq(preset.for_card(mb), preset)), "{}", preset.name);
+        }
+    }
+
+    #[test]
+    fn every_size_goes_by_the_one_name_and_leaves_nothing_behind() {
+        let sizes: Vec<&Preset> = [0, 12 * GB, 16 * GB].into_iter().map(|mb| chosen().for_card(mb)).collect();
+        assert_eq!(chosen().sizes().count(), 3);
+        for (at, one) in sizes.iter().enumerate() {
+            let mut doc = UnifiedDoc::new();
+            apply_preset(&mut doc, one);
+            assert_eq!(detect_active_preset(&doc, &BUILTIN_PRESETS[..]), BEST_PICTURE, "{at}");
+            assert!(std::ptr::eq(active_preset(&doc, &BUILTIN_PRESETS[..]).unwrap(), *one), "{at}");
+            for (to, other) in sizes.iter().chain(BUILTIN_PRESETS.iter().collect::<Vec<_>>().iter()).enumerate() {
+                let (mut after, mut fresh) = (doc.clone(), UnifiedDoc::new());
+                apply_preset(&mut after, other);
+                apply_preset(&mut fresh, other);
+                let sorted = |doc: &UnifiedDoc| doc.entries().into_iter().map(|(path, key, value)| (path.join("."), key.to_owned(), value.scalar_text())).collect::<BTreeSet<_>>();
+                assert_eq!(sorted(&after), sorted(&fresh), "{at} then {to}");
+            }
+            doc.set("raw_block", "bvh_quality", "medium");
+            assert_eq!(detect_active_preset(&doc, &BUILTIN_PRESETS[..]), "Custom", "{at}");
+        }
+    }
+
+    /// More memory is never a worse picture. Of these fields the first word is the best one; of the others the last.
+    #[test]
+    fn a_card_with_more_memory_never_has_less() {
+        let downwards = ["decoration_resolution_shift", "vehicle_lod_bias"];
+        let rank = |preset: &Preset, section: &str, key: &str| {
+            let words: Vec<&str> = match RAW_BLOCK_REGISTRY.iter().find(|raw| section == "raw_block" && raw.key == key) {
+                Some(raw) if raw.kind == BlockKind::Bool => vec!["off", "on"],
+                Some(raw) => raw.choices.iter().map(|choice| choice.text).collect(),
+                None => match REGISTRY.iter().find(|def| def.section == section && def.key == key).unwrap().kind {
+                    Kind::Enum(choices) => choices.iter().map(|choice| choice.text).collect(),
+                    _ => return word(preset, section, key).parse::<f64>().ok(),
+                },
+            };
+            let said = word(preset, section, key);
+            let said = match said.as_str() { "true" => "on", "false" => "off", said => said };
+            words.iter().position(|word| *word == said).map(|at| at as f64)
+        };
+        let sizes: Vec<&Preset> = chosen().sizes().collect();
+        let mut compared = 0;
+        for pair in sizes.windows(2) {
+            for (path, key, _) in pair[0].settings.entries() {
+                let section = path.join(".");
+                let (Some(less), Some(more)) = (rank(pair[0], &section, key), rank(pair[1], &section, key)) else { continue };
+                assert!(if downwards.contains(&key) { more <= less } else { more >= less }, "{section}.{key}: {less}, then {more}");
+                compared += 1;
+            }
+        }
+        assert!(compared > 90, "{compared}");
+        for size in &sizes {
+            assert_eq!(word(size, "graphics", "tree_tessellation"), "false", "it flickers");
+            assert_eq!(size.settings.get("raw_block", "small_cull_threshold"), None, "as many small objects as the title draws");
+        }
+    }
+
+    /// Of the others only High-End PC asks for the most: with as much memory, Best picture shows no less than it.
+    #[test]
+    fn from_16_gb_nothing_shown_is_under_high_end_pc() {
+        let high = BUILTIN_PRESETS.iter().find(|preset| preset.name == "high_end_pc").unwrap();
+        let best = chosen().for_card(16 * GB);
+        for (path, key, value) in high.settings.entries() {
+            let section = path.join(".");
+            let there = best.settings.get(&section, key);
+            let told = value.scalar_text().unwrap();
+            if matches!(told.as_str(), "ultra" | "ultra+") && there.is_some() {
+                assert!(["ultra", "ultra+"].contains(&word(best, &section, key).as_str()), "{section}.{key}");
+            }
+        }
+        assert_eq!((word(high, "graphics", "upscaler_mode"), word(best, "graphics", "upscaler_mode")), ("balanced".into(), "quality".into()));
+    }
+
+    /// The engine holds both fields, and this preset does not ask for more until the one constant says so.
+    #[test]
+    fn the_full_ray_traced_shadows_wait_for_the_one_place_that_turns_them_on() {
+        let presets = |from: [Option<Tier>; 2]| [BUILTIN_PRESETS[..5].to_vec(), vec![best_picture(from)]].concat();
+        let asked = |from: [Option<Tier>; 2], vram_mb: u64| {
+            let presets = presets(from);
+            let mut doc = UnifiedDoc::new();
+            let size = presets[5].for_card(vram_mb);
+            apply_preset(&mut doc, size);
+            let full = full_shadows_of(&doc, &presets);
+            assert_eq!(word(size, "raw_block", "rt_directional_shadows"), if full[0] { "high" } else { "low" });
+            assert_eq!(word(size, "raw_block", "rt_local_shadows"), if full[1] { "high" } else { "" });
+            // One of its fields changed: another choice, which the engine holds as before.
+            doc.set("raw_block", "bvh_quality", "low");
+            assert_eq!(full_shadows_of(&doc, &presets), [false; 2]);
+            full
+        };
+        let cards = [8 * GB, 12 * GB, 16 * GB];
+        let (none, from_16, from_10, every) = (None, Some(Tier::HighQuality), Some(Tier::BalancedPlus), Some(Tier::Essential));
+        assert_eq!(cards.map(|mb| asked([none; 2], mb)), [[false; 2]; 3]);
+        assert_eq!(cards.map(|mb| asked([from_16, every], mb)), [[false, true], [false, true], [true; 2]]);
+        assert_eq!(cards.map(|mb| asked([every, from_10], mb)), [[true, false], [true; 2], [true; 2]]);
+        // The picture mode that names those fields too is not it.
+        let mut doc = UnifiedDoc::new();
+        apply_picture_mode(&mut doc, "ps5-pro");
+        assert_eq!(full_shadows_of(&doc, &presets([every; 2])), [false; 2]);
+        assert_eq!(cards.map(|mb| {
+            let mut doc = UnifiedDoc::new();
+            apply_preset(&mut doc, chosen().for_card(mb));
+            full_shadows_asked(&doc)
+        }), cards.map(|mb| FULL_SHADOWS_FROM.map(|from| from.is_some_and(|least| Tier::of(mb) >= least))));
+    }
+
+    #[test]
+    fn a_variable_can_name_another_size() {
+        for (text, want) in [(Some("8"), Some(8 * GB)), (Some(" 16 "), Some(16 * GB)), (Some("0"), None), (Some("auto"), None), (Some("-1"), None), (None, None)] {
+            assert_eq!(named_memory(text), want, "{text:?}");
+        }
+        assert_eq!(memory_asked(&UnifiedDoc::new(), 8018), 8018);
+        assert_eq!(memory_asked(&UnifiedDoc::parse("[overrides]\nSUSPECT_BEST_PICTURE_GB = \"12\"\n"), 8018), 12 * GB);
+    }
+}
 
 #[cfg(test)]
 mod picture_mode_tests {

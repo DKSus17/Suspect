@@ -14,7 +14,7 @@
 //!   Q3/SR_DESTROY crash guards remain active); `auto`/`crisp`/`max`/`raw`/`rr` opt into tuning.
 
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU32, AtomicUsize, Ordering::{Acquire, Relaxed, Release, SeqCst}};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering::{Acquire, Relaxed, Release, SeqCst}};
 
 // Retail build ray-tracing quality table (stride 0x100): High (Q2) and Ultra (Q3) rows.
 const Q2: usize = 0x06B4_D960;
@@ -29,7 +29,14 @@ const LIVE_ROUGH: [usize; 3] = [0x06B4_DF70, 0x06B4_DF80, 0x06B4_DF90];
 const LIVE_REMAP: [usize; 3] = [0x0876_E160, 0x0876_E170, 0x0876_E180];
 const GI_TIER: usize = 0x06B4_DEF4;
 const SR_UPSCALE: usize = 0x06B4_DF58;
+// The spacing the title aims its screen probes at (32 as shipped), and the one of the probes whose maps it has made.
 const PROBE_CLAMP: usize = 0x06B4_DC88;
+const PROBE_SPACING_NOW: usize = 0x06B4_DC84;
+const STOCK_PROBE_CLAMP: i32 = 32;
+// `SR_RESET` goes on only while this byte is 1, and then takes the level of global illumination from its first
+// argument at `RESET_GI_TIER`; it keeps it in `GI_TIER` at its end.
+const SR_RESET_RUNS: usize = 0x0876_E10C;
+const RESET_GI_TIER: usize = 0x58;
 const TILE_BUF_A: usize = 0x0876_E640;
 const TILE_VIEW_A: usize = 0x0876_E660;
 const TILE_BUF_B: usize = 0x0876_E680;
@@ -210,17 +217,72 @@ fn rr_denoiser() -> RrDenoiser {
     *ASKED.get_or_init(|| parse_rr_denoiser(std::env::var("SUSPECT_RR_DENOISER").ok().as_deref()))
 }
 
+/// The screen probes Ultra can have, narrowest first: the side of one in pixels, and the multiplier and scale that go
+/// with it in the row. The title's own is the first, and the last is the row it has for High.
+const PROBE_ROWS: [(i32, i32, f32); 3] = [(8, 1, 4.0), (16, 2, 2.0), (32, 4, 2.0)];
+
+/// The side Ultra has unless the player asks for another. It is no row of the title's table, which has 32 pixels and a
+/// multiplier of 4 for High and 8 and 1 for Ultra: it is the one of Fidelity, finer than High's, with four times the
+/// cells. 2.2.0 took it for High's own; 32, Ultra's side up to 2.1.0, is that.
+const DEFAULT_SIDE: i32 = 16;
+
+/// The screen probes the title can tell apart. Its ray-binning record names a probe by 16 bits
+/// (`CS_ScreenProbes_GenerateRayBins` writes `ray << 16 | probe`, and the programs that trace the bins read
+/// `record & 0xffff`). Past that count those of the lower part of the picture are filed under those of the top, and it
+/// goes dark: 8-pixel probes at 3840x2160 are 129,600.
+const MOST_PROBES: u64 = 1 << 16;
+
+fn parse_q3_side(value: Option<&str>) -> i32 {
+    match value.map(str::trim) {
+        None | Some("") => DEFAULT_SIDE,
+        Some(asked) => match asked.parse() {
+            Ok(side) if PROBE_ROWS.iter().any(|&(row, ..)| row == side) => side,
+            _ => {
+                tracing::warn!("SUSPECT_RT_Q3_PROBES={asked}: expected 32, 16, or 8; defaulting to {DEFAULT_SIDE}");
+                DEFAULT_SIDE
+            }
+        },
+    }
+}
+
+/// The probes of `side` pixels that a picture of the render size holds, counted by rows as the title counts them.
+fn probe_count(side: i32, [width, height]: [u32; 2]) -> u64 {
+    let side = side.max(1) as u32;
+    u64::from(width.div_ceil(side)) * u64::from(height.div_ceil(side))
+}
+
+/// The narrowest probes from `asked` up of which the picture holds [`MOST_PROBES`] at most. No size is known before the
+/// title's first frame reset: then never narrower than the default, and the reset writes the row again.
+fn side_within(asked: i32, render: Option<[u32; 2]>) -> i32 {
+    let Some(render) = render else { return asked.max(DEFAULT_SIDE) };
+    let sides = PROBE_ROWS.iter().map(|&(side, ..)| side);
+    sides.clone().filter(|&side| side >= asked).find(|&side| probe_count(side, render) <= MOST_PROBES).or(sides.max()).unwrap_or(asked)
+}
+
+/// Ultra's row of screen probes at the render size the title's next frames have.
 fn q3_probes() -> (i32, i32, f32) {
-    static P: OnceLock<(i32, i32, f32)> = OnceLock::new();
-    *P.get_or_init(|| match std::env::var("SUSPECT_RT_Q3_PROBES").as_deref().map(str::trim) {
-        Ok("16") => (16, 2, 2.0),
-        Ok("8") => (8, 1, 4.0),
-        Ok("" | "32") | Err(_) => (32, 4, 2.0),
-        Ok(other) => {
-            tracing::warn!("SUSPECT_RT_Q3_PROBES={other}: expected 32, 16, or 8; defaulting to 32");
-            (32, 4, 2.0)
+    static ASKED: OnceLock<i32> = OnceLock::new();
+    static GUARDED: OnceLock<bool> = OnceLock::new();
+    static SAID: AtomicI32 = AtomicI32::new(0);
+    let asked = *ASKED.get_or_init(|| parse_q3_side(std::env::var("SUSPECT_RT_Q3_PROBES").ok().as_deref()));
+    let guarded = *GUARDED.get_or_init(|| !crate::settings::env_flag_off(std::env::var("SUSPECT_RT_PROBES_GUARD").ok().as_deref()));
+    let render = suspect_gpu::dlss::reset_render_size();
+    let side = if guarded { side_within(asked, render) } else { asked };
+    if let Some([width, height]) = render
+        && SAID.swap(side, Relaxed) != side
+    {
+        let probes = probe_count(side, [width, height]);
+        if side != asked {
+            tracing::info!(
+                "RT Ultra: the row of Ultra has screen probes of {side} pixels instead of {asked} at {width}x{height}: the title tells \
+                 {MOST_PROBES} apart, and past them the lower part of the picture goes dark (SUSPECT_RT_PROBES_GUARD=0 leaves them as asked)"
+            );
+        } else {
+            // The row's, whatever the level the title is at: `say_probes` says that at each frame reset.
+            tracing::info!("RT Ultra: the row of Ultra has {probes} screen probes of {side} pixels at {width}x{height}");
         }
-    })
+    }
+    PROBE_ROWS.into_iter().find(|&(row, ..)| row == side).unwrap_or(PROBE_ROWS[1])
 }
 
 /// Resolves `SUSPECT_RT_EXPERIMENTAL` (`off` | `default` | `on`; strictly opt-in).
@@ -349,7 +411,7 @@ unsafe fn q3_mismatches(base: usize) -> Vec<&'static str> {
     if Q3_CAPS.iter().any(|&c| i(c) != 16) {
         bad.push("Q3 reflection passes");
     }
-    if i(PROBE_CLAMP) != 32 {
+    if i(PROBE_CLAMP) != STOCK_PROBE_CLAMP {
         bad.push("probe spacing clamp");
     }
     bad
@@ -489,7 +551,8 @@ unsafe fn apply_q3_probe_atlas(q3_row: *mut u8, atlas_32: bool) {
     }
 }
 
-unsafe fn write_q3_row(base: usize, reset_clamp: bool) {
+/// Writes Ultra's row and gives the spacing of its screen probes.
+unsafe fn write_q3_row(base: usize) -> i32 {
     let (spacing, mult, scale) = q3_probes();
     let (cap, passes) = if denoise_active_now() { (2, 2) } else { (1, 0) };
     unsafe {
@@ -500,32 +563,137 @@ unsafe fn write_q3_row(base: usize, reset_clamp: bool) {
         write(base, Q3_CAPS[1], cap);
         write(base, Q3_CAPS[2], passes);
         apply_q3_probe_atlas((base + Q3) as *mut u8, probe_atlas_32_enabled());
-        if reset_clamp {
-            write(base, PROBE_CLAMP, spacing.max(8));
+    }
+    spacing
+}
+
+/// The spacing the title is told to aim its screen probes at (`PROBE_CLAMP`). Its routine at `+0x1EE7BC0` makes the
+/// probes' maps for the lesser of this and the spacing in the row of the level, keeps that lesser one here, and the
+/// title runs its `Upscale` passes for as long as it is under the spacing in use (`+0x53C8F10`). Ultra has the spacing
+/// of its own row (`follows_row`). Under Ultra the title's own stays: with Ultra's there, as up to 2.2.0, High and the
+/// levels under it were upscaled to Ultra's probes all the time, which they are not with `rt_gi_ultra` off.
+fn probe_clamp(spacing: i32, follows_row: bool) -> i32 {
+    if follows_row { spacing.max(8) } else { STOCK_PROBE_CLAMP.max(spacing) }
+}
+
+/// `SUSPECT_RT_PROBE_CLAMP_STOCK`: `0` aims every level at the spacing of Ultra's probes, as 2.2.0 did.
+fn probe_clamp_stock() -> bool {
+    static STOCK: OnceLock<bool> = OnceLock::new();
+    *STOCK.get_or_init(|| !crate::settings::env_flag_off(std::env::var("SUSPECT_RT_PROBE_CLAMP_STOCK").ok().as_deref()))
+}
+
+/// The level of global illumination a frame reset goes to: the one in the settings the title's routine is given where
+/// it goes on to read them, and otherwise the one it has kept.
+unsafe fn reset_level(base: usize, regs: *const suspect_loader::callhook::Regs) -> i32 {
+    unsafe {
+        let settings = regs.as_ref().map_or(0, |regs| regs.rcx as usize);
+        if settings != 0 && read::<u8>(base, SR_RESET_RUNS) == 1 {
+            ((settings + RESET_GI_TIER) as *const i32).read_unaligned()
+        } else {
+            read(base, GI_TIER)
         }
     }
 }
 
-unsafe extern "C" fn on_sr_reset(_regs: *mut suspect_loader::callhook::Regs) {
-    if crate::rrtitle::armed() {
-        return unsafe { on_sr_reset_armed(BASE.load(Relaxed)) };
+/// Aims the title's screen probes (see [`probe_clamp`]) for the row whose probes have `spacing`: at launch, when no
+/// level is known, or at a frame reset that goes to `level`.
+unsafe fn aim_probes(base: usize, spacing: i32, level: Option<i32>) {
+    static SAID: AtomicBool = AtomicBool::new(false);
+    let follows_row = level.is_some_and(|level| level >= 3) || !probe_clamp_stock();
+    unsafe {
+        let (target, in_use): (i32, i32) = (read(base, PROBE_CLAMP), read(base, PROBE_SPACING_NOW));
+        // Nothing says whether the title makes the maps before this hook or after it. Where it has already made them
+        // for a target under their spacing, on the way down from Ultra, they stay as it made them, with its passes:
+        // the title on its own keeps the least target it has had too.
+        if !follows_row && target < in_use {
+            if !SAID.swap(true, Relaxed) {
+                tracing::info!(
+                    "RT Ultra: the title keeps the probes of global illumination it made on the way down from Ultra \
+                     (aimed at {target} pixels, {in_use} apart) until it is started again"
+                );
+            }
+            return;
+        }
+        write(base, PROBE_CLAMP, probe_clamp(spacing, follows_row));
     }
+}
+
+/// The row of the table the title's getter at `+0x5451E10` takes for a level, which it holds between 0 and 3.
+fn level_row(level: i32) -> usize {
+    Q3 - (3 - level.clamp(0, 3) as usize) * (Q3 - Q2)
+}
+
+/// Where a frame reset leaves the title's screen probes, for the log: the level of global illumination it goes to, the
+/// spacing in the row of that level, and the spacing the title aims them at. Ultra's row says nothing of the levels
+/// under it, and with `rt_gi_ultra` on the title may be at any of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct LevelProbes {
+    level: i32,
+    apart: i32,
+    aimed_at: i32,
+}
+
+impl LevelProbes {
+    /// Whether the title runs its `Upscale` passes: it does while the target is under the spacing in use (`+0x53C8F10`).
+    fn upscaled(self) -> bool {
+        self.aimed_at < self.apart
+    }
+
+    fn line(self) -> String {
+        let LevelProbes { level, apart, aimed_at } = self;
+        let name = if level >= 3 { "Ultra" } else { "under Ultra" };
+        let upscaled = if self.upscaled() { format!(", upscaled by the title to {aimed_at}") } else { String::new() };
+        format!("RT Ultra: global illumination at level {level} of the title ({name}): screen probes {apart} pixels apart{upscaled}")
+    }
+}
+
+/// The title's screen probes at a frame reset that goes to `level`, read once the hook has aimed them. The title's
+/// routine makes the maps for the lesser of `PROBE_CLAMP` and the spacing in the row of the level and keeps it, so the
+/// lesser of the two is the target whichever of the reset's callbacks runs first.
+unsafe fn level_probes(base: usize, level: i32) -> LevelProbes {
+    unsafe {
+        let apart: i32 = read(base, level_row(level));
+        LevelProbes { level, apart, aimed_at: read::<i32>(base, PROBE_CLAMP).min(apart) }
+    }
+}
+
+/// Says in the log where a frame reset leaves the title's screen probes, once for each change.
+fn say_probes(now: LevelProbes) {
+    static SAID: AtomicU64 = AtomicU64::new(u64::MAX);
+    let key = u64::from(now.level as u32) << 32 | u64::from(now.apart as u16) << 16 | u64::from(now.aimed_at as u16);
+    if SAID.swap(key, Relaxed) != key {
+        tracing::info!("{}", now.line());
+    }
+}
+
+/// What a frame reset does where Ultra's row is in.
+unsafe fn reset_q3(base: usize, regs: *const suspect_loader::callhook::Regs) {
+    if q3_ready() {
+        unsafe {
+            let spacing = write_q3_row(base);
+            let level = reset_level(base, regs);
+            aim_probes(base, spacing, Some(level));
+            say_probes(level_probes(base, level));
+        }
+    }
+}
+
+unsafe extern "C" fn on_sr_reset(regs: *mut suspect_loader::callhook::Regs) {
     let base = BASE.load(Relaxed);
+    if crate::rrtitle::armed() {
+        return unsafe { on_sr_reset_armed(base, regs) };
+    }
     unsafe {
         guard_q3(base);
-        if q3_ready() {
-            write_q3_row(base, true);
-        }
+        reset_q3(base, regs);
         sync_upscale(base);
     }
 }
 
-unsafe fn on_sr_reset_armed(base: usize) {
+unsafe fn on_sr_reset_armed(base: usize, regs: *const suspect_loader::callhook::Regs) {
     unsafe {
         guard_q3(base);
-        if q3_ready() {
-            write_q3_row(base, true);
-        }
+        reset_q3(base, regs);
         crate::rrtitle::on_reset(base);
         sync_upscale(base);
     }
@@ -596,7 +764,10 @@ fn install_q3(base: usize, hooks_in: bool) {
         tracing::warn!("RT Ultra: Q3 safety clamps skipped because stock values differ ({})", mismatch.join(", "));
         return;
     }
-    unsafe { write_q3_row(base, true) };
+    unsafe {
+        let spacing = write_q3_row(base);
+        aim_probes(base, spacing, None);
+    }
     Q3_READY.store(true, Release);
     unsafe { sync_upscale(base) };
     tracing::info!(probes = q3_probes().0, "RT Ultra: full-res Q3 safety clamps installed");
@@ -866,7 +1037,7 @@ pub fn frame() {
             unsafe { apply_tune(base, t) };
             if WROTE.swap(which, Relaxed) != which {
                 if q3_ready() {
-                    unsafe { write_q3_row(base, false) };
+                    unsafe { write_q3_row(base) };
                 }
                 tracing::info!(
                     preset = [
@@ -887,7 +1058,7 @@ pub fn frame() {
                     unsafe { restore_stock_globals(base, stock) };
                 }
                 if q3_ready() {
-                    unsafe { write_q3_row(base, false) };
+                    unsafe { write_q3_row(base) };
                 }
                 tracing::info!("RT Ultra: restored stock reflection denoiser while DLSS Ray Reconstruction is not denoising");
             }
@@ -950,6 +1121,51 @@ mod tests {
     }
 
     #[test]
+    fn ultra_has_its_default_probes_unless_the_player_asks() {
+        // Finer than High's, which are 32 pixels in the title's table.
+        assert_eq!(DEFAULT_SIDE, 16);
+        for unset in [None, Some(""), Some(" "), Some("12"), Some("64"), Some("-8"), Some("fine")] {
+            assert_eq!(parse_q3_side(unset), DEFAULT_SIDE, "{unset:?}");
+        }
+        for (word, side) in [("32", 32), (" 16 ", 16), ("8", 8)] {
+            assert_eq!(parse_q3_side(Some(word)), side);
+        }
+        for render in [None, Some([1280, 720]), Some([1920, 1080]), Some([2560, 1440]), Some([3840, 2160]), Some([4096, 4096])] {
+            assert!(side_within(parse_q3_side(None), render) <= DEFAULT_SIDE, "{render:?}");
+        }
+    }
+
+    #[test]
+    fn the_probes_stay_within_what_the_titles_record_names() {
+        // 8-pixel probes at 3840x2160 are 480x270, twice what 16 bits name.
+        assert_eq!(probe_count(8, [3840, 2160]), 129_600);
+        assert_eq!(side_within(8, Some([3840, 2160])), 16);
+        assert_eq!(probe_count(16, [3840, 2160]), 32_400);
+        // DLSS Quality at that output.
+        assert_eq!(probe_count(8, [2560, 1440]), 57_600);
+        assert_eq!(side_within(8, Some([2560, 1440])), 8);
+        assert_eq!(probe_count(8, [2048, 2048]), MOST_PROBES);
+        assert_eq!(side_within(8, Some([2048, 2048])), 8);
+        assert_eq!(side_within(8, Some([2048, 2056])), 16);
+        // A side that is not a multiple of the probe's counts the last, partial probe.
+        assert_eq!(probe_count(8, [3440, 1441]), 430 * 181);
+        assert_eq!(side_within(8, Some([3440, 1440])), 16);
+        assert_eq!(side_within(8, Some([7680, 4320])), 32);
+        assert_eq!(side_within(16, Some([1920, 1080])), 16);
+        assert_eq!(side_within(32, Some([3840, 2160])), 32, "wider ones than asked, never narrower");
+        assert_eq!(side_within(8, Some([30720, 17280])), 32, "the widest there is");
+        // Before the first frame reset nobody knows the size.
+        assert_eq!([8, 16, 32].map(|asked| side_within(asked, None)), [16, 16, 32]);
+        for (side, ..) in PROBE_ROWS {
+            assert!(u32::try_from(side).is_ok_and(|side| side.is_power_of_two()));
+            for render in [[1280, 720], [1920, 1080], [2560, 1440], [3440, 1440], [3840, 2160], [5120, 2160], [5120, 2880]] {
+                let given = side_within(side, Some(render));
+                assert!(given >= side && probe_count(given, render) <= MOST_PROBES, "{side} at {render:?}: {given}");
+            }
+        }
+    }
+
+    #[test]
     fn ultra_gi_opt_in_installs_q3_safety_clamps_without_experimental_rt() {
         const CHILD: &str = "SUSPECT_TEST_ULTRA_GI_GUARDS";
         if std::env::var_os(CHILD).is_none() {
@@ -960,7 +1176,7 @@ mod tests {
                 .env_remove("SUSPECT_RT_EXPERIMENTAL")
                 .env("SUSPECT_RT_ULTRA", "off")
                 .env("SUSPECT_RR_DENOISER", "stock")
-                .env("SUSPECT_RT_Q3_PROBES", "16")
+                .env_remove("SUSPECT_RT_Q3_PROBES")
                 .env_remove("SUSPECT_RT_PROBE_ATLAS_32")
                 .output()
                 .unwrap();
@@ -1004,11 +1220,318 @@ mod tests {
         assert_eq!(unsafe { read::<i32>(base, Q3_PROBE_MULT) }, 2);
         assert_eq!(unsafe { read::<f32>(base, Q3_PROBE_SCALE) }, 2.0);
         assert_eq!(Q3_CAPS.map(|rva| unsafe { read::<i32>(base, rva) }), [2, 2, 2]);
-        assert_eq!(unsafe { read::<i32>(base, PROBE_CLAMP) }, 16);
+        assert_eq!(unsafe { read::<i32>(base, PROBE_CLAMP) }, STOCK_PROBE_CLAMP, "Ultra's row narrows it only at Ultra");
         assert_eq!(unsafe { read::<i32>(base, Q3 + 0xF0) }, 16);
         assert_eq!(unsafe { read::<[f32; 4]>(base, Q3_ROUGH[0]) }, SAFE_ROUGH);
         assert_eq!(unsafe { read::<[f32; 4]>(base, LIVE_REMAP[0]) }, SAFE_REMAP);
         assert_eq!(unsafe { read::<u8>(base, SR_UPSCALE) }, 0);
+    }
+
+    #[test]
+    fn the_titles_own_probe_clamp_stays_unless_the_row_is_followed() {
+        assert_eq!(STOCK_PROBE_CLAMP, 32);
+        for (spacing, ..) in PROBE_ROWS {
+            assert_eq!(probe_clamp(spacing, false), STOCK_PROBE_CLAMP, "{spacing}");
+            assert_eq!(probe_clamp(spacing, true), spacing, "{spacing}");
+        }
+    }
+
+    /// What the title's routine at `+0x1EE7BC0` does with the two spacings when it makes the probes' maps for a level:
+    /// the target is the lesser of `PROBE_CLAMP` and the row's, and it keeps both.
+    unsafe fn title_makes_the_probe_maps(base: usize, tier: i32) {
+        let row = Q3 - (3 - tier.clamp(0, 3) as usize) * (Q3 - Q2);
+        unsafe {
+            let spacing: i32 = read(base, row);
+            let target = read::<i32>(base, PROBE_CLAMP).min(spacing);
+            write(base, PROBE_SPACING_NOW, spacing);
+            write(base, PROBE_CLAMP, target);
+        }
+    }
+
+    /// Which of the title's two reset callbacks runs first: the one that makes the probes' maps (`+0x5C830F0`) or the
+    /// one this module hooks (`+0x5C83120`). Both get the same settings and nothing here says their order.
+    #[derive(Clone, Copy, Debug)]
+    enum First {
+        Hook,
+        Maps,
+    }
+
+    /// Runs the calling test again in a process of its own with `rt_gi_ultra` on and `SUSPECT_RT_PROBE_CLAMP_STOCK` as
+    /// given, and says whether this is that process.
+    fn in_a_process_with_ultra_gi(child: &str, probe_clamp_stock: Option<&str>) -> bool {
+        if std::env::var_os(child).is_some() {
+            return true;
+        }
+        let mut again = std::process::Command::new(std::env::current_exe().unwrap());
+        again
+            .args(["--exact", std::thread::current().name().unwrap()])
+            .env(child, "1")
+            .env("SUSPECT_RT_GI_ULTRA", "1")
+            .env_remove("SUSPECT_RT_EXPERIMENTAL")
+            .env("SUSPECT_RT_ULTRA", "off")
+            .env("SUSPECT_RR_DENOISER", "stock")
+            .env_remove("SUSPECT_RT_Q3_PROBES")
+            .env_remove("SUSPECT_RT_PROBE_ATLAS_32")
+            .env_remove("SUSPECT_RT_PROBE_CLAMP_STOCK");
+        if let Some(value) = probe_clamp_stock {
+            again.env("SUSPECT_RT_PROBE_CLAMP_STOCK", value);
+        }
+        let output = again.output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
+        false
+    }
+
+    /// The title's table as a launch finds it, with its maps made for a level under Ultra, and this option's row put in.
+    fn launch_with_ultra_gi(base: usize) {
+        unsafe {
+            for below_ultra in 1..=3 {
+                write(base, Q3 - below_ultra * (Q3 - Q2), 32i32);
+            }
+            write(base, Q3_PROBE_SPACING, 8i32);
+            write(base, Q3_PROBE_MULT, 1i32);
+            write(base, Q3_PROBE_SCALE, 4.0f32);
+            for cap in Q3_CAPS {
+                write(base, cap, 16i32);
+            }
+            write(base, Q3 + 0xF0, 32i32);
+            write(base, PROBE_CLAMP, STOCK_PROBE_CLAMP);
+            write(base, PROBE_SPACING_NOW, 32i32);
+            write(base, GI_TIER, 1i32);
+            write(base, SR_UPSCALE, 1u8);
+            write(base, SR_RESET_RUNS, 1u8);
+        }
+        install_tuning(base, 0, true);
+        assert!(q3_ready());
+        assert_eq!(unsafe { read::<i32>(base, Q3_PROBE_SPACING) }, 16);
+    }
+
+    /// The hooked half of a frame reset of the title that goes to a level of global illumination.
+    fn title_resets_to(base: usize, tier: i32) {
+        let mut settings = [0i32; 0x20];
+        settings[RESET_GI_TIER / 4] = tier;
+        let mut regs: suspect_loader::callhook::Regs = unsafe { std::mem::zeroed() };
+        regs.rcx = settings.as_ptr() as u64;
+        unsafe {
+            on_sr_reset(&mut regs);
+            // The hooked routine goes on to keep the level.
+            write(base, GI_TIER, tier);
+        }
+    }
+
+    fn frame_reset(base: usize, first: First, tier: i32) {
+        match first {
+            First::Hook => {
+                title_resets_to(base, tier);
+                unsafe { title_makes_the_probe_maps(base, tier) };
+            }
+            First::Maps => {
+                unsafe { title_makes_the_probe_maps(base, tier) };
+                title_resets_to(base, tier);
+            }
+        }
+    }
+
+    /// The target spacing and the one in use: the title runs its `Upscale` passes while the first is under the second
+    /// (`+0x53C8F10`), and another reader (`+0x525E830`) takes the first with the maps' size.
+    fn spacings(base: usize) -> (i32, i32) {
+        unsafe { (read(base, PROBE_CLAMP), read(base, PROBE_SPACING_NOW)) }
+    }
+
+    #[test]
+    fn ultra_gi_opt_in_leaves_the_titles_probe_upscale_off_below_ultra() {
+        if !in_a_process_with_ultra_gi("SUSPECT_TEST_ULTRA_GI_PROBE_CLAMP", None) {
+            return;
+        }
+        let mock = crate::rrtitle::title_guard::Guarded::new(0x0880_0000);
+        let base = mock.base;
+        BASE.store(base, Relaxed);
+        UPSCALE_OK.store(true, Relaxed);
+
+        for first in [First::Hook, First::Maps] {
+            // The player turns the option on and leaves the title's own setting at High or under: that is High.
+            for tier in [2, 1, 0] {
+                launch_with_ultra_gi(base);
+                assert_eq!(spacings(base), (32, 32), "{first:?}, level {tier}, before any reset");
+                for reset in 0..3 {
+                    frame_reset(base, first, tier);
+                    assert_eq!(spacings(base), (32, 32), "{first:?}, level {tier}, reset {reset}");
+                }
+            }
+            // At Ultra the target is the row's own, as it was.
+            launch_with_ultra_gi(base);
+            for reset in 0..3 {
+                frame_reset(base, first, 3);
+                assert_eq!(spacings(base), (16, 16), "{first:?}, Ultra, reset {reset}");
+            }
+            // From Ultra down to High without leaving the title.
+            for reset in 0..3 {
+                frame_reset(base, first, 2);
+                match first {
+                    First::Hook => assert_eq!(spacings(base), (32, 32), "{first:?}, High after Ultra, reset {reset}"),
+                    // The title has made its maps for Ultra's target before the hook hears of the level: what it
+                    // made them for stays, as it does in the title alone, until the title is started again.
+                    First::Maps => assert_eq!(spacings(base), (16, 32), "{first:?}, High after Ultra, reset {reset}"),
+                }
+            }
+            // And up from High.
+            launch_with_ultra_gi(base);
+            frame_reset(base, first, 2);
+            for reset in 0..3 {
+                frame_reset(base, first, 3);
+                assert_eq!(spacings(base), (16, 16), "{first:?}, Ultra after High, reset {reset}");
+            }
+        }
+
+        // A reset the title does not go on with: it leaves its argument unread, and so does the hook. The level is the
+        // one the title has kept.
+        launch_with_ultra_gi(base);
+        let mut regs: suspect_loader::callhook::Regs = unsafe { std::mem::zeroed() };
+        regs.rcx = 8;
+        unsafe {
+            write(base, SR_RESET_RUNS, 0u8);
+            write(base, GI_TIER, 2i32);
+            on_sr_reset(&mut regs);
+            assert_eq!(spacings(base), (32, 32), "a reset that does not run, at High");
+            write(base, GI_TIER, 3i32);
+            on_sr_reset(&mut regs);
+            assert_eq!(read::<i32>(base, PROBE_CLAMP), 16, "a reset that does not run, at Ultra");
+        }
+        BASE.store(0, Relaxed);
+        UPSCALE_OK.store(false, Relaxed);
+    }
+
+    #[test]
+    fn the_probe_clamp_switch_aims_every_level_at_ultras_probes_as_2_2_0_did() {
+        if !in_a_process_with_ultra_gi("SUSPECT_TEST_ULTRA_GI_PROBE_CLAMP_ROW", Some("0")) {
+            return;
+        }
+        let mock = crate::rrtitle::title_guard::Guarded::new(0x0880_0000);
+        let base = mock.base;
+        BASE.store(base, Relaxed);
+        UPSCALE_OK.store(true, Relaxed);
+        for first in [First::Hook, First::Maps] {
+            launch_with_ultra_gi(base);
+            assert_eq!(spacings(base), (16, 32), "{first:?}, before any reset");
+            for (tier, there) in [(2, (16, 32)), (3, (16, 16)), (2, (16, 32))] {
+                for reset in 0..2 {
+                    frame_reset(base, first, tier);
+                    assert_eq!(spacings(base), there, "{first:?}, level {tier}, reset {reset}");
+                }
+            }
+        }
+        BASE.store(0, Relaxed);
+        UPSCALE_OK.store(false, Relaxed);
+    }
+
+    #[test]
+    fn the_line_of_a_level_names_it_and_says_when_the_title_upscales_its_probes() {
+        // The getter's rows: the table starts at `+0x6B4D760`, and a level outside 0 to 3 has the nearest one.
+        assert_eq!([-1, 0, 1, 2, 3, 4].map(level_row), [0x06B4_D760, 0x06B4_D760, 0x06B4_D860, Q2, Q3, Q3]);
+
+        let high = LevelProbes { level: 2, apart: 32, aimed_at: 32 };
+        assert!(!high.upscaled());
+        assert_eq!(high.line(), "RT Ultra: global illumination at level 2 of the title (under Ultra): screen probes 32 pixels apart");
+        let ultra = LevelProbes { level: 3, apart: 16, aimed_at: 16 };
+        assert!(!ultra.upscaled());
+        assert_eq!(ultra.line(), "RT Ultra: global illumination at level 3 of the title (Ultra): screen probes 16 pixels apart");
+        // What 2.2.0 left High at with the option on.
+        let high_of_2_2_0 = LevelProbes { level: 2, apart: 32, aimed_at: 16 };
+        assert!(high_of_2_2_0.upscaled());
+        assert_eq!(
+            high_of_2_2_0.line(),
+            "RT Ultra: global illumination at level 2 of the title (under Ultra): screen probes 32 pixels apart, upscaled by the title to 16"
+        );
+    }
+
+    /// The messages that say the level of global illumination among those the log is given while `f` runs.
+    fn levels_said(f: impl FnOnce()) -> Vec<String> {
+        use std::sync::{Arc, Mutex};
+
+        struct Lines(Arc<Mutex<Vec<String>>>);
+
+        impl tracing::Subscriber for Lines {
+            fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+                true
+            }
+
+            fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+                tracing::span::Id::from_u64(1)
+            }
+
+            fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+
+            fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+
+            fn event(&self, event: &tracing::Event<'_>) {
+                struct Text(String);
+                impl tracing::field::Visit for Text {
+                    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+                        if field.name() == "message" {
+                            self.0 = format!("{value:?}");
+                        }
+                    }
+                }
+                let mut text = Text(String::new());
+                event.record(&mut text);
+                self.0.lock().unwrap_or_else(|e| e.into_inner()).push(text.0);
+            }
+
+            fn enter(&self, _: &tracing::span::Id) {}
+
+            fn exit(&self, _: &tracing::span::Id) {}
+        }
+
+        let lines = Arc::new(Mutex::new(Vec::new()));
+        tracing::subscriber::with_default(Lines(lines.clone()), f);
+        let lines = lines.lock().unwrap_or_else(|e| e.into_inner());
+        lines.iter().filter(|line| line.starts_with("RT Ultra: global illumination at level")).cloned().collect()
+    }
+
+    #[test]
+    fn the_log_says_the_level_a_frame_reset_goes_to_and_the_probes_the_title_is_left_with() {
+        if !in_a_process_with_ultra_gi("SUSPECT_TEST_ULTRA_GI_LEVEL_SAID", None) {
+            return;
+        }
+        let mock = crate::rrtitle::title_guard::Guarded::new(0x0880_0000);
+        let base = mock.base;
+        BASE.store(base, Relaxed);
+        UPSCALE_OK.store(true, Relaxed);
+
+        // The option on and the title's own setting at High, as in the log of the player with the dark trails, whose
+        // only word of the probes was that of Ultra's row.
+        launch_with_ultra_gi(base);
+        assert_eq!(
+            levels_said(|| frame_reset(base, First::Hook, 2)),
+            ["RT Ultra: global illumination at level 2 of the title (under Ultra): screen probes 32 pixels apart"]
+        );
+
+        // Whichever callback runs first, what a reset says is what the title has when the whole reset is over, and it
+        // is said once for each change: High, Ultra, and down to High again without leaving the title.
+        let mut said_last = Some(LevelProbes { level: 2, apart: 32, aimed_at: 32 });
+        let mut all = Vec::new();
+        for first in [First::Hook, First::Maps] {
+            launch_with_ultra_gi(base);
+            for tier in [2, 2, 3, 3, 2, 2] {
+                let said = levels_said(|| frame_reset(base, first, tier));
+                let (aimed_at, apart) = spacings(base);
+                let left = LevelProbes { level: tier, apart, aimed_at };
+                let news = if said_last == Some(left) { Vec::new() } else { vec![left.line()] };
+                assert_eq!(said, news, "{first:?}, level {tier}");
+                said_last = Some(left);
+                all.extend(said);
+            }
+        }
+        assert_eq!(
+            all,
+            [
+                "RT Ultra: global illumination at level 3 of the title (Ultra): screen probes 16 pixels apart",
+                "RT Ultra: global illumination at level 2 of the title (under Ultra): screen probes 32 pixels apart",
+                "RT Ultra: global illumination at level 3 of the title (Ultra): screen probes 16 pixels apart",
+                "RT Ultra: global illumination at level 2 of the title (under Ultra): screen probes 32 pixels apart, upscaled by the title to 16",
+            ]
+        );
+        BASE.store(0, Relaxed);
+        UPSCALE_OK.store(false, Relaxed);
     }
 
     #[test]
@@ -1236,7 +1759,7 @@ mod tests {
                     sync_upscale(base);
                     assert!(suspect_gpu::rrhit::full_res_reflections(), "{mode:?} {tier}");
                     suspect_gpu::rrhit::set_full_res_reflections(false);
-                    on_sr_reset_armed(base);
+                    on_sr_reset_armed(base, std::ptr::null());
                 }
                 assert_eq!(unsafe { read::<u8>(base, SR_UPSCALE) }, 1, "{mode:?} {tier}");
                 assert!(suspect_gpu::rrhit::full_res_reflections(), "{mode:?} {tier}: a reset publishes the full grid");

@@ -399,6 +399,65 @@ fn what_waits_for_a_restart_is_asked_about_and_told_afterwards() {
     }
 }
 
+const NR_STRENGTHS: [SettingId; 4] =
+    [SettingId::DlssNrIntensity, SettingId::DlssNrStructure, SettingId::DlssNrTone, SettingId::DlssNrSkin];
+const NR_FILE: &str = "[graphics]\nupscaler = \"dlss\"\ndlss_nr = true\ndlss_nr_tone = 25\n";
+
+/// They were saved and nothing else, so a player who lowered them saw the same picture until a restart.
+#[test]
+fn the_strengths_of_dlss_5_are_the_models_as_they_change() {
+    use suspect_gpu::nr::asked;
+    let Some(mut rig) = alone_with("the_strengths_of_dlss_5_are_the_models_as_they_change", NR_FILE) else { return };
+    assert_eq!(rig.menu.held.value(engine(SettingId::DlssNrTone)), Some(5), "the player's own of before");
+    for (field, id) in (0u8..).zip(NR_STRENGTHS) {
+        let row = engine(id);
+        assert_eq!((asked(field), rig.menu.held.timing(row, 3)), (None, When::Now), "{id:?}");
+        rig.choose(row, 4 + u16::from(field));
+        let percent = 20 + 5 * i32::from(field);
+        assert_eq!(asked(field), Some(percent as f32 / 100.0), "{id:?}");
+        assert_eq!(rig.saved("graphics", id.canon().unwrap().key), Some(percent.to_string()), "{id:?}");
+        assert!(!rig.menu.held.pending(row) && tag_of(&rig.menu, row) != Some("Next start"), "{id:?}");
+    }
+    // Fixed by the launcher's variables, it stays what it is.
+    crate::settings::extra::record_override("SUSPECT_DLSS_NR_SKIN");
+    assert!(OverlaySettings.apply_live_setting(SettingId::DlssNrSkin, 0, When::Now).is_err());
+    assert_eq!(asked(3), Some(0.35));
+}
+
+/// `SUSPECT_DLSS_NR_LIVE=0`, as up to 2.1.0.
+#[test]
+fn the_strengths_of_dlss_5_can_be_left_for_the_next_start() {
+    let start = [("SUSPECT_DLSS_NR_LIVE", "0")];
+    let Some(mut rig) = alone_in("the_strengths_of_dlss_5_can_be_left_for_the_next_start", NR_FILE, &start) else { return };
+    for (field, id) in (0u8..).zip(NR_STRENGTHS) {
+        let row = engine(id);
+        rig.choose(row, 3);
+        assert_eq!((suspect_gpu::nr::asked(field), rig.menu.held.timing(row, 3)), (None, When::Start), "{id:?}");
+        assert_eq!(rig.saved("graphics", id.canon().unwrap().key).as_deref(), Some("15"), "{id:?}");
+        assert!(rig.menu.held.pending(row), "{id:?}");
+    }
+}
+
+/// The line of what runs is too short for it: it said that DLSS 5 has the look of before, and not what brings the new one.
+#[test]
+fn what_dlss_5_says_of_its_look_is_not_cut() {
+    use super::pages::{running_line, with_sentence};
+    let engines = || Some(("the engine's words".to_owned(), theme::DIM));
+    for key in ["running.nr_look_restart", "running.nr_look_memory"] {
+        let says = words::t(key);
+        assert_ne!(says, key);
+        let (line, sentence) = running_line(says.to_owned());
+        assert_eq!((line.as_str(), sentence.as_deref()), (words::t("menu.choice.on"), Some(says)));
+        let said = Some((says.to_owned(), theme::AMBER));
+        assert_eq!(with_sentence(sentence.clone(), None, engines()), (said.clone(), engines()), "under the rows");
+        let locked = Some(("why it is fixed".to_owned(), theme::DIM));
+        assert_eq!(with_sentence(sentence, locked.clone(), engines()), (locked, said), "on the card");
+    }
+    let usual = "DLSS Quality  \u{00B7}  preset K";
+    assert_eq!(running_line(usual.to_owned()), (usual.to_owned(), None));
+    assert_eq!(with_sentence(None, None, engines()), (None, engines()));
+}
+
 /// Beer RR was shown on, and nothing else, where the engine had left it off at the start.
 #[test]
 fn raw_reflections_left_off_at_the_start_say_so_and_why() {
@@ -993,6 +1052,22 @@ fn the_last_stable_settings_bring_a_preset_back_with_what_is_not_offered() {
     draft::act(&mut rig.menu, 3);
     rig.apply();
     assert_eq!((rig.saved("raw_block", "texture_quality").as_deref(), preset_in(&rig)), (Some("ultra"), name));
+}
+
+/// The sixth, whose values are for a card with the memory that the file names here, whatever the PC has.
+#[test]
+fn best_picture_is_the_one_for_the_memory_of_the_card() {
+    let text = "[overrides]\nSUSPECT_BEST_PICTURE_GB = \"16\"\n";
+    let Some(mut rig) = alone_with("best_picture_is_the_one_for_the_memory_of_the_card", text) else { return };
+    let (preset, series_x, best) = (engine(SettingId::GraphicsPreset), 2, 6);
+    assert_eq!(rig.menu.held.text(preset, Some(best)), "Best picture");
+    let of_file = |rig: &Rig| [("raw_block", "bvh_quality"), ("raw_block", "tree_quality"), ("graphics", "view_distance")].map(|(section, key)| rig.saved(section, key).unwrap_or_default());
+    rig.choose(preset, best);
+    assert_eq!((preset_in(&rig).as_str(), rig.menu.held.value(preset)), ("best_picture", Some(best)));
+    assert_eq!(of_file(&rig), ["ultra+", "ultra", "1.5"]);
+    // Another preset leaves none of it.
+    rig.choose(preset, series_x);
+    assert_eq!((preset_in(&rig).as_str(), of_file(&rig)), ("series_x", ["", "", ""].map(str::to_owned)));
 }
 
 /// The same for a profile of the player's.

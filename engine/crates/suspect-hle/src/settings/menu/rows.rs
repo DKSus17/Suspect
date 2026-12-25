@@ -196,6 +196,7 @@ const ORDER: [(Page, &[Name]); 10] = [
             O("neural_rendering_place"),
             O("neural_rendering_scale"),
             E(SettingId::DlssNrBuild),
+            O("neural_rendering_style"),
             E(SettingId::DlssNrIntensity),
             E(SettingId::DlssNrStructure),
             E(SettingId::DlssNrTone),

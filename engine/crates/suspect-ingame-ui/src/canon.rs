@@ -29,7 +29,7 @@ pub(crate) const fn of(id: SettingId) -> Option<&'static Canon> {
         SettingId::HeatHaze => Some(&Canon { section: "graphics", key: "heatwave", tokens: &["off", "on"] }),
         SettingId::DepthOfField => Some(&Canon { section: "graphics", key: "depth_of_field", tokens: &["off", "on"] }),
         SettingId::Vignette => Some(&Canon { section: "graphics", key: "vignette", tokens: &["off", "on"] }),
-        SettingId::Resolution => Some(&Canon { section: "display", key: "resolution", tokens: &["match_monitor", "5120x2160", "3840x2160", "5120x1440", "3840x1600", "3440x1440", "2560x1600", "2560x1440", "2560x1080", "1920x1200", "1920x1080", "1664x936", "1280x720", "3840x2400", "1680x1050", "1280x800"] }),
+        SettingId::Resolution => Some(&Canon { section: "display", key: "resolution", tokens: &["match_monitor", "5120x2160", "3840x2160", "5120x1440", "3840x1600", "3440x1440", "2560x1600", "2560x1440", "2560x1080", "1920x1200", "1920x1080", "1664x936", "1280x720", "3840x2400", "1680x1050", "1280x800", "3840x1080"] }),
         SettingId::Vsync => Some(&Canon { section: "display", key: "vsync", tokens: &["off", "on"] }),
         SettingId::RtGiUltra => Some(&Canon { section: "graphics", key: "rt_gi_ultra", tokens: &["off", "on"] }),
         SettingId::ControlPreset => Some(&Canon { section: "controls", key: "preset", tokens: &["default", "vodka", "classic", "custom"] }),
@@ -175,7 +175,7 @@ pub(crate) const fn of(id: SettingId) -> Option<&'static Canon> {
         SettingId::NvapiCvv => Some(&Canon { section: "graphics", key: "nvapi_cvv", tokens: &["default", "off", "on"] }),
         SettingId::Language => Some(&Canon { section: "ui", key: "language", tokens: &["default", "en", "de", "fr", "pl", "tr", "zh-CN", "zh-TW", "es", "pt-BR", "ru"] }),
         SettingId::RrRaw => Some(&Canon { section: "graphics", key: "rr_raw", tokens: &["off", "on"] }),
-        SettingId::GraphicsPreset => Some(&Canon { section: "meta", key: "profile", tokens: &["custom", "ps5_pro", "series_x", "series_s", "low_spec_8gb", "high_end_pc", "", "", "", ""] }),
+        SettingId::GraphicsPreset => Some(&Canon { section: "meta", key: "profile", tokens: &["custom", "ps5_pro", "series_x", "series_s", "low_spec_8gb", "high_end_pc", "best_picture", "", "", "", ""] }),
         _ => None,
     }
 }

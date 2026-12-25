@@ -83,11 +83,11 @@ Match the **`+0x...`** offset after `dll` to the table below:
 - **Fix:** Verify your unpacked title directory is complete and undamaged, and confirm `Suspect\game-dir.txt` points to the root title directory containing `MicrosoftGame.config`.
 
 ### `+0x247af2d` — Crashes Immediately at Startup (`System Init, Frame 0`) After Changing Resolution
-- **Exact Cause:** On older builds, changing `resolution` away from the console preset's native output size (`3840x2160` on `series-x.cmd`, `1920x1080` on `series-s.cmd`) asserted the UI render-target pool check at `+0x247af2d`. Current builds automatically patch the retail UI pool (`+0x247AD4A` / `+0x247AD45`) for supported presets (`2560x1440`, `1920x1080`, `1664x936`, `1280x720`, plus `3440x1440`, `3840x1600`, `5120x1440`, and `5120x2160`), so this error now only triggers on older versions or unsupported custom dimensions.
+- **Exact Cause:** On older builds, changing `resolution` away from the console preset's native output size (`3840x2160` on `series-x.cmd`, `1920x1080` on `series-s.cmd`) asserted the UI render-target pool check at `+0x247af2d`. Current builds automatically patch the retail UI pool (`+0x247AD4A` / `+0x247AD45`) for supported presets (`2560x1440`, `1920x1080`, `1664x936`, `1280x720`, plus `2560x1080`, `3440x1440`, `3840x1080`, `3840x1600`, `5120x1440`, and `5120x2160`), so this error now only triggers on older versions or unsupported custom dimensions.
 - **Fix:**
   1. Update to a recent build that supports `2560x1440` / `1440p`, `1920x1080` / `1080p`, `1664x936` / `936p`, and `1280x720` / `720p` on Series X, or delete `resolution = ...` from `Suspect\data\<title_id>\settings.ini` to reset to console default.
   2. You can also keep output resolution higher and lower **`Upscaler Scale`** in the `F10` menu (`Quality` / `Balanced` / `Performance`) to reduce internal rendering load.
-  3. For **21:9 / 32:9 Ultrawide**, set `resolution` to `3440x1440`, `3840x1600`, `5120x1440`, or `5120x2160`.
+  3. For **21:9 / 32:9 Ultrawide**, set `resolution` to `2560x1080`, `3440x1440`, `3840x1080`, `3840x1600`, `5120x1440`, or `5120x2160`.
 
 ### `+0x2219650` — Crashes During Boot Screens on Series S
 - **Registers:** `rdx = rdi = 0x882000`, `r8 = rsi = 0x10000`
@@ -131,13 +131,16 @@ Match the **`+0x...`** offset after `dll` to the table below:
 - **1440p Monitor Shows a White Picture When Pressing `Alt+Enter` on `series-x.cmd`:**
   - Known quirk when stretching a `3840x2160` Series X swapchain via `Alt+Enter` on certain `2560x1440` displays (opening the pause menu temporarily restores it).
   - **Workaround:** Play in the normal window (Windows DWM scales it cleanly without white-out), use a third-party borderless window utility (e.g. Borderless Gaming), or run `series-s.cmd`.
+- **G-SYNC / VRR Stays Off With Windows Display Scaling Above 100%:**
+  - From 2.2.0 on the engine tells Windows that it draws in the screen's own pixels, so a borderless window is not stretched by the desktop. The log says so in a line with `display scaling:`.
+  - On older versions: right-click `victory-suspect.exe` → Properties → Compatibility → Change high DPI settings → tick **Override high DPI scaling behavior** and pick **Application**.
 - **Missing Voices / Audio During Phone Calls:**
   - **Fixed in current releases** — ported full `DECODE_CONVERT_OPUS` and `CONVERT_PCM` sample-rate conversion (`xapu.dll`) along with XMA2 overlap-buffer carry/resume (`acphal.dll` / `suspect-formats`). Replace `Suspect\bin\victory-suspect.exe` with the latest release.
   - *(Note: if the caller icon or subtitles shimmer/flicker while FSR Frame Generation is enabled, try toggling **Frame Generation: Off** in `F10`.)*
 - **Windows Defender Flagging `victory-suspect.exe` / `suspect.zip`:**
   - False positive: `victory-suspect.exe` is an unsigned Rust compatibility layer that maps and patches an Xbox PE executable in memory, which triggers generic heuristic detections. Full GPL-3.0 source is in this repository if you prefer to audit and run `cargo build --release -p suspect` yourself.
 - **GTX 10-Series (Pascal, e.g., GTX 1080 Ti) / Older GPUs Without DXR or Mesh Shaders:**
-  - The game heavily uses DirectX 12 Ultimate features (Shader Model 6.6, hardware ray tracing / DXR, tiled resources). Cards without DXR / SM 6.6 (GTX 10-series, GTX 16-series) are not supported by Suspect's GPU layer. If `logs/play.log` reports `host GPU has no mesh shaders (or no shader model 6.6)`, the host cannot create the affected translated mesh-shader pipeline; missing geometry or black areas can therefore be a hardware-capability limitation, not damaged game textures. Reinstalling the game or clearing its texture cache cannot add these D3D12 features.
+  - The game heavily uses DirectX 12 Ultimate features (Shader Model 6.6, hardware ray tracing / DXR, tiled resources). Cards without mesh shaders or Shader Model 6.6 (GTX 10-series and older) are not supported by Suspect's GPU layer. The GTX 16-series has mesh shaders and is the least that VIctory Suspect asks for, but it has none of the RTX features. If `logs/play.log` reports `host GPU has no mesh shaders (or no shader model 6.6)`, the host cannot create the affected translated mesh-shader pipeline; missing geometry or black areas can therefore be a hardware-capability limitation, not damaged game textures. Reinstalling the game or clearing its texture cache cannot add these D3D12 features.
 - **Linux / Proton (`vkd3d-proton`):**
   - Black world geometry with working menus can indicate a missing native `d3dcompiler_47.dll`.
   - Use `SUSPECT_PIPELINE_BLOBS=0` to diagnose warm-cache corruption on RADV. To opt into Mesa's RADV transfer queue, set `RADV_EXPERIMENTAL=transfer_queue` in the environment.

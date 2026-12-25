@@ -580,6 +580,20 @@ fn reopen_wait(failures: u32) -> Duration {
         .min(REOPEN_MAX)
 }
 
+/// The right sticks for Frame Warp, on every tick: with a pad SDL reads or a native one, whose reports come by its id
+/// (`host::late_hid`). Without this a turn by the stick was only followed on pads read through XInput.
+// After typewordgorkem's pull request 671 of larp-more-better (GPL-3.0-or-later).
+fn publish_sticks(sdl: [Option<PadState>; PADS], native: [Option<u64>; PADS]) {
+    for (slot, (pad, id)) in sdl.into_iter().zip(native).enumerate() {
+        host::ps_slot(slot, id.filter(|_| pad.is_none()).unwrap_or(u64::MAX));
+        let had = host::SDL_STICKS[slot].swap(pad.is_some(), Ordering::Relaxed);
+        // One that went leaves its stick at rest.
+        if pad.is_some() || (had && id.is_none()) {
+            super::publish_stick(slot, pad.as_ref());
+        }
+    }
+}
+
 /// What the thread keeps across ticks.
 struct Thread<'a> {
     api: Api,
@@ -638,6 +652,9 @@ impl Thread<'_> {
         self.plug();
         self.poll_native();
         self.read();
+        if suspect_gpu::framewarp::wanted() && suspect_gpu::framewarp::follows_every_stick() {
+            publish_sticks(self.pads.each_ref().map(|pad| pad.as_ref().map(|pad| pad.raw.state())), self.native_slots);
+        }
         self.rumble();
     }
 
@@ -921,6 +938,38 @@ mod tests {
             [500, 1000, 2000, 4000, 8000, 8000, 8000].map(Duration::from_millis)
         );
         assert_eq!(reopen_wait(u32::MAX), REOPEN_MAX);
+    }
+
+    #[test]
+    fn frame_warp_gets_the_right_stick_of_the_pads_sdl_reads_and_the_ids_of_the_native_ones() {
+        // Only this test publishes: the others leave Frame Warp off.
+        let raw = Raw { axes: [0, 0, 16384, -16384, 0, 0], ..Raw::default() };
+        let native = || std::array::from_fn(|slot| host::PS_SLOT_IDS[slot].load(Ordering::Relaxed));
+        let held = || host::SDL_STICKS.each_ref().map(|slot| slot.load(Ordering::Relaxed));
+        let published = |slot: usize| {
+            let (stick, time) = &super::super::LIVE_STICK[slot];
+            let stick = stick.load(Ordering::Relaxed);
+            ([f32::from_bits(stick as u32), f32::from_bits((stick >> 32) as u32)], time.load(Ordering::Relaxed))
+        };
+        assert_eq!(published(1), ([0.0; 2], 0), "nothing published yet");
+
+        publish_sticks([None, Some(raw.state()), None, None], [None, None, Some(7), None]);
+        let ([x, y], time) = published(1);
+        assert!((x - 0.5).abs() < 0.001 && (y - 0.5).abs() < 0.001, "up is positive: {x} {y}");
+        assert_ne!(time, 0);
+        assert_eq!(held(), [false, true, false, false], "XInput's pad of that number is not read over it");
+        assert_eq!(native(), [u64::MAX, u64::MAX, 7, u64::MAX]);
+
+        // The pad goes: its stick is at rest, and the slot is XInput's again.
+        publish_sticks([None; PADS], [None, None, Some(7), None]);
+        assert_eq!(published(1).0, [0.0; 2]);
+        assert_ne!(published(1).1, 0);
+        assert_eq!(held(), [false; PADS]);
+
+        // A native pad's own reports come by its id: nothing is published in its place.
+        assert_eq!(published(2), ([0.0; 2], 0));
+        publish_sticks([None; PADS], [None; PADS]);
+        assert_eq!(native(), [u64::MAX; PADS]);
     }
 
     #[test]

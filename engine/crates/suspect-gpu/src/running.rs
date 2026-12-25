@@ -105,6 +105,12 @@ pub fn passing(why: &str) -> bool {
         .any(|key| suspect_core::i18n::own::text(key) == why)
 }
 
+/// A [`State::On`]'s `words` are a sentence, longer than the line beside a technology's name: "On" is said there, and
+/// they go where all of them can be read.
+pub fn is_a_sentence(words: &str) -> bool {
+    ["running.nr_look_restart", "running.nr_look_memory"].iter().any(|key| suspect_core::i18n::own::text(key) == words)
+}
+
 /// Work stamped where it is done.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Work {

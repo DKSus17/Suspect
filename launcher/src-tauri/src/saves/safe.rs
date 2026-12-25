@@ -57,9 +57,10 @@ pub(super) fn rename(from: &Path, to: &Path) -> Result<(), String> {
     patiently(|| std::fs::rename(from, to).map_err(|e| e.to_string()))
 }
 
-/// `v12.new`: a save the game is writing, or one that was cut short, which it takes away by itself. Nothing in it is
-/// ever opened: Windows does not let the game give its name to a folder that somebody is reading, and the save fails.
-pub(super) fn unfinished(folder: &std::ffi::OsStr) -> bool {
+/// `v12.new`: a save the game is writing, or one that was cut short, which it takes away by itself. No file in it is
+/// ever opened, not even to ask what it is: while one is, however it is shared, Windows does not let the game give
+/// the folder its name, and the save is lost.
+pub(crate) fn unfinished(folder: &std::ffi::OsStr) -> bool {
     folder.to_string_lossy().ends_with(".new")
 }
 

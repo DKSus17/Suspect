@@ -44,10 +44,13 @@ fn noise(x: f32, y: f32) -> f32 {
 
 /// One frame of a scene: a pixel's light and its move to the last frame, in render pixels.
 type Pixel<'a> = &'a dyn Fn(f32, f32) -> (f32, [f32; 2]);
+/// How near a pixel of it is: the depth as the title gives it, reversed.
+type Depth<'a> = &'a dyn Fn(f32, f32) -> f32;
 
 struct Card {
     color: ID3D12Resource,
     vectors: ID3D12Resource,
+    depth: ID3D12Resource,
     scale: [f32; 2],
     now: MutexGuard<'static, u64>,
 }
@@ -72,20 +75,39 @@ impl Card {
         crate::host::host().expect("a D3D12 device");
         let mut now = ALONE.lock().unwrap_or_else(|e| e.into_inner());
         *now += 100;
-        Card { color: texture(DXGI_FORMAT_R16G16B16A16_FLOAT), vectors: texture(DXGI_FORMAT_R16G16_FLOAT), scale, now }
+        Card {
+            color: texture(DXGI_FORMAT_R16G16B16A16_FLOAT),
+            vectors: texture(DXGI_FORMAT_R16G16_FLOAT),
+            depth: texture(DXGI_FORMAT_R32_FLOAT),
+            scale,
+            now,
+        }
     }
 
     /// The vectors after `pixel`'s frame, as moves in render pixels, and whether they were corrected.
     fn frame(&mut self, pixel: Pixel, change: impl FnOnce(&mut Frame)) -> (Vec<[f32; 2]>, bool) {
+        self.frame_with(pixel, None, change)
+    }
+
+    /// The same, with the depth where there is one.
+    fn frame_with(&mut self, pixel: Pixel, depth: Option<Depth>, change: impl FnOnce(&mut Frame)) -> (Vec<[f32; 2]>, bool) {
         let host = crate::host::host().expect("a D3D12 device");
         let list = host.new_list().unwrap();
         let mut uploads = Vec::new();
-        for (texture, format, words) in
-            [(&self.color, DXGI_FORMAT_R16G16B16A16_FLOAT, 4usize), (&self.vectors, DXGI_FORMAT_R16G16_FLOAT, 2)]
-        {
+        for (texture, format, words) in [
+            (&self.color, DXGI_FORMAT_R16G16B16A16_FLOAT, 4usize),
+            (&self.vectors, DXGI_FORMAT_R16G16_FLOAT, 2),
+            (&self.depth, DXGI_FORMAT_R32_FLOAT, 0),
+        ] {
             let (upload, data) = host.upload_buffer(crate::hostmem::Pool::Upload, (PITCH * H as usize) as u64).unwrap();
             for y in 0..H as usize {
                 for x in 0..W as usize {
+                    if words == 0 {
+                        let near = depth.map_or(0.0, |depth| depth(x as f32 + 0.5, y as f32 + 0.5));
+                        // SAFETY: inside the buffer of `H` rows of `PITCH` bytes.
+                        unsafe { data.add(y * PITCH + x * 4).cast::<f32>().write(near) };
+                        continue;
+                    }
                     let (light, [mx, my]) = pixel(x as f32 + 0.5, y as f32 + 0.5);
                     let texel = [light, light, light, 1.0];
                     let vector = [mx / self.scale[0], my / self.scale[1]];
@@ -127,6 +149,8 @@ impl Card {
             vectors: &self.vectors,
             vectors_scale: self.scale,
             vectors_at_output: false,
+            depth: depth.map(|_| &self.depth),
+            depth_inverted: true,
             render: [W, H],
             reset: false,
             jitter: [0.0; 2],
@@ -173,19 +197,34 @@ fn body(n: f32, step: f32) -> [f32; 4] {
 fn shadow(n: f32, step: f32, end: f32) -> [f32; 4] {
     [190.0 + step * n, 134.0, 250.0 + step * n, end]
 }
-/// Where a short shadow ends, and one whose end no ring reaches from the body.
+
+/// Where a short shadow ends, and one that ends far from the body.
 const SHORT: f32 = 184.0;
 const LONG: f32 = 262.0;
 
+/// What the ground gives back of the light: one shade with a little grain in it, or slabs of two shades with dark joints.
+fn asphalt(x: f32, y: f32) -> f32 {
+    0.5 + 0.03 * noise(x / 4.0, y / 4.0) + 0.05 * noise(x / 40.0, y / 40.0)
+}
+fn slabs(x: f32, y: f32) -> f32 {
+    let slab = if ((x / 28.0).floor() + (y / 17.0).floor()) as i64 % 2 == 0 { 0.12 } else { -0.12 };
+    let joint = if x.rem_euclid(28.0) < 2.0 || y.rem_euclid(17.0) < 2.0 { -0.15 } else { 0.0 };
+    0.55 + slab + joint + 0.2 * (noise(x / 4.0 + 900.0, y / 4.0) - 0.5)
+}
+
+type Ground = fn(f32, f32) -> f32;
+
 /// A person on the ground: `walk` and `scroll` are what the body and the ground move by on the screen.
 fn walker(n: f32, walk: f32, scroll: f32, light: f32, end: f32) -> impl Fn(f32, f32) -> (f32, [f32; 2]) {
+    walker_on(asphalt, n, walk, scroll, light, end)
+}
+
+fn walker_on(ground: Ground, n: f32, walk: f32, scroll: f32, light: f32, end: f32) -> impl Fn(f32, f32) -> (f32, [f32; 2]) {
     move |x, y| {
         if inside(x, y, body(n, walk), 0.0) {
             return (light * (0.1 + 0.3 * noise((x - walk * n) / 6.0, y / 6.0)), [-walk, 0.0]);
         }
-        let at = x - scroll * n;
-        let ground = light * (0.5 + 0.03 * noise(at / 4.0, y / 4.0) + 0.05 * noise(at / 40.0, y / 40.0));
-        (ground * if inside(x, y, shadow(n, walk, end), 0.0) { 0.4 } else { 1.0 }, [-scroll, 0.0])
+        (light * ground(x - scroll * n, y) * if inside(x, y, shadow(n, walk, end), 0.0) { 0.4 } else { 1.0 }, [-scroll, 0.0])
     }
 }
 
@@ -195,10 +234,20 @@ fn near(a: [f32; 2], b: [f32; 2]) -> bool {
 
 /// The shadow's edges go with the body and all else keeps its own vector.
 fn follows(walk: f32, scroll: f32, light: f32, scale: [f32; 2], end: f32) {
+    follows_on(asphalt, false, walk, scroll, [light; 2], scale, end);
+}
+
+/// `light` is what the light of all is multiplied by in the first frame and in the second.
+fn follows_on(ground: Ground, with_depth: bool, walk: f32, scroll: f32, light: [f32; 2], scale: [f32; 2], end: f32) {
     let mut card = Card::new(scale);
-    let (_, corrected) = card.frame(&walker(0.0, walk, scroll, light, end), |f| f.reset = true);
+    let mut frame = |n: f32| {
+        let depth = move |x: f32, y: f32| if inside(x, y, body(n, walk), 0.0) { 0.0067 } else { 0.005 };
+        let depth: Option<Depth> = if with_depth { Some(&depth) } else { None };
+        card.frame_with(&walker_on(ground, n, walk, scroll, light[n as usize], end), depth, |f| f.reset = n == 0.0)
+    };
+    let (_, corrected) = frame(0.0);
     assert!(!corrected, "a cut has no frame before it");
-    let (got, corrected) = card.frame(&walker(1.0, walk, scroll, light, end), |_| ());
+    let (got, corrected) = frame(1.0);
     assert!(corrected);
     // The ground that was in the shadow, where it is now, and the shadow.
     let (was, is) = (shadow(0.0, walk, end), shadow(1.0, walk, end));
@@ -228,7 +277,7 @@ fn follows(walk: f32, scroll: f32, light: f32, scale: [f32; 2], end: f32) {
         }
     }
     println!(
-        "walk {walk}, ground {scroll}, light {light}: {with_body} of {edge} pixels at the shadow's edges go with the body, \
+        "walk {walk}, ground {scroll}, light {light:?}: {with_body} of {edge} pixels at the shadow's edges go with the body, \
          {far:?} at its far end, {dragged} of {elsewhere} elsewhere do not keep their own"
     );
     assert!(edge > 500 && with_body * 100 >= edge * 95, "{with_body} of {edge} pixels of the shadow's edges");
@@ -249,7 +298,6 @@ fn a_shadow_stays_with_the_body_the_camera_follows() {
 
 #[test]
 fn the_far_end_of_a_long_shadow_goes_with_its_near_one() {
-    assert!(LONG - 12.0 - body(0.0, 0.0)[3] > RADII[RADII.len() - 1], "no ring reaches the body from there");
     follows(STEP, 0.0, 1.0, [1.0, 1.0], LONG);
     follows(0.0, STEP, 1.0, [1.0, 1.0], LONG);
 }
@@ -260,6 +308,112 @@ fn neither_the_light_nor_the_unit_of_the_vectors_matters() {
     follows(STEP, 0.0, 0.05, [1.0, 1.0], SHORT);
     follows(STEP, 0.0, 1.0, [W as f32, H as f32], SHORT);
     follows(-STEP, 0.0, 1.0, [-1.0, 1.0], SHORT);
+}
+
+#[test]
+fn over_slabs_a_shadow_goes_with_the_body_too() {
+    for with_depth in [false, true] {
+        for (walk, scroll) in [(STEP, 0.0), (0.0, -STEP), (0.0, 2.0 * STEP), (6.0, -8.0)] {
+            follows_on(slabs, with_depth, walk, scroll, [1.0; 2], [1.0, 1.0], SHORT);
+        }
+    }
+}
+
+/// The colour before the upscaler has the title's exposure in it, which may go on from frame to frame while the picture shown
+/// stays as it is: that is no shadow on all of the ground.
+#[test]
+fn an_exposure_that_changes_is_no_shadow() {
+    for change in [1.1, 1.2, 1.3, 1.5, 4.0, 0.85, 0.7, 0.25] {
+        for (walk, scroll) in [(STEP, 0.0), (0.0, -STEP)] {
+            follows_on(slabs, true, walk, scroll, [0.3, 0.3 * change], [1.0, 1.0], SHORT);
+        }
+    }
+}
+
+/// The arm on the far side of a body, which swings by 6 pixels a frame against it and whose light changes as it goes: a
+/// change of light like a shadow's, beside a body that is nearer and moves otherwise.
+#[test]
+fn an_arm_whose_light_changes_keeps_its_vector() {
+    let (walk, scroll, swing) = (4.0, -6.0, 6.0);
+    let arm = |n: f32| {
+        let at = body(n, walk)[0] - 50.0 + swing * n;
+        [at, 66.0, at + 12.0, 126.0]
+    };
+    let mut card = Card::new([1.0, 1.0]);
+    let (mut of_arm, mut torn, mut of_body, mut body_torn, mut edge, mut with_body) = (0u32, 0u32, 0u32, 0u32, 0u32, 0u32);
+    for n in 0..6u32 {
+        let n = n as f32;
+        let around = walker_on(slabs, n, walk, scroll, 1.0, SHORT);
+        let scene = |x: f32, y: f32| {
+            let arm = arm(n);
+            if inside(x, y, arm, 0.0) {
+                let light = (0.12 + 0.3 * noise((x - arm[0]) / 5.0, y / 5.0)) * (1.0 + 0.6 * (n * 2.1 + y / 60.0).sin());
+                return (light, [-walk - swing, 0.0]);
+            }
+            around(x, y)
+        };
+        let depth = |x: f32, y: f32| {
+            if inside(x, y, arm(n), 0.0) {
+                0.006
+            } else if inside(x, y, body(n, walk), 0.0) {
+                0.0067
+            } else {
+                0.005
+            }
+        };
+        let (got, corrected) = card.frame_with(&scene, Some(&depth), |f| f.reset = n == 0.0);
+        assert_eq!(corrected, n > 0.0);
+        let (was, is) = (shadow(n - 1.0, walk, SHORT), shadow(n, walk, SHORT));
+        let was = [was[0] + scroll, was[1], was[2] + scroll, was[3]];
+        for (i, v) in got.iter().enumerate().filter(|_| corrected) {
+            let (x, y) = ((i as u32 % W) as f32 + 0.5, (i as u32 / W) as f32 + 0.5);
+            let own = near(*v, scene(x, y).1);
+            if inside(x, y, arm(n), 0.0) {
+                of_arm += 1;
+                torn += u32::from(!own);
+            } else if inside(x, y, body(n, walk), 0.0) {
+                of_body += 1;
+                body_torn += u32::from(!own);
+            } else if inside(x, y, was, -2.0) != inside(x, y, is, -2.0) && inside(x, y, was, 2.0) != inside(x, y, is, 2.0) {
+                edge += 1;
+                with_body += u32::from(near(*v, [-walk, 0.0]));
+            }
+        }
+    }
+    println!(
+        "{torn} of {of_arm} pixels of the arm and {body_torn} of {of_body} of the body lost their vector; {with_body} of {edge} at \
+         the shadow's edges go with the body"
+    );
+    assert!(of_arm > 3000 && torn == 0, "{torn} of {of_arm} pixels of the arm");
+    assert!(of_body > 9000 && body_torn == 0, "{body_torn} of {of_body} pixels of the body");
+    assert!(edge > 1000 && with_body * 100 >= edge * 80, "{with_body} of {edge} pixels of the shadow's edges: it does run");
+}
+
+/// The back of a car on a road that goes by under it. What its window mirrors goes down it by 14 pixels a frame, as far as the
+/// road does before the car, which is nearer: that is no shadow the road casts.
+#[test]
+fn what_a_window_mirrors_does_not_go_with_the_road() {
+    const CAR: [f32; 4] = [140.0, 40.0, 340.0, 170.0];
+    let mut card = Card::new([1.0, 1.0]);
+    for n in 0..3u32 {
+        let scene = |x: f32, y: f32| {
+            if inside(x, y, CAR, 0.0) {
+                let mirrored = inside(x, y, [170.0, 60.0, 310.0, 110.0], 0.0) && y < 62.0 + 14.0 * n as f32;
+                (if mirrored { 0.1 } else { 0.35 }, [0.0, 0.0])
+            } else if y > 100.0 {
+                (0.5, [0.0, -0.0014 * (y - 100.0).powi(2)])
+            } else {
+                (0.8, [0.0, 0.0])
+            }
+        };
+        let depth = |x: f32, y: f32| if inside(x, y, CAR, 0.0) { 0.0167 } else { 0.0167 * (y - 100.0).max(0.0) / 70.0 };
+        let (got, corrected) = card.frame_with(&scene, Some(&depth), |f| f.reset = n == 0);
+        assert_eq!(corrected, n > 0);
+        let of_car = |i: usize| inside((i as u32 % W) as f32 + 0.5, (i as u32 / W) as f32 + 0.5, CAR, 0.0);
+        let torn = got.iter().enumerate().filter(|&(i, v)| of_car(i) && !near(*v, [0.0, 0.0])).count();
+        println!("frame {n}: {torn} pixels of the car go with the road");
+        assert_eq!(torn, 0, "frame {n}");
+    }
 }
 
 /// Pixels whose vector is no longer the scene's, and the most one moved.
@@ -351,15 +505,23 @@ fn a_pass_that_does_not_compile_says_which() {
 
 #[test]
 fn it_runs_only_with_a_generator_and_the_variable_wins() {
-    assert!(!wanted(false));
+    assert!(!wanted(false, true));
     for off in ["0", "off", " OFF ", "false", "no"] {
-        assert!(!asked_from(Some(off)), "{off}");
+        assert_eq!(asked_from(Some(off)), Asked::Nobodys, "{off}");
     }
     for on in ["1", "on", "true", " Yes"] {
-        assert!(asked_from(Some(on)), "{on}");
+        assert_eq!(asked_from(Some(on)), Asked::Amds, "{on}");
     }
+    assert_eq!(asked_from(Some(" All ")), Asked::All);
     for neither in [None, Some(""), Some("maybe")] {
-        assert_eq!(asked_from(neither), ON_BY_DEFAULT);
+        assert_eq!(asked_from(neither), if ON_BY_DEFAULT { Asked::Amds } else { Asked::Nobodys });
+    }
+}
+
+#[test]
+fn a_generator_it_was_not_measured_with_keeps_the_titles_vectors_unless_all_are_asked_for() {
+    for (whose, amds, others) in [(Asked::Nobodys, false, false), (Asked::Amds, true, false), (Asked::All, true, true)] {
+        assert_eq!((corrects(whose, true), corrects(whose, false)), (amds, others), "{whose:?}");
     }
 }
 
@@ -392,7 +554,7 @@ fn only_what_it_can_read_and_write_is_taken() {
     assert_eq!(color_format(DXGI_FORMAT_R11G11B10_FLOAT), Some(DXGI_FORMAT_R11G11B10_FLOAT));
     assert_eq!(color_format(DXGI_FORMAT_R32_FLOAT), None);
     assert_eq!(color_format(DXGI_FORMAT_R16G16B16A16_UINT), None);
-    assert_eq!((CONSTANTS, reach(720), reach(1080), reach(2160)), (10, 1.0, 1.0, 2.0));
+    assert_eq!(CONSTANTS, 9);
 }
 
 /// The offset of the picture that a temporal upscaler asks of every frame, in render pixels (Halton 2, 3).

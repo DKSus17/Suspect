@@ -17,9 +17,14 @@ impl Latch {
         self.rr_until.store(if by_rr { frame.saturating_add(2) } else { 0 }, Ordering::Relaxed);
     }
 
+    /// Whether ray reconstruction took the last upscaled frame, `frame` or the one before it.
+    fn by_rr(&self, frame: u64) -> bool {
+        frame < self.rr_until.load(Ordering::Relaxed)
+    }
+
     fn word(&self, kind: u32, frame: u64, enabled: bool) -> Option<u32> {
         match kind {
-            USER_SUN_RR => Some(if enabled && frame < self.rr_until.load(Ordering::Relaxed) { RR_ON } else { 0 }),
+            USER_SUN_RR => Some(if enabled && self.by_rr(frame) { RR_ON } else { 0 }),
             USER_SUN_SEED => Some(self.upscales.load(Ordering::Relaxed)),
             _ => None,
         }
@@ -32,8 +37,10 @@ pub(crate) fn upscaled(by_rr: bool) {
     LATCH.upscaled(crate::frame::current(), by_rr);
 }
 
+/// The host's word of user-data kind `kind`: the sun's, or that of the reflections' filters (`crate::rr_direct`).
 pub(crate) fn word(kind: u32) -> Option<u32> {
-    LATCH.word(kind, crate::frame::current(), sun_shadows::settings().rr)
+    let frame = crate::frame::current();
+    LATCH.word(kind, frame, sun_shadows::settings().rr).or_else(|| crate::rr_direct::word(kind, LATCH.by_rr(frame)))
 }
 
 #[cfg(test)]
@@ -49,8 +56,10 @@ mod tests {
         assert_eq!(l.word(USER_SUN_RR, 11, true), Some(RR_ON));
         assert_eq!(l.word(USER_SUN_RR, 12, true), Some(0));
         assert_eq!(l.word(USER_SUN_RR, 11, false), Some(0));
+        assert_eq!([10, 11, 12].map(|frame| l.by_rr(frame)), [true, true, false]);
         l.upscaled(11, false);
         assert_eq!(l.word(USER_SUN_RR, 11, true), Some(0));
+        assert!(!l.by_rr(11));
     }
 
     #[test]

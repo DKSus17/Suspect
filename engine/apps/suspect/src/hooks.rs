@@ -5,7 +5,12 @@
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
+mod cull_area;
+mod phone_exposure;
 mod tupdate_hle;
+
+pub use cull_area::cull_area;
+pub use phone_exposure::phone_exposure;
 
 static FENCE_WAIT_ORIG: AtomicUsize = AtomicUsize::new(0);
 static DEFAULT_COMPARE: AtomicUsize = AtomicUsize::new(0);
@@ -4275,6 +4280,8 @@ pub fn view_pool_free(blake3_hex: &str, base: usize) {
 /// the title's band (`suspect_game::hooks` `Hooks::stream_band` has its
 /// rule), less the levels the texture detail or the streaming pressure
 /// asks for at that band (`suspect_hle::cardmem::band_drop`), at least 0.
+/// Behind an upscaler the distance is taken as the output's view has it
+/// (`suspect_hle::cardmem::stream_distance`; 1 where nothing changes).
 ///
 /// The title asks for a texture's levels by band, one mip level a band, 3
 /// the finest, from its distance against thresholds four times apart (two
@@ -4288,7 +4295,12 @@ pub fn view_pool_free(blake3_hex: &str, base: usize) {
 /// levels through its own jobs and sets its own views; a texture whose
 /// class has fewer levels is capped by the title after this, as before.
 extern "system" fn stream_band(d2: f32, thresholds: *const f32, n: u32, scale: f32) -> u32 {
-    let x = d2 * scale;
+    stream_band_by(d2, thresholds, n, scale, suspect_hle::cardmem::stream_distance())
+}
+
+/// [`stream_band`] with the squared distance times `output` (`stream_distance`).
+fn stream_band_by(d2: f32, thresholds: *const f32, n: u32, scale: f32, output: f32) -> u32 {
+    let x = d2 * scale * output;
     // With none the title reads nothing (the pointer need not be one).
     let i = if n == 0 {
         0
@@ -4302,12 +4314,55 @@ extern "system" fn stream_band(d2: f32, thresholds: *const f32, n: u32, scale: f
     band.saturating_sub(suspect_hle::cardmem::band_drop(band))
 }
 
+#[cfg(test)]
+mod stream_band_tests {
+    /// With nothing asked (no frame was begun, so the factor is 1) the band is the title's to the bit.
+    #[test]
+    fn with_nothing_asked_every_band_is_the_titles_own() {
+        let thresholds = [0.1f32, 0.4, 1.6];
+        let title = |d2: f32, scale: f32| 3 - thresholds.iter().position(|&t| t > d2 * scale).unwrap_or(3) as u32;
+        let mut seen = [0u32; 4];
+        for scale in [0.3f32, 1.0, 1.7] {
+            for t in [thresholds[0], thresholds[1], thresholds[2], 100.0] {
+                for d2 in [f32::from_bits((t / scale).to_bits() - 1), t / scale, f32::from_bits((t / scale).to_bits() + 1), 0.0] {
+                    let band = super::stream_band(d2, thresholds.as_ptr(), 3, scale);
+                    assert_eq!(band, title(d2, scale), "{d2} {scale}");
+                    seen[band as usize] += 1;
+                }
+            }
+        }
+        assert!(seen.iter().all(|&n| n > 0), "{seen:?}");
+        // An unordered distance is under no threshold; with no thresholds none is read.
+        assert_eq!(super::stream_band(f32::NAN, thresholds.as_ptr(), 3, 1.0), 0);
+        assert_eq!(super::stream_band(1.0, std::ptr::null(), 0, 1.0), 3);
+    }
+
+    /// At half the output's size each side the title's thresholds are a quarter; with the factor
+    /// for that scale the bands are those of the whole output, at every distance.
+    #[test]
+    fn behind_an_upscaler_the_bands_are_the_outputs() {
+        let output = [0.4f32, 1.6, 6.4];
+        let rendered = output.map(|t| t * 0.25);
+        let mut finer = 0;
+        for step in 0..400 {
+            let d2 = (step as f32 * 0.01 + 0.003).powi(2);
+            let native = super::stream_band_by(d2, output.as_ptr(), 3, 1.0, 1.0);
+            let before = super::stream_band_by(d2, rendered.as_ptr(), 3, 1.0, 1.0);
+            assert_eq!(super::stream_band_by(d2, rendered.as_ptr(), 3, 1.0, 0.25), native, "{d2}");
+            assert!(before <= native, "{d2}");
+            finer += u32::from(before < native);
+        }
+        assert!(finer > 100, "{finer}");
+    }
+}
+
 /// Replaces the title's band choice of streamed textures in the image at
 /// `base` ([`stream_band`]), if it is a build we have it for: the texture
 /// detail of the menu then takes effect. Call before the title runs.
 pub fn stream_band_choice(blake3_hex: &str, base: usize) {
     const WITHOUT: &str = "the texture detail option does nothing";
-    let Some(f) = suspect_game::hooks::hooks(blake3_hex).and_then(|h| h.stream_band) else {
+    let hooks = suspect_game::hooks::hooks(blake3_hex);
+    let Some(f) = hooks.and_then(|h| h.stream_band) else {
         tracing::warn!("hook: none for this build (tex_stream_band_from_thresholds): {WITHOUT}");
         return;
     };
@@ -4316,6 +4371,11 @@ pub fn stream_band_choice(blake3_hex: &str, base: usize) {
     match unsafe { suspect_loader::replace(base + f.rva, f.entry, stream_band as *const () as usize) } {
         Ok(()) => {
             suspect_hle::cardmem::texture_drop_placed();
+            if let Some(m) = hooks.and_then(|h| h.mip_counts) {
+                // SAFETY: the fourth of the title's four scales, the bands' own for an upscaler, in the
+                // image of this exact build, which stays mapped.
+                unsafe { suspect_hle::cardmem::title_term_at(base + m.scales + 3 * size_of::<f32>()) };
+            }
             tracing::debug!("hook: tex_stream_band_from_thresholds at title+{:#x} replaced (texture detail)", f.rva);
         }
         Err(e) => tracing::warn!("hook: tex_stream_band_from_thresholds at title+{:#x} not replaced: {e}; {WITHOUT}", f.rva),
@@ -4745,6 +4805,25 @@ pub fn turn_limit(blake3_hex: &str, base: usize) {
 /// Whether an opt-in `SUSPECT_*` lever is on (`1`, `true` or `on`); unset or anything else is off.
 pub fn parse_opt_in(value: Option<&str>) -> bool {
     value.map(str::trim).is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("on"))
+}
+
+/// Whether the player's switch turns off what is on by itself (`0`, `off`, `false` or `no`).
+fn switched_off(value: Option<&str>) -> bool {
+    value.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
+}
+
+/// Gives the title's code at `at` its own bytes `old` back, after a hook that needed more than this one place.
+///
+/// # Safety
+/// `at` is mapped code whose bytes were `old`, whole instructions, before a hook of ours went in; no thread is executing
+/// them (hooks go in before the title runs).
+unsafe fn put_back(at: usize, old: &[u8]) {
+    // SAFETY: mapped code, by contract.
+    let now = unsafe { std::slice::from_raw_parts(at as *const u8, old.len()) }.to_vec();
+    // SAFETY: as this function's contract.
+    if now != old && let Err(e) = unsafe { suspect_loader::patch(at, &now, old) } {
+        tracing::error!("hook: the title's code at {at:#x} did not get its own bytes back: {e}");
+    }
 }
 
 unsafe fn place_dyn_compaction(l: suspect_game::hooks::Load, base: usize) -> Result<(), suspect_loader::DetourError> {

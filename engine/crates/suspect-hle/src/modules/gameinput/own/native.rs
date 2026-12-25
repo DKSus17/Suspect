@@ -27,7 +27,7 @@ use std::time::Instant;
 use suspect_loader::callhook::{self, Regs};
 
 use super::super::{mouse, script};
-use super::play;
+use super::{minigame, play};
 use crate::settings::own;
 use crate::vehicle::Seat;
 
@@ -81,7 +81,7 @@ const PROLOGUES: [(&str, usize, &[u8]); 10] = [
 /// Control system globals (RVAs from image base).
 const SYSTEM_LOCK: usize = 0x0ab7_7b98;
 const CONTROLS_COUNT: usize = 0x0ab7_7bd4;
-const CONTROL_SIZE: usize = 0x160;
+pub(super) const CONTROL_SIZE: usize = 0x160;
 const SOURCES_CAP: usize = 0x0ab7_7e80;
 const SUB_SLOTS: usize = 0x0ab7_a0c0;
 const KBM_DEVICE: usize = 0x09ab_1bc0;
@@ -140,7 +140,7 @@ const fn patch(slot: usize, name: &'static str) -> (u32, usize, &'static str) {
 }
 
 /// The title's name hash (Jenkins one-at-a-time, ASCII-lowercased).
-const fn joaat(name: &str) -> u32 {
+pub(super) const fn joaat(name: &str) -> u32 {
     let bytes = name.as_bytes();
     let mut h: u32 = 0;
     let mut i = 0;
@@ -288,6 +288,8 @@ fn wheel_slots(wheel_open: bool, seat: Seat, active: bool) -> Option<[usize; 2]>
 // ---------------------------------------------------------------------------
 
 static BASE: AtomicUsize = AtomicUsize::new(0);
+/// The native actions are on: the hook does more than look at the minigames ([`super::minigame`]).
+static ACTIONS: AtomicBool = AtomicBool::new(false);
 static KBM_SUBSCRIBED: AtomicBool = AtomicBool::new(false);
 static FRAME_COUNT: AtomicU64 = AtomicU64::new(0);
 static FORCE_RESCAN: AtomicBool = AtomicBool::new(false);
@@ -336,16 +338,20 @@ fn engine_state() -> MutexGuard<'static, EngineState> {
     super::super::lock(STATE.get_or_init(Default::default))
 }
 
-/// Hooks the title's input update when the native actions are on and keyboard and mouse can play.
+/// Hooks the title's input update when the native actions are on, or the minigames are looked for
+/// ([`super::minigame`]), and keyboard and mouse can play.
 ///
 /// # Safety
 /// `base` is the mapped image of build 1.0.2.1 and no title thread runs yet.
 pub(super) unsafe fn install(base: usize) {
-    if !own::on("native_actions") {
+    let actions = own::on("native_actions");
+    if !actions && !minigame::wanted() {
         return;
     }
     if mouse::controls_mode() == mouse::ControlsMode::Pad || script::physical_input_locked() {
-        tracing::info!("native actions: off, keyboard and mouse are not used");
+        if actions {
+            tracing::info!("native actions: off, keyboard and mouse are not used");
+        }
         return;
     }
     for (name, rva, expected) in PROLOGUES {
@@ -356,10 +362,16 @@ pub(super) unsafe fn install(base: usize) {
             return;
         }
     }
+    ACTIONS.store(actions, Ordering::Release);
     BASE.store(base, Ordering::Release);
     // SAFETY: prologue verified above; `INPUT_UPDATE` runs on the title's input-update thread.
     match unsafe { callhook::hook_entry(base + INPUT_UPDATE, &INPUT_UPDATE_PROLOGUE, input_update) } {
-        Ok(()) => tracing::info!(wheel = own::on("native_wheel"), "native actions: input update hooked"),
+        Ok(()) if actions => tracing::info!(
+            wheel = own::on("native_wheel"),
+            minigames = minigame::wanted(),
+            "native actions: input update hooked"
+        ),
+        Ok(()) => tracing::info!("minigames: input update watched, the mouse serves the right stick there"),
         Err(e) => {
             BASE.store(0, Ordering::Release);
             tracing::warn!(error = %e, "native actions: failed to hook input update; off");
@@ -372,10 +384,12 @@ pub(super) unsafe fn install(base: usize) {
 // ---------------------------------------------------------------------------
 
 /// The control system's own lock, held around control/source-map reads & patches.
-struct SystemLock(usize);
+pub(super) struct SystemLock(usize);
 
 impl SystemLock {
-    unsafe fn hold(base: usize) -> Self {
+    /// # Safety
+    /// `base` is the image of build 1.0.2.1, and this thread does not hold the lock.
+    pub(super) unsafe fn hold(base: usize) -> Self {
         // SAFETY: verified `LOCK_FN` prologue; the lock object is the build's.
         unsafe {
             let lock: extern "win64" fn(usize) = std::mem::transmute(base + LOCK_FN);
@@ -401,6 +415,14 @@ unsafe extern "C" fn input_update(_regs: *mut Regs) {
         return;
     }
     let _ = std::panic::catch_unwind(|| {
+        // Before the keyboard's own part, which waits until the title has subscribed to it.
+        if minigame::wanted() {
+            // SAFETY: the build's image, on the title's input-update thread.
+            unsafe { minigame::watch(base) };
+        }
+        if !ACTIONS.load(Ordering::Acquire) {
+            return;
+        }
         // SAFETY: verified RVAs for this build on the title's input-update thread.
         unsafe { subscribe_keyboard(base) };
         if !KBM_SUBSCRIBED.load(Ordering::Acquire) {
@@ -461,7 +483,10 @@ unsafe fn subscribe_keyboard(base: usize) {
 // ---------------------------------------------------------------------------
 
 /// Reads `(count, ptr)` of the title's controls array (`CONTROLS_COUNT`).
-unsafe fn controls_header(base: u64) -> Option<(usize, u64)> {
+///
+/// # Safety
+/// `base` is the image of build 1.0.2.1, its control system locked.
+pub(super) unsafe fn controls_header(base: u64) -> Option<(usize, u64)> {
     let hdr = (base as usize + CONTROLS_COUNT) as *const u8;
     let count = unsafe { hdr.cast::<u32>().read_unaligned() } as usize;
     let cptr = unsafe { hdr.add(4).cast::<u64>().read_unaligned() };
@@ -471,8 +496,15 @@ unsafe fn controls_header(base: u64) -> Option<(usize, u64)> {
     Some((count, cptr))
 }
 
-unsafe fn control_hash(cptr: u64, idx: usize) -> u32 {
-    unsafe { ((cptr + (idx * CONTROL_SIZE) as u64 + 0x128) as *const u32).read_unaligned() }
+/// The address of the field at `offset` of control `idx`.
+pub(super) fn control_at(cptr: u64, idx: usize, offset: u64) -> u64 {
+    cptr + (idx * CONTROL_SIZE) as u64 + offset
+}
+
+/// # Safety
+/// `idx` is one of the controls at `cptr`.
+pub(super) unsafe fn control_hash(cptr: u64, idx: usize) -> u32 {
+    unsafe { (control_at(cptr, idx, 0x128) as *const u32).read_unaligned() }
 }
 
 /// Which controls are ours is constant while the control table stays the same.
@@ -538,17 +570,37 @@ unsafe fn list_has(list: u64, m: u64) -> bool {
     (0..n).any(|q| unsafe { ((p + (q * 8) as u64) as *const u64).read_unaligned() } == m)
 }
 
+/// Reads `(groups, ptr)` of the source map (`SOURCES_CAP`).
+///
+/// # Safety
+/// `base` is the image of build 1.0.2.1, its control system locked.
+pub(super) unsafe fn sources_header(base: u64) -> Option<(usize, u64)> {
+    let hdr = (base as usize + SOURCES_CAP) as *const u8;
+    // SAFETY: the build's source map header.
+    let (groups, gptr) = unsafe {
+        ((hdr.cast::<u32>().read_unaligned() & 0x0fff_ffff) as usize, hdr.add(8).cast::<u64>().read_unaligned())
+    };
+    (groups != 0 && groups < 4096 && ptr_ok(gptr)).then_some((groups, gptr))
+}
+
 /// Calls `visit` with each mapping listed under a pad source (`0x3000..=0x3013`) of the source map, with the
 /// index of its control, until it returns `true`.
 unsafe fn visit_pad_mappings(base: u64, mut visit: impl FnMut(u64, usize) -> bool) {
-    let hdr = (base as usize + SOURCES_CAP) as *const u8;
-    // SAFETY: the build's source map header; every pointer checked before it is read through.
+    // SAFETY: the caller's.
     unsafe {
-        let groups = (hdr.cast::<u32>().read_unaligned() & 0x0fff_ffff) as usize;
-        let gptr = hdr.add(8).cast::<u64>().read_unaligned();
-        if groups == 0 || groups >= 4096 || !ptr_ok(gptr) {
-            return;
+        if let Some((groups, gptr)) = sources_header(base) {
+            visit_sources(groups, gptr, |_, mapping, ctl| visit(mapping, ctl));
         }
+    }
+}
+
+/// The same for a map of `groups` groups at `gptr`, with the source too.
+///
+/// # Safety
+/// A source map of the title's, its control system locked.
+pub(super) unsafe fn visit_sources(groups: usize, gptr: u64, mut visit: impl FnMut(u32, u64, usize) -> bool) {
+    // SAFETY: the caller's map; every pointer checked before it is read through.
+    unsafe {
         for g in 0..groups {
             let blk = gptr + (g * 0x790) as u64;
             for j in 0..16u64 {
@@ -556,7 +608,8 @@ unsafe fn visit_pad_mappings(base: u64, mut visit: impl FnMut(u64, usize) -> boo
                     continue;
                 }
                 let rec = blk + 0x10 + j * 0x78;
-                if !is_pad((rec as *const u32).read_unaligned()) {
+                let source = (rec as *const u32).read_unaligned();
+                if !is_pad(source) {
                     continue;
                 }
                 for (cnt_off, ptr_off) in [(0x0cu64, 0x10u64), (0x1cu64, 0x20u64)] {
@@ -567,7 +620,7 @@ unsafe fn visit_pad_mappings(base: u64, mut visit: impl FnMut(u64, usize) -> boo
                     }
                     for q in 0..n {
                         let m = ((p + (q * 8) as u64) as *const u64).read_unaligned();
-                        if ptr_ok(m) && visit(m, usize::from(((m + 0x18) as *const u16).read_unaligned())) {
+                        if ptr_ok(m) && visit(source, m, usize::from(((m + 0x18) as *const u16).read_unaligned())) {
                             return;
                         }
                     }
@@ -594,7 +647,9 @@ unsafe fn control_mappings(cptr: u64, idx: usize) -> Vec<u64> {
     }
 }
 
-unsafe fn mapping_active(m: u64) -> bool {
+/// # Safety
+/// `m` is a mapping of the title's.
+pub(super) unsafe fn mapping_active(m: u64) -> bool {
     unsafe { ((m + 0x41) as *const u8).read() == 1 }
 }
 

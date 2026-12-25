@@ -12,13 +12,20 @@
 //! interface is drawn ([`crate::planes::record_moved`]) as it is but for the pieces found, which are drawn that much
 //! of the way back. A piece is drawn once, whole, and always from the plane of the frame led up to.
 //!
-//! In doubt a piece stays where it was drawn before this was here: one that changed its look or its size, or has two
-//! that could be it; one that came to touch another or stands beside one that changed; one that would be drawn over
-//! another; a large one or a closed box (a map, a menu). And the whole plane stays where more than a few pieces move
-//! or it covers much of the picture, in a menu, with F9 or F10 open, after a cut, and where the pass cannot run.
+//! At the wheel a marker goes far from one frame to the next, and what it stands on is near: it grows, comes out of the
+//! haze, and its distance counts. So a piece is also known at another size or opacity; where the camera's movement had
+//! it is a line, from a place far off to one two metres away ([`Moved`]), and which of several alike it is goes by how
+//! far it is from that line; and one that changed its look beside one that was found (the digits under a marker) goes
+//! with it if something of its size was there.
+//!
+//! In doubt a piece stays where it was drawn before this was here: one that changed otherwise, or has two that could be
+//! it; one that came to touch another or stands beside one that changed; one that would be drawn over another; a large
+//! one or a closed box (a map, a menu). And the whole plane stays where more than a few pieces move or it covers much of
+//! the picture, in a menu, with F10 open, after a cut, and where the pass cannot run. The F9 monitor does not stop it.
+//! What it did is said in the log every half a minute ([`Did`]).
 //!
 //! Only our own pacer's frames have it (FSR, DLSS through NGX, DittoSR and MVFG): Streamline and XeSS lay the
-//! interface over their frames themselves. On; `SUSPECT_FG_UI_MOTION=0` turns it off.
+//! interface over their frames themselves. On; `SUSPECT_FG_UI_MOTION=0` turns it off, and `old` has it as in 2.2.0.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Acquire, Ordering::Relaxed, Ordering::Release};
 use std::sync::{Once, OnceLock};
@@ -54,10 +61,11 @@ const SETTLE: usize = 8;
 const COMPANY: usize = 9;
 const LAND: usize = 10;
 const GATE: usize = 11;
-const PASSES: usize = 12;
+const CARRY: usize = 12;
+const PASSES: usize = 13;
 
 /// The constants' 32-bit values (`C` in the shader), and those of the draw (`Moved` in [`crate::planes`]).
-const CONSTANTS: u32 = 20;
+const CONSTANTS: u32 = 24;
 const DRAW_CONSTANTS: u32 = 5;
 
 /// Views of a reading (the plane, the cells and pieces of the plane before, and what is written), and the readings our
@@ -66,27 +74,113 @@ const DRAW_CONSTANTS: u32 = 5;
 const TABLE: u32 = 8;
 const TABLES: u32 = 32;
 
-/// Whether `SUSPECT_FG_UI_MOTION` leaves it on. On unless it says no: in the game, with FSR at 2x, a marker over a table
+/// How the markers are moved, if they are.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Asked {
+    No,
+    /// As in 2.2.0: not with a panel of ours in a corner of the picture nor with Frame Warp chosen, and only a piece that
+    /// kept its size and its opacity.
+    Old,
+    Yes,
+}
+
+/// What `SUSPECT_FG_UI_MOTION` asks for. On unless it says no: in the game, with FSR at 2x, a marker over a table
 /// was half-way between its two places in every generated frame, and without this at the second one in every one.
-fn asked(value: Option<&str>) -> bool {
-    !matches!(value.map(|w| w.trim().to_ascii_lowercase()).as_deref(), Some("0" | "off" | "false" | "no"))
+fn asked(value: Option<&str>) -> Asked {
+    match value.map(|w| w.trim().to_ascii_lowercase()).as_deref() {
+        Some("0" | "off" | "false" | "no") => Asked::No,
+        Some("old") => Asked::Old,
+        _ => Asked::Yes,
+    }
+}
+
+fn chosen() -> Asked {
+    static CHOSEN: OnceLock<Asked> = OnceLock::new();
+    *CHOSEN.get_or_init(|| {
+        let chosen = asked(std::env::var("SUSPECT_FG_UI_MOTION").ok().as_deref());
+        if chosen != Asked::No {
+            tracing::info!(how = ?chosen, "frame generation: the interface's markers move with the generated frames (SUSPECT_FG_UI_MOTION=0 leaves them)");
+        }
+        chosen
+    })
 }
 
 /// Whether generated frames are to have it in this run.
 pub(crate) fn on() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| {
-        let on = asked(std::env::var("SUSPECT_FG_UI_MOTION").ok().as_deref());
-        if on {
-            tracing::info!("frame generation: the interface's markers move with the generated frames (SUSPECT_FG_UI_MOTION=0 leaves them)");
-        }
-        on
-    })
+    chosen() != Asked::No
 }
 
-/// Whether a menu or a monitor of ours is over the picture.
+/// Whether a menu of ours is over the picture. What lies in a corner of it, the F9 monitor or the pipelines' progress, is
+/// drawn over the interface wherever that is, and is not in the way: many play with the monitor on.
 pub(crate) fn covered() -> bool {
-    crate::overlay::shown() || crate::overlay::ingame::is_open()
+    covered_as(chosen())
+}
+
+fn covered_as(chosen: Asked) -> bool {
+    crate::overlay::menu_shown() || crate::overlay::ingame::is_open() || (chosen == Asked::Old && crate::overlay::shown())
+}
+
+/// Whether Frame Warp stops it: where it warps the generated frames, which leaves the interface where it is. Chosen and
+/// stepping aside for frame generation (`SUSPECT_FRAME_WARP_WITH_FG=0`) it changes nothing of the picture.
+pub(crate) fn warped(wanted: bool, allowed: bool) -> bool {
+    warped_as(chosen(), wanted, allowed)
+}
+
+fn warped_as(chosen: Asked, wanted: bool, allowed: bool) -> bool {
+    wanted && (allowed || chosen == Asked::Old)
+}
+
+/// What became of the interface at a present with generated frames, for the log.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Did {
+    /// Read and compared with the one before; the camera's movement known, or not.
+    Compared { camera: bool },
+    /// Read, with none before it to compare with (a hitch, a cut, the first).
+    First,
+    /// A menu of ours is over the picture.
+    Menu,
+    /// Frame Warp has the frames.
+    Warp,
+    /// No plane of its own, the passes not made yet, or a list that failed.
+    Not,
+}
+
+/// Presents by what became of them since the last line, and of the planes compared the pieces moved, those that moved
+/// and were left, and all.
+static DONE: [AtomicU32; 9] = [const { AtomicU32::new(0) }; 9];
+const SAY_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Counts a present, and says every half a minute what was counted: whether the markers move in this player's game, and
+/// if not, why.
+pub(crate) fn did(what: Did) {
+    static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+    let at = match what {
+        Did::Compared { camera: true } => 0,
+        Did::Compared { camera: false } => 1,
+        Did::First => 2,
+        Did::Menu => 3,
+        Did::Warp => 4,
+        Did::Not => 5,
+    };
+    DONE[at].fetch_add(1, Relaxed);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if last.get_or_insert_with(std::time::Instant::now).elapsed() < SAY_EVERY {
+        return;
+    }
+    *last = Some(std::time::Instant::now());
+    let [camera, blind, first, menu, warp, not, moved, left, all] = std::array::from_fn(|i| DONE[i].swap(0, Relaxed));
+    tracing::info!(
+        compared = camera + blind,
+        without_the_camera = blind,
+        none_before = first,
+        in_a_menu = menu,
+        frame_warp = warp,
+        not_read = not,
+        pieces = all,
+        pieces_moved = moved,
+        pieces_left_in_doubt = left,
+        "interface motion: the title's frames since the last line, by what was done with their interface"
+    );
 }
 
 /// Whether the passes, and what draws into a back buffer of `format`, are made: about a second of the compiler, which a
@@ -113,6 +207,10 @@ pub(crate) fn ready(format: DXGI_FORMAT) -> bool {
 /// [`crate::dlssfg`]'s pictures, made with them.
 pub(crate) struct Survey {
     buffer: ID3D12Resource,
+    /// The last of its [`Parts::moves`], for the processor to read ([`did`]); None: not told.
+    told: Option<ID3D12Resource>,
+    /// That was written since [`Survey::count`] read it.
+    fresh: AtomicBool,
     size: [u32; 2],
     cell: u32,
     grid: [u32; 2],
@@ -164,7 +262,29 @@ impl Survey {
             ..Default::default()
         };
         let buffer = crate::dlssfg::texture(&desc, D3D12_RESOURCE_STATE_COMMON)?;
-        Some(Survey { buffer, size, cell, grid })
+        Some(Survey { buffer, told: told(), fresh: AtomicBool::new(false), size, cell, grid })
+    }
+
+    /// Takes into the count what the reading before the coming one found: the pieces moved, those left in doubt, and all.
+    /// The list that wrote it has run, or this reads what an earlier one wrote: a figure for the log, no more.
+    fn count(&self) -> Option<[u32; 3]> {
+        let told = self.told.as_ref().filter(|_| self.fresh.swap(false, Relaxed))?;
+        let bytes = MOVE as usize * 4;
+        let mut at = std::ptr::null_mut();
+        // SAFETY: a buffer of ours of that many bytes that the processor may read.
+        let header = unsafe {
+            if told.Map(0, Some(&D3D12_RANGE { Begin: 0, End: bytes }), Some(&mut at)).is_err() || at.is_null() {
+                return None;
+            }
+            let header = std::ptr::read_volatile(at.cast::<[u32; MOVE as usize]>());
+            told.Unmap(0, Some(&D3D12_RANGE { Begin: 0, End: 0 }));
+            header
+        };
+        let found = [if header[6] == 1 { header[8] } else { 0 }, header[7], header[10]];
+        for (n, value) in found.into_iter().enumerate() {
+            DONE[6 + n].fetch_add(value.min(MOST), Relaxed);
+        }
+        Some(found)
     }
 
     fn cells(&self) -> u32 {
@@ -197,6 +317,30 @@ impl Survey {
             list.SetGraphicsRoot32BitConstants(4, DRAW_CONSTANTS, constants.as_ptr().cast(), 0);
         }
     }
+}
+
+/// A buffer for [`Survey::count`].
+fn told() -> Option<ID3D12Resource> {
+    let host = crate::host::host()?;
+    let desc = D3D12_RESOURCE_DESC {
+        Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
+        Width: u64::from(MOVE) * 4,
+        Height: 1,
+        DepthOrArraySize: 1,
+        MipLevels: 1,
+        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+        ..Default::default()
+    };
+    let heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_READBACK, ..Default::default() };
+    let mut made = None;
+    // SAFETY: the descriptions are live through the call.
+    unsafe {
+        host.device
+            .CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST, None, &mut made)
+            .ok()?;
+    }
+    made
 }
 
 /// The root signature of the draw: the planes' own (a table of the plane's view, four constants), and a survey's.
@@ -382,9 +526,26 @@ fn far_way(clip_to_earlier: &[[f32; 4]; 4], depth_inverted: bool) -> [[f32; 3]; 
     [pick(m[0]), pick(m[1]), pick([0, 1, 2, 3].map(|i| z * m[2][i] + m[3][i]))]
 }
 
+/// The camera's movement between two frames, for where what stands in the world was in the one before.
+#[derive(Clone, Copy)]
+pub(crate) struct Moved<'a> {
+    /// From this frame's clip space to the one before's (row vectors).
+    pub(crate) clip_to_earlier: &'a [[f32; 4]; 4],
+    pub(crate) depth_inverted: bool,
+    /// The depth of a point two metres from the camera, about as near as a marker comes.
+    pub(crate) close: f32,
+}
+
+/// What [`far_way`]'s last row has more for a point at depth `close`.
+fn close_way(moved: &Moved) -> [f32; 3] {
+    let m = moved.clip_to_earlier[2];
+    let more = moved.close - if moved.depth_inverted { 0.0 } else { 1.0 };
+    [m[0], m[1], m[3]].map(|v| v * more)
+}
+
 /// Records on `list` the reading of `plane` (viewed as `viewed`, readable outside the pixel stage) into `now`, and,
 /// with the survey of the plane before, what became of each piece since, for `steps` generated frames.
-/// `clip_to_earlier` is the camera's movement, if it is known, and the depth's direction. False: nothing was recorded.
+/// `moved` is the camera's movement, if it is known. False: nothing was recorded.
 /// Sets the list's heap, compute root signature and pipeline and puts none back.
 pub(crate) fn read(
     device: &ID3D12Device,
@@ -394,12 +555,26 @@ pub(crate) fn read(
     now: &Survey,
     before: Option<&Survey>,
     steps: u32,
-    clip_to_earlier: Option<(&[[f32; 4]; 4], bool)>,
+    moved: Option<Moved>,
+) -> bool {
+    read_as(chosen(), device, list, plane, viewed, now, before, steps, moved)
+}
+
+fn read_as(
+    chosen: Asked,
+    device: &ID3D12Device,
+    list: &ID3D12GraphicsCommandList,
+    plane: &ID3D12Resource,
+    viewed: DXGI_FORMAT,
+    now: &Survey,
+    before: Option<&Survey>,
+    steps: u32,
+    moved: Option<Moved>,
 ) -> bool {
     let Some(shared) = shared(device) else { return false };
     let before = before.filter(|b| b.size == now.size && b.buffer != now.buffer);
     let mut constants = [0u32; CONSTANTS as usize];
-    constants[..7].copy_from_slice(&[
+    constants[..8].copy_from_slice(&[
         now.size[0],
         now.size[1],
         now.grid[0],
@@ -407,11 +582,13 @@ pub(crate) fn read(
         now.cell,
         steps.max(1),
         u32::from(before.is_some()),
+        u32::from(chosen == Asked::Old),
     ]);
-    if let Some((matrix, inverted)) = clip_to_earlier {
-        let far = far_way(matrix, inverted);
-        if far.iter().flatten().all(|v| v.is_finite()) {
-            for (row, at) in far.iter().zip([8, 12, 16]) {
+    if let Some(moved) = moved {
+        let [x, y, far] = far_way(moved.clip_to_earlier, moved.depth_inverted);
+        let rows = [x, y, far, close_way(&moved)];
+        if rows.iter().flatten().all(|v| v.is_finite()) {
+            for (row, at) in rows.iter().zip([8, 12, 16, 20]) {
                 for (value, slot) in row.iter().zip(&mut constants[at..]) {
                     *slot = value.to_bits();
                 }
@@ -419,6 +596,7 @@ pub(crate) fn read(
             constants[19] = 1.0f32.to_bits();
         }
     }
+    now.count();
     let slot = shared.next.fetch_add(1, Relaxed) % TABLES * TABLE;
     let view = D3D12_SHADER_RESOURCE_VIEW_DESC {
         Format: viewed,
@@ -477,13 +655,23 @@ pub(crate) fn read(
         if before.is_some() {
             run(MATCH, [MOST, 1]);
             run(SETTLE, pieces);
+            if chosen != Asked::Old {
+                run(CARRY, pieces);
+            }
             run(COMPANY, pieces);
             run(LAND, cells);
             run(COMPANY, pieces);
             run(COMPANY, pieces);
             run(GATE, [1, 1]);
         }
-        list.ResourceBarrier(&[transition(&now.buffer, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COMMON)]);
+        let mut left = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+        if let Some(told) = now.told.as_ref().filter(|_| before.is_some()) {
+            list.ResourceBarrier(&[transition(&now.buffer, left, D3D12_RESOURCE_STATE_COPY_SOURCE)]);
+            left = D3D12_RESOURCE_STATE_COPY_SOURCE;
+            now.fresh.store(true, Relaxed);
+            list.CopyBufferRegion(told, 0, &now.buffer, p.moves + u64::from(MOST * MOVE) * 4, u64::from(MOVE) * 4);
+        }
+        list.ResourceBarrier(&[transition(&now.buffer, left, D3D12_RESOURCE_STATE_COMMON)]);
     }
     true
 }

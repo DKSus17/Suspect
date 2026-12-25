@@ -5,7 +5,7 @@
 //! HDR10 / ST 2084 display helpers and PQ transfer tests (GPL-3.0-or-later).
 
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering};
 
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020, DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709,
@@ -17,7 +17,16 @@ use windows::Win32::Graphics::Dxgi::{
 };
 use windows::core::Interface;
 
-static HDR_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// What became of HDR10 on the swap chain ([`apply_swap_chain`], under the presenter's lock): one answer for what is
+/// drawn over the picture, the menu and the title's own question ([`title_display_info`]).
+static SWAP_CHAIN: AtomicU8 = AtomicU8::new(PENDING);
+/// No swap chain yet, or HDR10 is not to be had on this display.
+const PENDING: u8 = 0;
+/// The title's picture has no 10 bits (its first screens).
+const NOT_TEN_BIT: u8 = 1;
+/// Windows (or Proton) did not take the HDR10 colour space for a 10-bit picture.
+const REFUSED: u8 = 2;
+const ACTIVE: u8 = 3;
 
 #[derive(Clone, Copy)]
 struct Settings {
@@ -108,26 +117,56 @@ fn asked_on(value: &str) -> bool {
 
 /// Whether the swap chain is currently presenting in HDR10 (PQ / BT.2020).
 pub fn hdr_active() -> bool {
-    HDR_ACTIVE.load(Ordering::Relaxed)
+    SWAP_CHAIN.load(Ordering::Relaxed) == ACTIVE
+}
+
+/// What the title is told of the display ([`display_info`]), by which it picks the picture it draws: HDR before the first
+/// 10-bit picture and in its first 8-bit screens, and SDR once the swap chain refused HDR10. Without that it went on
+/// drawing HDR10's codes into an SDR picture, which look washed out.
+///
+/// After man4red's change (#4134) in VODKA (72eb435, 39d5729; GPL-3.0-or-later).
+pub fn title_display_info() -> Option<[f32; 3]> {
+    title_info(display_info()?, SWAP_CHAIN.load(Ordering::Relaxed))
+}
+
+fn title_info(info: [f32; 3], state: u8) -> Option<[f32; 3]> {
+    (state != REFUSED).then_some(info)
+}
+
+/// [`SWAP_CHAIN`] after a swap chain was made or resized: `display` can show HDR10, the picture has 10 bits, and the
+/// colour space was taken. A refusal is kept over the SDR pictures that follow from it, and every 10-bit one asks again.
+fn chain_after(before: u8, display: bool, ten_bit: bool, taken: bool) -> u8 {
+    match (display, ten_bit, taken) {
+        (false, ..) => PENDING,
+        (true, true, true) => ACTIVE,
+        (true, true, false) => REFUSED,
+        (true, false, _) if before == REFUSED => REFUSED,
+        (true, false, _) => NOT_TEN_BIT,
+    }
+}
+
+/// Sets the colour space with `set`, for HDR10 twice if need be: the title draws SDR for the rest of the run after a
+/// refusal, so one passing failure must not decide it.
+fn taken(want_hdr: bool, mut set: impl FnMut() -> bool) -> bool {
+    set() || (want_hdr && set())
 }
 
 /// How HDR stands this moment ([`crate::running`]): held where it was asked
-/// for and Windows' HDR is off on the display.
+/// for and Windows' HDR is off on the display, or the swap chain refused it.
 pub(crate) fn standing() -> crate::running::State {
     use crate::running::State;
     use suspect_core::i18n::own::{format, text};
-    if hdr_active() {
-        State::On(format("running.hdr_on", &[&format_args!("{:.0}", paper_white())]))
-    } else if hdr_enabled() {
-        State::Held(text("running.why.hdr_windows").to_owned())
-    } else {
-        State::Off
+    match SWAP_CHAIN.load(Ordering::Relaxed) {
+        ACTIVE => State::On(format("running.hdr_on", &[&format_args!("{:.0}", paper_white())])),
+        REFUSED => State::Held(text("running.why.hdr_refused").to_owned()),
+        _ if hdr_enabled() => State::Held(text("running.why.hdr_windows").to_owned()),
+        _ => State::Off,
     }
 }
 
 #[cfg(test)]
 pub(crate) fn set_active(on: bool) {
-    HDR_ACTIVE.store(on, Ordering::Relaxed);
+    SWAP_CHAIN.store(if on { ACTIVE } else { PENDING }, Ordering::Relaxed);
 }
 
 /// SDR UI paper white brightness in nits on an HDR10 output (`SUSPECT_HDR_PAPER_WHITE`, 40..=1000, default 150;
@@ -400,14 +439,17 @@ pub fn display_info() -> Option<[f32; 3]> {
 /// Configures the swap chain color space for HDR10 when `SUSPECT_HDR=1` is active
 /// and the back buffer is 10-bit (`DXGI_FORMAT_R10G10B10A2_UNORM`).
 pub(crate) fn apply_swap_chain(swap_chain: &IDXGISwapChain3, format: DXGI_FORMAT) {
-    let want_hdr = display_info().is_some() && format == DXGI_FORMAT_R10G10B10A2_UNORM;
+    let display = display_info().is_some();
+    let ten_bit = format == DXGI_FORMAT_R10G10B10A2_UNORM;
+    let want_hdr = display && ten_bit;
     let cs = if want_hdr {
         DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020
     } else {
         DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709
     };
-    let ok = unsafe { swap_chain.SetColorSpace1(cs) }.is_ok();
-    HDR_ACTIVE.store(want_hdr && ok, Ordering::Relaxed);
+    // SAFETY: our live swap chain and one of DXGI's named values.
+    let ok = taken(want_hdr, || unsafe { swap_chain.SetColorSpace1(cs) }.is_ok());
+    SWAP_CHAIN.store(chain_after(SWAP_CHAIN.load(Ordering::Relaxed), display, ten_bit, ok), Ordering::Relaxed);
     if want_hdr {
         if ok {
             let generation = METADATA_GENERATION.load(Ordering::Relaxed);
@@ -415,7 +457,7 @@ pub(crate) fn apply_swap_chain(swap_chain: &IDXGISwapChain3, format: DXGI_FORMAT
             METADATA_APPLIED.store(generation, Ordering::Relaxed);
             tracing::info!(paper_white = paper_white(), "swap chain: HDR10 (DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020) active");
         } else {
-            tracing::warn!("swap chain: SetColorSpace1(HDR10) failed; presenting SDR");
+            tracing::warn!("swap chain: SetColorSpace1(HDR10) failed twice; presenting SDR, and the title is told so when it asks again");
         }
     }
 }
@@ -423,6 +465,40 @@ pub(crate) fn apply_swap_chain(swap_chain: &IDXGISwapChain3, format: DXGI_FORMAT
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refusal_holds_until_a_ten_bit_picture_asks_again() {
+        let info = [0.001, 1000.0, 400.0];
+        assert_eq!(title_info(info, PENDING), Some(info), "asked before the first swap chain");
+        let first = chain_after(PENDING, true, false, true);
+        assert_eq!((first, title_info(info, first)), (NOT_TEN_BIT, Some(info)), "an 8-bit picture is no refusal");
+
+        let refused = chain_after(first, true, true, false);
+        assert_eq!((refused, title_info(info, refused)), (REFUSED, None));
+        let sdr = chain_after(refused, true, false, true);
+        assert_eq!((sdr, title_info(info, sdr)), (REFUSED, None), "the SDR picture that follows does not undo it");
+        let again = chain_after(sdr, true, true, true);
+        assert_eq!((again, title_info(info, again)), (ACTIVE, Some(info)));
+        assert_eq!(chain_after(again, true, true, false), REFUSED);
+        assert_eq!(chain_after(again, true, false, true), NOT_TEN_BIT);
+        assert_eq!(chain_after(refused, false, true, true), PENDING, "no HDR display: nothing was asked for");
+    }
+
+    #[test]
+    fn hdr10_is_asked_for_twice_and_sdr_once() {
+        let answers = |want_hdr: bool, answers: &[bool]| {
+            let mut asked = 0;
+            let ok = taken(want_hdr, || {
+                asked += 1;
+                answers[asked - 1]
+            });
+            (ok, asked)
+        };
+        assert_eq!(answers(true, &[true]), (true, 1));
+        assert_eq!(answers(true, &[false, true]), (true, 2), "a passing failure");
+        assert_eq!(answers(true, &[false, false]), (false, 2));
+        assert_eq!(answers(false, &[false]), (false, 1));
+    }
 
     #[test]
     fn pq_ends_and_order() {

@@ -9,7 +9,7 @@ from urllib.parse import urldefrag, urlsplit
 from urllib.request import build_opener, HTTPRedirectHandler, Request
 
 HOSTS = {
-    "github.com", "img.shields.io", "discord.gg", "fluxer.gg", "www.tiktok.com", "x.com", "www.patreon.com",
+    "github.com", "img.shields.io", "fluxer.gg", "www.tiktok.com", "x.com",
     "aka.ms", "developer.microsoft.com", "dksus17.github.io",
 }
 PAGES = [*Path(".").glob("*.md"), *Path("docs").glob("*.md"),

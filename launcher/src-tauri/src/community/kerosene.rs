@@ -906,8 +906,8 @@ mod tests {
             for what in ["UPDATE_ACTION.try_lock()", "engine::Busy::take()?", "!engine::running_game().is_empty()"] {
                 assert!(at(what) < root, "{name}: {what}");
             }
-            // The engine's folder for itself, or `shared_vise::install` and `land`, which take it too.
-            assert!(["packages::hold(&root)?", "shared_vise::install(&root)", "packages::fetch("].iter().any(|w| body.contains(w)), "{name}");
+            // The engine's folder for itself, or `mods::put` (with `shared_vise::install`) and `land`, which take it too.
+            assert!(["packages::hold(&root)?", "mods::put(", "packages::fetch("].iter().any(|w| body.contains(w)), "{name}");
         }
     }
 

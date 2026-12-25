@@ -99,6 +99,7 @@ use windows::Win32::Graphics::Dxgi::IDXGISwapChain3;
 use windows::core::Interface;
 
 use crate::dlss::{Map, Params, init_result_text, result_text, succeeded};
+use crate::fgui::Did;
 use crate::framewarp;
 use crate::host::{Host, HostList, transition};
 use crate::object::This;
@@ -1122,8 +1123,8 @@ pub(crate) struct Dispatched<'a> {
     /// The title's depth and motion vector textures.
     pub depth: This,
     pub vectors: This,
-    /// The host side of the colour the upscaler read, for `crate::shadowmotion`, readable by shaders where the answer to
-    /// the dispatch left it; `None` where it is in another state.
+    /// The host side of the colour the upscaler read, for `crate::shadowmotion`, which reads it in [`dispatched`]: in a
+    /// state shaders read it in, or `None`.
     pub color: Option<&'a ID3D12Resource>,
     pub render: [u32; 2],
     pub upscale: [u32; 2],
@@ -1467,6 +1468,16 @@ fn generator_on() -> bool {
         || (crate::xefg::presents() && crate::xefg::requested_generated() != 0)
 }
 
+/// Whether AMD's runtime is the generator that takes them. Intel's swap chain generates by itself, whatever ran before it.
+fn amds_generates() -> bool {
+    running() == Some(Generator::Fsr) && !crate::xefg::presents()
+}
+
+/// Whether [`dispatched`] reads the colour it is given.
+pub(crate) fn reads_the_colour() -> bool {
+    crate::shadowmotion::wanted(generator_on(), amds_generates())
+}
+
 #[cfg(test)]
 pub(crate) fn inputs_wanted_for_test() -> bool {
     wants_inputs()
@@ -1642,7 +1653,7 @@ pub(crate) fn dispatched(list: &HostList, state: &mut crate::draw::State, title_
         pending_input(epoch, title_list, None);
         return;
     };
-    let shadows = crate::shadowmotion::wanted(generator_on());
+    let shadows = reads_the_colour();
     let Some(copies) = input_copies(epoch, depth, vectors, shadows) else {
         pending_input(epoch, title_list, None);
         return;
@@ -1684,6 +1695,8 @@ pub(crate) fn dispatched(list: &HostList, state: &mut crate::draw::State, title_
                 vectors: &copies.vectors,
                 vectors_scale: d.vectors_scale,
                 vectors_at_output: d.vectors_at_output,
+                depth: Some(&copies.depth),
+                depth_inverted: d.depth_inverted,
                 render: d.render,
                 reset: d.reset,
                 jitter: if d.vectors_jittered { [0.0; 2] } else { d.jitter },
@@ -2280,6 +2293,11 @@ impl View {
         mul(&mul(&mul(&self.from_clip, &self.to_world), &other.from_world), &other.to_clip)
     }
 
+    /// The depth in clip space of what is `metres` before the camera.
+    fn depth_at(&self, metres: f64) -> f32 {
+        (self.to_clip[2][2] + self.to_clip[3][2] / metres) as f32
+    }
+
     /// The camera in the world: its right, up and forward axes and its
     /// position.
     pub(crate) fn axes(&self) -> [[f32; 3]; 4] {
@@ -2513,6 +2531,8 @@ struct Presenting {
     /// The title's last present, and the time between its presents.
     last: Option<Instant>,
     interval: Duration,
+    /// Its presents since the last that came late ([`counted`]).
+    since_late: u32,
     /// The last frame's camera, if the frame before this one was generated to.
     earlier: Option<View>,
     /// True if `earlier` came from a real title camera record (false = `View::projection_only`).
@@ -2838,6 +2858,7 @@ impl Presenting {
             waiting: VecDeque::new(),
             last: None,
             interval: Duration::from_micros(33_333),
+            since_late: u32::MAX,
             earlier: None,
             earlier_has_camera: false,
             configured_each: 0,
@@ -4340,6 +4361,10 @@ fn switch(
     NATIVE_ARMED.store(wanted != 0, Relaxed);
     set_generated_each(wanted);
     RUNNING.store(if wanted == 0 { 0 } else { generator.index() as u32 + 1 }, Relaxed);
+    if !crate::shadowmotion::wanted(wanted != 0, amds_generates()) {
+        // From a generator whose vectors it corrected to one whose it does not.
+        crate::shadowmotion::release();
+    }
     crate::pacing::unpaced!(
         info,
         generated_each = wanted,
@@ -4495,7 +4520,8 @@ fn present_frame(
         p.step = now.duration_since(last);
         // 75/25 EMA (ported from AMER v5.2.3): smooths single-frame spikes so
         // generated frame spacing stays steady (`j95` reduction).
-        p.interval = smooth_interval(p.interval, p.step);
+        let step = counted(each != 0 && generator == Generator::Fsr, p.interval, p.step, &mut p.since_late);
+        p.interval = smooth_interval(p.interval, step);
     }
     let inputs = take_submitted();
     let cur_pic_bytes = p.pictures_bytes();
@@ -4679,6 +4705,21 @@ fn present_frame(
         desc.Width == u64::from(size[0]) && desc.Height == size[1] && Some(desc.Format) == crate::host::swap_format(format)
     });
     let warp_capture = warp_camera.and(warp_fits);
+    if warp_wanted && warp_camera.is_some() {
+        let lacks = match (warp_source, warp_fits) {
+            (None, _) => framewarp::Lacks::Interface,
+            (Some(_), None) => framewarp::Lacks::Fit,
+            _ => framewarp::Lacks::Nothing,
+        };
+        framewarp::lacks(lacks, || {
+            let taken = warp_source.map(|color| {
+                // SAFETY: a reference to the captured texture.
+                let desc = unsafe { color.GetDesc() };
+                (desc.Width, desc.Height, desc.Format.0)
+            });
+            format!("presented {}x{} format {}, without the interface {taken:?}", size[0], size[1], format.0)
+        });
+    }
     let mut warp = p.warp.take();
     if warp_capture.is_some() || (warp_wanted && warp_allowed && warp_fits.is_some() && warp.is_none()) {
         // SAFETY: depth is a live copy referenced by inputs.
@@ -4769,15 +4810,17 @@ fn present_frame(
     let slot_read = p.batches[slot].as_ref().map_or(0, |b| b.read);
     let after_shown = slot_read.max(p.warp_read);
     // The interface's pieces ([`crate::fgui`]), and those of the frame before where that is the last one shown.
+    let (in_a_menu, warped) = (crate::fgui::covered(), crate::fgui::warped(warp_wanted, warp_allowed));
     let survey = pictures
         .survey
         .as_ref()
-        .filter(|_| each != 0 && !warp_wanted && !crate::fgui::covered() && crate::fgui::ready(format));
+        .filter(|_| each != 0 && !warped && !in_a_menu && crate::fgui::ready(format));
     let surveyed_before = p.batches[(slot + 1) % SLOTS]
         .as_ref()
         .filter(|_| survey.is_some() && !base_reset)
         .and_then(|b| Some((b.pictures.clone(), b.interface.as_ref()?.view)));
     let mut interface: Option<InterfaceBatch> = None;
+    let mut did = if in_a_menu { Did::Menu } else if warped { Did::Warp } else { Did::Not };
     let run_outcome = p.run(host, after_shown, |list| {
         if each != 0 && feature.is_none() {
             made = Some(make_feature(list, wanted).map(Arc::new));
@@ -4996,7 +5039,7 @@ fn present_frame(
                 let before = surveyed_before.as_ref().filter(|_| !reset).and_then(|(b, _)| b.survey.as_ref());
                 let camera = title_view
                     .zip(surveyed_before.as_ref().and_then(|(_, view)| *view))
-                    .map(|(now, before)| single(&now.clip_to_clip_of(&before)));
+                    .map(|(now, before)| (single(&now.clip_to_clip_of(&before)), now.depth_at(2.0)));
                 list.ResourceBarrier(&[transition(plane, OVER_REST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)]);
                 let read = crate::fgui::read(
                     &host.device,
@@ -5006,14 +5049,24 @@ fn present_frame(
                     survey,
                     before,
                     each,
-                    camera.as_ref().map(|matrix| (matrix, inputs.depth_inverted)),
+                    camera.as_ref().map(|(matrix, close)| crate::fgui::Moved {
+                        clip_to_earlier: matrix,
+                        depth_inverted: inputs.depth_inverted,
+                        close: *close,
+                    }),
                 );
                 list.ResourceBarrier(&[transition(plane, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, OVER_REST)]);
                 interface = read.then_some(InterfaceBatch { view: title_view, moves: before.is_some() });
+                if interface.is_some() {
+                    did = if before.is_some() { Did::Compared { camera: camera.is_some() } } else { Did::First };
+                }
             }
         }
         true
     });
+    if each != 0 && crate::fgui::on() {
+        crate::fgui::did(did);
+    }
     if run_outcome.submitted() {
         crate::mv_flicker::commit_direct_fence(mvf_ticket, p.fence.clone(), p.sent);
     } else {
@@ -5182,8 +5235,9 @@ fn present_frame(
     p.earlier = Some(view);
     p.earlier_has_camera = has_real_camera;
     RESETS.fetch_add(u64::from(reset), Relaxed);
-    GENERATED[generator.index()].fetch_add(u64::from(each), Relaxed);
-    p.queue_batch(slot, each);
+    let shown_each = worth_showing(generator, each, reset);
+    GENERATED[generator.index()].fetch_add(u64::from(shown_each), Relaxed);
+    p.queue_batch(slot, shown_each);
     drop(presenting);
     wake_pacer();
     maybe_emit_native_fg_state(generator, asked_raw, each, false, pic_bytes);
@@ -5294,6 +5348,27 @@ fn clamp_step(step: Duration) -> Duration {
 /// 75/25 EMA smoothing of the title frame interval (`(previous * 3 + step) / 4`).
 fn smooth_interval(previous: Duration, step: Duration) -> Duration {
     (previous * 3 + clamp_step(step)) / 4
+}
+
+/// Presents in a row without a late one, after which one is a hitch by itself.
+const ALONE_AFTER: u32 = 8;
+
+/// What a step of the title counts for in [`smooth_interval`]. With FSR (`fsr`) a hitch by itself is half as much again as the
+/// interval: with all of it in there the pictures after it were set so far apart that they queued, and were shown late for some
+/// twenty frames of the title. One that comes soon after another counts whole: the title has got slower, or hitches all the
+/// time, and the interval is to be its mean. With the other generators, with which this was not tried, every step does.
+fn counted(fsr: bool, interval: Duration, step: Duration, since_late: &mut u32) -> Duration {
+    let most = interval * 3 / 2;
+    let late = clamp_step(step) > most;
+    let alone = late && *since_late >= ALONE_AFTER;
+    *since_late = if late { 0 } else { since_late.saturating_add(1) };
+    if fsr && alone { most } else { step }
+}
+
+/// The generated pictures of a frame that are shown. Where its history starts anew AMD's runtime has nothing to go by and
+/// gives the title's picture again: shown too, it would only hold up the title's own.
+fn worth_showing(generator: Generator, each: u32, reset: bool) -> u32 {
+    if generator == Generator::Fsr && reset { 0 } else { each }
 }
 
 /// The thread that shows the pictures that wait, each at its time.
@@ -6118,8 +6193,8 @@ mod camera_math_tests {
 #[cfg(test)]
 mod pacing_tests {
     use super::{
-        Cadence, Duration, Instant, MADE_POLL, SLOTS, Shown, VecDeque, cadence_due, clamp_step, forced_at, reuse_by,
-        smooth_interval,
+        Cadence, Duration, Generator, Instant, MADE_POLL, SLOTS, Shown, VecDeque, cadence_due, clamp_step, counted, forced_at,
+        reuse_by, smooth_interval, worth_showing,
     };
 
     const INTERVAL: Duration = Duration::from_micros(14_080);
@@ -6368,6 +6443,132 @@ mod pacing_tests {
             assert_eq!(out.dropped_kept, 0, "{}x", each + 1);
             assert!(out.forced <= 2, "{}x: forced={}", each + 1, out.forced);
         }
+    }
+
+    /// At 25 frames of the title a second, generated two to one: the wait of each frame of the title from when its pictures
+    /// were made to when it is shown, as [`Presenting`] paces them, with a hitch of `hitch` before frame 40.
+    fn waits_around_a_hitch(hitch: Duration, mut smooth: impl FnMut(Duration, Duration) -> Duration) -> Vec<Duration> {
+        let (usual, generating) = (us(40_000), us(18_000));
+        let t0 = Instant::now();
+        let mut s = Paced {
+            flips: Flips::new(t0, false),
+            clock: t0,
+            cadence: Cadence::default(),
+            batches: Vec::new(),
+            waiting: VecDeque::new(),
+            dropped_generated: 0,
+            kept_shown: 0,
+            forced: 0,
+        };
+        let (mut now, mut interval, mut shown) = (t0, usual, Vec::new());
+        for k in 0..80usize {
+            let gap = if k == 40 { hitch } else { usual };
+            now += gap;
+            // One picture at a time, to see when each frame of the title is shown.
+            while let Some(&(index, what)) = s.waiting.front() {
+                let left = s.waiting.len();
+                let rest = s.waiting.split_off(1);
+                s.pace_until(now, t0);
+                let went = s.waiting.is_empty();
+                s.waiting.extend(rest);
+                if !went {
+                    break;
+                }
+                assert_eq!(s.waiting.len(), left - 1);
+                if what == Shown::Kept {
+                    shown.push(s.clock.saturating_duration_since(s.batches[index].made));
+                }
+            }
+            s.clock = now;
+            interval = smooth(interval, gap);
+            if k >= SLOTS {
+                let forced = s.forced;
+                s.release(k - SLOTS, now);
+                if s.forced != forced {
+                    shown.push(now.saturating_duration_since(s.batches[k - SLOTS].made));
+                }
+            }
+            let step = interval / 2;
+            s.batches.push(Batch { made: now + generating, seen: None, last: 1, step, by: reuse_by(now, interval, step) });
+            s.waiting.extend([(k, Shown::Generated(0)), (k, Shown::Kept)]);
+        }
+        shown
+    }
+
+    /// The interval after each of the title's steps, from `interval` on, as [`Presenting`] keeps it.
+    fn intervals(fsr: bool, interval: Duration, steps: &[Duration]) -> Vec<Duration> {
+        let mut smooth = kept(fsr);
+        let next = |interval: &mut Duration, &step: &Duration| {
+            *interval = smooth(*interval, step);
+            Some(*interval)
+        };
+        steps.iter().scan(interval, next).collect()
+    }
+
+    fn kept(fsr: bool) -> impl FnMut(Duration, Duration) -> Duration {
+        let mut since_late = u32::MAX;
+        move |interval, step| smooth_interval(interval, counted(fsr, interval, step, &mut since_late))
+    }
+
+    #[test]
+    fn a_hitch_does_not_leave_the_pictures_after_it_waiting_with_fsr() {
+        let mean = |waits: &[Duration]| waits[41..52].iter().sum::<Duration>().as_secs_f64() * 1e3 / 11.0;
+        for hitch in [120_000, 160_000, 220_000].map(us) {
+            let (before, after) = (waits_around_a_hitch(hitch, kept(false)), waits_around_a_hitch(hitch, kept(true)));
+            let steady = mean(&waits_around_a_hitch(us(40_000), kept(true)));
+            let (before, after) = (mean(&before), mean(&after));
+            println!("a hitch of {hitch:?}: {before:.1} ms in the eleven frames after it, now {after:.1}; without one {steady:.1}");
+            assert!(after < steady + 12.0, "{hitch:?}: {after:.1} ms, {steady:.1} without one");
+            assert!(after < before - 4.0, "{hitch:?}: {after:.1} ms, {before:.1} with all of the hitch in the interval");
+        }
+    }
+
+    #[test]
+    fn a_title_that_hitches_all_the_time_or_gets_slower_is_followed_as_before() {
+        // Every fourth frame is late, or two in a row are: from the second on they count whole.
+        for (usual, late, of) in [(30_000, [30_000, 90_000], 45.0), (40_000, [40_000, 120_000], 60.0), (30_000, [90_000, 90_000], 60.0)] {
+            let four = [us(usual), us(usual), us(late[0]), us(late[1])];
+            let steps: Vec<Duration> = four.into_iter().cycle().take(200).collect();
+            let [plain, fsr] = [false, true].map(|fsr| intervals(fsr, us(usual), &steps));
+            let mean = |all: &[Duration]| all[100..].iter().sum::<Duration>().as_secs_f64() * 1e3 / 100.0;
+            println!("steps of {four:?}: an interval of {:.1} ms, with FSR {:.1}", mean(&plain), mean(&fsr));
+            assert!((mean(&fsr) - of).abs() < 0.5 && (mean(&fsr) - mean(&plain)).abs() < 0.1, "{four:?}");
+        }
+        for (from, to) in [(16_667, 40_000), (33_333, 66_667), (4_000, 40_000)].map(|(a, b)| (us(a), us(b))) {
+            let frames = |fsr| intervals(fsr, from, &[to; 40]).iter().position(|&at| at >= to * 9 / 10).expect("it follows") + 1;
+            println!("from {from:?} to {to:?}: {} frames, with FSR {}", frames(false), frames(true));
+            assert!(frames(true) <= frames(false) + 1, "{from:?} to {to:?}");
+        }
+        // The next hitch by itself is one again.
+        let mut steps = [us(40_000); 40];
+        (steps[5], steps[25]) = (us(160_000), us(160_000));
+        let after = intervals(true, us(40_000), &steps);
+        assert_eq!((after[5], after[25] < us(46_000)), (us(45_000), true));
+    }
+
+    #[test]
+    fn the_other_generators_keep_the_pace_they_had() {
+        let steps = [40_000, 160_000, 40_000, 40_000, 12_000, 90_000, 300_000, 1_000, 40_000].map(us);
+        let mut before = us(40_000);
+        for (step, after) in steps.iter().zip(intervals(false, before, &steps)) {
+            before = (before * 3 + clamp_step(*step)) / 4;
+            assert_eq!(after, before, "after a step of {step:?}");
+        }
+    }
+
+    #[test]
+    fn a_frame_whose_history_starts_anew_is_shown_once_with_fsr() {
+        assert_eq!(worth_showing(Generator::Fsr, 1, true), 0);
+        assert_eq!(worth_showing(Generator::Fsr, 1, false), 1);
+        for other in [Generator::Dlss, Generator::Mvfg, Generator::Ditto] {
+            assert_eq!((worth_showing(other, 3, true), worth_showing(other, 3, false)), (3, 3), "{other:?}: not measured");
+        }
+        // The title's own picture goes as soon as it is made after a hitch, and keeps its distance without one.
+        let (made, step) = (Instant::now() + us(500_000), us(20_000));
+        let long_ago = Cadence { due: Some(made - us(150_000)), shown: Some(made - us(150_000)) };
+        assert_eq!(cadence_due(long_ago, made, 1, 1, step, made + step * 3), made);
+        let just_now = Cadence { due: Some(made - step / 4), shown: Some(made - step / 4) };
+        assert!(cadence_due(just_now, made, 1, 1, step, made + step * 3) >= made + step / 2);
     }
 
     #[test]

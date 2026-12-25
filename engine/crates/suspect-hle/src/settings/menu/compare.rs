@@ -219,6 +219,7 @@ pub(super) fn is_seen(id: SettingId) -> bool {
     match id {
         S::Upscaler | S::UpscaleQuality | S::DlssPreset | S::RayReconstruction | S::RrMode | S::RrPreset | S::ScalingMode | S::Taa => true,
         S::Sharpening | S::SharpenMode | S::TextureDetail | S::TextureBias | S::RainFix => true,
+        S::DlssNrIntensity | S::DlssNrStructure | S::DlssNrTone | S::DlssNrSkin => true,
         S::MotionBlur | S::MotionBlurScale | S::MotionBlurLimit | S::DepthOfField | S::Vignette => true,
         S::Gamma | S::Exposure | S::HdrPeak | S::HdrPaperWhite | S::HdrBrightness | S::HdrTonemap => true,
         _ => id.game_key().is_some_and(|key| key.starts_with("hdr_")),

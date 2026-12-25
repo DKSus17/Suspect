@@ -579,7 +579,7 @@ pub struct SettingSpec {
 }
 
 pub mod value {
-    pub const PRESET_FIRST_SAVED: u16 = 6;
+    pub const PRESET_FIRST_SAVED: u16 = 7;
     pub const OFF: u16 = 0;
     pub const ON: u16 = 1;
     pub const UPSCALER_DLSS: u16 = 0;
@@ -632,7 +632,7 @@ pub mod value {
 }
 
 const OFF_ON: &[&str] = &["Off", "On"];
-pub const PRESET_CHOICES: &[&str] = &["Custom", "PS5 Pro", "Series X", "Series S", "Low Spec 8 GB", "High-End PC", "Saved 1", "Saved 2", "Saved 3", "Saved 4"];
+pub const PRESET_CHOICES: &[&str] = &["Custom", "PS5 Pro", "Series X", "Series S", "Low Spec 8 GB", "High-End PC", "Best picture", "Saved 1", "Saved 2", "Saved 3", "Saved 4"];
 pub const CUSTOM: &str = "Custom";
 
 const fn same_key(a: &str, b: &str) -> bool {
@@ -1178,7 +1178,7 @@ pub const CATALOG: [SettingSpec; SETTING_COUNT] = [
         advanced: false,
         when: When::Start,
         control: Control::Choice,
-        options: &["Match monitor", "5120x2160", "3840x2160", "5120x1440", "3840x1600", "3440x1440", "2560x1600", "2560x1440", "2560x1080", "1920x1200", "1920x1080", "1664x936", "1280x720", "3840x2400", "1680x1050", "1280x800"],
+        options: &["Match monitor", "5120x2160", "3840x2160", "5120x1440", "3840x1600", "3440x1440", "2560x1600", "2560x1440", "2560x1080", "1920x1200", "1920x1080", "1664x936", "1280x720", "3840x2400", "1680x1050", "1280x800", "3840x1080"],
         default: 0,
         blurb: ["Sets the title display size at startup.", "Match monitor uses the launcher display size."],
     },
@@ -1880,44 +1880,44 @@ pub const CATALOG: [SettingSpec; SETTING_COUNT] = [
         label: "DLSS 5 Intensity",
         home: Tab::Experimental,
         advanced: true,
-        when: When::Start,
+        when: When::Now,
         control: Control::Choice,
         options: &["0%", "5%", "10%", "15%", "20%", "25%", "30%", "35%", "40%", "45%", "50%", "55%", "60%", "65%", "70%", "75%", "80%", "85%", "90%", "95%", "100%"],
         default: 20,
-        blurb: ["Overall strength of DLSS 5 neural rendering.", "Takes effect the next time the game starts."],
+        blurb: ["Overall strength of DLSS 5 neural rendering.", "Seen in the picture after a moment."],
     },
     SettingSpec {
         id: SettingId::DlssNrStructure,
         label: "DLSS 5 Structure",
         home: Tab::Experimental,
         advanced: true,
-        when: When::Start,
+        when: When::Now,
         control: Control::Choice,
         options: &["0%", "5%", "10%", "15%", "20%", "25%", "30%", "35%", "40%", "45%", "50%", "55%", "60%", "65%", "70%", "75%", "80%", "85%", "90%", "95%", "100%"],
         default: 10,
-        blurb: ["How much DLSS 5 reshapes surface detail.", "Takes effect the next time the game starts."],
+        blurb: ["How much DLSS 5 reshapes surface detail.", "Seen in the picture after a moment."],
     },
     SettingSpec {
         id: SettingId::DlssNrTone,
         label: "DLSS 5 Tone",
         home: Tab::Experimental,
         advanced: true,
-        when: When::Start,
+        when: When::Now,
         control: Control::Choice,
         options: &["0%", "5%", "10%", "15%", "20%", "25%", "30%", "35%", "40%", "45%", "50%", "55%", "60%", "65%", "70%", "75%", "80%", "85%", "90%", "95%", "100%"],
         default: 10,
-        blurb: ["How much DLSS 5 shifts colour and contrast.", "Takes effect the next time the game starts."],
+        blurb: ["How much DLSS 5 shifts colour and contrast.", "Seen in the picture after a moment."],
     },
     SettingSpec {
         id: SettingId::DlssNrSkin,
         label: "DLSS 5 Skin",
         home: Tab::Experimental,
         advanced: true,
-        when: When::Start,
+        when: When::Now,
         control: Control::Choice,
         options: &["0%", "5%", "10%", "15%", "20%", "25%", "30%", "35%", "40%", "45%", "50%", "55%", "60%", "65%", "70%", "75%", "80%", "85%", "90%", "95%", "100%"],
         default: 10,
-        blurb: ["How much DLSS 5 changes skin rendering.", "Takes effect the next time the game starts."],
+        blurb: ["How much DLSS 5 changes skin rendering.", "Seen in the picture after a moment."],
     },
     SettingSpec {
         id: SettingId::DlssNrBuild,

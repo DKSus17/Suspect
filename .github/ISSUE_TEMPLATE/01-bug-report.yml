@@ -16,7 +16,7 @@ body:
     attributes:
       label: Launcher and engine versions
       description: Check Library → Versions for both version numbers. If the launcher will not open, share what you know.
-      placeholder: "Launcher 2.1.0, engine v2.1.0"
+      placeholder: "Launcher 2.2.1, engine v2.2.1"
     validations:
       required: true
   - type: dropdown

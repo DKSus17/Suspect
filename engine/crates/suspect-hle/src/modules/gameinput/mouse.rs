@@ -411,6 +411,8 @@ static RIGHT_STICK_MOUSE_ACTIVE: AtomicBool = AtomicBool::new(false);
 static STICK_TAP: Mutex<StickTap> = Mutex::new(StickTap {
     binding: 0, pressed: None, last_tap: None, latched: false,
 });
+/// The triggers in a drill or a workout.
+static SQUEEZE: Mutex<super::own::minigame::Squeeze> = Mutex::new(super::own::minigame::Squeeze::new());
 
 /// Poll time is monotonic microseconds. A normal press acts immediately. Only
 /// two complete short presses latch the stick, so a held key never repeats.
@@ -1005,7 +1007,11 @@ pub(super) struct SeatContext {
 fn seat_context(cfg: &Bindings) -> SeatContext {
     let keyboard_driving = crate::vehicle::keyboard_driving();
     let flight_keys = cfg.flight.any();
-    let seat = if !FORCE_ON_FOOT_MODE.load(Ordering::Relaxed) && (keyboard_driving || flight_keys) {
+    let seat = if !FORCE_ON_FOOT_MODE.load(Ordering::Relaxed)
+        && (keyboard_driving || flight_keys)
+        // A known minigame at the wheel wants the sticks: the keys are as on foot until it ends.
+        && !super::own::minigame::known()
+    {
         crate::vehicle::seat()
     } else {
         crate::vehicle::Seat::None
@@ -4388,7 +4394,8 @@ fn apply_driving_overrides(
     cfg: &Bindings,
     keys: &[KeyState],
     mb: u32,
-    radial_wheel_active: bool,
+    ui_or_wheel: bool,
+    wheel_open: bool,
     cinematic: bool,
     buttons: &mut u32,
     left_trigger: &mut f32,
@@ -4408,18 +4415,19 @@ fn apply_driving_overrides(
     // Vehicle pedals are gas / brake, Shift / Ctrl lean, and the handbrake key
     // sends A (in `eval_buttons`). In normal driving, LMB fires RB without RMB
     // strobing the LB wheel; in Cinematic Camera, RMB / LMB stay LT / RT so
-    // `SPEED 1 / 2 / 3 [RMB] [LMB]` prompts work directly alongside W / S.
-    if cinematic {
+    // `SPEED 1 / 2 / 3 [RMB] [LMB]` prompts work directly alongside W / S, and
+    // in an open weapon / radio wheel they do what its prompts say.
+    if cinematic || wheel_open {
         *left_trigger = (*left_trigger).max(brake);
         *right_trigger = (*right_trigger).max(gas);
     } else {
         *left_trigger = on(cfg.left_trigger_vk).max(brake);
         *right_trigger = on(cfg.right_trigger_vk).max(gas);
-        if !radial_wheel_active && (mb & MB_LEFT) != 0 && !cfg.vehicle_pedal_keys().any(|vk| vk == 0x01) {
+        if !ui_or_wheel && (mb & MB_LEFT) != 0 && !cfg.vehicle_pedal_keys().any(|vk| vk == 0x01) {
             *buttons |= RIGHT_SHOULDER;
         }
     }
-    if !radial_wheel_active {
+    if !ui_or_wheel {
         *left_y = on(0x10) - on(0x11);
     }
 }
@@ -4749,6 +4757,11 @@ pub(super) fn mnk_pad(keys: &[KeyState], seat: SeatContext) -> PadState {
         }
         on
     };
+    // A minigame has the right stick: the mouse places it as with that key held.
+    let aiming = bound_vk_held(keys, mb, cfg.left_trigger_vk) || mb & MB_RIGHT != 0;
+    let rs_mouse_held = rs_mouse_held
+        || (direct_active && captured && !map_open && !wheel_open && !flight_mouse
+            && super::own::minigame::takes_mouse(aiming));
     // Puzzle drag (`left_stick_drag` / `right_stick_drag`): while held the
     // mouse places that stick, and it stays where the mouse leaves it.
     let drag_ok = captured && !map_open;
@@ -4796,6 +4809,19 @@ pub(super) fn mnk_pad(keys: &[KeyState], seat: SeatContext) -> PadState {
     };
     let mut left_trigger = bound_trigger(cfg.left_trigger_vk, MB_RIGHT);
     let mut right_trigger = bound_trigger(cfg.right_trigger_vk, MB_LEFT);
+    // A drill or a workout has both triggers: there the mouse buttons are them whatever the keys are.
+    let trigger_minigame = if captured && !map_open && !wheel_open {
+        super::own::minigame::triggers()
+    } else {
+        super::own::minigame::Triggers::Play
+    };
+    let in_trigger_minigame = trigger_minigame != super::own::minigame::Triggers::Play;
+    if in_trigger_minigame {
+        left_trigger = left_trigger.max(f32::from(u8::from(mb & MB_RIGHT != 0)));
+        right_trigger = right_trigger.max(f32::from(u8::from(mb & MB_LEFT != 0)));
+    }
+    [left_trigger, right_trigger] =
+        super::lock(&SQUEEZE).step(trigger_minigame, [left_trigger, right_trigger], super::now());
     let mut left_y = on(cfg.move_up) - on(cfg.move_down);
     let mut left_x = on(cfg.move_right) - on(cfg.move_left);
     if !driving && !flying {
@@ -4816,6 +4842,7 @@ pub(super) fn mnk_pad(keys: &[KeyState], seat: SeatContext) -> PadState {
             keys,
             mb,
             ui_or_wheel,
+            wheel_open,
             cinematic,
             &mut buttons,
             &mut left_trigger,
@@ -4860,7 +4887,7 @@ pub(super) fn mnk_pad(keys: &[KeyState], seat: SeatContext) -> PadState {
 
     // Weapon-aware extras (off unless asked): unarmed LMB melee, and the
     // aiming sensitivity. The weapon is read only when one of them is on.
-    let weapon_extras = LMB_MELEE.load(Ordering::Relaxed) || ads_multiplier() != 1.0;
+    let weapon_extras = !in_trigger_minigame && (LMB_MELEE.load(Ordering::Relaxed) || ads_multiplier() != 1.0);
     let on_foot = weapon_extras && crate::vehicle::seat() == crate::vehicle::Seat::None;
     let unarmed = if weapon_extras && on_foot { crate::vehicle::is_unarmed() } else { None };
     apply_lmb_melee(on_foot, wheel_open, mb, LMB_MELEE.load(Ordering::Relaxed), unarmed, &mut buttons);
@@ -5810,24 +5837,32 @@ weapon_wheel = "Tab"
     fn driving_rmb_does_not_strobe_lb_while_lmb_fires_rb() {
         let cfg = default_bindings();
         let (mut buttons, mut lt, mut rt, mut ly) = (0u32, 1.0, 0.0, 0.0);
-        apply_driving_overrides(&cfg, &[], MB_RIGHT, false, false, &mut buttons, &mut lt, &mut rt, &mut ly);
+        apply_driving_overrides(&cfg, &[], MB_RIGHT, false, false, false, &mut buttons, &mut lt, &mut rt, &mut ly);
         assert_eq!(buttons & LEFT_SHOULDER, 0, "RMB must not press LB while driving");
         assert_eq!(lt, 0.0, "RMB must not apply brake trigger in keyboard driving");
 
-        apply_driving_overrides(&cfg, &[], MB_LEFT, false, false, &mut buttons, &mut lt, &mut rt, &mut ly);
+        apply_driving_overrides(&cfg, &[], MB_LEFT, false, false, false, &mut buttons, &mut lt, &mut rt, &mut ly);
         assert_ne!(buttons & RIGHT_SHOULDER, 0, "LMB should press RB while driving");
 
-        let mut wheel_buttons = 0u32;
-        apply_driving_overrides(&cfg, &[], MB_LEFT, true, false, &mut wheel_buttons, &mut lt, &mut rt, &mut ly);
-        assert_eq!(
-            wheel_buttons & RIGHT_SHOULDER,
-            0,
-            "LMB must not press RB while the radial wheel is open"
-        );
+        // In the open wheel each button keeps its trigger, and neither presses RB. On the map and in menus, which
+        // come with the same first flag, they press neither, as before.
+        for (mb, pressed) in [(MB_LEFT, (0.0, 1.0)), (MB_RIGHT, (1.0, 0.0)), (0, (0.0, 0.0))] {
+            for (wheel_open, expected) in [(true, pressed), (false, (0.0, 0.0))] {
+                let (mut wheel_buttons, (mut lt, mut rt)) = (0u32, pressed);
+                apply_driving_overrides(
+                    &cfg, &[], mb, true, wheel_open, false, &mut wheel_buttons, &mut lt, &mut rt, &mut ly,
+                );
+                assert_eq!((wheel_buttons, (lt, rt)), (0, expected), "{mb} {wheel_open}");
+            }
+        }
+        // The pedals still work under the wheel.
+        let (mut lt, mut rt) = (0.0, 0.0);
+        apply_driving_overrides(&cfg, &[ks(b'W')], 0, true, true, false, &mut 0, &mut lt, &mut rt, &mut ly);
+        assert_eq!((lt, rt), (0.0, 1.0));
 
         // In Cinematic Camera, RMB / LMB stay LT / RT for Auto Drive speed controls.
         let (mut cin_buttons, mut cin_lt, mut cin_rt, mut cin_ly) = (0u32, 1.0, 1.0, 0.0);
-        apply_driving_overrides(&cfg, &[], MB_LEFT | MB_RIGHT, false, true, &mut cin_buttons, &mut cin_lt, &mut cin_rt, &mut cin_ly);
+        apply_driving_overrides(&cfg, &[], MB_LEFT | MB_RIGHT, false, false, true, &mut cin_buttons, &mut cin_lt, &mut cin_rt, &mut cin_ly);
         assert_eq!((cin_buttons, cin_lt, cin_rt), (0, 1.0, 1.0));
     }
 
@@ -5837,7 +5872,7 @@ weapon_wheel = "Tab"
         let keys = [ks(b'W'), ks(0xA0)];
         let mut buttons = eval_buttons(&cfg, &keys, 0, true, false, false);
         let (mut lt, mut rt, mut ly) = (0.0, 0.0, 0.0);
-        apply_driving_overrides(&cfg, &keys, 0, false, false, &mut buttons, &mut lt, &mut rt, &mut ly);
+        apply_driving_overrides(&cfg, &keys, 0, false, false, false, &mut buttons, &mut lt, &mut rt, &mut ly);
         assert_eq!((lt, rt, ly), (0.0, 1.0, 1.0));
         assert_eq!(buttons & A, 0, "Shift lean should suppress on-foot A binding");
     }
@@ -5856,7 +5891,7 @@ weapon_wheel = "Tab"
             let keys = [ks(key), ks(0x20)];
             let mut buttons = eval_buttons(&cfg, &keys, 0, true, false, false);
             let (mut lt, mut rt, mut ly) = (0.0, 0.0, 0.0);
-            apply_driving_overrides(&cfg, &keys, 0, false, false, &mut buttons, &mut lt, &mut rt, &mut ly);
+            apply_driving_overrides(&cfg, &keys, 0, false, false, false, &mut buttons, &mut lt, &mut rt, &mut ly);
             assert_eq!((lt, rt), expected);
             assert_eq!(buttons, A);
             assert!(cfg.presses_pad(key, SeatContext { driving: true, ..SeatContext::default() }));

@@ -51,12 +51,17 @@
   // ?kerohidden; ?kerooutside); ?setup: the radio's setup; ?vehicles; ?own: a mod of the player's.
   const mod = (key) => (q.has(key) ? { state: 'ready', loader: 'VISE', enabled: q.get(key) !== 'off', can_toggle: true } : { state: 'missing', loader: '', enabled: false, can_toggle: false });
   const vise = q.has('vise');
+  // The line of the menu before PLAY, as `mods::before_play`: on with its file in the engine, a warning when another
+  // program took it, and nothing while it is not there.
+  const menuCheck = () => (!config.mod_menu ? [] : (q.get('menuproblem') || '').startsWith('menu_blocked') ? [['menu', 'warn', '']] : vise && !q.get('menuproblem') ? [['menu', 'info', '']] : []);
   const kerosene = mod('kerosene');
   if (q.has('keroown')) Object.assign(kerosene, { state: 'own', can_toggle: false });
   if (q.has('kerostate')) Object.assign(kerosene, { state: q.get('kerostate'), can_toggle: kerosene.enabled });
   const kerosene_info = { ours: q.has('kerosene') && !q.has('keroown'), key: 'F4', hidden: q.has('kerohidden'), outside: q.has('kerooutside') ? 'C:\\Users\\You\\AppData\\Local\\VIctorySuspect\\mods\\ViceHook.dll' : '' };
   const community = { radio: mod('radio'), emotes: mod('emotes'), kerosene, kerosene_info, setup: q.has('setup'), vise_on: vise, shared: vise, vehicles: q.has('vehicles'), licences: vise };
   const addons = [{ key: 'ultimate', state: q.has('dlc') ? 'installed' : 'not_found', folder: q.has('dlc') ? 'Game\\DLC\\Ultimate' : '' }, { key: 'vice_city', state: 'unknown_id', folder: '' }];
+  // ?find=none|sha|read|size|nvidia|opennr: what "Look for DLSS 5 on this PC" answers; else it finds the file in Downloads and it is there from then on.
+  let found = '';
   const boot = () => ({
     settings_file: q.has('new') ? '' : later ? 'suspect.toml' : 'settings.ini',
     // ?shaders=none|partly: nothing prepared yet, or a first start that has some left to make. ?poweroff=<how the countdown ends>.
@@ -65,7 +70,7 @@
     version: '2.0.0', label: 'v2.0.0', home: 'C:\\Users\\You\\AppData\\Local\\VIctorySuspect', windows_lang: 'es', config, tier: 8, effective_tier: 8, game_ok: !!config.game_dir, busy: false, running: '',
     pc: { card: { name: { 20: 'NVIDIA GeForce RTX 2070', 30: 'NVIDIA GeForce RTX 3070', 40: 'NVIDIA GeForce RTX 4070', 50: 'NVIDIA GeForce RTX 5080' }[series], vram_mb: rtx50 ? 16303 : 8018, budget_mb: rtx50 ? 15200 : 7250, driver: '621.47', arch_name: { 20: 'Turing', 30: 'Ampere', 40: 'Ada Lovelace', 50: 'Blackwell' }[series] }, hybrid: false, width: screen.width, height: screen.height, refresh: 144, cpu: 'AMD Ryzen 5 5600X 6-Core Processor', cores: 6, threads: 12, ram_mb: 16309, free_ram_mb: 6709,
       hags, features },
-    neural_model: q.has('nr'), open_neural: q.has('opennr'), fsr4xyz_available: !q.has('new') && !q.has('v100') && !q.has('nofsr') && !q.has('noint8'), fsr_runtime: !q.has('nofsr'), mfg_unlocker: unlocker, screen, in_game: inGame, addons,
+    neural_model: q.has('nr') || found === 'model', open_neural: q.has('opennr') || found === 'open', fsr4xyz_available: !q.has('new') && !q.has('v100') && !q.has('nofsr') && !q.has('noint8'), fsr_runtime: !q.has('nofsr'), mfg_unlocker: unlocker, screen, in_game: inGame, addons,
     suggestion: { tier: 8, picture: 'series-s', options: [['upscaler', 'dlss'], ['upscaler_mode', 'balanced'], ['texture_detail', '1 level down'], ['ray_tracing', 'off'], ['draw_scale', '60%'], ['fps_mode', 'on'], ['reflex', 'on']], settings: [['graphics.upscaler_mode', 'balanced'], ['graphics.texture_detail', '1 level down'], ['suspect.fps_mode', 'on'], ['meta.console', 'series-s']] },
     options: [row('graphics', 'picture', 'resolution', '1280x720', '1920x1080', '2560x1080', '2560x1440', '3440x1440', '3840x2160', '5120x1440'), row('graphics', 'picture', 'ultrawide', 'auto', 'on', 'off'), row('graphics', 'picture', 'display_mode', 'borderless', 'windowed'), row('graphics', 'picture', 'hdr', 'auto', 'off', 'on'), row('graphics', 'detail', 'texture_detail', 'full', '1 level down', '2 levels down'), row('graphics', 'detail', 'anisotropy', '2x', '4x', '8x', '16x'), row('graphics', 'rt', 'ray_tracing', 'off', 'lite', 'full'), row('graphics', 'effects', 'motion_blur', ...onoff),
       row('nvidia', 'upscaling', 'upscaler', 'off', 'dlss'), row('nvidia', 'upscaling', 'upscaler_mode', 'native', 'ultra quality', 'quality', 'balanced', 'performance', 'ultra performance'), row('nvidia', 'upscaling', 'ray_reconstruction', ...onoff), row('nvidia', 'neural', 'neural_rendering', ...onoff), row('nvidia', 'neural', 'neural_rendering_scale', '100%', '75%', '50%'), row('nvidia', 'latency', 'reflex', 'off', 'on', 'boost'), fgRow,
@@ -101,7 +106,7 @@
     for (const r of rows) if (r.id === 'graphics.rr_mode') r.idle = word('graphics.ray_reconstruction') === 'off' ? ['graphics.ray_reconstruction', 'off'] : null;
     return {
       path: 'C:\\Users\\You\\AppData\\Local\\VIctorySuspect\\data\\suspect.toml', running: q.has('running'), rows, variables, preset: 'custom',
-      presets: [...['ps5_pro', 'series_x', 'series_s', 'low_spec_8gb', 'high_end_pc'].map((name) => ({ name, kind: 'builtin', options: 20, short_of_memory: !rtx50 && ['ps5_pro', 'high_end_pc'].includes(name) })), ...own],
+      presets: [...['ps5_pro', 'series_x', 'series_s', 'low_spec_8gb', 'high_end_pc', 'best_picture'].map((name) => ({ name, kind: 'builtin', options: 20, short_of_memory: !rtx50 && ['ps5_pro', 'high_end_pc'].includes(name) })), ...own],
       outside: q.has('rich') ? [{ id: 'suspect.monitor', label: 'Performance monitor', before: 'off', after: 'compact' }, { id: 'controls.bindings.Jump', label: 'Jump', before: '', after: 'Space' }] : [], undo,
       pipeline: [['upscaler', 'dlss', 'dlss', 'on', ''], ['ray_reconstruction', 'off', 'off', 'off', ''], ['frame_generation', '4x', 'fsr 2x', 'adjusted', 'This backend supports up to 2x'], ['mfg_unlocker', 'auto', 'off', 'off', ''], ['dlss_nr', 'on', 'off', 'blocked', 'Install the model in bin/dlssnr/fp8 or bin/dlssnr/fp16'], ['latency', 'reflex', 'reflex', 'on', ''], ['frame_warp', 'off', 'off', 'off', ''], ['hdr', 'off', 'off', 'override', 'SUSPECT_HDR']].map(([key, asked, gives, state, why]) => ({ key, asked, gives, state, why })),
       brought: q.has('rich') ? { at: now - 3600, brought: [{ old: 'reflex', value: 'boost', id: 'graphics.latency_mode', word: 'reflex_boost' }], left: [{ old: 'SUSPECT_NV_FEED_QUEUES', value: '1', why: 'none' }, { old: 'bindings.ini', value: '', why: 'keys' }], copies: 'C:\\...\\before-suspect-toml' } : null,
@@ -131,9 +136,29 @@
     pagefile_state: () => (q.has('rich') ? { status: 'low', ram_mb: 16309, commit_mb: 18432, wanted_mb: 24576, now: ['?:\\pagefile.sys'], change: { drive: 'C', initial_mb: 16384, max_mb: 32768 }, full: null } : q.has('bad') ? { status: 'low', ram_mb: 8192, commit_mb: 12288, wanted_mb: 24576, now: [], change: null, full: { drive: 'C', free_mb: 20480, needed_mb: 40960 } } : { status: 'ok', ram_mb: 32768, commit_mb: 40960, wanted_mb: 24576, now: [], change: null, full: null }), pagefile_fix: () => null,
     achievements_list: () => ({ items: [trophy(1, 'First steps', 'bronze', 100), trophy(2, 'Halfway', 'silver', 50), trophy(3, 'The ending', 'gold', 0, { hidden: true, max: 1, count: 0 }), trophy(4, 'Everything', 'mythic', 100, { imported: true, unlocked_at: null })], unlocked: 2, total: 58, gamerscore: 30, max_gamerscore: 1000, all_done: false, hide_secrets: true, own_catalog: q.has('rich'), notifier: q.has('rich') ? 'ViceTrack.dll' : null, broken: q.has('bad') }), achievements_import: () => ({ added: 2, raised: 1, read: 9, from: [] }), achievements_reset: () => ({ copy: '', cleared: true }),
     shader_cache_state: () => ({ path: boot().cache, chosen: q.has('rich'), bytes: 9.1e9, files: 40, parts: [{ name: 'shaders', bytes: 5.2e9 }, { name: 'game_data', bytes: 3.9e9 }], free_gb: 212, left: q.has('rich') ? 2.1e9 : null, beside: 'C:\\Users\\You\\Games' }), shader_cache_clear: () => 5.2e9, shader_cache_move: () => 9.1e9,
+    nvidia_model_find: ({ open }) => {
+      // (cut, cut-sha: a limit ended the search before all was looked at; write, full: the copy could not be written;
+      // throw: the command itself fails)
+      const how = q.get('find');
+      if (how === 'throw') throw 'Access is denied. (os error 5)';
+      if (!how) found = open ? 'open' : 'model';
+      const [cut, none, failed] = [!!how && how.startsWith('cut'), how === 'none' || how === 'cut', how === 'write' || how === 'full'];
+      return { what: !how ? 'placed' : none ? 'none' : failed ? 'failed' : 'refused', place: none ? '' : 'downloads', why: how && !none ? how.replace('cut-', '') : '', open, cut };
+    },
+    // ?auto: the launcher's own search finds it; ?drop=none|sha|size: what comes of what is dropped (else it is taken).
+    nvidia_model_auto: ({ open }) => {
+      if (!q.has('auto')) return { what: 'none', place: '', why: '', open };
+      found = open ? 'open' : 'model';
+      return { what: 'placed', place: 'downloads', why: '', open };
+    },
+    nvidia_model_take: ({ open }) => {
+      const how = q.get('drop');
+      if (!how) found = open ? 'open' : 'model';
+      return { what: !how ? 'placed' : how === 'none' ? 'none' : 'refused', place: how === 'none' ? '' : 'given', why: how && how !== 'none' ? how : '', open };
+    },
     mfg_state: () => ({ installed: mfg, other: !mfg && q.has('rich') ? 'C:\\...\\versions\\v2.0.0\\mfg\\winmm.dll' : null, use_here: { 20: 'needed', 30: 'needed', 40: 'extra' }[series] || 'no' }), mfg_install: () => ({ file: 'MFGUnlocker.dll', settings: [], settings_failed: '' }), mfg_remove: () => ({ file: 'MFGUnlocker.dll', settings: [['graphics.fg_backend', 'auto']], settings_failed: '' }),
     boot, save_config: ({ config: c }) => Object.assign(config, c), session_list: () => (q.has('new') ? [] : sessions), report_text: () => '## Version / Versión\n- VIctory Suspect (NVIDIA Edition) preview\n',
-    get_checks: () => (q.has('new') ? [{ code: 'gpu', level: 'ok', value: 'NVIDIA GeForce RTX 3070' }, { code: 'folder', level: 'block', value: '' }, { code: 'no_engine', level: 'block', value: '' }] : [['gpu', 'ok', 'NVIDIA GeForce RTX 3070'], ['folder', 'ok', ''], ...(later ? [] : [['prepared', 'ok', '']]), ['nvidia_files', 'info', '12'], ['driver_profile', q.has('noprofile') ? 'warn' : 'ok', ''], ...(config.mod_menu ? [['menu', 'info', '']] : []), ['disk', 'ok', '212'], q.has('rich') ? ['commit', 'warn', '11', '18'] : ['ram', 'warn', '5']].map(([code, level, value, of = '']) => ({ code, level, value, of }))),
+    get_checks: () => (q.has('new') ? [{ code: 'gpu', level: 'ok', value: 'NVIDIA GeForce RTX 3070' }, { code: 'folder', level: 'block', value: '' }, { code: 'no_engine', level: 'block', value: '' }] : [['gpu', 'ok', 'NVIDIA GeForce RTX 3070'], ['folder', 'ok', ''], ...(later ? [] : [['prepared', 'ok', '']]), ['nvidia_files', 'info', '12'], ['driver_profile', q.has('noprofile') ? 'warn' : 'ok', ''], ...menuCheck(), ['disk', 'ok', '212'], q.has('rich') ? ['commit', 'warn', '11', '18'] : ['ram', 'warn', '5']].map(([code, level, value, of = '']) => ({ code, level, value, of }))),
     session_curve: () => Array.from({ length: 600 }, (_, i) => 29 + 4 * Math.sin(i / 30) + ((i * 7919) % 13) / 4 + (i % 151 === 0 ? 120 : 0)),
     session_compare: () => ({ lines: [{ key: 'real_fps', a: 31.2, b: 33.6, change_pct: 7.7, higher_is_better: true }, { key: 'p95_ms', a: 41, b: 39.5, change_pct: -3.7, higher_is_better: false }], different: [['upscaler', 'fsr', 'dlss'], ['graphics.upscaler_mode', 'quality', 'balanced']], same_engine: true, same_driver: true }),
     bench_list: () => [{ plan: { id: 1, name: 'Preview', route: '', variants: [{ name: 'A', set: { SUSPECT_SHADER_PACK_101: '', SUSPECT_COMPACT_TIGHT: '' }, engine: 'v1.0.1', tag: 'v1.0.1-local-283ec7ed', exe_sha256: '283ec7ed' + 'a'.repeat(56) }, { name: 'B', set: { SUSPECT_SHADER_PACK_101: '1', SUSPECT_COMPACT_TIGHT: '1' }, engine: 'v1.0.1', tag: 'v1.0.1-local-283ec7ed', exe_sha256: '283ec7ed' + 'a'.repeat(56) }], order: 'abba', cache: 'warm', skip_s: 60, length_s: 180, driver: '621.47', settings: {}, runs: [0, 1, 1, 0].map((s, i) => ({ side: s, session: i < 3 ? i + 1 : null, stats: i < 3 ? stats(31 + s) : null, excluded: i === 2 ? 'short' : i === 1 ? 'engine' : '', engine: i < 3 ? (i === 1 ? 'v1.0.1-local-0f1e2d3c' : 'v1.0.1-local-283ec7ed') : '', exe_sha256: i < 3 ? (i === 1 ? '0f1e2d3c' : '283ec7ed') + 'a'.repeat(56) : '' })) }, next: 3, results: [{ key: 'real_fps', a: side(31), b: side(32), change_pct: 3.2, verdict: 'few' }, { key: 'p95_ms', a: side(42), b: side(41), change_pct: -2.4, verdict: 'unclear' }] }],

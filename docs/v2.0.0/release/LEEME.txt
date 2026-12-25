@@ -122,9 +122,7 @@ AVISAR DE UN FALLO
    equipo y tus carpetas. No uses "ZIP con volcado de memoria" si no te lo pedimos: puede llevar datos personales.
 2. Cuenta qué hacías, tu tarjeta y tu procesador. Con los fallos de imagen, una foto o un vídeo ayuda mucho.
 3. Escríbenos donde prefieras. En el launcher tienes un botón para cada sitio:
-   Discord: https://discord.gg/fN5pAaDZgJ
    Fluxer:  https://fluxer.gg/JFDI8D1K
-   Patreon: https://www.patreon.com/suspectproject
 
 
 COMPROBAR LOS ARCHIVOS

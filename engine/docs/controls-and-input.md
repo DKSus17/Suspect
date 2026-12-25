@@ -81,6 +81,8 @@ These need build 1.0.2.1 (checked at start) and change nothing when left off.
 ### The right stick for minigames (`Alt`)
 With the direct camera (the default) the mouse turns the camera and not the right stick. Hold `right_stick_mouse` (`Alt`) and the mouse places the right stick: it stays where you leave it and goes back to the center when you let go. About 123 counts of the mouse are a full stick at sensitivity 1, fewer with a higher one. Two short presses keep it on without holding the key, and the camera waits until two more; the map, the weapon wheel, a menu and leaving the window end it too.
 
+In build 1.0.2.1 the engine reads which controls the game has on, and in a minigame that uses the right stick the mouse places it without that key. While one of the minigames it knows runs, keyboard driving leaves `W` `A` `S` `D` to the left stick. In a drill the mouse buttons squeeze the triggers little by little and ease them off when let go; in a workout each click counts whole. One that is not on the engine's list is taken for a minigame on foot only, when the game has turned the camera's controls off, and never while you aim. The log names the control the first time (`minigames: the right stick is not the camera's`). `SUSPECT_MINIGAME_MOUSE=0` goes back to the key alone, `known` leaves the guess out. `Alt` works everywhere as before.
+
 ### Puzzle drag (swipe / drag / turn minigames)
 Mouse movement normally feeds the right stick as a *speed* (it springs back to the center about 40 ms after the mouse stops) or, with `SUSPECT_MOUSE_CAMERA=direct`, the camera only; the move keys give the left stick eight full-length directions. Minigames that want a stick *held* at an angle, pushed part-way, or turned round smoothly are hard that way.
 

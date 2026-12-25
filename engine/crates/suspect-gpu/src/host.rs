@@ -2815,6 +2815,7 @@ fn create() -> windows::core::Result<Host> {
             tracing::info!(min = o1.WaveLaneCountMin, max = o1.WaveLaneCountMax, "host device: wave lanes");
             suspect_shader::emit::set_host_max_wave(o1.WaveLaneCountMax);
             WAVE_LANE_MIN.store(o1.WaveLaneCountMin, Ordering::Relaxed);
+            WAVE_LANE_MAX.store(o1.WaveLaneCountMax, Ordering::Relaxed);
         }
         // Shader model 6.10 (0x6A): ray queries give a triangle hit's corners, which the
         // replacements compiled at that model read in place of the layer's copies. A runtime or
@@ -3269,6 +3270,12 @@ fn held_lately_64() -> bool {
 }
 
 static WAVE_LANE_MIN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static WAVE_LANE_MAX: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// The fewest and the most lanes of the host's waves (`D3D12_OPTIONS1`; zeros where not known).
+pub(crate) fn wave_lanes() -> (u32, u32) {
+    (WAVE_LANE_MIN.load(Ordering::Relaxed), WAVE_LANE_MAX.load(Ordering::Relaxed))
+}
 
 /// A host command list, recorded from allocators of the threads that open
 /// it (`crate::allocators`).
@@ -15412,37 +15419,30 @@ impl Host {
         crate::poolheap::replaced_looked(now, &heaps, &let_go);
     }
 
-    /// Has the heaps of the replaced layouts of the alias pool let go now,
-    /// and waits for it for `most` at the longest: whether they are gone.
-    /// The flights are settled once; their lists hold what they used until
-    /// [`lander`] has reset them, which nothing else waits for. The slots are
-    /// looked at as a submission does ([`Host::let_replaced_pools_go`]), when
-    /// a look is due. The submission lock is free between the looks. Not from
-    /// inside a submission.
+    /// Settles the flights and looks once at the slots of the replaced
+    /// layouts of the alias pool, as a submission does
+    /// ([`Host::let_replaced_pools_go`]), if a look is due. Once this is back
+    /// nothing sent so far still uses their heaps. What a list holds that the
+    /// title has recorded and not sent stays: only the calling thread can end
+    /// that, so nothing here waits for it. Not from inside a submission.
     #[inline(never)]
-    pub(crate) fn let_replaced_pools_go_first(&self, most: std::time::Duration) -> bool {
-        let began = std::time::Instant::now();
-        let mut settled = false;
-        loop {
-            {
-                let mut submitted = self.submitted.lock().unwrap_or_else(|e| e.into_inner());
-                if !std::mem::replace(&mut settled, true) {
-                    self.settle(&mut submitted, WHY_POOL);
-                }
-                self.let_replaced_pools_go(&mut submitted, now_ms());
-                bury(finished());
-                if let Some(reaper) = completion_reaper() {
-                    let _ = reaper.flush_ready(std::time::Duration::from_millis(5));
-                }
-                if crate::poolheap::replaced_gone() {
-                    return true;
-                }
-            }
-            if began.elapsed() >= most {
-                return false;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
+    pub(crate) fn settle_replaced_pools(&self) {
+        let mut submitted = self.submitted.lock().unwrap_or_else(|e| e.into_inner());
+        self.settle(&mut submitted, WHY_POOL);
+        self.let_replaced_pools_go(&mut submitted, now_ms());
+    }
+
+    /// Whether no submission is being made and all that were have finished.
+    /// Waits for nothing: `false` where another thread has the submission
+    /// lock now.
+    #[inline(never)]
+    pub(crate) fn at_rest(&self) -> bool {
+        let _submitted = match self.submitted.try_lock() {
+            Ok(submitted) => submitted,
+            Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return false,
+        };
+        started() <= finished()
     }
 
     /// [`Host::let_replaced_pools_go`] at time `now`, as a submission then
@@ -19002,6 +19002,29 @@ impl HostList {
         Self::record_deferred_fill(&mut deferred, dst, src, len, from);
     }
 
+    /// Whether what the list holds so far writes title memory in
+    /// `[at, at + len)` once it is submitted: a buffer copy, or a shader.
+    /// What is to read it after them then cannot do so before. (A copy of
+    /// `Step::Run` does not say where it writes, and is not known here.)
+    pub(crate) fn writes_later(&self, at: usize, len: usize) -> bool {
+        let meets = |to: usize, n: usize| to < at.saturating_add(len) && at < to.saturating_add(n);
+        self.rec_ref(false).deferred.copies.iter().any(|step| match step {
+            &Step::Copy(to, _, n, _) | &Step::CopyMem(to, _, n) => meets(to, n),
+            &Step::GpuWrite(_, to, n) => meets(to, n),
+            _ => false,
+        })
+    }
+
+    /// The fills of texture copies the list leaves to its submission, as
+    /// (upload memory, title memory, bytes).
+    #[cfg(test)]
+    pub(crate) fn footprint_fills(&self) -> Vec<(usize, usize, usize)> {
+        self.rec_ref(false).deferred.copies.iter().filter_map(|step| match step {
+            &Step::Fill(to, from, n, StepFrom::FillFootprint) => Some((to, from, n)),
+            _ => None,
+        }).collect()
+    }
+
     /// Diagnostics: a bind of `pipeline` names `size` bytes of constants at
     /// title address `address` that the card reads in the heap view
     /// (`crate::constcheck`).
@@ -20861,6 +20884,26 @@ pub(crate) fn read_into_vec_fast(src: *const u8, buf: &mut Vec<u8>, n: usize) ->
         unsafe { buf.set_len(n) };
     }
     ok
+}
+
+/// Reads `len` bytes of title memory at `src` into `dst`, memory of ours
+/// that a texture copy takes them from, while the title records the copy:
+/// what a `Step::Fill` does at the submission, read the same way. False if
+/// a page of them is not readable (`dst` may then hold a part), or lies in
+/// a buffer the GPU owns: the step at the submission knows what to do then.
+pub(crate) fn fill_at_recording(dst: *mut u8, src: *const u8, len: usize) -> bool {
+    let src = crate::pieces::readable(src as u64, len as u64, crate::pieces::Reader::Fill) as *const u8;
+    if crate::regions::touches_taken(src as usize, len) {
+        return false;
+    }
+    #[cfg(feature = "diagnostics")]
+    crate::regions::read_any(src as usize, len);
+    let read = crate::safecopy::step();
+    let whole = read_to_exact(src, dst, len, true);
+    #[cfg(feature = "diagnostics")]
+    crate::safecopy::count_step(StepFrom::FillFootprint, read.how(), len);
+    drop(read);
+    whole
 }
 
 /// [`read_into`] with no count of reads inside buffers the GPU owns: for
@@ -24483,10 +24526,11 @@ impl Host {
         height: u32,
         format: DXGI_FORMAT,
     ) -> windows::core::Result<Presenter> {
-        let hwnd = match title_window() {
+        let hwnd = match crate::titlewindow::find() {
             Some(hwnd) => hwnd,
             None => window(width, height)?,
         };
+        self.reserve_video_memory();
         self.log_video_memory("right before the swap chain is made");
         // SAFETY: plain object creation for our window.
         unsafe {
@@ -24740,33 +24784,10 @@ fn a_lost_window_and_deferred_resizes_reach_the_real_writer_only_while_the_cap_i
     }
 }
 
-/// A visible top-level window of this process: the one the title made, if
-/// it made one.
 /// Whether `hwnd` still names a window (`IsWindow`).
 fn window_alive(hwnd: HWND) -> bool {
     // SAFETY: `IsWindow` takes any handle and only asks whether it is a window.
     unsafe { IsWindow(Some(hwnd)) }.as_bool()
-}
-
-fn title_window() -> Option<HWND> {
-    extern "system" fn visit(hwnd: HWND, found: LPARAM) -> windows::core::BOOL {
-        let mut process = 0;
-        // SAFETY: a window handle from the enumeration; `found` is ours.
-        unsafe {
-            GetWindowThreadProcessId(hwnd, Some(&mut process));
-            if process == windows::Win32::System::Threading::GetCurrentProcessId()
-                && IsWindowVisible(hwnd).as_bool()
-            {
-                *(found.0 as *mut Option<HWND>) = Some(hwnd);
-                return false.into();
-            }
-        }
-        true.into()
-    }
-    let mut found: Option<HWND> = None;
-    // SAFETY: the callback only writes `found`, which outlives the call.
-    let _ = unsafe { EnumWindows(Some(visit), LPARAM(&raw mut found as isize)) };
-    found
 }
 
 /// The window the swap chain shows the picture in; 0 before there is one.
@@ -25012,8 +25033,8 @@ impl Host {
         // said at once, with what was in use at the last look, so the log
         // has the moment. (It fell from 11,242 MB to some 10,300 MB with
         // the first world frame in seven runs, and the memory line,
-        // seconds later, was the first to show it. We reserve nothing
-        // and make the swap chain once, at the start.)
+        // seconds later, was the first to show it. We reserved nothing
+        // then and make the swap chain once, at the start.)
         static LAST: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
         let now = [own.Budget, own.CurrentUsage, shared.CurrentUsage];
         let last = [0, 1, 2].map(|i| LAST[i].swap(now[i], Ordering::Relaxed));
@@ -25186,7 +25207,7 @@ impl Host {
     /// Both of the system's memory groups for this process, in bytes: for
     /// the card's own memory and then for the PC's memory shared with the
     /// card, the budget, the use, what could still be reserved and what
-    /// is reserved (the layer reserves none).
+    /// is reserved ([`Self::reserve_video_memory`]).
     pub(crate) fn video_memory_groups(&self) -> Option<[[u64; 4]; 2]> {
         let adapter = self.adapter.as_ref()?;
         let mut own = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
@@ -25204,6 +25225,23 @@ impl Host {
             [m.Budget, m.CurrentUsage, m.AvailableForReservation, m.CurrentReservation]
         };
         Some([all(&own), all(&shared)])
+    }
+
+    /// Names the part of the card's memory the game cannot do without, once
+    /// ([`crate::cardmem::reserve`]).
+    pub(crate) fn reserve_video_memory(&self) {
+        use crate::cardmem::reserve;
+        static ASKED: std::sync::Once = std::sync::Once::new();
+        ASKED.call_once(|| {
+            let Some(adapter) = self.adapter.as_ref() else { return };
+            let [Some([_, _, offered, _]), _] = self.video_memory_segments() else { return };
+            let ask = reserve::parse(std::env::var_os("SUSPECT_CARD_RESERVE").as_deref());
+            let bytes = reserve::amount(ask, self.adapter_memory(), offered, crate::cardmem::asked_budget());
+            reserve::ask_for(bytes, |b| {
+                // SAFETY: a plain call on the live adapter; it reads and keeps no memory of ours.
+                unsafe { adapter.SetVideoMemoryReservation(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, b) }
+            });
+        });
     }
 
     /// Read each DXGI segment independently so an unavailable segment can be shown as such.

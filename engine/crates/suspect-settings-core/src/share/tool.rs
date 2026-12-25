@@ -17,7 +17,7 @@ use std::path::PathBuf;
 
 use super::table::{FROZEN, GONE};
 use super::*;
-use crate::presets::{GOVERNING, PICTURE_MODES, apply_picture_mode, apply_preset, governed};
+use crate::presets::{GOVERNING, PICTURE_MODES, Preset, apply_picture_mode, apply_preset, governed};
 use crate::registry::{BlockKind, Choice, Kind, RAW_BLOCK_REGISTRY, REGISTRY};
 use crate::toml::parse_tolerant_bool;
 
@@ -179,10 +179,10 @@ fn words_after(row: &Row, default: &str, live: &[&'static str], released: bool) 
 /// one by its number: one that is not as in `released` any more gets a new number.
 fn starts(rows: &'static [Row], released: Option<&Vec<Start>>) -> Vec<Start> {
     let mut docs = vec![("defaults", UnifiedDoc::new())];
-    for preset in BUILTIN_PRESETS.iter() {
+    for (name, preset) in BUILTIN_PRESETS.iter().flat_map(Preset::named_sizes) {
         let mut doc = UnifiedDoc::new();
         apply_preset(&mut doc, preset);
-        docs.push((text(preset.name.clone()), doc));
+        docs.push((text(name), doc));
     }
     for mode in PICTURE_MODES {
         let mut doc = UnifiedDoc::new();
@@ -327,8 +327,13 @@ pub(super) fn codes(made: &Made) -> String {
         encode(&table, &words)
     };
 
-    for (number, (name, _)) in table.starts.iter().enumerate() {
-        line(&of(number, &[]), name, &[], 0);
+    let names: Vec<String> = table.rows.iter().map(Row::name).collect();
+    for (number, start) in table.starts.iter().enumerate() {
+        // One that is not the last of its name is a released preset that changed since: the preset, with what it had then.
+        let last = table.starts.iter().rfind(|(name, _)| *name == start.0).unwrap_or(start);
+        let then = names.iter().zip(start_words(&table, start)).zip(start_words(&table, last));
+        let changes: Vec<(&str, &str)> = then.filter(|((_, then), now)| then != now).filter_map(|((name, then), _)| Some((name.as_str(), then?))).collect();
+        line(&of(number, &[]), start.0, &changes, 0);
     }
     let preset = |name: &str| table.starts.iter().rposition(|(of, _)| *of == name).unwrap_or_default();
     let mut lite = vec![("suspect.ray_tracing", "lite")];
@@ -441,7 +446,12 @@ fn a_released_code_keeps_its_meaning() {
 fn the_table_is_made_again_when_the_options_change() {
     let (now, live) = (now(), live());
     let id = |made: &Made, name: &str| made.rows.iter().find(|row| row.name() == name).map(|row| row.id);
-    assert_eq!(made(&now, &live, false), Ok(now.clone()));
+    let open = made(&now, &live, false).unwrap();
+    // Only a released table keeps the starts that changed since, before those of today.
+    for start in &open.starts {
+        assert_eq!(now.starts.iter().rfind(|(name, _)| *name == start.0), Some(start));
+    }
+    assert_eq!(Made { starts: now.starts.clone(), ..open }, now);
     // After the release nothing it says may change by making it again.
     let same = made(&now, &live, true).unwrap();
     assert_eq!((&same.rows, &same.starts), (&now.rows, &now.starts));

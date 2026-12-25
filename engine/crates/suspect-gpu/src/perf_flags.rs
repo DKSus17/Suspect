@@ -93,6 +93,7 @@ pub(crate) const ASYNC_RESIDENT: &str = "SUSPECT_ASYNC_RESIDENT";
 pub(crate) const REBAR_UPLOADED: &str = "SUSPECT_REBAR_UPLOADED";
 pub(crate) const WINDOW_FENCE: &str = "SUSPECT_WINDOW_FENCE";
 pub(crate) const PSO_FIRST_BIND_LOCK: &str = "SUSPECT_PSO_FIRST_BIND_LOCK";
+pub(crate) const HAIR_TABLES: &str = "SUSPECT_HAIR_TABLES";
 
 #[cfg(test)]
 thread_local! {
@@ -637,6 +638,7 @@ mod tests {
             (super::CARD_SUBHEAPS, super::card_subheaps),
             (super::DXCACHE_PROBE, super::dxcache_probe),
             (super::OWNED_SLAB, super::owned_slab),
+            (super::HAIR_TABLES, super::hair_tables),
         ] {
             let raw = std::env::var(var).ok();
             assert_eq!(enabled(), super::flag_on_default_on(raw.as_deref()), "{var}");
@@ -959,6 +961,13 @@ pub(crate) fn pso_first_bind_lock() -> bool {
     env_bool_default_on(&ON, PSO_FIRST_BIND_LOCK, "one thread at a time for a pipeline's first bind")
 }
 
+/// `SUSPECT_HAIR_TABLES=0` leaves the copies of the hair's colour tables to the submission (`crate::hairtables`).
+#[inline]
+pub(crate) fn hair_tables() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    env_bool_default_on(&ON, HAIR_TABLES, "hair colour tables read where their copy is recorded")
+}
+
 /// Snapshot entry for `state/runtime_truth.json` describing every `perf_flags` toggle.
 #[derive(Clone, Debug)]
 pub(crate) struct PerfFlagEntry {
@@ -1026,6 +1035,7 @@ pub(crate) fn snapshot() -> Vec<PerfFlagEntry> {
         PerfFlagEntry { name: REBAR_UPLOADED, label: "direct GPU_UPLOAD first fills of small uploaded buffer objects", default_on: false, value: rebar_uploaded() },
         PerfFlagEntry { name: WINDOW_FENCE, label: "barrier before the distant windows' indirect draws", default_on: true, value: window_fence() },
         PerfFlagEntry { name: PSO_FIRST_BIND_LOCK, label: "one thread at a time for a pipeline's first bind", default_on: true, value: pso_first_bind_lock() },
+        PerfFlagEntry { name: HAIR_TABLES, label: "hair colour tables read where their copy is recorded", default_on: true, value: hair_tables() },
     ]
 }
 

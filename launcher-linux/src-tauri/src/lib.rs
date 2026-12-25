@@ -1145,16 +1145,14 @@ async fn import_bring(parts: Vec<String>) -> Answer<Vec<String>> {
 
 // ---- outside ----
 
-/// An address the launcher may open: this project's page, our Patreon, NVIDIA's Streamline SDK
-/// release page (pinned here, never taken from the manifest), and a Discord invitation that the
-/// signed manifest names.
+/// An address the launcher may open: this project's page, our Patreon and Fluxer, and NVIDIA's
+/// Streamline SDK release page. All are pinned here, never taken from the manifest.
 fn link(which: &str) -> Option<String> {
-    let named = |k: &str| held(&MANIFEST).as_ref().and_then(|m| m.links.get(k).cloned());
     match which {
         "site" => Some(SITE.into()),
         "patreon" => Some(PATREON.into()),
         "streamline" => Some(nvfiles::SDK_PAGE.into()),
-        "discord" => named("discord").filter(|u| u.starts_with("https://discord.gg/") || u.starts_with("https://discord.com/invite/")),
+        "fluxer" => Some("https://fluxer.gg/yH120KAu".into()),
         _ => None,
     }
 }
@@ -1162,7 +1160,8 @@ fn link(which: &str) -> Option<String> {
 #[test]
 fn links_are_fixed_https_addresses() {
     assert_eq!(link("streamline").as_deref(), Some("https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16"));
-    for which in ["site", "patreon", "streamline"] {
+    assert_eq!(link("fluxer").as_deref(), Some("https://fluxer.gg/yH120KAu"));
+    for which in ["site", "patreon", "fluxer", "streamline"] {
         assert!(link(which).is_some_and(|u| u.starts_with("https://")), "{which}");
     }
     for which in ["", "Streamline", "https://example.com", "file:///C:/Windows"] {
@@ -1193,11 +1192,6 @@ fn the_program_is_built_with_that_manifest() {
     for line in include_str!("../windows-app-manifest.xml").lines().map(str::trim).filter(|l| !l.is_empty()) {
         assert!(rc.contains(&format!("\" {} \"", line.replace('"', "\"\""))), "{line}");
     }
-}
-
-#[tauri::command]
-fn has_link(which: String) -> bool {
-    link(&which).is_some()
 }
 
 #[tauri::command]
@@ -1285,7 +1279,6 @@ pub fn run() {
             storage_do,
             import_look,
             import_bring,
-            has_link,
             open_link,
             open_folder,
             quick_reason,

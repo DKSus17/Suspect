@@ -25,7 +25,9 @@ impl Camera {
     pub(crate) fn from_lh([world_to_view, projection]: [[[f32; 4]; 4]; 2]) -> Self {
         let mut position = [0.0; 3];
         for (axis, at) in position.iter_mut().enumerate() {
-            *at = -(0..3).map(|j| world_to_view[3][j] * world_to_view[axis][j]).sum::<f32>();
+            // One frame's is subtracted from the next one's: summed in f32, far from the world's origin, a camera
+            // at rest would seem to move by a part of a pixel.
+            *at = -(0..3).map(|j| f64::from(world_to_view[3][j]) * f64::from(world_to_view[axis][j])).sum::<f64>() as f32;
         }
         let mut world_to_view = world_to_view;
         world_to_view[3] = [0.0, 0.0, 0.0, 1.0];
@@ -40,7 +42,7 @@ impl Camera {
         Self { world_to_view, view_to_world, position, projection, jitter: [0.0; 2] }
     }
 
-    pub(in crate::rrraw) fn of_bytes(bytes: &[u8; 480]) -> Option<Self> {
+    pub(crate) fn of_bytes(bytes: &[u8; 480]) -> Option<Self> {
         let word = |at: usize| {
             let i = at * 4;
             f32::from_bits(u32::from_le_bytes([
@@ -100,6 +102,12 @@ impl Camera {
             self.jitter[0] * render[0] as f32 * -0.5,
             self.jitter[1] * render[1] as f32 * 0.5,
         ]
+    }
+
+    /// With the jitter that the title told its upscaler in pixels of `render`: [`Self::jitter_pixels`] the
+    /// other way round.
+    pub(crate) fn with_jitter_pixels(self, jitter: [f32; 2], render: [u32; 2]) -> Self {
+        Self { jitter: [jitter[0] / (render[0] as f32 * -0.5), jitter[1] / (render[1] as f32 * 0.5)], ..self }
     }
 }
 

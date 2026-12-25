@@ -17,13 +17,19 @@ checked against a pinned SHA-256 when it was made (its `licenses\THIRD-PARTY.txt
 - Microsoft DirectX Agility SDK 1.620.2 (`D3D12Core.dll`), NuGet `Microsoft.Direct3D.D3D12` — Microsoft licence.
 - AMD FidelityFX SDK 2.4.0 signed binaries (FSR) — AMD licence (redistribution in binary form with its notice).
 - SDL 3.4.22 (`SDL3.dll`) — zlib licence.
+- Intel XeSS SDK 3.0.2 (`libxess.dll`, `libxess_fg.dll`, `libxell.dll`) — Intel Simplified Software License.
+- NVIDIA Streamline SDK 2.14.16 with DLSS 310.9.16 (Super Resolution, Ray Reconstruction, Frame Generation) and
+  Reflex, and the DLSS 5 model for RTX 50 of NVIDIA's RTX Remix 1.6.1, since 2.2.1. They are NVIDIA's signed files,
+  unmodified, for NVIDIA cards only and not under the GPL. Copyright (c) NVIDIA CORPORATION. NVIDIA's licences come
+  beside them: `dlss\nvngx_dlss.license.txt` (NVIDIA RTX SDKs License), `streamline\license.txt` and
+  `streamline\reflex.license.txt`. NVIDIA does not sponsor or endorse this program.
 
 ## Not included
 
-- NVIDIA Streamline 2.14.16 — MIT; NVIDIA DLSS, DLSS Ray Reconstruction, DLSS Frame Generation and Reflex
-  libraries — NVIDIA RTX SDKs licence. The player gives the launcher NVIDIA's own files (the Streamline SDK
-  ZIP from NVIDIA's page, or another installation); it checks them against pinned SHA-256s and downloads
-  nothing of NVIDIA's.
+- The openNR build of the DLSS 5 file for RTX 20, 30 and 40 (https://github.com/clshortfuse/openNR, MIT), which is
+  not NVIDIA's. The launcher looks for the player's own copy, checks it and downloads nothing.
+- Packages of versions before 2.2.1 have none of NVIDIA's files. For those the player gives the launcher NVIDIA's own
+  files (the Streamline SDK ZIP from NVIDIA's page, or another installation); it checks them against pinned SHA-256s.
 - Microsoft Visual C++ Redistributable x64 — Microsoft licence. The launcher checks that it is installed and
   says how to install it from Microsoft.
 
@@ -36,14 +42,30 @@ player turns it off), with the licence texts named here in that folder's `commun
   VIctory Suspect, with this program's name and colours, and so is its keyboard and mouse plugin, with a shorter list
   of the programs it waits in (`vise/suspect.patch`); they are not letilav0's own builds.
 - In the menu: Dear ImGui by Omar Cornut, Kerosene by ACDevkit, a port of bcpack-rs by Ahmet Dedeler and tables of
-  Microsoft's silicon-rans — MIT (`VISE-menu-credits.txt`).
-- ViceHook by Ethan Aldrich (https://github.com/0x000NULL/vicehook) — MIT (`vicehook.txt`).
+  Microsoft's silicon-rans — MIT (`VISE-menu-credits.txt`) — and Austin Appleby's MurmurHash3 — public domain.
+- Glyphs of the Roboto Medium typeface by Google, in VISE's `ui_kit_atlas.png` — Apache License 2.0
+  (`Roboto-Apache-2.0.txt`, with the licences of each release).
+- ViceHook by Ethan Aldrich (https://github.com/0x000NULL/vicehook) — MIT (`vicehook.txt`): its story catalog and its
+  research of the story are in VISE. The file `ViceHook.dll` is VISE's own, by letilav0, made to work with plugins
+  written for ViceHook.
 - Luau by Roblox Corporation and Lua.org, PUC-Rio — MIT (`Luau.txt`).
 
 Optional, and in none of our packages: Kerosene 0.14.0 by ACDevkit and its contributors
 (https://github.com/ACDevkit/Kerosene) — MIT (`Kerosene-MIT.txt`). When the player asks for it, the launcher
 downloads the release its author publishes, checks its SHA-256 and takes the plugin and its data only, with the
 notices of what it is made of (`Kerosene-THIRD-PARTY.txt`).
+
+Optional too, and only when the player asks for them:
+
+- VI Emotes 2.0.1 (https://github.com/skicarver522/VI-Emotes) — MIT, Copyright (c) 2026 VI Emotes Contributors
+  (`VI-Emotes-MIT.txt`). The launcher downloads its authors' release and checks its SHA-256.
+- Spotify Radio 2.0.1 by Alex Guale Muñoz and contributors (https://github.com/alexguale0508/LARP-SpotifyRadio) —
+  GPL-3.0-or-later; its own `CREDITS.md` names everybody. The setup the launcher opens is a build made by VIctory Suspect,
+  not its author's: most of it is inside the launcher, and its Node.js runtime (MIT, with the notices the setup shows)
+  comes from the author's release, which the launcher downloads and checks.
+  The setup's complete source, with our changes marked and how to build it, is in
+  `launcher/community-src/spotify-radio-2.0.1` of this program's source, which comes with each release (`…-source.zip`).
+- MFG Unlocker by dashdogy — MIT. It is not included or downloaded: the player gives their own copy.
 
 ## Images
 

@@ -16,6 +16,6 @@ Choose your picture preset first, then **Match monitor** and **Ultrawide → Aut
 
 Software tests cover resolution and HUD calculations through 64:9. We still need confirmation on physical extreme displays and on an RTX 5080 with HDR. If the image looks washed out, please report the monitor, Windows HDR state, F10 settings and a session report. A first launch with an empty cache can take 30 minutes or more.
 
-[Discord](https://discord.gg/fN5pAaDZgJ) · [Fluxer](https://fluxer.gg/JFDI8D1K) · [Patreon](https://www.patreon.com/suspectproject)
+[Fluxer](https://fluxer.gg/JFDI8D1K)
 
 GPL-3.0-or-later · larp-more-better v0.8.1 · VISE 0.9.5 by letilav0 (MIT) · NOTICE.md

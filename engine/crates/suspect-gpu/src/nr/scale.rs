@@ -41,15 +41,19 @@ pub fn ask(scale: Option<f64>) {
     ASKED.store(nearest.to_bits(), Relaxed);
 }
 
-/// The scale in use, which follows the asked one once that has stood for a moment: every size is a model feature of its
-/// own, made anew.
-struct Settled {
-    applied: f32,
-    pending: Option<(f32, Instant)>,
+/// What a model is made for, which follows the asked one once that has stood for a moment: another is a model feature of
+/// its own, made anew.
+pub(super) struct Settled<T> {
+    applied: T,
+    pending: Option<(T, Instant)>,
 }
 
-impl Settled {
-    fn follow(&mut self, asked: f32, now: Instant) -> f32 {
+impl<T: Copy + PartialEq> Settled<T> {
+    pub(super) const fn new(applied: T) -> Self {
+        Settled { applied, pending: None }
+    }
+
+    pub(super) fn follow(&mut self, asked: T, now: Instant) -> T {
         const WAIT: Duration = Duration::from_millis(250);
         match self.pending {
             _ if asked == self.applied => self.pending = None,
@@ -67,13 +71,13 @@ impl Settled {
 
 /// The scale this frame works at.
 pub(super) fn now() -> f32 {
-    static SETTLED: Mutex<Option<Settled>> = Mutex::new(None);
+    static SETTLED: Mutex<Option<Settled<f32>>> = Mutex::new(None);
     if BROKEN.load(Relaxed) {
         return 1.0;
     }
     let asked = f32::from_bits(ASKED.load(Relaxed));
     let mut settled = SETTLED.lock().unwrap_or_else(|e| e.into_inner());
-    settled.get_or_insert(Settled { applied: asked, pending: None }).follow(asked, Instant::now())
+    settled.get_or_insert(Settled::new(asked)).follow(asked, Instant::now())
 }
 
 /// The model's working size for a picture of `size`: even, and at least 64 pixels a side.
@@ -433,7 +437,7 @@ mod tests {
     fn a_new_scale_waits_until_it_stands() {
         let start = Instant::now();
         let at = |ms| start + Duration::from_millis(ms);
-        let mut settled = Settled { applied: 1.0, pending: None };
+        let mut settled = Settled::new(1.0);
         assert_eq!(settled.follow(0.5, at(0)), 1.0);
         assert_eq!(settled.follow(0.25, at(200)), 1.0, "changed again: waits anew");
         assert_eq!(settled.follow(0.25, at(440)), 1.0);

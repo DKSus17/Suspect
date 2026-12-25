@@ -38,6 +38,12 @@
 //! replacement comes with `<hash>.<stage>.interface` ([`Interface`]): the
 //! interface is made from the console's layout and that file
 //! ([`without_translation`]).
+//!
+//! The engine also carries a replacement of its own inside the program
+//! ([`probe_resolve`]), chosen by hash before the folder's. It is no file of
+//! the folder: what is kept by the folder's contents ([`identity`]) and the
+//! size of the view heap ([`missing_wide_variants`]) are the same with it and
+//! without it.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -50,6 +56,8 @@ use suspect_shader::emit::{
     USER_GROUP_BASE, UserData,
 };
 use suspect_shader::{Container, DxilProgram, FourCC, HwStage, NativeProgram, ResourceType, RootType, ShaderKind};
+
+mod probe_resolve;
 
 /// The stages a replacement can be for, as the layer names them.
 const STAGES: [(&str, ShaderKind); 4] = [
@@ -1137,7 +1145,12 @@ fn load(path: &Path) -> Result<((String, &'static str), File), String> {
             "not named <16 lower-case hex digits>.<vertex|pixel|compute|mesh>.dxil (or .views, a declaration)".to_owned()
         );
     };
-    let mut bytes = std::fs::read(path).map_err(|e| format!("unreadable: {e}"))?;
+    let bytes = std::fs::read(path).map_err(|e| format!("unreadable: {e}"))?;
+    Ok(((hash, stage), checked(path, bytes, stage, kind)?))
+}
+
+/// The container `bytes` as a usable file of that `stage`, or why it is refused.
+fn checked(path: &Path, mut bytes: Vec<u8>, stage: &str, kind: ShaderKind) -> Result<File, String> {
     let c = Container::parse(&bytes).map_err(|e| format!("its container does not parse ({e})"))?;
     if c.size != bytes.len() {
         return Err(format!("{} bytes, its container {}", bytes.len(), c.size));
@@ -1156,7 +1169,7 @@ fn load(path: &Path) -> Result<((String, &'static str), File), String> {
     if digest_set {
         bytes[4..20].copy_from_slice(&digest);
     }
-    let file = File {
+    Ok(File {
         store_provenance: suspect_shader::emit::StoreProvenance::scan_dxil(&bytes),
         path: path.to_owned(),
         bytes: bytes.into(),
@@ -1171,8 +1184,7 @@ fn load(path: &Path) -> Result<((String, &'static str), File), String> {
         wide: None,
         od: None,
         at_6_10: None,
-    };
-    Ok(((hash, stage), file))
+    })
 }
 
 /// The resources a container binds by register (`PSV0`: the runtime
@@ -1989,6 +2001,17 @@ pub(crate) fn has_independent_interface(hash: &str, stage: &str) -> bool {
 /// Whether an active replacement file is loaded for `(hash, stage)` and not skipped by env.
 pub(crate) fn has_active_replacement(hash: &str, stage: &str) -> bool {
     !skipped_by_env(hash) && entry(hash, stage).is_some()
+}
+
+/// Whether the engine carries a program of its own for `(hash, stage)` that is to be taken here.
+pub(crate) fn built_in(hash: &str, stage: &str) -> bool {
+    probe_resolve::wanted(hash, stage) && !skipped_by_env(hash)
+}
+
+/// Puts the engine's own program for `(hash, stage)` ([`built_in`]) in place of the code of `host`, the translation made
+/// for a replacement. None where it does not fit: `host` is then not to be used.
+pub(crate) fn apply_built_in(hash: &str, stage: &str, host: &mut HostShader) -> Option<Applied<'static>> {
+    apply_file(hash, stage, host, probe_resolve::select(host)?)
 }
 
 /// Whether the replacement in use for program `hash` picks structures from

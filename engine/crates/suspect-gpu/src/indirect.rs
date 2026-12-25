@@ -23,7 +23,9 @@
 //! tail slots. Each list has a budget (2^27 vertex instances or threads,
 //! groups counted as 64 threads, mesh groups as 128): active records past it
 //! run empty, saturating without 32-bit wraparound so a list of thousands of
-//! garbage records cannot run for seconds either.
+//! garbage records cannot run for seconds either. A dispatch in parts that
+//! fits them is bounded by them and leaves the budget alone
+//! ([`probe_trace_split`]).
 //!
 //! A draw record of 2^23 or more vertices or indices an instance, and a
 //! mesh record over 65,535 groups, is a slot the title has not filled (it
@@ -52,8 +54,9 @@ cbuffer Record : register(b0) {
     uint records;
     uint args_offset;
     // Bit 0: a count buffer bounds the records. Bit 2: one dispatch,
-    // written as SPLIT records of at most 65,535 groups in x each. Bit 3:
-    // the check below.
+    // written as records of at most 65,535 groups in x each, as many as
+    // bits 8 to 15 say. Bit 3: the check below. Bit 5: a dispatch that
+    // fits its parts charges nothing.
     uint has_count;
     // (In the check: the program's tag.)
     uint count_offset;
@@ -69,7 +72,6 @@ static const uint BUDGET = 1u << 27;
 static const uint MOST_DRAW = 1u << 23;
 // Groups of one dispatch; more run empty.
 static const uint GROUPS = 1u << 20;
-static const uint SPLIT = 4;
 // Each group charges the budget once: the costs of its records go here,
 // one thread charges their sum, saturating as each record would in lane
 // order, and every thread then reads whether its own record fitted. A
@@ -174,6 +176,7 @@ void main(uint3 id : SV_DispatchThreadID, uint gi : SV_GroupIndex) {
         return;
     }
     bool split = (has_count & 4u) != 0;
+    uint parts = (has_count >> 8) & 255u;
     if ((has_count & 1u) != 0) {
         eff_count = min(eff_count, count_buf[count_offset / 4u]);
     }
@@ -212,14 +215,18 @@ void main(uint3 id : SV_DispatchThreadID, uint gi : SV_GroupIndex) {
         uint3 g = min(given, uint3(65535u, 65535u, 65535u));
         // In parts: one dimension, and not the garbage of an argument
         // nothing wrote.
-        if (split && g.y <= 1u && g.z <= 1u && given.x <= SPLIT * 65535u) {
+        bool fits_parts = split && g.y <= 1u && g.z <= 1u && given.x <= min(parts * 65535u, GROUPS);
+        if (fits_parts) {
             g.x = given.x;
         }
         // x * y fits 32 bits; the whole count may not.
         if (g.z != 0 && g.x * g.y > GROUPS / g.z) {
             g = uint3(0, 0, 0);
         }
-        cost = g.x * g.y * g.z * 64u;
+        // What runs in parts is bounded by them, for each dispatch: charged,
+        // the light's passes at a high render size used up what the draws
+        // after them in the list share. What does not fit is charged.
+        cost = fits_parts && (has_count & 32u) != 0 ? 0u : g.x * g.y * g.z * 64u;
         groups = g;
     } else if (active) {
         // Mesh dispatches: the console's are one-dimensional.
@@ -343,7 +350,7 @@ void main(uint3 id : SV_DispatchThreadID, uint gi : SV_GroupIndex) {
             groups = uint3(0, 0, 0);
         }
         if (split) {
-            for (uint part = 0; part < SPLIT; part++) {
+            for (uint part = 0; part < parts; part++) {
                 uint before = part * 65535u;
                 uint x = groups.x > before ? min(groups.x - before, 65535u) : 0u;
                 dst_args[dst_at + part * 3u] = x;
@@ -493,8 +500,8 @@ fn validate_layout(
     (bytes <= u64::from(u32::MAX)).then_some(bytes)
 }
 
-/// The parts [`bound_split`] makes of a dispatch, the most groups of each,
-/// and the bytes between them.
+/// The parts [`bound_split`] makes of a dispatch at the least, the most
+/// groups of each, and the bytes between them.
 pub(crate) const SPLIT: u32 = 4;
 pub(crate) const PART: u32 = 65_535;
 pub(crate) const PART_BYTES: u64 = 12;
@@ -502,25 +509,42 @@ pub(crate) const PART_BYTES: u64 = 12;
 /// Records, in `list`, the non-destructive clamp of the record at `src` of
 /// one dispatch that a program with a group base runs
 /// (`suspect_shader::emit::USER_GROUP_BASE`), one of [`OVER`], into a
-/// device-local scratch buffer ([`record_clamp_at`]): [`SPLIT`]
-/// records follow each
+/// device-local scratch buffer ([`record_clamp_at`]): `parts`, [`SPLIT`]
+/// at the least, records follow each
 /// other in the scratch buffer, of which the first has the first [`PART`]
 /// groups in x and the next the ones after (empty if there are none). The
 /// console runs 115,200 groups in one dispatch (the title's final
 /// gather of indirect light: 8 for each 16x16 tile of 2560x1440); clamped
 /// to what the host runs, the tiles at the bottom of the screen kept what
 /// they showed before. The scratch buffer, and where in it the records are.
-pub(crate) fn bound_split(list: &HostList, src: (&ID3D12Resource, u64)) -> Option<(ID3D12Resource, u64)> {
+pub(crate) fn bound_split(list: &HostList, src: (&ID3D12Resource, u64), parts: u32) -> Option<(ID3D12Resource, u64)> {
     let spec = (2, 12, 1);
     validate_layout(spec, src.1, None)?;
     let (c, budget) = (clamp()?, list.budget()?);
-    let bytes = u64::from(SPLIT) * PART_BYTES;
+    let parts = parts.max(SPLIT);
+    let bytes = u64::from(parts) * PART_BYTES;
     let (dst, at) = list.indirect_slot(bytes)?;
-    clamp_into_at(list, c, (&dst, at), budget, src, None, spec, IN_PARTS).then_some((dst, at))
+    clamp_into_at(list, c, (&dst, at), budget, src, None, spec, in_parts(parts, probe_trace_split())).then_some((dst, at))
 }
 
 /// Bits of the clamp's `has_count`.
 const IN_PARTS: u32 = 4;
+const UNCHARGED: u32 = 32;
+
+/// The clamp's `has_count` of a dispatch in `parts` parts.
+fn in_parts(parts: u32, uncharged: bool) -> u32 {
+    IN_PARTS | (parts << 8) | if uncharged { UNCHARGED } else { 0 }
+}
+
+/// `SUSPECT_PROBE_TRACE_SPLIT` (on unless `0`): whether the traces of the
+/// indirect light's probes run in parts too ([`OverKind::ProbeTrace`]), the
+/// final gather has as many as it needs ([`MOST_GATHER_PARTS`]), and what
+/// runs in parts leaves the list's budget alone.
+fn probe_trace_split() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    crate::perf_flags::env_bool_default_on(&ON, "SUSPECT_PROBE_TRACE_SPLIT", "the indirect light's probe traces in parts")
+}
+
 /// The check of a record executed as made ([`record_check`]).
 #[cfg(feature = "diagnostics")]
 const CHECK: u32 = 8;
@@ -1541,10 +1565,36 @@ enum OverKind {
     /// 32,640 at 1080p (1 part), 65,856 at 2688x1560 (2 parts), 129,600 at 2160p (2 parts).
     Tile16x16x4,
     /// FinalGather: 8 groups per 16x16 screen tile (`ceil(W/16) * ceil(H/16) * 8`):
-    /// 65,280 at 1080p (1 part), 115,200 at 1440p (2 parts), 259,200 at 2160p (4 parts).
+    /// 65,280 at 1080p (1 part), 115,200 at 1440p (2 parts), 259,200 at 2160p (4 parts),
+    /// 345,600 at 5120x2160 (6 parts, [`MOST_GATHER_PARTS`]).
     FinalGather16x16x8,
+    /// A trace of the indirect light's probes, its rays gathered by bin: a
+    /// group for each 32 rays of a bin and one for a bin's last (the title's
+    /// `CS_GenerateRayBinOffsets`, `(n + 31) >> 5`), of 128 rays to a probe
+    /// and at the highest quality a probe to each 8x8 pixels. Four groups a
+    /// probe when every ray is traced, sized at 8 for the bins' last ones:
+    /// 4 parts at 1080p, 8 at 1440p, 10 at 3440x1440, 16 at 2160p.
+    ProbeTrace,
     /// Depends on scene content rather than screen tiles: always keep full [`SPLIT`].
     ByContent,
+}
+
+/// The most parts of a dispatch: an [`OverKind::ProbeTrace`] at 5120x2160.
+const MOST_PARTS: u32 = 22;
+
+/// The most parts of the final gather: 5120x2160, 348,160 groups with its
+/// rows of tiles padded to 32 pixels. In the four of the other passes such
+/// a record did not fit, and all of it past the first [`PART`] groups was
+/// cut off.
+const MOST_GATHER_PARTS: u32 = 6;
+
+/// The most parts of a dispatch of `kind`; `wide` is [`probe_trace_split`].
+fn most_parts(kind: OverKind, wide: bool) -> u32 {
+    match kind {
+        OverKind::ProbeTrace => MOST_PARTS,
+        OverKind::FinalGather16x16x8 if wide => MOST_GATHER_PARTS,
+        _ => SPLIT,
+    }
 }
 
 /// Active swap chain output size `(width << 32) | height` for Loom C53.
@@ -1585,30 +1635,44 @@ const OVER: &[(&str, OverKind)] = &[
     ("1a90e86251be0059", OverKind::ByContent),
     ("1f1fbd86759b3da2", OverKind::Tile8x8),            // ProjDecalReduceClassification_Scalarized: 129,600 at 2160p
     ("2dc364df5d3278b8", OverKind::FinalGather16x16x8), // FinalGather_0_1_1_0: 115,200 at 1440p
+    ("306e8053bb5c7b83", OverKind::ProbeTrace),         // ScreenProbes_TraceRays_RayBinning_BVH_Shared_ShaderBinning_WithFar
     ("34992f2b65a789a5", OverKind::Tile16x16x4),        // TemporalResolve1_Alpha: 4 * ceil(W/16) * ceil(H/16)
+    ("3adb6fc86da11a5b", OverKind::ProbeTrace),         // ScreenProbes_TraceRays_RayBinning_BVH_Shared_ShaderBinning
     ("559d9f0184e15fe3", OverKind::ByContent),          // TraceShadowRays_Checkerboard: by content
     ("71883e40620a567a", OverKind::Tile16x16x4),        // TemporalResolve2_Opaque_FrameStatistics: 4 * ceil(W/16) * ceil(H/16)
     ("731a39171b568298", OverKind::ByContent),
     ("940c2635dc1312f4", OverKind::FinalGather16x16x8), // FinalGather_1_1_1_0: 115,200 at 1440p
+    ("9ac4b1d124bf5473", OverKind::ProbeTrace),         // ScreenProbes_TraceRays_RayBinning_BVH_Mixed_ShaderBinning
     ("b96880482a17f632", OverKind::Tile8x8),            // ProjDecalReduceClassification_Vectorized
     ("c4183d3cbee28e8e", OverKind::Tile8x8),            // ProjDecalResolve_Vectorized
     ("cad2edef5ecea3ba", OverKind::Tile8x8),            // Transmission: 129,600 at 2160p
     ("e4a9f58e3acfcf7b", OverKind::Tile8x8),            // ProjDecalResolve_Scalarized
+    ("f22a76fcb967ee59", OverKind::ProbeTrace),         // ScreenProbes_TraceRays_RayBinning_BVH_Mixed_ShaderBinning_WithFar
 ];
+
+/// How the record of program `hash` can pass [`PART`] groups in x, if it can.
+/// The probes' traces are 808squigg's finding (Fidelity, GPL-3.0): 128,832
+/// groups measured at 3440x1440 with DLSS Ultra Quality.
+fn over(hash: &str) -> Option<OverKind> {
+    let kind = OVER[OVER.binary_search_by_key(&hash, |&(h, _)| h).ok()?].1;
+    (kind != OverKind::ProbeTrace || probe_trace_split()).then_some(kind)
+}
 
 /// Number of [`PART`]-group parts required for `kind` at output `width x height`
 /// (`1` means no split and no clamp needed).
 fn split_parts_for(kind: OverKind, width: u32, height: u32) -> u32 {
     if width == 0 || height == 0 {
-        return SPLIT;
+        return if kind == OverKind::ProbeTrace { split_parts_for(kind, 3840, 2160) } else { SPLIT };
     }
     let max_groups: u128 = match kind {
         OverKind::ByContent => return SPLIT,
         OverKind::Tile8x8 => u128::from(width.div_ceil(8)) * u128::from(height.div_ceil(8)),
         OverKind::Tile16x16x4 => u128::from(width.div_ceil(16)) * u128::from(height.div_ceil(16)) * 4,
         OverKind::FinalGather16x16x8 => u128::from(width.div_ceil(16)) * u128::from(height.div_ceil(16)) * 8,
+        OverKind::ProbeTrace => u128::from(width.div_ceil(8)) * u128::from(height.div_ceil(8)) * 8,
     };
-    max_groups.div_ceil(u128::from(PART)).clamp(1, u128::from(SPLIT)) as u32
+    let most = most_parts(kind, probe_trace_split());
+    max_groups.div_ceil(u128::from(PART)).clamp(1, u128::from(most)) as u32
 }
 
 /// Loom C53 (`SUSPECT_SMART_SPLIT`): how many split parts `hash` needs at the
@@ -1616,9 +1680,9 @@ fn split_parts_for(kind: OverKind, width: u32, height: u32) -> u32 {
 /// the clamp compute dispatch, clamp barrier, and extra `ExecuteIndirect`
 /// calls are elided completely.
 pub(crate) fn split_parts(hash: &str) -> Option<u32> {
-    let idx = OVER.binary_search_by_key(&hash, |&(h, _)| h).ok()?;
+    let kind = over(hash)?;
     let nosplit = suspect_shader::emit::indirect_nosplit_enabled();
-    if !nosplit && !crate::perf_flags::smart_split() {
+    if !nosplit && !crate::perf_flags::smart_split() && kind != OverKind::ProbeTrace {
         return Some(SPLIT);
     }
     let packed = OUTPUT_SIZE.load(std::sync::atomic::Ordering::Relaxed);
@@ -1628,7 +1692,7 @@ pub(crate) fn split_parts(hash: &str) -> Option<u32> {
         crate::dlss::live_sizes(),
         nosplit || crate::perf_flags::fix_bound_split_render_res(),
     );
-    let n = split_parts_for(OVER[idx].1, w, h);
+    let n = split_parts_for(kind, w, h);
     if n <= 1 {
         SMART_SPLIT_STATS[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         return None;
@@ -1730,7 +1794,7 @@ const BOUNDED: &[(&str, Bound)] = &[
 /// Whether an indirect dispatch of program `hash` is executed as the title
 /// made it, and why: every program but those of [`OVER`].
 pub(crate) fn bounded(hash: &str) -> Option<Bound> {
-    if OVER.binary_search_by_key(&hash, |&(h, _)| h).is_ok() {
+    if over(hash).is_some() {
         return None;
     }
     Some(BOUNDED.binary_search_by(|(h, _)| (*h).cmp(hash)).map_or(Bound::Unread, |i| BOUNDED[i].1))
@@ -1816,7 +1880,7 @@ fn clamp_into_at(
 
 /// Records the clamp, the records written from `dst_at` bytes into `dst`,
 /// with no barrier and no transition ([`record_passes`]). `how`:
-/// [`IN_PARTS`], one dispatch in parts ([`bound_split`]); 0, not. False,
+/// [`in_parts`], one dispatch in parts ([`bound_split`]); 0, not. False,
 /// with nothing recorded, if the layout or the addresses do not fit the
 /// clamp.
 #[allow(clippy::too_many_arguments)]
@@ -1943,6 +2007,176 @@ mod tests {
         }
     }
 
+    const PROBE_TRACES: [&str; 4] = ["306e8053bb5c7b83", "3adb6fc86da11a5b", "9ac4b1d124bf5473", "f22a76fcb967ee59"];
+
+    /// After Fidelity's `gi_probe_traces_split_for_every_probe_at_8_pixels`.
+    #[test]
+    fn probe_traces_have_parts_for_every_probe_at_8_pixels() {
+        for hash in PROBE_TRACES {
+            assert_eq!(over(hash), Some(OverKind::ProbeTrace), "{hash}");
+            assert_eq!(bounded(hash), None, "{hash}");
+        }
+        for (width, height, parts) in [
+            (960, 540, 1), (1920, 1080, 4), (2560, 1440, 8), (3440, 1440, 10), (3840, 2160, 16), (5120, 2160, MOST_PARTS),
+        ] {
+            assert_eq!(split_parts_for(OverKind::ProbeTrace, width, height), parts, "{width}x{height}");
+            // Each ray of each probe in a group of its own 32, and as many groups again for the bins' last.
+            let probes = width.div_ceil(8) * height.div_ceil(8);
+            assert!(2 * probes * 128 / 32 <= parts * PART, "{width}x{height}");
+        }
+        assert_eq!(split_parts_for(OverKind::ProbeTrace, 0, 0), 16, "an unknown size counts as 2160p");
+        assert_eq!(split_parts_for(OverKind::ProbeTrace, u32::MAX, u32::MAX), MOST_PARTS);
+        // Four parts, all there were, lost what was measured at 3440x1440 natively.
+        assert!(77_400 * 4 > SPLIT * PART && 77_400 * 4 <= 10 * PART);
+    }
+
+    /// After Fidelity's `final_gather_covers_the_native_grid_and_upscaler_changes`: the gather's groups, with the rows of
+    /// tiles padded to 32 pixels, fit the parts it is given at every size, and with the switch off it has the four it had.
+    #[test]
+    fn the_final_gather_has_parts_for_the_whole_picture() {
+        for (width, height, parts) in [
+            (1920u32, 1080u32, 1), (2560, 1440, 2), (3440, 1440, 3), (5120, 1440, 4), (3840, 2160, 4), (5120, 2160, MOST_GATHER_PARTS),
+        ] {
+            assert_eq!(split_parts_for(OverKind::FinalGather16x16x8, width, height), parts, "{width}x{height}");
+            let padded = width.div_ceil(16) * height.div_ceil(32) * 2 * 8;
+            assert!(padded <= parts * PART, "{width}x{height}: {padded}");
+        }
+        assert!(320 * 135 * 8 > SPLIT * PART, "four parts were too few at 5120x2160");
+        assert_eq!(most_parts(OverKind::FinalGather16x16x8, false), SPLIT);
+        for kind in [OverKind::Tile8x8, OverKind::Tile16x16x4, OverKind::ByContent] {
+            assert_eq!([true, false].map(|wide| most_parts(kind, wide)), [SPLIT; 2], "{kind:?}");
+        }
+    }
+
+    /// The title's traces can start at a group in their translations: without that they would not run in parts.
+    #[test]
+    #[ignore = "needs the title's shaders: SUSPECT_TEST_SHADER_CATALOG names a created-shaders.bin"]
+    fn the_probes_traces_can_start_at_a_group() {
+        use suspect_shader::RootType;
+        use suspect_shader::emit::USER_GROUP_BASE;
+        let path = std::env::var_os("SUSPECT_TEST_SHADER_CATALOG").expect("SUSPECT_TEST_SHADER_CATALOG names a created-shaders.bin");
+        let mut found = 0;
+        for container in crate::pipeline::read_shader_containers(std::path::Path::new(&path)).expect("the catalog") {
+            let hash = &blake3::hash(&container).to_hex()[..16];
+            if PROBE_TRACES.contains(&hash) {
+                let host = crate::pipeline::translate_container(&container, false).expect("a translation").host;
+                assert!(host.user_data.iter().any(|u| u.root == RootType::Other(USER_GROUP_BASE)), "{hash}");
+                found += 1;
+            }
+        }
+        println!("{found} of the {} are in the catalog", PROBE_TRACES.len());
+        assert!(found > 0);
+    }
+
+    /// The clamp on the card: what fits its parts runs whole and charges nothing, and what does not is
+    /// cut as before and charged; with the switch off all of it is as before.
+    #[test]
+    #[ignore = "requires D3D12"]
+    fn the_clamp_writes_every_part_and_charges_what_does_not_fit() {
+        const BUDGET: u32 = 1 << 27;
+        let host = host().expect("D3D12 host");
+        let clamp = make_for(&host.device).expect("clamp");
+        let (src, words) = host.upload_buffer(crate::hostmem::Pool::Copies, 256).expect("records");
+        let records: [[u32; 3]; 5] = [
+            [309_600, 1, 1], // 3440x1440, natively
+            [PART, 1, 1],
+            [17 * PART + 1, 1, 1], // more than the parts have
+            [300, 2, 1],           // two dimensions
+            [(1 << 20) + 1, 1, 1], // they have room for it, and it is more than one dispatch may run
+        ];
+        // SAFETY: 60 bytes of a mapped buffer of 256.
+        unsafe { std::ptr::copy_nonoverlapping(records.as_ptr().cast::<u8>(), words, 60) };
+        for uncharged in [true, false] {
+            let list = host.new_list().expect("list");
+            let card = |bytes: u64| {
+                let mut made: Option<ID3D12Resource> = None;
+                // SAFETY: plain creation of a buffer, zeroed.
+                unsafe {
+                    host.device.CreateCommittedResource(
+                        &D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() },
+                        D3D12_HEAP_FLAG_NONE,
+                        &D3D12_RESOURCE_DESC {
+                            Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
+                            Width: bytes,
+                            Height: 1,
+                            DepthOrArraySize: 1,
+                            MipLevels: 1,
+                            SampleDesc: windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                            Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+                            Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+                            ..Default::default()
+                        },
+                        D3D12_RESOURCE_STATE_COMMON,
+                        None,
+                        &mut made,
+                    )
+                }
+                .expect("card buffer");
+                let made = made.unwrap();
+                list.keep(&made);
+                made
+            };
+            let budgets: Vec<ID3D12Resource> = records.iter().map(|_| card(256)).collect();
+            let parts = 17;
+            let dst = card(5 * 256);
+            list.mark_work();
+            for (i, budget) in budgets.iter().enumerate() {
+                assert!(record_clamp_at(
+                    &clamp,
+                    &list.list,
+                    (&dst, i as u64 * 256),
+                    // SAFETY: a live buffer.
+                    unsafe { budget.GetGPUVirtualAddress() },
+                    (&src, i as u64 * 12),
+                    None,
+                    (2, 12, 1),
+                    in_parts(parts, uncharged),
+                ));
+            }
+            list.close();
+            host.execute(&[&list]);
+            let read = |src: &ID3D12Resource, bytes: u64| -> Vec<u32> {
+                let back = host.read_back_buffer(crate::hostmem::Pool::ReadBack, bytes).expect("readback");
+                let copy = host.new_list().expect("copy list");
+                copy.keep(src);
+                copy.keep(&back);
+                copy.mark_work();
+                // SAFETY: an open list; both buffers have `bytes`.
+                unsafe { copy.list.CopyBufferRegion(&back, 0, src, 0, bytes) };
+                copy.close();
+                host.execute(&[&copy]);
+                let mut words = vec![0u32; bytes as usize / 4];
+                let mut at = std::ptr::null_mut();
+                // SAFETY: a read-back buffer of `bytes`, its copy done.
+                unsafe {
+                    back.Map(0, None, Some(&mut at)).expect("map");
+                    std::ptr::copy_nonoverlapping(at.cast::<u32>(), words.as_mut_ptr(), words.len());
+                    back.Unmap(0, None);
+                }
+                copy.release();
+                words
+            };
+            let written = read(&dst, 5 * 256);
+            let part = |record: usize, part: usize| -> [u32; 3] {
+                written[record * 64 + part * 3..][..3].try_into().unwrap()
+            };
+            for p in 0..parts as usize {
+                let whole = 309_600u32.saturating_sub(p as u32 * PART).min(PART);
+                assert_eq!(part(0, p), [whole, 1, 1], "part {p}");
+                let first = if p == 0 { PART } else { 0 };
+                assert_eq!(part(1, p), [first, 1, 1], "part {p}");
+                assert_eq!(part(2, p), [first, 1, 1], "part {p}: past its parts, cut as ever");
+                assert_eq!(part(3, p), [if p == 0 { 300 } else { 0 }, 2, 1], "part {p}");
+                assert_eq!(part(4, p), [first, 1, 1], "part {p}: cut, not left out whole");
+            }
+            let charged: Vec<u32> = budgets.iter().map(|b| read(b, 256)[0]).collect();
+            let free = |groups: u32| if uncharged { 0 } else { groups * 64 };
+            assert_eq!(charged, [free(309_600), free(PART), PART * 64, 600 * 64, PART * 64]);
+            assert!(charged.iter().all(|&c| c < BUDGET));
+            list.release();
+        }
+    }
+
     #[test]
     fn c53_smart_split_resolution_bounds() {
         assert!(OVER.windows(2).all(|w| w[0].0 < w[1].0));
@@ -2017,7 +2251,7 @@ mod tests {
         // Wide arithmetic does not overflow at u32::MAX.
         assert_eq!(split_parts_for(OverKind::Tile16x16x4, u32::MAX, u32::MAX), SPLIT);
         assert_eq!(split_parts_for(OverKind::Tile8x8, u32::MAX, u32::MAX), SPLIT);
-        assert_eq!(split_parts_for(OverKind::FinalGather16x16x8, u32::MAX, u32::MAX), SPLIT);
+        assert_eq!(split_parts_for(OverKind::FinalGather16x16x8, u32::MAX, u32::MAX), MOST_GATHER_PARTS);
     }
 }
 

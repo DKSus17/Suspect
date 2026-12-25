@@ -48,8 +48,21 @@
 //! not write it again: so a replaced layout is kept here ([`Replaced`]) while
 //! a submission has the slots that still show a resource in its heaps made
 //! again from their records (`crate::host` `let_replaced_pools_go`), and
-//! until nothing is placed in them. The next layout waits for that a moment
-//! ([`make_way`]): the card may have no room for both.
+//! until nothing is placed in them.
+//!
+//! The next layout takes those heaps over ([`take_over`]): the card may have
+//! no room for both, and the old ones cannot go in time. The title places
+//! the pool again and makes every object of it in one go, and what holds the
+//! old heaps by then ends only once that same thread goes on: a view that
+//! ended waits for every list recorded before it and not sent
+//! (`crate::descriptor::stage`). No wait there can see it go. So the new
+//! members lie in the memory of the old ones, as the title's own do, once
+//! the title has released all of those and the card has done all it was sent
+//! ([`make_way`]). Heaps that do not do for the new layout go as said above,
+//! and the new one is made to come before them
+//! (`crate::residency::heap_in_place_of`). The first heap is ranked high too
+//! (`crate::residency::pool_heap`), so one taken over is high already, or is
+//! made so again if it had given way.
 //!
 //! Sharing is for a card that has no room for a host copy each
 //! (`crate::cardmem::share_pool`); with room, nothing here is used.
@@ -63,14 +76,16 @@
 //! Lock order: [`STATE`] is taken under a texture's own lock
 //! (`crate::resource` `hosted`); a buffer's copy asks for its place with no
 //! lock of `crate::shadow`'s held. Under it only the reservations' lock
-//! (`crate::regions`) is taken, and `suspect_hle`'s table of pages is
-//! asked without waiting for it. A place is fixed per member and nothing
+//! (`crate::regions`) and that of the waiting uploads (`crate::texevents`,
+//! which asks for no place under it) are taken; `suspect_hle`'s table of
+//! pages and the submission's lock are asked without waiting for them. A place is fixed per member and nothing
 //! is reserved by asking: a copy made and let go unused (another thread's
 //! was stored first) leaves nothing behind.
 //! A submission takes it for its look at the replaced layouts with only its
 //! own lock held, and never while it looks at or makes slots.
 
 use std::collections::{BTreeMap, HashMap};
+use std::mem::ManuallyDrop;
 use std::sync::atomic::{
     AtomicBool, AtomicU32, AtomicU64,
     Ordering::{Acquire, Relaxed, Release},
@@ -79,15 +94,20 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use windows::core::{GUID, HRESULT, IUnknown, IUnknown_Vtbl, Interface};
 
+use windows::Win32::Foundation::{E_OUTOFMEMORY, HANDLE};
 use windows::Win32::Graphics::Direct3D12::{
-    D3D12_FEATURE_D3D12_OPTIONS, D3D12_FEATURE_DATA_D3D12_OPTIONS, D3D12_HEAP_DESC, D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS,
-    D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES, D3D12_HEAP_FLAG_ALLOW_ONLY_RT_DS_TEXTURES, D3D12_HEAP_FLAG_NONE,
-    D3D12_HEAP_FLAGS, D3D12_HEAP_PROPERTIES, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_DESC, D3D12_RESOURCE_DIMENSION_BUFFER,
+    D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_COMMAND_QUEUE_DESC, D3D12_FEATURE_D3D12_OPTIONS, D3D12_FEATURE_DATA_D3D12_OPTIONS,
+    D3D12_FENCE_FLAG_NONE, D3D12_HEAP_DESC, D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS, D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES,
+    D3D12_HEAP_FLAG_ALLOW_ONLY_RT_DS_TEXTURES, D3D12_HEAP_FLAG_NONE, D3D12_HEAP_FLAGS, D3D12_HEAP_PROPERTIES,
+    D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_ALIASING_BARRIER, D3D12_RESOURCE_BARRIER, D3D12_RESOURCE_BARRIER_0,
+    D3D12_RESOURCE_BARRIER_FLAG_NONE, D3D12_RESOURCE_BARRIER_TYPE_ALIASING, D3D12_RESOURCE_DESC, D3D12_RESOURCE_DIMENSION_BUFFER,
     D3D12_RESOURCE_DIMENSION_TEXTURE1D, D3D12_RESOURCE_DIMENSION_TEXTURE2D, D3D12_RESOURCE_DIMENSION_TEXTURE3D,
     D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL,
-    D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_FLAGS, D3D12_RESOURCE_HEAP_TIER_2,
+    D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_FLAGS,
+    D3D12_RESOURCE_HEAP_TIER_2, D3D12_RESOURCE_STATE_COMMON,
     D3D12_TEXTURE_LAYOUT_ROW_MAJOR, D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE, D3D12_TILE_MAPPING_FLAG_NONE, D3D12_TILE_REGION_SIZE,
-    D3D12_TILED_RESOURCE_COORDINATE, D3D12_TILED_RESOURCES_TIER_2, D3D12_TILED_RESOURCES_TIER_3, ID3D12Heap, ID3D12Resource,
+    D3D12_TILED_RESOURCE_COORDINATE, D3D12_TILED_RESOURCES_TIER_2, D3D12_TILED_RESOURCES_TIER_3, ID3D12CommandAllocator,
+    ID3D12CommandQueue, ID3D12Device, ID3D12Fence, ID3D12GraphicsCommandList, ID3D12Heap, ID3D12Resource,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT_R8G8B8A8_TYPELESS, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
@@ -154,10 +174,30 @@ struct Layout {
     lifetimes: Vec<HeapLifetime>,
 }
 
+/// Whether the memory of a replaced layout may be the next one's
+/// ([`take_over`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Use {
+    /// The title had an object there, or was not asked yet.
+    Open,
+    /// It had none left when [`make_way`] came by, or the layout after it was
+    /// made ([`place`]), before the flights were settled.
+    Released,
+    /// They were settled since: the card uses nothing there.
+    Over,
+}
+
 /// A layout the title replaced: it placed the pool again, or freed the
 /// reservation. Nothing is placed in its heaps any more.
 struct Replaced {
     placement: u64,
+    /// The title's objects laid out here that it has not released, by address
+    /// and object.
+    owners: Vec<(usize, usize)>,
+    used: Use,
+    /// The heaps may have the lowest priority, given for one made beside
+    /// them (`crate::residency::heap_in_place_of`).
+    gave_way: bool,
     /// Held here so that a resource placed in one is known by it
     /// ([`heap_of`]): no other heap has its address meanwhile.
     heaps: Vec<ID3D12Heap>,
@@ -232,6 +272,9 @@ impl State {
             }
             layout.kept.retain(|&kept| kept != (address, object));
         }
+        for replaced in &mut self.replaced {
+            replaced.owners.retain(|&owner| owner != (address, object));
+        }
     }
 
     fn member_at(&self, address: usize, object: Option<usize>) -> Option<&Member> {
@@ -255,9 +298,31 @@ impl State {
     /// not in `live`, are replaced.
     fn replace(&mut self, placement: u64, live: &[(usize, usize)]) {
         for l in self.layouts.extract_if(.., |l| l.placement < placement || !live.contains(&l.range)) {
+            let owners = l.places.iter().map(|(&address, place)| (address, place.object)).collect();
             self.replaced.push(Replaced {
-                placement: l.placement, heaps: l.heaps, slots: 0, looks: 0, due: 0, heap_bytes: l.heap_bytes, lifetimes: l.lifetimes,
+                placement: l.placement, owners, used: Use::Open, gave_way: false, heaps: l.heaps, slots: 0, looks: 0, due: 0,
+                heap_bytes: l.heap_bytes, lifetimes: l.lifetimes,
             });
+        }
+    }
+
+    /// The flights are about to be settled: notes the replaced layouts the
+    /// title has no object in. Nothing it sends after this uses them.
+    fn before_settling(&mut self) {
+        for r in &mut self.replaced {
+            if r.used == Use::Open && r.owners.is_empty() {
+                r.used = Use::Released;
+            }
+        }
+    }
+
+    /// The flights were settled since [`State::before_settling`]. `waiting`:
+    /// the heaps, by address, that something not sent yet will write in.
+    fn settled(&mut self, waiting: &[usize]) {
+        for r in &mut self.replaced {
+            if r.used == Use::Released && !r.heaps.iter().any(|heap| waiting.contains(&raw(heap))) {
+                r.used = Use::Over;
+            }
         }
     }
 
@@ -299,7 +364,7 @@ impl State {
     }
 
     /// The next submission looks for the slots of every replaced layout, and
-    /// the looks are counted from it: those of [`make_way`] do not make it
+    /// the looks are counted from it: that of [`make_way`] does not make it
     /// wait.
     fn look_afresh(&mut self) {
         for r in &mut self.replaced {
@@ -385,24 +450,21 @@ pub(crate) fn member(object: usize, address: usize, end: usize, desc: D3D12_RESO
     state().get_or_insert_with(State::default).register(address, Member { object, end, desc, casts });
 }
 
-/// The longest the title waits at the first object of a placement for the
-/// heaps of the placement before to go ([`make_way`]).
-const MAKE_WAY: std::time::Duration = std::time::Duration::from_millis(500);
-
 /// The last placement whose first object came to [`make_way`].
 static WAY_MADE: AtomicU64 = AtomicU64::new(0);
 
-/// At the title's first object of a placement of the pool: the heaps of the
-/// placements before go now, before this one has any. The title has released
-/// all that lay in them and has not used anything of the new one, but view
-/// slots, the flights in the air and the lists they left to be reset still
-/// hold it. Left to the submissions that follow ([`replaced_due`]), the old
-/// heap and the new one were there together for up to 2.4 seconds: on an
-/// 8 GB card that is more than it has, Windows made the new one in the PC's
-/// memory, and the picture stood at 2 frames a second until Windows brought
-/// it back, seconds later or never.
-/// What still holds a heap after [`MAKE_WAY`] is left to the submissions, as
-/// before. At the cost of two loads for every other object.
+/// How long that took of the title's thread, in milliseconds.
+static WAY_MS: AtomicU64 = AtomicU64::new(0);
+
+/// At the title's first object of a placement of the pool: sees to it that
+/// the card is done with the heaps of the placements before, so that this one
+/// can have them ([`take_over`]). The title has released all that lay in them
+/// and has not used anything of the new one. The view slots that still show
+/// something there let go of it, but nothing waits for the heaps to be free
+/// of all that holds them: this thread is the one that would end it (module
+/// comment). A wait of half a second here saw them go in none of 11 changes
+/// in the game.
+/// At the cost of two loads for every other object.
 /// Whether this is the first object goes by [`WAY_MADE`], not by whether a
 /// layout is still to be replaced: a submission between the placement and
 /// its first object has replaced it already ([`replaced_due`]), and its heap
@@ -416,6 +478,7 @@ fn make_way() {
         let mut g = state();
         let Some(s) = g.as_mut() else { return };
         s.replace(placement, &crate::regions::pool_ranges());
+        s.before_settling();
         s.publish();
         if s.replaced.is_empty() {
             return;
@@ -423,33 +486,165 @@ fn make_way() {
     }
     let Some(host) = crate::host::host() else { return };
     let began = std::time::Instant::now();
-    let gone = host.let_replaced_pools_go_first(MAKE_WAY);
-    if !gone && let Some(s) = state().as_mut() {
+    host.settle_replaced_pools();
+    WAY_MS.store(began.elapsed().as_millis() as u64, Relaxed);
+    let waiting = crate::texevents::pools_waiting();
+    if let Some(s) = state().as_mut() {
+        s.settled(&waiting);
         s.look_afresh();
         s.publish();
     }
-    tracing::info!(
-        placement,
-        waited_ms = began.elapsed().as_millis() as u64,
-        gone,
-        "alias pool: this placement gets its heap {}",
-        if gone { "after the one before let its own go" } else { "beside the one before, which something still holds" },
-    );
 }
 
-/// Lets the replaced layouts go that have nothing placed in their heaps any
-/// more, whenever their next look is due. Whether none is left. Called under
-/// the submission lock, as [`replaced_due`].
-pub(crate) fn replaced_gone() -> bool {
-    let (ended, gone) = {
-        let mut g = state();
-        let Some(s) = g.as_mut() else { return true };
-        let ended = s.ended(left);
-        s.publish();
-        (ended, s.replaced.is_empty())
+/// New heaps are made on this: the render scales and upscalers of one mode
+/// come to pools a few MB apart, and one then does for the next.
+const HEAP_STEP: u64 = 32 << 20;
+
+/// Whether the heap `have` does for a layout that asks for `want`, with no
+/// more than a quarter of it left unused: the title may stay with what it has
+/// now for the rest of the run.
+fn does_for(have: &D3D12_HEAP_DESC, want: &D3D12_HEAP_DESC) -> bool {
+    have.Flags == want.Flags
+        && have.Alignment >= want.Alignment
+        && have.SizeInBytes >= want.SizeInBytes
+        && have.SizeInBytes - want.SizeInBytes <= have.SizeInBytes / 4
+}
+
+/// Takes the heaps of a replaced layout for one that asks for `wanted`, and
+/// says how long it took to fill them with zeros. Only heaps the title has
+/// nothing left in and the card is done with ([`Use::Over`]). What still
+/// holds them is no matter: a resource placed there that nobody uses any more
+/// is a name for memory, and the title's own pool gives the same pages out
+/// again.
+fn take_over(device: &ID3D12Device, replaced: &mut Vec<Replaced>, wanted: &[D3D12_HEAP_DESC]) -> Option<(Replaced, std::time::Duration)> {
+    let at = replaced.iter().rposition(|r| {
+        // SAFETY: a plain query on a live heap.
+        let does = |(heap, want): (&ID3D12Heap, &D3D12_HEAP_DESC)| does_for(&unsafe { heap.GetDesc() }, want);
+        r.used == Use::Over && r.heaps.len() == wanted.len() && r.heaps.iter().zip(wanted).all(does)
+    })?;
+    let mut took = std::time::Duration::ZERO;
+    for heap in &replaced[at].heaps {
+        match blank(device, heap) {
+            Ok(this) => took += this,
+            Err(error) => {
+                tracing::warn!(%error, "alias pool: the heap of the placement before could not be emptied: the next gets one of its own");
+                return None;
+            }
+        }
+    }
+    let taken = replaced.remove(at);
+    if taken.gave_way {
+        taken.heaps.iter().for_each(|heap| crate::residency::back_in_use(device, heap));
+    }
+    Some((taken, took))
+}
+
+/// Fills `heap` with zeros, which is what a new one holds, and waits until
+/// the card has done it: how long that took it. The title may use a texture
+/// for the first time without writing it all, and must not find what another
+/// placement left. A queue of its own: nothing of it waits for a submission,
+/// whose lock is not to be waited for here.
+/// The time tells where Windows keeps the heap, which its own figures do not:
+/// they count one in the PC's memory as the card's. An 8 GB card fills its
+/// own memory with 120 to 380 GB in a second, as its clocks are just then,
+/// and the PC's with some 20.
+fn blank(device: &ID3D12Device, heap: &ID3D12Heap) -> windows::core::Result<std::time::Duration> {
+    const ZEROS: u64 = 8 << 20;
+    let buffer = |bytes| D3D12_RESOURCE_DESC { Flags: D3D12_RESOURCE_FLAG_NONE, ..buffer_desc(bytes) };
+    // SAFETY: plain creation and recording on a live device; the list, its
+    // memory and the two buffers live until the card is done with them, or
+    // the device is lost. The caller sees to it that nothing else uses the
+    // heap (`Use::Over`).
+    unsafe {
+        let bytes = heap.GetDesc().SizeInBytes;
+        let (mut zeros, mut whole) = (None::<ID3D12Resource>, None::<ID3D12Resource>);
+        let own = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
+        // (A new buffer holds zeros.)
+        device.CreateCommittedResource(&own, D3D12_HEAP_FLAG_NONE, &buffer(ZEROS), D3D12_RESOURCE_STATE_COMMON, None, &mut zeros)?;
+        device.CreatePlacedResource(heap, 0, &buffer(bytes), D3D12_RESOURCE_STATE_COMMON, None, &mut whole)?;
+        let (Some(zeros), Some(whole)) = (zeros, whole) else { return Err(E_OUTOFMEMORY.into()) };
+        let kind = D3D12_COMMAND_LIST_TYPE_DIRECT;
+        let queue: ID3D12CommandQueue = device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC { Type: kind, ..Default::default() })?;
+        let memory: ID3D12CommandAllocator = device.CreateCommandAllocator(kind)?;
+        let list: ID3D12GraphicsCommandList = device.CreateCommandList(0, kind, &memory, None)?;
+        let done: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?;
+        list.ResourceBarrier(&[D3D12_RESOURCE_BARRIER {
+            Type: D3D12_RESOURCE_BARRIER_TYPE_ALIASING,
+            Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE,
+            Anonymous: D3D12_RESOURCE_BARRIER_0 {
+                Aliasing: ManuallyDrop::new(D3D12_RESOURCE_ALIASING_BARRIER {
+                    pResourceBefore: ManuallyDrop::new(None),
+                    // (Borrowed: the list takes no reference, and none is given back.)
+                    pResourceAfter: std::mem::transmute_copy(&whole),
+                }),
+            },
+        }]);
+        let mut at = 0;
+        while at < bytes {
+            let next = ZEROS.min(bytes - at);
+            list.CopyBufferRegion(&whole, at, &zeros, 0, next);
+            at += next;
+        }
+        list.Close()?;
+        let began = std::time::Instant::now();
+        queue.ExecuteCommandLists(&[Some(list.cast()?)]);
+        queue.Signal(&done, 1)?;
+        // With no event, back once the card is there; a lost device ends it too.
+        done.SetEventOnCompletion(1, HANDLE::default())?;
+        let took = began.elapsed();
+        device.GetDeviceRemovedReason()?;
+        Ok(took)
+    }
+}
+
+/// How a layout came by its heaps.
+enum Came {
+    /// New ones, with those of the placement before gone.
+    New,
+    /// New ones beside others that something still holds, and whether they
+    /// were ranked above those (`crate::residency::heap_in_place_of`).
+    Beside(bool),
+    /// Those of the placement before ([`take_over`]), and how long filling
+    /// them took.
+    Over(std::time::Duration),
+}
+
+/// The line of a change of the pool: where its memory comes from, the card's
+/// use before and after, and what still holds the memory before. `needed`:
+/// what the members come to in the heaps; `replaced`: those still there.
+fn say_change(layout: &Layout, needed: u64, came: &Came, before: Option<crate::cardmem::Figures>, replaced: &[Replaced]) {
+    let mb = |bytes: u64| bytes >> 20;
+    let now = crate::cardmem::figures_readonly(true);
+    let (lists, views) = crate::descriptor::stage::waiting().unwrap_or_default();
+    let filled = match came {
+        Came::Over(took) => Some((took.as_secs_f64() * 1e3, layout.heap_bytes as f64 / 1e9 / took.as_secs_f64().max(1e-6))),
+        Came::New | Came::Beside(_) => None,
     };
-    ended.into_iter().for_each(Ended::say);
-    gone
+    tracing::info!(
+        placement = layout.placement,
+        settle_ms = WAY_MS.load(Relaxed),
+        heap_mb = mb(layout.heap_bytes),
+        needed_mb = mb(needed),
+        fill_ms = filled.map(|f| (f.0 * 10.0).round() / 10.0),
+        fill_gb_s = filled.map(|f| f.1.round()),
+        card_mb_before = before.map(|f| mb(f.used)),
+        card_mb = now.map(|f| mb(f.used)),
+        budget_mb = now.map(|f| mb(f.system)),
+        pc_mb = now.map(|f| mb(f.non_local[1])),
+        others_mb = mb(replaced.iter().map(|r| r.heap_bytes).sum()),
+        // Nothing of this placement is made yet: all that is placed is older.
+        old_resources = placed_in(&layout.heaps) + replaced.iter().map(left).sum::<usize>(),
+        title_objects = replaced.iter().map(|r| r.owners.len()).sum::<usize>(),
+        lists_not_done = lists,
+        views_waiting = views,
+        "alias pool: this placement {}",
+        match came {
+            Came::New => "got a new heap, the one before gone",
+            Came::Beside(true) => "got a new heap ranked above the one before, which something still holds",
+            Came::Beside(false) => "got a new heap beside the one before, which something still holds",
+            Came::Over(_) => "took over the heap of the one before, filled with zeros",
+        },
+    );
 }
 
 /// `object` at `address` ended.
@@ -529,8 +724,11 @@ pub(crate) fn heap_of(resource: &ID3D12Resource) -> Option<usize> {
 
 /// The heaps, by address, of the layouts the title has replaced whose slots
 /// are to be looked for at time `now` ([`Replaced`]); `None`, at the cost of
-/// three loads, while there are none. They stay until [`replaced_looked`]:
-/// both are called under the submission lock alone.
+/// three loads, while there are none. Both this and [`replaced_looked`] are
+/// called under the submission lock alone. A layout made meanwhile may take
+/// the heaps over, or let them go and get one at the same address: a slot of
+/// its members is then looked at too, and goes on showing what its record
+/// names.
 pub(crate) fn replaced_due(now: u64) -> Option<Vec<usize>> {
     // A placement of the pool is seen here before anything is placed in it:
     // the old heaps can go before the new ones are made.
@@ -585,7 +783,12 @@ fn raw(heap: &ID3D12Heap) -> usize {
 /// heap once ([`hold`]), beside the reference the layout has. (A heap
 /// [`place`] gave for a resource not made yet counts as one too.)
 fn left(layout: &Replaced) -> usize {
-    layout.heaps.iter().map(|heap| crate::host::references(heap).saturating_sub(1) as usize).sum()
+    placed_in(&layout.heaps)
+}
+
+/// How many resources are placed in `heaps`, held here once each.
+fn placed_in(heaps: &[ID3D12Heap]) -> usize {
+    heaps.iter().map(|heap| crate::host::references(heap).saturating_sub(1) as usize).sum()
 }
 
 impl Ended {
@@ -595,7 +798,10 @@ impl Ended {
         let Replaced { placement, heaps, slots, looks, .. } = self.layout;
         let bytes = self.layout.heap_bytes;
         drop(heaps);
+        let card = crate::cardmem::figures_readonly(true);
         tracing::info!(
+            card_mb = card.map(|f| f.used >> 20),
+            budget_mb = card.map(|f| f.system >> 20),
             "alias pool: the title replaced its placement {placement}, {} MB shared: {slots} view slots let go of what they \
              showed there in {looks} look(s), {} resources are still placed in it: {}",
             bytes >> 20,
@@ -768,6 +974,64 @@ mod replaced_tests {
         assert_eq!(ended.iter().map(|e| (e.layout.placement, e.layout.looks, e.left)).collect::<Vec<_>>(), [(1, LOOKS, 1)]);
         assert_eq!(placements(&s).1, [2]);
         assert_eq!((s.replaced[0].looks, s.replaced[0].due), (0, 0));
+    }
+
+    /// The heaps of a replaced layout are another's only once the title had
+    /// released every object of it before the flights were settled: one it
+    /// releases later may still be used by what it sent in between.
+    #[test]
+    fn a_replaced_layout_is_over_once_the_title_let_go_before_the_flights_were_settled() {
+        let desc = buffer_desc(PAGE as u64);
+        let place = |object| Place { object, heap: 0, offset: 0, desc, flags: desc.Flags, tiles: None };
+        let mut s = laid_out(&[(POOL, 1)]);
+        s.layouts[0].places.extend([(POOL.0, place(1)), (POOL.0 + PAGE, place(2))]);
+        s.unregister(POOL.0, 1);
+        s.replace(2, &[POOL]);
+        assert_eq!(s.replaced[0].owners, [(POOL.0 + PAGE, 2)]);
+
+        s.before_settling();
+        assert_eq!(s.replaced[0].used, Use::Open);
+        // It goes between the two: not known to be done with.
+        s.unregister(POOL.0 + PAGE, 2);
+        assert!(s.replaced[0].owners.is_empty());
+        s.settled(&[]);
+        assert_eq!(s.replaced[0].used, Use::Open);
+
+        // At the next placement it is.
+        s.before_settling();
+        assert_eq!(s.replaced[0].used, Use::Released);
+        s.settled(&[]);
+        assert_eq!(s.replaced[0].used, Use::Over);
+        // One replaced meanwhile is not.
+        s.layouts.extend(laid_out(&[(POOL, 2)]).layouts);
+        s.replace(3, &[POOL]);
+        s.settled(&[]);
+        assert_eq!(s.replaced.iter().map(|r| r.used).collect::<Vec<_>>(), [Use::Over, Use::Open]);
+    }
+
+    /// The pools of the changes seen in the game (676 to 793 MB) find room in
+    /// a heap made for any of the larger ones; one that would leave more than
+    /// a quarter of it unused, or that asks for another kind, does not.
+    #[test]
+    fn a_heap_does_for_a_layout_that_fits_and_fills_it() {
+        let heap = |bytes: u64| D3D12_HEAP_DESC {
+            SizeInBytes: bytes,
+            Properties: D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() },
+            Alignment: PAGE as u64,
+            Flags: D3D12_HEAP_FLAG_NONE,
+        };
+        let seen = [819_068_928, 785_711_104, 786_759_680, 830_996_480, 709_165_056];
+        for first in [819_068_928u64, 830_996_480] {
+            let have = heap(first.next_multiple_of(HEAP_STEP));
+            assert!(seen.iter().all(|&next| does_for(&have, &heap(next))), "{first}");
+        }
+        let have = heap(800 << 20);
+        assert!(does_for(&have, &have));
+        assert!(!does_for(&have, &heap((800 << 20) + PAGE as u64)));
+        assert!(does_for(&have, &heap(600 << 20)));
+        assert!(!does_for(&have, &heap((600 << 20) - PAGE as u64)));
+        assert!(!does_for(&have, &D3D12_HEAP_DESC { Alignment: 4 << 20, ..have }));
+        assert!(!does_for(&have, &D3D12_HEAP_DESC { Flags: D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS, ..have }));
     }
 
     /// Looks made before the next placement has its heap put off none of the
@@ -980,8 +1244,19 @@ fn place(
             }
             return None;
         }
+        // The title may have let the last object of a placement before go
+        // only after [`make_way`] came by. (Asked without waiting: a caller
+        // may hold locks a submission takes.)
+        let late = |r: &Replaced| r.used != Use::Over && r.owners.is_empty();
+        if s.replaced.iter().any(late) && crate::host::host().is_some_and(crate::host::Host::at_rest) {
+            s.before_settling();
+            s.settled(&crate::texevents::pools_waiting());
+        }
         let kept_bytes = s.layouts.iter().filter(|l| l.placement == placement).map(|l| l.kept_bytes).sum();
-        match lay_out(&s.members, range, placement, s.shared_bytes(), kept_bytes) {
+        let shared_bytes = s.shared_bytes();
+        let laid_out = lay_out(&s.members, &mut s.replaced, range, placement, shared_bytes, kept_bytes);
+        s.publish();
+        match laid_out {
             Ok(layout) => {
                 if placement != crate::regions::pool_placements() {
                     return None;
@@ -1231,6 +1506,59 @@ fn covered_pages(pages: &[[usize; 2]], spans: &[Span]) -> Vec<bool> {
     pages.iter().map(|&page| spans.iter().any(|&(p, lo, hi)| p == page && lo == 0 && hi == PAGE)).collect()
 }
 
+/// A member's pages and which of them it covers whole, by the tile of its
+/// host copy they lie under, for [`tile_layout`]. `distinct` has each page
+/// once and no holes, but a tile's number follows the title's addresses: an
+/// address with no page (a hole) or one that shows a page again keeps a
+/// private tile, so that neither moves a later page onto an unrelated tile.
+/// Only a page's first showing may be shared, and only where it is whole.
+/// (Port of recompdev/tequila `fd7a1c7`, GPL-3.0-or-later, by way of
+/// larp-more-better's pull request 614.)
+fn pages_by_tile(
+    distinct: &[[usize; 2]],
+    mapped: &[(usize, [usize; 2])],
+    address: usize,
+    end: usize,
+    tiles: usize,
+) -> (Vec<[usize; 2]>, Vec<bool>) {
+    let base = address & !(PAGE - 1);
+    let first = mapped.partition_point(|p| p.0 < base);
+    let (mut pages, mut covered) = (Vec::new(), Vec::new());
+    let mut left = distinct.iter();
+    let mut next = left.next();
+    for &(at, page) in &mapped[first..] {
+        let tile = (at - base) / PAGE;
+        if at >= end || tile >= tiles || next.is_none() {
+            break;
+        }
+        if next != Some(&page) {
+            continue; // Shown before.
+        }
+        next = left.next();
+        pages.resize(tile, [0; 2]);
+        covered.resize(tile, false);
+        pages.push(page);
+        covered.push(at >= address && end - at >= PAGE);
+    }
+    (pages, covered)
+}
+
+/// How many of the `tiles` of a host copy lie under another page by `places`
+/// ([`pages_by_tile`]) than by the plain number of the page (`distinct`).
+fn tiles_moved(distinct: &[[usize; 2]], places: &[[usize; 2]], tiles: usize) -> usize {
+    (0..tiles.min(distinct.len().max(places.len()))).filter(|&k| distinct.get(k) != places.get(k)).count()
+}
+
+/// Whether tiles keep their place across holes and repeated pages
+/// ([`pages_by_tile`]); `SUSPECT_POOL_TILE_PLACES=0` numbers them by the
+/// distinct pages, as before.
+fn tile_places() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    crate::perf_flags::env_bool_default_on(
+        &ON, "SUSPECT_POOL_TILE_PLACES", "alias pool tiles keep their place across holes and repeated pages",
+    )
+}
+
 fn common_bytes(spans: &[&[Span]]) -> Vec<Vec<u64>> {
     let n = spans.len();
     let mut on_page: HashMap<[usize; 2], Vec<(usize, usize, usize)>> = HashMap::new();
@@ -1252,6 +1580,7 @@ fn common_bytes(spans: &[&[Span]]) -> Vec<Vec<u64>> {
     common
 }
 
+/// `pages_of` and `covered` are by tile of each member ([`pages_by_tile`]).
 struct Tiles<'a> {
     whole: &'a [bool],
     pages_of: &'a [Vec<[usize; 2]>],
@@ -1381,10 +1710,12 @@ fn kind(desc: &D3D12_RESOURCE_DESC) -> usize {
 }
 
 /// The layout of reservation `range`, the pool's `placement`th, for
-/// `members` (module comment). `already_kept`: the bytes this placement's
-/// other layouts keep out for Beer RR.
+/// `members` (module comment). It takes the heaps of one of `replaced` over
+/// if they do for it. `already_kept`: the bytes this placement's other
+/// layouts keep out for Beer RR.
 fn lay_out(
-    members: &BTreeMap<usize, Vec<Member>>, range: (usize, usize), placement: u64, already_shared: u64, already_kept: u64,
+    members: &BTreeMap<usize, Vec<Member>>, replaced: &mut Vec<Replaced>, range: (usize, usize), placement: u64,
+    already_shared: u64, already_kept: u64,
 ) -> Result<Layout, Why> {
     let host = crate::host::host().ok_or(Why::NoHeap)?;
     let pages = crate::regions::pool_pages(range.0, range.1).ok_or(Why::Busy)?;
@@ -1564,8 +1895,27 @@ fn lay_out(
         allowed
     });
     let heaps_n = if one_heap { 1 } else { 3 };
+    let by_tile: Option<(Vec<_>, Vec<_>)> = tiled.then(|| {
+        let tiles_of = |o: &One| o.size.div_ceil(PAGE as u64) as usize;
+        let places: (Vec<_>, Vec<_>) = ones
+            .iter()
+            .zip(&pages_of)
+            .map(|(o, its)| pages_by_tile(its, &pages, o.address, o.address + o.bytes as usize, tiles_of(o)))
+            .unzip();
+        let moved = ones.iter().zip(&pages_of).zip(&places.0).map(|((o, its), at)| tiles_moved(its, at, tiles_of(o)));
+        let (members, tiles) = moved.filter(|&n| n != 0).fold((0, 0), |(m, t), n| (m + 1, t + n));
+        let on = tile_places();
+        if members != 0 {
+            tracing::info!(
+                placement, members, tiles, of = ones.len(), on,
+                "alias pool: textures with an address that has no page, or shows one twice, before others: by the number of the page \
+                 alone, their later tiles could be another's (SUSPECT_POOL_TILE_PLACES)"
+            );
+        }
+        if on { places } else { (pages_of.clone(), covered.clone()) }
+    });
     let (offsets, placed, baseline_held, maps) = loop {
-        let laid = if tiled {
+        let laid = if let Some((pages_of, covered)) = &by_tile {
             let whole: Vec<bool> = ones.iter().map(|o| whole_in_tiles(&o.desc, tier)).collect();
             let sized: Vec<(u64, u64)> = ones.iter().map(|o| (o.size, o.alignment)).collect();
             let budget: Vec<Vec<u32>> = match &max_overlap {
@@ -1575,7 +1925,7 @@ fn lay_out(
                     .collect(),
                 None => vec![vec![u32::MAX; ones.len()]; ones.len()],
             };
-            let rules = Tiles { whole: &whole, pages_of: &pages_of, covered: &covered, shares: &shares, budget: &budget };
+            let rules = Tiles { whole: &whole, pages_of, covered, shares: &shares, budget: &budget };
             let (offsets, maps, top) = tile_layout(&sized, &rules);
             let mut placed: Vec<(u64, u64, usize)> =
                 (0..ones.len()).filter(|&i| whole[i]).map(|i| (offsets[i], offsets[i] + ones[i].size, i)).collect();
@@ -1613,38 +1963,68 @@ fn lay_out(
     } else {
         [D3D12_HEAP_FLAG_ALLOW_ONLY_RT_DS_TEXTURES, D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES, D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS]
     };
-    let mut heaps: Vec<ID3D12Heap> = Vec::new();
-    let mut lifetimes = Vec::new();
-    let mut held = 0u64;
-    for (n, there) in placed.iter().enumerate() {
-        let top = there.iter().map(|p| p.1).max().unwrap_or(0).max(PAGE as u64).next_multiple_of(PAGE as u64);
-        let alignment = there.iter().map(|p| ones.get(p.2).map_or(PAGE as u64, |o| o.alignment)).max().unwrap_or(PAGE as u64);
-        let desc = D3D12_HEAP_DESC {
-            SizeInBytes: top.next_multiple_of(alignment),
-            Properties: D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() },
-            Alignment: alignment,
-            Flags: flags[n],
-        };
-        let made = crate::cardmem::commit::retry_d3d12_oom("alias pool heap", desc.SizeInBytes, || {
-            let mut heap: Option<ID3D12Heap> = None;
-            // SAFETY: plain creation.
-            unsafe { host.device.CreateHeap(&desc, &mut heap) }?;
-            heap.ok_or_else(|| windows::core::Error::from(windows::Win32::Foundation::E_OUTOFMEMORY))
-        });
-        let Ok(heap) = made else {
-            tracing::warn!(
-                error = ?made.err(),
-                bytes = desc.SizeInBytes,
-                "alias pool: no heap for its host copies: each gets memory of its own"
-            );
-            return Err(Why::NoHeap);
-        };
-        lifetimes.extend(HeapTag::attach(&heap, desc.SizeInBytes));
-        crate::hostmem::heap(crate::hostmem::Pool::AliasPool, &heap);
-        crate::residency::set_heap(&host.device, &heap, crate::residency::Priority::Critical);
-        crate::host::name(&heap, || format!("the alias pool {:#x}+{:#x}, heap {n}", range.0, range.1 - range.0));
-        held += desc.SizeInBytes;
-        heaps.push(heap);
+    let wanted: Vec<D3D12_HEAP_DESC> = placed
+        .iter()
+        .enumerate()
+        .map(|(n, there)| {
+            let top = there.iter().map(|p| p.1).max().unwrap_or(0).max(PAGE as u64).next_multiple_of(PAGE as u64);
+            let alignment = there.iter().map(|p| ones.get(p.2).map_or(PAGE as u64, |o| o.alignment)).max().unwrap_or(PAGE as u64);
+            D3D12_HEAP_DESC {
+                SizeInBytes: top.next_multiple_of(alignment),
+                Properties: D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() },
+                Alignment: alignment,
+                Flags: flags[n],
+            }
+        })
+        .collect();
+    // (The first placement is the start's.)
+    let changed = placement > 1;
+    let before = if changed { crate::cardmem::figures_readonly(true) } else { None };
+    // (Only a heap of every kind can be filled as one buffer.)
+    let taken = if one_heap { take_over(&host.device, replaced, &wanted) } else { None };
+    let (heaps, lifetimes, held, came) = if let Some((taken, took)) = taken {
+        (taken.heaps, taken.lifetimes, taken.heap_bytes, Came::Over(took))
+    } else {
+        // What nothing is placed in any more goes first: none of it is to be
+        // there beside the new one.
+        for layout in replaced.extract_if(.., |r| left(r) == 0) {
+            Ended { layout, left: 0 }.say();
+        }
+        let old: Vec<ID3D12Heap> = replaced.iter().flat_map(|r| r.heaps.iter().cloned()).collect();
+        // Before the first try: one that fails may have ranked them by then.
+        for r in replaced.iter_mut() {
+            r.gave_way = true;
+        }
+        let (mut heaps, mut lifetimes, mut held, mut above) = (Vec::new(), Vec::new(), 0, true);
+        for want in &wanted {
+            let desc = D3D12_HEAP_DESC { SizeInBytes: want.SizeInBytes.next_multiple_of(HEAP_STEP), ..*want };
+            let made = crate::cardmem::commit::retry_d3d12_oom("alias pool heap", desc.SizeInBytes, || {
+                crate::residency::heap_in_place_of(&host.device, &desc, &old)
+            });
+            let (heap, ranked) = match made {
+                Ok(made) => made,
+                Err(error) => {
+                    tracing::warn!(
+                        %error,
+                        bytes = desc.SizeInBytes,
+                        "alias pool: no heap for its host copies: each gets memory of its own"
+                    );
+                    return Err(Why::NoHeap);
+                }
+            };
+            lifetimes.extend(HeapTag::attach(&heap, desc.SizeInBytes));
+            crate::hostmem::heap(crate::hostmem::Pool::AliasPool, &heap);
+            if !ranked {
+                crate::residency::pool_heap(&host.device, &heap);
+            }
+            above &= ranked;
+            held += desc.SizeInBytes;
+            heaps.push(heap);
+        }
+        (heaps, lifetimes, held, if old.is_empty() { Came::New } else { Came::Beside(above) })
+    };
+    for (n, heap) in heaps.iter().enumerate() {
+        crate::host::name(heap, || format!("the alias pool {:#x}+{:#x}, heap {n}", range.0, range.1 - range.0));
     }
     COUNT[LAID_OUT].fetch_add(1, Relaxed);
     LAST[0].store(ones.len() as u64, Relaxed);
@@ -1674,7 +2054,11 @@ fn lay_out(
             desc: o.member.desc, flags: o.desc.Flags, tiles,
         }))
         .collect();
-    Ok(Layout { range, placement, heaps, places, kept, kept_bytes, heap_bytes: held, own_bytes: own, lifetimes })
+    let layout = Layout { range, placement, heaps, places, kept, kept_bytes, heap_bytes: held, own_bytes: own, lifetimes };
+    if changed {
+        say_change(&layout, wanted.iter().map(|w| w.SizeInBytes).sum(), &came, before, replaced);
+    }
+    Ok(layout)
 }
 
 /// Evaluates one deterministic placement `(order, max_overlap_fit)` for
@@ -2359,6 +2743,70 @@ mod tiled_tests {
         let rules = Tiles { whole: &[false, false], pages_of: &pages_of, covered: &covered, shares: &shares, budget: &budget };
         let (_, maps, top) = tile_layout(&sizes, &rules);
         assert_eq!((maps[0].as_deref(), maps[1].as_deref(), top), (Some(&[0][..]), Some(&[0][..]), 1));
+    }
+
+    /// Two members of one pool, the first over pages `a` and `b` with a hole
+    /// or `a` again between them, the second over `b` alone: they may meet on
+    /// the tile under `b` only.
+    #[test]
+    fn holes_and_repeated_pages_never_shift_a_shared_tile() {
+        let (a, b) = ([3, 0], [3, 1]);
+        let distinct = vec![vec![a, b], vec![b]];
+        let shares = shares_of(&distinct);
+        let sizes = [(3 * T, T), (T, T)];
+        let budget = unbounded(2);
+        for repeat in [false, true] {
+            let mut mapped = vec![(PAGE, a), (3 * PAGE, b)];
+            if repeat {
+                mapped.insert(1, (2 * PAGE, a));
+            }
+            let (pages, covered) = pages_by_tile(&distinct[0], &mapped, PAGE, 4 * PAGE, 3);
+            assert_eq!(pages, [a, [0; 2], b]);
+            assert_eq!(covered, [true, false, true]);
+            assert_eq!(tiles_moved(&distinct[0], &pages, 3), 2, "the tile between and the one under b");
+            let pages_of = [pages, vec![b]];
+            let covered = [covered, vec![true]];
+            for whole in [[false, false], [true, false]] {
+                let rules = Tiles { whole: &whole, pages_of: &pages_of, covered: &covered, shares: &shares, budget: &budget };
+                let (_, maps, top) = tile_layout(&sizes, &rules);
+                assert_eq!(top, 3);
+                assert_eq!(maps[1].as_deref(), Some(&[2][..]), "repeat {repeat}, whole {whole:?}");
+                // By the number of the page alone it lay under the first's middle.
+                let (_, maps, _) = layout(&sizes, &whole, &distinct, &shares);
+                assert_eq!(maps[1].as_deref(), Some(&[1][..]), "repeat {repeat}, whole {whole:?}");
+            }
+            // A host copy of two tiles has none under the later page.
+            assert_eq!(pages_by_tile(&distinct[0], &mapped, PAGE, 4 * PAGE, 2), (vec![a], vec![true]));
+        }
+        // A page shown whole later is not shared where its first showing is partial.
+        let mapped = [(0, a), (PAGE, a)];
+        assert_eq!(pages_by_tile(&[a], &mapped, PAGE / 2, 2 * PAGE, 2), (vec![a], vec![false]));
+        assert_eq!(pages_by_tile(&[], &mapped, 0, 2 * PAGE, 2), (vec![], vec![]));
+    }
+
+    /// Without holes and repeats the tiles are the pages in address order,
+    /// each covered as by [`covered_pages`], and none is counted as moved.
+    #[test]
+    fn pages_by_tile_are_the_pages_in_order_without_holes() {
+        for (first, count) in [(0, 1), (2, 5), (7, 3)] {
+            let mapped: Vec<(usize, [usize; 2])> = (0..16).map(|k| (k * PAGE, [1, 40 - k])).collect();
+            for (cut, short) in [(0, 0), (4096, 0), (0, 4096), (4096, 4096)] {
+                let (from, to) = (first * PAGE + cut, (first + count) * PAGE - short);
+                let distinct: Vec<[usize; 2]> = mapped[first..first + count].iter().map(|p| p.1).collect();
+                let spans: Vec<Span> = mapped[first..first + count]
+                    .iter()
+                    .map(|p| (p.1, from.max(p.0) - p.0, to.min(p.0 + PAGE) - p.0))
+                    .collect();
+                let (pages, covered) = pages_by_tile(&distinct, &mapped, from, to, count);
+                assert_eq!(covered, covered_pages(&distinct, &spans));
+                assert_eq!(pages, distinct);
+                // A host copy of fewer tiles, or of more, has none moved either.
+                for tiles in [count - 1, count, count + 2] {
+                    let (pages, _) = pages_by_tile(&distinct, &mapped, from, to, tiles);
+                    assert_eq!(tiles_moved(&distinct, &pages, tiles), 0, "{tiles} tiles");
+                }
+            }
+        }
     }
 
     #[test]

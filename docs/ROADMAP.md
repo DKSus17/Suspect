@@ -2,14 +2,16 @@
 
 [Home](../README.md)  ·  [Guides](README.md)  ·  [Releases](https://github.com/DKSus17/Suspect/releases)
 
-# Validation priorities
+# What still has to be tested
 
-The [v1.2.0 checks](../TEST_RESULTS.md#v120) cover startup, SDR output and module loading. The earlier v1.0.1 results come from one session on each of two PCs. These are open questions for further testing.
+We test on an RTX 3070 with 8 GB. These are open questions that you can help with. For 2.2.1, see also [what is not confirmed](v2.2.1/release/notes.md#not-confirmed) and the [test results](../TEST_RESULTS.md).
 
 | Area | Current evidence | What to record next |
 | --- | --- | --- |
 | **Display selection** | One SDR monitor | Check primary and secondary screens with SDR, HDR and mixed configurations. |
-| **Story mode menu** | Module loading | Open F2 in story mode, try keyboard and controller input, and verify that opting out of Rich Presence clears the integration. |
+| **Story mode menu** | Module loading | Open VISE with Insert in story mode and try it with keyboard and controller. |
+| **DLSS 5 on RTX 50** | `Untested by the team` | GPU, driver, style, strength, and how lights and faces look with it on and off. |
+| **Best picture on cards with more than 8 GB** | `Untested by the team` | GPU, resolution, real FPS and video memory in **F9**. |
 | **Texture streaming** | `Single sessions` | Repeat the same route at least three times per build. Keep the save, settings and stutter threshold fixed. |
 | **Frame generation at 3× or higher** | `Untested by the team` | GPU, driver, active multiplier, rendered FPS, displayed FPS and visible artifacts. |
 | **Linux compatibility** | `Experimental launcher, no results yet` | Distribution, NVIDIA driver, Proton build, launcher commit and the **Descriptor heap** setting. Steps from installation to gameplay, and the kernel's [`Xid` lines](TROUBLESHOOTING.md#the-graphics-device-was-lost-on-linux) after a lost graphics device. |

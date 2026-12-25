@@ -421,13 +421,16 @@ pub fn valid_root(base: &Path, dir: &Path) -> bool {
 mod tests {
     use super::*;
     fn fixture(test: impl FnOnce(&Path)) {
+        // With a count: the clock goes in steps that two tests of the same run see alike (`shared/vise.rs`).
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let dir = std::env::temp_dir().join(format!(
-            "suspect-mod-test-{}-{}",
+            "suspect-mod-test-{}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
-                .as_nanos()
+                .as_nanos(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
         fs::create_dir(&dir).unwrap();
         test(&dir);

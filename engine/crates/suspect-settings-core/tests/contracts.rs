@@ -882,9 +882,12 @@ fn each_builtin_applies_detects_and_validates_on_its_target_gpu() {
     let gpus = hardware();
     let mut doc =
         UnifiedDoc::parse("[display]\nmonitor = secondary\n[overrides]\nSUSPECT_TEST = preserve\n");
+    let twelve = SystemCaps { vram_mib: 12288, ..gpus[1] };
+    let best = [gpus[2], twelve, gpus[1], gpus[0]].map(|gpu| (builtin_preset("best_picture").for_card(u64::from(gpu.vram_mib)), gpu));
     for (preset, gpu) in BUILTIN_PRESETS
         .iter()
         .zip([gpus[1], gpus[1], gpus[2], gpus[2], gpus[0]])
+        .chain(best)
     {
         // Reuse the same document to exercise clearing prior preset-owned fields.
         apply_preset(&mut doc, preset);
@@ -902,7 +905,9 @@ fn each_builtin_applies_detects_and_validates_on_its_target_gpu() {
             preset.name,
             pipeline.format_boot_receipt()
         );
-        assert_eq!(pipeline.fg_multiplier, FgMultiplier::X2);
+        // Of them all only Best picture on 8 GB leaves the memory of the generated frames to the picture.
+        let whole_picture = preset.name == "best_picture" && gpu.vram_mib == 8192;
+        assert_eq!(pipeline.fg_multiplier, if whole_picture { FgMultiplier::Off } else { FgMultiplier::X2 }, "{}", preset.name);
         assert_eq!(
             doc.get("display", "monitor"),
             Some(&UnifiedValue::from("secondary"))
@@ -1062,6 +1067,52 @@ fn see_through_shadows_are_never_given_the_half_resolution_ultra_level() {
     };
     assert_eq!(value("high_end_pc"), Some(UnifiedValue::from("high")));
     assert_eq!(value("ps5_pro"), Some(UnifiedValue::from("high")));
+}
+
+/// `manual_mip_bias` replaces the title's own texture bias, and above it every texture is blurrier: a preset that writes
+/// one has to be at least as sharp as a Series S.
+#[test]
+fn no_builtin_preset_blurs_the_textures_below_a_series_s() {
+    let own = include_str!("../../../packaging/runtime/bin/presets/series-s-own.txt");
+    let own: f64 = own.split_whitespace().find_map(|word| word.strip_prefix("manual_mip_bias=")).unwrap().parse().unwrap();
+    assert!(own < 0.0, "the title's own is a sharper one: {own}");
+    for preset in BUILTIN_PRESETS.iter() {
+        let mut doc = UnifiedDoc::parse("[raw_block]\nmanual_mip_bias = \"1\"\n");
+        apply_preset(&mut doc, preset);
+        let bias = doc.get("raw_block", "manual_mip_bias").map(|value| value.scalar_text().unwrap().parse::<f64>().unwrap());
+        assert!(bias.is_none_or(|bias| bias <= own), "{}: {bias:?} over the title's {own}", preset.name);
+    }
+}
+
+/// By the trace of build 1.0.2.1 that Fidelity published, the title reads none of these: a preset that counts on one of
+/// them promises something nobody sees.
+#[test]
+fn best_picture_counts_on_no_field_the_title_never_reads() {
+    let unread = [
+        "desired_fps",
+        "graphics_quality_preset",
+        "texture_quality",
+        "volumetrics_quality",
+        "water_quality",
+        "async_compute_enabled",
+        "grass_lod",
+        "ped_max_texture_quality",
+        "pom_quality",
+        "shadow_long_shadows",
+        "sharpen_intensity",
+        "ssro_sample_count",
+        "transfer_queues_enabled",
+        "water_reflection_ssr",
+        "map_msaa",
+    ];
+    for key in unread {
+        let raw = RAW_BLOCK_REGISTRY.iter().any(|raw| raw.key == key);
+        assert!(raw || REGISTRY.iter().any(|def| def.section == "graphics" && def.key == key), "{key} is no option");
+        for gigabytes in [8, 12, 16] {
+            let settings = &builtin_preset("best_picture").for_card(gigabytes * 1024).settings;
+            assert!(settings.get("raw_block", key).or(settings.get("graphics", key)).is_none(), "{gigabytes} GB: {key}");
+        }
+    }
 }
 
 #[test]
@@ -1324,6 +1375,32 @@ fn toxic_dirty_config_preset_reset_wipes_all_quality_and_raw_keeps_user_personal
         rank("raw_block", "decoration_resolution_shift", &high_doc)
             <= rank("raw_block", "decoration_resolution_shift", &ps5_doc)
     );
+}
+
+/// A higher size leaves out more small objects, so 4 in the best preset took away what the title draws.
+#[test]
+fn no_preset_leaves_out_more_small_objects_than_the_title() {
+    let small = ("raw_block", "small_cull_threshold");
+    assert!(RAW_BLOCK_REGISTRY.iter().any(|raw| raw.key == small.1));
+    for preset in BUILTIN_PRESETS.iter() {
+        let mut doc = UnifiedDoc::parse("[raw_block]\nsmall_cull_threshold = \"4\"\n");
+        assert!(doc.get(small.0, small.1).is_some());
+        apply_preset(&mut doc, preset);
+        assert_eq!(doc.get(small.0, small.1), None, "{} gives the field back to the title", preset.name);
+    }
+    for mode in PICTURE_MODES {
+        assert!(!mode.sets.iter().any(|&(section, key, _)| (section, key) == small), "{}", mode.key);
+    }
+
+    // A file the High-end preset of 2.1.0 left: the 4 is taken for the player's own until the preset is chosen again.
+    let high = BUILTIN_PRESETS.iter().find(|preset| preset.name == "high_end_pc").unwrap();
+    let mut doc = UnifiedDoc::new();
+    apply_preset(&mut doc, high);
+    doc.set(small.0, small.1, "4");
+    assert_eq!(detect_active_preset(&doc, &BUILTIN_PRESETS[..]), "Custom");
+    apply_preset(&mut doc, high);
+    assert_eq!(doc.get(small.0, small.1), None);
+    assert_eq!(detect_active_preset(&doc, &BUILTIN_PRESETS[..]), "high_end_pc");
 }
 
 #[test]

@@ -106,7 +106,7 @@ pub(crate) fn kept() -> [u64; 4] {
 }
 
 /// The shared container for `bytes`.
-fn shader(stage: &'static str, bytes: &[u8]) -> Arc<Shader> {
+pub(crate) fn shader(stage: &'static str, bytes: &[u8]) -> Arc<Shader> {
     shader_hashed(&SHADERS, stage, bytes, blake3::hash(bytes), || catalog::ContainerBytes::Owned(bytes.into()))
 }
 
@@ -420,6 +420,7 @@ impl Translated {
     pub(crate) fn dxil_bytes(&self, shader: &Shader) -> Option<Arc<[u8]>> {
         self.dxil.lease_with(|| {
             let mut fresh = self.dxil.recipe?.compile(&shader.container).ok()?;
+            crate::rr_direct::take_word(&shader.hash, &mut fresh.user_data);
             let bytes = std::mem::take(&mut fresh.dxil);
             // A clean rebuild can legitimately produce a different DXIL
             // digest. Keep the published binding recipe only when it still
@@ -546,13 +547,9 @@ impl Shader {
                 let mut done = if active && save.is_none() && let Some(t) = self.direct_replacement() {
                     Ok(t)
                 } else if active {
-                    suspect_shader::emit::with_cs_bank0(suspect_shader::emit::CsBank0::default(), || {
-                        suspect_shader::emit::with_uldc_cs_s3_only(false, || suspect_shader::emit::with_uldc_cs_s2_only(false, || {
-                            suspect_shader::emit::with_flat_table_uldc(false, || suspect_shader::emit::with_promo_cbv_uldc(false, || suspect_shader::emit::with_cs_single_root(false, || translate_with_overrides(&self.container, false))))
-                        }))
-                    })
+                    translate_for_replacement(&self.container, &self.hash)
                 } else {
-                    translate(&self.container, false)
+                    translate(self, false)
                 };
                 drop(zone);
                 // A program that does not translate, with a replacement whose interface is made
@@ -581,11 +578,17 @@ impl Shader {
                         let _ = std::fs::write(dir.join(format!("{stem}.dxil")), &t.host.dxil);
                     }
                 }
+                // The engine's own program goes before a file of the folder. Refused, all is as without it.
+                if let Ok(t) = &mut done
+                    && let Some(own) = self.built_in_replacement()
+                {
+                    *t = own;
+                }
                 // Our own code for the program in place of the translation's, its bindings the
                 // translation's (`shader_replace`); after the save, which keeps the translator's
                 // output.
                 match &mut done {
-                    Ok(t) if t.replaced => {} // Already validated and installed from the sidecars.
+                    Ok(t) if t.replaced => {} // Already validated and installed: the engine's own, or from the sidecars.
                     Ok(t) => {
                         if self.stage == "pixel" && crate::tonemap::wanted() {
                             crate::tonemap::note_translation(&self.hash, &t.host.dxil);
@@ -699,6 +702,20 @@ impl Shader {
         Some(t)
     }
 
+    /// The engine's own program in place of this one's translation (`shader_replace::built_in`), where it carries one
+    /// and it fits the translation that is made for a replacement.
+    fn built_in_replacement(&self) -> Option<Translated> {
+        if !crate::shader_replace::built_in(&self.hash, self.stage) {
+            return None;
+        }
+        let mut t = translate_for_replacement(&self.container, &self.hash).ok()?;
+        let applied = crate::shader_replace::apply_built_in(&self.hash, self.stage, &mut t.host)?;
+        t.dxil.seal_replacement(applied.bytes);
+        t.replaced = true;
+        t.packed_shifts = applied.packed_shifts;
+        Some(t)
+    }
+
     /// Pure translation of the console container without `shader_replace`,
     /// used only as a fallback if D3D12 refuses a pipeline built with a
     /// replaced shader (e.g. an incompatible/stale replacement pack).
@@ -708,7 +725,7 @@ impl Shader {
                 return None;
             }
             let zone = suspect_tracy::zone!("shader translation (unreplaced fallback)", "{} {}", self.stage, self.hash);
-            let done = translate(&self.container, false);
+            let done = translate(self, false);
             drop(zone);
             match done {
                 Ok(mut t) => {
@@ -780,9 +797,9 @@ impl Shader {
             // graphics S3 when the W11 compute-bank setting is disabled.
             let run = || {
                 if drop_promo {
-                    suspect_shader::emit::with_promo_cbv_uldc(false, || translate_with_overrides(&self.container, quad))
+                    suspect_shader::emit::with_promo_cbv_uldc(false, || translate_with_overrides(self, quad))
                 } else {
-                    translate_with_overrides(&self.container, quad)
+                    translate_with_overrides(self, quad)
                 }
             };
             if drop_flat {
@@ -795,7 +812,7 @@ impl Shader {
             let flat = !drop_flat && suspect_shader::emit::flat_table_uldc_enabled();
             let promo = !drop_promo && suspect_shader::emit::promo_cbv_uldc_enabled();
             suspect_shader::emit::with_flat_table_uldc(flat, || {
-                suspect_shader::emit::with_promo_cbv_uldc(promo, || translate_with_overrides(&self.container, quad))
+                suspect_shader::emit::with_promo_cbv_uldc(promo, || translate_with_overrides(self, quad))
             })
         }
         .ok()
@@ -862,7 +879,7 @@ impl Shader {
                     return None;
                 }
                 let zone = suspect_tracy::zone!("shader translation (quad mask variant)", "{}", self.hash);
-                let done = translate(&self.container, true);
+                let done = translate(self, true);
                 drop(zone);
                 match done {
                     Ok(mut t) => {
@@ -904,7 +921,7 @@ impl Shader {
             }
             self.rr_strip()?;
             let zone = suspect_tracy::zone!("shader translation (rr strip variant)", "{}", self.hash);
-            let done = translate_for(&self.container, TranslationKind::RrStrip(rr_rt_blend()), false);
+            let done = translate_for(&self.container, &self.hash, TranslationKind::RrStrip(rr_rt_blend()), false);
             drop(zone);
             match done {
                 Ok(mut t) => {
@@ -938,7 +955,7 @@ impl Shader {
         }
         self.rr_raw_program()?;
         let zone = suspect_tracy::zone!("shader translation (rr raw variant)", "{}", self.hash);
-        let done = translate_for(&self.container, TranslationKind::RrRaw(suspect_shader::emit::RrRaw { keep }), false);
+        let done = translate_for(&self.container, &self.hash, TranslationKind::RrRaw(suspect_shader::emit::RrRaw { keep }), false);
         drop(zone);
         match done {
             Ok(mut t) => {
@@ -953,8 +970,10 @@ impl Shader {
     }
 }
 
+/// The program that a boot which prepares raw programs makes a raw sibling of: none for one that a raw frame runs as
+/// the title's.
 fn raw_program_when(preparing: bool, program: impl FnOnce() -> Option<u64>) -> Option<u64> {
-    if preparing { program() } else { None }
+    if preparing { program().filter(|&program| !crate::rrraw::state::runs_as_the_titles(program)) } else { None }
 }
 
 /// Parses runtime `SUSPECT_RR_RT_BLEND` policy (delegates to `suspect-shader`, default `RrRtBlend::Off`).
@@ -1079,17 +1098,37 @@ fn untranslated(container: &[u8], hash: &str, stage: &str) -> Option<Translated>
     Some(native_half(host, programs))
 }
 
-/// The translation of `container`, or with `quad_masked` its quad mask variant
+/// The translation of `shader`, or with `quad_masked` its quad mask variant
 /// (`suspect_shader::emit::translate_quad_masked`).
-fn translate(container: &[u8], quad_masked: bool) -> Result<Translated, String> {
-    translate_for(container, TranslationKind::of(quad_masked), false)
+fn translate(shader: &Shader, quad_masked: bool) -> Result<Translated, String> {
+    translate_for(&shader.container, &shader.hash, TranslationKind::of(quad_masked), false)
 }
 
-fn translate_with_overrides(container: &[u8], quad_masked: bool) -> Result<Translated, String> {
-    translate_for(container, TranslationKind::of(quad_masked), true)
+fn translate_with_overrides(shader: &Shader, quad_masked: bool) -> Result<Translated, String> {
+    translate_for(&shader.container, &shader.hash, TranslationKind::of(quad_masked), true)
 }
 
-fn translate_for(container: &[u8], kind: TranslationKind, overrides: bool) -> Result<Translated, String> {
+/// The same from the bytes alone, for tests that have no program at hand.
+#[cfg(test)]
+pub(crate) fn translate_container(container: &[u8], quad_masked: bool) -> Result<Translated, String> {
+    translate_for(container, "", TranslationKind::of(quad_masked), false)
+}
+
+/// The translation of `container` with the interface a replacement is written for: without the constant views of its
+/// tables at registers of their own, and without the root that compute programs share.
+pub(crate) fn translate_for_replacement(container: &[u8], hash: &str) -> Result<Translated, String> {
+    use suspect_shader::emit::{
+        CsBank0, with_cs_bank0, with_cs_single_root, with_flat_table_uldc, with_promo_cbv_uldc, with_uldc_cs_s2_only,
+        with_uldc_cs_s3_only,
+    };
+    with_cs_bank0(CsBank0::default(), || {
+        with_uldc_cs_s3_only(false, || with_uldc_cs_s2_only(false, || {
+            with_flat_table_uldc(false, || with_promo_cbv_uldc(false, || with_cs_single_root(false, || translate_for(container, hash, TranslationKind::of(false), true))))
+        }))
+    })
+}
+
+fn translate_for(container: &[u8], hash: &str, kind: TranslationKind, overrides: bool) -> Result<Translated, String> {
     use suspect_shader::{Container, FourCC};
     // The translation depends on it (a view index past a capped heap).
     crate::descriptor::host::probe_view_limit();
@@ -1106,6 +1145,7 @@ fn translate_for(container: &[u8], kind: TranslationKind, overrides: bool) -> Re
         kind.cached(container)?
     };
     let mut translated = native_half(host, programs);
+    crate::rr_direct::take_word(hash, &mut translated.host.user_data);
     translated.dxil.entry = if overrides { None } else { entry };
     translated.dxil.recipe = Some(kind);
     Ok(translated)
@@ -2061,6 +2101,17 @@ mod rr_raw_gate_tests {
         assert_eq!(parsed.get(), 1);
     }
 
+    /// Were it made, a raw frame would bind it, and the title's own dither would never run.
+    #[test]
+    fn rr_raw_a_preparing_boot_makes_no_sibling_of_the_program_left_as_the_titles() {
+        use crate::rrraw::state::{MATERIAL, PROGRAMS};
+        // The test process runs with SUSPECT_RR_RAW_DITHER unset: the title's dither.
+        for program in PROGRAMS {
+            let made = raw_program_when(true, || Some(program));
+            assert_eq!(made, (program != MATERIAL).then_some(program), "{program:016x}");
+        }
+    }
+
     #[test]
     fn rr_raw_programs_have_no_strip_variant_a_stock_frame_could_lose() {
         use suspect_shader::emit::{RrRtBlend, rr_strip};
@@ -2133,6 +2184,27 @@ pub(crate) mod shed_tests {
         assert!(cs.dxil.bytes.lock().unwrap().is_some());
         assert!(quad.dxil.bytes.lock().unwrap().is_some());
         run_dispatch();
+
+        // The mark of `crate::hairtables`, where a pipeline is really made
+        // (the other tests' pipelines are put together by hand).
+        for (hash, hair) in [("1c8165626a581de4", true), ("34992f2b65a789a5", false)] {
+            let named = Arc::new(Shader {
+                stage: "compute",
+                hash: hash.to_owned(),
+                cull: false,
+                shadow: false,
+                flicker_foliage: false,
+                flicker_transform: false,
+                container: catalog::ContainerBytes::Owned(compute_container.into()),
+                translated: OnceLock::new(),
+                unreplaced: OnceLock::new(),
+                quad: OnceLock::new(),
+                rr_strip: OnceLock::new(),
+                rr_raw: OnceLock::new(),
+            });
+            let made = host::HostPipeline::new(std::slice::from_ref(&named), None, false).expect("compute PSO");
+            assert_eq!(made.hair_resolve, hair, "{hash}");
+        }
     }
 
     fn fixture(tag: &str) -> std::path::PathBuf {

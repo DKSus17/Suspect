@@ -181,12 +181,17 @@ pub fn chosen_refresh_hz() -> Option<u32> {
     (ok && mode.dmDisplayFrequency > 1).then_some(mode.dmDisplayFrequency)
 }
 
-/// Clamps a monitor's physical pixel resolution for `display.resolution = "match_monitor"`:
-/// - Native 16:10 outputs (`2560x1600` and `1920x1200`) pass through on Series X (`!series_s`),
-///   while other 16:10 sizes (`2880x1800 -> 2560x1440`, `3840x2400 -> 3840x2160`) and `series_s`
-///   clamp to the largest inscribed standard 16:9 mode.
-/// - On `series_s`, never leaks ultrawide (`w * 9 > h * 16`): clamps to the largest inscribed
-///   standard 16:9 mode at or below `2560x1440`.
+/// The size `display.resolution = "match_monitor"` asks the title for on a monitor of `w` x `h`: one it can draw.
+///
+/// The title has five sizes of its own, all 16:9. Asked for another, it takes the largest of them that fits and leaves
+/// the picture in a corner of it, or its UI memory pool, sized for what was asked for, fails its check at `+0x247AF2D`
+/// at start. So:
+/// - `2560x1600`, `1920x1200` and a screen wider than 16:9 stay as they are on Series X (`!series_s`): those get a
+///   native output (`ultrawide.rs` of the program, whose measure of "wide" this is).
+/// - Everything else takes the largest of the title's sizes inside it: other 16:10 screens (`2880x1800` takes
+///   `2560x1440`), 3:2 and 4:3 ones, those some pixels off 16:9 (`1366x768`) and 16:9 ones the title has no size for
+///   (`5120x2880`, `2880x1620`). One smaller than all of them takes `1280x720`.
+/// - On Series S a wide screen takes one at or below `2560x1440`.
 pub fn clamp_match_monitor(w: u32, h: u32, series_s: bool) -> (u32, u32) {
     if w == 0 || h == 0 {
         return (w, h);
@@ -194,24 +199,14 @@ pub fn clamp_match_monitor(w: u32, h: u32, series_s: bool) -> (u32, u32) {
     if !series_s && matches!((w, h), (2560, 1600) | (1920, 1200)) {
         return (w, h);
     }
-    const STANDARD_16_9: [(u32, u32); 5] = [
-        (3840, 2160),
-        (2560, 1440),
-        (1920, 1080),
-        (1664, 936),
-        (1280, 720),
-    ];
-    let is_16_10 = u64::from(w) * 10 == u64::from(h) * 16;
-    let is_uw = u64::from(w) * 9 > u64::from(h) * 16;
-    if is_16_10 || (series_s && is_uw) {
-        let cap_w = if series_s && is_uw { w.min(2560) } else { w };
-        let cap_h = if series_s && is_uw { h.min(1440) } else { h };
-        if let Some(&mode) = STANDARD_16_9.iter().find(|&&(mw, mh)| mw <= cap_w && mh <= cap_h) {
-            return mode;
-        }
-        return (1280, 720);
+    const TITLE: [(u32, u32); 5] = [(3840, 2160), (2560, 1440), (1920, 1080), (1664, 936), (1280, 720)];
+    // More than 1 % over 16:9: 1366x768 is a 16:9 screen.
+    let wide = u64::from(w) * 900 > u64::from(h) * 1616;
+    if wide && !series_s && w >= 1280 && h >= 720 {
+        return (w, h);
     }
-    (w, h)
+    let (most_w, most_h) = if wide && series_s { (w.min(2560), h.min(1440)) } else { (w, h) };
+    TITLE.into_iter().find(|&(tw, th)| tw <= most_w && th <= most_h).unwrap_or((1280, 720))
 }
 
 /// The GDI device of the monitor the game shows on (`\\.\DISPLAY1`): the one asked for, else the primary.
@@ -308,5 +303,37 @@ mod tests {
         assert_eq!(clamp_match_monitor(3440, 1440, true), (2560, 1440));
         assert_eq!(clamp_match_monitor(5120, 1440, true), (2560, 1440));
         assert_eq!(clamp_match_monitor(2560, 1080, true), (1920, 1080));
+    }
+
+    /// Screens the title has no size for: they were handed over as they are, and the title does not start with some.
+    #[test]
+    fn match_monitor_never_asks_for_a_size_the_title_does_not_have() {
+        for series_s in [false, true] {
+            for ((w, h), size) in [
+                ((1366, 768), (1280, 720)),
+                ((1360, 768), (1280, 720)),
+                ((1600, 900), (1280, 720)),
+                ((1680, 945), (1664, 936)),
+                ((2048, 1152), (1920, 1080)),
+                ((2880, 1620), (2560, 1440)),
+                ((3200, 1800), (2560, 1440)),
+                ((3413, 1920), (2560, 1440)),
+                ((5120, 2880), (3840, 2160)),
+                ((5760, 3240), (3840, 2160)),
+                ((7680, 4320), (3840, 2160)),
+                ((2256, 1504), (1920, 1080)),
+                ((3000, 2000), (2560, 1440)),
+                ((1280, 1024), (1280, 720)),
+                ((1024, 768), (1280, 720)),
+                ((1080, 1920), (1280, 720)),
+                ((1280, 600), (1280, 720)),
+            ] {
+                assert_eq!(clamp_match_monitor(w, h, series_s), size, "{w}x{h}, Series S: {series_s}");
+            }
+        }
+        // Screens wider than 16:9, those of a span of monitors too, keep their own size on Series X.
+        for (w, h) in [(2560, 1080), (3840, 1080), (3840, 1600), (4096, 2160), (5120, 2160), (5760, 1080), (11520, 2160)] {
+            assert_eq!(clamp_match_monitor(w, h, false), (w, h));
+        }
     }
 }

@@ -2306,6 +2306,10 @@ pub fn build_startup_plan(doc: &UnifiedDocument, bench: bool) -> UnifiedStartupP
     if doc.get_bool("graphics", "rt_gi_ultra").unwrap_or(false) {
         push("SUSPECT_RT_GI_ULTRA", "1".to_owned());
     }
+    // For the classes of card that `presets::FULL_SHADOWS_FROM` names.
+    for (switch, _) in super::FULL_SHADOW_SWITCHES.into_iter().zip(suspect_settings_core::presets::full_shadows_asked(&doc.canonical_doc())).filter(|(_, asked)| *asked) {
+        push(switch, "1".to_owned());
+    }
     if let Some(dof) = doc.get_bool("graphics", "depth_of_field") {
         push("SUSPECT_DOF", if dof { "1" } else { "0" }.to_owned());
     }
@@ -4035,6 +4039,29 @@ frame_rate = 90
         assert_eq!(settings.get("gamma").map(String::as_str), Some("15"));
         assert_eq!(settings.get("sync_interval"), None);
         assert_eq!(game("[display]\nsync_interval = 2\n").get("sync_interval").map(String::as_str), Some("2"));
+    }
+
+    /// Each size of Best picture as the start sends it. The full ray-traced shadows go with the one constant.
+    #[test]
+    fn best_picture_starts_with_what_its_size_says_and_no_hold_lifted() {
+        use suspect_settings_core::presets::{BEST_PICTURE, BUILTIN_PRESETS, apply_preset, full_shadows_asked};
+        let best = BUILTIN_PRESETS.iter().find(|preset| preset.name == BEST_PICTURE).unwrap();
+        for (gigabytes, gi_ultra, distance) in [(8, None, "1.00"), (12, None, "1.25"), (16, Some("1"), "1.5")] {
+            let mut doc = suspect_settings_core::toml::UnifiedDoc::new();
+            apply_preset(&mut doc, best.for_card(gigabytes * 1024));
+            let sent = planned(&doc.to_toml(), false);
+            assert_eq!(menu_var(&sent, "SUSPECT_RT_GI_ULTRA").as_deref(), gi_ultra, "{gigabytes} GB");
+            let sent_distance = menu_var(&sent, "SUSPECT_LOD_SCALE_DEFAULT").and_then(|text| text.parse::<f64>().ok());
+            assert_eq!(sent_distance, distance.parse().ok(), "{gigabytes} GB");
+            for (switch, asked) in crate::settings::FULL_SHADOW_SWITCHES.into_iter().zip(full_shadows_asked(&doc)) {
+                assert_eq!(menu_var(&sent, switch).is_some(), asked, "{gigabytes} GB: {switch}");
+            }
+        }
+        // The picture mode that names the same two fields goes on as it was.
+        let mut doc = suspect_settings_core::toml::UnifiedDoc::new();
+        suspect_settings_core::presets::apply_picture_mode(&mut doc, "ps5-pro");
+        let sent = planned(&doc.to_toml(), false);
+        assert!(crate::settings::FULL_SHADOW_SWITCHES.iter().all(|switch| menu_var(&sent, switch).is_none()));
     }
 
     #[test]

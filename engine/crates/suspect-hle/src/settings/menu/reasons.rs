@@ -164,7 +164,7 @@ fn of_an_own_option(menu: &Menu, i: usize, all: &Settings) -> Option<Reason> {
         _ if key.starts_with("monitor_") && key != "monitor_key" && word("monitor") == Some("off") => told("menu.why.monitor_off"),
         "ray_tracing" if word("host_ray_tracing") == Some("off") => unused("running.why.needs_rt"),
         "fps_mode" if word(key) != Some("off") && crate::rrtitle::armed() => told("menu.why.raw_holds_reflections"),
-        "neural_rendering_scale" | "neural_rendering_route" | "neural_rendering_place" if off(SettingId::DlssNr) => unused("running.why.nr_off"),
+        "neural_rendering_scale" | "neural_rendering_route" | "neural_rendering_place" | "neural_rendering_style" if off(SettingId::DlssNr) => unused("running.why.nr_off"),
         "frame_warp_reach" if off(SettingId::FrameWarp) => unused("menu.why.frame_warp_off"),
         "game_hdr_peak" | "game_hdr_black_level" | "game_hdr_brightness" if !hdr_out() => told("menu.why.hdr_off"),
         speakers::KEY if status::left_alone() => Some(Reason { text: t("menu.why.sound_left_alone").to_owned(), cannot: true, marked: true }),

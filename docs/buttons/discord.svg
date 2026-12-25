@@ -1,8 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="208" height="60" viewBox="0 0 208 60">
-<title>Discord · Join the community</title>
-<rect x="3" y="3" width="202" height="54" rx="10" stroke="#35404e" fill="#161d25"/>
-
-<g transform="translate(16 18)" fill="#929aff"><path d="M5 5Q7 4 9 4l1 2h4l1-2q2 0 4 1 4 5 4 13l-5 2-2-2 2-1q-6 2-12 0l2 1-2 2-5-2Q1 10 5 5Z"/><g fill="#161d25"><ellipse cx="8" cy="12.5" rx="1.8" ry="2.3"/><ellipse cx="16" cy="12.5" rx="1.8" ry="2.3"/></g></g>
-<g font-family="Segoe UI, Arial, sans-serif">
-<text x="54" y="28" font-size="15" font-weight="700" fill="#f1f5f9">Discord</text>
-<text x="54" y="45" font-size="12" fill="#a8b4c3">Join the community</text></g></svg>

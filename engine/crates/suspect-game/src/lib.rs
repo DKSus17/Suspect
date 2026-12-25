@@ -3,8 +3,10 @@
 //! offsets or byte-pattern signatures).
 
 pub mod addon_records;
+pub mod cull_area;
 pub mod hooks;
 pub mod mips;
+pub mod phone_exposure;
 pub mod population;
 pub mod prompts;
 pub mod seed_pipelines;

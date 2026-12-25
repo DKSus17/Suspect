@@ -1,8 +1,8 @@
 # VIctory Suspect Launcher for Linux
 
-The launcher runs the Windows engine through Proton with umu-launcher. **Linux support is experimental.** Releases are tested on Windows only, and nobody had played 2.1.0 on Linux when it was published.
+The launcher runs the Windows engine through Proton with umu-launcher. **Linux support is experimental.** Releases are tested on Windows only, and nobody has played 2.2.1 on Linux yet.
 
-The installer builds the [Linux client](../../launcher-linux/PLATFORM.md) 2.1.0 from `launcher-linux/` on your PC. It downloads the same engine as the Windows launcher, from this project's GitHub releases, and checks its size and SHA-256. Keep the full checkout: the build also reads files of `launcher/src-tauri` and `legacy/1.x/engine`.
+The installer builds the [Linux client](../../launcher-linux/PLATFORM.md) 2.2.1 from `launcher-linux/` on your PC. It downloads the same engine as the Windows launcher, from this project's GitHub releases, and checks its size and SHA-256. Keep the full checkout: the build also reads files of `launcher/src-tauri` and `legacy/1.x/engine`.
 
 To run the engine with a Proton command of your own instead, see the [optional NVIDIA profile, SDK import and HDR guide](PROTON.md).
 
@@ -51,7 +51,7 @@ To run the engine with a Proton command of your own instead, see the [optional N
 
    1. **Versions → Download engine**, or **Add local ZIP** if you were given the engine as a ZIP.
    2. **Play → Choose game folder**: the folder with `game_scarlett_master.exe`.
-   3. Optional, for DLSS and Reflex: **NVIDIA Settings**, with NVIDIA's Streamline SDK ZIP.
+   3. DLSS and Reflex come with the engine. Only if files are missing: **NVIDIA Settings**, with NVIDIA's Streamline SDK ZIP.
    4. **PLAY**. Make this first start from the window. It downloads Microsoft's shader compiler (9.5 MB) and Steam's runtime, sets up Proton and makes the shaders behind the engine's own loading screen, so it takes much longer than the next ones.
 
    In the game, F10 opens the settings. Later you can also start with the menu entry's **Play** action or add the launcher to Steam in **Settings**.
@@ -82,7 +82,7 @@ Then delete the `Suspect` folder. Saved games, engine versions and the Proton pr
 - The game's settings: `data/suspect.toml`, which F10 writes in the game. An engine up to 2.0.0-beta uses the launcher's own pages instead.
 - Cache: `suspect-cache-2` in the data folder (`suspect-cache` for engines up to 2.0.0-beta). **Storage** shows, moves and deletes it.
 - Window: the launcher draws its window on the CPU, so the card's memory stays free for the game. To draw it on the card as before, set `WEBKIT_DISABLE_DMABUF_RENDERER=0` before you start the launcher.
-- Proton: the launcher looks in the folders of Steam (native, Flatpak and Snap) and in `/usr/share/steam`. It takes the newest GE-Proton from 11-16 on, else Proton Experimental, else `proton-cachyos-slr`, else an older GE-Proton. The 1.x client was tested with GE-Proton 11-19; nothing was tested yet with 2.1.0. To use a Proton from elsewhere, choose its folder on the Proton page (kept as `linux_proton` in `config.json`) or set `PROTONPATH`.
+- Proton: the launcher looks in the folders of Steam (native, Flatpak and Snap) and in `/usr/share/steam`. It takes the newest GE-Proton from 11-16 on, else Proton Experimental, else `proton-cachyos-slr`, else an older GE-Proton. The 1.x client was tested with GE-Proton 11-19; nothing was tested yet with 2.2.1. To use a Proton from elsewhere, choose its folder on the Proton page (kept as `linux_proton` in `config.json`) or set `PROTONPATH`.
 - Descriptor heap: GE-Proton turns `VK_EXT_descriptor_heap` off on NVIDIA's driver, and without the extension the game can lose the graphics device. With GE-Proton on NVIDIA's driver, the launcher sets `PROTON_VKD3D_DESCRIPTOR_HEAP=1`, which keeps the extension on. To decide yourself, choose On or Off on the Proton page (kept as `linux_descriptor_heap` in `config.json`).
 - Fault report: the switch on the Proton page (kept as `linux_fault_report` in `config.json`) adds `fault` to `VKD3D_CONFIG` and sets `VKD3D_DEBUG=err`, or keeps a level you set other than `none`. When the game then loses the graphics device, vkd3d-proton writes its fault report to the run's `logs/*-runtime.log.proton.log`. Turning it on prepares the shaders again on the next start, which takes minutes and several GB. With it on, the launcher also keeps the NVIDIA driver's Xid lines from the kernel log of the run, read with `journalctl -k` when the run ends, up to the process they name. The id and name of the process and the rest of the line are left out, because a process name can hold a comma and text that reads like the driver's own. The report on the Diagnostics page lists them.
 - NVIDIA shader cache: the game keeps its own in `proton/shadercache/nvidiav1` in the data folder, where one set of the game's shaders takes about 1.2 GB and an engine update adds a new set. The driver cannot index a cache file past 4 GiB. When a file there reaches that size, the launcher empties the folder before the next start, and the driver compiles the shaders once more at that start. In the shared `~/.cache/nvidia/GLCache` it was often trimmed or lost, and the loading screen then waited while the driver compiled every shader again. After you update from a launcher that used `GLCache`, two of the first three starts compile them again (about 2.5 and 2 minutes on the test PC). **Storage → NVIDIA driver cache → Delete** empties both folders. To use another folder, set `__GL_SHADER_DISK_CACHE_PATH`. The launcher never empties that folder.

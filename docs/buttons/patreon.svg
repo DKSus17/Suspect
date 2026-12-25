@@ -1,8 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="212" height="60" viewBox="0 0 212 60">
-<title>Patreon · Support the project</title>
-<rect x="3" y="3" width="206" height="54" rx="10" stroke="#35404e" fill="#161d25"/>
-
-<g transform="translate(16 18)" fill="#ff837b"><path d="M12 21 3.4 12.5C-3 5.7 6.3-1 12 6.1 17.7-1 27 5.7 20.6 12.5Z"/></g>
-<g font-family="Segoe UI, Arial, sans-serif">
-<text x="54" y="28" font-size="15" font-weight="700" fill="#f1f5f9">Patreon</text>
-<text x="54" y="45" font-size="12" fill="#a8b4c3">Support the project</text></g></svg>

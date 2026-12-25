@@ -10,7 +10,9 @@
 //! ([`present`]): the two never run in one session.
 
 mod opennr;
+mod pause;
 mod present;
+mod room;
 mod scale;
 #[cfg(test)]
 mod whole_way;
@@ -64,11 +66,12 @@ fn parse_preset(value: Option<&str>) -> u32 {
     }
 }
 
-fn parse_model(value: Option<&str>) -> i32 {
+/// The number of a style by its name, letter or number; cinematic where there is none.
+pub fn parse_model(value: Option<&str>) -> i32 {
     match value.unwrap_or_default().trim().to_ascii_lowercase().as_str() {
-        "0" | "a" => 0,
-        "1" | "b" => 1,
-        "2" | "c" => 2,
+        "0" | "a" | "standard" => 0,
+        "1" | "b" | "natural" => 1,
+        "2" | "c" | "cinematic" => 2,
         other => other.parse::<i32>().unwrap_or(2).clamp(0, 2),
     }
 }
@@ -89,6 +92,24 @@ fn parse_encode(value: Option<&str>) -> bool {
 fn encode() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| parse_encode(std::env::var("SUSPECT_DLSS_NR_ENCODE").ok().as_deref()))
+}
+
+/// Whether NVIDIA's signed model is made with everything it reads at its making (`SUSPECT_DLSS_NR_CREATE`, on by
+/// default); `0`: as up to 2.1.0, where over the upscaler's picture most of it first came at the evaluations.
+fn parse_create(value: Option<&str>) -> bool {
+    parse_encode(value)
+}
+
+fn whole_creation() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| parse_create(std::env::var("SUSPECT_DLSS_NR_CREATE").ok().as_deref()))
+}
+
+/// Whether NVIDIA's model is made anew for a look the player changes in play (`SUSPECT_DLSS_NR_REMAKE`, on by default);
+/// `0`: it only hears of the look at its frames.
+fn remakes() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| parse_encode(std::env::var("SUSPECT_DLSS_NR_REMAKE").ok().as_deref()))
 }
 
 /// Builds our passes on a thread of its own once an upscaler for a scene-linear picture is made: compiling them takes
@@ -146,8 +167,10 @@ fn build_folders(build: &str, named: bool, blackwell: bool) -> Vec<&str> {
     }
 }
 
-fn number<T: std::str::FromStr>(name: &str, default: T) -> T {
-    std::env::var(name).ok().and_then(|v| v.trim().parse().ok()).unwrap_or(default)
+/// One of the model's strengths. "nan" would be read as a number that equals nothing, not even itself: every frame
+/// would then ask for another look, and NVIDIA's model be made anew for each.
+fn parse_strength(value: Option<&str>, usual: f32) -> f32 {
+    value.and_then(|v| v.trim().parse::<f32>().ok()).filter(|v| !v.is_nan()).unwrap_or(usual).clamp(0.0, 1.0)
 }
 
 /// The model's intensity, structure, tone and skin where nothing says any. A start whose settings file turns DLSS 5 on
@@ -165,11 +188,12 @@ fn settings() -> Option<&'static Settings> {
             .ok()
             .filter(|v| !v.trim().is_empty())
             .or_else(|| std::env::var("SUSPECT_DLSS_NR_NETWORK").ok());
+        let strength = |name: &str, usual| parse_strength(std::env::var(name).ok().as_deref(), usual);
         let s = Settings {
-            intensity: number("SUSPECT_DLSS_NR_INTENSITY", STRENGTHS[0]).clamp(0.0, 1.0),
-            structure: number("SUSPECT_DLSS_NR_STRUCTURE", STRENGTHS[1]).clamp(0.0, 1.0),
-            tone: number("SUSPECT_DLSS_NR_TONE", STRENGTHS[2]).clamp(0.0, 1.0),
-            skin: number("SUSPECT_DLSS_NR_SKIN", STRENGTHS[3]).clamp(0.0, 1.0),
+            intensity: strength("SUSPECT_DLSS_NR_INTENSITY", STRENGTHS[0]),
+            structure: strength("SUSPECT_DLSS_NR_STRUCTURE", STRENGTHS[1]),
+            tone: strength("SUSPECT_DLSS_NR_TONE", STRENGTHS[2]),
+            skin: strength("SUSPECT_DLSS_NR_SKIN", STRENGTHS[3]),
             model: parse_model(std::env::var("SUSPECT_DLSS_NR_MODEL").ok().as_deref()),
             preset: parse_preset(preset_raw.as_deref()),
             auto_mask: parse_auto_mask(std::env::var("SUSPECT_DLSS_NR_AUTOMASK").ok().as_deref()),
@@ -295,11 +319,62 @@ pub fn ask(field: u8, value: Option<f64>) {
     slot.store(v.map_or(UNSET, f32::to_bits), Relaxed);
 }
 
+/// What [`ask`] last said of `field`; `None` where the start's value holds.
+#[doc(hidden)]
+pub fn asked(field: u8) -> Option<f32> {
+    LIVE.get(usize::from(field)).map(|slot| slot.load(Relaxed)).filter(|&bits| bits != UNSET).map(f32::from_bits)
+}
+
 fn live(field: usize, start: f32) -> f32 {
     match LIVE[field].load(Relaxed) {
         UNSET => start,
         bits => f32::from_bits(bits),
     }
+}
+
+/// The look the player set, as the model takes it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Look {
+    intensity: f32,
+    structure: f32,
+    tone: f32,
+    /// 0 without the mask: there is no skin to tell from the rest.
+    skin: f32,
+    style: u32,
+    auto_mask: bool,
+}
+
+impl Look {
+    /// The settings of the start with what was changed since ([`ask`]).
+    fn now(s: &Settings) -> Self {
+        let share = |field, start| live(field, start).clamp(0.0, 1.0);
+        let auto_mask = live(5, if s.auto_mask { 1.0 } else { 0.0 }) >= 0.5;
+        Self {
+            intensity: share(0, s.intensity),
+            structure: share(1, s.structure),
+            tone: share(2, s.tone),
+            skin: if auto_mask { share(3, s.skin) } else { 0.0 },
+            style: (live(4, s.model as f32).round() as i32).clamp(0, 2) as u32,
+            auto_mask,
+        }
+    }
+
+    fn tell(self, map: &Map, way: Making) {
+        map.set_f32(c"DLSSNR.Intensity", self.intensity);
+        map.set_f32(c"DLSSNR.LocalStructureStrength", self.structure);
+        map.set_f32(c"DLSSNR.LocalToneStrength", self.tone);
+        map.set_f32(c"DLSSNR.SkinStructureStrength", self.skin);
+        way.number(map, c"DLSSNR.Style", self.style);
+        way.number(map, c"DLSSNR.UseAutoMask", self.auto_mask.into());
+    }
+}
+
+/// The look to make a model with: the player's, once a change of it has stood for a moment. A slider on its way makes no
+/// model at each step.
+fn settled(look: Look) -> Look {
+    static SETTLED: Mutex<Option<scale::Settled<Look>>> = Mutex::new(None);
+    let mut settled = SETTLED.lock().unwrap_or_else(|e| e.into_inner());
+    settled.get_or_insert(scale::Settled::new(look)).follow(look, std::time::Instant::now())
 }
 
 pub(crate) fn on() -> bool {
@@ -349,9 +424,13 @@ pub(crate) fn standing() -> crate::running::State {
     let why = if GIVEN_UP.get().is_some() {
         "running.why.stopped"
     } else if recent(Work::Rendered) {
-        return State::On(text("menu.choice.on").to_owned());
+        return State::On(text(LOOK_THERE.lock().unwrap_or_else(|e| e.into_inner()).unwrap_or("menu.choice.on")).to_owned());
     } else if !matches!(crate::dlss::answering(), crate::dlss::DLSS | crate::dlss::DLSS_RR) {
         "running.why.only_dlss"
+    } else if room::waits() {
+        "running.why.nr_commit"
+    } else if let Some(why) = opennr::paused_text() {
+        why
     } else {
         "running.why.nr_waiting"
     };
@@ -367,26 +446,50 @@ struct Feature {
     output: [u32; 2],
     /// What made it in place of NGX, which it is run and released with and which it outlives.
     through: Option<Arc<opennr::Session>>,
+    way: Making,
+    /// The one it was made for.
+    look: Look,
+}
+
+impl Feature {
+    /// Whether the model has to be made anew for `look`. NVIDIA's own may keep the look it was made with (dcastell1's notes
+    /// on 310.9.16 in pull request 444 of larp-more-better, from an RTX 5090, say that it does). openNR reads it at every
+    /// frame: on an RTX 3070 a model made with one look and run with another answers as one made with that other.
+    fn outdated(&self, look: Look, remakes: bool) -> bool {
+        remakes && self.way != Making::OpenNr && self.look != look
+    }
 }
 
 impl Drop for Feature {
     fn drop(&mut self) {
-        let Some(ngx) = crate::dlss::ngx() else { return };
+        let ngx = crate::dlss::ngx();
         let _held = crate::dlss::lock();
-        // SAFETY: handle and params came from NGX and no in-flight list references them.
+        // SAFETY: handle and params came from the session or NGX, and no in-flight list references them.
         unsafe {
-            match &self.through {
-                Some(session) => session.release(self.handle as *mut c_void),
-                None => {
+            match (&self.through, ngx) {
+                (Some(session), _) => session.release(self.handle as *mut c_void),
+                (None, Some(ngx)) => {
                     (ngx.release)(self.handle as *mut c_void);
                 }
+                (None, None) => {}
             }
-            (ngx.destroy)(self.params as *mut Params);
+            if let Some(ngx) = ngx {
+                (ngx.destroy)(self.params as *mut Params);
+            }
         }
     }
 }
 
 static MADE: Mutex<Option<Arc<Feature>>> = Mutex::new(None);
+
+/// What the menu says of a model that goes on with another look than the player's, for it is not made anew.
+static LOOK_THERE: Mutex<Option<&'static str>> = Mutex::new(None);
+
+/// How the feature there is was made, for the log.
+fn made_as() -> Option<Making> {
+    MADE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|f| f.way)
+}
+
 static COPY: Mutex<Option<ID3D12Resource>> = Mutex::new(None);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -456,42 +559,131 @@ fn capability_block_reason(caps: Capabilities, explicit_feature: bool) -> Option
     None
 }
 
-fn make(ngx: &Ngx, s: &Settings, list: *mut c_void, output: [u32; 2], through: Option<&Arc<opennr::Session>>) -> Option<Feature> {
-    let tries = if through.is_some() {
-        vec![18]
-    } else {
-        let caps = query_capabilities(ngx);
-        if let Some(reason) = capability_block_reason(caps, s.feature.is_some()) {
-            give_up(reason);
-            return None;
-        }
-        feature_candidates(FEATURE.load(Relaxed), s.feature, caps.latewarp_available)
+/// What the log says of the model's file: the version its resource holds and whether its signature is good. A build that is
+/// not signed is no fault, players use such ones; only a report has to say which file ran.
+fn file_said(version: Option<[u16; 4]>, signed: bool) -> String {
+    let version = version.map_or_else(|| "of no known version".to_owned(), |v| format!("version {}.{}.{}.{}", v[0], v[1], v[2], v[3]));
+    format!("{version}, {}", if signed { "with a good signature" } else { "changed or not signed" })
+}
+
+/// The path and the version of the file loaded as `name`.
+fn loaded_file(name: &str) -> Option<(PathBuf, Option<[u16; 4]>)> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleFileNameW, GetModuleHandleW};
+    let name: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
+    // SAFETY: a terminated name.
+    let module = unsafe { GetModuleHandleW(name.as_ptr()) };
+    if module.is_null() {
+        return None;
+    }
+    let mut path = [0u16; 1024];
+    // SAFETY: a module's handle and a buffer of the length given.
+    let length = unsafe { GetModuleFileNameW(module, path.as_mut_ptr(), path.len() as u32) } as usize;
+    // The whole buffer: a path cut short.
+    let path = path.get(..length).filter(|p| !p.is_empty() && p.len() < 1024)?;
+    Some((std::ffi::OsString::from_wide(path).into(), crate::mfg::loaded_module_version(module)))
+}
+
+/// Once, which file the model came from. The signature is over the whole of it (hundreds of MB), so a thread of its own
+/// looks at it.
+fn say_the_file() {
+    static SAID: AtomicBool = AtomicBool::new(false);
+    if SAID.swap(true, Relaxed) {
+        return;
+    }
+    let Some((path, version)) = loaded_file(DLL_NAME) else {
+        tracing::info!("DLSS 5 neural rendering: no {DLL_NAME} is loaded by that name, so its version is not known");
+        return;
     };
-    let mut last = 0;
-    for feature in tries {
-        let mut params = std::ptr::null_mut();
-        // SAFETY: NGX parameter map allocation under NGX lock.
-        // (openNR takes a map with the core's answers in it.)
-        let result = unsafe { if through.is_some() { (ngx.capability)(&mut params) } else { (ngx.allocate)(&mut params) } };
-        if !succeeded(result) || params.is_null() {
-            give_up(format!("NGX parameter map allocation failed ({})", result_text(result)));
-            return None;
+    let say = move || {
+        let signed = crate::slfg::verify_signature(&path).is_ok();
+        tracing::info!(file = %path.display(), "DLSS 5 neural rendering: the model's file is {}", file_said(version, signed));
+    };
+    if let Err(why) = std::thread::Builder::new().name("dlss5 file".into()).spawn(say) {
+        tracing::debug!("DLSS 5 neural rendering: the model's file is not looked at: {why}");
+    }
+}
+
+/// What the model is told when it is made.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Making {
+    /// NVIDIA's signed model: its size, that it is on, that there is no interface nor mask, and the player's look.
+    Whole,
+    /// As up to 2.1.0: over the upscaler's picture the size and the preset alone, at the present the rest too.
+    AsBefore,
+    OpenNr,
+}
+
+impl Making {
+    /// The ways to make the feature, in the order they are tried: a driver that takes the old way must not lose it.
+    fn ways(opennr: bool, whole: bool) -> &'static [Making] {
+        match (opennr, whole) {
+            (true, _) => &[Making::OpenNr],
+            (false, true) => &[Making::Whole, Making::AsBefore],
+            (false, false) => &[Making::AsBefore],
         }
-        let map = Map { params, layout: ngx.layout };
+    }
+
+    /// Whether the map is one with the core's answers in it, or an empty one.
+    fn from_capabilities(self) -> bool {
+        self != Making::AsBefore
+    }
+
+    /// A whole number, of the kind this way gives them in, at the making and at each frame.
+    fn number(self, map: &Map, name: &std::ffi::CStr, value: u32) {
+        if self == Making::Whole { map.set_u32(name, value) } else { map.set_i32(name, value as i32) }
+    }
+
+    fn describe(self, map: &Map, s: &Settings, look: Look, output: [u32; 2], at_the_present: bool) {
         map.set_u32(c"CreationNodeMask", 1);
         map.set_u32(c"VisibilityNodeMask", 1);
         map.set_u32(c"Width", output[0]);
         map.set_u32(c"Height", output[1]);
         map.set_u32(c"DLSSNR.Width", output[0]);
         map.set_u32(c"DLSSNR.Height", output[1]);
-        map.set_i32(c"DLSSNR.Hint.Render.Preset", s.preset as i32);
+        self.number(map, c"DLSSNR.Hint.Render.Preset", s.preset);
         map.set_i32(c"FreeMemOnReleaseFeature", 1);
-        if through.is_some() || present::chosen() {
-            opennr::configure(&map);
+        // The names, the kinds and the values are those that VODKA v0.9.2 and Kelvaroq's engine make the signed model
+        // with on RTX 50 cards (`configure_creation` in both, GPL-3.0-or-later, after somacoder and Git-Uzair), and pull
+        // requests 444, 642, 645 and 704 of larp-more-better.
+        if self != Making::AsBefore || at_the_present {
+            opennr::configure(map);
         }
-        if present::chosen() {
-            tuned(&map, s);
+        if self == Making::Whole || at_the_present {
+            look.tell(map, self);
         }
+    }
+}
+
+/// A feature for pictures of `output`, or why there is none.
+fn make(ngx: &Ngx, s: &Settings, look: Look, list: *mut c_void, output: [u32; 2], through: Option<&Arc<opennr::Session>>) -> Result<Feature, String> {
+    let tries = if through.is_some() {
+        vec![18]
+    } else {
+        let caps = query_capabilities(ngx);
+        if let Some(reason) = capability_block_reason(caps, s.feature.is_some()) {
+            return Err(reason);
+        }
+        feature_candidates(FEATURE.load(Relaxed), s.feature, caps.latewarp_available)
+    };
+    let ways = Making::ways(through.is_some(), whole_creation());
+    let mut last = 0;
+    for (feature, &way) in tries.into_iter().flat_map(|feature| ways.iter().map(move |way| (feature, way))) {
+        let mut params = std::ptr::null_mut();
+        let mut answers = way.from_capabilities();
+        // SAFETY: NGX parameter map allocation under NGX lock.
+        let mut result = unsafe { if answers { (ngx.capability)(&mut params) } else { (ngx.allocate)(&mut params) } };
+        if through.is_none() && answers && (!succeeded(result) || params.is_null()) {
+            answers = false;
+            params = std::ptr::null_mut();
+            // SAFETY: as before.
+            result = unsafe { (ngx.allocate)(&mut params) };
+        }
+        if !succeeded(result) || params.is_null() {
+            return Err(format!("NGX parameter map allocation failed ({})", result_text(result)));
+        }
+        let map = Map { params, layout: ngx.layout };
+        way.describe(&map, s, look, output, present::chosen());
         let mut handle = std::ptr::null_mut();
         // SAFETY: open host list, valid parameter map, and out pointer under NGX lock.
         let result = unsafe {
@@ -505,21 +697,24 @@ fn make(ngx: &Ngx, s: &Settings, list: *mut c_void, output: [u32; 2], through: O
                 tracing::info!(
                     feature,
                     output = format_args!("{}x{}", output[0], output[1]),
+                    parameters = ?way,
+                    map = if answers { "the core's, with its answers" } else { "an empty one" },
                     "DLSS 5 neural rendering: feature created"
                 );
+                say_the_file();
             }
-            return Some(Feature { handle: handle as usize, params: params as usize, output, through: through.cloned() });
+            return Ok(Feature { handle: handle as usize, params: params as usize, output, through: through.cloned(), way, look });
         }
         last = result;
-        // SAFETY: parameter map from `allocate`.
+        tracing::debug!(feature, parameters = ?way, result = %result_text(result), "DLSS 5 neural rendering: feature refused");
+        // SAFETY: the parameter map made above.
         unsafe { (ngx.destroy)(params) };
     }
-    give_up(format!(
+    Err(format!(
         "NGX refused DLSS-NR feature creation (last {}); check GPU/driver support and {DLL_NAME} build ({})",
         result_text(last),
         s.build
-    ));
-    None
+    ))
 }
 
 fn copy_for(device: &ID3D12Device, desc: &D3D12_RESOURCE_DESC) -> Option<ID3D12Resource> {
@@ -595,7 +790,7 @@ pub(crate) struct Frame {
 }
 
 /// What the model reads at an evaluation, `work` being the size of the picture it is shown and of its answer.
-fn give(map: &Map, s: &Settings, frame: &Frame, [color, target]: [*mut c_void; 2], work: [u32; 2]) {
+fn give(map: &Map, s: &Settings, way: Making, frame: &Frame, [color, target]: [*mut c_void; 2], work: [u32; 2]) {
     map.set_resource(c"DLSSNR.Color", color);
     map.set_resource(c"DLSSNR.Output", target);
     map.set_resource(c"DLSSNR.MVec", frame.vectors);
@@ -619,38 +814,65 @@ fn give(map: &Map, s: &Settings, frame: &Frame, [color, target]: [*mut c_void; 2
     map.set_f32(c"DLSSNR.MVecScaleY", scale(frame.vectors_scale[1]));
     map.set_f32(c"Jitter.Offset.X", frame.jitter[0]);
     map.set_f32(c"Jitter.Offset.Y", frame.jitter[1]);
-    map.set_i32(c"DLSSNR.Reset", i32::from(frame.reset));
-    map.set_i32(c"DLSSNR.DepthInverted", i32::from(frame.depth_inverted));
-    map.set_i32(c"DLSSNR.Enabled", 1);
-    tuned(map, s);
+    way.number(map, c"DLSSNR.Reset", frame.reset.into());
+    way.number(map, c"DLSSNR.DepthInverted", frame.depth_inverted.into());
+    way.number(map, c"DLSSNR.Enabled", 1);
+    Look::now(s).tell(map, way);
 }
 
-/// The player's settings of the look, as they stand.
-fn tuned(map: &Map, s: &Settings) {
-    let auto_mask = live(5, if s.auto_mask { 1.0 } else { 0.0 }) >= 0.5;
-    map.set_f32(c"DLSSNR.Intensity", live(0, s.intensity).clamp(0.0, 1.0));
-    map.set_f32(c"DLSSNR.LocalStructureStrength", live(1, s.structure).clamp(0.0, 1.0));
-    map.set_f32(c"DLSSNR.LocalToneStrength", live(2, s.tone).clamp(0.0, 1.0));
-    map.set_f32(
-        c"DLSSNR.SkinStructureStrength",
-        if auto_mask { live(3, s.skin).clamp(0.0, 1.0) } else { 0.0 },
-    );
-    map.set_i32(c"DLSSNR.Style", (live(4, s.model as f32).round() as i32).clamp(0, 2));
-    map.set_i32(c"DLSSNR.UseAutoMask", i32::from(auto_mask));
+/// Whether NVIDIA's model has to be made for pictures of `work` and the PC has too little memory left for it now
+/// ([`room`]): then nothing is made for it, and what there is stays.
+fn waits_for_room(work: [u32; 2], through: Option<&Arc<opennr::Session>>) -> bool {
+    let made = MADE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|f| f.output == work);
+    if through.is_some() || made {
+        room::done();
+        return false;
+    }
+    room::too_small()
 }
 
-/// The model's feature for pictures of `work`, made on `list` where there is none yet, and whether it is new; `None` where
-/// it cannot be made, and then the model is off for the run.
+/// The model's feature for pictures of `work`, made on `list` where there is none yet, and whether anything was made on the
+/// list; `None` where it cannot be made, and then the model is off for the run. For another look one that runs is only
+/// replaced while the PC has room for the second, and stays where the second is refused.
 fn feature(ngx: &Ngx, s: &Settings, list: &HostList, work: [u32; 2], through: Option<&Arc<opennr::Session>>) -> Option<(Arc<Feature>, bool)> {
-    let cached = MADE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|f| f.output == work).cloned();
-    if let Some(cached) = cached {
-        return Some((cached, false));
+    static REFUSED: AtomicBool = AtomicBool::new(false);
+    let look = settled(Look::now(s));
+    let there = MADE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|f| f.output == work).cloned();
+    if let Some(there) = &there {
+        let stays = if !there.outdated(look, true) {
+            Some(None)
+        } else if !remakes() || REFUSED.load(Relaxed) {
+            Some(Some("running.nr_look_restart"))
+        } else {
+            (!room::enough()).then_some(Some("running.nr_look_memory"))
+        };
+        if let Some(says) = stays {
+            *LOOK_THERE.lock().unwrap_or_else(|e| e.into_inner()) = says;
+            return Some((there.clone(), false));
+        }
     }
     let made = {
         let _held = crate::dlss::lock();
-        list.foreign(|| make(ngx, s, list.list.as_raw(), work, through))
+        list.foreign(|| make(ngx, s, look, list.list.as_raw(), work, through))
     };
-    let made = Arc::new(made?);
+    let made = match (made, there) {
+        (Ok(made), there) => {
+            if there.is_some() {
+                tracing::info!(?look, "DLSS 5 neural rendering: the model is made anew for the look chosen");
+            }
+            Arc::new(made)
+        }
+        (Err(why), Some(there)) => {
+            REFUSED.store(true, Relaxed);
+            tracing::warn!("DLSS 5 neural rendering: the model is not made anew for another look, the one there is goes on: {why}");
+            return Some((there, true));
+        }
+        (Err(why), None) => {
+            give_up(why);
+            return None;
+        }
+    };
+    *LOOK_THERE.lock().unwrap_or_else(|e| e.into_inner()) = None;
     let old = MADE.lock().unwrap_or_else(|e| e.into_inner()).replace(made.clone());
     if let Some(old) = old {
         list.hold(Box::new(old));
@@ -665,7 +887,7 @@ fn evaluate(ngx: &Ngx, s: &Settings, list: &HostList, feature: &Feature, frame: 
     let raw = list.list.as_raw();
     let map = Map { params: feature.params as *mut Params, layout: ngx.layout };
     let _held = crate::dlss::lock();
-    give(&map, s, frame, pictures, work);
+    give(&map, s, feature.way, frame, pictures, work);
     more(&map);
     // SAFETY: open host list, live feature, and parameter map under NGX lock.
     list.foreign(|| unsafe {
@@ -728,6 +950,9 @@ pub(crate) fn record(list: &HostList, state: &mut crate::draw::State, ngx: &Ngx,
     } else {
         None
     };
+    if waits_for_room(work, through.as_ref()) {
+        return;
+    }
     // The model's own pictures and our passes, where it is shown a display's picture or works at a part of the size;
     // without them, not this frame.
     let part = if work == size && !display {
@@ -810,6 +1035,7 @@ pub(crate) fn record(list: &HostList, state: &mut crate::draw::State, ngx: &Ngx,
                 encode = encode(),
                 hdr10_output = hdr10,
                 route = if opennr::wanted() { "opennr" } else { "nvidia" },
+                creation = ?made_as(),
                 reset = frame.reset,
                 meter_reset,
                 "DLSS 5 neural rendering: first frame evaluated{}",
@@ -824,13 +1050,20 @@ pub(crate) fn record(list: &HostList, state: &mut crate::draw::State, ngx: &Ngx,
 /// Retires any cached DLSS 5 feature and scratch copy once in-flight
 /// submissions finish (called when the last upscaler context is destroyed).
 pub(crate) fn clear() {
+    let_go();
+    opennr::clear();
+    // Without an upscaler no model is waited for.
+    room::done();
+}
+
+/// The model and every picture made for it go, once nothing in flight uses them. openNR's session stays.
+fn let_go() {
     let old = MADE.lock().unwrap_or_else(|e| e.into_inner()).take();
     if let Some(old) = old {
         crate::host::retire(old);
     }
     scale::clear();
     present::clear();
-    opennr::clear();
     let copy = COPY.lock().unwrap_or_else(|e| e.into_inner()).take();
     if let Some(copy) = copy {
         crate::host::retire(copy);
@@ -841,6 +1074,9 @@ pub(crate) fn clear() {
 pub fn status() -> String {
     if settings().is_none() {
         return "Off (experimental): enable DLSS 5 Neural Rendering and restart to use.".to_owned();
+    }
+    if GIVEN_UP.get().is_none() && room::waits() {
+        return "DLSS 5 neural rendering waits: Windows has too little memory left (a larger page file gives room).".to_owned();
     }
     status_with(GIVEN_UP.get().map(String::as_str), RUNS.load(Relaxed), opennr::paused())
 }
@@ -954,9 +1190,9 @@ mod tests {
             list.CopyTextureRegion(&whole(&color), 0, 0, 0, &place(&up), None);
             list.ResourceBarrier(&[transition(&color, D3D12_RESOURCE_STATE_COPY_DEST, read)]);
             let _held = crate::dlss::lock();
-            feature = make(ngx, &s, list.as_raw(), SIZE, Some(&session));
+            feature = Some(make(ngx, &s, Look::now(&s), list.as_raw(), SIZE, Some(&session)));
         });
-        let feature = feature.unwrap_or_else(|| panic!("no feature: {}", GIVEN_UP.get().map_or("no reason", String::as_str)));
+        let feature = feature.expect("the list was recorded").unwrap_or_else(|why| panic!("no feature: {why}"));
         let map = Map { params: feature.params as *mut Params, layout: ngx.layout };
         let passes = scale::passes(device).expect("the passes");
         let small = scale::small(device, SIZE, DXGI_FORMAT_R16G16B16A16_FLOAT, true).expect("the model's pictures");
@@ -984,7 +1220,7 @@ mod tests {
                         passes.down(device, list, &color, SIZE, &small, frame.reset);
                     }
                     let _held = crate::dlss::lock();
-                    give(&map, &s, &frame, [shown.as_raw(), given.as_raw()], SIZE);
+                    give(&map, &s, Making::OpenNr, &frame, [shown.as_raw(), given.as_raw()], SIZE);
                     let result = session.evaluate(list.as_raw(), feature.handle as *const c_void, map.params);
                     assert!(succeeded(result), "evaluation {n}: {}", result_text(result));
                     if display {
@@ -1052,6 +1288,7 @@ mod tests {
         assert_eq!(parse_model(Some("c")), 2);
         assert_eq!(parse_model(Some("0")), 0);
         assert_eq!(parse_model(Some("9")), 2);
+        assert_eq!(["standard", " Natural ", "CINEMATIC", "warm", ""].map(|word| parse_model(Some(word))), [0, 1, 2, 2, 2]);
         for v in [None, Some(""), Some("1"), Some("on")] {
             assert!(parse_encode(v), "{v:?}");
         }
@@ -1072,6 +1309,146 @@ mod tests {
         assert_eq!(resolve_build(Some("FP16"), crate::mfg::Arch::Blackwell), "fp16");
         assert_eq!(resolve_build(Some(" fp8 "), crate::mfg::Arch::Ada), "fp8");
         assert_eq!(resolve_build(Some("int4"), crate::mfg::Arch::Ada), "standard");
+    }
+
+    fn described(way: Making, at_the_present: bool) -> std::collections::BTreeMap<String, crate::dlss::kept::Value> {
+        let s = Settings { intensity: 0.75, structure: 0.5, tone: 0.25, skin: 0.5, model: 1, preset: 2, auto_mask: true, build: "standard".into(), build_named: false, feature: None };
+        let mut kept = crate::dlss::kept::Kept::new();
+        way.describe(&kept.map(), &s, Look::now(&s), [2560, 1440], at_the_present);
+        std::mem::take(&mut kept.values)
+    }
+
+    #[test]
+    fn the_signed_model_is_made_with_all_it_reads_and_the_way_back_is_the_one_of_before() {
+        use crate::dlss::kept::Value::{F32, I32, Resource, U32};
+        let whole = described(Making::Whole, false);
+        let expected = [
+            ("CreationNodeMask", U32(1)),
+            ("DLSSNR.Enabled", U32(1)),
+            ("DLSSNR.Height", U32(1440)),
+            ("DLSSNR.Hint.Render.Preset", U32(2)),
+            ("DLSSNR.Intensity", F32(0.75)),
+            ("DLSSNR.LocalStructureStrength", F32(0.5)),
+            ("DLSSNR.LocalToneStrength", F32(0.25)),
+            ("DLSSNR.SkinStructureStrength", F32(0.5)),
+            ("DLSSNR.Style", U32(1)),
+            ("DLSSNR.UICorrection", U32(1)),
+            ("DLSSNR.UseAutoMask", U32(1)),
+            ("DLSSNR.Width", U32(2560)),
+            ("FreeMemOnReleaseFeature", I32(1)),
+            ("Height", U32(1440)),
+            ("VisibilityNodeMask", U32(1)),
+            ("Width", U32(2560)),
+        ];
+        for (name, value) in expected {
+            assert_eq!(whole.get(name), Some(&value), "{name}");
+        }
+        let none = ["ControlMask", "UI", "UIAlpha", "Backbuffer"].map(|name| format!("DLSSNR.{name}"));
+        assert!(none.iter().all(|name| whole.get(name) == Some(&Resource(0))));
+        let planes = whole.iter().filter(|(name, _)| name.contains("Subrect")).collect::<Vec<_>>();
+        assert!(planes.len() == 12 && planes.iter().all(|(_, value)| **value == U32(0)), "{planes:?}");
+        assert_eq!(whole.len(), expected.len() + none.len() + planes.len(), "nothing else is said: {whole:?}");
+        // The same model on the finished picture is made alike.
+        assert_eq!(whole, described(Making::Whole, true));
+
+        let before = described(Making::AsBefore, false);
+        assert_eq!(before.len(), 8, "{before:?}");
+        assert_eq!(before.get("DLSSNR.Hint.Render.Preset"), Some(&I32(2)));
+        assert!(!before.contains_key("DLSSNR.Enabled") && !before.contains_key("DLSSNR.Style"));
+        let before_at_the_present = described(Making::AsBefore, true);
+        assert_eq!(before_at_the_present.get("DLSSNR.Style"), Some(&I32(1)));
+        assert_eq!(before_at_the_present.len(), whole.len());
+
+        // openNR stays as it was: no look over the upscaler's picture, all of it at the present. It reads the look at every
+        // frame (`opennr_reads_the_look_at_every_frame`), so what it is made with makes no difference.
+        let open = described(Making::OpenNr, false);
+        assert_eq!(open.get("DLSSNR.Hint.Render.Preset"), Some(&I32(2)));
+        assert!(open.contains_key("DLSSNR.UICorrection") && !open.contains_key("DLSSNR.Style"));
+        assert_eq!(described(Making::OpenNr, true), before_at_the_present);
+    }
+
+    #[test]
+    fn a_frame_gives_the_whole_model_unsigned_numbers_and_the_others_what_they_had() {
+        use crate::dlss::kept::Value::{F32, I32, U32};
+        let s = Settings { intensity: 0.75, structure: 0.5, tone: 0.25, skin: 0.5, model: 1, preset: 2, auto_mask: true, build: "standard".into(), build_named: false, feature: None };
+        let null = std::ptr::null_mut();
+        let frame = Frame { output: null, hdr: false, depth: null, vectors: null, render: [1280, 720], upscale: [2560, 1440], vectors_scale: [2.0, 0.0], jitter: [0.25, 0.0], reset: true, depth_inverted: true };
+        let given = |way: Making| {
+            let mut kept = crate::dlss::kept::Kept::new();
+            give(&kept.map(), &s, way, &frame, [null; 2], [2560, 1440]);
+            std::mem::take(&mut kept.values)
+        };
+        let whole = given(Making::Whole);
+        for (name, value) in [("Reset", 1), ("DepthInverted", 1), ("Enabled", 1), ("Style", 1), ("UseAutoMask", 1)] {
+            let name = format!("DLSSNR.{name}");
+            assert_eq!(whole.get(&name), Some(&U32(value)), "{name}");
+            for way in [Making::AsBefore, Making::OpenNr] {
+                assert_eq!(given(way).get(&name), Some(&I32(value as i32)), "{name}, {way:?}");
+            }
+        }
+        assert_eq!(whole.get("DLSSNR.MVecScaleX"), Some(&F32(2.0)));
+        assert_eq!(whole.get("DLSSNR.MVecScaleY"), Some(&F32(1.0)), "0 is none");
+        assert_eq!(whole.get("DLSSNR.ColorSubrectWidth"), Some(&U32(2560)));
+        assert_eq!(whole.get("DLSSNR.DepthSubrectWidth"), Some(&U32(1280)));
+    }
+
+    /// One that is no number would make NVIDIA's model anew at every frame.
+    #[test]
+    fn every_strength_read_is_a_number_the_look_can_be_compared_by() {
+        for (value, strength) in [(None, 0.5), (Some(" 0.25 "), 0.25), (Some("7"), 1.0), (Some("-1"), 0.0), (Some("inf"), 1.0), (Some("much"), 0.5)] {
+            assert_eq!(parse_strength(value, 0.5), strength, "{value:?}");
+        }
+        for value in ["nan", "NaN", "-nan"] {
+            let tone = parse_strength(Some(value), 0.5);
+            assert_eq!(tone, 0.5, "{value}");
+            let look = Look { intensity: 1.0, structure: 0.5, tone, skin: 0.5, style: 2, auto_mask: true };
+            let made = Feature { handle: 0, params: 0, output: [1920, 1080], through: None, way: Making::Whole, look };
+            assert!(!made.outdated(look, true), "{value}: the same look");
+        }
+    }
+
+    #[test]
+    fn a_changed_look_outdates_nvidias_model_and_not_opennrs() {
+        let look = Look { intensity: 1.0, structure: 0.5, tone: 0.5, skin: 0.5, style: 2, auto_mask: true };
+        let made = |way| Feature { handle: 0, params: 0, output: [1920, 1080], through: None, way, look };
+        let others = [
+            Look { intensity: 0.9, ..look },
+            Look { structure: 0.6, ..look },
+            Look { tone: 0.0, ..look },
+            Look { skin: 0.4, ..look },
+            Look { style: 1, ..look },
+            Look { auto_mask: false, ..look },
+        ];
+        for way in [Making::Whole, Making::AsBefore] {
+            assert!(!made(way).outdated(look, true), "{way:?}: the same look");
+            assert!(others.iter().all(|&other| made(way).outdated(other, true)), "{way:?}");
+            assert!(others.iter().all(|&other| !made(way).outdated(other, false)), "{way:?}: SUSPECT_DLSS_NR_REMAKE=0");
+        }
+        assert!(others.iter().all(|&other| !made(Making::OpenNr).outdated(other, true)));
+    }
+
+    #[test]
+    fn the_signed_model_falls_back_to_the_way_of_before_and_opennr_has_one_way() {
+        assert_eq!(Making::ways(false, true), [Making::Whole, Making::AsBefore]);
+        assert_eq!(Making::ways(false, false), [Making::AsBefore]);
+        for whole in [true, false] {
+            assert_eq!(Making::ways(true, whole), [Making::OpenNr]);
+        }
+        assert!(Making::Whole.from_capabilities() && Making::OpenNr.from_capabilities());
+        assert!(!Making::AsBefore.from_capabilities());
+        assert!(parse_create(None) && parse_create(Some("1")) && !parse_create(Some("0")) && !parse_create(Some("off")));
+    }
+
+    #[test]
+    fn the_models_file_is_named_by_its_path_version_and_signature() {
+        assert_eq!(file_said(Some([310, 8, 0, 0]), true), "version 310.8.0.0, with a good signature");
+        assert_eq!(file_said(Some([310, 9, 16, 1]), false), "version 310.9.16.1, changed or not signed");
+        assert_eq!(file_said(None, false), "of no known version, changed or not signed");
+        // A file every process has: its version is Windows' own.
+        let (path, version) = loaded_file("kernel32.dll").expect("kernel32 is loaded");
+        assert!(path.is_absolute() && path.file_name().is_some_and(|name| name.eq_ignore_ascii_case("kernel32.dll")), "{path:?}");
+        assert!(version.is_some_and(|v| v[0] >= 6), "{version:?}");
+        assert!(loaded_file("no such file of ours.dll").is_none());
     }
 
     #[test]
@@ -1261,15 +1638,17 @@ mod tests {
     fn live_override_roundtrip_and_reset() {
         ask(0, Some(0.42));
         assert!((live(0, 0.09) - 0.42).abs() < 1e-6);
+        assert_eq!((asked(0), asked(6)), (Some(0.42), None));
         ask(0, Some(f64::NAN));
         assert!((live(0, 0.09) - 0.09).abs() < 1e-6);
         ask(0, None);
-        assert!((live(0, 0.09) - 0.09).abs() < 1e-6);
+        assert!((live(0, 0.09) - 0.09).abs() < 1e-6 && asked(0).is_none());
     }
 
     #[test]
     fn clear_releases_cached_feature_cleanly() {
-        let dummy = Arc::new(Feature { handle: 0, params: 0, output: [1920, 1080], through: None });
+        let look = Look { intensity: 1.0, structure: 0.5, tone: 0.5, skin: 0.5, style: 2, auto_mask: true };
+        let dummy = Arc::new(Feature { handle: 0, params: 0, output: [1920, 1080], through: None, way: Making::Whole, look });
         *MADE.lock().unwrap_or_else(|e| e.into_inner()) = Some(dummy);
         assert!(MADE.lock().unwrap_or_else(|e| e.into_inner()).is_some());
         clear();
@@ -1277,5 +1656,11 @@ mod tests {
         // Idempotent when already empty.
         clear();
         assert!(MADE.lock().unwrap_or_else(|e| e.into_inner()).is_none());
+        // A model that waited for room is waited for no more: another upscaler's player is not told so.
+        *room::SAYS.lock().unwrap() = Some(207);
+        assert!(room::too_small() && room::waits());
+        clear();
+        assert!(!room::waits());
+        *room::SAYS.lock().unwrap() = None;
     }
 }

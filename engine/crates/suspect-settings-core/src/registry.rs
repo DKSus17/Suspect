@@ -207,7 +207,7 @@ macro_rules! registry {
 
 registry! {
     Graphics / Standard / Both {
-        GraphicsPreset, "meta", "profile", "Graphics preset", Restart, UserPersonal, choices!("custom", "ps5_pro", "series_x", "series_s", "low_spec_8gb", "high_end_pc", "low-end", "performance", "restore"), "custom", Engine("graphics_preset");
+        GraphicsPreset, "meta", "profile", "Graphics preset", Restart, UserPersonal, choices!("custom", "ps5_pro", "series_x", "series_s", "low_spec_8gb", "high_end_pc", "best_picture", "low-end", "performance", "restore"), "custom", Engine("graphics_preset");
         Upscaler, "graphics", "upscaler", "Upscaler", FrameReset, Quality, choices!("off", "dlss", "fsr", "dittosr", "xess"), "dlss", Engine("SUSPECT_UPSCALER");
         UpscalerMode, "graphics", "upscaler_mode", "Upscaling quality", FrameReset, Quality, choices!("native", "ultra-quality", "70%", "quality", "balanced", "perf", "ultra-perf"), "quality", Engine("SUSPECT_UPSCALER_SCALE");
         DlssPreset, "graphics", "dlss_preset", "DLSS model preset", FrameReset, Quality, choices!("default", "j", "k", "l", "m"), "default", Engine("SUSPECT_DLSS_PRESET");
@@ -249,7 +249,7 @@ registry! {
         MotionBlurLimit, "graphics", "motion_blur_limit", "Motion blur limit", Live, Quality, floats(&[4.0, 8.0, 12.0, 16.0, 24.0, 32.0]), "16", block(0x570, F32);
     }
     DisplayHdr / Standard / Both {
-        Resolution, "display", "resolution", "Resolution", Restart, UserPersonal, Kind::Enum(&[c("match_monitor", -1.0), output_size("5120x2160", 5120, 2160), output_size("3840x2400", 3840, 2400), output_size("3840x2160", 3840, 2160), output_size("5120x1440", 5120, 1440), output_size("3840x1600", 3840, 1600), output_size("3440x1440", 3440, 1440), output_size("2560x1600", 2560, 1600), output_size("2560x1440", 2560, 1440), output_size("2560x1080", 2560, 1080), output_size("1920x1200", 1920, 1200), output_size("1920x1080", 1920, 1080), output_size("1680x1050", 1680, 1050), output_size("1664x936", 1664, 936), output_size("1280x800", 1280, 800), output_size("1280x720", 1280, 720)]), "match_monitor", block(0x654, BlockKind::Resolution);
+        Resolution, "display", "resolution", "Resolution", Restart, UserPersonal, Kind::Enum(&[c("match_monitor", -1.0), output_size("5120x2160", 5120, 2160), output_size("3840x2400", 3840, 2400), output_size("3840x2160", 3840, 2160), output_size("5120x1440", 5120, 1440), output_size("3840x1600", 3840, 1600), output_size("3440x1440", 3440, 1440), output_size("2560x1600", 2560, 1600), output_size("2560x1440", 2560, 1440), output_size("3840x1080", 3840, 1080), output_size("2560x1080", 2560, 1080), output_size("1920x1200", 1920, 1200), output_size("1920x1080", 1920, 1080), output_size("1680x1050", 1680, 1050), output_size("1664x936", 1664, 936), output_size("1280x800", 1280, 800), output_size("1280x720", 1280, 720)]), "match_monitor", block(0x654, BlockKind::Resolution);
         WindowMode, "display", "window_mode", "Window mode", Live, UserPersonal, choices!("borderless", "fullscreen", "windowed"), "borderless", Engine("SUSPECT_DISPLAY_MODE");
         FramePacing, "display", "frame_pacing", "Frame pacing", Restart, UserPersonal, choices!("manual", "auto_vrr"), "manual", Engine("SUSPECT_FRAME_PACING");
         FrameRate, "display", "frame_rate", "Frame rate cap", Live, UserPersonal, int(0, 1000, 1, "fps"), "0", block(0x660, U32);
@@ -299,10 +299,10 @@ registry! {
     }
     Experimental / Experimental / Both {
         DlssNr, "graphics", "dlss_nr", "DLSS 5 Neural Rendering", Restart, Quality, Kind::Bool, "off", Engine("SUSPECT_DLSS_NR");
-        DlssNrIntensity, "graphics", "dlss_nr_intensity", "DLSS 5 NR intensity", Restart, Quality, int(0, 100, 1, "%"), "100", Engine("SUSPECT_DLSS_NR_INTENSITY");
-        DlssNrStructure, "graphics", "dlss_nr_structure", "DLSS 5 NR structure", Restart, Quality, int(0, 100, 1, "%"), "50", Engine("SUSPECT_DLSS_NR_STRUCTURE");
-        DlssNrTone, "graphics", "dlss_nr_tone", "DLSS 5 NR tone", Restart, Quality, int(0, 100, 1, "%"), "50", Engine("SUSPECT_DLSS_NR_TONE");
-        DlssNrSkin, "graphics", "dlss_nr_skin", "DLSS 5 NR skin", Restart, Quality, int(0, 100, 1, "%"), "50", Engine("SUSPECT_DLSS_NR_SKIN");
+        DlssNrIntensity, "graphics", "dlss_nr_intensity", "DLSS 5 NR intensity", Live, Quality, int(0, 100, 1, "%"), "100", Engine("SUSPECT_DLSS_NR_INTENSITY");
+        DlssNrStructure, "graphics", "dlss_nr_structure", "DLSS 5 NR structure", Live, Quality, int(0, 100, 1, "%"), "50", Engine("SUSPECT_DLSS_NR_STRUCTURE");
+        DlssNrTone, "graphics", "dlss_nr_tone", "DLSS 5 NR tone", Live, Quality, int(0, 100, 1, "%"), "50", Engine("SUSPECT_DLSS_NR_TONE");
+        DlssNrSkin, "graphics", "dlss_nr_skin", "DLSS 5 NR skin", Live, Quality, int(0, 100, 1, "%"), "50", Engine("SUSPECT_DLSS_NR_SKIN");
         DlssNrBuild, "graphics", "dlss_nr_build", "DLSS 5 model build", Restart, Quality, choices!("auto", "fp8", "fp16"), "auto", Engine("SUSPECT_DLSS_NR_BUILD");
         RtGiUltra, "graphics", "rt_gi_ultra", "Ultra ray-traced GI", Restart, Quality, Kind::Bool, "off", Engine("SUSPECT_RT_GI_ULTRA");
         RrRaw, "graphics", "rr_raw", "Beer RR (Raw Reflections)", Restart, Quality, Kind::Bool, "off", Engine("SUSPECT_RR_RAW");

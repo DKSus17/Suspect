@@ -7,13 +7,14 @@
 use suspect_hle::settings;
 
 /// Fixed menu choices. Match monitor also supports custom wide dimensions.
-const NATIVE: [(u32, u32); 10] = [
+const NATIVE: [(u32, u32); 11] = [
     (5120, 2160),
     (3840, 2400),
     (5120, 1440),
     (3840, 1600),
     (3440, 1440),
     (2560, 1600),
+    (3840, 1080),
     (2560, 1080),
     (1920, 1200),
     (1680, 1050),

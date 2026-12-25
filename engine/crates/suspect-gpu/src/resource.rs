@@ -3986,6 +3986,9 @@ impl Drop for Resource {
         }
         crate::texture::forget(std::ptr::from_ref::<Resource>(self) as usize);
         crate::descriptor::forget(std::ptr::from_ref::<Resource>(self) as usize);
+        // After its views: one still read there is not named again. (A
+        // buffer too: its views look the same there.)
+        crate::hairtables::forget(std::ptr::from_ref::<Resource>(self) as usize);
         let made = self.host.take_made();
         if self.host.census_placed
             && let Some((host, twin)) = made.as_ref()

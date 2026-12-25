@@ -214,6 +214,13 @@ pub(crate) fn meets_window(at: u64, len: u64) -> bool {
     size != 0 && at < base + size && base < at.saturating_add(len.max(1))
 }
 
+/// The arena is `[base, base + len)` for a test, which hands nothing out of it.
+#[cfg(test)]
+pub(crate) fn arena_for_test(base: usize, len: usize) {
+    ARENA[0].store(base, Relaxed);
+    ARENA[1].store(len, Relaxed);
+}
+
 /// Whether `[at, at + len)` lies in the arena (none before [`open`]).
 pub(crate) fn in_arena(at: usize, len: usize) -> bool {
     let (base, size) = (ARENA[0].load(Relaxed), ARENA[1].load(Relaxed));
@@ -321,6 +328,12 @@ pub fn output_requested(size: Option<(u32, u32)>) {
 
 fn configured_output_size() -> Option<[u32; 2]> {
     suspect_core::NATIVE_OUTPUT.get().map(|&(w, h)| [w, h]).or_else(|| REQUESTED_OUTPUT.get().copied())
+}
+
+/// The larger of the output that was asked for at the start and the one on screen.
+pub(crate) fn largest_output_size() -> Option<[u32; 2]> {
+    let pixels = |[w, h]: &[u32; 2]| u64::from(*w) * u64::from(*h);
+    configured_output_size().into_iter().chain(crate::host::shown_client_size()).max_by_key(pixels)
 }
 
 fn fg_output_size(

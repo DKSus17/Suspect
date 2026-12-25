@@ -49,7 +49,11 @@ use std::time::{Duration, Instant};
 use crate::hostmem::Pool;
 
 pub(crate) mod commit;
+pub(crate) mod outputdetail;
+pub(crate) mod reserve;
 pub(crate) mod trim;
+
+pub use outputdetail::{stream_distance, title_term_at};
 
 /// What may be done with a pool's memory when the use nears the target
 /// (module comment), in the order it is done.
@@ -137,6 +141,16 @@ pub fn ask(budget: Option<u64>) {
     ASKED.store(budget.unwrap_or(0), Relaxed);
     if let Some(b) = budget {
         tracing::info!("card memory: budget {} MB (--card-budget); the lower of it and the system's holds", b >> 20);
+    }
+}
+
+/// The launch's own budget in bytes, by share of the card or by size, the
+/// lower of the two; 0 where neither is asked.
+pub(crate) fn asked_budget() -> u64 {
+    match (percent_cap(), ASKED.load(Relaxed)) {
+        (0, a) => a,
+        (p, 0) => p,
+        (p, a) => p.min(a),
     }
 }
 
@@ -285,11 +299,7 @@ fn look_with(force: bool) -> (std::sync::MutexGuard<'static, Look>, Option<Refre
         return (l, None);
     }
     let prev_figures = l.figures;
-    let asked = match (percent_cap(), ASKED.load(Relaxed)) {
-        (0, a) => a,
-        (p, 0) => p,
-        (p, a) => p.min(a),
-    };
+    let asked = asked_budget();
     l.figures = video_memory().map(|[system, used, shared_budget, shared_used]| Figures {
         budget: if asked == 0 { system } else { system.min(asked) },
         system,
@@ -335,11 +345,7 @@ pub(crate) fn figures_readonly(fresh: bool) -> Option<Figures> {
     if !fresh {
         return LOOK.try_lock().ok().and_then(|l| l.figures);
     }
-    let asked = match (percent_cap(), ASKED.load(Relaxed)) {
-        (0, a) => a,
-        (p, 0) => p,
-        (p, a) => p.min(a),
-    };
+    let asked = asked_budget();
     video_memory().map(|[system, used, shared_budget, shared_used]| Figures {
         budget: if asked == 0 { system } else { system.min(asked) },
         system,
@@ -1410,6 +1416,11 @@ pub(crate) fn pressure_level() -> u32 {
     PRESSURE_LEVEL.load(Relaxed)
 }
 
+#[cfg(test)]
+pub(crate) fn pressure_for_test(level: u32) {
+    PRESSURE_LEVEL.store(level, Relaxed);
+}
+
 /// Whether the active card budget is tight (`< 10 GiB`), using the cached look
 /// without triggering a DXGI query or deferred trim.
 pub(crate) fn tight_budget() -> bool {
@@ -1745,7 +1756,7 @@ pub(crate) fn line(a: &crate::hostmem::Account, kept: u64) -> String {
         c[LEDGER_DEBT],
         mb(c[LEDGER_DEBT_BYTES]),
         c[LEDGER_RELIEF],
-    ) + &trim::summary_line() + &commit::summary_line()
+    ) + &trim::summary_line() + &commit::summary_line() + &outputdetail::summary_line()
 }
 
 #[cfg(test)]

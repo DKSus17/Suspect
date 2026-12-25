@@ -431,6 +431,8 @@ pub fn run(
             unsafe { crate::hooks::ultrawide_output(&hash, image.base(), series_s, res, legacy)? };
             let _ = suspect_core::NATIVE_OUTPUT.set(res);
             println!("resolution     native SDR display mode {}x{}", res.0, res.1);
+            // SAFETY: as above.
+            unsafe { crate::loading_art::install(&hash, image.base()) };
         } else {
             crate::hooks::ui_pool_for_resolution(&hash, image.base(), series_s, res);
         }
@@ -441,6 +443,10 @@ pub fn run(
     suspect_gpu::gut_uma::arm();
     suspect_loader::report_crashes();
     suspect_loader::parachute_guard_if_asked(&hash, image.base());
+    suspect_loader::script_guard_unless_off(&hash, image.base());
+    // Map markers where they are pressed, whoever has the mouse (SUSPECT_MAP_MARK).
+    // SAFETY: the mapped title image; no title thread runs yet.
+    unsafe { suspect_hle::mapmark::install(&hash, image.base()) };
     suspect_loader::log_crashes_to(temp.with_file_name("crashes.log"));
     suspect_gpu::nr::session_mark(temp.with_file_name("opennr-in-use"));
     suspect_hle::modules::kernel::report_host_aborts();
@@ -465,7 +471,9 @@ pub fn run(
     // More parallel-for batch contexts (prevents `int3` at title+0x8F67E7, SUSPECT_JOBPOOL_SCALE=4)
     // and vehicle pool free-list cycle/OOB guards (prevents 30 s watchdog freeze, SUSPECT_VEH_FREELIST_GUARD).
     crate::jobpool::install(&hash, image.base());
+    crate::model_check::install(&hash, image.base());
     crate::poolfix::install(&hash, image.base());
+    crate::poolend::install(&hash, image.base());
     crate::poolfull::install(&hash, image.base());
     crate::vehfree::install(&hash, image.base(), image.info().size_of_image as usize);
     crate::pieces::install(&hash, image.base()).map_err(anyhow::Error::msg)?;
@@ -485,12 +493,14 @@ pub fn run(
         crate::tupdate_trace::install_push_observers(image.base(), image_size);
         suspect_hle::on_frame_present(|interval, draws| {
             crate::tupdate_trace::frame(interval, draws);
+            crate::model_check::frame();
             suspect_hle::settings::inbox::poll_present();
             suspect_gpu::qa_remote::set_inbox_seq(suspect_hle::settings::inbox::last_inbox_seq());
         });
     } else {
         suspect_hle::on_frame_present(|interval, draws| {
             suspect_loader::rea_profiler_frame(interval, draws);
+            crate::model_check::frame();
             suspect_hle::settings::inbox::poll_present();
             suspect_gpu::qa_remote::set_inbox_seq(suspect_hle::settings::inbox::last_inbox_seq());
         });
@@ -532,6 +542,8 @@ pub fn run(
     crate::hooks::rt_ultra(&hash, image.base())?;
     crate::hooks::first_person(&hash, image.base());
     crate::hooks::turn_limit(&hash, image.base());
+    crate::hooks::cull_area(&hash, image.base());
+    crate::hooks::phone_exposure(&hash, image.base());
     crate::own_features::install(&hash, image.base());
     crate::addon_records::install(&hash, image.base());
     crate::hooks::dyn_compaction(&hash, image.base());
@@ -574,6 +586,9 @@ pub fn run(
     // Null-vtable child entity guard (0xC0000005 read 0x28; SUSPECT_CHILD_GUARD=0 disables).
     // SAFETY: the mapped title image; no title thread runs yet.
     unsafe { suspect_hle::crashguard::install(&hash, image.base()) };
+    // The speed of an object that had no place the frame before (SUSPECT_FIRST_SPEED=0 leaves the title's).
+    // SAFETY: the mapped title image; no title thread runs yet.
+    unsafe { suspect_hle::first_speed::install(&hash, image.base()) };
     // 16-bit record-set overflow guard (byte-verified retail build only; SUSPECT_RECSET_GUARD=0 disables).
     {
         let size = image_size;
@@ -1824,6 +1839,23 @@ mod v070_ux_tests {
         assert_eq!(resolve_match_monitor(2560, 1600, false), (2560, 1600));
         assert_eq!(resolve_match_monitor(1920, 1200, false), (1920, 1200));
         assert_eq!(resolve_match_monitor(2880, 1800, false), (2560, 1440));
+    }
+
+    /// Whatever the monitor, a run at its size is one the title has or one this engine makes for it.
+    #[test]
+    fn match_monitor_only_gives_sizes_that_can_be_drawn() {
+        let title = [(3840, 2160), (2560, 1440), (1920, 1080), (1664, 936), (1280, 720)];
+        for w in (640..=16384).step_by(32) {
+            for h in (480..=4320).step_by(24) {
+                for series_s in [false, true] {
+                    let to = resolve_match_monitor(w, h, series_s);
+                    assert!(title.contains(&to) || (!series_s && is_native_ultrawide(to)), "{w}x{h} gives {to:?}");
+                    assert!(!series_s || to.0 <= 2560, "{w}x{h} gives {to:?} on Series S");
+                }
+            }
+        }
+        assert_eq!(resolve_match_monitor(5120, 2880, true), (2560, 1440));
+        assert_eq!(resolve_match_monitor(5120, 2880, false), (3840, 2160));
     }
 
     #[test]

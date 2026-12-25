@@ -24,16 +24,20 @@
 //!
 //! Note: D3D12 requires `SetResidencyPriority` to be called on committed
 //! resources or on the owning `ID3D12Heap` (never on placed resources).
+//!
+//! The alias pool's heap ([`pool_heap`]), which most render targets lie in, and
+//! one that takes the place of one still there ([`heap_in_place_of`]) are ranked
+//! on every card, unless SUSPECT_RESIDENCY_PRIORITY=0 says otherwise.
 
 use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{CloseHandle, E_NOINTERFACE, E_NOTIMPL, ERROR_TIMEOUT, HANDLE, WAIT_FAILED};
+use windows::Win32::Foundation::{CloseHandle, E_NOINTERFACE, E_NOTIMPL, E_OUTOFMEMORY, ERROR_TIMEOUT, HANDLE, WAIT_FAILED};
 use windows::Win32::Graphics::Direct3D12::{
-    D3D12_FENCE_FLAG_NONE, D3D12_HEAP_FLAG_CREATE_NOT_RESIDENT, D3D12_HEAP_FLAG_NONE,
+    D3D12_FENCE_FLAG_NONE, D3D12_HEAP_DESC, D3D12_HEAP_FLAG_CREATE_NOT_RESIDENT, D3D12_HEAP_FLAG_NONE,
     D3D12_HEAP_FLAGS, D3D12_RESIDENCY_FLAG_DENY_OVERBUDGET, D3D12_RESIDENCY_FLAGS, D3D12_RESIDENCY_PRIORITY,
-    D3D12_RESIDENCY_PRIORITY_HIGH, D3D12_RESIDENCY_PRIORITY_LOW, ID3D12CommandList,
+    D3D12_RESIDENCY_PRIORITY_HIGH, D3D12_RESIDENCY_PRIORITY_LOW, D3D12_RESIDENCY_PRIORITY_MINIMUM, ID3D12CommandList,
     ID3D12CommandQueue, ID3D12Device, ID3D12Device1, ID3D12Device3, ID3D12DeviceChild,
     ID3D12Fence, ID3D12Heap, ID3D12Pageable, ID3D12Resource,
 };
@@ -110,11 +114,13 @@ fn decide(mode: Mode, dedicated: u64) -> Option<bool> {
     }
 }
 
+/// What SUSPECT_RESIDENCY_PRIORITY says.
+static MODE: std::sync::LazyLock<Mode> =
+    std::sync::LazyLock::new(|| mode(std::env::var_os("SUSPECT_RESIDENCY_PRIORITY").as_deref()));
+
 #[inline]
 pub(crate) fn enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    static MODE: std::sync::LazyLock<Mode> =
-        std::sync::LazyLock::new(|| mode(std::env::var_os("SUSPECT_RESIDENCY_PRIORITY").as_deref()));
     if let Some(&on) = ON.get() {
         return on;
     }
@@ -178,6 +184,88 @@ pub(crate) fn set_heap(device: &ID3D12Device, heap: &ID3D12Heap, priority: Prior
     }
     if let Ok(pageable) = heap.cast::<ID3D12Pageable>() {
         set_pageable(device, &pageable, priority);
+    }
+}
+
+/// A heap of `desc`, as `CreateHeap` makes it.
+fn plain_heap(device: &ID3D12Device, desc: &D3D12_HEAP_DESC) -> windows::core::Result<ID3D12Heap> {
+    let mut heap: Option<ID3D12Heap> = None;
+    // SAFETY: plain creation.
+    unsafe { device.CreateHeap(desc, &mut heap) }?;
+    heap.ok_or_else(|| E_OUTOFMEMORY.into())
+}
+
+/// A heap of `desc` that takes the place of the heaps `old`, which something
+/// still holds, and whether it was ranked above them. Where the card has no
+/// room for both, Windows keeps the one made last in the PC's memory, at a
+/// twentieth of the speed, and goes on doing so for seconds after the others
+/// are gone. So those are given the lowest priority there is, and the new one
+/// is made with no memory, ranked high, and only then given its memory:
+/// Windows moves the old ones out for it. That takes no memory from under a
+/// list, as `Evict` would: what still uses an old heap finds it there, only
+/// slower.
+/// Measured on a card of 8 GB filled until both heaps, of some 800 MB each,
+/// were past its budget: a new one was slow after 27 of 27 changes as
+/// `CreateHeap` alone makes it, for five seconds and more, and after 9 of 35
+/// made so, for up to four. It is no cure, then, and only for a heap that
+/// cannot be had without the other (`crate::poolheap` takes the old one over
+/// where it can). Ranked only once it had its memory, or made resident again
+/// when the old one was gone, it was as slow as before.
+pub(crate) fn heap_in_place_of(
+    device: &ID3D12Device, desc: &D3D12_HEAP_DESC, old: &[ID3D12Heap],
+) -> windows::core::Result<(ID3D12Heap, bool)> {
+    if !old.is_empty()
+        && *MODE != Mode::Off
+        && let Ok(device1) = device.cast::<ID3D12Device1>()
+    {
+        let rank = |heap: &ID3D12Heap, priority: D3D12_RESIDENCY_PRIORITY| -> windows::core::Result<()> {
+            let objects = [Some(heap.cast::<ID3D12Pageable>()?)];
+            // SAFETY: one live heap and its priority.
+            unsafe { device1.SetResidencyPriority(1, objects.as_ptr(), &priority) }
+        };
+        let ranked = || -> windows::core::Result<ID3D12Heap> {
+            for heap in old {
+                rank(heap, D3D12_RESIDENCY_PRIORITY_MINIMUM)?;
+            }
+            let bare = D3D12_HEAP_DESC { Flags: desc.Flags | D3D12_HEAP_FLAG_CREATE_NOT_RESIDENT, ..*desc };
+            let new = plain_heap(device, &bare)?;
+            rank(&new, D3D12_RESIDENCY_PRIORITY_HIGH)?;
+            // SAFETY: a live heap of this device; it stays resident from here on.
+            unsafe { device.MakeResident(&[Some(new.cast::<ID3D12Pageable>()?)]) }?;
+            Ok(new)
+        };
+        match ranked() {
+            Ok(new) => return Ok((new, true)),
+            Err(error) => tracing::warn!(%error, "residency: a heap could not be ranked above the one it takes the place of; made as any other"),
+        }
+    }
+    Ok((plain_heap(device, desc)?, false))
+}
+
+/// `heap`, once given the lowest priority by [`heap_in_place_of`], is used
+/// again: it is ranked as the heap made there is.
+pub(crate) fn back_in_use(device: &ID3D12Device, heap: &ID3D12Heap) {
+    if *MODE != Mode::Off
+        && let Ok(pageable) = heap.cast::<ID3D12Pageable>()
+    {
+        set_pageable(device, &pageable, Priority::Critical);
+    }
+}
+
+/// Ranks `heap`, a new one of the alias pool's that takes the place of no other
+/// ([`heap_in_place_of`] ranks those itself). It holds most of what a frame is
+/// drawn into, some 500 to 800 MB, and at the rank everything has it is among
+/// the first things Windows moves to the PC's memory once the card is full: so
+/// it goes high also on the cards that [`enabled`] leaves alone, as the heap
+/// after a changed render scale does already. The textures with memory of their
+/// own stay as they are there: with everything ranked high nothing is.
+/// `SUSPECT_ALIAS_POOL_PRIORITY=0`: only where [`enabled`] says so, as before.
+pub(crate) fn pool_heap(device: &ID3D12Device, heap: &ID3D12Heap) {
+    static ON: OnceLock<bool> = OnceLock::new();
+    if crate::perf_flags::env_bool_default_on(&ON, "SUSPECT_ALIAS_POOL_PRIORITY", "the alias pool's heap ranked high on every card") {
+        back_in_use(device, heap);
+    } else {
+        set_heap(device, heap, Priority::Critical);
     }
 }
 
@@ -860,6 +948,68 @@ mod tests {
     #[test]
     fn forced_off_leaves_a_12_gib_card_to_wddm() {
         enabled_on_card(concat!(module_path!(), "::forced_off_leaves_a_12_gib_card_to_wddm"), "12288", Some("0"), false);
+    }
+
+    /// On a card of `simulated_mb`, whether the driver takes a high rank for
+    /// the alias pool's heap, and whether one is asked for a target with
+    /// memory of its own.
+    fn ranked_on_card(name: &str, simulated_mb: &str, env: [Option<&str>; 2], expected: [bool; 2]) {
+        let env = [("SUSPECT_RESIDENCY_PRIORITY", env[0]), ("SUSPECT_ALIAS_POOL_PRIORITY", env[1])];
+        crate::cardmem::isolated_gpu_test_env(name, Some(simulated_mb), &env, || {
+            let device = &crate::host::host().expect("D3D12 host").device;
+            let own = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
+            let desc = D3D12_HEAP_DESC { SizeInBytes: 65536, Properties: own, Alignment: 0, Flags: D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS };
+            let (heap, above) = super::heap_in_place_of(device, &desc, &[]).expect("CreateHeap");
+            assert!(!above, "nothing was there before it");
+            let mut target: Option<ID3D12Resource> = None;
+            // SAFETY: plain committed creation.
+            unsafe {
+                device.CreateCommittedResource(
+                    &own, D3D12_HEAP_FLAG_NONE, &crate::poolheap::buffer_desc(65536), D3D12_RESOURCE_STATE_COMMON, None, &mut target,
+                )
+            }
+            .expect("CreateCommittedResource");
+            // (The host's own heaps may be ranked by now.)
+            let start = counts();
+            super::pool_heap(device, &heap);
+            let pool = counts();
+            set_resource(device, &target.unwrap(), Priority::Critical);
+            let own = counts();
+            assert_eq!([pool[0] - start[0], own[0] - pool[0]], expected.map(u64::from), "pool, target");
+            assert_eq!(own[3], start[3], "the driver takes the rank");
+        });
+    }
+
+    #[test]
+    fn an_8_gib_card_ranks_the_pools_heap_and_not_the_other_targets() {
+        ranked_on_card(
+            concat!(module_path!(), "::an_8_gib_card_ranks_the_pools_heap_and_not_the_other_targets"),
+            "8192", [None, None], [true, false],
+        );
+    }
+
+    #[test]
+    fn the_pools_switch_gives_back_the_rank_an_8_gib_card_had() {
+        ranked_on_card(
+            concat!(module_path!(), "::the_pools_switch_gives_back_the_rank_an_8_gib_card_had"),
+            "8192", [None, Some("0")], [false, false],
+        );
+    }
+
+    #[test]
+    fn residency_priorities_off_leave_the_pools_heap_alone_too() {
+        ranked_on_card(
+            concat!(module_path!(), "::residency_priorities_off_leave_the_pools_heap_alone_too"),
+            "8192", [Some("0"), Some("1")], [false, false],
+        );
+    }
+
+    #[test]
+    fn a_12_gib_card_ranks_both_whatever_the_pools_switch_says() {
+        ranked_on_card(
+            concat!(module_path!(), "::a_12_gib_card_ranks_both_whatever_the_pools_switch_says"),
+            "12288", [None, Some("0")], [true, true],
+        );
     }
 
     #[test]

@@ -1,54 +1,55 @@
-**Windows v2.1.0** · [Setup](v2.1.0/release/README.txt) · [Changes](v2.1.0/release/notes.md) · [Español](v2.1.0/release/notas.md)
-
-## Windows and NVIDIA hardware
-
-The 2.1.0 engine targets x86-64-v3. Use 64-bit Windows, an NVIDIA GTX 16 series, RTX 20 series or newer, and about 10 GB of free cache space. You need your own game files. RTX users can import the Streamline SDK 2.14.16 ZIP in Graphics → NVIDIA settings → Advanced settings. NVIDIA Frame Generation is for RTX 40 and 50 series. FSR Frame Generation is available on other supported cards. The Windows release does not establish Linux compatibility.
-
----
-
-**1.x archive**
-
-
 ![VIctory Suspect · Player guide](media/play.svg)
 
 [Home](../README.md)  ·  [Guides](README.md)  ·  [Releases](https://github.com/DKSus17/Suspect/releases)
 
-# Graphics and display compatibility · v1.2.0
+# Graphics and display compatibility
 
-This edition targets Windows x64 PCs with an NVIDIA GPU. Use **F10** in the game to check the active settings. Features depend on the card, driver, runtime files and selected mode.
+[Español](GUIA.md#gráficos) · [Cards](#graphics-cards) · [FSR](#fsr-providers) · [Sharpening](#sharpening) · [Displays](#displays) · [Linux](#linux)
 
-| Feature | What to check |
-| --- | --- |
-| DLSS | On a compatible GeForce RTX card, import the [NVIDIA files](INSTALLATION.md#windows) after installing the engine. Check **Tools → NVIDIA Settings** for missing files. |
-| FSR | Choose FSR as the upscaler if you want to use an FSR provider. Start with **Official FSR**. |
-| Frame generation | Check the available options on your card. Use **F9** to compare rendered and displayed FPS. Leave generation off when comparing real FPS. |
-| HDR | Check the selected display and Windows HDR state before adjusting HDR in **F10**. Use SDR on a non-HDR display. |
+VIctory Suspect 2.2.1 needs 64-bit Windows 10 or 11, a CPU with AVX2 (x86-64-v3), an NVIDIA GTX 16, RTX 20 or newer, and about 10 GB free for the cache.
 
-## FSR providers
+## Graphics cards
 
-**Graphics → FSR provider** controls the FSR runtime. **Official FSR** is the default. Changing this setting leaves DLSS unchanged.
+| Card | Upscaling | Ray Reconstruction | Frame generation | DLSS 5 (experimental) |
+| --- | --- | --- | --- | --- |
+| **RTX 50** | DLSS | Yes | NVIDIA | NVIDIA's model comes with the engine |
+| **RTX 40** | DLSS | Yes | NVIDIA | Needs the openNR build, not included |
+| **RTX 20 and 30** | DLSS | Yes | FSR | Needs the openNR build, not included |
+| **GTX 16** | FSR | No | No documented mode | No |
 
-**FSR 4 INT8** is an optional, unsigned and uncertified modification from fsr4xyz. Its inclusion does not establish NVIDIA support or a performance benefit. Results on other GPUs and drivers remain unverified. Restart the game after changing the provider. To undo the change, choose **Official FSR** and restart.
-
-On an RTX card, choose **FSR** as the upscaler in **F10** after restarting if you want to test INT8. The provider selector alone leaves the current upscaler in place. Frame generation is a separate setting.
-
-## Sharpening
-
-The engine applies the optional NIS filter after upscaling. RCAS is the default for DLSS. To try NIS with DLSS or FSR, go to **F10 → Picture → DLSS sharpener**, select **NIS** and set **Upscaler sharpening** above zero. In v1.2.0 the menu may still say “DLSS only” when FSR is active. You can still select NIS. Start at 0.1 and compare fine edges while moving the camera. Set the strength to zero to disable sharpening.
+- NVIDIA's files for DLSS, Ray Reconstruction, Frame Generation, Reflex and Streamline come with the engine since 2.2.1. [What DLSS 5 needs](INSTALLATION.md#dlss-and-dlss-5).
+- We test on an RTX 3070 with 8 GB. We have no RTX 50, so we have not seen DLSS 5 run there. Multi Frame Generation at 3× or more is also untested by us.
+- openNR needs the NVIDIA driver 610.88 or newer.
+- **Beer RR** is available on RTX cards. On 8 and 10 GB cards it stays off.
+- XeSS is Intel's. Use **F10** to see which upscalers you can choose.
 
 ## Check what is active
 
-1. Review the upscaler in **F10**. If an option is unavailable, check the missing requirements in **Tools → NVIDIA Settings**.
-2. Check **Real FPS** in the window title. **F9** provides more detail, including displayed FPS. A dash means the counter could not measure that value.
-3. For comparisons, use the same save, route, resolution, upscaler, frame cap, output display and graphics settings. Let the first launch finish preparing shaders before timing a run.
+1. Open **F10 → NVIDIA and upscaling**. **Running now** shows what is really working and, if something is not, why.
+2. Check **Real FPS** in the window title. **F9** gives more detail, including displayed FPS. A dash means the counter could not measure that value.
+3. For comparisons, use the same save, route, resolution, upscaler, frame cap and settings, with frame generation off. Let the first launch finish preparing shaders before timing a run.
+
+## FSR providers
+
+**Graphics → FSR provider** in the launcher controls the FSR runtime. **Official FSR** is the default. Changing this setting leaves DLSS unchanged.
+
+**FSR 4 INT8** is an optional, unsigned and uncertified modification from fsr4xyz. It came with the 1.2.0 engine and does not come with the 2.x engines. With those, the launcher says that the optional file is missing and uses Official FSR.
+
+## Sharpening
+
+RCAS is the default. To try NIS with DLSS or FSR, set **DLSS sharpener** to **NIS** in **F10** and raise **Upscaler sharpening** above zero. Start at 0.1 and compare fine edges while moving the camera. Set it to zero to disable sharpening.
 
 ## Displays
 
-On a multi-monitor PC, check that the game window is on the intended display. A bright or washed-out image can result from an HDR mismatch. Check HDR in Windows for that display and restart the game before changing brightness controls. [Read the v1.2.0 checks](../TEST_RESULTS.md#v120).
+- **HDR** — The engine reads the HDR state and brightness of the monitor that shows the game. If the picture looks too bright or washed out, check HDR in Windows for that monitor. On a screen without HDR, use SDR.
+- **Ultrawide** — Choose your picture preset first, then **Match monitor** and **Ultrawide → Auto**, and restart the game. [Ultrawide questions](FAQ.md#my-ultrawide-hud-is-centered-or-the-output-size-is-wrong).
+- **Several monitors** — The game opens on the monitor chosen in the launcher.
+
+Software tests cover resolutions and HUD positions up to 64:9. Physical displays that wide still need testing.
 
 ## Linux
 
-The [Linux launcher](../launcher/linux/README.md) runs the same Windows engine through Proton and needs the same NVIDIA GPU as on Windows. Linux support is experimental: releases are tested on Windows only, and nobody had played 2.1.0 on Linux when it was published. The Linux launcher has no NVIDIA driver profile. Its guide lists [its limits and what is untested under Proton](../launcher/linux/README.md#limitations).
+The [Linux launcher](../launcher/linux/README.md) runs the same Windows engine through Proton and needs the same NVIDIA GPU as on Windows. Linux support is experimental: releases are tested on Windows only, and nobody had played 2.2.1 on Linux when it was published. The Linux launcher has no NVIDIA driver profile. Its guide lists [its limits and what is untested under Proton](../launcher/linux/README.md#limitations).
 
 ---
 

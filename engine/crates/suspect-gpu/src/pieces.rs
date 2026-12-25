@@ -221,6 +221,10 @@ fn kind_of(vtable: usize) -> Kind {
 struct Piece {
     /// Which making this is (a copy queued for an older one is dropped).
     id: u64,
+    /// Its first bytes are on their way up: only then may another buffer be
+    /// made over it ([`alias_source`]). It is found by object, system range
+    /// and address before that, to be released.
+    ready: bool,
     /// The slot of its buffer, its offset there and its bytes (on 256).
     slot: u32,
     offset: u64,
@@ -245,6 +249,12 @@ struct Piece {
 }
 
 impl Piece {
+    /// A copy of its bytes was queued: the first, or a fill's (`refill`), which
+    /// may come while the first is still being made and says nothing of it.
+    fn queued(&mut self, refill: Option<u64>) {
+        self.ready |= refill.is_none();
+    }
+
     fn meets(&self, a: usize, b: usize) -> bool {
         self.system < b && a < self.system + self.used.max(1)
     }
@@ -698,6 +708,13 @@ impl State {
         self.pieces.range(..=address).next_back().filter(|(a, p)| address < **a + p.len.max(UNIT))
     }
 
+    /// The piece of buffer object `object`, once its first bytes are on their
+    /// way up.
+    fn alias(&self, object: usize) -> Option<(u64, &Piece)> {
+        let &address = self.by_object.get(&object)?;
+        self.pieces.get(&address).filter(|p| p.ready).map(|p| (address, p))
+    }
+
     /// Live pieces whose system range meets `[a, b)`, by address.
     fn meeting(&self, a: usize, b: usize) -> Vec<u64> {
         let mut found = Vec::new();
@@ -1112,6 +1129,10 @@ fn make_upload(want: Want) -> Option<Made> {
 /// still lacks room (another cut may have made one meanwhile; the spare is
 /// let go after the lock).
 fn upload(len: u64) -> Option<Cut> {
+    #[cfg(test)]
+    if NO_UPLOAD_MEMORY.get() {
+        return None;
+    }
     let want = {
         let mut g = state();
         match g.get_or_insert_with(State::default).cut(len, None) {
@@ -1125,6 +1146,12 @@ fn upload(len: u64) -> Option<Cut> {
     drop(g);
     drop(spare);
     Some(cut)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// [`upload`] finds no memory on this thread.
+    static NO_UPLOAD_MEMORY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// `n` units from the first free run that has them.
@@ -1166,8 +1193,9 @@ fn said_once(once: &'static std::sync::Once, text: &'static str) {
 /// replaced by the front end). Memory in the arena gets a piece: its
 /// address, which the object's +0x38 holds from now on, its bytes as they
 /// are now on their way up. None for memory outside the arena, and
-/// (counted) when the card or the range has no room: the buffer is then
-/// served from title memory as any other.
+/// (counted) when the card or the range has no room, or no upload memory is
+/// left for its bytes: the buffer is then served from title memory as any
+/// other.
 pub fn make(object: usize, vtable: usize, system: usize, len: usize, bind: u16) -> Option<u64> {
     if RANGE[1].load(Relaxed) == 0 {
         return None;
@@ -1346,6 +1374,7 @@ pub fn make(object: usize, vtable: usize, system: usize, len: usize, bind: u16) 
             address,
             Piece {
                 id,
+                ready: len == 0,
                 slot,
                 offset,
                 len: plen,
@@ -1366,14 +1395,34 @@ pub fn make(object: usize, vtable: usize, system: usize, len: usize, bind: u16) 
         s.by_object.insert(object, address);
         (address, id)
     };
+    let went = go_up(address, id, system, len, None);
+    #[cfg(feature = "diagnostics")]
+    add(MADE_US, began.elapsed().as_micros() as u64);
+    let address = first_filled(&STATE, address, id, went)?;
     add(MADE + kind as usize, 1);
     #[cfg(feature = "diagnostics")]
     made_bind(bind, kind, vtable);
-    go_up(address, id, system, len, 0);
     add(MADE_BYTES, len as u64);
-    #[cfg(feature = "diagnostics")]
-    add(MADE_US, began.elapsed().as_micros() as u64);
     Some(address)
+}
+
+/// The address of the piece `id` just made, if its first bytes went up
+/// (`went`). A piece they did not reach holds what its buffer held before,
+/// another geometry's bytes: it is released, if it is still the one at the
+/// address (its bytes were made ready with no lock held).
+/// After Ibn_batutta's change in VODKA (322b6ac, GPL-3.0-or-later).
+fn first_filled(table: &Mutex<Option<State>>, address: u64, id: u64, went: bool) -> Option<u64> {
+    if went {
+        return Some(address);
+    }
+    add(REFUSED, 1);
+    let mut g = table.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(s) = g.as_mut()
+        && s.pieces.get(&address).is_some_and(|p| p.id == id)
+    {
+        s.release(address);
+    }
+    None
 }
 
 /// The piece made at `address` was not used after all (the title's
@@ -1418,12 +1467,14 @@ fn read_system(system: usize, into: &mut [u8], read: impl FnOnce(*const u8, &mut
     whole
 }
 
-/// `len` bytes of the system copy at `system` go up to `at` bytes into the
-/// piece `id` at `address`, queued for the next submission; dropped if the
-/// piece is gone by then.
-fn go_up(address: u64, id: u64, system: usize, len: usize, at: u64) {
+/// `len` bytes of the system copy at `system` go up to the piece `id` at
+/// `address`, queued for the next submission; dropped if the piece is gone by
+/// then. `refill`: they are a fill's, which go so many bytes into it (0 is one
+/// of the places), and not its first. Whether a copy was queued, or none is
+/// needed.
+fn go_up(address: u64, id: u64, system: usize, len: usize, refill: Option<u64>) -> bool {
     if len == 0 {
-        return;
+        return true;
     }
     let bytes = len as u64;
     wait_for_room(state(), &DRAINED, bytes);
@@ -1432,7 +1483,7 @@ fn go_up(address: u64, id: u64, system: usize, len: usize, at: u64) {
         release_room(state(), &DRAINED, bytes);
         add(NO_UPLOAD, 1);
         said_once(&SAID_UPLOAD, "pieces: no upload memory; a piece's bytes did not go up (said once; counted)");
-        return;
+        return false;
     };
     // SAFETY: the upload memory cut for these `len` bytes.
     let into = unsafe { std::slice::from_raw_parts_mut(data, len) };
@@ -1441,22 +1492,26 @@ fn go_up(address: u64, id: u64, system: usize, len: usize, at: u64) {
     }
     let mut g = state();
     let s = g.get_or_insert_with(State::default);
-    let Some(to) = s.pieces.get(&address).filter(|p| p.id == id).and_then(|p| Some((s.buffers.get(&p.slot)?.resource.clone(), p.offset)))
-    else {
+    let to = s.pieces.get_mut(&address).filter(|p| p.id == id).and_then(|p| {
+        let to = s.buffers.get(&p.slot)?.resource.clone();
+        p.queued(refill);
+        Some((to, p.offset))
+    });
+    let Some((to, offset_in)) = to else {
         release_room(g, &DRAINED, bytes);
-        return;
+        return false;
     };
-    let (to, offset_in) = to;
     s.queue_upload(crate::host::CopyUp {
         class: crate::host::CopyClass::Pieces,
         to,
         from: buffer.resource().clone(),
         offset,
-        at: offset_in + at,
+        at: offset_in + refill.unwrap_or(0),
         len: bytes,
         upload_guard: Some(buffer),
     });
     HAS_COPIES.store(true, Ordering::Release);
+    true
 }
 
 /// Waits, if upload bytes over the bound wait for a submission, until one
@@ -1583,6 +1638,7 @@ mod whole_reclaim_tests {
         let address = slot_address(slot) + offset;
         s.pieces.insert(address, Piece {
             id: address,
+            ready: true,
             slot,
             offset,
             len: u64::from(n) * UNIT,
@@ -1597,6 +1653,129 @@ mod whole_reclaim_tests {
             bound: false,
         });
         address
+    }
+
+    /// A piece of one unit as [`make`] leaves it before its bytes go up, of
+    /// buffer object `object` over `used` bytes at `system`.
+    fn first_piece(s: &mut State, object: usize, system: usize, used: usize) -> u64 {
+        let address = make_piece(s, 1);
+        let p = s.pieces.get_mut(&address).unwrap();
+        (p.ready, p.object, p.system, p.used) = (false, object, system, used);
+        for part in system / REACH..=(system + used - 1) / REACH {
+            s.by_system.entry(part).or_default().push(address);
+        }
+        s.by_object.insert(object, address);
+        address
+    }
+
+    #[test]
+    fn a_piece_is_no_source_before_its_first_bytes_and_a_fill_does_not_make_it_one() {
+        let mut s = whole_buffers(1);
+        let address = first_piece(&mut s, 7, REACH, 32);
+        assert!(s.alias(7).is_none());
+        // It is there to be released, by object and by system range.
+        assert_eq!((s.by_object.get(&7), s.meeting(REACH, REACH + 1)), (Some(&address), vec![address]));
+        let mut queued = |refill| {
+            s.pieces.get_mut(&address).unwrap().queued(refill);
+            s.alias(7).map(|(address, _)| address)
+        };
+        // A fill at the piece's start, while the first copy is being made.
+        assert_eq!(queued(Some(0)), None);
+        assert_eq!(queued(None), Some(address));
+        assert_eq!(queued(Some(16)), Some(address));
+    }
+
+    #[test]
+    fn a_piece_whose_first_bytes_did_not_go_up_is_released_and_no_other() {
+        let mut s = whole_buffers(1);
+        let address = first_piece(&mut s, 7, REACH - 1, 2);
+        let table = Mutex::new(Some(s));
+        assert_eq!(first_filled(&table, address, address, false), None);
+        {
+            let mut g = table.lock().unwrap();
+            let s = g.as_mut().unwrap();
+            assert!(s.pieces.is_empty() && s.by_object.is_empty() && s.by_system.is_empty());
+            // Its space rests as any released piece's.
+            assert_eq!((s.resting.len(), s.buffers[&0].live_units, s.buffers[&0].resting_units), (1, 0, 1));
+            // Free again, and another's by the time a late one is told of its failure.
+            let mut dropped = Vec::new();
+            s.settle_rests(u64::MAX, &mut dropped);
+            assert_eq!(first_piece(s, 8, REACH, 32), address);
+            s.pieces.get_mut(&address).unwrap().id = address + 1;
+        }
+        assert_eq!(first_filled(&table, address, address, false), None);
+        assert_eq!(first_filled(&table, address, address + 1, true), Some(address));
+        let g = table.lock().unwrap();
+        let s = g.as_ref().unwrap();
+        assert_eq!((s.by_object.get(&8), s.meeting(REACH, REACH + 32)), (Some(&address), vec![address]));
+        assert!(s.resting.is_empty());
+    }
+
+    /// The way through the module's own table, in a process of its own.
+    #[test]
+    fn bytes_that_find_no_upload_memory_leave_the_piece_unfilled_and_nothing_queued() {
+        crate::cardmem::isolated_gpu_test(
+            concat!(module_path!(), "::bytes_that_find_no_upload_memory_leave_the_piece_unfilled_and_nothing_queued"),
+            None,
+            || {
+                let from = vec![0x5Au8; 64];
+                let mut s = whole_buffers(1);
+                let address = first_piece(&mut s, 7, from.as_ptr() as usize, from.len());
+                *state() = Some(s);
+                let now = || {
+                    let g = state();
+                    let s = g.as_ref().unwrap();
+                    (s.alias(7).is_some(), s.copies.len(), s.bytes, s.reserved_bytes)
+                };
+                let go = |id, refill| go_up(address, id, from.as_ptr() as usize, from.len(), refill);
+
+                NO_UPLOAD_MEMORY.set(true);
+                assert!(!go(address, None));
+                assert_eq!(now(), (false, 0, 0, 0), "no copy, and the room asked for is given back");
+                NO_UPLOAD_MEMORY.set(false);
+                assert!(go(address, Some(0)));
+                assert_eq!(now(), (false, 1, 64, 0), "a fill alone");
+                assert!(!go(address + 1, None), "a piece made there since");
+                assert_eq!(now(), (false, 1, 64, 0));
+                assert!(go(address, None));
+                assert_eq!(now(), (true, 2, 128, 0));
+                // A fill that finds no memory leaves the piece as it was.
+                NO_UPLOAD_MEMORY.set(true);
+                assert!(!go(address, Some(16)));
+                assert_eq!(now(), (true, 2, 128, 0));
+                assert!(go_up(address, address, 0, 0, None), "no bytes, no copy needed");
+            },
+        );
+    }
+
+    /// All of [`make`], in a process of its own: what the front end is told.
+    #[test]
+    fn geometry_that_finds_no_upload_memory_gets_no_address() {
+        crate::cardmem::isolated_gpu_test(
+            concat!(module_path!(), "::geometry_that_finds_no_upload_memory_gets_no_address"),
+            None,
+            || {
+                let system = vec![0x5Au8; 64];
+                let at = system.as_ptr() as usize;
+                crate::pager::arena_for_test(at, system.len());
+                open(1 << 40, 2 * LARGE as usize);
+                let make = |object| make(object, 0, at, system.len(), 0);
+
+                let first = make(7).expect("a piece");
+                assert_eq!(alias_source(7, 64), Some(first));
+                NO_UPLOAD_MEMORY.set(true);
+                // The same object made again, and another.
+                for object in [7, 8] {
+                    assert_eq!(make(object), None);
+                    assert_eq!(alias_source(object, 64), None);
+                }
+                assert!(state().as_ref().unwrap().pieces.is_empty());
+                NO_UPLOAD_MEMORY.set(false);
+                let next = make(8).expect("a piece again");
+                assert_eq!(alias_source(8, 64), Some(next));
+                assert_eq!(state().as_ref().unwrap().copies.len(), 2, "one for each that got an address");
+            },
+        );
     }
 
     fn snapshot(s: &State) -> (usize, usize, u64) {
@@ -2021,7 +2200,7 @@ pub(crate) fn filled(system: usize, len: usize) {
         add(FILLS_NO_PIECE, 1);
     }
     for (address, id, from, n, at) in found {
-        go_up(address, id, from, n, at);
+        go_up(address, id, from, n, Some(at));
         add(FILLS, 1);
         add(FILL_BYTES, n as u64);
     }
@@ -2048,6 +2227,7 @@ mod release_pages_tests {
     fn index(s: &mut State, address: u64, system: usize, used: usize) {
         s.pieces.insert(address, Piece {
             id: address,
+            ready: true,
             slot: 0,
             offset: address,
             len: (used as u64).max(1).next_multiple_of(UNIT),
@@ -2310,19 +2490,20 @@ pub(crate) fn ours(at: usize, len: usize, kind: Ours) {
 /// The compute graph's source object `object` (`gbuf_uav_alias_slot_create_q`,
 /// replaced by the front end) asks for `size` bytes over its buffer: its
 /// piece's address, the memory the title's new buffer is made at. None
-/// (counted) for a source with no piece; a size past the piece's end is
-/// counted and the piece's address given.
+/// (counted) for a source with no piece, or one whose first bytes are not on
+/// their way up yet; a size past the piece's end is counted and the piece's
+/// address given.
 pub fn alias_source(object: usize, size: u64) -> Option<u64> {
     if RANGE[1].load(Relaxed) == 0 {
         return None;
     }
     let g = state();
     let s = g.as_ref()?;
-    let Some(&address) = s.by_object.get(&object) else {
+    let Some((address, piece)) = s.alias(object) else {
         add(ALIAS_NO_PIECE, 1);
         return None;
     };
-    if s.at(address).is_some_and(|(a, p)| address - a + size > p.len) {
+    if size > piece.len {
         add(ALIAS_PAST_END, 1);
     }
     Some(address)

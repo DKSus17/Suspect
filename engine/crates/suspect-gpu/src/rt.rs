@@ -20,7 +20,8 @@
 //!   host structure's (a pass of ours; an instance naming no host structure gets mask 0 and no
 //!   structure, and is counted). An update needs the structure it updates; without one it is
 //!   a full build, counted. Its scratch is the range of the title's scratch buffer the call
-//!   names ([`title_scratch`]);
+//!   names ([`title_scratch`]), or the layer's own where that is too small for the full build
+//!   of a bottom level that is missing ([`lend_rebuild_scratch`]);
 //! - **rehydrate**: a full build from the call's geometry descriptions (the build does not
 //!   read the dehydrated bytes; diagnostics builds count their leaves' opaque bits), with
 //!   scratch of the layer's own (the title gives a rehydrate none);
@@ -1011,9 +1012,12 @@ const C_UPDATE_UNSIZED: usize = 54;
 /// Copies in the compacting mode made as clones because the source is kept whole
 /// ([`kept_whole`]).
 const C_COMPACT_WHOLE: usize = 55;
+/// Updates of a bottom level that is not there, built in full with scratch of the layer's own
+/// ([`lend_rebuild_scratch`]).
+const C_REBUILD_SCRATCH: usize = 56;
 /// Refusals of a build by [`Refusal`], from here; then prebuilds answered 0, by [`Refusal`],
 /// from [`C_PREBUILD_ZERO`].
-const C_REFUSED: usize = 56;
+const C_REFUSED: usize = 57;
 /// Structure buffers made before streamed memory's range was reserved that meet it
 /// ([`window_opened`]; a total, not a count since the last report).
 static MET_AT_OPEN: AtomicU64 = AtomicU64::new(0);
@@ -1079,7 +1083,7 @@ fn count(hash: &str, what: usize) {
         }
     }
 }
-/// Bytes of the layer's own scratch (a rehydrate call's builds) of one call, the most.
+/// Bytes of the layer's own scratch (a rehydrate call's builds, or [`lend_rebuild_scratch`]'s) of one call, the most.
 static SCRATCH_MOST: AtomicU64 = AtomicU64::new(0);
 
 /// Why a structure gets no host structure. Those [`header`] and [`describe`] find (a format, a
@@ -5764,6 +5768,7 @@ fn record_jobs(
     // at its exact Phase C position `k`.
     let mut pre_refused: Vec<bool> = jobs.iter().map(|j| j.early_refused).collect();
     let mut pre_evicted = vec![false; jobs.len()];
+    lend_rebuild_scratch(l, &mut jobs, &pre_refused);
     prevalidate_rt_builds(&mut jobs, &mut pre_refused, &mut pre_evicted);
     let mut passes = false;
     let mut kept = scratch::take();
@@ -6257,6 +6262,96 @@ fn reuse_job_indices(l: &HostList, jobs: &mut [Job]) {
             job.cached_ibs = Some(cached);
         }
     }
+}
+
+/// The most scratch of the layer's own that one build of [`lend_rebuild_scratch`] takes, and that all of a call do.
+const REBUILD_SCRATCH_ONE: u64 = 16 << 20;
+const REBUILD_SCRATCH_CALL: u64 = 64 << 20;
+
+/// `SUSPECT_RT_REBUILD_SCRATCH` (on unless `0` / `off`): whether [`lend_rebuild_scratch`] lends any.
+fn rebuild_scratch_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = parse_rebuild_scratch(std::env::var("SUSPECT_RT_REBUILD_SCRATCH").ok().as_deref());
+        if !on {
+            tracing::info!("host ray tracing: an update of a missing bottom level with too little scratch is refused (SUSPECT_RT_REBUILD_SCRATCH=0)");
+        }
+        on
+    })
+}
+
+fn parse_rebuild_scratch(value: Option<&str>) -> bool {
+    !matches!(value.map(str::trim), Some("0" | "off" | "false" | "no"))
+}
+
+/// Whether job `k` updates a bottom level that is in no structure of the layer: none stands at its destination (`m`), and
+/// no job before it in the call makes one.
+fn updates_nothing<T>(m: Option<&BTreeMap<u64, T>>, jobs: &[Job], k: usize) -> bool {
+    let job = &jobs[k];
+    !job.top
+        && job.flags & 0x20 != 0
+        && !m.is_some_and(|m| m.contains_key(&job.dest))
+        && jobs[..k].iter().all(|earlier| earlier.dest != job.dest)
+}
+
+/// The bytes of the layer's own scratch that a build wants in place of the title's (`title`, its address and bytes), of
+/// which `lent` are given in this call already. None where the title's is enough, where the build is no update of a
+/// missing bottom level (`missing`), where the title's is not a range it could have used, and past the limits.
+fn rebuild_scratch(missing: bool, title: Option<(u64, u64)>, need: u64, lent: u64) -> Option<u64> {
+    let (gpu, range) = title?;
+    if !missing || gpu == 0 || !gpu.is_multiple_of(256) || range == 0 || need <= range || need > REBUILD_SCRATCH_ONE {
+        return None;
+    }
+    let bytes = need.next_multiple_of(256);
+    (lent.checked_add(bytes)? <= REBUILD_SCRATCH_CALL).then_some(bytes)
+}
+
+/// Gives the updates whose bottom level is missing scratch of the layer's own. Without a structure to update one is built
+/// in full, which needs more scratch than the title gave for an update: it was refused, and as every later update of it
+/// was refused too, the thing stayed out of what rays meet until the title built it anew. A buffer for all of the call,
+/// each build in a part of it, before anything of the call is planned: where there is no memory for it they are refused as
+/// before, and all else is as if the title had given them that much. From LarpCity #373 (ExzoTikStyle and vanya890), by
+/// way of 808squigg's Fidelity cb89e71; the limits are theirs.
+#[inline(never)]
+fn lend_rebuild_scratch(l: &HostList, jobs: &mut [Job], pre_refused: &[bool]) {
+    if !rebuild_scratch_on() {
+        return;
+    }
+    let mut lent: Vec<(usize, u64)> = Vec::new();
+    let mut total = 0u64;
+    {
+        let m = map_read();
+        for (k, job) in jobs.iter().enumerate() {
+            let need = job.info.ScratchDataSizeInBytes;
+            if pre_refused[k] || job.flags & 0x20 == 0 || job.scratch.is_none_or(|(_, range)| need <= range) {
+                continue;
+            }
+            if let Some(bytes) = rebuild_scratch(updates_nothing(m.as_ref(), jobs, k), job.scratch, need, total) {
+                lent.push((k, total));
+                total += bytes;
+            }
+        }
+    }
+    if lent.is_empty() {
+        return;
+    }
+    let Some(scratch) = take_transient_uav(total, false, "ray tracing rebuild scratch") else { return };
+    for &(k, at) in &lent {
+        let job = &mut jobs[k];
+        job.scratch = Some((scratch.gpu + at, job.info.ScratchDataSizeInBytes));
+        job.scratch_buffer = Some(scratch.resource().clone());
+    }
+    l.hold(Box::new(scratch));
+    C[C_REBUILD_SCRATCH].fetch_add(lent.len() as u64, Ordering::Relaxed);
+    SCRATCH_MOST.fetch_max(total, Ordering::Relaxed);
+    static SAID: std::sync::Once = std::sync::Once::new();
+    SAID.call_once(|| {
+        tracing::info!(
+            builds = lent.len(),
+            bytes = total,
+            "host ray tracing: updates of missing bottom levels are built in full with scratch of the layer's own (said once)"
+        );
+    });
 }
 
 #[inline(never)]
@@ -10027,9 +10122,9 @@ pub(crate) fn report(frames: f64) {
         "  host ray tracing (tier {}.{}), per frame: builds {:.2}, updates {:.2}, top-level builds \
          {:.2} (the table of the bottom levels made again {:.2} times), rehydrates {:.2}, copies {:.2}, rehydrates in the range of the structure they replace {:.2}, packed index buffers decoded {:.2}, quantised \
          (format 16) geometries decoded {:.2} with {:.0} vertices; updates without a structure (full builds) {:.2}, \
-         updates given no compacted size (not compacted again, not asked) {:.2}, \
+         of them with scratch of the layer's own {:.2}, updates given no compacted size (not compacted again, not asked) {:.2}, \
          copies without a source {:.2}; refused: {}; instances naming no host structure {:.1}; structures alive \
-         {alive} ({tops} top levels), {:.1} MB; the layer's scratch (rehydrates) at most {:.1} MB a call; frees {:.2} of a structure, {:.2} \
+         {alive} ({tops} top levels), {:.1} MB; the layer's scratch (rehydrates, missing bottom levels) at most {:.1} MB a call; frees {:.2} of a structure, {:.2} \
          of other memory; no buffer {:.2}, not one of our lists {:.2}; rehydrated leaves' opaque bit against \
          their geometry's flag, per frame (since the start): structures read {}, leaves {}, opaque {}, differing \
          {} of which leaf opaque and geometry not {} and geometry opaque and leaf not {}, naming no geometry {}; \
@@ -10047,6 +10142,7 @@ pub(crate) fn report(frames: f64) {
         per(C_POSITIONS),
         per(C_POSITION_VERTICES),
         per(C_UPDATE_WITHOUT),
+        per(C_REBUILD_SCRATCH),
         per(C_UPDATE_UNSIZED),
         per(C_COPY_WITHOUT),
         if refused.is_empty() { "none".to_owned() } else { refused.join(", ") },
@@ -11701,9 +11797,165 @@ mod live_parts_tests {
 }
 
 
+/// The first two are Fidelity cb89e71's `only_a_missing_blas_update_can_replace_short_scratch` and
+/// `rebuild_limits_span_all_runs_but_exclude_rehydrates`, for this engine's way of lending the scratch.
+#[cfg(test)]
+mod rebuild_scratch_tests {
+    use super::*;
+
+    const MIB: u64 = 1 << 20;
+
+    fn job(dest: u64, top: bool, flags: u32) -> Job {
+        Job {
+            dest, top, flags, count: 0, geometries: Vec::new(),
+            decodes: Vec::new(), decode_keys: Vec::new(), cached_ibs: None,
+            positions: Vec::new(), transforms: Vec::new(), instances: None, array: None,
+            info: Default::default(), block: None, span: None, scratch: None, scratch_buffer: None,
+            posts: Vec::new(), early_refused: false, own_compaction: false, ptlas_fallback: false, unplaced: false,
+            #[cfg(feature = "diagnostics")]
+            described: Vec::new(),
+            #[cfg(feature = "diagnostics")]
+            sources: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn only_a_missing_blas_update_can_replace_short_scratch() {
+        let standing = BTreeMap::from([(0x1000u64, ())]);
+        let jobs = [
+            job(0x2000, false, 0x21), // nothing there: the one that may
+            job(0x1000, false, 0x21), // its structure stands
+            job(0x3000, true, 0x21),  // a top level
+            job(0x4000, false, 0x01), // no update
+            job(0x4000, false, 0x21), // the job before makes it
+        ];
+        let missing: Vec<bool> = (0..jobs.len()).map(|k| updates_nothing(Some(&standing), &jobs, k)).collect();
+        assert_eq!(missing, [true, false, false, false, false]);
+        assert!(updates_nothing(None::<&BTreeMap<u64, ()>>, &jobs, 1), "no structure is known at all");
+
+        let title = Some((0x20000, 256));
+        assert_eq!(rebuild_scratch(true, title, 1025, 0), Some(1280));
+        assert_eq!(rebuild_scratch(false, title, 1025, 0), None);
+        assert_eq!(rebuild_scratch(true, title, 256, 0), None, "the title's is enough");
+        assert_eq!(rebuild_scratch(true, None, 1025, 0), None, "a rehydrate has the layer's already");
+        for bad in [(0, 256), (0x20004, 256), (0x20000, 0)] {
+            assert_eq!(rebuild_scratch(true, Some(bad), 1025, 0), None, "{bad:x?}");
+        }
+    }
+
+    #[test]
+    fn a_build_and_a_call_have_their_limits() {
+        let title = Some((0x20000, 256));
+        assert_eq!(rebuild_scratch(true, title, 16 * MIB, 0), Some(16 * MIB));
+        assert_eq!(rebuild_scratch(true, title, 16 * MIB + 1, 0), None);
+        assert_eq!(rebuild_scratch(true, title, 16 * MIB, 48 * MIB), Some(16 * MIB));
+        assert_eq!(rebuild_scratch(true, title, 512, 64 * MIB), None);
+        assert_eq!(rebuild_scratch(true, title, 512, 64 * MIB - 256), None);
+        assert_eq!(rebuild_scratch(true, title, 512, u64::MAX), None);
+    }
+
+    #[test]
+    fn the_switch_is_on_until_it_is_turned_off() {
+        assert!(parse_rebuild_scratch(None) && parse_rebuild_scratch(Some("1")) && parse_rebuild_scratch(Some("")));
+        assert!(["0", " off", "false", "no"].iter().all(|v| !parse_rebuild_scratch(Some(v))));
+    }
+}
+
 #[cfg(test)]
 mod static_compaction_hardware_tests {
     use super::*;
+
+    /// An update of a bottom level that is not there, with half the scratch its full build needs, on the card: `lent` as
+    /// the switch says. Beside it in the call, a build with all it needs.
+    fn update_of_a_missing_bottom_level(lent: bool) {
+        crate::cardmem::ask(Some(6 << 30));
+        crate::bvh::set_hooked_for_test(true);
+        let host = host().expect("D3D12 host");
+        let rt = ready().expect("D3D12 ray tracing");
+        let triangles = 512;
+        let points: Vec<[f32; 3]> = (0..triangles)
+            .flat_map(|i| {
+                let x = i as f32;
+                [[x, 0.0, 0.0], [x + 1.0, 0.0, 0.0], [x, 1.0, 1.0]]
+            })
+            .collect();
+        let bytes = size_of_val(&points[..]);
+        let (vertices, mapped) = host.upload_buffer(crate::hostmem::Pool::RayTracing, bytes as u64).expect("triangle upload");
+        crate::host::write_mapped(mapped, points.as_ptr().cast(), bytes);
+        // SAFETY: a live buffer.
+        let vertices_at = unsafe { vertices.GetGPUVirtualAddress() };
+        let (missing, beside) = (0x7300_0000_0000, 0x7400_0000_0000);
+        let titles = buffer(2 * REBUILD_SCRATCH_ONE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, "the title's scratch").expect("scratch");
+        // SAFETY: a live buffer.
+        let title_at = unsafe { titles.GetGPUVirtualAddress() };
+        let with_scratch = |mut job: Job, at: u64, bytes: u64| {
+            job.scratch = Some((title_at + at, bytes));
+            job.scratch_buffer = Some(titles.clone());
+            job
+        };
+        let counts = || [C_REBUILD_SCRATCH, C_SCRATCH_SHORT, C_UPDATES, C_BUILDS].map(|i| C[i].load(Ordering::Relaxed));
+        let send = |jobs: Vec<Job>| {
+            let before = counts();
+            let list = host.new_list().expect("build list");
+            record_jobs(rt, &list, jobs, false, false, false);
+            list.close();
+            host.execute(&[&list]);
+            // SAFETY: a live device.
+            unsafe { host.device.GetDeviceRemovedReason() }.expect("D3D12 device health");
+            let after = counts();
+            [0, 1, 2, 3].map(|i| after[i] - before[i])
+        };
+        let stands = |dest: u64| map_read().as_ref().is_some_and(|m| m.contains_key(&dest));
+
+        let update = || triangles_job(rt, missing, ALLOW_UPDATE | 0x20, vertices_at, triangles);
+        let info = update().info;
+        let (build, updates) = (info.ScratchDataSizeInBytes, info.UpdateScratchDataSizeInBytes.next_multiple_of(256));
+        let short = (build / 2) & !255;
+        assert!((256..REBUILD_SCRATCH_ONE).contains(&short) && updates < REBUILD_SCRATCH_ONE, "{info:?}");
+        let other = triangles_job(rt, beside, ALLOW_UPDATE, vertices_at, triangles);
+        let given = other.info.ScratchDataSizeInBytes;
+        let did = send(vec![with_scratch(update(), 0, short), with_scratch(other, REBUILD_SCRATCH_ONE, given)]);
+        assert!(stands(beside));
+        assert_eq!(stands(missing), lent);
+        assert_eq!(did, if lent { [1, 0, 0, 2] } else { [0, 1, 0, 1] });
+
+        // The next one is given what the driver says an update needs. It finds its structure; or finds none still, and is a
+        // build in full where that is enough for one (it is on an NVIDIA card).
+        let did = send(vec![with_scratch(update(), 0, updates)]);
+        let expected = if lent {
+            [0, 0, 1, 0]
+        } else if updates >= build {
+            [0, 0, 0, 1]
+        } else {
+            [0, 1, 0, 0]
+        };
+        assert_eq!(did, expected);
+        if host.debug_layer() {
+            assert_eq!(host.log_messages(), None, "D3D12 reported validation errors");
+        }
+    }
+
+    #[test]
+    #[ignore = "requires D3D12 ray tracing"]
+    fn d3d12_rt_a_missing_bottom_level_comes_back_with_an_update() {
+        crate::cardmem::isolated_gpu_test_env(
+            concat!(module_path!(), "::d3d12_rt_a_missing_bottom_level_comes_back_with_an_update"),
+            Some("6144"),
+            &[("SUSPECT_RT_REBUILD_SCRATCH", None)],
+            || update_of_a_missing_bottom_level(true),
+        );
+    }
+
+    #[test]
+    #[ignore = "requires D3D12 ray tracing"]
+    fn d3d12_rt_a_missing_bottom_level_stays_out_with_the_switch_off() {
+        crate::cardmem::isolated_gpu_test_env(
+            concat!(module_path!(), "::d3d12_rt_a_missing_bottom_level_stays_out_with_the_switch_off"),
+            Some("6144"),
+            &[("SUSPECT_RT_REBUILD_SCRATCH", Some("0"))],
+            || update_of_a_missing_bottom_level(false),
+        );
+    }
 
     /// A job that builds `triangles` triangles, three `R32G32B32` vertices each at `vertices`.
     fn triangles_job(rt: &Ready, dest: u64, flags: u32, vertices: u64, triangles: u32) -> Job {

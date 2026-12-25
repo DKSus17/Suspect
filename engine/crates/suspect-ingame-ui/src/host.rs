@@ -76,7 +76,7 @@ impl LockReason {
     }
 }
 
-/// Saved preset files the Graphics Preset row offers after the five built in.
+/// Saved preset files the Graphics Preset row offers after those built in.
 pub const SAVED_PRESET_SLOTS: usize = 4;
 
 pub trait OverlayHost {
@@ -112,7 +112,7 @@ pub trait OverlayHost {
         None
     }
 
-    /// Names of the saved presets the Graphics Preset row offers after the five built in; empty slots are skipped.
+    /// Names of the saved presets the Graphics Preset row offers after those built in; empty slots are skipped.
     fn saved_preset_names(&self) -> [Option<Line<32>>; SAVED_PRESET_SLOTS] {
         [None; SAVED_PRESET_SLOTS]
     }

@@ -553,7 +553,7 @@ pub fn take_changes(home: &Home, before: &UnifiedDoc, after: &UnifiedDoc) -> Res
     // A graphics preset or a picture mode picked there comes whole: what it has in common with the values of that run
     // does not differ, and the player's own of before would stay beside the rest.
     let picked = |section: &str, key: &str| changed.iter().find(|d| d.section == section && d.key == key).and_then(|d| d.after.as_ref()?.as_str());
-    let preset = picked("meta", "profile").and_then(builtin).filter(|p| presets::detect_active_preset(after, &*presets::BUILTIN_PRESETS) == p.name);
+    let preset = picked("meta", "profile").and_then(|name| presets::active_preset(after, &*presets::BUILTIN_PRESETS).filter(|p| p.name == name));
     let mode = picked(own::SECTION, own::PICTURE_MODE).filter(|m| presets::picture_mode_in(after) == *m);
     edit(home, "change", |doc| {
         if let Some(preset) = preset {
@@ -685,9 +685,14 @@ fn own_keys_back(home: &Home, doc: &mut UnifiedDoc) {
 }
 
 pub fn change(home: &Home, changes: &[Change]) -> Result<(), String> {
+    change_on(home, changes, 0)
+}
+
+/// [`change`] on a PC whose card has `vram_mb`: a graphics preset may go by it.
+pub fn change_on(home: &Home, changes: &[Change], vram_mb: u64) -> Result<(), String> {
     if let [Change { id, value: Some(name) }] = changes {
         if id == "meta.profile" && builtin(name).is_some() {
-            return apply(home, name);
+            return apply(home, name, vram_mb);
         }
     }
     edit(home, "change", |doc| {
@@ -1086,6 +1091,11 @@ fn saved_presets(home: &Home) -> Vec<(PathBuf, String, Preset)> {
     out
 }
 
+/// The memory of the PC's card in MB, 0 without one.
+pub fn card_memory(pc: &Pc) -> u64 {
+    pc.card.as_ref().map_or(0, |card| card.vram_mb)
+}
+
 fn list_presets(home: &Home, pc: &Pc, doc: &UnifiedDoc) -> Vec<PresetRow> {
     let short = |p: &Preset| {
         // As the options would stay after it.
@@ -1093,14 +1103,18 @@ fn list_presets(home: &Home, pc: &Pc, doc: &UnifiedDoc) -> Vec<PresetRow> {
         presets::apply_preset(&mut after, p);
         all().any(|d| p.settings.get(d.section(), d.key()) == Some(&UnifiedValue::Bool(true)) && fit::short_of_memory(&d.id(), pc, &after))
     };
-    let row = |name: String, kind: &'static str, p: &Preset| PresetRow { name, kind, options: options_of(p), short_of_memory: short(p) };
+    let vram_mb = presets::memory_asked(doc, card_memory(pc));
+    let row = |name: String, kind: &'static str, p: &Preset| {
+        let p = p.for_card(vram_mb);
+        PresetRow { name, kind, options: options_of(p), short_of_memory: short(p) }
+    };
     let engines = presets::BUILTIN_PRESETS.iter().map(|p| row(p.name.clone(), "builtin", p));
     engines.chain(saved_presets(home).into_iter().map(|(_, name, p)| row(name, "own", &p))).collect()
 }
 
 /// Puts a preset over the options: one of the engine's resets every graphics option it does not set, one of
-/// the player's changes only what it names.
-pub fn apply(home: &Home, name: &str) -> Result<(), String> {
+/// the player's changes only what it names. Best picture is what fits a card of `vram_mb`.
+pub fn apply(home: &Home, name: &str, vram_mb: u64) -> Result<(), String> {
     let ours = builtin(name);
     let preset = match ours {
         Some(p) => p.clone(),
@@ -1108,13 +1122,14 @@ pub fn apply(home: &Home, name: &str) -> Result<(), String> {
     };
     keep_copy(home);
     edit(home, &format!("preset:{name}"), |doc| {
+        let preset = preset.for_card(presets::memory_asked(doc, vram_mb));
         // As [`Def::set`]; the fields the preset itself names come after.
         for key in presets::GOVERNING {
             if let Some(word) = preset.settings.get(own::SECTION, key).and_then(UnifiedValue::as_str) {
                 presets::clear_governed(doc, key, word);
             }
         }
-        presets::apply_preset(doc, &preset);
+        presets::apply_preset(doc, preset);
         if ours.is_some() {
             for def in OWN.iter().filter(|d| Def::Own(d).quality()) {
                 doc.remove(own::SECTION, def.key);
@@ -1564,7 +1579,7 @@ mod tests {
         let s = Scratch::new("settings-governed");
         let home = &s.0;
         let there = |home: &Home, section: &str, key: &str| now(home).get(section, key).is_some();
-        apply(home, "high_end_pc").unwrap();
+        apply(home, "high_end_pc", 8018).unwrap();
         assert!(there(home, "raw_block", "bvh_quality") && there(home, "graphics", "reflection_quality"));
         change(home, &[to("suspect.ray_tracing", "off"), to("suspect.fps_mode", "on")]).unwrap();
         for field in ["bvh_quality", "rt_directional_shadows", "rt_lod_light_shadows", "rt_dynamic_shadows", "mirror_quality"] {
@@ -1588,8 +1603,8 @@ mod tests {
         reset(home, &[], true).unwrap();
         change(home, &[to("suspect.ray_tracing", "off"), to("raw_block.rt_dynamic_shadows", "on")]).unwrap();
         save_preset(home, "Mine").unwrap();
-        apply(home, "high_end_pc").unwrap();
-        apply(home, "Mine").unwrap();
+        apply(home, "high_end_pc", 8018).unwrap();
+        apply(home, "Mine", 8018).unwrap();
         assert_eq!((word(home, "suspect.ray_tracing"), word(home, "raw_block.rt_dynamic_shadows")), ("off".into(), "on".into()));
         assert!(!there(home, "raw_block", "bvh_quality") && there(home, "raw_block", "texture_quality"));
     }
@@ -1761,7 +1776,8 @@ mod tests {
         // What the player set holds for a preset as it would stay after it: the variable and the card's budget do, the
         // limit of the graphics options goes with the preset.
         assert_eq!(flagged(6018, "[overrides]\nSUSPECT_ALIAS_SHARE = \"0\"\n"), (vec![], vec![]));
-        assert_eq!(flagged(16_303, "[graphics]\ncard_budget = 5000\n"), (beer(), option()));
+        let every = || [beer(), vec!["best_picture".into()]].concat();
+        assert_eq!(flagged(16_303, "[graphics]\ncard_budget = 5000\n"), (every(), option()));
         assert_eq!(flagged(12_052, "[graphics]\nvram_limit = \"50\"\n"), (vec![], option()));
         for name in ["ps5_pro", "high_end_pc"] {
             assert_eq!(builtin(name).unwrap().settings.get("graphics", "rr_raw"), Some(&UnifiedValue::Bool(true)), "{name} keeps it on");
@@ -1773,7 +1789,7 @@ mod tests {
         let s = Scratch::new("settings-preset");
         let home = &s.0;
         change(home, &[to("graphics.fg_multiplier", "4x"), to("suspect.fps_mode", "max"), to("controls.kbm_enabled", "off"), to("suspect.monitor", "advanced"), to("raw_block.tree_quality", "low")]).unwrap();
-        apply(home, "high_end_pc").unwrap();
+        apply(home, "high_end_pc", 8018).unwrap();
         assert_eq!(seen_now(home).preset, "high_end_pc");
         assert_eq!((word(home, "graphics.fg_multiplier"), word(home, "raw_block.texture_quality"), word(home, "raw_block.tree_quality")), ("2x".into(), "ultra".into(), String::new()));
         assert_eq!((word(home, "suspect.fps_mode"), word(home, "controls.kbm_enabled"), word(home, "suspect.monitor")), ("off".into(), "off".into(), "advanced".into()));
@@ -1782,12 +1798,45 @@ mod tests {
         assert_eq!(seen_now(home).preset, "high_end_pc");
         change(home, &[to("graphics.upscaler_mode", "native")]).unwrap();
         assert_eq!((seen_now(home).preset, word(home, "meta.profile")), ("custom".into(), "custom".into()));
-        assert_eq!(apply(home, "nope").unwrap_err(), "preset_none");
+        assert_eq!(apply(home, "nope", 8018).unwrap_err(), "preset_none");
         // The option of the table that names the preset is the same thing.
         change(home, &[to("meta.profile", "series_s")]).unwrap();
         assert_eq!((seen_now(home).preset, word(home, "meta.console")), ("series_s".into(), "series-s".into()));
         undo(home).unwrap();
         assert_eq!(word(home, "graphics.upscaler_mode"), "native", "a preset goes back whole");
+    }
+
+    /// Best picture is another set with another card, by the preset's button, by the option of the table and by a run's
+    /// file, and the variable of the settings file says which one whatever the card.
+    #[test]
+    fn best_picture_goes_by_the_memory_of_the_card() {
+        let s = Scratch::new("settings-best-picture");
+        let home = &s.0;
+        let of = |vram_mb: u64| builtin("best_picture").unwrap().for_card(vram_mb);
+        let in_file = || presets::active_preset(&now(home), &*presets::BUILTIN_PRESETS).cloned();
+        for (vram_mb, class) in [(0, 0), (6018, 0), (8018, 0), (10_053, 1), (12_052, 1), (16_303, 2), (24_142, 2)] {
+            let want = of([8018, 12_052, 16_303][class]);
+            apply(home, "best_picture", vram_mb).unwrap();
+            assert_eq!((seen_now(home).preset.as_str(), in_file().as_ref()), ("best_picture", Some(want)), "{vram_mb}");
+            change(home, &[to("graphics.upscaler_mode", "native")]).unwrap();
+            assert_eq!(seen_now(home).preset, "custom");
+            change_on(home, &[to("meta.profile", "best_picture")], vram_mb).unwrap();
+            assert_eq!(in_file().as_ref(), Some(want), "{vram_mb}");
+        }
+        assert!(of(8018) != of(12_052) && of(12_052) != of(16_303));
+
+        // The game's menu put the one for 16 GB in the file of one run: it is that one that comes.
+        let before = parse("[controls]\nkbm_enabled = false\n");
+        let mut after = before.clone();
+        presets::apply_preset(&mut after, of(16_303));
+        after.set("meta", "profile", "best_picture");
+        apply(home, "series_s", 8018).unwrap();
+        take_changes(home, &before, &after).unwrap();
+        assert_eq!(in_file().as_ref(), Some(of(16_303)));
+
+        set_variable(home, presets::BEST_PICTURE_GB, Some("12")).unwrap();
+        apply(home, "best_picture", 24_142).unwrap();
+        assert_eq!(in_file().as_ref(), Some(of(12_052)));
     }
 
     #[test]
@@ -1805,14 +1854,14 @@ mod tests {
         assert_eq!((got.name.as_str(), got.options, got.left.is_empty()), ("Mine fast", 4, true), "the upscaler, Ray Reconstruction beside it, and two of ours");
         assert_eq!(import(home, &file).unwrap().name, "Mine fast (2)");
         assert_eq!(word(home, "graphics.upscaler"), "dlss", "taken into the list, not applied");
-        apply(home, "Mine fast").unwrap();
+        apply(home, "Mine fast", 8018).unwrap();
         assert_eq!((word(home, "graphics.upscaler"), word(home, "suspect.draw_scale"), word(home, "suspect.traffic_density")), ("xess".into(), "60%".into(), "50%".into()));
         assert_eq!(seen_now(home).presets.iter().filter(|p| p.kind == "own").count(), 2);
         // The present options, kept under a name of the player's.
         change(home, &[to("graphics.upscaler", "fsr")]).unwrap();
         assert_eq!(save_preset(home, "Evening").unwrap().name, "Evening");
         change(home, &[to("graphics.upscaler", "off")]).unwrap();
-        apply(home, "Evening").unwrap();
+        apply(home, "Evening", 8018).unwrap();
         assert_eq!(word(home, "graphics.upscaler"), "fsr");
         forget_preset(home, "Evening").unwrap();
         forget_preset(home, "Mine fast (2)").unwrap();
@@ -1857,6 +1906,8 @@ mod tests {
         assert!(of(chosen).0, "without the file");
         std::fs::create_dir_all(root.join(crate::nvfiles::OPENNR_FOLDER)).unwrap();
         std::fs::write(root.join(crate::nvfiles::OPENNR_FOLDER).join(crate::nvfiles::NEURAL_MODEL), "x").unwrap();
+        assert!(of(chosen).0, "a file of that name that cannot be the build, which the engine would refuse");
+        std::fs::File::create(root.join(crate::nvfiles::OPENNR_FOLDER).join(crate::nvfiles::NEURAL_MODEL)).unwrap().set_len(crate::nvfiles::OPENNR.size).unwrap();
         assert!(of("").0, "NVIDIA's own, for RTX 50");
         assert_eq!(of(chosen), (false, "fp16".into()));
         assert!(of(&format!("{chosen}[overrides]\nSUSPECT_DLSS_NR_DIR = \"elsewhere\"\n")).0, "the player's own folder goes first");

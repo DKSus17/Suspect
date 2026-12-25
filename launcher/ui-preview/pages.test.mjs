@@ -17,7 +17,7 @@ async function open(query) {
   const document = makeDocument();
   const copied = [];
   const clipboard = { writeText: async (t) => { if (query.includes('noclipboard')) throw new Error('refused'); copied.push(t); } };
-  const context = vm.createContext({ document, console, URLSearchParams, structuredClone, setTimeout, clearTimeout, CSS: { escape: (s) => s }, navigator: { language: 'es', clipboard }, location: { search: query }, localStorage: { getItem: () => null, setItem() {} }, Image: class { decode() { return Promise.resolve(); } } });
+  const context = vm.createContext({ document, console, URLSearchParams, structuredClone, setTimeout, clearTimeout, performance, CSS: { escape: (s) => s }, navigator: { language: 'es', clipboard }, location: { search: query }, localStorage: { getItem: () => null, setItem() {} }, Image: class { decode() { return Promise.resolve(); } } });
   context.window = context;
   context.addEventListener = () => {};
   context.SuspectMotion = { capture() {}, mount() {} };
@@ -31,7 +31,7 @@ async function open(query) {
   run('mock.js');
   for (const name of ['i18n.js', 'options.js', 'locales.js', 'picture.js', 'settings.js', 'share.js', 'tools.js', 'prepare.js']) run(`../ui/${name}`);
   // The window's own start needs its page; here each part is asked for by itself.
-  run('../ui/app.js', `${text('../ui/app.js').split('\nstart().catch(')[0]}\nglobalThis.app = { S, PAGES, ORDER, TOML_ONLY, TEXT, OPTION_TEXT, WORD_TEXT, REASON_TEXT, pageOf, pageThere, go, draw, reload, prep, prepareEnded, countTo, playText, playButton, doPlay, initMusic, applyLanguage, errorText, loadView, placeOf, offered, modeSize };`);
+  run('../ui/app.js', `${text('../ui/app.js').split('\nstart().catch(')[0]}\nglobalThis.app = { S, PAGES, ORDER, TOML_ONLY, TEXT, OPTION_TEXT, WORD_TEXT, REASON_TEXT, pageOf, pageThere, go, draw, reload, prep, prepareEnded, countTo, playText, playButton, doPlay, initMusic, applyLanguage, errorText, loadView, placeOf, offered, modeSize, dlss5ByItself, dlss5Dropped };`);
   const missing = new Set();
   const words = context.TEXT;
   context.TEXT = new Proxy(words, { get: (o, k) => { if (!(k in o)) missing.add(String(k)); return o[k]; } });
@@ -168,6 +168,111 @@ for (const [query, mfg, dlss5, file] of [
   assert.equal(w.main.textContent.includes(w.words.sc_prepare_note[0]), !query.includes('later'), `${query}: a preparation before the start`);
 }
 
+// ---- DLSS 5: the model the player already has on this PC ----
+
+{
+  const words = later.words;
+  const press = (w, key) => w.main.querySelectorAll('button').find((b) => b.textContent === words[key][0]);
+  const asked = (w, name) => [...w.calls].filter((c) => c[0] === name).map((c) => JSON.parse(JSON.stringify(c[1] ?? null)));
+  const fill = (key, place) => words[key][0].replace('{0}', place ? words[`nrf_at_${place}`][0] : '').replace(/(\d) (?=MB)/, '$1\u00a0');
+  // ?find=none|sha|read|size|nvidia|opennr|cut|cut-sha|write|full|throw: what the search answers (else it finds the file in
+  // Downloads and puts it in its place).
+  for (const [query, build, said, cap] of [
+    // RTX 50 and the engines of before: NVIDIA's own model.
+    ['?later&files&card=50', false, fill('nrf_placed', 'downloads'), 'cap_yes'],
+    ['?later&files&card=50&find=none', false, fill('nrf_none'), 'cap_nr_model'],
+    ['?later&files&card=50&find=sha', false, fill('nrf_refused_sha', 'downloads'), 'cap_nr_model'],
+    ['?later&files&card=50&find=read', false, fill('nrf_refused_read', 'downloads'), 'cap_nr_model'],
+    ['?later&files&card=50&find=size', false, fill('nrf_refused_size', 'downloads'), 'cap_nr_model'],
+    ['?files&card=40&find=none', false, fill('nrf_none'), 'cap_nr_model'],
+    // The file of the same name that is the other card's.
+    ['?later&files&card=50&find=opennr', false, fill('nrf_refused_opennr', 'downloads'), 'cap_nr_model'],
+    ['?later&files&card=30&find=nvidia', true, fill('nrf_refused_nvidia', 'downloads'), 'cap_nr_open'],
+    // RTX 20 to 40 with a later engine: the openNR build, which then has to be chosen.
+    ['?later&files&card=30', true, `${fill('nrf_placed', 'downloads')} ${words.nrf_open_next[0]}`, 'cap_nr_open'],
+    ['?later&files&card=30&find=none', true, fill('nrf_none'), 'cap_nr_open'],
+    // The search itself failed, or the copy could not be written: said in the panel, with the way out as when not found.
+    ['?later&files&card=50&find=throw', false, fill('nrf_failed'), 'cap_nr_model'],
+    ['?later&files&card=50&find=write', false, fill('nrf_failed_write', 'downloads'), 'cap_nr_model'],
+    ['?later&files&card=30&find=full', true, fill('nrf_failed_full', 'downloads'), 'cap_nr_open'],
+    // A limit ended the search before every place was looked at: it does not say the file is not there.
+    ['?later&files&card=50&find=cut', false, fill('nrf_cut'), 'cap_nr_model'],
+    ['?later&files&card=50&find=cut-sha', false, `${fill('nrf_refused_sha', 'downloads')} ${fill('nrf_cut')}`, 'cap_nr_model'],
+  ]) {
+    const w = await open(query);
+    w.use('en');
+    await w.go('nvidia');
+    const helped = !query.includes('find=');
+    assert.ok(w.main.textContent.includes(words[build ? 'nrf_sub_open' : 'nrf_sub'][0]), `${query}: what the file is`);
+    assert.ok(press(w, 'nrf_find') && !press(w, 'nrf_help_open') && !press(w, 'nrf_join'), `${query}: one button, and no way out before the search`);
+    assert.ok(!w.main.querySelector('details.g-more')?.contains(press(w, 'nrf_find')), `${query}: not inside what is folded`);
+    await press(w, 'nrf_find').fire('click');
+    assert.deepEqual(asked(w, 'nvidia_model_find'), [{ open: build }], query);
+    assert.ok(w.main.textContent.includes(said), `${query}: ${said}`);
+    assert.equal(w.main.textContent.includes(words.nrf_none[0]), query.endsWith('find=none'), `${query}: "not in the usual places" only when all of them were looked at`);
+    const row = w.main.querySelectorAll('div.cap').find((c) => c.querySelector('b').textContent === words.cap_dlss5[0]).querySelector('span').textContent;
+    assert.equal(row, words[cap][0], `${query}: the card's row after it`);
+    assert.equal(!!press(w, 'nrf_find'), !helped, `${query}: nothing left to look for once it is there`);
+    assert.deepEqual([!!press(w, 'nrf_help_open'), !!press(w, 'nrf_join'), w.main.textContent.includes(words.nrf_help[0])], [!helped, !helped, !helped], `${query}: the community's channel only when it was not found`);
+    if (!helped) {
+      // The channel the owner named, and the invitation beside it for who is not on the server; no other address.
+      await press(w, 'nrf_help_open').fire('click');
+      await press(w, 'nrf_join').fire('click');
+      assert.deepEqual(asked(w, 'open_link'), [{ which: 'dlss5_help' }, { which: 'fluxer' }], query);
+    }
+    // Another page and back: the answer of the search is not kept.
+    await w.go('play');
+    await w.go('nvidia');
+    assert.ok(!w.main.textContent.includes(said) && !press(w, 'nrf_help_open'), `${query}: asked anew`);
+  }
+  // With the file there, without an engine, or on a card that cannot: nothing to look for.
+  for (const query of ['?later&files&card=50&nr', '?files&card=40&nr', '?later&files&card=30&opennr', '?new']) {
+    const w = await open(query);
+    w.use('en');
+    await w.go('nvidia');
+    assert.ok(!press(w, 'nrf_find') && !w.main.textContent.includes(words.nrf_sub[0]), query);
+  }
+}
+
+// ---- DLSS 5 by itself: at the start, on coming back to the window, and dropped on it ----
+
+{
+  const words = later.words;
+  const asked = (w, name) => [...w.calls].filter((c) => c[0] === name).map((c) => JSON.parse(JSON.stringify(c[1] ?? null)));
+  const said = (w) => w.document.getElementById('toasts').textContent;
+  for (const [query, build] of [['?later&files&card=50&auto', false], ['?later&files&card=30&auto', true]]) {
+    const w = await open(query);
+    w.use('en');
+    await w.go('nvidia');
+    await w.app.dlss5ByItself(false);
+    assert.deepEqual(asked(w, 'nvidia_model_auto'), [{ open: build, quick: false }], query);
+    assert.ok(said(w).includes(words.nrf_placed[0].replace('{0}', words.nrf_at_downloads[0])), `${query}: it says it did`);
+    assert.equal(said(w).includes(words.nrf_open_next[0]), build, `${query}: the step that is the player's`);
+    assert.ok(!w.main.querySelectorAll('button').some((b) => b.textContent === words.nrf_find[0]), `${query}: the page shows it is there`);
+    await w.app.dlss5ByItself(false);
+    assert.equal(asked(w, 'nvidia_model_auto').length, 1, `${query}: there, and not looked for again`);
+  }
+  // Not found: not a word, and on coming back not more than once a minute.
+  const none = await open('?later&files&card=50');
+  none.use('en');
+  await none.app.dlss5ByItself(false);
+  await none.app.dlss5ByItself(true);
+  assert.deepEqual([asked(none, 'nvidia_model_auto').length, said(none)], [1, '']);
+  // Nothing to look for: it is there, an engine and a card that cannot, or no engine.
+  for (const query of ['?later&files&card=50&nr', '?later&files&card=30&opennr', '?files&card=40', '?new']) {
+    const w = await open(query);
+    await w.app.dlss5ByItself(false);
+    assert.equal(asked(w, 'nvidia_model_auto').length, 0, query);
+  }
+  for (const [query, text] of [['', words.nrf_placed[0].replace('{0}', words.nrf_at_given[0])], ['&drop=none', words.nrf_drop_none[0]], ['&drop=sha', words.nrf_refused_sha[0].replace('{0}', words.nrf_at_given[0])], ['&nr', words.nrf_there[0]]]) {
+    const w = await open(`?later&files&card=50${query}`);
+    w.use('en');
+    await w.app.dlss5Dropped(['C:\\a.zip']);
+    assert.ok(said(w).includes(text), `dropped ${query}: ${said(w)}`);
+    assert.equal(asked(w, 'nvidia_model_take').length, query === '&nr' ? 0 : 1, query);
+  }
+}
+
 // ---- the copies of the saved games ----
 
 {
@@ -212,10 +317,22 @@ for (const [query, mfg, dlss5, file] of [
     return { ...w, menu, state: () => menu().querySelector('[role=status]')?.textContent ?? '', put: () => menu().querySelectorAll('button').find((b) => b.textContent === words.mm_put[0]) };
   };
   const held = 'vise_shared:VISE conflict: xinput1_4.dll';
+  // An antivirus took the menu: it is said as that, in every language, and never with the advice to turn one off.
+  const taken = 'menu_blocked:plugins/vise-menu.asi';
+  for (const t of [...words.e_menu_blocked, ...Object.values(later.locales).map((l) => l.e_menu_blocked)]) {
+    assert.ok(/antiv[ií]r|antywirus|антивирус|مكافحة الفيروسات|杀毒|ウイルス対策/i.test(t) && t.includes('Windows') && t.includes('{0}'), t);
+  }
+  assert.ok(/Do not turn your antivirus off/.test(words.e_menu_blocked[0]) && /No desactives el antivirus/.test(words.e_menu_blocked[1]));
+  // A start does not write it again every time, and does by itself now and then (`mods.rs`): the text promises
+  // neither a try at the next start nor that there is none, and names the button that tries now, by its own words.
+  assert.ok(words.e_menu_blocked[0].includes('does not try again at every start') && words.e_menu_blocked[1].includes('no lo intenta de nuevo en cada arranque'));
+  assert.ok(words.e_menu_blocked[0].includes(`“${words.mm_put[0]}”`) && words.e_menu_blocked[1].includes(`«${words.mm_put[1]}»`));
+  for (const [lang, l] of Object.entries(later.locales)) assert.ok(l.e_menu_blocked.includes(l.mm_put), `${lang}: ${l.mm_put}`);
   for (const [query, state, offered] of [
     ['?later&menu&vise', words.mm_ready[0], false],
     ['?later&menu', words.mm_next[0], true],
     [`?later&menu&menuproblem=${held}`, words.e_vise_shared[0].replace('{0}', 'VISE conflict: xinput1_4.dll'), true],
+    [`?later&menu&menuproblem=${taken}`, words.e_menu_blocked[0].replace('{0}', 'plugins/vise-menu.asi'), true],
     // The menu of before is still there: this one waits.
     ['?later&menu&menuproblem=mods:in use', words.e_mods[0].replace('{0}', 'in use'), false],
     ['?later&vise&radio&menuproblem=mod_changed', words.mm_needed[0], false],
@@ -233,6 +350,19 @@ for (const [query, mfg, dlss5, file] of [
     assert.deepEqual(w.main.querySelectorAll('h2').map((t) => t.textContent), ['SUSPECT Menu', ...['cm_title', 'clean_title', 'mo_title', 'mm_credits'].map((k) => words[k][0])], query);
     assert.equal(w.main.querySelectorAll('button').some((b) => b.textContent === words.mm_licences[0]), query.includes('&vise'), `${query}: its licences once they are there`);
   }
+  // Before PLAY: on only with its file in the engine, a warning when another program took it, and no stop either way.
+  for (const [query, said] of [['?later&menu&vise', 'c_menu'], [`?later&menu&menuproblem=${taken}`, 'c_menu_low'], ['?later&menu', ''], ['?later&vise', '']]) {
+    const w = await open(query);
+    w.use('en');
+    await w.go('play');
+    const lines = w.main.querySelectorAll('li').map((li) => [li.getAttribute('class'), li.textContent]);
+    for (const key of ['c_menu', 'c_menu_low']) assert.equal(lines.some(([, text]) => text === words[key][0]), key === said, `${query}: ${key}`);
+    if (said === 'c_menu_low') assert.deepEqual(lines.find(([, text]) => text === words.c_menu_low[0]), ['warn-c', words.c_menu_low[0]], query);
+    assert.ok(!w.S.checks.some((c) => c.level === 'block'), `${query}: the menu stops no start`);
+  }
+  // The short line sends to the page that says the rest, by that page's own name.
+  assert.ok(words.c_menu_low[0].includes(words.nav_mods[0]) && words.c_menu_low[1].includes(words.nav_mods[1]));
+  for (const [lang, l] of Object.entries(later.locales)) assert.ok(l.c_menu_low.includes(l.nav_mods), lang);
   // The button puts it there now; the switch is only noted, for the next start.
   const w = await mods('?later&menu');
   const asked = (name) => [...w.calls].filter((c) => c[0] === name).map((c) => JSON.parse(JSON.stringify(c[1])));
@@ -612,6 +742,14 @@ for (const query of ['?later&rich', '?later&running', '?later&noclipboard']) {
   assert.equal(w.modeSize('native-1440p')[0], changes(w, '3840 × 2160', '2560 × 1440'));
   options.find((r) => r.id === 'display.monitor').value = monitors[1].device;
   assert.equal(w.modeSize('native-1440p'), null, 'it has 2560 × 1440 already');
+  // A screen the game has no size for: the one the engine gives it (monitor.rs of suspect-gpu has the same list).
+  for (const [width, height, drawn] of [
+    [1366, 768, '1280 × 720'], [1600, 900, '1280 × 720'], [2880, 1620, '2560 × 1440'], [5120, 2880, '3840 × 2160'], [2256, 1504, '1920 × 1080'],
+    [2880, 1800, '2560 × 1440'], [1024, 768, '1280 × 720'], [2560, 1600, '2560 × 1600'], [1920, 1200, '1920 × 1200'], [3440, 1440, '3440 × 1440'], [5120, 1440, '5120 × 1440'],
+  ]) {
+    monitors[1] = { ...monitors[1], width, height };
+    assert.equal(w.modeSize('native-1440p')?.[0], drawn === '2560 × 1440' ? undefined : changes(w, drawn, '2560 × 1440'), `${width}x${height}`);
+  }
 }
 
 // ---- what a press asks for ----

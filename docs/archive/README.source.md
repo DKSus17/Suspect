@@ -13,7 +13,6 @@ and NVIDIA's DLSS files are not either.
 - What has been tried and measured (in Spanish): [TEST_RESULTS.md](../../TEST_RESULTS.md)
 - Changes (in Spanish): [CHANGELOG.md](../../CHANGELOG.md)
 - Credits: [engine/NOTICE.md](../../engine/NOTICE.md) and [launcher/NOTICE.md](../../launcher/NOTICE.md)
-- Support us: https://www.patreon.com/suspectproject
 
 | Folder | What it has |
 |---|---|

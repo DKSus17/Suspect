@@ -2034,14 +2034,14 @@ mod tests {
         r.open_settled();
         r.focus(SettingId::GraphicsPreset);
         let mut seen = Vec::new();
-        for _ in 0..8 {
+        for _ in 0..9 {
             r.key(Key::Right);
             seen.push(r.shell.settings().get(SettingId::GraphicsPreset));
         }
-        assert_eq!(seen, [1, 2, 3, 4, 5, 6, 8, 0]);
+        assert_eq!(seen, [1, 2, 3, 4, 5, 6, 7, 9, 0]);
         assert_eq!(r.shell.view().saved_presets[2].map(|name| name.as_str().to_owned()).as_deref(), Some("Theirs"));
         r.key(Key::Left);
-        assert_eq!(r.shell.settings().get(SettingId::GraphicsPreset), 8);
+        assert_eq!(r.shell.settings().get(SettingId::GraphicsPreset), 9);
     }
 
     #[test]

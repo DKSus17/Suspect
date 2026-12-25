@@ -1602,17 +1602,19 @@ fn split_execute_indirect_2688x1560_matches_across_all_w4_levers() {
     };
 
     // Derive expected part count purely from policy & Tile16x16x4 math (independent of `split_parts`).
-    let hashes = ["71883e40620a567a", "34992f2b65a789a5"];
-    let expected_parts: u64 =
+    // The third is a trace of the indirect light's probes: 8 * 336 * 195 = 524,160 groups at the most -> 8 parts.
+    let hashes = ["71883e40620a567a", "34992f2b65a789a5", "3adb6fc86da11a5b"];
+    let resolve_parts: u64 =
         if crate::perf_flags::smart_split() || suspect_shader::emit::indirect_nosplit_enabled() {
             2
         } else {
             4
         };
-    for hash in hashes {
+    let expected_parts = [resolve_parts, resolve_parts, 8];
+    for (hash, parts) in hashes.into_iter().zip(expected_parts) {
         assert_eq!(
             crate::indirect::split_parts(hash),
-            Some(expected_parts as u32),
+            Some(parts as u32),
             "{hash} split parts mismatch at 2688x1560"
         );
     }
@@ -1801,13 +1803,13 @@ fn split_execute_indirect_2688x1560_matches_across_all_w4_levers() {
     let off = run_arm(false);
     let on = run_arm(true);
 
-    // 1) Exact split dispatch counts (`expected_parts = 2` at 2688x1560) across both Stage 2 hashes.
-    assert_eq!(off.split_dispatches, vec![expected_parts; 6]);
+    // 1) Exact split dispatch counts at 2688x1560 (2 of both Stage 2 hashes, 8 of the probes' trace).
+    assert_eq!(off.split_dispatches, expected_parts.into_iter().flat_map(|parts| [parts; 3]).collect::<Vec<_>>());
     assert_eq!(on.split_dispatches, off.split_dispatches);
-    assert_eq!(off.total_local_dispatched, 6);
+    assert_eq!(off.total_local_dispatched, 9);
     assert_eq!(on.total_local_dispatched, off.total_local_dispatched);
 
-    // 2) Identical table bindings & uploaded D3D12 scratch words across all 6 split dispatches.
+    // 2) Identical table bindings & uploaded D3D12 scratch words across all 9 split dispatches.
     assert_eq!(on.bindings.len(), off.bindings.len());
     for (idx, ((on_list, on_words), (off_list, off_words))) in on.bindings.iter().zip(&off.bindings).enumerate() {
         assert_same_list(on_list, off_list, &format!("split execute_indirect call {idx}"));
@@ -2773,4 +2775,96 @@ fn table_reuse_v3_has_packed_shifts_parity_and_inline_list_views_cache() {
     state.list_views_clear();
     assert_eq!(state.list_view_get(0x100, 1), None);
     assert_eq!(state.list_view_get(0x100, 6), None);
+}
+
+/// The pass that puts hair into the G-buffer names the hair's two colour
+/// textures at each of its dispatches, by the title's list or its indirect
+/// arguments. No other program's looks a view up, and no draw.
+#[test]
+fn only_the_hair_pass_looks_up_the_hairs_colour_tables() {
+    use crate::hairtables::{fills, tests::looked};
+    let Some(gpu) = crate::host::host() else {
+        eprintln!("skip: no D3D12 device");
+        return;
+    };
+    #[repr(align(32))]
+    struct Views([[u32; 8]; 64]);
+    let mut views = Box::new(Views([[0; 8]; 64]));
+    let table = (&raw mut views.0) as u64;
+    let mut heap = crate::descriptor::test_view_heap_with_count(64);
+    heap.start = table;
+    let textures = [(); 2].map(|()| crate::resource::committed_for_paging_test());
+    let desc = [28u32, 4, 0x1688, 0, 0, 1, 0, 0, 0, 0];
+    for (texture, slot) in textures.into_iter().zip([31, 32]) {
+        crate::descriptor::create_srv(std::ptr::null_mut(), texture, &desc, table + slot * 32);
+    }
+    let named = || textures.map(|texture| fills(false, texture as usize));
+    let forget = || textures.iter().for_each(|&texture| crate::hairtables::forget(texture as usize));
+
+    let list = gpu.new_list().expect("host command list");
+    let mut state = State::default();
+    let live = state.live.begin();
+    state.seen.begin(&list, live);
+    state.heaps[0] = (&raw const *heap) as usize;
+    state.compute.push(Root::Table(table));
+    state.compute.push(Root::Table(table));
+    let made = |hash: &str, on: bool| {
+        let (plan, mut translated) = stage_reading(vec![], vec![]);
+        translated.host.stage = suspect_shader::HwStage::Cs;
+        translated.threads = Some([8, 8, 1]);
+        crate::perf_flags::with_forced(crate::perf_flags::HAIR_TABLES, on, || {
+            crate::pipeline::test_indirect_split_compute_pipeline(hash, plan, translated)
+        })
+    };
+    const DRAW: u32 = 0;
+    const DISPATCH: u32 = 2;
+    // (An indirect call's arguments are nobody's memory: it ends after the
+    // look, with nothing recorded.)
+    for (hash, on, looks) in [
+        ("1c8165626a581de4", true, 1),
+        ("54bcc8478432ba15", true, 1),
+        ("1c8165626a581de4", false, 0),
+        ("34992f2b65a789a5", true, 0),
+    ] {
+        let pipeline = made(hash, on);
+        state.pipeline = pipeline.as_this() as usize;
+        for indirect in [false, true] {
+            let mut seen = [false; 2];
+            // Again where a texture that a test beside this one let go of
+            // came between.
+            for _ in 0..64 {
+                forget();
+                let before = looked();
+                if indirect {
+                    assert!(!state.execute_indirect(&list, (DISPATCH, 12, 1), 0x10, None));
+                } else {
+                    state.dispatch(&list, 1, 1, 1, false);
+                }
+                assert_eq!(looked() - before, looks, "{hash} indirect {indirect}");
+                seen = named();
+                if looks == 0 || seen == [true; 2] {
+                    break;
+                }
+            }
+            assert_eq!(seen, [looks == 1; 2], "{hash} indirect {indirect}");
+        }
+        let before = looked();
+        assert!(!state.execute_indirect(&list, (DRAW, 16, 1), 0x10, None));
+        assert_eq!(looked(), before, "a draw looks nothing up");
+    }
+    // A table outside its heap, or none: nothing is named, nothing read.
+    let pipeline = made("1c8165626a581de4", true);
+    state.pipeline = pipeline.as_this() as usize;
+    for (base, heap) in [(table + 40 * 32, state.heaps[0]), (table, 0)] {
+        forget();
+        state.heaps[0] = heap;
+        state.compute[0] = Root::Table(base);
+        state.note_hair_tables();
+        assert_eq!(named(), [false; 2]);
+    }
+    state.reset(std::ptr::null_mut());
+    state.live.end();
+    list.close();
+    list.release();
+    textures.into_iter().for_each(crate::resource::release_paging_test_texture);
 }

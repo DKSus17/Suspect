@@ -365,13 +365,17 @@ const AMBER: [u8; 4] = [255, 180, 40, 255];
 
 /// What does not move in any scene: ammunition, a name, a box with words in it, a bar, a crosshair.
 fn furniture(p: &mut Picture) {
+    at_the_edges(p);
+    p.fill(1918.0, 1060.0, 4.0, 40.0, [255, 255, 255, 180]);
+    p.fill(1900.0, 1078.0, 40.0, 4.0, [255, 255, 255, 180]);
+}
+
+fn at_the_edges(p: &mut Picture) {
     p.text(3400.0, 1960.0, 72.0, 5, 11, WHITE);
     p.text(3440.0, 2050.0, 36.0, 6, 12, [200, 200, 200, 220]);
     p.fill(1500.0, 120.0, 840.0, 110.0, [0, 0, 0, 120]);
     p.text(1540.0, 150.0, 48.0, 22, 13, WHITE);
     p.fill(120.0, 2080.0, 600.0, 14.0, [60, 200, 90, 255]);
-    p.fill(1918.0, 1060.0, 4.0, 40.0, [255, 255, 255, 180]);
-    p.fill(1900.0, 1078.0, 40.0, 4.0, [255, 255, 255, 180]);
 }
 
 /// A marker with its distance under it.
@@ -385,6 +389,8 @@ struct Out {
     drawn: Picture,
     truth: Option<Picture>,
     moves: Vec<[f32; 6]>,
+    /// What the log is told: the pieces moved, those left in doubt, and all.
+    told: Option<[u32; 3]>,
     /// The reading, and what the draw takes over the plane's own.
     read_ms: f64,
     draw_ms: f64,
@@ -412,7 +418,9 @@ fn between(
     assert!(read(&card.host.device, &card.list, &a, RGBA, &was, None, steps, None), "the passes were made");
     card.go();
     card.mark(0);
-    assert!(read(&card.host.device, &card.list, &b, RGBA, &is, Some(&was), steps, camera.map(|m| (m, true))));
+    // (the near plane is 0.1 m off in every matrix of these tests)
+    let moved = camera.map(|clip_to_earlier| Moved { clip_to_earlier, depth_inverted: true, close: 0.05 });
+    assert!(read(&card.host.device, &card.list, &b, RGBA, &is, Some(&was), steps, moved));
     card.mark(1);
     unsafe { card.list.ResourceBarrier(&[transition(&b, READ, DRAWN)]) };
     card.go();
@@ -450,7 +458,7 @@ fn between(
     for m in &moves {
         println!("    ({:.0} {:.0})-({:.0} {:.0}) by {:.1} {:.1} texels", m[0], m[1], m[2], m[3], m[4], m[5]);
     }
-    Out { today, drawn, truth, moves, read_ms, draw_ms }
+    Out { today, drawn, truth, moves, told: is.count(), read_ms, draw_ms }
 }
 
 /// The pixels two pictures differ in by more than `by`, and the most they do.
@@ -520,11 +528,12 @@ fn the_present_does_not_wait_for_the_compiler() {
 #[test]
 fn only_a_plain_no_turns_it_off() {
     for no in ["0", " off ", "False", "no"] {
-        assert!(!asked(Some(no)), "{no}");
+        assert_eq!(asked(Some(no)), Asked::No, "{no}");
     }
     for yes in [None, Some(""), Some("1"), Some("on"), Some("maybe")] {
-        assert!(asked(yes), "{yes:?}");
+        assert_eq!(asked(yes), Asked::Yes, "{yes:?}");
     }
+    assert_eq!(asked(Some(" Old ")), Asked::Old);
 }
 
 #[test]
@@ -570,6 +579,9 @@ fn a_marker_is_half_way_and_everything_else_stays() {
         let out = half_way(&mut card, output, &scene(0.0, 0), &scene(1.0, 1), Some(&scene(0.5, 1)), None);
         right(&format!("marker-{}", output[0]), &out, 64, 40);
         assert!(!out.moves.is_empty());
+        let told = out.told.expect("the log is told");
+        assert_eq!((told[0] as usize, told[1]), (out.moves.len(), 0), "{told:?}");
+        assert!(told[2] > told[0], "{told:?}");
     }
 }
 
@@ -818,6 +830,441 @@ fn a_plane_full_of_words_costs_little() {
         all.sort_by(f64::total_cmp);
         println!("  {name}: read and drawn in {:.3} ms, at most {:.3}", all[2], all[4]);
     }
+}
+
+/// Where a marker was drawn in the generated frame.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Fate {
+    /// Half way, once and whole.
+    Way,
+    /// Where it is in the frame led up to, once and whole.
+    Stays,
+    /// Neither: twice, torn or half there.
+    Broken,
+}
+
+/// What became of a marker of `radius` that is at `now` in the plane and would be at `half` in the frame half way.
+fn fate(out: &Out, half: [f32; 2], now: [f32; 2], radius: f32) -> Fate {
+    let truth = out.truth.as_ref().expect("a truth to compare with");
+    let [w, h] = out.drawn.size;
+    let scale = w as f32 / PLANE[0] as f32;
+    // A pixel is off that is not between those of the picture round that place: less than a pixel to a side is no matter,
+    // a second marker, a cut or one half there is.
+    // For one that stays, another marker may be on its way over the empty ground round it, or have left the place where
+    // this one would be half way: neither is a fault of this one's. This one there a second time is.
+    let ground = out.today.texels[0];
+    let off = |picture: &Picture, at: [f32; 2], stays: bool| {
+        let (x, y, r) = (at[0] * scale, at[1] * scale, radius * scale + 3.0);
+        let mut off = 0;
+        for y in (y - r).max(0.0) as usize..((y + r).max(0.0) as usize + 1).min(h) {
+            for x in (x - r).max(0.0) as usize..((x + r).max(0.0) as usize + 1).min(w) {
+                let drawn = out.drawn.texels[y * w + x];
+                let round = || {
+                    (y.saturating_sub(1)..(y + 2).min(h)).flat_map(move |y| (x.saturating_sub(1)..(x + 2).min(w)).map(move |x| picture.texels[y * w + x]))
+                };
+                let round_in = |p: &Picture| {
+                    (y.saturating_sub(1)..(y + 2).min(h)).any(|y| (x.saturating_sub(1)..(x + 2).min(w)).any(|x| p.texels[y * w + x] != ground))
+                };
+                let (today, way) = (round_in(&out.today), round_in(truth));
+                let own = (x as f32 - now[0] * scale).abs().max((y as f32 - now[1] * scale).abs()) <= r;
+                if stays && if at == now { !today && way } else { today && !way && !own } {
+                    continue;
+                }
+                off += usize::from((0..3).any(|c| {
+                    let (least, most) = round().fold((255, 0), |(l, m), t| (t[c].min(l), t[c].max(m)));
+                    drawn[c].saturating_add(24) < least || drawn[c] > most.saturating_add(24)
+                }));
+            }
+        }
+        off
+    };
+    if off(truth, half, false) <= 2 && off(truth, now, false) <= 2 {
+        Fate::Way
+    } else if off(&out.today, now, true) <= 2 && off(&out.today, half, true) <= 2 {
+        Fate::Stays
+    } else {
+        Fate::Broken
+    }
+}
+
+/// A camera behind a car: where it is on the ground, and which way it looks (radians, to the right).
+#[derive(Clone, Copy)]
+struct Behind {
+    at: [f32; 2],
+    yaw: f32,
+}
+
+/// Texels to a unit of a view's slope: a field of view of 50 degrees up and down.
+const FOCAL: f32 = 2316.0;
+
+impl Behind {
+    /// Where a point of the world is in the plane, and how far off.
+    fn sees(self, point: [f32; 3]) -> ([f32; 2], f32) {
+        let (x, z) = (point[0] - self.at[0], point[2] - self.at[1]);
+        let (sin, cos) = self.yaw.sin_cos();
+        let (right, ahead) = (x * cos - z * sin, x * sin + z * cos);
+        ([PLANE[0] as f32 / 2.0 + FOCAL * right / ahead, PLANE[1] as f32 / 2.0 - FOCAL * (point[1] - 2.0) / ahead], ahead)
+    }
+
+    /// The matrix from this view's clip space (depth inverted, the near plane 0.1 m off) to `before`'s.
+    fn to_earlier(self, before: Behind) -> [[f32; 4]; 4] {
+        let sx = FOCAL / (PLANE[0] as f32 / 2.0);
+        let (sin, cos) = (self.yaw - before.yaw).sin_cos();
+        let (s, c) = before.yaw.sin_cos();
+        let (x, z) = (self.at[0] - before.at[0], self.at[1] - before.at[1]);
+        let (right, ahead) = ((x * c - z * s) / 0.1, (x * s + z * c) / 0.1);
+        [
+            [cos, 0.0, 0.0, -sin / sx],
+            [0.0, 1.0, 0.0, 0.0],
+            [right * sx, 0.0, 0.0, ahead],
+            [sx * sin, 0.0, 0.0, cos],
+        ]
+    }
+}
+
+/// The title's map as it is at the wheel: a plate with round corners through which a little of the world shows, streets
+/// that go by and turn under it, the player in the middle and icons that lie on its edge.
+fn street_map(p: &mut Picture, [x, y, w, h]: [f32; 4], along: f32, angle: f32) {
+    let (sin, cos) = angle.sin_cos();
+    for yy in y as usize..(y + h) as usize {
+        for xx in x as usize..(x + w) as usize {
+            let (dx, dy) = (xx as f32 + 0.5 - x - w / 2.0, yy as f32 + 0.5 - y - h / 2.0);
+            let (cx, cy) = ((dx.abs() - w / 2.0 + 24.0).max(0.0), (dy.abs() - h / 2.0 + 24.0).max(0.0));
+            let a = (24.5 - cx.hypot(cy)).clamp(0.0, 1.0) * 0.84;
+            let (u, v) = (dx * cos - dy * sin, dx * sin + dy * cos - along);
+            let street = (u / 170.0).rem_euclid(1.0) < 0.11 || (v / 130.0).rem_euclid(1.0) < 0.12;
+            let route = (u - 4.0).abs() < 9.0;
+            let c = if route { [190.0, 70.0, 230.0] } else if street { [120.0, 128.0, 130.0] } else { [58.0, 110.0, 82.0] };
+            p.texels[yy * p.size[0] + xx] = [(c[0] * a) as u8, (c[1] * a) as u8, (c[2] * a) as u8, (255.0 * a) as u8];
+        }
+    }
+    p.diamond(x + w / 2.0, y + h * 0.75, 16.0, WHITE);
+    p.diamond(x + w * 0.8, y + h, 22.0, [255, 110, 160, 255]);
+    p.diamond(x + w * 0.3 + 60.0 * angle, y, 22.0, CYAN);
+}
+
+/// The title's own place and size for it, in a plane of 3840x2160.
+const MAP: [f32; 4] = [64.0, 1768.0, 604.0, 336.0];
+
+/// A marker over a place: where, what colour, and how its size and its opacity go with how far off it is.
+struct Post {
+    at: [f32; 3],
+    colour: [u8; 4],
+    radius: fn(f32) -> f32,
+    alpha: fn(f32) -> f32,
+    /// How far under it its distance is written, if it is.
+    metres: Option<f32>,
+}
+
+impl Post {
+    fn draw(&self, p: &mut Picture, at: [f32; 2], far: f32) {
+        let (r, alpha) = ((self.radius)(far), (self.alpha)(far));
+        let colour = [self.colour[0], self.colour[1], self.colour[2], (alpha * 255.0) as u8];
+        p.diamond(at[0], at[1], r, colour);
+        let Some(under) = self.metres else { return };
+        let words = format!("{far:.0}m");
+        for (i, c) in words.bytes().enumerate() {
+            let left = at[0] + (i as f32 - words.len() as f32 / 2.0) * 34.0 * 0.62;
+            p.text(left, at[1] + r + under, 34.0, 1, 40 + u32::from(c), colour);
+        }
+    }
+}
+
+/// At the wheel at 25 frames a second: the camera goes on and turns, the map goes by and turns, a counter runs; and every
+/// marker over a place is half way in the frame half way, whether it is one of several alike, close by, growing or fading in.
+#[test]
+fn at_the_wheel_every_marker_goes_with_the_world() {
+    let Some(mut card) = card() else { return };
+    let (even, solid): (fn(f32) -> f32, fn(f32) -> f32) = (|_| 34.0, |_| 1.0);
+    let post = |at, colour| Post { at, colour, radius: even, alpha: solid, metres: None };
+    let shop = [255, 255, 255, 255];
+    let posts = [
+        ("far ahead", post([12.0, 12.0, 420.0], AMBER)),
+        ("one of four alike, 60 m", post([-14.0, 5.0, 60.0], shop)),
+        ("one of four alike, 45 m", post([9.0, 6.5, 45.0], shop)),
+        ("one of four alike, 30 m", post([-9.5, 4.5, 30.0], shop)),
+        ("one of four alike, 22 m", post([8.0, 4.2, 22.0], shop)),
+        ("close by", post([3.0, 3.6, 9.0], [90, 200, 60, 255])),
+        ("that grows", Post { at: [-3.6, 3.8, 14.0], colour: CYAN, radius: |far| 34.0 * (16.0 / far).min(2.0), alpha: solid, metres: None }),
+        ("that fades in", Post { at: [1.5, 5.5, 26.0], colour: [240, 80, 80, 255], radius: even, alpha: |far| ((29.0 - far) / 5.0).clamp(0.2, 1.0), metres: None }),
+        ("with its distance close under it", Post { metres: Some(10.0), ..post([-20.0, 9.5, 52.0], AMBER) }),
+        ("with its distance farther under it", Post { metres: Some(40.0), ..post([30.0, 12.0, 58.0], CYAN) }),
+    ];
+    // Metres and degrees a frame: 90 km/h straight on, in a bend, and with the camera swung round by hand.
+    let mut jumps = Vec::new();
+    for (way, on, turn) in [("straight on", 1.0f32, 0.0f32), ("a bend", 0.8, 1.8), ("a sharp turn", 0.5, 4.5), ("the camera swung", 1.0, -7.0)] {
+        for known in [true, false] {
+            let before = Behind { at: [0.0, 0.0], yaw: 0.0 };
+            let yaw = turn.to_radians();
+            let now = Behind { at: [on * (yaw / 2.0).sin(), on * (yaw / 2.0).cos()], yaw };
+            let scene = |t: f32, k: f32| {
+                let mut p = Picture::new(PLANE);
+                p.text(3400.0, 1960.0, 72.0, 5, 11, WHITE);
+                p.text(1500.0, 90.0, 48.0, 22, 13, WHITE);
+                street_map(&mut p, MAP, 14.0 * k, 0.2 + yaw * k);
+                p.text(3300.0, 1700.0, 90.0, 2, 900 + k as u32, WHITE);
+                for (_, post) in &posts {
+                    let ((a, was), (b, far)) = (before.sees(post.at), now.sees(post.at));
+                    post.draw(&mut p, [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], if k > 0.0 { far } else { was });
+                }
+                p
+            };
+            println!("{way}, the camera {}", if known { "known" } else { "not known" });
+            let camera = now.to_earlier(before);
+            let out = half_way(&mut card, FULL_HD, &scene(0.0, 0.0), &scene(1.0, 1.0), Some(&scene(0.5, 1.0)), known.then_some(&camera));
+            let name = format!("wheel-{way}-{known}").replace(' ', "-");
+            out.today.save(&format!("{name}-today"));
+            out.drawn.save(&format!("{name}-drawn"));
+            out.truth.as_ref().unwrap().save(&format!("{name}-truth"));
+            for (name, post) in &posts {
+                let (a, (b, far)) = (before.sees(post.at).0, now.sees(post.at));
+                let half = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+                let r = (post.radius)(far) + post.metres.map_or(0.0, |under| under + 34.0);
+                let whole = |at: [f32; 2]| at[0] > r && at[1] > r && at[0] < PLANE[0] as f32 - r && at[1] < PLANE[1] as f32 - r;
+                if !(whole(a) && whole(b)) {
+                    continue;
+                }
+                let gone = (b[0] - a[0]).hypot(b[1] - a[1]) / 2.0;
+                let fate = fate(&out, half, b, r);
+                println!("    {name}: {gone:.0} pixels in one frame, {fate:?}");
+                assert!(fate != Fate::Broken, "{way}: the marker {name} is drawn wrong");
+                if known && fate != Fate::Way {
+                    jumps.push(format!("{way}: {name}, {gone:.0} pixels"));
+                }
+            }
+            // The map, the counter and the rest are as they are in the frame led up to.
+            let map = MAP.map(|v| v / 2.0);
+            let moved = (0..FULL_HD[1]).flat_map(|y| (0..FULL_HD[0]).map(move |x| (x, y))).filter(|&(x, y)| {
+                let inside = (x as f32) < map[0] + map[2] + 14.0 && y as f32 > map[1] - 14.0;
+                inside && out.today.texels[y * FULL_HD[0] + x] != out.drawn.texels[y * FULL_HD[0] + x]
+            });
+            assert_eq!(moved.count(), 0, "{way}: the map is not as it was");
+        }
+    }
+    assert!(jumps.is_empty(), "markers that jump: {jumps:#?}");
+}
+
+/// Streets at random: markers of a few kinds close to one another, some of them over cars that drive, and the camera moved
+/// in some way, told of by up to a fifth wrong, as where the title places its markers with another frame's camera. None is
+/// drawn wrong, and most go half way.
+#[test]
+fn on_any_street_no_marker_is_drawn_wrong() {
+    let Some(mut card) = card() else { return };
+    let mut seed = 0x2545_f491_4f6c_dd1du64;
+    let mut any = |from: f32, to: f32| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        from + (to - from) * ((seed >> 40) as f32 / (1u64 << 24) as f32)
+    };
+    // What lies in the corners, with some room round it.
+    let taken = [[MAP[0], MAP[1], MAP[2], MAP[3]], [3240.0, 1660.0, 600.0, 500.0], [1480.0, 70.0, 760.0, 90.0]];
+    let (mut ways, mut stays, mut wrong, mut read_ms) = (0, 0, Vec::new(), f32::MAX);
+    for street in 0..24 {
+        let before = Behind { at: [0.0, 0.0], yaw: 0.0 };
+        let (on, yaw) = (any(0.0, 1.6), any(-6.0, 6.0).to_radians());
+        let gone = |yaw: f32| Behind { at: [on * (yaw / 2.0).sin(), on * (yaw / 2.0).cos()], yaw };
+        let now = gone(yaw);
+        // (and where each was in the frame before)
+        let mut posts: Vec<(Post, [f32; 3])> = Vec::new();
+        for _ in 0..200 {
+            let far = any(8.0, 130.0);
+            let post = Post {
+                at: [any(-0.7, 0.7) * far, any(3.0, 11.0), far],
+                colour: [WHITE, WHITE, AMBER, CYAN][any(0.0, 3.99) as usize],
+                radius: if any(0.0, 1.0) < 0.7 { |_| 34.0 } else { |far| 34.0 * (20.0 / far).clamp(0.7, 1.6) },
+                alpha: if any(0.0, 1.0) < 0.8 { |_| 1.0 } else { |far| ((90.0 - far) / 60.0).clamp(0.3, 1.0) },
+                metres: (any(0.0, 1.0) < 0.3).then_some(10.0),
+            };
+            let drives = if any(0.0, 1.0) < 0.25 { [any(-0.6, 0.6), any(-1.2, 1.2)] } else { [0.0; 2] };
+            let was = [post.at[0] - drives[0], post.at[1], post.at[2] - drives[1]];
+            // Not over one another nor over what lies in the corners, in both frames.
+            let apart = [(before, true), (now, false)].iter().all(|&(view, then)| {
+                let [x, y] = view.sees(if then { was } else { post.at }).0;
+                let free = |r: &[f32; 4]| x + 130.0 < r[0] || x - 130.0 > r[0] + r[2] || y + 130.0 < r[1] || y - 130.0 > r[1] + r[3];
+                (130.0..PLANE[0] as f32 - 130.0).contains(&x)
+                    && (130.0..PLANE[1] as f32 - 130.0).contains(&y)
+                    && taken.iter().all(free)
+                    && posts.iter().all(|(other, was)| {
+                        let [u, v] = view.sees(if then { *was } else { other.at }).0;
+                        (x - u).abs() > 170.0 || (y - v).abs() > 170.0
+                    })
+            });
+            if apart && posts.len() < 16 {
+                posts.push((post, was));
+            }
+        }
+        let scene = |t: f32, k: f32| {
+            let mut p = Picture::new(PLANE);
+            p.text(3400.0, 1960.0, 72.0, 5, 11, WHITE);
+            p.text(1500.0, 90.0, 48.0, 22, 13, WHITE);
+            street_map(&mut p, MAP, 14.0 * k, 0.2 + yaw * k);
+            for (post, was) in &posts {
+                let ((a, was), (b, far)) = (before.sees(*was), now.sees(post.at));
+                post.draw(&mut p, [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], if k > 0.0 { far } else { was });
+            }
+            p
+        };
+        let camera = gone(yaw * any(0.8, 1.2)).to_earlier(before);
+        let out = half_way(&mut card, FULL_HD, &scene(0.0, 0.0), &scene(1.0, 1.0), Some(&scene(0.5, 1.0)), Some(&camera));
+        read_ms = read_ms.min(out.read_ms as f32);
+        for (post, was) in &posts {
+            let (a, (b, far)) = (before.sees(*was).0, now.sees(post.at));
+            let r = (post.radius)(far) + post.metres.map_or(0.0, |under| under + 34.0);
+            match fate(&out, [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0], b, r) {
+                Fate::Way => ways += 1,
+                Fate::Stays => stays += 1,
+                Fate::Broken => wrong.push(format!("street {street}, {:.0} {:.0}, from {:.0} {:.0}", b[0], b[1], a[0], a[1])),
+            }
+        }
+        if !wrong.is_empty() {
+            out.drawn.save(&format!("street-{street}-drawn"));
+            out.truth.as_ref().unwrap().save(&format!("street-{street}-truth"));
+        }
+    }
+    println!("  {ways} half way, {stays} where they are, {} wrong: {wrong:#?}; read from {read_ms:.3} ms", wrong.len());
+    assert!(wrong.is_empty(), "{} markers are drawn wrong", wrong.len());
+    assert!(ways > 9 * stays, "too many markers jump: {stays} of {}", ways + stays);
+}
+
+/// Markers that cross, one that turns about itself, one that comes in at the edge and one that goes behind words: each is
+/// drawn once and whole at every step, half way or where it is in the frame led up to.
+#[test]
+fn markers_that_cross_turn_or_leave_are_drawn_once() {
+    let Some(mut card) = card() else { return };
+    let arrow = |p: &mut Picture, at: [f32; 2], angle: f32| {
+        for k in 0..30 {
+            let (sin, cos) = angle.sin_cos();
+            let along = k as f32 * 2.0 - 30.0;
+            let wide = 26.0 - k as f32 * 0.8;
+            for side in [-1.0f32, 1.0] {
+                let across = side * wide * 0.5;
+                p.fill(at[0] + along * cos - across * sin - 5.0, at[1] + along * sin + across * cos - 5.0, 10.0, 10.0, [255, 80, 80, 255]);
+            }
+        }
+    };
+    let (crossing, turning) = (|k: f32| [[1200.0 + 46.0 * k, 700.0], [1700.0 - 38.0 * k, 712.0]], |k: f32| [2500.0 + 30.0 * k, 900.0]);
+    let (edge, behind) = (|k: f32| [-90.0 + 44.0 * k, 1000.0], |k: f32| [2200.0 + 52.0 * k, 420.0]);
+    let scene = |t: f32, k: f32| {
+        let mut p = Picture::new(PLANE);
+        p.text(2520.0, 400.0, 40.0, 6, 77, WHITE);
+        let [a, b] = crossing(t);
+        p.diamond(a[0], a[1], 34.0, CYAN);
+        p.diamond(b[0], b[1], 34.0, AMBER);
+        arrow(&mut p, turning(t), 0.35 * k);
+        p.diamond(edge(t)[0], edge(t)[1], 34.0, [90, 220, 90, 255]);
+        p.diamond(behind(t)[0], behind(t)[1], 34.0, CYAN);
+        p
+    };
+    let mut ways = [0; 5];
+    for step in 0..12 {
+        let (a, b) = (step as f32, step as f32 + 1.0);
+        let out = half_way(&mut card, FULL_HD, &scene(a, a), &scene(b, b), Some(&scene(a + 0.5, b)), None);
+        out.drawn.save(&format!("cross-{step}-drawn"));
+        let half = a + 0.5;
+        let marks = [
+            (crossing(half)[0], crossing(b)[0]),
+            (crossing(half)[1], crossing(b)[1]),
+            (turning(half), turning(b)),
+            (edge(half), edge(b)),
+            (behind(half), behind(b)),
+        ];
+        // Those that lie over one another share their surroundings: they are looked at together, by every pixel there.
+        let over = (marks[0].1[0] - marks[1].1[0]).abs() < 220.0;
+        for (n, &(half, now)) in marks.iter().enumerate() {
+            if over && n < 2 || now[0] < -30.0 {
+                continue;
+            }
+            let fate = fate(&out, half, now, 34.0);
+            println!("    step {step}, marker {n}: {fate:?}");
+            assert!(fate != Fate::Broken, "step {step}: marker {n} is drawn wrong");
+            ways[n] += usize::from(fate == Fate::Way);
+        }
+        if over {
+            // As much of each colour as in the frame led up to, so neither is there twice nor cut.
+            for colour in [CYAN, AMBER] {
+                let much = |p: &Picture| {
+                    let near = |t: &[u8; 4]| (0..3).all(|c| t[c].abs_diff(colour[c]) < 40);
+                    (300..400).flat_map(|y| &p.texels[y * 1920 + 500..y * 1920 + 1000]).filter(|t| near(t)).count()
+                };
+                let (drawn, truth, today) = (much(&out.drawn), much(out.truth.as_ref().unwrap()), much(&out.today));
+                let (least, most) = (truth.min(today), truth.max(today));
+                assert!(drawn + 30 >= least && drawn <= most + 30, "step {step}: {drawn} pixels of {colour:?}, not {least} to {most}");
+            }
+        }
+    }
+    println!("  half way: {ways:?}");
+    assert!(ways[0] >= 5 && ways[1] >= 5, "the two that cross are half way before and after: {ways:?}");
+}
+
+/// Where the picture is HDR10 the plane, which is not, is drawn through the same conversion on its way as in its place.
+#[test]
+fn a_marker_is_half_way_in_hdr_too() {
+    if crate::overlay::ingame::tests::run_in_child_of("fgui::tests", "a_marker_is_half_way_in_hdr_too") {
+        return;
+    }
+    let Some(mut card) = card() else { return };
+    crate::hdr::set_active(true);
+    let scene = |at: f32| {
+        let mut p = Picture::new(PLANE);
+        furniture(&mut p);
+        marker(&mut p, [2700.0 - 96.0 * at, 900.0 + 7.0 * at], 412, CYAN);
+        p
+    };
+    let out = half_way(&mut card, FULL_HD, &scene(0.0), &scene(1.0), Some(&scene(0.5)), None);
+    right("hdr", &out, 64, 40);
+    assert_eq!(out.moves.len(), 1);
+}
+
+/// A map is a window over streets that go by: it stays whole and where it is, whatever its size and its ground.
+#[test]
+fn a_map_of_any_size_keeps_its_place_as_its_streets_go_by() {
+    let Some(mut card) = card() else { return };
+    for (size, w, h) in [("the title's", 604.0, 336.0), ("a smaller one", 480.0, 270.0), ("a small one", 360.0, 200.0), ("a round one", 300.0, 300.0)] {
+        for (going, along, angle) in [("on", 9.0f32, 0.0f32), ("on faster", 26.0, 0.0), ("round a bend", 12.0, 0.03), ("round a corner", 6.0, 0.12)] {
+            let scene = |k: f32| {
+                let mut p = Picture::new(PLANE);
+                p.text(3400.0, 1960.0, 72.0, 5, 11, WHITE);
+                street_map(&mut p, [64.0, 1768.0, w, h], 40.0 + along * k, angle * k);
+                p
+            };
+            println!("{size} map, {going}");
+            let out = half_way(&mut card, FULL_HD, &scene(0.0), &scene(1.0), None, None);
+            same(&format!("map-{w}-{going}").replace(' ', "-"), &out);
+        }
+    }
+}
+
+/// The performance monitor (F9) and the pipelines' progress lie in a corner and leave the markers to move; a menu over the
+/// game does not.
+#[test]
+fn a_panel_in_a_corner_does_not_stop_the_markers() {
+    use crate::overlay::suspect;
+    if crate::overlay::ingame::tests::run_in_child_of("fgui::tests", "a_panel_in_a_corner_does_not_stop_the_markers") {
+        return;
+    }
+    assert!(!covered());
+    suspect::show_monitor(suspect::Scene::new(300.0, 100.0));
+    assert!(crate::overlay::shown(), "the monitor is up");
+    assert!(!covered(), "with the F9 monitor up no marker moves");
+    assert!(covered_as(Asked::Old), "as it was in 2.2.0");
+    let menu = suspect::show_menu(suspect::Scene::new(800.0, 1080.0));
+    assert!(covered(), "the F10 menu lies over the game");
+    assert!(suspect::hide_shown(&menu));
+    assert!(!covered());
+    suspect::set_menu_open(true);
+    assert!(covered(), "a menu has the input");
+    suspect::set_menu_open(false);
+    assert!(!covered());
+}
+
+/// Frame Warp chosen, and stepping aside for frame generation, leaves the markers to move.
+#[test]
+fn only_a_frame_warp_that_runs_stops_the_markers() {
+    assert!(!warped_as(Asked::Yes, true, false), "it steps aside for frame generation");
+    assert!(warped_as(Asked::Yes, true, true));
+    assert!(!warped_as(Asked::Yes, false, true) && !warped_as(Asked::Old, false, false));
+    assert!(warped_as(Asked::Old, true, false), "as it was in 2.2.0");
 }
 
 /// Two planes from files (raw RGBA, 3840x2160), drawn half way: `SUSPECT_TEST_PLANES` names the folder and

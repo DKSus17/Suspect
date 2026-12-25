@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! NVIDIA's own files a version needs for DLSS, Reflex and Frame Generation (`<version>\dlss` and
 //! `<version>\streamline`, where the engine looks).
-//! They are NVIDIA's, under its licence: this project ships none. The player gives them from a
-//! place on this PC (NVIDIA's Streamline SDK ZIP, or another installation already accepted), and
-//! only the pinned files are taken, each by its size and SHA-256. Nothing is downloaded.
+//! They are NVIDIA's, under its licences, not the GPL. Since 2.2.1 the engine's package brings them, unmodified. For
+//! a version without them the player gives them from a place on this PC (NVIDIA's Streamline SDK
+//! ZIP, or another installation already accepted), and only the pinned files are taken, each by
+//! its size and SHA-256. Nothing is downloaded.
 
 use crate::dialect::{self, Dialect};
 use crate::home::Home;
@@ -11,6 +12,8 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+
+pub mod find;
 
 pub struct Pinned {
     /// Its name in the SDK ZIP.
@@ -72,7 +75,7 @@ pub fn state(version: &Path) -> State {
     State { present: FILES.len() - missing.len(), total: FILES.len(), missing, model: neural_model(version) }
 }
 
-/// NVIDIA's DLSS 5 model, which neither the Streamline SDK nor this project brings. An engine up to
+/// NVIDIA's DLSS 5 model, which the Streamline SDK does not bring; the engine's package does since 2.2.1. An engine up to
 /// 2.0.0-beta looks for it beside its program and in `dlss`, a later one in the folder of its number
 /// format ([`MODEL_FOLDERS`]); both use it only when NVIDIA's signature on it is valid, which they check
 /// themselves at start.
@@ -83,6 +86,10 @@ const MODEL_FOLDERS: [&str; 3] = ["dlssnr/fp8", "dlssnr/fp16", "dlssnr/standard"
 /// Where a later engine looks for the openNR build of the model, which RTX 20, 30 and 40 need (`nr/opennr.rs` of its
 /// `suspect-gpu`). The player brings it; the engine checks it by its SHA-256.
 pub const OPENNR_FOLDER: &str = "dlss-nr-compat";
+/// The one openNR build the engine accepts (310.9.16; `nr/opennr/digest.rs` of its `suspect-gpu`, which a test here
+/// reads). It has the name of NVIDIA's own model and is another file: no one's signature is on it, so its SHA-256
+/// is all that says what it is. This project ships none; the player's own copy is taken by this pin ([`find`]).
+pub const OPENNR: Pinned = pin(NEURAL_MODEL, "dlss-nr-compat/nvngx_dlssnr.dll", 276_162_560, "cdfa6c1ec784867182164c7836f324f087b5c9f374d0c9fe46f54999feabf3ed");
 
 /// Whether a version has the DLSS 5 model where the engine looks. Only its presence is seen here.
 pub fn neural_model(version: &Path) -> bool {
@@ -90,19 +97,24 @@ pub fn neural_model(version: &Path) -> bool {
     folders.iter().any(|f| version.join(f).join(NEURAL_MODEL).is_file())
 }
 
-/// Whether a version has an openNR build where a later engine looks. Only its presence is seen here.
+/// Whether a version has a file of the size of the openNR build where a later engine looks (its SHA-256 is checked
+/// when it is put there by [`find`], and by the engine at each start).
 pub fn open_model(version: &Path) -> bool {
-    version.join(OPENNR_FOLDER).join(NEURAL_MODEL).is_file()
+    there(version, &OPENNR)
 }
 
 /// Puts the pinned model where a later engine looks for it: the same file under a second name, or a copy where
 /// the drive has no such names.
 pub fn place_model(version: &Path) -> Result<(), String> {
-    let (from, to) = (version.join(EXTRA[0].name), version.join(MODEL_FOLDERS[0]).join(NEURAL_MODEL));
-    if dialect::of(&crate::engine::noted(version)) != Dialect::Toml || to.exists() || !there(version, &EXTRA[0]) {
+    place_pin(version, &EXTRA[0]).map_err(|e| e.to_string())
+}
+
+fn place_pin(version: &Path, p: &Pinned) -> std::io::Result<()> {
+    let (from, to) = (version.join(p.name), version.join(MODEL_FOLDERS[0]).join(NEURAL_MODEL));
+    if dialect::of(&crate::engine::noted(version)) != Dialect::Toml || to.exists() || !there(version, p) {
         return Ok(());
     }
-    second_name(&from, &to).map_err(|e| e.to_string())
+    second_name(&from, &to)
 }
 
 /// The same file under a second name, or a whole copy where the drive has no such names.
@@ -173,17 +185,25 @@ fn install_pin(version: &Path, from: &From, p: &Pinned, repair: bool) -> Result<
 
 /// Every installed version gets the files another one already has.
 pub fn share(home: &Home, version: &Path) {
+    share_pins(home, version, FILES, EXTRA);
+}
+
+fn share_pins(home: &Home, version: &Path, files: &[Pinned], extra: &[Pinned]) {
     let mut others: Vec<PathBuf> = std::fs::read_dir(home.versions()).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p != version).collect();
     others.sort_by_cached_key(|dir| std::cmp::Reverse(crate::engine::version_key(&crate::engine::noted(dir).version)));
     if dialect::of(&crate::engine::noted(version)) == Dialect::Toml {
         share_models(&others, version);
     }
-    if state(version).missing.is_empty() && EXTRA.iter().all(|p| there(version, p)) {
+    if files.iter().chain(extra).all(|p| there(version, p)) {
         return;
     }
     let from = From::Folders(others);
-    for p in FILES.iter().chain(EXTRA) {
+    for p in files.iter().chain(extra) {
         let _ = install_pin(version, &from, p, false);
+    }
+    // The model taken now is where a later engine looks at once, not only from the next start of the game.
+    if let Some(model) = extra.first() {
+        let _ = place_pin(version, model);
     }
 }
 
@@ -257,7 +277,31 @@ mod tests {
         std::fs::create_dir_all(version.join(OPENNR_FOLDER)).unwrap();
         assert!(!open_model(&version));
         std::fs::write(version.join(OPENNR_FOLDER).join(NEURAL_MODEL), "x").unwrap();
+        assert!(!open_model(&version), "a file of the name that cannot be the build");
+        std::fs::File::create(version.join(OPENNR_FOLDER).join(NEURAL_MODEL)).unwrap().set_len(OPENNR.size).unwrap();
         assert!(open_model(&version) && !neural_model(&version), "not NVIDIA's own");
+    }
+
+    /// An engine of before keeps the pinned model in `dlss` alone. The new version that takes it has it where it looks
+    /// at once: the page says so without a start of the game.
+    #[test]
+    fn a_new_version_has_the_pinned_model_of_an_engine_of_before_where_it_looks() {
+        let s = crate::home::scratch::Scratch::new("nvfiles-carried-pin");
+        let home = &s.0;
+        let model = pin(NEURAL_MODEL, "dlss/nvngx_dlssnr.dll", 3, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        let (before, new, bad) = (home.versions().join("v1.5.0"), home.versions().join("v2.1.0"), home.versions().join("v2.0.0"));
+        for (dir, text) in [(&before, "abc"), (&bad, "abd")] {
+            std::fs::create_dir_all(dir.join("dlss")).unwrap();
+            std::fs::write(dir.join(model.name), text).unwrap();
+        }
+        std::fs::create_dir_all(&new).unwrap();
+        for _ in 0..2 {
+            share_pins(home, &new, &[], std::slice::from_ref(&model));
+            assert_eq!(std::fs::read(new.join(model.name)).unwrap(), b"abc", "the one that is the pinned file, not the newer one that is not");
+            assert_eq!(std::fs::read(new.join("dlssnr/fp8").join(NEURAL_MODEL)).unwrap(), b"abc");
+            assert!(neural_model(&new));
+        }
+        assert_eq!(std::fs::read(before.join(model.name)).unwrap(), b"abc", "copied, not moved");
     }
 
     #[test]

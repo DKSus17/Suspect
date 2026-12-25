@@ -45,6 +45,6 @@
 - With frame generation on, shadows and map icons can jump a little.
 - You need 64-bit Windows, an NVIDIA GTX 16, RTX 20 or newer, about 10 GB free and your own copy of the game. No game files are included.
 
-[Discord](https://discord.gg/fN5pAaDZgJ) · [Fluxer](https://fluxer.gg/JFDI8D1K) · [Patreon](https://www.patreon.com/suspectproject) · [X](https://x.com/DKSuspect) · [TikTok](https://www.tiktok.com/@dksuspect)
+[Fluxer](https://fluxer.gg/JFDI8D1K) · [X](https://x.com/DKSuspect) · [TikTok](https://www.tiktok.com/@dksuspect)
 
 GPL-3.0-or-later · Engine based on larp-more-better v0.8.1 · VISE 0.9.5 by letilav0 (MIT). [Credits and licenses](https://github.com/DKSus17/Suspect/releases/download/v2.0.0/VIctory-Suspect-v2.0.0-licenses.zip) · [Source](https://github.com/DKSus17/Suspect/releases/download/v2.0.0/VIctory-Suspect-v2.0.0-source.zip)

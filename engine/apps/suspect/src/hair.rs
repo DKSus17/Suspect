@@ -10,13 +10,13 @@
 //! (+0x3b14b9, `AddAABB(.., 2)`), when bit 28 of the hair's draw flags is set. That bit is
 //! composed at +0x3b10a5 from three bytes (+0x8d59c28, +0x8d59c29, +0x8d7aae0) that +0x5b28110
 //! sets once, at boot, only when the settings' `rt_local_shadows` (+0x58c) is above Low. At Low
-//! (the title's own, and what suspect holds it at: `SUSPECT_RT_LOCAL_SHADOWS_ABOVE_RETAIL`) no hair
+//! (the title's own on Series S and X, and Suspect's unless the player raises it) no hair
 //! box is made, the hair's tiles go through `CS_ShadowRenderTiledMiscAlpha`, and hair lit by
 //! the sun from behind or beside glows through its whole volume.
 //!
 //! The patch: bit 28 is set whatever those bytes say. The three bytes stay as the title made
 //! them, so the local lights' ray-traced shadows (which the same bytes turn on, with the blocky
-//! tiles of issue #4 above Low) are untouched. The box list is bounded (+0x516e2d0 drops a box
+//! tiles of issue #4 above Low until the shaders were put right) are untouched. The box list is bounded (+0x516e2d0 drops a box
 //! when the list is full), so more boxes cannot overrun it.
 
 /// `cmp byte [rip+...], 0 ; je ; mov cl, [..c29] ; or cl, [..c28] ; mov eax, [rbp-10h] ;

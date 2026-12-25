@@ -50,7 +50,5 @@ and the mod menu on for everyone.
 **Install**: download `VIctory-Suspect-Launcher.exe`, open it and press "Download engine" in Versions. Coming from v1.0, just
 replace the launcher: your settings, saved games and NVIDIA's files stay. The other steps are in `README.txt`.
 
-**Problems and support**: https://www.patreon.com/suspectproject
-
 Licence: GPL-3.0 or later. The source code is in this repository. Based on VIctory Bogdy V2.5.0; every credit is in
 `NOTICE.md`. Not related to Rockstar Games, Take-Two, Microsoft or NVIDIA.

@@ -77,7 +77,7 @@ pub fn profile_rows(profile: &str) -> &'static [(&'static str, &'static str)] {
 }
 
 pub const ROWS: &[Row] = &[
-    row("graphics", "picture", RESOLUTION, Need::Any, &["1280x720", "1920x1080", "1920x1200", "2560x1080", "2560x1440", "2560x1600", "3440x1440", "3840x1600", "3840x2160", "3840x2400", "5120x1440"]),
+    row("graphics", "picture", RESOLUTION, Need::Any, &["1280x720", "1920x1080", "1920x1200", "2560x1080", "2560x1440", "2560x1600", "3440x1440", "3840x1080", "3840x1600", "3840x2160", "3840x2400", "5120x1440"]),
     row("graphics", "picture", ULTRAWIDE, Need::Any, &["auto", "on", "off"]),
     row("graphics", "picture", "display_mode", Need::Any, &["borderless", "windowed"]),
     row("graphics", "picture", "hdr", Need::Any, &["auto", "off", "on"]),

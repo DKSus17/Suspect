@@ -84,7 +84,7 @@ const ICONS = {
   performance: 'M4 17a8 8 0 1 1 16 0M12 17l4-6', mods: 'M4 4h7v7H4zM4 13h7v7H4zM13 13h7v7h-7zM16.5 4v7M13 7.5h7', bench: 'M5 20V10M12 20V4M19 20v-7', saves: 'M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6',
   storage: 'M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3', versions: 'M12 3l9 5-9 5-9-5zM3 12l9 5 9-5M3 16l9 5 9-5',
   diag: 'M3 12h4l3-8 4 16 3-8h4', news: 'M4 5h13v14H6a2 2 0 0 1-2-2zM17 9h3v8a2 2 0 0 1-2 2M7 9h7M7 13h7M7 16h4', settings: 'M4 7h10M18 7h2M4 17h2M10 17h10M14 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0M6 17a2 2 0 1 0 4 0 2 2 0 1 0-4 0',
-  discord: 'M4 5h16v11H11l-5 4v-4H4zM9 10.5h.01M12 10.5h.01M15 10.5h.01',
+  community: 'M4 5h16v11H11l-5 4v-4H4zM9 10.5h.01M12 10.5h.01M15 10.5h.01',
   display: 'M3 4h18v12H3zM8 20h8M12 16v4M7 8h4M7 11h7', controls: 'M7 8h10a5 5 0 0 1 5 5c0 3-1 5-3 5s-2.5-3-4-3H9c-1.500 0-2 3-4 3s-3-2-3-5a5 5 0 0 1 5-5zM7 11v3M5.500 12.500h3M16 11.500h.01M18 13.500h.01', overlay: 'M3 5h18v14H3zM6 8h6v4H6zM15 16v-3M17.500 16v-6M12.500 16v-1',
   options: 'M4 6h16M4 12h16M4 18h16M8 4v4M15 10v4M10 16v4', presets: 'M6 3h12v18l-6-4-6 4zM9 8h6M9 11h6', achievements: 'M8 4h8v5a4 4 0 0 1-8 0zM8 5H4v2a4 4 0 0 0 4 4M16 5h4v2a4 4 0 0 1-4 4M12 13v4M8 20h8M9 20l1-3h4l1 3', pc: 'M4 4h10v16H4zM7 8h4M7 11h4M9 16.500h.01M17 8h4v9h-4M17 20h4', ok: 'M4 12.5l5 5L20 6.5', info: 'M12 11v6M12 7h.01M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0', warn: 'M12 4l9 16H3zM12 10v5M12 17.5h.01', block: 'M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M8 8l8 8M16 8l-8 8', no: 'M6 12h12',
 };
@@ -103,10 +103,10 @@ const btn = (text, onclick, cls = '', more = {}) => h('button', { type: 'button'
 const panel = (title, sub, ...rest) => h('section', { class: 'panel' }, title && h('h2', null, title), sub && h('p', { class: 'sub' }, sub), rest);
 const head = (key, ...actions) => h('div', { class: 'head' }, h('div', null, h('h1', null, say(`nav_${key}`)), has(`${key}_sub`) && h('p', null, say(`${key}_sub`))), actions.length ? h('div', { class: 'row-flex' }, actions) : null);
 
-function toast(text, bad) {
+function toast(text, bad, ms = bad ? 9000 : 3200) {
   const el = h('div', { class: `toast ${bad ? 'bad' : ''}` }, text);
   $('toasts').append(el);
-  setTimeout(() => el.remove(), bad ? 9000 : 3200);
+  setTimeout(() => el.remove(), ms);
 }
 
 /** A question in the window's own dialog. Resolves to true/false, or with `input` to the text/null, of `max` letters. */
@@ -630,6 +630,112 @@ function capsPanel() {
     cap('fg', f.dlss, say('cap_no'), native && files, native ? 'cap_files' : hags ? 'cap_fg_hags' : 'cap_fg_fsr'),
     cap('mfg', f.frame_generation >= 3 || byItself || unlocked, hags ? say('cap_hags') : say(later ? 'cap_mfg_why_later' : 'cap_mfg_why'), f.frame_generation >= 3 && files, f.frame_generation >= 3 || (byItself && !files) ? 'cap_files' : byItself && !unlocked ? 'cap_mfg_builtin' : 'cap_mfg_unlocker'),
     cap('dlss5', !!f.neural_rendering, say('cap_no'), openReady || (b.neural_model && f.neural_rendering === 'native'), openNr ? 'cap_nr_open' : b.neural_model ? 'cap_nr_driver' : 'cap_nr_model')));
+}
+
+/**
+ * "Look for DLSS 5 on this PC": the model is NVIDIA's (the openNR build of it on RTX 20 to 40), the launcher neither
+ * brings nor downloads it, and the player often has it already. The program looks in the usual places, takes only the
+ * file its pin names and puts it where the engine looks (`nvidia_model_find`). Not found: the community's channel
+ * where the way is explained, and the invitation for who is not on the server. Shown while the file is not there.
+ */
+function dlss5Panel() {
+  const b = S.boot;
+  const f = b.pc.features;
+  const open = toml() && f.neural_rendering === 'driver';
+  const there = open ? b.open_neural : b.neural_model;
+  const found = S.nrFound;
+  if (!b.chosen || !f.neural_rendering || (there && !found)) return null;
+  const place = found?.place && say(`nrf_at_${found.place}`);
+  const chosen = optionById('suspect.neural_rendering_route')?.value === 'opennr';
+  const said = !found ? null : [
+    found.what === 'placed' ? say('nrf_placed', place)
+      : found.what === 'already' ? say('nrf_there')
+        : found.what === 'refused' ? say(`nrf_refused_${found.why}`, place)
+          : found.what === 'failed' ? say(found.why ? `nrf_failed_${found.why}` : 'nrf_failed', place)
+            : !found.cut && say('nrf_none'),
+    found.what === 'placed' && open && !chosen && say('nrf_open_next'),
+    // A limit ended the search first: it does not say that the file is nowhere.
+    found.cut && say('nrf_cut'),
+  ].filter(Boolean).join(' ');
+  const helped = found && !there;
+  const press = btn(say('nrf_find'), async () => {
+    press.disabled = true;
+    press.textContent = say('nrf_looking');
+    // Whatever stopped the command (its error is shown), the panel says so and keeps the way out.
+    S.nrFound = (await attempt('nvidia_model_find', { open })) || { what: 'failed' };
+    await reload();
+    await draw();
+  }, 'primary');
+  const link = (key, which, cls) => btn(say(key), () => attempt('open_link', { which }), cls);
+  return h('section', { class: 'panel', style: 'margin:1.5vh 0' }, h('h2', null, say('cap_dlss5')), h('p', { class: 'sub' }, say(open ? 'nrf_sub_open' : 'nrf_sub')),
+    said && h('p', { class: there ? 'good' : 'note', style: 'margin-bottom:12px', 'aria-live': 'polite' }, said),
+    helped && h('p', { class: 'note', style: 'margin-bottom:12px' }, say('nrf_help')),
+    !there && h('p', { class: 'note', style: 'margin-bottom:12px' }, say('nrf_drop')),
+    !there && h('div', { class: 'row-flex' }, press, helped && link('nrf_help_open', 'dlss5_help', ''), helped && link('nrf_join', 'fluxer', 'quiet')));
+}
+
+/** The DLSS 5 file this card and engine use, while it is not there (`open`: the openNR build); else null. */
+function dlss5Wanted() {
+  const b = S.boot;
+  const f = b?.pc.features;
+  if (!b?.chosen || !f.neural_rendering) return null;
+  const open = f.neural_rendering === 'driver';
+  // An engine of before runs it on RTX 50 alone.
+  if (open && !toml()) return null;
+  return (open ? b.open_neural : b.neural_model) ? null : { open };
+}
+/** What came of a file put in its place: said for long enough to read the step that is left, which is the player's. */
+async function dlss5Placed(found) {
+  const b = await attempt('boot', { again: false });
+  if (b) S.boot = b;
+  S.nrFound = found;
+  const chosen = optionById('suspect.neural_rendering_route')?.value === 'opennr';
+  toast(['DLSS 5:', say('nrf_placed', say(`nrf_at_${found.place}`)), found.open && !chosen && say('nrf_open_next')].filter(Boolean).join(' '), false, 12000);
+  if (S.page === 'nvidia' && !S.draft) await draw();
+}
+const NR = { busy: false, last: -Infinity };
+/**
+ * DLSS 5 by itself: at the start, and when the player comes back to the window (`quick`, once a minute at most: perhaps
+ * from downloading it), the file is looked for and put in its place. It speaks only when it did; the button says the rest.
+ */
+async function dlss5ByItself(quick) {
+  const wanted = dlss5Wanted();
+  if (!wanted || NR.busy || (S.engine && S.engine.state !== 'idle') || (quick && performance.now() - NR.last < 60000)) return;
+  NR.busy = true;
+  try {
+    const found = await call('nvidia_model_auto', { open: wanted.open, quick });
+    if (found?.what === 'placed') await dlss5Placed(found);
+  } catch {
+    // The button says what went wrong.
+  } finally {
+    NR.busy = false;
+    NR.last = performance.now();
+  }
+}
+/** The file, its ZIP or its folder dropped on the window, on any page. */
+async function dlss5Dropped(paths) {
+  if (!paths?.length || !S.boot?.pc.features.neural_rendering) return;
+  const wanted = dlss5Wanted();
+  if (!wanted) {
+    if (S.boot.neural_model || S.boot.open_neural) toast(say('nrf_there'));
+    return;
+  }
+  if (NR.busy) return void toast(say('nrf_looking'));
+  NR.busy = true;
+  try {
+    toast(say('nrf_looking'));
+    let found = null;
+    for (const path of paths.slice(0, 8)) {
+      const now = await attempt('nvidia_model_take', { path, open: wanted.open });
+      if (!now) return;
+      if (now.what === 'placed' || now.what === 'already') return void (await dlss5Placed({ ...now, place: 'given' }));
+      if (now.what === 'refused' || !found) found = now;
+    }
+    toast(found.what === 'refused' ? say(`nrf_refused_${found.why}`, say('nrf_at_given'))
+      : found.what === 'failed' ? say(found.why ? `nrf_failed_${found.why}` : 'nrf_failed', say('nrf_at_given')) : say('nrf_drop_none'), true);
+  } finally {
+    NR.busy = false;
+  }
 }
 
 /** NVIDIA's files, which the player brings. */
@@ -1422,14 +1528,14 @@ PAGES.mods = async () => {
     panel(say('mm_credits'), say('mm_credits_text'), status?.licences && btn(say('mm_licences'), () => attempt('open_folder', { which: 'menu_licences' }), 'quiet')))];
 };
 
-// ---- news, settings, discord ----
+// ---- news, settings, community ----
 
 PAGES.news = async () => {
   const m = S.update?.manifest;
   const news = m?.news || [];
   if (news[0] && cfg().news_seen !== news[0].id) { await save((c) => { c.news_seen = news[0].id; }); nav(); }
   return [head('news'), h('div', { class: 'stack' }, news.map((n) => panel(words(n.title), n.date, h('p', { style: 'white-space:pre-line;max-width:72ch' }, words(n.body)))),
-    panel(say('news_local'), null, h('ul', { class: 'checks' }, ['news_l1', 'news_l2', 'news_l3', 'news_l4', 'news_l5', 'news_l6'].map((k) => h('li', { class: k === 'news_l6' ? 'info-c' : 'ok-c' }, icon(k === 'news_l6' ? 'info' : 'ok'), h('span', null, say(k)))))))];
+    panel(say('news_local'), null, h('ul', { class: 'checks' }, ['news_l7', 'news_l1', 'news_l2', 'news_l3', 'news_l4', 'news_l5', 'news_l6'].map((k) => h('li', { class: k === 'news_l6' ? 'info-c' : 'ok-c' }, icon(k === 'news_l6' ? 'info' : 'ok'), h('span', null, say(k)))))))];
 };
 
 /** The add-ons as the player's own game files show them; nothing here checks a licence. */
@@ -1482,15 +1588,15 @@ PAGES.settings = async () => [head('settings'), h('div', { class: 'stack' }, lau
 /** A button to one of our communities, with the mark that it has at the top of the window. */
 const community = (which, name) => btn([$(`btn-${which}`)?.querySelector('svg')?.cloneNode(true), name], () => attempt('open_link', { which }), 'marked');
 
-PAGES.discord = async () => {
+PAGES.community = async () => {
   const text = (await attempt('report_text', { id: null })) || '';
-  return [head('discord'), h('div', { class: 'stack' }, panel(say('dc_join'), say('discord_sub'), h('div', { class: 'row-flex' }, community('discord', 'Discord'), community('fluxer', 'Fluxer'))),
+  return [head('community'), h('div', { class: 'stack' }, panel(say('dc_join'), say('community_sub'), h('div', { class: 'row-flex' }, community('fluxer', 'Fluxer'))),
     panel(say('d_share'), say('d_share_sub'), copyButton(text), h('p', { class: 'note', style: 'margin-top:12px' }, say('dc_preview')), h('pre', null, text)))];
 };
 
 // ---- frame ----
 
-const ORDER = ['play', 'graphics', 'display', 'nvidia', 'performance', 'mods', 'bench', 'pc', 'saves', 'achievements', 'storage', 'versions', 'diag', 'news', 'settings', 'controls', 'overlay', 'options', 'presets', 'discord'];
+const ORDER = ['play', 'graphics', 'display', 'nvidia', 'performance', 'mods', 'bench', 'pc', 'saves', 'achievements', 'storage', 'versions', 'diag', 'news', 'settings', 'controls', 'overlay', 'options', 'presets', 'community'];
 /** Pages of what only the engines with suspect.toml have. */
 const TOML_ONLY = ['display', 'achievements', 'controls', 'overlay', 'options', 'presets'];
 /** Pages that are the options of an engine: without one there is nothing to choose. */
@@ -1570,7 +1676,7 @@ function vsArrangeNav(open){
  };
  const direct=['play','graphics','performance','mods'].map(k=>byKey[k]);
  root.replaceChildren(...direct,section('vs-library',vsLabel(0),['saves','achievements','storage','versions'].filter(pageThere)),
-   section('vs-tools',vsLabel(1),['diag','pc','news','discord']));
+   section('vs-tools',vsLabel(1),['diag','pc','news','community']));
  const gear=byKey.settings.querySelector('svg');
  gear.querySelector('path').setAttribute('d','M9.3 2.7 10 1h4l.7 2.3 2.1.9 2.2-1.1 2.8 2.8-1 2.2.9 2.1 2.1.6v3.7l-2.2.7-.9 2 1 2.2-2.8 2.8-2.2-1.1-2.1.9-.6 2h-4l-.7-2.1-2.1-.9-2.2 1-2.8-2.8 1.1-2.2-.9-2.1-2.2-.7v-3.7l2.2-.7.9-2-1-2.2L5 3l2.1 1.1zM15.8 12.4a3.8 3.8 0 1 1-7.6 0 3.8 3.8 0 1 1 7.6 0');
  gear.setAttribute('viewBox','-1 -1 26 27');
@@ -1631,7 +1737,7 @@ function nav() {
   // Drawn again in the background: a list that is open stays open.
   const open = document.querySelector('#nav .vs-menu[aria-expanded=true]')?.getAttribute('aria-controls');
   $('nav').replaceChildren(...ORDER.flatMap((p) => [h('button', { type: 'button', 'data-view': p, 'aria-label': say(`nav_${p}`), title: say(`nav_${p}`), 'aria-current': p === S.page ? 'page' : null, onclick: () => go(p) }, icon(p), h('span', { 'data-text': say(`nav_${p}`) }, say(`nav_${p}`)), dots[p] && h('i', { class: 'dot' })),
-    p === 'discord' && languageSelect({ class: 'nav-lang', 'aria-label': say('s_language'), title: say('s_language') })].filter(Boolean)),
+    p === 'community' && languageSelect({ class: 'nav-lang', 'aria-label': say('s_language'), title: say('s_language') })].filter(Boolean)),
     h('div', { class: 'gap' }), h('div', { class: 'nav-card' }, h('b', null, c ? c.name.replace('NVIDIA GeForce ', '') : say('no_card')), c && `${say('pc_driver')} ${c.driver}`));
   vsArrangeNav(open);
 }
@@ -1650,11 +1756,11 @@ function titleBar() {
 // The garage shell keeps the same actions and backend as the detailed pages.
 const garageGroups = {
  graphics: ['graphics','display','nvidia'], performance: ['performance','bench'], mods:['mods'],
- saves:['saves','achievements','storage','versions'], diag:['diag','pc','news','discord'], settings:['settings','controls','overlay','options','presets']
+ saves:['saves','achievements','storage','versions'], diag:['diag','pc','news','community'], settings:['settings','controls','overlay','options','presets']
 };
 // Pages without a picture of their own have that of their group.
 const artOf={display:'graphics',pc:'performance',achievements:'saves',controls:'settings',overlay:'settings',options:'settings',presets:'settings'};
-const artStarts={graphics:345,nvidia:345,performance:382,bench:382,mods:326,saves:359,storage:348,versions:326,diag:316,news:316,discord:316,settings:325};
+const artStarts={graphics:345,nvidia:345,performance:382,bench:382,mods:326,saves:359,storage:348,versions:326,diag:316,news:316,community:316,settings:325};
 function supportsPro(){
  const v=String(chosenVersion()||S.boot.chosen||'').replace(/^v/,'');
  return v==='2.0.0-beta' || versionAtLeast(v,'2.0.0');
@@ -1769,7 +1875,7 @@ function garage(page,parts){
    e.preventDefault();
    if(await ask(say('pro_change'),{yes:say('pro_discard')})){S.draft=null;S.advanced=true;await draw();document.querySelector('.g-more')?.scrollIntoView({block:'start'})}
  });
- const content=h('div',{class:'g-scroll'},form?[toml()&&S.view.running&&runningNote(),toml()?optionEditor(page):garageEditor(page),more]:[actions,rest]);
+ const content=h('div',{class:'g-scroll'},form?[toml()&&S.view.running&&runningNote(),toml()?optionEditor(page):garageEditor(page),page==='nvidia'&&dlss5Panel(),more]:[actions,page==='nvidia'&&dlss5Panel(),rest]);
  if(page==='news'){
    const fresh=toml()?[['options',say('nav_options'),say('news_options')],['achievements',say('nav_achievements'),say('news_achievements')],['pc',say('nav_pc'),say('news_pc')]]
      :[['graphics','PS5 Pro',say('pd_ps5-pro')],['nvidia','70%',say('v_70%')],['mods','Spotify Radio & VI Emotes',say('cm_title')]];
@@ -1929,7 +2035,7 @@ async function draw(top) {
 async function go(page) {
   vsCloseMenus();
   if (S.draft && S.page !== page && !(await ask(say('pro_change'), { yes: say('pro_discard') }))) return;
-  if (S.page !== page) { S.draft=null; S.advanced=false; }
+  if (S.page !== page) { S.draft=null; S.advanced=false; S.nrFound=null; }
   if (!pageThere(page)) page = 'settings';
   S.page = page;
   // The game's menu may have written the file since.
@@ -1949,7 +2055,7 @@ async function start() {
   $('btn-min').addEventListener('click', () => win.minimize());
   $('btn-max').addEventListener('click', () => win.toggleMaximize());
   $('btn-close').addEventListener('click', () => win.close());
-  for (const which of ['x', 'tiktok', 'patreon', 'discord', 'fluxer']) $(`btn-${which}`).addEventListener('click', () => attempt('open_link', { which }));
+  for (const which of ['x', 'tiktok', 'patreon', 'fluxer']) $(`btn-${which}`).addEventListener('click', () => attempt('open_link', { which }));
   T.event.listen('engine', async ({ payload: p }) => {
     const old = S.engine;
     if (p.state === 'preparing' || p.state === 'running') {
@@ -1971,6 +2077,8 @@ async function start() {
   });
   T.event.listen('prepared', prepareEnded);
   T.event.listen('poweroff', countTo);
+  T.event.listen('tauri://drag-drop', ({ payload }) => dlss5Dropped(payload?.paths));
+  T.event.listen('tauri://focus', () => dlss5ByItself(true));
   T.event.listen('session', ({ payload }) => { S.open = payload.id; });
   T.event.listen('download', ({ payload }) => {
     S.down = payload;
@@ -1995,6 +2103,7 @@ async function start() {
   if (S.quick === 'prepare_first') doPlay(false, true);
   else if (S.quick) draw();
   if (cfg().check_updates) checkUpdates(true);
+  dlss5ByItself(false);
 }
 start().catch(async e=>{
   $('splash').classList.remove('gone');

@@ -479,6 +479,7 @@ fn law3_raw_block_writes_never_bypass_the_guarded_clamps() {
             for var in CLAMP_OPT_INS.iter().chain(&["SUSPECT_SOFT_SHADOWS_LOW", "SUSPECT_SUN_SHADOWS_MEDIUM"]) {
                 child.env_remove(var);
             }
+            child.env("SUSPECT_RT_LOCAL_SHADOWS_ABOVE_RETAIL", "0"); // the one that is not held unless asked for
             if held {
                 child.env("SUSPECT_SOFT_SHADOWS_LOW", "1").env("SUSPECT_SUN_SHADOWS_MEDIUM", "1");
             }
@@ -528,6 +529,7 @@ fn law3_saved_ultra_rt_rows_never_bypass_the_guards_either() {
             for var in CLAMP_OPT_INS.iter().chain(&["SUSPECT_SOFT_SHADOWS_LOW", "SUSPECT_SUN_SHADOWS_MEDIUM"]) {
                 child.env_remove(var);
             }
+            child.env("SUSPECT_RT_LOCAL_SHADOWS_ABOVE_RETAIL", "0"); // the one that is not held unless asked for
             if held {
                 child.env("SUSPECT_SOFT_SHADOWS_LOW", "1").env("SUSPECT_SUN_SHADOWS_MEDIUM", "1");
             }

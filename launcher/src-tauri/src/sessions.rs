@@ -50,7 +50,7 @@ pub fn load(home: &Home) -> Vec<Session> {
 /// An earlier launcher noted a session with the name of the menu it had ("<name> + 2").
 fn menu_of_then(mods: &mut String) {
     let name = mods.split(" + ").next().unwrap_or_default();
-    if name != crate::mods::MENU && name.parse::<u32>().is_err() {
+    if ![crate::mods::MENU, crate::mods::NO_MENU].contains(&name) && name.parse::<u32>().is_err() {
         mods.replace_range(..name.len(), "Mod menu");
     }
 }
@@ -195,12 +195,13 @@ mod tests {
     #[test]
     fn should_name_an_earlier_menu_by_what_it_was() {
         let s = Scratch::new("sessions-menu");
-        for mods in ["3", "SUSPECT Menu", "SUSPECT Menu + 1", "Older Menu", "Older Menu + 2"] {
+        for mods in ["3", "SUSPECT Menu", "SUSPECT Menu + 1", "Older Menu", "Older Menu + 2", "VISE (menu missing)", "VISE (menu missing) + 2"] {
             let settings = BTreeMap::from([("mods".to_string(), mods.to_string())]);
             add(&s.0, Session { settings, ..session(1, 30.0) }).unwrap();
         }
         let now: Vec<String> = load(&s.0).iter().map(|s| s.settings["mods"].clone()).collect();
-        assert_eq!(now, ["3", "SUSPECT Menu", "SUSPECT Menu + 1", "Mod menu", "Mod menu + 2"]);
+        // (a session without the file of the menu is no earlier menu: it stays as it was noted)
+        assert_eq!(now, ["3", "SUSPECT Menu", "SUSPECT Menu + 1", "Mod menu", "Mod menu + 2", "VISE (menu missing)", "VISE (menu missing) + 2"]);
     }
 
     #[test]

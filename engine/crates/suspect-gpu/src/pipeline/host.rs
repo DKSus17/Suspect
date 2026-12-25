@@ -1064,6 +1064,15 @@ pub(crate) struct HostPipeline {
     /// True for exposure histogram sums (`214cae4f6e1ef745`), which the title
     /// dispatches right after clearing the histograms without a barrier.
     pub(crate) exposure_wait: bool,
+    /// True for the pass that puts hair into the G-buffer, whose table names
+    /// the hair's colour textures (`crate::hairtables`).
+    pub(crate) hair_resolve: bool,
+    /// One of the title's two water ray prepasses, behind which the guides of Ray Reconstruction keep the
+    /// water's surface (`crate::rrraw::guides::kept_water`).
+    pub(crate) water_rays: bool,
+    /// The title's `CS_GenerateMaterialMasks`, behind which those guides keep the wet films and clear coats
+    /// (`crate::rrraw::guides::kept_finish`).
+    pub(crate) material_masks: bool,
     /// Root parameter indices whose RS 1.1 data volatility is static-while-set
     /// (or data-static), derived from the final root signature layout.
     pub(crate) static_data_params: u64,
@@ -1470,8 +1479,10 @@ impl HostPipeline {
         boot: Option<crate::rrraw::state::BootFrame>,
         pso: usize,
     ) {
-        let sibling = matches!(&self.sibling, Some(Sibling::Raw(raw))
-            if raw.bound(token).is_some_and(|sibling| sibling.as_raw() as usize == pso));
+        let sibling = raw_ran(token, crate::rrraw::state::runs_as_the_titles(program), || {
+            matches!(&self.sibling, Some(Sibling::Raw(raw))
+                if raw.bound(token).is_some_and(|sibling| sibling.as_raw() as usize == pso))
+        });
         if let Some(frame) = boot {
             use crate::rrraw::state::{BootNote, boot_note};
             boot_note(list, frame, BootNote::Dispatch { program, sibling });
@@ -2349,6 +2360,9 @@ impl HostPipeline {
                 fast_bind_const_only: fast_bind_const_only && rtas_params == 0,
                 quad_stage: false,
                 exposure_wait: shaders.iter().any(|s| s.hash == "214cae4f6e1ef745"),
+                hair_resolve: shaders.iter().any(|s| crate::hairtables::resolves(&s.hash)),
+                water_rays: shaders.iter().any(|s| matches!(s.hash.as_str(), "049459e0c78e0d50" | "11276d0c8bbe180a")),
+                material_masks: shaders.iter().any(|s| s.hash == "f0c91b4d2578f5bf"),
                 static_data_params,
                 rtas_params,
                 vignette_cb,
@@ -2470,6 +2484,9 @@ impl HostPipeline {
                 fast_bind_const_only: fast_bind_const_only && rtas_params == 0,
                 quad_stage: quad_stage.is_some(),
                 exposure_wait: false,
+                hair_resolve: false,
+                water_rays: false,
+                material_masks: false,
                 static_data_params,
                 rtas_params,
                 vignette_cb,
@@ -2574,6 +2591,9 @@ impl HostPipeline {
                 fast_bind_const_only: fast_bind_const_only && rtas_params == 0,
                 quad_stage: quad_stage.is_some(),
                 exposure_wait: false,
+                hair_resolve: false,
+                water_rays: false,
+                material_masks: false,
                 static_data_params,
                 rtas_params,
                 vignette_cb,
@@ -2782,6 +2802,9 @@ impl HostPipeline {
             fast_bind_const_only: fast_bind_const_only && rtas_params == 0,
             quad_stage: quad_stage.is_some(),
             exposure_wait: false,
+            hair_resolve: false,
+            water_rays: false,
+            material_masks: false,
             static_data_params,
             rtas_params,
             vignette_cb,
@@ -3127,6 +3150,12 @@ fn raw_dispatch(token: crate::rrraw::state::Token, sibling_bound: bool) -> RawDi
         (false, true) => RawDispatch::Absent,
         (false, false) => RawDispatch::Stock,
     }
+}
+
+/// Whether a dispatch under `token` ran the program that a raw frame wants there: the title's own where it is left as
+/// it is (`titles`), else its sibling, which `sibling_bound` looks for.
+fn raw_ran(token: crate::rrraw::state::Token, titles: bool, sibling_bound: impl FnOnce() -> bool) -> bool {
+    if titles { token.raw } else { sibling_bound() }
 }
 
 fn raw_key(program: u64, keep: u16) -> u16 {
@@ -4184,6 +4213,9 @@ impl HostPipeline {
             fast_bind_const_only: true,
             quad_stage: false,
             exposure_wait: false,
+            hair_resolve: crate::hairtables::resolves(&shader.hash),
+            water_rays: false,
+            material_masks: false,
             static_data_params: 0,
             rtas_params: 0,
             vignette_cb: None,
@@ -4298,7 +4330,7 @@ mod rr_strip_hardware {
 
 #[cfg(test)]
 mod rr_raw_slot_tests {
-    use super::{KeepSlots, RAW_KEEP_SLOTS, RawDispatch, raw_bound_key, raw_dispatch, raw_key};
+    use super::{KeepSlots, RAW_KEEP_SLOTS, RawDispatch, raw_bound_key, raw_dispatch, raw_key, raw_ran};
     use crate::rrraw::state::{CULL, Knobs, MATERIAL, OPAQUE, Refusal, Token, WATER, WATER_SSR};
 
     fn token(raw: bool, keep: u16) -> Token {
@@ -4321,6 +4353,16 @@ mod rr_raw_slot_tests {
             assert_eq!(raw_bound_key(program, token(false, 0x244)), None, "{program:016x}");
             assert_eq!(raw_bound_key(program, token(true, 0x244)), Some(raw_key(program, 0x244)), "{program:016x}");
         }
+    }
+
+    #[test]
+    fn rr_raw_a_program_left_as_the_titles_is_no_missing_sibling() {
+        let (raw, stock) = (token(true, 0x444), token(false, 0x444));
+        let ran = |token, titles, bound| raw_dispatch(token, raw_ran(token, titles, || bound));
+        assert_eq!(ran(raw, true, false), RawDispatch::Sibling, "the title's runs, as wanted: nothing taints the frame");
+        assert_eq!(ran(stock, true, false), RawDispatch::Stock, "a stock frame's is no raw one's");
+        assert_eq!(ran(raw, false, false), RawDispatch::Absent, "the control: a sibling that is wanted and not there");
+        assert_eq!(ran(raw, false, true), RawDispatch::Sibling);
     }
 
     #[test]

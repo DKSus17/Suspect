@@ -100,7 +100,7 @@ body:not(.vs-play) main>.page{position:relative;height:100%;margin:0;max-width:n
 .g-scroll details[open]::details-content{block-size:auto;opacity:1}
 .g-scroll .g-more>summary{line-height:1.3;min-height:5.48vh;border-block:1px solid #ffffff32;border-radius:0;font-size:var(--gtext);font-weight:430}
 .g-more>.note{margin:1.4vh 0 16px}
-html:is([data-vs-page=diag],[data-vs-page=news],[data-vs-page=discord]) .g-inner{width:41vw}
+html:is([data-vs-page=diag],[data-vs-page=news],[data-vs-page=community]) .g-inner{width:41vw}
 html[data-vs-page=mods] .g-inner{width:40.8vw}
 html[data-vs-page=saves] .g-inner{width:47vw}
 /* The two lists of the page line up. */

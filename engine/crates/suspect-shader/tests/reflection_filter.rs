@@ -8,7 +8,8 @@
 //!   rules make the 2 a shift by `s90`, which they set to 1 at half resolution
 //!   and to 0 at full, where a texel is a pixel and the resolve loads the colour
 //!   at `(x, y)`.
-//! - Which texels a group filters (the other rules). The title lists the tiles
+//! - Which texels a group filters (the other rules but the raw reflections',
+//!   which `rr_raw_direct.rs` holds). The title lists the tiles
 //!   for these two programs by their corners in pixels over two and runs one
 //!   group a tile at either resolution, where the programs take a list in
 //!   texels and four groups a tile at full resolution. The rules make a group a
@@ -78,11 +79,17 @@ fn rule_words(fnv: &str) -> Vec<u32> {
         .collect()
 }
 
+/// Whether a rule is one of the raw reflections' (`rr_raw_direct.rs`): it names `s97`,
+/// `s[100:101]`, `s100` or a thread's mark (`v56`, `v66`).
+fn of_the_raw_reflections(words: &[u32]) -> bool {
+    text(words).iter().any(|t| ["s97", "s[100:101]", "s100", "v56", "v66"].iter().any(|r| t.contains(r)))
+}
+
 /// The rules of the tiles: where each starts, and its instructions ([`text_at`]).
 fn tile_rules(fnv: &str) -> Vec<(usize, Vec<String>)> {
     rules(fnv)
         .into_iter()
-        .filter(|(_, w)| !of_the_stores(w))
+        .filter(|(_, w)| !of_the_stores(w) && !of_the_raw_reflections(w))
         .map(|(at, w)| (at, text_at(at, &w)))
         .collect()
 }
@@ -97,7 +104,7 @@ fn text(words: &[u32]) -> Vec<String> {
 /// the distance in words from the instruction after it.
 fn text_at(at: usize, words: &[u32]) -> Vec<String> {
     const S_NOP: u32 = 0xBF80_0000;
-    let own = |w: u32| matches!(w >> 16, 0xBF81 | 0xBF82 | 0xBF84 | 0xBF85);
+    let own = |w: u32| matches!(w >> 16, 0xBF81 | 0xBF82 | 0xBF84 | 0xBF85 | 0xBF88);
     // None of these rules' words is an instruction's second: each is decoded alone.
     let plain: Vec<u32> = words
         .iter()
@@ -125,6 +132,7 @@ fn text_at(at: usize, words: &[u32]) -> Vec<String> {
                 0xBF81 => "s_endpgm".to_owned(),
                 0xBF82 => format!("s_branch {to:#x}"),
                 0xBF84 => format!("s_cbranch_scc0 {to:#x}"),
+                0xBF88 => format!("s_cbranch_execz {to:#x}"),
                 _ => format!("s_cbranch_scc1 {to:#x}"),
             };
         }

@@ -441,6 +441,11 @@ pub fn is_map_active() -> bool {
     unsafe { is_map_active_at(base, handler, map_cam, recent) }
 }
 
+/// The open map's camera, 0 for none ([`crate::mapmark`]).
+pub(crate) fn live_map_camera() -> usize {
+    if is_map_active() { LIVE_MAP_CAM.load(Ordering::Acquire) } else { 0 }
+}
+
 /// Yields map cursor ownership back to the controller when a physical pad stick
 /// deflects on the open world map so the hidden mouse cursor stops fighting pad panning.
 pub fn on_pad_stick() {

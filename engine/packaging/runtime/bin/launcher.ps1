@@ -726,10 +726,7 @@ $gameChoices = [ordered]@{}   # settings.ini key -> its ComboBox (items in .Tag,
 # and in F10; suspect writes them back at their held value at every start.
 $heldGame = @{
     rt_directional_shadows = @('low', 'SUSPECT_RT_SUN_ABOVE_LOW', 'Held at Low: above it hair glows in sunlight.')
-    tree_quality           = @('default', 'SUSPECT_TREES_ABOVE_RETAIL', 'Held at the game''s own: above it trees vanish.')
-    imposter_quality       = @('default', 'SUSPECT_TREES_ABOVE_RETAIL', 'Held at the game''s own: above it trees vanish.')
     alpha_transmission     = @('default', 'SUSPECT_THIN_LIGHT_ABOVE_RETAIL', 'Held at the game''s own: at Ultra faces fill with coloured noise.')
-    rt_local_shadows       = @('default', 'SUSPECT_RT_LOCAL_SHADOWS_ABOVE_RETAIL', 'Held at the game''s own: above it lamps cast blocky tiles.')
 }
 # The hold on `key` (value, variable, why), or $null where it has none or its Debugging option lets it run.
 function Get-HeldGame([string]$key) {
@@ -2126,7 +2123,7 @@ if ($isNvidia) {
     Set-GroupVisible (Stop-Group) $false
     $script:y = $script:deadY
 }
-Add-Choice 'rt_q3_probes' 'Global illumination Ultra probes' @(@('32 px (fast)', '32'), @('16 px (4x denser)', '16'), @('8 px (the game''s own; heavy)', '8')) '32' 'With experimental ray tracing on and global illumination at Ultra: the spacing of its screen probes. Full-res reflections either way.' | Out-Null
+Add-Choice 'rt_q3_probes' 'Global illumination Ultra probes' @(@('32 px (fast; as High)', '32'), @('16 px (finer than High)', '16'), @('8 px (the game''s own; very heavy, may show bright or dark patches)', '8')) '16' 'With Ultra global illumination on: the spacing of its screen probes. Wider ones are used where the picture would hold more than the game can tell apart. Full-res reflections either way.' | Out-Null
 Update-RtSafe
 $script:y += 74
 
@@ -4877,8 +4874,6 @@ $debugOptions = @(
        About = 'Default: the shared pool of the game''s render targets has their priority (a fall to 7 fps on 8 GB cards without it). Off: the default priority.' },
     @{ Var = 'SUSPECT_SESSION_WATCH'; Gpu = 'all'; Name = 'Watch memory growth in long sessions (logs it)'; Values = @(@('On', '1'), @('Off', '0'))
        About = 'A log line a minute of the frame rate, the wait for the card and every memory pool, for runs that slow down for good after a while. Default: on only for a card under the console profile''s need.' },
-    @{ Var = 'SUSPECT_FG_PACE_MADE'; Gpu = 'all'; Name = 'Frame generation: smoother pacing test'; Values = @(@('Off', '0'))
-       About = 'Default: generated frames are spaced from when the card has made the first one (evener steps). Off: from the game''s present, as before EXP10.' },
     @{ Var = 'SUSPECT_SHADOW_WAIT'; Gpu = 'all'; Name = 'Shadows: wait for missing shaders instead of popping in'; Values = @(@('Off', '0'))
        About = 'Default: a shadow draw whose pipeline is still being built waits for it (cached far shadows flickered when one was skipped). Off: skipped, as before EXP10.' },
     @{ Var = 'SUSPECT_COMPILE_ASYNC'; Gpu = 'all'; Name = 'Stutter vs pop-in: skip objects while their shader builds'; Values = @(@('Off (wait)', '0'))
@@ -4921,16 +4916,16 @@ $debugOptions = @(
        About = 'Default: On (restores falling free-roam rain while preserving missions and cutscenes; early chapters 1-3 are naturally dry). Off: leaves free-roam rain untouched.' },
     @{ Var = 'SUSPECT_RAWINPUT_THREAD'; Gpu = 'all'; Name = 'Mouse: read input on its own thread'; Values = @(@('Off (the window''s thread)', '0'))
        About = 'Default: the mouse is read on a thread of its own. Off: on the game window''s thread, as before EXP3.' },
-    @{ Var = 'SUSPECT_RT_LOCAL_SHADOWS_ABOVE_RETAIL'; Gpu = 'all'; Name = 'Ray-traced lamp shadows above the game''s own'; Values = @(@('Allowed', '1'))
-       About = 'Default: held at the game''s own value (above it, blocky tiles around lights at night). Allowed: as set.' },
+    @{ Var = 'SUSPECT_RT_LOCAL_SHADOWS_ABOVE_RETAIL'; Gpu = 'all'; Name = 'Hold ray-traced lamp shadows at the game''s own'; Values = @(@('Hold', '0'))
+       About = 'Default: as set. Hold: at the game''s own value, as before 2.2.0, if blocky tiles appear around lights at night.' },
     @{ Var = 'SUSPECT_SOFT_SHADOWS_LOW'; Gpu = 'all'; Name = 'Hold soft shadows at Low (compatibility)'; Values = @(@('Hold at Low', '1'))
        About = 'Default: soft shadows follow your preset/F10 choice. Hold at Low: opt-in clamp if blocky soft-shadow tiles appear.' },
     @{ Var = 'SUSPECT_SUN_SHADOWS_MEDIUM'; Gpu = 'all'; Name = 'Hold sun shadows at Medium (compatibility)'; Values = @(@('Hold at Medium', '1'))
        About = 'Default: sun shadow quality follows your preset/F10 choice. Hold at Medium: opt-in clamp if night local shadows drop out.' },
     @{ Var = 'SUSPECT_RT_SUN_ABOVE_LOW'; Gpu = 'all'; Name = 'Ray-traced sun shadows above Low (hair may glow)'; Values = @(@('Allowed', '1'))
        About = 'Default: held at Low (above it hair is left out of the sun''s shadows and glows in sunlight). Allowed: as set.' },
-    @{ Var = 'SUSPECT_TREES_ABOVE_RETAIL'; Gpu = 'all'; Name = 'Tree detail above the game''s own (trees may vanish)'; Values = @(@('Allowed', '1'))
-       About = 'Default: tree and imposter quality held at the game''s own value (above it, trees disappear sooner). Allowed: as set.' },
+    @{ Var = 'SUSPECT_TREES_ABOVE_RETAIL'; Gpu = 'all'; Name = 'Tree detail above the game''s own without the tree fix'; Values = @(@('Allowed', '1'))
+       About = 'Default: tree and imposter quality run as set where the engine corrects how the game changes far trees (game build 1.0.2.1), and stay at the game''s own value where it cannot (trees would vanish). Allowed: as set, always.' },
     @{ Var = 'SUSPECT_THIN_LIGHT_ABOVE_RETAIL'; Gpu = 'all'; Name = 'Light through thin surfaces above the game''s own (faces may fill with noise)'; Values = @(@('Allowed', '1'))
        About = 'Default: light through thin surfaces held at the game''s own value (High): at Ultra faces filled with green and magenta noise. Allowed: as set, to test it.' },
     @{ Var = 'SUSPECT_VRAM_TRIM'; Gpu = 'all'; Name = 'Free video memory when it runs short'; Values = @(@('On', '1'))

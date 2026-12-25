@@ -5,7 +5,9 @@
 //! VISE is inside this program (`shared/vise.rs`) and goes into the folder of the engine that plays. While the
 //! switch is on (it is, unless the player turns it off) a start puts it there when it is missing or parked; with
 //! the switch off it is parked, by the rules of `community.rs`. Neither ever stops a start: what could not be done
-//! is noted for the Mods page and tried again at the next one.
+//! is noted for the Mods page and tried again at the next one. Except a menu that another program took, an antivirus
+//! as a rule: that is tried again when the player asks for it, and by a start only now and then ([`AGAIN_AFTER`]),
+//! not at every one.
 //!
 //! Earlier launchers put another menu in `mods`, which would load beside VISE's. It is taken out once ([`retire`]):
 //! moved below the home's `backups`, never deleted.
@@ -17,6 +19,8 @@ use std::path::{Path, PathBuf};
 
 /// VISE's menu as it is called here; a session is noted with it.
 pub const MENU: &str = "SUSPECT Menu";
+/// What a session is noted with when VISE loads and the file of its menu is not in the engine's folder.
+pub const NO_MENU: &str = "VISE (menu missing)";
 /// What an earlier launcher left in the data folder of its menu: after a first line of its own, the SHA-256 of each
 /// library it put in `mods`.
 const NOTE: &str = "victory-suspect.txt";
@@ -56,32 +60,128 @@ fn there(dir: &Path) -> Vec<String> {
 pub fn state(home: &Home, cfg: &Config) -> State {
     let dir = home.mods();
     let (earlier, _) = put_in(&dir, &noted_folders(&dir));
-    let note = std::fs::read_to_string(problem_file(home)).unwrap_or_default();
-    let now = crate::engine::chosen(home, cfg).map(|i| asked(&i.tag, cfg));
-    let problem = note.split_once('\n').filter(|(of, _)| Some(*of) == now.as_deref()).map(|(_, why)| why.trim().to_string());
+    let problem = crate::engine::chosen(home, cfg).map(|i| problem(home, &asked(&i.tag, cfg)));
     State { own: there(&dir).into_iter().filter(|n| !earlier.contains(n)).collect(), problem: problem.unwrap_or_default() }
 }
 
+/// What is noted as the problem of this engine with the switch this way ([`asked`]); "": nothing.
+fn problem(home: &Home, of: &str) -> String {
+    noted_problem(home, of).0
+}
+
+/// The problem, and for a menu that another program took the try that found it so, which is the note's last line.
+fn noted_problem(home: &Home, of: &str) -> (String, Option<Tried>) {
+    let note = std::fs::read_to_string(problem_file(home)).unwrap_or_default();
+    let Some((_, why)) = note.split_once('\n').filter(|(noted, _)| *noted == of) else { return Default::default() };
+    match why.trim().split_once('\n') {
+        Some((why, tried)) if why.starts_with(BLOCKED) => (why.trim().into(), Tried::of(tried)),
+        _ => (why.trim().into(), None),
+    }
+}
+
+/// A try that found the menu taken by another program: when it was, and the launcher and the engine it was made
+/// with. A start goes by the last one ([`Tried::again`]).
+#[derive(Debug, PartialEq)]
+struct Tried {
+    at: u64,
+    launcher: String,
+    /// When the engine was installed (`Installed::installed`): its folder may be another one later, under the same
+    /// name.
+    engine: u64,
+}
+
+/// How long a start leaves a menu that another program took before it tries again without being asked. A try that
+/// the antivirus still answers is one more alert of it; one that it does not answer any more is the menu back, also
+/// for whoever starts without the window and sees no page.
+const AGAIN_AFTER: u64 = 3 * 24 * 60 * 60;
+
+impl Tried {
+    fn line(&self) -> String {
+        format!("tried {} launcher {} engine {}", self.at, self.launcher, self.engine)
+    }
+
+    fn of(line: &str) -> Option<Tried> {
+        match line.split_whitespace().collect::<Vec<_>>()[..] {
+            ["tried", at, "launcher", launcher, "engine", engine] => Some(Tried { at: at.parse().ok()?, launcher: launcher.into(), engine: engine.parse().ok()? }),
+            _ => None,
+        }
+    }
+
+    /// Whether a start, which would be the try `now`, writes the menu again by itself: with another launcher, with
+    /// the engine installed again, or once [`AGAIN_AFTER`] has passed. A try later than now was noted by a clock
+    /// that was wrong, and waits for nothing.
+    fn again(&self, now: &Tried) -> bool {
+        self.launcher != now.launcher || self.engine != now.engine || now.at.checked_sub(self.at).is_none_or(|passed| passed >= AGAIN_AFTER)
+    }
+}
+
 /// What a session is noted with ("SUSPECT Menu + 2": the menu in the engine's folder and two mods of the player's),
-/// `None` when nothing would load.
+/// `None` when nothing would load. With VISE's loader in place and the file of its menu not there (its entry is
+/// looked at), the session is noted with that and not with the menu.
 pub fn noted(home: &Home, engine: &Path) -> Option<String> {
-    match (community::vise_on(engine), there(&home.mods()).len()) {
-        (true, 0) => Some(MENU.into()),
-        (true, n) => Some(format!("{MENU} + {n}")),
-        (false, 0) => None,
-        (false, n) => Some(n.to_string()),
+    let vise = community::vise_on(engine).then(|| if shared_vise::menu_there(engine) { MENU } else { NO_MENU });
+    match (vise, there(&home.mods()).len()) {
+        (Some(vise), 0) => Some(vise.into()),
+        (Some(vise), n) => Some(format!("{vise} + {n}")),
+        (None, 0) => None,
+        (None, n) => Some(n.to_string()),
+    }
+}
+
+/// What the page of Play says of the menu before a start (`checks.rs`), going by what is there: "on" with its file
+/// in the engine chosen (its entry is looked at, nothing of it is read), "blocked" when the last try found that
+/// another program has it, and "" when there is nothing to say: the switch is off, there is no engine, something
+/// else is noted, or the file is not there, which a start may or may not be able to change.
+pub fn before_play(home: &Home, cfg: &Config) -> &'static str {
+    let Some(version) = crate::engine::chosen(home, cfg).filter(|_| cfg.mod_menu) else { return "" };
+    let problem = problem(home, &asked(&version.tag, cfg));
+    if problem.starts_with(BLOCKED) {
+        "blocked"
+    } else if problem.is_empty() && shared_vise::menu_there(&home.versions().join(&version.tag)) {
+        "on"
+    } else {
+        ""
     }
 }
 
 /// Before a start: an earlier menu out of `mods`, and VISE's as the switch says. While the earlier one cannot be moved
 /// VISE stays as it is, so that no start puts two menus side by side.
 pub fn settle(home: &Home, cfg: &Config) {
+    settle_as(home, cfg, crate::VERSION, home::now());
+}
+
+/// [`settle`], by the launcher of this version at this time.
+fn settle_as(home: &Home, cfg: &Config, launcher: &str, now: u64) {
     let Some(version) = crate::engine::chosen(home, cfg) else { return };
-    let note = problem_file(home);
-    match retire(home).and_then(|()| menu(&home.versions().join(&version.tag), cfg.mod_menu)) {
-        Ok(()) => drop(std::fs::remove_file(note)),
-        Err(why) => drop(home::write_atomic(&note, format!("{}\n{why}", asked(&version.tag, cfg)).as_bytes())),
+    let (engine, of) = (home.versions().join(&version.tag), asked(&version.tag, cfg));
+    let (before, tried) = noted_problem(home, &of);
+    let this = Tried { at: now, launcher: launcher.into(), engine: version.installed };
+    let done = retire(home).map_err(Some).and_then(|()| {
+        // Another program took the menu at the last try, and it is still not there (its entry is looked at, nothing
+        // of it is read): written again it would be taken again, with one more alert of the antivirus at every
+        // start. "Put it in now" tries ([`put`]), and so does a start once the switch was turned ([`switched`]) or
+        // when that try is long ago, or was another launcher's or in another engine ([`Tried::again`]): the
+        // antivirus may let it be by now, and nobody tells the launcher. A note that does not say when it was tried
+        // keeps no start from trying.
+        let taken = cfg.mod_menu && before.starts_with(BLOCKED) && !shared_vise::menu_there(&engine);
+        if taken && tried.is_some_and(|last| !last.again(&this)) {
+            return Err(None);
+        }
+        menu(&engine, cfg.mod_menu).map_err(Some)
+    });
+    match done {
+        Ok(()) => drop(std::fs::remove_file(problem_file(home))),
+        // Left alone: the note stays as the last try wrote it, with its time.
+        Err(None) => {}
+        Err(Some(why)) => note(home, &of, &why, &this),
     }
+}
+
+/// Notes what a try could not do, for the Mods page, the report and the next start; a menu that another program
+/// took with the try itself.
+fn note(home: &Home, of: &str, why: &str, tried: &Tried) {
+    let tried = if why.starts_with(BLOCKED) { format!("\n{}", tried.line()) } else { String::new() };
+    let _ = home::write_atomic(&problem_file(home), format!("{of}\n{why}{tried}").as_bytes());
 }
 
 /// In a file, because a start without the window (`--play`) has nobody else to tell.
@@ -102,7 +202,38 @@ fn menu(engine: &Path, on: bool) -> Result<(), String> {
     if shared_vise::ready(engine) {
         return Ok(());
     }
-    shared_vise::install(engine).map_err(|e| format!("vise_shared:{e}"))
+    install(engine)
+}
+
+/// The code of [`install`] when another program has the menu.
+const BLOCKED: &str = "menu_blocked";
+
+/// Puts VISE in an engine's folder. That another program, an antivirus as a rule, took the menu or does not let it
+/// be read has a code of its own, with the file: the page says that, and not to look for a file of the player's.
+fn install(engine: &Path) -> Result<(), String> {
+    let Err(e) = shared_vise::install(engine) else { return Ok(()) };
+    match shared_vise::taken(&e) {
+        Some(file) => Err(format!("menu_blocked:{file}")),
+        None => Err(format!("vise_shared:{e}")),
+    }
+}
+
+/// "Put it in now" of the Mods page, in the engine chosen: the one try that the player asks for. What became of it is
+/// noted as a start notes it, for the page and for the next start.
+pub(crate) fn put(home: &Home, cfg: &Config, tag: &str) -> Result<(), String> {
+    let (engine, of) = (home.versions().join(tag), asked(tag, cfg));
+    let done = install(&engine);
+    match &done {
+        Ok(()) if [BLOCKED, "vise_shared"].iter().any(|code| problem(home, &of).starts_with(code)) => drop(std::fs::remove_file(problem_file(home))),
+        Ok(()) => {}
+        Err(why) => note(home, &of, why, &Tried { at: home::now(), launcher: crate::VERSION.into(), engine: crate::engine::noted(&engine).installed }),
+    }
+    done
+}
+
+/// The switch of the menu was turned: what the last start could not do is none of the next one's, which tries.
+pub(crate) fn switched(home: &Home) {
+    let _ = std::fs::remove_file(problem_file(home));
 }
 
 // ---- the menu of an earlier launcher ----
@@ -394,6 +525,194 @@ mod tests {
         std::fs::remove_file(root.join("xinput1_4.dll")).unwrap();
         settle(&s.0, &cfg);
         assert!(shared_vise::ready(&root) && state(&s.0, &cfg).problem.is_empty());
+    }
+
+    /// An antivirus that takes the menu as it is written, in the test as `shared_vise::TAKEN` does it.
+    struct Antivirus;
+    impl Antivirus {
+        fn on() -> Antivirus {
+            shared_vise::TAKEN.set(true);
+            Antivirus
+        }
+    }
+    impl Drop for Antivirus {
+        fn drop(&mut self) {
+            shared_vise::TAKEN.set(false);
+        }
+    }
+    const TAKEN: &str = "menu_blocked:plugins/vise-menu.asi";
+
+    #[test]
+    fn a_menu_that_an_antivirus_takes_stops_no_start_and_is_told_as_that() {
+        let s = Scratch::new("menu-taken");
+        let (cfg, root) = playing(&s.0);
+        let antivirus = Antivirus::on();
+        settle(&s.0, &cfg);
+        assert_eq!(state(&s.0, &cfg).problem, TAKEN);
+        assert_eq!((names(&root), noted(&s.0, &root)), (vec![".suspect-vise.lock".to_string(), home::ENGINE_EXE.to_string()], None), "a new engine is left as it was");
+        // The same with the rest of VISE there already: the file went while the launcher was closed.
+        drop(antivirus);
+        put(&s.0, &cfg, "v2.0.0").unwrap();
+        assert!(shared_vise::ready(&root) && state(&s.0, &cfg).problem.is_empty());
+        std::fs::remove_file(root.join("plugins/vise-menu.asi")).unwrap();
+        let before = tree(&root);
+        let _antivirus = Antivirus::on();
+        settle(&s.0, &cfg);
+        assert_eq!((state(&s.0, &cfg).problem.as_str(), tree(&root) == before), (TAKEN, true));
+    }
+
+    /// Every try writes the file again, and the antivirus takes it again with one more alert. So what is known to be
+    /// taken, and is still not there, is left alone by a start: "Put it in now" tries, and so does the next start
+    /// once the switch was turned or the file is back. (And a start a good while later: the test after this one.)
+    #[test]
+    fn a_menu_known_to_be_taken_is_not_written_again_at_every_start() {
+        let s = Scratch::new("menu-taken-once");
+        let (cfg, root) = playing(&s.0);
+        let tried = |s: &Scratch| {
+            settle(&s.0, &cfg);
+            (state(&s.0, &cfg).problem, shared_vise::ready(&root))
+        };
+        let antivirus = Antivirus::on();
+        assert_eq!(tried(&s), (TAKEN.to_string(), false));
+        // Without the antivirus a try would put it in: there is none.
+        drop(antivirus);
+        let before = tree(&s.0.root);
+        assert_eq!(tried(&s), (TAKEN.to_string(), false), "known to be taken: a start does not write it again");
+        assert_eq!(tree(&s.0.root), before, "nor anything else");
+        // "Put it in now" is a try, and what it finds is noted.
+        let antivirus = Antivirus::on();
+        assert_eq!(put(&s.0, &cfg, "v2.0.0"), Err(TAKEN.into()));
+        drop(antivirus);
+        assert_eq!(tried(&s), (TAKEN.to_string(), false));
+        assert_eq!((put(&s.0, &cfg, "v2.0.0"), state(&s.0, &cfg).problem.as_str(), shared_vise::ready(&root)), (Ok(()), "", true));
+        // Taken again while the launcher was closed, and known at the next start: turning the switch asks for a try.
+        std::fs::remove_file(root.join("plugins/vise-menu.asi")).unwrap();
+        let antivirus = Antivirus::on();
+        assert_eq!(tried(&s), (TAKEN.to_string(), false));
+        drop(antivirus);
+        assert_eq!(tried(&s), (TAKEN.to_string(), false));
+        switched(&s.0);
+        assert_eq!(tried(&s), (String::new(), true));
+        let commands = include_str!("lib.rs").replace("\r\n", "\n");
+        let save = commands.split_once("async fn save_config(").unwrap().1.split_once("\n}").unwrap().0;
+        assert!(save.contains("config.mod_menu != old.mod_menu") && save.contains("mods::switched(&home)"), "the window says when it was turned");
+        // The player got the file back (the antivirus gives back what it took): a start goes on by itself.
+        let menu = std::fs::read(root.join("plugins/vise-menu.asi")).unwrap();
+        std::fs::remove_file(root.join("plugins/vise-menu.asi")).unwrap();
+        let antivirus = Antivirus::on();
+        assert_eq!(tried(&s), (TAKEN.to_string(), false));
+        drop(antivirus);
+        std::fs::write(root.join("plugins/vise-menu.asi"), menu).unwrap();
+        assert_eq!(tried(&s), (String::new(), true));
+        // It is of this engine: another one gets its own try.
+        let other = s.0.versions().join("v2.0.1");
+        write(&other, home::ENGINE_EXE, "x");
+        std::fs::remove_file(root.join("plugins/vise-menu.asi")).unwrap();
+        let antivirus = Antivirus::on();
+        assert_eq!(tried(&s), (TAKEN.to_string(), false));
+        drop(antivirus);
+        settle(&s.0, &Config { selected: "v2.0.1".into(), ..cfg.clone() });
+        assert!(shared_vise::ready(&other));
+    }
+
+    /// What was taken once is not taken for ever: the antivirus may let it be by now, and nobody tells the launcher.
+    /// A start tries by itself once [`AGAIN_AFTER`] has passed since the last try, and at once with another launcher
+    /// or with the engine installed again. Before that it writes nothing, as above.
+    #[test]
+    fn a_menu_that_was_taken_is_tried_again_by_itself_in_time() {
+        const DAY: u64 = 24 * 60 * 60;
+        assert!((DAY..=30 * DAY).contains(&AGAIN_AFTER), "not at every start, and not never");
+        let s = Scratch::new("menu-taken-again");
+        let (cfg, root) = playing(&s.0);
+        let menu = root.join("plugins/vise-menu.asi");
+        let installed = |at: u64| crate::engine::note_installed(&root, &crate::engine::Installed { installed: at, ..Default::default() }).unwrap();
+        installed(1_000);
+        let start = |launcher: &str, at: u64| {
+            settle_as(&s.0, &cfg, launcher, at);
+            (state(&s.0, &cfg).problem, shared_vise::ready(&root))
+        };
+        let (taken, there) = ((TAKEN.to_string(), false), (String::new(), true));
+        // The antivirus takes it at this start, and is not there any more afterwards.
+        let found_taken = |launcher: &str, at: u64| {
+            let _antivirus = Antivirus::on();
+            let _ = std::fs::remove_file(&menu);
+            assert_eq!(start(launcher, at), taken, "at {at}");
+        };
+        let first = 1_800_000_000;
+        found_taken("2.2.1", first);
+        let before = tree(&s.0.root);
+        assert_eq!(start("2.2.1", first + AGAIN_AFTER - 1), taken);
+        assert_eq!(tree(&s.0.root), before, "too early: nothing is written, and the time of the try stays");
+        assert_eq!(start("2.2.1", first + AGAIN_AFTER), there, "in time it goes in by itself");
+        assert!(!problem_file(&s.0).exists());
+        // With an antivirus that still takes it that is one try, and the time counts from it. The note says of each
+        // try when it was, and with which launcher and engine.
+        found_taken("2.2.1", first);
+        let note = std::fs::read_to_string(problem_file(&s.0)).unwrap();
+        assert_eq!(note, format!("v2.0.0 on\n{TAKEN}\ntried {first} launcher 2.2.1 engine 1000"));
+        {
+            let _antivirus = Antivirus::on();
+            assert_eq!(start("2.2.1", first + AGAIN_AFTER), taken);
+        }
+        assert_eq!(start("2.2.1", first + 2 * AGAIN_AFTER - 1), taken, "counted from the last try");
+        // Another launcher tries at its first start, whenever that is.
+        assert_eq!(start("2.2.2", first + AGAIN_AFTER + 1), there);
+        // The engine installed again is a new folder under the same name: all of VISE is missing in it, not the menu
+        // alone, and the note was of the one before.
+        found_taken("2.2.2", first);
+        std::fs::remove_dir_all(&root).unwrap();
+        write(&root, home::ENGINE_EXE, "x");
+        installed(2_000);
+        assert_eq!(start("2.2.2", first + 1), there);
+        // A clock that was wrong at the try and is right now does not keep the menu out.
+        found_taken("2.2.2", first);
+        assert_eq!(start("2.2.2", first - 1), there);
+        // A note that does not say when it was tried (nobody knows) is no reason to leave it.
+        found_taken("2.2.2", first);
+        std::fs::write(problem_file(&s.0), format!("v2.0.0 on\n{TAKEN}")).unwrap();
+        assert_eq!(start("2.2.2", first), there);
+        // "Put it in now" is a try like a start's: by this launcher, now, in this engine.
+        std::fs::remove_file(&menu).unwrap();
+        let (now, antivirus) = (home::now(), Antivirus::on());
+        assert_eq!(put(&s.0, &cfg, "v2.0.0"), Err(TAKEN.into()));
+        drop(antivirus);
+        assert_eq!(start(crate::VERSION, now + AGAIN_AFTER - 60), taken);
+        assert_eq!(start(crate::VERSION, now + AGAIN_AFTER + 60), there);
+    }
+
+    /// The page of Play, the note of the session and the report say what is there, not what the switch asks for.
+    #[test]
+    fn a_menu_that_is_not_there_is_not_said_to_be_on() {
+        use std::io::Read;
+        let s = Scratch::new("menu-said");
+        let (mut cfg, root) = playing(&s.0);
+        let menu = root.join("plugins/vise-menu.asi");
+        assert_eq!(before_play(&s.0, &cfg), "", "not in the engine yet: nothing is promised");
+        settle(&s.0, &cfg);
+        assert_eq!((before_play(&s.0, &cfg), noted(&s.0, &root).as_deref()), ("on", Some(MENU)));
+        // Taken while the game was open, or with the launcher closed: nobody has tried since, and nothing is noted.
+        std::fs::remove_file(&menu).unwrap();
+        assert_eq!((before_play(&s.0, &cfg), noted(&s.0, &root).as_deref()), ("", Some(NO_MENU)));
+        write(&s.0.mods(), "own.asi", "x");
+        assert_eq!(noted(&s.0, &root).as_deref(), Some("VISE (menu missing) + 1"));
+        // The next start finds that another program takes it: a warning, and the session is noted without the menu.
+        let _antivirus = Antivirus::on();
+        settle(&s.0, &cfg);
+        assert_eq!((before_play(&s.0, &cfg), noted(&s.0, &root).as_deref()), ("blocked", Some("VISE (menu missing) + 1")));
+        // The report has the note of the launcher, which says why.
+        let files = crate::report_files(&s.0);
+        let parts = crate::report::Parts { summary: String::new(), pc: "{}".into(), config: "{}".into(), logs_dir: s.0.logs(), files, dump: None };
+        let zip = crate::report::write(&s.0.reports(), &parts, &[], 7).unwrap();
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(zip).unwrap()).unwrap();
+        let mut said = String::new();
+        zip.by_name("launcher/menu-problem.txt").expect("the note is in the report").read_to_string(&mut said).unwrap();
+        let tried = said.strip_prefix(&format!("v2.0.0 on\n{TAKEN}\n")).and_then(Tried::of).expect(&said);
+        assert_eq!((tried.launcher.as_str(), tried.engine), (crate::VERSION, 0), "and which launcher tried, when");
+        assert!(home::now().abs_diff(tried.at) < 600, "{said}");
+        // With the switch off nothing is said of it.
+        cfg.mod_menu = false;
+        assert_eq!(before_play(&s.0, &cfg), "");
+        assert_eq!(before_play(&Scratch::new("menu-said-none").0, &Config::default()), "", "nor without an engine");
     }
 
     #[test]

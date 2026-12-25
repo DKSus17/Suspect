@@ -2168,11 +2168,18 @@ mod host {
     }
 
     /// Native PlayStation HID pad IDs currently assigned to each slot.
-    static PS_SLOT_IDS: [AtomicU64; PADS] = [const { AtomicU64::new(u64::MAX) }; PADS];
+    pub(super) static PS_SLOT_IDS: [AtomicU64; PADS] = [const { AtomicU64::new(u64::MAX) }; PADS];
+
+    /// The slots whose stick SDL's thread publishes for Frame Warp: XInput may have another pad under their number.
+    pub(super) static SDL_STICKS: [std::sync::atomic::AtomicBool; PADS] =
+        [const { std::sync::atomic::AtomicBool::new(false) }; PADS];
 
     /// Reads only the active slot, without the hub's lock or event delivery.
     pub(super) fn late_pad(slot: usize) -> Option<PadState> {
-        if PS_SLOT_IDS[slot].load(Ordering::Relaxed) != u64::MAX || !CONNECTED[slot].load(Ordering::Relaxed) {
+        if SDL_STICKS[slot].load(Ordering::Relaxed)
+            || PS_SLOT_IDS[slot].load(Ordering::Relaxed) != u64::MAX
+            || !CONNECTED[slot].load(Ordering::Relaxed)
+        {
             return None;
         }
         let mut state = XINPUT_STATE::default();
@@ -2188,7 +2195,8 @@ mod host {
         }
     }
 
-    fn ps_slot(slot: usize, id: u64) {
+    /// Notes whose reports [`late_hid`] publishes for the slot; `u64::MAX`: no native pad's.
+    pub(super) fn ps_slot(slot: usize, id: u64) {
         if PS_SLOT_IDS[slot].load(Ordering::Relaxed) != id {
             ACTIVITY.gone(slot);
             if suspect_gpu::framewarp::wanted() { super::LIVE_STICK[slot].1.store(0, Ordering::Release); }

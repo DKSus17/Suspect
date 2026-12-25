@@ -22,7 +22,7 @@ This sets `PROTON_ENABLE_NVAPI=1` and requests `DXVK_NVAPI_DRS_SETTINGS=0x001ABC
 
 ## NVIDIA libraries
 
-Download the official [Streamline 2.14.16 SDK](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16) separately and review NVIDIA's terms. Close the game and use the extracted engine folder containing victory-suspect.exe.
+Since 2.2.1 these files come with the engine: skip this section. For an engine of an earlier version, download the official [Streamline 2.14.16 SDK](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16) and review NVIDIA's terms. Close the game and use the extracted engine folder containing victory-suspect.exe.
 
 ```sh
 python3 launcher/linux/proton.py --sdk "$HOME/Downloads/streamline-sdk-v2.14.16.zip" --engine "/path/to/engine"

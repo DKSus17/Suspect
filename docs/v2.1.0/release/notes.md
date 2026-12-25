@@ -52,6 +52,6 @@ We checked almost everything new with automatic tests. On an RTX 3070 we have al
 
 Make a copy in **Library → Saved games**. Update the launcher first, then use **Library → Versions** to install the **v2.1.0** engine and check that it says **In use**. Keep your AppData folder: it has your saves, your settings and your shaders. To install by hand, put `VIctory-Suspect-Engine-2.1.0.zip` beside the new launcher, without extracting it. To go back, press **Use** on v2.0.1. The steps are in `README.txt`.
 
-[Discord](https://discord.gg/fN5pAaDZgJ) · [Fluxer](https://fluxer.gg/yH120KAu) · [Patreon](https://www.patreon.com/suspectproject)
+[Fluxer](https://fluxer.gg/yH120KAu)
 
 GPL-3.0-or-later · larp-more-better v0.8.1, with later fixes of it and of VODKA v0.9.0 · VISE 0.9.5 by letilav0 (MIT) · NOTICE.md

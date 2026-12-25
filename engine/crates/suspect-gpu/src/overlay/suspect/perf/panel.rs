@@ -763,13 +763,18 @@ fn picture(p: &mut Pen, r: &Readout) {
     }
 }
 
-/// What runs: a line for each technology that runs (green) or was asked for
-/// and does not (amber, with why under it). Returns those nobody asked for.
+/// What runs: a line for each technology that runs (green, with what it has
+/// to say in a sentence under it) or was asked for and does not (amber, with
+/// why under it). Returns those nobody asked for.
 fn techs(p: &mut Pen, techs: &[(crate::running::Which, crate::running::State)]) -> Vec<&'static str> {
     use crate::running::State;
     let mut off = Vec::new();
     for (which, state) in techs {
         match state {
+            State::On(words) if crate::running::is_a_sentence(words) => {
+                p.row(which.name(), tr("menu.choice.on", "On"), theme::GREEN);
+                p.note(words, theme::AMBER, 3);
+            }
             State::On(words) => p.row(which.name(), words.as_str(), theme::GREEN),
             State::Held(why) => {
                 p.row(which.name(), tr("perf.not_running", "Not running"), theme::AMBER);
@@ -1008,6 +1013,9 @@ mod tests {
                 tech.1 = State::Held(suspect_core::i18n::own::text(why).to_owned());
             }
         }
+        if let Some((_, state)) = r.techs.iter_mut().find(|(which, _)| *which == crate::running::Which::NeuralRendering) {
+            *state = State::On(suspect_core::i18n::own::text("running.nr_look_memory").to_owned());
+        }
         if let Some(i) = &mut r.inside {
             (i.target, i.streaming, i.thinned) = (Some(gb(18.8)), Some((gb(18.8), gb(18.8))), 3);
             i.zone = (tr("vram.critical", "stability first"), false);
@@ -1076,6 +1084,26 @@ mod tests {
         missing.techs[0].1 = crate::running::State::Held(words("perf.mode_missing"));
         missing.alerts = vec![Kind::NoUpscaler("DLSS")];
         written("developer-no-upscaler", &draw(&missing), 1.0);
+    }
+
+    /// What DLSS 5 says while it keeps an earlier look is longer than its row, which would show the first words alone.
+    #[test]
+    fn what_a_technology_says_in_a_sentence_is_read_whole_under_its_row() {
+        use crate::running::{State, Which};
+        for key in ["running.nr_look_restart", "running.nr_look_memory"] {
+            let says = suspect_core::i18n::own::text(key);
+            assert!(says != key && !crate::running::is_a_sentence("DLSS Quality  \u{00B7}  preset K"), "{key}");
+            let mut r = simulated(Mode::Developer);
+            r.techs = vec![(Which::NeuralRendering, State::On(says.to_owned()))];
+            let scene = draw(&r);
+            let on = format!("{}\n{}\n{says}", Which::NeuralRendering.name(), tr("menu.choice.on", "On"));
+            assert!(scene.texts().contains(&on), "{}", scene.texts());
+            let whole = scene.items.iter().any(|item| match item {
+                Item::Paragraph { text, lines: given, width, size, .. } if text == says => *given >= lines(says, *size, Weight::Regular, *width, 9),
+                _ => false,
+            });
+            assert!(whole, "{key}: cut");
+        }
     }
 
     /// [`simulated`] on a card of another maker, whose driver gives neither

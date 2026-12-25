@@ -14,9 +14,12 @@
 //! - Unset / `1` / `on` / `true` / `yes` / `once`: **one-shot safe mode** — waits until
 //!   `!pipeline::make::busy()` (per-look defer counter, never cumulative), trims
 //!   populated NVIDIA `\DXCache\`/`\NV_Cache\` views once before
-//!   `SUSPECT_DXCACHE_MAX_AGE_S` (default `95s`), then exits the trimmer thread
-//!   permanently so zero `VirtualQuery`/`VirtualUnlock` calls ever land inside
-//!   scored gameplay windows.
+//!   `SUSPECT_DXCACHE_MAX_AGE_S` (default `95s`). After that pass the thread only
+//!   reads the free physical RAM every 10 s. The driver keeps mapping cache pages
+//!   back in as pipelines are made, so over hours the views fill RAM again: while
+//!   less than `SUSPECT_DXCACHE_LOW_RAM_MB` (default `2048`, `0` = never) is free they
+//!   are taken out once more ([`Watch`]). With more RAM free, zero
+//!   `VirtualQuery`/`VirtualUnlock` calls land inside gameplay.
 //! - `<secs>` (`5..=300`): periodic bounded mode (`POST_WARMUP_LOOKS = 6`),
 //!   still respecting per-look busy deferral and `SUSPECT_DXCACHE_MAX_AGE_S`.
 
@@ -32,6 +35,14 @@ const POST_WARMUP_LOOKS: u32 = 6;
 const DEFAULT_MAX_AGE_SECS: f64 = 95.0;
 const COMPILE_TRIM_EVERY: Duration = Duration::from_secs(10);
 const PIECE: usize = 64 << 20;
+/// Smaller pieces in play: each holds the working set's lock for a shorter time.
+const WATCH_PIECE: usize = 16 << 20;
+const WATCH_EVERY: Duration = Duration::from_secs(10);
+/// The least time between two low-RAM trims, and after one that freed little.
+const WATCH_AGAIN: Duration = Duration::from_secs(60);
+const WATCH_AGAIN_LITTLE: Duration = Duration::from_secs(300);
+const WATCH_LITTLE_BYTES: u64 = 256 << 20;
+const DEFAULT_LOW_RAM_MB: u64 = 2048;
 const PAGE: usize = 4096;
 const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -113,6 +124,44 @@ fn parse_config(raw: Option<&str>, max_age_raw: Option<&str>) -> Option<TrimConf
         every_secs,
         max_age_secs: parse_max_age_secs(max_age_raw, default_cutoff),
     })
+}
+
+/// Parses `SUSPECT_DXCACHE_LOW_RAM_MB` into bytes: `0` never trims in play, and
+/// anything else that is not a number keeps the default.
+fn parse_low_ram(raw: Option<&str>) -> u64 {
+    raw.and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(DEFAULT_LOW_RAM_MB).saturating_mul(1 << 20)
+}
+
+/// When the views are taken out again after the startup pass: only while free
+/// physical RAM is below `floor`, and not again right after the last time.
+struct Watch {
+    floor: u64,
+    not_before: Option<Instant>,
+}
+
+impl Watch {
+    const fn new(floor: u64) -> Self {
+        Self { floor, not_before: None }
+    }
+
+    /// Runs `trim` if it is due and returns the bytes it freed. `trim` returns
+    /// `None` when it had to stop early: the next look tries again.
+    fn look(
+        &mut self,
+        now: Instant,
+        available: Option<u64>,
+        held_off: bool,
+        trim: impl FnOnce() -> Option<u64>,
+    ) -> Option<u64> {
+        let low = available.is_some_and(|free| free < self.floor);
+        if !low || held_off || self.not_before.is_some_and(|at| now < at) {
+            return None;
+        }
+        let freed = trim()?;
+        let wait = if freed < WATCH_LITTLE_BYTES { WATCH_AGAIN_LITTLE } else { WATCH_AGAIN };
+        self.not_before = Some(now + wait);
+        Some(freed)
+    }
 }
 
 /// Whether a mapped file is NVIDIA's driver shader cache (`\DXCache\` or
@@ -368,7 +417,12 @@ pub(crate) fn second() {
         );
         let _ = std::thread::Builder::new()
             .name("suspect dxcache trim".into())
-            .spawn(move || run(cfg));
+            .spawn(move || {
+                run(cfg);
+                if cfg.mode == TrimMode::Once {
+                    watch(parse_low_ram(std::env::var("SUSPECT_DXCACHE_LOW_RAM_MB").ok().as_deref()));
+                }
+            });
     });
 }
 
@@ -398,7 +452,7 @@ fn log_exit(reason: &'static str, looks_done: u32, total_bytes_unlocked: u64) {
         exit_qpc = qpc_now(),
         exit_age_s = process_age_secs(),
         gameplay_s = ?gameplay_secs(),
-        "driver shader cache: trimmer thread exiting permanently"
+        "driver shader cache: startup trim finished"
     );
 }
 
@@ -618,6 +672,56 @@ fn run(cfg: TrimConfig) {
     log_exit("looks_exhausted", look, total_bytes_unlocked);
 }
 
+/// The rest of the run after the startup pass ([`Watch`]). Not under Wine,
+/// whose drivers keep no such views.
+fn watch(floor: u64) {
+    if floor == 0 || crate::host::on_wine() {
+        return;
+    }
+    let mut watch = Watch::new(floor);
+    loop {
+        std::thread::sleep(WATCH_EVERY);
+        let held_off = || {
+            crate::pipeline::make::busy() || crate::pipeline::make::is_startup_held() || startup_deferred()
+        };
+        let available = crate::host::available_physical_ram();
+        watch.look(Instant::now(), available, held_off(), || {
+            let t0 = Instant::now();
+            let views = find(&held_off)?;
+            let before = working_set();
+            let mut bytes_unlocked = 0u64;
+            let mut interrupted = false;
+            for &(base, len) in &views {
+                let outcome = take_out_pieces(base, len, WATCH_PIECE, Duration::from_millis(2), held_off);
+                bytes_unlocked += outcome.bytes_unlocked;
+                if !outcome.completed && held_off() {
+                    interrupted = true;
+                    break;
+                }
+            }
+            let after = working_set();
+            let freed = before.saturating_sub(after);
+            if bytes_unlocked != 0 {
+                TRIMS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let mb = |b: u64| b >> 20;
+                tracing::info!(
+                    free_ram_before_mb = available.map(mb),
+                    free_ram_after_mb = crate::host::available_physical_ram().map(mb),
+                    views = views.len(),
+                    bytes_unlocked,
+                    ws_before_mb = mb(before),
+                    ws_after_mb = mb(after),
+                    freed_mb = mb(freed),
+                    duration_ms = t0.elapsed().as_secs_f64() * 1000.0,
+                    interrupted,
+                    "driver shader cache: PC memory is low; mapped views taken out of the working set again"
+                );
+            }
+            (!interrupted).then_some(freed)
+        });
+    }
+}
+
 /// The views of `found` whose base address has not been trimmed yet.
 fn fresh(found: Vec<(usize, usize)>, done: &[usize]) -> Vec<(usize, usize)> {
     found.into_iter().filter(|v| !done.contains(&v.0)).collect()
@@ -787,6 +891,17 @@ fn take_out_checked(
     pause: Duration,
     should_pause: impl Fn() -> bool,
 ) -> TakeOutOutcome {
+    take_out_pieces(base, len, PIECE, pause, should_pause)
+}
+
+/// [`take_out_checked`] in chunks of `piece` bytes.
+fn take_out_pieces(
+    base: usize,
+    len: usize,
+    piece: usize,
+    pause: Duration,
+    should_pause: impl Fn() -> bool,
+) -> TakeOutOutcome {
     use windows_sys::Win32::System::Memory::VirtualUnlock;
     let Some(end) = base.checked_add(len) else {
         return TakeOutOutcome { completed: false, bytes_unlocked: 0 };
@@ -797,7 +912,7 @@ fn take_out_checked(
         if should_pause() {
             return TakeOutOutcome { completed: false, bytes_unlocked };
         }
-        let n = PIECE.min(end - at);
+        let n = piece.min(end - at);
         if !still_view(base, len, at, at + n - 1) {
             return TakeOutOutcome { completed: false, bytes_unlocked };
         }
@@ -879,6 +994,61 @@ mod tests {
         // Periodic mode does not inherit the 95s Once-mode cutoff unless explicitly set.
         assert_eq!(parse_config(Some("120"), None).unwrap().max_age_secs, None);
         assert_eq!(parse_config(None, None).unwrap().max_age_secs, Some(95.0));
+    }
+
+    #[test]
+    fn the_low_ram_floor_defaults_to_2_gib_and_zero_turns_it_off() {
+        assert_eq!(parse_low_ram(None), 2 << 30);
+        assert_eq!(parse_low_ram(Some("bad")), 2 << 30);
+        assert_eq!(parse_low_ram(Some(" 4096 ")), 4 << 30);
+        assert_eq!(parse_low_ram(Some("0")), 0);
+    }
+
+    /// Three hours in which the driver maps 1 GiB of cache back in every ten
+    /// minutes on a PC with 8 GiB free: the views come out when RAM runs low.
+    #[test]
+    fn a_long_session_takes_the_views_out_again_each_time_ram_runs_low() {
+        const GIB: u64 = 1 << 30;
+        let start = Instant::now();
+        let mut watch = Watch::new(2 * GIB);
+        let (mut mapped, mut least_free, mut trims) = (0u64, u64::MAX, 0);
+        for look in 1..=3 * 360u64 {
+            if look % 60 == 0 {
+                mapped += GIB;
+            }
+            let free = (8 * GIB).saturating_sub(mapped);
+            least_free = least_free.min(free);
+            let freed = watch.look(start + WATCH_EVERY * look as u32, Some(free), false, || Some(std::mem::take(&mut mapped)));
+            trims += u32::from(freed.is_some());
+        }
+        assert_eq!(least_free, GIB);
+        assert_eq!(trims, 2);
+    }
+
+    #[test]
+    fn views_stay_in_while_ram_is_free_unknown_or_work_is_going_on() {
+        let now = Instant::now();
+        let mut watch = Watch::new(2 << 30);
+        let never = || -> Option<u64> { panic!("nothing is due") };
+        assert_eq!(watch.look(now, Some(2 << 30), false, never), None);
+        assert_eq!(watch.look(now, None, false, never), None);
+        assert_eq!(watch.look(now, Some(1 << 30), true, never), None);
+        assert_eq!(Watch::new(0).look(now, Some(0), false, never), None);
+    }
+
+    #[test]
+    fn a_low_ram_trim_waits_longer_after_freeing_little_and_retries_one_cut_short() {
+        let now = Instant::now();
+        let low = Some(1 << 30);
+        let mut watch = Watch::new(2 << 30);
+        assert_eq!(watch.look(now, low, false, || None), None);
+        assert_eq!(watch.look(now + WATCH_EVERY, low, false, || Some(1 << 30)), Some(1 << 30));
+        let done = now + WATCH_EVERY;
+        assert_eq!(watch.look(done + WATCH_AGAIN - Duration::from_secs(1), low, false, || panic!("too soon")), None);
+        assert_eq!(watch.look(done + WATCH_AGAIN, low, false, || Some(0)), Some(0));
+        let done = done + WATCH_AGAIN;
+        assert_eq!(watch.look(done + WATCH_AGAIN, low, false, || panic!("little to free")), None);
+        assert_eq!(watch.look(done + WATCH_AGAIN_LITTLE, low, false, || Some(0)), Some(0));
     }
 
     #[test]

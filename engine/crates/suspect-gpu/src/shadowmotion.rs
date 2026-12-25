@@ -6,34 +6,50 @@
 //! while the body goes on: half a shadow where it was and half where it will be, and none in between. With real pictures
 //! between them the shadow goes in jumps, the more so the fewer real frames there are.
 //!
-//! Where the picture at the place a pixel's own vector points to in the last frame differs from it by much
-//! ([`MISMATCH`]), the vectors of pixels around it ([`RADII`]) that move otherwise are tried, and the one whose place in
-//! the last frame matches best is taken, if it matches well ([`MATCH`]) and much better than its own ([`BETTER`]). What
-//! casts the shadow is near it and moves as it does, so its vector explains the shadow's edges; the ground inside the
-//! shadow and around it keeps its own, as does anything its own vector explains. A pick stands only where most of the 3x3
-//! around it ([`AGREE`]) picked the same move. The comparison is of 3x3 patches of the log luminance smoothed over 5x5, so
-//! a change of light counts by its ratio and fine texture and noise hardly: the colour is the one before the upscaler, where
-//! ray-traced light is still noisy. A shadow longer than the last ring reaches is followed from its near end ([`SPREAD`]).
-//! Ground with strong texture hides a shadow's move: there the vectors stay the title's.
+//! What moves is told from the light alone. Each place of the ground is followed by its own vector, and its light now is
+//! divided by its light in the last frame: the ground's pattern is in both and falls out, and what is left is the light that
+//! changed. A shadow that goes over the ground darkens a strip before it and lights one behind it, both exactly as long as
+//! its step over the ground. So of the bodies around such a place the one is looked for whose step, taken from its own
+//! vector, is as long as the strip the place lies in; where a whole one is too long, shorter ones the same way, as the shadow
+//! of someone who walks goes by less than the body. Then the strip agrees: the move most of it found is tried where another
+//! or none was. The strip gets that move for its vector, and the ground in the shadow and around it keeps its own.
 //!
-//! Whose work this is: `fg_shadow_motion` of LarpCity (`b38c5ee2`, `2531ab36`, `2ea96304`), in the form Amelo32's larp gave
-//! it (d3b3ea8c3f, 2026-12-18), GPL-3.0-or-later. Changed here by Suspect on 2026-12-23:
+//! Left as the title gives it is what is no such strip: a light that changes on an arm, a leg or a wheel (the depth tells a
+//! wide flat surface from them), ground that shows again from behind a body, light that changes as noise does, and a shadow
+//! that goes by less than 1.4 % of the picture's height, as does the edge of a lamp's beam. Without the depth most strips
+//! under a car are not found. On pictures of the game the shadow of a leg close to it stayed as double as it was. The colour
+//! is the one before the upscaler, where ray-traced light is still noisy: its luminance is smoothed (5x5 pixels at 640x360, as
+//! large a part of a larger picture) and compared as a logarithm, so a change counts by its ratio. It has the title's exposure
+//! in it, which may change where the picture shown does not: what most of the picture changes by together is taken out first.
 //!
+//! Measured with AMD's FSR 3.1.6 on scenes whose true picture is known (`crate::fsrfg`'s `on_the_card`), from 1280x720 to
+//! 1920x1080, in the mean error of 255 where the shadow is: driving at 50 km/h 3.6 without it, 2.6 with it and 2.6 with the
+//! shadow's true vectors; at 100 5.9, 3.9 and 3.7; a person followed over paving 9.5, 3.2 and 3.0. Of 195 places in 40 scenes
+//! three got worse by more than 0.1 or by more than 0.2 % of their pixels: in two the error is less and more pixels are far off
+//! (driving at 50, in one of them with the true vectors too), and the shadow of a leg on a picture of the game went from 9.9 to
+//! 10.7. From 640x360 to 960x540 none did. No other generator was measured, and the detector before this one tore arms and legs
+//! with MVFG: so AMD's alone gets these vectors unless they are asked for by name ([`wanted`]).
+//!
+//! Whose work this is: it began as `fg_shadow_motion` of LarpCity (`b38c5ee2`, `2531ab36`, `2ea96304`), in the form
+//! Amelo32's larp gave it (d3b3ea8c3f, 2026-12-18), GPL-3.0-or-later. Theirs are the idea of giving a shadow the vector of
+//! what casts it, the smoothed luminance kept from frame to frame, the picks and the vote before they are written. Changed
+//! here by Suspect on 2026-12-23 and 2026-12-24:
+//!
+//! - what a shadow is: they took the vector around a place under which the two pictures match best, which fails over ground
+//!   with a pattern; here it is the strip of changed light, as above, and the depth;
 //! - it runs with every upscaler the layer answers with (theirs with DLSS only) and reads the vectors from our copy, so it
 //!   depends on the state of one texture of the title's, the colour;
-//! - ground that shows again from behind the caster is left alone (the shader's last test): theirs dragged it after the body;
 //! - DLSS 5 on the finished picture still reads the title's own vectors (`crate::dlssfg`'s `title_vectors`);
-//! - the rings grow with a render height over 1080, a match that is already lost ends early, the textures are made once for
-//!   the title's vector texture and not anew at each render size, and a texture of picks takes half the memory;
-//! - the picks spread along the shadow, and the shaders are compiled on a thread of their own;
+//! - the textures are made once for the title's vector texture and not anew at each render size, a texture of picks takes
+//!   half the memory, and the shaders are compiled on a thread of their own;
 //! - the offset of the title's picture, which changes with every frame for the upscaler, is taken out of the comparison: it
 //!   is as large as a slow shadow's move.
 //!
 //! Only frame generation's copy of the vectors is changed, never the title's own, which the upscaler and Ray
 //! Reconstruction read. The last frame's luminance is kept in a texture of ours (two, in turn); after a cut, a change of
-//! size or a frame without the pass, the first frame only fills it. Runs only while a generator is on ([`wanted`]). Root
-//! signature, pipelines and the shader-visible heap are ours; the title's next draw or dispatch sets its own again
-//! (`crate::draw::State::after_foreign`). What cannot be made is said once and leaves the title's vectors.
+//! size or a frame without the pass, the first frame only fills it. Root signature, pipelines and the shader-visible heap
+//! are ours; the title's next draw or dispatch sets its own again (`crate::draw::State::after_foreign`). What cannot be made
+//! is said once and leaves the title's vectors.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, Once, OnceLock};
@@ -44,33 +60,20 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 use crate::dlssfg::INPUT_REST;
 use crate::host::{HostList, transition};
 
-/// Whether it runs without `SUSPECT_FG_SHADOW_MOTION`. No: in the game, over paving, FSR drew the player's shadow as soft and
-/// double with it as without it, and MVFG tore its arms and legs into specks that are not there without it.
-const ON_BY_DEFAULT: bool = false;
+/// Whether it runs, for AMD's generator, without `SUSPECT_FG_SHADOW_MOTION`. Yes: with AMD's runtime it takes away most of
+/// the dark trail behind a moving shadow and makes next to nothing worse in the scenes measured (the head of this file). The
+/// detector before this one was off because over paving, in the game, FSR drew the player's shadow as double with it as
+/// without it.
+const ON_BY_DEFAULT: bool = true;
 
-/// Mean difference of the 3x3 patch, in log2 luminance (about a fifth brighter or darker), above which a pixel's own vector
-/// is taken not to explain it.
-const MISMATCH: f32 = 0.3;
-/// The most a neighbour's vector may leave of that difference.
-const MATCH: f32 = 0.15;
-/// A neighbour's vector is taken only if it leaves at most this part of the pixel's own difference.
-const BETTER: f32 = 0.5;
-/// Render pixels: a neighbour moving by less than this against the pixel moves with it.
+/// Render pixels: two places whose vectors are less apart than this move alike.
 const DIFFERENT: f32 = 1.0;
-/// Render pixels, up to a height of [`REACH_HEIGHT`], from the pixel to the neighbours tried.
-const RADII: [f32; 5] = [3.0, 8.0, 20.0, 48.0, 112.0];
-/// The render height above which the rings grow with it.
-const REACH_HEIGHT: f32 = 1080.0;
-/// From this ring on, sixteen directions are tried and not eight, so that a narrow caster is not missed between two.
-const WIDE: f32 = 20.0;
-/// Of the 3x3 around a pixel, how many must have picked the same move for its pick to stand (itself included).
-const AGREE: u32 = 6;
 
-/// Times the picks spread to pixels without one, each as far as the rings reach.
-const SPREAD: usize = 2;
+/// Times the pass of the picks runs: each place finds its move, and then the strip agrees on one.
+const PICKS: usize = 2;
 
-/// What a frame runs: the luminance, the picks, their spreading, and those that stand into the vectors.
-const TABLES: usize = 3 + SPREAD;
+/// What a frame runs: the luminance, the changes of light, the picks, and those that stand into the vectors.
+const TABLES: usize = 3 + PICKS;
 /// The shader's passes, by `PASS`.
 const SHADERS: usize = 4;
 /// Views of one table: four a pass reads, one it writes.
@@ -96,11 +99,13 @@ struct Constants {
     size: [i32; 2],
     texel: [f32; 2],
     scale: [f32; 2],
-    reach: f32,
-    pad: u32,
     offset: [f32; 2],
+    flags: u32,
 }
 const CONSTANTS: u32 = (size_of::<Constants>() / 4) as u32;
+/// `Constants::flags`: the pass of the changes has the depth, and a larger one is nearer.
+const DEPTH_GIVEN: u32 = 1;
+const DEPTH_INVERTED: u32 = 2;
 
 static GIVEN_UP: OnceLock<String> = OnceLock::new();
 // Since the last report.
@@ -108,31 +113,53 @@ static RAN: AtomicU64 = AtomicU64::new(0);
 static FILLED: AtomicU64 = AtomicU64::new(0);
 static SKIPPED: AtomicU64 = AtomicU64::new(0);
 
+/// Whose vectors are corrected.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Asked {
+    Nobodys,
+    /// AMD's runtime's, with which it was measured.
+    Amds,
+    /// Those of every generator: a trial.
+    All,
+}
+
 /// The words of `SUSPECT_FG_SHADOW_MOTION`; anything else is the default.
-fn asked_from(word: Option<&str>) -> bool {
+fn asked_from(word: Option<&str>) -> Asked {
     match word.map(|w| w.trim().to_ascii_lowercase()).as_deref() {
-        Some("0" | "off" | "false" | "no") => false,
-        Some("1" | "on" | "true" | "yes") => true,
-        _ => ON_BY_DEFAULT,
+        Some("0" | "off" | "false" | "no") => Asked::Nobodys,
+        Some("1" | "on" | "true" | "yes") => Asked::Amds,
+        Some("all") => Asked::All,
+        _ if ON_BY_DEFAULT => Asked::Amds,
+        _ => Asked::Nobodys,
     }
 }
 
-fn asked() -> bool {
-    static ASKED: OnceLock<bool> = OnceLock::new();
+fn asked() -> Asked {
+    static ASKED: OnceLock<Asked> = OnceLock::new();
     *ASKED.get_or_init(|| {
-        let on = asked_from(std::env::var("SUSPECT_FG_SHADOW_MOTION").ok().as_deref());
+        let whose = asked_from(std::env::var("SUSPECT_FG_SHADOW_MOTION").ok().as_deref());
         tracing::info!(
-            on,
-            "frame generation: moving shadows get the motion of what casts them (SUSPECT_FG_SHADOW_MOTION: off unless 1)"
+            ?whose,
+            "frame generation: moving shadows get the motion of what casts them (SUSPECT_FG_SHADOW_MOTION: with FSR unless 0; with \
+             every generator where it is all)"
         );
-        on
+        whose
     })
 }
 
+/// Whether the vectors of a generator, AMD's (`amds`) or another, are corrected where `asked` says so.
+fn corrects(asked: Asked, amds: bool) -> bool {
+    match asked {
+        Asked::Nobodys => false,
+        Asked::Amds => amds,
+        Asked::All => true,
+    }
+}
+
 /// Whether the generators' vectors are to be corrected: `generating` says one of them is on, and nothing else is asked
-/// before it.
-pub(crate) fn wanted(generating: bool) -> bool {
-    generating && asked() && GIVEN_UP.get().is_none()
+/// before it; `amds` that it is AMD's.
+pub(crate) fn wanted(generating: bool, amds: bool) -> bool {
+    generating && corrects(asked(), amds) && GIVEN_UP.get().is_none()
 }
 
 fn give_up(why: String) {
@@ -206,20 +233,15 @@ fn offset(last: f32, now: f32) -> f32 {
     if by.abs() <= 2.0 { by } else { 0.0 }
 }
 
-/// How much the rings grow at a render height.
-fn reach(height: u32) -> f32 {
-    (height as f32 / REACH_HEIGHT).max(1.0)
-}
-
-/// The source of the shader's `PASS`: 0 the luminance, 1 the picks, 2 their spreading, 3 those that stand into the vectors.
+/// The source of the shader's `PASS`: 0 the luminance, 1 the changes of light, 2 the picks, 3 those that stand into the vectors.
 fn source(pass: u32) -> String {
-    let radii = RADII.map(|r| format!("{r:?}")).join(", ");
-    format!(
-        "#define PASS {pass}\n#define MISMATCH {MISMATCH:?}\n#define MATCH {MATCH:?}\n#define BETTER {BETTER:?}\n\
-         #define DIFFERENT {DIFFERENT:?}\n#define WIDE {WIDE:?}\n#define AGREE {AGREE}u\n#define RADII_COUNT {}\n\
-         #define RADII_LIST {{ {radii} }}\n{SOURCE}",
-        RADII.len()
-    )
+    #[cfg(test)]
+    let tried = std::env::var("SUSPECT_TEST_SHADOW_HLSL").ok().map(|file| std::fs::read_to_string(file).expect("the shader to try"));
+    #[cfg(test)]
+    let text = tried.as_deref().unwrap_or(SOURCE);
+    #[cfg(not(test))]
+    let text = SOURCE;
+    format!("#define PASS {pass}\n#define DIFFERENT {DIFFERENT:?}\n{text}")
 }
 
 struct Pass {
@@ -306,7 +328,7 @@ impl Pass {
 struct History {
     size: [u32; 2],
     luma: [ID3D12Resource; 2],
-    /// The pass that spreads them reads one and writes the other.
+    /// The changes of light first, then the picks: a pass reads one and writes the other.
     picks: [ID3D12Resource; 2],
     /// The one this frame writes.
     write: usize,
@@ -371,6 +393,9 @@ pub(crate) struct Frame<'a> {
     pub(crate) vectors: &'a ID3D12Resource,
     pub(crate) vectors_scale: [f32; 2],
     pub(crate) vectors_at_output: bool,
+    /// The generators' copy of the depth, in [`INPUT_REST`], and whether a larger one is nearer.
+    pub(crate) depth: Option<&'a ID3D12Resource>,
+    pub(crate) depth_inverted: bool,
     pub(crate) render: [u32; 2],
     pub(crate) reset: bool,
     /// How far the picture lies off its place, in render pixels to the right and down, as the title tells its upscaler; none
@@ -406,6 +431,16 @@ pub(crate) fn record(list: &HostList, state: &mut crate::draw::State, f: &Frame)
     if !fits(vectors_desc.Width, vectors_desc.Height) || !fits(color_desc.Width, color_desc.Height) {
         return skip();
     }
+    // SAFETY: a live resource.
+    let depth = f.depth.and_then(|depth| unsafe {
+        let desc = depth.GetDesc();
+        let view = crate::mvfg::read_format(desc.Format);
+        let reads = matches!(
+            view,
+            DXGI_FORMAT_R32_FLOAT | DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS | DXGI_FORMAT_R24_UNORM_X8_TYPELESS | DXGI_FORMAT_R16_UNORM
+        );
+        (reads && desc.SampleDesc.Count == 1 && fits(desc.Width, desc.Height)).then_some((depth, view))
+    });
     let Some(pass) = pass() else { return skip() };
     let mut slot = HISTORY.lock().unwrap_or_else(|e| e.into_inner());
     let Some(h) = history(&mut slot, size) else { return false };
@@ -440,7 +475,7 @@ pub(crate) fn record(list: &HostList, state: &mut crate::draw::State, f: &Frame)
         crate::shows::wrote(cpu(at), Some(texture), by);
     };
     // The pass of each table, what it writes, the state that rests in, and what it reads; a read it does not make is one it
-    // does.
+    // does. The pass of the changes has the depth in the place of the picks, which there are none of yet.
     let luma = "as shadow motion's view of the luminance";
     let picks = "as shadow motion's view of its picks";
     let vectors = "as shadow motion's view of frame generation's vectors";
@@ -454,24 +489,27 @@ pub(crate) fn record(list: &HostList, state: &mut crate::draw::State, f: &Frame)
     table(0, [(color, color_view, "as shadow motion's view of the title's colour"); 4], (write, LUMA_FORMAT, luma));
     let mut runs = vec![(0, write, REST)];
     if compare {
-        for i in 0..=SPREAD {
+        for i in 0..=PICKS {
             let (from, to) = (&h.picks[1 - i % 2], &h.picks[i % 2]);
+            let fourth = match depth {
+                Some((depth, view)) if i == 0 => (depth, view, "as shadow motion's view of the depth"),
+                _ => (from, PICKED_FORMAT, picks),
+            };
             table(
                 1 + i,
-                [(write, LUMA_FORMAT, luma), (read, LUMA_FORMAT, luma), (f.vectors, vectors_view, vectors), (from, PICKED_FORMAT, picks)],
+                [(write, LUMA_FORMAT, luma), (read, LUMA_FORMAT, luma), (f.vectors, vectors_view, vectors), fourth],
                 (to, PICKED_FORMAT, picks),
             );
             runs.push((if i == 0 { 1 } else { 2 }, to, REST));
         }
-        table(TABLES - 1, [(&h.picks[SPREAD % 2], PICKED_FORMAT, picks); 4], (f.vectors, vectors_view, vectors));
+        table(TABLES - 1, [(&h.picks[PICKS % 2], PICKED_FORMAT, picks); 4], (f.vectors, vectors_view, vectors));
         runs.push((3, f.vectors, INPUT_REST));
     }
     let constants = Constants {
         size: f.render.map(|v| v as i32),
         texel: size.map(|v| 1.0 / v as f32),
         scale: f.vectors_scale,
-        reach: reach(f.render[1]),
-        pad: 0,
+        flags: if depth.is_some() { DEPTH_GIVEN } else { 0 } | if f.depth_inverted { DEPTH_INVERTED } else { 0 },
         offset: [0, 1].map(|i| offset(h.jitter[i], f.jitter[i])),
     };
     crate::cardzones::own(list, CARD_NAME);

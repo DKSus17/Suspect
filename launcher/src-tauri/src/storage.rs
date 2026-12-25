@@ -247,7 +247,11 @@ fn add_tree<W: Write + std::io::Seek>(zip: &mut zip::ZipWriter<W>, root: &Path, 
             if kind.is_symlink() {
                 continue;
             } else if kind.is_dir() {
-                todo.push((e.path(), child));
+                // The game may have been opened meanwhile, and a save it is writing would be lost. What it names so in
+                // its own storage is its own.
+                if name != "saves" || !crate::saves::unfinished(&e.file_name()) {
+                    todo.push((e.path(), child));
+                }
             } else {
                 zip.start_file(child, options).map_err(|e| e.to_string())?;
                 let mut f = std::fs::File::open(e.path()).map_err(|e| e.to_string())?;
@@ -440,6 +444,27 @@ mod tests {
         assert_eq!(civil(0), (1970, 1, 1, 0, 0, 0));
         assert_eq!(civil(951_782_400), (2000, 2, 29, 0, 0, 0));
         assert!(backup_name("before restore", t).starts_with("VIctory Suspect Saves (before restore) "));
+    }
+
+    /// `v3.new` is a save the engine has not finished, and takes away by itself. A folder the game names so in its own
+    /// storage is the game's, and stays in the backup.
+    #[test]
+    fn a_backup_leaves_out_only_the_saves_that_are_not_finished() {
+        let private = scratch("unfinished");
+        game(&private, "story");
+        let title = title_dir(&private);
+        let slot = title.join("saves").join("0009000000000001").join("svc").join("SARC0015~f3ad35e1a05a7da0");
+        put(&slot.join("v2").join("0"), "whole");
+        put(&slot.join("v3.new").join("0"), "half");
+        put(&title.join("storage").join("maps.new").join("0"), "own");
+        let made = backup(&private, &private.join("backups"), "").unwrap().unwrap();
+        let zip = zip::ZipArchive::new(std::fs::File::open(made).unwrap()).unwrap();
+        let names: Vec<&str> = zip.file_names().collect();
+        assert!(names.iter().any(|n| n.ends_with("/v2/0")), "{names:?}");
+        assert!(names.contains(&"storage/maps.new/0"), "{names:?}");
+        assert!(!names.iter().any(|n| n.contains("v3.new")), "{names:?}");
+        drop(zip);
+        let _ = std::fs::remove_dir_all(&private);
     }
 
     #[test]

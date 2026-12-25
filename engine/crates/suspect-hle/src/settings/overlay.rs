@@ -158,7 +158,7 @@ fn link(id: SettingId) -> Link {
         SettingId::Vignette => Link::Kept { key: "vignette", var: Some("SUSPECT_VIGNETTE"), values: &["0", "1"], takes: Takes::Start },
         SettingId::Resolution => Link::Opt {
             key: "resolution",
-            picks: &["", "5120x2160", "3840x2160", "5120x1440", "3840x1600", "3440x1440", "2560x1600", "2560x1440", "2560x1080", "1920x1200", "1920x1080", "1664x936", "1280x720", "3840x2400", "1680x1050", "1280x800"],
+            picks: &["", "5120x2160", "3840x2160", "5120x1440", "3840x1600", "3440x1440", "2560x1600", "2560x1440", "2560x1080", "1920x1200", "1920x1080", "1664x936", "1280x720", "3840x2400", "1680x1050", "1280x800", "3840x1080"],
         },
         SettingId::Vsync => Link::Kept { key: "vsync", var: Some("SUSPECT_VSYNC"), values: &["0", "1"], takes: Takes::Now },
         SettingId::RtGiUltra => Link::Kept { key: "rt_gi_ultra", var: Some("SUSPECT_RT_GI_ULTRA"), values: &["0", "1"], takes: Takes::Start },
@@ -615,6 +615,35 @@ pub(super) fn canon_entry(id: SettingId, v: u16) -> Result<(&'static Canon, Opti
     Ok((canon, value))
 }
 
+/// Which of DLSS 5's strengths `id` is, as [`suspect_gpu::nr::ask`] counts them.
+fn nr_field(id: SettingId) -> Option<u8> {
+    match id {
+        SettingId::DlssNrIntensity => Some(0),
+        SettingId::DlssNrStructure => Some(1),
+        SettingId::DlssNrTone => Some(2),
+        SettingId::DlssNrSkin => Some(3),
+        _ => None,
+    }
+}
+
+/// Whether a strength of DLSS 5 is the model's as it changes; `SUSPECT_DLSS_NR_LIVE=0` leaves it for the next start, as
+/// it was up to 2.1.0.
+fn nr_live() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| !std::env::var("SUSPECT_DLSS_NR_LIVE").is_ok_and(|v| core::parse_tolerant_bool(&v) == Some(false)))
+}
+
+fn percent(id: SettingId, v: u16) -> Option<f64> {
+    id.canon()?.tokens.get(usize::from(v))?.parse().ok()
+}
+
+/// Gives the model a strength in percent; `false` where that is for the next start, or `id` is none of them.
+pub(super) fn tell_nr(id: SettingId, percent: Option<f64>) -> bool {
+    let (Some(field), Some(percent), true) = (nr_field(id), percent, nr_live()) else { return false };
+    suspect_gpu::nr::ask(field, Some(percent / 100.0));
+    true
+}
+
 fn canon_edit(id: SettingId, v: u16) -> Result<PendingUnifiedEdit, HostError> {
     let (canon, value) = canon_entry(id, v)?;
     Ok(PendingUnifiedEdit::Canonical { section: canon.section, key: canon.key, value })
@@ -663,18 +692,23 @@ fn shown_template(s: &State) -> u16 {
     s.store.template.unwrap_or_else(|| detect_template(templates(s), canon_doc(s)))
 }
 
+/// The memory of the card the game runs on, 0 when nothing says it: what Best picture goes by.
+pub(super) fn card_memory_mb() -> u64 {
+    suspect_gpu::adapter_info().map_or(0, |(_, bytes)| bytes >> 20)
+}
+
 fn template_edit(s: &State, v: u16) -> Result<PendingUnifiedEdit, HostError> {
     let all = templates(s);
     let template = match usize::from(v).checked_sub(1) {
         None => None,
-        Some(i) => Some(all.get(i).ok_or(HostError::Rejected)?.clone()),
+        Some(i) => Some(all.get(i).ok_or(HostError::Rejected)?.for_card(templates::memory_asked(canon_doc(s), card_memory_mb())).clone()),
     };
     let builtin = template.as_ref().filter(|t| BUILTIN_PRESETS.iter().any(|b| b.name == t.name));
     let profile = builtin.map_or_else(|| "custom".to_owned(), |t| t.name.clone());
     Ok(PendingUnifiedEdit::Template { template, profile })
 }
 
-/// The saved templates' names for the sheet's Graphics Preset slots after the five built in.
+/// The saved templates' names for the sheet's Graphics Preset slots after those built in.
 pub(super) fn saved_template_names(s: &State) -> Vec<String> {
     templates(s).iter().skip(BUILTIN_PRESETS.len()).map(|t| t.name.clone()).collect()
 }
@@ -853,7 +887,7 @@ pub(super) fn apply(s: &mut State, id: SettingId, v: u16) -> Result<Takes, HostE
                 }
             }
             s.store.canon_edits.insert(id.index(), v);
-            Ok(Takes::Start)
+            Ok(if tell_nr(id, percent(id, v)) { Takes::Now } else { Takes::Start })
         }
         Link::Session => {
             s.store.raw_tweaks = v == value::ON;
@@ -1197,6 +1231,7 @@ fn timing(s: &State, id: SettingId) -> Takes {
     match link(id) {
         Link::Kept { takes, .. } => kept_timing(id, takes),
         Link::KbmEnabled | Link::KeyboardDriving | Link::Achievements | Link::Session => Takes::Now,
+        Link::Canon if nr_field(id).is_some() && !nr_live() => Takes::Start,
         Link::Start { .. } | Link::Canon | Link::Template => id.spec().when,
         Link::Opt { key, .. } => opt(s, key).map_or(id.spec().when, |o| takes(s.opts[o].when(s.live))),
         Link::Latency if frame_warp_on(s) => Takes::Start,

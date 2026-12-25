@@ -2962,7 +2962,8 @@ fn hold_for_headroom(worker: u64, short: &AtomicU64, memory: &impl CompileMemory
     }
 }
 
-pub(super) fn commit_headroom() -> Option<u64> {
+/// What Windows can still commit, in bytes.
+pub(crate) fn commit_headroom() -> Option<u64> {
     SystemCommit::sample().map(|c| c.headroom())
 }
 

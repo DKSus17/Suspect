@@ -13,7 +13,6 @@ juego ni los de DLSS, que son de NVIDIA.
 - Qué se ha probado y medido: [TEST_RESULTS.md](../../TEST_RESULTS.md)
 - Cambios: [CHANGELOG.md](../../CHANGELOG.md)
 - Créditos: [engine/NOTICE.md](../../engine/NOTICE.md) y [launcher/NOTICE.md](../../launcher/NOTICE.md)
-- Apóyanos: https://www.patreon.com/suspectproject
 
 | Carpeta | Qué tiene |
 |---|---|

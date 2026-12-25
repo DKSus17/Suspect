@@ -1,0 +1,80 @@
+SPOTIFY RADIO v2.0.1
+
+ESPAÑOL
+
+Instalación limpia
+1. Crea una copia aislada del juego y del runner. Cierra el runner y los
+   auxiliares de Spotify Radio. No uses la instalación que utilizas para jugar.
+2. Ejecuta SpotifyRadioSetup.exe. Selecciona la carpeta del runner y la carpeta
+   del juego que contiene los recursos originales admitidos.
+3. Elige ViceHook o VISE. Si solo hay uno compatible, puedes usar Detección
+   automática. Si aparecen ambos, selecciona uno explícitamente. El instalador
+   instala solo su adaptador y deja intactos los loaders y otros mods.
+4. Pulsa Instalar. El instalador verifica los recursos, realiza la operación
+   transaccional y conserva el INI y los respaldos originales.
+5. Con el runner cerrado, elige la fuente:
+   - Spotify: abre Configurar audio y sigue la guía para asignar solo Spotify a
+     una salida alternativa que no se oiga físicamente. Deja Spotify abierto.
+   - Música local: selecciona una carpeta. Spotify e Internet no son necesarios.
+   - YTMDesktop: usa la aplicación de escritorio, no una pestaña del navegador.
+     Déjala sin silenciar y sigue las instrucciones de salida del instalador.
+     La captura y los controles dependen de la sesión y ruta de audio de la
+     aplicación de escritorio. No se garantiza cada versión de YTMDesktop.
+6. Inicia el runner con el loader seleccionado. Para cambiar el loader o la
+   fuente, cierra el runner y vuelve al instalador. No hace falta desinstalar
+   primero para cambiar entre ViceHook y VISE.
+
+Controles: con Spotify Radio sintonizada y la rueda abierta, J/Cuadrado-X va a
+la pista anterior; L/Círculo-B va a la siguiente. Ctrl+Alt+K alterna reproducir y
+pausar. Son experimentales y se pueden configurar o desactivar desde [Controls].
+
+Desinstalar
+1. Cierra el runner y espera a que finalicen los auxiliares.
+2. Abre el mismo instalador, selecciona el runner y pulsa Desinstalar.
+3. El instalador conserva el INI y restaura recursos originales solo cuando la
+   última instalación asociada ya no los utiliza y sus respaldos se verifican.
+   Si un manifiesto falta o no se puede verificar, conserva los recursos y los
+   respaldos para evitar borrados inseguros.
+
+El instalador incluye su propio runtime. El usuario final no necesita Node.js,
+Visual Studio, Git ni herramientas de desarrollo. Windows x64 debe disponer de
+los componentes de Windows Media Foundation usados por la música local.
+
+ENGLISH
+
+Clean installation
+1. Create an isolated copy of the game and runner. Close the runner and all
+   Spotify Radio helpers. Do not use the game installation you play with.
+2. Run SpotifyRadioSetup.exe. Select the runner folder and the game folder that
+   contains the supported original resources.
+3. Choose ViceHook or VISE. If only one is compatible, Automatic detection is
+   available. If both are present, choose one explicitly. The installer adds
+   only its selected adapter and leaves loaders and other mods intact.
+4. Click Install. The installer verifies resources, performs a transaction,
+   and preserves the INI and original-resource backups.
+5. With the runner closed, choose a source:
+   - Spotify: open Set up audio and assign only Spotify to an alternate output
+     that cannot be heard physically. Keep Spotify open.
+   - Local music: select a folder. Spotify and Internet are not required.
+   - YTMDesktop: use the desktop application, not a browser tab. Keep it
+     unmuted and follow the installer's output instructions. Capture and
+     controls depend on the desktop app's session and audio route.
+6. Start the runner with the selected loader. Close the runner before changing
+   loaders or sources. You do not need to uninstall to switch between loaders.
+
+Controls: with Spotify Radio selected and the radio wheel open, J/Square-X goes
+to the previous track; L/Circle-B goes to the next track. Ctrl+Alt+K toggles
+play and pause. The controls are experimental. Edit [Controls] to change or
+disable them.
+
+Uninstall
+1. Close the runner and wait for the helpers to exit.
+2. Open the same installer, select the runner, and click Uninstall.
+3. The installer preserves the INI and restores original resources only when no
+   registered installation still uses them and their backups verify. If a
+   manifest is missing or cannot be verified, it keeps resources and backups
+   to avoid unsafe removal.
+
+The installer includes its own runtime. End users do not need Node.js, Visual
+Studio, Git, or development tools. Windows x64 must have the Windows Media
+Foundation components used by local music.
