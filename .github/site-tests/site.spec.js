@@ -423,7 +423,7 @@ test("2.3.0 standalone engine ZIP and release links",async({page})=>{
     releases:[release],updated:release.published,downloads:1,stars:1,reports:[]
   }}));
   await open(page);
-  await expect(page.locator("#release-221-links a")).toHaveCount(4);
+  await expect(page.locator("#release-230-links a")).toHaveCount(4);
   await expect(page.locator(".bundle .file-row")).toHaveCount(9);
   await expect(page.locator("#stable")).toHaveText("v2.3.0");
   await expect(page.locator("#caption")).toContainText("v2.2.1");
@@ -433,7 +433,7 @@ test("2.3.0 standalone engine ZIP and release links",async({page})=>{
   await expect(page.locator("a[href='https://fluxer.gg/yH120KAu']").first()).toHaveAttribute("href","https://fluxer.gg/yH120KAu");
   await expect(page.locator("[data-latest-engine]").first()).toHaveAttribute("href",release.files[1].url);
   await expect(page.locator("#engine-200 h2")).toContainText("2.3.0");
-  await expect(page.locator("#release-221")).toContainText("may still be there");
+  await expect(page.locator("#release-230")).toContainText("may still be there");
   await expect(page.locator("#release-221")).toContainText("on an RTX 3070 with 8 GB");
   // 2.2.0 was not published on GitHub: a link to it would lead nowhere.
   expect(await page.content()).not.toContain("/v2.2.0");
