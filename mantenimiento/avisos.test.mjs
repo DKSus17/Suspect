@@ -39,7 +39,7 @@ async function open({ version = '2.0.0', engines = [], chosen = '', pinned = nul
     if (name === 'boot' && closed) kept.config.update_closed = closed;
     return kept;
   };
-  for (const name of ['i18n.js', 'options.js', 'locales.js', 'settings.js', 'share.js', 'tools.js', 'prepare.js']) run(`ui/${name}`);
+  for (const name of ['i18n.js', 'options.js', 'locales.js', 'settings.js', 'share.js', 'import.js', 'tools.js', 'prepare.js']) run(`ui/${name}`);
   run('ui/app.js', `${text('ui/app.js').split('\nstart().catch(')[0]}\nglobalThis.app = { S, TEXT, go, draw, reload, checkUpdates, applyLanguage };`);
   const { app } = context;
   app.S.musicInit = true;

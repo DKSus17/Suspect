@@ -279,10 +279,15 @@ pub(crate) fn alias(list: &HostList, placed: This, source: This) -> bool {
         }
         list.list
             .ResourceBarrier(&[crate::host::transition(&through.buffer, written, read)]);
+        // The common layout holds the write but orders nothing: a draw ahead may still be reading
+        // the view's texture, and the one behind must see the new texels.
+        let [ahead, behind] = crate::barriers::around_alias_write(to);
+        crate::barriers::record_textures7(&list.list7, &[ahead]);
         for (index, (_, of_read)) in through.parts.iter().enumerate() {
             list.list
                 .CopyTextureRegion(&part(to, index), 0, 0, 0, &rows(of_read), None);
         }
+        crate::barriers::record_textures7(&list.list7, &[behind]);
         list.list
             .ResourceBarrier(&[crate::host::transition(&through.buffer, read, common)]);
     }
@@ -740,21 +745,21 @@ mod alias_refresh_tests {
         list: &HostList,
         placed: &ID3D12Resource,
     ) -> (ID3D12Resource, D3D12_PLACED_SUBRESOURCE_FOOTPRINT) {
-        // SAFETY: open list and live texture resting in COPY_DEST.
+        // SAFETY: open list and live texture resting in COMMON, as `alias` leaves it.
         unsafe {
             list.list.ResourceBarrier(&[transition(
                 placed,
-                D3D12_RESOURCE_STATE_COPY_DEST,
+                D3D12_RESOURCE_STATE_COMMON,
                 D3D12_RESOURCE_STATE_COPY_SOURCE,
             )]);
         }
         let snap = crate::capture::read_back(&host.device, &list.list, placed).expect("read_back");
-        // SAFETY: restore placed texture to COPY_DEST for subsequent alias/sentinel writes.
+        // SAFETY: restore placed texture to COMMON for subsequent alias/sentinel writes.
         unsafe {
             list.list.ResourceBarrier(&[transition(
                 placed,
                 D3D12_RESOURCE_STATE_COPY_SOURCE,
-                D3D12_RESOURCE_STATE_COPY_DEST,
+                D3D12_RESOURCE_STATE_COMMON,
             )]);
         }
         snap
@@ -811,14 +816,6 @@ mod alias_refresh_tests {
         let list = host.new_list().expect("open list");
         list.mark_work();
         let read_state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_COPY_SOURCE;
-        // SAFETY: move placed into COPY_DEST before alias copies.
-        unsafe {
-            list.list.ResourceBarrier(&[transition(
-                &placed.1.texture,
-                D3D12_RESOURCE_STATE_COMMON,
-                D3D12_RESOURCE_STATE_COPY_DEST,
-            )]);
-        }
 
         list.uses(source.guest(), &source.1, COPY_DEST);
         upload_fill(host, &list, &source.1.texture, D3D12_RESOURCE_STATE_COMMON, read_state, 0x1122_3344);
@@ -835,7 +832,6 @@ mod alias_refresh_tests {
         unsafe {
             list.list.ResourceBarrier(&[
                 transition(&source.1.texture, read_state, D3D12_RESOURCE_STATE_COMMON),
-                transition(&placed.1.texture, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON),
             ]);
         }
         list.close();
@@ -858,14 +854,6 @@ mod alias_refresh_tests {
         let read_state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE
             | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE
             | D3D12_RESOURCE_STATE_COPY_SOURCE;
-        // SAFETY: move placed into COPY_DEST before alias copies.
-        unsafe {
-            list.list.ResourceBarrier(&[transition(
-                &placed.1.texture,
-                D3D12_RESOURCE_STATE_COMMON,
-                D3D12_RESOURCE_STATE_COPY_DEST,
-            )]);
-        }
 
         list.uses(source.guest(), &source.1, COPY_DEST);
         upload_fill(host, &list, &source.1.texture, D3D12_RESOURCE_STATE_COMMON, read_state, 0x1122_3344);
@@ -876,8 +864,8 @@ mod alias_refresh_tests {
             host,
             &list,
             &placed.1.texture,
-            D3D12_RESOURCE_STATE_COPY_DEST,
-            D3D12_RESOURCE_STATE_COPY_DEST,
+            D3D12_RESOURCE_STATE_COMMON,
+            D3D12_RESOURCE_STATE_COMMON,
             0xDEAD_BEEF,
         );
         list.uses(source.guest(), &source.1, PIXEL_SHADER_RESOURCE);
@@ -892,7 +880,6 @@ mod alias_refresh_tests {
         unsafe {
             list.list.ResourceBarrier(&[
                 transition(&source.1.texture, read_state, D3D12_RESOURCE_STATE_COMMON),
-                transition(&placed.1.texture, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON),
             ]);
         }
         list.close();
@@ -914,14 +901,6 @@ mod alias_refresh_tests {
         let list = host.new_list().expect("open list");
         list.mark_work();
         let read_state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_COPY_SOURCE;
-        // SAFETY: move placed into COPY_DEST before alias copies.
-        unsafe {
-            list.list.ResourceBarrier(&[transition(
-                &placed.1.texture,
-                D3D12_RESOURCE_STATE_COMMON,
-                D3D12_RESOURCE_STATE_COPY_DEST,
-            )]);
-        }
 
         list.uses(source.guest(), &source.1, COPY_DEST);
         upload_fill(host, &list, &source.1.texture, D3D12_RESOURCE_STATE_COMMON, read_state, 0x1111_0001);
@@ -932,8 +911,8 @@ mod alias_refresh_tests {
             host,
             &list,
             &placed.1.texture,
-            D3D12_RESOURCE_STATE_COPY_DEST,
-            D3D12_RESOURCE_STATE_COPY_DEST,
+            D3D12_RESOURCE_STATE_COMMON,
+            D3D12_RESOURCE_STATE_COMMON,
             0xAAAA_0001,
         );
         list.uses(source.guest(), &source.1, PIXEL_SHADER_RESOURCE);
@@ -950,8 +929,8 @@ mod alias_refresh_tests {
             host,
             &list,
             &placed.1.texture,
-            D3D12_RESOURCE_STATE_COPY_DEST,
-            D3D12_RESOURCE_STATE_COPY_DEST,
+            D3D12_RESOURCE_STATE_COMMON,
+            D3D12_RESOURCE_STATE_COMMON,
             0xAAAA_0002,
         );
         list.uses(source.guest(), &source.1, PIXEL_SHADER_RESOURCE);
@@ -969,8 +948,8 @@ mod alias_refresh_tests {
             host,
             &list,
             &placed.1.texture,
-            D3D12_RESOURCE_STATE_COPY_DEST,
-            D3D12_RESOURCE_STATE_COPY_DEST,
+            D3D12_RESOURCE_STATE_COMMON,
+            D3D12_RESOURCE_STATE_COMMON,
             0xAAAA_0003,
         );
         list.uses(source.guest(), &source.1, PIXEL_SHADER_RESOURCE);
@@ -981,7 +960,6 @@ mod alias_refresh_tests {
         unsafe {
             list.list.ResourceBarrier(&[
                 transition(&source.1.texture, read_state, D3D12_RESOURCE_STATE_COMMON),
-                transition(&placed.1.texture, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON),
             ]);
         }
         list.close();
@@ -1007,13 +985,6 @@ mod alias_refresh_tests {
         let list = host.new_list().expect("open list");
         list.mark_work();
         let read_state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_COPY_SOURCE;
-        // SAFETY: move aliases into COPY_DEST before alias copies.
-        unsafe {
-            list.list.ResourceBarrier(&[
-                transition(&placed_a.1.texture, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST),
-                transition(&placed_b.1.texture, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST),
-            ]);
-        }
 
         list.uses(source.guest(), &source.1, COPY_DEST);
         upload_fill(host, &list, &source.1.texture, D3D12_RESOURCE_STATE_COMMON, read_state, 0x1010_1010);
@@ -1033,8 +1004,6 @@ mod alias_refresh_tests {
         unsafe {
             list.list.ResourceBarrier(&[
                 transition(&source.1.texture, read_state, D3D12_RESOURCE_STATE_COMMON),
-                transition(&placed_a.1.texture, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON),
-                transition(&placed_b.1.texture, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON),
             ]);
         }
         list.close();
@@ -1057,14 +1026,6 @@ mod alias_refresh_tests {
         let list = host.new_list().expect("open list");
         list.mark_work();
         let read_state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_COPY_SOURCE;
-        // SAFETY: move placed into COPY_DEST before alias copies.
-        unsafe {
-            list.list.ResourceBarrier(&[transition(
-                &placed.1.texture,
-                D3D12_RESOURCE_STATE_COMMON,
-                D3D12_RESOURCE_STATE_COPY_DEST,
-            )]);
-        }
 
         list.uses(source.guest(), &source.1, COPY_DEST);
         upload_fill(host, &list, &source.1.texture, D3D12_RESOURCE_STATE_COMMON, read_state, 0x4141_0001);
@@ -1103,8 +1064,8 @@ mod alias_refresh_tests {
             host,
             &list,
             &placed.1.texture,
-            D3D12_RESOURCE_STATE_COPY_DEST,
-            D3D12_RESOURCE_STATE_COPY_DEST,
+            D3D12_RESOURCE_STATE_COMMON,
+            D3D12_RESOURCE_STATE_COMMON,
             0xCCCC_0002,
         );
         list.uses(source.guest(), &source.1, PIXEL_SHADER_RESOURCE);
@@ -1115,7 +1076,6 @@ mod alias_refresh_tests {
         unsafe {
             list.list.ResourceBarrier(&[
                 transition(&source.1.texture, read_state, D3D12_RESOURCE_STATE_COMMON),
-                transition(&placed.1.texture, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON),
             ]);
         }
         list.close();
@@ -1140,14 +1100,6 @@ mod alias_refresh_tests {
         let list = host.new_list().expect("open list");
         list.mark_work();
         let read_state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_COPY_SOURCE;
-        // SAFETY: move placed into COPY_DEST before alias copies.
-        unsafe {
-            list.list.ResourceBarrier(&[transition(
-                &placed.1.texture,
-                D3D12_RESOURCE_STATE_COMMON,
-                D3D12_RESOURCE_STATE_COPY_DEST,
-            )]);
-        }
 
         let cached_formats = |view: This| {
             let map = THROUGH.lock().unwrap_or_else(|e| e.into_inner());
@@ -1213,7 +1165,6 @@ mod alias_refresh_tests {
             list.list.ResourceBarrier(&[
                 transition(&source_rgba.1.texture, read_state, D3D12_RESOURCE_STATE_COMMON),
                 transition(&source_rg16f.1.texture, read_state, D3D12_RESOURCE_STATE_COMMON),
-                transition(&placed.1.texture, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON),
             ]);
         }
         list.close();
@@ -1276,14 +1227,6 @@ mod alias_refresh_tests {
         let placed = TitleTexture::new(DXGI_FORMAT_R32_UINT, D3D12_RESOURCE_FLAG_NONE);
         let list_a = host.new_list().expect("open list A");
         list_a.mark_work();
-        // SAFETY: move placed into COPY_DEST before alias copies.
-        unsafe {
-            list_a.list.ResourceBarrier(&[transition(
-                &placed.1.texture,
-                D3D12_RESOURCE_STATE_COMMON,
-                D3D12_RESOURCE_STATE_COPY_DEST,
-            )]);
-        }
 
         record_title_barrier(
             &list_a,
@@ -1357,35 +1300,19 @@ mod alias_refresh_tests {
             host,
             &list_a,
             &placed.1.texture,
-            D3D12_RESOURCE_STATE_COPY_DEST,
-            D3D12_RESOURCE_STATE_COPY_DEST,
+            D3D12_RESOURCE_STATE_COMMON,
+            D3D12_RESOURCE_STATE_COMMON,
             0xDEAD_7272,
         );
         list_a.uses(source.guest(), &source.1, PIXEL_SHADER_RESOURCE);
         assert!(alias(&list_a, placed.guest(), source.guest()));
         let snap_a2 = snapshot_placed(host, &list_a, &placed.1.texture);
 
-        // SAFETY: restore placed to COMMON before close; leave source in widened layout 19.
-        unsafe {
-            list_a.list.ResourceBarrier(&[transition(
-                &placed.1.texture,
-                D3D12_RESOURCE_STATE_COPY_DEST,
-                D3D12_RESOURCE_STATE_COMMON,
-            )]);
-        }
         list_a.close();
 
         assert_eq!(source.1.layout_of(0), Some(crate::barriers::LAYOUT_COMMON));
         let list_b = host.new_list().expect("open list B before A submits");
         list_b.mark_work();
-        // SAFETY: move placed into COPY_DEST before record-ahead alias copy.
-        unsafe {
-            list_b.list.ResourceBarrier(&[transition(
-                &placed.1.texture,
-                D3D12_RESOURCE_STATE_COMMON,
-                D3D12_RESOURCE_STATE_COPY_DEST,
-            )]);
-        }
         assert_eq!(list_b.layout_of_now(&source.1, 0), Some(crate::barriers::LAYOUT_COMMON));
         assert!(alias(&list_b, placed.guest(), source.guest()));
         let snap_b = snapshot_placed(host, &list_b, &placed.1.texture);
@@ -1409,14 +1336,6 @@ mod alias_refresh_tests {
             [crate::barriers::LAYOUT_COPY_SOURCE, crate::barriers::LAYOUT_COMMON],
         );
         crate::barriers::flush(&list_b);
-        // SAFETY: restore placed to COMMON before close.
-        unsafe {
-            list_b.list.ResourceBarrier(&[transition(
-                &placed.1.texture,
-                D3D12_RESOURCE_STATE_COPY_DEST,
-                D3D12_RESOURCE_STATE_COMMON,
-            )]);
-        }
         list_b.close();
 
         host.execute(&[&list_a, &list_b]);

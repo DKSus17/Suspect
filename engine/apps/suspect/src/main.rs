@@ -11,6 +11,8 @@ mod copyback;
 #[cfg(windows)]
 mod cpu_guard;
 mod dpi;
+mod entity_components;
+mod event_pool;
 mod first_person_fov;
 mod hair;
 mod heap_events;
@@ -18,6 +20,8 @@ mod hooks;
 mod host_name;
 mod hud_virtual;
 mod inspect;
+mod instance_list;
+mod interior_bounds;
 mod jobpool;
 mod letterbox;
 mod loading_art;
@@ -27,6 +31,7 @@ mod mods;
 #[cfg(windows)]
 mod nvprofile;
 mod own_features;
+mod page_transitions;
 mod pieces;
 mod poolend;
 mod poolfix;
@@ -36,6 +41,7 @@ mod precompile;
 mod prompt_switch;
 mod rain;
 mod run;
+mod script_rate;
 mod settings_schema;
 mod shader;
 mod shader_cert;
@@ -43,12 +49,15 @@ mod bench_route;
 mod spawn_spot;
 mod subrender;
 mod thread_policy;
+mod title_code;
 mod title_opt;
 mod tupdate_trace;
 mod translate;
 mod ultrawide;
 mod vehfree;
+mod vehicle_lod_distances;
 mod vehlock;
+mod water_glass;
 mod weather;
 mod ziplogs;
 
@@ -668,6 +677,10 @@ fn main() -> Result<()> {
             // First: it has to come before any window, a mod's included.
             if execute {
                 dpi::declare();
+                // Before mods, the title's image and any driver library: they can
+                // cut up the low addresses the title needs in one piece.
+                #[cfg(windows)]
+                suspect_hle::modules::xmem::reserve_low4g_cushion();
             }
             let active_cfg = suspect_hle::settings::unified_config::resolve_active_path(config.as_deref());
             suspect_gpu::bug_bundle::set_unified_config_path(active_cfg.clone());
@@ -811,6 +824,25 @@ fn main() -> Result<()> {
 mod tests {
     use super::{only_asks_cpu_variant, only_asks_nvprofile, only_asks_settings_schema, parse_budget_mb, CatalogAction, Cli, Command};
     use clap::Parser;
+
+    /// The title needs 185 MiB in one piece below 4 GiB. Only `run --execute`
+    /// asks for it, before anything of the run is loaded.
+    #[test]
+    fn low_memory_is_reserved_before_anything_is_loaded() {
+        let main = include_str!("main.rs");
+        let at = |what: &str| main.find(what).unwrap_or_else(|| panic!("main.rs has no `{what}`"));
+        let reserved = at("xmem::reserve_low4g_cushion()");
+        // (Not the whole call: `dpi`'s own test counts it in this file.)
+        for before in ["suspect_core::logging::init()", "if execute {\n                dpi::"] {
+            assert!(at(before) < reserved, "`{before}` comes after the reservation");
+        }
+        for later in ["mods::load_xinput()", "nvprofile::startup_shader_heap()", "mods::load_early(", "advisor::check()", "run::run("] {
+            assert!(reserved < at(later), "`{later}` runs before the reservation");
+        }
+        // The second try, before what asks where the reservation lies.
+        let run = include_str!("run.rs");
+        assert!(run.find("xmem::reserve_low4g_cushion()").unwrap() < run.find("gut_uma::protect_low_4gib(").unwrap());
+    }
 
     #[test]
     fn only_settings_schema_json_takes_the_quiet_path() {

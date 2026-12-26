@@ -889,6 +889,32 @@ pub(crate) fn around(texture: &ID3D12Resource, sub: [u32; 6], layout: u32, acces
     ]
 }
 
+/// The barriers ahead of and behind an alias copy's write of `texture`, the
+/// host texture of a view the title placed in another's memory
+/// (`crate::texture::alias`). It stays in the common layout, which holds both
+/// the write and a shader's read but orders neither: a list ahead in the same
+/// submission, or this one before the source was written again, may have read
+/// it, and the title's shaders read it next. The title has no barrier for it:
+/// on the console the two are one memory. (ALL with COMMON is legal on every
+/// kind of list.)
+pub(crate) fn around_alias_write(texture: &ID3D12Resource) -> [Texture; 2] {
+    use windows::core::Interface;
+    alias_write_sides(texture.as_raw())
+}
+
+fn alias_write_sides(resource: *mut core::ffi::c_void) -> [Texture; 2] {
+    let ahead = Texture {
+        sync: [SYNC_ALL, SYNC_COPY],
+        access: [ACCESS_COMMON, ACCESS_COPY_DEST],
+        layout: [LAYOUT_COMMON, LAYOUT_COMMON],
+        resource,
+        sub: WHOLE,
+        flags: 0,
+    };
+    let behind = Texture { sync: [SYNC_COPY, SYNC_ALL], access: [ACCESS_COPY_DEST, ACCESS_COMMON], ..ahead };
+    [ahead, behind]
+}
+
 /// Diagnostics (the pass recorder's and the capture's copies inside a
 /// title list): the two barriers around a copy out of the first
 /// subresource of title texture `texture` where a command of the title's
@@ -5393,6 +5419,25 @@ mod tests {
             (SYNC_DEPTH_STENCIL, ACCESS_DEPTH_STENCIL_WRITE | ACCESS_DEPTH_STENCIL_READ)
         );
         assert_eq!(layout_sync_access(LAYOUT_COMMON), (SYNC_ALL, ACCESS_COMMON));
+    }
+
+    #[test]
+    fn an_alias_write_waits_for_earlier_reads_and_is_seen_by_later_ones() {
+        let texture = 0x5000 as *mut core::ffi::c_void;
+        let sides = alias_write_sides(texture).map(|b| {
+            assert_eq!((b.resource, b.sub, b.flags), (texture, WHOLE, 0));
+            // No barrier of the title's names the texture: it must stay in the common layout.
+            assert_eq!(b.layout, [LAYOUT_COMMON; 2]);
+            assert!(texture_legal(&b), "recorded as it is, not widened");
+            (b.sync, b.access)
+        });
+        assert_eq!(
+            sides,
+            [
+                ([SYNC_ALL, SYNC_COPY], [ACCESS_COMMON, ACCESS_COPY_DEST]),
+                ([SYNC_COPY, SYNC_ALL], [ACCESS_COPY_DEST, ACCESS_COMMON]),
+            ]
+        );
     }
 
     #[test]

@@ -165,11 +165,12 @@ for (const [query, mfg, dlss5, file] of [
   ['?later&files&card=40', 'cap_mfg_builtin', 'cap_nr_open', 'mfg_here_extra_later'],
   ['?later&files&card=40&mfg', 'cap_mfg_unlocker', 'cap_nr_open', 'mfg_here_extra_later'],
   ['?later&card=40', 'cap_files', 'cap_nr_open', 'mfg_here_extra_later'],
-  ['?later&files&card=30', 'cap_mfg_why_later', 'cap_nr_open', 'mfg_here_needed'],
-  ['?later&files&card=30&mfg&opennr', 'cap_mfg_unlocker', 'cap_yes', 'mfg_here_needed'],
-  ['?later&files&card=30&opennr=off', 'cap_mfg_why_later', 'cap_nr_open', 'mfg_here_needed'],
+  ['?later&files&card=30', 'cap_mfg_why_later', 'cap_nr_open', 'mfg_here_needed_later'],
+  ['?later&files&card=30&mfg&opennr', 'cap_mfg_unlocker', 'cap_yes', 'mfg_here_needed_later'],
+  ['?later&files&card=30&opennr=off', 'cap_mfg_why_later', 'cap_nr_open', 'mfg_here_needed_later'],
   ['?later&files&card=50', 'cap_yes', 'cap_nr_model', 'mfg_here_no'],
   ['?later&files&card=50&nr', 'cap_yes', 'cap_yes', 'mfg_here_no'],
+  ['?later&files&card=30&before231', 'cap_mfg_why_later', 'cap_nr_open', 'mfg_here_needed'],
   // An engine of before: the unlocker is always a file, and the driver decides on DLSS 5.
   ['?files&card=40', 'cap_mfg_why', 'cap_nr_model', 'mfg_here_extra'],
   ['?files&card=40&nr&mfg', 'cap_mfg_unlocker', 'cap_nr_driver', 'mfg_here_extra'],
@@ -183,6 +184,22 @@ for (const [query, mfg, dlss5, file] of [
   // The shaders of a later engine are made in its own window.
   await w.go('settings');
   assert.equal(w.main.textContent.includes(w.words.sc_prepare_note[0]), !query.includes('later'), `${query}: a preparation before the start`);
+}
+
+// Where NVIDIA's generation cannot run: the engine's own, FSR's up to 2.3.0.
+for (const [query, text] of [
+  ['?later&files&card=30', 'cap_fg_own'],
+  ['?later&files&card=40&nohags', 'cap_fg_own_hags'],
+  ['?later&files&card=40', 'cap_yes'],
+  ['?later&files&card=30&before231', 'cap_fg_fsr'],
+  ['?later&files&card=40&nohags&before231', 'cap_fg_hags'],
+  ['?files&card=30', 'cap_fg_fsr'],
+]) {
+  const w = await open(query);
+  w.use('en');
+  await w.go('nvidia');
+  const cap = w.main.querySelectorAll('div.cap').find((c) => c.querySelector('b').textContent === w.words.cap_fg[0]).querySelector('span').textContent;
+  assert.equal(cap, w.words[text][0], query);
 }
 
 // ---- DLSS 5: the model the player already has on this PC ----

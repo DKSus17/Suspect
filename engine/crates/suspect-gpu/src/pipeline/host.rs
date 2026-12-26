@@ -674,7 +674,8 @@ pub(crate) struct TablePlan {
     pub(crate) slot: u8,
     /// Every entry supplies its slot. Otherwise consult `slot_bits`.
     pub(crate) every_slot: bool,
-    /// Entries whose dword supplies the view's slot alone (bit k of the bitset).
+    /// Entries whose dword supplies the view's slot alone, and those whose
+    /// reads need the view's end ([`ended_entries`]) (bit k of the bitset).
     pub(crate) slot_bits: Vec<u64>,
     /// Its used-resource entries.
     pub(crate) used: Vec<suspect_shader::UsedResource>,
@@ -744,6 +745,28 @@ impl TablePlan {
     }
 }
 
+/// The table entries (root parameter, entry) whose reads may pass the end of
+/// the title's view and rely on the zeros the console gives there. A buffer
+/// view named by its bytes' place has no end
+/// (`suspect_shader::emit::BYTES_IN_HEAP`): such a read would return whatever
+/// memory follows.
+///
+/// They are the 64-byte records of the programs that look up what a ray hit:
+/// an object drawn in a batch reads its paint there by its number in the
+/// batch, and where the batch has no paint of its own the title binds one
+/// record, so every object but the first reads past it. The programs are known
+/// by the two lists of the scene's records that only they read, of 68 and of
+/// 116 bytes each.
+fn ended_entries(table_used: &[suspect_shader::UsedResource]) -> Vec<(u8, u32)> {
+    let records = |stride: u32| {
+        table_used.iter().filter(move |u| u.kind == suspect_shader::ResourceType::Srv && u.stride == stride)
+    };
+    if records(68).next().is_none() || records(116).next().is_none() {
+        return Vec::new();
+    }
+    records(64).map(|u| (u.slot, u.table_offset_dwords / 8)).collect()
+}
+
 impl Plan {
     pub(crate) fn of(t: &Translated) -> Plan {
         use suspect_shader::RootType;
@@ -762,6 +785,7 @@ impl Plan {
                 .map(|u| (u.slot, u.dword));
         }
         let table_used: Vec<_> = t.used.iter().filter(|u| u.root == RootType::Table).copied().collect();
+        let ended = if crate::perf_flags::hit_record_ends() { ended_entries(&table_used) } else { Vec::new() };
         let mut slots: Vec<u8> = host
             .user_data
             .iter()
@@ -822,7 +846,13 @@ impl Plan {
                     half_dwords,
                     slot_bits: {
                         let mut bits = Vec::new();
-                        for v in host.slot_views.iter().filter(|v| v.0 == slot && v.1 != suspect_shader::emit::EVERY_ENTRY) {
+                        for v in host
+                            .slot_views
+                            .iter()
+                            .filter(|v| v.1 != suspect_shader::emit::EVERY_ENTRY)
+                            .chain(&ended)
+                            .filter(|v| v.0 == slot)
+                        {
                             let at = v.1 as usize / 64;
                             if bits.len() <= at {
                                 bits.resize(at + 1, 0u64);

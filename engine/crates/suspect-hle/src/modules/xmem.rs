@@ -14,8 +14,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock};
 
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_COMMITMENT_LIMIT, ERROR_NOT_ENOUGH_MEMORY, ERROR_OUTOFMEMORY, GetLastError,
-    HANDLE, INVALID_HANDLE_VALUE, SetLastError,
+    CloseHandle, ERROR_COMMITMENT_LIMIT, GetLastError, HANDLE, INVALID_HANDLE_VALUE, SetLastError,
 };
 use windows_sys::Win32::System::Memory::{
     CreateFileMappingW, MEM_ADDRESS_REQUIREMENTS, MEM_COMMIT, MEM_EXTENDED_PARAMETER,
@@ -72,8 +71,10 @@ pub fn low4g_window() -> Option<(usize, usize)> {
 }
 
 /// Reserves a 512 MiB virtual-only (`MEM_RESERVE`, zero commit) cushion below
-/// 4 GiB before the host D3D12 device is created. Released automatically if a
-/// 32-bit `XMemVirtualAlloc` needs the space.
+/// 4 GiB. Released automatically if a 32-bit `XMemVirtualAlloc` needs the
+/// space. `main` calls it before mods, the title's image and any other library
+/// can cut the low addresses up, and `run` once more before the host D3D12
+/// device is created, which does nothing when the first call got it.
 pub fn reserve_low4g_cushion() {
     let mut slot = LOW4G_CUSHION.lock().unwrap_or_else(|e| e.into_inner());
     if slot.is_some() {
@@ -87,7 +88,8 @@ pub fn reserve_low4g_cushion() {
     let mut parameter = MEM_EXTENDED_PARAMETER::default();
     parameter.Anonymous1._bitfield = MemExtendedParameterAddressRequirements as u64;
     parameter.Anonymous2.Pointer = (&raw mut requirements).cast();
-    for mb in [512usize, 384, 256] {
+    // 192: the least that still holds the title's 185 MiB in one piece.
+    for mb in [512usize, 384, 256, 192] {
         // SAFETY: reserves virtual address space only (no commit).
         let at = unsafe {
             VirtualAlloc2(
@@ -130,7 +132,9 @@ fn allocate_with_cushion(
         return allocate();
     }
     let first = allocate();
-    let (Err(ERROR_NOT_ENOUGH_MEMORY | ERROR_OUTOFMEMORY), Some(at)) = (first, *held) else {
+    // Whatever the error: which one a system gives for no room below 4 GiB
+    // differs, and a request that fails here for good ends the title.
+    let (Err(first_error), Some(at)) = (first, *held) else {
         return first;
     };
     // SAFETY: only the base of our own private reservation is stored here.
@@ -144,6 +148,7 @@ fn allocate_with_cushion(
     let result = allocate();
     drop(held);
     tracing::info!(
+        first_error,
         recovered = result.is_ok(),
         "xmem: released low address space and retried 32-bit allocation"
     );
@@ -1869,7 +1874,8 @@ mod guest_page_tests {
     }
 
     #[test]
-    fn allocate_with_cushion_skips_pinned_non32_and_non_oom_errors() {
+    fn allocate_with_cushion_skips_pinned_and_non32_requests() {
+        use windows_sys::Win32::Foundation::{ERROR_NOT_ENOUGH_MEMORY, ERROR_OUTOFMEMORY};
         let cushion = Mutex::new(Some(0x1000usize));
         // Pinned base never touches the cushion.
         let err = allocate_with_cushion(&cushion, 0x2000 as *mut c_void, ADDRESS_32BIT, || {
@@ -1885,28 +1891,38 @@ mod guest_page_tests {
         assert_eq!(err, Err(ERROR_OUTOFMEMORY));
         assert_eq!(*cushion.lock().unwrap(), Some(0x1000));
 
-        // Non-OOM error on 32-bit allocation leaves the cushion intact.
-        let err = allocate_with_cushion(&cushion, std::ptr::null_mut(), ADDRESS_32BIT, || Err(87));
-        assert_eq!(err, Err(87));
-        assert_eq!(*cushion.lock().unwrap(), Some(0x1000));
-
-        // Real reserved cushion is released and retried on ERROR_NOT_ENOUGH_MEMORY.
-        // SAFETY: private 64 KiB MEM_RESERVE for testing release + retry.
-        let reserved = unsafe { VirtualAlloc(std::ptr::null(), PAGE, MEM_RESERVE, PAGE_NOACCESS) };
-        assert!(!reserved.is_null());
-        let real_cushion = Mutex::new(Some(reserved as usize));
-        let mut attempts = 0usize;
-        let ok = allocate_with_cushion(&real_cushion, std::ptr::null_mut(), ADDRESS_32BIT, || {
-            attempts += 1;
-            if attempts == 1 {
-                Err(ERROR_NOT_ENOUGH_MEMORY)
-            } else {
-                Ok(0x4000 as *mut c_void)
-            }
-        });
+        // A 32-bit allocation that fits beside it leaves it.
+        let ok = allocate_with_cushion(&cushion, std::ptr::null_mut(), ADDRESS_32BIT, || Ok(0x4000 as *mut c_void));
         assert_eq!(ok, Ok(0x4000 as *mut c_void));
-        assert_eq!(attempts, 2);
-        assert_eq!(*real_cushion.lock().unwrap(), None);
+        assert_eq!(*cushion.lock().unwrap(), Some(0x1000));
+    }
+
+    #[test]
+    fn allocate_with_cushion_gives_it_up_once_whatever_the_error() {
+        use windows_sys::Win32::Foundation::{
+            ERROR_INVALID_ADDRESS, ERROR_INVALID_PARAMETER, ERROR_NOT_ENOUGH_MEMORY, ERROR_OUTOFMEMORY,
+        };
+        for error in [
+            ERROR_NOT_ENOUGH_MEMORY,
+            ERROR_OUTOFMEMORY,
+            ERROR_COMMITMENT_LIMIT,
+            ERROR_INVALID_PARAMETER,
+            ERROR_INVALID_ADDRESS,
+        ] {
+            for recovers in [true, false] {
+                // SAFETY: private 64 KiB MEM_RESERVE for testing release + retry.
+                let reserved = unsafe { VirtualAlloc(std::ptr::null(), PAGE, MEM_RESERVE, PAGE_NOACCESS) };
+                assert!(!reserved.is_null());
+                let cushion = Mutex::new(Some(reserved as usize));
+                let mut attempts = 0usize;
+                let got = allocate_with_cushion(&cushion, std::ptr::null_mut(), ADDRESS_32BIT, || {
+                    attempts += 1;
+                    if attempts == 2 && recovers { Ok(0x4000 as *mut c_void) } else { Err(error) }
+                });
+                assert_eq!(got, if recovers { Ok(0x4000 as *mut c_void) } else { Err(error) });
+                assert_eq!((attempts, *cushion.lock().unwrap()), (2, None), "error {error}");
+            }
+        }
     }
 
     #[test]

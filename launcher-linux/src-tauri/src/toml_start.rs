@@ -32,6 +32,15 @@ pub fn takes_toml(version: &str) -> bool {
     key.0 == 0 || key > engine::version_key(LAST_INI)
 }
 
+/// The last engine whose automatic frame generator is AMD's FSR (2x) where NVIDIA's cannot run.
+const LAST_WITH_FSR: (u64, u64, u64) = (2, 3, 0);
+
+/// Whether the automatic frame generator of the engine `version` is its own, MVFG (2x to 6x), where NVIDIA's cannot run.
+pub fn own_generator(version: &str) -> bool {
+    let (major, minor, patch, ..) = engine::version_key(version);
+    takes_toml(version) && (major == 0 || (major, minor, patch) > LAST_WITH_FSR)
+}
+
 pub fn path(home: &Home) -> PathBuf {
     home.data().join(TOML)
 }
@@ -296,6 +305,16 @@ mod tests {
         }
         for no in ["2.0.0-beta", "2.0.0-beta-local-283ec7ed", "2.0.0-alpha.3", "1.2.0", "1.0.0-alpha.1", "", "local"] {
             assert!(!takes_toml(no), "{no}");
+        }
+    }
+
+    #[test]
+    fn should_know_the_engines_whose_automatic_frame_generator_is_their_own() {
+        for yes in ["2.3.1", "v2.3.1", "2.3.1-beta", "2.3.1-local-283ec7ed", "2.4.0", "0.7.0"] {
+            assert!(own_generator(yes), "{yes}");
+        }
+        for no in ["2.3.0", "2.3.0-local-283ec7ed", "v2.1.0", "2.0.0-beta", "1.2.0", "", "local"] {
+            assert!(!own_generator(no), "{no}");
         }
     }
 

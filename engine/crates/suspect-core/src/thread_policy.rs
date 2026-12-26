@@ -539,11 +539,15 @@ pub fn is_intel_long_pause_cpu() -> bool {
 
 /// Recording worker budget by logical processor count for uniform (non-hybrid)
 /// CPUs, matching the launcher's automatic rule.
+///
+/// 12 logical processors record with 6: on a 5600X (6C/12T) with an RTX 3070,
+/// 6, 7 and 8 threads gave the same average (about 10% over 5) and 6 the best
+/// lows, so the two threads more are left to the rest of the engine.
 #[must_use]
 pub fn recommended_subrender_workers(logical_processors: usize) -> usize {
     match logical_processors {
-        0..=12 => 5,
-        13..=15 => 6,
+        0..=11 => 5,
+        12..=15 => 6,
         _ => 8,
     }
 }
@@ -570,7 +574,7 @@ pub fn recommended_hybrid_subrender_workers(p_phys_cores: usize, p_lps: usize) -
 
 /// Topology-aware Subrender worker budget: uses P-core/P-LP sizing on hybrid
 /// CPUs and preserves the exact logical-CPU rule on uniform CPUs (e.g. AMD
-/// `9800X3D` 8C/16T -> 8, 6C/12T -> 5).
+/// `9800X3D` 8C/16T -> 8, 6C/12T -> 6).
 #[must_use]
 pub fn recommended_subrender_workers_for_topology(
     logical_processors: usize,
@@ -3303,7 +3307,8 @@ mod tests {
             ("Core Ultra 9 285K/275HX (8P/8T + 16E no-HT)", 8, 1, 16, 0, 6),
             ("i9-14900K (8P/16T + 16E)", 8, 2, 16, 0, 8),
             ("Ryzen 7 9800X3D (8C/16T uniform)", 8, 2, 0, 0, 8),
-            ("Ryzen 5 5600X / i5-12400F (6C/12T uniform)", 6, 2, 0, 0, 5),
+            ("Ryzen 5 5600X / i5-12400F (6C/12T uniform)", 6, 2, 0, 0, 6),
+            ("Ryzen 5 3500 / i5-9400F (6C/6T uniform)", 6, 1, 0, 0, 5),
         ];
 
         for (name, p_cores, p_smt, ring_e, lpe, expected) in cases {

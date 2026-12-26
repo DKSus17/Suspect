@@ -23,12 +23,14 @@
 
 mod console_insn;
 mod crash;
+mod crash_exit;
 mod detour;
 mod fixup_miss;
 mod hooks;
 mod kind_lookup;
 mod minidump;
 mod parachute_guard;
+mod pool_wait;
 pub mod prepare;
 mod rea_prof;
 pub mod ps5_rumble;
@@ -38,6 +40,7 @@ mod relocate;
 mod replay;
 pub mod resolve;
 mod script_guard;
+mod script_null;
 mod stacks;
 mod threads;
 mod thunks;
@@ -51,11 +54,13 @@ pub use console_insn::patches_start;
 pub use crash::{
     locate, log_crash, log_crashes_to, note_title_output, report_crashes, report_unhandled,
 };
+pub use crash_exit::{TitleFilter, end_unhandled};
 pub use after::call_after;
 pub use detour::{DetourError, call_site, call_stub, detour, jmp_site, near_data, patch, replace};
 pub use kind_lookup::kind_lookup_guard_unless_off;
 pub use minidump::crash_dump_for_another;
 pub use parachute_guard::parachute_guard_unless_off;
+pub use pool_wait::pool_wait_unless_off;
 pub use prepare::{PrepareError, PreparedImage, prepare};
 pub use relocate::{MoveError, Moved, function_ends, move_data};
 pub use replay::{MAX_ADDED, detour_found, replay_bytes, replay_dirty, replay_for, replay_install, replayed};
@@ -63,6 +68,7 @@ pub use fixup_miss::report_fixup_misses;
 pub use hooks::{know_watchdog_kills, watchdog_heartbeat, watchdog_quit_flag};
 pub use resolve::{ImportResolver, Provenance, Resolution};
 pub use script_guard::script_guard_unless_off;
+pub use script_null::script_null_unless_off;
 pub use rea_prof::{rea_profiler_frame, start_rea_profiler};
 pub use stacks::{dump_stacks, dump_stacks_on_schedule};
 pub use threads::{disable_thread_calls, set_before_detach};

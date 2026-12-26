@@ -6,7 +6,8 @@
 //! `SUSPECT_TEST_SCENES` and `SUSPECT_TEST_GIVEN` (names, with commas) pick some of them, `SUSPECT_TEST_PICTURES` is a folder
 //! for the pictures, and `SUSPECT_TEST_SHADOW_HLSL` a file read in place of `shadowmotion.hlsl`. `SUSPECT_TEST_FILMED` is a
 //! folder of more scenes, each a folder of files ([`Filmed`]). With `SUSPECT_TEST_ZOOM=2` all is at twice the size, 1280x720
-//! before the upscaler and 1920x1080 shown.
+//! before the upscaler and 1920x1080 shown. `SUSPECT_TEST_CAMERA=still` tells the runtime of a camera that never moves, as up
+//! to 2.3.0; with 3.1.6 the pictures of the drives are as good with either.
 //!
 //! `what_the_shadow_passes_cost` measures the card's time in `crate::shadowmotion`, without AMD's runtime.
 
@@ -114,9 +115,16 @@ trait World: Sync {
     fn exposure(&self, _n: u32) -> f32 {
         1.0
     }
+    /// The camera of a frame in the world: its place, and which way its right and its forward are.
+    fn camera(&self, _n: f32) -> [[f32; 3]; 3] {
+        STILL
+    }
     /// The places that are measured.
     fn watched(&self) -> Vec<(&'static str, Rect)>;
 }
+
+/// A camera that does not move: what the title's frames were given with up to 2.3.0 (`SUSPECT_FG_CAMERA=projection`).
+const STILL: [[f32; 3]; 3] = [[0.0; 3], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]];
 
 /// A body before a flat ground, and its shadow.
 #[derive(Clone, Copy)]
@@ -239,21 +247,33 @@ struct Drive {
     /// How bright the marks and joints of the road are against it.
     marks: f32,
     grain: f32,
+    /// How high the camera is and how far off the car's back, in metres.
+    eye: f32,
+    car: f32,
+    /// The shadow under the car, in metres on the road from the camera's place.
+    under: Rect,
+    /// The metres over which its edge fades.
+    soft: f32,
+    /// All of it lies in the shade of something else: no shadow of the car's own, and little light.
+    shade: bool,
+    /// White lines across the road, as at a crossing.
+    lines: bool,
 }
 
-const DRIVE: Drive = Drive { speed: 0.55, turn: 0.0, marks: 0.45, grain: 0.0 };
+const DRIVE: Drive =
+    Drive { speed: 0.55, turn: 0.0, marks: 0.45, grain: 0.0, eye: 1.6, car: 6.0, under: [-1.25, 5.5, 1.05, 10.4], soft: 0.0, shade: false, lines: false };
 const DRIVE_TURNING: Drive = Drive { turn: 0.05, grain: 0.1, ..DRIVE };
+/// As the game shows it with the sun high: the car's back is low in the picture and of its shadow a strip looks out from under
+/// it, 19 pixels high, while the road there goes by 25 in a frame at 30 km/h and 75 at 90.
+const DRIVE_NEAR: Drive = Drive { eye: 2.3, car: 4.7, under: [-0.95, 4.95, 0.9, 9.0], soft: 0.06, grain: 0.1, ..DRIVE };
 
 const FOCAL: f32 = 620.0;
-const EYE: f32 = 1.6;
 const HORIZON: f32 = 230.0;
 const WALL: f32 = 6.5;
-/// The car's back is this far off, and as wide on either side.
-const CAR: f32 = 6.0;
+/// The car's back is as wide on either side, and goes from this height to that one.
 const CAR_HALF: f32 = 0.95;
+const CAR_LOW: f32 = 0.32;
 const CAR_TOP: f32 = 1.45;
-/// The shadow under the car, in metres on the road from the camera's place.
-const UNDER: Rect = [-1.25, 5.5, 1.05, 10.4];
 
 enum Hit {
     Car(f32, f32),
@@ -266,40 +286,44 @@ impl Drive {
     /// What a pixel of frame `n` shows, in metres from the camera's place, along the road.
     fn hit(&self, n: f32, x: f32, y: f32) -> Hit {
         // The car turns with the camera; the road and the walls do not.
-        let car = [(x - W as f32 / 2.0) * CAR / FOCAL, EYE - (y - HORIZON) * CAR / FOCAL];
-        if car[0].abs() < CAR_HALF && car[1] > 0.32 && car[1] < CAR_TOP {
+        let car = [(x - W as f32 / 2.0) * self.car / FOCAL, self.eye - (y - HORIZON) * self.car / FOCAL];
+        if car[0].abs() < CAR_HALF && car[1] > CAR_LOW && car[1] < CAR_TOP {
             return Hit::Car(car[0], car[1]);
         }
         let (sin, cos) = (self.turn * (n - half_way())).sin_cos();
         let ahead = [(x - W as f32 / 2.0) / FOCAL, 1.0];
         let way = [ahead[0] * cos + sin, cos - ahead[0] * sin];
         let down = (y - HORIZON) / FOCAL;
-        let road = if down > 1e-4 { EYE / down } else { f32::MAX };
+        let road = if down > 1e-4 { self.eye / down } else { f32::MAX };
         let wall = if way[0].abs() > 1e-4 { WALL / way[0].abs() } else { f32::MAX };
         if road.min(wall) > 400.0 {
             Hit::Sky((x + self.turn * (n - half_way()) * FOCAL) / 90.0 + y / 40.0)
         } else if road <= wall {
             Hit::Road(way[0] * road, way[1] * road)
         } else {
-            Hit::Wall(way[0].signum() * WALL, EYE - down * wall, way[1] * wall)
+            Hit::Wall(way[0].signum() * WALL, self.eye - down * wall, way[1] * wall)
         }
     }
     /// Where frame `n` shows a place that lies there from the camera's place, and how far off.
     fn seen(&self, n: f32, [x, up, ahead]: [f32; 3]) -> ([f32; 2], f32) {
         let (sin, cos) = (self.turn * (n - half_way())).sin_cos();
         let (side, far) = (x * cos - ahead * sin, x * sin + ahead * cos);
-        ([W as f32 / 2.0 + side * FOCAL / far, HORIZON + (EYE - up) * FOCAL / far], far)
+        ([W as f32 / 2.0 + side * FOCAL / far, HORIZON + (self.eye - up) * FOCAL / far], far)
     }
-    fn shaded(&self, n: f32, x: f32, ahead: f32) -> bool {
+    /// How much of the light the shadow takes at a place of the road, 0 to 1.
+    fn shaded(&self, n: f32, x: f32, ahead: f32) -> f32 {
         // The shadow goes with the car, which turns with the camera.
         let (sin, cos) = (self.turn * (n - half_way())).sin_cos();
-        inside(x * cos - ahead * sin, x * sin + ahead * cos, UNDER)
+        let ([left, near, right, far], x, ahead) = (self.under, x * cos - ahead * sin, x * sin + ahead * cos);
+        let deep = (x - left).min(right - x).min(ahead - near).min(far - ahead);
+        if self.soft == 0.0 { f32::from(u8::from(deep > 0.0)) } else { (deep / self.soft + 0.5).clamp(0.0, 1.0) }
     }
     fn road(&self, x: f32, z: f32) -> f32 {
         let line = (x.abs() - 1.9).abs() < 0.08 && z.rem_euclid(6.0) < 3.0 || (x.abs() - 5.6).abs() < 0.08;
         let joint = z.rem_euclid(4.0) < 0.1;
         let plain = 0.32 + 0.10 * (noise(x * 14.0 + 900.0, z * 14.0 + 900.0) - 0.5) + 0.08 * (noise(x * 1.3 + 90.0, z * 1.3 + 90.0) - 0.5);
-        plain + if line { self.marks } else { 0.0 } - if joint { 0.3 * self.marks } else { 0.0 }
+        let across = self.lines && (z + 0.25 * x).rem_euclid(2.6) < 0.22;
+        plain + if line || across { self.marks } else { 0.0 } - if joint { 0.3 * self.marks } else { 0.0 }
     }
 }
 
@@ -313,7 +337,9 @@ impl World for Drive {
                 let mirrored = 0.12 * noise(side * 6.0 + 50.0, gone * 0.9 + up * 5.0 + 50.0);
                 if lamp { 0.85 } else if glass { 0.10 + 2.0 * mirrored } else { 0.42 + mirrored + 0.1 * (noise(side * 20.0 + 90.0, up * 20.0) - 0.5) }
             }
-            Hit::Road(x, ahead) => self.road(x, ahead + gone) * if self.shaded(n, x, ahead) { 0.25 } else { 1.0 },
+            Hit::Road(x, ahead) => {
+                self.road(x, ahead + gone) * if self.shade { 0.3 } else { 1.0 - 0.75 * self.shaded(n, x, ahead) }
+            }
             Hit::Wall(side, up, ahead) => {
                 let z = ahead + gone;
                 let post = z.rem_euclid(5.0) < 0.5;
@@ -325,7 +351,7 @@ impl World for Drive {
     }
     fn input(&self, n: f32, x: f32, y: f32) -> (f32, [f32; 2]) {
         let place = match self.hit(n, x, y) {
-            Hit::Car(..) => return (NEAR / CAR, [0.0; 2]),
+            Hit::Car(..) => return (NEAR / self.car, [0.0; 2]),
             Hit::Sky(_) => return (0.0, [self.turn * FOCAL, 0.0]),
             Hit::Road(x, ahead) => [x, 0.0, ahead],
             Hit::Wall(side, up, ahead) => [side, up, ahead],
@@ -336,19 +362,26 @@ impl World for Drive {
     }
     fn caster(&self, n: f32, x: f32, y: f32) -> Option<[f32; 2]> {
         let Hit::Road(side, ahead) = self.hit(n, x, y) else { return None };
-        (self.shaded(n, side, ahead) != self.shaded(n - 1.0, side, ahead + self.speed)).then_some([0.0; 2])
+        if self.shade {
+            return None;
+        }
+        ((self.shaded(n, side, ahead) - self.shaded(n - 1.0, side, ahead + self.speed)).abs() > 0.02).then_some([0.0; 2])
     }
     fn grain(&self) -> f32 {
         self.grain
     }
+    fn camera(&self, n: f32) -> [[f32; 3]; 3] {
+        let (sin, cos) = (self.turn * (n - half_way())).sin_cos();
+        [[0.0, self.eye, self.speed * n], [cos, 0.0, -sin], [sin, 0.0, cos]]
+    }
     fn watched(&self) -> Vec<(&'static str, Rect)> {
-        let of = |far: f32, up: f32| HORIZON + (EYE - up) * FOCAL / far;
-        let wide = CAR_HALF * FOCAL / CAR;
+        let of = |far: f32, up: f32| HORIZON + (self.eye - up) * FOCAL / far;
+        let (wide, car) = (CAR_HALF * FOCAL / self.car, self.car);
         let middle = W as f32 / 2.0;
         vec![
-            ("shadow", [middle - 150.0, of(CAR, 0.32), middle + 150.0, of(4.6, 0.0)]),
-            ("body", [middle - wide - 4.0, of(CAR, CAR_TOP) - 4.0, middle + wide + 4.0, of(CAR, 0.32)]),
-            ("beside the car", [middle - wide - 60.0, of(CAR, CAR_TOP), middle - wide, of(CAR, 0.32)]),
+            ("shadow", [middle - 1.5 * wide, of(car, CAR_LOW), middle + 1.5 * wide, of(self.under[1] - 0.9, 0.0).min(H as f32)]),
+            ("body", [middle - wide - 4.0, of(car, CAR_TOP) - 4.0, middle + wide + 4.0, of(car, CAR_LOW)]),
+            ("beside the car", [middle - wide - 60.0, of(car, CAR_TOP), middle - wide, of(car, CAR_LOW)]),
             ("road", [120.0, 420.0, 840.0, 530.0]),
             ("walls", [0.0, 120.0, 260.0, 400.0]),
         ]
@@ -420,6 +453,10 @@ trait Film {
     fn has(&self, _: Given) -> bool {
         true
     }
+    /// As [`World::camera`].
+    fn camera(&self, _n: u32) -> [[f32; 3]; 3] {
+        STILL
+    }
     /// The places that are measured.
     fn watched(&self) -> Vec<(String, Rect)>;
 }
@@ -441,6 +478,9 @@ impl Film for Painted {
     fn truth(&self) -> Vec<f32> {
         let ([w, h], by) = (shown(), zoom() as f32);
         drawn(w, h, |x, y| self.0.light(half_way(), x / by, y / by).clamp(0.0, 1.0))
+    }
+    fn camera(&self, n: u32) -> [[f32; 3]; 3] {
+        if std::env::var("SUSPECT_TEST_CAMERA").is_ok_and(|how| how == "still") { STILL } else { self.0.camera(n as f32) }
     }
     fn watched(&self) -> Vec<(String, Rect)> {
         self.0.watched().into_iter().map(|(place, rect)| (place.to_owned(), rect)).collect()
@@ -708,6 +748,7 @@ fn generated(film: &dyn Film, given: Given) -> Vec<f32> {
         if given == Given::Found {
             textures.correct(&list, n, n == 0);
         }
+        let [position, right, forward] = film.camera(n);
         let frame = Frame {
             swap_chain: std::ptr::null_mut(),
             depth: &textures.depth,
@@ -723,10 +764,10 @@ fn generated(film: &dyn Film, given: Given) -> Vec<f32> {
             fov: 2.0 * (H as f32 / 2.0 / FOCAL).atan(),
             frame_ms: 38.0,
             reset: n == 0,
-            position: [0.0; 3],
+            position,
             up: [0.0, 1.0, 0.0],
-            right: [1.0, 0.0, 0.0],
-            forward: [0.0, 0.0, 1.0],
+            right,
+            forward,
             hudless: None,
         };
         context.generate(&list.list, &frame).expect("a generated picture");
@@ -785,6 +826,14 @@ fn what_fsr_makes_of_moving_shadows_and_a_drive() {
         ("drive-50", Box::new(DRIVE)),
         ("drive-100", Box::new(Drive { speed: 1.1, ..DRIVE })),
         ("drive-50-turn", Box::new(DRIVE_TURNING)),
+        ("near-30", Box::new(Drive { speed: 0.33, ..DRIVE_NEAR })),
+        ("near-60", Box::new(Drive { speed: 0.66, ..DRIVE_NEAR })),
+        ("near-90", Box::new(Drive { speed: 1.0, ..DRIVE_NEAR })),
+        ("lines-30", Box::new(Drive { speed: 0.33, lines: true, ..DRIVE_NEAR })),
+        ("lines-60", Box::new(Drive { speed: 0.66, lines: true, ..DRIVE_NEAR })),
+        ("shade-30", Box::new(Drive { speed: 0.33, lines: true, shade: true, ..DRIVE_NEAR })),
+        ("shade-60", Box::new(Drive { speed: 0.66, lines: true, shade: true, ..DRIVE_NEAR })),
+        ("near-60-turn", Box::new(Drive { speed: 0.66, turn: 0.03, ..DRIVE_NEAR })),
     ];
     let mut scenes: Vec<(String, Box<dyn Film>)> = Vec::new();
     for (what, world) in painted.into_iter().filter(|(what, _)| picked("SUSPECT_TEST_SCENES", what)) {

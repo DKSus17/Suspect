@@ -4,7 +4,7 @@
 
 # Frequently asked questions
 
-**VIctory Suspect 2.3.0 for Windows** · [Español](GUIA.md#preguntas-frecuentes) · [Troubleshooting](TROUBLESHOOTING.md)
+**VIctory Suspect 2.4.0 for Windows** · [Español](GUIA.md#preguntas-frecuentes) · [Troubleshooting](TROUBLESHOOTING.md)
 
 | | |
 | --- | --- |
@@ -144,11 +144,11 @@ On an RTX 50, nothing else: NVIDIA's model comes with the engine since 2.2.1. An
 
 ### Why do bright signs look washed out or multicolored with DLSS 5?
 
-Try **Standard** first in the new **Neural Rendering style** option. If it does not help, turn off only **F10 → NVIDIA and upscaling → DLSS 5 Neural Rendering (Exp.)**, restart and look at the same lights again. In 2.0.1, [a player with an RTX 5070](https://github.com/DKSus17/Suspect/issues/25) got normal lighting that way, with Beer RR still on. We do not know if 2.3.0 fixes it: please tell us.
+Try **Standard** first in the new **Neural Rendering style** option. If it does not help, turn off only **F10 → NVIDIA and upscaling → DLSS 5 Neural Rendering (Exp.)**, restart and look at the same lights again. In 2.0.1, [a player with an RTX 5070](https://github.com/DKSus17/Suspect/issues/25) got normal lighting that way, with Beer RR still on. We do not know if 2.4.0 fixes it: please tell us.
 
 ### Where is Beer RR?
 
-On an RTX card, open **F10 → NVIDIA and upscaling**, select **Beer RR (Raw Reflections)** and restart when it asks. It stays off on 8 and 10 GB cards. If DLSS is unavailable, a file of NVIDIA's may be missing or damaged: install the engine again.
+On an RTX card, open **F10 → NVIDIA and upscaling**, select **Beer RR (Raw Reflections)** and restart when it asks. On cards with 6 GB it stays off by itself. At very large render sizes it can stay off: choose a lower DLSS mode. **F10 → Running now** says whether it runs. If DLSS is unavailable, a file of NVIDIA's may be missing or damaged: install the engine again.
 
 ### Does the FSR provider change DLSS?
 

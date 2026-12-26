@@ -12,7 +12,7 @@ Microsoft DirectX Agility SDK 1.620.2 - D3D12\D3D12Core.dll
 
 AMD FidelityFX SDK 2.4.0 (FSR) - fsr\amd_fidelityfx_loader_dx12.dll, fsr\amd_fidelityfx_upscaler_dx12.dll,
   fsr\amd_fidelityfx_framegeneration_dx12.dll (AMD's signed binaries): the upscaler of NVIDIA cards without
-  DLSS, and FSR frame generation (2x) where NVIDIA's DLSS frame generation does not run.
+  DLSS, and FSR frame generation (2x) where the player chooses it.
   Licence: AMD-FidelityFX-SDK-2.4.0-license.md.
 
 NVIDIA Streamline SDK 2.14.16, with DLSS 310.9.16 (Super Resolution, Ray Reconstruction and Frame Generation) and

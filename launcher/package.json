@@ -1,7 +1,7 @@
 {
   "name": "victory-suspect-launcher",
   "private": true,
-  "version": "2.3.0",
+  "version": "2.4.0",
   "description": "VIctory Suspect launcher, NVIDIA edition: install, configure, start and measure the VIctory Suspect engine.",
   "license": "GPL-3.0-or-later",
   "scripts": {

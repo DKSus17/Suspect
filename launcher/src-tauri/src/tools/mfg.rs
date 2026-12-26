@@ -137,7 +137,7 @@ pub fn remove(home: &Home, cfg: &mut Config, card: Arch, later: bool) -> Result<
     if later {
         change(home, &mut done, |word| {
             // Without it an RTX 20 or 30 has no Streamline generation: asked for by name it would give none at
-            // all, while the engine's own choice gives FSR's.
+            // all, while the automatic one gives MVFG's (FSR's up to 2.3.0).
             let alone = matches!(card, Arch::Turing | Arch::Ampere) && word("graphics.fg_backend") == "dlss_streamline";
             if alone { vec![("graphics.fg_backend", "auto")] } else { Vec::new() }
         });

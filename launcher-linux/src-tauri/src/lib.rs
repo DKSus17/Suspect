@@ -145,6 +145,8 @@ struct Boot {
     chosen: String,
     /// The engine chosen makes its shaders itself and has its settings in its own file, which F10 changes.
     own_shaders: bool,
+    /// Its automatic frame generator is its own (MVFG) where NVIDIA's cannot run, not FSR (`toml_start::own_generator`).
+    own_generator: bool,
     prepared: bool,
     game_ok: bool,
     busy: bool,
@@ -254,6 +256,7 @@ fn boot_now(again: bool) -> Answer<Boot> {
         addons: addons::look(Path::new(&config.game_dir)),
         mods: mods::state(&home, &config),
         own_shaders: own,
+        own_generator: chosen.as_ref().is_some_and(|c| toml_start::own_generator(&c.version)),
         chosen: chosen.map(|c| c.tag).unwrap_or_default(),
         descriptor_heap_advice: heap_advice(&config, last.as_ref()),
         #[cfg(target_os = "linux")]

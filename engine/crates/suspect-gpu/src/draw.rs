@@ -2648,6 +2648,12 @@ fn next_built_version() -> u64 {
 }
 
 impl Built {
+    /// The view of the table's entry `entry`, from the copy of its record the list was built from.
+    fn view(&self, entry: usize) -> Option<View> {
+        let at = usize::from(*self.at.get(entry)?).checked_sub(1)?;
+        crate::descriptor::host::view_of_record(self.records.get(at).copied().flatten()?)
+    }
+
     #[inline]
     fn strip_shifts(&self, packed_shifts: bool) -> bool {
         debug_assert_eq!(self.has_packed_shifts, has_packed_shift(&self.words));
@@ -6580,17 +6586,29 @@ impl State {
             let mut n = 0usize;
             let mut ring = None;
             for &h in &self.heaps {
-                if h != 0
-                    && let Some(host_heap) = crate::descriptor::heap(h as This).host()
-                {
-                    list.keep(&host_heap.heap);
-                    if ring.is_none() {
-                        ring = host_heap.plane_ring();
+                if h == 0 {
+                    continue;
+                }
+                let heap = crate::descriptor::heap(h as This);
+                let Some(host_heap) = heap.host() else {
+                    // Its making failed and is tried again (`Heap::host`): a
+                    // later lookup of this bind, or of a later draw, may make
+                    // it, and its tables would be set from a heap this list
+                    // was never given. `host_heaps` stays as it was, so the
+                    // next bind sets the heaps once it is made.
+                    if heap.takes_host() {
+                        once!("draw: dropped, a descriptor heap has no host heap yet (its making failed and is tried again)");
+                        return false;
                     }
-                    if n < heaps.len() {
-                        heaps[n] = Some(host_heap.heap.clone());
-                        n += 1;
-                    }
+                    continue;
+                };
+                list.keep(&host_heap.heap);
+                if ring.is_none() {
+                    ring = host_heap.plane_ring();
+                }
+                if n < heaps.len() {
+                    heaps[n] = Some(host_heap.heap.clone());
+                    n += 1;
                 }
             }
             // SAFETY: an open list and shader-visible heaps.
@@ -8687,7 +8705,7 @@ impl State {
     fn guides_dispatched(&mut self, list: &HostList, p: &HostPipeline) {
         use crate::rrraw::guides::{kept_finish, kept_water};
         let keep = if p.water_rays { kept_water::dispatched } else { kept_finish::dispatched };
-        if keep(list, &|slot, dwords| self.raw_view(true, slot, dwords)) {
+        if keep(list, &|slot, dwords| self.raw_view_as_bound(list.id(), true, slot, dwords)) {
             self.set_again(list);
         }
     }
@@ -8704,6 +8722,23 @@ impl State {
         let handle = crate::rrhit::checked_descriptor_handle(*base, dwords, heap_start, heap_end)?;
         let view = crate::descriptor::view_safe(handle, heap.owns_memory())?;
         Some(crate::descriptor::host::placed_texture(&view).unwrap_or(view))
+    }
+
+    /// [`State::raw_view`] behind a command that is recorded in the host list `list`: the view as the command was
+    /// bound with it, from the copy of the table's records its bind took. The title's table is read only where
+    /// there is no copy. That read gives up while other threads hold the lock it shares with them, and the frame
+    /// then went without raw reflections.
+    fn raw_view_as_bound(&self, list: u64, compute: bool, slot: usize, dwords: u64) -> Option<crate::descriptor::View> {
+        const DWORDS: u64 = crate::rrhit::VIEW_DESCRIPTOR_BYTES / 4;
+        let view = dwords
+            .is_multiple_of(DWORDS)
+            .then_some(dwords / DWORDS)
+            .and_then(|entry| usize::try_from(entry).ok())
+            .and_then(|entry| self.bound_table(list, compute, slot).filter(|built| built.made)?.view(entry));
+        match view {
+            Some(view) => Some(crate::descriptor::host::placed_texture(&view).unwrap_or(view)),
+            None => self.raw_view(compute, slot, dwords),
+        }
     }
 
     fn raw_bind_token(&mut self, p: &HostPipeline, compute: bool) -> crate::rrraw::state::Token {
@@ -8742,7 +8777,7 @@ impl State {
         if crate::rrraw::state::program_bit(program) != 0 {
             p.raw_executed(list, program, token, boot, self.host_pipeline);
         }
-        if crate::rrraw::dispatched(list, program, &|slot, dwords| self.raw_view(true, slot, dwords), boot) {
+        if crate::rrraw::dispatched(list, program, &|slot, dwords| self.raw_view_as_bound(list.id(), true, slot, dwords), boot) {
             self.set_again(list);
         }
     }
@@ -8750,7 +8785,7 @@ impl State {
     fn raw_trace_drawn(&self, list: &HostList, p: &HostPipeline) {
         if crate::rrraw::trace_stages(p.raw_programs()) {
             crate::rrraw::trace_drawn(list, self.viewports.first().map(|v| [v.TopLeftX, v.TopLeftY, v.Width, v.Height]), &|slot, dwords| {
-                self.raw_view(false, slot, dwords)
+                self.raw_view_as_bound(list.id(), false, slot, dwords)
             });
         }
     }
@@ -8830,8 +8865,8 @@ impl State {
         true
     }
 
-    fn uber_source(&self, list: &HostList, compute: bool, word: crate::uber_guard::ConstAssumption) -> Option<crate::uber_guard::Source> {
-        let slot = usize::from(word.table_slot);
+    /// The list built for the table the title has bound at root parameter `slot`, if it is of the host list `list`.
+    fn bound_table(&self, list: u64, compute: bool, slot: usize) -> Option<&Built> {
         let Some(&Root::Table(handle)) = self.roots_ref(compute).get(slot) else { return None };
         let table = self.table_slots[usize::from(compute)].get(slot)?;
         if handle == 0 || table.table != handle {
@@ -8842,12 +8877,13 @@ impl State {
             Described::Persistent(idx) => self.persistent.get(idx)?,
             Described::None => return None,
         };
-        if built.list != list.id() {
-            return None;
-        }
+        (built.list == list).then_some(built)
+    }
+
+    fn uber_source(&self, list: &HostList, compute: bool, word: crate::uber_guard::ConstAssumption) -> Option<crate::uber_guard::Source> {
+        let built = self.bound_table(list.id(), compute, usize::from(word.table_slot))?;
         let index = usize::from(word.entry_idx);
-        let at = usize::from(*built.at.get(index)?).checked_sub(1)?;
-        let view = crate::descriptor::host::view_of_record(built.records.get(at).copied().flatten()?)?;
+        let view = built.view(index)?;
         let (word_addr, _) = crate::uber_dump::resolve(&view, word.byte_off)?;
         if crate::regions::touches_owned(word_addr as usize, 4) || *built.words.get(index)? == built.title_null {
             return None;
@@ -17403,6 +17439,73 @@ fn zero_grow_u32_clears_stale_words_across_shrink_and_grow() {
 mod table_memo_tests;
 
 #[cfg(test)]
+mod raw_view_tests {
+    use super::*;
+
+    const LIST: u64 = 7;
+    const ENTRY: usize = 5;
+    const DWORDS: u64 = 8 * ENTRY as u64;
+
+    #[repr(align(32))]
+    struct Slots([[u32; 8]; 8]);
+
+    fn address(view: Option<View>) -> Option<u64> {
+        match view? {
+            View::Constant(address, _) => Some(address),
+            _ => None,
+        }
+    }
+
+    /// The title's table is emptied, and then written while it is read: the view stays the one of the bind. Where
+    /// there is no copy (another list, another table), the title's table is read as before.
+    #[test]
+    fn a_raw_pass_reads_the_views_its_dispatch_was_bound_with_while_the_title_writes_the_table() {
+        for persistent in [false, true] {
+            let mut slots = Box::new(Slots([[0; 8]; 8]));
+            let table = (&raw mut slots.0) as u64;
+            let handle = table + 32 * ENTRY as u64;
+            let mut heap = crate::descriptor::test_view_heap_with_count(8);
+            heap.start = table;
+            let write = |address: u32| crate::descriptor::create_cbv(std::ptr::null_mut(), &[address, 0, 256, 0], handle);
+            write(0x1000);
+            let built = Box::new(Built {
+                made: true,
+                list: LIST,
+                at: vec![0, 0, 0, 0, 0, 1],
+                records: vec![Some(crate::descriptor::record_words(handle))],
+                ..Default::default()
+            });
+            let mut state = State::default();
+            state.heaps[0] = (&*heap as *const crate::descriptor::Heap) as usize;
+            state.compute.push(Root::Table(table));
+            let (described, own) = if persistent {
+                state.persistent.get_or_insert_with(3, || built);
+                (Described::Persistent(3), Box::default())
+            } else {
+                (Described::Transient(0), built)
+            };
+            state.table_slots[1].push(SlotTable { table, described, built: own, used: true });
+            let bound = |state: &State, list| address(state.raw_view_as_bound(list, true, 0, DWORDS));
+
+            slots.0[ENTRY] = [0; 8];
+            assert_eq!(address(state.raw_view(true, 0, DWORDS)), None);
+            assert_eq!(bound(&state, LIST), Some(0x1000));
+
+            write(0x2000);
+            let writer = crate::descriptor::writing(handle);
+            assert_eq!(address(state.raw_view(true, 0, DWORDS)), None);
+            assert_eq!(bound(&state, LIST), Some(0x1000));
+            drop(writer);
+
+            assert_eq!(bound(&state, LIST + 1), Some(0x2000));
+            assert_eq!(address(state.raw_view_as_bound(LIST, true, 0, DWORDS + 1)), None);
+            state.compute[0] = Root::Table(table + 32);
+            assert_eq!(address(state.raw_view_as_bound(LIST, true, 0, DWORDS - 8)), Some(0x2000));
+        }
+    }
+}
+
+#[cfg(test)]
 mod zero_frame_alloc_root_constants_tests {
     use super::*;
 
@@ -17559,6 +17662,62 @@ mod bind_plan_tests {
             expected.push(UserDataStep::Zero { index: 16 + k });
         }
         assert_eq!(plan.user_data_steps, expected);
+    }
+
+    /// Only the programs that read the scene's records of 68 and of 116 bytes get a view of
+    /// their own for each list of 64-byte records.
+    #[test]
+    fn programs_that_look_up_ray_hits_get_an_end_on_their_64_byte_records() {
+        use crate::perf_flags::{HIT_RECORD_ENDS, with_forced};
+        use suspect_shader::{ResourceType::{Srv, Uav}, UsedResource};
+        let list = |kind, slot, entry: u32, stride| UsedResource {
+            kind,
+            root: RootType::Table,
+            table_offset_dwords: entry * 8,
+            lower_bound: entry,
+            stride,
+            dwords: 8,
+            user_data: 0,
+            slot,
+        };
+        let bits = |used: &[UsedResource], slot_views: &[(u8, u32)], on: bool| {
+            let mut t = make_translated(Vec::new(), false, false, true, Vec::new(), StoreProvenance::no_stores());
+            t.host.slot_views = slot_views.to_vec();
+            t.used = used.to_vec();
+            let plan = with_forced(HIT_RECORD_ENDS, on, || Plan::of(&t));
+            let mut entries: Vec<(u8, usize)> = Vec::new();
+            for table in &plan.tables {
+                assert!(!table.every_slot);
+                for (at, word) in table.slot_bits.iter().enumerate() {
+                    entries.extend((0..64usize).filter(|k| word & (1u64 << k) != 0).map(|k| (table.slot, at * 64 + k)));
+                }
+            }
+            entries
+        };
+        let lookup = [
+            list(Srv, 2, 7, 64),
+            list(Srv, 2, 13, 4),
+            list(Srv, 2, 28, 116),
+            list(Srv, 2, 29, 68),
+            list(Srv, 2, 70, 64),
+            list(Uav, 2, 31, 64),
+            list(Srv, 3, 5, 64),
+        ];
+        assert_eq!(bits(&lookup, &[], true), vec![(2, 7), (2, 70), (3, 5)]);
+        // The entries the program itself takes as slots stay beside them, and alone with the switch off.
+        assert_eq!(bits(&lookup, &[(2, 13), (2, 7)], true), vec![(2, 7), (2, 13), (2, 70), (3, 5)]);
+        assert_eq!(bits(&lookup, &[(2, 13)], false), vec![(2, 13)]);
+        // Without one of the two lists the program looks no hit up, though it reads the same paint.
+        for left_out in [2, 3] {
+            let mut draw = lookup.to_vec();
+            draw.remove(left_out);
+            assert!(bits(&draw, &[], true).is_empty());
+            assert_eq!(bits(&draw, &[(2, 13)], true), vec![(2, 13)]);
+        }
+        // A written list of the right size is not one of the scene's.
+        let mut written = lookup;
+        written[2].kind = Uav;
+        assert!(bits(&written, &[], true).is_empty());
     }
 
     #[test]

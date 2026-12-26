@@ -169,6 +169,9 @@ struct Boot {
     /// Whether the engine chosen says at the end of a preparation that everything was saved
     /// (`toml_start::ready::says_whole`). The PC is turned off after no other.
     says_whole: bool,
+    /// The automatic frame generator of the engine chosen is its own (MVFG) where NVIDIA's cannot run, not FSR
+    /// (`settings::own_generator`).
+    own_generator: bool,
     game_ok: bool,
     busy: bool,
     running: &'static str,
@@ -250,6 +253,7 @@ fn boot_now(again: bool) -> Answer<Boot> {
         prepared: start.as_ref().is_some_and(engine::prepared),
         shaders: start.as_ref().filter(|s| s.dialect == Dialect::Toml).map_or("", toml_start::ready::standing),
         says_whole: chosen.as_ref().is_some_and(|c| toml_start::ready::says_whole(&c.version)),
+        own_generator: toml && chosen.as_ref().is_some_and(|c| settings::own_generator(&c.version)),
         game_ok: config.game_ok(),
         busy: engine::busy(),
         running: engine::running_game(),

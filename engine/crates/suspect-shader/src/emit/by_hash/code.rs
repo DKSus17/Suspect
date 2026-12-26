@@ -2586,6 +2586,54 @@ const DENOISER_MEAN_OF_NINE: &[u32] = &[
             0xBEB4_047E, // 118 s_mov_b64 s[52:53], exec (0x114; s_waitcnt lgkmcnt(0))
         ],
     },
+    // Dark squares of 16x16 pixels in sunlight. 2f03a2df10503cef (CS_DepthProcessingHBO) and
+    // 6298cb5bfeb38e94 (CS_DepthProcessing) pack two numbers of four bits into a tile's byte. The
+    // upper one is an `or` over a wave and can come with a fifth bit; what is stored is then more
+    // than 255, and a view that clamps it to a byte sets marks of the lower number as well (that
+    // the view clamps is inferred from the squares, not read). The rule: the upper number keeps
+    // its four bits (in place of its shift by 4), and is shifted where the two are put together.
+    // The lower one has four bits already, and nothing reads the SCC of either. By frizzynero
+    // (nerofrizzy) in Whiskey, the second program by clemthohere in NEAT (both GPL-3.0-or-later).
+    Code {
+        len: 7424,
+        fnv: 0x7c6d_ae8c_1b0c_607b,
+        from: 0x1330,
+        to: 0x1334,
+        every_host: true,
+        words: &[
+            0x8709_8F14, // 1330 s_and_b32 s9, s20, 15 (s_lshl_b32 s9, s20, 4)
+        ],
+    },
+    Code {
+        len: 7424,
+        fnv: 0x7c6d_ae8c_1b0c_607b,
+        from: 0x1354,
+        to: 0x1358,
+        every_host: true,
+        words: &[
+            0x98AE_0809, // 1354 s_lshl4_add_u32 s46, s9, s8 (s_or_b32 s46, s8, s9)
+        ],
+    },
+    Code {
+        len: 5376,
+        fnv: 0xef59_5edc_73bc_edba,
+        from: 0xc6c,
+        to: 0xc70,
+        every_host: true,
+        words: &[
+            0x870B_8F10, // c6c s_and_b32 s11, s16, 15 (s_lshl_b32 s11, s16, 4)
+        ],
+    },
+    Code {
+        len: 5376,
+        fnv: 0xef59_5edc_73bc_edba,
+        from: 0xca4,
+        to: 0xca8,
+        every_host: true,
+        words: &[
+            0x98AC_0A0B, // ca4 s_lshl4_add_u32 s44, s11, s10 (s_or_b32 s44, s10, s11)
+        ],
+    },
 
 ]
 }

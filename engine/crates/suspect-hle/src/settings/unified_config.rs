@@ -2216,8 +2216,13 @@ pub fn build_startup_plan(doc: &UnifiedDocument, bench: bool) -> UnifiedStartupP
 
     if let Some(camera) = doc.get_str("graphics", "fg_camera") {
         let camera = camera.trim().to_ascii_lowercase();
-        if matches!(camera.as_str(), "projection" | "synced" | "real") {
-            push("SUSPECT_FG_CAMERA", camera);
+        match camera.as_str() {
+            // The usual one up to 2.3.0, saved in many files: a camera that stands still, against motion vectors that say the world moves.
+            // The word stays, for the files and the codes there are, and means that the engine picks; that camera is
+            // `SUSPECT_FG_CAMERA=projection`.
+            "projection" => push("SUSPECT_FG_CAMERA", "auto".to_owned()),
+            "synced" | "real" => push("SUSPECT_FG_CAMERA", camera),
+            _ => {}
         }
     }
 
@@ -2997,10 +3002,10 @@ vignette = true
 
     #[test]
     fn the_startup_plan_uses_the_saved_fg_camera_and_honors_overrides() {
-        for camera in ["projection", "synced", "real"] {
+        for (camera, sent) in [("projection", "auto"), ("synced", "synced"), ("real", "real")] {
             let doc = UnifiedDocument::parse(&format!("[graphics]\nfg_camera = \"{camera}\"\n"));
             assert!(build_startup_plan(&doc, false).resolve(|_| false)
-                .contains(&StartupEnv::Menu("SUSPECT_FG_CAMERA", camera.to_owned())));
+                .contains(&StartupEnv::Menu("SUSPECT_FG_CAMERA", sent.to_owned())));
         }
         let doc = UnifiedDocument::parse("[graphics]\nfg_camera = \"synced\"\n[overrides]\nSUSPECT_FG_CAMERA = \"real\"\n");
         let env = build_startup_plan(&doc, false).resolve(|_| false);

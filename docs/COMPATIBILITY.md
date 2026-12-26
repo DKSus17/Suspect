@@ -6,7 +6,7 @@
 
 [Español](GUIA.md#gráficos) · [Cards](#graphics-cards) · [FSR](#fsr-providers) · [Sharpening](#sharpening) · [Displays](#displays) · [Linux](#linux)
 
-VIctory Suspect 2.3.0 needs 64-bit Windows 10 or 11, a CPU with AVX2 (x86-64-v3), an NVIDIA GTX 16, RTX 20 or newer, and about 10 GB free for the cache.
+VIctory Suspect 2.4.0 needs 64-bit Windows 10 or 11, a CPU with AVX2 (x86-64-v3), an NVIDIA GTX 16, RTX 20 or newer, and about 10 GB free for the cache.
 
 ## Graphics cards
 
@@ -14,13 +14,13 @@ VIctory Suspect 2.3.0 needs 64-bit Windows 10 or 11, a CPU with AVX2 (x86-64-v3)
 | --- | --- | --- | --- | --- |
 | **RTX 50** | DLSS | Yes | NVIDIA | NVIDIA's model comes with the engine |
 | **RTX 40** | DLSS | Yes | NVIDIA | Needs the openNR build, not included |
-| **RTX 20 and 30** | DLSS | Yes | FSR | Needs the openNR build, not included |
+| **RTX 20 and 30** | DLSS | Yes | The engine's own (MVFG) | Needs the openNR build, not included |
 | **GTX 16** | FSR | No | No documented mode | No |
 
 - NVIDIA's files for DLSS, Ray Reconstruction, Frame Generation, Reflex and Streamline come with the engine since 2.2.1. [What DLSS 5 needs](INSTALLATION.md#dlss-and-dlss-5).
 - We test on an RTX 3070 with 8 GB. We have no RTX 50, so we have not seen DLSS 5 run there. Multi Frame Generation at 3× or more is also untested by us.
 - openNR needs the NVIDIA driver 610.88 or newer.
-- **Beer RR** is available on RTX cards. On 8 and 10 GB cards it stays off.
+- **Beer RR** is available on RTX cards. It sets aside up to 384 MB when card memory is short. On 6 GB cards it stays off by itself: one player runs it on an RTX 3060 with 6 GB after adding a variable by hand.
 - XeSS is Intel's. Use **F10** to see which upscalers you can choose.
 
 ## Check what is active
@@ -49,7 +49,7 @@ Software tests cover resolutions and HUD positions up to 64:9. Physical displays
 
 ## Linux
 
-The [Linux launcher](../launcher/linux/README.md) runs the same Windows engine through Proton and needs the same NVIDIA GPU as on Windows. Linux support is experimental: releases are tested on Windows only, and nobody had played 2.3.0 on Linux when it was published. The Linux launcher has no NVIDIA driver profile. Its guide lists [its limits and what is untested under Proton](../launcher/linux/README.md#limitations).
+The [Linux launcher](../launcher/linux/README.md) runs the same Windows engine through Proton and needs the same NVIDIA GPU as on Windows. Linux support is experimental: releases are tested on Windows only, and nobody had played 2.4.0 on Linux when it was published. The Linux launcher has no NVIDIA driver profile. Its guide lists [its limits and what is untested under Proton](../launcher/linux/README.md#limitations).
 
 ---
 

@@ -4,7 +4,26 @@
 
 # VIctory Suspect changelog
 
-[v2.3.0](#v230) · [v2.2.1](#v221) · [v2.2.0](#v220) · [v2.1.0](#v210) · [v2.0.1](#v201) · [v2.0.0](#v200) · [v1.2.0](#v120) / [v1.1.0](#v110) · [v1.0.1](#v101) · [v1.0.0](#v100) · [Development history](#development-history)
+[v2.4.0](#v240) · [v2.3.0](#v230) · [v2.2.1](#v221) · [v2.2.0](#v220) · [v2.1.0](#v210) · [v2.0.1](#v201) · [v2.0.0](#v200) · [v1.2.0](#v120) / [v1.1.0](#v110) · [v1.0.1](#v101) · [v1.0.0](#v100) · [Development history](#development-history)
+
+## v2.4.0
+
+Measured on a PC with a Ryzen 5 5600X and an RTX 3070 with 8 GB, at 1080p with DLSS Balanced and ray tracing on: our test route gave 27.5 FPS with this engine and 25.5 with that of 2.3.0, one run of each, with Beer RR running in this one. In nine still views the picture is right.
+
+- **Frame rate on processors of 6 cores and 12 threads** — The picture is now recorded with six threads, not five. With this one change on the 2.3.0 engine, the frame rate on the PC above went from 24.9 to 27.3 FPS and the slowest frame in a hundred from 66 to 55 ms, with the same picture in ten still views. Processors with fewer than 12 threads and those with P and E cores stay as they were. `SUSPECT_SUBRENDER_WORKERS=5` goes back.
+- **Beer RR on 8 and 10 GB cards** — It stayed off, because the game's textures share memory there and Beer RR refuses those. The ones it needs now have memory of their own, up to 384 MB. `SUSPECT_RR_RAW_SHARED_POOL=0` goes back.
+- **Beer RR on 12 and 16 GB cards** — It could stop working when memory ran short and the textures began to share. It now keeps its own.
+- **Presets** — PS5 Pro, High-End PC and, from 10 GB, Best picture have Beer RR on. On 8 and 10 GB cards you can now see it without having turned it on. Turn it off in **F10 → NVIDIA and upscaling**.
+- **6 GB cards** — Beer RR stays off by itself.
+- **Frame generation** — Where Auto used AMD FSR (RTX 20 and 30, or GPU scheduling off), it now uses MVFG, the engine's own, with 2x to 6x. A saved 3x or more now takes effect, except with VSync at 60 Hz or below. With MVFG, the generated pictures still trail beside the car when you drive fast. `SUSPECT_FRAME_GENERATOR=fsr` goes back.
+- **Waits in missions** — Without a frame-rate limit, the game's scripts were told that it runs at 1,000 FPS. They are told 60 now. `SUSPECT_SCRIPT_RATE=0` goes back.
+- **Crashes, picture and controls** — More fixes, listed in the release notes.
+
+Everything of [v2.3.0](#v230) is in this version.
+
+Update the launcher, then use **Library → Versions** to install the **v2.4.0** engine and check that it says **In use**. Keep your AppData folder and saves.
+
+[What is new and what is not confirmed](docs/v2.4.0/release/notes.md) · [Español](docs/v2.4.0/release/notas.md)
 
 ## v2.3.0
 

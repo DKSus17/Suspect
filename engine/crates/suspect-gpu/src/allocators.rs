@@ -397,6 +397,9 @@ fn take(
             let Some(host) = crate::host::host() else {
                 return Err(windows::core::Error::empty());
             };
+            // Asked here first: it logs, and an ending thread that gives its
+            // allocators back ([`Taken`]'s drop) may log no more.
+            allocator_recycle_on();
             crate::made::at(if kind == COPY { "copy command allocator" } else { "command allocator" }, 0);
             // SAFETY: plain object creation.
             let allocator: ID3D12CommandAllocator = unsafe { host.device.CreateCommandAllocator(KINDS[kind]) }?;

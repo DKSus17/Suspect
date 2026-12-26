@@ -2,7 +2,7 @@
 
 [Inicio](../LEEME.md)  ·  [Guías en inglés](README.md)  ·  [Descargas](https://github.com/DKSus17/Suspect/releases)
 
-# Guía de VIctory Suspect 2.3.0
+# Guía de VIctory Suspect 2.4.0
 
 [Descarga](#descarga) · [Instalación](#instalación) · [Actualizar](#actualizar) · [Gráficos](#gráficos) · [Controles](#menús-y-controles) · [Discord](#privacidad-en-discord) · [Preguntas](#preguntas-frecuentes) · [Problemas](#si-tienes-problemas) · [English](INSTALLATION.md)
 
@@ -10,11 +10,11 @@
 
 Necesitas Windows 10 u 11 de 64 bits, una NVIDIA GTX 16, RTX 20 o posterior, unos 10 GB libres para la caché y tu propia copia del juego, versión 1.0.2.1. No se incluye ningún archivo del juego.
 
-| Archivo de la [v2.3.0](https://github.com/DKSus17/Suspect/releases/tag/v2.3.0) | Para qué sirve |
+| Archivo de la [v2.4.0](https://github.com/DKSus17/Suspect/releases/tag/v2.4.0) | Para qué sirve |
 | --- | --- |
-| [VIctory-Suspect-Launcher.exe](https://github.com/DKSus17/Suspect/releases/download/v2.3.0/VIctory-Suspect-Launcher.exe) | Empieza por aquí. El launcher descarga el motor por ti. |
-| [VIctory-Suspect-Engine-2.3.0.zip](https://github.com/DKSus17/Suspect/releases/download/v2.3.0/VIctory-Suspect-Engine-2.3.0.zip) | Solo si quieres instalar el motor a mano. Pesa unos 371 MB (389 millones de bytes). No lo extraigas. |
-| [SHA256SUMS.txt](https://github.com/DKSus17/Suspect/releases/download/v2.3.0/SHA256SUMS.txt) | Para comprobar que una descarga es el archivo publicado. |
+| [VIctory-Suspect-Launcher.exe](https://github.com/DKSus17/Suspect/releases/download/v2.4.0/VIctory-Suspect-Launcher.exe) | Empieza por aquí. El launcher descarga el motor por ti. |
+| [VIctory-Suspect-Engine-2.4.0.zip](https://github.com/DKSus17/Suspect/releases/download/v2.4.0/VIctory-Suspect-Engine-2.4.0.zip) | Solo si quieres instalar el motor a mano. Pesa unos 371 MB (389 millones de bytes). No lo extraigas. |
+| [SHA256SUMS.txt](https://github.com/DKSus17/Suspect/releases/download/v2.4.0/SHA256SUMS.txt) | Para comprobar que una descarga es el archivo publicado. |
 
 > [!IMPORTANT]
 > Los ejecutables no están firmados, así que Windows puede mostrar un aviso. Para comprobar una descarga, ejecuta esto en PowerShell desde su carpeta y compara el resultado entero con la línea del mismo archivo en la lista. Si no coinciden, no lo abras.
@@ -26,7 +26,7 @@ Get-FileHash -Algorithm SHA256 -LiteralPath .\VIctory-Suspect-Launcher.exe
 ## Instalación
 
 1. Abre `VIctory-Suspect-Launcher.exe`. En **Ajustes → Carpeta del juego**, elige la carpeta que contiene `game_scarlett_master.exe`.
-2. En **Biblioteca → Versiones**, pulsa **Descargar motor**. Para instalarlo a mano, pulsa **Añadir ZIP local** y elige `VIctory-Suspect-Engine-2.3.0.zip` sin extraerlo. Comprueba que la 2.3.0 pone **En uso**.
+2. En **Biblioteca → Versiones**, pulsa **Descargar motor**. Para instalarlo a mano, pulsa **Añadir ZIP local** y elige `VIctory-Suspect-Engine-2.4.0.zip` sin extraerlo. Comprueba que la 2.4.0 pone **En uso**.
 3. En **Gráficos → Ajustes avanzados**, aplica el **Punto de partida** de tu tarjeta.
 4. Recomendado: en **Herramientas → Windows y PC → Perfil del driver**, pulsa **Configurar el perfil**. Sin él, el juego puede cerrarse solo. Cambia un único valor del driver, solo para `victory-suspect.exe`, y Windows pide permiso de administrador.
 5. Pulsa **Jugar**. El primer arranque prepara los shaders y puede tardar 30 minutos o más. No lo cierres: el juego se abre solo cuando están listos.
@@ -37,9 +37,9 @@ En el juego, pulsa **F10** para ver qué ajustes están funcionando de verdad.
 
 Antes de nada, haz una copia en **Biblioteca → Partidas → Hacer una copia**.
 
-**Desde la 1.2.0 o una posterior.** Actualiza primero el launcher. Tras el reinicio, abre **Biblioteca → Versiones**, instala el motor y comprueba que la **v2.3.0** pone **En uso**. Actualiza los dos.
+**Desde la 1.2.0 o una posterior.** Actualiza primero el launcher. Tras el reinicio, abre **Biblioteca → Versiones**, instala el motor y comprueba que la **v2.4.0** pone **En uso**. Actualiza los dos.
 
-**Desde una anterior.** Cierra el launcher, sustituye `VIctory-Suspect-Launcher.exe` por el [nuevo](https://github.com/DKSus17/Suspect/releases/download/v2.3.0/VIctory-Suspect-Launcher.exe) e instala el motor en **Biblioteca → Versiones**.
+**Desde una anterior.** Cierra el launcher, sustituye `VIctory-Suspect-Launcher.exe` por el [nuevo](https://github.com/DKSus17/Suspect/releases/download/v2.4.0/VIctory-Suspect-Launcher.exe) e instala el motor en **Biblioteca → Versiones**.
 
 - Conserva tu carpeta de AppData. Tiene tus partidas, tus ajustes y tus shaders.
 - Si vienes de la 1.x, revisa tus teclas en F10. El launcher puede [recuperar las que tenías](#cómo-recupero-mis-teclas-de-la-1x).
@@ -53,7 +53,7 @@ Antes de nada, haz una copia en **Biblioteca → Partidas → Hacer una copia**.
 | --- | --- | --- | --- | --- |
 | **RTX 50** | DLSS | Sí | NVIDIA | El modelo de NVIDIA viene con el motor |
 | **RTX 40** | DLSS | Sí | NVIDIA | Necesita la compilación openNR, no incluida |
-| **RTX 20 y 30** | DLSS | Sí | FSR | Necesita la compilación openNR, no incluida |
+| **RTX 20 y 30** | DLSS | Sí | El propio del motor (MVFG) | Necesita la compilación openNR, no incluida |
 | **GTX 16** | FSR | No | Sin modo documentado | No |
 
 Lo probamos en una RTX 3070 de 8 GB. No tenemos ninguna RTX 50, así que no hemos visto DLSS 5 funcionar ahí.
@@ -176,7 +176,7 @@ Cierra los menús y pulsa **F7** una vez. SUSPECT tiene su propia primera person
 
 ### ¿Por qué se ven luces quemadas o de varios colores con DLSS 5?
 
-Prueba primero **Estándar** en la opción nueva **Estilo de Neural Rendering**. Si no basta, desactiva solo **F10 → NVIDIA y escalado → DLSS 5 Neural Rendering (exp.)**, reinicia y mira las mismas luces. En la 2.0.1, [un jugador con una RTX 5070](https://github.com/DKSus17/Suspect/issues/25) recuperó así los colores normales, con Beer RR activo. No sabemos si la 2.3.0 lo arregla: cuéntanoslo, por favor.
+Prueba primero **Estándar** en la opción nueva **Estilo de Neural Rendering**. Si no basta, desactiva solo **F10 → NVIDIA y escalado → DLSS 5 Neural Rendering (exp.)**, reinicia y mira las mismas luces. En la 2.0.1, [un jugador con una RTX 5070](https://github.com/DKSus17/Suspect/issues/25) recuperó así los colores normales, con Beer RR activo. No sabemos si la 2.4.0 lo arregla: cuéntanoslo, por favor.
 
 ### ¿Ayuda desactivar la generación de fotogramas si hay parpadeos?
 

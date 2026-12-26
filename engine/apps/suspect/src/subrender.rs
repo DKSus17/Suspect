@@ -4536,11 +4536,13 @@ mod worker_cap_tests {
 
     #[test]
     fn direct_start_scales_with_logical_processors_and_respects_cap() {
-        assert_eq!(worker_count(None, None, 8, Some(12)), 5);
+        assert_eq!(worker_count(None, None, 8, Some(8)), 5);
+        assert_eq!(worker_count(None, None, 8, Some(12)), 6);
         assert_eq!(worker_count(None, None, 8, Some(13)), 6);
         assert_eq!(worker_count(None, None, 8, Some(16)), 8);
         assert_eq!(worker_count(None, None, 6, Some(16)), 6);
-        assert_eq!(worker_count(None, Some(7), 8, Some(12)), 5);
+        assert_eq!(worker_count(None, Some(7), 8, Some(12)), 6);
+        assert_eq!(worker_count(None, Some(5), 8, Some(12)), 5);
         assert_eq!(worker_count(None, Some(3), 8, Some(12)), 3);
         assert_eq!(worker_count(None, None, 8, None), 8);
     }

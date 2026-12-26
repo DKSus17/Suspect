@@ -30,6 +30,202 @@ use crate::host::transition;
 
 const SOURCE: &str = include_str!("mvfg.hlsl");
 
+/// The shader for `pass`; in tests of the file `SUSPECT_TEST_MVFG_HLSL` names, to compare two of them.
+fn source(pass: usize) -> String {
+    #[cfg(test)]
+    if let Ok(file) = std::env::var("SUSPECT_TEST_MVFG_HLSL") {
+        let text = std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{file}: {e}"));
+        return format!("#define PASS {pass}\n{text}");
+    }
+    // For finding faults: the file `SUSPECT_MVFG_HLSL` names in its place, to see a change in the game without a new
+    // build. A file that cannot be read is said and the shader built in is used.
+    if let Some(file) = std::env::var_os("SUSPECT_MVFG_HLSL").filter(|v| !v.is_empty()) {
+        match std::fs::read_to_string(&file) {
+            Ok(text) => {
+                static SAID: std::sync::Once = std::sync::Once::new();
+                SAID.call_once(|| tracing::warn!(file = %file.to_string_lossy(), "MVFG frame generation: its shader is read from SUSPECT_MVFG_HLSL"));
+                return format!("#define PASS {pass}\n{text}");
+            }
+            Err(why) => tracing::warn!(file = %file.to_string_lossy(), "MVFG frame generation: SUSPECT_MVFG_HLSL cannot be read ({why}), the shader built in is used"),
+        }
+    }
+    format!("#define PASS {pass}\n{SOURCE}")
+}
+
+/// For finding faults: `SUSPECT_MVFG_DUMP=<folder>` writes what generations are given and make, to make the same frames
+/// again outside the game (the test `dumps_from_the_game_are_made`). When `<folder>\pide.txt` is there it is taken away,
+/// and each of the next generations (as many as the number in it, 8 with none, 24 at most) is written to
+/// `<folder>\<burst>-<n>.mvfg`: lines of text that say what follows, up to a line `end`, then each texture as it was
+/// read back, row after row without padding. `<folder>\<burst>.hecho` is written with the last one. Without the
+/// variable nothing is done.
+mod dump {
+    use std::io::Write;
+    use std::path::PathBuf;
+    use std::sync::{Mutex, OnceLock};
+
+    use windows::Win32::Graphics::Direct3D12::*;
+    use windows::Win32::Graphics::Dxgi::Common::*;
+
+    use crate::host::transition;
+
+    /// Generations between the copy of a read-back and its reading: its list has run long before.
+    const LATER: u32 = 12;
+
+    struct Piece {
+        name: &'static str,
+        buffer: ID3D12Resource,
+        placed: D3D12_PLACED_SUBRESOURCE_FOOTPRINT,
+        format: i32,
+    }
+
+    struct Shot {
+        file: PathBuf,
+        done: Option<PathBuf>,
+        said: String,
+        pieces: Vec<Piece>,
+        due: u32,
+    }
+
+    // SAFETY: D3D12 objects are free-threaded.
+    unsafe impl Send for Shot {}
+
+    struct State {
+        left: u32,
+        burst: u32,
+        n: u32,
+        calls: u32,
+        waiting: Vec<Shot>,
+    }
+
+    fn folder() -> Option<&'static PathBuf> {
+        static FOLDER: OnceLock<Option<PathBuf>> = OnceLock::new();
+        FOLDER
+            .get_or_init(|| {
+                let folder = std::env::var_os("SUSPECT_MVFG_DUMP").filter(|v| !v.is_empty()).map(PathBuf::from)?;
+                tracing::warn!(folder = %folder.display(), "MVFG frame generation: SUSPECT_MVFG_DUMP is set, generations are written when pide.txt is there");
+                Some(folder)
+            })
+            .as_ref()
+    }
+
+    /// The bytes of one texel as a read-back gives them, by the format of its footprint; None: one not known here.
+    pub(super) fn texel_bytes(format: DXGI_FORMAT) -> Option<usize> {
+        Some(match format {
+            DXGI_FORMAT_R16G16B16A16_TYPELESS | DXGI_FORMAT_R16G16B16A16_FLOAT | DXGI_FORMAT_R16G16B16A16_UNORM => 8,
+            DXGI_FORMAT_R32G32_TYPELESS | DXGI_FORMAT_R32G32_FLOAT => 8,
+            DXGI_FORMAT_R10G10B10A2_TYPELESS | DXGI_FORMAT_R10G10B10A2_UNORM => 4,
+            DXGI_FORMAT_R8G8B8A8_TYPELESS | DXGI_FORMAT_R8G8B8A8_UNORM | DXGI_FORMAT_R8G8B8A8_UNORM_SRGB => 4,
+            DXGI_FORMAT_B8G8R8A8_TYPELESS | DXGI_FORMAT_B8G8R8A8_UNORM | DXGI_FORMAT_B8G8R8A8_UNORM_SRGB | DXGI_FORMAT_B8G8R8X8_UNORM => 4,
+            DXGI_FORMAT_R16G16_TYPELESS | DXGI_FORMAT_R16G16_FLOAT | DXGI_FORMAT_R16G16_UNORM | DXGI_FORMAT_R16G16_SNORM => 4,
+            DXGI_FORMAT_R32_TYPELESS | DXGI_FORMAT_D32_FLOAT | DXGI_FORMAT_R32_FLOAT => 4,
+            DXGI_FORMAT_R24G8_TYPELESS | DXGI_FORMAT_D24_UNORM_S8_UINT | DXGI_FORMAT_R24_UNORM_X8_TYPELESS => 4,
+            DXGI_FORMAT_R16_TYPELESS | DXGI_FORMAT_R16_FLOAT | DXGI_FORMAT_D16_UNORM | DXGI_FORMAT_R16_UNORM => 2,
+            _ => return None,
+        })
+    }
+
+    /// Called once in each generation, with its textures and the state each is in (and is left in).
+    pub(super) fn record(
+        device: &ID3D12Device,
+        list: &ID3D12GraphicsCommandList,
+        said: impl FnOnce() -> String,
+        textures: &[(&'static str, &ID3D12Resource, D3D12_RESOURCE_STATES)],
+    ) {
+        let Some(folder) = folder() else { return };
+        static STATE: Mutex<State> = Mutex::new(State { left: 0, burst: 0, n: 0, calls: 0, waiting: Vec::new() });
+        let mut s = STATE.lock().unwrap_or_else(|e| e.into_inner());
+        s.calls = s.calls.wrapping_add(1);
+        for shot in &mut s.waiting {
+            shot.due = shot.due.saturating_sub(1);
+        }
+        while s.waiting.first().is_some_and(|shot| shot.due == 0) {
+            let shot = s.waiting.remove(0);
+            std::thread::spawn(move || write(shot));
+        }
+        if s.left == 0 && s.calls % 4 == 0 {
+            let ask = folder.join("pide.txt");
+            if let Ok(text) = std::fs::read_to_string(&ask) {
+                let _ = std::fs::remove_file(&ask);
+                s.left = text.trim().parse().unwrap_or(8).clamp(1, 24);
+                s.burst += 1;
+                s.n = 0;
+            }
+        }
+        if s.left == 0 {
+            return;
+        }
+        s.left -= 1;
+        s.n += 1;
+        let mut pieces = Vec::with_capacity(textures.len());
+        for &(name, texture, state) in textures {
+            // SAFETY: an open list and a live texture in `state`, left in it.
+            unsafe {
+                let desc = texture.GetDesc();
+                if desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || desc.SampleDesc.Count != 1 {
+                    continue;
+                }
+                list.ResourceBarrier(&[transition(texture, state, D3D12_RESOURCE_STATE_COPY_SOURCE)]);
+                let got = crate::capture::read_back(device, list, texture);
+                list.ResourceBarrier(&[transition(texture, D3D12_RESOURCE_STATE_COPY_SOURCE, state)]);
+                if let Some((buffer, placed)) = got {
+                    pieces.push(Piece { name, buffer, placed, format: desc.Format.0 });
+                }
+            }
+        }
+        let shot = Shot {
+            file: folder.join(format!("{}-{}.mvfg", s.burst, s.n)),
+            done: (s.left == 0).then(|| folder.join(format!("{}.hecho", s.burst))),
+            said: said(),
+            pieces,
+            due: LATER,
+        };
+        s.waiting.push(shot);
+    }
+
+    fn write(shot: Shot) {
+        let made = (|| -> std::io::Result<()> {
+            let mut said = shot.said.clone();
+            let mut data = Vec::new();
+            for piece in &shot.pieces {
+                let print = piece.placed.Footprint;
+                let Some(each) = texel_bytes(print.Format) else {
+                    said += &format!("unknown {} {} {}\n", piece.name, piece.format, print.Format.0);
+                    continue;
+                };
+                let (width, height, pitch) = (print.Width as usize, print.Height as usize, print.RowPitch as usize);
+                let mut ptr = std::ptr::null_mut();
+                // SAFETY: a read-back buffer of ours whose list has run; the rows are inside its footprint.
+                unsafe {
+                    if piece.buffer.Map(0, None, Some(&mut ptr)).is_err() || ptr.is_null() {
+                        said += &format!("unread {}\n", piece.name);
+                        continue;
+                    }
+                    said += &format!("piece {} {} {} {width} {height} {each} {}\n", piece.name, piece.format, print.Format.0, data.len());
+                    for row in 0..height {
+                        let from = ptr.cast::<u8>().add(piece.placed.Offset as usize + row * pitch);
+                        data.extend_from_slice(std::slice::from_raw_parts(from, width * each));
+                    }
+                    piece.buffer.Unmap(0, None);
+                }
+            }
+            said += "end\n";
+            let part = shot.file.with_extension("tmp");
+            let mut file = std::fs::File::create(&part)?;
+            file.write_all(said.as_bytes())?;
+            file.write_all(&data)?;
+            drop(file);
+            std::fs::rename(&part, &shot.file)?;
+            if let Some(done) = &shot.done {
+                std::fs::write(done, b"")?;
+            }
+            Ok(())
+        })();
+        if let Err(why) = made {
+            tracing::warn!(file = %shot.file.display(), "MVFG frame generation: a generation was not written ({why})");
+        }
+    }
+}
+
 /// The most frames generated to one of the title's.
 pub(crate) const MOST: u32 = 5;
 
@@ -220,8 +416,7 @@ impl Shared {
         let started = std::time::Instant::now();
         let mut pipelines = Vec::with_capacity(PASSES);
         for pass in 0..PASSES {
-            let source = format!("#define PASS {pass}\n{SOURCE}");
-            let code = crate::host::compile(&source, windows::core::s!("main"), windows::core::s!("cs_5_1"))
+            let code = crate::host::compile(&source(pass), windows::core::s!("main"), windows::core::s!("cs_5_1"))
                 .map_err(|e| format!("its pass {pass} did not compile ({e})"))?;
             // SAFETY: the description points at the live code and root signature through the call.
             let pso = unsafe {
@@ -621,6 +816,27 @@ impl Context {
                 }
                 dispatch(RESOLVE, table, &c, f.size);
             }
+            let input = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+            dump::record(
+                device,
+                list,
+                || {
+                    format!(
+                        "mvfg 1\nsize {} {}\nformat {}\nrender {} {}\nrender_a {} {}\nvscale {} {}\nvscale_a {} {}\nplanes {} {}\nflags {}\nshow_b {}\nbare {}\nreset {}\ncount {count}\n",
+                        f.size[0], f.size[1], f.format.0, base.rsz[0], base.rsz[1], base.rsz_a[0], base.rsz_a[1], base.vscale[0], base.vscale[1],
+                        base.vscale_a[0], base.vscale_a[1], base.near, base.far, base.flags, u8::from(show_b), u8::from(f.bare), u8::from(f.reset)
+                    )
+                },
+                &[
+                    ("picture_a", &history.picture, HISTORY_REST),
+                    ("picture_b", f.picture, input),
+                    ("depth_a", &depth_a, HISTORY_REST),
+                    ("depth_b", f.depth, input),
+                    ("vectors_a", &vectors_a, HISTORY_REST),
+                    ("vectors_b", f.vectors, input),
+                    ("made", &f.outputs[0], D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
+                ],
+            );
             // This frame becomes the frame before.
             let copy = |from: &ID3D12Resource, to: &ID3D12Resource| {
                 list.ResourceBarrier(&[
@@ -771,11 +987,145 @@ mod tests {
     #[test]
     fn all_passes_compile() {
         for pass in 0..PASSES {
-            let source = format!("#define PASS {pass}\n{SOURCE}");
-            let code = crate::host::compile(&source, windows::core::s!("main"), windows::core::s!("cs_5_1"))
+            let code = crate::host::compile(&source(pass), windows::core::s!("main"), windows::core::s!("cs_5_1"))
                 .unwrap_or_else(|e| panic!("mvfg pass {pass} failed to compile: {e}"));
             assert!(!code.is_empty(), "mvfg pass {pass} compiled to empty bytecode");
         }
+    }
+
+    type Texel<'a> = &'a dyn Fn(i32, i32) -> [u8; 4];
+
+    fn half(v: f32) -> u16 {
+        let b = v.to_bits();
+        let (sign, exponent) = ((b >> 16) as u16 & 0x8000, (b >> 23 & 255) as i32 - 112);
+        if exponent <= 0 { sign } else { sign | ((exponent.min(30) as u16) << 10) | ((b >> 13) as u16 & 0x3FF) }
+    }
+
+    /// The frame made on the card half way between the last two of `frames`, each the title's picture and the same
+    /// without its interface, if that is given. All of it is at one depth, and `vector` px away in the frame before.
+    /// None: there is no card.
+    fn made(size: [u32; 2], vector: [f32; 2], frames: &[(Texel, Option<Texel>)]) -> Option<Vec<[u8; 4]>> {
+        made_behind(size, vector, &|_, _| false, frames)
+    }
+
+    /// The same with something nearer in front, where `still` says so, that keeps its place (the car that is driven).
+    fn made_behind(size: [u32; 2], vector: [f32; 2], still: &dyn Fn(i32, i32) -> bool, frames: &[(Texel, Option<Texel>)]) -> Option<Vec<[u8; 4]>> {
+        let [x, y] = vector.map(|v| half(v).to_le_bytes());
+        let depth = |a, b| if still(a, b) { 0.0125f32 } else { 0.01 }.to_le_bytes();
+        let vectors = |a, b| if still(a, b) { [0; 4] } else { [x[0], x[1], y[0], y[1]] };
+        made_from(size, size, frames, &[(&depth, &vectors)])
+    }
+
+    /// The same of any scene: `grids` has each frame's depth and vectors at the size of `render`, or one for all.
+    fn made_from(size: [u32; 2], render: [u32; 2], frames: &[(Texel, Option<Texel>)], grids: &[(Texel, Texel)]) -> Option<Vec<[u8; 4]>> {
+        let Some(host) = crate::host::host() else {
+            eprintln!("skip: no D3D12 device");
+            return None;
+        };
+        if let Err(why) = shared(&host.device) {
+            panic!("the passes: {why}");
+        }
+        let [w, h] = size.map(|v| v as usize);
+        let footprint = |texture: &ID3D12Resource| {
+            let mut footprint = D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default();
+            let mut total = 0u64;
+            // SAFETY: a live texture and room for the answers.
+            unsafe {
+                host.device.GetCopyableFootprints(&texture.GetDesc(), 0, 1, 0, Some(&mut footprint), None, None, Some(&mut total));
+            }
+            (footprint, total)
+        };
+        let list = host.new_list().expect("a list");
+        list.mark_work();
+        let sized = |size: [u32; 2], format: DXGI_FORMAT, texel: Texel| {
+            let [w, h] = size.map(|v| v as usize);
+            let texture = make_resource(&texture_desc(size, format, D3D12_RESOURCE_FLAG_NONE), D3D12_RESOURCE_STATE_COPY_DEST, "a test's").unwrap();
+            let (placed, total) = footprint(&texture);
+            let (upload, ptr) = list.upload(host, total).expect("upload buffer");
+            for y in 0..h {
+                for x in 0..w {
+                    let at = placed.Offset as usize + y * placed.Footprint.RowPitch as usize + x * 4;
+                    // SAFETY: inside the upload buffer of `total` bytes.
+                    unsafe { ptr.add(at).cast::<[u8; 4]>().write_unaligned(texel(x as i32, y as i32)) };
+                }
+            }
+            let dst = D3D12_TEXTURE_COPY_LOCATION {
+                // SAFETY: a borrow of a live texture for the call.
+                pResource: unsafe { std::mem::transmute_copy(&texture) },
+                Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+            };
+            let src = D3D12_TEXTURE_COPY_LOCATION {
+                // SAFETY: as above.
+                pResource: unsafe { std::mem::transmute_copy(&upload) },
+                Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
+                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { PlacedFootprint: placed },
+            };
+            // SAFETY: an open list and live resources, held until it has run.
+            unsafe {
+                list.list.CopyTextureRegion(&dst, 0, 0, 0, &src, None);
+                list.list.ResourceBarrier(&[transition(&texture, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)]);
+            }
+            list.hold(Box::new(texture.clone()));
+            texture
+        };
+        let filled = |format: DXGI_FORMAT, texel: Texel| sized(size, format, texel);
+        let context = Context::make(size, DXGI_FORMAT_R8G8B8A8_UNORM, render).expect("a context");
+        let grids: Vec<_> = grids.iter().map(|(d, v)| (sized(render, DXGI_FORMAT_R32_FLOAT, *d), sized(render, DXGI_FORMAT_R16G16_FLOAT, *v))).collect();
+        let output = make_resource(
+            &texture_desc(size, DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS),
+            D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+            "a test's",
+        )
+        .unwrap();
+        let outputs = [output.clone()];
+        for (n, (shown, without)) in frames.iter().enumerate() {
+            let (depth, vectors) = &grids[n.min(grids.len() - 1)];
+            let shown = filled(DXGI_FORMAT_R8G8B8A8_UNORM, shown);
+            let without = without.map(|without| filled(DXGI_FORMAT_R8G8B8A8_UNORM, without));
+            let frame = Frame {
+                depth,
+                vectors,
+                picture: without.as_ref().unwrap_or(&shown),
+                outputs: &outputs,
+                size,
+                format: DXGI_FORMAT_R8G8B8A8_UNORM,
+                render,
+                vectors_scale: [1.0, 1.0],
+                planes: [0.1, 1000.0],
+                depth_inverted: true,
+                reset: false,
+                bare: without.is_some(),
+            };
+            context.generate(&list.list, &frame).expect("generated");
+            if let Some(without) = &without {
+                interface(&list.list, &shown, without, &outputs, size, DXGI_FORMAT_R8G8B8A8_UNORM).expect("the interface");
+            }
+        }
+        // SAFETY: as above.
+        unsafe { list.list.ResourceBarrier(&[transition(&output, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE)]) };
+        let (buffer, placed) = crate::capture::read_back(&host.device, &list.list, &output).expect("read back");
+        list.close();
+        host.execute(&[&list]);
+        // SAFETY: a live device.
+        unsafe { host.device.GetDeviceRemovedReason() }.expect("device removed");
+        drop((context, outputs, grids));
+        let mut ptr = std::ptr::null_mut();
+        // SAFETY: a live readback buffer of this test's, whose list has run.
+        unsafe { buffer.Map(0, None, Some(&mut ptr)) }.expect("map");
+        let texels = (0..w * h).map(|n| {
+            let at = placed.Offset as usize + n / w * placed.Footprint.RowPitch as usize + n % w * 4;
+            // SAFETY: inside the mapped buffer.
+            unsafe { ptr.cast::<u8>().add(at).cast::<[u8; 4]>().read_unaligned() }
+        });
+        Some(texels.collect())
+    }
+
+    /// The pixels of `made`, but for `edge` px around, that are more than `off` from `truth`.
+    fn wrong(made: &[[u8; 4]], size: [u32; 2], edge: i32, off: u8, truth: Texel) -> usize {
+        let [w, h] = size.map(|v| v as i32);
+        let inside = (edge..h - edge).flat_map(|y| (edge..w - edge).map(move |x| (x, y)));
+        inside.filter(|&(x, y)| (0..3).any(|c| made[(y * w + x) as usize][c].abs_diff(truth(x, y)[c]) > off)).count()
     }
 
     /// On the card: the ground goes 8 px to the right a frame under a label that is part of the picture and has moved
@@ -783,16 +1133,7 @@ mod tests {
     /// ground; given the one without it, the frame between has the ground half way and the label of the frame it leads up to.
     #[test]
     fn a_label_drawn_into_the_picture_is_not_moved_with_the_ground() {
-        const W: usize = 256;
-        const H: usize = 128;
-        let Some(host) = crate::host::host() else {
-            eprintln!("skip: no D3D12 device");
-            return;
-        };
-        if let Err(why) = shared(&host.device) {
-            panic!("the passes: {why}");
-        }
-        let size = [W as u32, H as u32];
+        let size = [256, 128];
         // Broad stripes of the ground's own colours, whose place 4 px on is told from their place now.
         let ground = |x: i32, y: i32| -> [u8; 4] {
             let wave = |v: i32, period: i32| ((v.rem_euclid(period) * 2 - period).abs() * 160 / period) as u8;
@@ -805,6 +1146,440 @@ mod tests {
                 _ => ground(x - moved, y),
             }
         };
+        let (a, b, a_bare, b_bare) = (picture(0, Some(100)), picture(8, Some(116)), picture(0, None), picture(8, None));
+        let Some(shown) = made(size, [-8.0, 0.0], &[(&a, None), (&b, None)]) else { return };
+        let bare = made(size, [-8.0, 0.0], &[(&a, Some(&a_bare)), (&b, Some(&b_bare))]).unwrap();
+        // The ground half way, the label where the frame led up to has it. The edges of the frame are left out: there
+        // one of the two frames does not have the ground.
+        let truth = picture(4, Some(116));
+        let [with, without] = [&shown, &bare].map(|made| wrong(made, size, 16, 12, &truth));
+        println!("pixels wrong: {with} given the picture with the label, {without} given the one without it");
+        assert!(with > 250, "the fault is not shown: {with}");
+        assert!(without < 20, "{without} pixels wrong without the interface in the picture");
+    }
+
+    /// Dark asphalt with a little grain, whose own place is `moved` px further up.
+    fn asphalt(x: i32, y: i32, moved: i32) -> u8 {
+        let mut n = x.wrapping_mul(374_761_393) ^ (y - moved).wrapping_mul(668_265_263);
+        n = (n ^ (n >> 13)).wrapping_mul(1_274_126_177);
+        26 + ((n >> 16) & 7) as u8
+    }
+
+    /// On the card: a road with a painted line comes nearer, more px a frame than the line is wide. Where the line is
+    /// half way, both of the title's frames have asphalt, as dark in one as in the other: no text that stays in place,
+    /// nor a shadow, in the middle of the picture or near its lower edge.
+    #[test]
+    fn a_painted_line_on_dark_asphalt_has_no_specks() {
+        let size = [256, 480];
+        for (step, wide, at) in [(12, 7, 210), (16, 10, 210), (24, 8, 210), (40, 12, 210), (24, 8, 320), (40, 12, 330), (60, 12, 330)] {
+            let road = |moved: i32| {
+                move |x: i32, y: i32| {
+                    let along = y - moved - x / 8;
+                    let light = if (at..at + wide).contains(&along) { 205 } else { asphalt(x, y, moved) };
+                    [light, light, light, 255]
+                }
+            };
+            let Some(made) = made(size, [0.0, -step as f32], &[(&road(0), None), (&road(step), None)]) else { return };
+            let specks = wrong(&made, size, step + 2, 60, &road(step / 2));
+            println!("a line of {wide} px at {at} that moves {step}: {specks} pixels wrong");
+            assert!(specks < 12, "a line of {wide} px at {at} that moves {step}: {specks} pixels wrong");
+        }
+        // In the last rows, which the next frame has past its edge.
+        for (step, wide) in [(24, 8), (40, 12), (60, 12)] {
+            let at = 480 - step / 2 - wide - 2;
+            let road = |moved: i32| {
+                move |_: i32, y: i32| {
+                    let light = if (at..at + wide).contains(&(y - moved)) { 205 } else { asphalt(7, y, moved) };
+                    [light, light, light, 255]
+                }
+            };
+            let Some(made) = made(size, [0.0, -step as f32], &[(&road(0), None), (&road(step), None)]) else { return };
+            let kept = (at + step / 2..at + step / 2 + wide).flat_map(|y| (60..196).map(move |x| (x, y)));
+            let lost = kept.filter(|&(x, y)| made[(y * 256 + x) as usize][0] < 145).count();
+            println!("a line of {wide} px in the last rows that moves {step}: {lost} of {} pixels lost", 136 * wide);
+            assert!(lost < 12, "a line of {wide} px in the last rows that moves {step}: {lost} pixels lost");
+        }
+    }
+
+    /// On the card: white letters with a dark rim (subtitles that are in the picture itself) stay where they are over a
+    /// road that moves, dark and smooth or bright with coarse grain; strokes of 2 to 8 px, at 1080 lines and at 2160.
+    #[test]
+    fn letters_that_stay_in_place_are_kept_over_a_moving_road() {
+        for (size, more) in [([256u32, 160u32], 1), ([256, 2160], 2)] {
+            for (bright, coarse) in [(0, 1), (60, 6)] {
+                for stroke in 2 * more..=8 * more {
+                    let period = stroke + 2 * more + 7 * more;
+                    let letters = |x: i32, y: i32| -> Option<u8> {
+                        if !(60..190).contains(&x) || !(70..90).contains(&y) {
+                            return None;
+                        }
+                        match (x - 60) % period {
+                            v if v < more || (more + stroke..2 * more + stroke).contains(&v) => Some(8),
+                            v if v < more + stroke => Some(240),
+                            _ => None,
+                        }
+                    };
+                    let shown = |moved: i32| {
+                        move |x: i32, y: i32| {
+                            let light = letters(x, y).unwrap_or_else(|| bright + coarse * (asphalt(x, y, moved) - 26) + 26);
+                            [light, light, light, 255]
+                        }
+                    };
+                    let step = 12 * more;
+                    let Some(made) = made(size, [0.0, -step as f32], &[(&shown(0), None), (&shown(step), None)]) else { return };
+                    let of_them = (70..90).flat_map(|y| (60..190).map(move |x| (x, y))).filter(|&(x, y)| letters(x, y).is_some());
+                    let (mut all, mut lost) = (0, 0);
+                    for (x, y) in of_them {
+                        all += 1;
+                        lost += usize::from(made[(y * 256 + x) as usize][0].abs_diff(letters(x, y).unwrap()) > 60);
+                    }
+                    println!("strokes of {stroke} px at {} lines over a road of {bright} more: {lost} of {all} pixels of the letters lost", size[1]);
+                    assert!(lost * 50 < all, "strokes of {stroke} px, {} lines, a road of {bright} more: {lost} of {all} lost", size[1]);
+                }
+            }
+        }
+    }
+
+    /// On the card: white letters without a rim stay where they are over a background of bright and dark that moves.
+    #[test]
+    fn letters_without_a_rim_are_kept_too() {
+        let size = [320, 200];
+        let letters = |x: i32, y: i32| (100..220).contains(&x) && (80..100).contains(&y) && (x - 100) % 16 < 5;
+        let shown = |moved: i32| {
+            move |x: i32, y: i32| {
+                let mut n = ((x - moved).div_euclid(9)).wrapping_mul(374_761_393) ^ y.div_euclid(9).wrapping_mul(668_265_263);
+                n = (n ^ (n >> 13)).wrapping_mul(1_274_126_177);
+                let light = if letters(x, y) { 240 } else { 10 + ((n >> 16) & 127) as u8 };
+                [light, light, light, 255]
+            }
+        };
+        let Some(made) = made(size, [-24.0, 0.0], &[(&shown(0), None), (&shown(24), None)]) else { return };
+        let of_them: Vec<_> = (80..100).flat_map(|y| (100..220).map(move |x| (x, y))).filter(|&(x, y)| letters(x, y)).collect();
+        let lost = of_them.iter().filter(|&&(x, y)| made[(y * 320 + x) as usize][0] < 180).count();
+        println!("letters without a rim: {lost} of {} pixels of the letters lost", of_them.len());
+        assert!(lost * 20 < of_them.len(), "{lost} of {} pixels lost", of_them.len());
+    }
+
+    /// On the card: a shadow that stays in place on the picture (the car's, while driving) over asphalt that moves, with
+    /// the asphalt's vectors everywhere. The shadow's edges stay where they are, whole.
+    #[test]
+    fn a_shadow_that_stays_in_place_keeps_its_edges() {
+        let size = [320, 480];
+        // (deep, and faint as in the evening, where the road moves less than it takes to tell both sides apart)
+        for (step, top, faint, off_by) in [(10, 200, 0, 40), (20, 200, 0, 40), (20, 360, 0, 40), (4, 200, 40, 20), (6, 200, 40, 20)] {
+            let road = |moved: i32| {
+                move |x: i32, y: i32| {
+                    let lit = 80 + 2 * asphalt(x, y, moved);
+                    let shadow = if faint == 0 { lit / 5 * 2 } else { lit - faint };
+                    let light = if (90..230).contains(&x) && (top..top + 50).contains(&y) { shadow } else { lit };
+                    [light, light, light, 255]
+                }
+            };
+            let Some(made) = made(size, [0.0, -step as f32], &[(&road(0), None), (&road(step), None)]) else { return };
+            let off = wrong(&made, size, 60, off_by, &road(step / 2));
+            println!("a shadow at {top} over a road that moves {step}: {off} pixels wrong");
+            assert!(off < 60, "a shadow at {top} over a road that moves {step}: {off} pixels wrong");
+        }
+    }
+
+    /// On the card: the car that is driven, near the lower edge of the picture, over a road that comes nearer fast. What
+    /// of the road comes out from under the car on its way past the edge is in neither of the title's frames.
+    #[test]
+    fn the_road_under_a_fast_car_is_whole() {
+        let size = [720u32, 1080];
+        let car = |x: i32, y: i32| {
+            let (dx, bottom) = ((x - 340).abs(), 1020);
+            (dx < 240 && y > 700 && y < bottom - (dx - 170).max(0) / 2) || ((x - 470).pow(2) + (y - 1022).pow(2) < 196)
+        };
+        for step in [30, 60, 90] {
+            let shown = |moved: i32| {
+                move |x: i32, y: i32| {
+                    if car(x, y) {
+                        return [120, 20, 20, 255];
+                    }
+                    let line = (x as f32 - 560.0 - (y - moved - 900) as f32 * 0.25).abs() < 22.0;
+                    let lit = if line { 190 + asphalt(x, y, moved) / 2 } else { 60 + 10 * (asphalt(x, y, moved) - 26) };
+                    let shadow = (60..520).contains(&x) && (800..1062).contains(&y) && !((400..470).contains(&x) && (1034..1046).contains(&y));
+                    let light = if shadow { lit / 5 } else { lit };
+                    [light, light, light, 255]
+                }
+            };
+            let (a, b, truth) = (shown(0), shown(step), shown(step / 2));
+            let Some(made) = made_behind(size, [0.0, -step as f32], &car, &[(&a, None), (&b, None)]) else { return };
+            // Stretches of 40 px of a row, whose mean the asphalt's grain does not sway: which grain is there, no frame says.
+            let mean = |of: &dyn Fn(i32, i32) -> [u8; 4], x: i32, y: i32, c: usize| (x..x + 40).map(|x| i32::from(of(x, y)[c])).sum::<i32>() / 40;
+            let got = |x: i32, y: i32| made[(y * 720 + x) as usize];
+            let stretches = (900..1080).flat_map(|y| (0..11).map(move |n| (60 + 40 * n, y)));
+            let off = stretches.filter(|&(x, y)| (0..3).any(|c| (mean(&got, x, y, c) - mean(&truth, x, y, c)).abs() > 20)).count();
+            println!("under a car over a road that moves {step}: {off} stretches wrong");
+            if let Ok(to) = std::env::var("SUSPECT_TEST_MVFG_OUT") {
+                std::fs::write(format!("{to}-{step}.rgba"), made.concat()).unwrap();
+            }
+            assert!(off < 3, "under a car over a road that moves {step}: {off} stretches wrong");
+        }
+    }
+
+    /// On the card: a line painted across the road passes under the car at speed. Parts of the ground there are in one frame,
+    /// in the other and in none: it is that of the newer frame whole, with no piece of the line from anywhere else.
+    #[test]
+    fn a_line_across_that_passes_under_the_car_is_not_torn() {
+        let size = [720u32, 1080];
+        let car = |x: i32, y: i32| (100..620).contains(&x) && (700..1025).contains(&y);
+        for (step, line) in [(68, 1000), (72, 1000), (80, 990), (80, 1010), (100, 980), (120, 960)] {
+            let shown = |moved: i32| {
+                move |x: i32, y: i32| {
+                    if car(x, y) {
+                        return [120, 20, 20, 255];
+                    }
+                    let lit = if (line..line + 60).contains(&(y - moved)) { 200 } else { 60 + 10 * (asphalt(x, y, moved) - 26) };
+                    let light = if (60..600).contains(&x) && !((300..400).contains(&x) && (1040..1050).contains(&y)) { lit / 5 } else { lit };
+                    [light, light, light, 255]
+                }
+            };
+            let (a, b) = (shown(0), shown(step));
+            let Some(made) = made_behind(size, [0.0, -step as f32], &car, &[(&a, None), (&b, None)]) else { return };
+            let ground = (1026..1080).flat_map(|y| (180..540).map(move |x| (x, y)));
+            let off = ground.filter(|&(x, y)| made[(y * 720 + x) as usize][0].abs_diff(b(x, y)[0]) > 6).count();
+            println!("a line at {line} over a road that moves {step}: {off} pixels wrong");
+            assert!(off < 20, "a line at {line} over a road that moves {step}: {off} pixels wrong");
+        }
+    }
+
+    /// On the card: what stays on the screen while something of contrast passes behind it. Letters with a rim over a road
+    /// with painted lines and dark strips, and letters whose distance is the step of what moves.
+    #[test]
+    fn letters_are_kept_while_a_line_passes_behind_them() {
+        let size = [720u32, 480];
+        for (step, road, line, wide) in [(80, 90, 230, 40), (80, 140, 40, 40), (60, 90, 230, 30), (20, 120, 40, 10)] {
+            // strokes of 8 px every 20, with a rim of 2
+            let letter = |x: i32, y: i32| {
+                let at = (x - 200).rem_euclid(20);
+                ((200..500).contains(&x) && (200..240).contains(&y) && at < 12).then(|| if (2..10).contains(&at) && (202..238).contains(&y) { 235 } else { 0 })
+            };
+            let across = step == 20; // (what moves goes along the letters, else through them)
+            let shown = |moved: i32| {
+                move |x: i32, y: i32| {
+                    let at = if across { x } else { y } - moved;
+                    let light = letter(x, y).unwrap_or(if at.rem_euclid(140) < wide { line } else { road + asphalt(x, y, 0) - 26 });
+                    [light, light, light, 255]
+                }
+            };
+            let vector = if across { [-step as f32, 0.0] } else { [0.0, -step as f32] };
+            for phase in [0, 30, 60, 90, 120] {
+                let Some(made) = made(size, vector, &[(&shown(phase), None), (&shown(phase + step), None)]) else { return };
+                let of_them: Vec<_> = (200..240).flat_map(|y| (200..500).map(move |x| (x, y))).filter(|&(x, y)| letter(x, y).is_some()).collect();
+                let lost = of_them.iter().filter(|&&(x, y)| made[(y * 720 + x) as usize][0].abs_diff(letter(x, y).unwrap()) > 60).count();
+                println!("letters with {line} on {road} that passes {step} behind them ({phase}): {lost} of {} pixels lost", of_them.len());
+                assert!(lost * 20 < of_them.len(), "{line} on {road}, {step} a frame, {phase}: {lost} of {} pixels lost", of_them.len());
+            }
+        }
+    }
+
+    /// On the card: the car that is driven stands 5 px higher in the newer frame, and has a shadow under it that is darker
+    /// than the road and stays. No strip of lit road shows in the shadow.
+    #[test]
+    fn a_car_that_shifts_a_little_leaves_no_lit_strip_in_its_shadow() {
+        let size = [720u32, 1080];
+        for (step, up) in [(60, 5), (60, -5), (40, 8), (90, 3)] {
+            let car = |k: i32| move |x: i32, y: i32| (200..520).contains(&x) && (600..800 - k * up).contains(&y);
+            let shown = |k: i32| {
+                move |x: i32, y: i32| {
+                    let lit = 62 + asphalt(x, y, k * step) / 2;
+                    let light = if car(k)(x, y) { 30 } else if (180..540).contains(&x) && (780..860).contains(&y) { lit / 3 } else { lit };
+                    [light, light, light, 255]
+                }
+            };
+            let depth = |k: i32| move |x: i32, y: i32| if car(k)(x, y) { 0.0105f32 } else { 0.01 }.to_le_bytes();
+            let vectors = |k: i32| {
+                move |x: i32, y: i32| {
+                    let [a, b] = half(if car(k)(x, y) { up as f32 } else { -step as f32 }).to_le_bytes();
+                    [0, 0, a, b]
+                }
+            };
+            let (a, b, da, db, va, vb) = (shown(0), shown(1), depth(0), depth(1), vectors(0), vectors(1));
+            let Some(made) = made_from(size, size, &[(&a, None), (&b, None)], &[(&da, &va), (&db, &vb)]) else { return };
+            let shadow = (806..856).flat_map(|y| (210..510).map(move |x| (x, y)));
+            let lit = shadow.filter(|&(x, y)| made[(y * 720 + x) as usize][0] > 50).count();
+            println!("a car that goes up {up} over a road that moves {step}: {lit} pixels of lit road in its shadow");
+            assert!(lit < 150, "a car that goes up {up} over a road that moves {step}: {lit} pixels of lit road in its shadow");
+        }
+    }
+
+    /// On the card: a thing on the road leaves the frame at the lower edge while the road stands still, whole and half.
+    #[test]
+    fn a_thing_that_leaves_below_is_not_held() {
+        let size = [720u32, 1080];
+        for (top, high) in [(960, 150), (890, 150), (960, 30), (940, 30)] {
+            let thing = |k: i32| move |x: i32, y: i32| (300..420).contains(&x) && (top..top + high).contains(&(y - k * 40));
+            let shown = |k: i32| {
+                move |x: i32, y: i32| {
+                    let light = if thing(k)(x, y) { if (y - k * 40).rem_euclid(20) < 10 { 220 } else { 150 } } else { 60 };
+                    [light, light, light, 255]
+                }
+            };
+            let depth = |k: i32| move |x: i32, y: i32| if thing(k)(x, y) { 0.02f32 } else { 0.0135 }.to_le_bytes();
+            let vectors = |k: i32| {
+                move |x: i32, y: i32| {
+                    let [a, b] = half(if thing(k)(x, y) { -80.0 } else { 0.0 }).to_le_bytes();
+                    [0, 0, a, b]
+                }
+            };
+            let (a, b, da, db, va, vb) = (shown(0), shown(2), depth(0), depth(2), vectors(0), vectors(2));
+            let Some(made) = made_from(size, size, &[(&a, None), (&b, None)], &[(&da, &va), (&db, &vb)]) else { return };
+            let off = wrong(&made, size, 0, 40, &shown(1));
+            println!("a thing of {high} at {top} that leaves below: {off} pixels wrong");
+            assert!(off < 800, "a thing of {high} at {top} that leaves below: {off} pixels wrong");
+        }
+    }
+
+    /// On the card: a painted line goes from the sun into a shadow that stays in place, and half way has no hole.
+    #[test]
+    fn a_line_that_goes_into_a_shadow_has_no_hole() {
+        let size = [720u32, 1080];
+        for (step, line, high) in [(80, 480, 40), (60, 490, 40), (100, 470, 60)] {
+            let shown = |moved: i32| {
+                move |x: i32, y: i32| {
+                    let lit = if (line..line + high).contains(&(y - moved)) { 230 } else { asphalt(x, y, moved) };
+                    // (the shadow's edge goes across at a slant)
+                    let light = if y > 500 + x / 9 { lit / 3 } else { lit };
+                    [light, light, light, 255]
+                }
+            };
+            let Some(made) = made(size, [0.0, -step as f32], &[(&shown(0), None), (&shown(step), None)]) else { return };
+            let half_way = (line + step / 2 + 4..line + step / 2 + high - 4).flat_map(|y| (60..660).map(move |x| (x, y)));
+            let holes = half_way.filter(|&(x, y)| made[(y * 720 + x) as usize][0] < 60).count();
+            println!("a line of {high} from {line} into a shadow, {step} a frame: {holes} pixels of asphalt in it");
+            assert!(holes < 60, "a line of {high} from {line} into a shadow, {step} a frame: {holes} pixels of asphalt in it");
+        }
+    }
+
+    /// On the card, with nothing that stays in front: a camera whose turn or tilt gets slower, and a car of the traffic
+    /// that leaves the frame. Nothing of them is to be taken from a frame as it is.
+    #[test]
+    fn a_turn_that_slows_down_and_a_passing_car_are_not_held() {
+        let size = [720u32, 1080];
+        let far = 0.005f32.to_le_bytes();
+        let vector = |x: i32, y: i32| {
+            let [a, b] = [x, y].map(|v| half(v as f32).to_le_bytes());
+            [a[0], a[1], b[0], b[1]]
+        };
+        for (was, now) in [([-100, 0], [-60, 0]), ([0, -100], [0, -60]), ([0, 0], [0, -60]), ([0, -20], [0, -60])] {
+            let shown = |k: i32| {
+                move |x: i32, y: i32| {
+                    let (x, y) = (x + k * now[0] / 2, y + k * now[1] / 2);
+                    // stones of all shades, that nowhere repeat
+                    let light = 40 + (asphalt(x.div_euclid(23), y.div_euclid(29), 0) - 26) * 12;
+                    [light, light, light, 255]
+                }
+            };
+            let (a, b, depth) = (shown(0), shown(2), |_, _| far);
+            let (before, after) = (|_, _| vector(was[0], was[1]), |_, _| vector(now[0], now[1]));
+            let Some(made) = made_from(size, size, &[(&a, None), (&b, None)], &[(&depth, &before), (&depth, &after)]) else { return };
+            let off = wrong(&made, size, 0, 40, &shown(1));
+            println!("a step of {was:?} and one of {now:?}: {off} pixels wrong");
+            assert!(off < 12000, "a step of {was:?} and one of {now:?}: {off} pixels wrong");
+        }
+        // the car goes 80 px to the right, and 80 px down, over a road that stands still
+        for go in [[80, 0], [0, 80]] {
+            let car = |k: i32| {
+                move |x: i32, y: i32| {
+                    let (x, y) = (x - k * go[0] / 2, y - k * go[1] / 2);
+                    ((500..650).contains(&x) && (860..1010).contains(&y)).then_some((x, y))
+                }
+            };
+            let shown = |k: i32| {
+                move |x: i32, y: i32| match car(k)(x, y) {
+                    Some((x, y)) => [if (x + y) % 40 < 20 { 200 } else { 120 }, 20, 20, 255],
+                    None => [70, 70, 70, 255],
+                }
+            };
+            let depth = |k: i32| move |x: i32, y: i32| if car(k)(x, y).is_some() { 0.02f32.to_le_bytes() } else { far };
+            let vectors = |k: i32| move |x: i32, y: i32| if car(k)(x, y).is_some() { vector(-go[0], -go[1]) } else { [0; 4] };
+            let (a, b) = (shown(0), shown(2));
+            let (da, db, va, vb) = (depth(0), depth(2), vectors(0), vectors(2));
+            let Some(made) = made_from(size, size, &[(&a, None), (&b, None)], &[(&da, &va), (&db, &vb)]) else { return };
+            let off = wrong(&made, size, 0, 40, &shown(1));
+            println!("a car that goes {go:?}: {off} pixels wrong");
+            assert!(off < 1500, "a car that goes {go:?}: {off} pixels wrong");
+        }
+    }
+
+    /// Makes the frames between pairs of pictures from files, to look at: in the folder `SUSPECT_TEST_MVFG_REAL` names,
+    /// `<name>.pair` with two pictures of 1920x1080 in RGBA, then the depth (f32) and vectors (two f32, in render pixels)
+    /// of each at 1280x720. Each gives `<name>.made`, a picture as those.
+    #[test]
+    #[ignore = "needs SUSPECT_TEST_MVFG_REAL"]
+    fn pairs_from_files_are_made() {
+        let (size, render) = ([1920u32, 1080], [1280u32, 720]);
+        let texel = |of: &[u8], at: usize| <[u8; 4]>::try_from(&of[at * 4..at * 4 + 4]).unwrap();
+        for file in std::fs::read_dir(std::env::var("SUSPECT_TEST_MVFG_REAL").unwrap()).unwrap() {
+            let file = file.unwrap().path();
+            if file.extension().is_none_or(|e| e != "pair") {
+                continue;
+            }
+            let all = std::fs::read(&file).unwrap();
+            let (whole, grid) = (1920 * 1080 * 4, 1280 * 720 * 4);
+            assert_eq!(all.len(), 2 * whole + 6 * grid);
+            let picture = |n: usize| { let of = &all[n * whole..]; move |x: i32, y: i32| texel(of, (y * 1920 + x) as usize) };
+            let depth = |n: usize| { let of = &all[2 * whole + n * 3 * grid..]; move |x: i32, y: i32| texel(of, (y * 1280 + x) as usize) };
+            let vectors = |n: usize| {
+                let of = &all[2 * whole + n * 3 * grid + grid..];
+                move |x: i32, y: i32| {
+                    let at = (y * 1280 + x) as usize * 2;
+                    let [a, b] = [at, at + 1].map(|at| half(f32::from_le_bytes(texel(of, at))).to_le_bytes());
+                    [a[0], a[1], b[0], b[1]]
+                }
+            };
+            let (a, b, da, db, va, vb) = (picture(0), picture(1), depth(0), depth(1), vectors(0), vectors(1));
+            let Some(made) = made_from(size, render, &[(&a, None), (&b, None)], &[(&da, &va), (&db, &vb)]) else { return };
+            std::fs::write(file.with_extension("made"), made.concat()).unwrap();
+        }
+    }
+
+    /// A generation written by the game ([`dump`]): what its lines say, where its pieces are (format, size, bytes of a
+    /// texel, place in the data) and the data.
+    struct Dump {
+        said: std::collections::HashMap<String, Vec<String>>,
+        pieces: std::collections::HashMap<String, (i32, [u32; 2], usize, usize)>,
+        data: Vec<u8>,
+    }
+
+    fn read_dump(file: &std::path::Path) -> Dump {
+        let all = std::fs::read(file).unwrap();
+        let end = all[..all.len().min(8192)].windows(5).position(|w| w == b"\nend\n").expect("the line end") + 5;
+        let (mut said, mut pieces) = (std::collections::HashMap::new(), std::collections::HashMap::new());
+        for line in std::str::from_utf8(&all[..end]).unwrap().lines() {
+            let words: Vec<String> = line.split(' ').map(str::to_owned).collect();
+            if words[0] == "piece" {
+                let n = |i: usize| words[i].parse::<usize>().unwrap();
+                pieces.insert(words[1].clone(), (words[2].parse::<i32>().unwrap(), [n(4) as u32, n(5) as u32], n(6), n(7)));
+            } else {
+                said.insert(words[0].clone(), words[1..].to_vec());
+            }
+        }
+        Dump { said, pieces, data: all[end..].to_vec() }
+    }
+
+    /// The frame made on the card of a generation written by the game, as the game was asked for it: its rows without
+    /// padding, in the picture's own format. None: there is no card.
+    fn made_of_dump(d: &Dump) -> Option<Vec<u8>> {
+        let Some(host) = crate::host::host() else {
+            eprintln!("skip: no D3D12 device");
+            return None;
+        };
+        if let Err(why) = shared(&host.device) {
+            panic!("the passes: {why}");
+        }
+        let num = |name: &str, i: usize| d.said[name][i].parse::<f32>().unwrap();
+        let int = |name: &str, i: usize| d.said[name][i].parse::<u32>().unwrap();
+        let size = [int("size", 0), int("size", 1)];
+        let format = read_format(DXGI_FORMAT(int("format", 0) as i32));
+        // (a depth texture's first plane is read back as plain numbers)
+        let plain = |format: i32| match read_format(DXGI_FORMAT(format)) {
+            DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS => DXGI_FORMAT_R32_FLOAT,
+            DXGI_FORMAT_R24_UNORM_X8_TYPELESS => panic!("a depth of 24 bits is not made again here"),
+            other => other,
+        };
         let footprint = |texture: &ID3D12Resource| {
             let mut footprint = D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default();
             let mut total = 0u64;
@@ -814,108 +1589,115 @@ mod tests {
             }
             (footprint, total)
         };
-        let run = |bare: bool| -> Vec<[u8; 4]> {
-            let list = host.new_list().expect("a list");
-            list.mark_work();
-            let filled = |format: DXGI_FORMAT, texel: &dyn Fn(i32, i32) -> [u8; 4]| {
-                let texture = make_resource(&texture_desc(size, format, D3D12_RESOURCE_FLAG_NONE), D3D12_RESOURCE_STATE_COPY_DEST, "a test's").unwrap();
-                let (placed, total) = footprint(&texture);
-                let (upload, ptr) = list.upload(host, total).expect("upload buffer");
-                for y in 0..H {
-                    for x in 0..W {
-                        let at = placed.Offset as usize + y * placed.Footprint.RowPitch as usize + x * 4;
-                        // SAFETY: inside the upload buffer of `total` bytes.
-                        unsafe { ptr.add(at).cast::<[u8; 4]>().write_unaligned(texel(x as i32, y as i32)) };
-                    }
-                }
-                let dst = D3D12_TEXTURE_COPY_LOCATION {
-                    // SAFETY: a borrow of a live texture for the call.
-                    pResource: unsafe { std::mem::transmute_copy(&texture) },
-                    Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-                    Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
-                };
-                let src = D3D12_TEXTURE_COPY_LOCATION {
-                    // SAFETY: as above.
-                    pResource: unsafe { std::mem::transmute_copy(&upload) },
-                    Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
-                    Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { PlacedFootprint: placed },
-                };
-                // SAFETY: an open list and live resources, held until it has run.
-                unsafe {
-                    list.list.CopyTextureRegion(&dst, 0, 0, 0, &src, None);
-                    list.list.ResourceBarrier(&[transition(&texture, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)]);
-                }
-                list.hold(Box::new(texture.clone()));
-                texture
-            };
-            let context = Context::make(size, DXGI_FORMAT_R8G8B8A8_UNORM, size).expect("a context");
-            let depth = filled(DXGI_FORMAT_R32_FLOAT, &|_, _| 0.01f32.to_le_bytes());
-            // From this frame's place to the one before: 8 px to the left, as half floats.
-            let vectors = filled(DXGI_FORMAT_R16G16_FLOAT, &|_, _| 0x0000_C800u32.to_le_bytes());
-            let output = make_resource(
-                &texture_desc(size, DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS),
-                D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
-                "a test's",
-            )
-            .unwrap();
-            let outputs = [output.clone()];
-            for (moved, at) in [(0, 100), (8, 116)] {
-                let shown = filled(DXGI_FORMAT_R8G8B8A8_UNORM, &picture(moved, Some(at)));
-                let without = filled(DXGI_FORMAT_R8G8B8A8_UNORM, &picture(moved, None));
-                let frame = Frame {
-                    depth: &depth,
-                    vectors: &vectors,
-                    picture: if bare { &without } else { &shown },
-                    outputs: &outputs,
-                    size,
-                    format: DXGI_FORMAT_R8G8B8A8_UNORM,
-                    render: size,
-                    vectors_scale: [1.0, 1.0],
-                    planes: [0.1, 1000.0],
-                    depth_inverted: true,
-                    reset: false,
-                    bare,
-                };
-                context.generate(&list.list, &frame).expect("generated");
-                if bare {
-                    interface(&list.list, &shown, &without, &outputs, size, DXGI_FORMAT_R8G8B8A8_UNORM).expect("the interface");
-                }
+        let list = host.new_list().expect("a list");
+        list.mark_work();
+        // The piece `name` in a texture of `size` (the same or larger: its upper left part), for a shader to read.
+        let texture = |name: &str, format: DXGI_FORMAT, size: [u32; 2]| {
+            let (_, from, each, at) = d.pieces[name];
+            assert_eq!(dump::texel_bytes(format), Some(each), "{name}");
+            let texture = make_resource(&texture_desc(size, format, D3D12_RESOURCE_FLAG_NONE), D3D12_RESOURCE_STATE_COPY_DEST, "a test's").unwrap();
+            let (placed, total) = footprint(&texture);
+            let (upload, ptr) = list.upload(host, total).expect("upload buffer");
+            let row = from[0].min(size[0]) as usize * each;
+            for y in 0..from[1].min(size[1]) as usize {
+                let rows = &d.data[at + y * from[0] as usize * each..][..row];
+                // SAFETY: inside the upload buffer of `total` bytes.
+                unsafe { std::ptr::copy_nonoverlapping(rows.as_ptr(), ptr.add(placed.Offset as usize + y * placed.Footprint.RowPitch as usize).cast::<u8>(), row) };
             }
-            // SAFETY: as above.
-            unsafe { list.list.ResourceBarrier(&[transition(&output, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE)]) };
-            let (buffer, placed) = crate::capture::read_back(&host.device, &list.list, &output).expect("read back");
-            list.close();
-            host.execute(&[&list]);
-            // SAFETY: a live device.
-            unsafe { host.device.GetDeviceRemovedReason() }.expect("device removed");
-            drop((context, outputs, depth, vectors));
-            let mut ptr = std::ptr::null_mut();
-            // SAFETY: a live readback buffer of this test's, whose list has run.
-            unsafe { buffer.Map(0, None, Some(&mut ptr)) }.expect("map");
-            (0..W * H)
-                .map(|n| {
-                    let at = placed.Offset as usize + n / W * placed.Footprint.RowPitch as usize + n % W * 4;
-                    // SAFETY: inside the mapped buffer.
-                    unsafe { ptr.cast::<u8>().add(at).cast::<[u8; 4]>().read_unaligned() }
-                })
-                .collect()
+            let dst = D3D12_TEXTURE_COPY_LOCATION {
+                // SAFETY: a borrow of a live texture for the call.
+                pResource: unsafe { std::mem::transmute_copy(&texture) },
+                Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+            };
+            let src = D3D12_TEXTURE_COPY_LOCATION {
+                // SAFETY: as above.
+                pResource: unsafe { std::mem::transmute_copy(&upload) },
+                Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
+                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { PlacedFootprint: placed },
+            };
+            // SAFETY: an open list and live resources, held until it has run.
+            unsafe {
+                list.list.CopyTextureRegion(&dst, 0, 0, 0, &src, None);
+                list.list.ResourceBarrier(&[transition(&texture, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)]);
+            }
+            list.hold(Box::new(texture.clone()));
+            texture
         };
-        // The ground half way, the label where the frame led up to has it. The edges of the frame are left out: there
-        // one of the two frames does not have the ground.
-        let truth = picture(4, Some(116));
-        let wrong = |made: &[[u8; 4]]| {
-            (0..W * H)
-                .filter(|n| (16..W - 16).contains(&(n % W)))
-                .filter(|&n| {
-                    let want = truth((n % W) as i32, (n / W) as i32);
-                    (0..3).any(|c| made[n][c].abs_diff(want[c]) > 12)
-                })
-                .count()
-        };
-        let (with, without) = (wrong(&run(false)), wrong(&run(true)));
-        println!("pixels wrong: {with} given the picture with the label, {without} given the one without it");
-        assert!(with > 300, "the fault is not shown: {with}");
-        assert!(without < 20, "{without} pixels wrong without the interface in the picture");
+        let (render, render_a) = ([int("render", 0), int("render", 1)], [int("render_a", 0), int("render_a", 1)]);
+        let context = Context::make(size, format, [render[0].max(render_a[0]), render[1].max(render_a[1])]).expect("a context");
+        let output = make_resource(
+            &texture_desc(size, write_format(format), D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS),
+            D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+            "a test's",
+        )
+        .unwrap();
+        let outputs = [output.clone()];
+        let (depth_of, vectors_of) = (d.pieces["depth_b"], d.pieces["vectors_b"]);
+        let mut kept = Vec::new();
+        for (side, render, scale) in [("a", render_a, "vscale_a"), ("b", render, "vscale")] {
+            let picture = texture(&format!("picture_{side}"), format, size);
+            let depth = texture(&format!("depth_{side}"), plain(depth_of.0), depth_of.1);
+            let vectors = texture(&format!("vectors_{side}"), plain(vectors_of.0), vectors_of.1);
+            let frame = Frame {
+                depth: &depth,
+                vectors: &vectors,
+                picture: &picture,
+                outputs: &outputs,
+                size,
+                format,
+                render,
+                vectors_scale: [num(scale, 0), num(scale, 1)],
+                planes: [num("planes", 0), num("planes", 1)],
+                depth_inverted: int("flags", 0) & F_DEPTH_INVERTED != 0,
+                reset: false,
+                bare: int("bare", 0) != 0,
+            };
+            context.generate(&list.list, &frame).expect("generated");
+            kept.push((picture, depth, vectors));
+        }
+        // SAFETY: as above.
+        unsafe { list.list.ResourceBarrier(&[transition(&output, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE)]) };
+        let (buffer, placed) = crate::capture::read_back(&host.device, &list.list, &output).expect("read back");
+        list.close();
+        host.execute(&[&list]);
+        // SAFETY: a live device.
+        unsafe { host.device.GetDeviceRemovedReason() }.expect("device removed");
+        drop((context, outputs, kept));
+        let each = dump::texel_bytes(placed.Footprint.Format).expect("the picture's format");
+        let mut ptr = std::ptr::null_mut();
+        // SAFETY: a live readback buffer of this test's, whose list has run.
+        unsafe { buffer.Map(0, None, Some(&mut ptr)) }.expect("map");
+        let mut made = Vec::with_capacity(size[0] as usize * size[1] as usize * each);
+        for y in 0..size[1] as usize {
+            let at = placed.Offset as usize + y * placed.Footprint.RowPitch as usize;
+            // SAFETY: inside the mapped buffer.
+            made.extend_from_slice(unsafe { std::slice::from_raw_parts(ptr.cast::<u8>().add(at), size[0] as usize * each) });
+        }
+        Some(made)
+    }
+
+    /// Makes again the generations the game wrote (`SUSPECT_MVFG_DUMP`) that are in the folder `SUSPECT_TEST_MVFG_REAL`:
+    /// each `<name>.mvfg` gives `<name>.made`, as the game's own piece `made`, and how far it is from that one is said.
+    #[test]
+    #[ignore = "needs SUSPECT_TEST_MVFG_REAL"]
+    fn dumps_from_the_game_are_made() {
+        let mut files: Vec<_> = std::fs::read_dir(std::env::var("SUSPECT_TEST_MVFG_REAL").unwrap()).unwrap().map(|f| f.unwrap().path()).collect();
+        files.sort();
+        for file in files.iter().filter(|f| f.extension().is_some_and(|e| e == "mvfg")) {
+            let d = read_dump(file);
+            if d.said["show_b"][0] == "1" || !["picture_a", "picture_b", "depth_a", "depth_b", "vectors_a", "vectors_b"].iter().all(|p| d.pieces.contains_key(*p)) {
+                println!("{}: passed over (no frame before, or a piece is missing)", file.display());
+                continue;
+            }
+            let Some(made) = made_of_dump(&d) else { return };
+            if let Some(&(_, [w, h], each, at)) = d.pieces.get("made") {
+                let game = &d.data[at..at + w as usize * h as usize * each];
+                let off = made.iter().zip(game).filter(|(a, b)| a.abs_diff(**b) > 2).count();
+                println!("{}: {off} of {} bytes are not the game's", file.display(), game.len());
+            }
+            std::fs::write(file.with_extension("made"), made).unwrap();
+        }
     }
 
     fn depth(width: u64, height: u32) -> D3D12_RESOURCE_DESC {

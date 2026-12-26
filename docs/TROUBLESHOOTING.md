@@ -4,7 +4,7 @@
 
 # Troubleshooting
 
-For VIctory Suspect 2.3.0. En español: [si tienes problemas](GUIA.md#si-tienes-problemas).
+For VIctory Suspect 2.4.0. En español: [si tienes problemas](GUIA.md#si-tienes-problemas).
 
 [Startup](#the-launcher-will-not-open) · [First launch](#the-first-launch-takes-very-long-or-stops) · [Downloads](#the-engine-download-failed) · [Play](#play-is-unavailable-or-the-wrong-version-starts) · [Crashes](#the-game-closes-by-itself) · [Image quality](#dlss-is-unavailable-or-the-picture-looks-blurry) · [FPS](#the-fps-counters-disagree) · [Mods](#a-problem-started-after-enabling-mods) · [Linux start](#the-game-will-not-start-on-linux) · [Linux lost device](#the-graphics-device-was-lost-on-linux) · [Linux logs](#where-are-the-logs-on-linux) · [Get help](#still-stuck)
 
@@ -16,7 +16,7 @@ For VIctory Suspect 2.3.0. En español: [si tienes problemas](GUIA.md#si-tienes-
 
 ## The engine download failed
 
-Download [VIctory-Suspect-Engine-2.3.0.zip](https://github.com/DKSus17/Suspect/releases/download/v2.3.0/VIctory-Suspect-Engine-2.3.0.zip). In **Library → Versions → Add local ZIP**, choose it without extracting it. Source and license ZIPs cannot be installed as engines.
+Download [VIctory-Suspect-Engine-2.4.0.zip](https://github.com/DKSus17/Suspect/releases/download/v2.4.0/VIctory-Suspect-Engine-2.4.0.zip). In **Library → Versions → Add local ZIP**, choose it without extracting it. Source and license ZIPs cannot be installed as engines.
 
 ## The first launch takes very long or stops
 

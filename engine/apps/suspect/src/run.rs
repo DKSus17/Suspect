@@ -359,9 +359,10 @@ pub fn run(
             tracing::warn!(why, "pause menu: installation skipped");
         }
     }
-    // Reserve a virtual-only cushion below 4 GiB before the host D3D12 device
-    // (e.g. AMD `amdxc64.dll`) is created, so the title's 32-bit descriptor
-    // heap reservation always fits.
+    // The virtual-only cushion below 4 GiB, so the title's 32-bit descriptor
+    // heap reservation always fits: `main` reserved it before anything was
+    // loaded. If that failed, this is the last try before the host D3D12 device
+    // (e.g. AMD `amdxc64.dll`) is created.
     suspect_hle::modules::xmem::reserve_low4g_cushion();
     suspect_gpu::gut_uma::protect_low_4gib(suspect_hle::modules::xmem::low4g_window().map(|(at, len)| (at as u64, len as u64)));
     // Release DualSense adaptive triggers and stop pad rumble if `run` returns
@@ -444,6 +445,8 @@ pub fn run(
     suspect_loader::report_crashes();
     suspect_loader::parachute_guard_unless_off(&hash, image.base());
     suspect_loader::script_guard_unless_off(&hash, image.base());
+    suspect_loader::script_null_unless_off(&hash, image.base());
+    suspect_loader::pool_wait_unless_off(&hash, image.base());
     // SAFETY: the mapped title image; no title thread runs yet.
     unsafe { suspect_loader::kind_lookup_guard_unless_off(&hash, image.base()) };
     // Map markers where they are pressed, whoever has the mouse (SUSPECT_MAP_MARK).
@@ -477,6 +480,21 @@ pub fn run(
     crate::poolfix::install(&hash, image.base());
     crate::poolend::install(&hash, image.base());
     crate::poolfull::install(&hash, image.base());
+    // The frame's list of visible objects kept within its room (SUSPECT_INSTANCE_LIST_GUARD).
+    crate::instance_list::install(&hash, image.base());
+    // Glass seen from under water shows the scene behind it, not black (SUSPECT_WATER_GLASS).
+    crate::water_glass::install(&hash, image.base());
+    // Five more crashes of the title's own code, each with a switch of its own: the pools of events and locks
+    // (SUSPECT_EVENT_POOL_GUARD), a vehicle's positions after a long pause (SUSPECT_VEHICLE_LOD_GUARD), an interior without
+    // bounds (SUSPECT_INTERIOR_BOUNDS_GUARD), a part an entity does not have (SUSPECT_ENTITY_PART_GUARD), and a menu page
+    // that moved to another screen (SUSPECT_PAGE_TRANSITION_GUARD).
+    crate::event_pool::install(&hash, image.base());
+    crate::vehicle_lod_distances::install(&hash, image.base());
+    crate::interior_bounds::install(&hash, image.base());
+    crate::entity_components::install(&hash, image.base());
+    crate::page_transitions::install(&hash, image.base());
+    // The game's scripts hear one of its own frame rates, and not that of no limit (SUSPECT_SCRIPT_RATE).
+    crate::script_rate::install(&hash, image.base());
     crate::vehfree::install(&hash, image.base(), image.info().size_of_image as usize);
     crate::pieces::install(&hash, image.base()).map_err(anyhow::Error::msg)?;
     crate::hooks::stream_pager(&hash, image.base(), stream_budget.map(|mb| mb << 20)).map_err(anyhow::Error::msg)?;
@@ -1103,7 +1121,8 @@ pub(crate) const MENU_VARS: [(&str, &str, fn(&str) -> Option<&'static str>); 17]
         _ => None,
     }),
     ("fg_camera", "SUSPECT_FG_CAMERA", |v| match v {
-        "projection" => Some("projection"),
+        // What was saved while a camera that stands still was the usual one: now the engine picks.
+        "projection" => Some("auto"),
         "synced" => Some("synced"),
         "real" => Some("real"),
         _ => None,
@@ -1634,10 +1653,8 @@ mod menu_choice_tests {
         unified_config::set_active_path(unified_config::resolve_active_path(Some(&config)));
         super::menu_choices(&dir.join("title.exe"), None, None);
         assert_eq!(suspect_gpu::dlssfg::asked_count(), 1);
-        assert!(
-            std::env::var_os("SUSPECT_FG_BACKEND").is_none(),
-            "streamline=auto leaves SUSPECT_FG_BACKEND unset for soft fallback"
-        );
+        assert_eq!(std::env::var("SUSPECT_FRAME_GENERATOR").as_deref(), Ok("mvfg"), "auto without DLSS takes the engine's own");
+        assert_eq!(std::env::var("SUSPECT_FG_BACKEND").as_deref(), Ok("mvfg"));
         assert_eq!(std::env::var("SUSPECT_PERF_OVERLAY").as_deref(), Ok("mini"));
         settings::load(stale);
         assert_eq!(suspect_gpu::dlssfg::asked_count(), 1);

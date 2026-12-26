@@ -1,4 +1,50 @@
-**Windows v2.3.0** · [Setup](docs/v2.3.0/release/README.txt) · [Changes](docs/v2.3.0/release/notes.md) · [Español](docs/v2.3.0/release/notas.md)
+**Windows v2.4.0** · [Setup](docs/v2.4.0/release/README.txt) · [Changes](docs/v2.4.0/release/notes.md) · [Español](docs/v2.4.0/release/notas.md)
+
+## v2.4.0
+
+The automatic tests of the engine and of both launchers pass: 7,798, with no failure. Another 248 are not run by themselves, because they need the game, a certain card or a file of the user. The engine's graphics tests were run on the card of the PC below, not on the software card of the automatic builds.
+
+### This engine against that of 2.3.0
+
+The two engines as they are released, one run of each, one after the other, on the PC below: at 1080p with DLSS Balanced, Ray Reconstruction and ray tracing on, frame generation off, warm shader cache, the player's own settings. Beer RR is on in those settings. One run differs from the next by about 1 FPS.
+
+| Engine | Runs | Average | 1% low | 0.1% low | 95% of frames under | 99% under | Day | Fast flight | Night | Card's memory |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2.3.0 | 1 | 25.5 FPS | 13.0 FPS | 8.4 FPS | 54.6 ms | 67.6 ms | 24.8 FPS | 29.7 FPS | 20.7 FPS | 6,501 MiB |
+| 2.4.0 | 1 | 27.5 FPS | 17.8 FPS | 14.6 FPS | 48.5 ms | 53.0 ms | 27.9 FPS | 31.2 FPS | 22.2 FPS | 6,638 MiB |
+
+Beer RR on the RTX 3070 with 8 GB: the engine of 2.3.0 leaves it off (`reason=alias_pool_shared`); that of 2.4.0 turns it on with 178 MiB of its own, of 384 at most, and it stays on along the route. Its glass layer was left out of 2,924 of 10,197 frames and its water layer out of 237. In nine still views (the sea, a beach by day, lamps at night, wet ground by day and at night, puddles in the rain) the picture is right, with no blocks or wrong light, and the puddles show the lit windows more clearly than in 2.3.0. It was not compared while the camera moves, and nobody has played with it.
+
+Not seen in the game: the changes of frame generation, the crash fixes, the controllers, and the waits in missions.
+
+### The shaders of 2.3.0
+
+With the shaders that the 2.3.0 engine made on the PC below, `scripts\check-shader-reuse.ps1` found 19,325 shaders and translated 2 again, and made 2 new pipelines of 88,668. They are the shaders of our test route, not of a whole game.
+
+### Recording threads on a processor of 6 cores and 12 threads
+
+These numbers were taken on the 2.3.0 engine with this one change, in builds without PGO: their frame rates are lower than those of a released engine and are only compared with each other. The released engine of 2.4.0 is in the table above.
+
+One PC with a Ryzen 5 5600X and an RTX 3070 with 8 GB, at 1080p with DLSS Balanced, Ray Reconstruction and ray tracing on, frame generation off, warm shader cache, the player's own settings. `scripts\measure-engine.py` flies its route by day, in fast flight and at night. A browser and chat programs were open.
+
+| Engine | Runs | Average | 1% low | 0.1% low | 95% of frames under | 99% under | Day | Fast flight | Night |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2.3.0, five threads | 4 | 24.9 FPS | 13.3 FPS | 9.3 FPS | 56.6 ms | 66.0 ms | 24.3 FPS | 29.3 FPS | 19.6 FPS |
+| 2.3.0 with the change, six threads by default | 4 | 27.3 FPS | 16.4 FPS | 11.5 FPS | 49.5 ms | 54.7 ms | 27.2 FPS | 31.2 FPS | 22.1 FPS |
+
+The runs were taken in turns (old, new, new, old, new, old, old, new). The card's memory is the same, about 6.5 GB for the engine, and so is the memory of the PC. The processor goes from 95% to 98% busy and the card from 78% to 82%.
+
+Six, seven and eight threads, by `SUSPECT_SUBRENDER_WORKERS`, on the 2.3.0 engine:
+
+| Threads | Runs | Average | 1% low | 0.1% low |
+| --- | ---: | ---: | ---: | ---: |
+| Six | 6 | 27.7 FPS | 17.1 FPS | 12.8 FPS |
+| Seven | 2 | 28.5 FPS | 17.7 FPS | 13.1 FPS |
+| Eight | 6 | 27.7 FPS | 16.0 FPS | 9.3 FPS |
+
+The three are the same within what one run differs from the next (about 1 FPS), and six has the best lows. The picture with six threads was compared with five in ten still views (lamps and trees at night, dry and in the rain, sun shadows, a wet road by day, the sea) and is the same; with eight, in five of them. It was not compared while the camera moves. `SUSPECT_RR_RAW_DIRECT=1`, in the same ten views with six threads, two runs with and two without: no difference to see in the wet road or the sea, the same frame rate (25.8 FPS both) and the same memory of the card. It stays off.
+
+These are numbers of one PC: they say nothing about a processor with P and E cores or one with fewer than 12 threads, which stay as they were.
 
 ## v2.3.0
 

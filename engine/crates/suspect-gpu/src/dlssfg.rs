@@ -6,8 +6,8 @@
 //! layer's settings: at the start and from its menu), within what the
 //! generator offers ([`offered`]: DLSS up to five, FSR one); off until
 //! asked. Unless one is named, DLSS generates where NGX offers frame
-//! generation, else FSR where AMD's runtime does. Either generator works
-//! with either of the layer's upscalers: both answer the title's upscaler
+//! generation, else MVFG ([`crate::mvfg`], the layer's own, up to five a
+//! frame) on any card. Each works with either of the layer's upscalers: they answer the title's upscaler
 //! dispatch, which gives frame generation its inputs.
 //!
 //! DittoSR's generator ([`Generator::Ditto`]) is the FSR path
@@ -220,14 +220,16 @@ fn offered_by(generator: Generator) -> Result<u32, String> {
 }
 
 /// The generator [`ask_generator`] named; unless it named one, DLSS where it
-/// can generate, else FSR where it can.
+/// can generate, else ours ([`crate::mvfg`]), else FSR.
 pub fn chosen() -> Generator {
     match ASKED_GENERATOR.load(Relaxed) {
         1 => Generator::Dlss,
         2 => Generator::Fsr,
         3 => Generator::Mvfg,
         4 => Generator::Ditto,
-        _ if !can(Generator::Dlss) && can(Generator::Fsr) => Generator::Fsr,
+        _ if can(Generator::Dlss) => Generator::Dlss,
+        _ if can(Generator::Mvfg) => Generator::Mvfg,
+        _ if can(Generator::Fsr) => Generator::Fsr,
         _ => Generator::Dlss,
     }
 }
@@ -305,8 +307,8 @@ pub fn ask(count: u32) -> u32 {
 }
 
 /// Asks for a generator (1 DLSS, 2 FSR, 3 MVFG, 4 DittoSR; legacy 5 Skodar
-/// aliases unified Streamline DLSS-G; `None`: the default, DLSS where it can
-/// generate, else FSR), from any thread at any time; taken at the title's next
+/// aliases unified Streamline DLSS-G; `None`: the default, as [`chosen`] has
+/// it), from any thread at any time; taken at the title's next
 /// present.
 pub fn ask_generator(which: Option<u32>) {
     if which == Some(5) {
@@ -324,6 +326,12 @@ pub fn ask_generator(which: Option<u32>) {
 
 pub fn dlss_generator_selected() -> bool {
     dlss_generator_eligible(ASKED_GENERATOR.load(Relaxed))
+}
+
+/// MVFG is asked for by name. Where it generates because no other can, Streamline is still
+/// tried with an MFG Unlocker of the player's.
+pub(crate) fn mvfg_named() -> bool {
+    ASKED_GENERATOR.load(Relaxed) == Generator::Mvfg as u32 + 1
 }
 
 pub(crate) fn asked_at_start() -> bool {
@@ -565,16 +573,25 @@ fn says_a_least(raw: Option<&str>) -> bool {
 }
 
 /// The least of the title's own frames a second under a cap of the shown ones
-/// ([`crate::pacing`]). Unsaid it is the saved pacing's, and only where that
-/// caps: not with a generator that paces itself, nor with a dynamic target.
+/// ([`crate::pacing`]): the saved pacing's, or the one said.
 fn least_under_the_cap() -> u32 {
+    match pacings_least() {
+        0 => rate_policy().1,
+        least => least,
+    }
+}
+
+/// The least the saved pacing leaves the title, where `SUSPECT_FG_MIN_FPS`
+/// says none and that pacing caps: not with a generator that paces itself, nor
+/// with a dynamic target. 0 elsewhere.
+pub(crate) fn pacings_least() -> u32 {
     static UNSAID: OnceLock<u32> = OnceLock::new();
-    let (target, said) = rate_policy();
+    let (target, _) = rate_policy();
     let unsaid = *UNSAID.get_or_init(|| {
         let said = std::env::var("SUSPECT_FG_MIN_FPS").ok();
         if says_a_least(said.as_deref()) { 0 } else { crate::pacing::least_base_fps() }
     });
-    if unsaid != 0 && matches!(target, TargetRate::Fixed) && !crate::xefg::on() { unsaid } else { said }
+    if unsaid != 0 && matches!(target, TargetRate::Fixed) && !crate::xefg::on() { unsaid } else { 0 }
 }
 
 static DISPLAY_REVISION: AtomicU64 = AtomicU64::new(0);
@@ -600,7 +617,8 @@ impl DisplayCap {
         let (target, min) = rate_policy();
         if crate::pacing::active() {
             let (refresh, least) = (crate::pacing::refresh(), least_under_the_cap());
-            let limited = crate::pacing::policy_generated(crate::pacing::request(), refresh, generated, least);
+            let rule = if pacings_least() != 0 { crate::pacing::pacing_generated } else { crate::pacing::policy_generated };
+            let limited = rule(crate::pacing::request(), refresh, generated, least);
             if limited < generated {
                 static SAID: AtomicBool = AtomicBool::new(false);
                 if !SAID.swap(true, Relaxed) {
@@ -860,7 +878,7 @@ fn available_dlss() -> Result<u32, String> {
         let legacy_hint = if matches!(crate::mfg::arch(), crate::mfg::Arch::AmpereTuring)
             && !crate::mfg::external_loaded()
         {
-            "; RTX 20/30 lacks hardware DLSS Frame Generation — switch to FSR FG, XeSS FG, MVFG, or enable external MFG Unlocker with Streamline"
+            "; RTX 20/30 lacks hardware DLSS Frame Generation — switch to MVFG, FSR FG, XeSS FG, or enable external MFG Unlocker with Streamline"
         } else {
             ""
         };
@@ -1201,6 +1219,8 @@ impl InputCopies {
 
 /// A frame's inputs, from its dispatch to its present.
 struct Inputs {
+    /// The title's frame their list was submitted for, by `crate::fgcamera::submission`; 0 without its check.
+    title_frame: u64,
     copies: Arc<InputCopies>,
     render: [u32; 2],
     /// The part of the motion vector texture the frame uses.
@@ -1426,7 +1446,9 @@ pub(crate) fn peek_submitted_for_watchdog() -> Option<crate::mv_flicker::Watchdo
 }
 
 fn take_submitted() -> Option<Inputs> {
-    held(&SUBMITTED).take().flatten()
+    let inputs = held(&SUBMITTED).take().flatten();
+    crate::fgcamera::taken(inputs.as_ref().map(|i| i.title_frame));
+    inputs
 }
 
 /// Under the lock of [`SUBMITTED`]: the dispatch ([`SUBMITTED_GEN`]) that last said its history ends, by itself, without
@@ -1675,7 +1697,7 @@ fn input_copies(epoch: u64, depth: &ID3D12Resource, vectors: &ID3D12Resource, sh
     let (depth_desc, depth_key) = describe(depth);
     let (vectors_desc, vectors_key) = describe(vectors);
     let writable = shadows && crate::shadowmotion::writable(vectors_desc.Format).is_some();
-    let keep_title = writable && (crate::nr::reads_the_present() || crate::mv_flicker::enabled());
+    let keep_title = writable && (crate::nr::reads_the_present() || crate::mv_flicker::enabled() || crate::fgcamera::on());
     let mut set = current_inputs(&COPIES, &INPUT_EPOCH, epoch)?;
     if !wants_inputs() {
         return None;
@@ -1815,6 +1837,26 @@ pub(crate) fn dispatched(list: &HostList, state: &mut crate::draw::State, title_
     }
     list.hold(Box::new(copies.clone()));
     COPIED.fetch_add(1, Relaxed);
+    let camera = TITLE_FRAME_INPUTS.get().map_or_else(|| CAMERA_SOURCE.get().and_then(|read| read()), |inputs| inputs.camera);
+    if crate::fgcamera::on() && !(shadows && copies.title_vectors.is_none() && copies.writable) {
+        crate::fgcamera::record(
+            list,
+            &copies.depth,
+            copies.title_vectors(),
+            INPUT_REST,
+            crate::fgcamera::Views {
+                title: camera.as_ref().and_then(|camera| View::of_parts(camera, d.planes, d.fov, d.depth_inverted)),
+                synced: d.synced_view,
+            },
+            crate::fgcamera::Frame {
+                render: d.render,
+                vectors_scale: d.vectors_scale,
+                jitter: if d.vectors_jittered { [0.0; 2] } else { d.jitter },
+                vectors_at_output: d.vectors_at_output,
+                reset: d.reset,
+            },
+        );
+    }
     if crate::mini_pix::active() {
         crate::mini_pix::push_list_op(
             list.id(),
@@ -1829,6 +1871,8 @@ pub(crate) fn dispatched(list: &HostList, state: &mut crate::draw::State, title_
         );
     }
     let inputs = Inputs {
+        // Known when the list is submitted.
+        title_frame: 0,
         copies,
         render: d.render,
         vectors_size: if d.vectors_at_output { d.upscale } else { d.render },
@@ -1841,7 +1885,7 @@ pub(crate) fn dispatched(list: &HostList, state: &mut crate::draw::State, title_
         vectors_jittered: d.vectors_jittered,
         vectors_at_output: d.vectors_at_output,
         synced_view: d.synced_view,
-        camera: TITLE_FRAME_INPUTS.get().map_or_else(|| CAMERA_SOURCE.get().and_then(|read| read()), |inputs| inputs.camera),
+        camera,
         late_input: TITLE_FRAME_INPUTS.get().map_or_else(framewarp::sample, |inputs| inputs.late_input),
     };
     pending_input(epoch, title_list, Some(inputs));
@@ -1933,8 +1977,9 @@ pub(crate) fn discard_recording(list: This) {
 
 /// The title submits `lists`, in this order, on the thread that presents:
 /// on the card's queue now, or held by their queue and run by the next
-/// present at the latest (`crate::queue::release_held`).
-pub(crate) fn submitted(lists: &[This]) {
+/// present at the latest (`crate::queue::release_held`). `token` is the title's
+/// frame token the submission came with, 0 for none.
+pub(crate) fn submitted(lists: &[This], token: u64) {
     if !PENDING_ANY.load(Relaxed) {
         return;
     }
@@ -1947,10 +1992,15 @@ pub(crate) fn submitted(lists: &[This]) {
             if incoming_reset {
                 CUT_AT.store(SUBMITTED_GEN.load(Relaxed).wrapping_add(1), Relaxed);
             }
+            let title_frame = crate::fgcamera::submission(token);
+            if let Some(Some(unused)) = &*submitted {
+                crate::fgcamera::replaced(unused.title_frame, title_frame);
+            }
             let waiting = matches!(*submitted, Some(Some(_)));
             let anew = held(&DOUBLES).submitted(crate::queue::presented() + 1, inputs.is_some(), waiting);
             if let Some(input) = &mut inputs {
                 input.reset |= anew;
+                input.title_frame = title_frame;
             }
             // A dispatch (or miss) no present took: its reset still counts.
             carry_reset(submitted.as_mut(), &mut inputs, |i| &mut i.reset);
@@ -4118,8 +4168,7 @@ fn to_try(
     (generator == Generator::Dlss).then(|| {
         format!(
             "another version of nvngx_dlssg.dll in {} ({}), or another generator: \
-             SUSPECT_FRAME_GENERATOR=fsr, mvfg or ditto, or the layer's menu (with none named, FSR takes over where it \
-             can)",
+             SUSPECT_FRAME_GENERATOR=mvfg, fsr or ditto, or the layer's menu (with none named, MVFG takes over)",
             models_place(folder_named),
             dlssg_version()
         )
@@ -4163,11 +4212,11 @@ mod give_up_tests {
             "{said}"
         );
         assert!(
-            said.contains("with none named, FSR takes over where it can"),
+            said.contains("with none named, MVFG takes over"),
             "{said}"
         );
         assert!(
-            said.contains("SUSPECT_FRAME_GENERATOR=fsr, mvfg or ditto"),
+            said.contains("SUSPECT_FRAME_GENERATOR=mvfg, fsr or ditto"),
             "{said}"
         );
     }
@@ -4559,6 +4608,13 @@ pub(crate) fn flush_carried(host: &Host, swap_chain: &IDXGISwapChain3) {
     }
 }
 
+/// Whether our list goes behind the compute work that writes the shown picture (`SUSPECT_FG_WAIT_PICTURE=0`: as up to 2.3.0,
+/// to compare).
+fn waits_for_the_picture() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("SUSPECT_FG_WAIT_PICTURE").map_or(true, |v| v.trim() != "0"))
+}
+
 fn present_frame(
     host: &Host,
     swap_chain: &IDXGISwapChain3,
@@ -4647,7 +4703,7 @@ fn present_frame(
         p.step = now.duration_since(last);
         // 75/25 EMA (ported from AMER v5.2.3): smooths single-frame spikes so
         // generated frame spacing stays steady (`j95` reduction).
-        let step = counted(each != 0 && generator == Generator::Fsr, p.interval, p.step, &mut p.since_late);
+        let step = counted(each != 0 && matches!(generator, Generator::Fsr | Generator::Mvfg), p.interval, p.step, &mut p.since_late);
         p.interval = smooth_interval(p.interval, step);
     }
     let inputs = take_submitted();
@@ -4948,6 +5004,9 @@ fn present_frame(
         .and_then(|b| Some((b.pictures.clone(), b.interface.as_ref()?.view)));
     let mut interface: Option<InterfaceBatch> = None;
     let mut did = if in_a_menu { Did::Menu } else if warped { Did::Warp } else { Did::Not };
+    if waits_for_the_picture() {
+        host.behind_own(std::iter::once(shown).chain(over.iter().map(|plane| &*plane.0)).map(|t| std::ptr::from_ref(t) as usize));
+    }
     let run_outcome = p.run(host, after_shown, |list| {
         if each != 0 && feature.is_none() {
             made = Some(make_feature(list, wanted).map(Arc::new));
@@ -5362,7 +5421,7 @@ fn present_frame(
     p.earlier = Some(view);
     p.earlier_has_camera = has_real_camera;
     RESETS.fetch_add(u64::from(reset), Relaxed);
-    let shown_each = worth_showing(generator, each, reset);
+    let shown_each = worth_showing(each, reset);
     GENERATED[generator.index()].fetch_add(u64::from(shown_each), Relaxed);
     p.queue_batch(slot, shown_each);
     drop(presenting);
@@ -5480,22 +5539,24 @@ fn smooth_interval(previous: Duration, step: Duration) -> Duration {
 /// Presents in a row without a late one, after which one is a hitch by itself.
 const ALONE_AFTER: u32 = 8;
 
-/// What a step of the title counts for in [`smooth_interval`]. With FSR (`fsr`) a hitch by itself is half as much again as the
-/// interval: with all of it in there the pictures after it were set so far apart that they queued, and were shown late for some
+/// What a step of the title counts for in [`smooth_interval`]. With FSR and MVFG (`damped`) a hitch by itself is half as much again
+/// as the interval: with all of it in there the pictures after it were set so far apart that they queued, and were shown late for some
 /// twenty frames of the title. One that comes soon after another counts whole: the title has got slower, or hitches all the
 /// time, and the interval is to be its mean. With the other generators, with which this was not tried, every step does.
-fn counted(fsr: bool, interval: Duration, step: Duration, since_late: &mut u32) -> Duration {
+fn counted(damped: bool, interval: Duration, step: Duration, since_late: &mut u32) -> Duration {
     let most = interval * 3 / 2;
     let late = clamp_step(step) > most;
     let alone = late && *since_late >= ALONE_AFTER;
     *since_late = if late { 0 } else { since_late.saturating_add(1) };
-    if fsr && alone { most } else { step }
+    if damped && alone { most } else { step }
 }
 
-/// The generated pictures of a frame that are shown. Where its history starts anew AMD's runtime has nothing to go by and
-/// gives the title's picture again: shown too, it would only hold up the title's own.
-fn worth_showing(generator: Generator, each: u32, reset: bool) -> u32 {
-    if generator == Generator::Fsr && reset { 0 } else { each }
+/// The generated pictures of a frame that are shown: none where its history starts anew (a camera cut, a frame before it
+/// without generation, the title's own reset). AMD's runtime has nothing to go by there and gives the title's picture again:
+/// shown too, it would only hold up the title's own. The others may leave their pictures as they were, with an older frame in
+/// them, which then flashes on the screen (trustno1-coder's Darner, 37806cbd, GPL-3.0-or-later).
+fn worth_showing(each: u32, reset: bool) -> u32 {
+    if reset { 0 } else { each }
 }
 
 /// The thread that shows the pictures that wait, each at its time.
@@ -5796,9 +5857,9 @@ fn inputs_gap() -> bool {
 static SL_EARLIER: Mutex<Option<(View, bool)>> = Mutex::new(None);
 
 struct PresentViews {
-    /// View passed to Frame Generation: projection-only by default, the
-    /// title's real camera when `SUSPECT_FG_CAMERA=real`, the card's when
-    /// `synced` (the title's on a frame that has none of the card's).
+    /// View passed to Frame Generation: the camera the card drew the frame
+    /// with (the title's record on a frame that has none), always the record
+    /// with `SUSPECT_FG_CAMERA=real`, and one that stands still with `projection`.
     fg_view: View,
     /// True iff `fg_view` came from the title's real camera record.
     has_real_camera: bool,
@@ -5847,7 +5908,10 @@ fn parse_fg_camera_mode(raw: Option<&str>) -> FgCameraMode {
     match raw.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
         Some("synced" | "gpu") => FgCameraMode::Synced,
         Some("real" | "camera" | "1" | "on" | "true") => FgCameraMode::Real,
-        _ => FgCameraMode::Projection,
+        Some("projection" | "static" | "identity" | "0" | "off" | "false") => FgCameraMode::Projection,
+        // A camera said to stand still goes against motion vectors that say all of the world moves. FSR 3.1.6 makes the same
+        // picture with either (`crate::fsrfg`'s bench); what DLSS makes of it was not measured by us.
+        _ => FgCameraMode::Synced,
     }
 }
 
@@ -5950,6 +6014,7 @@ pub(crate) fn for_streamline(enabled: bool) -> Option<ForStreamline> {
     let epoch = INPUT_EPOCH.load(Acquire);
     // Taking the old view makes a dropped candidate equivalent to a gap.
     let (inputs, previous) = take_streamline_frame(&SUBMITTED, &SL_EARLIER);
+    crate::fgcamera::taken(inputs.as_ref().map(|i| i.title_frame));
     let inputs = inputs.filter(|_| enabled && INPUT_EPOCH.load(Acquire) == epoch)?;
     let gap = inputs_gap();
     for (size, (width, height, _)) in [inputs.render, inputs.vectors_size].into_iter().zip(inputs.copies.made_for) {
@@ -5991,12 +6056,10 @@ pub(crate) fn for_streamline(enabled: bool) -> Option<ForStreamline> {
 
 impl ForStreamline {
     /// Streamline's common constants of the frame in exact left-handed
-    /// row-vector layout: projection-only with identity clip-to-clip matrices
-    /// by default (`SUSPECT_FG_CAMERA=projection`, leaving camera motion to the
-    /// motion vectors), or real per-frame camera transforms + clip-to-clip
-    /// reprojection when opted in via `SUSPECT_FG_CAMERA=real` and the title's
-    /// camera is available, with clean history resets across resolution or
-    /// mode changes.
+    /// row-vector layout: the frame's camera and its clip-to-clip reprojection
+    /// (`SUSPECT_FG_CAMERA`), or projection-only with identity clip-to-clip
+    /// matrices where there is none or `projection` asks for it, with clean
+    /// history resets across resolution or mode changes.
     pub(crate) fn constants(&self, reset_history: bool) -> crate::slfg::abi::Constants {
         use crate::slfg::abi;
         let view = &self.history.view;
@@ -6693,11 +6756,9 @@ mod pacing_tests {
     }
 
     #[test]
-    fn a_frame_whose_history_starts_anew_is_shown_once_with_fsr() {
-        assert_eq!(worth_showing(Generator::Fsr, 1, true), 0);
-        assert_eq!(worth_showing(Generator::Fsr, 1, false), 1);
-        for other in [Generator::Dlss, Generator::Mvfg, Generator::Ditto] {
-            assert_eq!((worth_showing(other, 3, true), worth_showing(other, 3, false)), (3, 3), "{other:?}: not measured");
+    fn a_frame_whose_history_starts_anew_is_shown_once() {
+        for each in 1..=5 {
+            assert_eq!((worth_showing(each, true), worth_showing(each, false)), (0, each));
         }
         // The title's own picture goes as soon as it is made after a hitch, and keeps its distance without one.
         let (made, step) = (Instant::now() + us(500_000), us(20_000));
@@ -7079,6 +7140,7 @@ mod xefg_keep_tests {
 
     fn submitted(copies: Arc<InputCopies>) -> Inputs {
         Inputs {
+            title_frame: 0,
             copies,
             render: [1, 1],
             vectors_size: [1, 1],
@@ -7111,11 +7173,11 @@ mod xefg_keep_tests {
     }
 
     #[test]
-    fn parse_fg_camera_mode_defaults_to_projection_and_supports_gpu_and_cpu() {
+    fn parse_fg_camera_mode_defaults_to_the_frames_camera_and_supports_the_others() {
+        for usual in [None, Some(""), Some("   "), Some("auto"), Some("unknown"), Some("synced"), Some(" GPU ")] {
+            assert_eq!(parse_fg_camera_mode(usual), FgCameraMode::Synced, "{usual:?}");
+        }
         for off in [
-            None,
-            Some(""),
-            Some("   "),
             Some("projection"),
             Some("PROJECTION"),
             Some("static"),
@@ -7123,7 +7185,6 @@ mod xefg_keep_tests {
             Some("0"),
             Some("off"),
             Some("false"),
-            Some("unknown"),
         ] {
             assert_eq!(parse_fg_camera_mode(off), FgCameraMode::Projection, "{off:?}");
         }
@@ -7137,9 +7198,6 @@ mod xefg_keep_tests {
             Some(" True "),
         ] {
             assert_eq!(parse_fg_camera_mode(on), FgCameraMode::Real, "{on:?}");
-        }
-        for gpu in ["synced", " GPU "] {
-            assert_eq!(parse_fg_camera_mode(Some(gpu)), FgCameraMode::Synced);
         }
     }
 

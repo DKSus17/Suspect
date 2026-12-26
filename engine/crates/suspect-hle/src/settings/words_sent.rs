@@ -64,7 +64,7 @@ const READERS: &[(&str, &str, Takes)] = &[
     ("SUSPECT_DLSS_NR_STRUCTURE", "crates/suspect-gpu/src/nr.rs", Number(0.0, 1.0)),
     ("SUSPECT_DLSS_NR_TONE", "crates/suspect-gpu/src/nr.rs", Number(0.0, 1.0)),
     ("SUSPECT_DLSS_NR_SKIN", "crates/suspect-gpu/src/nr.rs", Number(0.0, 1.0)),
-    ("SUSPECT_FG_CAMERA", "crates/suspect-gpu/src/dlssfg.rs", Words(&["projection", "synced", "real"])),
+    ("SUSPECT_FG_CAMERA", "crates/suspect-gpu/src/dlssfg.rs", Words(&["auto", "projection", "synced", "real"])),
     ("SUSPECT_FG_BACKEND", "crates/suspect-gpu/src/slfg.rs", Words(&["ngx", "streamline"])),
     ("SUSPECT_MFG_UNLOCKER", "crates/suspect-gpu/src/mfg.rs", Switch),
     ("SUSPECT_XESS_FG", "crates/suspect-gpu/src/xefg.rs", Number(0.0, 4.0)),

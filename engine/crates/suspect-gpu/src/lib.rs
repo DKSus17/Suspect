@@ -90,6 +90,7 @@ pub mod slfg;
 pub mod ffx;
 pub mod fsr;
 mod fsrfg;
+mod fgcamera;
 mod fgui;
 pub mod xess;
 pub mod xefg;

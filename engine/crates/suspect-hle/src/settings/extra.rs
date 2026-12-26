@@ -80,7 +80,7 @@ pub(super) const STARTS: &[Start] = &[
     Start {
         key: "fg_camera",
         store: Store::Menu,
-        values: &[("projection", "Projection"), ("synced", "Synced"), ("real", "Real")],
+        values: &[("projection", "menu.choice.auto"), ("synced", "Synced"), ("real", "Real")],
         first: Some("SUSPECT_FG_CAMERA"),
     },
     Start {

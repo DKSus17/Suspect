@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/media/banner.png" width="100%" alt="VIctory Suspect · NVIDIA Edition"></p>
 
-<p align="center"><strong>VIctory Suspect v2.3.0 · NVIDIA Edition</strong><br>
+<p align="center"><strong>VIctory Suspect v2.4.0 · NVIDIA Edition</strong><br>
 Windows x64 &nbsp; · &nbsp; Juego 1.0.2.1 &nbsp; · &nbsp; Gráfica NVIDIA</p>
 
 <p align="center">
@@ -10,10 +10,10 @@ Windows x64 &nbsp; · &nbsp; Juego 1.0.2.1 &nbsp; · &nbsp; Gráfica NVIDIA</p>
   <a href="https://github.com/DKSus17/Suspect/releases/latest"><img src="https://img.shields.io/github/release-date/DKSus17/Suspect?label=released&amp;labelColor=161D25&amp;color=B6FA38&amp;style=flat" alt="Latest release date"></a>
 </p>
 
-<p align="center"><a href="README.md">English</a> &nbsp; · &nbsp; <a href="https://dksus17.github.io/Suspect/">Web oficial</a> &nbsp; · &nbsp; <a href="#instalación-y-actualización">Instalación</a> &nbsp; · &nbsp; <a href="#novedades-de-la-230">Novedades</a> &nbsp; · &nbsp; <a href="#importar-una-partida-de-vodka">Importar de VODKA</a> &nbsp; · &nbsp; <a href="docs/GUIA.md#preguntas-frecuentes">Preguntas frecuentes</a> &nbsp; · &nbsp; <a href="docs/GALLERY.md">Galería</a> &nbsp; · &nbsp; <a href="TEST_RESULTS.md">Pruebas</a></p>
+<p align="center"><a href="README.md">English</a> &nbsp; · &nbsp; <a href="https://dksus17.github.io/Suspect/">Web oficial</a> &nbsp; · &nbsp; <a href="#instalación-y-actualización">Instalación</a> &nbsp; · &nbsp; <a href="#novedades-de-la-240">Novedades</a> &nbsp; · &nbsp; <a href="#importar-una-partida-de-vodka">Importar de VODKA</a> &nbsp; · &nbsp; <a href="docs/GUIA.md#preguntas-frecuentes">Preguntas frecuentes</a> &nbsp; · &nbsp; <a href="docs/GALLERY.md">Galería</a> &nbsp; · &nbsp; <a href="TEST_RESULTS.md">Pruebas</a></p>
 
-<p align="center"><strong><a href="https://github.com/DKSus17/Suspect/releases/download/v2.3.0/VIctory-Suspect-Launcher.exe">Launcher para Windows</a> &nbsp; · &nbsp; <a href="https://github.com/DKSus17/Suspect/releases/download/v2.3.0/VIctory-Suspect-Engine-2.3.0.zip">Motor v2.3.0 (ZIP)</a></strong><br>
-<a href="https://github.com/DKSus17/Suspect/releases/tag/v2.3.0">Notas de la versión</a> &nbsp; · &nbsp; <a href="https://github.com/DKSus17/Suspect/releases/download/v2.3.0/VIctory-Suspect-v2.3.0-source.zip">Código fuente completo (ZIP)</a> &nbsp; · &nbsp; <a href="https://github.com/DKSus17/Suspect/releases/download/v2.3.0/SHA256SUMS.txt">SHA-256</a></p>
+<p align="center"><strong><a href="https://github.com/DKSus17/Suspect/releases/download/v2.4.0/VIctory-Suspect-Launcher.exe">Launcher para Windows</a> &nbsp; · &nbsp; <a href="https://github.com/DKSus17/Suspect/releases/download/v2.4.0/VIctory-Suspect-Engine-2.4.0.zip">Motor v2.4.0 (ZIP)</a></strong><br>
+<a href="https://github.com/DKSus17/Suspect/releases/tag/v2.4.0">Notas de la versión</a> &nbsp; · &nbsp; <a href="https://github.com/DKSus17/Suspect/releases/download/v2.4.0/VIctory-Suspect-v2.4.0-source.zip">Código fuente completo (ZIP)</a> &nbsp; · &nbsp; <a href="https://github.com/DKSus17/Suspect/releases/download/v2.4.0/SHA256SUMS.txt">SHA-256</a></p>
 
 <p align="center">
   <a href="https://fluxer.gg/yH120KAu"><img src="docs/buttons/fluxer.svg" alt="Fluxer"></a><br>
@@ -32,14 +32,14 @@ VIctory Suspect es un motor y un launcher para Windows que ejecutan tu propia co
 
 ## Instalación y actualización
 
-1. Descarga el [launcher](https://github.com/DKSus17/Suspect/releases/download/v2.3.0/VIctory-Suspect-Launcher.exe) y ábrelo. No está firmado, así que Windows puede mostrar un aviso. Antes puedes [comprobar el archivo](docs/GUIA.md#descarga).
+1. Descarga el [launcher](https://github.com/DKSus17/Suspect/releases/download/v2.4.0/VIctory-Suspect-Launcher.exe) y ábrelo. No está firmado, así que Windows puede mostrar un aviso. Antes puedes [comprobar el archivo](docs/GUIA.md#descarga).
 2. Ve a **Ajustes → Carpeta del juego** y elige la carpeta que contiene `game_scarlett_master.exe`.
-3. En **Biblioteca → Versiones**, pulsa **Descargar motor**. Comprueba que la 2.3.0 pone **En uso**.
+3. En **Biblioteca → Versiones**, pulsa **Descargar motor**. Comprueba que la 2.4.0 pone **En uso**.
 4. Revisa tu perfil en **Gráficos** y pulsa **Jugar**. El primer arranque prepara los shaders y puede tardar **30 minutos o más**.
 
-**¿Vienes de la 1.2.0 o de una posterior?** Actualiza primero el launcher. Tras el reinicio, abre **Biblioteca → Versiones**, instala el motor y comprueba que la **v2.3.0** pone **En uso**. Actualiza los dos. Tus partidas y ajustes se conservan, y también el motor anterior por si quieres volver.
+**¿Vienes de la 1.2.0 o de una posterior?** Actualiza primero el launcher. Tras el reinicio, abre **Biblioteca → Versiones**, instala el motor y comprueba que la **v2.4.0** pone **En uso**. Actualiza los dos. Tus partidas y ajustes se conservan, y también el motor anterior por si quieres volver.
 
-**¿Prefieres instalarlo a mano?** Deja el [ZIP del motor](https://github.com/DKSus17/Suspect/releases/download/v2.3.0/VIctory-Suspect-Engine-2.3.0.zip) junto al launcher, sin extraerlo, y pulsa **Añadir ZIP local** en **Versiones**.
+**¿Prefieres instalarlo a mano?** Deja el [ZIP del motor](https://github.com/DKSus17/Suspect/releases/download/v2.4.0/VIctory-Suspect-Engine-2.4.0.zip) junto al launcher, sin extraerlo, y pulsa **Añadir ZIP local** en **Versiones**.
 
 [Guía de instalación](docs/GUIA.md) · [Si tienes problemas](docs/GUIA.md#si-tienes-problemas) · [Linux (experimental)](launcher/linux/README.md)
 
@@ -51,16 +51,24 @@ DLSS, Ray Reconstruction, Frame Generation, Reflex y Streamline vienen con el mo
 | --- | --- | --- | --- |
 | **RTX 50** | DLSS | NVIDIA | Incluido. No tenemos ninguna RTX 50, así que no lo hemos visto funcionar |
 | **RTX 40** | DLSS | NVIDIA | Necesita la compilación openNR, que no viene incluida |
-| **RTX 20 y 30** | DLSS | FSR | Necesita la compilación openNR, que no viene incluida |
+| **RTX 20 y 30** | DLSS | El propio del motor (MVFG) | Necesita la compilación openNR, que no viene incluida |
 | **GTX 16** | FSR | Sin modo documentado | No disponible |
 
 DLSS 5 está apagado hasta que lo enciendes en **F10 → NVIDIA y escalado**. La compilación openNR no es de NVIDIA. Si ya la tienes en el PC, el launcher la encuentra solo y la coloca, y también puedes soltarla en la ventana. [Más sobre cada tarjeta](docs/GUIA.md#gráficos)
 
-## Novedades de la 2.3.0
+## Novedades de la 2.4.0
+
+- **Beer RR en tarjetas de 8 y 10 GB** — Ahí se quedaba apagado. Ahora funciona, con hasta 384 MB para las texturas que necesita.
+- **Beer RR en tarjetas de 12 y 16 GB** — Ya no se para cuando falta memoria.
+- **Ajustes por tarjeta** — PS5 Pro y PC de gama alta traen Beer RR encendido, así que puede que lo veas sin haberlo tocado. Puedes apagarlo en **F10 → NVIDIA y escalado**.
+- **Generación de fotogramas en Automático** — Donde la de NVIDIA no puede funcionar (RTX 20 y 30, o con la programación de GPU apagada), los fotogramas los crea ahora el generador propio del motor (MVFG) en vez de AMD FSR, de 2x a 6x. Si tenías guardado 3x o más, ahora se aplica, salvo con VSync a 60 Hz o menos. Para volver a lo de antes, elige AMD FSR como generador de fotogramas (`SUSPECT_FRAME_GENERATOR=fsr`).
+- **Procesadores de 6 núcleos y 12 hilos** — La imagen se graba ahora con seis hilos en vez de cinco. En un Ryzen 5 5600X con una RTX 3070 los FPS pasaron de 24,9 a 27,3, medido en el motor 2.3.0 con solo este cambio. Los procesadores con menos de 12 hilos y los de núcleos P y E siguen como estaban. `SUSPECT_SUBRENDER_WORKERS=5` lo deja como antes.
+
+Lleva también todo lo de la [2.3.0](https://github.com/DKSus17/Suspect/releases/tag/v2.3.0):
 
 - **Luces rotas en procesadores de 8 núcleos o más** — El motor prepara la iluminación en varias partes a la vez, y unas podían pisar los datos de otras. Ahora cada una tiene los suyos.
 - **Generación de fotogramas en RTX 40 y 50** — La de NVIDIA recibía el movimiento en una unidad equivocada, y lo que va rápido dejaba un rastro. No tenemos ninguna RTX 40 ni 50: cuéntanos cómo se ve.
-- **3x y 4x en RTX 20 y 30** — Siguen necesitando un MFG Unlocker externo. El motor mantiene el multiplicador que pides cuando puede, y baja de uno en uno cuando no.
+- **3x y 4x con la generación de NVIDIA en RTX 20 y 30** — Siguen necesitando un MFG Unlocker externo. El motor mantiene el multiplicador que pides cuando puede, y baja de uno en uno cuando no.
 - **Importar de otro launcher** — En **Ajustes**, trae tus opciones y teclas de VODKA, Tequila, larp-more-better, VIctory Bogdy, Coroq o Kelvaroq. Ves cada cambio antes y puedes deshacerlo.
 - **Sin bordes en pantallas ultrapanorámicas** — Una imagen 16:9 en una pantalla 21:9 o 32:9 ya no se ve borrosa.
 - **Cierres** — Arreglos para la pantalla de título y para la parte del paracaídas de una misión.
@@ -69,7 +77,7 @@ DLSS 5 está apagado hasta que lo enciendes en **F10 → NVIDIA y escalado**. La
 - **Mayúsculas cinco veces** — Windows ya no abre su pregunta de las teclas especiales encima del juego.
 - **Intel de 13.ª y 14.ª generación** — El launcher te avisa si tu procesador no tiene el microcódigo que corrige su inestabilidad.
 
-Conservas tus shaders, tus partidas y tus ajustes. [Todo lo nuevo](docs/v2.3.0/release/notas.md)
+Conservas tus shaders, tus partidas y tus ajustes. [Todo lo nuevo](docs/v2.4.0/release/notas.md)
 
 ### Fallos conocidos
 
@@ -77,10 +85,10 @@ Conservas tus shaders, tus partidas y tus ajustes. [Todo lo nuevo](docs/v2.3.0/r
 - Con la generación de fotogramas, las sombras pueden salir dobles y los iconos pueden saltar. Si te molesta, apágala en F10.
 - Calidad máxima solo la podemos probar con 8 GB. Si tu tarjeta tiene más, dinos cómo te va.
 - No sabemos si todos los minijuegos se pueden terminar con teclado y ratón.
-- Beer RR sigue apagado en tarjetas de 8 y 10 GB.
-- Nadie ha probado todavía la 2.3.0 en Linux.
+- Beer RR ya puede funcionar en tarjetas de 8 y 10 GB. Si los reflejos se ven mal o el juego da tirones, apágalo en F10.
+- Nadie ha probado todavía la 2.4.0 en Linux.
 
-[Todo lo que está sin confirmar](docs/v2.3.0/release/notas.md#sin-confirmar) · [Cuéntanos qué ves](https://github.com/DKSus17/Suspect/issues/new?template=01-bug-report.yml)
+[Todo lo que está sin confirmar](docs/v2.4.0/release/notas.md#sin-confirmar) · [Cuéntanos qué ves](https://github.com/DKSus17/Suspect/issues/new?template=01-bug-report.yml)
 
 ## Qué puedes hacer
 
@@ -141,7 +149,7 @@ Conservas tus shaders, tus partidas y tus ajustes. [Todo lo nuevo](docs/v2.3.0/r
 
 ## Rendimiento
 
-Son medidas anteriores. No las hemos repetido con la 2.3.0, y los resultados varían de un PC a otro.
+Son medidas anteriores. No las hemos repetido con la 2.4.0, y los resultados varían de un PC a otro.
 
 En la v1.2.0, **SUSPECT consiguió la mayor media de FPS reales**, un 2,43 % más que VODKA y un 15,49 % más que LMB. LMB registró los saltos más pequeños entre fotogramas.
 
@@ -157,6 +165,7 @@ En la v1.2.0, **SUSPECT consiguió la mayor media de FPS reales**, un 2,43 % má
 
 | Versión | Cambios y descargas | Código |
 | --- | --- | --- |
+| **v2.4.0** | [Beer RR en tarjetas con menos memoria](https://github.com/DKSus17/Suspect/releases/tag/v2.4.0) | [Ver v2.4.0](https://github.com/DKSus17/Suspect/tree/v2.4.0) |
 | **v2.3.0** | [Generación de fotogramas, luces rotas y ajustes de otros launchers](https://github.com/DKSus17/Suspect/releases/tag/v2.3.0) | [Ver v2.3.0](https://github.com/DKSus17/Suspect/tree/v2.3.0) |
 | **v2.2.1** | [Calidad máxima, reflejos y arreglos al guardar](https://github.com/DKSus17/Suspect/releases/tag/v2.2.1) | [Ver v2.2.1](https://github.com/DKSus17/Suspect/tree/v2.2.1) |
 | **v2.1.0** | [Ajuste automático, códigos de ajustes y copias de partidas](https://github.com/DKSus17/Suspect/releases/tag/v2.1.0) | [Ver v2.1.0](https://github.com/DKSus17/Suspect/tree/v2.1.0) |
@@ -188,7 +197,7 @@ Esta versión lleva trabajo e ideas de otros proyectos libres. Gracias a todos l
 - **RenoDX y openNR, de clshortfuse, y VI-Ultrawide, de outcome** (MIT) — El método de HDR, la compilación de DLSS 5 para RTX 20, 30 y 40 (no viene incluida) y las imágenes de carga en pantallas anchas.
 - **[klizas](https://github.com/klizas)** — El launcher de Linux, sus arreglos con Proton y sus comprobaciones en GitHub, en [propuestas a este proyecto](https://github.com/DKSus17/Suspect/pulls?q=is%3Apr+author%3Aklizas+is%3Amerged).
 
-GPL-3.0-or-later · Motor basado en larp-more-better v0.8.1, con arreglos posteriores suyos y de VODKA · VISE 0.9.5 de letilav0 (MIT). [Créditos y licencias](https://github.com/DKSus17/Suspect/releases/download/v2.3.0/VIctory-Suspect-v2.3.0-licenses.zip) · [Código fuente](https://github.com/DKSus17/Suspect/releases/download/v2.3.0/VIctory-Suspect-v2.3.0-source.zip)
+GPL-3.0-or-later · Motor basado en larp-more-better v0.8.1, con arreglos posteriores suyos y de VODKA · VISE 0.9.5 de letilav0 (MIT). [Créditos y licencias](https://github.com/DKSus17/Suspect/releases/download/v2.4.0/VIctory-Suspect-v2.4.0-licenses.zip) · [Código fuente](https://github.com/DKSus17/Suspect/releases/download/v2.4.0/VIctory-Suspect-v2.4.0-source.zip)
 
 [Licencia](LICENSE) · [Avisos del motor](engine/NOTICE.md) · [Avisos del launcher](launcher/NOTICE.md)
 

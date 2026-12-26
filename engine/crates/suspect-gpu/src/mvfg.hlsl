@@ -46,9 +46,59 @@ Texture2D<float4> depthA : register(t4);
 Texture2D<float4> mvA : register(t5);
 RWTexture2D<float4> dil : register(u0);
 RWBuffer<uint> keys : register(u1);
-RWTexture2D<float4> lvl[7] : register(u2);
+// One by one and not as an array, whose index Wine's compiler does not take (after larp-more-better, df51fb4 of
+// voiceovarian1-max).
+RWTexture2D<float4> lvl0 : register(u2);
+RWTexture2D<float4> lvl1 : register(u3);
+RWTexture2D<float4> lvl2 : register(u4);
+RWTexture2D<float4> lvl3 : register(u5);
+RWTexture2D<float4> lvl4 : register(u6);
+RWTexture2D<float4> lvl5 : register(u7);
+RWTexture2D<float4> lvl6 : register(u8);
 RWTexture2D<float4> outImg : register(u9);
 SamplerState linearClamp : register(s0);
+
+void lvl_dims(uint i, out uint w, out uint h)
+{
+    w = 0u;
+    h = 0u;
+    switch (i)
+    {
+    case 0u: lvl0.GetDimensions(w, h); break;
+    case 1u: lvl1.GetDimensions(w, h); break;
+    case 2u: lvl2.GetDimensions(w, h); break;
+    case 3u: lvl3.GetDimensions(w, h); break;
+    case 4u: lvl4.GetDimensions(w, h); break;
+    case 5u: lvl5.GetDimensions(w, h); break;
+    default: lvl6.GetDimensions(w, h); break;
+    }
+}
+float4 lvl_load(uint i, int2 p)
+{
+    switch (i)
+    {
+    case 0u: return lvl0[p];
+    case 1u: return lvl1[p];
+    case 2u: return lvl2[p];
+    case 3u: return lvl3[p];
+    case 4u: return lvl4[p];
+    case 5u: return lvl5[p];
+    default: return lvl6[p];
+    }
+}
+void lvl_store(uint i, int2 p, float4 v)
+{
+    switch (i)
+    {
+    case 0u: lvl0[p] = v; break;
+    case 1u: lvl1[p] = v; break;
+    case 2u: lvl2[p] = v; break;
+    case 3u: lvl3[p] = v; break;
+    case 4u: lvl4[p] = v; break;
+    case 5u: lvl5[p] = v; break;
+    default: lvl6[p] = v; break;
+    }
+}
 
 float rz_of(float d) { return (flags & F_DEPTH_INVERTED) != 0u ? d : 1.0 - d; }
 float meters(float rz)
@@ -157,7 +207,7 @@ float2 mA(int2 q) { return mv_of(mvA, clamp(q, int2(0, 0), int2(rszA) - 1), vsca
     if (o.x >= int(rsz.x) || o.y >= int(rsz.y))
         return;
     keys[uint(o.y) * rsz.x + uint(o.x)] = 0u;
-    lvl[0][o] = float4(0.0, 0.0, 0.0, 0.0);
+    lvl0[o] = float4(0.0, 0.0, 0.0, 0.0);
 }
 #elif PASS == 2 || PASS == 3 // ---------------- scatter: B's texels to their place at time t ----------------
 void splat(float2 pos, uint key, float4 v)
@@ -174,7 +224,7 @@ void splat(float2 pos, uint key, float4 v)
         InterlockedMax(keys[i], key, was);
 #else
         if (keys[i] == key)
-            lvl[0][q] = v;
+            lvl0[q] = v;
 #endif
     }
 }
@@ -201,8 +251,8 @@ void splat(float2 pos, uint key, float4 v)
 [numthreads(8, 8, 1)] void main(uint3 id : SV_DispatchThreadID)
 {
     uint sw, sh, dw, dh;
-    lvl[level].GetDimensions(sw, sh);
-    lvl[level + 1].GetDimensions(dw, dh);
+    lvl_dims(level, sw, sh);
+    lvl_dims(level + 1u, dw, dh);
     const int2 o = int2(id.xy);
     if (o.x >= int(dw) || o.y >= int(dh))
         return;
@@ -213,29 +263,29 @@ void splat(float2 pos, uint key, float4 v)
         const int2 q = o * 2 + int2(j & 1, j >> 1);
         if (q.x >= int(sw) || q.y >= int(sh))
             continue;
-        const float4 v = lvl[level][q];
+        const float4 v = lvl_load(level, q);
         if (v.w > 0.5 && v.z < bd)
         {
             bd = v.z;
             best = v;
         }
     }
-    lvl[level + 1][o] = best;
+    lvl_store(level + 1u, o, best);
 }
 #elif PASS == 5 // ---------------- pyramid up: a hole takes its parent ----------------
 [numthreads(8, 8, 1)] void main(uint3 id : SV_DispatchThreadID)
 {
     uint fw, fh, pw, ph;
-    lvl[level].GetDimensions(fw, fh);
-    lvl[level + 1].GetDimensions(pw, ph);
+    lvl_dims(level, fw, fh);
+    lvl_dims(level + 1u, pw, ph);
     const int2 o = int2(id.xy);
     if (o.x >= int(fw) || o.y >= int(fh))
         return;
-    if (lvl[level][o].w > 0.5)
+    if (lvl_load(level, o).w > 0.5)
         return;
-    const float4 p = lvl[level + 1][min(o / 2, int2(pw, ph) - 1)];
+    const float4 p = lvl_load(level + 1u, min(o / 2, int2(pw, ph) - 1));
     if (p.w > 0.5)
-        lvl[level][o] = float4(p.xyz, 1.0);
+        lvl_store(level, o, float4(p.xyz, 1.0));
 }
 #elif PASS == 6 // ---------------- resolve: the generated frame at time t ----------------
 // Colors are worked on in "8-bit units", 0..255 of a display encoding (as stored for the title's 8-bit pictures, PQ
@@ -253,16 +303,14 @@ float3 pq_decode(float3 e)
 float4 enc(float4 c) { return (flags & F_HDR) != 0u ? float4(pq_encode(c.rgb) * 255.0, c.a) : c * 255.0; }
 float4 fetch(Texture2D<float4> s, int2 q) { return enc(s.Load(int3(clamp(q, int2(0, 0), int2(osz) - 1), 0))); }
 float4 bilinear(Texture2D<float4> s, float2 q) { return enc(s.SampleLevel(linearClamp, q / float2(osz), 0.0)); }
-float3 lp5(Texture2D<float4> s, float2 q)
+// The mean of the 6x6 texels around a place (each sample falls between four), which the grain of a road does not sway.
+float3 mean(Texture2D<float4> s, float2 q)
 {
-    const int2 c = int2(q);
+    const float2 c = floor(q); // a pixel's corner and its middle are the same place
     float3 a = float3(0.0, 0.0, 0.0);
-    for (int k = 0; k < 5; ++k)
-    {
-        const int2 off = k == 0 ? int2(0, 0) : int2((k & 1) != 0 ? 8 : -8, k > 2 ? 8 : -8);
-        a += fetch(s, c + off).rgb;
-    }
-    return a / 5.0;
+    for (int k = 0; k < 9; ++k)
+        a += bilinear(s, c + 2.0 * float2(k % 3 - 1, k / 3 - 1)).rgb;
+    return a / 9.0;
 }
 float4 out_of(float3 c, float a)
 {
@@ -284,6 +332,105 @@ bool near_edge(bool inA_, int2 q, float zP)
     }
     return false;
 }
+// The same beside something about as near that moves otherwise (the car over the road next to it), at speed.
+bool beside(bool inA_, int2 q, float zP, float2 v)
+{
+    const float2 own = inA_ ? mA(q) : mB(q); // of the same step as its neighbors'
+    [loop]
+    for (int k = 0; k < 8; ++k)
+    {
+        const int2 n = q + ((k & 1) != 0 ? -1 : 1) * (1 + (k >> 2)) * ((k & 2) != 0 ? int2(0, 1) : int2(1, 0));
+        const float2 d = (inA_ ? mA(n) : mB(n)) - own;
+        [branch]
+        if (dot(d, d) > 0.36 * dot(v, v))
+        {
+            if (meters(inA_ ? rzA(n) : rzB(n)) < zP * 1.1)
+                return true;
+        }
+    }
+    return false;
+}
+float most(float3 d) { return max(d.r, max(d.g, d.b)); }
+// Is there something drawn at p that stays in place? The same place alike in A and B does not say so: where a painted
+// line jumps over a piece of dark asphalt both have asphalt there. A letter has its own edge beside it, which stays in
+// place too, and over ground that moves (the edge of the car stays as well, but there the title's motion says so). `both`:
+// it has one on two opposite sides, where the edge of a shadow has one.
+bool drawn_here(int2 p, float3 here, float2 sc, bool both)
+{
+    uint sides = 0u;
+    const int FAR[6] = { 1, 2, 3, 4, 6, 8 }; // strokes of 1 to 8 px at 1080 lines, and as wide in proportion at more
+    const int more = max(int(osz.y + 540u) / 1080, 1);
+    [loop]
+    for (int k = 0; k < 24; ++k)
+    {
+        const int far_ = FAR[k >> 2] * more;
+        const int2 n = p + (((k & 1) != 0) ? -far_ : far_) * (((k & 2) != 0) ? int2(0, 1) : int2(1, 0));
+        const float3 a = fetch(frameA, n).rgb;
+        [branch]
+        if (most(abs(a - here)) >= 24.0)
+        {
+            const float2 mn = mB(int2(float2(n) / sc)) * sc;
+            if (most(abs(a - fetch(frameB, n).rgb)) <= 6.0 && dot(mn, mn) > 4.0)
+            {
+                sides |= 1u << uint(k & 3);
+                if (!both || (sides & 3u) == 3u || (sides & 12u) == 12u)
+                    return true;
+            }
+        }
+    }
+    return false;
+}
+// Something that stands still on screen at q (render pixels) over ground at zP that moves by L px, and is not farther than
+// it. B's own motion says so: it is of the same step as the ground's, where A's is of the step before (a camera that starts
+// to turn moves nothing in it).
+bool stays(float2 q, float L, float zP)
+{
+    const float2 m = mB(int2(q));
+    return dot(m, m) < 0.16 * L * L && meters(rzB(int2(q))) < zP * 1.5 + 1.0;
+}
+// How much of the ground at q, moving by v, goes past the frame's edge in the same step that brings it out from under
+// something that stays: 1 under the car that is driven, at speed.
+float under(float2 q, float2 v, float zP)
+{
+    const float L = length(v);
+    const float2 dir = v / L, lim = float2(rsz);
+    const float2 room = float2(dir.x > 0.0 ? q.x : lim.x - q.x, dir.y > 0.0 ? q.y : lim.y - q.y) / max(abs(dir), 1e-3);
+    const float out_ = max(min(room.x, room.y), 0.0), left = L - out_;
+    [branch]
+    if (left <= 0.0)
+        return 0.0;
+    // It is the ground that leaves, and not a thing on it (a car of the traffic, with ground behind it that stands still):
+    // at the edge B moves the same way, and where that was in A, both frames show something as far.
+    const float2 edge = mB(int2(q - dir * out_)) - v, was = clamp(q + dir * left, 0.5, lim - 0.5);
+    const float farB = meters(rzB(int2(was)));
+    if (dot(edge, edge) > 0.25 * L * L || abs(meters(rzA(int2(was * float2(rszA) / lim))) - farB) > 0.15 * farB)
+        return 0.0;
+    [loop]
+    for (int k = 0; k <= 8; ++k)
+    {
+        float s = left * float(k) / 8.0;
+        const float2 a = q + dir * s;
+        if (any(a < float2(0.0, 0.0)) || any(a >= lim))
+            return 0.0;
+        [branch]
+        if (stays(a, L, zP))
+        {
+            // where it begins, or the rows between two of these steps would differ
+            float before = k > 0 ? s - left / 8.0 : s;
+            [loop]
+            for (int n = 0; n < 4; ++n)
+            {
+                const float half_ = 0.5 * (before + s);
+                if (stays(q + dir * half_, L, zP))
+                    s = half_;
+                else
+                    before = half_;
+            }
+            return saturate((left - s) / (0.15 * L));
+        }
+    }
+    return 0.0;
+}
 [numthreads(8, 8, 1)] void main(uint3 id : SV_DispatchThreadID)
 {
     const int2 p = int2(id.xy);
@@ -297,12 +444,15 @@ bool near_edge(bool inA_, int2 q, float zP)
     const float2 sc = float2(osz) / float2(rsz);
     const float2 scA = float2(osz) / float2(rszA);
     const int2 r = clamp(int2(float2(p) / sc), int2(0, 0), int2(rsz) - 1);
-    float4 v = lvl[0][r];
+    float4 v = lvl0[r];
     // no motion found at any pyramid level (a band wider than the coarsest cell where the scene enters the frame while
     // turning): B's own motion here
     if (v.w < 0.5)
         v = float4(mB(r), rzB(r), 1.0);
-    const bool hole = keys[uint(r.y) * rsz.x + uint(r.x)] == 0u;
+    // (B's lowest row also reaches the row beside it, whose own part is past the edge: a dark line across, of the car)
+    const float2 rB = (float2(p) + 0.5) / sc - (1.0 - t) * v.xy;
+    const bool gone = any(rB < float2(0.0, 0.0)) || any(rB >= float2(rsz));
+    const bool hole = gone || keys[uint(r.y) * rsz.x + uint(r.x)] == 0u;
     // A gap because B's part has left the frame, not because something covers it (at speed: a line and a box along the
     // bottom and right): B's own motion continued past the frame edge, followed back to the last place inside the frame.
     bool offB = false;
@@ -373,14 +523,18 @@ bool near_edge(bool inA_, int2 q, float zP)
     const float2 c = float2(p) + 0.5;
     const float2 qA = c + t * m;
     const float2 qB = c - (1.0 - t) * m;
-    const float4 cA = bilinear(frameA, qA);
-    const float4 cB = bilinear(frameB, qB);
+    float4 cA = bilinear(frameA, qA);
+    float4 cB = bilinear(frameB, qB);
+    const float apart = most(abs(cA.rgb - cB.rgb));
     const float2 lim = float2(osz);
     const bool inA = all(qA >= float2(0.0, 0.0)) && all(qA < lim);
     const bool inB = all(qB >= float2(0.0, 0.0)) && all(qB < lim);
     bool visA = inA;
     float softA = 1.0; // A's share, lowered step by step as A's own motion disagrees (a hard switch showed as outlines)
     float2 mA_land = float2(1e4, 1e4); // A's own motion where the A sample lands (unknown: huge)
+    // (B's there, too: A's is of the step before, and all of it stands still when a camera only starts to turn)
+    // (a few px around it, or a car that is not where it was in A leaves a strip of lit road along its edge)
+    float stillB = dot(mA_land, mA_land); // (set below; the smallest square of B's motion there)
     const bool visB0 = !hole && inB;
     const float zP = meters(v.z);
     if (visA)
@@ -399,6 +553,19 @@ bool near_edge(bool inA_, int2 q, float zP)
             softA = 1.0 - saturate((length(mA_land - v.xy) - lim_m) / (0.5 * lim_m));
         }
     }
+    [branch]
+    if (inA && dot(mA_land, mA_land) * (sc.x * sc.x) < 576.0)
+    {
+        stillB = 1e8;
+        const float near_px = float(osz.y) / 180.0;
+        [loop]
+        for (int k = 0; k < 9; ++k)
+        {
+            const float2 around = k == 0 ? float2(0.0, 0.0) : float2((k & 1) != 0 ? -1.0 : 1.0, 0.0) * ((k - 1 & 4) != 0 ? 2.7 : 1.0);
+            const float2 there = mB(int2((qA + ((k & 2) != 0 ? around.yx : around) * near_px) / sc));
+            stillB = min(stillB, dot(there, there));
+        }
+    }
     const float dA0 = rzA(int2(float2(p) / scA));
     bool visB = visB0;
     // the character's outline as a hairline in the sky on both sides on camera turns: one sample lands right beside
@@ -411,6 +578,20 @@ bool near_edge(bool inA_, int2 q, float zP)
             visA = false;
         else if (eB && !eA)
             visB = false;
+        // (the car and the road next to it are about as far: its outline showed once more on the road, half a step away.
+        // Only the color of the other frame is taken; the rules below still ask both)
+        else
+        {
+            [branch]
+            if (dot(v.xy, v.xy) > 64.0 && (flags & F_NOCORE) == 0u)
+            {
+                const bool cutA = beside(true, int2(qA / scA), zP, v.xy), cutB = beside(false, int2(qB / sc), zP, v.xy);
+                if (cutA && !cutB)
+                    cA = cB;
+                else if (cutB && !cutA)
+                    cB = cA;
+            }
+        }
     }
     // near the edge of the frame a sample fades out, so the line where one frame stops having the scene does not show
     const float few = (flags & F_NOCORE) == 0u ? 200.0 : 48.0;
@@ -429,20 +610,55 @@ bool near_edge(bool inA_, int2 q, float zP)
     // title's motion is the ground's, so the warp carries lit road into the shadow and the dark strip down the road.
     // Where only one frame gives the sample, or the two disagree, and the same place is about equally bright in both
     // real frames, take that place itself.
-    if ((flags & F_NOSHADE) == 0u)
+    float passing = 0.0; // 1: ground that something painted on it passes over
+    if ((flags & F_NOSHADE) == 0u && max(most(abs(o.rgb - a0.rgb)), most(abs(o.rgb - b0.rgb))) > 6.0)
     {
         bool want = false;
         float kdis = 1.0;
+        const float3 Aw = mean(frameA, qA), Bw = mean(frameB, qB), A0 = mean(frameA, float2(p)), B0 = mean(frameB, float2(p));
+        // how far what the motion brings is from what the place itself shows, and how much of that the place may change
+        // between the two frames and still be the same
+        const float off = most(abs(Aw * wA + Bw * (1.0 - wA) - A0 * (1.0 - t) - B0 * t));
+        const float alike = max(6.0, 0.25 * off);
+        float need = saturate((off - 4.0) / 4.0);
         if (visA && visB && wA > 0.05 && wA < 0.95 && (flags & (F_NOCORE | F_NOBOTH)) == 0u)
         {
-            const float3 dw3 = abs(cA.rgb - cB.rgb);
-            kdis = saturate((max(dw3.r, max(dw3.g, dw3.b)) - 10.0) / 10.0);
-            if (min(fA, fB) < 1.0)
+            kdis = saturate((most(abs(Aw - Bw)) - 10.0) / 10.0);
+            need = max(need, kdis); // (halfway across a shadow's edge the two cancel out)
+            if (off > 12.0)
+            {
+                // The two agree on something the place itself does not show: it is either on its way past (a painted line)
+                // or stays where it is itself (the car's shadow, beside a strip of sun in it), and so does the place.
+                const float mvA = most(abs(Aw - mean(frameB, qA))), mvB_ = most(abs(Bw - mean(frameA, qB)));
+                kdis = max(kdis, 1.0 - saturate((max(mvA, mvB_) - alike) / alike));
+                // Both are on their way past and the place shows plain ground, that moves as the title says: a line that goes
+                // from the sun into a shadow. The two do not agree on it, and it got a hole of asphalt, which the place has
+                // in both frames. (What is drawn on the screen stays there itself, and is not at its place a step on.)
+                [branch]
+                if (min(mvA, mvB_) > alike)
+                {
+                    const float2 was = c + m, next = c - m;
+                    float ground = 1e3;
+                    if (all(next >= 0.0) && all(next < lim))
+                        ground = most(abs(A0 - mean(frameB, next)));
+                    if (all(was >= 0.0) && all(was < lim))
+                        ground = min(ground, most(abs(B0 - mean(frameA, was))));
+                    passing = saturate((min(mvA, mvB_) - alike) / alike) * (1.0 - saturate((ground - 2.0 * alike) / alike)); // (four for a letter)
+                    kdis *= 1.0 - passing;
+                }
+            }
+            // near the edge of the frame one of the two weighs more
+            else if (min(fA, fB) < 1.0)
                 kdis = max(kdis, saturate((abs(wA - 0.5) * 2.0 - 0.1) / 0.8));
             want = kdis > 0.0;
         }
+        // (one frame alone gives the sample: what it shows may be on its way past here too)
         else if (wA <= 0.05 && !hole && inA && inB)
-            want = dot(mA_land, mA_land) * (sc.x * sc.x) < 256.0;
+        {
+            want = max(dot(mA_land, mA_land), stillB) * (sc.x * sc.x) < 256.0;
+            if (want)
+                kdis = 1.0 - saturate((most(abs(Bw - mean(frameA, qB))) - alike) / alike);
+        }
         else if (wA >= 0.95 && hole && inA)
         {
             want = !inB;
@@ -457,28 +673,42 @@ bool near_edge(bool inA_, int2 q, float zP)
                     want = !(all(u >= float2(0.0, 0.0)) && all(u < lim));
                 }
             }
+            if (want)
+                kdis = 1.0 - saturate((most(abs(Aw - mean(frameB, qA))) - alike) / alike);
         }
         if (want)
         {
-            const float3 A0 = lp5(frameA, float2(p)), B0 = lp5(frameB, float2(p));
-            const float3 d0 = abs(A0 - B0);
-            const float kst = kdis * (1.0 - saturate((max(d0.r, max(d0.g, d0.b)) - 6.0) / 6.0));
-            if (kst > 0.0 && (flags & F_NOCORE) == 0u)
-                o.rgb = lerp(o.rgb, a0.rgb * (1.0 - t) + b0.rgb * t, kst);
-            else if (kst > 0.0)
-            {
-                const float3 Aw = lp5(frameA, qA), Bw = lp5(frameB, qB);
+            const float kst = kdis * (1.0 - saturate((most(abs(A0 - B0)) - alike) / alike));
+            if ((flags & F_NOCORE) == 0u)
+                o.rgb = lerp(o.rgb, a0.rgb * (1.0 - t) + b0.rgb * t, kst * need);
+            else
                 o.rgb = clamp(o.rgb + kst * ((A0 * (1.0 - t) + B0 * t) - (Aw * wA + Bw * (1.0 - wA))), 0.0, 255.0);
-            }
         }
     }
     // B's part is past the frame edge and A, where the sample lands, shows something that stands still on screen (the
     // car): neither frame has this place, so the same place in both
     if (offB && inA && dot(mA_land, mA_land) * (sc.x * sc.x) < 576.0)
     {
-        const float2 md = mA_land - v.xy;
+        const float2 md = stillB * (sc.x * sc.x) < 576.0 ? mA_land - v.xy : float2(0.0, 0.0);
+        // (of one frame alone: a line that crosses it is elsewhere in the other, and both together show it twice)
         if (dot(md, md) > 0.36 * dot(v.xy, v.xy))
-            o = a0 * (1.0 - t) + b0 * t;
+            o = t < 0.5 ? a0 : b0;
+    }
+    // The ground between the car that is driven and the edge of the frame, at speed: some of it is in A alone, some in B
+    // alone and some in neither, under a shadow that stays in place, and every border between those showed. All of it from
+    // the nearer of the two frames, as it is; to the sides it goes over into what the motion brings. Only what leaves at the
+    // lower edge: through a car's side window the frame between is worth more than one piece.
+    const float pace = length(v.xy);
+    const float down = saturate((-v.y - abs(v.x)) / max(0.3 * pace, 1e-3));
+    [branch]
+    if ((flags & F_NOCORE) == 0u && pace > 8.0 && down > 0.0)
+    {
+        const float2 across = float2(-v.y, v.x) / pace * float(rsz.y) / 54.0, at = (float2(p) + 0.5) / sc;
+        float whole = 0.0;
+        [loop]
+        for (int k = -2; k <= 2; ++k)
+            whole += under(clamp(at + across * float(k), 0.5, float2(rsz) - 0.5), v.xy, zP) / 5.0;
+        o = lerp(o, t < 0.5 ? a0 : b0, whole * down);
     }
     // a thin near thing (a pole, a wire) passing between its places in A and B: both frames show the far background
     const float z0 = min(meters(dA0), meters(rzB(r)));
@@ -495,7 +725,22 @@ bool near_edge(bool inA_, int2 q, float zP)
             const float3 dn = abs(fetch(frameA, n).rgb - fetch(frameB, n).rgb);
             ns += max(dn.r, max(dn.g, dn.b)) < 2.5 ? 1 : 0;
         }
-        text_here = ns >= 3;
+        [branch]
+        if (ns >= 3)
+        {
+            text_here = most(abs(o.rgb - a0.rgb)) < 6.0; // nothing to ask
+            [branch]
+            if (!text_here)
+            {
+                // a letter without a rim: where the title's motion would have brought it from and would take it, it is not
+                const float2 was = c + m, next = c - m;
+                if (all(min(was, next) >= 0.0) && all(max(was, next) < lim))
+                    text_here = most(abs(a0.rgb - bilinear(frameB, next).rgb)) > 24.0 && most(abs(b0.rgb - bilinear(frameA, was).rgb)) > 24.0;
+                [branch]
+                if (!text_here)
+                    text_here = drawn_here(p, a0.rgb, sc, passing >= 0.5);
+            }
+        }
     }
     if (text_here)
         o = (a0 + b0) * 0.5;
@@ -503,9 +748,7 @@ bool near_edge(bool inA_, int2 q, float zP)
     // barely changed -> the same place
     else if (visA && visB && !thin)
     {
-        const float3 dwv = abs(cA.rgb - cB.rgb);
-        const float dw = max(dwv.r, max(dwv.g, dwv.b));
-        if (du < 0.25 * dw && du < 24.0 && dw > 48.0)
+        if (du < 0.25 * apart && du < 24.0 && apart > 48.0 && passing < 0.5)
             o = a0 * (1.0 - t) + b0 * t;
     }
     outImg[p] = out_of(o.rgb, b0.a);

@@ -380,9 +380,9 @@ pub const SHARE_UNDER_WINE: u64 = 16 << 30;
 pub const RAW_BESIDE_SHARED: u64 = 6 << 30;
 
 /// Whether they run there where `SUSPECT_RR_RAW_SHARED_POOL` says nothing. **This line turns it on for everyone**, in
-/// the engine and in what is said beforehand: to be `true` once the game was seen right with that variable at `1`, not
-/// before. `false`: a card that shares has them off, as in 2.0.1.
-pub const RAW_BESIDE_SHARED_ON: bool = false;
+/// the engine and in what is said beforehand. `false`: a card that shares has them off, as from 2.0.1 to 2.3.0, and one
+/// of 12 or 16 GB that goes over to sharing while the game runs loses them until it has room again.
+pub const RAW_BESIDE_SHARED_ON: bool = true;
 
 /// Whether the engine may leave the raw reflections off for want of memory with this budget; `false` for one that is
 /// not known. `shares` is what `SUSPECT_ALIAS_SHARE` says of the sharing, which goes before the budget, and `beside` what
@@ -874,7 +874,9 @@ fn auto_backend(intent: &PipelineIntent, caps: &SystemCaps) -> FgBackend {
             return FgBackend::DlssNgx;
         }
     }
-    FgBackend::Fsr
+    // The engine's own, not FSR's: AMD's breaks the road that a car uncovers, around its wheels and under its bumper
+    // (seen driving, 2026-12-25). It runs on any card, and has 3x to 6x.
+    FgBackend::Mvfg
 }
 
 struct FrameGeneration {
@@ -1264,7 +1266,7 @@ mod tests {
         facts.has_external_mfg_dll = false;
         facts.nvidia_arch = NvidiaArch::Ampere30;
         let caps = caps_from_facts(&facts);
-        assert_eq!(resolve_pipeline(&intent, &caps).fg_backend, FgBackend::Fsr);
+        assert_eq!(resolve_pipeline(&intent, &caps).fg_backend, FgBackend::Mvfg);
         intent.fg_backend = FgBackend::DlssStreamline;
         let effective = resolve_pipeline(&intent, &caps);
         assert_eq!(effective.fg_backend, FgBackend::Off);

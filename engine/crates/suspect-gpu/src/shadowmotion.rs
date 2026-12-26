@@ -14,8 +14,16 @@
 //! of someone who walks goes by less than the body. Then the strip agrees: the move most of it found is tried where another
 //! or none was. The strip gets that move for its vector, and the ground in the shadow and around it keeps its own.
 //!
+//! The shadow a car drives over is told otherwise. With the sun high a strip of it looks out from under the car, lower than the
+//! road goes by in a frame: the ground there was behind the car in the last picture and has no earlier light to compare, and
+//! the generator took the strip off the car and down the road with it, the farther the faster the car. But the strip itself
+//! is in both pictures, at the same place from the car and with the same end, which no mark of the road is. So ground that
+//! comes out from under a body and is dark up to an end that goes with that body gets the body's vector; and with it the
+//! ground past that end which half way between the two pictures would still lie in the shadow. What is ground the depth says:
+//! without it none of this is done.
+//!
 //! Left as the title gives it is what is no such strip: a light that changes on an arm, a leg or a wheel (the depth tells a
-//! wide flat surface from them), ground that shows again from behind a body, light that changes as noise does, and a shadow
+//! wide flat surface from them), ground that shows again from behind a body in no shadow of its, light that changes as noise does, and a shadow
 //! that goes by less than 1.4 % of the picture's height, as does the edge of a lamp's beam. Without the depth most strips
 //! under a car are not found. On pictures of the game the shadow of a leg close to it stayed as double as it was. The colour
 //! is the one before the upscaler, where ray-traced light is still noisy: its luminance is smoothed (5x5 pixels at 640x360, as
@@ -27,7 +35,9 @@
 //! shadow's true vectors; at 100 5.9, 3.9 and 3.7; a person followed over paving 9.5, 3.2 and 3.0. Of 195 places in 40 scenes
 //! three got worse by more than 0.1 or by more than 0.2 % of their pixels: in two the error is less and more pixels are far off
 //! (driving at 50, in one of them with the true vectors too), and the shadow of a leg on a picture of the game went from 9.9 to
-//! 10.7. From 640x360 to 960x540 none did. No other generator was measured, and the detector before this one tore arms and legs
+//! 10.7. From 640x360 to 960x540 none did. With the strip under a car (2026-12-25): at 60 km/h with the car's back low in the
+//! picture 21.5 without it and with the detector of before, 3.6 with this one; at 90 38.7 and 4.9; at 50 with the car farther
+//! off 3.7, 2.6 and 3.2; the twelve scenes besides within 0.2 of before. No other generator was measured, and the detector before this one tore arms and legs
 //! with MVFG: so AMD's alone gets these vectors unless they are asked for by name ([`wanted`]).
 //!
 //! Whose work this is: it began as `fg_shadow_motion` of LarpCity (`b38c5ee2`, `2531ab36`, `2ea96304`), in the form

@@ -19,9 +19,10 @@ fn texture(format: DXGI_FORMAT, [width, height]: [u32; 2], flags: D3D12_RESOURCE
     }
 }
 
-/// A start that says nothing is one of 2.0.1's, until `RAW_BESIDE_SHARED_ON` says otherwise.
+/// Beer RR runs beside a shared pool without a variable, and `0` still leaves it off.
 #[test]
-fn the_switch_is_off_until_it_is_turned_on() {
+fn a_shared_pool_makes_room_unless_the_switch_says_no() {
+    assert!(switch(None), "a player does not have to write a variable");
     for (value, wanted) in [
         (None, ON_BY_DEFAULT), (Some(""), ON_BY_DEFAULT), (Some("maybe"), ON_BY_DEFAULT), (Some("0"), false), (Some(" 0 "), false),
         (Some("OFF"), false), (Some("false"), false), (Some("no"), false), (Some("1"), true), (Some(" 1 "), true),

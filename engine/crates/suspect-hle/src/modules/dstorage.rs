@@ -39,9 +39,11 @@ use windows_sys::Win32::Storage::FileSystem::{
 
 mod destinations;
 mod inflate_cache;
+mod level;
 mod stats;
 mod store;
 
+use level::set_worker_priority;
 use stats::{Phase, Served, Stamp};
 
 use super::xasync::{E_INVALIDARG, E_NOTIMPL, E_PENDING};
@@ -882,7 +884,10 @@ impl Scheduler {
     }
 
     fn lock(&self) -> MutexGuard<'_, Lanes> {
-        self.lanes.lock().unwrap_or_else(|e| e.into_inner())
+        let lanes = self.lanes.lock().unwrap_or_else(|e| e.into_inner());
+        #[cfg(test)]
+        level::tests::note(level::tests::At::Locked);
+        lanes
     }
 }
 
@@ -905,41 +910,41 @@ fn depth_now() -> (usize, usize) {
         .fold((0, 0), |(w, r), l| (w + l.reads.len(), r + l.running.len()))
 }
 
-#[cfg(windows)]
-#[inline(never)]
-fn set_worker_priority(foreground: bool) {
-    use windows_sys::Win32::System::Threading::{
-        GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL, THREAD_PRIORITY_NORMAL,
-    };
-    let priority = if foreground { THREAD_PRIORITY_NORMAL } else { THREAD_PRIORITY_BELOW_NORMAL };
-    unsafe { SetThreadPriority(GetCurrentThread(), priority) };
-}
+// A worker's priorities, as Windows counts them (`THREAD_PRIORITY_*`).
+const BELOW_NORMAL: i32 = -1;
+/// That of most of the title's threads.
+const NORMAL: i32 = 0;
+#[cfg(test)]
+const ABOVE_NORMAL: i32 = 1;
 
 /// A worker: runs the next read of the most deserving queue.
 #[inline(never)]
 fn work(scheduler: &'static Scheduler) {
     let _ = suspect_core::thread_policy::apply_ring_e_thread("DirectStorage decompression");
     Scratch::keep_as_worker();
-    #[cfg(windows)]
-    set_worker_priority(false);
-    #[cfg(windows)]
+    // Below the title's threads for its reads alone ([`level`]).
+    let rest = level::holding();
+    set_worker_priority(rest);
+    let mut current = rest;
     static MIP_NORMAL_PRIO: OnceLock<bool> = OnceLock::new();
-    #[cfg(windows)]
     let mip_normal_prio = default_on(&MIP_NORMAL_PRIO, "SUSPECT_DSTORAGE_MIP_NORMAL_PRIO");
     let mut lanes = scheduler.lock();
     loop {
         let Some(mut job) = lanes.start() else {
             lanes = scheduler.work.wait(lanes).unwrap_or_else(|e| e.into_inner());
+            #[cfg(test)]
+            level::tests::note(level::tests::At::Locked);
             continue;
         };
         drop(lanes);
         stats::started(job.queued);
-        #[cfg(windows)]
         let foreground = mip_normal_prio && (job.class >= 2 || matches!(job.into, Some(Destination::Buffer(_))));
-        #[cfg(windows)]
-        if foreground {
-            set_worker_priority(true);
+        let priority = if foreground { NORMAL } else { BELOW_NORMAL };
+        if priority != current && set_worker_priority(priority) {
+            current = priority;
         }
+        #[cfg(test)]
+        level::tests::note(if foreground { level::tests::At::Foreground } else { level::tests::At::Read });
         let nvtex_served = if suspect_gpu::nvtex_store::is_active()
             && let Some(Destination::Buffer(ref hold)) = job.into
         {
@@ -952,6 +957,11 @@ fn work(scheduler: &'static Scheduler) {
         } else {
             execute(&job.request, job.into.as_ref())
         };
+        // Its read is over: up again, before the first of the locks that the
+        // title and the frame wait for, and until it has let go of the last.
+        if current < rest && set_worker_priority(rest) {
+            current = rest;
+        }
         // Release source staging budget before synchronous mip landing so another
         // queued read can enter staging without waiting on GPU upload scheduling.
         if matches!(job.into, Some(Destination::Buffer(_))) && job.staging > 0 {
@@ -970,11 +980,13 @@ fn work(scheduler: &'static Scheduler) {
         if let Some(into) = job.into.take()
             && !nvtex_served
         {
+            #[cfg(test)]
+            level::tests::note(level::tests::At::Landed);
             suspect_gpu::mips::landed(into, result.is_ok());
         }
-        #[cfg(windows)]
-        if foreground {
-            set_worker_priority(false);
+        // (Under Wine, where a worker rests below the title: down again.)
+        if current != rest && set_worker_priority(rest) {
+            current = rest;
         }
         stats::finished(&job.request, *result.as_ref().unwrap_or(&Served::Failed));
         // Release the file handle before taking the scheduler lock and before
@@ -2696,7 +2708,8 @@ fn into_destination(
     // Opens the guarded blocks. `fill` writes from user mode (a file read is
     // read beside first, see `execute`), so a block guarded again meanwhile
     // faults into the guard instead of failing the write.
-    suspect_gpu::kernel_write_begins(request.destination as usize, len);
+    // (With locks the frame waits for, as the telling below: [`level`].)
+    level::with_the_title(|| suspect_gpu::kernel_write_begins(request.destination as usize, len));
     // SAFETY: the title's destination holds `destination_size` bytes, at
     // least `len`, and nothing else writes it until completion.
     let out = unsafe { std::slice::from_raw_parts_mut(request.destination.cast::<u8>(), len) };
@@ -2705,7 +2718,7 @@ fn into_destination(
     // the file and decodes, and told before it a submission or a texture
     // drain that began meanwhile took the destination half written, with
     // nothing to tell it again. (After a failure too: part may be written.)
-    suspect_gpu::storage_wrote(request.destination as usize, len);
+    level::with_the_title(|| suspect_gpu::storage_wrote(request.destination as usize, len));
     done.map(drop)
 }
 
@@ -3711,6 +3724,13 @@ mod queue_tests {
         lanes.finish(&resumed, Ok(()));
     }
 
+    /// One at a time for the tests that hand out a mip buffer: some ask what
+    /// lies at its address once it is freed, where another's may be by then.
+    fn mip_buffers() -> MutexGuard<'static, ()> {
+        static ONE: Mutex<()> = Mutex::new(());
+        ONE.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn mip_handle_with_buffer(len: u64) -> (u64, *mut u8) {
         let handle = suspect_gpu::mips::hand_out(&suspect_gpu::mips::Range {
             kind: suspect_gpu::mips::Kind::Whole,
@@ -3733,8 +3753,88 @@ mod queue_tests {
         (handle, ptr)
     }
 
+    /// A read into title memory is told level with the title, before and after, a failed one too, and is read and
+    /// decoded at its worker's own priority.
+    #[test]
+    fn a_read_into_title_memory_is_told_level_with_the_title() {
+        use level::tests::{HELD_AT, as_worker, priority};
+        for (own, level) in [(BELOW_NORMAL, level::holding()), (NORMAL, NORMAL), (ABOVE_NORMAL, ABOVE_NORMAL)] {
+            let mut memory = [0u8; 64];
+            let at = memory.as_mut_ptr() as usize;
+            as_worker(own, || {
+                let request = Request {
+                    options: MEMORY_SOURCE,
+                    destination: at as *mut _,
+                    _page_offset: 0,
+                    destination_size: 64,
+                    source: std::ptr::null(),
+                    offset: 0,
+                    source_size: 64,
+                    intermediate_size: 0,
+                    tag: 0,
+                    name: std::ptr::null(),
+                };
+                for result in [Ok(64), Err(INVALID_DATA)] {
+                    let told = into_destination(&request, Some(&Destination::Title), 64, |_| {
+                        assert_eq!((HELD_AT.take(), priority()), (Some(level), own), "before");
+                        result
+                    });
+                    assert_eq!(told, result.map(drop));
+                    assert_eq!((HELD_AT.take(), priority()), (Some(level), own), "after {result:?}");
+                }
+            });
+        }
+    }
+
+    /// The scheduler's own workers, those of the tests beside this one too: never below the title's threads with its
+    /// lock, nor as a read lands; and below them while they read, unless the read is one that is wanted soon.
+    #[test]
+    fn a_worker_is_below_the_title_for_its_read_alone() {
+        use level::tests::{At, lowest};
+        let _one = mip_buffers();
+        let q = queue_for_test();
+        let mut raw = std::ptr::null_mut();
+        assert_eq!(create_status_array(std::ptr::null(), 1, std::ptr::null(), std::ptr::null(), &mut raw), S_OK);
+        let array: Array = raw.cast();
+        let source = [3u8; 64];
+        let mut memory = [0u8; 64];
+        let (handle, buffer) = mip_handle_with_buffer(64);
+        // Into title memory, then into a streamed texture's buffer, where it lands failed: it has no source.
+        for (destination, source, result) in
+            [(memory.as_mut_ptr(), source.as_ptr(), S_OK), (buffer, std::ptr::null(), E_INVALIDARG)]
+        {
+            enqueue_request(q, &RawRequest {
+                options: MEMORY_SOURCE,
+                destination: destination.cast(),
+                _page_offset: 0,
+                destination_size: 64,
+                source: source.cast(),
+                offset: 0,
+                source_size: 64,
+                intermediate_size: 0,
+                tag: 0,
+                name: std::ptr::null(),
+            });
+            enqueue_status(q, array, 0);
+            submit(q);
+            while !is_complete(array, 0) {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            assert_eq!(status_result(array, 0), result);
+        }
+        assert_eq!(memory, source);
+        assert_eq!(lowest(At::Read), BELOW_NORMAL);
+        for (at, least) in [(At::Foreground, NORMAL), (At::Locked, level::holding()), (At::Landed, level::holding())] {
+            assert!(lowest(at) >= least && lowest(at) != i32::MAX, "{at:?}: {}", lowest(at));
+        }
+        suspect_gpu::mips::release(handle);
+        release(array);
+        release(q);
+    }
+
     #[test]
     fn close_lane_releases_unsubmitted_mip_destinations() {
+        let _one = mip_buffers();
         let q = queue_for_test();
         let (handle, ptr) = mip_handle_with_buffer(64);
         let req = RawRequest {
@@ -3766,6 +3866,7 @@ mod queue_tests {
 
     #[test]
     fn close_lane_releases_submitted_unstarted_mip_destinations() {
+        let _one = mip_buffers();
         let q = queue_for_test();
         let (handle, ptr) = mip_handle_with_buffer(64);
         let scheduler = scheduler().unwrap();
@@ -3821,6 +3922,7 @@ mod queue_tests {
 
     #[test]
     fn enqueue_on_closed_queue_releases_mip_destination() {
+        let _one = mip_buffers();
         let q = queue_for_test();
         close(q);
 
@@ -3862,6 +3964,7 @@ mod queue_tests {
         assert_eq!(InputEncoding::from_dstorage_options(true, 7), Some(InputEncoding::ZlibBcpack));
         assert_eq!(InputEncoding::from_dstorage_options(false, 8), None);
 
+        let _one = mip_buffers();
         let (handle, ptr) = mip_handle_with_buffer(64);
         let Destination::Buffer(hold) = suspect_gpu::mips::destination(ptr as usize, 64) else {
             panic!("expected Destination::Buffer");

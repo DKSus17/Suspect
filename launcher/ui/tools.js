@@ -126,6 +126,8 @@ function unlockerRow(state) {
   if (!state) return null;
   const u = state.installed;
   const later = toml();
+  // The words of a later engine where it differs: RTX 40 passes 2x without the file, and MVFG is what generates without it.
+  const here = `mfg_here_${state.use_here}${(state.use_here === 'extra' && later) || (state.use_here === 'needed' && S.boot.own_generator) ? '_later' : ''}`;
   const install = async (path) => {
     if (later && !(await ask(say('mfg_q'), { yes: say('mfg_use') }))) return;
     const done = await attempt('mfg_install', { path });
@@ -147,7 +149,7 @@ function unlockerRow(state) {
   };
   const off = working();
   const control = h('div', { class: 'row-flex' }, state.other && btn(say('mfg_take'), () => install(state.other), 'primary', { disabled: off, title: state.other }), btn(say(u ? 'mfg_change' : 'mfg_choose'), choose, '', { disabled: off }), u && btn(say('mfg_remove'), remove, 'quiet', { disabled: off }));
-  const row = optionRow(say('o_mfg_unlocker'), `${say(later ? 'h_mfg_file' : 'h_mfg_unlocker')} ${say(later && state.use_here === 'extra' ? 'mfg_here_extra_later' : `mfg_here_${state.use_here}`)}`, control, !!u && !u.why);
+  const row = optionRow(say('o_mfg_unlocker'), `${say(later ? 'h_mfg_file' : 'h_mfg_unlocker')} ${say(here)}`, control, !!u && !u.why);
   row.classList.add('o-file');
   if (u) {
     row.querySelector('.name').append(' ', h('span', { class: `tag ${u.why ? 'warn' : 'on'}` }, say(u.why ? 'mfg_gone' : 'mfg_on')));

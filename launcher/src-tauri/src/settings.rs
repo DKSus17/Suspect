@@ -1261,11 +1261,31 @@ fn opennr_folder(root: &Path, doc: &UnifiedDoc) -> Option<PathBuf> {
     (chosen && crate::nvfiles::open_model(root)).then(|| root.join(crate::nvfiles::OPENNR_FOLDER))
 }
 
+/// The last engine whose automatic frame generator is AMD's FSR (2x) where NVIDIA's cannot run.
+const LAST_WITH_FSR: (u64, u64, u64) = (2, 3, 0);
+
+/// Whether the automatic frame generator of the engine `version` is its own, MVFG (2x to 6x), where NVIDIA's cannot run.
+pub fn own_generator(version: &str) -> bool {
+    let (major, minor, patch, ..) = crate::engine::version_key(version);
+    // A build of the repository may be numbered below 1.0.
+    major == 0 || (major, minor, patch) > LAST_WITH_FSR
+}
+
 /// What the engine in `root` would make of the file's choices here, by its own resolver. `unlocker`: a start
 /// puts the player's MFG Unlocker beside it.
 pub fn effective(root: &Path, doc: &UnifiedDoc, pc: &Pc, unlocker: bool) -> EffectivePipeline {
     let caps = caps(root, doc, pc, unlocker, pc.card.as_ref());
-    pipeline::resolve_pipeline(&pipeline::resolve_pipeline_intent(doc, |name| override_of(doc, name)), &caps)
+    let mut intent = pipeline::resolve_pipeline_intent(doc, |name| override_of(doc, name));
+    let given = pipeline::resolve_pipeline(&intent, &caps);
+    let to_own = intent.fg_backend == pipeline::FgBackend::Auto && given.fg_backend == pipeline::FgBackend::Mvfg;
+    if !to_own || own_generator(&crate::engine::noted(root).version) {
+        return given;
+    }
+    // The resolver here is the newest engine's: an older one takes FSR there.
+    intent.fg_backend = pipeline::FgBackend::Fsr;
+    let mut older = pipeline::resolve_pipeline(&intent, &caps);
+    older.frame_gen.requested = given.frame_gen.requested;
+    older
 }
 
 /// What this PC can do with `card`, as the engine's resolver asks for it.
@@ -1955,9 +1975,37 @@ mod tests {
         let v = seen_now(home);
         let of = |key: &str| v.pipeline.iter().find(|f| f.key == key).unwrap();
         assert_eq!((of("upscaler").state, of("ray_reconstruction").state), ("on", "on"));
-        assert_eq!((of("frame_generation").state, of("frame_generation").gives.as_str()), ("adjusted", "fsr 2x"), "an RTX 30 without the unlocker");
+        assert_eq!((of("frame_generation").state, of("frame_generation").gives.as_str()), ("on", "mvfg 4x"), "an RTX 30 without the unlocker");
+        change(home, &[to("graphics.fg_backend", "fsr")]).unwrap();
+        let v = seen_now(home);
+        let of = |key: &str| v.pipeline.iter().find(|f| f.key == key).unwrap();
+        assert_eq!((of("frame_generation").state, of("frame_generation").gives.as_str()), ("adjusted", "fsr 2x"), "FSR by name stays FSR");
         set_variable(home, "SUSPECT_UPSCALER", Some("fsr")).unwrap();
         assert_eq!(seen_now(home).pipeline[0].state, "override");
+    }
+
+    /// Up to 2.3.0 the automatic generator is FSR where NVIDIA's cannot run, and later the engine's own.
+    #[test]
+    fn the_automatic_generator_is_that_of_the_engine_chosen() {
+        let gives = |tag: &str, backend: &str| {
+            let doc = parse(&format!("[graphics]\nfg_backend = \"{backend}\"\nfg_multiplier = \"4x\"\n"));
+            let given = effective(Path::new(tag), &doc, &pc(Arch::Ampere), false);
+            let f = super::features(&given).into_iter().find(|f| f.key == "frame_generation").unwrap();
+            (f.asked, f.gives, f.state)
+        };
+        for later in ["v2.3.1", "v2.3.1-beta", "v2.3.1-local-283ec7ed", "v2.4.0", "v3.0.0", "v0.1.0"] {
+            assert!(own_generator(later), "{later}");
+            assert_eq!(gives(later, "auto"), ("auto 4x".into(), "mvfg 4x".into(), "on"), "{later}");
+        }
+        for older in ["v2.0.0", "v2.2.1", "v2.3.0-beta", "v2.3.0", "v2.3.0-local-283ec7ed"] {
+            assert!(!own_generator(older), "{older}");
+            assert_eq!(gives(older, "auto"), ("auto 4x".into(), "fsr 2x".into(), "adjusted"), "{older}");
+        }
+        // One chosen by name is that one with every engine.
+        for tag in ["v2.3.0", "v2.3.1"] {
+            assert_eq!(gives(tag, "mvfg").1, "mvfg 4x", "{tag}");
+            assert_eq!(gives(tag, "fsr").1, "fsr 2x", "{tag}");
+        }
     }
 
     /// RTX 20 to 40 have DLSS 5 through the openNR build alone: its folder counts as the model's where it is chosen.

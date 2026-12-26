@@ -149,7 +149,7 @@ fn backend_streamline_from(env: Option<&str>, preferred: bool, inputs: BackendIn
 pub fn backend_streamline() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        if crate::dlssfg::chosen() == crate::dlssfg::Generator::Mvfg {
+        if crate::dlssfg::mvfg_named() {
             return false;
         }
         let env = std::env::var("SUSPECT_FG_BACKEND").ok();
@@ -1509,6 +1509,8 @@ struct State {
     stepped_down: bool,
     /// The count the player asks for, as of the last present.
     asked: u32,
+    /// Turned off last with its memory kept, for when it goes on again.
+    retained: bool,
     /// True once an external MFG unlocker or older Streamline plugin rejected
     /// explicit buffer formats / mvec-depth dimensions and accepted minimal options.
     minimal_options: bool,
@@ -2294,8 +2296,13 @@ fn set_switch(functions: &Functions, state: &mut State, on: bool, wanted: u32, s
     let target = if on && state.dynamic_supported { asked_target } else { None };
     let rearm = on && NEEDS_REARM.load(Acquire);
     let format_changed = on && (formats != state.applied_formats || ui_recomp != state.applied_ui_recomp);
+    // Held off for a menu, a film or the background it keeps its memory, as the setting still asks for it. Turned off by the
+    // player it gives it back, also where it was held off already.
+    let retain = on || state.asked != 0;
+    let release = !on && !retain && state.retained;
     if !rearm
         && !format_changed
+        && !release
         && on == state.on
         && generated == state.generated
         && target == state.dynamic_target
@@ -2324,7 +2331,7 @@ fn set_switch(functions: &Functions, state: &mut State, on: bool, wanted: u32, s
         let mut options = abi::DlssgOptions::new(mode);
         options.dynamic_target_frame_rate = target.unwrap_or_default() as f32;
         options.num_frames_to_generate = gen_count.max(1);
-        options.flags = abi::DLSSG_RETAIN_RESOURCES_WHEN_OFF;
+        options.flags = if retain { abi::DLSSG_RETAIN_RESOURCES_WHEN_OFF } else { 0 };
         options.num_back_buffers = buffers();
         options.color_width = size[0];
         options.color_height = size[1];
@@ -2354,6 +2361,8 @@ fn set_switch(functions: &Functions, state: &mut State, on: bool, wanted: u32, s
         code
     };
     let was_on = state.on;
+    // Asked once, whatever the answer: not again at every present.
+    state.retained = !on && retain;
     let began = std::time::Instant::now();
     if rearm && state.on {
         return Some(rearm_off_step(state, try_set_mode(false, 0, None, minimal), began));
@@ -3734,6 +3743,47 @@ pub(crate) mod tests {
         assert_eq!(WATCHDOG_REARMS.load(Relaxed), rearms_before + 1);
         switch_to(&fns, &mut st, true, 1, [3840, 2160], None);
         assert!(CAPTURED_OPTS.take().is_empty());
+    }
+
+    #[test]
+    fn frame_generation_turned_off_by_the_player_gives_its_memory_back() {
+        thread_local! {
+            static SENT: std::cell::RefCell<Vec<(u32, bool)>> = const { std::cell::RefCell::new(Vec::new()) };
+        }
+        unsafe extern "C" fn record(_: *const abi::ViewportHandle, opts: *const abi::DlssgOptions) -> i32 {
+            // SAFETY: the options of the call under test.
+            let o = unsafe { &*opts };
+            SENT.with_borrow_mut(|v| v.push((o.mode, o.flags & abi::DLSSG_RETAIN_RESOURCES_WHEN_OFF != 0)));
+            abi::RESULT_OK
+        }
+        let fns = Functions {
+            dlssg_set_options: Some(record),
+            dlssg_get_state: Some(three_generated_at_most),
+            reflex_set_options: None,
+            reflex_sleep: None,
+            pcl_set_marker: None,
+        };
+        let _rearm = SL_REARM_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = crate::pacing::testing::TEST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        crate::pacing::testing::reset();
+        NEEDS_REARM.store(false, Release);
+        let mut st = State { pending_mvec_depth: [1920, 1080], asked: 1, ..State::default() };
+        let mut present = |st: &mut State, asked: u32, wanted: u32| {
+            st.asked = asked;
+            switch_to(&fns, st, wanted != 0, wanted, [3840, 2160], None);
+            SENT.take()
+        };
+        assert_eq!(present(&mut st, 1, 1), [(abi::DLSSG_ON, true)]);
+        // Held off for a menu: kept, and said once.
+        assert_eq!(present(&mut st, 1, 0), [(abi::DLSSG_OFF, true)]);
+        assert!(present(&mut st, 1, 0).is_empty());
+        // Turned off there: given back, once.
+        assert_eq!(present(&mut st, 0, 0), [(abi::DLSSG_OFF, false)]);
+        assert!(present(&mut st, 0, 0).is_empty());
+        // Turned off while it generates.
+        assert_eq!(present(&mut st, 1, 1), [(abi::DLSSG_ON, true)]);
+        assert_eq!(present(&mut st, 0, 0), [(abi::DLSSG_OFF, false)]);
+        assert!(present(&mut st, 0, 0).is_empty());
     }
 
     #[test]

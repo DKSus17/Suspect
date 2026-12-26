@@ -618,7 +618,7 @@ function capsPanel() {
   const files = n && n.present === n.total;
   // `ready`: the files it needs are there; `need` says which when they are not.
   const cap = (key, works, why, ready = files, need = 'cap_files') => h('div', { class: `cap ${works ? (ready ? 'yes' : 'part') : ''}` }, icon(works ? (ready ? 'ok' : 'warn') : 'no'), h('div', null, h('b', null, say(`cap_${key}`)), h('span', null, works ? say(ready ? 'cap_yes' : need) : why)));
-  // NVIDIA's own generation, else FSR's at 2x (every RTX card); more than NVIDIA's limits only through the player's MFG Unlocker.
+  // NVIDIA's own generation, else the engine's own, or FSR's at 2x up to 2.3.0 (every RTX card); more than NVIDIA's limits only through the player's MFG Unlocker.
   const native = f.frame_generation >= 2;
   const hags = f.frame_generation_why === 'hags';
   const unlocked = b.mfg_unlocker?.there && f.dlss && !hags;
@@ -629,7 +629,7 @@ function capsPanel() {
   const openReady = openNr && b.open_neural && optionById('suspect.neural_rendering_route')?.value === 'opennr';
   return panel(say('caps'), b.pc.card?.name, h('div', { class: 'caps' },
     cap('dlss', f.dlss, say('cap_no')), cap('dlaa', f.dlaa, say('cap_no')), cap('ray_reconstruction', f.ray_reconstruction, say('cap_no')), cap('reflex', f.reflex, say('cap_no')),
-    cap('fg', f.dlss, say('cap_no'), native && files, native ? 'cap_files' : hags ? 'cap_fg_hags' : 'cap_fg_fsr'),
+    cap('fg', f.dlss, say('cap_no'), native && files, native ? 'cap_files' : b.own_generator ? (hags ? 'cap_fg_own_hags' : 'cap_fg_own') : hags ? 'cap_fg_hags' : 'cap_fg_fsr'),
     cap('mfg', f.frame_generation >= 3 || byItself || unlocked, hags ? say('cap_hags') : say(later ? 'cap_mfg_why_later' : 'cap_mfg_why'), f.frame_generation >= 3 && files, f.frame_generation >= 3 || (byItself && !files) ? 'cap_files' : byItself && !unlocked ? 'cap_mfg_builtin' : 'cap_mfg_unlocker'),
     cap('dlss5', !!f.neural_rendering, say('cap_no'), openReady || (b.neural_model && f.neural_rendering === 'native'), openNr ? 'cap_nr_open' : b.neural_model ? 'cap_nr_driver' : 'cap_nr_model')));
 }

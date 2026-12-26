@@ -164,6 +164,8 @@ window.TEXT = {
   why_fg_upscaler: ['Frame generation needs the upscaler on. With the upscaler off, it does not turn on.', 'La generación de fotogramas necesita el reescalador activado. Con el reescalador desactivado, no se activa.'],
   why_fg_fsr_files: ['On this card FSR generates the frames, and AMD’s FidelityFX files are not in the engine’s fsr folder. Install the engine again from Versions.', 'En esta tarjeta los fotogramas los genera FSR, y los archivos FidelityFX de AMD no están en la carpeta fsr del motor. Vuelve a instalar el motor desde Versiones.'],
   cap_fg_fsr: ['With FSR at 2x (NVIDIA’s needs an RTX 40 or 50, or the MFG Unlocker)', 'Con FSR a 2x (la de NVIDIA necesita una RTX 40 o 50, o el MFG Unlocker)'],
+  cap_fg_own: ['With MVFG, the engine’s own (NVIDIA’s needs an RTX 40 or 50, or the MFG Unlocker)', 'Con MVFG, el propio del motor (el de NVIDIA necesita una RTX 40 o 50, o el MFG Unlocker)'],
+  cap_fg_own_hags: ['With MVFG, the engine’s own, until GPU scheduling is on in Windows', 'Con MVFG, el propio del motor, hasta que actives la programación de GPU en Windows'],
   cap_fg_hags: ['With FSR at 2x until GPU scheduling is on in Windows', 'Con FSR a 2x hasta que actives la programación de GPU en Windows'],
   cap_mfg_why: ['RTX 50, or the MFG Unlocker on RTX 20, 30 and 40', 'RTX 50, o el MFG Unlocker en RTX 20, 30 y 40'],
   cap_mfg_unlocker: ['Through your MFG Unlocker (unofficial)', 'Con tu MFG Unlocker (no oficial)'],

@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="350" height="70" viewBox="0 0 350 70">
-<title>Download launcher · v2.3.0  ·  Windows x64  ·  EXE</title>
+<title>Download launcher · v2.4.0  ·  Windows x64  ·  EXE</title>
 <rect x="3" y="3" width="344" height="64" rx="10" stroke="#b6fa38" fill="#b6fa38"/>
 <g transform="translate(297,12) skewX(-18)" fill="#1e3506" opacity=".14"><rect width="5" height="40"/><rect x="10" width="9" height="40"/><rect x="24" width="14" height="40"/></g>
 <g transform="translate(20 23)" fill="#11190d"><path d="M12 2v13m-6-6 6 6 6-6M3 16v5h18v-5" fill="none" stroke="#11190d" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></g>
 <g font-family="Segoe UI, Arial, sans-serif">
 <text x="62" y="33" font-size="17" font-weight="700" fill="#101609">Download launcher</text>
-<text x="62" y="50" font-size="12" fill="#334313">v2.3.0  ·  Windows x64  ·  EXE</text></g></svg>
+<text x="62" y="50" font-size="12" fill="#334313">v2.4.0  ·  Windows x64  ·  EXE</text></g></svg>

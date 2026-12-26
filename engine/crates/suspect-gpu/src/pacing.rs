@@ -49,11 +49,14 @@ impl Refresh {
 pub struct CapPolicy {
     pub min_base_millihz: u32,
     pub max_base_millihz: u32,
+    /// The least of the title's own frames for which the cap stands while
+    /// frames are generated ([`Unresolved::LeavesTooFew`]); 0: it always does.
+    pub spared_base_millihz: u32,
 }
 
 impl Default for CapPolicy {
     fn default() -> Self {
-        Self { min_base_millihz: 1_000, max_base_millihz: MAX_SHOWN_MILLIHZ }
+        Self { min_base_millihz: 1_000, max_base_millihz: MAX_SHOWN_MILLIHZ, spared_base_millihz: 0 }
     }
 }
 
@@ -72,6 +75,9 @@ pub enum Unresolved {
     NoRefresh,
     BadMultiplier,
     BaseOutOfRange,
+    /// Not even 2x would leave the title [`CapPolicy::spared_base_millihz`]:
+    /// frame generation, which the player chose, stays and the cap goes.
+    LeavesTooFew,
 }
 
 impl Unresolved {
@@ -81,6 +87,7 @@ impl Unresolved {
             Self::NoRefresh => "no_refresh",
             Self::BadMultiplier => "bad_multiplier",
             Self::BaseOutOfRange => "base_out_of_range",
+            Self::LeavesTooFew => "leaves_too_few",
         }
     }
 }
@@ -152,7 +159,7 @@ fn by_pacing(cap: Option<&str>, pacing: Option<&str>) -> bool {
 /// The least the saved pacing leaves of the title's own frames a second where
 /// nothing else says it (`SUSPECT_FG_MIN_FPS`): its cap is shared out among the
 /// frames shown, and 60 Hz with 4x would leave 14. The multiplier goes down
-/// instead ([`policy_generated`]).
+/// instead, and where 2x is too much too, the cap goes ([`pacing_generated`]).
 const LEAST_BASE_FPS: u32 = 30;
 
 fn least_from(cap: Option<&str>, pacing: Option<&str>) -> u32 {
@@ -283,10 +290,30 @@ pub fn policy_generated(request: CapRequest, refresh: Option<Refresh>, asked: u3
         .unwrap_or(0)
 }
 
+/// [`policy_generated`] under the saved pacing's cap: where no multiplier
+/// leaves `least` frames a second to the title, the one asked for, as the cap
+/// then goes ([`too_few_left`]). It turned frame generation off on 60 Hz.
+pub(crate) fn pacing_generated(request: CapRequest, refresh: Option<Refresh>, asked: u32, least: u32) -> u32 {
+    match policy_generated(request, refresh, asked, least) {
+        0 => asked,
+        limited => limited,
+    }
+}
+
+/// Whether the cap would leave the title less than what is spared even at 2x.
+fn too_few_left(request: CapRequest, refresh: Option<Refresh>, policy: CapPolicy) -> bool {
+    policy.spared_base_millihz != 0
+        && resolve_cap(request, refresh, 2, policy).is_ok_and(|r| r.base_millihz < u64::from(policy.spared_base_millihz))
+}
+
 pub fn plan(request: CapRequest, seen: Observed, epoch: u64, policy: CapPolicy) -> CapPlan {
     let requested_m = seen.requested_generated.saturating_add(1);
     let effective_m = seen.requested_generated.max(seen.confirmed_generated).saturating_add(1);
-    let resolved = resolve_cap(request, seen.refresh, effective_m, policy);
+    let resolved = if seen.requested_generated != 0 && too_few_left(request, seen.refresh, policy) {
+        Err(Unresolved::LeavesTooFew)
+    } else {
+        resolve_cap(request, seen.refresh, effective_m, policy)
+    };
     let owner = choose_owner(OwnerInputs {
         resolved: resolved.is_ok(),
         vendor_pacer: seen.vendor_pacer,
@@ -518,7 +545,8 @@ pub(crate) fn refresh_plan(request: CapRequest, seen: Observed, names: Names) ->
         return (l.plan, false);
     }
     let previous = last.as_ref().map(|l| (l.plan, l.names));
-    let mut next = plan(request, seen, EPOCH.load(Relaxed), CapPolicy::default());
+    let policy = CapPolicy { spared_base_millihz: crate::dlssfg::pacings_least() * 1000, ..CapPolicy::default() };
+    let mut next = plan(request, seen, EPOCH.load(Relaxed), policy);
     let changed = previous.is_none_or(|(p, n)| (p.resolved, p.owner, p.effective_m, n) != (next.resolved, next.owner, next.effective_m, names));
     if changed {
         next.epoch = EPOCH.fetch_add(1, Relaxed) + 1;
@@ -878,6 +906,39 @@ mod tests {
         assert_eq!((shown(60, 4), shown(60, 2)), (1, 1), "29 of the game's own at most");
         assert_eq!((shown(120, 6), shown(144, 6), shown(240, 6)), (3, 4, 6));
         assert_eq!((shown(120, 2), shown(144, 4)), (2, 4), "what leaves enough stays");
+    }
+
+    #[test]
+    fn auto_vrr_pacing_never_turns_off_the_frame_generation_the_player_chose() {
+        let pacing = CapPolicy { spared_base_millihz: 30_000, ..CapPolicy::default() };
+        let run = |hz, times: u32, policy: CapPolicy| {
+            let refresh = Some(Refresh::hz(hz));
+            let generated = pacing_generated(CapRequest::Auto, refresh, times - 1, 30);
+            let seen = Observed {
+                refresh,
+                requested_generated: generated,
+                confirmed_generated: generated,
+                vendor_pacer: false,
+                dynamic_target: false,
+                reflex_can_limit: true,
+                title_interval_ns: UNLIMITED_TITLE_NS,
+            };
+            let p = plan(CapRequest::Auto, seen, 0, policy);
+            (generated + 1, p.owner, p.resolved.map(|r| r.base_millihz / 1000))
+        };
+        // Not even 2x fits: what was asked for, without a cap.
+        for times in 2..=6 {
+            assert_eq!(run(60, times, pacing), (times, Owner::Off, Err(Unresolved::LeavesTooFew)), "{times}x");
+        }
+        // Without frame generation the cap is there.
+        assert_eq!(run(60, 1, pacing), (1, Owner::Reflex, Ok(59)));
+        assert_eq!(run(24, 1, pacing).0, 1);
+        assert!(run(24, 1, pacing).2.is_ok(), "a slow display alone is no reason");
+        // Where some multiplier fits it goes down to that, under the cap.
+        assert_eq!(run(120, 4, pacing), (3, Owner::Reflex, Ok(38)));
+        assert_eq!(run(240, 4, pacing), (4, Owner::Reflex, Ok(56)));
+        // Nothing spared, as with a least the player says or a cap of their own: the cap stands.
+        assert_eq!(run(60, 2, CapPolicy::default()).1, Owner::Reflex);
     }
 
     #[test]

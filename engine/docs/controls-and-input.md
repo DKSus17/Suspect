@@ -8,7 +8,7 @@ Auto mode accepts keyboard, mouse and controller input together by default (`mix
 
 ### Capturing & Releasing the Mouse
 
-- With `mixed_input = off`, controller activity takes priority until the pad is idle for 300 ms or disconnects. `SUSPECT_CONTROLS=mnk` keeps keyboard and mouse bindings available regardless of controller activity.
+- With `mixed_input = off`, controller activity takes priority until the pad is idle for 300 ms or disconnects. A stick or trigger that rests off center without moving does not count as activity, up to half of its way. `SUSPECT_CONTROLS=mnk` keeps keyboard and mouse bindings available regardless of controller activity.
 - While captured, a short button or trigger press remains available to the next pad reading for up to 100 ms.
 - After startup shader compilation, click inside the window to capture the mouse. Press **F10** or **Alt+Tab** to release it.
 

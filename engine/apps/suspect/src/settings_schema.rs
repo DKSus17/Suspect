@@ -506,6 +506,8 @@ mod tests {
             assert_eq!((r.get("env"), &r["lock_env"]), (None, &Json::Bool(false)), "{key}");
             assert_eq!(r.get("ini").map(|i| matches!(i, Json::Map(m) if m["file"] == Json::from("ui"))), Some(true));
         }
+        let camera = row("fg_camera");
+        assert_eq!((camera.get("env"), &camera["lock_env"]), (None, &Json::Bool(false)));
         assert_eq!(row("exposure")["default"], Json::from("0.0"));
         assert_eq!(row("rr_preset")["default"], Json::from("f"));
         assert_eq!(row("upscaler")["default"], Json::Null);
@@ -559,7 +561,10 @@ mod tests {
                 translated.push(key);
             }
         }
-        assert_eq!(translated, ["perf_overlay", "advisor"]);
+        assert_eq!(translated, ["fg_camera", "perf_overlay", "advisor"]);
+        let (_, var, to) = crate::run::MENU_VARS.iter().find(|(k, _, _)| *k == "fg_camera").expect("fg_camera");
+        // The word saved up to 2.3.0 no longer asks for the camera that stands still.
+        assert_eq!((*var, to("projection"), to("synced"), to("real")), ("SUSPECT_FG_CAMERA", Some("auto"), Some("synced"), Some("real")));
         let advisor = starts.iter().find(|s| s.key == "advisor").expect("advisor");
         let (_, var, to) = crate::run::MENU_VARS.iter().find(|(k, _, _)| *k == "advisor").expect("advisor");
         assert_eq!((*var, to("0"), to("1")), ("SUSPECT_NO_ADVISOR", Some("1"), None));

@@ -230,7 +230,7 @@ function blocked(key) {
   if (key === 'frame_generation') {
     if (upscaler === 'off') return 'why_fg_upscaler';
     // Where FSR generates (no NVIDIA generation here), its runtime comes with the engine.
-    if (fgNote('2x') === 'fsr' && b.chosen && !b.fsr_runtime) return 'why_fg_fsr_files';
+    if (!b.own_generator && fgNote('2x') === 'fsr' && b.chosen && !b.fsr_runtime) return 'why_fg_fsr_files';
   }
   return null;
 }
@@ -531,7 +531,7 @@ PAGES.nvidia = async () => {
   const partial = n && n.present > 0 && n.missing.length > 0;
   // `ready`: the files it needs are there; `need` says which when they are not.
   const cap = (key, works, why, ready = files, need = 'cap_files') => h('div', { class: `cap ${works ? (ready ? 'yes' : 'part') : ''}` }, icon(works ? (ready ? 'ok' : 'warn') : 'no'), h('div', null, h('b', null, say(`cap_${key}`)), h('span', null, works ? say(ready ? 'cap_yes' : need) : why)));
-  // NVIDIA's own generation, else FSR's at 2x (every RTX card); more than NVIDIA's limits only through the player's MFG Unlocker.
+  // NVIDIA's own generation, else the engine's own, or FSR's at 2x up to 2.3.0 (every RTX card); more than NVIDIA's limits only through the player's MFG Unlocker.
   const native = f.frame_generation >= 2;
   const hags = f.frame_generation_why === 'hags';
   const unlocked = b.mfg_unlocker?.there && f.dlss && !hags;
@@ -540,7 +540,7 @@ PAGES.nvidia = async () => {
   return [head('nvidia', resetButton('nvidia')), h('div', { class: 'stack' }, ownSettings('own_settings_nvidia'),
     panel(say('caps'), b.pc.card?.name, h('div', { class: 'caps' },
       cap('dlss', f.dlss, say('cap_no')), cap('dlaa', f.dlaa, say('cap_no')), cap('ray_reconstruction', f.ray_reconstruction, say('cap_no')), cap('reflex', f.reflex, say('cap_no')),
-      cap('fg', f.dlss, say('cap_no'), native && files, native ? 'cap_files' : hags ? 'cap_fg_hags' : 'cap_fg_fsr'),
+      cap('fg', f.dlss, say('cap_no'), native && files, native ? 'cap_files' : b.own_generator ? (hags ? 'cap_fg_own_hags' : 'cap_fg_own') : hags ? 'cap_fg_hags' : 'cap_fg_fsr'),
       cap('mfg', f.frame_generation >= 3 || unlocked, hags ? say('cap_hags') : say('cap_mfg_why'), f.frame_generation >= 3 && files, f.frame_generation >= 3 ? 'cap_files' : 'cap_mfg_unlocker'),
       cap('dlss5', !!f.neural_rendering, say('cap_no'), b.neural_model && f.neural_rendering === 'native', b.neural_model ? 'cap_nr_driver' : 'cap_nr_model'))),
     f.dlss && panel(say('files'), say('files_sub'), n && h('p', { class: files ? 'good' : '', style: 'margin-bottom:12px' }, say('files_state', n.present, n.total)),
