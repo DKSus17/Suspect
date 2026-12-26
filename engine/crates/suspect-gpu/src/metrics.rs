@@ -346,7 +346,7 @@ pub fn take_recording() -> Option<Recorded> {
     let now = (Instant::now(), presents());
     Some(Recorded {
         times: r.times,
-        presented_fps: presents_counted().then(|| rate(r.presents, now)),
+        presented_fps: presented_rate(r.presents, now),
         dropped: r.dropped,
         left_out: r.left_out,
         left_out_seconds: r.left_out_ms / 1000.0,
@@ -373,8 +373,11 @@ pub(crate) fn presented(n: u64) {
 /// many that present showed, the title's with them; `None`: it generates and
 /// does not say. The title's is counted already, by [`presented`].
 pub(crate) fn runtime_showed(shown: Option<u32>) {
+    if shown.is_none() {
+        LAST_UNCOUNTED.store(presents(), Ordering::Relaxed);
+    }
     if COUNTED.load(Ordering::Relaxed) != shown.is_some() {
-        COUNTED.store(shown.is_some(), Ordering::Relaxed);
+        COUNTED.store(shown.is_some(), Ordering::Release);
     }
     if let Some(more @ 1..) = shown.map(|n| n.saturating_sub(1)) {
         presented(u64::from(more));
@@ -382,14 +385,25 @@ pub(crate) fn runtime_showed(shown: Option<u32>) {
 }
 
 static COUNTED: AtomicBool = AtomicBool::new(true);
+// The title's present at the last gap. Its generated frames remain unknown
+// even if the runtime reports the next present before the next sample.
+static LAST_UNCOUNTED: AtomicU64 = AtomicU64::new(0);
 
 pub fn presents() -> u64 {
     PRESENTS.load(Ordering::Relaxed)
 }
 
-/// Whether [`presents`] counts every frame shown ([`runtime_showed`]).
+/// Whether the runtime counted the latest present ([`runtime_showed`]).
 pub fn presents_counted() -> bool {
-    COUNTED.load(Ordering::Relaxed)
+    COUNTED.load(Ordering::Acquire)
+}
+
+fn counted_since(before: u64) -> bool {
+    presents_counted() && LAST_UNCOUNTED.load(Ordering::Relaxed) <= before
+}
+
+fn presented_rate(before: (Instant, u64), now: (Instant, u64)) -> Option<f64> {
+    counted_since(before.1).then(|| rate(before, now))
 }
 
 /// Presents a second between two counts.
@@ -405,14 +419,19 @@ pub(crate) fn rates_line() {
     static LAST: Mutex<Option<(Instant, u64)>> = Mutex::new(None);
     let now = (Instant::now(), presents());
     let Some(before) = LAST.lock().unwrap_or_else(|e| e.into_inner()).replace(now) else { return };
-    tracing::info!("{}", rates_text(rate(before, now), last_second()));
+    tracing::info!("{}", rates_text(presented_rate(before, now), last_second()));
 }
 
-fn rates_text(presented: f64, second: Option<Second>) -> String {
-    match second.and_then(|s| Some((s.busy_pct?, s.card_ms()?))) {
-        Some((pct, ms)) => format!("frame rates: presented_fps={presented:.1} card_busy_pct={pct:.0} card_busy_ms={ms:.1}"),
-        None => format!("frame rates: presented_fps={presented:.1}"),
+fn rates_text(presented: Option<f64>, second: Option<Second>) -> String {
+    let mut line = match presented {
+        Some(fps) => format!("frame rates: presented_fps={fps:.1}"),
+        None => "frame rates: presented_fps=unknown".to_owned(),
+    };
+    if let Some((pct, ms)) = second.and_then(|s| Some((s.busy_pct?, s.card_ms()?))) {
+        use std::fmt::Write;
+        let _ = write!(line, " card_busy_pct={pct:.0} card_busy_ms={ms:.1}");
     }
+    line
 }
 
 // ---- Frame generation's rates ----------------------------------------------
@@ -467,8 +486,8 @@ const STEP: Duration = Duration::from_millis(100);
 const STALE: Duration = Duration::from_secs(3);
 
 impl Generation {
-    /// Between two counts (`counted`: [`presents_counted`]); `None` over less
-    /// than [`LEAST`].
+    /// Between two counts (`counted`: all presents known throughout the
+    /// stretch). `None` over less than [`LEAST`].
     pub fn between(before: Count, now: Count, counted: bool) -> Option<Generation> {
         let seconds = now.at.saturating_duration_since(before.at).as_secs_f64();
         if seconds < LEAST.as_secs_f64() {
@@ -498,7 +517,8 @@ pub fn generation() -> Option<Generation> {
     let now = count();
     let mut counts = COUNTS.lock().unwrap_or_else(|e| e.into_inner());
     keep(&mut counts, now);
-    Generation::between(*counts.front()?, now, presents_counted())
+    let before = *counts.front()?;
+    Generation::between(before, now, counted_since(before.presents))
 }
 
 /// Keeps `now` among `counts`, oldest first: the newest that is at least
@@ -1230,7 +1250,7 @@ mod tests {
                 frame(16_667, WORLD);
             });
             let now = Count { at: before.at + Duration::from_secs(1), ..count() };
-            Generation::between(before, now, presents_counted()).unwrap()
+            Generation::between(before, now, counted_since(before.presents)).unwrap()
         };
         let none = rates(&|| presented(1));
         assert_eq!((none.real_fps, none.shown_fps, none.multiplier), (60.0, Some(60.0), Some(1.0)));
@@ -1251,14 +1271,58 @@ mod tests {
         assert_eq!((mute.real_fps, mute.shown_fps, mute.multiplier), (60.0, None, None), "never the asked factor");
         runtime_showed(Some(0));
         assert!(presents_counted(), "off again: the title's alone");
+
+        let start = (Instant::now(), presents());
+        start_recording();
+        presented(1);
+        runtime_showed(None);
+        presented(1);
+        runtime_showed(Some(2));
+        let next = (start.0 + Duration::from_secs(1), presents());
+        assert_eq!(presented_rate(start, next), None);
+        assert_eq!(
+            take_recording().unwrap().presented_fps,
+            None,
+            "a later count cannot fill a gap"
+        );
+
+        presented(1);
+        runtime_showed(Some(2));
+        assert_eq!(
+            presented_rate(next, (next.0 + Duration::from_secs(1), presents())),
+            Some(2.0)
+        );
     }
 
     #[test]
     fn should_say_the_rates_as_the_launcher_reads_them() {
-        let second = Second { ms: 40.0, busy_pct: Some(95.0), ..Second::default() };
-        assert_eq!(rates_text(50.0, Some(second)), "frame rates: presented_fps=50.0 card_busy_pct=95 card_busy_ms=38.0");
-        assert_eq!(rates_text(50.04, Some(Second { busy_pct: None, ..second })), "frame rates: presented_fps=50.0");
-        assert_eq!(rates_text(50.0, None), "frame rates: presented_fps=50.0");
+        let second = Second {
+            ms: 40.0,
+            busy_pct: Some(95.0),
+            ..Second::default()
+        };
+        assert_eq!(
+            rates_text(Some(50.0), Some(second)),
+            "frame rates: presented_fps=50.0 card_busy_pct=95 card_busy_ms=38.0"
+        );
+        assert_eq!(
+            rates_text(
+                Some(50.04),
+                Some(Second {
+                    busy_pct: None,
+                    ..second
+                })
+            ),
+            "frame rates: presented_fps=50.0"
+        );
+        assert_eq!(
+            rates_text(Some(50.0), None),
+            "frame rates: presented_fps=50.0"
+        );
+        assert_eq!(
+            rates_text(None, Some(second)),
+            "frame rates: presented_fps=unknown card_busy_pct=95 card_busy_ms=38.0"
+        );
     }
 
     #[test]
