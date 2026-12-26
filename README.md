@@ -61,8 +61,9 @@ DLSS 5 stays off until you turn it on in **F10 → NVIDIA and upscaling**. The o
 - **Beer RR on 8 and 10 GB cards** — It stayed off there. It now runs, with up to 384 MB for the textures it needs.
 - **Beer RR on 12 and 16 GB cards** — It no longer stops when memory runs short.
 - **Presets** — PS5 Pro and High-End PC have Beer RR on, so you may see it without having turned it on. You can turn it off in **F10 → NVIDIA and upscaling**.
-- **Frame generation on Auto** — Where NVIDIA's cannot run (RTX 20 and 30, or GPU scheduling off), the engine's own (MVFG) now makes the frames instead of AMD FSR, with 2x to 6x. If you had 3x or more saved, it now takes effect, except with VSync at 60 Hz or below. To go back, choose AMD FSR as the frame generator (`SUSPECT_FRAME_GENERATOR=fsr`).
-- **Processors with 6 cores and 12 threads** — The picture is now recorded with six threads, not five. On a Ryzen 5 5600X with an RTX 3070 the frame rate went from 24.9 to 27.3 FPS, measured on the 2.3.0 engine with this one change. Processors with fewer than 12 threads and those with P and E cores stay as they were. `SUSPECT_SUBRENDER_WORKERS=5` goes back.
+- **Frame generation on Auto** — Where NVIDIA's cannot run (RTX 20 and 30, or GPU scheduling off), the engine's own (MVFG) now makes the frames instead of AMD FSR, with 2x to 6x. If you had 3x or more saved, it now takes effect, except with VSync at 60 Hz or below. With MVFG, the generated pictures still trail beside the car when you drive fast. To go back, choose AMD FSR as the frame generator (`SUSPECT_FRAME_GENERATOR=fsr`).
+- **Processors with 6 cores and 12 threads** — The picture is now recorded with six threads, not five. On a Ryzen 5 5600X with an RTX 3070 with 8 GB, our test route gave 27.5 FPS with this engine and 25.5 with that of 2.3.0, one run of each, with Beer RR running in this one. Processors with fewer than 12 threads and those with P and E cores stay as they were. `SUSPECT_SUBRENDER_WORKERS=5` goes back.
+- **Crashes, picture and controls** — Fixes for the start that ended at "Game Init", very full scenes, long pauses and missions, for glass under water and dark squares in sunlight, and for PlayStation rumble and worn sticks. [All of them, and what is not confirmed](docs/v2.4.0/release/notes.md).
 
 It also has everything of [2.3.0](https://github.com/DKSus17/Suspect/releases/tag/v2.3.0):
 
