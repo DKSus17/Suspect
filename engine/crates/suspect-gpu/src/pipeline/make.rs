@@ -1809,10 +1809,16 @@ const HOLD_EMPTY: Duration = Duration::from_secs(3);
 /// every pipeline made, thousands at world entry.
 static DRAINED: (Mutex<()>, Condvar) = (Mutex::new(()), Condvar::new());
 
+// In demand-only mode workers take requests but never drain unrequested
+// pipelines. The title must keep running to issue those requests.
+fn phase_wait_enabled(demand_only: bool, wait: Option<&std::ffi::OsStr>) -> bool {
+    !demand_only && wait.is_none_or(|v| v != "0")
+}
+
 /// Whether [`wait_until_all_made`] waits for queued pipelines (`SUSPECT_PIPELINE_WAIT=0`: no).
 fn waits_for_phases() -> bool {
     static WAITS: OnceLock<bool> = OnceLock::new();
-    *WAITS.get_or_init(|| std::env::var_os("SUSPECT_PIPELINE_WAIT").is_none_or(|v| v != "0"))
+    *WAITS.get_or_init(|| phase_wait_enabled(demand_only(), std::env::var_os("SUSPECT_PIPELINE_WAIT").as_deref()))
 }
 
 /// With at most this many pipelines left and no progress for [`STUCK_AFTER`],
@@ -4965,6 +4971,21 @@ mod tests {
         let again = queued("hung");
         assert!(Arc::ptr_eq(&again, &hung) && claim(&again));
         assert_eq!(to_come(), 1);
+    }
+
+    #[test]
+    fn demand_only_does_not_wait_for_a_queue_its_workers_will_not_drain() {
+        let mut queue = Queue::new();
+        let background = pending("compute", "background");
+        queue.push(&background, QUEUED);
+        assert!(queue.pop(0, 2, true).is_none());
+        assert!(!phase_wait_enabled(true, None));
+        assert!(!phase_wait_enabled(true, Some("1".as_ref())));
+
+        assert!(Arc::ptr_eq(&queue.pop(0, 2, false).unwrap(), &background));
+        assert!(phase_wait_enabled(false, None));
+        assert!(phase_wait_enabled(false, Some("1".as_ref())));
+        assert!(!phase_wait_enabled(false, Some("0".as_ref())));
     }
 
     #[test]
