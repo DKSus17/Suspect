@@ -515,7 +515,14 @@ static EPOCH: AtomicU64 = AtomicU64::new(0);
 
 type Names = (&'static str, &'static str);
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReflexUnit {
+    Rendered,
+    Displayed,
+}
+
 struct Last {
+    unit: ReflexUnit,
     seen: Observed,
     names: Names,
     plan: CapPlan,
@@ -536,17 +543,26 @@ pub(crate) fn base_cap() -> Option<Duration> {
     Some(BASE_CAP_NS.load(Relaxed)).filter(|&ns| ns != 0).map(Duration::from_nanos)
 }
 
-pub(crate) fn refresh_plan(request: CapRequest, seen: Observed, names: Names) -> (CapPlan, bool) {
+pub(crate) fn refresh_plan(request: CapRequest, seen: Observed, names: Names, unit: ReflexUnit) -> (CapPlan, bool) {
     let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(l) = last.as_ref()
         && l.seen == seen
         && l.names == names
+        && l.unit == unit
     {
         return (l.plan, false);
     }
     let previous = last.as_ref().map(|l| (l.plan, l.names));
     let policy = CapPolicy { spared_base_millihz: crate::dlssfg::pacings_least() * 1000, ..CapPolicy::default() };
     let mut next = plan(request, seen, EPOCH.load(Relaxed), policy);
+    // Streamline Reflex with DLSS-G limits displayed frames. Until a
+    // multiplier is accepted the driver still sees the previous rate.
+    // Keep the title and fallback clock in rendered-frame units.
+    if unit == ReflexUnit::Displayed && next.owner == Owner::Reflex
+        && let Ok(r) = &mut next.resolved
+    {
+        r.interval_us = r.interval_us.div_ceil(seen.confirmed_generated.saturating_add(1));
+    }
     let changed = previous.is_none_or(|(p, n)| (p.resolved, p.owner, p.effective_m, n) != (next.resolved, next.owner, next.effective_m, names));
     if changed {
         next.epoch = EPOCH.fetch_add(1, Relaxed) + 1;
@@ -563,7 +579,7 @@ pub(crate) fn refresh_plan(request: CapRequest, seen: Observed, names: Names) ->
         (_, Ok(r)) => r.fallback_ns,
     };
     BASE_CAP_NS.store(base, Relaxed);
-    *last = Some(Last { seen, names, plan: next });
+    *last = Some(Last { unit, seen, names, plan: next });
     (next, changed)
 }
 
@@ -955,7 +971,7 @@ mod tests {
             title_interval_ns: UNLIMITED_TITLE_NS,
         };
         let told = |seen| {
-            let (p, _) = refresh_plan(CapRequest::Auto, seen, ("x", "y"));
+            let (p, _) = refresh_plan(CapRequest::Auto, seen, ("x", "y"), ReflexUnit::Rendered);
             (p.owner, base_cap().map(|d| (1.0 / d.as_secs_f64()).round()))
         };
         assert_eq!(base_cap(), None);
@@ -1136,20 +1152,36 @@ mod tests {
     }
 
     #[test]
+    fn a_streamline_multiplier_change_uses_the_previous_factor_until_accepted() {
+        let _one = testing::TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        testing::reset();
+        let sl = ("dlss_sl", "streamline");
+        let limit = |ask, have| refresh_plan(CapRequest::ShownMilliHz(120_000), seen(ask, have, true, 1_000_000), sl, ReflexUnit::Displayed).0;
+        assert_eq!(limit(1, 0).reflex_interval_us(), 16_667);
+        assert_eq!(limit(1, 1).reflex_interval_us(), 8_334);
+        assert_eq!(limit(2, 1).reflex_interval_us(), 12_500);
+        assert_eq!(limit(2, 2).reflex_interval_us(), 8_334);
+        assert_eq!(limit(1, 2).reflex_interval_us(), 8_334);
+        assert_eq!(limit(1, 1).reflex_interval_us(), 8_334);
+        assert_eq!(limit(0, 0).reflex_interval_us(), 8_334);
+        testing::reset();
+    }
+
+    #[test]
     fn refresh_plan_bumps_the_epoch_only_when_the_paced_result_or_names_change() {
         let _one = testing::TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
         testing::reset();
-        let (a, changed) = refresh_plan(CapRequest::Off, seen(1, 1, true, 1_000_000), ("skodar", "skodar_sl"));
+        let (a, changed) = refresh_plan(CapRequest::Off, seen(1, 1, true, 1_000_000), ("skodar", "skodar_sl"), ReflexUnit::Rendered);
         assert_eq!((a.epoch, changed, a.reflex_interval_us()), (1, true, 0));
-        let (b, changed) = refresh_plan(CapRequest::Off, seen(1, 1, true, 2_000_000), ("skodar", "skodar_sl"));
+        let (b, changed) = refresh_plan(CapRequest::Off, seen(1, 1, true, 2_000_000), ("skodar", "skodar_sl"), ReflexUnit::Rendered);
         assert_eq!((b.epoch, changed), (1, false));
-        let (c, changed) = refresh_plan(CapRequest::Auto, seen(1, 1, true, 1_000_000), ("skodar", "skodar_sl"));
+        let (c, changed) = refresh_plan(CapRequest::Auto, seen(1, 1, true, 1_000_000), ("skodar", "skodar_sl"), ReflexUnit::Rendered);
         assert_eq!((c.epoch, changed, c.reflex_interval_us()), (2, true, 8_929));
         assert_eq!(c.resolved.unwrap().base_millihz, 112_000);
         assert_eq!(last_reflex_cap_fps(), 224);
-        let (d, changed) = refresh_plan(CapRequest::Auto, seen(1, 1, true, 1_000_000), ("skodar", "nvapi"));
+        let (d, changed) = refresh_plan(CapRequest::Auto, seen(1, 1, true, 1_000_000), ("skodar", "nvapi"), ReflexUnit::Rendered);
         assert_eq!((d.epoch, changed), (3, true));
-        refresh_plan(CapRequest::Auto, seen(1, 1, false, 1_000_000), ("skodar", "nvapi"));
+        refresh_plan(CapRequest::Auto, seen(1, 1, false, 1_000_000), ("skodar", "nvapi"), ReflexUnit::Rendered);
         assert_eq!(last_reflex_cap_fps(), 0);
         testing::reset();
     }
