@@ -1813,7 +1813,7 @@ pub(crate) fn tag_on_list(
     state.note_asked(asked, crate::mfg::effective_max_generated);
     let menu_paused = menu_fg_pause_active();
     let asked_now = if menu_paused { 0 } else { state.cap.limit(swap_chain, asked) };
-    let wanted = if menu_paused { 0 } else { gate(state, asked_now) };
+    let (wanted, take_inputs) = if menu_paused { (0, false) } else { frame_request(state, asked_now, frame) };
     // SAFETY: `shown` is the live backbuffer/shown texture for this present.
     let shown_format = unsafe { shown.GetDesc().Format.0 };
     // The title's copy is taken at every present, used or not: none is left for a later one.
@@ -1831,7 +1831,7 @@ pub(crate) fn tag_on_list(
     let hudless = hudless_with_fmt.map(|(color, _)| color);
     let ui_capture = crate::hudless::presented_ui(shown, size);
     let ui_fmt = ui_capture.as_ref().map(|(_, _, fmt)| *fmt);
-    let inputs = crate::dlssfg::for_streamline(wanted != 0 && frame != 0);
+    let inputs = crate::dlssfg::for_streamline(take_inputs);
     let formats = normalize_dlssg_formats(
         shown_format,
         inputs.as_ref().map(|f| f.vectors_format),
@@ -2124,6 +2124,14 @@ fn realizable(state: &State, asked: u32) -> u32 {
 
 fn gate(state: &State, asked: u32) -> u32 {
     crate::pacing::gate_upshift(if state.on { state.generated } else { 0 }, realizable(state, asked))
+}
+
+// The pacer can hold an upshift from off until a tagged frame asks for
+// the lower base rate. Take inputs for the request even during that hold;
+// only the gated count may turn generation on.
+fn frame_request(state: &State, asked_now: u32, frame: u64) -> (u32, bool) {
+    let wanted = gate(state, asked_now);
+    (wanted, asked_now != 0 && frame != 0)
 }
 
 fn pend(state: &State, asked: u32, valid: bool) {
@@ -3396,6 +3404,47 @@ pub(crate) mod tests {
 
     fn base_now() -> (u32, Option<u64>) {
         (crate::pacing::fg().accepted, plan_now().resolved.ok().map(|r| r.base_millihz))
+    }
+
+    #[test]
+    fn a_paced_start_can_tag_before_the_first_generated_frame() {
+        use crate::pacing::{self, CapRequest, Refresh};
+        let _one = pacing::testing::TEST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        pacing::testing::reset();
+        pacing::testing::force(Some(CapRequest::Auto));
+        pacing::observe_refresh(Some(Refresh::hz(144)), true);
+        let functions = scripted();
+        let mut state = State::default();
+        let mut present = |asked, frame, available| {
+            let (wanted, take_inputs) = frame_request(&state, asked, frame);
+            let tagged = take_inputs && available;
+            let decision = decide_before_present(state.on, wanted, frame != 0, tagged, 0, 0);
+            pend(&state, asked, tagged);
+            switch_to(&functions, &mut state, decision.target_on, wanted, [1920, 1080], None);
+            let p = plan_now();
+            let cap = p.resolved.unwrap();
+            pacing::arm(pacing::armed_generated(&p, cap.fallback_ns));
+            (take_inputs, pacing::fg().accepted, cap.base_millihz)
+        };
+        let missing_frame = present(1, 0, true);
+        let missing_inputs = present(1, 1, false);
+        let held = present(1, 2, true);
+        let running = present(1, 3, true);
+        let off = present(0, 4, true);
+        pacing::testing::drain_records();
+        pacing::testing::force(None);
+        pacing::testing::reset();
+
+        assert_eq!(
+            [missing_frame, missing_inputs, held, running, off],
+            [
+                (false, 0, 138_000),
+                (true, 0, 138_000),
+                (true, 0, 69_000),
+                (true, 1, 69_000),
+                (false, 0, 138_000),
+            ]
+        );
     }
 
     #[test]
