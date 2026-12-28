@@ -1,0 +1,171 @@
+Native: only F1 and F9 are the program's own function keys.
+
+F2, F3, F4, F5, F6, F7, F8 and F10 no longer do anything here and reach the game's window, so that mods can use them.
+What limits the frames, the frame rate's line and first person stay in F1; F9 goes through the sizes of the figures.
+F12 (the screenshot) is not touched: it has a setting. For the tree after names.py; put on with `git apply`.
+
+diff --git a/native/crates/suspect-input/src/mnk.rs b/native/crates/suspect-input/src/mnk.rs
+index 16e0e27..00ef775 100644
+--- a/native/crates/suspect-input/src/mnk.rs
++++ b/native/crates/suspect-input/src/mnk.rs
+@@ -3069,27 +3069,6 @@ pub(crate) fn window_message(hwnd: HWND, message: u32, wparam: usize, lparam: is
+             let is_repeat = (lparam & (1 << 30)) != 0;
+             if !is_repeat && !crate::held_out() {
+                 match wparam {
+-                    0x74 /* VK_F5 */ => {
+-                        let next = !FORCE_ON_FOOT_MODE.fetch_xor(true, std::sync::atomic::Ordering::SeqCst);
+-                        tracing::info!(active = next, "mouse and keyboard: force on-foot mode toggled (F5)");
+-                        crate::tell(if next { "Keyboard driving off: keys act as on foot" } else { "Keyboard driving on" });
+-                    }
+-                    0x75 /* VK_F6 */ => {
+-                        let unlocked = !USER_UNLOCKED.fetch_xor(true, std::sync::atomic::Ordering::SeqCst);
+-                        if unlocked {
+-                            crate::mouselook::set_captured(hwnd, false);
+-                            // Show the arrow immediately without waiting for the next WM_SETCURSOR.
+-                            // SAFETY: plain Win32 call on the window's thread; a system cursor.
+-                            unsafe { wm::SetCursor(wm::LoadCursorW(std::ptr::null_mut(), wm::IDC_ARROW)) };
+-                        }
+-                        tracing::info!(unlocked, "mouse and keyboard: cursor lock toggled (F6)");
+-                        crate::tell(if unlocked { "Mouse released" } else { "Mouse captured" });
+-                    }
+-                    0x77 /* VK_F8 */ if crate::vehicle::auto_center_hook_active() => {
+-                        let next = crate::vehicle::cycle_auto_center();
+-                        let _ = set_vehicle_auto_center_mode(next);
+-                        crate::tell(&format!("Vehicle camera auto-center: {}", next.as_str()));
+-                    }
+                     0xDB | 0xDD if crate::mouselook::captured() => {
+                         let factor = if wparam == 0xDB { 1.0 / 1.15 } else { 1.15 };
+                         match step_aim_sensitivity(factor) {
+diff --git a/native/crates/suspect-pc/src/panels/mod.rs b/native/crates/suspect-pc/src/panels/mod.rs
+index 92dc7d3..f2cbe21 100644
+--- a/native/crates/suspect-pc/src/panels/mod.rs
++++ b/native/crates/suspect-pc/src/panels/mod.rs
+@@ -183,11 +183,7 @@ pub fn load(settings: std::path::PathBuf) {
+ /// A message for the game's window. True: it was for a panel, and Windows has nothing more to do with it.
+ pub(crate) fn message(message: u32, wparam: usize, lparam: isize) -> bool {
+     const F1: usize = 0x70;
+-    const F2: usize = 0x71;
+-    const F3: usize = 0x72;
+-    const F4: usize = 0x73;
+     const F9: usize = 0x78;
+-    const F10: usize = 0x79;
+     const STILL_DOWN: isize = 1 << 30;
+     const IN_THE_MAKING: usize = 0xE5;
+     if THREAD.get().is_none() {
+@@ -202,49 +198,25 @@ pub(crate) fn message(message: u32, wparam: usize, lparam: isize) -> bool {
+     // (While the menu waits for a key, any may be it.)
+     let ours = !mnk::capturing_rebind();
+     match message {
+-        WM_KEYDOWN | WM_SYSKEYDOWN if ours && wparam == F2 => {
+-            if !again {
+-                rows::turn_limits();
+-            }
+-            true
+-        }
+-        // (With Alt it closes the window, which is Windows' affair.)
+-        WM_KEYDOWN if ours && wparam == F4 => {
+-            if !again {
+-                rows::turn_fps_line();
+-            }
+-            true
+-        }
+         WM_KEYDOWN | WM_SYSKEYDOWN if ours && wparam == F9 => {
+             if !again {
+                 more_figures();
+             }
+             true
+         }
+-        WM_KEYDOWN | WM_SYSKEYDOWN if ours && wparam == F3 => {
+-            if !again {
+-                FIGURES.store(overlay::shown_or_not(FIGURES.load(Relaxed)), Relaxed);
+-                tell(Event::Changed);
+-            }
+-            true
+-        }
+         WM_KEYDOWN | WM_SYSKEYDOWN if ours && screenshot::is_key(wparam) => {
+             if !again {
+                 screenshot::take();
+             }
+             true
+         }
+-        WM_KEYDOWN | WM_SYSKEYDOWN if open() || matches!(wparam, F1 | F10) => {
++        WM_KEYDOWN | WM_SYSKEYDOWN if open() || wparam == F1 => {
+             if !again {
+                 key(true);
+             }
+             true
+         }
+-        WM_KEYUP if wparam == F4 => {
+-            key(false);
+-            true
+-        }
+-        WM_KEYUP | WM_SYSKEYUP if open() || matches!(wparam, F1 | F2 | F3 | F9 | F10) => {
++        WM_KEYUP | WM_SYSKEYUP if open() || matches!(wparam, F1 | F9) => {
+             key(false);
+             true
+         }
+@@ -312,7 +284,7 @@ fn which(wparam: usize, lparam: isize) -> u8 {
+ /// What the menu is asked by the keys that are held, as Darner has them.
+ fn wanted(keys: &[u8]) -> u32 {
+     let of = |&vk: &u8| match vk {
+-        0x70 | 0x79 => f1::TOGGLE,
++        0x70 => f1::TOGGLE,
+         0x26 => f1::UP,
+         0x28 => f1::DOWN,
+         0x25 => f1::LEFT,
+diff --git a/native/crates/suspect-pc/src/panels/overlay/mod.rs b/native/crates/suspect-pc/src/panels/overlay/mod.rs
+index 4177a23..d3114d7 100644
+--- a/native/crates/suspect-pc/src/panels/overlay/mod.rs
++++ b/native/crates/suspect-pc/src/panels/overlay/mod.rs
+@@ -41,6 +41,7 @@ use stats::{FRAMES, GRAPHS, HISTORY, Piece, Row, Stats, largest_first, metric, s
+ /// How often there are new figures.
+ pub(super) const EVERY: Duration = Duration::from_millis(500);
+ /// How much there is of the figures after F3 (0: nothing, 1: one line, 2: all): all if there was nothing, else nothing.
++#[cfg(test)]
+ pub(super) fn shown_or_not(now: u8) -> u8 {
+     if now == 0 { 2 } else { 0 }
+ }
+diff --git a/native/crates/suspect-pc/src/rows.rs b/native/crates/suspect-pc/src/rows.rs
+index 7b695f6..8f39d06 100644
+--- a/native/crates/suspect-pc/src/rows.rs
++++ b/native/crates/suspect-pc/src/rows.rs
+@@ -147,13 +147,9 @@ pub(crate) fn fps_line() -> bool {
+     FPS_LINE.load(Relaxed)
+ }
+ 
+-/// F4: shows or hides the frame rate, until the next start.
+-pub(crate) fn turn_fps_line() {
+-    set("fps_line", if fps_line() { "0" } else { "1" });
+-}
+-
+-/// F2: shows or hides what limits the frames.
+-pub(crate) fn turn_limits() {
++/// Shows or hides what limits the frames.
++#[cfg(test)]
++fn turn_limits() {
+     set("what_limits_fps", if limits() { "0" } else { "1" });
+ }
+ 
+diff --git a/native/crates/suspect-pc/src/system/window.rs b/native/crates/suspect-pc/src/system/window.rs
+index 36d5f83..8c9d7fe 100644
+--- a/native/crates/suspect-pc/src/system/window.rs
++++ b/native/crates/suspect-pc/src/system/window.rs
+@@ -395,8 +395,6 @@ enum Wish {
+ 
+ /// In what comes with a key: it was down already.
+ const STILL_DOWN: isize = 1 << 30;
+-/// The key for looking through the eyes of the person played.
+-const F7: usize = 0x76;
+ /// The name of a timer.
+ const HELD: usize = 0x850;
+ 
+@@ -457,9 +455,6 @@ fn looked_at(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> Opti
+     if crate::panels::message(message, wparam, lparam) {
+         return Some(0);
+     }
+-    if message == WM_KEYDOWN && wparam == F7 && lparam & STILL_DOWN == 0 {
+-        crate::settings::change_first_person();
+-    }
+     if let Some(answer) = MESSAGES.get().and_then(|messages| messages(window, message, wparam, lparam)) {
+         return Some(answer);
+     }
