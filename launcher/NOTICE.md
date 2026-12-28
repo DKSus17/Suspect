@@ -63,7 +63,8 @@ programs on the player's PC from the player's own copy of the game, and has no f
 **Its source (GPL-3.0, section 6).** The complete corresponding source of that file, with those changes, comes with
 every release of ours that has the file, as `Suspect-Native-<version>-source.zip`. The changes alone are
 `native/vibration.patch`, `native/identity.patch`, `native/switches.py` and `native/names.py` in this program's source, and Darner's own source is at https://git.gtahub.st/TrustNo1/Darner
-(tag `v2026.12.25.01`). How to build it is in `scripts/build-native.ps1`.
+(tag `v2026.12.25.01`). A version built after 3.0.1 also has `native/speed.patch`: less work for the graphics card and less waiting for
+it, in the shader translator, `render.pack` and the renderer. How to build it is in `scripts/build-native.ps1`.
 
 **Its licence and credits.** Darner's `LICENSE`, `NOTICE.md`, `CREDITS.md` and `THIRD-PARTY-NOTICES.md`, and the
 `LICENSE` and `THIRD-PARTY.md` of the TrueKeys in it, go with the file word for word (the build puts them in

@@ -10,3 +10,4 @@
 menu/source/src/*.cpp whitespace=cr-at-eol
 native/identity.patch -text
 native/vibration.patch -text
+native/speed.patch -text

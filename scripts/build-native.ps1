@@ -12,7 +12,8 @@
 #           <this repository>\native\identity.patch (the first is Darner's own, of a later release);
 #           python -I <this repository>\native\switches.py <checkout>; git commit -am "The switches have our name";
 #           python -I <this repository>\native\names.py <checkout>; cargo update --workspace --offline, there and in its
-#           native\; git add -A; git commit -m "What it is made of has our name"
+#           native\; git add -A; git commit -m "What it is made of has our name";
+#           git am <this repository>\native\speed.patch (less work for the card; it is written with our names, so it comes last)
 # -Version  Suspect Native's own number (3.0.0), the one the player reads. Darner's tag stays in build-info.json,
 #           SOURCE.txt and the notices, as where it comes from. Every one that is published has a number of its own.
 # -D3D12    a folder with Microsoft's D3D12Core.dll (Agility SDK, the version Darner's parts.rs asks for) and, for a

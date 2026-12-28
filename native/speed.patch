@@ -1,0 +1,3670 @@
+From fe59e832ee6a33127a910982c780b4cf6a3782d1 Mon Sep 17 00:00:00 2001
+From: Exxxy <69139650+Exxxy@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 16:36:59 +0200
+Subject: [PATCH 1/2] Shaders: the heavy mesh programs hand on only what is
+ read, and fewer lanes do idle work
+
+On NVIDIA's cards the 264 mesh programs that take the most time get a form for each set
+of values their pixel programs read, with 16-bit values in pairs. Seven compute programs
+skip what the console skips, by whole waves or by pairs of lanes. Groups no longer wait
+between accesses to different named dwords.
+
+render.pack gets number 6 for NVIDIA's cards, so it is made again once.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ apps/suspect/src/native/making.rs             |   4 +-
+ crates/suspect-pack/src/heavy_meshes.txt      | 264 +++++++++++++++
+ crates/suspect-pack/src/lib.rs                |  52 ++-
+ crates/suspect-shader/kept/converter.txt      |   2 +-
+ crates/suspect-shader/kept/programs.txt       |  82 +++++
+ .../suspect-shader/src/emit/buffer_tests.rs   |  45 ++-
+ .../suspect-shader/src/emit/by_hash/whole.rs  |  16 +-
+ crates/suspect-shader/src/emit/handed.rs      | 311 ++++++++++++++++--
+ crates/suspect-shader/src/emit/lower.rs       | 280 ++++++++++++++--
+ crates/suspect-shader/src/emit/mod.rs         |  60 +++-
+ crates/suspect-shader/src/emit/shader.rs      |  17 +-
+ 11 files changed, 1049 insertions(+), 84 deletions(-)
+ create mode 100644 crates/suspect-pack/src/heavy_meshes.txt
+
+diff --git a/apps/suspect/src/native/making.rs b/apps/suspect/src/native/making.rs
+index 6670c04..5dc2f96 100644
+--- a/apps/suspect/src/native/making.rs
++++ b/apps/suspect/src/native/making.rs
+@@ -54,7 +54,9 @@ pub(super) const STEPS: [Step; 1] = [
+     // table's constants at rows the driver does not know, in the pixel programs behind mesh programs, and twenty-seven compute programs, one for
+     // the squares without stains, the others for reads outside a group's memory; every other is taken from 3's file. The programs for AMD's cards changed with the
+     // word for the kind of card, which got a second half: with another word everything is made again, and nothing is taken from the file before.)
+-    Step { file: "render.pack", tag: b"HUSTLER2", version: 3, nvidia: 4, label: "native.step.programs", room: 2 << 30, make: Some(super::programs::make) },
++    // (6, there: smaller forms of the heavy mesh programs, and shorter compute programs. 5 is left out: nothing is taken from the file
++    // before, as what makes them is another one.)
++    Step { file: "render.pack", tag: b"HUSTLER2", version: 3, nvidia: 6, label: "native.step.programs", room: 2 << 30, make: Some(super::programs::make) },
+ ];
+ 
+ /// The raw forms of the programs behind the reflections, for players who want those (`rr_raw`): the program does without. The other pack stays as it
+diff --git a/crates/suspect-pack/src/heavy_meshes.txt b/crates/suspect-pack/src/heavy_meshes.txt
+new file mode 100644
+index 0000000..0e83b9f
+--- /dev/null
++++ b/crates/suspect-pack/src/heavy_meshes.txt
+@@ -0,0 +1,264 @@
++0a2ea81ca59d6510
++adc5c689b0552cc2
++89a622617919c92a
++da22b2adfd4f76d3
++df4b2c7798c14c90
++b7a81f5b96f4ca93
++a6a6702e5c2a8ba9
++3a087a87f2a2ad3c
++c89489afd89ee7f0
++38ad582f523fd7cf
++45f081396c2c59ba
++adb3ace598f95ee2
++ff2afa5e9a460ff0
++8f690b0f5dbbce02
++fe660f2d6d57de76
++ba8d52f4ea1a1bac
++480d53fc48107a50
++9bfc2a16c35cb95b
++41746154e1045330
++903776ba469c8bac
++30332cf87c4e0eae
++674e860f9713b8ce
++8321022826281144
++29f7805ffefc2e63
++84f26a52a0d16172
++792314eae4f7da77
++8c8f0165ddd5199d
++0d9d1c59733d6340
++66d4de52d86d04a4
++3c067b199b10fea2
++9b330a4c15bc3e97
++89036e16fa081505
++db875f50a166bd91
++3e6992c064c72c10
++fd08d25a8c755b78
++c7ede3ef60c9fa72
++c5ffa556ab926155
++ea2eadde55090b27
++db4835a364449a45
++3b408d7e675fddc5
++8563c39d693b36d0
++6b57e37fe499c6e7
++c0f0db84d228f441
++cf43bdbfc75c9296
++53a2a19cf91c6088
++8a1dba33b00fc298
++bad29c92addfa881
++5cbcffe7dfa18da4
++9e3584abcc819e6c
++e135eaf39576263a
++f9fd1dbc92f328cf
++63083c777948927a
++867e520305f703b2
++8c0c0024c3c557dc
++82585ef9bcdc4f9f
++af6d42b80481c3a5
++38399c460697b9ae
++2ee026ab4e20bbd5
++f5257487f2945fdb
++5a801f1f568c7abd
++9214ed391b7f8483
++4adfa13bea1c556a
++f698acc9d4fa6bba
++0750cb2d975c7563
++e831c973bd335f0d
++4ad4d68d43e8f614
++c9dee8dc4ad07dd4
++3ce15f2bd17b699c
++15ac5676f1960a40
++f0c7efd2aceb2aaa
++04b9be3756e8f41c
++7972997d15fd9e69
++8ded0d53f8c51e1f
++6937838f6f0a9992
++59874b28fd64363d
++02df3d73364d5969
++f4fa58d124fdc362
++97356b4fcf9fbb3f
++09c742c58e9acb62
++09dcdb586493777a
++0bd4d80ad23b106b
++c881e543ae1cb529
++f2d1a68dd8578797
++eea21ef295437d8e
++3ce73e45a9c34935
++c962201cddbdd7dd
++ce7547bab8c64003
++9dba67126e051d99
++26d1667415d4754b
++656fdcac1e85f2ea
++736b337d48bc0c57
++37f363f0a5dcd806
++97280daf29849c04
++86b7d1912899c047
++ae9ee9074f2e971f
++a5a65da1ad3cd81a
++684173d6c107fe4f
++3c58e9393d9e4736
++1e0f5b008739cedd
++baf2e2e803a58d6a
++ba9865c71b8d1947
++b68376181e9c8b2f
++7f7b42a21c8e68e3
++4c8d9b5bcc24f746
++8883852463c3c70d
++1c451759513efb4c
++e59d263ea2af2987
++99c292b3de384d5e
++16451b587a429a6b
++d27a28b2a81e6227
++87836f07b3b98e3d
++babb8f7ef413ec3b
++8b6e01dc55f41a1e
++fee790e86903ba4b
++857b2e13c9cc107f
++7523e84989803fc7
++26308057e187c810
++93b71ecaee341239
++fa746ce8f67dac96
++9aff566ca0fa7c98
++0f50af1be3633c5d
++5f768f033823d36b
++a62abba7a1c35478
++a8e5e4f020801f78
++ef5353add2969464
++f5e50eb2108c425b
++3d8783a44ba8d08e
++000552a880a1d7ca
++bd8e842330d28b30
++43c92378a1d4222d
++d46a687792498e95
++38d7a05a71b688dd
++0f73a9ae763e96e2
++bcf61fb380f0b1c1
++e4f180d70ad84a74
++5f25faf66b641443
++ecfe2f8317bda619
++c2b963cd8c154f0a
++fb4ece576123f573
++413144fb9d62e37e
++9d4f77606181a46d
++f5804c93b00ea73e
++2486510c8afeef34
++ab5add8d4852f318
++89771a8c9b01b095
++899bc578934bc5be
++4c87fec7604fee5c
++98f80c44e029ee25
++6bc6ac57543977f9
++14b229d6926f3e6b
++f607be37ee4fba77
++8973627490ffe1a2
++a2fbe18539a04dea
++ea3c4866d511f59b
++f9bfd1f9b9040289
++4ef35022ff26c5bb
++1da1eb9822214321
++176c8721ccfde627
++4e63f564bc73325f
++e8468d7df5c4e670
++dbbc6ccc56963935
++32c5e0e62380b489
++3fd417e7d6f55114
++ffd403740726aafa
++ffd3c0e6c26aff82
++81ded3fe93233db5
++0c6c5a3a58e6616b
++69d2649001d02e9f
++21bd00836e1dfae5
++910b4be059bfb28f
++74a70fe506cab1ae
++143f29b17b9ac644
++6a84008fd80c7e59
++7eefb872d56bb1d8
++5d6f6107c4638db6
++dab5c0889d67030a
++79b84d520ac86c55
++d9b6b0349db3f236
++c0d3089b3d8bb202
++9630030a53ecd8ce
++3d2335ab02ec2b60
++321d411b20a35ef9
++5e0541f501b3a036
++8a0c5a87aca47fd7
++b292e58919dac60a
++e8acddeb40f14cdf
++9e7c5b4368f6aabb
++d9abe24ad7bfe920
++d70d71e101ff8672
++c18cd31064bf3032
++1d1596bec433ed11
++4616c1b5011f1d90
++6580f48bbeec508d
++2f1e044d7a49d13f
++91976f0707015815
++319ea2cfd3d294a6
++b9ed861b05394e93
++fb5e4cf7091f9525
++ceac53a17bd33fec
++78ee31af6dbb2154
++f507ff49d4aadd4b
++7311c8b6e8b6acba
++c98d45f9c0757861
++e04ae5b1486d5e77
++f811432cfa6a15b3
++ab56a3caa428829c
++734a975814cb5e78
++1617bda5757a7804
++1da5c48360826443
++fb7b2793133a8175
++635dfc09d27ac433
++3a93976a475b8bdb
++52db39703ea0fef6
++9d63a41375b82d3e
++9face3284b0813a6
++89697d8550ea272e
++674baed2c9ef9873
++31613f728a8d1b31
++18bbb989c875c8fb
++1911a12654d5fc2a
++82016fee2f83e844
++e9696dedf16574fd
++1921f28ef78e3a4b
++55157e536826fe12
++0b15057954f1321e
++8361a47172e52f1d
++5acf65394841a0fa
++aa017fca6b1feb21
++bb575c217fa39741
++e52716ab8107b2d8
++f8d2d6aff0909e7e
++e2bfb4680f41ceec
++1c0f661c9c0eea75
++2d0f576bc68d6e5e
++673aab3791314b16
++a91084c089f1d02f
++3eae57108a7d5624
++a56a584996afb040
++612e7f2f39c4feb5
++14c00e888b4df658
++fa1991ba1e6993c1
++844f22cb8257a385
++65f77591e75b781c
++0cd8b4394d3ad945
++9cb794b69f002891
++ab86c58dfc0172fa
++c3c6fdcc1060bfd7
++6baf9e1f9b168934
++939f6b37ad8a0d24
++6b06422c03953e12
++016f74d66ac8fed1
++db98f588d878d1d5
++581b4c40cb0ca108
++7298df24c5c0dbf2
++d2bbe106855bffb0
++025046813305851c
++965bad7164375eb4
++771028e121d8a760
++2eae3bf926b79044
++c2b6094a1b335d3f
++2005608c4d894b16
++02a1fac69125ab5e
++45b59cf5905ce5ea
++9aec25a956e30f90
+diff --git a/crates/suspect-pack/src/lib.rs b/crates/suspect-pack/src/lib.rs
+index 80eb722..7dd2e20 100644
+--- a/crates/suspect-pack/src/lib.rs
++++ b/crates/suspect-pack/src/lib.rs
+@@ -28,7 +28,7 @@ const LAST_VIEW: u32 = 999_999;
+ /// Some of the game's programs nest deep.
+ const STACK: usize = 64 << 20;
+ /// Programs the list at the front of the pack has room for. (The game has some 28,000.)
+-const ROOM: u64 = 1 << 16;
++const ROOM: u64 = 1 << 18;
+ 
+ /// The kind of card the programs are for: a pack for one kind is not right for another.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+@@ -188,6 +188,7 @@ pub fn set_card(card: Card) {
+     emit::set_host_max_wave(card.lanes);
+     // (Compared with a ready pack's on this kind of card alone.)
+     emit::set_lean(card.nvidia);
++    handed::set_tight(tight_for(card));
+     // (Without them such a card refuses a program that has one, whatever else that does.)
+     emit::set_host_ray_queries(card.rays);
+ }
+@@ -231,7 +232,7 @@ const TURNS: u64 = 0x1f1f_bd86_759b_3da2;
+ 
+ /// Whether the converter makes program `hash` otherwise than for the pack of the version before, beside the [`changed`] ones.
+ fn anew(hash: u64) -> bool {
+-    hash == TURNS || IDLE_READS.contains(&hash)
++    hash == TURNS || IDLE_READS.contains(&hash) || emit::is_form_asked(hash)
+ }
+ 
+ /// Whether program `hash` has a raw form: for Ray Reconstruction, which wants every ray of a frame as it is, the reflections' rays get numbers of
+@@ -371,6 +372,34 @@ impl Half<'_> {
+     }
+ }
+ 
++/// Whether each mesh program gets a form for every set of values that is read behind it, and one for passes without a pixel program, not only those
++/// that hand on more than a host's may: what nobody reads takes room on the card, and fewer triangles are at work at once
++/// ([`handed::tight`] makes them smaller still). For NVIDIA's cards, where it is measured; `SUSPECT_PACK_ALL_PAIRS=1` or `0` says it for any.
++fn all_pairs(card: Card) -> bool {
++    static ASKED: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
++    ASKED.get_or_init(|| std::env::var("SUSPECT_PACK_ALL_PAIRS").ok().map(|v| v.trim() == "1")).unwrap_or(card.nvidia)
++}
++
++/// Whether [`handed::tight`] holds for this card's programs: measured on NVIDIA's.
++fn tight_for(card: Card) -> bool {
++    card.nvidia
++}
++
++/// The mesh programs that take the card the most time, by drives through the city: a form for each set of values costs room in the pack, and the
++/// others would not be worth it.
++const HEAVY: &str = include_str!("heavy_meshes.txt");
++
++/// Whether that goes for mesh program `hash`: for those of [`HEAVY`], or in its place of the file `SUSPECT_PACK_PAIRS_OF` names (hashes in
++/// hexadecimal, one a line).
++fn is_chosen(hash: u64) -> bool {
++    static THESE: std::sync::OnceLock<HashSet<u64>> = std::sync::OnceLock::new();
++    let these = THESE.get_or_init(|| {
++        let named = std::env::var_os("SUSPECT_PACK_PAIRS_OF").and_then(|file| std::fs::read_to_string(file).ok());
++        named.as_deref().unwrap_or(HEAVY).lines().filter_map(|l| u64::from_str_radix(l.trim(), 16).ok()).collect()
++    });
++    these.contains(&hash)
++}
++
+ /// The pairs that need it, of `large` (mesh programs that hand on too much) and `pixels`: each mesh program once for every set of values read
+ /// behind it, and each pixel program once.
+ ///
+@@ -383,8 +412,14 @@ fn pairs<'a>(large: &'a BTreeMap<u64, Whole<'a>>, pixels: &'a HashMap<u64, Whole
+     let (mut out, mut behind) = (Vec::new(), BTreeSet::new());
+     for (&hash, of) in large {
+         let mut forms = BTreeMap::new();
++        // (Its usual form is there and hands on all it has: another one only where that is less.)
++        let usual: Option<Vec<_>> = (!too_much(of.container).unwrap_or(true)).then(|| guarded(|| handed::columns(of.container, &of.declares, false).map_err(|e| e.to_string())).ok()).flatten();
++        if usual.as_ref().is_some_and(|all| !all.is_empty()) {
++            forms.insert(Vec::new(), &[][..]);
++        }
+         for pixel in by_values.get(&of.declares[..]).into_iter().flatten() {
+-            match guarded(|| handed::columns(of.container, &pixels[pixel].reads).map_err(|e| e.to_string())) {
++            match guarded(|| handed::columns(of.container, &pixels[pixel].reads, true).map_err(|e| e.to_string())) {
++                Ok(columns) if usual.as_ref() == Some(&columns) => {}
+                 Ok(columns) => {
+                     forms.entry(columns).or_insert(&pixels[pixel].reads[..]);
+                     behind.insert(*pixel);
+@@ -772,7 +807,7 @@ fn make_of<C: AsRef<[u8]> + Sync>(
+         let plain = good().next().filter(|m| !m.ours && refused.contains(&hash)).map(|m| checked(plain(hash, container, m), check));
+         let first = good().next().filter(|m| !m.ours);
+         let pixel = first.filter(|m| m.stage == Stage::Pixel);
+-        let large = first.is_some_and(|m| m.stage == Stage::Mesh) && too_much(container).unwrap_or(false);
++        let large = first.is_some_and(|m| m.stage == Stage::Mesh) && (all_pairs(card) && is_chosen(hash) || too_much(container).unwrap_or(false));
+         let whole = (large || pixel.is_some()).then(|| {
+             let declares = guarded(|| handed::declared(container, large).map_err(|e| e.to_string()))?;
+             let reads = pixel.map_or(Ok(Vec::new()), |m| handed::read(&m.code).map_err(|e| e.to_string()))?;
+@@ -821,6 +856,15 @@ mod tests {
+     const CARD: Card = Card { nvidia: true, amd: false, rdna2: false, lanes: 32, rays: true };
+     const AMDS: Card = Card { nvidia: false, amd: true, lanes: 64, ..CARD };
+ 
++    /// A player's PC has no switches set: the maker alone makes the pack that was measured, and only for the cards it was measured on.
++    #[test]
++    fn nvidias_cards_get_the_small_forms_of_the_heavy_mesh_programs_unasked() {
++        assert!(all_pairs(CARD) && !all_pairs(AMDS));
++        assert_eq!(HEAVY.lines().filter(|l| l.len() == 16 && u64::from_str_radix(l, 16).is_ok()).count(), 264);
++        assert!(is_chosen(0xadc5_c689_b055_2cc2) && !is_chosen(1));
++        assert!(tight_for(CARD) && !tight_for(AMDS));
++    }
++
+     #[test]
+     fn a_kind_of_card_is_one_word() {
+         let all = [CARD, AMDS, Card { rdna2: true, ..AMDS }, Card { nvidia: false, lanes: 16, ..CARD }];
+diff --git a/crates/suspect-shader/kept/converter.txt b/crates/suspect-shader/kept/converter.txt
+index ca59888..c45ee9d 100644
+--- a/crates/suspect-shader/kept/converter.txt
++++ b/crates/suspect-shader/kept/converter.txt
+@@ -1,2 +1,2 @@
+ # The converter's number and the digest of its source kept translations were settled for (src/revision.rs).
+-1 d6e1e8aa77bf1d414704c1fca0f065372d938f7de7ed3eccf6518216f324bc27
++1 c37f5e6cca863ab22b2a0665dcbe8b3a13d8b491e70166c6089e9d7c6903779b
+diff --git a/crates/suspect-shader/kept/programs.txt b/crates/suspect-shader/kept/programs.txt
+index 847e8a6..d67dc48 100644
+--- a/crates/suspect-shader/kept/programs.txt
++++ b/crates/suspect-shader/kept/programs.txt
+@@ -1,83 +1,165 @@
+ # Programs whose kept translation is made again, with a number raised each time (src/revision.rs).
+ # Written by `suspect shader-prints --against <prints before the change> --kept <this folder>`.
+ 02d13778d7131810 1
++049459e0c78e0d50 1
++06cf47dbd76827cd 1
+ 06fedde8ed8adc20 1
+ 0b0e0b59a44ce02f 1
+ 0d3aad74ed6c5fc0 1
+ 0dd5cd4f1f73076a 1
++0df635ace0117319 1
++0e366d15868e17bd 1
+ 0e69aa5aa95cf36d 1
++0ffd3b911e35e7d0 1
++11276d0c8bbe180a 1
+ 11ef2e7bc596738e 1
+ 124e65522054ae7a 1
+ 1707628854aa2241 1
++196bf6114ff3a131 1
+ 1b1a663bba39b53a 1
+ 1d8d842ceac1fada 1
++1f1fbd86759b3da2 1
+ 2226ea8e216c84c5 1
+ 22780452dafd69d2 1
++2365ac7d30dd6f0c 1
++2620618869072a85 1
+ 2745491a48f2c531 1
++2809db6c31de483d 1
+ 28d40a9c4296f9af 1
++2cc4c197ee29e291 1
+ 2dc83683113c95b0 1
+ 2e363421f9565261 1
+ 2e402812b6e75c89 1
+ 2e78b1a9888baba4 1
+ 33fbcfdaf4b56d72 1
++34992f2b65a789a5 1
++39998898c90889b2 1
++3c196d81eca7ff15 1
++3c9d23fa83d63d43 1
+ 3da1ce3d20af1772 1
++3e55d5ea47dbcfb1 1
+ 3e6a88bda325410d 1
++4031c6c05fa7ec48 1
+ 425c36bb6923788d 1
++44094a03d6d521c5 1
+ 443890ea4e874255 1
++46ef0e2b7b9ce038 1
++4869d261ac95b961 1
++4b57ec4af6de25fe 1
+ 4d2ce6f4f8f149f5 1
+ 4d90950eae7b0dee 1
++4e816e1ef600ddcf 1
++4e9b58cc637d9272 1
+ 54be5ba679009fe3 1
++5741294cf872ffb9 1
+ 5a1553ce0e9485c6 1
+ 5d7958694e9e246d 1
++5dc3b25986622949 1
++5e7cd6d3557a6c35 1
+ 61d47169dce53a3b 1
++6298cb5bfeb38e94 1
++660814153af43185 1
+ 6695d7f5e3f6d351 1
++67353810417f6c19 1
++6871d6e4b3ac9a10 1
++6a5aa8dcd8f459e5 1
++6f225b641c5b0708 1
+ 6f3b5fdad5b2e13c 1
++7168dd781ca7efb9 1
++71883e40620a567a 1
++726205f726e842e7 1
+ 73cf506c74194447 1
++7842e2ce8ccd9280 1
+ 7933d968ca095766 1
++79e1fb1d349c7388 1
+ 7a68feb24216d330 1
+ 7d1e16a582692680 1
+ 7e80c1635201799c 1
+ 8244cd5a02ae4583 1
+ 85c71ce9dd8f45ad 1
++888af37a584acf98 1
+ 8921ce26b5ec9a83 1
+ 89c6e49871980efd 1
+ 8aa447f69530f07d 1
+ 8b93cf3a6fe3be20 1
+ 8ec65a491168a569 1
+ 90a13582d5123d22 1
++90fe2f65e9e589b5 1
+ 9189a48071d13130 1
++926c46bab3b86bd6 1
++9662515112a3f961 1
++9809b8d965b04935 1
+ 991ccbe05a28727f 1
+ 9bf3308454573826 1
++9d1d228b02e56a96 1
++9d3e77bf8679aefb 1
++a10179ab7eda0dc3 1
++a14c1da4be7b9837 1
++a1bf269d5b19f025 1
+ a2be9bb640eae61e 1
++a2f1004f8d6d7aad 1
++a53a7977fe762268 1
+ a5d17e23950281a6 1
+ a61c800c4bd0da6c 1
++a9761e33d7cbe220 1
++ac11be2c8599804e 1
++acf14a70f37fb012 1
+ aed86c809b7ac629 1
+ af0cbb33fc5c402f 1
++b0d5ffa0801b7450 1
+ b0fff92482dd1335 1
+ b28186389b5b9353 1
+ b2e50ab5c9b534eb 1
+ b556dd95c6d849ca 1
++b8f3f7979d6bbc50 1
++bad01f53f53248e5 1
+ bb9d802a14d219fd 1
+ bcd997dd76e62acb 1
++bdf438d5731d36cc 1
+ be95f8efecafdd27 1
+ c000bb53260897c3 1
++c042a10ed3428758 1
++c1eee35dbc50a9ef 1
+ c22550963af9670d 1
+ c4365cb8ac268bdb 1
+ c767a34a508ca270 1
++c7d7a6283fad3cd6 1
++c9074ed53445fd20 1
+ cbf4a31fa0ce4ac8 1
++cbf9b65f2249ba96 1
+ cc4b089f4ae7c5dd 1
++cd5aaf9ca7c2d8ee 1
++d24ad002f5250958 1
++d2b169b82f67ec5b 1
++d44aa899b31c6491 1
+ d4823da48e7f60ba 1
++d89ff746914b8cf7 1
++dbf247e6efc048df 1
+ dd815378fda6ddf6 1
++df3cf10a274e26ca 1
+ e360edfda97454bb 1
++e5d3e62bd4dfc1fb 1
+ e621777f653d487c 1
++ea5d5c9a44e9cd1f 1
+ ea8689d4263d085e 1
++eae3498e6553afa8 1
++eb9a057a81d18c42 1
+ ebe1bce99c0003b7 1
+ ecae93c78aa15690 1
++edb8e66237fc38e6 1
+ ee6dacb3725431dd 1
++f0aa2b1e79275592 1
++f11c3ddeaeb7d602 1
+ f133428c362e5234 1
++f38f83439083b9ef 1
+ f3c75a8647f760c7 1
+ f5267481806849cf 1
+ f54215a13ceea892 1
+ f583226c316d7fff 1
++f79824724d8e2daf 1
+ f841ad74ec6e7367 1
++f8f50ab85e7b10bb 1
++fcd8b294ee41c57f 1
++fd8393c7f4e0e3da 1
++fea2b7d3f17b504f 1
+ ffffb523f2622ade 1
+diff --git a/crates/suspect-shader/src/emit/buffer_tests.rs b/crates/suspect-shader/src/emit/buffer_tests.rs
+index 1c3d821..ef23d80 100644
+--- a/crates/suspect-shader/src/emit/buffer_tests.rs
++++ b/crates/suspect-shader/src/emit/buffer_tests.rs
+@@ -1789,6 +1789,38 @@ mod gpu {
+         }
+     }
+ 
++    /// One thread clears counters at places the program names, two at a time, as the title does. The halves need not meet for that: only before a
++    /// dword is touched again, or one that nobody can tell. A place that only some of the lanes set does not count as named.
++    #[test]
++    fn dwords_the_program_names_need_a_meeting_only_when_touched_again() {
++        // `ds_write2_b32` to dwords 2n and 2n + 1 from v8 on
++        let clear = |n: u32| ds(0x0E, 8, 7, 0, 2 * n | (2 * n + 1) << 8);
++        let read = |dword: u32| [&ds(0x36, 8, 0, 7, 4 * dword)[..], &[USE_READ]].concat();
++        let (one, all) = ([v_cmp_eq_v0(0), s_and_saveexec_vcc64(20), vop1(0x001, 8, 128)], s_or_exec64(20));
++        let body = |clears: &[u32], then: &[u32]| {
++            let mut body = one.to_vec();
++            clears.iter().for_each(|&n| body.extend(clear(n)));
++            body.extend_from_slice(then);
++            body.push(all);
++            body
++        };
++        assert_eq!(meetings(&body(&[0, 1, 2, 3, 4, 5, 6, 7], &[]), false), [0, 8]);
++        assert_eq!(meetings(&body(&[0, 1, 0, 2], &[]), false), [1, 3], "one of them twice");
++        assert_eq!(meetings(&body(&[0, 1], &read(4)), false), [0, 3], "a read elsewhere");
++        assert_eq!(meetings(&body(&[0, 1], &read(3)), false), [1, 2], "a read of one of them");
++        assert_eq!(meetings(&body(&[0, 1], &[&READ_ANOTHERS[..], &[USE_READ]].concat()), false), [1, 2], "a read of who knows which");
++        assert_eq!(meetings(&body(&[0, 1], &own_write(0)), false), [1, 2], "a write to who knows which");
++        assert_eq!(meetings(&[&own_write(0)[..], &body(&[0, 1], &[])].concat(), false), [2, 1], "behind a write to who knows which");
++        // `ds_write_b64` to dwords 2n and 2n + 1: one that shares its second dword with a read, one that does not.
++        let wide = |n: u32| ds(0x4D, 8, 7, 0, 8 * n);
++        assert_eq!(meetings(&body(&[], &[&wide(0)[..], &wide(1), &wide(2)].concat()), false), [0, 3], "64 bits at once");
++        assert_eq!(meetings(&body(&[], &[&wide(0)[..], &read(1)].concat()), false), [1, 1], "a read of the second half");
++        // Set by thread 0 alone, used by all.
++        assert_eq!(meetings(&[&one[..], &[all], &clear(0), &clear(1)].concat(), false), [2, 0], "a place only one lane was told");
++        // In a loop each round clears them again.
++        assert_eq!(meetings(&sixty_four_times(&body(&[0, 1], &[])), false), [1, 1], "round after round");
++    }
++
+     /// A read of group memory for one thread alone, with no skip around it, so that every lane comes to it: where the caller asks for it, the lanes
+     /// without work read at an address of their own no more, and only there.
+     #[test]
+@@ -3040,7 +3072,17 @@ mod gpu {
+             0xBF8C_C07F, // s_waitcnt lgkmcnt(0)
+             0x4A00_0F06, // v_add_nc_u32 v0, v6, v7
+         ];
+-        let one = [two[0], two[1], two[2], two[5], 0x7E00_0306]; // v_mov_b32 v0, v6
++        // (Read again after the add: all lanes' adds come first, so the two host waves have to meet. An add alone needs no meeting.)
++        let one = [
++            two[0],
++            two[1],
++            two[2],
++            two[5],
++            0xD8D8_0008,
++            0x0000_0005, // ds_read_b32 v0, v5 offset:8
++            two[5],
++        ];
++        let alone = [two[0], two[1], two[2], two[5], 0x7E00_0306]; // v_mov_b32 v0, v6
+         let build = |body: &[u32], host_wave32| {
+             let was = lower::TEST_HOST_WAVE32.replace(Some(host_wave32));
+             let shader = build_cs_full(body, false, [64, 1, 1], true, true, 1, None, |_| {});
+@@ -3049,6 +3091,7 @@ mod gpu {
+         };
+         assert_eq!(build(&two, true).lds_meetings, [0, 0], "paired");
+         assert!(build(&one, true).lds_meetings[0] > 0, "two host waves");
++        assert_eq!(build(&alone, true).lds_meetings, [0, 1], "two host waves, and their one meeting left out");
+         assert_eq!(build(&two, false).lds_meetings, [0, 0], "one wave of 64");
+     }
+ }
+diff --git a/crates/suspect-shader/src/emit/by_hash/whole.rs b/crates/suspect-shader/src/emit/by_hash/whole.rs
+index 3ca739b..eca6400 100644
+--- a/crates/suspect-shader/src/emit/by_hash/whole.rs
++++ b/crates/suspect-shader/src/emit/by_hash/whole.rs
+@@ -276,7 +276,8 @@
+     // the classifier of the ray-traced local shadows at medium and above, one thread per 2 x 2
+     // tiles. Without a rule it comes out one form per half wave on 32-lane hosts. With the rule
+     // after it, from Vodka (megafist-dragon's report there; the paired route is nerofrizzy's).
+-    (0x2620_6188_6907_2a85, Rule::LanePairs),
++    // By whole waves and not in pairs, as Vodka has it: 0.104 ms a frame for 0.141 (RTX 5080, 1440p).
++    (0x2620_6188_6907_2a85, Rule::WaveWide),
+     // The screen-space-only local shadow trace (8 x 8 threads, one tile per console wave), on
+     // the same path. 0x1308-0x1330: `s_bcnt1_i32_b64` of VCC choose the whole tile's path; a
+     // half wave would choose for its four rows alone.
+@@ -286,4 +287,17 @@
+     // stripped form meets at 144 group barriers a pass (128 threads), paired lanes at one.
+     (0x922e1d0ee1e19a85, Rule::LanePairs), // the tiled shadow rasterizer (cascades, alpha, form c)
+     (0xbe6ce5d849d51127, Rule::LanePairs), // the tiled shadow rasterizer (cascades, form c)
++
++    // Programs whose stripped form does for every tile what the console leaves out for most of them. The picture is the same; the times are the
++    // card's for a frame of a drive at 1440p (RTX 5080), stripped and by this rule.
++    // The local lights' shadow masks where there is hair, sent out for the whole screen (320 x 180 groups). The console's first test is the tile's
++    // class (bit 6 of the class picture, for all 64 lanes), and most waves end there. Stripped, a lane without hair goes through 161 of the 180
++    // blocks and stores nothing. 0.209 -> 0.017 ms.
++    (0x888a_f37a_584a_cf98, Rule::LanePairs),
++    (0x3e55_d5ea_47db_cfb1, Rule::LanePairs), // 0.023 -> 0.017 ms
++    (0xfd83_93c7_f4e0_e3da, Rule::WaveWide), // 0.054 -> 0.039 ms
++    (0xbad0_1f53_f532_48e5, Rule::WaveWide), // 0.112 -> 0.097 ms
++    // The ray bin offsets, two builds.
++    (0x9d1d_228b_02e5_6a96, Rule::WaveWide), // 0.042 -> 0.028 ms
++    (0x2809_db6c_31de_483d, Rule::WaveWide), // 0.037 -> 0.023 ms
+ ]
+diff --git a/crates/suspect-shader/src/emit/handed.rs b/crates/suspect-shader/src/emit/handed.rs
+index 5904740..60fd278 100644
+--- a/crates/suspect-shader/src/emit/handed.rs
++++ b/crates/suspect-shader/src/emit/handed.rs
+@@ -3,6 +3,16 @@
+ //! components as are handed on. So both can be made with what the pixel program reads alone ([`read`], [`with`]): a value nobody reads is
+ //! left out, any other goes as far as its last component that is read. With nothing read the position alone is handed on, for passes
+ //! without a pixel program.
++//!
++//! What a host's mesh program declares it hands on takes room on the card for every vertex, whatever is in it, and the less that is, the
++//! more groups are at work at once. So with [`tight`] both halves of such a pair also close the gaps:
++//!
++//! * the console hands on 16-bit values two to a dword. A host widens each to a value of its own (declaring them as 16 bits saves nothing:
++//!   the card keeps 32 for each). Here two stay one value, a whole number no hardware interpolates, and the pixel program weighs the three
++//!   corners' halves by the place in the triangle, as the console's does (`v_interp_p1`, `v_interp_p2`);
++//! * a component nobody reads goes also where one behind it is read.
++//!
++//! Such values have names of their own that say what is in them, so no other program can be taken for the other half.
+ use std::cell::RefCell;
+ 
+ use super::container::{MESH_OUTPUT_LIMIT, SigElement, mesh_output_bytes};
+@@ -20,6 +30,37 @@ pub struct Value {
+     name: String,
+     index: u32,
+     cols: u8,
++    /// The components, a bit each: all up to the last, unless [`tight`].
++    mask: u8,
++}
++
++/// The first `n` components.
++fn up_to(n: u8) -> u8 {
++    ((1u16 << n) - 1) as u8
++}
++
++/// Whether two 16-bit values are handed on as one, and what is not read is left out between others too: for NVIDIA's cards
++/// ([`set_tight`]), where it is measured. `SUSPECT_PACK_HALVES=1` or `0` says it for any.
++pub fn tight() -> bool {
++    #[cfg(test)]
++    if let Some(on) = TIGHT.get() {
++        return on;
++    }
++    static ASKED: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
++    let asked = ASKED.get_or_init(|| std::env::var("SUSPECT_PACK_HALVES").ok().map(|v| v.trim() == "1"));
++    asked.unwrap_or_else(|| ON.load(std::sync::atomic::Ordering::Relaxed))
++}
++
++static ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++
++/// Whether [`tight`] is so where nobody asked.
++pub fn set_tight(on: bool) {
++    ON.store(on, std::sync::atomic::Ordering::Relaxed);
++}
++
++#[cfg(test)]
++thread_local! {
++    pub(super) static TIGHT: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+ }
+ 
+ thread_local! {
+@@ -37,7 +78,8 @@ pub fn read(code: &[u8]) -> Result<Vec<Value>, ShaderError> {
+         // (Behind the columns of the row the value has: those of them that are read.)
+         let read = part.data.get(first + 32 * i + 25).ok_or(ShaderError::Malformed("truncated"))? >> e.col;
+         if read != 0 {
+-            out.push(Value { name: e.name.to_ascii_lowercase(), index: e.index, cols: 8 - read.leading_zeros() as u8 });
++            let cols = 8 - read.leading_zeros() as u8;
++            out.push(Value { name: e.name.to_ascii_lowercase(), index: e.index, cols, mask: if tight() { read } else { up_to(cols) } });
+         }
+     }
+     Ok(out)
+@@ -48,7 +90,7 @@ pub fn declared(container: &[u8], outputs: bool) -> Result<Vec<Value>, ShaderErr
+     let c = Container::parse(container)?;
+     let part = c.part(if outputs { FourCC::OSG1 } else { FourCC::ISG1 });
+     let all = part.map_or_else(|| Ok(Vec::new()), |p| signature(p.data))?;
+-    let mut out: Vec<_> = all.into_iter().filter(|e| e.kind == 0).map(|e| Value { name: e.name.to_ascii_lowercase(), index: e.index, cols: e.cols }).collect();
++    let mut out: Vec<_> = all.into_iter().filter(|e| e.kind == 0).map(|e| Value { name: e.name.to_ascii_lowercase(), index: e.index, cols: e.cols, mask: up_to(e.cols) }).collect();
+     out.sort();
+     Ok(out)
+ }
+@@ -75,52 +117,135 @@ pub fn too_much(container: &[u8]) -> Result<bool, ShaderError> {
+     Ok(rows > ROWS || bytes > MESH_OUTPUT_LIMIT)
+ }
+ 
+-/// What the mesh program of `container` hands on for a pixel program that reads `read`: the place of each value in its signature, and how many
+-/// components. Pixel programs for which it is the same can share a form.
+-pub fn columns(container: &[u8], read: &[Value]) -> Result<Vec<(u32, u8)>, ShaderError> {
++/// What the mesh program of `container` hands on for a pixel program that reads `read`: the place of each value in its signature, and its
++/// components. Pixel programs for which it is the same can share a form. `form`: not its usual form, but one of a pair, which has the 16-bit ones
++/// closed up.
++pub fn columns(container: &[u8], read: &[Value], form: bool) -> Result<Vec<(u32, u8)>, ShaderError> {
+     let c = Container::parse(container)?;
+     let outputs = c.part(FourCC::OSG1).map_or_else(|| Ok(Vec::new()), |p| signature(p.data))?;
+-    Ok(outputs.iter().zip(0..).filter_map(|(e, i)| find(e, read).map(|r| (i, r.cols))).collect())
++    let mut out: Vec<_> = outputs.iter().zip(0..).filter_map(|(e, i)| find(e, read).map(|r| (i, r.mask))).collect();
++    if form && tight() && outputs.iter().any(|e| is_half(e) && find(e, read).is_some()) {
++        out.push((u32::MAX, 0));
++    }
++    Ok(out)
++}
++
++/// A 16-bit value of the console's that is a real number (as a host declares it: of 32 bits).
++fn is_half(e: &SigElement) -> bool {
++    e.kind == 0 && e.half && e.comp == 9
+ }
+ 
+ fn find<'r>(e: &SigElement, read: &'r [Value]) -> Option<&'r Value> {
+     read.iter().find(|r| e.kind == 0 && r.index == e.index && r.name.eq_ignore_ascii_case(&e.name))
+ }
+ 
+-/// `elements` with only what is read of them, and where each went.
+-fn cut(elements: &[SigElement], read: &[Value]) -> (Vec<SigElement>, Places) {
+-    let (mut out, mut places) = (Vec::new(), Vec::new());
+-    for e in elements {
+-        let mut kept = e.clone();
+-        if e.kind == 0 {
+-            // (A value of which more is read than there is stays as it is: the renderer then says that the two do not fit.)
+-            let Some(r) = find(e, read) else {
+-                places.push(None);
+-                continue;
+-            };
+-            kept.cols = r.cols.min(e.cols);
++/// Where a component goes.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub(super) enum Spot {
++    /// The element and the component there.
++    Whole(usize, u8),
++    /// So many 16-bit values are handed on before it, two to a component of the elements from [`Layout::words_at`] on.
++    Half(usize),
++}
++
++/// What stands between the two programs, and where the components of the full signature went.
++#[derive(Clone, Debug)]
++pub(super) struct Layout {
++    pub elements: Vec<SigElement>,
++    /// For each element of the full signature, by component; none: left out.
++    spots: Vec<[Option<Spot>; 4]>,
++    words_at: usize,
++    halves: usize,
++}
++
++impl Layout {
++    fn of(full: &[SigElement], read: &[Value]) -> Layout {
++        let tight = tight();
++        let (mut elements, mut spots) = (Vec::new(), vec![[None; 4]; full.len()]);
++        for (e, spots) in full.iter().zip(&mut spots) {
++            let mut kept = e.clone();
++            let mut mask = up_to(e.cols);
++            if e.kind == 0 {
++                // (A value of which more is read than there is stays as it is: the renderer then says that the two do not fit.)
++                let Some(r) = find(e, read) else { continue };
++                if tight && is_half(e) {
++                    continue;
++                }
++                mask &= r.mask;
++                kept.cols = mask.count_ones() as u8;
++                if mask != up_to(kept.cols) {
++                    kept.name = format!("{}_{}", e.name, char::from(b'A' + mask));
++                }
++            }
++            for (n, c) in (0..4).filter(|c| mask >> c & 1 != 0).enumerate() {
++                spots[c] = Some(Spot::Whole(elements.len(), n as u8));
++            }
++            elements.push(kept);
++        }
++        // The 16-bit ones in the order of their names, which is the same in both programs.
++        let mut halves: Vec<_> = (0..full.len()).filter(|&i| tight && is_half(&full[i])).filter_map(|i| Some((find(&full[i], read)?, i))).collect();
++        halves.sort();
++        let (words_at, mut n, mut digest) = (elements.len(), 0, 0x811c_9dc5u32);
++        for (r, i) in halves {
++            for c in (0..full[i].cols).filter(|c| r.mask >> c & 1 != 0) {
++                spots[i][usize::from(c)] = Some(Spot::Half(n));
++                n += 1;
++                for byte in format!("{}:{}:{c};", r.name, r.index).bytes() {
++                    digest = (digest ^ u32::from(byte)).wrapping_mul(0x0100_0193);
++                }
++            }
++        }
++        let name: String = (0..8).map(|k| char::from(b'A' + (digest >> (4 * k) & 15) as u8)).collect();
++        let row = full.iter().filter_map(|e| e.row).max().map_or(0, |r| r + 1);
++        for (index, at) in (0..n.div_ceil(2)).step_by(4).enumerate() {
++            elements.push(SigElement {
++                name: format!("HALVES_{name}"),
++                index: index as u32,
++                kind: 0,
++                comp: 5,
++                interp: 1,
++                row: Some(row + index as u32),
++                col: 0,
++                cols: (n.div_ceil(2) - at).min(4) as u8,
++                usage: 0,
++                half: false,
++            });
+         }
+-        places.push(Some(out.len()));
+-        out.push(kept);
++        Layout { elements, spots, words_at, halves: n }
++    }
++
++    pub fn spot(&self, element: usize, col: u8) -> Option<Spot> {
++        *self.spots.get(element)?.get(usize::from(col))?
+     }
+-    (out, places)
+-}
+ 
+-/// Where the value at each place of the full signature goes; none for one that is left out.
+-pub(super) type Places = Vec<Option<usize>>;
++    /// The element and the component that have 16-bit value `n`, in the high half if `n` is odd.
++    pub fn word(&self, n: usize) -> (usize, u8) {
++        (self.words_at + n / 8, (n / 2 % 4) as u8)
++    }
++
++    /// Whether 16-bit value `n` has its component to itself.
++    pub fn alone(&self, n: usize) -> bool {
++        n ^ 1 >= self.halves
++    }
+ 
+-/// `outputs` as this thread's mesh programs hand them on, with their places. None where nothing is to be left out.
+-pub(super) fn kept(outputs: &[SigElement]) -> Option<(Vec<SigElement>, Places)> {
++    /// The component of element `at` at column `col` of row `row` in the full signature.
++    pub fn find(full: &[SigElement], row: u8, col: u8) -> Option<(usize, u8)> {
++        full.iter().position(|e| e.row == Some(u32::from(row)) && col >= e.col && col < e.col + e.cols).map(|i| (i, col - full[i].col))
++    }
++}
++
++/// `outputs` as this thread's mesh programs hand them on. None where nothing is to be left out.
++pub(super) fn kept(outputs: &[SigElement]) -> Option<Layout> {
+     READ.with_borrow(|read| {
+-        let (mut out, places) = cut(outputs, read.as_ref()?);
+-        closed_up(&mut out);
+-        Some((out, places))
++        let mut layout = Layout::of(outputs, read.as_ref()?);
++        closed_up(&mut layout.elements);
++        Some(layout)
+     })
+ }
+ 
+-/// `inputs` as this thread's pixel programs take them, still in their rows, by which the code finds them. None where nothing is to be left out.
+-pub(super) fn read_alone(inputs: &[SigElement]) -> Option<Vec<SigElement>> {
+-    READ.with_borrow(|read| Some(cut(inputs, read.as_ref()?).0))
++/// `inputs` as this thread's pixel programs take them, still in their rows. None where nothing is to be left out.
++pub(super) fn read_alone(inputs: &[SigElement]) -> Option<Layout> {
++    READ.with_borrow(|read| Some(Layout::of(inputs, read.as_ref()?)))
+ }
+ 
+ /// Gives the rows in use the numbers from nought on, so that none is past what a host's program may have.
+@@ -132,3 +257,125 @@ pub(super) fn closed_up(elements: &mut [SigElement]) {
+         e.row = e.row.map(|r| rows.partition_point(|&x| x < r) as u32);
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn element(name: &str, index: u32, row: u32, col: u8, cols: u8, half: bool) -> SigElement {
++        SigElement { name: name.into(), index, kind: if name == "SV_Position" { 3 } else { 0 }, comp: 9, interp: 2, row: Some(row), col, cols, usage: 0, half }
++    }
++
++    fn reads(name: &str, index: u32, mask: u8) -> Value {
++        Value { name: name.into(), index, cols: 8 - mask.leading_zeros() as u8, mask }
++    }
++
++    fn numbers(l: &Layout) -> u32 {
++        l.elements.iter().map(|e| u32::from(e.cols)).sum()
++    }
++
++    /// The values of the game's cars: 47 as the console's program declares them, 25 of them of 16 bits.
++    fn car() -> (Vec<SigElement>, Vec<Value>) {
++        let t = "TEXCOORD";
++        let full = vec![
++            element("SV_Position", 0, 0, 0, 4, false),
++            element("COLOR", 0, 1, 0, 4, true),
++            element("COLOR", 1, 2, 0, 4, true),
++            element("COLOR", 3, 3, 0, 1, false),
++            element(t, 20, 3, 1, 1, false),
++            element(t, 0, 4, 0, 4, false),
++            element(t, 1, 5, 0, 2, false),
++            element(t, 2, 5, 2, 2, false),
++            element(t, 3, 6, 0, 3, true),
++            element(t, 4, 7, 0, 3, true),
++            element(t, 13, 8, 0, 3, true),
++            element(t, 5, 9, 0, 4, true),
++            element(t, 6, 10, 0, 4, true),
++            element(t, 10, 11, 0, 3, false),
++            element(t, 22, 11, 3, 1, false),
++            element(t, 19, 12, 0, 4, false),
++        ];
++        let t = "texcoord";
++        let read = vec![
++            reads("color", 0, 15), reads("color", 1, 7), reads("color", 3, 1), reads(t, 0, 15), reads(t, 1, 3), reads(t, 2, 3), reads(t, 3, 7), reads(t, 4, 7),
++            reads(t, 5, 15), reads(t, 6, 15), reads(t, 10, 7), reads(t, 19, 11),
++        ];
++        (full, read)
++    }
++
++    #[test]
++    fn a_car_hands_on_30_values_and_not_47() {
++        TIGHT.set(Some(true));
++        let (full, read) = car();
++        let l = Layout::of(&full, &read);
++        assert_eq!(numbers(&l), 30);
++        // Every component that is read has a place of its own, and no other has one.
++        let mut taken = std::collections::HashSet::new();
++        for (i, e) in full.iter().enumerate() {
++            for c in 0..4 {
++                let wanted = c < e.cols && (e.kind != 0 || find(e, &read).is_some_and(|r| r.mask >> c & 1 != 0));
++                let spot = l.spot(i, c);
++                assert_eq!(spot.is_some(), wanted, "{} {} {c}", e.name, e.index);
++                match spot {
++                    None => {}
++                    Some(Spot::Whole(at, col)) => {
++                        assert!(!e.half && col < l.elements[at].cols && taken.insert((at, col, false)));
++                    }
++                    Some(Spot::Half(n)) => {
++                        let (at, col) = l.word(n);
++                        assert!(e.half && col < l.elements[at].cols && l.elements[at].comp == 5 && taken.insert((at, col, n % 2 != 0)));
++                    }
++                }
++            }
++        }
++        assert!(l.alone(20) && !l.alone(19) && !l.alone(18));
++        TIGHT.set(None);
++    }
++
++    #[test]
++    fn both_programs_of_a_pair_close_up_alike_whatever_the_order_of_their_values() {
++        TIGHT.set(Some(true));
++        let (full, read) = car();
++        let mesh = Layout::of(&full, &read);
++        let (mut other, mut again) = (full.clone(), read.clone());
++        other[1..].reverse();
++        again.reverse();
++        let pixel = Layout::of(&other, &again);
++        for (i, e) in full.iter().enumerate() {
++            let j = other.iter().position(|o| o == e).unwrap();
++            for c in 0..e.cols {
++                match (mesh.spot(i, c), pixel.spot(j, c)) {
++                    (Some(Spot::Whole(a, x)), Some(Spot::Whole(b, y))) => {
++                        let (a, b) = (&mesh.elements[a], &pixel.elements[b]);
++                        assert_eq!((&a.name, a.index, a.cols, x), (&b.name, b.index, b.cols, y));
++                    }
++                    (Some(Spot::Half(a)), Some(Spot::Half(b))) => {
++                        assert_eq!(a, b);
++                        let ((a, x), (b, y)) = (mesh.word(a), pixel.word(b));
++                        let (a, b) = (&mesh.elements[a], &pixel.elements[b]);
++                        assert_eq!((&a.name, a.index, a.cols, x), (&b.name, b.index, b.cols, y));
++                    }
++                    (a, b) => assert_eq!((a, b), (None, None)),
++                }
++            }
++        }
++        // One more value read, and the two are not taken for halves of one pair.
++        again.push(reads("texcoord", 13, 1));
++        let more = Layout::of(&other, &again);
++        assert_ne!(more.elements.last().unwrap().name, mesh.elements.last().unwrap().name);
++        TIGHT.set(None);
++    }
++
++    #[test]
++    fn without_it_a_value_goes_up_to_its_last_component_that_is_read() {
++        TIGHT.set(Some(false));
++        let (full, mut read) = car();
++        for r in &mut read {
++            r.mask = up_to(r.cols);
++        }
++        let l = Layout::of(&full, &read);
++        assert_eq!(numbers(&l), 41);
++        assert!(l.elements.iter().all(|e| !e.name.contains('_') || e.kind != 0));
++        TIGHT.set(None);
++    }
++}
+diff --git a/crates/suspect-shader/src/emit/lower.rs b/crates/suspect-shader/src/emit/lower.rs
+index 22d8824..411820a 100644
+--- a/crates/suspect-shader/src/emit/lower.rs
++++ b/crates/suspect-shader/src/emit/lower.rs
+@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
+ use super::UserData;
+ use super::bitcode::{Attr, Bin, Cast, Rmw, Term, V, pred};
+ use super::container::SigElement;
++use super::handed::{Layout, Spot};
+ use super::shader::{Shader, flags};
+ use crate::ShaderError;
+ use crate::gfx10::{Dpp, Fields, NULL, Operand};
+@@ -49,6 +50,17 @@ mod fastfp_tests;
+ 
+ type Why = &'static str;
+ 
++/// A 16-bit value that is exported as half of a dword (see `Lower::half_words`).
++struct HalfWord {
++    /// The dword: in the console's program, and here.
++    value: Value,
++    dword: V,
++    high: bool,
++    /// The export: its block and place.
++    block: usize,
++    at: usize,
++}
++
+ /// How an interpolation evaluates an input channel.
+ #[derive(Debug, Clone, Copy)]
+ enum Eval {
+@@ -839,6 +851,8 @@ struct Lower<'a> {
+     /// Vertex and mesh outputs holding 16-bit values: row, whether two per
+     /// dword, and the row packed after it.
+     half_outputs: &'a HashMap<u8, (bool, Option<u8>)>,
++    /// 16-bit values that wait for the other half of what they are handed on in ([`Self::half_words`]), by their numbers.
++    half_waits: HashMap<usize, HalfWord>,
+     /// How lane masks become data.
+     mask_data: MaskData,
+     /// The instruction being lowered may read lane masks as data.
+@@ -2330,6 +2344,44 @@ fn lds_use(inst: &Inst) -> LdsUse {
+     }
+ }
+ 
++/// The dwords an LDS access touches, where the program gives its address as a number: an earlier
++/// instruction of the same block put it into the address register, for every lane at the access
++/// (under the same condition, or for all that reach the block). `None`: not known.
++fn lds_dwords_named(p: &Program, st: &Structured, b: usize, i: usize) -> Option<[u32; 2]> {
++    let insts = &p.blocks[b].insts;
++    let inst = &insts[i];
++    let Fields::Ds { addr: Some(Operand::Vector { reg, .. }), offset0, offset1, gds: false, .. } = &inst.fields else {
++        return None;
++    };
++    let (one, two) = (u32::from(*offset0) | u32::from(*offset1) << 8, [*offset0, *offset1].map(|o| u32::from(o) * 4));
++    let offsets = match inst.name() {
++        "ds_write_b32" | "ds_read_b32" | "ds_add_u32" | "ds_add_rtn_u32" => [one; 2],
++        "ds_write_b64" | "ds_read_b64" => [one, one + 4],
++        "ds_write2_b32" | "ds_read2_b32" => two,
++        _ => return None,
++    };
++    let at = inst.read(Reg::V(*reg))?;
++    let (set, by) = insts[..i].iter().enumerate().find(|(_, d)| d.write(Reg::V(*reg)) == Some(at))?;
++    let Fields::Valu(v) = &by.fields else { return None };
++    if by.name() != "v_mov_b32" || v.dpp.is_some() || v.sdwa.is_some() {
++        return None;
++    }
++    let base = match *v.src.first()? {
++        Operand::Const(c) => crate::resource::inline(c)?,
++        Operand::Literal(x) => x,
++        _ => return None,
++    };
++    let when = |i: usize| st.guards.get(b).and_then(|g| g.get(i)).copied();
++    if when(set)? != None && when(set) != when(i) {
++        return None;
++    }
++    let bytes = offsets.map(|o| base.checked_add(o));
++    match bytes {
++        [Some(x), Some(y)] if x % 4 == 0 && y % 4 == 0 => Some([x / 4, y / 4]),
++        _ => None,
++    }
++}
++
+ /// The LDS meetings of a split program left out:
+ /// a meeting not before a write, where no LDS write lies after the last meeting kept on any way
+ /// from the program's entry. The two host waves met there, or since the entry neither wrote; no
+@@ -2343,6 +2395,10 @@ fn lds_use(inst: &Inst) -> LdsUse {
+ /// lies after the last meeting kept, one before a read stays where a write does, and one behind
+ /// a region is left to the next access that needs it.
+ ///
++/// Accesses to dwords the program names ([`lds_dwords_named`]) need an order only with those of
++/// the same dword and with those of dwords nobody knows. (The title clears its counters so, one
++/// thread two dwords at a time: 404 meetings of a group of 1,024 threads in a row, for nothing.)
++///
+ /// `all`: the blocks every lane runs, where each LDS access gets its meeting (with `meet` `None`,
+ /// every block, which then holds all the accesses). `meet`: [`lds_meetings`]. The program's
+ /// `s_barrier` in such a block counts as a meeting kept; the barriers the lowering adds for its
+@@ -2375,10 +2431,13 @@ fn lds_left_out(
+     };
+     // Through block `b` entered with `since` (what may lie after the last meeting kept): the
+     // same at its exit; with `left`, the meetings left out on the way are noted.
++    let named: Vec<HashMap<usize, [u32; 2]>> = (0..n)
++        .map(|b| (0..p.blocks[b].insts.len()).filter_map(|i| Some((i, lds_dwords_named(p, st, b, i)?))).collect())
++        .collect();
+     let walk = |b: usize, mut since: Since, mut left: Option<&mut LdsLeft>| -> Since {
+         let m = meet_at(b);
+         if m.start {
+-            if since.write && !own_part {
++            if since.write.any() && !own_part {
+                 since = Since::default();
+             } else if let Some(l) = left.as_deref_mut() {
+                 l.start[b] = true;
+@@ -2387,9 +2446,14 @@ fn lds_left_out(
+         for (i, inst) in p.blocks[b].insts.iter().enumerate() {
+             let lowered = !inside[b].contains(&i);
+             let used = lds_use(inst);
++            let dwords = named[b].get(&i);
+             let needed = match used {
+-                LdsUse::Write => !own_part || since.read,
+-                LdsUse::Read => since.write,
++                LdsUse::Write => {
++                    // (before a write nothing knows the dwords of, always)
++                    let write = !own_part && (dwords.is_none() || since.write.meets(dwords));
++                    write || since.read.meets(dwords)
++                }
++                LdsUse::Read => since.write.meets(dwords),
+                 LdsUse::Barrier => {
+                     if lowered && all[b] {
+                         since = Since::default();
+@@ -2405,13 +2469,12 @@ fn lds_left_out(
+                     l.accesses.insert((b, i));
+                 }
+             }
+-            since.write |= used == LdsUse::Write;
+-            since.read |= used == LdsUse::Read;
++            if used == LdsUse::Write { &mut since.write } else { &mut since.read }.add(dwords);
+         }
+         if m.exit {
+-            let before_write = m.exit_writes && (!own_part || since.read);
++            let before_write = m.exit_writes && (!own_part || since.read.any());
+             // (a region that only writes needs none for the writes before it, if all are own)
+-            let before_read = since.write && (!own_part || m.exit_reads);
++            let before_read = since.write.any() && (!own_part || m.exit_reads);
+             if before_write || before_read {
+                 since = Since::default();
+             } else if let Some(l) = left.as_deref_mut() {
+@@ -2425,12 +2488,9 @@ fn lds_left_out(
+     loop {
+         let mut changed = false;
+         for b in 0..n {
+-            let out = walk(b, since_in[b], None);
++            let out = walk(b, since_in[b].clone(), None);
+             for t in succ(b).into_iter().filter(|&t| t < n) {
+-                let was = since_in[t];
+-                let now = Since { write: was.write || out.write, read: was.read || out.read };
+-                changed |= now != was;
+-                since_in[t] = now;
++                changed |= since_in[t].write.join(&out.write) | since_in[t].read.join(&out.read);
+             }
+         }
+         if !changed {
+@@ -2439,16 +2499,49 @@ fn lds_left_out(
+     }
+     let mut left = LdsLeft { accesses: HashSet::new(), start: vec![false; n], exit: vec![false; n] };
+     for b in 0..n {
+-        walk(b, since_in[b], Some(&mut left));
++        walk(b, since_in[b].clone(), Some(&mut left));
+     }
+     left
+ }
+ 
+ /// The LDS accesses that may lie after the last meeting kept ([`lds_left_out`]).
+-#[derive(Clone, Copy, Default, PartialEq)]
++#[derive(Clone, Default)]
+ struct Since {
+-    write: bool,
+-    read: bool,
++    write: Touched,
++    read: Touched,
++}
++
++/// The LDS dwords some accesses touch: those the program names, and whether there are others.
++#[derive(Clone, Default)]
++struct Touched {
++    others: bool,
++    named: HashSet<u32>,
++}
++
++impl Touched {
++    fn any(&self) -> bool {
++        self.others || !self.named.is_empty()
++    }
++
++    /// Whether an access to `dwords` (`None`: not known which) may touch one of them.
++    fn meets(&self, dwords: Option<&[u32; 2]>) -> bool {
++        self.others || dwords.map_or(!self.named.is_empty(), |d| d.iter().any(|d| self.named.contains(d)))
++    }
++
++    fn add(&mut self, dwords: Option<&[u32; 2]>) {
++        match dwords {
++            Some(d) => self.named.extend(d),
++            None => self.others = true,
++        }
++    }
++
++    /// Takes in what `from` holds; whether that was new.
++    fn join(&mut self, from: &Touched) -> bool {
++        let was = (self.others, self.named.len());
++        self.others |= from.others;
++        self.named.extend(&from.named);
++        was != (self.others, self.named.len())
++    }
+ }
+ 
+ /// The value of the lanes' numbers (0..63) in a console wave64 compute program whose thread
+@@ -3231,8 +3324,8 @@ impl<'a> Lower<'a> {
+         if x.native.stage == HwStage::Ms {
+             s.handed = super::handed::kept(&s.outputs);
+         }
+-        if let Some(inputs) = s.pixel.then(|| super::handed::read_alone(&s.inputs)).flatten() {
+-            (s.inputs, s.read_alone) = (inputs, true);
++        if let Some(layout) = s.pixel.then(|| super::handed::read_alone(&s.inputs)).flatten() {
++            (s.inputs, s.read_alone) = (layout.elements.clone(), Some(layout));
+         }
+         let quad_mask = s.pixel && QUAD_MASK.get();
+         if quad_mask && !s.inputs.iter().any(|e| e.kind == 3) {
+@@ -3618,6 +3711,7 @@ impl<'a> Lower<'a> {
+             mesh_counts: None,
+             no_barrier,
+             half_outputs: &fixed.half_outputs,
++            half_waits: HashMap::default(),
+             mask_data: match x.native.stage {
+                 HwStage::Cs => MaskData::Console,
+                 HwStage::Ps | HwStage::Vs => MaskData::Host,
+@@ -4404,6 +4498,9 @@ impl<'a> Lower<'a> {
+         {
+             return Err(unsupported(0, "a join made after the joins were filled"));
+         }
++        if !self.half_waits.is_empty() {
++            return Err(unsupported(0, "a 16-bit value whose other half is never exported"));
++        }
+         self.raw.whole()?;
+         if LANE_PAIRS.get() {
+             self.s.pair_lanes(MEETING_MODE).map_err(|w| unsupported(0, w))?;
+@@ -4616,6 +4713,13 @@ impl<'a> Lower<'a> {
+     }
+ 
+     fn find_input(&self, row: u8, channel: u8) -> Option<(usize, u8)> {
++        if let Some(layout) = &self.s.read_alone {
++            let (id, col) = Layout::find(&self.x.inputs, row, channel)?;
++            return match layout.spot(id, col)? {
++                Spot::Whole(at, col) => Some((at, col)),
++                Spot::Half(_) => None,
++            };
++        }
+         self.s.inputs.iter().enumerate().find_map(|(id, e)| {
+             let r = e.row?;
+             // `then`, not `then_some`: the channel is only past `col` when
+@@ -4627,7 +4731,7 @@ impl<'a> Lower<'a> {
+ 
+     /// The inputs as the console's program declares them, by which halves of a dword are found; also where only those read are kept.
+     fn declared_inputs(&self) -> &[SigElement] {
+-        if self.s.read_alone { &self.x.inputs } else { &self.s.inputs }
++        if self.s.read_alone.is_some() { &self.x.inputs } else { &self.s.inputs }
+     }
+ 
+     fn load_input(&mut self, id: usize, col: u8) -> Val {
+@@ -4742,12 +4846,14 @@ impl<'a> Lower<'a> {
+     /// shortcut: triangles only; on lines and points the console's i and j
+     /// are not checked against the host's weights.
+     fn barycentric(&mut self, kind: Barycentric, index: u8) -> Val {
+-        let Some(mode) = interp_mode(kind) else {
++        let Some(mode) = interp_mode(kind).filter(|_| index <= 1) else {
+             return Val::Missing("pull-model barycentrics");
+         };
+-        if index > 1 {
+-            return Val::Missing("pull-model barycentrics");
+-        }
++        self.barycentric_of(mode, index)
++    }
++
++    /// That of an interpolation mode of DXIL's.
++    fn barycentric_of(&mut self, mode: u8, index: u8) -> Val {
+         // One element per interpolation mode (the console's own, if its
+         // signature declares one): DXIL allows two.
+         let bary = |e: &SigElement| e.kind == 28;
+@@ -7232,7 +7338,7 @@ impl<'a> Lower<'a> {
+         // never reached: they come down to the lane count when the outputs
+         // do not fit.
+         use super::container::{MESH_OUTPUT_LIMIT, mesh_output_bytes};
+-        let outputs = self.s.handed.as_ref().map_or(&self.s.outputs, |h| &h.0);
++        let outputs = self.s.handed.as_ref().map_or(&self.s.outputs, |h| &h.elements);
+         let prims = &self.s.prims;
+         let fits = |m: super::shader::Mesh| {
+             mesh_output_bytes(outputs, prims, m.max_vertices, m.max_primitives) <= MESH_OUTPUT_LIMIT
+@@ -14563,6 +14669,16 @@ impl<'a> Lower<'a> {
+ 
+     /// Channel `ch` of input row `row` evaluated as `eval` says, as raw bits.
+     fn eval_channel(&mut self, row: u8, ch: u8, eval: Eval) -> Result<V, Why> {
++        if let Some(layout) = &self.s.read_alone
++            && let Some((id, col)) = Layout::find(&self.x.inputs, row, ch)
++        {
++            match layout.spot(id, col) {
++                Some(Spot::Whole(..)) => {}
++                Some(Spot::Half(n)) => return self.eval_half(n, eval),
++                // (Nothing the program puts out depends on it.)
++                None => return Ok(self.s.m.i32(0)),
++            }
++        }
+         let (id, col) = self
+             .find_input(row, ch)
+             .ok_or("an input the signature lacks")?;
+@@ -14581,12 +14697,49 @@ impl<'a> Lower<'a> {
+                 _ => Err("an input"),
+             };
+         };
+-        let v0 = self.vertex_input(id, col, 0);
++        self.weigh(|l, k| l.vertex_input(id, col, k), p0, i, j)
++    }
++
++    /// 16-bit value `n` of those handed on two to a value ([`super::handed`]) evaluated as `eval` says, as the bits of an f32.
++    fn eval_half(&mut self, n: usize, eval: Eval) -> Result<V, Why> {
++        let (p0, i, j) = match eval {
++            Eval::Weights { p0, i, j } => (p0, i, j),
++            Eval::Mode(1) => (true, None, None),
++            Eval::Mode(mode) => {
++                let mut ij = [None; 2];
++                for (index, w) in ij.iter_mut().enumerate() {
++                    let x = match self.barycentric_of(mode, index as u8) {
++                        Val::I32(x) => x,
++                        Val::Missing(why) => return Err(why),
++                        Val::Bit(_) => unreachable!(),
++                    };
++                    *w = Some(self.as_float(x));
++                }
++                (true, ij[0], ij[1])
++            }
++        };
++        let (id, col) = self.s.read_alone.as_ref().ok_or("an input")?.word(n);
++        let corner = |l: &mut Self, k: u8| {
++            let x = l.vertex_input(id, col, k);
++            let (c, f32t) = (l.cur, l.s.t.f32);
++            let mut x = l.as_int(x);
++            if n % 2 != 0 {
++                let k16 = l.s.m.i32(16);
++                x = l.s.m.bin(c, Bin::LShr, x, k16);
++            }
++            l.s.op(c, "legacyF16ToF32", Attr::ReadNone, f32t, 131, &[x])
++        };
++        self.weigh(corner, p0, i, j)
++    }
++
++    /// What `corner` gives for the three corners (0 the provoking one), weighed: the first (`p0`), and `i` and `j` of the way to the others.
++    fn weigh(&mut self, mut corner: impl FnMut(&mut Self, u8) -> V, p0: bool, i: Option<V>, j: Option<V>) -> Result<V, Why> {
++        let v0 = corner(self, 0);
+         let c = self.cur;
+         let mut acc = p0.then_some(v0);
+         for (k, w) in [(1, i), (2, j)] {
+             let Some(w) = w else { continue };
+-            let vk = self.vertex_input(id, col, k);
++            let vk = corner(self, k);
+             let d = self.s.m.bin(c, Bin::Sub, vk, v0);
+             acc = Some(match acc {
+                 Some(a) => self.fmad(w, d, a),
+@@ -16420,6 +16573,7 @@ impl<'a> Lower<'a> {
+         {
+             return Err("a 16-bit output the stage data does not mark");
+         }
++        let words = if primitive { Vec::new() } else { self.half_words(b, i, &mut stores)? };
+         // A mesh lane writes its own vertex or primitive, where it exports.
+         let at = if mesh {
+             let flat = self.mesh_thread();
+@@ -16468,12 +16622,11 @@ impl<'a> Lower<'a> {
+                     .op(c, "legacyF16ToF32", Attr::ReadNone, f32t, 131, &[x]);
+                 x = self.as_int(f);
+             }
+-            let mut place = id;
+-            if let Some((kept, places)) = self.s.handed.as_ref().filter(|_| !primitive) {
+-                match places[id] {
+-                    Some(at) if col < kept[at].cols => place = at,
+-                    _ => continue,
+-                }
++            let (mut place, mut to) = (id, col);
++            if let Some(layout) = self.s.handed.as_mut().filter(|_| !primitive) {
++                let Some(Spot::Whole(at, c)) = layout.spot(id, col) else { continue };
++                layout.elements[at].usage |= 1 << c;
++                (place, to) = (at, c);
+             }
+             let el = &mut elements(self, primitive)[id];
+             el.usage |= 1 << col;
+@@ -16491,7 +16644,7 @@ impl<'a> Lower<'a> {
+             let mut args = vec![
+                 self.s.m.i32(place as u32),
+                 self.s.m.i32(0),
+-                self.s.m.i8(col),
++                self.s.m.i8(to),
+                 x,
+             ];
+             if mesh {
+@@ -16507,11 +16660,72 @@ impl<'a> Lower<'a> {
+                 &args,
+             );
+         }
++        for (place, col, x) in words {
++            let args = [self.s.m.i32(place as u32), self.s.m.i32(0), self.s.m.i8(col), x, self.mesh_thread()];
++            let void = self.s.t.void;
++            self.s.op(self.cur, "storeVertexOutput.i32", Attr::NoUnwind, void, 171, &args);
++        }
+         self.end_guarded(at, &[]);
+         self.emit_glass_smudge_store(b, i, guard)?;
+         Ok(())
+     }
+ 
++    /// Takes the 16-bit values that are handed on two to a value ([`super::handed`]) out of `stores`, what export `i` of block `b` writes: the
++    /// element, the component and the value of each two that are complete with it. The first of two waits for the second.
++    fn half_words(&mut self, b: usize, i: usize, stores: &mut Vec<(usize, u8, Value, Option<bool>)>) -> Result<Vec<(usize, u8, V)>, Why> {
++        let Some(layout) = self.s.handed.clone() else { return Ok(Vec::new()) };
++        let half = |s: &(usize, u8, Value, Option<bool>)| match layout.spot(s.0, s.1) {
++            Some(Spot::Half(n)) => Some(n),
++            _ => None,
++        };
++        let mut out = Vec::new();
++        for s in stores.iter() {
++            let Some(n) = half(s) else { continue };
++            let this = HalfWord { value: s.2, high: s.3.ok_or("a whole value the stage data marks as 16-bit")?, dword: self.i32_of(s.2)?, block: b, at: i };
++            let (low, high) = if layout.alone(n) {
++                (this, None)
++            } else {
++                let Some(other) = self.half_waits.remove(&(n ^ 1)) else {
++                    self.half_waits.insert(n, this);
++                    continue;
++                };
++                // (Then the dword of the first is there where the second is written, and the same lanes write both.)
++                if other.block != b || self.x.st.guards[b][other.at] != self.x.st.guards[b][i] {
++                    return Err("two 16-bit values of one that are exported in two places");
++                }
++                if n % 2 == 0 { (this, Some(other)) } else { (other, Some(this)) }
++            };
++            let c = self.cur;
++            let (k16, below) = (self.s.m.i32(16), self.s.m.i32(0xffff));
++            let word = match high {
++                // (as the console's program has them)
++                Some(high) if high.value == low.value && high.high && !low.high => low.dword,
++                _ => {
++                    let l = if low.high { self.s.m.bin(c, Bin::LShr, low.dword, k16) } else { self.s.m.bin(c, Bin::And, low.dword, below) };
++                    match high {
++                        None => l,
++                        Some(high) => {
++                            let h = if high.high {
++                                let above = self.s.m.i32(0xffff_0000);
++                                self.s.m.bin(c, Bin::And, high.dword, above)
++                            } else {
++                                self.s.m.bin(c, Bin::Shl, high.dword, k16)
++                            };
++                            self.s.m.bin(c, Bin::Or, l, h)
++                        }
++                    }
++                }
++            };
++            let (at, col) = layout.word(n);
++            if let Some(kept) = self.s.handed.as_mut() {
++                kept.elements[at].usage |= 1 << col;
++            }
++            out.push((at, col, word));
++        }
++        stores.retain(|s| half(s).is_none());
++        Ok(out)
++    }
++
+     /// Mesh: `exp prim` as the lane's primitive. Bit 31 culls it (all
+     /// indices 0: no area).
+     fn emit_indices(&mut self, e: &Export, guard: Option<V>) -> Result<(), Why> {
+diff --git a/crates/suspect-shader/src/emit/mod.rs b/crates/suspect-shader/src/emit/mod.rs
+index 08e3693..32ae4be 100644
+--- a/crates/suspect-shader/src/emit/mod.rs
++++ b/crates/suspect-shader/src/emit/mod.rs
+@@ -1158,6 +1158,24 @@ fn emit_forms(
+     {
+         return Ok(shader);
+     }
++    if host_uses_wave32()
++        && let Some(form) = form_asked(by_hash::hash(c)).filter(|form| *form != "rule")
++    {
++        let tried = match form {
++            "lanes" => lane_pairs(c, native, p),
++            "wide" => widen(c, native, p, false, Some((st, io, res))),
++            "made" => lower::with_made(|| widen(c, native, p, false, Some((st, io, res)))),
++            _ => lower::with_console_branches(|| widen(c, native, p, true, None)),
++        };
++        match tried {
++            Ok((shader, wave)) if wave != Some(64) => {
++                eprintln!("{:016x} asked for {form}: made", by_hash::hash(c));
++                return Ok(shader);
++            }
++            Ok(_) => eprintln!("{:016x} asked for {form}: not made, waves of 64", by_hash::hash(c)),
++            Err(why) => eprintln!("{:016x} asked for {form}: not made, {why}", by_hash::hash(c)),
++        }
++    }
+     // A program named in [`by_hash`]: each host wave as a wave of its own, where its wave-wide
+     // values are the allocation idiom's ([`lower::wave_local`]), before the form that has the
+     // two host waves exchange them.
+@@ -1221,7 +1239,11 @@ fn emit_forms(
+         // host thread ([`lane_pairs`]).
+         if by_hash::rule(c) == Some(by_hash::Rule::LanePairs) {
+             let paired = lane_pairs(c, native, p);
++            if let Err(why) = &paired {
++                say_form(c, &format!("not in lane pairs, though named: {why}"));
++            }
+             if done(&paired) {
++                say_form(c, "lanes, by name");
+                 return paired.map(|(shader, _)| shader);
+             }
+         }
+@@ -1252,6 +1274,7 @@ fn emit_forms(
+         if by_hash::rule(c) == Some(by_hash::Rule::WaveWide) {
+             let again = widen(c, native, p, false, Some((st, io, res)));
+             if done(&again) {
++                say_form(c, "wide, by name");
+                 return again.map(|(shader, _)| shader);
+             }
+         }
+@@ -1267,10 +1290,11 @@ fn emit_forms(
+             }
+         }
+         let forms = [form(ir::without_early_outs(p)), form(ir::without_skips(p, false))];
+-        for f in &forms {
++        for (n, f) in forms.iter().enumerate() {
+             if let Some((p, st, io, res)) = f {
+                 let again = emit_program(c, native, p, st, io, res);
+                 if done(&again) {
++                    say_form(c, ["stripped of its early-outs", "stripped of its skips"][n]);
+                     return again.map(|(shader, _)| shader);
+                 }
+             }
+@@ -1290,6 +1314,7 @@ fn emit_forms(
+                 if let Some((p, st, io, res)) = &*deep {
+                     let again = emit_program(c, native, p, st, io, res);
+                     if done(&again) {
++                        say_form(c, "stripped of all its skips");
+                         return again.map(|(shader, _)| shader);
+                     }
+                 }
+@@ -1301,6 +1326,7 @@ fn emit_forms(
+                 if by_hash::rule(c) == Some(by_hash::Rule::ConsoleBranches) {
+                     let again = lower::with_console_branches(|| widen(c, native, p, true, None));
+                     if done(&again) {
++                        say_form(c, "console branches, by name");
+                         return again.map(|(shader, _)| shader);
+                     }
+                 }
+@@ -1318,6 +1344,7 @@ fn emit_forms(
+             if idiom(p, st) == exact {
+                 let local = lower::with_local_waves(|| emit_program(c, native, p, st, io, res));
+                 if done(&local) {
++                    say_form(c, if exact { "halves on their own, exact" } else { "halves on their own, approximate" });
+                     return local.map(|(shader, _)| shader);
+                 }
+             }
+@@ -1573,6 +1600,37 @@ fn corner_index_mask() -> u32 {
+     }
+ }
+ 
++/// The form to try for the program of this hash before all its others: those in the file `SUSPECT_PACK_FORMS_OF` names (a hash in hexadecimal
++/// and `lanes`, `wide`, `made` or `console`, one a line), until they are measured.
++/// `rule`: made anew as it is, for one whose rule changed.
++fn form_asked(hash: u64) -> Option<&'static str> {
++    static THESE: std::sync::OnceLock<std::collections::HashMap<u64, &'static str>> = std::sync::OnceLock::new();
++    let these = THESE.get_or_init(|| {
++        let text = std::env::var_os("SUSPECT_PACK_FORMS_OF").and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default();
++        let one = |l: &str| {
++            let mut words = l.split_whitespace();
++            let hash = u64::from_str_radix(words.next()?, 16).ok()?;
++            let form = words.next().unwrap_or("lanes");
++            ["lanes", "wide", "made", "console", "rule"].into_iter().find(|f| *f == form).map(|f| (hash, f))
++        };
++        text.lines().filter_map(one).collect()
++    });
++    these.get(&hash).copied()
++}
++
++/// Whether [`form_asked`] names one for the program of this hash.
++pub fn is_form_asked(hash: u64) -> bool {
++    form_asked(hash).is_some()
++}
++
++/// Says which form a program got (`SUSPECT_PACK_SAY_FORMS=1`).
++fn say_form(c: &Container, form: &str) {
++    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    if *ON.get_or_init(|| std::env::var("SUSPECT_PACK_SAY_FORMS").is_ok_and(|v| v.trim() == "1")) {
++        eprintln!("{:016x} form: {form}", by_hash::hash(c));
++    }
++}
++
+ /// A console wave64 compute program for a host of 32-lane waves, exact and without a group
+ /// barrier in its body: the program as the console runs it, each host thread running two
+ /// console lanes.
+diff --git a/crates/suspect-shader/src/emit/shader.rs b/crates/suspect-shader/src/emit/shader.rs
+index 37a30f1..b0c4647 100644
+--- a/crates/suspect-shader/src/emit/shader.rs
++++ b/crates/suspect-shader/src/emit/shader.rs
+@@ -380,9 +380,9 @@ pub(crate) struct Shader {
+     pub inputs: Vec<SigElement>,
+     pub outputs: Vec<SigElement>,
+     /// A mesh program that hands on only part of `outputs`: those, and where each of `outputs` went ([`super::handed`]).
+-    pub handed: Option<(Vec<SigElement>, super::handed::Places)>,
+-    /// A pixel program whose `inputs` are only those it reads.
+-    pub read_alone: bool,
++    pub handed: Option<super::handed::Layout>,
++    /// A pixel program whose `inputs` are only those it reads: where each of the full signature's went.
++    pub read_alone: Option<super::handed::Layout>,
+     /// A mesh shader's per-primitive outputs.
+     pub prims: Vec<SigElement>,
+     /// A mesh shader (`threads` is its thread-group size).
+@@ -491,7 +491,7 @@ impl Shader {
+             inputs: Vec::new(),
+             outputs: Vec::new(),
+             handed: None,
+-            read_alone: false,
++            read_alone: None,
+             prims: Vec::new(),
+             mesh: None,
+             geometry: None,
+@@ -992,7 +992,7 @@ impl Shader {
+ 
+     /// The finished container.
+     pub fn finish(mut self) -> Vec<u8> {
+-        if self.read_alone {
++        if self.read_alone.is_some() {
+             super::handed::closed_up(&mut self.inputs);
+         }
+         if self.pixel {
+@@ -1006,11 +1006,8 @@ impl Shader {
+             }
+         }
+         // (before anything names an output by its place)
+-        if let Some((mut kept, places)) = self.handed.take() {
+-            for (e, at) in self.outputs.iter().zip(&places).filter_map(|(e, at)| Some((e, (*at)?))) {
+-                kept[at].usage = e.usage & ((1 << kept[at].cols) - 1);
+-            }
+-            self.outputs = kept;
++        if let Some(layout) = self.handed.take() {
++            self.outputs = layout.elements;
+         }
+         let ud_size = (self.user_data * 4).next_multiple_of(16);
+         self.fix_user_data_size(ud_size);
+
+From 394fa7d03b9a1bb53d051158226beadf459cb411 Mon Sep 17 00:00:00 2001
+From: Exxxy <69139650+Exxxy@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 16:37:02 +0200
+Subject: [PATCH 2/2] Renderer: the title's own asynchronous compute, and less
+ waiting for the bus
+
+The title keeps its own five recording threads, and with them its asynchronous compute,
+unless more are asked for. Structures for rays are built beside the graphics queue. The
+frames' data always lies in the card's memory. Lists that a vertex program reads itself
+are copied to the card before their draw. With Reflex on, ticks wait by our own reckoning
+also without generated pictures.
+
+SUSPECT_NATIVE_PC_RENDER_SIDES switches one of them on and off within a run and logs the
+difference; each has a switch in native/docs/PC_RENDER.md.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../crates/suspect-pc/src/engine/threads.rs   |   9 +-
+ .../crates/suspect-pc/src/panels/f1/extra.rs  |   4 +-
+ native/crates/suspect-pc/src/render/clock.rs  | 119 ++++++++++++-
+ native/crates/suspect-pc/src/render/frames.rs |   2 +
+ native/crates/suspect-pc/src/render/hooks.rs  |   3 +
+ native/crates/suspect-pc/src/render/mod.rs    |   1 +
+ .../suspect-pc/src/render/objects_tests.rs    |   2 +-
+ native/crates/suspect-pc/src/render/pack.rs   |   5 +
+ .../crates/suspect-pc/src/render/pipelines.rs | 111 ++++++++++++
+ .../crates/suspect-pc/src/render/recorder.rs  |  48 ++++-
+ .../suspect-pc/src/render/recorder_tests.rs   |  64 ++++++-
+ native/crates/suspect-pc/src/render/reflex.rs |  43 +++--
+ .../crates/suspect-pc/src/render/refresh.rs   |   5 +
+ native/crates/suspect-pc/src/render/sheet.rs  |  11 ++
+ native/crates/suspect-pc/src/render/sides.rs  | 123 +++++++++++++
+ native/crates/suspect-pc/src/render/space.rs  | 168 +++++++++++++++---
+ .../suspect-pc/src/render/structures.rs       |  59 +++++-
+ native/crates/suspect-pc/src/render/submit.rs | 122 +++++++++++--
+ .../suspect-pc/src/render/submit_tests.rs     |  54 +++++-
+ .../crates/suspect-pc/src/render/testgpu.rs   |  13 +-
+ .../crates/suspect-pc/src/render/textures.rs  |  22 ++-
+ .../crates/suspect-pc/src/render/transfer.rs  |  31 ++++
+ native/crates/suspect-pc/src/render/values.rs |   7 +
+ native/crates/suspect-pc/src/render/work.rs   |   2 +-
+ native/docs/PC_RENDER.md                      |  14 +-
+ 25 files changed, 968 insertions(+), 74 deletions(-)
+ create mode 100644 native/crates/suspect-pc/src/render/sides.rs
+
+diff --git a/native/crates/suspect-pc/src/engine/threads.rs b/native/crates/suspect-pc/src/engine/threads.rs
+index a253cc8..f42dc11 100644
+--- a/native/crates/suspect-pc/src/engine/threads.rs
++++ b/native/crates/suspect-pc/src/engine/threads.rs
+@@ -846,11 +846,14 @@ fn resolve_workers(asked: Option<&str>, most: usize, logical_frame_threads: usiz
+ }
+ 
+ /// The recording threads to run, if more than the build's: what
+-/// `SUSPECT_NATIVE_SUBRENDER_WORKERS` asks for, else [`default_workers`] for the
+-/// effective title/frame processor pool.
++/// `SUSPECT_NATIVE_SUBRENDER_WORKERS` asks for. Where nobody asks, the title keeps its own
++/// five and with them its asynchronous compute, which is worth more: on an RTX 5080 with a
++/// Ryzen 7 9800X3D at 2560 x 1440 the card is what frames wait for, and it has them about
++/// 1 ms sooner (28 December 2026).
+ fn asked(most: usize) -> Option<usize> {
++    let said = std::env::var("SUSPECT_NATIVE_SUBRENDER_WORKERS").ok()?;
+     let logical = std::thread::available_parallelism().map_or(8, |n| n.get());
+-    resolve_workers(std::env::var("SUSPECT_NATIVE_SUBRENDER_WORKERS").ok().as_deref(), most, logical)
++    resolve_workers(Some(&said), most, logical)
+ }
+ 
+ /// Gives the title in the image at `base` the recording threads
+diff --git a/native/crates/suspect-pc/src/panels/f1/extra.rs b/native/crates/suspect-pc/src/panels/f1/extra.rs
+index dec78c1..ef86a60 100644
+--- a/native/crates/suspect-pc/src/panels/f1/extra.rs
++++ b/native/crates/suspect-pc/src/panels/f1/extra.rs
+@@ -774,11 +774,11 @@ pub(super) const STARTS: &[Start] = &[
+     Start { key: "thin", store: Store::Menu, values: ON_OFF, first: Some("SUSPECT_NATIVE_THIN") },
+     Start { key: "join_parts", store: Store::Menu, values: &[("8", "8"), ("1", "look.advanced.join_parts_off")], first: Some("SUSPECT_NATIVE_JOIN_PARTS") },
+     Start { key: "async_submit", store: Store::Menu, values: OFF_ON, first: Some("SUSPECT_NATIVE_ASYNC_SUBMIT") },
+-    // The base's added recording threads: its default (the most the build allows) stays.
++    // The base's added recording threads: none unless asked for (`engine::threads::asked`: the title's own five keep its asynchronous compute).
+     Start {
+         key: "recording_threads",
+         store: Store::Menu,
+-        values: &[("", "look.advanced.threads_most"), ("title", "look.advanced.threads_title"), ("6", "6"), ("7", "7"), ("8", "8")],
++        values: &[("", "look.advanced.threads_title"), ("6", "6"), ("7", "7"), ("8", "8")],
+         first: Some("SUSPECT_NATIVE_RECORDING_THREADS"),
+     },
+     Start { key: "bake_flush_narrow", store: Store::Menu, values: ON_OFF, first: Some("SUSPECT_NATIVE_BAKE_FLUSH_NARROW") },
+diff --git a/native/crates/suspect-pc/src/render/clock.rs b/native/crates/suspect-pc/src/render/clock.rs
+index 07f6ee5..eef3ab5 100644
+--- a/native/crates/suspect-pc/src/render/clock.rs
++++ b/native/crates/suspect-pc/src/render/clock.rs
+@@ -4,7 +4,10 @@
+ //! A list takes a timestamp of the card's wherever the kind of its work changes, and one at its end. When the card is through with it
+ //! ([`super::submit`] knows), the time between two of them is added to what the work was. Nothing waits for a timestamp. Work of two kinds that
+ //! overlaps on the card counts for the later one, and a queue's time holds whatever the other queue's work took from it.
++//!
++//! `SUSPECT_NATIVE_PC_RENDER_TIMES_FILE=<file>`: every list's times go to that file too ([`Written`]), for a look at single frames.
+ use std::collections::HashMap;
++use std::io::Write as _;
+ use std::sync::{Mutex, MutexGuard, OnceLock};
+ 
+ use windows::Win32::Graphics::Direct3D12::*;
+@@ -36,6 +39,61 @@ pub(crate) struct Clock {
+     rate: f64,
+     sums: Mutex<Sums>,
+     names: Mutex<HashMap<u64, String>>,
++    written: Option<Written>,
++}
++
++/// Words of 64 bits in a file: `1, queue, marks, first time, (kind, time of its end)...` of each list; `2, processor's clock` where the engine has ended
++/// a frame; `3, card's clock, processor's clock` now and then, which are the same moment; `4, frame, processor's clock` where a tick of the game begins and
++/// `5, frame, processor's clock` where that frame's present is called (frame 0: Reflex is off, so nobody counts them). The names of the kinds stand in `<file>.names`.
++struct Written {
++    queue: ID3D12CommandQueue,
++    file: Mutex<std::io::BufWriter<std::fs::File>>,
++    names: Mutex<std::fs::File>,
++}
++
++impl Written {
++    fn new(queue: ID3D12CommandQueue, file: &std::path::Path) -> std::io::Result<Written> {
++        let mut names = file.as_os_str().to_owned();
++        names.push(".names");
++        let out = std::io::BufWriter::with_capacity(1 << 20, std::fs::File::create(file)?);
++        Ok(Written { queue, file: Mutex::new(out), names: Mutex::new(std::fs::File::create(names)?) })
++    }
++
++    fn words(&self, words: &[u64]) {
++        let mut file = lock(&self.file);
++        let _ = words.iter().try_for_each(|w| file.write_all(&w.to_le_bytes()));
++    }
++
++    fn name(&self, kind: u64, name: &str) {
++        let _ = writeln!(lock(&self.names), "{kind} {name}");
++    }
++
++    fn frame(&self, frames: u64) {
++        self.words(&[2, now()]);
++        if frames % 64 == 1 {
++            let (mut card, mut pc) = (0, 0);
++            // SAFETY: a plain question; both words live for the call.
++            if unsafe { self.queue.GetClockCalibration(&mut card, &mut pc) }.is_ok() {
++                self.words(&[3, card, pc]);
++            }
++            let _ = lock(&self.file).flush();
++        }
++    }
++}
++
++/// The processor's clock as Windows counts it.
++fn now() -> u64 {
++    let mut now = 0;
++    // SAFETY: a counter every PC has.
++    unsafe { windows_sys::Win32::System::Performance::QueryPerformanceCounter(&mut now) };
++    now as u64
++}
++
++/// For the file: a tick of the game begins, or its frame's present is called.
++pub(super) fn passes(present: bool, frame: u64) {
++    if let Some(written) = running().and_then(|clock| clock.written.as_ref()) {
++        written.words(&[4 + u64::from(present), frame, now()]);
++    }
+ }
+ 
+ /// Since the last report.
+@@ -80,19 +138,43 @@ impl Clock {
+             let (heap, answers) = (marks.ok_or("no timestamps")?, answers.ok_or("no room for timestamps")?);
+             let mut seen = std::ptr::null_mut();
+             answers.Map(0, None, Some(&mut seen)).map_err(err("timestamps for the processor"))?;
+-            Ok(Clock { heap, answers, seen: seen as usize, rate, sums: Mutex::default(), names: Mutex::default() })
++            let written = std::env::var_os("SUSPECT_NATIVE_PC_RENDER_TIMES_FILE").map(std::path::PathBuf::from).and_then(|file| {
++                Written::new(queue, &file).inspect_err(|why| tracing::warn!(file = %file.display(), %why, "PC renderer: no file for the lists' times")).ok()
++            });
++            Ok(Clock { heap, answers, seen: seen as usize, rate, sums: Mutex::default(), names: Mutex::default(), written })
+         }
+     }
+ 
+     /// What is recorded from here on is work of this kind; `name` says what that is, the first time.
+     pub(crate) fn mark(&self, open: &mut Open, kind: u64, name: impl FnOnce() -> String) {
++        if events() {
++            if open.marks.last() == Some(&kind) {
++                return;
++            }
++            let text = lock(&self.names).entry(kind).or_insert_with(name).clone();
++            // SAFETY: a list that is open; the event's text is copied by the call. One event at a time: the one before ends first.
++            unsafe {
++                if !open.marks.is_empty() {
++                    open.list.EndEvent();
++                }
++                open.list.BeginEvent(ANSI, Some(text.as_ptr().cast()), text.len() as u32);
++            }
++            open.marks.push(kind);
++            return;
++        }
+         if open.number >= LISTS || open.marks.len() >= MARKS - 1 || open.marks.last() == Some(&kind) {
+             return;
+         }
+         // SAFETY: a list that is open; a place of its own in the heap.
+         unsafe { open.list.EndQuery(&self.heap, D3D12_QUERY_TYPE_TIMESTAMP, (open.number * MARKS + open.marks.len()) as u32) };
+         open.marks.push(kind);
+-        lock(&self.names).entry(kind).or_insert_with(name);
++        lock(&self.names).entry(kind).or_insert_with(|| {
++            let name = name();
++            if let Some(written) = &self.written {
++                written.name(kind, &name);
++            }
++            name
++        });
+     }
+ 
+     /// The list is closed next.
+@@ -100,6 +182,12 @@ impl Clock {
+         if open.marks.is_empty() {
+             return;
+         }
++        if events() {
++            // SAFETY: a list that is open, with an event of ours open in it.
++            unsafe { open.list.EndEvent() };
++            open.marks.clear();
++            return;
++        }
+         let first = (open.number * MARKS) as u32;
+         let count = open.marks.len() as u32;
+         // SAFETY: as above; the answers have a place for each.
+@@ -118,6 +206,11 @@ impl Clock {
+         }
+         // SAFETY: the answers of this list, which the card has written: its list is through, and is not used again before this call is.
+         let at = unsafe { std::slice::from_raw_parts((self.seen as *const u64).add(number * MARKS), marks.len() + 1) };
++        if let Some(written) = &self.written {
++            let mut words = vec![1, queue as u64, marks.len() as u64, at[0]];
++            words.extend(marks.iter().zip(&at[1..]).flat_map(|(&kind, &end)| [kind, end]));
++            written.words(&words);
++        }
+         for (i, &kind) in marks.iter().enumerate() {
+             let k = s.kinds.entry((queue, kind)).or_default();
+             k.0 += at[i + 1].saturating_sub(at[i]);
+@@ -134,7 +227,14 @@ impl Clock {
+     }
+ 
+     pub(crate) fn frame(&self) {
+-        lock(&self.sums).frames += 1;
++        let frames = {
++            let mut sums = lock(&self.sums);
++            sums.frames += 1;
++            sums.frames
++        };
++        if let Some(written) = &self.written {
++            written.frame(frames);
++        }
+     }
+ 
+     /// The time since the last report, per frame.
+@@ -177,7 +277,16 @@ static CLOCK: OnceLock<Option<Clock>> = OnceLock::new();
+ /// 0: no clock is wanted.
+ pub(crate) fn wanted() -> u32 {
+     static WANTED: OnceLock<u32> = OnceLock::new();
+-    *WANTED.get_or_init(|| std::env::var("SUSPECT_NATIVE_PC_RENDER_TIMES").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0))
++    *WANTED.get_or_init(|| if events() { 2 } else { std::env::var("SUSPECT_NATIVE_PC_RENDER_TIMES").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0) })
++}
++
++/// How PIX's old events say that their text is of single bytes.
++const ANSI: u32 = 1;
++
++/// `SUSPECT_NATIVE_PC_RENDER_EVENTS=1`: the kinds of work are events in the lists, which a tool like Nsight shows, and no time is taken.
++pub(crate) fn events() -> bool {
++    static EVENTS: OnceLock<bool> = OnceLock::new();
++    *EVENTS.get_or_init(|| std::env::var("SUSPECT_NATIVE_PC_RENDER_EVENTS").is_ok_and(|v| v.trim() == "1"))
+ }
+ 
+ /// Kinds a report names of a queue.
+@@ -220,7 +329,7 @@ mod tests {
+         for number in [3usize, 7] {
+             let mut marks = Vec::new();
+             gpu.run(|list| {
+-                let mut open = Open { list: list.cast().unwrap(), number, name: 0, marks: Vec::new(), crumbs: Vec::new() };
++                let mut open = Open { list: list.cast().unwrap(), number, name: 0, marks: Vec::new(), crumbs: Vec::new(), beside: false, rays: false };
+                 clock.mark(&mut open, 11, || "a large copy".into());
+                 // SAFETY: buffers of this size; nobody else uses them.
+                 unsafe { open.list.CopyBufferRegion(&to, 0, &from, 0, bytes) };
+diff --git a/native/crates/suspect-pc/src/render/frames.rs b/native/crates/suspect-pc/src/render/frames.rs
+index 308cbae..728b44a 100644
+--- a/native/crates/suspect-pc/src/render/frames.rs
++++ b/native/crates/suspect-pc/src/render/frames.rs
+@@ -195,6 +195,8 @@ pub(super) fn shown() {
+         }
+         if world_drawn() {
+             crate::engine::jobs::frame(took);
++            super::sides::shown(took);
++            super::sheet::asked_by_file();
+         }
+         let since = rate.meanwhile.frame();
+         // (What the engine's thread made is shown one or two frames later.)
+diff --git a/native/crates/suspect-pc/src/render/hooks.rs b/native/crates/suspect-pc/src/render/hooks.rs
+index f0ef4fc..cf14940 100644
+--- a/native/crates/suspect-pc/src/render/hooks.rs
++++ b/native/crates/suspect-pc/src/render/hooks.rs
+@@ -1038,6 +1038,9 @@ impl State {
+         for line in [r.line(), r.kept.line(), r.space.line(), r.textures.line(), r.views.line(), r.programs.line(), r.rays.line(), self.buffers.line(), self.lists.line(), self.screen.line(), self.given_back.line(), r.views.files.line()] {
+             tracing::info!("PC renderer: {line}");
+         }
++        for line in super::textures::noted_rows() {
++            tracing::info!("PC renderer: rows for the processor: {line}");
++        }
+         // SAFETY: the engine's image.
+         unsafe {
+             tracing::info!("PC renderer: {}", self.pool.line(self.base));
+diff --git a/native/crates/suspect-pc/src/render/mod.rs b/native/crates/suspect-pc/src/render/mod.rs
+index b4158c5..1cb50bf 100644
+--- a/native/crates/suspect-pc/src/render/mod.rs
++++ b/native/crates/suspect-pc/src/render/mod.rs
+@@ -111,6 +111,7 @@ pub(crate) mod resources;
+ mod sampler_places;
+ pub(crate) mod samplers;
+ mod sizes;
++mod sides;
+ pub(crate) mod slow;
+ pub(crate) mod space;
+ mod start;
+diff --git a/native/crates/suspect-pc/src/render/objects_tests.rs b/native/crates/suspect-pc/src/render/objects_tests.rs
+index f80dcb1..f8364ab 100644
+--- a/native/crates/suspect-pc/src/render/objects_tests.rs
++++ b/native/crates/suspect-pc/src/render/objects_tests.rs
+@@ -103,7 +103,7 @@ fn the_engine_finds_its_way_through_the_tables() {
+         assert_eq!(get::<u64>(call!(fence, 0x60) as usize), 9);
+     }
+     assert_eq!(word.load(Relaxed), 5);
+-    assert!(s.line().contains("2+0+0+0+0 run in 2+0+0+0+0 calls"), "{}", s.line());
++    assert!(s.line().contains("2+0+0+0+0+0 run in 2+0+0+0+0+0 calls"), "{}", s.line());
+ 
+     // One that begins anew has nothing of what was in it, and the last one to let go of it frees it with the rest.
+     s.send(ours(false), list);
+diff --git a/native/crates/suspect-pc/src/render/pack.rs b/native/crates/suspect-pc/src/render/pack.rs
+index ac1f9a3..fcf8371 100644
+--- a/native/crates/suspect-pc/src/render/pack.rs
++++ b/native/crates/suspect-pc/src/render/pack.rs
+@@ -228,6 +228,11 @@ impl Pack {
+         Some(Code { at: 0, len: map.len, map: Arc::new(map) })
+     }
+ 
++    /// Whether a program of a folder runs in the place of `hash` ([`Self::with_others`]).
++    pub(super) fn is_replaced(&self, hash: u64, stage: Stage) -> bool {
++        self.others.as_ref().is_some_and(|f| f.join(format!("{hash:016x}.{}.dxil", name(stage).replace(' ', "-"))).is_file())
++    }
++
+     /// Whether it has a finished program `hash` of `stage`.
+     pub(super) fn has(&self, hash: u64, stage: Stage) -> bool {
+         self.entry((hash, stage, USUAL)).is_some()
+diff --git a/native/crates/suspect-pc/src/render/pipelines.rs b/native/crates/suspect-pc/src/render/pipelines.rs
+index c6b8b74..8866549 100644
+--- a/native/crates/suspect-pc/src/render/pipelines.rs
++++ b/native/crates/suspect-pc/src/render/pipelines.rs
+@@ -92,6 +92,9 @@ pub struct Made {
+     pub rectangles: Rectangles,
+     /// The state, in a box of its own. Null: there is none (yet, or any more).
+     state: AtomicPtr<State>,
++    /// The other way, while two are compared ([`super::sides`]): with the mesh program in its usual form (`handed`), or with a second pack's compute
++    /// program (`pack`).
++    usual: OnceLock<State>,
+     /// Why there is none and never will be.
+     failed: OnceLock<String>,
+     /// For [`Self::wait`]: whether there is the one or the other. Whoever takes the state away holds this meanwhile.
+@@ -187,6 +190,11 @@ impl Made {
+     }
+ 
+     fn there(&self) -> Option<&State> {
++        if let Some(usual) = self.usual.get()
++            && ["handed", "pack"].into_iter().any(|what| super::sides::of(what) == Some(false))
++        {
++            return Some(usual);
++        }
+         // SAFETY: a box of [`Self::finish`]'s, or null. Who takes it away lets nobody have it who may still use it ([`Pipelines::turn`]).
+         let now = || unsafe { self.state.load(Ordering::SeqCst).as_ref() };
+         // ([`Self::take`] may have it for a moment only, and put it back because a draw wanted it. What finds none then would be left out, or
+@@ -317,6 +325,7 @@ impl Made {
+             signature,
+             rectangles,
+             state: AtomicPtr::default(),
++            usual: OnceLock::new(),
+             failed: OnceLock::new(),
+             done: Mutex::new(false),
+             told: Condvar::new(),
+@@ -842,6 +851,18 @@ impl Shared {
+         self.longest_micros.fetch_max(micros, Ordering::AcqRel);
+         let there = result.is_ok();
+         if there { &self.made } else { &self.failed }.fetch_add(1, Ordering::AcqRel);
++        if there && super::sides::of("handed").is_some() && recipe.programs.first.stage == Stage::Mesh {
++            USUAL.set(true);
++            if let Ok((state, _)) = recipe.make(&self.device, &self.pack, self.compiled.as_ref(), self.broken.get()) {
++                let _ = made.usual.set(State { state, used: OnceLock::new(), born: Instant::now(), sets: AtomicU32::new(0) });
++            }
++            USUAL.set(false);
++        }
++        if there
++            && let Some(state) = other_pack().and_then(|other| recipe.with_other(&self.device, other))
++        {
++            let _ = made.usual.set(State { state, used: OnceLock::new(), born: Instant::now(), sets: AtomicU32::new(0) });
++        }
+         made.finish(result);
+         if there {
+             lock(&self.there).push(made.clone());
+@@ -849,6 +870,18 @@ impl Shared {
+     }
+ }
+ 
++/// The pack whose compute programs are drawn with in turn with ours: `SUSPECT_NATIVE_PC_RENDER_PACK_BESIDE=<file>`, with
++/// `SUSPECT_NATIVE_PC_RENDER_SIDES=pack:<frames>` ("on" is ours).
++fn other_pack() -> Option<&'static Pack> {
++    static OTHER: OnceLock<Option<Pack>> = OnceLock::new();
++    super::sides::of("pack")?;
++    let open = || {
++        let file = std::path::PathBuf::from(std::env::var_os("SUSPECT_NATIVE_PC_RENDER_PACK_BESIDE")?);
++        Pack::open(&file).inspect_err(|why| tracing::error!(file = %file.display(), why, "sides: the other pack cannot be read")).ok()
++    };
++    OTHER.get_or_init(open).as_ref()
++}
++
+ /// How much of a time a thread has been running, by the processor's own count.
+ struct AtWork {
+     thread: u64,
+@@ -975,6 +1008,9 @@ impl Programs {
+     fn code(&self, pack: &Pack) -> Result<(Code, Option<Taken>), String> {
+         let first = &self.first;
+         let mesh = first.stage == Stage::Mesh;
++        if mesh && let Some(least) = self.with_least(pack)? {
++            return Ok(least);
++        }
+         let pixel = match &self.pixel {
+             Pixel::None => return Ok((first.code.clone(), None)),
+             Pixel::Of(p) => Taken::Of(p.code.clone()),
+@@ -1003,6 +1039,65 @@ impl Programs {
+     }
+ }
+ 
++thread_local! {
++    /// This thread makes a pipeline with the mesh program as it is ([`Made::usual`]).
++    static USUAL: Cell<bool> = const { Cell::new(false) };
++}
++
++/// How many numbers a program hands on for each corner.
++fn numbers(handed: &[values::Value]) -> u32 {
++    handed.iter().map(values::Value::numbers).sum()
++}
++
++impl Programs {
++    /// The mesh program in the form that hands on the least this pixel program can stand behind, and the pixel program that goes with it; none where
++    /// that is the usual form. What nobody reads takes room on the card that other triangles could have.
++    /// (`SUSPECT_NATIVE_PC_RENDER_HANDED=0`: all as they are, for comparing.)
++    fn with_least(&self, pack: &Pack) -> Result<Option<(Code, Option<Taken>)>, String> {
++        static OFF: OnceLock<bool> = OnceLock::new();
++        if USUAL.get() || *OFF.get_or_init(|| std::env::var("SUSPECT_NATIVE_PC_RENDER_HANDED").is_ok_and(|v| v.trim() == "0")) {
++            return Ok(None);
++        }
++        let first = &self.first;
++        let forms = joined::of(pack, first.hash);
++        if forms.is_empty() || pack.is_replaced(first.hash, first.stage) {
++            return Ok(None);
++        }
++        // The pixel program as it is, and its half of a pair, which takes no more than it reads.
++        let pixels: Vec<Option<Taken>> = match &self.pixel {
++            Pixel::None => vec![None],
++            Pixel::MaskAlone => vec![Some(Taken::MaskAlone)],
++            Pixel::Of(p) => {
++                let half = pack.joined(p.hash, p.stage).filter(|_| !pack.is_replaced(p.hash, p.stage));
++                [Some(p.code.clone()), half].into_iter().flatten().map(|code| Some(Taken::Of(code))).collect()
++            }
++        };
++        let usual = values::handed_on(&first.code)?;
++        // (One that fits only in a joined form has none to be compared with: any that fits is better.)
++        let fits = |handed: &[values::Value], pixel: &Option<Taken>| -> Result<bool, String> {
++            Ok(match pixel {
++                None => true,
++                Some(p) => values::misfit(handed, &values::taken(p)?, true).is_none(),
++            })
++        };
++        let mut least = if fits(&usual, &pixels[0])? { numbers(&usual) } else { u32::MAX };
++        let mut found = None;
++        for code in forms {
++            let handed = values::handed_on(&code)?;
++            if numbers(&handed) >= least {
++                continue;
++            }
++            for (i, pixel) in pixels.iter().enumerate() {
++                if fits(&handed, pixel)? {
++                    (least, found) = (numbers(&handed), Some((code.clone(), i)));
++                    break;
++                }
++            }
++        }
++        Ok(found.map(|(code, i)| (code, pixels.into_iter().nth(i).flatten())))
++    }
++}
++
+ /// The pixel program's code.
+ enum Taken {
+     Of(Code),
+@@ -1089,6 +1184,22 @@ impl Recipe {
+         Ok((first, pixel, name, false))
+     }
+ 
++    /// The same compute program as another pack has it; none where that is the same code, or reads other things.
++    fn with_other(&self, device: &ID3D12Device2, other: &Pack) -> Option<ID3D12PipelineState> {
++        let of = &self.programs.first;
++        let theirs = (of.stage == Stage::Compute).then(|| other.program(of.hash, of.stage).ok()).flatten().filter(|p| *p.code != *of.code)?;
++        if theirs.bindings != of.bindings {
++            tracing::warn!("sides: {} is bound in another way in the other pack, so it is not compared", self.programs);
++            return None;
++        }
++        let made = self.make_of(device, &theirs.code, None, None);
++        match &made {
++            Ok(_) => tracing::info!("sides: {} is there in both ways", self.programs),
++            Err(why) => tracing::warn!(why, "sides: {} of the other pack", self.programs),
++        }
++        made.ok()
++    }
++
+     /// See [`left_out`].
+     fn is_left_out(&self) -> bool {
+         matches!(&self.programs.pixel, Pixel::Of(p) if left_out(p.hash, card::radeon()))
+diff --git a/native/crates/suspect-pc/src/render/recorder.rs b/native/crates/suspect-pc/src/render/recorder.rs
+index 4b77114..69c08fb 100644
+--- a/native/crates/suspect-pc/src/render/recorder.rs
++++ b/native/crates/suspect-pc/src/render/recorder.rs
+@@ -33,6 +33,7 @@ use super::crash;
+ use super::layouts::{Bound, Range, Tracker};
+ use super::listing;
+ use super::pipelines::{Made, Rectangles};
++use super::desc::Stage;
+ use super::plan::{Plan, Run, Source, StagePlan, WordsAt};
+ use super::programs::{Program, Programs};
+ use super::rays::Rays;
+@@ -71,6 +72,11 @@ pub(crate) struct Open {
+     pub(crate) marks: Vec<u64>,
+     /// What its markers stand for, while the runtime keeps its commands ([`crash`]).
+     pub(crate) crumbs: Vec<crash::Crumb>,
++    /// What ray structures are built in for a graphics queue: it runs on a queue for dispatches, beside what comes after it there
++    /// ([`structures::beside`], [`super::submit`]).
++    pub(crate) beside: bool,
++    /// Rays are traced in it, or something else reads what such lists write: it runs behind them.
++    pub(crate) rays: bool,
+ }
+ 
+ /// What the engine says of textures' states and of memory.
+@@ -593,6 +599,8 @@ pub(crate) struct Recorder {
+     /// The engine's list `open` was begun for is closed, but its segment goes on: so does ours, which runs in front of the next one.
+     loose: bool,
+     open: Option<Open>,
++    /// The next list begun is one for [`Open::beside`].
++    aside_next: bool,
+     /// The engine's list that has ours run.
+     token: usize,
+     /// Our list's number and the calls written down of it ([`listing`]).
+@@ -678,6 +686,7 @@ impl Recorder {
+             block: ctx + if compute_queue { engine::COMPUTE_BLOCK } else { engine::GRAPHICS_BLOCK },
+             compute_queue,
+             loose: false,
++            aside_next: false,
+             open: None,
+             token: 0,
+             number: 0,
+@@ -784,6 +793,9 @@ impl Recorder {
+         let take = if self.compute_queue { r.engine.take_async } else { r.engine.take };
+         // SAFETY: the caller's; the engine's own functions for a block of a context of its.
+         unsafe {
++            if self.open.as_ref().is_some_and(|o| o.beside) {
++                self.end();
++            }
+             let token = get::<usize>(list);
+             if self.open.is_some() {
+                 if self.loose && token != 0 {
+@@ -805,10 +817,12 @@ impl Recorder {
+             r.why("no list of the engine's to run ours in front of");
+             return false;
+         }
+-        match r.lists.open(self.compute_queue) {
++        let beside = std::mem::take(&mut self.aside_next);
++        match r.lists.open(self.compute_queue || beside) {
+             Ok(mut open) => {
+                 self.number = listing::number();
+                 open.name = self.number;
++                open.beside = beside;
+                 // SAFETY: a fresh list of ours; heaps that live as long as we do.
+                 unsafe { open.list.SetDescriptorHeaps(&r.views.heaps()) };
+                 work::begins(&open);
+@@ -838,7 +852,12 @@ impl Recorder {
+             self.copies.clear();
+         }
+         self.tables.iter_mut().flatten().for_each(|t| t.dirty = true);
+-        self.tracker.enter();
++        if beside {
++            // (Textures stay at home: what runs beside it may have them elsewhere, and it uses none.)
++            self.tracker.memory();
++        } else {
++            self.tracker.enter();
++        }
+         true
+     }
+ 
+@@ -863,7 +882,9 @@ impl Recorder {
+             self.tracker.emit(&open.list);
+             if self.compute_queue {
+                 // (The frame's end is on the other queue, which this one need not have come to by then.)
+-                read.iter().for_each(|t| self.put_in_place(&open.list, t));
++                if !read.is_empty() {
++                    self.rows_into(&mut open, &read);
++                }
+             } else {
+                 r.textures.wrote(read);
+             }
+@@ -894,6 +915,14 @@ impl Recorder {
+         self.tell();
+     }
+ 
++    /// Copies what the list wrote for the title's processor, textures that are at home, at the end of `open`.
++    fn rows_into(&self, open: &mut Open, read: &[Arc<Tex>]) {
++        if let Some(clock) = clock::running() {
++            clock.mark(open, clock::COPIES, || "rows for the title's processor".into());
++        }
++        read.iter().for_each(|t| self.put_in_place(&open.list, t));
++    }
++
+     /// Records something of our own in a list by itself, with textures of ours at home for it. `false`: there is no list to be had.
+     ///
+     /// # Safety
+@@ -906,6 +935,7 @@ impl Recorder {
+         }
+         textures.iter().for_each(|t| self.tracker.visit(t, Range::whole(t)));
+         self.mark(clock::ASIDE, || "lists of our own".into());
++        self.reads_rays();
+         let list = self.list();
+         self.tracker.emit(&list);
+         f(&list);
+@@ -916,6 +946,13 @@ impl Recorder {
+         true
+     }
+ 
++    /// The open list reads what structures are built into ([`Open::rays`]).
++    pub(super) fn reads_rays(&mut self) {
++        if let Some(open) = &mut self.open {
++            open.rays = true;
++        }
++    }
++
+     /// The number of the list begun last ([`Open::name`]).
+     pub(crate) fn last(&self) -> u64 {
+         self.number
+@@ -2229,6 +2266,7 @@ impl Recorder {
+                 }
+             }
+             if let Some(param) = stage.pool {
++                self.reads_rays();
+                 self.set(list, n, param, Kind::Unordered, r.rays.pool());
+             }
+             for v in &stage.cbvs {
+@@ -2258,7 +2296,8 @@ impl Recorder {
+                     if i < count {
+                         let address = r.space.title_address(ctx!(self, values + 8 * usize::from(i)));
+                         self.reach("a root address", address, 4);
+-                        va = r.space.va(address);
++                        let near = if stage.stage == Stage::Vertex && matches!(kind, Kind::Shader) { self.list_near(list, address) } else { None };
++                        va = near.unwrap_or_else(|| r.space.va(address));
+                     }
+                     self.set(list, n, v.param, kind, if va == 0 { nothing } else { va });
+                 }
+@@ -2294,6 +2333,7 @@ impl Recorder {
+                     Source::Zero | Source::FirstGroupX => 0,
+                     Source::Address { slot, entry, high } => {
+                         let at = roots.table_at(slot).and_then(|i| self.structure_named(n, i, entry)).unwrap_or(0);
++                        self.reads_rays();
+                         if high { (at >> 32) as u32 } else { at as u32 }
+                     }
+                     Source::QuadMask => quad,
+diff --git a/native/crates/suspect-pc/src/render/recorder_tests.rs b/native/crates/suspect-pc/src/render/recorder_tests.rs
+index 23f40a6..ec261f2 100644
+--- a/native/crates/suspect-pc/src/render/recorder_tests.rs
++++ b/native/crates/suspect-pc/src/render/recorder_tests.rs
+@@ -56,7 +56,7 @@ impl Lists for AtOnce {
+             let list: ID3D12GraphicsCommandList = self.gpu.device.CreateCommandList(0, kind, &a, None).unwrap();
+             let number = self.next.fetch_add(1, Relaxed);
+             self.open.lock().unwrap().insert(number, (a, Instant::now()));
+-            Ok(Open { list: list.cast().unwrap(), number, name: 0, marks: Vec::new(), crumbs: Vec::new() })
++            Ok(Open { list: list.cast().unwrap(), number, name: 0, marks: Vec::new(), crumbs: Vec::new(), beside: false, rays: false })
+         }
+     }
+     fn send(&self, open: Open, token: usize) {
+@@ -1356,6 +1356,68 @@ fn a_texture_of_the_files_keeps_what_is_not_copied_over() {
+     d.quiet();
+ }
+ 
++const OWN_CORNERS: &str = "
++    ByteAddressBuffer corners : register(t3, space1);
++    float4 main(uint n : SV_VertexID) : SV_Position { return float4(asfloat(corners.Load2(8 * n)), 0.5, 1); }";
++const ALL_RED: &str = "float4 main() : SV_Target { return float4(1, 0, 0, 1); }";
++
++/// A list a vertex program reads itself, in the title's own memory: the draw reads a copy near the card, of what lies there when the card comes to
++/// the draw.
++#[test]
++fn a_vertex_programs_list_in_the_titles_memory_comes_near_the_card() {
++    let code: Vec<_> = [("vs_6_0", OWN_CORNERS), ("ps_6_0", ALL_RED)].iter().map_while(|(profile, source)| compiled(profile, source)).collect();
++    let Ok([corners, red]) = <[Vec<u8>; 2]>::try_from(code) else { return };
++    let programs = [
++        (0x51, 1, 0, Data { roots: [vec![], vec![ROOT_SRV], vec![]], ..Data::of(VERTEX) }.written(), corners),
++        (0x52, 2, 0, Data::of(PIXEL).written(), red),
++    ];
++    let mut plain = drawing(3, 0x52, false);
++    plain.parts.iter_mut().filter(|p| p.0 == 12).for_each(|p| p.1 = words(&[0]));
++    let Some(mut d) = Desk::new("a list near", &programs, &[plain]) else { return };
++    const FAR: u64 = 0x7_0000_0000;
++    d.r.space.hold(FAR, 1 << 20).expect("memory");
++    crate::system::pieces::open_with(&d.gpu.device).expect("pieces of memory");
++    let piece = crate::system::pieces::new(1 << 20, 0).expect("a piece of memory") as u64;
++    let theirs = piece + 0x210;
++    // SAFETY: the piece is ours and is large enough.
++    let write = |at: [f32; 6]| at.iter().enumerate().for_each(|(i, v)| unsafe { ((theirs as usize + 4 * i) as *mut f32).write_volatile(*v) });
++    d.r.space.show(theirs, 24, Wants::Buffer).expect("shown");
++
++    let (colour, colour_api, _) = d.texture(28, TARGET, 1, false, 0);
++    let (depth, depth_api, _) = d.texture(40, DEPTH, 1, false, 0);
++    let (rows, ..) = d.texture(28, 0, 1, true, FAR);
++    let (onto, deep) = (d.onto(colour, colour_api, false, None), d.onto(depth, depth_api, true, None));
++    d.set(at::TARGETS, onto);
++    d.set(at::TARGET_COUNT, 1u32);
++    d.set(at::DEPTH, deep);
++    d.set(at::VIEWPORT, [0f32, 0.0, 8.0, 8.0, 0.0, 1.0]);
++    d.set(at::SCISSOR, [0i32, 0, 8, 8]);
++    let made = d.m.take(0x40);
++    put(made + 0x1d, 0x80u8);
++    put(made + 0x38, 1usize);
++    let layout = d.m.take(0x90);
++    put(layout + 0x50, [0xffu8; 4]);
++    put(layout + 0x58, [ROOT_SRV, 1]);
++    d.set(at::LAYOUT, layout);
++    d.set(at::PIPELINE, made);
++    d.set(at::TOPOLOGY, 4u8);
++    d.set(Pipe::Graphics.values().2, theirs);
++    // Nothing to be seen while the draw is recorded; a triangle over all of it when the card is there.
++    write([5.0; 6]);
++    // SAFETY: the context is as the engine leaves it before a draw, and this is its thread.
++    unsafe { d.rec.draw(Work::Vertices { count: 3, instances: 1, first: 0 }) };
++    let set = &d.rec.sets[0];
++    let there = d.r.space.va(theirs);
++    let given: Vec<u64> = (0..64).filter(|p| set.valid >> p & 1 != 0).map(|p| set.values[p]).collect();
++    assert!(there != 0 && !given.contains(&there), "read where it is: {there:#x} in {given:#x?}");
++    write([-1.0, 1.0, 3.0, 1.0, -1.0, -3.0]);
++    let (to, from) = (d.end(0, rows, [0; 2], [0; 6], 0), d.end(0, colour, [0; 2], [0; 6], 0));
++    d.copy(to, from);
++    let said = d.memory(FAR, 512);
++    assert_eq!((0..8).flat_map(|y| said[64 * y..64 * y + 8].to_vec()).collect::<Vec<u32>>(), [RED; 64], "{}", d.r.line());
++    d.quiet();
++}
++
+ /// What the card writes into a texture that the title lays out in plain rows is in the title's memory when the list has run, where its processor
+ /// reads it; so is a level of any texture for an item of the engine's.
+ #[test]
+diff --git a/native/crates/suspect-pc/src/render/reflex.rs b/native/crates/suspect-pc/src/render/reflex.rs
+index 0a8c91c..36424b5 100644
+--- a/native/crates/suspect-pc/src/render/reflex.rs
++++ b/native/crates/suspect-pc/src/render/reflex.rs
+@@ -2,8 +2,9 @@
+ //!
+ //! The driver holds the engine's thread at the start of a tick of the game until the card can take the frame that tick makes, so what the player
+ //! does is read as late as it can be. For that it is called there, and it is told where a frame's simulation, its lists and its present begin and end,
+-//! each time with the frame's number. While we make pictures between the engine's, the driver takes each present for a frame and never holds a tick: how long
+-//! one waits is our own reckoning then ([`lead`]). The number is given at the tick and goes along with the frame:
++//! each time with the frame's number. How long a tick waits is our own reckoning ([`lead`]): the driver's lets the card run dry, and while we make pictures
++//! between the engine's, it takes each present for a frame and never holds a tick. Only where the screen says when a present goes
++//! ([`refresh::paces`]) and nothing is generated does the driver hold it. The number is given at the tick and goes along with the frame:
+ //!
+ //! * the tick's thread turns the frame heaps once the frame is built ([`frame_built`]);
+ //! * the engine's thread that draws takes it from there as it begins ([`posting`]), and puts it into a queue;
+@@ -22,7 +23,7 @@ use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory2, DXGI_CREATE_FACTORY_FLA
+ use windows::core::Interface;
+ 
+ use super::driver_profile::{Driver, NVIDIA};
+-use super::lead;
++use super::{lead, refresh};
+ use super::streamline;
+ 
+ const SET_SLEEP_MODE: u32 = 0xac1c_a9e0;
+@@ -142,13 +143,21 @@ fn meant(wanted: u8, needed: bool) -> u8 {
+     if needed { wanted.max(ON) } else { wanted }
+ }
+ 
+-/// A mode that is on, and who sees to the wait.
+-fn waited(mode: u8, generates: bool) -> u8 {
+-    if mode != OFF && generates { mode | OURS } else { mode }
++/// A mode that is on, and who sees to the wait: we do for pictures of ours, and `alone`, without any, unless the screen says when a present goes
++/// (what we reckon with is the card's work).
++fn waited(mode: u8, generates: bool, alone: bool, screen: bool) -> u8 {
++    if mode != OFF && (generates || alone && !screen) { mode | OURS } else { mode }
++}
++
++/// `SUSPECT_NATIVE_PC_RENDER_OWN_WAIT=0`: the driver holds ticks where nothing is generated. (With it the card stood 4.1 ms of each frame at 2560x1440,
++/// with ours 3.1: RTX 5080, 39.2 and 40.8 frames a second, 42.2 and 40.7 ms from a tick until its picture is done.)
++fn alone() -> bool {
++    static ALONE: OnceLock<bool> = OnceLock::new();
++    *ALONE.get_or_init(|| std::env::var("SUSPECT_NATIVE_PC_RENDER_OWN_WAIT").map_or(true, |v| v.trim() != "0"))
+ }
+ 
+ fn api() -> Option<Way> {
+-    let wanted = waited(meant(WANTED.load(Relaxed), streamline::needs_reflex()), GENERATES.load(Relaxed));
++    let wanted = waited(meant(WANTED.load(Relaxed), streamline::needs_reflex()), GENERATES.load(Relaxed), alone(), refresh::paces());
+     if GIVEN.load(Acquire) != wanted {
+         give(wanted);
+     }
+@@ -336,7 +345,7 @@ fn mark(way: Way, frame: u64, kind: Kind) {
+ }
+ 
+ fn tick_begins() {
+-    let Some(api) = api() else { return };
++    let Some(api) = api() else { return super::clock::passes(false, 0) };
+     let began = Instant::now();
+     let (answer, frame) = match api {
+         // (Its sleep is told which frame it is for.)
+@@ -360,6 +369,7 @@ fn tick_begins() {
+     COUNTS[5].fetch_add((answer != 0).into(), Relaxed);
+     TICK.store(frame, Relaxed);
+     lead::begins(frame);
++    super::clock::passes(false, frame);
+     mark(api, frame, Kind::SimulationStart);
+ }
+ 
+@@ -389,10 +399,14 @@ pub(super) fn submit_begin() {
+ 
+ /// Right before the window's present: the frame's number for [`present_end`] (0: the mode is off).
+ pub(super) fn present_begin() -> u64 {
+-    let Some(api) = api() else { return 0 };
++    let Some(api) = api() else {
++        super::clock::passes(true, 0);
++        return 0;
++    };
+     let (frame, ticked) = submitting().present();
+     FRAME.store(frame, Relaxed);
+     COUNTS[if ticked { 3 } else { 4 }].fetch_add(1, Relaxed);
++    super::clock::passes(true, frame);
+     mark(api, frame, Kind::SubmitEnd);
+     mark(api, frame, Kind::PresentStart);
+     frame
+@@ -481,9 +495,14 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn the_wait_is_ours_while_we_make_pictures_and_the_mode_is_on() {
+-        assert_eq!([OFF, ON, BOOST].map(|m| waited(m, false)), [OFF, ON, BOOST]);
+-        assert_eq!([OFF, ON, BOOST].map(|m| waited(m, true)), [OFF, ON | OURS, BOOST | OURS]);
++    fn the_wait_is_ours_unless_the_screen_sets_the_pace_and_the_mode_is_on() {
++        let modes = |generates, alone, screen| [OFF, ON, BOOST].map(|m| waited(m, generates, alone, screen));
++        let ours = [OFF, ON | OURS, BOOST | OURS];
++        assert_eq!(modes(false, true, false), ours);
++        assert_eq!(modes(false, true, true), [OFF, ON, BOOST], "the driver knows the screen, we do not");
++        assert_eq!(modes(false, false, false), [OFF, ON, BOOST], "it was asked for");
++        // For pictures of ours always: the driver holds nothing then.
++        assert_eq!([modes(true, false, false), modes(true, true, true)], [ours; 2]);
+     }
+ 
+     #[test]
+diff --git a/native/crates/suspect-pc/src/render/refresh.rs b/native/crates/suspect-pc/src/render/refresh.rs
+index 735d45a..4cc63d9 100644
+--- a/native/crates/suspect-pc/src/render/refresh.rs
++++ b/native/crates/suspect-pc/src/render/refresh.rs
+@@ -35,6 +35,11 @@ pub(super) fn interval() -> u32 {
+     }
+ }
+ 
++/// The screen says when a present goes, not the card.
++pub(super) fn paces() -> bool {
++    interval() != 0 || PACE.load(Relaxed) != 0
++}
++
+ /// How even it is to be, and has been.
+ #[derive(Debug, Default)]
+ struct Count {
+diff --git a/native/crates/suspect-pc/src/render/sheet.rs b/native/crates/suspect-pc/src/render/sheet.rs
+index 4420d77..56dbbbb 100644
+--- a/native/crates/suspect-pc/src/render/sheet.rs
++++ b/native/crates/suspect-pc/src/render/sheet.rs
+@@ -41,6 +41,17 @@ pub(super) fn ask(path: &Path) {
+     ANY.store(true, Relaxed);
+ }
+ 
++/// `SUSPECT_NATIVE_PC_RENDER_SHEET=<path>`, for tests: wants a contact sheet and the list of the frame's calls under that name each time the
++/// file `<path>.ask` is there (which goes), so that who runs a drive says at which moment of it.
++pub(super) fn asked_by_file() {
++    static WHERE: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
++    let Some(path) = WHERE.get_or_init(|| std::env::var_os("SUSPECT_NATIVE_PC_RENDER_SHEET").filter(|v| !v.is_empty()).map(PathBuf::from)) else { return };
++    if super::frames::now().is_multiple_of(16) && std::fs::remove_file(path.with_extension("ask")).is_ok() {
++        tracing::info!("sheet: the next frame is written down as {}", path.display());
++        ask(path);
++    }
++}
++
+ /// How the shader loads a texture's texels, how many of their channels there are, and whether they are colours to show as they are.
+ fn how(format: u32, volume: bool, samples: u32) -> (u32, u32, bool) {
+     let whole = matches!(format, 3 | 7 | 12 | 17 | 22 | 25 | 30 | 36 | 42 | 47 | 50 | 57 | 62);
+diff --git a/native/crates/suspect-pc/src/render/sides.rs b/native/crates/suspect-pc/src/render/sides.rs
+new file mode 100644
+index 0000000..b5e5af4
+--- /dev/null
++++ b/native/crates/suspect-pc/src/render/sides.rs
+@@ -0,0 +1,123 @@
++//! For comparing two ways of drawing within one run: `SUSPECT_NATIVE_PC_RENDER_SIDES=<what>:<frames>` has `what` be one way for so many frames, then
++//! the other for as many, and so on. The log says how long frames took either way, and the difference between stretches that follow each other: what
++//! the way through the world changes from one stretch to the next falls out of that, as each stretch is compared with the one before and the one after.
++use std::sync::{Mutex, OnceLock, PoisonError};
++use std::time::Duration;
++
++/// Frames at the beginning of a stretch that count for neither side: those before them are still on their way to the window.
++const BETWEEN: u64 = 8;
++
++struct Sides {
++    what: String,
++    frames: u64,
++}
++
++fn asked() -> Option<&'static Sides> {
++    static ASKED: OnceLock<Option<Sides>> = OnceLock::new();
++    ASKED
++        .get_or_init(|| {
++            let asked = std::env::var("SUSPECT_NATIVE_PC_RENDER_SIDES").ok()?;
++            let (what, frames) = asked.trim().split_once(':')?;
++            Some(Sides { what: what.to_owned(), frames: frames.parse().ok().filter(|n| *n > 2 * BETWEEN)? })
++        })
++        .as_ref()
++}
++
++/// The side `what` is on in the frame the engine is at; none: it is not compared.
++pub(super) fn of(what: &str) -> Option<bool> {
++    asked().filter(|s| s.what == what).map(|s| super::frames::now() / s.frames % 2 == 1)
++}
++
++/// Stretches so far: the one going on (its number, its frames' time in milliseconds and their count), the means of the last two, and what they came to.
++#[derive(Default)]
++struct Said {
++    at: u64,
++    time: f64,
++    count: u32,
++    last: [Option<f64>; 2],
++    sum: [f64; 2],
++    /// (One for each three stretches in a row: the middle one less the mean of its neighbours, with the sign of "on less off".)
++    differences: Vec<f64>,
++    stretches: [u32; 2],
++}
++
++impl Said {
++    fn frame(&mut self, now: u64, frames: u64, took: f64) -> bool {
++        let at = now / frames;
++        let mut over = false;
++        if at != self.at {
++            // (Films and stutters: a stretch with a very long frame in it counts, a stretch cut short does not.)
++            let mean = (u64::from(self.count) * 2 > frames).then(|| self.time / f64::from(self.count));
++            if let Some(mean) = mean {
++                let on = self.at % 2 == 1;
++                self.sum[usize::from(on)] += mean;
++                self.stretches[usize::from(on)] += 1;
++                if at == self.at + 1
++                    && let [Some(first), Some(middle)] = self.last
++                {
++                    // (`middle` lay on the other side than this one and `first`.)
++                    let apart = middle - (first + mean) / 2.0;
++                    self.differences.push(if on { -apart } else { apart });
++                    over = true;
++                }
++            }
++            self.last = if at == self.at + 1 { [self.last[1], mean] } else { [None; 2] };
++            (self.at, self.time, self.count) = (at, 0.0, 0);
++        }
++        if now % frames >= BETWEEN {
++            self.time += took;
++            self.count += 1;
++        }
++        over
++    }
++
++    /// The mean difference, on less off, and its standard error (stretches that share a neighbour are not independent: counted as half as many).
++    fn difference(&self) -> (f64, f64) {
++        let n = self.differences.len() as f64;
++        let mean = self.differences.iter().sum::<f64>() / n;
++        let spread = self.differences.iter().map(|d| (d - mean).powi(2)).sum::<f64>() / (n - 1.0).max(1.0);
++        (mean, (spread / (n / 2.0)).sqrt())
++    }
++}
++
++/// The window has shown another frame of the world's, `took` after the one before.
++pub(super) fn shown(took: Duration) {
++    static SAID: Mutex<Option<Said>> = Mutex::new(None);
++    let Some(sides) = asked() else { return };
++    let mut said = SAID.lock().unwrap_or_else(PoisonError::into_inner);
++    let said = said.get_or_insert_default();
++    let (now, before) = (super::frames::now(), said.at);
++    let told = said.frame(now, sides.frames, took.as_secs_f64() * 1000.0) && said.differences.len() % 4 == 0;
++    if said.at != before {
++        tracing::info!("sides: {} is {} from frame {now} on", sides.what, if said.at % 2 == 1 { "on" } else { "off" });
++    }
++    if told {
++        let (mean, error) = said.difference();
++        tracing::info!(
++            "sides: {}: on less off {mean:+.3} ms +- {error:.3} over {} stretches; off {:.2} ms, on {:.2} ms",
++            sides.what,
++            said.differences.len(),
++            said.sum[0] / f64::from(said.stretches[0].max(1)),
++            said.sum[1] / f64::from(said.stretches[1].max(1)),
++        );
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn a_side_that_is_faster_shows_whatever_the_way_through_the_world_costs() {
++        let mut said = Said::default();
++        for now in 0..4000u64 {
++            let world = 20.0 + now as f64 * 0.002;
++            let on = now / 40 % 2 == 1;
++            said.frame(now, 40, if on { world - 0.5 } else { world });
++        }
++        let (mean, error) = said.difference();
++        assert!((mean + 0.5).abs() < 0.01, "{mean}");
++        assert!(error < 0.01, "{error}");
++        assert_eq!(said.differences.len(), 97);
++    }
++}
+diff --git a/native/crates/suspect-pc/src/render/space.rs b/native/crates/suspect-pc/src/render/space.rs
+index 2fe1298..f4abe71 100644
+--- a/native/crates/suspect-pc/src/render/space.rs
++++ b/native/crates/suspect-pc/src/render/space.rs
+@@ -35,7 +35,7 @@
+ //! and a window's beginning is no multiple of 12. So the windows can begin one or two granules earlier as well ([`Space::on_twelve`]): a
+ //! granule is 4 bytes more than a multiple of 12, and one of the three fits.
+ 
+-use std::collections::{BTreeSet, HashMap, VecDeque};
++use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, AtomicU64, AtomicUsize, Ordering::Acquire, Ordering::Relaxed, Ordering::Release};
+ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
+ use std::time::Instant;
+@@ -159,6 +159,52 @@ struct Arena {
+     on_card: u64,
+     /// The rest, which the processor reads too.
+     cached: Option<Cached>,
++    /// Kept: the ordinary memory the rest lies in.
++    _behind: Option<Own>,
++}
++
++/// Ordinary memory of ours at an address that was asked for.
++struct Own(usize);
++
++impl Own {
++    /// `None`: something lies there already.
++    fn at(at: usize, bytes: usize) -> Option<Own> {
++        // SAFETY: a new allocation; Windows makes none over another.
++        let got = unsafe { VirtualAlloc(Some(at as *const _), bytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) } as usize;
++        // (Windows rounds an address down to 64 KiB.)
++        (got != 0).then_some(Own(got)).filter(|own| own.0 == at)
++    }
++}
++
++impl Own {
++    /// Room elsewhere for what other threads ask for meanwhile, in gaps that are each just too small for a heap of so many bytes: Windows gives them
++    /// that before what lies behind the heap. The gaps are there as long as what ends them is kept. (Addresses alone: this takes no memory.)
++    fn gaps(bytes: u64) -> Vec<Own> {
++        const GAPS: usize = 32;
++        let one = bytes as usize;
++        // SAFETY: a new reservation, given back at once, and small ones where each gap ends.
++        unsafe {
++            let at = VirtualAlloc(None, GAPS * one, MEM_RESERVE, PAGE_NOACCESS) as usize;
++            if at == 0 || VirtualFree(at as *mut _, 0, MEM_RELEASE).is_err() {
++                return Vec::new();
++            }
++            let end = |n: usize| VirtualAlloc(Some((at + n * one - GRANULE as usize) as *const _), GRANULE as usize, MEM_RESERVE, PAGE_NOACCESS) as usize;
++            // (From the last on: what comes between has all the room before it.)
++            (1..=GAPS).rev().map(end).filter(|end| *end != 0).map(Own).collect()
++        }
++    }
++}
++
++impl Drop for Own {
++    fn drop(&mut self) {
++        // SAFETY: our own allocation, all of it; who holds it says when nobody uses it any more.
++        let _ = unsafe { VirtualFree(self.0 as *mut _, 0, MEM_RELEASE) };
++    }
++}
++
++/// `SUSPECT_NATIVE_PC_RENDER_FRAMES_BESIDE=1`: all of the frames' data in ordinary memory, as where nothing else is to be had, to measure what that costs.
++fn beside() -> bool {
++    std::env::var_os("SUSPECT_NATIVE_PC_RENDER_FRAMES_BESIDE").is_some_and(|v| v == "1")
+ }
+ 
+ /// Second addresses, below [`SHORT`].
+@@ -194,6 +240,8 @@ struct Backing {
+     held: HashMap<u64, u32>,
+     /// How many need the title's own memory in each granule that somebody needs it in ([`Wants`]).
+     meant: HashMap<u64, Meant>,
++    /// The buffers that both use, by address: their bytes, and how many of them begin there.
++    both: BTreeMap<u64, (u64, u32)>,
+     /// Granules the last holder left, and in which frame.
+     leaving: VecDeque<(u64, u64)>,
+ }
+@@ -484,6 +532,7 @@ impl Space {
+                 places: HashMap::new(),
+                 held: HashMap::new(),
+                 meant: HashMap::new(),
++                both: BTreeMap::new(),
+                 leaving: VecDeque::new(),
+             }),
+             mapper: if copies { Mapper::with_copies(device) } else { Mapper::new(device) }?,
+@@ -846,6 +895,10 @@ impl Space {
+             self.counts.not_shown.fetch_add(1, Relaxed);
+             return Err(why);
+         }
++        if wants == Wants::Buffer {
++            let (bytes, count) = b.both.entry(address).or_default();
++            (*bytes, *count) = ((*bytes).max(len), *count + 1);
++        }
+         if wants != Wants::Perhaps {
+             for (g, _) in Self::touched(address, len) {
+                 let meant = b.meant.entry(g).or_default();
+@@ -872,6 +925,12 @@ impl Space {
+     /// The buffer is gone that both used ([`Wants::Buffer`]).
+     pub(crate) fn no_longer(&self, address: u64, len: u64) {
+         let mut b = self.lock();
++        if let Some((_, count)) = b.both.get_mut(&address) {
++            *count -= 1;
++            if *count == 0 {
++                b.both.remove(&address);
++            }
++        }
+         for (g, _) in Self::touched(address, len) {
+             let Some(meant) = b.meant.get_mut(&g) else { continue };
+             meant.buffers = meant.buffers.saturating_sub(1);
+@@ -897,8 +956,15 @@ impl Space {
+         self.counts.by_address.load(Relaxed)
+     }
+ 
++    /// How many bytes from an address on lie in a buffer that processor and card both use ([`Wants::Buffer`]). `None`: in no such buffer.
++    pub(crate) fn left_of_buffer(&self, address: u64) -> Option<u64> {
++        let b = self.lock();
++        let (&from, (len, _)) = b.both.range(..=address).next_back()?;
++        (from + len).checked_sub(address).filter(|&left| left != 0)
++    }
++
+     /// The card sees the title's own memory at an address.
+-    #[cfg(test)]
++    #[inline]
+     pub(crate) fn is_shown(&self, address: u64) -> bool {
+         address < SPAN && self.shown(address).is_some()
+     }
+@@ -1359,14 +1425,13 @@ impl Space {
+         // (The tile both kinds share is of the second.)
+         let card = (read / GRANULE).min(tiles);
+         let own = tiles - card;
+-        let heaps = self.in_a_row(card * GRANULE, own * GRANULE)?;
+-        let cpu = heaps[0].1.cpu;
+-        let on_card = if !self.copies && (heaps.len() == 2 || own == 0) { card * GRANULE } else { 0 };
++        let (heap, behind, on_card) = self.in_a_row(card * GRANULE, own * GRANULE)?;
++        let cpu = heap.cpu;
+         let copy = (own != 0).then(|| self.heap(own * GRANULE)).transpose()?;
+         // SAFETY: two mappings that stay (below), on 64 KiB each; memory of a new heap is nought.
+         let cached = copy.as_ref().map(|c| unsafe { Cached::new(cpu + (card * GRANULE) as usize, c.cpu, (own * GRANULE) as usize) });
+         let first = b.heaps.len() as u32;
+-        b.heaps.extend(heaps.into_iter().map(|(_, h)| Tiles::whole(h)));
++        b.heaps.push(Tiles::whole(heap));
+         let second = b.heaps.len() as u32;
+         b.heaps.extend(copy.map(Tiles::whole));
+         let mut runs = Vec::new();
+@@ -1395,7 +1460,7 @@ impl Space {
+         }
+         drop(b);
+         let short = self.short(address, named).unwrap_or(0);
+-        let _ = self.arena.set(Arena { cpu: cpu as u64, address, len, named, short, on_card, cached });
++        let _ = self.arena.set(Arena { cpu: cpu as u64, address, len, named, short, on_card, cached, _behind: behind });
+         Ok(cpu)
+     }
+ 
+@@ -1519,25 +1584,37 @@ impl Space {
+         place(n)
+     }
+ 
+-    /// Memory of the card and ordinary memory behind it, in one piece for the processor. (Heaps made one after the other are mapped so unless
+-    /// something else is mapped in between.) Else ordinary memory for all of it: slower for the card, and right.
+-    fn in_a_row(&self, card: u64, own: u64) -> Result<Vec<(u64, Heap)>, String> {
+-        let ordinary = cvv::ORDINARY;
++    /// Memory of the card's and ordinary memory behind it, in one piece for the processor; how much of it is the card's. The ordinary part is the
++    /// processor's alone (the card has a copy of it), so it is no heap, and can be asked for at the very address the heap ends at. (It was a heap of its
++    /// own, which had to be mapped there by chance: up to one start in five had no luck, and the card read all of the frames' data over the bus.) Where
++    /// somebody has that address already the next heap lies elsewhere. Else ordinary memory for all of it: slower for the card, and right.
++    fn in_a_row(&self, card: u64, own: u64) -> Result<(Heap, Option<Own>, u64), String> {
+         if own == 0 {
+-            return Ok(vec![(card, self.heap(card)?)]);
++            return Ok((self.heap(card)?, None, if self.copies { 0 } else { card }));
+         }
+-        if card != 0 && !self.copies {
+-            // (What does not fit is kept until the end: it fills the holes between others' addresses that the next would go to.)
++        if card != 0 && !self.copies && !beside() {
++            let _gaps = Own::gaps(card);
++            // (What has no room behind it is kept until the end: else the next would lie there again.)
+             let mut others = Vec::new();
+-            while others.len() < 64 && (others.len() as u64 + 1) * (card + own) <= TRIED {
+-                let (a, b) = (self.heap(card)?, self.heap_of(own, ordinary, D3D12_HEAP_FLAG_NONE)?);
+-                if b.cpu == a.cpu + card as usize {
+-                    return Ok(vec![(card, a), (own, b)]);
++            let mut found = None;
++            while found.is_none() && others.len() < 64 && (others.len() as u64 + 1) * card <= TRIED {
++                let heap = self.heap(card)?;
++                match Own::at(heap.cpu + card as usize, own as usize) {
++                    Some(behind) => found = Some((heap, Some(behind), card)),
++                    None => others.push(heap),
++                }
++            }
++            self.counts.heaps.fetch_sub(others.len() as u64 * card, Relaxed);
++            if let Some(found) = found {
++                if !others.is_empty() {
++                    tracing::info!("space: the frames' data found room at the {}th heap: something lay behind the others", others.len() + 1);
+                 }
+-                others.push((a, b));
++                self.counts.heaps.fetch_add(own, Relaxed);
++                return Ok(found);
+             }
++            tracing::warn!("space: no room behind any of {} heaps: the frames' data lies in ordinary memory, and every frame takes longer", others.len());
+         }
+-        Ok(vec![(card + own, self.heap_of(card + own, ordinary, D3D12_HEAP_FLAG_NONE)?)])
++        Ok((self.heap_of(card + own, cvv::ORDINARY, D3D12_HEAP_FLAG_NONE)?, None, 0))
+     }
+ 
+     /// Memory the processor writes in place: the card's, or where that cannot be, ordinary memory that the card reads over the bus.
+@@ -2189,6 +2266,57 @@ mod tests {
+         assert_eq!(gpu.complaints(), Vec::<String>::new());
+     }
+ 
++    /// The game starts with many threads that map memory of their own: where one of them took what lay behind the card's part, all of the
++    /// frames' data lay in ordinary memory, and every frame took 2 ms longer.
++    #[test]
++    fn the_arena_is_the_cards_memory_whoever_maps_something_meanwhile() {
++        let Some(gpu) = Gpu::get() else { return };
++        let (address, len, read) = (0x2ff3_0000u64, 220u64 << 20, 120u64 << 20);
++        /// (The threads end when a check fails, too.)
++        struct Over<'a>(&'a AtomicBool);
++        impl Drop for Over<'_> {
++            fn drop(&mut self) {
++                self.0.store(true, Relaxed);
++            }
++        }
++        let over = AtomicBool::new(false);
++        let on_card: Vec<u64> = std::thread::scope(|threads| {
++            let _over = Over(&over);
++            for n in 0..4u64 {
++                let over = &over;
++                threads.spawn(move || {
++                    let mut held = Vec::new();
++                    while !over.load(Relaxed) {
++                        // SAFETY: new memory wherever there is room, and all of it given back.
++                        held.push(unsafe { VirtualAlloc(None, ((1 + n) * GRANULE) as usize, MEM_RESERVE, PAGE_READWRITE) });
++                        let at = Instant::now();
++                        while at.elapsed().as_micros() < 100 {
++                            std::hint::spin_loop();
++                        }
++                    }
++                    held.into_iter().for_each(|at| unsafe { VirtualFree(at, 0, MEM_RELEASE) }.expect("freed"));
++                });
++            }
++            let all = (0..12).map(|n| {
++                let space = Space::new(&gpu.device).expect("the space");
++                let cpu = space.arena(address, len, 40 << 17, read).expect("the arena");
++                // SAFETY: the arena's mapping, from its first byte to its last.
++                unsafe { [0, read - 4, read, len - 4].into_iter().for_each(|at| ((cpu + at as usize) as *mut u32).write(at as u32 + 1)) };
++                // SAFETY: as above, and nobody writes there now.
++                assert!(unsafe { space.written_back(cpu + read as usize, (len - read) as usize) });
++                for at in [0, read - 4, read, len - 4] {
++                    assert_eq!(gpu.word_at(&space, address + at), at as u32 + 1, "{at:#x}");
++                }
++                let on_card = space.arena.get().map_or(0, |b| b.on_card);
++                println!("{n}: {} MiB on the card", on_card >> 20);
++                on_card
++            });
++            all.collect()
++        });
++        assert_eq!(on_card, vec![read; 12]);
++        assert_eq!(gpu.complaints(), Vec::<String>::new());
++    }
++
+     /// Where Windows puts the engine's block, it can lie over the beginning of a window: a PC did so at nearly every start, and there was no world.
+     #[test]
+     fn the_arena_may_lie_over_the_border_of_two_windows() {
+diff --git a/native/crates/suspect-pc/src/render/structures.rs b/native/crates/suspect-pc/src/render/structures.rs
+index 162c089..01c4fec 100644
+--- a/native/crates/suspect-pc/src/render/structures.rs
++++ b/native/crates/suspect-pc/src/render/structures.rs
+@@ -2,6 +2,16 @@
+ use super::super::rays::{self, ALLOW_COMPACTION, ALLOW_UPDATE, Built, Geometry, Inputs, NOWHERE, PACKED_HEAD, Program as Step, SMALL_HEAD, TOP};
+ use super::super::records;
+ use super::*;
++use std::sync::OnceLock;
++
++/// Whether what a graphics queue has built runs on a queue for dispatches, beside what comes after it there (`SUSPECT_NATIVE_PC_RENDER_BUILDS_BESIDE=0`:
++/// where the engine recorded it). The engine's builds of a frame are one step, its first reader is the lighting some milliseconds later, and on
++/// the graphics queue the card's cores stand half empty for it. (The engine itself has the step on an asynchronous queue, where it has one.)
++pub(super) fn beside() -> bool {
++    static ON: OnceLock<bool> = OnceLock::new();
++    super::super::sides::of("beside")
++        .unwrap_or_else(|| *ON.get_or_init(|| !std::env::var("SUSPECT_NATIVE_PC_RENDER_BUILDS_BESIDE").is_ok_and(|v| v.trim() == "0")))
++}
+ 
+ /// Room for builds to work in, at first. A build that needs more gets it.
+ const BENCH: u64 = 32 << 20;
+@@ -67,6 +77,35 @@ fn split(va: u64) -> (u64, u32) {
+ }
+ 
+ impl Recorder {
++    /// A list for builds, with what the engine said before them in the one that ends for it: [`Self::begin`], or beside the graphics queue.
++    ///
++    /// # Safety
++    /// As [`Recorder::begin`].
++    unsafe fn begin_builds(&mut self) -> bool {
++        // SAFETY: the caller's.
++        unsafe {
++            if !self.begin() {
++                return false;
++            }
++            self.barriers();
++            if self.compute_queue || !beside() {
++                return true;
++            }
++            self.end();
++            self.aside_next = true;
++            let there = self.begin();
++            self.aside_next = false;
++            there
++        }
++    }
++
++    /// The builds are recorded.
++    fn end_builds(&mut self) {
++        if self.open.as_ref().is_some_and(|o| o.beside) {
++            self.end();
++        }
++    }
++
+     /// The engine builds structures: for each its record (its sizes, the buffer for its smaller size, what it is made of), where it goes, and
+     /// whether it is there already (empty: none of them).
+     ///
+@@ -105,10 +144,9 @@ impl Recorder {
+     pub(crate) unsafe fn make_small(&mut self, from: &[u64], to: &[u64]) {
+         // SAFETY: the caller's, all the way down.
+         unsafe {
+-            if from.is_empty() || !self.shared().rays.on() || !self.begin() {
++            if from.is_empty() || !self.shared().rays.on() || !self.begin_builds() {
+                 return;
+             }
+-            self.barriers();
+             let r = self.shared();
+             let list = self.list();
+             self.mark(clock::STRUCTURES, || "structures for rays".into());
+@@ -121,7 +159,7 @@ impl Recorder {
+                 };
+                 if source.flags & ALLOW_COMPACTION == 0 || source.small {
+                     r.why("a structure to be made smaller that was not built for it");
+-                    self.structures(&[Job { of: Inputs::of_nothing(), to, again: false, size_to: 0, of_file: false }]);
++                    self.record(&[Job { of: Inputs::of_nothing(), to, again: false, size_to: 0, of_file: false }]);
+                     continue;
+                 }
+                 debug_assert!(room != 0);
+@@ -132,6 +170,7 @@ impl Recorder {
+             rays::barrier(&list);
+             self.tracker.memory();
+             self.worked = true;
++            self.end_builds();
+         }
+     }
+ 
+@@ -141,6 +180,7 @@ impl Recorder {
+     /// As [`Recorder::begin`].
+     pub(super) unsafe fn structure_of(&mut self, n: usize, i: usize, entry: u32) -> u64 {
+         let r = self.shared();
++        self.reads_rays();
+         // SAFETY: the caller's.
+         match unsafe { self.structure_named(n, i, entry) } {
+             Some(at) if r.rays.at(at).is_some_and(|(_, built)| built.is_some()) => at,
+@@ -177,10 +217,18 @@ impl Recorder {
+     unsafe fn structures(&mut self, jobs: &[Job]) {
+         // SAFETY: the caller's, all the way down.
+         unsafe {
+-            if jobs.is_empty() || !self.shared().rays.on() || !self.begin() {
++            if jobs.is_empty() || !self.shared().rays.on() || !self.begin_builds() {
+                 return;
+             }
+-            self.barriers();
++            self.record(jobs);
++            self.end_builds();
++        }
++    }
++
++    /// Records builds into the list that is open.
++    unsafe fn record(&mut self, jobs: &[Job]) {
++        // SAFETY: the caller's, all the way down.
++        unsafe {
+             let r = self.shared();
+             let mut batch = Batch::default();
+             for job in jobs {
+@@ -223,6 +271,7 @@ impl Recorder {
+                 return;
+             }
+             self.barriers();
++            self.reads_rays();
+             let (list, r) = (self.list(), self.shared());
+             self.tracker.memory();
+             self.tracker.emit(&list);
+diff --git a/native/crates/suspect-pc/src/render/submit.rs b/native/crates/suspect-pc/src/render/submit.rs
+index c3697be..18376d7 100644
+--- a/native/crates/suspect-pc/src/render/submit.rs
++++ b/native/crates/suspect-pc/src/render/submit.rs
+@@ -10,6 +10,10 @@
+ //! ([`Signals`]): the write is a signal, the wait a wait, and either may come first. The memory follows when the card has come that far,
+ //! which a thread sees to ([`Submission::work`]): the engine's processor looks at some, and at the words of the batches.
+ //!
++//! **Beside.** Lists in which structures for rays are built for the graphics queue ([`Open::beside`]) run on a sixth queue of the card's, for dispatches: they
++//! begin when all before them on the graphics queue is through, and that queue goes on. It waits for them where the first list comes that traces
++//! rays ([`Open::rays`]), and in any case before it writes a word or ends a batch: whoever goes by those finds the builds done.
++//!
+ //! A list and its memory are used again when the card is through with their batch. What was used last is used next, so that few are in use. To begin
+ //! them anew takes the driver up to half a millisecond after a long list, so a thread of its own does it ahead ([`Submission::make_ready`]).
+ use std::collections::{HashMap, VecDeque};
+@@ -36,6 +40,10 @@ use crate::d3d::err;
+ 
+ /// The engine's queues: the one for graphics, four for dispatches alone.
+ pub(crate) const QUEUES: usize = 5;
++/// The card's queue lists run on beside the graphics queue. (None of the engine's: one that waits for a word of the graphics queue's could stand in
++/// front of what that queue waits for.)
++const BESIDE: usize = QUEUES;
++const CARDS: usize = QUEUES + 1;
+ /// How often words are looked at that no signal of a batch tells of (milliseconds).
+ const LOOK: u32 = 1;
+ 
+@@ -160,6 +168,8 @@ struct Going {
+     ran: Vec<(usize, Vec<u64>)>,
+     notes: Vec<(u64, u32)>,
+     signalled: u64,
++    /// The queue was given something since lists beside it were told how far it is ([`Submission::run_beside`]).
++    moved: bool,
+ }
+ 
+ /// What happens when a queue has come to signal `n`.
+@@ -184,13 +194,15 @@ struct Card {
+ /// Since the start.
+ #[derive(Default)]
+ pub(crate) struct Counts {
+-    ran: [AtomicU64; QUEUES],
+-    calls: [AtomicU64; QUEUES],
++    ran: [AtomicU64; CARDS],
++    calls: [AtomicU64; CARDS],
+     signals: AtomicU64,
+     /// Lists that never ran: the engine's began anew or was none of ours, or they are of the wrong kind for the queue.
+     stale: AtomicU64,
+     nowhere: AtomicU64,
+     wrong: AtomicU64,
++    /// Lists that ran beside the graphics queue, and how often that had to be waited for by a list that traces rays, and by a word or a batch's end.
++    beside: [AtomicU64; 3],
+     /// Time in the queues' `ExecuteCommandLists`.
+     microseconds: AtomicU64,
+     /// The longest time from a list's beginning until the card was through with it, in microseconds, since the last line. (What lists use is given
+@@ -201,6 +213,17 @@ pub(crate) struct Counts {
+     waited: AtomicU64,
+ }
+ 
++/// Lists that run beside the graphics queue.
++struct Beside {
++    /// How far the graphics queue is, for them; and what it was told last.
++    before: ID3D12Fence,
++    told: AtomicU64,
++    /// There are some the graphics queue did not wait for so far (changed with the graphics queue's [`Card::going`] held).
++    out: AtomicBool,
++    /// Their batches have an end like others. Nobody reads it.
++    word: Arc<Word>,
++}
++
+ /// See the module.
+ pub(crate) struct Submission {
+     device: ID3D12Device1,
+@@ -212,7 +235,8 @@ pub(crate) struct Submission {
+     ready: [Mutex<Vec<usize>>; 2],
+     /// Whether there are more of the first kind since [`Self::make_ready`] looked.
+     more: (Mutex<bool>, Condvar),
+-    cards: [Card; QUEUES],
++    cards: [Card; CARDS],
++    beside: Beside,
+     signals: Signals,
+     pub(crate) counts: Counts,
+ }
+@@ -231,13 +255,20 @@ impl Submission {
+             card(unsafe { device.CreateCommandQueue(&desc) }.map_err(err("a queue for dispatches"))?, 1)
+         };
+         Ok(Submission {
+-            cards: [card(graphics, 0)?, compute()?, compute()?, compute()?, compute()?],
++            cards: [card(graphics, 0)?, compute()?, compute()?, compute()?, compute()?, compute()?],
+             device: device.cast().map_err(err("a device that waits for several fences"))?,
+             mapper,
+             pairs: Mutex::default(),
+             free: Default::default(),
+             ready: Default::default(),
+             more: Default::default(),
++            beside: Beside {
++                // SAFETY: a plain creation.
++                before: unsafe { device.CreateFence(0, D3D12_FENCE_FLAG_NONE) }.map_err(err("a fence for lists beside others"))?,
++                told: AtomicU64::new(0),
++                out: AtomicBool::new(false),
++                word: Arc::default(),
++            },
+             signals: Signals::new(device)?,
+             counts: Counts::default(),
+         })
+@@ -254,7 +285,11 @@ impl Submission {
+         let mut g = lock(&card.going);
+         for order in orders {
+             match order {
++                Order::Run(open) if open.beside && which == 0 => self.run_beside(open, &mut g),
+                 Order::Run(open) => {
++                    if open.rays && which == 0 {
++                        self.join(&mut g, 1);
++                    }
+                     let kind = {
+                         let pair = &mut lock(&self.pairs)[open.number];
+                         pair.sent = true;
+@@ -275,11 +310,15 @@ impl Submission {
+                 }
+                 Order::Wait { address, value } => {
+                     self.flush(which, &mut g);
++                    g.moved = true;
+                     labels::went("waits", which, address, value);
+                     self.signals.wait(&card.queue, address, value);
+                 }
+                 Order::Write { address, value } => {
+                     self.flush(which, &mut g);
++                    if which == 0 {
++                        self.join(&mut g, 2);
++                    }
+                     labels::went("writes", which, address, value);
+                     self.signals.write(&card.queue, address, value);
+                 }
+@@ -288,9 +327,63 @@ impl Submission {
+         }
+     }
+ 
++    /// A list that runs beside the graphics queue, whose lock `g` is: behind all that queue has so far.
++    fn run_beside(&self, open: Open, g: &mut Going) {
++        let card = &self.cards[BESIDE];
++        let list = {
++            let pair = &mut lock(&self.pairs)[open.number];
++            pair.sent = true;
++            (pair.kind == card.kind).then(|| open.list.cast::<ID3D12CommandList>().ok()).flatten()
++        };
++        let Some(list) = list else { return self.lost(open, &self.counts.wrong) };
++        super::listing::ran(open.name, 0);
++        labels::went("run beside", BESIDE, open.name, 0);
++        // (Those before it that are still here go first. Builds right behind each other wait once.)
++        self.flush(0, g);
++        self.beside.out.store(true, Relaxed);
++        let mut b = lock(&card.going);
++        if std::mem::take(&mut g.moved) {
++            self.flush(BESIDE, &mut b);
++            let n = self.beside.told.fetch_add(1, Relaxed) + 1;
++            // SAFETY: queues and a fence that live as long as `self`. (If it fails the device is gone, and the next call says it.)
++            let _ = unsafe { self.cards[0].queue.Signal(&self.beside.before, n).and_then(|()| card.queue.Wait(&self.beside.before, n)) };
++        }
++        b.group.push(Some(list));
++        b.ran.push((open.number, open.marks));
++        self.counts.beside[0].fetch_add(1, Relaxed);
++    }
++
++    /// What runs beside the graphics queue goes out, if it is still here.
++    fn go_beside(&self) {
++        if self.beside.out.load(Relaxed) && !lock(&self.cards[BESIDE].going).group.is_empty() {
++            let n = self.beside.told.load(Relaxed);
++            self.signal(BESIDE, &self.beside.word, n);
++        }
++    }
++
++    /// The graphics queue, whose lock `g` is, goes on from here when what runs beside it is through (`why`: the count of that).
++    fn join(&self, g: &mut Going, why: usize) {
++        if !self.beside.out.load(Relaxed) {
++            return;
++        }
++        self.go_beside();
++        self.flush(0, g);
++        self.beside.out.store(false, Relaxed);
++        let card = &self.cards[BESIDE];
++        let n = lock(&card.going).signalled;
++        labels::went("waits beside", 0, 0, n);
++        // SAFETY: as in `run_beside`.
++        let _ = unsafe { self.cards[0].queue.Wait(&card.done, n) };
++        self.counts.beside[why].fetch_add(1, Relaxed);
++    }
++
+     /// That was all of a call of the engine's: it goes out.
+     pub(crate) fn sent(&self, which: usize) {
+-        self.flush(which, &mut lock(&self.cards[which].going));
++        let mut g = lock(&self.cards[which].going);
++        self.flush(which, &mut g);
++        if which == 0 {
++            self.go_beside();
++        }
+     }
+ 
+     fn flush(&self, which: usize, g: &mut Going) {
+@@ -306,6 +399,7 @@ impl Submission {
+         }
+         // SAFETY: closed lists of the queue's kind, which nobody records into before the card is through with them.
+         unsafe { queue.ExecuteCommandLists(&g.group) };
++        g.moved = true;
+         labels::went("called", which, began.elapsed().as_micros() as u64, g.group.len() as u64);
+         g.group.clear();
+         self.counts.calls[which].fetch_add(1, Relaxed);
+@@ -318,6 +412,9 @@ impl Submission {
+         let card = &self.cards[which];
+         let mut g = lock(&card.going);
+         self.flush(which, &mut g);
++        if which == 0 {
++            self.join(&mut g, 2);
++        }
+         g.signalled += 1;
+         let n = g.signalled;
+         labels::went("ends", which, word.address(), value);
+@@ -352,9 +449,9 @@ impl Submission {
+     }
+ 
+     /// Does what waited for the card, as far as it has come. How far that is.
+-    pub(crate) fn land(&self) -> [u64; QUEUES] {
++    pub(crate) fn land(&self) -> [u64; CARDS] {
+         // SAFETY: plain queries. (A device that is gone says all ones: nothing of it matters any more.)
+-        let done: [u64; QUEUES] = std::array::from_fn(|which| unsafe { self.cards[which].done.GetCompletedValue() });
++        let done: [u64; CARDS] = std::array::from_fn(|which| unsafe { self.cards[which].done.GetCompletedValue() });
+         if done.contains(&u64::MAX) {
+             super::crash::stops();
+         }
+@@ -396,7 +493,7 @@ impl Submission {
+     pub(crate) fn work(&self) {
+         // SAFETY: this thread's own. (The engine's threads wait for what it writes.)
+         let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) };
+-        let fences: [Option<ID3D12Fence>; QUEUES] = std::array::from_fn(|which| Some(self.cards[which].done.clone()));
++        let fences: [Option<ID3D12Fence>; CARDS] = std::array::from_fn(|which| Some(self.cards[which].done.clone()));
+         let mut gone = false;
+         loop {
+             let done = self.land();
+@@ -413,7 +510,7 @@ impl Submission {
+                 self.device.SetEventOnMultipleFenceCompletion(
+                     fences.as_ptr(),
+                     next.as_ptr(),
+-                    QUEUES as u32,
++                    CARDS as u32,
+                     D3D12_MULTIPLE_FENCE_WAIT_FLAG_ANY,
+                     self.signals.wake.0,
+                 )
+@@ -503,13 +600,14 @@ impl Submission {
+         let all = |v: &[AtomicU64]| v.iter().map(|v| n(v).to_string()).collect::<Vec<_>>().join("+");
+         let (open, oldest) = lock(&self.pairs).iter().filter(|p| p.begun).fold((0, Duration::ZERO), |(n, o), p| (n + 1, o.max(p.since.elapsed())));
+         format!(
+-            "lists: {} run in {} calls, on the graphics queue and the four compute queues; {:.1} ms in those calls; {} signals; {} lists made, {} begun anew only \
++            "lists: {} run in {} calls, on the graphics queue and the four compute queues ({} beside the graphics queue: lists, waits of rays, waits of others); {:.1} ms in those calls; {} signals; {} lists made, {} begun anew only \
+              when wanted, {:.1} ms; the card was \
+              through with one {} ms after its beginning at the latest since the last line, {open} are begun now, the oldest {} ms ago; {} \
+              never ran because the engine's list began anew, {} had none to run in, {} of the wrong kind; {}; the engine's threads waited for a queue {} times \
+              (over at once + soon + woken + not woken), {:.0} ms asleep in all",
+             all(&c.ran),
+             all(&c.calls),
++            all(&c.beside),
+             n(&c.microseconds) as f64 / 1000.0,
+             n(&c.signals),
+             lock(&self.pairs).len(),
+@@ -551,7 +649,7 @@ impl Lists for Submission {
+         if let Some(number) = number {
+             let p = &mut lock(&self.pairs)[number];
+             (p.begun, p.since) = (true, Instant::now());
+-            return Ok(Open { list: p.list.clone(), number, name: 0, marks: Vec::new(), crumbs: Vec::new() });
++            return Ok(Open { list: p.list.clone(), number, name: 0, marks: Vec::new(), crumbs: Vec::new(), beside: false, rays: false });
+         }
+         let kind_of = [D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_COMMAND_LIST_TYPE_COMPUTE][kind];
+         // SAFETY: plain creations.
+@@ -562,7 +660,7 @@ impl Lists for Submission {
+         };
+         let mut pairs = lock(&self.pairs);
+         pairs.push(Pair { allocator, list: list.clone(), kind, begun: true, sent: false, since: Instant::now() });
+-        Ok(Open { list, number: pairs.len() - 1, name: 0, marks: Vec::new(), crumbs: Vec::new() })
++        Ok(Open { list, number: pairs.len() - 1, name: 0, marks: Vec::new(), crumbs: Vec::new(), beside: false, rays: false })
+     }
+ 
+     fn send(&self, open: Open, token: usize) {
+diff --git a/native/crates/suspect-pc/src/render/submit_tests.rs b/native/crates/suspect-pc/src/render/submit_tests.rs
+index 6a028d5..fab8932 100644
+--- a/native/crates/suspect-pc/src/render/submit_tests.rs
++++ b/native/crates/suspect-pc/src/render/submit_tests.rs
+@@ -110,13 +110,13 @@ fn how_far_the_card_has_come_can_be_said() {
+     b.s.go(0, vec![b.copy(false, 0, 1)]);
+     b.s.signal(0, &done, 1);
+     b.until("the batch", || done.now() == 1);
+-    assert_eq!(b.s.how_far(), "the card is there, and its queues have come to signal 1 of 1; 0 of 0; 0 of 0; 0 of 0; 0 of 0");
++    assert_eq!(b.s.how_far(), "the card is there, and its queues have come to signal 1 of 1; 0 of 0; 0 of 0; 0 of 0; 0 of 0; 0 of 0");
+     // The second of them waits for a word that nobody writes.
+     let never = AtomicU64::new(0);
+     b.s.go(1, vec![Order::Wait { address: never.as_ptr() as u64, value: 1 }, b.copy(true, 0, 1)]);
+     b.s.signal(1, &done, 2);
+     let held = lock(&b.s.cards[2].going);
+-    assert_eq!(b.s.how_far(), "the card is there, and its queues have come to signal 1 of 1; 0 of 1; 0, and somebody is just handing it work; 0 of 0; 0 of 0");
++    assert_eq!(b.s.how_far(), "the card is there, and its queues have come to signal 1 of 1; 0 of 1; 0, and somebody is just handing it work; 0 of 0; 0 of 0; 0 of 0");
+     drop(held);
+     b.s.told(never.as_ptr() as u64, 1);
+     b.until("the dispatches' batch", || done.now() == 2);
+@@ -204,6 +204,54 @@ fn for_the_processor(which: usize) {
+     b.quiet();
+ }
+ 
++/// What is built beside the graphics queue comes behind what was before it there, and before what traces rays.
++#[test]
++fn lists_beside_the_graphics_queue_run_between_what_they_need_and_who_needs_them() {
++    let Some(b) = Bench::new() else { return };
++    let done: Arc<Word> = Arc::default();
++    let beside = |from, to| match b.copy(true, from, to) {
++        Order::Run(o) => Order::Run(Open { beside: true, ..o }),
++        other => other,
++    };
++    let rays = |from, to| match b.copy(false, from, to) {
++        Order::Run(o) => Order::Run(Open { rays: true, ..o }),
++        other => other,
++    };
++    let counts = || b.s.counts.beside.each_ref().map(|c| c.load(Relaxed));
++    b.put(&[7, 0, 0, 0, 0, 0]);
++    // Two builds right behind each other, something that has nothing to do with them, and two readers.
++    b.s.go(0, vec![b.copy(false, 0, 1), beside(1, 2), beside(2, 3), b.copy(false, 0, 5), rays(3, 4), rays(3, 4)]);
++    b.s.signal(0, &done, 1);
++    b.until("the batch", || done.now() == 1);
++    assert_eq!(b.has(6), [7; 6]);
++    assert_eq!((counts(), b.s.beside.told.load(Relaxed)), ([2, 1, 0], 1), "they waited once, and were waited for once");
++    // Something went out between two of them: the second waits for it. Nobody traces rays: the batch's end waits.
++    b.put(&[9, 0, 0, 0]);
++    b.s.go(0, vec![b.copy(false, 0, 1), beside(1, 2)]);
++    b.s.sent(0);
++    b.s.go(0, vec![b.copy(false, 0, 3)]);
++    b.s.sent(0);
++    b.s.go(0, vec![beside(3, 1)]);
++    b.s.signal(0, &done, 2);
++    assert_eq!((counts(), b.s.beside.told.load(Relaxed)), ([4, 1, 1], 3));
++    b.until("the second batch", || done.now() == 2);
++    assert_eq!(b.has(4), [9; 4]);
++    // Whoever goes by a word of the graphics queue's finds them done.
++    let word = AtomicU64::new(0);
++    let at = word.as_ptr() as u64;
++    b.put(&[3, 0, 0]);
++    b.s.go(1, vec![Order::Wait { address: at, value: 1 }, b.copy(true, 1, 2)]);
++    let other: Arc<Word> = Arc::default();
++    b.s.signal(1, &other, 1);
++    b.s.go(0, vec![beside(0, 1), Order::Write { address: at, value: 1 }]);
++    b.s.signal(0, &done, 3);
++    b.until("the other queue", || other.now() == 1 && done.now() == 3);
++    assert_eq!(b.has(3), [3; 3]);
++    assert_eq!(counts(), [5, 1, 2]);
++    b.until("their lists are free again", || lock(&b.s.pairs).iter().all(|p| !p.begun));
++    b.quiet();
++}
++
+ /// The engine's words lie in a heap of more than a gigabyte. (Asked what is at such an address, Windows walks to the heap's end: a frame took
+ /// 110 ms instead of 20, two for every word.)
+ #[test]
+@@ -274,7 +322,7 @@ fn lists_are_used_again_when_their_batch_is_through() {
+     let c = &b.s.counts;
+     assert_eq!([&c.wrong, &c.stale, &c.nowhere].map(|c| c.load(Relaxed)), [1, 1, 1]);
+     assert_eq!(b.s.free.each_ref().map(|f| lock(f).len()), [3, 1]);
+-    assert!(b.s.line().contains("12+0+0+0+0 run in 4+0+0+0+0 calls"), "{}", b.s.line());
++    assert!(b.s.line().contains("12+0+0+0+0+0 run in 4+0+0+0+0+0 calls"), "{}", b.s.line());
+     b.quiet();
+ }
+ 
+diff --git a/native/crates/suspect-pc/src/render/testgpu.rs b/native/crates/suspect-pc/src/render/testgpu.rs
+index 6333019..b70f784 100644
+--- a/native/crates/suspect-pc/src/render/testgpu.rs
++++ b/native/crates/suspect-pc/src/render/testgpu.rs
+@@ -71,11 +71,18 @@ impl Gpu {
+     /// Runs a closed list and waits for it.
+     pub(crate) fn execute(&self, l: &ID3D12GraphicsCommandList7) {
+         // SAFETY: the caller's list; nothing goes before it has run.
+-        super::mapper::tests::before(&self.device, &self.queue);
++        // (A list for dispatches does not run on the queue for graphics.)
++        let queue = if unsafe { l.GetType() } == D3D12_COMMAND_LIST_TYPE_COMPUTE {
++            let desc = D3D12_COMMAND_QUEUE_DESC { Type: D3D12_COMMAND_LIST_TYPE_COMPUTE, ..Default::default() };
++            unsafe { self.device.CreateCommandQueue(&desc) }.expect("a queue for dispatches")
++        } else {
++            self.queue.clone()
++        };
++        super::mapper::tests::before(&self.device, &queue);
+         unsafe {
+-            self.queue.ExecuteCommandLists(&[Some(l.cast().expect("a list"))]);
++            queue.ExecuteCommandLists(&[Some(l.cast().expect("a list"))]);
+             let fence: ID3D12Fence = self.device.CreateFence(0, D3D12_FENCE_FLAG_NONE).expect("fence");
+-            self.queue.Signal(&fence, 1).expect("signal");
++            queue.Signal(&fence, 1).expect("signal");
+             fence.SetEventOnCompletion(1, Default::default()).expect("wait");
+             self.device.GetDeviceRemovedReason().expect("the device is there");
+         }
+diff --git a/native/crates/suspect-pc/src/render/textures.rs b/native/crates/suspect-pc/src/render/textures.rs
+index 64bd20a..db3d37d 100644
+--- a/native/crates/suspect-pc/src/render/textures.rs
++++ b/native/crates/suspect-pc/src/render/textures.rs
+@@ -6,7 +6,7 @@
+ //! that; until then the views of it show nothing (`views.rs`). Between lists every one of them lies in the layout COMMON: shaders read it and copies take it
+ //! there without a barrier, on any queue (`barriers.rs` moves it out and home within a list).
+ 
+-use std::collections::{HashSet, VecDeque};
++use std::collections::{BTreeMap, HashSet, VecDeque};
+ use std::sync::atomic::{
+     AtomicU8, AtomicU32, AtomicU64,
+     Ordering::{AcqRel, Acquire, Relaxed},
+@@ -95,6 +95,26 @@ pub(crate) struct InPlace {
+     waited: AtomicU8,
+ }
+ 
++/// What goes to the title's memory in rows, by texture, for the log (`SUSPECT_NATIVE_PC_RENDER_ROWS=1`): shape and address, copies, bytes.
++static NOTED: Mutex<BTreeMap<u32, (String, u64, u64)>> = Mutex::new(BTreeMap::new());
++
++pub(super) fn note_rows(t: &Tex, bytes: u64) {
++    static ON: OnceLock<bool> = OnceLock::new();
++    if *ON.get_or_init(|| std::env::var("SUSPECT_NATIVE_PC_RENDER_ROWS").is_ok_and(|v| v.trim() == "1")) {
++        let mut all = NOTED.lock().unwrap_or_else(|e| e.into_inner());
++        let one = all.entry(t.id).or_insert_with(|| (format!("tex{} {:?} at {:#x}", t.id, t.title, t.in_place.as_ref().map_or(0, |p| p.rows.address)), 0, 0));
++        (one.1, one.2) = (one.1 + 1, one.2 + bytes);
++    }
++}
++
++/// Those since the last call, the largest first.
++pub(super) fn noted_rows() -> Vec<String> {
++    let all = std::mem::take(&mut *NOTED.lock().unwrap_or_else(|e| e.into_inner()));
++    let mut all: Vec<_> = all.into_values().collect();
++    all.sort_by_key(|a| std::cmp::Reverse(a.2));
++    all.into_iter().take(16).map(|(what, n, bytes)| format!("{what}: {n} copies, {} KiB each", bytes / n.max(1) >> 10)).collect()
++}
++
+ /// Rows of a texture in the title's memory.
+ #[derive(Clone, Copy, Debug, PartialEq)]
+ pub(crate) struct Rows {
+diff --git a/native/crates/suspect-pc/src/render/transfer.rs b/native/crates/suspect-pc/src/render/transfer.rs
+index c60434c..7e3214b 100644
+--- a/native/crates/suspect-pc/src/render/transfer.rs
++++ b/native/crates/suspect-pc/src/render/transfer.rs
+@@ -30,6 +30,12 @@ struct Chunks {
+     free: Vec<Arc<Mapped>>,
+ }
+ 
++/// `SUSPECT_NATIVE_PC_RENDER_LISTS_NEAR=0`: all lists are read where they are.
++fn lists_go_near() -> bool {
++    static ON: OnceLock<bool> = OnceLock::new();
++    super::super::sides::of("lists").unwrap_or_else(|| *ON.get_or_init(|| std::env::var("SUSPECT_NATIVE_PC_RENDER_LISTS_NEAR").map_or(true, |v| v.trim() != "0")))
++}
++
+ pub(crate) struct Uploads {
+     device: ID3D12Device,
+     chunks: Mutex<Chunks>,
+@@ -351,6 +357,30 @@ impl Recorder {
+         Ok(())
+     }
+ 
++    /// A list a vertex program reads itself, by an address the title sets, in the title's own memory: the card would fetch it over the bus corner by
++    /// corner, and wait each time. It comes near the card first, all at once, and only when the card is at the draw: what the title's processor has
++    /// written by then is what the draw would have read. The copy's address; `None` where it is read in place.
++    pub(super) fn list_near(&mut self, list: &ID3D12GraphicsCommandList7, address: u64) -> Option<u64> {
++        let r = self.shared();
++        if !r.space.is_shown(address) || !lists_go_near() {
++            return None;
++        }
++        // (To the end of the buffer it lies in: how much of that the program reads only the program knows.)
++        let bytes = r.space.left_of_buffer(address).filter(|&b| b <= CHUNK && r.space.run(address, b) == b)?;
++        let (from, from_at) = r.space.place(address)?;
++        let (m, at) = r.uploads.take(bytes, 256).ok()?;
++        self.tracker.emit(list);
++        // SAFETY: bytes inside live buffers, on a list of ours; the copy's place is this list's until the card is through with it.
++        unsafe { list.CopyBufferRegion(&m.resource, at, from, from_at, bytes) };
++        self.worked = true;
++        if listing::on() {
++            self.note(|| format!("list near: {bytes} bytes of {address:#x}"));
++        }
++        // (The draw waits for the copy.)
++        self.tracker.memory();
++        Some(m.va + at)
++    }
++
+     /// Rows of a texture of ours into the title's memory at `address`: the card's copy, once the memory is shown to it.
+     /// (`shown`: whether it is.)
+     fn rows_to(&self, list: &ID3D12GraphicsCommandList7, t: &Tex, part: u32, rows: Rows, shown: Result<bool, String>) -> Result<(), String> {
+@@ -413,6 +443,7 @@ impl Recorder {
+             self.r.textures.wrote(vec![t.clone()]);
+             return;
+         }
++        super::super::textures::note_rows(t, p.rows.bytes);
+         if let Err(why) = self.rows_to(list, t, 0, p.rows, shown) {
+             self.r.why_of(why.split(':').next().unwrap_or(&why), || format!("{why}: {:?} at {:#x}", t.title, p.rows.address));
+         }
+diff --git a/native/crates/suspect-pc/src/render/values.rs b/native/crates/suspect-pc/src/render/values.rs
+index 94406d7..4bb10bb 100644
+--- a/native/crates/suspect-pc/src/render/values.rs
++++ b/native/crates/suspect-pc/src/render/values.rs
+@@ -34,6 +34,13 @@ const MADE_BY_THE_HARDWARE: [u32; 3] = [9, 10, 23];
+ /// The number of the triangle: made by the hardware behind a vertex program, not behind a mesh program.
+ const PRIMITIVE_ID: u32 = 7;
+ 
++impl Value {
++    /// Its components.
++    pub fn numbers(&self) -> u32 {
++        self.columns.count_ones()
++    }
++}
++
+ impl fmt::Display for Value {
+     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+         let columns: String = "xyzw".chars().enumerate().filter(|c| self.columns >> c.0 & 1 != 0).map(|c| c.1).collect();
+diff --git a/native/crates/suspect-pc/src/render/work.rs b/native/crates/suspect-pc/src/render/work.rs
+index 7472c02..867d42f 100644
+--- a/native/crates/suspect-pc/src/render/work.rs
++++ b/native/crates/suspect-pc/src/render/work.rs
+@@ -240,7 +240,7 @@ mod tests {
+         let [from, to] = [(); 2].map(|()| committed(&gpu.device, D3D12_HEAP_TYPE_DEFAULT, bytes, D3D12_RESOURCE_FLAG_NONE));
+         let run = |number, asked| {
+             gpu.run(|list| {
+-                let open = Open { list: list.cast().unwrap(), number, name: 0, marks: Vec::new(), crumbs: Vec::new() };
++                let open = Open { list: list.cast().unwrap(), number, name: 0, marks: Vec::new(), crumbs: Vec::new(), beside: false, rays: false };
+                 work.begins(&open, asked);
+                 // SAFETY: buffers of this size; nobody else uses them.
+                 unsafe { open.list.CopyBufferRegion(&to, 0, &from, 0, bytes) };
+diff --git a/native/docs/PC_RENDER.md b/native/docs/PC_RENDER.md
+index aaab737..ef0bb3b 100644
+--- a/native/docs/PC_RENDER.md
++++ b/native/docs/PC_RENDER.md
+@@ -140,6 +140,8 @@ six frames after the last one went (frames that count, see below). It is card me
+   own` in the log is what never got there.) And so does what is named by an address of
+   which nobody said what lies there, or until when: rows for one copy, results of queries and clocks. The piece of 16 MiB around it is opened as a
+   whole, but only the granules asked for are shown, and it is kept who needs them and which bytes were named.
++  A list among those that a vertex program reads itself, by an address the title sets, is copied to the card by its draw's own list first (`list_near`): the lights of the city
++  at night are 25 such lists with 97,000 lights, and corner by corner over the bus they took 0.55 ms, with the copies 0.17.
+ * **Streamed memory is not.** Windows opens memory for the card by its address, and then reads the first byte of every page and writes it back (`pieces.rs`):
+   what another thread wrote there in between is lost, and the page never goes back to Windows. So only pieces that were opened when they were new are
+   shown. In streamed memory lie the dents of cars: the engine makes a mesh's vertices anew, in memory both processors use, when something hits it. They get
+@@ -705,7 +707,10 @@ While we make pictures between the engine's, the driver takes each present of th
+ reckoning then (`render/lead.rs`), and the driver's low latency mode is off for as long. A tick begins sooner than the card is through with the frame
+ before, by a lead that follows how early the lists were and how much that varies; a frame takes no longer than 1.75 times what lies between two frames; and
+ ticks are kept as far apart as the card works on a frame. At 2560x1440 (RTX 5070, DLAA, 2x) over the city: 74.0 to 45.7 ms from the tick until the card is
+-through, for 38.2 to 36.5 frames of the engine's a second. While Streamline makes the pictures its own sleep is asked. On a card that is not NVIDIA's
++through, for 38.2 to 36.5 frames of the engine's a second. Without generated pictures the
++reckoning is ours too: the driver lets a tick begin so late that this engine's lists, which come over some ten milliseconds, leave the card without work.
++At 2560x1440 (RTX 5080, DLAA), two drives each: no wait 41.2 frames a second and 45.2 ms, the driver's 39.2 and 42.2, ours 40.8 and 40.7. Where the
++screen says when a present goes (`sync_interval`, `pace`) the driver holds the ticks. While Streamline makes the pictures its own sleep is asked. On a card that is not NVIDIA's
+ there is no wait, as before.
+ 
+ What the player wants of the finished picture stands in `laid.rs`, and the same draw does it. `exposure` multiplies the light of the engine's picture, on a
+@@ -874,6 +879,13 @@ may make the same one at once; the first in stays), and each of the engine's sha
+ | `SUSPECT_NATIVE_PC_RENDER_WAIT=0` | a draw whose pipeline is not made yet is left out instead of waiting up to 5 s |
+ | `SUSPECT_NATIVE_PC_RENDER_RAYS=0` | no structures for rays are built: all are empty |
+ | `SUSPECT_NATIVE_PC_RENDER_TIMES=1`, `=2` | the card's clock |
++| `SUSPECT_NATIVE_PC_RENDER_OWN_WAIT=0` | with Reflex on and nothing generated: the driver holds the ticks, not our own reckoning (`lead.rs`) |
++| `SUSPECT_NATIVE_PC_RENDER_HANDED=0` | mesh programs hand on all they have, not only what the pixel program behind them reads |
++| `SUSPECT_NATIVE_PC_RENDER_BUILDS_BESIDE=0` | structures for rays are built on the graphics queue, not beside it |
++| `SUSPECT_NATIVE_PC_RENDER_SIDES=<what>:<frames>` | `what` (`handed`, `pack` and others) takes turns, on and off for so many frames each; the log says the difference (`sides.rs`) |
++| `SUSPECT_NATIVE_PC_RENDER_LISTS_NEAR=0` | a list in the title's own memory that a vertex program reads itself is read over the bus, and not copied to the card before the draw (`transfer.rs`, `list_near`) |
++| `SUSPECT_NATIVE_PC_RENDER_TIMES_FILE=<file>` | with the clock on: every list's times go to a file too, for a look at single frames (`clock.rs`, `Written`) |
++| `SUSPECT_NATIVE_PC_RENDER_PACK_BESIDE=<file>` | with `SUSPECT_NATIVE_PC_RENDER_SIDES=pack:<frames>`: the compute programs of this pack take turns with those of the usual one |
+ | `SUSPECT_NATIVE_PC_RENDER_TIMES_NAMED=<n>` | how many kinds of work it names (36, and 14 kinds of draws) |
+ | `SUSPECT_NATIVE_PC_RENDER_TOP_BUILD=1` | a trial: structures of instances are built as the engine asks (fast to build), not to be traced fast |
+ | `SUSPECT_NATIVE_PC_RENDER_CACHED_CHECK=1` | looks for what the engine wrote into memory it shares with the card and never said it is done with (slow) |
