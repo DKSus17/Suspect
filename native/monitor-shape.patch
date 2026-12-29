@@ -1,0 +1,128 @@
+From 3729a601aaee1814535eef4d82d966bfb4bcfc67 Mon Sep 17 00:00:00 2001
+From: sikrohytv125 <366349106+sikrohytv125@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 10:49:01 +0300
+Subject: [PATCH] F1's auto-detect picks a picture of the monitor's shape
+
+AUTO-DETECT: RUN AGAIN chose 1920x1080, 2560x1440 or 3840x2160 for Series X whatever the monitor was, and wrote it over the player's Resolution: a 3840x1080 monitor got 1920x1080, with half of it black. The first start leaves the size to the monitor's shape already.
+
+On a monitor that is not 16:9 it takes the monitor's own size if the Resolution row has it, else the largest of its shape that fits, with about as many lines as the 16:9 size it stands for. 16:9 monitors and Series S get what they got.
+---
+ .../suspect-pc/src/panels/f1/base/rig.rs      | 72 +++++++++++++++++--
+ 1 file changed, 68 insertions(+), 4 deletions(-)
+
+diff --git a/native/crates/suspect-pc/src/panels/f1/base/rig.rs b/native/crates/suspect-pc/src/panels/f1/base/rig.rs
+index 1c7fca8f58222c91c2ed1f8d1627ee1fa9e9241d..5e262424275fd0da79b1239147ad37a3c230290a 100644
+--- a/native/crates/suspect-pc/src/panels/f1/base/rig.rs
++++ b/native/crates/suspect-pc/src/panels/f1/base/rig.rs
+@@ -390,6 +390,8 @@ pub struct Recommendation {
+     pub reasons: Vec<String>,
+     /// Warnings, and what play-rig would also do that no F1 row holds (not written).
+     pub notes: Vec<String>,
++    /// The main monitor's width and height, if known.
++    pub monitor: Option<(u32, u32)>,
+ }
+ 
+ impl Recommendation {
+@@ -683,6 +685,7 @@ pub fn recommend(hw: &Hardware) -> Recommendation {
+         settings: all,
+         reasons,
+         notes,
++        monitor: hw.monitor.map(|m| (m.width, m.height)),
+     }
+ }
+ 
+@@ -774,7 +777,8 @@ pub const ROWS: [&str; 5] = [CONSOLE_ROW, RESOLUTION_ROW, MODE_ROW, FRAMEGEN_ROW
+ ///
+ /// - console: as picked;
+ /// - output size: Series S 1920x1080 (Darner's Series S picture), Series X 2560x1440, 1920x1080 on a monitor of fewer lines, or
+-///   3840x2160 where Darner picks its 4K picture;
++///   3840x2160 where Darner picks its 4K picture; on Series X and a monitor that is not 16:9
++///   the size of its shape instead ([`of_the_monitors_shape`]);
+ /// - upscaler mode: Darner's DLSS mode (DLAA is native; DLSS off, the cards without DLSS, plays
+ ///   1280x720 of 1920x1080, which is quality); the upscaler itself stays this build's default
+ ///   (DLSS on NVIDIA, else FSR);
+@@ -785,10 +789,10 @@ pub fn base_picks(rec: &Recommendation) -> Vec<(&'static str, &'static str)> {
+     let console = rec.get(CONSOLE).unwrap_or("series-x");
+     let resolution = match (console, rec.get(X_RES)) {
+         ("series-s", _) => "1920x1080",
+-        (_, Some("4k")) => "3840x2160",
++        (_, Some("4k")) => of_the_monitors_shape(rec.monitor, 2400).unwrap_or("3840x2160"),
+         // (A monitor of fewer lines than 1440: no larger picture than it shows.)
+-        (_, Some("1080to1440")) => "1920x1080",
+-        _ => "2560x1440",
++        (_, Some("1080to1440")) => of_the_monitors_shape(rec.monitor, 1200).unwrap_or("1920x1080"),
++        _ => of_the_monitors_shape(rec.monitor, 1600).unwrap_or("2560x1440"),
+     };
+     let mode = match rec.get(DLSS) {
+         Some("balanced") => "balanced",
+@@ -815,6 +819,22 @@ pub fn base_picks(rec: &Recommendation) -> Vec<(&'static str, &'static str)> {
+     ]
+ }
+ 
++/// The output size for a `monitor` that is not 16:9, in the place of a 16:9 one with about as many lines as `lines` at the most: 3840x1080 on a 32:9
++/// monitor of that size, where 1920x1080 would leave half of it black. The monitor's own size where the Resolution row has it and it has no more lines,
++/// else the largest of its shape that fits. `None`: the monitor is 16:9 or not known, or the row has none of its shape.
++fn of_the_monitors_shape(monitor: Option<(u32, u32)>, lines: u32) -> Option<&'static str> {
++    use crate::panels::f1::base::game::settings::SETTINGS;
++    /// The same within 3 % (all of 21:9 is).
++    fn alike((w, h): (u32, u32), (x, y): (u32, u32)) -> bool {
++        let (a, b) = (u64::from(w) * u64::from(y), u64::from(x) * u64::from(h));
++        a.max(b) * 100 <= a.min(b) * 103
++    }
++    let monitor @ (width, height) = monitor.filter(|&(w, h)| w > 0 && h > 0 && !alike((w, h), (16, 9)))?;
++    let sizes = SETTINGS.iter().find(|s| s.key == RESOLUTION_ROW)?.choices.iter().map(|c| (suspect_game::settings::size_of(c.value), c.text));
++    let fits = sizes.filter(|&((w, h), _)| h <= lines && w <= width && h <= height && alike((w, h), monitor));
++    fits.max_by_key(|&((w, h), _)| u64::from(w) * u64::from(h)).map(|(_, text)| text)
++}
++
+ /// How [`to_write`] treats the player's saved rows.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub enum Fill {
+@@ -1171,3 +1191,47 @@ fn monitor() -> Option<Monitor> {
+     let ok = unsafe { EnumDisplaySettingsW(std::ptr::null(), ENUM_CURRENT_SETTINGS, &mut mode) } != 0;
+     (ok && mode.dmPelsHeight > 0).then_some(Monitor { width: mode.dmPelsWidth, height: mode.dmPelsHeight, refresh_hz: mode.dmDisplayFrequency })
+ }
++
++#[cfg(test)]
++mod monitor_tests {
++    use super::*;
++
++    fn resolution(monitor: (u32, u32), budget_mb: u64) -> &'static str {
++        let card = Gpu { vendor_id: 0x10de, name: "NVIDIA GeForce RTX 4090".into(), budget_mb: Some(budget_mb), ..Gpu::default() };
++        let hw = Hardware {
++            gpu: Some(card),
++            ram_mb: 64 * 1024,
++            commit_limit_mb: 96 * 1024,
++            commit_free_mb: 80 * 1024,
++            monitor: Some(Monitor { width: monitor.0, height: monitor.1, refresh_hz: 60 }),
++            ..Hardware::default()
++        };
++        base_picks(&recommend(&hw)).into_iter().find(|(k, _)| *k == RESOLUTION_ROW).unwrap().1
++    }
++
++    #[test]
++    fn a_monitor_that_is_not_16_9_gets_a_picture_of_its_shape() {
++        for (monitor, is) in [
++            ((3840, 1080), "3840x1080"),
++            ((3840, 1200), "3840x1200"),
++            ((5120, 1440), "5120x1440"),
++            ((3440, 1440), "3440x1440"),
++            ((2560, 1080), "2560x1080"),
++            ((3840, 1600), "3840x1600"),
++            ((2560, 1600), "2560x1600"),
++            ((1920, 1200), "1920x1200"),
++            // (One of a size the row does not have.)
++            ((7680, 2160), "5120x1440"),
++        ] {
++            assert_eq!(resolution(monitor, 23_000), is, "{monitor:?}");
++        }
++        assert_eq!((resolution((5120, 2160), 23_000), resolution((5120, 2160), 16_000)), ("5120x2160", "3840x1600"));
++        // 16:9 stays as it was, and so does a monitor nothing is known of.
++        for (monitor, is) in [((1920, 1080), "1920x1080"), ((2560, 1440), "2560x1440"), ((3840, 2160), "3840x2160")] {
++            assert_eq!(resolution(monitor, 23_000), is, "{monitor:?}");
++        }
++        assert_eq!(of_the_monitors_shape(None, 2400), None);
++        // Series S has its own.
++        assert_eq!(resolution((3440, 1440), 7_000), "1920x1080");
++    }
++}
