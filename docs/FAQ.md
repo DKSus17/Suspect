@@ -4,14 +4,15 @@
 
 # Frequently asked questions
 
-**Suspect 3.0.0 for Windows** · [Español](GUIA.md#preguntas-frecuentes) · [Troubleshooting](TROUBLESHOOTING.md)
+**Suspect 3.1.1 for Windows** · [Español](GUIA.md#preguntas-frecuentes) · [Troubleshooting](TROUBLESHOOTING.md)
 
-Suspect 3.0.0 has two engines, Suspect Native and Suspect Classic. Where an answer does not name Suspect Native, it is about Suspect Classic and the launcher: F9, F10, the shaders and the engine's options are Classic's. Suspect Native has its own menu inside the game, on **F1**.
+Launcher 3.1.1 works with Suspect Native 3.1.1 and Suspect Classic 3.1.0. Open **F1** in Native or **F10** in Classic. Unless an answer names Native, it covers Classic and the launcher.
 
 | | |
 | --- | --- |
 | **Install and update** | [Which engine should I choose?](#which-engine-should-i-choose)<br>[Which engine am I running?](#which-engine-am-i-running)<br>[How do I upgrade?](#how-do-i-upgrade)<br>[Does the launcher update itself?](#does-the-launcher-update-itself)<br>[Will I lose my saves when I upgrade?](#will-i-lose-my-saves-when-i-upgrade)<br>[Can I bring my settings from another launcher?](#can-i-bring-my-settings-from-another-launcher)<br>[Can I start from Steam or the desktop?](#can-i-start-from-steam-or-the-desktop)<br>[How do I change the language?](#how-do-i-change-the-language)<br>[Can I play on Linux?](#can-i-play-on-linux)<br>[How do I update the Linux launcher from 1.1.0?](#how-do-i-update-the-linux-launcher-from-110) |
 | **Mods** | [How do I install a mod?](#how-do-i-install-a-mod)<br>[Do I have to move my mods after an update?](#do-i-have-to-move-my-mods-after-an-update)<br>[Where is the Insert menu from 2.x?](#where-is-the-insert-menu-from-2x) |
+| **Native and Classic** | [Why does Native keep running after I exit?](#why-does-native-keep-running-after-i-exit)<br>[Where is the Native settings file?](#where-is-the-native-settings-file)<br>[Can I use frame generation on an RTX 30 card?](#can-i-use-frame-generation-on-an-rtx-30-card)<br>[Should I run a command from a support reply?](#should-i-run-a-command-from-a-support-reply) |
 | **Shaders** | [Why is the first launch taking so long?](#why-is-the-first-launch-taking-so-long)<br>[Why is the game preparing shaders again?](#why-is-the-game-preparing-shaders-again)<br>[Why do I see a missing shader-replace folder or an unknown prepare command?](#why-do-i-see-a-missing-shader-replace-folder-or-an-unknown-prepare-command) |
 | **Troubleshooting** | [Missing add-ons after a save transfer](#why-are-add-ons-missing-after-i-copy-a-save)<br>[Missing rain audio](#what-can-i-try-if-rain-is-silent)<br>[Antivirus warning about suspect-native](#my-antivirus-warns-about-suspect-native-is-it-a-virus)<br>[Distorted picture in DLSS Balanced](#what-if-only-dlss-balanced-distorts-the-picture) |
 | **Launcher and controls** | [Photo Mode PNGs](#where-are-my-photo-mode-pngs)<br>[Jump and sprint are swapped](#why-does-shift-jump-instead-of-sprinting)<br>[MFG Unlocker status](#does-selecting-an-mfg-unlocker-file-mean-it-loaded) |
@@ -84,7 +85,7 @@ Open **Settings** and choose one of the 13: English, Spanish, French, Brazilian 
 
 ### Can I play on Linux?
 
-Only experimentally, with the Linux launcher: nobody has played 3.0.0 on Linux yet. Releases are tested on Windows only and include no Linux executable, so you build the launcher from source. It runs the Windows engine of Suspect Classic through Proton with umu-launcher, and does not start Suspect Native. Follow [Installation → Linux](INSTALLATION.md#linux). To update it, pull the repository and run the install script again, as the [Linux launcher guide](../launcher/linux/README.md#update) shows. If the game does not start, see [Troubleshooting](TROUBLESHOOTING.md#the-game-will-not-start-on-linux). If you start the engine with a Proton command of your own, use the [Proton guide](../launcher/linux/PROTON.md).
+Linux support is experimental. A [community test on an RTX 3060](https://github.com/DKSus17/Suspect/issues/73) used a modified Classic build with Proton and an external frame generator. It does not establish how the stock engine performs. Releases are tested on Windows only and include no Linux executable, so you build the launcher from source. It runs the Windows engine of Suspect Classic through Proton with umu-launcher, and does not start Suspect Native. Follow [Installation → Linux](INSTALLATION.md#linux). To update it, pull the repository and run the install script again, as the [Linux launcher guide](../launcher/linux/README.md#update) shows. If the game does not start, see [Troubleshooting](TROUBLESHOOTING.md#the-game-will-not-start-on-linux). If you start the engine with a Proton command of your own, use the [Proton guide](../launcher/linux/PROTON.md).
 
 ### How do I update the Linux launcher from 1.1.0?
 
@@ -112,7 +113,39 @@ It no longer comes with Suspect, and neither do Spotify Radio, VI Emotes and Ker
 
 Suspect Classic prepares the shaders, and it can take 30 minutes or more. Let it finish while the counter is moving. If it stops, tell us the last step you see and how long it stayed there.
 
-Suspect Native makes the game's programs on your PC, from your own game files. It is long, and it may go on in the second start. In the only series we have measured (Ryzen 5 5600X, RTX 3070), the first start took about 12.5 minutes and the second about 13 more, after we had stopped the background compiling. With nothing left to do, the next ones took 7 to 9 seconds. Your PC may take more or less. After you close the game, Native compiles the pipelines that are left, and the launcher says so while it lasts.
+Suspect Native makes the game's programs on your PC, from your own game files. It is long, and it may go on in the second start. In the only series we have measured (Ryzen 5 5600X, RTX 3070), the first start took about 12.5 minutes and the second about 13 more, after we had stopped the background compiling. With nothing left to do, the next ones took 7 to 9 seconds. Your PC may take more or less.
+
+## Native and Classic
+
+### Why does Native keep running after I exit?
+
+Look for `suspect-native.exe native-later` in the command line column of Task Manager. After a first session or **Play now**, Native may still have graphics pipelines to prepare. The helper waits until the game has been closed for about ten seconds before it starts that work. You can leave the launcher open to see the status. Starting the game again stops the background work and keeps completed pipelines.
+
+If the [same route still stutters](https://github.com/DKSus17/Suspect/issues/55) after the status clears, keep the cache. Note whether a compilation message appears at each hitch, which engine you selected and whether the same spot stutters on a second pass.
+
+### Where is the Native settings file?
+
+Close the game. With the default Windows data folder, press **Win + R** and open `%LOCALAPPDATA%\Suspect\native\home\data\7952987A`. Look for `settings.ini` beside the `saves` folder. Use **F1** in Native to change settings. Since 3.1.0, select **SUSPECT NATIVE** on the home screen to see its settings and **PS5 Pro** profile in the launcher. For **Series S** or **Series X**, choose the preset in F1 first, then set **Picture → Resolution** again. The preset selects a 16:9 size.
+
+### Can I use frame generation on an RTX 30 card?
+
+In Classic, try **F10 → NVIDIA and upscaling → Frame Generation** at **2×** with the generator on **Auto**. Classic uses MVFG on RTX 20 and 30 cards. You can also select AMD FSR. In Native, check **Graphics → DLSS and FSR files → Download** for missing files, then use **F1** for experimental FSR frame generation. Native 3.1.1 does not include XeSS. DLSS upscaling and DLSS frame generation have different hardware requirements.
+
+If [only 2× appears](https://github.com/DKSus17/Suspect/issues/76), report the engine, graphics card, generator, refresh rate and VSync setting. Say whether a higher multiplier is missing or selectable but inactive.
+
+### Why do moving shadows break up in Native?
+
+With [FSR frame generation at 2×](https://github.com/DKSus17/Suspect/issues/109), moving shadows can shimmer even at 1080p. Keep your upscaler and resolution unchanged and turn off only frame generation. Compare the same drive. For missing **lamp** shadows, update Native to [3.1.1](https://github.com/DKSus17/Suspect/releases/tag/v3.1.1) and restart after changing ray-traced local shadows.
+
+### Why does Diagnostics say zero hitches when I felt a freeze?
+
+Launcher 3.1.1 misses [Native’s long frames](https://github.com/DKSus17/Suspect/issues/114). In the Native log, look for `long frame` followed by a frame number and duration in ms. A later summary may repeat the same frame. Share the frame number, duration and what you were doing. Omit file paths and personal details.
+
+### Should I run a command from a support reply?
+
+Do not paste commands that download and run scripts from a comment, even if it quotes your exact hardware or promises to clear a cache. Report the comment on GitHub. For a crash, use **Tools → Diagnostics → Report to share → Create ZIP**. Review the report before sharing it privately. Keep memory dumps out of public issues.
+
+## Shader troubleshooting
 
 ### Why is the game preparing shaders again?
 

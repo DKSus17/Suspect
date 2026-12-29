@@ -8,7 +8,7 @@
 
 ## Descarga
 
-Suspect 3.0.0 es un solo launcher con dos motores: **Suspect Native**, que es una versión modificada de otro proyecto libre (GPL-3.0-or-later, [créditos](../LEEME.md#créditos)), y **Suspect Classic**. Hasta la versión 2.4.0 el proyecto se llamaba VIctory Suspect. Necesitas Windows 10 u 11 de 64 bits y tu propia copia del juego, versión 1.0.2.1. No se incluye ningún archivo del juego. Lo demás depende del motor:
+Suspect 3.1.1 es un solo launcher con dos motores: **Suspect Native**, que es una versión modificada de otro proyecto libre (GPL-3.0-or-later, [créditos](../LEEME.md#créditos)), y **Suspect Classic**. Hasta la versión 2.4.0 el proyecto se llamaba VIctory Suspect. Necesitas Windows 10 u 11 de 64 bits y tu propia copia del juego, versión 1.0.2.1. No se incluye ningún archivo del juego. Lo demás depende del motor:
 
 - **Suspect Classic** — Una NVIDIA GTX 16, RTX 20 o posterior, un procesador con AVX2 y unos 10 GB libres para la caché.
 - **Suspect Native** — Una tarjeta NVIDIA, AMD o Intel con Direct3D 12 de nivel de características 12_0, Shader Model 6.6, resource binding de nivel 3, tiled resources de nivel 2, mesh shaders y enhanced barriers, que necesitan un driver reciente. Resizable BAR no es obligatorio. Solo lo hemos probado en Windows 11.
@@ -171,6 +171,10 @@ Necesita Discord abierto en el PC, con la actividad compartida. Suspect Classic 
 
 ## Preguntas frecuentes
 
+- [¿Por qué sigue funcionando Native al cerrar el juego?](#por-qué-sigue-funcionando-native-al-cerrar-el-juego)
+- [¿Dónde está el archivo de ajustes de Native?](#dónde-está-el-archivo-de-ajustes-de-native)
+- [¿Puedo generar fotogramas con una RTX 30?](#puedo-generar-fotogramas-con-una-rtx-30)
+- [¿Debo ejecutar comandos que me pasan en los comentarios?](#debo-ejecutar-comandos-que-me-pasan-en-los-comentarios)
 - [¿Qué motor estoy usando?](#qué-motor-estoy-usando)
 - [¿Pierdo mis partidas al actualizar?](#pierdo-mis-partidas-al-actualizar)
 - [¿Puedo traer mis ajustes de otro launcher?](#puedo-traer-mis-ajustes-de-otro-launcher)
@@ -250,7 +254,35 @@ Sí, cuando ya hayas jugado una vez desde el launcher. Para el escritorio, usa *
 
 Suspect Classic prepara los shaders, y puede tardar 30 minutos o más. Mientras el contador avance, déjalo terminar. Si se para, dinos el último paso que ves y cuánto tiempo estuvo parado.
 
-Suspect Native crea los programas del juego en tu PC, a partir de tus propios archivos del juego. Es largo y puede seguir en el segundo arranque. En la única serie que hemos medido (Ryzen 5 5600X, RTX 3070), el primero tardó unos 12,5 minutos y el segundo unos 13 más, después de que parásemos la compilación en segundo plano. Sin nada pendiente, los siguientes tardaron de 7 a 9 segundos. En tu PC puede tardar más o menos. Cuando cierras el juego, Native compila los pipelines que faltan, y el launcher lo dice mientras dura.
+Suspect Native crea los programas del juego en tu PC, a partir de tus propios archivos del juego. Es largo y puede seguir en el segundo arranque. En la única serie que hemos medido (Ryzen 5 5600X, RTX 3070), el primero tardó unos 12,5 minutos y el segundo unos 13 más, después de que parásemos la compilación en segundo plano. Sin nada pendiente, los siguientes tardaron de 7 a 9 segundos. En tu PC puede tardar más o menos.
+
+### ¿Por qué sigue funcionando Native al cerrar el juego?
+
+En la columna de línea de comandos del Administrador de tareas puede aparecer `suspect-native.exe native-later`. Después de la primera partida o de pulsar **Jugar ya**, pueden quedar pipelines por preparar. El proceso espera a que el juego lleve unos diez segundos cerrado antes de empezar. Si dejas abierto el launcher, verás el estado. Al volver a jugar se interrumpe el trabajo en segundo plano y se conserva lo ya preparado.
+
+Si [la misma ruta sigue dando tirones](https://github.com/DKSus17/Suspect/issues/55) cuando desaparece el aviso, conserva la caché. Indica qué motor usas, si aparece un mensaje de compilación con cada tirón y si se repite al pasar dos veces por el mismo punto.
+
+### ¿Dónde está el archivo de ajustes de Native?
+
+Cierra el juego. Si usas la carpeta de datos predeterminada de Windows, pulsa **Win + R** y abre `%LOCALAPPDATA%\Suspect\native\home\data\7952987A`. Encontrarás `settings.ini` junto a la carpeta `saves`. Para cambiar los ajustes de Native, usa **F1** dentro del juego. Desde la 3.1.0, elige **SUSPECT NATIVE** en la pantalla principal para ver sus ajustes y el perfil **PS5 Pro** en el launcher. Para **Series S** o **Series X**, elige primero el perfil en F1 y después vuelve a seleccionar la resolución. El perfil aplica un tamaño de 16:9.
+
+### ¿Puedo generar fotogramas con una RTX 30?
+
+En Classic, prueba **F10 → NVIDIA y escalado → Generación de fotogramas** a **2×** con el generador en **Auto**. Classic usa MVFG en las RTX 20 y 30. También puedes elegir AMD FSR. En Native, si faltan archivos, ve a **Gráficos → Archivos de DLSS y FSR → Descargar**. En **F1** puedes elegir la generación experimental de FSR. Native 3.1.1 no incluye XeSS. El escalado DLSS y la generación de fotogramas de NVIDIA tienen requisitos distintos.
+
+Si [solo aparece 2×](https://github.com/DKSus17/Suspect/issues/76), indica el motor, la gráfica, el generador, los Hz de la pantalla y el ajuste de sincronización vertical. Aclara si faltan los multiplicadores superiores o si puedes elegirlos pero no se activan.
+
+### ¿Por qué parpadean las sombras en movimiento en Native?
+
+Con la [generación de fotogramas de FSR a 2×](https://github.com/DKSus17/Suspect/issues/109) puede pasar incluso a 1080p. Mantén el escalado y la resolución, desactiva solo la generación de fotogramas y repite el recorrido. Si faltan las sombras de las **farolas**, actualiza Native a la [3.1.1](https://github.com/DKSus17/Suspect/releases/tag/v3.1.1) y reinicia el juego después de cambiar las sombras locales por trazado de rayos.
+
+### ¿Por qué Diagnóstico marca cero tirones si el juego se ha congelado?
+
+El launcher 3.1.1 pasa por alto los [fotogramas lentos de Native](https://github.com/DKSus17/Suspect/issues/114). Busca `long frame` en el registro de Native. A continuación aparecen el número del fotograma y su duración en milisegundos. El resumen puede repetir el mismo fotograma. Comparte solo el número, la duración y lo que hacías entonces. Omite las rutas y los datos personales.
+
+### ¿Debo ejecutar comandos que me pasan en los comentarios?
+
+No pegues órdenes que descarguen y ejecuten scripts aunque el comentario mencione tu equipo exacto o prometa limpiar la caché. Denuncia el comentario en GitHub. Si se cierra el juego, usa **Herramientas → Diagnóstico → Informe para compartir → Crear ZIP**. Revisa el informe antes de compartirlo en privado. No publiques volcados de memoria.
 
 ### ¿Por qué se preparan los shaders otra vez?
 
