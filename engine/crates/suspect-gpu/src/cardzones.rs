@@ -56,7 +56,7 @@
 //!
 //! The sums (`SUSPECT_CARD_TIMES`, [`times`]): each stretch between two
 //! timestamps is added to its mark's name when the list lands, by queue, and
-//! the frame line is followed by the heaviest forty. Dispatches go under
+//! the frame line is followed by the heaviest [`LISTED`]. Dispatches go under
 //! their program, and with the sums on so do draws, under their pipeline's
 //! programs (not their set of targets, the profiler's coarser zones): a
 //! timestamp wherever the draws change pipeline. Under vkd3d-proton that
@@ -890,17 +890,20 @@ fn between(queue: usize, late: u64) -> Gaps {
     gaps
 }
 
+/// The kinds of work a report names: a cut at forty hid passes of 0.2 ms.
+const LISTED: usize = 500;
+
 /// With `SUSPECT_CARD_TIMES`, behind the frame line: the card's time since
 /// the last report by what ran, over the frames presented since. Per queue the sum of all
 /// stretches a frame and the marks full lists did not take; then the
-/// heaviest forty kinds of both queues with their milliseconds a frame,
+/// heaviest [`LISTED`] kinds of both queues with their milliseconds a frame,
 /// stretches a frame and longest stretch, the time between lists
 /// ([`between`]) among them but not in the queue's sum (all of it, its
 /// parts, what the lists' read-backs took by those measured, and on the
 /// graphics queue the three heaviest kinds of work that the time a list
 /// was the queue's and not begun followed); then the draws
 /// summed over all pipelines by the program of their last stage, the
-/// heaviest thirty.
+/// heaviest [`LISTED`].
 #[cold]
 #[inline(never)]
 pub(crate) fn report() {
@@ -911,7 +914,7 @@ pub(crate) fn report() {
     let mut all: Vec<(f64, f64, f64, String)> = Vec::new();
     let mut queues = [(0.0, 0); 2];
     // The draws again by the program of their last stage: one pixel
-    // program is in many pipelines, each too light for the forty.
+    // program is in many pipelines, each too light for the list.
     let mut last_stage: std::collections::HashMap<String, f64> = Default::default();
     // Per queue, by the waits put on it: how its submissions stood.
     let mut stood: Vec<String> = Vec::new();
@@ -980,15 +983,15 @@ pub(crate) fn report() {
     }
     all.sort_by(|a, b| b.0.total_cmp(&a.0));
     let heaviest: Vec<String> =
-        all.iter().take(40).map(|(ms, n, longest, name)| format!("{name} {ms:.3} ({n:.1}, {longest:.3})")).collect();
+        all.iter().take(LISTED).map(|(ms, n, longest, name)| format!("{name} {ms:.3} ({n:.1}, {longest:.3})")).collect();
     let mut last_stage: Vec<(String, f64)> = last_stage.into_iter().collect();
     last_stage.sort_by(|a, b| b.1.total_cmp(&a.1));
-    let draws: Vec<String> = last_stage.iter().take(30).map(|(name, ms)| format!("{name} {ms:.3}")).collect();
+    let draws: Vec<String> = last_stage.iter().take(LISTED).map(|(name, ms)| format!("{name} {ms:.3}")).collect();
     tracing::info!(
         "the card's time by what ran (SUSPECT_CARD_TIMES), per frame over {frames:.0} frames: graphics queue {:.2} ms in {} kinds, compute \
          queue {:.2} ms in {} kinds, {:.1} marks not taken (list full); the heaviest as ms a frame (stretches a \
          frame, the longest stretch in ms): {}; the draws of all pipelines by their last stage's program (the pixel \
-         program where there is one), the heaviest thirty of {} as ms a frame: {}",
+         program where there is one), the heaviest of {} as ms a frame: {}",
         queues[0].0,
         queues[0].1,
         queues[1].0,

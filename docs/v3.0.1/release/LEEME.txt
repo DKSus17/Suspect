@@ -7,8 +7,8 @@ Aquí no viene ningún archivo del juego.
 
 v3.0.1 · Tus contenidos adicionales en Suspect Native, y tus partidas en cualquiera de los dos motores
 
-- Ultimate Edition y Vice City Pack ya llegan al juego con SUSPECT NATIVE. En la 3.0.0 el launcher solo se los indicaba a
-  SUSPECT CLASSIC. El que tenga su propio paquete en la carpeta del juego se activa solo.
+- SUSPECT NATIVE ya reconoce tus contenidos adicionales. En la 3.0.0 solo los reconocía
+  SUSPECT CLASSIC. Cada paquete instalado en la carpeta del juego se activa automáticamente.
 - Ajustes > Contenido adicional tiene un interruptor para cada uno con SUSPECT NATIVE en uso. Activa uno solo si lo
   tienes: aquí nada puede comprobar una licencia.
 - Biblioteca > Partidas trae tus partidas de Classic a Native y de Native a Classic. Antes se guarda una copia de las que
@@ -453,8 +453,9 @@ LICENCIA Y CRÉDITOS
 -------------------
 Suspect es software libre, con licencia GPL-3.0 o posterior. Parte de otros proyectos libres, que están nombrados
 en NOTICE.md (Suspect Classic) y en LAUNCHER-NOTICE.md (el launcher y Suspect Native). Los créditos completos y las
-licencias de terceros están en el ZIP de licencias. El código fuente va en su propio ZIP. No tiene relación con Rockstar
-Games, Take-Two, Microsoft, NVIDIA, AMD ni Intel.
+licencias de terceros están en el ZIP de licencias. El código fuente va en su propio ZIP.
+Este proyecto no tiene vínculos con los desarrolladores o editores del juego,
+Microsoft, NVIDIA, AMD ni Intel.
 
 Suspect Native 3.0.1 es una versión modificada de Darner Native v2026.12.25.01, de TrustNo1 y sus colaboradores, con
 licencia GPL-3.0 o posterior. Hemos cambiado los nombres y los textos que muestra, el aspecto de sus ventanas y menús, su

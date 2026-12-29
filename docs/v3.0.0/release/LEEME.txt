@@ -439,8 +439,9 @@ LICENCIA Y CRÉDITOS
 -------------------
 Suspect es software libre, con licencia GPL-3.0 o posterior. Parte de otros proyectos libres, que están nombrados
 en NOTICE.md (Suspect Classic) y en LAUNCHER-NOTICE.md (el launcher y Suspect Native). Los créditos completos y las
-licencias de terceros están en el ZIP de licencias. El código fuente va en su propio ZIP. No tiene relación con Rockstar
-Games, Take-Two, Microsoft, NVIDIA, AMD ni Intel.
+licencias de terceros están en el ZIP de licencias. El código fuente va en su propio ZIP.
+Este proyecto no tiene vínculos con los desarrolladores o editores del juego,
+Microsoft, NVIDIA, AMD ni Intel.
 
 Suspect Native 3.0.0 es una versión modificada de Darner Native v2026.12.25.01, de TrustNo1 y sus colaboradores, con
 licencia GPL-3.0 o posterior. Hemos cambiado los nombres y los textos que muestra, el aspecto de sus ventanas y menús, su

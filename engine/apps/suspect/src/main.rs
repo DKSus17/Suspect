@@ -45,6 +45,7 @@ mod script_rate;
 mod settings_schema;
 mod shader;
 mod shader_cert;
+mod bench_module;
 mod bench_route;
 mod spawn_spot;
 mod subrender;

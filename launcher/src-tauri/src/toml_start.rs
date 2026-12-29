@@ -59,7 +59,7 @@ fn word(doc: &UnifiedDoc, id: &str) -> String {
     settings::find(id).map(|d| d.read(doc)).unwrap_or_default()
 }
 
-fn set(doc: &mut UnifiedDoc, id: &str, text: &str) {
+pub(crate) fn set(doc: &mut UnifiedDoc, id: &str, text: &str) {
     if let Some(def) = settings::find(id) {
         if let Some(v) = def.value(text) {
             doc.set(def.section(), def.key(), v);
@@ -183,7 +183,7 @@ pub fn plan(home: &Home, cfg: &Config, pc: &Pc, extra: &Extra, version: Installe
 }
 
 /// `run <title> --execute --console X --config F --progress-file F [--stream-budget MB] [--card-budget MB] --`.
-fn arguments(title: &Path, console: &str, config: &Path, progress: &Path, doc: &UnifiedDoc) -> Vec<String> {
+pub(crate) fn arguments(title: &Path, console: &str, config: &Path, progress: &Path, doc: &UnifiedDoc) -> Vec<String> {
     let text = |p: &Path| p.display().to_string();
     let mut args = vec!["run".into(), text(title), "--execute".into(), "--console".into(), console.into(), "--config".into(), text(config), "--progress-file".into(), text(progress)];
     for (flag, id) in [("--stream-budget", "graphics.stream_budget"), ("--card-budget", "graphics.card_budget")] {
@@ -197,7 +197,7 @@ fn arguments(title: &Path, console: &str, config: &Path, progress: &Path, doc: &
 }
 
 /// The variables the settings ask for. `inherited`: this program's own environment.
-fn environment(home: &Home, cache: &Path, doc: &UnifiedDoc, pc: &Pc, effective: &EffectivePipeline, unlocker: bool, inherited: &dyn Fn(&str) -> Option<String>) -> BTreeMap<String, String> {
+pub(crate) fn environment(home: &Home, cache: &Path, doc: &UnifiedDoc, pc: &Pc, effective: &EffectivePipeline, unlocker: bool, inherited: &dyn Fn(&str) -> Option<String>) -> BTreeMap<String, String> {
     let mut env = BTreeMap::from([("SUSPECT_CACHE_DIR".to_string(), cache.display().to_string()), ("SUSPECT_DATA_DIR".to_string(), home.data().display().to_string())]);
     // Large memory pages, except where memory is short: they cannot be given back in small pieces. Windows
     // refuses them quietly to a player without the right.
@@ -505,6 +505,32 @@ fn said(b: &Build, pace: &mut Pace) -> Progress {
         p.percent = Some(100.0 * done as f64 / total as f64);
     }
     p
+}
+
+/// Stays with a benchmark's start (`virage_run.rs`) until its game is closed: its exit code, `None` when Cancel ended it
+/// with its window there. Unlike in [`wait`], Cancel ends the game too.
+pub(crate) fn follow(mut child: Child, start: &Start, say: &dyn Fn(Progress)) -> Result<Option<u32>, String> {
+    let (mut last, mut pace) = (Build::default(), Pace::default());
+    let ready = |b: &Build| b.phase == "window_ready";
+    loop {
+        if let Some(now) = build(&start.progress).filter(|b| *b != last && !ready(&last)) {
+            last = now;
+            let said = if ready(&last) { Progress { state: "running", ..Progress::default() } } else { said(&last, &mut pace) };
+            say(Progress { engine: crate::native::CLASSIC, ..said });
+        }
+        if crate::engine::cancelled() {
+            // The engine starts itself again when it changes the driver's profile: that one goes too.
+            crate::native::end_tree(child.id());
+            let _ = child.kill();
+            let _ = child.wait();
+            settings::end_engine(last.pid, &start.root);
+            return if ready(&last) { Ok(None) } else { Err("cancelled".into()) };
+        }
+        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+            return Ok(Some(status.code().unwrap_or(-1) as u32));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(300));
+    }
 }
 
 /// How a run ended, and whether the game's window ever came.

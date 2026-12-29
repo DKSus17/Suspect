@@ -178,7 +178,11 @@ const RAMP_CARD: u64 = 6656 << 20;
 const OVER_BUDGET_IDLE_MS: u64 = 1_000;
 
 pub(crate) fn block_for(dedicated: u64) -> u64 {
-    block_for_with(dedicated, crate::cardmem::mid_tier())
+    static ON: OnceLock<bool> = OnceLock::new();
+    let block = block_for_with(dedicated, crate::cardmem::mid_tier());
+    let halved = block == SMALL_CARD_BLOCK
+        && crate::perf_flags::env_bool_default_off(&ON, "SUSPECT_TEXTURE_SMALL_HEAPS", "placed textures in heaps of 16 MiB where they would be of 32");
+    if halved { TINY_CARD_BLOCK } else { block }
 }
 
 fn block_for_with(dedicated: u64, mid: bool) -> u64 {
@@ -1329,6 +1333,13 @@ mod compaction_tests {
         for state in [LookState::Unknown, LookState::UnderTarget, LookState::PastTarget, LookState::PastBudget] {
             assert_eq!(idle_release_ms(state, true), u64::MAX, "{state:?}");
         }
+    }
+
+    #[test]
+    fn the_switch_halves_the_heaps_of_an_8_gib_card_alone() {
+        let block = |dedicated, on| crate::perf_flags::with_forced("SUSPECT_TEXTURE_SMALL_HEAPS", on, || block_for(dedicated));
+        assert_eq!((block(8018 << 20, false), block(8018 << 20, true)), (SMALL_CARD_BLOCK, TINY_CARD_BLOCK));
+        assert_eq!((block(6 << 30, true), block(32 << 30, true)), (TINY_CARD_BLOCK, BLOCK));
     }
 
     #[test]

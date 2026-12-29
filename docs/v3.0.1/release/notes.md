@@ -4,7 +4,7 @@ A small update of the launcher and of Suspect Native. **Suspect Classic does not
 
 ### What was wrong
 
-With Suspect Native, the game never got Ultimate Edition or Vice City Pack as yours. Nobody had taken them out: the launcher looked for them and said in **Settings** that the game was told, but it only told Suspect Classic. Your saved games went only one way, an Xbox controller shook without a pause in cars, and Discord did not show the game.
+Previously, the launcher showed your installed add-ons in **Settings** but only sent that information to Suspect Classic. Suspect Native now recognizes them too. Your saved games went only one way, an Xbox controller shook without a pause in cars, and Discord did not show the game.
 
 ### What changes
 

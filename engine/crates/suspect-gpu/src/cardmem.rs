@@ -1535,7 +1535,11 @@ pub(crate) fn may_share_by_need() -> bool {
 pub(crate) fn share_pool_of(own: u64, figures: Option<Figures>, non_alias_local: u64, replaced: u64) -> Option<&'static str> {
     share_pool_why().or_else(|| {
         let native_auto = !crate::host::on_wine() && share_asked().is_none();
-        let need = shares_by_need(native_auto, figures?.budget, own, non_alias_local, replaced, crate::rrraw::armed())?;
+        let budget = figures?.budget;
+        let armed = crate::rrraw::armed();
+        // Beer RR refuses shared textures, so with it the pool shares by size only where all it needs can be kept out.
+        let beside_raw = armed && shares_beside_raw() && budget < SHARE_BESIDE_RAW_UNDER && crate::rrraw::own::all_fits(budget);
+        let need = shares_by_need(native_auto, budget, own, non_alias_local, replaced, armed && !beside_raw)?;
         let why = need.why();
         // Member size is stable across placements. A pressure sample can
         // include transient caches and own backing from the previous layout.
@@ -1657,6 +1661,17 @@ const SHARE_OVER: u64 = 20;
 /// ([`shares_by_need`]): 16 GB cards have budgets under this line; 20/24/32 GB
 /// cards are at or above it.
 const SHARE_BY_NEED_UNDER: u64 = 16 << 30;
+
+/// The budget under which the pool shares by its size beside Beer RR too: cards of 12 GB. After LMB 0.9.1 (GPL-3.0),
+/// `RR_SHARE_BY_SIZE_UNDER`.
+const SHARE_BESIDE_RAW_UNDER: u64 = 14 << 30;
+
+/// `SUSPECT_RR_RAW_SHARE_BY_SIZE=1` lets it. Off: nobody has seen it run on a card of 12 GB yet.
+fn shares_beside_raw() -> bool {
+    static ON: std::sync::LazyLock<bool> =
+        std::sync::LazyLock::new(|| std::env::var("SUSPECT_RR_RAW_SHARE_BY_SIZE").is_ok_and(|v| v.trim() == "1"));
+    *ON
+}
 
 fn share_under(wine: bool) -> u64 {
     if wine { SHARE_UNDER_WINE } else { SHARE_UNDER }

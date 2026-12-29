@@ -25,6 +25,9 @@
 //! Note: D3D12 requires `SetResidencyPriority` to be called on committed
 //! resources or on the owning `ID3D12Heap` (never on placed resources).
 //!
+//! With `SUSPECT_BUFFER_HEAP_PRIORITY=1` the card's heaps of buffers are ranked
+//! on every card too ([`buffer_heap`]).
+//!
 //! The alias pool's heap ([`pool_heap`]), which most render targets lie in, and
 //! one that takes the place of one still there ([`heap_in_place_of`]) are ranked
 //! on every card, unless SUSPECT_RESIDENCY_PRIORITY=0 says otherwise.
@@ -266,6 +269,24 @@ pub(crate) fn pool_heap(device: &ID3D12Device, heap: &ID3D12Heap) {
         back_in_use(device, heap);
     } else {
         set_heap(device, heap, Priority::Critical);
+    }
+}
+
+/// Ranks `heap`, one in the card's memory that buffers are cut from: the title's
+/// graphics heap, small copies of memory the GPU owns, ray tracing's structures,
+/// streamed geometry. Windows ranks high by itself what is made as a target, a
+/// depth buffer or for unordered access (Microsoft's "Residency" page, "Default
+/// priority algorithm"); a heap of buffers says nothing of what is placed in it,
+/// so it has the rank of a cold texture and leaves a full card as early, though
+/// culling, structure builds and draws read it all through a frame. High on every
+/// card with `SUSPECT_BUFFER_HEAP_PRIORITY=1`, else `before` where [`enabled`]
+/// says so. (Suspect Native ranks these heaps so.)
+pub(crate) fn buffer_heap(device: &ID3D12Device, heap: &ID3D12Heap, before: Option<Priority>) {
+    static ON: OnceLock<bool> = OnceLock::new();
+    if crate::perf_flags::env_bool_default_off(&ON, "SUSPECT_BUFFER_HEAP_PRIORITY", "the card's heaps of buffers ranked high on every card") {
+        back_in_use(device, heap);
+    } else if let Some(before) = before {
+        set_heap(device, heap, before);
     }
 }
 
@@ -1010,6 +1031,31 @@ mod tests {
             concat!(module_path!(), "::a_12_gib_card_ranks_both_whatever_the_pools_switch_says"),
             "12288", [None, Some("0")], [true, true],
         );
+    }
+
+    /// On a card of 8 GiB, whether a heap of buffers that had no rank is given one.
+    fn buffers_ranked(name: &str, env: [Option<&str>; 2], expected: bool) {
+        let env = [("SUSPECT_RESIDENCY_PRIORITY", env[0]), ("SUSPECT_BUFFER_HEAP_PRIORITY", env[1])];
+        crate::cardmem::isolated_gpu_test_env(name, Some("8192"), &env, || {
+            let device = &crate::host::host().expect("D3D12 host").device;
+            let own = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
+            let desc = D3D12_HEAP_DESC { SizeInBytes: 65536, Properties: own, Alignment: 0, Flags: D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS };
+            let heap = super::plain_heap(device, &desc).expect("CreateHeap");
+            let start = counts();
+            super::buffer_heap(device, &heap, None);
+            let end = counts();
+            assert_eq!((end[0] - start[0], end[3] - start[3]), (u64::from(expected), 0));
+        });
+    }
+
+    #[test]
+    fn heaps_of_buffers_keep_windows_rank_unless_asked() {
+        buffers_ranked(concat!(module_path!(), "::heaps_of_buffers_keep_windows_rank_unless_asked"), [None, None], false);
+    }
+
+    #[test]
+    fn heaps_of_buffers_are_ranked_high_on_an_8_gib_card_when_asked() {
+        buffers_ranked(concat!(module_path!(), "::heaps_of_buffers_are_ranked_high_on_an_8_gib_card_when_asked"), [None, Some("1")], true);
     }
 
     #[test]

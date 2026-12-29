@@ -34,5 +34,5 @@ VIctory Bogdy solo para tarjetas NVIDIA, con launcher propio. Primera versión p
 `LEEME.txt`. No necesitas descargar nada más de esta página.
 
 Licencia GPL-3.0 o posterior. El código fuente está en este repositorio. Basado en VIctory Bogdy V2.5.0, con
-correcciones de VODKA y de otros proyectos libres: todos los créditos están en `NOTICE.md`. No tiene relación con Rockstar
-Games, Take-Two, Microsoft ni NVIDIA.
+correcciones de VODKA y de otros proyectos libres: todos los créditos están en `NOTICE.md`.
+Este proyecto no tiene vínculos con los desarrolladores o editores del juego, Microsoft ni NVIDIA.

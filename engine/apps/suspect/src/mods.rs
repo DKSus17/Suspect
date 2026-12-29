@@ -78,6 +78,17 @@ fn load_library(path: &Path) -> Result<(), u32> {
     load_library_wide(&wide).map(|_| ())
 }
 
+/// Windows' own library of that name, whatever lies beside the program.
+#[cfg(windows)]
+fn load_from_system(name: &str) {
+    use windows_sys::Win32::System::LibraryLoader::{LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
+    let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+    // SAFETY: a NUL-terminated name; System32 is the only directory searched.
+    if unsafe { LoadLibraryExW(wide.as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32) }.is_null() {
+        tracing::warn!(name, "Windows' own library did not load");
+    }
+}
+
 #[cfg(not(windows))]
 fn load_library(_path: &Path) -> Result<(), u32> {
     Err(0)
@@ -124,7 +135,7 @@ pub(crate) fn load_xinput() -> anyhow::Result<()> {
         return Ok(());
     }
     let bytes = std::fs::read(&proxy)?;
-    let skip_proxy = configured_plugin_host().is_some_and(|host| {
+    let skip_proxy = crate::bench_module::asked().is_some() || configured_plugin_host().is_some_and(|host| {
         let stem = Path::new(&host).file_stem().and_then(|s| s.to_str()).unwrap_or(&host);
         let log = format!("{stem}Loader.log");
         is_plugin_host_xinput_proxy(&bytes, &host, &log)
@@ -170,15 +181,19 @@ fn mfg_asked_with(has_external: bool, mode: suspect_hle::mfg::Mode) -> bool {
     mode == Mode::On || (mode == Mode::Auto && has_external)
 }
 
-fn auto_external_mfg_allowed(backend: Option<&str>, generator: Option<&str>, multiplier: Option<&str>, runtime_found: bool) -> bool {
+/// Why Auto does not load the player's DLL: the key of what the menu says of it.
+fn auto_leaves_external_out(backend: Option<&str>, generator: Option<&str>, multiplier: Option<&str>, runtime_found: bool) -> Option<&'static str> {
     fn names(value: Option<&str>, tokens: &[&str]) -> bool {
         value.is_some_and(|value| tokens.iter().any(|token| value.trim().eq_ignore_ascii_case(token)))
     }
 
-    runtime_found
-        && !names(backend, &["ngx", "dlss_ngx", "native", "mvfg", "fsr", "xess", "off", "0", "false", "no"])
-        && !names(generator, &["fsr", "xess", "mvfg"])
-        && !names(multiplier, &["off", "0", "1x"])
+    if names(multiplier, &["off", "0", "1x"]) {
+        Some("running.why.mfg_left_out_off")
+    } else if names(backend, &["ngx", "dlss_ngx", "native", "mvfg", "fsr", "xess", "off", "0", "false", "no"]) || names(generator, &["fsr", "xess", "mvfg"]) {
+        Some("running.why.mfg_left_out_generator")
+    } else {
+        (!runtime_found).then_some("running.why.mfg_left_out_streamline")
+    }
 }
 
 fn unlocker_yields_to_framewarp(framewarp: bool, explicit_dll: bool) -> bool {
@@ -355,6 +370,9 @@ fn load_mfg() -> bool {
         tracing::warn!(
             "MFG Unlocker DLL not loaded because Reflex 2 Frame Warp requires the native host-paced presenter"
         );
+        if has_proxy {
+            suspect_hle::mfg::leave_out("running.why.mfg_left_out_warp");
+        }
         return selected_adjacent || (mode == suspect_hle::mfg::Mode::Auto && adjacent.is_some());
     }
     if let Some(arch) = builtin_mfg_arch(has_proxy, explicit_dll, suspect_hle::mfg::arch) {
@@ -368,13 +386,15 @@ fn load_mfg() -> bool {
     let backend_named = backend.as_deref().is_some_and(|v| !v.trim().is_empty());
     let streamline = suspect_hle::slfg::find_runtime();
     if mode == suspect_hle::mfg::Mode::Auto && !explicit_dll
-        && !auto_external_mfg_allowed(
+        && let Some(why) = auto_leaves_external_out(
             backend.as_deref(),
             std::env::var("SUSPECT_FRAME_GENERATOR").ok().as_deref(),
             std::env::var("SUSPECT_FRAME_GENERATION").ok().as_deref(),
             streamline.is_ok(),
         )
     {
+        tracing::info!(why, "MFG Unlocker DLL not loaded in this start");
+        suspect_hle::mfg::leave_out(why);
         return adjacent.is_some();
     }
     let choice = fg_choice(true, backend_named, streamline.is_ok(), has_proxy);
@@ -427,6 +447,7 @@ fn load_mfg() -> bool {
         }
         Err(code) => {
             tracing::warn!(path = %dll.display(), error = code, "MFG Unlocker failed to load");
+            suspect_hle::mfg::leave_out("running.why.mfg_left_out_refused");
             eprintln!("MFG Unlocker did not load (Windows error {code}): running without it.");
         }
     }
@@ -750,6 +771,9 @@ const LOCK_READER: &str = "spotifyradio";
 /// The installed mod that will not start on a replaced critical section, in the folders mods are loaded from or in
 /// `plugins` beside the program, where VISE has its own.
 pub(crate) fn lock_reader() -> Option<String> {
+    if crate::bench_module::asked().is_some() {
+        return None;
+    }
     let folder = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
     let exe = std::env::current_exe().ok();
     let bin_dir = exe.as_deref().and_then(Path::parent);
@@ -768,6 +792,15 @@ fn find_lock_reader<'a>(mut files: impl Iterator<Item = &'a PathBuf>) -> Option<
 /// Load early proxies and mods under the host alias. Return title patching mods
 /// for the post-map phase, then restore the real host name.
 pub(crate) fn load_early(host: crate::host_name::Guard) -> DeferredMods {
+    if crate::bench_module::asked().is_some() {
+        // The benchmark's module is the only one of this run. Windows' own `winmm.dll` is loaded before anybody
+        // asks for one by name and gets the proxy beside the program.
+        #[cfg(windows)]
+        load_from_system("winmm.dll");
+        suspect_hle::achievements::set_external_mod_detected(None);
+        drop(host);
+        return DeferredMods::default();
+    }
     let skip_adjacent_winmm = load_mfg();
     load_winmm(host.shown_as(), skip_adjacent_winmm);
     let plan = plan_installed_mods();
@@ -1292,18 +1325,18 @@ mod fg_choice_tests {
         assert!(!mfg_asked_with(false, Mode::Auto));
         assert!(mfg_asked_with(false, Mode::On));
         assert!(builtin_mfg_arch(true, false, || panic!("DXGI must wait for the proxy")).is_none());
-        assert!(auto_external_mfg_allowed(None, None, None, true));
-        assert!(auto_external_mfg_allowed(Some("streamline"), Some("dlss"), Some("2x"), true));
+        assert_eq!(auto_leaves_external_out(None, None, None, true), None);
+        assert_eq!(auto_leaves_external_out(Some("streamline"), Some("dlss"), Some("2x"), true), None);
         for backend in ["ngx", "dlss_ngx", " NATIVE ", "mvfg", "fsr", "xess", "off", "0", "false", "no"] {
-            assert!(!auto_external_mfg_allowed(Some(backend), None, None, true), "{backend}");
+            assert!(auto_leaves_external_out(Some(backend), None, None, true).is_some(), "{backend}");
         }
         for generator in ["fsr", "xess", "mvfg"] {
-            assert!(!auto_external_mfg_allowed(None, Some(generator), Some("2x"), true), "{generator}");
+            assert!(auto_leaves_external_out(None, Some(generator), Some("2x"), true).is_some(), "{generator}");
         }
         for multiplier in ["off", "0", "1x"] {
-            assert!(!auto_external_mfg_allowed(None, None, Some(multiplier), true), "{multiplier}");
+            assert!(auto_leaves_external_out(None, None, Some(multiplier), true).is_some(), "{multiplier}");
         }
-        assert!(!auto_external_mfg_allowed(None, None, None, false));
+        assert!(auto_leaves_external_out(None, None, None, false).is_some());
         // An explicit path opts in even when discovery finds no file.
         let explicit_dll = true;
         assert!(mfg_asked_with(explicit_dll, Mode::Auto));

@@ -48,6 +48,8 @@ const value = (v) => (has(`v_${v}`) ? say(`v_${v}`) : v);
 
 function errorText(e) {
   const text = String(e?.message ?? e);
+  const virage = /^virage:(\w+)(?::([\s\S]*))?$/.exec(text);
+  if (virage && has(`e_virage_${virage[1]}`)) return say(`e_virage_${virage[1]}`, virage[2] ?? '');
   const native = nativeFailure(text);
   if (native) return [native.text, native.detail].filter(Boolean).join(' ');
   const at = text.indexOf(':');
@@ -174,8 +176,6 @@ const cfg = () => S.boot.config;
 /** The two engines of 3.0.0. Their names are their own in every language. */
 const ENGINES = { native: 'SUSPECT NATIVE', classic: 'SUSPECT CLASSIC' };
 const ENGINE_SHORT = { native: 'Native', classic: 'Classic' };
-/** The game's name is its owner's, and is said as it is in every language. */
-const GAME = 'Grand Theft Auto VI';
 /** Both as the program has them; null from a program that has one alone, and the window is then as it was. */
 async function readEngines() {
   try {
@@ -454,6 +454,10 @@ async function doPlay(safe, quick = false, clean = false) {
   if (!quick) S.quick = null;
   // NVIDIA's profile is for Classic's program.
   if (!nativeOn()) await offerProfile();
+  // What the player just took back from Suspect Boost is kept before the program reads it.
+  await BOOST.queue;
+  // (A second click meanwhile.)
+  if (working()) return;
   S.nativeFail = S.compiling = null;
   Object.assign(prep, { after: '', ended: null });
   S.engine = { state: 'preparing', stage: '' };
@@ -499,7 +503,10 @@ function playButton() {
     const left = e.eta_s != null && e.parts > 1 && !said ? say('eta_step', eta(e.eta_s)) : eta(e.eta_s);
     // What the engine measured, and only that: its step of how many, its pace and the time it gives.
     const measured = [e.parts > 0 && !said && say('step_of', num(e.part), num(e.parts)), e.rate != null && say('rate_per_s', num(e.rate, e.rate < 10 ? 1 : 0)), left].filter(Boolean).join(' \u00b7 ');
-    return [h('button', { class: 'play is-busy', disabled: true }, h('i', { class: 'fill', style: `width:${pct}%` }), h('span', null, say('preparing'))),
+    // Why a start from a shortcut waits, and that Native writes a program of its own now, which an antivirus program may ask about.
+    const why = [S.quick === 'prepare_first' && say('quick_prepare'), e.message === 'native_new' && say('play_build_native')].filter(Boolean).join(' ');
+    return [why && h('p', { class: 'vs-quick', role: 'status' }, why),
+      h('button', { class: 'play is-busy', disabled: true }, h('i', { class: 'fill', style: `width:${pct}%` }), h('span', null, say('preparing'))),
       h('div', { class: 'progress', role: 'group', 'aria-label': say('preparing') },
         h('div', { class: 'spread num' }, h('span', { class: 'note' }, `${say(e.step ? 'step_first' : stage)}${e.total || e.done ? (e.step ? '\u00a0\u00b7 ' : ': ') : ''}`, e.total ? h('span', { class: 'p-count' }, `${num(e.done)} / ${num(e.total)}`) : e.done ? num(e.done) : ''), h('span', { class: 'p-pct' }, open ? '' : percent(Math.round(pct)))),
         h('div', { class: `meter${open ? ' is-open' : ''}`, role: 'progressbar', 'aria-label': say('preparing'), 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': open ? null : Math.round(pct) }, h('i', { style: `width:${pct}%` })),
@@ -507,6 +514,7 @@ function playButton() {
           h('div', { class: 'row-flex p-keys' },
             // SUSPECT NATIVE can open the game before all its pipelines are made, and makes the rest once it is closed.
             e.stage === 'native_pipelines' && btn(say('play_now'), () => attempt('native_play_now'), '', { title: say('play_now_t') }),
+            e.stage === 'boost' && btn(say('play_now'), () => attempt('boost_play_now')),
             btn(say('cancel'), () => attempt('cancel_prepare'), 'quiet'))), prepareLine() || '')];
   }
   if (working()) return [h('button', { class: 'play', disabled: true }, h('span', null, say('playing')))];
@@ -538,7 +546,8 @@ const startFailed = () => nativeOn() && !!S.nativeFail && !working() && S.boot.g
 function tellPrep() {
   const at = $('play-slot'), next = h('div', null, playButton());
   const parts = ['.play .fill', '.note', '.p-pct', '.meter', '.measure'], keys = (el) => [...el.querySelectorAll('.btn')].map((b) => b.textContent).join('|');
-  if (keys(at) !== keys(next) || parts.some((s) => !at.querySelector(s) || !next.querySelector(s))) return at.replaceChildren(...next.childNodes);
+  const why = (el) => el.querySelector('.vs-quick')?.textContent;
+  if (keys(at) !== keys(next) || why(at) !== why(next) || parts.some((s) => !at.querySelector(s) || !next.querySelector(s))) return at.replaceChildren(...next.childNodes);
   for (const s of ['.note', '.p-pct', '.measure']) at.querySelector(s).replaceChildren(...next.querySelector(s).childNodes);
   const bar = at.querySelector('.meter'), now = next.querySelector('.meter'), n = now.getAttribute('aria-valuenow');
   bar.className = now.className;
@@ -549,7 +558,7 @@ function tellPrep() {
 
 function playText() {
   const b = S.boot;
-  if (S.engine.state === 'preparing') return say(prep.after && toml() ? 'prepare_running' : toml() || nativeOn() ? 'play_build' : 'play_first');
+  if (S.engine.state === 'preparing') return say(prep.after && toml() ? 'prepare_running' : S.engine.message === 'native_new' ? 'play_build_native' : toml() || nativeOn() ? 'play_build' : 'play_first');
   if (working()) return say('play_running');
   if (S.down) return say('downloading', S.down.what);
   if (nativeOn()) return S.engines.native.old ? say('eng_fail_old_engine') : !b.game_ok ? say('play_no_game') : engineBar('native') ? whyText(engineBar('native')) : S.nativeFail ? say('play_failed') : say('play_ready');
@@ -1272,10 +1281,184 @@ function benchPanel({ plan, next, results }) {
     }, 'quiet danger')));
 }
 
+// ---- VIrage ----
+
+/** What is chosen for the next run; the engine here is not the one Play takes. */
+const virageForm = () => (S.vgForm ??= { engine: nativeOn() || (S.engines && engineBar('classic')) ? 'native' : 'classic', console: 'series-s', kind: 'quick' });
+const CONSOLES = { 'series-s': 'Series S', 'series-x': 'Series X' };
+const virageKind = (kind) => (kind === 'portwatch' ? 'PortWatch' : say(`vg_k_${kind}`));
+const virageName = (r) => `${CONSOLES[r.console]} · ${virageKind(r.kind)} · ${ENGINES[r.engine]}`;
+const virageSizes = (console) => (console === 'series-x' ? ['2560 × 1440', '3840 × 2160'] : ['1280 × 720', '1920 × 1080']);
+/** Label and value pairs, side by side. */
+const facts = (pairs, two) => h('dl', { class: `facts vg-facts${two ? ' is-two' : ''}` }, pairs.map(([k, v]) => [h('dt', null, k), h('dd', null, v)]));
+
+/** A setting of `port.json`, by the name the launcher gives it. */
+const VIRAGE_SETTINGS = { console: 'vg_console', render_width: 'vg_render', render_height: 'vg_render', output_width: 'vg_output', output_height: 'vg_output', upscaler: 'o_upscaler',
+  upscaler_mode: 'o_upscaler_mode', ray_reconstruction: 'o_ray_reconstruction', frame_generation: 'o_frame_generation', motion_blur: 'o_motion_blur', ray_tracing: 'o_ray_tracing' };
+const virageNames = (keys) => [...new Set(keys.split(/[\s,]+/).filter(Boolean).map((k) => (VIRAGE_SETTINGS[k] ? say(VIRAGE_SETTINGS[k]) : k)))].join(', ');
+
+/** The settings the engine says are in effect (`port.json`). */
+function virageEffective(v) {
+  const s = v?.port || {};
+  const size = (k) => (s[`${k}_width`] ? `${s[`${k}_width`]} × ${s[`${k}_height`]}` : '-');
+  const fg = { true: say('v_on'), false: say('v_off') }[s.frame_generation];
+  return [Object.keys(s).length > 0 && facts([[say('vg_render'), size('render')], [say('vg_output'), size('output')],
+    [say('o_upscaler'), [s.upscaler, s.upscaler_mode].filter(Boolean).join(' · ') || '-'], [say('o_frame_generation'), fg || say('vg_fg_unverified')]], true),
+  v?.unverified && h('p', { class: 'note' }, say('vg_unverified', virageNames(v.unverified)))];
+}
+
+/** The run going on: what it is doing, the pass in flight and what the engine set. */
+function virageLive(run, live) {
+  const e = S.engine;
+  const flying = e.state === 'running';
+  const total = live?.passes || (run.kind === 'quick' ? 1 : 7);
+  const pass = Math.min(total, Math.max(1, live?.pass || 1));
+  const pct = flying ? (total > 1 ? (100 * (pass - 1)) / total : null) : e.percent ?? (e.total ? (100 * e.done) / e.total : null);
+  const stage = has(`stage_${e.stage || ''}`) && e.stage ? say(`stage_${e.stage}`) : say('stage_');
+  return [h('div', { class: 'progress', role: 'group', 'aria-label': say('vg_running') },
+    h('div', { class: 'spread num' }, h('span', { class: 'note' }, flying ? say('vg_flying') : stage), h('span', { class: 'p-pct' }, pct == null ? '' : percent(Math.round(pct)))),
+    h('div', { class: `meter${pct == null ? ' is-open' : ''}`, role: 'progressbar', 'aria-label': say('vg_running'), 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': pct == null ? null : Math.round(pct) }, h('i', { style: `width:${pct ?? 0}%` })),
+    // Until the engine has drawn, there is nothing it has set to show.
+    flying && total > 1 && h('span', { class: 'measure' }, say('vg_pass', num(pass), num(total)))), ...live?.port?.render_width ? virageEffective(live) : []];
+}
+
+/** The progress said again where it is; only what changed, for who has it read aloud. */
+function virageTell() {
+  const at = $('vg-live');
+  if (!at || !S.vgRun) return;
+  const next = h('div', null, virageLive(S.vgRun, S.vgLive));
+  if (at.textContent !== next.textContent || at.querySelector('.meter')?.className !== next.querySelector('.meter').className) at.replaceChildren(...next.childNodes);
+}
+/** The pass and the settings are in the run's folder: asked for while its page is in sight. */
+function virageWatch() {
+  clearTimeout(S.vgTimer);
+  if (!S.vgRun || S.page !== 'bench') return;
+  S.vgTimer = setTimeout(async () => {
+    S.vgLive = (await call('virage_status').catch(() => null)) || S.vgLive;
+    virageTell();
+    virageWatch();
+  }, 1500);
+}
+
+async function virageStart(f) {
+  S.vgRun = { ...f };
+  S.vgLive = S.vgExport = null;
+  Object.assign(prep, { after: '', ended: null });
+  S.engine = { state: 'preparing', stage: 'virage_package', engine: f.engine };
+  window.SuspectStage?.engine(S.engine, S.page, true);
+  draw();
+  if ((await attempt('virage_run', { engine: f.engine, console: f.console, kind: f.kind })) === undefined) {
+    S.vgRun = null;
+    S.engine = { state: 'idle' };
+    window.SuspectStage?.engine({ state: 'cancelled' }, S.page, true);
+    draw();
+  }
+}
+
+const virageCredit = () => h('p', { class: 'note vg-credit' },
+  h('button', { type: 'button', class: 'btn quiet', 'data-focus': 'vg-credit', onclick: () => attempt('open_link', { which: 'virage' }) }, 'Powered by VIrage'), ' GPL-3.0-or-later');
+
+function viragePanel() {
+  if (S.vgRun) {
+    return panel(virageName(S.vgRun), ENGINES[S.vgRun.engine] && `${ENGINE_SHORT[S.vgRun.engine]} ${S.engines?.[S.vgRun.engine]?.version || ''}`,
+      h('div', { id: 'vg-live', 'aria-live': 'polite' }, virageLive(S.vgRun, S.vgLive)), virageCredit(),
+      h('div', { class: 'g-actions' }, btn(say('cancel'), () => attempt('virage_cancel'), '', { 'data-focus': 'vg-go' })));
+  }
+  const f = virageForm();
+  const pick = (key, values, label) => {
+    const seg = choice(f[key], values, label, (v) => { f[key] = v; draw(); }, null);
+    seg.setAttribute('data-focus', `vg-${key}`);
+    return seg;
+  };
+  const info = S.engines?.[f.engine];
+  const bar = S.engines ? engineBar(f.engine) : '';
+  // (as virage.rs, before_virage: from 3.1.0 on, a beta of it too)
+  const v = /^v?(\d+)\.(\d+)/.exec(info?.installed ? info.version : '');
+  const early = !!v && (+v[1] < 3 || (+v[1] === 3 && +v[2] < 1) || +v[1] >= 2000);
+  const why = bar ? whyText(bar) : early ? say('e_virage_old_engine') : info?.old ? say('eng_fail_old_engine') : !S.boot.game_ok ? say('play_no_game') : working() || S.down ? say('e_busy') : '';
+  const [render, output] = virageSizes(f.console);
+  return panel('VIrage', say('vg_sub'),
+    optionRow(say('engine'), !S.engines ? ENGINES[f.engine] : info?.installed ? `${ENGINES[f.engine]} ${info.version}` : whyText(bar || 'no_engine'), pick('engine', S.engines ? ['native', 'classic'] : ['classic'], (v) => ENGINE_SHORT[v])),
+    optionRow(say('vg_console'), f.console === 'series-x' && say('vg_x_note'), pick('console', ['series-s', 'series-x'], (v) => CONSOLES[v])),
+    optionRow(say('vg_kind'), say(`vg_kd_${f.kind}`), pick('kind', ['quick', 'reference', 'portwatch'], virageKind)),
+    facts([[say('vg_render'), render], [say('vg_output'), output], [say('o_frame_generation'), say('v_off')], [say('o_motion_blur'), say('v_off')],
+      [say('o_ray_tracing'), say('v_on')]], true),
+    h('p', { class: 'note' }, say('o_upscaler'), ': ', say('vg_upscaler_yours')),
+    h('p', { class: 'note' }, say('vg_first')), why && h('p', { class: 'note warn-t', role: 'status' }, why), virageCredit(),
+    h('div', { class: 'g-actions' }, btn(say('vg_start'), () => virageStart(f), 'primary', { disabled: !!why, 'data-focus': 'vg-go' })));
+}
+
+/** A reason of the check, `<code>:<pass, 0 for the whole run>[:<detail>]`, in words. */
+function virageReason(reason) {
+  const [code, pass, ...rest] = reason.split(':');
+  const text = has(`vr_${code}`) ? say(`vr_${code}`, rest.join(':').replace(/(\d)x(\d)/, '$1 × $2')) : reason;
+  return pass === '0' ? text : `${say('vg_pass_n', num(Number(pass)))}: ${text}`;
+}
+
+async function virageExport(run) {
+  if (!run.check?.completed && !(await ask(say('vg_export_q'), { yes: say('vg_export_yes') }))) return;
+  const done = await attempt('virage_export', { id: run.id });
+  if (!done) return;
+  S.vgExport = { id: run.id, ...done };
+  await draw();
+  $('vg-exported')?.scrollIntoView({ block: 'nearest' });
+}
+
+function virageExported(x) {
+  return h('div', { id: 'vg-exported', class: 'vg-exported', role: 'status' },
+    h('p', null, say('vg_exported', num(x.files.length))), h('p', { class: 'path' }, x.folder),
+    h('ul', { class: 'path' }, x.files.map((f) => h('li', null, h('bdi', { dir: 'ltr' }, f)))),
+    x.incomplete && h('p', { class: 'note warn-t' }, say('vg_incomplete')), h('p', { class: 'note' }, say('vg_upload')));
+}
+
+function virageResult(run) {
+  const c = run.check;
+  const yes = (on) => stateText(on ? 'ok' : 'warn', say(on ? 'vg_yes' : 'vg_no'));
+  const shown = c?.passes.filter((p) => p.verified || p.report) || [];
+  const cell = (v, digits) => h('td', { class: 'r' }, v == null ? '-' : num(v, digits));
+  // Nothing was flown: there is nothing to take.
+  const some = !c || c.reasons.filter((r) => r.startsWith('missing:')).length < c.passes.length;
+  // VIrage's own seal, as it writes it: a pass without the preset's speaks for the run, which has none while a pass lacks one.
+  const seal = c?.passes.find((p) => p.seal && !p.seal.startsWith('VALIDATED'))?.seal || (c?.passes.every((p) => p.seal) && c.passes[0]?.seal) || '';
+  // Its reasons are long: in sight, its head.
+  const brief = seal.replace(/\(NON-COMPLIANT:.*\)$/s, '(NON-COMPLIANT)');
+  return panel(virageName(run), `${when(run.created)} · ${ENGINE_SHORT[run.engine] || run.engine} ${String(run.version).replace(/^v/, '')}`,
+    run.state === 'cut' && h('p', { class: 'note warn-t' }, say('vg_cut')),
+    run.error && (run.error === 'cancelled' ? h('p', { class: 'note' }, say('e_cancelled')) : h('p', { class: 'note warn-t' }, errorText(run.error))),
+    facts([[say('vg_completed'), yes(c?.completed)], [say('vg_validated'), yes(c?.validated)], [say('vg_seal'), seal ? h('bdi', { dir: 'ltr' }, brief) : '-'], ['PortWatch', stateText('', say('vg_unconfirmed'))]]),
+    brief !== seal && h('details', { class: 'fold' }, h('summary', null, say('vg_seal_full')), h('bdi', { dir: 'ltr' }, seal)),
+    /frame generation not verified .*access denied/.test(seal) && h('p', { class: 'note' }, say('vg_seal_fg')),
+    c && !c.validated && c.reasons.length > 0 && h('details', { class: 'vg-why', open: c.completed }, h('summary', null, say('vg_why')), h('ul', null, c.reasons.map((r) => h('li', null, virageReason(r))))),
+    shown.length > 0 && h('div', { class: 'tw vg-table' }, h('table', null, h('tr', null, h('th', null, say('vg_col_pass')), h('th', { class: 'r' }, say('m_real_fps')), h('th', { class: 'r' }, say('m_low1')), h('th', { class: 'r' }, say('vg_p99')), h('th', { class: 'r' }, say('vg_stutters')), h('th', { class: 'r' }, '> 50 ms'), h('th', null, '')),
+      shown.map((p) => h('tr', null, h('td', { title: p.seal }, `${p.number} `, h('bdi', { dir: 'ltr' }, p.name), !p.verified && h('div', { class: 'note warn-t' }, say('vg_not_verified'))),
+        cell(p.avg_fps, 1), cell(p.low1_fps, 1), cell(p.p99_ms, 2), cell(p.stutters, 0), cell(p.over_50, 0),
+        h('td', { class: 'r' }, p.report && btn(say('vg_report'), () => attempt('virage_report', { id: run.id, pass: p.number }), 'quiet', { 'aria-label': `${say('vg_report')}, ${say('vg_pass_n', num(p.number))}` })))))),
+    shown.length > 0 && h('p', { class: `note ${c.fg === 'on' ? 'warn-t' : ''}` }, say(`vg_fg_${c.fg}`)),
+    ...virageEffective(run),
+    some && h('div', { class: 'row-flex m-keys' }, btn(say('vg_export'), () => virageExport(run), '', { disabled: working(), 'data-focus': `vg-export-${run.id}` })),
+    S.vgExport?.id === run.id && virageExported(S.vgExport));
+}
+
+/** VIrage's part of the page: what starts a run or follows it, and the runs kept. */
+async function virageParts() {
+  const [runs, live] = await Promise.all([attempt('virage_list'), call('virage_status').catch(() => null)]);
+  if (live) {
+    S.vgRun ??= { engine: live.engine, console: live.console, kind: live.kind };
+    S.vgLive = live;
+  }
+  const done = (runs || []).filter((r) => r.state !== 'running');
+  virageWatch();
+  return [viragePanel(), done.length > 0 && virageResult(done[0]),
+    done.length > 1 && h('details', { class: 'vg-older', open: S.vgOlder, ontoggle: (e) => { S.vgOlder = e.target.open; } }, h('summary', null, say('vg_older', num(done.length - 1))), h('div', { class: 'stack m-list' }, done.slice(1).map(virageResult)))];
+}
+
+/** VIrage for both engines; the A/B comparison is Classic's alone. */
 PAGES.bench = async () => {
+  const virage = await virageParts();
+  if (nativeOn()) return [head('bench'), h('div', { class: 'stack m-list' }, virage)];
   const list = (await attempt('bench_list')) || [];
   const form = toml() ? (await loadView()) && benchFormToml() : S.boot.chosen && benchForm();
-  return [head('bench'), h('div', { class: 'stack m-list' }, form || null, list.length ? list.map(benchPanel) : h('section', { class: 'panel state is-empty' }, icon('bench'), h('p', { class: 'note' }, say('bench_empty'))))];
+  return [head('bench'), h('div', { class: 'stack m-list' }, virage, h('p', { class: 'note' }, say('bench_sub')), form || null, list.length ? list.map(benchPanel) : h('section', { class: 'panel state is-empty' }, icon('bench'), h('p', { class: 'note' }, say('bench_empty'))))];
 };
 
 // ---- saved games and storage ----
@@ -1366,6 +1549,8 @@ PAGES.storage = async () => {
   const settings = toml() ? s.settings_toml : s.settings;
   return [head('storage'), h('div', { class: 'stack lib' },
     cachePanel(btn(say('st_measure'), () => { S.measured = true; S.cache = null; draw(); }, 'quiet')),
+    rowPanel(say('st_virage'), say('st_virage_sub'), h('div', { class: 'row-flex' }, h('span', { class: 'lib-size num' }, s.virage.bytes ? bytes(s.virage.bytes) : say('st_empty')),
+      btn(say('st_delete'), () => act('purge_virage', '', say('st_q_virage'), true), 'quiet danger', { disabled: working() || !s.virage.bytes }))),
     h('section', { class: 'panel' }, !nativeOn() && place(say('st_saves'), s.saves), place(say('st_settings'), settings)),
     !nativeOn() && panel(say('st_backups'), say('st_backups_sub'), folderRow(s.backups, null,
       [btn(say('st_move'), async () => { const p = await T.dialog.open({ directory: true }); if (p) await saveAndReload((c) => { c.backups_dir = p; }); }, 'quiet'), btn(say('open_folder'), () => attempt('open_folder', { which: 'backups' }), 'quiet')],
@@ -1935,7 +2120,7 @@ const closeGiven = async () => {
 };
 /** Why what was given is not a mod to add, over the place to drop another. */
 function modsError(e) {
-  const page = pageThere('nvidia') ? 'nvidia' : 'graphics';
+  const page = pageThere('nvidia') && !nativeOn() ? 'nvidia' : 'graphics';
   return h('div', { class: 'callout bad', role: 'alert', id: 'mods-given', tabindex: -1 }, h('span', { dir: 'auto' }, errorText(e)),
     h('div', { class: 'row-flex' }, String(e?.message ?? e) === 'mods_nvidia' && btn(say(`nav_${page}`), () => go(page)), btn(say('close'), closeGiven, 'quiet')));
 }
@@ -2137,17 +2322,16 @@ PAGES.community = async () => {
 
 // ---- frame ----
 
-const ORDER = ['play', 'graphics', 'display', 'nvidia', 'performance', 'mods', 'bench', 'pc', 'saves', 'achievements', 'storage', 'versions', 'diag', 'news', 'settings', 'controls', 'overlay', 'options', 'presets', 'community'];
+const ORDER = ['play', 'graphics', 'display', 'nvidia', 'performance', 'boost', 'mods', 'bench', 'pc', 'saves', 'achievements', 'storage', 'versions', 'diag', 'news', 'settings', 'controls', 'overlay', 'options', 'presets', 'community'];
 /** Pages of what only the engines with suspect.toml have. */
 const TOML_ONLY = ['display', 'achievements', 'controls', 'overlay', 'options', 'presets'];
 /** Pages that are the options of an engine: without one there is nothing to choose. */
 const NEEDS_ENGINE = ['graphics', 'nvidia', 'performance'];
 /** Pages of SUSPECT CLASSIC alone: its options and its tests. With SUSPECT NATIVE the two in the bar say so and the
  * others are away. */
-const CLASSIC_ONLY = ['graphics', 'display', 'nvidia', 'performance', 'bench', 'achievements', 'controls', 'overlay', 'options', 'presets'];
-const CLASSIC_SAID = ['graphics', 'performance'];
+const CLASSIC_ONLY = ['graphics', 'display', 'nvidia', 'performance', 'achievements', 'controls', 'overlay', 'options', 'presets'];
 const classicOnly = (page) => nativeOn() && CLASSIC_ONLY.includes(page);
-const pageThere = (page) => (nativeOn() ? !CLASSIC_ONLY.includes(page) || CLASSIC_SAID.includes(page) : !TOML_ONLY.includes(page) || toml());
+const pageThere = (page) => (nativeOn() ? !CLASSIC_ONLY.includes(page) || page in NATIVE_PAGES : !TOML_ONLY.includes(page) || toml());
 /** In the place of what is Classic's, with SUSPECT NATIVE in use. A page that has nothing else says it as the window says
  * what is empty; one with parts of its own, in a row like the others. */
 const classicNote = () => h('section', { class: 'panel state is-empty' }, icon('cube'), h('span', { class: 'eyebrow' }, ENGINES.native), h('b', null, say('eng_classic_only_t')), h('p', { class: 'note' }, say('eng_classic_only')),
@@ -2179,10 +2363,9 @@ async function nativeFilesPanel() {
 }
 /** The page as the engine chosen has it. */
 function pageOf(page) {
-  if (classicOnly(page)) return async () => {
-    const files = page === 'graphics' && await nativeFilesPanel();
-    return [head(page), h('div', { class: files ? 'stack prefs' : 'stack' }, files, files ? classicRow() : classicNote())];
-  };
+  // Native's options have pages of their own (native-settings.js).
+  if (nativeOn() && page in NATIVE_PAGES) return nativePage(page);
+  if (classicOnly(page)) return () => [head(page), h('div', { class: 'stack' }, classicNote())];
   if (nativeOn() && page === 'settings') return nativeSettings;
   if (NEEDS_ENGINE.includes(page) && !S.boot.chosen) return () => [head(page), h('div', { class: 'stack' }, panel(null, null, h('p', { class: 'note', style: 'margin-bottom:12px' }, say('opt_no_engine')), btn(say('go_versions'), () => go('versions'), 'primary')))];
   return PAGES_TOOLS[page] || (toml() && PAGES_TOML[page]) || PAGES[page];
@@ -2249,7 +2432,7 @@ function vsHome(b,session,controls,warnings,place){
  return h('section',{class:'vs-home'},
    h('button',{type:'button',id:'vs-status','aria-expanded':'false','aria-controls':'vs-info',title:playText(),onclick:()=>vsToggleInfo(true)},
      h('i',{class:'vs-led'+(failed?' bad':ready?' live':busy?' busy':'')}),h('span',{id:'play-text'},playText().split(/(?<=\.)\s|(?<=。)/)[0].replace(/[.。]$/,''))),
-   h('h1',{class:'vs-title'},GAME),
+   h('h1',{class:'vs-title'},'Suspect'),
    h('div',{class:'vs-rule'}),
    h('span',{class:'eyebrow'},say('engine')),
    S.engines?engineSwitch():h('div',{class:'vs-edition'},b.chosen?String(b.chosen):say('v_not_installed')),
@@ -2259,7 +2442,6 @@ function vsHome(b,session,controls,warnings,place){
      warnings),
    place,
    h('div',{class:'vs-actions'},
-     S.quick==='prepare_first'&&h('p',{class:'vs-quick',role:'status'},say('quick_prepare')),
      h('div',{id:'play-slot'},playButton()),
      h('div',{class:'vs-foot'},
        // How the game starts is Classic's to say.
@@ -2331,7 +2513,7 @@ function titleBar() {
 
 // One panel of glass for every page: its group's title, the group's pages as tabs, and the page's own parts below.
 const garageGroups = {
- graphics: ['display','graphics','nvidia'], performance: ['performance','bench'], mods:['mods'],
+ graphics: ['display','graphics','nvidia'], performance: ['performance','boost','bench'], mods:['mods'],
  saves:['saves','achievements','storage','versions'], diag:['diag','pc','news','community'], settings:['settings','controls','overlay','options','presets']
 };
 function supportsPro(){
@@ -2449,7 +2631,7 @@ function garage(page,parts){
    e.preventDefault();
    if(await ask(say('pro_change'),{yes:say('pro_discard')})){S.draft=null;S.advanced=true;await draw();document.querySelector('.g-more')?.scrollIntoView({block:'start'})}
  });
- const content=h('div',{class:'g-scroll'},form?[toml()&&S.view.running&&runningNote(),toml()?optionEditor(page):garageEditor(page),page==='nvidia'&&dlss5Panel(),more]:[actions,page==='nvidia'&&dlss5Panel(),rest]);
+ const content=h('div',{class:'g-scroll'},form?[toml()&&S.view.running&&runningNote(),toml()?optionEditor(page):garageEditor(page),page==='nvidia'&&dlss5Panel(),more]:[actions,page==='nvidia'&&!nativeOn()&&dlss5Panel(),rest]);
  if(page==='news'){
    // What is Classic's is not news of SUSPECT NATIVE.
    const fresh=(toml()?[['options',say('nav_options'),say('news_options')],['achievements',say('nav_achievements'),say('news_achievements')],['pc',say('nav_pc'),say('news_pc')]]
@@ -2667,21 +2849,28 @@ async function start() {
       // Often: only the button's part is drawn again.
       if (S.page === 'play' && old.state === p.state && $('play-slot')) tellPrep();
       else if (S.page === 'play') draw();
-      // Elsewhere the bar says it, on the first page's entry.
-      else if (old.state !== p.state) nav();
+      else {
+        // VIrage's run is followed on its own page.
+        if (S.page === 'bench') virageTell();
+        // Elsewhere the bar says it, on the first page's entry.
+        if (old.state !== p.state) nav();
+      }
       return;
     }
+    const virage = !!S.vgRun;
+    S.vgRun = S.vgLive = null;
     S.engine = { state: 'idle' };
     prep.after = '';
     S.quick = null;
     S.cache = null;
-    // A start of SUSPECT NATIVE that failed stays on the first page, with the way to Classic.
-    S.nativeFail = p.state === 'failed' ? nativeFailure(p.message) : null;
+    // A start of SUSPECT NATIVE that failed stays on the first page, with the way to Classic. (VIrage's is said on its page.)
+    S.nativeFail = p.state === 'failed' && !virage ? nativeFailure(p.message) : null;
     if (p.state === 'failed' && !(S.nativeFail && S.page === 'play')) toast(errorText(p.message), true);
     await reload(true);
     await refreshChecks();
     draw();
   });
+  boostListen(T.event.listen);
   T.event.listen('prepared', prepareEnded);
   T.event.listen('poweroff', countTo);
   T.event.listen('tauri://drag-drop', ({ payload }) => dropped(payload?.paths));

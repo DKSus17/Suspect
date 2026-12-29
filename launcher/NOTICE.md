@@ -41,6 +41,15 @@ checked against a pinned SHA-256 when it was made (its `licenses\THIRD-PARTY.txt
   2026 Carlos Lopez Jr., which is not part of this project and does not endorse it. What the difference holds of
   NVIDIA's model is NVIDIA's, under its licence and not under the GPL.
 
+## VIrage
+
+VIrage is the benchmark that the Benchmarks page runs. It is no part of the launcher and none of this project: the
+launcher downloads it only when you ask for it, as published by its authors, from
+https://github.com/VIrage-bench/VIrage/releases (version 1.0.0, headless), checks its SHA-256 and keeps it beside its
+own data. VIrage 1.0.0, Copyright (C) 2026 The VIrage & BenchFlight contributors, is GPL, version 3 or later; its
+package carries its licence, its notices and the address of its source (https://github.com/VIrage-bench/VIrage). Its
+results stay on your PC unless you send them yourself.
+
 ## Suspect Native
 
 Suspect Native is no part of the launcher and none of Suspect's own engine. It is a separate program that the
@@ -48,22 +57,25 @@ launcher downloads as one file from Suspect's own releases (`Suspect-Native-<ver
 against its SHA-256, puts in a folder of its own (`native`, as `suspect-native.exe`) and starts. It has
 releases of its own.
 
-**What it is.** Suspect Native 3.0.1 is a **modified version of Darner** (Darner Native v2026.12.25.01, by
+**What it is.** Suspect Native 3.1.1 is a **modified version of Darner** (Darner Native v2026.12.25.01, by
 TrustNo1 and its contributors, https://git.gtahub.st/TrustNo1/Darner, commit
-`b71ed8599c0f9f07d39a3141ee0c099b9b441eae`, GPL-3.0-or-later). Modified by the Suspect project on 2026-12-26 and 2026-12-27. What
+`b71ed8599c0f9f07d39a3141ee0c099b9b441eae`, GPL-3.0-or-later). Modified by the Suspect project from 2026-12-26 to 2026-12-29. What
 was changed: the names that the program, its windows, its logs, its messages and its menu texts show ("SUSPECT NATIVE"
 and "Suspect" where Darner's stood); the look of its windows and menus, its icon and its version resource; the names
 of its program and of its log files; its version number, which is Suspect's own; a start without a window of its own for the work before the game, which this
 launcher shows in its own window instead; and it does not ask Darner's site for new versions. Its switches have
 our name (`SUSPECT_NATIVE_*`, `DARNER_*` in Darner and in our 3.0.0), and so do the packages it is made of and the parts it writes
-beside itself. The vibration of the pads is as Darner put it right in its v2026.12.26.01. It is our build and not a release of Darner's: Darner's authors did not
+beside itself. The vibration of the pads is as Darner put it right in its v2026.12.26.01. It also has what Darner's authors (trustno1-coder, HungrySharkNet,
+Zenka, ntsthay, LooN, LazyRedCat, sher1y) did after v2026.12.25.01 to the picture, its shape and the interface's on wide screens, its pacing, the card's memory, the recording of its commands,
+loading, the log and running under Wine, and the Suspect project's own additions for a benchmark's module and for a few
+settings and messages. It is our build and not a release of Darner's: Darner's authors did not
 make it, do not sponsor or endorse it and do not answer for it. Its problems are reported to us. It makes the game's
 programs on the player's PC from the player's own copy of the game, and has no file of a game in it.
 
 **Its source (GPL-3.0, section 6).** The complete corresponding source of that file, with those changes, comes with
 every release of ours that has the file, as `Suspect-Native-<version>-source.zip`. The changes alone are
-`native/vibration.patch`, `native/identity.patch`, `native/switches.py` and `native/names.py` in this program's source, and Darner's own source is at https://git.gtahub.st/TrustNo1/Darner
-(tag `v2026.12.25.01`). A version built after 3.0.1 also has `native/speed.patch`: less work for the graphics card and less waiting for
+`native/vibration.patch`, `native/identity.patch`, `native/switches.py`, `native/names.py` and `native/features.patch` in this program's source, and Darner's own source is at https://git.gtahub.st/TrustNo1/Darner
+(tag `v2026.12.25.01`). A version built after 3.1.1 also has `native/speed.patch`: less work for the graphics card and less waiting for
 it, in the shader translator, `render.pack` and the renderer. How to build it is in `scripts/build-native.ps1`.
 
 **Its licence and credits.** Darner's `LICENSE`, `NOTICE.md`, `CREDITS.md` and `THIRD-PARTY-NOTICES.md`, and the
@@ -209,6 +221,10 @@ The background and the emblem of the window were made with OpenAI's image model 
   /sys, /proc and the system's tools, and the Proton choice. The code here is written again for this launcher.
   Linux run scripts: see the release's own NOTICE (Mhyster/vodka-linux-amd, XiRIseven, LarpCity, HadesX23).
 
+- Suspect Boost (`launcher/src-tauri/src/boost.rs`): the idea of closing what holds the card's memory before a game and
+  of opening it again after it is that of OSPDavid/modo-vram (MIT) and Codectory/AutoActions (GPL-3.0). What
+  IgorMundstein/WinMemoryCleaner and henrypp/memreduct (both GPL-3.0) do to Windows' memory lists was studied and left
+  out. No code of the four is in the launcher.
 - Fetching only the needed entries of NVIDIA's Streamline archive by HTTP ranges follows Androtim's
   MiniXS `get-dlss`.
 - The engine of V2.2 and later is built on earlier open-source work credited in that release's own NOTICE.

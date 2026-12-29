@@ -1117,6 +1117,93 @@ impl Module {
         p.finish();
     }
 
+    /// The last step on an AMD host, whose driver can take the wrong side of a branch on
+    /// `xor i1 c, true` (32.0.32031.5009 did): the targets of such a branch are exchanged, once
+    /// per negation, and it is on the plain condition. Edges and so the joins' predecessors stay
+    /// as they are. Says whether any was. (vodka #3969, larp-amd 5414ec2.)
+    #[cfg(switched)]
+    pub(crate) fn branch_on_plain_conditions(&mut self) -> bool {
+        let mut changed = false;
+        for b in 0..self.blocks.len() {
+            let Some(Term::CondBr(mut c, mut t, mut f)) = self.blocks[b].term else { continue };
+            if t == f {
+                continue;
+            }
+            // (bounded: a block nothing reaches can hold a value defined by itself)
+            for _ in 0..64 {
+                let Some(inner) = self.bool_not(c) else { break };
+                c = inner;
+                std::mem::swap(&mut t, &mut f);
+                changed = true;
+            }
+            self.blocks[b].term = Some(Term::CondBr(c, t, f));
+        }
+        changed
+    }
+
+    /// A console program of 32 lanes takes the first lane that is there from the first word of a
+    /// ballot alone. AMD's driver may run it with 64 (a pixel program cannot ask for a width): once
+    /// the first 32 lanes are gone there is no such bit, the lane read is none, and what is drawn
+    /// is black in blocks. So where only that bit is taken of a ballot and nobody reads its second
+    /// word, that one is looked at where the first has none. With neither it is -1 as before.
+    /// (pyrodonkey/Hustler-AMD 3f038a6; there an empty ballot gave 31.) Says whether any was.
+    #[cfg(switched)]
+    pub(crate) fn look_at_both_ballot_words(&mut self) -> bool {
+        let mut readers: HashMap<u32, Vec<u32>> = HashMap::default();
+        for &i in self.blocks.iter().flat_map(|b| b.phis.iter().chain(&b.body)) {
+            for_each_operand(&self.insts[i as usize].op, |v| {
+                if let V::Inst(of) = v {
+                    readers.entry(of).or_default().push(i);
+                }
+            });
+        }
+        // The first bit's place in a first word, by the instruction that asks for it.
+        let mut found: HashMap<u32, (V, V)> = HashMap::default();
+        for &word in self.blocks.iter().flat_map(|b| &b.body) {
+            let Op::Extract(ballot @ V::Inst(at), 0) = self.insts[word as usize].op else { continue };
+            let Some(&[bit]) = readers.get(&word).map(Vec::as_slice) else { continue };
+            if self.call_args(ballot, "dx.op.waveActiveBallot").is_some()
+                && self.unary_arg(V::Inst(bit), "dx.op.unaryBits.i32", 32) == Some(V::Inst(word))
+                && !readers[&at].iter().any(|&i| matches!(self.insts[i as usize].op, Op::Extract(_, 1)))
+            {
+                found.insert(bit, (ballot, V::Inst(word)));
+            }
+        }
+        if found.is_empty() {
+            return false;
+        }
+        let (i1t, i32t, zero, n32) = (self.int(1), self.int(32), self.i32(0), self.i32(32));
+        for b in 0..self.blocks.len() {
+            if !self.blocks[b].body.iter().any(|i| found.contains_key(i)) {
+                continue;
+            }
+            let old = std::mem::take(&mut self.blocks[b].body);
+            let mut body = Vec::with_capacity(old.len() + 7);
+            for i in old {
+                if let Some(&(ballot, word)) = found.get(&i) {
+                    let Op::Call(f, args) = self.insts[i as usize].op.clone() else { unreachable!("found by its call") };
+                    let mut new = |ty, op| {
+                        let at = self.insts.len() as u32;
+                        self.insts.push(Inst { ty, op });
+                        body.push(at);
+                        V::Inst(at)
+                    };
+                    let second = new(i32t, Op::Extract(ballot, 1));
+                    let low = new(i32t, Op::Call(f, vec![args[0], word]));
+                    let high = new(i32t, Op::Call(f, vec![args[0], second]));
+                    let high = new(i32t, Op::Bin(Bin::Add, high, n32, 0));
+                    let in_high = new(i1t, Op::Cmp(pred::NE, second, zero));
+                    let high = new(i32t, Op::Select(in_high, high, low));
+                    let in_low = new(i1t, Op::Cmp(pred::NE, word, zero));
+                    self.insts[i as usize].op = Op::Select(in_low, low, high);
+                }
+                body.push(i);
+            }
+            self.blocks[b].body = body;
+        }
+        true
+    }
+
     /// Runs ONLY the requested `DEAD` and/or `FOLD` cleanup passes (`passes & (DEAD | FOLD)`).
     pub(crate) fn optimise_cleanup(&mut self, passes: u32) {
         let cleanup = passes & (DEAD | FOLD | LOADS);
@@ -12862,6 +12949,72 @@ mod tests {
         assert_eq!(stores(&m, inner), [[x, x]]);
         assert_eq!(body(&m, out), 2);
         m.write();
+    }
+
+    /// `phi` in a loop, branched on negated: the targets are exchanged and the joins kept.
+    #[test]
+    fn amd_branches_are_on_the_plain_condition() {
+        for negations in 0..4 {
+            let mut m = Module::default();
+            let [entry, head, end] = [(); 3].map(|_| m.new_block());
+            let i1 = m.int(1);
+            let cond = m.phi(head, i1);
+            let yes = m.bool(true);
+            m.terminate(entry, Term::Br(head));
+            // (the `true` on either side)
+            let not = (0..negations).fold(cond, |v, k| {
+                let (a, b) = if k % 2 == 0 { (yes, v) } else { (v, yes) };
+                m.bin(head, Bin::Xor, a, b)
+            });
+            m.set_phi(cond, vec![(yes, entry), (not, head)]);
+            m.terminate(head, Term::CondBr(not, head, end));
+            m.terminate(end, Term::Ret);
+            assert_eq!(m.branch_on_plain_conditions(), negations != 0);
+            let want = if negations % 2 == 1 { (cond, end, head) } else { (cond, head, end) };
+            assert!(matches!(m.blocks[head].term, Some(Term::CondBr(c, t, f)) if (c, t, f) == want), "{negations}");
+            assert!(!m.branch_on_plain_conditions());
+        }
+    }
+
+    #[test]
+    fn the_first_lane_is_looked_for_in_both_words_of_a_ballot() {
+        // `alone`: nobody reads the second word yet.
+        for alone in [true, false] {
+            let Kit { mut m, b, writes, .. } = kit();
+            let i32t = m.int(32);
+            let four = m.named_struct("dx.types.fouri32", vec![i32t; 4]);
+            let yes = m.bool(true);
+            let ballot = m.emit_dx_op(b, "waveActiveBallot", Attr::NoUnwind, four, 116, &[yes]);
+            let first = m.extract(b, ballot, 0);
+            let other = if alone { first } else { m.extract(b, ballot, 1) };
+            let bit = m.emit_dx_op(b, "unaryBits.i32", Attr::ReadNone, i32t, 32, &[first]);
+            m.call(b, writes, vec![bit, if alone { bit } else { other }]);
+            m.terminate(b, Term::Ret);
+            assert_eq!(m.look_at_both_ballot_words(), alone);
+            let V::Inst(at) = bit else { unreachable!() };
+            // What the program reads now, for a ballot of these two words.
+            let value = |words: [u32; 2]| {
+                fn of(m: &Module, v: V, words: [u32; 2]) -> u32 {
+                    let V::Inst(i) = v else { return m.int_k(v).expect("a constant").1 as u32 };
+                    match &m.insts[i as usize].op {
+                        &Op::Extract(_, k) => words[k as usize],
+                        Op::Call(_, args) => match of(m, args[1], words) {
+                            0 => u32::MAX,
+                            word => word.trailing_zeros(),
+                        },
+                        &Op::Bin(Bin::Add, a, b, _) => of(m, a, words).wrapping_add(of(m, b, words)),
+                        &Op::Cmp(p, a, b) if p == pred::NE => u32::from(of(m, a, words) != of(m, b, words)),
+                        &Op::Select(c, a, b) => of(m, if of(m, c, words) != 0 { a } else { b }, words),
+                        op => panic!("{op:?}"),
+                    }
+                }
+                of(&m, V::Inst(at), words)
+            };
+            let none = u32::MAX;
+            let want = if alone { [3, 32, 63, none] } else { [3, none, none, none] };
+            assert_eq!([[8, 1], [0, 1], [0, 1 << 31], [0, 0]].map(value), want, "alone: {alone}");
+            m.write();
+        }
     }
 
     #[test]

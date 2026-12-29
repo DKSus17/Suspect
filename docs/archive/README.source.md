@@ -59,4 +59,4 @@ pwsh -ExecutionPolicy Bypass -File scripts\package-engine.ps1 -Artifact <folder 
 
 ## Licence
 
-GPL-3.0-or-later ([LICENSE](../../LICENSE)). Not related to Rockstar Games, Take-Two, Microsoft or NVIDIA.
+GPL-3.0-or-later ([LICENSE](../../LICENSE)). This project is not affiliated with the game’s developers, its publishers, Microsoft or NVIDIA.

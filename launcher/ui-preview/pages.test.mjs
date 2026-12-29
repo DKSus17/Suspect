@@ -33,20 +33,32 @@ async function open(query) {
   }
   const run = (name, source = text(name)) => vm.runInContext(source, context, { filename: name });
   run('mock.js');
-  for (const name of ['i18n.js', 'options.js', 'locales.js', 'picture.js', 'settings.js', 'share.js', 'import.js', 'tools.js', 'prepare.js']) run(`../ui/${name}`);
+  for (const name of ['i18n.js', 'options.js', 'locales.js', 'picture.js', 'settings.js', 'native-words.js', 'native-settings.js', 'share.js', 'import.js', 'tools.js', 'boost-words.js', 'boost.js', 'prepare.js']) run(`../ui/${name}`);
   // The window's own start needs its page; here each part is asked for by itself.
-  run('../ui/app.js', `${text('../ui/app.js').split('\nstart().catch(')[0]}\nglobalThis.app = { S, PAGES, ORDER, TOML_ONLY, TEXT, OPTION_TEXT, WORD_TEXT, REASON_TEXT, pageOf, pageThere, go, draw, reload, prep, prepareEnded, countTo, playText, playButton, doPlay, initMusic, applyLanguage, errorText, loadView, placeOf, offered, modeSize, dlss5ByItself, dropped, refreshChecks, checkUpdates };`);
+  run('../ui/app.js', `${text('../ui/app.js').split('\nstart().catch(')[0]}\nglobalThis.app = { NATIVE_PAGES, S, PAGES, ORDER, TOML_ONLY, TEXT, OPTION_TEXT, WORD_TEXT, REASON_TEXT, pageOf, pageThere, go, draw, reload, prep, prepareEnded, countTo, playText, playButton, doPlay, initMusic, applyLanguage, errorText, loadView, placeOf, offered, modeSize, dlss5ByItself, dropped, refreshChecks, checkUpdates };`);
   const missing = new Set();
   const words = context.TEXT;
   context.TEXT = new Proxy(words, { get: (o, k) => { if (!(k in o)) missing.add(String(k)); return o[k]; } });
   const { app } = context;
   app.S.musicInit = true;
   await app.reload();
-  return { ...app, app, missing, document, copied, words, locales: context.SUSPECT_LOCALES, calls: context.PREVIEW_CALLS, dialog: context.window.__TAURI__.dialog, main: document.getElementById('main'), use: (lang) => { context.PREVIEW_LANG = lang; app.applyLanguage(lang); } };
+  return { ...app, app, window: context, missing, document, copied, words, locales: context.SUSPECT_LOCALES, calls: context.PREVIEW_CALLS, core: context.window.__TAURI__.core, boost: vm.runInContext('({ BOOST, boostSet, boostNext })', context), dialog: context.window.__TAURI__.dialog, main: document.getElementById('main'), use: (lang) => { context.PREVIEW_LANG = lang; app.applyLanguage(lang); } };
 }
 const drawn = (main) => main.querySelectorAll('[data-option]').map((el) => el.getAttribute('data-option'));
 
 // ---- every option is reached ----
+
+// Each of Native's options (native_settings.rs) is on a section of its page and has a name in the thirteen languages.
+{
+  const w = await open('?later&engines=native');
+  const defs = [...text('../src-tauri/src/native_settings.rs').matchAll(/^\s+d\("(\w+)", "(\w+)", "(\w+)",/gm)];
+  assert.ok(defs.length > 90, 'the options of Native were not found');
+  assert.equal(Object.keys(w.window.NATIVE_WORDS).length, 13);
+  for (const [, key, page, section] of defs) {
+    assert.ok(w.NATIVE_PAGES[page]?.includes(section), `${key} is on no section`);
+    for (const [lang, words] of Object.entries(w.window.NATIVE_WORDS)) assert.ok([words.labels[key]].flat()[0]?.length > 1, `${lang}: no name for ${key}`);
+  }
+}
 
 const later = await open('?later&bad&updates');
 assert.equal(later.S.boot.settings_file, 'suspect.toml');
@@ -1321,12 +1333,70 @@ const button = (label) => later.main.querySelectorAll('button').find((b) => b.te
   // SUSPECT NATIVE in use: what is Classic's is away or says so, and nothing of Classic's is asked for or changed.
   const native = await open('?later&engines=native&shaders=none&bad&import');
   native.use('en');
-  for (const page of ['display', 'nvidia', 'bench', 'achievements', 'controls', 'overlay', 'options', 'presets']) assert.ok(!native.pageThere(page), `${page} is Classic's`);
-  for (const page of ['graphics', 'performance', 'settings']) {
+  for (const page of ['achievements', 'controls', 'overlay', 'options', 'presets']) assert.ok(!native.pageThere(page), `${page} is Classic's`);
+  await native.go('settings');
+  assert.equal(drawn(native.main).length, 0, 'settings: no option of Classic\'s');
+  assert.ok(native.main.textContent.includes(native.words.eng_classic_only[0]), 'settings says whose it is');
+  // Native's own options: each page shows its rows (the game's own fields behind their switch), and a choice writes that one.
+  for (const [page, ids] of [['graphics', ['texture_detail', 'aniso']], ['display', ['resolution', 'tearing']], ['nvidia', ['upscaler', 'frame_generation', 'frame_generator']], ['performance', ['crowd_density']]]) {
+    assert.ok(native.pageThere(page), page);
     await native.go(page);
     assert.equal(native.S.page, page);
-    assert.equal(drawn(native.main).length, 0, `${page}: no option of Classic's`);
-    assert.ok(native.main.textContent.includes(native.words.eng_classic_only[0]), `${page} says whose it is`);
+    assert.deepEqual(drawn(native.main), ids, page);
+  }
+  await native.go('nvidia');
+  assert.ok(native.main.textContent.includes('MVFG') && native.main.textContent.includes('DittoSR'), 'a generator of Classic\'s alone is said to be');
+  const sent = (name) => JSON.parse(JSON.stringify(native.calls.filter((c) => c[0] === name).map((c) => c[1] ?? null)));
+  await native.go('performance');
+  await native.main.querySelectorAll('button').find((b) => b.textContent === '50%').fire('click');
+  assert.deepEqual(sent('native_options_change'), [{ changes: [{ key: 'crowd_density', value: '50%' }] }]);
+  await native.go('graphics');
+  // PS5 Pro takes the place of the player's options: it asks first, and does nothing without a yes.
+  const asked = native.document.getElementById('modal');
+  const ps5 = () => native.main.querySelectorAll('button').find((b) => b.getAttribute('data-focus') === 'native-ps5').fire('click');
+  let done = ps5();
+  assert.ok(asked.textContent.includes('.before-ps5'));
+  await asked.querySelectorAll('button')[0].fire('click');
+  await done;
+  assert.equal(sent('native_options_ps5').length, 0);
+  done = ps5();
+  await asked.querySelectorAll('button').at(-1).fire('click');
+  await done;
+  assert.equal(sent('native_options_ps5').length, 1);
+  assert.equal(sent('settings_view').length + sent('settings_change').length, 0, 'nothing of Classic\'s file');
+  // The benchmarks are of both engines: VIrage, without Classic's A/B comparison.
+  await native.go('bench');
+  assert.equal(native.S.page, 'bench');
+  assert.ok(native.main.textContent.includes('Powered by VIrage') && !native.main.textContent.includes(native.words.bench_sub[0]));
+
+  // VIrage: the engine chosen here is not Play's, the run asks for what is chosen, and a cut run is exported with a warning.
+  {
+    const w = await open('?later&engines&virage=cut');
+    w.use('en');
+    await w.go('bench');
+    const said = (name) => [...w.calls].filter((c) => c[0] === name).map((c) => JSON.parse(JSON.stringify(c[1] ?? null)));
+    const key = (text) => w.main.querySelectorAll('button').find((b) => b.textContent === text);
+    await key('Series X').fire('click');
+    await key('Native').fire('click');
+    await key(w.words.vg_k_reference[0]).fire('click');
+    await key(w.words.vg_start[0]).fire('click');
+    assert.deepEqual(said('virage_run'), [{ engine: 'native', console: 'series-x', kind: 'reference' }]);
+    assert.deepEqual(said('set_engine'), []);
+    await new Promise((r) => setTimeout(r, 50));
+    assert.ok(w.main.textContent.includes(w.words.cancel[0]) && !key(w.words.vg_start[0]), 'the run going on is shown instead');
+    await key(w.words.cancel[0]).fire('click');
+    assert.equal(said('virage_cancel').length, 1);
+    w.S.vgRun = null;
+    await w.draw();
+    assert.ok(w.main.textContent.includes(w.words.vg_cut[0]) && w.main.textContent.includes(w.words.vg_unconfirmed[0]) && w.main.textContent.includes(w.words.vg_fg_unverified[0]));
+    const asked = key(w.words.vg_export[0]).fire('click');
+    await new Promise((r) => setTimeout(r));
+    const modal = w.document.getElementById('modal');
+    assert.ok(!modal.hidden && said('virage_export').length === 0, 'an incomplete run is warned of first');
+    await modal.querySelectorAll('button').find((b) => b.textContent === w.words.vg_export_yes[0]).fire('click');
+    await asked;
+    assert.deepEqual(said('virage_export'), [{ id: 'cut' }]);
+    assert.ok(w.main.textContent.includes('pass_07_fast-drive-220kmh-day-night/run_01.json') && w.main.textContent.includes(w.words.vg_upload[0]));
   }
   await native.go('play');
   const home = native.main.textContent;
@@ -1576,5 +1646,56 @@ const button = (label) => later.main.querySelectorAll('button').find((b) => b.te
   const elsewhere = await open('?engines=native&later&pckeys');
   await elsewhere.go('play');
   assert.equal(at(elsewhere, 'keys-use'), null);
+}
+// ---- Suspect Boost ----
+{
+  const off = await open('?later');
+  await off.go('boost');
+  assert.ok(!off.main.querySelectorAll('.bo-app').some((a) => a.querySelector('input')), 'off by itself: nothing to tick');
+  const w = await open('?later&boost=smart');
+  w.use('es');
+  await w.go('boost');
+  const row = (key) => w.main.querySelectorAll('.bo-app').find((a) => a.getAttribute('data-app') === key), box = (key) => row(key).querySelector('input');
+  assert.ok(box('c:\\web\\web.exe').checked && !box('c:\\notes\\notes.exe').checked, 'only what the player allowed');
+  assert.ok(box('c:\\music\\music.exe').disabled && !box('c:\\old\\old.exe').disabled, 'one without a window cannot be ticked; one allowed before can be taken back');
+  assert.ok(!box('c:\\store\\store.exe') && row('c:\\store\\store.exe').textContent.includes(w.words.bo_s_store[1]), 'a protected one says why');
+  // Two taken back one right after the other, before the program answers the first: neither comes back.
+  const both = ['c:\\web\\web.exe', 'c:\\chat\\chat.exe'].map(box);
+  for (const b of both) b.checked = false;
+  await Promise.all(both.map((b) => b.fire('change')));
+  await new Promise((r) => setTimeout(r, 30));
+  const kept = w.calls.filter(([name, args]) => name === 'boost_look' && args.set).at(-1)[1].set.apps;
+  assert.deepEqual(Object.keys(kept), ['c:\\old\\old.exe'], 'what the player takes back stays so');
+  // Taken back and PLAY at once, with a program that takes its time: it is kept before the game's start reads it.
+  {
+    const quick = await open('?engines=native&later&boost=smart');
+    await quick.go('boost');
+    const ask = quick.core.invoke, order = [];
+    quick.core.invoke = async (name, args) => {
+      if (name === 'boost_look') await new Promise((r) => setTimeout(r, 40));
+      const got = await ask(name, args);
+      if (name === 'boost_look' || name === 'play') order.push(args?.set ? `kept ${Object.keys(args.set.apps).includes('c:\\web\\web.exe')}` : name);
+      return got;
+    };
+    const off = quick.main.querySelectorAll('.bo-app').find((a) => a.getAttribute('data-app') === 'c:\\web\\web.exe').querySelector('input');
+    // (A reading was on its way as well.)
+    quick.boost.boostNext(() => quick.core.invoke('boost_look', { set: null }));
+    off.checked = false;
+    off.fire('change');
+    await quick.doPlay(false);
+    assert.deepEqual(order, ['boost_look', 'kept false', 'play']);
+    // One that fails does not keep the next from being kept.
+    quick.S.engine = { state: 'idle' };
+    await assert.rejects(quick.boost.boostSet(() => { throw new Error('a fault'); }));
+    await quick.boost.boostSet((set) => { set.mode = 'off'; });
+    assert.equal(quick.calls.filter(([name, args]) => name === 'boost_look' && args.set).at(-1)[1].set.mode, 'off');
+    await quick.go('pc');
+  }
+  const none = await open('?later&boost=smart&nodata');
+  none.use('es');
+  await none.go('boost');
+  assert.equal(none.main.querySelectorAll('.bo-figure').filter((f) => f.textContent === none.words.bo_nodata[1]).length, 2, 'no figure is not a zero');
+  // (The page asks again for as long as it is the one in sight.)
+  for (const one of [off, w, none]) await one.go('pc');
 }
 console.log(`${rows.length} options on ${new Set(place.values()).size} pages`);

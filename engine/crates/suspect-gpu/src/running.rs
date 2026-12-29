@@ -169,6 +169,45 @@ pub(crate) fn mode_name(scale: f32) -> String {
     }
 }
 
+/// What makes the picture this moment, as it was done and not as it was asked, for whoever writes it down.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct InEffect {
+    /// The upscaler of the layer's that answered lately (`None`: none did), as the settings file names it.
+    pub upscaler: Option<&'static str>,
+    /// The render and output size of its last dispatch, width and height of each.
+    pub sizes: Option<[u32; 4]>,
+    /// The buffers of the window's swap chain (0: none yet).
+    pub buffers: [u32; 2],
+    /// The inside of that window, which Windows shows them in.
+    pub window: Option<[u32; 2]>,
+    pub reconstruction: bool,
+    pub generation: bool,
+    /// Whether host structures are built for the title's rays.
+    pub rays: bool,
+}
+
+pub fn in_effect() -> InEffect {
+    use crate::dlss;
+    let upscaler = recent(Work::Upscaled)
+        .then(|| match dlss::answering() {
+            dlss::DLSS | dlss::DLSS_RR => Some("dlss"),
+            dlss::FSR => Some("fsr"),
+            dlss::DITTO => Some("dittosr"),
+            dlss::XESS => Some("xess"),
+            _ => None,
+        })
+        .flatten();
+    InEffect {
+        upscaler,
+        sizes: upscaler.and_then(|_| dlss::dispatched_sizes()),
+        buffers: crate::host::shown_swap_size(),
+        window: crate::host::shown_client_size(),
+        reconstruction: recent(Work::Reconstructed),
+        generation: crate::dlssfg::generating().is_some(),
+        rays: crate::bvh::hooked(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

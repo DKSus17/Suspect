@@ -381,8 +381,12 @@ impl Card {
     /// Windows' software card with the engine's program alone, in the form that is not held to waves of 32 lanes, which
     /// that card does not have.
     fn software() -> Card {
+        Card::software_with(include_bytes!(concat!(env!("OUT_DIR"), "/probe_resolve.any-wave.dxil")))
+    }
+
+    fn software_with(any_wave: &[u8]) -> Card {
         let device = device(false);
-        let any_wave = include_bytes!(concat!(env!("OUT_DIR"), "/probe_resolve.any-wave.dxil")).to_vec();
+        let any_wave = any_wave.to_vec();
         let file = checked(Path::new("any-wave"), any_wave, STAGE, ShaderKind::Compute).expect("the program");
         let buffers = vec![SLOT_TABLES, crate::shader_replace::SLOT_SHIFTS];
         let made = pipeline(&device, &file.bytes, 8, &buffers, &[clamped(0), clamped(0x14)]).expect("its pipeline");
@@ -695,6 +699,23 @@ mod alone {
         let (alone, after) = (error(&alone, far), error(&lit.light[0], far));
         println!("its own sample leaves it {alone} from the wall's, the mean {after}");
         assert!(after < 0.6 * alone, "{alone}, {after}");
+    }
+
+    /// Reading the depths of four taps together changes no bit of anything the program writes.
+    #[test]
+    fn taps_read_by_fours_give_the_same_light() {
+        let plain = Card::software();
+        let fours = Card::software_with(include_bytes!(concat!(env!("OUT_DIR"), "/probe_resolve.fours.any-wave.dxil")));
+        let mut young = behind_a_post(SMALL, 10).0;
+        young.known_before = SMALL.pixels(|_| 3);
+        for (what, scene) in [
+            ("new", behind_a_post(SMALL, 7).0),
+            ("behind what moves", behind_what_moves(8).0),
+            ("young", young),
+            ("sky", with_sky(9).0),
+        ] {
+            assert!(plain.send(&plain.ours, &scene, 1).0 == fours.send(&fours.ours, &scene, 1).0, "{what}");
+        }
     }
 
     #[test]

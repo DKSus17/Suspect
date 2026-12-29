@@ -92,7 +92,7 @@ Then delete the `Suspect` folder. Saved games, engine versions and the Proton pr
 
 ## Limitations
 
-- Suspect Native is not in this client: it starts Suspect Classic only.
+- Suspect Native is not in this client: it starts Suspect Classic only. With a Radeon, Native can be started [from Steam](../../docs/INSTALLATION.md#radeon-on-linux-suspect-native-from-steam) (we have not tried it on Linux).
 - No self-update or NVIDIA driver profile. The launcher answers the engine's question about NVIDIA's shader heap through dxvk-nvapi instead.
 - The choices of the launcher's 1.x pages are not carried over to `suspect.toml`: set them once with F10. Saved games are kept.
 - **Start once with gentle settings** uses a copy of your settings: what you change with F10 in that run is not kept.

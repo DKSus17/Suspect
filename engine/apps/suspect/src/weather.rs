@@ -102,7 +102,7 @@ struct WatchdogState {
     prev_active_presets: u32,
     mission_ended_at: Option<Instant>,
     last_save_at: Option<Instant>,
-    last_clock_sec_key: i32,
+    last_clock_sec_key: Option<i32>,
     last_clock_adv_at: Option<Instant>,
     last_tick_at: Option<Instant>,
     lock_accum_sec: f32,
@@ -118,13 +118,29 @@ impl Default for WatchdogState {
             prev_active_presets: 0,
             mission_ended_at: None,
             last_save_at: None,
-            last_clock_sec_key: -1,
+            last_clock_sec_key: None,
             last_clock_adv_at: None,
             last_tick_at: None,
             lock_accum_sec: 0.0,
             tracked_lock_type: -2,
             tracked_frozen: 0,
         }
+    }
+}
+
+impl WatchdogState {
+    // The first sample gives us a baseline. Only a change in the displayed
+    // time starts or refreshes the window, including across midnight.
+    fn observe_clock(&mut self, sec_key: i32, now: Instant) -> bool {
+        if self
+            .last_clock_sec_key
+            .replace(sec_key)
+            .is_some_and(|prev| prev != sec_key)
+        {
+            self.last_clock_adv_at = Some(now);
+        }
+        self.last_clock_adv_at
+            .is_some_and(|t0| now.saturating_duration_since(t0) < CLOCK_RUNNING_WINDOW)
     }
 }
 
@@ -1220,7 +1236,6 @@ extern "system" fn hook_update_dynamic() {
         let now = Instant::now();
         let on_mission = get::<u8>(t.g(g.on_mission_flag));
         let active_presets = get_active_preset_count(t);
-        let clock_paused = get::<u8>(t.g(g.clock_paused_flag));
         let force_type = get::<i32>(t.g(g.force_type_idx));
         let over_type = get::<i32>(t.g(g.over_type_idx));
         let pers_after = get::<u8>(t.g(g.persist_after_over));
@@ -1249,14 +1264,7 @@ extern "system" fn hook_update_dynamic() {
             wd.last_tick_at = Some(now);
 
             let sec_key = clk.hour * 3600 + clk.minute * 60 + clk.second;
-            if sec_key != wd.last_clock_sec_key {
-                wd.last_clock_sec_key = sec_key;
-                wd.last_clock_adv_at = Some(now);
-            }
-            let clock_running = clock_paused == 0
-                && wd
-                    .last_clock_adv_at
-                    .is_some_and(|t0| now.saturating_duration_since(t0) < CLOCK_RUNNING_WINDOW);
+            let clock_running = wd.observe_clock(sec_key, now);
 
             if (wd.prev_on_mission != 0 && on_mission == 0)
                 || (wd.prev_active_presets > 0 && active_presets == 0)
@@ -1807,6 +1815,22 @@ mod tests {
         assert!(!should_sync_season(1, -1, 0, 0, -1, 1, -1, false));
         assert!(!should_sync_season(1, -1, 0, 0, -1, 0, 4, false));
         assert!(!should_sync_season(1, -1, 0, 0, -1, 0, -1, true));
+    }
+
+    #[test]
+    fn watchdog_only_counts_recent_changes_in_displayed_time() {
+        use super::{CLOCK_RUNNING_WINDOW, Duration, Instant, WatchdogState};
+
+        let mut wd = WatchdogState::default();
+        let start = Instant::now();
+        let tick = start + Duration::from_secs(2);
+        let end = tick + CLOCK_RUNNING_WINDOW;
+        assert!(!wd.observe_clock(86_399, start));
+        assert!(!wd.observe_clock(86_399, start + Duration::from_secs(1)));
+        assert!(wd.observe_clock(0, tick));
+        assert!(wd.observe_clock(0, end - Duration::from_millis(1)));
+        assert!(!wd.observe_clock(0, end));
+        assert!(wd.observe_clock(1, end + Duration::from_secs(1)));
     }
 
     /// Watchdog (Fix 7) protects hurricane/scripted-only weather and special cycles,

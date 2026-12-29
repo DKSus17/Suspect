@@ -211,8 +211,9 @@ LICENCIA Y CRÉDITOS
 -------------------
 VIctory Suspect es software libre, con licencia GPL-3.0 o posterior. Parte de otros proyectos libres, que están nombrados
 en NOTICE.md. El menú de mods es una versión modificada de VISE 0.9.5, de letilav0 (licencia MIT). Los créditos
-completos (NOTICE.md) y las licencias de terceros están en el ZIP de licencias. El código fuente va en su propio ZIP. No
-tiene relación con Rockstar Games, Take-Two, Microsoft ni NVIDIA.
+completos (NOTICE.md) y las licencias de terceros están en el ZIP de licencias. El código fuente va en su propio ZIP.
+Este proyecto no tiene vínculos con los desarrolladores o editores del juego,
+Microsoft ni NVIDIA.
 
 Esta versión lleva trabajo e ideas de otros proyectos libres. Gracias a todos los que participan en ellos:
 - Tequila, de recompdev (GPL-3.0-or-later): el reparto de la iluminación, el arranque que se queda parado, el realce de las

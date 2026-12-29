@@ -61,9 +61,10 @@ for (const [name,width,height] of [["desktop",1440,900], ["mobile",390,844]]) {
 }
 test("narrow phones, tablets and laptops fit their viewports", async ({page}) => {
   await open(page);
-  for(const width of [320,360,375,430,640,768,820,960,1001,1024,1161,1280,1920]){
+  for(const width of [320,360,375,430,640,681,761,768,820,960,1001,1024,1161,1280,1920]){
     await page.setViewportSize({width,height:820});
     await fits(page);
+    await expect(page.locator(".nav-actions").getByRole("link",{name:/Ko-fi/})).toBeVisible();
     const collisions = await page.evaluate(()=> {
       const blocks = [...document.querySelectorAll(".bar > *, .hero .buttons a, .settings-grid > *, .file-row:first-of-type > *, .stats div")];
       return blocks.filter(a=>blocks.some(b=>{
@@ -73,6 +74,10 @@ test("narrow phones, tablets and laptops fit their viewports", async ({page}) =>
       })).map(el=>el.className || el.tagName);
     });
     expect(collisions,"width "+width).toEqual([]);
+    if(width>680){
+      const rows=await page.locator(".community .btn").evaluateAll(links=>new Set(links.map(a=>a.offsetTop)).size);
+      expect(rows,"community links at "+width).toBe(1);
+    }
   }
 });
 test("setup guides, keyboard gallery and walkthrough", async ({page})=>{
@@ -340,9 +345,17 @@ test("v1.2.0 upgrade distinguishes the signed install, manual ZIP and existing f
   await expect(upgrade.locator("h2")).toBeInViewport();
 });
 
-test("Fluxer is the only community that is linked",async({page})=>{
+test("community and optional Ko-fi support links go to Suspect",async({page})=>{
   await open(page);
-  for(const place of [".nav-actions .icon-link",".community .btn.main"]) await expect(page.locator(place)).toHaveAttribute("href","https://fluxer.gg/yH120KAu");
+  await expect(page.locator('meta[name="referrer"]')).toHaveAttribute("content","no-referrer");
+  await expect(page.locator('a[href^="https://"]:not([rel~="noreferrer"])')).toHaveCount(0);
+  for(const area of [".nav-actions",".community"]){
+    const links=page.locator(area);
+    await expect(links.getByRole("link",{name:"Join Fluxer"})).toHaveAttribute("href","https://fluxer.gg/yH120KAu");
+    const support=links.getByRole("link",{name:/Support .*Ko-fi/});
+    await expect(support).toBeVisible();
+    await expect(support).toHaveAttribute("href","https://ko-fi.com/dksuspect");
+  }
   for(const other of ["discord.gg","patreon"]) expect(await page.content()).not.toContain(other);
 });
 

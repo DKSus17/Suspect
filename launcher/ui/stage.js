@@ -26,7 +26,7 @@
   // ── the ways of resting ──
   const quiet = matchMedia('(prefers-reduced-motion: reduce)'), sharp = matchMedia('(prefers-contrast: more), (forced-colors: active)');
   let scene = null, asked = 'auto', calm = false, hint = false, slow = false, holding = true;
-  let visible = document.visibilityState === 'visible', game = false, settle = 0;
+  let visible = document.visibilityState === 'visible', game = false, settle = 0, boosted = false;
   const still = () => calm || quiet.matches;
   const light = () => asked === 'light' || (asked === 'auto' && (hint || slow || (scene && !scene.info().webgl)));
   function update() {
@@ -34,12 +34,14 @@
     root.classList.toggle('is-opaque', light());
     root.classList.toggle('is-contrast', sharp.matches);
     scene?.setReducedMotion(still());
-    scene?.setQuality(light() ? 'light' : 'full');
+    // A game that Suspect Boost made room for gets the canvas too: behind the glass stays the plain night.
+    scene?.setQuality(boosted && game ? 'off' : light() ? 'light' : 'full');
   }
   function rest() {
     const off = !visible || game;
     root.classList.toggle('is-suspended', off);
     if (!scene) return;
+    if (boosted) update();
     if (off || holding) scene.pause(); else scene.resume();
   }
   quiet.addEventListener('change', update);
@@ -490,6 +492,8 @@
       update();
     },
     intro,
+    /** A game started with Suspect Boost is open, or over. */
+    boosted(on) { boosted = on; update(); },
     /** The program's word on the window: in sight or minimized, and with the keyboard or without (the scene goes slower then). */
     windowState(w) {
       clearTimeout(settle);

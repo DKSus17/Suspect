@@ -180,6 +180,12 @@ pub fn hold(home: &Home, change: bool) -> Result<std::fs::File, String> {
     unreachable!()
 }
 
+/// Whether somebody is changing the mods at this moment: a start would wait for them, and perhaps in vain.
+pub fn held(home: &Home) -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new().read(true).share_mode(1).open(home.launcher().join("mods.lock")).is_err_and(|e| e.raw_os_error() == Some(32))
+}
+
 /// What a session is noted with ("SUSPECT Menu + 2": the menu of an earlier launcher in the engine's folder and two mods
 /// of the player's), `None` when nothing would load. With the loader of that menu in place and its own file not there,
 /// the session is noted with that and not with the menu.

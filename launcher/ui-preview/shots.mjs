@@ -18,7 +18,7 @@ const here = fileURLToPath(new URL('.', import.meta.url));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 mkdirSync(OUT, { recursive: true });
 
-const PAGES = ['play', 'graphics', 'display', 'nvidia', 'performance', 'bench', 'mods', 'saves', 'achievements', 'storage', 'versions', 'diag', 'pc', 'news', 'community', 'settings', 'controls', 'overlay', 'options', 'presets'];
+const PAGES = ['play', 'graphics', 'display', 'nvidia', 'performance', 'boost', 'bench', 'mods', 'saves', 'achievements', 'storage', 'versions', 'diag', 'pc', 'news', 'community', 'settings', 'controls', 'overlay', 'options', 'presets'];
 const NATIVE = 'engines=native&later', CLASSIC = 'engines&later';
 // The first page is shown with SUSPECT NATIVE; Graphics with Classic, whose options are the many (Native has its files alone).
 const Q = (page) => (page === 'play' ? NATIVE : CLASSIC);
@@ -172,7 +172,7 @@ try {
     const one = async (name, query, page, before = '', media = []) => {
       if (!want(name)) return;
       await t.cdp('Emulation.setEmulatedMedia', { features: media });
-      await t.open(`lang=es&version=3.0.0&${query}`);
+      await t.open(`${query}&lang=es&version=3.0.0`);
       await watch(t);
       await go(t, page);
       if (before) { await t.run(before); await sleep(700); }
@@ -185,6 +185,19 @@ try {
       await one(`mode-contrast-${page}`, Q(page), page, '', [{ name: 'prefers-contrast', value: 'more' }]);
       await one(`mode-still-${page}`, `${Q(page)}&still`, page);
     }
+    // Suspect Boost: off as it comes, each mode, no figures, the light form, contrast, right to left and a small window.
+    for (const [name, query, media] of [['off', ''], ['smart', '&boost=smart'], ['custom-enough', '&boost=custom&enough'], ['nodata', '&boost=smart&nodata'], ['light', '&boost=smart&ui=light'], ['ar', '&boost=smart&lang=ar'], ['de', '&boost=smart&lang=de'], ['contrast', '&boost=smart', [{ name: 'prefers-contrast', value: 'more' }]]]) {
+      await one(`boost-${name}`, NATIVE + query, 'boost', '', media);
+    }
+    await one('boost-list', `${NATIVE}&boost=smart`, 'boost', `document.querySelector('.bo-kept').open = true, document.querySelector('.g-scroll').scrollTo(0, 9999)`);
+    await one('boost-play', `${NATIVE}&boost=smart`, 'play', `say_.engine({ state: 'preparing', engine: 'native', stage: 'boost' })`);
+    await one('boost-said', `${NATIVE}&boost=smart`, 'boost', `document.querySelector('[data-focus=boost-go]').click()`);
+    // Native's options with their names whole, in the language they are kept in and in one of the longest.
+    for (const lang of ['es', 'ja']) for (const page of ['graphics', 'display', 'nvidia', 'performance']) await one(`native-${lang}-${page}`, `${NATIVE}&lang=${lang}`, page);
+    await one('boost-ja', `${NATIVE}&boost=smart&lang=ja`, 'boost');
+    await t.size(980, 620);
+    await one('boost-small', `${NATIVE}&boost=smart`, 'boost');
+    await t.size(1585, 992);
     await one('home-classic', CLASSIC, 'play');
     await one('home-old-engine', 'later', 'play');
     await one('home-new', 'new', 'play');
@@ -342,7 +355,7 @@ try {
     const names = [];
     for (const [state, query, before = ''] of STATES) for (const [w, h] of [[1601, 1001], [980, 620]]) {
       await t.size(w, h);
-      await t.open(`lang=es&version=3.0.0&${query}`);
+      await t.open(`${query}&lang=es&version=3.0.0`);
       await watch(t);
       const short = await t.run('S.boot.home');
       for (const lang of LANGS) for (const [length, path] of [['short', short], ['long', LONG]]) {
@@ -430,6 +443,90 @@ try {
         await sheet(t, `texts-${engine}-${name}`, names, 4);
       }
     }
+  }
+  // VIrage on the benchmarks page, in each of its states. The runs are mock.js's own: synthetic.
+  if (SETS.includes('virage')) {
+    const names = [];
+    const click = (focus) => `(document.querySelector('[data-focus="${focus}"]').click(), true)`;
+    const pick = (row, at) => `(document.querySelectorAll('[data-focus="${row}"] button')[${at}].click(), true)`;
+    const to = (sel) => `(document.querySelector('${sel}')?.scrollIntoView({ block: 'start' }), true)`;
+    const engine = (p) => `(say_.engine(${JSON.stringify({ engine: 'classic', step: 0, part: 0, parts: 0, done: 0, total: 0, percent: null, rate: null, eta_s: null, message: '', ...p })}), true)`;
+    const result = to('.m-list > section:nth-of-type(2)');
+    const one = async (name, query, { before = [], lang = 'es', size = [1585, 992] } = {}) => {
+      if (!want(name)) return;
+      await t.size(...size);
+      await t.open(`lang=${lang}&version=3.1.0&${query}`);
+      await watch(t);
+      await go(t, 'bench');
+      for (const step of before) { await t.run(step); await sleep(600); }
+      await t.shot(name);
+      names.push(name);
+      const wide = await t.run(`[...document.querySelectorAll('.g-scroll, .vg-table')].map((b) => b.scrollWidth - b.clientWidth)`);
+      if (wide.some((w) => w > 0)) errors.push(`${name}: wider than its box by ${wide}`);
+      await said(t, name);
+    };
+    // The table of the seven passes, whole, at 100 % and 125 % in the longest languages.
+    for (const lang of ['es', 'de', 'ru']) {
+      for (const [w, h, scale] of [[1585, 992, 1], [1268, 794, 1.25]]) {
+        await one(`virage-table-${lang}-${scale * 100}`, `${CLASSIC}&virage=done`, { lang, size: [w, h, scale], before: [to('.vg-table')] });
+      }
+    }
+    // With the keyboard alone: from the first key of the page, Tab reaches every report and the export, each in sight.
+    if (want('virage-keys')) {
+      await t.size(1268, 794, 1.25);
+      await t.open(`lang=es&version=3.1.0&${CLASSIC}&virage=done`);
+      await watch(t);
+      await go(t, 'bench');
+      await t.run(`(document.querySelector('[data-focus="vg-engine"] button').focus(), true)`);
+      const reached = [];
+      for (let i = 0; i < 60 && !reached.at(-1)?.export; i++) {
+        for (const type of ['keyDown', 'keyUp']) await t.cdp('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+        await sleep(150);
+        reached.push(await t.run(`(() => { const e = document.activeElement, r = e.getBoundingClientRect(), box = e.closest('.g-scroll')?.getBoundingClientRect(); return { name: e.getAttribute('aria-label') || e.textContent.trim(), report: !!e.closest('.vg-table'), export: (e.dataset.focus || '').startsWith('vg-export'), seen: !box || (r.top >= box.top - 1 && r.bottom <= box.bottom + 1 && r.right <= box.right + 1) }; })()`));
+        if (reached.at(-1).report && reached.filter((r) => r.report).length === 7) { await t.shot('virage-keys-last-report'); names.push('virage-keys-last-report'); }
+      }
+      await t.shot('virage-keys-export');
+      names.push('virage-keys-export');
+      const reports = reached.filter((r) => r.report).length, hidden = reached.filter((r) => !r.seen).map((r) => r.name);
+      console.log(`check virage-keys: ${reports} reports and ${reached.at(-1)?.export ? 'the export' : 'NOT the export'} reached in ${reached.length} presses, out of sight: ${hidden.length ? hidden.join(' | ') : 'none'}`);
+      if (reports !== 7 || !reached.at(-1)?.export || hidden.length) errors.push('virage-keys: see the check above');
+      await said(t, 'virage-keys');
+    }
+    await one('virage-01-start-classic', CLASSIC);
+    await one('virage-02-start-native', NATIVE);
+    await one('virage-03-series-x-portwatch', NATIVE, { before: [pick('vg-console', 1), pick('vg-kind', 2)] });
+    await one('virage-04-start-foot', NATIVE, { before: [to('.vg-credit')] });
+    const start = [pick('vg-kind', 2), click('vg-go')];
+    await one('virage-05-getting-package', CLASSIC, { before: [...start, engine({ state: 'preparing', stage: 'virage_package', done: 1_400_000, total: 3_527_629 })] });
+    await one('virage-06-engine-preparing', CLASSIC, { before: [...start, engine({ state: 'preparing', stage: 'making', done: 180, total: 400 })] });
+    await one('virage-07-pass-3-of-7', `${CLASSIC}&pass=3`, { before: [...start, engine({ state: 'running' }), 'new Promise((r) => setTimeout(r, 1800))'] });
+    await one('virage-08-done', `${CLASSIC}&virage=done`, { before: [result] });
+    await one('virage-09-done-settings', `${CLASSIC}&virage=done`, { before: [to('.vg-exported, .m-list > section:nth-of-type(2) .m-keys')] });
+    await one('virage-10-not-validated', `${CLASSIC}&virage=invalid`, { before: [result] });
+    await one('virage-11-cut', `${CLASSIC}&virage=cut`, { before: [result] });
+    await one('virage-12-export-incomplete-ask', `${CLASSIC}&virage=cut`, { before: [click('vg-export-cut')] });
+    await one('virage-13-exported', `${CLASSIC}&virage=done`, { before: [click('vg-export-good'), to('#vg-exported')] });
+    let n = 14;
+    const codes = ['virage:not_loaded', 'virage:crash:0xC0000005', 'virage:hash', 'virage:download:offline', 'virage:refused:a mod folder is on', 'virage:setup_failed', 'virage:run_invalid', 'virage:other_module', 'virage:module_missing', 'cancelled',
+      // What the start of either engine answers with.
+      'virage:no_upscaler', 'native:gpu:no_mesh_shaders', 'native:start_failed:The device was removed (0x887A0005)', 'native:ended_early', 'native:no_engine', 'native:no_game', 'no_engine', 'no_game'];
+    for (const code of codes) {
+      const name = code.split(' ')[0].replace(/:(0x\w+)$/, '').replace(/[^\w]+/g, '-');
+      await one(`virage-${n}-error-${name}`, `${CLASSIC}&virage=error&code=${encodeURIComponent(code)}`, { before: [result] });
+      // The toast of the same failure, as the end of the run says it.
+      await one(`virage-${n++}-toast-${name}`, `${CLASSIC}&virage=done`, { before: [start[1], engine({ state: 'failed', message: code })] });
+    }
+    await one('virage-24-older-runs', `${CLASSIC}&virage=many`, { before: [`(document.querySelector('.vg-older').open = true, true)`, to('.vg-older')] });
+    await one('virage-25-comparator-below', `${CLASSIC}&virage=done`, { before: [to('.vg-older, .m-list > .note')] });
+    for (const lang of ['en', 'de', 'ru', 'ar', 'ja']) {
+      await one(`virage-lang-${lang}-start`, NATIVE, { lang });
+      await one(`virage-lang-${lang}-result`, `${CLASSIC}&virage=invalid`, { lang, before: [result] });
+    }
+    for (const [w, h, scale] of [[980, 620, 1], [793, 496, 2]]) {
+      await one(`virage-size-${w}-start`, NATIVE, { size: [w, h, scale] });
+      await one(`virage-size-${w}-result`, `${CLASSIC}&virage=done`, { size: [w, h, scale], before: [result] });
+    }
+    await sheet(t, 'virage', names, 5);
   }
   // The opening, as it goes.
   if (SETS.includes('intro')) {

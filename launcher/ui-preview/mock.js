@@ -146,13 +146,35 @@
   // ?nativesaves: Classic has saved games and SUSPECT NATIVE none yet.
   let active = q.get('engines') === 'native' ? 'native' : 'classic';
   const nativeFiles = { dlss: q.has('nativefiles'), fsr: q.has('nativefiles'), model: q.has('nativefiles') };
-  const nativeHas = { no: q.get('nativeno'), offered: q.has('offered'), version: '1.0.0', saves: q.has('nativesaves') };
+  const nativeHas = { no: q.get('nativeno'), offered: q.has('offered'), version: q.has('offered') ? '1.0.0' : '3.1.0', saves: q.has('nativesaves') };
   const engineInfo = (version, no, gpu, offered = false) => ({ installed: no !== 'no_engine', version: no === 'no_engine' ? '' : version, verdict: no || 'ok', gpu: (no === 'no_engine' ? gpu : no) || 'ok', offered });
-  const engines = () => (q.has('engines') ? { active, native: { ...engineInfo(nativeHas.version, nativeHas.no, q.get('nativegpu'), nativeHas.offered || q.has('nativeold')), old: q.has('nativeold') }, classic: engineInfo('2.4.0', q.get('classicno')) } : null);
+  const engines = () => (q.has('engines') ? { active, native: { ...engineInfo(nativeHas.version, nativeHas.no, q.get('nativegpu'), nativeHas.offered || q.has('nativeold')), old: q.has('nativeold') }, classic: engineInfo(q.get('engineold') || '3.1.0', q.get('classicno')) } : null);
   const nativeCard = (card = boot().pc.card) => (q.has('amd') ? { name: 'AMD Radeon RX 7800 XT', maker: 'amd', vram_mb: 16310, budget_mb: 15400, driver: q.has('olddriver') ? '25.5.1' : '25.9.1', arch_name: 'RDNA 3' } : { ...card, maker: 'nvidia' });
   // The list before playing is the engine's in use: SUSPECT NATIVE's has its card of any maker and none of Classic's files.
   const nativeChecks = () => [[nativeHas.no && nativeHas.no !== 'no_engine' ? nativeHas.no : 'gpu', nativeHas.no && nativeHas.no !== 'no_engine' ? 'block' : 'ok', nativeCard().name], ['folder', 'ok', ''], ['prepared', 'ok', ''], ['disk', 'ok', '212'], ['ram', 'warn', '5'],
     ...(q.has('norebar') ? [['no_rebar', 'warn', nativeCard().name]] : []), ...(q.has('olddriver') ? [['driver_old', 'warn', '25.5.1', '25.6.1 (32.0.21013.1000)']] : [])].map(([code, level, value, of = '']) => ({ code, level, value, of }));
+  const VIRAGE_PASSES = ['abismo-key-road-day-night', 'vice-city-downtown-1-day-night', 'atlantic-coast-day-night', 'port-gellhorn-road-day-night', 'jason-house-day-night', 'fast-drive-150kmh-day-night', 'fast-drive-220kmh-day-night'];
+  let virageLive = null;
+  const virageView = (run, state, more = {}) => ({ created: now - 600, route: 'tracks/virage-reference.toml', preset: 'custom', passes: run.kind === 'quick' ? 1 : 7, version: '3.1.0', error: '', state, pass: 0, unverified: 'ray_reconstruction', port: { console: run.console, render_width: '1280', render_height: '720', output_width: '1920', output_height: '1080', upscaler: 'dlss', upscaler_mode: 'quality', ray_tracing: 'true', frame_generation: 'false', motion_blur: 'false' }, ...run, ...more });
+  const viragePass = (i, over = {}) => ({ number: i + 1, name: VIRAGE_PASSES[i], dir: `pass_0${i + 1}_${VIRAGE_PASSES[i]}`, verified: true, avg_fps: 58.4 - i * 2.3, low1_fps: 41.2 - i * 1.6, p99_ms: 22.4 + i * 1.3, stutters: 2 + i, over_50: i % 3, seal: 'CUSTOM / UNRANKED', report: true, ...over });
+  const virageRun = (id, check, more = {}) => virageView({ engine: 'classic', console: 'series-s', kind: 'portwatch', id, ended: true, ...more }, more.ended === false ? 'cut' : 'ended', { check });
+  const virageRuns = (which) => {
+    const all = VIRAGE_PASSES.map((_, i) => viragePass(i));
+    const good = virageRun('good', { completed: true, validated: true, reasons: [], fg: 'off', passes: all });
+    if (which === 'done') return [good];
+    if (which === 'many') return [good, virageRun('old', good.check, { engine: 'native', created: now - 90000 })];
+    if (which === 'invalid') return [virageRun('invalid', { completed: true, validated: false, reasons: ['verify:3:csv_sha256 the CSV differs from the recorded hash', 'render:0:960x540'], fg: 'unverified', passes: all.map((p, i) => (i === 2 ? viragePass(i, { verified: false, avg_fps: null, low1_fps: null, p99_ms: null, stutters: null, over_50: null }) : p)) })];
+    if (which === 'cut') return [virageRun('cut', { completed: false, validated: false, reasons: ['cut:0', 'missing:4', 'missing:5', 'missing:6', 'missing:7'], fg: 'unverified', passes: all.map((p, i) => (i > 2 ? viragePass(i, { verified: false, avg_fps: null, low1_fps: null, p99_ms: null, stutters: null, over_50: null, report: false }) : p)) }, { ended: false })];
+    if (which === 'error') return [virageRun('error', { completed: false, validated: false, reasons: ['missing:1'], fg: 'unverified', passes: [viragePass(0, { verified: false, report: false })] }, { kind: 'quick', error: q.get('code') || 'virage:not_loaded' })];
+    return [];
+  };
+  const nativeValues = { resolution: '1920x1080', lighting_quality: 'high', frame_generation: '2x', frame_generator: q.get('gen') || 'mvfg' };
+  const nativeOptions = () => ({ path: 'C:\\...\\settings.ini', running: q.has('running'), ps5_on: nativeValues.upscaler === 'dlss', ps5_short: false, ps5_x: q.has('series-s'), fsr_frames: !q.has('rtx40'), rows: [
+    ['upscaler', 'nvidia', 'upscaling', ['off', 'dlss', 'fsr'], 'frame_reset'], ['resolution', 'display', 'screen', ['3840x2160', '1920x1080'], 'restart'], ['tearing', 'display', 'limits', ['1', '0'], 'restart'],
+    ['texture_detail', 'graphics', 'detail', ['full', '1 level down', '2 levels down'], 'live'], ['aniso', 'graphics', 'detail', ['16', '8', '0'], 'restart'], ['lighting_quality', 'graphics', 'raw', ['low', 'medium', 'high', 'ultra'], 'live'],
+    ['crowd_density', 'performance', 'world', ['0%', '50%', '100%'], 'live'],
+    ['frame_generation', 'nvidia', 'fg', ['off', '2x'], 'live'], ['frame_generator', 'nvidia', 'fg', ['dlss', 'fsr'], 'live'],
+  ].map(([id, page, section, choices, when]) => ({ id, page, section, choices, when, value: nativeValues[id] || '' })) });
   const answers = {
     settings_view: view, settings_change: ({ changes }) => { for (const c of changes) set(c.id, c.value); undo = ['change', changes.map((c) => c.id)]; return view(); }, settings_reset: ({ ids, every }) => { for (const r of rows) if (every || ids.includes(r.id)) set(r.id, null); if (every || ids.includes('controls.preset')) { set('controls.preset', 'classic'); set('controls.keyboard_driving', 'on'); } undo = ['reset', ids]; return view(); },
     // ?pckeys: who played before the keys of a PC and never chose any.
@@ -221,6 +243,10 @@
     },
     mfg_state: () => ({ installed: mfg, other: !mfg && q.has('rich') ? 'C:\\...\\versions\\v2.0.0\\mfg\\winmm.dll' : null, use_here: { 20: 'needed', 30: 'needed', 40: 'extra' }[series] || 'no' }), mfg_install: () => ({ file: 'MFGUnlocker.dll', settings: [], settings_failed: '' }), mfg_remove: () => ({ file: 'MFGUnlocker.dll', settings: [['graphics.fg_backend', 'auto']], settings_failed: '' }),
     get_engines: engines, set_engine: ({ engine }) => { active = engine; return engines(); },
+    // SUSPECT NATIVE's own options: a few of each page, as `native_settings.rs` answers them.
+    native_options: () => nativeOptions(),
+    native_options_change: ({ changes }) => { for (const c of changes) nativeValues[c.key] = c.value; return nativeOptions(); },
+    native_options_ps5: () => { Object.assign(nativeValues, { upscaler: 'dlss', lighting_quality: 'high' }); return nativeOptions(); },
     // ?nativefiles: NVIDIA's and AMD's files for SUSPECT NATIVE are there.
     native_files: () => (q.has('engines') ? { ...nativeFiles } : null), native_fetch: ({ what }) => { nativeFiles[what] = true; return { ...nativeFiles }; },
     native_update: async () => {
@@ -238,7 +264,7 @@
     saves_list: ({ native }) => ({ slots: native && !nativeHas.saves ? [] : [{ name: 'Example game', id: 'a', bytes: 5400000, modified: now - 5000 }], other: q.has('engines') && (native || nativeHas.saves) ? [{ name: 'Example game', id: 'a', bytes: 5400000, modified: now - 90000 }] : [], copies: q.has('new') || native ? [] : [
       ...(q.has('rich') ? [['play-3-0', 'After playing', 'played', 0, 2], ['auto-2-0', 'Before choosing another saved game', 'safety', 0, 2], ['play-2-0', 'After playing', 'played', 1, 2], ['copy-1-0', 'Before the bank', 'own', 1, 1]] : []), ['play-1-0', 'After playing', 'played', 3, 1], ['auto-1-0', 'Before update', 'safety', 9, 1],
     ].map(([id, name, kind, days, slots], i) => ({ id, name, kind, automatic: kind !== 'own', created: Math.floor(new Date(new Date().setHours(0, 30 - i, 0, 0)).setDate(new Date().getDate() - days) / 1000), slots })), failed: q.has('bad') ? 'There is not enough space on the disk. (os error 112)' : '' }),
-    storage_state: () => ({ caches: [{ id: 'engine', path: '', exists: true, bytes: 9.1e9, files: 1, modified: now, parts: [['shaders', 5.2e9], ['images', 3.9e9]] }], saves: { path: 'C:\\...\\saves', exists: true, bytes: 5e6, parts: [] }, settings: { path: 'C:\\...\\settings.ini', exists: true, bytes: 9000, parts: [] }, settings_toml: { path: 'C:\\...\\suspect.toml', exists: true, bytes: 2000, parts: [] }, backups: 'C:\\Users\\You\\Documents\\Suspect Backups' }),
+    storage_state: () => ({ caches: [{ id: 'engine', path: '', exists: true, bytes: 9.1e9, files: 1, modified: now, parts: [['shaders', 5.2e9], ['images', 3.9e9]] }], saves: { path: 'C:\\...\\saves', exists: true, bytes: 5e6, parts: [] }, settings: { path: 'C:\\...\\settings.ini', exists: true, bytes: 9000, parts: [] }, settings_toml: { path: 'C:\\...\\suspect.toml', exists: true, bytes: 2000, parts: [] }, backups: 'C:\\Users\\You\\Documents\\Suspect Backups', virage: { path: 'C:\\...\\virage', exists: true, bytes: 8.4e9, parts: [] } }),
     poweroff_count: () => q.get('poweroff') || 'cancelled',
     old_menu: ({ on }) => { mods.menu = on ? 'on' : 'off'; return null; },
     mods_look: ({ base }) => lookAt(base),
@@ -268,6 +294,12 @@
       return view.buffer;
     },
     log_problems: () => ({ name: 'example-runtime.log', lines: [] }),
+    // ?virage=done|invalid|cut|error|many: runs of VIrage kept (synthetic, like every number here). virage_run starts
+    // one, whose events are said by hand (say_.engine) and whose pass is ?pass=<n>.
+    virage_list: () => virageRuns(q.get('virage')),
+    virage_run: ({ engine, console, kind }) => { virageLive = virageView({ engine, console, kind, id: 'now', ended: false }, 'running', { pass: Number(q.get('pass')) || 0, check: null }); return null; },
+    virage_status: () => virageLive, virage_cancel: () => { virageLive = null; return null; }, virage_report: () => null,
+    virage_export: ({ id }) => ({ folder: `C:\\Users\\You\\AppData\\Local\\Suspect\\virage\\exports\\${id}`, files: VIRAGE_PASSES.flatMap((n, i) => [`pass_0${i + 1}_${n}/run_01.json`, `pass_0${i + 1}_${n}/series_summary.json`]), incomplete: id.startsWith('cut') }),
     // ?updates=kept|again: newer programs, and what the engine does to the player's shaders.
     update_check: () => ({
       manifest: { channel: config.channel, launcher: { version: '9.0.1', tag: 'v9.0.1', size: 45913600 }, engines: [{ version: '9.0.1', tag: 'v9.0.1', size: 153064047, notes: {} }], native: nativeHas.offered ? { version: '1.0.1', tag: 'native-v1.0.1', size: 61000000 } : null, news: [], links: {} },
@@ -276,6 +308,20 @@
     // ?shortcut: the desktop shortcut is there; ?quick=prepare_first|no_game: the window opened by a start without it.
     shortcut_look: () => (q.has('shortcut') ? 'Suspect' : null), shortcut_make: () => ({ state: 'created', name: 'Suspect' }), shortcut_remove: () => ({ state: 'removed', name: 'Suspect' }), quick_reason: () => q.get('quick'),
   };
+  // ?boost=off|smart|custom: Suspect Boost, a PC short of memory (?enough: one with plenty; ?nodata: no figures).
+  const boost = { mode: q.get('boost') || 'off', before_play: true, reopen: false, apps: q.has('boost') ? { 'c:\\web\\web.exe': 'Navegador', 'c:\\chat\\chat.exe': 'Chat de voz', 'c:\\old\\old.exe': 'Editor de fotos' } : {} };
+  const program = (key, name, ram_mb, vram_mb, more = {}) => ({ key, name, ram_mb, vram_mb, commit_mb: ram_mb, count: 1, shield: '', note: '', cannot: '', chosen: key in boost.apps, ...more });
+  answers.boost_look = ({ set } = {}) => {
+    if (set) Object.assign(boost, set);
+    const none = q.has('nodata'), enough = q.has('enough');
+    const list = [program('c:\\web\\web.exe', 'Navegador', 2140, 612, { note: 'browser', count: 14 }), program('c:\\chat\\chat.exe', 'Chat de voz', 684, 218, { note: 'voice' }), program('c:\\music\\music.exe', 'Música', 412, 96, { cannot: 'tray' }), program('c:\\notes\\notes.exe', 'Notas', 180, 0),
+      program('c:\\store\\store.exe', 'Tienda', 520, 140, { shield: 'store' }), program('c:\\windows\\explorer.exe', 'Explorador', 240, 88, { shield: 'windows' }), program('c:\\rgb\\rgb.exe', 'Luces', 160, 12, { shield: 'driver' })];
+    if (boost.apps['c:\\old\\old.exe']) list.push(program('c:\\old\\old.exe', 'Editor de fotos', 0, 0, { cannot: 'away' }));
+    return { ...boost, engine: 'native', elevated: false, short: none || enough ? [] : ['ram', 'vram'], list,
+      ram: none ? null : { total_mb: 16310, free_mb: enough ? 10800 : 4870, commit_mb: 14100 },
+      card: { name: 'NVIDIA GeForce RTX 3070', integrated: false, total_mb: 8192, used_mb: none ? null : enough ? 640 : 1910, shared_total_mb: 8155, shared_mb: none ? null : 174, by_program: !none && !q.has('igpu') } };
+  };
+  answers.boost_free = () => ({ what: 'done', short: [], closed: ['Navegador'], left: [{ name: 'Chat de voz', why: 'asks' }], ram_mb: 2011, commit_mb: 2300, vram_mb: 598, took_ms: 1240 });
   // What the window asked for, for the test of its pages.
   window.PREVIEW_CALLS = [];
   window.__TAURI__ = {

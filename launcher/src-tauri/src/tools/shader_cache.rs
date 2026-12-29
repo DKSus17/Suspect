@@ -172,7 +172,7 @@ pub fn relocate(home: &Home, folder: Option<&Path>) -> Result<u64, String> {
 }
 
 /// Gives a whole copy its name. An antivirus may have one of the new files open for a moment, and then Windows refuses.
-fn name(part: &Path, to: &Path) -> std::io::Result<()> {
+pub(crate) fn name(part: &Path, to: &Path) -> std::io::Result<()> {
     for _ in 0..20 {
         if std::fs::rename(part, to).is_ok() {
             return Ok(());

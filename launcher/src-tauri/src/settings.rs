@@ -1159,6 +1159,11 @@ pub fn card_memory(pc: &Pc) -> u64 {
     pc.card.as_ref().map_or(0, |card| card.vram_mb)
 }
 
+/// Whether raw reflections (Beer RR) may not fit this card, for SUSPECT NATIVE's PS5 Pro profile: as Classic warns of its own.
+pub(crate) fn raw_reflections_short(pc: &Pc) -> bool {
+    fit::short_of_memory("graphics.rr_raw", pc, &UnifiedDoc::new())
+}
+
 fn list_presets(home: &Home, pc: &Pc, doc: &UnifiedDoc) -> Vec<PresetRow> {
     let short = |p: &Preset| {
         // As the options would stay after it.

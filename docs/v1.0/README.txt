@@ -118,5 +118,6 @@ LICENCE
 -------
 VIctory Suspect is a modified version of VIctory Bogdy, under GPL-3.0 or later (LICENSE.txt). The source code is on the
 same download page, the credits are in NOTICE.md and the licences of third parties are in
-VIctory-Suspect-v1.0-licenses.zip. By using it you accept the Microsoft and AMD licences in it. It is not related to Rockstar Games, Take-Two, Microsoft or
-NVIDIA.
+VIctory-Suspect-v1.0-licenses.zip. By using it you accept the Microsoft and AMD licences in it.
+This project is not affiliated with the game’s developers, its publishers,
+Microsoft or NVIDIA.

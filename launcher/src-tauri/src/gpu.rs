@@ -156,6 +156,9 @@ pub fn nvidia_driver(version: [u16; 4]) -> String {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Card {
     pub index: u32,
+    /// Its number in Windows until the PC or its driver starts again, high and low half: its counters go by it (`boost`).
+    #[serde(skip)]
+    pub luid: (i32, u32),
     pub name: String,
     pub vendor: u32,
     pub device: u32,
@@ -625,6 +628,7 @@ pub fn cards(deep: bool) -> Vec<Card> {
             let end = desc.Description.iter().position(|&c| c == 0).unwrap_or(desc.Description.len());
             let mut card = Card {
                 index: i,
+                luid: (desc.AdapterLuid.HighPart, desc.AdapterLuid.LowPart),
                 name: String::from_utf16_lossy(&desc.Description[..end]).trim().to_string(),
                 vendor: desc.VendorId,
                 device: desc.DeviceId,

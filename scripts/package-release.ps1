@@ -105,7 +105,7 @@ try {
     # RenoDX, in the engine.
     Copy-Item -LiteralPath (Join-Path $repo 'engine\shaders\hdr\renodx\LICENSE') -Destination (Join-Path $texts 'licenses\RenoDX-LICENSE.txt')
     $about = "$Name-source.zip is the source of both programs (commit $Commit).", "suspect-classic.exe was built from $($info.commit) and the launcher from $($launcherInfo.commit); what they are built from is the same.", 'How to build them: README.md inside it.'
-    if ($nativeInfo) { $about += "Suspect-Native-$($nativeInfo.version).exe is a modified version of Darner $($nativeInfo.darner) (commit $($nativeInfo.commit)): our name, icon, colours and texts; its source is Suspect-Native-$($nativeInfo.version)-source.zip." }
+    if ($nativeInfo) { $about += "Suspect-Native-$($nativeInfo.version).exe is a modified version of Darner $($nativeInfo.darner) (commit $($nativeInfo.commit)): our name, icon, colours and texts, and changes of our own; its source is Suspect-Native-$($nativeInfo.version)-source.zip." }
     $source = Join-Path $root "$Name-source.zip"
     & git -C $repo archive --format=zip "--prefix=$Name-source/" -o $source $Commit
     if ($LASTEXITCODE) { throw "git archive failed ($LASTEXITCODE)" }

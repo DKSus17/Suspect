@@ -40,6 +40,8 @@ Modified by Suspect since 2026-12-22:
   Jaxe (92ca932, GPL-3.0).
 - A frame that Ray Reconstruction with raw reflections misses no longer restarts the history of the upscaler and of frame
   generation: after isitrunningonounce's pull request 531 of larp-more-better (GPL-3.0).
+- The sun's soft shadows skip lit pixels cascade by cascade, not all or none for the whole screen: after
+  larp-more-better 0.9.1 (8e9044a, GPL-3.0), the replaced code and its test.
 - Under Wine the start no longer asks for a setting of NVIDIA's Windows driver: after Bionov's pull request 467 of
   larp-more-better (GPL-3.0).
 - The thread that shows the generated frames no longer keeps a processor core busy while the card makes them, after Bionov's
@@ -116,6 +118,8 @@ Modified by Suspect since 2026-12-22:
   request 792 of larp-more-better (GPL-3.0).
 - The frame pacing Auto (VRR) caps the shown frames just under the display's refresh rate, except with XeSS Frame Generation:
   after davemathews12's pull request 791 of larp-more-better (GPL-3.0). Amelo32 found the cause.
+- With Auto (VRR), DLSS frame generation through Streamline begins again from off, and Reflex's limit is given for the frames shown
+  once it generates: timorjay's pull request 47 of Suspect, who found both causes and wrote the tests.
 - A press of View let go just after the wait for Menu stays down long enough for the game to read it: the case is of brunofgmag's
   pull request 766 of larp-more-better (GPL-3.0); the change is in Suspect's own chord.
 - A streamed texture whose growth was refused asks next for every level down to the one it shows
@@ -392,6 +396,7 @@ given where they do:
 - The pressure on the card's memory (`crates/suspect-gpu/src/cardmem.rs`): LarpCity's 6865 and livingprism.
 - The varied weather (`crates/suspect-weather`): Beer 0.13.0 by Foxhound (GPL-3.0-or-later). View and Menu on one pad
   (`crates/suspect-hle/src/modules/gameinput/menu.rs`) is after the same program (58ac30e).
+- The clock of the weather's watchdog (`apps/suspect/src/weather.rs`): timorjay, in pull request 42 of Suspect.
 - The queue the generated frames are presented on (`crates/suspect-gpu/src/present_queue.rs`) and the mean of their times
   (`dlssfg.rs`): AMER v5.2.5 (43caa0d) and v5.2.3. The late release of frame generation's resources: VODKA 2918 (0e53bc9).
 - The engine's own frame generation, MVFG (`crates/suspect-gpu/src/mvfg.rs` and `.hlsl`): the frame generator of the PS5
@@ -408,6 +413,18 @@ given where they do:
   and VODKA (`emit/bitcode/opt/guarded.rs`); bounded loops and FLM3 of Native-Runtime-AMD (`bounded_loops.rs`, `flm3.rs`); the walk of
   the registers in use, slatefield's (`ir.rs`); the strict operations, Arkenoz's (VODKA 1141); wide tiles, jhonboy123's
   (VODKA 303) and plt-ops' (2534); and the modes put back after a failure, hodenbaer's (1505).
+- Branches on the plain condition for AMD's cards (`crates/suspect-shader`: `emit/bitcode/opt.rs` `branch_on_plain_conditions`,
+  `SUSPECT_PLAIN_BRANCHES`, off unless asked for): iceboerg00 (`larp-amd` 5414ec2) and silverspell03 (VODKA 3969), GPL-3.0-or-later.
+- The draws of the power lines and plants that wait for each other on AMD's cards (`crates/suspect-gpu/src/radeonwait.rs`, `SUSPECT_RADEON_WAIT`,
+  off unless asked for): BoogieWoogie23's `meshdrain.rs` (`larp-amd` 3683), Sauce, RYUKI and Hustler-AMD, GPL-3.0-or-later.
+- AMD's Anti-Lag 2 (`crates/suspect-gpu/src/antilag.rs`, `SUSPECT_ANTILAG`, off unless asked for): Hustler-AMD's `antilag.rs` by
+  notpyrodonkey, GPL-3.0-or-later. The interface is that of the Anti-Lag 2 SDK, copyright (c) 2024 Advanced Micro Devices, Inc.,
+  MIT; its notice is in the file.
+- The first lane looked for in both words of a ballot on AMD's cards (`crates/suspect-shader`: `emit/bitcode/opt.rs`
+  `look_at_both_ballot_words`, `SUSPECT_BOTH_BALLOT_WORDS`, off unless asked for): pyrodonkey's Hustler-AMD (3f038a6), GPL-3.0-or-later. What an empty
+  ballot gives is ours.
+- First-lane reads of a value all lanes hold kept for AMD's compiler (`crates/suspect-shader`: `emit/lower.rs`,
+  `SUSPECT_UNIFORM_FIRST_LANE`): Jason Wong (vodka-rdna c99dda9), GPL-3.0-or-later.
 - The switch that skips the opening films (`crates/suspect-hle/src/modules/bink.rs`): C-GDev, with the idea of XCL's pull
   request 1053 (GPL-3.0-or-later).
 - What Discord shows (`crates/suspect-hle/src/discord.rs`): victory-beta22's `discord_presence.rs`.

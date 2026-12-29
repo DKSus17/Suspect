@@ -1,4 +1,86 @@
-**Windows v3.0.1** · [Setup](docs/v3.0.1/release/README.txt) · [Changes](docs/v3.0.1/release/notes.md) · [Español](docs/v3.0.1/release/notas.md)
+**Windows v3.1.1** · [Setup](docs/v3.1.1/release/README.txt) · [Changes](docs/v3.1.1/release/notes.md) · [Español](docs/v3.1.1/release/notas.md)
+
+## v3.1.1
+
+Suspect Classic is the same file as in 3.1.0, and its results are below. One PC: Windows 11, a Ryzen 5 5600X and an RTX 3070 with 8 GB, with a 16:9 screen.
+
+| What | Result |
+| --- | --- |
+| Suspect Native: ray-traced sun shadows on high, two places by day | 3.1.0 shows the rows of squares, the fix does not. Same places, same settings |
+| Suspect Native: HUD, menus and map at 2560x1080 and 3840x1080, on a 16:9 screen with black bars | The pause menu and the map reach both sides. At 3840x1080 the HUD's money lies at the right end. The strip behind the map's tabs does not reach the sides. The minimap and the marks in the world were not seen |
+| Suspect Native: the map's cursor and the menus' pointer with a wide resolution | The map's cursor starts in the middle of the picture, on the player. Not tried with a mouse |
+| Suspect Native: first start over 3.1.0 and over 3.0.1 | Both ended with no errors |
+| Suspect Native: VIrage at 4K with DLSS Quality | 20.1 FPS in one run; 3.1.0 had 19.5 and 19.9 in the same conditions. Not lower; one run does not show a gain |
+| Launcher: Suspect Native updated from 3.1.0 and from 3.0.1, and back to 3.0.1 | Saved games and settings made for the test stayed the same. The launcher updating itself was not tried |
+| Launcher: the ZIP of Diagnostics and the problems in the last log, with Suspect Native | Only the automatic tests; not tried from its window |
+| Automatic tests of the launcher | 620 pass, 0 fail, 16 are not run by themselves |
+| Automatic tests of Suspect Native | 1,075 pass, 9 fail, 56 are not run by themselves. Eight are the ones of 3.1.0; the ninth failed with all of them at once and passes by itself, three times of three |
+| A real ultrawide screen | Not tried |
+| The blue dots on a Radeon RX 9000 | Not tried |
+| The error at the start "no low addresses are to be had", on a PC that had it | Not tried |
+| Linux | Not tried |
+
+## v3.1.0
+
+One PC: Windows 11, a Ryzen 5 5600X and an RTX 3070 with 8 GB, December 28, 2026. The frame rates below are of this PC only.
+
+| What | Result |
+| --- | --- |
+| VIrage quick test, Series S, Suspect Classic, from the launcher's window | Completed and validated |
+| VIrage quick test, Series S, Suspect Native, from the launcher's window | Completed and validated |
+| First test of Classic with no VIrage cache | The player's cache was copied (4.4 GB, 15 s), the test ended and was validated |
+| VIrage quick test, Series X, both engines, on a 1080p screen | Ends, not validated. Not tried on a 4K screen |
+| VIrage seven passes (PortWatch), Series S, each engine, from the launcher's window | Completed and validated |
+| VIrage seven passes (PortWatch), Series X, each engine, on a 1080p screen | Ends, not validated |
+| VIrage Reference test (seven passes), Series S, Suspect Classic | Completed, profile validated; VIrage's seal NON-COMPLIANT only because frame generation could not be checked |
+| VIrage Reference test, Suspect Native | Not tried |
+| The published Suspect Classic 3.1.0 ZIP | Its program is the one tested here. Of 83,513 shaders, players keep all those already prepared but one |
+| Clean install, update from 3.0.1 and going back, with test data | Saved games, settings, mods and screenshots stay the same. The download from GitHub was not tried before publishing |
+| Automatic tests of the launcher | 617 pass, none fail, 16 are not run by themselves |
+| Automatic tests of Suspect Classic | 7,006 pass, 2 fail, 234 are not run by themselves. One failed in 3.0.1 too; the other fails now and then, on code that has not changed since 3.0.0 |
+| Automatic tests of Suspect Native | 1,062 pass, 8 fail, 56 are not run by themselves. Six failed in 3.0.1 too; two expected an older size and pass with it |
+| Shaders for Radeon and NVIDIA cards, Suspect Classic, a sample of 2,117 against the published engine | All the same with the default settings. No Radeon was at hand |
+| Frame generation, Suspect Classic, 1080p, DLSS quality, ray tracing, Series X | MVFG 2x: 59 to 61 pictures a second from about 30, 43 ms at its first start. FSR 2x: 60 to 61, 751 ms at its first start. A slow camera; the game's HUD was not looked at |
+| Frame generation, Suspect Native, FSR 2x, 1080p | 65 to 70 pictures a second from about 33. Small remains under a moving car |
+| Frame generation, Suspect Native, FSR 2x, 4K with 8 GB | Lowers the frame rate a lot. Not advised |
+| Suspect Boost, with test programs | Closed and opened again only what was ticked. Not tried in a real game session |
+| Linux | Not tried |
+
+### Frame rate, against the version before
+
+VIrage's seven reference passes, Series X, 3840x2160 on a 1080p screen, DLSS Quality, ray tracing, no frame generation. Two sessions per version, one after another, with the shaders already prepared.
+
+| | Before | 3.1.0 |
+| --- | --- | --- |
+| Suspect Native (before: 3.0.1), average | 15.98 and 16.49 FPS | 19.88 and 19.51 FPS |
+| Suspect Native, 1 % low | 5.54 and 6.93 FPS | 7.92 and 7.33 FPS |
+| Suspect Classic (before: 3.0.0), average | 18.81 and 18.73 FPS | 18.99 and 19.10 FPS |
+| Suspect Classic, 1 % low | 3.26 and 2.83 FPS | 2.56 and 3.61 FPS |
+
+- **Suspect Native**: 21 % more on average, with the default settings of each version. They are not the same: on an RTX 20 or 30, 3.1.0 uses DLSS model K at Quality where 3.0.1 used M, and on a card with 8 GB at 3840x2160 it reads surfaces one level less fine. How much comes from each was not measured. Other cards may gain less, and at 1080p a build from earlier that day was level with 3.0.1.
+- **Suspect Classic**: no conclusion. Three of its four sessions, both of 3.0.0 and one of 3.1.0, were not valid: the game paused too long loading the city at 150 or 220 km/h. The averages are level.
+
+### Suspect Native: pauses on the way back
+
+The first pass over five zones, on a cache that had already been through them; three starts before the change and four after it.
+
+| | Before | After |
+| --- | --- | --- |
+| Frames over 100 ms, per start | 4 / 3 / 4 | 0 / 0 / 0 / 0 |
+| Longest frame | 307 to 782 ms | 48 to 84 ms |
+| 1 % low | 19.4 to 21.1 FPS | 23.7 to 26.1 FPS |
+| Average | 35.15 FPS | 35.20 FPS |
+
+It takes about 160 MB more memory. Places the game has not been through before may still pause.
+
+### Suspect Classic: driving very fast, 3.0.0 and 3.1.0
+
+The fast-drive passes of VIrage's reference track, Series S, VIrage loaded as a mod in both (3.0.0 has no exclusive mode), prepared cache, one session per version. FPS / 1 % low / frames over 50 ms:
+
+| Pass | Classic 3.0.0 | Classic 3.1.0 |
+| --- | --- | --- |
+| 150 km/h | 27.40 / 6.4 / 275 | 26.76 / 6.1 / 300 |
+| 220 km/h | 28.11 / 7.4 / 196 (VIrage marked this run invalid: a streaming pause too long) | 27.99 / 7.5 / 194 |
 
 ## v3.0.1
 

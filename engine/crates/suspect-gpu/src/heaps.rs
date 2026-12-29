@@ -96,7 +96,21 @@ fn isolated_on_large_card(dedicated: u64, mid: bool, isolate: bool) -> bool {
     isolate && dedicated != 0 && !split_card(dedicated, mid)
 }
 
+/// Whether streamed geometry's chunk of `len` is one that `SUSPECT_GEOMETRY_SMALL_HEAPS=1`
+/// gives a heap of its own size on the cards over [`GEOMETRY_CARD`] and under [`LOW_END`] too.
+/// There it is cut from the 16 MiB heaps it shares with ray tracing's structures, which stay
+/// while one piece of them is taken; `crate::pieces` asks for chunks of 4 MiB, a whole small heap.
+fn small_heap_geometry(kind: Kind, pool: crate::hostmem::Pool, dedicated: u64, len: u64) -> bool {
+    kind == Kind::CardTiles && pool == crate::hostmem::Pool::Geometry && low_end(dedicated) && len <= GEOMETRY_TILES_HEAP
+}
+
 fn geometry_tiles(kind: Kind, pool: crate::hostmem::Pool, dedicated: u64, len: u64) -> Kind {
+    static ON: OnceLock<bool> = OnceLock::new();
+    if small_heap_geometry(kind, pool, dedicated, len)
+        && crate::perf_flags::env_bool_default_off(&ON, "SUSPECT_GEOMETRY_SMALL_HEAPS", "streamed geometry in heaps of 4 MiB on every card under 10 GiB")
+    {
+        return Kind::CardGeomTiles;
+    }
     geometry_tiles_with(kind, pool, dedicated, len, crate::cardmem::mid_tier(), crate::perf_flags::card_subheaps())
 }
 
@@ -471,11 +485,11 @@ fn create_heap(
     CREATED[kind as usize].fetch_add(1, Ordering::Relaxed);
     crate::made::at("heap of placed buffers", heap_size);
     crate::hostmem::heap_of_pieces(kind.place(), heap_size);
-    crate::residency::set_heap(
-        device,
-        &heap,
-        if kind.on_card() { crate::residency::Priority::Critical } else { crate::residency::Priority::Low },
-    );
+    if kind.on_card() {
+        crate::residency::buffer_heap(device, &heap, Some(crate::residency::Priority::Critical));
+    } else {
+        crate::residency::set_heap(device, &heap, crate::residency::Priority::Low);
+    }
     crate::host::name(&heap, || format!("heap of placed buffers ({kind:?})"));
     Ok(heap)
 }
@@ -1765,6 +1779,19 @@ mod lifetime_heap_tests {
         assert!(!split_card(0, true));
         assert!(!split_card(16 << 30, true));
         assert!(split_card(6 << 30, false));
+    }
+
+    #[test]
+    fn the_switch_gives_an_8_gib_cards_geometry_heaps_of_a_chunk() {
+        use crate::hostmem::Pool as Use;
+        let (vram, chunk) = (8018 << 20, 4 << 20);
+        assert!(small_heap_geometry(Kind::CardTiles, Use::Geometry, vram, chunk));
+        assert!(!small_heap_geometry(Kind::CardTiles, Use::Geometry, vram, chunk + STEP));
+        assert!(!small_heap_geometry(Kind::CardTiles, Use::RayTracing, vram, chunk));
+        assert!(!small_heap_geometry(Kind::CardTiles, Use::Geometry, 10 << 30, chunk));
+        let heap = card_heap_size_with(Kind::CardGeomTiles, vram, false);
+        assert_eq!(Kind::CardGeomTiles.resolved_with(vram, false, true), Kind::CardGeomTiles);
+        assert_eq!((heap, piece_len(Kind::CardGeomTiles, chunk, heap)), (chunk, Some(chunk)));
     }
 
     #[test]

@@ -46,13 +46,15 @@ pub struct StorageState {
     /// The settings of the engines after 2.0.0-beta.
     pub settings_toml: Place,
     pub backups: String,
+    /// VIrage's own caches, both engines' together.
+    pub virage: Place,
 }
 
 fn seconds(t: std::time::SystemTime) -> u64 {
     t.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
-fn plain_dir(path: &Path) -> bool {
+pub(crate) fn plain_dir(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink())
 }
 
@@ -140,6 +142,7 @@ pub fn state(private: &Path, backups: &Path, measure_it: bool) -> StorageState {
         settings: place("settings", &title_dir(private).join("settings.ini"), measure_it, false),
         settings_toml: place("settings_toml", &private.join("data").join(crate::dialect::TOML), measure_it, false),
         backups: backups.display().to_string(),
+        virage: virage_place(private),
     }
 }
 
@@ -161,6 +164,46 @@ pub fn delete_cache(private: &Path, id: &str) -> Result<u64, String> {
     let (bytes, _, _) = measure(&path);
     std::fs::remove_dir_all(&path).map_err(|e| format!("could not delete everything (a file may be in use): {e}"))?;
     Ok(bytes)
+}
+
+/// The cache VIrage's runs keep for `engine`, apart from the player's (`virage_run.rs` sets it).
+pub fn virage_cache(private: &Path, engine: &str) -> PathBuf {
+    let cache = if engine == crate::native::NATIVE { "cache-next" } else { "cache" };
+    private.join("virage").join(engine).join(cache)
+}
+
+/// Both of them, each with a first copy that was cut short beside it. Never VIrage's sessions or exports.
+fn virage_caches(private: &Path) -> [PathBuf; 4] {
+    let [a, b] = [crate::native::CLASSIC, crate::native::NATIVE].map(|engine| virage_cache(private, engine));
+    [a.with_extension("part"), a, b.with_extension("part"), b]
+}
+
+/// One place for the four. Few files: measured every time.
+fn virage_place(private: &Path) -> Place {
+    let dirs = virage_caches(private);
+    let bytes = dirs.iter().map(|d| measure(d).0).sum();
+    Place { id: "virage", path: private.join("virage").display().to_string(), exists: dirs.iter().any(|d| d.exists()), bytes: Some(bytes), files: None, modified: 0, parts: Vec::new() }
+}
+
+/// Deletes VIrage's caches (the game must be closed: the caller checks): the bytes freed. Every one has to be a real
+/// folder where it says it is, with no link on the way, or none is deleted.
+pub fn delete_virage_caches(private: &Path) -> Result<u64, String> {
+    let there: Vec<PathBuf> = virage_caches(private).into_iter().filter(|d| std::fs::symlink_metadata(d).is_ok()).collect();
+    if there.is_empty() {
+        return Ok(0);
+    }
+    let own = std::fs::canonicalize(private).map_err(|e| e.to_string())?;
+    let ours = |d: &PathBuf| plain_dir(d) && d.strip_prefix(private).is_ok_and(|below| std::fs::canonicalize(d).is_ok_and(|real| real == own.join(below)));
+    if !there.iter().all(ours) {
+        return Err("cache_link".into());
+    }
+    let mut freed = 0;
+    for dir in there {
+        let bytes = measure(&dir).0;
+        std::fs::remove_dir_all(&dir).map_err(|e| format!("cache_in_use:{e}"))?;
+        freed += bytes;
+    }
+    Ok(freed)
 }
 
 /// The graphics driver's own shader caches, shared with every other game.
@@ -219,7 +262,7 @@ pub(crate) fn local_offset_s() -> i64 {
 }
 
 /// Year, month, day, hour, minute, second of `secs` since 1970 (proleptic Gregorian).
-fn civil(secs: i64) -> (i64, u32, u32, u32, u32, u32) {
+pub(crate) fn civil(secs: i64) -> (i64, u32, u32, u32, u32, u32) {
     let days = secs.div_euclid(86_400);
     let rem = secs.rem_euclid(86_400);
     let z = days + 719_468;
@@ -519,6 +562,34 @@ mod tests {
         assert!(restore(&private, &bad, &private.join("backups")).is_err());
         assert_eq!(story(&private), "mine");
         assert!(!private.join("backups").exists(), "nothing written before the check");
+        let _ = std::fs::remove_dir_all(&private);
+    }
+
+    #[test]
+    fn should_delete_virages_caches_and_nothing_beside_them() {
+        let private = scratch("virage-caches");
+        assert_eq!(delete_virage_caches(&private).unwrap(), 0);
+        let virage = private.join("virage");
+        let cache = |engine| virage_cache(&private, engine);
+        put(&cache(crate::native::CLASSIC).join("shaders").join("a"), "1234");
+        put(&cache(crate::native::NATIVE).join("pipelines.bin"), "123");
+        put(&cache(crate::native::NATIVE).with_extension("part").join("half"), "12");
+        let kept = [virage.join("sessions").join("s").join("session.json"), virage.join("exports").join("e").join("port.json"), private.join("suspect-cache-2").join("mine")];
+        kept.iter().for_each(|file| put(file, "kept"));
+        assert_eq!(state(&private, &private.join("b"), false).virage.bytes, Some(9));
+        assert_eq!(delete_virage_caches(&private).unwrap(), 9);
+        assert_eq!(state(&private, &private.join("b"), false).virage.bytes, Some(0));
+        assert!(!cache(crate::native::CLASSIC).exists() && kept.iter().all(|file| file.is_file()));
+        // A link on the way to one of them: none is deleted, also not the one that is in its place.
+        let outside = private.join("outside");
+        put(&outside.join("cache-next").join("theirs"), "x");
+        std::fs::remove_dir_all(virage.join("native")).unwrap();
+        let link = virage.join("native");
+        assert!(std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&link).arg(&outside).output().unwrap().status.success());
+        put(&cache(crate::native::CLASSIC).join("a"), "1");
+        assert_eq!(delete_virage_caches(&private).unwrap_err(), "cache_link");
+        assert!(cache(crate::native::CLASSIC).join("a").is_file() && outside.join("cache-next").join("theirs").is_file());
+        std::fs::remove_dir(&link).unwrap();
         let _ = std::fs::remove_dir_all(&private);
     }
 

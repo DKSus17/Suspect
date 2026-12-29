@@ -131,7 +131,7 @@
 :root.is-launch .progress .measure{font-size:max(18px,var(--fs-min));min-height:0;line-height:1.2;color:var(--text-3);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 :root.is-launch .progress .p-keys{position:absolute;inset-inline:0;top:calc(100% + 10px);justify-content:center;gap:10px 34px;flex-wrap:nowrap}
 :root.is-launch .progress .p-keys .btn{font-size:21px}
-:root.is-launch .vs-quick{display:block;position:absolute;inset-inline:-270px;bottom:calc(100% + 12px);text-align:center;font:var(--t-foot);color:var(--text-2);text-wrap:balance}
+:root.is-launch .vs-quick{display:block;position:absolute;inset-inline:-270px;bottom:calc(100% + 12px);text-align:center;font:var(--t-foot);color:var(--text);text-shadow:0 0 3px #000,0 0 10px #000,0 0 22px #000;text-wrap:balance}
 
 /* ═════════ PÁGINAS DE PANEL (1090x809 en 471,90) ═════════ */
 .g-inner{position:absolute;inset:0;display:flex;flex-direction:column;padding-top:calc(43px - var(--bw))}
@@ -562,3 +562,17 @@ tr.pick td:last-child{border-start-end-radius:var(--r-item);border-end-end-radiu
 .vs-rest[aria-expanded=true] .vs-chevron{transform:rotate(45deg)}
 .vs-flow:has(.vs-warnings.is-open){-webkit-mask-image:linear-gradient(var(--white) calc(100% - 52px),transparent);mask-image:linear-gradient(var(--white) calc(100% - 52px),transparent);padding-bottom:40px}
 #music-box .btn.quiet:focus-visible{outline-offset:5px}
+
+/* VIrage, on the benchmarks page. */
+.vg-facts{margin-block:6px}
+.vg-credit{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}
+.vg-credit>.btn{min-height:0;padding:0}
+.vg-why>summary,.vg-older>summary{font:var(--t-status);min-height:44px}
+.vg-why ul,.vg-exported ul{margin:6px 0 0;padding-inline-start:22px}
+.vg-exported ul{max-height:220px;overflow-y:auto;list-style:none;padding:0}
+.vg-older>.stack{margin-top:18px}
+.m-list .vg-facts.is-two+.note{margin-top:12px}
+/* The seven columns fit whole: headings in two lines, a pass's name breaks at its hyphens. */
+.m-list .vg-table th{white-space:normal;vertical-align:bottom;line-height:1.2}
+.m-list .vg-table :is(th,td):not(:last-child){padding-inline-end:10px}
+.m-list .vg-table .btn{min-height:42px;padding:2px 12px}

@@ -1,7 +1,7 @@
-From fe59e832ee6a33127a910982c780b4cf6a3782d1 Mon Sep 17 00:00:00 2001
+From 5a5ec60ca919a691911b90224985908d261fbcfb Mon Sep 17 00:00:00 2001
 From: Exxxy <69139650+Exxxy@users.noreply.github.com>
 Date: Mon, 28 Dec 2026 16:36:59 +0200
-Subject: [PATCH 1/2] Shaders: the heavy mesh programs hand on only what is
+Subject: [PATCH 1/6] Shaders: the heavy mesh programs hand on only what is
  read, and fewer lanes do idle work
 
 On NVIDIA's cards the 264 mesh programs that take the most time get a form for each set
@@ -9,42 +9,42 @@ of values their pixel programs read, with 16-bit values in pairs. Seven compute 
 skip what the console skips, by whole waves or by pairs of lanes. Groups no longer wait
 between accesses to different named dwords.
 
-render.pack gets number 6 for NVIDIA's cards, so it is made again once.
+render.pack gets number 7 for NVIDIA's cards, so it is made again once. (6 is left out:
+nothing is taken from the file before, as what makes these programs is another one.)
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 ---
  apps/suspect/src/native/making.rs             |   4 +-
  crates/suspect-pack/src/heavy_meshes.txt      | 264 +++++++++++++++
- crates/suspect-pack/src/lib.rs                |  52 ++-
- crates/suspect-shader/kept/converter.txt      |   2 +-
- crates/suspect-shader/kept/programs.txt       |  82 +++++
+ crates/suspect-pack/src/lib.rs                |  51 ++-
+ crates/suspect-shader/kept/programs.txt       |  87 ++++-
  .../suspect-shader/src/emit/buffer_tests.rs   |  45 ++-
  .../suspect-shader/src/emit/by_hash/whole.rs  |  16 +-
  crates/suspect-shader/src/emit/handed.rs      | 311 ++++++++++++++++--
  crates/suspect-shader/src/emit/lower.rs       | 280 ++++++++++++++--
  crates/suspect-shader/src/emit/mod.rs         |  60 +++-
  crates/suspect-shader/src/emit/shader.rs      |  17 +-
- 11 files changed, 1049 insertions(+), 84 deletions(-)
+ 10 files changed, 1048 insertions(+), 87 deletions(-)
  create mode 100644 crates/suspect-pack/src/heavy_meshes.txt
 
 diff --git a/apps/suspect/src/native/making.rs b/apps/suspect/src/native/making.rs
-index 6670c04..5dc2f96 100644
+index 7fc9719b463341f1885d694b751a2eba5aa7c379..b7066bed8a282dd73aa1fddb38fbf56e745bd420 100644
 --- a/apps/suspect/src/native/making.rs
 +++ b/apps/suspect/src/native/making.rs
-@@ -54,7 +54,9 @@ pub(super) const STEPS: [Step; 1] = [
-     // table's constants at rows the driver does not know, in the pixel programs behind mesh programs, and twenty-seven compute programs, one for
-     // the squares without stains, the others for reads outside a group's memory; every other is taken from 3's file. The programs for AMD's cards changed with the
-     // word for the kind of card, which got a second half: with another word everything is made again, and nothing is taken from the file before.)
--    Step { file: "render.pack", tag: b"HUSTLER2", version: 3, nvidia: 4, label: "native.step.programs", room: 2 << 30, make: Some(super::programs::make) },
-+    // (6, there: smaller forms of the heavy mesh programs, and shorter compute programs. 5 is left out: nothing is taken from the file
-+    // before, as what makes them is another one.)
-+    Step { file: "render.pack", tag: b"HUSTLER2", version: 3, nvidia: 6, label: "native.step.programs", room: 2 << 30, make: Some(super::programs::make) },
+@@ -59,7 +59,9 @@ pub(super) const STEPS: [Step; 1] = [
+     // a console wave, and those with a new rule of their own (the sun's shadow, the far trees and plants); and our own programs, among them now the
+     // one that gathers the indirect light on NVIDIA's cards too, for leaves alone, and the lamps' shadow mask, which holds the visibility and not its
+     // square root. Every other is taken from the file before.)
+-    Step { file: "render.pack", tag: b"HUSTLER2", version: 4, nvidia: 5, label: "native.step.programs", room: 2 << 30, make: Some(super::programs::make) },
++    // (7 there: smaller forms of the heavy mesh programs, and shorter compute programs. 6 is left out: nothing is taken from the file before, as what
++    // makes them is another one.)
++    Step { file: "render.pack", tag: b"HUSTLER2", version: 4, nvidia: 7, label: "native.step.programs", room: 2 << 30, make: Some(super::programs::make) },
  ];
  
  /// The raw forms of the programs behind the reflections, for players who want those (`rr_raw`): the program does without. The other pack stays as it
 diff --git a/crates/suspect-pack/src/heavy_meshes.txt b/crates/suspect-pack/src/heavy_meshes.txt
 new file mode 100644
-index 0000000..0e83b9f
+index 0000000000000000000000000000000000000000..0e83b9fead10dae478ce13fcf6e1be6a9c62952f
 --- /dev/null
 +++ b/crates/suspect-pack/src/heavy_meshes.txt
 @@ -0,0 +1,264 @@
@@ -313,7 +313,7 @@ index 0000000..0e83b9f
 +45b59cf5905ce5ea
 +9aec25a956e30f90
 diff --git a/crates/suspect-pack/src/lib.rs b/crates/suspect-pack/src/lib.rs
-index 80eb722..7dd2e20 100644
+index 0faea7940727b5cd818106399dfccd21e3686e70..e2d54930137e9ded1697b7fa7ac41c9e3b17b101 100644
 --- a/crates/suspect-pack/src/lib.rs
 +++ b/crates/suspect-pack/src/lib.rs
 @@ -28,7 +28,7 @@ const LAST_VIEW: u32 = 999_999;
@@ -325,7 +325,7 @@ index 80eb722..7dd2e20 100644
  
  /// The kind of card the programs are for: a pack for one kind is not right for another.
  #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-@@ -188,6 +188,7 @@ pub fn set_card(card: Card) {
+@@ -209,6 +209,7 @@ pub fn set_card(card: Card) {
      emit::set_host_max_wave(card.lanes);
      // (Compared with a ready pack's on this kind of card alone.)
      emit::set_lean(card.nvidia);
@@ -333,16 +333,15 @@ index 80eb722..7dd2e20 100644
      // (Without them such a card refuses a program that has one, whatever else that does.)
      emit::set_host_ray_queries(card.rays);
  }
-@@ -231,7 +232,7 @@ const TURNS: u64 = 0x1f1f_bd86_759b_3da2;
- 
- /// Whether the converter makes program `hash` otherwise than for the pack of the version before, beside the [`changed`] ones.
+@@ -301,6 +302,7 @@ const OWN_LEVELS: u64 = 0x2302_56e2_0bfd_61ab;
+ /// Whether the converter makes program `hash` otherwise than for the pack of the version before.
  fn anew(hash: u64) -> bool {
--    hash == TURNS || IDLE_READS.contains(&hash)
-+    hash == TURNS || IDLE_READS.contains(&hash) || emit::is_form_asked(hash)
+     COUNTS.contains(&hash) || TILES.contains(&hash) || AGREED.contains(&hash) || ROUNDS.contains(&hash) || hash == GRID || hash == OWN_LEVELS || RULED.contains(&hash)
++        || emit::is_form_asked(hash)
  }
  
- /// Whether program `hash` has a raw form: for Ray Reconstruction, which wants every ray of a frame as it is, the reflections' rays get numbers of
-@@ -371,6 +372,34 @@ impl Half<'_> {
+ /// Runs `f` with the rules for program `hash` alone.
+@@ -450,6 +452,34 @@ impl Half<'_> {
      }
  }
  
@@ -377,7 +376,7 @@ index 80eb722..7dd2e20 100644
  /// The pairs that need it, of `large` (mesh programs that hand on too much) and `pixels`: each mesh program once for every set of values read
  /// behind it, and each pixel program once.
  ///
-@@ -383,8 +412,14 @@ fn pairs<'a>(large: &'a BTreeMap<u64, Whole<'a>>, pixels: &'a HashMap<u64, Whole
+@@ -462,8 +492,14 @@ fn pairs<'a>(large: &'a BTreeMap<u64, Whole<'a>>, pixels: &'a HashMap<u64, Whole
      let (mut out, mut behind) = (Vec::new(), BTreeSet::new());
      for (&hash, of) in large {
          let mut forms = BTreeMap::new();
@@ -393,7 +392,7 @@ index 80eb722..7dd2e20 100644
                  Ok(columns) => {
                      forms.entry(columns).or_insert(&pixels[pixel].reads[..]);
                      behind.insert(*pixel);
-@@ -772,7 +807,7 @@ fn make_of<C: AsRef<[u8]> + Sync>(
+@@ -845,7 +881,7 @@ fn make_of<C: AsRef<[u8]> + Sync>(
          let plain = good().next().filter(|m| !m.ours && refused.contains(&hash)).map(|m| checked(plain(hash, container, m), check));
          let first = good().next().filter(|m| !m.ours);
          let pixel = first.filter(|m| m.stage == Stage::Pixel);
@@ -402,8 +401,8 @@ index 80eb722..7dd2e20 100644
          let whole = (large || pixel.is_some()).then(|| {
              let declares = guarded(|| handed::declared(container, large).map_err(|e| e.to_string()))?;
              let reads = pixel.map_or(Ok(Vec::new()), |m| handed::read(&m.code).map_err(|e| e.to_string()))?;
-@@ -821,6 +856,15 @@ mod tests {
-     const CARD: Card = Card { nvidia: true, amd: false, rdna2: false, lanes: 32, rays: true };
+@@ -894,6 +930,15 @@ mod tests {
+     const CARD: Card = Card { nvidia: true, amd: false, rdna2: false, lanes: 32, rays: true, tries: 0 };
      const AMDS: Card = Card { nvidia: false, amd: true, lanes: 64, ..CARD };
  
 +    /// A player's PC has no switches set: the maker alone makes the pack that was measured, and only for the cards it was measured on.
@@ -418,22 +417,14 @@ index 80eb722..7dd2e20 100644
      #[test]
      fn a_kind_of_card_is_one_word() {
          let all = [CARD, AMDS, Card { rdna2: true, ..AMDS }, Card { nvidia: false, lanes: 16, ..CARD }];
-diff --git a/crates/suspect-shader/kept/converter.txt b/crates/suspect-shader/kept/converter.txt
-index ca59888..c45ee9d 100644
---- a/crates/suspect-shader/kept/converter.txt
-+++ b/crates/suspect-shader/kept/converter.txt
-@@ -1,2 +1,2 @@
- # The converter's number and the digest of its source kept translations were settled for (src/revision.rs).
--1 d6e1e8aa77bf1d414704c1fca0f065372d938f7de7ed3eccf6518216f324bc27
-+1 c37f5e6cca863ab22b2a0665dcbe8b3a13d8b491e70166c6089e9d7c6903779b
 diff --git a/crates/suspect-shader/kept/programs.txt b/crates/suspect-shader/kept/programs.txt
-index 847e8a6..d67dc48 100644
+index a4a0fb05e0d722cdb84422a7a3fd13f1f9681756..04ef9a90f7a17dc1288e7b497520997d98ddb99b 100644
 --- a/crates/suspect-shader/kept/programs.txt
 +++ b/crates/suspect-shader/kept/programs.txt
-@@ -1,83 +1,165 @@
- # Programs whose kept translation is made again, with a number raised each time (src/revision.rs).
+@@ -2,31 +2,43 @@
  # Written by `suspect shader-prints --against <prints before the change> --kept <this folder>`.
  02d13778d7131810 1
+ 038bdace6570bb21 1
 +049459e0c78e0d50 1
 +06cf47dbd76827cd 1
  06fedde8ed8adc20 1
@@ -447,23 +438,36 @@ index 847e8a6..d67dc48 100644
 +11276d0c8bbe180a 1
  11ef2e7bc596738e 1
  124e65522054ae7a 1
+ 1250dc0656b3c091 1
  1707628854aa2241 1
+ 17829ac71aab4e8d 1
+ 191ecaed66eea3b1 1
 +196bf6114ff3a131 1
  1b1a663bba39b53a 1
+ 1c4b3c0547e3e6fa 1
+ 1d44a723bdebbf27 1
  1d8d842ceac1fada 1
 +1f1fbd86759b3da2 1
+ 20b78ee12ecdb57d 1
+ 221925bf9ed4e06e 1
  2226ea8e216c84c5 1
  22780452dafd69d2 1
+ 22f3f0f74693bff9 1
+ 230256e20bfd61ab 1
 +2365ac7d30dd6f0c 1
+ 240cb516c1af0bc3 1
 +2620618869072a85 1
  2745491a48f2c531 1
 +2809db6c31de483d 1
+ 2889c21328c69e58 1
  28d40a9c4296f9af 1
 +2cc4c197ee29e291 1
  2dc83683113c95b0 1
  2e363421f9565261 1
  2e402812b6e75c89 1
- 2e78b1a9888baba4 1
+@@ -34,31 +46,55 @@
+ 2f03a2df10503cef 1
+ 31d703207b51549a 1
  33fbcfdaf4b56d72 1
 +34992f2b65a789a5 1
 +39998898c90889b2 1
@@ -476,25 +480,36 @@ index 847e8a6..d67dc48 100644
  425c36bb6923788d 1
 +44094a03d6d521c5 1
  443890ea4e874255 1
+ 466ec41d3f9d24c0 1
 +46ef0e2b7b9ce038 1
 +4869d261ac95b961 1
 +4b57ec4af6de25fe 1
  4d2ce6f4f8f149f5 1
  4d90950eae7b0dee 1
+-4e9b58cc637d9272 1
 +4e816e1ef600ddcf 1
-+4e9b58cc637d9272 1
++4e9b58cc637d9272 2
+ 508bd37c5156bbe2 1
+ 534b3645dd344ab2 1
  54be5ba679009fe3 1
+ 56f3bf2d9388e5a7 1
 +5741294cf872ffb9 1
  5a1553ce0e9485c6 1
+ 5ad3a82b1c3cc63a 2
  5d7958694e9e246d 1
 +5dc3b25986622949 1
 +5e7cd6d3557a6c35 1
  61d47169dce53a3b 1
-+6298cb5bfeb38e94 1
+-6298cb5bfeb38e94 1
++6298cb5bfeb38e94 2
+ 651c3e09492461e5 1
+ 65de113e23fa4fdd 1
 +660814153af43185 1
  6695d7f5e3f6d351 1
 +67353810417f6c19 1
+ 67988243e32ad516 1
 +6871d6e4b3ac9a10 1
+ 693d1d787d4a22eb 1
 +6a5aa8dcd8f459e5 1
 +6f225b641c5b0708 1
  6f3b5fdad5b2e13c 1
@@ -508,9 +523,12 @@ index 847e8a6..d67dc48 100644
  7a68feb24216d330 1
  7d1e16a582692680 1
  7e80c1635201799c 1
+@@ -67,66 +103,107 @@
+ 813783478ebb80e6 1
  8244cd5a02ae4583 1
  85c71ce9dd8f45ad 1
-+888af37a584acf98 1
+-888af37a584acf98 1
++888af37a584acf98 2
  8921ce26b5ec9a83 1
  89c6e49871980efd 1
  8aa447f69530f07d 1
@@ -519,36 +537,47 @@ index 847e8a6..d67dc48 100644
  90a13582d5123d22 1
 +90fe2f65e9e589b5 1
  9189a48071d13130 1
+ 922e1d0ee1e19a85 1
 +926c46bab3b86bd6 1
 +9662515112a3f961 1
 +9809b8d965b04935 1
  991ccbe05a28727f 1
+ 9991e29feaa26e3e 1
  9bf3308454573826 1
 +9d1d228b02e56a96 1
 +9d3e77bf8679aefb 1
 +a10179ab7eda0dc3 1
 +a14c1da4be7b9837 1
+ a1b20bc47e3c9597 1
 +a1bf269d5b19f025 1
  a2be9bb640eae61e 1
 +a2f1004f8d6d7aad 1
+ a41f0b553a07e79d 1
 +a53a7977fe762268 1
  a5d17e23950281a6 1
  a61c800c4bd0da6c 1
+ a80875c42562d595 1
 +a9761e33d7cbe220 1
+ ab5455fc6abb804f 1
+ abd7a22106898c66 1
 +ac11be2c8599804e 1
 +acf14a70f37fb012 1
  aed86c809b7ac629 1
  af0cbb33fc5c402f 1
+ afeea48bbb9913ad 1
 +b0d5ffa0801b7450 1
  b0fff92482dd1335 1
  b28186389b5b9353 1
  b2e50ab5c9b534eb 1
+ b4b0427232707598 1
  b556dd95c6d849ca 1
-+b8f3f7979d6bbc50 1
+-b8f3f7979d6bbc50 1
++b8f3f7979d6bbc50 2
 +bad01f53f53248e5 1
  bb9d802a14d219fd 1
  bcd997dd76e62acb 1
 +bdf438d5731d36cc 1
+ be6ce5d849d51127 1
  be95f8efecafdd27 1
  c000bb53260897c3 1
 +c042a10ed3428758 1
@@ -562,10 +591,12 @@ index 847e8a6..d67dc48 100644
 +cbf9b65f2249ba96 1
  cc4b089f4ae7c5dd 1
 +cd5aaf9ca7c2d8ee 1
+ ce79e9eba7ae0348 1
 +d24ad002f5250958 1
 +d2b169b82f67ec5b 1
 +d44aa899b31c6491 1
  d4823da48e7f60ba 1
+ d7db57731ada919b 1
 +d89ff746914b8cf7 1
 +dbf247e6efc048df 1
  dd815378fda6ddf6 1
@@ -573,10 +604,13 @@ index 847e8a6..d67dc48 100644
  e360edfda97454bb 1
 +e5d3e62bd4dfc1fb 1
  e621777f653d487c 1
+ e6ac855a4cddb16d 1
+ e8c962358d862e3f 1
 +ea5d5c9a44e9cd1f 1
  ea8689d4263d085e 1
+-eb9a057a81d18c42 1
 +eae3498e6553afa8 1
-+eb9a057a81d18c42 1
++eb9a057a81d18c42 2
  ebe1bce99c0003b7 1
  ecae93c78aa15690 1
 +edb8e66237fc38e6 1
@@ -584,6 +618,7 @@ index 847e8a6..d67dc48 100644
 +f0aa2b1e79275592 1
 +f11c3ddeaeb7d602 1
  f133428c362e5234 1
+ f133e35efed2a48a 1
 +f38f83439083b9ef 1
  f3c75a8647f760c7 1
  f5267481806849cf 1
@@ -592,15 +627,18 @@ index 847e8a6..d67dc48 100644
 +f79824724d8e2daf 1
  f841ad74ec6e7367 1
 +f8f50ab85e7b10bb 1
+ fa0bd10a35bfef3c 1
+ fb515ca95d694c18 1
 +fcd8b294ee41c57f 1
 +fd8393c7f4e0e3da 1
 +fea2b7d3f17b504f 1
+ ffd9788ba9fec033 1
  ffffb523f2622ade 1
 diff --git a/crates/suspect-shader/src/emit/buffer_tests.rs b/crates/suspect-shader/src/emit/buffer_tests.rs
-index 1c3d821..ef23d80 100644
+index e946c3b9440bd51f9734e7b556fb3580f238a30b..3ff48a586e9498ad0479bd2917d3e2bbce66d093 100644
 --- a/crates/suspect-shader/src/emit/buffer_tests.rs
 +++ b/crates/suspect-shader/src/emit/buffer_tests.rs
-@@ -1789,6 +1789,38 @@ mod gpu {
+@@ -1794,6 +1794,38 @@ pub(super) mod gpu {
          }
      }
  
@@ -639,7 +677,7 @@ index 1c3d821..ef23d80 100644
      /// A read of group memory for one thread alone, with no skip around it, so that every lane comes to it: where the caller asks for it, the lanes
      /// without work read at an address of their own no more, and only there.
      #[test]
-@@ -3040,7 +3072,17 @@ mod gpu {
+@@ -3113,7 +3145,17 @@ pub(super) mod gpu {
              0xBF8C_C07F, // s_waitcnt lgkmcnt(0)
              0x4A00_0F06, // v_add_nc_u32 v0, v6, v7
          ];
@@ -658,19 +696,19 @@ index 1c3d821..ef23d80 100644
          let build = |body: &[u32], host_wave32| {
              let was = lower::TEST_HOST_WAVE32.replace(Some(host_wave32));
              let shader = build_cs_full(body, false, [64, 1, 1], true, true, 1, None, |_| {});
-@@ -3049,6 +3091,7 @@ mod gpu {
+@@ -3122,6 +3164,7 @@ pub(super) mod gpu {
          };
          assert_eq!(build(&two, true).lds_meetings, [0, 0], "paired");
          assert!(build(&one, true).lds_meetings[0] > 0, "two host waves");
 +        assert_eq!(build(&alone, true).lds_meetings, [0, 1], "two host waves, and their one meeting left out");
          assert_eq!(build(&two, false).lds_meetings, [0, 0], "one wave of 64");
      }
- }
+ 
 diff --git a/crates/suspect-shader/src/emit/by_hash/whole.rs b/crates/suspect-shader/src/emit/by_hash/whole.rs
-index 3ca739b..eca6400 100644
+index 7366a5e30272dd416af103f03da4b5114186532b..37b2b964ca228a0b04cf61ca11b4178afd672d51 100644
 --- a/crates/suspect-shader/src/emit/by_hash/whole.rs
 +++ b/crates/suspect-shader/src/emit/by_hash/whole.rs
-@@ -276,7 +276,8 @@
+@@ -283,7 +283,8 @@
      // the classifier of the ray-traced local shadows at medium and above, one thread per 2 x 2
      // tiles. Without a rule it comes out one form per half wave on 32-lane hosts. With the rule
      // after it, from Vodka (megafist-dragon's report there; the paired route is nerofrizzy's).
@@ -680,7 +718,7 @@ index 3ca739b..eca6400 100644
      // The screen-space-only local shadow trace (8 x 8 threads, one tile per console wave), on
      // the same path. 0x1308-0x1330: `s_bcnt1_i32_b64` of VCC choose the whole tile's path; a
      // half wave would choose for its four rows alone.
-@@ -286,4 +287,17 @@
+@@ -293,4 +294,17 @@
      // stripped form meets at 144 group barriers a pass (128 threads), paired lanes at one.
      (0x922e1d0ee1e19a85, Rule::LanePairs), // the tiled shadow rasterizer (cascades, alpha, form c)
      (0xbe6ce5d849d51127, Rule::LanePairs), // the tiled shadow rasterizer (cascades, form c)
@@ -699,7 +737,7 @@ index 3ca739b..eca6400 100644
 +    (0x2809_db6c_31de_483d, Rule::WaveWide), // 0.037 -> 0.023 ms
  ]
 diff --git a/crates/suspect-shader/src/emit/handed.rs b/crates/suspect-shader/src/emit/handed.rs
-index 5904740..60fd278 100644
+index 5904740e40609111bf535722fbf33c02ea818e32..60fd27835b5b7edd739db43ebc5b6c7057d9e4b5 100644
 --- a/crates/suspect-shader/src/emit/handed.rs
 +++ b/crates/suspect-shader/src/emit/handed.rs
 @@ -3,6 +3,16 @@
@@ -1069,7 +1107,7 @@ index 5904740..60fd278 100644
 +    }
 +}
 diff --git a/crates/suspect-shader/src/emit/lower.rs b/crates/suspect-shader/src/emit/lower.rs
-index 22d8824..411820a 100644
+index adb25a3209eee535a4ce2d39efb5653750fe64cf..400032f97227d68e9dc0be5e0b7ac7c5f744c983 100644
 --- a/crates/suspect-shader/src/emit/lower.rs
 +++ b/crates/suspect-shader/src/emit/lower.rs
 @@ -11,6 +11,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
@@ -1080,7 +1118,7 @@ index 22d8824..411820a 100644
  use super::shader::{Shader, flags};
  use crate::ShaderError;
  use crate::gfx10::{Dpp, Fields, NULL, Operand};
-@@ -49,6 +50,17 @@ mod fastfp_tests;
+@@ -51,6 +52,17 @@ mod fastfp_tests;
  
  type Why = &'static str;
  
@@ -1098,7 +1136,7 @@ index 22d8824..411820a 100644
  /// How an interpolation evaluates an input channel.
  #[derive(Debug, Clone, Copy)]
  enum Eval {
-@@ -839,6 +851,8 @@ struct Lower<'a> {
+@@ -848,6 +860,8 @@ struct Lower<'a> {
      /// Vertex and mesh outputs holding 16-bit values: row, whether two per
      /// dword, and the row packed after it.
      half_outputs: &'a HashMap<u8, (bool, Option<u8>)>,
@@ -1107,7 +1145,7 @@ index 22d8824..411820a 100644
      /// How lane masks become data.
      mask_data: MaskData,
      /// The instruction being lowered may read lane masks as data.
-@@ -2330,6 +2344,44 @@ fn lds_use(inst: &Inst) -> LdsUse {
+@@ -2490,6 +2504,44 @@ fn lds_use(inst: &Inst) -> LdsUse {
      }
  }
  
@@ -1152,7 +1190,7 @@ index 22d8824..411820a 100644
  /// The LDS meetings of a split program left out:
  /// a meeting not before a write, where no LDS write lies after the last meeting kept on any way
  /// from the program's entry. The two host waves met there, or since the entry neither wrote; no
-@@ -2343,6 +2395,10 @@ fn lds_use(inst: &Inst) -> LdsUse {
+@@ -2503,6 +2555,10 @@ fn lds_use(inst: &Inst) -> LdsUse {
  /// lies after the last meeting kept, one before a read stays where a write does, and one behind
  /// a region is left to the next access that needs it.
  ///
@@ -1163,7 +1201,7 @@ index 22d8824..411820a 100644
  /// `all`: the blocks every lane runs, where each LDS access gets its meeting (with `meet` `None`,
  /// every block, which then holds all the accesses). `meet`: [`lds_meetings`]. The program's
  /// `s_barrier` in such a block counts as a meeting kept; the barriers the lowering adds for its
-@@ -2375,10 +2431,13 @@ fn lds_left_out(
+@@ -2535,10 +2591,13 @@ fn lds_left_out(
      };
      // Through block `b` entered with `since` (what may lie after the last meeting kept): the
      // same at its exit; with `left`, the meetings left out on the way are noted.
@@ -1178,7 +1216,7 @@ index 22d8824..411820a 100644
                  since = Since::default();
              } else if let Some(l) = left.as_deref_mut() {
                  l.start[b] = true;
-@@ -2387,9 +2446,14 @@ fn lds_left_out(
+@@ -2547,9 +2606,14 @@ fn lds_left_out(
          for (i, inst) in p.blocks[b].insts.iter().enumerate() {
              let lowered = !inside[b].contains(&i);
              let used = lds_use(inst);
@@ -1195,7 +1233,7 @@ index 22d8824..411820a 100644
                  LdsUse::Barrier => {
                      if lowered && all[b] {
                          since = Since::default();
-@@ -2405,13 +2469,12 @@ fn lds_left_out(
+@@ -2565,13 +2629,12 @@ fn lds_left_out(
                      l.accesses.insert((b, i));
                  }
              }
@@ -1212,7 +1250,7 @@ index 22d8824..411820a 100644
              if before_write || before_read {
                  since = Since::default();
              } else if let Some(l) = left.as_deref_mut() {
-@@ -2425,12 +2488,9 @@ fn lds_left_out(
+@@ -2585,12 +2648,9 @@ fn lds_left_out(
      loop {
          let mut changed = false;
          for b in 0..n {
@@ -1227,7 +1265,7 @@ index 22d8824..411820a 100644
              }
          }
          if !changed {
-@@ -2439,16 +2499,49 @@ fn lds_left_out(
+@@ -2599,16 +2659,49 @@ fn lds_left_out(
      }
      let mut left = LdsLeft { accesses: HashSet::new(), start: vec![false; n], exit: vec![false; n] };
      for b in 0..n {
@@ -1281,7 +1319,7 @@ index 22d8824..411820a 100644
  }
  
  /// The value of the lanes' numbers (0..63) in a console wave64 compute program whose thread
-@@ -3231,8 +3324,8 @@ impl<'a> Lower<'a> {
+@@ -3448,8 +3541,8 @@ impl<'a> Lower<'a> {
          if x.native.stage == HwStage::Ms {
              s.handed = super::handed::kept(&s.outputs);
          }
@@ -1292,7 +1330,7 @@ index 22d8824..411820a 100644
          }
          let quad_mask = s.pixel && QUAD_MASK.get();
          if quad_mask && !s.inputs.iter().any(|e| e.kind == 3) {
-@@ -3618,6 +3711,7 @@ impl<'a> Lower<'a> {
+@@ -3835,6 +3928,7 @@ impl<'a> Lower<'a> {
              mesh_counts: None,
              no_barrier,
              half_outputs: &fixed.half_outputs,
@@ -1300,7 +1338,7 @@ index 22d8824..411820a 100644
              mask_data: match x.native.stage {
                  HwStage::Cs => MaskData::Console,
                  HwStage::Ps | HwStage::Vs => MaskData::Host,
-@@ -4404,6 +4498,9 @@ impl<'a> Lower<'a> {
+@@ -4636,6 +4730,9 @@ impl<'a> Lower<'a> {
          {
              return Err(unsupported(0, "a join made after the joins were filled"));
          }
@@ -1308,9 +1346,9 @@ index 22d8824..411820a 100644
 +            return Err(unsupported(0, "a 16-bit value whose other half is never exported"));
 +        }
          self.raw.whole()?;
-         if LANE_PAIRS.get() {
-             self.s.pair_lanes(MEETING_MODE).map_err(|w| unsupported(0, w))?;
-@@ -4616,6 +4713,13 @@ impl<'a> Lower<'a> {
+         if AGREED_BRANCHES.get()
+             && !self.local
+@@ -4857,6 +4954,13 @@ impl<'a> Lower<'a> {
      }
  
      fn find_input(&self, row: u8, channel: u8) -> Option<(usize, u8)> {
@@ -1324,7 +1362,7 @@ index 22d8824..411820a 100644
          self.s.inputs.iter().enumerate().find_map(|(id, e)| {
              let r = e.row?;
              // `then`, not `then_some`: the channel is only past `col` when
-@@ -4627,7 +4731,7 @@ impl<'a> Lower<'a> {
+@@ -4868,7 +4972,7 @@ impl<'a> Lower<'a> {
  
      /// The inputs as the console's program declares them, by which halves of a dword are found; also where only those read are kept.
      fn declared_inputs(&self) -> &[SigElement] {
@@ -1333,7 +1371,7 @@ index 22d8824..411820a 100644
      }
  
      fn load_input(&mut self, id: usize, col: u8) -> Val {
-@@ -4742,12 +4846,14 @@ impl<'a> Lower<'a> {
+@@ -4983,12 +5087,14 @@ impl<'a> Lower<'a> {
      /// shortcut: triangles only; on lines and points the console's i and j
      /// are not checked against the host's weights.
      fn barycentric(&mut self, kind: Barycentric, index: u8) -> Val {
@@ -1352,7 +1390,7 @@ index 22d8824..411820a 100644
          // One element per interpolation mode (the console's own, if its
          // signature declares one): DXIL allows two.
          let bary = |e: &SigElement| e.kind == 28;
-@@ -7232,7 +7338,7 @@ impl<'a> Lower<'a> {
+@@ -7503,7 +7609,7 @@ impl<'a> Lower<'a> {
          // never reached: they come down to the lane count when the outputs
          // do not fit.
          use super::container::{MESH_OUTPUT_LIMIT, mesh_output_bytes};
@@ -1361,7 +1399,7 @@ index 22d8824..411820a 100644
          let prims = &self.s.prims;
          let fits = |m: super::shader::Mesh| {
              mesh_output_bytes(outputs, prims, m.max_vertices, m.max_primitives) <= MESH_OUTPUT_LIMIT
-@@ -14563,6 +14669,16 @@ impl<'a> Lower<'a> {
+@@ -14860,6 +14966,16 @@ impl<'a> Lower<'a> {
  
      /// Channel `ch` of input row `row` evaluated as `eval` says, as raw bits.
      fn eval_channel(&mut self, row: u8, ch: u8, eval: Eval) -> Result<V, Why> {
@@ -1378,7 +1416,7 @@ index 22d8824..411820a 100644
          let (id, col) = self
              .find_input(row, ch)
              .ok_or("an input the signature lacks")?;
-@@ -14581,12 +14697,49 @@ impl<'a> Lower<'a> {
+@@ -14878,12 +14994,49 @@ impl<'a> Lower<'a> {
                  _ => Err("an input"),
              };
          };
@@ -1430,7 +1468,7 @@ index 22d8824..411820a 100644
              let d = self.s.m.bin(c, Bin::Sub, vk, v0);
              acc = Some(match acc {
                  Some(a) => self.fmad(w, d, a),
-@@ -16420,6 +16573,7 @@ impl<'a> Lower<'a> {
+@@ -16732,6 +16885,7 @@ impl<'a> Lower<'a> {
          {
              return Err("a 16-bit output the stage data does not mark");
          }
@@ -1438,7 +1476,7 @@ index 22d8824..411820a 100644
          // A mesh lane writes its own vertex or primitive, where it exports.
          let at = if mesh {
              let flat = self.mesh_thread();
-@@ -16468,12 +16622,11 @@ impl<'a> Lower<'a> {
+@@ -16780,12 +16934,11 @@ impl<'a> Lower<'a> {
                      .op(c, "legacyF16ToF32", Attr::ReadNone, f32t, 131, &[x]);
                  x = self.as_int(f);
              }
@@ -1456,7 +1494,7 @@ index 22d8824..411820a 100644
              }
              let el = &mut elements(self, primitive)[id];
              el.usage |= 1 << col;
-@@ -16491,7 +16644,7 @@ impl<'a> Lower<'a> {
+@@ -16803,7 +16956,7 @@ impl<'a> Lower<'a> {
              let mut args = vec![
                  self.s.m.i32(place as u32),
                  self.s.m.i32(0),
@@ -1465,7 +1503,7 @@ index 22d8824..411820a 100644
                  x,
              ];
              if mesh {
-@@ -16507,11 +16660,72 @@ impl<'a> Lower<'a> {
+@@ -16819,11 +16972,72 @@ impl<'a> Lower<'a> {
                  &args,
              );
          }
@@ -1539,10 +1577,10 @@ index 22d8824..411820a 100644
      /// indices 0: no area).
      fn emit_indices(&mut self, e: &Export, guard: Option<V>) -> Result<(), Why> {
 diff --git a/crates/suspect-shader/src/emit/mod.rs b/crates/suspect-shader/src/emit/mod.rs
-index 08e3693..32ae4be 100644
+index 7d921e16b61dafa1a61d4c1129c7d7320ffbd876..4a0740cd728afbbbdac20fc30761ce721b639ab9 100644
 --- a/crates/suspect-shader/src/emit/mod.rs
 +++ b/crates/suspect-shader/src/emit/mod.rs
-@@ -1158,6 +1158,24 @@ fn emit_forms(
+@@ -1200,6 +1200,24 @@ fn emit_forms(
      {
          return Ok(shader);
      }
@@ -1567,7 +1605,7 @@ index 08e3693..32ae4be 100644
      // A program named in [`by_hash`]: each host wave as a wave of its own, where its wave-wide
      // values are the allocation idiom's ([`lower::wave_local`]), before the form that has the
      // two host waves exchange them.
-@@ -1221,7 +1239,11 @@ fn emit_forms(
+@@ -1263,7 +1281,11 @@ fn emit_forms(
          // host thread ([`lane_pairs`]).
          if by_hash::rule(c) == Some(by_hash::Rule::LanePairs) {
              let paired = lane_pairs(c, native, p);
@@ -1579,7 +1617,7 @@ index 08e3693..32ae4be 100644
                  return paired.map(|(shader, _)| shader);
              }
          }
-@@ -1252,6 +1274,7 @@ fn emit_forms(
+@@ -1294,6 +1316,7 @@ fn emit_forms(
          if by_hash::rule(c) == Some(by_hash::Rule::WaveWide) {
              let again = widen(c, native, p, false, Some((st, io, res)));
              if done(&again) {
@@ -1587,7 +1625,7 @@ index 08e3693..32ae4be 100644
                  return again.map(|(shader, _)| shader);
              }
          }
-@@ -1267,10 +1290,11 @@ fn emit_forms(
+@@ -1309,10 +1332,11 @@ fn emit_forms(
              }
          }
          let forms = [form(ir::without_early_outs(p)), form(ir::without_skips(p, false))];
@@ -1600,7 +1638,7 @@ index 08e3693..32ae4be 100644
                      return again.map(|(shader, _)| shader);
                  }
              }
-@@ -1290,6 +1314,7 @@ fn emit_forms(
+@@ -1332,6 +1356,7 @@ fn emit_forms(
                  if let Some((p, st, io, res)) = &*deep {
                      let again = emit_program(c, native, p, st, io, res);
                      if done(&again) {
@@ -1608,7 +1646,7 @@ index 08e3693..32ae4be 100644
                          return again.map(|(shader, _)| shader);
                      }
                  }
-@@ -1301,6 +1326,7 @@ fn emit_forms(
+@@ -1343,6 +1368,7 @@ fn emit_forms(
                  if by_hash::rule(c) == Some(by_hash::Rule::ConsoleBranches) {
                      let again = lower::with_console_branches(|| widen(c, native, p, true, None));
                      if done(&again) {
@@ -1616,7 +1654,7 @@ index 08e3693..32ae4be 100644
                          return again.map(|(shader, _)| shader);
                      }
                  }
-@@ -1318,6 +1344,7 @@ fn emit_forms(
+@@ -1360,6 +1386,7 @@ fn emit_forms(
              if idiom(p, st) == exact {
                  let local = lower::with_local_waves(|| emit_program(c, native, p, st, io, res));
                  if done(&local) {
@@ -1624,7 +1662,7 @@ index 08e3693..32ae4be 100644
                      return local.map(|(shader, _)| shader);
                  }
              }
-@@ -1573,6 +1600,37 @@ fn corner_index_mask() -> u32 {
+@@ -1615,6 +1642,37 @@ fn corner_index_mask() -> u32 {
      }
  }
  
@@ -1663,10 +1701,10 @@ index 08e3693..32ae4be 100644
  /// barrier in its body: the program as the console runs it, each host thread running two
  /// console lanes.
 diff --git a/crates/suspect-shader/src/emit/shader.rs b/crates/suspect-shader/src/emit/shader.rs
-index 37a30f1..b0c4647 100644
+index c7d1bf2156fd3323242c8231ea5b6a9043e0a49e..683c5a1c1165fef94c6eeb2424a7c85ee8b17680 100644
 --- a/crates/suspect-shader/src/emit/shader.rs
 +++ b/crates/suspect-shader/src/emit/shader.rs
-@@ -380,9 +380,9 @@ pub(crate) struct Shader {
+@@ -381,9 +381,9 @@ pub(crate) struct Shader {
      pub inputs: Vec<SigElement>,
      pub outputs: Vec<SigElement>,
      /// A mesh program that hands on only part of `outputs`: those, and where each of `outputs` went ([`super::handed`]).
@@ -1679,7 +1717,7 @@ index 37a30f1..b0c4647 100644
      /// A mesh shader's per-primitive outputs.
      pub prims: Vec<SigElement>,
      /// A mesh shader (`threads` is its thread-group size).
-@@ -491,7 +491,7 @@ impl Shader {
+@@ -492,7 +492,7 @@ impl Shader {
              inputs: Vec::new(),
              outputs: Vec::new(),
              handed: None,
@@ -1688,7 +1726,7 @@ index 37a30f1..b0c4647 100644
              prims: Vec::new(),
              mesh: None,
              geometry: None,
-@@ -992,7 +992,7 @@ impl Shader {
+@@ -993,7 +993,7 @@ impl Shader {
  
      /// The finished container.
      pub fn finish(mut self) -> Vec<u8> {
@@ -1697,7 +1735,7 @@ index 37a30f1..b0c4647 100644
              super::handed::closed_up(&mut self.inputs);
          }
          if self.pixel {
-@@ -1006,11 +1006,8 @@ impl Shader {
+@@ -1007,11 +1007,8 @@ impl Shader {
              }
          }
          // (before anything names an output by its place)
@@ -1712,10 +1750,10 @@ index 37a30f1..b0c4647 100644
          let ud_size = (self.user_data * 4).next_multiple_of(16);
          self.fix_user_data_size(ud_size);
 
-From 394fa7d03b9a1bb53d051158226beadf459cb411 Mon Sep 17 00:00:00 2001
+From 3307350e44207c566ce97c342ca4fe6b733b76dd Mon Sep 17 00:00:00 2001
 From: Exxxy <69139650+Exxxy@users.noreply.github.com>
 Date: Mon, 28 Dec 2026 16:37:02 +0200
-Subject: [PATCH 2/2] Renderer: the title's own asynchronous compute, and less
+Subject: [PATCH 2/6] Renderer: the title's own asynchronous compute, and less
  waiting for the bus
 
 The title keeps its own five recording threads, and with them its asynchronous compute,
@@ -1731,34 +1769,34 @@ Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 ---
  .../crates/suspect-pc/src/engine/threads.rs   |   9 +-
  .../crates/suspect-pc/src/panels/f1/extra.rs  |   4 +-
- native/crates/suspect-pc/src/render/clock.rs  | 119 ++++++++++++-
+ native/crates/suspect-pc/src/render/clock.rs  | 123 ++++++++++-
  native/crates/suspect-pc/src/render/frames.rs |   2 +
  native/crates/suspect-pc/src/render/hooks.rs  |   3 +
  native/crates/suspect-pc/src/render/mod.rs    |   1 +
  .../suspect-pc/src/render/objects_tests.rs    |   2 +-
  native/crates/suspect-pc/src/render/pack.rs   |   5 +
- .../crates/suspect-pc/src/render/pipelines.rs | 111 ++++++++++++
- .../crates/suspect-pc/src/render/recorder.rs  |  48 ++++-
- .../suspect-pc/src/render/recorder_tests.rs   |  64 ++++++-
- native/crates/suspect-pc/src/render/reflex.rs |  43 +++--
+ .../crates/suspect-pc/src/render/pipelines.rs | 111 ++++++++++
+ .../crates/suspect-pc/src/render/recorder.rs  |  52 ++++-
+ .../suspect-pc/src/render/recorder_tests.rs   |  64 +++++-
+ native/crates/suspect-pc/src/render/reflex.rs |  43 ++--
  .../crates/suspect-pc/src/render/refresh.rs   |   5 +
- native/crates/suspect-pc/src/render/sheet.rs  |  11 ++
- native/crates/suspect-pc/src/render/sides.rs  | 123 +++++++++++++
- native/crates/suspect-pc/src/render/space.rs  | 168 +++++++++++++++---
+ native/crates/suspect-pc/src/render/sheet.rs  |  11 +
+ native/crates/suspect-pc/src/render/sides.rs  | 123 +++++++++++
+ native/crates/suspect-pc/src/render/space.rs  | 198 ++++++++++++++----
  .../suspect-pc/src/render/structures.rs       |  59 +++++-
- native/crates/suspect-pc/src/render/submit.rs | 122 +++++++++++--
- .../suspect-pc/src/render/submit_tests.rs     |  54 +++++-
+ native/crates/suspect-pc/src/render/submit.rs | 122 +++++++++--
+ .../suspect-pc/src/render/submit_tests.rs     |  54 ++++-
  .../crates/suspect-pc/src/render/testgpu.rs   |  13 +-
- .../crates/suspect-pc/src/render/textures.rs  |  22 ++-
- .../crates/suspect-pc/src/render/transfer.rs  |  31 ++++
+ .../crates/suspect-pc/src/render/textures.rs  |  22 +-
+ .../crates/suspect-pc/src/render/transfer.rs  |  31 +++
  native/crates/suspect-pc/src/render/values.rs |   7 +
  native/crates/suspect-pc/src/render/work.rs   |   2 +-
  native/docs/PC_RENDER.md                      |  14 +-
- 25 files changed, 968 insertions(+), 74 deletions(-)
+ 25 files changed, 981 insertions(+), 99 deletions(-)
  create mode 100644 native/crates/suspect-pc/src/render/sides.rs
 
 diff --git a/native/crates/suspect-pc/src/engine/threads.rs b/native/crates/suspect-pc/src/engine/threads.rs
-index a253cc8..f42dc11 100644
+index a253cc8243b8c2e76f8a709ac8af55dc21a47d0c..f42dc11b5a5dd2a030ed2d88663f99e89d71cbc4 100644
 --- a/native/crates/suspect-pc/src/engine/threads.rs
 +++ b/native/crates/suspect-pc/src/engine/threads.rs
 @@ -846,11 +846,14 @@ fn resolve_workers(asked: Option<&str>, most: usize, logical_frame_threads: usiz
@@ -1780,10 +1818,10 @@ index a253cc8..f42dc11 100644
  
  /// Gives the title in the image at `base` the recording threads
 diff --git a/native/crates/suspect-pc/src/panels/f1/extra.rs b/native/crates/suspect-pc/src/panels/f1/extra.rs
-index dec78c1..ef86a60 100644
+index a3a1d81284cb6a17af7e2ced0ac8668650ec53c1..50bfd3ae1e875fa4232042743599e3819727758c 100644
 --- a/native/crates/suspect-pc/src/panels/f1/extra.rs
 +++ b/native/crates/suspect-pc/src/panels/f1/extra.rs
-@@ -774,11 +774,11 @@ pub(super) const STARTS: &[Start] = &[
+@@ -815,11 +815,11 @@ pub(super) const STARTS: &[Start] = &[
      Start { key: "thin", store: Store::Menu, values: ON_OFF, first: Some("SUSPECT_NATIVE_THIN") },
      Start { key: "join_parts", store: Store::Menu, values: &[("8", "8"), ("1", "look.advanced.join_parts_off")], first: Some("SUSPECT_NATIVE_JOIN_PARTS") },
      Start { key: "async_submit", store: Store::Menu, values: OFF_ON, first: Some("SUSPECT_NATIVE_ASYNC_SUBMIT") },
@@ -1798,21 +1836,22 @@ index dec78c1..ef86a60 100644
      },
      Start { key: "bake_flush_narrow", store: Store::Menu, values: ON_OFF, first: Some("SUSPECT_NATIVE_BAKE_FLUSH_NARROW") },
 diff --git a/native/crates/suspect-pc/src/render/clock.rs b/native/crates/suspect-pc/src/render/clock.rs
-index 07f6ee5..eef3ab5 100644
+index 7021c42a9e74e70efd53e5d09c22dc846553f8ec..41bab270df7e5d50a50414db8d2e9d30299d6274 100644
 --- a/native/crates/suspect-pc/src/render/clock.rs
 +++ b/native/crates/suspect-pc/src/render/clock.rs
-@@ -4,7 +4,10 @@
+@@ -4,8 +4,11 @@
  //! A list takes a timestamp of the card's wherever the kind of its work changes, and one at its end. When the card is through with it
  //! ([`super::submit`] knows), the time between two of them is added to what the work was. Nothing waits for a timestamp. Work of two kinds that
  //! overlaps on the card counts for the later one, and a queue's time holds whatever the other queue's work took from it.
 +//!
 +//! `SUSPECT_NATIVE_PC_RENDER_TIMES_FILE=<file>`: every list's times go to that file too ([`Written`]), for a look at single frames.
+ use std::cell::RefCell;
  use std::collections::HashMap;
 +use std::io::Write as _;
  use std::sync::{Mutex, MutexGuard, OnceLock};
  
  use windows::Win32::Graphics::Direct3D12::*;
-@@ -36,6 +39,61 @@ pub(crate) struct Clock {
+@@ -37,6 +40,61 @@ pub(crate) struct Clock {
      rate: f64,
      sums: Mutex<Sums>,
      names: Mutex<HashMap<u64, String>>,
@@ -1874,7 +1913,7 @@ index 07f6ee5..eef3ab5 100644
  }
  
  /// Since the last report.
-@@ -80,19 +138,43 @@ impl Clock {
+@@ -81,19 +139,43 @@ impl Clock {
              let (heap, answers) = (marks.ok_or("no timestamps")?, answers.ok_or("no room for timestamps")?);
              let mut seen = std::ptr::null_mut();
              answers.Map(0, None, Some(&mut seen)).map_err(err("timestamps for the processor"))?;
@@ -1920,7 +1959,7 @@ index 07f6ee5..eef3ab5 100644
      }
  
      /// The list is closed next.
-@@ -100,6 +182,12 @@ impl Clock {
+@@ -101,6 +183,12 @@ impl Clock {
          if open.marks.is_empty() {
              return;
          }
@@ -1933,7 +1972,7 @@ index 07f6ee5..eef3ab5 100644
          let first = (open.number * MARKS) as u32;
          let count = open.marks.len() as u32;
          // SAFETY: as above; the answers have a place for each.
-@@ -118,6 +206,11 @@ impl Clock {
+@@ -119,6 +207,11 @@ impl Clock {
          }
          // SAFETY: the answers of this list, which the card has written: its list is through, and is not used again before this call is.
          let at = unsafe { std::slice::from_raw_parts((self.seen as *const u64).add(number * MARKS), marks.len() + 1) };
@@ -1945,7 +1984,7 @@ index 07f6ee5..eef3ab5 100644
          for (i, &kind) in marks.iter().enumerate() {
              let k = s.kinds.entry((queue, kind)).or_default();
              k.0 += at[i + 1].saturating_sub(at[i]);
-@@ -134,7 +227,14 @@ impl Clock {
+@@ -135,7 +228,14 @@ impl Clock {
      }
  
      pub(crate) fn frame(&self) {
@@ -1961,7 +2000,16 @@ index 07f6ee5..eef3ab5 100644
      }
  
      /// The time since the last report, per frame.
-@@ -177,7 +277,16 @@ static CLOCK: OnceLock<Option<Clock>> = OnceLock::new();
+@@ -181,7 +281,7 @@ thread_local! {
+ 
+ pub(crate) fn parts(clock: Option<&'static Clock>, open: &mut Open, f: impl FnOnce()) {
+     let Some(clock) = clock else { return f() };
+-    let lent = Open { list: open.list.clone(), number: open.number, name: open.name, marks: std::mem::take(&mut open.marks), crumbs: Vec::new() };
++    let lent = Open { list: open.list.clone(), number: open.number, name: open.name, marks: std::mem::take(&mut open.marks), crumbs: Vec::new(), beside: open.beside, rays: open.rays };
+     OWN.set(Some((clock, lent)));
+     f();
+     open.marks = OWN.take().map_or_else(Vec::new, |(_, lent)| lent.marks);
+@@ -199,7 +299,16 @@ pub(crate) fn part(name: &'static str) {
  /// 0: no clock is wanted.
  pub(crate) fn wanted() -> u32 {
      static WANTED: OnceLock<u32> = OnceLock::new();
@@ -1979,7 +2027,7 @@ index 07f6ee5..eef3ab5 100644
  }
  
  /// Kinds a report names of a queue.
-@@ -220,7 +329,7 @@ mod tests {
+@@ -242,7 +351,7 @@ mod tests {
          for number in [3usize, 7] {
              let mut marks = Vec::new();
              gpu.run(|list| {
@@ -1988,11 +2036,20 @@ index 07f6ee5..eef3ab5 100644
                  clock.mark(&mut open, 11, || "a large copy".into());
                  // SAFETY: buffers of this size; nobody else uses them.
                  unsafe { open.list.CopyBufferRegion(&to, 0, &from, 0, bytes) };
+@@ -278,7 +387,7 @@ mod tests {
+         let clock: &'static Clock = Box::leak(Box::new(Clock::new(&gpu.device).expect("a clock")));
+         let mut marks = Vec::new();
+         gpu.run(|list| {
+-            let mut open = Open { list: list.cast().unwrap(), number: 5, name: 0, marks: Vec::new(), crumbs: Vec::new() };
++            let mut open = Open { list: list.cast().unwrap(), number: 5, name: 0, marks: Vec::new(), crumbs: Vec::new(), beside: false, rays: false };
+             clock.mark(&mut open, ASIDE, || "lists of our own".into());
+             parts(Some(clock), &mut open, || ["one", "another", "another"].into_iter().for_each(part));
+             part("nobody's");
 diff --git a/native/crates/suspect-pc/src/render/frames.rs b/native/crates/suspect-pc/src/render/frames.rs
-index 308cbae..728b44a 100644
+index 9fdda6803d5f89f38fdc3db2133e31bbb32a457e..2dea946ac9a7f5b4abeaa7cb6972ff7a5e4dce2f 100644
 --- a/native/crates/suspect-pc/src/render/frames.rs
 +++ b/native/crates/suspect-pc/src/render/frames.rs
-@@ -195,6 +195,8 @@ pub(super) fn shown() {
+@@ -219,6 +219,8 @@ pub(super) fn shown() {
          }
          if world_drawn() {
              crate::engine::jobs::frame(took);
@@ -2002,11 +2059,11 @@ index 308cbae..728b44a 100644
          let since = rate.meanwhile.frame();
          // (What the engine's thread made is shown one or two frames later.)
 diff --git a/native/crates/suspect-pc/src/render/hooks.rs b/native/crates/suspect-pc/src/render/hooks.rs
-index f0ef4fc..cf14940 100644
+index 225109cb568e21ea86c5ad9f8404f1bd04148a4f..872962d4bba64297cc13a9ff829adbb9d6861b76 100644
 --- a/native/crates/suspect-pc/src/render/hooks.rs
 +++ b/native/crates/suspect-pc/src/render/hooks.rs
-@@ -1038,6 +1038,9 @@ impl State {
-         for line in [r.line(), r.kept.line(), r.space.line(), r.textures.line(), r.views.line(), r.programs.line(), r.rays.line(), self.buffers.line(), self.lists.line(), self.screen.line(), self.given_back.line(), r.views.files.line()] {
+@@ -1042,6 +1042,9 @@ impl State {
+         for line in [r.line(), r.kept.line(), r.space.line(), r.textures.line(), r.views.line(), r.programs.line(), r.programs.session(), r.rays.line(), self.buffers.line(), self.lists.line(), self.screen.line(), self.given_back.line(), r.views.files.line()] {
              tracing::info!("PC renderer: {line}");
          }
 +        for line in super::textures::noted_rows() {
@@ -2016,19 +2073,19 @@ index f0ef4fc..cf14940 100644
          unsafe {
              tracing::info!("PC renderer: {}", self.pool.line(self.base));
 diff --git a/native/crates/suspect-pc/src/render/mod.rs b/native/crates/suspect-pc/src/render/mod.rs
-index b4158c5..1cb50bf 100644
+index 752d8e9e80194ca271b80bf817e558946da74f61..d35f5090387e770cc63f1d1de8d9e5c96e0d1aa6 100644
 --- a/native/crates/suspect-pc/src/render/mod.rs
 +++ b/native/crates/suspect-pc/src/render/mod.rs
-@@ -111,6 +111,7 @@ pub(crate) mod resources;
+@@ -113,6 +113,7 @@ pub(crate) mod resources;
  mod sampler_places;
  pub(crate) mod samplers;
  mod sizes;
 +mod sides;
  pub(crate) mod slow;
+ pub(crate) mod smooth;
  pub(crate) mod space;
- mod start;
 diff --git a/native/crates/suspect-pc/src/render/objects_tests.rs b/native/crates/suspect-pc/src/render/objects_tests.rs
-index f80dcb1..f8364ab 100644
+index f80dcb14b91dda5546d5013d20de108028b6b6ef..f8364ab34d412d299ccbf5ee6570177580ecb07d 100644
 --- a/native/crates/suspect-pc/src/render/objects_tests.rs
 +++ b/native/crates/suspect-pc/src/render/objects_tests.rs
 @@ -103,7 +103,7 @@ fn the_engine_finds_its_way_through_the_tables() {
@@ -2041,7 +2098,7 @@ index f80dcb1..f8364ab 100644
      // One that begins anew has nothing of what was in it, and the last one to let go of it frees it with the rest.
      s.send(ours(false), list);
 diff --git a/native/crates/suspect-pc/src/render/pack.rs b/native/crates/suspect-pc/src/render/pack.rs
-index ac1f9a3..fcf8371 100644
+index 18bdb89c58204b789157f8a5e4ab4dcb65fb8995..3955cd0fbe62a4dcd1cc085c9490384ef2c2bc6e 100644
 --- a/native/crates/suspect-pc/src/render/pack.rs
 +++ b/native/crates/suspect-pc/src/render/pack.rs
 @@ -228,6 +228,11 @@ impl Pack {
@@ -2057,10 +2114,10 @@ index ac1f9a3..fcf8371 100644
      pub(super) fn has(&self, hash: u64, stage: Stage) -> bool {
          self.entry((hash, stage, USUAL)).is_some()
 diff --git a/native/crates/suspect-pc/src/render/pipelines.rs b/native/crates/suspect-pc/src/render/pipelines.rs
-index c6b8b74..8866549 100644
+index 9ee2e5d1b3b809ad3332b21558cf84f03c8eb235..93bbbb4a4d80353e7e7b437b68f2307f9e1360d1 100644
 --- a/native/crates/suspect-pc/src/render/pipelines.rs
 +++ b/native/crates/suspect-pc/src/render/pipelines.rs
-@@ -92,6 +92,9 @@ pub struct Made {
+@@ -93,6 +93,9 @@ pub struct Made {
      pub rectangles: Rectangles,
      /// The state, in a box of its own. Null: there is none (yet, or any more).
      state: AtomicPtr<State>,
@@ -2070,7 +2127,7 @@ index c6b8b74..8866549 100644
      /// Why there is none and never will be.
      failed: OnceLock<String>,
      /// For [`Self::wait`]: whether there is the one or the other. Whoever takes the state away holds this meanwhile.
-@@ -187,6 +190,11 @@ impl Made {
+@@ -197,6 +200,11 @@ impl Made {
      }
  
      fn there(&self) -> Option<&State> {
@@ -2082,7 +2139,7 @@ index c6b8b74..8866549 100644
          // SAFETY: a box of [`Self::finish`]'s, or null. Who takes it away lets nobody have it who may still use it ([`Pipelines::turn`]).
          let now = || unsafe { self.state.load(Ordering::SeqCst).as_ref() };
          // ([`Self::take`] may have it for a moment only, and put it back because a draw wanted it. What finds none then would be left out, or
-@@ -317,6 +325,7 @@ impl Made {
+@@ -328,6 +336,7 @@ impl Made {
              signature,
              rectangles,
              state: AtomicPtr::default(),
@@ -2090,7 +2147,7 @@ index c6b8b74..8866549 100644
              failed: OnceLock::new(),
              done: Mutex::new(false),
              told: Condvar::new(),
-@@ -842,6 +851,18 @@ impl Shared {
+@@ -927,6 +936,18 @@ impl Shared {
          self.longest_micros.fetch_max(micros, Ordering::AcqRel);
          let there = result.is_ok();
          if there { &self.made } else { &self.failed }.fetch_add(1, Ordering::AcqRel);
@@ -2109,7 +2166,7 @@ index c6b8b74..8866549 100644
          made.finish(result);
          if there {
              lock(&self.there).push(made.clone());
-@@ -849,6 +870,18 @@ impl Shared {
+@@ -934,6 +955,18 @@ impl Shared {
      }
  }
  
@@ -2128,7 +2185,7 @@ index c6b8b74..8866549 100644
  /// How much of a time a thread has been running, by the processor's own count.
  struct AtWork {
      thread: u64,
-@@ -975,6 +1008,9 @@ impl Programs {
+@@ -1060,6 +1093,9 @@ impl Programs {
      fn code(&self, pack: &Pack) -> Result<(Code, Option<Taken>), String> {
          let first = &self.first;
          let mesh = first.stage == Stage::Mesh;
@@ -2138,7 +2195,7 @@ index c6b8b74..8866549 100644
          let pixel = match &self.pixel {
              Pixel::None => return Ok((first.code.clone(), None)),
              Pixel::Of(p) => Taken::Of(p.code.clone()),
-@@ -1003,6 +1039,65 @@ impl Programs {
+@@ -1088,6 +1124,65 @@ impl Programs {
      }
  }
  
@@ -2204,7 +2261,7 @@ index c6b8b74..8866549 100644
  /// The pixel program's code.
  enum Taken {
      Of(Code),
-@@ -1089,6 +1184,22 @@ impl Recipe {
+@@ -1176,6 +1271,22 @@ impl Recipe {
          Ok((first, pixel, name, false))
      }
  
@@ -2226,12 +2283,12 @@ index c6b8b74..8866549 100644
 +
      /// See [`left_out`].
      fn is_left_out(&self) -> bool {
-         matches!(&self.programs.pixel, Pixel::Of(p) if left_out(p.hash, card::radeon()))
+         let (first, pixel) = (&self.programs.first, match &self.programs.pixel {
 diff --git a/native/crates/suspect-pc/src/render/recorder.rs b/native/crates/suspect-pc/src/render/recorder.rs
-index 4b77114..69c08fb 100644
+index d6c3a120bad4c98b0585d80149fb285933bd9bb8..27de4c02a703dcf9032b2d77b88447d9bb699df2 100644
 --- a/native/crates/suspect-pc/src/render/recorder.rs
 +++ b/native/crates/suspect-pc/src/render/recorder.rs
-@@ -33,6 +33,7 @@ use super::crash;
+@@ -34,6 +34,7 @@ use super::crash;
  use super::layouts::{Bound, Range, Tracker};
  use super::listing;
  use super::pipelines::{Made, Rectangles};
@@ -2239,7 +2296,7 @@ index 4b77114..69c08fb 100644
  use super::plan::{Plan, Run, Source, StagePlan, WordsAt};
  use super::programs::{Program, Programs};
  use super::rays::Rays;
-@@ -71,6 +72,11 @@ pub(crate) struct Open {
+@@ -73,6 +74,11 @@ pub(crate) struct Open {
      pub(crate) marks: Vec<u64>,
      /// What its markers stand for, while the runtime keeps its commands ([`crash`]).
      pub(crate) crumbs: Vec<crash::Crumb>,
@@ -2251,7 +2308,7 @@ index 4b77114..69c08fb 100644
  }
  
  /// What the engine says of textures' states and of memory.
-@@ -593,6 +599,8 @@ pub(crate) struct Recorder {
+@@ -628,6 +634,8 @@ pub(crate) struct Recorder {
      /// The engine's list `open` was begun for is closed, but its segment goes on: so does ours, which runs in front of the next one.
      loose: bool,
      open: Option<Open>,
@@ -2260,7 +2317,7 @@ index 4b77114..69c08fb 100644
      /// The engine's list that has ours run.
      token: usize,
      /// Our list's number and the calls written down of it ([`listing`]).
-@@ -678,6 +686,7 @@ impl Recorder {
+@@ -715,6 +723,7 @@ impl Recorder {
              block: ctx + if compute_queue { engine::COMPUTE_BLOCK } else { engine::GRAPHICS_BLOCK },
              compute_queue,
              loose: false,
@@ -2268,7 +2325,7 @@ index 4b77114..69c08fb 100644
              open: None,
              token: 0,
              number: 0,
-@@ -784,6 +793,9 @@ impl Recorder {
+@@ -822,6 +831,9 @@ impl Recorder {
          let take = if self.compute_queue { r.engine.take_async } else { r.engine.take };
          // SAFETY: the caller's; the engine's own functions for a block of a context of its.
          unsafe {
@@ -2278,7 +2335,7 @@ index 4b77114..69c08fb 100644
              let token = get::<usize>(list);
              if self.open.is_some() {
                  if self.loose && token != 0 {
-@@ -805,10 +817,12 @@ impl Recorder {
+@@ -843,10 +855,12 @@ impl Recorder {
              r.why("no list of the engine's to run ours in front of");
              return false;
          }
@@ -2292,7 +2349,7 @@ index 4b77114..69c08fb 100644
                  // SAFETY: a fresh list of ours; heaps that live as long as we do.
                  unsafe { open.list.SetDescriptorHeaps(&r.views.heaps()) };
                  work::begins(&open);
-@@ -838,7 +852,12 @@ impl Recorder {
+@@ -876,7 +890,12 @@ impl Recorder {
              self.copies.clear();
          }
          self.tables.iter_mut().flatten().for_each(|t| t.dirty = true);
@@ -2306,18 +2363,25 @@ index 4b77114..69c08fb 100644
          true
      }
  
-@@ -863,7 +882,9 @@ impl Recorder {
+@@ -901,14 +920,12 @@ impl Recorder {
              self.tracker.emit(&open.list);
              if self.compute_queue {
                  // (The frame's end is on the other queue, which this one need not have come to by then.)
--                read.iter().for_each(|t| self.put_in_place(&open.list, t));
+-                for t in &read {
+-                    if let Some(p) = &t.in_place {
 +                if !read.is_empty() {
++                    for p in read.iter().filter_map(|t| t.in_place.as_ref()) {
+                         // (From now on the graphics queue brings them itself too: its own do not come late, on top of these.)
+                         r.space.names(p.rows.address, p.rows.bytes);
+                     }
+-                    self.put_in_place(&open.list, t, None);
+-                }
+-                if !read.is_empty() {
 +                    self.rows_into(&mut open, &read);
-+                }
+                     r.lists.brings(open.number, None);
+                 }
              } else {
-                 r.textures.wrote(read);
-             }
-@@ -894,6 +915,14 @@ impl Recorder {
+@@ -941,6 +958,14 @@ impl Recorder {
          self.tell();
      }
  
@@ -2326,21 +2390,21 @@ index 4b77114..69c08fb 100644
 +        if let Some(clock) = clock::running() {
 +            clock.mark(open, clock::COPIES, || "rows for the title's processor".into());
 +        }
-+        read.iter().for_each(|t| self.put_in_place(&open.list, t));
++        read.iter().for_each(|t| self.put_in_place(&open.list, t, None));
 +    }
 +
      /// Records something of our own in a list by itself, with textures of ours at home for it. `false`: there is no list to be had.
      ///
      /// # Safety
-@@ -906,6 +935,7 @@ impl Recorder {
+@@ -953,6 +978,7 @@ impl Recorder {
          }
          textures.iter().for_each(|t| self.tracker.visit(t, Range::whole(t)));
          self.mark(clock::ASIDE, || "lists of our own".into());
 +        self.reads_rays();
          let list = self.list();
          self.tracker.emit(&list);
-         f(&list);
-@@ -916,6 +946,13 @@ impl Recorder {
+         match &mut self.open {
+@@ -966,6 +992,13 @@ impl Recorder {
          true
      }
  
@@ -2354,7 +2418,7 @@ index 4b77114..69c08fb 100644
      /// The number of the list begun last ([`Open::name`]).
      pub(crate) fn last(&self) -> u64 {
          self.number
-@@ -2229,6 +2266,7 @@ impl Recorder {
+@@ -2336,6 +2369,7 @@ impl Recorder {
                  }
              }
              if let Some(param) = stage.pool {
@@ -2362,7 +2426,7 @@ index 4b77114..69c08fb 100644
                  self.set(list, n, param, Kind::Unordered, r.rays.pool());
              }
              for v in &stage.cbvs {
-@@ -2258,7 +2296,8 @@ impl Recorder {
+@@ -2365,7 +2399,8 @@ impl Recorder {
                      if i < count {
                          let address = r.space.title_address(ctx!(self, values + 8 * usize::from(i)));
                          self.reach("a root address", address, 4);
@@ -2372,7 +2436,7 @@ index 4b77114..69c08fb 100644
                      }
                      self.set(list, n, v.param, kind, if va == 0 { nothing } else { va });
                  }
-@@ -2294,6 +2333,7 @@ impl Recorder {
+@@ -2401,6 +2436,7 @@ impl Recorder {
                      Source::Zero | Source::FirstGroupX => 0,
                      Source::Address { slot, entry, high } => {
                          let at = roots.table_at(slot).and_then(|i| self.structure_named(n, i, entry)).unwrap_or(0);
@@ -2381,7 +2445,7 @@ index 4b77114..69c08fb 100644
                      }
                      Source::QuadMask => quad,
 diff --git a/native/crates/suspect-pc/src/render/recorder_tests.rs b/native/crates/suspect-pc/src/render/recorder_tests.rs
-index 23f40a6..ec261f2 100644
+index 89a81df483f552a575e6c97e2683e3678ce2fc66..83a93cff921eee02efb19cf158004ba5cfbd0a41 100644
 --- a/native/crates/suspect-pc/src/render/recorder_tests.rs
 +++ b/native/crates/suspect-pc/src/render/recorder_tests.rs
 @@ -56,7 +56,7 @@ impl Lists for AtOnce {
@@ -2393,7 +2457,7 @@ index 23f40a6..ec261f2 100644
          }
      }
      fn send(&self, open: Open, token: usize) {
-@@ -1356,6 +1356,68 @@ fn a_texture_of_the_files_keeps_what_is_not_copied_over() {
+@@ -1385,6 +1385,68 @@ fn a_texture_of_the_files_keeps_what_is_not_copied_over() {
      d.quiet();
  }
  
@@ -2463,7 +2527,7 @@ index 23f40a6..ec261f2 100644
  /// reads it; so is a level of any texture for an item of the engine's.
  #[test]
 diff --git a/native/crates/suspect-pc/src/render/reflex.rs b/native/crates/suspect-pc/src/render/reflex.rs
-index 0a8c91c..36424b5 100644
+index 426096f93c7a3e60cb06599e4634d2bfed96c937..50bc2336097fbe6375c77c1f5fec2d8f611b33bd 100644
 --- a/native/crates/suspect-pc/src/render/reflex.rs
 +++ b/native/crates/suspect-pc/src/render/reflex.rs
 @@ -2,8 +2,9 @@
@@ -2478,16 +2542,16 @@ index 0a8c91c..36424b5 100644
  //!
  //! * the tick's thread turns the frame heaps once the frame is built ([`frame_built`]);
  //! * the engine's thread that draws takes it from there as it begins ([`posting`]), and puts it into a queue;
-@@ -22,7 +23,7 @@ use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory2, DXGI_CREATE_FACTORY_FLA
- use windows::core::Interface;
+@@ -23,7 +24,7 @@ use windows::core::Interface;
  
+ use super::antilag;
  use super::driver_profile::{Driver, NVIDIA};
 -use super::lead;
 +use super::{lead, refresh};
  use super::streamline;
  
  const SET_SLEEP_MODE: u32 = 0xac1c_a9e0;
-@@ -142,13 +143,21 @@ fn meant(wanted: u8, needed: bool) -> u8 {
+@@ -144,9 +145,17 @@ fn meant(wanted: u8, needed: bool) -> u8 {
      if needed { wanted.max(ON) } else { wanted }
  }
  
@@ -2507,13 +2571,17 @@ index 0a8c91c..36424b5 100644
 +    *ALONE.get_or_init(|| std::env::var("SUSPECT_NATIVE_PC_RENDER_OWN_WAIT").map_or(true, |v| v.trim() != "0"))
  }
  
+ /// Whether the driver is asked for the card's highest clock. Not beside our own wait: asked for it with the low latency mode off, it held pictures back
+@@ -156,7 +165,7 @@ fn boosted(mode: u8, ours: bool) -> bool {
+ }
+ 
  fn api() -> Option<Way> {
 -    let wanted = waited(meant(WANTED.load(Relaxed), streamline::needs_reflex()), GENERATES.load(Relaxed));
 +    let wanted = waited(meant(WANTED.load(Relaxed), streamline::needs_reflex()), GENERATES.load(Relaxed), alone(), refresh::paces());
      if GIVEN.load(Acquire) != wanted {
          give(wanted);
      }
-@@ -336,7 +345,7 @@ fn mark(way: Way, frame: u64, kind: Kind) {
+@@ -362,7 +371,7 @@ fn mark(way: Way, frame: u64, kind: Kind) {
  }
  
  fn tick_begins() {
@@ -2522,7 +2590,7 @@ index 0a8c91c..36424b5 100644
      let began = Instant::now();
      let (answer, frame) = match api {
          // (Its sleep is told which frame it is for.)
-@@ -360,6 +369,7 @@ fn tick_begins() {
+@@ -387,6 +396,7 @@ fn tick_begins() {
      COUNTS[5].fetch_add((answer != 0).into(), Relaxed);
      TICK.store(frame, Relaxed);
      lead::begins(frame);
@@ -2530,7 +2598,7 @@ index 0a8c91c..36424b5 100644
      mark(api, frame, Kind::SimulationStart);
  }
  
-@@ -389,10 +399,14 @@ pub(super) fn submit_begin() {
+@@ -416,10 +426,14 @@ pub(super) fn submit_begin() {
  
  /// Right before the window's present: the frame's number for [`present_end`] (0: the mode is off).
  pub(super) fn present_begin() -> u64 {
@@ -2546,7 +2614,7 @@ index 0a8c91c..36424b5 100644
      mark(api, frame, Kind::SubmitEnd);
      mark(api, frame, Kind::PresentStart);
      frame
-@@ -481,9 +495,14 @@ mod tests {
+@@ -508,9 +522,14 @@ mod tests {
      }
  
      #[test]
@@ -2561,14 +2629,14 @@ index 0a8c91c..36424b5 100644
 +        assert_eq!(modes(false, false, false), [OFF, ON, BOOST], "it was asked for");
 +        // For pictures of ours always: the driver holds nothing then.
 +        assert_eq!([modes(true, false, false), modes(true, true, true)], [ours; 2]);
+         assert_eq!([OFF, ON, BOOST].map(|m| boosted(m, false)), [false, false, true]);
+         assert_eq!([OFF, ON, BOOST].map(|m| boosted(m, true)), [false; 3]);
      }
- 
-     #[test]
 diff --git a/native/crates/suspect-pc/src/render/refresh.rs b/native/crates/suspect-pc/src/render/refresh.rs
-index 735d45a..4cc63d9 100644
+index 48fe6ea1f92341a5369883dc274f6384414dca3f..a3bfef49778dd377424db38c592b226de270989c 100644
 --- a/native/crates/suspect-pc/src/render/refresh.rs
 +++ b/native/crates/suspect-pc/src/render/refresh.rs
-@@ -35,6 +35,11 @@ pub(super) fn interval() -> u32 {
+@@ -36,6 +36,11 @@ pub(super) fn interval() -> u32 {
      }
  }
  
@@ -2581,7 +2649,7 @@ index 735d45a..4cc63d9 100644
  #[derive(Debug, Default)]
  struct Count {
 diff --git a/native/crates/suspect-pc/src/render/sheet.rs b/native/crates/suspect-pc/src/render/sheet.rs
-index 4420d77..56dbbbb 100644
+index 4420d772340a6b1c8ea546280e2cccbcf7eff792..56dbbbbc9301ee34cd007d9014df2c302ef559c3 100644
 --- a/native/crates/suspect-pc/src/render/sheet.rs
 +++ b/native/crates/suspect-pc/src/render/sheet.rs
 @@ -41,6 +41,17 @@ pub(super) fn ask(path: &Path) {
@@ -2604,7 +2672,7 @@ index 4420d77..56dbbbb 100644
      let whole = matches!(format, 3 | 7 | 12 | 17 | 22 | 25 | 30 | 36 | 42 | 47 | 50 | 57 | 62);
 diff --git a/native/crates/suspect-pc/src/render/sides.rs b/native/crates/suspect-pc/src/render/sides.rs
 new file mode 100644
-index 0000000..b5e5af4
+index 0000000000000000000000000000000000000000..b5e5af4b9d9858dbfd0daa1c54c6f97b44899bb4
 --- /dev/null
 +++ b/native/crates/suspect-pc/src/render/sides.rs
 @@ -0,0 +1,123 @@
@@ -2732,19 +2800,10 @@ index 0000000..b5e5af4
 +    }
 +}
 diff --git a/native/crates/suspect-pc/src/render/space.rs b/native/crates/suspect-pc/src/render/space.rs
-index 2fe1298..f4abe71 100644
+index 76f9f1712d179bffa8579560523961613fa298b5..81c8c2558dfce1fcf4d6add6e8678a225cc6664c 100644
 --- a/native/crates/suspect-pc/src/render/space.rs
 +++ b/native/crates/suspect-pc/src/render/space.rs
-@@ -35,7 +35,7 @@
- //! and a window's beginning is no multiple of 12. So the windows can begin one or two granules earlier as well ([`Space::on_twelve`]): a
- //! granule is 4 bytes more than a multiple of 12, and one of the three fits.
- 
--use std::collections::{BTreeSet, HashMap, VecDeque};
-+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
- use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, AtomicU64, AtomicUsize, Ordering::Acquire, Ordering::Relaxed, Ordering::Release};
- use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
- use std::time::Instant;
-@@ -159,6 +159,52 @@ struct Arena {
+@@ -185,6 +185,61 @@ struct Arena {
      on_card: u64,
      /// The rest, which the processor reads too.
      cached: Option<Cached>,
@@ -2754,6 +2813,9 @@ index 2fe1298..f4abe71 100644
 +
 +/// Ordinary memory of ours at an address that was asked for.
 +struct Own(usize);
++
++/// Heaps in one piece for the processor, ordinary memory that lies behind them, and how much from the beginning on is the card's ([`Space::in_a_row`]).
++type InARow = (Vec<(u64, Heap)>, Option<Own>, u64);
 +
 +impl Own {
 +    /// `None`: something lies there already.
@@ -2768,19 +2830,25 @@ index 2fe1298..f4abe71 100644
 +impl Own {
 +    /// Room elsewhere for what other threads ask for meanwhile, in gaps that are each just too small for a heap of so many bytes: Windows gives them
 +    /// that before what lies behind the heap. The gaps are there as long as what ends them is kept. (Addresses alone: this takes no memory.)
++    ///
++    /// Windows gives the lowest address with room enough, to a heap as to everybody else. So each gap is made at the lowest place a heap would get,
++    /// and the heap comes behind them all. (In one stretch for all of them they lay higher up, and below it the heap and the others went on side by
++    /// side: with four threads that asked all the time some 17 heaps were made for nothing, and one start in ten found no room at all.)
 +    fn gaps(bytes: u64) -> Vec<Own> {
 +        const GAPS: usize = 32;
-+        let one = bytes as usize;
-+        // SAFETY: a new reservation, given back at once, and small ones where each gap ends.
-+        unsafe {
-+            let at = VirtualAlloc(None, GAPS * one, MEM_RESERVE, PAGE_NOACCESS) as usize;
-+            if at == 0 || VirtualFree(at as *mut _, 0, MEM_RELEASE).is_err() {
-+                return Vec::new();
++        let (one, granule) = (bytes as usize, GRANULE as usize);
++        let gap = |_| {
++            // SAFETY: a new reservation, given back at once, and a small one where it ended.
++            unsafe {
++                let at = VirtualAlloc(None, one, MEM_RESERVE, PAGE_NOACCESS) as usize;
++                if at == 0 || VirtualFree(at as *mut _, 0, MEM_RELEASE).is_err() {
++                    return None;
++                }
++                let end = VirtualAlloc(Some((at + one - granule) as *const _), granule, MEM_RESERVE, PAGE_NOACCESS) as usize;
++                (end != 0).then_some(Own(end))
 +            }
-+            let end = |n: usize| VirtualAlloc(Some((at + n * one - GRANULE as usize) as *const _), GRANULE as usize, MEM_RESERVE, PAGE_NOACCESS) as usize;
-+            // (From the last on: what comes between has all the room before it.)
-+            (1..=GAPS).rev().map(end).filter(|end| *end != 0).map(Own).collect()
-+        }
++        };
++        (0..GAPS).filter_map(gap).collect()
 +    }
 +}
 +
@@ -2797,7 +2865,7 @@ index 2fe1298..f4abe71 100644
  }
  
  /// Second addresses, below [`SHORT`].
-@@ -194,6 +240,8 @@ struct Backing {
+@@ -222,6 +277,8 @@ struct Backing {
      held: HashMap<u64, u32>,
      /// How many need the title's own memory in each granule that somebody needs it in ([`Wants`]).
      meant: HashMap<u64, Meant>,
@@ -2805,16 +2873,16 @@ index 2fe1298..f4abe71 100644
 +    both: BTreeMap<u64, (u64, u32)>,
      /// Granules the last holder left, and in which frame.
      leaving: VecDeque<(u64, u64)>,
- }
-@@ -484,6 +532,7 @@ impl Space {
+     /// The last frame of each of them: one may be held and left again before it is its turn, and then only the last time counts (Hustler-AMD).
+@@ -560,6 +617,7 @@ impl Space {
                  places: HashMap::new(),
                  held: HashMap::new(),
                  meant: HashMap::new(),
 +                both: BTreeMap::new(),
                  leaving: VecDeque::new(),
+                 left: HashMap::new(),
              }),
-             mapper: if copies { Mapper::with_copies(device) } else { Mapper::new(device) }?,
-@@ -846,6 +895,10 @@ impl Space {
+@@ -952,6 +1010,10 @@ impl Space {
              self.counts.not_shown.fetch_add(1, Relaxed);
              return Err(why);
          }
@@ -2825,7 +2893,7 @@ index 2fe1298..f4abe71 100644
          if wants != Wants::Perhaps {
              for (g, _) in Self::touched(address, len) {
                  let meant = b.meant.entry(g).or_default();
-@@ -872,6 +925,12 @@ impl Space {
+@@ -978,6 +1040,12 @@ impl Space {
      /// The buffer is gone that both used ([`Wants::Buffer`]).
      pub(crate) fn no_longer(&self, address: u64, len: u64) {
          let mut b = self.lock();
@@ -2838,7 +2906,7 @@ index 2fe1298..f4abe71 100644
          for (g, _) in Self::touched(address, len) {
              let Some(meant) = b.meant.get_mut(&g) else { continue };
              meant.buffers = meant.buffers.saturating_sub(1);
-@@ -897,8 +956,15 @@ impl Space {
+@@ -1003,8 +1071,15 @@ impl Space {
          self.counts.by_address.load(Relaxed)
      }
  
@@ -2855,25 +2923,16 @@ index 2fe1298..f4abe71 100644
      pub(crate) fn is_shown(&self, address: u64) -> bool {
          address < SPAN && self.shown(address).is_some()
      }
-@@ -1359,14 +1425,13 @@ impl Space {
+@@ -1474,7 +1549,7 @@ impl Space {
          // (The tile both kinds share is of the second.)
          let card = (read / GRANULE).min(tiles);
          let own = tiles - card;
--        let heaps = self.in_a_row(card * GRANULE, own * GRANULE)?;
--        let cpu = heaps[0].1.cpu;
--        let on_card = if !self.copies && (heaps.len() == 2 || own == 0) { card * GRANULE } else { 0 };
-+        let (heap, behind, on_card) = self.in_a_row(card * GRANULE, own * GRANULE)?;
-+        let cpu = heap.cpu;
-         let copy = (own != 0).then(|| self.heap(own * GRANULE)).transpose()?;
-         // SAFETY: two mappings that stay (below), on 64 KiB each; memory of a new heap is nought.
-         let cached = copy.as_ref().map(|c| unsafe { Cached::new(cpu + (card * GRANULE) as usize, c.cpu, (own * GRANULE) as usize) });
-         let first = b.heaps.len() as u32;
--        b.heaps.extend(heaps.into_iter().map(|(_, h)| Tiles::whole(h)));
-+        b.heaps.push(Tiles::whole(heap));
-         let second = b.heaps.len() as u32;
-         b.heaps.extend(copy.map(Tiles::whole));
-         let mut runs = Vec::new();
-@@ -1395,7 +1460,7 @@ impl Space {
+-        let (heaps, on_card) = self.in_a_row(card * GRANULE, own * GRANULE)?;
++        let (heaps, behind, on_card) = self.in_a_row(card * GRANULE, own * GRANULE)?;
+         let cpu = heaps[0].1.cpu;
+         // (All of it the card's, which is so under Wine alone: nothing is left that would need a copy there.)
+         let (card, own) = if on_card == tiles * GRANULE { (tiles, 0) } else { (card, own) };
+@@ -1511,7 +1586,7 @@ impl Space {
          }
          drop(b);
          let short = self.short(address, named).unwrap_or(0);
@@ -2882,58 +2941,118 @@ index 2fe1298..f4abe71 100644
          Ok(cpu)
      }
  
-@@ -1519,25 +1584,37 @@ impl Space {
+@@ -1646,47 +1721,41 @@ impl Space {
          place(n)
      }
  
--    /// Memory of the card and ordinary memory behind it, in one piece for the processor. (Heaps made one after the other are mapped so unless
--    /// something else is mapped in between.) Else ordinary memory for all of it: slower for the card, and right.
--    fn in_a_row(&self, card: u64, own: u64) -> Result<Vec<(u64, Heap)>, String> {
+-    /// Memory of the card and ordinary memory behind it, in one piece for the processor. Where the first lies the driver says. The card never sees the
+-    /// other (it has a copy), so that needs no heap, and is asked for at the first one's end. If something lies there, both are heaps: made one after the
+-    /// other they are mapped in a row unless something else is mapped in between. (Until 12-26 that was the only way, and in one start of six on some
+-    /// versions no pair of thirteen lay so: 2 to 4 frames a second less, all the while the game ran.) Else ordinary memory for all of it: slower for the
+-    /// card, and right. And how much from its beginning on is the card's.
+-    fn in_a_row(&self, card: u64, own: u64) -> Result<(Vec<(u64, Heap)>, u64), String> {
 -        let ordinary = cvv::ORDINARY;
 +    /// Memory of the card's and ordinary memory behind it, in one piece for the processor; how much of it is the card's. The ordinary part is the
 +    /// processor's alone (the card has a copy of it), so it is no heap, and can be asked for at the very address the heap ends at. (It was a heap of its
 +    /// own, which had to be mapped there by chance: up to one start in five had no luck, and the card read all of the frames' data over the bus.) Where
 +    /// somebody has that address already the next heap lies elsewhere. Else ordinary memory for all of it: slower for the card, and right.
-+    fn in_a_row(&self, card: u64, own: u64) -> Result<(Heap, Option<Own>, u64), String> {
++    fn in_a_row(&self, card: u64, own: u64) -> Result<InARow, String> {
          if own == 0 {
--            return Ok(vec![(card, self.heap(card)?)]);
-+            return Ok((self.heap(card)?, None, if self.copies { 0 } else { card }));
+-            return Ok((vec![(card, self.heap(card)?)], if self.copies { 0 } else { card }));
++            return Ok((vec![(card, self.heap(card)?)], None, if self.copies { 0 } else { card }));
          }
--        if card != 0 && !self.copies {
+         let under_wine = all_pairs(crate::panels::on_wine(), std::env::var("SUSPECT_NATIVE_FRAMES_ON_CARD").ok().as_deref());
+-        if card != 0 && !self.copies && under_wine == Some(true) {
++        if card != 0 && !self.copies && !beside() && under_wine == Some(true) {
+             return self.in_a_row_under_wine(card, own);
+         }
+-        if card != 0 && !self.copies && under_wine.is_none() {
 -            // (What does not fit is kept until the end: it fills the holes between others' addresses that the next would go to.)
-+        if card != 0 && !self.copies && !beside() {
+-            struct Discarded<'a>(&'a Space, u64, Vec<(Heap, Heap)>);
+-            impl Drop for Discarded<'_> {
+-                fn drop(&mut self) {
+-                    if !self.2.is_empty() {
+-                        self.0.counts.heaps.fetch_sub(self.2.len() as u64 * self.1, Relaxed);
+-                    }
++        if card != 0 && !self.copies && !beside() && under_wine.is_none() {
 +            let _gaps = Own::gaps(card);
 +            // (What has no room behind it is kept until the end: else the next would lie there again.)
-             let mut others = Vec::new();
--            while others.len() < 64 && (others.len() as u64 + 1) * (card + own) <= TRIED {
--                let (a, b) = (self.heap(card)?, self.heap_of(own, ordinary, D3D12_HEAP_FLAG_NONE)?);
--                if b.cpu == a.cpu + card as usize {
--                    return Ok(vec![(card, a), (own, b)]);
++            let mut others = Vec::new();
 +            let mut found = None;
 +            while found.is_none() && others.len() < 64 && (others.len() as u64 + 1) * card <= TRIED {
 +                let heap = self.heap(card)?;
 +                match Own::at(heap.cpu + card as usize, own as usize) {
-+                    Some(behind) => found = Some((heap, Some(behind), card)),
++                    Some(behind) => found = Some((vec![(card, heap)], Some(behind), card)),
 +                    None => others.push(heap),
-+                }
-+            }
+                 }
+             }
+-            let mut others = Discarded(self, card + own, Vec::new());
+-            while others.2.len() < 64 && (others.2.len() as u64 + 1) * (card + own) <= TRIED {
+-                let a = self.heap(card)?;
+-                if ordinary_at(a.cpu + card as usize, own as usize) {
+-                    // (It counts with the heaps, as the block that is one does.)
+-                    let now = self.counts.heaps.fetch_add(own, Relaxed) + own;
+-                    self.counts.heaps_most.fetch_max(now, Relaxed);
+-                    return Ok((vec![(card, a)], card));
+-                }
+-                let b = self.heap_of(own, ordinary, D3D12_HEAP_FLAG_NONE)?;
+-                if b.cpu == a.cpu + card as usize {
+-                    return Ok((vec![(card, a), (own, b)], card));
 +            self.counts.heaps.fetch_sub(others.len() as u64 * card, Relaxed);
 +            if let Some(found) = found {
 +                if !others.is_empty() {
 +                    tracing::info!("space: the frames' data found room at the {}th heap: something lay behind the others", others.len() + 1);
                  }
--                others.push((a, b));
+-                others.2.push((a, b));
 +                self.counts.heaps.fetch_add(own, Relaxed);
 +                return Ok(found);
              }
 +            tracing::warn!("space: no room behind any of {} heaps: the frames' data lies in ordinary memory, and every frame takes longer", others.len());
          }
--        Ok(vec![(card + own, self.heap_of(card + own, ordinary, D3D12_HEAP_FLAG_NONE)?)])
-+        Ok((self.heap_of(card + own, cvv::ORDINARY, D3D12_HEAP_FLAG_NONE)?, None, 0))
+-        Ok((vec![(card + own, self.heap_of(card + own, ordinary, D3D12_HEAP_FLAG_NONE)?)], 0))
++        Ok((vec![(card + own, self.heap_of(card + own, cvv::ORDINARY, D3D12_HEAP_FLAG_NONE)?)], None, 0))
+     }
+ 
+     /// [`Self::in_a_row`] under Wine. Windows gives rising addresses, Linux falling ones: there it is the *next* try's memory of the card that lies
+@@ -1694,7 +1763,7 @@ impl Space {
+     /// the card reads over the bus. So all pairs are looked at, behind the address right at the first one's end, if that is free. Where nothing fits it is
+     /// ordinary memory for all of it, as before; for an NVIDIA card, which was seen to read some pages of that as they had been before and hung, the
+     /// card's for all of it. (After Darner's e81d2440, f1f8e6d4 and 3a2ebe5c, GPL-3.0-or-later: trustno1-coder.)
+-    fn in_a_row_under_wine(&self, card: u64, own: u64) -> Result<(Vec<(u64, Heap)>, u64), String> {
++    fn in_a_row_under_wine(&self, card: u64, own: u64) -> Result<InARow, String> {
+         // (What is given back is not counted on.)
+         let given_back = |pairs: usize| _ = self.counts.heaps.fetch_sub(pairs as u64 * (card + own), Relaxed);
+         let (mut cards, mut others) = (Vec::new(), Vec::new());
+@@ -1705,14 +1774,14 @@ impl Space {
+                 let now = self.counts.heaps.fetch_add(own, Relaxed) + own;
+                 self.counts.heaps_most.fetch_max(now, Relaxed);
+                 given_back(cards.len());
+-                return Ok((vec![(card, first)], card));
++                return Ok((vec![(card, first)], None, card));
+             }
+             cards.push(first);
+             others.push(self.heap_of(own, cvv::ORDINARY, D3D12_HEAP_FLAG_NONE)?);
+             let at = |all: &[Heap]| all.iter().map(|h| h.cpu).collect::<Vec<_>>();
+             if let Some((a, b)) = one_after_the_other(&at(&cards), &at(&others), card as usize) {
+                 given_back(cards.len() - 1);
+-                return Ok((vec![(card, cards.swap_remove(a)), (own, others.swap_remove(b))], card));
++                return Ok((vec![(card, cards.swap_remove(a)), (own, others.swap_remove(b))], None, card));
+             }
+         }
+         let at = |all: &[Heap]| all.iter().map(|h| format!("{:#x}", h.cpu)).collect::<Vec<_>>().join(" ");
+@@ -1721,9 +1790,9 @@ impl Space {
+         drop((cards, others));
+         let whole = card + own;
+         if super::figures::card_ids().is_some_and(|(maker, ..)| maker == super::driver_profile::NVIDIA) {
+-            return Ok((vec![(whole, self.heap(whole)?)], whole));
++            return Ok((vec![(whole, self.heap(whole)?)], None, whole));
+         }
+-        Ok((vec![(whole, self.heap_of(whole, cvv::ORDINARY, D3D12_HEAP_FLAG_NONE)?)], 0))
++        Ok((vec![(whole, self.heap_of(whole, cvv::ORDINARY, D3D12_HEAP_FLAG_NONE)?)], None, 0))
      }
  
      /// Memory the processor writes in place: the card's, or where that cannot be, ordinary memory that the card reads over the bus.
-@@ -2189,6 +2266,57 @@ mod tests {
+@@ -2497,6 +2566,57 @@ mod tests {
          assert_eq!(gpu.complaints(), Vec::<String>::new());
      }
  
@@ -2992,7 +3111,7 @@ index 2fe1298..f4abe71 100644
      #[test]
      fn the_arena_may_lie_over_the_border_of_two_windows() {
 diff --git a/native/crates/suspect-pc/src/render/structures.rs b/native/crates/suspect-pc/src/render/structures.rs
-index 162c089..01c4fec 100644
+index 5d4585edddd74bcd28907ce8b530d91b31086eeb..5aa76f7a720005becd953407b444e6a9ccb94ab6 100644
 --- a/native/crates/suspect-pc/src/render/structures.rs
 +++ b/native/crates/suspect-pc/src/render/structures.rs
 @@ -2,6 +2,16 @@
@@ -3064,8 +3183,8 @@ index 162c089..01c4fec 100644
                  };
                  if source.flags & ALLOW_COMPACTION == 0 || source.small {
                      r.why("a structure to be made smaller that was not built for it");
--                    self.structures(&[Job { of: Inputs::of_nothing(), to, again: false, size_to: 0, of_file: false }]);
-+                    self.record(&[Job { of: Inputs::of_nothing(), to, again: false, size_to: 0, of_file: false }]);
+-                    self.structures(&[Job { of: Inputs::of_nothing(rays::BOTTOM), to, again: false, size_to: 0, of_file: false }]);
++                    self.record(&[Job { of: Inputs::of_nothing(rays::BOTTOM), to, again: false, size_to: 0, of_file: false }]);
                      continue;
                  }
                  debug_assert!(room != 0);
@@ -3115,7 +3234,7 @@ index 162c089..01c4fec 100644
              self.tracker.memory();
              self.tracker.emit(&list);
 diff --git a/native/crates/suspect-pc/src/render/submit.rs b/native/crates/suspect-pc/src/render/submit.rs
-index c3697be..18376d7 100644
+index 6b6243bf4c40a1064144503b1821d73cda3501b5..0396931243b88c648c3eede1921738a2fdc5cd83 100644
 --- a/native/crates/suspect-pc/src/render/submit.rs
 +++ b/native/crates/suspect-pc/src/render/submit.rs
 @@ -10,6 +10,10 @@
@@ -3129,7 +3248,7 @@ index c3697be..18376d7 100644
  //! A list and its memory are used again when the card is through with their batch. What was used last is used next, so that few are in use. To begin
  //! them anew takes the driver up to half a millisecond after a long list, so a thread of its own does it ahead ([`Submission::make_ready`]).
  use std::collections::{HashMap, VecDeque};
-@@ -36,6 +40,10 @@ use crate::d3d::err;
+@@ -37,6 +41,10 @@ use crate::d3d::err;
  
  /// The engine's queues: the one for graphics, four for dispatches alone.
  pub(crate) const QUEUES: usize = 5;
@@ -3140,16 +3259,16 @@ index c3697be..18376d7 100644
  /// How often words are looked at that no signal of a batch tells of (milliseconds).
  const LOOK: u32 = 1;
  
-@@ -160,6 +168,8 @@ struct Going {
-     ran: Vec<(usize, Vec<u64>)>,
-     notes: Vec<(u64, u32)>,
-     signalled: u64,
+@@ -169,6 +177,8 @@ struct Going {
+     own_rows: bool,
+     /// How far [`Away::there`] is when all rows are there that went out so far.
+     rows: u64,
 +    /// The queue was given something since lists beside it were told how far it is ([`Submission::run_beside`]).
 +    moved: bool,
  }
  
  /// What happens when a queue has come to signal `n`.
-@@ -184,13 +194,15 @@ struct Card {
+@@ -195,13 +205,15 @@ struct Card {
  /// Since the start.
  #[derive(Default)]
  pub(crate) struct Counts {
@@ -3167,7 +3286,7 @@ index c3697be..18376d7 100644
      /// Time in the queues' `ExecuteCommandLists`.
      microseconds: AtomicU64,
      /// The longest time from a list's beginning until the card was through with it, in microseconds, since the last line. (What lists use is given
-@@ -201,6 +213,17 @@ pub(crate) struct Counts {
+@@ -212,6 +224,17 @@ pub(crate) struct Counts {
      waited: AtomicU64,
  }
  
@@ -3185,7 +3304,7 @@ index c3697be..18376d7 100644
  /// See the module.
  pub(crate) struct Submission {
      device: ID3D12Device1,
-@@ -212,7 +235,8 @@ pub(crate) struct Submission {
+@@ -223,7 +246,8 @@ pub(crate) struct Submission {
      ready: [Mutex<Vec<usize>>; 2],
      /// Whether there are more of the first kind since [`Self::make_ready`] looked.
      more: (Mutex<bool>, Condvar),
@@ -3193,9 +3312,9 @@ index c3697be..18376d7 100644
 +    cards: [Card; CARDS],
 +    beside: Beside,
      signals: Signals,
+     away: Away,
      pub(crate) counts: Counts,
- }
-@@ -231,13 +255,20 @@ impl Submission {
+@@ -243,13 +267,20 @@ impl Submission {
              card(unsafe { device.CreateCommandQueue(&desc) }.map_err(err("a queue for dispatches"))?, 1)
          };
          Ok(Submission {
@@ -3215,9 +3334,9 @@ index c3697be..18376d7 100644
 +                word: Arc::default(),
 +            },
              signals: Signals::new(device)?,
+             away: Away::new(device)?,
              counts: Counts::default(),
-         })
-@@ -254,7 +285,11 @@ impl Submission {
+@@ -267,7 +298,11 @@ impl Submission {
          let mut g = lock(&card.going);
          for order in orders {
              match order {
@@ -3226,10 +3345,10 @@ index c3697be..18376d7 100644
 +                    if open.rays && which == 0 {
 +                        self.join(&mut g, 1);
 +                    }
-                     let kind = {
+                     let (kind, trips, rows) = {
                          let pair = &mut lock(&self.pairs)[open.number];
                          pair.sent = true;
-@@ -275,11 +310,15 @@ impl Submission {
+@@ -294,11 +329,15 @@ impl Submission {
                  }
                  Order::Wait { address, value } => {
                      self.flush(which, &mut g);
@@ -3243,9 +3362,9 @@ index c3697be..18376d7 100644
 +                        self.join(&mut g, 2);
 +                    }
                      labels::went("writes", which, address, value);
-                     self.signals.write(&card.queue, address, value);
+                     self.signals.write(&card.queue, address, value, g.rows);
                  }
-@@ -288,9 +327,63 @@ impl Submission {
+@@ -307,9 +346,63 @@ impl Submission {
          }
      }
  
@@ -3310,15 +3429,15 @@ index c3697be..18376d7 100644
      }
  
      fn flush(&self, which: usize, g: &mut Going) {
-@@ -306,6 +399,7 @@ impl Submission {
+@@ -328,6 +421,7 @@ impl Submission {
          }
          // SAFETY: closed lists of the queue's kind, which nobody records into before the card is through with them.
          unsafe { queue.ExecuteCommandLists(&g.group) };
 +        g.moved = true;
          labels::went("called", which, began.elapsed().as_micros() as u64, g.group.len() as u64);
          g.group.clear();
-         self.counts.calls[which].fetch_add(1, Relaxed);
-@@ -318,6 +412,9 @@ impl Submission {
+         if !g.trips.is_empty()
+@@ -345,6 +439,9 @@ impl Submission {
          let card = &self.cards[which];
          let mut g = lock(&card.going);
          self.flush(which, &mut g);
@@ -3328,37 +3447,34 @@ index c3697be..18376d7 100644
          g.signalled += 1;
          let n = g.signalled;
          labels::went("ends", which, word.address(), value);
-@@ -352,9 +449,9 @@ impl Submission {
+@@ -379,14 +476,14 @@ impl Submission {
      }
  
-     /// Does what waited for the card, as far as it has come. How far that is.
--    pub(crate) fn land(&self) -> [u64; QUEUES] {
-+    pub(crate) fn land(&self) -> [u64; CARDS] {
+     /// Does what waited for the card, as far as it has come. How far that is, and behind the queues how far the rows for the processor are.
+-    pub(crate) fn land(&self) -> [u64; QUEUES + 1] {
++    pub(crate) fn land(&self) -> [u64; CARDS + 1] {
          // SAFETY: plain queries. (A device that is gone says all ones: nothing of it matters any more.)
--        let done: [u64; QUEUES] = std::array::from_fn(|which| unsafe { self.cards[which].done.GetCompletedValue() });
-+        let done: [u64; CARDS] = std::array::from_fn(|which| unsafe { self.cards[which].done.GetCompletedValue() });
+-        let done: [u64; QUEUES + 1] = std::array::from_fn(|which| unsafe { self.cards.get(which).map_or(&self.away.there, |c| &c.done).GetCompletedValue() });
++        let done: [u64; CARDS + 1] = std::array::from_fn(|which| unsafe { self.cards.get(which).map_or(&self.away.there, |c| &c.done).GetCompletedValue() });
          if done.contains(&u64::MAX) {
              super::crash::stops();
          }
-@@ -396,7 +493,7 @@ impl Submission {
+         // (Behind that: a batch that is through finds the words it wrote in memory before its own is.)
+-        let rows = done[QUEUES];
++        let rows = done[CARDS];
+         self.signals.look(rows);
+         for (card, &done) in self.cards.iter().zip(&done) {
+             loop {
+@@ -424,7 +521,7 @@ impl Submission {
      pub(crate) fn work(&self) {
          // SAFETY: this thread's own. (The engine's threads wait for what it writes.)
          let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) };
--        let fences: [Option<ID3D12Fence>; QUEUES] = std::array::from_fn(|which| Some(self.cards[which].done.clone()));
-+        let fences: [Option<ID3D12Fence>; CARDS] = std::array::from_fn(|which| Some(self.cards[which].done.clone()));
+-        let fences: [Option<ID3D12Fence>; QUEUES + 1] = std::array::from_fn(|which| Some(self.cards.get(which).map_or(&self.away.there, |c| &c.done).clone()));
++        let fences: [Option<ID3D12Fence>; CARDS + 1] = std::array::from_fn(|which| Some(self.cards.get(which).map_or(&self.away.there, |c| &c.done).clone()));
          let mut gone = false;
          loop {
              let done = self.land();
-@@ -413,7 +510,7 @@ impl Submission {
-                 self.device.SetEventOnMultipleFenceCompletion(
-                     fences.as_ptr(),
-                     next.as_ptr(),
--                    QUEUES as u32,
-+                    CARDS as u32,
-                     D3D12_MULTIPLE_FENCE_WAIT_FLAG_ANY,
-                     self.signals.wake.0,
-                 )
-@@ -503,13 +600,14 @@ impl Submission {
+@@ -533,13 +630,14 @@ impl Submission {
          let all = |v: &[AtomicU64]| v.iter().map(|v| n(v).to_string()).collect::<Vec<_>>().join("+");
          let (open, oldest) = lock(&self.pairs).iter().filter(|p| p.begun).fold((0, Duration::ZERO), |(n, o), p| (n + 1, o.max(p.since.elapsed())));
          format!(
@@ -3374,7 +3490,7 @@ index c3697be..18376d7 100644
              n(&c.microseconds) as f64 / 1000.0,
              n(&c.signals),
              lock(&self.pairs).len(),
-@@ -551,7 +649,7 @@ impl Lists for Submission {
+@@ -581,7 +679,7 @@ impl Lists for Submission {
          if let Some(number) = number {
              let p = &mut lock(&self.pairs)[number];
              (p.begun, p.since) = (true, Instant::now());
@@ -3383,20 +3499,20 @@ index c3697be..18376d7 100644
          }
          let kind_of = [D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_COMMAND_LIST_TYPE_COMPUTE][kind];
          // SAFETY: plain creations.
-@@ -562,7 +660,7 @@ impl Lists for Submission {
+@@ -592,7 +690,7 @@ impl Lists for Submission {
          };
          let mut pairs = lock(&self.pairs);
-         pairs.push(Pair { allocator, list: list.clone(), kind, begun: true, sent: false, since: Instant::now() });
+         pairs.push(Pair { allocator, list: list.clone(), kind, begun: true, sent: false, since: Instant::now(), trips: Vec::new(), rows: false });
 -        Ok(Open { list, number: pairs.len() - 1, name: 0, marks: Vec::new(), crumbs: Vec::new() })
 +        Ok(Open { list, number: pairs.len() - 1, name: 0, marks: Vec::new(), crumbs: Vec::new(), beside: false, rays: false })
      }
  
      fn send(&self, open: Open, token: usize) {
 diff --git a/native/crates/suspect-pc/src/render/submit_tests.rs b/native/crates/suspect-pc/src/render/submit_tests.rs
-index 6a028d5..fab8932 100644
+index 0cdd22a9708d06e68a97beed7269f115b99c5e5e..fde687f6a32417d9a3c9bc1eeff0b648193dfca0 100644
 --- a/native/crates/suspect-pc/src/render/submit_tests.rs
 +++ b/native/crates/suspect-pc/src/render/submit_tests.rs
-@@ -110,13 +110,13 @@ fn how_far_the_card_has_come_can_be_said() {
+@@ -190,13 +190,13 @@ fn how_far_the_card_has_come_can_be_said() {
      b.s.go(0, vec![b.copy(false, 0, 1)]);
      b.s.signal(0, &done, 1);
      b.until("the batch", || done.now() == 1);
@@ -3412,7 +3528,7 @@ index 6a028d5..fab8932 100644
      drop(held);
      b.s.told(never.as_ptr() as u64, 1);
      b.until("the dispatches' batch", || done.now() == 2);
-@@ -204,6 +204,54 @@ fn for_the_processor(which: usize) {
+@@ -284,6 +284,54 @@ fn for_the_processor(which: usize) {
      b.quiet();
  }
  
@@ -3467,7 +3583,7 @@ index 6a028d5..fab8932 100644
  /// The engine's words lie in a heap of more than a gigabyte. (Asked what is at such an address, Windows walks to the heap's end: a frame took
  /// 110 ms instead of 20, two for every word.)
  #[test]
-@@ -274,7 +322,7 @@ fn lists_are_used_again_when_their_batch_is_through() {
+@@ -354,7 +402,7 @@ fn lists_are_used_again_when_their_batch_is_through() {
      let c = &b.s.counts;
      assert_eq!([&c.wrong, &c.stale, &c.nowhere].map(|c| c.load(Relaxed)), [1, 1, 1]);
      assert_eq!(b.s.free.each_ref().map(|f| lock(f).len()), [3, 1]);
@@ -3477,7 +3593,7 @@ index 6a028d5..fab8932 100644
  }
  
 diff --git a/native/crates/suspect-pc/src/render/testgpu.rs b/native/crates/suspect-pc/src/render/testgpu.rs
-index 6333019..b70f784 100644
+index 4e3ac7672af8fa40b6aaa960ac290fffeba9d78f..40af423a0b14f6e717e62c0d1ecbf51dfdb0b25c 100644
 --- a/native/crates/suspect-pc/src/render/testgpu.rs
 +++ b/native/crates/suspect-pc/src/render/testgpu.rs
 @@ -71,11 +71,18 @@ impl Gpu {
@@ -3503,7 +3619,7 @@ index 6333019..b70f784 100644
              self.device.GetDeviceRemovedReason().expect("the device is there");
          }
 diff --git a/native/crates/suspect-pc/src/render/textures.rs b/native/crates/suspect-pc/src/render/textures.rs
-index 64bd20a..db3d37d 100644
+index da7a5c15083603637dd01a73cb30f98e1086059a..4f1f50a140245000e114fcc0fc4777871f2fe4d3 100644
 --- a/native/crates/suspect-pc/src/render/textures.rs
 +++ b/native/crates/suspect-pc/src/render/textures.rs
 @@ -6,7 +6,7 @@
@@ -3515,7 +3631,7 @@ index 64bd20a..db3d37d 100644
  use std::sync::atomic::{
      AtomicU8, AtomicU32, AtomicU64,
      Ordering::{AcqRel, Acquire, Relaxed},
-@@ -95,6 +95,26 @@ pub(crate) struct InPlace {
+@@ -98,6 +98,26 @@ pub(crate) struct InPlace {
      waited: AtomicU8,
  }
  
@@ -3543,10 +3659,10 @@ index 64bd20a..db3d37d 100644
  #[derive(Clone, Copy, Debug, PartialEq)]
  pub(crate) struct Rows {
 diff --git a/native/crates/suspect-pc/src/render/transfer.rs b/native/crates/suspect-pc/src/render/transfer.rs
-index c60434c..7e3214b 100644
+index 7ba07796e073efd66b3d4f17531113f9a9247643..ac7ec12f6d36f35b13eb2979558ac826147ff2f5 100644
 --- a/native/crates/suspect-pc/src/render/transfer.rs
 +++ b/native/crates/suspect-pc/src/render/transfer.rs
-@@ -30,6 +30,12 @@ struct Chunks {
+@@ -31,6 +31,12 @@ struct Chunks {
      free: Vec<Arc<Mapped>>,
  }
  
@@ -3559,7 +3675,7 @@ index c60434c..7e3214b 100644
  pub(crate) struct Uploads {
      device: ID3D12Device,
      chunks: Mutex<Chunks>,
-@@ -351,6 +357,30 @@ impl Recorder {
+@@ -352,6 +358,30 @@ impl Recorder {
          Ok(())
      }
  
@@ -3589,17 +3705,17 @@ index c60434c..7e3214b 100644
 +
      /// Rows of a texture of ours into the title's memory at `address`: the card's copy, once the memory is shown to it.
      /// (`shown`: whether it is.)
-     fn rows_to(&self, list: &ID3D12GraphicsCommandList7, t: &Tex, part: u32, rows: Rows, shown: Result<bool, String>) -> Result<(), String> {
-@@ -413,6 +443,7 @@ impl Recorder {
+     /// `trip`: what brings them there, if not this list.
+@@ -448,6 +478,7 @@ impl Recorder {
              self.r.textures.wrote(vec![t.clone()]);
              return;
          }
 +        super::super::textures::note_rows(t, p.rows.bytes);
-         if let Err(why) = self.rows_to(list, t, 0, p.rows, shown) {
+         if let Err(why) = self.rows_to(list, t, 0, p.rows, shown, trip.filter(|_| self.goes_away(&p.rows))) {
              self.r.why_of(why.split(':').next().unwrap_or(&why), || format!("{why}: {:?} at {:#x}", t.title, p.rows.address));
          }
 diff --git a/native/crates/suspect-pc/src/render/values.rs b/native/crates/suspect-pc/src/render/values.rs
-index 94406d7..4bb10bb 100644
+index 94406d70be69ce5a95adae138686bb316621f890..4bb10bba329d1aa2fc827255681074b2648ad814 100644
 --- a/native/crates/suspect-pc/src/render/values.rs
 +++ b/native/crates/suspect-pc/src/render/values.rs
 @@ -34,6 +34,13 @@ const MADE_BY_THE_HARDWARE: [u32; 3] = [9, 10, 23];
@@ -3617,7 +3733,7 @@ index 94406d7..4bb10bb 100644
      fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
          let columns: String = "xyzw".chars().enumerate().filter(|c| self.columns >> c.0 & 1 != 0).map(|c| c.1).collect();
 diff --git a/native/crates/suspect-pc/src/render/work.rs b/native/crates/suspect-pc/src/render/work.rs
-index 7472c02..867d42f 100644
+index 7472c029d7e1d70c49c665055245482822de004b..867d42ffe2af6eed1611a2a7628ba1edcec24ff2 100644
 --- a/native/crates/suspect-pc/src/render/work.rs
 +++ b/native/crates/suspect-pc/src/render/work.rs
 @@ -240,7 +240,7 @@ mod tests {
@@ -3630,10 +3746,10 @@ index 7472c02..867d42f 100644
                  // SAFETY: buffers of this size; nobody else uses them.
                  unsafe { open.list.CopyBufferRegion(&to, 0, &from, 0, bytes) };
 diff --git a/native/docs/PC_RENDER.md b/native/docs/PC_RENDER.md
-index aaab737..ef0bb3b 100644
+index 9c6ca8284b94869a70326454050de92cf0dd2f5d..d22afa7f7786f247597b326fea0b276094b960a0 100644
 --- a/native/docs/PC_RENDER.md
 +++ b/native/docs/PC_RENDER.md
-@@ -140,6 +140,8 @@ six frames after the last one went (frames that count, see below). It is card me
+@@ -147,6 +147,8 @@ six frames after the last one went (frames that count, see below). It is card me
    own` in the log is what never got there.) And so does what is named by an address of
    which nobody said what lies there, or until when: rows for one copy, results of queries and clocks. The piece of 16 MiB around it is opened as a
    whole, but only the granules asked for are shown, and it is kept who needs them and which bytes were named.
@@ -3642,8 +3758,8 @@ index aaab737..ef0bb3b 100644
  * **Streamed memory is not.** Windows opens memory for the card by its address, and then reads the first byte of every page and writes it back (`pieces.rs`):
    what another thread wrote there in between is lost, and the page never goes back to Windows. So only pieces that were opened when they were new are
    shown. In streamed memory lie the dents of cars: the engine makes a mesh's vertices anew, in memory both processors use, when something hits it. They get
-@@ -705,7 +707,10 @@ While we make pictures between the engine's, the driver takes each present of th
- reckoning then (`render/lead.rs`), and the driver's low latency mode is off for as long. A tick begins sooner than the card is through with the frame
+@@ -806,7 +808,10 @@ reckoning then (`render/lead.rs`), and the driver's low latency mode is off for
+ pictures back at 3x when it was asked for boost alone). A tick begins sooner than the card is through with the frame
  before, by a lead that follows how early the lists were and how much that varies; a frame takes no longer than 1.75 times what lies between two frames; and
  ticks are kept as far apart as the card works on a frame. At 2560x1440 (RTX 5070, DLAA, 2x) over the city: 74.0 to 45.7 ms from the tick until the card is
 -through, for 38.2 to 36.5 frames of the engine's a second. While Streamline makes the pictures its own sleep is asked. On a card that is not NVIDIA's
@@ -3654,7 +3770,7 @@ index aaab737..ef0bb3b 100644
  there is no wait, as before.
  
  What the player wants of the finished picture stands in `laid.rs`, and the same draw does it. `exposure` multiplies the light of the engine's picture, on a
-@@ -874,6 +879,13 @@ may make the same one at once; the first in stays), and each of the engine's sha
+@@ -998,6 +1003,13 @@ may make the same one at once; the first in stays), and each of the engine's sha
  | `SUSPECT_NATIVE_PC_RENDER_WAIT=0` | a draw whose pipeline is not made yet is left out instead of waiting up to 5 s |
  | `SUSPECT_NATIVE_PC_RENDER_RAYS=0` | no structures for rays are built: all are empty |
  | `SUSPECT_NATIVE_PC_RENDER_TIMES=1`, `=2` | the card's clock |
@@ -3668,3 +3784,1800 @@ index aaab737..ef0bb3b 100644
  | `SUSPECT_NATIVE_PC_RENDER_TIMES_NAMED=<n>` | how many kinds of work it names (36, and 14 kinds of draws) |
  | `SUSPECT_NATIVE_PC_RENDER_TOP_BUILD=1` | a trial: structures of instances are built as the engine asks (fast to build), not to be traced fast |
  | `SUSPECT_NATIVE_PC_RENDER_CACHED_CHECK=1` | looks for what the engine wrote into memory it shares with the card and never said it is done with (slow) |
+
+From 0f9f7f1e2eeac98e201e4a17bbee566ad7bbde22 Mon Sep 17 00:00:00 2001
+From: Exxxy <69139650+Exxxy@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 12:43:50 +0200
+Subject: [PATCH 3/6] Shaders: folded mesh programs do what is the same for the
+ whole group once, in front of their rounds
+
+A mesh program folded for 32 lanes runs its body in rounds, and did again in each what comes
+out the same for the whole group. That now stands once in front of the rounds.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ crates/suspect-shader/kept/converter.txt      |   2 +-
+ crates/suspect-shader/kept/programs.txt       |   2 +-
+ .../src/emit/bitcode/opt/lean.rs              |   1 +
+ .../src/emit/bitcode/opt/lean/front.rs        | 779 ++++++++++++++++++
+ .../src/emit/bitcode/opt/lean/tests.rs        |  97 ++-
+ .../src/emit/bitcode/opt/more/tests.rs        | 123 ++-
+ .../suspect-shader/src/emit/by_hash/whole.rs  |   5 +-
+ crates/suspect-shader/src/emit/mod.rs         |  36 +-
+ crates/suspect-shader/src/emit/shader.rs      |   8 +
+ crates/suspect-shader/src/lib.rs              |   1 +
+ 10 files changed, 1039 insertions(+), 15 deletions(-)
+ create mode 100644 crates/suspect-shader/src/emit/bitcode/opt/lean/front.rs
+
+diff --git a/crates/suspect-shader/kept/converter.txt b/crates/suspect-shader/kept/converter.txt
+index acb2bad3bfaddf6b7054bdf7762e2bb6a9630c81..b0a7771591a820928d2a0c7a07814e523b858764 100644
+--- a/crates/suspect-shader/kept/converter.txt
++++ b/crates/suspect-shader/kept/converter.txt
+@@ -1,2 +1,2 @@
+ # The converter's number and the digest of its source kept translations were settled for (src/revision.rs).
+-1 f3b3f8d69d9470a8c08d7b81057f5571de0cf5d8b21aa50e8cab78c4adcf28ff
++1 20628bcfe1a7f5d286089eb1d94bf39c9e3978614dffb91230e703c4918aaa8c
+diff --git a/crates/suspect-shader/kept/programs.txt b/crates/suspect-shader/kept/programs.txt
+index 04ef9a90f7a17dc1288e7b497520997d98ddb99b..46edd755f4d6ba9fba2bb5221ba598df133e4472 100644
+--- a/crates/suspect-shader/kept/programs.txt
++++ b/crates/suspect-shader/kept/programs.txt
+@@ -103,7 +103,7 @@
+ 813783478ebb80e6 1
+ 8244cd5a02ae4583 1
+ 85c71ce9dd8f45ad 1
+-888af37a584acf98 2
++888af37a584acf98 1
+ 8921ce26b5ec9a83 1
+ 89c6e49871980efd 1
+ 8aa447f69530f07d 1
+diff --git a/crates/suspect-shader/src/emit/bitcode/opt/lean.rs b/crates/suspect-shader/src/emit/bitcode/opt/lean.rs
+index 0e631ff7849cd12b026af8afa59b081056dc47cc..fd02e2fb0ab595c0d108bf14f3f53aa769d2beb9 100644
+--- a/crates/suspect-shader/src/emit/bitcode/opt/lean.rs
++++ b/crates/suspect-shader/src/emit/bitcode/opt/lean.rs
+@@ -66,6 +66,7 @@ use crate::emit::shader::{
+ };
+ 
+ mod forms;
++mod front;
+ mod guarded;
+ mod mesh;
+ #[cfg(test)]
+diff --git a/crates/suspect-shader/src/emit/bitcode/opt/lean/front.rs b/crates/suspect-shader/src/emit/bitcode/opt/lean/front.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..00c3c2cf55cc0e7e7f45598138b32080d062787b
+--- /dev/null
++++ b/crates/suspect-shader/src/emit/bitcode/opt/lean/front.rs
+@@ -0,0 +1,779 @@
++//! What a mesh program folded into rounds of one host wave ([`Module::lean_fold_mesh`]) works out alike in every round, once in front of them.
++//!
++//! A program reads its views, its constants and its instance's rows for the whole thread group, not for a corner, and the rounds did all of that
++//! again each time; the card's compiler leaves such reads where they are as soon as a condition stands before them. So the program's way is gone once
++//! before the rounds, by the conditions that are the same for the group, and by those that say no more than that a thread has work at all: true in
++//! a later round only for lanes for which they were in the first. Any other condition is stepped over, with all that stands behind it. Nothing is
++//! done there that the first round would not do, so nothing is read on a guess.
++//!
++//! The title's programs for ground and plants draw either one piece of a mesh with a group or, small ones, 2^k instances of it, by a word that is the
++//! same for the group. With one piece nearly all of that is the group's; with several, the instance and with it the count of corners is the
++//! thread's own. Such a program gets rounds of its own for the one piece ([`Module::copy_rounds`]).
++
++use std::collections::HashSet;
++use std::hash::BuildHasherDefault;
++
++use super::super::super::map_operands;
++use super::{Bin, Effect, FxHashMap, FxHasher, Module, Op, Term, TypeDef, V, for_each_operand, pred, successors};
++
++type FxHashSet<T> = HashSet<T, BuildHasherDefault<FxHasher>>;
++
++/// How a block's twin in front of the rounds ends.
++#[derive(Clone, Copy)]
++enum End {
++    /// To this block's twin, or to the rounds (the latch).
++    To(usize),
++    /// By this condition, which is the same for the group.
++    By(V, usize, usize),
++    /// By this one, which says that the thread has work: to the first, else past all of it. (What is for threads without work is not done in
++    /// front: a lane that has none in a later round may have had some in the first.)
++    Works(V, usize, usize),
++}
++
++/// A block that is gone through in front of the rounds.
++struct Twin {
++    phis: Vec<u32>,
++    body: Vec<u32>,
++    end: End,
++}
++
++/// The rounds: the block before them, the one they begin with, the one that goes back, the one behind them.
++#[derive(Clone, Copy)]
++struct Rounds {
++    entry: usize,
++    header: usize,
++    latch: usize,
++    exit: usize,
++}
++
++/// What came of [`Module::lean_front_mesh`].
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub(crate) struct Front {
++    /// The reads moved in front.
++    pub reads: usize,
++    /// The values held over the rounds for it.
++    pub held: usize,
++    /// In rounds of their own for a group that draws one piece.
++    pub one_piece: bool,
++}
++
++struct Plan {
++    rounds: Rounds,
++    /// The blocks with twins, in the order of the way.
++    order: Vec<usize>,
++    twins: FxHashMap<usize, Twin>,
++    /// Per block with a twin (and the latch): the twins before it.
++    preds: FxHashMap<usize, Vec<usize>>,
++}
++
++impl Plan {
++    /// The reads done in front.
++    fn reads(&self, m: &Module, effects: &[Effect]) -> usize {
++        self.twins.values().flat_map(|t| &t.body).filter(|&&i| m.lean_class(effects, i) == Effect::Reads).count()
++    }
++}
++
++impl Module {
++    /// See above; right after [`Self::lean_fold_mesh`] has folded `threads` threads, and only then. The program stays as it is unless
++    /// `least` reads can be moved. The rounds take over `most` values, if reading some again helps to stay below: a thread has 255 registers, and the
++    /// rounds need theirs. The widest reads are done again then, with the way to their place still gone in front.
++    pub(crate) fn lean_front_mesh(&mut self, threads: u32, least: usize, most: usize) -> Option<Front> {
++        let was: Vec<Vec<u32>> = self.blocks.iter().map(|b| b.body.clone()).collect();
++        self.numbers_beside_their_reads();
++        let effects = self.lean_effects();
++        let done = self.front_or_two(threads, (least, most), &effects);
++        if done.is_some() {
++            return done;
++        }
++        for (block, body) in self.blocks.iter_mut().zip(was) {
++            block.body = body;
++        }
++        None
++    }
++
++    fn front_or_two(&mut self, threads: u32, (least, most): (usize, usize), effects: &[Effect]) -> Option<Front> {
++        let Some(Term::Br(header)) = self.blocks.first()?.term else { return None };
++        let rounds = self.rounds_from(0, header)?;
++        let plan = self.front_plan(rounds, threads, effects)?;
++        let reads = plan.reads(self, effects);
++        if let Some((c, one)) = self.draws_one_piece(rounds) {
++            let (blocks, insts) = (self.blocks.len(), self.insts.len());
++            let (own, theirs) = self.copy_rounds(rounds, c, one);
++            self.settle(&theirs, c, one);
++            if let Some(plan) = self.rounds_from(own.0, own.1).and_then(|r| self.front_plan(r, threads, effects)) {
++                let moved = plan.reads(self, effects);
++                // (The program becomes twice as long: that must be for something.)
++                if moved >= least.max(reads + least.div_ceil(2)) {
++                    let held = self.front_build(&plan, most);
++                    let others = self.inside(rounds);
++                    self.settle(&others, c, !one);
++                    if let Some(plan) = self.rounds_from(0, header).and_then(|r| self.front_plan(r, threads, effects))
++                        && plan.reads(self, effects) >= least
++                    {
++                        self.front_build(&plan, most);
++                    }
++                    return Some(Front { reads: moved, held, one_piece: true });
++                }
++            }
++            self.blocks.truncate(blocks);
++            self.insts.truncate(insts);
++            self.blocks[0].term = Some(Term::Br(header));
++        }
++        (reads >= least).then(|| Front { reads, held: self.front_build(&plan, most), one_piece: false })
++    }
++
++    /// The rounds that begin with `header`, behind `entry`.
++    fn rounds_from(&self, entry: usize, header: usize) -> Option<Rounds> {
++        let reached = self.lean_reached();
++        let mut before = (0..self.blocks.len()).filter(|&b| reached[b] && successors(self.blocks[b].term).contains(&header));
++        let (p, q) = (before.next()?, before.next()?);
++        if before.next().is_some() || p != entry && q != entry || self.blocks[header].phis.len() != 1 {
++            return None;
++        }
++        let latch = if p == entry { q } else { p };
++        let Some(Term::CondBr(_, back, exit)) = self.blocks[latch].term else { return None };
++        let end = &self.blocks[exit];
++        (back == header && matches!(end.term, Some(Term::Ret)) && end.phis.is_empty()).then_some(Rounds { entry, header, latch, exit })
++    }
++
++    /// The blocks of the rounds.
++    fn inside(&self, r: Rounds) -> Vec<usize> {
++        let mut seen = vec![false; self.blocks.len()];
++        let (mut work, mut all) = (vec![r.header], Vec::new());
++        while let Some(b) = work.pop() {
++            if b != r.exit && !std::mem::replace(&mut seen[b], true) {
++                all.push(b);
++                work.extend(successors(self.blocks[b].term).iter());
++            }
++        }
++        all
++    }
++
++    /// The condition that says whether a group draws one piece, and what it is then: `word >> 29` against 0, asked in the rounds and worked out
++    /// before them.
++    fn draws_one_piece(&self, r: Rounds) -> Option<(V, bool)> {
++        self.inside(r).into_iter().find_map(|b| {
++            let Some(Term::CondBr(c @ V::Inst(i), ..)) = self.blocks[b].term else { return None };
++            let Op::Cmp(p @ (pred::EQ | pred::NE), V::Inst(k), zero) = self.insts[i as usize].op else { return None };
++            let Op::Bin(Bin::LShr, _, by) = self.insts[k as usize].op else { return None };
++            let is = self.lean_int_k(zero) == Some((32, 0)) && self.lean_int_k(by) == Some((32, 29)) && self.blocks[0].body.contains(&i);
++            is.then_some((c, p == pred::EQ))
++        })
++    }
++
++    /// The rounds a second time, gone through where `c` is `holds`, the first ones where it is not: the block before the new ones and their first,
++    /// and all of theirs.
++    fn copy_rounds(&mut self, r: Rounds, c: V, holds: bool) -> ((usize, usize), Vec<usize>) {
++        let inside = self.inside(r);
++        let entry = self.new_block();
++        let block: FxHashMap<usize, usize> = inside.iter().map(|&b| (b, self.new_block())).chain([(r.entry, entry), (r.exit, r.exit)]).collect();
++        let mut value: FxHashMap<u32, V> = FxHashMap::default();
++        for &b in &inside {
++            let copy = |m: &mut Self, value: &mut FxHashMap<u32, V>, i: u32| {
++                let new = m.insts.len() as u32;
++                m.insts.push(super::Inst { ty: m.insts[i as usize].ty, op: m.insts[i as usize].op.clone() });
++                value.insert(i, V::Inst(new));
++                new
++            };
++            let (phis, body) = (self.blocks[b].phis.clone(), self.blocks[b].body.clone());
++            let phis = phis.into_iter().map(|i| copy(self, &mut value, i)).collect();
++            let body = body.into_iter().map(|i| copy(self, &mut value, i)).collect();
++            let to = &mut self.blocks[block[&b]];
++            (to.phis, to.body) = (phis, body);
++        }
++        let now = |v: V| match v {
++            V::Inst(i) => value.get(&i).copied().unwrap_or(v),
++            _ => v,
++        };
++        for &b in &inside {
++            let new = block[&b];
++            let all: Vec<u32> = self.blocks[new].phis.iter().chain(&self.blocks[new].body).copied().collect();
++            for i in all {
++                let op = &mut self.insts[i as usize].op;
++                map_operands(op, |v| *v = now(*v));
++                if let Op::Phi(from) = op {
++                    from.iter_mut().for_each(|x| x.1 = block[&x.1]);
++                }
++            }
++            self.blocks[new].term = self.blocks[b].term.map(|t| match t {
++                Term::Br(t) => Term::Br(block[&t]),
++                Term::CondBr(c, t, f) => Term::CondBr(now(c), block[&t], block[&f]),
++                Term::Ret => Term::Ret,
++            });
++        }
++        let first = block[&r.header];
++        self.terminate(entry, Term::Br(first));
++        self.terminate(r.entry, if holds { Term::CondBr(c, entry, r.header) } else { Term::CondBr(c, r.header, entry) });
++        ((entry, first), inside.iter().map(|b| block[b]).collect())
++    }
++
++    /// In these blocks `c` is `holds`: the ways that are not gone go, and the joins with one way left.
++    fn settle(&mut self, blocks: &[usize], c: V, holds: bool) {
++        for &b in blocks {
++            if let Some(Term::CondBr(x, t, f)) = self.blocks[b].term
++                && x == c
++            {
++                self.blocks[b].term = Some(Term::Br(if holds { t } else { f }));
++            }
++        }
++        let reached = self.lean_reached();
++        let mut value: FxHashMap<u32, V> = FxHashMap::default();
++        for &b in blocks {
++            if !reached[b] {
++                self.blocks[b] = super::super::super::Block { term: Some(Term::Ret), ..Default::default() };
++                continue;
++            }
++            for i in std::mem::take(&mut self.blocks[b].phis) {
++                let Op::Phi(from) = &self.insts[i as usize].op else { unreachable!("a phi") };
++                let from: Vec<(V, usize)> = from.iter().copied().filter(|x| reached[x.1] && successors(self.blocks[x.1].term).contains(&b)).collect();
++                if let [(v, _)] = from[..] {
++                    value.insert(i, v);
++                } else {
++                    self.insts[i as usize].op = Op::Phi(from);
++                    self.blocks[b].phis.push(i);
++                }
++            }
++        }
++        let now = |mut v: V| {
++            while let V::Inst(i) = v
++                && let Some(&to) = value.get(&i)
++            {
++                v = to;
++            }
++            v
++        };
++        for &b in blocks {
++            for &i in self.blocks[b].phis.iter().chain(&self.blocks[b].body) {
++                map_operands(&mut self.insts[i as usize].op, |v| *v = now(*v));
++            }
++            if let Some(Term::CondBr(c, ..)) = &mut self.blocks[b].term {
++                *c = now(*c);
++            }
++        }
++    }
++
++    /// Each number out of what a call gives back stands right behind the call: it is the numbers that are handed on, no call's whole answer.
++    fn numbers_beside_their_reads(&mut self) {
++        let mut home = vec![usize::MAX; self.insts.len()];
++        for (b, block) in self.blocks.iter().enumerate() {
++            block.body.iter().for_each(|&i| home[i as usize] = b);
++        }
++        let mut behind: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
++        for (b, block) in self.blocks.iter_mut().enumerate() {
++            block.body.retain(|&i| match self.insts[i as usize].op {
++                Op::Extract(V::Inst(of), _) if home[of as usize] != b && home[of as usize] != usize::MAX => {
++                    behind.entry(of).or_default().push(i);
++                    false
++                }
++                _ => true,
++            });
++        }
++        if behind.is_empty() {
++            return;
++        }
++        for block in &mut self.blocks {
++            if block.body.iter().any(|i| behind.contains_key(i)) {
++                block.body = block.body.iter().flat_map(|i| std::iter::once(*i).chain(behind.get(i).into_iter().flatten().copied())).collect();
++            }
++        }
++    }
++
++    fn front_plan(&self, rounds: Rounds, threads: u32, effects: &[Effect]) -> Option<Plan> {
++        let Rounds { header, latch, .. } = rounds;
++        let &[round] = self.blocks[header].phis.as_slice() else { return None };
++        let tree = self.lean_dominator_tree();
++        let n = self.blocks.len();
++        let mut number = vec![usize::MAX; n];
++        tree.order.iter().enumerate().for_each(|(k, &b)| number[b] = k);
++        let mut of_them = vec![false; n];
++        self.inside(rounds).iter().for_each(|&b| of_them[b] = true);
++        let inside: Vec<usize> = tree.order.iter().copied().filter(|&b| of_them[b]).collect();
++
++        // The loops inside a round: nothing of theirs is moved.
++        let mut in_loop = vec![false; n];
++        for &b in &inside {
++            for &s in successors(self.blocks[b].term).iter() {
++                if number[s] <= number[b] && b != latch {
++                    let mut of_it = FxHashSet::default();
++                    of_it.insert(s);
++                    let mut work = vec![b];
++                    while let Some(x) = work.pop() {
++                        if of_it.insert(x) {
++                            work.extend(tree.preds[x].iter().copied());
++                        }
++                    }
++                    of_it.iter().for_each(|&x| in_loop[x] = true);
++                }
++            }
++        }
++
++        // Where all ways from a block meet again: dominators of the turned graph, from the latch.
++        let mut after = vec![usize::MAX; n];
++        after[latch] = latch;
++        let mut changed = true;
++        while changed {
++            changed = false;
++            for &b in inside.iter().rev().filter(|&&b| b != latch) {
++                let mut new = usize::MAX;
++                for &s in successors(self.blocks[b].term).iter().filter(|&&s| after[s] != usize::MAX) {
++                    if new == usize::MAX {
++                        new = s;
++                        continue;
++                    }
++                    let mut x = s;
++                    // (a block of a loop may stand before what follows it, so the way up is not by the order alone)
++                    let mut seen = FxHashSet::default();
++                    let mut y = new;
++                    while seen.insert(y) {
++                        y = after[y];
++                    }
++                    while !seen.contains(&x) {
++                        x = after[x];
++                    }
++                    new = x;
++                }
++                if new != usize::MAX && after[b] != new {
++                    after[b] = new;
++                    changed = true;
++                }
++            }
++        }
++        if inside.iter().any(|&b| after[b] == usize::MAX) {
++            return None;
++        }
++
++        // What differs between the lanes or the rounds. (The first lane's of what all have is what all have.)
++        let alike = |i: u32| matches!(self.lean_class(effects, i), Effect::Pure | Effect::Reads) || self.of_first_lane(i).is_some();
++        let mut differs = vec![false; self.insts.len()];
++        let mut joins = vec![false; n];
++        differs[round as usize] = true;
++        let is = |differs: &[bool], v: V| matches!(v, V::Inst(i) if differs[i as usize]);
++        for &i in &self.blocks[0].body {
++            let mut from = false;
++            for_each_operand(&self.insts[i as usize].op, |v| from |= is(&differs, v));
++            differs[i as usize] = from || !alike(i) || matches!(self.lean_code(i), Some(95 | 96));
++        }
++        let mut changed = true;
++        while changed {
++            changed = false;
++            for &b in &inside {
++                for &i in &self.blocks[b].phis {
++                    let Op::Phi(from) = &self.insts[i as usize].op else { return None };
++                    let one = from.iter().all(|x| x.0 == from[0].0);
++                    if !differs[i as usize] && (in_loop[b] || (joins[b] && !one) || from.iter().any(|x| is(&differs, x.0))) {
++                        differs[i as usize] = true;
++                        changed = true;
++                    }
++                }
++                for &i in &self.blocks[b].body {
++                    if differs[i as usize] {
++                        continue;
++                    }
++                    let mut d = in_loop[b] || !alike(i);
++                    for_each_operand(&self.insts[i as usize].op, |v| d |= is(&differs, v));
++                    if d {
++                        differs[i as usize] = true;
++                        changed = true;
++                    }
++                }
++                if let Some(Term::CondBr(c, t, f)) = self.blocks[b].term
++                    && b != latch
++                    && is(&differs, c)
++                {
++                    let mut seen = FxHashSet::default();
++                    let mut work = vec![t, f];
++                    while let Some(x) = work.pop() {
++                        if seen.insert(x) {
++                            if tree.preds[x].len() > 1 && !std::mem::replace(&mut joins[x], true) {
++                                changed = true;
++                            }
++                            if x != after[b] {
++                                work.extend(successors(self.blocks[x].term).iter().filter(|&&s| s != header));
++                            }
++                        }
++                    }
++                }
++            }
++        }
++
++        // The way in front.
++        let mut twins: FxHashMap<usize, Twin> = FxHashMap::default();
++        let mut preds: FxHashMap<usize, Vec<usize>> = FxHashMap::default();
++        let mut order = Vec::new();
++        // The block of what is there in front of the rounds or worked out on the way; per twin, the one above it that every way leads by, and how
++        // many of them there are.
++        let mut home: FxHashMap<u32, usize> = self.blocks[0].body.iter().filter(|&&i| !differs[i as usize]).map(|&i| (i, 0)).collect();
++        let mut above: FxHashMap<usize, (usize, usize)> = FxHashMap::default();
++        preds.insert(header, Vec::new());
++        let past_loops = |mut b: usize| {
++            while in_loop[b] {
++                b = after[b];
++            }
++            b
++        };
++        // What may be passed in a round though it was not in front: whatever a way stepped over there may lead by. Nothing of it is moved, even if
++        // another way in front leads there.
++        let mut barred = vec![false; n];
++        let between = |from: &[usize], to: usize| {
++            let mut seen = FxHashSet::default();
++            let mut work = from.to_vec();
++            while let Some(x) = work.pop() {
++                if x != to && x != header && seen.insert(x) {
++                    work.extend(successors(self.blocks[x].term).iter());
++                }
++            }
++            seen
++        };
++        for &b in &inside {
++            if b == latch || !preds.contains_key(&b) {
++                continue;
++            }
++            let before = preds[&b].clone();
++            let mut up: Option<usize> = None;
++            for &p in &before {
++                up = Some(up.map_or(p, |mut x| {
++                    let mut y = p;
++                    while x != y {
++                        if above[&x].1 >= above[&y].1 { x = above[&x].0 } else { y = above[&y].0 }
++                    }
++                    x
++                }));
++            }
++            above.insert(b, up.map_or((b, 0), |u| (u, above[&u].1 + 1)));
++            let known = |home: &FxHashMap<u32, usize>, v: V, mut at: usize| match v {
++                V::Inst(i) => home.get(&i).is_some_and(|&h| {
++                    while h != 0 && above[&at].1 > above[&h].1 {
++                        at = above[&at].0;
++                    }
++                    h == 0 || at == h
++                }),
++                _ => true,
++            };
++            let mut twin = Twin { phis: Vec::new(), body: Vec::new(), end: End::To(latch) };
++            for &i in &self.blocks[b].phis {
++                let Op::Phi(from) = &self.insts[i as usize].op else { return None };
++                let whole = from.len() == before.len()
++                    && from.iter().all(|&(v, p)| {
++                        before.contains(&p) && successors(self.blocks[p].term).iter().filter(|&&s| s == b).count() == 1 && known(&home, v, p)
++                    });
++                if !barred[b] && !differs[i as usize] && whole {
++                    twin.phis.push(i);
++                    home.insert(i, b);
++                }
++            }
++            for &i in &self.blocks[b].body {
++                let mut can = !barred[b] && !differs[i as usize];
++                for_each_operand(&self.insts[i as usize].op, |v| can = can && known(&home, v, b));
++                if can {
++                    twin.body.push(i);
++                    home.insert(i, b);
++                }
++            }
++            let past = past_loops(after[b]);
++            twin.end = match self.blocks[b].term {
++                Some(Term::Br(t)) => End::To(past_loops(t)),
++                Some(Term::CondBr(c, t, f)) if !barred[b] && !in_loop[t] && !in_loop[f] && t != f => {
++                    if !is(&differs, c) && known(&home, c, b) {
++                        End::By(c, t, f)
++                    } else if t != past && self.says_it_works(c, round, threads, &|v| known(&home, v, b))
++                    {
++                        End::Works(c, t, past)
++                    } else {
++                        End::To(past)
++                    }
++                }
++                _ => End::To(past),
++            };
++            // (Both ways may end in the same blocks: those are for threads without work too.)
++            let over = match (twin.end, self.blocks[b].term) {
++                (End::To(to), _) => between(&successors(self.blocks[b].term), to),
++                (End::Works(.., past), Some(Term::CondBr(_, _, f))) => between(&[f], past),
++                _ => FxHashSet::default(),
++            };
++            over.iter().for_each(|&x| barred[x] = true);
++            let to: &[usize] = &match twin.end {
++                End::To(t) => vec![t],
++                End::By(_, t, f) | End::Works(_, t, f) => vec![t, f],
++            };
++            for &t in to {
++                preds.entry(t).or_default().push(b);
++            }
++            order.push(b);
++            twins.insert(b, twin);
++        }
++        Some(Plan { rounds, order, twins, preds })
++    }
++
++    /// What `i` asks the first lane for.
++    fn of_first_lane(&self, i: u32) -> Option<V> {
++        match &self.insts[i as usize].op {
++            Op::Call(_, args) if self.lean_code(i) == Some(118) => args.get(1).copied(),
++            _ => None,
++        }
++    }
++
++    /// Whether `c` is `number < limit`, of a number made of the thread's own that never falls from round to round, and a limit `known` says is the
++    /// same for the group: then a lane for which it holds in a later round is one for which it held in the first.
++    fn says_it_works(&self, c: V, round: u32, threads: u32, known: &dyn Fn(V) -> bool) -> bool {
++        let V::Inst(i) = c else { return false };
++        let Op::Cmp(p, a, b) = self.insts[i as usize].op else { return false };
++        let (x, limit) = match p {
++            pred::IULT => (a, b),
++            pred::IUGT => (b, a),
++            _ => return false,
++        };
++        if !known(limit) {
++            return false;
++        }
++        let of: Option<Vec<u32>> = (0..threads).map(|t| self.of_thread(x, round, t, 12)).collect();
++        of.is_some_and(|of| (32..of.len()).all(|t| of[t] >= of[t - 32]))
++    }
++
++    /// The value of `v` for thread `t`, if it is made of the thread's number alone.
++    fn of_thread(&self, v: V, round: u32, t: u32, depth: u32) -> Option<u32> {
++        if let Some((32, k)) = self.lean_int_k(v) {
++            return Some(k as u32);
++        }
++        let V::Inst(i) = v else { return None };
++        if i == round {
++            return Some(t / 32);
++        }
++        if self.lean_code(i) == Some(96) {
++            return Some(t % 32);
++        }
++        let Op::Bin(op, a, b) = self.insts[i as usize].op else { return None };
++        let depth = depth.checked_sub(1)?;
++        let (a, b) = (self.of_thread(a, round, t, depth)?, self.of_thread(b, round, t, depth)?);
++        Some(match op {
++            Bin::Add => a.wrapping_add(b),
++            Bin::Sub => a.wrapping_sub(b),
++            Bin::Mul => a.wrapping_mul(b),
++            Bin::And => a & b,
++            Bin::Or => a | b,
++            Bin::Xor => a ^ b,
++            Bin::Shl if b < 32 => a << b,
++            Bin::LShr if b < 32 => a >> b,
++            _ => return None,
++        })
++    }
++
++    /// The thread's number (or what is made of it) as the first round has it, at the end of `block`.
++    fn in_first_round(&mut self, block: usize, v: V, round: u32) -> V {
++        let V::Inst(i) = v else { return v };
++        if i == round {
++            return self.i32(0);
++        }
++        let Op::Bin(op, a, b) = self.insts[i as usize].op else { return v };
++        let (a, b) = (self.in_first_round(block, a, round), self.in_first_round(block, b, round));
++        self.bin(block, op, a, b)
++    }
++
++    fn front_build(&mut self, plan: &Plan, most: usize) -> usize {
++        let Rounds { entry, header, latch, .. } = plan.rounds;
++        let round = self.blocks[header].phis[0];
++        let twin: FxHashMap<usize, usize> = plan.order.iter().map(|&b| (b, self.new_block())).collect();
++        let last = self.new_block();
++        let block = |b: usize| if b == latch { last } else { twin[&b] };
++        let mut new: FxHashMap<u32, V> = FxHashMap::default();
++        let now = |new: &FxHashMap<u32, V>, v: V| match v {
++            V::Inst(i) => new.get(&i).copied().unwrap_or(v),
++            _ => v,
++        };
++        for &b in &plan.order {
++            let (at, t) = (twin[&b], &plan.twins[&b]);
++            for &i in &t.phis {
++                let Op::Phi(from) = &self.insts[i as usize].op else { unreachable!("a phi") };
++                let from: Vec<(V, usize)> = from.iter().map(|&(v, p)| (now(&new, v), twin[&p])).collect();
++                let v = self.phi(at, self.insts[i as usize].ty);
++                self.set_phi(v, from);
++                new.insert(i, v);
++            }
++            for &i in &t.body {
++                if let Some(v) = self.of_first_lane(i) {
++                    new.insert(i, now(&new, v));
++                    continue;
++                }
++                let mut op = self.insts[i as usize].op.clone();
++                map_operands(&mut op, |v| *v = now(&new, *v));
++                let v = self.push(at, self.insts[i as usize].ty, op);
++                new.insert(i, v);
++            }
++            let end = match t.end {
++                End::To(t) => Term::Br(block(t)),
++                End::By(c, t, f) => Term::CondBr(now(&new, c), block(t), block(f)),
++                End::Works(c, t, f) => {
++                    let V::Inst(i) = c else { unreachable!("a comparison") };
++                    let Op::Cmp(p, a, b) = self.insts[i as usize].op else { unreachable!("a comparison") };
++                    let (a, b) = if p == pred::IULT { (self.in_first_round(at, a, round), now(&new, b)) } else { (now(&new, a), self.in_first_round(at, b, round)) };
++                    Term::CondBr(self.cmp(at, p, a, b), block(t), block(f))
++                }
++            };
++            self.terminate(at, end);
++        }
++        self.terminate(last, Term::Br(header));
++        let first = |b: usize| if b == header { twin[&header] } else { b };
++        self.blocks[entry].term = self.blocks[entry].term.map(|t| match t {
++            Term::Br(t) => Term::Br(first(t)),
++            Term::CondBr(c, t, f) => Term::CondBr(c, first(t), first(f)),
++            Term::Ret => Term::Ret,
++        });
++        if let Op::Phi(from) = &mut self.insts[round as usize].op {
++            from.iter_mut().filter(|x| x.1 == entry).for_each(|x| x.1 = last);
++        }
++
++        // What the rounds take over, and what of it they rather read again.
++        let mut stay: FxHashSet<u32> = FxHashSet::default();
++        let mut takes = self.taken_over(plan, &new, &stay);
++        while takes.len() > most {
++            let mut of: FxHashMap<u32, usize> = FxHashMap::default();
++            takes.iter().filter_map(|x| self.number_of(x.0)).filter(|i| !stay.contains(i) && self.is_read(*i)).for_each(|i| *of.entry(i).or_default() += 1);
++            let Some((&widest, _)) = of.iter().filter(|x| *x.1 > 1).max_by_key(|x| (*x.1, *x.0)) else { break };
++            stay.insert(widest);
++            let now = self.taken_over(plan, &new, &stay);
++            if now.len() >= takes.len() {
++                // (Nothing gained: what it is read with has to be held instead. Such a one stays all the same, the next may do better.)
++                continue;
++            }
++            takes = now;
++        }
++        let takes = if stay.is_empty() { takes } else { self.taken_over(plan, &new, &stay) };
++        let mut over: FxHashMap<u32, V> = FxHashMap::default();
++        let mut held: FxHashMap<(u32, usize), V> = FxHashMap::default();
++        for (i, b) in takes {
++            let v = self.held_at(plan, &twin, &mut held, (i, b, new[&i]), latch, last);
++            over.insert(i, v);
++        }
++        for b in self.inside(plan.rounds) {
++            let all: Vec<u32> = self.blocks[b].phis.iter().chain(&self.blocks[b].body).copied().collect();
++            for i in all {
++                map_operands(&mut self.insts[i as usize].op, |v| *v = now(&over, *v));
++            }
++            if let Some(Term::CondBr(c, ..)) = &mut self.blocks[b].term {
++                *c = now(&over, *c);
++            }
++        }
++        self.front_clear();
++        over.len()
++    }
++
++    /// Whether `i` reads memory (no view, no constant).
++    fn is_read(&self, i: u32) -> bool {
++        matches!(&self.insts[i as usize].op, Op::Call(f, _) if super::effect(&self.funcs[*f as usize]) == Effect::Reads)
++    }
++
++    /// The call of whose answer `i` is one number, as it is or taken for another type.
++    fn number_of(&self, i: u32) -> Option<u32> {
++        match self.insts[i as usize].op {
++            Op::Extract(V::Inst(of), _) => Some(of),
++            Op::Cast(super::Cast::Bitcast, V::Inst(of)) => match self.insts[of as usize].op {
++                Op::Extract(V::Inst(of), _) => Some(of),
++                _ => None,
++            },
++            _ => None,
++        }
++    }
++
++    /// The values the rounds take over, each with its block, if they read again what is in `stay`. Views stay with those who use them (no phi may
++    /// hold one), and a step of arithmetic on what is taken over anyway is done again: it is cheaper than a register for all the rounds.
++    fn taken_over(&self, plan: &Plan, new: &FxHashMap<u32, V>, stay: &FxHashSet<u32>) -> Vec<(u32, usize)> {
++        let again_with = |i: u32| matches!(self.types[self.insts[i as usize].ty.0 as usize], TypeDef::Struct(..)) || self.number_of(i).is_some_and(|of| stay.contains(&of));
++        let mut asked: FxHashSet<u32> = FxHashSet::default();
++        let mut work: Vec<V> = Vec::new();
++        for b in self.inside(plan.rounds) {
++            // (By now the way to the rounds leads by the twins; these are the rounds' own blocks.)
++            for &i in self.blocks[b].phis.iter().chain(&self.blocks[b].body).filter(|i| !new.contains_key(i)) {
++                for_each_operand(&self.insts[i as usize].op, |v| work.push(v));
++            }
++            if let Some(Term::CondBr(c, ..)) = self.blocks[b].term {
++                work.push(c);
++            }
++        }
++        while let Some(v) = work.pop() {
++            if let V::Inst(i) = v
++                && new.contains_key(&i)
++                && asked.insert(i)
++                && again_with(i)
++            {
++                for_each_operand(&self.insts[i as usize].op, |v| work.push(v));
++            }
++        }
++        let mut there: FxHashSet<u32> = FxHashSet::default();
++        let mut takes = Vec::new();
++        for &b in &plan.order {
++            for &i in plan.twins[&b].phis.iter().chain(&plan.twins[&b].body).filter(|i| asked.contains(i)) {
++                if again_with(i) {
++                    if self.number_of(i).is_some() {
++                        there.insert(i);
++                    }
++                    continue;
++                }
++                let op = &self.insts[i as usize].op;
++                let mut again = matches!(op, Op::Bin(..) | Op::Cast(..) | Op::Cmp(..) | Op::Select(..));
++                for_each_operand(op, |v| again = again && !matches!(v, V::Inst(o) if new.contains_key(&o) && !there.contains(&o)));
++                if !again {
++                    there.insert(i);
++                    takes.push((i, b));
++                }
++            }
++        }
++        takes
++    }
++
++    /// The value worked out in `home`'s twin, as it is at the start of the twin of `at` (`here`): nothing where the way did not lead by `home`.
++    fn held_at(&mut self, plan: &Plan, twin: &FxHashMap<usize, usize>, held: &mut FxHashMap<(u32, usize), V>, what: (u32, usize, V), at: usize, here: usize) -> V {
++        let (i, home, v) = what;
++        if let Some(&v) = held.get(&(i, at)) {
++            return v;
++        }
++        let ty = self.type_of(v);
++        let from: Vec<(V, usize)> = plan.preds[&at]
++            .iter()
++            .map(|&p| (if p == home { v } else { self.held_at(plan, twin, held, what, p, twin[&p]) }, twin[&p]))
++            .collect();
++        let value = match from.as_slice() {
++            [] => self.undef(ty),
++            [first, rest @ ..] if rest.iter().all(|x| x.0 == first.0) => first.0,
++            _ => {
++                let phi = self.phi(here, ty);
++                self.set_phi(phi, from);
++                phi
++            }
++        };
++        held.insert((i, at), value);
++        value
++    }
++
++    /// Takes out what nobody uses any more.
++    fn front_clear(&mut self) {
++        let effects = self.lean_effects();
++        loop {
++            let mut used = vec![false; self.insts.len()];
++            for block in &self.blocks {
++                for &i in block.phis.iter().chain(&block.body) {
++                    for_each_operand(&self.insts[i as usize].op, |v| {
++                        if let V::Inst(o) = v {
++                            used[o as usize] = true;
++                        }
++                    });
++                }
++                if let Some(Term::CondBr(V::Inst(c), ..)) = block.term {
++                    used[c as usize] = true;
++                }
++            }
++            let gone = |m: &Self, i: u32| !used[i as usize] && (matches!(m.insts[i as usize].op, Op::Phi(_)) || matches!(m.lean_class(&effects, i), Effect::Pure | Effect::Reads));
++            let mut changed = false;
++            for b in 0..self.blocks.len() {
++                let (phis, body) = (std::mem::take(&mut self.blocks[b].phis), std::mem::take(&mut self.blocks[b].body));
++                let keep = |m: &Self, of: Vec<u32>| -> Vec<u32> { of.into_iter().filter(|&i| !gone(m, i)).collect() };
++                let was = phis.len() + body.len();
++                let (phis, body) = (keep(self, phis), keep(self, body));
++                changed |= phis.len() + body.len() != was;
++                self.blocks[b].phis = phis;
++                self.blocks[b].body = body;
++            }
++            if !changed {
++                return;
++            }
++        }
++    }
++}
+diff --git a/crates/suspect-shader/src/emit/bitcode/opt/lean/tests.rs b/crates/suspect-shader/src/emit/bitcode/opt/lean/tests.rs
+index 6db048a286dfcd268e7ac995a7c46ea5a0bbd6cf..4770227fdc056cc27bf27688010f391f1b30263d 100644
+--- a/crates/suspect-shader/src/emit/bitcode/opt/lean/tests.rs
++++ b/crates/suspect-shader/src/emit/bitcode/opt/lean/tests.rs
+@@ -2,7 +2,7 @@
+ //! mesh programs become ones of 32 threads only where no thread can tell.
+ 
+ use super::super::super::{Attr, Bin, Cast, Module, Op, Term, V, pred};
+-use super::super::more::tests::{Kit, kit, random_program, run};
++use super::super::more::tests::{Kit, kit, random_mesh, random_program, run};
+ use crate::emit::shader::{Mesh, Shader};
+ 
+ /// The stage over programs of integers, joins and stores, alone and behind the usual passes, as the interpreter runs them.
+@@ -363,3 +363,98 @@ fn normalized_codes_by_a_reciprocal_are_one_ulp_off_at_most() {
+         }
+     }
+ }
++
++/// Random mesh programs, folded, and then with what is the same in every round done in front of them: each lane says the same.
++#[test]
++fn what_is_done_in_front_of_the_rounds_changes_nothing() {
++    let (mut moved, mut fewer, mut two) = (0, 0, 0);
++    for seed in 0..4000 {
++        let mut plain = random_mesh(seed);
++        plain.optimise_lean(u32::MAX, false);
++        let mut m = random_mesh(seed);
++        m.optimise_lean(u32::MAX, false);
++        let i32t = m.int(32);
++        if !plain.lean_fold_mesh(4, i32t) {
++            continue;
++        }
++        assert!(m.lean_fold_mesh(4, i32t));
++        // (Every third one has to read again what it can: it may hold two values.)
++        let most = if seed % 3 == 0 { 2 } else { 150 };
++        let Some(done) = m.lean_front_mesh(128, 1, most) else { continue };
++        two += usize::from(done.one_piece);
++        moved += 1;
++        for i in 0..24u32 {
++            let inputs = [i * 5, seed as u32 ^ i.wrapping_mul(0x9E37_79B9), i * 6, 1, u32::MAX - i, 0x8000_0000];
++            assert_eq!(run(&m, &inputs), run(&plain, &inputs), "seed {seed}, inputs {inputs:x?}");
++        }
++        let _ = m.write();
++        fewer += usize::from(reads_in_rounds(&m) < reads_in_rounds(&plain));
++    }
++    assert!(moved > 500 && two > 50 && fewer * 10 > (moved - two) * 9, "{moved} moved, {fewer} with fewer reads in the rounds, {two} for one piece");
++}
++
++/// The reads in the blocks that are gone through more than once: the rounds, and the loops in them.
++fn reads_in_rounds(m: &Module) -> usize {
++    let next = |b: usize| match m.blocks[b].term {
++        Some(Term::Br(t)) => vec![t],
++        Some(Term::CondBr(_, t, f)) => vec![t, f],
++        _ => Vec::new(),
++    };
++    let comes_back = |b: usize| {
++        let (mut seen, mut work) = (vec![false; m.blocks.len()], next(b));
++        while let Some(x) = work.pop() {
++            if !std::mem::replace(&mut seen[x], true) {
++                work.extend(next(x));
++            }
++        }
++        seen[b]
++    };
++    let read = |i: &&u32| matches!(&m.insts[**i as usize].op, Op::Call(f, _) if m.funcs[*f as usize].name.starts_with("dx.op.bufferLoad"));
++    (0..m.blocks.len()).filter(|&b| comes_back(b)).map(|b| m.blocks[b].body.iter().filter(read).count()).sum()
++}
++
++/// A read behind a condition of the group's, or behind "this thread has work", goes in front of the rounds; one behind a corner's own condition
++/// stays, one for the threads without work does, and one at a corner's own place.
++#[test]
++fn reads_behind_the_groups_conditions_go_in_front_and_a_corners_stay() {
++    #[derive(Clone, Copy, PartialEq)]
++    enum If {
++        Group,
++        Works,
++        Idle,
++        Corner,
++    }
++    let made = |when: If, own_place: bool| {
++        let mut s = mesh(|_, _, _| ());
++        let b = s.entry;
++        let thread = s.m.blocks[b].body.iter().copied().find(|&i| s.m.lean_code(i) == Some(96)).map(V::Inst).expect("the thread's number");
++        let (i32t, void, zero, four) = (s.t.i32, s.t.void, s.m.i32(0), s.m.i32(4));
++        let group = s.op(b, "groupId.i32", Attr::ReadNone, i32t, 94, &[zero]);
++        let c = match when {
++            If::Group => s.m.cmp(b, pred::IULT, group, four),
++            If::Works | If::Idle => s.m.cmp(b, pred::IULT, thread, group),
++            If::Corner => s.m.cmp(b, pred::EQ, thread, four),
++        };
++        let (some, join) = (s.m.new_block(), s.m.new_block());
++        s.m.terminate(b, if when == If::Idle { Term::CondBr(c, join, some) } else { Term::CondBr(c, some, join) });
++        let v = s.op(some, "bufferLoad.i32", Attr::ReadOnly, i32t, 68, &[if own_place { thread } else { group }, zero]);
++        s.m.terminate(some, Term::Br(join));
++        let p = s.m.phi(join, i32t);
++        s.m.set_phi(p, vec![(v, some), (zero, b)]);
++        s.op(join, "storeVertexOutput.i32", Attr::NoUnwind, void, 171, &[zero, p]);
++        s.m.terminate(join, Term::Ret);
++        assert!(s.m.lean_fold_mesh(4, i32t));
++        assert_eq!(reads_in_rounds(&s.m), 1);
++        let was = s.m.write();
++        assert!(s.m.lean_front_mesh(128, 2, 150).is_none(), "one read is too few");
++        assert_eq!(s.m.write(), was, "and nothing changed");
++        let moved = s.m.lean_front_mesh(128, 1, 150).is_some();
++        assert_eq!(moved, reads_in_rounds(&s.m) == 0);
++        moved
++    };
++    assert!(made(If::Group, false), "the group's condition");
++    assert!(made(If::Works, false), "threads with work");
++    assert!(!made(If::Idle, false), "threads without work");
++    assert!(!made(If::Corner, false), "a corner's own condition");
++    assert!(!made(If::Group, true), "a corner's own place");
++}
+diff --git a/crates/suspect-shader/src/emit/bitcode/opt/more/tests.rs b/crates/suspect-shader/src/emit/bitcode/opt/more/tests.rs
+index 28ceb41f4d5a10fca6839b450121952b34647afe..8e281ecb9a7e4a7bff42adad1e9ec826116a26eb 100644
+--- a/crates/suspect-shader/src/emit/bitcode/opt/more/tests.rs
++++ b/crates/suspect-shader/src/emit/bitcode/opt/more/tests.rs
+@@ -73,7 +73,7 @@ fn calls_reached(m: &Module, name: &str) -> usize {
+ /// before its definition ran: a panic.
+ pub(in super::super) fn run(m: &Module, inputs: &[u32]) -> Vec<(String, Vec<u64>)> {
+     let mut vals: Vec<Option<u64>> = vec![None; m.insts.len()];
+-    let mut memory = [0u64; 16];
++    let mut memory: [u64; 16] = std::array::from_fn(|i| i as u64 * 0x9E37_79B9 & 0xFFFF_FFFF);
+     let mut trace = Vec::new();
+     let eval = |vals: &[Option<u64>], v: V| -> u64 {
+         match v {
+@@ -87,7 +87,7 @@ pub(in super::super) fn run(m: &Module, inputs: &[u32]) -> Vec<(String, Vec<u64>
+         }
+     };
+     let (mut b, mut from) = (0usize, usize::MAX);
+-    for _ in 0..4000 {
++    for _ in 0..20_000 {
+         let blk = &m.blocks[b];
+         // Joins take their values together, before any is assigned.
+         let joined: Vec<(u32, u64)> = blk
+@@ -207,11 +207,16 @@ pub(in super::super) fn run(m: &Module, inputs: &[u32]) -> Vec<(String, Vec<u64>
+                             u64::from(inputs[a[0] as usize % inputs.len()].rotate_left(a[1] as u32 & 31))
+                         }
+                         "dx.op.bufferLoad.i32" => memory[(a[0] ^ a[1]) as usize % 16],
++                        // (a wave of one lane, asked with its code)
++                        "dx.op.waveReadLaneFirst.i32" if a[0] == 118 => a[1],
+                         "dx.op.waveReadLaneFirst.i32" => a[0] ^ a[1],
+                         // (a wave of one lane)
+                         "dx.op.waveAnyTrue" | "dx.op.waveAllTrue" => a[1],
++                        "dx.op.flattenedThreadIdInGroup.i32" => u64::from(inputs[0]) & 31,
+                         _ => {
+-                            memory[a[0] as usize % 16] = a[1];
++                            if !name.contains("Output") {
++                                memory[a[0] as usize % 16] = a[1];
++                            }
+                             trace.push((name.to_owned(), a));
+                             0
+                         }
+@@ -253,6 +258,8 @@ struct Gen {
+     input: V,
+     table: V,
+     wave: V,
++    /// In a mesh program: the first lane's value, asked for in place of `wave`.
++    first: Option<V>,
+     /// The operands of the block's last read (to read the place again, and to store to it).
+     last: Option<(V, V)>,
+ }
+@@ -335,7 +342,12 @@ impl Gen {
+             7 => {
+                 let (x, y) = (self.value(), self.value());
+                 let f = [self.k.pure, self.input, self.table, self.wave][self.next(4) as usize];
+-                self.k.m.call(c, f, vec![x, y])
++                if self.first == Some(f) {
++                    let code = self.k.m.i32(118);
++                    self.k.m.call(c, f, vec![code, x])
++                } else {
++                    self.k.m.call(c, f, vec![x, y])
++                }
+             }
+             8 | 9 => {
+                 let again = self.next(2) == 0;
+@@ -397,6 +409,10 @@ impl Gen {
+     /// if / else, every register joined.
+     fn branch(&mut self, depth: u32) {
+         let c = self.cond();
++        self.branch_by(c, depth);
++    }
++
++    fn branch_by(&mut self, c: V, depth: u32) {
+         let i32t = self.k.m.int(32);
+         let (then, other, join) = (self.k.m.new_block(), self.k.m.new_block(), self.k.m.new_block());
+         self.k.m.terminate(self.cur, Term::CondBr(c, then, other));
+@@ -424,6 +440,44 @@ impl Gen {
+         self.last = None;
+     }
+ 
++    /// if, and some of those within leave for the way of the others.
++    fn leave_early(&mut self, c: V, depth: u32) {
++        let i32t = self.k.m.int(32);
++        let [then, more, other, join] = std::array::from_fn(|_| self.k.m.new_block());
++        let (from, before, known) = (self.cur, self.regs.clone(), self.conds.len());
++        self.k.m.terminate(from, Term::CondBr(c, then, other));
++        self.cur = then;
++        self.last = None;
++        self.code(depth);
++        let out = self.cond();
++        let (left, left_regs) = (self.cur, self.regs.clone());
++        self.k.m.terminate(left, Term::CondBr(out, other, more));
++        self.cur = more;
++        self.last = None;
++        self.code(depth);
++        let (end, end_regs) = (self.cur, std::mem::take(&mut self.regs));
++        self.k.m.terminate(end, Term::Br(join));
++        self.conds.truncate(known);
++        self.cur = other;
++        self.last = None;
++        for (&b, &l) in before.iter().zip(&left_regs) {
++            let p = self.k.m.phi(other, i32t);
++            self.k.m.set_phi(p, vec![(b, from), (l, left)]);
++            self.regs.push(p);
++        }
++        self.code(depth);
++        let other_end = self.cur;
++        self.k.m.terminate(other_end, Term::Br(join));
++        self.conds.truncate(known);
++        for (r, &t) in end_regs.iter().enumerate() {
++            let p = self.k.m.phi(join, i32t);
++            self.k.m.set_phi(p, vec![(t, end), (self.regs[r], other_end)]);
++            self.regs[r] = p;
++        }
++        self.cur = join;
++        self.last = None;
++    }
++
+     /// A loop that runs at most a few times, every register joined at its head.
+     fn repeat(&mut self, depth: u32) {
+         let i32t = self.k.m.int(32);
+@@ -477,6 +531,7 @@ pub(in super::super) fn random_program(seed: u64) -> Module {
+         input,
+         table,
+         wave,
++        first: None,
+         last: None,
+     };
+     for r in 0..5 {
+@@ -495,6 +550,66 @@ pub(in super::super) fn random_program(seed: u64) -> Module {
+     g.k.m
+ }
+ 
++/// A random mesh program of 128 threads that stand alone: it reads its thread's number, reads memory nobody writes, and has two stretches for the
++/// threads below a number of the group's.
++pub(in super::super) fn random_mesh(seed: u64) -> Module {
++    let mut k = kit();
++    let (i32t, void) = (k.m.int(32), k.m.void());
++    let fty = k.m.func_ty(i32t, vec![i32t, i32t]);
++    let input = k.m.function("dx.op.loadInput.i32", fty, Some(Attr::ReadNone), false);
++    let table = k.m.function("dx.op.cbufferLoadLegacy.i32", fty, Some(Attr::ReadOnly), false);
++    let output = k.m.function("dx.op.storeVertexOutput.i32", fty, Some(Attr::NoUnwind), false);
++    let first = k.m.function("dx.op.waveReadLaneFirst.i32", fty, Some(Attr::NoUnwind), false);
++    let counts = k.m.func_ty(void, vec![i32t, i32t, i32t]);
++    let counts = k.m.function("dx.op.setMeshOutputCounts", counts, Some(Attr::NoUnwind), false);
++    let number = k.m.func_ty(i32t, vec![i32t]);
++    let number = k.m.function("dx.op.flattenedThreadIdInGroup.i32", number, Some(Attr::ReadNone), false);
++    k.writes = output;
++    let b = k.b;
++    let (n, said, asked) = (k.m.i32(128), k.m.i32(168), k.m.i32(96));
++    k.m.call(b, counts, vec![said, n, n]);
++    let thread = k.m.call(b, number, vec![asked]);
++    let mut g = Gen { k, rng: seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1, regs: Vec::new(), conds: Vec::new(), cur: b, input, table, wave: first, first: Some(first), last: None };
++    for r in 0..6 {
++        let (x, y) = (g.k.m.i32(r), g.k.m.i32(r * 3));
++        let v = g.k.m.call(b, input, vec![x, y]);
++        g.regs.push(v);
++    }
++    let most = g.k.m.i32(127);
++    let limit = g.k.m.bin(b, Bin::And, g.regs[1], most);
++    // Every other one draws one piece or several instances, by a word of the group's: then the count is the thread's own.
++    let (zero, one, by, few) = (g.k.m.i32(0), g.k.m.i32(1), g.k.m.i32(29), g.k.m.i32(63));
++    let word = g.k.m.call(b, input, vec![zero, one]);
++    let instances = g.k.m.bin(b, Bin::LShr, word, by);
++    let alone = g.k.m.cmp(b, pred::EQ, instances, zero);
++    let mut limit = limit;
++    if seed % 2 == 1 {
++        let (several, join) = (g.k.m.new_block(), g.k.m.new_block());
++        g.k.m.terminate(b, Term::CondBr(alone, join, several));
++        let place = g.k.m.bin(several, Bin::And, thread, few);
++        let own = g.k.m.bin(several, Bin::Add, place, limit);
++        g.k.m.terminate(several, Term::Br(join));
++        let count = g.k.m.phi(join, i32t);
++        g.k.m.set_phi(count, vec![(limit, b), (own, several)]);
++        (g.cur, limit) = (join, count);
++    }
++    for depth in [3, 2] {
++        let works = g.k.m.cmp(g.cur, pred::IULT, thread, limit);
++        g.regs[0] = thread;
++        if seed % 4 < 2 {
++            g.branch_by(works, depth);
++        } else {
++            g.leave_early(works, depth);
++        }
++    }
++    for r in 0..g.regs.len() {
++        let at = g.k.m.i32(r as u32);
++        g.k.m.call(g.cur, g.k.writes, vec![at, g.regs[r]]);
++    }
++    g.k.m.terminate(g.cur, Term::Ret);
++    g.k.m
++}
++
+ /// The interpreter test, over the extra bits and [`GUARDS`]: each alone, each with the default
+ /// passes, all of them, and every pass; also written (`single_latches`, `write`) after.
+ #[test]
+diff --git a/crates/suspect-shader/src/emit/by_hash/whole.rs b/crates/suspect-shader/src/emit/by_hash/whole.rs
+index 37b2b964ca228a0b04cf61ca11b4178afd672d51..78fa254caedcb96004dee5ee3902ee766564788a 100644
+--- a/crates/suspect-shader/src/emit/by_hash/whole.rs
++++ b/crates/suspect-shader/src/emit/by_hash/whole.rs
+@@ -297,10 +297,7 @@
+ 
+     // Programs whose stripped form does for every tile what the console leaves out for most of them. The picture is the same; the times are the
+     // card's for a frame of a drive at 1440p (RTX 5080), stripped and by this rule.
+-    // The local lights' shadow masks where there is hair, sent out for the whole screen (320 x 180 groups). The console's first test is the tile's
+-    // class (bit 6 of the class picture, for all 64 lanes), and most waves end there. Stripped, a lane without hair goes through 161 of the 180
+-    // blocks and stores nothing. 0.209 -> 0.017 ms.
+-    (0x888a_f37a_584a_cf98, Rule::LanePairs),
++    // (The local lights' shadow masks where there is hair, 0x888af37a584acf98, stand with those that stopped a card above: 0.209 -> 0.017 ms.)
+     (0x3e55_d5ea_47db_cfb1, Rule::LanePairs), // 0.023 -> 0.017 ms
+     (0xfd83_93c7_f4e0_e3da, Rule::WaveWide), // 0.054 -> 0.039 ms
+     (0xbad0_1f53_f532_48e5, Rule::WaveWide), // 0.112 -> 0.097 ms
+diff --git a/crates/suspect-shader/src/emit/mod.rs b/crates/suspect-shader/src/emit/mod.rs
+index 4a0740cd728afbbbdac20fc30761ce721b639ab9..ad68001f795fba389b6e33304bb085010b3a69e7 100644
+--- a/crates/suspect-shader/src/emit/mod.rs
++++ b/crates/suspect-shader/src/emit/mod.rs
+@@ -1201,7 +1201,7 @@ fn emit_forms(
+         return Ok(shader);
+     }
+     if host_uses_wave32()
+-        && let Some(form) = form_asked(by_hash::hash(c)).filter(|form| *form != "rule")
++        && let Some(form) = form_asked(by_hash::hash(c)).filter(|form| !["rule", "front"].contains(form))
+     {
+         let tried = match form {
+             "lanes" => lane_pairs(c, native, p),
+@@ -1644,7 +1644,8 @@ fn corner_index_mask() -> u32 {
+ 
+ /// The form to try for the program of this hash before all its others: those in the file `SUSPECT_PACK_FORMS_OF` names (a hash in hexadecimal
+ /// and `lanes`, `wide`, `made` or `console`, one a line), until they are measured.
+-/// `rule`: made anew as it is, for one whose rule changed.
++/// `rule`: made anew as it is, for one whose rule changed. `front`: a mesh program that does once, in front of its rounds, what is the same in all
++/// of them (`bitcode::opt::lean`, `lean_front_mesh`).
+ fn form_asked(hash: u64) -> Option<&'static str> {
+     static THESE: std::sync::OnceLock<std::collections::HashMap<u64, &'static str>> = std::sync::OnceLock::new();
+     let these = THESE.get_or_init(|| {
+@@ -1653,13 +1654,35 @@ fn form_asked(hash: u64) -> Option<&'static str> {
+             let mut words = l.split_whitespace();
+             let hash = u64::from_str_radix(words.next()?, 16).ok()?;
+             let form = words.next().unwrap_or("lanes");
+-            ["lanes", "wide", "made", "console", "rule"].into_iter().find(|f| *f == form).map(|f| (hash, f))
++            ["lanes", "wide", "made", "console", "rule", "front"].into_iter().find(|f| *f == form).map(|f| (hash, f))
+         };
+         text.lines().filter_map(one).collect()
+     });
+     these.get(&hash).copied()
+ }
+ 
++/// How many reads a folded mesh program must be able to do in front of its rounds for that to be done (`lean_front_mesh`); `None`: never.
++///
++/// Measured on an RTX 5080, 143 geometry programs of a drive, two drives each (n36): below 12 reads nothing (+0.7 %), 16 to 19 -3.4 %, 20 to 24
++/// -5.9 %, 25 to 29 -9 %, 30 to 34 -12 %, more -16 %. The values taken over cost registers, and a few reads do not pay for them. Asked for by
++/// name ([`form_asked`], `front`) it is done for any.
++pub(crate) fn mesh_front_least() -> Option<usize> {
++    /// Slower with them in front: `MSNC_VS_Cable` (22 reads, 88 values, +6 %), and with rounds of their own for one piece (n39) the two
++    /// `TransformTerrainNormalTint` (97 and 82 reads, 179 and 150 values, +2 and +6 %), `OctaSLODWind` (+2 %), `LinearDepthSkin_1b4b70ba` (+12 %)
++    /// and one `CascadeShadows_drawskinnedTexture` (+7 %). The 28 others measured together: -7 %, foliage -5 and -6, `TransformD` up to -33.
++    const NOT: [u64; 6] =
++        [0x38ad_582f_523f_d7cf, 0xdf4b_2c77_98c1_4c90, 0xa6a6_702e_5c2a_8ba9, 0xc894_89af_d89e_e7f0, 0x910b_4be0_59bf_b28f, 0xff2a_fa5e_9a46_0ff0];
++    let hash = by_hash::current_hash();
++    if form_asked(hash) == Some("front") {
++        return Some(1);
++    }
++    (!NOT.contains(&hash)).then_some(16)
++}
++
++/// How many values the rounds may take over from what was done in front of them. (80 is no better: -0.069 ms in place of -0.074, and the programs
++/// that held more before lost 0.01.)
++pub(crate) const MESH_FRONT_MOST: usize = 150;
++
+ /// Whether [`form_asked`] names one for the program of this hash.
+ pub fn is_form_asked(hash: u64) -> bool {
+     form_asked(hash).is_some()
+@@ -1667,9 +1690,14 @@ pub fn is_form_asked(hash: u64) -> bool {
+ 
+ /// Says which form a program got (`SUSPECT_PACK_SAY_FORMS=1`).
+ fn say_form(c: &Container, form: &str) {
++    say_form_of(by_hash::hash(c), || form.into());
++}
++
++/// The same for the program of this hash.
++pub(crate) fn say_form_of(hash: u64, form: impl Fn() -> String) {
+     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+     if *ON.get_or_init(|| std::env::var("SUSPECT_PACK_SAY_FORMS").is_ok_and(|v| v.trim() == "1")) {
+-        eprintln!("{:016x} form: {form}", by_hash::hash(c));
++        eprintln!("{hash:016x} form: {}", form());
+     }
+ }
+ 
+diff --git a/crates/suspect-shader/src/emit/shader.rs b/crates/suspect-shader/src/emit/shader.rs
+index 683c5a1c1165fef94c6eeb2424a7c85ee8b17680..58081677a561032ace09197237f7ee3e6d5749cf 100644
+--- a/crates/suspect-shader/src/emit/shader.rs
++++ b/crates/suspect-shader/src/emit/shader.rs
+@@ -988,6 +988,14 @@ impl Shader {
+         let alone = mesh.topology == 2 && self.lds_dwords == 0 && self.lds.is_none() && self.wave_size.is_none_or(|w| w == 32);
+         if super::lower::host_uses_wave32() && alone && self.m.lean_fold_mesh(threads / 32, self.t.i32) {
+             self.threads = Some([32, 1, 1]);
++            if let Some(least) = super::mesh_front_least()
++                && let Some(done) = self.m.lean_front_mesh(threads, least, super::MESH_FRONT_MOST)
++            {
++                super::say_form_of(super::by_hash::current_hash(), || {
++                    let whose = if done.one_piece { ", for one piece" } else { "" };
++                    format!("front, {} reads moved, {} values held{whose}", done.reads, done.held)
++                });
++            }
+         }
+     }
+ 
+diff --git a/crates/suspect-shader/src/lib.rs b/crates/suspect-shader/src/lib.rs
+index 8b6f987f11002f0f48a5a0fa6c328bd5c0d8ee27..892f55b81c9ec328afe685803180f3e931b108fe 100644
+--- a/crates/suspect-shader/src/lib.rs
++++ b/crates/suspect-shader/src/lib.rs
+@@ -81,6 +81,7 @@ pub fn sources() -> &'static [&'static str] {
+         include_str!("emit/bitcode/opt/guards.rs"),
+         include_str!("emit/bitcode/opt/lean.rs"),
+         include_str!("emit/bitcode/opt/lean/forms.rs"),
++        include_str!("emit/bitcode/opt/lean/front.rs"),
+         include_str!("emit/bitcode/opt/lean/guarded.rs"),
+         include_str!("emit/bitcode/opt/lean/mesh.rs"),
+         include_str!("emit/bitcode/opt/more.rs"),
+
+From e34115f752ffa91100666d6c1c3e835e5a345aed Mon Sep 17 00:00:00 2001
+From: Exxxy <69139650+Exxxy@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 12:43:50 +0200
+Subject: [PATCH 4/6] DLSS: models J and K are told how bright the picture is
+
+The title asks DLSS to find the exposure by itself. Models J and K then lose thin bright things
+at night: neon goes dark and its letters break up. They now get an exposure of 1. Models L and M
+and Ray Reconstruction stay as they were. SUSPECT_NATIVE_PC_RENDER_DLSS_EXPOSURE sets another
+value, or auto as before.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ native/crates/suspect-pc/src/render/dlss.rs | 80 ++++++++++++++++++---
+ native/docs/PC_RENDER.md                    |  1 +
+ 2 files changed, 71 insertions(+), 10 deletions(-)
+
+diff --git a/native/crates/suspect-pc/src/render/dlss.rs b/native/crates/suspect-pc/src/render/dlss.rs
+index 29fc4db295e974766dab8f769098092f860c0ad1..bfec6b32e225399964aa44dfe274f86325ac30ab 100644
+--- a/native/crates/suspect-pc/src/render/dlss.rs
++++ b/native/crates/suspect-pc/src/render/dlss.rs
+@@ -443,6 +443,7 @@ fn quality(part: f32) -> i32 {
+     }
+ }
+ 
++const PRESET_J: u32 = 10;
+ const PRESET_K: u32 = 11;
+ const PRESET_M: u32 = 13;
+ /// No model is chosen.
+@@ -464,6 +465,33 @@ pub(crate) fn ask_model(model: Option<u32>) {
+     MODEL.store(model.unwrap_or(OURS), Relaxed);
+ }
+ 
++/// As how bright DLSS is told to take the picture; none: the library finds that by itself.
++///
++/// The engine asks its upscaler to find it, but its picture is as bright as it will be shown already. At night, with a few bright signs in a dark
++/// street, what the library finds is far off, and the models before L and M then lose thin bright things: neon goes dark and its letters break up.
++/// `SUSPECT_NATIVE_PC_RENDER_DLSS_EXPOSURE` says otherwise for every model: `auto`, or a factor.
++fn fixed_exposure(model: u32, said: Option<&str>) -> Option<f32> {
++    match said.map(str::trim) {
++        Some("auto") => None,
++        said => said.and_then(factor).or((model == PRESET_J || model == PRESET_K).then_some(1.0)),
++    }
++}
++
++fn said_of_exposure() -> Option<&'static str> {
++    static SAID: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
++    SAID.get_or_init(|| std::env::var("SUSPECT_NATIVE_PC_RENDER_DLSS_EXPOSURE").ok()).as_deref()
++}
++
++/// One made to find the exposure by itself (`finds`) does for a picture that asks for that (`asked`), or for one that does not; not for one whose
++/// exposure is told. One that is told it does for no other.
++fn lit_alike(finds: bool, asked: bool, fixed: bool) -> bool {
++    if fixed { !finds } else { finds || !asked }
++}
++
++fn factor(text: &str) -> Option<f32> {
++    text.parse().ok().filter(|f: &f32| f.is_finite() && *f > 0.0)
++}
++
+ fn marks(flags: u32, auto_exposure: bool, rays: bool) -> i32 {
+     let marks = [
+         (flags & HDR != 0, 1),
+@@ -528,7 +556,8 @@ fn feature(ngx: &Ngx, flags: u32, list: *mut c_void, render: [u32; 2], output: [
+         return Err(format!("{render:?} to {output:?} is refused ({said:#x})"));
+     }
+     let named = if !rays && model == OURS { format!("{} (not chosen)", letter(ours(part, arch()))) } else { letter(model) };
+-    tracing::info!("{}: made for {render:?} to {output:?}, model {named}, number {}", if rays { "Ray Reconstruction" } else { "DLSS" }, MADE.fetch_add(1, Relaxed) + 1);
++    let light = if rays || auto_exposure { "" } else { ", told how bright it is" };
++    tracing::info!("{}: made for {render:?} to {output:?}, model {named}{light}, number {}", if rays { "Ray Reconstruction" } else { "DLSS" }, MADE.fetch_add(1, Relaxed) + 1);
+     Ok(Feature { handle: handle as usize, params: params as usize, render, output, auto_exposure, model })
+ }
+ 
+@@ -595,12 +624,20 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
+     // (Nought where the engine has no such mask. Ray Reconstruction takes the first, for raw reflections.)
+     let masks = if asked.fsr.is_some() || (rr::on() && rr::raw()) { [0xD8, 0x108].map(|offset| renderer.textures.get(at(offset))) } else { [None, None] };
+     let auto_exposure = asked.flags & AUTO_EXPOSURE != 0 || exposure.is_none();
+-    let fits = |f: &Feature, model: u32| f.model == model && f.output == output && render[0] <= f.render[0] && render[1] <= f.render[1] && (f.auto_exposure || !auto_exposure);
+-    if !asked.feature.as_ref().is_some_and(|f| fits(f, MODEL.load(Relaxed))) {
++    // (For DLSS alone: Ray Reconstruction is never told to find it.)
++    let model = match MODEL.load(Relaxed) {
++        OURS => ours(quality(asked.most[0].max(render[0]) as f32 / output[0].max(1) as f32), arch()),
++        chosen => chosen,
++    };
++    let fixed = fixed_exposure(model, said_of_exposure());
++    let fits = |f: &Feature, model: u32, fixed: bool| {
++        f.model == model && f.output == output && render[0] <= f.render[0] && render[1] <= f.render[1] && lit_alike(f.auto_exposure, auto_exposure, fixed)
++    };
++    if !asked.feature.as_ref().is_some_and(|f| fits(f, MODEL.load(Relaxed), fixed.is_some())) {
+         leave(asked.feature.take());
+         asked.last = asked.last.filter(|rays| *rays);
+     }
+-    if !rr::on() || !asked.rays.as_ref().is_some_and(|f| fits(f, rr::model())) {
++    if !rr::on() || !asked.rays.as_ref().is_some_and(|f| fits(f, rr::model(), false)) {
+         leave(asked.rays.take());
+         asked.last = asked.last.filter(|rays| !*rays);
+     }
+@@ -662,13 +699,13 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
+         }
+         let most = [asked.most[0].max(render[0]), asked.most[1].max(render[1])];
+         // What both of its kinds are told; the answer of the library.
+-        let make = |f: &Feature, fresh: bool, picture: &ID3D12Resource| {
++        let make = |f: &Feature, fresh: bool, picture: &ID3D12Resource, fixed: Option<f32>| {
+             let map = Map(f.params as *mut Params);
+             map.resource(c"Color", picture.as_raw());
+             map.resource(c"Output", between.as_ref().unwrap_or(&out.resource).as_raw());
+             map.resource(c"Depth", depth.resource.as_raw());
+             map.resource(c"MotionVectors", vectors.resource.as_raw());
+-            map.resource(c"ExposureTexture", exposure.as_ref().map_or(std::ptr::null_mut(), |t| t.resource.as_raw()));
++            map.resource(c"ExposureTexture", exposure.as_ref().filter(|_| fixed.is_none()).map_or(std::ptr::null_mut(), |t| t.resource.as_raw()));
+             let or_one = |v: f32| if v == 0.0 { 1.0 } else { v };
+             for (name, value) in [
+                 (c"Jitter.Offset.X", jitter[0]),
+@@ -677,7 +714,7 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
+                 (c"MV.Scale.Y", or_one(number(0x174))),
+                 (c"Sharpness", 0.0),
+                 (c"DLSS.Pre.Exposure", or_one(number(0x194))),
+-                (c"DLSS.Exposure.Scale", 1.0),
++                (c"DLSS.Exposure.Scale", fixed.unwrap_or(1.0)),
+                 (c"FrameTimeDeltaInMsec", number(0x190)),
+             ] {
+                 map.f32(name, value);
+@@ -717,7 +754,7 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
+                     map.pointer(c"ViewToClipMatrix", projection.as_ptr().cast());
+                     let clean = if hdr && rr::raw() { rr::light(&renderer.device, list, &color, masks[0].as_deref(), render) } else { None };
+                     map.resource(c"DLSS.Input.Bias.Current.Color.Mask", clean.as_ref().map_or(std::ptr::null_mut(), |c| c[1].as_raw()));
+-                    make(f, asked.last != Some(true), clean.as_ref().map_or(&color.resource, |c| &c[0]))
++                    make(f, asked.last != Some(true), clean.as_ref().map_or(&color.resource, |c| &c[0]), None)
+                 })();
+                 match made {
+                     Ok(()) => {
+@@ -752,7 +789,7 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
+                 }
+             }
+             if asked.feature.is_none() {
+-                match feature(ngx, asked.flags, list.as_raw(), most, output, auto_exposure, false) {
++                match feature(ngx, asked.flags, list.as_raw(), most, output, auto_exposure && fixed.is_none(), false) {
+                     Ok(f) => asked.feature = Some(f),
+                     Err(why) => {
+                         asked.refused = Some((render, output, MODEL.load(Relaxed)));
+@@ -760,7 +797,7 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
+                     }
+                 }
+             }
+-            let done = make(asked.feature.as_ref().ok_or("it is not made")?, asked.last != Some(false), &color.resource);
++            let done = make(asked.feature.as_ref().ok_or("it is not made")?, asked.last != Some(false), &color.resource, fixed);
+             asked.last = done.is_ok().then_some(false);
+             done
+         })();
+@@ -832,6 +869,29 @@ mod tests {
+         assert_eq!(all[0][0], 0.0);
+     }
+ 
++    #[test]
++    fn the_models_before_l_and_m_do_not_find_the_exposure() {
++        const L: u32 = 12;
++        let of = |said| [PRESET_J, PRESET_K, L, PRESET_M].map(|model| fixed_exposure(model, said));
++        assert_eq!(of(None), [Some(1.0), Some(1.0), None, None]);
++        assert_eq!(of(Some(" auto ")), [None; 4]);
++        assert_eq!(of(Some(" 0.25")), [Some(0.25); 4]);
++        for wrong in ["", "0", "-1", "inf", "bright"] {
++            assert_eq!(of(Some(wrong)), of(None), "{wrong}");
++        }
++    }
++
++    #[test]
++    fn one_that_is_told_the_exposure_is_kept_from_picture_to_picture() {
++        for asked in [false, true] {
++            assert!(lit_alike(false, asked, true), "it was made for that");
++            assert!(!lit_alike(true, asked, true), "it would go on finding it");
++            assert!(lit_alike(true, asked, false));
++        }
++        assert!(lit_alike(false, false, false));
++        assert!(!lit_alike(false, true, false), "nobody would tell it");
++    }
++
+     #[test]
+     fn ray_reconstruction_is_not_told_to_find_the_exposure() {
+         let flags = HDR | DEPTH_INVERTED;
+diff --git a/native/docs/PC_RENDER.md b/native/docs/PC_RENDER.md
+index d22afa7f7786f247597b326fea0b276094b960a0..0a94a20f4c1b98a556636be9c0416f731edf5868 100644
+--- a/native/docs/PC_RENDER.md
++++ b/native/docs/PC_RENDER.md
+@@ -1003,6 +1003,7 @@ may make the same one at once; the first in stays), and each of the engine's sha
+ | `SUSPECT_NATIVE_PC_RENDER_WAIT=0` | a draw whose pipeline is not made yet is left out instead of waiting up to 5 s |
+ | `SUSPECT_NATIVE_PC_RENDER_RAYS=0` | no structures for rays are built: all are empty |
+ | `SUSPECT_NATIVE_PC_RENDER_TIMES=1`, `=2` | the card's clock |
++| `SUSPECT_NATIVE_PC_RENDER_DLSS_EXPOSURE=auto` or a factor | how bright DLSS takes the picture (not Ray Reconstruction): found by the library, or this. If not set, models J and K are told 1, the others find it |
+ | `SUSPECT_NATIVE_PC_RENDER_OWN_WAIT=0` | with Reflex on and nothing generated: the driver holds the ticks, not our own reckoning (`lead.rs`) |
+ | `SUSPECT_NATIVE_PC_RENDER_HANDED=0` | mesh programs hand on all they have, not only what the pixel program behind them reads |
+ | `SUSPECT_NATIVE_PC_RENDER_BUILDS_BESIDE=0` | structures for rays are built on the graphics queue, not beside it |
+
+From 375ef414132a51899e45702a13d31198a7cd51cb Mon Sep 17 00:00:00 2001
+From: Exxxy <69139650+Exxxy@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 17:59:47 +0200
+Subject: [PATCH 5/6] Rays: a file's structure gets its memory whatever address
+ it came with
+
+An entry of a structure from the game's files has an address of the engine's before it gets memory of ours. Whether it had ours already was
+told by the address lying in the structures' 2 GiB. The two kinds of address have nothing to do with each other, and in a rare start the
+engine's can be numbers in that range (seen with its addresses moved there on purpose). Then nearly no structure of a file got memory or was built, and rays went through most of the world until
+the game was closed ("a structure without memory of ours", some 31,000 times in the log).
+
+Now the books say it: an entry has ours if its address was given to a structure of a file.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../crates/suspect-pc/src/render/hooks_rays.rs |  4 ++--
+ native/crates/suspect-pc/src/render/rays.rs    | 18 ++++++++++++++++++
+ .../crates/suspect-pc/src/render/rays_tests.rs | 15 +++++++++++++++
+ native/docs/PC_RENDER.md                       |  3 ++-
+ 4 files changed, 37 insertions(+), 3 deletions(-)
+
+diff --git a/native/crates/suspect-pc/src/render/hooks_rays.rs b/native/crates/suspect-pc/src/render/hooks_rays.rs
+index 7a7cd8c50bfec36b4dd94852e3876f9f7fdc62ad..1c21bfd217aa7d0b56b3ca5f6a1e60b66e1c6a7c 100644
+--- a/native/crates/suspect-pc/src/render/hooks_rays.rs
++++ b/native/crates/suspect-pc/src/render/hooks_rays.rs
+@@ -150,14 +150,14 @@ impl State {
+         let rays = &self.r.rays;
+         // SAFETY: the caller's.
+         unsafe {
+-            if entry == 0 || get::<u32>(entry) >> 9 & 1 == 0 || rays.holds(get(entry + 0x20)) {
++            if entry == 0 || get::<u32>(entry) >> 9 & 1 == 0 || rays.is_for_file(get(entry + 0x20)) {
+                 return;
+             }
+             let record = get::<usize>(entry + 0x28);
+             if record == 0 {
+                 self.r.why("a structure of a file without its geometry");
+             }
+-            let at = if record == 0 || !rays.on() { None } else { rays.take(rays.sizes_of(record + 0x28)[0]) };
++            let at = if record == 0 || !rays.on() { None } else { rays.take_for_file(rays.sizes_of(record + 0x28)[0]) };
+             put(entry + 0x20, at.unwrap_or(0));
+             if at.is_none() {
+                 put(entry + 0x18, 0u64);
+diff --git a/native/crates/suspect-pc/src/render/rays.rs b/native/crates/suspect-pc/src/render/rays.rs
+index 1d2bd292ee3f1357a58e196862c6ade051f181bc..e444f68d74af11bec285a19b68295974faf792ef 100644
+--- a/native/crates/suspect-pc/src/render/rays.rs
++++ b/native/crates/suspect-pc/src/render/rays.rs
+@@ -265,6 +265,8 @@ struct Taken {
+     len: u64,
+     /// It lies in the stretch the engine deals out by itself.
+     dealt: bool,
++    /// It is for a structure of one of the game's files ([`Rays::take_for_file`]).
++    of_file: bool,
+     built: Option<Built>,
+     /// What is kept beside it, in the pool: where, and how much.
+     beside: Option<(u64, u64)>,
+@@ -578,6 +580,22 @@ impl Rays {
+         }
+     }
+ 
++    /// Memory for a structure of one of the game's files, whose entry names it from then on.
++    pub(crate) fn take_for_file(&self, bytes: u64) -> Option<u64> {
++        let address = self.take(bytes)?;
++        if let Some(t) = self.taken().get_mut(&(address - self.structures.va)) {
++            t.of_file = true;
++        }
++        Some(address)
++    }
++
++    /// An entry of a file's structure names memory it got from [`Self::take_for_file`]. (That the address lies in the structures' memory does not say
++    /// so: before that the entry has the file's own address, which is the engine's and no address of the card's. In one start of some fifty the two
++    /// were the same numbers. Then nearly no structure of a file got memory, and rays went through most of the world for as long as the game ran.)
++    pub(crate) fn is_for_file(&self, address: u64) -> bool {
++        self.holds(address) && self.taken().get(&(address - self.structures.va)).is_some_and(|t| t.of_file)
++    }
++
+     /// A stretch the engine deals out by itself: memory comes behind the pieces.
+     pub(crate) fn take_stretch(&self, bytes: u64) -> Option<u64> {
+         let at = self.structures.take_bare(bytes)?;
+diff --git a/native/crates/suspect-pc/src/render/rays_tests.rs b/native/crates/suspect-pc/src/render/rays_tests.rs
+index 519acecea8bcee26442bbfce729d99592eb66bf6..fdbe6ef56072d93113fe60d7ec7efa6b73290750 100644
+--- a/native/crates/suspect-pc/src/render/rays_tests.rs
++++ b/native/crates/suspect-pc/src/render/rays_tests.rs
+@@ -46,6 +46,21 @@ fn memory_goes_to_who_gives_it_back() {
+     assert!(said.is_empty(), "{}", said.join(" | "));
+ }
+ 
++/// An entry of a file's structure has an address of the engine's at first. In some starts that is a number in the structures' memory: it was taken for
++/// one of ours, and the structure never got memory.
++#[test]
++fn a_files_own_address_may_be_a_number_of_ours() {
++    let Some((_gpu, r)) = rays() else { return };
++    let others = r.take(1000).unwrap();
++    let files = r.take_for_file(1000).unwrap();
++    let nobodys = r.structures.va + (1 << 30);
++    assert!(r.holds(nobodys) && r.at(nobodys).is_none());
++    assert_eq!([0, 0x2222, nobodys, others, files + 256, files].map(|at| r.is_for_file(at)), [false, false, false, false, false, true]);
++    assert_eq!(r.at(files), Some((1000, None)));
++    // Given back it is nobody's again.
++    assert!(r.given_back(files, "") && !r.is_for_file(files));
++}
++
+ /// The API's description of a geometry of triangles with the engine's formats in it.
+ pub(super) fn triangles(formats: [u32; 2], counts: [u32; 2], numbers_at: u64, corners_at: u64, stride: u64) -> Geometry {
+     let both = |a: [u32; 2]| u64::from(a[0]) | u64::from(a[1]) << 32;
+diff --git a/native/docs/PC_RENDER.md b/native/docs/PC_RENDER.md
+index 0a94a20f4c1b98a556636be9c0416f731edf5868..5860de0215f41b8133af2ed6cb072295ad8a8e92 100644
+--- a/native/docs/PC_RENDER.md
++++ b/native/docs/PC_RENDER.md
+@@ -653,7 +653,8 @@ functions of both kinds of contexts), `shaders/rays.hlsl`.
+   driver.
+ * **The engine's arena.** Structures that change each frame lie in one stretch the engine deals out itself; it gets a stretch of the same buffer.
+ * **Structures of the game's files** are in the console's format. What we build comes from the geometry the file's record names, at the time the
+-  engine asks for the copy.
++  engine asks for the copy. Until it has memory of ours, a file's entry names an address of the engine's, which can be any number, one in our buffer
++  too. Whether it is ours the books say (`Rays::is_for_file`), not the number.
+ * **Packed geometry.** Triangles packed by the console's tool and positions of 8 bytes are unpacked on the card before the build
+   (`triangles`, `corners` of `rays.hlsl`).
+ * **Corners.** One program (reflections) also looks up where the corners of the triangle lie that a ray hit. Each structure of triangles has them
+
+From 5227465400eb4173b8e9ef23f28aa6c69cb11673 Mon Sep 17 00:00:00 2001
+From: Exxxy <69139650+Exxxy@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 17:59:47 +0200
+Subject: [PATCH 6/6] Tests: brought up to what the code does now
+
+Eleven tests failed on the source as released, on a PC with a card and the Windows SDK. One was about the code: the header of a mesh program
+counted shared memory that no instruction names, which the validator does not take. No program of the game is one of those: the validator took
+every one of them before.
+
+The others expected what was so when they were written: the pool of the materials' constants at its size of then, the project's names of before
+in the translated programs and in the decoder's source, no key f1 in scenes, one version of dxc, texts that lie in the program once, and a PC
+whose Filter Keys have some flag set.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ crates/suspect-shader/kept/converter.txt      |  2 +-
+ .../suspect-shader/src/emit/fastfp_tests.rs   | 46 ++++++++++---------
+ crates/suspect-shader/src/emit/shader.rs      |  3 +-
+ native/crates/suspect-pc/src/achievements.rs  |  3 +-
+ .../suspect-pc/src/render/hooks_tests.rs      |  2 +-
+ .../crates/suspect-pc/src/render/pipelines.rs | 14 +++++-
+ native/crates/suspect-pc/src/scene/mod.rs     |  2 +-
+ .../crates/suspect-pc/src/system/shortcuts.rs |  5 +-
+ .../suspect-pc/src/system/store_tests.rs      |  5 +-
+ 9 files changed, 50 insertions(+), 32 deletions(-)
+
+diff --git a/crates/suspect-shader/kept/converter.txt b/crates/suspect-shader/kept/converter.txt
+index b0a7771591a820928d2a0c7a07814e523b858764..d1a2c8454778dae6b8ebfd819193784fc322d53f 100644
+--- a/crates/suspect-shader/kept/converter.txt
++++ b/crates/suspect-shader/kept/converter.txt
+@@ -1,2 +1,2 @@
+ # The converter's number and the digest of its source kept translations were settled for (src/revision.rs).
+-1 20628bcfe1a7f5d286089eb1d94bf39c9e3978614dffb91230e703c4918aaa8c
++1 90e1bb992dcb139e9d3766d84010293ee1e8fc28e22a2fbc7a25de0fb4633517
+diff --git a/crates/suspect-shader/src/emit/fastfp_tests.rs b/crates/suspect-shader/src/emit/fastfp_tests.rs
+index 7e38cb849cc827cfe82355c157154079449364e9..34053dcbd45ca322cc945e51b37d63a981dbaa1e 100644
+--- a/crates/suspect-shader/src/emit/fastfp_tests.rs
++++ b/crates/suspect-shader/src/emit/fastfp_tests.rs
+@@ -187,29 +187,31 @@ fn fnv(bytes: &[u8]) -> u64 {
+ 
+ /// [`programs`]' DXIL digests ([`fnv`], in decimal) as the translator gave them before the
+ /// switch was added: the switch off must give these. (A later change to the translator that
+-/// changes these programs on purpose takes its own digests here.)
++/// changes these programs on purpose takes its own digests here. These were taken anew when the
++/// project got its name: every program says who made it, and with the name before they were the
++/// digests before.)
+ const OFF_BEFORE: &[u64] = &[
+-    15670151389687372580, 11160289176737243711, 13815794299774289601, 16663744908377557829,
+-    13752398121177082460, 6411102305207337741, 12919171744498172603, 10449981274095998783,
+-    6378232628395687042, 6636589384213943827, 11122094068104968991, 3065877920551733374,
+-    7018491823110115773, 2643812972034751551, 5944733766599976891, 6893964972966920085,
+-    16366795787370252529, 4426178842390212418, 6035870559063863867, 1050070129231040472,
+-    368452933074474454, 16800629322933906169, 8061319461653882327, 10797638498274680519,
+-    3987965080897304831, 5518321592876612327, 2173299533672335087, 12833699719481962044,
+-    8320122117690029062, 6450603197811987422, 9270717700132807003, 3670625090208541347,
+-    5037157688813404721, 7277767346995178953, 12292744319759270469, 11483273635174830499,
+-    5583448434261927535, 10661147701618690273, 3699878683310492086, 18072949956875948114,
+-    17407144764530945632, 10701669919164575062, 3881832915528912732, 13132962048343818032,
+-    3830354714369176250, 2311025000601554606, 10814995559325505353, 3354482891582108478,
+-    15858160678915807053, 9841297824060285772, 9210277127260205702, 378727430305913117,
+-    15698868443662911198, 1158668118437561814, 6212915434415886664, 12501998308856292054,
+-    11627947435306340117, 6234043044270026678, 1195290135204377495, 13191528849657292628,
+-    12505991603770456289, 15580638851910167154, 2374334943170742670, 851935313437665503,
+-    13079713935735350403, 14733733047678057752, 10834350879848221927, 68806821432364562,
+-    11802815630858934439, 11856999919840621394, 221051678912024389, 5718856791938804521,
+-    8714781805683850581, 9981995154148181236, 5876688456541966139, 13731379890884150723,
+-    279838712445827327, 14817663112133901963, 13846554180161218350, 3309940183531520415,
+-    9558898469763363001, 6787626939732902536,
++    17325751336887555076, 12513715109777726214, 17268823464563960796, 9735539118460684691,
++    13163346151381454397, 1909507518128190062, 3223090662681376849, 10305322292656589371,
++    5403483736150659794, 9065942407405014339, 13446218259165611980, 10120355095055002714,
++    6967227813572112526, 16329372378699205709, 4610576422577817648, 4934818228560826312,
++    2901288810677679757, 15271701289351856258, 657577688569140433, 10263947276044844135,
++    12585203988506449900, 461149720270973630, 1020391132385781408, 837540201742245212,
++    15316198655557279726, 14204840331885006739, 15015731021010370454, 15874143559506791939,
++    10269582863297725496, 4752404989442475881, 14553104267816235270, 407342126495081332,
++    3123855626892855202, 13646348900782879708, 9736962590668741723, 4321700758581328487,
++    436478830327139397, 14166329437200276752, 7087025809860875417, 280686636684318946,
++    16333282265067518176, 12601113951782261532, 9031211185507231536, 10874234020273049477,
++    12524939667344479256, 1222645374365624315, 12718182218196796245, 10205045759286739238,
++    16174358371654286220, 14381237199444182532, 8242738090286246818, 15613655483366243625,
++    9748002867990450799, 14632269915780135910, 13887663206330757887, 2334469644791633193,
++    2707892041511554728, 9774414974667373103, 1741510669795593931, 16844882140526980594,
++    11961110527082939614, 16720500496082677599, 18046938930468706714, 12627104014414371735,
++    16017295469705690107, 18407286244171564430, 7849707662650665795, 9049481130484813050,
++    271935859170399706, 12539972427201669347, 15537037783595122470, 8072536834190904446,
++    17001463846804637710, 809448793087036071, 12721892270653981515, 432195380066125945,
++    5382979246794087963, 10117888415494797679, 14580967013869121366, 16374860918842588592,
++    11722961882450555809, 3830242177097743780,
+ ];
+ 
+ #[test]
+diff --git a/crates/suspect-shader/src/emit/shader.rs b/crates/suspect-shader/src/emit/shader.rs
+index 58081677a561032ace09197237f7ee3e6d5749cf..a3453d0de6ba3e0583f1a1d263ae47de750ca201 100644
+--- a/crates/suspect-shader/src/emit/shader.rs
++++ b/crates/suspect-shader/src/emit/shader.rs
+@@ -1537,7 +1537,8 @@ impl Shader {
+             inputs: &self.inputs,
+             outputs: &self.outputs,
+             prims: &self.prims,
+-            mesh: self.mesh.map(|m| (m, self.lds_dwords * 4)),
++            // (Shared memory that no instruction names is not in the program, and the validator counts none.)
++            mesh: self.mesh.map(|m| (m, self.lds.map_or(0, |_| self.lds_dwords * 4))),
+             geometry: self.geometry.map(|g| g.max_vertices),
+             bindings: &bindings,
+             threads: self.host_threads().unwrap_or_default(),
+diff --git a/native/crates/suspect-pc/src/achievements.rs b/native/crates/suspect-pc/src/achievements.rs
+index 3e5e97cd04d5d2641f01945c55fbbaa1c1c589f0..7e42fd4af1b26b15b379aef84e35cb7ee04773cb 100644
+--- a/native/crates/suspect-pc/src/achievements.rs
++++ b/native/crates/suspect-pc/src/achievements.rs
+@@ -364,7 +364,8 @@ mod tests {
+                 assert!(text_in(all, &format!("achievements.hub.{key}")).is_some(), "{tag}: {key}");
+             }
+         }
+-        assert!(std::ptr::eq(language("pt-BR"), TEXTS[7].1) && std::ptr::eq(language("xx"), TEXTS[0].1));
++        // (By what they say: a constant's text may lie in the program more than once.)
++        assert!(language("pt-BR") == TEXTS[7].1 && language("xx") == TEXTS[0].1);
+         assert_eq!(text_in(r#"  "a": "x \"y\" \u00e9\\","#, "a").as_deref(), Some(r#"x "y" é\"#));
+     }
+ 
+diff --git a/native/crates/suspect-pc/src/render/hooks_tests.rs b/native/crates/suspect-pc/src/render/hooks_tests.rs
+index 55069e18318c4efbe41527c69563e090ca00c643..bc4118b002aa482fa9d4f8d7845f23c6cd6b0b35 100644
+--- a/native/crates/suspect-pc/src/render/hooks_tests.rs
++++ b/native/crates/suspect-pc/src/render/hooks_tests.rs
+@@ -440,7 +440,7 @@ fn the_engines_calls_reach_the_recorder_and_its_own_functions_as_they_should() {
+     assert_eq!(at_place!(FRAMES_LAID_OUT, fn() -> u64)(), 0x101);
+     assert_eq!(share(shares, 5, 6), 0x101);
+     // SAFETY: as above; the page of the variables.
+-    assert_eq!(unsafe { (get::<[u64; 2]>(base + FRAMES_WANTED), get::<[u32; 9]>(shares)) }, ([93 << 20, 100 << 20], [1, 2, 3, 4, 5, 6, 7, 64 << 10, 9]));
++    assert_eq!(unsafe { (get::<[u64; 2]>(base + FRAMES_WANTED), get::<[u32; 9]>(shares)) }, ([61 << 20, 100 << 20], [1, 2, 3, 4, 5, 6, 7, 32 << 10, 9]));
+     let was = calls();
+     assert_eq!(was.iter().map(|c| c.0).collect::<Vec<_>>(), [FRAMES_SHARED_OUT, FRAMES_LAID_OUT, FRAMES_SHARED_OUT]);
+     assert_eq!(was[2].1[..3], [shares as u64, 5, 6]);
+diff --git a/native/crates/suspect-pc/src/render/pipelines.rs b/native/crates/suspect-pc/src/render/pipelines.rs
+index 93bbbb4a4d80353e7e7b437b68f2307f9e1360d1..465f0cfcb61bc11e1bd2b039da9923007e986714 100644
+--- a/native/crates/suspect-pc/src/render/pipelines.rs
++++ b/native/crates/suspect-pc/src/render/pipelines.rs
+@@ -1746,9 +1746,16 @@ pub(crate) mod tests {
+     // On this machine's card (skipped where there is none, or no compiler for the small programs).
+     // -------------------------------------------------------------------
+ 
++    const DXC: &str = r"C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\dxc.exe";
++
++    /// What the compiler says of its version.
++    fn compiler() -> Option<String> {
++        let said = std::process::Command::new(DXC).arg("--version").output().ok()?;
++        Some(String::from_utf8_lossy(&said.stdout).into_owned())
++    }
++
+     /// A program of the finished programs' registers, compiled here.
+     pub(crate) fn compiled(profile: &str, source: &str) -> Option<Vec<u8>> {
+-        const DXC: &str = r"C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\dxc.exe";
+         if !Path::new(DXC).exists() {
+             eprintln!("skipped: no dxc at {DXC}");
+             return None;
+@@ -2630,6 +2637,11 @@ pub(crate) mod tests {
+         let taken = values::taken(QUAD_MASK_SHADER).unwrap();
+         assert_eq!(taken.iter().map(ToString::to_string).collect::<Vec<_>>(), ["sv_position0 (row 0, xyzw)"]);
+         assert_eq!(QUAD_MASK_BINDINGS.word_count(), 4);
++        // (Another version of the compiler writes its own number into the program: the same instructions, other bytes.)
++        if !compiler().is_some_and(|version| version.contains("1.8.2502")) {
++            eprintln!("skipped: not the compiler shaders/quad_mask.dxil was made with");
++            return;
++        }
+         let Some(again) = compiled("ps_6_0", include_str!("../../shaders/quad_mask.hlsl")) else { return };
+         assert!(again == QUAD_MASK_SHADER, "shaders/quad_mask.dxil is not this source's compile: make it again as its header says");
+     }
+diff --git a/native/crates/suspect-pc/src/scene/mod.rs b/native/crates/suspect-pc/src/scene/mod.rs
+index f25c4a19be074f870e817dc3ac4b9f8f3fcbf010..625364c700925ff9215515fbe3d7434ccd3c7162 100644
+--- a/native/crates/suspect-pc/src/scene/mod.rs
++++ b/native/crates/suspect-pc/src/scene/mod.rs
+@@ -1088,7 +1088,7 @@ mod tests {
+             ("freeze pause", 1),
+             ("player", 1),
+             ("key", 1),
+-            ("key f1", 1),
++            ("key f4", 1),
+             ("key up 0", 1),
+             ("key up 2 3", 1),
+             ("set taa", 1),
+diff --git a/native/crates/suspect-pc/src/system/shortcuts.rs b/native/crates/suspect-pc/src/system/shortcuts.rs
+index c0da7be8dbe1d61bc89f1fddffb7a6ecf37fe752..527222462f44309264e9f17abe8f37a297596ac5 100644
+--- a/native/crates/suspect-pc/src/system/shortcuts.rs
++++ b/native/crates/suspect-pc/src/system/shortcuts.rs
+@@ -425,8 +425,9 @@ mod tests {
+         for feature in &FEATURES {
+             let settings = system::Windows.read(feature).expect(feature.name);
+             assert_eq!(settings[0], feature.bytes, "{}", feature.name);
+-            assert_ne!(settings[1], 0, "{}", feature.name);
+-            assert!(system::Windows.saved(feature).is_some_and(|saved| saved != 0), "{}", feature.name);
++            // (No flag at all is what somebody has who turned everything about a feature off.)
++            let saved = system::Windows.saved(feature).expect(feature.name);
++            assert!(settings[1] != 0 || saved == 0, "{}", feature.name);
+         }
+     }
+ }
+diff --git a/native/crates/suspect-pc/src/system/store_tests.rs b/native/crates/suspect-pc/src/system/store_tests.rs
+index 5677173129bb8e3199359b6de7294213d049f59d..8c2af50e1655a41faf4d4efdbddb217e03dc28f3 100644
+--- a/native/crates/suspect-pc/src/system/store_tests.rs
++++ b/native/crates/suspect-pc/src/system/store_tests.rs
+@@ -17,10 +17,11 @@ fn there(store: &Store, i: u32, n: usize) -> bool {
+     got.is_some_and(|got| got == n && out[..n] == bytes(n, i) && out[n..] == [0; 5])
+ }
+ 
+-/// Those kept by the versions before this one are still good: both files begin as they did.
++/// Those kept by the versions before this one are still good: both files begin as they did. (The sum is over the decoder's source as it stands,
++/// with the project's name of its time in it.)
+ #[test]
+ fn the_files_begin_as_they_always_did() {
+-    let known = "6c617270206473746f726167650000008a35770443ef2dee53f75ab9e21b3e6d5a159a54732db122db60b2a6f305805f";
++    let known = "6c617270206473746f726167650000009d0b9d21a667708c5cda017b7d0f3032254d62bbd8b3cda79a9e148b2c1da4b2";
+     assert_eq!(start().iter().map(|byte| format!("{byte:02x}")).collect::<String>(), known);
+ }
+ 

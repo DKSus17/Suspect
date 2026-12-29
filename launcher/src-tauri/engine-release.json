@@ -1,9 +1,9 @@
 {
-  "tag": "v3.0.0",
-  "version": "3.0.0",
-  "url": "https://github.com/DKSus17/Suspect/releases/download/v3.0.0/Suspect-Classic-3.0.0.zip",
-  "size": 398756156,
-  "sha256": "defd9a34ceac99ab727e6c843961a07d836fd2aa421e7aa0bcb93e79c94ca336",
-  "exe_sha256": "c6d53ee014d1be754140b0c34cc0de179ad59fa03a9c30ecea35854a0e6fd64d",
+  "tag": "v3.1.0",
+  "version": "3.1.0",
+  "url": "https://github.com/DKSus17/Suspect/releases/download/v3.1.0/Suspect-Classic-3.1.0.zip",
+  "size": 398858693,
+  "sha256": "d73799c38733a78cdb1904029cbab50679db32313f56635da717a8e3b1265e13",
+  "exe_sha256": "82791191f84006853617ea7b628ac7ba447bc252c13ef54208348d56973fc768",
   "shaders": "18e94879796fd00da8eff2ca2e918a39f0bda15a5ea56b17571066f66ab2ca8a"
 }

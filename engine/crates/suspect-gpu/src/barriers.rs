@@ -2381,6 +2381,19 @@ const COMPUTE_UAV: Global = Global {
     access: [ACCESS_UNORDERED_ACCESS, ACCESS_UNORDERED_ACCESS],
 };
 
+/// What comes behind waits for the shaders of the draws before it; no texture changes its layout, and no target's caches are written back. For
+/// [`crate::radeonwait`].
+pub(crate) fn shaders_wait(list: &HostList) {
+    const SHADERS: u32 = SYNC_VERTEX_SHADING | SYNC_PIXEL_SHADING;
+    flush(list);
+    list.mark_work();
+    record(
+        &list.list7,
+        &[Global { sync: [SHADERS, SHADERS], access: [ACCESS_UNORDERED_ACCESS, ACCESS_UNORDERED_ACCESS] }],
+        &[],
+    );
+}
+
 /// The compute sync scope orders all compute work, including SRV and CBV
 /// reads before a later UAV write. Only resource-free dispatches preserve
 /// the proof that a second identical barrier adds no dependency.

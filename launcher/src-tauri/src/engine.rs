@@ -833,6 +833,13 @@ fn game_among(all: &[Running], me: u32, started: Option<u32>) -> &'static str {
     }
 }
 
+/// Whether an engine must not get the variable `name` of this program's own environment. A start is what the launcher
+/// says it is: neither the engine's switches nor a benchmark's of an earlier one (`virage_run.rs`) come from outside.
+pub(crate) fn not_inherited(name: &str) -> bool {
+    let name = name.to_ascii_uppercase();
+    ["SUSPECT_", "VICTORY_", "HUSTLER_", "POLKA_", "VIRAGE_", "BENCHMARK_", "BENCHFLIGHT_"].iter().any(|of| name.starts_with(of))
+}
+
 pub(crate) fn spawn(start: &Start, args: &[String], log: &Path, more: &[(&str, String)]) -> Result<Child, String> {
     use std::os::windows::process::CommandExt;
     let file = |p: PathBuf| std::fs::File::create(p).map_err(|e| format!("log: {e}"));
@@ -840,7 +847,7 @@ pub(crate) fn spawn(start: &Start, args: &[String], log: &Path, more: &[(&str, S
     let ours = start.name_for_engine("SUSPECT_");
     for (k, _) in std::env::vars_os() {
         let name = k.to_string_lossy().to_ascii_uppercase();
-        if name.starts_with("SUSPECT_") || name.starts_with(&ours) || name.starts_with("VICTORY_") {
+        if name.starts_with(&ours) || not_inherited(&name) {
             c.env_remove(&k);
         }
     }

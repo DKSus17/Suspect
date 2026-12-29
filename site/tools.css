@@ -159,7 +159,7 @@ select:hover{border-color:#88c7ec}
 @media(min-width:1001px) and (max-width:1160px){
   #primary{gap:14px}
   #primary a{font-size:13px}
-  .bar .icon-link{display:none}
+  .nav-actions{gap:10px}
 }
 @media(max-width:1000px){
   #primary{gap:4px;max-height:calc(100dvh - var(--bar));overflow-y:auto}

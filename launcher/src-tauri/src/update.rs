@@ -214,7 +214,8 @@ fn redirect_allowed(previous: &[reqwest::Url], next: &reqwest::Url) -> bool {
         if let Some((tag, asset)) = next.as_str().strip_prefix(RELEASES).and_then(|v| v.split_once('/')) {
             return !tag.is_empty() && !tag.starts_with('.') && asset == name && own_address(next.as_str(), RELEASES);
         }
-    } else if !own_address(url, RELEASES) {
+    } else if !own_address(url, RELEASES) && url != crate::virage::URL {
+        // (VIrage's package: one fixed address, and its SHA-256 is in the program.)
         return false;
     }
     matches!(next.host_str(), Some("release-assets.githubusercontent.com" | "objects.githubusercontent.com"))
@@ -920,6 +921,9 @@ mod tests {
         assert!(!redirect_allowed(&[latest, tagged, cdn.clone()], &cdn));
         // Nothing of others is fetched: their releases do not lead there.
         assert!(!redirect_allowed(&[url("https://github.com/other/other/releases/download/v1/other.zip")], &cdn));
+        // But VIrage's one package.
+        assert!(redirect_allowed(&[url(crate::virage::URL)], &cdn));
+        assert!(!redirect_allowed(&[url(&crate::virage::URL.replace("v1.0.0", "v1.0.1"))], &cdn));
     }
 
     #[test]

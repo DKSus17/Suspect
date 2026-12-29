@@ -306,7 +306,8 @@ function optionEditor(page) {
   const rows = QUICK_OPTIONS[page].map(optionById).filter(Boolean);
   const note = h('div', { class: 'g-notes', 'aria-live': 'polite' });
   const notes = () => {
-    const { width, height } = S.boot.screen;
+    const device = draft['display.monitor'] ?? optionById('display.monitor')?.value, screens = S.view?.monitors ?? [];
+    const { width, height } = [screens.find((m) => m.device === device), screens.find((m) => m.primary), S.boot.screen].find((m) => m?.width) ?? {};
     const [w, y] = String(draft['display.resolution'] ?? optionById('display.resolution')?.value ?? '').split('x').map(Number);
     const mode = !draft['display.resolution'] && draft[PICTURE_MODE];
     note.textContent = page === 'display' && width && (w > width || y > height) ? say('pro_driver') : (mode && modeSize(mode)?.[0]) || '';

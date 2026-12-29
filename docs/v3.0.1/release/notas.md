@@ -4,7 +4,7 @@ Una actualización pequeña del launcher y de Suspect Native. **Suspect Classic 
 
 ### Qué fallaba
 
-Con Suspect Native, el juego nunca recibía que Ultimate Edition o Vice City Pack son tuyos. Nadie los había quitado: el launcher los buscaba y decía en **Ajustes** que se lo indicaba al juego, pero solo se lo indicaba a Suspect Classic. Tus partidas solo iban en un sentido, el mando de Xbox vibraba sin parar en los coches y Discord no mostraba el juego.
+En la versión anterior, tus contenidos adicionales aparecían en **Ajustes**, pero el launcher solo enviaba esa información a Suspect Classic. Ahora también los reconoce Suspect Native. Tus partidas solo iban en un sentido, el mando de Xbox vibraba sin parar en los coches y Discord no mostraba el juego.
 
 ### Qué cambia
 

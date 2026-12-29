@@ -17,6 +17,7 @@ use crate::engine::{self, Ended, Progress, Running, Start};
 use crate::gpu::{Arch, Pc};
 use crate::home::{self, Config, Home, GAME_EXE};
 use crate::rate::Rate;
+use crate::update::Release;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -92,6 +93,14 @@ pub fn too_old(tag: &str) -> bool {
 pub fn no_later_than(noted: &str, tag: &str) -> bool {
     let noted = engine::version_key(noted);
     noted.0 >= 2000 || noted <= engine::version_key(tag)
+}
+
+/// The release to fetch over `have`: the signed list's (`listed`), or the launcher's own (`own`) while the list still
+/// names an earlier one. Never one earlier than the install, and none when that very program is there. (An install too
+/// old to start is replaced whichever release it was, and never by another such.)
+pub fn offer(listed: Option<Release>, own: Option<Release>, have: Option<&Note>) -> Option<Release> {
+    let r = listed.filter(|r| !too_old(&r.tag) && own.as_ref().is_none_or(|o| no_later_than(&o.tag, &r.tag))).or(own)?;
+    have.is_none_or(|n| n.old || no_later_than(&n.version, &r.tag) && !n.exe_sha256.eq_ignore_ascii_case(&r.sha256)).then_some(r)
 }
 
 /// The program a start runs: [`FIRST`] or a later one.
@@ -230,7 +239,7 @@ pub fn lend(home: &Home, pc: &Pc) {
 
 /// Ray Reconstruction is on in a new install on an RTX card that has its file, as in Classic: the one line of Native's own
 /// settings, while there is no such file. What it lacks Native has at its default, and the player's file is never touched.
-fn first_settings(home: &Home, pc: &Pc) {
+pub(crate) fn first_settings(home: &Home, pc: &Pc) {
     let file = saves(home).saves.with_file_name("settings.ini");
     if pc.card.as_ref().is_some_and(|c| c.arch.rtx()) && lent(home).join("dlss").join("nvngx_dlssd.dll").is_file() && !file.exists() {
         let _ = home::write_atomic(&file, b"[picture]\nray_reconstruction = on\n");
@@ -239,7 +248,7 @@ fn first_settings(home: &Home, pc: &Pc) {
 
 /// NVIDIA's files that this launcher has (Streamline 2.14.16, the release Native fetches itself), lent or in a Classic
 /// version: the folder of the DLSS models and Streamline's.
-fn nvidia_files(home: &Home) -> Option<(PathBuf, Option<PathBuf>)> {
+pub(crate) fn nvidia_files(home: &Home) -> Option<(PathBuf, Option<PathBuf>)> {
     std::iter::once(lent(home)).chain(engine::installed(home).into_iter().map(|i| home.versions().join(i.tag))).find(|v| v.join("dlss").join("nvngx_dlss.dll").is_file()).map(|v| {
         let streamline = v.join("streamline");
         // Native takes a named folder only whole (`render/streamline.rs`): one with a part missing turns frame
@@ -348,7 +357,7 @@ pub fn plan(home: &Home, cfg: &Config, pc: &Pc) -> Result<Start, String> {
 
 /// Microsoft's Direct3D runtime beside Native's program, where its build carries none and none is there: the one a
 /// Classic version has (Native takes it only if it is the version its game's program asks Windows for).
-fn runtime(home: &Home) {
+pub(crate) fn runtime(home: &Home) {
     let to = dir(home).join("D3D12").join("D3D12Core.dll");
     let from = || engine::installed(home).into_iter().map(|i| home.versions().join(i.tag).join("D3D12").join("D3D12Core.dll")).find(|f| f.is_file());
     if let Some(from) = from().filter(|_| !to.is_file()) {
@@ -363,13 +372,21 @@ pub fn first_start(home: &Home) -> bool {
     !made.join("render.pack").is_file() || made.join("render.pack.damaged").is_file()
 }
 
-fn spawn(start: &Start, log: &Path) -> Result<Child, String> {
+/// Whether this start is to write the game's own program (not signed: antivirus programs may ask about it): there is none, or Native was brought up
+/// to date since and has not been started yet.
+fn writes_program(home: &Home) -> bool {
+    let at = |p: PathBuf| p.metadata().and_then(|m| m.modified()).ok();
+    let (engine, made) = (at(starter(home)), at(program(home)));
+    let started = || std::fs::read_dir(home.logs()).into_iter().flatten().flatten().any(|e| e.file_name().to_string_lossy().ends_with("native.log") && at(e.path()) > engine);
+    made.is_none() || made < engine && !started()
+}
+
+pub(crate) fn spawn(start: &Start, log: &Path) -> Result<Child, String> {
     use std::os::windows::process::CommandExt;
     let file = |p: PathBuf| std::fs::File::create(p).map_err(|e| format!("log: {e}"));
     let mut c = Command::new(&start.exe);
     for (k, _) in std::env::vars_os() {
-        let name = k.to_string_lossy().to_ascii_uppercase();
-        if ["SUSPECT_NATIVE_", "HUSTLER_", "POLKA_"].iter().any(|p| name.starts_with(p)) {
+        if engine::not_inherited(&k.to_string_lossy()) {
             c.env_remove(&k);
         }
     }
@@ -632,7 +649,7 @@ pub fn saves(home: &Home) -> crate::saves::Places {
     crate::saves::Places { saves: native_home(home).join("data").join(engine::TITLE).join("saves"), library: home.root.join("launcher").join("saves-native") }
 }
 
-fn end_tree(id: u32) {
+pub(crate) fn end_tree(id: u32) {
     use std::os::windows::process::CommandExt;
     let _ = Command::new("taskkill").args(["/PID", &id.to_string(), "/T", "/F"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW).status();
 }
@@ -658,7 +675,8 @@ pub fn play(home: &Home, start: &Start, discord: Option<&str>, say: &dyn Fn(Prog
     let log = home.logs().join(engine::log_name("native.log"));
     let launch = serde_json::json!({ "Engine": NATIVE, "Version": start.tag, "Console": start.console, "Picture": start.picture, "Settings": start.settings });
     home::write_atomic(&engine::with_end(&log, ".launch.json"), launch.to_string().as_bytes())?;
-    say(Progress { state: "preparing", stage: "native_files", engine: NATIVE, ..Progress::default() });
+    let message = if writes_program(home) { "native_new" } else { "" };
+    say(Progress { state: "preparing", stage: "native_files", message: message.into(), engine: NATIVE, ..Progress::default() });
     let mut child = spawn(start, &log)?;
     let out = engine::with_end(&log, ".stdout.log");
     let (mut read, mut held, mut game_log, mut began, mut last) = (0u64, None::<Held>, None::<PathBuf>, None::<Instant>, None::<Progress>);
@@ -675,7 +693,7 @@ pub fn play(home: &Home, start: &Start, discord: Option<&str>, say: &dyn Fn(Prog
             step = if line.trim() == "steps done" { None } else { step_of(&line).or(step) };
         }
         // At every look while a step works, new line or not: one that stands still loses its pace.
-        let now = step.as_ref().filter(|_| held.is_none()).map(|(said, cost)| pace.of(since.elapsed(), said, *cost));
+        let now = step.as_ref().filter(|_| held.is_none()).map(|(said, cost)| Progress { message: message.into(), ..pace.of(since.elapsed(), said, *cost) });
         if let Some(now) = now.filter(|now| last.as_ref() != Some(now)) {
             last = Some(now.clone());
             say(now);
@@ -738,17 +756,7 @@ pub fn play(home: &Home, start: &Start, discord: Option<&str>, say: &dyn Fn(Prog
     let _ = crate::saves::keep_played(&saves, home::now(), crate::storage::local_offset_s(), &in_use);
     // (By what Native itself said: the game's log goes into the same file below.)
     let early = (!status.success() && played < Duration::from_secs(20)).then(|| why(&log));
-    // The game's own log, beside ours: the reports and the session read it there.
-    // (A game that started itself again wrote `<name>-again<N>.log` beside it.)
-    let logs = game_log.into_iter().flat_map(|at| {
-        // (`<its log's name>-again<N>.log`: `native/.../system/ending.rs`, `next_log`.)
-        let stem = at.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        let again = (2..=9).map(|n| at.with_file_name(format!("{stem}-again{n}.log"))).take_while(|f| f.is_file()).collect::<Vec<_>>();
-        std::iter::once(at).chain(again)
-    });
-    for text in logs.filter_map(|at| std::fs::read(at).ok()) {
-        let _ = std::fs::OpenOptions::new().append(true).open(&log).and_then(|mut f| std::io::Write::write_all(&mut f, &text));
-    }
+    take_log(&log, game_log);
     // One that ended at once has its log too: the Mods page says from it which mod loaded and which did not.
     if let Some(why) = early {
         return Err(format!("native:ended_early:{why}"));
@@ -756,6 +764,90 @@ pub fn play(home: &Home, start: &Start, discord: Option<&str>, say: &dyn Fn(Prog
     let note = serde_json::json!({ "ExitCode": code as i32, "ExitCodeHex": format!("0x{code:08X}"), "Ended": home::now() });
     let _ = home::write_atomic(&engine::with_end(&log, ".exit.json"), note.to_string().as_bytes());
     Ok((Ended { log, code, frames: None, dred: false }, played))
+}
+
+/// The game's own log, beside ours: the reports and the session read it there.
+/// (A game that started itself again wrote `<name>-again<N>.log` beside it.)
+fn take_log(log: &Path, game_log: Option<PathBuf>) {
+    let logs = game_log.into_iter().flat_map(|at| {
+        // (`<its log's name>-again<N>.log`: `native/.../system/ending.rs`, `next_log`.)
+        let stem = at.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let again = (2..=9).map(|n| at.with_file_name(format!("{stem}-again{n}.log"))).take_while(|f| f.is_file()).collect::<Vec<_>>();
+        std::iter::once(at).chain(again)
+    });
+    for text in logs.filter_map(|at| std::fs::read(at).ok()) {
+        let _ = std::fs::OpenOptions::new().append(true).open(log).and_then(|mut f| std::io::Write::write_all(&mut f, &text));
+    }
+}
+
+/// Stays with a benchmark's start (`virage_run.rs`) until its game is closed: the game's exit code, `None` when Cancel
+/// ended it. Unlike in [`play`], Cancel ends the game too; of the player's nothing is looked at or kept.
+pub(crate) fn follow(home: &Home, mut child: Child, log: &Path, say: &dyn Fn(Progress)) -> Result<Option<u32>, String> {
+    let out = engine::with_end(log, ".stdout.log");
+    let (mut read, mut game_log, mut held, mut status) = (0u64, None::<PathBuf>, None::<Held>, None);
+    let (since, mut pace) = (Instant::now(), Pace::new());
+    let code = loop {
+        std::thread::sleep(Duration::from_millis(300));
+        for line in engine::new_lines(&out, &mut read) {
+            game_log = game_log.or_else(|| game_log_of(&line));
+            if let Some((said, cost)) = step_of(&line).filter(|_| held.is_none()) {
+                say(pace.of(since.elapsed(), &said, cost));
+            }
+        }
+        if status.is_none() {
+            status = child.try_wait().map_err(|e| e.to_string())?;
+        }
+        if held.is_none() {
+            held = game(home, Some(child.id()));
+            if held.is_some() {
+                say(Progress { state: "running", engine: NATIVE, ..Progress::default() });
+            }
+        }
+        if engine::cancelled() {
+            // The program we started may have ended long before its game: each goes by its own number.
+            if status.is_none() {
+                end_tree(child.id());
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            // (The game may have come up between the last look and this.)
+            let held = held.or_else(|| game(home, None));
+            if let Some(game) = &held {
+                end_tree(game.id());
+                let _ = game.ended(10_000);
+            }
+            // As at the end below: what was left compiling behind would go on filling this run's cache.
+            stop_later(home);
+            take_log(log, game_log);
+            return if held.is_some() { Ok(None) } else { Err("cancelled".into()) };
+        }
+        match &held {
+            Some(game) => {
+                if let Some(code) = game.ended(0) {
+                    break Some(code);
+                }
+            }
+            // It never came, or came and went between two looks.
+            None if status.is_some() => break None,
+            None => {}
+        }
+    };
+    // The program we started ends some seconds after the game began. What it leaves for after the game would go on behind
+    // it, with this run's folders.
+    let until = Instant::now() + Duration::from_secs(20);
+    while child.try_wait().is_ok_and(|ended| ended.is_none()) {
+        if Instant::now() > until {
+            end_tree(child.id());
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    stop_later(home);
+    // (Somebody's F1 can start the game again: the run is over, and nobody would follow that one.)
+    if let Some(next) = game(home, None) {
+        end_tree(next.id());
+    }
+    take_log(log, game_log);
+    code.map(Some).ok_or_else(|| format!("native:start_failed:{}", why(log)))
 }
 
 /// For this run alone: none of the folders of mods is read.
@@ -943,6 +1035,31 @@ mod tests {
         }
     }
 
+    /// A window opened before a release is out keeps the list of the one before it: 3.1.0 was told to update to 3.0.1.
+    #[test]
+    fn a_list_that_is_behind_takes_nobody_back() {
+        let of = |v: &str| Release { version: v.into(), tag: format!("v{v}"), sha256: v.into(), ..Release::default() };
+        let note = |v: &str| Note { version: format!("v{v}"), exe_sha256: v.into(), old: too_old(v), ..Note::default() };
+        for (listed, own, have, gets) in [
+            ("3.0.1", "3.1.0", "3.1.0", ""),
+            ("3.0.1", "3.1.0", "3.0.1", "3.1.0"),
+            ("3.0.1", "3.1.0", "", "3.1.0"),
+            ("3.1.0", "3.1.0", "3.1.0", ""),
+            ("3.2.0", "3.1.0", "3.1.0", "3.2.0"),
+            ("3.1.0", "3.1.0", "3.2.0", ""),
+            ("3.0.0", "3.1.0", "3.0.0", "3.1.0"),
+            ("", "3.1.0", "3.0.1", "3.1.0"),
+            ("", "3.1.0", "3.1.0", ""),
+            ("3.0.0", "", "3.0.0", ""),
+        ] {
+            let some = |v: &str| (!v.is_empty()).then(|| of(v));
+            let have = (!have.is_empty()).then(|| note(have));
+            assert_eq!(offer(some(listed), some(own), have.as_ref()), some(gets), "{listed} {own} {have:?}");
+        }
+        // Another build of the same number is one to fetch, as before.
+        assert_eq!(offer(Some(of("3.1.0")), None, Some(&Note { exe_sha256: "local".into(), ..note("3.1.0") })), Some(of("3.1.0")));
+    }
+
     /// The process we start ends ten seconds into the game, the game may start itself again, and the same program
     /// compiles pipelines before and behind it: only the game is a session.
     #[test]
@@ -978,6 +1095,38 @@ mod tests {
         // Another install on this PC is not ours.
         assert_eq!(among(&[run(name, 30, 1)], None), None);
         assert_eq!(among(&[run("explorer.exe", 20, 1)], None), None);
+    }
+
+    /// The program that is started ends with 0 at once: what counts is the game it left, by its own code and its own number.
+    #[test]
+    fn a_followed_run_ends_with_the_games_own_code_or_by_cancel() {
+        use std::os::windows::process::CommandExt;
+        let _one = engine::CANCEL_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let s = crate::home::scratch::Scratch::new("native-follow");
+        let home = &s.0;
+        std::fs::create_dir_all(dir(home).join(NATIVE)).unwrap();
+        // Windows' own command line, under the names of both programs.
+        let cmd = Path::new(&std::env::var_os("SystemRoot").unwrap()).join("System32").join("cmd.exe");
+        [starter(home), program(home)].iter().for_each(|to| drop(std::fs::copy(&cmd, to).unwrap()));
+        let log = home.root.join("run.log");
+        let start = |line: String| Command::new(starter(home)).raw_arg("/d /c").raw_arg(line).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW).spawn().unwrap();
+        let plays = |seconds: u32, code: i32| format!(r#"start "" /b "{}" /d /c "ping -n {} 127.0.0.1 >nul & exit {code}""#, program(home).display(), seconds + 1);
+        let _ = engine::cancelled();
+        for code in [0u32, 21, 22, 0xC000_0005] {
+            let said = std::cell::RefCell::new(Vec::new());
+            assert_eq!(follow(home, start(plays(2, code as i32)), &log, &|p| said.borrow_mut().push(p.state)), Ok(Some(code)));
+            assert_eq!(*said.borrow(), ["running"]);
+        }
+        let never = follow(home, start("exit 3".into()), &log, &|_| {}).unwrap_err();
+        assert!(never.starts_with("native:start_failed:"), "{never}");
+        for (line, came) in [("ping -n 60 127.0.0.1 >nul".to_string(), Err("cancelled".to_string())), (plays(60, 0), Ok(None))] {
+            let starts = start(line);
+            // (Until its game is there, where it has one.)
+            std::thread::sleep(Duration::from_millis(1500));
+            engine::cancel();
+            assert_eq!(follow(home, starts, &log, &|_| {}), came);
+            assert!(!engine::processes().iter().any(|p| has_file(p.id, &starter(home)) || has_file(p.id, &program(home))), "one of ours is still there");
+        }
     }
 
     #[test]
@@ -1071,6 +1220,23 @@ mod tests {
         cfg.picture.clear();
         assert_eq!(plan(home, &cfg, &pc).unwrap().args.len(), 2, "the console of the game's own menu");
         assert!(first_start(home) && !compiling(home));
+        // The word about antivirus programs: until the game's program is there, and once after Native was brought up to date.
+        let put = |at: PathBuf, s: u64| {
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+            std::fs::File::create(at).unwrap().set_modified(std::time::UNIX_EPOCH + Duration::from_secs(s)).unwrap();
+        };
+        let made = home.root.join("native").join("native").join("suspect-native.exe");
+        assert!(writes_program(home));
+        put(starter(home), 100);
+        put(made.clone(), 200);
+        assert!(!writes_program(home));
+        put(starter(home), 300);
+        put(home.logs().join("1-native.log"), 250);
+        assert!(writes_program(home), "brought up to date since");
+        put(home.logs().join("2-native.log"), 400);
+        assert!(!writes_program(home), "started since: what it makes is the same");
+        std::fs::remove_file(&made).unwrap();
+        assert!(writes_program(home), "taken away, by an antivirus program for one");
         // Discord: on, as Classic has it, or as said here.
         assert!(discord_on(home, &cfg));
         let file = crate::settings::path(home);

@@ -303,6 +303,13 @@ pub fn host_profile() -> &'static [u8; 32] {
             hash.update(value.as_bytes());
             hash.update(&[0]);
         }
+        // (Nothing where all of them are off: translations of before stay good.)
+        let switched = suspect_shader::emit::switched_on();
+        if switched != 0 {
+            hash.update(b"switched=");
+            hash.update(&[switched]);
+            hash.update(&suspect_shader::SWITCHED_DIGEST);
+        }
         if let Some(value) = std::env::var_os("SUSPECT_CS_PROMO_CAP") {
             hash.update(b"SUSPECT_CS_PROMO_CAP=");
             hash.update(value.as_encoded_bytes());

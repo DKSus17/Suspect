@@ -9715,6 +9715,7 @@ impl State {
         self.trace("mesh", x, 0);
         let flicker = crate::flicker::Draw::begin();
         let ran = if self.prepare_for(list, false, true) {
+            crate::radeonwait::before(list, crate::pipeline::host_pipeline(self.pipeline as This));
             #[cfg(feature = "diagnostics")]
             list.note_op(|| self.op_text(format!("mesh {x}"), false));
             #[cfg(not(feature = "diagnostics"))]
@@ -14352,6 +14353,9 @@ impl State {
         let gather = far_gather_barriers(p, kind == DISPATCH);
         if gather.before {
             crate::barriers::sync_wait(list);
+        }
+        if kind != DISPATCH {
+            crate::radeonwait::before(list, Some(p));
         }
         #[cfg(feature = "diagnostics")]
         list.note_op(|| {

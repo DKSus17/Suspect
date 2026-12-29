@@ -7,8 +7,8 @@ No game files are included here.
 
 v3.0.1 · Your add-ons in Suspect Native, and your saved games in either engine
 
-- Ultimate Edition and Vice City Pack now reach the game with SUSPECT NATIVE. In 3.0.0 the launcher only told SUSPECT
-  CLASSIC of them. One whose own package is in your game folder is on by itself.
+- SUSPECT NATIVE now recognizes your installed add-ons. In 3.0.0 only SUSPECT
+  CLASSIC recognized them. Each add-on is enabled when its package is in your game folder.
 - Settings > Additional content has a switch for each one with SUSPECT NATIVE in use. Turn one on only if you own it:
   nothing here can check a licence.
 - Library > Saved games brings your saved games from Classic to Native and from Native to Classic. The ones it replaces
@@ -447,7 +447,7 @@ LICENCE AND CREDITS
 -------------------
 Suspect is free software under the GPL-3.0 or later. It is built on other free projects, which are named in
 NOTICE.md (Suspect Classic) and in LAUNCHER-NOTICE.md (the launcher and Suspect Native). The full credits and the licences
-of third parties are in the licences ZIP. The source code is in its own ZIP. It is not related to Rockstar Games, Take-Two,
+of third parties are in the licences ZIP. The source code is in its own ZIP. This project is independent of the game’s developers and publishers,
 Microsoft, NVIDIA, AMD or Intel.
 
 Suspect Native 3.0.1 is a modified version of Darner Native v2026.12.25.01, by TrustNo1 and its contributors, under the

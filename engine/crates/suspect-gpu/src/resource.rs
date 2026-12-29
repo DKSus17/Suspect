@@ -456,11 +456,29 @@ impl Twin {
     }
 }
 
-impl Drop for Twin {
-    fn drop(&mut self) {
-        TWINS[0].fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+impl Twin {
+    /// The colour twin was handed out for shaders to write.
+    fn ask_colour(&self) {
+        use std::sync::atomic::Ordering::Relaxed;
+        if !self.asked[0].load(Relaxed) && !self.asked[0].swap(true, Relaxed) {
+            TWIN_BYTES[1].fetch_add(self.colour.bytes, Relaxed);
+        }
     }
 }
+
+impl Drop for Twin {
+    fn drop(&mut self) {
+        use std::sync::atomic::Ordering::Relaxed;
+        TWINS[0].fetch_sub(1, Relaxed);
+        TWIN_BYTES[0].fetch_sub(self.colour.bytes, Relaxed);
+        if self.asked[0].load(Relaxed) {
+            TWIN_BYTES[1].fetch_sub(self.colour.bytes, Relaxed);
+        }
+    }
+}
+
+/// Bytes of the colour twins alive, and of those among them that were ever handed out for shaders to write.
+pub(crate) static TWIN_BYTES: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
 
 /// Colour twins alive, depth textures with unordered access left without
 /// one, and the copies recorded into depth textures and into twins since
@@ -483,7 +501,7 @@ pub(crate) fn twin_resource<'a>(
     }
     let (_, twin) = hosted_fixed_ref(this, true)?;
     if let Some(t) = twin {
-        t.asked[0].store(true, std::sync::atomic::Ordering::Relaxed);
+        t.ask_colour();
     }
     // SAFETY: as in `host_resource`: the twin lives as long as the host
     // copy, which a depth texture keeps until the title releases it.
@@ -506,7 +524,7 @@ pub(crate) fn twin_resource_if<'a, R>(
     // copy, which a depth texture keeps until the title releases it.
     let tex = unsafe { &*std::ptr::from_ref(&twin.colour.texture) };
     let r = f(tex)?;
-    twin.asked[0].store(true, std::sync::atomic::Ordering::Relaxed);
+    twin.ask_colour();
     Some((tex, r))
 }
 
@@ -643,8 +661,10 @@ fn twin_texture(
         None
     };
     TWINS[0].fetch_add(1, Relaxed);
+    let colour = std::sync::Arc::new(HostTexture::own(texture, UNORDERED_ACCESS));
+    TWIN_BYTES[0].fetch_add(colour.bytes, Relaxed);
     Some(std::sync::Arc::new(Twin {
-        colour: std::sync::Arc::new(HostTexture::own(texture, UNORDERED_ACCESS)),
+        colour,
         through,
         through_rows,
         plane: std::sync::OnceLock::new(),

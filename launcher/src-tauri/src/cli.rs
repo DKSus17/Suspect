@@ -5,6 +5,8 @@
 //! - `--gpu`: this PC's facts and the memory class.
 //! - `--play [--safe] [--no-mods] [--set SUSPECT_X=1]... [--label text] [--real-frames]`: one run; waits for it.
 //!   Without a console (a desktop shortcut, Steam's launch options) see [`quick`].
+//! - `--boost <look|off|smart|custom|free> [--app <key or name>]... [--reopen]`: Suspect Boost: what it sees, its mode with
+//!   the programs named and no others (without any: the ones it had), or closing the allowed ones now.
 //! - `--prepare`: the preparation alone.
 //! - `--plan [--safe] [--no-mods] [--set SUSPECT_X=1]...`: the program, arguments and variables of the next start, without
 //!   starting anything.
@@ -36,12 +38,14 @@ struct Asked {
     out: Option<PathBuf>,
     set: Vec<(String, String)>,
     options: Vec<(String, String)>,
+    apps: Vec<String>,
+    reopen: bool,
 }
 
 /// `None`: no command, the window opens.
 fn parse(args: &[String]) -> Option<Result<Asked, String>> {
     let first = args.first()?;
-    let takes = ["--bench", "--bench-new", "--analyze", "--add-engine", "--add-nvidia", "--add-native", "--engine"].contains(&first.as_str());
+    let takes = ["--bench", "--bench-new", "--analyze", "--add-engine", "--add-nvidia", "--add-native", "--engine", "--boost"].contains(&first.as_str());
     if !takes && !["--gpu", "--play", "--prepare", "--plan", "--settings", "--report", "--get-engine", "--version"].contains(&first.as_str()) {
         return None;
     }
@@ -58,6 +62,8 @@ fn parse(args: &[String]) -> Option<Result<Asked, String>> {
                 "--no-mods" => a.clean = true,
                 "--dump" => a.dump = true,
                 "--real-frames" => a.real_frames = true,
+                "--reopen" => a.reopen = true,
+                "--app" => a.apps.push(value()?),
                 "--label" => a.label = value()?,
                 "--rounds" => a.rounds = value()?.parse().map_err(|_| "--rounds needs a number")?,
                 "--frames" => a.frames = Some(value()?.into()),
@@ -108,8 +114,10 @@ fn act(a: &Asked) -> Result<Value, String> {
         }
         "play" => {
             let extra = Extra { safe: a.safe, clean: a.clean, real_frames: a.real_frames, label: a.label.clone(), set: a.set.iter().cloned().collect(), ..Extra::default() };
-            value(crate::run_once(&home, &cfg, &extra, &say)?)
+            let tell = |out: &crate::boost::Outcome| eprintln!("boost {}", serde_json::to_string(out).unwrap_or_default());
+            value(crate::run_boosted(&home, &cfg, &extra, &say, &tell)?)
         }
+        "boost" => boost(&home, &cfg, a),
         "prepare" => {
             let extra = Extra { set: a.set.iter().cloned().collect(), ..Extra::default() };
             let start = crate::planned(&home, &cfg, &crate::pc(true), &extra)?;
@@ -190,6 +198,30 @@ fn act(a: &Asked) -> Result<Value, String> {
     }
 }
 
+fn boost(home: &Home, cfg: &crate::home::Config, a: &Asked) -> Result<Value, String> {
+    use crate::boost;
+    let pc = crate::pc(false);
+    if a.value == "free" {
+        return serde_json::to_value(boost::free_now(home, cfg, &pc)?).map_err(|e| e.to_string());
+    }
+    let seen = boost::look(home, cfg, &pc);
+    if a.value == "look" {
+        return serde_json::to_value(seen).map_err(|e| e.to_string());
+    }
+    let mut set = seen.set;
+    set.mode = a.value.clone();
+    if !a.apps.is_empty() {
+        set.reopen = a.reopen;
+        set.apps.clear();
+        for want in &a.apps {
+            let app = seen.list.iter().find(|app| app.key == want.to_lowercase() || app.name.eq_ignore_ascii_case(want)).ok_or_else(|| format!("not open: {want}"))?;
+            set.apps.insert(app.key.clone(), app.name.clone());
+        }
+    }
+    boost::save(home, &set)?;
+    serde_json::to_value(set).map_err(|e| e.to_string())
+}
+
 fn value_of(i: engine::Installed) -> Result<Value, String> {
     serde_json::to_value(i).map_err(|e| e.to_string())
 }
@@ -211,7 +243,7 @@ fn quick(asked: Result<Asked, String>) -> Option<Result<Value, String>> {
         if crate::needs_preparation(&home, &cfg, &extra)? {
             return Err("prepare_first".into());
         }
-        crate::run_once(&home, &cfg, &extra, &say)
+        crate::run_boosted(&home, &cfg, &extra, &say, &|_| ())
     });
     match result {
         Ok(s) => Some(serde_json::to_value(s).map_err(|e| e.to_string())),
@@ -265,7 +297,7 @@ mod tests {
         for yes in ["", "something", "--play", "--play --safe", "--play --nope"] {
             assert!(normal(yes), "{yes}");
         }
-        for no in ["--gpu", "--plan", "--prepare", "--settings", "--report", "--version", "--get-engine", "--bench 12", "--bench", "--engine v2.4.0", "--add-engine x.zip", "--grant-large-pages S-1-5-21", "--fix-pagefile", "--fix-pagefile more"] {
+        for no in ["--gpu", "--plan", "--prepare", "--settings", "--report", "--version", "--get-engine", "--bench 12", "--bench", "--engine v2.4.0", "--boost look", "--boost smart --app X", "--add-engine x.zip", "--grant-large-pages S-1-5-21", "--fix-pagefile", "--fix-pagefile more"] {
             assert!(!normal(no), "{no}");
         }
     }
@@ -283,6 +315,8 @@ mod tests {
         let s = of("--settings --option graphics.upscaler=fsr --option suspect.fps_mode=").unwrap().unwrap();
         assert_eq!(s.options, [("graphics.upscaler".to_string(), "fsr".to_string()), ("suspect.fps_mode".to_string(), String::new())]);
         assert!(of("--settings --option upscaler=fsr").unwrap().is_err() && of("--plan --safe").unwrap().unwrap().safe && of("--plan --no-mods").unwrap().unwrap().clean);
+        let b = of("--boost smart --app Notes --app chrome --reopen").unwrap().unwrap();
+        assert_eq!((b.value.as_str(), b.reopen, b.apps.len()), ("smart", true, 2));
         assert_eq!(of("--add-nvidia D:/sdk").unwrap().unwrap().command, "add-nvidia");
     }
 }

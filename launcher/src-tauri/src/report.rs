@@ -7,6 +7,8 @@
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
+/// How a run's own log ends, by engine: Classic's and Native's.
+pub const RUN_LOGS: [&str; 2] = ["-runtime.log", "-native.log"];
 /// Runs taken (the newest), and how much of each text file's end.
 const RUNS: usize = 3;
 /// Shader preparations taken (the newest): how long it took and what it reused tell why a
@@ -114,10 +116,27 @@ pub fn end_of(path: &Path) -> Option<String> {
     Some(if len > MOST_BYTES { text.split_once('\n').map_or(String::new(), |(_, rest)| rest.to_string()) } else { text })
 }
 
-/// The newest runs' logs of `logs` with their companions, newest first, then the newest
-/// preparation's.
+/// A log without what online play writes there: what other players wrote, their names, their addresses and the room's code are not this player's to
+/// send. A message may hold line breaks, so all up to the next line with a time goes with it, and so does what a cut log begins with.
+pub fn without_online(text: &str) -> String {
+    let timed = |l: &str| l.as_bytes().get(10) == Some(&b'T') && l.as_bytes()[..4].iter().all(u8::is_ascii_digit);
+    let has_times = text.lines().any(timed);
+    let mut hidden = has_times;
+    text.split_inclusive('\n')
+        .filter(|l| {
+            if timed(l) || !has_times {
+                let l = l.to_ascii_lowercase();
+                hidden = l.contains("[coop]") || l.contains("suspect_coop");
+            }
+            !hidden
+        })
+        .collect()
+}
+
+/// The newest runs' logs of each engine in `logs` with their companions, newest first, then the
+/// newest preparation's.
 fn runs(logs: &Path) -> Vec<(String, PathBuf)> {
-    let mut out = newest(logs, "-runtime.log", RUNS);
+    let mut out: Vec<_> = RUN_LOGS.iter().flat_map(|end| newest(logs, end, RUNS)).collect();
     out.extend(newest(logs, "-prepare.log", PREPARATIONS));
     out
 }
@@ -189,7 +208,7 @@ pub fn write_with_dump(folder: &Path, parts: &Parts, secrets: &[String], now: u6
     ];
     for (name, path) in runs(&parts.logs_dir).into_iter().chain(parts.files.iter().cloned()) {
         if let Some(text) = end_of(&path) {
-            let text = if name.ends_with(".toml") { crate::redact::plain_toml(&text) } else { text };
+            let text = if name.ends_with(".toml") { crate::redact::plain_toml(&text) } else { without_online(&text) };
             texts.push((name, text));
         }
     }
@@ -291,6 +310,25 @@ mod tests {
         assert!(text.contains("ExitCode"));
     }
 
+    #[test]
+    fn what_others_wrote_online_stays_out() {
+        let text = "the rest of a message\n2026-12-29T01:00:00Z  INFO suspect_pc::start: begun\n2026-12-29T01:00:01Z  INFO suspect_coop::coop: [COOP] Chat RX ana: hello\nmy address is 10.0.0.7\n2026-12-29T01:00:02Z ERROR suspect_pc: device removed\n  at frame 7\n";
+        assert_eq!(without_online(text), "2026-12-29T01:00:00Z  INFO suspect_pc::start: begun\n2026-12-29T01:00:02Z ERROR suspect_pc: device removed\n  at frame 7\n");
+        // (A log without times loses those lines alone.)
+        assert_eq!(without_online("a\n[coop] room 1234\nb"), "a\nb");
+    }
+
+    /// Three games of one engine do not take the other's crash out of the report.
+    #[test]
+    fn each_engine_has_its_own_runs() {
+        let dir = scratch("runs");
+        std::fs::write(dir.join("0-runtime.log"), "").unwrap();
+        (1..=RUNS).for_each(|i| std::fs::write(dir.join(format!("{i}-native.log")), "").unwrap());
+        let names: Vec<String> = runs(&dir).into_iter().map(|(n, _)| n).collect();
+        assert!(names.contains(&"logs/0-runtime.log".to_string()) && names.contains(&format!("logs/{RUNS}-native.log")), "{names:?}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("victory-suspect-report-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -320,6 +358,10 @@ mod tests {
         std::fs::write(logs.join("20261213-runtime.log"), log).unwrap();
         std::fs::write(logs.join("20261213-runtime.log.exit.json"), "{\"ExitCode\": -1073741819}").unwrap();
         std::fs::write(logs.join("20261213-prepare.log"), "prepare: timing 12 min\n").unwrap();
+        // (Older by its time: the order in the ZIP is by that.)
+        let native = std::fs::File::create(logs.join("20261212-native.log")).unwrap();
+        std::io::Write::write_all(&mut &native, b"device removed (0x887A0006)\n").unwrap();
+        native.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(60)).unwrap();
         // Not a run's own file: never taken.
         std::fs::write(logs.join("crash.dmp"), "memory").unwrap();
         std::fs::write(logs.join("SARC0001~abc"), "a save").unwrap();
@@ -336,13 +378,13 @@ mod tests {
         let names: Vec<&str> = entries.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(
             names,
-            ["report.md", "pc.json", "launcher-config.json", "logs/20261213-runtime.log", "logs/20261213-runtime.log.exit.json", "logs/20261213-prepare.log", "crash.txt"]
+            ["report.md", "pc.json", "launcher-config.json", "logs/20261213-runtime.log", "logs/20261213-runtime.log.exit.json", "logs/20261212-native.log", "logs/20261213-prepare.log", "crash.txt"]
         );
         let all: String = entries.iter().map(|(_, t)| t.as_str()).collect();
         for leak in ["pepe", "PEPE-PC", "example.org", "abc123"] {
             assert!(!all.contains(leak), "{leak}: {all}");
         }
-        assert!(all.contains("panicked at host.rs") && all.contains("-1073741819"), "{all}");
+        assert!(all.contains("panicked at host.rs") && all.contains("-1073741819") && all.contains("0x887A0006"), "{all}");
         let again = write(&dir.join("out"), &parts, &[], 7).unwrap();
         assert_ne!(zip, again, "an earlier report is never written over");
         let _ = std::fs::remove_dir_all(dir);

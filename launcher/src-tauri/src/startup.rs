@@ -62,6 +62,83 @@ fn look(main: &tauri::WebviewWindow, focused: Option<bool>) {
         let _ = if visible { page.show() } else { page.hide() };
     }
     let _ = main.emit("window", Seen { visible, focused });
+    if RESTING.load(Ordering::Acquire) {
+        if visible { settle(main) } else { sleep(main) }
+    }
+}
+
+/// A game that Suspect Boost made room for is being played.
+static RESTING: AtomicBool = AtomicBool::new(false);
+
+/// The page gives back what it can while the game runs: it lets go of its scene (the event "boost-rest", `stage.js`),
+/// keeps less memory and, out of sight, is suspended.
+pub(super) fn rest(app: &AppHandle) {
+    if let Some(main) = app.get_webview_window(MAIN) {
+        if !RESTING.swap(true, Ordering::AcqRel) {
+            let _ = app.emit("boost-rest", true);
+            sleep(&main);
+        }
+    }
+}
+
+/// The game is over, however it ended. The page hears again before it is told so, and a window that was minimized for
+/// the game comes back.
+pub(super) fn wake(app: &AppHandle) {
+    let (true, Some(main)) = (RESTING.swap(false, Ordering::AcqRel), app.get_webview_window(MAIN)) else {
+        return;
+    };
+    settle(&main);
+    let _ = app.emit("boost-rest", false);
+    if main.is_minimized().unwrap_or(false) && crate::home::Home::find().is_ok_and(|home| crate::home::Config::load(&home).close_to_game) {
+        let _ = main.unminimize();
+    }
+}
+
+/// In a moment, and twice more: a page that still lets a song fade out or takes its scene down is not suspended.
+fn sleep(main: &tauri::WebviewWindow) {
+    let main = main.clone();
+    std::thread::spawn(move || {
+        for wait in [3, 7, 10] {
+            std::thread::sleep(Duration::from_secs(wait));
+            if !RESTING.load(Ordering::Acquire) {
+                return;
+            }
+            settle(&main);
+        }
+    });
+}
+
+/// Out of sight the page is suspended; in sight it only keeps less memory. One or the other, as Microsoft asks: a
+/// suspended page has the low level by itself, and one that Windows shows again is resumed by itself.
+fn settle(main: &tauri::WebviewWindow) {
+    #[cfg(windows)]
+    {
+        use webview2_com::{Microsoft::Web::WebView2::Win32::*, TrySuspendCompletedHandler};
+        use windows::core::{Interface, BOOL};
+        // SAFETY: the page's own interfaces, on the thread they belong to. One that a WebView2 lacks is left alone.
+        let _ = main.with_webview(move |page| unsafe {
+            // (Read here and not before: the window may have changed on the way to its thread.)
+            let (resting, visible) = (RESTING.load(Ordering::Acquire), SEEN.load(Ordering::Acquire) & 1 != 0);
+            let Ok(core) = page.controller().CoreWebView2() else { return };
+            if let Ok(sleeper) = core.cast::<ICoreWebView2_3>() {
+                let mut asleep = BOOL(0);
+                let asleep = sleeper.IsSuspended(&mut asleep).is_ok() && asleep.as_bool();
+                if resting && !visible {
+                    if !asleep {
+                        let _ = sleeper.TrySuspend(&TrySuspendCompletedHandler::create(Box::new(|_, _| Ok(()))));
+                    }
+                    return;
+                }
+                if asleep {
+                    let _ = sleeper.Resume();
+                }
+            }
+            if let Ok(core) = core.cast::<ICoreWebView2_19>() {
+                let level = if resting { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW } else { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL };
+                let _ = core.SetMemoryUsageTargetLevel(level);
+            }
+        });
+    }
 }
 
 /// Gives a window the program's icon as it is drawn for the two sizes Windows shows it in at this scale (its title
@@ -156,6 +233,9 @@ fn reveal(app: &AppHandle, dismiss_logo: bool) -> bool {
 
 pub(super) fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let app = app.handle();
+    if let Ok(home) = crate::home::Home::find() {
+        crate::boost::recover(&home);
+    }
     let config = app.config().app.windows.iter().find(|w| w.label == MAIN)
         .ok_or("missing launcher window configuration")?;
     // The main window uses its original config, but starts hidden. Creating

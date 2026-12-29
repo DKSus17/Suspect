@@ -255,7 +255,8 @@ pub(super) fn standing(id: SettingId) -> String {
     use SettingId as S;
     match id {
         S::Upscaler | S::UpscaleQuality | S::RayReconstruction | S::RrRaw => suspect_gpu::dlss::status(),
-        S::FrameGen | S::StreamlineFg | S::MfgUnlocker => suspect_gpu::dlssfg::status(),
+        S::MfgUnlocker => suspect_gpu::mfg::left_out().map_or_else(suspect_gpu::dlssfg::status, str::to_owned),
+        S::FrameGen | S::StreamlineFg => suspect_gpu::dlssfg::status(),
         S::Reflex => suspect_gpu::reflex::status(),
         S::FrameWarp => suspect_gpu::framewarp::status().unwrap_or_default(),
         S::Sharpening | S::SharpenMode => suspect_gpu::sharpen::status(),
