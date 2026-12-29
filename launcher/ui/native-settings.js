@@ -25,7 +25,7 @@ function nativeWord(key, word) {
   if (key === 'taa') return [w.off, w.low, w.high][word] || word;
   if (key === 'card_budget' || key === 'stream_budget') return `${word} MB`;
   if (key.startsWith('hdr_') && /^\d+$/.test(word)) return `${word} nits`;
-  return w[word] || { dlss: 'NVIDIA DLSS', fsr: 'AMD FSR', rcas: 'AMD RCAS', cas: 'AMD CAS', nis: 'NVIDIA NIS', j: 'J', k: 'K', l: 'L', m: 'M', d: 'D', e: 'E' }[word] || word;
+  return w[word] || { dlss: 'NVIDIA DLSS', fsr: 'AMD FSR', rcas: 'AMD RCAS', cas: 'AMD CAS', nis: 'NVIDIA NIS', 'ps5-pro': 'PS5 Pro', j: 'J', k: 'K', l: 'L', m: 'M', d: 'D', e: 'E' }[word] || word;
 }
 
 async function nativeDo(command, args) {
@@ -36,7 +36,7 @@ async function nativeDo(command, args) {
 
 function nativeLine(row) {
   const [name, about] = nativeOption(row.id);
-  const control = choice(row.value, row.choices, (word) => nativeWord(row.id, word), (value) => nativeDo('native_options_change', { changes: [{ key: row.id, value }] }), say('opt_games'));
+  const control = choice(row.value, row.choices, (word) => nativeWord(row.id, word), (value) => nativeDo('native_options_change', { changes: [{ key: row.id, value }] }), row.id === 'console_preset' ? nativeWords().text.console : say('opt_games'));
   control.dataset.focus = row.id;
   const line = optionRow(name, about, control, !!row.value);
   line.dataset.option = row.id;
@@ -45,7 +45,7 @@ function nativeLine(row) {
   return line;
 }
 
-/** The PS5 Pro profile as one card: pressed while every option is as it sets it. */
+/** The PS5 Pro profile as one card, the game's own set for that console: pressed while nothing of the game's graphics goes before it. */
 function nativeProfile(view) {
   if (!S.boot.pc.features.ray_tracing) return null;
   const { text } = nativeWords();
@@ -54,7 +54,7 @@ function nativeProfile(view) {
     // The profile may have changed the console, which every later save of this window sends whole.
     if (await attempt('native_options_ps5')) { await reload(); toast(say('applied')); }
     await draw();
-  } }, h('b', null, say('p_ps5-pro')), h('span', null, text.ps5), view.ps5_x && h('span', { class: 'p-size warn-t' }, text.ps5x), view.ps5_short && h('span', { class: 'p-size warn-t' }, say('opt_memory')))));
+  } }, h('b', null, say('p_ps5-pro')), h('span', null, text.ps5), view.ps5_x && h('span', { class: 'p-size warn-t' }, text.ps5x), view.ps5_short && h('span', { class: 'p-size warn-t' }, text.ps5m))));
 }
 
 /** What the player should know about frame generation as the file has it: MVFG and DittoSR are Classic's alone, and

@@ -58,6 +58,12 @@ const drawn = (main) => main.querySelectorAll('[data-option]').map((el) => el.ge
     assert.ok(w.NATIVE_PAGES[page]?.includes(section), `${key} is on no section`);
     for (const [lang, words] of Object.entries(w.window.NATIVE_WORDS)) assert.ok([words.labels[key]].flat()[0]?.length > 1, `${lang}: no name for ${key}`);
   }
+  // The PS5 Pro profile is the game's own set now: no text promises Classic's options, and a small card is told in each language.
+  for (const [lang, { text }] of Object.entries(w.window.NATIVE_WORDS)) {
+    assert.ok(!/CLASSIC|DLSS|FSR/.test(text.ps5), `${lang}: the profile is said to be Classic's`);
+    assert.ok(text.ps5q.includes('.before-ps5'), `${lang}: the copy is not named`);
+    assert.ok(text.ps5m?.includes('8 GB') || text.ps5m?.includes('8 Go') || text.ps5m?.includes('8 ГБ'), `${lang}: nothing for a small card`);
+  }
 }
 
 const later = await open('?later&bad&updates');
@@ -1338,7 +1344,7 @@ const button = (label) => later.main.querySelectorAll('button').find((b) => b.te
   assert.equal(drawn(native.main).length, 0, 'settings: no option of Classic\'s');
   assert.ok(native.main.textContent.includes(native.words.eng_classic_only[0]), 'settings says whose it is');
   // Native's own options: each page shows its rows (the game's own fields behind their switch), and a choice writes that one.
-  for (const [page, ids] of [['graphics', ['texture_detail', 'aniso']], ['display', ['resolution', 'tearing']], ['nvidia', ['upscaler', 'frame_generation', 'frame_generator']], ['performance', ['crowd_density']]]) {
+  for (const [page, ids] of [['graphics', ['console_preset', 'texture_detail', 'aniso']], ['display', ['resolution', 'tearing']], ['nvidia', ['upscaler', 'frame_generation', 'frame_generator']], ['performance', ['crowd_density']]]) {
     assert.ok(native.pageThere(page), page);
     await native.go(page);
     assert.equal(native.S.page, page);
@@ -1363,6 +1369,12 @@ const button = (label) => later.main.querySelectorAll('button').find((b) => b.te
   await asked.querySelectorAll('button').at(-1).fire('click');
   await done;
   assert.equal(sent('native_options_ps5').length, 1);
+  // It is the game's own set, chosen by one row; the options that are not the game's stay the player's.
+  const card = native.main.querySelectorAll('button').find((b) => b.getAttribute('data-focus') === 'native-ps5');
+  assert.equal(card.getAttribute('aria-pressed'), 'true');
+  const values = Object.fromEntries((await native.core.invoke('native_options')).rows.map((r) => [r.id, r.value]));
+  assert.deepEqual([values.console_preset, values.lighting_quality, values.upscaler, values.frame_generation], ['ps5-pro', '', '', '2x']);
+  assert.ok(drawn(native.main).includes('console_preset'), 'its row is on the page');
   assert.equal(sent('settings_view').length + sent('settings_change').length, 0, 'nothing of Classic\'s file');
   // The benchmarks are of both engines: VIrage, without Classic's A/B comparison.
   await native.go('bench');
