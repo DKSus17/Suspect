@@ -2429,7 +2429,19 @@ const classicNote = () => h('section', { class: 'panel state is-empty' }, icon('
   !engineBar('classic') && btn(say('eng_to_classic'), () => pickEngine('classic'), 'quiet', { 'data-focus': 'engine-classic' }));
 const classicRow = () => panel(null, null, optionRow(ENGINES.classic, say('eng_classic_only'), h('div', { class: 'row-flex' }, !engineBar('classic') && btn(say('eng_to_classic'), () => pickEngine('classic'), '', { 'data-focus': 'engine-classic' }))));
 /** The settings with SUSPECT NATIVE: the launcher's own. How the game starts and its options are Classic's. */
-const nativeSettings = async () => [head('settings'), h('div', { class: 'stack prefs' }, launcherPanel(), await quickPanel(), addonsPanel(),
+async function nativeSoundPanel() {
+  const view = await attempt('native_options');
+  if (!view?.sound) return null;
+  const row = view.sound;
+  const control = optionControl(row, row.value, (value) => nativeDo('native_options_change', {
+    changes: [{ key: row.id, value: value === row.default ? '' : value }],
+  }));
+  inner(control).setAttribute('aria-label', optionName(row));
+  return panel(sectionTitle('sound'), say('opt_restart'), h('fieldset', { class: 'o-rows', disabled: view.running },
+    optionRow(optionName(row), optionAbout(row), control, row.set),
+    optionNotes(row).map(([text]) => h('div', { class: 'hint' }, text))));
+}
+const nativeSettings = async () => [head('settings'), h('div', { class: 'stack prefs' }, launcherPanel(), await quickPanel(), await nativeSoundPanel(), addonsPanel(),
   classicRow(), foldersPanel(), aboutPanel())];
 const nvidiaCard = () => `${engineCard()?.maker || engineCard()?.name}`.toLowerCase().includes('nvidia');
 /** The button that has SUSPECT NATIVE fetch one maker's files, and what it says while it does. */

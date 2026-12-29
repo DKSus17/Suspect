@@ -298,6 +298,24 @@ pub(crate) fn unlocker(home: &Home, cfg: &Config, pc: &Pc) -> Option<PathBuf> {
     crate::unlocker::usable(&cfg.mfg_unlocker).ok()
 }
 
+/// Use Classic's validated option and only its two audio overrides. Do not
+/// forward unrelated settings or the launcher's own process environment.
+pub(crate) const SOUND: &str = "suspect.audio_output";
+
+fn sound(home: &Home, env: &mut BTreeMap<String, String>) -> Result<(), String> {
+    use crate::settings;
+    let doc = settings::load(&settings::path(home))?;
+    let name = "SUSPECT_AUDIO_OUTPUT";
+    let chosen = settings::find(SOUND).expect("Classic sound option").read(&doc);
+    let value = settings::override_of(&doc, name).unwrap_or(chosen);
+    env.insert(name.into(), value);
+    let remap = "SUSPECT_AUDIO_51_REMAP";
+    if let Some(value) = settings::override_of(&doc, remap) {
+        env.insert(remap.into(), value);
+    }
+    Ok(())
+}
+
 /// The start of Native with the player's choices. A start without a console cannot be asked whether NVIDIA's files
 /// may be fetched, so Native only says that they are missing: it is given those this launcher has.
 pub fn plan(home: &Home, cfg: &Config, pc: &Pc) -> Result<Start, String> {
@@ -313,6 +331,7 @@ pub fn plan(home: &Home, cfg: &Config, pc: &Pc) -> Result<Start, String> {
     }
     let dhome = native_home(home);
     let mut env = BTreeMap::new();
+    sound(home, &mut env)?;
     env.insert("SUSPECT_NATIVE_HOME".to_string(), dhome.display().to_string());
     env.insert("SUSPECT_NATIVE_GAME_DIR".to_string(), cfg.game_dir.clone());
     // Named, so that what another install of it chose for this PC is not taken for ours.
@@ -355,6 +374,7 @@ pub fn plan(home: &Home, cfg: &Config, pc: &Pc) -> Result<Start, String> {
         env.insert("SUSPECT_NATIVE_MFG_UNLOCKER_DLL".to_string(), dll.display().to_string());
     }
     let mut settings = BTreeMap::new();
+    settings.insert("audio_output".into(), env["SUSPECT_AUDIO_OUTPUT"].clone());
     settings.insert("engine".to_string(), NATIVE.to_string());
     if !console.is_empty() {
         settings.insert("console".to_string(), console.to_string());
@@ -1305,6 +1325,27 @@ mod tests {
             assert_eq!((look("", other), look(CLASSIC, other), look(NATIVE, other)), ((NATIVE, true, false), (NATIVE, true, false), (NATIVE, true, false)));
         }
         assert_eq!(look(CLASSIC, &too_old), (CLASSIC, false, false), "nothing runs: the choice stays, and the window says why");
+    }
+
+    #[test]
+    fn sound_uses_classics_file_and_only_audio_overrides() {
+        let s = crate::home::scratch::Scratch::new("native-sound");
+        let home = &s.0;
+        let mut env = BTreeMap::new();
+        sound(home, &mut env).unwrap();
+        assert_eq!(env["SUSPECT_AUDIO_OUTPUT"], "game");
+        let path = crate::settings::path(home);
+        for word in ["surround", "stereo", "game"] {
+            let text = format!("[suspect]\naudio_output = '{word}'\n");
+            home::write_atomic(&path, text.as_bytes()).unwrap();
+            sound(home, &mut env).unwrap();
+            assert_eq!(env["SUSPECT_AUDIO_OUTPUT"], word);
+        }
+        home::write_atomic(&path, b"[suspect]\naudio_output='surround'\n[overrides]\nsuspect_audio_output='own-mix'\nSUSPECT_AUDIO_51_REMAP='off'\nPATH='ignore'\n").unwrap();
+        sound(home, &mut env).unwrap();
+        assert_eq!(env["SUSPECT_AUDIO_OUTPUT"], "own-mix");
+        assert_eq!(env["SUSPECT_AUDIO_51_REMAP"], "off");
+        assert_eq!(env.len(), 2);
     }
 
     #[test]

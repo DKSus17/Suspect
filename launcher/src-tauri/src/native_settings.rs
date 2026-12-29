@@ -267,6 +267,7 @@ pub struct View {
     /// A game is open: the files are shown, and not written.
     pub running: bool,
     pub rows: Vec<Row>,
+    pub sound: crate::settings::Row,
     /// The PS5 Pro profile: whether every option is as it sets it, and whether its raw reflections may not fit the card.
     pub ps5_on: bool,
     pub ps5_short: bool,
@@ -467,7 +468,13 @@ pub fn view(home: &Home, pc: &Pc) -> Result<View, String> {
     } else {
         "on"
     };
+    let sound = crate::settings::row(
+        crate::settings::find(native::SOUND).expect("Classic sound option"),
+        &crate::settings::load(&crate::settings::path(home))?,
+        pc,
+    );
     Ok(View {
+        sound,
         path: path.display().to_string(),
         running: !engine::running_game().is_empty(),
         rows,
@@ -522,6 +529,14 @@ fn idle() -> Result<(), String> {
 
 pub fn change(home: &Home, pc: &Pc, changes: &[Change]) -> Result<View, String> {
     idle()?;
+    if let [change] = changes {
+        if change.key == native::SOUND {
+            let value = (!change.value.is_empty()).then(|| change.value.clone());
+            let set = crate::settings::Change { id: change.key.clone(), value };
+            crate::settings::change_on(home, &[set], crate::settings::card_memory(pc))?;
+            return view(home, pc);
+        }
+    }
     let sets = changes
         .iter()
         .map(|c| DEFS.iter().find(|d| d.key == c.key).map(|d| (d, c.value.as_str())).ok_or_else(|| format!("unknown option: {}", c.key)))
@@ -633,6 +648,22 @@ mod tests {
         let keys = [("mod_keys", "0"), ("f10_key", "0"), ("pc_controls", "external")].iter().fold("aniso = 8\n".to_string(), |t, (k, v)| with(&t, def(k), v));
         assert_eq!(keys, "aniso = 8\nmod_keys = 0\nf10_key = 0\npc_controls = external\n");
         assert_eq!(with(&keys, def("f10_key"), ""), "aniso = 8\nmod_keys = 0\npc_controls = external\n");
+    }
+
+    #[test]
+    fn native_and_classic_change_the_same_sound_option() {
+        let s = crate::home::scratch::Scratch::new("shared-sound");
+        let home = &s.0;
+        let pc = Pc::default();
+        let change = |value: &str| change(home, &pc, &[Change { key: native::SOUND.into(), value: value.into() }]);
+        assert_eq!(view(home, &pc).unwrap().sound.value, "game");
+        assert_eq!(change("surround").unwrap().sound.value, "surround");
+        let path = crate::settings::path(home);
+        let doc = crate::settings::load(&path).unwrap();
+        assert_eq!(crate::settings::find(native::SOUND).unwrap().read(&doc), "surround");
+        assert!(change("own-mix").is_err());
+        assert_eq!(change("").unwrap().sound.value, "game");
+        assert!(!ini(home).exists());
     }
 
     #[test]
