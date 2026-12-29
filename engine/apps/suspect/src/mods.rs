@@ -722,8 +722,12 @@ impl DeferredMods {
     }
 }
 
+fn mods_disabled() -> bool {
+    std::env::var("SUSPECT_NO_MODS").is_ok_and(|v| v.trim() == "1")
+}
+
 fn plan_installed_mods() -> ModPlan {
-    if std::env::var("SUSPECT_NO_MODS").is_ok_and(|v| v.trim() == "1") {
+    if mods_disabled() {
         return ModPlan::default();
     }
     let folder = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
@@ -764,12 +768,11 @@ fn mod_folders(asked: Option<PathBuf>, bin_dir: Option<&Path>, homes: &[PathBuf]
     folders
 }
 
-/// Mods that compare the title's critical section with the console's code when they start, and stay off where it is
-/// another: Spotify Radio up to 2.0.1 (alexguale0508/LARP-SpotifyRadio, whose pull request 12 is about this).
+/// Spotify Radio up to 2.0.1 checks the original critical section on startup (alexguale0508/LARP-SpotifyRadio, PR 12).
 const LOCK_READER: &str = "spotifyradio";
 
-/// The installed mod that will not start on a replaced critical section, in the folders mods are loaded from or in
-/// `plugins` beside the program, where VISE has its own.
+/// Find a mod that needs the original critical section. VISE checks it as `phone.lock`
+/// and disables the phone grid if the TTAS optimization has replaced it.
 pub(crate) fn lock_reader() -> Option<String> {
     if crate::bench_module::asked().is_some() {
         return None;
@@ -777,9 +780,29 @@ pub(crate) fn lock_reader() -> Option<String> {
     let folder = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
     let exe = std::env::current_exe().ok();
     let bin_dir = exe.as_deref().and_then(Path::parent);
-    let mut folders = mod_folders(folder("SUSPECT_MODS_DIR"), bin_dir, &homes(), None);
+    let mut folders = if mods_disabled() {
+        Vec::new()
+    } else {
+        mod_folders(folder("SUSPECT_MODS_DIR"), bin_dir, &homes(), None)
+    };
     folders.extend(bin_dir.and_then(|dir| read_dir_mods(dir.join("plugins"))));
     find_lock_reader(folders.iter().flatten())
+        .or_else(|| has_vise(bin_dir, &folders).then(|| "vise_core.dll".to_owned()))
+}
+
+fn has_vise(bin_dir: Option<&Path>, folders: &[Vec<PathBuf>]) -> bool {
+    if bin_dir.is_some_and(|dir| dir.join("vise_core.dll").is_file()) {
+        return true;
+    }
+    // Check shared and per-mod bundles only alongside loadable entries. Do not walk
+    // subdirectories, which may contain backups or data left by disabled mods.
+    folders.iter().any(|files| {
+        let Some(dir) = files.first().and_then(|path| path.parent()) else {
+            return false;
+        };
+        dir.join("VISE/vise_core.dll").is_file()
+            || files.iter().any(|path| path.with_extension("").join("VISE/vise_core.dll").is_file())
+    })
 }
 
 fn find_lock_reader<'a>(mut files: impl Iterator<Item = &'a PathBuf>) -> Option<String> {
@@ -1162,6 +1185,35 @@ mod mods_folder_tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn vise_beside_the_program_or_shared_by_mods_needs_the_original_lock() {
+        let pc = Install::new("vise-shared");
+        assert!(has_vise(Some(&pc.0.join("v")), &[]));
+        pc.put(&["mods/VISE/vise_core.dll"]);
+        let folders = || mod_folders(Some(pc.0.join("mods")), None, &[], None);
+        assert!(!has_vise(None, &folders()));
+        pc.put(&["mods/player.asi"]);
+        assert!(has_vise(None, &folders()));
+    }
+
+    #[test]
+    fn bundled_vise_needs_a_matching_mod_entry() {
+        let pc = Install::new("vise-bundled");
+        pc.put(&[
+            "mods/CarbonVI.asi.off",
+            "mods/CarbonVI/VISE/vise_core.dll",
+            "mods/CarbonVI-Light.asi",
+            "mods/other.dll",
+            "mods/other/backups/VISE/vise_core.dll",
+        ]);
+        let folders = || mod_folders(Some(pc.0.join("mods")), None, &[], None);
+        assert!(!has_vise(None, &folders()));
+        pc.put(&["mods/CarbonVI.asi"]);
+        assert!(has_vise(None, &folders()));
+        pc.put(&["asked/Another.Player.dll", "asked/Another.Player/VISE/vise_core.dll"]);
+        assert!(has_vise(None, &mod_folders(Some(pc.0.join("asked")), None, &[], None)));
     }
 
     #[test]
