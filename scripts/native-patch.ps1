@@ -38,8 +38,17 @@ try {
         $steps = @(Invoke-Git $work rev-list --first-parent --reverse "$Named..$Head")
         if ((Invoke-Git $work rev-parse "$($steps[0])^1") -ne $Named) { throw "$Named is not on the first parents of $Head" }
         $prev = $Named
+        # A compiled program that one step adds and a later one takes out is nothing of the end: no step carries it.
+        $kept = @(Invoke-Git $work ls-tree '-r' --name-only $Head)
+        $gone = @(Invoke-Git $work log --first-parent -m --diff-filter=A --name-only --format= "$Named..$Head" -- '*.dxil' | Where-Object { $_ -and $kept -cnotcontains $_ } | Sort-Object -Unique)
+        "LEFT OUT=$($gone.Count) compiled programs that the end does not have"
         foreach ($c in $steps) {
             $tree = Invoke-Git $work rev-parse "$c^{tree}"
+            if ($gone.Count) {
+                Invoke-Git $work read-tree $tree
+                Invoke-Git $work update-index --force-remove -- @gone
+                $tree = Invoke-Git $work write-tree
+            }
             if ($tree -eq (Invoke-Git $work rev-parse "$prev^{tree}")) { continue }
             $message = (Invoke-Git $work log -1 --format=%B $c) -join "`n"
             if (@((Invoke-Git $work rev-list --parents -n 1 $c) -split ' ').Count -gt 2) {
@@ -61,7 +70,7 @@ try {
     $latin = [Text.Encoding]::Latin1
     $text = [IO.File]::ReadAllText($patch, $latin) -replace "(?m)^From: $([regex]::Escape($Author)) <[^>]*>$", "From: $Author <$Address>"
     [IO.File]::WriteAllText($patch, $text, $latin)
-    Invoke-Git $work checkout -q $Tag
+    Invoke-Git $work checkout -q -f $Tag
     Invoke-Git $work am -q (Join-Path $native 'vibration.patch') (Join-Path $native 'identity.patch')
     & python -I (Join-Path $native 'switches.py') $work | Out-Null
     if ($LASTEXITCODE) { throw 'switches.py failed' }
@@ -76,7 +85,8 @@ try {
     Invoke-Git $work commit -q -m 'What it is made of has our name'
     $named_ = (Invoke-Git $work rev-parse 'HEAD^{tree}').Trim()
     if ($named_ -ne (Invoke-Git $work rev-parse "$Named^{tree}").Trim()) { throw "the tree after names.py is not the one of $Named" }
-    Invoke-Git $work am -q $patch
+    # (--keep-cr: a paper of Darner's has Windows' ends of lines, which `git am` takes off otherwise.)
+    Invoke-Git $work am -q --keep-cr $patch
     $diff = Invoke-Git $work diff --stat HEAD $Head
     if ($diff) { $diff; throw "the tree with features.patch is not the one of $Head" }
     "TREE=$((Invoke-Git $work rev-parse 'HEAD^{tree}').Trim()) (the same as $($Head.Substring(0, 8)))"

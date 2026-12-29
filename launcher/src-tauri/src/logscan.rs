@@ -48,6 +48,17 @@ pub struct Summary {
     pub panicked: bool,
 }
 
+impl Summary {
+    /// One frame that took too long; nothing where the line did not say how long.
+    fn hitch(&mut self, ms: Option<f64>) {
+        if let Some(ms) = ms {
+            self.hitches += 1;
+            self.hitches_100 += u32::from(ms > 100.0);
+            self.worst_hitch_ms = self.worst_hitch_ms.max(ms);
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 struct Window {
     frames: u32,
@@ -180,11 +191,10 @@ impl Scanner {
                 w.gpu = after(line, " card_busy_ms=").filter(|&v| v > 0.0);
             }
         } else if line.contains("hitch: frame interval exceeded") {
-            if let Some(ms) = after(line, "dt_ms=") {
-                s.hitches += 1;
-                s.hitches_100 += u32::from(ms > 100.0);
-                s.worst_hitch_ms = s.worst_hitch_ms.max(ms);
-            }
+            s.hitch(after(line, "dt_ms="));
+        } else if let Some((_, rest)) = line.split_once(": long frame ") {
+            // Native's (`render/slow.rs`): once for each frame in the world of over 50 ms that is well over the usual one.
+            s.hitch(after(rest, ": "));
         } else if line.contains("card memory summary") {
             let (used, budget) = (after(line, " card_mb=").unwrap_or(0.0) as u64, after(line, " budget_mb=").unwrap_or(0.0) as u64);
             if used > s.vram_peak_mb {
@@ -293,6 +303,16 @@ mod tests {
         assert_eq!((rates.presented_fps, rates.gpu_ms), (Some(50.0), Some(38.0)));
         assert_eq!((s.hitches, s.hitches_100, s.worst_hitch_ms, s.minutes), (1, 1, 179.5, 2.0));
         assert_eq!(s.presented_fps, None, "not said: not made up");
+    }
+
+    #[test]
+    fn should_count_the_long_frames_of_native_once_each() {
+        let s = scan("\
+2026-12-29T10:58:02.653903Z  INFO suspect_pc::render::frames: long frame 21477: 159.1 ms, usual 48.9; the longest of each kind: waiting for graphics programs 117.8 ms (1), copying 3.0 ms (2)\n\
+\x1b[2m2026-12-29T10:58:03.000000Z\x1b[0m \x1b[32m INFO\x1b[0m \x1b[2msuspect_pc::render::frames\x1b[0m\x1b[2m:\x1b[0m long frame 21490: 60.2 ms, usual 33.4; the longest of each kind: nothing\n\
+2026-12-29T10:58:05.000000Z  INFO suspect_pc::render::frames: frame 21477 took 159.1 ms and was over at 10:58:02\n\
+2026-12-29T10:58:05.000000Z  INFO suspect_pc::render::frames: the long frame 21477 after 30.2 ms: main thread\n");
+        assert_eq!((s.hitches, s.hitches_100, s.worst_hitch_ms), (2, 1, 159.1));
     }
 
     #[test]

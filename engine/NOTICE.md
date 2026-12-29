@@ -42,6 +42,9 @@ Modified by Suspect since 2026-12-22:
   generation: after isitrunningonounce's pull request 531 of larp-more-better (GPL-3.0).
 - The sun's soft shadows skip lit pixels cascade by cascade, not all or none for the whole screen: after
   larp-more-better 0.9.1 (8e9044a, GPL-3.0), the replaced code and its test.
+- With raw Ray Reconstruction, cards with a budget under 14 GiB can share the memory pool by its size
+  (`crates/suspect-gpu/src/cardmem.rs`, `SUSPECT_RR_RAW_SHARE_BY_SIZE`, off unless asked for): after larp-more-better 0.9.1
+  (GPL-3.0).
 - Under Wine the start no longer asks for a setting of NVIDIA's Windows driver: after Bionov's pull request 467 of
   larp-more-better (GPL-3.0).
 - The thread that shows the generated frames no longer keeps a processor core busy while the card makes them, after Bionov's
@@ -399,8 +402,9 @@ given where they do:
 - The clock of the weather's watchdog (`apps/suspect/src/weather.rs`): timorjay, in pull request 42 of Suspect.
 - The queue the generated frames are presented on (`crates/suspect-gpu/src/present_queue.rs`) and the mean of their times
   (`dlssfg.rs`): AMER v5.2.5 (43caa0d) and v5.2.3. The late release of frame generation's resources: VODKA 2918 (0e53bc9).
-- The engine's own frame generation, MVFG (`crates/suspect-gpu/src/mvfg.rs` and `.hlsl`): the frame generator of the PS5
-  version, from the ps5-mvfg fork (`native/m3b3/mvfg.comp`). The levels of its pyramid one by one, so that Wine's compiler
+- The frame generation built into the engine, MVFG (`crates/suspect-gpu/src/mvfg.rs` and `.hlsl`): the frame generator of the
+  PS5 version, ps5-mvfg by Swordpdf (`native/m3b3/mvfg.comp`; now `github.com/Swordpdf/ps5-fgng`, GPL-3.0-or-later). Brought to
+  the PC by Yve (Omnicrash), pull request 98 of LarpCity's larp. The levels of its pyramid one by one, so that Wine's compiler
   takes it: voiceovarian1-max's commit df51fb4 of larp-more-better (GPL-3.0-or-later).
 - The view heaps made ahead and read in place (`crates/suspect-gpu/src/heapahead.rs`, `inplace.rs`): bandaid/jaxe.
 - The hit distance for Ray Reconstruction (`crates/suspect-gpu/src/rrhit.rs`) and its list of reflection shaders:
@@ -419,7 +423,7 @@ given where they do:
   off unless asked for): BoogieWoogie23's `meshdrain.rs` (`larp-amd` 3683), Sauce, RYUKI and Hustler-AMD, GPL-3.0-or-later.
 - AMD's Anti-Lag 2 (`crates/suspect-gpu/src/antilag.rs`, `SUSPECT_ANTILAG`, off unless asked for): Hustler-AMD's `antilag.rs` by
   notpyrodonkey, GPL-3.0-or-later. The interface is that of the Anti-Lag 2 SDK, copyright (c) 2024 Advanced Micro Devices, Inc.,
-  MIT; its notice is in the file.
+  MIT; its notice is in the file and in `Ported-code-NOTICE.txt`.
 - The first lane looked for in both words of a ballot on AMD's cards (`crates/suspect-shader`: `emit/bitcode/opt.rs`
   `look_at_both_ballot_words`, `SUSPECT_BOTH_BALLOT_WORDS`, off unless asked for): pyrodonkey's Hustler-AMD (3f038a6), GPL-3.0-or-later. What an empty
   ballot gives is ours.
@@ -433,6 +437,32 @@ given where they do:
   (`apps/suspect/src/first_person_fov.rs`).
 - Code of FFmpeg, bcpack-rs, fast-bcpack, silicon-rans, Mesa and AMD: `packaging/licenses/Ported-code-NOTICE.txt` (in the
   package: `licenses\Ported-code-NOTICE.txt`), with their notices.
+
+Also in the source, and named here since 2026-12-29 (the heads of some of these files do not say it):
+
+- The built-in unlocker of 3x and more on RTX 40 (`crates/suspect-gpu/src/mfg.rs`) came with larp-more-better. First written by
+  ZerefDragnee1l for LarpCity's larp and worked on there by gamingwithhomie, GPL-3.0-or-later.
+- Rain in free roam (`apps/suspect/src/rain.rs`): Enlil's rain fix (GPL-3.0-or-later) in kGierek's rebase, from VODKA, based on
+  KetcappDev's Larp Universal Rain Fix (MIT, https://github.com/KetcappDev/Larp-Universal-Rain-Fix).
+- The second temporal resolve of the water's reflections (`crates/suspect-shader/src/emit/by_hash/code.rs`,
+  `9a33a94e28209a2f`): Nerr's larp-nerr (f73e22b), by way of aqu1nex (VODKA 533), and PoolBoyVI (VODKA 1285), GPL-3.0-or-later.
+- From Darner by TrustNo1 (https://git.gtahub.st/TrustNo1/Darner, GPL-3.0-or-later): the NVIDIA driver profile
+  (`apps/suspect/src/nvprofile.rs`), the dark title bar (`crates/suspect-hle/src/modules/theme.rs`), the seat of a vehicle
+  (`crates/suspect-hle/src/vehicle.rs`), the mouse on the map (`crates/suspect-hle/src/mapmouse.rs`, brought by IndianStalker)
+  and the locks of the descriptor heaps (`crates/suspect-gpu/src/descriptor/host/stripes.rs`, Darner 710852a and ReVIctory
+  74ff043, brought by biega-dev). The fixed order of the static samplers (`crates/suspect-gpu/src/pipeline/samplers.rs`) is the
+  same idea as Darner's.
+- The guard against a sampler's record in a heap of views (`crates/suspect-gpu/src/descriptor/host.rs`, `sampler_in_views`):
+  staticman256 (ReVIctory, c8e29fa), GPL-3.0-or-later.
+- The puddle programs whose descriptors have no measure (`crates/suspect-shader/src/emit/lower.rs`,
+  `with_measured_descriptors`): after Trexies' VIwork (c62ce6f6, 5b18c7ed).
+- The HDR tone mapper is RenoDX's (clshortfuse/renodx, MIT, `licenses/RenoDX-LICENSE.txt`). One of its colour spaces is the
+  darktable Uniform Color Space (darktable UCS) by Aurélien Pierre / darktable project (MIT).
+- The layout of the DualSense's Bluetooth haptics report (`crates/suspect-hle/src/modules/gameinput/playstation.rs`,
+  `haptics_report`) follows SAxense by Sdore (https://apps.sdore.me/SAxense, MPL-2.0).
+- The native mouse and keyboard bindings (`packaging/runtime/bindings.ini` and its presets) and the page of key caps of the old
+  launcher (`packaging/runtime/bin/launcher.ps1`) are after native-truekeys by Night6767
+  (https://github.com/Night6767/native-truekeys, MIT), a fork of FiveNine's TrueKeys; the layout and wording are Suspect's.
 
 Comments in the source that credit other projects or name their issues are left as their authors wrote them.
 

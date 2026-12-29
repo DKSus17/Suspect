@@ -286,7 +286,7 @@ pub fn text(launcher: &str, pc: &crate::gpu::Pc, s: Option<&crate::sessions::Ses
 /// What must never leave in a text: the folders of the player and of the game, and the names.
 pub fn secrets(home: &crate::home::Home, game_dir: &str) -> Vec<String> {
     let mut out: Vec<String> = ["USERPROFILE", "LOCALAPPDATA", "APPDATA", "USERNAME", "COMPUTERNAME", "USERDOMAIN"].iter().filter_map(|k| std::env::var(k).ok()).collect();
-    out.extend([home.root.display().to_string(), home.cache().display().to_string(), crate::cachesize::toml_cache_in(&home.root).display().to_string(), game_dir.to_string()]);
+    out.extend([home.root.display().to_string(), home.cache().display().to_string(), crate::cachesize::toml_cache_in(&home.root).display().to_string(), home.native_cache().display().to_string(), game_dir.to_string()]);
     let more: Vec<String> = out.iter().flat_map(|s| [s.replace('\\', "/"), s.replace('\\', "\\\\")]).collect();
     out.extend(more);
     out.retain(|s| s.trim().len() >= 3);

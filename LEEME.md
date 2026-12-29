@@ -1,7 +1,7 @@
 <p align="center"><img src="docs/media/banner.png" width="100%" alt="Suspect"></p>
 
-<p align="center"><strong>Suspect v3.1.1</strong><br>
-Windows x64 &nbsp; · &nbsp; Juego 1.0.2.1 &nbsp; · &nbsp; Gráficas NVIDIA &nbsp; · &nbsp; AMD e Intel: solo Suspect Native</p>
+<p align="center"><strong>Suspect v3.2.0</strong><br>
+Windows x64 &nbsp; · &nbsp; Gráficas NVIDIA &nbsp; · &nbsp; AMD e Intel: solo Suspect Native</p>
 
 <p align="center">
   <a href="https://github.com/DKSus17/Suspect/releases/latest"><img src="https://img.shields.io/github/v/release/DKSus17/Suspect?label=release&amp;labelColor=091727&amp;color=9AE2FF&amp;style=flat" alt="Latest release"></a>
@@ -10,10 +10,10 @@ Windows x64 &nbsp; · &nbsp; Juego 1.0.2.1 &nbsp; · &nbsp; Gráficas NVIDIA &nb
   <a href="https://github.com/DKSus17/Suspect/releases/latest"><img src="https://img.shields.io/github/release-date/DKSus17/Suspect?label=released&amp;labelColor=091727&amp;color=9AE2FF&amp;style=flat" alt="Latest release date"></a>
 </p>
 
-<p align="center"><a href="README.md">English</a> &nbsp; · &nbsp; <a href="https://suspect.es/?lang=es">Web oficial</a> &nbsp; · &nbsp; <a href="#instalación-y-actualización">Instalación</a> &nbsp; · &nbsp; <a href="#novedades-de-la-311">Novedades</a> &nbsp; · &nbsp; <a href="#importar-una-partida-de-vodka">Importar de VODKA</a> &nbsp; · &nbsp; <a href="docs/GUIA.md#preguntas-frecuentes">Preguntas frecuentes</a> &nbsp; · &nbsp; <a href="docs/GALLERY.md">Galería</a> &nbsp; · &nbsp; <a href="TEST_RESULTS.md">Pruebas</a></p>
+<p align="center"><a href="README.md">English</a> &nbsp; · &nbsp; <a href="https://suspect.es/?lang=es">Web oficial</a> &nbsp; · &nbsp; <a href="#instalación-y-actualización">Instalación</a> &nbsp; · &nbsp; <a href="#novedades-de-la-320">Novedades</a> &nbsp; · &nbsp; <a href="#importar-una-partida-de-vodka">Importar de VODKA</a> &nbsp; · &nbsp; <a href="docs/GUIA.md#preguntas-frecuentes">Preguntas frecuentes</a> &nbsp; · &nbsp; <a href="docs/GALLERY.md">Galería</a> &nbsp; · &nbsp; <a href="TEST_RESULTS.md">Pruebas</a></p>
 
-<p align="center"><strong><a href="https://github.com/DKSus17/Suspect/releases/download/v3.1.1/Suspect-Launcher.exe">Launcher para Windows</a> &nbsp; · &nbsp; <a href="https://github.com/DKSus17/Suspect/releases/download/v3.1.1/Suspect-Classic-3.1.0.zip">Motor Suspect Classic v3.1.0 (ZIP)</a></strong><br>
-<a href="https://github.com/DKSus17/Suspect/releases/tag/v3.1.1">Notas de la versión</a> &nbsp; · &nbsp; <a href="https://github.com/DKSus17/Suspect/releases/download/v3.1.1/Suspect-v3.1.1-source.zip">Código fuente completo (ZIP)</a> &nbsp; · &nbsp; <a href="https://github.com/DKSus17/Suspect/releases/download/v3.1.1/SHA256SUMS.txt">SHA-256</a></p>
+<p align="center"><strong><a href="https://github.com/DKSus17/Suspect/releases/download/v3.2.0/Suspect-Launcher.exe">Launcher para Windows</a> &nbsp; · &nbsp; <a href="https://github.com/DKSus17/Suspect/releases/download/v3.2.0/Suspect-Classic-3.1.0.zip">Motor Suspect Classic v3.1.0 (ZIP)</a></strong><br>
+<a href="https://github.com/DKSus17/Suspect/releases/tag/v3.2.0">Notas de la versión</a> &nbsp; · &nbsp; <a href="https://github.com/DKSus17/Suspect/releases/download/v3.2.0/Suspect-v3.2.0-source.zip">Código fuente completo (ZIP)</a> &nbsp; · &nbsp; <a href="https://github.com/DKSus17/Suspect/releases/download/v3.2.0/SHA256SUMS.txt">SHA-256</a></p>
 
 <p align="center">
   <a href="https://fluxer.gg/yH120KAu"><img src="docs/buttons/fluxer.svg" alt="Fluxer"></a>
@@ -34,14 +34,14 @@ Cada motor tiene sus propios archivos, cachés, ajustes y partidas.
 | **PC** | Windows 10 u 11 de 64 bits y un procesador con AVX2 (x86-64-v3) | Windows de 64 bits. Solo lo hemos probado en Windows 11 |
 | **Tarjeta gráfica** | NVIDIA GTX 16, RTX 20 o posterior | NVIDIA, AMD o Intel, con Direct3D 12 de nivel de características 12_0, Shader Model 6.6, resource binding de nivel 3, tiled resources de nivel 2, mesh shaders y enhanced barriers (un driver reciente) |
 | **Trazado de rayos** | Desactivado, ligero o completo | Opcional. Necesita DXR 1.1 |
-| **Juego** | Tu propia copia, versión 1.0.2.1 | Tu propia copia, versión 1.0.2.1 |
+| **Juego** | Tu propia copia. El launcher te avisa si su versión no es la compatible | Lo mismo |
 | **Disco** | Unos 10 GB libres para la caché. La descarga del motor pesa unos 380 MB | Sitio para sus propias cachés. Es un solo archivo, que descarga el launcher |
 
 No hace falta que busques los datos de tu tarjeta: el launcher se lo pregunta a ella y dice, para cada motor, si puede funcionar y, si no, por qué. Native no exige Resizable BAR: sin él solo sale un aviso.
 
 ## Instalación y actualización
 
-1. Descarga el [launcher](https://github.com/DKSus17/Suspect/releases/download/v3.1.1/Suspect-Launcher.exe) y ábrelo. Ninguno de nuestros programas está firmado: SmartScreen o tu antivirus pueden avisar. Antes puedes [comprobar el archivo](docs/GUIA.md#descarga).
+1. Descarga el [launcher](https://github.com/DKSus17/Suspect/releases/download/v3.2.0/Suspect-Launcher.exe) y ábrelo. Ninguno de nuestros programas está firmado: SmartScreen o tu antivirus pueden avisar. Antes puedes [comprobar el archivo](docs/GUIA.md#descarga).
 2. Ve a **Ajustes → Carpeta del juego** y elige la carpeta que contiene `game_scarlett_master.exe`.
 3. Abre **Biblioteca → Versiones** e instala tu motor. Para Suspect Native, pulsa **Instalar** en SUSPECT NATIVE. Para Suspect Classic, pulsa **Descargar motor** y comprueba que la 3.1.0 pone **En uso**. Puedes tener los dos.
 4. Elige **SUSPECT NATIVE** o **SUSPECT CLASSIC** en la primera página. El launcher recuerda el último que usaste.
@@ -49,9 +49,9 @@ No hace falta que busques los datos de tu tarjeta: el launcher se lo pregunta a 
 
 **¿Vienes de la 1.2.0 o de una posterior?** Actualiza primero el launcher: se actualiza solo, como antes. Tras el reinicio, abre **Biblioteca → Versiones**, instala el motor Classic y comprueba que la **v3.1.0** pone **En uso**, o instala Suspect Native, o las dos cosas. Todo lo de Classic se conserva: sus versiones, ajustes, partidas, tus propios mods, cachés e historial de sesiones, y también el motor anterior por si quieres volver. Los mods que ponía el launcher 2.x, como el menú de Insert, [no vienen con el motor 3.0.0](docs/GUIA.md#si-tenías-los-mods-del-launcher-2x).
 
-**Nombres nuevos.** La carpeta de datos se llama ahora `%LOCALAPPDATA%\Suspect`: el launcher renombra `%LOCALAPPDATA%\VIctorySuspect` él solo, sin copiar nada. En una instalación nueva puedes [elegir otra carpeta](docs/GUIA.md#elegir-la-carpeta-de-datos) en la primera página. Los archivos del juego son ahora `suspect-classic.exe` y `suspect-native.exe`. Con una tarjeta NVIDIA, acepta **Configurar el perfil** cuando el launcher lo pida: el perfil del driver para Classic hay que ponerlo otra vez, una sola vez, y Windows pide permiso de administrador. Un launcher que se actualiza solo conserva el nombre de su archivo, `VIctory-Suspect-Launcher.exe`. Para actualizar a mano, sustituye ese archivo por el [archivo de ese mismo nombre](https://github.com/DKSus17/Suspect/releases/download/v3.1.1/VIctory-Suspect-Launcher.exe): `Suspect-Launcher.exe` es para instalaciones nuevas. [Todo lo que cambia para ti](docs/v3.0.0/release/notas.md#nombres-nuevos-qué-cambia-para-ti)
+**Nombres nuevos.** La carpeta de datos se llama ahora `%LOCALAPPDATA%\Suspect`: el launcher renombra `%LOCALAPPDATA%\VIctorySuspect` él solo, sin copiar nada. En una instalación nueva puedes [elegir otra carpeta](docs/GUIA.md#elegir-la-carpeta-de-datos) en la primera página. Los archivos del juego son ahora `suspect-classic.exe` y `suspect-native.exe`. Con una tarjeta NVIDIA, acepta **Configurar el perfil** cuando el launcher lo pida: el perfil del driver para Classic hay que ponerlo otra vez, una sola vez, y Windows pide permiso de administrador. Un launcher que se actualiza solo conserva el nombre de su archivo, `VIctory-Suspect-Launcher.exe`. Para actualizar a mano, sustituye ese archivo por el [archivo de ese mismo nombre](https://github.com/DKSus17/Suspect/releases/download/v3.2.0/VIctory-Suspect-Launcher.exe): `Suspect-Launcher.exe` es para instalaciones nuevas. [Todo lo que cambia para ti](docs/v3.0.0/release/notas.md#nombres-nuevos-qué-cambia-para-ti)
 
-**¿Prefieres instalar Classic a mano?** Deja el [ZIP del motor](https://github.com/DKSus17/Suspect/releases/download/v3.1.1/Suspect-Classic-3.1.0.zip) junto al launcher, sin extraerlo, y pulsa **Añadir ZIP local** en **Versiones**.
+**¿Prefieres instalar Classic a mano?** Deja el [ZIP del motor](https://github.com/DKSus17/Suspect/releases/download/v3.2.0/Suspect-Classic-3.1.0.zip) junto al launcher, sin extraerlo, y pulsa **Añadir ZIP local** en **Versiones**.
 
 **¿Linux con una Radeon?** El launcher de Linux necesita una tarjeta NVIDIA, pero puedes añadir Suspect Native a Steam y abrirlo con Proton. Nosotros no lo hemos probado en Linux. [Pasos](docs/GUIA.md#puedo-jugar-en-linux-con-una-radeon)
 
@@ -63,18 +63,41 @@ Cada motor tiene sus propias partidas. **Biblioteca → Partidas** enseña las d
 
 ### DLSS, FSR y DLSS 5
 
-**Suspect Native** — En tarjetas NVIDIA RTX: DLSS Super Resolution, DLAA, Ray Reconstruction y Reflex, y generación de fotogramas de DLSS en RTX 40 y 50. Sin depender de la marca: escalado con FSR y generación de fotogramas de FSR (experimental). XeSS no está en Native. Los archivos de NVIDIA y de AMD no forman parte de Native. Con una tarjeta NVIDIA y una versión de Classic instalada, el launcher le da los archivos de esa versión: DLSS, Ray Reconstruction, generación de fotogramas, Streamline y, desde Classic 3.0.0, el archivo de DLSS 5 de tu tarjeta. Native los conserva si borras Classic. Sin Classic, y para los de AMD, la página **Gráficos** tiene **Archivos de DLSS y FSR** mientras Native está en uso: Native los descarga entonces del GitHub de NVIDIA y de AMD y los comprueba.
+**Suspect Native** — En tarjetas NVIDIA RTX: DLSS Super Resolution, DLAA, Ray Reconstruction y Reflex, y generación de fotogramas de DLSS en RTX 40 y 50. En cualquier tarjeta: escalado con FSR, y generación de fotogramas con FSR (2x, experimental), con Intel XeSS (2x, y hasta 4x en las de Intel) o con MVFG, que viene incluido (de 2x a 6x, experimental). XeSS como escalador no está en Native. Los archivos de NVIDIA, de AMD y de Intel no forman parte de Native. Con una tarjeta NVIDIA y una versión de Classic instalada, el launcher le da los archivos de esa versión: DLSS, Ray Reconstruction, generación de fotogramas, Streamline y, desde Classic 3.0.0, el archivo de DLSS 5 de tu tarjeta. Native los conserva si borras Classic. Sin Classic, y para los de AMD e Intel, la página **Gráficos** tiene **Archivos de DLSS y FSR** mientras Native está en uso: Native los descarga entonces del GitHub de NVIDIA, de AMD o de Intel y los comprueba.
+
+| Tu tarjeta | Escalado en Native | Generación de fotogramas en Native |
+| --- | --- | --- |
+| **RTX 50** | DLSS o FSR | DLSS, FSR, XeSS o MVFG |
+| **RTX 40** | DLSS o FSR | DLSS, FSR, XeSS o MVFG. DLSS a 3x o más, con VSync apagado, usa el desbloqueo incluido en Suspect Native, que viene de Darner y no es la vía oficial de NVIDIA |
+| **RTX 20 y 30** | DLSS o FSR | FSR, XeSS o MVFG. DLSS solo con tu propio MFG Unlocker, que Suspect ni incluye ni descarga |
+| **Las demás que pueden con Native** | FSR | FSR, XeSS o MVFG |
+
+Solo tenemos una RTX 3070: las demás filas están sin probar, y [los resultados](TEST_RESULTS.md) dicen qué se ha probado en la nuestra.
 
 **Suspect Classic** — DLSS, Ray Reconstruction, Frame Generation, Reflex y Streamline vienen con el motor, y también el modelo de DLSS 5 de NVIDIA para las RTX 50. No hay que descargar ni importar nada. Son 13 archivos de NVIDIA, contando sus licencias, sin modificar y con la licencia de NVIDIA.
 
-| Tu tarjeta | Escalado | Generación de fotogramas | DLSS 5 (experimental) |
+| Tu tarjeta, en Classic | Escalado | Generación de fotogramas | DLSS 5 (experimental) |
 | --- | --- | --- | --- |
 | **RTX 50** | DLSS | NVIDIA | Incluido. No tenemos ninguna RTX 50, así que no lo hemos visto funcionar |
 | **RTX 40** | DLSS | NVIDIA | Con la compilación openNR, que prepara el launcher |
-| **RTX 20 y 30** | DLSS | El propio del motor (MVFG) | Con la compilación openNR, que prepara el launcher |
+| **RTX 20 y 30** | DLSS | MVFG, incluido en el motor | Con la compilación openNR, que prepara el launcher |
 | **GTX 16** | FSR | Sin modo documentado | No disponible |
 
 En Suspect Classic, Ray Reconstruction viene encendido en las instalaciones nuevas con una tarjeta RTX. DLSS 5 está apagado hasta que lo enciendes en **Gráficos**, en el launcher, o en **F10 → NVIDIA y escalado**. La compilación openNR es el modelo de NVIDIA cambiado con [openNR](https://github.com/clshortfuse/openNR) (MIT), que es ajeno a este proyecto. El paquete del motor trae solo lo que la compilación tiene de distinto, y el launcher la crea en tu PC. Necesita el driver de NVIDIA 610.88 o posterior. En esta versión no hemos probado DLSS 5 en el juego con ella. [Más sobre cada tarjeta](docs/GUIA.md#gráficos)
+
+## Novedades de la 3.2.0
+
+- **Más generación de fotogramas en Suspect Native** — MVFG, que viene incluido, genera de 2x a 6x en cualquier tarjeta y sin archivos aparte. Es experimental: los bordes y las cosas finas pueden verse borrosos o parpadear. Intel XeSS genera a 2x en cualquier tarjeta, y hasta 4x en las de Intel, donde no lo hemos probado. Si eliges la de DLSS en una tarjeta que no la tiene, la hace FSR.
+- **Si ya tenías MVFG elegido** — Hasta ahora Suspect Native no hacía caso de esa elección. Ahora sí lo usa. Para volver a lo de antes, elige DLSS o FSR en **F1 → Imagen → Tipo de frame gen**.
+- **Opciones nuevas en F1** — Silenciar en segundo plano, apuntar con el giroscopio, acelerador gradual con teclado, un campo de visión para cada cámara y las fotos del teléfono en JPG, entre otras.
+- **El maletero, en la U** — Con teclado y ratón, en Suspect Native, el menú del maletero se abre con la U y ya no con la R.
+- **Caché de texturas en la memoria del PC** — Viene encendida en Suspect Native y puede usar hasta un cuarto de tu memoria. Se apaga en **F1 → Memoria**.
+- **Página de mods** — Suelta varios a la vez, en ZIP, 7z o rar. Puedes dejar para tus mods las teclas de Suspect Native, y dice por qué no cargó uno.
+- **Shaders antes de abrir el juego** — Si arrancas Suspect Native desde Steam o desde un acceso directo y hay shaders que crear, se abre el launcher y enseña el progreso.
+- **Letra más pequeña en el launcher** — Los textos y los botones se veían demasiado grandes. Ahora son más pequeños, y una ventana más grande enseña más ajustes en vez de ampliarlo todo.
+- **El primer arranque tarda más** — Tras actualizar, Suspect Native prepara otra vez lo que ha cambiado. Déjalo abierto.
+
+Algunas correcciones de la imagen [aún no se han visto en el juego](docs/v3.2.0/release/notas.md#sin-confirmar). Suspect Classic no cambia: sigue en la 3.1.0. [Todo lo que cambia](docs/v3.2.0/release/notas.md)
 
 ## Novedades de la 3.1.1
 
@@ -128,7 +151,7 @@ Suspect Classic 3.0.0 es el motor de la [2.4.0](https://github.com/DKSus17/Suspe
 - **Beer RR en tarjetas de 8 y 10 GB** — Ahí se quedaba apagado. Ahora funciona, con hasta 384 MB para las texturas que necesita.
 - **Beer RR en tarjetas de 12 y 16 GB** — Ya no se para cuando falta memoria.
 - **Ajustes por tarjeta** — PS5 Pro y PC de gama alta traen Beer RR encendido, así que puede que lo veas sin haberlo tocado. Puedes apagarlo en **F10 → NVIDIA y escalado**.
-- **Generación de fotogramas en Automático** — Donde la de NVIDIA no puede funcionar (RTX 20 y 30, o con la programación de GPU apagada), los fotogramas los crea ahora el generador propio del motor (MVFG) en vez de AMD FSR, de 2x a 6x. Si tenías guardado 3x o más, ahora se aplica, salvo con VSync a 60 Hz o menos. Con MVFG, las imágenes generadas siguen arrastrándose junto al coche al conducir rápido. Para volver a lo de antes, elige AMD FSR como generador de fotogramas (`SUSPECT_FRAME_GENERATOR=fsr`).
+- **Generación de fotogramas en Automático** — Donde la de NVIDIA no puede funcionar (RTX 20 y 30, o con la programación de GPU apagada), los fotogramas los crea ahora MVFG, que viene incluido en el motor, en vez de AMD FSR, de 2x a 6x. Si tenías guardado 3x o más, ahora se aplica, salvo con VSync a 60 Hz o menos. Con MVFG, las imágenes generadas siguen arrastrándose junto al coche al conducir rápido. Para volver a lo de antes, elige AMD FSR como generador de fotogramas (`SUSPECT_FRAME_GENERATOR=fsr`).
 - **Procesadores de 6 núcleos y 12 hilos** — La imagen se graba ahora con seis hilos en vez de cinco. En un Ryzen 5 5600X con una RTX 3070 de 8 GB, nuestra ruta de prueba dio 27,5 FPS con el motor 2.4.0 y 25,5 con el de la 2.3.0, una pasada de cada uno, con Beer RR funcionando en el 2.4.0. No se ha vuelto a medir con la 3.0.0. Los procesadores con menos de 12 hilos y los de núcleos P y E siguen como estaban. `SUSPECT_SUBRENDER_WORKERS=5` lo deja como antes.
 - **Cierres, imagen y mandos** — Arreglos para el arranque que acababa en "Game Init", las escenas muy llenas, las pausas largas y las misiones, para los cristales bajo el agua y los cuadros oscuros al sol, y para la vibración de los mandos de PlayStation y las palancas gastadas. [Todos, y lo que está sin confirmar](docs/v2.4.0/release/notas.md).
 
@@ -149,14 +172,17 @@ Conservas tus partidas, tus ajustes y tus cachés. [Todo lo nuevo](docs/v3.0.0/r
 
 ### Probado
 
-Tenemos un solo PC: Windows 11, un Ryzen 5 5600X y una RTX 3070 de 8 GB. [Qué se ha probado](docs/v3.0.0/release/notas.md#probado)
+Tenemos un solo PC: Windows 11, un Ryzen 5 5600X y una RTX 3070 de 8 GB. [Qué se ha probado](docs/v3.2.0/release/notas.md#probado)
 
 ### Fallos conocidos
 
 - Suspect Native no se ha probado en una RTX 40 o 50.
-- XeSS no está en Suspect Native.
-- En tarjetas Intel Arc, Suspect Native puede cerrarse al cargar el mundo. Todavía no tiene arreglo.
-- En Suspect Native a 3840x2160, el HUD puede parpadear o verse doble con la generación de fotogramas. Para evitarlo, elige otra resolución.
+- La primera sesión de Suspect Native puede dar tirones, porque parte de su trabajo se hace mientras juegas.
+- XeSS como escalador no está en Suspect Native.
+- Con MVFG en Suspect Native, los bordes y las cosas finas pueden verse borrosos o parpadear.
+- En tarjetas Intel Arc, Suspect Native puede cerrarse al cargar el mundo. La 3.2.0 lleva un cambio que debería evitarlo, pero nadie lo ha confirmado con una de esas tarjetas.
+- En Suspect Native a 3840x2160, el HUD puede parpadear o verse doble si activas la generación de fotogramas mientras juegas. Reinicia el juego una vez.
+- En Suspect Native, la generación de fotogramas con FSR a 4K en una tarjeta de 8 GB baja mucho los FPS. A 1080p va bien.
 - Series X gasta mucha memoria. En nuestro PC de 16 GB, la prueba de siete pasadas con Classic dejó Windows casi sin memoria libre: cierra otros programas.
 - Series X no queda validada sin una pantalla 4K.
 - En Suspect Classic, conduciendo muy rápido hay tirones. Pasa igual en la 3.0.0.
@@ -171,15 +197,15 @@ En Suspect Classic:
 - No sabemos si todos los minijuegos se pueden terminar con teclado y ratón.
 - Beer RR ya puede funcionar en tarjetas de 8 y 10 GB. Si los reflejos se ven mal o el juego da tirones, apágalo en F10.
 
-Nadie ha probado todavía la 3.1.1 en Linux.
+Nadie ha probado todavía la 3.2.0 en Linux.
 
-[Todo lo que está sin confirmar](docs/v3.0.0/release/notas.md#sin-confirmar) · [Cuéntanos qué ves](https://github.com/DKSus17/Suspect/issues/new?template=01-bug-report.yml)
+[Todo lo que está sin confirmar](docs/v3.2.0/release/notas.md#sin-confirmar) · [Cuéntanos qué ves](https://github.com/DKSus17/Suspect/issues/new?template=01-bug-report.yml)
 
 ## Qué puedes hacer
 
 Esto es lo que tienen Suspect Classic y el launcher. Suspect Native tiene su propio menú dentro del juego, en **F1**, y las páginas del launcher con opciones, controles y benchmarks dicen que son de Classic mientras Native está en uso. La página **Mods** es de los dos.
 
-| [![Primera página del launcher 3.0.0: el motor, Native o Classic, la tarjeta gráfica y el botón Jugar](docs/media/v3.0.0/play-es.webp)](docs/media/v3.0.0/play-es.webp) | [![Página Gráficos del launcher 3.0.0: modo de imagen, texturas, trazado de rayos y distancia de visión](docs/media/v3.0.0/graphics-es.webp)](docs/media/v3.0.0/graphics-es.webp) |
+| [![Primera página del launcher 3.2.0: el motor, Native o Classic, la tarjeta gráfica y el botón Jugar](docs/media/v3.0.0/play-es.webp)](docs/media/v3.0.0/play-es.webp) | [![Página Gráficos del launcher 3.0.0: modo de imagen, texturas, trazado de rayos y distancia de visión](docs/media/v3.0.0/graphics-es.webp)](docs/media/v3.0.0/graphics-es.webp) |
 | :---: | :---: |
 | **Jugar** | **Gráficos → Calidad** |
 | [![Pestaña Avanzado de Gráficos en el launcher 3.0.0: escalador, Ray Reconstruction, DLSS 5 y modo de latencia](docs/media/v3.0.0/nvidia-es.webp)](docs/media/v3.0.0/nvidia-es.webp) | [![Página Mods del launcher 3.0.0: suelta un ZIP, una carpeta o archivos .asi y .dll](docs/media/v3.0.0/mods-es.webp)](docs/media/v3.0.0/mods-es.webp) |
@@ -241,7 +267,7 @@ Estas son las teclas de Suspect Classic. Suspect Native tiene su propio menú, e
 
 ## Rendimiento
 
-Son medidas anteriores de nuestro propio motor, que ahora es Suspect Classic. No las hemos repetido con la 3.0.0, y los resultados varían de un PC a otro. Con Suspect Native no se ha medido nada.
+Son medidas anteriores de nuestro propio motor, que ahora es Suspect Classic. No las hemos repetido con la 3.0.0 ni con las siguientes, y los resultados varían de un PC a otro. Lo que hemos medido con Suspect Native está en [los resultados](TEST_RESULTS.md).
 
 En la v1.2.0, **SUSPECT consiguió la mayor media de FPS reales**, un 2,43 % más que VODKA y un 15,49 % más que LMB. LMB registró los saltos más pequeños entre fotogramas.
 
@@ -257,6 +283,7 @@ En la v1.2.0, **SUSPECT consiguió la mayor media de FPS reales**, un 2,43 % má
 
 | Versión | Cambios y descargas | Código |
 | --- | --- | --- |
+| **v3.2.0** | [Más formas de generar fotogramas en Suspect Native, y una página de mods más cómoda](https://github.com/DKSus17/Suspect/releases/tag/v3.2.0) | [Ver v3.2.0](https://github.com/DKSus17/Suspect/tree/v3.2.0) |
 | **v3.1.1** | [Sombras sin rayas y pantallas ultrapanorámicas en Suspect Native](https://github.com/DKSus17/Suspect/releases/tag/v3.1.1) | [Ver v3.1.1](https://github.com/DKSus17/Suspect/tree/v3.1.1) |
 | **v3.1.0** | [VIrage en Benchmarks, y los dos motores al día](https://github.com/DKSus17/Suspect/releases/tag/v3.1.0) | [Ver v3.1.0](https://github.com/DKSus17/Suspect/tree/v3.1.0) |
 | **v3.0.1** | [Tus contenidos adicionales en Suspect Native](https://github.com/DKSus17/Suspect/releases/tag/v3.0.1) | [Ver v3.0.1](https://github.com/DKSus17/Suspect/tree/v3.0.1) |
@@ -284,15 +311,16 @@ En la v1.2.0, **SUSPECT consiguió la mayor media de FPS reales**, un 2,43 % má
 
 Esta versión lleva trabajo e ideas de otros proyectos libres. Gracias a todos los que participan en ellos.
 
-**Suspect Native** es una versión modificada de Darner, con nuestro nombre, icono, aspecto y textos. Todo lo demás es suyo:
+**Suspect Native** es una versión modificada de Darner, con nuestro nombre, icono, aspecto y textos. Todo lo demás es suyo, salvo lo que se nombra en Nuevo en la 3.2.0:
 
-- **[Darner](https://git.gtahub.st/TrustNo1/Darner)**, de TrustNo1 y sus colaboradores (GPL-3.0-or-later) — Suspect Native 3.1.1 es una versión modificada de Darner Native v2026.12.25.01, compilada por nosotros a partir de su código en esa etiqueta (commit `b71ed8599c0f9f07d39a3141ee0c099b9b441eae`). Hemos cambiado los nombres y los textos que muestra, el aspecto de sus ventanas y menús, su icono y cómo arranca desde nuestro launcher. También hemos tomado el arreglo de la vibración de su v2026.12.26.01 y cambios posteriores suyos de imagen, ritmo, memoria, carga y Wine. En la 3.1.1 vienen de Darner la interfaz ultrapanorámica, de LooN, el cursor del mapa, de LazyRedCat, lo de los puntos azules y las texturas, y el arreglo del arranque. La interfaz ancha y el mapa siguen a VI-Ultrawide, de outcome (MIT). [El NOTICE.md del launcher](launcher/NOTICE.md) enumera cada cambio. No es una versión publicada por Darner: sus autores no la han hecho ni responden de ella. El código con esos cambios es un archivo aparte de la versión, `Suspect-Native-3.1.1-source.zip`, junto a `Suspect-Native-3.1.1.exe`. Su `CREDITS.md` nombra a todos los que lo han escrito, y atribuye la mejora de fps de su versión nativa a mitto#8477.
+- **[Darner](https://git.gtahub.st/TrustNo1/Darner)**, de TrustNo1 y sus colaboradores (GPL-3.0-or-later) — Suspect Native 3.2.0 es una versión modificada de Darner Native v2026.12.28.01, compilada por nosotros a partir de su código en esa etiqueta (commit `738fa445bb6b646a024bc0aa9401339d7f14f081`). Hemos cambiado los nombres y los textos que muestra, el aspecto de sus ventanas y menús, su icono y cómo arranca desde nuestro launcher. También hemos añadido MVFG, el movimiento de las sombras con FSR, correcciones de la imagen de otros ports y unos pocos ajustes y mensajes. La interfaz ultrapanorámica, de LooN, y el cursor del mapa, de LazyRedCat, vienen de Darner. La interfaz ancha y el mapa siguen a VI-Ultrawide, de outcome (MIT). [El NOTICE.md del launcher](launcher/NOTICE.md) enumera cada cambio. No es una versión publicada por Darner: sus autores no la han hecho ni responden de ella. El código con esos cambios es un archivo aparte de la versión, `Suspect-Native-3.2.0-source.zip`, junto a `Suspect-Native-3.2.0.exe`. Su `CREDITS.md` nombra a todos los que lo han escrito, y atribuye la mejora de fps de su versión nativa a mitto#8477.
+- **Nuevo en la 3.2.0** (GPL-3.0) — MVFG, de [ps5-mvfg](https://github.com/Swordpdf/ps5-fgng), de Swordpdf. La generación de fotogramas de XeSS, de Vodka y de jaxe, de MrEikka. El movimiento de las sombras con FSR, de LarpCity y del larp de Amelo32. El HUD a 4K, a partir del trabajo de lixonik para Vodka. El pelo, de LarpSandwich Native, de MochaMishu. La luz indirecta estable, de Beer. La simulación rápida y el agua, de los colaboradores de PengVIn. Los cristales estrechos, de YourDevil54 y ClemEsBot1. El Steam Controller, de SMT. El limitador de velocidad, de StuartVoid y Chris346logo. Los disparos en los gatillos, de gravel-owl y SkullboyNL. Las fotos del teléfono, a partir de los colaboradores de Coroq. Las correcciones de la imagen, de WingVIn, Mandy (OreoFR y underlight3d), clancy-larp (ka1qux), Tequila (recompdev) y yotikz (Kosko4578).
 - **Hustler**, de CoinTosser (GPL-3.0-or-later) — El juego como programa de Windows propio, sobre el que está hecha la versión nativa de Darner. Debajo, **larp**, de CNF, y **LarpCity** (GPL-3.0-or-later).
 - **VIctory**, de Marvisak y sus colaboradores, y sus derivados (GPL-3.0-or-later), y **VI-Patch**, de ZiZc3.
 - **TrueKeys**, de FiveNine (GPL-3.0-only) — Los controles de teclado y ratón. Con él, los Input Prompts de Kenney (CC0), el editor de teclas de ClearW0lf (GPL-3.0-or-later) y letras a partir de DejaVu Sans Bold (licencia Bitstream Vera).
 - **Vodka**, de skuza (GPL-3.0-or-later) — Muchas partes, entre ellas Frame Warp, adaptado allí de **vodka-fw, de tomk134** (GPL-3.0-or-later), con lo que enseñó reflex2-framewarp-reshade, de **chasmlol** (MIT).
-- **El arreglo de la lluvia de Enlil** (GPL-3.0-or-later), basado en el **Universal Rain Fix de KetcappDev** (MIT).
-- **DropItLikeItsHot** (GPL-3.0-or-later) — Mejoras de velocidad del traductor de shaders.
+- **El arreglo de la lluvia de Enlil** (GPL-3.0-or-later), basado en el **Universal Rain Fix de KetcappDev** (MIT), también en Suspect Classic.
+- **DropItLikeItsHot**, de ParkerMcI (RicerBoy/DropItLikeItsHot, GPL-3.0-or-later) — Mejoras de velocidad del traductor de shaders.
 - **SAS CNF LARP LAUNCHER**, de SASKOMANDO (GPL-3.0) — El límite de giro de la cámara.
 - **ImpulseTriggersVI**, de okone1995 (GPL-3.0) — Los gatillos con vibración de Xbox.
 - **worldsmith by worldsmithh** y los colaboradores de worldsmith (WorldSmithTrainerVI, GPL-3.0-or-later) — El trainer.
@@ -300,11 +328,11 @@ Esta versión lleva trabajo e ideas de otros proyectos libres. Gracias a todos l
 - **Meritline**, de SumoNoir (MIT) — Los logros.
 - Las constantes BC2 de BCPack, de los colaboradores de Xbox2Windows (MIT), NVIDIA Image Scaling SDK (MIT), AMD D3D12 Memory Allocator (MIT), libdeflate, de Eric Biggers (MIT), y Opus, de Xiph.Org y otros (BSD).
 
-El `NOTICE.md` de Darner tiene muchos más nombres. Es la lista completa, y acompaña a Suspect Native. Los archivos de DLSS y Streamline de NVIDIA, los de FidelityFX de AMD y SDL3 no vienen en Suspect Native. El runtime de Direct3D 12 de Microsoft (Agility SDK) va dentro de su archivo, con la licencia de Microsoft.
+El `NOTICE.md` de Darner tiene muchos más nombres. Es la lista completa, y acompaña a Suspect Native. Los archivos de DLSS y Streamline de NVIDIA, los de FidelityFX de AMD, los de XeSS de Intel y SDL3 no vienen en Suspect Native. El runtime de Direct3D 12 de Microsoft (Agility SDK) va dentro de su archivo, con la licencia de Microsoft.
 
 **El launcher**, nuevo en la 3.0.0:
 
-- **[Polka](https://github.com/polka-port/polka)** (GPL-3.0-or-later) — Cómo un launcher le pasa un arranque a este motor y cuenta por dónde va, que es lo que estudiamos. Sus propios créditos nombran a LarpSandwich Native (MochaMishu) y Clyxly Native (tikD1337).
+- **[Polka](https://github.com/polka-port/polka)**, de tomk134 y GASBOGAMES (GPL-3.0-or-later) — Cómo un launcher le pasa un arranque a este motor y cuenta por dónde va, que es lo que estudiamos. Sus propios créditos nombran a LarpSandwich Native (MochaMishu) y Clyxly Native (tikD1337).
 - **[Larp More Better v0.9.0 «Moonshot»](https://github.com/larp-more-better/larp-more-better)** y sus colaboradores (GPL-3.0-or-later) — Cómo reconoce el launcher el fabricante, la familia y el driver de una tarjeta, y los dos arreglos de memoria de Suspect Classic.
 
 **Suspect Classic y el launcher**:
@@ -313,11 +341,13 @@ El `NOTICE.md` de Darner tiene muchos más nombres. Es la lista completa, y acom
 - **VODKA**, de skuzadev y sus colaboradores (GPL-3.0-or-later) — Arreglos de cierres, memoria y carga, los colores del pelo, los datos del agua para Ray Reconstruction y parte de DLSS 5.
 - **[Kelvaroq-Resurrectum](https://git.gtahub.st/Resurrectum/Kelvaroq-Resurrectum)**, de los colaboradores de Kelvaroq (GPL-3.0-or-later) — La espera de memoria de DLSS 5 en RTX 50 y, con VODKA, sus estilos; parte de los datos de agua y barniz para Ray Reconstruction; parte de la iluminación global ultra; ajustes gráficos ocultos del juego; la idea del preset Calidad máxima; y la protección contra uno de los cierres.
 - **[Fidelity 1.7.2](https://git.gtahub.st/808squigg/Fidelity)**, de 808squigg (GPL-3.0-or-later) — Los datos de suelo mojado y barniz para Ray Reconstruction, la luz indirecta y correcciones de la imagen del juego, algunas de PengVIn.
-- **LarpCity, el larp de Amelo32, Darner, Jaxe, Tequila y larp-huang** (GPL-3.0) — El movimiento de las sombras en la generación de fotogramas y otros arreglos.
+- **LarpCity, el larp de Amelo32, Darner, Jaxe (de MrEikka), Tequila (de recompdev) y larp-huang** (GPL-3.0) — El movimiento de las sombras en la generación de fotogramas y otros arreglos.
+- **[ps5-mvfg](https://github.com/Swordpdf/ps5-fgng)**, de Swordpdf (GPL-3.0-or-later) — MVFG, la generación de fotogramas para cualquier tarjeta, traída al PC por Yve (Omnicrash).
 - **RenoDX y openNR, de clshortfuse, y VI-Ultrawide, de outcome** (MIT) — El método de HDR, la compilación de DLSS 5 para RTX 20, 30 y 40 (la prepara el launcher en tu PC) y las imágenes de carga en pantallas anchas.
 - **[klizas](https://github.com/klizas)** — El launcher de Linux, sus arreglos con Proton y sus comprobaciones en GitHub, en [propuestas a este proyecto](https://github.com/DKSus17/Suspect/pulls?q=is%3Apr+author%3Aklizas+is%3Amerged).
+- **rohKane** — Los shaders de Suspect Native en la carpeta que elijas. **sikrohytv125** — Restablecer todo y poder deshacerlo, y la detección automática según la forma del monitor.
 
-GPL-3.0-or-later · Suspect Native es una versión modificada de Darner Native v2026.12.25.01, de TrustNo1 y sus colaboradores · Suspect Classic se basa en larp-more-better v0.8.1, con arreglos posteriores suyos y de VODKA. [Créditos y licencias](https://github.com/DKSus17/Suspect/releases/download/v3.1.1/Suspect-v3.1.1-licenses.zip) · [Código fuente](https://github.com/DKSus17/Suspect/releases/download/v3.1.1/Suspect-v3.1.1-source.zip) · [Código fuente de Suspect Native](https://github.com/DKSus17/Suspect/releases/download/v3.1.1/Suspect-Native-3.1.1-source.zip)
+GPL-3.0-or-later · Suspect Native es una versión modificada de Darner Native v2026.12.28.01, de TrustNo1 y sus colaboradores · Suspect Classic se basa en larp-more-better v0.8.1, con arreglos posteriores suyos y de VODKA. [Créditos y licencias](https://github.com/DKSus17/Suspect/releases/download/v3.2.0/Suspect-v3.2.0-licenses.zip) · [Código fuente](https://github.com/DKSus17/Suspect/releases/download/v3.2.0/Suspect-v3.2.0-source.zip) · [Código fuente de Suspect Native](https://github.com/DKSus17/Suspect/releases/download/v3.2.0/Suspect-Native-3.2.0-source.zip)
 
 [Licencia](LICENSE) · [Avisos de Suspect Classic](engine/NOTICE.md) · [Avisos del launcher y de Suspect Native](launcher/NOTICE.md)
 

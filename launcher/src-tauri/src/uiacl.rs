@@ -17,6 +17,7 @@ const API_PERMISSIONS: &[(&str, &[&str])] = &[
     ("T.core.invoke", &["core:default"]),
     ("T.event.listen", &["core:default"]),
     ("T.window.getCurrentWindow", &["core:default"]),
+    ("T.path.downloadDir", &["core:default"]),
     ("T.dialog.open", &["dialog:allow-open"]),
     ("T.dialog.save", &["dialog:allow-save"]),
     // ask/confirm/message all reach `plugin:dialog|message`; allow-ask/allow-confirm are its aliases.

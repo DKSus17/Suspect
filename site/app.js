@@ -103,8 +103,8 @@ large.addEventListener("touchend", event => {
 const families = all("[data-gpu]");
 const tips = [
   "GTX 16 supports FSR upscaling. This release has no documented frame generation mode for this series.",
-  "RTX 20 uses DLSS for upscaling and the engine’s own generator (MVFG) for frame generation. DLSS 5 needs the openNR build, which the launcher prepares.",
-  "RTX 30 uses DLSS for upscaling and the engine’s own generator (MVFG) for frame generation. DLSS 5 needs the openNR build, which the launcher prepares.",
+  "RTX 20 uses DLSS for upscaling and MVFG, which is built into the engine, for frame generation. DLSS 5 needs the openNR build, which the launcher prepares.",
+  "RTX 30 uses DLSS for upscaling and MVFG, which is built into the engine, for frame generation. DLSS 5 needs the openNR build, which the launcher prepares.",
   "RTX 40 supports DLSS upscaling and DLSS 2× frame generation. DLSS 5 needs the openNR build, which the launcher prepares.",
   "RTX 50 supports DLSS upscaling and frame generation up to 6×. NVIDIA’s DLSS 5 model comes with the engine. We have not seen it run on this series."
 ];

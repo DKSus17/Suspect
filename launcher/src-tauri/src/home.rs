@@ -51,6 +51,8 @@ pub fn is_engine_name(name: &str) -> bool {
 pub const CACHE_FOLDER: &str = "suspect-cache";
 /// The engines after 2.0.0-beta (`cachesize.rs`).
 pub const TOML_CACHE_FOLDER: &str = "suspect-cache-2";
+/// SUSPECT NATIVE's, in a folder the player chose (`cachesize.rs`).
+pub const NATIVE_CACHE_FOLDER: &str = "suspect-cache-native";
 
 #[derive(Clone, Debug)]
 pub struct Home {
@@ -92,8 +94,16 @@ impl Home {
     pub fn cache(&self) -> PathBuf {
         crate::cachesize::engine_cache_in(&self.root)
     }
-    /// The cache of the engine chosen ([`crate::engine::chosen`]).
+    /// SUSPECT NATIVE's cache: in the folder the player chose, else in its own.
+    pub fn native_cache(&self) -> PathBuf {
+        crate::cachesize::native_cache_in(&self.root)
+    }
+    /// The cache of the engine a start takes: SUSPECT NATIVE's, or that of the version chosen ([`crate::engine::chosen`]).
     pub fn chosen_cache(&self, cfg: &Config) -> PathBuf {
+        // (The card is asked only where Native is installed: without it there is nothing to choose.)
+        if crate::native::installed(self).is_some() && crate::native::active(self, cfg, &crate::pc(false)) == crate::native::NATIVE {
+            return self.native_cache();
+        }
         let toml = crate::engine::chosen(self, cfg).is_some_and(|i| crate::dialect::of(&i) == crate::dialect::Dialect::Toml);
         if toml { crate::cachesize::toml_cache_in(&self.root) } else { self.cache() }
     }

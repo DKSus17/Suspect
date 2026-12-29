@@ -1,4 +1,24 @@
-**Windows v3.1.1** · [Setup](docs/v3.1.1/release/README.txt) · [Changes](docs/v3.1.1/release/notes.md) · [Español](docs/v3.1.1/release/notas.md)
+**Windows v3.2.0** · [Setup](docs/v3.2.0/release/README.txt) · [Changes](docs/v3.2.0/release/notes.md) · [Español](docs/v3.2.0/release/notas.md)
+
+## v3.2.0
+
+Suspect Classic is the same file as in 3.1.0, and its results are below. One PC: Windows 11, a Ryzen 5 5600X and an RTX 3070 with 8 GB, with a 16:9 screen.
+
+| What | Result |
+| --- | --- |
+| Suspect Native: first start over 3.1.1 | The game opened in about two minutes, went through the whole VIrage route and closed with no errors. One run, with 3.1.1's shaders already made |
+| Suspect Native: VIrage at 4K with DLSS Quality | 20.5 FPS with 3.2.0 and 19.8 with 3.1.1. 1% low: 9.6 and 10.2. Stutters a minute: 1.4 and 0.5. One run of each, same conditions |
+| Suspect Native: frame generation with MVFG, FSR and XeSS in the game | At 1920x1080, in short tests: FSR and XeSS at 2x, and MVFG at 2x, 3x and 4x. With DLSS chosen, FSR took its place. No errors when it is turned on, off or changed while playing |
+| Suspect Native: the HUD at 3840x2160 and the car's shadow with FSR frame generation | FSR at 2x ran with no errors. Whether the HUD stands still and the shadow of a moving car holds together is not confirmed |
+| Launcher: several mods at once, 7z and rar, from its window | Not tried from its window, only by the automatic tests |
+| Launcher: a start from Steam or from a shortcut with shaders to make | Not tried from Steam, only by the automatic tests |
+| Automatic tests of the launcher | 635 pass, 0 fail, 16 not run |
+| Automatic tests of Suspect Native | 1,471 pass, 1 fails, 68 are not run by themselves. The one that fails only compares a small shader's file with what its source gives today, and they are not the same byte for byte |
+| Suspect Native: blue dots in fog on an RX 9070 XT, in a private test build with this fix | Gone, by the tester's account. The same tester saw light flicker on the glass of some cars, and shadows under cars that sometimes disappear |
+| Suspect Native: breaking glass on RTX 50, in the same private build | Two RTX 5080, about 20 minutes each, with no errors in their logs. One tester says a car's windshield looks odd |
+| RTX 40, other AMD cards, Intel cards, an MFG Unlocker on RTX 20 and 30, the new options for controllers | Not tried |
+| Suspect Native: the fields of view for third person and for first person in vehicles, the phone's photos, the trunk's new key, an `xinput1_4.dll` beside the program, and Ctrl+F12 | Not tried |
+| Linux | Not tried |
 
 ## v3.1.1
 

@@ -21,8 +21,12 @@
 
 use crate::engine::{self, Extra, Progress};
 use crate::home::Home;
+use crate::sessions::Session;
+use crate::{Going, Quick};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::Receiver;
+use std::thread::JoinHandle;
 
 #[derive(Debug, Default, PartialEq)]
 struct Asked {
@@ -229,25 +233,39 @@ fn value_of(i: engine::Installed) -> Result<Value, String> {
 /// `--play` from a desktop shortcut or Steam: no console shows anything. A ready start plays
 /// without the window, as VODKA's quick play, and this waits for the game (Steam follows this
 /// program). One that first needs the shader preparation, or that cannot start, opens the window
-/// instead (`None`): it shows the preparation and its progress, or what stopped the start.
+/// instead (`None`): it shows the preparation and its progress, or what stopped the start. So does one
+/// in which Suspect Native says that it is making something ([`shown`]).
 fn quick(asked: Result<Asked, String>) -> Option<Result<Value, String>> {
     let a = match asked {
         Ok(a) => a,
-        Err(e) => return crate::quick_window(e),
+        Err(e) => return crate::quick_window(Quick { why: e, ..Quick::default() }),
     };
     let extra = Extra { safe: a.safe, clean: a.clean, real_frames: a.real_frames, label: a.label.clone(), set: a.set.iter().cloned().collect(), ..Extra::default() };
-    let ran = std::cell::Cell::new(false);
-    let say = |p: Progress| ran.set(ran.get() || p.state == "running");
-    let result = Home::find().and_then(|home| {
+    let (tell, said) = std::sync::mpsc::channel();
+    let end = std::thread::spawn(move || {
+        let home = Home::find()?;
         let cfg = crate::agree::settled(&home);
         if crate::needs_preparation(&home, &cfg, &extra)? {
             return Err("prepare_first".into());
         }
-        crate::run_boosted(&home, &cfg, &extra, &say, &|_| ())
+        crate::run_boosted(&home, &cfg, &extra, &|p| drop(tell.send(p)), &|_| ())
     });
-    match result {
+    shown(a.safe, a.clean, said, end)
+}
+
+/// Stays with a start that nobody sees until its game is closed, or (`None`) until there is something to see: what
+/// Native makes before the game may take minutes. The window opens over that same start, which goes on.
+fn shown(safe: bool, clean: bool, said: Receiver<Progress>, end: JoinHandle<Result<Session, String>>) -> Option<Result<Value, String>> {
+    let mut ran = false;
+    while let Ok(p) = said.recv() {
+        if ["native_programs", "native_pipelines"].contains(&p.stage) {
+            return crate::quick_window(Quick { why: "prepare_first".into(), safe, clean, going: Some(Going { said: vec![p], more: said, end }) });
+        }
+        ran |= p.state == "running";
+    }
+    match end.join().unwrap_or_else(|_| Err("start_failed".into())) {
         Ok(s) => Some(serde_json::to_value(s).map_err(|e| e.to_string())),
-        Err(e) if !ran.get() => crate::quick_window(e),
+        Err(why) if !ran => crate::quick_window(Quick { why, safe, clean, going: None }),
         Err(e) => Some(Err(e)),
     }
 }
@@ -289,6 +307,40 @@ mod tests {
     fn should_open_the_window_without_a_command() {
         assert_eq!(of(""), None);
         assert_eq!(of("something"), None);
+    }
+
+    /// A shortcut's start plays without the window unless there is something to wait for, by Native's own word: then the
+    /// window opens over that start, which is not begun again, and hears all it says from there on.
+    #[test]
+    fn a_start_nobody_sees_opens_the_window_once_native_makes_something() {
+        let start = |stages: &'static [&'static str], result: Result<Session, String>| {
+            let (tell, said) = std::sync::mpsc::channel();
+            let end = std::thread::spawn(move || {
+                for stage in stages {
+                    let state = if *stage == "running" { "running" } else { "preparing" };
+                    tell.send(Progress { state, stage, ..Progress::default() }).unwrap();
+                }
+                result
+            });
+            let done = shown(false, true, said, end);
+            (done.map(|d| d.map(drop)), crate::held(&crate::QUICK).take())
+        };
+        for stages in [&["native_files", "running"][..], &["boost", "native_files", "running"]] {
+            let (done, window) = start(stages, Ok(Session::default()));
+            assert!(done == Some(Ok(())) && window.is_none(), "{stages:?}: nothing to make, no window");
+        }
+        assert_eq!(start(&["running"], Err("native:ended_early:x".into())).0, Some(Err("native:ended_early:x".into())));
+        let (done, window) = start(&["native_files"], Err("native:start_failed:x".into()));
+        let window = window.unwrap();
+        assert!(done.is_none() && window.going.is_none() && window.clean && !window.safe);
+        assert_eq!(window.why, "native:start_failed:x");
+        for stage in [&["native_files", "native_programs", "native_pipelines", "running"][..], &["native_files", "native_pipelines", "running"]] {
+            let (done, window) = start(stage, Ok(Session { id: 7, ..Session::default() }));
+            let Quick { why, clean, going: Some(Going { said, more, end }), .. } = window.unwrap() else { panic!("{stage:?}: the start is lost") };
+            assert!(done.is_none() && clean && why == "prepare_first");
+            assert_eq!(said.into_iter().chain(more).map(|p| p.stage).collect::<Vec<_>>(), stage[1..]);
+            assert_eq!(end.join().unwrap().unwrap().id, 7);
+        }
     }
 
     #[test]

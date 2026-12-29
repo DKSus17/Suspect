@@ -105,8 +105,15 @@ function cachePanel(measure) {
   const sub = h('p', { class: 'sub' }, say('st_cache_sub'));
   const c = S.cache;
   if (!c && !S.measuring) {
-    S.measuring = true;
-    call('shader_cache_state').then((state) => { S.cache = state; }, (e) => { S.cache = { error: e }; }).finally(() => { S.measuring = false; if (S.page === 'storage') draw(); });
+    // An answer for the engine that was in use before (pickEngine lets go of it) is dropped.
+    const mine = S.measuring = {};
+    const done = (state) => {
+      if (S.measuring !== mine) return;
+      S.cache = state;
+      S.measuring = null;
+      if (S.page === 'storage') draw();
+    };
+    call('shader_cache_state').then(done, (e) => done({ error: e }));
   }
   if (!c || c.error) return panel(null, null, title, sub,
     optionRow(say('st_folder'), h('bdi', { class: 'path' }, S.boot.cache), h('span', { class: `lib-size${c ? '' : ' is-wait'}`, role: 'status' }, c ? '' : say('st_measuring'))),
@@ -136,15 +143,19 @@ function cachePanel(measure) {
 
 // ---- the MFG Unlocker ----
 
-/** The player's own MFG Unlocker: a file they downloaded; the launcher neither has it nor downloads it. */
-function unlockerRow(state) {
+/** The player's own MFG Unlocker: a file they downloaded; the launcher neither has it nor downloads it. `native`: SUSPECT NATIVE's
+ * view, on its page. The file is one for both engines, and Classic's options change with it there too. */
+function unlockerRow(state, native) {
   if (!state) return null;
   const u = state.installed;
   const later = toml();
   // The words of a later engine where it differs: RTX 40 passes 2x without the file, and MVFG is what generates without it.
-  const here = `mfg_here_${state.use_here}${(state.use_here === 'extra' && later) || (state.use_here === 'needed' && S.boot.own_generator) ? '_later' : ''}`;
+  const here = `mfg_here_${state.use_here}${!native && ((state.use_here === 'extra' && later) || (state.use_here === 'needed' && S.boot.own_generator)) ? '_later' : ''}`;
+  const { text, words } = nativeWords();
+  const both = native && S.engines.classic.installed ? text.mfgboth : '';
+  const question = !native ? later && say('mfg_q') : [text.mfgdlss, both, later ? `${ENGINES.classic}: ${say('mfg_q')}` : text.mfgq].filter(Boolean).join(' ');
   const install = async (path) => {
-    if (later && !(await ask(say('mfg_q'), { yes: say('mfg_use') }))) return;
+    if (question && !(await ask(question, { yes: say('mfg_use') }))) return;
     const done = await attempt('mfg_install', { path });
     if (!done) return;
     toast(done.settings_failed ? say('mfg_settings_failed', errorText(done.settings_failed)) : say('mfg_done', done.file), !!done.settings_failed);
@@ -164,12 +175,13 @@ function unlockerRow(state) {
   };
   const off = working();
   const control = h('div', { class: 'row-flex' }, state.other && btn(say('mfg_take'), () => install(state.other), 'primary', { disabled: off, title: state.other }), btn(say(u ? 'mfg_change' : 'mfg_choose'), choose, '', { disabled: off }), u && btn(say('mfg_remove'), remove, 'quiet', { disabled: off }));
-  const row = optionRow(say('o_mfg_unlocker'), `${say(later ? 'h_mfg_file' : 'h_mfg_unlocker')} ${say(here)}`, control, !!u && !u.why);
+  const row = optionRow(say('o_mfg_unlocker'), native ? [`${say('h_mfg_file')} ${say(here)}`, h('p', { class: 'note' }, `${text.mfgdlss} ${both}`)] : `${say(later ? 'h_mfg_file' : 'h_mfg_unlocker')} ${say(here)}`, control, !!u && !u.why);
   row.classList.add('o-file');
   if (u) {
-    row.querySelector('.name').append(' ', h('span', { class: `tag ${u.why ? 'warn' : 'on'}` }, say(u.why ? 'mfg_gone' : 'mfg_on')));
+    const muted = !u.why && native?.unlocker_off;
+    row.querySelector('.name').append(' ', h('span', { class: `tag ${u.why || muted ? 'warn' : 'on'}` }, muted ? words.off : say(u.why ? 'mfg_gone' : 'mfg_on')));
     row.firstChild.append(...[h('p', { class: 'path', style: 'margin-top:6px' }, [u.name, u.release && `MFG Unlocker ${u.release}`].filter(Boolean).join(' · ')), !u.why && h('p', { class: 'path' }, `SHA-256 ${u.sha256}`),
-      h('div', { class: 'hint' }, u.why ? errorText(u.why) : u.signed ? say('mfg_signed', u.signer || '-') : say('mfg_unsigned'))].filter(Boolean));
+      muted && h('div', { class: 'hint warn-t' }, text.mfgoff), h('div', { class: 'hint' }, u.why ? errorText(u.why) : u.signed ? say('mfg_signed', u.signer || '-') : say('mfg_unsigned'))].filter(Boolean));
   }
   return row;
 }

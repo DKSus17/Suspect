@@ -101,6 +101,11 @@ try {
     Copy-Item -LiteralPath (Join-Path $Engine 'package\NOTICE.md') -Destination $texts
     Copy-Item -Path (Join-Path $Licenses '*') -Destination (Join-Path $texts 'licenses') -Recurse
     Copy-Item -Path (Join-Path $Engine 'package\licenses\*') -Destination (Join-Path $texts 'licenses') -Recurse
+    # The papers that name whose work is in the engine, as they are now: a package made for an earlier version has them as
+    # they were then.
+    Copy-Item -LiteralPath (Join-Path $repo 'engine\NOTICE.md') -Destination $texts
+    Copy-Item -LiteralPath (Join-Path $repo 'engine\packaging\licenses\Ported-code-NOTICE.txt') -Destination (Join-Path $texts 'licenses')
+    Copy-Item -LiteralPath (Join-Path $repo 'engine\docs\upstream\NOTICE-previous-engine.md') -Destination (Join-Path $texts 'licenses\PREVIOUS-ENGINE-NOTICE.md')
     Copy-Item -LiteralPath (Join-Path $repo 'launcher\NOTICE.md') -Destination (Join-Path $texts 'licenses\LAUNCHER-NOTICE.md')
     # RenoDX, in the engine.
     Copy-Item -LiteralPath (Join-Path $repo 'engine\shaders\hdr\renodx\LICENSE') -Destination (Join-Path $texts 'licenses\RenoDX-LICENSE.txt')

@@ -22,7 +22,7 @@
 .seg.vs-engines{flex:none;display:grid;grid-template-columns:1fr 1fr;gap:3px;width:495px;height:83px;margin:19px 0 0 15px;padding:10px 8px;border-radius:var(--r-seg);border:1px solid var(--line)}
 .seg.vs-engines>button{min-height:0;height:61px;padding:0 10px;border-radius:var(--r-seg-thumb);display:grid;place-items:center;align-content:center;gap:3px;font:var(--t-seg);color:var(--text)}
 .seg.vs-engines[data-motion]::before{border-radius:var(--r-seg-thumb)}
-.seg.vs-engines>button small{display:block;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:500 14.5px/1.1 var(--font);letter-spacing:0;color:var(--text-3)}
+.seg.vs-engines>button small{display:block;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:500 max(14.5px,var(--fs-min))/1.1 var(--font);letter-spacing:0;color:var(--text-3)}
 .seg.vs-engines>button small:not(.no,.get){display:none}
 .seg.vs-engines>button[aria-pressed=true] small,.seg.vs-engines>button[data-highlight] small{color:var(--text-on-light);opacity:.7}
 .seg.vs-engines>button[aria-pressed=true]:not([data-highlight]){color:var(--text)}
@@ -195,7 +195,7 @@
 .g-row,.opt{display:flex;align-items:center;justify-content:space-between;gap:10px 28px;min-height:var(--row-h);padding-block:7px;border-bottom:1px solid var(--line);font:var(--t-row);color:var(--text)}
 .g-row>span:first-child,.opt>div:first-child{min-width:0;flex:1 1 52%}
 .opt .name{display:block;font:var(--t-row)}
-.opt .hint{display:block;margin-top:5px;max-width:640px;font:var(--t-foot);color:var(--text-2)}
+.opt .hint{display:block;margin-top:5px;max-width:calc(640px*var(--f));font:var(--t-foot);color:var(--text-2)}
 .opt .name .tag{margin-inline-start:10px}
 .opt.set .name::after{content:"";display:inline-block;width:9px;height:9px;margin-inline-start:12px;border-radius:50%;background:var(--accent);box-shadow:var(--led-shadow);vertical-align:middle}
 .opt>.seg,.opt>.sel,.opt>input,.opt>.btn,.opt>.row-flex,.g-row>.sel,.g-row>input,.g-row>.g-range{flex:0 1 auto;max-width:60%}
@@ -240,13 +240,13 @@ details.g-more>.note{margin-top:14px}
 /* Secciones de las páginas: planas dentro del cristal; en rejilla, tarjetas suaves */
 .panel{min-width:0}
 .panel>h2,.g-news h2,.dialog h2{font:650 30px/1.2 var(--font);letter-spacing:-.04em;color:var(--text)}
-.panel>h2+.sub,.panel>.sub{margin-top:6px;max-width:820px}
+.panel>h2+.sub,.panel>.sub{margin-top:6px;max-width:calc(820px*var(--f))}
 .panel>h2~*:not(.sub):not(h2){margin-top:16px}
 .panel>.opt:first-of-type{margin-top:6px}
 .g-scroll>.panel+.panel,.g-more>.panel+.panel{padding-top:26px;border-top:1px solid var(--line-soft)}
 .head{display:flex;align-items:flex-end;justify-content:space-between;gap:24px}
 .head h1{font:650 34px/1.15 var(--font);letter-spacing:-.045em}
-.head p{margin-top:6px;color:var(--text-2);max-width:780px}
+.head p{margin-top:6px;color:var(--text-2);max-width:calc(780px*var(--f))}
 .cols{display:grid;gap:18px;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
 /* Planas, separadas por una línea: las tarjetas son solo de los logros (sistema §4.17) */
 .cols>.panel,.vu-card,.vu-hub{padding:0}
@@ -299,7 +299,7 @@ tr.pick td:last-child{border-start-end-radius:var(--r-item);border-end-end-radiu
 .btn.prep-stop{width:100%;min-height:86px;font:var(--t-primary);white-space:normal}
 
 /* Música del launcher */
-#music-box{position:absolute;left:137px;bottom:147px;width:520px;z-index:30;padding:26px 30px;border-radius:var(--r-popup);display:grid;grid-template-columns:minmax(0,1fr);gap:14px;font:var(--t-foot);font-size:20px;animation:pop-in var(--dur-overlay-in) var(--ease) both}
+#music-box{position:absolute;left:137px;bottom:calc(147px + var(--mid));width:520px;z-index:30;padding:26px 30px;border-radius:var(--r-popup);display:grid;grid-template-columns:minmax(0,1fr);gap:14px;font:var(--t-foot);font-size:20px;animation:pop-in var(--dur-overlay-in) var(--ease) both}
 #music-box .track-head{display:flex;align-items:center;justify-content:space-between;gap:14px;font:var(--t-toast)}
 #music-box .track-head b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #music-box input[type=range]{width:62%}
@@ -385,7 +385,7 @@ tr.pick td:last-child{border-start-end-radius:var(--r-item);border-end-end-radiu
 .prefs>.panel>h2~.opt,.prefs>.panel>h2~.o-rows,.prefs>.panel>h2~.o-rows~div:has(>.opt){margin-top:0}
 .prefs>.panel>h2+.opt.opt,.prefs>.panel>h2+.o-rows.o-rows,.prefs>.panel>h2+.sub+.opt.opt,.prefs>.panel>h2+.sub+.o-rows.o-rows{margin-top:10px}
 .prefs .opt{padding-block:9px}
-.prefs .opt .hint{max-width:700px;overflow-wrap:anywhere}
+.prefs .opt .hint{max-width:calc(700px*var(--f));overflow-wrap:anywhere}
 .prefs .opt .hint:not(details,.warn-t,:has(p,.hint)){display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .prefs .opt .hint>.note{margin-top:6px}
 .prefs .opt .btn:not(.quiet){min-height:48px;padding:4px 24px}

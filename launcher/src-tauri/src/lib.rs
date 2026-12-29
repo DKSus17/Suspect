@@ -64,7 +64,7 @@ use tauri::{AppHandle, Emitter, Manager};
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The version as it is shown: [`VERSION`] is the same one as tools order it.
 pub const LABEL: &str = concat!("v", env!("CARGO_PKG_VERSION"));
-const PATREON: &str = "https://www.patreon.com/suspectproject";
+const KOFI: &str = "https://ko-fi.com/dksuspect";
 
 type Answer<T> = Result<T, String>;
 
@@ -607,7 +607,8 @@ pub(crate) fn run_boosted(home: &Home, cfg: &Config, extra: &Extra, say: &dyn Fn
     boost::around(home, cfg, &pc, ready, say, tell, || run_once(home, cfg, extra, say))
 }
 
-/// Whether a start would first run the shader preparation (`--play` without a console asks).
+/// Whether a start would first run the shader preparation (`--play` without a console asks). What Native has to make after its first start
+/// only Native knows: that start is shown once it says so (`cli.rs`).
 pub(crate) fn needs_preparation(home: &Home, cfg: &Config, extra: &Extra) -> Answer<bool> {
     let pc = pc(true);
     if native::active(home, cfg, &pc) == native::NATIVE {
@@ -617,19 +618,50 @@ pub(crate) fn needs_preparation(home: &Home, cfg: &Config, extra: &Extra) -> Ans
     Ok(!engine::prepared(&engine::plan(home, cfg, &pc, extra)?))
 }
 
-/// Why a `--play` without a console opened the window: "prepare_first", or what stopped the start.
-static QUICK: Mutex<Option<String>> = Mutex::new(None);
+/// A `--play` without a console that opened the window (`cli.rs`).
+#[derive(Default)]
+pub(crate) struct Quick {
+    /// "prepare_first", or what stopped the start.
+    pub why: String,
+    /// What it was asked with, for the window to start it so.
+    pub safe: bool,
+    pub clean: bool,
+    /// The start itself, where it goes on.
+    pub going: Option<Going>,
+}
+
+/// A start that goes on in a thread of its own: what it said so far and says from here on, and how it ends.
+pub(crate) struct Going {
+    pub said: Vec<Progress>,
+    pub more: std::sync::mpsc::Receiver<Progress>,
+    pub end: std::thread::JoinHandle<Answer<sessions::Session>>,
+}
+
+static QUICK: Mutex<Option<Quick>> = Mutex::new(None);
 
 /// `None`: the window opens and says why (`cli.rs`).
-pub(crate) fn quick_window<T>(why: String) -> Option<T> {
-    *held(&QUICK) = Some(why);
+pub(crate) fn quick_window<T>(quick: Quick) -> Option<T> {
+    *held(&QUICK) = Some(quick);
     None
 }
 
-/// Once: why a start from a desktop shortcut or Steam opened the window.
+/// Once: why a start from a desktop shortcut or Steam opened the window. From here on the page is told of one that goes on as of its own.
 #[tauri::command]
-fn quick_reason() -> Option<String> {
-    held(&QUICK).take()
+fn quick_reason(app: AppHandle) -> Option<serde_json::Value> {
+    let Quick { why, safe, clean, going } = held(&QUICK).take()?;
+    let answer = serde_json::json!({ "why": why, "safe": safe, "clean": clean, "going": going.is_some() });
+    if let Some(Going { mut said, more, end }) = going {
+        said.extend(more.try_iter());
+        // (The game was there before this window, which then does not stay in front of it.)
+        if said.iter().any(|p| p.state == "running") && !end.is_finished() {
+            let _ = app.get_webview_window("main").map(|w| w.minimize());
+        }
+        start_thread(app, move |say| {
+            said.into_iter().chain(more).for_each(say);
+            end.join().unwrap_or_else(|_| Err("start_failed".into())).map(Some)
+        });
+    }
+    Some(answer)
 }
 
 fn desktop(app: &AppHandle) -> Answer<PathBuf> {
@@ -817,7 +849,8 @@ async fn settings_view() -> Answer<settings::View> {
     off(settings_now).await
 }
 
-/// SUSPECT NATIVE's options: the lines of its own files. `changes` writes some first, `ps5` the PS5 Pro profile.
+/// SUSPECT NATIVE's options: the lines of its own files. `changes` writes some first, `ps5` the PS5 Pro profile, `console`
+/// a console by itself, `reset` has all of them at the game's own, and `undo` has them as they were before that.
 #[tauri::command]
 async fn native_options() -> Answer<native_settings::View> {
     off(|| native_settings::view(&Home::find()?, &pc(false))).await
@@ -831,6 +864,21 @@ async fn native_options_change(changes: Vec<native_settings::Change>) -> Answer<
 #[tauri::command]
 async fn native_options_ps5() -> Answer<native_settings::View> {
     off(|| native_settings::ps5(&Home::find()?, &pc(false))).await
+}
+
+#[tauri::command]
+async fn native_options_console(which: String) -> Answer<native_settings::View> {
+    off(move || native_settings::console(&Home::find()?, &pc(false), &which)).await
+}
+
+#[tauri::command]
+async fn native_options_reset() -> Answer<native_settings::View> {
+    off(|| native_settings::reset(&Home::find()?, &pc(false))).await
+}
+
+#[tauri::command]
+async fn native_options_undo() -> Answer<native_settings::View> {
+    off(|| native_settings::undo_reset(&Home::find()?, &pc(false))).await
 }
 
 /// Classic's controls for the first page; nothing is written.
@@ -1744,7 +1792,7 @@ fn link(which: &str) -> Option<String> {
     match which {
         "x" => Some("https://x.com/DKSuspect".into()),
         "tiktok" => Some("https://www.tiktok.com/@dksuspect".into()),
-        "patreon" => Some(PATREON.into()),
+        "kofi" => Some(KOFI.into()),
         "fluxer" => Some("https://fluxer.gg/yH120KAu".into()),
         "virage" => Some("https://github.com/VIrage-bench/VIrage".into()),
         // The community's channel where the way to get the DLSS 5 model is explained (for who is on the server: "fluxer" invites).
@@ -1758,9 +1806,9 @@ fn link(which: &str) -> Option<String> {
 fn suspect_official_social_links() {
     assert_eq!(link("x").as_deref(), Some("https://x.com/DKSuspect"));
     assert_eq!(link("tiktok").as_deref(), Some("https://www.tiktok.com/@dksuspect"));
-    assert_eq!(link("patreon").as_deref(), Some("https://www.patreon.com/suspectproject"));
+    assert_eq!(link("kofi").as_deref(), Some("https://ko-fi.com/dksuspect"));
     assert_eq!(link("fluxer").as_deref(), Some("https://fluxer.gg/yH120KAu"));
-    for key in ["X", "tikTok", "https://x.com/DKSuspect", "tiktok?to=elsewhere", "patreon/"] {
+    for key in ["X", "tikTok", "https://x.com/DKSuspect", "tiktok?to=elsewhere", "kofi/"] {
         assert!(link(key).is_none());
     }
 }
@@ -1768,7 +1816,7 @@ fn suspect_official_social_links() {
 #[test]
 fn links_are_fixed_https_addresses() {
     assert_eq!(link("streamline").as_deref(), Some("https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16"));
-    for which in ["patreon", "x", "tiktok", "fluxer", "streamline", "virage"] {
+    for which in ["kofi", "x", "tiktok", "fluxer", "streamline", "virage"] {
         assert!(link(which).is_some_and(|u| u.starts_with("https://")), "{which}");
     }
     for which in ["", "vise", "Streamline","https://example.com", "file:///C:/Windows"] {
@@ -1996,6 +2044,9 @@ pub fn run() {
             native_options,
             native_options_change,
             native_options_ps5,
+            native_options_console,
+            native_options_reset,
+            native_options_undo,
             old_keys_bring,
             settings_seen,
             settings_variable,

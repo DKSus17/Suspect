@@ -10,11 +10,15 @@
   const REF_W = 1585, REF_H = 992;
   const has = (c) => root.classList.contains(c);
 
-  // ── scale: the design's pixels, as many as fit; what is left over is the scene's ──
+  // ── scale: the design's pixels, as many as fit up to LARGEST. The rest of a larger window goes to the panel (`--f`,
+  //    shell.css), which shows more, not the same enlarged; past the design's own size half as much again of both ──
+  const LARGEST = .7;
   let s = 1, k = 1;
   function fit() {
-    s = Math.min(innerWidth / REF_W, innerHeight / REF_H) || 1;
+    const whole = Math.min(innerWidth / REF_W, innerHeight / REF_H) || 1;
+    s = Math.min(whole, LARGEST * Math.sqrt(Math.max(1, whole)));
     root.style.setProperty('--s', s.toFixed(5));
+    root.style.setProperty('--f', (whole / s).toFixed(5));
     ui.style.width = `${innerWidth / s}px`;
     ui.style.height = `${innerHeight / s}px`;
     // Rectangles are the screen's and lengths inside the interface are the design's: `k` goes from one to the other.

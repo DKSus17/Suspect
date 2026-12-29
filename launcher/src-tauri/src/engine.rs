@@ -693,6 +693,8 @@ pub struct Progress {
     /// What `done` counts, a second, measured (`rate.rs`); `None`: not measured, or not enough yet.
     pub rate: Option<f64>,
     pub message: String,
+    /// What Native had not made before the game, which stops to make it ("native_first", "native_left", "native_room"); "": nothing.
+    pub short: &'static str,
     /// "native" for a start of Suspect Native (`native.rs`); "" is Classic.
     pub engine: &'static str,
 }

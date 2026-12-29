@@ -34,10 +34,10 @@ pub struct State {
     pub also: Vec<Also>,
     /// The player's MFG Unlocker in the engine chosen, which is no mod of the list.
     pub unlocker: Option<Unlocker>,
-    /// Each `winmm.dll` beside Native's two programs, by its whole path. A start without mods has it too: Windows loads
-    /// the one beside the game's program before anything of the engine runs, and the engine the other one before it
-    /// looks at `SUSPECT_NATIVE_NO_MODS` (`load_winmm` of its `mods.rs`). It is told, and never touched.
-    pub winmm: Vec<String>,
+    /// Each mods' loader beside Native's two programs that goes by the name of a library of Windows' ([`beside`]), by its
+    /// whole path. A start without mods may have it too: Windows loads the one beside the game's program before anything
+    /// of the engine runs, and the engine the other one (`load_proxies` of its `mods.rs`). It is told, and never touched.
+    pub beside: Vec<String>,
     /// The versions that still have Spotify Radio ([`home::has_radio`]): deleted with it, the game stays changed.
     pub radio: Vec<String>,
 }
@@ -80,7 +80,7 @@ fn there(dir: &Path) -> Vec<String> {
 
 /// `engine`: the folder of the Classic version chosen. `local`: `%LOCALAPPDATA%`.
 pub fn state(home: &Home, engine: Option<&Path>, local: Option<&Path>) -> State {
-    let (dir, native) = (home.mods(), crate::native::dir(home));
+    let dir = home.mods();
     let (earlier, _) = put_in(&dir, &noted_folders(home));
     let mut list = add::list(home);
     // (Put there by hand: a mod of the player's that is noted is theirs, whatever it brought.)
@@ -96,9 +96,37 @@ pub fn state(home: &Home, engine: Option<&Path>, local: Option<&Path>) -> State 
             let dll = crate::toml_start::UNLOCKERS.iter().rev().map(|n| root.join("mfg").join(n)).find(|p| p.is_file())?;
             Some(Unlocker { file: dll.file_name()?.to_string_lossy().into_owned(), last: add::last_of(home, &dll) })
         }),
-        winmm: [native.join("winmm.dll"), native.join(crate::native::NATIVE).join("winmm.dll")].iter().filter(|file| file.is_file()).map(|file| file.display().to_string()).collect(),
+        beside: beside(home).map(|file| file.display().to_string()).collect(),
         radio: versions_that(home, home::has_radio),
     }
+}
+
+/// Each `winmm.dll` beside Native's two programs.
+fn winmm(home: &Home) -> impl Iterator<Item = PathBuf> {
+    of_native(home, "winmm.dll").into_iter().filter(|file| file.is_file())
+}
+
+/// The same, and an `xinput1_4.dll` beside the game's own program, which Windows loads with it. (The one beside the other, Native
+/// leaves out of a start without mods: `proxies` of its `mods.rs`.)
+fn beside(home: &Home) -> impl Iterator<Item = PathBuf> {
+    let [_, below] = of_native(home, LOADER);
+    winmm(home).chain(Some(below).filter(|file| file.is_file()))
+}
+
+/// What has this name beside each of Native's two programs.
+fn of_native(home: &Home, name: &str) -> [PathBuf; 2] {
+    let native = crate::native::dir(home);
+    [native.join(name), native.join(crate::native::NATIVE).join(name)]
+}
+
+/// Whether Native loads what may be another maker's MFG Unlocker, by its name, and so leaves its own off: `begins` and
+/// `is_unlocker` of its `render/mfg.rs`.
+pub(crate) fn others_unlocker(home: &Home) -> bool {
+    let is_one = |name: &String| {
+        let name = name.to_ascii_lowercase();
+        name == "winmm.dll" || name.replace(['-', '_', ' '], "").contains("mfgunlock")
+    };
+    winmm(home).next().is_some() || std::iter::once(home.mods()).chain(of_native(home, "mods")).any(|dir| there(&dir).iter().any(is_one))
 }
 
 fn versions_that(home: &Home, has: impl Fn(&Path) -> bool) -> Vec<String> {
@@ -112,12 +140,10 @@ fn versions_that(home: &Home, has: impl Fn(&Path) -> bool) -> Vec<String> {
 /// those beside its two programs. (`mod_folders` and `dirs_of` of their `mods.rs`.)
 fn also(home: &Home, local: Option<&Path>) -> Vec<Also> {
     let classic = [home::FOLDER, home::FOLDER_BEFORE].into_iter().filter_map(|name| Some(local?.join(name).join("mods"))).chain([home.versions().join("mods")]);
-    let native = crate::native::dir(home);
-    let native = [native.join("mods"), native.join(crate::native::NATIVE).join("mods")];
     let used = std::fs::canonicalize(home.mods()).ok();
     classic
         .map(|dir| (crate::native::CLASSIC, dir))
-        .chain(native.map(|dir| (crate::native::NATIVE, dir)))
+        .chain(of_native(home, "mods").map(|dir| (crate::native::NATIVE, dir)))
         // (One data folder may be a link to the other.)
         .filter(|(_, dir)| std::fs::canonicalize(dir).is_ok_and(|at| Some(at) != used))
         .map(|(engine, dir)| Also { engine, mods: there(&dir), dir: dir.display().to_string() })
@@ -520,10 +546,10 @@ mod tests {
     #[test]
     fn the_window_is_told_what_a_start_without_mods_has_all_the_same() {
         let s = Scratch::new("mods-winmm");
-        let told = || serde_json::to_value(state(&s.0, None, None)).unwrap()["winmm"].clone();
+        let told = || serde_json::to_value(state(&s.0, None, None)).unwrap()["beside"].clone();
         let native = s.0.root.join("native");
-        // Only that name, and only there: not another engine's, nor a mod's.
-        for file in ["versions/v2.4.0/winmm.dll", "mods/winmm.dll", "native/mods/winmm.dll", "native/native/other.dll"] {
+        // Only those names, and only there: not another engine's, nor a mod's.
+        for file in ["versions/v2.4.0/winmm.dll", "versions/v2.4.0/xinput1_4.dll", "mods/xinput1_4.dll", "mods/winmm.dll", "native/mods/winmm.dll", "native/native/other.dll"] {
             write(&s.0.root, file, "x");
         }
         std::fs::create_dir_all(native.join("winmm.dll")).unwrap();
@@ -536,6 +562,11 @@ mod tests {
         let before = tree(&s.0.root);
         assert_eq!(told(), serde_json::json!([beside.display().to_string(), below.display().to_string()]));
         assert_eq!(tree(&s.0.root), before, "neither is touched");
+        // The other name counts beside the game's program alone: a start without mods leaves out the one beside Native's own.
+        write(&native, "xinput1_4.dll", "z");
+        assert_eq!(told().as_array().unwrap().len(), 2);
+        write(&native, "native/xinput1_4.dll", "z");
+        assert_eq!(told()[2], serde_json::json!(native.join("native").join("xinput1_4.dll").display().to_string()));
     }
 
     #[test]
@@ -623,7 +654,7 @@ mod tests {
         let change = hold(&s.0, true).unwrap();
         assert_eq!((hold(&s.0, false).unwrap_err(), hold(&s.0, true).unwrap_err()), ("mods_busy".into(), "mods_busy".into()));
         // Native does not start over it, whatever is to be started.
-        assert_eq!(crate::native::play(&s.0, &Default::default(), None, &|_| {}).map(drop).unwrap_err(), "mods_busy");
+        assert_eq!(crate::native::play(&s.0, &Default::default(), "", "", None, &|_| {}).map(drop).unwrap_err(), "mods_busy");
         drop(change);
         assert!(hold(&s.0, false).is_ok());
         // Another program that looks at the file for a moment stops no change.

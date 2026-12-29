@@ -28,6 +28,27 @@ The next ones are under the MIT License. Its text is below, once, for all of the
   (crates/suspect-gpu/src/nr/scale.hlsl, scale.rs and present.rs)
     Copyright 2021-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 
+  AMD Anti-Lag 2.0 SDK, whose numbers and structures the Anti-Lag 2 switch uses (crates/suspect-gpu/src/antilag.rs)
+    Copyright (c) 2024 Advanced Micro Devices, Inc. All rights reserved.
+
+  KetcappDev's Larp Universal Rain Fix (https://github.com/KetcappDev/Larp-Universal-Rain-Fix), on which the rain in free
+  roam is based (apps/suspect/src/rain.rs)
+    Copyright (c) 2026 Larp-Universal-Rain-Fix contributors
+
+  native-truekeys by Night6767 (https://github.com/Night6767/native-truekeys), after which the key bindings are
+  (packaging/runtime/bindings.ini)
+    Copyright (c) 2026 the truekeys contributors
+
+  darktable Uniform Color Space, one of the colour spaces of the RenoDX tone mapper (shaders/hdr/renodx/color/dtucs.hlsl)
+    Copyright 2022 - Aurélien PIERRE / darktable project
+    https://eng.aurelienpierre.com/2022/02/color-saturation-control-for-the-21th-century/
+    MIT with addenda: any reuse includes the names of the author and of the project and the source URL, and the user
+    interface calls it "darktable Uniform Color Space" or "darktable UCS".
+
+  allenwp tonemapping curve, in the RenoDX files (shaders/hdr/renodx/tonemap/allenwp.hlsl;
+  https://allenwp.com/blog/2025/05/29/allenwp-tonemapping-curve/)
+    Copyright (c) 2025 Allen Pestaluky
+
 MIT License
 
 Permission is hereby granted, free of charge, to any person obtaining a copy

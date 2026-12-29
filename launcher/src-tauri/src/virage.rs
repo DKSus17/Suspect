@@ -405,7 +405,7 @@ fn first_cache(home: &Home, engine: &str, tell: &dyn Fn(u64, u64)) -> Result<(),
     let from = if engine == native::NATIVE {
         // Its pipelines may still be compiling behind, into the folder that is about to be read.
         native::stop_later(home);
-        native::native_home(home).join("cache-next")
+        home.native_cache()
     } else {
         cachesize::toml_cache_in(&home.root)
     };

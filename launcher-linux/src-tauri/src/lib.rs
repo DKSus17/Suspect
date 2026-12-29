@@ -65,7 +65,7 @@ pub const LABEL: &str = match (
 };
 /// This project's page: its releases, its guides and the engine this launcher downloads.
 const SITE: &str = "https://github.com/DKSus17/Suspect";
-const PATREON: &str = "https://www.patreon.com/suspectproject";
+const KOFI: &str = "https://ko-fi.com/dksuspect";
 
 type Answer<T> = Result<T, String>;
 
@@ -1148,12 +1148,12 @@ async fn import_bring(parts: Vec<String>) -> Answer<Vec<String>> {
 
 // ---- outside ----
 
-/// An address the launcher may open: this project's page, our Patreon and Fluxer, and NVIDIA's
+/// An address the launcher may open: this project's page, our Ko-fi and Fluxer, and NVIDIA's
 /// Streamline SDK release page. All are pinned here, never taken from the manifest.
 fn link(which: &str) -> Option<String> {
     match which {
         "site" => Some(SITE.into()),
-        "patreon" => Some(PATREON.into()),
+        "kofi" => Some(KOFI.into()),
         "streamline" => Some(nvfiles::SDK_PAGE.into()),
         "fluxer" => Some("https://fluxer.gg/yH120KAu".into()),
         _ => None,
@@ -1164,7 +1164,7 @@ fn link(which: &str) -> Option<String> {
 fn links_are_fixed_https_addresses() {
     assert_eq!(link("streamline").as_deref(), Some("https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16"));
     assert_eq!(link("fluxer").as_deref(), Some("https://fluxer.gg/yH120KAu"));
-    for which in ["site", "patreon", "fluxer", "streamline"] {
+    for which in ["site", "kofi", "fluxer", "streamline"] {
         assert!(link(which).is_some_and(|u| u.starts_with("https://")), "{which}");
     }
     for which in ["", "Streamline", "https://example.com", "file:///C:/Windows"] {
