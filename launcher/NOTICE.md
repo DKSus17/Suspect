@@ -77,7 +77,7 @@ programs on the player's PC from the player's own copy of the game, and has no f
 
 **Its source (GPL-3.0, section 6).** The complete corresponding source of that file, with those changes, comes with
 every release of ours that has the file, as `Suspect-Native-<version>-source.zip`. The changes alone are
-`native/vibration.patch`, `native/identity.patch`, `native/switches.py`, `native/names.py`, `native/features.patch` and `native/ps5-pro.patch` in this program's source, and Darner's own source is at https://git.gtahub.st/TrustNo1/Darner
+`native/vibration.patch`, `native/identity.patch`, `native/switches.py`, `native/names.py`, `native/features.patch` and the other `.patch` files in `native/`, in this program's source, and Darner's own source is at https://git.gtahub.st/TrustNo1/Darner
 (tag `v2026.12.28.01`). How to build it is in `scripts/build-native.ps1`.
 
 **Its licence and credits.** Darner's `LICENSE`, `NOTICE.md`, `CREDITS.md` and `THIRD-PARTY-NOTICES.md`, and the

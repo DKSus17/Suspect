@@ -11,4 +11,4 @@ menu/source/src/*.cpp whitespace=cr-at-eol
 native/identity.patch -text
 native/vibration.patch -text
 native/features.patch -text
-native/ps5-pro.patch -text
+native/*.patch -text
