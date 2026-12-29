@@ -1,0 +1,276 @@
+From 1f8230529a3390615a71e13cd2e37ba37a31e5b4 Mon Sep 17 00:00:00 2001
+From: sikrohytv125 <366349106+sikrohytv125@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 10:49:02 +0300
+Subject: [PATCH] F1's "Reset all" keeps the settings it replaces
+
+"Reset all to play defaults" had no way back. It now keeps settings.ini and the menu's own file as they were, beside themselves (settings.ini.before-reset, menu_style.ini.before-reset), and says so. Suspect's launcher puts them back ("Undo: Reset all" on Native's pages). A reset that changes nothing leaves the copies of the one before it.
+---
+ locales/cs.json                               |  1 +
+ locales/de.json                               |  1 +
+ locales/en.json                               |  1 +
+ locales/es.json                               |  1 +
+ locales/fr.json                               |  1 +
+ locales/it.json                               |  1 +
+ locales/pl.json                               |  1 +
+ locales/pt-BR.json                            |  1 +
+ locales/ru.json                               |  1 +
+ locales/tr.json                               |  1 +
+ locales/zh-CN.json                            |  1 +
+ locales/zh-TW.json                            |  1 +
+ .../crates/suspect-pc/src/panels/f1/tools.rs  | 70 ++++++++++++++++++-
+ native/docs/F1_MENU.md                        |  2 +-
+ 14 files changed, 81 insertions(+), 3 deletions(-)
+
+diff --git a/locales/cs.json b/locales/cs.json
+index f290466010de10aa5f2df8508623947bb241c5ab..621ea5fc4be6ff12996bd0fa143641c0ca2af2b1 100644
+--- a/locales/cs.json
++++ b/locales/cs.json
+@@ -430,6 +430,7 @@
+         "look.reset.yes": "Ano",
+         "look.reset_all.about": "Vrátí všechna nastavení v této nabídce na výchozí hodnoty. Při příštím spuštění se znovu nabídne automatické nastavení. Uložené pozice, složky a vzhled nabídky zůstanou zachovány.",
+         "look.reset_all.done": "Výchozí nastavení hry bylo obnoveno. Některé změny se projeví při příštím spuštění.",
++        "look.reset_all.kept": "Předchozí nastavení zůstává uložené: vrátí ho „Zpět“ v možnostech launcheru.",
+         "look.reset_all.label": "Obnovit výchozí nastavení",
+         "look.reset_all.value": "Obnovit",
+         "look.reset_controls.about": "Obnoví výchozí přiřazení kláves, citlivost myši a její přepínače pro rozložení Suspect. Akci potvrďte dvojím stisknutím.",
+diff --git a/locales/de.json b/locales/de.json
+index 107144452cf463951fa4fdd1a83957fff50bd8ae..cfb9a282bd6a2dd4fe74b67040be57e00f599fc8 100644
+--- a/locales/de.json
++++ b/locales/de.json
+@@ -435,6 +435,7 @@
+         "look.reset.yes": "Ja",
+         "look.reset_all.about": "Setzt jede Einstellung dieses Menüs auf ihren Standard zurück; die automatische Erkennung bietet ihre Werte beim nächsten Start erneut an. Spielstände, Ordner und das Aussehen dieses Menüs bleiben.",
+         "look.reset_all.done": "Zurückgesetzt. Die Standards gelten wieder, manche ab dem nächsten Start.",
++        "look.reset_all.kept": "Was du hattest, bleibt erhalten: „Rückgängig“ in den Optionen des Launchers bringt es zurück.",
+         "look.reset_all.label": "Alles auf Spiel-Standard zurücksetzen",
+         "look.reset_all.value": "Zurücksetzen",
+         "look.reset_controls.about": "Setzt alle Tasten, die Mausempfindlichkeit und die Mausschalter auf ihre Standardwerte (Suspect) zurück. Zweimal drücken.",
+diff --git a/locales/en.json b/locales/en.json
+index a6e805d61dc84eb6dc31ced58a4947431a24d86f..55e497e7da82027bd98deb37f9e64221feb34e5a 100644
+--- a/locales/en.json
++++ b/locales/en.json
+@@ -402,6 +402,7 @@
+         "look.reset.yes": "Yes",
+         "look.reset_all.about": "Puts every setting of this menu back to its default; auto-detect offers its picks again at the next start. Your game saves, the folders and this menu’s look are kept.",
+         "look.reset_all.done": "Reset. Play defaults are back; some apply at the next start.",
++        "look.reset_all.kept": "What you had is kept: Undo in the launcher’s options brings it back.",
+         "look.reset_all.label": "Reset all to play defaults",
+         "look.reset_all.value": "Reset",
+         "look.reset_controls.about": "Puts every key, the mouse sensitivity and the mouse switches back to their defaults (Suspect). Press twice.",
+diff --git a/locales/es.json b/locales/es.json
+index 12f3c2cde59f59fea6726b25586ad04548be3dfa..bcf29de5c290a59b08e4819e936be5fd557f9f5b 100644
+--- a/locales/es.json
++++ b/locales/es.json
+@@ -433,6 +433,7 @@
+         "look.reset.yes": "Sí",
+         "look.reset_all.about": "Devuelve cada ajuste de este menú a su valor predeterminado; la detección automática vuelve a ofrecer sus valores en el próximo inicio. Se conservan tus partidas, las carpetas y el aspecto de este menú.",
+         "look.reset_all.done": "Restablecido. Vuelven los valores predeterminados; algunos se aplican en el próximo inicio.",
++        "look.reset_all.kept": "Lo que tenías se guarda: Deshacer, en las opciones del launcher, lo devuelve.",
+         "look.reset_all.label": "Restablecer todo a los valores de juego",
+         "look.reset_all.value": "Restablecer",
+         "look.reset_controls.about": "Devuelve todas las teclas, la sensibilidad del ratón y sus interruptores a sus valores predeterminados (Suspect). Pulsa dos veces.",
+diff --git a/locales/fr.json b/locales/fr.json
+index f5d4d5bc3446df513fb64bed4df7eb1b559d8190..bea5dcfdcf6180f950b8bf77fc12645a005672b3 100644
+--- a/locales/fr.json
++++ b/locales/fr.json
+@@ -435,6 +435,7 @@
+         "look.reset.yes": "Oui",
+         "look.reset_all.about": "Remet chaque réglage de ce menu à sa valeur par défaut ; la détection automatique repropose ses choix au prochain démarrage. Tes sauvegardes, les dossiers et l’apparence de ce menu sont gardés.",
+         "look.reset_all.done": "Réinitialisé. Les valeurs par défaut reviennent ; certaines au prochain démarrage.",
++        "look.reset_all.kept": "Ce que tu avais est gardé : Annuler, dans les options du launcher, le remet.",
+         "look.reset_all.label": "Tout remettre aux réglages de jeu par défaut",
+         "look.reset_all.value": "Réinitialiser",
+         "look.reset_controls.about": "Remet toutes les touches, la sensibilité de la souris et ses interrupteurs à leurs valeurs par défaut (Suspect). Appuyez deux fois.",
+diff --git a/locales/it.json b/locales/it.json
+index 479c6590f34da3de9c3bc10ce445fd6b72f37ae1..f67f1a23545b483726122ee47521176ada69146b 100644
+--- a/locales/it.json
++++ b/locales/it.json
+@@ -432,6 +432,7 @@
+         "look.reset.yes": "Sì",
+         "look.reset_all.about": "Riporta ogni impostazione di questo menu al suo valore predefinito; il rilevamento automatico ripropone le sue scelte al prossimo avvio. Salvataggi, cartelle e aspetto di questo menu restano.",
+         "look.reset_all.done": "Ripristinato. Tornano i valori predefiniti; alcuni al prossimo avvio.",
++        "look.reset_all.kept": "Quello che avevi è conservato: Annulla, nelle opzioni del launcher, lo ripristina.",
+         "look.reset_all.label": "Ripristina tutto ai valori di gioco",
+         "look.reset_all.value": "Ripristina",
+         "look.reset_controls.about": "Riporta tutti i tasti, la sensibilità del mouse e i suoi interruttori ai valori predefiniti (Suspect). Premi due volte.",
+diff --git a/locales/pl.json b/locales/pl.json
+index 06093375294f5c7190f6527a6aef33a335d4c694..bb1b4cb6af1b48b0b574b2fc8abc2fd3a52cef5b 100644
+--- a/locales/pl.json
++++ b/locales/pl.json
+@@ -431,6 +431,7 @@
+         "look.reset.yes": "Tak",
+         "look.reset_all.about": "Przywraca każde ustawienie tego menu do domyślnego; automatyczne wykrywanie znów zaproponuje swoje wartości przy następnym uruchomieniu. Zapisy gry, foldery i wygląd tego menu zostają.",
+         "look.reset_all.done": "Przywrócono. Wartości domyślne wróciły; niektóre od następnego uruchomienia.",
++        "look.reset_all.kept": "To, co było, zostaje zachowane: Cofnij w opcjach launchera to przywraca.",
+         "look.reset_all.label": "Przywróć wszystko do domyślnych",
+         "look.reset_all.value": "Przywróć",
+         "look.reset_controls.about": "Przywraca domyślne klawisze, czułość myszy i jej przełączniki (Suspect). Naciśnij dwa razy.",
+diff --git a/locales/pt-BR.json b/locales/pt-BR.json
+index 85f2bb713ef4ff1e364de1b2df439199172f3b3c..f364578538c48f6df5d330db0f04b7b8f1a9853e 100644
+--- a/locales/pt-BR.json
++++ b/locales/pt-BR.json
+@@ -431,6 +431,7 @@
+         "look.reset.yes": "Sim",
+         "look.reset_all.about": "Volta cada configuração deste menu ao padrão; a detecção automática oferece suas escolhas de novo na próxima inicialização. Seus saves, as pastas e a aparência deste menu são mantidos.",
+         "look.reset_all.done": "Restaurado. Os padrões voltaram; alguns valem na próxima inicialização.",
++        "look.reset_all.kept": "O que você tinha fica guardado: Desfazer, nas opções do launcher, traz de volta.",
+         "look.reset_all.label": "Restaurar tudo para os padrões de jogo",
+         "look.reset_all.value": "Restaurar",
+         "look.reset_controls.about": "Volta todas as teclas, a sensibilidade do mouse e seus interruptores aos padrões (Suspect). Pressione duas vezes.",
+diff --git a/locales/ru.json b/locales/ru.json
+index c4a49639b4de1bb5f88eae7fd7e787289cfbc545..708c6550e51517a5e6e6b90bee8f028a11aeedcd 100644
+--- a/locales/ru.json
++++ b/locales/ru.json
+@@ -428,6 +428,7 @@
+     "look.reset.yes": "Да",
+     "look.reset_all.about": "Возвращает каждую настройку этого меню к значению по умолчанию; автоопределение снова предложит свои значения при следующем запуске. Сохранения, папки и вид этого меню остаются.",
+     "look.reset_all.done": "Сброшено. Значения по умолчанию вернулись; некоторые — со следующего запуска.",
++    "look.reset_all.kept": "Прежние настройки сохранены: «Отменить» в параметрах лаунчера вернёт их.",
+     "look.reset_all.label": "Сбросить всё к игровым значениям",
+     "look.reset_all.value": "Сбросить",
+     "look.reset_controls.about": "Возвращает все клавиши, чувствительность мыши и её переключатели к значениям по умолчанию (Suspect). Нажмите дважды.",
+diff --git a/locales/tr.json b/locales/tr.json
+index e95a4082bb3da60e6e8bf27334f1488f76870e00..5e8c95254fddc7f826e66c919099213c99da7a59 100644
+--- a/locales/tr.json
++++ b/locales/tr.json
+@@ -432,6 +432,7 @@
+         "look.reset.yes": "Evet",
+         "look.reset_all.about": "Bu menüdeki her ayarı varsayılanına döndürür; otomatik algılama sonraki başlatmada seçimlerini yeniden önerir. Oyun kayıtların, klasörler ve bu menünün görünümü korunur.",
+         "look.reset_all.done": "Sıfırlandı. Varsayılanlar geri geldi; bazıları sonraki başlatmada.",
++        "look.reset_all.kept": "Öncekiler saklandı: launcher seçeneklerindeki Geri al onları geri getirir.",
+         "look.reset_all.label": "Tümünü oyun varsayılanlarına sıfırla",
+         "look.reset_all.value": "Sıfırla",
+         "look.reset_controls.about": "Tüm tuşları, fare hassasiyetini ve fare anahtarlarını varsayılanlarına (Suspect) döndürür. İki kez basın.",
+diff --git a/locales/zh-CN.json b/locales/zh-CN.json
+index 2d9a243da06874c0b31f49bcf04b426e222acfdb..513e4f187c824a25f0672ef9dae2e27121fe0929 100644
+--- a/locales/zh-CN.json
++++ b/locales/zh-CN.json
+@@ -435,6 +435,7 @@
+         "look.reset.yes": "是",
+         "look.reset_all.about": "将本菜单的每项设置恢复为默认值；下次启动时自动检测会再次给出建议。游戏存档、文件夹和本菜单的外观保留。",
+         "look.reset_all.done": "已恢复默认值，部分在下次启动时生效。",
++        "look.reset_all.kept": "原来的设置已保留：启动器选项中的“撤销”可以恢复。",
+         "look.reset_all.label": "恢复启动默认设置",
+         "look.reset_all.value": "恢复",
+         "look.reset_controls.about": "将所有按键、鼠标灵敏度和鼠标开关恢复默认 (Suspect)。按两次。",
+diff --git a/locales/zh-TW.json b/locales/zh-TW.json
+index ae4bc263b6ade9c50025b05f8d8307351f961cc7..94ca62378cad62b3528c2fc7ea256a2341f57d63 100644
+--- a/locales/zh-TW.json
++++ b/locales/zh-TW.json
+@@ -434,6 +434,7 @@
+         "look.reset.yes": "是",
+         "look.reset_all.about": "將本選單的每項設定恢復為預設值；下次啟動時自動偵測會再次提供建議。遊戲存檔、資料夾與本選單的外觀保留。",
+         "look.reset_all.done": "已恢復預設值，部分於下次啟動時生效。",
++        "look.reset_all.kept": "原來的設定已保留：啟動器選項中的「復原」可以還原。",
+         "look.reset_all.label": "全部恢復為遊玩預設值",
+         "look.reset_all.value": "恢復",
+         "look.reset_controls.about": "將所有按鍵、滑鼠靈敏度和滑鼠開關恢復預設 (Suspect)。按兩次。",
+diff --git a/native/crates/suspect-pc/src/panels/f1/tools.rs b/native/crates/suspect-pc/src/panels/f1/tools.rs
+index bc9020bdd33d41ccc48cc7904a2b2904bcaa7d08..ffb1a184db497c122682e53f74d40bd0dc782779 100644
+--- a/native/crates/suspect-pc/src/panels/f1/tools.rs
++++ b/native/crates/suspect-pc/src/panels/f1/tools.rs
+@@ -317,8 +317,9 @@ pub(super) fn list_act(s: &mut State, act: u32) {
+ /// RESET ALL TO PLAY DEFAULTS: every setting of this menu back to its default (the title's
+ /// settings, the console and the start options); the game's saves, the menu's own look and the
+ /// folders stay. The auto-detect mark goes too, so the next start offers its picks again (as
+-/// Darner's reset, which deletes its settings file).
++/// Darner's reset, which deletes its settings file). Both files are kept as they were ([`keep_before_reset`]).
+ pub(super) fn reset_all(s: &mut State) {
++    let was = both_files(&s.path);
+     for o in 0..s.opts.len() {
+         if s.opts[o].env.is_none() {
+             let def = s.opts[o].def;
+@@ -343,7 +344,47 @@ pub(super) fn reset_all(s: &mut State) {
+     menu::set_value(s, rig::AUTO_KEY, None);
+     menu::set_value(s, rig::OFFERED_KEY, None);
+     tracing::info!("settings       menu: every setting reset to its default");
+-    say(s, t("look.reset_all.done"));
++    match keep_before_reset(was) {
++        Ok(true) => say(s, format!("{} {}", t("look.reset_all.done"), t("look.reset_all.kept"))),
++        Ok(false) => say(s, t("look.reset_all.done")),
++        Err(e) => {
++            tracing::warn!("settings       menu: the settings before the reset are not kept ({e})");
++            say(s, t("look.reset_all.done"));
++        }
++    }
++}
++
++/// `settings.ini` and this menu's own file, each with what is in it (none: there is no such file).
++type Both = [(PathBuf, Option<Vec<u8>>); 2];
++
++fn both_files(settings: &Path) -> Both {
++    [settings.to_path_buf(), super::menu_path(settings)].map(|path| {
++        let bytes = std::fs::read(&path).ok();
++        (path, bytes)
++    })
++}
++
++/// Keeps both files as they `was`, beside them (`settings.ini.before-reset`, `menu_style.ini.before-reset`), for "Undo" in the launcher. A reset
++/// that changed nothing leaves the copies of the one before it. Whether there are new ones.
++fn keep_before_reset(was: Both) -> std::io::Result<bool> {
++    if was.iter().all(|(path, bytes)| *bytes == std::fs::read(path).ok()) {
++        return Ok(false);
++    }
++    for (path, bytes) in was {
++        let copy = path.with_extension("ini.before-reset");
++        match bytes {
++            Some(bytes) => {
++                let new = path.with_extension("ini.new");
++                std::fs::write(&new, bytes)?;
++                std::fs::rename(&new, &copy)?;
++            }
++            None => match std::fs::remove_file(&copy) {
++                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
++                _ => {}
++            },
++        }
++    }
++    Ok(true)
+ }
+ 
+ /// What RESET ALL makes option `key` (its choices' texts `choices`): `None` keeps the
+@@ -370,6 +411,31 @@ fn reset_all_keeps_the_cap_and_what_the_next_start_needs() {
+     assert_eq!(reset_pick("resolution", &["1920x1080"]), Some(None));
+ }
+ 
++#[test]
++fn a_reset_keeps_both_files_as_they_were_and_one_that_changes_nothing_leaves_the_copies() {
++    let dir = std::env::temp_dir().join(format!("suspect-before-reset-{}", std::process::id()));
++    std::fs::create_dir_all(&dir).unwrap();
++    let settings = dir.join("settings.ini");
++    let copies = || ["settings.ini.before-reset", "menu_style.ini.before-reset"].map(|name| std::fs::read(dir.join(name)).ok());
++    // Nothing there: nothing to keep, and no error.
++    assert!(!keep_before_reset(both_files(&settings)).unwrap());
++    let mine = &b"\xef\xbb\xbf[picture]\r\nhdr = on ; mine\r\n"[..];
++    std::fs::write(&settings, mine).unwrap();
++    let was = both_files(&settings);
++    std::fs::write(&settings, b"[picture]\r\nhdr = default\r\n").unwrap();
++    assert!(keep_before_reset(was).unwrap());
++    assert_eq!(copies(), [Some(mine.to_vec()), None]);
++    assert!(!keep_before_reset(both_files(&settings)).unwrap(), "a second one, which changes nothing");
++    assert_eq!(copies()[0].as_deref(), Some(mine));
++    // Both are of one moment, whichever changed.
++    std::fs::write(super::menu_path(&settings), b"aniso = 8\n").unwrap();
++    let was = both_files(&settings);
++    std::fs::write(super::menu_path(&settings), b"").unwrap();
++    assert!(keep_before_reset(was).unwrap());
++    assert_eq!(copies(), [Some(b"[picture]\r\nhdr = default\r\n".to_vec()), Some(b"aniso = 8\n".to_vec())]);
++    std::fs::remove_dir_all(dir).unwrap();
++}
++
+ /// The local time as a file name can hold it: `2026-11-27 23-45-10`.
+ fn stamp() -> String {
+     crate::panels::f1::base::save_share::stamp()
+diff --git a/native/docs/F1_MENU.md b/native/docs/F1_MENU.md
+index 994efe8f6a8aaf5714696c76afa12fbe8e3e37c2..f1c0b220e6deba0a2e5c8d8f1ecd27420140dd72 100644
+--- a/native/docs/F1_MENU.md
++++ b/native/docs/F1_MENU.md
+@@ -656,7 +656,7 @@ Needs `darner-coop`, `darner-mp` in the native program. Settings: `online\menyoo
+ | Settings: import, export | `share.rs` | nat-menu |
+ | Settings: import and export controls | `share.rs` | nat-menu |
+ | Settings: auto-detect run again, with its list and UNDO | `rig` | nat-menu (needs the card and processor facts of `rig`) |
+-| Settings: reset all to play defaults | all rows | nat-menu |
++| Settings: reset all to play defaults | all rows | nat-menu; `settings.ini` and the menu's own file are kept beside themselves as they were (`.before-reset`), and the launcher's Native options put them back |
+ | Save data: import a save (list), export the save | data folder | works (`src/player/`) |
+ | Shaders: preload and restart | `look.preload` | works: looks for what is missing at the next start |
+ | Shaders: clear and restart | `look.clear_shaders` | works: compiled pipelines only |

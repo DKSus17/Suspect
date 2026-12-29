@@ -169,7 +169,8 @@
     return [];
   };
   const nativeValues = { resolution: '1920x1080', lighting_quality: 'high', frame_generation: '2x', frame_generator: q.get('gen') || 'mvfg' };
-  const nativeOptions = () => ({ path: 'C:\\...\\settings.ini', running: q.has('running'), ps5_on: nativeValues.upscaler === 'dlss', ps5_short: false, ps5_x: q.has('series-s'), fsr_frames: !q.has('rtx40'), rows: [
+  let nativeBefore = null;
+  const nativeOptions = () => ({ path: 'C:\\...\\settings.ini', running: q.has('running'), undo: !!nativeBefore, ps5_on: nativeValues.upscaler === 'dlss', ps5_short: false, ps5_x: q.has('series-s'), fsr_frames: !q.has('rtx40'), rows: [
     ['upscaler', 'nvidia', 'upscaling', ['off', 'dlss', 'fsr'], 'frame_reset'], ['resolution', 'display', 'screen', ['3840x2160', '1920x1080'], 'restart'], ['tearing', 'display', 'limits', ['1', '0'], 'restart'],
     ['texture_detail', 'graphics', 'detail', ['full', '1 level down', '2 levels down'], 'live'], ['aniso', 'graphics', 'detail', ['16', '8', '0'], 'restart'], ['lighting_quality', 'graphics', 'raw', ['low', 'medium', 'high', 'ultra'], 'live'],
     ['crowd_density', 'performance', 'world', ['0%', '50%', '100%'], 'live'],
@@ -247,6 +248,8 @@
     native_options: () => nativeOptions(),
     native_options_change: ({ changes }) => { for (const c of changes) nativeValues[c.key] = c.value; return nativeOptions(); },
     native_options_ps5: () => { Object.assign(nativeValues, { upscaler: 'dlss', lighting_quality: 'high' }); return nativeOptions(); },
+    native_options_reset: () => { nativeBefore = { ...nativeValues }; for (const key of Object.keys(nativeValues)) delete nativeValues[key]; return nativeOptions(); },
+    native_options_undo: () => { for (const key of Object.keys(nativeValues)) delete nativeValues[key]; Object.assign(nativeValues, nativeBefore); nativeBefore = null; return nativeOptions(); },
     // ?nativefiles: NVIDIA's and AMD's files for SUSPECT NATIVE are there.
     native_files: () => (q.has('engines') ? { ...nativeFiles } : null), native_fetch: ({ what }) => { nativeFiles[what] = true; return { ...nativeFiles }; },
     native_update: async () => {

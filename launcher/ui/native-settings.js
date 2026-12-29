@@ -57,6 +57,15 @@ function nativeProfile(view) {
   } }, h('b', null, say('p_ps5-pro')), h('span', null, text.ps5), view.ps5_x && h('span', { class: 'p-size warn-t' }, text.ps5x), view.ps5_short && h('span', { class: 'p-size warn-t' }, say('opt_memory')))));
 }
 
+/** All of these pages back to the game's own, and what the last reset replaced, of this window or of F1. */
+function nativeResets(view) {
+  const { text } = nativeWords();
+  const once = (question, yes, then) => async () => { if (await ask(question, { yes, danger: true })) await then(); };
+  return h('div', { class: 'row-flex' },
+    view.undo && btn(say('opt_undo_do', say('opt_reset_all')), once(text.undoq, say('opt_undo'), () => nativeDo('native_options_undo')), 'quiet', { disabled: view.running, 'data-focus': 'native-undo' }),
+    btn(say('opt_reset_all'), once(text.resetq, say('pro_reset'), () => nativeDo('native_options_reset')), 'quiet', { disabled: view.running, 'data-focus': 'native-reset' }));
+}
+
 /** What the player should know about frame generation as the file has it: MVFG and DittoSR are Classic's alone, and
  * where FSR generates the frames it takes AMD's files, which the Graphics page also gets. */
 async function nativeFgNotes(view) {
@@ -73,7 +82,7 @@ async function nativeFgNotes(view) {
 
 const nativePage = (page) => async () => {
   const view = await attempt('native_options');
-  const head = h('div', { class: 'head' }, h('div', null, h('h1', null, say(`nav_${page}`)), h('p', null, nativeWords().text.sub)));
+  const head = h('div', { class: 'head' }, h('div', null, h('h1', null, say(`nav_${page}`)), h('p', null, nativeWords().text.sub)), view && nativeResets(view));
   if (!view) return [head];
   const rows = (list) => h('fieldset', { class: 'o-rows', disabled: view.running }, list.map(nativeLine));
   const fg = page === 'nvidia' ? await nativeFgNotes(view) : [];

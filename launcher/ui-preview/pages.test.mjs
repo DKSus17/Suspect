@@ -54,6 +54,7 @@ const drawn = (main) => main.querySelectorAll('[data-option]').map((el) => el.ge
   const defs = [...text('../src-tauri/src/native_settings.rs').matchAll(/^\s+d\("(\w+)", "(\w+)", "(\w+)",/gm)];
   assert.ok(defs.length > 90, 'the options of Native were not found');
   assert.equal(Object.keys(w.window.NATIVE_WORDS).length, 13);
+  for (const [lang, words] of Object.entries(w.window.NATIVE_WORDS)) for (const key of Object.keys(w.window.NATIVE_WORDS.en.text)) assert.ok(words.text[key], `${lang}: no ${key}`);
   for (const [, key, page, section] of defs) {
     assert.ok(w.NATIVE_PAGES[page]?.includes(section), `${key} is on no section`);
     for (const [lang, words] of Object.entries(w.window.NATIVE_WORDS)) assert.ok([words.labels[key]].flat()[0]?.length > 1, `${lang}: no name for ${key}`);
@@ -1363,6 +1364,27 @@ const button = (label) => later.main.querySelectorAll('button').find((b) => b.te
   await asked.querySelectorAll('button').at(-1).fire('click');
   await done;
   assert.equal(sent('native_options_ps5').length, 1);
+  // "Reset all" asks first too, and has its undo on every page of these until it is used.
+  const pressed = (key) => native.main.querySelectorAll('button').find((b) => b.getAttribute('data-focus') === key);
+  const answer = async (key, yes) => {
+    const going = pressed(key).fire('click');
+    await asked.querySelectorAll('button').at(yes ? -1 : 0).fire('click');
+    await going;
+  };
+  const setOn = async (page) => { await native.go(page); return native.main.querySelectorAll('[data-option]').filter((el) => el.className.split(' ').includes('set')).length; };
+  assert.ok(!pressed('native-undo'), 'nothing was reset yet');
+  await answer('native-reset', false);
+  assert.equal(sent('native_options_reset').length, 0);
+  const [before, resolution] = [await setOn('performance'), await setOn('display')];
+  await answer('native-reset', true);
+  assert.equal(sent('native_options_reset').length, 1);
+  assert.ok(before + resolution > 0);
+  for (const page of Object.keys(native.NATIVE_PAGES)) assert.equal(await setOn(page), 0, `${page}: all of it is reset`);
+  assert.ok(pressed('native-undo').textContent.includes(native.words.opt_reset_all[0]));
+  await answer('native-undo', true);
+  assert.deepEqual([sent('native_options_undo').length, await setOn('performance'), await setOn('display')], [1, before, resolution]);
+  assert.ok(!pressed('native-undo'), 'one step back');
+  await native.go('graphics');
   assert.equal(sent('settings_view').length + sent('settings_change').length, 0, 'nothing of Classic\'s file');
   // The benchmarks are of both engines: VIrage, without Classic's A/B comparison.
   await native.go('bench');

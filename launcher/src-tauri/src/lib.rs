@@ -817,7 +817,8 @@ async fn settings_view() -> Answer<settings::View> {
     off(settings_now).await
 }
 
-/// SUSPECT NATIVE's options: the lines of its own files. `changes` writes some first, `ps5` the PS5 Pro profile.
+/// SUSPECT NATIVE's options: the lines of its own files. `changes` writes some first, `ps5` the PS5 Pro profile, `reset`
+/// has all of them at the game's own, and `undo` has them as they were before that.
 #[tauri::command]
 async fn native_options() -> Answer<native_settings::View> {
     off(|| native_settings::view(&Home::find()?, &pc(false))).await
@@ -831,6 +832,16 @@ async fn native_options_change(changes: Vec<native_settings::Change>) -> Answer<
 #[tauri::command]
 async fn native_options_ps5() -> Answer<native_settings::View> {
     off(|| native_settings::ps5(&Home::find()?, &pc(false))).await
+}
+
+#[tauri::command]
+async fn native_options_reset() -> Answer<native_settings::View> {
+    off(|| native_settings::reset(&Home::find()?, &pc(false))).await
+}
+
+#[tauri::command]
+async fn native_options_undo() -> Answer<native_settings::View> {
+    off(|| native_settings::undo_reset(&Home::find()?, &pc(false))).await
 }
 
 /// Classic's controls for the first page; nothing is written.
@@ -1996,6 +2007,8 @@ pub fn run() {
             native_options,
             native_options_change,
             native_options_ps5,
+            native_options_reset,
+            native_options_undo,
             old_keys_bring,
             settings_seen,
             settings_variable,
