@@ -113,13 +113,13 @@ fn engine_text(id: SettingId, part: &str) -> Option<&'static str> {
     match i18n::language() {
         "en" if !REWORDED.contains(&id) => None,
         "en" => row_text(id, part),
-        "es" if !id.is_raw() => row_text(id, part),
+        "es" | "tr" if !id.is_raw() => row_text(id, part),
         _ => engine_translation(id, part).or_else(|| REWORDED.contains(&id).then(|| row_text(id, part)).flatten()),
     }
 }
 
 fn own_text(def: &OwnDef, part: &str, english: &'static str) -> &'static str {
-    if i18n::language() != "es" {
+    if !matches!(i18n::language(), "es" | "tr") {
         return english;
     }
     own::lookup(&format!("own.{}.{part}", def.key)).unwrap_or(english)
@@ -218,7 +218,7 @@ pub(super) fn engine_choice(id: SettingId, text: &'static str) -> String {
     let text = if text.is_empty() { "Default" } else { text };
     match i18n::language() {
         "en" => capital(text),
-        "es" => capital(own::known("menu.choice", text)),
+        "es" | "tr" => capital(own::known("menu.choice", text)),
         _ => capital(i18n::translated(&format!("menu.choice.{}", own::slug(text))).unwrap_or(text)),
     }
 }

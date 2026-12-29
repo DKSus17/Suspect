@@ -1,7 +1,7 @@
 //! The texts of VIctory Suspect's own interface: the F9 monitor, the F10 menu and the benchmark.
 //!
 //! A catalog of its own (`locales/suspect`), because some of its keys are also the engine's with other texts
-//! and it is only in English and Spanish. The language is the engine's ([`super::language`]); in one this
+//! and it is only in English, Spanish and Turkish. The language is the engine's ([`super::language`]); in one this
 //! catalog does not have, its texts are in English.
 
 use std::fmt::Display;
@@ -58,7 +58,7 @@ mod tests {
         let key = "overlay.settings";
         assert_eq!(lookup_in("en", key), Some("Settings"));
         assert_eq!(lookup_in("es", key), Some("Ajustes"));
-        for (tag, _) in i18n::languages().filter(|(tag, _)| *tag != "es") {
+        for (tag, _) in i18n::languages().filter(|(tag, _)| !matches!(*tag, "es" | "tr")) {
             assert_eq!(lookup_in(tag, key), Some("Settings"), "{tag}");
         }
         assert_eq!(lookup_in("es", "overlay.no_such_text"), None);
@@ -74,9 +74,9 @@ mod tests {
     }
 
     #[test]
-    fn both_languages_have_every_text_with_the_same_arguments() {
+    fn all_languages_have_every_text_with_the_same_arguments() {
         let tags: Vec<_> = CATALOGS.iter().map(|catalog| catalog.tag).collect();
-        assert_eq!(tags, ["en", "es"]);
+        assert_eq!(tags, ["en", "es", "tr"]);
         let english = &CATALOGS[ENGLISH];
         for catalog in CATALOGS {
             assert!(i18n::language_tag(catalog.tag) == Some(catalog.tag), "{} is one of the engine's", catalog.tag);
