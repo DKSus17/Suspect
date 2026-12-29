@@ -1,4 +1,4 @@
-From 5a5ec60ca919a691911b90224985908d261fbcfb Mon Sep 17 00:00:00 2001
+From 5ffca2174a77b09fcf82f87d51fffcb20b485f9b Mon Sep 17 00:00:00 2001
 From: Exxxy <69139650+Exxxy@users.noreply.github.com>
 Date: Mon, 28 Dec 2026 16:36:59 +0200
 Subject: [PATCH 1/6] Shaders: the heavy mesh programs hand on only what is
@@ -9,14 +9,15 @@ of values their pixel programs read, with 16-bit values in pairs. Seven compute 
 skip what the console skips, by whole waves or by pairs of lanes. Groups no longer wait
 between accesses to different named dwords.
 
-render.pack gets number 7 for NVIDIA's cards, so it is made again once. (6 is left out:
-nothing is taken from the file before, as what makes these programs is another one.)
+render.pack gets number 105 for NVIDIA's cards, so it is made again once. The 100 stand
+apart from the number other changes count up: nothing is ever taken from a file without
+these programs, and the patch goes on before or after such a change.
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 ---
- apps/suspect/src/native/making.rs             |   4 +-
+ apps/suspect/src/native/making.rs             |  24 +-
  crates/suspect-pack/src/heavy_meshes.txt      | 264 +++++++++++++++
- crates/suspect-pack/src/lib.rs                |  51 ++-
+ crates/suspect-pack/src/lib.rs                |  54 ++-
  crates/suspect-shader/kept/programs.txt       |  87 ++++-
  .../suspect-shader/src/emit/buffer_tests.rs   |  45 ++-
  .../suspect-shader/src/emit/by_hash/whole.rs  |  16 +-
@@ -24,24 +25,54 @@ Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
  crates/suspect-shader/src/emit/lower.rs       | 280 ++++++++++++++--
  crates/suspect-shader/src/emit/mod.rs         |  60 +++-
  crates/suspect-shader/src/emit/shader.rs      |  17 +-
- 10 files changed, 1048 insertions(+), 87 deletions(-)
+ 10 files changed, 1069 insertions(+), 89 deletions(-)
  create mode 100644 crates/suspect-pack/src/heavy_meshes.txt
 
 diff --git a/apps/suspect/src/native/making.rs b/apps/suspect/src/native/making.rs
-index 7fc9719b463341f1885d694b751a2eba5aa7c379..b7066bed8a282dd73aa1fddb38fbf56e745bd420 100644
+index 7fc9719b463341f1885d694b751a2eba5aa7c379..34780cf34bff27ceae8cb9e284764b4421dfa6c7 100644
 --- a/apps/suspect/src/native/making.rs
 +++ b/apps/suspect/src/native/making.rs
-@@ -59,7 +59,9 @@ pub(super) const STEPS: [Step; 1] = [
-     // a console wave, and those with a new rule of their own (the sun's shadow, the far trees and plants); and our own programs, among them now the
-     // one that gathers the indirect light on NVIDIA's cards too, for leaves alone, and the lamps' shadow mask, which holds the visibility and not its
-     // square root. Every other is taken from the file before.)
--    Step { file: "render.pack", tag: b"HUSTLER2", version: 4, nvidia: 5, label: "native.step.programs", room: 2 << 30, make: Some(super::programs::make) },
-+    // (7 there: smaller forms of the heavy mesh programs, and shorter compute programs. 6 is left out: nothing is taken from the file before, as what
-+    // makes them is another one.)
-+    Step { file: "render.pack", tag: b"HUSTLER2", version: 4, nvidia: 7, label: "native.step.programs", room: 2 << 30, make: Some(super::programs::make) },
- ];
+@@ -114,10 +114,15 @@ pub(super) fn list(folder: &Path, game: &Path, from: &[PathBuf], given: Option<&
+ /// So much of the disk is left alone.
+ const SPARE: u64 = 1 << 30;
  
- /// The raw forms of the programs behind the reflections, for players who want those (`rr_raw`): the program does without. The other pack stays as it
++/// What an NVIDIA card's `render.pack` has on top of its number in [`STEPS`], for smaller forms of the heavy mesh programs and shorter compute
++/// programs: 5 there is 105. So far apart that no file made without them is ever the version before ([`Step::before`]), whatever the number there is.
++const SHORTER: u32 = 100;
++
+ impl Step {
+     /// This step's number for the kind of card `build` names.
+     fn version(&self, build: &str) -> u32 {
+-        if build.split_once(' ').is_some_and(|b| b.1.starts_with("nvidia-")) { self.nvidia } else { self.version }
++        let nvidia = build.split_once(' ').is_some_and(|b| b.1.starts_with("nvidia-"));
++        if !nvidia { self.version } else if self.file == STEPS[0].file { self.nvidia + SHORTER } else { self.nvidia }
+     }
+ 
+     fn note(&self, folder: &Path) -> PathBuf {
+@@ -361,6 +366,23 @@ mod tests {
+         assert!(new[0].before(&folder, &nvidia).is_none());
+     }
+ 
++    /// Whatever other changes count [`STEPS`] up to: an NVIDIA card's programs from before the shorter ones are never taken for them. Other cards'
++    /// file and the raw one have the number that stands there.
++    #[test]
++    fn nothing_is_taken_from_a_file_without_the_shorter_programs() {
++        let at = Scratch::new("shorter");
++        let (folder, file, nvidia) = (&at.0, b"HUSTLER2 and so on", format!("{GAME} nvidia-32"));
++        std::fs::write(folder.join("render.pack"), file).unwrap();
++        for number in 0..=STEPS[0].nvidia + 3 {
++            std::fs::write(STEPS[0].note(folder), format!("{nvidia} {number} {}", file.len())).unwrap();
++            assert!(STEPS[0].before(folder, &nvidia).is_none(), "{number}");
++        }
++        std::fs::write(STEPS[0].note(folder), format!("{nvidia} {} {}", STEPS[0].version(&nvidia) - 1, file.len())).unwrap();
++        assert!(STEPS[0].before(folder, &nvidia).is_some());
++        assert_eq!(STEPS[0].version(&format!("{GAME} amd-64-later")), STEPS[0].version);
++        assert_eq!(RAW[0].version(&nvidia), RAW[0].nvidia);
++    }
++
+     #[test]
+     fn a_file_that_came_to_harm_is_made_again_once() {
+         let at = Scratch::new("damaged");
 diff --git a/crates/suspect-pack/src/heavy_meshes.txt b/crates/suspect-pack/src/heavy_meshes.txt
 new file mode 100644
 index 0000000000000000000000000000000000000000..0e83b9fead10dae478ce13fcf6e1be6a9c62952f
@@ -313,7 +344,7 @@ index 0000000000000000000000000000000000000000..0e83b9fead10dae478ce13fcf6e1be6a
 +45b59cf5905ce5ea
 +9aec25a956e30f90
 diff --git a/crates/suspect-pack/src/lib.rs b/crates/suspect-pack/src/lib.rs
-index 0faea7940727b5cd818106399dfccd21e3686e70..e2d54930137e9ded1697b7fa7ac41c9e3b17b101 100644
+index 0faea7940727b5cd818106399dfccd21e3686e70..5103f69443d1e68e58439ffd9ce65c33b7b40bf2 100644
 --- a/crates/suspect-pack/src/lib.rs
 +++ b/crates/suspect-pack/src/lib.rs
 @@ -28,7 +28,7 @@ const LAST_VIEW: u32 = 999_999;
@@ -333,15 +364,7 @@ index 0faea7940727b5cd818106399dfccd21e3686e70..e2d54930137e9ded1697b7fa7ac41c9e
      // (Without them such a card refuses a program that has one, whatever else that does.)
      emit::set_host_ray_queries(card.rays);
  }
-@@ -301,6 +302,7 @@ const OWN_LEVELS: u64 = 0x2302_56e2_0bfd_61ab;
- /// Whether the converter makes program `hash` otherwise than for the pack of the version before.
- fn anew(hash: u64) -> bool {
-     COUNTS.contains(&hash) || TILES.contains(&hash) || AGREED.contains(&hash) || ROUNDS.contains(&hash) || hash == GRID || hash == OWN_LEVELS || RULED.contains(&hash)
-+        || emit::is_form_asked(hash)
- }
- 
- /// Runs `f` with the rules for program `hash` alone.
-@@ -450,6 +452,34 @@ impl Half<'_> {
+@@ -450,6 +451,34 @@ impl Half<'_> {
      }
  }
  
@@ -376,7 +399,7 @@ index 0faea7940727b5cd818106399dfccd21e3686e70..e2d54930137e9ded1697b7fa7ac41c9e
  /// The pairs that need it, of `large` (mesh programs that hand on too much) and `pixels`: each mesh program once for every set of values read
  /// behind it, and each pixel program once.
  ///
-@@ -462,8 +492,14 @@ fn pairs<'a>(large: &'a BTreeMap<u64, Whole<'a>>, pixels: &'a HashMap<u64, Whole
+@@ -462,8 +491,14 @@ fn pairs<'a>(large: &'a BTreeMap<u64, Whole<'a>>, pixels: &'a HashMap<u64, Whole
      let (mut out, mut behind) = (Vec::new(), BTreeSet::new());
      for (&hash, of) in large {
          let mut forms = BTreeMap::new();
@@ -392,7 +415,18 @@ index 0faea7940727b5cd818106399dfccd21e3686e70..e2d54930137e9ded1697b7fa7ac41c9e
                  Ok(columns) => {
                      forms.entry(columns).or_insert(&pixels[pixel].reads[..]);
                      behind.insert(*pixel);
-@@ -845,7 +881,7 @@ fn make_of<C: AsRef<[u8]> + Sync>(
+@@ -664,8 +699,8 @@ impl Before {
+ 
+     /// Program `hash` as it stands there, if it is whole and would come out the same.
+     fn has(&self, hash: u64) -> Option<Vec<Made>> {
+-        // (Ours are only copied: always as this version has them.)
+-        let there = whole_of(|stage| self.list.get(&(hash, stage)).copied()).filter(|_| !ours::has(hash) && !anew(hash))?;
++        // (Ours are only copied: always as this version has them. And a form asked for by name is made.)
++        let there = whole_of(|stage| self.list.get(&(hash, stage)).copied()).filter(|_| !ours::has(hash) && !anew(hash) && !emit::is_form_asked(hash))?;
+         there.into_iter().map(|(stage, entry)| self.one(hash, stage, entry)).collect()
+     }
+ 
+@@ -845,7 +880,7 @@ fn make_of<C: AsRef<[u8]> + Sync>(
          let plain = good().next().filter(|m| !m.ours && refused.contains(&hash)).map(|m| checked(plain(hash, container, m), check));
          let first = good().next().filter(|m| !m.ours);
          let pixel = first.filter(|m| m.stage == Stage::Pixel);
@@ -401,7 +435,7 @@ index 0faea7940727b5cd818106399dfccd21e3686e70..e2d54930137e9ded1697b7fa7ac41c9e
          let whole = (large || pixel.is_some()).then(|| {
              let declares = guarded(|| handed::declared(container, large).map_err(|e| e.to_string()))?;
              let reads = pixel.map_or(Ok(Vec::new()), |m| handed::read(&m.code).map_err(|e| e.to_string()))?;
-@@ -894,6 +930,15 @@ mod tests {
+@@ -894,6 +929,15 @@ mod tests {
      const CARD: Card = Card { nvidia: true, amd: false, rdna2: false, lanes: 32, rays: true, tries: 0 };
      const AMDS: Card = Card { nvidia: false, amd: true, lanes: 64, ..CARD };
  
@@ -1749,8 +1783,11 @@ index c7d1bf2156fd3323242c8231ea5b6a9043e0a49e..683c5a1c1165fef94c6eeb2424a7c85e
          }
          let ud_size = (self.user_data * 4).next_multiple_of(16);
          self.fix_user_data_size(ud_size);
+-- 
+2.56.1.windows.1
 
-From 3307350e44207c566ce97c342ca4fe6b733b76dd Mon Sep 17 00:00:00 2001
+
+From f77a6c1633a062d374d324fcfbc26b0d508d09e8 Mon Sep 17 00:00:00 2001
 From: Exxxy <69139650+Exxxy@users.noreply.github.com>
 Date: Mon, 28 Dec 2026 16:37:02 +0200
 Subject: [PATCH 2/6] Renderer: the title's own asynchronous compute, and less
@@ -3784,8 +3821,11 @@ index 9c6ca8284b94869a70326454050de92cf0dd2f5d..d22afa7f7786f247597b326fea0b2760
  | `SUSPECT_NATIVE_PC_RENDER_TIMES_NAMED=<n>` | how many kinds of work it names (36, and 14 kinds of draws) |
  | `SUSPECT_NATIVE_PC_RENDER_TOP_BUILD=1` | a trial: structures of instances are built as the engine asks (fast to build), not to be traced fast |
  | `SUSPECT_NATIVE_PC_RENDER_CACHED_CHECK=1` | looks for what the engine wrote into memory it shares with the card and never said it is done with (slow) |
+-- 
+2.56.1.windows.1
 
-From 0f9f7f1e2eeac98e201e4a17bbee566ad7bbde22 Mon Sep 17 00:00:00 2001
+
+From 68eb5cccd1da348531e7bdb96745adfe68e336be Mon Sep 17 00:00:00 2001
 From: Exxxy <69139650+Exxxy@users.noreply.github.com>
 Date: Tue, 29 Dec 2026 12:43:50 +0200
 Subject: [PATCH 3/6] Shaders: folded mesh programs do what is the same for the
@@ -5056,8 +5096,11 @@ index 8b6f987f11002f0f48a5a0fa6c328bd5c0d8ee27..892f55b81c9ec328afe685803180f3e9
          include_str!("emit/bitcode/opt/lean/guarded.rs"),
          include_str!("emit/bitcode/opt/lean/mesh.rs"),
          include_str!("emit/bitcode/opt/more.rs"),
+-- 
+2.56.1.windows.1
 
-From e34115f752ffa91100666d6c1c3e835e5a345aed Mon Sep 17 00:00:00 2001
+
+From de2f865da3602f2b485e9e69d7bae333c8837083 Mon Sep 17 00:00:00 2001
 From: Exxxy <69139650+Exxxy@users.noreply.github.com>
 Date: Tue, 29 Dec 2026 12:43:50 +0200
 Subject: [PATCH 4/6] DLSS: models J and K are told how bright the picture is
@@ -5247,8 +5290,11 @@ index d22afa7f7786f247597b326fea0b276094b960a0..0a94a20f4c1b98a556636be9c0416f73
  | `SUSPECT_NATIVE_PC_RENDER_OWN_WAIT=0` | with Reflex on and nothing generated: the driver holds the ticks, not our own reckoning (`lead.rs`) |
  | `SUSPECT_NATIVE_PC_RENDER_HANDED=0` | mesh programs hand on all they have, not only what the pixel program behind them reads |
  | `SUSPECT_NATIVE_PC_RENDER_BUILDS_BESIDE=0` | structures for rays are built on the graphics queue, not beside it |
+-- 
+2.56.1.windows.1
 
-From 375ef414132a51899e45702a13d31198a7cd51cb Mon Sep 17 00:00:00 2001
+
+From 9df8817e51641a7cb9c67da6f476c4e316159b0a Mon Sep 17 00:00:00 2001
 From: Exxxy <69139650+Exxxy@users.noreply.github.com>
 Date: Tue, 29 Dec 2026 17:59:47 +0200
 Subject: [PATCH 5/6] Rays: a file's structure gets its memory whatever address
@@ -5366,8 +5412,11 @@ index 0a94a20f4c1b98a556636be9c0416f731edf5868..5860de0215f41b8133af2ed6cb072295
  * **Packed geometry.** Triangles packed by the console's tool and positions of 8 bytes are unpacked on the card before the build
    (`triangles`, `corners` of `rays.hlsl`).
  * **Corners.** One program (reflections) also looks up where the corners of the triangle lie that a ray hit. Each structure of triangles has them
+-- 
+2.56.1.windows.1
 
-From 5227465400eb4173b8e9ef23f28aa6c69cb11673 Mon Sep 17 00:00:00 2001
+
+From 6875664b78c6a9219a90de460bb727a1f1b9e1b2 Mon Sep 17 00:00:00 2001
 From: Exxxy <69139650+Exxxy@users.noreply.github.com>
 Date: Tue, 29 Dec 2026 17:59:47 +0200
 Subject: [PATCH 6/6] Tests: brought up to what the code does now
@@ -5581,3 +5630,6 @@ index 5677173129bb8e3199359b6de7294213d049f59d..8c2af50e1655a41faf4d4efdbddb217e
      assert_eq!(start().iter().map(|byte| format!("{byte:02x}")).collect::<String>(), known);
  }
  
+-- 
+2.56.1.windows.1
+
