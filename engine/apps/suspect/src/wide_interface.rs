@@ -24,7 +24,12 @@ pub unsafe fn install(base: usize, output: (u32, u32), interface: (u32, u32)) {
     // SAFETY: by contract.
     for (part, done) in unsafe { suspect_wide::install(base, &LOADER, &Picture { output, interface, edges }) } {
         match done {
-            Ok(()) => tracing::info!("ultrawide: {part}"),
+            Ok(()) => {
+                if part == suspect_wide::BARS {
+                    crate::letterbox::at_the_sides_gone();
+                }
+                tracing::info!("ultrawide: {part}");
+            }
             Err(why) => tracing::warn!("ultrawide: not so that {part}: {why}"),
         }
     }

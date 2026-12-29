@@ -8,15 +8,27 @@
 //! Activation (`SUSPECT_NO_LETTERBOX` or alias `SUSPECT_ULTRAWIDE_LETTERBOX`):
 //! - Unset / `auto` (default): automatically enabled when the configured display
 //!   output is wider than 16:9 (e.g. 21:9 `2560x1080` / `3440x1440` /
-//!   `3840x1600`, 32:9 `5120x1440`).
+//!   `3840x1600`, 32:9 `5120x1440`). Not where `suspect-wide` has taken the bars at the
+//!   sides away: those at the top and bottom, which the title has on every screen, then
+//!   stay, across the whole width.
 //! - `1` / `on` / `true` / `yes` / `always`: always enabled (even on 16:9).
 //! - `0` / `off` / `false` / `no`: always disabled.
+
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 use suspect_game::hooks::Letterbox;
 
 /// Aspect ratio threshold above 16:9 (~1.7955) to distinguish true ultrawide
 /// outputs from 16:9 (1.7778) and 16:10 (1.6000) modes.
 const ULTRAWIDE_ASPECT_MIN: f64 = (16.0 / 9.0) * 1.01;
+
+/// `suspect-wide` has taken the bars at the sides away.
+static NONE_AT_THE_SIDES: AtomicBool = AtomicBool::new(false);
+
+/// Says so, before [`install`].
+pub fn at_the_sides_gone() {
+    NONE_AT_THE_SIDES.store(true, Relaxed);
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -53,11 +65,13 @@ fn is_ultrawide_aspect(width: u32, height: u32) -> bool {
     height > 0 && (f64::from(width) / f64::from(height)) > ULTRAWIDE_ASPECT_MIN
 }
 
-fn should_apply(mode: Mode, output_resolution: Option<(u32, u32)>) -> bool {
+fn should_apply(mode: Mode, output_resolution: Option<(u32, u32)>, none_at_the_sides: bool) -> bool {
     match mode {
         Mode::Always => true,
         Mode::Off => false,
-        Mode::Auto => output_resolution.is_some_and(|(w, h)| is_ultrawide_aspect(w, h)),
+        Mode::Auto => {
+            !none_at_the_sides && output_resolution.is_some_and(|(w, h)| is_ultrawide_aspect(w, h))
+        }
     }
 }
 
@@ -111,9 +125,12 @@ pub fn install(blake3_hex: &str, base: usize, image_size: usize) {
         .get()
         .copied()
         .or_else(suspect_hle::settings::effective_resolution);
-    if !should_apply(mode, res) {
+    let none_at_the_sides = NONE_AT_THE_SIDES.load(Relaxed);
+    if !should_apply(mode, res, none_at_the_sides) {
         if mode == Mode::Off {
             tracing::info!("letterbox: removal disabled by env");
+        } else if none_at_the_sides {
+            tracing::info!("letterbox: cutscene bars at the top and bottom stay, none at the sides");
         }
         return;
     }
@@ -191,15 +208,18 @@ mod tests {
         assert!(is_ultrawide_aspect(5120, 1440));
         assert!(is_ultrawide_aspect(5120, 2160));
 
-        assert!(!should_apply(Mode::Auto, None));
-        assert!(!should_apply(Mode::Auto, Some((3840, 2160))));
-        assert!(should_apply(Mode::Auto, Some((3440, 1440))));
-        assert!(should_apply(Mode::Auto, Some((5120, 1440))));
-        assert!(should_apply(Mode::Auto, Some((5120, 2160))));
-        assert!(should_apply(Mode::Auto, Some((3840, 1600))));
-        assert!(should_apply(Mode::Always, Some((1920, 1080))));
-        assert!(should_apply(Mode::Always, None));
-        assert!(!should_apply(Mode::Off, Some((3440, 1440))));
+        assert!(!should_apply(Mode::Auto, None, false));
+        assert!(!should_apply(Mode::Auto, Some((3840, 2160)), false));
+        assert!(should_apply(Mode::Auto, Some((3440, 1440)), false));
+        assert!(should_apply(Mode::Auto, Some((5120, 1440)), false));
+        assert!(should_apply(Mode::Auto, Some((5120, 2160)), false));
+        assert!(should_apply(Mode::Auto, Some((3840, 1600)), false));
+        assert!(should_apply(Mode::Always, Some((1920, 1080)), false));
+        assert!(should_apply(Mode::Always, None, false));
+        assert!(!should_apply(Mode::Off, Some((3440, 1440)), false));
+        // With none at the sides those at the top and bottom go only where asked.
+        assert!(!should_apply(Mode::Auto, Some((3840, 1080)), true));
+        assert!(should_apply(Mode::Always, Some((3840, 1080)), true));
     }
 
     #[test]
