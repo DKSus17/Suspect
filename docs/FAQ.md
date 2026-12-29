@@ -74,7 +74,7 @@ You see each change before it is made: what comes over, what stays because your 
 
 Complete setup and play once from the launcher. For a desktop shortcut, use **Settings → Start without the launcher → Create shortcut**. For Steam, add the launcher's file as a non-Steam game and put `--play` in **Properties → Launch Options**. Big Picture uses the same shortcut. The file is `Suspect-Launcher.exe` in a new installation. A launcher that updated itself from an earlier version keeps the name `VIctory-Suspect-Launcher.exe`, so a Steam entry you already had goes on working. If you change the file's name in **Settings → Folders**, make the Steam entry again.
 
-When shaders need preparation, the launcher opens to show progress and starts the game afterward. If the Steam overlay causes problems, disable it for that shortcut.
+When shaders need preparation, the launcher opens to show progress and starts the game afterward. Since 3.2.0 it does so with Suspect Native too. If it opened that way, Steam shows the game as running until you close the launcher. If the Steam overlay causes problems, disable it for that shortcut.
 
 On Linux, the **Play** action of the launcher's applications menu entry starts the game without the launcher window. To add the game to Steam, close Steam, then press **Settings → Start without the launcher → Add to Steam**.
 

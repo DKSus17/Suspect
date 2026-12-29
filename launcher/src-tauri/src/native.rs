@@ -219,6 +219,7 @@ pub fn active(home: &Home, cfg: &Config, pc: &Pc) -> &'static str {
 /// (Ray Reconstruction's is ours to ask for: a fetch from before Native fetched it lacks it.)
 const FETCHED_NVIDIA: [&str; 9] = ["sl.interposer.dll", "sl.common.dll", "sl.dlss.dll", "sl.dlss_g.dll", "sl.reflex.dll", "sl.pcl.dll", "nvngx_dlss.dll", "nvngx_dlssg.dll", "nvngx_dlssd.dll"];
 const FETCHED_AMD: [&str; 3] = ["amd_fidelityfx_loader_dx12.dll", "amd_fidelityfx_upscaler_dx12.dll", "amd_fidelityfx_framegeneration_dx12.dll"];
+const FETCHED_INTEL: [&str; 2] = ["libxess_fg.dll", "libxell.dll"];
 
 fn whole(folder: &Path, files: &[&str]) -> bool {
     files.iter().all(|f| folder.join(f).is_file())
@@ -284,6 +285,19 @@ pub fn discord_on(home: &Home, cfg: &Config) -> bool {
     cfg.native_discord.unwrap_or_else(|| crate::carry::document(home, cfg).ok().and_then(|doc| doc.get("suspect", "discord_presence").map(|v| v.as_bool() != Some(false) && v.as_str() != Some("off"))).unwrap_or(true))
 }
 
+/// Whether the Native here is of the release `tag` or a later one; what is tried before a release counts as that release.
+pub(crate) fn since(home: &Home, tag: &str) -> bool {
+    installed(home).is_some_and(|n| engine::version_key(n.version.split('-').next().unwrap_or_default()) >= engine::version_key(tag))
+}
+
+/// The MFG Unlocker the player chose (`unlocker.rs`) and did not turn off, where Native has a use for it: on an RTX 20 or 30. (An
+/// RTX 40 has the engine's own way, and an RTX 50 needs none.) One before 3.2.0 goes on as it was, with FSR's frames: DLSS may not
+/// start beside this file, and only a later one gets over that.
+pub(crate) fn unlocker(home: &Home, cfg: &Config, pc: &Pc) -> Option<PathBuf> {
+    pc.card.as_ref().filter(|c| matches!(c.arch, Arch::Turing | Arch::Ampere) && since(home, "v3.2.0") && !crate::native_settings::unlocker_off(home, cfg))?;
+    crate::unlocker::usable(&cfg.mfg_unlocker).ok()
+}
+
 /// The start of Native with the player's choices. A start without a console cannot be asked whether NVIDIA's files
 /// may be fetched, so Native only says that they are missing: it is given those this launcher has.
 pub fn plan(home: &Home, cfg: &Config, pc: &Pc) -> Result<Start, String> {
@@ -302,7 +316,8 @@ pub fn plan(home: &Home, cfg: &Config, pc: &Pc) -> Result<Start, String> {
     env.insert("SUSPECT_NATIVE_HOME".to_string(), dhome.display().to_string());
     env.insert("SUSPECT_NATIVE_GAME_DIR".to_string(), cfg.game_dir.clone());
     // Named, so that what another install of it chose for this PC is not taken for ours.
-    env.insert("SUSPECT_NATIVE_CACHE_DIR".to_string(), dhome.join("cache-next").display().to_string());
+    let cache = home.native_cache();
+    env.insert("SUSPECT_NATIVE_CACHE_DIR".to_string(), cache.display().to_string());
     // This launcher says when there is a newer one.
     env.insert("SUSPECT_NATIVE_UPDATE_CHECK".to_string(), "0".to_string());
     // And shows the work before the game itself: Native opens no window of its own for it, and takes "play now" and
@@ -335,6 +350,10 @@ pub fn plan(home: &Home, cfg: &Config, pc: &Pc) -> Result<Start, String> {
             }
         }
     }
+    // (It works through Streamline alone, which needs Windows' GPU scheduling: without that it would be loaded for nothing.)
+    if let Some(dll) = unlocker(home, cfg, pc).filter(|_| pc.hags != Some(false)) {
+        env.insert("SUSPECT_NATIVE_MFG_UNLOCKER_DLL".to_string(), dll.display().to_string());
+    }
     let mut settings = BTreeMap::new();
     settings.insert("engine".to_string(), NATIVE.to_string());
     if !console.is_empty() {
@@ -349,7 +368,7 @@ pub fn plan(home: &Home, cfg: &Config, pc: &Pc) -> Result<Start, String> {
         picture: cfg.picture.clone(),
         env,
         args,
-        cache: dhome.join("cache-next"),
+        cache,
         settings,
         ..Start::default()
     })
@@ -379,6 +398,31 @@ fn writes_program(home: &Home) -> bool {
     let (engine, made) = (at(starter(home)), at(program(home)));
     let started = || std::fs::read_dir(home.logs()).into_iter().flatten().flatten().any(|e| e.file_name().to_string_lossy().ends_with("native.log") && at(e.path()) > engine);
     made.is_none() || made < engine && !started()
+}
+
+/// The card and its driver as a start notes them; "": not known.
+fn card_of(pc: &Pc) -> String {
+    pc.card_for(true).filter(|c| !c.driver.is_empty()).map(|c| format!("{} {}", c.name, c.driver)).unwrap_or_default()
+}
+
+/// Why a start takes longer, where that is certain; "": nothing is said. "native_new": a first start. "native_update": Native was brought up to date
+/// and has not been started since. "native_card": the start before this one was on another card or driver (`card`, [`card_of`]), for which nothing
+/// compiled counts. What else is still to be made only Native knows, and says as it makes it ([`step_of`]).
+fn waits(home: &Home, card: &str) -> &'static str {
+    // (Every start notes its card beside its log: `play`.)
+    let last = || {
+        let notes = std::fs::read_dir(home.logs()).ok()?.flatten().map(|e| e.path()).filter(|p| p.to_string_lossy().ends_with("-native.log.launch.json"));
+        serde_json::from_slice::<serde_json::Value>(&std::fs::read(notes.max()?).ok()?).ok()?["Card"].as_str().map(str::to_string)
+    };
+    if first_start(home) || !program(home).is_file() {
+        "native_new"
+    } else if writes_program(home) {
+        "native_update"
+    } else if !card.is_empty() && last().is_some_and(|last| !last.is_empty() && last != card) {
+        "native_card"
+    } else {
+        ""
+    }
 }
 
 pub(crate) fn spawn(start: &Start, log: &Path) -> Result<Child, String> {
@@ -417,6 +461,21 @@ fn step_of(line: &str) -> Option<(Progress, (u64, u64))> {
     let (made, of) = number(5).zip(number(6)).filter(|(made, of)| made <= of).unwrap_or((0, 0));
     let small = |n: u64| n.min(255) as u8;
     Some((Progress { state: "preparing", stage, part: small(part), parts: small(parts), done: made, total: of, percent, engine: NATIVE, ..Progress::default() }, (done.min(total), total)))
+}
+
+/// What a line of Native's says will be missing while the game runs, which then stops to make it (`native` in its `apps/suspect/src/native.rs`):
+/// nobody knows yet what the game creates, the player did not wait, not all of it could be made (which only the next start goes on with), or the disk
+/// has no room for it. "": it is made after all.
+fn short_of(line: &str) -> Option<&'static str> {
+    let said = [
+        ("no list of the game's pipelines yet", "native_first"),
+        ("the launcher asked: play now", "native_left"),
+        ("not every pipeline was made before play", "native_next"),
+        ("the file of the game's programs came to harm", ""),
+        ("pipelines are not made before play", "native_room"),
+    ];
+    let line = ["native ", "preload "].iter().find_map(|who| line.strip_prefix(who))?.trim_start();
+    said.iter().find(|(words, _)| line.starts_with(words)).map(|(_, short)| *short)
 }
 
 /// The pace of the step Native is at, measured by its own lines since it began (`rate.rs`): the work by what it costs
@@ -585,11 +644,13 @@ pub fn stop_later(home: &Home) {
     }
 }
 
-/// NVIDIA's and AMD's own files, which are no part of Native: whether each is where a start finds it.
+/// NVIDIA's, AMD's and Intel's own files, which are no part of Native: whether each is where a start finds it.
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
 pub struct Files {
     pub dlss: bool,
     pub fsr: bool,
+    /// Frame generation by XeSS, which Native has since 3.2.0.
+    pub xess: bool,
     /// The DLSS 5 model, which no fetch brings: here, or in a Classic version that lends it at the next start.
     pub model: bool,
 }
@@ -600,17 +661,19 @@ pub fn files(home: &Home, arch: Arch) -> Files {
     Files {
         dlss: whole(&dhome.join("nvidia-sdk").join("Streamline").join("bin").join("x64"), &FETCHED_NVIDIA) || beside("dlss", "nvngx_dlss.dll") || nvidia_files(home).is_some(),
         fsr: whole(&dhome.join("amd-fidelityfx"), &FETCHED_AMD) || beside("fsr", FETCHED_AMD[0]),
+        xess: [dhome.join("intel-xess"), dir(home).join("xess")].iter().any(|d| whole(d, &FETCHED_INTEL)),
         model: [dir(home), lent(home)].iter().any(|d| d.join("dlss").join(crate::nvfiles::NEURAL_MODEL).is_file()) || engine::installed(home).iter().any(|i| crate::nvfiles::has_model_for(&home.versions().join(&i.tag), arch)),
     }
 }
 
-/// Has Native fetch NVIDIA's ("dlss") or AMD's ("fsr") files from their makers' own GitHub, with its checks (NVIDIA's
-/// signature, the SHA-256 of AMD's tested copies): `suspect-native.exe get-dlss` / `get-fsr`. A start from a launcher cannot
-/// ask for them itself. Blocking; Cancel ends it.
+/// Has Native fetch NVIDIA's ("dlss"), AMD's ("fsr") or Intel's ("xess") files from their makers' own GitHub, with its checks
+/// (NVIDIA's signature, the SHA-256 of the others' tested copies): `suspect-native.exe get-dlss` / `get-fsr` / `get-xess`. A
+/// start from a launcher cannot ask for them itself. Blocking; Cancel ends it.
 pub fn fetch(home: &Home, what: &str, arch: Arch) -> Result<Files, String> {
     let command = match what {
         "dlss" => "get-dlss",
         "fsr" => "get-fsr",
+        "xess" => "get-xess",
         _ => return Err("native:unknown_files".into()),
     };
     let _busy = engine::Busy::take()?;
@@ -656,8 +719,8 @@ pub(crate) fn end_tree(id: u32) {
 
 /// Starts Native and stays until the game is closed. Blocking. Cancel ends the work before the game (what was made is
 /// kept, and the next start goes on there), never the game. `discord`: the language Discord is told of the game in, or that
-/// it is not told.
-pub fn play(home: &Home, start: &Start, discord: Option<&str>, say: &dyn Fn(Progress)) -> Result<(Ended, Duration), String> {
+/// it is not told. `card`: what it runs on ([`card_of`]). `waits`: why it takes long ([`waits`]).
+pub fn play(home: &Home, start: &Start, card: &str, waits: &str, discord: Option<&str>, say: &dyn Fn(Progress)) -> Result<(Ended, Duration), String> {
     let _mods = crate::mods::hold(home, false)?;
     let _busy = engine::Busy::take()?;
     if !engine::running_game().is_empty() {
@@ -673,15 +736,17 @@ pub fn play(home: &Home, start: &Start, discord: Option<&str>, say: &dyn Fn(Prog
     }
     runtime(home);
     let log = home.logs().join(engine::log_name("native.log"));
-    let launch = serde_json::json!({ "Engine": NATIVE, "Version": start.tag, "Console": start.console, "Picture": start.picture, "Settings": start.settings });
+    let launch = serde_json::json!({ "Engine": NATIVE, "Version": start.tag, "Console": start.console, "Picture": start.picture, "Card": card, "Settings": start.settings });
     home::write_atomic(&engine::with_end(&log, ".launch.json"), launch.to_string().as_bytes())?;
-    let message = if writes_program(home) { "native_new" } else { "" };
-    say(Progress { state: "preparing", stage: "native_files", message: message.into(), engine: NATIVE, ..Progress::default() });
+    // (Another card is a reason only once its pipelines are made: with no room on the disk none are.)
+    let message = |stage: &str| if waits == "native_card" && stage != "native_pipelines" { String::new() } else { waits.into() };
+    say(Progress { state: "preparing", stage: "native_files", message: message("native_files"), engine: NATIVE, ..Progress::default() });
     let mut child = spawn(start, &log)?;
     let out = engine::with_end(&log, ".stdout.log");
     let (mut read, mut held, mut game_log, mut began, mut last) = (0u64, None::<Held>, None::<PathBuf>, None::<Instant>, None::<Progress>);
     // The step Native is at by its last line, and that step's pace since this start follows it.
     let (since, mut step, mut pace) = (Instant::now(), None::<(Progress, (u64, u64))>, Pace::new());
+    let mut short = "";
     // Native shows no window of its own (`plan`): its two buttons are these files, which it reads while a step works.
     let sign = |name: &str| dir(home).join(NATIVE).join(name);
     PLAY_NOW.store(false, Ordering::SeqCst);
@@ -689,11 +754,12 @@ pub fn play(home: &Home, start: &Start, discord: Option<&str>, say: &dyn Fn(Prog
         std::thread::sleep(Duration::from_millis(300));
         for line in engine::new_lines(&out, &mut read) {
             game_log = game_log.or_else(|| game_log_of(&line));
+            short = short_of(&line).unwrap_or(short);
             // (`steps done`: the work is over and the game on its way.)
             step = if line.trim() == "steps done" { None } else { step_of(&line).or(step) };
         }
         // At every look while a step works, new line or not: one that stands still loses its pace.
-        let now = step.as_ref().filter(|_| held.is_none()).map(|(said, cost)| Progress { message: message.into(), ..pace.of(since.elapsed(), said, *cost) });
+        let now = step.as_ref().filter(|_| held.is_none()).map(|(said, cost)| Progress { message: message(said.stage), short, ..pace.of(since.elapsed(), said, *cost) });
         if let Some(now) = now.filter(|now| last.as_ref() != Some(now)) {
             last = Some(now.clone());
             say(now);
@@ -702,7 +768,7 @@ pub fn play(home: &Home, start: &Start, discord: Option<&str>, say: &dyn Fn(Prog
             held = game(home, Some(child.id()));
             if held.is_some() {
                 began = Some(Instant::now());
-                say(Progress { state: "running", engine: NATIVE, ..Progress::default() });
+                say(Progress { state: "running", short, engine: NATIVE, ..Progress::default() });
             }
         }
         // "Play now": Native takes it while it compiles pipelines, once it has said a line of that step, and at no other time.
@@ -734,7 +800,7 @@ pub fn play(home: &Home, start: &Start, discord: Option<&str>, say: &dyn Fn(Prog
         return Err(if status.success() { "cancelled".into() } else { format!("native:start_failed:{}", why(&log)) });
     };
     if began.is_none() {
-        say(Progress { state: "running", engine: NATIVE, ..Progress::default() });
+        say(Progress { state: "running", short, engine: NATIVE, ..Progress::default() });
     }
     let began = began.unwrap_or_else(Instant::now);
     let shown = discord.map(|lang| crate::discord::Shown::new(held.id(), start.tag.strip_prefix("native-").filter(|v| *v != "local").unwrap_or_default(), lang));
@@ -853,6 +919,7 @@ pub(crate) fn follow(home: &Home, mut child: Child, log: &Path, say: &dyn Fn(Pro
 /// For this run alone: none of the folders of mods is read.
 fn without_mods(start: &mut Start) {
     start.env.insert("SUSPECT_NATIVE_NO_MODS".into(), "1".into());
+    start.env.remove("SUSPECT_NATIVE_MFG_UNLOCKER_DLL");
     start.settings.insert("clean".into(), "1".into());
 }
 
@@ -868,7 +935,9 @@ pub fn run(home: &Home, cfg: &Config, pc: &Pc, bare: bool, say: &dyn Fn(Progress
     if bare {
         without_mods(&mut start);
     }
-    let (ended, played) = play(home, &start, discord_on(home, cfg).then(|| if cfg.lang.is_empty() { crate::windows_lang() } else { cfg.lang.as_str() }), say)?;
+    let card = card_of(pc);
+    let waits = waits(home, &card);
+    let (ended, played) = play(home, &start, &card, waits, discord_on(home, cfg).then(|| if cfg.lang.is_empty() { crate::windows_lang() } else { cfg.lang.as_str() }), say)?;
     let mut summary = crate::logscan::scan_file(&ended.log).unwrap_or_default();
     if summary.minutes == 0.0 {
         summary.minutes = (played.as_secs_f64() / 6.0).round() / 10.0;
@@ -911,6 +980,61 @@ mod tests {
         assert_eq!(step_of("step 1 1 something.else 1 2"), None);
         assert_eq!(step_of("native         wrote suspect_native.dll"), None);
         assert_eq!(step_of("steps done"), None);
+    }
+
+    /// What the game will stop for, in the words of Native's own program.
+    #[test]
+    fn what_was_not_made_before_play_is_known_by_natives_lines() {
+        for (line, short) in [
+            ("native         no list of the game's pipelines yet: those of compute are made before play, the rest when the game is closed; this first session may stutter", Some("native_first")),
+            ("native         pipelines are not made before play: that takes 7.0 GB on the disk of C:\\x, and 3.1 GB are free", Some("native_room")),
+            ("native         not every pipeline was made before play: exit code: 3", Some("native_next")),
+            ("native         the file of the game's programs came to harm on the disk since it was made", Some("")),
+            ("preload        the launcher asked: play now", Some("native_left")),
+            ("preload        the launcher asked: quit", None),
+            ("native         workers before play: auto asked for by the default, 10 threads", None),
+            ("step 1 1 preload.step.build 1 2 1 2", None),
+        ] {
+            assert_eq!(short_of(line), short, "{line}");
+        }
+    }
+
+    /// The window says why a start takes longer only where that is certain, and of another card only while its pipelines are made.
+    #[test]
+    fn a_start_says_why_it_takes_longer_only_when_that_is_certain() {
+        let _one = engine::CANCEL_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let s = crate::home::scratch::Scratch::new("native-waits");
+        let home = &s.0;
+        let at = |file: PathBuf, s: u64| std::fs::File::options().write(true).open(file).unwrap().set_modified(std::time::UNIX_EPOCH + Duration::from_secs(s)).unwrap();
+        let made = dir(home).join(NATIVE);
+        std::fs::create_dir_all(&made).unwrap();
+        // Windows' own command line in the place of Native's program, which says what it is told to.
+        std::fs::copy(Path::new(&std::env::var_os("SystemRoot").unwrap()).join("System32").join("cmd.exe"), starter(home)).unwrap();
+        at(starter(home), 100);
+        assert_eq!(waits(home, "A card 1"), "native_new");
+        std::fs::write(made.join("render.pack"), "pack").unwrap();
+        std::fs::write(program(home), "MZ").unwrap();
+        assert_eq!(waits(home, "A card 1"), "", "no start before it is known");
+        let starts = |card: &str, says: &str| {
+            let start = Start { root: dir(home), exe: starter(home), args: ["/d", "/c", &format!("{says}& ping -n 2 127.0.0.1 >nul& exit 3")].map(String::from).into(), ..Start::default() };
+            let said = std::cell::RefCell::new(Vec::new());
+            let why = play(home, &start, card, waits(home, card), None, &|p| said.borrow_mut().push((p.stage, p.message))).map(drop).unwrap_err();
+            assert!(why.starts_with("native:start_failed:"), "{why}");
+            said.into_inner()
+        };
+        let pipelines = "echo step 1 1 preload.step.build 0 0";
+        let quiet = |stage| (stage, String::new());
+        assert_eq!(starts("A card 1", pipelines), [quiet("native_files"), quiet("native_pipelines")]);
+        assert_eq!((waits(home, "A card 1"), waits(home, ""), waits(home, "A card 2")), ("", "", "native_card"));
+        assert_eq!(starts("A card 2", "echo native         pipelines are not made before play"), [quiet("native_files")], "no room: nothing is made for it");
+        assert_eq!(starts("A card 3", pipelines), [quiet("native_files"), ("native_pipelines", "native_card".to_string())]);
+        assert_eq!(waits(home, "A card 3"), "", "said once: what is left of it is the rest of a start, not another card");
+        // Brought up to date, and started since.
+        at(program(home), 100);
+        at(starter(home), u64::from(u32::MAX));
+        assert_eq!(waits(home, "A card 4"), "native_update");
+        at(starter(home), 200);
+        assert_eq!(waits(home, "A card 3"), "");
     }
 
     /// The time left is of the step that is going on, by its own pace: nothing is said until that was measured, and
@@ -1217,6 +1341,16 @@ mod tests {
             assert_eq!(env.get("SUSPECT_NATIVE_MNK").map(String::as_str).zip(env.get("SUSPECT_NATIVE_NO_PADS").map(String::as_str)), want, "{choice}");
         }
         assert!(start.root.starts_with(&home.root) && !start.root.starts_with(home.versions()), "apart from Classic's versions");
+        // Its cache is in its own folder, or in the one the player chose for the engines' caches.
+        let cache = |start: &Start| (start.env["SUSPECT_NATIVE_CACHE_DIR"].clone(), start.cache.clone());
+        let own = native_home(home).join("cache-next");
+        assert_eq!(cache(&plan(home, &cfg, &pc).unwrap()), (own.display().to_string(), own));
+        let drive = home.root.join("other drive");
+        std::fs::create_dir_all(&drive).unwrap();
+        crate::cachesize::choose_cache(&home.root, Some(&drive)).unwrap();
+        let there = drive.join(crate::home::NATIVE_CACHE_FOLDER);
+        assert_eq!(cache(&plan(home, &cfg, &pc).unwrap()), (there.display().to_string(), there));
+        crate::cachesize::choose_cache(&home.root, None).unwrap();
         cfg.picture.clear();
         assert_eq!(plan(home, &cfg, &pc).unwrap().args.len(), 2, "the console of the game's own menu");
         assert!(first_start(home) && !compiling(home));
@@ -1290,6 +1424,69 @@ mod tests {
         std::env::remove_var("SUSPECT_NATIVE_TEST_LEFT");
         let said = std::fs::read_to_string(engine::with_end(&log, ".stdout.log")).unwrap();
         assert!(said.lines().any(|l| l == "SUSPECT_NATIVE_OWNED=A,B") && !said.contains("TEST_LEFT"));
+    }
+
+    /// The player's own MFG Unlocker goes to an RTX 20 or 30 alone, while its file is there, and not in a start without mods.
+    #[test]
+    fn a_start_is_given_the_mfg_unlocker_on_an_rtx_20_or_30() {
+        use crate::gpu::{Card, NVIDIA};
+        let s = crate::home::scratch::Scratch::new("native-unlocker");
+        let home = &s.0;
+        let (game, dll) = (home.root.join("game"), home.root.join("MFGUnlocker.dll"));
+        std::fs::create_dir_all(&game).unwrap();
+        for at in [game.join(GAME_EXE), home.root.join("built.exe"), dll.clone()] {
+            std::fs::write(at, b"MZ").unwrap();
+        }
+        install(home, &home.root.join("built.exe"), "v3.2.0").unwrap();
+        let mut cfg = Config { game_dir: game.display().to_string(), mfg_unlocker: dll.display().to_string(), ..Config::default() };
+        let start = |cfg: &Config, arch| plan(home, cfg, &Pc { card: Some(Card { vendor: NVIDIA, arch, ..Card::default() }), ..Pc::default() }).unwrap();
+        let given = |start: &Start| start.env.get("SUSPECT_NATIVE_MFG_UNLOCKER_DLL").cloned();
+        for (arch, gets) in [(Arch::Turing, true), (Arch::Ampere, true), (Arch::Ada, false), (Arch::Blackwell, false)] {
+            assert_eq!(given(&start(&cfg, arch)), gets.then(|| dll.display().to_string()), "{arch:?}");
+        }
+        let mut clean = start(&cfg, Arch::Ampere);
+        without_mods(&mut clean);
+        assert_eq!(given(&clean), None);
+        // One before 3.2.0 gets none; what is tried before that release does.
+        for (version, gets) in [("v3.1.1", false), ("v3.2.0-beta1", true), ("v3.10.0", true), ("v3.2.0", true)] {
+            install(home, &home.root.join("built.exe"), version).unwrap();
+            assert_eq!(given(&start(&cfg, Arch::Ampere)).is_some(), gets, "{version}");
+        }
+        let no_hags = plan(home, &cfg, &Pc { card: Some(Card { vendor: NVIDIA, arch: Arch::Ampere, ..Card::default() }), hags: Some(false), ..Pc::default() }).unwrap();
+        assert_eq!(given(&no_hags), None, "without Windows' GPU scheduling");
+        // Turned off in Native's own menu, or in Classic's options while that menu says nothing.
+        let menu = saves(home).saves.with_file_name("menu_style.ini");
+        std::fs::create_dir_all(menu.parent().unwrap()).unwrap();
+        for (says, gets) in [("0", false), ("Off", false), ("auto", true), ("1", true)] {
+            std::fs::write(&menu, format!("aniso = 8\nmfg_unlocker = {says}\n")).unwrap();
+            assert_eq!(given(&start(&cfg, Arch::Ampere)).is_some(), gets, "{says}");
+        }
+        let classic = crate::settings::path(home);
+        std::fs::create_dir_all(classic.parent().unwrap()).unwrap();
+        std::fs::write(&classic, "[graphics]\nmfg_unlocker = \"off\"\n").unwrap();
+        assert!(given(&start(&cfg, Arch::Ampere)).is_some(), "Native's own menu says yes");
+        std::fs::remove_file(&menu).unwrap();
+        assert_eq!(given(&start(&cfg, Arch::Ampere)), None);
+        std::fs::remove_file(&classic).unwrap();
+        assert!(given(&start(&cfg, Arch::Ampere)).is_some());
+        std::fs::remove_file(&dll).unwrap();
+        assert_eq!(given(&start(&cfg, Arch::Ampere)), None, "its file is gone");
+        cfg.mfg_unlocker.clear();
+        assert_eq!(given(&start(&cfg, Arch::Ampere)), None, "none chosen");
+    }
+
+    #[test]
+    fn intels_files_count_only_together() {
+        let s = crate::home::scratch::Scratch::new("native-xess");
+        let home = &s.0;
+        for folder in [native_home(home).join("intel-xess"), dir(home).join("xess")] {
+            std::fs::create_dir_all(&folder).unwrap();
+            for (name, there) in FETCHED_INTEL.iter().zip([false, true]) {
+                std::fs::write(folder.join(name), b"MZ").unwrap();
+                assert_eq!(files(home, Arch::Ampere).xess, there, "{}", folder.display());
+            }
+            std::fs::remove_dir_all(&folder).unwrap();
+        }
     }
 
     #[test]

@@ -4,7 +4,7 @@
 
 # Troubleshooting
 
-For Suspect 3.0.0. Where a section does not name Suspect Native, it is about Suspect Classic and the launcher. En español: [si tienes problemas](GUIA.md#si-tienes-problemas).
+For Suspect 3.0.0 and later. Where a section does not name Suspect Native, it is about Suspect Classic and the launcher. En español: [si tienes problemas](GUIA.md#si-tienes-problemas).
 
 [Startup](#the-launcher-will-not-open) · [First launch](#the-first-launch-takes-very-long-or-stops) · [Downloads](#the-engine-download-failed) · [Data folder](#the-data-folder-after-updating-to-300) · [Play](#play-is-unavailable-or-the-wrong-version-starts) · [Crashes](#the-game-closes-by-itself) · [Image quality](#dlss-is-unavailable-or-the-picture-looks-blurry) · [FPS](#the-fps-counters-disagree) · [Mods](#a-problem-started-after-enabling-mods) · [Linux start](#the-game-will-not-start-on-linux) · [Linux lost device](#the-graphics-device-was-lost-on-linux) · [Linux logs](#where-are-the-logs-on-linux) · [Get help](#still-stuck)
 
@@ -16,7 +16,7 @@ For Suspect 3.0.0. Where a section does not name Suspect Native, it is about Sus
 
 ## The engine download failed
 
-Download [Suspect-Classic-3.1.0.zip](https://github.com/DKSus17/Suspect/releases/download/v3.1.1/Suspect-Classic-3.1.0.zip). In **Library → Versions → Add local ZIP**, choose it without extracting it. Source and license ZIPs cannot be installed as engines.
+Download [Suspect-Classic-3.1.0.zip](https://github.com/DKSus17/Suspect/releases/download/v3.2.0/Suspect-Classic-3.1.0.zip). In **Library → Versions → Add local ZIP**, choose it without extracting it. Source and license ZIPs cannot be installed as engines.
 
 ## The data folder after updating to 3.0.0
 
@@ -31,7 +31,7 @@ Since 3.0.0 the data folder is `%LOCALAPPDATA%\Suspect`, unless you [chose anoth
 - **It says that a folder named `Suspect` is in the way.** There was already a `%LOCALAPPDATA%\Suspect` with no installation in it: of another program, or left by a launcher that was opened before your folder was there. Your data stays in `VIctorySuspect`, and the launcher says so at every start. Open that folder with the button, check that nothing of yours is in it, and delete it or rename it.
 - **Both `Suspect` and `VIctorySuspect` have data.** `Suspect` has an installation that no 3.0.0 launcher has used yet: for example, you renamed the folder by hand and a 2.x launcher then made `VIctorySuspect` again. The launcher uses `VIctorySuspect` and changes neither. Close it, look at both, and delete or rename the one you do not want: the launcher uses the one that is left.
 - **It says that an earlier launcher has made `VIctorySuspect` again.** A 2.x launcher was opened after the move. What you set or played with it is in that folder, and is not used here. The message goes away when you delete or rename that folder.
-- **A 2.x launcher shows an empty installation.** It looks in `%LOCALAPPDATA%\VIctorySuspect`, which now has another name. Nothing is lost: your data is in `%LOCALAPPDATA%\Suspect`. Update that launcher from inside, or replace `VIctory-Suspect-Launcher.exe` with the [new file of that name](https://github.com/DKSus17/Suspect/releases/download/v3.1.1/VIctory-Suspect-Launcher.exe). To go on using a 2.x launcher, see [how to go back](INSTALLATION.md#new-names-in-300).
+- **A 2.x launcher shows an empty installation.** It looks in `%LOCALAPPDATA%\VIctorySuspect`, which now has another name. Nothing is lost: your data is in `%LOCALAPPDATA%\Suspect`. Update that launcher from inside, or replace `VIctory-Suspect-Launcher.exe` with the [new file of that name](https://github.com/DKSus17/Suspect/releases/download/v3.2.0/VIctory-Suspect-Launcher.exe). To go on using a 2.x launcher, see [how to go back](INSTALLATION.md#new-names-in-300).
 
 ## The first launch takes very long or stops
 
@@ -43,7 +43,9 @@ Check **Settings → Game folder** for the folder containing `game_scarlett_mast
 
 If Suspect Native does not start, the launcher says why and offers **Switch to SUSPECT CLASSIC**. If it says that the graphics driver is too old, update the driver and open the launcher again.
 
-If the error is "no low addresses are to be had", update Suspect Native to 3.1.1 in **Library → Versions**. It takes those addresses before anything else, which should avoid the error. We have not confirmed it on a PC that had it.
+If the error is "no low addresses are to be had", update Suspect Native in **Library → Versions**: since 3.1.1 it takes those addresses before anything else. If it still comes up, open **Windows Security → App & browser control → Exploit protection** and turn on **Randomize memory allocations (Bottom-up ASLR)**, also for `suspect-native.exe` if it is in the list of programs there. Then restart the PC. If that does not help, move `winmm.dll` out of the folder of `suspect-native.exe`, if there is one, and close the programs that show something over games. We have not confirmed it on a PC that had it.
+
+Since 3.2.0, if files of the game are missing or have another name, Suspect Native says which ones before it starts and asks whether to go on. Put them right from your own copy of the game.
 
 ## The game closes by itself
 

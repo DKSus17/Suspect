@@ -5,7 +5,7 @@
 /* Inter variable completa (latín, latín extendido, cirílico, griego); árabe, chino y japonés, con las del sistema.
    El eje óptico se queda en 14: las medidas de tokens.css se ajustaron con ese corte. */
 @font-face{font-family:Inter;src:url("fonts/InterVariable.woff2") format("woff2");font-weight:100 900;font-display:swap}
-:root{--font:Inter,"Segoe UI","Segoe UI Variable Text","Microsoft YaHei UI","Yu Gothic UI",sans-serif;--s:1}
+:root{--font:Inter,"Segoe UI","Segoe UI Variable Text","Microsoft YaHei UI","Yu Gothic UI",sans-serif;--s:1;--f:1}
 
 *,*::before,*::after{box-sizing:border-box}
 html,body{height:100%;margin:0;overflow:hidden;background:var(--bg)}
@@ -49,7 +49,8 @@ svg{flex:none}
 #scene{position:fixed;inset:0;background:var(--bg)}
 #scene::after{content:"";position:absolute;inset:0;background:var(--bg-shade);pointer-events:none}
 #ui{position:fixed;left:0;top:0;width:1585px;height:992px;zoom:var(--s);transition:opacity 420ms var(--ease)}
-#stage{position:absolute;left:50%;top:50%;width:1585px;height:992px;margin:-496px 0 0 -792.5px;direction:ltr}
+/* --f (stage.js): cuántos lienzos caben en la ventana con la letra en su tope. Con 1, las medidas de siempre */
+#stage{--more:calc(var(--f) - 1);--mid:calc(496px*var(--more));position:absolute;left:50%;top:50%;width:calc(1585px*var(--f));height:calc(992px*var(--f));margin:calc(-496px*var(--f)) 0 0 calc(-792.5px*var(--f));direction:ltr}
 
 /* ── barra de título: anclada a los bordes reales de la ventana ── */
 .titlebar{position:absolute;inset:0 0 auto 0;height:88px;z-index:6;direction:ltr}
@@ -61,6 +62,11 @@ svg{flex:none}
 .tb-version{font:var(--t-version);letter-spacing:var(--ls-version);color:var(--text-3);padding:8px 4px 6px;border-radius:var(--r-hit);transition:color var(--dur-color) var(--ease)}
 .tb-version:hover{color:var(--text-2)}
 .tb-version:empty{display:none}
+.tb-support{position:absolute;right:262px;top:11px;height:44px;display:flex;align-items:center;gap:10px;padding-inline:15px 19px;border:1px solid var(--glass-border);border-radius:var(--r-pill);background:var(--hover);color:var(--text);font:600 18px/1 var(--font);white-space:nowrap;transition:background var(--dur-color) var(--ease),transform var(--dur-color) var(--ease)}
+.tb-support svg{width:27px;height:27px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.tb-support .heart{fill:#ff5e5b;stroke:none}
+.tb-support:hover{background:var(--hover-strong)}
+.tb-support:active{background:var(--pressed);transform:scale(var(--press-scale))}
 .win-buttons{position:absolute;right:15px;top:9px;display:flex;gap:19px}
 .win-buttons button{width:58px;height:47px;border-radius:var(--r-hit);display:grid;place-items:center;color:var(--text);transition:background var(--dur-color) var(--ease),transform var(--dur-color) var(--ease)}
 .win-buttons svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
@@ -71,7 +77,7 @@ svg{flex:none}
 /* ── barra lateral flotante ── */
 #nav{position:absolute;inset:0;pointer-events:none;z-index:4}
 #nav>*{pointer-events:auto}
-.rail{position:absolute;left:30px;top:227px;width:87px;height:509px;border-radius:var(--r-sidebar)}
+.rail{position:absolute;left:30px;top:calc(227px + var(--mid));width:87px;height:509px;border-radius:var(--r-sidebar)}
 .rail .tile{position:absolute;left:50%;top:0;width:70px;height:72px;margin:calc(34px - var(--bw)) 0 0 -35px;border-radius:var(--r-tile);
   background:var(--nav-tile);box-shadow:var(--nav-tile-shadow);pointer-events:none;opacity:0;
   transition:transform var(--dur-indicator) var(--spring),opacity var(--dur-color) var(--ease)}
@@ -99,7 +105,7 @@ svg{flex:none}
 .rail .rail-rule{position:absolute;left:50%;top:calc(388px - var(--bw));width:44px;margin-left:-22px;border-top:1px solid var(--line)}
 
 /* «Más secciones»: guijarro bajo la barra, sin desenfoque propio (el tercero es del popup) */
-.vs-flyout{position:absolute;left:30px;top:758px;width:87px;height:87px}
+.vs-flyout{position:absolute;left:30px;top:calc(758px + var(--mid));width:87px;height:87px}
 .vs-menu{position:relative;width:87px;height:87px;border-radius:var(--r-sidebar);display:grid;place-items:center;color:var(--text-2);
   backdrop-filter:none;-webkit-backdrop-filter:none;--spec-w:120px;--spec-h:100px;--edge-w:110px;--edge-h:90px;--glass-fill:var(--glass-tint-over);
   transition:color var(--dur-color) var(--ease),transform var(--dur-color) var(--ease)}
@@ -134,12 +140,12 @@ svg{flex:none}
 .vs-flyout:has(.music-key.listening) .vs-menu{color:var(--accent)}
 
 /* ── panel de cristal: una sola caja que se transforma entre Inicio y las secciones ── */
-#pane{position:absolute;left:471px;top:90px;width:1090px;height:809px;border-radius:var(--r-panel);z-index:2;
+#pane{position:absolute;left:calc(471px*var(--f));top:90px;width:calc(1114px*var(--f) - 24px);height:calc(992px*var(--f) - 183px);border-radius:var(--r-panel);z-index:2;
   transition:left var(--dur-panel) var(--ease-cam),top var(--dur-panel) var(--ease-cam),width var(--dur-panel) var(--ease-cam),height var(--dur-panel) var(--ease-cam),
     border-radius var(--dur-panel) var(--ease-cam),opacity var(--dur-move) var(--ease),--gx var(--lit-t) var(--ease),--gy var(--lit-t) var(--ease)}
-:root[data-vs-page=play] #pane{left:934px;top:113px;width:615px;height:805px}
+:root[data-vs-page=play] #pane{left:calc(1585px*var(--f) - 651px);top:calc(113px + var(--mid));width:615px;height:805px}
 .pane-clip{position:absolute;inset:0;border-radius:inherit;overflow:clip}
-#main{position:absolute;left:0;top:0;width:calc(1090px - 2*var(--bw));height:calc(809px - 2*var(--bw))}
+#main{position:absolute;left:0;top:0;width:calc(1114px*var(--f) - 24px - 2*var(--bw));height:calc(992px*var(--f) - 183px - 2*var(--bw))}
 :root[data-vs-page=play] #main{width:calc(615px - 2*var(--bw));height:calc(805px - 2*var(--bw))}
 :root[dir=rtl] #main,:root[dir=rtl] #modal,:root[dir=rtl] #toasts,:root[dir=rtl] .vs-pop,:root[dir=rtl] #music-box{direction:rtl}
 .page{position:absolute;inset:0;animation:page-in 260ms var(--ease) 90ms both}
@@ -190,12 +196,13 @@ svg{flex:none}
 :root.is-intro .rail,:root.is-intro .vs-flyout,:root.is-intro #pane,:root.is-intro .brand{opacity:.001}
 :root.is-intro .rail,:root.is-intro .vs-flyout{transform:translateY(7px)}
 :root.is-intro #pane{transform:translateY(10px) scale(.985)}
+:root.is-intro .tb-support{opacity:.001}
 :root.is-intro .win-buttons{opacity:.55}
 /* Nada de la escena antes de que se sepa cómo se presenta: su primer fotograma (la S entera) asomaba antes de la secuencia
    y, en modo ligero, antes que la interfaz. Entra con ella. */
 :root.is-intro:not(.is-intro-on) #scene>div{opacity:0}
 :root.is-intro-out:not(.is-still) #scene>div{transition:opacity 280ms var(--ease)}
-.win-buttons{transition:opacity 520ms var(--ease)}
+.win-buttons,:root.is-intro-out .tb-support{transition:opacity 520ms var(--ease)}
 :root.is-intro-out .rail,:root.is-intro-out .vs-flyout,:root.is-intro-out .brand{opacity:1;transform:none;transition:opacity 280ms var(--ease),transform 280ms var(--ease)}
 :root.is-intro-out #pane{opacity:1;transform:none;transition:opacity 280ms var(--ease) 60ms,transform 280ms var(--ease) 60ms}
 :root.is-intro-out .win-buttons{opacity:1}
@@ -208,7 +215,7 @@ svg{flex:none}
 /* ── transición de «Jugar»: la S al centro; el panel se recoge en la tarjeta de progreso (536x119 en 525,800, radio 26)
    y la barra se apaga. Vuelve al acercar el puntero o con el teclado: preparar puede durar minutos y
    el resto del launcher sigue ahí. ── */
-:root.is-launch[data-vs-page=play] #pane{left:525px;top:800px;width:536px;height:119px;border-radius:26px;--glass-b:var(--glass-blur-sm);--spec-w:160px;--spec-h:100px;--edge-w:140px;--edge-h:86px}
+:root.is-launch[data-vs-page=play] #pane{left:calc(525px + 792.5px*var(--more));top:calc(992px*var(--f) - 192px);width:536px;height:119px;border-radius:26px;--glass-b:var(--glass-blur-sm);--spec-w:160px;--spec-h:100px;--edge-w:140px;--edge-h:86px}
 :root.is-launch[data-vs-page=play] #main{width:calc(536px - 2*var(--bw));height:calc(119px - 2*var(--bw))}
 :root.is-launch[data-vs-page=play] .pane-clip{overflow:visible}
 .rail{transition:opacity var(--dur-panel) var(--ease),--gx var(--lit-t) var(--ease),--gy var(--lit-t) var(--ease)}

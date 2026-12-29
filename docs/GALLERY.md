@@ -4,9 +4,9 @@
 
 # Launcher gallery
 
-These are pages of the 3.0.0 launcher with Suspect Classic in use, and with sample data: the settings, the game folder, the installed versions and the graphics card are examples.
+These are pages of the 3.0.0 launcher with Suspect Classic in use, and with sample data: the settings, the game folder, the installed versions and the graphics card are examples. The first page is of 3.2.0.
 
-Son páginas del launcher 3.0.0 con Suspect Classic en uso y con datos de ejemplo: los ajustes, la carpeta del juego, las versiones instaladas y la tarjeta gráfica son ilustrativos.
+Son páginas del launcher 3.0.0 con Suspect Classic en uso y con datos de ejemplo: los ajustes, la carpeta del juego, las versiones instaladas y la tarjeta gráfica son ilustrativos. La primera página es de la 3.2.0.
 
 | English | Español |
 | :---: | :---: |

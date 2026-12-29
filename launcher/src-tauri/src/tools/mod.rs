@@ -21,7 +21,7 @@ pub mod snapshots;
 
 use crate::dialect::{self, Dialect};
 use crate::home::{local_app_data, Config, Home};
-use crate::{carry, component, engine, off, pc, settings, Answer};
+use crate::{carry, component, engine, native, off, pc, settings, Answer};
 use std::path::Path;
 
 /// Runs a change with the game closed and nothing else of ours starting meanwhile, here or in another
@@ -118,16 +118,31 @@ pub async fn shader_cache_state() -> Answer<shader_cache::State> {
     look(|home| Ok(shader_cache::state(home, &Config::load(home)))).await
 }
 
+/// Native may still be making pipelines behind a closed game, into the folder that is to be moved or emptied: it is stopped
+/// first, and nothing is touched while it is still there.
+fn cache_at_rest(home: &Home) -> Result<(), String> {
+    native::stop_later(home);
+    if native::compiling(home) { Err("busy".into()) } else { Ok(()) }
+}
+
 /// "shaders", "game_data", "all" or "left": the bytes freed.
 #[tauri::command]
 pub async fn shader_cache_clear(what: String) -> Answer<u64> {
-    change(move |home| shader_cache::clear(home, &Config::load(home), &what)).await
+    change(move |home| {
+        cache_at_rest(home)?;
+        shader_cache::clear(home, &Config::load(home), &what)
+    })
+    .await
 }
 
-/// Takes both caches to `folder` (empty: the launcher's own) with what they hold: the bytes moved.
+/// Takes every engine's cache to `folder` (empty: the launcher's own) with what they hold: the bytes moved.
 #[tauri::command]
 pub async fn shader_cache_move(folder: String) -> Answer<u64> {
-    change(move |home| shader_cache::relocate(home, path_in(&folder))).await
+    change(move |home| {
+        cache_at_rest(home)?;
+        shader_cache::relocate(home, path_in(&folder))
+    })
+    .await
 }
 
 // ---- copies of the settings ----

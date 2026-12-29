@@ -187,6 +187,8 @@ async function readEngines() {
 }
 const nativeOn = () => S.engines?.active === 'native';
 /** The card the engine in use draws with: Classic's is NVIDIA's alone, SUSPECT NATIVE's of any maker. */
+/** SUSPECT NATIVE, in use, is of version `since` or later; what is tried before a release counts as that release. */
+const nativeSince = (since) => nativeOn() && versionAtLeast(String(S.engines.native.version).replace(/^v/, '').split('-')[0], since);
 const engineCard = () => (nativeOn() && S.boot.pc?.native_card) || S.boot.pc?.card;
 /** The program's code for why an engine cannot be used on this PC; '' when it can. */
 function engineBar(which) {
@@ -212,6 +214,8 @@ function nativeFailure(message) {
     const [verdict, ...rest] = detail.split(':');
     return { text: whyText(verdict), detail: rest.join(':') };
   }
+  // Windows' errors 225 and 226 (a virus was found, and the file deleted), with the whole path: the program Native made here, not Native's own.
+  if (/[\\/]suspect-native\.exe: [\s\S]*\(os error 22[56]\)/.test(detail)) return { text: say('eng_fail_blocked'), detail };
   return { text: code === 'no_engine' ? whyText(code) : code === 'no_game' ? say('play_no_game') : has(`eng_fail_${code}`) ? say(`eng_fail_${code}`) : say('eng_fail_', code), detail };
 }
 
@@ -488,6 +492,9 @@ async function chooseGame() {
   }
 }
 
+/** Why a start of SUSPECT NATIVE takes longer, by the program's word for it (`native.rs`, `waits`). Its first start and its update write its program too, which an antivirus program may ask about. */
+const NATIVE_WAITS = { native_new: 'play_build_native', native_update: 'native_update', native_card: 'native_card' };
+
 function playButton() {
   const b = S.boot;
   const e = S.engine;
@@ -503,8 +510,10 @@ function playButton() {
     const left = e.eta_s != null && e.parts > 1 && !said ? say('eta_step', eta(e.eta_s)) : eta(e.eta_s);
     // What the engine measured, and only that: its step of how many, its pace and the time it gives.
     const measured = [e.parts > 0 && !said && say('step_of', num(e.part), num(e.parts)), e.rate != null && say('rate_per_s', num(e.rate, e.rate < 10 ? 1 : 0)), left].filter(Boolean).join(' \u00b7 ');
-    // Why a start from a shortcut waits, and that Native writes a program of its own now, which an antivirus program may ask about.
-    const why = [S.quick === 'prepare_first' && say('quick_prepare'), e.message === 'native_new' && say('play_build_native')].filter(Boolean).join(' ');
+    // Why a start from a shortcut waits, why SUSPECT NATIVE has work first, and, where "Play now" is there, what the game then stops for.
+    // (Its own program is written before its pipelines.)
+    const pipes = e.stage === 'native_pipelines', waits = !(pipes && e.message === 'native_new') && NATIVE_WAITS[e.message];
+    const why = [S.quick === 'prepare_first' && say('quick_prepare'), waits && say(waits), pipes && say(e.short || 'native_left')].filter(Boolean).join(' ');
     return [why && h('p', { class: 'vs-quick', role: 'status' }, why),
       h('button', { class: 'play is-busy', disabled: true }, h('i', { class: 'fill', style: `width:${pct}%` }), h('span', null, say('preparing'))),
       h('div', { class: 'progress', role: 'group', 'aria-label': say('preparing') },
@@ -558,7 +567,7 @@ function tellPrep() {
 
 function playText() {
   const b = S.boot;
-  if (S.engine.state === 'preparing') return say(prep.after && toml() ? 'prepare_running' : S.engine.message === 'native_new' ? 'play_build_native' : toml() || nativeOn() ? 'play_build' : 'play_first');
+  if (S.engine.state === 'preparing') return say(prep.after && toml() ? 'prepare_running' : NATIVE_WAITS[S.engine.message] || (toml() || nativeOn() ? 'play_build' : 'play_first'));
   if (working()) return say('play_running');
   if (S.down) return say('downloading', S.down.what);
   if (nativeOn()) return S.engines.native.old ? say('eng_fail_old_engine') : !b.game_ok ? say('play_no_game') : engineBar('native') ? whyText(engineBar('native')) : S.nativeFail ? say('play_failed') : say('play_ready');
@@ -637,7 +646,8 @@ async function pickEngine(which) {
   }
   if (S.draft && !(await ask(say('pro_change'), { yes: say('pro_discard') }))) return;
   if (!(await attempt('set_engine', { engine: which }))) return;
-  S.draft = S.nativeFail = S.compiling = null;
+  // Storage shows the cache of the engine in use: the other one's sizes, or a measurement still on its way, are not this one's.
+  S.draft = S.nativeFail = S.compiling = S.cache = S.measuring = null;
   await reload();
   await refreshChecks();
   // A page that the other engine lacks gives way to one it has.
@@ -768,11 +778,10 @@ function foldNotices(box = document.querySelector('.vs-warnings')) {
   box.append(key);
 }
 
-/** SUSPECT NATIVE goes on making pipelines once the game is closed: one quiet line, and PLAY stays as it is. */
+/** SUSPECT NATIVE goes on making pipelines once the game is closed, or left some to the game: one quiet line, and PLAY stays as it is. */
 function compilingNotice() {
-  const c = S.compiling;
-  if (!c) return null;
-  return h('div', { class: 'vs-notice', role: 'status' }, h('span', null, say('eng_compiling')));
+  const said = S.compiling ? 'eng_compiling' : working() ? S.engine.short : nativeOn() && S.noRoom && 'native_room';
+  return said ? h('div', { class: 'vs-notice', role: 'status' }, h('span', null, say(said))) : null;
 }
 
 /** A start of SUSPECT NATIVE that failed, or that it cannot run on this PC: why, and the way to Classic, which is the player's to take. */
@@ -788,11 +797,14 @@ function nativeNotice() {
     h('div', { class: 'row-flex', style: 'flex-shrink:0' }, failed && btn(say('close'), () => { S.nativeFail = null; draw(); }, 'quiet'), classic));
 }
 
-/** SUSPECT NATIVE on NVIDIA's card without NVIDIA's files: what is lost, and the one press that gets them. */
+/** SUSPECT NATIVE without its card's upscaler (NVIDIA's files, or AMD's FSR on every other maker's card): what is lost, and the one press
+ * that gets them. */
 async function nativeFilesNotice() {
-  if (!nativeOn() || engineBar('native') || S.engines.native.old || working() || !nvidiaCard()) return null;
+  if (!nativeOn() || engineBar('native') || S.engines.native.old || working()) return null;
   const files = await call('native_files').catch(() => null);
-  if (!files || files.dlss) return null;
+  if (!files) return null;
+  if (!nvidiaCard()) return files.fsr ? null : h('div', { class: 'callout', role: 'status' }, h('span', null, say('nf_missing_fsr')), nativeGet('fsr', 'primary'));
+  if (files.dlss) return null;
   return h('div', { class: 'callout', role: 'status' }, h('span', null, [say('nf_missing'), !files.model && say('nf_dlss5')].filter(Boolean).join(' ')), nativeGet('dlss', 'primary'));
 }
 
@@ -1073,9 +1085,9 @@ let drops = 0;
 async function dropped(paths) {
   $('main').classList.remove('is-drop');
   if (!paths?.length || !S.boot) return;
-  if (!$('modal').hidden || S.given?.adding) return toast(say('mo_later'), true, 5000);
+  if (!$('modal').hidden || S.given?.adding || S.given?.batch) return toast(say('mo_later'), true, 5000);
   const turn = ++drops;
-  if (!(await dlss5Dropped(paths)) && turn === drops) await modsGiven(paths);
+  if (!(await dlss5Dropped(paths)) && turn === drops) await modsGive(paths);
 }
 
 /** NVIDIA's files, which the player brings. */
@@ -2048,17 +2060,47 @@ function modsFocus(name) {
   el?.scrollIntoView?.({ block: 'nearest' });
 }
 
+/** Everything that was dropped or picked. Each ZIP, 7z or rar is a mod of its own, and what else comes with them is one
+ * more: they go one after another, each as if it came alone, and what became of them is said at the end (`said`).
+ * `batch`: those that wait (`left`) and what became of the others (`said`). */
+async function modsGive(paths) {
+  const packed = paths.filter((p) => /\.(zip|7z|rar)$/i.test(p)), rest = paths.filter((p) => !packed.includes(p));
+  const [first, ...left] = [...packed.map((p) => [p]), ...(rest.length ? [rest] : [])];
+  await modsGiven(first, '', false, left.length ? { left, said: [] } : null);
+}
+/** One of several is over: `one` has what was `done`, its `error`, or neither when the player left it out. */
+async function modsNext(batch, one) {
+  batch.said.push(one);
+  S.given = null;
+  const next = batch.left.shift();
+  if (next) return modsGiven(next, '', false, batch);
+  S.given = { said: batch.said };
+  await draw(false);
+  $('mods-given')?.focus({ preventScroll: true });
+  $('mods-given')?.scrollIntoView?.({ block: 'nearest' });
+}
+const givenName = (paths) => firsts(paths.map((p) => p.split(/[\\/]/).pop()));
+/** The page is left with some of several still to go: they are not added, and that is said. (One that is being added says so itself.) */
+function modsLeft() {
+  const g = S.given;
+  if (!g?.batch) return;
+  const { said, left } = g.batch, names = (list) => list.map((o) => givenName(o.paths)).join(', ');
+  const added = said.filter((o) => o.done), out = [...said.filter((o) => !o.done), ...(g.adding ? [] : [g]), ...left.map((paths) => ({ paths }))];
+  toast([added.length > 0 && say('mo_in', names(added)), out.length > 0 && say('mo_out', names(out))].filter(Boolean).join(' '), out.length > 0);
+}
+
 /** What was dropped or picked: looked at first, and added at once when it neither replaces nor leaves out anything.
  * Otherwise `S.given` is what the page shows instead of the place to drop: `wait`, `error`, `bases` to choose from, or
- * the `look` to say yes to. `card`: it is shown whatever it says. */
-async function modsGiven(paths, base = '', card = false) {
+ * the `look` to say yes to. `card`: it is shown whatever it says. `batch`: it is one of several ([`modsGive`]). */
+async function modsGiven(paths, base = '', card = false, batch = null) {
   if (S.given?.adding) return;
   if (S.page !== 'mods') await go('mods');
   if (S.page !== 'mods') return;
-  const mine = S.given = { wait: true };
+  const mine = S.given = { wait: true, paths, batch };
   const show = async (given) => {
     if (S.given !== mine) return;
-    S.given = given;
+    if (batch && given.error !== undefined) return modsNext(batch, { paths, error: given.error });
+    S.given = { ...given, batch };
     await draw(false);
     $('mods-given')?.focus({ preventScroll: true });
     $('mods-given')?.scrollIntoView?.({ block: 'nearest' });
@@ -2070,7 +2112,7 @@ async function modsGiven(paths, base = '', card = false) {
     if (S.given !== mine) return;
     if (look.bases.length) await show({ paths, name: look.name, bases: look.bases });
     else if (card || look.replaces.length || look.kept.length || look.skipped.length || look.outside || look.loader) await show({ paths, base, look });
-    else await modsAdd({ paths, base, look }, false);
+    else await modsAdd({ paths, base, look, batch }, false);
   } catch (e) {
     await show({ error: e });
   }
@@ -2084,10 +2126,19 @@ async function modsAdd(given, replace) {
   } catch (e) {
     error = e;
   }
-  const here = S.given === mine;
-  if (here) S.given = null;
+  let here = S.given === mine;
+  if (here && !given.batch) S.given = null;
   // The folder changed between the look and this: it is looked at again, and the player decides.
-  if (here && !replace && ['mods_replace', 'mods_choose'].includes(String(error?.message ?? error).split(':')[0])) return modsGiven(given.paths, given.base, true);
+  if (here && !replace && ['mods_replace', 'mods_choose'].includes(String(error?.message ?? error).split(':')[0])) {
+    S.given = null;
+    return modsGiven(given.paths, given.base, true, given.batch);
+  }
+  if (here && given.batch) {
+    await reload();
+    if (S.given === mine) return modsNext(given.batch, { paths: given.paths, done, error });
+    // The page was left meanwhile, which said all of it but this one.
+    here = false;
+  }
   if (error !== undefined && !here) toast(errorText(error), true);
   if (done) toast([say('mo_added'), done.replaces.length > 0 && say('mo_replaced', firsts(done.replaces.map((r) => r.file)))].filter(Boolean).join(' '), false, done.replaces.length ? 9000 : 5000);
   await reload();
@@ -2098,22 +2149,31 @@ async function modsAdd(given, replace) {
   next?.focus({ preventScroll: true });
   next?.scrollIntoView?.({ block: 'nearest' });
 }
+/** The first time in the folder of downloads; after that Windows opens it where the last one was taken from. */
 async function modsPick(options) {
-  const picked = await T.dialog.open(options);
-  if (picked?.length) await modsGiven([picked].flat());
+  let known = false;
+  try { known = !!localStorage.getItem('vs.mods.picked'); } catch {}
+  const defaultPath = known ? undefined : await T.path.downloadDir().catch(() => undefined);
+  const picked = await T.dialog.open({ ...options, defaultPath });
+  if (!picked?.length) return;
+  try { localStorage.setItem('vs.mods.picked', '1'); } catch {}
+  await modsGive([picked].flat());
 }
 
+/** "Mod 2 of 5", of several given at once. */
+const nthMod = ({ batch }) => batch && say('mo_nth', num(batch.said.length + 1), num(batch.said.length + 1 + batch.left.length));
 /** The place to drop a mod, and the two ways to it without dropping. */
 function modsZone() {
   // (An error is said over it, and it stays as it is.)
   const wait = !!(S.given?.wait || S.given?.adding), off = wait || gameBusy(), none = !S.boot.mods.mods.length;
   const words = (key) => h('p', { class: 'note' }, say(key));
-  return h('section', { class: `panel state is-empty mo-zone${none ? '' : ' is-low'}`, 'aria-busy': wait ? 'true' : null }, icon('mods'), h('b', { role: wait ? 'status' : null }, say(wait ? 'mo_wait' : 'mo_drop')),
+  return h('section', { class: `panel state is-empty mo-zone${none ? '' : ' is-low'}`, 'aria-busy': wait ? 'true' : null }, icon('mods'), h('b', { role: wait ? 'status' : null }, wait ? [nthMod(S.given), say('mo_wait')].filter(Boolean).join(' · ') : say('mo_drop')),
     gameBusy() ? !S.given?.error && h('p', { class: 'note' }, errorText(gameCode())) : words('mo_drop_t'), none && words('mo_empty'),
-    h('div', { class: 'row-flex' }, btn(say('mo_add'), () => modsPick({ multiple: true, filters: [{ name: 'ZIP, ASI, DLL', extensions: ['zip', 'asi', 'dll', 'ini', 'json', 'toml', 'cfg'] }] }), 'primary', { disabled: off, 'data-focus': 'mo-add' }),
+    h('div', { class: 'row-flex' }, btn(say('mo_add'), () => modsPick({ multiple: true, filters: [{ name: 'ZIP, 7Z, RAR, ASI, DLL', extensions: ['zip', '7z', 'rar', 'asi', 'dll', 'ini', 'json', 'toml', 'cfg'] }] }), 'primary', { disabled: off, 'data-focus': 'mo-add' }),
       btn(say('mo_folder'), () => modsPick({ directory: true }), 'quiet', { disabled: off, 'data-focus': 'mo-folder' }), btn(say('mo_open'), () => attempt('open_folder', { which: 'mods' }), 'quiet', { 'data-focus': 'mo-open' })));
 }
 const closeGiven = async () => {
+  if (S.given?.batch) return modsNext(S.given.batch, { paths: S.given.paths });
   S.given = null;
   await draw(false);
   document.querySelector('[data-focus="mo-add"]')?.focus({ preventScroll: true });
@@ -2124,15 +2184,26 @@ function modsError(e) {
   return h('div', { class: 'callout bad', role: 'alert', id: 'mods-given', tabindex: -1 }, h('span', { dir: 'auto' }, errorText(e)),
     h('div', { class: 'row-flex' }, String(e?.message ?? e) === 'mods_nvidia' && btn(say(`nav_${page}`), () => go(page)), btn(say('close'), closeGiven, 'quiet')));
 }
+/** What became of several given at once. */
+function modsSaid(said) {
+  const added = said.filter((o) => o.done).length;
+  const line = ({ paths, done, error }) => {
+    const level = done ? 'ok' : error === undefined ? 'info' : 'block';
+    const why = done ? done.replaces.length > 0 && say('mo_replaced', firsts(done.replaces.map((r) => r.file))) : error === undefined ? say('mo_skip') : errorText(error);
+    return h('li', { class: `${level}-c` }, icon(level), h('span', { dir: 'auto' }, h('bdi', null, givenName(paths)), why && `: ${why}`));
+  };
+  return h('section', { class: 'panel mo-card', id: 'mods-given', tabindex: -1, role: 'status' }, h('h2', null, [added > 0 && say('mo_in', num(added)), added < said.length && say('mo_out', num(said.length - added))].filter(Boolean).join(' ')),
+    h('ul', { class: 'checks' }, said.map(line)), h('div', { class: 'row-flex' }, btn(say('close'), closeGiven, 'quiet')));
+}
 /** Which folder of it, or what it does and leaves out: nothing is copied until the player says so. */
 function modsCard(g) {
   const { look } = g, busy = g.adding || gameBusy();
-  const card = (...parts) => h('section', { class: 'panel mo-card', id: 'mods-given', tabindex: -1, role: 'group', 'aria-label': look?.name || g.name, 'aria-describedby': 'mods-says', onkeydown: (e) => { if (e.key === 'Escape' && !g.adding) closeGiven(); } }, h('h2', null, h('bdi', null, look?.name || g.name)), parts);
+  const card = (...parts) => h('section', { class: 'panel mo-card', id: 'mods-given', tabindex: -1, role: 'group', 'aria-label': look?.name || g.name, 'aria-describedby': 'mods-says', onkeydown: (e) => { if (e.key === 'Escape' && !g.adding) closeGiven(); } }, h('h2', null, h('bdi', null, look?.name || g.name)), g.batch && h('p', { class: 'note' }, nthMod(g)), parts);
   // The folders above, when they are the same for all, are not said on each one.
   let up = 0;
   if (g.bases) for (let at; (at = g.bases[0].indexOf('/', up) + 1) && g.bases.every((b) => b.startsWith(g.bases[0].slice(0, at)));) up = at;
   if (g.bases) return card(h('p', { class: 'sub', id: 'mods-says' }, say('mo_which')),
-    h('div', { class: 'row-flex mo-bases' }, g.bases.map((b) => btn(h('bdi', null, b.slice(up)), () => modsGiven(g.paths, b), '', { disabled: busy }))), h('div', { class: 'row-flex' }, btn(say('cancel'), closeGiven, 'quiet')));
+    h('div', { class: 'row-flex mo-bases' }, g.bases.map((b) => btn(h('bdi', null, b.slice(up)), () => modsGiven(g.paths, b, false, g.batch), '', { disabled: busy }))), h('div', { class: 'row-flex' }, btn(say('cancel'), closeGiven, 'quiet')));
   const line = (level, text, ...more) => h('li', { class: `${level}-c` }, icon(level), h('span', { dir: 'auto' }, text, more));
   const left = (why, key) => { const files = look.skipped.filter((s) => s.why === why).map((s) => s.file); return files.length > 0 && line('info', say(key, firsts(files))); };
   const stuck = look.loader && S.boot.mods.menu === 'on', scripts = look.files.filter((f) => /\.(js|py)$/i.test(f));
@@ -2152,7 +2223,7 @@ function lastText(last, name) {
   if (last.state === 'loaded') return stateText('ok', say('mo_loaded'));
   if (last.state === 'left') return stateText('', say('mo_handed', last.file));
   if (last.state !== 'failed') return stateText('', say('mo_nodata'));
-  const why = has(`mo_why_${last.error}`) ? say(`mo_why_${last.error}`) : say('mo_why', last.error);
+  const why = last.needs ? say('mo_needs', last.needs) : has(`mo_why_${last.error}`) ? say(`mo_why_${last.error}`) : say('mo_why', last.error);
   return stateText('bad', say('mo_failed', [nameOf(last.file) !== name && nameOf(last.file), why].filter(Boolean).join(': ')));
 }
 function modRow(m) {
@@ -2190,13 +2261,32 @@ function unlockerPanel() {
   return rowPanel(say('o_mfg_unlocker'), lastText(unlocker?.last || {}, unlocker?.file), btn(say('nav_nvidia'), () => go('nvidia')));
 }
 
+/** The keys that SUSPECT NATIVE leaves to mods, and whose controls the keyboard and the mouse have: lines of its own menu's file,
+ * which it reads since 3.2.0. */
+async function nativeKeysPanel() {
+  if (!nativeSince('3.2.0')) return null;
+  const view = await call('native_options').catch(() => null);
+  const row = (id, control) => {
+    const { value, choices } = view.rows.find((r) => r.id === id), [name, about] = nativeOption(id);
+    const set = (to) => nativeDo('native_options_change', { changes: [{ key: id, value: to }] });
+    const el = control(value, set, choices);
+    el.dataset.focus = `keys-${id}`;
+    return optionRow(name, about, el, !!value);
+  };
+  const leave = (value, set) => h('input', { type: 'checkbox', class: 'switch', checked: value === '0', onchange: (e) => set(e.target.checked ? '0' : '') });
+  const whose = { truekeys: 'TrueKeys', suspect: 'Suspect', external: say('mo_keys_other') };
+  return view && panel(say('mo_keys', ENGINES.native), say('mo_keys_sub'), h('fieldset', { class: 'o-rows', disabled: gameBusy() || view.running }, row('mod_keys', leave), row('f10_key', leave),
+    row('pc_controls', (value, set, choices) => choice(value || 'truekeys', choices, (w) => whose[w] || w, set, null))));
+}
+
 /** The player's own mods, in one folder that both engines read and no update touches. Suspect brings none. */
 PAGES.mods = async () => {
-  const { mods, elsewhere, also, winmm } = S.boot.mods, g = S.given;
+  const { mods, elsewhere, also, beside } = S.boot.mods, g = S.given;
   // Open and first for who has none; at the foot for who has.
   const guide = h('details', { class: 'lib-more', open: S.guide ?? !mods.length }, h('summary', { onclick: () => { S.guide = !guide.open; } }, say('mo_guide')), h('ol', { class: 'mo-guide' }, ['mo_guide_1', 'mo_guide_2', 'mo_guide_3', 'mo_guide_4'].map((k) => h('li', null, say(k)))));
   return [head('mods'), h('div', { class: 'stack lib' },
     g?.error !== undefined && modsError(g.error),
+    g?.said && modsSaid(g.said),
     g?.look || g?.bases ? modsCard(g) : modsZone(),
     !mods.length && guide,
     mods.length > 0 && panel(null, null, partHead(say('mo_title'), btn(say('refresh'), refreshMods, 'quiet', { 'data-focus': 'mo-refresh' })), mods.map(modRow)),
@@ -2204,9 +2294,10 @@ PAGES.mods = async () => {
     also.map((a) => rowPanel(say('mo_also', ENGINES[a.engine]), say('mo_also_t', firsts(a.mods)), h('bdi', { class: 'path', dir: 'ltr' }, a.dir))),
     unlockerPanel(),
     oldMenuPanel(),
+    await nativeKeysPanel(),
     cleanPanel(),
     // (Under the start without mods, which it is about.)
-    nativeOn() && winmm.length > 0 && rowPanel(say('mo_winmm', ENGINES.native), say('mo_winmm_t', say('clean_do')), winmm.map((file) => h('bdi', { class: 'path', dir: 'ltr' }, file))),
+    nativeOn() && beside.length > 0 && rowPanel(say('mo_winmm', ENGINES.native, [...new Set(beside.map((file) => file.split('\\').pop()))].join(', ')), say('mo_winmm_t', say('clean_do')), beside.map((file) => h('bdi', { class: 'path', dir: 'ltr' }, file))),
     mods.length > 0 && guide)];
 };
 
@@ -2353,13 +2444,13 @@ function nativeGet(what, cls = '') {
     draw();
   }, cls, { disabled: !!S.fetching || gameBusy(), 'data-focus': `native-${what}` });
 }
-/** NVIDIA's and AMD's own files, which are no part of SUSPECT NATIVE: it fetches and checks them itself when the player
- * asks. DLSS is offered on NVIDIA's cards alone. Null from a program that does not say. */
+/** NVIDIA's, AMD's and Intel's own files, which are no part of SUSPECT NATIVE: it fetches and checks them itself when the
+ * player asks. DLSS is offered on NVIDIA's cards alone, and XeSS since 3.2.0. Null from a program that does not say. */
 async function nativeFilesPanel() {
   const files = await call('native_files').catch(() => null);
   if (!files) return null;
   const row = (what, name, note) => optionRow(name, note, files[what] ? h('span', { class: 'tag on', style: 'justify-self:end' }, say('dlc_installed')) : nativeGet(what));
-  return panel(say('nf_title'), say('nf_sub'), nvidiaCard() && row('dlss', say('v_dlss'), files.model ? null : say('nf_dlss5')), row('fsr', 'AMD FSR'));
+  return panel(say('nf_title'), say('nf_sub'), nvidiaCard() && row('dlss', say('v_dlss'), files.model ? null : say('nf_dlss5')), row('fsr', 'AMD FSR'), nativeSince('3.2.0') && row('xess', 'Intel XeSS', nativeWords().text.xess));
 }
 /** The page as the engine chosen has it. */
 function pageOf(page) {
@@ -2499,10 +2590,11 @@ function nav() {
 
 /** The window's own buttons and the program's version, in the language chosen. */
 function titleBar() {
-  for (const [id, key] of [['btn-min', 'minimise'], ['btn-max', 'maximise'], ['btn-close', 'close']]) {
+  for (const [id, key] of [['btn-min', 'minimise'], ['btn-max', 'maximise'], ['btn-close', 'close'], ['btn-kofi', 'kofi_title']]) {
     $(id).title = say(key);
     $(id).setAttribute('aria-label', say(key));
   }
+  $('btn-kofi').lastElementChild.textContent = say('kofi');
   const version = String(S.boot?.version || '').replace(/^v/i, '').replace('-beta', ' Beta');
   $('tb-version').textContent = version;
   $('tb-version').title = `${say('v_launcher')} ${version}`;
@@ -2806,7 +2898,7 @@ async function draw(top) {
 async function go(page) {
   vsCloseMenus();
   if (S.draft && S.page !== page && !(await ask(say('pro_change'), { yes: say('pro_discard') }))) return;
-  if (S.page !== page) { S.draft=null; S.advanced=false; S.nrFound=null; S.given=null; }
+  if (S.page !== page) { modsLeft(); S.draft=null; S.advanced=false; S.nrFound=null; S.given=null; }
   // The same of the mods that no longer come, when it was in sight and not folded under another notice.
   if (S.page === 'play' && page !== 'play' && document.querySelector('[data-home=mods]:not(.is-rest), .vs-warnings.is-open [data-home=mods]')) await modsTold();
   // That the data folder took its new name is said once, on the first page: leaving it is having read it.
@@ -2821,13 +2913,21 @@ async function go(page) {
   await draw(true);
 }
 
+/** Opened by a start from a desktop shortcut or Steam: why. One that goes on says how far it is by itself; else the preparation it needs is started here, as it was asked. */
+async function openedQuick() {
+  const quick = await attempt('quick_reason');
+  S.quick = quick?.why;
+  if (S.quick === 'prepare_first' && !quick.going) doPlay(quick.safe, true, quick.clean);
+  else if (S.quick) draw();
+}
+
 async function start() {
   document.querySelector('.vs-mark').addEventListener('click',()=>go('play'));
   $('splash-text').textContent = say('loading');
   $('btn-min').addEventListener('click', () => win.minimize());
   $('btn-max').addEventListener('click', () => win.toggleMaximize());
   $('btn-close').addEventListener('click', () => win.close());
-  for (const which of ['x', 'tiktok', 'patreon', 'fluxer']) $(`btn-${which}`).addEventListener('click', () => attempt('open_link', { which }));
+  for (const which of ['x', 'tiktok', 'kofi', 'fluxer']) $(`btn-${which}`).addEventListener('click', () => attempt('open_link', { which }));
   // The window in sight, with the keyboard, or neither: the scene behind the glass goes by it.
   T.event.listen('window', ({ payload }) => window.SuspectStage?.windowState(payload));
   T.event.listen('engine', async ({ payload: p }) => {
@@ -2846,6 +2946,8 @@ async function start() {
     if (p.state === 'preparing' || p.state === 'running') {
       if (p.state === 'running') hushMusic();
       S.engine = p;
+      // No room on the disk to make them before the game: said until a start has it, for nobody looks here while they play.
+      S.noRoom = p.short === 'native_room';
       // Often: only the button's part is drawn again.
       if (S.page === 'play' && old.state === p.state && $('play-slot')) tellPrep();
       else if (S.page === 'play') draw();
@@ -2912,10 +3014,7 @@ async function start() {
   // shown, with the opening in it.
   await attempt('ready');
   window.SuspectStage?.intro(cfg().intro !== false && !gameOpen());
-  // Opened by a start from a desktop shortcut or Steam: why, and the preparation it needs is started here, with its progress.
-  S.quick = await attempt('quick_reason');
-  if (S.quick === 'prepare_first') doPlay(false, true);
-  else if (S.quick) draw();
+  await openedQuick();
   if (cfg().check_updates) checkUpdates(true);
   dlss5ByItself(false);
   // A game that this window did not start (a shortcut, Steam) sends it nothing when it closes: it is asked while it is open.

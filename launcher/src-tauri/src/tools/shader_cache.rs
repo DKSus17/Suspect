@@ -1,19 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The engine's cache by what is in it: how much the shaders and the decoded game data take, clearing
 //! one without the other, and moving it to another drive with what it holds. The engines up to 2.0.0-beta
-//! and the later ones have a cache each, side by side (`cachesize.rs`): the one shown and cleared is that of
-//! the engine chosen, and both move together, because one choice of folder is for both. Moving follows `move_cache` of the launcher that came with the engine (GPL-3.0-or-later).
+//! and the later ones have a cache each, side by side, and SUSPECT NATIVE has one too (`cachesize.rs`): the one shown
+//! and cleared is that of the engine chosen, and all move together, because one choice of folder is for all. Moving follows `move_cache` of the launcher that came with the engine (GPL-3.0-or-later).
 //!
 //! Everything here can be made again by the engine: clearing costs a longer first start.
 
-use crate::home::{Config, Home, CACHE_FOLDER, TOML_CACHE_FOLDER};
+use crate::cachesize::holds;
+use crate::home::{Config, Home, CACHE_FOLDER, NATIVE_CACHE_FOLDER, TOML_CACHE_FOLDER};
 use crate::{cachesize, engine, gpu, storage};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
 /// Of the engine's folders: translated shaders with the pipelines made of them, and the game's own files
 /// decoded (`apps\suspect\src\run.rs`).
-/// The two caches, side by side in the folder chosen.
+/// Classic's two caches, side by side in the folder chosen.
 const BOTH: [&str; 2] = [CACHE_FOLDER, TOML_CACHE_FOLDER];
 const PARTS: [(&str, &[&str]); 2] = [("shaders", &["shaders", "pipelines"]), ("game_data", &["dstorage", "images"])];
 /// What stays free on a drive the cache is moved to.
@@ -45,7 +46,7 @@ fn real(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink())
 }
 
-/// The folder both caches are in.
+/// The folder Classic's two caches are in.
 fn place(home: &Home) -> PathBuf {
     home.cache().parent().map(Path::to_path_buf).unwrap_or_else(|| home.root.clone())
 }
@@ -54,7 +55,9 @@ fn left_behind(home: &Home) -> Vec<PathBuf> {
     if place(home) == home.root {
         return Vec::new();
     }
-    BOTH.iter().map(|n| home.root.join(n)).filter(|p| real(p)).collect()
+    // Native's own is no leftover while it is the one in use.
+    let native = Some(cachesize::native_own_cache(&home.root)).filter(|own| *own != home.native_cache());
+    BOTH.iter().map(|n| home.root.join(n)).chain(native).filter(|p| real(p)).collect()
 }
 
 /// Slow with many shader files: call it off the window's thread.
@@ -79,7 +82,16 @@ pub fn state(home: &Home, cfg: &Config) -> State {
 pub fn clear(home: &Home, cfg: &Config, what: &str) -> Result<u64, String> {
     let cache = home.chosen_cache(cfg);
     let dirs: Vec<PathBuf> = match what {
-        "all" => return storage::delete_cache(&home.root, if cache == home.cache() { "engine" } else { "engine2" }),
+        "all" => {
+            let id = if cache == home.cache() {
+                "engine"
+            } else if cache == home.native_cache() {
+                "native"
+            } else {
+                "engine2"
+            };
+            return storage::delete_cache(&home.root, id);
+        }
         "left" => left_behind(home),
         _ => {
             let (_, dirs) = PARTS.iter().find(|p| p.0 == what).ok_or("unknown")?;
@@ -108,29 +120,26 @@ pub fn clear(home: &Home, cfg: &Config, what: &str) -> Result<u64, String> {
     Ok(freed)
 }
 
-/// Uses `folder` (`None`: the launcher's own) for both caches and takes there what they hold: the bytes
-/// moved. When something stops it the old folder stays in use, whole; "cache_left:<folder>" says the
-/// move was made and the old copy could not be deleted. The game must be closed: the caller checks.
+/// Uses `folder` (`None`: the launcher's own) for every cache and takes there what they hold: the bytes
+/// moved. The folder in use, chosen again, takes in Native's from before the choice counted for it. When something
+/// stops it the old folder stays in use, whole; "cache_left:<folder>" says the move was made and the old copy could not be deleted. The game must be closed: the caller checks.
 pub fn relocate(home: &Home, folder: Option<&Path>) -> Result<u64, String> {
     let from = place(home);
     let to = match folder {
         Some(f) if !f.is_absolute() || !f.is_dir() => return Err("cache_folder".into()),
         // One of the caches itself was picked: the folder it is in.
-        Some(f) if BOTH.iter().any(|n| f.file_name().is_some_and(|name| name == *n)) => f.parent().ok_or("cache_folder")?.to_path_buf(),
+        Some(f) if BOTH.iter().chain([&NATIVE_CACHE_FOLDER]).any(|n| f.file_name().is_some_and(|name| name == *n)) => f.parent().ok_or("cache_folder")?.to_path_buf(),
         Some(f) => f.to_path_buf(),
         None => home.root.clone(),
     };
     let choose = || cachesize::choose_cache(&home.root, folder.map(|_| to.as_path()));
-    if to == from {
-        choose()?;
-        return Ok(0);
-    }
-    if BOTH.iter().any(|n| to.starts_with(from.join(n)) || from.starts_with(to.join(n))) {
+    let native = (home.native_cache(), if folder.is_some() { to.join(NATIVE_CACHE_FOLDER) } else { cachesize::native_own_cache(&home.root) });
+    let all: Vec<(PathBuf, PathBuf)> = BOTH.iter().map(|n| (from.join(n), to.join(n))).chain([native]).filter(|(a, b)| a != b).collect();
+    if all.iter().any(|(a, b)| to.starts_with(a) || a.starts_with(b)) {
         return Err("cache_folder".into());
     }
-    let there = |p: &Path| std::fs::read_dir(p).is_ok_and(|mut d| d.next().is_some());
     // Where a cache is there already, that one is used, and the present one stays where it is.
-    let moving: Vec<(PathBuf, PathBuf)> = BOTH.iter().map(|n| (from.join(n), to.join(n))).filter(|(a, b)| real(a) && there(a) && !there(b)).collect();
+    let moving: Vec<(PathBuf, PathBuf)> = all.into_iter().filter(|(a, b)| real(a) && holds(a) && !holds(b)).collect();
     let bytes: u64 = moving.iter().map(|(a, _)| storage::measure(a).0).sum();
     let mut renamed = Vec::new();
     let mut copied = Vec::new();
@@ -263,6 +272,50 @@ mod tests {
         put(&s.0.root.join(CACHE_FOLDER).join("shaders").join("o.pack"), "12");
         assert_eq!(state(&s.0, &new).left, Some(5));
         assert_eq!(relocate(&s.0, Some(&other.join(TOML_CACHE_FOLDER))).unwrap_err(), "cache_folder", "a cache that was cleared is no folder to choose");
+    }
+
+    /// Native's goes with the others, and one from before the choice counted for it is used where it is until it is moved.
+    #[test]
+    fn should_move_natives_cache_with_the_others() {
+        let s = Scratch::new("shader-cache-native");
+        let home = &s.0;
+        put(&home.root.join("built.exe"), "MZ");
+        crate::native::install(home, &home.root.join("built.exe"), "v3.1.1").unwrap();
+        let cfg = Config { engine: crate::native::NATIVE.into(), ..Config::default() };
+        let own = cachesize::native_own_cache(&home.root);
+        let other = home.root.join("other drive");
+        std::fs::create_dir_all(&other).unwrap();
+        let there = other.join(NATIVE_CACHE_FOLDER);
+        put(&own.join("pipelines").join("p.bin"), "12345");
+        filled(home);
+        assert_eq!((state(home, &cfg).path, state(home, &cfg).bytes), (own.display().to_string(), 5));
+
+        // Chosen by a launcher that left Native's where it was: still the one in use, and no leftover to delete.
+        cachesize::choose_cache(&home.root, Some(&other)).unwrap();
+        let now = state(home, &cfg);
+        assert_eq!((now.path, now.bytes, now.left), (own.display().to_string(), 5, Some(14)), "what is left is Classic's alone");
+        clear(home, &cfg, "left").unwrap();
+        assert!(own.join("pipelines").join("p.bin").is_file(), "the one in use is not cleared as a leftover");
+        // The same folder chosen again takes it in.
+        assert_eq!(relocate(home, Some(&other)).unwrap(), 5);
+        assert!(there.join("pipelines").join("p.bin").is_file() && !own.exists());
+        assert_eq!((state(home, &cfg).path, state(home, &cfg).left), (there.display().to_string(), None));
+        assert_eq!(relocate(home, Some(&there)).unwrap(), 0, "Native's cache itself picked: the folder it is in");
+        assert_eq!(relocate(home, Some(&there.join("pipelines"))).unwrap_err(), "cache_folder", "not inside itself");
+
+        // One left behind is told of, and cleared apart from the one in use; and back to its own folder.
+        put(&own.join("pipelines").join("old.bin"), "123");
+        assert_eq!((state(home, &cfg).bytes, state(home, &cfg).left), (5, Some(3)));
+        assert_eq!(clear(home, &cfg, "left").unwrap(), 3);
+        assert_eq!(relocate(home, None).unwrap(), 5);
+        assert!(own.join("pipelines").join("p.bin").is_file() && !there.exists() && home.native_cache() == own);
+        assert_eq!(clear(home, &cfg, "all").unwrap(), 5);
+        assert!(!own.exists());
+        // Another folder, with nothing made yet: the next start makes it there.
+        relocate(home, Some(&other)).unwrap();
+        assert_eq!(home.native_cache(), there);
+        put(&there.join("pipelines").join("p.bin"), "12");
+        assert_eq!(clear(home, &cfg, "all").unwrap(), 2, "also in the folder chosen");
     }
 
     #[test]

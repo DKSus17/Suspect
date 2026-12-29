@@ -1,4 +1,4 @@
-From 5ffca2174a77b09fcf82f87d51fffcb20b485f9b Mon Sep 17 00:00:00 2001
+From 5d314b29a4244f4e9c6c0336e6994f491739d076 Mon Sep 17 00:00:00 2001
 From: Exxxy <69139650+Exxxy@users.noreply.github.com>
 Date: Mon, 28 Dec 2026 16:36:59 +0200
 Subject: [PATCH 1/6] Shaders: the heavy mesh programs hand on only what is
@@ -9,35 +9,35 @@ of values their pixel programs read, with 16-bit values in pairs. Seven compute 
 skip what the console skips, by whole waves or by pairs of lanes. Groups no longer wait
 between accesses to different named dwords.
 
-render.pack gets number 105 for NVIDIA's cards, so it is made again once. The 100 stand
-apart from the number other changes count up: nothing is ever taken from a file without
-these programs, and the patch goes on before or after such a change.
+render.pack and the pack of mods' programs get number 106 for NVIDIA's cards, so they are
+made again once. The 100 stand apart from the number other changes count up: nothing is ever
+taken from a file without these programs, and the patch goes on before or after such a change.
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 ---
- apps/suspect/src/native/making.rs             |  24 +-
+ apps/suspect/src/native/making.rs             |  27 +-
  crates/suspect-pack/src/heavy_meshes.txt      | 264 +++++++++++++++
  crates/suspect-pack/src/lib.rs                |  54 ++-
- crates/suspect-shader/kept/programs.txt       |  87 ++++-
- .../suspect-shader/src/emit/buffer_tests.rs   |  45 ++-
+ .../suspect-shader/src/emit/buffer_tests.rs   |  49 ++-
  .../suspect-shader/src/emit/by_hash/whole.rs  |  16 +-
  crates/suspect-shader/src/emit/handed.rs      | 311 ++++++++++++++++--
  crates/suspect-shader/src/emit/lower.rs       | 280 ++++++++++++++--
  crates/suspect-shader/src/emit/mod.rs         |  60 +++-
  crates/suspect-shader/src/emit/shader.rs      |  17 +-
- 10 files changed, 1069 insertions(+), 89 deletions(-)
+ 9 files changed, 992 insertions(+), 86 deletions(-)
  create mode 100644 crates/suspect-pack/src/heavy_meshes.txt
 
 diff --git a/apps/suspect/src/native/making.rs b/apps/suspect/src/native/making.rs
-index 7fc9719b463341f1885d694b751a2eba5aa7c379..34780cf34bff27ceae8cb9e284764b4421dfa6c7 100644
+index 4fb55c62794be2bf3744c4128e2df940d1f0f1f0..a2468b6fce1a0bf620e6b4a69cbcb7ad925b0328 100644
 --- a/apps/suspect/src/native/making.rs
 +++ b/apps/suspect/src/native/making.rs
-@@ -114,10 +114,15 @@ pub(super) fn list(folder: &Path, game: &Path, from: &[PathBuf], given: Option<&
+@@ -149,10 +149,16 @@ pub(super) fn list(folder: &Path, game: &Path, from: &[PathBuf], given: Option<&
  /// So much of the disk is left alone.
  const SPARE: u64 = 1 << 30;
  
-+/// What an NVIDIA card's `render.pack` has on top of its number in [`STEPS`], for smaller forms of the heavy mesh programs and shorter compute
-+/// programs: 5 there is 105. So far apart that no file made without them is ever the version before ([`Step::before`]), whatever the number there is.
++/// What an NVIDIA card's `render.pack`, and the pack of mods' programs beside it ([`MORE`]), have on top of the number in [`STEPS`], for smaller forms
++/// of the heavy mesh programs and shorter compute programs: 6 there is 106. So far apart that no file made without them is ever the version before
++/// ([`Step::before`]), whatever the number there is.
 +const SHORTER: u32 = 100;
 +
  impl Step {
@@ -45,11 +45,11 @@ index 7fc9719b463341f1885d694b751a2eba5aa7c379..34780cf34bff27ceae8cb9e284764b44
      fn version(&self, build: &str) -> u32 {
 -        if build.split_once(' ').is_some_and(|b| b.1.starts_with("nvidia-")) { self.nvidia } else { self.version }
 +        let nvidia = build.split_once(' ').is_some_and(|b| b.1.starts_with("nvidia-"));
-+        if !nvidia { self.version } else if self.file == STEPS[0].file { self.nvidia + SHORTER } else { self.nvidia }
++        if !nvidia { self.version } else if [STEPS[0].file, MORE[0].file].contains(&self.file) { self.nvidia + SHORTER } else { self.nvidia }
      }
  
      fn note(&self, folder: &Path) -> PathBuf {
-@@ -361,6 +366,23 @@ mod tests {
+@@ -414,6 +420,25 @@ mod tests {
          assert!(new[0].before(&folder, &nvidia).is_none());
      }
  
@@ -68,6 +68,8 @@ index 7fc9719b463341f1885d694b751a2eba5aa7c379..34780cf34bff27ceae8cb9e284764b44
 +        assert!(STEPS[0].before(folder, &nvidia).is_some());
 +        assert_eq!(STEPS[0].version(&format!("{GAME} amd-64-later")), STEPS[0].version);
 +        assert_eq!(RAW[0].version(&nvidia), RAW[0].nvidia);
++        // (Those of mods are of the same converter, and are drawn with those of the game.)
++        assert_eq!(MORE[0].version(&nvidia), STEPS[0].version(&nvidia));
 +    }
 +
      #[test]
@@ -344,7 +346,7 @@ index 0000000000000000000000000000000000000000..0e83b9fead10dae478ce13fcf6e1be6a
 +45b59cf5905ce5ea
 +9aec25a956e30f90
 diff --git a/crates/suspect-pack/src/lib.rs b/crates/suspect-pack/src/lib.rs
-index 0faea7940727b5cd818106399dfccd21e3686e70..5103f69443d1e68e58439ffd9ce65c33b7b40bf2 100644
+index f526dd42ed46724e6c113ce8a75380e0c86530df..955dfa1f3c57563e7c7a21ff810c50fd37a4ca51 100644
 --- a/crates/suspect-pack/src/lib.rs
 +++ b/crates/suspect-pack/src/lib.rs
 @@ -28,7 +28,7 @@ const LAST_VIEW: u32 = 999_999;
@@ -356,7 +358,7 @@ index 0faea7940727b5cd818106399dfccd21e3686e70..5103f69443d1e68e58439ffd9ce65c33
  
  /// The kind of card the programs are for: a pack for one kind is not right for another.
  #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-@@ -209,6 +209,7 @@ pub fn set_card(card: Card) {
+@@ -229,6 +229,7 @@ pub fn set_card(card: Card) {
      emit::set_host_max_wave(card.lanes);
      // (Compared with a ready pack's on this kind of card alone.)
      emit::set_lean(card.nvidia);
@@ -364,7 +366,7 @@ index 0faea7940727b5cd818106399dfccd21e3686e70..5103f69443d1e68e58439ffd9ce65c33
      // (Without them such a card refuses a program that has one, whatever else that does.)
      emit::set_host_ray_queries(card.rays);
  }
-@@ -450,6 +451,34 @@ impl Half<'_> {
+@@ -578,6 +579,34 @@ impl Half<'_> {
      }
  }
  
@@ -399,7 +401,7 @@ index 0faea7940727b5cd818106399dfccd21e3686e70..5103f69443d1e68e58439ffd9ce65c33
  /// The pairs that need it, of `large` (mesh programs that hand on too much) and `pixels`: each mesh program once for every set of values read
  /// behind it, and each pixel program once.
  ///
-@@ -462,8 +491,14 @@ fn pairs<'a>(large: &'a BTreeMap<u64, Whole<'a>>, pixels: &'a HashMap<u64, Whole
+@@ -590,8 +619,14 @@ fn pairs<'a>(large: &'a BTreeMap<u64, Whole<'a>>, pixels: &'a HashMap<u64, Whole
      let (mut out, mut behind) = (Vec::new(), BTreeSet::new());
      for (&hash, of) in large {
          let mut forms = BTreeMap::new();
@@ -415,7 +417,7 @@ index 0faea7940727b5cd818106399dfccd21e3686e70..5103f69443d1e68e58439ffd9ce65c33
                  Ok(columns) => {
                      forms.entry(columns).or_insert(&pixels[pixel].reads[..]);
                      behind.insert(*pixel);
-@@ -664,8 +699,8 @@ impl Before {
+@@ -792,8 +827,8 @@ impl Before {
  
      /// Program `hash` as it stands there, if it is whole and would come out the same.
      fn has(&self, hash: u64) -> Option<Vec<Made>> {
@@ -426,7 +428,7 @@ index 0faea7940727b5cd818106399dfccd21e3686e70..5103f69443d1e68e58439ffd9ce65c33
          there.into_iter().map(|(stage, entry)| self.one(hash, stage, entry)).collect()
      }
  
-@@ -845,7 +880,7 @@ fn make_of<C: AsRef<[u8]> + Sync>(
+@@ -994,7 +1029,7 @@ fn make_of<C: AsRef<[u8]> + Sync>(
          let plain = good().next().filter(|m| !m.ours && refused.contains(&hash)).map(|m| checked(plain(hash, container, m), check));
          let first = good().next().filter(|m| !m.ours);
          let pixel = first.filter(|m| m.stage == Stage::Pixel);
@@ -435,9 +437,9 @@ index 0faea7940727b5cd818106399dfccd21e3686e70..5103f69443d1e68e58439ffd9ce65c33
          let whole = (large || pixel.is_some()).then(|| {
              let declares = guarded(|| handed::declared(container, large).map_err(|e| e.to_string()))?;
              let reads = pixel.map_or(Ok(Vec::new()), |m| handed::read(&m.code).map_err(|e| e.to_string()))?;
-@@ -894,6 +929,15 @@ mod tests {
-     const CARD: Card = Card { nvidia: true, amd: false, rdna2: false, lanes: 32, rays: true, tries: 0 };
-     const AMDS: Card = Card { nvidia: false, amd: true, lanes: 64, ..CARD };
+@@ -1049,6 +1084,15 @@ mod tests {
+         HOST.lock().unwrap_or_else(|e| e.into_inner())
+     }
  
 +    /// A player's PC has no switches set: the maker alone makes the pack that was measured, and only for the cards it was measured on.
 +    #[test]
@@ -450,229 +452,30 @@ index 0faea7940727b5cd818106399dfccd21e3686e70..5103f69443d1e68e58439ffd9ce65c33
 +
      #[test]
      fn a_kind_of_card_is_one_word() {
-         let all = [CARD, AMDS, Card { rdna2: true, ..AMDS }, Card { nvidia: false, lanes: 16, ..CARD }];
-diff --git a/crates/suspect-shader/kept/programs.txt b/crates/suspect-shader/kept/programs.txt
-index a4a0fb05e0d722cdb84422a7a3fd13f1f9681756..04ef9a90f7a17dc1288e7b497520997d98ddb99b 100644
---- a/crates/suspect-shader/kept/programs.txt
-+++ b/crates/suspect-shader/kept/programs.txt
-@@ -2,31 +2,43 @@
- # Written by `suspect shader-prints --against <prints before the change> --kept <this folder>`.
- 02d13778d7131810 1
- 038bdace6570bb21 1
-+049459e0c78e0d50 1
-+06cf47dbd76827cd 1
- 06fedde8ed8adc20 1
- 0b0e0b59a44ce02f 1
- 0d3aad74ed6c5fc0 1
- 0dd5cd4f1f73076a 1
-+0df635ace0117319 1
-+0e366d15868e17bd 1
- 0e69aa5aa95cf36d 1
-+0ffd3b911e35e7d0 1
-+11276d0c8bbe180a 1
- 11ef2e7bc596738e 1
- 124e65522054ae7a 1
- 1250dc0656b3c091 1
- 1707628854aa2241 1
- 17829ac71aab4e8d 1
- 191ecaed66eea3b1 1
-+196bf6114ff3a131 1
- 1b1a663bba39b53a 1
- 1c4b3c0547e3e6fa 1
- 1d44a723bdebbf27 1
- 1d8d842ceac1fada 1
-+1f1fbd86759b3da2 1
- 20b78ee12ecdb57d 1
- 221925bf9ed4e06e 1
- 2226ea8e216c84c5 1
- 22780452dafd69d2 1
- 22f3f0f74693bff9 1
- 230256e20bfd61ab 1
-+2365ac7d30dd6f0c 1
- 240cb516c1af0bc3 1
-+2620618869072a85 1
- 2745491a48f2c531 1
-+2809db6c31de483d 1
- 2889c21328c69e58 1
- 28d40a9c4296f9af 1
-+2cc4c197ee29e291 1
- 2dc83683113c95b0 1
- 2e363421f9565261 1
- 2e402812b6e75c89 1
-@@ -34,31 +46,55 @@
- 2f03a2df10503cef 1
- 31d703207b51549a 1
- 33fbcfdaf4b56d72 1
-+34992f2b65a789a5 1
-+39998898c90889b2 1
-+3c196d81eca7ff15 1
-+3c9d23fa83d63d43 1
- 3da1ce3d20af1772 1
-+3e55d5ea47dbcfb1 1
- 3e6a88bda325410d 1
-+4031c6c05fa7ec48 1
- 425c36bb6923788d 1
-+44094a03d6d521c5 1
- 443890ea4e874255 1
- 466ec41d3f9d24c0 1
-+46ef0e2b7b9ce038 1
-+4869d261ac95b961 1
-+4b57ec4af6de25fe 1
- 4d2ce6f4f8f149f5 1
- 4d90950eae7b0dee 1
--4e9b58cc637d9272 1
-+4e816e1ef600ddcf 1
-+4e9b58cc637d9272 2
- 508bd37c5156bbe2 1
- 534b3645dd344ab2 1
- 54be5ba679009fe3 1
- 56f3bf2d9388e5a7 1
-+5741294cf872ffb9 1
- 5a1553ce0e9485c6 1
- 5ad3a82b1c3cc63a 2
- 5d7958694e9e246d 1
-+5dc3b25986622949 1
-+5e7cd6d3557a6c35 1
- 61d47169dce53a3b 1
--6298cb5bfeb38e94 1
-+6298cb5bfeb38e94 2
- 651c3e09492461e5 1
- 65de113e23fa4fdd 1
-+660814153af43185 1
- 6695d7f5e3f6d351 1
-+67353810417f6c19 1
- 67988243e32ad516 1
-+6871d6e4b3ac9a10 1
- 693d1d787d4a22eb 1
-+6a5aa8dcd8f459e5 1
-+6f225b641c5b0708 1
- 6f3b5fdad5b2e13c 1
-+7168dd781ca7efb9 1
-+71883e40620a567a 1
-+726205f726e842e7 1
- 73cf506c74194447 1
-+7842e2ce8ccd9280 1
- 7933d968ca095766 1
-+79e1fb1d349c7388 1
- 7a68feb24216d330 1
- 7d1e16a582692680 1
- 7e80c1635201799c 1
-@@ -67,66 +103,107 @@
- 813783478ebb80e6 1
- 8244cd5a02ae4583 1
- 85c71ce9dd8f45ad 1
--888af37a584acf98 1
-+888af37a584acf98 2
- 8921ce26b5ec9a83 1
- 89c6e49871980efd 1
- 8aa447f69530f07d 1
- 8b93cf3a6fe3be20 1
- 8ec65a491168a569 1
- 90a13582d5123d22 1
-+90fe2f65e9e589b5 1
- 9189a48071d13130 1
- 922e1d0ee1e19a85 1
-+926c46bab3b86bd6 1
-+9662515112a3f961 1
-+9809b8d965b04935 1
- 991ccbe05a28727f 1
- 9991e29feaa26e3e 1
- 9bf3308454573826 1
-+9d1d228b02e56a96 1
-+9d3e77bf8679aefb 1
-+a10179ab7eda0dc3 1
-+a14c1da4be7b9837 1
- a1b20bc47e3c9597 1
-+a1bf269d5b19f025 1
- a2be9bb640eae61e 1
-+a2f1004f8d6d7aad 1
- a41f0b553a07e79d 1
-+a53a7977fe762268 1
- a5d17e23950281a6 1
- a61c800c4bd0da6c 1
- a80875c42562d595 1
-+a9761e33d7cbe220 1
- ab5455fc6abb804f 1
- abd7a22106898c66 1
-+ac11be2c8599804e 1
-+acf14a70f37fb012 1
- aed86c809b7ac629 1
- af0cbb33fc5c402f 1
- afeea48bbb9913ad 1
-+b0d5ffa0801b7450 1
- b0fff92482dd1335 1
- b28186389b5b9353 1
- b2e50ab5c9b534eb 1
- b4b0427232707598 1
- b556dd95c6d849ca 1
--b8f3f7979d6bbc50 1
-+b8f3f7979d6bbc50 2
-+bad01f53f53248e5 1
- bb9d802a14d219fd 1
- bcd997dd76e62acb 1
-+bdf438d5731d36cc 1
- be6ce5d849d51127 1
- be95f8efecafdd27 1
- c000bb53260897c3 1
-+c042a10ed3428758 1
-+c1eee35dbc50a9ef 1
- c22550963af9670d 1
- c4365cb8ac268bdb 1
- c767a34a508ca270 1
-+c7d7a6283fad3cd6 1
-+c9074ed53445fd20 1
- cbf4a31fa0ce4ac8 1
-+cbf9b65f2249ba96 1
- cc4b089f4ae7c5dd 1
-+cd5aaf9ca7c2d8ee 1
- ce79e9eba7ae0348 1
-+d24ad002f5250958 1
-+d2b169b82f67ec5b 1
-+d44aa899b31c6491 1
- d4823da48e7f60ba 1
- d7db57731ada919b 1
-+d89ff746914b8cf7 1
-+dbf247e6efc048df 1
- dd815378fda6ddf6 1
-+df3cf10a274e26ca 1
- e360edfda97454bb 1
-+e5d3e62bd4dfc1fb 1
- e621777f653d487c 1
- e6ac855a4cddb16d 1
- e8c962358d862e3f 1
-+ea5d5c9a44e9cd1f 1
- ea8689d4263d085e 1
--eb9a057a81d18c42 1
-+eae3498e6553afa8 1
-+eb9a057a81d18c42 2
- ebe1bce99c0003b7 1
- ecae93c78aa15690 1
-+edb8e66237fc38e6 1
- ee6dacb3725431dd 1
-+f0aa2b1e79275592 1
-+f11c3ddeaeb7d602 1
- f133428c362e5234 1
- f133e35efed2a48a 1
-+f38f83439083b9ef 1
- f3c75a8647f760c7 1
- f5267481806849cf 1
- f54215a13ceea892 1
- f583226c316d7fff 1
-+f79824724d8e2daf 1
- f841ad74ec6e7367 1
-+f8f50ab85e7b10bb 1
- fa0bd10a35bfef3c 1
- fb515ca95d694c18 1
-+fcd8b294ee41c57f 1
-+fd8393c7f4e0e3da 1
-+fea2b7d3f17b504f 1
- ffd9788ba9fec033 1
- ffffb523f2622ade 1
+         let all = [CARD, AMDS, Card { rdna2: true, ..AMDS }, Card { rdna2: true, going_on: true, ..AMDS }, Card { nvidia: false, lanes: 16, ..CARD }];
 diff --git a/crates/suspect-shader/src/emit/buffer_tests.rs b/crates/suspect-shader/src/emit/buffer_tests.rs
-index e946c3b9440bd51f9734e7b556fb3580f238a30b..3ff48a586e9498ad0479bd2917d3e2bbce66d093 100644
+index 19d788c031d8fa9b9371115120bc143be4832483..99fcd1611ce55fe151cdeca25d6163e883f382d4 100644
 --- a/crates/suspect-shader/src/emit/buffer_tests.rs
 +++ b/crates/suspect-shader/src/emit/buffer_tests.rs
-@@ -1794,6 +1794,38 @@ pub(super) mod gpu {
+@@ -1769,7 +1769,7 @@ pub(super) mod gpu {
+     }
+ 
+     /// With the fence asked for one stands before each write, read and count in the group's memory where the group is one host wave. Where it is two
+-    /// they meet there as before, and nothing is added.
++    /// they meet there as before; before the first write, where nothing is there yet to meet for, the fence stands alone.
+     #[test]
+     fn a_group_of_one_host_wave_fences_each_access_to_its_memory() {
+         let barriers = |on: bool, threads: u32| {
+@@ -1785,7 +1785,7 @@ pub(super) mod gpu {
+             ops.iter().filter(|o| *o == "barrier").count()
+         };
+         assert_eq!([(true, 32), (true, 8), (false, 32), (false, 8)].map(|(on, threads)| barriers(on, threads)), [3, 3, 0, 0], "one host wave");
+-        assert_eq!(barriers(true, 64), barriers(false, 64), "two, which meet");
++        assert_eq!([barriers(true, 64), barriers(false, 64)], [3, 2], "two, which meet but before the first write");
+     }
+ 
+     /// Where a thread reads another's part before a write, the write keeps its meeting though it
+@@ -1814,6 +1814,38 @@ pub(super) mod gpu {
          }
      }
  
@@ -711,7 +514,7 @@ index e946c3b9440bd51f9734e7b556fb3580f238a30b..3ff48a586e9498ad0479bd2917d3e2bb
      /// A read of group memory for one thread alone, with no skip around it, so that every lane comes to it: where the caller asks for it, the lanes
      /// without work read at an address of their own no more, and only there.
      #[test]
-@@ -3113,7 +3145,17 @@ pub(super) mod gpu {
+@@ -3212,7 +3244,17 @@ pub(super) mod gpu {
              0xBF8C_C07F, // s_waitcnt lgkmcnt(0)
              0x4A00_0F06, // v_add_nc_u32 v0, v6, v7
          ];
@@ -730,7 +533,7 @@ index e946c3b9440bd51f9734e7b556fb3580f238a30b..3ff48a586e9498ad0479bd2917d3e2bb
          let build = |body: &[u32], host_wave32| {
              let was = lower::TEST_HOST_WAVE32.replace(Some(host_wave32));
              let shader = build_cs_full(body, false, [64, 1, 1], true, true, 1, None, |_| {});
-@@ -3122,6 +3164,7 @@ pub(super) mod gpu {
+@@ -3221,6 +3263,7 @@ pub(super) mod gpu {
          };
          assert_eq!(build(&two, true).lds_meetings, [0, 0], "paired");
          assert!(build(&one, true).lds_meetings[0] > 0, "two host waves");
@@ -1141,7 +944,7 @@ index 5904740e40609111bf535722fbf33c02ea818e32..60fd27835b5b7edd739db43ebc5b6c70
 +    }
 +}
 diff --git a/crates/suspect-shader/src/emit/lower.rs b/crates/suspect-shader/src/emit/lower.rs
-index adb25a3209eee535a4ce2d39efb5653750fe64cf..400032f97227d68e9dc0be5e0b7ac7c5f744c983 100644
+index 117544e7de09e7da9667352e072bd05994d3a4f7..a12ec215b8a992cf2537e7c81e34ff150fc36ca8 100644
 --- a/crates/suspect-shader/src/emit/lower.rs
 +++ b/crates/suspect-shader/src/emit/lower.rs
 @@ -11,6 +11,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
@@ -1353,7 +1156,7 @@ index adb25a3209eee535a4ce2d39efb5653750fe64cf..400032f97227d68e9dc0be5e0b7ac7c5
  }
  
  /// The value of the lanes' numbers (0..63) in a console wave64 compute program whose thread
-@@ -3448,8 +3541,8 @@ impl<'a> Lower<'a> {
+@@ -3512,8 +3605,8 @@ impl<'a> Lower<'a> {
          if x.native.stage == HwStage::Ms {
              s.handed = super::handed::kept(&s.outputs);
          }
@@ -1364,7 +1167,7 @@ index adb25a3209eee535a4ce2d39efb5653750fe64cf..400032f97227d68e9dc0be5e0b7ac7c5
          }
          let quad_mask = s.pixel && QUAD_MASK.get();
          if quad_mask && !s.inputs.iter().any(|e| e.kind == 3) {
-@@ -3835,6 +3928,7 @@ impl<'a> Lower<'a> {
+@@ -3899,6 +3992,7 @@ impl<'a> Lower<'a> {
              mesh_counts: None,
              no_barrier,
              half_outputs: &fixed.half_outputs,
@@ -1372,7 +1175,7 @@ index adb25a3209eee535a4ce2d39efb5653750fe64cf..400032f97227d68e9dc0be5e0b7ac7c5
              mask_data: match x.native.stage {
                  HwStage::Cs => MaskData::Console,
                  HwStage::Ps | HwStage::Vs => MaskData::Host,
-@@ -4636,6 +4730,9 @@ impl<'a> Lower<'a> {
+@@ -4700,6 +4794,9 @@ impl<'a> Lower<'a> {
          {
              return Err(unsupported(0, "a join made after the joins were filled"));
          }
@@ -1382,7 +1185,7 @@ index adb25a3209eee535a4ce2d39efb5653750fe64cf..400032f97227d68e9dc0be5e0b7ac7c5
          self.raw.whole()?;
          if AGREED_BRANCHES.get()
              && !self.local
-@@ -4857,6 +4954,13 @@ impl<'a> Lower<'a> {
+@@ -4921,6 +5018,13 @@ impl<'a> Lower<'a> {
      }
  
      fn find_input(&self, row: u8, channel: u8) -> Option<(usize, u8)> {
@@ -1396,7 +1199,7 @@ index adb25a3209eee535a4ce2d39efb5653750fe64cf..400032f97227d68e9dc0be5e0b7ac7c5
          self.s.inputs.iter().enumerate().find_map(|(id, e)| {
              let r = e.row?;
              // `then`, not `then_some`: the channel is only past `col` when
-@@ -4868,7 +4972,7 @@ impl<'a> Lower<'a> {
+@@ -4932,7 +5036,7 @@ impl<'a> Lower<'a> {
  
      /// The inputs as the console's program declares them, by which halves of a dword are found; also where only those read are kept.
      fn declared_inputs(&self) -> &[SigElement] {
@@ -1405,7 +1208,7 @@ index adb25a3209eee535a4ce2d39efb5653750fe64cf..400032f97227d68e9dc0be5e0b7ac7c5
      }
  
      fn load_input(&mut self, id: usize, col: u8) -> Val {
-@@ -4983,12 +5087,14 @@ impl<'a> Lower<'a> {
+@@ -5047,12 +5151,14 @@ impl<'a> Lower<'a> {
      /// shortcut: triangles only; on lines and points the console's i and j
      /// are not checked against the host's weights.
      fn barycentric(&mut self, kind: Barycentric, index: u8) -> Val {
@@ -1424,7 +1227,7 @@ index adb25a3209eee535a4ce2d39efb5653750fe64cf..400032f97227d68e9dc0be5e0b7ac7c5
          // One element per interpolation mode (the console's own, if its
          // signature declares one): DXIL allows two.
          let bary = |e: &SigElement| e.kind == 28;
-@@ -7503,7 +7609,7 @@ impl<'a> Lower<'a> {
+@@ -7567,7 +7673,7 @@ impl<'a> Lower<'a> {
          // never reached: they come down to the lane count when the outputs
          // do not fit.
          use super::container::{MESH_OUTPUT_LIMIT, mesh_output_bytes};
@@ -1433,7 +1236,7 @@ index adb25a3209eee535a4ce2d39efb5653750fe64cf..400032f97227d68e9dc0be5e0b7ac7c5
          let prims = &self.s.prims;
          let fits = |m: super::shader::Mesh| {
              mesh_output_bytes(outputs, prims, m.max_vertices, m.max_primitives) <= MESH_OUTPUT_LIMIT
-@@ -14860,6 +14966,16 @@ impl<'a> Lower<'a> {
+@@ -14946,6 +15052,16 @@ impl<'a> Lower<'a> {
  
      /// Channel `ch` of input row `row` evaluated as `eval` says, as raw bits.
      fn eval_channel(&mut self, row: u8, ch: u8, eval: Eval) -> Result<V, Why> {
@@ -1450,7 +1253,7 @@ index adb25a3209eee535a4ce2d39efb5653750fe64cf..400032f97227d68e9dc0be5e0b7ac7c5
          let (id, col) = self
              .find_input(row, ch)
              .ok_or("an input the signature lacks")?;
-@@ -14878,12 +14994,49 @@ impl<'a> Lower<'a> {
+@@ -14964,12 +15080,49 @@ impl<'a> Lower<'a> {
                  _ => Err("an input"),
              };
          };
@@ -1502,7 +1305,7 @@ index adb25a3209eee535a4ce2d39efb5653750fe64cf..400032f97227d68e9dc0be5e0b7ac7c5
              let d = self.s.m.bin(c, Bin::Sub, vk, v0);
              acc = Some(match acc {
                  Some(a) => self.fmad(w, d, a),
-@@ -16732,6 +16885,7 @@ impl<'a> Lower<'a> {
+@@ -16819,6 +16972,7 @@ impl<'a> Lower<'a> {
          {
              return Err("a 16-bit output the stage data does not mark");
          }
@@ -1510,7 +1313,7 @@ index adb25a3209eee535a4ce2d39efb5653750fe64cf..400032f97227d68e9dc0be5e0b7ac7c5
          // A mesh lane writes its own vertex or primitive, where it exports.
          let at = if mesh {
              let flat = self.mesh_thread();
-@@ -16780,12 +16934,11 @@ impl<'a> Lower<'a> {
+@@ -16867,12 +17021,11 @@ impl<'a> Lower<'a> {
                      .op(c, "legacyF16ToF32", Attr::ReadNone, f32t, 131, &[x]);
                  x = self.as_int(f);
              }
@@ -1528,7 +1331,7 @@ index adb25a3209eee535a4ce2d39efb5653750fe64cf..400032f97227d68e9dc0be5e0b7ac7c5
              }
              let el = &mut elements(self, primitive)[id];
              el.usage |= 1 << col;
-@@ -16803,7 +16956,7 @@ impl<'a> Lower<'a> {
+@@ -16890,7 +17043,7 @@ impl<'a> Lower<'a> {
              let mut args = vec![
                  self.s.m.i32(place as u32),
                  self.s.m.i32(0),
@@ -1537,7 +1340,7 @@ index adb25a3209eee535a4ce2d39efb5653750fe64cf..400032f97227d68e9dc0be5e0b7ac7c5
                  x,
              ];
              if mesh {
-@@ -16819,11 +16972,72 @@ impl<'a> Lower<'a> {
+@@ -16906,11 +17059,72 @@ impl<'a> Lower<'a> {
                  &args,
              );
          }
@@ -1611,10 +1414,10 @@ index adb25a3209eee535a4ce2d39efb5653750fe64cf..400032f97227d68e9dc0be5e0b7ac7c5
      /// indices 0: no area).
      fn emit_indices(&mut self, e: &Export, guard: Option<V>) -> Result<(), Why> {
 diff --git a/crates/suspect-shader/src/emit/mod.rs b/crates/suspect-shader/src/emit/mod.rs
-index 7d921e16b61dafa1a61d4c1129c7d7320ffbd876..4a0740cd728afbbbdac20fc30761ce721b639ab9 100644
+index 70095ccb30ac0455611fae4da8bc5b1768aea90e..1df970b674bc1a578c9c4433664f86d5ec6e07f6 100644
 --- a/crates/suspect-shader/src/emit/mod.rs
 +++ b/crates/suspect-shader/src/emit/mod.rs
-@@ -1200,6 +1200,24 @@ fn emit_forms(
+@@ -1260,6 +1260,24 @@ fn emit_forms(
      {
          return Ok(shader);
      }
@@ -1639,7 +1442,7 @@ index 7d921e16b61dafa1a61d4c1129c7d7320ffbd876..4a0740cd728afbbbdac20fc30761ce72
      // A program named in [`by_hash`]: each host wave as a wave of its own, where its wave-wide
      // values are the allocation idiom's ([`lower::wave_local`]), before the form that has the
      // two host waves exchange them.
-@@ -1263,7 +1281,11 @@ fn emit_forms(
+@@ -1323,7 +1341,11 @@ fn emit_forms(
          // host thread ([`lane_pairs`]).
          if by_hash::rule(c) == Some(by_hash::Rule::LanePairs) {
              let paired = lane_pairs(c, native, p);
@@ -1651,7 +1454,7 @@ index 7d921e16b61dafa1a61d4c1129c7d7320ffbd876..4a0740cd728afbbbdac20fc30761ce72
                  return paired.map(|(shader, _)| shader);
              }
          }
-@@ -1294,6 +1316,7 @@ fn emit_forms(
+@@ -1354,6 +1376,7 @@ fn emit_forms(
          if by_hash::rule(c) == Some(by_hash::Rule::WaveWide) {
              let again = widen(c, native, p, false, Some((st, io, res)));
              if done(&again) {
@@ -1659,7 +1462,7 @@ index 7d921e16b61dafa1a61d4c1129c7d7320ffbd876..4a0740cd728afbbbdac20fc30761ce72
                  return again.map(|(shader, _)| shader);
              }
          }
-@@ -1309,10 +1332,11 @@ fn emit_forms(
+@@ -1369,10 +1392,11 @@ fn emit_forms(
              }
          }
          let forms = [form(ir::without_early_outs(p)), form(ir::without_skips(p, false))];
@@ -1672,7 +1475,7 @@ index 7d921e16b61dafa1a61d4c1129c7d7320ffbd876..4a0740cd728afbbbdac20fc30761ce72
                      return again.map(|(shader, _)| shader);
                  }
              }
-@@ -1332,6 +1356,7 @@ fn emit_forms(
+@@ -1392,6 +1416,7 @@ fn emit_forms(
                  if let Some((p, st, io, res)) = &*deep {
                      let again = emit_program(c, native, p, st, io, res);
                      if done(&again) {
@@ -1680,7 +1483,7 @@ index 7d921e16b61dafa1a61d4c1129c7d7320ffbd876..4a0740cd728afbbbdac20fc30761ce72
                          return again.map(|(shader, _)| shader);
                      }
                  }
-@@ -1343,6 +1368,7 @@ fn emit_forms(
+@@ -1403,6 +1428,7 @@ fn emit_forms(
                  if by_hash::rule(c) == Some(by_hash::Rule::ConsoleBranches) {
                      let again = lower::with_console_branches(|| widen(c, native, p, true, None));
                      if done(&again) {
@@ -1688,7 +1491,7 @@ index 7d921e16b61dafa1a61d4c1129c7d7320ffbd876..4a0740cd728afbbbdac20fc30761ce72
                          return again.map(|(shader, _)| shader);
                      }
                  }
-@@ -1360,6 +1386,7 @@ fn emit_forms(
+@@ -1420,6 +1446,7 @@ fn emit_forms(
              if idiom(p, st) == exact {
                  let local = lower::with_local_waves(|| emit_program(c, native, p, st, io, res));
                  if done(&local) {
@@ -1696,7 +1499,7 @@ index 7d921e16b61dafa1a61d4c1129c7d7320ffbd876..4a0740cd728afbbbdac20fc30761ce72
                      return local.map(|(shader, _)| shader);
                  }
              }
-@@ -1615,6 +1642,37 @@ fn corner_index_mask() -> u32 {
+@@ -1675,6 +1702,37 @@ fn corner_index_mask() -> u32 {
      }
  }
  
@@ -1735,10 +1538,10 @@ index 7d921e16b61dafa1a61d4c1129c7d7320ffbd876..4a0740cd728afbbbdac20fc30761ce72
  /// barrier in its body: the program as the console runs it, each host thread running two
  /// console lanes.
 diff --git a/crates/suspect-shader/src/emit/shader.rs b/crates/suspect-shader/src/emit/shader.rs
-index c7d1bf2156fd3323242c8231ea5b6a9043e0a49e..683c5a1c1165fef94c6eeb2424a7c85ee8b17680 100644
+index 6c59971b7451f8adb08c3d52e90347ee6ad91099..9ae2cf7b0fb3d95067457a4b698c1eb6b3518c63 100644
 --- a/crates/suspect-shader/src/emit/shader.rs
 +++ b/crates/suspect-shader/src/emit/shader.rs
-@@ -381,9 +381,9 @@ pub(crate) struct Shader {
+@@ -384,9 +384,9 @@ pub(crate) struct Shader {
      pub inputs: Vec<SigElement>,
      pub outputs: Vec<SigElement>,
      /// A mesh program that hands on only part of `outputs`: those, and where each of `outputs` went ([`super::handed`]).
@@ -1751,7 +1554,7 @@ index c7d1bf2156fd3323242c8231ea5b6a9043e0a49e..683c5a1c1165fef94c6eeb2424a7c85e
      /// A mesh shader's per-primitive outputs.
      pub prims: Vec<SigElement>,
      /// A mesh shader (`threads` is its thread-group size).
-@@ -492,7 +492,7 @@ impl Shader {
+@@ -497,7 +497,7 @@ impl Shader {
              inputs: Vec::new(),
              outputs: Vec::new(),
              handed: None,
@@ -1760,7 +1563,7 @@ index c7d1bf2156fd3323242c8231ea5b6a9043e0a49e..683c5a1c1165fef94c6eeb2424a7c85e
              prims: Vec::new(),
              mesh: None,
              geometry: None,
-@@ -993,7 +993,7 @@ impl Shader {
+@@ -1013,7 +1013,7 @@ impl Shader {
  
      /// The finished container.
      pub fn finish(mut self) -> Vec<u8> {
@@ -1769,7 +1572,7 @@ index c7d1bf2156fd3323242c8231ea5b6a9043e0a49e..683c5a1c1165fef94c6eeb2424a7c85e
              super::handed::closed_up(&mut self.inputs);
          }
          if self.pixel {
-@@ -1007,11 +1007,8 @@ impl Shader {
+@@ -1027,11 +1027,8 @@ impl Shader {
              }
          }
          // (before anything names an output by its place)
@@ -1783,100 +1586,321 @@ index c7d1bf2156fd3323242c8231ea5b6a9043e0a49e..683c5a1c1165fef94c6eeb2424a7c85e
          }
          let ud_size = (self.user_data * 4).next_multiple_of(16);
          self.fix_user_data_size(ud_size);
--- 
-2.56.1.windows.1
 
-
-From f77a6c1633a062d374d324fcfbc26b0d508d09e8 Mon Sep 17 00:00:00 2001
+From dfa6653918a85087c363f5ffbd35d4e280138682 Mon Sep 17 00:00:00 2001
 From: Exxxy <69139650+Exxxy@users.noreply.github.com>
 Date: Mon, 28 Dec 2026 16:37:02 +0200
 Subject: [PATCH 2/6] Renderer: the title's own asynchronous compute, and less
  waiting for the bus
 
 The title keeps its own five recording threads, and with them its asynchronous compute,
-unless more are asked for. Structures for rays are built beside the graphics queue. The
-frames' data always lies in the card's memory. Lists that a vertex program reads itself
-are copied to the card before their draw. With Reflex on, ticks wait by our own reckoning
-also without generated pictures.
+unless more are asked for. AMD's cards keep the added threads: what 3.2.0 saves there at the
+changes of targets needs them. Structures for rays are built beside the graphics queue. Lists
+that a vertex program reads itself are copied to the card before their draw. With Reflex on,
+ticks wait by our own reckoning also without generated pictures.
+
+That the frames' data always lies in the card's memory was part of this, and is in 3.2.0 by
+itself; the test for it stays.
 
 SUSPECT_NATIVE_PC_RENDER_SIDES switches one of them on and off within a run and logs the
 difference; each has a switch in native/docs/PC_RENDER.md.
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 ---
- .../crates/suspect-pc/src/engine/threads.rs   |   9 +-
- .../crates/suspect-pc/src/panels/f1/extra.rs  |   4 +-
- native/crates/suspect-pc/src/render/clock.rs  | 123 ++++++++++-
+ docs/environment-variables.md                 |   2 +-
+ locales/cs.json                               |   2 +-
+ locales/de.json                               |   2 +-
+ locales/en.json                               |   2 +-
+ locales/es.json                               |   2 +-
+ locales/fr.json                               |   2 +-
+ locales/it.json                               |   2 +-
+ locales/pl.json                               |   2 +-
+ locales/pt-BR.json                            |   2 +-
+ locales/ru.json                               |   2 +-
+ locales/tr.json                               |   2 +-
+ locales/zh-CN.json                            |   2 +-
+ locales/zh-TW.json                            |   2 +-
+ .../crates/suspect-pc/src/engine/threads.rs   |  34 +++--
+ .../crates/suspect-pc/src/panels/f1/extra.rs  |   3 +-
+ native/crates/suspect-pc/src/render/clock.rs  | 129 ++++++++++++++++--
  native/crates/suspect-pc/src/render/frames.rs |   2 +
  native/crates/suspect-pc/src/render/hooks.rs  |   3 +
- native/crates/suspect-pc/src/render/mod.rs    |   1 +
+ native/crates/suspect-pc/src/render/mod.rs    |   6 +
  .../suspect-pc/src/render/objects_tests.rs    |   2 +-
  native/crates/suspect-pc/src/render/pack.rs   |   5 +
- .../crates/suspect-pc/src/render/pipelines.rs | 111 ++++++++++
- .../crates/suspect-pc/src/render/recorder.rs  |  52 ++++-
- .../suspect-pc/src/render/recorder_tests.rs   |  64 +++++-
- native/crates/suspect-pc/src/render/reflex.rs |  43 ++--
+ .../crates/suspect-pc/src/render/pipelines.rs | 111 +++++++++++++++
+ .../crates/suspect-pc/src/render/recorder.rs  |  52 +++++--
+ .../suspect-pc/src/render/recorder_tests.rs   |  64 ++++++++-
+ native/crates/suspect-pc/src/render/reflex.rs |  43 ++++--
  .../crates/suspect-pc/src/render/refresh.rs   |   5 +
- native/crates/suspect-pc/src/render/sheet.rs  |  11 +
- native/crates/suspect-pc/src/render/sides.rs  | 123 +++++++++++
- native/crates/suspect-pc/src/render/space.rs  | 198 ++++++++++++++----
- .../suspect-pc/src/render/structures.rs       |  59 +++++-
- native/crates/suspect-pc/src/render/submit.rs | 122 +++++++++--
- .../suspect-pc/src/render/submit_tests.rs     |  54 ++++-
+ native/crates/suspect-pc/src/render/sheet.rs  |  11 ++
+ native/crates/suspect-pc/src/render/sides.rs  | 123 +++++++++++++++++
+ native/crates/suspect-pc/src/render/space.rs  |  73 +++++++++-
+ .../suspect-pc/src/render/structures.rs       |  59 +++++++-
+ native/crates/suspect-pc/src/render/submit.rs | 122 +++++++++++++++--
+ .../suspect-pc/src/render/submit_tests.rs     |  54 +++++++-
  .../crates/suspect-pc/src/render/testgpu.rs   |  13 +-
- .../crates/suspect-pc/src/render/textures.rs  |  22 +-
- .../crates/suspect-pc/src/render/transfer.rs  |  31 +++
+ .../crates/suspect-pc/src/render/textures.rs  |  22 ++-
+ .../crates/suspect-pc/src/render/transfer.rs  |  31 +++++
  native/crates/suspect-pc/src/render/values.rs |   7 +
- native/crates/suspect-pc/src/render/work.rs   |   2 +-
- native/docs/PC_RENDER.md                      |  14 +-
- 25 files changed, 981 insertions(+), 99 deletions(-)
+ native/crates/suspect-pc/src/render/work.rs   |   4 +-
+ native/crates/suspect-pc/src/start.rs         |   2 +-
+ native/docs/F1_MENU.md                        |   2 +-
+ native/docs/PC_RENDER.md                      |  18 ++-
+ 40 files changed, 939 insertions(+), 87 deletions(-)
  create mode 100644 native/crates/suspect-pc/src/render/sides.rs
 
+diff --git a/docs/environment-variables.md b/docs/environment-variables.md
+index a13c72bf0ca20b4fe6a5ef82231684f260b1fa2e..8398a47c4ce0ad6b1ba06d9e87a23bea498c6dd8 100644
+--- a/docs/environment-variables.md
++++ b/docs/environment-variables.md
+@@ -585,7 +585,7 @@ Each row is read from the code named in its description; most are for investigat
+ | `SUSPECT_NATIVE_SKIP_PIPELINES` | 16-hex-digit shader hashes, comma separated | unset | A pipeline that uses a named shader is skipped (its draws and dispatches are dropped). A malformed hash is ignored with a warning. |
+ | `SUSPECT_NATIVE_STACKS` | list of seconds | unset (off) | Prints every thread's stack at each listed time (seconds from the start). |
+ | `SUSPECT_NATIVE_STREAMED_FINAL_CHECK`, `SUSPECT_NATIVE_WCHEAP_FINAL_CHECK` | `1` | unset (off) | Checksum each final range of the streamed chunks (the write-combined heap) at its first copy and again once a frame, and report a change. |
+-| `SUSPECT_NATIVE_SUBRENDER_WORKERS` | `6` up to the most the build allows | unset | The number of the title's recording threads, `5` for its own five. Unset: half of the processor's threads, at least 6 and at most 8. A value out of range is brought into it, with a warning. `F1` has it as **Recording threads**. |
++| `SUSPECT_NATIVE_SUBRENDER_WORKERS` | `6` up to the most the build allows | unset | The number of the title's recording threads, `5` for its own five. Unset: its own five, which keep its asynchronous compute; with AMD's cards half of the processor's threads, at least 6 and at most 8. A value out of range is brought into it, with a warning. `F1` has it as **Recording threads**. |
+ | `SUSPECT_NATIVE_TRACY_FINE` | `1` | unset (off) | Tracy builds: also records the fine-grained zones. |
+ | `SUSPECT_NATIVE_TRACY_WAIT` | seconds | unset (no wait) | Tracy builds: waits up to that long for a profiler to connect before the run goes on, so a short program is recorded. |
+ | `SUSPECT_NATIVE_UI_PCT` | percent, `50` or more (capped at `400`) | unset (about `100` at 920 lines of output height, between `95` and `275`) | The scale of every box the layer draws (menus, panels) in percent; a value under `50` is ignored. |
+diff --git a/locales/cs.json b/locales/cs.json
+index bc9640f80e4155d79ce33134c6c71b0548b46677..f1e3c023a749ac38a88807eb9f329fe1e8ad377a 100644
+--- a/locales/cs.json
++++ b/locales/cs.json
+@@ -927,7 +927,7 @@
+         "look.start.rrb.label": "Reverse ReBAR",
+         "look.start.record_guard.about": "Zapnuto: brání přeplnění sad záznamů hry, které může poškodit paměť a způsobit pozdější pád. Jde o opravu kódu hry. Výchozí stav je zapnuto. Projeví se při příštím spuštění.",
+         "look.start.record_guard.label": "Ochrana sad záznamů",
+-        "look.start.recording_threads.about": "Počet vláken, na kterých hra zaznamenává vykreslovací příkazy. Automaticky: polovina vláken procesoru, nejméně 6 a nejvýše 8. Nebo 6, 7, 8 či původních 5 vláken hry. Projeví se při příštím spuštění.",
++        "look.start.recording_threads.about": "Počet vláken, na kterých hra zaznamenává vykreslovací příkazy. Automaticky: původních 5 vláken hry, s kartou AMD polovina vláken procesoru, nejméně 6 a nejvýše 8. Nebo 6, 7, 8 či původních 5 vláken hry. Projeví se při příštím spuštění.",
+         "look.start.recording_threads.label": "Vlákna pro záznam příkazů",
+         "look.start.reflection_estimate.about": "Zapnuto: při vypnutém ray tracingu se v odrazech namísto oblohy zobrazí přibližný obraz scény. Barvy mohou být nepřesné. Pokud odrazy vypadají nesprávně, volbu vypněte.",
+         "look.start.reflection_estimate.label": "Náhradní odrazy",
+diff --git a/locales/de.json b/locales/de.json
+index 1393955510ab9f23b0e63a8e880d1b345050da91..b6c48e556a5674020a7f2b9dffd160b898644025 100644
+--- a/locales/de.json
++++ b/locales/de.json
+@@ -931,7 +931,7 @@
+         "look.start.rrb.label": "Reverse ReBAR",
+         "look.start.record_guard.about": "An: Die Eintragslisten des Spiels laufen nicht über, was Speicher beschädigt und später abstürzt (eine Korrektur am Spielcode). Standard an. Gilt ab dem nächsten Start.",
+         "look.start.record_guard.label": "Schutz der Eintragslisten",
+-        "look.start.recording_threads.about": "Threads, auf denen das Spiel sein Zeichnen aufzeichnet. Auto: halb so viele, wie der Prozessor hat, mindestens 6 und höchstens 8. Oder 6, 7 oder 8, oder die 5 des Spiels. Gilt ab dem nächsten Start.",
++        "look.start.recording_threads.about": "Threads, auf denen das Spiel sein Zeichnen aufzeichnet. Auto: die 5 des Spiels, mit einer AMD-Karte halb so viele, wie der Prozessor hat, mindestens 6 und höchstens 8. Oder 6, 7 oder 8, oder die 5 des Spiels. Gilt ab dem nächsten Start.",
+         "look.start.recording_threads.label": "Aufzeichnungs-Threads",
+         "look.start.reflection_estimate.about": "An: Spiegelungen erhalten einen Ersatz für das, was sie zeigen würden, statt des Himmels, solange Raytracing aus ist. Er kann seltsame Farben annehmen: aus, wenn Spiegelungen falsch aussehen.",
+         "look.start.reflection_estimate.label": "Reflexionsschätzung",
+diff --git a/locales/en.json b/locales/en.json
+index a5881910136da1a1a37f31a65c36683eb810ac6a..62d4f98e18dcb2d264d7e31f2a8ed5c0509f1af4 100644
+--- a/locales/en.json
++++ b/locales/en.json
+@@ -964,7 +964,7 @@
+         "look.start.rrb.label": "Reverse ReBAR",
+         "look.start.record_guard.about": "On: the game's record sets are kept from overflowing, which corrupts memory and crashes later (a fix of the game's code). Default on. Takes effect at the next start.",
+         "look.start.record_guard.label": "Record set guard",
+-        "look.start.recording_threads.about": "Threads the game records its drawing on. Auto: half of the processor's threads, at least 6 and at most 8. Or 6, 7 or 8, or the game's own 5. Takes effect at the next start.",
++        "look.start.recording_threads.about": "Threads the game records its drawing on. Auto: the game's own 5, and with an AMD card half of the processor's threads, at least 6 and at most 8. Or 6, 7 or 8, or the game's own 5. Takes effect at the next start.",
+         "look.start.recording_threads.label": "Recording threads",
+         "look.start.reflection_estimate.about": "On: reflections get a stand-in for what they would show, in place of the sky, while ray tracing is off. It can take odd colours: off if reflections look wrong.",
+         "look.start.reflection_estimate.label": "Reflection estimate",
+diff --git a/locales/es.json b/locales/es.json
+index 47f2a534ff7b2c377397e75d59264226de8ce9d9..81a72c767bc995ff0bdd140812070705c8e75f1d 100644
+--- a/locales/es.json
++++ b/locales/es.json
+@@ -929,7 +929,7 @@
+         "look.start.rrb.label": "ReBAR inverso",
+         "look.start.record_guard.about": "Sí: los conjuntos de registros del juego no se desbordan, lo que daña la memoria y cuelga el juego más tarde (un arreglo del código del juego). Por defecto sí. Se aplica en el próximo inicio.",
+         "look.start.record_guard.label": "Protección de conjuntos de registros",
+-        "look.start.recording_threads.about": "Hilos en los que el juego graba su dibujo. Automático: la mitad de los hilos del procesador, 6 como mínimo y 8 como máximo. O bien 6, 7 u 8, o los 5 del propio juego. Se aplica en el próximo inicio.",
++        "look.start.recording_threads.about": "Hilos en los que el juego graba su dibujo. Automático: los 5 del propio juego; con una tarjeta AMD, la mitad de los hilos del procesador, 6 como mínimo y 8 como máximo. O bien 6, 7 u 8, o los 5 del propio juego. Se aplica en el próximo inicio.",
+         "look.start.recording_threads.label": "Hilos de grabación",
+         "look.start.reflection_estimate.about": "Activado: los reflejos reciben un sustituto de lo que mostrarían, en lugar del cielo, mientras el trazado de rayos está desactivado. Puede tomar colores raros: desactívalo si los reflejos se ven mal.",
+         "look.start.reflection_estimate.label": "Estimación de reflejos",
+diff --git a/locales/fr.json b/locales/fr.json
+index bf49ce4aaa82c3746c7632186cf8a62f9fe73661..bff03be2f9322b49288993d54f2355ec24ad55de 100644
+--- a/locales/fr.json
++++ b/locales/fr.json
+@@ -931,7 +931,7 @@
+         "look.start.rrb.label": "Reverse ReBAR",
+         "look.start.record_guard.about": "Activé : les ensembles d'enregistrements du jeu ne débordent plus, ce qui corrompt la mémoire et plante plus tard (une correction du code du jeu). Activé par défaut. Pris en compte au prochain démarrage.",
+         "look.start.record_guard.label": "Garde des ensembles d'enregistrements",
+-        "look.start.recording_threads.about": "Threads sur lesquels le jeu enregistre son dessin. Auto : la moitié des threads du processeur, au moins 6 et au plus 8. Ou bien 6, 7 ou 8, ou les 5 du jeu. Pris en compte au prochain démarrage.",
++        "look.start.recording_threads.about": "Threads sur lesquels le jeu enregistre son dessin. Auto : les 5 du jeu ; avec une carte AMD, la moitié des threads du processeur, au moins 6 et au plus 8. Ou bien 6, 7 ou 8, ou les 5 du jeu. Pris en compte au prochain démarrage.",
+         "look.start.recording_threads.label": "Threads d'enregistrement",
+         "look.start.reflection_estimate.about": "Activé : les reflets reçoivent un substitut de ce qu’ils montreraient, au lieu du ciel, tant que le lancer de rayons est désactivé. Les couleurs peuvent être étranges : désactivez si les reflets semblent faux.",
+         "look.start.reflection_estimate.label": "Estimation des reflets",
+diff --git a/locales/it.json b/locales/it.json
+index 09ba71e1ddd5c9fcfbf3bbdfaaa9b8107d955bad..b6100f49da9db19c6399b133aecb2963ef238064 100644
+--- a/locales/it.json
++++ b/locales/it.json
+@@ -928,7 +928,7 @@
+         "look.start.rrb.label": "Reverse ReBAR",
+         "look.start.record_guard.about": "Attivo: gli insiemi di record del gioco non traboccano, cosa che corrompe la memoria e fa crashare più tardi (una correzione del codice del gioco). Predefinito attivo. Ha effetto al prossimo avvio.",
+         "look.start.record_guard.label": "Protezione insiemi di record",
+-        "look.start.recording_threads.about": "Thread su cui il gioco registra il disegno. Automatico: la metà dei thread del processore, almeno 6 e al massimo 8. Oppure 6, 7 o 8, o i 5 del gioco. Ha effetto al prossimo avvio.",
++        "look.start.recording_threads.about": "Thread su cui il gioco registra il disegno. Automatico: i 5 del gioco; con una scheda AMD la metà dei thread del processore, almeno 6 e al massimo 8. Oppure 6, 7 o 8, o i 5 del gioco. Ha effetto al prossimo avvio.",
+         "look.start.recording_threads.label": "Thread di registrazione",
+         "look.start.reflection_estimate.about": "On: i riflessi ricevono un sostituto di ciò che mostrerebbero, al posto del cielo, mentre il ray tracing è spento. Può avere colori strani: spegnilo se i riflessi sembrano sbagliati.",
+         "look.start.reflection_estimate.label": "Stima dei riflessi",
+diff --git a/locales/pl.json b/locales/pl.json
+index 0e99106b41f3e2a068772c8eeb872ceb53b0fa6e..fdfd39db4cfd8575455968dd27f1e94bf0b4e531 100644
+--- a/locales/pl.json
++++ b/locales/pl.json
+@@ -927,7 +927,7 @@
+         "look.start.rrb.label": "Reverse ReBAR",
+         "look.start.record_guard.about": "Wł.: zbiory rekordów gry nie przepełniają się, co psuje pamięć i później powoduje awarię (poprawka kodu gry). Domyślnie wł. Działa od następnego uruchomienia.",
+         "look.start.record_guard.label": "Ochrona zbiorów rekordów",
+-        "look.start.recording_threads.about": "Wątki, na których gra nagrywa rysowanie. Automatycznie: połowa wątków procesora, co najmniej 6 i najwyżej 8. Albo 6, 7 lub 8, albo 5 samej gry. Działa od następnego uruchomienia.",
++        "look.start.recording_threads.about": "Wątki, na których gra nagrywa rysowanie. Automatycznie: 5 samej gry, a z kartą AMD połowa wątków procesora, co najmniej 6 i najwyżej 8. Albo 6, 7 lub 8, albo 5 samej gry. Działa od następnego uruchomienia.",
+         "look.start.recording_threads.label": "Wątki nagrywania",
+         "look.start.reflection_estimate.about": "Wł.: odbicia dostają zastępstwo tego, co by pokazały, zamiast nieba, gdy ray tracing jest wyłączony. Może mieć dziwne kolory: wyłącz, jeśli odbicia wyglądają źle.",
+         "look.start.reflection_estimate.label": "Szacowanie odbić",
+diff --git a/locales/pt-BR.json b/locales/pt-BR.json
+index 7dc17ba0370fbd0964124cd059c281aace19854c..9a6743f8c04607bedee3030222f7e7ee7c2bebcb 100644
+--- a/locales/pt-BR.json
++++ b/locales/pt-BR.json
+@@ -927,7 +927,7 @@
+         "look.start.rrb.label": "Reverse ReBAR",
+         "look.start.record_guard.about": "Ligado: evita transbordamento nos registros internos do jogo, prevenindo corrupção de memória e travamentos. Padrão: Ligado. Requer reiniciar.",
+         "look.start.record_guard.label": "Proteção de registros (anti-crash)",
+-        "look.start.recording_threads.about": "Número de threads usadas para gravar comandos gráficos. Automático: metade das threads do processador, no mínimo 6 e no máximo 8. Ou 6, 7, 8 ou as 5 originais do jogo. Requer reiniciar.",
++        "look.start.recording_threads.about": "Número de threads usadas para gravar comandos gráficos. Automático: as 5 originais do jogo; com uma placa AMD, metade das threads do processador, no mínimo 6 e no máximo 8. Ou 6, 7, 8 ou as 5 originais do jogo. Requer reiniciar.",
+         "look.start.recording_threads.label": "Threads de gravação",
+         "look.start.reflection_estimate.about": "Ligado: cria reflexos substitutos (em vez de refletir só o céu) quando o Ray Tracing está desligado. Desligue se os reflexos ficarem com cores estranhas.",
+         "look.start.reflection_estimate.label": "Reflexos substitutos (sem RT)",
+diff --git a/locales/ru.json b/locales/ru.json
+index 447650482d2114884e845983a9108f0986191259..f64259f7ab01f0a2d5cce65a19519fa3b16aa3b2 100644
+--- a/locales/ru.json
++++ b/locales/ru.json
+@@ -930,7 +930,7 @@
+         "look.start.rrb.label": "Reverse ReBAR",
+         "look.start.record_guard.about": "Вкл: наборы записей игры не переполняются, что портит память и позже приводит к вылету (исправление кода игры). По умолчанию вкл. Применяется при следующем запуске.",
+         "look.start.record_guard.label": "Защита наборов записей",
+-        "look.start.recording_threads.about": "Потоки, в которых игра записывает отрисовку. Авто: половина потоков процессора, не меньше 6 и не больше 8. Либо 6, 7 или 8, либо собственные 5 игры. Применяется при следующем запуске.",
++        "look.start.recording_threads.about": "Потоки, в которых игра записывает отрисовку. Авто: собственные 5 игры, а с видеокартой AMD половина потоков процессора, не меньше 6 и не больше 8. Либо 6, 7 или 8, либо собственные 5 игры. Применяется при следующем запуске.",
+         "look.start.recording_threads.label": "Потоки записи",
+         "look.start.reflection_estimate.about": "Вкл: отражения получают замену того, что они показали бы, вместо неба, пока трассировка выключена. Цвета могут быть странными: выключите, если отражения выглядят неверно.",
+         "look.start.reflection_estimate.label": "Оценка отражений",
+diff --git a/locales/tr.json b/locales/tr.json
+index 48312bd8ac415a34bd392bc516764df087e6b752..b13d987a1d2a4b48d342dc57eddd02f46fef5514 100644
+--- a/locales/tr.json
++++ b/locales/tr.json
+@@ -928,7 +928,7 @@
+         "look.start.rrb.label": "Reverse ReBAR",
+         "look.start.record_guard.about": "Açık: oyunun kayıt kümeleri taşmaz; taşma belleği bozar ve sonra çökmeye yol açar (oyun kodu düzeltmesi). Varsayılan açık. Bir sonraki başlatmada uygulanır.",
+         "look.start.record_guard.label": "Kayıt kümesi koruması",
+-        "look.start.recording_threads.about": "Oyunun çizimini kaydettiği iş parçacıkları. Otomatik: işlemcinin iş parçacıklarının yarısı, en az 6 ve en fazla 8. Ya da 6, 7 veya 8 ya da oyunun kendi 5'i. Bir sonraki başlatmada uygulanır.",
++        "look.start.recording_threads.about": "Oyunun çizimini kaydettiği iş parçacıkları. Otomatik: oyunun kendi 5'i; AMD kartta işlemcinin iş parçacıklarının yarısı, en az 6 ve en fazla 8. Ya da 6, 7 veya 8 ya da oyunun kendi 5'i. Bir sonraki başlatmada uygulanır.",
+         "look.start.recording_threads.label": "Kayıt iş parçacıkları",
+         "look.start.reflection_estimate.about": "Açık: ışın izleme kapalıyken yansımalar, gökyüzü yerine göstereceklerinin bir benzerini alır. Tuhaf renkler alabilir: yansımalar yanlış görünürse kapatın.",
+         "look.start.reflection_estimate.label": "Yansıma tahmini",
+diff --git a/locales/zh-CN.json b/locales/zh-CN.json
+index 6fccad90c4eaee75a228c39ce62b074fa71e91f1..c40aad7aa56c1550ce6719600549977ccea9ff12 100644
+--- a/locales/zh-CN.json
++++ b/locales/zh-CN.json
+@@ -931,7 +931,7 @@
+         "look.start.rrb.label": "反向 ReBAR",
+         "look.start.record_guard.about": "开：防止游戏的记录集溢出，溢出会破坏内存并在之后导致崩溃（游戏代码修复）。默认开启。下次启动时生效。",
+         "look.start.record_guard.label": "记录集保护",
+-        "look.start.recording_threads.about": "游戏录制绘制所用的线程。自动：处理器线程数的一半，最少 6 个，最多 8 个。也可选 6、7 或 8，或游戏自身的 5 个。下次启动时生效。",
++        "look.start.recording_threads.about": "游戏录制绘制所用的线程。自动：游戏自身的 5 个；使用 AMD 显卡时为处理器线程数的一半，最少 6 个，最多 8 个。也可选 6、7 或 8，或游戏自身的 5 个。下次启动时生效。",
+         "look.start.recording_threads.label": "录制线程",
+         "look.start.reflection_estimate.about": "开：光线追踪关闭时，反射获得其应显示内容的替代，而不是天空。可能出现奇怪的颜色：反射看起来不对时请关闭。",
+         "look.start.reflection_estimate.label": "反射估算",
+diff --git a/locales/zh-TW.json b/locales/zh-TW.json
+index 06cc836305f27ac5a4cd80f24ffb31c09e9bf2f1..407a33d56777be6975e595c672895b2c42179ec7 100644
+--- a/locales/zh-TW.json
++++ b/locales/zh-TW.json
+@@ -930,7 +930,7 @@
+         "look.start.rrb.label": "Reverse ReBAR",
+         "look.start.record_guard.about": "開：防止遊戲的記錄集溢位，溢位會破壞記憶體並在之後導致當機（遊戲程式碼修正）。預設開啟。下次啟動時生效。",
+         "look.start.record_guard.label": "記錄集保護",
+-        "look.start.recording_threads.about": "遊戲錄製繪製所用的執行緒。自動：處理器執行緒數的一半，最少 6 個，最多 8 個。也可選 6、7 或 8，或遊戲本身的 5 個。下次啟動時生效。",
++        "look.start.recording_threads.about": "遊戲錄製繪製所用的執行緒。自動：遊戲本身的 5 個；使用 AMD 顯示卡時為處理器執行緒數的一半，最少 6 個，最多 8 個。也可選 6、7 或 8，或遊戲本身的 5 個。下次啟動時生效。",
+         "look.start.recording_threads.label": "錄製執行緒",
+         "look.start.reflection_estimate.about": "開：光線追蹤關閉時，反射獲得其應顯示內容的替代，而不是天空。可能出現奇怪的顏色：反射看起來不對時請關閉。",
+         "look.start.reflection_estimate.label": "反射估算",
 diff --git a/native/crates/suspect-pc/src/engine/threads.rs b/native/crates/suspect-pc/src/engine/threads.rs
-index a253cc8243b8c2e76f8a709ac8af55dc21a47d0c..f42dc11b5a5dd2a030ed2d88663f99e89d71cbc4 100644
+index 7bde2fcd36ff1142b8036c1cf1312b261d60eae1..c7427bac0ce80d6bb2c21f0572e80dd01316b17d 100644
 --- a/native/crates/suspect-pc/src/engine/threads.rs
 +++ b/native/crates/suspect-pc/src/engine/threads.rs
-@@ -846,11 +846,14 @@ fn resolve_workers(asked: Option<&str>, most: usize, logical_frame_threads: usiz
+@@ -307,6 +307,17 @@ mod tests {
+         assert_eq!(resolve_workers(Some("bad"), 8, 12), Some(6));
+         assert_eq!(resolve_workers(None, 8, 12), Some(6));
+     }
++
++    #[test]
++    fn the_title_keeps_its_own_threads_unless_more_are_asked_for_or_the_card_is_amds() {
++        for logical in [8, 12, 16, 32] {
++            assert_eq!(asked(None, false, 8, logical), None, "{logical}");
++            assert_eq!(asked(None, true, 8, logical), default_workers(8, logical), "{logical}");
++        }
++        for amds in [false, true] {
++            assert_eq!([Some("5"), Some("6"), Some("8"), Some("20")].map(|said| asked(said, amds, 8, 16)), [None, Some(6), Some(8), Some(8)]);
++        }
++    }
  }
  
- /// The recording threads to run, if more than the build's: what
+ unsafe extern "C" {
+@@ -854,26 +865,31 @@ fn resolve_workers(asked: Option<&str>, most: usize, logical_frame_threads: usiz
+     }
+ }
+ 
+-/// The recording threads to run, if more than the build's: what
 -/// `SUSPECT_NATIVE_SUBRENDER_WORKERS` asks for, else [`default_workers`] for the
 -/// effective title/frame processor pool.
-+/// `SUSPECT_NATIVE_SUBRENDER_WORKERS` asks for. Where nobody asks, the title keeps its own
-+/// five and with them its asynchronous compute, which is worth more: on an RTX 5080 with a
-+/// Ryzen 7 9800X3D at 2560 x 1440 the card is what frames wait for, and it has them about
-+/// 1 ms sooner (28 December 2026).
- fn asked(most: usize) -> Option<usize> {
-+    let said = std::env::var("SUSPECT_NATIVE_SUBRENDER_WORKERS").ok()?;
-     let logical = std::thread::available_parallelism().map_or(8, |n| n.get());
+-fn asked(most: usize) -> Option<usize> {
+-    let logical = std::thread::available_parallelism().map_or(8, |n| n.get());
 -    resolve_workers(std::env::var("SUSPECT_NATIVE_SUBRENDER_WORKERS").ok().as_deref(), most, logical)
-+    resolve_workers(Some(&said), most, logical)
++/// The recording threads to run, if more than the build's: what `SUSPECT_NATIVE_SUBRENDER_WORKERS` says. Where nobody asks, the title keeps its own
++/// five and with them its asynchronous compute, which is worth more: on an RTX 5080 with a Ryzen 7 9800X3D at 2560 x 1440 the card is what frames wait
++/// for, and it has them about 1 ms sooner (28 December 2026). Not with AMD's cards (`amds`): those gain by one queue for all
++/// (`crate::render::start::rest_near`), and have [`default_workers`].
++fn asked(said: Option<&str>, amds: bool, most: usize, logical_frame_threads: usize) -> Option<usize> {
++    if said.is_none() && !amds {
++        return None;
++    }
++    resolve_workers(said, most, logical_frame_threads)
  }
  
  /// Gives the title in the image at `base` the recording threads
+ /// [`asked`] says, if it is a build we have the table
+-/// for. Call before any other hook is placed (a detour's moved
++/// for; `amds`: the card is one of AMD's. Call before any other hook is placed (a detour's moved
+ /// instructions would keep an address this aims elsewhere) and before the
+ /// title runs.
+-pub fn recording_threads(base: usize) {
++pub fn recording_threads(base: usize, amds: bool) {
+     let Some(s) = suspect_game::hooks::hooks(crate::title::BUILD).and_then(|h| h.subrender) else {
+         tracing::warn!("hook: none for this build (recording threads); the title keeps its {BUILT}");
+         return;
+     };
+     // Eight at most: a recording thread's context takes a bit of a byte.
+-    let Some(threads) = asked((BUILT + s.added.len().min(suspect_loader::MAX_ADDED)).min(8)) else { return };
++    let logical = std::thread::available_parallelism().map_or(8, |n| n.get());
++    let said = std::env::var("SUSPECT_NATIVE_SUBRENDER_WORKERS").ok();
++    let Some(threads) = asked(said.as_deref(), amds, (BUILT + s.added.len().min(suspect_loader::MAX_ADDED)).min(8), logical) else { return };
+     let added = &s.added[..threads - BUILT];
+     let Some(tls) = suspect_loader::title_tls_index() else {
+         tracing::warn!("recording threads: the title's TLS index is not known; the title keeps its {BUILT}");
 diff --git a/native/crates/suspect-pc/src/panels/f1/extra.rs b/native/crates/suspect-pc/src/panels/f1/extra.rs
-index a3a1d81284cb6a17af7e2ced0ac8668650ec53c1..50bfd3ae1e875fa4232042743599e3819727758c 100644
+index cf21029f4b076fd7b72bb835f199567b390c1e92..f44d8accd03625d8fb64a49c0cc19b349c9529ed 100644
 --- a/native/crates/suspect-pc/src/panels/f1/extra.rs
 +++ b/native/crates/suspect-pc/src/panels/f1/extra.rs
-@@ -815,11 +815,11 @@ pub(super) const STARTS: &[Start] = &[
+@@ -893,7 +893,8 @@ pub(super) const STARTS: &[Start] = &[
      Start { key: "thin", store: Store::Menu, values: ON_OFF, first: Some("SUSPECT_NATIVE_THIN") },
      Start { key: "join_parts", store: Store::Menu, values: &[("8", "8"), ("1", "look.advanced.join_parts_off")], first: Some("SUSPECT_NATIVE_JOIN_PARTS") },
      Start { key: "async_submit", store: Store::Menu, values: OFF_ON, first: Some("SUSPECT_NATIVE_ASYNC_SUBMIT") },
--    // The base's added recording threads: its default (the most the build allows) stays.
-+    // The base's added recording threads: none unless asked for (`engine::threads::asked`: the title's own five keep its asynchronous compute).
+-    // The base's added recording threads: by default half of the processor's, 6 to 8.
++    // The base's added recording threads: none by default (`engine::threads::asked`: the title's own five keep its asynchronous compute), with AMD's
++    // cards half of the processor's, 6 to 8.
      Start {
          key: "recording_threads",
          store: Store::Menu,
--        values: &[("", "look.advanced.threads_most"), ("title", "look.advanced.threads_title"), ("6", "6"), ("7", "7"), ("8", "8")],
-+        values: &[("", "look.advanced.threads_title"), ("6", "6"), ("7", "7"), ("8", "8")],
-         first: Some("SUSPECT_NATIVE_RECORDING_THREADS"),
-     },
-     Start { key: "bake_flush_narrow", store: Store::Menu, values: ON_OFF, first: Some("SUSPECT_NATIVE_BAKE_FLUSH_NARROW") },
 diff --git a/native/crates/suspect-pc/src/render/clock.rs b/native/crates/suspect-pc/src/render/clock.rs
-index 7021c42a9e74e70efd53e5d09c22dc846553f8ec..41bab270df7e5d50a50414db8d2e9d30299d6274 100644
+index b85c32bd76cc944891663f929402c5b20e425130..0eaabea0bf32e76f1db336520a50bbfc9446ca2f 100644
 --- a/native/crates/suspect-pc/src/render/clock.rs
 +++ b/native/crates/suspect-pc/src/render/clock.rs
-@@ -4,8 +4,11 @@
+@@ -8,8 +8,11 @@
  //! A list takes a timestamp of the card's wherever the kind of its work changes, and one at its end. When the card is through with it
  //! ([`super::submit`] knows), the time between two of them is added to what the work was. Nothing waits for a timestamp. Work of two kinds that
  //! overlaps on the card counts for the later one, and a queue's time holds whatever the other queue's work took from it.
@@ -1885,10 +1909,10 @@ index 7021c42a9e74e70efd53e5d09c22dc846553f8ec..41bab270df7e5d50a50414db8d2e9d30
  use std::cell::RefCell;
  use std::collections::HashMap;
 +use std::io::Write as _;
+ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
  use std::sync::{Mutex, MutexGuard, OnceLock};
- 
- use windows::Win32::Graphics::Direct3D12::*;
-@@ -37,6 +40,61 @@ pub(crate) struct Clock {
+ use std::time::{Duration, Instant};
+@@ -66,6 +69,61 @@ pub(crate) struct Clock {
      rate: f64,
      sums: Mutex<Sums>,
      names: Mutex<HashMap<u64, String>>,
@@ -1950,15 +1974,15 @@ index 7021c42a9e74e70efd53e5d09c22dc846553f8ec..41bab270df7e5d50a50414db8d2e9d30
  }
  
  /// Since the last report.
-@@ -81,19 +139,43 @@ impl Clock {
+@@ -110,19 +168,43 @@ impl Clock {
              let (heap, answers) = (marks.ok_or("no timestamps")?, answers.ok_or("no room for timestamps")?);
              let mut seen = std::ptr::null_mut();
              answers.Map(0, None, Some(&mut seen)).map_err(err("timestamps for the processor"))?;
--            Ok(Clock { heap, answers, seen: seen as usize, rate, sums: Mutex::default(), names: Mutex::default() })
+-            Ok(Clock { heap, answers, seen: seen as usize, marks: marks_of, lists, named, rate, sums: Mutex::default(), names: Mutex::default() })
 +            let written = std::env::var_os("SUSPECT_NATIVE_PC_RENDER_TIMES_FILE").map(std::path::PathBuf::from).and_then(|file| {
 +                Written::new(queue, &file).inspect_err(|why| tracing::warn!(file = %file.display(), %why, "PC renderer: no file for the lists' times")).ok()
 +            });
-+            Ok(Clock { heap, answers, seen: seen as usize, rate, sums: Mutex::default(), names: Mutex::default(), written })
++            Ok(Clock { heap, answers, seen: seen as usize, marks: marks_of, lists, named, rate, sums: Mutex::default(), names: Mutex::default(), written })
          }
      }
  
@@ -1979,11 +2003,11 @@ index 7021c42a9e74e70efd53e5d09c22dc846553f8ec..41bab270df7e5d50a50414db8d2e9d30
 +            open.marks.push(kind);
 +            return;
 +        }
-         if open.number >= LISTS || open.marks.len() >= MARKS - 1 || open.marks.last() == Some(&kind) {
+         if open.number >= self.lists || open.marks.len() >= self.marks - 1 || open.marks.last() == Some(&kind) {
              return;
          }
          // SAFETY: a list that is open; a place of its own in the heap.
-         unsafe { open.list.EndQuery(&self.heap, D3D12_QUERY_TYPE_TIMESTAMP, (open.number * MARKS + open.marks.len()) as u32) };
+         unsafe { open.list.EndQuery(&self.heap, D3D12_QUERY_TYPE_TIMESTAMP, (open.number * self.marks + open.marks.len()) as u32) };
          open.marks.push(kind);
 -        lock(&self.names).entry(kind).or_insert_with(name);
 +        lock(&self.names).entry(kind).or_insert_with(|| {
@@ -1996,7 +2020,7 @@ index 7021c42a9e74e70efd53e5d09c22dc846553f8ec..41bab270df7e5d50a50414db8d2e9d30
      }
  
      /// The list is closed next.
-@@ -101,6 +183,12 @@ impl Clock {
+@@ -130,6 +212,12 @@ impl Clock {
          if open.marks.is_empty() {
              return;
          }
@@ -2006,13 +2030,13 @@ index 7021c42a9e74e70efd53e5d09c22dc846553f8ec..41bab270df7e5d50a50414db8d2e9d30
 +            open.marks.clear();
 +            return;
 +        }
-         let first = (open.number * MARKS) as u32;
+         let first = (open.number * self.marks) as u32;
          let count = open.marks.len() as u32;
          // SAFETY: as above; the answers have a place for each.
-@@ -119,6 +207,11 @@ impl Clock {
+@@ -148,6 +236,11 @@ impl Clock {
          }
          // SAFETY: the answers of this list, which the card has written: its list is through, and is not used again before this call is.
-         let at = unsafe { std::slice::from_raw_parts((self.seen as *const u64).add(number * MARKS), marks.len() + 1) };
+         let at = unsafe { std::slice::from_raw_parts((self.seen as *const u64).add(number * self.marks), marks.len() + 1) };
 +        if let Some(written) = &self.written {
 +            let mut words = vec![1, queue as u64, marks.len() as u64, at[0]];
 +            words.extend(marks.iter().zip(&at[1..]).flat_map(|(&kind, &end)| [kind, end]));
@@ -2021,10 +2045,10 @@ index 7021c42a9e74e70efd53e5d09c22dc846553f8ec..41bab270df7e5d50a50414db8d2e9d30
          for (i, &kind) in marks.iter().enumerate() {
              let k = s.kinds.entry((queue, kind)).or_default();
              k.0 += at[i + 1].saturating_sub(at[i]);
-@@ -135,7 +228,14 @@ impl Clock {
+@@ -164,7 +257,14 @@ impl Clock {
      }
  
-     pub(crate) fn frame(&self) {
+     fn frame(&self) {
 -        lock(&self.sums).frames += 1;
 +        let frames = {
 +            let mut sums = lock(&self.sums);
@@ -2036,9 +2060,9 @@ index 7021c42a9e74e70efd53e5d09c22dc846553f8ec..41bab270df7e5d50a50414db8d2e9d30
 +        }
      }
  
-     /// The time since the last report, per frame.
-@@ -181,7 +281,7 @@ thread_local! {
- 
+     /// What was looked at is over and done with: neither its sums nor its names (textures get other numbers) are for the next time. The line, and whether
+@@ -228,7 +328,7 @@ thread_local! {
+ /// Runs `f`, which records a list of our own into `open`: what it does counts by its parts ([`part`]).
  pub(crate) fn parts(clock: Option<&'static Clock>, open: &mut Open, f: impl FnOnce()) {
      let Some(clock) = clock else { return f() };
 -    let lent = Open { list: open.list.clone(), number: open.number, name: open.name, marks: std::mem::take(&mut open.marks), crumbs: Vec::new() };
@@ -2046,12 +2070,12 @@ index 7021c42a9e74e70efd53e5d09c22dc846553f8ec..41bab270df7e5d50a50414db8d2e9d30
      OWN.set(Some((clock, lent)));
      f();
      open.marks = OWN.take().map_or_else(Vec::new, |(_, lent)| lent.marks);
-@@ -199,7 +299,16 @@ pub(crate) fn part(name: &'static str) {
- /// 0: no clock is wanted.
- pub(crate) fn wanted() -> u32 {
-     static WANTED: OnceLock<u32> = OnceLock::new();
--    *WANTED.get_or_init(|| std::env::var("SUSPECT_NATIVE_PC_RENDER_TIMES").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0))
-+    *WANTED.get_or_init(|| if events() { 2 } else { std::env::var("SUSPECT_NATIVE_PC_RENDER_TIMES").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0) })
+@@ -246,7 +346,16 @@ pub(crate) fn part(name: &'static str) {
+ 
+ fn variable() -> Option<u32> {
+     static WANTED: OnceLock<Option<u32>> = OnceLock::new();
+-    *WANTED.get_or_init(|| std::env::var("SUSPECT_NATIVE_PC_RENDER_TIMES").ok().and_then(|v| v.trim().parse().ok()))
++    *WANTED.get_or_init(|| if events() { Some(2) } else { std::env::var("SUSPECT_NATIVE_PC_RENDER_TIMES").ok().and_then(|v| v.trim().parse().ok()) })
 +}
 +
 +/// How PIX's old events say that their text is of single bytes.
@@ -2063,8 +2087,8 @@ index 7021c42a9e74e70efd53e5d09c22dc846553f8ec..41bab270df7e5d50a50414db8d2e9d30
 +    *EVENTS.get_or_init(|| std::env::var("SUSPECT_NATIVE_PC_RENDER_EVENTS").is_ok_and(|v| v.trim() == "1"))
  }
  
- /// Kinds a report names of a queue.
-@@ -242,7 +351,7 @@ mod tests {
+ /// 0: no clock is wanted for all frames.
+@@ -406,7 +515,7 @@ mod tests {
          for number in [3usize, 7] {
              let mut marks = Vec::new();
              gpu.run(|list| {
@@ -2073,8 +2097,35 @@ index 7021c42a9e74e70efd53e5d09c22dc846553f8ec..41bab270df7e5d50a50414db8d2e9d30
                  clock.mark(&mut open, 11, || "a large copy".into());
                  // SAFETY: buffers of this size; nobody else uses them.
                  unsafe { open.list.CopyBufferRegion(&to, 0, &from, 0, bytes) };
-@@ -278,7 +387,7 @@ mod tests {
-         let clock: &'static Clock = Box::leak(Box::new(Clock::new(&gpu.device).expect("a clock")));
+@@ -510,7 +619,7 @@ mod tests {
+         let mut all = Vec::new();
+         for (number, kinds) in [(0usize, 0u64), (7, 9), (8, 2)] {
+             gpu.run(|list| {
+-                let mut open = Open { list: list.cast().unwrap(), number, name: 0, marks: Vec::new(), crumbs: Vec::new() };
++                let mut open = Open { list: list.cast().unwrap(), number, name: 0, marks: Vec::new(), crumbs: Vec::new(), beside: false, rays: false };
+                 (0..kinds).for_each(|kind| clock.mark(&mut open, kind, || format!("kind {kind}")));
+                 clock.close(&mut open);
+                 all.push((number, open.marks));
+@@ -538,7 +647,7 @@ mod tests {
+             let with = round % 2;
+             let mut marks = Vec::new();
+             gpu.run(|list| {
+-                let mut open = Open { list: list.cast().unwrap(), number: with, name: 0, marks: Vec::new(), crumbs: Vec::new() };
++                let mut open = Open { list: list.cast().unwrap(), number: with, name: 0, marks: Vec::new(), crumbs: Vec::new(), beside: false, rays: false };
+                 clock.mark(&mut open, 1000, String::new);
+                 for i in 0..4000u64 {
+                     if with == 1 {
+@@ -564,7 +673,7 @@ mod tests {
+         let clock = Clock::new(&gpu.device, (MARKS, 8, NAMED)).expect("a clock");
+         let mut marks = Vec::new();
+         gpu.run(|list| {
+-            let mut open = Open { list: list.cast().unwrap(), number: 1, name: 0, marks: Vec::new(), crumbs: Vec::new() };
++            let mut open = Open { list: list.cast().unwrap(), number: 1, name: 0, marks: Vec::new(), crumbs: Vec::new(), beside: false, rays: false };
+             (0..900).for_each(|kind| clock.mark(&mut open, kind, || "one of many".into()));
+             clock.close(&mut open);
+             marks = open.marks;
+@@ -580,7 +689,7 @@ mod tests {
+         let clock: &'static Clock = Box::leak(Box::new(Clock::new(&gpu.device, (MARKS, 8, NAMED)).expect("a clock")));
          let mut marks = Vec::new();
          gpu.run(|list| {
 -            let mut open = Open { list: list.cast().unwrap(), number: 5, name: 0, marks: Vec::new(), crumbs: Vec::new() };
@@ -2083,10 +2134,10 @@ index 7021c42a9e74e70efd53e5d09c22dc846553f8ec..41bab270df7e5d50a50414db8d2e9d30
              parts(Some(clock), &mut open, || ["one", "another", "another"].into_iter().for_each(part));
              part("nobody's");
 diff --git a/native/crates/suspect-pc/src/render/frames.rs b/native/crates/suspect-pc/src/render/frames.rs
-index 9fdda6803d5f89f38fdc3db2133e31bbb32a457e..2dea946ac9a7f5b4abeaa7cb6972ff7a5e4dce2f 100644
+index 4adb57bd4aef6744946da4a9d6f27ba6a02fc685..e91fe605d28c98b24035c5bc0d11c353e88385e3 100644
 --- a/native/crates/suspect-pc/src/render/frames.rs
 +++ b/native/crates/suspect-pc/src/render/frames.rs
-@@ -219,6 +219,8 @@ pub(super) fn shown() {
+@@ -238,6 +238,8 @@ pub(super) fn shown() {
          }
          if world_drawn() {
              crate::engine::jobs::frame(took);
@@ -2096,11 +2147,11 @@ index 9fdda6803d5f89f38fdc3db2133e31bbb32a457e..2dea946ac9a7f5b4abeaa7cb6972ff7a
          let since = rate.meanwhile.frame();
          // (What the engine's thread made is shown one or two frames later.)
 diff --git a/native/crates/suspect-pc/src/render/hooks.rs b/native/crates/suspect-pc/src/render/hooks.rs
-index 225109cb568e21ea86c5ad9f8404f1bd04148a4f..872962d4bba64297cc13a9ff829adbb9d6861b76 100644
+index 4a690f31889fc4ace930bb71d8406a1db03b602f..b1a58965850412d4113d5a29a78182ad19a218d0 100644
 --- a/native/crates/suspect-pc/src/render/hooks.rs
 +++ b/native/crates/suspect-pc/src/render/hooks.rs
-@@ -1042,6 +1042,9 @@ impl State {
-         for line in [r.line(), r.kept.line(), r.space.line(), r.textures.line(), r.views.line(), r.programs.line(), r.programs.session(), r.rays.line(), self.buffers.line(), self.lists.line(), self.screen.line(), self.given_back.line(), r.views.files.line()] {
+@@ -1129,6 +1129,9 @@ impl State {
+         if let Some(line) = super::groups::line() {
              tracing::info!("PC renderer: {line}");
          }
 +        for line in super::textures::noted_rows() {
@@ -2110,10 +2161,10 @@ index 225109cb568e21ea86c5ad9f8404f1bd04148a4f..872962d4bba64297cc13a9ff829adbb9
          unsafe {
              tracing::info!("PC renderer: {}", self.pool.line(self.base));
 diff --git a/native/crates/suspect-pc/src/render/mod.rs b/native/crates/suspect-pc/src/render/mod.rs
-index 752d8e9e80194ca271b80bf817e558946da74f61..d35f5090387e770cc63f1d1de8d9e5c96e0d1aa6 100644
+index f864b9eb26a91bc7ce30bc0feab8a3a6c185181b..9f190e40e6450cf93f92634b4636528e823fe006 100644
 --- a/native/crates/suspect-pc/src/render/mod.rs
 +++ b/native/crates/suspect-pc/src/render/mod.rs
-@@ -113,6 +113,7 @@ pub(crate) mod resources;
+@@ -131,6 +131,7 @@ pub(crate) mod resources;
  mod sampler_places;
  pub(crate) mod samplers;
  mod sizes;
@@ -2121,6 +2172,18 @@ index 752d8e9e80194ca271b80bf817e558946da74f61..d35f5090387e770cc63f1d1de8d9e5c9
  pub(crate) mod slow;
  pub(crate) mod smooth;
  pub(crate) mod space;
+@@ -177,6 +178,11 @@ pub fn card() -> Result<(), String> {
+     card::make().map_err(|e| format!("PC renderer: {e}"))
+ }
+ 
++/// Whether that is one of AMD's. (Nobody's before [`card`].)
++pub(crate) fn card_is_amds() -> bool {
++    card::radeon().is_some()
++}
++
+ /// The player's card: so many-th of [`cards`], from 1 (none: Windows' choice). Before [`card`].
+ pub(crate) fn choose_card(which: Option<usize>) {
+     card::choose(which);
 diff --git a/native/crates/suspect-pc/src/render/objects_tests.rs b/native/crates/suspect-pc/src/render/objects_tests.rs
 index f80dcb14b91dda5546d5013d20de108028b6b6ef..f8364ab34d412d299ccbf5ee6570177580ecb07d 100644
 --- a/native/crates/suspect-pc/src/render/objects_tests.rs
@@ -2135,10 +2198,10 @@ index f80dcb14b91dda5546d5013d20de108028b6b6ef..f8364ab34d412d299ccbf5ee65701775
      // One that begins anew has nothing of what was in it, and the last one to let go of it frees it with the rest.
      s.send(ours(false), list);
 diff --git a/native/crates/suspect-pc/src/render/pack.rs b/native/crates/suspect-pc/src/render/pack.rs
-index 18bdb89c58204b789157f8a5e4ab4dcb65fb8995..3955cd0fbe62a4dcd1cc085c9490384ef2c2bc6e 100644
+index d75720532c1cb770b5e8dae4238fb3e350b98b01..1b665ffd00e623cae48fc5b2d571ce704c7326ce 100644
 --- a/native/crates/suspect-pc/src/render/pack.rs
 +++ b/native/crates/suspect-pc/src/render/pack.rs
-@@ -228,6 +228,11 @@ impl Pack {
+@@ -253,6 +253,11 @@ impl Pack {
          Some(Code { at: 0, len: map.len, map: Arc::new(map) })
      }
  
@@ -2149,12 +2212,12 @@ index 18bdb89c58204b789157f8a5e4ab4dcb65fb8995..3955cd0fbe62a4dcd1cc085c9490384e
 +
      /// Whether it has a finished program `hash` of `stage`.
      pub(super) fn has(&self, hash: u64, stage: Stage) -> bool {
-         self.entry((hash, stage, USUAL)).is_some()
+         self.entry((hash, stage, USUAL)).is_some() || self.behind((hash, stage, USUAL)).is_some()
 diff --git a/native/crates/suspect-pc/src/render/pipelines.rs b/native/crates/suspect-pc/src/render/pipelines.rs
-index 9ee2e5d1b3b809ad3332b21558cf84f03c8eb235..93bbbb4a4d80353e7e7b437b68f2307f9e1360d1 100644
+index e099fba7517f48734733aac4d97352702403f91a..448df3133c0c729266b9bc6c16095183967626d2 100644
 --- a/native/crates/suspect-pc/src/render/pipelines.rs
 +++ b/native/crates/suspect-pc/src/render/pipelines.rs
-@@ -93,6 +93,9 @@ pub struct Made {
+@@ -94,6 +94,9 @@ pub struct Made {
      pub rectangles: Rectangles,
      /// The state, in a box of its own. Null: there is none (yet, or any more).
      state: AtomicPtr<State>,
@@ -2164,7 +2227,7 @@ index 9ee2e5d1b3b809ad3332b21558cf84f03c8eb235..93bbbb4a4d80353e7e7b437b68f2307f
      /// Why there is none and never will be.
      failed: OnceLock<String>,
      /// For [`Self::wait`]: whether there is the one or the other. Whoever takes the state away holds this meanwhile.
-@@ -197,6 +200,11 @@ impl Made {
+@@ -245,6 +248,11 @@ impl Made {
      }
  
      fn there(&self) -> Option<&State> {
@@ -2176,7 +2239,7 @@ index 9ee2e5d1b3b809ad3332b21558cf84f03c8eb235..93bbbb4a4d80353e7e7b437b68f2307f
          // SAFETY: a box of [`Self::finish`]'s, or null. Who takes it away lets nobody have it who may still use it ([`Pipelines::turn`]).
          let now = || unsafe { self.state.load(Ordering::SeqCst).as_ref() };
          // ([`Self::take`] may have it for a moment only, and put it back because a draw wanted it. What finds none then would be left out, or
-@@ -328,6 +336,7 @@ impl Made {
+@@ -386,6 +394,7 @@ impl Made {
              signature,
              rectangles,
              state: AtomicPtr::default(),
@@ -2184,7 +2247,7 @@ index 9ee2e5d1b3b809ad3332b21558cf84f03c8eb235..93bbbb4a4d80353e7e7b437b68f2307f
              failed: OnceLock::new(),
              done: Mutex::new(false),
              told: Condvar::new(),
-@@ -927,6 +936,18 @@ impl Shared {
+@@ -992,6 +1001,18 @@ impl Shared {
          self.longest_micros.fetch_max(micros, Ordering::AcqRel);
          let there = result.is_ok();
          if there { &self.made } else { &self.failed }.fetch_add(1, Ordering::AcqRel);
@@ -2203,7 +2266,7 @@ index 9ee2e5d1b3b809ad3332b21558cf84f03c8eb235..93bbbb4a4d80353e7e7b437b68f2307f
          made.finish(result);
          if there {
              lock(&self.there).push(made.clone());
-@@ -934,6 +955,18 @@ impl Shared {
+@@ -999,6 +1020,18 @@ impl Shared {
      }
  }
  
@@ -2222,7 +2285,7 @@ index 9ee2e5d1b3b809ad3332b21558cf84f03c8eb235..93bbbb4a4d80353e7e7b437b68f2307f
  /// How much of a time a thread has been running, by the processor's own count.
  struct AtWork {
      thread: u64,
-@@ -1060,6 +1093,9 @@ impl Programs {
+@@ -1129,6 +1162,9 @@ impl Programs {
      fn code(&self, pack: &Pack) -> Result<(Code, Option<Taken>), String> {
          let first = &self.first;
          let mesh = first.stage == Stage::Mesh;
@@ -2232,7 +2295,7 @@ index 9ee2e5d1b3b809ad3332b21558cf84f03c8eb235..93bbbb4a4d80353e7e7b437b68f2307f
          let pixel = match &self.pixel {
              Pixel::None => return Ok((first.code.clone(), None)),
              Pixel::Of(p) => Taken::Of(p.code.clone()),
-@@ -1088,6 +1124,65 @@ impl Programs {
+@@ -1157,6 +1193,65 @@ impl Programs {
      }
  }
  
@@ -2298,7 +2361,7 @@ index 9ee2e5d1b3b809ad3332b21558cf84f03c8eb235..93bbbb4a4d80353e7e7b437b68f2307f
  /// The pixel program's code.
  enum Taken {
      Of(Code),
-@@ -1176,6 +1271,22 @@ impl Recipe {
+@@ -1245,6 +1340,22 @@ impl Recipe {
          Ok((first, pixel, name, false))
      }
  
@@ -2322,18 +2385,18 @@ index 9ee2e5d1b3b809ad3332b21558cf84f03c8eb235..93bbbb4a4d80353e7e7b437b68f2307f
      fn is_left_out(&self) -> bool {
          let (first, pixel) = (&self.programs.first, match &self.programs.pixel {
 diff --git a/native/crates/suspect-pc/src/render/recorder.rs b/native/crates/suspect-pc/src/render/recorder.rs
-index d6c3a120bad4c98b0585d80149fb285933bd9bb8..27de4c02a703dcf9032b2d77b88447d9bb699df2 100644
+index dbf32831603eaa93b7fe7147ec461a61be5357c1..fe029d6e7b8f8060b37b674cafb85826b7d3ba53 100644
 --- a/native/crates/suspect-pc/src/render/recorder.rs
 +++ b/native/crates/suspect-pc/src/render/recorder.rs
-@@ -34,6 +34,7 @@ use super::crash;
- use super::layouts::{Bound, Range, Tracker};
+@@ -36,6 +36,7 @@ use super::layouts::{Bound, Range, Tracker};
  use super::listing;
+ use super::many;
  use super::pipelines::{Made, Rectangles};
 +use super::desc::Stage;
  use super::plan::{Plan, Run, Source, StagePlan, WordsAt};
  use super::programs::{Program, Programs};
  use super::rays::Rays;
-@@ -73,6 +74,11 @@ pub(crate) struct Open {
+@@ -75,6 +76,11 @@ pub(crate) struct Open {
      pub(crate) marks: Vec<u64>,
      /// What its markers stand for, while the runtime keeps its commands ([`crash`]).
      pub(crate) crumbs: Vec<crash::Crumb>,
@@ -2345,7 +2408,7 @@ index d6c3a120bad4c98b0585d80149fb285933bd9bb8..27de4c02a703dcf9032b2d77b88447d9
  }
  
  /// What the engine says of textures' states and of memory.
-@@ -628,6 +634,8 @@ pub(crate) struct Recorder {
+@@ -634,6 +640,8 @@ pub(crate) struct Recorder {
      /// The engine's list `open` was begun for is closed, but its segment goes on: so does ours, which runs in front of the next one.
      loose: bool,
      open: Option<Open>,
@@ -2354,7 +2417,7 @@ index d6c3a120bad4c98b0585d80149fb285933bd9bb8..27de4c02a703dcf9032b2d77b88447d9
      /// The engine's list that has ours run.
      token: usize,
      /// Our list's number and the calls written down of it ([`listing`]).
-@@ -715,6 +723,7 @@ impl Recorder {
+@@ -727,6 +735,7 @@ impl Recorder {
              block: ctx + if compute_queue { engine::COMPUTE_BLOCK } else { engine::GRAPHICS_BLOCK },
              compute_queue,
              loose: false,
@@ -2362,7 +2425,7 @@ index d6c3a120bad4c98b0585d80149fb285933bd9bb8..27de4c02a703dcf9032b2d77b88447d9
              open: None,
              token: 0,
              number: 0,
-@@ -822,6 +831,9 @@ impl Recorder {
+@@ -844,6 +853,9 @@ impl Recorder {
          let take = if self.compute_queue { r.engine.take_async } else { r.engine.take };
          // SAFETY: the caller's; the engine's own functions for a block of a context of its.
          unsafe {
@@ -2372,7 +2435,7 @@ index d6c3a120bad4c98b0585d80149fb285933bd9bb8..27de4c02a703dcf9032b2d77b88447d9
              let token = get::<usize>(list);
              if self.open.is_some() {
                  if self.loose && token != 0 {
-@@ -843,10 +855,12 @@ impl Recorder {
+@@ -865,10 +877,12 @@ impl Recorder {
              r.why("no list of the engine's to run ours in front of");
              return false;
          }
@@ -2386,7 +2449,7 @@ index d6c3a120bad4c98b0585d80149fb285933bd9bb8..27de4c02a703dcf9032b2d77b88447d9
                  // SAFETY: a fresh list of ours; heaps that live as long as we do.
                  unsafe { open.list.SetDescriptorHeaps(&r.views.heaps()) };
                  work::begins(&open);
-@@ -876,7 +890,12 @@ impl Recorder {
+@@ -899,7 +913,12 @@ impl Recorder {
              self.copies.clear();
          }
          self.tables.iter_mut().flatten().for_each(|t| t.dirty = true);
@@ -2400,7 +2463,7 @@ index d6c3a120bad4c98b0585d80149fb285933bd9bb8..27de4c02a703dcf9032b2d77b88447d9
          true
      }
  
-@@ -901,14 +920,12 @@ impl Recorder {
+@@ -925,14 +944,12 @@ impl Recorder {
              self.tracker.emit(&open.list);
              if self.compute_queue {
                  // (The frame's end is on the other queue, which this one need not have come to by then.)
@@ -2418,7 +2481,7 @@ index d6c3a120bad4c98b0585d80149fb285933bd9bb8..27de4c02a703dcf9032b2d77b88447d9
                      r.lists.brings(open.number, None);
                  }
              } else {
-@@ -941,6 +958,14 @@ impl Recorder {
+@@ -963,6 +980,14 @@ impl Recorder {
          self.tell();
      }
  
@@ -2430,18 +2493,18 @@ index d6c3a120bad4c98b0585d80149fb285933bd9bb8..27de4c02a703dcf9032b2d77b88447d9
 +        read.iter().for_each(|t| self.put_in_place(&open.list, t, None));
 +    }
 +
-     /// Records something of our own in a list by itself, with textures of ours at home for it. `false`: there is no list to be had.
+     /// Records something of our own in a list by itself, with textures of ours in `COMMON` for it. `false`: there is no list to be had.
      ///
      /// # Safety
-@@ -953,6 +978,7 @@ impl Recorder {
+@@ -975,6 +1000,7 @@ impl Recorder {
          }
-         textures.iter().for_each(|t| self.tracker.visit(t, Range::whole(t)));
+         textures.iter().for_each(|t| self.tracker.open(t));
          self.mark(clock::ASIDE, || "lists of our own".into());
 +        self.reads_rays();
          let list = self.list();
          self.tracker.emit(&list);
          match &mut self.open {
-@@ -966,6 +992,13 @@ impl Recorder {
+@@ -988,6 +1014,13 @@ impl Recorder {
          true
      }
  
@@ -2455,7 +2518,7 @@ index d6c3a120bad4c98b0585d80149fb285933bd9bb8..27de4c02a703dcf9032b2d77b88447d9
      /// The number of the list begun last ([`Open::name`]).
      pub(crate) fn last(&self) -> u64 {
          self.number
-@@ -2336,6 +2369,7 @@ impl Recorder {
+@@ -2397,6 +2430,7 @@ impl Recorder {
                  }
              }
              if let Some(param) = stage.pool {
@@ -2463,7 +2526,7 @@ index d6c3a120bad4c98b0585d80149fb285933bd9bb8..27de4c02a703dcf9032b2d77b88447d9
                  self.set(list, n, param, Kind::Unordered, r.rays.pool());
              }
              for v in &stage.cbvs {
-@@ -2365,7 +2399,8 @@ impl Recorder {
+@@ -2426,7 +2460,8 @@ impl Recorder {
                      if i < count {
                          let address = r.space.title_address(ctx!(self, values + 8 * usize::from(i)));
                          self.reach("a root address", address, 4);
@@ -2473,7 +2536,7 @@ index d6c3a120bad4c98b0585d80149fb285933bd9bb8..27de4c02a703dcf9032b2d77b88447d9
                      }
                      self.set(list, n, v.param, kind, if va == 0 { nothing } else { va });
                  }
-@@ -2401,6 +2436,7 @@ impl Recorder {
+@@ -2462,6 +2497,7 @@ impl Recorder {
                      Source::Zero | Source::FirstGroupX => 0,
                      Source::Address { slot, entry, high } => {
                          let at = roots.table_at(slot).and_then(|i| self.structure_named(n, i, entry)).unwrap_or(0);
@@ -2482,7 +2545,7 @@ index d6c3a120bad4c98b0585d80149fb285933bd9bb8..27de4c02a703dcf9032b2d77b88447d9
                      }
                      Source::QuadMask => quad,
 diff --git a/native/crates/suspect-pc/src/render/recorder_tests.rs b/native/crates/suspect-pc/src/render/recorder_tests.rs
-index 89a81df483f552a575e6c97e2683e3678ce2fc66..83a93cff921eee02efb19cf158004ba5cfbd0a41 100644
+index dcd500e0f2310cb1fb800d5580484cca5fb84c49..932eb2098e6fcb873dd313913fe607b67145e0be 100644
 --- a/native/crates/suspect-pc/src/render/recorder_tests.rs
 +++ b/native/crates/suspect-pc/src/render/recorder_tests.rs
 @@ -56,7 +56,7 @@ impl Lists for AtOnce {
@@ -2494,7 +2557,7 @@ index 89a81df483f552a575e6c97e2683e3678ce2fc66..83a93cff921eee02efb19cf158004ba5
          }
      }
      fn send(&self, open: Open, token: usize) {
-@@ -1385,6 +1385,68 @@ fn a_texture_of_the_files_keeps_what_is_not_copied_over() {
+@@ -1794,6 +1794,68 @@ fn a_picture_nobody_writes_lies_beside_a_full_card_until_it_is_written() {
      d.quiet();
  }
  
@@ -2564,7 +2627,7 @@ index 89a81df483f552a575e6c97e2683e3678ce2fc66..83a93cff921eee02efb19cf158004ba5
  /// reads it; so is a level of any texture for an item of the engine's.
  #[test]
 diff --git a/native/crates/suspect-pc/src/render/reflex.rs b/native/crates/suspect-pc/src/render/reflex.rs
-index 426096f93c7a3e60cb06599e4634d2bfed96c937..50bc2336097fbe6375c77c1f5fec2d8f611b33bd 100644
+index 3fb00cf6419b8e654ef1e8c77b506b5392b330a4..c976024f66c580811681fbfb936a78a2b709c4ca 100644
 --- a/native/crates/suspect-pc/src/render/reflex.rs
 +++ b/native/crates/suspect-pc/src/render/reflex.rs
 @@ -2,8 +2,9 @@
@@ -2586,9 +2649,9 @@ index 426096f93c7a3e60cb06599e4634d2bfed96c937..50bc2336097fbe6375c77c1f5fec2d8f
 -use super::lead;
 +use super::{lead, refresh};
  use super::streamline;
+ use super::xess::Latency;
  
- const SET_SLEEP_MODE: u32 = 0xac1c_a9e0;
-@@ -144,9 +145,17 @@ fn meant(wanted: u8, needed: bool) -> u8 {
+@@ -190,9 +191,17 @@ fn meant(wanted: u8, needed: bool) -> u8 {
      if needed { wanted.max(ON) } else { wanted }
  }
  
@@ -2609,33 +2672,33 @@ index 426096f93c7a3e60cb06599e4634d2bfed96c937..50bc2336097fbe6375c77c1f5fec2d8f
  }
  
  /// Whether the driver is asked for the card's highest clock. Not beside our own wait: asked for it with the low latency mode off, it held pictures back
-@@ -156,7 +165,7 @@ fn boosted(mode: u8, ours: bool) -> bool {
+@@ -202,7 +211,7 @@ fn boosted(mode: u8, ours: bool) -> bool {
  }
  
  fn api() -> Option<Way> {
--    let wanted = waited(meant(WANTED.load(Relaxed), streamline::needs_reflex()), GENERATES.load(Relaxed));
-+    let wanted = waited(meant(WANTED.load(Relaxed), streamline::needs_reflex()), GENERATES.load(Relaxed), alone(), refresh::paces());
+-    let wanted = if RESTS.load(Relaxed) { OFF } else { waited(meant(WANTED.load(Relaxed), streamline::needs_reflex()), GENERATES.load(Relaxed)) };
++    let wanted = if RESTS.load(Relaxed) { OFF } else { waited(meant(WANTED.load(Relaxed), streamline::needs_reflex()), GENERATES.load(Relaxed), alone(), refresh::paces()) };
      if GIVEN.load(Acquire) != wanted {
          give(wanted);
      }
-@@ -362,7 +371,7 @@ fn mark(way: Way, frame: u64, kind: Kind) {
+@@ -415,7 +424,7 @@ fn mark(way: &Way, frame: u64, kind: Kind) {
  }
  
  fn tick_begins() {
--    let Some(api) = api() else { return };
-+    let Some(api) = api() else { return super::clock::passes(false, 0) };
+-    let Some(way) = api() else { return };
++    let Some(way) = api() else { return super::clock::passes(false, 0) };
      let began = Instant::now();
-     let (answer, frame) = match api {
-         // (Its sleep is told which frame it is for.)
-@@ -387,6 +396,7 @@ fn tick_begins() {
+     let (answer, frame) = match &way {
+         Way::Intel(latency) => {
+@@ -444,6 +453,7 @@ fn tick_begins() {
      COUNTS[5].fetch_add((answer != 0).into(), Relaxed);
      TICK.store(frame, Relaxed);
      lead::begins(frame);
 +    super::clock::passes(false, frame);
-     mark(api, frame, Kind::SimulationStart);
+     mark(&way, frame, Kind::SimulationStart);
  }
  
-@@ -416,10 +426,14 @@ pub(super) fn submit_begin() {
+@@ -499,10 +509,14 @@ pub(super) fn next_present() -> u64 {
  
  /// Right before the window's present: the frame's number for [`present_end`] (0: the mode is off).
  pub(super) fn present_begin() -> u64 {
@@ -2648,10 +2711,10 @@ index 426096f93c7a3e60cb06599e4634d2bfed96c937..50bc2336097fbe6375c77c1f5fec2d8f
      FRAME.store(frame, Relaxed);
      COUNTS[if ticked { 3 } else { 4 }].fetch_add(1, Relaxed);
 +    super::clock::passes(true, frame);
-     mark(api, frame, Kind::SubmitEnd);
-     mark(api, frame, Kind::PresentStart);
+     mark(&api, frame, Kind::SubmitEnd);
+     mark(&api, frame, Kind::PresentStart);
      frame
-@@ -508,9 +522,14 @@ mod tests {
+@@ -621,9 +635,14 @@ mod tests {
      }
  
      #[test]
@@ -2670,11 +2733,11 @@ index 426096f93c7a3e60cb06599e4634d2bfed96c937..50bc2336097fbe6375c77c1f5fec2d8f
          assert_eq!([OFF, ON, BOOST].map(|m| boosted(m, true)), [false; 3]);
      }
 diff --git a/native/crates/suspect-pc/src/render/refresh.rs b/native/crates/suspect-pc/src/render/refresh.rs
-index 48fe6ea1f92341a5369883dc274f6384414dca3f..a3bfef49778dd377424db38c592b226de270989c 100644
+index f99b8fd1b07ad299767be34e031b63c7be18321e..938220d738f695dd4711d9fa73942ecfb3699f3f 100644
 --- a/native/crates/suspect-pc/src/render/refresh.rs
 +++ b/native/crates/suspect-pc/src/render/refresh.rs
-@@ -36,6 +36,11 @@ pub(super) fn interval() -> u32 {
-     }
+@@ -47,6 +47,11 @@ pub(crate) fn unsaid() -> u32 {
+     u32::from(*ALWAYS.get_or_init(|| super::screen::on("SUSPECT_NATIVE_VSYNC")))
  }
  
 +/// The screen says when a present goes, not the card.
@@ -2837,72 +2900,10 @@ index 0000000000000000000000000000000000000000..b5e5af4b9d9858dbfd0daa1c54c6f97b
 +    }
 +}
 diff --git a/native/crates/suspect-pc/src/render/space.rs b/native/crates/suspect-pc/src/render/space.rs
-index 76f9f1712d179bffa8579560523961613fa298b5..81c8c2558dfce1fcf4d6add6e8678a225cc6664c 100644
+index 7f46b77478616170f45014cbfccb59f7430c7d52..e6dd38fe0967829666e5723fdebe38c24acf6804 100644
 --- a/native/crates/suspect-pc/src/render/space.rs
 +++ b/native/crates/suspect-pc/src/render/space.rs
-@@ -185,6 +185,61 @@ struct Arena {
-     on_card: u64,
-     /// The rest, which the processor reads too.
-     cached: Option<Cached>,
-+    /// Kept: the ordinary memory the rest lies in.
-+    _behind: Option<Own>,
-+}
-+
-+/// Ordinary memory of ours at an address that was asked for.
-+struct Own(usize);
-+
-+/// Heaps in one piece for the processor, ordinary memory that lies behind them, and how much from the beginning on is the card's ([`Space::in_a_row`]).
-+type InARow = (Vec<(u64, Heap)>, Option<Own>, u64);
-+
-+impl Own {
-+    /// `None`: something lies there already.
-+    fn at(at: usize, bytes: usize) -> Option<Own> {
-+        // SAFETY: a new allocation; Windows makes none over another.
-+        let got = unsafe { VirtualAlloc(Some(at as *const _), bytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) } as usize;
-+        // (Windows rounds an address down to 64 KiB.)
-+        (got != 0).then_some(Own(got)).filter(|own| own.0 == at)
-+    }
-+}
-+
-+impl Own {
-+    /// Room elsewhere for what other threads ask for meanwhile, in gaps that are each just too small for a heap of so many bytes: Windows gives them
-+    /// that before what lies behind the heap. The gaps are there as long as what ends them is kept. (Addresses alone: this takes no memory.)
-+    ///
-+    /// Windows gives the lowest address with room enough, to a heap as to everybody else. So each gap is made at the lowest place a heap would get,
-+    /// and the heap comes behind them all. (In one stretch for all of them they lay higher up, and below it the heap and the others went on side by
-+    /// side: with four threads that asked all the time some 17 heaps were made for nothing, and one start in ten found no room at all.)
-+    fn gaps(bytes: u64) -> Vec<Own> {
-+        const GAPS: usize = 32;
-+        let (one, granule) = (bytes as usize, GRANULE as usize);
-+        let gap = |_| {
-+            // SAFETY: a new reservation, given back at once, and a small one where it ended.
-+            unsafe {
-+                let at = VirtualAlloc(None, one, MEM_RESERVE, PAGE_NOACCESS) as usize;
-+                if at == 0 || VirtualFree(at as *mut _, 0, MEM_RELEASE).is_err() {
-+                    return None;
-+                }
-+                let end = VirtualAlloc(Some((at + one - granule) as *const _), granule, MEM_RESERVE, PAGE_NOACCESS) as usize;
-+                (end != 0).then_some(Own(end))
-+            }
-+        };
-+        (0..GAPS).filter_map(gap).collect()
-+    }
-+}
-+
-+impl Drop for Own {
-+    fn drop(&mut self) {
-+        // SAFETY: our own allocation, all of it; who holds it says when nobody uses it any more.
-+        let _ = unsafe { VirtualFree(self.0 as *mut _, 0, MEM_RELEASE) };
-+    }
-+}
-+
-+/// `SUSPECT_NATIVE_PC_RENDER_FRAMES_BESIDE=1`: all of the frames' data in ordinary memory, as where nothing else is to be had, to measure what that costs.
-+fn beside() -> bool {
-+    std::env::var_os("SUSPECT_NATIVE_PC_RENDER_FRAMES_BESIDE").is_some_and(|v| v == "1")
- }
- 
- /// Second addresses, below [`SHORT`].
-@@ -222,6 +277,8 @@ struct Backing {
+@@ -246,6 +246,8 @@ struct Backing {
      held: HashMap<u64, u32>,
      /// How many need the title's own memory in each granule that somebody needs it in ([`Wants`]).
      meant: HashMap<u64, Meant>,
@@ -2910,16 +2911,16 @@ index 76f9f1712d179bffa8579560523961613fa298b5..81c8c2558dfce1fcf4d6add6e8678a22
 +    both: BTreeMap<u64, (u64, u32)>,
      /// Granules the last holder left, and in which frame.
      leaving: VecDeque<(u64, u64)>,
-     /// The last frame of each of them: one may be held and left again before it is its turn, and then only the last time counts (Hustler-AMD).
-@@ -560,6 +617,7 @@ impl Space {
+     /// The last frame each of them was left in: one can be held and left again before its first turn comes (Hustler-AMD).
+@@ -737,6 +739,7 @@ impl Space {
                  places: HashMap::new(),
                  held: HashMap::new(),
                  meant: HashMap::new(),
 +                both: BTreeMap::new(),
                  leaving: VecDeque::new(),
                  left: HashMap::new(),
-             }),
-@@ -952,6 +1010,10 @@ impl Space {
+                 copied: BTreeSet::new(),
+@@ -1221,6 +1224,10 @@ impl Space {
              self.counts.not_shown.fetch_add(1, Relaxed);
              return Err(why);
          }
@@ -2930,7 +2931,7 @@ index 76f9f1712d179bffa8579560523961613fa298b5..81c8c2558dfce1fcf4d6add6e8678a22
          if wants != Wants::Perhaps {
              for (g, _) in Self::touched(address, len) {
                  let meant = b.meant.entry(g).or_default();
-@@ -978,6 +1040,12 @@ impl Space {
+@@ -1247,6 +1254,12 @@ impl Space {
      /// The buffer is gone that both used ([`Wants::Buffer`]).
      pub(crate) fn no_longer(&self, address: u64, len: u64) {
          let mut b = self.lock();
@@ -2943,7 +2944,7 @@ index 76f9f1712d179bffa8579560523961613fa298b5..81c8c2558dfce1fcf4d6add6e8678a22
          for (g, _) in Self::touched(address, len) {
              let Some(meant) = b.meant.get_mut(&g) else { continue };
              meant.buffers = meant.buffers.saturating_sub(1);
-@@ -1003,8 +1071,15 @@ impl Space {
+@@ -1272,8 +1285,15 @@ impl Space {
          self.counts.by_address.load(Relaxed)
      }
  
@@ -2960,136 +2961,7 @@ index 76f9f1712d179bffa8579560523961613fa298b5..81c8c2558dfce1fcf4d6add6e8678a22
      pub(crate) fn is_shown(&self, address: u64) -> bool {
          address < SPAN && self.shown(address).is_some()
      }
-@@ -1474,7 +1549,7 @@ impl Space {
-         // (The tile both kinds share is of the second.)
-         let card = (read / GRANULE).min(tiles);
-         let own = tiles - card;
--        let (heaps, on_card) = self.in_a_row(card * GRANULE, own * GRANULE)?;
-+        let (heaps, behind, on_card) = self.in_a_row(card * GRANULE, own * GRANULE)?;
-         let cpu = heaps[0].1.cpu;
-         // (All of it the card's, which is so under Wine alone: nothing is left that would need a copy there.)
-         let (card, own) = if on_card == tiles * GRANULE { (tiles, 0) } else { (card, own) };
-@@ -1511,7 +1586,7 @@ impl Space {
-         }
-         drop(b);
-         let short = self.short(address, named).unwrap_or(0);
--        let _ = self.arena.set(Arena { cpu: cpu as u64, address, len, named, short, on_card, cached });
-+        let _ = self.arena.set(Arena { cpu: cpu as u64, address, len, named, short, on_card, cached, _behind: behind });
-         Ok(cpu)
-     }
- 
-@@ -1646,47 +1721,41 @@ impl Space {
-         place(n)
-     }
- 
--    /// Memory of the card and ordinary memory behind it, in one piece for the processor. Where the first lies the driver says. The card never sees the
--    /// other (it has a copy), so that needs no heap, and is asked for at the first one's end. If something lies there, both are heaps: made one after the
--    /// other they are mapped in a row unless something else is mapped in between. (Until 12-26 that was the only way, and in one start of six on some
--    /// versions no pair of thirteen lay so: 2 to 4 frames a second less, all the while the game ran.) Else ordinary memory for all of it: slower for the
--    /// card, and right. And how much from its beginning on is the card's.
--    fn in_a_row(&self, card: u64, own: u64) -> Result<(Vec<(u64, Heap)>, u64), String> {
--        let ordinary = cvv::ORDINARY;
-+    /// Memory of the card's and ordinary memory behind it, in one piece for the processor; how much of it is the card's. The ordinary part is the
-+    /// processor's alone (the card has a copy of it), so it is no heap, and can be asked for at the very address the heap ends at. (It was a heap of its
-+    /// own, which had to be mapped there by chance: up to one start in five had no luck, and the card read all of the frames' data over the bus.) Where
-+    /// somebody has that address already the next heap lies elsewhere. Else ordinary memory for all of it: slower for the card, and right.
-+    fn in_a_row(&self, card: u64, own: u64) -> Result<InARow, String> {
-         if own == 0 {
--            return Ok((vec![(card, self.heap(card)?)], if self.copies { 0 } else { card }));
-+            return Ok((vec![(card, self.heap(card)?)], None, if self.copies { 0 } else { card }));
-         }
-         let under_wine = all_pairs(crate::panels::on_wine(), std::env::var("SUSPECT_NATIVE_FRAMES_ON_CARD").ok().as_deref());
--        if card != 0 && !self.copies && under_wine == Some(true) {
-+        if card != 0 && !self.copies && !beside() && under_wine == Some(true) {
-             return self.in_a_row_under_wine(card, own);
-         }
--        if card != 0 && !self.copies && under_wine.is_none() {
--            // (What does not fit is kept until the end: it fills the holes between others' addresses that the next would go to.)
--            struct Discarded<'a>(&'a Space, u64, Vec<(Heap, Heap)>);
--            impl Drop for Discarded<'_> {
--                fn drop(&mut self) {
--                    if !self.2.is_empty() {
--                        self.0.counts.heaps.fetch_sub(self.2.len() as u64 * self.1, Relaxed);
--                    }
-+        if card != 0 && !self.copies && !beside() && under_wine.is_none() {
-+            let _gaps = Own::gaps(card);
-+            // (What has no room behind it is kept until the end: else the next would lie there again.)
-+            let mut others = Vec::new();
-+            let mut found = None;
-+            while found.is_none() && others.len() < 64 && (others.len() as u64 + 1) * card <= TRIED {
-+                let heap = self.heap(card)?;
-+                match Own::at(heap.cpu + card as usize, own as usize) {
-+                    Some(behind) => found = Some((vec![(card, heap)], Some(behind), card)),
-+                    None => others.push(heap),
-                 }
-             }
--            let mut others = Discarded(self, card + own, Vec::new());
--            while others.2.len() < 64 && (others.2.len() as u64 + 1) * (card + own) <= TRIED {
--                let a = self.heap(card)?;
--                if ordinary_at(a.cpu + card as usize, own as usize) {
--                    // (It counts with the heaps, as the block that is one does.)
--                    let now = self.counts.heaps.fetch_add(own, Relaxed) + own;
--                    self.counts.heaps_most.fetch_max(now, Relaxed);
--                    return Ok((vec![(card, a)], card));
--                }
--                let b = self.heap_of(own, ordinary, D3D12_HEAP_FLAG_NONE)?;
--                if b.cpu == a.cpu + card as usize {
--                    return Ok((vec![(card, a), (own, b)], card));
-+            self.counts.heaps.fetch_sub(others.len() as u64 * card, Relaxed);
-+            if let Some(found) = found {
-+                if !others.is_empty() {
-+                    tracing::info!("space: the frames' data found room at the {}th heap: something lay behind the others", others.len() + 1);
-                 }
--                others.2.push((a, b));
-+                self.counts.heaps.fetch_add(own, Relaxed);
-+                return Ok(found);
-             }
-+            tracing::warn!("space: no room behind any of {} heaps: the frames' data lies in ordinary memory, and every frame takes longer", others.len());
-         }
--        Ok((vec![(card + own, self.heap_of(card + own, ordinary, D3D12_HEAP_FLAG_NONE)?)], 0))
-+        Ok((vec![(card + own, self.heap_of(card + own, cvv::ORDINARY, D3D12_HEAP_FLAG_NONE)?)], None, 0))
-     }
- 
-     /// [`Self::in_a_row`] under Wine. Windows gives rising addresses, Linux falling ones: there it is the *next* try's memory of the card that lies
-@@ -1694,7 +1763,7 @@ impl Space {
-     /// the card reads over the bus. So all pairs are looked at, behind the address right at the first one's end, if that is free. Where nothing fits it is
-     /// ordinary memory for all of it, as before; for an NVIDIA card, which was seen to read some pages of that as they had been before and hung, the
-     /// card's for all of it. (After Darner's e81d2440, f1f8e6d4 and 3a2ebe5c, GPL-3.0-or-later: trustno1-coder.)
--    fn in_a_row_under_wine(&self, card: u64, own: u64) -> Result<(Vec<(u64, Heap)>, u64), String> {
-+    fn in_a_row_under_wine(&self, card: u64, own: u64) -> Result<InARow, String> {
-         // (What is given back is not counted on.)
-         let given_back = |pairs: usize| _ = self.counts.heaps.fetch_sub(pairs as u64 * (card + own), Relaxed);
-         let (mut cards, mut others) = (Vec::new(), Vec::new());
-@@ -1705,14 +1774,14 @@ impl Space {
-                 let now = self.counts.heaps.fetch_add(own, Relaxed) + own;
-                 self.counts.heaps_most.fetch_max(now, Relaxed);
-                 given_back(cards.len());
--                return Ok((vec![(card, first)], card));
-+                return Ok((vec![(card, first)], None, card));
-             }
-             cards.push(first);
-             others.push(self.heap_of(own, cvv::ORDINARY, D3D12_HEAP_FLAG_NONE)?);
-             let at = |all: &[Heap]| all.iter().map(|h| h.cpu).collect::<Vec<_>>();
-             if let Some((a, b)) = one_after_the_other(&at(&cards), &at(&others), card as usize) {
-                 given_back(cards.len() - 1);
--                return Ok((vec![(card, cards.swap_remove(a)), (own, others.swap_remove(b))], card));
-+                return Ok((vec![(card, cards.swap_remove(a)), (own, others.swap_remove(b))], None, card));
-             }
-         }
-         let at = |all: &[Heap]| all.iter().map(|h| format!("{:#x}", h.cpu)).collect::<Vec<_>>().join(" ");
-@@ -1721,9 +1790,9 @@ impl Space {
-         drop((cards, others));
-         let whole = card + own;
-         if super::figures::card_ids().is_some_and(|(maker, ..)| maker == super::driver_profile::NVIDIA) {
--            return Ok((vec![(whole, self.heap(whole)?)], whole));
-+            return Ok((vec![(whole, self.heap(whole)?)], None, whole));
-         }
--        Ok((vec![(whole, self.heap_of(whole, cvv::ORDINARY, D3D12_HEAP_FLAG_NONE)?)], 0))
-+        Ok((vec![(whole, self.heap_of(whole, cvv::ORDINARY, D3D12_HEAP_FLAG_NONE)?)], None, 0))
-     }
- 
-     /// Memory the processor writes in place: the card's, or where that cannot be, ordinary memory that the card reads over the bus.
-@@ -2497,6 +2566,57 @@ mod tests {
+@@ -3488,6 +3508,57 @@ mod tests {
          assert_eq!(gpu.complaints(), Vec::<String>::new());
      }
  
@@ -3148,13 +3020,13 @@ index 76f9f1712d179bffa8579560523961613fa298b5..81c8c2558dfce1fcf4d6add6e8678a22
      #[test]
      fn the_arena_may_lie_over_the_border_of_two_windows() {
 diff --git a/native/crates/suspect-pc/src/render/structures.rs b/native/crates/suspect-pc/src/render/structures.rs
-index 5d4585edddd74bcd28907ce8b530d91b31086eeb..5aa76f7a720005becd953407b444e6a9ccb94ab6 100644
+index 3ccb0bc491efaf06d035ba452b4f97b5fd896a6d..a13db504f0490f97d96d0db6be008dff7cd3a00a 100644
 --- a/native/crates/suspect-pc/src/render/structures.rs
 +++ b/native/crates/suspect-pc/src/render/structures.rs
-@@ -2,6 +2,16 @@
- use super::super::rays::{self, ALLOW_COMPACTION, ALLOW_UPDATE, Built, Geometry, Inputs, NOWHERE, PACKED_HEAD, Program as Step, SMALL_HEAD, TOP};
+@@ -3,6 +3,16 @@ use super::super::rays::{self, ALLOW_COMPACTION, ALLOW_UPDATE, Built, Geometry,
  use super::super::records;
  use super::*;
+ use crate::system::pieces;
 +use std::sync::OnceLock;
 +
 +/// Whether what a graphics queue has built runs on a queue for dispatches, beside what comes after it there (`SUSPECT_NATIVE_PC_RENDER_BUILDS_BESIDE=0`:
@@ -3168,7 +3040,7 @@ index 5d4585edddd74bcd28907ce8b530d91b31086eeb..5aa76f7a720005becd953407b444e6a9
  
  /// Room for builds to work in, at first. A build that needs more gets it.
  const BENCH: u64 = 32 << 20;
-@@ -67,6 +77,35 @@ fn split(va: u64) -> (u64, u32) {
+@@ -68,6 +78,35 @@ fn split(va: u64) -> (u64, u32) {
  }
  
  impl Recorder {
@@ -3204,7 +3076,7 @@ index 5d4585edddd74bcd28907ce8b530d91b31086eeb..5aa76f7a720005becd953407b444e6a9
      /// The engine builds structures: for each its record (its sizes, the buffer for its smaller size, what it is made of), where it goes, and
      /// whether it is there already (empty: none of them).
      ///
-@@ -105,10 +144,9 @@ impl Recorder {
+@@ -106,10 +145,9 @@ impl Recorder {
      pub(crate) unsafe fn make_small(&mut self, from: &[u64], to: &[u64]) {
          // SAFETY: the caller's, all the way down.
          unsafe {
@@ -3216,7 +3088,7 @@ index 5d4585edddd74bcd28907ce8b530d91b31086eeb..5aa76f7a720005becd953407b444e6a9
              let r = self.shared();
              let list = self.list();
              self.mark(clock::STRUCTURES, || "structures for rays".into());
-@@ -121,7 +159,7 @@ impl Recorder {
+@@ -122,7 +160,7 @@ impl Recorder {
                  };
                  if source.flags & ALLOW_COMPACTION == 0 || source.small {
                      r.why("a structure to be made smaller that was not built for it");
@@ -3225,7 +3097,7 @@ index 5d4585edddd74bcd28907ce8b530d91b31086eeb..5aa76f7a720005becd953407b444e6a9
                      continue;
                  }
                  debug_assert!(room != 0);
-@@ -132,6 +170,7 @@ impl Recorder {
+@@ -133,6 +171,7 @@ impl Recorder {
              rays::barrier(&list);
              self.tracker.memory();
              self.worked = true;
@@ -3233,7 +3105,7 @@ index 5d4585edddd74bcd28907ce8b530d91b31086eeb..5aa76f7a720005becd953407b444e6a9
          }
      }
  
-@@ -141,6 +180,7 @@ impl Recorder {
+@@ -142,6 +181,7 @@ impl Recorder {
      /// As [`Recorder::begin`].
      pub(super) unsafe fn structure_of(&mut self, n: usize, i: usize, entry: u32) -> u64 {
          let r = self.shared();
@@ -3241,7 +3113,7 @@ index 5d4585edddd74bcd28907ce8b530d91b31086eeb..5aa76f7a720005becd953407b444e6a9
          // SAFETY: the caller's.
          match unsafe { self.structure_named(n, i, entry) } {
              Some(at) if r.rays.at(at).is_some_and(|(_, built)| built.is_some()) => at,
-@@ -177,10 +217,18 @@ impl Recorder {
+@@ -178,10 +218,18 @@ impl Recorder {
      unsafe fn structures(&mut self, jobs: &[Job]) {
          // SAFETY: the caller's, all the way down.
          unsafe {
@@ -3262,7 +3134,7 @@ index 5d4585edddd74bcd28907ce8b530d91b31086eeb..5aa76f7a720005becd953407b444e6a9
              let r = self.shared();
              let mut batch = Batch::default();
              for job in jobs {
-@@ -223,6 +271,7 @@ impl Recorder {
+@@ -228,6 +276,7 @@ impl Recorder {
                  return;
              }
              self.barriers();
@@ -3271,7 +3143,7 @@ index 5d4585edddd74bcd28907ce8b530d91b31086eeb..5aa76f7a720005becd953407b444e6a9
              self.tracker.memory();
              self.tracker.emit(&list);
 diff --git a/native/crates/suspect-pc/src/render/submit.rs b/native/crates/suspect-pc/src/render/submit.rs
-index 6b6243bf4c40a1064144503b1821d73cda3501b5..0396931243b88c648c3eede1921738a2fdc5cd83 100644
+index 193b9a34969bc766920afda5a9f6db4ffe449f1b..fdccc26552134976ad4ccb2d3c7323402750022f 100644
 --- a/native/crates/suspect-pc/src/render/submit.rs
 +++ b/native/crates/suspect-pc/src/render/submit.rs
 @@ -10,6 +10,10 @@
@@ -3296,16 +3168,16 @@ index 6b6243bf4c40a1064144503b1821d73cda3501b5..0396931243b88c648c3eede1921738a2
  /// How often words are looked at that no signal of a batch tells of (milliseconds).
  const LOOK: u32 = 1;
  
-@@ -169,6 +177,8 @@ struct Going {
-     own_rows: bool,
-     /// How far [`Away::there`] is when all rows are there that went out so far.
+@@ -171,6 +179,8 @@ struct Going {
      rows: u64,
+     /// What the queue has to wait for before the next call's lists ([`super::work`]).
+     behind: u8,
 +    /// The queue was given something since lists beside it were told how far it is ([`Submission::run_beside`]).
 +    moved: bool,
  }
  
  /// What happens when a queue has come to signal `n`.
-@@ -195,13 +205,15 @@ struct Card {
+@@ -197,13 +207,15 @@ struct Card {
  /// Since the start.
  #[derive(Default)]
  pub(crate) struct Counts {
@@ -3323,7 +3195,7 @@ index 6b6243bf4c40a1064144503b1821d73cda3501b5..0396931243b88c648c3eede1921738a2
      /// Time in the queues' `ExecuteCommandLists`.
      microseconds: AtomicU64,
      /// The longest time from a list's beginning until the card was through with it, in microseconds, since the last line. (What lists use is given
-@@ -212,6 +224,17 @@ pub(crate) struct Counts {
+@@ -214,6 +226,17 @@ pub(crate) struct Counts {
      waited: AtomicU64,
  }
  
@@ -3341,7 +3213,7 @@ index 6b6243bf4c40a1064144503b1821d73cda3501b5..0396931243b88c648c3eede1921738a2
  /// See the module.
  pub(crate) struct Submission {
      device: ID3D12Device1,
-@@ -223,7 +246,8 @@ pub(crate) struct Submission {
+@@ -225,7 +248,8 @@ pub(crate) struct Submission {
      ready: [Mutex<Vec<usize>>; 2],
      /// Whether there are more of the first kind since [`Self::make_ready`] looked.
      more: (Mutex<bool>, Condvar),
@@ -3351,7 +3223,7 @@ index 6b6243bf4c40a1064144503b1821d73cda3501b5..0396931243b88c648c3eede1921738a2
      signals: Signals,
      away: Away,
      pub(crate) counts: Counts,
-@@ -243,13 +267,20 @@ impl Submission {
+@@ -245,13 +269,20 @@ impl Submission {
              card(unsafe { device.CreateCommandQueue(&desc) }.map_err(err("a queue for dispatches"))?, 1)
          };
          Ok(Submission {
@@ -3373,7 +3245,7 @@ index 6b6243bf4c40a1064144503b1821d73cda3501b5..0396931243b88c648c3eede1921738a2
              signals: Signals::new(device)?,
              away: Away::new(device)?,
              counts: Counts::default(),
-@@ -267,7 +298,11 @@ impl Submission {
+@@ -269,7 +300,11 @@ impl Submission {
          let mut g = lock(&card.going);
          for order in orders {
              match order {
@@ -3385,13 +3257,15 @@ index 6b6243bf4c40a1064144503b1821d73cda3501b5..0396931243b88c648c3eede1921738a2
                      let (kind, trips, rows) = {
                          let pair = &mut lock(&self.pairs)[open.number];
                          pair.sent = true;
-@@ -294,11 +329,15 @@ impl Submission {
+@@ -297,6 +332,7 @@ impl Submission {
                  }
                  Order::Wait { address, value } => {
                      self.flush(which, &mut g);
 +                    g.moved = true;
                      labels::went("waits", which, address, value);
-                     self.signals.wait(&card.queue, address, value);
+                     if self.signals.wait(&card.queue, address, value) {
+                         g.behind |= super::work::WORD;
+@@ -304,6 +340,9 @@ impl Submission {
                  }
                  Order::Write { address, value } => {
                      self.flush(which, &mut g);
@@ -3401,7 +3275,7 @@ index 6b6243bf4c40a1064144503b1821d73cda3501b5..0396931243b88c648c3eede1921738a2
                      labels::went("writes", which, address, value);
                      self.signals.write(&card.queue, address, value, g.rows);
                  }
-@@ -307,9 +346,63 @@ impl Submission {
+@@ -312,9 +351,63 @@ impl Submission {
          }
      }
  
@@ -3466,7 +3340,7 @@ index 6b6243bf4c40a1064144503b1821d73cda3501b5..0396931243b88c648c3eede1921738a2
      }
  
      fn flush(&self, which: usize, g: &mut Going) {
-@@ -328,6 +421,7 @@ impl Submission {
+@@ -337,6 +430,7 @@ impl Submission {
          }
          // SAFETY: closed lists of the queue's kind, which nobody records into before the card is through with them.
          unsafe { queue.ExecuteCommandLists(&g.group) };
@@ -3474,7 +3348,7 @@ index 6b6243bf4c40a1064144503b1821d73cda3501b5..0396931243b88c648c3eede1921738a2
          labels::went("called", which, began.elapsed().as_micros() as u64, g.group.len() as u64);
          g.group.clear();
          if !g.trips.is_empty()
-@@ -345,6 +439,9 @@ impl Submission {
+@@ -354,6 +448,9 @@ impl Submission {
          let card = &self.cards[which];
          let mut g = lock(&card.going);
          self.flush(which, &mut g);
@@ -3484,7 +3358,7 @@ index 6b6243bf4c40a1064144503b1821d73cda3501b5..0396931243b88c648c3eede1921738a2
          g.signalled += 1;
          let n = g.signalled;
          labels::went("ends", which, word.address(), value);
-@@ -379,14 +476,14 @@ impl Submission {
+@@ -388,16 +485,16 @@ impl Submission {
      }
  
      /// Does what waited for the card, as far as it has come. How far that is, and behind the queues how far the rows for the processor are.
@@ -3495,14 +3369,16 @@ index 6b6243bf4c40a1064144503b1821d73cda3501b5..0396931243b88c648c3eede1921738a2
 +        let done: [u64; CARDS + 1] = std::array::from_fn(|which| unsafe { self.cards.get(which).map_or(&self.away.there, |c| &c.done).GetCompletedValue() });
          if done.contains(&u64::MAX) {
              super::crash::stops();
+             // Before any list goes back and is begun anew: what the runtime kept is read as it stood when the card stopped.
+             super::crash::told(&self.device);
          }
          // (Behind that: a batch that is through finds the words it wrote in memory before its own is.)
 -        let rows = done[QUEUES];
 +        let rows = done[CARDS];
-         self.signals.look(rows);
+         self.signals.look(rows, &self.mapper);
          for (card, &done) in self.cards.iter().zip(&done) {
              loop {
-@@ -424,7 +521,7 @@ impl Submission {
+@@ -433,7 +530,7 @@ impl Submission {
      pub(crate) fn work(&self) {
          // SAFETY: this thread's own. (The engine's threads wait for what it writes.)
          let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) };
@@ -3511,7 +3387,7 @@ index 6b6243bf4c40a1064144503b1821d73cda3501b5..0396931243b88c648c3eede1921738a2
          let mut gone = false;
          loop {
              let done = self.land();
-@@ -533,13 +630,14 @@ impl Submission {
+@@ -542,13 +639,14 @@ impl Submission {
          let all = |v: &[AtomicU64]| v.iter().map(|v| n(v).to_string()).collect::<Vec<_>>().join("+");
          let (open, oldest) = lock(&self.pairs).iter().filter(|p| p.begun).fold((0, Duration::ZERO), |(n, o), p| (n + 1, o.max(p.since.elapsed())));
          format!(
@@ -3527,7 +3403,7 @@ index 6b6243bf4c40a1064144503b1821d73cda3501b5..0396931243b88c648c3eede1921738a2
              n(&c.microseconds) as f64 / 1000.0,
              n(&c.signals),
              lock(&self.pairs).len(),
-@@ -581,7 +679,7 @@ impl Lists for Submission {
+@@ -590,7 +688,7 @@ impl Lists for Submission {
          if let Some(number) = number {
              let p = &mut lock(&self.pairs)[number];
              (p.begun, p.since) = (true, Instant::now());
@@ -3536,7 +3412,7 @@ index 6b6243bf4c40a1064144503b1821d73cda3501b5..0396931243b88c648c3eede1921738a2
          }
          let kind_of = [D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_COMMAND_LIST_TYPE_COMPUTE][kind];
          // SAFETY: plain creations.
-@@ -592,7 +690,7 @@ impl Lists for Submission {
+@@ -601,7 +699,7 @@ impl Lists for Submission {
          };
          let mut pairs = lock(&self.pairs);
          pairs.push(Pair { allocator, list: list.clone(), kind, begun: true, sent: false, since: Instant::now(), trips: Vec::new(), rows: false });
@@ -3546,10 +3422,10 @@ index 6b6243bf4c40a1064144503b1821d73cda3501b5..0396931243b88c648c3eede1921738a2
  
      fn send(&self, open: Open, token: usize) {
 diff --git a/native/crates/suspect-pc/src/render/submit_tests.rs b/native/crates/suspect-pc/src/render/submit_tests.rs
-index 0cdd22a9708d06e68a97beed7269f115b99c5e5e..fde687f6a32417d9a3c9bc1eeff0b648193dfca0 100644
+index c68f21ede4f5579e3781134c547e4d8dbaf9695a..2e0eb1b81d7946c7d0d8cc95c52fa0008294c6f2 100644
 --- a/native/crates/suspect-pc/src/render/submit_tests.rs
 +++ b/native/crates/suspect-pc/src/render/submit_tests.rs
-@@ -190,13 +190,13 @@ fn how_far_the_card_has_come_can_be_said() {
+@@ -195,13 +195,13 @@ fn how_far_the_card_has_come_can_be_said() {
      b.s.go(0, vec![b.copy(false, 0, 1)]);
      b.s.signal(0, &done, 1);
      b.until("the batch", || done.now() == 1);
@@ -3565,7 +3441,7 @@ index 0cdd22a9708d06e68a97beed7269f115b99c5e5e..fde687f6a32417d9a3c9bc1eeff0b648
      drop(held);
      b.s.told(never.as_ptr() as u64, 1);
      b.until("the dispatches' batch", || done.now() == 2);
-@@ -284,6 +284,54 @@ fn for_the_processor(which: usize) {
+@@ -404,6 +404,54 @@ fn a_word_nobody_says_waits_for_nothing_where_the_frames_data_stays_beside_the_c
      b.quiet();
  }
  
@@ -3620,7 +3496,7 @@ index 0cdd22a9708d06e68a97beed7269f115b99c5e5e..fde687f6a32417d9a3c9bc1eeff0b648
  /// The engine's words lie in a heap of more than a gigabyte. (Asked what is at such an address, Windows walks to the heap's end: a frame took
  /// 110 ms instead of 20, two for every word.)
  #[test]
-@@ -354,7 +402,7 @@ fn lists_are_used_again_when_their_batch_is_through() {
+@@ -474,7 +522,7 @@ fn lists_are_used_again_when_their_batch_is_through() {
      let c = &b.s.counts;
      assert_eq!([&c.wrong, &c.stale, &c.nowhere].map(|c| c.load(Relaxed)), [1, 1, 1]);
      assert_eq!(b.s.free.each_ref().map(|f| lock(f).len()), [3, 1]);
@@ -3630,7 +3506,7 @@ index 0cdd22a9708d06e68a97beed7269f115b99c5e5e..fde687f6a32417d9a3c9bc1eeff0b648
  }
  
 diff --git a/native/crates/suspect-pc/src/render/testgpu.rs b/native/crates/suspect-pc/src/render/testgpu.rs
-index 4e3ac7672af8fa40b6aaa960ac290fffeba9d78f..40af423a0b14f6e717e62c0d1ecbf51dfdb0b25c 100644
+index 87c59f07bf9df18066f50cb003023a89e35f5a60..cfb11cf87efe12263c982a0a3c802301d221e6f9 100644
 --- a/native/crates/suspect-pc/src/render/testgpu.rs
 +++ b/native/crates/suspect-pc/src/render/testgpu.rs
 @@ -71,11 +71,18 @@ impl Gpu {
@@ -3656,7 +3532,7 @@ index 4e3ac7672af8fa40b6aaa960ac290fffeba9d78f..40af423a0b14f6e717e62c0d1ecbf51d
              self.device.GetDeviceRemovedReason().expect("the device is there");
          }
 diff --git a/native/crates/suspect-pc/src/render/textures.rs b/native/crates/suspect-pc/src/render/textures.rs
-index da7a5c15083603637dd01a73cb30f98e1086059a..4f1f50a140245000e114fcc0fc4777871f2fe4d3 100644
+index d5eccb0847ddaa3b285784025086922ba2b13572..27ec2b5a0051b3462c92473ca30474ca35240cd8 100644
 --- a/native/crates/suspect-pc/src/render/textures.rs
 +++ b/native/crates/suspect-pc/src/render/textures.rs
 @@ -6,7 +6,7 @@
@@ -3666,9 +3542,9 @@ index da7a5c15083603637dd01a73cb30f98e1086059a..4f1f50a140245000e114fcc0fc477787
 -use std::collections::{HashSet, VecDeque};
 +use std::collections::{BTreeMap, HashSet, VecDeque};
  use std::sync::atomic::{
-     AtomicU8, AtomicU32, AtomicU64,
+     AtomicBool, AtomicU8, AtomicU32, AtomicU64,
      Ordering::{AcqRel, Acquire, Relaxed},
-@@ -98,6 +98,26 @@ pub(crate) struct InPlace {
+@@ -104,6 +104,26 @@ pub(crate) struct InPlace {
      waited: AtomicU8,
  }
  
@@ -3696,7 +3572,7 @@ index da7a5c15083603637dd01a73cb30f98e1086059a..4f1f50a140245000e114fcc0fc477787
  #[derive(Clone, Copy, Debug, PartialEq)]
  pub(crate) struct Rows {
 diff --git a/native/crates/suspect-pc/src/render/transfer.rs b/native/crates/suspect-pc/src/render/transfer.rs
-index 7ba07796e073efd66b3d4f17531113f9a9247643..ac7ec12f6d36f35b13eb2979558ac826147ff2f5 100644
+index 9e321bf3785576becdefdf9d5bab66a7a23f799f..b9ebf7e3c75ebbdc1e4d4b3b5a323b15f8c4e80d 100644
 --- a/native/crates/suspect-pc/src/render/transfer.rs
 +++ b/native/crates/suspect-pc/src/render/transfer.rs
 @@ -31,6 +31,12 @@ struct Chunks {
@@ -3712,7 +3588,7 @@ index 7ba07796e073efd66b3d4f17531113f9a9247643..ac7ec12f6d36f35b13eb2979558ac826
  pub(crate) struct Uploads {
      device: ID3D12Device,
      chunks: Mutex<Chunks>,
-@@ -352,6 +358,30 @@ impl Recorder {
+@@ -374,6 +380,30 @@ impl Recorder {
          Ok(())
      }
  
@@ -3743,7 +3619,7 @@ index 7ba07796e073efd66b3d4f17531113f9a9247643..ac7ec12f6d36f35b13eb2979558ac826
      /// Rows of a texture of ours into the title's memory at `address`: the card's copy, once the memory is shown to it.
      /// (`shown`: whether it is.)
      /// `trip`: what brings them there, if not this list.
-@@ -448,6 +478,7 @@ impl Recorder {
+@@ -511,6 +541,7 @@ impl Recorder {
              self.r.textures.wrote(vec![t.clone()]);
              return;
          }
@@ -3770,10 +3646,19 @@ index 94406d70be69ce5a95adae138686bb316621f890..4bb10bba329d1aa2fc827255681074b2
      fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
          let columns: String = "xyzw".chars().enumerate().filter(|c| self.columns >> c.0 & 1 != 0).map(|c| c.1).collect();
 diff --git a/native/crates/suspect-pc/src/render/work.rs b/native/crates/suspect-pc/src/render/work.rs
-index 7472c029d7e1d70c49c665055245482822de004b..867d42ffe2af6eed1611a2a7628ba1edcec24ff2 100644
+index 08aeb25d1542d4d6857d7391d45d54609d7ef6a8..7cc41d0d53776a929a3b39fc6fd9e44762117f29 100644
 --- a/native/crates/suspect-pc/src/render/work.rs
 +++ b/native/crates/suspect-pc/src/render/work.rs
-@@ -240,7 +240,7 @@ mod tests {
+@@ -374,7 +374,7 @@ mod tests {
+             for number in 0..3 {
+                 let allocator: ID3D12CommandAllocator = gpu.device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT).unwrap();
+                 let list: ID3D12GraphicsCommandList7 = gpu.device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &allocator, None).unwrap();
+-                let open = Open { list, number, name: 0, marks: Vec::new(), crumbs: Vec::new() };
++                let open = Open { list, number, name: 0, marks: Vec::new(), crumbs: Vec::new(), beside: false, rays: false };
+                 work.begins(&open, true);
+                 work.ends(&open);
+                 open.list.Close().unwrap();
+@@ -452,7 +452,7 @@ mod tests {
          let [from, to] = [(); 2].map(|()| committed(&gpu.device, D3D12_HEAP_TYPE_DEFAULT, bytes, D3D12_RESOURCE_FLAG_NONE));
          let run = |number, asked| {
              gpu.run(|list| {
@@ -3782,11 +3667,39 @@ index 7472c029d7e1d70c49c665055245482822de004b..867d42ffe2af6eed1611a2a7628ba1ed
                  work.begins(&open, asked);
                  // SAFETY: buffers of this size; nobody else uses them.
                  unsafe { open.list.CopyBufferRegion(&to, 0, &from, 0, bytes) };
+diff --git a/native/crates/suspect-pc/src/start.rs b/native/crates/suspect-pc/src/start.rs
+index c83f17b456e3809fe19fec33f5f865158907d09b..fff7ac6b88485a44b87d939207d3cfff58b283ad 100644
+--- a/native/crates/suspect-pc/src/start.rs
++++ b/native/crates/suspect-pc/src/start.rs
+@@ -204,9 +204,9 @@ fn set_up() -> Result<Option<usize>, String> {
+     let host = suspect_input::Host { image: image.clone(), game: at.game.clone(), frame: render::frames::now, world_drawn: render::frames::world_drawn, held_out: panels::open, first_look: scene::menu::first_look, ask: panels::asked, tell: panels::brief, controls_ready: trainer::controls_ready, hold: trainer::hold_controls };
+     // SAFETY: the program of this build, by the hash of the file it was made from; nothing of it has run, and this is its first thread.
+     unsafe {
+-        engine::threads::recording_threads(base);
+         render::wine::tells_vkd3d();
+         render::card()?;
++        engine::threads::recording_threads(base, render::card_is_amds());
+         scale::install(base)?;
+         let hooks = suspect_game::hooks::hooks(title::BUILD).ok_or("the engine: there is no table for this build")?;
+         render::upscaler::install(base, hooks, settings::upscaler_kept())?;
+diff --git a/native/docs/F1_MENU.md b/native/docs/F1_MENU.md
+index 7468535ca0c06aa6ad2466dbe5707e7fa6a8be71..bc282bc495ad456e99a01d04dd13c7a094314787 100644
+--- a/native/docs/F1_MENU.md
++++ b/native/docs/F1_MENU.md
+@@ -630,7 +630,7 @@ and for the RTX 20 and 30 `mods.rs`, which loads the other maker's file only whe
+ | Thin lists | menu `thin` | always so, nothing to change: there is only the list the engine records |
+ | Join parts | menu `join_parts` | nothing to change: lists are not cut into parts |
+ | ASYNC SUBMIT (FRAME GEN WITHOUT THIN) | menu `async_submit` | always so, nothing to change: the engine's own thread hands the lists over |
+-| Recording threads | menu `recording_threads` | works from the next start: handed over as `SUSPECT_NATIVE_SUBRENDER_WORKERS` (`panels/f1/base/begin.rs`); Auto is half of the processor's threads, 6 to 8 |
++| Recording threads | menu `recording_threads` | works from the next start: handed over as `SUSPECT_NATIVE_SUBRENDER_WORKERS` (`panels/f1/base/begin.rs`); Auto is the game's own 5, and with AMD's cards half of the processor's threads, 6 to 8 |
+ | Narrow bake waits | menu `bake_flush_narrow` | always so, nothing to change: such work waits for its own textures only |
+ 
+ ### Fixes of the game's code
 diff --git a/native/docs/PC_RENDER.md b/native/docs/PC_RENDER.md
-index 9c6ca8284b94869a70326454050de92cf0dd2f5d..d22afa7f7786f247597b326fea0b276094b960a0 100644
+index e49a611266e109b22a0d57f6f7f8750a5099ecd0..6a7b771b630a056fb44a6fa0d2b57c197397c60e 100644
 --- a/native/docs/PC_RENDER.md
 +++ b/native/docs/PC_RENDER.md
-@@ -147,6 +147,8 @@ six frames after the last one went (frames that count, see below). It is card me
+@@ -210,6 +210,8 @@ six frames after the last one went (frames that count, see below). It is card me
    own` in the log is what never got there.) And so does what is named by an address of
    which nobody said what lies there, or until when: rows for one copy, results of queries and clocks. The piece of 16 MiB around it is opened as a
    whole, but only the granules asked for are shown, and it is kept who needs them and which bytes were named.
@@ -3795,10 +3708,21 @@ index 9c6ca8284b94869a70326454050de92cf0dd2f5d..d22afa7f7786f247597b326fea0b2760
  * **Streamed memory is not.** Windows opens memory for the card by its address, and then reads the first byte of every page and writes it back (`pieces.rs`):
    what another thread wrote there in between is lost, and the page never goes back to Windows. So only pieces that were opened when they were new are
    shown. In streamed memory lie the dents of cars: the engine makes a mesh's vertices anew, in memory both processors use, when something hits it. They get
-@@ -806,7 +808,10 @@ reckoning then (`render/lead.rs`), and the driver's low latency mode is off for
- pictures back at 3x when it was asked for boost alone). A tick begins sooner than the card is through with the frame
+@@ -687,8 +689,8 @@ sides such a change costs the card 2.6 us, with the use named 0.5 us, whatever e
+ On an RX 6600, a target of 2560x1440 that is drawn into and goes home costs 47 us that way, and depth 51 us; by way of `DIRECT_QUEUE_COMMON`, which allows
+ the same on the graphics queue alone, 1 to 4 us each. So with AMD's cards, where all the title does runs on the graphics queue, that is home for targets and depth (`Tex::near`). (On an NVIDIA card
+ `barriers_cost.rs` shows no difference, so there it is not done by itself.)
+-It does with the added recording threads, which switch async compute off (`engine::threads::one_queue`); with the title's own five threads
+-(`SUSPECT_NATIVE_SUBRENDER_WORKERS=5`) home is `COMMON` for all. What only shaders write, the twins of depth and the files' textures rest in `COMMON` always. Lists
++It does with the added recording threads, which switch async compute off (`engine::threads::one_queue`) and which only AMD's cards have by themselves; with the
++title's own five threads (any other card, or `SUSPECT_NATIVE_SUBRENDER_WORKERS=5`) home is `COMMON` for all. What only shaders write, the twins of depth and the files' textures rest in `COMMON` always. Lists
+ of ours that say their own barriers (`Recorder::aside`: the upscalers, Ray Reconstruction, the filters of fog and water) get their textures in
+ `COMMON`, the one layout the older barriers of AMD's and NVIDIA's libraries can begin with, and give them back in it. Neural rendering and Frame Warp
+ are given the title's finished picture in the window's list, which has no tracker: `layouts::lay_open` does it there. Streamline and XeSS are given copies of
+@@ -1083,7 +1085,10 @@ pictures back at 3x when it was asked for boost alone). A tick begins sooner tha
  before, by a lead that follows how early the lists were and how much that varies; a frame takes no longer than 1.75 times what lies between two frames; and
- ticks are kept as far apart as the card works on a frame. At 2560x1440 (RTX 5070, DLAA, 2x) over the city: 74.0 to 45.7 ms from the tick until the card is
+ ticks are kept as far apart as the card works on a frame. A frame the card is through with before it is handed over counts as well: left out, the next
+ tick waited for one frame too many, and the card stood, again and again. At 2560x1440 (RTX 5070, DLAA, 2x) over the city: 74.0 to 45.7 ms from the tick until the card is
 -through, for 38.2 to 36.5 frames of the engine's a second. While Streamline makes the pictures its own sleep is asked. On a card that is not NVIDIA's
 +through, for 38.2 to 36.5 frames of the engine's a second. Without generated pictures the
 +reckoning is ours too: the driver lets a tick begin so late that this engine's lists, which come over some ten milliseconds, leave the card without work.
@@ -3807,10 +3731,10 @@ index 9c6ca8284b94869a70326454050de92cf0dd2f5d..d22afa7f7786f247597b326fea0b2760
  there is no wait, as before.
  
  What the player wants of the finished picture stands in `laid.rs`, and the same draw does it. `exposure` multiplies the light of the engine's picture, on a
-@@ -998,6 +1003,13 @@ may make the same one at once; the first in stays), and each of the engine's sha
- | `SUSPECT_NATIVE_PC_RENDER_WAIT=0` | a draw whose pipeline is not made yet is left out instead of waiting up to 5 s |
- | `SUSPECT_NATIVE_PC_RENDER_RAYS=0` | no structures for rays are built: all are empty |
- | `SUSPECT_NATIVE_PC_RENDER_TIMES=1`, `=2` | the card's clock |
+@@ -1331,6 +1336,13 @@ was lost, so the log can still name them then.
+ | `SUSPECT_NATIVE_PC_RENDER_HAIR=game` | strands of hair two drawn pixels wide at least and blurred, as the title has them, with DLSS too. Without it: one pixel where DLSS makes the picture, and no blur close by (`render/hair.rs`) |
+ | `SUSPECT_NATIVE_PC_RENDER_NEAR=0`, `=1` | targets and depth rest in `COMMON` also with AMD's cards, or in the graphics queue's own layout with any card ("Where targets and depth rest"), to compare |
+ | `SUSPECT_NATIVE_PC_RENDER_TIMES=1`, `=2`, `=0` | the card's clock for all frames, or for none (else a few of every 3,600) |
 +| `SUSPECT_NATIVE_PC_RENDER_OWN_WAIT=0` | with Reflex on and nothing generated: the driver holds the ticks, not our own reckoning (`lead.rs`) |
 +| `SUSPECT_NATIVE_PC_RENDER_HANDED=0` | mesh programs hand on all they have, not only what the pixel program behind them reads |
 +| `SUSPECT_NATIVE_PC_RENDER_BUILDS_BESIDE=0` | structures for rays are built on the graphics queue, not beside it |
@@ -3819,13 +3743,10 @@ index 9c6ca8284b94869a70326454050de92cf0dd2f5d..d22afa7f7786f247597b326fea0b2760
 +| `SUSPECT_NATIVE_PC_RENDER_TIMES_FILE=<file>` | with the clock on: every list's times go to a file too, for a look at single frames (`clock.rs`, `Written`) |
 +| `SUSPECT_NATIVE_PC_RENDER_PACK_BESIDE=<file>` | with `SUSPECT_NATIVE_PC_RENDER_SIDES=pack:<frames>`: the compute programs of this pack take turns with those of the usual one |
  | `SUSPECT_NATIVE_PC_RENDER_TIMES_NAMED=<n>` | how many kinds of work it names (36, and 14 kinds of draws) |
+ | `SUSPECT_NATIVE_BUILDS_AT_ONCE=<n>` | a test, for RX 6000 cards and the Steam Deck alone: so many structures for rays are built beside each other at the most (4), `0` as many as there are, with our own programs beside them too (two different tests). Try 32 first. The card may be lost with more than 4 |
  | `SUSPECT_NATIVE_PC_RENDER_TOP_BUILD=1` | a trial: structures of instances are built as the engine asks (fast to build), not to be traced fast |
- | `SUSPECT_NATIVE_PC_RENDER_CACHED_CHECK=1` | looks for what the engine wrote into memory it shares with the card and never said it is done with (slow) |
--- 
-2.56.1.windows.1
 
-
-From 68eb5cccd1da348531e7bdb96745adfe68e336be Mon Sep 17 00:00:00 2001
+From d370b27f94f88b33b5b828f1a433dd36f83c621c Mon Sep 17 00:00:00 2001
 From: Exxxy <69139650+Exxxy@users.noreply.github.com>
 Date: Tue, 29 Dec 2026 12:43:50 +0200
 Subject: [PATCH 3/6] Shaders: folded mesh programs do what is the same for the
@@ -3836,8 +3757,6 @@ out the same for the whole group. That now stands once in front of the rounds.
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 ---
- crates/suspect-shader/kept/converter.txt      |   2 +-
- crates/suspect-shader/kept/programs.txt       |   2 +-
  .../src/emit/bitcode/opt/lean.rs              |   1 +
  .../src/emit/bitcode/opt/lean/front.rs        | 779 ++++++++++++++++++
  .../src/emit/bitcode/opt/lean/tests.rs        |  97 ++-
@@ -3846,32 +3765,11 @@ Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
  crates/suspect-shader/src/emit/mod.rs         |  36 +-
  crates/suspect-shader/src/emit/shader.rs      |   8 +
  crates/suspect-shader/src/lib.rs              |   1 +
- 10 files changed, 1039 insertions(+), 15 deletions(-)
+ 8 files changed, 1037 insertions(+), 13 deletions(-)
  create mode 100644 crates/suspect-shader/src/emit/bitcode/opt/lean/front.rs
 
-diff --git a/crates/suspect-shader/kept/converter.txt b/crates/suspect-shader/kept/converter.txt
-index acb2bad3bfaddf6b7054bdf7762e2bb6a9630c81..b0a7771591a820928d2a0c7a07814e523b858764 100644
---- a/crates/suspect-shader/kept/converter.txt
-+++ b/crates/suspect-shader/kept/converter.txt
-@@ -1,2 +1,2 @@
- # The converter's number and the digest of its source kept translations were settled for (src/revision.rs).
--1 f3b3f8d69d9470a8c08d7b81057f5571de0cf5d8b21aa50e8cab78c4adcf28ff
-+1 20628bcfe1a7f5d286089eb1d94bf39c9e3978614dffb91230e703c4918aaa8c
-diff --git a/crates/suspect-shader/kept/programs.txt b/crates/suspect-shader/kept/programs.txt
-index 04ef9a90f7a17dc1288e7b497520997d98ddb99b..46edd755f4d6ba9fba2bb5221ba598df133e4472 100644
---- a/crates/suspect-shader/kept/programs.txt
-+++ b/crates/suspect-shader/kept/programs.txt
-@@ -103,7 +103,7 @@
- 813783478ebb80e6 1
- 8244cd5a02ae4583 1
- 85c71ce9dd8f45ad 1
--888af37a584acf98 2
-+888af37a584acf98 1
- 8921ce26b5ec9a83 1
- 89c6e49871980efd 1
- 8aa447f69530f07d 1
 diff --git a/crates/suspect-shader/src/emit/bitcode/opt/lean.rs b/crates/suspect-shader/src/emit/bitcode/opt/lean.rs
-index 0e631ff7849cd12b026af8afa59b081056dc47cc..fd02e2fb0ab595c0d108bf14f3f53aa769d2beb9 100644
+index 144253d586c841bb1f3526506e78c1f5bb804afb..2e2e22f430bddde68b0ec1bae7cac559436ff9db 100644
 --- a/crates/suspect-shader/src/emit/bitcode/opt/lean.rs
 +++ b/crates/suspect-shader/src/emit/bitcode/opt/lean.rs
 @@ -66,6 +66,7 @@ use crate::emit::shader::{
@@ -4668,7 +4566,7 @@ index 0000000000000000000000000000000000000000..00c3c2cf55cc0e7e7f45598138b32080
 +    }
 +}
 diff --git a/crates/suspect-shader/src/emit/bitcode/opt/lean/tests.rs b/crates/suspect-shader/src/emit/bitcode/opt/lean/tests.rs
-index 6db048a286dfcd268e7ac995a7c46ea5a0bbd6cf..4770227fdc056cc27bf27688010f391f1b30263d 100644
+index 5b28dfdd121e9f26a2b734bfea74c3e303aa5fff..b92a356829bdb4c497842ed8ec1b5e8a33d4f120 100644
 --- a/crates/suspect-shader/src/emit/bitcode/opt/lean/tests.rs
 +++ b/crates/suspect-shader/src/emit/bitcode/opt/lean/tests.rs
 @@ -2,7 +2,7 @@
@@ -4680,7 +4578,7 @@ index 6db048a286dfcd268e7ac995a7c46ea5a0bbd6cf..4770227fdc056cc27bf27688010f391f
  use crate::emit::shader::{Mesh, Shader};
  
  /// The stage over programs of integers, joins and stores, alone and behind the usual passes, as the interpreter runs them.
-@@ -363,3 +363,98 @@ fn normalized_codes_by_a_reciprocal_are_one_ulp_off_at_most() {
+@@ -387,3 +387,98 @@ fn a_subnormal_constant_does_not_keep_a_sum_from_zero() {
          }
      }
  }
@@ -4780,7 +4678,7 @@ index 6db048a286dfcd268e7ac995a7c46ea5a0bbd6cf..4770227fdc056cc27bf27688010f391f
 +    assert!(!made(If::Group, true), "a corner's own place");
 +}
 diff --git a/crates/suspect-shader/src/emit/bitcode/opt/more/tests.rs b/crates/suspect-shader/src/emit/bitcode/opt/more/tests.rs
-index 28ceb41f4d5a10fca6839b450121952b34647afe..8e281ecb9a7e4a7bff42adad1e9ec826116a26eb 100644
+index 0695e75e52199912479f77da23c8347a88639b86..aba1a93a165485b50d7247fa6f1977456aa3c037 100644
 --- a/crates/suspect-shader/src/emit/bitcode/opt/more/tests.rs
 +++ b/crates/suspect-shader/src/emit/bitcode/opt/more/tests.rs
 @@ -73,7 +73,7 @@ fn calls_reached(m: &Module, name: &str) -> usize {
@@ -4990,10 +4888,10 @@ index 37b2b964ca228a0b04cf61ca11b4178afd672d51..78fa254caedcb96004dee5ee3902ee76
      (0xfd83_93c7_f4e0_e3da, Rule::WaveWide), // 0.054 -> 0.039 ms
      (0xbad0_1f53_f532_48e5, Rule::WaveWide), // 0.112 -> 0.097 ms
 diff --git a/crates/suspect-shader/src/emit/mod.rs b/crates/suspect-shader/src/emit/mod.rs
-index 4a0740cd728afbbbdac20fc30761ce721b639ab9..ad68001f795fba389b6e33304bb085010b3a69e7 100644
+index 1df970b674bc1a578c9c4433664f86d5ec6e07f6..99efeefcada3f350082fca41b8dfb8a03483a47c 100644
 --- a/crates/suspect-shader/src/emit/mod.rs
 +++ b/crates/suspect-shader/src/emit/mod.rs
-@@ -1201,7 +1201,7 @@ fn emit_forms(
+@@ -1261,7 +1261,7 @@ fn emit_forms(
          return Ok(shader);
      }
      if host_uses_wave32()
@@ -5002,7 +4900,7 @@ index 4a0740cd728afbbbdac20fc30761ce721b639ab9..ad68001f795fba389b6e33304bb08501
      {
          let tried = match form {
              "lanes" => lane_pairs(c, native, p),
-@@ -1644,7 +1644,8 @@ fn corner_index_mask() -> u32 {
+@@ -1704,7 +1704,8 @@ fn corner_index_mask() -> u32 {
  
  /// The form to try for the program of this hash before all its others: those in the file `SUSPECT_PACK_FORMS_OF` names (a hash in hexadecimal
  /// and `lanes`, `wide`, `made` or `console`, one a line), until they are measured.
@@ -5012,7 +4910,7 @@ index 4a0740cd728afbbbdac20fc30761ce721b639ab9..ad68001f795fba389b6e33304bb08501
  fn form_asked(hash: u64) -> Option<&'static str> {
      static THESE: std::sync::OnceLock<std::collections::HashMap<u64, &'static str>> = std::sync::OnceLock::new();
      let these = THESE.get_or_init(|| {
-@@ -1653,13 +1654,35 @@ fn form_asked(hash: u64) -> Option<&'static str> {
+@@ -1713,13 +1714,35 @@ fn form_asked(hash: u64) -> Option<&'static str> {
              let mut words = l.split_whitespace();
              let hash = u64::from_str_radix(words.next()?, 16).ok()?;
              let form = words.next().unwrap_or("lanes");
@@ -5049,7 +4947,7 @@ index 4a0740cd728afbbbdac20fc30761ce721b639ab9..ad68001f795fba389b6e33304bb08501
  /// Whether [`form_asked`] names one for the program of this hash.
  pub fn is_form_asked(hash: u64) -> bool {
      form_asked(hash).is_some()
-@@ -1667,9 +1690,14 @@ pub fn is_form_asked(hash: u64) -> bool {
+@@ -1727,9 +1750,14 @@ pub fn is_form_asked(hash: u64) -> bool {
  
  /// Says which form a program got (`SUSPECT_PACK_SAY_FORMS=1`).
  fn say_form(c: &Container, form: &str) {
@@ -5066,10 +4964,10 @@ index 4a0740cd728afbbbdac20fc30761ce721b639ab9..ad68001f795fba389b6e33304bb08501
  }
  
 diff --git a/crates/suspect-shader/src/emit/shader.rs b/crates/suspect-shader/src/emit/shader.rs
-index 683c5a1c1165fef94c6eeb2424a7c85ee8b17680..58081677a561032ace09197237f7ee3e6d5749cf 100644
+index 9ae2cf7b0fb3d95067457a4b698c1eb6b3518c63..e2761adda5529af5a183d7454240648bd0b07595 100644
 --- a/crates/suspect-shader/src/emit/shader.rs
 +++ b/crates/suspect-shader/src/emit/shader.rs
-@@ -988,6 +988,14 @@ impl Shader {
+@@ -995,6 +995,14 @@ impl Shader {
          let alone = mesh.topology == 2 && self.lds_dwords == 0 && self.lds.is_none() && self.wave_size.is_none_or(|w| w == 32);
          if super::lower::host_uses_wave32() && alone && self.m.lean_fold_mesh(threads / 32, self.t.i32) {
              self.threads = Some([32, 1, 1]);
@@ -5085,7 +4983,7 @@ index 683c5a1c1165fef94c6eeb2424a7c85ee8b17680..58081677a561032ace09197237f7ee3e
      }
  
 diff --git a/crates/suspect-shader/src/lib.rs b/crates/suspect-shader/src/lib.rs
-index 8b6f987f11002f0f48a5a0fa6c328bd5c0d8ee27..892f55b81c9ec328afe685803180f3e931b108fe 100644
+index 3097d402ce74b738ba23e59e2ba45ef45911b6fe..97014852f48a98ef8875f6db399b3024b72e897b 100644
 --- a/crates/suspect-shader/src/lib.rs
 +++ b/crates/suspect-shader/src/lib.rs
 @@ -81,6 +81,7 @@ pub fn sources() -> &'static [&'static str] {
@@ -5096,11 +4994,8 @@ index 8b6f987f11002f0f48a5a0fa6c328bd5c0d8ee27..892f55b81c9ec328afe685803180f3e9
          include_str!("emit/bitcode/opt/lean/guarded.rs"),
          include_str!("emit/bitcode/opt/lean/mesh.rs"),
          include_str!("emit/bitcode/opt/more.rs"),
--- 
-2.56.1.windows.1
 
-
-From de2f865da3602f2b485e9e69d7bae333c8837083 Mon Sep 17 00:00:00 2001
+From d0aeef569dd8e5c47c9bd94a0e2fccff7c72dfe3 Mon Sep 17 00:00:00 2001
 From: Exxxy <69139650+Exxxy@users.noreply.github.com>
 Date: Tue, 29 Dec 2026 12:43:50 +0200
 Subject: [PATCH 4/6] DLSS: models J and K are told how bright the picture is
@@ -5117,10 +5012,10 @@ Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
  2 files changed, 71 insertions(+), 10 deletions(-)
 
 diff --git a/native/crates/suspect-pc/src/render/dlss.rs b/native/crates/suspect-pc/src/render/dlss.rs
-index 29fc4db295e974766dab8f769098092f860c0ad1..bfec6b32e225399964aa44dfe274f86325ac30ab 100644
+index a40c8cc88c0c79b6095e355d8ae7a4a25ef25150..d709fdcd32432cee5a8cb4af4b81b590b13c4270 100644
 --- a/native/crates/suspect-pc/src/render/dlss.rs
 +++ b/native/crates/suspect-pc/src/render/dlss.rs
-@@ -443,6 +443,7 @@ fn quality(part: f32) -> i32 {
+@@ -485,6 +485,7 @@ fn quality(part: f32) -> i32 {
      }
  }
  
@@ -5128,7 +5023,7 @@ index 29fc4db295e974766dab8f769098092f860c0ad1..bfec6b32e225399964aa44dfe274f863
  const PRESET_K: u32 = 11;
  const PRESET_M: u32 = 13;
  /// No model is chosen.
-@@ -464,6 +465,33 @@ pub(crate) fn ask_model(model: Option<u32>) {
+@@ -506,6 +507,33 @@ pub(crate) fn ask_model(model: Option<u32>) {
      MODEL.store(model.unwrap_or(OURS), Relaxed);
  }
  
@@ -5162,7 +5057,7 @@ index 29fc4db295e974766dab8f769098092f860c0ad1..bfec6b32e225399964aa44dfe274f863
  fn marks(flags: u32, auto_exposure: bool, rays: bool) -> i32 {
      let marks = [
          (flags & HDR != 0, 1),
-@@ -528,7 +556,8 @@ fn feature(ngx: &Ngx, flags: u32, list: *mut c_void, render: [u32; 2], output: [
+@@ -570,7 +598,8 @@ fn feature(ngx: &Ngx, flags: u32, list: *mut c_void, render: [u32; 2], output: [
          return Err(format!("{render:?} to {output:?} is refused ({said:#x})"));
      }
      let named = if !rays && model == OURS { format!("{} (not chosen)", letter(ours(part, arch()))) } else { letter(model) };
@@ -5172,9 +5067,9 @@ index 29fc4db295e974766dab8f769098092f860c0ad1..bfec6b32e225399964aa44dfe274f863
      Ok(Feature { handle: handle as usize, params: params as usize, render, output, auto_exposure, model })
  }
  
-@@ -595,12 +624,20 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
-     // (Nought where the engine has no such mask. Ray Reconstruction takes the first, for raw reflections.)
-     let masks = if asked.fsr.is_some() || (rr::on() && rr::raw()) { [0xD8, 0x108].map(|offset| renderer.textures.get(at(offset))) } else { [None, None] };
+@@ -642,12 +671,20 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
+         tracing::info!("FSR: of the engine's masks the reactive one is {reactive}, that of what is transparent {transparency}; its exposure is {}", there(exposure.is_some()));
+     }
      let auto_exposure = asked.flags & AUTO_EXPOSURE != 0 || exposure.is_none();
 -    let fits = |f: &Feature, model: u32| f.model == model && f.output == output && render[0] <= f.render[0] && render[1] <= f.render[1] && (f.auto_exposure || !auto_exposure);
 -    if !asked.feature.as_ref().is_some_and(|f| fits(f, MODEL.load(Relaxed))) {
@@ -5196,7 +5091,7 @@ index 29fc4db295e974766dab8f769098092f860c0ad1..bfec6b32e225399964aa44dfe274f863
          leave(asked.rays.take());
          asked.last = asked.last.filter(|rays| !*rays);
      }
-@@ -662,13 +699,13 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
+@@ -719,13 +756,13 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
          }
          let most = [asked.most[0].max(render[0]), asked.most[1].max(render[1])];
          // What both of its kinds are told; the answer of the library.
@@ -5212,7 +5107,7 @@ index 29fc4db295e974766dab8f769098092f860c0ad1..bfec6b32e225399964aa44dfe274f863
              let or_one = |v: f32| if v == 0.0 { 1.0 } else { v };
              for (name, value) in [
                  (c"Jitter.Offset.X", jitter[0]),
-@@ -677,7 +714,7 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
+@@ -734,7 +771,7 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
                  (c"MV.Scale.Y", or_one(number(0x174))),
                  (c"Sharpness", 0.0),
                  (c"DLSS.Pre.Exposure", or_one(number(0x194))),
@@ -5221,7 +5116,7 @@ index 29fc4db295e974766dab8f769098092f860c0ad1..bfec6b32e225399964aa44dfe274f863
                  (c"FrameTimeDeltaInMsec", number(0x190)),
              ] {
                  map.f32(name, value);
-@@ -717,7 +754,7 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
+@@ -775,7 +812,7 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
                      map.pointer(c"ViewToClipMatrix", projection.as_ptr().cast());
                      let clean = if hdr && rr::raw() { rr::light(&renderer.device, list, &color, masks[0].as_deref(), render) } else { None };
                      map.resource(c"DLSS.Input.Bias.Current.Color.Mask", clean.as_ref().map_or(std::ptr::null_mut(), |c| c[1].as_raw()));
@@ -5230,7 +5125,7 @@ index 29fc4db295e974766dab8f769098092f860c0ad1..bfec6b32e225399964aa44dfe274f863
                  })();
                  match made {
                      Ok(()) => {
-@@ -752,7 +789,7 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
+@@ -810,7 +847,7 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
                  }
              }
              if asked.feature.is_none() {
@@ -5239,16 +5134,16 @@ index 29fc4db295e974766dab8f769098092f860c0ad1..bfec6b32e225399964aa44dfe274f863
                      Ok(f) => asked.feature = Some(f),
                      Err(why) => {
                          asked.refused = Some((render, output, MODEL.load(Relaxed)));
-@@ -760,7 +797,7 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
-                     }
-                 }
-             }
--            let done = make(asked.feature.as_ref().ok_or("it is not made")?, asked.last != Some(false), &color.resource);
-+            let done = make(asked.feature.as_ref().ok_or("it is not made")?, asked.last != Some(false), &color.resource, fixed);
+@@ -835,7 +872,7 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
+                 };
+                 super::calm::record(&renderer.device, list, &picture)
+             };
+-            let done = make(asked.feature.as_ref().ok_or("it is not made")?, asked.last != Some(false), calm.as_ref().unwrap_or(&color.resource));
++            let done = make(asked.feature.as_ref().ok_or("it is not made")?, asked.last != Some(false), calm.as_ref().unwrap_or(&color.resource), fixed);
              asked.last = done.is_ok().then_some(false);
              done
          })();
-@@ -832,6 +869,29 @@ mod tests {
+@@ -938,6 +975,29 @@ mod tests {
          assert_eq!(all[0][0], 0.0);
      }
  
@@ -5279,22 +5174,19 @@ index 29fc4db295e974766dab8f769098092f860c0ad1..bfec6b32e225399964aa44dfe274f863
      fn ray_reconstruction_is_not_told_to_find_the_exposure() {
          let flags = HDR | DEPTH_INVERTED;
 diff --git a/native/docs/PC_RENDER.md b/native/docs/PC_RENDER.md
-index d22afa7f7786f247597b326fea0b276094b960a0..0a94a20f4c1b98a556636be9c0416f731edf5868 100644
+index 6a7b771b630a056fb44a6fa0d2b57c197397c60e..0ee5abb9149ce3e300fb8581b9b6828545986f24 100644
 --- a/native/docs/PC_RENDER.md
 +++ b/native/docs/PC_RENDER.md
-@@ -1003,6 +1003,7 @@ may make the same one at once; the first in stays), and each of the engine's sha
- | `SUSPECT_NATIVE_PC_RENDER_WAIT=0` | a draw whose pipeline is not made yet is left out instead of waiting up to 5 s |
- | `SUSPECT_NATIVE_PC_RENDER_RAYS=0` | no structures for rays are built: all are empty |
- | `SUSPECT_NATIVE_PC_RENDER_TIMES=1`, `=2` | the card's clock |
+@@ -1336,6 +1336,7 @@ was lost, so the log can still name them then.
+ | `SUSPECT_NATIVE_PC_RENDER_HAIR=game` | strands of hair two drawn pixels wide at least and blurred, as the title has them, with DLSS too. Without it: one pixel where DLSS makes the picture, and no blur close by (`render/hair.rs`) |
+ | `SUSPECT_NATIVE_PC_RENDER_NEAR=0`, `=1` | targets and depth rest in `COMMON` also with AMD's cards, or in the graphics queue's own layout with any card ("Where targets and depth rest"), to compare |
+ | `SUSPECT_NATIVE_PC_RENDER_TIMES=1`, `=2`, `=0` | the card's clock for all frames, or for none (else a few of every 3,600) |
 +| `SUSPECT_NATIVE_PC_RENDER_DLSS_EXPOSURE=auto` or a factor | how bright DLSS takes the picture (not Ray Reconstruction): found by the library, or this. If not set, models J and K are told 1, the others find it |
  | `SUSPECT_NATIVE_PC_RENDER_OWN_WAIT=0` | with Reflex on and nothing generated: the driver holds the ticks, not our own reckoning (`lead.rs`) |
  | `SUSPECT_NATIVE_PC_RENDER_HANDED=0` | mesh programs hand on all they have, not only what the pixel program behind them reads |
  | `SUSPECT_NATIVE_PC_RENDER_BUILDS_BESIDE=0` | structures for rays are built on the graphics queue, not beside it |
--- 
-2.56.1.windows.1
 
-
-From 9df8817e51641a7cb9c67da6f476c4e316159b0a Mon Sep 17 00:00:00 2001
+From b994d99313e84d5f8c44693d6203b58911be7cb6 Mon Sep 17 00:00:00 2001
 From: Exxxy <69139650+Exxxy@users.noreply.github.com>
 Date: Tue, 29 Dec 2026 17:59:47 +0200
 Subject: [PATCH 5/6] Rays: a file's structure gets its memory whatever address
@@ -5316,7 +5208,7 @@ Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
  4 files changed, 37 insertions(+), 3 deletions(-)
 
 diff --git a/native/crates/suspect-pc/src/render/hooks_rays.rs b/native/crates/suspect-pc/src/render/hooks_rays.rs
-index 7a7cd8c50bfec36b4dd94852e3876f9f7fdc62ad..1c21bfd217aa7d0b56b3ca5f6a1e60b66e1c6a7c 100644
+index 63f5771e0a98c3e191a11901d4250e3183909631..2aa619a52719c66e10d23133574f94a5d145b1b1 100644
 --- a/native/crates/suspect-pc/src/render/hooks_rays.rs
 +++ b/native/crates/suspect-pc/src/render/hooks_rays.rs
 @@ -150,14 +150,14 @@ impl State {
@@ -5337,10 +5229,10 @@ index 7a7cd8c50bfec36b4dd94852e3876f9f7fdc62ad..1c21bfd217aa7d0b56b3ca5f6a1e60b6
              if at.is_none() {
                  put(entry + 0x18, 0u64);
 diff --git a/native/crates/suspect-pc/src/render/rays.rs b/native/crates/suspect-pc/src/render/rays.rs
-index 1d2bd292ee3f1357a58e196862c6ade051f181bc..e444f68d74af11bec285a19b68295974faf792ef 100644
+index e51d32da40884e75cfad89d74ae9e4f6dfc3d040..9034bfb72655843070ac06f2b58583578d825f7e 100644
 --- a/native/crates/suspect-pc/src/render/rays.rs
 +++ b/native/crates/suspect-pc/src/render/rays.rs
-@@ -265,6 +265,8 @@ struct Taken {
+@@ -267,6 +267,8 @@ struct Taken {
      len: u64,
      /// It lies in the stretch the engine deals out by itself.
      dealt: bool,
@@ -5349,7 +5241,7 @@ index 1d2bd292ee3f1357a58e196862c6ade051f181bc..e444f68d74af11bec285a19b68295974
      built: Option<Built>,
      /// What is kept beside it, in the pool: where, and how much.
      beside: Option<(u64, u64)>,
-@@ -578,6 +580,22 @@ impl Rays {
+@@ -603,6 +605,22 @@ impl Rays {
          }
      }
  
@@ -5373,10 +5265,10 @@ index 1d2bd292ee3f1357a58e196862c6ade051f181bc..e444f68d74af11bec285a19b68295974
      pub(crate) fn take_stretch(&self, bytes: u64) -> Option<u64> {
          let at = self.structures.take_bare(bytes)?;
 diff --git a/native/crates/suspect-pc/src/render/rays_tests.rs b/native/crates/suspect-pc/src/render/rays_tests.rs
-index 519acecea8bcee26442bbfce729d99592eb66bf6..fdbe6ef56072d93113fe60d7ec7efa6b73290750 100644
+index 136383852d00ef1d81bfe648f267a6ed4f20ff4d..bdfbd2e85b78c2ade0da89ca3662010dc469ecd6 100644
 --- a/native/crates/suspect-pc/src/render/rays_tests.rs
 +++ b/native/crates/suspect-pc/src/render/rays_tests.rs
-@@ -46,6 +46,21 @@ fn memory_goes_to_who_gives_it_back() {
+@@ -67,6 +67,21 @@ fn memory_goes_to_who_gives_it_back() {
      assert!(said.is_empty(), "{}", said.join(" | "));
  }
  
@@ -5399,11 +5291,11 @@ index 519acecea8bcee26442bbfce729d99592eb66bf6..fdbe6ef56072d93113fe60d7ec7efa6b
  pub(super) fn triangles(formats: [u32; 2], counts: [u32; 2], numbers_at: u64, corners_at: u64, stride: u64) -> Geometry {
      let both = |a: [u32; 2]| u64::from(a[0]) | u64::from(a[1]) << 32;
 diff --git a/native/docs/PC_RENDER.md b/native/docs/PC_RENDER.md
-index 0a94a20f4c1b98a556636be9c0416f731edf5868..5860de0215f41b8133af2ed6cb072295ad8a8e92 100644
+index 0ee5abb9149ce3e300fb8581b9b6828545986f24..9cc124a6681d775518e45cdcdabd1e95be15c13c 100644
 --- a/native/docs/PC_RENDER.md
 +++ b/native/docs/PC_RENDER.md
-@@ -653,7 +653,8 @@ functions of both kinds of contexts), `shaders/rays.hlsl`.
-   driver.
+@@ -889,7 +889,8 @@ functions of both kinds of contexts), `shaders/rays.hlsl`.
+   where the file lies until there is one of ours, and a file at a structure's number would pass for ours and never be built.
  * **The engine's arena.** Structures that change each frame lie in one stretch the engine deals out itself; it gets a stretch of the same buffer.
  * **Structures of the game's files** are in the console's format. What we build comes from the geometry the file's record names, at the time the
 -  engine asks for the copy.
@@ -5412,44 +5304,299 @@ index 0a94a20f4c1b98a556636be9c0416f731edf5868..5860de0215f41b8133af2ed6cb072295
  * **Packed geometry.** Triangles packed by the console's tool and positions of 8 bytes are unpacked on the card before the build
    (`triangles`, `corners` of `rays.hlsl`).
  * **Corners.** One program (reflections) also looks up where the corners of the triangle lie that a ray hit. Each structure of triangles has them
--- 
-2.56.1.windows.1
 
-
-From 6875664b78c6a9219a90de460bb727a1f1b9e1b2 Mon Sep 17 00:00:00 2001
+From 610b931ddd1c0200550c822cbab6dab3de4ff1fe Mon Sep 17 00:00:00 2001
 From: Exxxy <69139650+Exxxy@users.noreply.github.com>
 Date: Tue, 29 Dec 2026 17:59:47 +0200
 Subject: [PATCH 6/6] Tests: brought up to what the code does now
 
-Eleven tests failed on the source as released, on a PC with a card and the Windows SDK. One was about the code: the header of a mesh program
+Some tests failed on the source as released, on a PC with a card and the Windows SDK. One reason was in the code: the header of a mesh program
 counted shared memory that no instruction names, which the validator does not take. No program of the game is one of those: the validator took
 every one of them before.
 
-The others expected what was so when they were written: the pool of the materials' constants at its size of then, the project's names of before
-in the translated programs and in the decoder's source, no key f1 in scenes, one version of dxc, texts that lie in the program once, and a PC
-whose Filter Keys have some flag set.
+The others expected what was so when they were written: the project's names of before in the translated programs, one version of dxc, and a PC
+whose Filter Keys have some flag set. And one of the pack's takes a card that an earlier test has chosen: it chooses its own now.
+
+The 81 programs that come out changed by the patch as a whole are named in kept/programs.txt.
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 ---
+ crates/suspect-pack/src/lib.rs                |  1 +
  crates/suspect-shader/kept/converter.txt      |  2 +-
- .../suspect-shader/src/emit/fastfp_tests.rs   | 46 ++++++++++---------
+ crates/suspect-shader/kept/programs.txt       | 92 ++++++++++++++++---
+ .../suspect-shader/src/emit/fastfp_tests.rs   | 46 +++++-----
  crates/suspect-shader/src/emit/shader.rs      |  3 +-
- native/crates/suspect-pc/src/achievements.rs  |  3 +-
- .../suspect-pc/src/render/hooks_tests.rs      |  2 +-
- .../crates/suspect-pc/src/render/pipelines.rs | 14 +++++-
- native/crates/suspect-pc/src/scene/mod.rs     |  2 +-
+ .../crates/suspect-pc/src/render/pipelines.rs | 14 ++-
  .../crates/suspect-pc/src/system/shortcuts.rs |  5 +-
- .../suspect-pc/src/system/store_tests.rs      |  5 +-
- 9 files changed, 50 insertions(+), 32 deletions(-)
+ .../suspect-pc/src/system/store_tests.rs      |  3 +-
+ 8 files changed, 127 insertions(+), 39 deletions(-)
 
+diff --git a/crates/suspect-pack/src/lib.rs b/crates/suspect-pack/src/lib.rs
+index 955dfa1f3c57563e7c7a21ff810c50fd37a4ca51..e00558b71e833b60ae8e9d363b3bd02713db3911 100644
+--- a/crates/suspect-pack/src/lib.rs
++++ b/crates/suspect-pack/src/lib.rs
+@@ -1249,6 +1249,7 @@ mod tests {
+     #[test]
+     fn what_comes_out_the_same_is_taken_from_the_pack_before() {
+         let _host = host();
++        set_card(CARD);
+         let at = Folder::new("before");
+         let (work, old) = (at.0.join("work"), at.0.join("old.pack"));
+         std::fs::create_dir_all(&work).unwrap();
 diff --git a/crates/suspect-shader/kept/converter.txt b/crates/suspect-shader/kept/converter.txt
-index b0a7771591a820928d2a0c7a07814e523b858764..d1a2c8454778dae6b8ebfd819193784fc322d53f 100644
+index 5b79c8feb3e47e68e148c555ef12f8e4cb00aad7..4b0d157ba8cb8dfe04186d4db4a3f1f317743610 100644
 --- a/crates/suspect-shader/kept/converter.txt
 +++ b/crates/suspect-shader/kept/converter.txt
 @@ -1,2 +1,2 @@
  # The converter's number and the digest of its source kept translations were settled for (src/revision.rs).
--1 20628bcfe1a7f5d286089eb1d94bf39c9e3978614dffb91230e703c4918aaa8c
-+1 90e1bb992dcb139e9d3766d84010293ee1e8fc28e22a2fbc7a25de0fb4633517
+-1 326c3d5dd841d5b67a8d04bba201b1c9a643868f1cc7feceeadd27771d5d7986
++1 21f571e31606c7d7e00d883381a78a27755c7a65e965039134de72c5927bbc13
+diff --git a/crates/suspect-shader/kept/programs.txt b/crates/suspect-shader/kept/programs.txt
+index 71b54731e0ec2fdabc6f3dfd5c045e8b8a226023..6105aaab871fb22200da50458f4da8a1acf33f6a 100644
+--- a/crates/suspect-shader/kept/programs.txt
++++ b/crates/suspect-shader/kept/programs.txt
+@@ -2,17 +2,21 @@
+ # Written by `suspect shader-prints --against <prints before the change> --kept <this folder>`.
+ 02d13778d7131810 1
+ 038bdace6570bb21 1
+-049459e0c78e0d50 2
++049459e0c78e0d50 3
+ 06bb6e728c7c99bf 2
++06cf47dbd76827cd 1
+ 06fedde8ed8adc20 1
+ 0873f80dd84a3c5c 2
+ 08e50a381bf0a55d 2
+ 0b0e0b59a44ce02f 1
+ 0d3aad74ed6c5fc0 1
+ 0dd5cd4f1f73076a 1
++0df635ace0117319 1
++0e366d15868e17bd 1
+ 0e69aa5aa95cf36d 1
+ 0fa0a1fcb90a8d21 2
+-11276d0c8bbe180a 2
++0ffd3b911e35e7d0 1
++11276d0c8bbe180a 3
+ 11ef2e7bc596738e 1
+ 124e65522054ae7a 1
+ 1250dc0656b3c091 1
+@@ -20,21 +24,27 @@
+ 1707628854aa2241 1
+ 17829ac71aab4e8d 1
+ 191ecaed66eea3b1 1
++196bf6114ff3a131 1
+ 1b1a663bba39b53a 1
+ 1c4b3c0547e3e6fa 1
+ 1d44a723bdebbf27 1
+ 1d8d842ceac1fada 1
+ 1df91ec81a678fd0 2
++1f1fbd86759b3da2 1
+ 20b78ee12ecdb57d 1
+ 221925bf9ed4e06e 1
+ 2226ea8e216c84c5 1
+ 22780452dafd69d2 1
+ 22f3f0f74693bff9 1
+ 230256e20bfd61ab 1
++2365ac7d30dd6f0c 1
+ 240cb516c1af0bc3 1
++2620618869072a85 1
+ 2745491a48f2c531 1
++2809db6c31de483d 1
+ 2889c21328c69e58 1
+ 28d40a9c4296f9af 1
++2cc4c197ee29e291 1
+ 2dc83683113c95b0 1
+ 2e363421f9565261 1
+ 2e402812b6e75c89 1
+@@ -42,48 +52,70 @@
+ 2f03a2df10503cef 1
+ 31d703207b51549a 1
+ 33fbcfdaf4b56d72 1
+-34992f2b65a789a5 1
++34992f2b65a789a5 2
+ 381b0f5373ee35d4 2
+ 381ef16494cc782d 2
++39998898c90889b2 1
+ 39f0e9aeb156a61c 1
+ 3b91b8b7fbd36f87 2
+ 3c0e984537499224 2
++3c196d81eca7ff15 1
++3c9d23fa83d63d43 1
+ 3da1ce3d20af1772 1
++3e55d5ea47dbcfb1 1
+ 3e6a88bda325410d 1
++4031c6c05fa7ec48 1
+ 41d9434155880e8a 2
+ 425c36bb6923788d 1
++44094a03d6d521c5 1
+ 443890ea4e874255 1
+ 466ec41d3f9d24c0 1
++46ef0e2b7b9ce038 1
+ 47c46db387f30d7e 2
++4869d261ac95b961 1
++4b57ec4af6de25fe 1
+ 4be59685cba35bdf 2
+ 4d2ce6f4f8f149f5 1
+ 4d90950eae7b0dee 1
+-4e9b58cc637d9272 1
++4e816e1ef600ddcf 1
++4e9b58cc637d9272 2
+ 508bd37c5156bbe2 1
+ 51ada146938b49a2 2
+ 526c84818961beb6 2
+ 534b3645dd344ab2 1
+ 54be5ba679009fe3 1
+ 56f3bf2d9388e5a7 1
++5741294cf872ffb9 1
+ 5a1553ce0e9485c6 1
+ 5ad3a82b1c3cc63a 2
+ 5d7958694e9e246d 1
++5dc3b25986622949 1
++5e7cd6d3557a6c35 1
+ 61d47169dce53a3b 1
+ 62543c14e97e7ed7 2
+-6298cb5bfeb38e94 1
++6298cb5bfeb38e94 2
+ 63381c3250b287fa 1
+ 645f920002a6a43f 2
+ 651c3e09492461e5 1
+ 65de113e23fa4fdd 1
++660814153af43185 1
+ 6695d7f5e3f6d351 1
++67353810417f6c19 1
+ 67988243e32ad516 1
++6871d6e4b3ac9a10 1
+ 693d1d787d4a22eb 1
+ 697f2629f7dc5be0 2
++6a5aa8dcd8f459e5 1
+ 6d7fe7745ab9c6d8 2
++6f225b641c5b0708 1
+ 6f3b5fdad5b2e13c 1
+-7168dd781ca7efb9 2
++7168dd781ca7efb9 3
++71883e40620a567a 1
++726205f726e842e7 1
+ 73cf506c74194447 1
++7842e2ce8ccd9280 1
+ 7933d968ca095766 1
++79e1fb1d349c7388 1
+ 7a68feb24216d330 1
+ 7b2c3c1db2298f44 2
+ 7d1e16a582692680 1
+@@ -102,71 +134,109 @@
+ 8e5d070d8d4793ea 2
+ 8ec65a491168a569 1
+ 90a13582d5123d22 1
++90fe2f65e9e589b5 1
+ 9189a48071d13130 1
+ 922e1d0ee1e19a85 1
++926c46bab3b86bd6 1
++9662515112a3f961 1
++9809b8d965b04935 1
+ 991ccbe05a28727f 1
+ 9932994fa054f8b4 2
+ 9991e29feaa26e3e 1
+ 9bf3308454573826 1
++9d1d228b02e56a96 1
++9d3e77bf8679aefb 1
++a10179ab7eda0dc3 1
++a14c1da4be7b9837 1
+ a1b20bc47e3c9597 1
++a1bf269d5b19f025 1
+ a2be9bb640eae61e 1
++a2f1004f8d6d7aad 1
+ a41f0b553a07e79d 1
++a53a7977fe762268 1
+ a5d17e23950281a6 1
+ a61c800c4bd0da6c 1
+ a6478bc7f3711c07 2
+ a80875c42562d595 1
++a9761e33d7cbe220 1
+ ab5455fc6abb804f 1
+ abd7a22106898c66 1
++ac11be2c8599804e 1
++acf14a70f37fb012 1
+ aed86c809b7ac629 1
+ af0cbb33fc5c402f 1
+ afeea48bbb9913ad 1
++b0d5ffa0801b7450 1
+ b0fff92482dd1335 1
+ b28186389b5b9353 1
+ b2e50ab5c9b534eb 1
+ b4b0427232707598 1
+ b556dd95c6d849ca 1
+-b8f3f7979d6bbc50 1
++b8f3f7979d6bbc50 2
++bad01f53f53248e5 1
+ bb85ae39b74872a7 2
+ bb9d802a14d219fd 1
+ bcd997dd76e62acb 1
++bdf438d5731d36cc 1
+ be1e7049f0bd75d0 2
+ be6ce5d849d51127 1
+ be95f8efecafdd27 1
+ c000bb53260897c3 1
++c042a10ed3428758 1
++c1eee35dbc50a9ef 1
+ c22550963af9670d 1
+ c4365cb8ac268bdb 1
+ c44697c4f620d86e 2
+ c767a34a508ca270 1
++c7d7a6283fad3cd6 1
++c9074ed53445fd20 1
+ cbf4a31fa0ce4ac8 1
++cbf9b65f2249ba96 1
+ cc4b089f4ae7c5dd 1
++cd5aaf9ca7c2d8ee 1
+ ce79e9eba7ae0348 1
+ d1dd30f425ea54d4 2
+-d2b169b82f67ec5b 2
++d24ad002f5250958 1
++d2b169b82f67ec5b 3
+ d42a2d8a9d2c954a 1
++d44aa899b31c6491 1
+ d4823da48e7f60ba 1
+ d7db57731ada919b 1
++d89ff746914b8cf7 1
++dbf247e6efc048df 1
+ dd815378fda6ddf6 1
++df3cf10a274e26ca 1
+ e360edfda97454bb 1
++e5d3e62bd4dfc1fb 1
+ e621777f653d487c 1
+ e6ac855a4cddb16d 1
+ e8c962358d862e3f 1
++ea5d5c9a44e9cd1f 1
+ ea8689d4263d085e 1
+-eb9a057a81d18c42 1
++eae3498e6553afa8 1
++eb9a057a81d18c42 2
+ ebe1bce99c0003b7 1
+ ecae93c78aa15690 1
+-edb8e66237fc38e6 2
++edb8e66237fc38e6 3
+ ee6dacb3725431dd 1
++f0aa2b1e79275592 1
++f11c3ddeaeb7d602 1
+ f133428c362e5234 1
+ f133e35efed2a48a 1
++f38f83439083b9ef 1
+ f3c75a8647f760c7 1
+ f5267481806849cf 1
+ f54215a13ceea892 1
+ f583226c316d7fff 1
++f79824724d8e2daf 1
+ f841ad74ec6e7367 1
++f8f50ab85e7b10bb 1
+ f8f712930c606707 2
+ fa0bd10a35bfef3c 1
+ fb515ca95d694c18 1
+-fd8393c7f4e0e3da 2
++fcd8b294ee41c57f 1
++fd8393c7f4e0e3da 3
++fea2b7d3f17b504f 1
+ ff25dd14b2e3c94b 1
+ ff6fdf23ce0b9048 1
+ ffd9788ba9fec033 1
 diff --git a/crates/suspect-shader/src/emit/fastfp_tests.rs b/crates/suspect-shader/src/emit/fastfp_tests.rs
 index 7e38cb849cc827cfe82355c157154079449364e9..34053dcbd45ca322cc945e51b37d63a981dbaa1e 100644
 --- a/crates/suspect-shader/src/emit/fastfp_tests.rs
@@ -5509,10 +5656,10 @@ index 7e38cb849cc827cfe82355c157154079449364e9..34053dcbd45ca322cc945e51b37d63a9
  
  #[test]
 diff --git a/crates/suspect-shader/src/emit/shader.rs b/crates/suspect-shader/src/emit/shader.rs
-index 58081677a561032ace09197237f7ee3e6d5749cf..a3453d0de6ba3e0583f1a1d263ae47de750ca201 100644
+index e2761adda5529af5a183d7454240648bd0b07595..df9d742e1dfbd60dfff5e7f4ddddf0c02379f724 100644
 --- a/crates/suspect-shader/src/emit/shader.rs
 +++ b/crates/suspect-shader/src/emit/shader.rs
-@@ -1537,7 +1537,8 @@ impl Shader {
+@@ -1563,7 +1563,8 @@ impl Shader {
              inputs: &self.inputs,
              outputs: &self.outputs,
              prims: &self.prims,
@@ -5522,38 +5669,11 @@ index 58081677a561032ace09197237f7ee3e6d5749cf..a3453d0de6ba3e0583f1a1d263ae47de
              geometry: self.geometry.map(|g| g.max_vertices),
              bindings: &bindings,
              threads: self.host_threads().unwrap_or_default(),
-diff --git a/native/crates/suspect-pc/src/achievements.rs b/native/crates/suspect-pc/src/achievements.rs
-index 3e5e97cd04d5d2641f01945c55fbbaa1c1c589f0..7e42fd4af1b26b15b379aef84e35cb7ee04773cb 100644
---- a/native/crates/suspect-pc/src/achievements.rs
-+++ b/native/crates/suspect-pc/src/achievements.rs
-@@ -364,7 +364,8 @@ mod tests {
-                 assert!(text_in(all, &format!("achievements.hub.{key}")).is_some(), "{tag}: {key}");
-             }
-         }
--        assert!(std::ptr::eq(language("pt-BR"), TEXTS[7].1) && std::ptr::eq(language("xx"), TEXTS[0].1));
-+        // (By what they say: a constant's text may lie in the program more than once.)
-+        assert!(language("pt-BR") == TEXTS[7].1 && language("xx") == TEXTS[0].1);
-         assert_eq!(text_in(r#"  "a": "x \"y\" \u00e9\\","#, "a").as_deref(), Some(r#"x "y" é\"#));
-     }
- 
-diff --git a/native/crates/suspect-pc/src/render/hooks_tests.rs b/native/crates/suspect-pc/src/render/hooks_tests.rs
-index 55069e18318c4efbe41527c69563e090ca00c643..bc4118b002aa482fa9d4f8d7845f23c6cd6b0b35 100644
---- a/native/crates/suspect-pc/src/render/hooks_tests.rs
-+++ b/native/crates/suspect-pc/src/render/hooks_tests.rs
-@@ -440,7 +440,7 @@ fn the_engines_calls_reach_the_recorder_and_its_own_functions_as_they_should() {
-     assert_eq!(at_place!(FRAMES_LAID_OUT, fn() -> u64)(), 0x101);
-     assert_eq!(share(shares, 5, 6), 0x101);
-     // SAFETY: as above; the page of the variables.
--    assert_eq!(unsafe { (get::<[u64; 2]>(base + FRAMES_WANTED), get::<[u32; 9]>(shares)) }, ([93 << 20, 100 << 20], [1, 2, 3, 4, 5, 6, 7, 64 << 10, 9]));
-+    assert_eq!(unsafe { (get::<[u64; 2]>(base + FRAMES_WANTED), get::<[u32; 9]>(shares)) }, ([61 << 20, 100 << 20], [1, 2, 3, 4, 5, 6, 7, 32 << 10, 9]));
-     let was = calls();
-     assert_eq!(was.iter().map(|c| c.0).collect::<Vec<_>>(), [FRAMES_SHARED_OUT, FRAMES_LAID_OUT, FRAMES_SHARED_OUT]);
-     assert_eq!(was[2].1[..3], [shares as u64, 5, 6]);
 diff --git a/native/crates/suspect-pc/src/render/pipelines.rs b/native/crates/suspect-pc/src/render/pipelines.rs
-index 93bbbb4a4d80353e7e7b437b68f2307f9e1360d1..465f0cfcb61bc11e1bd2b039da9923007e986714 100644
+index 448df3133c0c729266b9bc6c16095183967626d2..556663dab6296d94e9048a06a474ead688b89857 100644
 --- a/native/crates/suspect-pc/src/render/pipelines.rs
 +++ b/native/crates/suspect-pc/src/render/pipelines.rs
-@@ -1746,9 +1746,16 @@ pub(crate) mod tests {
+@@ -1823,9 +1823,16 @@ pub(crate) mod tests {
      // On this machine's card (skipped where there is none, or no compiler for the small programs).
      // -------------------------------------------------------------------
  
@@ -5571,7 +5691,7 @@ index 93bbbb4a4d80353e7e7b437b68f2307f9e1360d1..465f0cfcb61bc11e1bd2b039da992300
          if !Path::new(DXC).exists() {
              eprintln!("skipped: no dxc at {DXC}");
              return None;
-@@ -2630,6 +2637,11 @@ pub(crate) mod tests {
+@@ -2787,6 +2794,11 @@ pub(crate) mod tests {
          let taken = values::taken(QUAD_MASK_SHADER).unwrap();
          assert_eq!(taken.iter().map(ToString::to_string).collect::<Vec<_>>(), ["sv_position0 (row 0, xyzw)"]);
          assert_eq!(QUAD_MASK_BINDINGS.word_count(), 4);
@@ -5583,19 +5703,6 @@ index 93bbbb4a4d80353e7e7b437b68f2307f9e1360d1..465f0cfcb61bc11e1bd2b039da992300
          let Some(again) = compiled("ps_6_0", include_str!("../../shaders/quad_mask.hlsl")) else { return };
          assert!(again == QUAD_MASK_SHADER, "shaders/quad_mask.dxil is not this source's compile: make it again as its header says");
      }
-diff --git a/native/crates/suspect-pc/src/scene/mod.rs b/native/crates/suspect-pc/src/scene/mod.rs
-index f25c4a19be074f870e817dc3ac4b9f8f3fcbf010..625364c700925ff9215515fbe3d7434ccd3c7162 100644
---- a/native/crates/suspect-pc/src/scene/mod.rs
-+++ b/native/crates/suspect-pc/src/scene/mod.rs
-@@ -1088,7 +1088,7 @@ mod tests {
-             ("freeze pause", 1),
-             ("player", 1),
-             ("key", 1),
--            ("key f1", 1),
-+            ("key f4", 1),
-             ("key up 0", 1),
-             ("key up 2 3", 1),
-             ("set taa", 1),
 diff --git a/native/crates/suspect-pc/src/system/shortcuts.rs b/native/crates/suspect-pc/src/system/shortcuts.rs
 index c0da7be8dbe1d61bc89f1fddffb7a6ecf37fe752..527222462f44309264e9f17abe8f37a297596ac5 100644
 --- a/native/crates/suspect-pc/src/system/shortcuts.rs
@@ -5613,10 +5720,10 @@ index c0da7be8dbe1d61bc89f1fddffb7a6ecf37fe752..527222462f44309264e9f17abe8f37a2
      }
  }
 diff --git a/native/crates/suspect-pc/src/system/store_tests.rs b/native/crates/suspect-pc/src/system/store_tests.rs
-index 5677173129bb8e3199359b6de7294213d049f59d..8c2af50e1655a41faf4d4efdbddb217e03dc28f3 100644
+index f9ecf520e45e71aceb794c809aeb2df5233ffe01..d2b162b8a180c06c6842ebd736c6c8188ff1dcb9 100644
 --- a/native/crates/suspect-pc/src/system/store_tests.rs
 +++ b/native/crates/suspect-pc/src/system/store_tests.rs
-@@ -17,10 +17,11 @@ fn there(store: &Store, i: u32, n: usize) -> bool {
+@@ -17,7 +17,8 @@ fn there(store: &Store, i: u32, n: usize) -> bool {
      got.is_some_and(|got| got == n && out[..n] == bytes(n, i) && out[n..] == [0; 5])
  }
  
@@ -5625,11 +5732,4 @@ index 5677173129bb8e3199359b6de7294213d049f59d..8c2af50e1655a41faf4d4efdbddb217e
 +/// with the project's name of its time in it.)
  #[test]
  fn the_files_begin_as_they_always_did() {
--    let known = "6c617270206473746f726167650000008a35770443ef2dee53f75ab9e21b3e6d5a159a54732db122db60b2a6f305805f";
-+    let known = "6c617270206473746f726167650000009d0b9d21a667708c5cda017b7d0f3032254d62bbd8b3cda79a9e148b2c1da4b2";
-     assert_eq!(start().iter().map(|byte| format!("{byte:02x}")).collect::<String>(), known);
- }
- 
--- 
-2.56.1.windows.1
-
+     let known = "6c617270206473746f726167650000009d0b9d21a667708c5cda017b7d0f3032254d62bbd8b3cda79a9e148b2c1da4b2";

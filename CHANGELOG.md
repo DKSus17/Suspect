@@ -6,7 +6,66 @@
 
 Since 3.0.0 the project is called Suspect. The entries of the versions up to 2.4.0 keep the names they were published with: VIctory Suspect, and its files and folders.
 
-[v3.1.1](#v311) · [v3.1.0](#v310) · [v3.0.1](#v301) · [v3.0.0](#v300) · [v2.4.0](#v240) · [v2.3.0](#v230) · [v2.2.1](#v221) · [v2.2.0](#v220) · [v2.1.0](#v210) · [v2.0.1](#v201) · [v2.0.0](#v200) · [v1.2.0](#v120) / [v1.1.0](#v110) · [v1.0.1](#v101) · [v1.0.0](#v100) · [Development history](#development-history)
+[v3.2.0](#v320) · [v3.1.1](#v311) · [v3.1.0](#v310) · [v3.0.1](#v301) · [v3.0.0](#v300) · [v2.4.0](#v240) · [v2.3.0](#v230) · [v2.2.1](#v221) · [v2.2.0](#v220) · [v2.1.0](#v210) · [v2.0.1](#v201) · [v2.0.0](#v200) · [v1.2.0](#v120) / [v1.1.0](#v110) · [v1.0.1](#v101) · [v1.0.0](#v100) · [Development history](#development-history)
+
+## v3.2.0
+
+The launcher and Suspect Native. Suspect Classic stays at 3.1.0, the same file. Suspect Native is now based on a later version of the project it comes from ([credits](README.md#license-and-notices)).
+
+### Suspect Native
+
+- **Blue dots on Radeon RX 9000** — The dots in fog, mostly on distant trees and houses, are taken out of the traced picture before they spread. Gone on a tester's RX 9070 XT.
+- **Breaking glass on RTX 50** — A crash or a broken window could stop the card. The effect that does it is left out on those cards. Two RTX 5080 played about 20 minutes each without it. A car's windshield may look different.
+- **MVFG** — Frame generation that comes built in: 2x to 6x on any card, with no extra files. Experimental: edges and thin things can blur or flicker, and the higher the number, the more of the card's time it takes. It is chosen by name in F1 > Picture > **Frame gen type**. If your settings already named MVFG, Suspect Native now uses it.
+- **Intel XeSS** — Frame generation at 2x on any card, and up to 4x on Intel's (not tried on one). Intel's files are downloaded only when you ask for them.
+- **FSR in place of DLSS** — If DLSS frame generation is chosen on a card that does not have it, FSR makes the frames, at 2x, and Frame Warp is paused. If AMD's files are missing, F1 offers to download them.
+- **RTX 20 and 30** — DLSS frame generation with your own MFG Unlocker, chosen in the launcher. Suspect neither includes nor downloads it.
+- **RTX 40** — With 3x or more chosen at the start and VSync off, the unlock built into Suspect Native, which comes from Darner, should come on by itself, unless you already have another unlocker as a mod. It is not NVIDIA's official way.
+- **F1 says more about frame generation** — Which generator works, which file is missing and, with DLSS frame generation and VSync on, when the number chosen leaves fewer than 30 real frames per second.
+- **DLSS frame generation turned on while playing** — On an RTX 40 or 50 the engine did not find the launcher's copy of NVIDIA's file, and every generated frame could be refused until a restart. It now looks in that folder. Not tried on such a card.
+- **Frame limit** — 60 frames per second while none is chosen, instead of 30. A chosen one stays.
+- **VSync with generated frames** — With MVFG, FSR or XeSS the picture tore although Sync interval was 1 or more. It should no longer. Not seen on a screen yet.
+- **FSR** — The line of figures (F4) names the version that makes the picture. It gets the game's own reactive and transparency masks, and on AMD and Intel cards a picture without invalid values. Not seen in the game yet.
+- **Shadows and ground** — The sun's shadows in rooms are worked out for every pixel, half-rough ground has no grain that stands still, and with Distant RT shadows off the sun's shadows reach further. Not seen in the game yet.
+- **Names in F1** — "Tearing (no VSync)" is now "Allow tearing (VSync off)", and Ray Reconstruction says that it costs a lot of frame rate on RTX 20 and 30.
+- **Sound and controls** — Mute in the background, aiming with the gyro while the left trigger is held (DualSense and DualShock 4, off; the Steam Controller of 2026, on, with its dongle, Steam closed and `SDL3.dll`), an adaptive speed limiter for the DualSense, gunfire in the triggers of Xbox controllers, and gradual gas on the keyboard.
+- **The trunk's menu is on U** — With keyboard and mouse. On R it also kicked the car. A key file of your own is changed too, unless it already uses U.
+- **RAM→VRAM texture cache** — Textures that do not fit on the card are kept in the PC's memory. On by default, up to a quarter of the memory and 16 GB at the most. In F1 > Memory.
+- **Cameras** — A field of view for first and third person, on foot and in vehicles.
+- **More in F1** — Photos from the phone as JPG, **Steady indirect light** (NVIDIA only, off, costs frame rate), **Fast Simulation (Experimental)** (off, not measured), how far cars keep their detail, a 3:2 picture with Series X, Nintendo button pictures, and one half of the processor for a Ryzen 9 with 12 or 16 cores. **Ctrl+F12** saves a ZIP for a defect of the picture.
+- **Mods' loader** — An `xinput1_4.dll` beside `suspect-native.exe` should now load, and a start without mods leaves it out.
+- **JF PC Native Controls** — Suspect Native should now work with this mod, which its author distributes. Not included, and not tried with it in the game yet.
+- **Reset all and Auto-detect** — F1's **Reset all to play defaults** keeps a copy first, which the launcher puts back (not the controls), and gives the upscaler back to its default, where it used to turn DLSS and FSR off. **Auto-detect: run again** goes by the screen the game is on and by its shape, and chooses Series X at up to 2560x1440 on Radeon cards with 9 GB or more.
+- **At the start** — If files of the game are missing or have another name, it says which ones and asks whether to go on.
+- **Corrections from other ports, not seen in the game yet** ([credits](docs/v3.2.0/release/notes.md#credits)) — With ray tracing at Low, cars and people missing from reflections and shadows in a full street; trees that vanished at a distance with their quality at the two highest levels; light with wrong colours after a graphics option is changed in play; jumps in brightness; textures that showed another one's picture; flicker in lamps' shadows, fog, skin and water; small bright squares in reflections on rough ground; and power cables that frayed with an upscaler. On Radeon cards, weapons with a painted pattern that came out gray and rows of blue and purple lights in the rain.
+- **Not used in the game yet** — The fields of view for third person and for first person in vehicles, the phone's photos, the trunk's new key, `xinput1_4.dll` and Ctrl+F12.
+- **Changes of the picture not seen in the game yet** — The HUD at 3840x2160 with frame generation, the shadow of moving cars with FSR frame generation, reflections at 3840x2160 with Ray Reconstruction, rooms, dark places and the sun's shadows with ray tracing off (**Light estimate by probes** is new and on by default), hair with DLSS, mirrors with global illumination on Ultra, narrow glass, water, and the sun's flare with sharpening.
+
+### Launcher
+
+- **Mods** — Several at once, one after another, with a summary at the end. ZIP, 7z and rar without unpacking them. The row of a mod that did not load says which file it needs, that it does not fit, or that Windows blocked it.
+- **Keys and controls in SUSPECT NATIVE** — In Mods: leave F1 to F4 to your mods, and the menu then opens with F10; or stop F10 from opening it, and use F1. The keyboard and mouse can be left to another program. It applies from the next start.
+- **Smaller text in the launcher** — Text and buttons were too big. They are smaller now, and a larger window shows more settings instead of enlarging everything.
+- **Shaders before the game opens** — A start of Suspect Native from Steam or from a shortcut opens the launcher when there are shaders to make, shows the progress and why they are made, and then opens the game. Beside **Play now** it says that the game may stop for some seconds the first time it shows something, and when the rest is made. It also says when the disk has too little room.
+- **Suspect Native's options** — **Reset all** with **Undo**, and Series S or Series X in one press.
+- **Storage** — The folder chosen for the caches serves Suspect Native too, and its cache is measured, cleared and moved there. One already made stays in use until the folder is chosen again.
+- **AMD's FSR files** — On AMD and Intel cards it says if Suspect Native does not have them, and downloads them when asked.
+- **Reports** — They count Suspect Native's long frames as hitches. A comparison of two sessions begins with the FPS in the open world, without the menus.
+- **Frame generation** — **Graphics → Advanced** has Intel XeSS and MVFG for Suspect Native, whatever your card, and says how many frames the number you choose really gives on it. **DLSS and FSR files** gets Intel's files too.
+- **Support the project** — A button at the top of the window opens our Ko-fi page. It takes the place of the Patreon link, in the Linux launcher too.
+- **When an antivirus blocks Suspect Native** — A start that Windows stops with error 225 or 226 says that the antivirus blocked `suspect-native.exe` and what to check. The error itself stays under the details.
+- **Names** — The launcher's texts no longer name the game, its maker or its places. The add-on is called City Pack there.
+
+### Known problems and not tried
+
+- On an RTX 50, a car's windshield may look odd. It comes from the effect left out so that the game does not close.
+- On an RX 9070 XT, a tester saw light flicker on the glass of some cars, and shadows under cars that sometimes disappear.
+- On Intel Arc cards, Suspect Native may close when the world loads. This version does not fix it.
+- In Suspect Native at 3840x2160, the HUD can flicker or show double if frame generation is turned on while playing. Restart the game once.
+- Until all the shaders are made, the game may stop for some seconds the first time it shows something.
+- After a start from Steam in which the launcher opened, Steam shows the game as running until the launcher is closed.
+- The other known problems of 3.1.1 stay.
+- Not tried: RTX 40 and 50, XeSS on AMD and Intel cards, an MFG Unlocker on RTX 20 and 30, the new options for controllers, Linux.
 
 ## v3.1.1
 
@@ -78,7 +137,7 @@ The launcher, Suspect Classic and Suspect Native.
 
 The launcher and Suspect Native. Suspect Classic stays at 3.0.0, the same file.
 
-- **Add-ons with Suspect Native** — The launcher now tells it which add-ons you have. In 3.0.0 it looked for them and only told Suspect Classic, so the game never got Ultimate Edition or Vice City Pack as yours with Native. One whose own package is in the game folder is on by itself, and one turned on for Classic is on for Native too. What was turned on in Native's F1 menu is kept and added to.
+- **Add-ons with Suspect Native** — The launcher now tells it which add-ons you have. In 3.0.0 it looked for them and only told Suspect Classic, so the game never got Ultimate Edition or City Pack as yours with Native. One whose own package is in the game folder is on by itself, and one turned on for Classic is on for Native too. What was turned on in Native's F1 menu is kept and added to.
 - **Switches in the launcher** — With Suspect Native in use, **Settings → Additional content** has a switch for each add-on. It needs no Suspect Classic on the PC.
 - **Saved games between engines** — **Library → Saved games** is now of the engine in use, and brings those of the other one: from Classic to Native and from Native to Classic, whenever you want. The ones it replaces are copied first, and each engine keeps the game's own settings. In 3.0.0 it was only from Classic to Native, and only while Native had none.
 - **Copies of Native's saved games** — One each time you finish playing with Suspect Native, as with Classic, with the same ways to go back, make your own, import and start over.
@@ -93,7 +152,7 @@ One launcher with two engines, and the player chooses between them. No frame rat
 
 - **Two engines** — **SUSPECT NATIVE** and **SUSPECT CLASSIC**, in one launcher. Each one keeps its own files, caches, settings and saved games.
 - **Suspect Native** — Its version is 3.0.0. It has Suspect's name, icon, look and texts. The launcher installs it and updates it on its own, apart from the launcher and from Classic. Its source is in the release as `Suspect-Native-3.0.0-source.zip`.
-- **Suspect Classic** — The engine of the versions before 3.0.0, still for NVIDIA cards only. It is the engine of [v2.4.0](#v240) with the name Classic in the window's title, in the header of F10 and in the description of its file, and two memory fixes adapted from Larp More Better v0.9.0 "Moonshot". A streamed texture whose growth was refused asks next for every level down to the one it shows. On cards with a memory budget under 10 GB, the last empty spare heap of buffers is given back too.
+- **Suspect Classic** — The engine of the versions before 3.0.0, still for NVIDIA cards only. It is the engine of [v2.4.0](#v240) with the name Classic in the window's title, in the header of F10 and in the description of its file, and two memory fixes. A streamed texture whose growth was refused asks next for every level down to the one it shows. On cards with a memory budget under 10 GB, the last empty spare heap of buffers is given back too.
 - **Engine selector** — On the first page and in **Library → Versions**. The launcher remembers the last engine used, and offers Classic when Native cannot start.
 - **Cards for Native** — NVIDIA, AMD and Intel cards that have Direct3D 12 feature level 12_0, Shader Model 6.6, resource binding tier 3, tiled resources tier 2, mesh shaders and enhanced barriers. Resizable BAR is not required.
 - **Checks of the card** — Each engine has its own, asked of the card itself, in place of one check for NVIDIA cards. Classic stays for NVIDIA cards only.
@@ -134,7 +193,7 @@ Measured on a PC with a Ryzen 5 5600X and an RTX 3070 with 8 GB, at 1080p with D
 - **Beer RR on 12 and 16 GB cards** — It could stop working when memory ran short and the textures began to share. It now keeps its own.
 - **Presets** — PS5 Pro, High-End PC and, from 10 GB, Best picture have Beer RR on. On 8 and 10 GB cards you can now see it without having turned it on. Turn it off in **F10 → NVIDIA and upscaling**.
 - **6 GB cards** — Beer RR stays off by itself.
-- **Frame generation** — Where Auto used AMD FSR (RTX 20 and 30, or GPU scheduling off), it now uses MVFG, the engine's own, with 2x to 6x. A saved 3x or more now takes effect, except with VSync at 60 Hz or below. With MVFG, the generated pictures still trail beside the car when you drive fast. `SUSPECT_FRAME_GENERATOR=fsr` goes back.
+- **Frame generation** — Where Auto used AMD FSR (RTX 20 and 30, or GPU scheduling off), it now uses MVFG, which is built into the engine, with 2x to 6x. A saved 3x or more now takes effect, except with VSync at 60 Hz or below. With MVFG, the generated pictures still trail beside the car when you drive fast. `SUSPECT_FRAME_GENERATOR=fsr` goes back.
 - **Waits in missions** — Without a frame-rate limit, the game's scripts were told that it runs at 1,000 FPS. They are told 60 now. `SUSPECT_SCRIPT_RATE=0` goes back.
 - **Crashes, picture and controls** — More fixes, listed in the release notes.
 
@@ -358,7 +417,7 @@ We've optimized the engine without sacrificing visual quality. Our tests on an *
 Especially beneficial for GPUs with 8 GB of VRAM.
 
 🌧️ **Rain fix (optional)**  
-Restores the missing open-world rain in game version 1.0.2.1. Enable it through the launcher (Settings > Game) or instantly via F10.
+Restores the missing open-world rain. Enable it through the launcher (Settings > Game) or instantly via F10.
 
 🌈 **Customize your HDR**  
 New F10 settings for peak brightness, black level, overall brightness and HUD brightness.

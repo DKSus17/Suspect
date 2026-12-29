@@ -54,8 +54,8 @@
   const mods = { mods: q.has('own') ? [mod('1798335600', 'Trainer 1.4', 'loaded', { files: ['Trainer.asi', 'Trainer.ini'] }), mod('trainer.asi', 'trainer.asi', 'failed', { added: 0, last: { state: 'failed', file: 'trainer.asi', error: 126 } }), mod('1798335601', 'Weather', '', { files: ['weather.asi'] }), mod('ViceHook.dll', 'ViceHook.dll', 'loaded', { added: 0, on: false }), mod('1798335602', 'Camera', 'left', { last: { state: 'left', file: 'ViceHook.dll', error: 0 } }),
     mod('1798335603', 'a-mod-with-a-rather-long-name-of-its-own-1.4.2', 'failed', { files: ['long.asi', 'long.dll'], missing: ['long.dll'], last: { state: 'failed', file: 'long.asi', error: 225 } })] : [], menu: q.get('oldmenu') || '', before: q.has('before') ? ['v1.0.0'] : [],
     elsewhere: q.has('elsewhere') ? [{ tag: 'v1.0.0', mods: ['old-trainer.asi', 'radar.asi'] }] : [], also: q.has('also') ? [{ engine: 'classic', dir: 'C:\\Users\\You\\AppData\\Local\\VIctorySuspect\\mods', mods: ['other.asi'] }] : [], unlocker: q.has('mfg') ? { file: 'MFGUnlocker.dll', last: { state: 'loaded', file: '', error: 0 } } : null,
-    // ?winmm: a winmm.dll beside each of SUSPECT NATIVE's two programs; ?home=radio: a version that still has Spotify Radio.
-    winmm: q.has('winmm') ? ['native\\winmm.dll', 'native\\native\\winmm.dll'].map((file) => `C:\\Users\\You\\AppData\\Local\\Suspect\\${file}`) : [], radio: q.get('home') === 'radio' ? ['v1.0.0'] : [] };
+    // ?winmm: a winmm.dll beside each of SUSPECT NATIVE's two programs; ?xinput: an xinput1_4.dll beside the second; ?home=radio: a version that still has Spotify Radio.
+    beside: [...(q.has('winmm') ? ['native\\winmm.dll', 'native\\native\\winmm.dll'] : []), ...(q.has('xinput') ? ['native\\native\\xinput1_4.dll'] : [])].map((file) => `C:\\Users\\You\\AppData\\Local\\Suspect\\${file}`), radio: q.get('home') === 'radio' ? ['v1.0.0'] : [] };
   // ?look=card|bases|loader|<an error's code and detail>: what comes of looking at what was given (else a mod with nothing to say).
   // ?addfail=<code>: adding it fails. ?addslow: it takes four seconds.
   const lookAt = (base) => {
@@ -86,7 +86,7 @@
     // ?before210: an engine that does not say at the end of a preparation whether everything was saved.
     shaders: q.get('shaders') || '', says_whole: later && !q.has('before210'), own_generator: later && !q.has('before231'),
     version: q.get('version') || '2.0.0', label: `v${q.get('version') || '2.0.0'}`, home: HOME_NOW, home_why: homeWhy, home_notice: homeNotice, home_other: homeNotice === 'radio' ? `${HOME_OLD}\\versions\\v1.0.0\\community` : ['old_again', 'old_other'].includes(homeNotice) ? HOME_OLD : ['both_exist', 'both_data'].includes(homeNotice) ? HOME_NEW : '', home_fresh: q.has('fresh'), launcher_file: launcherFile, launcher_rename: q.has('rename'), launcher_twin: q.has('twin') && !twinGone ? { name: 'VIctory-Suspect-Launcher.exe', version: '2.4.0' } : null, windows_lang: 'es', config, tier: 8, effective_tier: 8, game_ok: !!config.game_dir, busy: false, running: extGame() ? 'suspect' : '', ui_light: config.ui_quality === 'light' || (config.ui_quality !== 'full' && q.has('nogpu')),
-    pc: { card: { name: { 20: 'NVIDIA GeForce RTX 2070', 30: 'NVIDIA GeForce RTX 3070', 40: 'NVIDIA GeForce RTX 4070', 50: 'NVIDIA GeForce RTX 5080' }[series], vram_mb: rtx50 ? 16303 : 8018, budget_mb: rtx50 ? 15200 : 7250, driver: '621.47', arch_name: { 20: 'Turing', 30: 'Ampere', 40: 'Ada Lovelace', 50: 'Blackwell' }[series] }, hybrid: false, width: screen.width, height: screen.height, refresh: 144, cpu: 'AMD Ryzen 5 5600X 6-Core Processor', cores: 6, threads: 12, ram_mb: 16309, free_ram_mb: 6709,
+    pc: { card: { name: { 20: 'NVIDIA GeForce RTX 2070', 30: 'NVIDIA GeForce RTX 3070', 40: 'NVIDIA GeForce RTX 4070', 50: 'NVIDIA GeForce RTX 5080' }[series], vram_mb: rtx50 ? 16303 : 8018, budget_mb: rtx50 ? 15200 : 7250, driver: '621.47', arch_name: { 20: 'Turing', 30: 'Ampere', 40: 'Ada Lovelace', 50: 'Blackwell' }[series] }, hybrid: false, width: screen.width, height: screen.height, refresh: Number(q.get('hz')) || 144, cpu: 'AMD Ryzen 5 5600X 6-Core Processor', cores: 6, threads: 12, ram_mb: 16309, free_ram_mb: 6709,
       hags, features },
     neural_model: q.has('nr') || found === 'model', open_neural: q.has('opennr') || found === 'open', fsr4xyz_available: !q.has('new') && !q.has('v100') && !q.has('nofsr') && !q.has('noint8'), fsr_runtime: !q.has('nofsr'), mfg_unlocker: unlocker, screen, in_game: inGame, addons, native_addons: addons.filter((a) => config.native_addons?.[a.key] ?? a.state === 'installed').map((a) => a.key), native_discord: config.native_discord ?? true,
     suggestion: { tier: 8, picture: 'series-s', options: [['upscaler', 'dlss'], ['upscaler_mode', 'balanced'], ['texture_detail', '1 level down'], ['ray_tracing', 'off'], ['draw_scale', '60%'], ['fps_mode', 'on'], ['reflex', 'on']], settings: [['graphics.upscaler_mode', 'balanced'], ['graphics.texture_detail', '1 level down'], ['suspect.fps_mode', 'on'], ['meta.console', 'series-s']] },
@@ -145,8 +145,8 @@
   // ?amd: SUSPECT NATIVE's card is AMD's; ?norebar, ?olddriver: what it warns of and goes on with;
   // ?nativesaves: Classic has saved games and SUSPECT NATIVE none yet.
   let active = q.get('engines') === 'native' ? 'native' : 'classic';
-  const nativeFiles = { dlss: q.has('nativefiles'), fsr: q.has('nativefiles'), model: q.has('nativefiles') };
-  const nativeHas = { no: q.get('nativeno'), offered: q.has('offered'), version: q.has('offered') ? '1.0.0' : '3.1.0', saves: q.has('nativesaves') };
+  const nativeFiles = { dlss: q.has('nativefiles') || q.has('nvfiles'), fsr: q.has('nativefiles'), xess: q.has('nativefiles'), model: q.has('nativefiles') };
+  const nativeHas = { no: q.get('nativeno'), offered: q.has('offered'), version: q.get('nativeversion') || (q.has('offered') ? '1.0.0' : '3.1.0'), saves: q.has('nativesaves') };
   const engineInfo = (version, no, gpu, offered = false) => ({ installed: no !== 'no_engine', version: no === 'no_engine' ? '' : version, verdict: no || 'ok', gpu: (no === 'no_engine' ? gpu : no) || 'ok', offered });
   const engines = () => (q.has('engines') ? { active, native: { ...engineInfo(nativeHas.version, nativeHas.no, q.get('nativegpu'), nativeHas.offered || q.has('nativeold')), old: q.has('nativeold') }, classic: engineInfo(q.get('engineold') || '3.1.0', q.get('classicno')) } : null);
   const nativeCard = (card = boot().pc.card) => (q.has('amd') ? { name: 'AMD Radeon RX 7800 XT', maker: 'amd', vram_mb: 16310, budget_mb: 15400, driver: q.has('olddriver') ? '25.5.1' : '25.9.1', arch_name: 'RDNA 3' } : { ...card, maker: 'nvidia' });
@@ -168,12 +168,15 @@
     if (which === 'error') return [virageRun('error', { completed: false, validated: false, reasons: ['missing:1'], fg: 'unverified', passes: [viragePass(0, { verified: false, report: false })] }, { kind: 'quick', error: q.get('code') || 'virage:not_loaded' })];
     return [];
   };
-  const nativeValues = { resolution: '1920x1080', lighting_quality: 'high', frame_generation: '2x', frame_generator: q.get('gen') || 'mvfg' };
-  const nativeOptions = () => ({ path: 'C:\\...\\settings.ini', running: q.has('running'), ps5_on: nativeValues.upscaler === 'dlss', ps5_short: false, ps5_x: q.has('series-s'), fsr_frames: !q.has('rtx40'), rows: [
-    ['upscaler', 'nvidia', 'upscaling', ['off', 'dlss', 'fsr'], 'frame_reset'], ['resolution', 'display', 'screen', ['3840x2160', '1920x1080'], 'restart'], ['tearing', 'display', 'limits', ['1', '0'], 'restart'],
+  // ?gen=, ?fg= and ?vsync: SUSPECT NATIVE's frame generator, its multiplier and its Tearing off; ?sync: its sync interval at 1; ?others: another maker's unlocker; ?mfgoff: its MFG Unlocker off, ?nosl: what keeps Streamline out; ?nvfiles: NVIDIA's files alone; ?hz=: the screen's rate.
+  const nativeValues = { resolution: '1920x1080', lighting_quality: 'high', frame_generation: q.get('fg') || '2x', frame_generator: q.get('gen') ?? 'mvfg', tearing: q.has('vsync') ? '0' : '', sync_interval: q.has('sync') ? '1' : '' };
+  let nativeConsole = '', nativeBefore = null;
+  const nativeOptions = () => ({ path: 'C:\\...\\settings.ini', running: q.has('running'), undo: !!nativeBefore, ps5_on: nativeValues.upscaler === 'dlss', ps5_short: false, ps5_x: q.has('series-s'), s_x: q.has('series-x'), s_size: nativeValues.resolution === '3840x2160' ? '1920x1080' : '', console: nativeConsole, fsr_frames: series < 40, unlocker: series < 40 && !!unlocker?.there && !q.has('mfgoff') && /^v?3\.2/.test(nativeHas.version), unlocker_off: q.has('mfgoff'), streamline: series !== 40 && !q.has('nosl'), rtx40: series !== 40 || q.has('others') ? '' : q.has('mfgoff') || !/^v?3\.2/.test(nativeHas.version) ? 'off' : q.has('sync') ? 'vsync' : 'on', rows: [
+    ['upscaler', 'nvidia', 'upscaling', ['off', 'dlss', 'fsr'], 'frame_reset'], ['resolution', 'display', 'screen', ['3840x2160', '3840x1200', '3840x1080', '1920x1080'], 'restart'], ['frame_rate', 'display', 'limits', ['30', '60', 'unlimited'], ''], ['sync_interval', 'display', 'limits', ['1', '2', '3', '4'], 'frame_reset'], ['tearing', 'display', 'limits', ['1', '0'], 'restart'],
     ['texture_detail', 'graphics', 'detail', ['full', '1 level down', '2 levels down'], 'live'], ['aniso', 'graphics', 'detail', ['16', '8', '0'], 'restart'], ['lighting_quality', 'graphics', 'raw', ['low', 'medium', 'high', 'ultra'], 'live'],
     ['crowd_density', 'performance', 'world', ['0%', '50%', '100%'], 'live'],
-    ['frame_generation', 'nvidia', 'fg', ['off', '2x'], 'live'], ['frame_generator', 'nvidia', 'fg', ['dlss', 'fsr'], 'live'],
+    ['frame_generation', 'nvidia', 'fg', ['off', '2x', '3x', '4x', '5x', '6x'], 'live'], ['frame_generator', 'nvidia', 'fg', ['dlss', 'fsr', 'xess', 'mvfg'], 'live'],
+    ['mod_keys', 'mods', 'keys', ['1', '0'], 'restart'], ['f10_key', 'mods', 'keys', ['1', '0'], 'restart'], ['pc_controls', 'mods', 'keys', ['truekeys', 'suspect', 'external'], 'restart'],
   ].map(([id, page, section, choices, when]) => ({ id, page, section, choices, when, value: nativeValues[id] || '' })) });
   const answers = {
     settings_view: view, settings_change: ({ changes }) => { for (const c of changes) set(c.id, c.value); undo = ['change', changes.map((c) => c.id)]; return view(); }, settings_reset: ({ ids, every }) => { for (const r of rows) if (every || ids.includes(r.id)) set(r.id, null); if (every || ids.includes('controls.preset')) { set('controls.preset', 'classic'); set('controls.keyboard_driving', 'on'); } undo = ['reset', ids]; return view(); },
@@ -247,7 +250,10 @@
     native_options: () => nativeOptions(),
     native_options_change: ({ changes }) => { for (const c of changes) nativeValues[c.key] = c.value; return nativeOptions(); },
     native_options_ps5: () => { Object.assign(nativeValues, { upscaler: 'dlss', lighting_quality: 'high' }); return nativeOptions(); },
-    // ?nativefiles: NVIDIA's and AMD's files for SUSPECT NATIVE are there.
+    native_options_console: ({ which }) => { nativeConsole = which; if (which === 'series-s' && nativeValues.resolution === '3840x2160') nativeValues.resolution = '1920x1080'; return nativeOptions(); },
+    native_options_reset: () => { nativeBefore = { ...nativeValues }; for (const key of Object.keys(nativeValues)) delete nativeValues[key]; return nativeOptions(); },
+    native_options_undo: () => { for (const key of Object.keys(nativeValues)) delete nativeValues[key]; Object.assign(nativeValues, nativeBefore); nativeBefore = null; return nativeOptions(); },
+    // ?nativefiles: NVIDIA's, AMD's and Intel's files for SUSPECT NATIVE are there.
     native_files: () => (q.has('engines') ? { ...nativeFiles } : null), native_fetch: ({ what }) => { nativeFiles[what] = true; return { ...nativeFiles }; },
     native_update: async () => {
       if (!nativeHas.offered) throw 'no_release';
@@ -267,7 +273,12 @@
     storage_state: () => ({ caches: [{ id: 'engine', path: '', exists: true, bytes: 9.1e9, files: 1, modified: now, parts: [['shaders', 5.2e9], ['images', 3.9e9]] }], saves: { path: 'C:\\...\\saves', exists: true, bytes: 5e6, parts: [] }, settings: { path: 'C:\\...\\settings.ini', exists: true, bytes: 9000, parts: [] }, settings_toml: { path: 'C:\\...\\suspect.toml', exists: true, bytes: 2000, parts: [] }, backups: 'C:\\Users\\You\\Documents\\Suspect Backups', virage: { path: 'C:\\...\\virage', exists: true, bytes: 8.4e9, parts: [] } }),
     poweroff_count: () => q.get('poweroff') || 'cancelled',
     old_menu: ({ on }) => { mods.menu = on ? 'on' : 'off'; return null; },
-    mods_look: ({ base }) => lookAt(base),
+    // ?several: of several mods given one after another, `bad.7z` cannot be read and `ask.zip` has something to say.
+    mods_look: ({ paths, base }) => {
+      if (q.has('several') && paths[0].endsWith('bad.7z')) throw 'mods_archive';
+      const look = lookAt(base);
+      return q.has('several') && paths[0].endsWith('ask.zip') ? { ...look, outside: 2 } : look;
+    },
     mods_add: async ({ base, replace }) => {
       if (q.has('addslow')) await new Promise((r) => setTimeout(r, 4000));
       if (q.has('addfail') && !(replace && q.get('addfail').startsWith('mods_replace'))) throw q.get('addfail');
@@ -305,8 +316,8 @@
       manifest: { channel: config.channel, launcher: { version: '9.0.1', tag: 'v9.0.1', size: 45913600 }, engines: [{ version: '9.0.1', tag: 'v9.0.1', size: 153064047, notes: {} }], native: nativeHas.offered ? { version: '1.0.1', tag: 'native-v1.0.1', size: 61000000 } : null, news: [], links: {} },
       launcher_newer: !q.has('nativeonly'), engine_newer: !q.has('nativeonly'), native_newer: nativeHas.offered, engine_tag: q.has('nativeonly') ? '' : 'v9.0.1', shaders: q.get('updates') ? { 'v9.0.1': q.get('updates') === 'kept' } : {},
     }),
-    // ?shortcut: the desktop shortcut is there; ?quick=prepare_first|no_game: the window opened by a start without it.
-    shortcut_look: () => (q.has('shortcut') ? 'Suspect' : null), shortcut_make: () => ({ state: 'created', name: 'Suspect' }), shortcut_remove: () => ({ state: 'removed', name: 'Suspect' }), quick_reason: () => q.get('quick'),
+    // ?shortcut: the desktop shortcut is there; ?quick=prepare_first|no_game: the window opened by a start without it (&clean: asked without mods; &going: that start goes on).
+    shortcut_look: () => (q.has('shortcut') ? 'Suspect' : null), shortcut_make: () => ({ state: 'created', name: 'Suspect' }), shortcut_remove: () => ({ state: 'removed', name: 'Suspect' }), quick_reason: () => (q.has('quick') ? { why: q.get('quick'), safe: false, clean: q.has('clean'), going: q.has('going') } : null),
   };
   // ?boost=off|smart|custom: Suspect Boost, a PC short of memory (?enough: one with plenty; ?nodata: no figures).
   const boost = { mode: q.get('boost') || 'off', before_play: true, reopen: false, apps: q.has('boost') ? { 'c:\\web\\web.exe': 'Navegador', 'c:\\chat\\chat.exe': 'Chat de voz', 'c:\\old\\old.exe': 'Editor de fotos' } : {} };
@@ -335,5 +346,6 @@
     event: { listen: async (name, f) => { (window.say_ ??= {})[name] = (payload) => f({ payload }); } },
     window: { getCurrentWindow: () => ({ minimize() {}, toggleMaximize() {}, close() {} }) },
     dialog: { open: async () => null, save: async () => null },
+    path: { downloadDir: async () => 'C:\\Users\\You\\Downloads' },
   };
 }

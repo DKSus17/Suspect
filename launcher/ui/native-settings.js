@@ -25,7 +25,7 @@ function nativeWord(key, word) {
   if (key === 'taa') return [w.off, w.low, w.high][word] || word;
   if (key === 'card_budget' || key === 'stream_budget') return `${word} MB`;
   if (key.startsWith('hdr_') && /^\d+$/.test(word)) return `${word} nits`;
-  return w[word] || { dlss: 'NVIDIA DLSS', fsr: 'AMD FSR', rcas: 'AMD RCAS', cas: 'AMD CAS', nis: 'NVIDIA NIS', j: 'J', k: 'K', l: 'L', m: 'M', d: 'D', e: 'E' }[word] || word;
+  return w[word] || { dlss: 'NVIDIA DLSS', fsr: 'AMD FSR', xess: 'Intel XeSS', ditto: 'DittoSR', rcas: 'AMD RCAS', cas: 'AMD CAS', nis: 'NVIDIA NIS', j: 'J', k: 'K', l: 'L', m: 'M', d: 'D', e: 'E' }[word] || word;
 }
 
 async function nativeDo(command, args) {
@@ -34,49 +34,104 @@ async function nativeDo(command, args) {
   return !!done;
 }
 
+/** Words that an option has only since a version. */
+const NATIVE_LATER = { frame_generator: ['3.2.0', 'xess', 'mvfg'], resolution: ['3.1.1', '3840x1200', '3840x1080'] };
+
 function nativeLine(row) {
   const [name, about] = nativeOption(row.id);
-  const control = choice(row.value, row.choices, (word) => nativeWord(row.id, word), (value) => nativeDo('native_options_change', { changes: [{ key: row.id, value }] }), say('opt_games'));
+  const [since, ...later] = NATIVE_LATER[row.id] || [];
+  const more = row.id === 'frame_generator' && nativeSince(since);
+  // Not chosen, the frame limit is 60 since 3.2.0; before, the game's own 30.
+  const sixty = row.id === 'frame_rate' && nativeSince('3.2.0');
+  const control = choice(row.value, row.choices.filter((c) => !later.includes(c) || nativeSince(since) || c === row.value), (word) => nativeWord(row.id, word), (value) => nativeDo('native_options_change', { changes: [{ key: row.id, value }] }), say(sixty ? 'opt_default_60' : 'opt_games'));
   control.dataset.focus = row.id;
-  const line = optionRow(name, about, control, !!row.value);
+  const line = optionRow(name, more ? [about, h('p', { class: 'note' }, `${nativeWords().text.xess} ${nativeWords().text.mvfg}`)] : about, control, !!row.value);
   line.dataset.option = row.id;
   const when = optionWhen(row);
   if (when) line.querySelector('.name').append(' ', h('span', { class: 'tag', title: say(`${when}_t`) }, say(when)));
   return line;
 }
 
-/** The PS5 Pro profile as one card: pressed while every option is as it sets it. */
+/** The PS5 Pro profile and the two consoles by themselves, each a card: pressed while the options are as it sets them. */
 function nativeProfile(view) {
-  if (!S.boot.pc.features.ray_tracing) return null;
   const { text } = nativeWords();
-  return panel(text.profile, null, h('div', { class: 'cards' }, h('button', { type: 'button', class: 'card', 'data-focus': 'native-ps5', disabled: view.running, 'aria-pressed': String(view.ps5_on), onclick: async () => {
-    if (!(await ask(text.ps5q, { yes: say('apply') }))) return;
+  const card = (focus, name, about, on, question, apply, warnings) => h('button', { type: 'button', class: 'card', 'data-focus': focus, disabled: view.running, 'aria-pressed': String(on), onclick: async () => {
+    if (!(await ask(question, { yes: say('apply') }))) return;
     // The profile may have changed the console, which every later save of this window sends whole.
-    if (await attempt('native_options_ps5')) { await reload(); toast(say('applied')); }
+    if (await apply()) { await reload(); toast(say('applied')); }
     await draw();
-  } }, h('b', null, say('p_ps5-pro')), h('span', null, text.ps5), view.ps5_x && h('span', { class: 'p-size warn-t' }, text.ps5x), view.ps5_short && h('span', { class: 'p-size warn-t' }, say('opt_memory')))));
+  } }, h('b', null, name), h('span', null, about), warnings.map((words) => words && h('span', { class: 'p-size warn-t' }, words)));
+  const larger = view.s_size && text.consize.replace('{0}', nativeWord('resolution', view.rows.find((r) => r.id === 'resolution').value)).replace('{1}', nativeWord('resolution', view.s_size));
+  const of = (which, about, size, classic) => {
+    const name = say(`p_${which}`);
+    return card(`native-${which}`, name, `${about}${size ? '' : ` ${text.constay}`}`, view.console === which, `${text.conq.replace('{0}', name)}${size ? ` ${size}` : ''}`, () => attempt('native_options_console', { which }), [size, classic]);
+  };
+  return panel(text.profile, null, h('div', { class: 'cards' },
+    S.boot.pc.features.ray_tracing && card('native-ps5', say('p_ps5-pro'), text.ps5, view.ps5_on, text.ps5q, () => attempt('native_options_ps5'), [view.ps5_x && text.ps5x, view.ps5_short && say('opt_memory')]),
+    of('series-x', text.conx, '', view.ps5_x && text.ps5x), of('series-s', text.cons, larger, view.s_x && text.consx)));
 }
 
-/** What the player should know about frame generation as the file has it: MVFG and DittoSR are Classic's alone, and
- * where FSR generates the frames it takes AMD's files, which the Graphics page also gets. */
+/** All of these pages back to the game's own, and what the last reset replaced, of this window or of F1. */
+function nativeResets(view) {
+  const { text } = nativeWords();
+  const once = (question, yes, then) => async () => { if (await ask(question, { yes, danger: true })) await then(); };
+  return h('div', { class: 'row-flex' },
+    view.undo && btn(say('opt_undo_do', say('opt_reset_all')), once(text.undoq, say('opt_undo'), () => nativeDo('native_options_undo')), 'quiet', { disabled: view.running, 'data-focus': 'native-undo' }),
+    btn(say('opt_reset_all'), once(text.resetq, say('pro_reset'), () => nativeDo('native_options_reset')), 'quiet', { disabled: view.running, 'data-focus': 'native-reset' }));
+}
+
+/** What the player should know about frame generation as the files have it: which generator is not in this version, which
+ * maker's files are missing (AMD's are also on the Graphics page), and what the number chosen comes to on this card. */
 async function nativeFgNotes(view) {
   const value = (key) => view.rows.find((r) => r.id === key)?.value || '';
-  const { text } = nativeWords();
+  const { text } = nativeWords(), name = (who) => nativeWord('frame_generator', who);
   const notes = [];
-  if (['mvfg', 'ditto'].includes(value('frame_generator'))) notes.push(h('p', { class: 'note' }, text.fgclassic));
-  if (!['', 'off'].includes(value('frame_generation')) && (view.fsr_frames || value('frame_generator') === 'fsr')) {
-    const files = await call('native_files').catch(() => null);
-    if (files && !files.fsr) notes.push(h('div', { class: 'callout', role: 'status' }, h('span', null, text.fgfsr), nativeGet('fsr', 'primary')));
+  const note = (words) => notes.push(h('p', { class: 'note' }, words));
+  const callout = (words, button) => notes.push(h('div', { class: 'callout', role: 'status' }, h('span', null, words), button));
+  const picked = value('frame_generator'), asked = parseInt(value('frame_generation'), 10) || 1, recent = nativeSince('3.2.0');
+  // These words are taken for the automatic one; Intel's before 3.2.0, and NVIDIA's on a card without it, make none there.
+  const lacks = picked === 'ditto' || (picked === 'mvfg' && !recent);
+  if (lacks) note(text.fgclassic.replace('{0}', name(picked)));
+  if (asked < 2) return notes;
+  if (!recent && (picked === 'xess' || (picked === 'dlss' && view.fsr_frames))) {
+    note(text.fgnone.replace('{0}', name(picked)));
+    return notes;
   }
+  const { hags, refresh } = S.boot.pc, files = await call('native_files').catch(() => null);
+  // Through Streamline, without which the MFG Unlocker is not loaded and FSR generates.
+  const paced = view.streamline && hags !== false && files?.dlss !== false;
+  const named = !lacks && ['fsr', 'xess', 'mvfg'].includes(picked);
+  const who = named ? picked : view.fsr_frames && !(view.unlocker && paced) ? 'fsr' : 'dlss';
+  const most = { fsr: 2, xess: engineCard()?.maker === 'intel' ? 4 : 2 }[who] || 6;
+  if (who !== 'dlss' && files?.[who] === false) callout(text[`fg${who}`], nativeGet(who, 'primary'));
+  if (asked > most) note(text.fgmost.replace('{0}', name(who)).replaceAll('{1}', most));
+  if (who === 'mvfg') note(text.fgmvfg);
+  if (!named && hags === false && (!view.fsr_frames || view.unlocker)) callout(`${say('notice_hags')}. ${say('notice_hags_t')}`, btn(say('open_windows'), () => attempt('open_windows_page', { which: 'graphics' })));
+  if (who !== 'dlss') return notes;
+  if (view.unlocker) {
+    note(say('fg_unlocked'));
+    if (files?.fsr === false) callout(text.fgspare, nativeGet('fsr'));
+  }
+  if (view.rtx40 && asked > 2) note(view.rtx40 === 'on' ? text.fg40 : text.fgmost.replace('{0}', name(who)).replaceAll('{1}', 2));
+  if (view.rtx40 === 'vsync' && asked > 2) note(text.fg40sync.replace('{0}', nativeOption('sync_interval')[0]).replace('{1}', say('nav_display')).replace('{2}', say('opt_games')));
+  // (Only Streamline has the frames it generates wait for the screen.)
+  if (paced && asked > 2 && (value('tearing') === '0' || value('sync_interval') >= 1) && refresh && refresh / asked < 30) note(text.fgvsync.replace('{0}', refresh).replace('{1}', asked).replace('{2}', Math.round(refresh / asked)));
   return notes;
+}
+
+/** The player's own MFG Unlocker, as on Classic's page, for the cards that need it; one before 3.2.0 is not given it. */
+async function nativeUnlocker(view) {
+  if (!nativeSince('3.2.0') || !nvidiaCard() || !view.fsr_frames) return null;
+  const state = await attempt('mfg_state');
+  return state?.use_here === 'needed' && unlockerRow(state, view);
 }
 
 const nativePage = (page) => async () => {
   const view = await attempt('native_options');
-  const head = h('div', { class: 'head' }, h('div', null, h('h1', null, say(`nav_${page}`)), h('p', null, nativeWords().text.sub)));
+  const head = h('div', { class: 'head' }, h('div', null, h('h1', null, say(`nav_${page}`)), h('p', null, nativeWords().text.sub)), view && nativeResets(view));
   if (!view) return [head];
   const rows = (list) => h('fieldset', { class: 'o-rows', disabled: view.running }, list.map(nativeLine));
-  const fg = page === 'nvidia' ? await nativeFgNotes(view) : [];
+  const fg = page === 'nvidia' ? [await nativeUnlocker(view), ...await nativeFgNotes(view)] : [];
   const sections = NATIVE_PAGES[page].map((section) => {
     const list = view.rows.filter((r) => r.page === page && r.section === section);
     if (!list.length) return null;

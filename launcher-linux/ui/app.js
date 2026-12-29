@@ -1073,11 +1073,11 @@ function nav() {
 
 /** The window's own buttons, in the language chosen. */
 function titleBar() {
-  for (const [id, key] of [['btn-min', 'minimise'], ['btn-max', 'maximise'], ['btn-close', 'close'], ['btn-patreon', 'patreon_title']]) {
+  for (const [id, key] of [['btn-min', 'minimise'], ['btn-max', 'maximise'], ['btn-close', 'close'], ['btn-kofi', 'kofi_title']]) {
     $(id).title = say(key);
     $(id).setAttribute('aria-label', say(key));
   }
-  $('btn-patreon').lastElementChild.textContent = say('patreon');
+  $('btn-kofi').lastElementChild.textContent = say('kofi');
   $('tb-version').textContent = S.boot?.version || '';
 }
 
@@ -1110,7 +1110,7 @@ async function start() {
   $('btn-min').addEventListener('click', () => win.minimize());
   $('btn-max').addEventListener('click', () => win.toggleMaximize());
   $('btn-close').addEventListener('click', () => win.close());
-  $('btn-patreon').addEventListener('click', () => attempt('open_link', { which: 'patreon' }));
+  $('btn-kofi').addEventListener('click', () => attempt('open_link', { which: 'kofi' }));
   T.event.listen('engine', async ({ payload: p }) => {
     const old = S.engine;
     if (p.state === 'preparing' || p.state === 'running') {

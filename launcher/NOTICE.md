@@ -57,25 +57,28 @@ launcher downloads as one file from Suspect's own releases (`Suspect-Native-<ver
 against its SHA-256, puts in a folder of its own (`native`, as `suspect-native.exe`) and starts. It has
 releases of its own.
 
-**What it is.** Suspect Native 3.1.1 is a **modified version of Darner** (Darner Native v2026.12.25.01, by
+**What it is.** Suspect Native 3.2.0 is a **modified version of Darner** (Darner Native v2026.12.28.01, by
 TrustNo1 and its contributors, https://git.gtahub.st/TrustNo1/Darner, commit
-`b71ed8599c0f9f07d39a3141ee0c099b9b441eae`, GPL-3.0-or-later). Modified by the Suspect project from 2026-12-26 to 2026-12-29. What
+`738fa445bb6b646a024bc0aa9401339d7f14f081`, GPL-3.0-or-later). Modified by the Suspect project from 2026-12-26 to 2026-12-29. What
 was changed: the names that the program, its windows, its logs, its messages and its menu texts show ("SUSPECT NATIVE"
 and "Suspect" where Darner's stood); the look of its windows and menus, its icon and its version resource; the names
 of its program and of its log files; its version number, which is Suspect's own; a start without a window of its own for the work before the game, which this
 launcher shows in its own window instead; and it does not ask Darner's site for new versions. Its switches have
 our name (`SUSPECT_NATIVE_*`, `DARNER_*` in Darner and in our 3.0.0), and so do the packages it is made of and the parts it writes
-beside itself. The vibration of the pads is as Darner put it right in its v2026.12.26.01. It also has what Darner's authors (trustno1-coder, HungrySharkNet,
-Zenka, ntsthay, LooN, LazyRedCat, sher1y) did after v2026.12.25.01 to the picture, its shape and the interface's on wide screens, its pacing, the card's memory, the recording of its commands,
-loading, the log and running under Wine, and the Suspect project's own additions for a benchmark's module and for a few
-settings and messages. It is our build and not a release of Darner's: Darner's authors did not
+beside itself. The Suspect project added frame generation with MVFG (from ps5-mvfg by Swordpdf, brought to the PC by Yve
+(Omnicrash), GPL-3.0-or-later, by way of Suspect Classic), the motion of moving shadows with AMD's frame generation (after
+LarpCity and Amelo32's larp), the interface's own picture at 3840x2160 (after lixonik's work for Vodka), changes for a
+benchmark's module and for some settings and messages, and parts brought from other GPL-3.0-or-later ports, among them
+Tequila by recompdev, Hustler-AMD by notpyrodonkey, PengVIn, Victory Bogdy by ByBogdy and clancy-larp by ka1qux. Suspect
+Native's unlock of 3x and more on RTX 40 comes from Darner and was first written by ZerefDragnee1l. Its own `NOTICE.md` names
+each one and where it comes from. It is our build and not a release of Darner's: Darner's authors did not
 make it, do not sponsor or endorse it and do not answer for it. Its problems are reported to us. It makes the game's
 programs on the player's PC from the player's own copy of the game, and has no file of a game in it.
 
 **Its source (GPL-3.0, section 6).** The complete corresponding source of that file, with those changes, comes with
 every release of ours that has the file, as `Suspect-Native-<version>-source.zip`. The changes alone are
 `native/vibration.patch`, `native/identity.patch`, `native/switches.py`, `native/names.py`, `native/features.patch` and the other `.patch` files in `native/`, in this program's source, and Darner's own source is at https://git.gtahub.st/TrustNo1/Darner
-(tag `v2026.12.25.01`). How to build it is in `scripts/build-native.ps1`.
+(tag `v2026.12.28.01`). How to build it is in `scripts/build-native.ps1`.
 
 **Its licence and credits.** Darner's `LICENSE`, `NOTICE.md`, `CREDITS.md` and `THIRD-PARTY-NOTICES.md`, and the
 `LICENSE` and `THIRD-PARTY.md` of the TrueKeys in it, go with the file word for word (the build puts them in
@@ -132,11 +135,12 @@ every release of ours that has the file, as `Suspect-Native-<version>-source.zip
 
 - Microsoft DirectX Agility SDK 1.620.2 (`D3D12Core.dll`) — Microsoft licence. This one is carried inside the file,
   which writes it beside itself; its licence text goes with the file (`microsoft-d3d12-license.txt`).
-- NVIDIA DLSS and Streamline, and AMD FidelityFX (FSR). They are not in the file and not in the launcher. On an NVIDIA
+- NVIDIA DLSS and Streamline, AMD FidelityFX (FSR), and Intel XeSS (frame generation: `libxess_fg.dll`, `libxell.dll`,
+  Intel Simplified Software License). They are not in the file and not in the launcher. On an NVIDIA
   card the launcher gives Suspect Native the DLSS and Streamline files that a Suspect Classic version already has, and
   the DLSS 5 file for the card. They stay in Native's folder when that version is deleted.
-  Otherwise, when the player asks, Suspect Native fetches them from NVIDIA's and AMD's own GitHub and checks them
-  (`suspect-native.exe get-dlss`, `get-fsr`). NVIDIA and AMD do not sponsor or endorse this program.
+  Otherwise, when the player asks, Suspect Native fetches them from NVIDIA's, AMD's and Intel's own GitHub and checks
+  them (`suspect-native.exe get-dlss`, `get-fsr`, `get-xess`). NVIDIA, AMD and Intel do not sponsor or endorse this program.
 - SDL3 — zlib licence. It is not in the file and nothing downloads it.
 
 NVIDIA's Frame Warp runtime (`nvngx_latewarp.dll`) is not included and not downloaded.
@@ -151,7 +155,8 @@ NVIDIA's Frame Warp runtime (`nvngx_latewarp.dll`) is not included and not downl
 - Microsoft Visual C++ Redistributable x64 — Microsoft licence. The launcher checks that it is installed and
   says how to install it from Microsoft.
 - MFG Unlocker by dashdogy — MIT. It is not included or downloaded: the player gives their own copy, and the launcher
-  copies it to the engine's folder.
+  copies it to the engine's folder. Suspect Native, from 3.2.0 on, is told where that copy is on an RTX 20 or 30, unless the
+  player turned it off.
 - Mods. The player gives their own, and the launcher copies them to the mods folder. Each one stays under its own licence.
 
 ## Typeface
@@ -202,13 +207,18 @@ The background and the emblem of the window were made with OpenAI's image model 
   native start (`native_preflight.rs`, `driver_check`). AMD's card numbers by generation are those of Darner
   v2026.12.25.01 (`native/crates/darner-pc/src/render/card.rs`, `Radeon::of`), GPL-3.0-or-later.
 
+- By pull request to this project (GPL-3.0-or-later): rohKane (112), Suspect Native's shader cache in the folder the player
+  chooses (`src-tauri/src/tools/shader_cache.rs` and what goes with it); sikrohytv125 (117), "Reset all" with its undo for
+  Suspect Native (`src-tauri/src/native_settings.rs`); klizas (https://github.com/klizas), the Linux launcher's scripts
+  (`launcher/linux/`).
+
 ## Ideas and prior work
 
 - Starting Suspect Native and following it (`src-tauri/src/native.rs`, December 2026) is written for this launcher over
   Darner's own commands. The way a launcher hands a start on to this engine and tells how far it is was first done by
-  **Polka** (https://github.com/polka-port/polka, GPL-3.0-or-later; `native/apps/game/src/polka_core.rs`), which was
-  studied for it. Polka's own credits name, among others, LarpSandwich Native (MochaMishu) and Clyxly Native
-  (tikD1337).
+  **Polka** by tomk134 and GASBOGAMES (https://github.com/polka-port/polka, GPL-3.0-or-later;
+  `native/apps/game/src/polka_core.rs`), which was studied for it. Polka's own credits name, among others, LarpSandwich
+  Native (MochaMishu) and Clyxly Native (tikD1337).
 
 - Trying again, for some seconds, a rename that another program holds up during an update (`src-tauri/src/update.rs` and
   `selfupdate.rs`), and keeping the marker for the traces of a lost card until the game is there, for three starts at most

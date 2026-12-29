@@ -54,8 +54,10 @@ const drawn = (main) => main.querySelectorAll('[data-option]').map((el) => el.ge
   const defs = [...text('../src-tauri/src/native_settings.rs').matchAll(/^\s+d\("(\w+)", "(\w+)", "(\w+)",/gm)];
   assert.ok(defs.length > 90, 'the options of Native were not found');
   assert.equal(Object.keys(w.window.NATIVE_WORDS).length, 13);
+  for (const [lang, words] of Object.entries(w.window.NATIVE_WORDS)) for (const key of Object.keys(w.window.NATIVE_WORDS.en.text)) assert.ok(words.text[key], `${lang}: no ${key}`);
   for (const [, key, page, section] of defs) {
-    assert.ok(w.NATIVE_PAGES[page]?.includes(section), `${key} is on no section`);
+    // (Those of the Mods page are a part of it, tried below.)
+    assert.ok(page === 'mods' || w.NATIVE_PAGES[page]?.includes(section), `${key} is on no section`);
     for (const [lang, words] of Object.entries(w.window.NATIVE_WORDS)) assert.ok([words.labels[key]].flat()[0]?.length > 1, `${lang}: no name for ${key}`);
   }
 }
@@ -474,6 +476,48 @@ for (const [query, text] of [
   await files.app.dropped([FILE]);
   await files.key('nav_graphics').fire('click');
   assert.equal(files.S.page, 'graphics');
+  // Several at once: one after another, each with its own look, and one word at the end of which went in and which not.
+  const all = await mods('?later&several');
+  const [good, odd, stop, dll, ini] = ['a.zip', 'ask.zip', 'bad.7z', 'x.dll', 'x.ini'].map((f) => `C:\\D\\${f}`);
+  const going = all.app.dropped([good, dll, odd, stop, ini]);
+  await going;
+  assert.deepEqual(all.asked('mods_add').map((a) => a.paths), [[good]]);
+  assert.ok(all.main.textContent.includes(words.mo_nth[0].replace('{0}', '2').replace('{1}', '4')) && all.key('mo_put'), 'the second one asks');
+  await all.app.dropped([FILE]);
+  assert.ok(said(all).includes(words.mo_later[0]) && !all.asked('mods_look').some((a) => a.paths[0] === FILE), 'what is under way goes first');
+  await all.key('cancel').fire('click');
+  assert.deepEqual(all.asked('mods_look').map((a) => a.paths), [[good], [odd], [stop], [dll, ini]]);
+  assert.deepEqual(all.asked('mods_add').map((a) => a.paths), [[good], [dll, ini]]);
+  const sum = all.main.querySelector('#mods-given').textContent;
+  for (const part of [words.mo_in[0].replace('{0}', '2'), words.mo_out[0].replace('{0}', '2'), 'a.zip', `ask.zip: ${words.mo_skip[0]}`, `bad.7z: ${words.e_mods_archive[0]}`, 'x.dll, x.ini']) assert.ok(sum.includes(part), `${part}: ${sum}`);
+  assert.ok(all.key('mo_add'), 'and there is place for more');
+  await all.key('close').fire('click');
+  assert.ok(!all.main.querySelector('#mods-given'));
+  // The page is left in the middle: what did not go in is said.
+  await all.app.dropped([good, odd, stop]);
+  await all.app.go('play');
+  assert.ok(said(all).includes(`${words.mo_in[0].replace('{0}', 'a.zip')} ${words.mo_out[0].replace('{0}', 'ask.zip, bad.7z')}`), said(all));
+  assert.ok(!all.S.given);
+
+  // The keys that SUSPECT NATIVE leaves to mods: with one that reads them, and as its file has them.
+  const keys = await mods('?later&engines=native&nativeversion=v3.2.0-beta1');
+  assert.ok(keys.titles().includes(words.mo_keys[0].replace('{0}', 'SUSPECT NATIVE')));
+  const [leave, f10] = ['mod_keys', 'f10_key'].map((k) => () => keys.main.querySelector(`[data-focus="keys-${k}"]`));
+  for (const [el, on] of [[leave, true], [f10, true], [f10, false]]) {
+    el().checked = on;
+    await el().fire('change');
+  }
+  const whose = keys.main.querySelector('[data-focus="keys-pc_controls"]');
+  assert.deepEqual(whose.querySelectorAll('option').map((o) => o.textContent), ['TrueKeys', 'Suspect', words.mo_keys_other[0]]);
+  whose.value = 'external';
+  await whose.fire('change');
+  assert.deepEqual(keys.asked('native_options_change').map((a) => a.changes[0]), [{ key: 'mod_keys', value: '0' }, { key: 'f10_key', value: '0' }, { key: 'f10_key', value: '' }, { key: 'pc_controls', value: 'external' }]);
+  assert.ok(leave().checked && !f10().checked);
+  for (const query of ['?later&engines=native&nativeversion=v3.1.1', '?later&engines&nativeversion=v3.2.0', '?later']) {
+    const w = await mods(query);
+    assert.ok(!w.main.querySelector('[data-focus="keys-mod_keys"]') && w.asked('native_options').length === 0, query);
+  }
+
   // Of two dropped one after the other the last counts, even if the first is looked at for longer.
   const turns = await mods('?later&files&card=50&own&look=card');
   const first = turns.app.dropped(['C:\\First.zip']), second = turns.app.dropped(['C:\\Second.zip']);
@@ -518,6 +562,7 @@ for (const [query, text] of [
   await pick.key('mo_folder').fire('click');
   assert.deepEqual(pick.asked('mods_look').map((a) => a.paths), [['C:\\a.asi', 'C:\\a.ini'], ['C:\\Mods\\A']]);
   assert.ok(options[0].multiple && options[1].directory);
+  assert.equal(options[0].defaultPath, 'C:\\Users\\You\\Downloads');
   pick.dialog.open = async () => null;
   await pick.key('mo_add').fire('click');
   assert.equal(pick.asked('mods_look').length, 2);
@@ -526,6 +571,9 @@ for (const [query, text] of [
   const list = await mods('?later&own&shared&elsewhere&also&mfg');
   const shown = list.main.textContent;
   for (const part of [words.mo_loaded[0], words.mo_failed[0].replace('{0}', words.mo_why_126[0]), words.mo_failed[0].replace('{0}', `long.asi: ${words.mo_why_225[0]}`), words.mo_nodata[0], words.mo_off[0], words.mo_handed[0].replace('{0}', 'ViceHook.dll'), words.mo_missing[0].replace('{0}', 'long.dll'), words.mo_there[0].replace('{0}', 'v1.0.0'), 'other.asi']) assert.ok(shown.includes(part), part);
+  list.S.boot.mods.mods.find((m) => m.last.error === 126).last.needs = 'd3dx9_43.dll';
+  await list.draw(false);
+  assert.ok(list.main.textContent.includes(words.mo_needs[0].replace('{0}', 'd3dx9_43.dll')), 'the library that is missing is named');
   const labelled = (text) => list.main.querySelectorAll('[aria-label]').find((el) => el.getAttribute('aria-label') === text);
   const turn = labelled('Load Trainer 1.4');
   turn.checked = false;
@@ -565,14 +613,14 @@ for (const [query, text] of [
   await third.go('play');
   assert.ok(told(third), 'with a Classic of 3.0.0 too');
 
-  // A winmm.dll that a start without mods has all the same: said with SUSPECT NATIVE alone, under that start.
-  const row = words.mo_winmm[0].replace('{0}', 'SUSPECT NATIVE');
-  for (const [query, there] of [['?later&engines=native&winmm', true], ['?later&engines&winmm', false], ['?later&engines=native', false]]) {
+  // A loader that a start without mods may have all the same: said by its name with SUSPECT NATIVE alone, under that start.
+  for (const [query, names, ...files] of [['?later&engines=native&winmm', 'winmm.dll', 'winmm.dll', 'native\\winmm.dll'], ['?later&engines=native&xinput', 'xinput1_4.dll', 'native\\xinput1_4.dll'],
+    ['?later&engines=native&winmm&xinput', 'winmm.dll, xinput1_4.dll', 'winmm.dll', 'native\\winmm.dll', 'native\\xinput1_4.dll'], ['?later&engines&winmm&xinput'], ['?later&engines=native']]) {
     const w = await mods(query);
-    assert.equal(w.titles().at(-1), there ? row : words.clean_title[0], query);
-    if (!there) continue;
+    assert.equal(w.titles().at(-1), names ? words.mo_winmm[0].replace('{0}', 'SUSPECT NATIVE').replace('{1}', names) : words.clean_title[0], query);
+    if (!names) continue;
     const text = w.main.textContent;
-    assert.ok(text.includes(words.mo_winmm_t[0].replace('{0}', words.clean_do[0])) && text.includes('Suspect\\native\\winmm.dll') && text.includes('Suspect\\native\\native\\winmm.dll'), text);
+    assert.ok(text.includes(words.mo_winmm_t[0].replace('{0}', words.clean_do[0])) && files.every((file) => text.includes(`Suspect\\native\\${file}`)), text);
   }
 
   // Spotify Radio still in a version: the folder waits, PLAY does not, and the notice goes once it is read.
@@ -1304,6 +1352,39 @@ const button = (label) => later.main.querySelectorAll('button').find((b) => b.te
   for (const code of ['gpu', 'no_gpu', 'no_dx12', 'no_mesh_shaders', 'gpu_old', 'sm_old', 'driver_old', 'driver_old_low', 'no_rebar']) assert.ok(later.words[`c_${code}`], `the check "${code}" has no text`);
   const count = (w, name) => [...w.calls].filter((c) => c[0] === name).length;
 
+  // Why SUSPECT NATIVE has work before the game, what the game will stop for if it opens before all of it is made, and both by every word of the program's.
+  {
+    const w = await open('?later&engines=native');
+    w.use('en');
+    const said = (e) => { w.S.engine = { state: 'preparing', stage: 'native_files', message: '', short: '', done: 0, total: 0, ...e }; const box = w.document.createElement('div'); box.append(...w.playButton()); return box.querySelector('.vs-quick')?.textContent || ''; };
+    const en = (key) => w.words[key][0];
+    const codes = [...text('../src-tauri/src/native.rs').split('#[cfg(test)]')[0].matchAll(/"native_(new|update|card|first|left|next|room)"/g)].map((m) => m[1]);
+    assert.equal(new Set(codes).size, 7, 'the words of native.rs were not found');
+    assert.equal(said({}), '');
+    assert.equal(said({ message: 'native_new' }), en('play_build_native'));
+    for (const code of ['native_update', 'native_card']) {
+      assert.equal(said({ message: code }), en(code));
+      assert.equal(w.playText(), en(code));
+    }
+    assert.equal(said({ message: 'native_card', stage: 'native_pipelines' }), `${en('native_card')} ${en('native_left')}`, 'said beside "Play now", before it is pressed');
+    assert.equal(said({ message: 'native_new', stage: 'native_pipelines', short: 'native_first' }), en('native_first'));
+    // While the game is open, and (no room on the disk) until a start has it.
+    const notice = async (engine, noRoom) => { Object.assign(w.S, { engine, noRoom }); await w.go('play'); return (w.main.querySelector('.vs-notice')?.textContent || '').replaceAll('\u00a0', ' '); };
+    for (const short of ['native_first', 'native_left', 'native_next', 'native_room']) assert.equal(await notice({ state: 'running', short }, short === 'native_room'), en(short));
+    assert.equal(await notice({ state: 'idle' }, true), en('native_room'));
+    assert.equal(await notice({ state: 'running', short: '' }, false), '');
+    assert.equal(await notice({ state: 'idle' }, false), '');
+    w.S.engines.active = 'classic';
+    assert.equal(await notice({ state: 'idle' }, true), '', 'it was said of the other engine');
+  }
+  // A start from a shortcut that opened the window: begun here as it was asked, or, where it goes on, only followed.
+  for (const [query, begun] of [['prepare_first&clean', [{ safe: false, clean: true }]], ['prepare_first', [{ safe: false, clean: false }]], ['prepare_first&going', []], ['no_game', []]]) {
+    const w = await open(`?later&engines=native&quick=${query}`);
+    await w.window.openedQuick();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.deepEqual([...w.calls].filter((c) => c[0] === 'play').map((c) => ({ ...c[1] })), begun, query);
+    assert.equal(w.S.quick, query.split('&')[0]);
+  }
   // Every page, in every language, with either engine in use and with one that cannot run here.
   for (const query of ['?engines', '?engines=native', '?later&engines=native&nativefiles', '?engines=native&nativeno=driver_old', '?engines&nativeno=no_engine', '?engines=native&nativeno=some_new_code', '?new&engines=native',
     '?engines=native&offered&updates&nativeonly&nativesaves&amd&norebar&olddriver', '?engines&nativeno=no_engine&offered&updates', '?engines&nativeno=no_engine&nativegpu=sm_old&offered', '?engines=native&nativeno=gpu_old']) {
@@ -1338,14 +1419,22 @@ const button = (label) => later.main.querySelectorAll('button').find((b) => b.te
   assert.equal(drawn(native.main).length, 0, 'settings: no option of Classic\'s');
   assert.ok(native.main.textContent.includes(native.words.eng_classic_only[0]), 'settings says whose it is');
   // Native's own options: each page shows its rows (the game's own fields behind their switch), and a choice writes that one.
-  for (const [page, ids] of [['graphics', ['texture_detail', 'aniso']], ['display', ['resolution', 'tearing']], ['nvidia', ['upscaler', 'frame_generation', 'frame_generator']], ['performance', ['crowd_density']]]) {
+  for (const [page, ids] of [['graphics', ['texture_detail', 'aniso']], ['display', ['resolution', 'frame_rate', 'sync_interval', 'tearing']], ['nvidia', ['upscaler', 'frame_generation', 'frame_generator']], ['performance', ['crowd_density']]]) {
     assert.ok(native.pageThere(page), page);
     await native.go(page);
     assert.equal(native.S.page, page);
     assert.deepEqual(drawn(native.main), ids, page);
   }
   await native.go('nvidia');
-  assert.ok(native.main.textContent.includes('MVFG') && native.main.textContent.includes('DittoSR'), 'a generator of Classic\'s alone is said to be');
+  assert.ok(native.main.textContent.includes(native.window.NATIVE_WORDS.en.text.fgclassic.replace('{0}', 'MVFG (experimental)')), 'a generator this version lacks is said to be');
+  // The frame limit nobody chose: 60 since 3.2.0, the game's own before.
+  for (const [version, word] of [['v3.1.1', 'opt_games'], ['v3.2.0', 'opt_default_60']]) {
+    const one = await open(`?later&engines=native&nativeversion=${version}`);
+    one.use('en');
+    await one.go('display');
+    const limit = one.main.querySelectorAll('[data-option]').find((el) => el.getAttribute('data-option') === 'frame_rate');
+    for (const w of ['opt_games', 'opt_default_60']) assert.equal(limit.textContent.includes(one.words[w][0]), w === word, `${version}: ${w}`);
+  }
   const sent = (name) => JSON.parse(JSON.stringify(native.calls.filter((c) => c[0] === name).map((c) => c[1] ?? null)));
   await native.go('performance');
   await native.main.querySelectorAll('button').find((b) => b.textContent === '50%').fire('click');
@@ -1363,6 +1452,42 @@ const button = (label) => later.main.querySelectorAll('button').find((b) => b.te
   await asked.querySelectorAll('button').at(-1).fire('click');
   await done;
   assert.equal(sent('native_options_ps5').length, 1);
+  // The two consoles beside it, the same way; a resolution that Series S has not is told before it is changed.
+  const card = (which) => native.main.querySelector(`[data-focus="native-${which}"]`);
+  const { text: said } = native.window.NATIVE_WORDS.en;
+  const larger = said.consize.replace('{0}', '3840 × 2160').replace('{1}', '1920 × 1080');
+  const take = async (which, yes) => { const going = card(which).fire('click'), question = asked.textContent; await asked.querySelectorAll('button').at(yes ? -1 : 0).fire('click'); await going; return question; };
+  assert.ok(card('series-s').textContent.includes(said.constay) && !card('series-s').textContent.includes(larger));
+  await native.core.invoke('native_options_change', { changes: [{ key: 'resolution', value: '3840x2160' }] });
+  await native.go('graphics');
+  assert.ok(card('series-s').textContent.includes(larger) && !card('series-s').textContent.includes(said.constay) && card('series-x').textContent.includes(said.constay));
+  assert.ok((await take('series-x', false)).includes('.before-ps5'));
+  assert.equal(sent('native_options_console').length, 0);
+  assert.ok(!(await take('series-x', true)).includes(larger) && card('series-x').getAttribute('aria-pressed') === 'true');
+  assert.ok((await take('series-s', true)).includes(larger));
+  assert.deepEqual(sent('native_options_console'), [{ which: 'series-x' }, { which: 'series-s' }]);
+  assert.deepEqual(['series-x', 'series-s'].map((which) => card(which).getAttribute('aria-pressed')), ['false', 'true']);
+  // "Reset all" asks first too, and has its undo on every page of these until it is used.
+  const pressed = (key) => native.main.querySelectorAll('button').find((b) => b.getAttribute('data-focus') === key);
+  const answer = async (key, yes) => {
+    const going = pressed(key).fire('click');
+    await asked.querySelectorAll('button').at(yes ? -1 : 0).fire('click');
+    await going;
+  };
+  const setOn = async (page) => { await native.go(page); return native.main.querySelectorAll('[data-option]').filter((el) => el.className.split(' ').includes('set')).length; };
+  assert.ok(!pressed('native-undo'), 'nothing was reset yet');
+  await answer('native-reset', false);
+  assert.equal(sent('native_options_reset').length, 0);
+  const [before, resolution] = [await setOn('performance'), await setOn('display')];
+  await answer('native-reset', true);
+  assert.equal(sent('native_options_reset').length, 1);
+  assert.ok(before + resolution > 0);
+  for (const page of Object.keys(native.NATIVE_PAGES)) assert.equal(await setOn(page), 0, `${page}: all of it is reset`);
+  assert.ok(pressed('native-undo').textContent.includes(native.words.opt_reset_all[0]));
+  await answer('native-undo', true);
+  assert.deepEqual([sent('native_options_undo').length, await setOn('performance'), await setOn('display')], [1, before, resolution]);
+  assert.ok(!pressed('native-undo'), 'one step back');
+  await native.go('graphics');
   assert.equal(sent('settings_view').length + sent('settings_change').length, 0, 'nothing of Classic\'s file');
   // The benchmarks are of both engines: VIrage, without Classic's A/B comparison.
   await native.go('bench');
@@ -1439,6 +1564,9 @@ const button = (label) => later.main.querySelectorAll('button').find((b) => b.te
   // A start that failed: its code in words, the engine's own words after them, and Classic offered only where it runs.
   assert.equal(old.errorText('native:gpu:no_dxr'), old.words.eng_why_no_dxr[0]);
   assert.equal(old.errorText('native:start_failed:suspect-native.exe: Access is denied. (os error 5)'), `${old.words.eng_fail_start_failed[0]} suspect-native.exe: Access is denied. (os error 5)`);
+  // The program it makes on this PC, blocked by the antivirus: said as such, in whatever language Windows says it.
+  for (const code of [225, 226]) assert.ok(old.errorText(`native:start_failed:starting C:\\Data\\native\\native\\suspect-native.exe: No se pudo completar. (os error ${code}) El registro`).startsWith(old.words.eng_fail_blocked[0]));
+  assert.ok(old.errorText('native:start_failed:suspect-native.exe: (os error 225)').startsWith(old.words.eng_fail_start_failed[0]), 'its own, not the one it makes');
   assert.equal(old.errorText('native:no_game'), old.words.play_no_game[0]);
   assert.ok(old.errorText('native:a_new_code').includes('a_new_code'));
   for (const [query, offered] of [['?engines=native', true], ['?engines=native&classicno=no_nvidia', false], ['?engines=native&classicno=no_engine', false]]) {
@@ -1467,6 +1595,126 @@ const button = (label) => later.main.querySelectorAll('button').find((b) => b.te
     w.use('en');
     await w.go('play');
     assert.ok(!w.main.textContent.includes(w.words.nf_missing[0]), query);
+  }
+
+  // Another maker's card without AMD's FSR hears it the same way, and one press gets them.
+  const radeon = await open('?engines=native&amd');
+  radeon.use('en');
+  await radeon.go('play');
+  const noFsr = () => radeon.main.textContent.includes(radeon.words.nf_missing_fsr[0]);
+  assert.ok(noFsr());
+  await radeon.main.querySelector('[data-focus=native-fsr]').fire('click');
+  await radeon.go('play');
+  assert.deepEqual([[...radeon.calls].filter((c) => c[0] === 'native_fetch').map((c) => c[1].what), noFsr()], [['fsr'], false]);
+  // The cache that Storage shows and empties is the engine's in use: what was measured of the other one goes with the change.
+  await radeon.go('settings');
+  radeon.S.cache = { path: 'the other engine', parts: [], bytes: 1 };
+  await radeon.main.querySelector('[data-focus=engine-classic]').fire('click');
+  assert.deepEqual(chosen(radeon), ['classic']);
+  assert.notEqual(radeon.S.cache?.path, 'the other engine');
+
+  // What its page says of frame generation, by card, generator and number; what came with 3.2.0 is not there before.
+  const NEW = '&nativeversion=v3.2.0', OLD = '&nativeversion=v3.1.1', fill = (s, ...v) => v.reduce((t, x, i) => t.replaceAll(`{${i}}`, x), s);
+  for (const [query, ...wants] of [
+    ['card=30&gen=&fg=2x&nativefiles'],
+    ['card=30&gen=&fg=2x', 'fgfsr'],
+    ['card=30&gen=&fg=3x&nativefiles', 'fgmost:AMD FSR:2'],
+    ['card=30&gen=&fg=off&nohags'],
+    [`card=30&gen=&fg=3x&mfg&nativefiles${NEW}`, 'fg_unlocked'],
+    [`card=30&gen=fsr&fg=3x&mfg&nativefiles${NEW}`, 'fgmost:AMD FSR:2'],
+    [`card=30&gen=&fg=3x&mfg&nativefiles&vsync&hz=60${NEW}`, 'fg_unlocked', 'fgvsync:60:3:20'],
+    // One before 3.2.0 is not given the unlocker; and one that has it does not load it without Streamline or where the player turned it off.
+    [`card=30&gen=&fg=3x&mfg&nativefiles${OLD}`, 'fgmost:AMD FSR:2'],
+    [`card=30&gen=&fg=2x&mfg&nvfiles${NEW}`, 'fg_unlocked', 'fgspare'],
+    [`card=30&gen=&fg=2x&mfg${NEW}`, 'fgfsr'],
+    [`card=30&gen=&fg=2x&mfg&nvfiles&nohags${NEW}`, 'fgfsr', 'notice_hags_t'],
+    [`card=30&gen=&fg=2x&mfg&nvfiles&nosl${NEW}`, 'fgfsr'],
+    [`card=30&gen=&fg=2x&mfg&nvfiles&mfgoff${NEW}`, 'fgfsr'],
+    // NVIDIA's by name on a card without it: FSR's since 3.2.0, and none before.
+    [`card=30&gen=dlss&fg=2x${NEW}`, 'fgfsr'],
+    [`card=30&gen=dlss&fg=2x${OLD}`, 'fgnone:NVIDIA DLSS'],
+    ['card=40&gen=&fg=2x&nohags', 'notice_hags_t'],
+    ['card=50&gen=dlss&fg=4x&nohags', 'notice_hags_t'],
+    ['card=50&gen=fsr&fg=2x&nohags&nativefiles'],
+    ['card=40&gen=&fg=2x&vsync'],
+    [`card=40&gen=&fg=3x&vsync${NEW}`, 'fg40'],
+    [`card=40&gen=&fg=6x&vsync${NEW}`, 'fg40'],
+    // Its own unlock off: 2x, and why where that is VSync; not where another maker's is there. One before 3.2.0 makes 2x.
+    [`card=40&gen=&fg=4x&mfgoff${NEW}`, 'fgmost:NVIDIA DLSS:2'],
+    [`card=40&gen=&fg=3x&sync${NEW}`, 'fgmost:NVIDIA DLSS:2', 'fg40sync:Sync interval:Screen & HDR:The game’s own'],
+    [`card=40&gen=&fg=2x&sync${NEW}`],
+    [`card=40&gen=&fg=3x&sync&others${NEW}`],
+    [`card=40&gen=&fg=3x${OLD}`, 'fgmost:NVIDIA DLSS:2'],
+    [`card=40&gen=&fg=3x&others${OLD}`],
+    [`card=40&gen=&fg=6x${NEW}`, 'fg40'],
+    [`card=40&gen=&fg=6x&vsync${OLD}`, 'fgmost:NVIDIA DLSS:2'],
+    ['card=50&gen=&fg=5x&vsync&nvfiles', 'fgvsync:144:5:29'],
+    ['card=50&gen=&fg=5x&sync&nvfiles', 'fgvsync:144:5:29'],
+    ['card=50&gen=&fg=5x&vsync&nvfiles&nosl'],
+    [`card=40&gen=xess&fg=4x&vsync${NEW}`, 'fgxess', 'fgmost:Intel XeSS:2'],
+    [`card=30&gen=xess&fg=2x${OLD}`, 'fgnone:Intel XeSS'],
+    // MVFG: of any card, up to 6x and without files; one before 3.2.0 takes the word for the automatic one, as any does DittoSR's.
+    [`card=30&gen=mvfg&fg=6x&vsync${NEW}`, 'fgmvfg'],
+    [`card=30&gen=mvfg&fg=off${NEW}`],
+    [`card=30&gen=mvfg&fg=2x${OLD}`, 'fgclassic:MVFG (experimental)', 'fgfsr'],
+    [`card=50&gen=ditto&fg=2x${NEW}`, 'fgclassic:DittoSR'],
+  ]) {
+    const w = await open(`?engines=native&${query}`);
+    w.use('en');
+    await w.go('nvidia');
+    const { text } = w.window.NATIVE_WORDS.en, all = w.main.textContent;
+    const says = (want) => { const [k, ...v] = want.split(':'); return fill(text[k] || w.words[k][0], ...v); };
+    for (const want of wants) assert.ok(all.includes(says(want)), `${query}: ${want}`);
+    for (const k of ['fgfsr', 'fgxess', 'fg40', 'fg40sync', 'fgmost', 'fgvsync', 'fgclassic', 'fgnone', 'fgspare', 'fgmvfg', 'fg_unlocked', 'notice_hags_t']) assert.ok(wants.some((x) => x.split(':')[0] === k) || !all.includes(says(k).split(/\{\d\}/).sort((a, b) => b.length - a.length)[0]), `${query}: ${k} is not said`);
+    // XeSS and MVFG, their words and XeSS's files: with one that has them alone, or where the file already names them.
+    assert.ok(all.includes(text.xess) === query.includes(NEW) && all.includes(text.mvfg) === query.includes(NEW), query);
+    assert.equal(all.includes('MVFG (experimental)'), query.includes(NEW) || query.includes('gen=mvfg'), query);
+    assert.equal(all.includes('Intel XeSS'), query.includes(NEW) || query.includes('gen=xess'), query);
+    await w.go('graphics');
+    assert.equal(!!w.main.textContent.includes('Intel XeSS'), query.includes(NEW), `${query}: its files`);
+  }
+  const intel = await open(`?engines=native&gen=xess${NEW}`);
+  await intel.go('nvidia');
+  await intel.main.querySelector('[data-focus=native-xess]').fire('click');
+  assert.deepEqual([...intel.calls].filter((c) => c[0] === 'native_fetch').map((c) => c[1].what), ['xess']);
+  for (const [lang, { text }] of Object.entries(intel.window.NATIVE_WORDS)) {
+    for (const [k, n] of [['xess', 0], ['fgxess', 0], ['fgmost', 2], ['fg40', 0], ['fg40sync', 3], ['fgvsync', 3], ['fgclassic', 1], ['fgnone', 1], ['mvfg', 0], ['fgmvfg', 0], ['fgspare', 0], ['mfgdlss', 0], ['mfgboth', 0], ['mfgq', 0], ['mfgoff', 0]]) assert.ok(text[k] && new Set(text[k].match(/\{\d\}/g)).size === n, `${lang}: ${k}`);
+  }
+  // Two of the resolutions came with 3.1.1: one before it shows them only where its file has them.
+  for (const [query, there] of [['&nativeversion=v3.1.0', false], [OLD, true], [NEW, true]]) {
+    const w = await open(`?engines=native${query}`);
+    await w.go('display');
+    for (const size of ['3840 × 1200', '3840 × 1080']) assert.equal(w.main.textContent.includes(size), there, `${query}: ${size}`);
+  }
+  // MVFG is the last of the generators, and is written by its word.
+  const own = await open(`?engines=native&card=30&gen=${NEW}`);
+  own.use('en');
+  await own.go('nvidia');
+  const generators = own.main.querySelectorAll('[data-option]').find((el) => el.getAttribute('data-option') === 'frame_generator');
+  assert.ok(generators.textContent.indexOf('MVFG (experimental)') > generators.textContent.indexOf('Intel XeSS'));
+
+  // The player's MFG Unlocker on SUSPECT NATIVE's page: for the cards that need it, with 3.2.0, and one choice with Classic's where that is installed.
+  for (const [query, there] of [[`card=30${NEW}`, true], [`card=20${NEW}`, true], [`card=30${OLD}`, false], [`card=40${NEW}`, false], [`card=50${NEW}`, false], [`card=30&amd${NEW}`, false]]) {
+    const w = await open(`?engines=native&later&${query}`);
+    w.use('en');
+    await w.go('nvidia');
+    assert.equal(w.main.textContent.includes(w.words.h_mfg_file[0]), there, query);
+  }
+  for (const [query, both, off] of [['', true, false], ['&classicno=no_engine', false, false], ['&mfg&mfgoff', true, true]]) {
+    const w = await open(`?engines=native&card=30${both ? '&later' : ''}${query}${NEW}`);
+    w.use('en');
+    await w.go('nvidia');
+    const { text } = w.window.NATIVE_WORDS.en, all = w.main.textContent;
+    assert.ok(all.includes(text.mfgdlss) && all.includes(w.words.mfg_here_needed[0]) && all.includes(text.mfgboth) === both && all.includes(text.mfgoff) === off, query);
+    assert.ok(!all.includes(w.words.h_mfg_unlocker[0]), 'the words of the first engines are not said');
+    w.dialog.open = async () => 'D:\\Downloads\\MFGUnlocker.dll';
+    const asked = w.document.getElementById('modal'), installs = () => w.calls.filter((c) => c[0] === 'mfg_install').length;
+    const press = w.main.querySelectorAll('button').find((b) => [w.words.mfg_choose[0], w.words.mfg_change[0]].includes(b.textContent)).fire('click');
+    while (asked.hidden) await new Promise((done) => setTimeout(done, 1));
+    assert.ok(asked.textContent.includes(both ? w.words.mfg_q[0] : text.mfgq) && asked.textContent.includes(text.mfgboth) === both && installs() === 0, `${query}: asked first`);
+    await asked.querySelectorAll('button').find((b) => b.textContent === w.words.mfg_use[0]).fire('click');
+    await press;
+    assert.equal(installs(), 1, query);
   }
 
   // NVIDIA's and AMD's files for SUSPECT NATIVE: DLSS on NVIDIA's cards alone, and fetched when the player asks.

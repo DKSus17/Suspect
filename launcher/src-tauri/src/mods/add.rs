@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The player's own mods: a ZIP, a folder or files they give go into `mods`, and the list of what is there.
+//! The player's own mods: a ZIP, a 7z or a rar ([`unpack`]), a folder or files they give go into `mods`, and the list of
+//! what is there.
 //!
 //! Only what the player gives is copied, nothing of it is ever run, and nothing of theirs is deleted: what is
 //! replaced or taken out goes to `backups`. A change is done whole or undone whole. Which files are of which mod is
@@ -18,6 +19,8 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+
+mod unpack;
 
 /// The most entries a mod may have, and the most bytes, counted as they are read.
 const MOST: usize = 4_000;
@@ -42,9 +45,9 @@ pub enum Error {
     Running,
     /// What was given is not there.
     Missing,
-    /// A `.7z` or `.rar`.
+    /// A `.7z` or `.rar` that Windows cannot unpack: damaged, with a password or of a kind it does not know.
     Archive,
-    /// A ZIP together with something else.
+    /// A ZIP, 7z or rar together with something else: each is a mod of its own, and the window gives them one by one.
     Several,
     /// What was given is in the folder of mods already.
     Inside,
@@ -363,6 +366,8 @@ struct Given {
     name: String,
     entries: Vec<(String, Whence)>,
     zip: Option<zip::ZipArchive<fs::File>>,
+    /// What the entries of a 7z or rar are read from: it goes with this.
+    _unpacked: Option<unpack::Unpacked>,
 }
 
 /// A path as it goes on the disk, or `None`: it leads out of its folder or too deep, Windows would make another name of
@@ -416,9 +421,6 @@ fn open(home: &Home, paths: &[PathBuf]) -> Done<Given> {
         if kind.file_type().is_symlink() {
             return Err(Error::Link(name(path)));
         }
-        if kind.is_file() && (is(&name(path), "7z") || is(&name(path), "rar")) {
-            return Err(Error::Archive);
-        }
         if let (Some(mods), Ok(path)) = (&mods, fs::canonicalize(path)) {
             if path.starts_with(mods) || mods.starts_with(&path) {
                 return Err(Error::Inside);
@@ -427,11 +429,16 @@ fn open(home: &Home, paths: &[PathBuf]) -> Done<Given> {
     }
     let first = paths.first().ok_or(Error::Missing)?;
     let stem = |p: &Path| p.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-    let given = if paths.iter().any(|p| p.is_file() && is(&name(p), "zip")) {
-        if paths.len() > 1 {
-            return Err(Error::Several);
-        }
+    let packed = |p: &Path| p.is_file() && ["zip", "7z", "rar"].iter().any(|e| is(&name(p), e));
+    if paths.len() > 1 && paths.iter().any(|p| packed(p)) {
+        return Err(Error::Several);
+    }
+    let given = if packed(first) && is(&name(first), "zip") {
         from_zip(first, stem(first))?
+    } else if packed(first) {
+        let unpacked = unpack::unpack(home, first, MOST_BYTES)?;
+        let entries = unpacked.entries()?.into_iter().map(|(at, from)| (at, Whence::Disk(from))).collect();
+        Given { name: stem(first), entries, zip: None, _unpacked: Some(unpacked) }
     } else {
         let (mut found, mut links, mut left) = (Vec::new(), Vec::new(), MOST);
         for path in paths {
@@ -443,7 +450,7 @@ fn open(home: &Home, paths: &[PathBuf]) -> Done<Given> {
         }
         let called = if first.is_dir() { name(first) } else { stem(paths.iter().find(|p| is(&name(p), "asi")).or(paths.iter().find(|p| is(&name(p), "dll"))).unwrap_or(first)) };
         let entries = found.into_iter().map(|(at, from)| Ok((safe(&at).ok_or(Error::Path(at))?, Whence::Disk(from)))).collect::<Done<_>>()?;
-        Given { name: called, entries, zip: None }
+        Given { name: called, entries, zip: None, _unpacked: None }
     };
     let mut seen = HashSet::new();
     if let Some((twice, _)) = given.entries.iter().find(|(at, _)| !seen.insert(low(at))) {
@@ -492,7 +499,7 @@ fn from_zip(path: &Path, name: String) -> Done<Given> {
     if crate::tools::mfg::listed(fs::File::open(path)?, zip.central_directory_start())? != zip.len() {
         return Err(Error::Twice(name));
     }
-    Ok(Given { name, entries, zip: Some(zip) })
+    Ok(Given { name, entries, zip: Some(zip), _unpacked: None })
 }
 
 /// Refuses a ZIP whose end counts in 64 bits or that has very many ends: its reader keeps the whole list before it says
@@ -894,7 +901,7 @@ pub fn add(home: &Home, paths: &[PathBuf], base: &str, replace: bool, playing: b
 
 /// Takes away the stage of a launcher that ended in the middle: it has only copies. Another one's of today may be in use.
 fn sweep(dir: &Path, own: &Path) {
-    let stage = |name: &str| name.strip_prefix(STAGE).is_some_and(|pid| pid.parse::<u32>().is_ok());
+    let stage = |name: &str| name.strip_prefix(STAGE).is_some_and(|pid| pid.split('-').all(|n| n.parse::<u32>().is_ok()));
     for entry in fs::read_dir(dir).into_iter().flatten().flatten().filter(|e| stage(&e.file_name().to_string_lossy())) {
         let old = entry.metadata().and_then(|m| m.modified()).is_ok_and(|at| at.elapsed().is_ok_and(|e| e.as_secs() > 24 * 60 * 60));
         if old || entry.path() == own {
@@ -1122,6 +1129,9 @@ pub struct Last {
     pub file: String,
     /// Windows' error.
     pub error: u32,
+    /// The libraries it needs and this PC has not, where the log names them.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub needs: String,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -1204,18 +1214,24 @@ fn said_of(line: &str) -> Option<(String, Last)> {
         (": MFG Unlocker loaded (", "loaded", ""),
         (": MFG Unlocker failed to load", "failed", " error="),
         (": mod loaded mod_name=", "loaded", ""),
-        (": mod failed to load mod_name=", "failed", " error="),
+        (": mod failed to load", "failed", " error="),
         (": mod left to its plugin host mod_name=", "left", " host="),
         (": plugin left to delegated host", "left", " host="),
     ];
     let line = crate::logscan::plain(line.trim_end());
     let (rest, state, end) = WORDS.iter().find_map(|(words, state, end)| Some((line.split_once(words)?.1, *state, *end)))?;
-    let path = rest.split_once(" path=")?.1;
+    let (why, path) = rest.split_once(" path=")?;
     let (path, more) = if end.is_empty() { (path, "") } else { path.rsplit_once(end)? };
     let leaf = |p: &str| p.rsplit(['/', '\\']).next().unwrap_or_default().to_string();
     let last = match state {
-        "failed" => Last { state, file: leaf(path), error: more.parse().ok()? },
-        "left" => Last { state, file: leaf(more), error: 0 },
+        // (Native says more of its 126 since 3.2.0, `why_not` of its `mods.rs`: which are missing, or that it is no library
+        // for this PC, which is 193.)
+        "failed" => {
+            let needs = why.strip_prefix(": it needs ").and_then(|w| w.split_once(", not found on this PC")).map_or("", |w| w.0).into();
+            let error = if why.starts_with(": the file is damaged") { 193 } else { more.parse().ok()? };
+            Last { state, file: leaf(path), error, needs }
+        }
+        "left" => Last { state, file: leaf(more), ..Last::default() },
         _ => Last { state, ..Last::default() },
     };
     // Native writes `<user>` for the name of the profile's folder (`masked.rs` of its core); no real name has a `<`.
@@ -1233,7 +1249,7 @@ mod tests {
     use std::os::windows::fs::OpenOptionsExt;
 
     /// The header of a library of this machine and kind, with something of its own after it.
-    fn dll(machine: u16, kind: u16, end: &str) -> Vec<u8> {
+    pub(super) fn dll(machine: u16, kind: u16, end: &str) -> Vec<u8> {
         let mut d = vec![0u8; 0x80 + 24];
         d[..2].copy_from_slice(b"MZ");
         d[0x3C] = 0x80;
@@ -1255,7 +1271,7 @@ mod tests {
         }
         z.finish().unwrap().into_inner()
     }
-    fn put_file(path: &Path, bytes: &[u8]) -> PathBuf {
+    pub(super) fn put_file(path: &Path, bytes: &[u8]) -> PathBuf {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, bytes).unwrap();
         path.into()
@@ -1274,7 +1290,7 @@ mod tests {
     fn mod_file(home: &Home, name: &str, text: &str) {
         put_file(&home.mods().join(name), &data(name.trim_end_matches(OFF), text));
     }
-    fn read_mod(home: &Home, name: &str) -> Vec<u8> {
+    pub(super) fn read_mod(home: &Home, name: &str) -> Vec<u8> {
         fs::read(home.mods().join(name)).unwrap_or_else(|e| panic!("{name}: {e}"))
     }
     /// Every file and every folder below `dir`.
@@ -1294,7 +1310,7 @@ mod tests {
         }
         all
     }
-    fn names(dir: &Path) -> Vec<String> {
+    pub(super) fn names(dir: &Path) -> Vec<String> {
         tree(dir).into_keys().filter(|n| !n.ends_with('/')).collect()
     }
     fn added(home: &Home, path: &Path) -> Added {
@@ -2034,8 +2050,8 @@ mod tests {
         assert_eq!(last("My Mod.asi"), Last::default(), "no run yet");
         let runtime = put_file(&home.logs().join("20261227-010000-000-1-runtime.log"), classic.as_bytes());
         assert_eq!(last("My Mod.asi").state, "loaded");
-        assert_eq!(last("bad.dll"), Last { state: "failed", file: "bad.dll".into(), error: 126 });
-        assert_eq!(last("left.asi"), Last { state: "left", file: "ViceHook.dll".into(), error: 0 });
+        assert_eq!(last("bad.dll"), Last { state: "failed", file: "bad.dll".into(), error: 126, ..Last::default() });
+        assert_eq!(last("left.asi"), Last { state: "left", file: "ViceHook.dll".into(), ..Last::default() });
         assert_eq!(last("quiet.asi"), Last::default(), "that was another folder's");
         // A later run of Native, whose log the launcher adds to its own; other logs are no runs.
         let profile = std::env::var("USERPROFILE").unwrap();
@@ -2058,7 +2074,7 @@ mod tests {
         let log = put_file(&home.logs().join("20261227-020000-000-1-native.log"), native.as_bytes());
         later(&log, 60);
         later(&put_file(&home.logs().join("20261227-030000-000-1-prepare.log"), b"x"), 90);
-        assert_eq!(last("My Mod.asi"), Last { state: "failed", file: "MY MOD.asi".into(), error: 193 });
+        assert_eq!(last("My Mod.asi"), Last { state: "failed", file: "MY MOD.asi".into(), error: 193, ..Last::default() });
         assert_eq!((last("bad.dll").state, last("left.asi").state, last("ViceHook.dll").state), ("loaded", "left", ""));
         // A run without mods says nothing of them, and one from before a mod was added was of another copy.
         later(&runtime, 120);
@@ -2068,12 +2084,22 @@ mod tests {
         put_file(&runtime, classic.as_bytes());
         later(&runtime, 120);
         added(home, &zip_of(home, "one.zip", &[("My Mod.asi", "x"), ("bad.dll", "x")]));
-        assert_eq!(last("one"), Last { state: "failed", file: "bad.dll".into(), error: 126 }, "of a mod with several, the one that failed");
+        assert_eq!(last("one"), Last { state: "failed", file: "bad.dll".into(), error: 126, ..Last::default() }, "of a mod with several, the one that failed");
         let past = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
         for log in [&runtime, &log] {
             fs::File::options().append(true).open(log).unwrap().set_modified(past).unwrap();
         }
         assert_eq!(last("one"), Last::default());
+    }
+
+    /// The words of SUSPECT NATIVE since 3.2.0 for its 126.
+    #[test]
+    fn a_library_that_is_missing_is_named() {
+        let said = |why: &str| said_of(&format!(r"2026-12-29T01:00:00.000000Z  WARN suspect_pc::mods: mod failed to load: {why} mod_name=a path=C:\mods\a.asi error=126")).unwrap().1;
+        let failed = |error, needs: &str| Last { state: "failed", file: "a.asi".into(), error, needs: needs.into() };
+        assert_eq!(said("it needs ViceHook.dll, d3dx9_43.dll, not found on this PC"), failed(126, "ViceHook.dll, d3dx9_43.dll"));
+        assert_eq!(said("the file is damaged, or no 64-bit library"), failed(193, ""));
+        assert_eq!(said("all it needs is there, but one of those files needs another one that is not"), failed(126, ""));
     }
 
     /// What the window gets: these names are its contract.

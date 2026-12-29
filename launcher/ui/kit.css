@@ -185,7 +185,7 @@ td.r+td:not(.r),th.r+th:not(.r){padding-inline-start:20px}
 .facts{display:grid;grid-template-columns:auto 1fr;gap:9px 24px}
 .facts dt{color:var(--text-2)}
 .facts dd{text-align:end;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text}
-.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(calc(210px*var(--f)),1fr));gap:12px}
 .card{position:relative;text-align:start;padding:18px 20px;border-radius:var(--r-item);border:1px solid var(--line-soft);background:var(--seg-rail);
   transition:border-color var(--dur-color) var(--ease),background var(--dur-color) var(--ease),transform var(--dur-color) var(--ease)}
 .card b{display:block;font:var(--t-toast);font-weight:620;color:var(--text)}

@@ -36,7 +36,7 @@
   "name": "Suspect",
   "applicationCategory": "UtilitiesApplication",
   "operatingSystem": "Windows x64",
-  "softwareVersion": "3.1.1",
+  "softwareVersion": "3.2.0",
   "url": "https://dksus17.github.io/Suspect/",
   "image": "https://dksus17.github.io/Suspect/assets/social.png",
   "downloadUrl": "https://github.com/DKSus17/Suspect/releases/latest/download/Suspect-Launcher.exe",
@@ -240,7 +240,7 @@
           </tbody>
         </table>
       </div>
-      <p class="gpu-tip" aria-live="polite" id="gpu-tip">RTX 30 uses DLSS for upscaling and the engine’s own generator (MVFG) for frame generation. DLSS 5 needs the openNR build, which the launcher prepares.</p>
+      <p class="gpu-tip" aria-live="polite" id="gpu-tip">RTX 30 uses DLSS for upscaling and MVFG, which is built into the engine, for frame generation. DLSS 5 needs the openNR build, which the launcher prepares.</p>
       <p class="fine">This guide is for Suspect Classic. For Suspect Native, the launcher checks your card and tells you if it can run.</p>
       <p class="fine">Only one frame generator runs at a time. Multi Frame Generation at 3× and above remains untested by our team. Press <kbd>F10</kbd> and check <strong>Running now</strong> to see what’s active.</p>
     </div>
@@ -392,7 +392,21 @@
       <div><div class="eyebrow">Version history</div><h2 id="release-title">Release notes</h2></div>
       <a class="text-link" href="https://github.com/DKSus17/Suspect/releases" rel="noreferrer">All files on GitHub <svg class="icon " aria-hidden="true" focusable="false"><use href="#i-external"/></svg></a>
     </div>
-    <details class="release" open id="release-311">
+    <details class="release" open id="release-320">
+      <summary><span class="release-version">v3.2.0</span><span class="release-title">More ways to generate frames in Suspect Native, and an easier Mods page</span><span class="date" id="release-320-status">Check GitHub</span><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-plus"/></svg></summary>
+      <div class="release-body"><ul>
+        <li>Suspect Native: frame generation with MVFG, which is built in, from 2x to 6x on any card with no extra files. It is experimental: edges and thin things can blur or flicker. If your settings already named MVFG, it is now used.</li>
+        <li>Suspect Native: frame generation with Intel XeSS, 2x on any card and up to 4x on Intel’s, where we have not tried it. If DLSS frame generation is chosen on a card that does not have it, FSR makes the frames.</li>
+        <li>New in <strong>F1</strong>: mute in the background, aiming with the gyro, gradual gas on the keyboard, a field of view for each camera and the phone’s photos as JPG, among others.</li>
+        <li>Suspect Native: with keyboard and mouse, the menu of a car’s trunk opens with U and no longer with R.</li>
+        <li><strong>Mods</strong>: drop several at once, as ZIP, 7z or rar. You can leave Suspect Native’s keys to your mods, and it says why one did not load.</li>
+        <li>If you start Suspect Native from Steam or from a shortcut and there are shaders to make, the launcher opens and shows the progress.</li>
+        <li>Update the launcher first, then Suspect Native in <strong>Library → Versions</strong>. Its first start takes longer. Suspect Classic stays at 3.1.0: you do not download it again.</li>
+        <li>The blue dots in fog on Radeon RX 9000 are gone on a tester’s RX 9070 XT, and breaking glass should no longer close the game on RTX 50.</li>
+        <li>Not confirmed: several corrections of the picture that we have not seen in the game yet, RTX 40, and XeSS on AMD and Intel cards. On Intel Arc cards, Suspect Native may close when the world loads.</li>
+      </ul><div class="files" id="release-320-links"><a href="#downloads">See published downloads</a></div></div>
+    </details>
+    <details class="release" id="release-311">
       <summary><span class="release-version">v3.1.1</span><span class="release-title">No more striped shadows, and ultrawide screens in Suspect Native</span><span class="date" id="release-311-status">Check GitHub</span><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-plus"/></svg></summary>
       <div class="release-body"><ul>
         <li>Suspect Native: with ray-traced sun shadows above low, rows of squares without sunlight no longer show on the ground, walls and trees.</li>
@@ -447,7 +461,7 @@
         <li>Beer RR (Raw Reflections) now runs on cards with 8 and 10 GB. The textures it needs have up to 384 MB of their own.</li>
         <li>On cards with 12 and 16 GB, Beer RR no longer stops when memory runs short.</li>
         <li>The PS5 Pro and High-End PC presets have Beer RR on, so you may see it without having turned it on. You can turn it off in F10.</li>
-        <li>Frame generation on Auto: where NVIDIA’s cannot run (RTX 20 and 30, or GPU scheduling off), the engine’s own (MVFG) now makes the frames instead of AMD FSR, with 2× to 6×. If you had 3× or more saved, it now takes effect, except with VSync at 60 Hz or below. With MVFG, the generated pictures still trail beside the car when you drive fast. To go back, choose AMD FSR as the frame generator.</li>
+        <li>Frame generation on Auto: where NVIDIA’s cannot run (RTX 20 and 30, or GPU scheduling off), MVFG, which is built into the engine, now makes the frames instead of AMD FSR, with 2× to 6×. If you had 3× or more saved, it now takes effect, except with VSync at 60 Hz or below. With MVFG, the generated pictures still trail beside the car when you drive fast. To go back, choose AMD FSR as the frame generator.</li>
         <li>Processors with 6 cores and 12 threads record the picture with six threads, not five. On a Ryzen 5 5600X with an RTX 3070 with 8 GB, our test route gave 27.5 FPS with this engine and 25.5 with that of 2.3.0, one run of each.</li>
         <li>Fixes for crashes at the start, in very full scenes, after long pauses and in missions, for glass under water, and for PlayStation rumble and worn sticks.</li>
         <li>It has everything of v2.3.0. Pink squares and flicker at night may still be there. Nobody has tried 2.4.0 on Linux yet.</li>
@@ -657,7 +671,7 @@
       <div><div class="eyebrow">Help &amp; setup</div><h2 id="faq-title">FAQ</h2>
       <a class="text-link" href="https://github.com/DKSus17/Suspect/blob/main/docs/TROUBLESHOOTING.md" rel="noreferrer">Troubleshooting <svg class="icon " aria-hidden="true" focusable="false"><use href="#i-external"/></svg></a></div>
       <div><details class="release"><summary>Which engine should I choose?<svg class="icon " aria-hidden="true" focusable="false"><use href="#i-plus"/></svg></summary><p>Suspect Classic is the safe option on a GTX 16, RTX 20 or newer. Suspect Native is new and has code for NVIDIA, AMD and Intel cards, but nobody has tried it on AMD or Intel yet. You can install both and change engine on the first page.</p></details>
-      <details class="release"><summary>What do I need to play?<svg class="icon " aria-hidden="true" focusable="false"><use href="#i-plus"/></svg></summary><p>Your own game files for version 1.0.2.1 and 64-bit Windows. Suspect Classic needs Windows 10 or 11, an NVIDIA GTX 16 series or RTX GPU, an x86-64-v3 CPU and about 10 GB free for the cache. Suspect Native needs a card with mesh shaders and a recent driver, among other things: the launcher checks it and tells you why if it cannot run. See the <a data-setup="windows" href="https://github.com/DKSus17/Suspect/blob/main/docs/INSTALLATION.md" rel="noreferrer">setup guide</a>.</p></details>
+      <details class="release"><summary>What do I need to play?<svg class="icon " aria-hidden="true" focusable="false"><use href="#i-plus"/></svg></summary><p>Your own game files, in the version the launcher supports, and 64-bit Windows. Suspect Classic needs Windows 10 or 11, an NVIDIA GTX 16 series or RTX GPU, an x86-64-v3 CPU and about 10 GB free for the cache. Suspect Native needs a card with mesh shaders and a recent driver, among other things: the launcher checks it and tells you why if it cannot run. See the <a data-setup="windows" href="https://github.com/DKSus17/Suspect/blob/main/docs/INSTALLATION.md" rel="noreferrer">setup guide</a>.</p></details>
       <details class="release"><summary>Do I need to download DLSS?<svg class="icon " aria-hidden="true" focusable="false"><use href="#i-plus"/></svg></summary><p>Not for Suspect Classic: NVIDIA’s files for DLSS and Reflex come with it, together with the DLSS 5 model for RTX 50. For DLSS 5 on an RTX 20, 30 or 40, the launcher prepares the openNR build on your PC. Suspect Native takes these files from Classic, or downloads DLSS from NVIDIA’s GitHub. <a href="https://github.com/DKSus17/Suspect/blob/main/docs/INSTALLATION.md#dlss-and-dlss-5" rel="noreferrer">What DLSS 5 needs</a>.</p></details>
       <details class="release"><summary>Where are the mods of the 2.x launcher?<svg class="icon " aria-hidden="true" focusable="false"><use href="#i-plus"/></svg></summary><p>The launcher no longer comes with mods, because they gave trouble with antivirus programs. They stay in the 2.x engine that has them. You can add your own mods in <strong>Mods</strong>, for story mode and with a copy of your saves. <a href="https://github.com/DKSus17/Suspect/blob/main/docs/INSTALLATION.md#if-you-had-the-mods-of-the-2x-launcher" rel="noreferrer">What to do if you used them</a>.</p></details>
       <details class="release"><summary>Is there a native Linux download?<svg class="icon " aria-hidden="true" focusable="false"><use href="#i-plus"/></svg></summary><p>GitHub Releases provides the Windows executable. Linux setup uses Proton and is experimental. Nobody has tried 3.0.0 on Linux yet. See the <a data-setup="linux" href="https://github.com/DKSus17/Suspect/blob/main/docs/INSTALLATION.md#linux" rel="noreferrer">Linux notes</a> for setup details and how to report your configuration.</p></details>
@@ -694,7 +708,7 @@
       <p><a class="text-link" href="https://git.gtahub.st/Resurrectum/Kelvaroq-Resurrectum" rel="noreferrer">Kelvaroq-Resurrectum <svg class="icon " aria-hidden="true" focusable="false"><use href="#i-external"/></svg></a> Kelvaroq contributors</p>
       <p><a class="text-link" href="https://git.gtahub.st/808squigg/Fidelity" rel="noreferrer">Fidelity <svg class="icon " aria-hidden="true" focusable="false"><use href="#i-external"/></svg></a> 808squigg</p>
       <p><a class="text-link" href="https://github.com/letilav0/VISE" rel="noreferrer">VISE <svg class="icon " aria-hidden="true" focusable="false"><use href="#i-external"/></svg></a> letilav0 · In the 2.x engines</p>
-      <p>VODKA by skuzadev and its contributors · LarpCity · larp by Amelo32 · Darner · Jaxe · Tequila · larp-huang · RenoDX by clshortfuse · VI-Ultrawide by outcome · ViceHook by Ethan Aldrich</p>
+      <p>ps5-mvfg by Swordpdf (MVFG) · VODKA by skuzadev and its contributors · LarpCity · larp by Amelo32 · Darner · Jaxe by MrEikka · Tequila by recompdev · larp-huang · RenoDX by clshortfuse · VI-Ultrawide by outcome · ViceHook by Ethan Aldrich</p>
       <p><a class="text-link" href="https://github.com/DKSus17/Suspect/blob/main/engine/NOTICE.md" rel="noreferrer">All credits and licences <svg class="icon " aria-hidden="true" focusable="false"><use href="#i-external"/></svg></a></p>
       <p class="fine">AI assistance</p><p class="assistants">Claude Fable 5.2 · GPT-6.3 Astra · Mythos 5.2 · Opus 5.5</p>
       <a class="under" href="https://github.com/DKSus17/Suspect/blob/main/CONTRIBUTING.md" rel="noreferrer">How to contribute</a>
@@ -737,7 +751,7 @@
       <button data-platform="upgrade" aria-pressed="false">Upgrade</button>
     </div>
     <div id="windows">
-      <p>Use your own copy of game version 1.0.2.1 and 64-bit Windows. Suspect Classic needs Windows 10 or 11, an x86-64-v3 CPU, a GTX 16 series or RTX GPU and about 10 GB free for the cache. For Suspect Native, the launcher checks your card.</p>
+      <p>Use your own copy of the game and 64-bit Windows. Suspect Classic needs Windows 10 or 11, an x86-64-v3 CPU, a GTX 16 series or RTX GPU and about 10 GB free for the cache. For Suspect Native, the launcher checks your card.</p>
       <ol>
         <li>Open the <a href="https://github.com/DKSus17/Suspect/releases/latest/download/Suspect-Launcher.exe" rel="noreferrer">launcher</a>. Choose <strong>Settings → Game folder</strong> and select the directory containing <code>game_scarlett_master.exe</code>.</li>
         <li>Open <strong>Library → Versions</strong>. For Suspect Native, press <strong>Install</strong>. For Suspect Classic, choose <strong>Download engine</strong> and confirm that 3.0.0 says <strong>In use</strong>. You can have both. To install Classic by hand, select <strong>Add local ZIP</strong> and choose the <a data-latest-engine href="https://github.com/DKSus17/Suspect/releases/latest" rel="noreferrer">Classic engine ZIP</a> without extracting it.</li>

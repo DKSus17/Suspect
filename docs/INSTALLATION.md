@@ -8,14 +8,14 @@
 
 ## Choose your download
 
-| File in [v3.1.1](https://github.com/DKSus17/Suspect/releases/tag/v3.1.1) | When to use it |
+| File in [v3.2.0](https://github.com/DKSus17/Suspect/releases/tag/v3.2.0) | When to use it |
 | --- | --- |
-| [Suspect-Launcher.exe](https://github.com/DKSus17/Suspect/releases/download/v3.1.1/Suspect-Launcher.exe) | Start here if this is a new installation. The launcher downloads the engine you choose, Suspect Native or Suspect Classic. |
-| [VIctory-Suspect-Launcher.exe](https://github.com/DKSus17/Suspect/releases/download/v3.1.1/VIctory-Suspect-Launcher.exe) | The same launcher, byte for byte, under the name it had up to 2.4.0. Use it to [replace an earlier launcher by hand](#upgrade-or-switch-engines). It is also the file that the launchers of 2.x download to update themselves. |
-| [Suspect-Classic-3.1.0.zip](https://github.com/DKSus17/Suspect/releases/download/v3.1.1/Suspect-Classic-3.1.0.zip) | Only to install Suspect Classic by hand. It is about 380 MB. Do not extract it. |
-| `Suspect-Native-3.1.1.exe` | Suspect Native 3.1.1, a modified version of another free project (GPL-3.0-or-later, [credits](../README.md#license-and-notices)), with Suspect's identity. The launcher downloads it, checks it and puts it in its place by itself. |
-| [SHA256SUMS.txt](https://github.com/DKSus17/Suspect/releases/download/v3.1.1/SHA256SUMS.txt) | To check that a download is the published file. |
-| Archives ending in `-source.zip` or `-licenses.zip` | To read or build the source and review the licenses: `Suspect-v3.1.1-source.zip` and `Suspect-v3.1.1-licenses.zip`. `Suspect-Native-3.1.1-source.zip` is the source of Suspect Native, apart from ours. They cannot be installed as engines. |
+| [Suspect-Launcher.exe](https://github.com/DKSus17/Suspect/releases/download/v3.2.0/Suspect-Launcher.exe) | Start here if this is a new installation. The launcher downloads the engine you choose, Suspect Native or Suspect Classic. |
+| [VIctory-Suspect-Launcher.exe](https://github.com/DKSus17/Suspect/releases/download/v3.2.0/VIctory-Suspect-Launcher.exe) | The same launcher, byte for byte, under the name it had up to 2.4.0. Use it to [replace an earlier launcher by hand](#upgrade-or-switch-engines). It is also the file that the launchers of 2.x download to update themselves. |
+| [Suspect-Classic-3.1.0.zip](https://github.com/DKSus17/Suspect/releases/download/v3.2.0/Suspect-Classic-3.1.0.zip) | Only to install Suspect Classic by hand. It is about 380 MB. Do not extract it. |
+| `Suspect-Native-3.2.0.exe` | Suspect Native 3.2.0, a modified version of another free project (GPL-3.0-or-later, [credits](../README.md#license-and-notices)), with Suspect's identity. The launcher downloads it, checks it and puts it in its place by itself. |
+| [SHA256SUMS.txt](https://github.com/DKSus17/Suspect/releases/download/v3.2.0/SHA256SUMS.txt) | To check that a download is the published file. |
+| Archives ending in `-source.zip` or `-licenses.zip` | To read or build the source and review the licenses: `Suspect-v3.2.0-source.zip` and `Suspect-v3.2.0-licenses.zip`. `Suspect-Native-3.2.0-source.zip` is the source of Suspect Native, apart from ours. They cannot be installed as engines. |
 
 The files of the versions up to 2.4.0 keep the names they were published with, such as `VIctory-Suspect-Engine-2.4.0.zip`.
 
@@ -28,7 +28,7 @@ Get-FileHash -Algorithm SHA256 -LiteralPath .\Suspect-Launcher.exe
 
 ## Windows
 
-**You need** 64-bit Windows 10 or 11 and your own copy of the game, version 1.0.2.1. No game files are included. What else you need depends on the engine:
+**You need** 64-bit Windows 10 or 11 and your own copy of the game: the launcher warns you if its version is not the supported one. No game files are included. What else you need depends on the engine:
 
 - **Suspect Classic** — An NVIDIA GTX 16, RTX 20 or newer, a CPU with AVX2 and about 10 GB free for the cache.
 - **Suspect Native** — An NVIDIA, AMD or Intel card with Direct3D 12 feature level 12_0, Shader Model 6.6, resource binding tier 3, tiled resources tier 2, mesh shaders and enhanced barriers, which need a recent driver. Resizable BAR is not required. We have tried it on Windows 11 only.
@@ -80,7 +80,7 @@ DLSS 5 stays off until you turn on **DLSS 5 (Neural Rendering)** in **Graphics**
 
 Suspect comes with no mods, and does not download or recommend any. You bring your own, and both engines read the same folder: `%LOCALAPPDATA%\Suspect\mods`, or `mods` in the [data folder you chose](#choose-the-data-folder). Updates of the launcher and of the engines do not touch it, so you do not have to move your mods or install them again.
 
-1. Drop the mod on the launcher's window: its ZIP without extracting it, its folder, or its `.asi` or `.dll` file. You can also press **Add mod…** in **Mods**.
+1. Drop the mod on the launcher's window: its ZIP, `.7z` or `.rar` without extracting it, its folder, or its `.asi` or `.dll` file. You can drop several at once. You can also press **Add mod…** in **Mods**.
 2. If the mod would replace something, or has files that are not copied, the launcher shows you first. Choose **Add** or **Cancel**.
 3. Play. Afterwards, the mod's row in **Mods** says whether it loaded in the last session and, if it did not, why. That it loaded does not mean that everything in it works.
 
@@ -90,8 +90,9 @@ Suspect comes with no mods, and does not download or recommend any. You bring yo
 - **Turn one off** — Each mod has a switch. It takes effect at the next start.
 - **Take one out** — **Remove** deletes nothing: the files go to the `backups` folder of Suspect's data.
 - **Update one** — Drop the new version. The earlier files go to `backups`, and the settings files that you had changed are kept.
-- **Find out which one causes a problem** — Press **Play once without mods**. If the problem is gone, turn your mods off one by one. An external MFG Unlocker is apart from your mods, and can still load in that start. With Native, so can a `winmm.dll` placed next to its programs: **Mods** tells you if there is one.
-- **`.7z` and `.rar`** — Extract the archive and drop the folder.
+- **Find out which one causes a problem** — Press **Play once without mods**. If the problem is gone, turn your mods off one by one. An external MFG Unlocker is apart from your mods, and can still load in that start. With Native, so can a `winmm.dll` placed next to its programs: **Mods** tells you if there is one. Since 3.2.0, that start leaves out an `xinput1_4.dll` placed beside `suspect-native.exe`.
+- **Suspect Native's keys** — In **Mods → Keys and controls in SUSPECT NATIVE** you can leave F1 to F4 to your mods, and the menu then opens with F10. Or stop F10 from opening it, and use F1. You can also leave the keyboard and mouse to another program. It applies from the next start.
+- **`.7z` and `.rar`** — Windows itself opens them. If the file is damaged, has a password or Windows cannot read it, extract it yourself and drop the folder.
 - **Installers and other programs** — The launcher never runs or copies an `.exe`, an `.msi`, a `.bat` or a `.ps1` that comes with a mod. The mod's `.js` and `.py` files are copied. A mod that needs its own installer or its own loader may not work this way: follow its author's instructions.
 - **Two engines** — A mod made for one engine may not work with the other, and a new version of an engine can break a mod.
 - **Mods in the folder of one version** — Those in `versions\v2.4.0\mods`, for example, load with that version only. **Mods** tells you and offers **Bring them over**, which moves them to the common folder.
@@ -110,7 +111,7 @@ The launchers of 2.x put in or downloaded four mods: the menu on **Insert** (SUS
 
 ## Linux
 
-Linux support is experimental: releases are tested on Windows only, and nobody has played 3.1.1 on Linux yet. The release has no Linux executable. On Linux, you build the launcher from this repository, and it runs the Windows engine of Suspect Classic through Proton with umu-launcher. It does not start Suspect Native. You need the same processor, memory, NVIDIA GPU and game files as on Windows.
+Linux support is experimental: releases are tested on Windows only, and nobody has played 3.2.0 on Linux yet. The release has no Linux executable. On Linux, you build the launcher from this repository, and it runs the Windows engine of Suspect Classic through Proton with umu-launcher. It does not start Suspect Native. You need the same processor, memory, NVIDIA GPU and game files as on Windows.
 
 1. Install the dependencies and the launcher as the [Linux launcher guide](../launcher/linux/README.md) describes. The install script needs no administrator rights and adds **Suspect Launcher** to the applications menu.
 2. Start the launcher and follow step 4 of that guide: **Versions → Download engine**, the game folder and **PLAY**. The launcher downloads the same engine as the Windows one. On the first start, it also downloads Microsoft's shader compiler and sets up Proton.
@@ -122,7 +123,7 @@ The Linux launcher has no self-update or NVIDIA driver profile. To update it, pu
 The Linux launcher needs an NVIDIA card. With a Radeon, Suspect Native can be started from Steam through Proton instead. **We have not tried this on Linux**, so we cannot say whether it works on your PC or how fast it runs. The card needs mesh shaders: a Radeon RX 6000 or newer, with an up-to-date Mesa.
 
 1. Install a Proton: GE-Proton 11-19 or newer from [its releases](https://github.com/GloriousEggroll/proton-ge-custom/releases), unpacked in Steam's `compatibilitytools.d` folder, or Proton Experimental from Steam. Do not use GE-Proton 11-18: its author withdrew it. Restart Steam after you unpack one.
-2. Download [`Suspect-Native-3.1.1.exe`](https://github.com/DKSus17/Suspect/releases/download/v3.1.1/Suspect-Native-3.1.1.exe) and put it in your game folder, next to `game_scarlett_master.exe`. It makes a folder called `native` there.
+2. Download [`Suspect-Native-3.2.0.exe`](https://github.com/DKSus17/Suspect/releases/download/v3.2.0/Suspect-Native-3.2.0.exe) and put it in your game folder, next to `game_scarlett_master.exe`. It makes a folder called `native` there.
 3. In Steam, choose **Games → Add a Non-Steam Game to My Library → Browse**, select that file and add it.
 4. Open the **Properties** of the new entry. In **Compatibility**, force the use of a compatibility tool and choose the Proton of step 1. Leave the launch options empty.
 5. Press **Play** in Steam. The first start makes the game's programs from your own game files and compiles its shaders, which takes long. Let it finish.
@@ -136,11 +137,11 @@ For a setup problem, check [Troubleshooting](TROUBLESHOOTING.md#the-game-will-no
 
 First make a copy in **Library → Saved games → Make a copy**.
 
-**From 3.1.0.** Update the launcher, then Suspect Native in **Library → Versions**. Suspect Classic stays at 3.1.0: there is nothing to do.
+**From 3.1.0 or 3.1.1.** Update the launcher, then Suspect Native in **Library → Versions**. Suspect Classic stays at 3.1.0: there is nothing to do. The first start of Suspect Native takes longer, because it prepares again what changed. Leave it open.
 
 **From v1.2.0 or newer.** Update the launcher first. After it restarts, open **Library → Versions**, install the Classic engine and check that **v3.1.0** says **In use**, or install Suspect Native, or both. Everything of Classic stays: its versions, settings, saved games, your own mods, caches and session history. The mods that the 2.x launcher put in, like the menu on Insert, [do not come with the 3.0.0 engine](#if-you-had-the-mods-of-the-2x-launcher).
 
-**From an earlier version, or by hand.** Close the game and the launcher, replace `VIctory-Suspect-Launcher.exe` with the [file of that same name](https://github.com/DKSus17/Suspect/releases/download/v3.1.1/VIctory-Suspect-Launcher.exe) and install your engine in **Library → Versions**. Your shortcuts, your pins and your Steam entry go on working, because the file keeps its name. `Suspect-Launcher.exe` is the same program for new installations. If you put it beside an earlier `VIctory-Suspect-Launcher.exe`, the launcher says so and offers to replace that one with this version, because your shortcuts and Steam may still open the earlier one.
+**From an earlier version, or by hand.** Close the game and the launcher, replace `VIctory-Suspect-Launcher.exe` with the [file of that same name](https://github.com/DKSus17/Suspect/releases/download/v3.2.0/VIctory-Suspect-Launcher.exe) and install your engine in **Library → Versions**. Your shortcuts, your pins and your Steam entry go on working, because the file keeps its name. `Suspect-Launcher.exe` is the same program for new installations. If you put it beside an earlier `VIctory-Suspect-Launcher.exe`, the launcher says so and offers to replace that one with this version, because your shortcuts and Steam may still open the earlier one.
 
 - Keep your data folder. It has your saves, your settings and your shaders.
 - If you come from 1.x, check your keys in F10. The launcher can [bring back the ones you had](FAQ.md#my-keys-changed-after-updating-from-1x-how-do-i-get-them-back).

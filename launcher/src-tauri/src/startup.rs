@@ -25,7 +25,7 @@ const SHARE: f64 = 0.92;
 
 /// The window's first size and its least, in logical pixels, on a screen with so much room beside the taskbar: the
 /// design's own where it fits, else the largest of its shape that leaves a margin. The page scales itself to the
-/// window (`min(width / 1585, height / 992)`); the shape is not held while the player resizes it.
+/// window (`fit` of ui/stage.js); the shape is not held while the player resizes it.
 fn sizes(room: (f64, f64)) -> ((f64, f64), (f64, f64)) {
     let fits = room.0 >= DESIGN.0 && room.1 >= DESIGN.1;
     let scale = if fits { 1.0 } else { (SHARE * room.0 / DESIGN.0).min(SHARE * room.1 / DESIGN.1) };

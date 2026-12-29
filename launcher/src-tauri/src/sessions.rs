@@ -143,6 +143,8 @@ pub fn compare(a: &Session, b: &Session) -> Comparison {
     };
     let mb = |v: u64| (v > 0).then_some(v as f64);
     let rows = [
+        // (First: the others count the menus too, where one session may have stood for longer.)
+        ("world_fps", (a.summary.world_fps, b.summary.world_fps), Some(true)),
         ("real_fps", (fps_a, fps_b), Some(true)),
         ("presented_fps", (a.summary.presented_fps, b.summary.presented_fps), Some(true)),
         ("low1", stat(|s| s.low1_fps), Some(true)),
@@ -226,6 +228,10 @@ mod tests {
         let mut b = session(2, 25.0);
         b.stats = None;
         b.summary.real_fps = Some(40.0);
+        // The world alone goes before all that also has the menus.
+        b.summary.world_fps = Some(35.0);
+        let first = &compare(&session(1, 20.0), &b).lines[0];
+        assert_eq!((first.key, first.b), ("world_fps", Some(35.0)));
         assert_eq!(compare(&session(1, 20.0), &b).lines.iter().find(|l| l.key == "real_fps").map(|l| (l.a, l.b)), Some((None, Some(40.0))));
     }
 }
