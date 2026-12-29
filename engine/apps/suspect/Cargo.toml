@@ -22,6 +22,7 @@ suspect-game.workspace = true
 suspect-pipeline.workspace = true
 suspect-recomp.workspace = true
 suspect-weather.workspace = true
+suspect-wide.workspace = true
 suspect-settings-core.workspace = true
 # Only for the diagnostics build's counting allocator (`main.rs` `HEAP`).
 suspect-gpu.workspace = true
@@ -35,6 +36,9 @@ walkdir.workspace = true
 suspect-tracy.workspace = true
 tracing.workspace = true
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_LibraryLoader", "Win32_System_ProcessStatus", "Win32_System_SystemInformation", "Win32_System_Threading"] }
+
+[dev-dependencies]
+windows-sys = { workspace = true, features = ["Win32_System_Memory"] }
 
 [features]
 # Debug-level logs and the debugging switches (frame capture, stack dumps,

@@ -1,4 +1,4 @@
-use suspect_game::settings::{Target, When};
+use suspect_game::settings::When;
 use suspect_ingame_ui::settings::value;
 use suspect_ingame_ui::{BundleNotice, DisplayInfo, HostError, OverlayHost, SettingId, Settings, ToastKind, When as Takes};
 
@@ -397,10 +397,7 @@ pub(super) fn effective(o: &Opt) -> Option<&str> {
     }
     chosen(o)
         .or_else(|| o.title.and_then(|v| o.def.choices.iter().find(|c| c.value == v)).map(|c| c.text))
-        .or_else(|| match o.def.target {
-            Target::HudPlacement if suspect_gpu::hud_layout::edges_by_default() => Some("screen edges"),
-            target => target.layer_default(),
-        })
+        .or_else(|| o.def.target.layer_default())
 }
 
 pub(super) fn set_pick(s: &mut State, o: usize, text: Option<&str>) -> Result<Takes, HostError> {

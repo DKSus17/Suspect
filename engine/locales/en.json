@@ -288,7 +288,7 @@
         "setting.hair_gpu_memory_budget.label": "Hair memory budget",
         "setting.hair_simulation_quality.about": "Quality of the hair simulation.",
         "setting.hair_simulation_quality.label": "Hair simulation quality",
-        "setting.hud_placement.about": "Experimental radar placement on native ultrawide output.",
+        "setting.hud_placement.about": "On a picture wider than 16:9: the HUD and the menus in its 16:9 middle or at the screen's edges.",
         "setting.hud_placement.label": "HUD placement",
         "setting.hud_scale.about": "Experimental radar size, anchored at the bottom left. Only on an ultrawide output.",
         "setting.hud_scale.label": "HUD scale",

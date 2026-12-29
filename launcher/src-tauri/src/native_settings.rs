@@ -104,7 +104,7 @@ const DEFS: &[Def] = &[
     d("exposure", "graphics", "picture", &["-2.0", "-1.5", "-1.0", "-0.75", "-0.5", "-0.25", "0.0", "+0.25", "+0.5", "+0.75", "+1.0", "+1.5", "+2.0"], "live", INI, ANY),
     d("gamma", "graphics", "picture", &["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30"], "live", INI, ANY),
     d("color_temperature", "graphics", "picture", &["-100%", "-80%", "-60%", "-50%", "-40%", "-30%", "-20%", "-10%", "0%", "+10%", "+20%", "+30%", "+40%", "+50%", "+60%", "+80%", "+100%"], "live", INI, ANY),
-    d("hud_placement", "graphics", "picture", &["centered", "screen edges"], "live", INI, ANY),
+    d("hud_placement", "graphics", "picture", &["centered", "screen edges"], "restart", INI, ANY),
     d("hud_scale", "graphics", "picture", &["50%", "75%", "100%", "125%", "150%"], "live", INI, ANY),
     d("motion_blur", "graphics", "effects", &["off", "on"], "frame_reset", INI, ANY),
     d("depth_of_field", "graphics", "effects", &["off", "on"], "live", INI, ANY),

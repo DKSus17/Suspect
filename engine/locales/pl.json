@@ -287,7 +287,7 @@
         "setting.hair_gpu_memory_budget.label": "Budżet pamięci włosów",
         "setting.hair_simulation_quality.about": "Jakość symulacji włosów.",
         "setting.hair_simulation_quality.label": "Symulacja włosów",
-        "setting.hud_placement.about": "Eksperymentalne położenie radaru przy natywnym obrazie ultrapanoramicznym.",
+        "setting.hud_placement.about": "Na obrazie szerszym niż 16:9: HUD i menu na środku 16:9 lub przy krawędziach ekranu.",
         "setting.hud_placement.label": "Położenie HUD",
         "setting.hud_scale.about": "Eksperymentalny rozmiar radaru, zakotwiczonego w lewym dolnym rogu. Tylko przy obrazie ultrapanoramicznym.",
         "setting.hud_scale.label": "Skala HUD",

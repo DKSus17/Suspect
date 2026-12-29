@@ -83,6 +83,7 @@ pub fn resetting() {
             .fetch_max(crate::hooks::ui_pool_bytes_for_layout(stage, output), Ordering::AcqRel);
         current.store(desired, Ordering::Release);
         suspect_hle::modules::d3d12x::set_active_virtual_size(stage);
+        suspect_wide::resized(stage);
         RECREATE_UI.store(1, Ordering::Release);
         tracing::info!(width = stage.0, height = stage.1, "HUD: applying stage at frame reset");
     }

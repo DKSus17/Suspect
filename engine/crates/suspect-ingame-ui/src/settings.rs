@@ -976,8 +976,8 @@ pub const CATALOG: [SettingSpec; SETTING_COUNT] = [
         OverlayHud,
         Choice,
         "HUD Placement",
-        "Moves the radar to the edges of an ultrawide screen.",
-        "Centered keeps the original placement."
+        "Spreads the HUD and the menus over an ultrawide screen.",
+        "Centered keeps them in its 16:9 middle."
     ),
     game_row!(
         HudScale,

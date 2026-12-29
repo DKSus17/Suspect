@@ -288,7 +288,7 @@
         "setting.hair_gpu_memory_budget.label": "Saç bellek bütçesi",
         "setting.hair_simulation_quality.about": "Saç simülasyonu kalitesi.",
         "setting.hair_simulation_quality.label": "Saç simülasyonu",
-        "setting.hud_placement.about": "Yerel ultra geniş ekran çıkışında deneysel radar konumu.",
+        "setting.hud_placement.about": "16:9'dan geniş görüntüde: HUD ve menüler 16:9 ortada ya da ekranın kenarlarında.",
         "setting.hud_placement.label": "HUD konumu",
         "setting.hud_scale.about": "Sol alta sabitlenmiş deneysel radar boyutu. Yalnızca ultra geniş çıkışta.",
         "setting.hud_scale.label": "HUD ölçeği",
