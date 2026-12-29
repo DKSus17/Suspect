@@ -1,5 +1,5 @@
-//! What the menu says. Suspect's own texts are in its own catalog, in English and Spanish. The engine's rows say
-//! in English what the engine's table says; in Spanish, what that catalog has for them; and in the engine's other
+//! What the menu says. Suspect's own texts are in its own catalog, in English, Spanish and French. The engine's rows say
+//! in English what the engine's table says; in the other two, what that catalog has for them; and in the engine's other
 //! languages, the engine's own translation where it has one.
 
 use suspect_core::i18n::{self, own};
@@ -113,13 +113,13 @@ fn engine_text(id: SettingId, part: &str) -> Option<&'static str> {
     match i18n::language() {
         "en" if !REWORDED.contains(&id) => None,
         "en" => row_text(id, part),
-        "es" if !id.is_raw() => row_text(id, part),
+        tag if own::has(tag) && !id.is_raw() => row_text(id, part),
         _ => engine_translation(id, part).or_else(|| REWORDED.contains(&id).then(|| row_text(id, part)).flatten()),
     }
 }
 
 fn own_text(def: &OwnDef, part: &str, english: &'static str) -> &'static str {
-    if i18n::language() != "es" {
+    if i18n::language() == "en" || !own::has(i18n::language()) {
         return english;
     }
     own::lookup(&format!("own.{}.{part}", def.key)).unwrap_or(english)
@@ -218,7 +218,7 @@ pub(super) fn engine_choice(id: SettingId, text: &'static str) -> String {
     let text = if text.is_empty() { "Default" } else { text };
     match i18n::language() {
         "en" => capital(text),
-        "es" => capital(own::known("menu.choice", text)),
+        tag if own::has(tag) => capital(own::known("menu.choice", text)),
         _ => capital(i18n::translated(&format!("menu.choice.{}", own::slug(text))).unwrap_or(text)),
     }
 }
@@ -327,7 +327,7 @@ mod tests {
     #[test]
     fn every_reason_has_room_under_the_rows() {
         use super::super::view::{REASON_LINES, WIDE, lines};
-        for tag in ["en", "es"] {
+        for tag in ["en", "es", "fr"] {
             let of_a_reason = |key: &str| ["menu.why.", "menu.lock.", "running.why.", "running.nr_look_", "truth."].iter().any(|part| key.starts_with(part));
             let cut: Vec<_> = catalog(tag).into_iter().filter(|(key, text)| of_a_reason(key) && lines(text, WIDE, 13.0) > REASON_LINES).collect();
             assert!(cut.is_empty(), "{tag}: {cut:?}");

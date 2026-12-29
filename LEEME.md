@@ -213,7 +213,7 @@ Las imágenes llevan datos de ejemplo. [Todas las páginas del launcher](docs/GA
 **Launcher**
 
 - Un selector de motor en la primera página: **SUSPECT NATIVE** y **SUSPECT CLASSIC**. En cada uno, el launcher muestra solo las funciones que tu tarjeta declara.
-- 13 idiomas. Los nombres de las opciones del motor están en inglés y español.
+- 13 idiomas. Los nombres de las opciones del motor están en inglés, español y francés.
 - El launcher guarda una copia de las partidas nuevas o cambiadas al terminar cada sesión. Recupera una anterior en **Biblioteca → Partidas**.
 - Actualizaciones del launcher y del motor desde GitHub. Suspect Native tiene sus propias actualizaciones. Puedes tener varios motores Classic y cambiar de uno a otro.
 - Espacio en disco, informes de sesión, benchmarks y tu propia música.

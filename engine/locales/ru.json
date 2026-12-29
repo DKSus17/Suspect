@@ -296,7 +296,7 @@
     "setting.hud_scale.label": "Масштаб HUD",
     "setting.imposter_quality.about": "Качество импостеров (плоских замен для далёких объектов). «низкое» и «среднее» дают одно и то же.",
     "setting.imposter_quality.label": "Качество импостеров",
-    "setting.language.about": "Язык интерфейса. Монитор (F9) и большая часть меню (F10) есть только на английском и испанском; другие языки меняют лишь несколько строк.",
+    "setting.language.about": "Язык интерфейса. Монитор (F9) и большая часть меню (F10) есть на английском, испанском и французском; другие языки меняют лишь несколько строк.",
     "setting.language.label": "Язык / Language",
     "setting.lens_flares_screen_res_div_exponent.about": "Разрешение бликов линз как деление экрана на степень двойки.",
     "setting.lens_flares_screen_res_div_exponent.label": "Разрешение бликов линз",

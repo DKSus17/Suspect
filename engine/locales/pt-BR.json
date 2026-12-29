@@ -293,7 +293,7 @@
         "setting.hud_scale.label": "Escala do HUD",
         "setting.imposter_quality.about": "Qualidade dos impostores (substitutos planos para objetos distantes). “baixo” e “médio” dão o mesmo resultado.",
         "setting.imposter_quality.label": "Qualidade de impostores",
-        "setting.language.about": "Idioma de exibição. O monitor (F9) e a maior parte do menu (F10) existem só em inglês e espanhol; os outros idiomas mudam apenas algumas linhas.",
+        "setting.language.about": "Idioma de exibição. O monitor (F9) e a maior parte do menu (F10) existem em inglês, espanhol e francês; os outros idiomas mudam apenas algumas linhas.",
         "setting.language.label": "Idioma",
         "setting.lens_flares_screen_res_div_exponent.about": "Resolução dos reflexos de lente, reduzida em potência de dois em relação à tela.",
         "setting.lens_flares_screen_res_div_exponent.label": "Resol. de reflexos de lente",

@@ -297,7 +297,7 @@
         "setting.hud_scale.label": "Échelle du HUD",
         "setting.imposter_quality.about": "Qualité des imposteurs (substituts plats pour objets lointains). « bas » et « moyen » donnent le même résultat.",
         "setting.imposter_quality.label": "Qualité imposteurs",
-        "setting.language.about": "Langue d'affichage. Le moniteur (F9) et la plus grande partie du menu (F10) n'existent qu'en anglais et en espagnol ; les autres langues ne changent que quelques lignes.",
+        "setting.language.about": "Langue d'affichage. Le moniteur (F9) et la plus grande partie du menu (F10) existent en anglais, en espagnol et en français ; les autres langues ne changent que quelques lignes.",
         "setting.language.label": "Langue",
         "setting.lens_flares_screen_res_div_exponent.about": "Résolution des reflets optiques, en division par puissance de deux.",
         "setting.lens_flares_screen_res_div_exponent.label": "Résolution lens flare",

@@ -993,7 +993,7 @@ pub const CATALOG: [SettingSpec; SETTING_COUNT] = [
         Choice,
         "Language",
         "Default follows the system. F9 and most of F10 are in",
-        "English and Spanish only; others change a few rows."
+        "English, Spanish and French; others change a few rows."
     ),
     SettingSpec {
         id: SettingId::PerfHud,

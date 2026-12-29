@@ -295,7 +295,7 @@
         "setting.hud_scale.label": "Escala del HUD",
         "setting.imposter_quality.about": "Calidad de los impostores (sustitutos planos de objetos lejanos). «bajo» y «medio» dan lo mismo.",
         "setting.imposter_quality.label": "Calidad de impostores",
-        "setting.language.about": "Idioma. El monitor (F9) y casi todo el menú (F10) están solo en inglés y español; los demás idiomas cambian unas pocas filas.",
+        "setting.language.about": "Idioma. El monitor (F9) y casi todo el menú (F10) están en inglés, español y francés; los demás idiomas cambian unas pocas filas.",
         "setting.language.label": "Idioma",
         "setting.lens_flares_screen_res_div_exponent.about": "Resolución de los destellos de lente, como división en potencias de dos de la pantalla.",
         "setting.lens_flares_screen_res_div_exponent.label": "Reducción de destellos de lente",

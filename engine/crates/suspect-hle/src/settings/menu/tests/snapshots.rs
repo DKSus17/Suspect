@@ -1,5 +1,5 @@
 //! The menu as pictures, to look at: every category, a row whose choices are gone through, a question and the list of
-//! achievements, in English and in Spanish. `SUSPECT_UI_SNAPSHOT` says where they are written:
+//! achievements, in English, Spanish and French. `SUSPECT_UI_SNAPSHOT` says where they are written:
 //! `f10-<what>-<language>.png` as a 1080p output shows them, and `f10-<what>-<language>@<lines>.png` for some of them
 //! on the other outputs. Without it the scenes are only made. Written or not, nothing the menu says may lack room on
 //! any of those outputs, whichever row the keys are on.
@@ -40,8 +40,8 @@ fn snapshots_of_the_menu() {
             let said = String::from_utf8_lossy(&output.stdout);
             (!output.status.success() || !said.contains("1 passed")).then(|| format!("{language}: {said}{}", String::from_utf8_lossy(&output.stderr)))
         };
-        // Both at once: measuring every row takes each a while.
-        let failed: Vec<String> = ["en", "es"].map(start).into_iter().filter_map(drawn).collect();
+        // All at once: measuring every row takes each a while.
+        let failed: Vec<String> = ["en", "es", "fr"].map(start).into_iter().filter_map(drawn).collect();
         assert!(failed.is_empty(), "{}", failed.join("\n"));
         return;
     };

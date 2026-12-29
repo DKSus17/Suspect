@@ -293,7 +293,7 @@
         "setting.hud_scale.label": "Skala HUD",
         "setting.imposter_quality.about": "Jakość imposterów (płaskich zastępników dalekich obiektów). „niska” i „średnia” dają to samo.",
         "setting.imposter_quality.label": "Jakość imposterów",
-        "setting.language.about": "Język. Monitor (F9) i większość menu (F10) są tylko po angielsku i hiszpańsku; inne języki zmieniają tylko kilka wierszy.",
+        "setting.language.about": "Język. Monitor (F9) i większość menu (F10) są po angielsku, hiszpańsku i francusku; inne języki zmieniają tylko kilka wierszy.",
         "setting.language.label": "Język",
         "setting.lens_flares_screen_res_div_exponent.about": "Rozdzielczość flar obiektywu jako dzielnik rozdzielczości ekranu będący potęgą dwójki.",
         "setting.lens_flares_screen_res_div_exponent.label": "Rozdzielczość flar",

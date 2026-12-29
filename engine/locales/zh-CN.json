@@ -297,7 +297,7 @@
         "setting.hud_scale.label": "HUD 缩放",
         "setting.imposter_quality.about": "远景平面替代体（Imposter）的品质。“低”和“中”效果相同。",
         "setting.imposter_quality.label": "远景替代体品质",
-        "setting.language.about": "显示语言。监视器 (F9) 和菜单 (F10) 的大部分内容只有英语和西班牙语；其他语言只改变少数几行。",
+        "setting.language.about": "显示语言。监视器 (F9) 和菜单 (F10) 的大部分内容有英语、西班牙语和法语；其他语言只改变少数几行。",
         "setting.language.label": "语言",
         "setting.lens_flares_screen_res_div_exponent.about": "镜头光晕分辨率，按屏幕的 2 的幂次缩放。",
         "setting.lens_flares_screen_res_div_exponent.label": "镜头光晕分辨率",
