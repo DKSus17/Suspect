@@ -227,11 +227,11 @@ With upscaling active, the **F10** header shows the internal render size, the ac
 
 ### My ultrawide HUD is centered or the output size is wrong
 
-**With Suspect Native**, since 3.1.1 the HUD, the menus and the map use the whole width of the picture. In **F1 → Picture**, choose your screen's **Resolution** and leave **Ultrawide compatibility** on **auto**, then restart the game. **Ultrawide UI scale** changes the size of the HUD and menus. If you apply one of the **Presets**, choose your resolution again afterwards: they set a 16:9 one. We have only tried this on a 16:9 screen.
+**With Suspect Native**, the map, the backgrounds and the marks in the world use the whole width of the picture. The HUD and the menus stand in its 16:9 middle, as they do in GTA V: on a very wide screen the corners are too far to the side to read at a glance. If you want them there, choose **F1 → Picture → HUD placement → screen edges** and restart the game. In **F1 → Picture**, choose your screen's **Resolution** and leave **Ultrawide compatibility** on **auto**, then restart the game. **Ultrawide UI scale** changes the size of the HUD and menus. If you apply one of the **Presets**, choose your resolution again afterwards: they set a 16:9 one. We have only tried this on a 16:9 screen.
 
 **With Suspect Classic**, choose your picture preset first, then **Match monitor** and **Ultrawide → Auto**. Restart the game. To lower the rendering load, pick a smaller 16:9 size and set **Ultrawide → On**. For several screens, Windows must expose one combined display. Series S can reduce the output size. The engine scales very wide outputs to fit the 16,384-pixel texture limit. Available VRAM can limit practical resolutions.
 
-The radar goes to the edges by default on a native ultrawide output. A saved **Centered** choice takes priority. Try **F10 → Game → HUD Placement → Screen edges**, then restart. If [the HUD is still inset](https://github.com/DKSus17/Suspect/issues/23), tell us which elements are affected and the output size shown in F9.
+The HUD and the menus stand in the 16:9 middle here too. **F10 → Game → HUD Placement → Screen edges** puts them at the edges, from the next start. If [the HUD is still inset](https://github.com/DKSus17/Suspect/issues/23), tell us which elements are affected and the output size shown in F9.
 
 ### Does turning off Frame Generation help with flicker?
 

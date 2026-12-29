@@ -60,6 +60,7 @@ mod vehicle_lod_distances;
 mod vehlock;
 mod water_glass;
 mod weather;
+mod wide_interface;
 mod ziplogs;
 
 use std::path::PathBuf;

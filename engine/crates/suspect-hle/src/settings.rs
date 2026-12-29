@@ -107,8 +107,10 @@ impl Opt {
             .and_then(|i| self.def.choices.get(i))
             .map_or(self.def.when, |c| self.def.when_for_choice(c.text));
         match base {
-            _ if matches!(self.def.target, Target::HudPlacement | Target::HudScale)
-                && suspect_gpu::hud_layout::virtual_hud() =>
+            _ if self.def.target == Target::HudPlacement && suspect_gpu::hud_layout::virtual_hud() => {
+                When::Start("the interface is laid out for one place, before the game begins")
+            }
+            _ if self.def.target == Target::HudScale && suspect_gpu::hud_layout::virtual_hud() =>
             {
                 if suspect_gpu::hud_layout::live() {
                     When::Reset

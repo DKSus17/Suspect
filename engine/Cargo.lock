@@ -629,6 +629,7 @@ dependencies = [
  "suspect-shader",
  "suspect-tracy",
  "suspect-weather",
+ "suspect-wide",
  "tracing",
  "walkdir",
  "windows-sys",
@@ -823,6 +824,13 @@ dependencies = [
  "cc",
  "suspect-loader",
  "tracing",
+ "windows-sys",
+]
+
+[[package]]
+name = "suspect-wide"
+version = "3.1.0"
+dependencies = [
  "windows-sys",
 ]
 

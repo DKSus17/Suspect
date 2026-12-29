@@ -225,6 +225,9 @@ pull requests of larp-more-better, unless another program is named:
 - The program tells Windows itself that it handles the screen's scaling: davemathews12's #738.
 - The presenter takes the game's window by its making, and not one that a mod opened: davemathews12's #742.
 - HDR refused by the screen's mode goes back to SDR instead of a washed picture: man4red's 4134 in VODKA (72eb435, 39d5729).
+- The HUD, menus, films, scopes and mini-games at the place and shape they have at 16:9 on wider screens
+  (`crates/suspect-wide`, and the 14 stretches at the end of `crates/suspect-shader/src/emit/by_hash/code.rs`):
+  UnknownSafe's pull request 170 on GTA Hub.
 - Loading pictures whole on screens wider than 16:9 (`apps/suspect/src/loading_art.rs`): UnknownSafe's #721, after
   VI-Ultrawide by outcome (MIT, `licenses/VI-Ultrawide-LICENSE.txt`).
 - 3840x1080 in the list of sizes: Harsh Agarwal's #603.

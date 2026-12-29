@@ -28,6 +28,7 @@ suspect-ui = { path = "crates/suspect-ui" }
 suspect-ui-d3d12 = { path = "crates/suspect-ui-d3d12" }
 suspect-ingame-ui = { path = "crates/suspect-ingame-ui" }
 suspect-weather = { path = "crates/suspect-weather" }
+suspect-wide = { path = "crates/suspect-wide" }
 
 # External crates
 anyhow = "1.0.104"

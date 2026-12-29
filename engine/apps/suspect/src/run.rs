@@ -434,6 +434,10 @@ pub fn run(
             println!("resolution     native SDR display mode {}x{}", res.0, res.1);
             // SAFETY: as above.
             unsafe { crate::loading_art::install(&hash, image.base()) };
+            if suspect_hle::modules::d3d12x::virtual_hud() && hash.as_str() == suspect_wide::PROGRAM {
+                // SAFETY: as above, and the title has the interface of the size `legacy` (`hud_virtual`).
+                unsafe { crate::wide_interface::install(image.base(), res, legacy) };
+            }
         } else {
             crate::hooks::ui_pool_for_resolution(&hash, image.base(), series_s, res);
         }
@@ -1628,7 +1632,7 @@ mod output_tests {
             assert_eq!(res, MONITOR);
             enable_auto_virtual_hud();
             assert!(virtual_hud(), "no setting turns it off");
-            assert_eq!(selected_virtual_size(res), Some((5160, 2160)), "to the edges; the 16:9 area is 3840x2160");
+            assert_eq!(selected_virtual_size(res), Some((5160, 2160)), "as wide as the picture; its 16:9 middle is 3840x2160");
         }
         std::fs::remove_dir_all(dir).unwrap();
     }

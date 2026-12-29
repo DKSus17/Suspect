@@ -1472,7 +1472,7 @@
     "row.hdrwhiteclip.label": "HDR: recorte de blancos",
     "row.heathaze.about": "Activa el efecto de distorsión por calor. Afecta al aire caliente alrededor de vehículos y escenarios.",
     "row.heathaze.label": "Distorsión por calor",
-    "row.hudplacement.about": "Mueve el radar a los bordes de una pantalla ultrapanorámica. Centrado conserva la posición original.",
+    "row.hudplacement.about": "Extiende el HUD y los menús por una pantalla ultrapanorámica. Centrado los mantiene en su centro 16:9.",
     "row.hudplacement.label": "Posición del HUD",
     "row.hudscale.about": "Cambia el tamaño del radar de abajo a la izquierda, solo con una salida ultrapanorámica. 100% conserva el original.",
     "row.hudscale.label": "Tamaño del HUD",

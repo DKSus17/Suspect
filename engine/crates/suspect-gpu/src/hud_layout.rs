@@ -1,7 +1,7 @@
 //! Experimental minimap placement and scale, applied before HUD composition.
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
-static PLACEMENT: AtomicU32 = AtomicU32::new(0);
+static EDGES: AtomicBool = AtomicBool::new(false);
 static SCALE: AtomicU32 = AtomicU32::new(1.0f32.to_bits());
 static LIVE: AtomicBool = AtomicBool::new(false);
 static AUTO_VIRTUAL: AtomicBool = AtomicBool::new(false);
@@ -31,13 +31,14 @@ pub fn active_virtual_size() -> Option<(u32, u32)> {
     (value != 0).then_some((value as u32, (value >> 32) as u32))
 }
 
+/// The HUD's place: the screen's edges where they were chosen, else the 16:9
+/// middle, on a wide output too.
 pub fn ask_placement(value: Option<f64>) {
-    // Preserve the difference between the default and an explicit Centered choice.
-    PLACEMENT.store(match value { None => 0, Some(1.0) => 2, _ => 1 }, Ordering::Relaxed);
+    EDGES.store(value == Some(1.0), Ordering::Relaxed);
 }
 
-fn use_edges((w, h): (u32, u32), placement: u32) -> bool {
-    placement == 2 || (placement == 0 && h != 0 && u64::from(w) * 900 > u64::from(h) * 1616)
+fn wide((w, h): (u32, u32)) -> bool {
+    h != 0 && u64::from(w) * 900 > u64::from(h) * 1616
 }
 
 pub fn ask_scale(value: f64) {
@@ -73,9 +74,9 @@ pub(crate) fn active() -> bool {
 
 /// Virtual dimensions used for layout. A larger virtual surface makes the
 /// authored UI proportionally smaller when the title maps it to the output.
-/// The centered mode uses the 16:9 authored stage, while the edge mode
-/// spans the actual output aspect ratio.
-pub(crate) fn virtual_size(output: (u32, u32), edges: bool, scale: f32) -> Option<(u32, u32)> {
+/// `whole`: the stage spans the output's aspect ratio, else it is the 16:9
+/// authored one.
+pub(crate) fn virtual_size(output: (u32, u32), whole: bool, scale: f32) -> Option<(u32, u32)> {
     let (width, height) = output;
     if width == 0 || height == 0 || !scale.is_finite() || !(0.5..=1.5).contains(&scale) {
         return None;
@@ -87,7 +88,7 @@ pub(crate) fn virtual_size(output: (u32, u32), edges: bool, scale: f32) -> Optio
         (base_width, base_height)
     } else {
         let base_height = 2160.0_f64 / f64::from(scale);
-        let base_width = if edges {
+        let base_width = if whole {
             base_height * f64::from(width) / f64::from(height)
         } else {
             base_height * 16.0 / 9.0
@@ -96,7 +97,7 @@ pub(crate) fn virtual_size(output: (u32, u32), edges: bool, scale: f32) -> Optio
     };
     // Very wide desktops at small HUD scales exceed the maximum texture width.
     // Reduce both axes together to retain map coordinates and the screen aspect.
-    if edges && height >= 720 && base_width > 16384.0 && width <= 16384 {
+    if whole && height >= 720 && base_width > 16384.0 && width <= 16384 {
         return Some((16384, (base_height * 16384.0 / base_width).round() as u32));
     }
     if base_width > 16384.0 || base_height > 16384.0 {
@@ -107,19 +108,17 @@ pub(crate) fn virtual_size(output: (u32, u32), edges: bool, scale: f32) -> Optio
 
 /// Whether the screen-edge layout was selected for this run.
 pub fn selected_edges() -> bool {
-    use_edges(suspect_core::NATIVE_OUTPUT.get().copied().unwrap_or_default(), PLACEMENT.load(Ordering::Relaxed))
+    EDGES.load(Ordering::Relaxed)
 }
 
-/// Whether this run's output is one whose interface goes to the edges where nobody chose a placement.
-pub fn edges_by_default() -> bool {
-    use_edges(suspect_core::NATIVE_OUTPUT.get().copied().unwrap_or_default(), 0)
-}
-
-/// Read the choices fixed for this run before title initialization.
+/// The stage for an output, as large as the scale asks. On one wider than
+/// 16:9 it spans the output whatever the placement: the world's marks, the
+/// map and backgrounds go by all of it, and whether the HUD and the menus
+/// stand in its 16:9 middle is for the title's layout (`suspect-wide`).
 pub fn selected_virtual_size(output: (u32, u32)) -> Option<(u32, u32)> {
     virtual_size(
         output,
-        use_edges(output, PLACEMENT.load(Ordering::Relaxed)),
+        wide(output) || selected_edges(),
         f32::from_bits(SCALE.load(Ordering::Relaxed)),
     )
 }
@@ -213,15 +212,16 @@ mod tests {
     }
 
     #[test]
-    fn wide_hud_defaults_to_edges_but_respects_centered() {
+    fn wide_hud_is_in_the_middle_until_the_edges_are_chosen() {
+        use super::{ask_placement, selected_edges, selected_virtual_size};
         for (res, stage) in [((3440, 1440), (5160, 2160)), ((5120, 1440), (7680, 2160)),
                               ((11520, 2160), (11520, 2160)), ((15360, 2160), (15360, 2160))] {
-            assert_eq!(virtual_size(res, super::use_edges(res, 0), 1.0), Some(stage));
-            assert_eq!(virtual_size(res, super::use_edges(res, 1), 1.0), Some((3840, 2160)));
-            assert!(super::use_edges(res, 2));
+            for (choice, edges) in [(Some(1.0), true), (Some(0.0), false), (None, false)] {
+                ask_placement(choice);
+                assert_eq!(selected_edges(), edges);
+                assert_eq!(selected_virtual_size(res), Some(stage), "the stage is as wide as the picture for either");
+            }
         }
-        assert!(!super::use_edges((1920, 1080), 0));
-        assert!(!super::use_edges((2560, 1600), 0));
     }
 
     #[test]

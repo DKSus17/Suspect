@@ -1473,7 +1473,7 @@
     "row.hdrwhiteclip.label": "HDR White Clip",
     "row.heathaze.about": "Enables the heat distortion effect. Applies to heat shimmer around vehicles and scenery.",
     "row.heathaze.label": "Heat haze",
-    "row.hudplacement.about": "Moves the radar to the edges of an ultrawide screen. Centered keeps the original placement.",
+    "row.hudplacement.about": "Spreads the HUD and the menus over an ultrawide screen. Centered keeps them in its 16:9 middle.",
     "row.hudplacement.label": "HUD Placement",
     "row.hudscale.about": "Changes the size of the radar at the bottom left, only on an ultrawide output. 100% keeps its original size.",
     "row.hudscale.label": "HUD Scale",

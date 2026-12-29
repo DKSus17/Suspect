@@ -291,7 +291,7 @@
         "setting.hair_gpu_memory_budget.label": "Budget VRAM cheveux",
         "setting.hair_simulation_quality.about": "Qualité de la simulation des cheveux.",
         "setting.hair_simulation_quality.label": "Simulation cheveux",
-        "setting.hud_placement.about": "Position expérimentale du radar sur une sortie ultralarge native.",
+        "setting.hud_placement.about": "Sur une image plus large que 16:9 : le HUD et les menus au centre 16:9 ou aux bords de l’écran.",
         "setting.hud_placement.label": "Position du HUD",
         "setting.hud_scale.about": "Taille expérimentale du radar, ancré en bas à gauche. Seulement avec une sortie ultra-large.",
         "setting.hud_scale.label": "Échelle du HUD",
