@@ -446,7 +446,7 @@ pub fn view(home: &Home, pc: &Pc) -> Result<View, String> {
     let console = if picture.is_empty() { said(&menu, "console") } else { picture.into() };
     let ps5_on = picture != "series-s" && said(&menu, "console") != "series-s" && ps5_for(pc).all(|(d, v)| value(d) == v);
     let s_size = size_on_s(home, pc, &settings);
-    let arch = pc.card.as_ref().map(|c| c.arch);
+    let arch = pc.card_for(true).map(|c| c.arch);
     let ada = arch == Some(gpu::Arch::Ada);
     // Who paces the frames, as Native has it (its `render/streamline.rs`, `stays_out`): by its name Streamline goes with Frame Warp too.
     let backend = said(&menu, "fg_backend");
@@ -708,7 +708,8 @@ mod tests {
         std::fs::create_dir_all(ini(home).parent().unwrap()).unwrap();
         std::fs::write(&dll, b"MZ").unwrap();
         native::install(home, &dll, "v3.2.0").unwrap();
-        let look = |arch| view(home, &Pc { card: Some(gpu::Card { vendor: gpu::NVIDIA, arch, ..Default::default() }), ..Pc::default() }).unwrap();
+        let card = |arch| Some(gpu::Card { vendor: gpu::NVIDIA, arch, ..Default::default() });
+        let look = |arch| view(home, &Pc { card: card(arch), native_card: card(arch), ..Pc::default() }).unwrap();
         let says = |arch| {
             let v = look(arch);
             (v.fsr_frames, v.unlocker, v.rtx40, v.streamline)
@@ -717,6 +718,11 @@ mod tests {
         assert_eq!([ampere, ada, blackwell].map(says), [(true, false, "", true), (false, false, "on", false), (false, false, "", true)]);
         Config { mfg_unlocker: dll.display().to_string(), ..Config::default() }.save(home).unwrap();
         assert_eq!([ampere, ada].map(says), [(true, true, "", true), (false, false, "on", false)]);
+        // Of two cards, the one Native draws with counts, not Classic's.
+        for (classic, native) in [(ampere, ada), (ada, ampere), (ampere, blackwell)] {
+            let v = view(home, &Pc { card: card(classic), native_card: card(native), ..Pc::default() }).unwrap();
+            assert_eq!((v.fsr_frames, v.unlocker, v.rtx40, v.streamline), says(native), "{native:?} beside {classic:?}");
+        }
         // What keeps Streamline out, and the player's word in Native's own menu.
         let menu = ini(home).with_file_name("menu_style.ini");
         for (settings, own, streamline, rtx40, off) in [

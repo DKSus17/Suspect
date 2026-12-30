@@ -291,10 +291,11 @@ pub(crate) fn since(home: &Home, tag: &str) -> bool {
 }
 
 /// The MFG Unlocker the player chose (`unlocker.rs`) and did not turn off, where Native has a use for it: on an RTX 20 or 30. (An
-/// RTX 40 has the engine's own way, and an RTX 50 needs none.) One before 3.2.0 goes on as it was, with FSR's frames: DLSS may not
+/// RTX 40 has the engine's own way, and an RTX 50 needs none.) It is the card Native draws with that counts, which may be another than
+/// Classic's. One before 3.2.0 goes on as it was, with FSR's frames: DLSS may not
 /// start beside this file, and only a later one gets over that.
 pub(crate) fn unlocker(home: &Home, cfg: &Config, pc: &Pc) -> Option<PathBuf> {
-    pc.card.as_ref().filter(|c| matches!(c.arch, Arch::Turing | Arch::Ampere) && since(home, "v3.2.0") && !crate::native_settings::unlocker_off(home, cfg))?;
+    pc.card_for(true).filter(|c| matches!(c.arch, Arch::Turing | Arch::Ampere) && since(home, "v3.2.0") && !crate::native_settings::unlocker_off(home, cfg))?;
     crate::unlocker::usable(&cfg.mfg_unlocker).ok()
 }
 
@@ -1429,7 +1430,7 @@ mod tests {
     /// The player's own MFG Unlocker goes to an RTX 20 or 30 alone, while its file is there, and not in a start without mods.
     #[test]
     fn a_start_is_given_the_mfg_unlocker_on_an_rtx_20_or_30() {
-        use crate::gpu::{Card, NVIDIA};
+        use crate::gpu::{Card, AMD, NVIDIA};
         let s = crate::home::scratch::Scratch::new("native-unlocker");
         let home = &s.0;
         let (game, dll) = (home.root.join("game"), home.root.join("MFGUnlocker.dll"));
@@ -1439,10 +1440,23 @@ mod tests {
         }
         install(home, &home.root.join("built.exe"), "v3.2.0").unwrap();
         let mut cfg = Config { game_dir: game.display().to_string(), mfg_unlocker: dll.display().to_string(), ..Config::default() };
-        let start = |cfg: &Config, arch| plan(home, cfg, &Pc { card: Some(Card { vendor: NVIDIA, arch, ..Card::default() }), ..Pc::default() }).unwrap();
+        let card = |vendor, arch| Some(Card { vendor, arch, ..Card::default() });
+        let both = |arch| Pc { card: card(NVIDIA, arch), native_card: card(NVIDIA, arch), ..Pc::default() };
+        let start = |cfg: &Config, arch| plan(home, cfg, &both(arch)).unwrap();
         let given = |start: &Start| start.env.get("SUSPECT_NATIVE_MFG_UNLOCKER_DLL").cloned();
         for (arch, gets) in [(Arch::Turing, true), (Arch::Ampere, true), (Arch::Ada, false), (Arch::Blackwell, false)] {
             assert_eq!(given(&start(&cfg, arch)), gets.then(|| dll.display().to_string()), "{arch:?}");
+        }
+        // Of two cards, the one Native draws with counts, not Classic's.
+        for (classic, native, gets) in [
+            (card(NVIDIA, Arch::Ampere), card(AMD, Arch::Unknown), false),
+            (card(NVIDIA, Arch::Ampere), card(NVIDIA, Arch::Ada), false),
+            (card(NVIDIA, Arch::Ampere), card(NVIDIA, Arch::Blackwell), false),
+            (card(NVIDIA, Arch::Ada), card(NVIDIA, Arch::Ampere), true),
+        ] {
+            let name = format!("{:?} beside {:?}", native, classic);
+            let mixed = plan(home, &cfg, &Pc { card: classic, native_card: native, ..Pc::default() }).unwrap();
+            assert_eq!(given(&mixed).is_some(), gets, "{name}");
         }
         let mut clean = start(&cfg, Arch::Ampere);
         without_mods(&mut clean);
@@ -1452,7 +1466,7 @@ mod tests {
             install(home, &home.root.join("built.exe"), version).unwrap();
             assert_eq!(given(&start(&cfg, Arch::Ampere)).is_some(), gets, "{version}");
         }
-        let no_hags = plan(home, &cfg, &Pc { card: Some(Card { vendor: NVIDIA, arch: Arch::Ampere, ..Card::default() }), hags: Some(false), ..Pc::default() }).unwrap();
+        let no_hags = plan(home, &cfg, &Pc { hags: Some(false), ..both(Arch::Ampere) }).unwrap();
         assert_eq!(given(&no_hags), None, "without Windows' GPU scheduling");
         // Turned off in Native's own menu, or in Classic's options while that menu says nothing.
         let menu = saves(home).saves.with_file_name("menu_style.ini");

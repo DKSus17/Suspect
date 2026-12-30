@@ -181,7 +181,16 @@ pub fn settings_file_show() -> Answer<()> {
 
 #[tauri::command]
 pub async fn mfg_state() -> Answer<mfg::State> {
-    look(|home| Ok(mfg::state(home, &Config::load(home), arch()))).await
+    look(|home| {
+        let cfg = Config::load(home);
+        Ok(mfg::state(home, &cfg, playing_arch(home, &cfg, &pc(false))))
+    })
+    .await
+}
+
+/// Of the card the engine that plays draws with: Suspect Native's may be another than Classic's.
+fn playing_arch(home: &Home, cfg: &Config, pc: &crate::gpu::Pc) -> crate::gpu::Arch {
+    pc.card_for(native::active(home, cfg, pc) == native::NATIVE).map(|c| c.arch).unwrap_or_default()
 }
 
 /// Of NVIDIA's card, which is the one Classic uses.
@@ -218,6 +227,27 @@ pub async fn mfg_remove() -> Answer<mfg::Done> {
 mod tests {
     use super::*;
     use crate::home::scratch::Scratch;
+
+    /// Whether the MFG Unlocker is needed is asked of the card of the engine that plays.
+    #[test]
+    fn the_unlocker_is_asked_of_the_card_of_the_engine_that_plays() {
+        use crate::gpu::{Arch, Card, Pc, NVIDIA};
+        let s = Scratch::new("tools-playing-card");
+        let built = s.0.root.join("built.exe");
+        std::fs::write(&built, "MZ").unwrap();
+        native::install(&s.0, &built, "v3.2.0").unwrap();
+        let version = s.0.versions().join("v2.0.0");
+        std::fs::create_dir_all(&version).unwrap();
+        std::fs::write(version.join(crate::home::ENGINE_EXE), "x").unwrap();
+        let card = |arch| Some(Card { vendor: NVIDIA, arch, ..Card::default() });
+        let mut pc = Pc { card: card(Arch::Ampere), native_card: card(Arch::Ada), ..Pc::default() };
+        (pc.features.classic, pc.features.native) = ("ok", "ok");
+        let needed = |engine: &str| {
+            let cfg = Config { engine: engine.into(), selected: "v2.0.0".into(), ..Config::default() };
+            mfg::state(&s.0, &cfg, playing_arch(&s.0, &cfg, &pc)).use_here
+        };
+        assert_eq!((needed(native::CLASSIC), needed(native::NATIVE)), ("needed", "extra"));
+    }
 
     /// Frame generation is asked of the settings the engine chosen reads, not of the other kind's.
     #[test]
