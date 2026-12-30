@@ -46,8 +46,16 @@ function whenShort(s) {
 const words = (o) => (o && (o[lang] || o.en)) || '';
 const value = (v) => (has(`v_${v}`) ? say(`v_${v}`) : v);
 
+// The few messages the backend writes out in full, in Turkish.
+const TR_ERRORS = [
+  [/^Saves backup failed, the game was not started \/ [^:]*: ([\s\S]*)$/, 'Kayıtlı oyunların yedeği alınamadı, oyun başlatılmadı: $1'],
+  [/^The new launcher (\S+) did not start \(([\s\S]*)\)\. The previous version was restored\.$/, 'Yeni başlatıcı ($1) açılmadı ($2). Önceki sürüm geri yüklendi.'],
+  [/^The new launcher (\S+) did not start \(([\s\S]*)\)\. Restore failed \(([\s\S]*)\)\.$/, 'Yeni başlatıcı ($1) açılmadı ($2). Geri yükleme başarısız oldu ($3).'],
+];
 function errorText(e) {
   const text = String(e?.message ?? e);
+  const full = lang === 'tr' && TR_ERRORS.find(([pattern]) => pattern.test(text));
+  if (full) return text.replace(...full);
   const virage = /^virage:(\w+)(?::([\s\S]*))?$/.exec(text);
   if (virage && has(`e_virage_${virage[1]}`)) return say(`e_virage_${virage[1]}`, virage[2] ?? '');
   const native = nativeFailure(text);
