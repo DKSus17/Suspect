@@ -201094,7 +201094,7 @@ index 8d0708aa5f2e64c9f5def6063e17b6eda0ef503d..e099fba7517f48734733aac4d9735270
  
      #[test]
 
-From af6cadd5c8042cde90d844882bad5f2b57df33f4 Mon Sep 17 00:00:00 2001
+From d7832cde878cd238552e1a513f3094e380d3ff93 Mon Sep 17 00:00:00 2001
 From: Giorgio Iacoboni <24987246+G1AC0B@users.noreply.github.com>
 Date: Tue, 29 Dec 2026 21:12:18 +0100
 Subject: [PATCH 1/2] Native: match Classic speaker selection and recovery
@@ -201105,18 +201105,16 @@ Co-authored-by: Codex <codex@openai.com>
 ---
  native/Cargo.lock                             |   2 +
  native/crates/suspect-sound/Cargo.toml        |   2 +
- native/crates/suspect-sound/src/endpoint.rs   | 520 +++++++++++++---
+ native/crates/suspect-sound/src/endpoint.rs   | 537 ++++++++++++++---
  native/crates/suspect-sound/src/lib.rs        |   1 +
  native/crates/suspect-sound/src/program.rs    |   1 +
- native/crates/suspect-sound/src/speakers.rs   | 456 ++++++++++++++
- .../crates/suspect-sound/src/speakers/back.rs | 165 ++++++
+ native/crates/suspect-sound/src/speakers.rs   | 455 ++++++++++++++
  .../crates/suspect-sound/src/speakers/mix.rs  | 261 ++++++++
  .../suspect-sound/src/speakers/probe.rs       |  84 +++
- .../suspect-sound/src/speakers/stream.rs      | 552 +++++++++++++++++
+ .../suspect-sound/src/speakers/stream.rs      | 541 +++++++++++++++++
  .../suspect-sound/src/speakers/tests.rs       | 560 ++++++++++++++++++
- 11 files changed, 2506 insertions(+), 98 deletions(-)
+ 10 files changed, 2346 insertions(+), 98 deletions(-)
  create mode 100644 native/crates/suspect-sound/src/speakers.rs
- create mode 100644 native/crates/suspect-sound/src/speakers/back.rs
  create mode 100644 native/crates/suspect-sound/src/speakers/mix.rs
  create mode 100644 native/crates/suspect-sound/src/speakers/probe.rs
  create mode 100644 native/crates/suspect-sound/src/speakers/stream.rs
@@ -201159,7 +201157,7 @@ index b65bcaf..4b9f3ca 100644
  windows = { workspace = true, features = ["Win32_Security"] }
  
 diff --git a/native/crates/suspect-sound/src/endpoint.rs b/native/crates/suspect-sound/src/endpoint.rs
-index d75e502..42a77b7 100644
+index d75e502..d90887e 100644
 --- a/native/crates/suspect-sound/src/endpoint.rs
 +++ b/native/crates/suspect-sound/src/endpoint.rs
 @@ -1,19 +1,9 @@
@@ -201222,11 +201220,7 @@ index d75e502..42a77b7 100644
 +    /// initializer alongside it.
 +    in_progress: bool,
 +}
- 
--/// At a failure with so many `before` it: whether to try other outputs, and whether to say why.
--fn others_too(before: u32) -> (bool, bool) {
--    let more = before.checked_sub(PATIENCE);
--    (more.is_some_and(|more| more.is_multiple_of(EVERY)), more == Some(0))
++
 +impl Backoff {
 +    fn waiting(&self, now: Instant) -> bool {
 +        self.failed_at.is_some_and(|at| now.saturating_duration_since(at) < RECOVERY_BACKOFF)
@@ -201244,7 +201238,11 @@ index d75e502..42a77b7 100644
 +        self.0.lock().unwrap_or_else(PoisonError::into_inner).in_progress = false;
 +    }
 +}
-+
+ 
+-/// At a failure with so many `before` it: whether to try other outputs, and whether to say why.
+-fn others_too(before: u32) -> (bool, bool) {
+-    let more = before.checked_sub(PATIENCE);
+-    (more.is_some_and(|more| more.is_multiple_of(EVERY)), more == Some(0))
 +/// Runs a recovery `pass`, unless one is already running or one that
 +/// recovered nothing ended less than [`RECOVERY_BACKOFF`] before; then
 +/// returns `failure`, the title's own result. `clock` is read before and
@@ -201370,7 +201368,7 @@ index d75e502..42a77b7 100644
              continue;
          }
          if matches!(now, Now::Elsewhere(_)) {
-@@ -230,28 +279,148 @@ fn by_id(id: &str) -> Option<IMMDevice> {
+@@ -230,28 +279,149 @@ fn by_id(id: &str) -> Option<IMMDevice> {
  fn lets_others(output: &IMMDevice) -> bool {
      // SAFETY: Windows' interfaces; the format is Windows' own and is freed. Nothing is played: the stream goes before it began.
      unsafe {
@@ -201408,15 +201406,17 @@ index d75e502..42a77b7 100644
 +unsafe fn manager_counts(this: *const c_void) -> Option<(u32, u32)> {
 +    if this.is_null() {
 +        return None;
-+    }
+     }
 +    let at = |offset: usize| {
 +        // SAFETY: inside the manager, per the caller; the counts are 4-byte
 +        // fields, read unaligned so no alignment is assumed of `this`.
 +        unsafe { this.cast::<u8>().add(offset).cast::<u32>().read_unaligned() }
 +    };
 +    Some((at(STREAM_COUNT), at(RING_COUNT)))
-+}
-+
+ }
+ 
+-fn stereo_for(output: &Output) {
+-    *lock(&STEREO) = Some(output.id.clone());
 +/// Whether the initializer may be called again on `this`. Every failure exit
 +/// of the title's initializer runs its cleanup, which zeroes both counts. A
 +/// manager entered with rings left over runs into the title's ring teardown,
@@ -201437,16 +201437,13 @@ index d75e502..42a77b7 100644
 +            tracing::warn!("audio: spatial fallback stopped: no audio manager");
 +            false
 +        }
-     }
- }
- 
--fn stereo_for(output: &Output) {
--    *lock(&STEREO) = Some(output.id.clone());
++    }
++}
++
 +static FORCED: Mutex<Forced> = Mutex::new(Forced::new());
 +
 +struct Setup {
 +    plan: speakers::Plan,
-+    back: bool,
 +    id: Option<String>,
 +    switch: *mut u8,
 +    title: u32,
@@ -201463,8 +201460,7 @@ index d75e502..42a77b7 100644
 +        let told = plan.headphones.register(title);
 +        let layout = endpoint.and_then(|e| e.layout());
 +        tracing::info!(?asked, ?layout, ?endpoint, reason = plan.why.text(), original = yes(title), headphones = yes(told), "sound: output plan");
-+        let back = endpoint.is_some_and(|e| e.channels == 6 && e.mask == speakers::speaker::BACK_51 && e.dynamic.unwrap_or(0) == 0);
-+        Self { plan, id, switch, title, told, back }
++        Self { plan, id, switch, title, told }
 +    }
 +
 +    fn set_stereo(&self, stereo: bool) {
@@ -201498,8 +201494,11 @@ index d75e502..42a77b7 100644
 +        self.set_stereo(step.is_none() && self.plan.force_stereo);
 +        let wrapped = if own {
 +            device.map(speakers::stream::output)
-+        } else if self.back && self.plan.surround && step.is_none() {
-+            device.map(speakers::stream::back_output)
++        } else if self.plan.surround && step.is_none() {
++            // Native checks the actual speaker mask and retries the original request if refused.
++            let disabled = std::env::var("SUSPECT_AUDIO_51_REMAP")
++                .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false"));
++            if disabled { None } else { device.and_then(backs::turned) }
 +        } else {
 +            None
 +        };
@@ -201531,7 +201530,7 @@ index d75e502..42a77b7 100644
  }
  
  /// What an output says of itself.
-@@ -284,7 +453,7 @@ impl Output {
+@@ -284,7 +454,7 @@ impl Output {
      fn worn(&self, otherwise: u32) -> u32 {
          match self.form {
              Some(3 | 5) => 1,
@@ -201540,7 +201539,7 @@ index d75e502..42a77b7 100644
              _ => otherwise,
          }
      }
-@@ -317,29 +486,20 @@ unsafe fn in_stereo(switch: *mut u8, begin: impl FnOnce() -> u32) -> u32 {
+@@ -317,29 +487,20 @@ unsafe fn in_stereo(switch: *mut u8, begin: impl FnOnce() -> u32) -> u32 {
      }
  }
  
@@ -201578,7 +201577,7 @@ index d75e502..42a77b7 100644
                  tracing::warn!("sound: Windows does not tell which other outputs there are: {e}");
              }
              return (0, Now::Silent);
-@@ -348,15 +508,26 @@ fn elsewhere(named: Option<&IMMDevice>, worn: u32, switch: *mut u8, begin: &dyn
+@@ -348,15 +509,26 @@ fn elsewhere(named: Option<&IMMDevice>, worn: u32, switch: *mut u8, begin: &dyn
      let outputs: Vec<Output> = devices.iter().map(|device| look_at(device).0).collect();
      for at in in_order(&outputs, failed.as_deref()) {
          let (output, raw) = (&outputs[at], devices[at].as_raw());
@@ -201611,7 +201610,7 @@ index d75e502..42a77b7 100644
          if yes(answer) {
              tracing::info!("sound: plays on {} instead (form {:?}, worn on the head: {})", output.name(), output.form, yes(worn));
              // (Only what is in the way of the right one can go.)
-@@ -364,7 +535,7 @@ fn elsewhere(named: Option<&IMMDevice>, worn: u32, switch: *mut u8, begin: &dyn
+@@ -364,7 +536,7 @@ fn elsewhere(named: Option<&IMMDevice>, worn: u32, switch: *mut u8, begin: &dyn
              return (answer, right.map_or(Now::Plays, Now::Elsewhere));
          }
      }
@@ -201620,7 +201619,7 @@ index d75e502..42a77b7 100644
          tracing::error!("sound: none of {} outputs has spatial sound: the game is silent until one has", outputs.len());
      }
      (0, Now::Silent)
-@@ -492,7 +663,7 @@ mod tests {
+@@ -492,7 +664,7 @@ mod tests {
      fn what_is_worn_on_the_head_is_told_from_what_is_not() {
          let worn = |form, otherwise| output("", form, 1).worn(otherwise);
          assert_eq!([worn(Some(3), 0), worn(Some(5), 0), worn(Some(1), 1), worn(Some(9), 1)], [1, 1, 0, 0]);
@@ -201629,7 +201628,7 @@ index d75e502..42a77b7 100644
      }
  
      #[test]
-@@ -511,10 +682,88 @@ mod tests {
+@@ -511,10 +683,88 @@ mod tests {
      }
  
      #[test]
@@ -201722,7 +201721,7 @@ index d75e502..42a77b7 100644
      }
  
      #[test]
-@@ -545,20 +794,95 @@ mod tests {
+@@ -545,20 +795,111 @@ mod tests {
      }
  
      #[test]
@@ -201735,13 +201734,7 @@ index d75e502..42a77b7 100644
 +        let _one = lock(&speakers::ONE_AT_A_TIME);
 +        unsafe extern "system" fn fail(_: *mut c_void, _: *mut c_void, _: u32, _: u32, _: *const c_void) -> u32 {
 +            0x100
-         }
--        // SAFETY: the test's function looks at nothing.
--        let begin = |worn| unsafe { begin_with(engines, std::ptr::dangling_mut(), std::ptr::null_mut(), worn, 2, 3 as *const c_void) };
--        assert_eq!(FAILED.load(Relaxed), PATIENCE);
--        assert_eq!((begin(1), CALLS.get()), (0x101, 1));
--        for _ in 0..PATIENCE {
--            assert_eq!(begin(0), 0);
++        }
 +        for at in [RING_COUNT, STREAM_COUNT] {
 +            let mut manager = [0u8; RING_COUNT + 4];
 +            manager[at] = 1;
@@ -201750,9 +201743,31 @@ index d75e502..42a77b7 100644
 +            let ret = unsafe { begin_with(fail, manager.as_mut_ptr().cast(), std::ptr::null_mut(), 1, 0, std::ptr::null()) };
 +            assert_eq!(ret, 0x100);
 +            assert_eq!(lock(&WATCH).now, Now::Blocked);
-+        }
+         }
+-        // SAFETY: the test's function looks at nothing.
+-        let begin = |worn| unsafe { begin_with(engines, std::ptr::dangling_mut(), std::ptr::null_mut(), worn, 2, 3 as *const c_void) };
+-        assert_eq!(FAILED.load(Relaxed), PATIENCE);
+-        assert_eq!((begin(1), CALLS.get()), (0x101, 1));
+-        for _ in 0..PATIENCE {
+-            assert_eq!(begin(0), 0);
 +        lock(&BACKOFF).failed_at = None;
 +        became(std::ptr::null_mut(), Now::Plays);
++    }
++
++    #[test]
++    fn surround_wraps_only_rear_51_and_only_for_the_initial_request() {
++        use crate::speakers::{Asked, IN_TEST, tests::output};
++        let _one = lock(&speakers::ONE_AT_A_TIME);
++        IN_TEST.set(Some(Asked::Surround));
++        for (channels, mask, wrap) in [(6, 0x3f, true), (6, 0x60f, false), (8, 0x63f, false)] {
++            let device = output(channels, mask, Some(9), true, "HDMI");
++            let mut switch = 0u8;
++            let mut setup = Setup::new(Some(&device), 1, &mut switch);
++            let wrapped = |raw, _| u32::from(raw != device.as_raw());
++            assert_eq!(setup.open(Some(&device), &wrapped, None), u32::from(wrap));
++            assert_eq!(setup.open(Some(&device), &wrapped, Some(Step::TitlesOwn)), 0);
++        }
++        IN_TEST.set(None);
 +    }
 +
 +    #[test]
@@ -201857,16 +201872,15 @@ index 4065b4f..1b22fbd 100644
  
 diff --git a/native/crates/suspect-sound/src/speakers.rs b/native/crates/suspect-sound/src/speakers.rs
 new file mode 100644
-index 0000000..a5f3994
+index 0000000..0920be9
 --- /dev/null
 +++ b/native/crates/suspect-sound/src/speakers.rs
-@@ -0,0 +1,456 @@
+@@ -0,0 +1,455 @@
 +//! Which speakers the title plays on: `[suspect] audio_output` (`SUSPECT_AUDIO_OUTPUT`).
 +//!
 +//! Port of Suspect Classic's speakers module. Keep plans, rescue order and tests in sync.
 +//! Native owns the endpoint lifecycle in endpoint.rs.
 +
-+mod back;
 +pub mod mix;
 +#[cfg(windows)]
 +pub mod probe;
@@ -202317,177 +202331,6 @@ index 0000000..a5f3994
 +        assert_eq!(Asked::parse("7.1"), None);
 +    }
 +}
-diff --git a/native/crates/suspect-sound/src/speakers/back.rs b/native/crates/suspect-sound/src/speakers/back.rs
-new file mode 100644
-index 0000000..49d4ec6
---- /dev/null
-+++ b/native/crates/suspect-sound/src/speakers/back.rs
-@@ -0,0 +1,165 @@
-+//! Classic's 5.1 side-to-back correction, scoped to one Windows client.
-+//! Keep the original request when Windows refuses the adjusted mask.
-+use std::ffi::c_void;
-+use std::mem::{ManuallyDrop, offset_of};
-+use std::sync::OnceLock;
-+use windows::Win32::Foundation::E_POINTER;
-+use windows::Win32::Media::Audio::*;
-+use windows::Win32::System::{Com::StructuredStorage::PROPVARIANT, Variant::VT_BLOB};
-+use windows::core::{GUID, Interface, Result, implement};
-+
-+const AUDIO_OBJECT_SIDE_LEFT: i32 = 0x20;
-+const AUDIO_OBJECT_SIDE_RIGHT: i32 = 0x40;
-+const AUDIO_OBJECT_BACK_LEFT: i32 = 0x80;
-+const AUDIO_OBJECT_BACK_RIGHT: i32 = 0x100;
-+const AUDIO_OBJECT_SIDES: i32 = AUDIO_OBJECT_SIDE_LEFT | AUDIO_OBJECT_SIDE_RIGHT;
-+const AUDIO_OBJECT_BACKS: i32 = AUDIO_OBJECT_BACK_LEFT | AUDIO_OBJECT_BACK_RIGHT;
-+const MAX_ACTIVATION_BLOB_BYTES: usize = 64 * 1024;
-+
-+fn remap_static_mask_for_51_back(mask: i32, endpoint_is_51_back: bool) -> Option<i32> {
-+    if endpoint_is_51_back && (mask & AUDIO_OBJECT_SIDES) == AUDIO_OBJECT_SIDES && (mask & AUDIO_OBJECT_BACKS) == 0 {
-+        Some((mask & !AUDIO_OBJECT_SIDES) | AUDIO_OBJECT_BACKS)
-+    } else {
-+        None
-+    }
-+}
-+
-+fn remap_object_kind_for_51_back(kind: i32, relabeled: bool) -> i32 {
-+    if !relabeled {
-+        return kind;
-+    }
-+    match kind {
-+        AUDIO_OBJECT_SIDE_LEFT => AUDIO_OBJECT_BACK_LEFT,
-+        AUDIO_OBJECT_SIDE_RIGHT => AUDIO_OBJECT_BACK_RIGHT,
-+        other => other,
-+    }
-+}
-+
-+fn remap_51_enabled() -> bool {
-+    static ENABLED: OnceLock<bool> = OnceLock::new();
-+    *ENABLED
-+        .get_or_init(|| !std::env::var("SUSPECT_AUDIO_51_REMAP").ok().is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false")))
-+}
-+
-+/// Attempts to copy a `VT_BLOB` activation `PROPVARIANT` and remap `SideLeft|SideRight`
-+/// (`0x60`) to `BackLeft|BackRight` (`0x180`) for 6-channel `0x3F` 5.1 endpoints (#275).
-+/// Returns `(copied_blob_storage, non_dropping_propvariant_copy, orig_mask, new_mask)`.
-+unsafe fn try_build_51_back_params(params: *const PROPVARIANT, endpoint_is_51_back: bool) -> Option<(Vec<u8>, ManuallyDrop<PROPVARIANT>, i32, i32)> {
-+    if !endpoint_is_51_back || !remap_51_enabled() {
-+        return None;
-+    }
-+    // SAFETY: inspect caller's PROPVARIANT blob without taking ownership.
-+    unsafe {
-+        let raw = params.as_ref()?;
-+        let inner = &*raw.Anonymous.Anonymous;
-+        if inner.vt != VT_BLOB {
-+            return None;
-+        }
-+        let blob = inner.Anonymous.blob;
-+        let len = blob.cbSize as usize;
-+        if len < size_of::<SpatialAudioObjectRenderStreamActivationParams>() || len > MAX_ACTIVATION_BLOB_BYTES || blob.pBlobData.is_null() {
-+            return None;
-+        }
-+        let mask_offset = offset_of!(SpatialAudioObjectRenderStreamActivationParams, StaticObjectTypeMask);
-+        let orig_mask = blob.pBlobData.add(mask_offset).cast::<i32>().read_unaligned();
-+        let new_mask = remap_static_mask_for_51_back(orig_mask, true)?;
-+
-+        let mut copy = std::slice::from_raw_parts(blob.pBlobData, len).to_vec();
-+        copy.as_mut_ptr().add(mask_offset).cast::<i32>().write_unaligned(new_mask);
-+
-+        // Shallow bit-copy wrapped in `ManuallyDrop` so `PropVariantClear` NEVER runs
-+        // on our stack copy (the original caller owns the real PROPVARIANT; `copy` owns
-+        // the temporary blob buffer for the duration of `original(...)`).
-+        let mut modified = ManuallyDrop::new(std::ptr::read(raw));
-+        (*modified.Anonymous.Anonymous).Anonymous.blob.pBlobData = copy.as_mut_ptr();
-+        Some((copy, modified, orig_mask, new_mask))
-+    }
-+}
-+
-+pub(super) fn client(real: ISpatialAudioClient) -> ISpatialAudioClient {
-+    Client { real }.into()
-+}
-+
-+#[implement(ISpatialAudioClient)]
-+struct Client {
-+    real: ISpatialAudioClient,
-+}
-+
-+// SAFETY: forward each COM argument, retaining the interface for the call.
-+impl ISpatialAudioClient_Impl for Client_Impl {
-+    fn GetStaticObjectPosition(&self, kind: AudioObjectType, x: *mut f32, y: *mut f32, z: *mut f32) -> Result<()> {
-+        unsafe { self.real.GetStaticObjectPosition(kind, x, y, z) }
-+    }
-+    fn GetNativeStaticObjectTypeMask(&self) -> Result<AudioObjectType> {
-+        unsafe { self.real.GetNativeStaticObjectTypeMask() }
-+    }
-+    fn GetMaxDynamicObjectCount(&self) -> Result<u32> {
-+        unsafe { self.real.GetMaxDynamicObjectCount() }
-+    }
-+    fn GetSupportedAudioObjectFormatEnumerator(&self) -> Result<IAudioFormatEnumerator> {
-+        unsafe { self.real.GetSupportedAudioObjectFormatEnumerator() }
-+    }
-+    fn GetMaxFrameCount(&self, format: *const WAVEFORMATEX) -> Result<u32> {
-+        unsafe { self.real.GetMaxFrameCount(format) }
-+    }
-+    fn IsAudioObjectFormatSupported(&self, format: *const WAVEFORMATEX) -> Result<()> {
-+        unsafe { self.real.IsAudioObjectFormatSupported(format) }
-+    }
-+    fn IsSpatialAudioStreamAvailable(&self, iid: *const GUID, params: *const PROPVARIANT) -> Result<()> {
-+        unsafe { self.real.IsSpatialAudioStreamAvailable(iid, Some(params)) }
-+    }
-+    fn ActivateSpatialAudioStream(&self, params: *const PROPVARIANT, iid: *const GUID, out: *mut *mut c_void) -> Result<()> {
-+        if out.is_null() || iid.is_null() {
-+            return Err(E_POINTER.into());
-+        }
-+        // SAFETY: the blob copy outlives activation. Only wrap the exact interface requested.
-+        unsafe {
-+            out.write(std::ptr::null_mut());
-+            if *iid == ISpatialAudioObjectRenderStream::IID
-+                && let Some((_storage, modified, _, _)) = try_build_51_back_params(params, true)
-+                && let Ok(real) = self.real.ActivateSpatialAudioStream::<ISpatialAudioObjectRenderStream>(&*modified)
-+            {
-+                let stream: ISpatialAudioObjectRenderStream = Stream { real }.into();
-+                out.write(stream.into_raw());
-+                tracing::info!("sound: Windows 5.1 side objects mapped to back");
-+                return Ok(());
-+            }
-+            (self.real.vtable().ActivateSpatialAudioStream)(self.real.as_raw(), params, iid, out).ok()
-+        }
-+    }
-+}
-+
-+#[implement(ISpatialAudioObjectRenderStream)]
-+struct Stream {
-+    real: ISpatialAudioObjectRenderStream,
-+}
-+
-+impl ISpatialAudioObjectRenderStreamBase_Impl for Stream_Impl {
-+    fn GetAvailableDynamicObjectCount(&self) -> Result<u32> {
-+        unsafe { self.real.GetAvailableDynamicObjectCount() }
-+    }
-+    fn GetService(&self, iid: *const GUID, out: *mut *mut c_void) -> Result<()> {
-+        unsafe { (self.real.vtable().base__.GetService)(self.real.as_raw(), iid, out).ok() }
-+    }
-+    fn Start(&self) -> Result<()> {
-+        unsafe { self.real.Start() }
-+    }
-+    fn Stop(&self) -> Result<()> {
-+        unsafe { self.real.Stop() }
-+    }
-+    fn Reset(&self) -> Result<()> {
-+        unsafe { self.real.Reset() }
-+    }
-+    fn BeginUpdatingAudioObjects(&self, available: *mut u32, frames: *mut u32) -> Result<()> {
-+        unsafe { self.real.BeginUpdatingAudioObjects(available, frames) }
-+    }
-+    fn EndUpdatingAudioObjects(&self) -> Result<()> {
-+        unsafe { self.real.EndUpdatingAudioObjects() }
-+    }
-+}
-+
-+impl ISpatialAudioObjectRenderStream_Impl for Stream_Impl {
-+    fn ActivateSpatialAudioObject(&self, kind: AudioObjectType) -> Result<ISpatialAudioObject> {
-+        unsafe { self.real.ActivateSpatialAudioObject(AudioObjectType(remap_object_kind_for_51_back(kind.0, true))) }
-+    }
-+}
 diff --git a/native/crates/suspect-sound/src/speakers/mix.rs b/native/crates/suspect-sound/src/speakers/mix.rs
 new file mode 100644
 index 0000000..0a59885
@@ -202847,10 +202690,10 @@ index 0000000..957c70d
 +}
 diff --git a/native/crates/suspect-sound/src/speakers/stream.rs b/native/crates/suspect-sound/src/speakers/stream.rs
 new file mode 100644
-index 0000000..bb1bba8
+index 0000000..8b93420
 --- /dev/null
 +++ b/native/crates/suspect-sound/src/speakers/stream.rs
-@@ -0,0 +1,552 @@
+@@ -0,0 +1,541 @@
 +//! A spatial stream made here, for an output whose own Windows refuses or does not have: the title sets it up and
 +//! feeds it as it does with Windows', and its sounds are mixed ([`super::mix`]) into an ordinary shared stream with
 +//! every channel of the output. The title gets an output of ours that is the real one in everything but its spatial
@@ -202889,17 +202732,11 @@ index 0000000..bb1bba8
 +
 +/// An output that is `real` but for its spatial client, which is the one made here.
 +pub fn output(real: &IMMDevice) -> IMMDevice {
-+    Output { real: real.clone(), windows: false }.into()
-+}
-+
-+/// Forward to the real spatial client, adapting only the 5.1 side labels.
-+pub fn back_output(real: &IMMDevice) -> IMMDevice {
-+    Output { real: real.clone(), windows: true }.into()
++    Output { real: real.clone() }.into()
 +}
 +
 +#[implement(IMMDevice, IMMEndpoint)]
 +struct Output {
-+    windows: bool,
 +    real: IMMDevice,
 +}
 +
@@ -202912,12 +202749,7 @@ index 0000000..bb1bba8
 +        unsafe {
 +            if iid.as_ref() == Some(&ISpatialAudioClient::IID) {
 +                out.write(std::ptr::null_mut());
-+                let client: ISpatialAudioClient = if self.windows {
-+                    let real = self.real.Activate::<ISpatialAudioClient>(context, params.as_ref().map(|p| p as *const _))?;
-+                    super::back::client(real)
-+                } else {
-+                    Client { real: self.real.clone() }.into()
-+                };
++                let client: ISpatialAudioClient = Client { real: self.real.clone() }.into();
 +                out.write(client.into_raw());
 +                return Ok(());
 +            }
@@ -203405,7 +203237,7 @@ index 0000000..bb1bba8
 +}
 diff --git a/native/crates/suspect-sound/src/speakers/tests.rs b/native/crates/suspect-sound/src/speakers/tests.rs
 new file mode 100644
-index 0000000..0ce9701
+index 0000000..c8db58a
 --- /dev/null
 +++ b/native/crates/suspect-sound/src/speakers/tests.rs
 @@ -0,0 +1,560 @@
@@ -203956,7 +203788,7 @@ index 0000000..0ce9701
 +#[test]
 +fn windows_back_pair_receives_the_two_side_objects_without_changing_the_request() {
 +    let device = output(6, 0x3f, Some(9), true, "HDMI");
-+    let proxy = client(&stream::back_output(&device));
++    let proxy = client(&crate::backs::turned(&device).expect("5.1 rear pair"));
 +    let mut asking = Asking::new(BED_51);
 +    let stream = asking.of(&proxy).unwrap();
 +    let after = asking.params.StaticObjectTypeMask.0;
@@ -203970,7 +203802,7 @@ index 0000000..0ce9701
 +    }
 +}
 
-From ca676e0f7addfa7dc31855878762d9cadcf26468 Mon Sep 17 00:00:00 2001
+From 95fc7ed6d386e5afbb27c927b194245a67b453c9 Mon Sep 17 00:00:00 2001
 From: Giorgio Iacoboni <24987246+G1AC0B@users.noreply.github.com>
 Date: Tue, 29 Dec 2026 21:12:19 +0100
 Subject: [PATCH 2/2] Native: read audio options from an explicit Classic
