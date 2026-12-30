@@ -237,7 +237,7 @@ The pictures have sample data. [All the pages of the launcher](docs/GALLERY.md)
 - DualSense support includes haptics, adaptive triggers, the speaker and the light bar.
 - PC keys in new installations of Classic (Space jumps, Shift runs, Ctrl crouches, R reloads), your own keys, driving with the keyboard, and a controller and keyboard together. Choose **Keyboard and mouse** or **Controller** on the first page.
 - **Your own mods** — One folder for both engines, a switch for each mod, and a start without mods to find out which one causes a problem. Suspect comes with none. For story mode, and with a copy of your saves first.
-- **5.1 and 7.1 sound** — It is off until you choose **Sound output → Surround (5.1 / 7.1)**. A player told us that 5.1 works.
+- **5.1 and 7.1 sound** — For either engine, choose **Settings → Sound → Sound output → Surround (5.1 / 7.1)** in the launcher and restart the game. Classic also offers this under **F10 → Game**. Both share `audio_output` in the `[suspect]` section of `suspect.toml` (`game` by default, `surround` or `stereo`). For standalone Native, pass `run --config <path-to-suspect.toml>` or set `SUSPECT_CONFIG`. To test the software mix directly, set `SUSPECT_AUDIO_OUTPUT=own-mix` in the environment or under `[overrides]`.
 
 **Launcher**
 

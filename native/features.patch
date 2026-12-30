@@ -201093,3 +201093,2916 @@ index 8d0708aa5f2e64c9f5def6063e17b6eda0ef503d..e099fba7517f48734733aac4d9735270
      }
  
      #[test]
+
+From d7832cde878cd238552e1a513f3094e380d3ff93 Mon Sep 17 00:00:00 2001
+From: Giorgio Iacoboni <24987246+G1AC0B@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 21:12:18 +0100
+Subject: [PATCH 1/2] Native: match Classic speaker selection and recovery
+
+Port the Classic speaker plans, WASAPI mixer, 5.1 remapping and channel tests from DKSus17/Suspect. Keep endpoint watching in Native. Credit Sinkleberg for the Native speaker flag work in https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/535.
+
+Co-authored-by: Codex <codex@openai.com>
+---
+ native/Cargo.lock                             |   2 +
+ native/crates/suspect-sound/Cargo.toml        |   2 +
+ native/crates/suspect-sound/src/endpoint.rs   | 537 ++++++++++++++---
+ native/crates/suspect-sound/src/lib.rs        |   1 +
+ native/crates/suspect-sound/src/program.rs    |   1 +
+ native/crates/suspect-sound/src/speakers.rs   | 455 ++++++++++++++
+ .../crates/suspect-sound/src/speakers/mix.rs  | 261 ++++++++
+ .../suspect-sound/src/speakers/probe.rs       |  84 +++
+ .../suspect-sound/src/speakers/stream.rs      | 541 +++++++++++++++++
+ .../suspect-sound/src/speakers/tests.rs       | 560 ++++++++++++++++++
+ 10 files changed, 2346 insertions(+), 98 deletions(-)
+ create mode 100644 native/crates/suspect-sound/src/speakers.rs
+ create mode 100644 native/crates/suspect-sound/src/speakers/mix.rs
+ create mode 100644 native/crates/suspect-sound/src/speakers/probe.rs
+ create mode 100644 native/crates/suspect-sound/src/speakers/stream.rs
+ create mode 100644 native/crates/suspect-sound/src/speakers/tests.rs
+
+diff --git a/native/Cargo.lock b/native/Cargo.lock
+index bbefca1..ba5057f 100644
+--- a/native/Cargo.lock
++++ b/native/Cargo.lock
+@@ -422,6 +422,7 @@ dependencies = [
+ name = "suspect-sound"
+ version = "0.1.0"
+ dependencies = [
++ "suspect-core",
+  "suspect-formats",
+  "suspect-loader",
+  "suspect-opus",
+@@ -429,6 +430,7 @@ dependencies = [
+  "tracing",
+  "windows",
+  "windows-core",
++ "windows-sys",
+ ]
+ 
+ [[package]]
+diff --git a/native/crates/suspect-sound/Cargo.toml b/native/crates/suspect-sound/Cargo.toml
+index b65bcaf..4b9f3ca 100644
+--- a/native/crates/suspect-sound/Cargo.toml
++++ b/native/crates/suspect-sound/Cargo.toml
+@@ -22,9 +22,11 @@ windows = { workspace = true, features = [
+     "Win32_System_Variant",
+     "Win32_UI_Shell_PropertiesSystem",
+ ] }
++suspect-core.workspace = true
+ windows-core.workspace = true
+ 
+ [dev-dependencies]
++windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Threading", "Win32_Security"] }
+ suspect-pe.workspace = true
+ windows = { workspace = true, features = ["Win32_Security"] }
+ 
+diff --git a/native/crates/suspect-sound/src/endpoint.rs b/native/crates/suspect-sound/src/endpoint.rs
+index d75e502..d90887e 100644
+--- a/native/crates/suspect-sound/src/endpoint.rs
++++ b/native/crates/suspect-sound/src/endpoint.rs
+@@ -1,19 +1,9 @@
+-//! The output the engine plays through, when the one Windows names will not do.
+-//!
+-//! The engine plays through Windows' spatial sound and asks the default output for it, no other. Some outputs have none (those that programs of
+-//! headsets put in the place of the real ones, for example), and the game would stay silent. The engine's own function goes first here, as always;
+-//! only when it fails are other ways tried, each through that same function: the same output with the engine's switch for plain stereo, then every
+-//! other output there is, the likeliest first.
+-//!
+-//! When it begins the engine asks once. When it has lost an output later (one was unplugged, or Windows names another), a thread of its own asks
+-//! ten times a second until something works. An output that was just plugged in may need a moment, and must not lose the game's sound to another
+-//! one for that: so then it is tried alone for a second, and what is wrong is said once and not each time.
+-//!
+-//! Its thread begins to ask when Windows reports a change of outputs or when a stream breaks off, and there is neither if none was ever begun, or if
+-//! another program had the right output for itself and gives it back. So somebody here tells the engine then ([`watch`]).
++//! Native watches for endpoint changes. Classic's speaker plans choose the channels
++//! and fallback order on the selected output before we try another device.
++//! Do not retry on a partially initialized manager. Rate-limit failed passes like Classic.
+ use std::ffi::c_void;
+-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering::*};
+-use std::sync::{Condvar, Mutex};
++use std::sync::atomic::{AtomicUsize, Ordering::*};
++use std::sync::{Condvar, Mutex, PoisonError};
+ use std::time::{Duration, Instant};
+ 
+ use windows::Win32::Foundation::PROPERTYKEY;
+@@ -25,7 +15,10 @@ use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInst
+ use windows::Win32::System::Variant::{VT_LPWSTR, VT_UI4};
+ use windows::core::{GUID, HSTRING, Interface};
+ 
+-use crate::{backs, guard, lock, program};
++use crate::{
++    backs, guard, lock, program,
++    speakers::{self, Forced, Headphones, Step},
++};
+ 
+ /// The engine's function: its object, the output, whether that is worn on the head, whether it is another than before, its settings; whether it
+ /// worked ([`yes`]).
+@@ -39,16 +32,61 @@ fn yes(word: u32) -> bool {
+     word & 0xFF != 0
+ }
+ 
+-/// Failures in a row. It begins as if there had been [`PATIENCE`] of them already, for at the start the engine asks only once.
+-static FAILED: AtomicU32 = AtomicU32::new(PATIENCE);
+-/// So many failures are the engine's own matter; after them others are tried, at the next one and then at every so many.
+-const PATIENCE: u32 = 10;
+-const EVERY: u32 = 20;
++/// How long the fallback leaves a failing initializer to the title alone
++/// after a pass that recovered nothing.
++const RECOVERY_BACKOFF: Duration = Duration::from_secs(2);
++
++/// When the last recovery pass that recovered nothing ended, and whether a
++/// pass is running now.
++#[derive(Default)]
++struct Backoff {
++    failed_at: Option<Instant>,
++    /// Set while a pass runs, so a second caller (another thread, or the
++    /// title re-entering) neither enumerates endpoints nor calls the title's
++    /// initializer alongside it.
++    in_progress: bool,
++}
++
++impl Backoff {
++    fn waiting(&self, now: Instant) -> bool {
++        self.failed_at.is_some_and(|at| now.saturating_duration_since(at) < RECOVERY_BACKOFF)
++    }
++}
++
++static BACKOFF: Mutex<Backoff> = Mutex::new(Backoff { failed_at: None, in_progress: false });
++
++/// Clears [`Backoff::in_progress`] when the pass that set it ends, by return
++/// or by panic.
++struct PassRunning<'a>(&'a Mutex<Backoff>);
++
++impl Drop for PassRunning<'_> {
++    fn drop(&mut self) {
++        self.0.lock().unwrap_or_else(PoisonError::into_inner).in_progress = false;
++    }
++}
+ 
+-/// At a failure with so many `before` it: whether to try other outputs, and whether to say why.
+-fn others_too(before: u32) -> (bool, bool) {
+-    let more = before.checked_sub(PATIENCE);
+-    (more.is_some_and(|more| more.is_multiple_of(EVERY)), more == Some(0))
++/// Runs a recovery `pass`, unless one is already running or one that
++/// recovered nothing ended less than [`RECOVERY_BACKOFF`] before; then
++/// returns `failure`, the title's own result. `clock` is read before and
++/// after the pass.
++fn with_backoff(backoff: &Mutex<Backoff>, clock: impl Fn() -> Instant, failure: u32, pass: impl FnOnce() -> u32) -> u32 {
++    let state = || backoff.lock().unwrap_or_else(PoisonError::into_inner);
++    let running = {
++        let mut state = state();
++        if state.in_progress || state.waiting(clock()) {
++            return failure;
++        }
++        state.in_progress = true;
++        PassRunning(backoff)
++    };
++    let ret = pass();
++    let recovered = ret & 0xFF != 0;
++    state().failed_at = (!recovered).then(&clock);
++    drop(running);
++    if !recovered {
++        tracing::info!("audio: spatial fallback found no working output; the next attempt is in {} s", RECOVERY_BACKOFF.as_secs());
++    }
++    ret
+ }
+ 
+ /// # Safety
+@@ -67,17 +105,21 @@ unsafe fn begin_with(engines: Begin, this: *mut c_void, output: *mut c_void, wor
+     // SAFETY: by contract; only the output and how it is worn may be others.
+     let begin = move |output: *mut c_void, worn| unsafe {
+         // (Sets of six with two at the back; the engine keeps nothing of the output itself, only what it gets from it.)
+-        let ours = guard(None, || IMMDevice::from_raw_borrowed(&output).and_then(backs::turned));
++        let ours = if speakers::asked() == speakers::Asked::Game {
++            guard(None, || IMMDevice::from_raw_borrowed(&output).and_then(backs::turned))
++        } else { None };
+         engines(this, ours.as_ref().map_or(output, Interface::as_raw), worn, changed, settings)
+     };
+     // SAFETY: the output is the engine's as long as it is in here.
+     let named = unsafe { IMMDevice::from_raw_borrowed(&output) };
+-    guard((), || rich_again(named));
++    let game = speakers::asked() == speakers::Asked::Game;
+     let there = guard(None, || named.and_then(speakers));
+-    let worn = heard(worn, there);
+-    let mut answer = begin(output, worn);
++    let worn = if game { heard(worn, there) } else { worn };
++    let switch = program::stereo_switch();
++    let mut setup = Setup::new(named, worn, switch);
++    let answer = setup.open(named, &begin, None);
+     if yes(answer) {
+-        tracing::info!("sound: plays on the output Windows names (worn on the head: {}, another than before: {})", yes(worn), yes(changed));
++        lock(&BACKOFF).failed_at = None;
+         if let Some(named) = named {
+             guard((), || {
+                 let (output, _) = look_at(named);
+@@ -85,17 +127,22 @@ unsafe fn begin_with(engines: Begin, this: *mut c_void, output: *mut c_void, wor
+             });
+         }
+         became(this, Now::Plays);
+-    } else if let (true, say) = others_too(FAILED.fetch_add(1, Relaxed)) {
+-        answer = guard(0, || {
+-            let (answer, now) = elsewhere(named, worn, program::stereo_switch(), &begin, say);
+-            became(this, now);
+-            answer
+-        });
++        return answer;
+     }
+-    if yes(answer) {
+-        FAILED.store(0, Relaxed);
++    // SAFETY: this is the live audio manager of the same title build as Classic.
++    let clean = || unsafe { may_reenter(this) };
++    if !clean() {
++        became(this, Now::Blocked);
++        return answer;
+     }
+-    answer
++    guard(answer, || {
++        with_backoff(&BACKOFF, Instant::now, answer, || {
++            let (ret, now) = elsewhere(named, &mut setup, &begin, &clean);
++            // Never schedule another attempt while the engine still owns rings from a failed setup.
++            became(this, if !yes(ret) && now == Now::Silent && !clean() { Now::Blocked } else { now });
++            ret
++        })
++    })
+ }
+ 
+ // ---- Who tells the engine that it could begin again --------------------------------------------------------------------------------------
+@@ -104,6 +151,8 @@ unsafe fn begin_with(engines: Begin, this: *mut c_void, output: *mut c_void, wor
+ #[derive(Clone, Debug, PartialEq)]
+ enum Now {
+     Plays,
++    /// A failed setup did not release its rings. Wait for the engine itself.
++    Blocked,
+     /// No output would.
+     Silent,
+     /// It plays on another one, for somebody has the one Windows names for himself: this one.
+@@ -147,7 +196,7 @@ impl Back {
+ fn became(this: *mut c_void, now: Now) {
+     let mut watch = lock(&WATCH);
+     (watch.object, watch.now) = (this as usize, now);
+-    if watch.now != Now::Plays && !watch.watched {
++    if matches!(watch.now, Now::Silent | Now::Elsewhere(_)) && !watch.watched {
+         watch.watched = std::thread::Builder::new().name("sound: outputs".into()).spawn(|| guard((), self::watch)).is_ok();
+     }
+     drop(watch);
+@@ -162,19 +211,19 @@ fn watch() {
+     loop {
+         let (object, now) = {
+             let mut watch = lock(&WATCH);
+-            while watch.now == Now::Plays {
++            while matches!(watch.now, Now::Plays | Now::Blocked) {
+                 watch = BECAME.wait(watch).unwrap_or_else(|e| e.into_inner());
+             }
+             (watch.object, watch.now.clone())
+         };
+         std::thread::sleep(LOOKS);
+         let tells = match &now {
+-            Now::Plays => false,
++            Now::Plays | Now::Blocked => false,
+             Now::Silent => true,
+             Now::Elsewhere(id) => by_id(id).is_some_and(|output| lets_others(&output)) && back.may(Instant::now()),
+         };
+         let mut watch = lock(&WATCH);
+-        if !tells || watch.now != now {
++        if !tells || watch.now != now || watch.object != object {
+             continue;
+         }
+         if matches!(now, Now::Elsewhere(_)) {
+@@ -230,28 +279,149 @@ fn by_id(id: &str) -> Option<IMMDevice> {
+ fn lets_others(output: &IMMDevice) -> bool {
+     // SAFETY: Windows' interfaces; the format is Windows' own and is freed. Nothing is played: the stream goes before it began.
+     unsafe {
+-        let Ok(client) = output.Activate::<IAudioClient>(CLSCTX_ALL, None) else { return false };
+-        let Ok(format) = client.GetMixFormat() else { return false };
++        let Ok(client) = output.Activate::<IAudioClient>(CLSCTX_ALL, None) else {
++            return false;
++        };
++        let Ok(format) = client.GetMixFormat() else {
++            return false;
++        };
+         let begun = client.Initialize(AUDCLNT_SHAREMODE_SHARED, 0, 0, 0, format, None);
+         CoTaskMemFree(Some(format.cast()));
+         begun.is_ok()
+     }
+ }
+ 
+-/// The output for which the switch for plain stereo is on, if that was done here: another one may have the rich formats.
+-static STEREO: Mutex<Option<Option<String>>> = Mutex::new(None);
++/// The manager's count of spatial streams, and of audio rings.
++const STREAM_COUNT: usize = 0x4FC;
++const RING_COUNT: usize = 0x52C;
+ 
+-fn rich_again(named: Option<&IMMDevice>) {
+-    let mut stereo = lock(&STEREO);
+-    if stereo.as_ref().is_some_and(|only| named.is_none_or(|named| id_of(named) != *only)) {
+-        *stereo = None;
+-        // SAFETY: the engine's switch, which was off before it was set here.
+-        unsafe { program::stereo_switch().write_volatile(0) };
++/// The manager's stream and ring counts, or `None` for a null manager.
++///
++/// # Safety
++/// A non-null `this` is the title's audio manager (readable through
++/// `RING_COUNT + 4`), as the initializer is given it.
++unsafe fn manager_counts(this: *const c_void) -> Option<(u32, u32)> {
++    if this.is_null() {
++        return None;
+     }
++    let at = |offset: usize| {
++        // SAFETY: inside the manager, per the caller; the counts are 4-byte
++        // fields, read unaligned so no alignment is assumed of `this`.
++        unsafe { this.cast::<u8>().add(offset).cast::<u32>().read_unaligned() }
++    };
++    Some((at(STREAM_COUNT), at(RING_COUNT)))
+ }
+ 
+-fn stereo_for(output: &Output) {
+-    *lock(&STEREO) = Some(output.id.clone());
++/// Whether the initializer may be called again on `this`. Every failure exit
++/// of the title's initializer runs its cleanup, which zeroes both counts. A
++/// manager entered with rings left over runs into the title's ring teardown,
++/// which frees the same buffer again and again: so the fallback calls it only
++/// on a manager its cleanup left empty, and says why when it does not.
++///
++/// # Safety
++/// As [`manager_counts`].
++unsafe fn may_reenter(this: *const c_void) -> bool {
++    // SAFETY: forwarded from the caller.
++    match unsafe { manager_counts(this) } {
++        Some((0, 0)) => true,
++        Some((streams, rings)) => {
++            tracing::warn!(streams, rings, "audio: spatial fallback stopped: the failed init left audio state behind, so the title is not called again");
++            false
++        }
++        None => {
++            tracing::warn!("audio: spatial fallback stopped: no audio manager");
++            false
++        }
++    }
++}
++
++static FORCED: Mutex<Forced> = Mutex::new(Forced::new());
++
++struct Setup {
++    plan: speakers::Plan,
++    id: Option<String>,
++    switch: *mut u8,
++    title: u32,
++    told: u32,
++}
++
++impl Setup {
++    fn new(device: Option<&IMMDevice>, title: u32, switch: *mut u8) -> Self {
++        let raw = device.map_or(std::ptr::null_mut(), Interface::as_raw);
++        // SAFETY: device is borrowed throughout the probe.
++        let (id, endpoint) = guard((None, None), || unsafe { (speakers::probe::id(raw), speakers::probe::read(raw)) });
++        let asked = speakers::asked();
++        let plan = speakers::plan(asked, endpoint.as_ref());
++        let told = plan.headphones.register(title);
++        let layout = endpoint.and_then(|e| e.layout());
++        tracing::info!(?asked, ?layout, ?endpoint, reason = plan.why.text(), original = yes(title), headphones = yes(told), "sound: output plan");
++        Self { plan, id, switch, title, told }
++    }
++
++    fn set_stereo(&self, stereo: bool) {
++        if self.switch.is_null() {
++            return;
++        }
++        // SAFETY: the installed endpoint hook owns the title's stereo byte while setting up sound.
++        unsafe {
++            let now = self.switch.read_volatile();
++            let next = lock(&FORCED).before_setup(now, self.id.as_deref(), stereo, self.plan.surround);
++            if now != next {
++                self.switch.write_volatile(next);
++            }
++        }
++    }
++
++    fn open(&mut self, device: Option<&IMMDevice>, begin: &dyn Fn(*mut c_void, u32) -> u32, step: Option<Step>) -> u32 {
++        let raw = device.map_or(std::ptr::null_mut(), Interface::as_raw);
++        let own = match step {
++            None => self.plan.own_mix,
++            Some(Step::OwnMix) => true,
++            Some(Step::TitlesOwn) => {
++                self.told = self.title;
++                false
++            }
++            Some(Step::ForcedStereo) => {
++                self.told = self.title;
++                return self.stereo(raw, begin);
++            }
++        };
++        self.set_stereo(step.is_none() && self.plan.force_stereo);
++        let wrapped = if own {
++            device.map(speakers::stream::output)
++        } else if self.plan.surround && step.is_none() {
++            // Native checks the actual speaker mask and retries the original request if refused.
++            let disabled = std::env::var("SUSPECT_AUDIO_51_REMAP")
++                .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false"));
++            if disabled { None } else { device.and_then(backs::turned) }
++        } else {
++            None
++        };
++        begin(wrapped.as_ref().map_or(raw, Interface::as_raw), self.told)
++    }
++
++    fn stereo(&self, raw: *mut c_void, begin: &dyn Fn(*mut c_void, u32) -> u32) -> u32 {
++        // SAFETY: the same title byte and endpoint as the first attempt.
++        let answer = unsafe { in_stereo(self.switch, || begin(raw, self.told)) };
++        if yes(answer) {
++            lock(&FORCED).rescued(self.id.as_deref());
++        }
++        answer
++    }
++
++    fn recover(&mut self, device: &IMMDevice, ready: bool, begin: &dyn Fn(*mut c_void, u32) -> u32, clean: &dyn Fn() -> bool) -> Option<u32> {
++        for step in speakers::rescue(&self.plan, !yes(self.title), ready) {
++            if !clean() {
++                return None;
++            }
++            let ret = self.open(Some(device), begin, Some(step));
++            tracing::info!(?step, success = yes(ret), "sound: retry on selected output");
++            if yes(ret) {
++                return Some(ret);
++            }
++        }
++        Some(0)
++    }
+ }
+ 
+ /// What an output says of itself.
+@@ -284,7 +454,7 @@ impl Output {
+     fn worn(&self, otherwise: u32) -> u32 {
+         match self.form {
+             Some(3 | 5) => 1,
+-            Some(1 | 2 | 7..=9) => 0,
++            Some(1 | 2 | 6..=9) => 0,
+             _ => otherwise,
+         }
+     }
+@@ -317,29 +487,20 @@ unsafe fn in_stereo(switch: *mut u8, begin: impl FnOnce() -> u32) -> u32 {
+     }
+ }
+ 
+-fn elsewhere(named: Option<&IMMDevice>, worn: u32, switch: *mut u8, begin: &dyn Fn(*mut c_void, u32) -> u32, say: bool) -> (u32, Now) {
+-    let mut failed = None;
++fn elsewhere(named: Option<&IMMDevice>, setup: &mut Setup, begin: &dyn Fn(*mut c_void, u32) -> u32, clean: &dyn Fn() -> bool) -> (u32, Now) {
+     if let Some(named) = named {
+-        let (output, why) = look_at(named);
+-        if say {
+-            let why = why.map_or("although it has formats for it".into(), |e| format!("({e})"));
+-            tracing::warn!("sound: no spatial sound on the output Windows names, {} (form {:?}) {why}", output.name(), output.form);
++        let (output, _) = look_at(named);
++        match setup.recover(named, output.formats > 0, begin, clean) {
++            None => return (0, Now::Silent),
++            Some(ret) if yes(ret) => return (ret, Now::Plays),
++            _ => {}
+         }
+-        if output.formats > 0 {
+-            // SAFETY: the engine's switch.
+-            let answer = unsafe { in_stereo(switch, || begin(named.as_raw(), worn)) };
+-            if yes(answer) {
+-                tracing::info!("sound: plays on {} in stereo", output.name());
+-                stereo_for(&output);
+-                return (answer, Now::Plays);
+-            }
+-        }
+-        failed = output.id;
+     }
++    let failed = setup.id.clone();
+     let devices = match outputs() {
+         Ok(devices) => devices,
+         Err(e) => {
+-            if say {
++            {
+                 tracing::warn!("sound: Windows does not tell which other outputs there are: {e}");
+             }
+             return (0, Now::Silent);
+@@ -348,15 +509,26 @@ fn elsewhere(named: Option<&IMMDevice>, worn: u32, switch: *mut u8, begin: &dyn
+     let outputs: Vec<Output> = devices.iter().map(|device| look_at(device).0).collect();
+     for at in in_order(&outputs, failed.as_deref()) {
+         let (output, raw) = (&outputs[at], devices[at].as_raw());
+-        let worn = output.worn(worn);
+-        let mut answer = begin(raw, worn);
++        if named.is_some_and(|d| d.as_raw() == raw) {
++            continue;
++        }
++        if !clean() {
++            return (0, Now::Silent);
++        }
++        let mut other = Setup::new(Some(&devices[at]), setup.title, setup.switch);
++        if other.plan.headphones == Headphones::Keep {
++            other.told = output.worn(setup.title);
++        }
++        // Classic uses Windows on alternate outputs, then tries stereo.
++        other.plan.own_mix = false;
++        let mut answer = other.open(Some(&devices[at]), begin, None);
+         if !yes(answer) {
+-            // SAFETY: the engine's switch.
+-            answer = unsafe { in_stereo(switch, || begin(raw, worn)) };
+-            if yes(answer) {
+-                stereo_for(output);
++            if !clean() {
++                return (0, Now::Silent);
+             }
++            answer = other.stereo(raw, begin);
+         }
++        let worn = other.told;
+         if yes(answer) {
+             tracing::info!("sound: plays on {} instead (form {:?}, worn on the head: {})", output.name(), output.form, yes(worn));
+             // (Only what is in the way of the right one can go.)
+@@ -364,7 +536,7 @@ fn elsewhere(named: Option<&IMMDevice>, worn: u32, switch: *mut u8, begin: &dyn
+             return (answer, right.map_or(Now::Plays, Now::Elsewhere));
+         }
+     }
+-    if say {
++    {
+         tracing::error!("sound: none of {} outputs has spatial sound: the game is silent until one has", outputs.len());
+     }
+     (0, Now::Silent)
+@@ -492,7 +664,7 @@ mod tests {
+     fn what_is_worn_on_the_head_is_told_from_what_is_not() {
+         let worn = |form, otherwise| output("", form, 1).worn(otherwise);
+         assert_eq!([worn(Some(3), 0), worn(Some(5), 0), worn(Some(1), 1), worn(Some(9), 1)], [1, 1, 0, 0]);
+-        assert_eq!([worn(None, 1), worn(None, 0), worn(Some(10), 1), worn(Some(6), 1)], [1, 0, 1, 1]);
++        assert_eq!([worn(None, 1), worn(None, 0), worn(Some(10), 1), worn(Some(6), 1)], [1, 0, 1, 0]);
+     }
+ 
+     #[test]
+@@ -511,10 +683,88 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn others_are_tried_at_the_start_or_when_the_right_one_had_its_time_and_why_is_said_once() {
+-        let of = |from: u32, what: fn((bool, bool)) -> bool| (from..60).filter(|&before| what(others_too(before))).collect::<Vec<_>>();
+-        assert_eq!((of(PATIENCE, |it| it.0), of(PATIENCE, |it| it.1)), (vec![10, 30, 50], vec![10]));
+-        assert_eq!((of(0, |it| it.0), of(0, |it| it.1)), (vec![10, 30, 50], vec![10]));
++    fn a_pass_that_recovers_nothing_is_not_repeated_for_two_seconds() {
++        use std::cell::Cell;
++
++        let backoff = Mutex::new(Backoff::default());
++        let t0 = Instant::now();
++        let passes = Cell::new(0);
++        let attempt = |at: Instant, result: u32| {
++            with_backoff(
++                &backoff,
++                || at,
++                0x100,
++                || {
++                    passes.set(passes.get() + 1);
++                    result
++                },
++            )
++        };
++        let ms = Duration::from_millis;
++
++        // Two failures 100 ms apart: one enumeration, then the title's own
++        // failure is returned as it is.
++        assert_eq!(attempt(t0, 0), 0);
++        assert_eq!(attempt(t0 + ms(100), 0), 0x100);
++        assert_eq!(attempt(t0 + ms(1_999), 1), 0x100);
++        assert_eq!(passes.get(), 1);
++        // Tried again from two seconds on.
++        assert_eq!(attempt(t0 + RECOVERY_BACKOFF, 0), 0);
++        assert_eq!(passes.get(), 2);
++        assert_eq!(attempt(t0 + ms(4_000), 1), 1);
++        assert_eq!(passes.get(), 3);
++        // A recovery clears the wait: the next failure is tried at once.
++        assert_eq!(attempt(t0 + ms(4_100), 0), 0);
++        assert_eq!(passes.get(), 4);
++    }
++
++    /// While a pass runs, a second call (from another thread, or re-entered
++    /// from inside the pass) returns the title's failure without its own
++    /// pass; the flag is released when the pass returns or panics.
++    #[test]
++    fn a_second_call_during_a_pass_does_not_run_another() {
++        use std::sync::mpsc;
++
++        let backoff = Mutex::new(Backoff::default());
++        let t0 = Instant::now();
++        let ms = Duration::from_millis;
++
++        // Re-entered from inside the pass.
++        let nested = with_backoff(&backoff, || t0, 0x100, || with_backoff(&backoff, || t0, 0x200, || unreachable!("a nested pass ran")));
++        assert_eq!(nested, 0x200);
++        assert!(!backoff.lock().unwrap().in_progress);
++
++        // From another thread while the first pass is held open.
++        let (entered_tx, entered_rx) = mpsc::channel();
++        let (release_tx, release_rx) = mpsc::channel::<()>();
++        let shared = &backoff;
++        let other = std::thread::scope(|scope| {
++            let first = scope.spawn(move || {
++                with_backoff(
++                    shared,
++                    || t0 + ms(10_000),
++                    0x100,
++                    || {
++                        entered_tx.send(()).unwrap();
++                        release_rx.recv().unwrap();
++                        1
++                    },
++                )
++            });
++            entered_rx.recv().unwrap();
++            let other = with_backoff(&backoff, || t0 + ms(10_000), 0x300, || unreachable!("passes overlapped"));
++            release_tx.send(()).unwrap();
++            assert_eq!(first.join().unwrap(), 1);
++            other
++        });
++        assert_eq!(other, 0x300);
++        assert!(!backoff.lock().unwrap().in_progress);
++
++        // A panicking pass releases the flag too; the next call runs.
++        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| with_backoff(&backoff, || t0 + ms(20_000), 0x100, || panic!("pass failed"))));
++        assert!(panicked.is_err());
++        assert!(!backoff.lock().unwrap_or_else(PoisonError::into_inner).in_progress);
++        assert_eq!(with_backoff(&backoff, || t0 + ms(20_000), 0x100, || 1), 1);
+     }
+ 
+     #[test]
+@@ -545,20 +795,111 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn an_output_that_works_is_begun_once_and_left_alone_and_one_that_was_lost_is_given_time() {
+-        thread_local!(static CALLS: Cell<usize> = const { Cell::new(0) });
+-        unsafe extern "system" fn engines(this: *mut c_void, output: *mut c_void, worn: u32, changed: u32, settings: *const c_void) -> u32 {
+-            CALLS.set(CALLS.get() + 1);
+-            if (this as usize, output as usize, worn, changed, settings as usize) == (1, 0, 1, 2, 3) { 0x101 } else { 0 }
++    fn dirty_manager_never_reenters_even_while_waiting() {
++        let _one = lock(&speakers::ONE_AT_A_TIME);
++        unsafe extern "system" fn fail(_: *mut c_void, _: *mut c_void, _: u32, _: u32, _: *const c_void) -> u32 {
++            0x100
++        }
++        for at in [RING_COUNT, STREAM_COUNT] {
++            let mut manager = [0u8; RING_COUNT + 4];
++            manager[at] = 1;
++            lock(&BACKOFF).failed_at = Some(Instant::now());
++            // SAFETY: complete fake manager and an initializer reading no arguments.
++            let ret = unsafe { begin_with(fail, manager.as_mut_ptr().cast(), std::ptr::null_mut(), 1, 0, std::ptr::null()) };
++            assert_eq!(ret, 0x100);
++            assert_eq!(lock(&WATCH).now, Now::Blocked);
+         }
+-        // SAFETY: the test's function looks at nothing.
+-        let begin = |worn| unsafe { begin_with(engines, std::ptr::dangling_mut(), std::ptr::null_mut(), worn, 2, 3 as *const c_void) };
+-        assert_eq!(FAILED.load(Relaxed), PATIENCE);
+-        assert_eq!((begin(1), CALLS.get()), (0x101, 1));
+-        for _ in 0..PATIENCE {
+-            assert_eq!(begin(0), 0);
++        lock(&BACKOFF).failed_at = None;
++        became(std::ptr::null_mut(), Now::Plays);
++    }
++
++    #[test]
++    fn surround_wraps_only_rear_51_and_only_for_the_initial_request() {
++        use crate::speakers::{Asked, IN_TEST, tests::output};
++        let _one = lock(&speakers::ONE_AT_A_TIME);
++        IN_TEST.set(Some(Asked::Surround));
++        for (channels, mask, wrap) in [(6, 0x3f, true), (6, 0x60f, false), (8, 0x63f, false)] {
++            let device = output(channels, mask, Some(9), true, "HDMI");
++            let mut switch = 0u8;
++            let mut setup = Setup::new(Some(&device), 1, &mut switch);
++            let wrapped = |raw, _| u32::from(raw != device.as_raw());
++            assert_eq!(setup.open(Some(&device), &wrapped, None), u32::from(wrap));
++            assert_eq!(setup.open(Some(&device), &wrapped, Some(Step::TitlesOwn)), 0);
++        }
++        IN_TEST.set(None);
++    }
++
++    #[test]
++    fn retries_keep_the_bed_and_stop_before_reentering_a_dirty_manager() {
++        use crate::speakers::{
++            Asked, IN_TEST,
++            tests::{opens, output},
++        };
++        let _one = lock(&speakers::ONE_AT_A_TIME);
++        let device = output(6, 0x3f, Some(9), true, "HDMI");
++        let mut switch = 0u8;
++        let calls = Cell::new(0);
++        IN_TEST.set(Some(Asked::Surround));
++        let mut setup = Setup::new(Some(&device), 0x101, &mut switch);
++        let begin = |raw, flag| {
++            let at = calls.replace(calls.get() + 1);
++            if at == 1 {
++                assert_ne!(raw, device.as_raw());
++                // SAFETY: the caller keeps the wrapped COM device live.
++                assert!(opens(unsafe { IMMDevice::from_raw_borrowed(&raw) }.unwrap(), 0x7e));
++            } else if at > 1 {
++                assert_eq!(raw, device.as_raw());
++            }
++            assert_eq!(flag, if at < 2 { 0x100 } else { 0x101 });
++            if at == 3 { 0x101 } else { 0x100 }
++        };
++        assert_eq!(setup.open(Some(&device), &begin, None), 0x100);
++        assert_eq!(setup.recover(&device, true, &begin, &|| false), None);
++        assert_eq!(calls.get(), 1);
++        assert_eq!(setup.recover(&device, true, &begin, &|| true), Some(0x101));
++        assert_eq!((calls.get(), switch), (4, 1));
++        *lock(&FORCED) = Forced::new();
++        IN_TEST.set(None);
++    }
++
++    #[test]
++    fn own_mix_accepts_a_device_without_windows_spatial_and_handles_a_busy_device() {
++        use crate::speakers::{
++            Asked, IN_TEST,
++            tests::{busy_output, opens, output},
++        };
++        let _one = lock(&speakers::ONE_AT_A_TIME);
++        IN_TEST.set(Some(Asked::OwnMix));
++        for (device, expected) in [(output(6, 0x60f, Some(9), false, "HDMI"), 1), (busy_output(6, 0x3f, Some(9), "busy"), 0)] {
++            let mut switch = 0u8;
++            let mut setup = Setup::new(Some(&device), 1, &mut switch);
++            assert_eq!(
++                setup.open(
++                    Some(&device),
++                    &|raw, flag| {
++                        assert_eq!(flag, 0);
++                        // SAFETY: the wrapper lives for the call.
++                        u32::from(opens(unsafe { IMMDevice::from_raw_borrowed(&raw) }.unwrap(), 0x7e))
++                    },
++                    None
++                ),
++                expected
++            );
++            if expected == 0 {
++                assert_eq!(
++                    setup.recover(
++                        &device,
++                        true,
++                        &|raw, flag| {
++                            assert_eq!((raw, flag), (device.as_raw(), 1));
++                            1
++                        },
++                        &|| true
++                    ),
++                    Some(1)
++                );
++            }
+         }
+-        assert_eq!((CALLS.get(), FAILED.load(Relaxed)), (1 + PATIENCE as usize, PATIENCE));
+-        assert_eq!((begin(1), FAILED.load(Relaxed)), (0x101, 0));
++        IN_TEST.set(None);
+     }
+ }
+diff --git a/native/crates/suspect-sound/src/lib.rs b/native/crates/suspect-sound/src/lib.rs
+index 27c3935..12741f8 100644
+--- a/native/crates/suspect-sound/src/lib.rs
++++ b/native/crates/suspect-sound/src/lib.rs
+@@ -25,6 +25,7 @@ mod backs;
+ mod counts;
+ mod crew;
+ mod endpoint;
++mod speakers;
+ mod imports;
+ mod memory;
+ mod opus;
+diff --git a/native/crates/suspect-sound/src/program.rs b/native/crates/suspect-sound/src/program.rs
+index 4065b4f..1b22fbd 100644
+--- a/native/crates/suspect-sound/src/program.rs
++++ b/native/crates/suspect-sound/src/program.rs
+@@ -144,6 +144,7 @@ pub fn layout() -> u32 {
+ 
+ /// The engine's switch for plain stereo in place of the rich formats.
+ pub fn stereo_switch() -> *mut u8 {
++    if BASE.load(Acquire) == 0 { return std::ptr::null_mut(); }
+     at(0x9AE_A534) as *mut u8
+ }
+ 
+diff --git a/native/crates/suspect-sound/src/speakers.rs b/native/crates/suspect-sound/src/speakers.rs
+new file mode 100644
+index 0000000..0920be9
+--- /dev/null
++++ b/native/crates/suspect-sound/src/speakers.rs
+@@ -0,0 +1,455 @@
++//! Which speakers the title plays on: `[suspect] audio_output` (`SUSPECT_AUDIO_OUTPUT`).
++//!
++//! Port of Suspect Classic's speakers module. Keep plans, rescue order and tests in sync.
++//! Native owns the endpoint lifecycle in endpoint.rs.
++
++pub mod mix;
++#[cfg(windows)]
++pub mod probe;
++#[cfg(windows)]
++pub mod stream;
++#[cfg(all(test, windows))]
++pub(crate) mod tests;
++
++use std::sync::OnceLock;
++
++/// The option of `suspect.toml`.
++const VARIABLE: &str = "SUSPECT_AUDIO_OUTPUT";
++
++/// `dwChannelMask` of a wave format.
++pub mod speaker {
++    pub const FRONT_LEFT: u32 = 0x1;
++    pub const FRONT_RIGHT: u32 = 0x2;
++    pub const FRONT_CENTER: u32 = 0x4;
++    pub const LOW_FREQUENCY: u32 = 0x8;
++    pub const BACK_LEFT: u32 = 0x10;
++    pub const BACK_RIGHT: u32 = 0x20;
++    pub const BACK_CENTER: u32 = 0x100;
++    pub const SIDE_LEFT: u32 = 0x200;
++    pub const SIDE_RIGHT: u32 = 0x400;
++    pub const TOP_FRONT_LEFT: u32 = 0x1000;
++    pub const TOP_FRONT_RIGHT: u32 = 0x4000;
++    pub const TOP_BACK_LEFT: u32 = 0x8000;
++    pub const TOP_BACK_RIGHT: u32 = 0x2_0000;
++
++    pub const BACKS: u32 = BACK_LEFT | BACK_RIGHT;
++    pub const SIDES: u32 = SIDE_LEFT | SIDE_RIGHT;
++    pub const STEREO: u32 = FRONT_LEFT | FRONT_RIGHT;
++    /// 5.1 with its surrounds behind, as Windows names "5.1 surround" of most cards.
++    pub const BACK_51: u32 = 0x3F;
++    /// 5.1 with its surrounds at the sides.
++    pub const SIDE_51: u32 = 0x60F;
++    pub const SURROUND_71: u32 = 0x63F;
++}
++
++use speaker::{BACKS, FRONT_CENTER, SIDES};
++
++/// What the player asked for.
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub enum Asked {
++    /// Nothing is changed, as in 2.0.1.
++    #[default]
++    Game,
++    /// Surround on every output Windows gives a centre and surrounds.
++    Surround,
++    /// The front pair alone.
++    Stereo,
++    /// Only by the variable, to try it on any output: the stream made here from the start.
++    OwnMix,
++}
++
++impl Asked {
++    pub const ALL: [Asked; 4] = [Asked::Game, Asked::Surround, Asked::Stereo, Asked::OwnMix];
++
++    pub fn word(self) -> &'static str {
++        match self {
++            Asked::Game => "game",
++            Asked::Surround => "surround",
++            Asked::Stereo => "stereo",
++            Asked::OwnMix => "own-mix",
++        }
++    }
++
++    pub fn parse(text: &str) -> Option<Asked> {
++        Asked::ALL.into_iter().find(|asked| asked.word().eq_ignore_ascii_case(text.trim()))
++    }
++}
++
++/// What this start has: the option is read once, when the title first sets up its sound.
++pub fn asked() -> Asked {
++    #[cfg(test)]
++    if let Some(asked) = IN_TEST.get() {
++        return asked;
++    }
++    static ASKED: OnceLock<Asked> = OnceLock::new();
++    *ASKED.get_or_init(|| {
++        let words = Asked::ALL.map(Asked::word);
++        suspect_core::switch::word(VARIABLE, &words).and_then(Asked::parse).unwrap_or_default()
++    })
++}
++
++#[cfg(test)]
++thread_local! {
++    /// What the player asked for in the test of this thread; `None`: nothing.
++    pub static IN_TEST: std::cell::Cell<Option<Asked>> = const { std::cell::Cell::new(None) };
++}
++
++/// Tests that set up the title's sound, or look at what plays.
++#[cfg(test)]
++pub static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
++
++/// What Windows says of an output.
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub struct Endpoint {
++    /// Those of the format Windows mixes in.
++    pub channels: u16,
++    pub mask: u32,
++    pub rate: u32,
++    /// `EndpointFormFactor`, for the log.
++    pub form_factor: Option<u32>,
++    /// The moving sounds Windows offers for it: above 0 a spatial sound format (Dolby Atmos, DTS, Windows Sonic) is on.
++    /// `None`: not asked, or refused.
++    pub dynamic: Option<u32>,
++}
++
++/// A centre and a pair of surrounds: the least the title's surround needs.
++fn surrounds(mask: u32) -> bool {
++    mask & FRONT_CENTER != 0 && (mask & BACKS == BACKS || mask & SIDES == SIDES)
++}
++
++impl Endpoint {
++    /// Whether the output has more to play on than the front pair. (A DualSense has four channels, two of them its
++    /// motors.)
++    pub fn has_surround(&self) -> bool {
++        self.channels >= 6 && surrounds(self.mask)
++    }
++
++    fn spatial(&self) -> bool {
++        self.dynamic.is_some_and(|n| n > 0)
++    }
++
++    /// Its speakers as players name them; `None` for any other set.
++    pub fn layout(&self) -> Option<&'static str> {
++        match (self.channels, self.mask) {
++            (2, speaker::STEREO) => Some("stereo"),
++            (6, speaker::BACK_51 | speaker::SIDE_51) => Some("5.1"),
++            (8, _) if self.has_surround() => Some("7.1"),
++            _ => None,
++        }
++    }
++}
++
++/// Why the title is told what it is told.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum Why {
++    /// Windows did not say what the output is.
++    Unread,
++    /// The output has no centre and surrounds.
++    NoSurround,
++    /// A spatial sound format of Windows is on, and makes its own surround.
++    Spatial,
++    AskedSurround,
++    AskedStereo,
++    AskedGame,
++    AskedOwnMix,
++}
++
++impl Why {
++    pub fn text(self) -> &'static str {
++        match self {
++            Why::Unread => "Windows does not say what the output is",
++            Why::NoSurround => "the output has no centre and surround channels",
++            Why::Spatial => "a spatial sound format of Windows is on",
++            Why::AskedSurround => "surround was asked for",
++            Why::AskedStereo => "stereo was asked for",
++            Why::AskedGame => "the game was left alone",
++            Why::AskedOwnMix => "Suspect's own stream was asked for",
++        }
++    }
++}
++
++/// The title's `headphones` argument.
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub enum Headphones {
++    /// The title's own.
++    #[default]
++    Keep,
++    No,
++    Yes,
++}
++
++impl Headphones {
++    /// The register the title's function gets: only its low byte is the flag, and the title's own goes as it came.
++    pub fn register(self, title: u32) -> u32 {
++        match self {
++            Headphones::Keep => title,
++            Headphones::No => title & !0xFF,
++            Headphones::Yes => title & !0xFF | 1,
++        }
++    }
++}
++
++/// What the title is told of an output.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct Plan {
++    pub headphones: Headphones,
++    /// The title's own switch that leaves only the front pair.
++    pub force_stereo: bool,
++    /// The centre and the surrounds are wanted: a failure is not answered with stereo while there is another way.
++    pub surround: bool,
++    /// The stream made here, before Windows'.
++    pub own_mix: bool,
++    pub why: Why,
++}
++
++impl Plan {
++    const fn keep(why: Why) -> Plan {
++        Plan { headphones: Headphones::Keep, force_stereo: false, surround: false, own_mix: false, why }
++    }
++
++    const fn surround(why: Why) -> Plan {
++        Plan { headphones: Headphones::No, surround: true, ..Plan::keep(why) }
++    }
++}
++
++/// What the title is told of `endpoint`, `None` where Windows did not say what it is.
++pub fn plan(asked: Asked, endpoint: Option<&Endpoint>) -> Plan {
++    let Some(end) = endpoint else {
++        return match asked {
++            Asked::Game => Plan::keep(Why::AskedGame),
++            Asked::Stereo => Plan { force_stereo: true, ..Plan::keep(Why::AskedStereo) },
++            _ => Plan::keep(Why::Unread),
++        };
++    };
++    match asked {
++        Asked::Game => Plan::keep(Why::AskedGame),
++        Asked::OwnMix if end.has_surround() => Plan { own_mix: true, ..Plan::surround(Why::AskedOwnMix) },
++        Asked::OwnMix => Plan { own_mix: true, ..Plan::keep(Why::AskedOwnMix) },
++        // An output with two channels and no format of Windows' plays stereo as it is.
++        Asked::Stereo if end.channels <= 2 && !end.spatial() => Plan::keep(Why::NoSurround),
++        Asked::Stereo => {
++            let headphones = if end.has_surround() && !end.spatial() { Headphones::Yes } else { Headphones::Keep };
++            Plan { headphones, force_stereo: true, ..Plan::keep(Why::AskedStereo) }
++        }
++        _ if !end.has_surround() => Plan::keep(Why::NoSurround),
++        // The title already asks for a full bed there, whatever it says of headphones.
++        _ if end.spatial() => Plan::keep(Why::Spatial),
++        Asked::Surround => Plan::surround(Why::AskedSurround),
++    }
++}
++
++/// A way on after the title's setup failed on an output, before other outputs are tried.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum Step {
++    /// The stream made here, with every channel.
++    OwnMix,
++    /// The title's own arguments, as without this option.
++    TitlesOwn,
++    ForcedStereo,
++}
++
++/// The ways on, in their order. `title_no_headphones`: the title said "no headphones" by itself. `windows_ready`:
++/// Windows still offers spatial formats for the output, so its stream may work with other arguments.
++pub fn rescue(plan: &Plan, title_no_headphones: bool, windows_ready: bool) -> Vec<Step> {
++    use Step::{ForcedStereo, OwnMix, TitlesOwn};
++    if plan.own_mix {
++        return if windows_ready { vec![TitlesOwn, ForcedStereo] } else { vec![] };
++    }
++    if plan.force_stereo {
++        // It was stereo that failed.
++        return if windows_ready { vec![TitlesOwn] } else { vec![] };
++    }
++    if !plan.surround {
++        return if windows_ready { vec![ForcedStereo] } else { vec![] };
++    }
++    match (windows_ready, title_no_headphones) {
++        // Windows has nothing for the output: only a stream of another kind can play.
++        (false, _) => vec![OwnMix],
++        // The title's own call was this one.
++        (true, true) => vec![OwnMix, ForcedStereo],
++        (true, false) => vec![OwnMix, TitlesOwn, ForcedStereo],
++    }
++}
++
++/// What was written into the title's force-stereo switch from here, to take it back.
++#[derive(Debug, Default, PartialEq, Eq)]
++pub struct Forced {
++    /// The title's value before.
++    was: Option<u8>,
++    /// The output it was needed for; `None` where the player asked for stereo.
++    output: Option<String>,
++}
++
++impl Forced {
++    pub const fn new() -> Forced {
++        Forced { was: None, output: None }
++    }
++
++    /// The switch's value for the setup of `output`. What a rescue needed stays, on the next outputs too, as in 2.0.1;
++    /// it ends on another output whose `surround` was asked for.
++    pub fn before_setup(&mut self, now: u8, output: Option<&str>, stereo: bool, surround: bool) -> u8 {
++        let mut value = now;
++        let stays = self.output.is_some() && (!surround || self.output.as_deref() == output);
++        if let Some(was) = self.was
++            && !stays
++        {
++            (value, self.was, self.output) = (was, None, None);
++        }
++        if stereo && value == 0 {
++            self.was = Some(value);
++            value = 1;
++        }
++        value
++    }
++
++    /// A setup in stereo saved the sound of `output`.
++    pub fn rescued(&mut self, output: Option<&str>) {
++        // Unnamed, it cannot be told from the next one: then it stays for no other.
++        (self.was, self.output) = (Some(0), Some(output.unwrap_or_default().to_owned()));
++    }
++}
++
++#[cfg(test)]
++mod decisions {
++    use super::*;
++
++    fn speakers(channels: u16, mask: u32) -> Endpoint {
++        Endpoint { channels, mask, rate: 48_000, form_factor: Some(1), dynamic: Some(0) }
++    }
++
++    const KEPT: Plan = Plan::keep(Why::NoSurround);
++    const EVERY: [(u16, u32); 9] = [(0, 0), (1, 0x4), (2, 0), (2, 0x3), (4, 0x33), (6, 0x3F), (6, 0x60F), (8, 0x63F), (8, 0xFF)];
++
++    #[test]
++    fn who_chose_nothing_gets_the_titles_own_arguments_on_every_output() {
++        assert_eq!(Asked::default(), Asked::Game);
++        let kept = Plan::keep(Why::AskedGame);
++        for (channels, mask) in EVERY {
++            for form_factor in [None].into_iter().chain((0..=10).map(Some)) {
++                for dynamic in [None, Some(0), Some(20)] {
++                    let end = Endpoint { form_factor, dynamic, ..speakers(channels, mask) };
++                    assert_eq!(plan(Asked::default(), Some(&end)), kept, "{end:?}");
++                }
++            }
++        }
++        assert_eq!(plan(Asked::default(), None), kept);
++        assert_eq!(kept.headphones, Headphones::Keep);
++        assert!(!kept.force_stereo && !kept.surround && !kept.own_mix);
++        for title in [0, 1, 0x9C48_E101, 0x35FB_3C00] {
++            assert_eq!(kept.headphones.register(title), title);
++        }
++    }
++
++    /// Two channels, or the four of a DualSense, two of them its motors.
++    #[test]
++    fn surround_changes_nothing_on_an_output_without_it() {
++        for (channels, mask) in [(2, 0x3), (1, 0x4), (2, 0), (0, 0), (4, 0x33)] {
++            for dynamic in [None, Some(0), Some(20)] {
++                let end = Endpoint { dynamic, ..speakers(channels, mask) };
++                assert_eq!(plan(Asked::Surround, Some(&end)), KEPT, "{end:?}");
++            }
++        }
++        assert_eq!(plan(Asked::Stereo, Some(&speakers(2, 0x3))), KEPT, "it plays stereo as it is");
++        assert_eq!(plan(Asked::Surround, None), Plan::keep(Why::Unread));
++    }
++
++    #[test]
++    fn surround_asks_the_title_for_it_where_windows_has_the_channels() {
++        for (channels, mask, name) in [(6, 0x3F, "5.1"), (6, 0x60F, "5.1"), (8, 0x63F, "7.1"), (8, 0xFF, "7.1")] {
++            for form_factor in [None].into_iter().chain((0..=10).map(Some)) {
++                let end = Endpoint { form_factor, ..speakers(channels, mask) };
++                let plan = plan(Asked::Surround, Some(&end));
++                assert_eq!(plan, Plan::surround(Why::AskedSurround), "{end:?}");
++                assert_eq!(plan.headphones.register(0x9C48_E101), 0x9C48_E100);
++                assert_eq!(end.layout(), Some(name));
++            }
++        }
++        // Windows could not say whether a format is on: the title's setup fails too, and the rescue keeps the channels.
++        let unasked = Endpoint { dynamic: None, ..speakers(6, 0x3F) };
++        assert!(plan(Asked::Surround, Some(&unasked)).surround);
++        // A format of Windows' already makes surround of the title's full bed.
++        let atmos = Endpoint { dynamic: Some(20), ..speakers(8, 0x63F) };
++        assert_eq!(plan(Asked::Surround, Some(&atmos)), Plan::keep(Why::Spatial));
++    }
++
++    #[test]
++    fn stereo_leaves_the_front_pair_on_every_output() {
++        for (channels, mask) in [(6, 0x3F), (6, 0x60F), (8, 0x63F)] {
++            let plan = plan(Asked::Stereo, Some(&speakers(channels, mask)));
++            assert!(plan.force_stereo && !plan.surround && plan.headphones == Headphones::Yes);
++            assert_eq!(plan.headphones.register(0x100), 0x101);
++        }
++        // Headphones with Windows Sonic: the title would send a full bed.
++        let sonic = Endpoint { form_factor: Some(3), dynamic: Some(16), ..speakers(2, 0x3) };
++        let with_sonic = plan(Asked::Stereo, Some(&sonic));
++        assert!(with_sonic.force_stereo && with_sonic.headphones == Headphones::Keep);
++        assert!(plan(Asked::Stereo, None).force_stereo);
++    }
++
++    #[test]
++    fn the_stream_made_here_can_be_tried_on_any_output() {
++        for (channels, mask, headphones) in [(2, 0x3, Headphones::Keep), (6, 0x3F, Headphones::No)] {
++            let plan = plan(Asked::OwnMix, Some(&speakers(channels, mask)));
++            assert!(plan.own_mix && plan.headphones == headphones);
++        }
++    }
++
++    #[test]
++    fn a_failure_keeps_the_channels_and_never_ends_worse_than_before() {
++        use Step::{ForcedStereo, OwnMix, TitlesOwn};
++        let of = |asked, end: &Endpoint, title_no_headphones, ready| rescue(&plan(asked, Some(end)), title_no_headphones, ready);
++        // Who chose nothing, or has no surround: as 2.0.1.
++        for title in [false, true] {
++            for (channels, mask) in EVERY {
++                assert_eq!(of(Asked::Game, &speakers(channels, mask), title, true), [ForcedStereo]);
++                assert_eq!(of(Asked::Game, &speakers(channels, mask), title, false), []);
++            }
++            assert_eq!(of(Asked::Surround, &speakers(2, 0x3), title, true), [ForcedStereo]);
++            assert_eq!(of(Asked::Surround, &speakers(2, 0x3), title, false), []);
++        }
++        for end in [speakers(6, 0x3F), speakers(6, 0x60F), speakers(8, 0x63F)] {
++            assert_eq!(of(Asked::Surround, &end, false, true), [OwnMix, TitlesOwn, ForcedStereo]);
++            assert_eq!(of(Asked::Surround, &end, true, true), [OwnMix, ForcedStereo]);
++            // Windows without spatial sound at all, as a cut-down one.
++            assert_eq!(of(Asked::Surround, &end, false, false), [OwnMix]);
++            assert_eq!(of(Asked::Surround, &end, true, false), [OwnMix]);
++            assert_eq!(of(Asked::Stereo, &end, false, true), [TitlesOwn]);
++            assert_eq!(of(Asked::OwnMix, &end, false, true), [TitlesOwn, ForcedStereo]);
++        }
++    }
++
++    #[test]
++    fn stereo_that_saved_an_output_ends_where_surround_is_wanted() {
++        let mut forced = Forced::new();
++        assert_eq!(forced.before_setup(0, Some("a"), false, false), 0);
++        forced.rescued(Some("a"));
++        assert_eq!(forced.before_setup(1, Some("a"), false, true), 1, "the output that needed it");
++        assert_eq!(forced.before_setup(1, Some("b"), false, false), 1, "another one, as in 2.0.1");
++        assert_eq!(forced.before_setup(1, Some("5.1"), false, true), 0);
++        assert_eq!(forced, Forced::new());
++
++        // One that did not say its name.
++        forced.rescued(None);
++        assert_eq!(forced.before_setup(1, None, false, false), 1);
++        assert_eq!(forced.before_setup(1, None, false, true), 0);
++
++        // The player's: on where it is wanted, off on an output that is stereo by itself.
++        assert_eq!(forced.before_setup(0, Some("5.1"), true, false), 1);
++        assert_eq!(forced.before_setup(1, Some("5.1"), true, false), 1);
++        assert_eq!(forced.before_setup(1, Some("headphones"), false, false), 0);
++        assert_eq!(forced, Forced::new());
++
++        // The title's own stays the title's.
++        assert_eq!(forced.before_setup(1, Some("a"), false, true), 1);
++        assert_eq!(forced.before_setup(1, Some("a"), true, false), 1);
++        assert_eq!(forced, Forced::new());
++    }
++
++    #[test]
++    fn the_words_are_the_options_and_one_for_the_variable() {
++        for asked in Asked::ALL {
++            assert_eq!(Asked::parse(&format!(" {} ", asked.word().to_uppercase())), Some(asked));
++        }
++        assert_eq!(Asked::parse("7.1"), None);
++    }
++}
+diff --git a/native/crates/suspect-sound/src/speakers/mix.rs b/native/crates/suspect-sound/src/speakers/mix.rs
+new file mode 100644
+index 0000000..0a59885
+--- /dev/null
++++ b/native/crates/suspect-sound/src/speakers/mix.rs
+@@ -0,0 +1,261 @@
++//! From the title's sounds, one for each place (`AudioObjectType`), to the channels of an output in the order Windows
++//! gives them. A sound goes to its own speaker; without one, to the nearest there is, the pair at 3 dB less each. No
++//! channel gets more than the loudest of its sounds: what adds up on one is shared out.
++
++use std::f32::consts::FRAC_1_SQRT_2 as HALF_POWER;
++
++use super::speaker::*;
++
++/// `AudioObjectType`.
++pub mod object {
++    pub const DYNAMIC: u32 = 0x1;
++    pub const FRONT_LEFT: u32 = 0x2;
++    pub const FRONT_RIGHT: u32 = 0x4;
++    pub const FRONT_CENTER: u32 = 0x8;
++    pub const LOW_FREQUENCY: u32 = 0x10;
++    pub const SIDE_LEFT: u32 = 0x20;
++    pub const SIDE_RIGHT: u32 = 0x40;
++    pub const BACK_LEFT: u32 = 0x80;
++    pub const BACK_RIGHT: u32 = 0x100;
++    pub const TOP_FRONT_LEFT: u32 = 0x200;
++    pub const TOP_FRONT_RIGHT: u32 = 0x400;
++    pub const TOP_BACK_LEFT: u32 = 0x800;
++    pub const TOP_BACK_RIGHT: u32 = 0x1000;
++    pub const BOTTOM_FRONT_LEFT: u32 = 0x2000;
++    pub const BOTTOM_FRONT_RIGHT: u32 = 0x4000;
++    pub const BOTTOM_BACK_LEFT: u32 = 0x8000;
++    pub const BOTTOM_BACK_RIGHT: u32 = 0x1_0000;
++    pub const BACK_CENTER: u32 = 0x2_0000;
++    pub const STEREO_LEFT: u32 = 0x4_0000;
++    pub const STEREO_RIGHT: u32 = 0x8_0000;
++    /// Every one with a fixed place.
++    pub const STATIC: u32 = 0xF_FFFE;
++}
++
++/// Speakers and how much of the sound each gets.
++type Way = &'static [(u32, f32)];
++
++macro_rules! ways {
++    ($([$($speaker:expr => $gain:expr),+]),+ $(,)?) => {{
++        const WAYS: &[Way] = &[$(&[$(($speaker, $gain)),+]),+];
++        WAYS
++    }};
++}
++
++/// Where the sound `of` goes, best first: the first way whose speakers are all there is taken.
++fn ways(of: u32) -> &'static [Way] {
++    use object as o;
++    const H: f32 = HALF_POWER;
++    match of {
++        o::FRONT_LEFT | o::STEREO_LEFT => ways!([FRONT_LEFT => 1.0], [FRONT_CENTER => H]),
++        o::FRONT_RIGHT | o::STEREO_RIGHT => ways!([FRONT_RIGHT => 1.0], [FRONT_CENTER => H]),
++        o::FRONT_CENTER => ways!([FRONT_CENTER => 1.0], [FRONT_LEFT => H, FRONT_RIGHT => H]),
++        o::LOW_FREQUENCY => ways!([LOW_FREQUENCY => 1.0], [FRONT_LEFT => 0.5, FRONT_RIGHT => 0.5], [FRONT_CENTER => 0.5]),
++        o::SIDE_LEFT => ways!([SIDE_LEFT => 1.0], [BACK_LEFT => 1.0], [FRONT_LEFT => H], [FRONT_CENTER => 0.5]),
++        o::SIDE_RIGHT => ways!([SIDE_RIGHT => 1.0], [BACK_RIGHT => 1.0], [FRONT_RIGHT => H], [FRONT_CENTER => 0.5]),
++        o::BACK_LEFT => ways!([BACK_LEFT => 1.0], [SIDE_LEFT => 1.0], [FRONT_LEFT => H], [FRONT_CENTER => 0.5]),
++        o::BACK_RIGHT => ways!([BACK_RIGHT => 1.0], [SIDE_RIGHT => 1.0], [FRONT_RIGHT => H], [FRONT_CENTER => 0.5]),
++        o::BACK_CENTER => ways!(
++            [BACK_CENTER => 1.0],
++            [BACK_LEFT => H, BACK_RIGHT => H],
++            [SIDE_LEFT => H, SIDE_RIGHT => H],
++            [FRONT_LEFT => 0.5, FRONT_RIGHT => 0.5],
++            [FRONT_CENTER => 0.5]
++        ),
++        o::TOP_FRONT_LEFT => ways!([TOP_FRONT_LEFT => 1.0], [FRONT_LEFT => H], [FRONT_CENTER => 0.5]),
++        o::TOP_FRONT_RIGHT => ways!([TOP_FRONT_RIGHT => 1.0], [FRONT_RIGHT => H], [FRONT_CENTER => 0.5]),
++        o::TOP_BACK_LEFT => ways!([TOP_BACK_LEFT => 1.0], [BACK_LEFT => H], [SIDE_LEFT => H], [FRONT_LEFT => 0.5], [FRONT_CENTER => 0.5]),
++        o::TOP_BACK_RIGHT => ways!([TOP_BACK_RIGHT => 1.0], [BACK_RIGHT => H], [SIDE_RIGHT => H], [FRONT_RIGHT => 0.5], [FRONT_CENTER => 0.5]),
++        o::BOTTOM_FRONT_LEFT => ways!([FRONT_LEFT => H], [FRONT_CENTER => 0.5]),
++        o::BOTTOM_FRONT_RIGHT => ways!([FRONT_RIGHT => H], [FRONT_CENTER => 0.5]),
++        o::BOTTOM_BACK_LEFT => ways!([BACK_LEFT => H], [SIDE_LEFT => H], [FRONT_LEFT => 0.5], [FRONT_CENTER => 0.5]),
++        o::BOTTOM_BACK_RIGHT => ways!([BACK_RIGHT => H], [SIDE_RIGHT => H], [FRONT_RIGHT => 0.5], [FRONT_CENTER => 0.5]),
++        _ => &[],
++    }
++}
++
++/// The mask of an output that gives none: what Windows takes for that many channels.
++pub fn usual_mask(channels: u16) -> u32 {
++    match channels {
++        1 => FRONT_CENTER,
++        4 => STEREO | BACKS,
++        6 => BACK_51,
++        8 => SURROUND_71,
++        _ => STEREO,
++    }
++}
++
++/// How one stream's sounds go to one output's channels.
++pub struct Mixer {
++    channels: usize,
++    /// The sound, the channel and the gain, by sound.
++    gains: Vec<(u32, usize, f32)>,
++}
++
++impl Mixer {
++    /// For the sounds of `objects` and an output of `channels` whose speakers are `mask`, in Windows' order: from the
++    /// lowest bit up.
++    pub fn new(objects: u32, channels: u16, mask: u32) -> Mixer {
++        let channels = usize::from(channels);
++        let mask = if mask == 0 { usual_mask(channels as u16) } else { mask };
++        let speakers: Vec<u32> = (0..32).map(|bit| 1 << bit).filter(|bit| mask & bit != 0).take(channels).collect();
++        let at = |speaker: u32| speakers.iter().position(|of| *of == speaker);
++        let mut gains = Vec::new();
++        for sound in (0..32).map(|bit| 1 << bit).filter(|bit| objects & object::STATIC & bit != 0) {
++            let way = ways(sound).iter().find(|way| way.iter().all(|(speaker, _)| at(*speaker).is_some()));
++            match way {
++                Some(way) => gains.extend(way.iter().filter_map(|&(speaker, gain)| Some((sound, at(speaker)?, gain)))),
++                // None of the front ones is there: on the first, rather than lost.
++                None if channels > 0 => gains.push((sound, 0, 0.5)),
++                None => {}
++            }
++        }
++        for channel in 0..channels {
++            let whole: f32 = gains.iter().filter(|(_, to, _)| *to == channel).map(|(.., gain)| gain).sum();
++            if whole > 1.0 {
++                gains.iter_mut().filter(|(_, to, _)| *to == channel).for_each(|(.., gain)| *gain /= whole);
++            }
++        }
++        Mixer { channels, gains }
++    }
++
++    pub fn channels(&self) -> usize {
++        self.channels
++    }
++
++    /// Adds the sound `of` to `out`, whose frames are `channels` values each.
++    pub fn add(&self, of: u32, volume: f32, samples: &[f32], out: &mut [f32]) {
++        let volume = if volume.is_finite() { volume.clamp(0.0, 1.0) } else { 0.0 };
++        for &(_, channel, gain) in self.gains.iter().filter(|(sound, ..)| *sound == of) {
++            let gain = gain * volume;
++            for (frame, &sample) in out.chunks_exact_mut(self.channels).zip(samples) {
++                // One value that is no number would silence what comes after it in the output's own filters.
++                if sample.is_finite() {
++                    frame[channel] += sample * gain;
++                }
++            }
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::object as o;
++    use super::*;
++
++    const BED_51: u32 = o::FRONT_LEFT | o::FRONT_RIGHT | o::FRONT_CENTER | o::LOW_FREQUENCY | o::SIDE_LEFT | o::SIDE_RIGHT;
++    const BED_71: u32 = BED_51 | o::BACK_LEFT | o::BACK_RIGHT;
++    const OUTPUTS: [(u16, u32); 11] =
++        [(1, 0x4), (2, 0x3), (3, 0x7), (4, 0x33), (5, 0x37), (6, 0x3F), (6, 0x60F), (7, 0x13F), (8, 0x63F), (8, 0xFF), (12, 0x2_D63F)];
++
++    fn sounds(of: u32) -> impl Iterator<Item = u32> {
++        (0..32).map(|bit| 1 << bit).filter(move |bit| of & bit != 0)
++    }
++
++    /// What each channel gets of `sound` alone at 1.0.
++    fn alone(mixer: &Mixer, sound: u32) -> Vec<f32> {
++        let mut out = vec![0.0; mixer.channels()];
++        mixer.add(sound, 1.0, &[1.0], &mut out);
++        out
++    }
++
++    #[test]
++    fn every_channel_lands_on_its_own_speaker_in_windows_order() {
++        // 5.1 with the surrounds behind: front left, front right, centre, subwoofer, back left, back right.
++        let mixer = Mixer::new(BED_51, 6, 0x3F);
++        for (channel, sound) in sounds(BED_51).enumerate() {
++            let mut want = vec![0.0; 6];
++            want[channel] = 1.0;
++            assert_eq!(alone(&mixer, sound), want, "{sound:#x}");
++        }
++        // 5.1 with the surrounds at the sides, the same six in the same order.
++        let mixer = Mixer::new(BED_51, 6, 0x60F);
++        for (channel, sound) in sounds(BED_51).enumerate() {
++            assert_eq!(alone(&mixer, sound)[channel], 1.0, "{sound:#x}");
++        }
++        // 7.1: the back pair comes before the sides.
++        let mixer = Mixer::new(BED_71, 8, 0x63F);
++        let order = [o::FRONT_LEFT, o::FRONT_RIGHT, o::FRONT_CENTER, o::LOW_FREQUENCY, o::BACK_LEFT, o::BACK_RIGHT, o::SIDE_LEFT, o::SIDE_RIGHT];
++        for (channel, sound) in order.into_iter().enumerate() {
++            let mut want = vec![0.0; 8];
++            want[channel] = 1.0;
++            assert_eq!(alone(&mixer, sound), want, "{sound:#x}");
++        }
++        // A bed of 5.1 on 7.1 leaves the back pair to nobody.
++        let mixer = Mixer::new(BED_51, 8, 0x63F);
++        assert_eq!(alone(&mixer, o::SIDE_LEFT), [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0]);
++        // Stereo in, stereo out.
++        let mixer = Mixer::new(o::FRONT_LEFT | o::FRONT_RIGHT, 2, 0x3);
++        assert_eq!((alone(&mixer, o::FRONT_LEFT), alone(&mixer, o::FRONT_RIGHT)), (vec![1.0, 0.0], vec![0.0, 1.0]));
++    }
++
++    #[test]
++    fn no_sound_is_lost_and_none_is_louder_than_it_was() {
++        for (channels, mask) in OUTPUTS {
++            for bed in [o::FRONT_LEFT | o::FRONT_RIGHT, BED_51, BED_71, o::STATIC] {
++                let mixer = Mixer::new(bed, channels, mask);
++                for sound in sounds(bed) {
++                    let out = alone(&mixer, sound);
++                    let heard: f32 = out.iter().map(|v| v * v).sum();
++                    assert!(heard > 0.0, "{sound:#x} is lost on {channels} channels, {mask:#x}");
++                    assert!(heard <= 1.0 + 1e-6, "{sound:#x} is {heard} on {channels} channels, {mask:#x}");
++                    assert!(out.iter().all(|v| (0.0..=1.0).contains(v)));
++                }
++                // All of them at full level at once.
++                let mut out = vec![0.0; usize::from(channels)];
++                sounds(bed).for_each(|sound| mixer.add(sound, 1.0, &[1.0], &mut out));
++                assert!(out.iter().all(|v| *v <= 1.0 + 1e-6), "{out:?} on {channels} channels, {mask:#x}, bed {bed:#x}");
++            }
++        }
++    }
++
++    #[test]
++    fn left_stays_left() {
++        let left = [o::FRONT_LEFT, o::SIDE_LEFT, o::BACK_LEFT, o::TOP_FRONT_LEFT, o::TOP_BACK_LEFT, o::BOTTOM_FRONT_LEFT, o::BOTTOM_BACK_LEFT, o::STEREO_LEFT];
++        let right = FRONT_RIGHT | BACK_RIGHT | SIDE_RIGHT | TOP_FRONT_RIGHT | TOP_BACK_RIGHT;
++        for (channels, mask) in OUTPUTS {
++            let mixer = Mixer::new(o::STATIC, channels, mask);
++            let speakers: Vec<u32> = sounds(mask).collect();
++            for sound in left {
++                for (channel, value) in alone(&mixer, sound).into_iter().enumerate() {
++                    assert!(value == 0.0 || speakers[channel] & right == 0, "{sound:#x} on the right of {mask:#x}");
++                }
++            }
++        }
++    }
++
++    #[test]
++    fn frames_keep_their_order_and_what_is_no_number_is_left_out() {
++        let mixer = Mixer::new(BED_51, 6, 0x3F);
++        let mut out = vec![0.0; 18];
++        mixer.add(o::FRONT_CENTER, 1.0, &[0.25, f32::NAN, -0.5], &mut out);
++        mixer.add(o::SIDE_RIGHT, 0.5, &[1.0, f32::INFINITY, 1.0], &mut out);
++        let mut want = vec![0.0; 18];
++        (want[2], want[14], want[5], want[17]) = (0.25, -0.5, 0.5, 0.5);
++        assert_eq!(out, want);
++        // A volume above 1 or that is no number does not make it louder.
++        for volume in [2.0, f32::NAN] {
++            let mut out = vec![0.0; 6];
++            mixer.add(o::FRONT_LEFT, volume, &[1.0], &mut out);
++            assert!(out[0] <= 1.0);
++        }
++        // Fewer samples than frames, and more: only what both have.
++        let mut out = vec![0.0; 12];
++        mixer.add(o::FRONT_LEFT, 1.0, &[1.0; 5], &mut out);
++        assert_eq!((out[0], out[6]), (1.0, 1.0));
++    }
++
++    #[test]
++    fn an_output_without_a_mask_gets_the_usual_one() {
++        assert_eq!(alone(&Mixer::new(BED_51, 6, 0), o::SIDE_LEFT)[4], 1.0);
++        assert_eq!(alone(&Mixer::new(BED_71, 8, 0), o::SIDE_LEFT)[6], 1.0);
++        assert_eq!(alone(&Mixer::new(BED_51, 2, 0), o::FRONT_LEFT)[1], 0.0);
++        // A mask with more speakers than channels names the first ones; with fewer, the rest stay silent.
++        assert_eq!(alone(&Mixer::new(BED_51, 2, 0x3F), o::FRONT_RIGHT).len(), 2);
++        let wide = Mixer::new(BED_51, 8, 0x3F);
++        let mut out = vec![0.0; 8];
++        sounds(BED_51).for_each(|sound| wide.add(sound, 1.0, &[1.0], &mut out));
++        assert_eq!(out[6..], [0.0, 0.0]);
++        assert_eq!(Mixer::new(BED_51, 0, 0).channels(), 0);
++    }
++}
+diff --git a/native/crates/suspect-sound/src/speakers/probe.rs b/native/crates/suspect-sound/src/speakers/probe.rs
+new file mode 100644
+index 0000000..957c70d
+--- /dev/null
++++ b/native/crates/suspect-sound/src/speakers/probe.rs
+@@ -0,0 +1,84 @@
++//! What Windows says of an output, read without changing anything of it.
++
++use std::ffi::c_void;
++
++use windows::Win32::Foundation::PROPERTYKEY;
++use windows::Win32::Media::Audio::{IAudioClient, IMMDevice, ISpatialAudioClient, PKEY_AudioEndpoint_FormFactor, WAVEFORMATEX, WAVEFORMATEXTENSIBLE};
++use windows::Win32::System::Com::{CLSCTX_ALL, CoTaskMemFree, STGM_READ};
++use windows::Win32::System::Variant::VT_UI4;
++use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
++use windows::core::Interface;
++
++use super::Endpoint;
++
++const EXTENSIBLE: u16 = 0xFFFE;
++/// `cbSize` of a `WAVEFORMATEXTENSIBLE`.
++const EXTENSION: u16 = 22;
++
++/// The channels, the mask and the rate of a wave format; a mask of 0 where it has none.
++///
++/// # Safety
++/// `format` is null or a whole wave format, with what its `cbSize` says.
++pub unsafe fn shape(format: *const WAVEFORMATEX) -> Option<(u16, u32, u32)> {
++    if format.is_null() {
++        return None;
++    }
++    // SAFETY: per the caller. The fields are read where they are: the struct is packed.
++    unsafe {
++        let base = format.read_unaligned();
++        let mask = if base.wFormatTag == EXTENSIBLE && base.cbSize >= EXTENSION {
++            (&raw const (*format.cast::<WAVEFORMATEXTENSIBLE>()).dwChannelMask).read_unaligned()
++        } else {
++            0
++        };
++        Some((base.nChannels, mask, base.nSamplesPerSec))
++    }
++}
++
++/// The output's id.
++///
++/// # Safety
++/// `device` is null or a live `IMMDevice`.
++pub unsafe fn id(device: *mut c_void) -> Option<String> {
++    // SAFETY: borrowed for this call; the text is ours to free.
++    unsafe {
++        let text = IMMDevice::from_raw_borrowed(&device)?.GetId().ok()?;
++        let id = (!text.is_null()).then(|| text.to_string().ok()).flatten();
++        CoTaskMemFree(Some(text.0.cast()));
++        id
++    }
++}
++
++/// What the output is; `None` where Windows does not give the format it mixes in.
++///
++/// # Safety
++/// `device` is null or a live `IMMDevice`.
++pub unsafe fn read(device: *mut c_void) -> Option<Endpoint> {
++    // SAFETY: borrowed for this call. Nothing of the output is changed, and no stream is opened.
++    unsafe {
++        let device = IMMDevice::from_raw_borrowed(&device)?;
++        let format = device.Activate::<IAudioClient>(CLSCTX_ALL, None).ok()?.GetMixFormat().ok()?;
++        let shape = shape(format);
++        CoTaskMemFree(Some(format.cast()));
++        let (channels, mask, rate) = shape?;
++        let mut endpoint = Endpoint { channels, mask, rate, ..Endpoint::default() };
++        if let Ok(store) = device.OpenPropertyStore(STGM_READ) {
++            endpoint.form_factor = number(&store, &PKEY_AudioEndpoint_FormFactor);
++        }
++        if let Ok(client) = device.Activate::<ISpatialAudioClient>(CLSCTX_ALL, None) {
++            endpoint.dynamic = client.GetMaxDynamicObjectCount().ok();
++        }
++        Some(endpoint)
++    }
++}
++
++/// # Safety
++/// A live property store.
++unsafe fn number(store: &IPropertyStore, key: &PROPERTYKEY) -> Option<u32> {
++    // SAFETY: the value's kind is looked at before it is read, and it clears itself.
++    unsafe {
++        let value = store.GetValue(key).ok()?;
++        let inner = &value.Anonymous.Anonymous;
++        (inner.vt == VT_UI4).then(|| inner.Anonymous.ulVal)
++    }
++}
+diff --git a/native/crates/suspect-sound/src/speakers/stream.rs b/native/crates/suspect-sound/src/speakers/stream.rs
+new file mode 100644
+index 0000000..8b93420
+--- /dev/null
++++ b/native/crates/suspect-sound/src/speakers/stream.rs
+@@ -0,0 +1,541 @@
++//! A spatial stream made here, for an output whose own Windows refuses or does not have: the title sets it up and
++//! feeds it as it does with Windows', and its sounds are mixed ([`super::mix`]) into an ordinary shared stream with
++//! every channel of the output. The title gets an output of ours that is the real one in everything but its spatial
++//! client. As with Windows' own there are no moving sounds, and a sound is one channel of 48 kHz.
++
++use std::ffi::c_void;
++use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
++
++use windows::Win32::Foundation::{E_INVALIDARG, E_NOTIMPL, E_OUTOFMEMORY, E_POINTER, HANDLE};
++use windows::Win32::Media::Audio::*;
++use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
++use windows::Win32::System::Com::{CLSCTX, CLSCTX_ALL, CoTaskMemAlloc, CoTaskMemFree, STGM};
++use windows::Win32::System::Variant::VT_BLOB;
++use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
++use windows::core::{BOOL, Error, GUID, HRESULT, Interface, PWSTR, Result, implement};
++
++use super::mix::{Mixer, object, usual_mask};
++use super::probe;
++
++const RATE: u32 = 48_000;
++/// `REFERENCE_TIME` of a second.
++const SECOND: u64 = 10_000_000;
++/// The stream's room, three periods of a usual output: one plays, one is ready, one is being written.
++const ROOM: i64 = 300_000;
++const FLOAT_TAG: u16 = 3;
++/// `KSDATAFORMAT_SUBTYPE_IEEE_FLOAT`.
++const FLOAT: GUID = GUID::from_u128(0x0000_0003_0000_0010_8000_00aa_0038_9b71);
++
++/// The one format of a sound, the same as Windows'.
++const SOUND: WAVEFORMATEX =
++    WAVEFORMATEX { wFormatTag: FLOAT_TAG, nChannels: 1, nSamplesPerSec: RATE, nAvgBytesPerSec: RATE * 4, nBlockAlign: 4, wBitsPerSample: 32, cbSize: 0 };
++
++fn failed<T>(code: HRESULT) -> Result<T> {
++    Err(Error::from_hresult(code))
++}
++
++/// An output that is `real` but for its spatial client, which is the one made here.
++pub fn output(real: &IMMDevice) -> IMMDevice {
++    Output { real: real.clone() }.into()
++}
++
++#[implement(IMMDevice, IMMEndpoint)]
++struct Output {
++    real: IMMDevice,
++}
++
++impl IMMDevice_Impl for Output_Impl {
++    fn Activate(&self, iid: *const GUID, context: CLSCTX, params: *const PROPVARIANT, out: *mut *mut c_void) -> Result<()> {
++        if out.is_null() {
++            return failed(E_POINTER);
++        }
++        // SAFETY: the caller's arguments; `out` was checked. Every other interface is the real output's to give.
++        unsafe {
++            if iid.as_ref() == Some(&ISpatialAudioClient::IID) {
++                out.write(std::ptr::null_mut());
++                let client: ISpatialAudioClient = Client { real: self.real.clone() }.into();
++                out.write(client.into_raw());
++                return Ok(());
++            }
++            (self.real.vtable().Activate)(self.real.as_raw(), iid, context, params, out).ok()
++        }
++    }
++
++    fn OpenPropertyStore(&self, access: STGM) -> Result<IPropertyStore> {
++        // SAFETY: a live device.
++        unsafe { self.real.OpenPropertyStore(access) }
++    }
++
++    fn GetId(&self) -> Result<PWSTR> {
++        // SAFETY: a live device; the caller frees the text, as it does the real one's.
++        unsafe { self.real.GetId() }
++    }
++
++    fn GetState(&self) -> Result<DEVICE_STATE> {
++        // SAFETY: a live device.
++        unsafe { self.real.GetState() }
++    }
++}
++
++impl IMMEndpoint_Impl for Output_Impl {
++    fn GetDataFlow(&self) -> Result<EDataFlow> {
++        // SAFETY: a live device.
++        unsafe { self.real.cast::<IMMEndpoint>()?.GetDataFlow() }
++    }
++}
++
++#[implement(ISpatialAudioClient)]
++struct Client {
++    real: IMMDevice,
++}
++
++impl Client {
++    fn audio(&self) -> Result<IAudioClient> {
++        // SAFETY: a live device.
++        unsafe { self.real.Activate(CLSCTX_ALL, None) }
++    }
++}
++
++/// The frames of 48 kHz in the output's period, rounded up: a frame too many waits in the stream, one too few would
++/// run it dry.
++fn period(audio: &IAudioClient) -> Result<u32> {
++    let mut period = 0;
++    // SAFETY: a live client and our own value.
++    unsafe { audio.GetDevicePeriod(Some(&mut period), None)? };
++    let frames = (period.max(0) as u64 * u64::from(RATE)).div_ceil(SECOND);
++    u32::try_from(frames).ok().filter(|frames| (1..=RATE).contains(frames)).ok_or_else(|| Error::from_hresult(AUDCLNT_E_UNSUPPORTED_FORMAT))
++}
++
++/// # Safety
++/// `format` is null or a wave format.
++unsafe fn is_a_sound(format: *const WAVEFORMATEX) -> bool {
++    if format.is_null() {
++        return false;
++    }
++    // SAFETY: per the caller.
++    let (format, sound) = (unsafe { format.read_unaligned() }, SOUND);
++    let parts = |f: WAVEFORMATEX| (f.wFormatTag, f.nChannels, f.nSamplesPerSec, f.nBlockAlign, f.wBitsPerSample);
++    parts(format) == parts(sound)
++}
++
++/// What the caller of `ActivateSpatialAudioStream` asks for.
++struct Wanted {
++    objects: u32,
++    category: AUDIO_STREAM_CATEGORY,
++    event: HANDLE,
++}
++
++/// # Safety
++/// `params` is null or a variant with, for a blob, its whole content.
++unsafe fn wanted(params: *const PROPVARIANT) -> Result<Wanted> {
++    type Params = SpatialAudioObjectRenderStreamActivationParams;
++    // SAFETY: per the caller; the size is looked at before the content, and only plain fields are read of it.
++    unsafe {
++        let Some(params) = params.as_ref() else { return failed(E_POINTER) };
++        let inner = &*params.Anonymous.Anonymous;
++        if inner.vt != VT_BLOB {
++            return failed(E_INVALIDARG);
++        }
++        let blob = inner.Anonymous.blob;
++        if (blob.cbSize as usize) < size_of::<Params>() || blob.pBlobData.is_null() {
++            return failed(E_INVALIDARG);
++        }
++        let asked = blob.pBlobData.cast::<Params>();
++        if !is_a_sound((&raw const (*asked).ObjectFormat).read_unaligned()) {
++            return failed(AUDCLNT_E_UNSUPPORTED_FORMAT);
++        }
++        let objects = (&raw const (*asked).StaticObjectTypeMask).read_unaligned().0 as u32;
++        let event = (&raw const (*asked).EventHandle).read_unaligned();
++        if objects & !object::STATIC != 0 || event.is_invalid() {
++            return failed(E_INVALIDARG);
++        }
++        if (&raw const (*asked).MinDynamicObjectCount).read_unaligned() > 0 {
++            return failed(SPTLAUDCLNT_E_NO_MORE_OBJECTS);
++        }
++        Ok(Wanted { objects, category: (&raw const (*asked).Category).read_unaligned(), event })
++    }
++}
++
++impl ISpatialAudioClient_Impl for Client_Impl {
++    fn GetStaticObjectPosition(&self, _: AudioObjectType, _: *mut f32, _: *mut f32, _: *mut f32) -> Result<()> {
++        failed(E_NOTIMPL)
++    }
++
++    /// Windows says every place there is, whatever the output has.
++    fn GetNativeStaticObjectTypeMask(&self) -> Result<AudioObjectType> {
++        Ok(AudioObjectType(object::STATIC as i32))
++    }
++
++    fn GetMaxDynamicObjectCount(&self) -> Result<u32> {
++        Ok(0)
++    }
++
++    fn GetSupportedAudioObjectFormatEnumerator(&self) -> Result<IAudioFormatEnumerator> {
++        Ok(Formats.into())
++    }
++
++    fn GetMaxFrameCount(&self, format: *const WAVEFORMATEX) -> Result<u32> {
++        // SAFETY: the caller's format.
++        if !unsafe { is_a_sound(format) } {
++            return failed(AUDCLNT_E_UNSUPPORTED_FORMAT);
++        }
++        period(&self.audio()?)
++    }
++
++    fn IsAudioObjectFormatSupported(&self, format: *const WAVEFORMATEX) -> Result<()> {
++        // SAFETY: the caller's format.
++        if unsafe { is_a_sound(format) } { Ok(()) } else { failed(AUDCLNT_E_UNSUPPORTED_FORMAT) }
++    }
++
++    fn IsSpatialAudioStreamAvailable(&self, stream: *const GUID, _: *const PROPVARIANT) -> Result<()> {
++        // SAFETY: the caller's id.
++        match unsafe { stream.as_ref() } {
++            Some(&ISpatialAudioObjectRenderStream::IID) => Ok(()),
++            _ => failed(SPTLAUDCLNT_E_STREAM_NOT_AVAILABLE),
++        }
++    }
++
++    fn ActivateSpatialAudioStream(&self, params: *const PROPVARIANT, iid: *const GUID, out: *mut *mut c_void) -> Result<()> {
++        if out.is_null() || iid.is_null() {
++            return failed(E_POINTER);
++        }
++        // SAFETY: the caller's arguments, checked above.
++        unsafe {
++            out.write(std::ptr::null_mut());
++            let wanted = wanted(params)?;
++            let feed = Feed::open(&self.audio()?, &wanted)?;
++            let stream: ISpatialAudioObjectRenderStream = Stream { feed: Arc::new(feed) }.into();
++            stream.query(iid, out).ok()?;
++            tracing::info!(objects = format_args!("{:#x}", wanted.objects), "sound: own mix active");
++            Ok(())
++        }
++    }
++}
++
++#[implement(IAudioFormatEnumerator)]
++struct Formats;
++
++impl IAudioFormatEnumerator_Impl for Formats_Impl {
++    fn GetCount(&self) -> Result<u32> {
++        Ok(1)
++    }
++
++    /// A copy the caller may free, as Windows gives.
++    fn GetFormat(&self, index: u32) -> Result<*mut WAVEFORMATEX> {
++        if index != 0 {
++            return failed(E_INVALIDARG);
++        }
++        // SAFETY: room for one format, written whole.
++        unsafe {
++            let copy = CoTaskMemAlloc(size_of::<WAVEFORMATEX>()).cast::<WAVEFORMATEX>();
++            if copy.is_null() {
++                return failed(E_OUTOFMEMORY);
++            }
++            copy.write_unaligned(SOUND);
++            Ok(copy)
++        }
++    }
++}
++
++/// One sound that is active.
++struct Voice {
++    id: u32,
++    kind: u32,
++    volume: f32,
++    /// A period of samples. The title writes them through the pointer it was given, between the start and the end of
++    /// an update, so nothing here holds a reference to them but inside one of those two.
++    samples: *mut [f32],
++    /// Its last update, and how many samples of it there are.
++    last: Option<u32>,
++}
++
++// SAFETY: the samples are its own, and only looked at with the stream's lock.
++unsafe impl Send for Voice {}
++
++impl Drop for Voice {
++    fn drop(&mut self) {
++        // SAFETY: made by `Box::into_raw`, and freed here only.
++        drop(unsafe { Box::from_raw(self.samples) });
++    }
++}
++
++#[derive(Default)]
++struct State {
++    running: bool,
++    /// The frames of the update being written.
++    updating: Option<u32>,
++    voices: Vec<Voice>,
++    next: u32,
++}
++
++impl State {
++    fn voice(&mut self, id: u32) -> Result<&mut Voice> {
++        self.voices.iter_mut().find(|voice| voice.id == id).ok_or_else(|| Error::from_hresult(SPTLAUDCLNT_E_RESOURCES_INVALIDATED))
++    }
++}
++
++/// The ordinary stream and what the title feeds it.
++struct Feed {
++    audio: IAudioClient,
++    render: IAudioRenderClient,
++    mixer: Mixer,
++    objects: u32,
++    period: u32,
++    size: u32,
++    state: Mutex<State>,
++}
++
++impl Feed {
++    /// # Safety
++    /// `audio` is a client of the output that nobody opened yet.
++    unsafe fn open(audio: &IAudioClient, wanted: &Wanted) -> Result<Feed> {
++        // SAFETY: per the caller; what Windows allocates is freed here, and the format outlives the call it is for.
++        unsafe {
++            let own = audio.GetMixFormat()?;
++            let shape = probe::shape(own);
++            CoTaskMemFree(Some(own.cast()));
++            let Some((channels, mask, _)) = shape.filter(|(channels, ..)| *channels > 0) else {
++                return failed(AUDCLNT_E_UNSUPPORTED_FORMAT);
++            };
++            let mask = if mask == 0 { usual_mask(channels) } else { mask };
++            if mask.count_ones() != u32::from(channels) {
++                return failed(AUDCLNT_E_UNSUPPORTED_FORMAT);
++            }
++            if let Ok(audio) = audio.cast::<IAudioClient2>() {
++                // What kind of sound it is, as the title says it; the output plays without knowing it too.
++                let kind = AudioClientProperties { cbSize: size_of::<AudioClientProperties>() as u32, eCategory: wanted.category, ..Default::default() };
++                let _ = audio.SetClientProperties(&kind);
++            }
++            let align = channels * 4;
++            let format = WAVEFORMATEXTENSIBLE {
++                Format: WAVEFORMATEX {
++                    wFormatTag: 0xFFFE,
++                    nChannels: channels,
++                    nSamplesPerSec: RATE,
++                    nAvgBytesPerSec: RATE * u32::from(align),
++                    nBlockAlign: align,
++                    wBitsPerSample: 32,
++                    cbSize: 22,
++                },
++                Samples: WAVEFORMATEXTENSIBLE_0 { wValidBitsPerSample: 32 },
++                dwChannelMask: mask,
++                SubFormat: FLOAT,
++            };
++            // The output's own channels in its own order, so that Windows only changes the rate where it is another.
++            let flags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
++            audio.Initialize(AUDCLNT_SHAREMODE_SHARED, flags, ROOM, 0, (&raw const format).cast(), None)?;
++            audio.SetEventHandle(wanted.event)?;
++            Ok(Feed {
++                render: audio.GetService()?,
++                mixer: Mixer::new(wanted.objects, channels, mask),
++                objects: wanted.objects,
++                period: period(audio)?,
++                size: audio.GetBufferSize()?,
++                state: Mutex::default(),
++                audio: audio.clone(),
++            })
++        }
++    }
++
++    fn state(&self) -> MutexGuard<'_, State> {
++        self.state.lock().unwrap_or_else(PoisonError::into_inner)
++    }
++
++    /// Writes `frames`, the voices or silence.
++    ///
++    /// # Safety
++    /// The stream has room for `frames`.
++    unsafe fn write(&self, frames: u32, voices: &[Voice]) -> Result<()> {
++        // SAFETY: Windows gives room for the frames, each with a value for every channel, until `ReleaseBuffer`. The
++        // title is done with the samples: an update ended, or there are none.
++        unsafe {
++            let out = self.render.GetBuffer(frames)?.cast::<f32>();
++            let out = std::slice::from_raw_parts_mut(out, frames as usize * self.mixer.channels());
++            out.fill(0.0);
++            for voice in voices {
++                let samples = &*voice.samples;
++                let whole = voice.last.unwrap_or(frames).min(frames) as usize;
++                self.mixer.add(voice.kind, voice.volume, &samples[..whole.min(samples.len())], out);
++            }
++            self.render.ReleaseBuffer(frames, 0)
++        }
++    }
++}
++
++impl Drop for Feed {
++    fn drop(&mut self) {
++        // SAFETY: our own client; stopping one that does not run says so and does nothing.
++        let _ = unsafe { self.audio.Stop() };
++    }
++}
++
++#[implement(ISpatialAudioObjectRenderStream)]
++struct Stream {
++    feed: Arc<Feed>,
++}
++
++impl ISpatialAudioObjectRenderStreamBase_Impl for Stream_Impl {
++    fn GetAvailableDynamicObjectCount(&self) -> Result<u32> {
++        Ok(0)
++    }
++
++    fn GetService(&self, iid: *const GUID, out: *mut *mut c_void) -> Result<()> {
++        if iid.is_null() || out.is_null() {
++            return failed(E_POINTER);
++        }
++        // SAFETY: the caller's arguments, for the ordinary stream's services (its volume, its clock).
++        unsafe { (self.feed.audio.vtable().GetService)(self.feed.audio.as_raw(), iid, out).ok() }
++    }
++
++    fn Start(&self) -> Result<()> {
++        let mut state = self.feed.state();
++        if state.running {
++            return failed(SPTLAUDCLNT_E_STREAM_NOT_STOPPED);
++        }
++        // SAFETY: our own stream. A period of silence first: the first event comes when it has begun to play.
++        unsafe {
++            if self.feed.audio.GetCurrentPadding()? == 0 && self.feed.size >= 2 * self.feed.period {
++                self.feed.write(self.feed.period, &[])?;
++            }
++            self.feed.audio.Start()?;
++        }
++        state.running = true;
++        Ok(())
++    }
++
++    fn Stop(&self) -> Result<()> {
++        let mut state = self.feed.state();
++        state.running = false;
++        // SAFETY: our own stream.
++        unsafe { self.feed.audio.Stop() }
++    }
++
++    fn Reset(&self) -> Result<()> {
++        let mut state = self.feed.state();
++        if state.running {
++            return failed(SPTLAUDCLNT_E_STREAM_NOT_STOPPED);
++        }
++        state.updating = None;
++        state.voices.clear();
++        // SAFETY: our own stream, stopped.
++        unsafe { self.feed.audio.Reset() }
++    }
++
++    fn BeginUpdatingAudioObjects(&self, available: *mut u32, frames: *mut u32) -> Result<()> {
++        if available.is_null() || frames.is_null() {
++            return failed(E_POINTER);
++        }
++        let mut state = self.feed.state();
++        if state.updating.is_some() {
++            return failed(SPTLAUDCLNT_E_OUT_OF_ORDER);
++        }
++        // SAFETY: our own stream, whose error (an output that is gone) is the title's to know; the caller's two values.
++        unsafe {
++            let waiting = self.feed.audio.GetCurrentPadding()?;
++            let room = self.feed.size.saturating_sub(waiting);
++            // No room: an update without frames, as Windows' when it is called too soon.
++            let now = if room >= self.feed.period { self.feed.period } else { 0 };
++            for voice in &state.voices {
++                (*voice.samples).fill(0.0);
++            }
++            state.updating = Some(now);
++            available.write(0);
++            frames.write(now);
++        }
++        Ok(())
++    }
++
++    fn EndUpdatingAudioObjects(&self) -> Result<()> {
++        let mut state = self.feed.state();
++        let Some(frames) = state.updating.take() else {
++            return failed(SPTLAUDCLNT_E_OUT_OF_ORDER);
++        };
++        // SAFETY: there was room when the update began, and only this stream takes it.
++        let written = if frames == 0 { Ok(()) } else { unsafe { self.feed.write(frames, &state.voices) } };
++        state.voices.retain(|voice| voice.last.is_none());
++        written
++    }
++}
++
++impl ISpatialAudioObjectRenderStream_Impl for Stream_Impl {
++    fn ActivateSpatialAudioObject(&self, kind: AudioObjectType) -> Result<ISpatialAudioObject> {
++        let kind = kind.0 as u32;
++        if kind == object::DYNAMIC {
++            return failed(SPTLAUDCLNT_E_NO_MORE_OBJECTS);
++        }
++        if !kind.is_power_of_two() || kind & self.feed.objects == 0 {
++            return failed(SPTLAUDCLNT_E_STATIC_OBJECT_NOT_AVAILABLE);
++        }
++        let mut state = self.feed.state();
++        if state.voices.iter().any(|voice| voice.kind == kind) {
++            return failed(SPTLAUDCLNT_E_OBJECT_ALREADY_ACTIVE);
++        }
++        state.next = state.next.wrapping_add(1);
++        let id = state.next;
++        let samples = Box::into_raw(vec![0.0; self.feed.period as usize].into_boxed_slice());
++        state.voices.push(Voice { id, kind, volume: 1.0, samples, last: None });
++        Ok(Sound { feed: self.feed.clone(), id, kind }.into())
++    }
++}
++
++/// The title's hold of one [`Voice`]: let go, the sound ends and its place is free.
++#[implement(ISpatialAudioObject)]
++struct Sound {
++    feed: Arc<Feed>,
++    id: u32,
++    kind: u32,
++}
++
++impl Drop for Sound {
++    fn drop(&mut self) {
++        self.feed.state().voices.retain(|voice| voice.id != self.id);
++    }
++}
++
++impl ISpatialAudioObjectBase_Impl for Sound_Impl {
++    fn GetBuffer(&self, buffer: *mut *mut u8, bytes: *mut u32) -> Result<()> {
++        if buffer.is_null() || bytes.is_null() {
++            return failed(E_POINTER);
++        }
++        let mut state = self.feed.state();
++        let Some(frames) = state.updating else {
++            return failed(SPTLAUDCLNT_E_OUT_OF_ORDER);
++        };
++        let voice = state.voice(self.id)?;
++        // SAFETY: the caller's two values.
++        unsafe {
++            buffer.write(voice.samples.cast());
++            bytes.write(frames * 4);
++        }
++        Ok(())
++    }
++
++    fn SetEndOfStream(&self, frames: u32) -> Result<()> {
++        let mut state = self.feed.state();
++        if state.updating.is_none() {
++            return failed(SPTLAUDCLNT_E_OUT_OF_ORDER);
++        }
++        state.voice(self.id)?.last = Some(frames);
++        Ok(())
++    }
++
++    fn IsActive(&self) -> Result<BOOL> {
++        Ok(self.feed.state().voice(self.id).is_ok().into())
++    }
++
++    fn GetAudioObjectType(&self) -> Result<AudioObjectType> {
++        Ok(AudioObjectType(self.kind as i32))
++    }
++}
++
++impl ISpatialAudioObject_Impl for Sound_Impl {
++    /// Only a moving sound has a place of its own.
++    fn SetPosition(&self, _: f32, _: f32, _: f32) -> Result<()> {
++        failed(SPTLAUDCLNT_E_PROPERTY_NOT_SUPPORTED)
++    }
++
++    fn SetVolume(&self, volume: f32) -> Result<()> {
++        self.feed.state().voice(self.id)?.volume = volume;
++        Ok(())
++    }
++}
+diff --git a/native/crates/suspect-sound/src/speakers/tests.rs b/native/crates/suspect-sound/src/speakers/tests.rs
+new file mode 100644
+index 0000000..c8db58a
+--- /dev/null
++++ b/native/crates/suspect-sound/src/speakers/tests.rs
+@@ -0,0 +1,560 @@
++//! The stream made here, used as the title uses Windows': an output of these tests in place of a real one, and made-up
++//! sounds. Nothing is played.
++
++use std::ffi::c_void;
++use std::sync::{Arc, Mutex, MutexGuard};
++
++use windows::Win32::Foundation::{E_INVALIDARG, E_NOINTERFACE, E_NOTIMPL, E_POINTER, HANDLE, PROPERTYKEY};
++use windows::Win32::Media::Audio::*;
++use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
++use windows::Win32::System::Com::{BLOB, CLSCTX, CLSCTX_ALL, CoTaskMemAlloc, CoTaskMemFree, STGM};
++use windows::Win32::System::Variant::VT_BLOB;
++use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, IPropertyStore_Impl};
++use windows::core::{Error, GUID, HRESULT, Interface, PWSTR, Result, implement};
++
++use super::mix::object as o;
++use super::{probe, stream};
++
++const PERIOD: usize = 480;
++const BED_51: u32 = o::FRONT_LEFT | o::FRONT_RIGHT | o::FRONT_CENTER | o::LOW_FREQUENCY | o::SIDE_LEFT | o::SIDE_RIGHT;
++const BED_71: u32 = BED_51 | o::BACK_LEFT | o::BACK_RIGHT;
++const EVENT: HANDLE = HANDLE(0x5150 as *mut c_void);
++
++/// What an output of the tests is and what it was given.
++#[derive(Default)]
++struct World {
++    channels: u16,
++    mask: u32,
++    rate: u32,
++    /// The stream's flags, channels, mask and rate.
++    opened: Option<(u32, u16, u32, u32)>,
++    event: isize,
++    running: bool,
++    gone: bool,
++    /// Another program has it for itself.
++    busy: bool,
++    waiting: usize,
++    /// What Windows gave to be written, and all that was.
++    lent: Vec<f32>,
++    heard: Vec<f32>,
++    asked_of_it: Vec<GUID>,
++}
++
++type Shared = Arc<Mutex<World>>;
++
++fn look(world: &Shared) -> MutexGuard<'_, World> {
++    world.lock().unwrap()
++}
++
++/// An output of `channels` with the speakers of `mask`, whose Windows has the spatial client of `spatial` or none.
++#[implement(IMMDevice, IMMEndpoint)]
++struct Output {
++    world: Shared,
++    spatial: Option<IMMDevice>,
++    id: &'static str,
++    /// `EndpointFormFactor`.
++    kind: Option<u32>,
++}
++
++fn plain(world: &Shared, id: &'static str) -> IMMDevice {
++    Output { world: world.clone(), spatial: None, id, kind: None }.into()
++}
++
++fn world(channels: u16, mask: u32) -> Shared {
++    Arc::new(Mutex::new(World { channels, mask, rate: 48_000, ..World::default() }))
++}
++
++/// An output for the tests of the title's setup, of the kind `kind` (`EndpointFormFactor`).
++pub(crate) fn output(channels: u16, mask: u32, kind: Option<u32>, spatial: bool, id: &'static str) -> IMMDevice {
++    let world = world(channels, mask);
++    let spatial = spatial.then(|| stream::output(&plain(&world, id)));
++    Output { world, spatial, id, kind }.into()
++}
++
++/// As [`output`], while another program has it for itself.
++pub(crate) fn busy_output(channels: u16, mask: u32, kind: Option<u32>, id: &'static str) -> IMMDevice {
++    let world = world(channels, mask);
++    look(&world).busy = true;
++    let spatial = Some(stream::output(&plain(&world, id)));
++    Output { world, spatial, id, kind }.into()
++}
++
++/// Opens a stream for the sounds of `objects` on `device`, as the title's setup does.
++pub(crate) fn opens(device: &IMMDevice, objects: u32) -> bool {
++    Asking::new(objects).of(&client(device)).is_ok()
++}
++
++fn no<T>(code: HRESULT) -> Result<T> {
++    Err(Error::from_hresult(code))
++}
++
++impl IMMDevice_Impl for Output_Impl {
++    fn Activate(&self, iid: *const GUID, context: CLSCTX, params: *const PROPVARIANT, out: *mut *mut c_void) -> Result<()> {
++        // SAFETY: the tests' own arguments.
++        unsafe {
++            look(&self.world).asked_of_it.push(*iid);
++            if look(&self.world).gone {
++                return no(AUDCLNT_E_DEVICE_INVALIDATED);
++            }
++            match *iid {
++                IAudioClient::IID => {
++                    out.write(IAudioClient::from(Client { world: self.world.clone() }).into_raw());
++                    Ok(())
++                }
++                ISpatialAudioClient::IID if let Some(spatial) = &self.spatial => {
++                    (spatial.vtable().Activate)(spatial.as_raw(), iid, context, params, out).ok()
++                }
++                _ => no(E_NOINTERFACE),
++            }
++        }
++    }
++    fn OpenPropertyStore(&self, _: STGM) -> Result<IPropertyStore> {
++        Ok(Properties { kind: self.kind }.into())
++    }
++    fn GetId(&self) -> Result<PWSTR> {
++        let id: Vec<u16> = self.id.encode_utf16().chain([0]).collect();
++        // SAFETY: room for the whole text.
++        unsafe {
++            let copy = CoTaskMemAlloc(id.len() * 2).cast::<u16>();
++            copy.copy_from_nonoverlapping(id.as_ptr(), id.len());
++            Ok(PWSTR(copy))
++        }
++    }
++    fn GetState(&self) -> Result<DEVICE_STATE> {
++        Ok(DEVICE_STATE_ACTIVE)
++    }
++}
++
++impl IMMEndpoint_Impl for Output_Impl {
++    fn GetDataFlow(&self) -> Result<EDataFlow> {
++        Ok(eRender)
++    }
++}
++
++#[implement(IPropertyStore)]
++struct Properties {
++    kind: Option<u32>,
++}
++
++impl IPropertyStore_Impl for Properties_Impl {
++    fn GetCount(&self) -> Result<u32> {
++        no(E_NOTIMPL)
++    }
++    fn GetAt(&self, _: u32, _: *mut PROPERTYKEY) -> Result<()> {
++        no(E_NOTIMPL)
++    }
++    /// Windows gives an empty value for a property that is not there.
++    fn GetValue(&self, key: *const PROPERTYKEY) -> Result<PROPVARIANT> {
++        // SAFETY: the caller's key.
++        let key = unsafe { *key };
++        Ok(if key == PKEY_AudioEndpoint_FormFactor {
++            self.kind.map(PROPVARIANT::from).unwrap_or_default()
++        } else {
++            PROPVARIANT::default()
++        })
++    }
++    fn SetValue(&self, _: *const PROPERTYKEY, _: *const PROPVARIANT) -> Result<()> {
++        unreachable!("nothing of an output is changed")
++    }
++    fn Commit(&self) -> Result<()> {
++        unreachable!("nothing of an output is changed")
++    }
++}
++
++#[implement(IAudioClient)]
++struct Client {
++    world: Shared,
++}
++
++const SIZE: usize = 3 * PERIOD;
++
++impl IAudioClient_Impl for Client_Impl {
++    fn Initialize(&self, mode: AUDCLNT_SHAREMODE, flags: u32, _: i64, period: i64, format: *const WAVEFORMATEX, _: *const GUID) -> Result<()> {
++        assert_eq!((mode, period), (AUDCLNT_SHAREMODE_SHARED, 0));
++        // SAFETY: the format under test.
++        let (channels, mask, rate) = unsafe { probe::shape(format) }.unwrap();
++        if look(&self.world).busy {
++            return no(AUDCLNT_E_DEVICE_IN_USE);
++        }
++        look(&self.world).opened = Some((flags, channels, mask, rate));
++        Ok(())
++    }
++    fn GetBufferSize(&self) -> Result<u32> {
++        Ok(SIZE as u32)
++    }
++    fn GetStreamLatency(&self) -> Result<i64> {
++        no(E_NOTIMPL)
++    }
++    fn GetCurrentPadding(&self) -> Result<u32> {
++        let world = look(&self.world);
++        if world.gone { no(AUDCLNT_E_DEVICE_INVALIDATED) } else { Ok(world.waiting as u32) }
++    }
++    fn IsFormatSupported(&self, _: AUDCLNT_SHAREMODE, _: *const WAVEFORMATEX, _: *mut *mut WAVEFORMATEX) -> HRESULT {
++        E_NOTIMPL
++    }
++    fn GetMixFormat(&self) -> Result<*mut WAVEFORMATEX> {
++        let world = look(&self.world);
++        let format = WAVEFORMATEXTENSIBLE {
++            Format: WAVEFORMATEX { wFormatTag: 0xFFFE, nChannels: world.channels, nSamplesPerSec: world.rate, cbSize: 22, ..Default::default() },
++            dwChannelMask: world.mask,
++            ..Default::default()
++        };
++        // SAFETY: room for the whole format.
++        unsafe {
++            let copy = CoTaskMemAlloc(size_of_val(&format)).cast::<WAVEFORMATEXTENSIBLE>();
++            copy.write_unaligned(format);
++            Ok(copy.cast())
++        }
++    }
++    fn GetDevicePeriod(&self, period: *mut i64, _: *mut i64) -> Result<()> {
++        // SAFETY: the caller's value.
++        unsafe { period.write(100_000) };
++        Ok(())
++    }
++    fn Start(&self) -> Result<()> {
++        look(&self.world).running = true;
++        Ok(())
++    }
++    fn Stop(&self) -> Result<()> {
++        look(&self.world).running = false;
++        Ok(())
++    }
++    fn Reset(&self) -> Result<()> {
++        look(&self.world).waiting = 0;
++        Ok(())
++    }
++    fn SetEventHandle(&self, event: HANDLE) -> Result<()> {
++        look(&self.world).event = event.0 as isize;
++        Ok(())
++    }
++    fn GetService(&self, iid: *const GUID, out: *mut *mut c_void) -> Result<()> {
++        // SAFETY: the caller's arguments.
++        unsafe {
++            if *iid != IAudioRenderClient::IID {
++                return no(E_NOINTERFACE);
++            }
++            out.write(IAudioRenderClient::from(Render { world: self.world.clone() }).into_raw());
++        }
++        Ok(())
++    }
++}
++
++#[implement(IAudioRenderClient)]
++struct Render {
++    world: Shared,
++}
++
++impl IAudioRenderClient_Impl for Render_Impl {
++    fn GetBuffer(&self, frames: u32) -> Result<*mut u8> {
++        let mut world = look(&self.world);
++        if world.waiting + frames as usize > SIZE {
++            return no(AUDCLNT_E_BUFFER_TOO_LARGE);
++        }
++        // What was there before is not silence.
++        world.lent = vec![9.0; frames as usize * usize::from(world.channels)];
++        Ok(world.lent.as_mut_ptr().cast())
++    }
++    fn ReleaseBuffer(&self, frames: u32, _: u32) -> Result<()> {
++        let mut world = look(&self.world);
++        assert_eq!(world.lent.len(), frames as usize * usize::from(world.channels));
++        let lent = std::mem::take(&mut world.lent);
++        world.heard.extend(lent);
++        world.waiting += frames as usize;
++        Ok(())
++    }
++}
++
++/// The parameters the title gives, and what they point to.
++struct Asking {
++    format: WAVEFORMATEX,
++    params: SpatialAudioObjectRenderStreamActivationParams,
++}
++
++impl Asking {
++    fn new(objects: u32) -> Asking {
++        let format = WAVEFORMATEX { wFormatTag: 3, nChannels: 1, nSamplesPerSec: 48_000, nAvgBytesPerSec: 192_000, nBlockAlign: 4, wBitsPerSample: 32, cbSize: 0 };
++        let params = SpatialAudioObjectRenderStreamActivationParams {
++            StaticObjectTypeMask: AudioObjectType(objects as i32),
++            Category: AudioCategory_GameEffects,
++            EventHandle: EVENT,
++            ..Default::default()
++        };
++        Asking { format, params }
++    }
++
++    fn of(&mut self, client: &ISpatialAudioClient) -> Result<ISpatialAudioObjectRenderStream> {
++        self.params.ObjectFormat = &self.format;
++        self.sized(client, size_of_val(&self.params))
++    }
++
++    fn sized(&mut self, client: &ISpatialAudioClient, size: usize) -> Result<ISpatialAudioObjectRenderStream> {
++        let mut asked = PROPVARIANT::default();
++        // SAFETY: the blob is this test's own, taken back before the variant would free it.
++        unsafe {
++            let inner = &mut *asked.Anonymous.Anonymous;
++            inner.vt = VT_BLOB;
++            inner.Anonymous.blob = BLOB { cbSize: size as u32, pBlobData: (&raw mut self.params).cast() };
++            let stream = client.ActivateSpatialAudioStream(&asked);
++            std::mem::forget(asked);
++            stream
++        }
++    }
++}
++
++fn client(output: &IMMDevice) -> ISpatialAudioClient {
++    // SAFETY: an output of these tests.
++    unsafe { output.Activate(CLSCTX_ALL, None) }.unwrap()
++}
++
++fn begin(stream: &ISpatialAudioObjectRenderStream) -> Result<usize> {
++    let (mut moving, mut frames) = (7, 7);
++    // SAFETY: a live stream and our own values.
++    unsafe { stream.BeginUpdatingAudioObjects(&mut moving, &mut frames)? };
++    assert_eq!(moving, 0);
++    Ok(frames as usize)
++}
++
++/// Writes `value` into every sample of this update.
++fn say(sound: &ISpatialAudioObject, frames: usize, value: f32) {
++    let (mut samples, mut bytes) = (std::ptr::null_mut(), 0);
++    // SAFETY: a live sound within an update; what it lends is filled whole.
++    unsafe {
++        sound.GetBuffer(&mut samples, &mut bytes).unwrap();
++        assert_eq!(bytes as usize, frames * 4);
++        std::slice::from_raw_parts_mut(samples.cast::<f32>(), frames).fill(value);
++    }
++}
++
++/// The tests of the title's setup hook these same classes, for good.
++fn alone() -> MutexGuard<'static, ()> {
++    let alone = super::ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
++    alone
++}
++
++fn code<T>(result: Result<T>) -> HRESULT {
++    result.err().expect("a failure").code()
++}
++
++/// The whole way of the title: its output, the client, the formats, the stream, its sounds and two updates.
++#[test]
++fn every_channel_of_the_title_comes_out_of_its_own_speaker() {
++    let _alone = alone();
++    // The sounds in the order of the output's channels.
++    let surround = [o::FRONT_LEFT, o::FRONT_RIGHT, o::FRONT_CENTER, o::LOW_FREQUENCY];
++    let cases: [(u16, u32, u32, Vec<u32>); 4] = [
++        (6, 0x3F, BED_51, [&surround[..], &[o::SIDE_LEFT, o::SIDE_RIGHT]].concat()),
++        (6, 0x60F, BED_51, [&surround[..], &[o::SIDE_LEFT, o::SIDE_RIGHT]].concat()),
++        (8, 0x63F, BED_71, [&surround[..], &[o::BACK_LEFT, o::BACK_RIGHT, o::SIDE_LEFT, o::SIDE_RIGHT]].concat()),
++        (2, 0x3, o::FRONT_LEFT | o::FRONT_RIGHT, vec![o::FRONT_LEFT, o::FRONT_RIGHT]),
++    ];
++    for (channels, mask, bed, order) in cases {
++        let world = world(channels, mask);
++        let output = stream::output(&plain(&world, "a"));
++        let client = client(&output);
++        // SAFETY: the calls the title makes, on live interfaces.
++        unsafe {
++            assert_eq!(client.GetMaxDynamicObjectCount().unwrap(), 0);
++            let formats = client.GetSupportedAudioObjectFormatEnumerator().unwrap();
++            assert_eq!(formats.GetCount().unwrap(), 1);
++            let format = formats.GetFormat(0).unwrap();
++            client.IsAudioObjectFormatSupported(format).unwrap();
++            assert_eq!(client.GetMaxFrameCount(format).unwrap(), PERIOD as u32);
++            CoTaskMemFree(Some(format.cast()));
++            client.IsSpatialAudioStreamAvailable(&ISpatialAudioObjectRenderStream::IID, None).unwrap();
++
++            let stream = Asking::new(bed).of(&client).unwrap();
++            let flags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
++            assert_eq!(look(&world).opened, Some((flags, channels, mask, 48_000)), "the output's own channels");
++            assert_eq!(look(&world).event, EVENT.0 as isize);
++            let sounds: Vec<ISpatialAudioObject> =
++                order.iter().map(|&kind| stream.ActivateSpatialAudioObject(AudioObjectType(kind as i32)).unwrap()).collect();
++            stream.Start().unwrap();
++            assert!(look(&world).running);
++            assert_eq!(std::mem::take(&mut look(&world).heard), vec![0.0; PERIOD * order.len()], "a period of silence first");
++
++            for update in 0..2 {
++                look(&world).waiting = 0;
++                let frames = begin(&stream).unwrap();
++                assert_eq!(frames, PERIOD);
++                for (channel, sound) in sounds.iter().enumerate() {
++                    assert_eq!(sound.GetAudioObjectType().unwrap().0 as u32, order[channel]);
++                    say(sound, frames, (channel + 1) as f32 / 10.0 - update as f32);
++                }
++                stream.EndUpdatingAudioObjects().unwrap();
++                let heard = std::mem::take(&mut look(&world).heard);
++                assert_eq!(heard.len(), PERIOD * order.len());
++                for frame in heard.chunks_exact(order.len()) {
++                    for (channel, value) in frame.iter().enumerate() {
++                        assert_eq!(*value, (channel + 1) as f32 / 10.0 - update as f32, "channel {channel} of {mask:#x}");
++                    }
++                }
++            }
++            // A sound that is not written this time is silent, not repeated.
++            begin(&stream).unwrap();
++            stream.EndUpdatingAudioObjects().unwrap();
++            assert!(look(&world).heard.iter().all(|value| *value == 0.0));
++            drop((sounds, stream));
++            assert!(!look(&world).running, "let go, it stops");
++        }
++    }
++}
++
++#[test]
++fn what_the_title_does_out_of_turn_is_answered_as_windows_does() {
++    let _alone = alone();
++    let world = world(6, 0x3F);
++    let client = client(&stream::output(&plain(&world, "a")));
++    let object = |stream: &ISpatialAudioObjectRenderStream, kind: u32| unsafe { stream.ActivateSpatialAudioObject(AudioObjectType(kind as i32)) };
++    // SAFETY: live interfaces and our own values throughout.
++    unsafe {
++        let stream = Asking::new(BED_51).of(&client).unwrap();
++        assert_eq!(stream.GetAvailableDynamicObjectCount().unwrap(), 0);
++        assert_eq!(code(object(&stream, o::DYNAMIC)), SPTLAUDCLNT_E_NO_MORE_OBJECTS);
++        assert_eq!(code(object(&stream, o::BACK_LEFT)), SPTLAUDCLNT_E_STATIC_OBJECT_NOT_AVAILABLE);
++        assert_eq!(code(object(&stream, o::FRONT_LEFT | o::FRONT_RIGHT)), SPTLAUDCLNT_E_STATIC_OBJECT_NOT_AVAILABLE);
++        let left = object(&stream, o::FRONT_LEFT).unwrap();
++        assert_eq!(code(object(&stream, o::FRONT_LEFT)), SPTLAUDCLNT_E_OBJECT_ALREADY_ACTIVE);
++
++        let (mut samples, mut bytes) = (std::ptr::null_mut(), 0);
++        assert_eq!(code(left.GetBuffer(&mut samples, &mut bytes)), SPTLAUDCLNT_E_OUT_OF_ORDER);
++        assert_eq!(code(left.SetEndOfStream(0)), SPTLAUDCLNT_E_OUT_OF_ORDER);
++        assert_eq!(code(stream.EndUpdatingAudioObjects()), SPTLAUDCLNT_E_OUT_OF_ORDER);
++        assert_eq!(code(left.SetPosition(0.0, 0.0, 0.0)), SPTLAUDCLNT_E_PROPERTY_NOT_SUPPORTED);
++        begin(&stream).unwrap();
++        assert_eq!(code(begin(&stream)), SPTLAUDCLNT_E_OUT_OF_ORDER);
++
++        // Its last update, half of it: then its place is free.
++        left.SetVolume(0.5).unwrap();
++        say(&left, PERIOD, 1.0);
++        left.SetEndOfStream(PERIOD as u32 / 2).unwrap();
++        stream.EndUpdatingAudioObjects().unwrap();
++        let heard = std::mem::take(&mut look(&world).heard);
++        assert_eq!((heard[0], heard[(PERIOD / 2 - 1) * 6], heard[PERIOD / 2 * 6]), (0.5, 0.5, 0.0));
++        assert!(!left.IsActive().unwrap().as_bool());
++        begin(&stream).unwrap();
++        assert_eq!(code(left.GetBuffer(&mut samples, &mut bytes)), SPTLAUDCLNT_E_RESOURCES_INVALIDATED);
++        stream.EndUpdatingAudioObjects().unwrap();
++        let again = object(&stream, o::FRONT_LEFT).unwrap();
++        drop(left);
++        assert!(again.IsActive().unwrap().as_bool(), "the one let go was another");
++        drop(again);
++        assert!(object(&stream, o::FRONT_LEFT).is_ok());
++
++        // Nothing has played since: a full stream takes no more.
++        look(&world).waiting = SIZE - PERIOD + 1;
++        let before = look(&world).heard.len();
++        assert_eq!(begin(&stream).unwrap(), 0);
++        stream.EndUpdatingAudioObjects().unwrap();
++        assert_eq!(look(&world).heard.len(), before);
++
++        stream.Start().unwrap();
++        assert_eq!(code(stream.Start()), SPTLAUDCLNT_E_STREAM_NOT_STOPPED);
++        assert_eq!(code(stream.Reset()), SPTLAUDCLNT_E_STREAM_NOT_STOPPED);
++        stream.Stop().unwrap();
++        stream.Reset().unwrap();
++
++        // The output goes away in mid-game: the title is told, and no update is left open.
++        look(&world).gone = true;
++        assert_eq!(code(begin(&stream)), AUDCLNT_E_DEVICE_INVALIDATED);
++        look(&world).gone = false;
++        assert_eq!(begin(&stream).unwrap(), PERIOD);
++    }
++}
++
++#[test]
++fn what_cannot_be_played_is_refused() {
++    let _alone = alone();
++    let world = world(8, 0x63F);
++    let client = client(&stream::output(&plain(&world, "a")));
++    let refused = |change: &dyn Fn(&mut Asking)| {
++        let mut asking = Asking::new(BED_51);
++        change(&mut asking);
++        code(asking.of(&client))
++    };
++    assert_eq!(refused(&|a| a.format.nChannels = 2), AUDCLNT_E_UNSUPPORTED_FORMAT);
++    assert_eq!(refused(&|a| a.format.nSamplesPerSec = 44_100), AUDCLNT_E_UNSUPPORTED_FORMAT);
++    assert_eq!(refused(&|a| a.params.EventHandle = HANDLE::default()), E_INVALIDARG);
++    assert_eq!(refused(&|a| a.params.StaticObjectTypeMask = AudioObjectType(1)), E_INVALIDARG);
++    assert_eq!(refused(&|a| a.params.MinDynamicObjectCount = 1), SPTLAUDCLNT_E_NO_MORE_OBJECTS);
++    assert_eq!(code(Asking::new(BED_51).sized(&client, 8)), E_INVALIDARG);
++    look(&world).gone = true;
++    assert_eq!(refused(&|_| ()), AUDCLNT_E_DEVICE_INVALIDATED);
++    assert!(look(&world).opened.is_none(), "nothing of the output was opened");
++    look(&world).gone = false;
++    // SAFETY: our own arguments, one of them none.
++    unsafe {
++        let null = (client.vtable().ActivateSpatialAudioStream)(client.as_raw(), std::ptr::null(), std::ptr::null(), std::ptr::null_mut());
++        assert_eq!(null, E_POINTER);
++    }
++}
++
++#[test]
++fn the_rest_of_the_output_is_the_real_one() {
++    let _alone = alone();
++    let world = world(6, 0x60F);
++    let real = plain(&world, "{an output}");
++    let ours = stream::output(&real);
++    // SAFETY: live interfaces of these tests.
++    unsafe {
++        assert_eq!(probe::id(ours.as_raw()).as_deref(), Some("{an output}"));
++        assert_eq!(ours.GetState().unwrap(), DEVICE_STATE_ACTIVE);
++        assert_eq!(ours.cast::<IMMEndpoint>().unwrap().GetDataFlow().unwrap(), eRender);
++        assert!(ours.Activate::<IAudioClient>(CLSCTX_ALL, None).is_ok());
++        assert_eq!(code(ours.Activate::<IAudioClient3>(CLSCTX_ALL, None)), E_NOINTERFACE);
++        assert_eq!(look(&world).asked_of_it, [IAudioClient::IID, IAudioClient3::IID]);
++        // What the decisions are made from.
++        let seen = probe::read(real.as_raw()).unwrap();
++        assert_eq!((seen.channels, seen.mask, seen.rate, seen.dynamic), (6, 0x60F, 48_000, None));
++        assert_eq!(seen.form_factor, None);
++        let speakers = probe::read(output(6, 0x3F, Some(1), true, "a").as_raw()).unwrap();
++        assert_eq!((speakers.dynamic, speakers.form_factor), (Some(0), Some(1)));
++        look(&world).gone = true;
++        assert!(probe::read(real.as_raw()).is_none());
++        assert!(probe::read(std::ptr::null_mut()).is_none() && probe::id(std::ptr::null_mut()).is_none());
++    }
++}
++
++/// On this PC's own output: Windows takes the stream as it is asked. It is never started, so nothing sounds.
++#[test]
++#[ignore = "opens the PC's own output, without playing"]
++fn windows_takes_the_stream() {
++    use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
++    // SAFETY: COM of this thread, and the default output, of which nothing is changed.
++    unsafe {
++        CoInitializeEx(None, COINIT_MULTITHREADED).unwrap();
++        let all: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).unwrap();
++        let real = all.GetDefaultAudioEndpoint(eRender, eConsole).unwrap();
++        println!("{:?}", probe::read(real.as_raw()).unwrap());
++        let event = windows_sys::Win32::System::Threading::CreateEventW(std::ptr::null(), 0, 0, std::ptr::null());
++        for bed in [o::FRONT_LEFT | o::FRONT_RIGHT, BED_51, BED_71] {
++            let client = client(&stream::output(&real));
++            let mut asking = Asking::new(bed);
++            asking.params.EventHandle = HANDLE(event);
++            let stream = asking.of(&client).unwrap();
++            let sound = stream.ActivateSpatialAudioObject(AudioObjectType(o::FRONT_LEFT as i32)).unwrap();
++            let frames = begin(&stream).unwrap();
++            assert!(frames > 0);
++            say(&sound, frames, 0.0);
++            stream.EndUpdatingAudioObjects().unwrap();
++            println!("bed {bed:#x}: {frames} frames");
++        }
++        windows_sys::Win32::Foundation::CloseHandle(event);
++    }
++}
++
++#[test]
++fn windows_back_pair_receives_the_two_side_objects_without_changing_the_request() {
++    let device = output(6, 0x3f, Some(9), true, "HDMI");
++    let proxy = client(&crate::backs::turned(&device).expect("5.1 rear pair"));
++    let mut asking = Asking::new(BED_51);
++    let stream = asking.of(&proxy).unwrap();
++    let after = asking.params.StaticObjectTypeMask.0;
++    assert_eq!(after as u32, BED_51);
++    for (side,back) in [(o::SIDE_LEFT,o::BACK_LEFT),(o::SIDE_RIGHT,o::BACK_RIGHT),(o::FRONT_CENTER,o::FRONT_CENTER)] {
++        // SAFETY: a live test stream and an object of this mask.
++        unsafe {
++            let sound = stream.ActivateSpatialAudioObject(AudioObjectType(side as i32)).unwrap();
++            assert_eq!(sound.GetAudioObjectType().unwrap().0 as u32, back);
++        }
++    }
++}
+
+From 95fc7ed6d386e5afbb27c927b194245a67b453c9 Mon Sep 17 00:00:00 2001
+From: Giorgio Iacoboni <24987246+G1AC0B@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 21:12:19 +0100
+Subject: [PATCH 2/2] Native: read audio options from an explicit Classic
+ config
+
+Co-authored-by: Codex <codex@openai.com>
+---
+ Cargo.lock               | 55 +++++++++++++++++++++++++++++++++++++++
+ apps/suspect/Cargo.toml  |  1 +
+ apps/suspect/src/main.rs | 56 ++++++++++++++++++++++++++++++++++++++--
+ 3 files changed, 110 insertions(+), 2 deletions(-)
+
+diff --git a/Cargo.lock b/Cargo.lock
+index c558464..e2ba277 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -699,6 +699,15 @@ dependencies = [
+  "zmij",
+ ]
+ 
++[[package]]
++name = "serde_spanned"
++version = "1.1.3"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "9c187e0a369471c550af028cba56d4f4fa2a489ad28151ae95a4d340a2a8b782"
++dependencies = [
++ "serde_core",
++]
++
+ [[package]]
+ name = "sha2"
+ version = "0.10.9"
+@@ -888,6 +897,7 @@ dependencies = [
+  "suspect-shader",
+  "suspect-tracy",
+  "tempfile",
++ "toml",
+  "tracing",
+  "ureq",
+  "walkdir",
+@@ -1010,6 +1020,45 @@ dependencies = [
+  "cfg-if",
+ ]
+ 
++[[package]]
++name = "toml"
++version = "1.2.3+spec-1.1.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "26b1f26e9485c1fa43ee89fe76e9f3fb9e2e52bb227f8594b4d687496b83d073"
++dependencies = [
++ "indexmap",
++ "serde_core",
++ "serde_spanned",
++ "toml_datetime",
++ "toml_parser",
++ "toml_writer",
++ "winnow",
++]
++
++[[package]]
++name = "toml_datetime"
++version = "1.1.3+spec-1.1.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "173f25c883cd2176a2d8212155638c0a60d484a9d84546d270866f40f56b6e49"
++dependencies = [
++ "serde_core",
++]
++
++[[package]]
++name = "toml_parser"
++version = "1.1.7+spec-1.1.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "0bb28d6e049a9766c3bd91a8326e6179f5b132dec87906bb97018ef7a2f3431a"
++dependencies = [
++ "winnow",
++]
++
++[[package]]
++name = "toml_writer"
++version = "1.2.0+spec-1.1.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
++
+ [[package]]
+ name = "tracing"
+ version = "0.1.44"
+@@ -1453,6 +1502,12 @@ version = "0.53.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "d6bbff5f0aada427a1e5a6da5f1f98158182f26556f345ac9e04d36d0ebed650"
+ 
++[[package]]
++name = "winnow"
++version = "1.0.5"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
++
+ [[package]]
+ name = "zeroize"
+ version = "1.9.2"
+diff --git a/apps/suspect/Cargo.toml b/apps/suspect/Cargo.toml
+index 5ee1800..7e41642 100644
+--- a/apps/suspect/Cargo.toml
++++ b/apps/suspect/Cargo.toml
+@@ -8,6 +8,7 @@ license.workspace = true
+ publish.workspace = true
+ 
+ [dependencies]
++toml = { version = "1", default-features = false, features = ["parse", "std", "serde"] }
+ suspect-core.workspace = true
+ suspect-pe.workspace = true
+ suspect-loader.workspace = true
+diff --git a/apps/suspect/src/main.rs b/apps/suspect/src/main.rs
+index 42f55ce..f056e5e 100644
+--- a/apps/suspect/src/main.rs
++++ b/apps/suspect/src/main.rs
+@@ -27,7 +27,7 @@ mod ziplogs;
+ 
+ use std::path::PathBuf;
+ 
+-use anyhow::Result;
++use anyhow::{Context, Result};
+ use clap::{Parser, Subcommand, ValueEnum};
+ 
+ /// The process's allocator: mimalloc v3 (3.3.2, as the `mimalloc` crate
+@@ -106,6 +106,9 @@ enum Command {
+     /// Start the game: the Windows program made from the game's own files.
+     Run {
+         exe: PathBuf,
++        /// Read Classic's sound output from suspect.toml (or SUSPECT_CONFIG).
++        #[arg(long)]
++        config: Option<PathBuf>,
+         /// (As before; the game starts with and without it.)
+         #[arg(long, hide = true)]
+         execute: bool,
+@@ -306,7 +309,7 @@ struct Played {
+ impl Command {
+     /// The game this command plays (`run <game>`, what a double click becomes, and what shortcuts and scripts give).
+     fn plays(&self) -> Option<Played> {
+-        let Command::Run { exe, console, unimplemented, strict, stream_budget, card_budget, title_args, execute: _ } = self else { return None };
++        let Command::Run { exe, console, unimplemented, strict, stream_budget, card_budget, title_args, execute: _, config: _ } = self else { return None };
+         let given = [
+             (unimplemented.is_some(), "--unimplemented"),
+             (*strict, "--strict"),
+@@ -327,6 +330,18 @@ fn start(args: Vec<std::ffi::OsString>) -> Result<()> {
+     // SAFETY: no other thread yet.
+     let folder_lines = if asks_help { Vec::new() } else { unsafe { suspect_core::folders::apply() } };
+     let cli = Cli::parse_from(args);
++    if let Command::Run { config, .. } = &cli.command {
++        let path = config.clone().or_else(|| std::env::var_os("SUSPECT_CONFIG").filter(|p| !p.is_empty()).map(PathBuf::from));
++        if let Some(path) = path {
++            let text = std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
++            for (name, word) in audio_settings(&text)? {
++                if std::env::var_os(name).is_none() {
++                    // SAFETY: before play_log or any worker has started. Only approved audio choices.
++                    unsafe { std::env::set_var(name, word) };
++                }
++            }
++        }
++    }
+     let played = cli.command.plays();
+     // A game run's console output also goes to logs\suspect-play-*.log (SAFETY: no other thread yet).
+     let play_log = played.is_some().then(|| unsafe { play_log::start() });
+@@ -570,3 +585,40 @@ fn scans_report_a_missing_root_even_when_another_exists() {
+     let err = default_paths(vec![file, missing.clone()]).unwrap_err();
+     assert!(err.to_string().contains(&*missing.to_string_lossy()));
+ }
++
++/// Only share sound. Never import arbitrary environment variables from another engine.
++fn audio_settings(text: &str) -> Result<Vec<(&'static str, &'static str)>> {
++    let doc: toml::Table = toml::from_str(text.trim_start_matches('\u{feff}'))?;
++    let overrides = doc.get("overrides").and_then(toml::Value::as_table);
++    let mut result = Vec::new();
++    for key in ["SUSPECT_AUDIO_OUTPUT", "SUSPECT_AUDIO_51_REMAP"] {
++        let raw = overrides.and_then(|table| table.iter().find(|(k,_)| k.eq_ignore_ascii_case(key))).map(|(_, v)| v);
++        let value = raw.or_else(|| {
++            if key != "SUSPECT_AUDIO_OUTPUT" { return None; }
++            doc.get("suspect")?.get("audio_output")
++        });
++        let Some(value) = value else { continue };
++        let word = value.as_str().unwrap_or("").trim().to_ascii_lowercase();
++        let choice = match (key, word.as_str()) {
++            ("SUSPECT_AUDIO_OUTPUT", "surround") => "surround",
++            ("SUSPECT_AUDIO_OUTPUT", "stereo") => "stereo",
++            ("SUSPECT_AUDIO_OUTPUT", "own-mix") if raw.is_some() => "own-mix",
++            ("SUSPECT_AUDIO_OUTPUT", _) => "game",
++            (_, "0" | "false" | "off") => "0",
++            _ if value.as_bool() == Some(false) || value.as_integer() == Some(0) => "0",
++            _ => "1",
++        };
++        result.push((key, choice));
++    }
++    Ok(result)
++}
++
++#[test]
++fn classic_toml_shares_only_the_audio_choices() {
++    let words = |s| audio_settings(s).unwrap();
++    assert!(words("[graphics]\nhdr = true").is_empty());
++    assert_eq!(words("[suspect]\naudio_output=' Surround '"), [("SUSPECT_AUDIO_OUTPUT", "surround")]);
++    assert_eq!(words("[suspect]\naudio_output='own-mix'"), [("SUSPECT_AUDIO_OUTPUT", "game")]);
++    assert_eq!(words("[suspect]\naudio_output='stereo'\n[overrides]\nsuspect_audio_output='own-mix'\nPATH='ignored'\nSUSPECT_AUDIO_51_REMAP=false"),
++        [("SUSPECT_AUDIO_OUTPUT", "own-mix"), ("SUSPECT_AUDIO_51_REMAP", "0")]);
++}

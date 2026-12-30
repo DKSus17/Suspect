@@ -905,7 +905,7 @@ pub struct Row {
     pub variable: Option<&'static str>,
 }
 
-fn row(def: Def, doc: &UnifiedDoc, pc: &Pc) -> Row {
+pub(crate) fn row(def: Def, doc: &UnifiedDoc, pc: &Pc) -> Row {
     let texts = |c: &[suspect_settings_core::registry::Choice]| c.iter().map(|c| c.text.to_string()).collect::<Vec<_>>();
     let switch = || ("switch", vec!["off".to_string(), "on".to_string()]);
     let kind = match def {

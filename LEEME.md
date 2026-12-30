@@ -234,7 +234,7 @@ Las imágenes llevan datos de ejemplo. [Todas las páginas del launcher](docs/GA
 - El DualSense admite vibración háptica, gatillos adaptativos, altavoz y barra de luz.
 - Teclas de PC en las instalaciones nuevas de Classic (Espacio salta, Shift corre, Ctrl agacha, R recarga), teclas propias, conducción con teclado, y mando y teclado a la vez. Elige **Teclado y ratón** o **Mando** en la primera página.
 - **Tus propios mods** — Una sola carpeta para los dos motores, un interruptor por mod y un arranque sin mods para saber cuál da problemas. Suspect no trae ninguno. Para el modo historia, y con una copia de tus partidas antes.
-- **Sonido 5.1 y 7.1** — Está apagado hasta que elijas **Salida de sonido → Envolvente (5.1 / 7.1)**. Un jugador nos ha dicho que el 5.1 funciona.
+- **Sonido 5.1 y 7.1** — En ambos motores, elige **Ajustes → Sonido → Salida de sonido → Envolvente (5.1 / 7.1)** en el lanzador y reinicia el juego. En Classic también está en **F10 → Juego**. Ambos comparten `audio_output` en la sección `[suspect]` de `suspect.toml` (`game` por defecto, `surround` o `stereo`). Si usas Native sin el lanzador, pasa `run --config <ruta-a-suspect.toml>` o usa `SUSPECT_CONFIG`. Para probar directamente la mezcla por software, define `SUSPECT_AUDIO_OUTPUT=own-mix` en el entorno o en `[overrides]`.
 
 **Launcher**
 
