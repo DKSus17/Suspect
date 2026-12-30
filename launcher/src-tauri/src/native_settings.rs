@@ -530,6 +530,42 @@ pub fn change(home: &Home, pc: &Pc, changes: &[Change]) -> Result<View, String> 
     view(home, pc)
 }
 
+/// A file as it is; `None` where there is none.
+fn bytes(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    match std::fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+/// Makes the two `copies` what `is` says. They are of one moment, or an undo would mix two resets: both are written in full beside their places
+/// before either takes it, and where the second cannot, the first is again what it was (`older`).
+fn keep(copies: &[PathBuf; 2], is: &[Option<Vec<u8>>; 2], older: &[Option<Vec<u8>>; 2]) -> Result<(), String> {
+    let new = copies.each_ref().map(|copy| copy.with_extension("before-reset-new"));
+    let place = |at: usize| match &is[at] {
+        Some(_) => std::fs::rename(&new[at], &copies[at]),
+        None if copies[at].exists() => std::fs::remove_file(&copies[at]),
+        None => Ok(()),
+    };
+    let written = new.iter().zip(is).try_for_each(|(new, is)| is.as_ref().map_or(Ok(()), |is| home::write_atomic(new, is)));
+    let mut first = false;
+    let done =
+        written.and_then(|()| (0..2).try_for_each(|at| place(at).map(|()| first = true).map_err(|e| format!("{}: {e}", copies[at].display()))));
+    if done.is_err() {
+        for new in &new {
+            let _ = std::fs::remove_file(new);
+        }
+        if first {
+            let _ = match &older[0] {
+                Some(older) => home::write_atomic(&copies[0], older),
+                None => std::fs::remove_file(&copies[0]).map_err(|e| e.to_string()),
+            };
+        }
+    }
+    done
+}
+
 /// Every option back to the game's own, those that are not for this card too; the rest of both files stays. Both are kept as they were
 /// first, unless nothing is set. `nvapi_cvv` stays as F1's own reset leaves it: without it Native does not start on some PCs. So do the
 /// keys left to the player's mods, which are on another page.
@@ -540,20 +576,16 @@ pub fn reset(home: &Home, pc: &Pc) -> Result<View, String> {
     let set = |d: &&Def| !said(if d.at == At::Menu { &menu_text } else { &settings_text }, d.key).is_empty();
     let sets: Vec<_> = DEFS.iter().filter(|d| d.key != "nvapi_cvv" && d.page != "mods").filter(set).map(|d| (d, "")).collect();
     if !sets.is_empty() {
-        for (path, text) in [(&menu, &menu_text), (&settings, &settings_text)] {
-            let kept = before_reset(path);
-            if path.exists() {
-                home::write_atomic(&kept, text.as_bytes())?;
-            } else if kept.exists() {
-                // Of an earlier reset: the two are of one moment.
-                std::fs::remove_file(&kept).map_err(|e| format!("{}: {e}", kept.display()))?;
-            }
-        }
+        let copies = [before_reset(&menu), before_reset(&settings)];
+        let older = [bytes(&copies[0])?, bytes(&copies[1])?];
+        keep(&copies, &[bytes(&menu)?, bytes(&settings)?], &older)?;
         if let Err(e) = write(home, pc, &sets, None) {
             // Half done: back to what the player had, or the next reset would keep the half as theirs.
             for (path, text) in [(&menu, &menu_text), (&settings, &settings_text)].into_iter().filter(|(_, text)| !text.is_empty()) {
                 let _ = home::write_atomic(path, text.as_bytes());
             }
+            // Nothing was reset, so what an undo brings back is still the reset before this one.
+            let _ = keep(&copies, &older, &older);
             return Err(e);
         }
     }
@@ -825,6 +857,53 @@ mod tests {
         std::fs::remove_file(&menu).unwrap();
         reset(&home, &pc).unwrap();
         assert!(before_reset(&settings).is_file() && !before_reset(&menu).exists());
+        let _ = std::fs::remove_dir_all(&home.root);
+    }
+
+    #[test]
+    fn a_reset_whose_copies_cannot_be_kept_leaves_the_pair_of_the_one_before() {
+        let home = Home { root: std::env::temp_dir().join(format!("suspect-native-pair-{}", std::process::id())) };
+        let _ = std::fs::remove_dir_all(&home.root);
+        let [menu, settings] = files(&home);
+        std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+        let pc = Pc::default();
+        let read = |path: &Path| std::fs::read_to_string(path).unwrap();
+        let set = |hdr: &str, aniso: &str| {
+            std::fs::write(&settings, hdr).unwrap();
+            std::fs::write(&menu, aniso).unwrap();
+        };
+        let (old, new) = (("[picture]\nhdr = on\n", "aniso = 8\n"), ("[picture]\nhdr = off\n", "aniso = 4\n"));
+        set(old.0, old.1);
+        assert!(reset(&home, &pc).unwrap().undo);
+        set(new.0, new.1);
+        let nothing_changed = || {
+            assert_eq!((read(&before_reset(&settings)).as_str(), read(&before_reset(&menu)).as_str()), old, "the copies are of the first reset");
+            assert_eq!((read(&settings).as_str(), read(&menu).as_str()), new, "and nothing is reset");
+            let left = std::fs::read_dir(settings.parent().unwrap()).unwrap().flatten().filter(|f| f.path().is_file()).count();
+            assert_eq!(left, 4, "nothing else is left beside them");
+        };
+        // The second copy cannot be written.
+        let taken = before_reset(&settings).with_extension("before-reset-new");
+        std::fs::create_dir(&taken).unwrap();
+        assert!(reset(&home, &pc).is_err());
+        nothing_changed();
+        std::fs::remove_dir(&taken).unwrap();
+        // It is written, and cannot take its place: another program has the older one.
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(before_reset(&settings)).unwrap();
+            assert!(reset(&home, &pc).is_err());
+            nothing_changed();
+            drop(held);
+            // The copies are kept, and a file cannot be reset.
+            let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(&menu).unwrap();
+            assert!(reset(&home, &pc).is_err());
+            nothing_changed();
+            drop(held);
+        }
+        undo_reset(&home, &pc).unwrap();
+        assert_eq!((read(&settings).as_str(), read(&menu).as_str()), old);
         let _ = std::fs::remove_dir_all(&home.root);
     }
 }
