@@ -540,8 +540,8 @@ fn bytes(path: &Path) -> Result<Option<Vec<u8>>, String> {
 }
 
 /// Makes the two `copies` what `is` says. They are of one moment, or an undo would mix two resets: both are written in full beside their places
-/// before either takes it, and where the second cannot, the first is again what it was (`older`).
-fn keep(copies: &[PathBuf; 2], is: &[Option<Vec<u8>>; 2], older: &[Option<Vec<u8>>; 2]) -> Result<(), String> {
+/// before either takes it, and where the second cannot, the first is again what it was (`now`).
+fn keep(copies: &[PathBuf; 2], is: &[Option<Vec<u8>>; 2], now: &[Option<Vec<u8>>; 2]) -> Result<(), String> {
     let new = copies.each_ref().map(|copy| copy.with_extension("before-reset-new"));
     let place = |at: usize| match &is[at] {
         Some(_) => std::fs::rename(&new[at], &copies[at]),
@@ -557,8 +557,8 @@ fn keep(copies: &[PathBuf; 2], is: &[Option<Vec<u8>>; 2], older: &[Option<Vec<u8
             let _ = std::fs::remove_file(new);
         }
         if first {
-            let _ = match &older[0] {
-                Some(older) => home::write_atomic(&copies[0], older),
+            let _ = match &now[0] {
+                Some(now) => home::write_atomic(&copies[0], now),
                 None => std::fs::remove_file(&copies[0]).map_err(|e| e.to_string()),
             };
         }
@@ -578,14 +578,15 @@ pub fn reset(home: &Home, pc: &Pc) -> Result<View, String> {
     if !sets.is_empty() {
         let copies = [before_reset(&menu), before_reset(&settings)];
         let older = [bytes(&copies[0])?, bytes(&copies[1])?];
-        keep(&copies, &[bytes(&menu)?, bytes(&settings)?], &older)?;
+        let was = [bytes(&menu)?, bytes(&settings)?];
+        keep(&copies, &was, &older)?;
         if let Err(e) = write(home, pc, &sets, None) {
             // Half done: back to what the player had, or the next reset would keep the half as theirs.
             for (path, text) in [(&menu, &menu_text), (&settings, &settings_text)].into_iter().filter(|(_, text)| !text.is_empty()) {
                 let _ = home::write_atomic(path, text.as_bytes());
             }
             // Nothing was reset, so what an undo brings back is still the reset before this one.
-            let _ = keep(&copies, &older, &older);
+            let _ = keep(&copies, &older, &was);
             return Err(e);
         }
     }
@@ -901,6 +902,16 @@ mod tests {
             assert!(reset(&home, &pc).is_err());
             nothing_changed();
             drop(held);
+            // Nor are the copies mixed when the earlier ones cannot be put back then.
+            let copies = [before_reset(&menu), before_reset(&settings)];
+            let (older, was) = (copies.each_ref().map(|c| bytes(c).unwrap()), [bytes(&menu).unwrap(), bytes(&settings).unwrap()]);
+            keep(&copies, &was, &older).unwrap();
+            let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(&copies[1]).unwrap();
+            assert!(keep(&copies, &older, &was).is_err());
+            drop(held);
+            assert_eq!(copies.each_ref().map(|c| bytes(c).unwrap()), was);
+            keep(&copies, &older, &was).unwrap();
+            nothing_changed();
         }
         undo_reset(&home, &pc).unwrap();
         assert_eq!((read(&settings).as_str(), read(&menu).as_str()), old);
