@@ -294,7 +294,7 @@
         "setting.hud_scale.label": "HUD ölçeği",
         "setting.imposter_quality.about": "Uzak nesneler için düz yedek modellerin (imposter) kalitesi. “düşük” ve “orta” aynı sonucu verir.",
         "setting.imposter_quality.label": "Imposter kalitesi",
-        "setting.language.about": "Görüntüleme dili. Monitör (F9) ve menünün (F10) çoğu yalnızca İngilizce ve İspanyolcadır; diğer diller sadece birkaç satırı değiştirir.",
+        "setting.language.about": "Görüntüleme dili. Monitör (F9) ve menünün (F10) çoğu İngilizce, İspanyolca ve Fransızcadır; diğer diller sadece birkaç satırı değiştirir.",
         "setting.language.label": "Dil",
         "setting.lens_flares_screen_res_div_exponent.about": "Mercek parlaması çözünürlüğü, ekranın ikinin kuvvetine bölümü.",
         "setting.lens_flares_screen_res_div_exponent.label": "Mercek parlaması çöz.",

@@ -1482,7 +1482,7 @@
     "row.kbmenabled.label": "Ratón y teclado",
     "row.keyboarddriving.about": "Usa W/S para acelerar y frenar y Espacio como freno de mano al conducir. Se aplica al momento, sin reiniciar el juego.",
     "row.keyboarddriving.label": "Conducción con teclado",
-    "row.language.about": "Por defecto sigue el del sistema. F9 y casi todo F10 están solo en inglés y español; los demás idiomas cambian unas pocas filas.",
+    "row.language.about": "Por defecto sigue el del sistema. F9 y casi todo F10 están en inglés, español y francés; los demás idiomas cambian unas pocas filas.",
     "row.language.label": "Idioma",
     "row.localshadowquality.about": "Resolución de las sombras de farolas y faros. Se aplica la próxima vez que arranque el juego.",
     "row.localshadowquality.label": "Calidad de las sombras locales",

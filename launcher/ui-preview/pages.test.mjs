@@ -33,7 +33,7 @@ async function open(query) {
   }
   const run = (name, source = text(name)) => vm.runInContext(source, context, { filename: name });
   run('mock.js');
-  for (const name of ['i18n.js', 'options.js', 'locales.js', 'picture.js', 'settings.js', 'native-words.js', 'native-settings.js', 'share.js', 'import.js', 'tools.js', 'boost-words.js', 'boost.js', 'prepare.js']) run(`../ui/${name}`);
+  for (const name of ['i18n.js', 'options.js', 'options-fr.js', 'locales.js', 'picture.js', 'settings.js', 'native-words.js', 'native-settings.js', 'share.js', 'import.js', 'tools.js', 'boost-words.js', 'boost.js', 'prepare.js']) run(`../ui/${name}`);
   // The window's own start needs its page; here each part is asked for by itself.
   run('../ui/app.js', `${text('../ui/app.js').split('\nstart().catch(')[0]}\nglobalThis.app = { NATIVE_PAGES, S, PAGES, ORDER, TOML_ONLY, TEXT, OPTION_TEXT, WORD_TEXT, REASON_TEXT, pageOf, pageThere, go, draw, reload, prep, prepareEnded, countTo, playText, playButton, doPlay, initMusic, applyLanguage, errorText, loadView, placeOf, offered, modeSize, dlss5ByItself, dropped, refreshChecks, checkUpdates };`);
   const missing = new Set();
@@ -110,6 +110,20 @@ const resolver = text('../../engine/crates/suspect-settings-core/src/pipeline.rs
 const reasons = [...resolver.matchAll(/^\s*(?:Some\(|\(?.*, Some\(|return FeatureTruth::blocked\(requested, )?"([A-Z][^"]{20,})"/gm)].map((m) => m[1]);
 assert.ok(reasons.length > 20, 'the reasons of the resolver were not found');
 for (const r of reasons) assert.ok(later.REASON_TEXT[r], `the reason "${r}" lacks its text in ui/options.js`);
+// French has every one of them too, and nothing that the window does not know.
+{
+  const { options, keys, words, game, reasons } = later.window.OPTION_WORDS.fr;
+  for (const [mine, theirs] of [[options, later.OPTION_TEXT], [keys, later.window.KEY_TEXT], [words, later.WORD_TEXT], [game, later.window.GAME_TEXT], [reasons, later.REASON_TEXT]]) {
+    assert.deepEqual(Object.keys(mine).sort(), Object.keys(theirs).sort(), 'options-fr.js has the texts of options.js');
+    for (const [k, t] of Object.entries(mine)) assert.ok([t].flat().every((one) => typeof one === 'string' && one) && (mine !== options || t.length === 2), `fr ${k}`);
+  }
+  const fr = await open('?later&lang=fr');
+  const row = (id) => rows.find((r) => r.id === id);
+  assert.equal(vm.runInContext('lang', fr.window), 'fr');
+  fr.window.testRow = row('graphics.latency_mode');
+  assert.equal(vm.runInContext('[optionName(testRow), optionAbout(testRow), keyText("walk"), wordText("space"), nameOf("graphics.game.hud_scale")].join(" | ")', fr.window),
+    [...options['graphics.latency_mode'], keys.walk, words.space, game['graphics.game.hud_scale']].join(' | '));
+}
 for (const [k, pair] of Object.entries(later.words)) assert.ok(Array.isArray(pair) && pair.length === 2 && pair.every((t) => typeof t === 'string' && t), `${k}: English and Spanish`);
 // The other languages have the same texts each, none that the window does not know, with the same places to fill.
 const translated = Object.keys(later.locales.fr).sort();

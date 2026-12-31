@@ -297,7 +297,7 @@
         "setting.hud_scale.label": "HUD-Skalierung",
         "setting.imposter_quality.about": "Qualität von Impostern (flache Platzhalter für ferne Objekte). „niedrig“ und „mittel“ sind gleich.",
         "setting.imposter_quality.label": "Imposter-Qualität",
-        "setting.language.about": "Anzeigesprache. Der Monitor (F9) und der größte Teil des Menüs (F10) gibt es nur auf Englisch und Spanisch; andere Sprachen ändern nur einige Zeilen.",
+        "setting.language.about": "Anzeigesprache. Der Monitor (F9) und der größte Teil des Menüs (F10) gibt es auf Englisch, Spanisch und Französisch; andere Sprachen ändern nur einige Zeilen.",
         "setting.language.label": "Sprache",
         "setting.lens_flares_screen_res_div_exponent.about": "Auflösung der Blendenflecke als Zweierpotenz-Teilung des Bildschirms.",
         "setting.lens_flares_screen_res_div_exponent.label": "Lens-Flare-Auflösung",

@@ -294,7 +294,7 @@
         "setting.hud_scale.label": "HUD scale",
         "setting.imposter_quality.about": "Quality of imposters (flat stand-ins for distant objects). Low and medium give the same.",
         "setting.imposter_quality.label": "Imposter quality",
-        "setting.language.about": "Display language. The monitor (F9) and most of the menu (F10) are in English and Spanish only; other languages change a few of its rows.",
+        "setting.language.about": "Display language. The monitor (F9) and most of the menu (F10) are in English, Spanish and French; other languages change a few of its rows.",
         "setting.language.label": "Language",
         "setting.lens_flares_screen_res_div_exponent.about": "Resolution of lens flares, as a power-of-two division of the screen.",
         "setting.lens_flares_screen_res_div_exponent.label": "Lens flare resolution shift",

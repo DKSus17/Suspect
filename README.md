@@ -273,7 +273,7 @@ The pictures have sample data. [All the pages of the launcher](docs/GALLERY.md)
 **Launcher**
 
 - An engine selector on the first page: **SUSPECT NATIVE** and **SUSPECT CLASSIC**. For each one the launcher shows only the features your card reports.
-- 13 languages. Engine option names are available in English and Spanish.
+- 13 languages. Engine option names are available in English, Spanish and French.
 - The launcher backs up new or changed saves after each session. Restore an earlier copy in **Library → Saved games**.
 - Launcher and engine updates from GitHub Releases. Suspect Native has updates of its own. You can keep several Classic engines and switch between them.
 - Disk space, session reports, benchmarks and your own music.

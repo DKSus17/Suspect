@@ -1467,7 +1467,7 @@ mod tests {
         for (key, english, spanish) in cases {
             assert_eq!((catalog_text("en", key), catalog_text("es", key)), (english.to_owned(), spanish.to_owned()), "{key}");
         }
-        for (language, few) in [("en", "20 draws"), ("es", "20 dibujos")] {
+        for (language, few) in [("en", "20 draws"), ("es", "20 dibujos"), ("fr", "20 ")] {
             let rule = catalog_text(language, "perf.play_rule");
             assert!(rule.contains("500 ms") && rule.contains(few) && rule.contains("2 s"), "{language}: {rule}");
         }
@@ -1837,7 +1837,7 @@ mod tests {
         all
     }
 
-    /// In both languages, at every scale and with the longest figures: no text
+    /// In every language it has, at every scale and with the longest figures: no text
     /// runs into another or over a hairline of the strip, and none leaves the
     /// panel's plate. At the usual scale and at the smallest none is cut either.
     #[test]
@@ -1848,7 +1848,7 @@ mod tests {
             return;
         }
         let mut wrong = Vec::new();
-        for language in ["en", "es"] {
+        for language in ["en", "es", "fr"] {
             suspect_core::i18n::set_language(Some(language));
             for mode in MODES {
                 let mut no_times = widest(mode);
