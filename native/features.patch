@@ -210164,3 +210164,1297 @@ index d302bea7ee79ca270b86485ddfcaea452691de52..bcf77e554dfd0a8c2b04071aaee90d0d
  
  Darner is free software under the **GNU General Public License, version 3 or later** ([LICENSE](LICENSE)). This notice records upstream projects, authorship, and license terms for code and other material used by Darner. Project and product names may also appear in source code and documentation when needed to identify a compatibility target, dependency, protocol, or upstream project. Those names remain the property of their respective owners. Where the code and docs say "the original base", "an earlier fork" or "an earlier project", this file names the project they mean.
  
+
+From 985f126e7bffe1ccd43095968d6deca28f8e9712 Mon Sep 17 00:00:00 2001
+From: Leren Wang <92859043+StephM10@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 13:57:45 -0600
+Subject: [PATCH] Native: release retained DLSS-G resources on growing pauses
+
+During a long automatic pause, ask Streamline once to switch off
+without retaining resources if usage grows or the DXGI budget runs
+short. Keep the bounded queue of tagged copies until normal turnover.
+Reset the sample on resumption or a new render size.
+
+Co-authored-by: Codex <codex@openai.com>
+---
+ .../suspect-pc/src/render/streamline.rs       | 39 ++++++++++++++++++-
+ .../suspect-pc/src/render/streamline_tests.rs | 14 +++++++
+ native/docs/PC_RENDER.md                      |  4 ++
+ 3 files changed, 55 insertions(+), 2 deletions(-)
+
+diff --git a/native/crates/suspect-pc/src/render/streamline.rs b/native/crates/suspect-pc/src/render/streamline.rs
+index 7dd9e631ea7a8f7855a3ebfb3daac585758c93b7..b3672ac67ddcd17caa4b89e9dba9134ae0695d84 100644
+--- a/native/crates/suspect-pc/src/render/streamline.rs
++++ b/native/crates/suspect-pc/src/render/streamline.rs
+@@ -914,6 +914,8 @@ struct State {
+     can_wait: bool,
+     /// It has memory of the card's.
+     retained: bool,
++    // First present of an automatic pause and the DXGI usage at that point.
++    pause_memory: Option<(Instant, u64)>,
+     /// The frame before, if it was generated from.
+     earlier: Option<(View, Sizes)>,
+     /// The last frame that was tagged.
+@@ -934,6 +936,13 @@ struct State {
+     asked: u32,
+ }
+ 
++fn release_paused_fg(elapsed: Duration, start: u64, [used, budget]: [u64; 2]) -> bool {
++    // No extra stall on brief cuts. Long menus that are accumulating memory
++    // get one non-retaining OFF request, without touching the desired factor.
++    budget > 0 && ((elapsed >= Duration::from_secs(3) && used.saturating_add(super::limit::SHORT) >= budget)
++        || (elapsed >= Duration::from_secs(8) && used.saturating_sub(start) >= 128 << 20))
++}
++
+ static STATE: Mutex<State> = Mutex::new(State {
+     focus: Focus { held: false, returns: false },
+     pictures: Pictures { begun: None, of: None },
+@@ -943,6 +952,7 @@ static STATE: Mutex<State> = Mutex::new(State {
+     most: Most { number: 0, wanted: 0 },
+     can_wait: false,
+     retained: false,
++    pause_memory: None,
+     earlier: None,
+     had: Had { plain: false, field: None, bars: false },
+     kept: Vec::new(),
+@@ -1147,6 +1157,7 @@ impl State {
+     /// The engine makes its pictures anew: it goes off with all it has for the old ones, and comes when the world has been calm for a while, as at
+     /// the start. (What was tagged for the last presents stays kept: they may still be at it.)
+     fn begin_anew(&mut self, f: &Functions, size: [u32; 2]) {
++        self.pause_memory = None;
+         if self.on || self.retained {
+             let code = self.set(f, 0, false, size);
+             tracing::info!("Streamline: frame generation off, the engine makes its pictures anew ({})", abi::result_name(code));
+@@ -1184,7 +1195,24 @@ impl State {
+         }
+         self.asked = count;
+         let count = count.min(self.most.number);
+-        let retain = generate::asked_of_streamline() > 0;
++        let requested = generate::asked_of_streamline() > 0;
++        let mut trim = false;
++        if count != 0 || !requested || !self.retained {
++            self.pause_memory = None;
++        } else if let Some((since, start)) = self.pause_memory {
++            let elapsed = since.elapsed();
++            if elapsed >= Duration::from_secs(3) && self.presents.is_multiple_of(10)
++                && let Some(now) = super::card::given()
++                && release_paused_fg(elapsed, start, now)
++            {
++                tracing::info!("VRAM: DLSS-G idle {} ms, {} -> {} MiB, budget {} MiB; requesting non-retaining off",
++                    elapsed.as_millis(), start >> 20, now[0] >> 20, now[1] >> 20);
++                trim = true;
++            }
++        } else if let Some([start, _]) = super::card::given() {
++            self.pause_memory = Some((Instant::now(), start));
++        }
++        let retain = requested && !trim;
+         let lets_go = count == 0 && !retain && self.retained;
+         if count == self.generated && !lets_go {
+             return Ok(());
+@@ -1201,7 +1229,13 @@ impl State {
+         if lets_go {
+             // (Asked once, whatever it says.)
+             self.retained = false;
+-            self.kept.clear();
++            self.pause_memory = None;
++            // Automatic OFF: leave the bounded queue of four tags intact until
++            // normal turnover. A delayed present might still reference them.
++            if !trim {
++                self.kept.clear();
++            }
++            tracing::info!("VRAM: DLSS-G non-retaining off returned {}", abi::result_name(code));
+         }
+         if !fine(code) {
+             return well(code, "slDLSSGSetOptions");
+@@ -1299,6 +1333,7 @@ pub(super) fn off() {
+             tracing::info!("Streamline: frame generation off, the window's buffers change ({})", abi::result_name(code));
+         }
+         (state.on, state.generated, state.retained, state.earlier) = (false, 0, false, None);
++        state.pause_memory = None;
+         state.kept.clear();
+     }
+ }
+diff --git a/native/crates/suspect-pc/src/render/streamline_tests.rs b/native/crates/suspect-pc/src/render/streamline_tests.rs
+index 05283c0db9c76ec3352e2a19cd22a2ef2022dfe7..5773573243f4b08b3385097e54c43a8f05a2e90f 100644
+--- a/native/crates/suspect-pc/src/render/streamline_tests.rs
++++ b/native/crates/suspect-pc/src/render/streamline_tests.rs
+@@ -401,3 +401,17 @@ fn half_a_second_of_waiting_is_told_however_much_it_complained_before() {
+     assert_eq!([0, 199, 200, 999, 1000].map(|n| is_told(n, failed)), [true, true, false, false, true]);
+     assert!(is_told(5001, "d3d12.cpp:1427[waitCPUFence] Wait on gpu fence timed out after 500ms value 16825"));
+ }
++
++#[test]
++fn vram_menu_pressure_only_trims_after_a_real_pause() {
++    let trim = |secs, start: u64, used: u64, room: u64| {
++        release_paused_fg(Duration::from_secs(secs), start << 20, [used << 20, room << 20])
++    };
++    assert!(!trim(2, 17055, 17055, 14398));
++    assert!(!trim(70, 11055, 11055, 15235));
++    assert!(!trim(70, 11055, 11183, 0));
++    assert!(!trim(7, 11055, 11305, 15235));
++    assert!(trim(8, 11055, 11305, 15235));
++    assert!(trim(3, 17055, 17055, 14398));
++    assert!(!trim(10, 14200, 12400, 14398));
++}
+diff --git a/native/docs/PC_RENDER.md b/native/docs/PC_RENDER.md
+index 73b241d02ac6fb6626b1de363ab9b6c1979a50b9..22617dcfa9aa100434769651955f62276315bdc4 100644
+--- a/native/docs/PC_RENDER.md
++++ b/native/docs/PC_RENDER.md
+@@ -1162,6 +1162,10 @@ The queue for graphics is then the one behind Streamline's, and the window has f
+ constants (camera, jitter, scale of the movements) and given depth, movements and the picture without interface and panels, if there are any over it. Reflex and its
+ markers go through it, and Reflex is on while it generates, whatever the setting says. It rests while another window is in front, in menus, films and loads.
+ 
++Streamline normally retains DLSS-G resources during these pauses. Once per pause the renderer can ask it to release them if at most 768 MiB
++of the DXGI budget remains after three seconds, or if usage has grown by at least 128 MiB after eight seconds. The log records the request and
++its result. The driver decides when the memory is actually freed. The requested multiplier stays in effect when play resumes.
++
+ What fails at the start leaves all of it to ours. A failed present, buffers that are refused, or 60 frames one after the other that should have had pictures and
+ got none, do so while the game runs: the window's buffers are made anew without it. So does a Streamline that stands still again and again: five times in a minute
+ it said that it had waited half a second for the card, for which the window shows nothing (`Late`). Not where it was chosen by name, nor with an MFG Unlocker's file. A start that does not come to its 60th present, or to 60 frames with
+
+From 8279dad7472f6171ecdb74c6a1672d7e06f88762 Mon Sep 17 00:00:00 2001
+From: Leren Wang <92859043+StephM10@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 13:59:00 -0600
+Subject: [PATCH] Native: size the idle texture cache from local residency
+
+Use the process and adapter WDDM counters on supported devices.
+One sample serves the frame and the file worker. Let the worker keep
+using DXGI if the sampler is busy or the data is stale.
+
+Adapted from recompdev/tequila v1.1.0 (156812b6f3e6) and
+LarpSandwich Native by MochaMishu, GPL-3.0-or-later.
+
+Co-authored-by: Codex <codex@openai.com>
+---
+ NOTICE.md                                     |   1 +
+ native/crates/suspect-pc/src/render/card.rs   |  13 +-
+ native/crates/suspect-pc/src/render/files.rs  |  17 +-
+ .../suspect-pc/src/render/files_card.rs       |   9 +-
+ .../crates/suspect-pc/src/render/governor.rs  | 475 ++++++++++++++++++
+ native/crates/suspect-pc/src/render/mod.rs    |   2 +
+ .../crates/suspect-pc/src/render/residency.rs | 181 +++++++
+ native/docs/PC_RENDER.md                      |  17 +-
+ 8 files changed, 705 insertions(+), 10 deletions(-)
+ create mode 100644 native/crates/suspect-pc/src/render/governor.rs
+ create mode 100644 native/crates/suspect-pc/src/render/residency.rs
+
+diff --git a/NOTICE.md b/NOTICE.md
+index bcf77e554dfd0a8c2b04071aaee90d0d0d35c4b5..f761219179564c98bae105158a6f773b55f26ac2 100644
+--- a/NOTICE.md
++++ b/NOTICE.md
+@@ -25,6 +25,7 @@ Darner is free software under the **GNU General Public License, version 3 or lat
+   `b20897c7` and `bc59b57d` (GPL-3.0-or-later) by trustno1-coder.
+ - **A script goes on after a field of an object that is not there** (`native/crates/suspect-loader/src/script_null.rs`): from Darner's
+   `07804768` (GPL-3.0-or-later) by trustno1-coder.
++- **Local memory pressure and residency queries** (`native/crates/suspect-pc/src/render/governor.rs` and `residency.rs`), adapted from [recompdev's Tequila Native v1.1.0](https://github.com/recompdev/tequila/tree/156812b6f3e60a0e2d64b6d2520353837cd9ad59/native/crates/tequila-pc/src/render), based on LarpSandwich Native by MochaMishu (GPL-3.0-or-later). Suspect samples the counters for idle cache and heap decisions and keeps its own active-effect thresholds.
+ - **The limit on the textures nobody shows any more** (`native/crates/suspect-pc/src/render/files.rs`): after recompdev's tequila (`f0890fd`), with numbers of our own; and one given up before it is on the card is not kept: 808squigg's Fidelity (`b294d0d`), brought to tequila by Ememas07 (`002c8fe`). Both GPL-3.0-or-later.
+ - **From Darner after the version this one is made from** (GPL-3.0-or-later), beside what is named elsewhere in this file: ray-traced sun shadows that cut the
+   leaves out of their cards (`4bb0cb9e`) by CarpetHead; the count of the heaps given back after a trial (`c2edc823`) by dude-VIctory-lmao; heaps of 1 MiB for buffers
+diff --git a/native/crates/suspect-pc/src/render/card.rs b/native/crates/suspect-pc/src/render/card.rs
+index 2b9fb465931a4909b557d180692d6ada0fd3baab..0b4fa2f3c9a415e21699c2eab0fb7fee8f444fe3 100644
+--- a/native/crates/suspect-pc/src/render/card.rs
++++ b/native/crates/suspect-pc/src/render/card.rs
+@@ -250,7 +250,9 @@ static IS_SHORT: AtomicBool = AtomicBool::new(false);
+ 
+ /// A frame ended: whether the card's memory is short is looked at anew.
+ pub(super) fn look() {
+-    IS_SHORT.store(memory_to_fill().is_some_and(|[used, room]| used + limit::SHORT > room), Relaxed);
++    let memory = memory_to_fill();
++    IS_SHORT.store(memory.is_some_and(|[used, room]| used + limit::SHORT > room), Relaxed);
++    super::governor::frame(memory);
+ }
+ 
+ /// Whether the card's memory is short: what is only kept for the next one who might want it goes back at once then.
+@@ -264,7 +266,7 @@ const KEPT: Duration = Duration::from_secs(5);
+ /// Whether memory nothing has been in since then goes back to the card. (By the clock and not by frames alone: those are longest when there is not
+ /// enough memory.)
+ pub(super) fn is_done_with(since: Instant) -> bool {
+-    short() || since.elapsed() >= KEPT
++    short() || super::governor::urgent() || since.elapsed() >= KEPT
+ }
+ 
+ /// This memory of the card's is to stay there when there is not enough for everybody. Windows puts away what counts least, and what it put away lies
+@@ -287,7 +289,12 @@ pub(super) fn memory() -> Option<[u64; 3]> {
+ pub(super) fn memory_line([used, room, beside]: [u64; 3]) -> String {
+     let strayed = super::strayed::bytes();
+     let moved = if strayed < super::strayed::WORTH_A_WORD { String::new() } else { format!(" ({} MiB of the card's moved out by Windows)", strayed >> 20) };
+-    format!("{} of {} MiB on the card, {} beside it{moved}", used >> 20, room >> 20, beside >> 20)
++    let mut report = format!("{} of {} MiB on the card, {} beside it{moved}", used >> 20, room >> 20, beside >> 20);
++    if let Some(line) = super::governor::line() {
++        report.push_str("; ");
++        report.push_str(&line);
++    }
++    report
+ }
+ 
+ /// What this process has of one kind of memory, and what Windows gives it.
+diff --git a/native/crates/suspect-pc/src/render/files.rs b/native/crates/suspect-pc/src/render/files.rs
+index faf907df5924327f5dec663e8ec2b0cf3efbd4e9..afcdc643fe74e0ac5adfaea10958e112ab841cfc 100644
+--- a/native/crates/suspect-pc/src/render/files.rs
++++ b/native/crates/suspect-pc/src/render/files.rs
+@@ -1783,11 +1783,16 @@ impl Files {
+ 
+     /// Textures nobody shows go when the card has no room for them, or Windows hardly any memory left to promise: what lies on the card counts there too.
+     fn trim(&self) {
+-        let budget = self.card.budget();
++        let residency = super::governor::snapshot();
++        let budget = self.card.budget_with(residency);
+         if let Some((_, used)) = budget
+             && super::strayed::comes_back()
+         {
+-            self.card.fetch_back(super::strayed::bytes(), used, self.card.given());
++            // Still opt-in. A tight sample must cancel any queued return.
++            let (outside, room) = residency.map_or_else(|| (super::strayed::bytes(), self.card.given()), |p| {
++                (p.demoted, if p.tight { 0 } else { self.card.given().min(p.burst) })
++            });
++            self.card.fetch_back(outside, used, room);
+         }
+         if let Some((room, _)) = budget {
+             static SAID: std::sync::Once = std::sync::Once::new();
+@@ -1801,7 +1806,9 @@ impl Files {
+             });
+         }
+         // (By all that the card has for the game, not by what is left of that at the moment.)
+-        let cap = kept_at_most(budget.map_or(0, |(room, _)| room), kept_asked());
++        let asked = kept_asked();
++        let cap = kept_at_most(budget.map_or(0, |(room, _)| room), asked);
++        let raw_budget = budget;
+         // (What Windows moved out comes back by itself when there is room: so much less counts as ours.)
+         let budget = budget.map(|(room, used)| (room.saturating_sub(super::strayed::room_for_it()), used));
+         let (_, spare) = self.card.memory();
+@@ -1818,6 +1825,10 @@ impl Files {
+         books.store.host.allowed = allowed;
+         books.store.host.trim(&mut released);
+         let kept = books.store.kept_bytes;
++        let cap = match (residency, raw_budget) {
++            (Some(p), Some((room, used))) => p.cache_limit(room, used, kept, cap, asked.is_none()),
++            _ => cap,
++        };
+         let pressure = budget.is_some_and(|(room, used)| under_pressure(room, used));
+         let most = budget.map_or(UNTOLD, |(budget, used)| {
+             let others = used.saturating_sub(spare + kept);
+diff --git a/native/crates/suspect-pc/src/render/files_card.rs b/native/crates/suspect-pc/src/render/files_card.rs
+index dc2aa759d9dbd511c38f9168aecb3775e8f1a182..561b62ce9e47f5e0261228e1bc17612c180f9da2 100644
+--- a/native/crates/suspect-pc/src/render/files_card.rs
++++ b/native/crates/suspect-pc/src/render/files_card.rs
+@@ -1251,13 +1251,18 @@ impl Card {
+     }
+ 
+     /// What we may have of the card's memory, and what we have.
+-    pub(super) fn budget(&self) -> Option<(u64, u64)> {
++    #[cfg(test)]
++    fn budget(&self) -> Option<(u64, u64)> {
++        self.budget_with(None)
++    }
++
++    pub(super) fn budget_with(&self, residency: Option<super::governor::Pressure>) -> Option<(u64, u64)> {
+         let mut info = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
+         // SAFETY: a plain query into our own structure.
+         unsafe { self.adapter.as_ref()?.QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &mut info) }.ok()?;
+         self.given.store(info.Budget, Relaxed);
+         let (room, used) = (limit::room(info.Budget), info.CurrentUsage);
+-        self.short.store(used + limit::SHORT > room, Relaxed);
++        self.short.store(used + limit::SHORT > room || residency.is_some_and(|p| p.tight), Relaxed);
+         // (What Windows still looks for room for need not be in its figures yet.)
+         let came = self.came();
+         let comes: u64 = lock(&self.heaps).iter().flatten().flatten().filter(|h| h.ready > came).map(|h| h.bytes).sum();
+diff --git a/native/crates/suspect-pc/src/render/governor.rs b/native/crates/suspect-pc/src/render/governor.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..ee082c09e6bdaddeb6ee8471f491a4da6dbe534f
+--- /dev/null
++++ b/native/crates/suspect-pc/src/render/governor.rs
+@@ -0,0 +1,475 @@
++//! Port of recompdev/tequila 156812b6f3e6 (v1.1.0), native/crates/tequila-pc/src/render/governor.rs.
++//! Keep space for the next allocation before Windows starts demoting local heaps.
++//! Adapted from LarpSandwich Native's governor.rs (MochaMishu, GPL-3.0-or-later).
++//!
++//! Feed the idle file cache and heap recycler. The renderer still uses the
++//! original shortage threshold for active effects and mip selection.
++
++use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
++use std::sync::{Mutex, OnceLock};
++use std::time::{Duration, Instant};
++
++use super::residency::{self, Local};
++
++const MIB: u64 = 1 << 20;
++const EVERY: Duration = Duration::from_millis(50);
++const RETRY: Duration = Duration::from_secs(30);
++const CALM: Duration = Duration::from_millis(750);
++const FRESH: Duration = Duration::from_millis(500);
++const RELEASE_MARGIN: u64 = 256 * MIB;
++
++/// Space for bursts of new pictures, while unused textures can pay for it.
++/// On 12 GB cards a scene change can consume over 500 MiB in a few seconds.
++fn leaves(dedicated: u64) -> u64 {
++    match dedicated >> 30 {
++        0..=6 => 640 * MIB,
++        10..=13 => 1536 * MIB,
++        _ => 960 * MIB,
++    }
++}
++
++#[derive(Clone, Copy, Debug)]
++struct Look {
++    local: Local,
++    /// How much the process can occupy once its demoted heaps are back.
++    ceiling: u64,
++    reserve: u64,
++    free: u64,
++}
++
++impl Look {
++    fn of(dedicated: u64, [used, budget]: [u64; 2], local: Local) -> Option<Self> {
++        if budget == 0 || local.all > dedicated {
++            return None;
++        }
++        // A 32 MiB heap can fail to land locally before the last 5% is used.
++        // Subtract only other residents. Our demotions are already in Requested.
++        let others = local.all.checked_sub(local.resident())?;
++        let fits = dedicated / 20 * 19;
++        let ceiling = budget.min(fits.saturating_sub(others));
++        let free = ceiling.saturating_sub(local.requested.max(used));
++        Some(Self {
++            local,
++            ceiling,
++            reserve: leaves(dedicated),
++            free,
++        })
++    }
++
++    fn burst_target(self) -> u64 {
++        self.ceiling.saturating_sub(self.reserve)
++    }
++
++    /// A 12 GB card needs extra space before a burst of returning textures.
++    /// Cap the idle-cache margin separately to leave some textures for reuse.
++    fn cache_reserve(self) -> u64 {
++        self.reserve.min(1024 * MIB)
++    }
++
++    fn cache_target(self) -> u64 {
++        self.ceiling.saturating_sub(self.cache_reserve())
++    }
++}
++
++#[derive(Default)]
++struct Rule {
++    tight: bool,
++    urgent: bool,
++    calm: Option<Instant>,
++}
++
++impl Rule {
++    fn step(&mut self, now: Instant, look: Look) {
++        let reserve = look.cache_reserve();
++        let near = look.free < reserve + RELEASE_MARGIN;
++        // Free already accounts for every demoted heap returning. Windows
++        // can keep some demoted even with gigabytes to spare.
++        if look.free < reserve || near && look.local.demoted >= 8 * MIB {
++            self.tight = true;
++            self.calm = None;
++        } else if near {
++            self.calm = None;
++        } else if self.tight && now.saturating_duration_since(*self.calm.get_or_insert(now)) >= CALM
++        {
++            self.tight = false;
++            self.calm = None;
++        }
++        // Only the second stage also gives up idle buffer and ray heaps early.
++        let least = if self.urgent { 750 } else { 400 };
++        self.urgent = look.local.demoted >= 32 * MIB || look.free < least * MIB;
++    }
++}
++
++#[derive(Default)]
++struct Watch {
++    next: Option<Instant>,
++    last: Option<(Instant, Local)>,
++    rule: Rule,
++    look: Option<Look>,
++}
++
++impl Watch {
++    fn update(
++        &mut self,
++        now: Instant,
++        dedicated: u64,
++        memory: Option<[u64; 2]>,
++        read: impl FnOnce() -> Result<Option<Local>, i32>,
++    ) {
++        if memory.is_some_and(|[_, room]| room != 0) && self.next.is_none_or(|at| now >= at) {
++            // A pause in sampling is not evidence of sustained headroom.
++            if self
++                .last
++                .is_some_and(|(at, _)| now.saturating_duration_since(at) > FRESH)
++            {
++                self.rule.calm = None;
++            }
++            self.next = Some(now + EVERY);
++            self.last = match read() {
++                Ok(local) => local.map(|s| (now, s)),
++                Err(status) => {
++                    // Older WDDM versions do not recognize the group queries.
++                    static SAID: std::sync::Once = std::sync::Once::new();
++                    SAID.call_once(|| tracing::info!("PC renderer: WDDM residency unavailable ({status:#x}), using DXGI pressure"));
++                    self.next = Some(now + RETRY);
++                    None
++                }
++            };
++        }
++        self.look = memory
++            .zip(self.last)
++            .and_then(|(m, (_, local))| Look::of(dedicated, m, local));
++        if let Some(look) = self.look {
++            self.rule.step(now, look);
++        } else {
++            self.rule = Rule::default();
++        }
++    }
++
++    fn snapshot(&self, now: Instant) -> Option<Pressure> {
++        let look = self.look?;
++        if now.saturating_duration_since(self.last?.0) > FRESH {
++            return None;
++        }
++        Some(Pressure {
++            requested: look.local.requested,
++            demoted: look.local.demoted,
++            ceiling: look.ceiling,
++            burst: look.burst_target(),
++            cache: look.cache_target(),
++            tight: self.rule.tight,
++        })
++    }
++}
++
++/// One coherent sample per trim. The file worker never waits on either kernel query.
++#[derive(Clone, Copy, Debug)]
++pub(super) struct Pressure {
++    pub(super) requested: u64,
++    pub(super) demoted: u64,
++    pub(super) ceiling: u64,
++    pub(super) burst: u64,
++    cache: u64,
++    pub(super) tight: bool,
++}
++
++impl Pressure {
++    /// Count the idle file cache only once. Never touch live mip levels, host
++    /// snapshots, or the display path. Suspect's original reserve still applies.
++    pub(super) fn cache_limit(
++        self,
++        room: u64,
++        used: u64,
++        kept: u64,
++        cap: u64,
++        automatic: bool,
++    ) -> u64 {
++        let others = used.max(self.requested).saturating_sub(kept);
++        let available = room.min(self.cache).saturating_sub(others);
++        let cap = if automatic && room > 12 << 30 {
++            let fitting = room
++                .min(self.ceiling)
++                .saturating_sub(others)
++                .saturating_sub(2560 * MIB);
++            fitting.clamp(320 * MIB, 1536 * MIB)
++        } else {
++            cap
++        };
++        // Don't repopulate the cache during brief recoveries.
++        available.min(if self.tight { cap.min(320 * MIB) } else { cap })
++    }
++}
++
++static WATCH: OnceLock<Option<Mutex<Watch>>> = OnceLock::new();
++static URGENT: AtomicBool = AtomicBool::new(false);
++
++fn supported(card: &super::card::Card) -> bool {
++    use windows::Win32::Graphics::Direct3D12::{
++        D3D12_FEATURE_ARCHITECTURE, D3D12_FEATURE_DATA_ARCHITECTURE,
++    };
++    if card.memory == 0 || crate::panels::on_wine() {
++        return false;
++    }
++    let mut info = D3D12_FEATURE_DATA_ARCHITECTURE::default();
++    // SAFETY: the live device writes one architecture record for node zero.
++    unsafe {
++        card.device.GetNodeCount() == 1
++            && card
++                .device
++                .CheckFeatureSupport(
++                    D3D12_FEATURE_ARCHITECTURE,
++                    (&raw mut info).cast(),
++                    size_of_val(&info) as u32,
++                )
++                .is_ok()
++            && !info.UMA.as_bool()
++    }
++}
++
++pub(super) fn frame(memory: Option<[u64; 2]>) {
++    let Some(card) = super::card::get() else {
++        return;
++    };
++    let Some(watch) = WATCH.get_or_init(|| {
++        let enabled =
++            !std::env::var("SUSPECT_NATIVE_MEMORY_GOVERNOR").is_ok_and(|v| v.trim() == "0");
++        (enabled && supported(card)).then(|| Mutex::new(Watch::default()))
++    }) else {
++        return;
++    };
++    let mut w = watch.lock().unwrap_or_else(|e| e.into_inner());
++    w.update(Instant::now(), card.memory, memory, || {
++        residency::read(&card.device)
++    });
++    // Only checked by the frame thread when retiring already empty heaps.
++    URGENT.store(w.rule.urgent, Relaxed);
++}
++
++pub(super) fn urgent() -> bool {
++    URGENT.load(Relaxed)
++}
++
++pub(super) fn snapshot() -> Option<Pressure> {
++    WATCH
++        .get()?
++        .as_ref()?
++        .try_lock()
++        .ok()?
++        .snapshot(Instant::now())
++}
++
++pub(super) fn line() -> Option<String> {
++    let w = WATCH.get()?.as_ref()?.try_lock().ok()?;
++    let p = w.snapshot(Instant::now())?;
++    let look = w.look?;
++    Some(format!(
++        "WDDM {} MiB requested, {} resident, {} demoted, {} local across all processes, {} allowed, {} free, cache pressure {}, urgent {}",
++        p.requested >> 20,
++        look.local.resident() >> 20,
++        p.demoted >> 20,
++        look.local.all >> 20,
++        p.ceiling >> 20,
++        look.free >> 20,
++        p.tight,
++        w.rule.urgent
++    ))
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn idle_cache_respects_manual_caps_and_never_double_counts_itself() {
++        let now = Instant::now();
++        let mut w = Watch::default();
++        w.update(now, 16384 * MIB, Some([10567 * MIB, 15235 * MIB]), || {
++            Ok(Some(local(10567, 0, 10600)))
++        });
++        let p = w.snapshot(now).unwrap();
++        let limit = |used, kept, cap, auto| {
++            p.cache_limit(15235 * MIB, used * MIB, kept * MIB, cap * MIB, auto) / MIB
++        };
++        assert_eq!(limit(10567u64, 690u64, 768u64, true), 1536);
++        assert_eq!(limit(10567, 690, 123, false), 123);
++        assert_eq!(limit(12735, 700, 768, true), 640);
++        assert_eq!(limit(12835, 800, 768, true), 640);
++        assert_eq!(limit(15300, 0, 768, true), 0);
++        assert!(w.snapshot(now + FRESH + EVERY).is_none());
++        // At the peak reported in Suspect #161. At this overage the precise
++        // residency breakdown cannot make any idle texture worth keeping.
++        assert_eq!(
++            p.cache_limit(14616 * MIB, 17928 * MIB, 240 * MIB, 768 * MIB, true),
++            0
++        );
++    }
++
++    fn local(requested: u64, demoted: u64, all: u64) -> Local {
++        Local {
++            requested: requested * MIB,
++            demoted: demoted * MIB,
++            all: all * MIB,
++        }
++    }
++
++    #[test]
++    fn competing_processes_and_demotions_count_once() {
++        // LarpSandwich's 16 GB example. DXGI still shows 73 MiB available,
++        // but the demoted 311 MiB have nowhere to come back to.
++        let look = |s: Local| Look::of(15_977 * MIB, [s.requested, 14_662 * MIB], s).unwrap();
++        let full = look(local(14_589, 311, 15_178));
++        let resident = look(local(14_589, 0, 15_489));
++        assert_eq!(full.ceiling, resident.ceiling);
++        assert_eq!((full.ceiling / MIB, full.free), (14_278, 0));
++        let good = look(local(13_700, 0, 14_600));
++        assert_eq!(good.free / MIB, 578);
++        assert_eq!(good.cache_target() / MIB, 13_318);
++    }
++
++    #[test]
++    fn a_cap_or_a_newer_dxgi_allocation_can_only_reduce_headroom() {
++        let s = local(6000, 0, 6500);
++        let look = |used, room| Look::of(8018 * MIB, [used * MIB, room * MIB], s).unwrap();
++        assert_eq!(look(5900u64, 6800u64).free, 800 * MIB);
++        assert_eq!(look(6200, 6800).free, 600 * MIB);
++        assert_eq!(look(6200, 6800).cache_target(), 5840 * MIB);
++        assert_eq!(look(6200, 512).cache_target(), 0);
++        assert!(Look::of(8018 * MIB, [0, 0], s).is_none());
++        assert!(Look::of(512 * MIB, [s.requested, 9000 * MIB], s).is_none());
++        assert_eq!(
++            [5920, 8018, 11943, 16045].map(|m| leaves(m * MIB) / MIB),
++            [640, 960, 1536, 960]
++        );
++    }
++
++    #[test]
++    fn a_12_gb_card_checks_return_bursts_before_trimming_the_cache() {
++        let s = local(9_000, 0, 9_300);
++        let look = |card| Look::of(card, [s.requested, 10_400 * MIB], s).unwrap();
++        let sample = look(11_997 * MIB);
++        assert_eq!(sample.free, 1400 * MIB);
++        assert_eq!(sample.burst_target(), (10_400 - 1536) * MIB);
++        assert_eq!(sample.cache_target(), (10_400 - 1024) * MIB);
++        let mut rule = Rule::default();
++        rule.step(Instant::now(), sample);
++        assert!(!rule.tight);
++
++        for card in [10 << 30, (14 << 30) - 1] {
++            assert_eq!(look(card).cache_reserve(), 1024 * MIB);
++        }
++        for card in [(10 << 30) - 1, 14 << 30] {
++            assert_eq!(look(card).cache_reserve(), 960 * MIB);
++        }
++        // A scene change taking another 560 MiB still trips physical pressure.
++        let burst = Look::of(11_997 * MIB, [s.requested + 560 * MIB, 10_400 * MIB], s).unwrap();
++        let mut rule = Rule::default();
++        rule.step(Instant::now(), burst);
++        assert!(rule.tight);
++    }
++
++    #[test]
++    fn demotions_count_only_below_the_release_margin() {
++        let now = Instant::now();
++        let mut rule = Rule::default();
++        let mut step = |ms, free, demoted| {
++            let s = local(9000, demoted, 9300 - demoted);
++            let look = Look::of(11_997 * MIB, [s.requested, s.requested + free], s).unwrap();
++            rule.step(now + Duration::from_millis(ms), look);
++            rule.tight
++        };
++        let enter = 1024 * MIB;
++        let exit = 1280 * MIB;
++        assert!(!step(0, enter, 0));
++        assert!(step(50, enter - 1, 0));
++        assert!(step(100, exit, 8));
++        assert!(step(849, exit, 8));
++        assert!(!step(850, exit, 8));
++        assert!(!step(900, exit - 1, 7));
++        assert!(step(950, exit - 1, 8));
++        assert!(step(1000, exit, 8));
++        assert!(step(1700, exit - 1, 0));
++        assert!(step(1750, exit, 8));
++        assert!(step(2499, exit, 8));
++        assert!(!step(2500, exit, 8));
++    }
++
++    #[test]
++    fn pressure_precedes_demotion_and_recovery_requires_sustained_room() {
++        let now = Instant::now();
++        let mut rule = Rule::default();
++        let mut step = |ms, free, demoted| {
++            let s = local(12_000, demoted, 12_900 - demoted);
++            let look = Look::of(16_045 * MIB, [s.requested, (12_000 + free) * MIB], s).unwrap();
++            rule.step(now + Duration::from_millis(ms), look);
++            (rule.tight, rule.urgent)
++        };
++        assert_eq!(step(0, 1500u64, 0), (false, false));
++        assert_eq!(step(50, 959, 0), (true, false));
++        assert_eq!(step(100, 399, 0), (true, true));
++        assert_eq!(step(150, 749, 0), (true, true));
++        assert_eq!(step(200, 750, 0), (true, false));
++        assert_eq!(step(300, 1300, 0), (true, false));
++        assert_eq!(step(900, 1215, 0), (true, false));
++        assert_eq!(step(1000, 1216, 0), (true, false));
++        assert_eq!(step(1749, 1216, 0), (true, false));
++        assert_eq!(step(1750, 1216, 0), (false, false));
++        // The independent 32 MiB safeguard still releases idle heaps early.
++        assert_eq!(step(1800, 2000, 8), (false, false));
++        assert_eq!(step(1850, 2000, 353), (false, true));
++    }
++
++    #[test]
++    fn the_adapter_can_fill_before_the_process_budget_does() {
++        let now = Instant::now();
++        let mut w = Watch::default();
++        let memory = Some([13_000 * MIB, 14_632 * MIB]);
++        let mut step = |ms, all| {
++            w.update(
++                now + Duration::from_millis(ms),
++                16_045 * MIB,
++                memory,
++                || Ok(Some(local(13_000, 0, all))),
++            );
++            (w.rule.tight, w.rule.urgent)
++        };
++        assert_eq!(step(0, 13_500), (false, false));
++        assert_eq!(step(50, 14_400), (true, false));
++        assert_eq!(step(100, 15_000), (true, true));
++        assert_eq!(step(150, 13_500), (true, false));
++        assert_eq!(
++            step(5000, 13_500),
++            (true, false),
++            "a pause cannot release pressure"
++        );
++        assert_eq!(step(5400, 13_500), (true, false));
++        assert_eq!(step(5800, 13_500), (false, false));
++    }
++
++    #[test]
++    fn the_cache_rechecks_the_player_limit_and_forgets_bad_samples() {
++        let start = Instant::now();
++        let mut w = Watch::default();
++        let card = 16_045 * MIB;
++        let memory = Some([12_000 * MIB, 14_000 * MIB]);
++        let read = || Ok(Some(local(12_000, 0, 13_000)));
++        w.update(start, card, memory, read);
++        assert!(!w.rule.tight);
++        w.update(
++            start + Duration::from_millis(49),
++            card,
++            Some([12_000 * MIB, 12_300 * MIB]),
++            || panic!("early poll"),
++        );
++        assert!(w.rule.urgent);
++        w.update(start + EVERY, card, memory, || Err(-1));
++        assert!(w.look.is_none() && !w.rule.tight && !w.rule.urgent);
++        w.update(start + EVERY * 2, card, memory, || panic!("backoff"));
++        let retry = start + EVERY + RETRY;
++        w.update(retry, card, memory, read);
++        assert!(w.look.is_some());
++        w.update(retry + EVERY, card, None, || panic!("missing DXGI"));
++        assert!(w.look.is_none());
++        w.update(retry + EVERY * 2, card, memory, || Ok(None));
++        assert!(w.look.is_none());
++    }
++}
+diff --git a/native/crates/suspect-pc/src/render/mod.rs b/native/crates/suspect-pc/src/render/mod.rs
+index e151486382cb24d20bba3a6d73a6cc60ad2a2a4b..7bbcd14fec7ec14c324bc8db0a67c58ee80237ec 100644
+--- a/native/crates/suspect-pc/src/render/mod.rs
++++ b/native/crates/suspect-pc/src/render/mod.rs
+@@ -33,6 +33,8 @@ mod calm;
+ mod counted;
+ pub(crate) mod canvas;
+ mod card;
++mod governor;
++mod residency;
+ pub(crate) mod clock;
+ pub(crate) mod compiled;
+ mod crash;
+diff --git a/native/crates/suspect-pc/src/render/residency.rs b/native/crates/suspect-pc/src/render/residency.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..cecf5a8eb486ffea7de4cc02e1280b8f424644e3
+--- /dev/null
++++ b/native/crates/suspect-pc/src/render/residency.rs
+@@ -0,0 +1,181 @@
++//! Ported from recompdev/tequila 156812b6f3e6 (v1.1.0), native/crates/tequila-pc/src/render/residency.rs.
++//! Local memory on physical adapter zero of the renderer's device, the same node as its DXGI budget.
++//! Adapted from LarpSandwich Native's residency.rs (MochaMishu, GPL-3.0-or-later).
++
++use windows::Win32::Graphics::Direct3D12::ID3D12Device;
++use windows_sys::Wdk::Graphics::Direct3D::*;
++use windows_sys::Win32::Foundation::LUID;
++use windows_sys::Win32::System::Threading::GetCurrentProcess;
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub(super) struct Local {
++    pub requested: u64,
++    pub demoted: u64,
++    /// Local allocations across all processes, including our resident bytes.
++    pub all: u64,
++}
++
++impl Local {
++    fn from_counters(requested: u64, by_priority: [u64; 5], all: u64) -> Option<Self> {
++        let demoted = by_priority.into_iter().try_fold(0u64, u64::checked_add)?;
++        // The two queries are not atomic. Ignore a torn pair, including a process that
++        // released a large heap between the two calls, instead of inventing free space.
++        (requested != 0 && all != 0 && requested.checked_sub(demoted)? <= all).then_some(Self {
++            requested,
++            demoted,
++            all,
++        })
++    }
++
++    pub(super) fn resident(self) -> u64 {
++        self.requested - self.demoted
++    }
++}
++
++/// These two WDDM 3.1 queries have the same input (physical adapter 0, LOCAL).
++/// Only the first takes a process handle. NON_LOCAL includes intentional uploads
++/// and tells us nothing about how much of LOCAL Windows has demoted.
++pub(super) fn read(device: &ID3D12Device) -> Result<Option<Local>, i32> {
++    // SAFETY: a plain query on the renderer's live device.
++    let id = unsafe { device.GetAdapterLuid() };
++    let query = |kind, process, input| {
++        let mut q = D3DKMT_QUERYSTATISTICS {
++            Type: kind,
++            AdapterLuid: LUID {
++                LowPart: id.LowPart,
++                HighPart: id.HighPart,
++            },
++            hProcess: process,
++            Anonymous: input,
++            ..Default::default()
++        };
++        // SAFETY: the initialized query is writable throughout the call. Although
++        // the WDK signature takes a const pointer, the kernel fills QueryResult.
++        let status = unsafe { D3DKMTQueryStatistics(&raw mut q) };
++        if status < 0 {
++            Err(status)
++        } else {
++            Ok(q.QueryResult)
++        }
++    };
++    const LOCAL: u16 = D3DKMT_MEMORY_SEGMENT_GROUP_LOCAL as u16;
++    // SAFETY: the pseudo-handle is valid for this process and must not be closed.
++    let process = unsafe { GetCurrentProcess() };
++    let ours = query(
++        D3DKMT_QUERYSTATISTICS_PROCESS_SEGMENT_GROUP2,
++        process,
++        D3DKMT_QUERYSTATISTICS_0 {
++            QueryProcessSegmentGroup2: D3DKMT_QUERYSTATISTICS_QUERY_PROCESS_SEGMENT_GROUP2 {
++                PhysicalAdapterIndex: 0,
++                SegmentGroup: LOCAL,
++            },
++        },
++    )?;
++    let total = query(
++        D3DKMT_QUERYSTATISTICS_SEGMENT_GROUP_USAGE,
++        std::ptr::null_mut(),
++        D3DKMT_QUERYSTATISTICS_0 {
++            QuerySegmentGroupUsage: D3DKMT_QUERYSTATISTICS_QUERY_SEGMENT_GROUP_USAGE {
++                PhysicalAdapterIndex: 0,
++                SegmentGroup: LOCAL,
++            },
++        },
++    )?;
++    // SAFETY: the successful query types above select exactly these result arms.
++    let (ours, all) = unsafe {
++        (
++            ours.ProcessSegmentGroupInformation,
++            total.SegmentGroupUsageInformation.AllocatedBytes,
++        )
++    };
++    Ok(Local::from_counters(ours.Requested, ours.Demoted, all))
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::render::testgpu::{Gpu, committed};
++    use windows::Win32::Graphics::Direct3D12::{D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_NONE};
++
++    #[test]
++    fn demotions_across_priorities_are_part_of_the_local_request() {
++        let sample = Local::from_counters(1000, [1, 2, 4, 8, 16], 990).unwrap();
++        assert_eq!((sample.resident(), sample.demoted), (969, 31));
++        assert_eq!(
++            Local::from_counters(1000, [0; 5], 2000).unwrap().resident(),
++            1000
++        );
++    }
++
++    #[test]
++    fn empty_inconsistent_and_overflowing_reads_are_unavailable() {
++        assert_eq!(Local::from_counters(0, [0; 5], 100), None);
++        assert_eq!(Local::from_counters(100, [20; 5], 0), None);
++        assert_eq!(Local::from_counters(100, [21; 5], 150), None);
++        assert_eq!(Local::from_counters(100, [0; 5], 99), None);
++        assert_eq!(Local::from_counters(100, [u64::MAX; 5], 150), None);
++    }
++
++    #[test]
++    fn local_queries_see_a_default_heap_on_supported_windows() {
++        if crate::panels::on_wine() {
++            return;
++        }
++        let Some(gpu) = Gpu::get() else { return };
++        const BYTES: u64 = 16 << 20;
++        let before = read(&gpu.device);
++        let _buffer = committed(
++            &gpu.device,
++            D3D12_HEAP_TYPE_DEFAULT,
++            BYTES,
++            D3D12_RESOURCE_FLAG_NONE,
++        );
++        match read(&gpu.device) {
++            Ok(Some(local)) => {
++                println!("WDDM before {before:?}, after {local:?}");
++                assert!(local.requested >= BYTES);
++                assert!(local.resident() <= local.all);
++            }
++            other => {
++                assert!(
++                    !matches!(before, Ok(Some(_))),
++                    "lost counters after allocation: {other:?}"
++                );
++                println!("No WDDM 3.1 local counters on this device ({other:?})");
++            }
++        }
++    }
++
++    #[test]
++    #[ignore = "times the pair of kernel calls on a local WDDM 3.1 adapter"]
++    fn bench_local_queries() {
++        if crate::panels::on_wine() {
++            return;
++        }
++        let Some(gpu) = Gpu::get() else { return };
++        let _buffer = committed(
++            &gpu.device,
++            D3D12_HEAP_TYPE_DEFAULT,
++            16 << 20,
++            D3D12_RESOURCE_FLAG_NONE,
++        );
++        if !matches!(read(&gpu.device), Ok(Some(_))) {
++            return;
++        }
++        let mut times = [0u128; 256];
++        for ns in &mut times {
++            let start = std::time::Instant::now();
++            let local = read(&gpu.device);
++            *ns = start.elapsed().as_nanos();
++            assert!(matches!(local, Ok(Some(_))));
++        }
++        times.sort_unstable();
++        println!(
++            "WDDM process + adapter, 256 pairs in ns: mean {}, p50 {}, p95 {}, p99 {}",
++            times.iter().sum::<u128>() / 256,
++            times[127],
++            times[243],
++            times[253]
++        );
++    }
++}
+diff --git a/native/docs/PC_RENDER.md b/native/docs/PC_RENDER.md
+index 22617dcfa9aa100434769651955f62276315bdc4..120f4e9bfc80bedca5c0557f0047718b3ce02636 100644
+--- a/native/docs/PC_RENDER.md
++++ b/native/docs/PC_RENDER.md
+@@ -527,7 +527,8 @@ at the most (`BRING_AGAIN`), and the slot shows the one before.
+ Whole textures nobody shows any more are kept by their name in the files and their first level, for as long as Windows says the card has room (1 GB is left
+ to everybody else, and with more than 12 GB a third of what is beyond them), but no more than 768 MiB of them, or 1536 on a card of more than 16 GB; the
+ oldest go first. When the engine wants one again nothing is read. `SUSPECT_NATIVE_PC_RENDER_KEPT=<MiB>` says another number, `all` none, as it was until 3.1.0.
+-What the limit costs in reads is not measured.
++With local WDDM counters and more than 12 GiB of budget, the automatic cap varies from 320 to 1536 MiB, reserving 2560 MiB for new work.
++Under pressure the cache can shrink to zero. An explicit cap still limits the cache. What the limit costs in reads is not measured.
+ 
+ When such a texture is evicted from the card, its detiled rows may be copied to a snapshot in GPU-visible system memory (`CUSTOM / WRITE_BACK / L0`,
+ one copy queue per texture) and restored by the copy queue without reading the file again, unpacking it, or laying its rows out on the processor.
+@@ -613,6 +614,17 @@ of it back, but the frames afterwards were no shorter (many of those players had
+ player's frames went from 33 to 65 to 75 ms within a second of a move's beginning, and stayed long for 45 seconds. Four of 62 runs lost an NVIDIA card, two of them in the middle of a move,
+ which is about 6 % of the time played. That is no proof that the moves did it, and no fault in them was found.
+ 
++### Local residency on Windows
++
++On a discrete, single-node device the renderer checks the process and adapter local memory counters at most once every 50 ms.
++It subtracts other processes' local allocations from 95% of dedicated memory and caps the result at the current DXGI or player limit.
++Requested bytes already include demoted heaps. The log reports both separately so a shared upload buffer need not be mistaken for a demotion.
++
++Below the cache margin (960 MiB on a 16 GiB card), the idle file cache contracts and empty heaps can be recycled sooner.
++Recovery needs 256 MiB of extra headroom for 750 ms. The live effects keep their existing thresholds. Automatic fetch-back stays off.
++The file worker ignores samples older than 500 ms. Unavailable counters, Wine, UMA and multi-node adapters use the existing DXGI path.
++Set `SUSPECT_NATIVE_MEMORY_GOVERNOR=0` to disable this WDDM policy. The Streamline pause rule is independent.
++
+ ## A limit for the card's memory
+ 
+ By itself the renderer goes by what Windows gives the game of the card's memory, and keeps a part of that free (`SHORT` in `limit.rs`, `RESERVE` in `files.rs`; `SUSPECT_NATIVE_CARD_RESERVE_MB` moves both). `limit.rs` takes
+@@ -1314,8 +1326,9 @@ was lost, so the log can still name them then.
+ | `SUSPECT_NATIVE_PC_RENDER_MET_AHEAD=0` | a pipeline that no list has is compiled when a draw wants it, not when the engine creates it |
+ | `SUSPECT_NATIVE_PC_RENDER_PREPARE=0` | the start does not look whether pipelines are missing, and compiles none before play |
+ | `SUSPECT_NATIVE_PC_RENDER_KEEP=0` | compiled pipelines are neither kept nor used from disk |
++| `SUSPECT_NATIVE_MEMORY_GOVERNOR=0` | skip the WDDM residency queries and use DXGI for cache pressure |
+ | `SUSPECT_NATIVE_FETCH_BACK=1` | the files' textures move into new heaps after Windows moved some out |
+-| `SUSPECT_NATIVE_PC_RENDER_KEPT=<MiB>`, `=all` | textures nobody shows any more that stay on the card, at the most (768, or 1536 with more than 16 GB) |
++| `SUSPECT_NATIVE_PC_RENDER_KEPT=<MiB>`, `=all` | textures nobody shows any more that stay on the card, at the most (automatic cap varies with residency, up to 1536 MiB) |
+ | `SUSPECT_NATIVE_PC_RENDER_WHOLE=1` | the window's buffers, and a scene's shots, are as large as the picture on a smaller screen too |
+ | `SUSPECT_NATIVE_PC_RENDER_PIPELINES=<n>` | so many pipeline states stay at the most, whatever memory the PC has (few of them: a test of taking away and making again) |
+ | `SUSPECT_NATIVE_CARD_RESERVE_MB=<n>` | so much of what Windows gives the game of the card stays free before its memory counts as short (768 to 4096; without it 768), and textures nobody shows leave as much more |
+
+From b23d61510c138db69680796d9a5259058b882a23 Mon Sep 17 00:00:00 2001
+From: Leren Wang <92859043+StephM10@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 13:59:00 -0600
+Subject: [PATCH] Native: use temporary file heaps after displacement
+
+Use the existing Reverse ReBAR allocator and its return margin when
+Windows has already displaced local memory and usage reaches the
+effective ceiling. Preserve explicit heap retention. Use the normal
+shortage threshold for eligible old render targets.
+
+Include an isolated D3D12 round trip for every mip in three formats.
+Refs DKSus17/Suspect#161
+
+Co-authored-by: Codex <codex@openai.com>
+---
+ .../suspect-pc/src/render/files_card.rs       | 164 +++++++++++++++++-
+ native/crates/suspect-pc/src/render/stale.rs  |   2 +-
+ native/docs/PC_RENDER.md                      |   7 +-
+ 3 files changed, 169 insertions(+), 4 deletions(-)
+
+diff --git a/native/crates/suspect-pc/src/render/files_card.rs b/native/crates/suspect-pc/src/render/files_card.rs
+index 561b62ce9e47f5e0261228e1bc17612c180f9da2..48e09b49b7c511014748bb41604c96925b2be6c8 100644
+--- a/native/crates/suspect-pc/src/render/files_card.rs
++++ b/native/crates/suspect-pc/src/render/files_card.rs
+@@ -166,6 +166,18 @@ impl Stretches {
+     }
+ }
+ 
++// A soft cap alone cannot trigger emergency placement. Require displacement
++// too. Stop placing new heaps outside once 256 MiB is free or displacement
++// falls below the reporting threshold. turns() keeps its wider return margin.
++fn displaced(was: bool, used: u64, budget: u64, moved: u64) -> bool {
++    const BAND: u64 = 256 << 20;
++    budget > 0 && if was {
++        moved >= super::strayed::WORTH_A_WORD && used.saturating_add(BAND) > budget
++    } else {
++        moved >= BAND && used >= budget
++    }
++}
++
+ /// Whether a heap of `heap` bytes is to become empty for want of room: one on the card (`Some(false)`), or one beside it, for there is room again
+ /// (`Some(true)`). `left`: see [`Card::left`].
+ fn turns(wanted: bool, left: i64, heap: u64) -> Option<bool> {
+@@ -784,6 +796,7 @@ pub(super) struct Card {
+     was_short: AtomicBool,
+     /// What is left until textures go beside the card ([`limit::left`]), less what was made since that was looked at.
+     left: AtomicI64,
++    spill: AtomicBool,
+     /// [`Self::given`].
+     given: AtomicU64,
+     /// The card was nearly full since the textures moved into new heaps the last time ([`Self::fetch_back`]).
+@@ -871,6 +884,7 @@ impl Card {
+                 back: Mutex::default(),
+                 was_short: AtomicBool::new(false),
+                 left: AtomicI64::new(i64::MAX),
++                spill: AtomicBool::new(false),
+                 given: AtomicU64::new(0),
+                 was_full: AtomicBool::new(false),
+                 moved: Mutex::default(),
+@@ -917,7 +931,7 @@ impl Card {
+         let mut heaps = lock(&self.heaps);
+         let full = loop {
+             // (What is free on the card costs nothing more. What is beside it is for when no more is to be had there.)
+-            let full = since.is_none() && limit::beside() && self.left.load(Relaxed) < size as i64;
++            let full = since.is_none() && (limit::beside() || self.spill.load(Relaxed)) && self.left.load(Relaxed) < size as i64;
+             for beside in [false, true].into_iter().take(1 + usize::from(full)) {
+                 for (n, h) in heaps[kind].iter_mut().enumerate() {
+                     if let Some(h) = h
+@@ -1097,7 +1111,7 @@ impl Card {
+                 continue;
+             }
+             let mut turned = false;
+-            while let Some(from) = turns(limit::beside(), self.left.load(Relaxed), usual)
++            while let Some(from) = turns(limit::beside() || self.spill.load(Relaxed), self.left.load(Relaxed), usual)
+                 && (from || limit::ordinary_has(usual))
+                 && let Some(h) = heaps.iter_mut().flatten().filter(|h| h.beside == from && rested(h) && closing + h.bytes <= usual).min_by_key(|h| h.used)
+             {
+@@ -1267,6 +1281,15 @@ impl Card {
+         let came = self.came();
+         let comes: u64 = lock(&self.heaps).iter().flatten().flatten().filter(|h| h.ready > came).map(|h| h.bytes).sum();
+         self.left.store(limit::left([used + comes, room]), Relaxed);
++        let (moved, ceiling) = residency.map_or_else(|| (super::strayed::bytes(), info.Budget), |pressure| {
++            (pressure.demoted, pressure.ceiling.min(info.Budget))
++        });
++        let spill = !self.keep_heaps.load(Relaxed) && !limit::beside()
++            && displaced(self.spill.load(Relaxed), used, ceiling, moved);
++        if self.spill.swap(spill, Relaxed) != spill {
++            tracing::info!("VRAM: emergency file placement {}, {} of {} MiB, {} MiB displaced",
++                if spill { "on" } else { "off" }, used >> 20, ceiling >> 20, moved >> 20);
++        }
+         Some((room, used))
+     }
+ 
+@@ -2213,6 +2236,143 @@ mod tests {
+     use super::super::testgpu::Gpu;
+     use super::*;
+ 
++    // Only the pressure counters are simulated. Real D3D12 heaps, uploads,
++    // asynchronous movement, fences and readback must work on the target GPU.
++    #[test]
++    #[ignore = "isolated D3D12 readback, with the manual system-memory option off"]
++    fn vram_emergency_roundtrip_all_mips() {
++        let gpu = Gpu::get().expect("D3D12 device required");
++        assert!(!limit::beside());
++        let mut checks = 0;
++        let mut bytes = 0usize;
++        for fmt in [98, 71, 28] {
++            let card = Card::with_heaps(&gpu.device, [HEAP[0], 8 << 20]).expect("test heaps");
++            card.keep_heaps.store(false, Relaxed);
++            let mut worker = Worker::default();
++            let k = described(3, 1024, 1024, 1, 11, fmt);
++            let l = tiles::layout(&k).expect("valid texture layout");
++            let mut images = Vec::new();
++            let load = |n: u32, worker: &mut Worker| {
++                let (tiled, expected) = painted(&l, n + 3);
++                let read = Read {
++                    bytes: &tiled,
++                    offset: 0,
++                    image: &l,
++                    shift: 0,
++                };
++                let tex = Tex::new(&card, &k, &l, 0);
++                let upload = card
++                    .lay(&tex, &read, &read.pieces((0, l.desc.mips)).0)
++                    .expect("upload")
++                    .0;
++                card.send(Job {
++                    handle: n as u64,
++                    into: tex.clone(),
++                    uploads: vec![upload],
++                    kept: None,
++                    since: Instant::now(),
++                });
++                settle(&card, worker);
++                (tex, expected)
++            };
++            for n in 0..4 {
++                images.push(load(n, &mut worker));
++            }
++            assert!(card.memory().0 > 0 && card.memory_beside().0 == 0);
++            let pressure = |used: u64, budget: u64, moved: u64| {
++                card.left
++                    .store(limit::left([used << 20, budget << 20]), Relaxed);
++                card.spill.store(
++                    displaced(
++                        card.spill.load(Relaxed),
++                        used << 20,
++                        budget << 20,
++                        moved << 20,
++                    ),
++                    Relaxed,
++                );
++            };
++            let settle_on = |system: bool, worker: &mut Worker| {
++                let begin = Instant::now();
++                while (if system {
++                    card.memory()
++                } else {
++                    card.memory_beside()
++                })
++                .0 > 0
++                {
++                    assert!(
++                        begin.elapsed() < Duration::from_secs(8),
++                        "move timed out: {}",
++                        card.line()
++                    );
++                    worker.turn(&card, &mut |_| ());
++                    std::thread::sleep(Duration::from_millis(5));
++                }
++                assert!(
++                    (if system {
++                        card.memory_beside()
++                    } else {
++                        card.memory()
++                    })
++                    .0 > 0
++                );
++            };
++            pressure(17928, 14616, 1985);
++            assert!(card.spill.load(Relaxed));
++            for n in 4..8 {
++                images.push(load(n, &mut worker));
++            }
++            for system in [true, false] {
++                if !system {
++                    pressure(10567, 15235, 0);
++                    assert!(!card.spill.load(Relaxed));
++                }
++                settle_on(system, &mut worker);
++                for (n, (tex, expected)) in images.iter().enumerate() {
++                    for mip in 0..l.desc.mips {
++                        let data = card.read(tex, &l, mip).expect("texture readback");
++                        assert!(
++                            data == expected[&(mip, 0)],
++                            "bytes changed: format={fmt}, tex={n}, level={mip}, system={system}"
++                        );
++                        bytes += data.len();
++                        checks += 1;
++                    }
++                }
++                println!(
++                    "fmt={fmt}, system={system}, mips={}, moved={}, checks={checks}, bytes={bytes}",
++                    l.desc.mips,
++                    card.counts.moved.load(Relaxed)
++                );
++            }
++            assert_eq!(card.counts.failed.load(Relaxed), 0);
++        }
++        let warnings = gpu.complaints();
++        assert!(warnings.is_empty(), "{warnings:?}");
++        assert_eq!(checks, 528);
++    }
++
++    #[test]
++    fn vram_real_displacement_gate() {
++        let f = |was, used: u64, budget: u64, moved: u64| {
++            displaced(was, used << 20, budget << 20, moved << 20)
++        };
++        assert!(!f(false, 14371, 14154, 0));
++        assert!(!f(false, 12400, 14546, 900));
++        assert!(!f(false, 15125, 14239, 255));
++        assert!(f(false, 15125, 14239, 383));
++        assert!(f(true, 14200, 14398, 100));
++        assert!(!f(true, 14000, 14398, 1800));
++        assert!(!f(true, 15000, 14398, 0));
++        assert!(!f(false, 17000, 0, 500));
++        assert_eq!(
++            turns(f(false, 15125, 14239, 383), -(1 << 30), 32 << 20),
++            Some(false)
++        );
++        assert_eq!(turns(false, COMFORT + (32 << 20), 32 << 20), Some(true));
++    }
++
+     #[test]
+     fn stretches_are_dealt_out_the_shortest_first_and_join_again() {
+         let mut s = Stretches::of(100);
+diff --git a/native/crates/suspect-pc/src/render/stale.rs b/native/crates/suspect-pc/src/render/stale.rs
+index fafa658331c06627d93ab2c22b4a58b17e4ed3a2..b385b6abbe0701bd3882c281dce58698865acc9d 100644
+--- a/native/crates/suspect-pc/src/render/stale.rs
++++ b/native/crates/suspect-pc/src/render/stale.rs
+@@ -31,7 +31,7 @@ const WIDE: u64 = 640;
+ /// Whether the card is full is looked at after so many frames, and it is when less than so much is left of what Windows gives us: what is made then
+ /// lies outside, and Windows leaves it there.
+ const LOOK: u32 = 30;
+-const LEFT: u64 = 256 << 20;
++const LEFT: u64 = super::limit::SHORT;
+ /// So many bytes go beside the card at a time, and so many textures.
+ const AT_A_TIME: u64 = 32 << 20;
+ const FEW: usize = 16;
+diff --git a/native/docs/PC_RENDER.md b/native/docs/PC_RENDER.md
+index 120f4e9bfc80bedca5c0557f0047718b3ce02636..37f94910e47bddebfbe327d805574bbca3a4f0fe 100644
+--- a/native/docs/PC_RENDER.md
++++ b/native/docs/PC_RENDER.md
+@@ -437,7 +437,7 @@ What is surely over with counts least for Windows (`SetResidencyPriority`), so i
+ size after 1,200 frames, others after 3,600. (Sizes are compared rounded up to 32: the second set is 3840x2176 beside a frame of 3840x2160.) It counts as before as soon as something is done with it. With room on the card nothing changes. On an
+ RTX 3060 Ti it made no difference that could be measured: Windows leaves what lies on the card there, whatever it counts, and what is made last lies outside.
+ 
+-So a full card gets its room another way (`Recorder::move_pictures`). Every 30 frames, when less than 256 MiB is left of what Windows gives us, the largest
++So a full card gets its room another way (`Recorder::move_pictures`). Every 30 frames, when less than 768 MiB is left of what Windows gives us, the largest
+ textures nobody wrote for 3,600 frames are copied into the PC's own memory, 32 MiB at a time, and the card's is given up. The engine's object, its views and
+ their slots show the new one from then on, so whoever still reads it finds the same picture, only more slowly. Once something is written into it, or copied out
+ of it, it lies on the card again at that frame's end, and it stays there twice as long each time. The log's line of the textures says how many lie beside the
+@@ -640,6 +640,11 @@ only samples them, and they are far more than anything else. As soon as there is
+ gives its textures back and they come again into the card. 2 GiB of the PC's memory stay free. The log's line of the files' textures ends with
+ "N MiB of heaps beside the card".
+ 
++With Reverse ReBAR off and heap retention disabled, the renderer can temporarily use the same path for file textures if usage reaches
++the effective budget **and** Windows has displaced at least 256 MiB. The effective budget uses the local ceiling above when available,
++otherwise the DXGI budget and the existing estimate of displacement. The log records `VRAM: emergency file placement` transitions.
++New placements stop once displacement drops below 64 MiB or at least 256 MiB is free. The existing heap return margin still applies.
++
+ It can cost more than it saves. On an RTX 3060 Ti (8 GB, 7.1 of them for the game; 32 GB in the PC; 2560x1440, DLSS Quality, frame generation 2x) a car drove itself
+ through the city for 14 minutes, four times, off, on, on, off: 24.4 and 24.9 frames a second without it, 18.3 and 18.1 with it, and 12 and 14 frames of 100 ms or more
+ against 55 and 66. With it 1.1 to 1.4 GiB of the textures lay in the PC's memory and the card was never over what Windows gives; without it, about a fifth of the time.
