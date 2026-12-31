@@ -159,7 +159,7 @@ fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
         let kind = e.file_type().map_err(|e| e.to_string())?;
         let target = to.join(e.file_name());
         if kind.is_symlink() {
-            return Err("the saves folder holds a link: nothing was changed".into());
+            return Err("saves_link".into());
         } else if kind.is_dir() {
             if !unfinished(&e.file_name()) {
                 copy_tree(&e.path(), &target)?;
@@ -202,7 +202,7 @@ fn store(p: &Places, prefix: &str, at: u64, name: &str) -> Result<String, String
     let id = (0..1000)
         .map(|n| format!("{prefix}{at}-{n}"))
         .find(|id| !p.library.join(id).exists())
-        .ok_or("too many copies at once")?;
+        .ok_or("saves_too_many")?;
     let part = p.library.join(format!("{id}.part"));
     let done = safe::copy_whole(&p.saves, &part.join("saves"))
         .and_then(|()| std::fs::write(part.join("name.txt"), name).map_err(|e| e.to_string()))
@@ -216,9 +216,9 @@ fn store(p: &Places, prefix: &str, at: u64, name: &str) -> Result<String, String
 /// Copies the current saves to the library; the copy's id, or none when there is nothing to copy.
 fn keep(p: &Places, name: &str, automatic: bool) -> Result<Option<String>, String> {
     if !valid_name(name) {
-        return Err("the name of the copy is not valid".into());
+        return Err("saves_name_invalid".into());
     }
-    let failed = |why| format!("the copy failed, nothing was changed: {why}");
+    let failed = |why| format!("saves_copy_failed:{why}");
     // Games behind a link are not "nothing to copy": what comes next could take them away.
     safe::patiently(|| safe::tree(&p.saves)).map_err(failed)?;
     if containers(&p.saves).is_empty() {
@@ -269,7 +269,7 @@ pub fn backup_before_version(p: &Places, tag: &str, now: u64) -> Result<Option<P
         let _ = std::fs::remove_dir_all(&part);
         if let Err(why) = safe::patiently(|| safe::copy_whole(&p.saves, &part.join("saves"))).and_then(|()| safe::rename(&part, &target)) {
             let _ = std::fs::remove_dir_all(&part);
-            return Err(format!("Saves backup failed, the game was not started / La copia de seguridad de tus partidas falló, el juego no se inició: {why}"));
+            return Err(format!("saves_backup_failed:{why}"));
         }
         safe::sweep(&root);
         let at = |d: &Path| name_of(d).split('-').next().and_then(|s| s.parse().ok()).unwrap_or(0);
@@ -348,7 +348,7 @@ pub fn slots(p: &Places) -> Vec<Slot> {
 fn remove_containers(p: &Places, which: impl Fn(&str) -> bool) -> Result<usize, String> {
     let mut gone = 0;
     for c in containers(&p.saves).iter().filter(|c| which(&name_of(c))) {
-        std::fs::remove_dir_all(c).map_err(|e| format!("{e} (a copy of the saves was kept)"))?;
+        std::fs::remove_dir_all(c).map_err(|e| format!("saves_remove_kept:{e}"))?;
         gone += 1;
     }
     Ok(gone)
@@ -375,7 +375,7 @@ pub fn change(p: &Places, what: &str, id: &str, in_use: &dyn Fn() -> bool) -> Re
 /// Takes one saved game away (a copy of all of them is kept first).
 fn delete_slot(p: &Places, id: &str) -> Result<(), String> {
     if slot_name(id).is_none() || !containers(&p.saves).iter().any(|c| name_of(c) == id) {
-        return Err("that saved game is not there".into());
+        return Err("saves_slot_missing".into());
     }
     keep(p, "Before deleting a saved game", true)?;
     remove_containers(p, |c| c == id).map(drop)
@@ -397,7 +397,7 @@ fn replace(p: &Places, id: &str, why: &str) -> Result<(), String> {
     let from = p.library.join(id).join("saves");
     // One with nothing in it is no copy of the launcher's: it was emptied since.
     if !valid_copy(id) || !plain_dir(&from) || containers(&from).is_empty() {
-        return Err("that copy is not there".into());
+        return Err("saves_copy_missing".into());
     }
     // Complete beside the saves before they are swapped.
     let (next, before) = (
@@ -455,7 +455,7 @@ pub fn bring(p: &Places, from: &Places, in_use: &dyn Fn() -> bool) -> Result<(),
 fn delete_copy(p: &Places, id: &str) -> Result<(), String> {
     let dir = p.library.join(id);
     if !valid_copy(id) || !plain_dir(&dir) {
-        return Err("that copy is not there".into());
+        return Err("saves_copy_missing".into());
     }
     safe::take_away(&dir)
 }
@@ -497,7 +497,7 @@ fn import_size(dir: &Path, files: &mut usize, bytes: &mut u64) -> Result<(), Str
         let e = e.map_err(|e| e.to_string())?;
         let kind = e.file_type().map_err(|e| e.to_string())?;
         if kind.is_symlink() {
-            return Err("the saved game holds a link: nothing was imported".into());
+            return Err("saves_import_link".into());
         } else if kind.is_dir() {
             import_size(&e.path(), files, bytes)?;
         } else {
@@ -505,7 +505,7 @@ fn import_size(dir: &Path, files: &mut usize, bytes: &mut u64) -> Result<(), Str
             *bytes += e.metadata().map_err(|e| e.to_string())?.len();
         }
         if *files > IMPORT_MAX_FILES || *bytes > IMPORT_MAX_BYTES {
-            return Err("that is too big to be a saved game of this game: nothing was imported".into());
+            return Err("saves_import_too_big".into());
         }
     }
     Ok(())
@@ -514,18 +514,18 @@ fn import_size(dir: &Path, files: &mut usize, bytes: &mut u64) -> Result<(), Str
 /// Unpacks a `.zip` into `to`: names that would leave `to` and links are refused, as are huge archives.
 pub(crate) fn unzip(file: &Path, to: &Path) -> Result<(), String> {
     let f = std::fs::File::open(file).map_err(|e| e.to_string())?;
-    let mut zip = zip::ZipArchive::new(f).map_err(|e| format!("not a zip file the launcher can read: {e}"))?;
+    let mut zip = zip::ZipArchive::new(f).map_err(|e| format!("saves_zip_unreadable:{e}"))?;
     if zip.len() > IMPORT_MAX_FILES {
-        return Err("that is too big to be a saved game of this game: nothing was imported".into());
+        return Err("saves_import_too_big".into());
     }
     let mut total = 0u64;
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i).map_err(|e| e.to_string())?;
         let Some(rel) = entry.enclosed_name() else {
-            return Err("the zip holds a name that leaves its folder: nothing was imported".into());
+            return Err("saves_zip_path".into());
         };
         if entry.is_symlink() {
-            return Err("the zip holds a link: nothing was imported".into());
+            return Err("saves_zip_link".into());
         }
         let target = to.join(rel);
         if entry.is_dir() {
@@ -534,7 +534,7 @@ pub(crate) fn unzip(file: &Path, to: &Path) -> Result<(), String> {
         }
         total += entry.size();
         if total > IMPORT_MAX_BYTES {
-            return Err("that is too big to be a saved game of this game: nothing was imported".into());
+            return Err("saves_import_too_big".into());
         }
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -544,7 +544,7 @@ pub(crate) fn unzip(file: &Path, to: &Path) -> Result<(), String> {
         let written = std::io::copy(&mut (&mut entry).take(IMPORT_MAX_BYTES + 1), &mut out)
             .map_err(|e| e.to_string())?;
         if written > entry.size() {
-            return Err("the zip is damaged: nothing was imported".into());
+            return Err("saves_zip_damaged".into());
         }
     }
     Ok(())
@@ -567,7 +567,7 @@ fn import_dir(p: &Places, dir: &Path, name: &str) -> Result<String, String> {
     let mut found = Vec::new();
     find_containers(dir, 0, &mut found);
     if !found.iter().any(|c| slot_name(&name_of(c)).is_some()) {
-        return Err("no saved game of this game was found there (folders named SARC0001~... and so on)".into());
+        return Err("saves_import_none".into());
     }
     let (mut files, mut bytes) = (0, 0);
     for c in &found {
@@ -591,7 +591,7 @@ fn import_dir(p: &Places, dir: &Path, name: &str) -> Result<String, String> {
     let id = (0..1000)
         .map(|n| format!("{OWN}{now}-{n}"))
         .find(|id| !p.library.join(id).exists())
-        .ok_or("too many copies at once")?;
+        .ok_or("saves_too_many")?;
     let part = p.library.join(format!("{id}.part"));
     let (user, service) = home(p);
     let place = part.join("saves").join(user).join(service);
@@ -602,7 +602,7 @@ fn import_dir(p: &Places, dir: &Path, name: &str) -> Result<String, String> {
         .and_then(|()| std::fs::rename(&part, p.library.join(&id)).map_err(|e| e.to_string()));
     if let Err(why) = done {
         let _ = std::fs::remove_dir_all(&part);
-        return Err(format!("the import failed, nothing was changed: {why}"));
+        return Err(format!("saves_import_failed:{why}"));
     }
     Ok(id)
 }
@@ -620,15 +620,15 @@ fn import(p: &Places, from: &Path) -> Result<String, String> {
         .take(36)
         .collect();
     let name = format!("Imported: {}", if label.trim().is_empty() { "saves" } else { label.trim() });
-    let meta = std::fs::symlink_metadata(from).map_err(|_| "that file or folder is not there".to_string())?;
+    let meta = std::fs::symlink_metadata(from).map_err(|_| "saves_source_missing".to_string())?;
     if meta.file_type().is_symlink() {
-        return Err("that is a link: choose the folder itself".into());
+        return Err("saves_source_link".into());
     }
     if meta.is_dir() {
         let inside = |q: &Path| q.canonicalize().ok();
         if let (Some(f), Some(l)) = (inside(from), inside(&p.library)) {
             if f.starts_with(&l) || l.starts_with(&f) {
-                return Err("choose a folder outside the launcher's copies".into());
+                return Err("saves_source_inside".into());
             }
         }
         return import_dir(p, from, &name);
@@ -637,7 +637,7 @@ fn import(p: &Places, from: &Path) -> Result<String, String> {
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("zip"));
     if !zip {
-        return Err("choose a folder or a .zip file".into());
+        return Err("saves_source_kind".into());
     }
     let now = seconds(std::time::SystemTime::now());
     let unpacked = p.library.join(format!("import-{now}-{}.tmp", std::process::id()));

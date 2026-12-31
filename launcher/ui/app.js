@@ -46,6 +46,14 @@ function whenShort(s) {
 const words = (o) => (o && (o[lang] || o.en)) || '';
 const value = (v) => (has(`v_${v}`) ? say(`v_${v}`) : v);
 
+const RAW_DETAIL_ERROR = /^(home|cache|backup|saves|selfupdate)_/;
+const NESTED_ERROR = new Set(['mods_half', 'saves_copy_failed', 'saves_backup_failed', 'saves_import_failed']);
+function nestedError(detail) {
+  const text = String(detail ?? '');
+  const at = text.indexOf(':');
+  const code = at > 0 ? text.slice(0, at) : text;
+  return has(`e_${code}`) && code ? errorText(text) : text;
+}
 function errorText(e) {
   const text = String(e?.message ?? e);
   const virage = /^virage:(\w+)(?::([\s\S]*))?$/.exec(text);
@@ -54,10 +62,21 @@ function errorText(e) {
   if (native) return [native.text, native.detail].filter(Boolean).join(' ');
   const at = text.indexOf(':');
   const code = at > 0 ? text.slice(0, at) : text;
-  // What is wrong with the data folder: the folder, or why, is said as it is.
-  if (/^home_/.test(code) && has(`e_${code}`)) return say(`e_${code}`, text.slice(at + 1));
+  const detail = at > 0 ? text.slice(at + 1) : '';
+  if (code === 'selfupdate_restored' && has(`e_${code}`)) {
+    const sep = detail.indexOf(':');
+    return sep > 0 ? say(`e_${code}`, detail.slice(0, sep), nestedError(detail.slice(sep + 1))) : say(`e_${code}`, detail, '');
+  }
+  if (code === 'selfupdate_restore_failed' && has(`e_${code}`)) {
+    const sep = detail.indexOf(':');
+    const [why = '', err = ''] = (sep > 0 ? detail.slice(sep + 1) : '').split('\t');
+    return say(`e_${code}`, sep > 0 ? detail.slice(0, sep) : detail, nestedError(why), err);
+  }
+  if (NESTED_ERROR.has(code) && has(`e_${code}`)) return say(`e_${code}`, nestedError(detail));
+  // What is wrong with the data folder, cache, saves, backups or update: the detail is shown as it is.
+  if (RAW_DETAIL_ERROR.test(code) && has(`e_${code}`)) return say(`e_${code}`, detail);
   // An option is said by its name, not by its key.
-  return has(`e_${code}`) && code ? say(`e_${code}`, at > 0 ? (code === 'mods_half' ? errorText : nameOf)(text.slice(at + 1)) : '') : say('e_', text);
+  return has(`e_${code}`) && code ? say(`e_${code}`, at > 0 ? nameOf(detail) : '') : say('e_', text);
 }
 
 // ---- DOM ----
@@ -1537,7 +1556,7 @@ function copiesPanel(s) {
     days.size ? h('div', { class: 'tw' }, h('table', null, [...days.values()].map((rows) => h('tbody', null, rows)))) : h('p', { class: 'note' }, say('saves_no_copies')));
 }
 
-const copyFailed = (s) => s.failed && h('ul', { class: 'checks' }, h('li', { class: 'warn-c' }, icon('warn'), h('span', null, say('saves_play_failed', s.failed))));
+const copyFailed = (s) => s.failed && h('ul', { class: 'checks' }, h('li', { class: 'warn-c' }, icon('warn'), h('span', null, say('saves_play_failed', nestedError(s.failed)))));
 
 PAGES.saves = async () => {
   // Those of the engine in use. The other one's are only read, to put them here when the player asks.

@@ -53,10 +53,10 @@ pub fn choose_cache(root: &Path, folder: Option<&Path>) -> Result<(), String> {
         };
     };
     if !folder.is_absolute() || !folder.is_dir() {
-        return Err("that folder does not exist".into());
+        return Err("cache_missing".into());
     }
     let own = if folder.file_name().is_some_and(|n| n == CACHE_FOLDER) { folder.to_path_buf() } else { folder.join(CACHE_FOLDER) };
-    std::fs::create_dir_all(&own).map_err(|e| format!("cannot write there: {e}"))?;
+    std::fs::create_dir_all(&own).map_err(|e| format!("cache_write:{e}"))?;
     crate::home::write_atomic(&note, own.display().to_string().as_bytes())
 }
 
@@ -75,6 +75,6 @@ mod tests {
         choose_cache(&root, None).unwrap();
         choose_cache(&root, None).unwrap();
         assert_eq!(engine_cache_in(&root), root.join(CACHE_FOLDER));
-        assert!(choose_cache(&root, Some(&s.0.root.join("missing"))).is_err());
+        assert_eq!(choose_cache(&root, Some(&s.0.root.join("missing"))), Err("cache_missing".into()));
     }
 }
