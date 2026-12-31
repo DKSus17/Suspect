@@ -210164,3 +210164,349 @@ index d302bea7ee79ca270b86485ddfcaea452691de52..bcf77e554dfd0a8c2b04071aaee90d0d
  
  Darner is free software under the **GNU General Public License, version 3 or later** ([LICENSE](LICENSE)). This notice records upstream projects, authorship, and license terms for code and other material used by Darner. Project and product names may also appear in source code and documentation when needed to identify a compatibility target, dependency, protocol, or upstream project. Those names remain the property of their respective owners. Where the code and docs say "the original base", "an earlier fork" or "an earlier project", this file names the project they mean.
  
+From 3742520e26c77ae2281a1c24b8f60eca61789389 Mon Sep 17 00:00:00 2001
+From: dliedke <dliedke@gmail.com>
+Date: Thu, 31 Dec 2026 10:34:09 -0300
+Subject: [PATCH 183/183] Native: open the map with a PlayStation pad's Create
+ button
+
+Create was kept from the game so it could begin combinations, and gave View only with SUSPECT_NATIVE_PS_CREATE_SELECT=1, so pressing it did nothing. Pressed alone it now gives the game a 60 ms View when it is let go, which opens the map as in Classic. Combinations (Create + touchpad, Create + Options, the player's bindings) and presses made in our menu open no map. SUSPECT_NATIVE_PS_CREATE_SELECT=1 still gives View at once; 0 or off never does.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ docs/controls-and-input.md                    |   2 +-
+ docs/environment-variables.md                 |   2 +-
+ native/crates/suspect-input/src/create_tap.rs | 118 ++++++++++++++++++
+ native/crates/suspect-input/src/frame.rs      |  35 ++++++
+ native/crates/suspect-input/src/hotkeys.rs    |   5 +-
+ native/crates/suspect-input/src/lib.rs        |   1 +
+ native/crates/suspect-input/src/pad.rs        |   2 +-
+ .../crates/suspect-input/src/playstation.rs   |   2 +-
+ native/crates/suspect-input/src/sdl.rs        |   9 +-
+ 9 files changed, 166 insertions(+), 10 deletions(-)
+ create mode 100644 native/crates/suspect-input/src/create_tap.rs
+
+diff --git a/docs/controls-and-input.md b/docs/controls-and-input.md
+index 90616800788fac09eb5a142979c5c739d47b10fb..fc685cba2a838b7252447fb03787874d1d07e7de 100644
+--- a/docs/controls-and-input.md
++++ b/docs/controls-and-input.md
+@@ -195,7 +195,7 @@ Enhanced `darner.exe` includes **native HID support** over **both USB and Blueto
+      - **Controller connection** (`SUSPECT_NATIVE_DS_LINK`): the cable first, always Bluetooth, or the cable alone.
+    - `$env:SUSPECT_NATIVE_DS_TRIGGER_RUMBLE = 'wall'` (Classic: use rigid wall instead of 28–80 Hz vibration for scalar trigger rumble fallback)
+    - `$env:SUSPECT_NATIVE_PROMPTS = 'xbox'` (if you prefer Xbox ABXY icons on a PlayStation pad)
+-6. **Create and the touchpad**: on PlayStation pads the **touchpad click is Select** (the console's View). **Create** (DualShock 4: Share) no longer acts as Select; it is a modifier for hotkeys. `$env:SUSPECT_NATIVE_PS_CREATE_SELECT = '1'` brings back Create as Select.
++6. **Create and the touchpad**: on PlayStation pads the **touchpad click is Select** (the console's View). **Create** (DualShock 4: Share) pressed alone is Select too: it opens the map as it is let go. Held with another button it is a modifier for hotkeys, and opens no map. `$env:SUSPECT_NATIVE_PS_CREATE_SELECT = '1'` makes Create Select at once, also in combinations; `'0'` leaves it a modifier only.
+    - **Create + Options** (or touchpad + Options) opens and closes the F1 menu, as does **Create + L1 + R1**. On an Xbox pad the same combinations are **View + Menu** and **View + LB + RB**. View or Menu pressed alone reaches the game about a tenth of a second late, so starting a combination never opens the map or the pause menu behind F1.
+    - **Create + touchpad click** switches first / third person (as F7; the default controller hotkey below).
+    - Xbox pads have no Create button: a Create combination (here, in `SUSPECT_NATIVE_PAD_HOTKEYS` or on the Trainer tab) does nothing on them. Use View as the modifier there.
+diff --git a/docs/environment-variables.md b/docs/environment-variables.md
+index 053da31f5c85d44a97da65166fe7aefd71213c4d..b579c27e1beefafa06e303da4601a6b98e436614 100644
+--- a/docs/environment-variables.md
++++ b/docs/environment-variables.md
+@@ -77,7 +77,7 @@ Set variables in PowerShell before running `suspect-native.exe`, for example `$e
+ | `SUSPECT_NATIVE_DS_LIGHTBAR` | `#RRGGBB`, `off`, `blue`, `red`, `amber`, `magenta`, `white` | dynamic (title-controlled) | Overrides the DualSense LED lightbar with a fixed color (or `off` to disable the LED); leave unset to follow the title's live PS5 light bar (police lights, character colors). Also adjustable live in F1 > Controls > Controller. The native version also has `green` and `purple`, shows the police lights over a color of your own (F1 can turn that off), and has a color for each of the two people played. |
+ | `SUSPECT_NATIVE_DS_TOUCHPAD` | `0`/`off`, `map`, `1`/`on`/`auto`, `split` | `auto` (map pan/pinch + gameplay D-pad swipes) | PlayStation capacitive touchpad features over native HID (DualSense USB `0x01`/BT `0x31` and DualShock 4 USB `0x01`/BT `0x11`). `auto`/`on`: world-map 1-finger pan and 2-finger pinch-zoom (build b99f876b) plus gameplay 4-direction D-pad swipes; `map`: map pan/pinch only; `split`: also maps right-half touchpad clicks to `Menu` while left-half clicks stay `View`; `0`/`off`: disables capacitive gestures (physical click stays `View`). `swipes` (native version): the swipes alone. What a swipe presses, and what holding it presses, is in F1 there. |
+ | `SUSPECT_NATIVE_PAD_HOTKEYS` | `action=button+button[, ...]`, `none` | `first_person=create+touchpad` | Controller hotkeys: a held combination runs a Darner action (`first_person` = F7, `settings` = F10) and its buttons are kept from the game while held. Button names in [controls-and-input.md](controls-and-input.md). |
+-| `SUSPECT_NATIVE_PS_CREATE_SELECT` | `0`, `1` | `0` | `1`: the PlayStation pad's Create (Share) also acts as Select (View), as before. Off, only the touchpad click is Select and Create is a hotkey modifier. |
++| `SUSPECT_NATIVE_PS_CREATE_SELECT` | `0`, `1` | automatic | Unset, the PlayStation pad's Create (Share) pressed alone acts as Select (View) as it is let go, which opens the map; with other buttons it is a hotkey modifier. `1`: Create is Select at once, also in combinations. `0`: only the touchpad click is Select. |
+ | `SUSPECT_NATIVE_DS_HAPTICS` | `0`/`off`, `1`/`on` | auto (starts when a PS pad is connected, including late-connected pads) | Routes the title's `PadHaptics` mixer submix to channels 3–4 (the actuators) of the 4-channel USB DualSense audio endpoint via WASAPI (build b99f876b). Channels 1–2 are zeroed, so the DualSense built-in speaker stays silent. Also toggleable in F1 > Controls > Controller. In the native version over USB and Bluetooth, and the controller's speaker has its own sounds (`SUSPECT_NATIVE_DS_SPEAKER`). |
+ | `SUSPECT_NATIVE_BT_HAPTICS_FORMAT` | `u8` | unset (`s8`) | The sample format of the DualSense haptics sent over Bluetooth (3 kHz in its output reports): signed 8-bit by default, `u8` for unsigned. For testing a pad whose Bluetooth haptics sound wrong. Classic only. |
+ | `SUSPECT_NATIVE_GRIPS_LOWPASS_HZ` | `60` to `1300` | `1300` | Steam Controller haptics: what is above so many Hz is not played by the grips. Lower (120 to 200) for less of it to be heard; the finer effects go with it. The tones of ordinary rumble stay. |
+diff --git a/native/crates/suspect-input/src/create_tap.rs b/native/crates/suspect-input/src/create_tap.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..d25f7f937f6fbe512992cc094590e846c5956f50
+--- /dev/null
++++ b/native/crates/suspect-input/src/create_tap.rs
+@@ -0,0 +1,118 @@
++//! A PlayStation pad's Create pressed alone is the game's View: it opens the map, as in Classic.
++//!
++//! Create also begins combinations (with the touchpad for first person, with Options for the menu, and the player's own bindings), so the game gets
++//! View only when Create is let go and nothing else was pressed with it. `SUSPECT_NATIVE_PS_CREATE_SELECT=1` gives View at once and for as long as Create is
++//! held, combinations or not; `0` never does.
++
++use std::time::{Duration, Instant};
++
++use crate::hotkeys::CREATE;
++use crate::pad::{PadState, VIEW};
++
++/// How long the game sees the View of one press.
++const TAP: Duration = Duration::from_millis(60);
++
++/// Whether a press of Create alone is made a View here.
++pub(crate) fn wanted() -> bool {
++    static WANTED: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| wanted_by(std::env::var("SUSPECT_NATIVE_PS_CREATE_SELECT").ok().as_deref()));
++    *WANTED
++}
++
++/// (With `1` the pads' readers give View themselves.)
++fn wanted_by(set: Option<&str>) -> bool {
++    !set.is_some_and(|set| ["0", "1", "off"].contains(&set.trim().to_ascii_lowercase().as_str()))
++}
++
++#[derive(Clone, Copy, Default)]
++pub(crate) enum CreateTap {
++    #[default]
++    Idle,
++    /// Held, and nothing went down since. `with`: the buttons that are held along with it.
++    Alone { with: u32 },
++    /// Part of a combination, or pressed for something of ours: nothing until it is let go.
++    Spent,
++    /// It was let go: the game sees View until then.
++    Tap { until: Instant },
++}
++
++impl CreateTap {
++    /// The press that is held, and a View still shown, are not the game's.
++    pub(crate) fn spend(&mut self) {
++        *self = Self::Spent;
++    }
++
++    /// One reading: `raw` is what the pad's buttons were before combinations and bindings took theirs, `pad` what is left of them and gets the View.
++    pub(crate) fn step(&mut self, raw: u32, pad: &mut PadState, now: Instant) {
++        let held = raw & CREATE != 0;
++        let others = raw & !CREATE;
++        // (A combination with a trigger shows only in that Create was taken.)
++        let taken = held && pad.buttons & CREATE == 0;
++        *self = match *self {
++            Self::Spent if held => Self::Spent,
++            _ if taken => Self::Spent,
++            Self::Alone { with } if others & !with != 0 => Self::Spent,
++            // (One that is let go and pressed again meanwhile is a new press.)
++            Self::Alone { with } if held => Self::Alone { with: with & others },
++            Self::Alone { .. } => Self::Tap { until: now + TAP },
++            Self::Idle | Self::Tap { .. } if held => Self::Alone { with: others },
++            Self::Tap { until } if now < until => Self::Tap { until },
++            Self::Idle | Self::Spent | Self::Tap { .. } => Self::Idle,
++        };
++        if matches!(self, Self::Tap { .. }) {
++            pad.buttons |= VIEW;
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::hotkeys::TOUCHPAD;
++    use crate::pad::{A, MENU, Y};
++
++    /// Whether the game sees View, at so many milliseconds.
++    fn views<const N: usize>(at: [(u64, u32); N]) -> [bool; N] {
++        let (mut create, begin) = (CreateTap::default(), Instant::now());
++        at.map(|(ms, raw)| {
++            let mut pad = PadState { buttons: raw & !VIEW, ..PadState::REST };
++            create.step(raw, &mut pad, begin + Duration::from_millis(ms));
++            pad.buttons & VIEW != 0
++        })
++    }
++
++    #[test]
++    fn it_is_there_unless_the_readers_do_it_or_the_player_wants_none() {
++        assert!([None, Some(""), Some("auto")].map(wanted_by) == [true; 3]);
++        assert!([Some("0"), Some(" 1 "), Some("OFF")].map(wanted_by) == [false; 3]);
++    }
++
++    #[test]
++    fn create_alone_is_one_view_when_it_is_let_go() {
++        assert_eq!(views([(0, CREATE), (80, CREATE), (90, 0), (140, 0), (160, 0)]), [false, false, true, true, false]);
++        // However long a frame is, one of them shows it.
++        assert_eq!(views([(0, CREATE), (200, 0), (400, 0)]), [false, true, false]);
++        // A button that was held before does not count.
++        assert_eq!(views([(0, A), (10, A | CREATE), (50, A)]), [false, false, true]);
++        assert_eq!(views([(0, A), (10, A | CREATE), (30, CREATE), (50, 0)]), [false, false, false, true]);
++    }
++
++    #[test]
++    fn a_combination_opens_no_map() {
++        for other in [TOUCHPAD | VIEW, MENU, Y] {
++            assert_eq!(views([(0, CREATE), (300, CREATE | other), (340, CREATE), (380, 0), (400, 0)]), [false; 5]);
++            assert_eq!(views([(0, CREATE), (30, other), (60, 0)]), [false; 3]);
++        }
++        // Its next press counts again.
++        assert_eq!(views([(0, CREATE), (30, CREATE | Y), (60, 0), (90, CREATE), (120, 0)]), [false, false, false, false, true]);
++    }
++
++    #[test]
++    fn a_create_that_was_taken_opens_no_map() {
++        let (mut create, now) = (CreateTap::default(), Instant::now());
++        for (raw, left) in [(CREATE, CREATE), (CREATE, 0), (CREATE, CREATE), (0, 0)] {
++            let mut pad = PadState { buttons: left, ..PadState::REST };
++            create.step(raw, &mut pad, now);
++            assert_eq!(pad.buttons, left);
++        }
++    }
++}
+diff --git a/native/crates/suspect-input/src/frame.rs b/native/crates/suspect-input/src/frame.rs
+index ced963ab67e6f4b896ca6a8c04dc831c245ca7ad..3fac337b4e834ab8bb38fedc9cd085c6abf1037c 100644
+--- a/native/crates/suspect-input/src/frame.rs
++++ b/native/crates/suspect-input/src/frame.rs
+@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
+ use crate::joined::{AutoHid, MotorTarget, any_pressed, joined_input, select_host_pads};
+ use crate::keys::{self, Kept, Keys};
+ use crate::chord_gate::Gate;
++use crate::create_tap::CreateTap;
+ use crate::hotkeys::{Hotkeys, OURS};
+ use crate::pad::{A, LastInput, MENU, PADS, PadState, fallback, note_input, note_mouse, with_keys};
+ use crate::pad_bindings::Router;
+@@ -156,6 +157,9 @@ struct Reader {
+     hotkeys: Hotkeys,
+     bound: Router,
+     gate: Gate,
++    create: CreateTap,
++    /// Create pressed alone is the game's View.
++    create_is_view: bool,
+     buttons: Kept,
+     keys: Kept,
+     /// Something of ours had the input in the frame before.
+@@ -195,6 +199,8 @@ impl Reader {
+             hotkeys: Hotkeys::from_env(),
+             bound: Router::default(),
+             gate: Gate::default(),
++            create: CreateTap::default(),
++            create_is_view: crate::create_tap::wanted(),
+             buttons: Kept::default(),
+             keys: Kept::default(),
+             out: false,
+@@ -244,11 +250,18 @@ impl Reader {
+     /// What the pads' buttons do that is not the game's, and what is left of them for it or for a panel of ours (`out`).
+     fn asks(&mut self, out: bool, mut pad: PadState, now: Instant) -> (PadState, Vec<Asked>) {
+         let mut asked = Vec::new();
++        let raw = pad.buttons;
+         self.hotkeys.step(&mut pad, &mut asked);
+         self.bound.turn(&mut pad, out, now, &mut asked);
+         if self.gate.step(&mut pad, now) {
+             asked.push(Asked::Menu);
+         }
++        if self.create_is_view {
++            if out || !asked.is_empty() {
++                self.create.spend();
++            }
++            self.create.step(raw, &mut pad, now);
++        }
+         pad.buttons &= !OURS;
+         if out {
+             asked.retain(|asked| *asked != Asked::FirstPerson);
+@@ -591,6 +604,28 @@ mod tests {
+         assert_eq!(at(900, true, CREATE | TOUCHPAD | VIEW), (0, vec![]), "not behind the menu");
+     }
+ 
++    #[test]
++    fn create_alone_opens_the_map_and_its_combinations_do_not() {
++        use crate::hotkeys::{CREATE, TOUCHPAD};
++        use crate::pad::{MENU, VIEW};
++        let mut reader = Reader { create_is_view: true, ..Reader::new(None) };
++        let begin = Instant::now();
++        let mut at = |ms, out, buttons| {
++            let (pad, asked) = reader.asks(out, PadState { buttons, ..PadState::REST }, begin + Duration::from_millis(ms));
++            (pad.buttons, asked)
++        };
++        assert_eq!([at(0, false, CREATE), at(80, false, 0), at(200, false, 0)], [(0, vec![]), (VIEW, vec![]), (0, vec![])]);
++        at(300, false, CREATE);
++        assert_eq!(at(400, false, CREATE | TOUCHPAD | VIEW), (0, vec![Asked::FirstPerson]));
++        assert_eq!([at(420, false, CREATE), at(440, false, 0)], [(0, vec![]), (0, vec![])]);
++        // Pressed in our menu, and let go after it closed.
++        assert_eq!([at(500, true, CREATE), at(520, false, CREATE), at(540, false, 0)], [(0, vec![]), (0, vec![]), (0, vec![])]);
++        // With Options it opens our menu, and no map.
++        at(1000, false, CREATE);
++        assert_eq!(at(1016, false, CREATE | MENU), (0, vec![Asked::Menu]));
++        assert_eq!([at(1032, true, CREATE), at(1048, true, 0), at(1200, false, 0)], [(0, vec![]), (0, vec![]), (0, vec![])]);
++    }
++
+     #[test]
+     fn a_script_plays_without_the_focus_and_is_no_players_hand() {
+         let mut reader = Reader::new(Some(crate::script::from_text("0s down A")));
+diff --git a/native/crates/suspect-input/src/hotkeys.rs b/native/crates/suspect-input/src/hotkeys.rs
+index cba37f3b7ed2a7c893ca5a1292243d1e6c037f6b..f524061b4c3e377ec4df2235e2d54d6ef7e87e6e 100644
+--- a/native/crates/suspect-input/src/hotkeys.rs
++++ b/native/crates/suspect-input/src/hotkeys.rs
+@@ -12,7 +12,8 @@ use crate::Asked;
+ use crate::pad::{MENU, PadState, VIEW};
+ use crate::pad_bindings::button_index;
+ 
+-/// A PlayStation pad's Create (DualShock 4: Share). Never the game's: on these pads the touchpad's click is View.
++/// A PlayStation pad's Create (DualShock 4: Share). The game never sees the bit itself: pressed alone it becomes View ([`crate::create_tap`]), as the
++/// touchpad's click is.
+ pub const CREATE: u32 = 0x4000_0000;
+ /// The touchpad's click, besides the View or Menu it gives the game.
+ pub const TOUCHPAD: u32 = 0x2000_0000;
+@@ -30,7 +31,7 @@ pub const PADDLE_L2: u32 = 0x0008_0000;
+ /// All that the game never sees of [`PadState::buttons`].
+ pub(crate) const OURS: u32 = CREATE | TOUCHPAD | GUIDE | MISC | PADDLE_R1 | PADDLE_L1 | PADDLE_R2 | PADDLE_L2;
+ 
+-/// Create is the game's View as well (`SUSPECT_NATIVE_PS_CREATE_SELECT=1`).
++/// Create is the game's View at once, also in combinations (`SUSPECT_NATIVE_PS_CREATE_SELECT=1`); else [`crate::create_tap`] decides.
+ pub(crate) fn create_is_select() -> bool {
+     static ON: LazyLock<bool> = LazyLock::new(|| std::env::var("SUSPECT_NATIVE_PS_CREATE_SELECT").is_ok_and(|v| v.trim() == "1"));
+     *ON
+diff --git a/native/crates/suspect-input/src/lib.rs b/native/crates/suspect-input/src/lib.rs
+index 62c23849ce4ffd6c8d441e6665ad583b47391ff9..0593f193c76414a51df7bb75670159a80d644645 100644
+--- a/native/crates/suspect-input/src/lib.rs
++++ b/native/crates/suspect-input/src/lib.rs
+@@ -12,6 +12,7 @@ pub mod actions;
+ pub mod aim;
+ mod chord_gate;
+ mod controls_ini;
++mod create_tap;
+ pub mod dualsense;
+ mod engine;
+ mod engine_haptics;
+diff --git a/native/crates/suspect-input/src/pad.rs b/native/crates/suspect-input/src/pad.rs
+index d1a9281069509032cd8f61b8e88880f5ad72243c..b97bc3a80d9517b0e212a63e3c5afeda14303c7d 100644
+--- a/native/crates/suspect-input/src/pad.rs
++++ b/native/crates/suspect-input/src/pad.rs
+@@ -23,7 +23,7 @@ pub const RIGHT_STICK: u32 = 0x2000;
+ 
+ /// The buttons an Xbox pad does not have, where the pad and the way it is read give them. They are ours, never the game's.
+ ///
+-/// A PlayStation pad's Create (its touchpad's click is the game's View), and that click itself.
++/// A PlayStation pad's Create (pressed alone it becomes the game's View, `crate::create_tap`), and its touchpad's click (View at once).
+ pub const CREATE: u32 = 0x4000_0000;
+ pub const TOUCHPAD: u32 = 0x2000_0000;
+ /// The Xbox or PS button; an Xbox Series pad's Share, a DualSense's mute.
+diff --git a/native/crates/suspect-input/src/playstation.rs b/native/crates/suspect-input/src/playstation.rs
+index df2fbf2083e76954024df4e1dafea6358e4990ed..dc335a30ed9fffbfd5b210aa50d86836b75b3b0e 100644
+--- a/native/crates/suspect-input/src/playstation.rs
++++ b/native/crates/suspect-input/src/playstation.rs
+@@ -952,7 +952,7 @@ const BUTTONS: [(usize, u8, u32); 11] = [
+     (0, 0x80, Y), // triangle
+     (1, 0x01, LEFT_SHOULDER),
+     (1, 0x02, RIGHT_SHOULDER),
+-    (1, 0x10, CREATE), // create: not the game's View (`crate::hotkeys`)
++    (1, 0x10, CREATE), // create: the game's View only when pressed alone (`crate::create_tap`)
+     (1, 0x20, MENU), // options
+     (1, 0x40, LEFT_STICK),
+     (1, 0x80, RIGHT_STICK),
+diff --git a/native/crates/suspect-input/src/sdl.rs b/native/crates/suspect-input/src/sdl.rs
+index 7bfba871a6c6a68e0b0768629a30d044890cc6fc..3c408a673d2308a8368089ec43aed23800d7c0ee 100644
+--- a/native/crates/suspect-input/src/sdl.rs
++++ b/native/crates/suspect-input/src/sdl.rs
+@@ -26,7 +26,7 @@ use crate::pads;
+ use crate::playstation;
+ 
+ /// `SDL_GamepadType`s of the PlayStation pads whose Back is Create/Share
+-/// (PS4, PS5): ours there ([`CREATE`]), the touchpad is Select.
++/// (PS4, PS5): [`CREATE`] there, the touchpad is Select.
+ const SDL_GAMEPAD_TYPE_PS4: c_int = 5;
+ const SDL_GAMEPAD_TYPE_PS5: c_int = 6;
+ /// `SDL_GamepadType`s of Nintendo's Switch Pro Controller and a combined
+@@ -45,8 +45,9 @@ fn nintendo_kind(kind: c_int) -> bool {
+     )
+ }
+ 
+-/// The bits of one reading: on PlayStation pads Back (Create) is ours, View
+-/// only with `SUSPECT_NATIVE_PS_CREATE_SELECT=1`; the touchpad click also sets its bit.
++/// The bits of one reading: on PlayStation pads Back is Create, which
++/// `crate::create_tap` makes a View when pressed alone, or this at once with
++/// `SUSPECT_NATIVE_PS_CREATE_SELECT=1`; the touchpad click also sets its bit.
+ fn pad_bits(buttons: u32, back: bool, touchpad: bool, sony: bool) -> u32 {
+     let mut bits = buttons;
+     if touchpad {
+@@ -65,7 +66,7 @@ fn pad_bits(buttons: u32, back: bool, touchpad: bool, sony: bool) -> u32 {
+     bits
+ }
+ 
+-/// Whether Create gives the game's View as well (`SUSPECT_NATIVE_PS_CREATE_SELECT=1`).
++/// Whether Create gives the game's View at once (`SUSPECT_NATIVE_PS_CREATE_SELECT=1`).
+ fn create_is_select() -> bool {
+     static ON: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var("SUSPECT_NATIVE_PS_CREATE_SELECT").is_ok_and(|v| v.trim() == "1"));
+     *ON
