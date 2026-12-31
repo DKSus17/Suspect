@@ -31,8 +31,8 @@ hicolor=$data/icons/hicolor
 icon=$hicolor/256x256/apps/$name.png
 entry=$data/applications/$name.desktop
 # Hidden: they give the game's window a name and an icon in docks and taskbars. Wine's class for it is the engine's
-# program: suspect-classic.exe, and victory-suspect.exe with an engine up to 2.4.0.
-window_entries=("$data/applications/suspect-classic.desktop" "$data/applications/victory-suspect.desktop")
+# program: suspect-native.exe or suspect-classic.exe, and victory-suspect.exe with an engine up to 2.4.0.
+window_entries=("$data/applications/suspect-native.desktop" "$data/applications/suspect-classic.desktop" "$data/applications/victory-suspect.desktop")
 # The launcher's name up to 2.4.0, which is still cargo's name for the program, and what an install of then left.
 before=victory-suspect-launcher
 earlier=("$HOME/.local/bin/$before" "$hicolor/256x256/apps/$before.png" "$data/applications/$before.desktop")
@@ -69,7 +69,8 @@ packages() {
             echo '  With rustup installed, leave out rust and run: rustup default stable && rustup update' ;;
         *' arch '*)
             echo '  sudo pacman -Syu --needed base-devel git rust webkit2gtk-4.1 cabextract vulkan-tools xorg-xrandr umu-launcher nvidia-utils lib32-nvidia-utils'
-            echo '  umu-launcher and lib32-nvidia-utils are in multilib: enable it in /etc/pacman.conf first.'
+            echo '  With a Radeon card, vulkan-radeon and lib32-vulkan-radeon in place of the nvidia-utils ones; with an Intel card, vulkan-intel and lib32-vulkan-intel.'
+            echo '  umu-launcher and the lib32 packages are in multilib: enable it in /etc/pacman.conf first.'
             echo '  With rustup installed, leave out rust and run: rustup default stable && rustup update' ;;
         *' fedora '*)
             echo '  sudo dnf install gcc git pkgconf-pkg-config rust cargo webkit2gtk4.1-devel cabextract vulkan-tools xrandr'
@@ -181,5 +182,5 @@ if ! version=$("$program" --version | sed -n 's/.*"launcher": *"\([^"]*\)".*/\1/
     exit 1
 fi
 echo "Installed version $version as $program. Start \"Suspect Launcher\" from the applications menu."
-echo "At the first start, choose Versions: Add local ZIP if you were given the engine as a ZIP, or Download engine for the public one, from this project's GitHub releases."
+echo "At the first start, choose Versions: Install for Suspect Native, which also runs on Radeon and Intel cards, or Download engine for Suspect Classic, which needs an NVIDIA card. Both come from this project's GitHub releases."
 echo "If something does not work: \"$program\" --doctor"

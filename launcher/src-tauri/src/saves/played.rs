@@ -48,7 +48,7 @@ fn noted(p: &Places, in_use: &dyn Fn() -> bool, work: impl FnMut() -> Result<Opt
     let done = match safe::hold(p) {
         Ok(_held) if in_use() => return Ok(None),
         Ok(_held) => safe::patiently(work),
-        Err(why) if why == "busy" => Err("another window of the launcher had the saved games".into()),
+        Err(why) if why == "busy" => Err("saves_busy".into()),
         Err(why) => Err(why),
     };
     let note = p.library.join(FAILED);

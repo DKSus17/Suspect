@@ -150,22 +150,22 @@ pub fn state(private: &Path, backups: &Path, measure_it: bool) -> StorageState {
 /// Deletes the cache `id` (the game must be closed: the caller checks). Only one of the known
 /// folders, only a real folder (not a link) and only below `private`; the bytes freed.
 pub fn delete_cache(private: &Path, id: &str) -> Result<u64, String> {
-    let (_, path) = cache_dirs(private).into_iter().find(|(i, _)| *i == id).ok_or("unknown cache")?;
+    let (_, path) = cache_dirs(private).into_iter().find(|(i, _)| *i == id).ok_or("cache_other")?;
     // The engines' caches may sit where the player chose: then only their own three folders.
     let chosen = crate::cachesize::custom_cache(private).is_some_and(|c| {
         c == path || [crate::home::TOML_CACHE_FOLDER, crate::home::NATIVE_CACHE_FOLDER].iter().any(|name| c.with_file_name(name) == path)
     });
     if !chosen && (!path.starts_with(private) || path == private) {
-        return Err("that folder is not one of the game's caches".into());
+        return Err("cache_other".into());
     }
     if !path.exists() {
         return Ok(0);
     }
     if !plain_dir(&path) {
-        return Err("that cache is a link to another folder: delete it by hand".into());
+        return Err("cache_link".into());
     }
     let (bytes, _, _) = measure(&path);
-    std::fs::remove_dir_all(&path).map_err(|e| format!("could not delete everything (a file may be in use): {e}"))?;
+    std::fs::remove_dir_all(&path).map_err(|e| format!("cache_in_use:{e}"))?;
     Ok(bytes)
 }
 
@@ -315,7 +315,7 @@ pub fn backup(private: &Path, folder: &Path, prefix: &str) -> Result<Option<Path
     if !plain_dir(&title.join("saves")) {
         return Ok(None);
     }
-    std::fs::create_dir_all(folder).map_err(|e| format!("cannot make the backup folder: {e}"))?;
+    std::fs::create_dir_all(folder).map_err(|e| format!("backup_failed:{e}"))?;
     let mut target = folder.join(backup_name(prefix, std::time::SystemTime::now()));
     let mut n = 2;
     while target.exists() {
@@ -341,7 +341,7 @@ pub fn backup(private: &Path, folder: &Path, prefix: &str) -> Result<Option<Path
     };
     if let Err(e) = write() {
         let _ = std::fs::remove_file(&part);
-        return Err(format!("the backup could not be written: {e}"));
+        return Err(format!("backup_failed:{e}"));
     }
     std::fs::rename(&part, &target).map_err(|e| e.to_string())?;
     Ok(Some(target))
@@ -363,12 +363,12 @@ pub fn restore(private: &Path, zip: &Path, auto_folder: &Path) -> Result<Option<
     let check = unpacked.and_then(|()| {
         let saves = staging.join("saves");
         if !plain_dir(&saves) {
-            return Err("that file is not a backup of saved games made by the launcher (no saves folder inside)".to_string());
+            return Err("backup_other".to_string());
         }
         let mut found = Vec::new();
         crate::saves::find_containers(&saves, 0, &mut found);
         if found.is_empty() {
-            return Err("that backup holds no saved game of this game".to_string());
+            return Err("saves_none".to_string());
         }
         Ok(())
     });
@@ -395,10 +395,10 @@ pub fn restore(private: &Path, zip: &Path, auto_folder: &Path) -> Result<Option<
                 continue;
             }
             if title.join(name).exists() {
-                std::fs::rename(title.join(name), aside.join(name)).map_err(|e| format!("could not move the current {name} aside: {e}"))?;
+                std::fs::rename(title.join(name), aside.join(name)).map_err(|e| format!("backup_restore:{e}"))?;
                 moved.push(name);
             }
-            std::fs::rename(staging.join(name), title.join(name)).map_err(|e| format!("could not put the backup's {name} in place: {e}"))?;
+            std::fs::rename(staging.join(name), title.join(name)).map_err(|e| format!("backup_restore:{e}"))?;
             placed.push(name);
         }
         Ok(())
@@ -562,7 +562,7 @@ mod tests {
         w.start_file("readme.txt", zip::write::SimpleFileOptions::default()).unwrap();
         w.write_all(b"hello").unwrap();
         w.finish().unwrap();
-        assert!(restore(&private, &bad, &private.join("backups")).is_err());
+        assert_eq!(restore(&private, &bad, &private.join("backups")).unwrap_err(), "backup_other");
         assert_eq!(story(&private), "mine");
         assert!(!private.join("backups").exists(), "nothing written before the check");
         let _ = std::fs::remove_dir_all(&private);

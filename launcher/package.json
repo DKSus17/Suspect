@@ -1,7 +1,7 @@
 {
   "name": "victory-suspect-launcher",
   "private": true,
-  "version": "3.2.0",
+  "version": "3.3.0",
   "description": "VIctory Suspect launcher: install, configure, start and measure the VIctory Suspect engines.",
   "license": "GPL-3.0-or-later",
   "scripts": {

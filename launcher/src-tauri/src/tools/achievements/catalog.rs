@@ -147,6 +147,7 @@ mod tests {
             include_str!("../../../../ui/locales.js"),
             include_str!("../../../../ui/options.js"),
             include_str!("../../../../ui/native-words.js"),
+            include_str!("../../../../ui/keys-words.js"),
             include_str!("../../../../../launcher-linux/ui/index.html"),
             include_str!("../../../../../launcher-linux/ui/app.js"),
             include_str!("../../../../../launcher-linux/ui/i18n.js"),

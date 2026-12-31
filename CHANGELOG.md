@@ -6,7 +6,93 @@
 
 Since 3.0.0 the project is called Suspect. The entries of the versions up to 2.4.0 keep the names they were published with: VIctory Suspect, and its files and folders.
 
-[v3.2.0](#v320) · [v3.1.1](#v311) · [v3.1.0](#v310) · [v3.0.1](#v301) · [v3.0.0](#v300) · [v2.4.0](#v240) · [v2.3.0](#v230) · [v2.2.1](#v221) · [v2.2.0](#v220) · [v2.1.0](#v210) · [v2.0.1](#v201) · [v2.0.0](#v200) · [v1.2.0](#v120) / [v1.1.0](#v110) · [v1.0.1](#v101) · [v1.0.0](#v100) · [Development history](#development-history)
+[v3.3.0](#v330) · [v3.2.2](#v322) · [v3.2.1](#v321) · [v3.2.0](#v320) · [v3.1.1](#v311) · [v3.1.0](#v310) · [v3.0.1](#v301) · [v3.0.0](#v300) · [v2.4.0](#v240) · [v2.3.0](#v230) · [v2.2.1](#v221) · [v2.2.0](#v220) · [v2.1.0](#v210) · [v2.0.1](#v201) · [v2.0.0](#v200) · [v1.2.0](#v120) / [v1.1.0](#v110) · [v1.0.1](#v101) · [v1.0.0](#v100) · [Development history](#development-history)
+
+## v3.3.0
+
+The launcher and Suspect Native. Suspect Classic stays at 3.2.1, the same file ([credits](docs/v3.3.0/release/notes.md#credits)). Most of what follows is [not confirmed in the game yet](docs/v3.3.0/release/notes.md#not-confirmed).
+
+### Suspect Native
+
+- **Crashes** — A shader the driver crashed on is tried alone at the next start, to leave out only that one. A driver that hangs on it no longer holds up the start. Suspect Native steps over the stop that could close the game after three very slow frames in a row.
+- **PCs with 16 GB of RAM** — More shaders stay while there is free memory, where some were thrown away and made again. Textures no longer in use can leave a full card there too.
+- **Picture** — Power lines are thin again: they were too thick since 3.2.0. Changes, not seen in the game yet, for light on water at night, reflections without Ray Reconstruction, black squares behind blinds and on narrow pieces, and small blocks on skin beside clothes with DLSS or FSR.
+- **Textures made while playing** — The steps that make the ground, tattoos and clothes wait for one another.
+- **Calmer reflections with DLSS** — A new option in F1, off by default, for points that flash on glass and floors. It does nothing with Ray Reconstruction.
+- **Shadows of lamps at High and Ultra, NVIDIA on Windows** — No more grey and black steps at the edge of the shadow beside a spotlight. White and black dots can still show.
+- **RTX 40** — DLSS in Quality and Balanced uses model K where no model was chosen. M is still in F1.
+- **Radeon RX 7000, on Windows** — The RAM→VRAM texture cache is off in Auto. A chosen size counts.
+- **Radeon, on Windows** — No rays into structures that are not built yet, and at most eight shaders at once before play.
+- **Radeon, on Linux** — The fix for the very low frame rate turns itself on where `radv_wait_for_vm_map_updates=true` is set, as the Linux launcher does.
+- **Intel** — The graphics of the Core Ultra 300 get the care the Arc B series has. All the shaders are prepared again once, on Windows.
+- **DLSS 5** — It stays on after a lost card if the report shows that the card stopped at something else.
+- **What the game tells** — F1 and F2 name VSync where it holds NVIDIA's frame generation back, F3 says when frame generation rests because of another window, and a notice says when a session is slower because the card was lost.
+- **Controls** — The mouse comes back after an overlay took it. Left Shift and left Ctrl lean a motorbike. A DualSense's fine vibration is no longer told to stop when a trigger or the light changes.
+- **Languages** — The whole F1 menu is in all twelve. In eight of them a good part was in English. No native speaker has gone over the new texts.
+- **Shaders without the game** — `suspect-native.exe run <game> --prepare` makes them and ends.
+
+### Launcher
+
+- **Prepare shaders now** — On Windows, for Suspect Native too, without opening the game. It can be stopped, and can turn the PC off when it ends.
+- **Keys** — On Windows, 69 actions of Suspect Native in **Settings → Controls**, with swaps and Undo.
+- **Shaders known from Suspect Classic** — Suspect Native starts with the list that Classic gathered on the same PC.
+- **Ray-traced sun shadows** — Suspect Native's can be set above Low.
+- **Support the project** — The button opens Buy Me a Coffee. Ko-fi is gone.
+- **Frame generation and VSync** — The notice of how many real frames the screen leaves is there at 2x and on RTX 40 cards too.
+- **Advice** — A GTX 16 is sent to Suspect Native before Suspect Classic is downloaded, and only who has Resizable BAR off is sent to the BIOS. Diagnostics no longer sends a Suspect Native player to Suspect Classic's options.
+- **Two graphics cards** — Suspect Native's options should go by the card it draws with, and its PS5 Pro profile is there on any card that traces rays with it.
+- **Downloads and updates** — A download goes on from where it was after a drop, and Cancel is heard at once. Updating the engine leaves the launcher's own update in sight.
+- **Messages and reports** — Errors of saved games, copies and updates are whole in the player's language. The report says where Suspect Native stopped.
+- **Benchmarks** — VIrage 1.1.2. PortWatch Series X now asks for ray-traced shadows on Low. Earlier results cannot be compared with the new ones, and VIrage has to be downloaded again.
+- **Linux** — It installs and starts Suspect Native through Proton, on Radeon and Intel cards too. Saved games go from one engine to the other, and reports leave out what others write online. Not tried on Linux.
+
+### Known problems and not tried
+
+- With DLSS or FSR, power lines far away can look frayed or have gaps.
+- With ray-traced shadows of lamps at Ultra, a lit wall can show white and black dots, and the edge of the shadow in steps. 3.2.2 does the same.
+- The other known problems of 3.2.1 stay, except the 5 FPS on Linux with a Radeon, which should be gone with our launcher.
+- Not tried by us: Radeon, Intel, RTX 40 and 50, and Linux.
+
+## v3.2.2
+The launcher and Suspect Native. Suspect Classic stays at 3.2.1, the same file.
+
+- **Radeon, on Windows** — Suspect Native 3.2.1 could close as it started, with AMD's driver timeout warning. The change that we think causes it is undone on Radeon cards. Not tried on one.
+
+## v3.2.1
+
+A version of fixes: the launcher, Suspect Native and Suspect Classic ([credits](docs/v3.2.1/release/notes.md#credits)).
+
+### Suspect Native
+
+- **MVFG** — With the camera looking back while driving, a light strip of asphalt flickered under your car. Fixed in our tests; not seen in the game yet.
+- **Frame generation with few FPS** — F1 warns when it works from fewer than 20 real FPS, which is when the generated pictures come out broken.
+- **Finer hair with DLSS** — A new switch in F1 > Picture, on by default. Off, hair looks as it did before 3.2.0.
+- **Intel Arc, on Windows** — The lamps light the whole screen and not only its left part: confirmed by a tester with an Arc B580, who now gets in and plays. Several fixes for the game closing when the world loads, for the B series. With ray tracing off, a fix for reflections in the water that came out in blocks, not seen on an Arc yet. All the shaders are prepared again once.
+- **Radeon, on Windows** — Fixes, not confirmed, for the freeze after a few minutes on RX 7000, the flashes in the lights of cars and, on RX 6000, the coloured stripes in the rain. On RX 7000, power lines far away can look thinner or have gaps. A part of the shaders is made again.
+- **Radeon, on Linux** — On RX 7000 and later, glass and signs should no longer flicker in green and red. Those cards prepare all the shaders once more.
+- **Ray Reconstruction on NVIDIA** — With a mirror in view, the card's memory kept filling up. Fixed; no tester has tried it.
+- **RAM→VRAM texture cache** — Its queue grew without end. Fixed.
+- **With ray tracing off** — At night there should no longer be frames in which the light went away. Not confirmed.
+- **At the start** — A mod that changes the game's controller code no longer keeps the game from starting. If another program has the file of the compiled shaders open, Suspect Native reads it all the same, where it used to make them all again.
+
+### Suspect Classic
+
+- **MVFG** — The same fix under your car. Nothing else changes, and its shaders are not made again.
+
+### Launcher
+
+- **Saved games** — They go both ways between Suspect Classic and Suspect Native, with a warning if newer ones would be replaced.
+- **MFG Unlocker** — On a PC with two graphics cards it goes by the one the game runs on.
+- **Reset all** — In Suspect Native's options, if something fails halfway, the copies that **Undo** uses are not left mixed.
+- **Benchmarks** — VIrage 1.0.1, with PortWatch's profiles for Series X (4K, ray-traced shadows on Ultra) and Series S (1080p, on Low), of about 24 minutes each. Series X results made with 1.0.0 cannot be compared with the new ones. VIrage has to be downloaded again.
+
+### Known problems and not tried
+
+- With MVFG, in both engines, a light strip can still show under other cars while they move, and signs very close to you can come out broken.
+- On Intel Arc, with Suspect Native: few FPS (about 25 at 1080p on a B580, in the only measurement), wrong light with ray tracing on, and areas that are too bright at sunset.
+- On Linux, Suspect Native runs at about 5 FPS on Radeon cards, and on NVIDIA cards it can stop the card and it stutters.
+- The other known problems of 3.2.0 stay.
+- Not tried: Intel Arc of the A series, and what was not tried in 3.2.0, except Linux.
 
 ## v3.2.0
 

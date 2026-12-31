@@ -45,8 +45,8 @@ checked against a pinned SHA-256 when it was made (its `licenses\THIRD-PARTY.txt
 
 VIrage is the benchmark that the Benchmarks page runs. It is no part of the launcher and none of this project: the
 launcher downloads it only when you ask for it, as published by its authors, from
-https://github.com/VIrage-bench/VIrage/releases (version 1.0.0, headless), checks its SHA-256 and keeps it beside its
-own data. VIrage 1.0.0, Copyright (C) 2026 The VIrage & BenchFlight contributors, is GPL, version 3 or later; its
+https://github.com/VIrage-bench/VIrage/releases (version 1.1.2, headless), checks its SHA-256 and keeps it beside its
+own data. VIrage 1.1.2, Copyright (C) 2026 The VIrage & BenchFlight contributors, is GPL, version 3 or later; its
 package carries its licence, its notices and the address of its source (https://github.com/VIrage-bench/VIrage). Its
 results stay on your PC unless you send them yourself.
 
@@ -57,9 +57,9 @@ launcher downloads as one file from Suspect's own releases (`Suspect-Native-<ver
 against its SHA-256, puts in a folder of its own (`native`, as `suspect-native.exe`) and starts. It has
 releases of its own.
 
-**What it is.** Suspect Native 3.2.0 is a **modified version of Darner** (Darner Native v2026.12.28.01, by
+**What it is.** Suspect Native 3.3.0 is a **modified version of Darner** (Darner Native v2026.12.28.01, by
 TrustNo1 and its contributors, https://git.gtahub.st/TrustNo1/Darner, commit
-`738fa445bb6b646a024bc0aa9401339d7f14f081`, GPL-3.0-or-later). Modified by the Suspect project from 2026-12-26 to 2026-12-29. What
+`738fa445bb6b646a024bc0aa9401339d7f14f081`, GPL-3.0-or-later). Modified by the Suspect project from 2026-12-26 to 2026-12-31. What
 was changed: the names that the program, its windows, its logs, its messages and its menu texts show ("SUSPECT NATIVE"
 and "Suspect" where Darner's stood); the look of its windows and menus, its icon and its version resource; the names
 of its program and of its log files; its version number, which is Suspect's own; a start without a window of its own for the work before the game, which this
@@ -208,8 +208,8 @@ The background and the emblem of the window were made with OpenAI's image model 
   v2026.12.25.01 (`native/crates/darner-pc/src/render/card.rs`, `Radeon::of`), GPL-3.0-or-later.
 
 - By pull request to this project (GPL-3.0-or-later): rohKane (112), Suspect Native's shader cache in the folder the player
-  chooses (`src-tauri/src/tools/shader_cache.rs` and what goes with it); sikrohytv125 (117), "Reset all" with its undo for
-  Suspect Native (`src-tauri/src/native_settings.rs`); klizas (https://github.com/klizas), the Linux launcher's scripts
+  chooses (`src-tauri/src/tools/shader_cache.rs` and what goes with it), and (113) the MFG Unlocker by the card Suspect Native
+  draws with; sikrohytv125 (117, 129), "Reset all" with its undo for Suspect Native (`src-tauri/src/native_settings.rs`); klizas (https://github.com/klizas), the Linux launcher's scripts
   (`launcher/linux/`).
 
 ## Ideas and prior work

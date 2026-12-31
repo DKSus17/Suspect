@@ -138,7 +138,7 @@ pub(crate) fn clock_ms() -> u64 {
 }
 
 /// A look each 300 ms can be late on a PC that is short of memory; this long it is only when it slept.
-const ASLEEP: Duration = Duration::from_secs(30);
+pub(crate) const ASLEEP: Duration = Duration::from_secs(30);
 
 /// Waits for the end of that run and says how far it is. The player may stop it at any moment: what was made stays.
 fn wait(child: &mut Child, start: &Start, say: &dyn Fn(Progress), slept: &dyn Fn()) -> Result<Made, String> {

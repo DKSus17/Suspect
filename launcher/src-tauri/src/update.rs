@@ -388,6 +388,29 @@ fn resumes(status: u16, have: u64, content_range: Option<&str>, size: u64) -> Re
     }
 }
 
+/// A refusal that is only for now: asked again, where any other is the answer.
+fn passing(status: u16) -> bool {
+    matches!(status, 408 | 429 | 500..=599)
+}
+
+/// The tries in a row that may bring nothing. One that brought something begins the count again: a line that drops every
+/// few minutes gets there all the same, each time from where it was.
+const TRIES: u32 = 5;
+
+/// What `work` gives, or `None` at the player's Cancel, which does not wait for a server that says nothing
+/// ([`client`] gives it half a minute).
+async fn unless<T>(stop: &AtomicBool, work: impl std::future::Future<Output = T>) -> Option<T> {
+    let mut work = std::pin::pin!(work);
+    loop {
+        if stop.swap(false, Ordering::SeqCst) {
+            return None;
+        }
+        if let Ok(done) = tokio::time::timeout(std::time::Duration::from_millis(100), work.as_mut()).await {
+            return Some(done);
+        }
+    }
+}
+
 /// Downloads `r` into the downloads folder, going on from a part left by an earlier try, and
 /// returns the file once its size and SHA-256 are the signed ones.
 pub async fn download(home: &Home, r: &Release, say: &(dyn Fn(u64, u64) + Sync)) -> Result<PathBuf, String> {
@@ -416,40 +439,47 @@ async fn download_blob(home: &Home, r: &Release, say: &(dyn Fn(u64, u64) + Sync)
         return Err("disk".into());
     }
     let c = client()?;
-    for attempt in 0..5u32 {
-        if CANCEL.swap(false, Ordering::SeqCst) { return Err("cancelled".into()); }
+    let (mut most, mut tries, mut why) = (0, 0, String::from("offline"));
+    while tries < TRIES {
+        if tries > 0 && unless(&CANCEL, tokio::time::sleep(std::time::Duration::from_secs(1 << (tries - 1)))).await.is_none() {
+            return Err("cancelled".into());
+        }
+        tries += 1;
         let mut have = std::fs::metadata(&part).map_or(0, |m| m.len());
         if have > r.size {
             let _ = std::fs::remove_file(&part);
             have = 0;
         }
+        most = have.max(most);
         if have < r.size {
             let mut ask = c.get(&r.url);
             if have > 0 {
                 ask = ask.header("Range", format!("bytes={have}-"));
             }
-            let answer = match ask.send().await {
+            why = "offline".into();
+            let mut answer = match unless(&CANCEL, ask.send()).await.ok_or("cancelled")? {
                 Ok(a) => a,
-                Err(_) => {
-                    tokio::time::sleep(std::time::Duration::from_secs(1 << attempt)).await;
-                    continue;
-                }
+                Err(_) => continue,
             };
+            let status = answer.status().as_u16();
             let range = answer.headers().get("Content-Range").and_then(|v| v.to_str().ok()).map(str::to_string);
-            let resume = match resumes(answer.status().as_u16(), have, range.as_deref(), r.size) {
+            let resume = match resumes(status, have, range.as_deref(), r.size) {
                 Ok(v) => v,
                 Err(e) if e == "range" => {
                     let _ = std::fs::remove_file(&part);
+                    continue;
+                }
+                Err(e) if passing(status) => {
+                    why = e;
                     continue;
                 }
                 Err(e) => return Err(e),
             };
             let mut file = tokio::fs::OpenOptions::new().create(true).write(true).append(resume).truncate(!resume).open(&part).await.map_err(|e| e.to_string())?;
             have = if resume { have } else { 0 };
-            let mut answer = answer;
             loop {
-                match answer.chunk().await {
-                    Ok(Some(bytes)) => {
+                match unless(&CANCEL, answer.chunk()).await {
+                    Some(Ok(Some(bytes))) => {
                         have += bytes.len() as u64;
                         if have > r.size {
                             drop(file);
@@ -459,15 +489,19 @@ async fn download_blob(home: &Home, r: &Release, say: &(dyn Fn(u64, u64) + Sync)
                         file.write_all(&bytes).await.map_err(|e| e.to_string())?;
                         say(have, r.size);
                     }
-                    Ok(None) | Err(_) => break,
-                }
-                if CANCEL.swap(false, Ordering::SeqCst) {
-                    let _ = file.flush().await;
-                    return Err("cancelled".into());
+                    Some(Ok(None) | Err(_)) => break,
+                    None => {
+                        let _ = file.flush().await;
+                        return Err("cancelled".into());
+                    }
                 }
             }
             file.flush().await.map_err(|e| e.to_string())?;
             file.sync_all().await.map_err(|e| e.to_string())?;
+            // (Not from nothing: a server that cuts after every word is given a second.)
+            if have > most {
+                tries = 1;
+            }
         }
         if CANCEL.swap(false, Ordering::SeqCst) { return Err("cancelled".into()); }
         if have == r.size {
@@ -483,7 +517,7 @@ async fn download_blob(home: &Home, r: &Release, say: &(dyn Fn(u64, u64) + Sync)
             return Ok(done);
         }
     }
-    Err("offline".into())
+    Err(why)
 }
 
 /// Unpacks an engine ZIP into `versions\<tag>`: complete and checked beside it first, never over
@@ -923,7 +957,7 @@ mod tests {
         assert!(!redirect_allowed(&[url("https://github.com/other/other/releases/download/v1/other.zip")], &cdn));
         // But VIrage's one package.
         assert!(redirect_allowed(&[url(crate::virage::URL)], &cdn));
-        assert!(!redirect_allowed(&[url(&crate::virage::URL.replace("v1.0.0", "v1.0.1"))], &cdn));
+        assert!(!redirect_allowed(&[url(&crate::virage::URL.replace("v1.1.2", "v1.0.1"))], &cdn));
     }
 
     #[test]
@@ -1072,6 +1106,22 @@ mod tests {
         assert_eq!(resumes(200, 100, None, 1000), Ok(false));
         assert_eq!(resumes(416, 100, None, 1000), Err("range".into()));
         assert_eq!(resumes(404, 0, None, 1000), Err("server:404".into()));
+        assert!([429, 500, 503].into_iter().all(passing) && ![200, 206, 403, 404, 416].into_iter().any(passing));
+    }
+
+    #[test]
+    fn a_cancel_does_not_wait_for_the_server() {
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let stop = AtomicBool::new(false);
+        assert_eq!(runtime.block_on(unless(&stop, async { 7 })), Some(7));
+        let said = std::thread::scope(|s| {
+            s.spawn(|| {
+                std::thread::sleep(std::time::Duration::from_millis(150));
+                stop.store(true, Ordering::SeqCst);
+            });
+            runtime.block_on(unless(&stop, std::future::pending::<()>()))
+        });
+        assert!(said.is_none() && !stop.load(Ordering::SeqCst), "and it is not left for the next download");
     }
 
     /// What a download is once it is whole, without asking the network for anything.

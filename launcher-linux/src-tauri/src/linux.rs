@@ -180,7 +180,9 @@ pub fn ensure_compiler(home: &Home, say: &dyn Fn(Progress)) -> Result<PathBuf, S
     }
     say(Progress { state: "preparing", stage: "compiler", ..Progress::default() });
     let release = crate::update::Release { url: COMPILER_URL.into(), size: COMPILER_CAB_BYTES, sha256: COMPILER_CAB_SHA256.into(), ..Default::default() };
-    let cab = tauri::async_runtime::block_on(crate::update::download(home, &release, &|_, _| ()))?;
+    // The page's Cancel is the engine's here: the downloads' own would stop another one that goes on beside it.
+    let _ = crate::engine::cancelled();
+    let cab = tauri::async_runtime::block_on(crate::update::unless(&crate::engine::CANCEL, crate::update::download(home, &release, &|_, _| ()))).ok_or("cancelled")??;
     let unpacked = unpack_compiler(&cab, &dll);
     let _ = std::fs::remove_file(&cab);
     unpacked.map(|()| dll)
@@ -229,7 +231,7 @@ fn with_real_folders(folders: &[&Path]) -> Vec<PathBuf> {
     out
 }
 
-/// Makes a start ready for Proton: checks what it needs, puts the compiler beside the engine,
+/// Makes a start ready for Proton: checks what it needs, puts the compiler beside the engine (Native does with Wine's),
 /// adds Proton's environment and makes the game's driver cache folder, emptied first when full.
 pub fn ready(home: &Home, cfg: &Config, pc: &Pc, start: &mut Start, say: &dyn Fn(Progress)) -> Result<(), String> {
     if !which("umu-run") {
@@ -241,13 +243,19 @@ pub fn ready(home: &Home, cfg: &Config, pc: &Pc, start: &mut Start, say: &dyn Fn
     if let Some(bad) = used.iter().find(|f| !f.to_str().is_some_and(platform::wine_nameable)) {
         return Err(format!("wine_path:{}", bad.display()));
     }
-    let dll = ensure_compiler(home, say)?;
-    place_compiler(&dll, &start.root)?;
+    if !start.native {
+        let dll = ensure_compiler(home, say)?;
+        place_compiler(&dll, &start.root)?;
+    }
     let folders = with_real_folders(&[used[0], used[1], used[2], used[3], &prefix]);
     let folders: Vec<&Path> = folders.iter().map(PathBuf::as_path).collect();
-    let card = pc.card.as_ref().filter(|_| pc.hybrid).map(|c| c.name.as_str());
-    let wine = WineStart { prefix: &prefix, proton: &proton.path, install: &start.root, card, folders: &folders };
-    start.env.extend(platform::wine_env(&wine, &env));
+    let card = if start.native { pc.native_card.as_ref().filter(|_| pc.others.len() + usize::from(pc.card.is_some()) > 1) } else { pc.card.as_ref().filter(|_| pc.hybrid) };
+    let wine = WineStart { prefix: &prefix, proton: &proton.path, install: &start.root, card: card.map(|c| c.name.as_str()), folders: &folders };
+    let mut vars = platform::wine_env(&wine, &env);
+    if start.native {
+        platform::native_env(&mut vars, pc.native_card.as_ref().map_or(0, |c| c.vendor), &env);
+    }
+    start.env.extend(vars);
     if start.toml {
         start.env.extend(platform::heap_answer(&env));
     }
@@ -287,7 +295,8 @@ fn identify_with(start: &mut Start, proton: &ProtonPick, heap: Option<bool>, fau
     let version = std::fs::read_to_string(proton.path.join("version")).ok();
     start.runtime = platform::proton_build(version.as_deref(), &proton.name);
     start.driver = nvidia.and_then(platform::nvidia_driver).unwrap_or_default();
-    let turned_off = heap.is_none() && turns_heap_off(&proton.path, nvidia.is_some());
+    // (Seen with Classic. Native has a card's heap only where the player asks for it.)
+    let turned_off = heap.is_none() && !start.native && turns_heap_off(&proton.path, nvidia.is_some());
     for (k, v) in [platform::descriptor_heap(heap, turned_off, env), platform::vkd3d_config(fault, env)].into_iter().flatten() {
         start.settings.insert(k.clone(), v.clone());
         start.env.insert(k, v);
@@ -348,6 +357,16 @@ pub fn processes() -> Vec<String> {
     scan().iter().map(|p| platform::program_name(&p.argv[0])).collect()
 }
 
+/// Native's programs that run, by the end of their path (`platform::NATIVE_GAME`, `platform::NATIVE_ANY`).
+pub fn native_pids(end: &str) -> Vec<u32> {
+    scan().iter().filter(|p| platform::runs_from(&p.argv, end)).map(|p| p.pid).collect()
+}
+
+/// Whether a start of Native, by any launcher, is at the work before its game or in the game's first seconds.
+pub fn native_starts() -> bool {
+    scan().iter().any(|p| platform::starts_native(&p.argv))
+}
+
 /// The preparing engines below `root`. Under Wine the engine runs in pressure-vessel's own
 /// session, but still below the `umu-run` that started it.
 fn engines_below(root: u32) -> Vec<u32> {
@@ -398,6 +417,7 @@ fn os_release() -> String {
 
 pub fn facts(home: &Home, cfg: &Config, pc: &Pc) -> LinuxFacts {
     LinuxFacts {
+        native: crate::native::active(home, cfg, pc) == crate::native::NATIVE,
         distro: doctor::distro(&os_release()),
         umu: which("umu-run"),
         proton: find_proton(&env, &cfg.linux_proton),
@@ -414,7 +434,9 @@ const DRIVER_DLSS: [&str; 4] = ["/usr/lib/nvidia/wine", "/usr/lib64/nvidia/wine"
 /// `--doctor` ([`doctor::report`]).
 pub fn doctor_report(home: &Home, cfg: &Config, pc: &Pc) -> serde_json::Value {
     let start = facts(home, cfg, pc);
-    let engine = crate::engine::chosen(home, cfg);
+    // Classic's version, unless it is Native that PLAY starts.
+    let engine = crate::engine::chosen(home, cfg).filter(|_| !start.native);
+    let native = crate::native::installed(home).filter(|_| start.native).map(|n| n.version);
     let os = os_release();
     let kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
     let proton = start.proton.as_ref().map(|p| {
@@ -433,6 +455,8 @@ pub fn doctor_report(home: &Home, cfg: &Config, pc: &Pc) -> serde_json::Value {
         driver_dlss: DRIVER_DLSS.iter().any(|d| Path::new(d).join("nvngx.dll").is_file()),
         nvidia_missing: engine.as_ref().map(|e| crate::nvfiles::state(&home.versions().join(&e.tag)).missing.len()),
         engine: engine.as_ref(),
+        native,
+        verdict: if start.native { crate::gpu::native_verdict(pc.native_card.as_ref()) } else { pc.features.verdict },
         game_ok: cfg.game_ok(),
         start: &start,
     })

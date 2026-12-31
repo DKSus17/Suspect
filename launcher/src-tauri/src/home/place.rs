@@ -491,7 +491,8 @@ fn choose_in(local: &Path, picked: &Path, used: &Path) -> Result<Chosen, String>
 }
 
 /// The player's choice of another folder ([`choose_in`]), and `restart` in it. `alone` says that no other command of
-/// this window is at work. When the new launcher does not start, everything is as it was, and this one goes on.
+/// this window is at work. When the new launcher does not start, everything is as it was, and this one goes on: the
+/// error says why (and, in a line of its own, why something could not be put back).
 pub fn choose(picked: &Path, alone: impl Fn() -> bool, restart: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
     use std::sync::atomic::Ordering::SeqCst;
     let (found, local) = (found()?, local_app_data()?);
@@ -513,7 +514,7 @@ pub fn choose(picked: &Path, alone: impl Fn() -> bool, restart: impl FnOnce(&Pat
         let chosen = choose_in(&local, picked, &found.root)?;
         restart(&chosen.root).map_err(|why| match chosen.undo() {
             Ok(()) => format!("home_restart:{why}"),
-            Err(back) => format!("home_restart:{why}; {back}"),
+            Err(back) => format!("home_restart:{why}\n{back}"),
         })
     })();
     if done.is_err() {

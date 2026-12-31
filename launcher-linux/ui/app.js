@@ -38,10 +38,11 @@ const value = (v) => (has(`v_${v}`) ? say(`v_${v}`) : v);
 
 // The few messages the backend writes out in full, in Turkish.
 const TR_ERRORS = [
-  [/^Saves backup failed, the game was not started \/ [^:]*: ([\s\S]*)$/, 'Kayıtlı oyunların yedeği alınamadı, oyun başlatılmadı: $1'],
   [/^the new launcher (\S+) did not start \(([\s\S]*)\); the previous one was put back$/, 'Yeni başlatıcı ($1) açılmadı ($2). Önceki sürüm geri yüklendi.'],
   [/^the new launcher (\S+) did not start \(([\s\S]*)\) and the previous one could not be put back: ([\s\S]*)$/, 'Yeni başlatıcı ($1) açılmadı ($2). Önceki sürüm geri yüklenemedi: $3'],
 ];
+/** Why something could not be done, as the program tells it: one of its codes, or the system's own words, which stay as they are. */
+const whyFailed = (why) => (why && has(`e_${why.split(':')[0]}`) ? errorText(why) : why);
 function errorText(e) {
   const text = String(e?.message ?? e);
   const full = lang === 'tr' && TR_ERRORS.find(([pattern]) => pattern.test(text));
@@ -49,7 +50,7 @@ function errorText(e) {
   const at = text.indexOf(':');
   const code = at > 0 ? text.slice(0, at) : text;
   const key = S.boot?.os === 'linux' && has(`e_${code}_linux`) ? `e_${code}_linux` : `e_${code}`;
-  return has(key) && code ? say(key, at > 0 ? text.slice(at + 1) : '') : say('e_', text);
+  return has(key) && code ? say(key, at > 0 ? whyFailed(text.slice(at + 1)) : '') : say('e_', text);
 }
 
 // ---- DOM ----
@@ -139,6 +140,14 @@ async function attempt(name, args) {
 // ---- state ----
 
 const cfg = () => S.boot.config;
+/** PLAY starts Suspect Native, not Classic. */
+const playsNative = () => S.boot.native.active === 'native';
+const engineName = () => (playsNative() ? 'SUSPECT NATIVE' : 'SUSPECT CLASSIC');
+/** The version PLAY starts ('': none is installed), and what can be downloaded in its place. */
+const playVersion = () => (playsNative() ? S.boot.native.version : S.boot.chosen);
+const playMissing = () => (playsNative() ? !S.boot.native.installed && S.boot.native.offered : S.boot.engine_online);
+/** The card the engine runs on; without one for Classic, the one there is. */
+const card = () => (playsNative() ? S.boot.pc.native_card : S.boot.pc.card || S.boot.pc.native_card);
 async function reload(again = false) {
   const b = await attempt('boot', { again });
   if (b) S.boot = b;
@@ -394,34 +403,40 @@ async function chooseGame() {
 function playButton() {
   const b = S.boot;
   const e = S.engine;
+  const there = playsNative() ? b.native.installed : b.chosen;
   const blocked = S.checks.some((c) => c.level === 'block');
   if (e.state === 'preparing') {
     const pct = e.percent ?? (e.total ? (100 * e.done) / e.total : 0);
     return [h('button', { class: 'play', disabled: true }, h('i', { class: 'fill', style: `width:${pct}%` }), h('span', null, say('preparing'))),
       h('div', { class: 'progress' },
         h('div', { class: 'spread note num' }, h('span', null, `${say(`stage_${e.stage || ''}`)}${e.total ? `: ${num(e.done)} / ${num(e.total)}` : e.done ? `: ${num(e.done)}` : ''}`), h('span', null, eta(e.eta_s))),
-        h('div', { class: 'spread' }, h('div', { class: 'meter', style: 'flex:1' }, h('i', { style: `width:${pct}%` })), btn(say('cancel'), () => attempt('cancel_prepare'), 'quiet')))];
+        h('div', { class: 'spread' }, h('div', { class: 'meter', style: 'flex:1' }, h('i', { style: `width:${pct}%` })), e.stage === 'native_pipelines' && btn(say('play_now'), () => attempt('play_now'), '', { title: say('play_now_t') }), btn(say('cancel'), () => attempt('cancel_prepare'), 'quiet')))];
   }
   if (working()) return [h('button', { class: 'play', disabled: true }, h('span', null, say('playing')))];
   if (!b.game_ok) return [h('button', { class: 'play', onclick: chooseGame }, h('span', null, say('choose_game')))];
-  if (!b.chosen && S.down) return [h('button', { class: 'play', disabled: true }, h('span', null, say('v_getting'))), downPanel()];
-  if (!b.chosen && b.engine_online) return [h('button', { class: 'play', onclick: getEngine }, h('span', null, say('v_get')))];
-  if (!b.chosen) return [h('button', { class: 'play', onclick: () => go('versions') }, h('span', null, say('go_versions')))];
+  if (!there && S.down) return [h('button', { class: 'play', disabled: true }, h('span', null, say('v_getting'))), downPanel()];
+  if (!there && playMissing()) return [h('button', { class: 'play', onclick: () => (playsNative() ? getNative() : getEngine()) }, h('span', null, say('v_get')))];
+  if (!there) return [h('button', { class: 'play', onclick: () => go('versions') }, h('span', null, say('go_versions')))];
   return [h('button', { class: 'play', disabled: blocked, onclick: () => doPlay(false) }, icon('play'), h('span', null, say('play')))];
 }
 
 function playText() {
   const b = S.boot;
-  if (S.engine.state === 'preparing') return say(b.own_shaders ? 'play_own' : 'play_first');
+  const native = playsNative();
+  if (S.engine.state === 'preparing') return say(native ? (b.native.first_start ? 'c_native_first' : 'stage_') : b.own_shaders ? 'play_own' : 'play_first');
   if (working()) return say('play_running');
   if (!b.game_ok) return say('play_no_game');
-  if (!b.chosen) return b.engine_online ? say('play_get_engine', bytes(b.engine_online.size)) : say('play_no_engine');
+  if (native ? !b.native.installed : !b.chosen) return playMissing() ? say('play_get_engine', bytes(playMissing().size)) : say('play_no_engine');
   if (S.checks.some((c) => c.level === 'block')) return say('play_blocked');
+  if (native) return say('play_ready');
   return b.prepared ? say('play_ready') : say('play_first');
 }
 
 /** On the pages with the launcher's own options for the engines up to 2.0.0-beta, when the one chosen is later: it reads none of them. */
-const ownSettings = (more) => S.boot.own_shaders && h('div', { class: 'callout' }, h('span', null, say('own_settings'), more && ` ${say(more)}`));
+const ownSettings = (more) => playsNative() ? classicOnly() : S.boot.own_shaders && h('div', { class: 'callout' }, h('span', null, say('own_settings'), more && ` ${say(more)}`));
+
+/** On the pages where PLAY's Native leaves out what is Classic's. */
+const classicOnly = () => h('div', { class: 'callout' }, h('span', null, say('eng_classic_only')));
 
 /** A check, and below it the command or the address that puts it right (Linux, `doctor.rs`). */
 function checkLine(c) {
@@ -437,11 +452,13 @@ function fact(list, name, text) {
 
 function pcPanel() {
   const { pc } = S.boot;
-  const c = pc.card;
+  const c = card();
+  // (An integrated card has no memory of its own, and of some others Linux does not say it.)
+  const memory = c?.vram_mb > 0;
   const rows = [];
   if (c) {
     fact(rows, say('pc_arch'), c.arch_name);
-    fact(rows, say('pc_class'), `${S.boot.effective_tier}${S.boot.effective_tier === 24 ? '+' : ''} GB`);
+    fact(rows, say('pc_class'), memory && `${S.boot.effective_tier}${S.boot.effective_tier === 24 ? '+' : ''} GB`);
     fact(rows, say('pc_driver'), c.driver);
   }
   fact(rows, say('pc_screen'), pc.width ? `${pc.width} × ${pc.height}${pc.refresh ? `, ${pc.refresh} Hz` : ''}` : '');
@@ -449,10 +466,10 @@ function pcPanel() {
   fact(rows, '', pc.cores ? say('pc_cores', pc.cores, pc.threads) : '');
   fact(rows, say('pc_ram'), pc.ram_mb ? say('pc_free', gb(pc.ram_mb), gb(pc.free_ram_mb)) : '');
   return panel(c ? c.name.replace('NVIDIA ', '') : say('your_pc'), null,
-    c && h('div', { style: 'margin:10px 0 16px' },
+    memory && h('div', { style: 'margin:10px 0 16px' },
       h('div', { class: 'meter', role: 'img', 'aria-label': say('pc_budget', gb(c.budget_mb), gb(c.vram_mb)) }, h('i', { style: `width:${Math.min(100, (100 * c.budget_mb) / (c.vram_mb || 1))}%` })),
       h('p', { class: 'note num', style: 'margin-top:6px' }, say('pc_budget', gb(c.budget_mb), gb(c.vram_mb)))),
-    h('dl', { class: 'facts' }, rows), pc.hybrid && h('p', { class: 'note', style: 'margin-top:12px' }, say('pc_hybrid')));
+    h('dl', { class: 'facts' }, rows), pc.hybrid && pc.card && c.name === pc.card.name && h('p', { class: 'note', style: 'margin-top:12px' }, say('pc_hybrid')));
 }
 
 const stat = (name, text) => h('div', { class: 'stat' }, h('b', null, text), h('span', null, name));
@@ -470,21 +487,22 @@ function lastPanel(s) {
 PAGES.play = async () => {
   const b = S.boot;
   const sessions = (await attempt('session_list')) || [];
-  const bad = b.last_bad && !working() && b.game_ok && b.chosen;
+  // (What it offers is Classic's: Native has no gentler settings here.)
+  const bad = b.last_bad && !working() && b.game_ok && b.chosen && !playsNative();
   return [
     h('section', { class: 'hero' },
       h('div', { class: 'hero-copy' },
-        h('h1', null, 'Suspect', h('span', null, 'Classic')),
+        h('h1', null, 'Suspect', h('span', null, playsNative() ? 'Native' : 'Classic')),
         h('p', { class: 'sub', id: 'play-text' }, playText()),
         h('div', { id: 'play-slot' }, playButton())),
-      b.chosen && h('button', { type: 'button', class: 'engine-link', onclick: () => go('versions') },
-        say('engine'), ' ', b.chosen, icon('versions'))),
+      playVersion() && h('button', { type: 'button', class: 'engine-link', onclick: () => go('versions') },
+        say('engine'), ' ', playVersion(), icon('versions'))),
     S.quick && h('div', { class: `callout ${S.quick === 'prepare_first' ? '' : 'bad'}`, style: 'margin-top:16px' }, h('span', null, S.quick === 'prepare_first' ? say('quick_prepare') : say('quick_failed', errorText(S.quick)))),
     bad && b.descriptor_heap_advice && h('div', { class: 'callout bad', style: 'margin-top:16px' }, h('span', null, say('ad_descriptor_heap')), h('div', { class: 'row-flex', style: 'flex-shrink:0' }, btn(say('nav_proton'), () => go('proton')))),
-    bad && h('div', { class: 'callout bad', style: 'margin-top:16px' }, h('span', null, say('play_safe_why', say(`end_${b.last_bad.outcome}`).toLowerCase())), h('div', { class: 'row-flex', style: 'flex-shrink:0' }, b.stable && btn(say('stable_go'), backToStable, 'quiet'), btn(say('play_safe'), () => doPlay(true)))),
+    bad && h('div', { class: 'callout bad', style: 'margin-top:16px' }, h('span', null, say('play_safe_why', say(`end_${b.last_bad.outcome}`).toLowerCase())), h('div', { class: 'row-flex', style: 'flex-shrink:0' }, b.stable && !playsNative() && btn(say('stable_go'), backToStable, 'quiet'), btn(say('play_safe'), () => doPlay(true)))),
     h('div', { class: 'cols dashboard' },
       h('section', { class: 'panel' }, h('h2', null, say('before_play')), h('ul', { class: 'checks' }, S.checks.map(checkLine)),
-        b.chosen && b.game_ok && !b.prepared && !working() && h('div', { style: 'margin-top:16px' }, btn(say('prepare_now'), async () => {
+        !playsNative() && b.chosen && b.game_ok && !b.prepared && !working() && h('div', { style: 'margin-top:16px' }, btn(say('prepare_now'), async () => {
           S.engine = { state: 'preparing', stage: '' };
           draw();
           if ((await attempt('prepare')) === undefined) S.engine = { state: 'idle' };
@@ -496,8 +514,11 @@ PAGES.play = async () => {
 PAGES.graphics = async () => {
   const b = S.boot;
   const s = b.suggestion;
-  const cards = ['', ...b.pictures].map((p) => h('button', {
-    type: 'button', class: 'card', 'aria-pressed': String(p === cfg().picture),
+  const native = playsNative();
+  // Native takes the console alone: its size and its other choices are in its own menu, in the game.
+  const picked = !native ? cfg().picture : cfg().picture.startsWith('series-s') ? 'series-s' : cfg().picture && 'series-x';
+  const cards = ['', ...(native ? ['series-s', 'series-x'] : b.pictures)].map((p) => h('button', {
+    type: 'button', class: 'card', 'aria-pressed': String(p === picked),
     onclick: async (e) => {
       for (const c of e.currentTarget.parentNode.children) c.setAttribute('aria-pressed', String(c === e.currentTarget));
       // The rows a profile sets say so: drawn again with it.
@@ -506,6 +527,7 @@ PAGES.graphics = async () => {
   }, h('b', null, say(`p_${p}`)), h('span', null, say(`pd_${p}`))));
   const filePicture = b.in_game.values.picture_mode;
   const list = [say(`p_${s.picture}`), ...s.options.map(([k, v]) => `${say(`o_${k}`)}: ${value(v)}`)].join(', ');
+  if (native) return [h('div', { class: 'head' }, h('h1', null, say('nav_graphics'))), h('div', { class: 'stack' }, classicOnly(), panel(say('profile'), say('profile_sub'), h('div', { class: 'cards' }, cards)))];
   return [head('graphics', resetButton('graphics')), h('div', { class: 'stack' }, ownSettings(),
     b.pc.card && h('section', { class: 'panel spread' }, h('div', null, h('h2', null, say('suggested', s.tier)), h('p', { class: 'sub' }, list), h('p', { class: 'note', style: 'margin-top:4px' }, say('suggested_sub'))),
       btn(say('apply'), async () => {
@@ -713,26 +735,31 @@ PAGES.bench = async () => {
 
 // ---- saved games and storage ----
 
-async function savesDo(what, id, question, danger) {
+// `native`: the engine the page showed, whichever is in use by now.
+async function savesDo(native, what, id, question, danger) {
   if (question && !(await ask(question, { danger, yes: danger ? say('yes_delete') : say('ok') }))) return;
-  if ((await attempt('saves_do', { what, id: id || '' })) !== undefined) toast(say('done'));
+  if ((await attempt('saves_do', { native, what, id: id || '' })) !== undefined) toast(say('done'));
   draw();
 }
 
 PAGES.saves = async () => {
-  const s = (await attempt('saves_list')) || { slots: [], copies: [] };
+  const native = playsNative();
+  const s = (await attempt('saves_list', { native })) || { slots: [], copies: [] };
   const bring = async (options) => {
     const path = await T.dialog.open(options);
-    if (path) await savesDo('import', path);
+    if (path) await savesDo(native, 'import', path);
   };
+  const [here, there] = native ? ['SUSPECT NATIVE', 'SUSPECT CLASSIC'] : ['SUSPECT CLASSIC', 'SUSPECT NATIVE'];
+  const [ours, theirs] = [s.slots[0]?.modified, s.other?.[0]?.modified];
   return [head('saves', btn(say('saves_import_zip'), () => bring({ filters: [{ name: 'ZIP', extensions: ['zip'] }] })), btn(say('saves_import'), () => bring({ directory: true })), btn(say('saves_keep'), async () => {
     const name = await dialog(say('saves_copy_name'), { input: '' });
-    if (name != null) await savesDo('keep', name);
+    if (name != null) await savesDo(native, 'keep', name);
   }, 'primary', { disabled: !s.slots.length })), h('div', { class: 'stack' },
-    panel(say('saves_now'), null, s.slots.length ? h('div', { class: 'tw' }, h('table', null, s.slots.map((x) => h('tr', null, h('td', null, x.name), h('td', { class: 'note' }, when(x.modified)), h('td', { class: 'r note' }, bytes(x.bytes)), h('td', { class: 'r' }, btn(say('yes_delete'), () => savesDo('delete_slot', x.id, say('saves_q_slot', x.name), true), 'quiet danger')))))) : h('p', { class: 'note' }, say('saves_none')),
-      s.slots.length > 0 && h('div', { style: 'margin-top:12px' }, btn(say('saves_start_over'), () => savesDo('start_over', '', say('saves_q_start'))))),
+    panel(say('saves_now'), null, s.slots.length ? h('div', { class: 'tw' }, h('table', null, s.slots.map((x) => h('tr', null, h('td', null, x.name), h('td', { class: 'note' }, when(x.modified)), h('td', { class: 'r note' }, bytes(x.bytes)), h('td', { class: 'r' }, btn(say('yes_delete'), () => savesDo(native, 'delete_slot', x.id, say('saves_q_slot', x.name), true), 'quiet danger')))))) : h('p', { class: 'note' }, say('saves_none')),
+      s.slots.length > 0 && h('div', { style: 'margin-top:12px' }, btn(say('saves_start_over'), () => savesDo(native, 'start_over', '', say('saves_q_start'))))),
+    s.other?.length > 0 && panel(there, say('ns_sub', there, here, when(theirs)), btn(say('ns_bring', there), () => savesDo(native, 'bring', '', ours && say('ns_q', there, here) + (ours > theirs ? ` ${say('ns_newer', here, when(ours), there, when(theirs))}` : '')))),
     panel(say('saves_copies'), null, s.copies.length ? h('div', { class: 'tw' }, h('table', null, s.copies.map((c) => h('tr', null, h('td', null, c.name, ' ', c.automatic && h('span', { class: 'tag' }, say('saves_auto'))), h('td', { class: 'note' }, when(c.created)), h('td', { class: 'r note' }, say('saves_slots', c.slots)),
-      h('td', { class: 'r' }, btn(say('saves_use'), () => savesDo('restore', c.id, say('saves_q_use', c.name))), ' ', btn(say('yes_delete'), () => savesDo('delete_copy', c.id, say('saves_q_copy', c.name), true), 'quiet danger')))))) : h('p', { class: 'note' }, say('saves_no_copies'))))];
+      h('td', { class: 'r' }, btn(say('saves_use'), () => savesDo(native, 'restore', c.id, say('saves_q_use', c.name))), ' ', btn(say('yes_delete'), () => savesDo(native, 'delete_copy', c.id, say('saves_q_copy', c.name), true), 'quiet danger')))))) : h('p', { class: 'note' }, say('saves_no_copies'))))];
 };
 
 PAGES.storage = async () => {
@@ -770,6 +797,8 @@ async function checkUpdates(quiet) {
   try {
     S.update = await call('update_check');
     S.updateError = '';
+    // The Native the list names is offered with the rest of its state.
+    await reload();
   } catch (e) {
     S.updateError = errorText(e);
     if (!quiet) toast(S.updateError, true);
@@ -778,6 +807,32 @@ async function checkUpdates(quiet) {
 }
 
 const downPanel = () => S.down && h('div', { id: 'down', style: 'margin-top:12px' }, h('div', { class: 'spread note num' }, h('span', null, say('downloading', S.down.what)), h('span', null, `${bytes(S.down.done)} / ${bytes(S.down.total)}`)), h('div', { class: 'spread' }, h('div', { class: 'meter', style: 'flex:1' }, h('i', { style: `width:${(100 * S.down.done) / (S.down.total || 1)}%` })), btn(say('cancel'), () => attempt('cancel_download'), 'quiet')));
+
+/** Native's program: downloaded, checked and put in the place of the one there. */
+async function getNative() {
+  const r = S.boot.native.offered;
+  if (S.down || !r) return;
+  S.down = { what: `SUSPECT NATIVE ${r.tag}`, done: 0, total: r.size };
+  draw();
+  if ((await attempt('native_install')) !== undefined) toast(say('done'));
+  S.down = null;
+  await reload();
+  await refreshChecks();
+  draw();
+}
+
+/** The two engines: what each is, whether this PC's card runs it, and which of them PLAY starts. */
+function enginesPanel() {
+  const b = S.boot;
+  const n = b.native;
+  const row = (id, name, version, installed, verdict, hints, get) => h('div', { class: 'opt' },
+    h('div', null, h('div', { class: 'name' }, name, ' ', version, ' ', installed && n.active === id && h('span', { class: 'tag on' }, say('v_in_use'))),
+      hints.map((key) => h('div', { class: 'hint' }, say(key))), h('div', { class: verdict === 'ok' ? 'hint' : 'badt' }, verdict === 'ok' ? say('eng_runs', name) : say(verdict === 'unsupported' ? 'e_gpu_old' : `e_${verdict}`))),
+    h('div', { class: 'row-flex' }, get, installed && verdict === 'ok' && n.active !== id && btn(say('v_use'), async () => { await attempt('engine_use', { engine: id }); await reload(); await refreshChecks(); draw(); })));
+  return panel(say('engine'), null,
+    row('native', 'SUSPECT NATIVE', n.version, n.installed, n.verdict, ['eng_native_about', 'eng_native_linux'], n.offered && n.verdict === 'ok' && btn(`${say(n.installed ? 'v_update' : 'v_install')} ${n.offered.tag}`, getNative, 'primary', { disabled: !!S.down || working() })),
+    row('classic', 'SUSPECT CLASSIC', b.chosen, !!b.chosen, b.pc.features.verdict, ['eng_classic_about'], null), !b.updates_configured && downPanel());
+}
 
 /** The engine this launcher came out with: downloaded, checked, installed and chosen. */
 async function getEngine() {
@@ -794,6 +849,7 @@ async function getEngine() {
 
 PAGES.versions = async () => {
   const b = S.boot;
+  const classicRuns = b.pc.features.verdict === 'ok';
   const add = async (options) => {
     const path = await T.dialog.open(options);
     if (path && (await attempt('engine_add_local', { path }))) { toast(say('done')); await reload(); draw(); }
@@ -811,10 +867,11 @@ PAGES.versions = async () => {
   const fresh = (m?.engines || []).filter((e) => !b.engines.some((i) => i.tag === e.tag));
   return [head('versions', btn(say('v_add_folder'), () => add({ directory: true }), 'quiet'), btn(say('v_add_zip'), () => add({ filters: [{ name: 'ZIP', extensions: ['zip'] }] }))), h('div', { class: 'stack' },
     b.update_failed && h('div', { class: 'callout' }, say('v_failed', b.update_failed)),
-    panel(say('v_installed'), null, b.engines.length ? h('div', { class: 'tw' }, h('table', null, b.engines.map((e) => h('tr', null, h('td', null, h('b', null, e.tag), ' ', e.tag === b.chosen && h('span', { class: 'tag on' }, say('v_in_use'))), h('td', null, h('span', { class: 'tag' }, say(`v_${['signed', 'official'].includes(e.source) ? e.source : 'local'}`)), ' ', e.tag.includes('-') && h('span', { class: 'tag warn' }, say('v_prerelease'))),
-      h('td', { class: 'note' }, when(e.installed)), h('td', { class: 'r' }, e.tag !== b.chosen && btn(say('v_use'), async () => { await attempt('engine_select', { tag: e.tag }); await reload(); await refreshChecks(); draw(); }), ' ',
+    enginesPanel(),
+    (b.engines.length > 0 || classicRuns) && panel(say('v_installed'), null, b.engines.length ? h('div', { class: 'tw' }, h('table', null, b.engines.map((e) => h('tr', null, h('td', null, h('b', null, e.tag), ' ', e.tag === b.chosen && !playsNative() && h('span', { class: 'tag on' }, say('v_in_use'))), h('td', null, h('span', { class: 'tag' }, say(`v_${['signed', 'official'].includes(e.source) ? e.source : 'local'}`)), ' ', e.tag.includes('-') && h('span', { class: 'tag warn' }, say('v_prerelease'))),
+      h('td', { class: 'note' }, when(e.installed)), h('td', { class: 'r' }, (e.tag !== b.chosen || (playsNative() && classicRuns)) && btn(say('v_use'), async () => { if ((await attempt('engine_select', { tag: e.tag })) !== undefined && classicRuns) await attempt('engine_use', { engine: 'classic' }); await reload(); await refreshChecks(); draw(); }), ' ',
         btn(say('v_remove'), async () => { if (await ask(say('v_q_remove', e.tag), { yes: say('yes_delete'), danger: true })) { await attempt('engine_remove', { tag: e.tag }); await reload(); draw(); } }, 'quiet danger')))))) : h('p', { class: 'note' }, say(b.engine_online ? 'v_none_get' : 'v_none')),
-      b.engine_online && h('div', { class: 'opt' }, h('div', null, h('div', { class: 'name' }, `SUSPECT CLASSIC ${b.engine_online.tag}`), h('div', { class: 'hint' }, bytes(b.engine_online.size))), btn(say('v_get'), getEngine, 'primary', { disabled: !!S.down })), !b.updates_configured && downPanel()),
+      b.engine_online && h('div', { class: 'opt' }, h('div', null, h('div', { class: 'name' }, `SUSPECT CLASSIC ${b.engine_online.tag}`), h('div', { class: 'hint' }, bytes(b.engine_online.size))), btn(say('v_get'), getEngine, 'primary', { disabled: !!S.down }))),
     panel(say('v_updates'), null, !b.updates_configured ? h('p', { class: 'note' }, say('v_not_configured')) : [
       optionRow(say('v_channel'), null, h('div', { class: 'seg' }, ['stable', 'experimental'].map((c) => h('button', { type: 'button', 'aria-pressed': String(cfg().channel === c), onclick: async () => { await save((x) => { x.channel = c; }); S.update = null; await checkUpdates(); draw(); } }, say(`v_${c}`))))),
       fresh.map((e) => h('div', { class: 'opt' }, h('div', null, h('div', { class: 'name' }, e.tag), h('div', { class: 'hint' }, words(e.notes) || bytes(e.size))), btn(say('v_install'), () => get('engine_install', { tag: e.tag }, e.tag), 'primary', { disabled: !!S.down }))),
@@ -877,12 +934,14 @@ async function sessionPanel(s) {
   try { curve = await call('session_curve', { id: s.id }); } catch { /* said below */ }
   const pct = m.vram_budget_mb ? Math.round((100 * m.vram_peak_mb) / m.vram_budget_mb) : 0;
   const report = (await attempt('report_text', { id: s.id })) || '';
+  // (Both are switches of SUSPECT CLASSIC's: with SUSPECT NATIVE in use neither is there.)
+  const advice = s.advice.filter((a) => !playsNative() || !['dred', 'async_compute'].includes(a));
   return h('div', { class: 'stack' },
     panel(`${when(s.id)} · ${s.engine}`, `${say(`end_${s.outcome}`)}${m.device_error ? ` · ${m.device_error}` : ''}`,
       m.vram_budget_mb > 0 && h('div', { style: 'margin-bottom:16px' }, h('div', { class: 'spread note num', style: 'margin-bottom:5px' }, h('span', null, say('d_memory', num(m.vram_peak_mb), num(m.vram_budget_mb), pct)), h('span', null, say(`mem_${s.vram_state}`))), h('div', { class: `meter ${s.vram_state}` }, h('i', { style: `width:${Math.min(100, pct)}%` }))),
-      s.advice.length > 0 && h('ul', { class: 'checks', style: 'margin-bottom:16px' }, s.advice.map((a) => h('li', { class: 'warn-c' }, icon('info'), say(`ad_${a}`)))),
+      advice.length > 0 && h('ul', { class: 'checks', style: 'margin-bottom:16px' }, advice.map((a) => h('li', { class: 'warn-c' }, icon('info'), say(`ad_${a}`)))),
       h('dl', { class: 'facts', style: 'max-width:520px' }, rows)),
-    panel(say('d_curve'), curve?.length ? say('d_curve_note') : say('d_no_curve'), curve?.length > 1 && chart(curve)),
+    panel(say('d_curve'), curve?.length ? say('d_curve_note') : say(playsNative() || s.engine.startsWith('native-') ? 'd_no_curve_native' : 'd_no_curve'), curve?.length > 1 && chart(curve)),
     panel(say('d_share'), say('d_share_sub'), h('div', { class: 'row-flex' }, copyButton(report), btn(say('d_zip'), () => makeZip(false)), btn(say('d_zip_dump'), async () => { if (await ask(say('d_q_dump'))) await makeZip(true); }, 'quiet')), h('pre', null, report)));
 }
 
@@ -921,8 +980,9 @@ PAGES.diag = async () => {
     S.picked.size > 0 && h('div', { style: 'margin-top:12px' }, btn(say('d_forget'), async () => { await attempt('session_forget', { ids: [...S.picked] }); S.picked.clear(); draw(); }, 'quiet'))] : h('p', { class: 'note' }, say('d_none'))),
     compared && comparePanel(compared), open && (await sessionPanel(open)),
     !open && panel(say('d_share'), say('d_share_sub'), btn(say('d_zip'), () => makeZip(false), 'primary')),
-    h('section', { class: 'panel' }, toggle('measure', 'd_measure', 'd_measure_sub'), toggle('dred', 'd_dred', 'd_dred_sub'),
-      optionRow(say('stable'), S.boot.stable ? say('stable_sub', when(S.boot.stable)) : say('stable_none'), btn(say('stable_go'), backToStable, '', { disabled: !S.boot.stable || working() }))),
+    // (SUSPECT NATIVE reads none of them.)
+    h('section', { class: 'panel' }, !playsNative() && [toggle('measure', 'd_measure', 'd_measure_sub'), toggle('dred', 'd_dred', 'd_dred_sub'),
+      optionRow(say('stable'), S.boot.stable ? say('stable_sub', when(S.boot.stable)) : say('stable_none'), btn(say('stable_go'), backToStable, '', { disabled: !S.boot.stable || working() }))]),
     panel(say('d_log'), log?.name, h('div', { class: 'row-flex' }, btn(say('d_log_read'), async () => { S.log = await attempt('log_problems') || { lines: [] }; draw(); }), btn(say('f_logs'), () => attempt('open_folder', { which: 'logs' }), 'quiet')), log && (log.lines.length ? h('pre', null, log.lines.join('\n')) : h('p', { class: 'note', style: 'margin-top:10px' }, say('d_log_none')))))];
 };
 
@@ -952,7 +1012,7 @@ PAGES.news = async () => {
   const news = m?.news || [];
   if (news[0] && cfg().news_seen !== news[0].id) { await save((c) => { c.news_seen = news[0].id; }); nav(); }
   return [head('news'), h('div', { class: 'stack' }, news.map((n) => panel(words(n.title), n.date, h('p', { style: 'white-space:pre-line;max-width:72ch' }, words(n.body)))),
-    panel(`${say('news_local')} ${S.boot.label || S.boot.version}`, null, h('ul', { class: 'checks' }, ['news_linux_1', 'news_linux_2', 'news_linux_3', 'news_linux_4'].map((k) => h('li', { class: 'ok-c' }, icon(k === 'news_linux_4' ? 'info' : 'ok'), say(k))))),
+    panel(`${say('news_local')} ${S.boot.label || S.boot.version}`, null, h('ul', { class: 'checks' }, h('li', null, icon('info'), say('news_linux_4')))),
     !news.length && h('p', { class: 'note' }, say(S.boot.updates_configured ? 'news_none' : 'news_offline')))];
 };
 
@@ -1042,11 +1102,11 @@ PAGES.settings = async () => {
   const boxes = found?.there ? [['game', !!found.game_dir], ['settings', found.settings], ['saves', found.saves], ['nvidia', found.nvidia_files && !!b.chosen]].filter(([, there]) => there).map(([k]) => [k, h('input', { type: 'checkbox', checked: true })]) : [];
   return [head('settings'), h('div', { class: 'stack' },
     panel(say('s_launcher'), null, optionRow(say('s_language'), null, languageSelect({ id: 'launcher-language' })),
-      optionRow(say('s_game'), cfg().game_dir || say('s_game_none'), btn(say('choose'), chooseGame)), toggle('skip_intro', 's_skip'), toggle('close_to_game', 's_min'), b.updates_configured && toggle('check_updates', 's_updates')),
+      optionRow(say('s_game'), cfg().game_dir || say('s_game_none'), btn(say('choose'), chooseGame)), !playsNative() && toggle('skip_intro', 's_skip'), toggle('close_to_game', 's_min'), b.updates_configured && toggle('check_updates', 's_updates')),
     await quickPanel(),
     addonsPanel(),
     ownSettings(),
-    optionPanels('settings'),
+    !playsNative() && optionPanels('settings'),
     panel(say('s_import'), say(found?.there ? 's_import_sub' : 's_import_none'), boxes.length > 0 && [h('div', { class: 'row-flex', style: 'gap:22px;margin-bottom:14px' }, boxes.map(([k, box]) => h('label', { class: 'row-flex' }, box, say(`im_${k}`)))), found.own_saves && found.saves && h('p', { class: 'note', style: 'margin-bottom:12px' }, say('im_saves_note')),
       btn(say('im_do'), async () => {
         const parts = boxes.filter(([, box]) => box.checked).map(([k]) => k);
@@ -1057,7 +1117,7 @@ PAGES.settings = async () => {
         draw();
       }, 'primary')]),
     panel(say('s_folders'), null, h('p', { class: 'path', style: 'margin-bottom:12px' }, b.home), h('div', { class: 'row-flex' }, ['home', 'logs', 'reports'].map((w) => btn(say(`f_${w}`), () => attempt('open_folder', { which: w }))))),
-    panel(say('s_about'), null, ['about_1', 'about_2', 'about_3'].map((k) => h('p', { class: 'sub', style: 'margin-top:8px' }, say(k))), h('p', { class: 'note num', style: 'margin-top:10px' }, `${say('v_launcher')} ${b.label || b.version}${b.chosen ? ` · ${say('engine')} ${b.chosen}` : ''}`), h('div', { style: 'margin-top:14px' }, btn(say('about_site'), () => attempt('open_link', { which: 'site' })))))];
+    panel(say('s_about'), null, ['about_1', 'about_2', 'about_3'].map((k) => h('p', { class: 'sub', style: 'margin-top:8px' }, say(k))), h('p', { class: 'note num', style: 'margin-top:10px' }, `${say('v_launcher')} ${b.label || b.version}${playVersion() ? ` · ${engineName()} ${playVersion()}` : ''}`), h('div', { style: 'margin-top:14px' }, btn(say('about_site'), () => attempt('open_link', { which: 'site' })))))];
 };
 
 PAGES.community = async () => {
@@ -1068,24 +1128,27 @@ PAGES.community = async () => {
 
 // ---- frame ----
 
+/** What only Classic has: its options, its files and its caches. */
+const CLASSIC_PAGES = ['nvidia', 'performance', 'mods', 'bench', 'storage'];
 const ORDER = ['play', 'graphics', 'nvidia', 'proton', 'performance', 'mods', 'bench', 'saves', 'storage', 'versions', 'diag', 'news', 'settings', 'community'];
 
 function nav() {
   const news = S.update?.manifest.news?.[0];
-  const dots = { versions: S.update && (S.update.launcher_newer || S.update.launcher_to_build || S.update.manifest.engines.some((e) => !S.boot.engines.some((i) => i.tag === e.tag))), news: news && cfg().news_seen !== news.id };
-  const c = S.boot.pc.card;
-  $('nav').replaceChildren(...ORDER.filter((p) => p !== 'proton' || S.boot.os === 'linux').flatMap((p) => [h('button', { type: 'button', 'data-view': p, 'aria-label': say(`nav_${p}`), title: say(`nav_${p}`), 'aria-current': p === S.page ? 'page' : null, onclick: () => go(p) }, icon(p), h('span', null, say(`nav_${p}`)), dots[p] && h('i', { class: 'dot' })),
+  const dots = { versions: (S.boot.native.installed && S.boot.native.offered) || S.update && (S.update.launcher_newer || S.update.launcher_to_build || S.update.manifest.engines.some((e) => !S.boot.engines.some((i) => i.tag === e.tag))), news: news && cfg().news_seen !== news.id };
+  const c = card();
+  document.querySelector('.tb-edition').textContent = playsNative() ? 'Native' : 'Classic';
+  $('nav').replaceChildren(...ORDER.filter((p) => (p !== 'proton' || S.boot.os === 'linux') && !(playsNative() && CLASSIC_PAGES.includes(p))).flatMap((p) => [h('button', { type: 'button', 'data-view': p, 'aria-label': say(`nav_${p}`), title: say(`nav_${p}`), 'aria-current': p === S.page ? 'page' : null, onclick: () => go(p) }, icon(p), h('span', null, say(`nav_${p}`)), dots[p] && h('i', { class: 'dot' })),
     p === 'community' && languageSelect({ class: 'nav-lang', 'aria-label': say('s_language'), title: say('s_language') })].filter(Boolean)),
-    h('div', { class: 'gap' }), h('div', { class: 'nav-card' }, h('b', null, c ? c.name.replace('NVIDIA GeForce ', '') : say('c_no_nvidia')), c && `${say('pc_driver')} ${c.driver}`));
+    h('div', { class: 'gap' }), h('div', { class: 'nav-card' }, h('b', null, c ? c.name.replace('NVIDIA GeForce ', '') : say('e_no_gpu')), c?.driver && `${say('pc_driver')} ${c.driver}`));
 }
 
 /** The window's own buttons, in the language chosen. */
 function titleBar() {
-  for (const [id, key] of [['btn-min', 'minimise'], ['btn-max', 'maximise'], ['btn-close', 'close'], ['btn-kofi', 'kofi_title']]) {
+  for (const [id, key] of [['btn-min', 'minimise'], ['btn-max', 'maximise'], ['btn-close', 'close'], ['btn-coffee', 'coffee_title']]) {
     $(id).title = say(key);
     $(id).setAttribute('aria-label', say(key));
   }
-  $('btn-kofi').lastElementChild.textContent = say('kofi');
+  $('btn-coffee').lastElementChild.textContent = say('coffee');
   $('tb-version').textContent = S.boot?.version || '';
 }
 
@@ -1118,7 +1181,7 @@ async function start() {
   $('btn-min').addEventListener('click', () => win.minimize());
   $('btn-max').addEventListener('click', () => win.toggleMaximize());
   $('btn-close').addEventListener('click', () => win.close());
-  $('btn-kofi').addEventListener('click', () => attempt('open_link', { which: 'kofi' }));
+  $('btn-coffee').addEventListener('click', () => attempt('open_link', { which: 'coffee' }));
   T.event.listen('engine', async ({ payload: p }) => {
     const old = S.engine;
     if (p.state === 'preparing' || p.state === 'running') {
@@ -1152,9 +1215,10 @@ async function start() {
   await go('play');
   $('splash').classList.add('gone');
   attempt('ready');
-  // Opened by a start from a desktop shortcut or Steam: why, and the preparation it needs is started here, with its progress.
-  S.quick = await attempt('quick_reason');
-  if (S.quick === 'prepare_first') doPlay(false, true);
+  // Opened by a start from a desktop shortcut or Steam: why, and the preparation it needs is started here, with its progress. One that goes on tells of itself.
+  const quick = await attempt('quick_reason');
+  S.quick = quick?.why;
+  if (S.quick === 'prepare_first' && !quick.going) doPlay(false, true);
   else if (S.quick) draw();
   if (cfg().check_updates) checkUpdates(true);
 }

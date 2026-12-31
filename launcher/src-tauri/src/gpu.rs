@@ -9,13 +9,18 @@
 //! on the other.
 
 use serde::Serialize;
-use windows::core::{Interface, HSTRING, PCWSTR};
+use windows::core::{s, w, Interface, HSTRING, PCWSTR};
+use windows::Win32::Devices::DeviceAndDriverInstallation::{
+    ALLOC_LOG_CONF, CM_Free_Log_Conf_Handle, CM_Free_Res_Des_Handle, CM_GETIDLIST_FILTER_CLASS, CM_GETIDLIST_FILTER_PRESENT, CM_Get_Device_ID_ListW, CM_Get_Device_ID_List_SizeW,
+    CM_Get_First_Log_Conf, CM_Get_Next_Res_Des, CM_Get_Res_Des_Data, CM_Get_Res_Des_Data_Size, CM_LOCATE_DEVNODE_NORMAL, CM_Locate_DevNodeW, CR_NO_MORE_RES_DES, CR_SUCCESS, MEM_DES, ResType_Mem, ResType_MemLarge,
+};
 use windows::Win32::Foundation::ERROR_SUCCESS;
 use windows::Win32::Graphics::Direct3D::{D3D_FEATURE_LEVEL_12_0, D3D_FEATURE_LEVEL_12_1, D3D_FEATURE_LEVEL_12_2};
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::*;
 use windows::Win32::Graphics::Gdi::{EnumDisplaySettingsW, DEVMODEW, ENUM_CURRENT_SETTINGS};
 use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::System::Registry::{RegGetValueW, HKEY, HKEY_LOCAL_MACHINE, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD, RRF_RT_REG_SZ};
 use windows::Win32::System::SystemInformation::{
     GetLogicalProcessorInformation, GlobalMemoryStatusEx, RelationProcessorCore, MEMORYSTATUSEX, SYSTEM_LOGICAL_PROCESSOR_INFORMATION,
@@ -202,6 +207,9 @@ pub struct Card {
     /// The processor writes the card's memory in place (GPU upload heaps, which need Resizable BAR). Suspect Native
     /// runs without, by copies: never a reason to stop.
     pub rebar: bool,
+    /// How much of the card's memory the processor sees at once ([`window_mb`]): 256 without Resizable BAR. Asked only
+    /// where Windows can say `rebar` and says no, which has other reasons too (the card, its driver). `None`: not known.
+    pub window_mb: Option<u64>,
 }
 
 /// What the player can be offered: only what this card and this system really do.
@@ -463,11 +471,64 @@ pub fn driver_floor(c: &Card) -> Option<(&'static str, bool)> {
     Some((floor, parts.len() == 4 && parts[..] >= least[..]))
 }
 
+/// Windows' class of the graphics cards.
+const DISPLAY: &str = "{4d36e968-e325-11ce-bfc1-08002be10318}";
+
+/// The largest range of addresses Windows gave a card, in MB, as Device Manager lists them among its resources: the
+/// window through which the processor sees the card's memory. It is 256 without Resizable BAR and more with it, whoever
+/// made the card. Read-only; `None` when Windows does not say, or not all of it: the range left out may be that window.
+fn window_mb(vendor: u32, device: u32) -> Option<u64> {
+    const PRESENT: u32 = CM_GETIDLIST_FILTER_CLASS | CM_GETIDLIST_FILTER_PRESENT;
+    let (class, card) = (HSTRING::from(DISPLAY), format!("VEN_{vendor:04X}&DEV_{device:04X}"));
+    let (mut len, mut node, mut conf) = (0u32, 0u32, 0usize);
+    let (mut most, mut whole): (Option<u64>, bool) = (None, true);
+    // SAFETY: the buffers and their sizes are ours and live through each call; each handle is Windows' own and freed once.
+    unsafe {
+        if CM_Get_Device_ID_List_SizeW(&mut len, &class, PRESENT) != CR_SUCCESS {
+            return None;
+        }
+        let mut ids = vec![0u16; len as usize];
+        if CM_Get_Device_ID_ListW(&class, &mut ids, PRESENT) != CR_SUCCESS {
+            return None;
+        }
+        let id = ids.split(|&c| c == 0).map(String::from_utf16_lossy).find(|id| id.to_ascii_uppercase().contains(&card))?;
+        if CM_Locate_DevNodeW(&mut node, &HSTRING::from(id), CM_LOCATE_DEVNODE_NORMAL) != CR_SUCCESS || CM_Get_First_Log_Conf(Some(&mut conf), node, ALLOC_LOG_CONF) != CR_SUCCESS {
+            return None;
+        }
+        // A range of 4 GB or more is of a kind of its own; what both say begins alike.
+        for kind in [ResType_Mem, ResType_MemLarge] {
+            let mut at = conf;
+            loop {
+                let (mut next, mut size) = (0usize, 0u32);
+                let found = CM_Get_Next_Res_Des(&mut next, at, kind, None, 0);
+                if at != conf {
+                    CM_Free_Res_Des_Handle(at);
+                }
+                if found != CR_SUCCESS {
+                    whole &= found == CR_NO_MORE_RES_DES;
+                    break;
+                }
+                at = next;
+                let sized = CM_Get_Res_Des_Data_Size(&mut size, at, 0) == CR_SUCCESS;
+                let mut data = vec![0u8; (size as usize).max(std::mem::size_of::<MEM_DES>())];
+                if sized && CM_Get_Res_Des_Data(at, data.as_mut_ptr().cast(), data.len() as u32, 0) == CR_SUCCESS {
+                    let range = data.as_ptr().cast::<MEM_DES>().read_unaligned();
+                    let (first, last) = (range.MD_Alloc_Base, range.MD_Alloc_End);
+                    most = most.max(Some((last.saturating_sub(first) >> 20) + 1));
+                } else {
+                    whole = false;
+                }
+            }
+        }
+        CM_Free_Log_Conf_Handle(conf);
+    }
+    most.filter(|_| whole)
+}
+
 /// AMD's own name for its driver, `25.6.1`, as the driver leaves it in the card's entry of Windows' display class.
 fn amd_driver(device: u32) -> Option<String> {
-    const CLASS: &str = r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}";
     let card = format!("ven_1002&dev_{device:04x}");
-    (0..16).map(|i| format!(r"{CLASS}\{i:04}")).find_map(|entry| {
+    (0..16).map(|i| format!(r"SYSTEM\CurrentControlSet\Control\Class\{DISPLAY}\{i:04}")).find_map(|entry| {
         let of = reg_string(HKEY_LOCAL_MACHINE, &entry, "MatchingDeviceId")?.to_ascii_lowercase();
         of.contains(&card).then(|| reg_string(HKEY_LOCAL_MACHINE, &entry, "RadeonSoftwareVersion")).flatten().filter(|v| !v.is_empty())
     })
@@ -553,6 +614,12 @@ fn windows_build() -> u32 {
     reg_string(HKEY_LOCAL_MACHINE, WINDOWS_NT, "CurrentBuild").and_then(|b| b.parse().ok()).unwrap_or(0)
 }
 
+/// Not Windows but Wine (Proton, Bottles), told by the function its ntdll has of its own.
+fn wine() -> bool {
+    // SAFETY: names of ours, and a library that is always there; the function is only looked for.
+    unsafe { GetModuleHandleW(w!("ntdll.dll")).is_ok_and(|ntdll| GetProcAddress(ntdll, s!("wine_get_version")).is_some()) }
+}
+
 fn capabilities(adapter: &IDXGIAdapter1, card: &mut Card) {
     let mut device: Option<ID3D12Device> = None;
     // SAFETY: plain COM calls with owned results; each structure is the one its feature takes.
@@ -594,6 +661,10 @@ fn capabilities(adapter: &IDXGIAdapter1, card: &mut Card) {
         }
         if let Some(o) = ask(&device, D3D12_FEATURE_D3D12_OPTIONS16, D3D12_FEATURE_DATA_D3D12_OPTIONS16::default()) {
             card.rebar = o.GPUUploadHeapSupported.as_bool();
+        }
+        // (Wine lacks some of what `window_mb` calls, and ends a program that calls it.)
+        if !card.rebar && !card.integrated && windows_build() >= WINDOWS_24H2 && !wine() {
+            card.window_mb = window_mb(card.vendor, card.device);
         }
         // A runtime that does not know a model refuses the question: asked from the highest down.
         for model in [0x69, 0x68, 0x67, 0x66, 0x65, 0x60] {

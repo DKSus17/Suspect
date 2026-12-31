@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// "Prepare now" of the later engines, and what follows it: nothing, a notice, or the PC turned off. It is asked each
+// "Prepare now" of SUSPECT NATIVE and the later engines of Classic, and what follows it: nothing, a notice, or the PC turned off. It is asked each
 // time and kept nowhere. The program counts the 60 seconds and decides (`poweroff.rs`); this window shows them with a
 // large Cancel, and asks for them only once they are on the screen.
 'use strict';
 
 /** What the preparation going on is followed by, '' without one; and how the last one ended. */
 const prep = { after: '', ended: null };
+
+/** What SUSPECT NATIVE's shaders are like (`native.rs`, `standing`), where it can make them now without the game; else null. */
+const nativePrep = () => (S.boot.game_ok && !S.engines.native.old && !engineBar('native') && S.boot.native_prepare) || null;
+const NATIVE_SHADERS = { none: 'shaders_none', again: 'shaders_native_again', partly: 'native_left' };
 
 /** What follows is chosen by the button that starts it: none of them is chosen beforehand. */
 function askPrepare() {
@@ -21,10 +25,11 @@ function askPrepare() {
     const keys = (e) => { if (e.key === 'Escape') end(''); };
     const cancel = btn(say('cancel'), () => end(''), 'quiet');
     // An engine that does not say at the end whether everything was saved would leave the PC on (`poweroff.rs`).
-    const old = !S.boot.says_whole;
+    const native = nativeOn(), old = !native && !S.boot.says_whole;
+    const first = native ? !nativePrep()?.listed && 'prepare_native_first' : S.boot.shaders === 'none' && 'prepare_first';
     const pick = (after, key, about, disabled) => h('button', { type: 'button', class: 'btn prep-pick', 'data-after': after, disabled, onclick: () => disabled || end(after) }, h('b', null, say(key)), about && h('span', null, say(about)));
     $('modal').replaceChildren(h('div', { class: 'dialog prep glass is-over', role: 'dialog', 'aria-modal': 'true', 'aria-label': say('prepare_now') },
-      h('h2', null, say('prepare_now')), h('p', null, say('prepare_about')), S.boot.shaders === 'none' && h('p', { class: 'note' }, say('prepare_first')),
+      h('h2', null, say('prepare_now')), h('p', null, say(native ? 'prepare_native_about' : 'prepare_about')), first && h('p', { class: 'note' }, say(first)),
       h('div', { class: 'prep-picks' }, pick('tell', 'prepare_tell'), pick('off', 'prepare_off', old ? 'prepare_off_old' : 'prepare_off_about', old), pick('nothing', 'prepare_only')),
       h('div', { class: 'row-flex' }, cancel)));
     $('modal').hidden = false;
@@ -34,7 +39,7 @@ function askPrepare() {
 }
 
 async function prepareNow() {
-  const after = toml() ? await askPrepare() : 'nothing';
+  const after = toml() || nativeOn() ? await askPrepare() : 'nothing';
   if (!after) return;
   prep.ended = null;
   prep.after = after;
@@ -61,11 +66,12 @@ function leftOn() {
   if (S.engine.state === 'preparing' && $('play-slot')) $('play-slot').replaceChildren(...playButton());
 }
 
-/** Beside the checks before playing: there for the later engines at any time, after a driver update for one. */
+/** Beside the checks before playing: there for SUSPECT NATIVE and the later engines at any time, after a driver update for one. */
 function prepareBlock() {
-  const b = S.boot;
-  if (!b.chosen || !b.game_ok || working() || (b.prepared && !toml())) return null;
-  return h('div', { style: 'margin-top:16px' }, b.shaders === 'partly' && h('p', { class: 'note', style: 'margin-bottom:10px' }, say('shaders_partly')), btn(say('prepare_now'), prepareNow));
+  const b = S.boot, native = nativeOn(), own = native && nativePrep();
+  if (working() || (native ? !own : !b.chosen || !b.game_ok || (b.prepared && !toml()))) return null;
+  const partly = native ? own.shaders === 'partly' && 'native_left' : b.shaders === 'partly' && 'shaders_partly';
+  return h('div', { style: 'margin-top:16px' }, partly && h('p', { class: 'note', style: 'margin-bottom:10px' }, say(partly)), btn(say('prepare_now'), prepareNow));
 }
 
 /** On the first page: that nothing is prepared yet, or not everything, or how the last preparation ended. */
@@ -75,18 +81,19 @@ function prepareNotice() {
   if (e && !working()) {
     const bad = Boolean(e.error || e.missing || e.held);
     const close = btn(say('close'), () => { prep.ended = null; draw(); }, 'quiet');
-    return h('div', { class: `callout ${bad ? 'bad' : ''}`, role: 'status' }, h('span', null, preparedText(e)), close);
+    return h('div', { class: `callout ${bad ? 'bad' : ''}`, role: 'status' }, h('span', null, preparedText(e), folded(nativeFailure(e.error)?.detail)), close);
   }
-  if (!b.shaders || !b.chosen || !b.game_ok || working()) return null;
-  return h('div', { class: 'callout' }, h('span', null, say(`shaders_${b.shaders}`)), btn(say('prepare_now'), prepareNow));
+  const why = nativeOn() ? NATIVE_SHADERS[nativePrep()?.shaders] : b.shaders && b.chosen && b.game_ok && `shaders_${b.shaders}`;
+  if (!why || working()) return null;
+  return h('div', { class: 'callout' }, h('span', null, say(why)), btn(say('prepare_now'), prepareNow));
 }
 
 function preparedText(e) {
   const parts = [];
-  if (e.error) parts.push(say('prepared_failed', errorText(e.error)));
+  if (e.error) parts.push(say('prepared_failed', nativeFailure(e.error)?.text ?? errorText(e.error)));
   else if (e.missing) parts.push(say('prepared_missing', num(e.made), num(e.missing)));
   else if (e.missing == null) parts.push(say('prepared_unknown'));
-  else parts.push(say('prepared_done', num(e.made)));
+  else parts.push(say('prepared_done', num(e.made)), ...(e.first ? [say('prepare_native_first')] : []));
   if (e.held) parts.push(say(e.held));
   return parts.join(' ');
 }

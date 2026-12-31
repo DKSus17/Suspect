@@ -180,7 +180,10 @@ pub struct Config {
     /// "", "en" or "es" (empty: Windows' language).
     pub lang: String,
     pub game_dir: String,
-    /// The engine version to play.
+    /// The engine PLAY starts, "native" or "classic", as the player chose it; empty: the one for this PC (`native.rs`).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub engine: String,
+    /// The version of Classic to play.
     pub selected: String,
     /// "stable" or "experimental": which signed channel the update check reads.
     pub channel: String,
@@ -231,6 +234,7 @@ impl Default for Config {
         Self {
             lang: String::new(),
             game_dir: String::new(),
+            engine: String::new(),
             selected: String::new(),
             channel: "stable".into(),
             picture: String::new(),

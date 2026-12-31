@@ -33,7 +33,7 @@ async function open(query) {
   }
   const run = (name, source = text(name)) => vm.runInContext(source, context, { filename: name });
   run('mock.js');
-  for (const name of ['i18n.js', 'options.js', 'locales.js', 'picture.js', 'settings.js', 'native-words.js', 'native-settings.js', 'share.js', 'import.js', 'tools.js', 'boost-words.js', 'boost.js', 'prepare.js']) run(`../ui/${name}`);
+  for (const name of ['i18n.js', 'options.js', 'locales.js', 'picture.js', 'settings.js', 'native-words.js', 'native-settings.js', 'keys-words.js', 'keys.js', 'share.js', 'import.js', 'tools.js', 'boost-words.js', 'boost.js', 'prepare.js']) run(`../ui/${name}`);
   // The window's own start needs its page; here each part is asked for by itself.
   run('../ui/app.js', `${text('../ui/app.js').split('\nstart().catch(')[0]}\nglobalThis.app = { NATIVE_PAGES, S, PAGES, ORDER, TOML_ONLY, TEXT, OPTION_TEXT, WORD_TEXT, REASON_TEXT, pageOf, pageThere, go, draw, reload, prep, prepareEnded, countTo, playText, playButton, doPlay, initMusic, applyLanguage, errorText, loadView, placeOf, offered, modeSize, dlss5ByItself, dropped, refreshChecks, checkUpdates };`);
   const missing = new Set();
@@ -59,6 +59,113 @@ const drawn = (main) => main.querySelectorAll('[data-option]').map((el) => el.ge
     // (Those of the Mods page are a part of it, tried below.)
     assert.ok(page === 'mods' || w.NATIVE_PAGES[page]?.includes(section), `${key} is on no section`);
     for (const [lang, words] of Object.entries(w.window.NATIVE_WORDS)) assert.ok([words.labels[key]].flat()[0]?.length > 1, `${lang}: no name for ${key}`);
+  }
+}
+
+// SUSPECT NATIVE's keys have a page of their own: each row takes the key or the button that is pressed, says who has it already, and goes back.
+{
+  const w = await open('?later&engines=native');
+  const table = [...text('../src-tauri/src/native_keys.rs').matchAll(/^ {4}k\("(\w+)", "(\w+)", /gm)];
+  assert.ok(table.length > 50, 'the rows of the keys were not found');
+  for (const [, id, group] of table) assert.ok((/^weapon_\d$/.test(id) || `kb_${id}` in w.words) && ['foot', 'vehicle', 'camera', 'menu'].includes(group), id);
+  w.use('en');
+  const modal = w.document.getElementById('modal'), shown = (el, words) => el.textContent.includes(words);
+  const line = (id) => w.main.querySelectorAll('[data-key]').find((el) => el.getAttribute('data-key') === id);
+  const sent = () => JSON.parse(JSON.stringify(w.calls.filter((c) => c[0] === 'native_keys_change').at(-1)?.[1].changes ?? null));
+  const on = async (el, name, more) => { for (const f of el.listeners[name] || []) await f({ type: name, target: el, location: 0, button: 0, preventDefault() {}, stopPropagation() {}, ...more }); };
+  const ask = (id) => line(id).querySelector('.btn').fire('click');
+  const press = async (keyCode, more) => { for (const type of ['keydown', 'keyup']) await on(w.document, type, { keyCode, ...more }); };
+  const button = (words) => modal.querySelectorAll('button').find((b) => b.textContent === words);
+  await w.go('controls');
+  assert.equal(w.S.page, 'controls');
+  assert.deepEqual(w.main.querySelectorAll('h2').map((el) => el.textContent), ['On foot', 'Driving and flying', 'Camera', 'Menus']);
+  assert.ok(shown(w.main, 'press the new one') && shown(line('cover'), 'Q') && shown(line('menu_accept'), 'Also: Enter, Left button') && shown(line('station_prev'), ',') && !w.main.querySelector('.warn-t'), 'the keys as they come clash with none');
+  assert.ok(shown(line('lean_forward'), 'Also: Left Shift') && !line('sprint').querySelector('.o-back'), 'Shift runs, and leans a motorbike');
+  // A free key goes at once; left and right are two; those of Native's own are refused, and Escape changes nothing.
+  await ask('cover');
+  await press(116);
+  assert.ok(!modal.hidden && shown(modal, 'cannot be used') && sent() === null);
+  // (A click on the box beside its buttons takes the keyboard from it; the whole window is listened to, and only while it is open.)
+  w.document.body.focus();
+  await press(27, { key: 'Escape' });
+  await press(74);
+  assert.ok(modal.hidden && sent() === null);
+  await ask('cover');
+  // (The key that opened the box is let go inside it; the right Alt of many keyboards comes with a left Ctrl.)
+  for (const [name, keyCode, location] of [['keyup', 13, 0], ['keydown', 17, 1], ['keydown', 18, 2], ['keyup', 17, 1]]) await on(w.document, name, { keyCode, location });
+  assert.equal(sent(), null);
+  await on(w.document, 'keyup', { keyCode: 18, location: 2 });
+  assert.deepEqual(sent(), [{ id: 'cover', key: 'RAlt' }]);
+  assert.ok(modal.hidden && shown(line('cover'), 'Right Alt'));
+  // The mouse counts inside the box, and the wheel only for what it can do.
+  await ask('cover');
+  let zone = modal.querySelector('.key-zone');
+  await on(zone, 'wheel', { deltaY: -1 });
+  await on(zone, 'mousedown', { button: 3 });
+  await on(zone, 'mouseup', { button: 3 });
+  assert.deepEqual(sent(), [{ id: 'cover', key: 'Mouse4' }]);
+  await ask('weapon_prev');
+  zone = modal.querySelector('.key-zone');
+  await on(zone, 'mousedown', { button: 2 });
+  await on(zone, 'mouseup', { button: 2 });
+  assert.ok(!modal.hidden);
+  await on(zone, 'contextmenu', { button: 2 });
+  assert.deepEqual(sent(), [{ id: 'weapon_prev', key: 'Mouse2' }]);
+  await line('weapon_prev').querySelector('.o-back').fire('click');
+  assert.deepEqual(sent(), [{ id: 'weapon_prev', key: 'WheelUp' }]);
+  // One that is taken says by whom, and can be swapped or shared. What counts elsewhere is not in the way.
+  await ask('cover');
+  await press(82);
+  assert.ok(shown(modal, '“R” is already used for: Reload, Punch, kick and grab') && sent()[0].id === 'weapon_prev');
+  await button('Swap the keys').fire('click');
+  assert.deepEqual(sent(), [{ id: 'cover', key: 'R' }, { id: 'reload', key: 'Mouse4' }, { id: 'melee', key: 'Mouse4' }]);
+  assert.ok(!w.main.querySelector('.warn-t'), 'reload and punch share a key as they come');
+  await ask('cover');
+  await press(87);
+  assert.ok(shown(modal, '“W” is already used for: Forward') && !shown(modal, 'Accelerate'));
+  await button('Use it anyway').fire('click');
+  assert.deepEqual(sent(), [{ id: 'cover', key: 'W' }]);
+  assert.ok(shown(line('cover'), 'The same key as: Forward') && shown(line('walk_up'), 'The same key as: Take cover') && !line('accelerate').querySelector('.warn-t'));
+  // No swap that would leave another in the way of a third: the view on Q would be on the radio's key.
+  await ask('cover');
+  await press(81);
+  await ask('cover');
+  await press(86);
+  assert.ok(shown(modal, '“V” is already used for: Change the view') && button('Use it anyway') && !button('Swap the keys') && !button('Use it only for this'));
+  await button('Cancel').fire('click');
+  // A key that stands for another's can be taken from it, and comes back with that one's arrow.
+  await ask('cover');
+  await on(modal.querySelector('.key-zone'), 'mousedown', { button: 1 });
+  await on(modal.querySelector('.key-zone'), 'mouseup', { button: 1 });
+  assert.ok(shown(modal, 'is already used for: Look behind') && !button('Swap the keys'));
+  await button('Use it only for this').fire('click');
+  assert.deepEqual(sent(), [{ id: 'cover', key: 'Mouse3' }, { id: 'behind', key: 'Mouse3', drop: true }]);
+  assert.ok(!w.main.querySelector('.warn-t') && shown(line('behind'), 'C') && !shown(line('behind'), 'Also'));
+  await line('behind').querySelector('.o-back').fire('click');
+  assert.deepEqual(sent(), [{ id: 'behind', key: 'C' }]);
+  assert.ok(shown(line('behind'), 'Also: ') && shown(line('cover'), 'The same key as: Look behind') && !line('behind').querySelector('.o-back'));
+  await ask('cover');
+  await press(87);
+  await button('Use it anyway').fire('click');
+  // A key with something that is on no row: said, and there is nobody to swap with.
+  await ask('reload');
+  await press(75);
+  assert.ok(shown(modal, 'something else there') && !button('Swap the keys'));
+  await button('Cancel').fire('click');
+  assert.ok(modal.hidden && shown(line('reload'), 'Mouse button 4'));
+  // All back: after a yes, and only the ones that moved.
+  const reset = w.main.querySelectorAll('button').find((b) => b.getAttribute('data-focus') === 'keys-reset').fire('click');
+  await modal.querySelectorAll('button')[1].fire('click');
+  await reset;
+  assert.deepEqual(sent(), [{ id: 'cover', key: 'Q' }, { id: 'reload', key: 'R' }, { id: 'melee', key: 'R' }]);
+  assert.ok(w.main.querySelectorAll('button').find((b) => b.getAttribute('data-focus') === 'keys-reset').disabled && !w.main.querySelector('.o-back'));
+  await w.main.querySelectorAll('button').find((b) => b.getAttribute('data-focus') === 'keys-undo').fire('click');
+  assert.ok(shown(line('cover'), 'W'));
+  // Before Native's first start there is no file, and with the keyboard left to another program these keys do nothing: both are said.
+  for (const [query, words] of [['none', 'the first time it starts'], ['off', 'These keys do nothing now']]) {
+    const one = await open(`?later&engines=native&keys=${query}`);
+    for (const lang of ['es', ...Object.keys(one.locales), 'en']) { one.use(lang); await one.go('controls'); }
+    assert.ok(one.main.textContent.includes(words) && !/undefined|\{\d\}/.test(one.main.textContent) && !one.missing.size, query);
   }
 }
 
@@ -124,12 +231,43 @@ for (const [lang, texts] of [['en, es', later.words], ...Object.entries(later.lo
 
 // The codes the program answers a failure with.
 const rust = '../src-tauri/src/';
-const sources = ['elsewhere.rs', 'elsewhere/reading.rs', 'mods.rs', 'old_keys.rs', 'settings.rs', 'settings/share.rs', 'toml_start.rs', 'toml_start/ready.rs', 'unlocker.rs', ...readdirSync(at(`${rust}tools`)).filter((f) => f.endsWith('.rs')).map((f) => `tools/${f}`)];
+const copies = ['saves.rs', 'saves/safe.rs', 'saves/played.rs', 'storage.rs', 'selfupdate.rs', 'component.rs'];
+const sources = ['elsewhere.rs', 'elsewhere/reading.rs', 'mods.rs', 'old_keys.rs', ...copies, 'settings.rs', 'settings/share.rs', 'toml_start.rs', 'toml_start/ready.rs', 'unlocker.rs', ...readdirSync(at(`${rust}tools`)).filter((f) => f.endsWith('.rs')).map((f) => `tools/${f}`)];
 const inside = new Set(['no folder', 'encoding', 'no name']);
 for (const file of sources) {
   const code = text(rust + file).split('#[cfg(test)]')[0];
   for (const m of code.matchAll(/(?:Err|ok_or|map_err\(\|\w*\|)\s*\(?\s*(?:format!\()?"([a-z][a-z_ ]+?)(?::\{?[^"]*)?"/g)) {
     if (!inside.has(m[1])) assert.ok(`e_${m[1]}` in later.words, `${file}: the error "${m[1]}" has no text`);
+  }
+}
+// What goes wrong with the saved games, their backups, the caches and the launcher's own file is a code with words in every language, in the
+// launcher for Linux too, and no English sentence.
+{
+  const linux = '../../launcher-linux/';
+  const other = vm.createContext({ window: {} });
+  for (const name of ['i18n.js', 'locales.js']) vm.runInContext(text(`${linux}ui/${name}`), other);
+  for (const [from, files, words, locales] of [[rust, copies, later.words, later.locales], [`${linux}src-tauri/src/`, ['saves.rs', 'storage.rs'], other.window.TEXT, other.window.SUSPECT_LOCALES]]) {
+    const answers = files.map((file) => text(from + file).split('#[cfg(test)]')[0]).join('\n');
+    const codes = new Set([...answers.matchAll(/"((?:saves|backup|cache|launcher|import)_[a-z_]+)(?:"|:\{)/g)].map((m) => m[1]));
+    assert.ok(codes.size >= 21, `the codes of the saved games were not found: ${[...codes]}`);
+    assert.equal(Object.keys(locales).length, 11);
+    for (const code of codes) for (const [lang, said] of [['es', words[`e_${code}`]?.[1]], ...Object.entries(locales).map(([lang, texts]) => [lang, texts[`e_${code}`]])]) assert.ok(said && said !== words[`e_${code}`][0], `${from} ${lang}: the error "${code}" has no text`);
+    assert.deepEqual([...answers.matchAll(/(?:Err|ok_or|map_err)\((?:\|\w+\| )?(?:format!\()?"([^"]*[a-z] [a-z][^"]*)"/g)].map((m) => m[1]).filter((t) => t !== 'no folder'), [], 'said in English');
+    for (const code of Object.keys(words).filter((k) => /^e_(saves|backup)_|^e_launcher_(name|back|lost|engine|gone|ended|slow)/.test(k))) assert.ok(codes.has(code.slice(2)), `${code} is no error any more`);
+  }
+  // Why it failed is said in words too, and what Windows says stays as it came: also what an earlier launcher wrote down.
+  later.use('es');
+  const said = (code) => later.words[`e_${code}`][1];
+  assert.equal(later.errorText('saves_copy:saves_link'), said('saves_copy').replace('{0}', said('saves_link')));
+  assert.equal(later.errorText('saves_start:Acceso denegado. (os error 5)'), said('saves_start').replace('{0}', 'Acceso denegado. (os error 5)'));
+  assert.equal(later.errorText('launcher_lost:launcher_ended:3\nlauncher_gone'), said('launcher_lost').replace('{0}', `${said('launcher_ended').replace('{0}', '3')} ${said('launcher_gone')}`));
+  assert.equal(later.errorText('launcher_engine_lost:launcher_slow\nconfig.json: Acceso denegado. (os error 5)'), said('launcher_engine_lost').replace('{0}', `${said('launcher_slow')} config.json: Acceso denegado. (os error 5)`));
+  for (const [failed, why] of [['saves_busy', said('saves_busy').slice(0, -1)], ['the saves folder holds a link', 'the saves folder holds a link']]) {
+    const ask = later.core.invoke;
+    later.core.invoke = async (name, args) => (name === 'saves_list' ? { ...(await ask(name, args)), failed } : ask(name, args));
+    await later.go('saves');
+    later.core.invoke = ask;
+    assert.ok(later.main.textContent.includes(later.words.saves_play_failed[1].replace('{0}', why)), failed);
   }
 }
 // The mods' own are written in one place of their own.
@@ -355,6 +493,27 @@ for (const [query, text] of [
 }
 
 // ---- the copies of the saved games ----
+
+// What is imported is a copy like the others: it is offered at once, and only the player's yes puts it in use.
+for (const yes of [true, false]) {
+  const w = await open('?later&rich');
+  w.use('en');
+  await w.go('saves');
+  const invoke = w.core.invoke;
+  let imported = false;
+  w.core.invoke = async (name, args) => {
+    const r = await invoke(name, args);
+    imported ||= name === 'saves_do' && args.what === 'import';
+    return name === 'saves_list' && imported ? { ...r, copies: [{ id: 'copy-9-0', name: 'Imported: mine', kind: 'own', automatic: false, created: 9, slots: 1 }, ...r.copies] } : r;
+  };
+  w.dialog.open = async () => 'D:\\Saves';
+  const done = [...w.main.querySelectorAll('button')].find((b) => b.textContent === w.words.saves_import[0]).fire('click');
+  await new Promise((r) => setTimeout(r, 20));
+  assert.ok(w.document.getElementById('modal').textContent.includes('Imported: mine'));
+  await [...w.document.querySelectorAll('#modal button')].find((b) => b.textContent === w.words[yes ? 'v_use' : 'cancel'][0]).fire('click');
+  await done;
+  assert.deepEqual([...w.calls].filter(([name]) => name === 'saves_do').map(([, { what, id }]) => [what, id]), [['import', 'D:\\Saves'], ...(yes ? [['restore', 'copy-9-0']] : [])]);
+}
 
 {
   const w = await open('?later&rich&bad');
@@ -702,7 +861,11 @@ for (const [query, text] of [
   for (const lang of ['en', 'es', ...Object.keys(taken.locales)]) {
     taken.use(lang);
     for (const code of ['home_note_gone:E:\\Suspect', 'home_note_bad']) assert.ok(taken.errorText(code).includes('%LOCALAPPDATA%\\Suspect\\home.txt') && (code === 'home_note_bad' || taken.errorText(code).includes('E:\\Suspect')), `${lang} ${code}`);
+    // Why the launcher did not open in the new folder is said in words, inside the brackets.
+    for (const why of ['launcher_ended:1', 'launcher_slow', 'launcher_slow\nhome.txt: (os error 5)']) assert.doesNotMatch(taken.errorText(`home_restart:${why}`), /launcher_|\n|[.\u3002][)\uff09]/, `${lang} ${why}`);
   }
+  taken.use('es');
+  assert.equal(taken.errorText('home_restart:launcher_ended:1'), 'El launcher no se ha abierto en la carpeta nueva, así que se sigue usando la de antes (El launcher se ha cerrado nada más abrirse (código 1)).');
 }
 
 // The same line, measured in a real page: whole over the main button in every state, language and size (shots.mjs, set `place`).
@@ -865,6 +1028,52 @@ if (!process.argv[2] && EDGE.some(existsSync)) {
   await press(w.main, words.prepare_now[0]).fire('click');
   assert.deepEqual(calls(w, 'prepare'), [{ after: 'nothing' }]);
 
+  // SUSPECT NATIVE's own, where it can make them without the game: what is missing by its own word, and never Classic's.
+  for (const [how, key] of [['none', 'shaders_none'], ['again', 'shaders_native_again'], ['partly', 'native_left'], ['ready', '']]) {
+    w = await open(`?later&engines=native&shaders=partly&nativeprep=${how}`);
+    w.use('en');
+    await w.go('play');
+    const callout = w.main.querySelectorAll('.callout').find((c) => press(c, words.prepare_now[0]));
+    assert.equal(callout?.querySelector('span').textContent ?? '', key && words[key][0], how);
+    assert.ok(press(w.main, words.prepare_now[0]) && !w.main.textContent.includes(words.shaders_partly[0]), `${how}: it can be asked for at any time`);
+  }
+  for (const [query, about] of [['', false], ['&nolist', true]]) {
+    w = await open(`?later&before210&engines=native&nativeprep=none${query}`);
+    w.use('en');
+    await w.go('play');
+    const asked = press(w.main, words.prepare_now[0]).fire('click');
+    await tick();
+    const dialog = w.document.getElementById('modal');
+    assert.ok(dialog.textContent.includes(words.prepare_native_about[0]) && !dialog.textContent.includes(words.prepare_about[0]), 'no window of the game opens');
+    assert.equal(dialog.textContent.includes(words.prepare_native_first[0]), about);
+    assert.ok(!dialog.querySelector('[data-after=off]').disabled, 'it says whether everything was kept, whatever Classic\'s version does');
+    await press(dialog, words.cancel[0]).fire('click');
+    await asked;
+  }
+  w = await start('?later&engines=native&nativefiles&nativeprep=none', 'tell');
+  assert.deepEqual(calls(w, 'prepare'), [{ after: 'tell' }]);
+  assert.equal(w.playText(), words.prepare_native_running[0]);
+  // Its pipelines without a game to open: a way out, and no "Play now" nor what a game would stop for.
+  const making = () => { w.S.engine = { state: 'preparing', stage: 'native_pipelines', message: '', short: '', done: 10, total: 400 }; const box = w.document.createElement('div'); box.append(...w.playButton()); return [!!press(box, words.play_now[0]), !!press(box, words.cancel[0]), box.querySelector('.vs-quick')?.textContent || '']; };
+  assert.deepEqual(making(), [false, true, '']);
+  assert.equal(await end(w, { made: 2682, missing: 0, first: true }), `${words.prepared_done[0].replace('{0}', '2,682')} ${words.prepare_native_first[0]}`);
+  assert.deepEqual(making(), [true, true, words.native_left[0]], 'a start after it has both again');
+  w = await start('?later&engines=native&nativefiles&nativeprep=none', 'tell');
+  // Its own words are folded under ours, and where there is no room for its files ours say so.
+  for (const [detail, key] of [['the card was lost', 'eng_fail_prepare_failed'], ['that takes 7.5 GB on the disk of C:\\x, and 3.1 GB are free', 'native_room'], ['making its files takes 3.2 GB on the disk of C:\\x, and 1.1 GB are free', 'native_room']]) {
+    const said = await end(w, { error: `native:prepare_failed:${detail}` }), fold = w.main.querySelector('[role=status]').querySelector('details');
+    assert.equal(fold.querySelector('bdi').textContent, detail);
+    assert.equal(said.replaceAll('\u00a0', ' '), words.prepared_failed[0].replace('{0}', words[key][0]) + fold.textContent);
+  }
+  // Not with the game open, not with a Native that cannot, and not without the game's folder.
+  for (const [query, be] of [['&nativeprep=none&extgame=60000', () => {}], ['', () => {}], ['&nativeprep=none&nativeold', () => {}], ['&nativeprep=none&nativeno=no_engine', () => {}], ['&nativeprep=none', () => { w.S.boot.game_ok = false; }]]) {
+    w = await open(`?later&engines=native&shaders=none${query}`);
+    w.use('en');
+    be();
+    await w.go('play');
+    assert.ok(!press(w.main, words.prepare_now[0]), query || 'one that cannot');
+  }
+
   // The first of two steps says so, without a time; no other start does.
   const line = (e) => { w.S.engine = { state: 'preparing', stage: 'making', done: 10, total: 400, eta_s: null, ...e }; const box = w.document.createElement('div'); box.append(...w.playButton()); return box.querySelector('.note').textContent; };
   assert.equal(line({ step: 1 }), `${words.step_first[0]}\u00a0\u00b7 10 / 400`);
@@ -873,7 +1082,7 @@ if (!process.argv[2] && EDGE.some(existsSync)) {
   const bar = (e) => { w.S.engine = { state: 'preparing', stage: 'making', done: 10, total: 400, eta_s: null, ...e }; const box = w.document.createElement('div'); box.append(...w.playButton()); return box.querySelector('.fill').getAttribute('style'); };
   assert.equal(bar({ percent: 79 }), 'width:79%');
   assert.equal(bar({ percent: null }), 'width:2.5%');
-  for (const key of ['step_first', 'prepare_about', 'prepare_first', 'shaders_none', 'shaders_partly', 'play_first', 'play_build', 'prepare_running']) {
+  for (const key of ['step_first', 'prepare_about', 'prepare_first', 'shaders_none', 'shaders_partly', 'play_first', 'play_build', 'prepare_running', 'prepare_native_about', 'prepare_native_running', 'prepare_native_first', 'shaders_native_again']) {
     for (const t of [...words[key], ...Object.values(w.locales).map((l) => l[key])]) assert.ok(!/\d+\s*(min|мин|dakik|دق|分|h\b|hour|hora)/i.test(t), `${key} promises no time: ${t}`);
   }
 }
@@ -1330,6 +1539,22 @@ const button = (label) => later.main.querySelectorAll('button').find((b) => b.te
     await answered;
   }
   assert.equal(kept.calls.filter(([name]) => name === 'stable_restore').length, 2);
+  // Diagnostics with SUSPECT NATIVE: neither of Classic's two switches, and nothing sends to them. With Classic both are there.
+  for (const engine of ['native', 'classic']) {
+    const w = await open(`?engines=${engine}&nativelost`);
+    w.use('en');
+    await w.go('diag');
+    const said = (key) => w.main.textContent.includes(w.words[key][0]), native = engine === 'native';
+    for (const key of ['d_measure', 'd_dred']) assert.equal(said(key), !native, `${engine}: ${key}`);
+    // Of a session of Native's, whichever engine is chosen now.
+    for (const key of ['ad_native_again', 'ad_driver', 'd_no_curve_native']) assert.ok(said(key), `${engine}: ${key}`);
+    for (const key of ['ad_dred', 'ad_async_compute', 'd_no_curve']) assert.ok(!said(key), `${engine}: ${key} is not said`);
+    // And of one of Classic's: DRED and asynchronous compute only where their switches are.
+    await w.main.querySelectorAll('tr').find((row) => row.textContent.includes(w.words.end_gpu[0]) && row.textContent.includes('v1.0.0')).fire('click');
+    await w.draw();
+    assert.ok(said('ad_textures'), engine);
+    for (const key of ['ad_dred', 'ad_async_compute']) assert.equal(said(key), !native, `${engine}: ${key} for a session of Classic's`);
+  }
 
   await later.go('pc');
   assert.equal(asked('large_pages_allow').length + asked('pagefile_fix').length + asked('driver_profile').length, 0, 'looking at a page changes nothing of Windows');
@@ -1349,7 +1574,7 @@ const button = (label) => later.main.querySelectorAll('button').find((b) => b.te
   for (const code of ['no_gpu', 'no_dx12', 'sm_old', 'no_mesh_shaders', 'no_dxr', 'driver_old', 'vram_low', 'gpu_old', 'no_nvidia', 'no_engine']) assert.ok(later.words[`eng_why_${code}`], `the verdict "${code}" has no text`);
   for (const stage of ['native_files', 'native_programs', 'native_pipelines']) assert.ok(later.words[`stage_${stage}`], `the stage "${stage}" has no text`);
   // The lines of the list before playing that are SUSPECT NATIVE's (`checks.rs`, `checks_for`).
-  for (const code of ['gpu', 'no_gpu', 'no_dx12', 'no_mesh_shaders', 'gpu_old', 'sm_old', 'driver_old', 'driver_old_low', 'no_rebar']) assert.ok(later.words[`c_${code}`], `the check "${code}" has no text`);
+  for (const code of ['gpu', 'no_gpu', 'no_dx12', 'no_mesh_shaders', 'gpu_old', 'sm_old', 'driver_old', 'driver_old_low', 'no_rebar', 'rebar', 'rebar_unoffered', 'rebar_none', 'rebar_unknown']) assert.ok(later.words[`c_${code}`], `the check "${code}" has no text`);
   const count = (w, name) => [...w.calls].filter((c) => c[0] === name).length;
 
   // Why SUSPECT NATIVE has work before the game, what the game will stop for if it opens before all of it is made, and both by every word of the program's.
@@ -1414,7 +1639,7 @@ const button = (label) => later.main.querySelectorAll('button').find((b) => b.te
   // SUSPECT NATIVE in use: what is Classic's is away or says so, and nothing of Classic's is asked for or changed.
   const native = await open('?later&engines=native&shaders=none&bad&import');
   native.use('en');
-  for (const page of ['achievements', 'controls', 'overlay', 'options', 'presets']) assert.ok(!native.pageThere(page), `${page} is Classic's`);
+  for (const page of ['achievements', 'overlay', 'options', 'presets']) assert.ok(!native.pageThere(page), `${page} is Classic's`);
   await native.go('settings');
   assert.equal(drawn(native.main).length, 0, 'settings: no option of Classic\'s');
   assert.ok(native.main.textContent.includes(native.words.eng_classic_only[0]), 'settings says whose it is');
@@ -1569,6 +1794,8 @@ const button = (label) => later.main.querySelectorAll('button').find((b) => b.te
   assert.ok(old.errorText('native:start_failed:suspect-native.exe: (os error 225)').startsWith(old.words.eng_fail_start_failed[0]), 'its own, not the one it makes');
   assert.equal(old.errorText('native:no_game'), old.words.play_no_game[0]);
   assert.ok(old.errorText('native:a_new_code').includes('a_new_code'));
+  // Why VIrage's download failed is said in words, and what is no code of ours as it came.
+  for (const [detail, said] of [['offline', old.words.e_offline[0].slice(0, -1)], ['server:503', '(503)'], ['invalid Zip archive', 'invalid Zip archive']]) assert.ok(old.errorText(`virage:download:${detail}`).startsWith('VIrage') && old.errorText(`virage:download:${detail}`).includes(said) && !old.errorText(`virage:download:${detail}`).includes('(offline'), detail);
   for (const [query, offered] of [['?engines=native', true], ['?engines=native&classicno=no_nvidia', false], ['?engines=native&classicno=no_engine', false]]) {
     const w = await open(query);
     w.use('en');
@@ -1606,6 +1833,12 @@ const button = (label) => later.main.querySelectorAll('button').find((b) => b.te
   await radeon.main.querySelector('[data-focus=native-fsr]').fire('click');
   await radeon.go('play');
   assert.deepEqual([[...radeon.calls].filter((c) => c[0] === 'native_fetch').map((c) => c[1].what), noFsr()], [['fsr'], false]);
+  // The PS5 Pro profile goes by the rays of the card that draws, not by those of Classic's, which may be another or none.
+  for (const [ray_tracing, native_can] of [[false, ['ray_tracing', 'fsr_sr', 'fsr_fg']], [true, ['fsr_sr', 'fsr_fg']]]) {
+    Object.assign(radeon.S.boot.pc.features, { ray_tracing, native_can });
+    await radeon.go('graphics');
+    assert.equal(!!radeon.main.querySelector('[data-focus=native-ps5]'), !ray_tracing);
+  }
   // The cache that Storage shows and empties is the engine's in use: what was measured of the other one goes with the change.
   await radeon.go('settings');
   radeon.S.cache = { path: 'the other engine', parts: [], bytes: 1 };
@@ -1626,6 +1859,12 @@ const button = (label) => later.main.querySelectorAll('button').find((b) => b.te
     // One before 3.2.0 is not given the unlocker; and one that has it does not load it without Streamline or where the player turned it off.
     [`card=30&gen=&fg=3x&mfg&nativefiles${OLD}`, 'fgmost:AMD FSR:2'],
     [`card=30&gen=&fg=2x&mfg&nvfiles${NEW}`, 'fg_unlocked', 'fgspare'],
+    // At 2x too, where the frame limit asks for more than half the screen's rate; it is 60 where the player chose none, and 30 before 3.2.0.
+    [`card=30&gen=&fg=2x&mfg&nativefiles&vsync&hz=60${NEW}`, 'fg_unlocked', 'fgvsync:60:2:30'],
+    [`card=30&gen=&fg=2x&mfg&nativefiles&vsync&hz=59&limit=30${NEW}`, 'fg_unlocked'],
+    [`card=50&gen=&fg=2x&vsync&nvfiles&hz=60${OLD}`],
+    [`card=50&gen=&fg=2x&vsync&nvfiles&hz=60&limit=60${OLD}`, 'fgvsync:60:2:30'],
+    [`card=50&gen=&fg=2x&vsync&nvfiles&limit=unlimited${NEW}`, 'fgvsync:144:2:72'],
     [`card=30&gen=&fg=2x&mfg${NEW}`, 'fgfsr'],
     [`card=30&gen=&fg=2x&mfg&nvfiles&nohags${NEW}`, 'fgfsr', 'notice_hags_t'],
     [`card=30&gen=&fg=2x&mfg&nvfiles&nosl${NEW}`, 'fgfsr'],
@@ -1648,7 +1887,16 @@ const button = (label) => later.main.querySelectorAll('button').find((b) => b.te
     [`card=40&gen=&fg=3x&others${OLD}`],
     [`card=40&gen=&fg=6x${NEW}`, 'fg40'],
     [`card=40&gen=&fg=6x&vsync${OLD}`, 'fgmost:NVIDIA DLSS:2'],
+    // At 2x an RTX 40's wait for the screen like those of an RTX 50, also where it was asked for more and has 2x; what Native makes does not.
+    [`card=40&gen=&fg=2x&vsync&nvfiles&hz=60${NEW}`, 'fgvsync:60:2:30'],
+    [`card=40&gen=&fg=2x&vsync&nvfiles&hz=60&nosl${NEW}`],
+    [`card=40&gen=&fg=3x&sync&nvfiles&hz=60${NEW}`, 'fgmost:NVIDIA DLSS:2', 'fg40sync:Sync interval:Screen & HDR:The game’s own', 'fgvsync:60:2:30'],
+    [`card=40&gen=&fg=3x&vsync&nvfiles&hz=60${NEW}`, 'fg40'],
+    [`card=40&gen=&fg=3x&sync&nvfiles&hz=60&others${NEW}`, 'fgvsync:60:3:20'],
     ['card=50&gen=&fg=5x&vsync&nvfiles', 'fgvsync:144:5:29'],
+    // At 3x and more by the same rule as at 2x, which is the game's own.
+    [`card=50&gen=&fg=3x&vsync&nvfiles&hz=120${NEW}`, 'fgvsync:120:3:40'],
+    [`card=50&gen=&fg=3x&vsync&nvfiles&hz=120&limit=30${NEW}`],
     ['card=50&gen=&fg=5x&sync&nvfiles', 'fgvsync:144:5:29'],
     ['card=50&gen=&fg=5x&vsync&nvfiles&nosl'],
     [`card=40&gen=xess&fg=4x&vsync${NEW}`, 'fgxess', 'fgmost:Intel XeSS:2'],
@@ -1752,6 +2000,7 @@ const button = (label) => later.main.querySelectorAll('button').find((b) => b.te
   assert.equal(count(fresh, 'native_update'), 1);
   assert.ok(fresh.S.engines.native.installed && !getIt(fresh) && fresh.main.querySelector('[data-engine=native]').disabled !== true, 'installed, it can be chosen');
   assert.deepEqual(chosen(fresh), [], 'and choosing it stays the player\'s');
+  assert.equal(count(fresh, 'update_check'), 0, 'nor is the list asked for by an install, where the player has not looked');
   // None to fetch, or a card that could not run it: nothing to install, and the reason of the card.
   for (const [query, why] of [['?engines&nativeno=no_engine', ''], ['?engines&nativeno=no_engine&nativegpu=sm_old&offered', 'eng_why_sm_old']]) {
     const w = await open(query);
@@ -1775,6 +2024,16 @@ const button = (label) => later.main.querySelectorAll('button').find((b) => b.te
   assert.ok(getIt(up).textContent === up.words.v_update[0] && up.main.textContent.includes(tag) && up.main.textContent.includes(up.words.v_in_use[0]));
   await getIt(up).fire('click');
   assert.ok(count(up, 'native_update') === 1 && !getIt(up) && up.S.engines.native.version === '1.0.1');
+  // With a launcher to get as well, its button is still there after Native's update, without asking the server for the list again.
+  const two = await open('?engines=native&offered&updates');
+  two.use('en');
+  await two.checkUpdates(true);
+  await two.go('versions');
+  assert.ok(getIt(two) && two.main.querySelector('[data-action=launcher_update]'));
+  await getIt(two).fire('click');
+  const still = two.main.querySelector('[data-action=launcher_update]');
+  assert.ok(!getIt(two) && still && !still.disabled, 'the launcher can still be updated');
+  assert.deepEqual([...two.calls].filter((c) => c[0] === 'update_check').map((c) => c[1].known), [false, true]);
   const same = await open('?engines=native&updates');
   same.use('en');
   await same.checkUpdates(true);
@@ -1794,9 +2053,25 @@ const button = (label) => later.main.querySelectorAll('button').find((b) => b.te
     if (asks) {
       await new Promise((r) => setTimeout(r));
       assert.ok(w.document.getElementById('modal').textContent.includes(text('ns_q')), query);
+      assert.ok(w.document.getElementById('modal').textContent.includes(w.words.ns_newer[0].split('(')[0].replace('{0}', `SUSPECT ${here}`)), `${query}: those that go are the newer ones`);
       assert.equal(count(w, 'saves_do'), 0, 'not before the answer');
-      await [...w.document.querySelectorAll('#modal button')].find((b) => b.textContent === w.words.v_use[0]).fire('click');
+      await [...w.document.querySelectorAll('#modal button')].find((b) => b.textContent === text('ns_bring')).fire('click');
     }
+    await done;
+    assert.deepEqual({ ...w.calls.filter(([name]) => name === 'saves_do').at(-1)[1] }, { native, what: 'bring', id: '' }, query);
+    assert.equal(w.document.getElementById('toasts').textContent.includes(text('ns_before')), asks, `${query}: where the replaced ones are`);
+  }
+  // The other way without changing the engine first: those here go to the other engine.
+  for (const [query, there, native] of [['?engines&nativesaves', 'NATIVE', true], ['?engines=native&nativesaves', 'CLASSIC', false]]) {
+    const w = await open(query);
+    w.use('en');
+    await w.go('saves');
+    const send = w.words.ns_send[0].replace('{0}', `SUSPECT ${there}`);
+    const done = [...w.main.querySelectorAll('button')].find((b) => b.textContent === send).fire('click');
+    await new Promise((r) => setTimeout(r));
+    const asked = w.document.getElementById('modal').textContent;
+    assert.ok(asked.includes(`Replace the saved games of SUSPECT ${there}`) && !asked.includes(w.words.ns_newer[0].split(':')[0]), asked);
+    await [...w.document.querySelectorAll('#modal button')].find((b) => b.textContent === send).fire('click');
     await done;
     assert.deepEqual({ ...w.calls.filter(([name]) => name === 'saves_do').at(-1)[1] }, { native, what: 'bring', id: '' }, query);
   }
@@ -1823,9 +2098,57 @@ const button = (label) => later.main.querySelectorAll('button').find((b) => b.te
     await w.go('play');
     const lines = w.main.querySelector('.checks').textContent;
     assert.ok(lines.includes(w.words[said][0].replace('{0}', 'NVIDIA GeForce RTX 3070')), code);
-    assert.ok(!/GTX|RTX 20/.test(lines.replace('RTX 3070', '')), `${code}: NVIDIA's models are Classic's to name`);
+    // (The cards with mesh shaders are named, those of every maker.)
+    assert.ok(code === 'no_mesh_shaders' ? /RX 6000/.test(lines) && /Intel Arc/.test(lines) : !/GTX|RTX 20/.test(lines.replace('RTX 3070', '')), `${code}: NVIDIA's models alone are Classic's to name`);
     assert.equal(w.playButton()[0].disabled, true, code);
   }
+}
+{
+  // Resizable BAR on, on for nothing, never there or not known: each is said, and none of them sends anybody to the BIOS.
+  const amd = 'AMD Radeon RX 7800 XT';
+  const inWords = (w, key, lang) => (({ en: w.words[key][0], es: w.words[key][1] })[lang] ?? w.locales[lang][key]);
+  for (const code of ['rebar', 'rebar_unoffered', 'rebar_none', 'rebar_unknown']) {
+    const w = await open(`?engines=native&amd&rebar=${code}`);
+    for (const lang of ['en', 'es', ...Object.keys(w.locales)]) {
+      w.use(lang);
+      await w.go('play');
+      const line = w.main.querySelectorAll('.checks li').find((li) => li.textContent === inWords(w, `c_${code}`, lang).replace('{0}', amd));
+      assert.equal(line?.getAttribute('class'), code === 'rebar' ? 'ok-c' : 'info-c', `${lang} ${code}`);
+      assert.ok(!w.main.querySelector('.checks').textContent.includes(inWords(w, 'c_no_rebar', lang).replace('{0}', amd)), `${lang} ${code}`);
+    }
+    assert.ok(w.playButton()[0].disabled !== true, code);
+  }
+  // A GTX 16 with nothing installed: SUSPECT NATIVE is advised over the button that downloads Classic, which stays, and in
+  // Versions; with Classic there, or SUSPECT NATIVE in use, the first page is as it was.
+  const advised = (w) => w.main.querySelector('[data-home=no_ray_tracing]');
+  const about = (w, lang) => inWords(w, 'c_no_ray_tracing', lang).replace('{0}', 'NVIDIA GeForce GTX 1660');
+  const fresh = await open('?engines&new&gtx16&nativeno=no_engine&offered&updates');
+  for (const lang of [...Object.keys(fresh.locales), 'es', 'en']) {
+    fresh.use(lang);
+    await fresh.go('play');
+    assert.ok(advised(fresh).textContent.includes(about(fresh, lang)), lang);
+  }
+  assert.ok(fresh.playButton()[0].disabled !== true, 'advice stops nothing');
+  const looking = fresh.checkUpdates(true);
+  await advised(fresh).querySelector('button').fire('click');
+  assert.equal(fresh.S.page, 'versions', 'where SUSPECT NATIVE is got, also while the launcher looks for what is new');
+  await looking;
+  // SUSPECT NATIVE alone: its own list says nothing of it, and who goes for Classic is told where it is downloaded.
+  const alone = await open('?engines=native&classicno=no_engine&new&gtx16');
+  alone.use('en');
+  await alone.refreshChecks();
+  await alone.go('play');
+  assert.ok(!advised(alone) && !alone.main.querySelector('.checks').textContent.includes(about(alone, 'en')));
+  await alone.main.querySelector('[data-focus=engine-classic]').fire('click');
+  assert.equal(alone.S.page, 'versions');
+  assert.ok(advised(alone).textContent.includes(about(alone, 'en')) && !advised(alone).querySelector('button'));
+  const kept = await open('?engines&gtx16');
+  kept.use('en');
+  await kept.go('play');
+  assert.equal(advised(kept), null);
+  assert.ok(kept.main.querySelector('.checks').textContent.includes(about(kept, 'en')));
+  await kept.go('versions');
+  assert.equal(advised(kept), null);
 }
 {
   // What to play with, on the first page: Classic's is a view of its options, SUSPECT NATIVE's is the launcher's to keep.

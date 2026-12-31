@@ -10,6 +10,9 @@
 //!
 //! [`keep_played`] also makes one after each session (`saves/played.rs`). What keeps all of this whole when
 //! something else happens meanwhile is in `saves/safe.rs`.
+//!
+//! What goes wrong is answered with a code (`saves_link`), and with why after it where there is more to say
+//! (`saves_copy:saves_link`): the window has the words of each, `e_<code>` in `ui/i18n.js`.
 
 mod played;
 mod safe;
@@ -159,7 +162,7 @@ fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
         let kind = e.file_type().map_err(|e| e.to_string())?;
         let target = to.join(e.file_name());
         if kind.is_symlink() {
-            return Err("the saves folder holds a link: nothing was changed".into());
+            return Err("saves_link".into());
         } else if kind.is_dir() {
             if !unfinished(&e.file_name()) {
                 copy_tree(&e.path(), &target)?;
@@ -202,7 +205,7 @@ fn store(p: &Places, prefix: &str, at: u64, name: &str) -> Result<String, String
     let id = (0..1000)
         .map(|n| format!("{prefix}{at}-{n}"))
         .find(|id| !p.library.join(id).exists())
-        .ok_or("too many copies at once")?;
+        .ok_or("saves_many")?;
     let part = p.library.join(format!("{id}.part"));
     let done = safe::copy_whole(&p.saves, &part.join("saves"))
         .and_then(|()| std::fs::write(part.join("name.txt"), name).map_err(|e| e.to_string()))
@@ -216,9 +219,9 @@ fn store(p: &Places, prefix: &str, at: u64, name: &str) -> Result<String, String
 /// Copies the current saves to the library; the copy's id, or none when there is nothing to copy.
 fn keep(p: &Places, name: &str, automatic: bool) -> Result<Option<String>, String> {
     if !valid_name(name) {
-        return Err("the name of the copy is not valid".into());
+        return Err("saves_name".into());
     }
-    let failed = |why| format!("the copy failed, nothing was changed: {why}");
+    let failed = |why| format!("saves_copy:{why}");
     // Games behind a link are not "nothing to copy": what comes next could take them away.
     safe::patiently(|| safe::tree(&p.saves)).map_err(failed)?;
     if containers(&p.saves).is_empty() {
@@ -269,7 +272,7 @@ pub fn backup_before_version(p: &Places, tag: &str, now: u64) -> Result<Option<P
         let _ = std::fs::remove_dir_all(&part);
         if let Err(why) = safe::patiently(|| safe::copy_whole(&p.saves, &part.join("saves"))).and_then(|()| safe::rename(&part, &target)) {
             let _ = std::fs::remove_dir_all(&part);
-            return Err(format!("Saves backup failed, the game was not started / La copia de seguridad de tus partidas falló, el juego no se inició: {why}"));
+            return Err(format!("saves_start:{why}"));
         }
         safe::sweep(&root);
         let at = |d: &Path| name_of(d).split('-').next().and_then(|s| s.parse().ok()).unwrap_or(0);
@@ -348,7 +351,7 @@ pub fn slots(p: &Places) -> Vec<Slot> {
 fn remove_containers(p: &Places, which: impl Fn(&str) -> bool) -> Result<usize, String> {
     let mut gone = 0;
     for c in containers(&p.saves).iter().filter(|c| which(&name_of(c))) {
-        std::fs::remove_dir_all(c).map_err(|e| format!("{e} (a copy of the saves was kept)"))?;
+        std::fs::remove_dir_all(c).map_err(|e| format!("saves_kept:{e}"))?;
         gone += 1;
     }
     Ok(gone)
@@ -375,7 +378,7 @@ pub fn change(p: &Places, what: &str, id: &str, in_use: &dyn Fn() -> bool) -> Re
 /// Takes one saved game away (a copy of all of them is kept first).
 fn delete_slot(p: &Places, id: &str) -> Result<(), String> {
     if slot_name(id).is_none() || !containers(&p.saves).iter().any(|c| name_of(c) == id) {
-        return Err("that saved game is not there".into());
+        return Err("saves_gone".into());
     }
     keep(p, "Before deleting a saved game", true)?;
     remove_containers(p, |c| c == id).map(drop)
@@ -389,10 +392,15 @@ fn start_over(p: &Places) -> Result<(), String> {
 
 /// Plays a copy of the library: the current saves are kept first, then replaced.
 fn restore(p: &Places, id: &str) -> Result<(), String> {
+    replace(p, id, "Before choosing another saved game")
+}
+
+/// `why`: the name of the copy of the saves that go.
+fn replace(p: &Places, id: &str, why: &str) -> Result<(), String> {
     let from = p.library.join(id).join("saves");
     // One with nothing in it is no copy of the launcher's: it was emptied since.
     if !valid_copy(id) || !plain_dir(&from) || containers(&from).is_empty() {
-        return Err("that copy is not there".into());
+        return Err("saves_gone".into());
     }
     // Complete beside the saves before they are swapped.
     let (next, before) = (
@@ -407,7 +415,7 @@ fn restore(p: &Places, id: &str) -> Result<(), String> {
     let swap = || {
         safe::patiently(|| safe::copy_whole(&from, &next))?;
         // After `next` is made: keeping this one may push the oldest automatic copy out.
-        keep(p, "Before choosing another saved game", true)?;
+        keep(p, why, true)?;
         let had = p.saves.exists();
         if had {
             safe::rename(&p.saves, &before)?;
@@ -419,6 +427,9 @@ fn restore(p: &Places, id: &str) -> Result<(), String> {
     let _ = std::fs::remove_dir_all(if done.is_ok() { &before } else { &next });
     done
 }
+
+/// The copy of the saves that [`bring`] replaces; the window says it in the player's language (`ns_before`).
+const BROUGHT: &str = "Before bringing the other engine's games";
 
 /// Puts the saved games of the other engine in the place of these, which are copied to the library first. Both engines
 /// keep them the same way, and those of `from` are only read. The game's own settings stay each engine's; one that has
@@ -432,7 +443,7 @@ pub fn bring(p: &Places, from: &Places, in_use: &dyn Fn() -> bool) -> Result<(),
         return Err("no_saves".into());
     }
     let id = import_dir(p, &from.saves, "From the other engine")?;
-    let done = restore(p, &id);
+    let done = replace(p, &id, BROUGHT);
     // The other engine still has them.
     let _ = safe::take_away(&p.library.join(id));
     done?;
@@ -447,7 +458,7 @@ pub fn bring(p: &Places, from: &Places, in_use: &dyn Fn() -> bool) -> Result<(),
 fn delete_copy(p: &Places, id: &str) -> Result<(), String> {
     let dir = p.library.join(id);
     if !valid_copy(id) || !plain_dir(&dir) {
-        return Err("that copy is not there".into());
+        return Err("saves_gone".into());
     }
     safe::take_away(&dir)
 }
@@ -489,7 +500,7 @@ fn import_size(dir: &Path, files: &mut usize, bytes: &mut u64) -> Result<(), Str
         let e = e.map_err(|e| e.to_string())?;
         let kind = e.file_type().map_err(|e| e.to_string())?;
         if kind.is_symlink() {
-            return Err("the saved game holds a link: nothing was imported".into());
+            return Err("saves_from_link".into());
         } else if kind.is_dir() {
             import_size(&e.path(), files, bytes)?;
         } else {
@@ -497,7 +508,7 @@ fn import_size(dir: &Path, files: &mut usize, bytes: &mut u64) -> Result<(), Str
             *bytes += e.metadata().map_err(|e| e.to_string())?.len();
         }
         if *files > IMPORT_MAX_FILES || *bytes > IMPORT_MAX_BYTES {
-            return Err("that is too big to be a saved game of this game: nothing was imported".into());
+            return Err("saves_big".into());
         }
     }
     Ok(())
@@ -506,18 +517,18 @@ fn import_size(dir: &Path, files: &mut usize, bytes: &mut u64) -> Result<(), Str
 /// Unpacks a `.zip` into `to`: names that would leave `to` and links are refused, as are huge archives.
 pub(crate) fn unzip(file: &Path, to: &Path) -> Result<(), String> {
     let f = std::fs::File::open(file).map_err(|e| e.to_string())?;
-    let mut zip = zip::ZipArchive::new(f).map_err(|e| format!("not a zip file the launcher can read: {e}"))?;
+    let mut zip = zip::ZipArchive::new(f).map_err(|_| "saves_zip")?;
     if zip.len() > IMPORT_MAX_FILES {
-        return Err("that is too big to be a saved game of this game: nothing was imported".into());
+        return Err("saves_big".into());
     }
     let mut total = 0u64;
     for i in 0..zip.len() {
-        let mut entry = zip.by_index(i).map_err(|e| e.to_string())?;
+        let mut entry = zip.by_index(i).map_err(|_| "saves_zip")?;
         let Some(rel) = entry.enclosed_name() else {
-            return Err("the zip holds a name that leaves its folder: nothing was imported".into());
+            return Err("saves_zip".into());
         };
         if entry.is_symlink() {
-            return Err("the zip holds a link: nothing was imported".into());
+            return Err("saves_from_link".into());
         }
         let target = to.join(rel);
         if entry.is_dir() {
@@ -526,7 +537,7 @@ pub(crate) fn unzip(file: &Path, to: &Path) -> Result<(), String> {
         }
         total += entry.size();
         if total > IMPORT_MAX_BYTES {
-            return Err("that is too big to be a saved game of this game: nothing was imported".into());
+            return Err("saves_big".into());
         }
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -534,9 +545,10 @@ pub(crate) fn unzip(file: &Path, to: &Path) -> Result<(), String> {
         let mut out = std::fs::File::create(&target).map_err(|e| e.to_string())?;
         // The real size, not the one the archive claims.
         let written = std::io::copy(&mut (&mut entry).take(IMPORT_MAX_BYTES + 1), &mut out)
-            .map_err(|e| e.to_string())?;
+            // What Windows does not say is the archive's own: it is cut, or its bytes are not those it was made with.
+            .map_err(|e| if e.raw_os_error().is_some() { e.to_string() } else { "saves_zip".into() })?;
         if written > entry.size() {
-            return Err("the zip is damaged: nothing was imported".into());
+            return Err("saves_zip".into());
         }
     }
     Ok(())
@@ -559,7 +571,7 @@ fn import_dir(p: &Places, dir: &Path, name: &str) -> Result<String, String> {
     let mut found = Vec::new();
     find_containers(dir, 0, &mut found);
     if !found.iter().any(|c| slot_name(&name_of(c)).is_some()) {
-        return Err("no saved game of this game was found there (folders named SARC0001~... and so on)".into());
+        return Err("saves_none".into());
     }
     let (mut files, mut bytes) = (0, 0);
     for c in &found {
@@ -583,7 +595,7 @@ fn import_dir(p: &Places, dir: &Path, name: &str) -> Result<String, String> {
     let id = (0..1000)
         .map(|n| format!("{OWN}{now}-{n}"))
         .find(|id| !p.library.join(id).exists())
-        .ok_or("too many copies at once")?;
+        .ok_or("saves_many")?;
     let part = p.library.join(format!("{id}.part"));
     let (user, service) = home(p);
     let place = part.join("saves").join(user).join(service);
@@ -594,7 +606,7 @@ fn import_dir(p: &Places, dir: &Path, name: &str) -> Result<String, String> {
         .and_then(|()| std::fs::rename(&part, p.library.join(&id)).map_err(|e| e.to_string()));
     if let Err(why) = done {
         let _ = std::fs::remove_dir_all(&part);
-        return Err(format!("the import failed, nothing was changed: {why}"));
+        return Err(format!("saves_import:{why}"));
     }
     Ok(id)
 }
@@ -612,15 +624,15 @@ fn import(p: &Places, from: &Path) -> Result<String, String> {
         .take(36)
         .collect();
     let name = format!("Imported: {}", if label.trim().is_empty() { "saves" } else { label.trim() });
-    let meta = std::fs::symlink_metadata(from).map_err(|_| "that file or folder is not there".to_string())?;
+    let meta = std::fs::symlink_metadata(from).map_err(|_| "import_gone")?;
     if meta.file_type().is_symlink() {
-        return Err("that is a link: choose the folder itself".into());
+        return Err("saves_from_link".into());
     }
     if meta.is_dir() {
         let inside = |q: &Path| q.canonicalize().ok();
         if let (Some(f), Some(l)) = (inside(from), inside(&p.library)) {
             if f.starts_with(&l) || l.starts_with(&f) {
-                return Err("choose a folder outside the launcher's copies".into());
+                return Err("saves_inside".into());
             }
         }
         return import_dir(p, from, &name);
@@ -629,7 +641,7 @@ fn import(p: &Places, from: &Path) -> Result<String, String> {
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("zip"));
     if !zip {
-        return Err("choose a folder or a .zip file".into());
+        return Err("saves_kind".into());
     }
     let now = seconds(std::time::SystemTime::now());
     let unpacked = p.library.join(format!("import-{now}-{}.tmp", std::process::id()));
@@ -792,7 +804,7 @@ mod tests {
         assert_eq!((read(&classic, settings, "v3").as_deref(), read(&classic, settings, "v9")), (Some("classic's"), None));
         assert_eq!(read(&native, SLOT, "v2").as_deref(), Some("two"), "only read");
         let kept = list(&classic).copies;
-        assert_eq!((kept.len(), kept[0].kind), (1, "safety"));
+        assert_eq!((kept.len(), kept[0].kind, kept[0].name.as_str()), (1, "safety", BROUGHT));
         assert!(list(&native).copies.is_empty(), "each engine has its own copies");
         restore(&classic, &kept[0].id).unwrap();
         assert_eq!(read(&classic, SLOT, "v3").as_deref(), Some("one"));
@@ -855,11 +867,13 @@ mod tests {
         w.start_file("../SARC0002~ab/0", o).unwrap();
         w.write_all(b"x").unwrap();
         w.finish().unwrap();
-        assert!(import(&p, &bad).is_err());
+        assert_eq!(import(&p, &bad).unwrap_err(), "saves_zip");
+        std::fs::write(&bad, "no zip").unwrap();
+        assert_eq!(import(&p, &bad).unwrap_err(), "saves_zip");
         let empty = root.join("empty");
         std::fs::create_dir_all(empty.join("Player~ab")).unwrap();
-        assert!(import(&p, &empty).is_err());
-        assert!(import(&p, &p.library).is_err());
+        assert_eq!(import(&p, &empty).unwrap_err(), "saves_none");
+        assert_eq!(import(&p, &p.library).unwrap_err(), "saves_inside");
         std::fs::remove_dir_all(root.parent().unwrap()).unwrap();
     }
 }

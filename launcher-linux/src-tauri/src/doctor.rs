@@ -115,7 +115,12 @@ pub struct Found<'a> {
     /// Wine's NTSync is in the kernel.
     pub ntsync: bool,
     pub driver_dlss: bool,
+    /// The version of Classic that PLAY starts, or none when it starts Native.
     pub engine: Option<&'a Installed>,
+    /// The version of Native that PLAY starts.
+    pub native: Option<String>,
+    /// Whether the card runs that engine: `gpu::native_verdict` or Classic's.
+    pub verdict: &'static str,
     /// NVIDIA's files the engine lacks.
     pub nvidia_missing: Option<usize>,
     pub game_ok: bool,
@@ -140,11 +145,23 @@ fn sentence(c: &Check) -> Option<String> {
     Some(if c.fix.is_empty() { text.to_string() } else { format!("{text}. Try: {}", c.fix) })
 }
 
+/// Why the engine PLAY starts does not run on this PC's card.
+fn card_problem(verdict: &str) -> Option<&'static str> {
+    match verdict {
+        "ok" => None,
+        "no_nvidia" => Some("Classic runs on NVIDIA cards only and there is none; Native also runs on Radeon and Intel cards with mesh shaders (RX 6000, Arc or later)"),
+        "no_gpu" => Some("Vulkan lists no graphics card: a part of its driver is missing (for Radeon and Intel, Mesa's Vulkan driver)"),
+        _ => Some("the graphics card has no mesh shaders, which the engine needs"),
+    }
+}
+
 /// What this PC has and lacks for a start through Proton.
 pub fn report(f: &Found) -> Value {
     let mut problems: Vec<String> = linux_checks(f.start).iter().filter_map(sentence).collect();
+    problems.extend(card_problem(f.verdict).map(str::to_string));
     match f.engine {
-        None => problems.push("no engine is installed: choose Versions in the launcher, or run it with --get-engine".into()),
+        None if f.native.is_some() => {}
+        None => problems.push("no engine is installed: choose Versions in the launcher, or run it with --get-native (any card with mesh shaders) or --get-engine (Classic, NVIDIA only)".into()),
         Some(e) if !e.missing.is_empty() => problems.push(format!("files are missing beside the engine: {}", e.missing.join(", "))),
         Some(_) => {}
     }
@@ -154,6 +171,7 @@ pub fn report(f: &Found) -> Value {
     json!({
         "launcher": crate::VERSION,
         "engine": f.engine.map(|e| e.version.as_str()),
+        "native": f.native,
         "distribution": os_release(f.os, "ID"),
         "distribution_version": os_release(f.os, "VERSION_ID"),
         "kernel": f.kernel.trim(),
@@ -224,7 +242,7 @@ mod tests {
 
     #[test]
     fn should_give_a_report_that_names_what_is_missing_and_how_to_get_it() {
-        let nothing = LinuxFacts { distro: Distro::Arch, umu: false, proton: None, compiler: false, cabextract: false, writable: true, driver: Driver { card: true, ..Driver::default() } };
+        let nothing = LinuxFacts { native: false, distro: Distro::Arch, umu: false, proton: None, compiler: false, cabextract: false, writable: true, driver: Driver { card: true, ..Driver::default() } };
         let mut found = Found {
             start: &nothing,
             os: "ID=arch\n",
@@ -237,6 +255,8 @@ mod tests {
             ntsync: true,
             driver_dlss: false,
             engine: None,
+            native: None,
+            verdict: "ok",
             nvidia_missing: None,
             game_ok: false,
         };
@@ -257,6 +277,14 @@ mod tests {
         assert_eq!(r["problems"], json!([]), "{r}");
         assert_eq!((r["engine"].as_str(), r["proton"].as_str(), r["nvidia_driver"]["module"].as_str()), (Some("2.1.0"), Some("GE-Proton11-19"), Some("620.85.02")));
         assert!(!r.to_string().contains("someone") && !r.to_string().contains("/home"), "no folder: {r}");
+
+        // Native on a Radeon: nothing of NVIDIA's is missed. And on a card for neither engine it is said why.
+        let radeon = LinuxFacts { native: true, proton: all.proton.clone(), compiler: false, cabextract: false, driver: Driver::default(), ..all };
+        (found.start, found.engine, found.native) = (&radeon, None, Some("v3.2.2".into()));
+        let r = report(&found);
+        assert_eq!((&r["problems"], r["native"].as_str()), (&json!([]), Some("v3.2.2")), "{r}");
+        found.verdict = "no_nvidia";
+        assert!(report(&found)["problems"][0].as_str().is_some_and(|p| p.contains("NVIDIA cards only") && p.contains("Radeon")));
     }
 
     /// Every check of the start has words of its own here, and no code is shown bare.

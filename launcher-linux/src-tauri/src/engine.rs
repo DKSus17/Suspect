@@ -363,6 +363,8 @@ pub struct Start {
     pub driver: String,
     /// An engine with a settings file of its own ([`takes_toml`]): it is not prepared.
     pub toml: bool,
+    /// Suspect Native (`native.rs`), and no version of Classic.
+    pub native: bool,
     /// The settings file such an engine is given, and what goes in it when it is this run's alone.
     pub config: PathBuf,
     pub config_text: Option<String>,
@@ -626,7 +628,7 @@ fn first_settings(home: &Home, root: &Path, pc: &Pc) -> Result<(), String> {
 pub struct Progress {
     /// "preparing", "running", "ended", "failed" or "cancelled".
     pub state: &'static str,
-    /// "proton", "scanning", "translating" or "making" while preparing.
+    /// "proton", "scanning", "translating" or "making" while preparing; "native_programs" or "native_pipelines" by Native.
     pub stage: &'static str,
     pub done: u64,
     pub total: u64,
@@ -638,12 +640,12 @@ pub struct Progress {
 
 static CHILD: Mutex<Option<u32>> = Mutex::new(None);
 static BUSY: AtomicBool = AtomicBool::new(false);
-static CANCEL: AtomicBool = AtomicBool::new(false);
+pub(crate) static CANCEL: AtomicBool = AtomicBool::new(false);
 
 /// Held while something of ours runs; one at a time.
-struct Busy;
+pub(crate) struct Busy;
 impl Busy {
-    fn take() -> Result<Busy, String> {
+    pub(crate) fn take() -> Result<Busy, String> {
         (!BUSY.swap(true, Ordering::SeqCst)).then_some(Busy).ok_or_else(|| "busy".into())
     }
 }
@@ -694,9 +696,9 @@ fn processes() -> Vec<String> {
     crate::linux::processes()
 }
 
-/// "" when nothing runs, "suspect" for this engine, "other" for another edition's game.
+/// "" when nothing runs, "suspect" for an engine of ours, "other" for another edition's game.
 pub fn running_game() -> &'static str {
-    running_of(&processes())
+    if crate::native::game_open() { "suspect" } else { running_of(&processes()) }
 }
 
 pub fn running_of(all: &[String]) -> &'static str {
@@ -749,7 +751,7 @@ pub fn stderr_log(log: &Path) -> PathBuf {
     with_end(log, ".proton.log")
 }
 
-fn spawn(start: &Start, args: &[String], log: &Path, more: &[(&str, String)]) -> Result<Child, String> {
+pub(crate) fn spawn(start: &Start, args: &[String], log: &Path, more: &[(&str, String)]) -> Result<Child, String> {
     let file = |p: PathBuf| std::fs::File::create(p).map_err(|e| format!("log: {e}"));
     let mut c = engine_command(start, args);
     for (k, _) in std::env::vars_os() {
@@ -815,7 +817,7 @@ pub fn with_end(log: &Path, end: &str) -> PathBuf {
     name.into()
 }
 
-fn log_name(end: &str) -> String {
+pub(crate) fn log_name(end: &str) -> String {
     use std::sync::atomic::AtomicU32;
     static N: AtomicU32 = AtomicU32::new(0);
     let now = std::time::SystemTime::now();
@@ -989,7 +991,7 @@ pub(crate) fn mark_prepared(start: &Start) -> Result<(), String> {
 }
 
 /// The whole lines a growing file gained since `read`.
-fn new_lines(path: &Path, read: &mut u64) -> Vec<String> {
+pub(crate) fn new_lines(path: &Path, read: &mut u64) -> Vec<String> {
     use std::io::{Read, Seek, SeekFrom};
     let Ok(mut f) = std::fs::File::open(path) else { return Vec::new() };
     let mut bytes = Vec::new();
@@ -1025,8 +1027,8 @@ pub fn play(home: &Home, cfg: &Config, pc: &Pc, start: &Start, say: &dyn Fn(Prog
         return Err("running".into());
     }
     crate::sessions::prune_logs(home);
-    let saves = crate::saves::places(&home.root);
-    crate::saves::backup_before_version(&saves, &start.tag, home::now())?;
+    let _saves = crate::saves::hold(home)?;
+    crate::saves::backup_before_version(&crate::saves::places(&home.root), &start.tag, home::now())?;
     CANCEL.store(false, Ordering::SeqCst);
     // Kept to the end of the run: what a run has for itself alone goes with it.
     let _run = if start.toml { Some(toml_start::before(home, start)?) } else { first_settings(home, &start.root, pc).map(|()| None)? };
@@ -1078,8 +1080,8 @@ pub fn play(home: &Home, cfg: &Config, pc: &Pc, start: &Start, say: &dyn Fn(Prog
 }
 
 /// What a run is started with, noted beside its log.
-fn launch_note(start: &Start) -> serde_json::Value {
-    let mut note = serde_json::json!({ "Engine": "suspect", "Version": start.tag, "Console": start.console, "Picture": start.picture, "Settings": start.settings });
+pub(crate) fn launch_note(start: &Start) -> serde_json::Value {
+    let mut note = serde_json::json!({ "Engine": if start.native { crate::native::NATIVE } else { "suspect" }, "Version": start.tag, "Console": start.console, "Picture": start.picture, "Settings": start.settings });
     if !start.runtime.is_empty() {
         note["Proton"] = start.runtime.clone().into();
     }

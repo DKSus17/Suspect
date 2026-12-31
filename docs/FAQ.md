@@ -10,7 +10,7 @@ Suspect 3.0.0 has two engines, Suspect Native and Suspect Classic. Where an answ
 
 | | |
 | --- | --- |
-| **Install and update** | [Which engine should I choose?](#which-engine-should-i-choose)<br>[Which engine am I running?](#which-engine-am-i-running)<br>[How do I upgrade?](#how-do-i-upgrade)<br>[Does the launcher update itself?](#does-the-launcher-update-itself)<br>[Will I lose my saves when I upgrade?](#will-i-lose-my-saves-when-i-upgrade)<br>[Can I bring my settings from another launcher?](#can-i-bring-my-settings-from-another-launcher)<br>[Can I start from Steam or the desktop?](#can-i-start-from-steam-or-the-desktop)<br>[How do I change the language?](#how-do-i-change-the-language)<br>[Can I play on Linux?](#can-i-play-on-linux)<br>[How do I update the Linux launcher from 1.1.0?](#how-do-i-update-the-linux-launcher-from-110) |
+| **Install and update** | [Does my card work?](#does-my-card-work)<br>[Which engine should I choose?](#which-engine-should-i-choose)<br>[Which engine am I running?](#which-engine-am-i-running)<br>[How do I upgrade?](#how-do-i-upgrade)<br>[Does the launcher update itself?](#does-the-launcher-update-itself)<br>[Will I lose my saves when I upgrade?](#will-i-lose-my-saves-when-i-upgrade)<br>[Can I bring my settings from another launcher?](#can-i-bring-my-settings-from-another-launcher)<br>[Can I start from Steam or the desktop?](#can-i-start-from-steam-or-the-desktop)<br>[How do I change the language?](#how-do-i-change-the-language)<br>[Can I play on Linux?](#can-i-play-on-linux)<br>[How do I update the Linux launcher from 1.1.0?](#how-do-i-update-the-linux-launcher-from-110) |
 | **Mods** | [How do I install a mod?](#how-do-i-install-a-mod)<br>[Do I have to move my mods after an update?](#do-i-have-to-move-my-mods-after-an-update)<br>[Where is the Insert menu from 2.x?](#where-is-the-insert-menu-from-2x) |
 | **Shaders** | [Why is the first launch taking so long?](#why-is-the-first-launch-taking-so-long)<br>[Why is the game preparing shaders again?](#why-is-the-game-preparing-shaders-again)<br>[Why do I see a missing shader-replace folder or an unknown prepare command?](#why-do-i-see-a-missing-shader-replace-folder-or-an-unknown-prepare-command) |
 | **Troubleshooting** | [Missing add-ons after a save transfer](#why-are-add-ons-missing-after-i-copy-a-save)<br>[Missing rain audio](#what-can-i-try-if-rain-is-silent)<br>[Antivirus warning about suspect-native](#my-antivirus-warns-about-suspect-native-is-it-a-virus)<br>[Distorted picture in DLSS Balanced](#what-if-only-dlss-balanced-distorts-the-picture) |
@@ -21,6 +21,14 @@ Suspect 3.0.0 has two engines, Suspect Native and Suspect Classic. Where an answ
 | **Privacy and reports** | [What does Discord show?](#what-does-discord-show)<br>[How do I send a session report?](#how-do-i-send-a-session-report) |
 
 ## Install and update
+
+### Does my card work?
+
+- **With both engines** — NVIDIA RTX 20 or newer.
+- **With Suspect Native** — NVIDIA GTX 16, AMD RX 6000 or newer, and Intel Arc. Suspect Classic also starts on a GTX 16, but the light indoors comes out wrong.
+- **These do not work** — NVIDIA GTX 10 and older, and AMD RX 5000, RX 500 and older. They have no mesh shaders, which both engines need.
+
+All that each engine asks for is in [The two engines](COMPATIBILITY.md#the-two-engines). You do not have to look it up: the launcher asks your card, and says for each engine whether it can run and, if not, why. That an engine works on your card says nothing about the FPS you will get.
 
 ### Which engine should I choose?
 
@@ -84,7 +92,7 @@ Open **Settings** and choose one of the 13: English, Spanish, French, Brazilian 
 
 ### Can I play on Linux?
 
-Only experimentally, with the Linux launcher: nobody has played 3.0.0 on Linux yet. Releases are tested on Windows only and include no Linux executable, so you build the launcher from source. It runs the Windows engine of Suspect Classic through Proton with umu-launcher, and does not start Suspect Native. Follow [Installation → Linux](INSTALLATION.md#linux). To update it, pull the repository and run the install script again, as the [Linux launcher guide](../launcher/linux/README.md#update) shows. If the game does not start, see [Troubleshooting](TROUBLESHOOTING.md#the-game-will-not-start-on-linux). If you start the engine with a Proton command of your own, use the [Proton guide](../launcher/linux/PROTON.md).
+Only experimentally, with the Linux launcher. Releases are tested on Windows only and include no Linux executable, so you build the launcher from source. It runs the Windows engines through Proton with umu-launcher: Suspect Classic with an NVIDIA card, Suspect Native also with a Radeon or an Intel card. Follow [Installation → Linux](INSTALLATION.md#linux). To update it, pull the repository and run the install script again, as the [Linux launcher guide](../launcher/linux/README.md#update) shows. If the game does not start, see [Troubleshooting](TROUBLESHOOTING.md#the-game-will-not-start-on-linux). If you start the engine with a Proton command of your own, use the [Proton guide](../launcher/linux/PROTON.md).
 
 ### How do I update the Linux launcher from 1.1.0?
 

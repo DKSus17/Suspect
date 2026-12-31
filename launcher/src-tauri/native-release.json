@@ -1,8 +1,8 @@
 {
-  "tag": "v3.2.0",
-  "version": "3.2.0",
-  "url": "https://github.com/DKSus17/Suspect/releases/download/v3.2.0/Suspect-Native-3.2.0.exe",
-  "size": 40722944,
-  "sha256": "3b566c05e225ca0a5ada2d522c352c2d040990ef96137e946d10685195f7faf6",
+  "tag": "v3.3.0",
+  "version": "3.3.0",
+  "url": "https://github.com/DKSus17/Suspect/releases/download/v3.3.0/Suspect-Native-3.3.0.exe",
+  "size": 47839744,
+  "sha256": "905bcffc4dbf102394355ea9926307c739a17a6edca9906655968bff7f45b5d1",
   "min_launcher": "3.0.1"
 }

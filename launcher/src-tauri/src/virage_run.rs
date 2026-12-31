@@ -23,7 +23,7 @@ pub struct Request {
     /// "series-s" (1280x720 to 1920x1080) or "series-x" (2560x1440 to 3840x2160).
     pub console: &'static str,
     pub route: &'static str,
-    /// `VIRAGE_PRESET`: "custom" or "1080p-standard".
+    /// `VIRAGE_PRESET`: "custom", "1080p-standard", or "portwatch-series-s" and "portwatch-series-x".
     pub preset: &'static str,
     /// `VIRAGE_RUNS`, measured runs of every pass.
     pub runs: u32,
@@ -118,6 +118,14 @@ fn output(console: &str) -> &'static str {
     if console == "series-s" { "1920x1080" } else { "3840x2160" }
 }
 
+/// The level PortWatch asks of the ray-traced shadows, the sun's and the lamps'. Of the other runs it is the engine's own.
+fn traced_shadows(preset: &str) -> Option<&'static str> {
+    match preset {
+        "portwatch-series-x" | "portwatch-series-s" => Some("low"),
+        _ => None,
+    }
+}
+
 /// The start of Classic: the settings file is this run's alone, with everything it does not name at its default.
 fn classic_start(home: &Home, cfg: &Config, pc: &Pc, request: &Request) -> Result<Start, String> {
     let version = engine::chosen(home, cfg).ok_or("no_engine")?;
@@ -133,7 +141,7 @@ fn classic_start(home: &Home, cfg: &Config, pc: &Pc, request: &Request) -> Resul
     }
     let (doc, effective) = all
         .iter()
-        .map(|upscaler| classic_settings(request.console, upscaler))
+        .map(|upscaler| classic_settings(request, upscaler))
         .map(|doc| (settings::effective(&root, &doc, pc, false), doc))
         .zip(&all)
         .find(|((effective, _), upscaler)| effective.upscaler.effective == **upscaler)
@@ -167,11 +175,11 @@ fn classic_start(home: &Home, cfg: &Config, pc: &Pc, request: &Request) -> Resul
     })
 }
 
-fn classic_settings(console: &str, upscaler: &str) -> UnifiedDoc {
+fn classic_settings(request: &Request, upscaler: &str) -> UnifiedDoc {
     let mut doc = UnifiedDoc::new();
     for (id, text) in [
-        ("meta.console", console),
-        ("display.resolution", output(console)),
+        ("meta.console", request.console),
+        ("display.resolution", output(request.console)),
         ("graphics.upscaler", upscaler),
         ("graphics.upscaler_mode", "quality"),
         ("graphics.ray_reconstruction", "off"),
@@ -187,6 +195,12 @@ fn classic_settings(console: &str, upscaler: &str) -> UnifiedDoc {
         ("suspect.discord_presence", "off"),
     ] {
         toml_start::set(&mut doc, id, text);
+    }
+    if let Some(level) = traced_shadows(request.preset) {
+        // (PortWatch wants the port's own figures in VIrage's pictures.)
+        for (id, text) in [("raw_block.rt_directional_shadows", level), ("raw_block.rt_local_shadows", level), ("suspect.monitor", "compact")] {
+            toml_start::set(&mut doc, id, text);
+        }
     }
     doc
 }
@@ -220,17 +234,20 @@ fn native_start(home: &Home, cfg: &Config, pc: &Pc, request: &Request) -> Result
     }
     start.console = request.console;
     start.args = vec!["run".into(), Path::new(&cfg.game_dir).join(GAME_EXE).display().to_string(), "--console".into(), request.console.into()];
-    let dlss = start.env.contains_key("SUSPECT_NATIVE_DLSS_PATH") && pc.card.as_ref().is_some_and(|c| c.arch.rtx());
+    let dlss = start.env.contains_key("SUSPECT_NATIVE_DLSS_PATH") && pc.card_for(true).is_some_and(|c| c.arch.rtx());
     let chosen = std::fs::read_to_string(native::saves(home).saves.with_file_name("settings.ini")).unwrap_or_default();
     let fsr = chosen.lines().filter_map(|line| line.split_once('=')).any(|(key, value)| key.trim() == "upscaler" && value.trim() == "fsr");
     start.config = own.join("data").join(engine::TITLE).join("settings.ini");
-    start.config_text = Some(native_settings(request.console, if dlss && !fsr { "dlss" } else { "fsr" }));
+    start.config_text = Some(native_settings(request, if dlss && !fsr { "dlss" } else { "fsr" }));
+    if traced_shadows(request.preset).is_some() {
+        start.env.insert("SUSPECT_NATIVE_PERF_OVERLAY".into(), "mini".into());
+    }
     Ok(start)
 }
 
-fn native_settings(console: &str, upscaler: &str) -> String {
+fn native_settings(request: &Request, upscaler: &str) -> String {
     let all = [
-        ("resolution", output(console)),
+        ("resolution", output(request.console)),
         ("display_mode", "borderless"),
         ("upscaler", upscaler),
         ("upscaler_mode", "quality"),
@@ -241,13 +258,14 @@ fn native_settings(console: &str, upscaler: &str) -> String {
         ("ray_tracing", "hardware"),
         ("frame_rate", "unlimited"),
     ];
-    std::iter::once("[picture]\n".to_string()).chain(all.map(|(key, value)| format!("{key} = {value}\n"))).collect()
+    let shadows = traced_shadows(request.preset).into_iter().flat_map(|level| [("rt_directional_shadows", level), ("rt_local_shadows", level)]);
+    std::iter::once("[picture]\n".to_string()).chain(all.into_iter().chain(shadows).map(|(key, value)| format!("{key} = {value}\n"))).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gpu::{features, Arch, Card, NVIDIA};
+    use crate::gpu::{features, Arch, Card, AMD, NVIDIA};
     use crate::home::scratch::Scratch;
     use std::process::{Child, Command, Stdio};
 
@@ -257,7 +275,7 @@ mod tests {
 
     fn pc() -> Pc {
         let card = Card { name: "NVIDIA GeForce".into(), vendor: NVIDIA, arch: Arch::Ampere, vram_mb: 8018, feature_level_12: true, mesh_shaders: true, binding_tier: 3, tiled_tier: 2, sm: 0x66, enhanced_barriers: Some(true), ray_tracing: 11, ..Card::default() };
-        Pc { features: features(Some(&card), Some(true)), card: Some(card), hags: Some(true), ram_mb: 16_384, height: 1080, ..Pc::default() }
+        Pc { features: features(Some(&card), Some(true)), native_card: Some(card.clone()), card: Some(card), hags: Some(true), ram_mb: 16_384, height: 1080, ..Pc::default() }
     }
 
     /// Both engines installed, with NVIDIA's files, and a player who changed things in each.
@@ -323,9 +341,31 @@ mod tests {
                 assert!(!start.env.contains_key(name), "{name}");
             }
         }
+        // A Radeon that draws beside this card has no DLSS.
+        let radeon = Pc { native_card: Some(Card { vendor: AMD, arch: Arch::Unknown, ..pc().card.unwrap() }), ..pc() };
+        assert!(native_start(&s.0, &cfg, &radeon, &request(native::NATIVE, "series-s")).unwrap().config_text.unwrap().contains("upscaler = fsr\n"));
         // The player's own upscaler draws the same size, so it is the one that is measured.
         home::write_atomic(&native::saves(&s.0).saves.with_file_name("settings.ini"), b"[picture]\nupscaler = fsr\n").unwrap();
         assert!(native_start(&s.0, &cfg, &pc(), &request(native::NATIVE, "series-s")).unwrap().config_text.unwrap().contains("upscaler = fsr\n"));
+    }
+
+    /// PortWatch's boards: both kinds of ray-traced shadows at Low, and the port's figures in sight.
+    #[test]
+    fn portwatch_gets_its_shadows_and_the_other_runs_do_not() {
+        let (s, cfg) = ready("virage-portwatch");
+        for (console, preset, level) in [("series-x", "portwatch-series-x", "low"), ("series-s", "portwatch-series-s", "low"), ("series-x", "custom", "")] {
+            let classic = classic_start(&s.0, &cfg, &pc(), &Request { preset, ..request(native::CLASSIC, console) }).unwrap();
+            let native = native_start(&s.0, &cfg, &pc(), &Request { preset, ..request(native::NATIVE, console) }).unwrap();
+            let (doc, ini) = (settings::parse(classic.config_text.as_ref().unwrap()), native.config_text.unwrap());
+            for key in ["rt_directional_shadows", "rt_local_shadows"] {
+                assert_eq!(doc.get("raw_block", key).is_some(), !level.is_empty(), "{key}");
+                assert!(level.is_empty() || settings::find(&format!("raw_block.{key}")).unwrap().read(&doc) == level, "{key}");
+                assert_eq!(ini.contains(&format!("\n{key} = {level}\n")), !level.is_empty(), "{ini}");
+            }
+            assert_eq!(settings::find("suspect.monitor").unwrap().read(&doc) == "compact", !level.is_empty());
+            assert_eq!(native.env.contains_key("SUSPECT_NATIVE_PERF_OVERLAY"), !level.is_empty());
+            assert!(!classic.env.contains_key("SUSPECT_RT_SUN_ABOVE_LOW"));
+        }
     }
 
     /// What the player starts with Play before a run and after it is the same, and has nothing of it.

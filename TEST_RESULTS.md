@@ -1,4 +1,49 @@
-**Windows v3.2.0** · [Setup](docs/v3.2.0/release/README.txt) · [Changes](docs/v3.2.0/release/notes.md) · [Español](docs/v3.2.0/release/notas.md)
+**Windows v3.3.0** · [Setup](docs/v3.3.0/release/README.txt) · [Changes](docs/v3.3.0/release/notes.md) · [Español](docs/v3.3.0/release/notas.md)
+
+## v3.3.0
+
+Suspect Classic is the same file as in 3.2.1, and its results are below. One PC: Windows 11, a Ryzen 5 5600X and an RTX 3070 with 8 GB, with a 16:9 screen. The frame rates are of this PC only.
+
+| What | Result |
+| --- | --- |
+| Suspect Native: first start on an installation of 3.2.2, with its shaders already made | 401 of 114,401 made again, in 4 minutes. The next start made none |
+| Suspect Native: **Prepare shaders now** | The command the launcher uses ends well, and no game opens. Not tried with the button |
+| Suspect Native: frame rate against 3.2.2 | 34.5 FPS against 34.0 on average, 1% low of 23.2 against 19.8, and 3 frames of more than 50 ms against 19 over all runs. City route of VIrage 1.1.2, Series S at 1080p with DLSS Quality, no frame generation, no Resizable BAR, three runs of each in turns. One more run of 3.3.0 does not count: it made a shader in the middle of the test |
+| Suspect Native: VIrage 1.1.2 | The Series S quick test, run by the launcher's code, ends and is valid: 34.7 FPS, one run. Not started from the window |
+| The corrections of the picture, seen in the game | Seen: the shadows beside a spotlight, the thin cables, and the FPS panel without frame generation. The others have automatic tests only |
+| Launcher: the page of the keys, from its window | Not tried from the window. Its automatic tests pass |
+| Automatic tests of the launcher | 659 pass, 0 fail, 17 not run |
+| Automatic tests of Suspect Native | Its main part: 1597 pass, 0 fail, 75 not run |
+| Radeon, Intel, RTX 40 and 50 | Not tried: we have none of them |
+| Linux | Not tried in the game or on Linux. The part of the launcher for Linux alone was only read and is not built yet. Its other automatic tests, on Windows: 293 pass, 0 fail, 2 not run |
+
+## v3.2.2
+Suspect Classic is the same file as in 3.2.1, and its results are below. One PC: Windows 11, a Ryzen 5 5600X and an RTX 3070 with 8 GB.
+
+| What | Result |
+| --- | --- |
+| Suspect Native on Radeon cards: that it starts | Not tried: we have no Radeon |
+| Suspect Native in the game, on our RTX 3070 | Not repeated. The code that changes is for Radeon cards only |
+| Automatic tests of the launcher | 638 pass, 0 fail, 16 not run |
+| Automatic tests of Suspect Native's renderer | 782 pass, 0 fail, 53 are not run by themselves. We left out the one that already failed in 3.2.1: nothing in it changes. The tests of the rest of Suspect Native were not repeated |
+
+## v3.2.1
+
+One PC: Windows 11, a Ryzen 5 5600X and an RTX 3070 with 8 GB, with a 16:9 screen, December 30, 2026. The frame rates are of this PC only.
+
+| What | Result |
+| --- | --- |
+| Both engines: first start on an installation of 3.2.0, with its shaders already made | Neither engine made them again |
+| Both engines: VIrage 1.0.1 quick test, Series S, from the launcher's window | Completed and validated. Both looked right and closed with no errors. 18.8 FPS with Suspect Native and 21.0 with Suspect Classic, one run of each, with VIrage's own settings. One of them, `disable_dof`, slows Suspect Native down |
+| Suspect Native: the seven passes of PortWatch, Series S, from the launcher's window | Completed and validated. From 29.5 to 41.9 FPS, by pass |
+| Suspect Native: frame rate against 3.2.0, at 1080p with DLSS Quality | 31.7 FPS with 3.2.1 and 31.6 with 3.2.0. 1% low: 20.3 and 19.7. One run of each, same conditions, with VIrage 1.0.0 and `disable_dof` off |
+| Suspect Native on an Arc B580, in a test build of 3.2.1 | 14 minutes of play with the whole screen lit, by the tester's account and log. It closed with no problems |
+| MVFG under the player's car | Our tests with saved pictures get it right. Not seen while driving in the game |
+| Automatic tests of the launcher | 638 pass, 0 fail, 16 not run |
+| Automatic tests of Suspect Native | 1,501 pass, 1 fails, 68 are not run by themselves. The one that fails is the one of 3.2.0: it only compares a small shader's file with what its source gives today, and they are not the same byte for byte |
+| The changes for Radeon, on Windows and on Linux | Not confirmed in the game |
+| VIrage 1.0.1: PortWatch with Suspect Classic, and on Series X | Not tried |
+| Linux, on our PC | Not tried |
 
 ## v3.2.0
 

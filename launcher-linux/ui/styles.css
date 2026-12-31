@@ -191,9 +191,9 @@ body { grid-template-rows: 48px minmax(0,1fr); }
 .tb-edition, #tb-version, .engine-link { font: 600 12px Consolas,monospace; }
 .tb-edition { color:#C3D1E4; text-transform:uppercase; border-left:1px solid #2A4A73; padding-left:12px; letter-spacing:1px; }
 #tb-version { margin-left:auto; }
-#btn-kofi { display:flex; align-items:center; gap:8px; margin-left:6px; padding:5px 14px; border:0; border-radius:3px; background:var(--accent); color:var(--ink); font:700 13px/1.4 var(--body); transition:background .15s; }
-#btn-kofi:hover { background:var(--hi); }
-#btn-kofi svg { width:15px; height:15px; fill:currentColor; stroke:none; }
+#btn-coffee { display:flex; align-items:center; gap:8px; margin-left:6px; padding:5px 14px; border:0; border-radius:3px; background:var(--accent); color:var(--ink); font:700 13px/1.4 var(--body); transition:background .15s; }
+#btn-coffee:hover { background:var(--hi); }
+#btn-coffee svg { width:15px; height:15px; fill:currentColor; stroke:none; }
 .win-buttons { margin-left:12px; }
 nav { background:#020307; padding:22px 10px 6px; gap:3px; }
 nav button { padding:10px 14px; color:#C3D1E4; border-radius:3px; font-size:14px; }

@@ -398,6 +398,8 @@ tr.pick td:last-child{border-start-end-radius:var(--r-item);border-end-end-radiu
 /* La flecha del valor termina donde los interruptores; «volver al valor por defecto» va antes, sin empujarlos */
 .prefs .o-control>button.sel{padding-inline-end:0}
 .prefs .o-back{order:-1}
+/* Where a new key is waited for (keys.js): the mouse's buttons count inside it */
+.key-zone{display:grid;place-items:center;min-height:160px;padding:24px 32px;border:2px dashed var(--text-3);border-radius:var(--r-seg);text-align:center;cursor:pointer}
 .prefs summary h2{font:650 30px/1.2 var(--font);letter-spacing:-.04em}
 .prefs .o-tools{flex-wrap:wrap;margin-top:12px;min-height:52px}
 .prefs .o-tools .row-flex{gap:10px 26px}

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! All the data here is synthetic, in the shape of VIrage 1.0.0's `run.v1` documents; VIrage's own tool is stood in
+//! All the data here is synthetic, in the shape of VIrage 1.1.2's `run.v1` documents; VIrage's own tool is stood in
 //! for by [`Fake`]. `with_viragesown_tool` runs the real one over documents VIrage's writer made (see its note).
 
 use super::*;
@@ -144,6 +144,25 @@ fn a_bad_zip_or_module_and_a_path_out_of_the_folder_are_refused() {
     assert_eq!(unpack(&zip, &hash, &asi, &s.0.root.join("empty")).err().unwrap(), "virage:module_missing");
 }
 
+/// After a new VIrage the package of the one before goes, and a session that one flew is not held against the new one.
+#[test]
+fn an_earlier_version_leaves_no_package_and_its_cut_session_is_not_judged() {
+    let s = Scratch::new("virage-earlier");
+    let packages = root(&s.0).join("package");
+    for file in [packages.join("v1.0.0").join("virage-v1.0.0").join("mods").join("VIrage.asi"), package_dir(&s.0).join("package.zip"), sessions(&s.0).join("a").join("session.json")] {
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, "x").unwrap();
+    }
+    drop_earlier(&s.0);
+    assert!(!packages.join("v1.0.0").exists() && package_dir(&s.0).join("package.zip").is_file() && sessions(&s.0).join("a").join("session.json").is_file());
+    let (_, _, dir) = session(&s.0, "quick", &GOOD, good);
+    assert!(!of_another_version(&dir));
+    edit(&dir.join("bench-state.json"), |v| v["module_sha256"] = json!("e".repeat(64)));
+    assert!(of_another_version(&dir));
+    std::fs::remove_file(dir.join("bench-state.json")).unwrap();
+    assert!(!of_another_version(&dir), "cut before it was loaded");
+}
+
 #[test]
 fn the_kinds_of_run_and_their_folders() {
     let of = |console, kind| {
@@ -153,7 +172,8 @@ fn the_kinds_of_run_and_their_folders() {
     assert_eq!(of("series-s", "quick"), ("routes/city_60s.flight", "custom", 1, "1"));
     assert_eq!(of("series-s", "reference"), (TRACK, "1080p-standard", 1, "1"));
     assert_eq!(of("series-x", "reference"), (TRACK, "custom", 1, "1"));
-    assert_eq!(of("series-s", "portwatch"), (TRACK, "custom", 1, "auto"));
+    assert_eq!(of("series-s", "portwatch"), (TRACK, "portwatch-series-s", 1, "1"));
+    assert_eq!(of("series-x", "portwatch"), (TRACK, "portwatch-series-x", 1, "1"));
     assert!(request("other", "series-s", "quick").is_err() && request("classic", "ps5", "quick").is_err() && request("classic", "series-s", "x").is_err());
     let s = Scratch::new("virage-claim");
     assert_eq!(claim(&s.0.root, "a").unwrap().0, "a");
@@ -358,6 +378,14 @@ fn the_export_is_virage_s_documents_alone_byte_for_byte() {
     std::fs::write(Path::new(&done.folder).join("mine.txt"), "x").unwrap();
     let again = export(&s.0, &session.id).unwrap();
     assert!(again.folder != done.folder && !Path::new(&again.folder).join("mine.txt").exists());
+    // Of the pictures, the one VIrage marks to send; a name that leads elsewhere, or no such file, is none.
+    let at = dir.join("series").join("pass_01_abismo");
+    std::fs::write(at.join("run_01_snap_02.png"), "png").unwrap();
+    for (file, more) in [("run_01_snap_02.png", 1), ("../pass_01_abismo/run_01_snap_02.png", 0), ("none.png", 0)] {
+        edit(&at.join("run_01.json"), |d| d["snapshots"] = json!({ "items": [{ "file": "run_01_snap_01.png", "send_first": false }, { "file": file, "send_first": true }] }));
+        let done = export(&s.0, &session.id).unwrap();
+        assert_eq!((done.files.len(), done.files.contains(&"pass_01_abismo/run_01_snap_02.png".to_string())), (14 + more, more == 1), "{file}");
+    }
 }
 
 /// The reference flies each pass twice: what the warm-up writes is no measured pass, and goes to PortWatch with it.

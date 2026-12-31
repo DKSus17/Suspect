@@ -93,8 +93,8 @@ const DEFS: &[Def] = &[
     d("shadow_grass_shadows", "graphics", "shadows", &["low", "medium", "high", "ultra"], "live", UNTESTED, ANY),
     d("ray_tracing", "graphics", "rt", &["hardware", "software", "off"], "restart", INI, ANY),
     d("rt_local_shadows", "graphics", "rt", &["low", "medium", "high", "ultra"], "restart", UNTESTED, ANY),
-    // Above low hair glows in sunlight; Classic holds its own there too.
-    d("rt_directional_shadows", "graphics", "rt", &["low"], "restart", UNTESTED, ANY),
+    // Above low hair could glow with the sun behind it. Native 3.3.0 mends that (`engine/hair_shadow.rs`); Classic does not, and still holds its own at low.
+    d("rt_directional_shadows", "graphics", "rt", &["low", "medium", "high", "ultra"], "restart", UNTESTED, ANY),
     d("rt_lod_light_shadows", "graphics", "rt", &["off", "on"], "live", UNTESTED, ANY),
     d("rt_dynamic_shadows", "graphics", "rt", &["off", "on"], "live", UNTESTED, ANY),
     d("global_illumination_quality", "graphics", "rt", &["low", "medium", "high"], "frame_reset", UNTESTED, ANY),
@@ -244,6 +244,9 @@ const PS5_PRO: &[(&str, &str)] = &[
     ("scaling_mode", "1/1"),
 ];
 
+/// What stays as the player has it on a card without DLSS: how FSR upscales and which frames are made, chosen for that card and its screen.
+const PS5_OWN: [&str; 4] = ["upscaler_mode", "upscaler_sharpening", "frame_generation", "frame_generator"];
+
 /// The consoles by themselves, each with the ray tracing that Native's F1 has for it in its presets (`f1/base/rig.rs`: "off" in all of
 /// Series S's; "hardware" in Series X's whole one). Those presets set the output size too, which here stays the player's.
 const CONSOLES: [(&str, &str); 2] = [("series-s", "off"), ("series-x", "hardware")];
@@ -391,20 +394,24 @@ fn with(text: &str, def: &Def, value: &str) -> String {
     out
 }
 
+/// (Of the card Native draws with: an NVIDIA one that is second to a Radeon or an Arc does none of it.)
 fn on_card(need: Need, pc: &Pc) -> bool {
     match need {
         Need::Any => true,
-        Need::Nvidia => pc.card.as_ref().is_some_and(|c| c.vendor == gpu::NVIDIA),
-        Need::Rtx => pc.card.as_ref().is_some_and(|c| c.arch.rtx()),
+        Need::Nvidia => pc.card_for(true).is_some_and(|c| c.vendor == gpu::NVIDIA),
+        Need::Rtx => pc.card_for(true).is_some_and(|c| c.arch.rtx()),
     }
 }
 
-/// The profile's words for this card: FSR upscales where there is no DLSS, and what is NVIDIA's alone is left out.
-fn ps5_for(pc: &Pc) -> impl Iterator<Item = (&'static Def, &'static str)> + '_ {
+/// The profile's words for this card: FSR upscales where there is no DLSS, and what is NVIDIA's alone is left out. There [`PS5_OWN`] goes by the
+/// player's `settings` too, unless they name DLSS.
+fn ps5_for<'a>(pc: &'a Pc, settings: &'a str) -> impl Iterator<Item = (&'static Def, &'static str)> + 'a {
+    let dlss = on_card(Need::Rtx, pc);
     PS5_PRO.iter().filter_map(move |&(key, value)| {
         let def = DEFS.iter().find(|d| d.key == key)?;
-        let value = if key == "upscaler" && !on_card(Need::Rtx, pc) { "fsr" } else { value };
-        on_card(def.need, pc).then_some((def, value))
+        let value = if key == "upscaler" && !dlss { "fsr" } else { value };
+        let own = if dlss || !PS5_OWN.contains(&key) { String::new() } else { said(settings, key) };
+        (on_card(def.need, pc) && (own.is_empty() || own.starts_with("dlss"))).then_some((def, value))
     })
 }
 
@@ -413,7 +420,7 @@ fn ps5_for(pc: &Pc) -> impl Iterator<Item = (&'static Def, &'static str)> + '_ {
 fn size_on_s(home: &Home, pc: &Pc, settings: &str) -> &'static str {
     let size = said(settings, "resolution");
     let Some((w, h)) = size.split_once('x').and_then(|(w, h)| Some((w.trim().parse::<u32>().ok()?, h.trim().parse::<u32>().ok()?))) else { return "" };
-    let dlss = || on_card(Need::Rtx, pc) && matches!(said(settings, "upscaler").as_str(), "" | "dlss" | "dlss-rr") && pc.card.as_ref().is_some_and(|c| native::files(home, c.arch).dlss);
+    let dlss = || on_card(Need::Rtx, pc) && matches!(said(settings, "upscaler").as_str(), "" | "dlss" | "dlss-rr") && pc.card_for(true).is_some_and(|c| native::files(home, c.arch).dlss);
     if w <= 1920 && h <= 1080 {
         ""
     } else if !dlss() {
@@ -444,18 +451,19 @@ pub fn view(home: &Home, pc: &Pc) -> Result<View, String> {
         .collect();
     let picture = engine::picture_of(&Config::load(home).picture).map_or("", |p| p.0);
     let console = if picture.is_empty() { said(&menu, "console") } else { picture.into() };
-    let ps5_on = picture != "series-s" && said(&menu, "console") != "series-s" && ps5_for(pc).all(|(d, v)| value(d) == v);
+    let ps5_on = picture != "series-s" && said(&menu, "console") != "series-s" && ps5_for(pc, &settings).all(|(d, v)| value(d) == v);
     let s_size = size_on_s(home, pc, &settings);
-    let arch = pc.card.as_ref().map(|c| c.arch);
+    let arch = pc.card_for(true).map(|c| c.arch);
     let ada = arch == Some(gpu::Arch::Ada);
     // Who paces the frames, as Native has it (its `render/streamline.rs`, `stays_out`): by its name Streamline goes with Frame Warp too.
     let backend = said(&menu, "fg_backend");
     let named = matches!(backend.as_str(), "streamline" | "sl");
     // (Its `render/mfg.rs`, `on` and `begins`; the sync interval's words are 1 to 4.)
     let unlock = yes_or_no(&menu, "mfg_unlocker");
+    let unlocked = ada && !named && (unlock == Some(true) || yes_or_no(&menu, "force_mfg_rtx40") == Some(true));
     let rtx40 = if !ada {
         ""
-    } else if !named && (unlock == Some(true) || yes_or_no(&menu, "force_mfg_rtx40") == Some(true)) {
+    } else if unlocked {
         "on"
     } else if crate::mods::others_unlocker(home) {
         ""
@@ -480,7 +488,8 @@ pub fn view(home: &Home, pc: &Pc) -> Result<View, String> {
         fsr_frames: !matches!(arch, Some(gpu::Arch::Ada | gpu::Arch::Blackwell)),
         unlocker: native::unlocker(home, &Config::load(home), pc).is_some(),
         unlocker_off: unlocker_off(home, &Config::load(home)),
-        streamline: !ada && backend != "suspect" && said(&settings, "upscaler") != "off" && (named || said(&settings, "frame_warp") != "on"),
+        // (An RTX 40 has 2x from it, and more from Native itself: that the page counts, which knows the number.)
+        streamline: !unlocked && backend != "suspect" && said(&settings, "upscaler") != "off" && (named || said(&settings, "frame_warp") != "on"),
         rtx40,
         undo: files(home).iter().any(|p| before_reset(p).is_file()),
     })
@@ -530,6 +539,42 @@ pub fn change(home: &Home, pc: &Pc, changes: &[Change]) -> Result<View, String> 
     view(home, pc)
 }
 
+/// A file as it is; `None` where there is none.
+fn bytes(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    match std::fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+/// Makes the two `copies` what `is` says. They are of one moment, or an undo would mix two resets: both are written in full beside their places
+/// before either takes it, and where the second cannot, the first is again what it was (`now`).
+fn keep(copies: &[PathBuf; 2], is: &[Option<Vec<u8>>; 2], now: &[Option<Vec<u8>>; 2]) -> Result<(), String> {
+    let new = copies.each_ref().map(|copy| copy.with_extension("before-reset-new"));
+    let place = |at: usize| match &is[at] {
+        Some(_) => std::fs::rename(&new[at], &copies[at]),
+        None if copies[at].exists() => std::fs::remove_file(&copies[at]),
+        None => Ok(()),
+    };
+    let written = new.iter().zip(is).try_for_each(|(new, is)| is.as_ref().map_or(Ok(()), |is| home::write_atomic(new, is)));
+    let mut first = false;
+    let done =
+        written.and_then(|()| (0..2).try_for_each(|at| place(at).map(|()| first = true).map_err(|e| format!("{}: {e}", copies[at].display()))));
+    if done.is_err() {
+        for new in &new {
+            let _ = std::fs::remove_file(new);
+        }
+        if first {
+            let _ = match &now[0] {
+                Some(now) => home::write_atomic(&copies[0], now),
+                None => std::fs::remove_file(&copies[0]).map_err(|e| e.to_string()),
+            };
+        }
+    }
+    done
+}
+
 /// Every option back to the game's own, those that are not for this card too; the rest of both files stays. Both are kept as they were
 /// first, unless nothing is set. `nvapi_cvv` stays as F1's own reset leaves it: without it Native does not start on some PCs. So do the
 /// keys left to the player's mods, which are on another page.
@@ -540,20 +585,17 @@ pub fn reset(home: &Home, pc: &Pc) -> Result<View, String> {
     let set = |d: &&Def| !said(if d.at == At::Menu { &menu_text } else { &settings_text }, d.key).is_empty();
     let sets: Vec<_> = DEFS.iter().filter(|d| d.key != "nvapi_cvv" && d.page != "mods").filter(set).map(|d| (d, "")).collect();
     if !sets.is_empty() {
-        for (path, text) in [(&menu, &menu_text), (&settings, &settings_text)] {
-            let kept = before_reset(path);
-            if path.exists() {
-                home::write_atomic(&kept, text.as_bytes())?;
-            } else if kept.exists() {
-                // Of an earlier reset: the two are of one moment.
-                std::fs::remove_file(&kept).map_err(|e| format!("{}: {e}", kept.display()))?;
-            }
-        }
+        let copies = [before_reset(&menu), before_reset(&settings)];
+        let older = [bytes(&copies[0])?, bytes(&copies[1])?];
+        let was = [bytes(&menu)?, bytes(&settings)?];
+        keep(&copies, &was, &older)?;
         if let Err(e) = write(home, pc, &sets, None) {
             // Half done: back to what the player had, or the next reset would keep the half as theirs.
             for (path, text) in [(&menu, &menu_text), (&settings, &settings_text)].into_iter().filter(|(_, text)| !text.is_empty()) {
                 let _ = home::write_atomic(path, text.as_bytes());
             }
+            // Nothing was reset, so what an undo brings back is still the reset before this one.
+            let _ = keep(&copies, &older, &was);
             return Err(e);
         }
     }
@@ -591,7 +633,8 @@ fn profile(home: &Home, pc: &Pc, sets: &[(&Def, &str)], console: &str) -> Result
 /// The PS5 Pro profile, which is a Series X.
 pub fn ps5(home: &Home, pc: &Pc) -> Result<View, String> {
     idle()?;
-    profile(home, pc, &ps5_for(pc).collect::<Vec<_>>(), "series-x")
+    let settings = text(&ini(home))?;
+    profile(home, pc, &ps5_for(pc, &settings).collect::<Vec<_>>(), "series-x")
 }
 
 /// One of [`CONSOLES`]. The player's other options stay, and the output size but where Series S has none that large.
@@ -651,7 +694,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home.root);
         std::fs::create_dir_all(ini(&home).parent().unwrap()).unwrap();
         let pc = Pc::default();
-        let sets: Vec<_> = ps5_for(&pc).collect();
+        let sets: Vec<_> = ps5_for(&pc, "").collect();
         write(&home, &pc, &sets, Some("series-x")).unwrap();
         let seen = view(&home, &pc).unwrap();
         assert!(seen.ps5_on, "{}", text(&ini(&home)).unwrap());
@@ -665,12 +708,31 @@ mod tests {
     }
 
     #[test]
+    fn without_dlss_the_profile_leaves_the_quality_and_the_frames_the_player_chose() {
+        let of = |vendor, arch| Pc { native_card: Some(gpu::Card { vendor, arch, ..Default::default() }), ..Pc::default() };
+        let (radeon, rtx) = (of(gpu::AMD, gpu::Arch::default()), of(gpu::NVIDIA, gpu::Arch::Ada));
+        let sets = |pc: &Pc, settings: &str| ps5_for(pc, settings).map(|(d, v)| (d.key, v)).filter(|s| PS5_OWN.contains(&s.0)).collect::<Vec<_>>();
+        let all = [("upscaler_mode", "balanced"), ("upscaler_sharpening", "off"), ("frame_generation", "2x"), ("frame_generator", "")];
+        assert_eq!(sets(&radeon, ""), all);
+        let chosen = "[picture]\nupscaler = off\nupscaler_mode = quality\nupscaler_sharpening = default\nframe_generation = off\n";
+        assert_eq!(sets(&radeon, chosen), [("upscaler_sharpening", "off"), ("frame_generator", "")]);
+        // What an NVIDIA card before this one left.
+        assert_eq!(sets(&radeon, "[picture]\nframe_generator = dlss\n"), all);
+        assert_eq!(sets(&rtx, chosen), all);
+        assert_eq!(ps5_for(&radeon, chosen).count() + 2, ps5_for(&radeon, "").count(), "the rest is the same");
+        assert!(ps5_for(&radeon, chosen).any(|(d, v)| (d.key, v) == ("upscaler", "fsr")), "the profile upscales");
+    }
+
+    #[test]
     fn a_console_changes_itself_its_ray_tracing_and_a_size_it_cannot_make() {
         let s = crate::home::scratch::Scratch::new("native-consoles");
         let home = &s.0;
         let (file, menu) = (ini(home), ini(home).with_file_name("menu_style.ini"));
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        let rtx = Pc { card: Some(gpu::Card { vendor: gpu::NVIDIA, arch: gpu::Arch::Ampere, ..Default::default() }), ..Pc::default() };
+        let card = Some(gpu::Card { vendor: gpu::NVIDIA, arch: gpu::Arch::Ampere, ..Default::default() });
+        let rtx = Pc { card: card.clone(), native_card: card.clone(), ..Pc::default() };
+        // The same card, second to the Radeon that draws.
+        let second = Pc { card, native_card: Some(gpu::Card { vendor: gpu::AMD, vram_mb: 16_384, ..Default::default() }), ..Pc::default() };
         let read = |p: &Path| std::fs::read_to_string(p).unwrap();
         let mine = "[picture]\nresolution = 3440x1440\nupscaler = dlss\nmotion_blur = off\n";
         std::fs::write(&file, mine).unwrap();
@@ -688,7 +750,7 @@ mod tests {
         let dlss = native::dir(home).join("dlss").join("nvngx_dlss.dll");
         std::fs::create_dir_all(dlss.parent().unwrap()).unwrap();
         std::fs::write(&dlss, b"MZ").unwrap();
-        for (pc, size, upscaler, then) in [(&rtx, "3440x1440", "dlss", "2560x1440"), (&rtx, "2560x1440", "default", ""), (&rtx, "2560x1440", "fsr", "1920x1080"), (&Pc::default(), "2560x1440", "default", "1920x1080"), (&Pc::default(), "1664x936", "off", ""), (&rtx, "default", "off", "")] {
+        for (pc, size, upscaler, then) in [(&rtx, "3440x1440", "dlss", "2560x1440"), (&rtx, "2560x1440", "default", ""), (&rtx, "2560x1440", "fsr", "1920x1080"), (&second, "2560x1440", "default", "1920x1080"), (&Pc::default(), "2560x1440", "default", "1920x1080"), (&Pc::default(), "1664x936", "off", ""), (&rtx, "default", "off", "")] {
             std::fs::write(&file, format!("[picture]\nresolution = {size}\nupscaler = {upscaler}\n")).unwrap();
             assert_eq!(view(home, pc).unwrap().s_size, then, "{size} {upscaler}");
             let seen = console(home, pc, "series-s").unwrap();
@@ -697,6 +759,11 @@ mod tests {
         }
         assert_eq!((read(&menu).as_str(), Config::load(home).picture.as_str()), ("language = es\nconsole = series-s\n", "series-s"));
         assert!(console(home, &rtx, "series-z").is_err());
+        // Nor has that PC the rows of NVIDIA's, or its words in the PS5 Pro profile.
+        let rows = |pc: &Pc| view(home, pc).unwrap().rows.iter().any(|r| ["reflex", "ray_reconstruction"].contains(&r.id));
+        assert!(rows(&rtx) && !rows(&second));
+        let seen = ps5(home, &second).unwrap();
+        assert!(seen.ps5_on && !seen.ps5_short && said(&read(&file), "upscaler") == "fsr" && said(&read(&file), "reflex").is_empty());
     }
 
     /// Who generates the frames where the player leaves it open, for what the page says of it; and MVFG by its word in the file.
@@ -708,15 +775,21 @@ mod tests {
         std::fs::create_dir_all(ini(home).parent().unwrap()).unwrap();
         std::fs::write(&dll, b"MZ").unwrap();
         native::install(home, &dll, "v3.2.0").unwrap();
-        let look = |arch| view(home, &Pc { card: Some(gpu::Card { vendor: gpu::NVIDIA, arch, ..Default::default() }), ..Pc::default() }).unwrap();
+        let card = |arch| Some(gpu::Card { vendor: gpu::NVIDIA, arch, ..Default::default() });
+        let look = |arch| view(home, &Pc { card: card(arch), native_card: card(arch), ..Pc::default() }).unwrap();
         let says = |arch| {
             let v = look(arch);
             (v.fsr_frames, v.unlocker, v.rtx40, v.streamline)
         };
         let (ampere, ada, blackwell) = (gpu::Arch::Ampere, gpu::Arch::Ada, gpu::Arch::Blackwell);
-        assert_eq!([ampere, ada, blackwell].map(says), [(true, false, "", true), (false, false, "on", false), (false, false, "", true)]);
+        assert_eq!([ampere, ada, blackwell].map(says), [(true, false, "", true), (false, false, "on", true), (false, false, "", true)]);
         Config { mfg_unlocker: dll.display().to_string(), ..Config::default() }.save(home).unwrap();
-        assert_eq!([ampere, ada].map(says), [(true, true, "", true), (false, false, "on", false)]);
+        assert_eq!([ampere, ada].map(says), [(true, true, "", true), (false, false, "on", true)]);
+        // Of two cards, the one Native draws with counts, not Classic's.
+        for (classic, native) in [(ampere, ada), (ada, ampere), (ampere, blackwell)] {
+            let v = view(home, &Pc { card: card(classic), native_card: card(native), ..Pc::default() }).unwrap();
+            assert_eq!((v.fsr_frames, v.unlocker, v.rtx40, v.streamline), says(native), "{native:?} beside {classic:?}");
+        }
         // What keeps Streamline out, and the player's word in Native's own menu.
         let menu = ini(home).with_file_name("menu_style.ini");
         for (settings, own, streamline, rtx40, off) in [
@@ -738,6 +811,9 @@ mod tests {
             std::fs::write(ini(home), settings).unwrap();
             std::fs::write(&menu, own).unwrap();
             assert_eq!((look(ampere).streamline, look(ada).rtx40, look(ampere).unlocker_off, look(ampere).unlocker), (streamline, rtx40, off, !off), "{settings} {own}");
+            // The same for an RTX 40, but where the player's word has Native make its pictures at 2x too.
+            let by_word = own.contains("mfg_unlocker = 1") || own.contains("force_mfg_rtx40 = 1");
+            assert_eq!(look(ada).streamline, streamline && !by_word, "{settings} {own}");
         }
         std::fs::remove_file(&menu).unwrap();
         std::fs::write(ini(home), "").unwrap();
@@ -772,7 +848,7 @@ mod tests {
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(&file, "mine=1\n").unwrap();
         let pc = Pc::default();
-        let sets: Vec<_> = ps5_for(&pc).collect();
+        let sets: Vec<_> = ps5_for(&pc, "").collect();
         write(&home, &pc, &sets, Some("series-x")).unwrap();
         write(&home, &pc, &[(def("upscaler"), "")], None).unwrap();
         write(&home, &pc, &sets, Some("series-x")).unwrap();
@@ -825,6 +901,63 @@ mod tests {
         std::fs::remove_file(&menu).unwrap();
         reset(&home, &pc).unwrap();
         assert!(before_reset(&settings).is_file() && !before_reset(&menu).exists());
+        let _ = std::fs::remove_dir_all(&home.root);
+    }
+
+    #[test]
+    fn a_reset_whose_copies_cannot_be_kept_leaves_the_pair_of_the_one_before() {
+        let home = Home { root: std::env::temp_dir().join(format!("suspect-native-pair-{}", std::process::id())) };
+        let _ = std::fs::remove_dir_all(&home.root);
+        let [menu, settings] = files(&home);
+        std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+        let pc = Pc::default();
+        let read = |path: &Path| std::fs::read_to_string(path).unwrap();
+        let set = |hdr: &str, aniso: &str| {
+            std::fs::write(&settings, hdr).unwrap();
+            std::fs::write(&menu, aniso).unwrap();
+        };
+        let (old, new) = (("[picture]\nhdr = on\n", "aniso = 8\n"), ("[picture]\nhdr = off\n", "aniso = 4\n"));
+        set(old.0, old.1);
+        assert!(reset(&home, &pc).unwrap().undo);
+        set(new.0, new.1);
+        let nothing_changed = || {
+            assert_eq!((read(&before_reset(&settings)).as_str(), read(&before_reset(&menu)).as_str()), old, "the copies are of the first reset");
+            assert_eq!((read(&settings).as_str(), read(&menu).as_str()), new, "and nothing is reset");
+            let left = std::fs::read_dir(settings.parent().unwrap()).unwrap().flatten().filter(|f| f.path().is_file()).count();
+            assert_eq!(left, 4, "nothing else is left beside them");
+        };
+        // The second copy cannot be written.
+        let taken = before_reset(&settings).with_extension("before-reset-new");
+        std::fs::create_dir(&taken).unwrap();
+        assert!(reset(&home, &pc).is_err());
+        nothing_changed();
+        std::fs::remove_dir(&taken).unwrap();
+        // It is written, and cannot take its place: another program has the older one.
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(before_reset(&settings)).unwrap();
+            assert!(reset(&home, &pc).is_err());
+            nothing_changed();
+            drop(held);
+            // The copies are kept, and a file cannot be reset.
+            let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(&menu).unwrap();
+            assert!(reset(&home, &pc).is_err());
+            nothing_changed();
+            drop(held);
+            // Nor are the copies mixed when the earlier ones cannot be put back then.
+            let copies = [before_reset(&menu), before_reset(&settings)];
+            let (older, was) = (copies.each_ref().map(|c| bytes(c).unwrap()), [bytes(&menu).unwrap(), bytes(&settings).unwrap()]);
+            keep(&copies, &was, &older).unwrap();
+            let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(&copies[1]).unwrap();
+            assert!(keep(&copies, &older, &was).is_err());
+            drop(held);
+            assert_eq!(copies.each_ref().map(|c| bytes(c).unwrap()), was);
+            keep(&copies, &older, &was).unwrap();
+            nothing_changed();
+        }
+        undo_reset(&home, &pc).unwrap();
+        assert_eq!((read(&settings).as_str(), read(&menu).as_str()), old);
         let _ = std::fs::remove_dir_all(&home.root);
     }
 }

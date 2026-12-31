@@ -667,10 +667,12 @@ float under(float2 q, float2 v, float zP)
                 const float2 mBq = mB(int2(qB / sc));
                 want = length(mBq - v.xy) < 0.35 * length(v.xy) + 2.0;
                 // B moves faster there than the guess: followed with B's own motion, this place is past the frame edge
+                // (or what is in front there keeps its place: a camera that looks back at the car sees the road go under its nose, and
+                // got a lit strip of it where the car's shadow is)
                 if (!want && (flags & F_NOCORE) == 0u)
                 {
                     const float2 u = c - (1.0 - t) * mBq * sc;
-                    want = !(all(u >= float2(0.0, 0.0)) && all(u < lim));
+                    want = !(all(u >= float2(0.0, 0.0)) && all(u < lim)) || stays(qB / sc, length(v.xy), zP);
                 }
             }
             if (want)

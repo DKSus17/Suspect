@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="208" height="60" viewBox="0 0 208 60">
+<title>Buy Me a Coffee · Support Suspect</title>
+<rect x="3" y="3" width="202" height="54" rx="10" stroke="#35404e" fill="#161d25"/>
+<g transform="translate(16 18)" color="#f1f5f9">
+<path fill="currentColor" fill-rule="evenodd" d="M8.2 2h7.6l.9 2.2H19a1 1 0 0 1 0 2.3H5a1 1 0 0 1 0-2.3h2.3ZM5.9 8h12.2l-.4 3.2H6.3Zm.6 4.9h11l-.3 2.8H6.8Zm.5 4.5h10l-.4 3.2a1.6 1.6 0 0 1-1.6 1.4H9a1.6 1.6 0 0 1-1.6-1.4Z"/>
+</g>
+<g font-family="Segoe UI, Arial, sans-serif">
+<text x="54" y="28" font-size="15" font-weight="700" fill="#f1f5f9">Buy Me a Coffee</text>
+<text x="54" y="45" font-size="12" fill="#a8b4c3">Support Suspect</text></g></svg>

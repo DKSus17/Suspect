@@ -100,7 +100,7 @@ window.OPTION_TEXT = {
   'graphics.water_disturber_order': ['Orden de las estelas en el agua', 'Draws wakes and splashes in the right order.', 'Dibuja las estelas y salpicaduras en el orden correcto.'],
   'meta.console': ['Consola base', 'Which console the game believes it runs on. Series S is lighter.', 'En qué consola cree el juego que funciona. Series S es más ligera.'],
   'display.monitor': ['Monitor', 'The screen the game opens on.', 'La pantalla en la que se abre el juego.'],
-  'graphics.movies': ['Vídeos', '“Without the intro” skips only the startup movie. “None” skips them all, also the backgrounds of the menus.', '«Sin la introducción» salta solo el vídeo de inicio. «Ninguno» los salta todos, también los fondos de los menús.'],
+  'graphics.movies': ['Vídeos', '“Without the intro” skips only the startup movie. “None” skips them all, also the backgrounds of the menus, and TVs and videos on the phone stay black during the game.', '«Sin la introducción» salta solo el vídeo de inicio. «Ninguno» los salta todos, también los fondos de los menús, y deja en negro las teles y los vídeos del teléfono durante la partida.'],
   'addons.ultimate_edition': ['Ultimate Edition', 'Turn it on only if you own it.', 'Actívalo solo si lo tienes.'],
   'addons.vice_city_pack': ['City Pack', 'Turn it on only if you own it.', 'Actívalo solo si lo tienes.'],
   'addons.extra_ids': ['Otros contenidos', 'Store IDs of other add-ons you own, with commas between them.', 'Identificadores de tienda de otros contenidos que tengas, separados por comas.'],

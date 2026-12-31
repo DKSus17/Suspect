@@ -13,7 +13,7 @@ Suspect has two engines, and each one asks its own things of the PC. Suspect Nat
 | | Suspect Classic | Suspect Native |
 | --- | --- | --- |
 | **PC** | 64-bit Windows 10 or 11, and a CPU with AVX2 (x86-64-v3) | 64-bit Windows. We have tried it on Windows 11 only |
-| **Graphics card** | NVIDIA GTX 16, RTX 20 or newer | NVIDIA, AMD or Intel, with Direct3D 12 feature level 12_0, Shader Model 6.6, resource binding tier 3, tiled resources tier 2, mesh shaders and enhanced barriers (a recent driver) |
+| **Graphics card** | NVIDIA GTX 16, RTX 20 or newer. On a GTX 16 the light indoors comes out wrong: use Native | NVIDIA GTX 16, RTX 20 or newer; AMD RX 6000 or newer; Intel Arc. These do not work: GTX 10 and older, RX 5000, RX 500 and older. What it asks of the card: Direct3D 12 feature level 12_0, Shader Model 6.6, resource binding tier 3, tiled resources tier 2, mesh shaders and enhanced barriers (a recent driver) |
 | **Ray tracing** | Off, lite or full | Optional. It needs DXR 1.1 |
 | **Upscaling and frame generation** | By card: see [Graphics cards](#graphics-cards) | On NVIDIA RTX cards: DLSS Super Resolution, DLAA, Ray Reconstruction and Reflex, and DLSS frame generation on RTX 40 and 50. On any card: FSR upscaling, and frame generation with FSR (2x, experimental), Intel XeSS (2x, and up to 4x on Intel's) or MVFG, which is built in (2x to 6x, experimental). XeSS as an upscaler is not in Native |
 | **Disk** | About 10 GB free for the cache | Room for its own caches |
@@ -81,7 +81,7 @@ Software tests cover resolutions and HUD positions up to 64:9. Physical displays
 
 ## Linux
 
-The [Linux launcher](../launcher/linux/README.md) runs the Windows engine of Suspect Classic through Proton and needs the same NVIDIA GPU as on Windows. It does not start Suspect Native. Linux support is experimental: releases are tested on Windows only, and nobody has played 3.0.0 on Linux yet. The Linux launcher has no NVIDIA driver profile. Its guide lists [its limits and what is untested under Proton](../launcher/linux/README.md#limitations).
+The [Linux launcher](../launcher/linux/README.md) runs the Windows engines through Proton: Suspect Classic with the same NVIDIA GPU as on Windows, and Suspect Native also with a Radeon or an Intel card that has mesh shaders. Linux support is experimental: releases are tested on Windows only. Testers have tried Suspect Native on Linux, started by hand, and it has [problems with both NVIDIA and Radeon](INSTALLATION.md#linux). The Linux launcher has no NVIDIA driver profile. Its guide lists [its limits and what is untested under Proton](../launcher/linux/README.md#limitations).
 
 ---
 

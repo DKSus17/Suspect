@@ -64,7 +64,7 @@ test("narrow phones, tablets and laptops fit their viewports", async ({page}) =>
   for(const width of [320,360,375,430,640,681,761,768,820,960,1001,1024,1161,1280,1920]){
     await page.setViewportSize({width,height:820});
     await fits(page);
-    await expect(page.locator(".nav-actions").getByRole("link",{name:/Ko-fi/})).toBeVisible();
+    await expect(page.locator(".nav-actions").getByRole("link",{name:/Buy Me a Coffee/})).toBeVisible();
     const collisions = await page.evaluate(()=> {
       const blocks = [...document.querySelectorAll(".bar > *, .hero .buttons a, .settings-grid > *, .file-row:first-of-type > *, .stats div")];
       return blocks.filter(a=>blocks.some(b=>{
@@ -345,16 +345,16 @@ test("v1.2.0 upgrade distinguishes the signed install, manual ZIP and existing f
   await expect(upgrade.locator("h2")).toBeInViewport();
 });
 
-test("community and optional Ko-fi support links go to Suspect",async({page})=>{
+test("community and optional Buy Me a Coffee support links go to Suspect",async({page})=>{
   await open(page);
   await expect(page.locator('meta[name="referrer"]')).toHaveAttribute("content","no-referrer");
   await expect(page.locator('a[href^="https://"]:not([rel~="noreferrer"])')).toHaveCount(0);
   for(const area of [".nav-actions",".community"]){
     const links=page.locator(area);
     await expect(links.getByRole("link",{name:"Join Fluxer"})).toHaveAttribute("href","https://fluxer.gg/yH120KAu");
-    const support=links.getByRole("link",{name:/Support .*Ko-fi/});
+    const support=links.getByRole("link",{name:/Support .*Buy Me a Coffee/});
     await expect(support).toBeVisible();
-    await expect(support).toHaveAttribute("href","https://ko-fi.com/dksuspect");
+    await expect(support).toHaveAttribute("href","https://buymeacoffee.com/dksuspect");
   }
   for(const other of ["discord.gg","patreon"]) expect(await page.content()).not.toContain(other);
 });

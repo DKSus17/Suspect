@@ -14,8 +14,9 @@ on:
       - 'legacy/1.x/engine/crates/bogdy-ultrawide/src/lib.rs'
       - 'legacy/1.x/engine/scripts/engine-switches.txt'
       - 'legacy/1.x/engine/rust-toolchain.toml'
-      # The engine and the key this launcher downloads and trusts: the Windows launcher's own files.
+      # The engines and the key this launcher downloads and trusts: the Windows launcher's own files.
       - 'launcher/src-tauri/engine-release.json'
+      - 'launcher/src-tauri/native-release.json'
       - 'launcher/src-tauri/update-keys.txt'
       # What it hands to a 2.x engine and reads from it.
       - 'engine/apps/suspect/src/main.rs'
@@ -75,6 +76,27 @@ jobs:
         if: ${{ !cancelled() && env.RUSTUP_TOOLCHAIN != '' }}
         working-directory: launcher-linux/src-tauri
         run: python3 -E -s -B -X utf8 ../../.github/ci/workspace_tests.py
+      # What a release may take as it is: only after the tests, and nothing here publishes it.
+      - name: Pack the launcher and its SHA-256
+        run: |
+          program=$HOME/.local/bin/suspect-launcher
+          version=$("$program" --version | sed -n 's/.*"launcher": *"\([^"]*\)".*/\1/p')
+          [[ -n $version ]] || { echo 'The launcher did not say its version' >&2; exit 1; }
+          name=Suspect-Launcher-$version-linux-x86_64
+          install -D -m 0755 -- "$program" "release/$name/suspect-launcher"
+          install -m 0644 -- LICENSE launcher-linux/NOTICE.md "release/$name/"
+          cd release
+          tar --owner=0 --group=0 --numeric-owner -czf "$name.tar.gz" "$name"
+          rm -r -- "$name"
+          sha256sum "$name.tar.gz" | tee SHA256SUMS.txt
+      - name: Save the packed launcher
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: launcher-linux-${{ github.sha }}
+          path: release/
+          if-no-files-found: error
+          retention-days: 7
 
   arch:
     name: launcher build on Arch Linux

@@ -247,6 +247,7 @@ fn every_way_a_session_ends_leaves_its_copy() {
         eprintln!("the game is open on this PC: not tried");
         return;
     }
+    let _one = crate::held(&engine::CANCEL_TESTS);
     let h = home("session");
     let p = &h.0;
     let (root, cache) = (h.1.join("engine"), h.1.join("cache"));
@@ -299,6 +300,7 @@ fn another_launcher_finds_the_saved_games_and_the_engines_busy_while_a_game_runs
         eprintln!("the game is open on this PC: not tried");
         return;
     }
+    let _one = crate::held(&engine::CANCEL_TESTS);
     let h = home("apart");
     let p = &h.0;
     let (root, cache) = (h.1.join("engine"), h.1.join("cache"));

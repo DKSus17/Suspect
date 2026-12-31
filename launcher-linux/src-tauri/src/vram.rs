@@ -122,7 +122,8 @@ pub fn state(peak_mb: u64, budget_mb: u64) -> &'static str {
 
 /// What is worth trying after a session, as codes the page explains. It separates a card whose
 /// memory overflowed from a device lost with memory to spare, which lowering textures would not fix.
-pub fn advice(peak_mb: u64, budget_mb: u64, shared_mb: u64, device_lost: bool, streamline_errors: u32, guard: bool) -> Vec<&'static str> {
+/// `native`: the session was SUSPECT NATIVE's, which has no switch of Classic's for asynchronous compute.
+pub fn advice(peak_mb: u64, budget_mb: u64, shared_mb: u64, device_lost: bool, streamline_errors: u32, guard: bool, native: bool) -> Vec<&'static str> {
     let mut out = Vec::new();
     let memory = state(peak_mb, budget_mb);
     match memory {
@@ -143,7 +144,11 @@ pub fn advice(peak_mb: u64, budget_mb: u64, shared_mb: u64, device_lost: bool, s
         if streamline_errors > 0 {
             out.push("streamline");
         }
-        out.extend(["dred", "async_compute", "driver"]);
+        out.push("dred");
+        if !native {
+            out.push("async_compute");
+        }
+        out.push("driver");
     } else if device_lost {
         out.push("dred");
     }
@@ -212,7 +217,7 @@ mod tests {
     #[test]
     fn case_1_a_6_gb_laptop_past_its_budget_is_a_memory_case() {
         assert_eq!(state(5491, 5155), "over");
-        let a = advice(5491, 5155, 0, true, 0, false);
+        let a = advice(5491, 5155, 0, true, 0, false, false);
         assert_eq!(a, ["guard", "textures", "close_programs", "dred"]);
     }
 
@@ -221,8 +226,9 @@ mod tests {
     #[test]
     fn case_2_a_16_gb_card_under_its_budget_is_not_called_out_of_memory() {
         assert_eq!(state(12_306, 13_279), "tight");
-        let a = advice(12_306, 13_279, 0, true, 3, false);
+        let a = advice(12_306, 13_279, 0, true, 3, false, false);
         assert_eq!(a, ["guard", "streamline", "dred", "async_compute", "driver"]);
         assert!(!a.contains(&"textures"));
+        assert_eq!(advice(12_306, 13_279, 0, true, 3, true, true), ["streamline", "dred", "driver"], "Native");
     }
 }

@@ -8,6 +8,8 @@
 //! by `suspect-native.exe native-later` once the game is closed. So a session here lasts while a program runs from
 //! `native\suspect-native.exe` that no helper of its own started, and not while the program we started does.
 //!
+//! With `--prepare` behind it the same command does all that comes before the game and ends without one ([`prepare`]).
+//!
 //! Everything of Native lies in `<home>\native`: the program, what it makes, and its own data, cache and logs
 //! (`home\`, given as `SUSPECT_NATIVE_HOME`), apart from Classic's. Its switches are `SUSPECT_NATIVE_*`; none is taken from the PC's
 //! own environment. The way a launcher hands a start on and tells how far it is was first done for this engine by
@@ -17,6 +19,7 @@ use crate::engine::{self, Ended, Progress, Running, Start};
 use crate::gpu::{Arch, Pc};
 use crate::home::{self, Config, Home, GAME_EXE};
 use crate::rate::Rate;
+use crate::toml_start::ready::{clock_ms, Awake, Lapse, Made, ASLEEP};
 use crate::update::Release;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -35,6 +38,10 @@ const STARTER: &str = "suspect-native.exe";
 const STARTER_BEFORE: [&str; 2] = ["victory-suspect-native.exe", "darner.exe"];
 /// The first with the switches a start gives (`plan`): one before it would not find its own folders by them.
 const FIRST: &str = "v3.0.1";
+/// The first that does its work before the game without one behind it, when asked (`run <game> --prepare`).
+const PREPARES: &str = "v3.3.0";
+/// How the log of such a run is called, behind its time. Beside it lies the note of the card it was for, once it came to its end.
+const PREPARE_LOG: &str = "native-prepare.log";
 /// Two of the files one before it made beside the game's program, which have other names now.
 const PARTS_BEFORE: [&str; 2] = ["darner_native.dll", "darner-native.exe"];
 const NOTE: &str = "suspect-native.json";
@@ -231,10 +238,16 @@ fn lent(home: &Home) -> PathBuf {
     dir(home).join("nvidia")
 }
 
-/// Has them there, with the DLSS 5 model of this card, before a start and before a Classic version is removed.
+/// Whose DLSS 5 model goes with them: of two NVIDIA cards, the one Native draws with; one that is second to another maker's
+/// has its own, for the day it draws.
+pub(crate) fn lent_arch(pc: &Pc) -> Option<Arch> {
+    pc.card_for(true).filter(|c| c.vendor == crate::gpu::NVIDIA).or(pc.card.as_ref()).map(|c| c.arch)
+}
+
+/// Has them there before a start and before a Classic version is removed.
 pub fn lend(home: &Home, pc: &Pc) {
-    if let Some(card) = pc.card.as_ref().filter(|c| c.vendor == crate::gpu::NVIDIA && installed(home).is_some()) {
-        crate::nvfiles::lend(home, &lent(home), card.arch);
+    if let Some(arch) = lent_arch(pc).filter(|_| installed(home).is_some()) {
+        crate::nvfiles::lend(home, &lent(home), arch);
     }
 }
 
@@ -242,7 +255,7 @@ pub fn lend(home: &Home, pc: &Pc) {
 /// settings, while there is no such file. What it lacks Native has at its default, and the player's file is never touched.
 pub(crate) fn first_settings(home: &Home, pc: &Pc) {
     let file = saves(home).saves.with_file_name("settings.ini");
-    if pc.card.as_ref().is_some_and(|c| c.arch.rtx()) && lent(home).join("dlss").join("nvngx_dlssd.dll").is_file() && !file.exists() {
+    if pc.card_for(true).is_some_and(|c| c.arch.rtx()) && lent(home).join("dlss").join("nvngx_dlssd.dll").is_file() && !file.exists() {
         let _ = home::write_atomic(&file, b"[picture]\nray_reconstruction = on\n");
     }
 }
@@ -291,10 +304,11 @@ pub(crate) fn since(home: &Home, tag: &str) -> bool {
 }
 
 /// The MFG Unlocker the player chose (`unlocker.rs`) and did not turn off, where Native has a use for it: on an RTX 20 or 30. (An
-/// RTX 40 has the engine's own way, and an RTX 50 needs none.) One before 3.2.0 goes on as it was, with FSR's frames: DLSS may not
+/// RTX 40 has the engine's own way, and an RTX 50 needs none.) It is the card Native draws with that counts, which may be another than
+/// Classic's. One before 3.2.0 goes on as it was, with FSR's frames: DLSS may not
 /// start beside this file, and only a later one gets over that.
 pub(crate) fn unlocker(home: &Home, cfg: &Config, pc: &Pc) -> Option<PathBuf> {
-    pc.card.as_ref().filter(|c| matches!(c.arch, Arch::Turing | Arch::Ampere) && since(home, "v3.2.0") && !crate::native_settings::unlocker_off(home, cfg))?;
+    pc.card_for(true).filter(|c| matches!(c.arch, Arch::Turing | Arch::Ampere) && since(home, "v3.2.0") && !crate::native_settings::unlocker_off(home, cfg))?;
     crate::unlocker::usable(&cfg.mfg_unlocker).ok()
 }
 
@@ -392,11 +406,12 @@ pub fn first_start(home: &Home) -> bool {
 }
 
 /// Whether this start is to write the game's own program (not signed: antivirus programs may ask about it): there is none, or Native was brought up
-/// to date since and has not been started yet.
+/// to date since and has neither been started nor done its work ahead of a start yet.
 fn writes_program(home: &Home) -> bool {
     let at = |p: PathBuf| p.metadata().and_then(|m| m.modified()).ok();
     let (engine, made) = (at(starter(home)), at(program(home)));
-    let started = || std::fs::read_dir(home.logs()).into_iter().flatten().flatten().any(|e| e.file_name().to_string_lossy().ends_with("native.log") && at(e.path()) > engine);
+    let ends = ["native.log".to_string(), format!("{PREPARE_LOG}.launch.json")];
+    let started = || std::fs::read_dir(home.logs()).into_iter().flatten().flatten().any(|e| ends.iter().any(|end| e.file_name().to_string_lossy().ends_with(end.as_str())) && at(e.path()) > engine);
     made.is_none() || made < engine && !started()
 }
 
@@ -409,9 +424,10 @@ fn card_of(pc: &Pc) -> String {
 /// and has not been started since. "native_card": the start before this one was on another card or driver (`card`, [`card_of`]), for which nothing
 /// compiled counts. What else is still to be made only Native knows, and says as it makes it ([`step_of`]).
 fn waits(home: &Home, card: &str) -> &'static str {
-    // (Every start notes its card beside its log: `play`.)
+    // (Every start notes its card beside its log: `play`; and so does `prepare` at its end.)
     let last = || {
-        let notes = std::fs::read_dir(home.logs()).ok()?.flatten().map(|e| e.path()).filter(|p| p.to_string_lossy().ends_with("-native.log.launch.json"));
+        let ends = ["-native.log.launch.json".to_string(), format!("-{PREPARE_LOG}.launch.json")];
+        let notes = std::fs::read_dir(home.logs()).ok()?.flatten().map(|e| e.path()).filter(|p| ends.iter().any(|end| p.to_string_lossy().ends_with(end.as_str())));
         serde_json::from_slice::<serde_json::Value>(&std::fs::read(notes.max()?).ok()?).ok()?["Card"].as_str().map(str::to_string)
     };
     if first_start(home) || !program(home).is_file() {
@@ -423,6 +439,81 @@ fn waits(home: &Home, card: &str) -> &'static str {
     } else {
         ""
     }
+}
+
+/// The list of the game's pipelines, by the name Classic writes it under. Native takes one of that name beside its own (`LISTS` in its
+/// `apps/suspect/src/native/prepare.rs`): the format is the same, and an entry it has no use for it leaves out.
+const LIST: &str = "created-pipelines.bin";
+/// What such a list begins with: with nothing behind it, it is empty.
+const LIST_TAG: &[u8] = b"VICPSOS1";
+
+fn bytes(file: &Path) -> u64 {
+    file.metadata().map_or(0, |m| m.len())
+}
+
+/// Classic's list; the longer one, where versions of before and after `suspect.toml` have left one each.
+fn classics_list(home: &Home) -> PathBuf {
+    let [now, before] = [crate::cachesize::toml_cache_in(&home.root), home.cache()].map(|cache| cache.join("pipelines").join(LIST));
+    if bytes(&before) > bytes(&now) { before } else { now }
+}
+
+/// So much more has Classic's list to have than Native knows (some nine hundred pipelines; Native's own measure, `LITTLE` in the same file). For less it
+/// would only look through everything again before play. And a list that is no longer than this is of a Classic that was closed at once: Native has more to
+/// make without any.
+const LITTLE: u64 = 512 << 10;
+
+/// Classic's list, if there is that much in it for Native. (One before [`PREPARES`] is left as it was.)
+fn news(home: &Home) -> Option<PathBuf> {
+    let (from, there) = (classics_list(home), home.native_cache().join("pipelines"));
+    // (Native's own has only what the other has not.)
+    let known = bytes(&there.join(LIST)) + bytes(&there.join("pc").join("created.bin"));
+    let ours = || {
+        use std::io::Read;
+        let mut tag = [0u8; LIST_TAG.len()];
+        std::fs::File::open(&from).and_then(|mut list| list.read_exact(&mut tag)).is_ok() && tag.as_slice() == LIST_TAG
+    };
+    (since(home, PREPARES) && bytes(&from) > known + LITTLE && ours()).then_some(from)
+}
+
+/// Gives Native what Classic knows of the game's pipelines, where that is more than Native does. The game says which it uses only while it runs, so
+/// a first session of Native makes them in front of the player; one who has played with Classic has them made before that too.
+fn hand_list(home: &Home) {
+    if let Some(list) = news(home).and_then(|from| std::fs::read(from).ok()) {
+        let _ = home::write_atomic(&home.native_cache().join("pipelines").join(LIST), &list);
+    }
+}
+
+/// What the window says of Native's preparation before it is asked for (`prepare.js`).
+#[derive(Serialize, Clone, Copy, Debug, PartialEq)]
+pub struct Standing {
+    /// "none": nothing was made yet. "again": Native was brought up to date, or the card or its driver is another one. "partly": it never came to its
+    /// end. "": nothing says that something is missing.
+    pub shaders: &'static str,
+    /// Native's game has run here and shown which pipelines it uses. Else there may be more than can be made until its world was entered once, also with
+    /// a list of Classic's: that may be from its menu alone.
+    pub listed: bool,
+}
+
+/// `None`: the Native here is from before [`PREPARES`], or there is none.
+pub fn standing(home: &Home, pc: &Pc) -> Option<Standing> {
+    if !since(home, PREPARES) {
+        return None;
+    }
+    let pipelines = home.native_cache().join("pipelines");
+    let (own, news) = (pipelines.join("pc"), news(home).is_some());
+    let lists = [dir(home).join(NATIVE).join("render.pipelines"), own.join("created.bin"), pipelines.join(LIST)];
+    let known = news || lists.iter().any(|list| bytes(list) > LIST_TAG.len() as u64);
+    let shaders = match waits(home, &card_of(pc)) {
+        "native_new" => "none",
+        // (The cache was emptied.)
+        _ if bytes(&own.join("pipelines.list")) == 0 => "none",
+        "native_update" | "native_card" => "again",
+        // (Written once nothing is missing: `DONE` in its `prepare.rs`.)
+        _ if news || known && !own.join("prepared.txt").is_file() => "partly",
+        _ => "",
+    };
+    // (`is_new` there: its program begins a list of its own whatever others there are.)
+    Some(Standing { shaders, listed: known && own.join("created.bin").is_file() })
 }
 
 pub(crate) fn spawn(start: &Start, log: &Path) -> Result<Child, String> {
@@ -463,12 +554,23 @@ fn step_of(line: &str) -> Option<(Progress, (u64, u64))> {
     Some((Progress { state: "preparing", stage, part: small(part), parts: small(parts), done: made, total: of, percent, engine: NATIVE, ..Progress::default() }, (done.min(total), total)))
 }
 
+/// What a preparation came to, by its last line: `prepared <all|first|part> <looked at> <still missing>` (`apps/suspect/src/native/prepare.rs`,
+/// `prepared_line`). The second answer: all that is known was made, and the game has not run here yet, which may show more ("first").
+fn prepared_of(line: &str) -> Option<(Made, bool)> {
+    let words: Vec<&str> = line.trim().strip_prefix("prepared ")?.split(' ').collect();
+    let [came @ ("all" | "first" | "part"), made, missing] = words[..] else { return None };
+    let (made, missing) = (made.parse::<u64>().ok()?, missing.parse::<u64>().ok()?);
+    // (One that was told to stop before it had looked has made nothing.)
+    (made > 0).then_some((Made { made, missing: Some(missing) }, came == "first"))
+}
+
 /// What a line of Native's says will be missing while the game runs, which then stops to make it (`native` in its `apps/suspect/src/native.rs`):
-/// nobody knows yet what the game creates, the player did not wait, not all of it could be made (which only the next start goes on with), or the disk
-/// has no room for it. "": it is made after all.
+/// nobody knows yet what the game creates here, the player did not wait, not all of it could be made (which only the next start goes on with), or the
+/// disk has no room for it. "": it is made after all.
 fn short_of(line: &str) -> Option<&'static str> {
     let said = [
         ("no list of the game's pipelines yet", "native_first"),
+        ("the list of the game's pipelines is from elsewhere", "native_first"),
         ("the launcher asked: play now", "native_left"),
         ("not every pipeline was made before play", "native_next"),
         ("the file of the game's programs came to harm", ""),
@@ -776,17 +878,7 @@ pub fn play(home: &Home, start: &Start, card: &str, waits: &str, discord: Option
             let _ = std::fs::write(sign("preload.play"), b"");
         }
         if engine::cancelled() && held.is_none() {
-            // Its own way out first, which it takes within moments while a step works; then the end of its tree, as
-            // ever, between two steps or before the first. What was made is kept either way.
-            let asked = step.is_some() && std::fs::write(sign("preload.quit"), b"").is_ok();
-            let until = Instant::now() + Duration::from_secs(3);
-            while asked && Instant::now() < until && child.try_wait().is_ok_and(|ended| ended.is_none()) {
-                std::thread::sleep(Duration::from_millis(100));
-            }
-            end_tree(child.id());
-            let _ = child.kill();
-            let _ = child.wait();
-            let _ = std::fs::remove_file(sign("preload.quit"));
+            leave(home, &mut child, step.is_some());
             return Err("cancelled".into());
         }
         if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
@@ -830,6 +922,104 @@ pub fn play(home: &Home, start: &Start, card: &str, waits: &str, discord: Option
     let note = serde_json::json!({ "ExitCode": code as i32, "ExitCodeHex": format!("0x{code:08X}"), "Ended": home::now() });
     let _ = home::write_atomic(&engine::with_end(&log, ".exit.json"), note.to_string().as_bytes());
     Ok((Ended { log, code, frames: None, dred: false }, played))
+}
+
+/// Ends Native before there is a game: its own way out first, which it takes within moments while a step works (`works`); then the end of its tree, as
+/// ever, between two steps or before the first. What was made is kept either way.
+fn leave(home: &Home, child: &mut Child, works: bool) {
+    let quit = dir(home).join(NATIVE).join("preload.quit");
+    let asked = works && std::fs::write(&quit, b"").is_ok();
+    let until = Instant::now() + Duration::from_secs(3);
+    while asked && Instant::now() < until && child.try_wait().is_ok_and(|ended| ended.is_none()) {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    end_tree(child.id());
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_file(quit);
+}
+
+/// "Prepare now" with Native (`poweroff.rs`): what a start makes before the game, and no game. Blocking; `say` gets the progress, and `slept` is called
+/// if the PC went to sleep meanwhile. What it came to is as in [`prepared_of`]. As with Classic's (`ready::prepare`), a cancel that is there already
+/// was meant for this run.
+pub fn prepare(home: &Home, cfg: &Config, pc: &Pc, say: &dyn Fn(Progress), slept: &dyn Fn()) -> Result<(Made, bool), String> {
+    let fits = verdict(pc);
+    if fits != "ok" {
+        return Err(format!("native:gpu:{fits}"));
+    }
+    let _mods = crate::mods::hold(home, false)?;
+    let _busy = engine::Busy::take()?;
+    if !engine::running_game().is_empty() {
+        return Err("running".into());
+    }
+    // (One before it would not know the word, and end without having done anything.)
+    if !since(home, PREPARES) {
+        return Err("native:old_engine".into());
+    }
+    // The files of what is kept have one writer: what goes on behind the last game, or in a window that was closed, stops first.
+    stop_later(home);
+    if compiling(home) {
+        return Err("busy".into());
+    }
+    lend(home, pc);
+    first_settings(home, pc);
+    hand_list(home);
+    let mut start = plan(home, cfg, pc)?;
+    start.args.push("--prepare".into());
+    for folder in [home.logs(), native_home(home)] {
+        std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+    }
+    runtime(home);
+    let _awake = Awake::hold();
+    let log = home.logs().join(engine::log_name(PREPARE_LOG));
+    if engine::cancelled() {
+        return Err("cancelled".into());
+    }
+    let child = spawn(&start, &log)?;
+    let came = ready(home, child, &log, say, slept)?;
+    // The next start has nothing of that to wait for, and does not say so (`waits`).
+    if came.0.missing == Some(0) {
+        let note = serde_json::json!({ "Engine": NATIVE, "Version": start.tag, "Card": card_of(pc) });
+        let _ = home::write_atomic(&engine::with_end(&log, ".launch.json"), note.to_string().as_bytes());
+    }
+    Ok(came)
+}
+
+/// Follows a preparation to its end. The player may stop it at any moment.
+fn ready(home: &Home, mut child: Child, log: &Path, say: &dyn Fn(Progress), slept: &dyn Fn()) -> Result<(Made, bool), String> {
+    say(Progress { state: "preparing", stage: "native_files", engine: NATIVE, ..Progress::default() });
+    let out = engine::with_end(log, ".stdout.log");
+    let (mut read, mut came, mut step, mut last) = (0u64, None, None::<(Progress, (u64, u64))>, None::<Progress>);
+    let (since, mut pace, mut lapse) = (Instant::now(), Pace::new(), Lapse::from(clock_ms(), ASLEEP));
+    loop {
+        if lapse.passed(clock_ms()) {
+            slept();
+        }
+        // Seen before its lines are read, so that the last one is never missed.
+        let ended = child.try_wait().map_err(|e| e.to_string())?;
+        for line in engine::new_lines(&out, &mut read) {
+            came = prepared_of(&line).or(came);
+            step = step_of(&line).or(step);
+        }
+        let now = step.as_ref().map(|(said, cost)| pace.of(since.elapsed(), said, *cost));
+        if let Some(now) = now.filter(|now| last.as_ref() != Some(now)) {
+            last = Some(now.clone());
+            say(now);
+        }
+        if engine::cancelled() {
+            leave(home, &mut child, step.is_some());
+            return Err("cancelled".into());
+        }
+        if let Some(status) = ended {
+            return match came {
+                Some(came) if status.success() => Ok(came),
+                // It was told to stop, and not by us.
+                None if status.success() => Err("prepare_closed".into()),
+                _ => Err(format!("native:prepare_failed:{}", why(log))),
+            };
+        }
+        std::thread::sleep(Duration::from_millis(300));
+    }
 }
 
 /// The game's own log, beside ours: the reports and the session read it there.
@@ -923,16 +1113,37 @@ fn without_mods(start: &mut Start) {
     start.settings.insert("clean".into(), "1".into());
 }
 
-/// One whole run of Native: start, wait and note. `bare`: without the player's mods.
-pub fn run(home: &Home, cfg: &Config, pc: &Pc, bare: bool, say: &dyn Fn(Progress)) -> Result<crate::sessions::Session, String> {
+/// Where the saved games are and the language are this launcher's to say also in a start that gives neither.
+const NOT_FOR_SET: [&str; 2] = ["SUSPECT_NATIVE_DATA_DIR", "SUSPECT_NATIVE_LANGUAGE"];
+
+/// For this run alone, what `--set` asks for, and noted so. Nothing starts with a name that is not Native's, or with one
+/// this launcher gives itself. (Windows takes a variable's name in any case.)
+fn with_switches(start: &mut Start, set: &BTreeMap<String, String>) -> Result<(), String> {
+    for k in set.keys() {
+        if !k.starts_with("SUSPECT_NATIVE_") {
+            return Err(format!("--set {k}: Suspect Native takes only names that start with SUSPECT_NATIVE_"));
+        }
+        if start.env.keys().map(String::as_str).chain(NOT_FOR_SET).any(|own| own.eq_ignore_ascii_case(k)) {
+            return Err(format!("--set {k}: the launcher sets this one itself"));
+        }
+    }
+    start.env.extend(set.clone());
+    start.settings.extend(set.clone());
+    Ok(())
+}
+
+/// One whole run of Native: start, wait and note.
+pub fn run(home: &Home, cfg: &Config, pc: &Pc, extra: &engine::Extra, say: &dyn Fn(Progress)) -> Result<crate::sessions::Session, String> {
     let fits = verdict(pc);
     if fits != "ok" {
         return Err(format!("native:gpu:{fits}"));
     }
     lend(home, pc);
     first_settings(home, pc);
+    hand_list(home);
     let mut start = plan(home, cfg, pc)?;
-    if bare {
+    with_switches(&mut start, &extra.set)?;
+    if extra.clean || extra.safe {
         without_mods(&mut start);
     }
     let card = card_of(pc);
@@ -987,6 +1198,7 @@ mod tests {
     fn what_was_not_made_before_play_is_known_by_natives_lines() {
         for (line, short) in [
             ("native         no list of the game's pipelines yet: those of compute are made before play, the rest when the game is closed; this first session may stutter", Some("native_first")),
+            ("native         the list of the game's pipelines is from elsewhere: what this first session has besides is made when the game is closed", Some("native_first")),
             ("native         pipelines are not made before play: that takes 7.0 GB on the disk of C:\\x, and 3.1 GB are free", Some("native_room")),
             ("native         not every pipeline was made before play: exit code: 3", Some("native_next")),
             ("native         the file of the game's programs came to harm on the disk since it was made", Some("")),
@@ -997,6 +1209,124 @@ mod tests {
         ] {
             assert_eq!(short_of(line), short, "{line}");
         }
+    }
+
+    /// (`suspect-native run --prepare` prints them: `prepared_line` in its `apps/suspect/src/native/prepare.rs`.)
+    #[test]
+    fn the_last_line_of_a_preparation_says_what_came_of_it() {
+        let made = |made, missing| Made { made, missing: Some(missing) };
+        assert_eq!(prepared_of("prepared all 84177 0\r"), Some((made(84_177, 0), false)));
+        assert_eq!(prepared_of("prepared first 2682 0"), Some((made(2682, 0), true)));
+        assert_eq!(prepared_of("prepared part 84177 100"), Some((made(84_177, 100), false)));
+        for no in ["prepared part 0 1", "prepared all 84177", "prepared some 1 0", "prepared all x 0", "steps done", "native         prepared all 1 0"] {
+            assert_eq!(prepared_of(no), None, "{no}");
+        }
+    }
+
+    #[test]
+    fn a_preparation_is_followed_to_its_last_line_and_can_be_stopped() {
+        let _one = engine::CANCEL_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        engine::cancelled();
+        let s = crate::home::scratch::Scratch::new("native-ready");
+        let home = &s.0;
+        std::fs::create_dir_all(dir(home).join(NATIVE)).unwrap();
+        std::fs::create_dir_all(home.logs()).unwrap();
+        // Windows' own command line in the place of Native's program, which says what it is told to.
+        std::fs::copy(Path::new(&std::env::var_os("SystemRoot").unwrap()).join("System32").join("cmd.exe"), starter(home)).unwrap();
+        let run = |does: &str, say: &dyn Fn(Progress)| {
+            let log = home.logs().join(engine::log_name(PREPARE_LOG));
+            let start = Start { root: dir(home), exe: starter(home), args: ["/d", "/c", does].map(String::from).into(), ..Start::default() };
+            ready(home, spawn(&start, &log).unwrap(), &log, say, &|| panic!("the PC did not sleep"))
+        };
+        let said = std::cell::RefCell::new(Vec::new());
+        let hears = |p: Progress| said.borrow_mut().push((p.state, p.stage, p.done, p.total));
+        assert_eq!(run("echo step 1 1 preload.step.build 5 9 1 2& echo steps done& echo prepared all 9 0", &hears), Ok((Made { made: 9, missing: Some(0) }, false)));
+        assert_eq!(*said.borrow(), [("preparing", "native_files", 0, 0), ("preparing", "native_pipelines", 1, 2)], "never \"running\"");
+        let quiet = |_: Progress| {};
+        assert_eq!(run("echo step 1 1 preload.step.build 5 9 1 2", &quiet), Err("prepare_closed".into()), "another start had it stop");
+        assert_eq!(run("echo failed: the disk is full& exit 1", &quiet), Err("native:prepare_failed:the disk is full".into()));
+        let stops = |p: Progress| if p.stage == "native_pipelines" { engine::cancel() };
+        assert_eq!(run("echo step 1 1 preload.step.build 5 9 1 2& ping -n 60 127.0.0.1 >nul", &stops), Err("cancelled".into()));
+        assert!(!dir(home).join(NATIVE).join("preload.quit").exists(), "what was asked of this one is not for the next");
+    }
+
+    #[test]
+    fn who_has_played_with_classic_has_its_list_with_native_too() {
+        let s = crate::home::scratch::Scratch::new("native-list");
+        let home = &s.0;
+        let classic = crate::cachesize::toml_cache_in(&home.root).join("pipelines").join(LIST);
+        let (there, built) = (home.native_cache().join("pipelines"), home.root.join("built.exe"));
+        std::fs::create_dir_all(classic.parent().unwrap()).unwrap();
+        std::fs::write(&built, b"MZ").unwrap();
+        // (So many times what is worth the while, and a little.)
+        let list = |tag: &[u8], times: u64| [tag, &vec![b'x'; (times * LITTLE) as usize + 9]].concat();
+        let handed = || {
+            hand_list(home);
+            std::fs::read(there.join(LIST)).ok().map(|list| list.len() as u64 / LITTLE)
+        };
+        install(home, &built, "v3.2.2").unwrap();
+        std::fs::write(&classic, list(LIST_TAG, 2)).unwrap();
+        assert_eq!(handed(), None, "one from before this stays as it was");
+        install(home, &built, "v3.3.0").unwrap();
+        for no in [list(LIST_TAG, 0), list(b"no list!", 2)] {
+            std::fs::write(&classic, no).unwrap();
+            assert_eq!(handed(), None);
+        }
+        std::fs::remove_file(&classic).unwrap();
+        assert_eq!(handed(), None, "Classic never played");
+        std::fs::write(&classic, list(LIST_TAG, 2)).unwrap();
+        assert_eq!(handed(), Some(2));
+        // A few more are not worth looking through all of them again, a good part is.
+        std::fs::write(&classic, list(LIST_TAG, 3)).unwrap();
+        assert_eq!(handed(), Some(2));
+        std::fs::write(&classic, list(LIST_TAG, 4)).unwrap();
+        assert_eq!(handed(), Some(4));
+        // What Native has met by itself counts too.
+        std::fs::create_dir_all(there.join("pc")).unwrap();
+        std::fs::write(there.join("pc").join("created.bin"), list(LIST_TAG, 2)).unwrap();
+        std::fs::write(&classic, list(LIST_TAG, 6)).unwrap();
+        assert_eq!(handed(), Some(4));
+    }
+
+    #[test]
+    fn the_window_knows_what_there_is_to_prepare() {
+        let s = crate::home::scratch::Scratch::new("native-standing");
+        let (home, pc) = (&s.0, Pc::default());
+        let built = home.root.join("built.exe");
+        std::fs::write(&built, b"MZ").unwrap();
+        let says = |shaders, listed| Some(Standing { shaders, listed });
+        assert_eq!(standing(home, &pc), None, "there is none");
+        install(home, &built, "v3.2.2").unwrap();
+        assert_eq!(standing(home, &pc), None, "one that cannot do it");
+        install(home, &built, "v3.3.0-beta1").unwrap();
+        assert_eq!(standing(home, &pc), says("none", false));
+        let own = home.native_cache().join("pipelines").join("pc");
+        let put = |at: PathBuf, text: &[u8]| {
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+            std::fs::write(at, text).unwrap();
+        };
+        put(dir(home).join(NATIVE).join("render.pack"), b"pack");
+        put(program(home), b"MZ");
+        assert_eq!(standing(home, &pc), says("none", false), "nothing is compiled, or no longer");
+        put(own.join("pipelines.list"), b"x");
+        assert_eq!(standing(home, &pc), says("", false), "all that can be made before its world was entered");
+        // Classic's list says what else there is to make, and not that it is all.
+        let classic = crate::cachesize::toml_cache_in(&home.root).join("pipelines").join(LIST);
+        put(classic.clone(), &[LIST_TAG, &vec![b'x'; LITTLE as usize]].concat());
+        assert_eq!(standing(home, &pc), says("partly", false));
+        std::fs::remove_file(classic).unwrap();
+        put(own.join("created.bin"), b"VICPSOS1 and more");
+        assert_eq!(standing(home, &pc), says("partly", true));
+        put(own.join("prepared.txt"), b"x 17");
+        assert_eq!(standing(home, &pc), says("", true));
+        // Brought up to date; and its work done since, ahead of a start.
+        let at = |file: PathBuf, hours: u64| std::fs::File::options().write(true).open(file).unwrap().set_modified(std::time::SystemTime::now() + Duration::from_secs(hours * 3600)).unwrap();
+        at(starter(home), 1);
+        assert_eq!(standing(home, &pc), says("again", true));
+        let note = home.logs().join(format!("1-{PREPARE_LOG}.launch.json"));
+        put(note.clone(), b"{}");
+        at(note, 2);
+        assert_eq!(standing(home, &pc), says("", true));
     }
 
     /// The window says why a start takes longer only where that is certain, and of another card only while its pipelines are made.
@@ -1308,6 +1638,21 @@ mod tests {
     }
 
     #[test]
+    fn a_command_can_set_natives_switches_for_one_run_and_not_what_the_launcher_gives() {
+        let given = || Start { env: BTreeMap::from([("SUSPECT_NATIVE_HOME".to_string(), "ours".to_string())]), ..Start::default() };
+        let set = |names: &[&str]| names.iter().map(|k| (k.to_string(), "1".to_string())).collect::<BTreeMap<_, _>>();
+        let mut start = given();
+        with_switches(&mut start, &set(&["SUSPECT_NATIVE_TRIED"])).unwrap();
+        assert_eq!((start.env["SUSPECT_NATIVE_TRIED"].as_str(), start.settings["SUSPECT_NATIVE_TRIED"].as_str()), ("1", "1"), "it arrives, and is noted");
+        for no in ["SUSPECT_ASYNC_COMPUTE", "SUSPECT_NATIVE_HOME", "SUSPECT_NATIVE_home", "SUSPECT_NATIVE_DATA_DIR", "SUSPECT_NATIVE_LANGUAGE"] {
+            let mut start = given();
+            let why = with_switches(&mut start, &set(&["SUSPECT_NATIVE_A_GOOD_ONE", no])).unwrap_err();
+            assert!(why.contains(no), "{why}");
+            assert!(start.env == given().env && start.settings.is_empty(), "{no}: nothing of a refused command stays");
+        }
+    }
+
+    #[test]
     fn a_start_is_natives_own_command_with_its_folders_apart() {
         let s = crate::home::scratch::Scratch::new("native-plan");
         let home = &s.0;
@@ -1429,7 +1774,7 @@ mod tests {
     /// The player's own MFG Unlocker goes to an RTX 20 or 30 alone, while its file is there, and not in a start without mods.
     #[test]
     fn a_start_is_given_the_mfg_unlocker_on_an_rtx_20_or_30() {
-        use crate::gpu::{Card, NVIDIA};
+        use crate::gpu::{Card, AMD, NVIDIA};
         let s = crate::home::scratch::Scratch::new("native-unlocker");
         let home = &s.0;
         let (game, dll) = (home.root.join("game"), home.root.join("MFGUnlocker.dll"));
@@ -1439,10 +1784,23 @@ mod tests {
         }
         install(home, &home.root.join("built.exe"), "v3.2.0").unwrap();
         let mut cfg = Config { game_dir: game.display().to_string(), mfg_unlocker: dll.display().to_string(), ..Config::default() };
-        let start = |cfg: &Config, arch| plan(home, cfg, &Pc { card: Some(Card { vendor: NVIDIA, arch, ..Card::default() }), ..Pc::default() }).unwrap();
+        let card = |vendor, arch| Some(Card { vendor, arch, ..Card::default() });
+        let both = |arch| Pc { card: card(NVIDIA, arch), native_card: card(NVIDIA, arch), ..Pc::default() };
+        let start = |cfg: &Config, arch| plan(home, cfg, &both(arch)).unwrap();
         let given = |start: &Start| start.env.get("SUSPECT_NATIVE_MFG_UNLOCKER_DLL").cloned();
         for (arch, gets) in [(Arch::Turing, true), (Arch::Ampere, true), (Arch::Ada, false), (Arch::Blackwell, false)] {
             assert_eq!(given(&start(&cfg, arch)), gets.then(|| dll.display().to_string()), "{arch:?}");
+        }
+        // Of two cards, the one Native draws with counts, not Classic's.
+        for (classic, native, gets) in [
+            (card(NVIDIA, Arch::Ampere), card(AMD, Arch::Unknown), false),
+            (card(NVIDIA, Arch::Ampere), card(NVIDIA, Arch::Ada), false),
+            (card(NVIDIA, Arch::Ampere), card(NVIDIA, Arch::Blackwell), false),
+            (card(NVIDIA, Arch::Ada), card(NVIDIA, Arch::Ampere), true),
+        ] {
+            let name = format!("{:?} beside {:?}", native, classic);
+            let mixed = plan(home, &cfg, &Pc { card: classic, native_card: native, ..Pc::default() }).unwrap();
+            assert_eq!(given(&mixed).is_some(), gets, "{name}");
         }
         let mut clean = start(&cfg, Arch::Ampere);
         without_mods(&mut clean);
@@ -1452,7 +1810,7 @@ mod tests {
             install(home, &home.root.join("built.exe"), version).unwrap();
             assert_eq!(given(&start(&cfg, Arch::Ampere)).is_some(), gets, "{version}");
         }
-        let no_hags = plan(home, &cfg, &Pc { card: Some(Card { vendor: NVIDIA, arch: Arch::Ampere, ..Card::default() }), hags: Some(false), ..Pc::default() }).unwrap();
+        let no_hags = plan(home, &cfg, &Pc { hags: Some(false), ..both(Arch::Ampere) }).unwrap();
         assert_eq!(given(&no_hags), None, "without Windows' GPU scheduling");
         // Turned off in Native's own menu, or in Classic's options while that menu says nothing.
         let menu = saves(home).saves.with_file_name("menu_style.ini");
@@ -1503,7 +1861,11 @@ mod tests {
         file(home.root.join("built.exe"));
         install(home, &home.root.join("built.exe"), "v3.0.1").unwrap();
         let cfg = Config { game_dir: game.display().to_string(), ..Config::default() };
-        let pc = Pc { card: Some(Card { vendor: NVIDIA, arch: Arch::Ampere, ..Card::default() }), ..Pc::default() };
+        let card = Some(Card { vendor: NVIDIA, arch: Arch::Ampere, ..Card::default() });
+        let pc = Pc { card: card.clone(), native_card: card.clone(), ..Pc::default() };
+        // The DLSS 5 model lent, and the one the window looks for, are of the card that draws while it is NVIDIA's.
+        let with = |vendor, arch| lent_arch(&Pc { native_card: Some(Card { vendor, arch, ..Card::default() }), ..pc.clone() });
+        assert_eq!((with(NVIDIA, Arch::Blackwell), with(crate::gpu::AMD, Arch::Unknown), lent_arch(&Pc::default())), (Some(Arch::Blackwell), Some(Arch::Ampere), None));
         let given = || plan(home, &cfg, &pc).unwrap().env.get("SUSPECT_NATIVE_DLSS_PATH").cloned();
         let settings = saves(home).saves.with_file_name("settings.ini");
         first_settings(home, &pc);
@@ -1522,6 +1884,8 @@ mod tests {
         }
         assert_eq!(given(), Some(models.display().to_string()), "they go before the fetch");
         assert!(files(home, Arch::Ampere).model);
+        first_settings(home, &Pc { card, native_card: Some(Card { vendor: crate::gpu::AMD, ..Card::default() }), ..Pc::default() });
+        assert!(!settings.exists(), "a Radeon draws, with an NVIDIA card second");
         first_settings(home, &pc);
         assert_eq!(std::fs::read_to_string(&settings).unwrap(), "[picture]\nray_reconstruction = on\n");
         std::fs::write(&settings, "ray_reconstruction = off\n").unwrap();

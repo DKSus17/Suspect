@@ -1498,6 +1498,30 @@ mod tests {
         }
     }
 
+    /// On the card: the camera looks back at the car that is driven, and the road goes away under its nose, where the car's shadow is, narrower than a
+    /// step of the road. The shadow stays dark.
+    #[test]
+    fn the_road_that_goes_under_a_car_leaves_its_shadow_dark() {
+        let size = [720u32, 1080];
+        let car = |x: i32, y: i32| (200..520).contains(&x) && (500..760).contains(&y);
+        for (step, shadow) in [(48, 24), (96, 30), (144, 40)] {
+            let shown = |moved: i32| {
+                move |x: i32, y: i32| {
+                    if car(x, y) {
+                        return [120, 20, 20, 255];
+                    }
+                    let lit = 62 + asphalt(x, y, -moved) * 2;
+                    let light = if (180..540).contains(&x) && (700..760 + shadow).contains(&y) { lit / 3 } else { lit };
+                    [light, light, light, 255]
+                }
+            };
+            let Some(made) = made_behind(size, [0.0, step as f32], &car, &[(&shown(0), None), (&shown(step), None)]) else { return };
+            let of_it = (762..758 + shadow).flat_map(|y| (210..510).map(move |x| (x, y)));
+            let lit = of_it.filter(|&(x, y)| made[(y * 720 + x) as usize][0] > 70).count();
+            println!("the road goes {step} under a car: {lit} pixels of lit road in its shadow");
+            assert!(lit < 100, "the road goes {step} under a car: {lit} pixels of lit road in its shadow");
+        }
+    }
     /// On the card: a thing on the road leaves the frame at the lower edge while the road stands still, whole and half.
     #[test]
     fn a_thing_that_leaves_below_is_not_held() {

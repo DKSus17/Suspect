@@ -729,7 +729,7 @@ pub fn cancel() {
     CANCEL.store(true, Ordering::SeqCst);
 }
 
-/// The tests that ask for a cancel share the one there is.
+/// The tests that ask for a cancel, or that start something, share the one there is.
 #[cfg(test)]
 pub(crate) static CANCEL_TESTS: Mutex<()> = Mutex::new(());
 

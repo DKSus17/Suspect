@@ -79,6 +79,12 @@ pub fn wine_path(unix: &str) -> String {
     format!(r"Z:\{}", parts.join(r"\"))
 }
 
+/// The Linux path behind a name on Wine's `Z:` drive.
+pub fn unix_path(wine: &str) -> Option<PathBuf> {
+    let rest = wine.strip_prefix(r"\\?\").unwrap_or(wine);
+    rest.strip_prefix("Z:").or_else(|| rest.strip_prefix("z:")).filter(|r| r.starts_with('\\')).map(|r| PathBuf::from(r.replace('\\', "/")))
+}
+
 /// Wine's `Z:` names cannot hold `:` or `\`, and the engine reads each setting as one line.
 pub fn wine_nameable(unix: &str) -> bool {
     unix.starts_with('/') && !unix.contains([':', '\\', '\n', '\r'])
@@ -282,7 +288,7 @@ pub struct WineStart<'a> {
     pub proton: &'a Path,
     /// The engine version's folder.
     pub install: &'a Path,
-    /// The NVIDIA card's name on a PC with another graphics processor.
+    /// The name of the engine's card on a PC with another graphics processor.
     pub card: Option<&'a str>,
     /// Every folder the engine reads or writes.
     pub folders: &'a [&'a Path],
@@ -468,6 +474,21 @@ pub fn wine_env(w: &WineStart, env: Lookup) -> Vec<(String, String)> {
     out
 }
 
+const RADV_WAITS: &str = "radv_wait_for_vm_map_updates";
+
+/// Native on a Radeon: Mesa's driver is to wait until the card has the memory the game asked for, without which the
+/// picture can freeze. Mesa reads it as it starts, so it has to be there before Proton. What the player set stays.
+pub fn radv_waits(vendor: u32, env: Lookup) -> Option<(String, String)> {
+    (vendor == gpu::AMD && env(RADV_WAITS).is_none_or(|v| v.is_empty())).then(|| (RADV_WAITS.into(), "true".into()))
+}
+
+/// What is different of [`wine_env`] for Native on a card of `vendor`: Wine's own shader compiler is enough for it, so
+/// that override stays the player's alone, NVIDIA's API is for NVIDIA's cards, and a Radeon waits ([`radv_waits`]).
+pub fn native_env(vars: &mut Vec<(String, String)>, vendor: u32, env: Lookup) {
+    vars.retain(|(k, _)| k != "WINEDLLOVERRIDES" && (k != "PROTON_ENABLE_NVAPI" || vendor == gpu::NVIDIA));
+    vars.extend(radv_waits(vendor, env));
+}
+
 /// `/proc/<pid>/cmdline`: the arguments, split at NUL.
 pub fn command_words(cmdline: &[u8]) -> Vec<String> {
     let body = cmdline.strip_suffix(&[0]).unwrap_or(cmdline);
@@ -484,9 +505,26 @@ pub fn program_name(argv0: &str) -> String {
 
 /// The engines making shaders among `procs` (pid, arguments), in a preparation or behind the game's loading
 /// screen: Proton's own programs name the engine in their arguments, the engine alone has it as its program.
+/// Before its game all of Native's programs are such.
 pub fn prepare_pids(procs: &[(u32, Vec<String>)]) -> Vec<u32> {
     let making = |argv: &[String]| argv.first().is_some_and(|a| crate::home::is_engine_name(&program_name(a))) && argv.get(1).is_some_and(|a| a == "prepare" || a == "run");
-    procs.iter().filter(|(_, argv)| making(argv)).map(|(pid, _)| *pid).collect()
+    procs.iter().filter(|(_, argv)| making(argv) || runs_from(argv, NATIVE_ANY)).map(|(pid, _)| *pid).collect()
+}
+
+/// The end of the path of the game's own program, which Native makes and also has compile pipelines.
+pub const NATIVE_GAME: &str = r"\native\native\suspect-native.exe";
+/// The end of the path of every program of Native's.
+pub const NATIVE_ANY: &str = r"\native\suspect-native.exe";
+
+/// Whether a process is of the program whose path ends so, by its first argument: under Wine that is its Windows path.
+pub fn runs_from(argv: &[String], end: &str) -> bool {
+    argv.first().is_some_and(|a| a.replace('/', "\\").to_ascii_lowercase().ends_with(end))
+}
+
+/// Whether a process is the program a launcher starts Native with: it ends some seconds into the game. What Native compiles
+/// behind a closed game has another word there (`native-later`).
+pub fn starts_native(argv: &[String]) -> bool {
+    runs_from(argv, NATIVE_ANY) && argv.get(1).is_some_and(|a| a == "run")
 }
 
 /// `PPid` of `/proc/<pid>/status`.
@@ -515,6 +553,9 @@ pub struct VkGpu {
     pub vendor: u32,
     pub device: u32,
     pub cpu: bool,
+    pub integrated: bool,
+    /// Whether it has mesh shaders; `None` where its extensions were not listed (`--summary` never does).
+    pub mesh: Option<bool>,
     pub driver_info: String,
 }
 
@@ -522,7 +563,7 @@ fn hex_id(text: &str) -> Option<u32> {
     u32::from_str_radix(text.trim().trim_start_matches("0x").trim_start_matches("0X"), 16).ok()
 }
 
-/// The cards `vulkaninfo --summary` lists (`GPU0:` blocks of `key = value` lines).
+/// The cards `vulkaninfo` lists, with `--summary` or in full (`GPU0:` blocks of `key = value` lines).
 pub fn parse_vulkaninfo(text: &str) -> Vec<VkGpu> {
     let mut out: Vec<VkGpu> = Vec::new();
     for line in text.lines() {
@@ -533,13 +574,21 @@ pub fn parse_vulkaninfo(text: &str) -> Vec<VkGpu> {
                 continue;
             }
         }
+        // (`VK_EXT_mesh_shader : extension revision 1`. The swapchain's, which every card with a screen has, says that they were listed.)
+        if let (Some((name, _)), Some(g)) = (t.split_once(char::is_whitespace), out.last_mut()) {
+            match name {
+                "VK_EXT_mesh_shader" => g.mesh = Some(true),
+                "VK_KHR_swapchain" => g.mesh = g.mesh.or(Some(false)),
+                _ => {}
+            }
+        }
         let (Some((key, value)), Some(g)) = (t.split_once('='), out.last_mut()) else { continue };
         let value = value.trim();
         match key.trim() {
             "vendorID" => g.vendor = hex_id(value).unwrap_or(0),
             "deviceID" => g.device = hex_id(value).unwrap_or(0),
             "deviceName" => g.name = value.to_string(),
-            "deviceType" => g.cpu = value.contains("CPU"),
+            "deviceType" => (g.cpu, g.integrated) = (value.contains("CPU"), value.contains("INTEGRATED")),
             "driverInfo" => g.driver_info = value.to_string(),
             _ => {}
         }
@@ -590,12 +639,53 @@ fn nvidia_card(name: &str, vendor: u32, device: u32, driver_info: &str, smi: Opt
     }
 }
 
-/// The PC's cards from Vulkan's list, with `nvidia-smi`'s memory and driver for NVIDIA's.
-pub fn cards_of(vk: &[VkGpu], smi: &[Smi]) -> Vec<Card> {
+/// A Radeon or Intel card as `/sys/class/drm` has it. Only `amdgpu` says its memory there (0: not known).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Drm {
+    pub vendor: u32,
+    pub device: u32,
+    pub total_mb: u64,
+    pub used_mb: u64,
+}
+
+/// The files `vendor`, `device`, `mem_info_vram_total` and `mem_info_vram_used` of a card's `device` folder.
+pub fn parse_drm_card(vendor: &str, device: &str, total: &str, used: &str) -> Option<Drm> {
+    let mb = |bytes: &str| bytes.trim().parse::<u64>().map_or(0, |b| b >> 20);
+    let vendor = hex_id(vendor).filter(|v| [gpu::AMD, gpu::INTEL].contains(v))?;
+    Some(Drm { vendor, device: hex_id(device)?, total_mb: mb(total), used_mb: mb(used) })
+}
+
+/// A card of another maker than NVIDIA. One whose extensions Vulkan did not list may try: Native asks it at the start.
+fn other_card(g: &VkGpu, drm: &[Drm]) -> Card {
+    let can = g.mesh != Some(false);
+    // (The processor's graphics have a small part of the RAM there, and use the rest of it too.)
+    let memory = drm.iter().find(|d| !g.integrated && (d.vendor, d.device) == (g.vendor, g.device));
+    Card {
+        name: g.name.clone(),
+        vendor: g.vendor,
+        device: g.device,
+        vram_mb: memory.map_or(0, |d| d.total_mb),
+        budget_mb: memory.map_or(0, |d| d.total_mb.saturating_sub(d.used_mb)),
+        driver: g.driver_info.clone(),
+        feature_level_12: can,
+        mesh_shaders: can,
+        integrated: g.integrated,
+        ..Card::default()
+    }
+}
+
+/// The PC's cards from Vulkan's list, with `nvidia-smi`'s memory and driver for NVIDIA's and the kernel's memory for others.
+pub fn cards_of(vk: &[VkGpu], smi: &[Smi], drm: &[Drm]) -> Vec<Card> {
     let mut out: Vec<Card> = Vec::new();
     if vk.is_empty() {
         for s in smi {
             out.push(Card { index: out.len() as u32, ..nvidia_card(&s.name, s.pci_id & 0xFFFF, s.pci_id >> 16, "", Some(s)) });
+        }
+        // `vulkaninfo` is not installed. Only one card, the one with the most memory: a start picks one of several by its name in Vulkan, which is not known.
+        if let Some(d) = drm.iter().max_by_key(|d| d.total_mb).filter(|_| out.is_empty()) {
+            let maker = if d.vendor == gpu::AMD { "AMD Radeon" } else { "Intel" };
+            let g = VkGpu { name: format!("{maker} ({:04x}:{:04x})", d.vendor, d.device), vendor: d.vendor, device: d.device, ..VkGpu::default() };
+            out.push(other_card(&g, drm));
         }
         return out;
     }
@@ -614,7 +704,7 @@ pub fn cards_of(vk: &[VkGpu], smi: &[Smi]) -> Vec<Card> {
             }
             nvidia_card(&g.name, g.vendor, g.device, &g.driver_info, at.map(|i| &smi[i]))
         } else {
-            Card { name: g.name.clone(), vendor: g.vendor, device: g.device, driver: g.driver_info.clone(), ..Card::default() }
+            other_card(g, drm)
         };
         out.push(Card { index: out.len() as u32, ..card });
     }
@@ -754,9 +844,63 @@ mod tests {
     fn should_read_vulkaninfo() {
         let g = parse_vulkaninfo(VK);
         assert_eq!(g.len(), 3);
-        assert_eq!(g[0], VkGpu { name: "NVIDIA GeForce RTX 5070 Ti".into(), vendor: 0x10de, device: 0x2c05, cpu: false, driver_info: "620.85.02".into() });
+        assert_eq!(g[0], VkGpu { name: "NVIDIA GeForce RTX 5070 Ti".into(), vendor: 0x10de, device: 0x2c05, driver_info: "620.85.02".into(), ..VkGpu::default() });
         assert_eq!((g[1].vendor, g[1].device, g[1].driver_info.as_str()), (0x1002, 0x164e, "Mesa 26.3.2-arch3.2"));
-        assert!(g[2].cpu);
+        assert!(g[2].cpu && g[1].integrated && !g[0].integrated && !g[2].integrated);
+    }
+
+    /// The words of the whole `vulkaninfo`, which lists the extensions too.
+    #[test]
+    fn should_know_a_radeon_or_an_intel_card_with_mesh_shaders() {
+        let one = |id: &str, name: &str, extensions: &str| format!("GPU0:\nVkPhysicalDeviceProperties:\n---\n\tvendorID          = 0x{id}\n\tdeviceID          = 0x744c\n\tdeviceType        = PHYSICAL_DEVICE_TYPE_DISCRETE_GPU\n\tdeviceName        = {name}\nDevice Extensions: count = 2\n{extensions}");
+        let (with, without) = ("\tVK_EXT_mesh_shader                            : extension revision  1\n\tVK_KHR_swapchain                              : extension revision 70\n", "\tVK_KHR_swapchain                              : extension revision 70\n");
+        let mesh = |text: &str| parse_vulkaninfo(text)[0].mesh;
+        assert_eq!((mesh(&one("1002", "AMD Radeon RX 7900 XTX (RADV NAVI31)", with)), mesh(&one("1002", "AMD Radeon RX 580", without)), mesh(&one("8086", "Intel", ""))), (Some(true), Some(false), None));
+
+        let drm = [parse_drm_card("0x1002\n", "0x744c\n", "25753026560\n", "1610612736\n").unwrap()];
+        let cards = cards_of(&parse_vulkaninfo(&one("1002", "AMD Radeon RX 7900 XTX (RADV NAVI31)", with)), &[], &drm);
+        assert_eq!((cards[0].vram_mb, cards[0].budget_mb, cards[0].mesh_shaders), (24_560, 23_024, true));
+        assert!(!cards_of(&parse_vulkaninfo(&one("1002", "AMD Radeon RX 580", without)), &[], &[])[0].mesh_shaders);
+        assert!(cards_of(&parse_vulkaninfo(&one("8086", "Intel", "")), &[], &[])[0].mesh_shaders, "not listed: Native asks it");
+        // Without `vulkaninfo` the kernel still knows the card.
+        let alone = cards_of(&[], &[], &drm);
+        assert_eq!((alone.len(), alone[0].name.as_str(), alone[0].vram_mb), (1, "AMD Radeon (1002:744c)", 24_560));
+        assert_eq!((parse_drm_card("0x10de", "0x2c05", "", ""), parse_drm_card("0x8086", "0xe20b", "", "").map(|d| d.total_mb)), (None, Some(0)));
+    }
+
+    #[test]
+    fn should_have_a_radeon_wait_and_leave_what_the_player_set() {
+        let waits = |vendor, set: &[(&str, &str)]| radv_waits(vendor, &env_of(set)).map(|(k, v)| format!("{k}={v}"));
+        assert_eq!(waits(gpu::AMD, &[]).as_deref(), Some("radv_wait_for_vm_map_updates=true"));
+        assert_eq!(waits(gpu::AMD, &[("radv_wait_for_vm_map_updates", "false")]), None);
+        assert_eq!((waits(gpu::NVIDIA, &[]), waits(gpu::INTEL, &[])), (None, None));
+    }
+
+    #[test]
+    fn should_give_native_what_its_card_needs_and_no_more() {
+        let folders = [Path::new("/d")];
+        let w = WineStart { prefix: Path::new("/d/proton"), proton: Path::new("/p"), install: Path::new("/d/native"), card: None, folders: &folders };
+        let names = |vendor| {
+            let mut vars = wine_env(&w, &env_of(&[]));
+            native_env(&mut vars, vendor, &env_of(&[]));
+            vars.into_iter().map(|(k, _)| k).collect::<Vec<_>>()
+        };
+        let has = |vendor, name: &str| names(vendor).iter().any(|k| k == name);
+        assert_eq!([gpu::NVIDIA, gpu::AMD, gpu::INTEL].map(|v| (has(v, "PROTON_ENABLE_NVAPI"), has(v, "radv_wait_for_vm_map_updates"))), [(true, false), (false, true), (false, false)]);
+        assert!(has(gpu::AMD, "WINEPREFIX") && !has(gpu::AMD, "WINEDLLOVERRIDES"));
+    }
+
+    #[test]
+    fn should_tell_natives_programs_by_their_wine_paths() {
+        let argv = |line: &str| line.split('|').map(str::to_string).collect::<Vec<_>>();
+        let (starter, game) = (argv(r"Z:\home\a\Suspect\native\suspect-native.exe|run|Z:\g\x.exe"), argv(r"Z:\home\a\Suspect\native\native\suspect-native.exe"));
+        let steam = argv(r"C:\windows\system32\steam.exe|Z:\home\a\Suspect\native\suspect-native.exe|run");
+        assert_eq!([&starter, &game, &steam].map(|a| (runs_from(a, NATIVE_ANY), runs_from(a, NATIVE_GAME))), [(true, false), (true, true), (false, false)]);
+        let later = argv(r"Z:\home\a\Suspect\native\suspect-native.exe|native-later|Z:\home\a\Suspect\native\native\suspect-native.exe");
+        assert_eq!([&starter, &game, &steam, &later].map(|a| starts_native(a)), [true, false, false, false]);
+        assert_eq!(prepare_pids(&[(1, steam), (2, starter), (3, game)]), [2, 3]);
+        assert_eq!(unix_path(&wine_path("/home/a b/x.log")), Some(PathBuf::from("/home/a b/x.log")));
+        assert_eq!((unix_path(r"\\?\Z:\a"), unix_path(r"C:\a"), unix_path("Z:a")), (Some(PathBuf::from("/a")), None, None));
     }
 
     #[test]
@@ -768,15 +912,15 @@ mod tests {
     #[test]
     fn should_make_the_cards_of_vulkan_and_nvidia_smi() {
         use crate::gpu::Arch;
-        let cards = cards_of(&parse_vulkaninfo(VK), &parse_nvidia_smi(SMI));
+        let cards = cards_of(&parse_vulkaninfo(VK), &parse_nvidia_smi(SMI), &[]);
         assert_eq!(cards.len(), 2, "a software renderer is not a card");
         let n = &cards[0];
         assert_eq!((n.vram_mb, n.budget_mb, n.driver.as_str(), n.arch, n.arch_name, n.ray_tracing), (16_303, 1_331, "620.85.02", Arch::Blackwell, "Blackwell", 11));
         assert!(n.feature_level_12 && n.mesh_shaders);
         assert_eq!((cards[1].vendor, cards[1].vram_mb, cards[1].index, cards[1].driver.as_str()), (0x1002, 0, 1, "Mesa 26.3.2-arch3.2"));
-        let alone = cards_of(&[], &parse_nvidia_smi(SMI));
+        let alone = cards_of(&[], &parse_nvidia_smi(SMI), &[]);
         assert_eq!((alone[0].vendor, alone[0].device, alone[0].name.as_str()), (0x10DE, 0x2C05, "NVIDIA GeForce RTX 5070 Ti"));
-        let newer = cards_of(&[VkGpu { name: "NVIDIA GeForce X 100".into(), vendor: 0x10de, device: 0x3100, ..VkGpu::default() }], &[]);
+        let newer = cards_of(&[VkGpu { name: "NVIDIA GeForce X 100".into(), vendor: 0x10de, device: 0x3100, ..VkGpu::default() }], &[], &[]);
         assert!(newer[0].arch == Arch::Unknown && newer[0].mesh_shaders);
     }
 

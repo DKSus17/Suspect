@@ -46,6 +46,8 @@ pub struct Summary {
     /// The start had device-removed data on, and a command was named.
     pub dred: bool,
     pub panicked: bool,
+    /// Where SUSPECT NATIVE stopped, in its log's own words ([`NATIVE_ENDS`]); empty where it does not say.
+    pub ending: String,
 }
 
 impl Summary {
@@ -93,6 +95,22 @@ fn before(text: &str, suffix: &str) -> Option<f64> {
 /// The reasons Direct3D gives for a lost device, which the later engines write as Windows' own text and the number.
 const LOST: [(&str, &str); 4] =
     [("0x887A0005", "DXGI_ERROR_DEVICE_REMOVED"), ("0x887A0006", "DXGI_ERROR_DEVICE_HUNG"), ("0x887A0007", "DXGI_ERROR_DEVICE_RESET"), ("0x887A0020", "DXGI_ERROR_DRIVER_INTERNAL_ERROR")];
+
+/// How SUSPECT NATIVE says where it stopped: a crash, half a minute without progress and, of a lost card whose start
+/// kept a record of it, the address it could not read and the command a list was at: the PC renderer's, or another's.
+pub const NATIVE_ENDS: [&str; 5] = ["the game ends here: ", "the game has stood still for half a minute", "; it could not read 0x", "the PC renderer stopped at command ", "; another list ("];
+/// The most of such a line that is kept: a lost card's goes on with all that lies near the address.
+const ENDING_CHARS: usize = 600;
+
+/// Those words alone. A library is named without the folders it lies in: the report is for others to read.
+fn ending(said: &str) -> String {
+    let mut said = said.trim_start_matches("; ").to_string();
+    let drive = said.find(":\\").and_then(|at| said[..at].char_indices().next_back());
+    if let (Some((from, _)), Some(to)) = (drive, said.rfind('\\')) {
+        said.replace_range(from..=to, "");
+    }
+    said.chars().take(ENDING_CHARS).collect()
+}
 
 /// The card's memory in use, its budget and the PC's memory the card uses, of a later engine's lines: the one after
 /// each frame line (`card_memory_line` of its `host.rs`) and the one it says at a moment (`log_video_memory`).
@@ -226,8 +244,13 @@ impl Scanner {
                 }
             }
         }
+        // The last of them; but once a lost card's record is there, nothing said later tells more.
+        if let Some(at) = NATIVE_ENDS.iter().filter_map(|words| line.find(words)).min().filter(|_| !s.dred) {
+            s.ending = ending(&line[at..]);
+        }
         // The engine joins the device-removed data to the line of the loss itself.
         s.dred |= line.contains("device removed") && (line.contains("; page fault at") || line.contains("; breadcrumbs"));
+        s.dred |= NATIVE_ENDS[2..].iter().any(|words| line.contains(words));
         s.panicked |= line.contains("panicked at") || line.contains("panic on thread");
     }
 
@@ -313,6 +336,31 @@ mod tests {
 2026-12-29T10:58:05.000000Z  INFO suspect_pc::render::frames: frame 21477 took 159.1 ms and was over at 10:58:02\n\
 2026-12-29T10:58:05.000000Z  INFO suspect_pc::render::frames: the long frame 21477 after 30.2 ms: main thread\n");
         assert_eq!((s.hitches, s.hitches_100, s.worst_hitch_ms), (2, 1, 159.1));
+    }
+
+    #[test]
+    fn should_keep_where_native_stopped() {
+        let at = |said: &str| scan(&format!("2026-12-30T10:58:02.653903Z ERROR suspect_pc::system::ending: {said}\n"));
+        for said in ["the game ends here: a crash at suspect-native.exe+0x4ffe63", "the game has stood still for half a minute"] {
+            let s = at(said);
+            assert_eq!((s.ending.as_str(), s.dred), (said, false));
+        }
+        // A library elsewhere goes by its name.
+        assert_eq!(at("the game ends here: a crash at D:\\Some One\\mods\\other.dll+0x12").ending, "the game ends here: a crash at other.dll+0x12");
+        // A lost card whose start kept a record, and one without: what comes after the record does not take its place.
+        let lost = "2026-12-30T10:58:02.000000Z ERROR suspect_pc: host GPU device removed: a present; the card's device is gone: hung (0x887A0006)";
+        let s = scan(&format!("{lost}; it could not read 0x12ab000; a list of the PC renderer stopped at command 12 of 40\n2026-12-30T10:58:03.000000Z ERROR suspect_pc: the game ends here: a crash at x.dll+0x1\n"));
+        assert_eq!((s.ending.as_str(), s.dred, s.device_error.as_str()), ("it could not read 0x12ab000; a list of the PC renderer stopped at command 12 of 40", true, "DXGI_ERROR_DEVICE_HUNG"));
+        assert!(scan(&format!("{lost}; a list of the PC renderer stopped at command 12 of 40\n")).dred);
+        // The list that stopped was not the PC renderer's: as a player's log says it.
+        let other = "another list (without a name, on the queue without a name) stopped at command 14 of 135; the ops there: 45, 45, 45, 45, 6 HERE, 45, 45, 45; 63 lists with no command done";
+        let s = scan(&format!("{lost}; no address it could not read; {other}\n"));
+        assert_eq!((s.ending.as_str(), s.dred), (other, true));
+        let s = scan(&format!("{lost}; no address it could not read\n"));
+        assert_eq!((s.ending.as_str(), s.dred, s.device_lost), ("", false, true));
+        // A session noted before there was such a line is read as ever.
+        let old: Summary = serde_json::from_str(r#"{"device_lost":true,"dred":false,"panicked":false}"#).unwrap();
+        assert!(old.device_lost && old.ending.is_empty());
     }
 
     #[test]

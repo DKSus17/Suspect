@@ -17,7 +17,7 @@ Sürüm notları ve yenilikler için <a href="README.md">İngilizce README</a> d
 
 <p align="center">
   <a href="https://fluxer.gg/yH120KAu"><img src="docs/buttons/fluxer.svg" alt="Fluxer"></a>
-  <a href="https://ko-fi.com/dksuspect"><img src="docs/buttons/ko-fi.svg" alt="Support Suspect on Ko-fi"></a><br>
+  <a href="https://buymeacoffee.com/dksuspect"><img src="docs/buttons/coffee.svg" alt="Support Suspect on Buy Me a Coffee"></a><br>
   <a href="https://x.com/DKSuspect"><img src="docs/buttons/x.svg" alt="X · @DKSuspect"></a>
   <a href="https://www.tiktok.com/@dksuspect"><img src="docs/buttons/tiktok.svg" alt="TikTok · @dksuspect"></a>
 </p>
@@ -32,7 +32,7 @@ Her motor kendi dosyalarını, önbelleklerini, ayarlarını ve oyun kayıtları
 | | Suspect Classic | Suspect Native |
 | --- | --- | --- |
 | **Bilgisayar** | 64 bit Windows 10 veya 11 ve AVX2 destekli işlemci (x86-64-v3) | 64 bit Windows. Yalnızca Windows 11'de denedik |
-| **Ekran kartı** | NVIDIA GTX 16, RTX 20 veya daha yenisi | Direct3D 12 özellik düzeyi 12_0, Shader Model 6.6, resource binding tier 3, tiled resources tier 2, mesh shader ve enhanced barriers (güncel sürücü) destekleyen NVIDIA, AMD veya Intel |
+| **Ekran kartı** | NVIDIA GTX 16, RTX 20 veya daha yenisi. GTX 16'da iç mekân ışığı yanlış çıkar: Native kullanın | NVIDIA GTX 16, RTX 20 veya daha yenisi; AMD RX 6000 veya daha yenisi; Intel Arc. GTX 10 ve öncesi, RX 5000, RX 500 ve öncesi çalışmaz. Karttan beklenenler: Direct3D 12 özellik düzeyi 12_0, Shader Model 6.6, resource binding tier 3, tiled resources tier 2, mesh shader ve enhanced barriers (güncel sürücü) |
 | **Işın izleme** | Kapalı, hafif veya tam | İsteğe bağlı. DXR 1.1 gerektirir |
 | **Oyun** | Size ait kopya. Sürümü desteklenen sürüm değilse başlatıcı sizi uyarır | Aynı |
 | **Disk** | Önbellek için yaklaşık 10 GB boş alan. Motorun indirme boyutu yaklaşık 380 MB'tır | Kendi önbellekleri için yer. Başlatıcının indirdiği tek bir dosyadır |
@@ -51,13 +51,13 @@ Kartınızın özelliklerini araştırmanız gerekmez: başlatıcı kartı sorgu
 
 **Classic'i elle mi kuruyorsunuz?** [Sürümler sayfasındaki](https://github.com/DKSus17/Suspect/releases/latest) motor ZIP dosyasını arşivden çıkarmadan başlatıcının yanına koyun ve **Sürümler** sayfasında **Yerel ZIP ekle** seçeneğini kullanın.
 
-**Linux'ta Radeon mu kullanıyorsunuz?** Linux başlatıcısı NVIDIA kart gerektirir, ancak Suspect Native'i Steam'e ekleyip Proton ile başlatabilirsiniz. Bunu Linux'ta denemedik. [Adımlar](docs/INSTALLATION.md#radeon-on-linux-suspect-native-from-steam)
+**Linux'ta Radeon mu kullanıyorsunuz?** Linux başlatıcısı Suspect Native'i kurar ve Radeon ile Intel kartlarda da Proton ile başlatır. Deneyseldir ve Linux'ta kendimiz denemedik. [Adımlar ve bilinen sorunlar](docs/INSTALLATION.md#linux)
 
 [Kurulum kılavuzu](docs/INSTALLATION.md) · [Sorun giderme](docs/TROUBLESHOOTING.md) · [Linux (deneysel)](launcher/linux/README.md) — bağlantı verilen kılavuzlar İngilizcedir.
 
 ### Oyun kayıtları
 
-Her motorun kendi oyun kayıtları vardır. **Kitaplık → Kayıtlı oyunlar** sayfası kullanılan motorun kayıtlarını gösterir ve diğer motorunkileri aktarabilir (Classic'ten Native'e ve Native'den Classic'e). Üzerine yazılacak kayıtlar önce kopyalanır; diğer motorun kayıtları yalnızca okunur.
+Her motorun kendi oyun kayıtları vardır. **Kitaplık → Kayıtlı oyunlar** sayfası kullanılan motorun kayıtlarını gösterir. Buradan diğer motorun kayıtlarını getirebilir veya bunları ona aktarabilirsiniz; üzerine yazılacak kayıtlar daha yeniyse sizi uyarır. Üzerine yazılan kayıtlar önce kopyalanır, kaynak kayıtlar yalnızca okunur.
 
 ### DLSS, FSR ve DLSS 5
 
@@ -70,7 +70,7 @@ Her motorun kendi oyun kayıtları vardır. **Kitaplık → Kayıtlı oyunlar** 
 | **RTX 20 ve 30** | DLSS veya FSR | FSR, XeSS veya MVFG. DLSS yalnızca kendi MFG Unlocker aracınızla; Suspect bunu ne içerir ne indirir |
 | **Native çalıştırabilen diğer kartlar** | FSR | FSR, XeSS veya MVFG |
 
-Elimizde yalnızca RTX 3070 var: diğer satırlar denenmedi. Kendi kartımızda nelerin denendiği [sonuçlarda](TEST_RESULTS.md) yazar.
+Elimizde yalnızca RTX 3070 var: diğer satırları kendimiz denemedik. Kendi kartımızda nelerin denendiği [sonuçlarda](TEST_RESULTS.md) yazar.
 
 **Suspect Classic** — DLSS, Ray Reconstruction, Frame Generation, Reflex, Streamline ve RTX 50 için NVIDIA'nın DLSS 5 modeli motorla birlikte gelir. Ayrıca bir şey indirmeniz veya içe aktarmanız gerekmez. Bunlar lisansları dahil NVIDIA'ya ait 13 dosyadır; değiştirilmemiştir ve NVIDIA'nın kendi lisansına tabidir.
 
@@ -87,15 +87,22 @@ Suspect Classic'te RTX kartlı yeni kurulumda Ray Reconstruction baştan açıkt
 
 Tek bir bilgisayarımız var: Windows 11, Ryzen 5 5600X ve 8 GB'lık RTX 3070.
 
+### Linux
+
+Hâlâ deneyseldir. Test edenler Suspect Native'i Radeon ve NVIDIA kartlarla denedi: Radeon'da yaklaşık 5 FPS ile çalışıyordu; bunun için bir test edicinin düzeltmesi artık başlatıcımızla kendiliğinden açılır, ancak doğrulamadık. NVIDIA kartta ekran kartını durdurabilir ve takılır; bunun henüz bir çözümü yok.
+
 ### Bilinen sorunlar
 
 Liste sürümden sürüme değişir; güncel hâli için [İngilizce README](README.md#known-issues) dosyasına bakın.
 
-- Suspect Native, RTX 40 veya 50'de denenmedi.
+- RTX 40 veya 50 kartımız olmadığı için Suspect Native'de DLSS kare üretimini bu kartlarda görmedik.
 - Suspect Native'in ilk oturumunda takılmalar olabilir, çünkü hazırlığın bir kısmı siz oynarken yapılır.
 - Suspect Native'de XeSS ölçekleyici olarak bulunmaz.
 - Suspect Native'de MVFG kullanılırken kenarlar ve ince nesneler bulanıklaşabilir veya titreyebilir.
-- Intel Arc kartlarda Suspect Native, dünya yüklenirken kapanabilir.
+- Intel Arc kartlarda Suspect Native yavaştır: tek ölçümümüzde Arc B580, 1080p'de yaklaşık 25 FPS'de kaldı. Işın izleme açıkken ışık yanlıştır. Gün batımında bazı yerler fazla parlaktır.
+- DLSS veya FSR ile Suspect Native'de uzaktaki elektrik telleri yıpranmış ya da kesik görünebilir.
+- Suspect Native'de lambaların ışın izlemeli gölgeleri Ultra'dayken aydınlık duvarlarda beyaz ve siyah noktalar, gölge kenarında basamaklar görülebilir.
+- MVFG ile hareket eden diğer araçların altında hâlâ açık renk bir şerit görülebilir ve size çok yakın tabelalar bozuk çıkar.
 - RTX 50'de Suspect Native'de araba ön camı tuhaf görünebilir.
 - Suspect Native'de 3840x2160 çözünürlükte, kare üretimini oynarken açarsanız arayüz göstergeleri titreyebilir veya çift görünebilir. Oyunu bir kez yeniden başlatın.
 - Suspect Native'de 8 GB'lık kartta 4K'da FSR kare üretimi kare hızını çok düşürür. 1080p'de iyi çalışır.
@@ -117,7 +124,7 @@ Suspect Classic'te:
 
 ## Özellikler
 
-Bunlar Suspect Classic'in ve başlatıcının özellikleridir. Suspect Native'in oyun içinde **F1** ile açılan kendi menüsü vardır; Native kullanımdayken başlatıcının seçenek, kontrol ve performans testi sayfaları bunların Classic'e ait olduğunu belirtir. **Modlar** sayfası ikisi için de geçerlidir.
+Bunlar Suspect Classic'in ve başlatıcının özellikleridir. Suspect Native'in oyun içinde **F1** ile açılan kendi menüsü vardır; Native kullanımdayken başlatıcının Grafikler, Ekran, NVIDIA, Performans ve Kontroller sayfalarında Native'in kendi seçenekleri ve tuşları bulunur. **Performans testi** ve **Modlar** sayfaları ikisi için de geçerlidir.
 
 | [![Başlatıcının ilk sayfası: Native veya Classic motoru, ekran kartı ve Oyna düğmesi](docs/media/v3.0.0/play.webp)](docs/media/v3.0.0/play.webp) | [![Başlatıcının Grafikler sayfası: görüntü modu, dokular, ışın izleme ve görüş mesafesi](docs/media/v3.0.0/graphics.webp)](docs/media/v3.0.0/graphics.webp) |
 | :---: | :---: |
@@ -150,6 +157,7 @@ Görsellerde örnek veriler kullanılmıştır. [Başlatıcının tüm sayfalar�
 
 **Başlatıcı**
 
+- Windows'ta Suspect Native için **shader'ları oyunu açmadan hazırlama** ve **Ayarlar → Kontroller** sayfasından Native'in tuşlarını değiştirme.
 - İlk sayfada motor seçici: **SUSPECT NATIVE** ve **SUSPECT CLASSIC**. Başlatıcı her biri için yalnızca kartınızın bildirdiği özellikleri gösterir.
 - 13 dil. Motor seçeneklerinin adları İngilizce ve İspanyolcadır.
 - Başlatıcı her oturumdan sonra yeni veya değişen kayıtları yedekler. Eski bir kopyayı **Kitaplık → Kayıtlı oyunlar** sayfasından geri yükleyebilirsiniz.
@@ -170,7 +178,7 @@ Bunlar Suspect Classic'in tuşlarıdır. Suspect Native'in <kbd>F1</kbd> ile aç
 
 1. Oyunu kapatın. VODKA'da etkin kayıt konumunu **Settings → Launcher → Folders** bölümünden denetleyin. Windows'ta Dosya Gezgini'ne `%APPDATA%\app.skuza.vodka\data\7952987A\saves` yolunu yapıştırmayı deneyin. Özel veya taşınabilir veri klasörü kullanıyorsanız içinde `7952987A\saves` klasörünü arayın. Eski kurulumlar `%LOCALAPPDATA%\larp\data\7952987A\saves` yolunu kullanabilir.
 2. `saves` klasörünün tamamını güvenli bir yere kopyalayın. Suspect'te **Kitaplık → Kayıtlı oyunlar** sayfasını açın. Burada zaten ilerlemeniz varsa **Kopya oluştur** seçeneğiyle `Before VODKA` adlı bir kopya alın.
-3. **Klasörü içe aktar** seçeneğiyle kopyaladığınız `saves` klasörünü seçin. ZIP olarak yedeklediyseniz **ZIP’i içe aktar** seçeneğini kullanın. Bu işlem etkin kayıtlarınızı değiştirmeden kitaplığa bir kopya ekler.
+3. **Klasörü içe aktar** seçeneğiyle kopyaladığınız `saves` klasörünü seçin. ZIP olarak yedeklediyseniz **ZIP’i içe aktar** seçeneğini kullanın. Bu işlem etkin kayıtlarınızı değiştirmeden kitaplığa bir kopya ekler. Başlatıcı ardından kopyayı kullanıp kullanmayacağınızı sorar: önce incelemek için **İptal** deyin.
 4. **Kopyalar** altında yeni `Imported: …` girdisindeki yuva sayısını denetleyin. **Kullan** seçeneğine basıp onaylayın. **Bu işlem yuvaları birleştirmez, etkin kayıtlarınızın yerine geçer.** Oyunu açıp yükleme menüsünden ilerlemenizi denetleyin.
 
 **Kayıt bulunamadı mı?** Yedeğin içinde `SARC0001~abcdef` gibi adlandırılmış klasörler arayın. Yuvaları içeren üst klasörü veya `saves` klasörünün tamamını seçin. Klasör adlarını değiştirmeyin. Birden fazla profiliniz varsa yalnızca istediğiniz profilin üst klasörünü seçin.
@@ -205,7 +213,7 @@ Tüm sürümler, sürüm notları ve kaynak kodu [sürümler sayfasındadır](ht
 | Sorun bildirmek | [Çökme veya hata](https://github.com/DKSus17/Suspect/issues/new?template=01-bug-report.yml) · [Performans sorunu](https://github.com/DKSus17/Suspect/issues/new?template=03-performance.yml) |
 | Sonuçlarınızı paylaşmak | [Performans testi gönderin](https://github.com/DKSus17/Suspect/issues/new?template=04-benchmark.yml) · [Test oturumlarını karşılaştırın](TEST_RESULTS.md) |
 | Projeyi geliştirmek | [Özellik önerin](https://github.com/DKSus17/Suspect/issues/new?template=02-feature-request.yml) · [Katkı rehberi](CONTRIBUTING.md) |
-| Geliştirmeyi desteklemek | [Ko-fi üzerinden bahşiş bırakın](https://ko-fi.com/dksuspect) |
+| Geliştirmeyi desteklemek | [Buy Me a Coffee üzerinden bahşiş bırakın](https://buymeacoffee.com/dksuspect) |
 | Güvenlik açığı bildirmek | [Özel güvenlik bildirimi](https://github.com/DKSus17/Suspect/security/advisories/new) · [Güvenlik ilkesi](SECURITY.md) |
 
 ### Proje denetimleri

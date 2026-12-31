@@ -67,7 +67,7 @@ function nativeProfile(view) {
     return card(`native-${which}`, name, `${about}${size ? '' : ` ${text.constay}`}`, view.console === which, `${text.conq.replace('{0}', name)}${size ? ` ${size}` : ''}`, () => attempt('native_options_console', { which }), [size, classic]);
   };
   return panel(text.profile, null, h('div', { class: 'cards' },
-    S.boot.pc.features.ray_tracing && card('native-ps5', say('p_ps5-pro'), text.ps5, view.ps5_on, text.ps5q, () => attempt('native_options_ps5'), [view.ps5_x && text.ps5x, view.ps5_short && say('opt_memory')]),
+    S.boot.pc.features.native_can.includes('ray_tracing') && card('native-ps5', say('p_ps5-pro'), `${text.ps5}${S.boot.pc.features.native_can.includes('dlss_sr') ? '' : ` ${text.ps5own}`}`, view.ps5_on, text.ps5q, () => attempt('native_options_ps5'), [view.ps5_x && text.ps5x, view.ps5_short && say('opt_memory')]),
     of('series-x', text.conx, '', view.ps5_x && text.ps5x), of('series-s', text.cons, larger, view.s_x && text.consx)));
 }
 
@@ -114,8 +114,12 @@ async function nativeFgNotes(view) {
   }
   if (view.rtx40 && asked > 2) note(view.rtx40 === 'on' ? text.fg40 : text.fgmost.replace('{0}', name(who)).replaceAll('{1}', 2));
   if (view.rtx40 === 'vsync' && asked > 2) note(text.fg40sync.replace('{0}', nativeOption('sync_interval')[0]).replace('{1}', say('nav_display')).replace('{2}', say('opt_games')));
-  // (Only Streamline has the frames it generates wait for the screen.)
-  if (paced && asked > 2 && (value('tearing') === '0' || value('sync_interval') >= 1) && refresh && refresh / asked < 30) note(text.fgvsync.replace('{0}', refresh).replace('{1}', asked).replace('{2}', Math.round(refresh / asked)));
+  // (Only Streamline has the frames it generates wait for the screen. It is said where the frame limit asks for more than that leaves, as in the game's own menu:
+  // kept under the screen's rate that limit never does, and only fewer than 30 are worth a word.)
+  // An RTX 40 has 2x from it at most; what is more Native makes, and those do not wait.
+  const own = view.rtx40 === 'on' && asked > 2, times = view.rtx40 && !own ? 2 : asked;
+  const left = Math.round(refresh / times), rate = value('frame_rate'), limit = rate === 'unlimited' ? Infinity : parseInt(rate, 10) || (recent ? 60 : 30);
+  if (paced && !own && (value('tearing') === '0' || value('sync_interval') >= 1) && refresh && left < (value('stay_under_screen') === 'on' ? 30 : Math.max(30, limit))) note(text.fgvsync.replace('{0}', refresh).replace('{1}', times).replace('{2}', left));
   return notes;
 }
 

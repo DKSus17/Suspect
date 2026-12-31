@@ -80,7 +80,7 @@ pub(super) fn select_and_restart(
         let mut cfg = Config::load(home);
         if cfg.selected == tag {
             cfg.selected = previous.into();
-            cfg.save(home).map_err(|e| format!("{why}. Could not restore the previous selection ({e})."))?;
+            cfg.save(home).map_err(|e| format!("launcher_engine_lost:{why}\n{e}"))?;
         }
         return Err(why);
     }
@@ -213,5 +213,15 @@ mod tests {
         select_and_restart(&s.0, "v1.1.0", "v1.2.0", || Ok(())).unwrap();
         assert_eq!(after(), Config { selected: "v1.2.0".into(), ..initial });
         assert_eq!(engine::installed(&s.0).len(), 2);
+        // The one from before cannot be noted again (the file is held): both reasons are said, a line each.
+        use std::os::windows::fs::OpenOptionsExt;
+        let mut held = None;
+        let lost = select_and_restart(&s.0, "v1.2.0", "v1.1.0", || {
+            held = Some(std::fs::OpenOptions::new().read(true).share_mode(1).open(s.0.config_file()).unwrap());
+            Err("launcher_slow".into())
+        });
+        assert!(lost.as_ref().is_err_and(|e| e.starts_with("launcher_engine_lost:launcher_slow\nconfig.json: ")), "{lost:?}");
+        drop(held);
+        assert_eq!(after().selected, "v1.1.0");
     }
 }

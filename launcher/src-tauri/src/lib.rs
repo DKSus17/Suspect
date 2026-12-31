@@ -24,6 +24,7 @@ mod logscan;
 mod mods;
 mod music;
 mod native;
+mod native_keys;
 mod native_settings;
 mod nvfiles;
 mod old_keys;
@@ -64,7 +65,7 @@ use tauri::{AppHandle, Emitter, Manager};
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The version as it is shown: [`VERSION`] is the same one as tools order it.
 pub const LABEL: &str = concat!("v", env!("CARGO_PKG_VERSION"));
-const KOFI: &str = "https://ko-fi.com/dksuspect";
+const COFFEE: &str = "https://buymeacoffee.com/dksuspect";
 
 type Answer<T> = Result<T, String>;
 
@@ -194,6 +195,8 @@ struct Boot {
     /// How much of what a later engine makes at its first start is there (`toml_start::ready::standing`): "none",
     /// "partly" or "".
     shaders: &'static str,
+    /// The same of Native, and whether it can make them without the game (`native::standing`); `None`: it cannot.
+    native_prepare: Option<native::Standing>,
     /// Whether the engine chosen says at the end of a preparation that everything was saved
     /// (`toml_start::ready::says_whole`). The PC is turned off after no other.
     says_whole: bool,
@@ -322,6 +325,7 @@ fn boot_now(again: bool) -> Answer<Boot> {
         engines: engine::installed(&home),
         prepared: start.as_ref().is_some_and(engine::prepared),
         shaders: start.as_ref().filter(|s| s.dialect == Dialect::Toml).map_or("", toml_start::ready::standing),
+        native_prepare: native::standing(&home, &pc),
         says_whole: chosen.as_ref().is_some_and(|c| toml_start::ready::says_whole(&c.version)),
         own_generator: toml && chosen.as_ref().is_some_and(|c| settings::own_generator(&c.version)),
         game_ok: config.game_ok(),
@@ -504,7 +508,7 @@ pub(crate) fn run_once(home: &Home, cfg: &Config, extra: &Extra, say: &dyn Fn(Pr
     let pc = pc(true);
     // A benchmark's sides are versions of Classic; any other start is of the engine chosen.
     if extra.exe_sha256.is_empty() && native::active(home, cfg, &pc) == native::NATIVE {
-        return native::run(home, cfg, &pc, extra.clean || extra.safe, say);
+        return native::run(home, cfg, &pc, extra, say);
     }
     card_ok(&pc)?;
     let start = planned(home, cfg, &pc, extra)?;
@@ -734,12 +738,12 @@ async fn set_engine(engine: String) -> Answer<native::Engines> {
 /// NVIDIA's and AMD's files for Native: whether they are there, and (`what`: "dlss" or "fsr") the fetch the player asked for.
 #[tauri::command]
 async fn native_files() -> Answer<native::Files> {
-    off(|| Ok(native::files(&Home::find()?, tools::arch()))).await
+    off(|| Ok(native::files(&Home::find()?, native::lent_arch(&pc(false)).unwrap_or_default()))).await
 }
 
 #[tauri::command]
 async fn native_fetch(what: String) -> Answer<native::Files> {
-    off(move || native::fetch(&Home::find()?, &what, tools::arch())).await
+    off(move || native::fetch(&Home::find()?, &what, native::lent_arch(&pc(false)).unwrap_or_default())).await
 }
 
 /// "Play now" while Suspect Native compiles its pipelines before the game (`stage` "native_pipelines"): the game begins
@@ -879,6 +883,22 @@ async fn native_options_reset() -> Answer<native_settings::View> {
 #[tauri::command]
 async fn native_options_undo() -> Answer<native_settings::View> {
     off(|| native_settings::undo_reset(&Home::find()?, &pc(false))).await
+}
+
+/// SUSPECT NATIVE's keys, which are in a file of their own. Native reads it again while the game is open, so they are changed then too.
+#[tauri::command]
+async fn native_keys() -> Answer<native_keys::View> {
+    off(|| native_keys::view(&Home::find()?)).await
+}
+
+#[tauri::command]
+async fn native_keys_change(changes: Vec<native_keys::Change>) -> Answer<native_keys::View> {
+    off(move || native_keys::change(&Home::find()?, &changes)).await
+}
+
+#[tauri::command]
+async fn native_keys_undo() -> Answer<native_keys::View> {
+    off(|| native_keys::undo(&Home::find()?)).await
 }
 
 /// Classic's controls for the first page; nothing is written.
@@ -1150,7 +1170,7 @@ struct SessionView {
 
 fn session_view(s: sessions::Session) -> SessionView {
     let m = &s.summary;
-    let advice = vram::advice(m.vram_peak_mb, m.vram_budget_mb, m.shared_peak_mb, m.device_lost, m.streamline_errors, vram::guarded(&s.engine, &s.settings));
+    let advice = vram::advice(m, vram::guarded(&s.engine, &s.settings), s.engine.starts_with("native-"));
     let vram_state = vram::state(m.vram_peak_mb, m.vram_budget_mb);
     SessionView { advice, vram_state, session: s }
 }
@@ -1285,13 +1305,20 @@ struct UpdateView {
     shaders: std::collections::BTreeMap<String, bool>,
 }
 
+/// `known`: the list asked for before will do while it counts. After an install it says what else is newer, also when the
+/// server does not answer a second time.
 #[tauri::command]
-async fn update_check() -> Answer<UpdateView> {
+async fn update_check(known: bool) -> Answer<UpdateView> {
     let _operation = UPDATE_ACTION.try_lock().map_err(|_| "busy")?;
-    *held(&MANIFEST) = None;
     let home = Home::find()?;
     let cfg = Config::load(&home);
-    let mut manifest = update::fetch(&home, &cfg.channel).await?;
+    let mut manifest = match component::checked_manifest(&home) {
+        Ok(m) if known => m,
+        _ => {
+            *held(&MANIFEST) = None;
+            update::fetch(&home, &cfg.channel).await?
+        }
+    };
     let launcher_newer = manifest.launcher.as_ref().is_some_and(|l| engine::version_key(&l.version) > engine::version_key(VERSION));
     let chosen = engine::chosen(&home, &cfg);
     let engine_tag = update::offered(&manifest, chosen.as_ref(), update::own_engine().as_ref()).map(|r| r.tag.clone());
@@ -1792,7 +1819,7 @@ fn link(which: &str) -> Option<String> {
     match which {
         "x" => Some("https://x.com/DKSuspect".into()),
         "tiktok" => Some("https://www.tiktok.com/@dksuspect".into()),
-        "kofi" => Some(KOFI.into()),
+        "coffee" => Some(COFFEE.into()),
         "fluxer" => Some("https://fluxer.gg/yH120KAu".into()),
         "virage" => Some("https://github.com/VIrage-bench/VIrage".into()),
         // The community's channel where the way to get the DLSS 5 model is explained (for who is on the server: "fluxer" invites).
@@ -1806,9 +1833,9 @@ fn link(which: &str) -> Option<String> {
 fn suspect_official_social_links() {
     assert_eq!(link("x").as_deref(), Some("https://x.com/DKSuspect"));
     assert_eq!(link("tiktok").as_deref(), Some("https://www.tiktok.com/@dksuspect"));
-    assert_eq!(link("kofi").as_deref(), Some("https://ko-fi.com/dksuspect"));
+    assert_eq!(link("coffee").as_deref(), Some("https://buymeacoffee.com/dksuspect"));
     assert_eq!(link("fluxer").as_deref(), Some("https://fluxer.gg/yH120KAu"));
-    for key in ["X", "tikTok", "https://x.com/DKSuspect", "tiktok?to=elsewhere", "kofi/"] {
+    for key in ["X", "tikTok", "https://x.com/DKSuspect", "tiktok?to=elsewhere", "coffee/"] {
         assert!(link(key).is_none());
     }
 }
@@ -1816,7 +1843,7 @@ fn suspect_official_social_links() {
 #[test]
 fn links_are_fixed_https_addresses() {
     assert_eq!(link("streamline").as_deref(), Some("https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16"));
-    for which in ["kofi", "x", "tiktok", "fluxer", "streamline", "virage"] {
+    for which in ["coffee", "x", "tiktok", "fluxer", "streamline", "virage"] {
         assert!(link(which).is_some_and(|u| u.starts_with("https://")), "{which}");
     }
     for which in ["", "vise", "Streamline","https://example.com", "file:///C:/Windows"] {
@@ -1927,6 +1954,7 @@ async fn mods_bring(tag: String) -> Answer<mods::add::Brought> {
 /// Another launcher at work on the same data folder: none of the changes goes on.
 #[test]
 fn the_mods_are_changed_by_one_launcher_at_a_time() {
+    let _one = held(&engine::CANCEL_TESTS);
     let s = home::scratch::Scratch::new("mods-one-at-a-time");
     let file = s.0.mods().join("a.asi");
     std::fs::create_dir_all(s.0.mods()).unwrap();
@@ -2047,6 +2075,9 @@ pub fn run() {
             native_options_console,
             native_options_reset,
             native_options_undo,
+            native_keys,
+            native_keys_change,
+            native_keys_undo,
             old_keys_bring,
             settings_seen,
             settings_variable,

@@ -28,6 +28,8 @@ pub const PROJECT: &str = "victory-suspect";
 pub const RELEASES: &str = "https://github.com/DKSus17/Suspect/releases/download/";
 /// The engine this launcher came out with. It needs no manifest: its size and SHA-256 are in the program.
 const ENGINE: &str = include_str!("../../../launcher/src-tauri/engine-release.json");
+/// The same for Suspect Native.
+const NATIVE: &str = include_str!("../../../launcher/src-tauri/native-release.json");
 /// The public keys (hex, one a line, `#` comments).
 const KEYS: &str = include_str!("../../../launcher/src-tauri/update-keys.txt");
 const MANIFEST_MOST: u64 = 1 << 20;
@@ -79,6 +81,9 @@ pub struct Manifest {
     /// both in `engines`, so it is empty everywhere else.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub classic: Vec<Release>,
+    /// Suspect Native's program (`native.rs`), with releases of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native: Option<Release>,
     #[serde(default)]
     pub news: Vec<News>,
     #[serde(default)]
@@ -102,6 +107,17 @@ pub fn configured() -> bool {
 pub fn own_engine() -> Option<Release> {
     let r: Release = serde_json::from_str(ENGINE).ok()?;
     (own_address(&r.url, RELEASES) && r.runtime.is_none() && engine::tag_ok(&r.tag) && hex64(&r.sha256) && hex64(&r.exe_sha256) && r.size > 0 && r.size <= DOWNLOAD_MOST).then_some(r)
+}
+
+/// Suspect Native as this launcher can download it by itself.
+pub fn own_native() -> Option<Release> {
+    let r: Release = serde_json::from_str(NATIVE).ok()?;
+    native_ok(&r, RELEASES).then_some(r)
+}
+
+/// Suspect Native's program: one file of ours, `Suspect-Native-<version>.exe`, whose SHA-256 is the program's.
+fn native_ok(r: &Release, base: &str) -> bool {
+    engine::tag_ok(&r.tag) && own_address(&r.url, base) && r.url.ends_with(&format!("/Suspect-Native-{}.exe", r.version)) && hex64(&r.sha256) && r.size > 0 && r.size <= DOWNLOAD_MOST
 }
 
 fn hex64(s: &str) -> bool {
@@ -136,6 +152,9 @@ pub fn verify(bytes: &[u8], signature: &str, keys: &[VerifyingKey], channel: &st
     }
     let mut tags = std::collections::BTreeSet::new();
     if m.engines.iter().chain(&m.classic).any(|r| !engine::tag_ok(&r.tag) || !hex64(&r.exe_sha256) || !tags.insert(r.tag.to_ascii_lowercase())) {
+        return Err("manifest_wrong".into());
+    }
+    if m.native.as_ref().is_some_and(|r| !native_ok(r, base)) {
         return Err("manifest_wrong".into());
     }
     m.engines.append(&mut m.classic);
@@ -253,6 +272,29 @@ fn resumes(status: u16, have: u64, content_range: Option<&str>, size: u64) -> Re
     }
 }
 
+/// A refusal that is only for now: asked again, where any other is the answer.
+fn passing(status: u16) -> bool {
+    matches!(status, 408 | 429 | 500..=599)
+}
+
+/// The tries in a row that may bring nothing. One that brought something begins the count again: a line that drops every
+/// few minutes gets there all the same, each time from where it was.
+const TRIES: u32 = 5;
+
+/// What `work` gives, or `None` at the player's Cancel, which does not wait for a server that says nothing
+/// ([`client`] gives it half a minute).
+pub(crate) async fn unless<T>(stop: &AtomicBool, work: impl std::future::Future<Output = T>) -> Option<T> {
+    let mut work = std::pin::pin!(work);
+    loop {
+        if stop.swap(false, Ordering::SeqCst) {
+            return None;
+        }
+        if let Ok(done) = tokio::time::timeout(std::time::Duration::from_millis(100), work.as_mut()).await {
+            return Some(done);
+        }
+    }
+}
+
 /// Downloads `r` into the downloads folder, going on from a part left by an earlier try, and
 /// returns the file once its size and SHA-256 are the signed ones.
 pub async fn download(home: &Home, r: &Release, say: &(dyn Fn(u64, u64) + Sync)) -> Result<PathBuf, String> {
@@ -270,39 +312,47 @@ pub async fn download(home: &Home, r: &Release, say: &(dyn Fn(u64, u64) + Sync))
         return Err("disk".into());
     }
     let c = client()?;
-    for attempt in 0..5u32 {
+    let (mut most, mut tries, mut why) = (0, 0, String::from("offline"));
+    while tries < TRIES {
+        if tries > 0 && unless(&CANCEL, tokio::time::sleep(std::time::Duration::from_secs(1 << (tries - 1)))).await.is_none() {
+            return Err("cancelled".into());
+        }
+        tries += 1;
         let mut have = std::fs::metadata(&part).map_or(0, |m| m.len());
         if have > r.size {
             let _ = std::fs::remove_file(&part);
             have = 0;
         }
+        most = have.max(most);
         if have < r.size {
             let mut ask = c.get(&r.url);
             if have > 0 {
                 ask = ask.header("Range", format!("bytes={have}-"));
             }
-            let answer = match ask.send().await {
+            why = "offline".into();
+            let mut answer = match unless(&CANCEL, ask.send()).await.ok_or("cancelled")? {
                 Ok(a) => a,
-                Err(_) => {
-                    tokio::time::sleep(std::time::Duration::from_secs(1 << attempt)).await;
-                    continue;
-                }
+                Err(_) => continue,
             };
+            let status = answer.status().as_u16();
             let range = answer.headers().get("Content-Range").and_then(|v| v.to_str().ok()).map(str::to_string);
-            let resume = match resumes(answer.status().as_u16(), have, range.as_deref(), r.size) {
+            let resume = match resumes(status, have, range.as_deref(), r.size) {
                 Ok(v) => v,
                 Err(e) if e == "range" => {
                     let _ = std::fs::remove_file(&part);
+                    continue;
+                }
+                Err(e) if passing(status) => {
+                    why = e;
                     continue;
                 }
                 Err(e) => return Err(e),
             };
             let mut file = tokio::fs::OpenOptions::new().create(true).write(true).append(resume).truncate(!resume).open(&part).await.map_err(|e| e.to_string())?;
             have = if resume { have } else { 0 };
-            let mut answer = answer;
             loop {
-                match answer.chunk().await {
-                    Ok(Some(bytes)) => {
+                match unless(&CANCEL, answer.chunk()).await {
+                    Some(Ok(Some(bytes))) => {
                         have += bytes.len() as u64;
                         if have > r.size {
                             drop(file);
@@ -312,16 +362,21 @@ pub async fn download(home: &Home, r: &Release, say: &(dyn Fn(u64, u64) + Sync))
                         file.write_all(&bytes).await.map_err(|e| e.to_string())?;
                         say(have, r.size);
                     }
-                    Ok(None) | Err(_) => break,
-                }
-                if CANCEL.swap(false, Ordering::SeqCst) {
-                    let _ = file.flush().await;
-                    return Err("cancelled".into());
+                    Some(Ok(None) | Err(_)) => break,
+                    None => {
+                        let _ = file.flush().await;
+                        return Err("cancelled".into());
+                    }
                 }
             }
             file.flush().await.map_err(|e| e.to_string())?;
             file.sync_all().await.map_err(|e| e.to_string())?;
+            // (Not from nothing: a server that cuts after every word is given a second.)
+            if have > most {
+                tries = 1;
+            }
         }
+        if CANCEL.swap(false, Ordering::SeqCst) { return Err("cancelled".into()); }
         if have == r.size {
             let p = part.clone();
             let sha = tokio::task::spawn_blocking(move || sha256_file(&p)).await.map_err(|e| e.to_string())??;
@@ -333,7 +388,7 @@ pub async fn download(home: &Home, r: &Release, say: &(dyn Fn(u64, u64) + Sync))
             return Ok(done);
         }
     }
-    Err("offline".into())
+    Err(why)
 }
 
 /// Unpacks an engine ZIP into `versions\<tag>`: complete and checked beside it first, never over
@@ -571,6 +626,25 @@ mod tests {
     }
 
     #[test]
+    fn should_know_the_native_it_came_out_with_and_take_no_other_file_for_it() {
+        assert!(own_native().is_some_and(|r| !crate::native::too_old(&r.tag)));
+        let native = Release { url: format!("{RELEASES}v3.0.1/Suspect-Native-3.0.1.exe"), ..release("v3.0.1") };
+        let m = Manifest { native: Some(native.clone()), ..manifest() };
+        assert_eq!(check(&m, &key(1), 1000, 5).unwrap().native, Some(native));
+        for change in [
+            (|r: &mut Release| r.url = format!("{RELEASES}v3.0.1/Suspect-Native-3.0.2.exe")) as fn(&mut Release),
+            |r| r.url = "https://example.com/v3.0.1/Suspect-Native-3.0.1.exe".into(),
+            |r| r.sha256 = "00".into(),
+            |r| r.size = 0,
+            |r| r.tag = r"v3\..\..".into(),
+        ] {
+            let mut bad = m.clone();
+            change(bad.native.as_mut().unwrap());
+            assert_eq!(check(&bad, &key(1), 1000, 5).unwrap_err(), "manifest_wrong", "{bad:?}");
+        }
+    }
+
+    #[test]
     fn should_follow_the_latest_release_only_to_the_same_file_or_githubs_storage() {
         let url = |v: &str| reqwest::Url::parse(v).unwrap();
         let latest = url(&format!("{BASE}stable.json.sig"));
@@ -680,6 +754,22 @@ mod tests {
         assert_eq!(resumes(200, 100, None, 1000), Ok(false));
         assert_eq!(resumes(416, 100, None, 1000), Err("range".into()));
         assert_eq!(resumes(404, 0, None, 1000), Err("server:404".into()));
+        assert!([429, 500, 503].into_iter().all(passing) && ![200, 206, 403, 404, 416].into_iter().any(passing));
+    }
+
+    #[test]
+    fn a_cancel_does_not_wait_for_the_server() {
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let stop = AtomicBool::new(false);
+        assert_eq!(runtime.block_on(unless(&stop, async { 7 })), Some(7));
+        let said = std::thread::scope(|s| {
+            s.spawn(|| {
+                std::thread::sleep(std::time::Duration::from_millis(150));
+                stop.store(true, Ordering::SeqCst);
+            });
+            runtime.block_on(unless(&stop, std::future::pending::<()>()))
+        });
+        assert!(said.is_none() && !stop.load(Ordering::SeqCst), "and it is not left for the next download");
     }
 
     fn package(path: &Path, entries: &[(&str, &[u8])]) {

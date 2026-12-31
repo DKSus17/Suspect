@@ -14,6 +14,11 @@
     summary: { real_fps: f, world_fps: f * 0.95, minutes: 15.2, prep_ms: 7.8, gpu_ms: 27.1, gpu_wait_ms: 0.2, draws: 3473, hitches_100: 12, vram_peak_mb: 6210, vram_budget_mb: 7250, shared_peak_mb: 300, device_error: '' }, ...more });
   const sessions = [session(now - 3600, 33.6), session(now - 90000, 31.2, 'gpu', { vram_state: 'over', advice: ['textures', 'close_programs', 'dred'] }), session(now - 200000, 30.1)];
   sessions[1].summary = { ...sessions[1].summary, vram_peak_mb: 7600, device_error: 'DXGI_ERROR_DEVICE_REMOVED' };
+  // ?nativelost: the last session was SUSPECT NATIVE's, and its card was lost; SUSPECT CLASSIC's lost one has all of its advice.
+  if (q.has('nativelost')) {
+    sessions[1].advice.push('async_compute');
+    sessions.unshift(session(now - 600, 0, 'gpu', { engine: 'native-v3.3.0', stats: null, advice: ['native_again', 'driver'] }));
+  }
   // ?later: an engine with suspect.toml (?running: with the game open; ?rich: presets, copies, changes made in F10 and
   // what came from the earlier engine; ?before231: one whose automatic frame generator is FSR, not its own).
   const later = q.has('later');
@@ -31,7 +36,7 @@
   const hags = !q.has('nohags');
   const unlocker = q.has('mfg') || q.has('mfggone') ? { path: 'D:\\Downloads\\MFGUnlocker.dll', there: !q.has('mfggone'), why: q.has('mfggone') ? 'mfg_missing' : '', sha256: q.has('mfggone') ? '' : '9f2c'.repeat(16), signed: false, signer: '' } : null;
   const native = !hags && series >= 40 ? 1 : { 50: 6, 40: 2 }[series] || 1;
-  const features = { verdict: 'ok', dlss: true, dlaa: true, ray_reconstruction: true, reflex: true, frame_generation: native, frame_generation_why: native >= 2 ? '' : series >= 40 ? 'hags' : 'card', ray_tracing: true, neural_rendering: rtx50 ? 'native' : 'driver' };
+  const features = { verdict: 'ok', dlss: true, dlaa: true, ray_reconstruction: true, reflex: true, frame_generation: native, frame_generation_why: native >= 2 ? '' : series >= 40 ? 'hags' : 'card', ray_tracing: true, neural_rendering: rtx50 ? 'native' : 'driver', native_can: ['ray_tracing', 'fsr_sr', 'fsr_fg'] };
   // `options::generation` of the backend, for the preview.
   const generation = (v) => {
     const n = parseInt(v, 10);
@@ -84,7 +89,8 @@
     settings_file: q.has('new') ? '' : later ? 'suspect.toml' : 'settings.ini',
     // ?shaders=none|partly: nothing prepared yet, or a first start that has some left to make. ?poweroff=<how the countdown ends>.
     // ?before210: an engine that does not say at the end of a preparation whether everything was saved.
-    shaders: q.get('shaders') || '', says_whole: later && !q.has('before210'), own_generator: later && !q.has('before231'),
+    // ?nativeprep=none|again|partly|ready: SUSPECT NATIVE can make its shaders without the game, and what there is of them; &nolist: the game has not run with it yet, and may use more.
+    shaders: q.get('shaders') || '', native_prepare: q.has('nativeprep') ? { shaders: q.get('nativeprep').replace('ready', ''), listed: !q.has('nolist') } : null, says_whole: later && !q.has('before210'), own_generator: later && !q.has('before231'),
     version: q.get('version') || '2.0.0', label: `v${q.get('version') || '2.0.0'}`, home: HOME_NOW, home_why: homeWhy, home_notice: homeNotice, home_other: homeNotice === 'radio' ? `${HOME_OLD}\\versions\\v1.0.0\\community` : ['old_again', 'old_other'].includes(homeNotice) ? HOME_OLD : ['both_exist', 'both_data'].includes(homeNotice) ? HOME_NEW : '', home_fresh: q.has('fresh'), launcher_file: launcherFile, launcher_rename: q.has('rename'), launcher_twin: q.has('twin') && !twinGone ? { name: 'VIctory-Suspect-Launcher.exe', version: '2.4.0' } : null, windows_lang: 'es', config, tier: 8, effective_tier: 8, game_ok: !!config.game_dir, busy: false, running: extGame() ? 'suspect' : '', ui_light: config.ui_quality === 'light' || (config.ui_quality !== 'full' && q.has('nogpu')),
     pc: { card: { name: { 20: 'NVIDIA GeForce RTX 2070', 30: 'NVIDIA GeForce RTX 3070', 40: 'NVIDIA GeForce RTX 4070', 50: 'NVIDIA GeForce RTX 5080' }[series], vram_mb: rtx50 ? 16303 : 8018, budget_mb: rtx50 ? 15200 : 7250, driver: '621.47', arch_name: { 20: 'Turing', 30: 'Ampere', 40: 'Ada Lovelace', 50: 'Blackwell' }[series] }, hybrid: false, width: screen.width, height: screen.height, refresh: Number(q.get('hz')) || 144, cpu: 'AMD Ryzen 5 5600X 6-Core Processor', cores: 6, threads: 12, ram_mb: 16309, free_ram_mb: 6709,
       hags, features },
@@ -142,7 +148,8 @@
   // start are said by hand: say_.engine({ state: 'preparing', engine: 'native', stage: 'native_pipelines', percent: 40, done: 120, total: 300 }).
   // ?nativegpu=<code>: the card's own answer for one that is not installed (nativeno=no_engine); ?offered: the program has a
   // SUSPECT NATIVE to fetch, the first one or a newer one (?slow: its download takes four seconds, to look at it);
-  // ?amd: SUSPECT NATIVE's card is AMD's; ?norebar, ?olddriver: what it warns of and goes on with;
+  // ?amd: SUSPECT NATIVE's card is AMD's; ?norebar, ?olddriver: what it warns of and goes on with; ?rebar=<code>: what else it says of
+  // Resizable BAR (rebar, rebar_unoffered, rebar_none, rebar_unknown); ?gtx16: Classic's card has no ray tracing for it;
   // ?nativesaves: Classic has saved games and SUSPECT NATIVE none yet.
   let active = q.get('engines') === 'native' ? 'native' : 'classic';
   const nativeFiles = { dlss: q.has('nativefiles') || q.has('nvfiles'), fsr: q.has('nativefiles'), xess: q.has('nativefiles'), model: q.has('nativefiles') };
@@ -151,8 +158,9 @@
   const engines = () => (q.has('engines') ? { active, native: { ...engineInfo(nativeHas.version, nativeHas.no, q.get('nativegpu'), nativeHas.offered || q.has('nativeold')), old: q.has('nativeold') }, classic: engineInfo(q.get('engineold') || '3.1.0', q.get('classicno')) } : null);
   const nativeCard = (card = boot().pc.card) => (q.has('amd') ? { name: 'AMD Radeon RX 7800 XT', maker: 'amd', vram_mb: 16310, budget_mb: 15400, driver: q.has('olddriver') ? '25.5.1' : '25.9.1', arch_name: 'RDNA 3' } : { ...card, maker: 'nvidia' });
   // The list before playing is the engine's in use: SUSPECT NATIVE's has its card of any maker and none of Classic's files.
-  const nativeChecks = () => [[nativeHas.no && nativeHas.no !== 'no_engine' ? nativeHas.no : 'gpu', nativeHas.no && nativeHas.no !== 'no_engine' ? 'block' : 'ok', nativeCard().name], ['folder', 'ok', ''], ['prepared', 'ok', ''], ['disk', 'ok', '212'], ['ram', 'warn', '5'],
-    ...(q.has('norebar') ? [['no_rebar', 'warn', nativeCard().name]] : []), ...(q.has('olddriver') ? [['driver_old', 'warn', '25.5.1', '25.6.1 (32.0.21013.1000)']] : [])].map(([code, level, value, of = '']) => ({ code, level, value, of }));
+  const nativeChecks = () => [[nativeHas.no && nativeHas.no !== 'no_engine' ? nativeHas.no : 'gpu', nativeHas.no && nativeHas.no !== 'no_engine' ? 'block' : 'ok', nativeCard().name], ...gtx16.map(Object.values), ['folder', 'ok', ''], ['prepared', 'ok', ''], ['disk', 'ok', '212'], ['ram', 'warn', '5'],
+    ...(q.has('norebar') ? [['no_rebar', 'warn', nativeCard().name]] : []), ...(q.has('rebar') ? [[q.get('rebar'), q.get('rebar') === 'rebar' ? 'ok' : 'info', nativeCard().name]] : []), ...(q.has('olddriver') ? [['driver_old', 'warn', '25.5.1', '25.6.1 (32.0.21013.1000)']] : [])].map(([code, level, value, of = '']) => ({ code, level, value, of }));
+  const gtx16 = q.has('gtx16') ? [{ code: 'no_ray_tracing', level: 'warn', value: 'NVIDIA GeForce GTX 1660' }] : [];
   const VIRAGE_PASSES = ['abismo-key-road-day-night', 'vice-city-downtown-1-day-night', 'atlantic-coast-day-night', 'port-gellhorn-road-day-night', 'jason-house-day-night', 'fast-drive-150kmh-day-night', 'fast-drive-220kmh-day-night'];
   let virageLive = null;
   const virageView = (run, state, more = {}) => ({ created: now - 600, route: 'tracks/virage-reference.toml', preset: 'custom', passes: run.kind === 'quick' ? 1 : 7, version: '3.1.0', error: '', state, pass: 0, unverified: 'ray_reconstruction', port: { console: run.console, render_width: '1280', render_height: '720', output_width: '1920', output_height: '1080', upscaler: 'dlss', upscaler_mode: 'quality', ray_tracing: 'true', frame_generation: 'false', motion_blur: 'false' }, ...run, ...more });
@@ -168,16 +176,38 @@
     if (which === 'error') return [virageRun('error', { completed: false, validated: false, reasons: ['missing:1'], fg: 'unverified', passes: [viragePass(0, { verified: false, report: false })] }, { kind: 'quick', error: q.get('code') || 'virage:not_loaded' })];
     return [];
   };
-  // ?gen=, ?fg= and ?vsync: SUSPECT NATIVE's frame generator, its multiplier and its Tearing off; ?sync: its sync interval at 1; ?others: another maker's unlocker; ?mfgoff: its MFG Unlocker off, ?nosl: what keeps Streamline out; ?nvfiles: NVIDIA's files alone; ?hz=: the screen's rate.
-  const nativeValues = { resolution: '1920x1080', lighting_quality: 'high', frame_generation: q.get('fg') || '2x', frame_generator: q.get('gen') ?? 'mvfg', tearing: q.has('vsync') ? '0' : '', sync_interval: q.has('sync') ? '1' : '' };
+  // ?gen=, ?fg= and ?vsync: SUSPECT NATIVE's frame generator, its multiplier and its Tearing off; ?sync: its sync interval at 1; ?others: another maker's unlocker; ?mfgoff: its MFG Unlocker off, ?nosl: what keeps Streamline out; ?nvfiles: NVIDIA's files alone; ?hz=: the screen's rate; ?limit=: its frame limit.
+  const nativeValues = { resolution: '1920x1080', lighting_quality: 'high', frame_generation: q.get('fg') || '2x', frame_generator: q.get('gen') ?? 'mvfg', tearing: q.has('vsync') ? '0' : '', sync_interval: q.has('sync') ? '1' : '', frame_rate: q.get('limit') || '', pc_controls: q.get('keys') === 'off' ? 'external' : '' };
   let nativeConsole = '', nativeBefore = null;
-  const nativeOptions = () => ({ path: 'C:\\...\\settings.ini', running: q.has('running'), undo: !!nativeBefore, ps5_on: nativeValues.upscaler === 'dlss', ps5_short: false, ps5_x: q.has('series-s'), s_x: q.has('series-x'), s_size: nativeValues.resolution === '3840x2160' ? '1920x1080' : '', console: nativeConsole, fsr_frames: series < 40, unlocker: series < 40 && !!unlocker?.there && !q.has('mfgoff') && /^v?3\.2/.test(nativeHas.version), unlocker_off: q.has('mfgoff'), streamline: series !== 40 && !q.has('nosl'), rtx40: series !== 40 || q.has('others') ? '' : q.has('mfgoff') || !/^v?3\.2/.test(nativeHas.version) ? 'off' : q.has('sync') ? 'vsync' : 'on', rows: [
+  const nativeOptions = () => ({ path: 'C:\\...\\settings.ini', running: q.has('running'), undo: !!nativeBefore, ps5_on: nativeValues.upscaler === 'dlss', ps5_short: false, ps5_x: q.has('series-s'), s_x: q.has('series-x'), s_size: nativeValues.resolution === '3840x2160' ? '1920x1080' : '', console: nativeConsole, fsr_frames: series < 40, unlocker: series < 40 && !!unlocker?.there && !q.has('mfgoff') && /^v?3\.2/.test(nativeHas.version), unlocker_off: q.has('mfgoff'), streamline: !q.has('nosl'), rtx40: series !== 40 || q.has('others') ? '' : q.has('mfgoff') || !/^v?3\.2/.test(nativeHas.version) ? 'off' : q.has('sync') ? 'vsync' : 'on', rows: [
     ['upscaler', 'nvidia', 'upscaling', ['off', 'dlss', 'fsr'], 'frame_reset'], ['resolution', 'display', 'screen', ['3840x2160', '3840x1200', '3840x1080', '1920x1080'], 'restart'], ['frame_rate', 'display', 'limits', ['30', '60', 'unlimited'], ''], ['sync_interval', 'display', 'limits', ['1', '2', '3', '4'], 'frame_reset'], ['tearing', 'display', 'limits', ['1', '0'], 'restart'],
     ['texture_detail', 'graphics', 'detail', ['full', '1 level down', '2 levels down'], 'live'], ['aniso', 'graphics', 'detail', ['16', '8', '0'], 'restart'], ['lighting_quality', 'graphics', 'raw', ['low', 'medium', 'high', 'ultra'], 'live'],
     ['crowd_density', 'performance', 'world', ['0%', '50%', '100%'], 'live'],
     ['frame_generation', 'nvidia', 'fg', ['off', '2x', '3x', '4x', '5x', '6x'], 'live'], ['frame_generator', 'nvidia', 'fg', ['dlss', 'fsr', 'xess', 'mvfg'], 'live'],
     ['mod_keys', 'mods', 'keys', ['1', '0'], 'restart'], ['f10_key', 'mods', 'keys', ['1', '0'], 'restart'], ['pc_controls', 'mods', 'keys', ['truekeys', 'suspect', 'external'], 'restart'],
   ].map(([id, page, section, choices, when]) => ({ id, page, section, choices, when, value: nativeValues[id] || '' })) });
+  // SUSPECT NATIVE's keys: a few of each part, as `native_keys.rs` answers them. ?keys=none: it has not started yet; ?keys=off: another program has the keyboard.
+  const KEY_ROWS = [['walk_up', 'foot', 'foot', 'W'], ['sprint', 'foot', 'foot vehicle', 'LShift'], ['cover', 'foot', 'foot', 'Q'], ['reload', 'foot', 'foot', 'R'], ['melee', 'foot', 'foot', 'R'], ['holster', 'foot', 'foot', 'X'], ['weapon_prev', 'foot', 'foot', 'WheelUp'], ['weapon_1', 'foot', 'foot', '1'], ['phone', 'foot', 'foot vehicle', 'N'],
+    ['accelerate', 'vehicle', 'vehicle', 'W'], ['radio', 'vehicle', 'vehicle', 'Q'], ['station_prev', 'vehicle', 'vehicle', 'Comma'], ['lean_forward', 'vehicle', 'vehicle', 'Num8', ['LShift'], 'vehicle'], ['view', 'camera', 'foot vehicle', 'V'], ['behind', 'camera', 'foot vehicle', 'C', ['Mouse3'], 'foot'], ['shoulder', 'camera', 'foot', 'X'], ['menu_accept', 'menu', 'menu', 'Space', ['Enter', 'Mouse1'], 'menu'], ['pause', 'menu', 'foot vehicle', 'Esc', ['P'], 'foot vehicle']];
+  const KEY_CODES = [...'0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map((name) => ({ code: name.charCodeAt(0), name, sign: '' })).concat([['Mouse1', 1], ['Mouse2', 2], ['Mouse3', 4], ['Mouse4', 5], ['Mouse5', 6], ['Tab', 9], ['Enter', 13], ['CapsLock', 20], ['Space', 32], ['Left', 37], ['Up', 38], ['Right', 39], ['Down', 40], ['Num5', 101], ['Num8', 104], ['LShift', 160], ['RShift', 161], ['LCtrl', 162], ['RCtrl', 163], ['LAlt', 164], ['RAlt', 165], ['Comma', 188, ','], ['Grave', 192, 'Ñ']].map(([name, code, sign = '']) => ({ code, name, sign })));
+  let keysNow = Object.fromEntries(KEY_ROWS.map(([id, , , key, also = []]) => [id, { key, also }])), keysBefore = null;
+  const nativeKeys = () => {
+    const missing = q.get('keys') === 'none';
+    const rows = KEY_ROWS.map(([id, group, uses, stock, stand = [], at = '']) => ({ id, group, uses: uses.split(' '), ...keysNow[id], stock, at: at.split(' ').filter(Boolean), lost: stand.some((k) => k !== keysNow[id].key && !keysNow[id].also.includes(k)), wheel: id.includes('weapon_') }));
+    const other = { foot: ['K', 'LAlt', 'Space', 'Tab'], menu: ['Delete'], vehicle: ['LAlt'] };
+    for (const r of rows) for (const at of r.at) other[at].push(...r.also);
+    return { path: 'C:\\...\\truekeys.ini', missing, undo: !!keysBefore, rows: missing ? [] : rows, other: missing ? {} : other, keys: KEY_CODES };
+  };
+  const keysChange = ({ changes }) => {
+    keysBefore = keysNow;
+    keysNow = { ...keysNow };
+    for (const { id, key, drop } of changes) {
+      const [, , , stock, stand = []] = KEY_ROWS.find((r) => r[0] === id), now = keysNow[id];
+      const also = (!drop && key === stock ? stand : now.also).filter((k) => k !== key);
+      keysNow[id] = { key: drop ? now.key : key, also };
+    }
+    return nativeKeys();
+  };
   const answers = {
     settings_view: view, settings_change: ({ changes }) => { for (const c of changes) set(c.id, c.value); undo = ['change', changes.map((c) => c.id)]; return view(); }, settings_reset: ({ ids, every }) => { for (const r of rows) if (every || ids.includes(r.id)) set(r.id, null); if (every || ids.includes('controls.preset')) { set('controls.preset', 'classic'); set('controls.keyboard_driving', 'on'); } undo = ['reset', ids]; return view(); },
     // ?pckeys: who played before the keys of a PC and never chose any.
@@ -253,6 +283,7 @@
     native_options_console: ({ which }) => { nativeConsole = which; if (which === 'series-s' && nativeValues.resolution === '3840x2160') nativeValues.resolution = '1920x1080'; return nativeOptions(); },
     native_options_reset: () => { nativeBefore = { ...nativeValues }; for (const key of Object.keys(nativeValues)) delete nativeValues[key]; return nativeOptions(); },
     native_options_undo: () => { for (const key of Object.keys(nativeValues)) delete nativeValues[key]; Object.assign(nativeValues, nativeBefore); nativeBefore = null; return nativeOptions(); },
+    native_keys: () => nativeKeys(), native_keys_change: keysChange, native_keys_undo: () => { [keysNow, keysBefore] = [keysBefore, keysNow]; return nativeKeys(); },
     // ?nativefiles: NVIDIA's, AMD's and Intel's files for SUSPECT NATIVE are there.
     native_files: () => (q.has('engines') ? { ...nativeFiles } : null), native_fetch: ({ what }) => { nativeFiles[what] = true; return { ...nativeFiles }; },
     native_update: async () => {
@@ -263,8 +294,8 @@
       return engines();
     },
     boot: () => { const b = boot(); if (q.has('engines')) b.pc.native_card = nativeCard(b.pc.card); return b; }, save_config: ({ config: c }) => Object.assign(config, c), session_list: () => (q.has('new') ? [] : sessions), report_text: () => '## Version / Versión\n- Suspect preview\n',
-    get_checks: () => (q.has('engines') && active === 'native' ? nativeChecks() : q.has('new') ? [{ code: 'gpu', level: 'ok', value: 'NVIDIA GeForce RTX 3070' }, { code: 'folder', level: 'block', value: '' }, { code: 'no_engine', level: 'block', value: '' }] : [['gpu', 'ok', 'NVIDIA GeForce RTX 3070'], ['folder', 'ok', ''], ...(later ? [] : [['prepared', 'ok', '']]), ['nvidia_files', 'info', '12'], ['driver_profile', q.has('noprofile') ? 'warn' : 'ok', ''], ['disk', 'ok', '212'], q.has('rich') ? ['commit', 'warn', '11', '18'] : ['ram', 'warn', '5'], ...(q.has('microcode') ? [['microcode', 'warn', '0x129', '0x12B']] : [])].map(([code, level, value, of = '']) => ({ code, level, value, of }))),
-    session_curve: () => Array.from({ length: 600 }, (_, i) => 29 + 4 * Math.sin(i / 30) + ((i * 7919) % 13) / 4 + (i % 151 === 0 ? 120 : 0)),
+    get_checks: () => (q.has('engines') && active === 'native' ? nativeChecks() : q.has('new') ? [{ code: 'gpu', level: 'ok', value: 'NVIDIA GeForce RTX 3070' }, ...gtx16, { code: 'folder', level: 'block', value: '' }, { code: 'no_engine', level: 'block', value: '' }] : [['gpu', 'ok', 'NVIDIA GeForce RTX 3070'], ...gtx16.map(Object.values), ['folder', 'ok', ''], ...(later ? [] : [['prepared', 'ok', '']]), ['nvidia_files', 'info', '12'], ['driver_profile', q.has('noprofile') ? 'warn' : 'ok', ''], ['disk', 'ok', '212'], q.has('rich') ? ['commit', 'warn', '11', '18'] : ['ram', 'warn', '5'], ...(q.has('microcode') ? [['microcode', 'warn', '0x129', '0x12B']] : [])].map(([code, level, value, of = '']) => ({ code, level, value, of }))),
+    session_curve: ({ id }) => !sessions.find((s) => s.id === id)?.stats ? [] : Array.from({ length: 600 }, (_, i) => 29 + 4 * Math.sin(i / 30) + ((i * 7919) % 13) / 4 + (i % 151 === 0 ? 120 : 0)),
     session_compare: () => ({ lines: [{ key: 'real_fps', a: 31.2, b: 33.6, change_pct: 7.7, higher_is_better: true }, { key: 'p95_ms', a: 41, b: 39.5, change_pct: -3.7, higher_is_better: false }], different: [['upscaler', 'fsr', 'dlss'], ['graphics.upscaler_mode', 'quality', 'balanced']], same_engine: true, same_driver: true }),
     bench_list: () => [{ plan: { id: 1, name: 'Preview', route: '', variants: [{ name: 'A', set: { SUSPECT_SHADER_PACK_101: '', SUSPECT_COMPACT_TIGHT: '' }, engine: 'v1.0.1', tag: 'v1.0.1-local-283ec7ed', exe_sha256: '283ec7ed' + 'a'.repeat(56) }, { name: 'B', set: { SUSPECT_SHADER_PACK_101: '1', SUSPECT_COMPACT_TIGHT: '1' }, engine: 'v1.0.1', tag: 'v1.0.1-local-283ec7ed', exe_sha256: '283ec7ed' + 'a'.repeat(56) }], order: 'abba', cache: 'warm', skip_s: 60, length_s: 180, driver: '621.47', settings: {}, runs: [0, 1, 1, 0].map((s, i) => ({ side: s, session: i < 3 ? i + 1 : null, stats: i < 3 ? stats(31 + s) : null, excluded: i === 2 ? 'short' : i === 1 ? 'engine' : '', engine: i < 3 ? (i === 1 ? 'v1.0.1-local-0f1e2d3c' : 'v1.0.1-local-283ec7ed') : '', exe_sha256: i < 3 ? (i === 1 ? '0f1e2d3c' : '283ec7ed') + 'a'.repeat(56) : '' })) }, next: 3, results: [{ key: 'real_fps', a: side(31), b: side(32), change_pct: 3.2, verdict: 'few' }, { key: 'p95_ms', a: side(42), b: side(41), change_pct: -2.4, verdict: 'unclear' }] }],
     saves_list: ({ native }) => ({ slots: native && !nativeHas.saves ? [] : [{ name: 'Example game', id: 'a', bytes: 5400000, modified: now - 5000 }], other: q.has('engines') && (native || nativeHas.saves) ? [{ name: 'Example game', id: 'a', bytes: 5400000, modified: now - 90000 }] : [], copies: q.has('new') || native ? [] : [

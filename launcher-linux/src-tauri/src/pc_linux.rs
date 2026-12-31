@@ -29,15 +29,39 @@ fn drm_mode() -> Option<(u32, u32, u32)> {
     })
 }
 
+fn read_in(dir: &Path, name: &str) -> String {
+    std::fs::read_to_string(dir.join(name)).unwrap_or_default()
+}
+
 fn nvidia_on_the_bus() -> bool {
-    let read = |dir: &Path, name: &str| std::fs::read_to_string(dir.join(name)).unwrap_or_default();
-    std::fs::read_dir("/sys/bus/pci/devices").into_iter().flatten().flatten().map(|e| e.path()).any(|d| doctor::nvidia_card(&read(&d, "vendor"), &read(&d, "class")))
+    std::fs::read_dir("/sys/bus/pci/devices").into_iter().flatten().flatten().map(|e| e.path()).any(|d| doctor::nvidia_card(&read_in(&d, "vendor"), &read_in(&d, "class")))
+}
+
+/// The Radeon and Intel cards the kernel has (`card0`, not its connectors such as `card0-DP-1`).
+fn drm_cards() -> Vec<platform::Drm> {
+    std::fs::read_dir("/sys/class/drm")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_name().to_str().and_then(|n| n.strip_prefix("card")).is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit())))
+        .filter_map(|e| {
+            let dir = e.path().join("device");
+            platform::parse_drm_card(&read_in(&dir, "vendor"), &read_in(&dir, "device"), &read_in(&dir, "mem_info_vram_total"), &read_in(&dir, "mem_info_vram_used"))
+        })
+        .collect()
 }
 
 pub fn read() -> Pc {
-    let vk = platform::parse_vulkaninfo(&output_of("vulkaninfo", &["--summary"]));
+    let mut vk = platform::parse_vulkaninfo(&output_of("vulkaninfo", &["--summary"]));
+    // The summary leaves out the extensions. NVIDIA's cards are told by their number, so only another maker's has the whole list read.
+    if vk.iter().any(|g| !g.cpu && g.vendor != gpu::NVIDIA) {
+        let whole = platform::parse_vulkaninfo(&output_of("vulkaninfo", &[]));
+        for g in &mut vk {
+            g.mesh = whole.iter().find(|w| (w.vendor, w.device) == (g.vendor, g.device)).and_then(|w| w.mesh);
+        }
+    }
     let smi = platform::parse_nvidia_smi(&output_of("nvidia-smi", &[platform::SMI_QUERY, "--format=csv,noheader,nounits"]));
-    let mut pc = gpu::of_cards(platform::cards_of(&vk, &smi), None);
+    let mut pc = gpu::of_cards(platform::cards_of(&vk, &smi, &drm_cards()), None);
     if let Some((w, h, hz)) = platform::parse_xrandr_mode(&output_of("xrandr", &["--current"])).or_else(drm_mode) {
         (pc.width, pc.height, pc.refresh) = (w, h, hz);
     }

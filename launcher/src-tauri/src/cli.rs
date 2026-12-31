@@ -4,7 +4,8 @@
 //!
 //! - `--gpu`: this PC's facts and the memory class.
 //! - `--play [--safe] [--no-mods] [--set SUSPECT_X=1]... [--label text] [--real-frames]`: one run; waits for it.
-//!   Without a console (a desktop shortcut, Steam's launch options) see [`quick`].
+//!   Suspect Native takes names that start with `SUSPECT_NATIVE_` alone, and none that this launcher gives it: with any
+//!   other nothing starts, and the error says which. Without a console (a desktop shortcut, Steam's launch options) see [`quick`].
 //! - `--boost <look|off|smart|custom|free> [--app <key or name>]... [--reopen]`: Suspect Boost: what it sees, its mode with
 //!   the programs named and no others (without any: the ones it had), or closing the allowed ones now.
 //! - `--prepare`: the preparation alone.
@@ -148,7 +149,8 @@ fn act(a: &Asked) -> Result<Value, String> {
         }
         "analyze" => {
             let summary = crate::logscan::scan_file(Path::new(&a.value)).map_err(|e| e.to_string())?;
-            let advice = crate::vram::advice(summary.vram_peak_mb, summary.vram_budget_mb, summary.shared_peak_mb, summary.device_lost, summary.streamline_errors, true);
+            let native = a.value.ends_with(crate::report::RUN_LOGS[1]);
+            let advice = crate::vram::advice(&summary, true, native);
             Ok(json!({ "memory": crate::vram::state(summary.vram_peak_mb, summary.vram_budget_mb), "advice": advice, "summary": summary, "stats": a.frames.as_ref().and_then(|f| crate::frametimes::of_file(f, 0.0, 0.0)) }))
         }
         "add-engine" => {

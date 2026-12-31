@@ -101,7 +101,7 @@ window.OPTION_WORDS.tr = {
       'graphics.water_disturber_order': ['Sudaki izlerin sırası', 'Dümen sularını ve sıçramaları doğru sırayla çizer.'],
       'meta.console': ['Temel konsol', 'Oyunun hangi konsolda çalıştığını varsayacağı. Series S daha hafiftir.'],
       'display.monitor': ['Monitör', 'Oyunun açıldığı ekran.'],
-      'graphics.movies': ['Videolar', '“Giriş videosu olmadan” yalnızca açılış filmini atlar. “Yok” menü arka planları dahil hepsini atlar.'],
+      'graphics.movies': ['Videolar', '“Giriş videosu olmadan” yalnızca açılış filmini atlar. “Yok” menü arka planları dahil hepsini atlar; oyun sırasında televizyonlar ve telefondaki videolar da siyah kalır.'],
       'addons.ultimate_edition': ['Ultimate Edition', 'Yalnızca sahipseniz açın.'],
       'addons.vice_city_pack': ['City Pack', 'Yalnızca sahipseniz açın.'],
       'addons.extra_ids': ['Diğer içerikler', 'Sahip olduğunuz diğer eklentilerin mağaza kimlikleri, virgülle ayrılmış.'],

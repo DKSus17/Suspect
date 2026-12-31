@@ -5,7 +5,7 @@
 //! game folder lacks a file the game cannot start without. The rest is said and the player decides.
 
 use crate::engine::Installed;
-use crate::gpu::Pc;
+use crate::gpu::{Arch, Pc};
 use serde::Serialize;
 use std::path::Path;
 
@@ -61,7 +61,8 @@ pub fn checks(f: &Facts) -> Vec<Check> {
 ///
 /// The card's line for Native: "gpu" when it runs, else the reason as its code, with the card's name: `no_gpu`,
 /// `no_dx12`, `no_mesh_shaders`, `gpu_old`, `sm_old`, `driver_old` (`gpu::native_verdict`). For the Classic engine
-/// it is as before, "gpu", "no_nvidia" or "gpu_old"; `pc.features.classic` has its reason.
+/// it is as before, "gpu", "no_nvidia" or "gpu_old"; `pc.features.classic` has its reason. A card Classic runs on
+/// without the ray tracing its picture needs has "no_ray_tracing", with Native in use too: Classic may be got from there.
 pub fn checks_for(f: &Facts, native: bool) -> Vec<Check> {
     let mut out = Vec::new();
     let mut say = |code, level, value: String| out.push(Check { code, level, value, of: String::new() });
@@ -78,6 +79,12 @@ pub fn checks_for(f: &Facts, native: bool) -> Vec<Check> {
         why if native => say(why, "block", name()),
         "no_nvidia" | "no_gpu" => say("no_nvidia", "block", none()),
         _ => say("gpu_old", "block", name()),
+    }
+    // Below DXR 1.1 (every GTX 16) Classic leaves out what its light indoors is made with, and no option brings it back
+    // (`engine/crates/suspect-gpu/src/rt.rs`); Native runs there with ray tracing off. Advice, never a stop. Native is asked
+    // about this very card: its own may be another one of the PC.
+    if let Some(c) = f.pc.card.as_ref().filter(|c| f.pc.features.classic == "ok" && c.ray_tracing < 11 && crate::gpu::native_verdict(Some(*c)) == "ok") {
+        say("no_ray_tracing", "warn", c.name.clone());
     }
     let dir = Path::new(f.game_dir);
     if crate::home::game_folder_ok(dir) {
@@ -126,8 +133,20 @@ pub fn checks_for(f: &Facts, native: bool) -> Vec<Check> {
         // It copies what the processor writes to the card instead, which is slower (Darner, `render/card.rs`, `make`).
         // (Before Windows 11 24H2 its Direct3D cannot say, and "no" there is not of the card's firmware.)
         let build = f.pc.windows.split('.').next().and_then(|b| b.parse::<u32>().ok()).unwrap_or(0);
-        if !c.rebar && build >= crate::gpu::WINDOWS_24H2 {
-            say("no_rebar", "warn", c.name.clone());
+        // Only who has it off, on a card that has it, is sent to the BIOS: NVIDIA's have it from RTX 30 on.
+        let rebar = match c.window_mb {
+            // (In the processor there is nothing to turn on: it shares the PC's memory.)
+            _ if c.integrated => None,
+            _ if c.rebar => Some(("rebar", "ok")),
+            _ if build < crate::gpu::WINDOWS_24H2 => None,
+            Some(mb) if mb > 256 => Some(("rebar_unoffered", "info")),
+            _ if matches!(c.arch, Arch::TuringGtx | Arch::Turing) => Some(("rebar_none", "info")),
+            Some(256) => Some(("no_rebar", "warn")),
+            // (Less is another of the card's ranges: its window was not found among them.)
+            _ => Some(("rebar_unknown", "info")),
+        };
+        if let Some((code, level)) = rebar {
+            say(code, level, c.name.clone());
         }
         if let Some((floor, false)) = crate::gpu::driver_floor(c) {
             out.push(Check { code: "driver_old", level: "warn", value: c.driver.clone(), of: floor.into() });
@@ -147,7 +166,7 @@ pub fn checks_for(f: &Facts, native: bool) -> Vec<Check> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gpu::{features, Arch, Card, NVIDIA};
+    use crate::gpu::{features, verdicts, Card, AMD, NVIDIA};
 
     fn pc() -> Pc {
         let card = Card { name: "RTX".into(), vendor: NVIDIA, arch: Arch::Ampere, vram_mb: 8018, budget_mb: 7250, feature_level_12: true, mesh_shaders: true, ray_tracing: 11, ..Card::default() };
@@ -172,7 +191,6 @@ mod tests {
     /// Each engine is asked about its own card. Simulated cards: no AMD or Intel one was read on a real PC.
     #[test]
     fn should_stop_native_only_for_what_native_lacks_and_classic_only_for_what_classic_lacks() {
-        use crate::gpu::{verdicts, AMD};
         const CARD: [&str; 10] = ["gpu", "no_nvidia", "gpu_old", "no_gpu", "no_dx12", "no_mesh_shaders", "sm_old", "driver_old", "no_rebar", "vram_taken"];
         let name = "AMD Radeon RX 7800 XT";
         let amd = Card { name: name.into(), vendor: AMD, vram_mb: 16_384, budget_mb: 15_000, driver: "25.6.1".into(), driver_windows: "32.0.21013.1000".into(), feature_level_12: true, mesh_shaders: true, ray_tracing: 11, sm: 0x68, binding_tier: 3, tiled_tier: 3, enhanced_barriers: Some(true), rebar: true, ..Card::default() };
@@ -190,7 +208,7 @@ mod tests {
         assert_eq!(checks(&facts(&p)), checks_for(&facts(&p), false));
 
         // What Native goes on without is said and stops nothing: Resizable BAR, a driver older than the one known, a card others hold.
-        let p = on(Some(Card { rebar: false, driver: "25.5.1".into(), driver_windows: "32.0.21013.999".into(), budget_mb: 5000, ..amd.clone() }));
+        let p = on(Some(Card { rebar: false, window_mb: Some(256), driver: "25.5.1".into(), driver_windows: "32.0.21013.999".into(), budget_mb: 5000, ..amd.clone() }));
         assert_eq!(said(&p, true), [line("gpu", "ok", name, ""), line("vram_taken", "warn", "5000", ""), line("no_rebar", "warn", name, ""), line("driver_old", "warn", "25.5.1", "25.6.1 (32.0.21013.1000)")]);
         assert_eq!(said(&p, false), [line("no_nvidia", "block", "", "")], "none of it is the Classic engine's to say");
 
@@ -208,6 +226,64 @@ mod tests {
         assert_eq!((said(&both(&old_windows), true), said(&both(&old_windows), false)), (vec![line("driver_old", "block", "RTX", "")], vec![line("gpu", "ok", "RTX", "")]));
         let gtx10 = Card { arch: Arch::Older, mesh_shaders: false, ..rtx };
         assert_eq!((said(&both(&gtx10), true), said(&both(&gtx10), false)), (vec![line("no_mesh_shaders", "block", "RTX", "")], vec![line("gpu_old", "block", "RTX", "")]));
+    }
+
+    /// Nobody is sent to the BIOS for what is on already, for what the card never had, or for what is not known.
+    #[test]
+    fn should_say_resizable_bar_is_off_only_where_it_is_known_to_be() {
+        let said = |card: Card, windows: &str| {
+            let card = Card { name: "Card".into(), feature_level_12: true, mesh_shaders: true, sm: 0x68, binding_tier: 3, tiled_tier: 3, enhanced_barriers: Some(true), ..card };
+            let p = Pc { features: verdicts(None, Some(&card), None), native_card: Some(card), windows: windows.into(), ..Pc::default() };
+            let f = Facts { pc: &p, running: "", game_dir: "", engine: None, prepared: None, free_disk_gb: None, nvidia_missing: 0, driver_profile: None };
+            checks_for(&f, true).into_iter().find(|c| c.code.contains("rebar")).map(|c| (c.code, c.level, c.value))
+        };
+        let line = |code, level| Some((code, level, "Card".to_string()));
+        let nvidia = |arch: Arch, window_mb: Option<u64>| Card { vendor: NVIDIA, arch, window_mb, ..Card::default() };
+        let amd = |window_mb: Option<u64>| Card { vendor: AMD, window_mb, ..Card::default() };
+        assert_eq!(said(Card { rebar: true, ..amd(None) }, "26100.1"), line("rebar", "ok"));
+        for card in [nvidia(Arch::Ampere, Some(8192)), nvidia(Arch::Turing, Some(8192)), amd(Some(16_384))] {
+            assert_eq!(said(card, "26100.1"), line("rebar_unoffered", "info"));
+        }
+        for card in [nvidia(Arch::Ampere, Some(256)), amd(Some(256))] {
+            assert_eq!(said(card, "26100.1"), line("no_rebar", "warn"));
+        }
+        for card in [nvidia(Arch::TuringGtx, Some(256)), nvidia(Arch::Turing, None)] {
+            assert_eq!(said(card, "26100.1"), line("rebar_none", "info"));
+        }
+        for card in [amd(None), amd(Some(32)), nvidia(Arch::Ampere, Some(16))] {
+            assert_eq!(said(card, "26100.1"), line("rebar_unknown", "info"));
+        }
+        // Nothing to turn on inside the processor, and a Windows that cannot say what it offers is not asked.
+        assert_eq!(said(Card { integrated: true, ..amd(Some(256)) }, "26100.1"), None);
+        assert_eq!(said(amd(Some(256)), "22631.1"), None);
+    }
+
+    #[test]
+    fn should_advise_native_on_a_gtx_16_and_stop_nothing() {
+        let name = "NVIDIA GeForce GTX 1660";
+        let said = |ray_tracing: u32, sm: u32, native: bool| {
+            let card = Card { name: name.into(), arch: Arch::TuringGtx, ray_tracing, sm, binding_tier: 3, tiled_tier: 3, enhanced_barriers: Some(true), ..pc().card.unwrap() };
+            let p = Pc { features: features(Some(&card), None), card: Some(card.clone()), native_card: Some(card), ..pc() };
+            let f = Facts { pc: &p, running: "", game_dir: "", engine: None, prepared: None, free_disk_gb: None, nvidia_missing: 0, driver_profile: None };
+            let all = checks_for(&f, native);
+            assert_eq!(all[0].level, if native && sm < 0x66 { "block" } else { "ok" }, "the card's own line stays as it was");
+            all.into_iter().find(|c| c.code == "no_ray_tracing").map(|c| (c.level, c.value))
+        };
+        // DXR 1.0 through its driver, or none at all.
+        for ray_tracing in [10, 0] {
+            for native in [false, true] {
+                assert_eq!(said(ray_tracing, 0x66, native), Some(("warn", name.to_string())));
+                assert_eq!(said(ray_tracing, 0x65, native), None, "a card Native does not run on");
+            }
+        }
+        assert_eq!(said(11, 0x66, false), None);
+        // Native would draw with another card of the PC: it is not what this one is told to use.
+        let old = Card { name: name.into(), arch: Arch::TuringGtx, ray_tracing: 10, sm: 0x66, binding_tier: 3, tiled_tier: 3, enhanced_barriers: Some(false), ..pc().card.unwrap() };
+        let other = Card { vendor: AMD, arch: Arch::Unknown, integrated: true, enhanced_barriers: Some(true), ..old.clone() };
+        let p = Pc { features: verdicts(Some(&old), Some(&other), None), card: Some(old), native_card: Some(other), ..pc() };
+        assert_eq!((p.features.classic, p.features.native), ("ok", "ok"));
+        let f = Facts { pc: &p, running: "", game_dir: "", engine: None, prepared: None, free_disk_gb: None, nvidia_missing: 0, driver_profile: None };
+        assert_eq!(level(&f, "no_ray_tracing"), None);
     }
 
     #[test]

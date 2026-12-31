@@ -90,7 +90,7 @@ pub fn failed_version(dir: &Path) -> Option<String> {
 pub fn revert(program: &Path) -> Result<(), String> {
     let old = old_of(program);
     if !old.is_file() {
-        return Err("the previous program is not there".into());
+        return Err("launcher_gone".into());
     }
     let failed = program.with_extension("failed");
     let _ = std::fs::remove_file(&failed);
@@ -108,7 +108,8 @@ pub fn revert(program: &Path) -> Result<(), String> {
 
 /// Starts the new program with `spawn` and waits up to `wait` for it to say it runs ([`mark_started`]).
 /// If it exits first, or says nothing in time, it is stopped, the previous program is put back and the
-/// version is noted as failed: the error says so, and the caller (still the previous program) goes on.
+/// version is noted as failed: the error says so, with why (and, in a line of its own, why the previous one could not
+/// be put back), and the caller (still the previous program) goes on.
 pub fn start_and_watch(
     program: &Path,
     dir: &Path,
@@ -125,8 +126,8 @@ pub fn start_and_watch(
             let _ = std::fs::create_dir_all(dir);
             let _ = crate::home::write_atomic(&dir.join(FAILED), version.as_bytes());
             match revert(program) {
-                Ok(()) => Err(format!("The new launcher {version} did not start ({why}). The previous version was restored.")),
-                Err(e) => Err(format!("The new launcher {version} did not start ({why}). Restore failed ({e}).")),
+                Ok(()) => Err(format!("launcher_back:{why}")),
+                Err(e) => Err(format!("launcher_lost:{why}\n{e}")),
             }
         }
     }
@@ -152,13 +153,13 @@ pub fn watch_ready(
         match child.try_wait() {
             Ok(Some(status)) => {
                 if started_by(dir, child.id(), version) { return Ok(()); }
-                return Err(format!("launcher exited before ready ({status})"));
+                return Err(format!("launcher_ended:{}", status.code().unwrap_or(-1)));
             }
             Ok(None) if std::time::Instant::now() < end => std::thread::sleep(std::time::Duration::from_millis(100)),
             status => {
                 // Only the child we started can be stopped here.
                 if child.kill().is_ok() { let _ = child.wait(); }
-                return Err(status.err().map(|e| e.to_string()).unwrap_or_else(|| "launcher_ready_timeout".into()));
+                return Err(status.err().map(|e| e.to_string()).unwrap_or_else(|| "launcher_slow".into()));
             }
         }
     }
@@ -247,8 +248,8 @@ pub fn rename_self(from: &Path, desktop: Option<&Path>, dir: &Path, version: &st
     if let Err(why) = watch_ready(dir, version, std::time::Duration::from_secs(30), || spawn(&to)) {
         follow(&to, from);
         return Err(match patiently(|| std::fs::rename(&to, from)) {
-            Ok(()) => why,
-            Err(back) => format!("{why}; {back}"),
+            Ok(()) => format!("launcher_name_kept:{why}"),
+            Err(back) => format!("launcher_name_lost:{why}\n{back}"),
         });
     }
     Ok(to)
@@ -438,7 +439,7 @@ mod tests {
             tried.set(program == to && program.is_file() && look(&desktop, &to).is_some());
             Err(std::io::Error::other("simulated failure"))
         });
-        assert!(failed.is_err() && tried.get() && as_it_was(), "{failed:?}");
+        assert!(failed == Err("launcher_name_kept:simulated failure".into()) && tried.get() && as_it_was(), "{failed:?}");
         // It starts: the file has the new name, its shortcut starts it there, and the other is as it was.
         let launch = |program: &Path| {
             assert_eq!(program, to);
@@ -475,7 +476,7 @@ mod tests {
         assert!(!started_by(&dir, std::process::id().wrapping_add(1), "1.2.0-test"));
         assert!(!started_by(&dir, std::process::id(), "other"));
         watch_ready(&dir, "1.2.0-test", wait, &launch).unwrap();
-        assert!(watch_ready(&dir, "1.2.1", wait, &launch).is_err());
+        assert_eq!(watch_ready(&dir, "1.2.1", wait, &launch), Err("launcher_ended:0".into()));
     }
 
     #[test]
@@ -508,12 +509,12 @@ mod tests {
             std::fs::remove_file(&program)?;
             Err(std::io::Error::from_raw_os_error(225))
         });
-        assert!(result.as_ref().is_err_and(|e| e.ends_with("The previous version was restored.")), "{result:?}");
+        assert!(result.as_ref().is_err_and(|e| e.starts_with("launcher_back:")), "{result:?}");
         assert_eq!(std::fs::read(&program).unwrap(), b"before");
         assert!(!old_of(&program).exists() && !program.with_extension("failed").exists());
         assert_eq!(failed_version(&dir).as_deref(), Some("1.2.1"));
         // With neither of the two there is nothing to put back, and it is said.
         std::fs::remove_file(&program).unwrap();
-        assert_eq!(revert(&program), Err("the previous program is not there".into()));
+        assert_eq!(revert(&program), Err("launcher_gone".into()));
     }
 }

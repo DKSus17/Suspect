@@ -32,6 +32,8 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 if ($Label -and $Release) { throw 'a build with -Label is a test: it is not the one a release names' }
+# (A test build says so itself, in F1, in its log and in a benchmark's results.)
+$shown = if ($Label) { "$Version-$Label" } else { $Version }
 $repo = Split-Path -Parent $PSScriptRoot
 $Source = (Resolve-Path -LiteralPath $Source).Path
 if (-not (Test-Path -LiteralPath (Join-Path $D3D12 'D3D12Core.dll'))) { throw "no D3D12Core.dll in $D3D12" }
@@ -76,7 +78,7 @@ try {
     # (NVIDIA's files are never carried: the player's own, or the fetch they ask for.)
     $env:SUSPECT_NATIVE_EMBED_DLSS5 = $null; $env:SUSPECT_NATIVE_EMBED_LATEWARP = $null; $env:SUSPECT_NATIVE_NATIVE_LIST = $null
     # (What the game's program says it is: in its log, and in F1 where it says its version. Without it: "dev".)
-    $env:SUSPECT_NATIVE_BUILD_ID = $Version
+    $env:SUSPECT_NATIVE_BUILD_ID = $shown
     # (And the commit it is of, which a benchmark notes with its results.)
     $env:SUSPECT_NATIVE_COMMIT = $head
     Push-Location -LiteralPath "${root}native"
@@ -86,7 +88,7 @@ try {
     } finally { Pop-Location }
     $env:SUSPECT_NATIVE_NATIVE_DIR = Join-Path $Source 'native\target\release'
     $env:SUSPECT_NATIVE_D3D12_DIR = (Resolve-Path -LiteralPath $D3D12).Path
-    $env:SUSPECT_NATIVE_BUILD = $Version
+    $env:SUSPECT_NATIVE_BUILD = $shown
     Push-Location -LiteralPath $root
     try {
         & cargo build --release --locked -p suspect-native

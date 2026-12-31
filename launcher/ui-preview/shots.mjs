@@ -497,7 +497,7 @@ try {
     await one('virage-03-series-x-portwatch', NATIVE, { before: [pick('vg-console', 1), pick('vg-kind', 2)] });
     await one('virage-04-start-foot', NATIVE, { before: [to('.vg-credit')] });
     const start = [pick('vg-kind', 2), click('vg-go')];
-    await one('virage-05-getting-package', CLASSIC, { before: [...start, engine({ state: 'preparing', stage: 'virage_package', done: 1_400_000, total: 3_527_629 })] });
+    await one('virage-05-getting-package', CLASSIC, { before: [...start, engine({ state: 'preparing', stage: 'virage_package', done: 1_400_000, total: 5_167_057 })] });
     await one('virage-06-engine-preparing', CLASSIC, { before: [...start, engine({ state: 'preparing', stage: 'making', done: 180, total: 400 })] });
     await one('virage-07-pass-3-of-7', `${CLASSIC}&pass=3`, { before: [...start, engine({ state: 'running' }), 'new Promise((r) => setTimeout(r, 1800))'] });
     await one('virage-08-done', `${CLASSIC}&virage=done`, { before: [result] });

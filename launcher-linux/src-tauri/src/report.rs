@@ -15,7 +15,7 @@ pub const PREPARATIONS: usize = 1;
 const MOST_BYTES: u64 = 2 << 20;
 /// What a run's log has beside it.
 const BESIDE: [&str; 4] = [".stdout.log", ".launch.json", ".exit.json", ".proton.log"];
-/// Log lines that tell of a crash or a hang.
+/// Log lines that tell of a crash or a hang, with those of [`crate::logscan::NATIVE_ENDS`].
 const CRASH_MARKS: [&str; 8] = ["panicked", "unhandled exception", "exception_", "access violation", "device removed", "DEVICE_HUNG", "DEVICE_REMOVED", "stall: no frame"];
 const CRASH_LINES: usize = 80;
 
@@ -114,6 +114,23 @@ pub fn end_of(path: &Path) -> Option<String> {
     Some(if len > MOST_BYTES { text.split_once('\n').map_or(String::new(), |(_, rest)| rest.to_string()) } else { text })
 }
 
+/// A log without what online play writes there: what other players wrote, their names, their addresses and the room's code are not this player's to
+/// send. A message may hold line breaks, so all up to the next line with a time goes with it, and so does what a cut log begins with.
+pub fn without_online(text: &str) -> String {
+    let timed = |l: &str| l.as_bytes().get(10) == Some(&b'T') && l.as_bytes()[..4].iter().all(u8::is_ascii_digit);
+    let has_times = text.lines().any(timed);
+    let mut hidden = has_times;
+    text.split_inclusive('\n')
+        .filter(|l| {
+            if timed(l) || !has_times {
+                let l = l.to_ascii_lowercase();
+                hidden = l.contains("[coop]") || l.contains("suspect_coop");
+            }
+            !hidden
+        })
+        .collect()
+}
+
 /// The newest runs' logs of `logs` with their companions, newest first, then the newest
 /// preparation's.
 fn runs(logs: &Path) -> Vec<(String, PathBuf)> {
@@ -150,7 +167,7 @@ fn crash_info(texts: &[(String, String)]) -> String {
         let lines: Vec<&str> = if name.ends_with(".exit.json") {
             text.lines().collect()
         } else {
-            let found: Vec<&str> = text.lines().filter(|l| CRASH_MARKS.iter().any(|m| l.contains(m))).collect();
+            let found: Vec<&str> = text.lines().filter(|l| CRASH_MARKS.iter().chain(&crate::logscan::NATIVE_ENDS).any(|m| l.contains(m))).collect();
             found[found.len().saturating_sub(CRASH_LINES)..].to_vec()
         };
         if !lines.is_empty() {
@@ -188,7 +205,7 @@ pub fn write_with_dump(folder: &Path, parts: &Parts, secrets: &[String], now: u6
     ];
     for (name, path) in runs(&parts.logs_dir).into_iter().chain(parts.files.iter().cloned()) {
         if let Some(text) = end_of(&path) {
-            let text = if name.ends_with(".toml") { crate::redact::plain_toml(&text) } else { text };
+            let text = if name.ends_with(".toml") { crate::redact::plain_toml(&text) } else { without_online(&text) };
             texts.push((name, text));
         }
     }
@@ -228,8 +245,10 @@ fn num(v: Option<f64>, unit: &str) -> String {
 /// the ones the project's log analyser reads.
 pub fn text(launcher: &str, pc: &crate::gpu::Pc, s: Option<&crate::sessions::Session>, secrets: &[String]) -> String {
     let mut t = String::new();
-    let card = pc.card.clone().unwrap_or_default();
-    t += &format!("## Version / Versión\n- SUSPECT CLASSIC {} (launcher {launcher})\n\n", s.map_or("-", |s| s.engine.as_str()));
+    let engine = s.map_or("-", |s| s.engine.as_str());
+    let native = engine.strip_prefix("native-");
+    let card = if native.is_some() { &pc.native_card } else { &pc.card }.as_ref().or(pc.native_card.as_ref()).cloned().unwrap_or_default();
+    t += &format!("## Version / Versión\n- SUSPECT {} {} (launcher {launcher})\n\n", if native.is_some() { "NATIVE" } else { "CLASSIC" }, native.unwrap_or(engine));
     t += &format!("## PC / Equipo\n- GPU and driver / GPU y driver: {} {} ({} MB VRAM), driver {}\n", card.name, card.arch_name, card.vram_mb, card.driver);
     t += &format!("- CPU (cores/threads): {} ({}/{})\n- RAM / VRAM: {} MB / {} MB\n", pc.cpu, pc.cores, pc.threads, pc.ram_mb, card.vram_mb);
     let system = if cfg!(windows) { "Windows build" } else { "System" };
@@ -258,6 +277,9 @@ pub fn text(launcher: &str, pc: &crate::gpu::Pc, s: Option<&crate::sessions::Ses
     t += &format!("- Session length / Duración de la sesión: {:.1} min\n- End / Final: {} (0x{:08X})\n", m.minutes, s.outcome, s.exit_code);
     if m.device_lost {
         t += &format!("- Device lost / Dispositivo perdido: {} (DRED: {})\n", if m.device_error.is_empty() { "yes" } else { &m.device_error }, if m.dred { "yes" } else { "no" });
+    }
+    if !m.ending.is_empty() {
+        t += &format!("- Where it stopped / Dónde se paró: {}\n", m.ending);
     }
     if !s.xid.is_empty() {
         t += "- Kernel Xid lines / Líneas Xid del kernel:\n";
@@ -316,6 +338,23 @@ mod tests {
         assert!(!text.contains("sessions.json"));
         assert!(text.contains("panicked at test.rs"));
         assert!(text.contains("ExitCode"));
+        for end in crate::logscan::NATIVE_ENDS {
+            assert!(crash_info(&[("logs/1.log".into(), format!("INFO a\nERROR b{end}c\n"))]).contains(end), "{end}");
+        }
+    }
+
+    #[test]
+    fn the_report_says_where_native_stopped_without_the_players_folders() {
+        let of = |ending: &str| {
+            let summary = crate::logscan::Summary { ending: ending.into(), ..Default::default() };
+            let s = crate::sessions::Session { engine: "native-v3.3.0".into(), outcome: "crash".into(), summary, ..Default::default() };
+            text("3.3.0", &crate::gpu::Pc::default(), Some(&s), &["PEPE-PC".to_string()])
+        };
+        assert!(of("the game ends here: a crash at suspect-native.exe+0x4ffe63").contains("Dónde se paró: the game ends here: a crash at suspect-native.exe+0x4ffe63\n"));
+        // "~" is removed at run time: the source holds no text that looks like a real path.
+        let private = of(&"it could not read 0x12ab000: C~:\\Users\\pepe\\a on PEPE-PC".replace('~', ""));
+        assert!(private.contains("0x12ab000") && !private.to_lowercase().contains("pepe"), "{private}");
+        assert!(!of("").contains("Where it stopped"), "nothing known: nothing said");
     }
 
     /// A settings file as the engine's F10 writes it: readable, without the folders and names a value may hold.
@@ -513,6 +552,14 @@ mod tests {
         for part in ["Data cafe", "Isolated", "Private", "longer than"] {
             assert!(!t.contains(part), "{part}: {t}");
         }
+    }
+
+    #[test]
+    fn what_others_wrote_online_stays_out() {
+        let text = "the rest of a message\n2026-12-29T01:00:00Z  INFO suspect_pc::start: begun\n2026-12-29T01:00:01Z  INFO suspect_coop::coop: [COOP] Chat RX ana: hello\nmy address is 10.0.0.7\n2026-12-29T01:00:02Z ERROR suspect_pc: device removed\n  at frame 7\n";
+        assert_eq!(without_online(text), "2026-12-29T01:00:00Z  INFO suspect_pc::start: begun\n2026-12-29T01:00:02Z ERROR suspect_pc: device removed\n  at frame 7\n");
+        // (A log without times loses those lines alone.)
+        assert_eq!(without_online("a\n[coop] room 1234\nb"), "a\nb");
     }
 
     #[test]
