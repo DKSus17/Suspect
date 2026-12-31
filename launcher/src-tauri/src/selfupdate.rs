@@ -90,7 +90,7 @@ pub fn failed_version(dir: &Path) -> Option<String> {
 pub fn revert(program: &Path) -> Result<(), String> {
     let old = old_of(program);
     if !old.is_file() {
-        return Err("the previous program is not there".into());
+        return Err("selfupdate_no_previous".into());
     }
     let failed = program.with_extension("failed");
     let _ = std::fs::remove_file(&failed);
@@ -125,8 +125,8 @@ pub fn start_and_watch(
             let _ = std::fs::create_dir_all(dir);
             let _ = crate::home::write_atomic(&dir.join(FAILED), version.as_bytes());
             match revert(program) {
-                Ok(()) => Err(format!("The new launcher {version} did not start ({why}). The previous version was restored.")),
-                Err(e) => Err(format!("The new launcher {version} did not start ({why}). Restore failed ({e}).")),
+                Ok(()) => Err(format!("selfupdate_restored:{version}:{why}")),
+                Err(e) => Err(format!("selfupdate_restore_failed:{version}:{why}\t{e}")),
             }
         }
     }
@@ -152,7 +152,7 @@ pub fn watch_ready(
         match child.try_wait() {
             Ok(Some(status)) => {
                 if started_by(dir, child.id(), version) { return Ok(()); }
-                return Err(format!("launcher exited before ready ({status})"));
+                return Err(format!("selfupdate_exited:{status}"));
             }
             Ok(None) if std::time::Instant::now() < end => std::thread::sleep(std::time::Duration::from_millis(100)),
             status => {
@@ -508,12 +508,12 @@ mod tests {
             std::fs::remove_file(&program)?;
             Err(std::io::Error::from_raw_os_error(225))
         });
-        assert!(result.as_ref().is_err_and(|e| e.ends_with("The previous version was restored.")), "{result:?}");
+        assert!(result.as_ref().is_err_and(|e| e.starts_with("selfupdate_restored:1.2.1:")), "{result:?}");
         assert_eq!(std::fs::read(&program).unwrap(), b"before");
         assert!(!old_of(&program).exists() && !program.with_extension("failed").exists());
         assert_eq!(failed_version(&dir).as_deref(), Some("1.2.1"));
         // With neither of the two there is nothing to put back, and it is said.
         std::fs::remove_file(&program).unwrap();
-        assert_eq!(revert(&program), Err("the previous program is not there".into()));
+        assert_eq!(revert(&program), Err("selfupdate_no_previous".into()));
     }
 }

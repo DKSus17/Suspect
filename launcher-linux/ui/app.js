@@ -36,12 +36,33 @@ const when = (s) => (s ? new Date(s * 1000).toLocaleString(lang === 'en' ? 'en-G
 const words = (o) => (o && (o[lang] || o.en)) || '';
 const value = (v) => (has(`v_${v}`) ? say(`v_${v}`) : v);
 
+const NESTED_ERROR = new Set(['saves_copy_failed', 'saves_backup_failed', 'saves_import_failed']);
+function errorKey(code) {
+  return S.boot?.os === 'linux' && has(`e_${code}_linux`) ? `e_${code}_linux` : `e_${code}`;
+}
+function nestedError(detail) {
+  const text = String(detail ?? '');
+  const at = text.indexOf(':');
+  const code = at > 0 ? text.slice(0, at) : text;
+  return has(errorKey(code)) && code ? errorText(text) : text;
+}
 function errorText(e) {
   const text = String(e?.message ?? e);
   const at = text.indexOf(':');
   const code = at > 0 ? text.slice(0, at) : text;
-  const key = S.boot?.os === 'linux' && has(`e_${code}_linux`) ? `e_${code}_linux` : `e_${code}`;
-  return has(key) && code ? say(key, at > 0 ? text.slice(at + 1) : '') : say('e_', text);
+  const detail = at > 0 ? text.slice(at + 1) : '';
+  const key = errorKey(code);
+  if (!has(key) || !code) return say('e_', text);
+  if (code === 'selfupdate_restored') {
+    const sep = detail.indexOf(':');
+    return sep > 0 ? say(key, detail.slice(0, sep), nestedError(detail.slice(sep + 1))) : say(key, detail, '');
+  }
+  if (code === 'selfupdate_restore_failed') {
+    const sep = detail.indexOf(':');
+    const [why = '', err = ''] = (sep > 0 ? detail.slice(sep + 1) : '').split('\t');
+    return say(key, sep > 0 ? detail.slice(0, sep) : detail, nestedError(why), err);
+  }
+  return say(key, NESTED_ERROR.has(code) ? nestedError(detail) : detail);
 }
 
 // ---- DOM ----

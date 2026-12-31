@@ -66,7 +66,7 @@ pub fn failed_version(dir: &Path) -> Option<String> {
 pub fn revert(program: &Path) -> Result<(), String> {
     let old = old_of(program);
     if !old.is_file() {
-        return Err("the previous program is not there".into());
+        return Err("selfupdate_no_previous".into());
     }
     let failed = program.with_extension("failed");
     let _ = std::fs::remove_file(&failed);
@@ -94,8 +94,8 @@ pub fn start_and_watch(
         let _ = std::fs::create_dir_all(dir);
         let _ = std::fs::write(dir.join(FAILED), version);
         match revert(program) {
-            Ok(()) => format!("the new launcher {version} did not start ({why}); the previous one was put back"),
-            Err(e) => format!("the new launcher {version} did not start ({why}) and the previous one could not be put back: {e}"),
+            Ok(()) => format!("selfupdate_restored:{version}:{why}"),
+            Err(e) => format!("selfupdate_restore_failed:{version}:{why}\t{e}"),
         }
     };
     let mut child = spawn().map_err(|e| failed(e.to_string()))?;
@@ -105,12 +105,12 @@ pub fn start_and_watch(
             return Ok(());
         }
         match child.try_wait() {
-            Ok(Some(status)) => return Err(failed(format!("it ended: {status}"))),
+            Ok(Some(status)) => return Err(failed(format!("selfupdate_exited:{status}"))),
             Ok(None) if std::time::Instant::now() < end => std::thread::sleep(std::time::Duration::from_millis(100)),
             Ok(None) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(failed("no sign of life in time".into()));
+                return Err(failed("launcher_ready_timeout".into()));
             }
             Err(e) => return Err(failed(e.to_string())),
         }

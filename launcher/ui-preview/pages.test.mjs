@@ -1983,4 +1983,32 @@ const button = (label) => later.main.querySelectorAll('button').find((b) => b.te
   // (The page asks again for as long as it is the one in sight.)
   for (const one of [off, w, none]) await one.go('pc');
 }
+
+// ---- translatable backend error codes ----
+{
+  const w = await open('?later');
+  const codes = [
+    'cache_missing', 'cache_not_game', 'cache_link',
+    'backup_not_backup', 'backup_empty',
+    'saves_link', 'saves_changing', 'saves_busy', 'saves_name_invalid', 'saves_too_many',
+    'saves_slot_missing', 'saves_copy_missing', 'saves_import_link', 'saves_import_too_big',
+    'saves_zip_path', 'saves_zip_link', 'saves_zip_damaged', 'saves_import_none',
+    'saves_source_missing', 'saves_source_link', 'saves_source_inside', 'saves_source_kind',
+    'selfupdate_no_previous',
+  ];
+  for (const lang of ['en', 'es', ...Object.keys(w.locales)]) {
+    w.use(lang);
+    for (const c of codes) {
+      const rendered = w.errorText(c);
+      assert.ok(rendered && rendered !== `e_${c}` && !rendered.includes(w.words.e_[lang === 'es' ? 1 : 0].split('{0}')[0]), `${lang} ${c}: ${rendered}`);
+    }
+    const nested = w.errorText('saves_copy_failed:saves_link');
+    assert.ok(nested.includes(w.errorText('saves_link')), `${lang} nested: ${nested}`);
+    assert.ok(w.errorText('backup_write:Access denied').includes('Access denied'), `${lang} detail`);
+    const restored = w.errorText('selfupdate_restored:3.2.3:selfupdate_exited:1');
+    assert.ok(restored.includes('3.2.3') && restored.includes(w.errorText('selfupdate_exited:1')), `${lang} restored: ${restored}`);
+    const rf = w.errorText('selfupdate_restore_failed:3.2.3:launcher_ready_timeout\tdisk full');
+    assert.ok(rf.includes('3.2.3') && rf.includes(w.errorText('launcher_ready_timeout')) && rf.includes('disk full'), `${lang} restore failed: ${rf}`);
+  }
+}
 console.log(`${rows.length} options on ${new Set(place.values()).size} pages`);
