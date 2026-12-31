@@ -99,6 +99,7 @@ const DEFS: &[Def] = &[
     d("rt_dynamic_shadows", "graphics", "rt", &["off", "on"], "live", UNTESTED, ANY),
     d("global_illumination_quality", "graphics", "rt", &["low", "medium", "high"], "frame_reset", UNTESTED, ANY),
     d("bvh_quality", "graphics", "rt", &["low", "medium", "high", "ultra"], "live", UNTESTED, ANY),
+    d("console_preset", "graphics", "picture", &["ps5-pro"], "restart", MENU, ANY),
     d("scaling_mode", "graphics", "picture", &["1/1", "1/2", "2/3", "3/4", "4/5", "5/6", "7/8", "9/10", "11/12", "14/15", "29/30"], "restart", INI, ANY),
     d("taa", "graphics", "picture", &["0", "1", "2"], "frame_reset", INI, ANY),
     d("exposure", "graphics", "picture", &["-2.0", "-1.5", "-1.0", "-0.75", "-0.5", "-0.25", "0.0", "+0.25", "+0.5", "+0.75", "+1.0", "+1.5", "+2.0"], "live", INI, ANY),
@@ -172,77 +173,21 @@ const RENAMED: &[(&str, &str)] = &[
     ("weapon_max_texture_quality", "weapon_texture_limit"),
 ];
 
-/// The "PS5 Pro" preset of Classic (`presets.rs`, `builtin("ps5_pro", ..)`), in Native's words. What Native lacks is
-/// left out: RT Ultra and the hair's own shadows. Lamp and bulb shadows go to "high" (Classic's are "medium");
-/// sun shadows by rays stay "low". `""`: the option goes back to the game's own, as Classic's preset resets it.
-const PS5_PRO: &[(&str, &str)] = &[
-    ("upscaler", "dlss"),
-    ("upscaler_mode", "balanced"),
-    ("upscaler_sharpening", "off"),
-    ("ray_reconstruction", "on"),
-    ("rr_raw", "on"),
-    ("rr_preset", ""),
-    ("dlss_preset", ""),
-    ("frame_generation", "2x"),
-    ("frame_generator", ""),
-    ("reflex", "boost"),
-    ("texture_detail", ""),
-    ("mip_bias", ""),
-    ("aniso", ""),
-    ("stream_budget", ""),
-    ("card_budget", ""),
-    ("object_detail_distance", ""),
-    ("texture_distance_all", ""),
-    ("ray_tracing", "hardware"),
-    ("rt_local_shadows", ""),
-    ("rt_directional_shadows", "low"),
-    ("rt_lod_light_shadows", "on"),
-    ("rt_dynamic_shadows", "on"),
-    ("bvh_quality", "ultra"),
-    ("global_illumination_quality", "high"),
-    ("reflection_quality", "high"),
-    ("mirror_quality", "high"),
-    ("directional_shadow_quality", "high"),
-    ("local_shadow_quality", "high"),
-    ("shadow_soft_shadows", "high"),
-    ("directional_screen_space_shadow_quality", "2"),
-    ("shadow_alpha_shadow_quality", "high"),
-    ("shadow_alpha_tinted_shadows", "on"),
-    ("shadow_grass_shadows", "high"),
-    ("shadow_long_shadows", "on"),
-    ("shadow_particle_shadows", "on"),
-    ("lighting_quality", "high"),
-    ("particle_quality", "high"),
-    ("subsurface_scatter_quality", "high"),
-    ("tessellation", "high"),
-    ("decal_quality", "high"),
-    ("deepsurface_quality", "high"),
-    ("fur_display_quality", "high"),
-    ("hair_gpu_memory_budget", "high"),
-    ("hair_simulation_quality", "high"),
-    ("pom_quality", "high"),
-    ("damage_models_enabled", "on"),
-    ("decoration_texture_shift", "0"),
-    ("texture_upgrades_a_frame", "20"),
-    ("texture_streaming_quality", "high"),
-    ("people_texture_limit", "ultra"),
-    ("people_props_texture_limit", "ultra"),
-    ("vehicle_texture_limit", "ultra"),
-    ("weapon_texture_limit", "high"),
-    ("vehicle_hd_count", "2"),
-    ("volumetrics_lighting_quality", "medium"),
-    ("volumetrics_raymarch_resolution_unclamped", "on"),
-    ("water_lighting_quality", "high"),
-    ("water_simulation_quality", "high"),
-    ("water_surface_wave_sim_quality", "high"),
-    ("map_msaa", "on"),
-    ("timecycle_quality", "medium"),
-    ("async_compute_enabled", "off"),
-    ("frame_rate", "unlimited"),
-    ("motion_blur", "on"),
-    ("first_person", "off"),
-    ("scaling_mode", "1/1"),
-];
+/// The PS5 Pro profile: the graphics settings the game itself has for that console, which one row has it take in place of the Series X's (Native's
+/// `engine/console_preset.rs`). Every other field of the game's settings goes back to the game's own, for a value here would go before that set's. Its
+/// rays need ray tracing on. Upscaling, frame generation, latency and what else is not the game's are the player's, and stay.
+fn ps5_rows() -> impl Iterator<Item = (&'static Def, &'static str)> {
+    DEFS.iter().filter_map(|d| match d.key {
+        "console_preset" => Some((d, "ps5-pro")),
+        "ray_tracing" => Some((d, "hardware")),
+        _ => (d.at == At::Untested).then_some((d, "")),
+    })
+}
+
+/// Whether the card has so little memory that Native is a Series S on it by itself (its `small_card`): that set needs more than the Series X's.
+fn ps5_short(pc: &Pc) -> bool {
+    pc.card.as_ref().is_some_and(|c| (1..=8 * 1024 + 512).contains(&c.vram_mb))
+}
 
 /// The consoles by themselves, each with the ray tracing that Native's F1 has for it in its presets (`f1/base/rig.rs`: "off" in all of
 /// Series S's; "hardware" in Series X's whole one). Those presets set the output size too, which here stays the player's.
@@ -267,7 +212,7 @@ pub struct View {
     /// A game is open: the files are shown, and not written.
     pub running: bool,
     pub rows: Vec<Row>,
-    /// The PS5 Pro profile: whether every option is as it sets it, and whether its raw reflections may not fit the card.
+    /// The PS5 Pro profile: whether every option is as it sets it, and whether this card has little memory for it.
     pub ps5_on: bool,
     pub ps5_short: bool,
     /// The window's console is Series S: the profile makes it Series X, which is Classic's picture too.
@@ -399,15 +344,6 @@ fn on_card(need: Need, pc: &Pc) -> bool {
     }
 }
 
-/// The profile's words for this card: FSR upscales where there is no DLSS, and what is NVIDIA's alone is left out.
-fn ps5_for(pc: &Pc) -> impl Iterator<Item = (&'static Def, &'static str)> + '_ {
-    PS5_PRO.iter().filter_map(move |&(key, value)| {
-        let def = DEFS.iter().find(|d| d.key == key)?;
-        let value = if key == "upscaler" && !on_card(Need::Rtx, pc) { "fsr" } else { value };
-        on_card(def.need, pc).then_some((def, value))
-    })
-}
-
 /// What Series S makes of the player's `resolution`: Native has no more there than 1920x1080, or than 2560x1440 with DLSS (above that it
 /// stops as it starts: its `f1/base/rig.rs`). "" where it can be.
 fn size_on_s(home: &Home, pc: &Pc, settings: &str) -> &'static str {
@@ -444,7 +380,8 @@ pub fn view(home: &Home, pc: &Pc) -> Result<View, String> {
         .collect();
     let picture = engine::picture_of(&Config::load(home).picture).map_or("", |p| p.0);
     let console = if picture.is_empty() { said(&menu, "console") } else { picture.into() };
-    let ps5_on = picture != "series-s" && said(&menu, "console") != "series-s" && ps5_for(pc).all(|(d, v)| value(d) == v);
+    let preset = said(&menu, "console_preset");
+    let ps5_on = picture != "series-s" && said(&menu, "console") != "series-s" && ps5_rows().all(|(d, v)| value(d) == v);
     let s_size = size_on_s(home, pc, &settings);
     let arch = pc.card_for(true).map(|c| c.arch);
     let ada = arch == Some(gpu::Arch::Ada);
@@ -473,10 +410,10 @@ pub fn view(home: &Home, pc: &Pc) -> Result<View, String> {
         rows,
         ps5_on,
         ps5_x: picture == "series-s",
-        console: CONSOLES.iter().find(|(c, rays)| !ps5_on && *c == console && said(&settings, "ray_tracing") == *rays && (*c != "series-s" || s_size.is_empty())).map_or("", |c| c.0),
+        console: CONSOLES.iter().find(|(c, rays)| preset.is_empty() && *c == console && said(&settings, "ray_tracing") == *rays && (*c != "series-s" || s_size.is_empty())).map_or("", |c| c.0),
         s_x: picture == "series-x",
         s_size,
-        ps5_short: crate::settings::raw_reflections_short(pc),
+        ps5_short: ps5_short(pc),
         fsr_frames: !matches!(arch, Some(gpu::Arch::Ada | gpu::Arch::Blackwell)),
         unlocker: native::unlocker(home, &Config::load(home), pc).is_some(),
         unlocker_off: unlocker_off(home, &Config::load(home)),
@@ -624,7 +561,7 @@ fn profile(home: &Home, pc: &Pc, sets: &[(&Def, &str)], console: &str) -> Result
 /// The PS5 Pro profile, which is a Series X.
 pub fn ps5(home: &Home, pc: &Pc) -> Result<View, String> {
     idle()?;
-    profile(home, pc, &ps5_for(pc).collect::<Vec<_>>(), "series-x")
+    profile(home, pc, &ps5_rows().collect::<Vec<_>>(), "series-x")
 }
 
 /// One of [`CONSOLES`]. The player's other options stay, and the output size but where Series S has none that large.
@@ -634,6 +571,8 @@ pub fn console(home: &Home, pc: &Pc, which: &str) -> Result<View, String> {
     let size = if console == "series-s" { size_on_s(home, pc, &text(&ini(home))?) } else { "" };
     let sets: Vec<_> = DEFS.iter().filter_map(|d| match d.key {
         "ray_tracing" => Some((d, rays)),
+        // (The game's own set for another console would go on in the place of this one's.)
+        "console_preset" => Some((d, "")),
         "resolution" if !size.is_empty() => Some((d, size)),
         _ => None,
     }).collect();
@@ -670,8 +609,8 @@ mod tests {
 
     #[test]
     fn every_value_of_the_profile_is_one_of_its_option() {
-        for (key, value) in PS5_PRO {
-            assert!(value.is_empty() || def(key).values.contains(value), "{key} = {value}");
+        for (d, value) in ps5_rows() {
+            assert!(value.is_empty() || d.values.contains(&value), "{} = {value}", d.key);
         }
         for (i, d) in DEFS.iter().enumerate() {
             assert!(DEFS.iter().skip(i + 1).all(|o| o.key != d.key), "{} twice", d.key);
@@ -679,21 +618,83 @@ mod tests {
     }
 
     #[test]
-    fn the_profile_is_written_and_then_seen_and_a_wrong_word_writes_nothing() {
-        let home = Home { root: std::env::temp_dir().join(format!("suspect-native-settings-{}", std::process::id())) };
+    fn nothing_goes_before_what_that_set_has_otherwise_than_the_series_x() {
+        // Read in the game's file of its settings, build 1.0.2.1. (The ninth, motion_blur_scale, has no row in this window.)
+        for key in [
+            "rt_directional_shadows",
+            "rt_local_shadows",
+            "rt_lod_light_shadows",
+            "bvh_quality",
+            "global_illumination_quality",
+            "shadow_alpha_shadow_quality",
+            "directional_shadow_quality",
+            "local_shadow_quality",
+        ] {
+            assert!(ps5_rows().any(|(d, value)| d.key == key && value.is_empty()), "{key}");
+        }
+    }
+
+    fn empty_home(name: &str) -> Home {
+        let home = Home { root: std::env::temp_dir().join(format!("suspect-native-{name}-{}", std::process::id())) };
         let _ = std::fs::remove_dir_all(&home.root);
         std::fs::create_dir_all(ini(&home).parent().unwrap()).unwrap();
+        home
+    }
+
+    #[test]
+    fn the_profile_is_the_games_own_set_and_leaves_what_is_not_the_games_alone() {
+        let home = empty_home("profile");
+        let (file, menu) = (ini(&home), ini(&home).with_file_name("menu_style.ini"));
+        // As the profile before this one left it, with a row the player raised.
+        std::fs::write(&file, "[picture]\nupscaler = dlss\nupscaler_mode = quality\nframe_generation = off\nreflex = on\nray_tracing = off\nmotion_blur = off\n\n[untested]\nrt_directional_shadows = low\nlocal_shadow_quality = high\nlighting_quality = ultra\n").unwrap();
+        std::fs::write(&menu, "console = series-s\naniso = 8\n").unwrap();
         let pc = Pc::default();
-        let sets: Vec<_> = ps5_for(&pc).collect();
-        write(&home, &pc, &sets, Some("series-x")).unwrap();
-        let seen = view(&home, &pc).unwrap();
-        assert!(seen.ps5_on, "{}", text(&ini(&home)).unwrap());
-        // Without an NVIDIA card: FSR, and none of NVIDIA's rows.
-        assert_eq!(seen.rows.iter().find(|r| r.id == "upscaler").unwrap().value, "fsr");
-        assert!(seen.rows.iter().all(|r| r.id != "rr_raw"));
-        let before = text(&ini(&home)).unwrap();
+        write(&home, &pc, &ps5_rows().collect::<Vec<_>>(), Some("series-x")).unwrap();
+        let (text, menu) = (text(&file).unwrap(), text(&menu).unwrap());
+        assert_eq!((said(&menu, "console_preset").as_str(), said(&menu, "console").as_str()), ("ps5-pro", "series-x"));
+        assert_eq!(said(&text, "ray_tracing"), "hardware");
+        for d in DEFS.iter().filter(|d| d.at == At::Untested) {
+            assert_eq!(said(&text, d.key), "", "{}: a row of ours would go before the game's own", d.key);
+        }
+        for (key, value) in [("upscaler", "dlss"), ("upscaler_mode", "quality"), ("frame_generation", "off"), ("reflex", "on"), ("motion_blur", "off")] {
+            assert_eq!(said(&text, key), value, "{key} is the player's");
+        }
+        assert_eq!(said(&menu, "aniso"), "8");
+        let _ = std::fs::remove_dir_all(&home.root);
+    }
+
+    #[test]
+    fn the_profile_is_on_until_an_option_goes_before_it() {
+        let home = empty_home("on");
+        let pc = Pc::default();
+        assert!(!view(&home, &pc).unwrap().ps5_on);
+        write(&home, &pc, &ps5_rows().collect::<Vec<_>>(), Some("series-x")).unwrap();
+        assert!(view(&home, &pc).unwrap().ps5_on, "{}", text(&ini(&home)).unwrap());
+        // What is not the game's own does not count.
+        write(&home, &pc, &[(def("crowd_density"), "50%")], None).unwrap();
+        assert!(view(&home, &pc).unwrap().ps5_on);
+        write(&home, &pc, &[(def("bvh_quality"), "low")], None).unwrap();
+        assert!(!view(&home, &pc).unwrap().ps5_on);
+        write(&home, &pc, &[(def("bvh_quality"), ""), (def("console_preset"), "")], None).unwrap();
+        assert!(!view(&home, &pc).unwrap().ps5_on);
+        assert!(!text(&ini(&home).with_file_name("menu_style.ini")).unwrap().contains("console_preset"));
+        let _ = std::fs::remove_dir_all(&home.root);
+    }
+
+    #[test]
+    fn a_card_that_is_a_series_s_by_itself_is_told() {
+        let with = |vram_mb| Pc { card: Some(crate::gpu::Card { vram_mb, ..Default::default() }), ..Pc::default() };
+        assert_eq!([0, 6144, 8188, 8192, 10240, 12282].map(|mb| ps5_short(&with(mb))), [false, true, true, true, false, false]);
+        assert!(!ps5_short(&Pc::default()));
+    }
+
+    #[test]
+    fn a_wrong_word_writes_nothing() {
+        let home = empty_home("word");
+        let pc = Pc::default();
+        std::fs::write(ini(&home), "reflex = on\n").unwrap();
         assert!(write(&home, &pc, &[(def("upscaler"), "dlss"), (def("reflex"), "yes")], None).is_err());
-        assert_eq!(text(&ini(&home)).unwrap(), before);
+        assert_eq!(text(&ini(&home)).unwrap(), "reflex = on\n");
         let _ = std::fs::remove_dir_all(&home.root);
     }
 
@@ -730,6 +731,26 @@ mod tests {
         }
         assert_eq!((read(&menu).as_str(), Config::load(home).picture.as_str()), ("language = es\nconsole = series-s\n", "series-s"));
         assert!(console(home, &rtx, "series-z").is_err());
+    }
+
+    #[test]
+    fn a_console_by_itself_ends_the_games_set_for_another_one() {
+        let s = crate::home::scratch::Scratch::new("native-console-preset");
+        let home = &s.0;
+        let menu = ini(home).with_file_name("menu_style.ini");
+        std::fs::create_dir_all(menu.parent().unwrap()).unwrap();
+        let pc = Pc::default();
+        for which in ["series-x", "series-s"] {
+            let seen = ps5(home, &pc).unwrap();
+            assert_eq!((seen.ps5_on, seen.console), (true, ""), "{which}");
+            // With one option before it the profile is not whole, and still no console by itself.
+            write(home, &pc, &[(def("bvh_quality"), "low")], None).unwrap();
+            let seen = view(home, &pc).unwrap();
+            assert_eq!((seen.ps5_on, seen.console), (false, ""), "{which}");
+            let seen = console(home, &pc, which).unwrap();
+            assert_eq!((seen.ps5_on, seen.console), (false, which));
+            assert!(!text(&menu).unwrap().contains("console_preset"), "{which}");
+        }
     }
 
     /// Who generates the frames where the player leaves it open, for what the page says of it; and MVFG by its word in the file.
@@ -811,9 +832,9 @@ mod tests {
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(&file, "mine=1\n").unwrap();
         let pc = Pc::default();
-        let sets: Vec<_> = ps5_for(&pc).collect();
+        let sets: Vec<_> = ps5_rows().collect();
         write(&home, &pc, &sets, Some("series-x")).unwrap();
-        write(&home, &pc, &[(def("upscaler"), "")], None).unwrap();
+        write(&home, &pc, &[(def("bvh_quality"), "low")], None).unwrap();
         write(&home, &pc, &sets, Some("series-x")).unwrap();
         assert_eq!(std::fs::read_to_string(file.with_extension("ini.before-ps5")).unwrap(), "mine=1\n");
         assert!(file.with_extension("ini.before-ps5-2").exists());

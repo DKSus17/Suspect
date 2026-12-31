@@ -1,0 +1,8 @@
+# What goes on the checkout after native\names.py, in this order: git am --3way --keep-cr native\<name>
+# scripts\build-native.ps1 goes by it. A patch in this folder that is not named here stops the build; one that is named
+# and not in this folder (its pull request is not merged) is passed over.
+features.patch
+ultrawide.patch
+monitor-shape.patch
+speed.patch
+ps5-pro.patch

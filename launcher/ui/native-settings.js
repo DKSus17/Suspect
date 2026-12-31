@@ -25,7 +25,7 @@ function nativeWord(key, word) {
   if (key === 'taa') return [w.off, w.low, w.high][word] || word;
   if (key === 'card_budget' || key === 'stream_budget') return `${word} MB`;
   if (key.startsWith('hdr_') && /^\d+$/.test(word)) return `${word} nits`;
-  return w[word] || { dlss: 'NVIDIA DLSS', fsr: 'AMD FSR', xess: 'Intel XeSS', ditto: 'DittoSR', rcas: 'AMD RCAS', cas: 'AMD CAS', nis: 'NVIDIA NIS', j: 'J', k: 'K', l: 'L', m: 'M', d: 'D', e: 'E' }[word] || word;
+  return w[word] || { dlss: 'NVIDIA DLSS', fsr: 'AMD FSR', xess: 'Intel XeSS', ditto: 'DittoSR', rcas: 'AMD RCAS', cas: 'AMD CAS', nis: 'NVIDIA NIS', 'ps5-pro': 'PS5 Pro', j: 'J', k: 'K', l: 'L', m: 'M', d: 'D', e: 'E' }[word] || word;
 }
 
 async function nativeDo(command, args) {
@@ -37,13 +37,17 @@ async function nativeDo(command, args) {
 /** Words that an option has only since a version. */
 const NATIVE_LATER = { frame_generator: ['3.2.0', 'xess', 'mvfg'], resolution: ['3.1.1', '3840x1200', '3840x1080'] };
 
+/** Options that Native has only since a version. (What is tried before a release counts as that release.) */
+const NATIVE_NEW = { console_preset: '3.2.1' };
+const nativeHasOption = (id) => !NATIVE_NEW[id] || nativeSince(NATIVE_NEW[id]);
+
 function nativeLine(row) {
   const [name, about] = nativeOption(row.id);
   const [since, ...later] = NATIVE_LATER[row.id] || [];
   const more = row.id === 'frame_generator' && nativeSince(since);
   // Not chosen, the frame limit is 60 since 3.2.0; before, the game's own 30.
   const sixty = row.id === 'frame_rate' && nativeSince('3.2.0');
-  const control = choice(row.value, row.choices.filter((c) => !later.includes(c) || nativeSince(since) || c === row.value), (word) => nativeWord(row.id, word), (value) => nativeDo('native_options_change', { changes: [{ key: row.id, value }] }), say(sixty ? 'opt_default_60' : 'opt_games'));
+  const control = choice(row.value, row.choices.filter((c) => !later.includes(c) || nativeSince(since) || c === row.value), (word) => nativeWord(row.id, word), (value) => nativeDo('native_options_change', { changes: [{ key: row.id, value }] }), row.id === 'console_preset' ? nativeWords().text.console : say(sixty ? 'opt_default_60' : 'opt_games'));
   control.dataset.focus = row.id;
   const line = optionRow(name, more ? [about, h('p', { class: 'note' }, `${nativeWords().text.xess} ${nativeWords().text.mvfg}`)] : about, control, !!row.value);
   line.dataset.option = row.id;
@@ -52,7 +56,8 @@ function nativeLine(row) {
   return line;
 }
 
-/** The PS5 Pro profile and the two consoles by themselves, each a card: pressed while the options are as it sets them. */
+/** The PS5 Pro profile, the game's own set for that console, and the two consoles by themselves, each a card: pressed while the options are as it sets
+ * them, and nothing of the game's graphics goes before that set. */
 function nativeProfile(view) {
   const { text } = nativeWords();
   const card = (focus, name, about, on, question, apply, warnings) => h('button', { type: 'button', class: 'card', 'data-focus': focus, disabled: view.running, 'aria-pressed': String(on), onclick: async () => {
@@ -67,7 +72,7 @@ function nativeProfile(view) {
     return card(`native-${which}`, name, `${about}${size ? '' : ` ${text.constay}`}`, view.console === which, `${text.conq.replace('{0}', name)}${size ? ` ${size}` : ''}`, () => attempt('native_options_console', { which }), [size, classic]);
   };
   return panel(text.profile, null, h('div', { class: 'cards' },
-    S.boot.pc.features.ray_tracing && card('native-ps5', say('p_ps5-pro'), text.ps5, view.ps5_on, text.ps5q, () => attempt('native_options_ps5'), [view.ps5_x && text.ps5x, view.ps5_short && say('opt_memory')]),
+    S.boot.pc.features.ray_tracing && nativeHasOption('console_preset') && card('native-ps5', say('p_ps5-pro'), text.ps5, view.ps5_on, text.ps5q, () => attempt('native_options_ps5'), [view.ps5_x && text.ps5x, view.ps5_short && text.ps5m]),
     of('series-x', text.conx, '', view.ps5_x && text.ps5x), of('series-s', text.cons, larger, view.s_x && text.consx)));
 }
 
@@ -133,7 +138,7 @@ const nativePage = (page) => async () => {
   const rows = (list) => h('fieldset', { class: 'o-rows', disabled: view.running }, list.map(nativeLine));
   const fg = page === 'nvidia' ? [await nativeUnlocker(view), ...await nativeFgNotes(view)] : [];
   const sections = NATIVE_PAGES[page].map((section) => {
-    const list = view.rows.filter((r) => r.page === page && r.section === section);
+    const list = view.rows.filter((r) => r.page === page && r.section === section && nativeHasOption(r.id));
     if (!list.length) return null;
     if (section !== 'raw') return panel(say(`sec_${section}`), null, rows(list), section === 'fg' && fg);
     const set = list.filter((r) => r.value).length;

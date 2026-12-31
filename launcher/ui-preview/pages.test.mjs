@@ -60,6 +60,12 @@ const drawn = (main) => main.querySelectorAll('[data-option]').map((el) => el.ge
     assert.ok(page === 'mods' || w.NATIVE_PAGES[page]?.includes(section), `${key} is on no section`);
     for (const [lang, words] of Object.entries(w.window.NATIVE_WORDS)) assert.ok([words.labels[key]].flat()[0]?.length > 1, `${lang}: no name for ${key}`);
   }
+  // The PS5 Pro profile is the game's own set now: no text promises Classic's options, and a small card is told in each language.
+  for (const [lang, { text }] of Object.entries(w.window.NATIVE_WORDS)) {
+    assert.ok(!/CLASSIC|DLSS|FSR/.test(text.ps5), `${lang}: the profile is said to be Classic's`);
+    assert.ok(text.ps5q.includes('.before-ps5'), `${lang}: the copy is not named`);
+    assert.ok(text.ps5m?.includes('8 GB') || text.ps5m?.includes('8 Go') || text.ps5m?.includes('8 ГБ'), `${lang}: nothing for a small card`);
+  }
 }
 
 const later = await open('?later&bad&updates');
@@ -1455,25 +1461,39 @@ const button = (label) => later.main.querySelectorAll('button').find((b) => b.te
     await one.go('display');
     const limit = one.main.querySelectorAll('[data-option]').find((el) => el.getAttribute('data-option') === 'frame_rate');
     for (const w of ['opt_games', 'opt_default_60']) assert.equal(limit.textContent.includes(one.words[w][0]), w === word, `${version}: ${w}`);
+    // The game's settings for a PS5 Pro came after both: neither their row nor their card, which would only take the player's options away.
+    await one.go('graphics');
+    assert.deepEqual(drawn(one.main), ['texture_detail', 'aniso'], version);
+    assert.deepEqual(['ps5', 'series-x', 'series-s'].map((which) => !!one.main.querySelector(`[data-focus="native-${which}"]`)), [false, true, true], version);
   }
   const sent = (name) => JSON.parse(JSON.stringify(native.calls.filter((c) => c[0] === name).map((c) => c[1] ?? null)));
   await native.go('performance');
   await native.main.querySelectorAll('button').find((b) => b.textContent === '50%').fire('click');
   assert.deepEqual(sent('native_options_change'), [{ changes: [{ key: 'crowd_density', value: '50%' }] }]);
   await native.go('graphics');
-  // PS5 Pro takes the place of the player's options: it asks first, and does nothing without a yes.
   const asked = native.document.getElementById('modal');
-  const ps5 = () => native.main.querySelectorAll('button').find((b) => b.getAttribute('data-focus') === 'native-ps5').fire('click');
-  let done = ps5();
-  assert.ok(asked.textContent.includes('.before-ps5'));
-  await asked.querySelectorAll('button')[0].fire('click');
-  await done;
-  assert.equal(sent('native_options_ps5').length, 0);
-  done = ps5();
-  await asked.querySelectorAll('button').at(-1).fire('click');
-  await done;
-  assert.equal(sent('native_options_ps5').length, 1);
-  // The two consoles beside it, the same way; a resolution that Series S has not is told before it is changed.
+  // PS5 Pro is the game's own set, chosen by one row, and takes the place of the player's options of the game's graphics alone: it asks first, and does
+  // nothing without a yes. A console by itself ends it.
+  {
+    const set = await open('?later&engines=native&nativeversion=v3.2.1');
+    set.use('en');
+    await set.go('graphics');
+    assert.deepEqual(drawn(set.main), ['console_preset', 'texture_detail', 'aniso']);
+    const modal = set.document.getElementById('modal');
+    const card = (which) => set.main.querySelector(`[data-focus="native-${which}"]`);
+    const take = async (which, yes) => { const going = card(which).fire('click'), question = modal.textContent; await modal.querySelectorAll('button').at(yes ? -1 : 0).fire('click'); await going; return question; };
+    const asks = () => set.calls.filter((c) => c[0] === 'native_options_ps5').length;
+    const pressed = () => ['ps5', 'series-x', 'series-s'].filter((which) => card(which).getAttribute('aria-pressed') === 'true');
+    assert.ok((await take('ps5', false)).includes('.before-ps5'));
+    assert.deepEqual([asks(), pressed()], [0, []]);
+    await take('ps5', true);
+    assert.deepEqual([asks(), pressed()], [1, ['ps5']]);
+    const values = Object.fromEntries((await set.core.invoke('native_options')).rows.map((r) => [r.id, r.value]));
+    assert.deepEqual([values.console_preset, values.lighting_quality, values.upscaler, values.frame_generation], ['ps5-pro', '', '', '2x']);
+    await take('series-x', true);
+    assert.deepEqual(pressed(), ['series-x']);
+  }
+  // The two consoles, the same way; a resolution that Series S has not is told before it is changed.
   const card = (which) => native.main.querySelector(`[data-focus="native-${which}"]`);
   const { text: said } = native.window.NATIVE_WORDS.en;
   const larger = said.consize.replace('{0}', '3840 × 2160').replace('{1}', '1920 × 1080');

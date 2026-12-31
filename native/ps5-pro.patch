@@ -1,0 +1,690 @@
+From ed5d09f146abe6fb265f5d04fb06350008905eeb Mon Sep 17 00:00:00 2001
+From: Exxxy <69139650+Exxxy@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 23:12:08 +0200
+Subject: [PATCH] The game's own graphics settings for a PS5 Pro
+
+The game's files hold its makers' graphics settings for five kinds of machine, and the program picks one by a key: Series X or Series S, by the
+console it is on. The one for a PS5 Pro lies beside them and is never picked. "Game's graphics settings" (F1, Graphics; console_preset in
+menu_style.ini, SUSPECT_NATIVE_CONSOLE_PRESET=ps5-pro) has the program's own choice name it: two keys in the 28 bytes that choose, put there
+before the program runs and only if all of them are the ones known. Everything else is the engine's own way: it reads the set, applies it, and
+the player's choices go before it as ever.
+
+It is for the Series X settings only: on a Series S the console's set stays, and the panel and the log say so.
+
+After a loss of the graphics card in the rays of the lamps' or the sun's shadows, which this set has at high, the next start sets both to low,
+says so, and leaves the rest.
+
+How PengVIn does it (crates/pengvin-game/src/console_preset.rs, GPL-3.0), after Hufflez's Linux build.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ NOTICE.md                                     |   2 +
+ docs/environment-variables.md                 |   1 +
+ locales/cs.json                               |   3 +
+ locales/de.json                               |   3 +
+ locales/en.json                               |   3 +
+ locales/es.json                               |   3 +
+ locales/fr.json                               |   3 +
+ locales/it.json                               |   3 +
+ locales/pl.json                               |   3 +
+ locales/pt-BR.json                            |   3 +
+ locales/ru.json                               |   3 +
+ locales/tr.json                               |   3 +
+ locales/zh-CN.json                            |   3 +
+ locales/zh-TW.json                            |   3 +
+ .../suspect-pc/src/engine/console_preset.rs   | 155 ++++++++++++++++++
+ native/crates/suspect-pc/src/engine/mod.rs    |   2 +
+ .../suspect-pc/src/panels/f1/base/begin.rs    |  11 ++
+ .../crates/suspect-pc/src/panels/f1/extra.rs  |   7 +
+ .../crates/suspect-pc/src/panels/f1/look.rs   |  32 +++-
+ .../crates/suspect-pc/src/panels/f1/tests.rs  |   9 +
+ native/crates/suspect-pc/src/settings/mod.rs  |  75 ++++++++-
+ native/docs/F1_MENU.md                        |   1 +
+ native/docs/PC_SYSTEM.md                      |   1 +
+ 23 files changed, 323 insertions(+), 9 deletions(-)
+ create mode 100644 native/crates/suspect-pc/src/engine/console_preset.rs
+
+diff --git a/NOTICE.md b/NOTICE.md
+index 5e866436dd00f86b5045e4b2e256cc0e863f5a77..2a49aa6709ad90bd2cedc3119e14aeec75c9af6b 100644
+--- a/NOTICE.md
++++ b/NOTICE.md
+@@ -177,6 +177,8 @@ Darner is free software under the **GNU General Public License, version 3 or lat
+ - **Frame generation with MVFG** (`native/crates/suspect-pc/src/render/mvfg.rs`, `native/crates/suspect-pc/shaders/mvfg.hlsl`): Suspect Classic's
+   (`crates/suspect-gpu/src/mvfg.rs` and `.hlsl`), which is the frame generator of the PS5 version, ps5-mvfg by Swordpdf (`native/m3b3/mvfg.comp`; now `github.com/Swordpdf/ps5-fgng`). Brought to the PC by Yve (Omnicrash), pull request 98
+   of LarpCity's larp. The levels of its pyramid one by one, so that Wine's compiler takes it: voiceovarian1-max's commit df51fb4 of larp-more-better. All GPL-3.0-or-later.
++- **The game's own graphics settings for a PS5 Pro** (`native/crates/suspect-pc/src/engine/console_preset.rs`, 2026-12-29): PengVIn (https://seed.radicle.garden/z2K8fticzSEZb5PF9YDFk2GHY3V3b, `crates/pengvin-game/src/console_preset.rs`, `d3d6687`, GPL-3.0),
++  which has the set's key and the place in the game's code from Hufflez's Linux build of the game (`patches/graphics.preset-select.toml`).
+ - **Windows' Sticky Keys question kept from opening over the game** (`native/crates/suspect-pc/src/system/shortcuts.rs`): Coroq (InternalEXE/coroq, `coroq-base/src/shortcuts.rs`, 8b28a0c2, GPL-3.0-or-later), by way of Suspect Classic, whose is that what a killed run left is put back by the next.
+ - **Far trees and plants that went missing for a frame** (`darner_shader` `by_hash/code.rs`, six programs): found and mended by manupa14 (pull request 571 of larp-more-better), by way of Suspect 2.3.0 and Visix by six6336 (`github.com/six6336/Visix`, commit `264fcd5`, GPL-3.0-or-later).
+ - **Reflections in narrow panes of glass** (`darner_shader` `by_hash/code.rs`, `34992f2b65a789a5`): brought by YourDevil54 (issue 1309) from vodka-continued 1.1.2 by ClemEsBot1, after `LARP_GLASS_STEADY` of an earlier Vodka (GPL-3.0-or-later); two of its four changes are used here.
+diff --git a/docs/environment-variables.md b/docs/environment-variables.md
+index a13c72bf0ca20b4fe6a5ef82231684f260b1fa2e..8cd596e6d4ac7887575fa6c5fc539a5cb9b927e0 100644
+--- a/docs/environment-variables.md
++++ b/docs/environment-variables.md
+@@ -335,6 +335,7 @@ Set variables in PowerShell before running `suspect-native.exe`, for example `$e
+ | `SUSPECT_NATIVE_PRELOAD` | `0`, `1` (`on`, `true`, `yes`) | `0` | Does nothing in the game any more: `suspect-native.exe` makes all shaders before play ([kept shaders](kept-shaders.md)). |
+ | `SUSPECT_NATIVE_CLEAR_SHADERS` | `0`, `1` | `0` | Does nothing in the game any more: `suspect-native.exe` makes all shaders before play ([kept shaders](kept-shaders.md)). |
+ | `SUSPECT_NATIVE_CONSOLE` | `series-x`, `series-s` | unset: F1 > Picture > Console, else by the card (Series S with 8 GB or less of its own memory, Series X with more) | Native: which console's settings the game takes. `suspect-native.exe run … --console` sets it for its start. |
++| `SUSPECT_NATIVE_CONSOLE_PRESET` | `ps5-pro` | unset: F1 > Picture > Game's graphics settings, else the console's | Native: the game takes its own graphics settings for a PS5 Pro (key 0xCAFEBABE of its `presets.zmt`) in place of the Series X's. It stays a Series X in all else. Not with `SUSPECT_NATIVE_CONSOLE=series-s`. Options the player has set go before it. |
+ | `SUSPECT_NATIVE_LOG_FILE` | `<file>` | set by `suspect-native.exe` (`native\logs\native.log` where it cannot be) | Native: the file its log also goes to. `suspect-native.exe` names one beside its own for each start; the process that compiles gets one of its own. An empty value is as unset. |
+ | `SUSPECT_NATIVE_PC_RENDER_PREPARE` | `0`, `later: <why>` | unset | Native: `0` starts the game without looking whether pipelines are missing. `suspect-native.exe` sets `later: …` when the player chose to play at once, so that the game does not open the same window again. |
+ | `SUSPECT_NATIVE_PC_RENDER_COMPILE` | `<threads>`, `one` | unset | Native, set for a process of its own: it compiles the pipelines that are missing with so many threads (`1`: all processors but two; `one`: a single one) and ends without starting the game. |
+diff --git a/locales/cs.json b/locales/cs.json
+index bc9640f80e4155d79ce33134c6c71b0548b46677..cf5de5c24b3ccc8d0f52a43eef0d0baf3ca45fe2 100644
+--- a/locales/cs.json
++++ b/locales/cs.json
+@@ -1339,6 +1339,9 @@
+         "online.done.joining": "Připojování k {0}...",
+         "online.done.said": "Odesláno.",
+         "online.done.teleporting": "Přesun k {0}.",
++        "look.start.console_preset.about": "Hra v sobě nese grafická nastavení tvůrců pro každou konzoli. PS5 Pro použije vlastní sadu této konzole místo sady Series X: ostřejší stíny slunce a lamp sledováním paprsků, lepší nepřímé světlo, delší rozmazání pohybem. Potřebuje silnou kartu a více grafické paměti. Co nastavíte sami, má přednost. Jen s konzolí Series X. Projeví se při příštím spuštění.",
++        "look.start.console_preset.console": "Podle konzole",
++        "look.start.console_preset.label": "Vlastní grafika hry",
+         "look.start.cutscene_bars.about": "Vlastní pruhy hry nad a pod filmovými scénami. Vypnuto tam místo nich ukazuje scénu; občas může být vidět něco, co měly pruhy skrýt. Mění se okamžitě.",
+         "look.start.cutscene_bars.label": "Černé pruhy ve filmových scénách",
+         "look.start.monitor.about": "Určuje, na kterém monitoru se hra otevře, má-li počítač více monitorů. Automaticky použije hlavní monitor Windows. Není-li zvolený monitor připojen, hra se otevře na hlavním. Projeví se při příštím spuštění.",
+diff --git a/locales/de.json b/locales/de.json
+index 1393955510ab9f23b0e63a8e880d1b345050da91..93946f61c942b84375142046e57142a2d866f91d 100644
+--- a/locales/de.json
++++ b/locales/de.json
+@@ -1330,6 +1330,9 @@
+         "perf.frame_warp.calibrating": "Lernt",
+         "perf.frame_warp.ready": "Bereit",
+         "perf.frame_warp.no_runtime": "Laufzeit-DLL fehlt",
++        "look.start.console_preset.about": "Das Spiel enthält die Grafikeinstellungen seiner Entwickler für jede Konsole. PS5 Pro nimmt den eigenen Satz dieser Konsole statt dem der Series X: schärfere Raytracing-Schatten von Sonne und Lampen, besseres indirektes Licht, längere Bewegungsunschärfe. Braucht eine starke Karte und mehr Grafikspeicher. Was du selbst einstellst, geht vor. Nur mit Series X als Konsole. Wirkt beim nächsten Start.",
++        "look.start.console_preset.console": "Die der Konsole",
++        "look.start.console_preset.label": "Grafikeinstellungen des Spiels",
+         "look.start.cutscene_bars.about": "Die Balken des Spiels über und unter seinen Zwischensequenzen. Aus zeigt dort stattdessen die Szene; ab und zu ist vielleicht etwas zu sehen, das die Balken verdecken sollten. Wirkt sofort.",
+         "look.start.cutscene_bars.label": "Schwarze Balken in Zwischensequenzen",
+         "look.start.monitor.about": "Auf welchem Monitor das Spiel startet, auf einem PC mit mehreren. Auto nimmt den Hauptmonitor von Windows. Ist der gewählte nicht angeschlossen, startet das Spiel auf dem Hauptmonitor. Gilt ab dem nächsten Start.",
+diff --git a/locales/en.json b/locales/en.json
+index a5881910136da1a1a37f31a65c36683eb810ac6a..6f569858ae6e716fdd85e856e02355f37ef621e4 100644
+--- a/locales/en.json
++++ b/locales/en.json
+@@ -1031,6 +1031,9 @@
+         "look.start.stream_budget.label": "Streaming budget",
+         "look.start.stretch.about": "Fills the whole window with the picture instead of keeping its shape with bars.",
+         "look.start.stretch.label": "Stretch to the window",
++        "look.start.console_preset.about": "The game carries its makers' graphics settings for each console. PS5 Pro takes that console's own set in place of the Series X's: sharper ray-traced shadows of the sun and of lamps, better indirect light, longer motion blur. It needs a strong card and more video memory. What you set yourself goes before it. Only with the Series X as Console. Takes effect at the next start.",
++        "look.start.console_preset.console": "The console's",
++        "look.start.console_preset.label": "Game's graphics settings",
+         "look.start.cutscene_bars.about": "The game's own bars above and below its cutscenes. Off shows the scene there instead; now and then something may show that the bars were meant to hide. Changes at once.",
+         "look.start.cutscene_bars.label": "Black bars in cutscenes",
+         "look.start.monitor.about": "Which monitor the game opens on, on a PC with more than one. Auto takes Windows' main monitor. If the chosen one isn't connected, the game opens on the main one. Takes effect at the next start.",
+diff --git a/locales/es.json b/locales/es.json
+index 47f2a534ff7b2c377397e75d59264226de8ce9d9..a967e688c8a9ec25d35e048d95b69f638cd85499 100644
+--- a/locales/es.json
++++ b/locales/es.json
+@@ -1328,6 +1328,9 @@
+         "perf.frame_warp.calibrating": "Aprendiendo",
+         "perf.frame_warp.ready": "Listo",
+         "perf.frame_warp.no_runtime": "Falta la DLL",
++        "look.start.console_preset.about": "El juego lleva los ajustes gráficos de sus creadores para cada consola. PS5 Pro usa los de esa consola en lugar de los de Series X: sombras del sol y de las lámparas más nítidas con trazado de rayos, mejor luz indirecta y desenfoque de movimiento más largo. Necesita una tarjeta potente y más memoria de vídeo. Lo que ajustes tú tiene prioridad. Solo con Series X como consola. Se aplica en el próximo inicio.",
++        "look.start.console_preset.console": "Los de la consola",
++        "look.start.console_preset.label": "Gráficos propios del juego",
+         "look.start.cutscene_bars.about": "Las barras del propio juego encima y debajo de sus escenas. Desactivado muestra ahí la escena; a veces puede verse algo que las barras debían tapar. Cambia al instante.",
+         "look.start.cutscene_bars.label": "Barras negras en las escenas",
+         "look.start.monitor.about": "En qué monitor se abre el juego, en un PC con más de uno. Auto usa el monitor principal de Windows. Si el elegido no está conectado, el juego se abre en el principal. Se aplica en el próximo inicio.",
+diff --git a/locales/fr.json b/locales/fr.json
+index bf49ce4aaa82c3746c7632186cf8a62f9fe73661..023a23ce96f0026a1307ca9e2e7d5ac50b1b54b2 100644
+--- a/locales/fr.json
++++ b/locales/fr.json
+@@ -1330,6 +1330,9 @@
+         "perf.frame_warp.calibrating": "Apprentissage",
+         "perf.frame_warp.ready": "Prêt",
+         "perf.frame_warp.no_runtime": "DLL absente",
++        "look.start.console_preset.about": "Le jeu contient les réglages graphiques de ses créateurs pour chaque console. PS5 Pro utilise ceux de cette console à la place de ceux de la Series X : ombres du soleil et des lampes plus nettes en ray tracing, meilleure lumière indirecte, flou de mouvement plus long. Demande une carte puissante et plus de mémoire vidéo. Vos propres réglages passent avant. Seulement avec la Series X comme console. Prend effet au prochain démarrage.",
++        "look.start.console_preset.console": "Ceux de la console",
++        "look.start.console_preset.label": "Réglages graphiques du jeu",
+         "look.start.cutscene_bars.about": "Les bandes du jeu au-dessus et en dessous de ses cinématiques. Désactivé affiche la scène à la place ; il peut arriver qu'on voie quelque chose que les bandes devaient cacher. S'applique aussitôt.",
+         "look.start.cutscene_bars.label": "Bandes noires dans les cinématiques",
+         "look.start.monitor.about": "Sur quel écran le jeu s'ouvre, sur un PC qui en a plusieurs. Auto prend l'écran principal de Windows. Si l'écran choisi n'est pas connecté, le jeu s'ouvre sur le principal. Prend effet au prochain démarrage.",
+diff --git a/locales/it.json b/locales/it.json
+index 09ba71e1ddd5c9fcfbf3bbdfaaa9b8107d955bad..3775d69ed748421288fc4773ca63ae38354bfdc5 100644
+--- a/locales/it.json
++++ b/locales/it.json
+@@ -1327,6 +1327,9 @@
+         "perf.frame_warp.calibrating": "Apprendimento",
+         "perf.frame_warp.ready": "Pronto",
+         "perf.frame_warp.no_runtime": "DLL mancante",
++        "look.start.console_preset.about": "Il gioco contiene le impostazioni grafiche dei suoi autori per ogni console. PS5 Pro usa quelle di quella console al posto di quelle di Series X: ombre del sole e delle lampade più nitide in ray tracing, luce indiretta migliore, sfocatura di movimento più lunga. Serve una scheda potente e più memoria video. Ciò che imposti tu ha la precedenza. Solo con Series X come console. Ha effetto al prossimo avvio.",
++        "look.start.console_preset.console": "Quella della console",
++        "look.start.console_preset.label": "Grafica propria del gioco",
+         "look.start.cutscene_bars.about": "Le bande del gioco sopra e sotto le sue scene. Disattivato mostra lì la scena; ogni tanto può vedersi qualcosa che le bande dovevano nascondere. Cambia subito.",
+         "look.start.cutscene_bars.label": "Bande nere nelle scene",
+         "look.start.monitor.about": "Su quale monitor si apre il gioco, su un PC con più di uno. Auto usa il monitor principale di Windows. Se quello scelto non è collegato, il gioco si apre su quello principale. Ha effetto dal prossimo avvio.",
+diff --git a/locales/pl.json b/locales/pl.json
+index 0e99106b41f3e2a068772c8eeb872ceb53b0fa6e..8e89516c2ac0185b2e8646e3955743f74b52cb70 100644
+--- a/locales/pl.json
++++ b/locales/pl.json
+@@ -1326,6 +1326,9 @@
+         "perf.frame_warp.calibrating": "Nauka",
+         "perf.frame_warp.ready": "Gotowy",
+         "perf.frame_warp.no_runtime": "Brak DLL",
++        "look.start.console_preset.about": "Gra zawiera ustawienia graficzne twórców dla każdej konsoli. PS5 Pro bierze zestaw tej konsoli zamiast zestawu Series X: ostrzejsze cienie słońca i lamp z ray tracingiem, lepsze światło pośrednie, dłuższe rozmycie ruchu. Wymaga mocnej karty i więcej pamięci wideo. To, co ustawisz samodzielnie, ma pierwszeństwo. Tylko z Series X jako konsolą. Działa od następnego uruchomienia.",
++        "look.start.console_preset.console": "Jak w konsoli",
++        "look.start.console_preset.label": "Własna grafika gry",
+         "look.start.cutscene_bars.about": "Własne pasy gry nad i pod przerywnikami filmowymi. Wyłączone pokazuje tam scenę; czasem może być widać coś, co pasy miały zasłonić. Zmienia się od razu.",
+         "look.start.cutscene_bars.label": "Czarne pasy w przerywnikach",
+         "look.start.monitor.about": "Na którym monitorze otwiera się gra na PC z więcej niż jednym. Auto wybiera główny monitor systemu Windows. Jeśli wybrany nie jest podłączony, gra otwiera się na głównym. Działa od następnego uruchomienia.",
+diff --git a/locales/pt-BR.json b/locales/pt-BR.json
+index 7dc17ba0370fbd0964124cd059c281aace19854c..ccab6fe7d36800ef36b83d6c60982342fe0a13ef 100644
+--- a/locales/pt-BR.json
++++ b/locales/pt-BR.json
+@@ -1326,6 +1326,9 @@
+         "perf.frame_warp.calibrating": "Calibrando",
+         "perf.frame_warp.ready": "Pronto",
+         "perf.frame_warp.no_runtime": "DLL ausente",
++        "look.start.console_preset.about": "O jogo traz os ajustes gráficos dos criadores para cada console. PS5 Pro usa os desse console no lugar dos do Series X: sombras do sol e das lâmpadas mais nítidas com ray tracing, luz indireta melhor e desfoque de movimento mais longo. Precisa de uma placa potente e de mais memória de vídeo. O que você ajustar tem prioridade. Só com Series X como console. Vale a partir da próxima inicialização.",
++        "look.start.console_preset.console": "Os do console",
++        "look.start.console_preset.label": "Gráficos do próprio jogo",
+         "look.start.cutscene_bars.about": "Barras pretas acima e abaixo durante cutscenes. Desligado mostra a tela cheia (às vezes pode revelar objetos fora do enquadramento). Vale na hora.",
+         "look.start.cutscene_bars.label": "Barras pretas em cutscenes",
+         "look.start.monitor.about": "Em qual monitor o jogo abre, num PC com mais de um. Automático usa o monitor principal do Windows. Se o escolhido não estiver conectado, o jogo abre no principal. Vale a partir do próximo início.",
+diff --git a/locales/ru.json b/locales/ru.json
+index 447650482d2114884e845983a9108f0986191259..88a251d9c8b4befcf88df068ba9c65c7678d3b19 100644
+--- a/locales/ru.json
++++ b/locales/ru.json
+@@ -1329,6 +1329,9 @@
+         "perf.frame_warp.calibrating": "Обучение",
+         "perf.frame_warp.ready": "Готово",
+         "perf.frame_warp.no_runtime": "Нет DLL",
++    "look.start.console_preset.about": "В игре есть настройки графики от разработчиков для каждой консоли. PS5 Pro берёт набор этой консоли вместо набора Series X: более чёткие трассированные тени от солнца и ламп, лучший непрямой свет, более длинное размытие в движении. Нужна мощная видеокарта и больше видеопамяти. То, что вы настроили сами, важнее. Только с консолью Series X. Действует со следующего запуска.",
++    "look.start.console_preset.console": "Как у консоли",
++    "look.start.console_preset.label": "Настройки графики самой игры",
+         "look.start.cutscene_bars.about": "Собственные полосы игры сверху и снизу в роликах. Выкл. показывает там сцену; иногда может быть видно то, что полосы должны были скрыть. Меняется сразу.",
+         "look.start.cutscene_bars.label": "Чёрные полосы в роликах",
+         "look.start.monitor.about": "На каком мониторе открывается игра, если их несколько. Авто выбирает основной монитор Windows. Если выбранный не подключён, игра откроется на основном. Действует со следующего запуска.",
+diff --git a/locales/tr.json b/locales/tr.json
+index 48312bd8ac415a34bd392bc516764df087e6b752..cc699fc54f5b9bca1d14c57c44451160c7cf691c 100644
+--- a/locales/tr.json
++++ b/locales/tr.json
+@@ -1327,6 +1327,9 @@
+         "perf.frame_warp.calibrating": "Öğreniyor",
+         "perf.frame_warp.ready": "Hazır",
+         "perf.frame_warp.no_runtime": "DLL yok",
++        "look.start.console_preset.about": "Oyun, yapımcılarının her konsol için hazırladığı grafik ayarlarını içerir. PS5 Pro, Series X ayarları yerine o konsolun kendi ayarlarını kullanır: güneş ve lambalardan daha keskin ışın izlemeli gölgeler, daha iyi dolaylı ışık, daha uzun hareket bulanıklığı. Güçlü bir kart ve daha fazla ekran kartı belleği ister. Kendi ayarların önce gelir. Yalnızca konsol Series X iken çalışır. Bir sonraki başlatmada geçerli olur.",
++        "look.start.console_preset.console": "Konsolunkiler",
++        "look.start.console_preset.label": "Oyunun kendi grafik ayarları",
+         "look.start.cutscene_bars.about": "Oyunun ara sahnelerin üstüne ve altına koyduğu şeritler. Kapalı olunca orada sahne görünür; bazen şeritlerin gizlemesi gereken bir şey görülebilir. Hemen değişir.",
+         "look.start.cutscene_bars.label": "Ara sahnelerde siyah şeritler",
+         "look.start.monitor.about": "Birden çok monitörü olan bir PC'de oyunun hangi monitörde açılacağı. Oto, Windows'un ana monitörünü kullanır. Seçilen bağlı değilse oyun ana monitörde açılır. Bir sonraki başlatmada geçerli olur.",
+diff --git a/locales/zh-CN.json b/locales/zh-CN.json
+index 6fccad90c4eaee75a228c39ce62b074fa71e91f1..118b831bfd233b071a446c78f45ebbe2822a58f0 100644
+--- a/locales/zh-CN.json
++++ b/locales/zh-CN.json
+@@ -1330,6 +1330,9 @@
+         "perf.frame_warp.calibrating": "学习中",
+         "perf.frame_warp.ready": "就绪",
+         "perf.frame_warp.no_runtime": "缺少 DLL",
++        "look.start.console_preset.about": "游戏内含制作方为每种主机准备的画面设置。PS5 Pro 会用该主机自己的一套代替 Series X 的：太阳和灯光的光追阴影更清晰，间接光更好，动态模糊更长。需要性能强劲的显卡和更多显存。你自己的设置优先。仅在主机为 Series X 时有效。下次启动时生效。",
++        "look.start.console_preset.console": "按主机",
++        "look.start.console_preset.label": "游戏自带的画面设置",
+         "look.start.cutscene_bars.about": "游戏在过场动画上下方显示的黑边。关闭则在那里显示场景；偶尔可能会看到原本被黑边遮住的东西。立即生效。",
+         "look.start.cutscene_bars.label": "过场动画的黑边",
+         "look.start.monitor.about": "在有多台显示器的电脑上，游戏在哪台显示器上打开。自动使用 Windows 的主显示器。如果所选显示器未连接，游戏会在主显示器上打开。下次启动时生效。",
+diff --git a/locales/zh-TW.json b/locales/zh-TW.json
+index 06cc836305f27ac5a4cd80f24ffb31c09e9bf2f1..1f2e50d0c028a370f4e19051122e776f480faba6 100644
+--- a/locales/zh-TW.json
++++ b/locales/zh-TW.json
+@@ -1329,6 +1329,9 @@
+         "perf.frame_warp.calibrating": "學習中",
+         "perf.frame_warp.ready": "就緒",
+         "perf.frame_warp.no_runtime": "缺少 DLL",
++        "look.start.console_preset.about": "遊戲內含製作方為每種主機準備的畫面設定。PS5 Pro 會用該主機自己的一套取代 Series X 的：太陽和燈光的光追陰影更清晰，間接光更好，動態模糊更長。需要效能強大的顯示卡和更多顯示記憶體。你自己的設定優先。僅在主機為 Series X 時有效。下次啟動時生效。",
++        "look.start.console_preset.console": "依主機",
++        "look.start.console_preset.label": "遊戲內建的畫面設定",
+         "look.start.cutscene_bars.about": "遊戲在過場動畫上下方顯示的黑邊。關閉則在那裡顯示場景；偶爾可能會看到原本被黑邊遮住的東西。立即生效。",
+         "look.start.cutscene_bars.label": "過場動畫的黑邊",
+         "look.start.monitor.about": "在有多台顯示器的電腦上，遊戲在哪台顯示器上開啟。自動使用 Windows 的主顯示器。如果所選顯示器未連接，遊戲會在主顯示器上開啟。下次啟動時生效。",
+diff --git a/native/crates/suspect-pc/src/engine/console_preset.rs b/native/crates/suspect-pc/src/engine/console_preset.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..94ac482d59cae32738c632a52da06f9713b63701
+--- /dev/null
++++ b/native/crates/suspect-pc/src/engine/console_preset.rs
+@@ -0,0 +1,155 @@
++//! The game's own graphics settings for a PS5 Pro, in place of the Xbox Series X's (`SUSPECT_NATIVE_CONSOLE_PRESET=ps5-pro`, F1's "Game's graphics settings").
++//!
++//! The game's file `presets.zmt` has a whole set of graphics settings for each console, each under a key: Xbox Series S 0xDEADBEEF, Series X 0xBEEFBABE,
++//! PS5 0xCAFED00D, PS5 Pro 0xCAFEBABE, and one for a safe mode. As it starts, the Xbox version asks which of its two consoles it is on (+0x5b56bc0), takes
++//! that one's key, keeps it and makes that set current. Here both keys give way to the PS5 Pro's, and the game reads, checks and applies that set by its
++//! own code, as it does its own. Nothing else is told to it: it is on a Series X, with that one's memory and functions.
++//!
++//! The PS5's set is the Series X's. The PS5 Pro's differs in nine: rays for the shadows of the sun and of lamps are high (low on a Series X), those of far
++//! lights are on (off), the structures rays go through are ultra (high), indirect light is high (medium), the shadows of what is partly transparent are
++//! high (medium), motion blur is 1.5 times as long, and the shadow maps of the sun and of lamps, which rays do the work of, are low (high).
++//! (Read in the running game, 1.0.2.1: these nine, the set's name and its key are all that is different in the settings the game has.)
++//!
++//! What the player sets goes before the game's own (`crate::settings` writes it into every set the game is about to take), so each of these can still be
++//! chosen by itself. The set takes more of the card's memory than the Series X's, some 600 MiB in a street of the city at 2560x1440. The two pools that
++//! are too small for it on the console have room here: the heap both processors use is 3840 MiB and the render targets have 3 GiB of pages, whichever
++//! set it is (`crate::system::memory`).
++//!
++//! From PengVIn (`crates/pengvin-game/src/console_preset.rs`, GPL-3.0), which has the key and the place from Hufflez's Linux build of the game. Brought to
++//! this engine by Suspect on 2026-12-29.
++use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
++
++use crate::engine::title_code::{self, Site};
++
++/// What asks for it: a player's variable, or the menu's row.
++pub(crate) const SWITCH: &str = "SUSPECT_NATIVE_CONSOLE_PRESET";
++
++/// `cmp eax, 2; mov eax, <Series X>; mov edx, <Series S>; mov rcx, rdi; mov r8, rsi; cmove edx, eax; mov [rsi+6F0h], edx`.
++const SELECT: Site = Site {
++    at: 0x5b5_6bd1,
++    bytes: &[
++        0x83, 0xf8, 0x02, 0xb8, 0xbe, 0xba, 0xef, 0xbe, 0xba, 0xef, 0xbe, 0xad, 0xde, 0x48, 0x89, 0xf9, 0x49, 0x89, 0xf0, 0x0f, 0x44, 0xd0, 0x89, 0x96, 0xf0,
++        0x06, 0x00, 0x00,
++    ],
++};
++/// Where the two keys are in it.
++const KEYS: [usize; 2] = [4, 9];
++const PS5_PRO: u32 = 0xcafe_babe;
++
++/// # Safety
++/// `base` is the mapped program of the build, of which nothing runs yet.
++unsafe fn place(base: usize) -> Result<(), String> {
++    let mut code = SELECT.bytes.to_vec();
++    for key in KEYS {
++        code[key..key + 4].copy_from_slice(&PS5_PRO.to_le_bytes());
++    }
++    // SAFETY: by contract; the instructions stay as they are, with other numbers in two of them.
++    unsafe {
++        title_code::compare(base, &[&SELECT])?;
++        suspect_loader::patch(base + SELECT.at, SELECT.bytes, &code).map_err(|e| e.to_string())
++    }
++}
++
++/// Whether the PS5 Pro's set is asked for, by what the switch says; why it is not taken, where it cannot be.
++fn pro(said: Option<&str>, larger: bool) -> Result<bool, String> {
++    match said.unwrap_or_default().trim().to_ascii_lowercase().as_str() {
++        "" | "console" | "off" | "0" => Ok(false),
++        "ps5-pro" if larger => Ok(true),
++        // (Its memory and its heaps are for a card of 8 GB, and whoever has chosen it wants less, not more.)
++        "ps5-pro" => Err("the console is a Series S (F1 > Picture > Console)".into()),
++        other => Err(format!("{SWITCH} is \"ps5-pro\" or nothing, not {other:?}")),
++    }
++}
++
++static TAKEN: AtomicBool = AtomicBool::new(false);
++
++/// Call before the game runs, once the menu's file is read.
++pub(super) fn install(base: usize) {
++    let larger = !std::env::var("SUSPECT_NATIVE_CONSOLE").is_ok_and(|which| which.trim().eq_ignore_ascii_case("series-s"));
++    let done = pro(std::env::var(SWITCH).ok().as_deref(), larger).and_then(|pro| {
++        if pro {
++            // SAFETY: the mapped program of the build, before any thread of the game runs.
++            unsafe { place(base) }?;
++        }
++        Ok(pro)
++    });
++    match done {
++        Ok(true) => {
++            TAKEN.store(true, Relaxed);
++            tracing::info!("the engine: the game takes its own graphics settings for a PS5 Pro ({SWITCH})");
++        }
++        Ok(false) => {}
++        Err(why) => tracing::warn!("the engine: the game's graphics settings for a PS5 Pro are not taken: {why}; it has the console's"),
++    }
++}
++
++/// What `option` is set to at the next start if the card was lost with it raised, where it is this set that raises it: at its default it would be raised
++/// again, and the card lost at every start.
++fn without(option: &str, pro: bool) -> Option<&'static str> {
++    (pro && matches!(option, "rt_local_shadows" | "rt_directional_shadows")).then_some("low")
++}
++
++/// [`without`] for the set this run has.
++pub(crate) fn after_loss(option: &str) -> Option<&'static str> {
++    without(option, TAKEN.load(Relaxed))
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::engine::title_code::image::Image;
++
++    const SERIES_S: u32 = 0xdead_beef;
++    const SERIES_X: u32 = 0xbeef_babe;
++
++    /// What the game's code takes for each kind of console (2: the larger one), and what it keeps of that.
++    fn taken(image: &Image, console: u32) -> (u32, u32) {
++        // push rsi; push rdi; mov rsi, rdx; mov eax, ecx; and after the block: mov eax, edx; pop rdi; pop rsi; ret
++        const BEFORE: [u8; 7] = [0x56, 0x57, 0x48, 0x89, 0xd6, 0x89, 0xc8];
++        image.write(SELECT.at - BEFORE.len(), &BEFORE);
++        image.write(SELECT.at + SELECT.bytes.len(), &[0x89, 0xd0, 0x5f, 0x5e, 0xc3]);
++        let mut kept = [0u32; 0x700 / 4];
++        // SAFETY: the function just written round the bytes, which writes into `kept` alone.
++        let run = unsafe { std::mem::transmute::<usize, extern "system" fn(u32, *mut u32) -> u32>(image.base + SELECT.at - BEFORE.len()) };
++        (run(console, kept.as_mut_ptr()), kept[0x6f0 / 4])
++    }
++
++    #[test]
++    fn the_game_takes_the_ps5_pros_settings_and_nothing_else_of_the_code_changes() {
++        let image = Image::new(&[&SELECT]);
++        assert_eq!([2, 1].map(|console| taken(&image, console)), [(SERIES_X, SERIES_X), (SERIES_S, SERIES_S)], "the game's own code");
++        // SAFETY: the test's own image.
++        unsafe { place(image.base) }.unwrap();
++        assert_eq!(taken(&image, 2), (PS5_PRO, PS5_PRO));
++        let now = image.read(SELECT.at, SELECT.bytes.len());
++        let changed: Vec<_> = (0..now.len()).filter(|&i| now[i] != SELECT.bytes[i]).collect();
++        assert!(changed.iter().all(|i| (4..8).contains(i) || (9..13).contains(i)), "{changed:?}");
++    }
++
++    #[test]
++    fn other_code_is_left_as_it_is() {
++        Image::new(&[&SELECT]).refuses_other_code(&[&SELECT], place);
++    }
++
++    #[test]
++    fn it_is_taken_only_where_it_is_asked_for_and_on_the_larger_console() {
++        for nothing in [None, Some(""), Some(" "), Some("console"), Some("off"), Some("0")] {
++            assert_eq!(pro(nothing, true), Ok(false), "{nothing:?}");
++            assert_eq!(pro(nothing, false), Ok(false), "{nothing:?}");
++        }
++        for asked in ["ps5-pro", " PS5-Pro "] {
++            assert_eq!(pro(Some(asked), true), Ok(true), "{asked}");
++            assert!(pro(Some(asked), false).is_err_and(|why| why.contains("Series S")), "{asked}");
++        }
++        assert!(pro(Some("ps6"), true).is_err_and(|why| why.contains("ps6")));
++    }
++
++    #[test]
++    fn only_the_traced_shadows_go_back_and_only_with_these_settings() {
++        for shadows in ["rt_local_shadows", "rt_directional_shadows"] {
++            assert_eq!(without(shadows, true), Some("low"), "{shadows}");
++            assert_eq!(without(shadows, false), None, "{shadows}");
++        }
++        assert_eq!(without("neural_rendering", true), None);
++    }
++}
+diff --git a/native/crates/suspect-pc/src/engine/mod.rs b/native/crates/suspect-pc/src/engine/mod.rs
+index 1a3665519bf8a2c29487476386f0e4c0732004b3..7e4c82d5bb445f9acc145c1e2997d15e7ef0ef23 100644
+--- a/native/crates/suspect-pc/src/engine/mod.rs
++++ b/native/crates/suspect-pc/src/engine/mod.rs
+@@ -10,6 +10,7 @@ use suspect_game::hooks::{Function, Hooks};
+ mod addon_records;
+ pub mod budget;
+ pub mod car_detail;
++pub(crate) mod console_preset;
+ pub(crate) mod corner_room;
+ pub mod crowds;
+ mod cull_area;
+@@ -150,6 +151,7 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
+         hair_shadow::install(base)?;
+     }
+     cutscene_bars::install(base);
++    console_preset::install(base);
+     // SAFETY: by contract.
+     unsafe { cutscene_question::install(base) };
+     // SAFETY: by contract.
+diff --git a/native/crates/suspect-pc/src/panels/f1/base/begin.rs b/native/crates/suspect-pc/src/panels/f1/base/begin.rs
+index af77040aaeb537eda28ac56e50210ed64f04fcdc..4bda7b59e218b8cee141e6eeb7515c499560933a 100644
+--- a/native/crates/suspect-pc/src/panels/f1/base/begin.rs
++++ b/native/crates/suspect-pc/src/panels/f1/base/begin.rs
+@@ -9,6 +9,7 @@ const ROWS: &[(&str, &str, &[(&str, &str)])] = &[
+     ("hdr_max_nits", "SUSPECT_NATIVE_HDR_MAX_NITS", &[]),
+     ("perf_overlay", "SUSPECT_NATIVE_PERF_OVERLAY", &[]),
+     ("cutscene_bars", "SUSPECT_NATIVE_CUTSCENE_BARS", &[]),
++    ("console_preset", crate::engine::console_preset::SWITCH, &[]),
+     ("aniso", "SUSPECT_NATIVE_ANISO", &[]),
+     ("tearing", "SUSPECT_NATIVE_NO_TEARING", &[("0", "1"), ("1", "0")]),
+     ("achievements", "SUSPECT_NATIVE_ACHIEVEMENTS", &[]),
+@@ -131,6 +132,16 @@ mod tests {
+         assert!(!today(&mut kept) && !today(&mut of(&[("ds_trigger_strength", "off")])) && !today(&mut of(&[])));
+     }
+ 
++    #[test]
++    fn the_games_settings_are_a_row_beside_the_console_and_what_the_engine_reads() {
++        use super::super::super::extra;
++        let row = &extra::STARTS[extra::start("console_preset").expect("a row")];
++        assert_eq!(row.values.iter().map(|(value, _)| *value).collect::<Vec<_>>(), ["", "ps5-pro"]);
++        assert_eq!(row.first, Some(crate::engine::console_preset::SWITCH));
++        let at = ROWS.iter().position(|r| r.0 == "console_preset").expect("read before the engine begins");
++        assert_eq!((ROWS[at].1, said(at, "ps5-pro")), (crate::engine::console_preset::SWITCH, "ps5-pro".into()));
++    }
++
+     #[test]
+     fn rows_are_there_and_say_what_the_parts_read() {
+         assert!(super::super::super::extra::start("controls").is_some());
+diff --git a/native/crates/suspect-pc/src/panels/f1/extra.rs b/native/crates/suspect-pc/src/panels/f1/extra.rs
+index cf21029f4b076fd7b72bb835f199567b390c1e92..18768c8af864f980b26b68060f34fd98da892e96 100644
+--- a/native/crates/suspect-pc/src/panels/f1/extra.rs
++++ b/native/crates/suspect-pc/src/panels/f1/extra.rs
+@@ -486,6 +486,13 @@ pub(super) const STARTS: &[Start] = &[
+     // F1 > Display and info > Output: the black bars beside the pause menu and map on a wide
+     // output (`crate::panels::f1::base::gpu::planes`), at once.
+     Start { key: "pause_bars", store: Store::Menu, values: ON_OFF, first: Some("SUSPECT_NATIVE_PAUSE_BARS") },
++    // The game's own graphics settings for another console (`crate::engine::console_preset`).
++    Start {
++        key: "console_preset",
++        store: Store::Menu,
++        values: &[("", "look.start.console_preset.console"), ("ps5-pro", "PS5 Pro")],
++        first: Some(crate::engine::console_preset::SWITCH),
++    },
+     // The title's own bars above and below cutscenes (`crate::mousehook::cutscene_bars_tick`).
+     Start { key: "cutscene_bars", store: Store::Menu, values: ON_OFF, first: Some("SUSPECT_NATIVE_CUTSCENE_BARS") },
+     // Darner F1 rows whose code the base already has.
+diff --git a/native/crates/suspect-pc/src/panels/f1/look.rs b/native/crates/suspect-pc/src/panels/f1/look.rs
+index 7521cbd9621eee5accb6c3732bc36af881e4db3d..ba78ba33847c1b1188563cf5861e9d618a859cd9 100644
+--- a/native/crates/suspect-pc/src/panels/f1/look.rs
++++ b/native/crates/suspect-pc/src/panels/f1/look.rs
+@@ -261,7 +261,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
+             ("look.section.presets", &["+picture_preset"]),
+             (
+                 "look.section.output",
+-                &["resolution", "*console", "+aspect_ratio", "+ultrawide", "+ultrawide_scale", "+supersampling", "+stretch", "+pause_bars", "+cutscene_bars", "upscaler", "upscaler_mode", "scaling_mode", "frame_rate", "reflex", "frame_warp", "frame_warp_reach", "+adapter"],
++                &["resolution", "*console", "+console_preset", "+aspect_ratio", "+ultrawide", "+ultrawide_scale", "+supersampling", "+stretch", "+pause_bars", "+cutscene_bars", "upscaler", "upscaler_mode", "scaling_mode", "frame_rate", "reflex", "frame_warp", "frame_warp_reach", "+adapter"],
+             ),
+             ("look.section.upscaler", &["+dlss_preset", "upscaler_sharpening", "+sharpener"]),
+             ("look.section.detail", &["+mip_bias", "+aniso", "taa", "draw_distance", "car_detail_distance"]),
+@@ -1239,7 +1239,7 @@ fn tabs(s: &State) -> Vec<Tab> {
+                         // (NVIDIA's file for it is the player's to fetch. Without it the row does nothing.)
+                         &&(s.opts[o].def.key!="frame_warp"||crate::render::warp::there()),
+                     Item::Start(n)=>matches!(super::extra::STARTS[n].key,
+-                        "picture_preset"|"aspect_ratio"|"ultrawide"|"ultrawide_scale"|"ray_tracing"|"ray_reconstruction"|"sharpener"|"shadow_lift"
++                        "picture_preset"|"console_preset"|"aspect_ratio"|"ultrawide"|"ultrawide_scale"|"ray_tracing"|"ray_reconstruction"|"sharpener"|"shadow_lift"
+                         // The menu's own layout: never only in Expert, or a column with its
+                         // switch out of reach leaves no way back (anth_iv, 12-17).
+                         |"menu_layout"|"menu_graphs")
+@@ -1402,6 +1402,12 @@ pub(super) fn dim_rows(s: &State) -> Vec<(String, String, &'static str)> {
+     tabs(s).iter().flat_map(of).collect()
+ }
+ 
++/// The rows of a page as it is shown now.
++#[cfg(test)]
++pub(super) fn rows_of(s: &State, page: &str) -> Vec<Item> {
++    tabs(s).into_iter().filter(|tab| tab.name == page).flat_map(|tab| tab.sections).flat_map(|section| section.items).collect()
++}
++
+ /// A row's name as the list shows it (for the search).
+ fn label_of(s: &State, item: Item) -> String {
+     match item {
+@@ -1542,6 +1548,9 @@ fn waiting(s: &State, i: usize) -> Option<&'static str> {
+         let shown = super::extra::STARTS[triggers].values.get(super::extra::shown(s, triggers))?.0;
+         return (shown == "0").then_some("look.start.ds_speed_limiter.needs_triggers");
+     }
++    if key == "console_preset" {
++        return preset_note(super::menu::series_s(s), super::extra::current(s, i));
++    }
+     if super::base::ready::start(key) {
+         return None;
+     }
+@@ -1583,6 +1592,25 @@ fn another_shape_is_offered_where_the_start_makes_one() {
+     assert_eq!(shape_note(Some((3840, 1600)), false, 2), None, "a shape kept from before can be put back");
+ }
+ 
++#[test]
++fn the_games_settings_for_a_larger_console_wait_for_that_console() {
++    assert_eq!(preset_note(false, 0), None);
++    assert!(preset_note(true, 0).is_some_and(|why| why.contains("Series X")));
++    assert_eq!(preset_note(true, 1), None, "one kept from before can be put back");
++}
++
++#[test]
++fn the_games_settings_are_below_the_console_in_the_menu() {
++    let rows = LAYOUT.iter().find(|(tab, _)| *tab == "look.tab.picture").unwrap().1.iter().flat_map(|(_, rows)| rows.iter()).copied().collect::<Vec<_>>();
++    let console = rows.iter().position(|r| *r == "*console").unwrap();
++    assert_eq!(rows[console + 1], "+console_preset");
++}
++
++/// The note of the row for the game's own settings where it does nothing: they are for the larger console (`crate::engine::console_preset`).
++fn preset_note(small: bool, at: usize) -> Option<&'static str> {
++    (at == 0 && small).then_some("Works with the Series X settings only (Console).")
++}
++
+ /// Darner's Tools rows by their `LAYOUT` keys.
+ fn tools_item(key: &str) -> Option<Item> {
+     Some(match key {
+diff --git a/native/crates/suspect-pc/src/panels/f1/tests.rs b/native/crates/suspect-pc/src/panels/f1/tests.rs
+index 45a2bf163548231caa411d0da4b85f3c893f566f..9fef8226c6f37ec96212100279762d2a5d2ed2cf 100644
+--- a/native/crates/suspect-pc/src/panels/f1/tests.rs
++++ b/native/crates/suspect-pc/src/panels/f1/tests.rs
+@@ -724,6 +724,15 @@ fn the_menu_opens_changes_what_it_shows_and_closes() {
+     for (page, row, why) in look::dim_rows(state().as_ref().unwrap()) {
+         println!("dim: {page} / {row}: {why}");
+     }
++    // The game's own settings for a larger console: right below the console, for whoever has not asked for the expert view too, and kept for the next start.
++    let preset = extra::start("console_preset").unwrap();
++    let picture = look::rows_of(state().as_ref().unwrap(), "look.tab.picture");
++    let below = picture.iter().skip_while(|item| **item != look::Item::Console).nth(1);
++    assert!(below == Some(&look::Item::Start(preset)), "the row is not there");
++    for (at, kept) in [(1, Some("ps5-pro")), (0, None)] {
++        extra::set(state().as_mut().unwrap(), preset, at);
++        assert_eq!(menu_value(&file, "console_preset").as_deref(), kept);
++    }
+     // The words for a changed view: there by themselves, gone at once and at the next start if the player wants none, and there again.
+     let words = || [true, false].map(crate::settings::words_for_the_view);
+     let notice = extra::start("view_notice").unwrap();
+diff --git a/native/crates/suspect-pc/src/settings/mod.rs b/native/crates/suspect-pc/src/settings/mod.rs
+index 8187d8be6fbcc5c99909c1a962fde06964f30daf..05fbe0fc1559236f495e36cc8ac3bd04b910f357 100644
+--- a/native/crates/suspect-pc/src/settings/mod.rs
++++ b/native/crates/suspect-pc/src/settings/mod.rs
+@@ -325,12 +325,18 @@ fn loss(path: &Path) -> PathBuf {
+     path.with_file_name("lost-with.txt")
+ }
+ 
++/// What is kept of `rows`: each option, and what it is to be set to where `lower` says that neither "off" nor its default would do.
++fn lost_with(rows: &[&str], lower: impl Fn(&str) -> Option<&'static str>) -> String {
++    let one = |key: &str| lower(key).map_or_else(|| key.to_owned(), |to| format!("{key}={to}"));
++    rows.iter().map(|row| row.split_whitespace().map(one).collect::<Vec<_>>().join(" ")).collect::<Vec<_>>().join("\n")
++}
++
+ /// The card's device is gone, and an option that is on or raised may be why: the next start turns it off, or has it at its default where it has no
+ /// "off". Each of `rows` names some that go together, and only those of the first row with one that is on or raised count. (The program ends now.)
+ pub(crate) fn off_after_loss(rows: &[&str]) {
+     // (Whoever has the settings now may never give them back.)
+     let Some(path) = STATE.try_lock().ok().and_then(|s| s.as_ref().map(|s| loss(&s.path))) else { return };
+-    match std::fs::write(&path, rows.join("\n")) {
++    match std::fs::write(&path, lost_with(rows, engine::console_preset::after_loss)) {
+         Ok(()) => tracing::warn!("settings: the card was lost at something that only {} can bring: the next start is without what is on or raised of it", rows.join(", or ")),
+         Err(e) => tracing::warn!("settings: the card was lost at something that only {} can bring, which the next start does not know: {e}", rows.join(", or ")),
+     }
+@@ -392,15 +398,29 @@ fn without_what_lost_the_card(path: &Path, opts: &mut [Opt]) -> Option<(Vec<&'st
+     if let Err(e) = std::fs::remove_file(loss(path)) {
+         tracing::warn!("settings: {} stays: {e}", loss(path).display());
+     }
+-    let raised = |o: &Opt, row: &str| row.split_whitespace().any(|key| key == o.def.key) && o.value() != Some(0.0) && o.value().is_some();
++    // Whether the row names the option, and the choice it says for it ([`lost_with`]).
++    let named = |o: &Opt, row: &str| {
++        let to = row.split_whitespace().map(|one| one.split_once('=').unwrap_or((one, ""))).find(|(key, _)| *key == o.def.key)?.1;
++        Some(choice(o.def, to).flatten())
++    };
++    // (One with a choice of its own is raised at its default too: the game's settings have it there.)
++    let raised = |o: &Opt, row: &str| match named(o, row) {
++        Some(Some(lower)) => o.value() != Some(o.def.choices[lower].value),
++        Some(None) => o.value() != Some(0.0) && o.value().is_some(),
++        None => false,
++    };
+     let row = rows.lines().find(|row| opts.iter().any(|o| raised(o, row)))?;
+     let (mut keys, mut said) = (Vec::new(), Vec::new());
+     for o in opts.iter_mut().filter(|o| raised(o, row)) {
+-        let off = choice(o.def, "off");
+-        o.pick = off.flatten();
+-        let (to, what) = match off {
+-            Some(_) => ("off", format!("{} is off: the graphics card stopped with it on in the last run. You can turn it on again here.", o.def.label)),
+-            None => {
++        let (lower, off) = (named(o, row).flatten(), choice(o.def, "off"));
++        o.pick = lower.or(off.flatten());
++        let (to, what) = match (lower, off) {
++            (Some(lower), _) => {
++                let to = o.def.choices[lower].text;
++                (to, format!("{} is at {to}: the graphics card stopped with it raised in the last run. You can raise it again here.", o.def.label))
++            }
++            (None, Some(_)) => ("off", format!("{} is off: the graphics card stopped with it on in the last run. You can turn it on again here.", o.def.label)),
++            (None, None) => {
+                 ("default", format!("{} is back at its default: the graphics card stopped with it raised in the last run. You can raise it again here.", o.def.label))
+             }
+         };
+@@ -1806,6 +1826,47 @@ mod tests {
+         std::fs::remove_dir_all(&at).unwrap();
+     }
+ 
++    #[test]
++    fn what_the_games_own_settings_raised_is_set_lower_after_a_loss_and_nothing_else() {
++        let at = std::env::temp_dir().join(format!("hustler-lost-preset-{}", std::process::id()));
++        std::fs::create_dir_all(&at).unwrap();
++        let path = at.join("settings.ini");
++        let rays = ["rt_directional_shadows", "rt_local_shadows"];
++        let lower = |key: &str| rays.contains(&key).then_some("low");
++        let rows = ["rt_local_shadows rt_directional_shadows", "shadow_soft_shadows shadow_alpha_tinted_shadows"];
++        let start = |file: &str| {
++            std::fs::write(&path, file).unwrap();
++            std::fs::write(loss(&path), lost_with(&rows, lower)).unwrap();
++            let mut opts = options(&path, &file::File::parse(file));
++            let off = without_what_lost_the_card(&path, &mut opts);
++            assert!(!loss(&path).exists());
++            let off = off.map(|(mut keys, said)| {
++                keys.sort();
++                (keys, said)
++            });
++            (off, rays.map(|key| opts.iter().find(|o| o.def.key == key).unwrap().value()), std::fs::read_to_string(&path).unwrap())
++        };
++        // Neither at its default, where the game's settings raise it, nor raised by the player does either stay as it was.
++        for file in ["vignette = on\n", "vignette = on\n[untested]\nrt_local_shadows = high\n", "vignette = on\n[untested]\nrt_directional_shadows = ultra\n"] {
++            let (off, values, text) = start(file);
++            assert!(off.is_some_and(|(keys, said)| keys == rays && said.matches("is at low").count() == 2), "{file}");
++            assert_eq!(values, [Some(0.0); 2], "{file}");
++            assert!(rays.iter().all(|key| text.contains(&format!("{key} = low"))) && text.contains("vignette = on"), "{text}");
++        }
++        // One that is there already stays and is not spoken of.
++        let (off, values, _) = start("[untested]\nrt_local_shadows = low\n");
++        assert!(off.is_some_and(|(keys, said)| keys == ["rt_directional_shadows"] && said.matches("is at low").count() == 1));
++        assert_eq!(values, [Some(0.0); 2]);
++        // Where both are, something else was it: the row behind, as without the game's settings, or nothing.
++        let (off, _, text) = start("[untested]\nrt_local_shadows = low\nrt_directional_shadows = low\nshadow_soft_shadows = high\n");
++        assert!(off.is_some_and(|(keys, said)| keys == ["shadow_soft_shadows"] && said.contains("back at its default")), "{text}");
++        assert!(text.contains("shadow_soft_shadows = default"), "{text}");
++        assert_eq!(start("[untested]\nrt_local_shadows = low\nrt_directional_shadows = low\n").0, None);
++        // Without the game's settings the report has the options' names alone, as before.
++        assert_eq!(lost_with(&rows, |_| None), rows.join("\n"));
++        std::fs::remove_dir_all(&at).unwrap();
++    }
++
+     #[test]
+     fn a_menu_has_only_what_does_something() {
+         let hidden: Vec<_> = SETTINGS.iter().filter(|d| idle(d)).map(|d| d.key).collect();
+diff --git a/native/docs/F1_MENU.md b/native/docs/F1_MENU.md
+index 7468535ca0c06aa6ad2466dbe5707e7fa6a8be71..a2eaae3766934060fc5be884d68740a51a2dd63a 100644
+--- a/native/docs/F1_MENU.md
++++ b/native/docs/F1_MENU.md
+@@ -39,6 +39,7 @@ The rows players change most (each is in its own tab too), then the pinned rows
+ | --- | --- | --- |
+ | Resolution | `resolution` | works |
+ | Console | `console` | works, from the next start (`SUSPECT_NATIVE_CONSOLE`; `suspect-native.exe run … --console` goes before it). With no choice made a card of 8 GB or less is a Series S, any other a Series X |
++| Game's graphics settings | menu `console_preset` | works, from the next start (`engine/console_preset.rs`): the console's, or the game's own set for a PS5 Pro. Only with the Series X as Console. An option the player has set goes before it |
+ | Aspect ratio | menu `aspect_ratio` | works, from the next start: 2304x1440, 3440x1440, 5120x1440, 2160x1440 or 1920x1440 in place of 2560x1440 (`engine/shapes.rs`) |
+ | Ultrawide compatibility | menu `ultrawide` | works, from the next start (`engine/budget.rs`, `engine/wide_interface.rs`): the interface's picture is as wide as the output. "Auto" is for outputs more than 1 % wider or narrower than 16:9 (21:9, 16:10, 4:3): their interface has their shape; "Enabled" is for any wider one too |
+ | Ultrawide UI scale | menu `ultrawide_scale` | works, from the next start: the height of that picture, 2160 at 100 %. There only while the interface is that wide; HUD placement and HUD scale are not there then |
+diff --git a/native/docs/PC_SYSTEM.md b/native/docs/PC_SYSTEM.md
+index ab6ebe4c4c35b8f42a5568cf26bbd1cc01b95898..da6ea5ed4d44be23f9e823ee705dee8ff73d806f 100644
+--- a/native/docs/PC_SYSTEM.md
++++ b/native/docs/PC_SYSTEM.md
+@@ -117,6 +117,7 @@ instruction each that reads a number of ours. It has not been measured in the ga
+ | `corner_room` | with ray tracing's structures at Low, cars and people dropped out of reflections and traced shadows in a full street: what moves has Medium's room there (`SUSPECT_NATIVE_RT_ROOM=0`: the engine's own) |
+ | `first_person`, `view_angle`, `crowds`, `effects` | what the player's settings ask for |
+ | `weather`, `rain` | only when asked for |
++| `console_preset` | the game's own graphics settings for a PS5 Pro in place of the Series X's: the key of another set in the game's `presets.zmt` (only with `SUSPECT_NATIVE_CONSOLE_PRESET=ps5-pro` or the menu's row, and only as a Series X) |
+ | the guards from Suspect Classic: | `SUSPECT_NATIVE_GAME_GUARDS=0` leaves out all from `event_pool` to `addon_records` |
+ | `event_pool` | many jobs at once empty the pools of 40 events and 16 locks, which ends the game: a take waits instead |
+ | `vehicle_lod_distances` | after a long pause a vehicle's list of positions outgrew the array it is copied into: the latest 34 that differ stay |
