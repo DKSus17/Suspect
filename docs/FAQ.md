@@ -10,7 +10,7 @@ Suspect 3.0.0 has two engines, Suspect Native and Suspect Classic. Where an answ
 
 | | |
 | --- | --- |
-| **Install and update** | [Which engine should I choose?](#which-engine-should-i-choose)<br>[Which engine am I running?](#which-engine-am-i-running)<br>[How do I upgrade?](#how-do-i-upgrade)<br>[Does the launcher update itself?](#does-the-launcher-update-itself)<br>[Will I lose my saves when I upgrade?](#will-i-lose-my-saves-when-i-upgrade)<br>[Can I bring my settings from another launcher?](#can-i-bring-my-settings-from-another-launcher)<br>[Can I start from Steam or the desktop?](#can-i-start-from-steam-or-the-desktop)<br>[How do I change the language?](#how-do-i-change-the-language)<br>[Can I play on Linux?](#can-i-play-on-linux)<br>[How do I update the Linux launcher from 1.1.0?](#how-do-i-update-the-linux-launcher-from-110) |
+| **Install and update** | [Which engine should I choose?](#which-engine-should-i-choose)<br>[Which engine am I running?](#which-engine-am-i-running)<br>[How do I upgrade?](#how-do-i-upgrade)<br>[Does the launcher update itself?](#does-the-launcher-update-itself)<br>[Will I lose my saves when I upgrade?](#will-i-lose-my-saves-when-i-upgrade)<br>[Can I bring my settings from another launcher?](#can-i-bring-my-settings-from-another-launcher)<br>[Can I start from Steam or the desktop?](#can-i-start-from-steam-or-the-desktop)<br>[How do I change the language?](#how-do-i-change-the-language)<br>[Can I play on Linux?](#can-i-play-on-linux)<br>[How do I update the Linux launcher from 1.1.0?](#how-do-i-update-the-linux-launcher-from-110)<br>[Can I play with other people?](#can-i-play-with-other-people) |
 | **Mods** | [How do I install a mod?](#how-do-i-install-a-mod)<br>[Do I have to move my mods after an update?](#do-i-have-to-move-my-mods-after-an-update)<br>[Where is the Insert menu from 2.x?](#where-is-the-insert-menu-from-2x) |
 | **Shaders** | [Why is the first launch taking so long?](#why-is-the-first-launch-taking-so-long)<br>[Why is the game preparing shaders again?](#why-is-the-game-preparing-shaders-again)<br>[Why do I see a missing shader-replace folder or an unknown prepare command?](#why-do-i-see-a-missing-shader-replace-folder-or-an-unknown-prepare-command) |
 | **Troubleshooting** | [Missing add-ons after a save transfer](#why-are-add-ons-missing-after-i-copy-a-save)<br>[Missing rain audio](#what-can-i-try-if-rain-is-silent)<br>[Antivirus warning about suspect-native](#my-antivirus-warns-about-suspect-native-is-it-a-virus)<br>[Distorted picture in DLSS Balanced](#what-if-only-dlss-balanced-distorts-the-picture) |
@@ -91,6 +91,10 @@ Only experimentally, with the Linux launcher. Releases are tested on Windows onl
 Pull the repository and run the [install script](../launcher/linux/install.sh) again, then restart the launcher. **Settings → About** shows its version. Then choose **Versions → Download engine** and check which engine is marked **In use**.
 
 Keep your Proton prefix and your saved games: both launchers use the same folder. The 2.x engine keeps its settings in a file of its own, so set them once with **F10**. The engines you already have stay installed and you can go back to one with **Use**.
+
+### Can I play with other people?
+
+Through [AmericasM](https://americasm.tech), a separate multiplayer program that you install yourself. On Windows, **Tools → Servers** lists its public servers. **Join** opens AmericasM, which starts the game with its own settings: Suspect's engines and options are not used there. The launcher does not download AmericasM. It asks `americasm.tech` for the list only when you open that page or press **Check again**, and sends nothing about you or your PC beyond what any web request carries.
 
 ## Mods
 

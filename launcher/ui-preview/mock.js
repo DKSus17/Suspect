@@ -333,6 +333,14 @@
       card: { name: 'NVIDIA GeForce RTX 3070', integrated: false, total_mb: 8192, used_mb: none ? null : enough ? 640 : 1910, shared_total_mb: 8155, shared_mb: none ? null : 174, by_program: !none && !q.has('igpu') } };
   };
   answers.boost_free = () => ({ what: 'done', short: [], closed: ['Navegador'], left: [{ name: 'Chat de voz', why: 'asks' }], ram_mb: 2011, commit_mb: 2300, vram_mb: 598, took_ms: 1240 });
+  // ?servers=missing|none|offline|answer: the servers of AmericasM (made up) without that program, none, or no list and why.
+  const serverId = (n) => `cta:${n.toString(16).padStart(32, '0')}`;
+  answers.servers_list = () => {
+    const how = q.get('servers');
+    if (how === 'offline' || how === 'answer') return { servers: null, error: how, installed: true };
+    const some = [['Example Roleplay | Serious RP, voice and text', 'Jobs, vehicles, money and voice chat. A made-up server to fill the page.', ['rp', 'roleplay', 'english'], 41, 128], ['Freeroam \u00c9xample', '', ['freeroam', 'cross-play'], 32, 32], ['<b>Drift</b> & Race', 'Night races.', ['race'], 3, 64, true], ['Quiet Coast', '', [], 0, 64]];
+    return { servers: how === 'none' ? [] : some.map(([name, about, tags, players, places, whitelist = false], i) => ({ id: serverId(i + 1), name, about, tags, players, places, whitelist })), error: '', installed: how !== 'missing' };
+  };
   // What the window asked for, for the test of its pages.
   window.PREVIEW_CALLS = [];
   window.__TAURI__ = {
