@@ -68,7 +68,7 @@ const importLeft = (left) => left.length > 0 && h('details', null, h('summary', 
 /** The keys that change, each action by its name. */
 function importKeys(keys) {
   const word = (w) => (w === '' ? say('v_default') : w.toLowerCase() === 'none' ? say('opt_no_key') : w);
-  const name = (d) => { const action = d.key.split('.').pop(); return KEY_TEXT[action.toLowerCase()]?.[spanish() ? 1 : 0] || action; };
+  const name = (d) => { const action = d.key.split('.').pop(); return keyText(action.toLowerCase()) || action; };
   return h('details', null, h('summary', null, say('import_keys', keys.length)), h('ul', { class: 'o-diff' }, keys.map((d) => h('li', null, `${name(d)}: ${word(d.now)} → ${word(d.then)}`))));
 }
 

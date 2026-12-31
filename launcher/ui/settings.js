@@ -99,9 +99,13 @@ function sectionsOf(page, rows = S.view.rows) {
 
 const spanish = () => lang === 'es';
 const optionById = (id) => S.view?.rows.find((r) => r.id === id);
+/** A text of options.js in a language that has a file of its own (options-tr.js), or undefined. */
+const theirs = (list, key) => window.OPTION_WORDS?.[lang]?.[list][key];
+const wordText = (word) => theirs('words', word) || WORD_TEXT[word]?.[spanish() ? 1 : 0];
+const keyText = (action) => theirs('keys', action) || KEY_TEXT[action]?.[spanish() ? 1 : 0];
 // The engine's own names say "(Experimental)" where the page has a mark for it.
-const optionName = (row) => knownName(row.id) || OPTION_TEXT[row.id]?.[spanish() ? 0 : 3] || row.label.replace(/ \(Experimental\)$/, '');
-// The names here are in English and Spanish. The other languages have those that the earlier engines' options share
+const optionName = (row) => knownName(row.id) || theirs('options', row.id)?.[0] || OPTION_TEXT[row.id]?.[spanish() ? 0 : 3] || row.label.replace(/ \(Experimental\)$/, '');
+// The names here are in English and Spanish, and in Turkish in options-tr.js. The other languages have those that the earlier engines' options share
 // with these (`o_`, `v_` of locales.js): the same option or word, never a near one.
 const KNOWN_NAMES = { 'display.resolution': 'resolution', 'display.window_mode': 'display_mode', 'display.vsync': 'vsync', 'display.frame_rate': 'frame_rate', 'display.gamma': 'gamma', 'display.hdr': 'hdr',
   'graphics.texture_detail': 'texture_detail', 'graphics.motion_blur': 'motion_blur', 'graphics.depth_of_field': 'depth_of_field', 'graphics.vignette': 'vignette', 'graphics.heatwave': 'heat_haze',
@@ -114,20 +118,21 @@ const KNOWN_TEXTS = { 'The game’s own': 'opt_games', 'No limit': 'v_unlimited'
 const otherLanguage = () => lang !== 'en' && !spanish();
 const knownName = (id) => otherLanguage() && KNOWN_NAMES[id] && say(`o_${KNOWN_NAMES[id]}`);
 const knownWord = (word) => otherLanguage() && KNOWN_WORDS.includes(word) && say(`v_${word.replace('-', ' ')}`);
-const optionAbout = (row) => (spanish() ? OPTION_TEXT[row.id]?.[2] : OPTION_TEXT[row.id]?.[1]) || (row.about || '').replace(' (vanilla)', '').replaceAll("'", '’');
+const optionAbout = (row) => theirs('options', row.id)?.[1] || (spanish() ? OPTION_TEXT[row.id]?.[2] : OPTION_TEXT[row.id]?.[1]) || (row.about || '').replace(' (vanilla)', '').replaceAll("'", '’');
 /** The name of an option by its id; the id itself when there is none. */
 function nameOf(id) {
   const row = optionById(id);
-  return row ? optionName(row) : knownName(id) || (OPTION_TEXT[id] ? OPTION_TEXT[id][spanish() ? 0 : 3] : GAME_TEXT[id]?.[spanish() ? 1 : 0]) || (has(`n_${id}`) ? say(`n_${id}`) : id);
+  return row ? optionName(row) : knownName(id) || theirs('options', id)?.[0] || theirs('game', id) || (OPTION_TEXT[id] ? OPTION_TEXT[id][spanish() ? 0 : 3] : GAME_TEXT[id]?.[spanish() ? 1 : 0]) || (has(`n_${id}`) ? say(`n_${id}`) : id);
 }
 /** The unit as it is written beside a number. */
 const unitOf = (row) => ({ fps: 'FPS', refreshes: '' }[row.unit] ?? row.unit);
 function wordOf(row, word) {
   if (word === '') return say('opt_games');
   const own = WORD_TEXT[`${row.id}=${word}`], text = own || WORD_TEXT[word];
+  if (own && theirs('words', `${row.id}=${word}`)) return theirs('words', `${row.id}=${word}`);
   if (!own && knownWord(word)) return knownWord(word);
   if (otherLanguage() && KNOWN_TEXTS[text?.[0]]) return say(KNOWN_TEXTS[text[0]]);
-  if (text) return text[spanish() ? 1 : 0];
+  if (text) return (!own && theirs('words', word)) || text[spanish() ? 1 : 0];
   if (row.id === 'display.resolution') return word.replace('x', ' × ');
   if (row.id === 'graphics.view_distance') return percent(100 * word);
   if (row.unit === '%' || (row.id === 'graphics.vram_limit' && /^\d+$/.test(word))) return percent(word);
@@ -137,7 +142,7 @@ function wordOf(row, word) {
   const unit = row.kind === 'number' ? unitOf(row) : '';
   return unit ? `${figure}${unit === '°' ? '' : ' '}${unit}` : figure;
 }
-const reasonOf = (why) => REASON_TEXT[why]?.[spanish() ? 1 : 0] || why;
+const reasonOf = (why) => theirs('reasons', why) || REASON_TEXT[why]?.[spanish() ? 1 : 0] || why;
 
 // ---- the file ----
 
@@ -281,8 +286,8 @@ function optionNews(said) {
     const row = optionById(o.id);
     const keys = o.id.startsWith('controls.bindings');
     // A key that the file does not name is the one the action had from the start.
-    const word = (w) => (row ? wordOf(row, w) : keys && w.toLowerCase() === 'none' ? say('opt_no_key') : WORD_TEXT[w.toLowerCase()]?.[spanish() ? 1 : 0] || w || say(keys ? 'v_default' : 'opt_games'));
-    return h('li', { class: 'info-c' }, icon('info'), h('span', null, `${row ? optionName(row) : keys ? say('opt_key_of', KEY_TEXT[o.label.toLowerCase()]?.[spanish() ? 1 : 0] || o.label) : o.label}: ${word(o.before)} → ${word(o.after)}`));
+    const word = (w) => (row ? wordOf(row, w) : keys && w.toLowerCase() === 'none' ? say('opt_no_key') : wordText(w.toLowerCase()) || w || say(keys ? 'v_default' : 'opt_games'));
+    return h('li', { class: 'info-c' }, icon('info'), h('span', null, `${row ? optionName(row) : keys ? say('opt_key_of', keyText(o.label.toLowerCase()) || o.label) : o.label}: ${word(o.before)} → ${word(o.after)}`));
   };
   return [v.running && !said && h('div', { class: 'callout', role: 'status' }, say('opt_running')),
     v.outside.length > 0 && h('section', { class: 'panel o-news' }, h('h2', null, say('opt_outside')), h('ul', { class: 'checks' }, v.outside.slice(0, 12).map(line)),
@@ -359,7 +364,7 @@ const optionPage = (page, more = () => ({})) => async () => {
 function givesPanel() {
   const cls = { on: 'on', off: '', adjusted: 'warn', blocked: 'bad', override: 'warn' };
   // "fsr 2x": the generator and how many times.
-  const word = (text) => text.split(' ').map((w) => WORD_TEXT[w]?.[spanish() ? 1 : 0] || w).join(' ');
+  const word = (text) => text.split(' ').map((w) => wordText(w) || w).join(' ');
   return panel(say('gives'), say('gives_sub'), h('div', { class: 'tw' }, h('table', null, S.view.pipeline.map((f) => h('tr', null, h('td', null, say(`gives_${f.key}`)),
     h('td', null, h('span', { class: `tag ${cls[f.state]}` }, say(`gives_is_${f.state}`)), !['off', 'blocked'].includes(f.state) && !['on', 'off'].includes(f.gives) && ` ${word(f.gives)}`,
       f.why && h('div', { class: 'note' }, f.state === 'override' ? say('opt_overridden', f.why) : reasonOf(f.why))))))));
@@ -501,7 +506,7 @@ function differences(all, whole) {
 
 /** What a preset is, and what of it this card's memory may leave off. */
 const presetAbout = (p, about) => (p.short_of_memory ? [about, h('div', { class: 'hint o-note warn-t' }, say('opt_memory'))] : about);
-const presetName = (name) => (has(`prn_${name}`) ? say(`prn_${name}`) : WORD_TEXT[name] ? WORD_TEXT[name][spanish() ? 1 : 0] : name);
+const presetName = (name) => (has(`prn_${name}`) ? say(`prn_${name}`) : wordText(name) || name);
 
 PAGES_TOML.presets = async () => {
   if (!(await loadView())) return noOptions('presets');

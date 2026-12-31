@@ -2392,7 +2392,7 @@ function addonsPanel() {
   // SUSPECT NATIVE's have a switch here, kept apart from Classic's file: that engine may not be on this PC.
   const native = nativeOn();
   const on = (a) => b.native_addons.includes(a.key);
-  const owned = OPTION_TEXT['addons.ultimate_edition'][spanish() ? 2 : 1];
+  const owned = theirs('options', 'addons.ultimate_edition')?.[1] || OPTION_TEXT['addons.ultimate_edition'][spanish() ? 2 : 1];
   const note = (a) => (!native ? why(a) : a.state !== 'installed' ? `${why(a)} ${owned}` : on(a) ? why(a) : owned);
   const pick = (a) => h('input', { type: 'checkbox', class: 'switch', checked: on(a), disabled: gameBusy(), 'data-focus': `dlc-${a.key}`, onchange: (e) => {
     const now = e.target.checked;

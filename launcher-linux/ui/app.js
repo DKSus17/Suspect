@@ -36,10 +36,17 @@ const when = (s) => (s ? new Date(s * 1000).toLocaleString(lang === 'en' ? 'en-G
 const words = (o) => (o && (o[lang] || o.en)) || '';
 const value = (v) => (has(`v_${v}`) ? say(`v_${v}`) : v);
 
+// The few messages the backend writes out in full, in Turkish.
+const TR_ERRORS = [
+  [/^the new launcher (\S+) did not start \(([\s\S]*)\); the previous one was put back$/, 'Yeni başlatıcı ($1) açılmadı ($2). Önceki sürüm geri yüklendi.'],
+  [/^the new launcher (\S+) did not start \(([\s\S]*)\) and the previous one could not be put back: ([\s\S]*)$/, 'Yeni başlatıcı ($1) açılmadı ($2). Önceki sürüm geri yüklenemedi: $3'],
+];
 /** Why something could not be done, as the program tells it: one of its codes, or the system's own words, which stay as they are. */
 const whyFailed = (why) => (why && has(`e_${why.split(':')[0]}`) ? errorText(why) : why);
 function errorText(e) {
   const text = String(e?.message ?? e);
+  const full = lang === 'tr' && TR_ERRORS.find(([pattern]) => pattern.test(text));
+  if (full) return text.replace(...full);
   const at = text.indexOf(':');
   const code = at > 0 ? text.slice(0, at) : text;
   const key = S.boot?.os === 'linux' && has(`e_${code}_linux`) ? `e_${code}_linux` : `e_${code}`;

@@ -275734,3 +275734,1302 @@ index ccc17e3dc7b7fecbb760fca8c1c46c26900e98cf..7f8e804aefd9edecb7d97d2534039236
          "no (off)"
      } else if one_view() {
          "no; the pack's programs open their views once"
+From 6dea147091dce08c71a6e120f47ab72e042db0d6 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 1 Jan 2027 01:35:30 +0300
+Subject: [PATCH] l10n: Turkish for the Suspect Native menu: one form of
+ address, the rest of the texts
+
+locales/tr.json: 177 texts. The informal address that stood beside the formal
+one is now formal throughout (most as in Darner's Turkish catalogue), one
+untranslated description and a few wrong ones are corrected, numbers are
+written the Turkish way.
+
+panels/words/turkish.rs: Turkish for the texts that still have no row in
+panels/words.rs or no key (reasons of dim rows, controller button names,
+the F9 figures panel, what DLSS 5 says when it cannot start). Other
+languages are unchanged.
+
+Prepared with AI assistance.
+---
+ locales/tr.json                               | 354 +++++++++---------
+ .../suspect-pc/src/panels/f1/base/ready.rs    |   5 +
+ .../crates/suspect-pc/src/panels/f1/look.rs   |   8 +-
+ .../crates/suspect-pc/src/panels/f1/neural.rs |   4 +-
+ .../crates/suspect-pc/src/panels/figures.rs   |  11 +-
+ native/crates/suspect-pc/src/panels/words.rs  |  31 +-
+ .../suspect-pc/src/panels/words/turkish.rs    |  52 +++
+ 7 files changed, 276 insertions(+), 189 deletions(-)
+ create mode 100644 native/crates/suspect-pc/src/panels/words/turkish.rs
+
+diff --git a/locales/tr.json b/locales/tr.json
+index 1f086668d59e60ea137d4fe31952dee83c427ca7..e73dc54d961fc0f4b0c354b24c9ae8f5e7be0905 100644
+--- a/locales/tr.json
++++ b/locales/tr.json
+@@ -13,9 +13,9 @@
+         "start.cannot": "Oyun başlatılamadı: {0}",
+         "start.cannot_log": "Ayrıntılar günlükte: {0}",
+         "advisor.help.adjust_vram_limit": "F1'de video belleği sınırını ayarla veya doku kalitesini düşür",
+-        "advisor.help.close_background_apps_if_cpu_bound": "Arka plan uygulamalarını kapat. Grafikleri düşürmek işe yaramaz",
++        "advisor.help.close_background_apps_if_cpu_bound": "Arka plan uygulamalarını kapatın. Grafikleri düşürmek işe yaramaz",
+         "advisor.help.enable_frame_generation": "F1'de kare oluşturmayı aç",
+-        "advisor.help.enable_frame_generation_if_cpu_bound": "F1'de kare oluşturmayı aç. Grafikleri düşürmek işe yaramaz",
++        "advisor.help.enable_frame_generation_if_cpu_bound": "F1'de kare oluşturmayı açın. Grafikleri düşürmek işe yaramaz",
+         "advisor.help.enable_xmp": "Anakartta varsa, PC'nin BIOS'unda XMP veya EXPO'yu aç",
+         "advisor.help.free_page_file_space": "Sayfa dosyası için ~30 GB disk boşalt veya diğer uygulamaları kapat",
+         "advisor.help.precompile_shaders": "Bekle, kendiliğinden geçer. Oynamadan önce ön yüklemeyi çalıştır",
+@@ -25,7 +25,7 @@
+         "advisor.help.reduce_resolution_or_dlss": "Daha düşük bir DLSS modu veya daha küçük bir çözünürlük seç",
+         "advisor.help.reduce_texture_quality_or_frame_generation": "F1'de doku kalitesini düşür veya kare oluşturmayı kapat",
+         "advisor.help.reduce_textures_or_close_gpu_apps": "Doku kalitesini düşür veya GPU kullanan uygulamaları kapat",
+-        "advisor.help.wait_for_shader_support": "Senin yapacağın bir şey yok. Sonraki bir sürüm bunları düzeltir",
++        "advisor.help.wait_for_shader_support": "Sizin yapacağınız bir şey yok. Sonraki bir sürüm bunları düzeltir",
+         "advisor.label.also": "Ayrıca:",
+         "advisor.label.limit": "Sınır:",
+         "advisor.label.note": "NOT:",
+@@ -42,7 +42,7 @@
+         "advisor.status.first_start_duration": "Yeni bir sürümün ilk açılışında 1 dakika gösterilir; oyunun ne",
+         "advisor.status.frame_time": "{0} FPS  (kare başına {1} ms)",
+         "advisor.status.gpu_busy": "{0} GPU tamamen meşgul (her {2} ms'de {1} ms)",
+-        "advisor.status.keep_open": "yaptığını söyler. Açık tut: F2 veya F1 > FPS'yi ne sınırlıyor (F2)",
++        "advisor.status.keep_open": "yaptığını söyler. Açık tutun: F2 veya F1 > FPS'yi ne sınırlıyor (F2)",
+         "advisor.status.windows_vram_budget": "Ayrıca: Windows VRAM bütçesi neredeyse dolu ({0} / {1} GB)",
+         "advisor.warning.gpu_shared_memory": "Uyarı: GPU paylaşılan belleği neredeyse dolu ({0} / {1} GB)",
+         "advisor.warning.windows_commit": "Uyarı: Windows'un verecek belleği yok ({0} GB RAM + sayfa dosyası)",
+@@ -68,7 +68,7 @@
+         "look.bar.import_save_hint": "Saves'ten seç",
+         "look.bar.export_save": "Kaydı dışa aktar",
+         "look.bar.export_save_hint": "Oyun klasörüne",
+-        "look.auto.list_about": "(senin): kendi değerin değiştirildi. (oto): eski değeri otomatik algılama koymuştu. Geri alma, bu listeden çıkana veya F1'i kapatana kadar çalışır.",
++        "look.auto.list_about": "(sizin): kendi değeriniz değiştirildi. (oto): eski değeri otomatik algılama koymuştu. Geri alma, bu listeden çıkana veya F1'i kapatana kadar çalışır.",
+         "look.auto.same": "Hiçbir ayar değişmedi",
+         "look.auto.saved_now": "Kaydedildi. Şimdi açık.",
+         "look.auto.saved_restart": "Kaydedildi. Bazıları kaydet ve yeniden başlattan sonra geçerli.",
+@@ -76,7 +76,7 @@
+         "look.auto.undo": "Geri al: eski ayarlarımı geri getir",
+         "look.auto.undone": "Geri alındı: eski ayarların geri geldi.",
+         "look.auto.value": "Çalıştır",
+-        "look.auto.yours": "senin",
++        "look.auto.yours": "sizin",
+         "look.bind.about": "Enter'dan sonra bir tuşa veya fare düğmesine basın. Fare tekerleğini de çevirebilirsiniz. Sağ, mevcut tuşları koruyarak bir tuş daha ekler. Esc iptal eder, Delete atamayı siler. Fare ve klavye açık olmalıdır.",
+         "look.bind.aim_key": "Nişan, yedek (LT)",
+         "look.bind.cover": "Siper / Sonraki envanter (RB)",
+@@ -163,7 +163,7 @@
+         "look.keybinds.auto_name": "Tuşlarım {0}",
+         "look.keybinds.broken": "Bu ön ayar yüklenemiyor, hiçbir şey değişmedi: {0}",
+         "look.keybinds.delete": "Sil",
+-        "look.keybinds.delete_again": "Bu ön ayarı deleted klasörüne taşımak için tekrar bas.",
++        "look.keybinds.delete_again": "Bu ön ayarı deleted klasörüne taşımak için tekrar basın.",
+         "look.keybinds.deleted": "“{0}” şuraya taşındı: {1}",
+         "look.keybinds.err.layout": "“{0}” bir tuş düzeni değil",
+         "look.keybinds.err.long_line": "bir satır {0} karakterden uzun",
+@@ -176,10 +176,10 @@
+         "look.keybinds.label": "Tuş ön ayarları",
+         "look.keybinds.list_about": "Yukarı ve aşağı seçer. “Mevcut tuşları kaydet” üzerinde Enter yeni bir ön ayar oluşturur; bir ön ayarda Enter onu açar. Geri listeden çıkar.",
+         "look.keybinds.load": "Yükle (tuşlarını değiştirir)",
+-        "look.keybinds.load_again": "Tuşlarını bu ön ayarla değiştirmek için tekrar bas.",
++        "look.keybinds.load_again": "Tuş atamalarınızı bu ön ayarla değiştirmek için tekrar basın.",
+         "look.keybinds.loaded": "“{0}” ön ayarı yüklendi (yok sayılan satır: {1}).",
+         "look.keybinds.no_folder": "SUSPECT NATIVE klasörü bilinmiyor, bu yüzden ön ayarlar saklanamaz.",
+-        "look.keybinds.none": "Henüz ön ayar yok: bir tane kaydet ya da paylaşılan bir .ini dosyasını keybinds klasörüne koy",
++        "look.keybinds.none": "Henüz ön ayar yok: bir tane kaydedin ya da paylaşılan bir .ini dosyasını keybinds klasörüne koyun",
+         "look.keybinds.not_deleted": "Ön ayar silinmedi: {0}",
+         "look.keybinds.not_saved": "Ön ayar kaydedilmedi: {0}",
+         "look.keybinds.one_about": "Yükle, tuşlarını bu ön ayarla değiştirir (iki kez bas). Paylaş, gönderilecek dosyayı gösterir. Sil, onu deleted klasörüne taşır (iki kez bas). Geri listeye döner.",
+@@ -216,7 +216,7 @@
+         "look.start.probe_light.label": "Sondalarla ışık tahmini",
+         "look.start.rt_strength.about": "Sağ tetiğe atanmış tuşların ve fare düğmelerinin ona ne kadar güçlü bastığı: ateş, gaz, uçakta gaz artırma. %100 eskisi gibi tam basıştır; %60'ta tuşu basılı tutmak tetiği %60'ta tutar. Kumandalar değişmez. Hemen uygulanır.",
+         "look.start.rt_strength.label": "Sağ tetik tuş gücü (ateş / gaz)",
+-        "look.start.strength_step.about": "“Tetik gücünü artır” ve “Tetik gücünü azalt” eylemlerinin (aşağıdaki Tuş atamaları bölümünden atayın) oynarken iki tetiğin tuş gücünü ne kadar değiştirdiği. Ekranın üstünde kısa bir not yeni değerleri gösterir.",
++        "look.start.strength_step.about": "Oyun sırasında Tetik gücünü artır ve Tetik gücünü azalt işlemlerinin (aşağıdaki Tuş atamaları'ndan atayın) iki tetiğin tuş gücünü ne kadar değiştireceği. Ekranın üstünde yeni değerleri gösteren kısa bir not belirir.",
+         "look.start.strength_step.label": "Tuş gücü adımı",
+         "look.strength.note": "Tetik gücü: LT {0}  RT {1}",
+         "look.section.vibration": "Titreşim",
+@@ -229,7 +229,7 @@
+         "look.start.vibration_braking.label": "Araç geri bildirimi: fren",
+         "look.start.vibration_braking.about": "Xbox kumandalarının darbeli tetikleri: frenlerken sol tetikte hafif uğultu ve sert frende ABS vuruşları. Hemen uygulanır.",
+         "look.start.vibration_traction.label": "Araç geri bildirimi: patinaj ve drift",
+-        "look.start.vibration_traction.about": "Xbox kumandalarının darbeli tetikleri: kalkışta tekerlekler boşa dönerken ve drift yaparken sağ tetiğin titreşimi. Hemen uygulanır.",
++        "look.start.vibration_traction.about": "Xbox kumandalarının darbeli tetikleri: kalkışta tekerlekler patinaj yaparken ve drift sırasında sağ tetik titrer. Hemen uygulanır.",
+         "look.start.vibration_shifts.label": "Araç geri bildirimi: vites değişimi",
+         "look.start.vibration_shifts.about": "Xbox kumandalarının darbeli tetikleri: her vites yükseltmede sağ tetikte kısa bir vuruş. Hemen uygulanır.",
+         "look.start.vibration_damage.label": "Araç geri bildirimi: motor hasarı",
+@@ -318,15 +318,15 @@
+         "look.host_cache.by_the_card": "Bu kartta Oto, önbelleği kapalı tutar: RX 7000 kuşağı kartları olan oyuncular, önbellek açıkken başka dokuların parçalarından oluşan dokular bildirdi. Yine de açmak için bir boyut seçin.",
+         "look.host_cache.now": "Önbellek şu an: {0} / {1} MiB (%{2}), {3} girdi · geri yüklenen {4} · kazanılan {5} MiB · hata {6}.",
+         "look.host_cache.off_here": "Bu kartta kapalı",
+-        "look.import_save.about": "Oyun klasöründeki Saves'e bir kayıt zip'i koy, sonra burada Enter'a bas ve listeden seç. Oyun yeniden başlar ve kaydı yerine koyar; eski kaydın önce zip'lenir ve oyun ayarların korunur.",
++        "look.import_save.about": "Oyun klasöründeki Saves'e bir kayıt zip'i koyun, sonra burada Enter'a basıp listeden seçin. Oyun yeniden başlar ve kaydı yerine koyar; eski kaydınız önce zip'lenir ve oyun ayarlarınız korunur.",
+         "look.import_save.add_ons": "“{0}” açılana kadar eklentilerdeki kıyafetler ve diğer içerikler eksik kalır; sahip olduğunuz eklentiler için açın.",
+-        "look.import_save.again": "Bu kaydı içe aktarıp oyunu yeniden başlatmak için tekrar bas.",
++        "look.import_save.again": "Bu kaydı içe aktarıp oyunu yeniden başlatmak için tekrar basın.",
+         "look.import_save.invalid": "İçe aktarma başarısız: zip bozuk ya da bir kayıt değil.",
+         "look.import_save.label": "Kaydı içe aktar (Saves'ten seç)",
+         "look.import_save.no_save_in_zip": "İçe aktarma başarısız: o zip'te kayıt yok.",
+         "look.import_save.none": "Henüz yok: oyun klasöründeki Saves'e bir kayıt zip'i koy",
+         "look.import_save.pick_about": "Yukarı ve aşağı bir kayıt seçer; iki kez Enter onu içe aktarır ve oyunu yeniden başlatır (kaydedilmemiş ilerleme kaybolur). Geri listeden çıkar.",
+-        "look.import_save.restart_failed": "İçe aktarıldı, ama yeniden başlatma başarısız: oyunu şimdi kapat.",
++        "look.import_save.restart_failed": "İçe aktarıldı, ama yeniden başlatma başarısız: oyunu şimdi kapatın.",
+         "look.import_save.title": "Kaydı içe aktar",
+         "look.import_save.value": "Seç",
+         "look.inplace_view.buffers": "Kısım ve arabellekler",
+@@ -426,7 +426,7 @@
+         "look.start.bindings_only.about": "Suspect düzeni: yalnızca atanmış tuşlar kullanılır. Kapalıyken, öykünülen oyun kumandasının boşta kalan varsayılan tuşları da çalışır.",
+         "look.start.steady_light.about": "Açık: görüş hareketsizken karanlık yerlerdeki dolaylı ışık daha fazla karenin ortalaması alınarak titremez. Işık değişimini biraz daha geç izler. Yalnızca Windows'ta NVIDIA kartlarında. FPS'yi belirgin şekilde düşürür. Varsayılan kapalı. Bir sonraki başlatmada geçerli olur.",
+         "look.start.steady_light.label": "Sabit dolaylı ışık",
+-        "look.start.supersampling.about": "Renders the title's output above the window's size, then SUSPECT NATIVE scales it down to the window with its own filter (each window pixel is the average of the pixels it covers), for a sharper and calmer picture. 1.5x at a 2560x1440 Resolution renders 3840x2160; 2x at 1920x1080 renders 3840x2160. It costs about as much as running at that larger output. Needs a 16:9 Resolution (and Aspect ratio 16:9). Capped at 3840x2160, the title's largest output (2560x1440 with Series S, the profile of 8 GB cards): 2x at 2560x1440 gives 3840x2160. Works with DLSS and DLAA (they work at the larger output), with Upscaler off, with HDR and with SUSPECT NATIVE's frame generation; left out with Streamline's frame generation. F3 shows the output and window sizes. Takes effect at the next start.",
++        "look.start.supersampling.about": "Oyunun çıktısını pencere boyutundan büyük işler, ardından SUSPECT NATIVE kendi filtresiyle pencereye küçültür (her pencere pikseli, kapladığı piksellerin ortalamasıdır); görüntü daha keskin ve sakin olur. 2560x1440 Çözünürlükte 1.5x, 3840x2160 işler; 1920x1080'de 2x de 3840x2160 işler. Maliyeti o büyük çıktıda çalıştırmak kadardır. 16:9 bir Çözünürlük (ve 16:9 En-boy oranı) gerekir. Sınır, oyunun en büyük çıktısı olan 3840x2160'tır (8 GB'lık kartların profili Series S'te 2560x1440): 2560x1440'ta 2x, 3840x2160 verir. DLSS ve DLAA ile (bunlar büyük çıktıda çalışır), Ölçekleyici kapalıyken, HDR ile ve SUSPECT NATIVE'in kare üretimiyle çalışır; Streamline kare üretimiyle devre dışı kalır. F3, çıktı ve pencere boyutlarını gösterir. Bir sonraki başlatmada etkili olur.",
+         "look.start.supersampling.label": "Süper örnekleme",
+         "look.start.wheel_hold.label": "Sürüş sırasında radyo çarkını açık tut",
+         "look.start.wheel_hold.about": "Suspect düzeni: sağ fare düğmesi basılıyken radyo çarkı açık kalır.",
+@@ -450,7 +450,7 @@
+         "look.reset.text": "Bu sekmedeki ayarlar varsayılan değerlerine döner.",
+         "look.reset.title": "Ayarlar varsayılana döndürülsün mü?",
+         "look.reset.yes": "Evet",
+-        "look.reset_all.about": "Bu menüdeki her ayarı varsayılanına döndürür. Kare hızı sınırı, oyun kayıtların, klasörler ve bu menünün görünümü korunur.",
++        "look.reset_all.about": "Bu menüdeki her ayarı varsayılanına döndürür. Kare hızı sınırı, oyun kayıtlarınız, klasörler ve bu menünün görünümü korunur.",
+         "look.reset_all.done": "Sıfırlandı. Varsayılanlar geri geldi; bazıları sonraki başlatmada.",
+         "look.reset_all.kept": "Sıfırlandı. Geri al: launcher seçeneklerinde (kontroller hariç).",
+         "look.reset_all.label": "Tümünü oyun varsayılanlarına sıfırla",
+@@ -479,16 +479,16 @@
+         "look.save_restart.label": "Kaydet ve şimdi yeniden başlat",
+         "look.fetch_fsr.label": "FSR dosyaları bulunamadı",
+         "look.fetch_fsr.value": "Kaydet ve yeniden başlat",
+-        "look.fetch_fsr.about": "Suspect Native, FSR için AMD dosyalarını senin için github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK adresinden, AMD lisansı altında indirir. Bu sırada oynamaya devam edebilirsin. Ardından oyun onlarla kendiliğinden yeniden başlar. Son oyun kaydından sonraki ilerleme kaybolur.",
++        "look.fetch_fsr.about": "Suspect Native, FSR için gereken AMD dosyalarını sizin yerinize github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK adresinden, AMD lisansı altında indirir. Bu sırada oynamaya devam edebilirsiniz. Ardından oyun onlarla kendiliğinden yeniden başlar. Son oyun kaydınızdan sonraki ilerleme kaybolur.",
+         "look.fetch_fsr.again": "Dosyaları indirip yeniden başlatmak için tekrar bas (kaydedilmemiş ilerleme kaybolur).",
+         "look.fetch_fsr.running": "AMD dosyaları indiriliyor. Hazır olduklarında oyun kendiliğinden yeniden başlar.",
+-        "look.fetch_fsr.failed": "AMD dosyaları indirilemedi. Oyun FSR olmadan devam ediyor. İnternet bağlantısını kontrol et ve F1'de tekrar dene.",
++        "look.fetch_fsr.failed": "AMD dosyaları indirilemedi. Oyun FSR olmadan devam ediyor. İnternet bağlantınızı kontrol edip F1'de tekrar deneyin.",
+         "look.fetch_xess.label": "XeSS dosyaları bulunamadı",
+         "look.fetch_xess.value": "Kaydet ve yeniden başlat",
+-        "look.fetch_xess.about": "Suspect Native, XeSS için Intel dosyalarını senin için github.com/intel/xess adresinden, Intel lisansı altında indirir. Bu sırada oynamaya devam edebilirsin. Ardından oyun onlarla kendiliğinden yeniden başlar. Son oyun kaydından sonraki ilerleme kaybolur.",
++        "look.fetch_xess.about": "Suspect Native, XeSS için gereken Intel dosyalarını sizin yerinize github.com/intel/xess adresinden, Intel lisansı altında indirir. Bu sırada oynamaya devam edebilirsiniz. Ardından oyun onlarla kendiliğinden yeniden başlar. Son oyun kaydınızdan sonraki ilerleme kaybolur.",
+         "look.fetch_xess.again": "Dosyaları indirip yeniden başlatmak için tekrar bas (kaydedilmemiş ilerleme kaybolur).",
+         "look.fetch_xess.running": "Intel dosyaları indiriliyor. Hazır olduklarında oyun kendiliğinden yeniden başlar.",
+-        "look.fetch_xess.failed": "Intel dosyaları indirilemedi. Oyun XeSS olmadan devam ediyor. İnternet bağlantısını kontrol et ve F1'de tekrar dene.",
++        "look.fetch_xess.failed": "Intel dosyaları indirilemedi. Oyun XeSS olmadan devam ediyor. İnternet bağlantınızı kontrol edip F1'de tekrar deneyin.",
+         "look.save_restart.value": "Yeniden başlat",
+         "look.section.bindings": "Tuş atamaları",
+         "look.section.blur": "Hareket bulanıklığı",
+@@ -537,9 +537,9 @@
+         "look.simple.graphics": "Grafikler",
+         "look.simple.interface": "Arayüz",
+         "look.simple.advanced": "Gelişmiş",
+-        "look.simple.confirm": "Uygulamak için ayarı yeniden tıkla veya Enter'a bas. Boşluk iptal eder.",
++        "look.simple.confirm": "Uygulamak için ön ayara yeniden tıklayın veya Enter'a basın. Boşluk iptal eder.",
+         "look.simple.optimize": "Otomatik optimizasyon",
+-        "look.simple.no_budget": "GPU bellek bütçesi kullanılamıyor. Ayarı elle seç.",
++        "look.simple.no_budget": "GPU bellek bütçesi alınamıyor. Ön ayarı elle seçin.",
+         "look.simple.suggestion": "GPU belleği ve çözünürlüğe göre önerildi. Enter, çözünürlük ve konsol dahil ayarı uygular. Boşluk iptal eder.",
+         "look.simple.expert": "Uzman modu",
+         "look.section.recent": "Bu oturumda değişenler",
+@@ -560,7 +560,7 @@
+         "look.live.memory": "Video belleği {0} / {1} GB",
+         "look.live.heap": "gölgelendirici yığını {0}",
+         "look.waiting.title": "Yeniden başlatma bekliyor",
+-        "look.waiting.how": "Önce kaydet",
++        "look.waiting.how": "Kaydet ve yeniden başlat",
+         "heap_offer.text": "NVIDIA sürücün oyunun gölgelendiricilerini varsayılan 512 MiB yığında tutuyor. Oyun daha fazlasına ihtiyaç duyuyor ve bu, \"aygıt kaldırıldı\" çökmelerinin (0x887A0005) en yaygın nedeni.\n\nŞimdi 2048 MiB'ye çıkarılsın mı? Windows bir kez yönetici izni ister, ardından oyun yeniden başlar.\n\n(Hayır dersen bir daha sorulmaz. SUSPECT NATIVE'in nv-profile komutu bunu daha sonra da yapar.)",
+         "heap_offer.title": "NVIDIA gölgelendirici yığını",
+         "look.add_player.label": "Profil ekle",
+@@ -572,13 +572,13 @@
+         "look.switch_player.label": "Profil değiştir",
+         "look.switch_player.value": "Değiştir",
+         "look.switch_player.about": "Oyunu kimin oynayacağı seçimiyle yeniden başlatır. Son kayıttan beri olan ilerleme kaybolur.",
+-        "look.switch_player.again": "{name} olarak oynuyorsun. Yeniden başlatıp kimin oynayacağını seçmek için tekrar bas (kaydedilmemiş ilerleme kaybolur).",
+-        "look.switch_player.one": "Yalnızca bir profil var. Önce bir tane ekle.",
++        "look.switch_player.again": "{name} olarak oynuyorsunuz. Yeniden başlatıp kimin oynayacağını seçmek için tekrar basın (kaydedilmemiş ilerleme kaybolur).",
++        "look.switch_player.one": "Yalnızca bir profil var. Önce bir tane ekleyin.",
+         "look.switch_player.failed": "Yeniden başlatma başarısız oldu.",
+         "profiles.launching": "Oyun başlatılıyor",
+         "profiles.welcome": "Tekrar hoş geldin",
+         "profiles.picture": "Resmi değiştir",
+-        "profiles.picture_failed": "Bu resim kaydedilemedi. Daha küçük bir PNG veya JPEG seç.",
++        "profiles.picture_failed": "Bu resim kaydedilemedi. Daha küçük bir PNG veya JPEG seçin.",
+         "profiles.xbox_title": "Bugün kim oynuyor?",
+         "profiles.add_new": "+  Yeni ekle",
+         "profiles.add_failed": "Profil oluşturulamadı.",
+@@ -590,7 +590,7 @@
+         "profiles.cancel": "İptal",
+         "profiles.type_name": "Klavyeyle bir ad yaz",
+         "profiles.delete": "Sil",
+-        "profiles.delete_ask": "{name} silinsin mi? Kayıtları Geri Dönüşüm Kutusu'na gider. Silmek için tekrar bas.",
++        "profiles.delete_ask": "{name} silinsin mi? Kayıtları Geri Dönüşüm Kutusu'na gider. Silmek için tekrar basın.",
+         "profiles.delete_first": "İlk profil silinemez",
+         "profiles.delete_failed": "Silinemedi. Kayıtları duruyor.",
+         "look.section.ownership": "Kopyan",
+@@ -601,13 +601,13 @@
+         "look.see.about": "Menü arka planından oyunun ne kadarının görüneceği. Metin ve denetimler opak kalır.",
+         "look.see.label": "Menü arka planı saydamlığı",
+         "look.share.effect": "Ayarların çoğu hemen uygulanır; bir sonraki başlatmayı bekleyenler içe aktarmadan sonra söylenir.",
+-        "look.share.export.about": "F10'daki tüm ayarları settings.ini'nin yanındaki {0} dosyasına yazar ve Gezgin'de gösterir; böylece paylaşabilirsin. Klasörler, yollar ve bu bilgisayara özel her şey dosyaya konmaz.",
++        "look.share.export.about": "F10'daki tüm ayarları settings.ini'nin yanındaki {0} dosyasına yazar ve Gezgin'de gösterir; böylece paylaşabilirsiniz. Klasörler, yollar ve bu bilgisayara özel her şey dosyaya konmaz.",
+         "look.share.export.label": "Ayarları dışa aktar",
+         "look.share.export.value": "Şimdi dışa aktar",
+-        "look.share.import.about": "Windows penceresinde seçtiğin dışa aktarılmış .ini dosyasını okuyup uygular. Bilinmeyen anahtarlar yok sayılır; geçersiz değerler, klasörler ve yollar atlanır.",
++        "look.share.import.about": "Windows penceresinde seçtiğiniz dışa aktarılmış .ini dosyasını okuyup uygular. Bilinmeyen anahtarlar yok sayılır; geçersiz değerler, klasörler ve yollar atlanır.",
+         "look.share.import.label": "Ayarları içe aktar",
+         "look.share.import.value": "Dosya seç...",
+-        "look.share.export_controls.about": "Yalnızca tuş atamalarını, kumanda atamalarını ve makroları settings.ini yanındaki suspect-native-controls-export.ini dosyasına yazar ve paylaşabilmen için Gezgin'de gösterir.",
++        "look.share.export_controls.about": "Yalnızca tuş atamalarını, kumanda atamalarını ve makroları settings.ini yanındaki suspect-native-controls-export.ini dosyasına yazar ve paylaşabilmeniz için Gezgin'de gösterir.",
+         "look.share.export_controls.label": "Kontrolleri dışa aktar",
+         "look.share.export_controls.value": "Şimdi dışa aktar",
+         "look.share.import_controls.about": "Windows penceresinde seçilen dışa aktarılmış .ini dosyasını okur ve yalnızca tuş, kumanda atamalarını ve makroları uygular. Diğer ayarlar olduğu gibi kalır.",
+@@ -657,7 +657,7 @@
+         "look.start.cores.label": "Oyun için tek yonga",
+         "look.start.dark_title.about": "Koyu bir başlık çubuğu; Otomatik, Windows temasını izler.",
+         "look.start.dark_title.label": "Koyu başlık çubuğu",
+-        "look.start.darkening_strength.about": "Karanlık ekran kenarlarını ve ekran kaplamasını birlikte ölçekler. %100 iki özgün efekti korur. Aşağıdaki iki satırı kullanmak için Ayrı'yı seç.",
++        "look.start.darkening_strength.about": "Karanlık ekran kenarlarını ve ekran kaplamasını birlikte ölçekler. %100 iki özgün efekti korur. Aşağıdaki iki satırı kullanmak için Ayrı'yı seçin.",
+         "look.start.darkening_strength.custom": "Ayrı",
+         "look.start.darkening_strength.label": "Ekran karartma gücü",
+         "look.start.depth_of_field.about": "Kapalı: odaktan yakın veya uzak olanın bulanıklığı yok.",
+@@ -668,7 +668,7 @@
+         "look.start.distant_rt_shadows.about.native": "Açık: yaklaşık 40 m'den uzaktaki güneş gölgeleri ışın izlemeyle yapılır. Kapalı: orada olağan yolla, yaklaşık 160 m'ye kadar çizilir. Kapatmak her zaman daha hızlı değildir. Bir sonraki başlatmada etkili olur.",
+         "look.start.distant_rt_shadows.label": "Uzak RT gölgeleri",
+         "look.start.dlss_preset.about": "DLSS modeli: K, J, M veya L. Güncel bir DLSS dosyası gerekir.",
+-        "look.start.dlss_preset.about.native": "DLSS'in çalıştığı model: K, J, M veya L. Varsayılan: M; doğal boyutta K, RTX 20, 30 veya 40 kartlarda Kalite ve Dengeli modlarında da K. K kartı daha az yorar ama görüntü hareket hâlinde biraz daha yumuşak olabilir: hoşuna gitmezse M'yi seç. Güncel bir DLSS dosyası gerekir. Hemen uygulanır.",
++        "look.start.dlss_preset.about.native": "DLSS'in çalıştığı model: K, J, M veya L. Varsayılan: M; doğal boyutta K, RTX 20, 30 veya 40 kartlarda Kalite ve Dengeli modlarında da K. K kartı daha az yorar ama görüntü hareket hâlinde biraz daha yumuşak olabilir: hoşunuza gitmezse M'yi seçin. Güncel bir DLSS dosyası gerekir. Hemen uygulanır.",
+         "look.start.dlss_preset.label": "DLSS modeli",
+         "look.start.ds_haptics.about": "Oyunun PadHaptics ses alt karışımını DualSense USB aktüatörlerine (3–4. kanallar) yönlendirir. Canlı açılıp kapatılabilir.",
+         "look.start.ds_haptics.label": "DualSense USB haptics",
+@@ -706,7 +706,7 @@
+         "look.start.sc_haptics.label": "Steam Controller dokunsal titreşimi",
+         "look.start.sc_haptics.about": "Alıcısıyla bağlı 2026 Steam Controller: tutma yerlerinde PS5'in ince titreşimi, dokunmatik yüzeylerde tetiklerin titreşimi. Kapalı: sıradan titreşim. SDL3.dll gerekir. Hemen uygulanır.",
+         "look.start.sc_gyro.label": "Jiroskopla nişan alma (Steam Controller)",
+-        "look.start.sc_gyro.about": "Alıcısıyla bağlı 2026 Steam Controller: yayayken sol tetiği tuttuğun sürece kamera, kontrolcüyü çevirdiğin kadar döner. %100'ün üstünde daha çok döner. SDL3.dll gerekir. Hemen uygulanır.",
++        "look.start.sc_gyro.about": "Alıcısıyla bağlı 2026 Steam Controller: yayayken sol tetiği tuttuğunuz sürece kamera, kumandayı çevirdiğiniz kadar döner. %100'ün üstünde daha çok döner. SDL3.dll gerekir. Hemen uygulanır.",
+         "look.start.ds_lightbar_first.label": "Işık barı: birinci karakter",
+         "look.start.ds_lightbar_second.label": "Işık barı: ikinci karakter",
+         "look.start.ds_lightbar_own.about": "Bu karakterle oynarken ışık barının rengi. Işık barı gibi o satırı izler. Polis ışıkları yine önce gelir. Hemen uygulanır.",
+@@ -727,7 +727,7 @@
+         "look.start.ds_touch_speed.label": "Dokunmatik yüzey hassasiyeti",
+         "look.start.ds_touch_speed.about": "Dokunmatik yüzeyin haritayı ne kadar hızlı kaydırıp yakınlaştırdığı. Yüksek değer daha kısa kaydırmaları da alır. Hemen uygulanır.",
+         "look.start.ds_touch_invert.label": "Dokunmatik yüzeyde haritayı ters çevir",
+-        "look.start.ds_touch_invert.about": "Kapalı: haritada parmağının gittiği yöne ilerlersin. Açık: parmağın haritayı çeker. Hemen uygulanır.",
++        "look.start.ds_touch_invert.about": "Kapalı: haritada parmağınızın gittiği yöne ilerlersiniz. Açık: parmağınız haritayı çeker. Hemen uygulanır.",
+         "look.start.ds_swipe_up.label": "Yukarı kaydırma",
+         "look.start.ds_swipe_down.label": "Aşağı kaydırma",
+         "look.start.ds_swipe_left.label": "Sola kaydırma",
+@@ -741,7 +741,7 @@
+         "look.start.ds_trigger_strength.about.native": "DualSense tetiklerinin gücü. 10 PS5'teki gibidir; üstü daha güçlüdür ve daha çok pil harcar. Hemen uygulanır.",
+         "look.start.ds_haptics.label.native": "DualSense dokunsal titreşimi",
+         "look.start.ds_haptics.about.native": "PS5'in ince titreşimi, USB ve Bluetooth üzerinden. Otomatik: bir DualSense bağlı olduğunda. Kapalı: sıradan titreşim.",
+-        "look.start.ds_lightbar.about.native": "Işık barının rengi. Dinamik: oyunun kendi rengi. Polis ışıkları, aşağıda kapatılmadıkça seçtiğin rengin üstünde görünür. Kapalı: hep karanlık. Hemen uygulanır.",
++        "look.start.ds_lightbar.about.native": "Işık çubuğunun rengi. Dinamik: oyunun kendi rengi. Polis ışıkları, aşağıda kapatılmadıkça seçtiğiniz rengin üstünde görünür. Kapalı: hep karanlık. Hemen uygulanır.",
+         "look.start.ds_triggers.about": "Oyunun tetik efektlerini ve titreşimini DualSense’e gönderir. Oto: bir PlayStation oyun kumandası bağlıyken açıktır.",
+         "look.start.ds_triggers.label": "DualSense uyarlanabilir tetikleri",
+         "look.start.ds_speed_limiter.label": "Uyarlanabilir hız sınırlayıcı",
+@@ -759,7 +759,7 @@
+         "look.start.fg_backend.label": "Kare üretimi ritmi",
+         "look.start.fixed": "Ortam veya komut satırı tarafından sabitlendi: burada değiştirilmez.",
+         "look.start.fixed_by": "{0} ile sabitlendi: menü seçimi kullanılmaz.",
+-        "look.start.follows_controller": "Kontroller tarafından belirlenir: DualSense (yerel) her zaman PlayStation tuşlarını gösterir. Simgeleri burada seçmek için F1 > Kontroller > Kontroller'i Otomatik, Klavye ve Fare veya Gamepad yapıp yeniden başlat.",
++        "look.start.follows_controller": "Kontroller: DualSense (doğrudan) ayarı belirler; bu her zaman PlayStation düğmelerini gösterir. Simgeleri burada seçmek için F1 > Kontroller > Giriş modu ayarını Otomatik, Klavye ve Fare veya Kumanda yapın.",
+         "look.start.fine_hair.about": "Açık: DLSS ile saçlar daha ince teller halinde çizilir ve oyun yakından bulanıklaştırmaz. Kapalı: saçlar oyundaki gibi. DLSS olmadan hiçbir şey değişmez. Varsayılan: açık. Hemen geçerli olur.",
+         "look.start.fine_hair.label": "DLSS ile daha ince saç",
+         "look.start.calm_reflections.about": "Açık: camlardaki ve parlak zeminlerdeki yansımalarda parlayıp sönen tek tek noktalar, DLSS görüntüyü oluşturmadan önce karartılır. Yalnızca DLSS ölçekleme ile çalışır; görüntüleri Ray Reconstruction oluştururken bir şey yapmaz. Yeni yanan çok küçük ışıklar bir an daha sönük görünebilir veya titreyebilir. Kartın zamanından ve belleğinden biraz kullanır. Varsayılan olarak kapalı. Hemen etkili olur.",
+@@ -773,7 +773,7 @@
+         "look.start.force_mfg_rtx40.label": "RTX 40'ta 3x'i zorla (mod)",
+         "look.start.fps_line.about": "Ekranın üstünde kare hızını ve her karenin ne kadar sürdüğünü gösteren satır. F4 oynarken açıp kapatır.",
+         "look.start.fps_line.label": "Üstte FPS (F4)",
+-        "look.start.fsr4_int8.about": "Açık: FSR 4, SUSPECT NATIVE'in ana klasöründeki fsr4-int8 klasörüne koyduğun INT8 ölçekleme dosyasını kullanır (AMD'nin kendi dosyası değil, risk sana ait). FG türü FSR 4 için. Uygulamak için yeniden başlat.",
++        "look.start.fsr4_int8.about": "Açık: FSR 4, SUSPECT NATIVE'in ana klasöründeki fsr4-int8 klasörüne koyduğunuz INT8 ölçekleme dosyasını kullanır (AMD'nin kendi dosyası değil, risk size ait). FG türü FSR 4 için. Uygulamak için yeniden başlatın.",
+         "look.start.fsr4_int8.label": "FSR 4 INT8 modeli",
+         "look.start.gas_rise.about": "Basılı tutulan gaz tuşunun araba ve motosikletlerde tam gaza ulaşma süresi; araba tekerlekleri kaydırmadan kalkar. Tuş kısa süre bırakılırsa kaldığı yerden devam eder. Kapalı: hemen tam gaz.",
+         "look.start.gas_rise.label": "Klavyede kademeli gaz",
+@@ -789,20 +789,20 @@
+         "look.start.hdr_paper_white.about": "HDR açıkken: menülerin, HUD'un ve kâğıt gibi beyaz yerlerin parlaklığı, nit olarak. Görüntü sönükse yükseltin, beyazlar göz alıyorsa düşürün. Varsayılan 150. Hemen değişir.",
+         "look.start.hdr_max_nits.label": "HDR en yüksek parlaklık",
+         "look.start.hdr_max_nits.about": "HDR açıkken: ekranınızın gösterdiği en yüksek parlaklık, nit olarak, oyuna bildirilir. Oto bunu ekrandan okur; parlak yerler patlıyor veya düz görünüyorsa kendiniz ayarlayın. Yeniden başlatınca uygulanır: oyun bunu başlarken bir kez okur.",
+-        "look.nits.80": "80 nits",
+-        "look.nits.100": "100 nits",
+-        "look.nits.150": "150 nits",
+-        "look.nits.200": "200 nits",
+-        "look.nits.250": "250 nits",
+-        "look.nits.300": "300 nits",
+-        "look.nits.400": "400 nits",
+-        "look.nits.500": "500 nits",
+-        "look.nits.600": "600 nits",
+-        "look.nits.800": "800 nits",
+-        "look.nits.1000": "1000 nits",
+-        "look.nits.1500": "1500 nits",
+-        "look.nits.2000": "2000 nits",
+-        "look.nits.4000": "4000 nits",
++        "look.nits.80": "80 nit",
++        "look.nits.100": "100 nit",
++        "look.nits.150": "150 nit",
++        "look.nits.200": "200 nit",
++        "look.nits.250": "250 nit",
++        "look.nits.300": "300 nit",
++        "look.nits.400": "400 nit",
++        "look.nits.500": "500 nit",
++        "look.nits.600": "600 nit",
++        "look.nits.800": "800 nit",
++        "look.nits.1000": "1000 nit",
++        "look.nits.1500": "1500 nit",
++        "look.nits.2000": "2000 nit",
++        "look.nits.4000": "4000 nit",
+         "look.start.heat_haze.about": "Kapalı: yolların, ateşin ve egzozların üstünde sıcak hava titremesi yok; gökyüzü ve atmosfer olduğu gibi kalır. Yalnızca sıcak pusu çıkarır (Aydınlatma'daki Yığın birleştirme ve sıcak pusu, birleştirmeyi de atlar). Hemen etkili olur.",
+         "look.start.heat_haze.label": "Sıcak pus",
+         "look.start.hid_pads.about": "Açık: bir Stadia kumandası (USB veya Bluetooth) okunur.",
+@@ -863,7 +863,7 @@
+         "look.start.mirror_light.label": "Ayna ışığı",
+         "look.start.mouse_capture.about": "Açık: fare ve klavyeyle, bir tıklama fareyi oyun penceresinde tutar ve oynarken imleci gizler. Kapalı: imleç serbest kalır ve yalnızca tuşlar oynar.",
+         "look.start.mouse_capture.label": "Fare yakalama",
+-        "look.start.cutscene_gate.about": "Açık: kare üretimi ara sahne sırasında durur ve bitince geri gelir; ses ve zamanlama doğru kalır. Oyun sırasında kare üretimi sürer. Dünyada neredeyse hep duran \"Filmlerde kare üretimi durdu\" yerine bunu kullan. Oyun sürümü b99f876b gerekir. Yeniden başlatınca geçerli olur. Varsayılan: Kapalı.",
++        "look.start.cutscene_gate.about": "Açık: kare üretimi ara sahne sırasında durur ve bitince geri gelir; ses ve zamanlama doğru kalır. Oyun sırasında kare üretimi sürer. Dünyada neredeyse hep duran \"Filmlerde kare üretimi durdu\" yerine bunu kullanın. Oyun sürümü b99f876b gerekir. Yeniden başlatınca geçerli olur. Varsayılan: Kapalı.",
+         "look.start.cutscene_gate.label": "Ara sahnelerde kare üretimi durdu",
+         "look.start.movie_gate.about": "Açık: oyun bir video oynatırken kare oluşturma duraklar. Dünyada oyun neredeyse her karede bir video işlediğinden, açık ayarı kare oluşturmayı sürekli kapalı bırakabilir.",
+         "look.start.movie_gate.label": "Videolarda kare oluşturma duraklar",
+@@ -884,7 +884,7 @@
+         "look.start.painted_every.label": "Yeniden boyanan dokular",
+         "look.start.panel_color.about": "Panellerin arkasındaki arka planın rengi. Hemen uygulanır.",
+         "look.start.panel_color.label": "Panel rengi",
+-        "look.start.panel_corner.about": "Kare hızı satırının ve istatistik panelinin hangi köşede duracağı. Oyunun kendi göstergelerini, örneğin sağlığı (sol üst) veya para ve cephaneyi (sağ üst) kapatmayan birini seç.",
++        "look.start.panel_corner.about": "Kare hızı satırının ve istatistik panelinin hangi köşede duracağı. Oyunun kendi göstergelerini, örneğin sağlığı (sol üst) veya para ve cephaneyi (sağ üst) kapatmayan birini seçin.",
+         "look.start.panel_corner.label": "FPS ve istatistik konumu",
+         "look.start.panel_opacity.about": "Orta ve büyük panelin arkasındaki arka planın ne kadar opak olduğu. Hemen uygulanır.",
+         "look.start.panel_opacity.label": "Panel arka planı",
+@@ -900,7 +900,7 @@
+         "look.start.record_side.about": "Oyunun işleme ve kayıt iş parçacıklarını en yüksek öncelikle çalıştırır. Bazı PC'lerde FPS'yi artırabilir, ama yoğun sahnelerde sesten işlemci süresi alıp cızırtıya yol açabilir. Varsayılan kapalı. Yeniden başlatınca uygulanır.",
+         "look.start.perf_overlay.about": "Performans panelinin başlangıçtaki boyutu. F9 oyun sırasında küçük, orta, büyük ve kapalı arasında geçer.",
+         "look.start.perf_overlay.label": "Başlangıçta performans paneli (F9)",
+-        "look.start.picture_preset.about": "Çözünürlük, konsol, DLSS, ışın izleme ve ışığı birlikte ayarlar: Ultra performanstan (en çok kare) Maks.'a (en iyi görüntü). Yüksek dahil ona kadar ışın izleme kapalıdır: iç mekânlar düz görünür, zeminler yansıtmaz. Kartın kaldırıyorsa sonra aç. Sol ve sağ seçer, Enter uygular, Boşluk geri alır. Sonra değiştirilen bir satır onu Özel yapar; bir değişkenin sabitlediği satırlar olduğu gibi kalır.",
++        "look.start.picture_preset.about": "Çözünürlük, konsol, DLSS, ışın izleme ve ışığı birlikte ayarlar: Ultra performanstan (en çok kare) Maks.'a (en iyi görüntü). Yüksek dahil ona kadar ışın izleme kapalıdır: iç mekânlar düz görünür, zeminler yansıtmaz. Kartınız kaldırıyorsa sonra açın. Sol ve sağ seçer, Enter uygular, Boşluk geri döner. Sonradan değiştirilen bir satır onu Özel yapar; bir değişkenin sabitlediği satırlar olduğu gibi kalır.",
+         "look.start.picture_preset.ask": "Bu ön ayarı uygulamak için Enter'a basın.",
+         "look.start.picture_preset.custom": "Özel",
+         "look.start.picture_preset.done": "Ön ayar uygulandı: satırları bir sonraki başlatmada geçerli olur.",
+@@ -959,16 +959,16 @@
+         "look.start.sharpener.label": "Keskinleştirici",
+         "look.start.skip_intro.about": "Bir kez oynayan videoları (logolar, girişler) ya da menüdekiler dahil tüm videoları atlar.",
+         "look.start.skip_intro.label": "Giriş videolarını atla",
+-        "look.start.skip_start.about": "Açık: A (Enter) bekleyen başlangıç ekranı senin yerine yanıtlanır. Varsayılan kapalı.",
++        "look.start.skip_start.about": "Açık: A (Enter) bekleyen başlangıç ekranı sizin yerinize yanıtlanır. Varsayılan kapalı.",
+         "look.start.skip_start.label": "Başlangıç ekranını atla",
+         "look.start.skip_title_asserts.about": "Açık: oyun devam edebileceği bir yerde kendi denetimlerinden birinde durursa denetim atlanır ve günlüğe yazılır. Bir deneme. Varsayılan kapalı. Bir sonraki başlatmada uygulanır.",
+         "look.start.skip_title_asserts.label": "Oyun denetimlerini atla",
+-        "look.start.dlc_owned.about": "Açık: oyuna eklentilerine (DLC) sahip olduğun bildirilir; böylece oyun dosyalarında zaten bulunan ek içerik kullanılır. Bunlara konsolda sahip olan oyuncular içindir. Varsayılan: kapalı. Bir sonraki başlatmada geçerli olur.",
++        "look.start.dlc_owned.about": "Açık: oyuna eklentilerine (DLC) sahip olduğunuz bildirilir; böylece oyun dosyalarında zaten bulunan ek içerik kullanılır. Bunlara konsolda sahip olan oyuncular içindir. Varsayılan: kapalı. Bir sonraki başlatmada geçerli olur.",
+         "look.start.ray_reconstruction.about": "Açık: DLSS Ray Reconstruction ışın izlemeli yansımaları ve ışığı temizler. DLSS ölçekleme ve ışın izleme açık NVIDIA RTX kartlar. RTX 20 ve 30 kartlarda çok FPS götürür, en çok da 4K'da. RTX 40 ve 50 kartlarda çok daha az götürür. Varsayılan kapalı. Bir sonraki başlatmada etkili olur.",
+         "look.start.ray_reconstruction.label": "Ray Reconstruction (DLSS)",
+-        "look.start.rr_preset.about": "Ray Reconstruction'ın kullandığı model: otomatik (NVIDIA seçer) ya da transformer ön ayarları D veya E. E, hareket eden arabaların arkasında iz bırakabilir ve cildi fazla pürüzsüz gösterebilir ya da koyu titretebilir; olursa otomatiğe dön. Yalnızca Ray Reconstruction açıkken. Bir sonraki başlatmada etkili olur.",
++        "look.start.rr_preset.about": "Ray Reconstruction'ın kullandığı model: otomatik (NVIDIA seçer) ya da transformer ön ayarları D veya E. E, hareket eden arabaların arkasında iz bırakabilir ve cildi fazla pürüzsüz gösterebilir ya da koyu titretebilir; olursa otomatiğe dönün. Yalnızca Ray Reconstruction açıkken. Bir sonraki başlatmada etkili olur.",
+         "look.start.rr_preset.label": "Ray Reconstruction ön ayarı",
+-        "look.start.rr_raw.about": "Açık: Ray Reconstruction bir karenin her yansıma ışınını yumuşatılmadan, her birini kendi rastgele sayılarıyla ve bozuk değerler içermeyen bir görüntüyle alır. FPS düşürür. Yalnızca Ray Reconstruction açıkken ve yerel sürümde. Varsayılan kapalı. Bir sonraki başlatmada etkili olur; o başlatma bir kez birkaç saniye uzun sürer. Her ışını korur, bu yüzden yansıma kalitesi artık ışın sayısını değiştirmez.",
++        "look.start.rr_raw.about": "Açık: Ray Reconstruction bir karenin her yansıma ışınını yumuşatılmadan, her birini kendi rastgele sayılarıyla ve bozuk değerler içermeyen bir görüntüyle alır. FPS düşürür. Bunu açmak, gerektirdiği Ray Reconstruction'ı da açar. Yalnızca yerel sürümde. Varsayılan kapalı. Bir sonraki başlatmada etkili olur; o başlatma bir kez birkaç saniye uzun sürer. Her ışını korur, bu yüzden yansıma kalitesi artık ışın sayısını değiştirmez.",
+         "look.start.water_filter.about": "Açık: suyun yansıttığı şey, oyunun önceki kareleri düz biçimde karıştırması yerine, her noktanın çevresindeki ışınlardan ve kendi dalgalarına göre oluşturulur. Hareketli sudaki greni azaltmak içindir. Yalnızca ışın izleme ile çalışır; görüntüleri Ray Reconstruction oluştururken bir şey yapmaz. Varsayılan olarak kapalı. Hemen etkili olur.",
+         "look.start.water_filter.label": "Su yansımaları filtresi",
+         "look.start.rr_raw.label": "Ham yansımalar",
+@@ -1066,7 +1066,7 @@
+         "look.bug_bundle.failed": "Hata paketi yazılamadı: {why}",
+         "look.bug_bundle.label": "Görüntü hatası için hata paketi",
+         "look.bug_bundle.value": "Oluştur",
+-        "look.zip_logs.about": "En yeni günlükleri ve çökme günlüklerini zip'ler ve zip'i Dosya Gezgini'nde gösterir: hata raporuna ekle. Ayar dosyaları kullanıcı adın çıkarılarak eklenir; kayıt veya oyun dosyası eklenmez.",
++        "look.zip_logs.about": "En yeni günlükleri ve çökme günlüklerini zip'ler ve zip'i Dosya Gezgini'nde gösterir: o zip'i hata raporunuza ekleyin. Ayar dosyaları kullanıcı adınız çıkarılarak eklenir; kayıt veya oyun dosyası eklenmez.",
+         "look.zip_logs.done": "Dosya Gezgini zip ile açılır.",
+         "look.zip_logs.failed": "Zip'leme başarısız: günlük bulunamadı veya zip yazılamadı.",
+         "look.zip_logs.label": "Hata raporu için günlükleri zip'le",
+@@ -1194,7 +1194,7 @@
+         "perf.smaller_pools": "küçük havuzlar",
+         "perf.submit": "Kare başına evreler",
+         "perf.supersampling": "Süper örnekleme",
+-        "perf.system_cpu": "CPU PC",
++        "perf.system_cpu": "PC CPU",
+         "perf.unnamed_vram": "havuzsuz VRAM",
+         "perf.upscaler": "Ölçekleyici",
+         "perf.upscaler.own": "Oyunun kendi",
+@@ -1258,7 +1258,7 @@
+         "preload.play_now": "Şimdi oyna",
+         "preload.play_now_description": "Şimdi oyna oluşturulanları korur; gerisi oyun ihtiyaç duydukça oluşturulur.",
+         "preload.quit": "Çık",
+-        "preload.start_when_done": "Hazırlık bittiğinde oyunu başlat",
++        "preload.start_when_done": "Ön yükleme bitince oyunu başlat",
+         "preload.done": "Bitti",
+         "preload.log": "Günlük: {0}",
+         "preload.progress.count": "{0} / {1} {2}  (%{3})",
+@@ -1452,7 +1452,7 @@
+         "setting.shadow_soft_shadows.label": "Yumuşak gölgeler",
+         "setting.sharpen_intensity.about": "Gelişmiş kısımdaki ikinci keskinleştirme gücü; okuyucu bulunamadı.",
+         "setting.sharpen_intensity.label": "Keskinleştirme (gel.)",
+-        "setting.sharper_textures.about": "Dokuları DLSS veya FSR'nin başladığı küçük görüntüye göre değil, ekranının boyutuna göre yükler ve yaklaşık 100 km/sa üzerinde artık bekletmez. Düşük bir yükseltici modunda veya hızlı sürerken yollarda dokular bulanıksa yardımcı olur. Daha fazla video belleği kullanır: seninki neredeyse doluysa kapalı bırak. Hemen uygulanır ve yeniden başlatmadan kaydedilir.",
++        "setting.sharper_textures.about": "Dokuları DLSS veya FSR'nin başladığı küçük görüntüye göre değil, ekranınızın boyutuna göre yükler ve yaklaşık 100 km/sa (62 mph) üzerinde artık bekletmez. Düşük bir ölçekleyici modunda ya da hızlı sürerken yollarda dokular bulanıksa yardımcı olur. Daha fazla video belleği kullanır: sizinki neredeyse doluysa kapalı bırakın. Hemen uygulanır, yeniden başlatmadan kaydedilir.",
+         "setting.sharper_textures.label": "Daha net dokular",
+         "setting.small_cull_threshold.about": "Altında kalan küçük nesnelerin çizilmeyeceği boyut.",
+         "setting.small_cull_threshold.label": "Küçük nesne eleme",
+@@ -1462,7 +1462,7 @@
+         "setting.start_reason.no_upscaler_or_reset": "DLSS ve FSR yok veya kare sıfırlama hook'u yok",
+         "setting.start_reason.reset_can_freeze": "oyun sırasında yapılan bir değişiklik bu sürücüyle bilgisayarı dondurabilir",
+         "setting.start_reason.resolution": "oyun penceresini ve arka tamponlarını başlangıçta bir kez bu boyutta oluşturur",
+-        "setting.stay_under_screen.about": "Üretilen kareler dahil bitmiş kareler, ekranın saniyede gösterdiğinin hemen altında kalsın diye oyunu yavaşlatır. Kare üretimi açıkken görüntü yırtılıyorsa kullan. 30 gerçek karenin altına inmez: bu hâlâ fazlaysa kare üretimini düşür. Hemen uygulanır ve yeniden başlatmadan kaydedilir.",
++        "setting.stay_under_screen.about": "Üretilenler dahil bitmiş kareler ekranınızın saniyede gösterdiğinin hemen altında kalsın diye oyunu yavaşlatır. Kare üretimi açıkken görüntü yırtılıyorsa kullanın. 30 gerçek karenin altına hiç inmez: bu hâlâ fazlaysa Kare üretimi ayarını düşürün. Hemen uygulanır, yeniden başlatmadan kaydedilir.",
+         "setting.stay_under_screen.label": "Ekran hızının altında kal",
+         "setting.subsurface_scatter_quality.about": "Yüzey altı saçılım kalitesi (cilt vb.).",
+         "setting.subsurface_scatter_quality.label": "Yüzey altı saçılım",
+@@ -1586,7 +1586,7 @@
+         "status.fg_mvfg_active": "MVFG her kare için {0} kare üretiyor ({1}x).",
+         "status.fg_needs_upscaler": "Katman ölçekleyicisi (DLSS veya FSR) açık olmalı.",
+         "status.fg_next_present": "{0}: sonraki sunumda etkinleşecek.",
+-        "status.frame_warp_frame_generation": "Streamline kare oluşturma açıkken beklemede (kare oluşturma zamanlaması: Streamline); SUSPECT NATIVE'in kendi kare oluşturması desteklenir.",
++        "status.frame_warp_frame_generation": "Streamline kare oluşturma sırasında, görüntü pencereyi doldurmuyorsa ya da bozulma alanı kapalıysa (SUSPECT_NATIVE_FRAME_WARP_FG_FIELD=0) beklemede kalır.",
+         "status.frame_warp_no_card": "Sunulmuyor: bu kart veya sürücü DLSS çalıştırmıyor.",
+         "status.frame_warp_no_frame": "Derinlik ve kamera içeren bir kare bekleniyor.",
+         "status.frame_warp_said": "Frame Warp: {0}.",
+@@ -1661,7 +1661,7 @@
+         "trainer.done.no_ground": "oradaki zemin yüklenmedi: eski yerine döndün",
+         "trainer.done.no_back": "henüz geri dönülecek bir ışınlanma yok",
+         "trainer.invincible.label": "Yenilmez",
+-        "trainer.invincible.about": "Hiçbir şey sana zarar vermez. Açıkken iki saniyede bir yeniden uygulanır.",
++        "trainer.invincible.about": "Hiçbir şey size zarar veremez. Açık olduğu sürece iki saniyede bir yeniden uygulanır.",
+         "trainer.heal.label": "İyileştir",
+         "trainer.heal.about": "Sağlığın yeniden tam olur.",
+         "trainer.all_off.label": "Tüm anahtarları kapat",
+@@ -1672,29 +1672,29 @@
+         "trainer.infinite_ammo.label": "Sınırsız mermi",
+         "trainer.infinite_ammo.about": "Silahlarının mermisi hiç bitmez.",
+         "trainer.no_ragdoll.label": "Yere yığılma yok",
+-        "trainer.no_ragdoll.about": "Vurulunca veya çarpılınca yere düşmezsin.",
++        "trainer.no_ragdoll.about": "Vurulduğunuzda ya da çarpıldığınızda yere düşmezsiniz.",
+         "trainer.no_fall_damage.label": "Düşme hasarı yok",
+-        "trainer.no_fall_damage.about": "Düşmek sana zarar vermez.",
++        "trainer.no_fall_damage.about": "Düşmeler size zarar vermez.",
+         "trainer.infinite_focus.label": "Sınırsız odak",
+         "trainer.infinite_focus.about": "Odak göstergesi dolu kalır.",
+         "trainer.fast_regen.label": "Hızlı sağlık yenilenmesi",
+         "trainer.fast_regen.about": "Sağlık sekiz kat hızlı geri gelir.",
+         "trainer.bulletproof.label": "Kurşun geçirmez",
+-        "trainer.bulletproof.about": "Mermiler sana zarar vermez.",
++        "trainer.bulletproof.about": "Mermiler size zarar vermez.",
+         "trainer.fireproof.label": "Ateşe dayanıklı",
+-        "trainer.fireproof.about": "Ateş sana zarar vermez.",
++        "trainer.fireproof.about": "Ateş size zarar vermez.",
+         "trainer.explosion_proof.label": "Patlamaya dayanıklı",
+-        "trainer.explosion_proof.about": "Patlamalar sana zarar vermez.",
++        "trainer.explosion_proof.about": "Patlamalar size zarar vermez.",
+         "trainer.stagger_proof.label": "Sendeleme yok",
+-        "trainer.stagger_proof.about": "Vuruşlar ve çarpmalar seni sendeletmez.",
++        "trainer.stagger_proof.about": "Darbeler ve çarpmalar sizi sendeletmez.",
+         "trainer.never_drown.label": "Asla boğulma",
+-        "trainer.never_drown.about": "Su altında kalabilirsin.",
++        "trainer.never_drown.about": "Su altında kalabilirsiniz.",
+         "trainer.see_through.label": "Beni saydam yap",
+         "trainer.see_through.about": "Karakterin yarı saydam çizilir.",
+         "trainer.one_hit_kill.label": "Tek vuruşta öldür",
+         "trainer.one_hit_kill.about": "Vuruşların yüz kat hasar verir.",
+         "trainer.fire_ammo.label": "Yakıcı mermi",
+-        "trainer.fire_ammo.about": "Mermilerin değdiğini ateşe verir.",
++        "trainer.fire_ammo.about": "Mermileriniz tutuşturur.",
+         "trainer.explosive_ammo.label": "Patlayıcı mermi",
+         "trainer.explosive_ammo.about": "Mermilerin patlar.",
+         "trainer.clear_wanted.label": "Aranma seviyesini temizle",
+@@ -1707,30 +1707,30 @@
+         "trainer.never_wanted.about": "Polis asla peşine düşmez.",
+         "trainer.police_ignore.label": "Polis beni yok sayar",
+         "trainer.police_ignore.about": "Polis yaptıklarını görmezden gelir.",
+-        "trainer.everyone_ignores.label": "Herkes beni yok sayar",
+-        "trainer.everyone_ignores.about": "İnsanlar ve polis seni fark etmez.",
++        "trainer.everyone_ignores.label": "Herkes beni görmezden gelsin",
++        "trainer.everyone_ignores.about": "İnsanlar ve polis sizi fark etmez.",
+         "trainer.no_random_police.label": "Rastgele polis yok",
+         "trainer.no_random_police.about": "Devriye gezen polis çıkmaz.",
+         "trainer.fix_vehicle.label": "Aracı onar",
+-        "trainer.fix_vehicle.about": "İçinde olduğun aracı onarır ve temizler.",
++        "trainer.fix_vehicle.about": "İçinde olduğunuz aracı onarır ve temizler.",
+         "trainer.flip.label": "Aracı düzelt",
+-        "trainer.flip.about": "İçinde olduğun aracı yeniden tekerleklerinin üzerine getirir.",
++        "trainer.flip.about": "İçinde olduğunuz aracı tekerleklerinin üstüne koyar.",
+         "trainer.boost.label": "İleri hızlandır",
+-        "trainer.boost.about": "İçinde olduğun aracı hızla ileri iter.",
++        "trainer.boost.about": "İçinde olduğunuz aracı hızla ileri iter.",
+         "trainer.refuel.label": "Yakıt doldur",
+-        "trainer.refuel.about": "İçinde olduğun aracın deposunu doldurur.",
++        "trainer.refuel.about": "İçinde olduğunuz aracın deposunu doldurur.",
+         "trainer.make_filthy.label": "Aracı kirlet",
+-        "trainer.make_filthy.about": "İçinde olduğun aracın her yeri kir, çamur ve su olur.",
++        "trainer.make_filthy.about": "İçinde olduğunuz aracın her yerine kir, çamur ve ıslaklık.",
+         "trainer.invincible_vehicle.label": "Yenilmez araç",
+-        "trainer.invincible_vehicle.about": "İçinde olduğun araç hasar almaz ve lastikleri patlamaz.",
++        "trainer.invincible_vehicle.about": "İçinde olduğunuz araç hasar almaz ve lastikleri patlamaz.",
+         "trainer.auto_repair.label": "Aracı otomatik onar",
+-        "trainer.auto_repair.about": "İçinde olduğun araç, bindiğinde ve her çarpma ya da hasardan sonra onarılır.",
++        "trainer.auto_repair.about": "İçinde olduğunuz araç, bindiğinizde ve her darbe ya da hasardan sonra onarılır.",
+         "trainer.always_clean.label": "Araç hep temiz",
+-        "trainer.always_clean.about": "İçinde olduğun araç temiz kalır.",
++        "trainer.always_clean.about": "İçinde olduğunuz araç temiz kalır.",
+         "trainer.infinite_fuel.label": "Sınırsız yakıt",
+-        "trainer.infinite_fuel.about": "İçinde olduğun aracın deposu dolu kalır.",
++        "trainer.infinite_fuel.about": "İçinde olduğunuz aracın deposu hep dolu kalır.",
+         "trainer.unlimited_nitrous.label": "Sınırsız nitro",
+-        "trainer.unlimited_nitrous.about": "İçinde olduğun araca nitro takar ve onu dolu tutar.",
++        "trainer.unlimited_nitrous.about": "İçinde olduğunuz araca nitro takar ve hep dolu tutar.",
+         "trainer.time_of_day.label": "Günün saati",
+         "trainer.time_of_day.about": "Gece yarısından geç akşama kadar üç saatlik adımlarla saat, sol ve sağ ile seçilir; ilki oyunun saatini olduğu gibi bırakır.",
+         "trainer.sync_clock.label": "Saati PC ile eşitle",
+@@ -1746,11 +1746,11 @@
+         "trainer.keep_area_clear.label": "Çevreyi boş tut",
+         "trainer.keep_area_clear.about": "Çevrende insan ve trafik yok.",
+         "trainer.waypoint.label": "Harita işaretine",
+-        "trainer.waypoint.about": "Oradaki zemin yüklenince seni (ve içinde olduğun aracı) haritada koyduğun işarete götürür.",
++        "trainer.waypoint.about": "Zemin yüklenince sizi (ve içinde olduğunuz aracı) haritadaki işarete götürür.",
+         "trainer.forward_5.label": "5 m ileri",
+-        "trainer.forward_5.about": "Seni 5 m ileri götürür.",
++        "trainer.forward_5.about": "Sizi 5 m ileri götürür.",
+         "trainer.go_back.label": "Geri dön",
+-        "trainer.go_back.about": "Son ışınlanmanın seni aldığı yere geri dönersin.",
++        "trainer.go_back.about": "Son ışınlanmadan önce bulunduğunuz yere döner.",
+         "look.section.pad_bindings": "Kumanda atamaları",
+         "look.section.share_controls": "Kontrolleri paylaş",
+         "look.padbind.button.a": "A / Çarpı",
+@@ -1794,7 +1794,7 @@
+         "trainer.section.options": "Seçenekler",
+         "trainer.untested": "Oyunun kendi betik işlevlerini betik iş parçacığında çağırır. settings.ini yanındaki trainer.ini dosyasında tutulur. Kısayolu da onu çalıştırır.",
+         "trainer.hotkey.how": "Üçgen / Y: kısayol ata (klavyede F veya H ya da satırdaki KISAYOL ATA'ya tıkla). Bir kumanda kombinasyonu veya bir tuş; satırda gösterilir.",
+-        "trainer.hotkey.prompt": "{0} için kombinasyona bas: bir değiştirici tuşu (Create, View, L3 veya R3) basılı tut, sonra bir düğmeye bas; ya da istersen Ctrl / Shift / Alt ile bir tuşa bas. Daire / B veya Esc iptal eder, Kare / X veya Delete siler.",
++        "trainer.hotkey.prompt": "{0} için kombinasyona basın: bir niteleyiciyi (Create, View, L3 ya da R3) basılı tutup bir düğmeye, ya da istersenize Ctrl / Shift / Alt ile bir tuşa basın. Daire / B ya da Esc iptal eder, Kare / X ya da Delete temizler.",
+         "trainer.hotkey.tag": "Bir kombinasyona bas",
+         "trainer.hotkey.timeout": "Hiçbir kombinasyona basılmadı: kısayol değişmedi.",
+         "trainer.hotkey.cancelled": "Kısayol değişmedi.",
+@@ -1803,19 +1803,19 @@
+         "trainer.hotkey.refused": "{0} kullanılamaz: {1}",
+         "trainer.hotkey.taken": "{0} şunda kullanılıyor: {1}. Bu seçeneğe vermek için tekrar bas ya da iptal için Daire / B / Esc.",
+         "trainer.hotkey.pick": "Önce bir bölüm aç ve bir seçenek seç: sonra Üçgen / Y kısayolunu atar. “Tümünü sıfırla” listenin altındaki çubuktadır.",
+-        "trainer.combo.needs_modifier": "Önce bir değiştirici tuşu (Create, View, L3 veya R3) basılı tut, sonra düğmeye bas. Kanatçıklar, Guide ve Share / sessiz tek başına çalışır.",
++        "trainer.combo.needs_modifier": "Önce bir niteleyiciyi (Create, View, L3 ya da R3) basılı tutun, sonra düğmeye basın. Arka pedallar, Guide ve Share / mute tek başına çalışır.",
+         "trainer.combo.is_menu": "F1 menüsünü açıyor",
+         "trainer.combo.is_first_person": "birinci / üçüncü şahıs arasında geçiş yapıyor",
+         "trainer.combo.two_modifiers": "iki düğme de değiştirici",
+         "trainer.combo.suspect_key": "SUSPECT NATIVE o tuşu kullanıyor (Esc, F1, F3, F7, F10, F11)",
+         "look.padbind.trainer_note": "Bir trainer seçeneği: kısayolunu Trainer sekmesinde atayın veya değiştirin (Üçgen / Y).",
+-        "trainer.section.spawn": "Oluştur",
++        "trainer.section.spawn": "Araç çağır",
+         "trainer.section.money": "Para",
+         "trainer.section.character": "Karakter",
+         "trainer.section.camera": "Kamera ve HUD",
+         "trainer.section.story": "Hikâye",
+         "trainer.super_strength.label": "Süper güç",
+-        "trainer.super_strength.about": "Yakın dövüş vuruşları vurduğun kişiyi fırlatır.",
++        "trainer.super_strength.about": "Yakın dövüş vuruşlarınız vurduğunuz kişiyi savurur.",
+         "trainer.noclip.label": "Noclip",
+         "trainer.noclip.about": "Kamera her şeyin içinden uçarken karakterin (veya aracın) olduğu yerde kalır: hareket için W A S D veya sol çubuk, yukarı ve aşağı için Boşluk / Ctrl veya tetikler, hızlanmak için Shift. Kapatılınca karakterin kameranın olduğu yere, alttaki zemine konur.",
+         "trainer.fly.label": "Serbest bakış",
+@@ -1849,7 +1849,7 @@
+         "trainer.invisible_vehicle.label": "Görünmez araç",
+         "trainer.invisible_vehicle.about": "Aracın görünmez. Kapatınca yeniden görünür.",
+         "trainer.seatbelt.label": "Emniyet kemeri",
+-        "trainer.seatbelt.about": "Çarpışmada ön camdan fırlamazsın.",
++        "trainer.seatbelt.about": "Kazada ön camdan fırlamazsınız.",
+         "trainer.radio_next.label": "Radyo: sonraki parça",
+         "trainer.radio_next.about": "Çalan istasyonda sonraki parçaya geçer.",
+         "trainer.suspect_up.label": "Şüpheli yıldızı +1",
+@@ -1857,7 +1857,7 @@
+         "trainer.suspect_down.label": "Şüpheli yıldızı -1",
+         "trainer.suspect_down.about": "Bir şüpheli yıldızı eksik.",
+         "trainer.lock_suspect_stars.label": "Şüpheli yıldızlarını kilitle",
+-        "trainer.lock_suspect_stars.about": "Şüpheli yıldızlarını, açtığın andaki sayıda tutar.",
++        "trainer.lock_suspect_stars.about": "Açtığınız andaki şüpheli yıldızlarınızı sabit tutar.",
+         "trainer.waves.label": "Okyanus dalgaları",
+         "trainer.waves.about": "Beaufort ölçeğine göre denizin durumu, 0 sakinden 12 kasırgaya, sol ve sağ ile seçilir; ilki her havaya kendi dalgalarını bırakır.",
+         "trainer.sea_level.label": "Deniz seviyesi",
+@@ -1865,21 +1865,21 @@
+         "trainer.nuke_waypoint.label": "İşareti havaya uçur",
+         "trainer.nuke_waypoint.about": "Haritadaki işarette büyük patlamalardan bir halka (en az 150 m uzakta olmalı).",
+         "trainer.objective.label": "Görev hedefine",
+-        "trainer.objective.about": "Seni görevin GPS rotasının sonuna ışınlar.",
++        "trainer.objective.about": "Sizi görevin GPS rotasının sonuna ışınlar.",
+         "trainer.nearest_road.label": "En yakın yol",
+-        "trainer.nearest_road.about": "Seni en yakın yola ışınlar (300 m içinde).",
++        "trainer.nearest_road.about": "Sizi en yakın yola ışınlar (300 m içinde).",
+         "trainer.save_position.label": "Konumu kaydet",
+-        "trainer.save_position.about": "Bulunduğun yeri hatırlar (oyun kapanana kadar).",
++        "trainer.save_position.about": "Bulunduğunuz yeri hatırlar (oyun kapanana kadar).",
+         "trainer.load_position.label": "Kayıtlı konuma git",
+-        "trainer.load_position.about": "Seni kaydettiğin konuma ışınlar.",
++        "trainer.load_position.about": "Sizi kaydettiğiniz konuma ışınlar.",
+         "trainer.reveal_map.label": "Haritayı aç",
+         "trainer.reveal_map.about": "Tüm haritadaki sisi kaldırır. İki kez bas: geri alınamaz ve birkaç saniye sürer.",
+         "trainer.switch_character.label": "Jason / Lucia geçişi",
+         "trainer.switch_character.about": "Yanındaki diğer başkarakterin kontrolüne geçer. Araçta, görevde veya ara sahnede olmaz.",
+         "trainer.jason_profile.label": "Jason'ın suç profili",
+-        "trainer.jason_profile.about": "Jason'ın profilini sol ve sağ ile seç: oyunun kendi profili, Psikopat, Vahşi, Kaşarlanmış veya Profesyonel; A onu ayarlar ve sabit tutar. Kaydını değiştirir: önce yedeğini al.",
++        "trainer.jason_profile.about": "Jason'ın profilini sol ve sağ ile seçin: oyunun kendi ayarı, Psycho, Violent, Hardened ya da Professional; A uygular ve sabit tutar. Kaydınızı değiştirir: önce yedekleyin.",
+         "trainer.lucia_profile.label": "Lucia'nın suç profili",
+-        "trainer.lucia_profile.about": "Lucia'nın profilini sol ve sağ ile seç: oyunun kendi profili, Psikopat, Vahşi, Kaşarlanmış veya Profesyonel; A onu ayarlar ve sabit tutar. Kaydını değiştirir: önce yedeğini al.",
++        "trainer.lucia_profile.about": "Lucia'nın profilini sol ve sağ ile seçin: oyunun kendi ayarı, Psycho, Violent, Hardened ya da Professional; A uygular ve sabit tutar. Kaydınızı değiştirir: önce yedekleyin.",
+         "trainer.wet_all.label": "Islat: her şey",
+         "trainer.wet_all.about": "Cildi, saçı ve giysileri sırılsıklam eder.",
+         "trainer.wet_skin.label": "Islat: cilt",
+@@ -1889,11 +1889,11 @@
+         "trainer.wet_clothes.label": "Islat: giysiler",
+         "trainer.wet_clothes.about": "Yalnızca giysiler ıslak.",
+         "trainer.dry_off.label": "Kurut",
+-        "trainer.dry_off.about": "Seni kurutur.",
++        "trainer.dry_off.about": "Sizi kurutur.",
+         "trainer.hide_me.label": "Beni gizle",
+-        "trainer.hide_me.about": "Oyunun oyuncuyu gizlediği zamanlardaki gibi, diğerleri seni görmez.",
++        "trainer.hide_me.about": "Oyunun oyuncuyu gizlediği zamanki gibi, başkaları sizi görmez.",
+         "trainer.free_camera.label": "Serbest kamera",
+-        "trainer.free_camera.about": "W A S D veya sol çubukla uçurduğun bir kamera (Boşluk / Ctrl veya tetikler: yukarı ve aşağı); sen olduğun yerde kalırsın.",
++        "trainer.free_camera.about": "W A S D ya da sol çubukla uçurduğunuz bir kamera (Boşluk / Ctrl ya da tetikler: yukarı ve aşağı); siz yerinizde kalırsınız.",
+         "trainer.hide_hud.label": "HUD'u gizle",
+         "trainer.hide_hud.about": "Fotoğraf modundaki gibi HUD yok.",
+         "trainer.night_vision.label": "Gece görüşü",
+@@ -1911,7 +1911,7 @@
+         "trainer.add_cash_1m.label": "$1,000,000 ekle",
+         "trainer.add_cash_1m.about": "Oynanan karakterin cüzdanına para ekler.",
+         "trainer.remove_tracker.label": "Takip cihazını sök",
+-        "trainer.remove_tracker.about": "Polis izleyemesin diye içinde olduğun aracın takip cihazını söker. Oluşturduğun araçlarınki kendiliğinden sökülür. İlk kullanım oyunun takip cihazlarını belleğinde arar; bu birkaç saniye sürer.",
++        "trainer.remove_tracker.about": "İçinde olduğunuz aracın takip cihazını söker, böylece polis onu izleyemez. Çağırdığınız araçlarınki kendiliğinden sökülür. İlk kullanım oyunun takip cihazlarını bellekte arar, birkaç saniye sürer.",
+         "trainer.done.no_weapon": "önce eline bir silah al",
+         "trainer.done.weapon_cleaned": "silah temizlendi",
+         "trainer.done.locked": "araç kilitlendi",
+@@ -1978,13 +1978,13 @@
+         "trainer.fold.weapons": "{0} silah · {1} seçenek",
+         "trainer.fold.value": "{0} seçenek · {1} açık",
+         "trainer.fold.bound_value": "kısayollu: {0}",
+-        "trainer.fold.about": "Enter bu bölümün sayfasını açar; geri, bölümlere döner. “Atanmış kısayollar” kısayolu olan seçenekleri listeler. Tüm seçeneklerde aramak için / tuşuna bas.",
++        "trainer.fold.about": "Enter bu bölümün sayfasını açar; geri tuşu bölümlere döner. Atanmış kısayollar, kısayolu olan seçenekleri listeler. Tüm seçeneklerde aramak için / tuşuna basın.",
+         "trainer.vehicles.how": "Sol ve sağ bir araç seçer; Enter (ya da tıklama) onu oluşturur. Satırı durumu gösterir: bekleniyor, yükleniyor, yerleştiriliyor.",
+         "trainer.spawn.asked": "Bekleniyor…",
+         "trainer.spawn.loading": "Yükleniyor…",
+         "trainer.spawn.placing": "Yerleştiriliyor…",
+-        "trainer.spawn.note": "Oluşturuluyor: {0}…",
+-        "trainer.vehicles.about": "Aracı önünde oluşturur ve seni içine bindirir. Araç senindir: çalıntı değildir ve polise hiçbir şey bildirilmez.",
++        "trainer.spawn.note": "{0} çağrılıyor…",
++        "trainer.vehicles.about": "Aracı önünüze çağırır ve sizi içine oturtur. Araç sizindir: çalıntı sayılmaz ve polise hiçbir şey bildirilmez.",
+         "trainer.weapons.handguns": "Tabancalar",
+         "trainer.weapons.smgs": "Hafif makineliler",
+         "trainer.weapons.shotguns": "Pompalı tüfekler",
+@@ -1996,27 +1996,27 @@
+         "trainer.weapons.throwables": "Atılabilirler",
+         "trainer.weapons.melee": "Yakın dövüş",
+         "trainer.weapons.tools": "Aletler",
+-        "trainer.weapons.how": "Sol ve sağ bir silah seçer; Enter (ya da tıklama) onu sana verir.",
+-        "trainer.weapons.about": "Silahı mühimmatıyla sana verir. Silah çarkına gider.",
++        "trainer.weapons.how": "Sol ve sağ bir silah seçer; Enter (ya da tıklama) onu size verir.",
++        "trainer.weapons.about": "Silahı mühimmatıyla verir. Silah çarkınıza eklenir.",
+         "trainer.weapons.note": "Veriliyor: {0}…",
+         "trainer.done.weapon_given": "Silah verildi: silah çarkında.",
+-        "trainer.done.weapon_refused": "Oyun silahı vermedi: belki zaten taşıyorsun ya da o türden taşıyabileceğin kadarını taşıyorsun.",
++        "trainer.done.weapon_refused": "Oyun silahı vermedi: onu zaten taşıyor ya da o türden taşıyabileceğiniz kadarına sahip olabilirsiniz.",
+         "trainer.loadouts": "Teçhizatlar",
+-        "trainer.loadouts.about": "Sana mühimmatıyla bir silah seti verir: her biri sırayla silah çarkına gider.",
+-        "trainer.loadouts.how": "Sol ve sağ bir set seçer; Enter (ya da tıklama) onu sana verir.",
++        "trainer.loadouts.about": "Size mühimmatıyla bir silah seti verir: her biri sırayla silah çarkına gider.",
++        "trainer.loadouts.how": "Sol ve sağ bir set seçer; Enter (ya da tıklama) onu size verir.",
+         "trainer.loadouts.note": "{0} seti veriliyor…",
+         "trainer.loadouts.basic": "Temel",
+         "trainer.loadouts.police": "Polis",
+         "trainer.loadouts.swat": "SWAT",
+         "trainer.loadouts.heavy": "Ağır",
+         "trainer.done.loadout_given": "Teçhizat verildi: silahları silah çarkında.",
+-        "trainer.done.loadout_refused": "Oyun setten hiçbir silah vermedi: belki zaten taşıyorsun.",
++        "trainer.done.loadout_refused": "Oyun setten hiçbir silah vermedi: belki onları zaten taşıyorsunuz.",
+         "trainer.tempt.label": "Aklımı çelme",
+-        "trainer.tempt.about": "Trainer sekmesini kaldırır ve tüm trainer seçeneklerini ve kısayollarını durdurur. Geri almak için trainer.ini dosyasında (settings.ini yanında) dont_tempt_me = off yap ve oyunu yeniden başlat.",
++        "trainer.tempt.about": "Trainer sekmesini kaldırır ve tüm trainer seçeneklerini ve kısayollarını durdurur. Geri getirmek için trainer.ini dosyasında (settings.ini yanında) dont_tempt_me = off yazın ve oyunu yeniden başlatın.",
+         "trainer.tempt.ask_title": "Aklımı çelme?",
+-        "trainer.tempt.ask_text": "Trainer sekmesi kalkar ve tüm trainer seçenekleri ile kısayolları durur. trainer.ini dosyasında dont_tempt_me = off ayarını kendin yapana kadar böyle kalır.",
++        "trainer.tempt.ask_text": "Trainer sekmesi kaybolur, tüm trainer seçenekleri ve kısayolları durur. trainer.ini dosyasında dont_tempt_me = off yazana kadar böyle kalır.",
+         "bench.advisor.run_help": "Benchmark çalıştır: önce planı gösterir (neyin test edildiği, hangi konsol profiliyle, yaklaşık ne kadar süreceği). Ardından oyun, SUSPECT NATIVE'in kendi kaydıyla ayrı bir Benchmark profilinde yeniden başlar, kalabalık bir şehir rotasını her ayar değeri için bir kez uçar, ayarları seçer ve adlandırılmış bir ayar profili olarak kaydeder. Kayıtların ve ayarların asla değişmez. F1 veya Esc iptal eder.",
+-        "bench.advisor.run_help_native": "Benchmark çalıştır: önce planı gösterir (neyin test edildiği, hangi konsol profiliyle, yaklaşık ne kadar süreceği). Ardından oyun, kayıtlarının bir kopyasıyla yeniden başlar, karakteri şehirde üç yere koyar ve her ayar değerini orada ölçer (plan buna uçuş der). Karakter yalnızca durur: bu doğru, hiçbir şeye basma. Mesajlar ne kadar ilerlediğini gösterir. Seçilen ayarlar adlandırılmış bir ayar profili olarak kaydedilir. Kayıtların ve ayarların asla değişmez. F1 veya Esc iptal eder.",
++        "bench.advisor.run_help_native": "Benchmark çalıştır: önce planı gösterir (neyin test edildiği, hangi konsol profiliyle, yaklaşık ne kadar süreceği). Ardından oyun, kayıtlarınızın bir kopyasıyla yeniden başlar, karakteri şehirde üç yere koyar ve her ayar değerini orada ölçer (plan buna uçuş der). Karakter yalnızca durur: bu doğru, hiçbir şeye basmayın. Mesajlar ne kadar ilerlediğini gösterir. Seçilen ayarlar adlandırılmış bir ayar profili olarak kaydedilir. Kayıtlarınız ve ayarlarınız asla değişmez. F1 veya Esc iptal eder.",
+         "bench.err.no_folder": "Ayar dosyası oyunun veri klasöründe değil: benchmark yok.",
+         "bench.err.no_restart": "Benchmark başlamadı: oyun yeniden başlatılamadı.",
+         "bench.err.no_route": "Bu sürümde benchmark rotası yok.",
+@@ -2038,9 +2038,9 @@
+         "bench.plan.dlss5_help": "Her uçuş ve profil için DLSS 5 sinirsel işleme açık ya da kapalı. Ölçekleyici DLSS olur ve FPS'e mal olur. Sol / Sağ değiştirir. Yalnızca NVIDIA kartlar.",
+         "bench.plan.flights": "en fazla {0} uçuş • ~{1} dk",
+         "bench.plan.goal": "Hedef",
+-        "bench.plan.help": "Başlat: oyun SUSPECT NATIVE'in Benchmark profilinde yeniden başlar ve her adımı sensiz çalıştırır. F1 veya Esc istediğin an iptal eder ve ayarlarını geri getirir. Tahmin çalışma sırasında güncellenir. Bitince oyun bir kez daha profiline yeniden başlar ve sonuçları açar: bu yeniden başlatma normaldir, çökme değildir.",
++        "bench.plan.help": "Başlat: oyun Suspect Native'ın Benchmark profilinde yeniden başlar ve her adımı siz olmadan çalıştırır. F1 veya Esc istediğiniz an iptal eder ve ayarlarınızı geri getirir. Tahmin çalışma sırasında güncellenir. Bitince oyun bir kez daha profilinize yeniden başlar ve sonuçları açar: bu yeniden başlatma normaldir, çökme değildir.",
+         "bench.plan.minutes": "~{0} dk",
+-        "bench.plan.rays_help": "Her uçuş ve profil için ışın izleme açık ya da kapalı; test onu asla senin yerine kapatmaz. Sol / Sağ değiştirir. Açıkken uzak RT gölgeleri bir adımdır.",
++        "bench.plan.rays_help": "Her uçuş ve profil için ışın izleme açık ya da kapalı; test onu asla sizin yerinize kapatmaz. Sol / Sağ değiştirir. Açıkken uzak RT gölgeleri bir adımdır.",
+         "bench.plan.replace": "Yerine geçer",
+         "bench.plan.replace_help": "Altı ayar yuvasının hepsi dolu. Sol / Sağ, sonucun yerine geçeceği yuvayı seçer.",
+         "bench.plan.resolution_help": "Her uçuşun ve profilin çıkış boyutu; ayarlanmaz. Sol / Sağ birini seçer, Şu anki ayar seninkini korur. Başlangıçta geçerli olur.",
+@@ -2061,7 +2061,7 @@
+         "bench.results.full_short": "kaydedilmedi: altı yuvanın hepsi dolu",
+         "bench.results.gain": "{0} ({1} FPS)",
+         "bench.results.goal": "Hedef",
+-        "bench.results.help": "Son benchmark'ın seçtiği ayarlar, her birinin temel ölçüme göre kazancı ve son kontrolün sayıları. \"Bu profili yükle\" onları uygular. Hiçbir şey kaydedilmediyse yüklenecek bir şey yoktur: nedeni \"Kaydedilen ad\" satırında yazar. O zaman yeniden çalıştır (tek bir uzun kare bile Stable hedefini kaçırmaya yeter) ya da plan sayfasında Balanced, daha düşük bir çözünürlük seç veya ışın izlemeyi kapat.",
++        "bench.results.help": "Son benchmark'ın seçtiği ayarlar, her birinin temel ölçüme göre kazancı ve son kontrolün sayıları. \"Bu profili yükle\" onları uygular. Hiçbir şey kaydedilmediyse yüklenecek bir şey yoktur: nedeni \"Kaydedilen ad\" satırında yazar. O zaman yeniden çalıştırın (tek bir uzun kare bile Sabit hedefini kaçırmaya yeter) ya da plan sayfasında Dengeli, daha düşük bir çözünürlük seçin veya ışın izlemeyi kapatın.",
+         "bench.results.load": "Bu profili yükle",
+         "bench.results.load_value": "Yükle",
+         "bench.results.measured": "Son kontrol",
+@@ -2081,7 +2081,7 @@
+         "bench.results.still_on": "Hâlâ açık",
+         "bench.results.still_on_tip": "Hâlâ açık: {0}. Benchmark bunları asla kapatmaz ve FPS düşürürler. Plan sayfasında birini kapatıp yeniden çalıştır.",
+         "bench.results.title": "Benchmark sonuçları",
+-        "bench.results.too_slow": "{0}: oyun tüm ayarlar en iyideyken rotayı uçmak için fazla yavaştı • hiçbir şey kaydedilmedi. Plan sayfasında daha düşük bir çözünürlük seç ya da ışın izlemeyi kapat.",
++        "bench.results.too_slow": "{0}: oyun tüm ayarlar en iyideyken rotayı uçmak için fazla yavaştı • hiçbir şey kaydedilmedi. Plan sayfasında daha düşük bir çözünürlük seçin ya da ışın izlemeyi kapatın.",
+         "bench.results.why_cut": "ölçüm erken bitti",
+         "bench.results.why_goal": "hiçbir ayar {0} FPS'yi sürekli koruyamadı",
+         "bench.results.why_none": "sonuç yok",
+@@ -2092,7 +2092,7 @@
+         "bench.run.no_world": "Benchmark durdu: benchmark kaydı yüklenmedi. Ayarların geri getirildi.",
+         "bench.run.progress": "Benchmark {0}/{1} • {2} • yaklaşık {3} dk kaldı",
+         "bench.run.restart_for": "Benchmark • {0} için yeniden başlatılıyor • yaklaşık {1} dk kaldı",
+-        "bench.run.restart_yourself": "Profiline dönmek için oyunu yeniden başlat.",
++        "bench.run.restart_yourself": "Profilinize dönmek için oyunu yeniden başlatın.",
+         "bench.run.restarting": "Benchmark • Benchmark profiline yeniden başlatılıyor",
+         "bench.run.restarting_back": "Oyun şimdi profiline yeniden başlıyor. Bu normaldir, çökme değildir.",
+         "bench.run.settle": "Benchmark • Gölgelendiricilerin bitmesi bekleniyor",
+@@ -2157,11 +2157,11 @@
+         "achievements.13.name": "Uzun yol",
+         "achievements.13.desc": "%100 tamamlamaya ulaş.",
+         "achievements.14.name": "Akrobasi tutkunları",
+-        "achievements.14.desc": "250 akrobasi yap.",
++        "achievements.14.desc": "250 akrobasi yapın.",
+         "achievements.15.name": "Geniş ilgi alanları",
+-        "achievements.15.desc": "Her etkinlik türünü en az bir kez dene.",
++        "achievements.15.desc": "Her etkinlik türünü en az bir kez deneyin.",
+         "achievements.16.name": "Nişancı",
+-        "achievements.16.desc": "Atış poligonundaki tüm meydan okumalarda altın al.",
++        "achievements.16.desc": "Atış poligonundaki tüm meydan okumalarda altın alın.",
+         "achievements.17.name": "Top Fun",
+         "achievements.17.desc": "Tüm Top Fun yarışlarını kazan.",
+         "achievements.18.name": "Şöhret değil para",
+@@ -2183,13 +2183,13 @@
+         "achievements.26.name": "Dönüp durmak",
+         "achievements.26.desc": "Tyrone’un son görevini tamamla.",
+         "achievements.27.name": "Daha çok pozitiflik",
+-        "achievements.27.desc": "Tüm meditasyon noktalarında meditasyon yap.",
++        "achievements.27.desc": "Tüm meditasyon noktalarında meditasyon yapın.",
+         "achievements.28.name": "Adil oyun",
+         "achievements.28.desc": "Bret için eşsiz bir hayvan avla.",
+         "achievements.29.name": "Desteye dokunma",
+         "achievements.29.desc": "3 tam koleksiyon kartı seti topla.",
+         "achievements.30.name": "Keşif",
+-        "achievements.30.desc": "WAiNK uygulamasını 100 yerde kullan.",
++        "achievements.30.desc": "WAiNK uygulamasını 100 yerde kullanın.",
+         "achievements.31.name": "Son olarak",
+         "achievements.31.desc": "50 meydan okumayı tamamla.",
+         "achievements.32.name": "Ateşli çift",
+@@ -2199,9 +2199,9 @@
+         "achievements.34.name": "Keskin göz",
+         "achievements.34.desc": "100 araç keşfet.",
+         "achievements.35.name": "Hızlı tetik",
+-        "achievements.35.desc": "Tek bir savaş odağı kullanımında 5 düşman indir.",
++        "achievements.35.desc": "Tek bir savaş odağı kullanımında 5 düşman indirin.",
+         "achievements.36.name": "Yakalayabilirsen yakala",
+-        "achievements.36.desc": "Havalimanından izinsiz kalkış yap.",
++        "achievements.36.desc": "Havalimanından izinsiz kalkış yapın.",
+         "achievements.37.name": "Tank uzmanı",
+         "achievements.37.desc": "Bir Rhino’nun içi sıcak olur.",
+         "achievements.38.name": "Görünmez",
+@@ -2235,16 +2235,16 @@
+         "achievements.52.name": "Büyük harcama",
+         "achievements.52.desc": "Dükkânlarda 100.000 $ harca.",
+         "achievements.53.name": "Küçük kutular",
+-        "achievements.53.desc": "Satılık tüm garajları satın al.",
++        "achievements.53.desc": "Satılık tüm garajları satın alın.",
+         "achievements.54.name": "Birazdan oradayım",
+-        "achievements.54.desc": "Scooter Bros uygulamasıyla 10 araç kaydet.",
++        "achievements.54.desc": "Scooter Bros uygulamasıyla 10 araç kaydedin.",
+         "achievements.55.name": "Vice Got a Price!",
+-        "achievements.55.desc": "Diğer tüm başarımları aç.",
++        "achievements.55.desc": "Diğer tüm başarımları açın.",
+         "trainer.ragdoll.label": "Ragdoll yok",
+-        "trainer.ragdoll.about": "Vurulduğunda, itildiğinde ya da çarpıldığında düşmez, sendelemezsin.",
++        "trainer.ragdoll.about": "Vurulduğunuzda, itildiğinizde ya da çarpıldığınızda düşmez, sendelemezsiniz.",
+         "trainer.ragdoll.pick1": "açık",
+         "trainer.proofs.label": "Şuna karşı korumalı",
+-        "trainer.proofs.about": "Sana zarar vermeyenler: mermi, ateş, patlama ya da üçü birden. Ölümsüzlük zaten hepsini kapsar.",
++        "trainer.proofs.about": "Size zarar vermeyenler: mermi, ateş, patlama ya da üçü birden. Ölümsüzlük zaten hepsini kapsar.",
+         "trainer.proofs.pick1": "mermi",
+         "trainer.proofs.pick2": "ateş",
+         "trainer.proofs.pick3": "patlamalar",
+@@ -2268,11 +2268,11 @@
+         "trainer.fly_camera.pick2": "hızlı",
+         "trainer.add_cash.label": "Para ekle",
+         "trainer.add_cash.about": "Sol ve sağ ile bir tutar seç, Enter oynanan karakterin cüzdanına ekler.",
+-        "trainer.add_cash.pick0": "$10,000",
+-        "trainer.add_cash.pick1": "$100,000",
+-        "trainer.add_cash.pick2": "$1,000,000",
++        "trainer.add_cash.pick0": "10.000 $",
++        "trainer.add_cash.pick1": "100.000 $",
++        "trainer.add_cash.pick2": "1.000.000 $",
+         "trainer.wetness.label": "Islak ya da kuru",
+-        "trainer.wetness.about": "Sol ve sağ ile seç, Enter: cildi, saçı ve kıyafetleri ya da birini ıslatır veya seni kurutur.",
++        "trainer.wetness.about": "Sol ve sağ ile seçin, Enter: cildi, saçı ve kıyafetleri ya da birini ıslatır veya sizi kurutur.",
+         "trainer.wetness.pick0": "tamamen ıslak",
+         "trainer.wetness.pick1": "cilt",
+         "trainer.wetness.pick2": "saç",
+@@ -2293,13 +2293,13 @@
+         "trainer.no_traffic.label": "Trafik yok",
+         "trainer.no_traffic.about": "Etrafında trafik yok.",
+         "trainer.auto_flip.label": "Otomatik düzelt",
+-        "trainer.auto_flip.about": "İçinde olduğun araç birkaç saniye ters ya da yan kalırsa tekerleklerinin üstüne konur.",
++        "trainer.auto_flip.about": "İçinde olduğunuz araç birkaç saniye ters ya da yan kalırsa tekerleklerinin üstüne konur.",
+         "trainer.freeze_vehicle.label": "Aracı dondur",
+-        "trainer.freeze_vehicle.about": "İçinde olduğun araç havada ya da yerde, tam olduğu yerde kalır.",
++        "trainer.freeze_vehicle.about": "İçinde olduğunuz araç havada ya da yerde, tam olduğu yerde kalır.",
+         "trainer.auto_waypoint.label": "İşarete otomatik ışınlan",
+-        "trainer.auto_waypoint.about": "Haritaya koyduğun her işaret, zemin yüklenince seni (ve aracını) oraya götürür. Açtığında zaten konmuş olan atlanır.",
++        "trainer.auto_waypoint.about": "Haritaya koyduğunuz her işaret, zemin yüklenince sizi (ve içinde olduğunuz aracı) oraya götürür. Özelliği açtığınızda zaten konmuş olan işarete dokunulmaz.",
+         "trainer.nearest_vehicle.label": "En yakın araca bin",
+-        "trainer.nearest_vehicle.about": "Seni en yakın aracın (30 m içinde) sürücü koltuğuna oturtur.",
++        "trainer.nearest_vehicle.about": "Sizi en yakın aracın (30 m içinde) sürücü koltuğuna oturtur.",
+         "trainer.done.in_vehicle": "zaten bir araçtasın",
+         "trainer.done.no_vehicle_near": "30 m içinde araç yok",
+         "trainer.done.into_vehicle": "en yakın araçta",
+@@ -2350,7 +2350,7 @@
+         "online.tp_friend": "Bir arkadaşa ışınlan",
+         "online.tp_friend.about": "Sizi ilk diğer oyuncunun yanına götürür.",
+         "online.ride": "Bir arkadaşla git",
+-        "online.ride.about": "Sizi araç süren bir arkadaşın yolcu koltuğuna oturtur; yeniden Enter indirir.",
++        "online.ride.about": "Araç süren bir arkadaşın yolcu koltuğuna bindirir; yeniden Enter indirir.",
+         "online.tp_objective": "Ev sahibinin hedefine ışınlan",
+         "online.tp_objective.about": "Sizi ev sahibinin hikâye görevinin hedefine götürür.",
+         "online.summon_all": "Herkesi buraya çağır",
+@@ -2522,7 +2522,7 @@
+         "setting.heat_haze.label": "Sıcak pus",
+         "setting.heat_haze.about": "Kapalı: sıcak zeminin üstündeki hava titreşmez.",
+         "setting.hw_rt_compact.label": "RT sıkıştırma (HW)",
+-        "setting.hw_rt_compact.about": "Oyun istediğinde yapılar küçültülür. Bu programda başka bir yol yoktur.",
++        "setting.hw_rt_compact.about": "Oyun istediğinde yapılar küçültülür. Bu programda başka yolu yoktur.",
+         "setting.hw_rt_host.label": "RT kurulumu (donanım)",
+         "setting.hw_rt_host.about": "Kartın kendi kurucusu, kendine ait bellekte. Bu programda başka bir yol yoktur.",
+         "setting.hw_rt_positions.label": "RT isabet üçgenleri (HW)",
+@@ -2538,7 +2538,7 @@
+         "setting.mirror_light.label": "Ayna ışığı",
+         "setting.mirror_light.about": "Aynalarda, yoksa siyah olan odayı aydınlatır. Fazlası daha parlaktır. Işık tahmini gerekir. Yalnızca ışın izleme kapalıyken.",
+         "setting.neural_rendering.label": "Sinirsel işleme (DLSS 5)",
+-        "setting.neural_rendering.about": "Varsayılan olarak kapalı. Ölçekleyici olarak DLSS veya FSR, bunu destekleyen bir kart ve sürücü ile NVIDIA'nın dlss klasörüne senin koyduğun kendi nvngx_dlssnr.dll dosyası gerekir.",
++        "setting.neural_rendering.about": "Varsayılan olarak kapalı. Ölçekleyici olarak DLSS ya da FSR, bunu destekleyen bir kart ve sürücü ile dlss klasörüne sizin koyacağınız NVIDIA'nın kendi nvngx_dlssnr.dll dosyası gerekir.",
+         "setting.neural_rendering_scale.label": "Sinirsel işleme çözünürlüğü",
+         "setting.neural_rendering_scale.about": "Modelin çözünürlüğünü belirler. Düşük ayarlar GPU işini ve ince ayrıntıyı azaltır. Ekran çözünürlüğü aynı kalır.",
+         "setting.neutral_probe.label": "Nötr sonda ışığı",
+@@ -2571,31 +2571,31 @@
+         "setting.weather.about": "Yağmur: yağışlı havalarda gerçekten yağmur yağar. Değişken: ayrıca her hava sırayla gelir, mevsimler ve hikâye izlenmez.",
+         "neural.section": "Sinirsel işleme",
+         "neural.enabled.label": "DLSS 5'i etkinleştir",
+-        "neural.enabled.about": "NVIDIA'nın DLSS 5 sinirsel işlemesini açar. Kare ölçeklendikten sonra bir yapay zekâ modeli bitmiş görüntü üzerinde çalışır, tonunu ve ince ayrıntısını ayarlar; ne kadar olacağını aşağıdaki satırlar belirler. Ek GPU süresi harcar, bu yüzden saniyede daha az kare bekle. Ölçekleyici olarak DLSS ya da kare üretimi açıkken FSR veya DittoSR gerekir. NVIDIA'nın kitaplığı reddederse (kart, sürücü veya model çok eski) görüntü onsuz nasılsa öyle kalır ve nedeni durum satırında yazar. Deneysel. Varsayılan: Kapalı.",
++        "neural.enabled.about": "NVIDIA'nın DLSS 5 nöral işlemesini açar. Kare ölçeklendikten sonra bir yapay zekâ modeli bitmiş görüntü üzerinde çalışıp tonunu ve ince ayrıntısını ayarlar; ne kadar olacağını aşağıdaki satırlar belirler. Ek GPU zamanı harcar, bu yüzden saniyedeki kare sayısının düşmesini bekleyin. Ölçekleyici olarak DLSS, ya da kare üretimi açıkken FSR veya DittoSR gerekir. NVIDIA kitaplığı reddederse (kart, sürücü ya da model çok eski) görüntü o olmadan olduğu gibi kalır ve durum satırı nedenini söyler. Deneysel. Varsayılan: Kapalı.",
+         "neural.passes.label": "NR geçişleri",
+-        "neural.passes.about": "DLSS 5'in her görüntünün üzerinden kaç kez geçtiği, 1 ile 10 arası. Her geçiş bir öncekinin sonucu üzerinde çalışır, bu yüzden etki güçlenir; aşağıdaki ayarlar her geçiş için geçerlidir. Her geçiş, kartın süresinden ve belleğinden yaklaşık ilki kadar harcar, bu yüzden saniyedeki kare her adımda düşer. 2'den fazlası abartılı görünebilir: o zaman “NR yoğunluğu” ayarını düşür. Kartta hepsine yer yoksa sığanlar kullanılır. Değiştirmek modeli yeniden yükler, bu yüzden kısa bir takılma bekle. Varsayılan: 1.",
++        "neural.passes.about": "DLSS 5'in her görüntünün üzerinden kaç kez geçeceği, 1-10. Her geçiş bir öncekinin sonucu üzerinde çalışır, bu yüzden etki güçlenir; aşağıdaki ayarlar her geçiş için geçerlidir. Her geçiş kartın zaman ve belleğinden yaklaşık ilki kadar harcar, bu yüzden her adımda kare hızı düşer. 2'den fazlası abartılı görünebilir: o zaman NR yoğunluğunu azaltın. Kartta hepsine yer yoksa sığanlar kullanılır. Değiştirmek modeli yeniden yükler, kısa bir takılma bekleyin. Varsayılan: 1.",
+         "neural.resolution.label": "NR çözünürlüğü",
+-        "neural.resolution.about": "DLSS 5'in çalıştığı boyut, çıkış çözünürlüğünün bir oranı olarak. %100'ün altında modeli daha küçük bir görüntü görür; kartın süresinden daha az harcar ve özellikle 4K'da saniyede daha çok kare geri kazanırsın. Görüntün tam çözünürlüğünü korur; yalnızca DLSS 5'in onda değiştirdiği şey daha kabadır, bu yüzden yüz, saç ve kumaştaki ince ayrıntı daha az kazanır. Değiştirmek modeli yeniden yükler, bu yüzden kısa bir takılma bekle. Varsayılan: %100.",
++        "neural.resolution.about": "DLSS 5'in çalıştığı boyut, çıkış çözünürlüğünüzün bir oranı olarak. %100'ün altında modeli daha küçük bir görüntü görür, bu yüzden kartın daha az zamanını alır ve en çok da 4K'da saniyede daha çok kare kazanırsınız. Görüntünüz tam çözünürlüğünü korur; yalnızca DLSS 5'in değiştirdikleri kabalaşır, bu yüzden yüz, saç ve kumaşlardaki ince ayrıntı daha az kazanır. Değiştirmek modeli yeniden yükler, kısa bir takılma bekleyin. Varsayılan: %100.",
+         "neural.preset.label": "NR ön ayarı",
+-        "neural.preset.about": "İşi NVIDIA'nın dört sinirsel modelinden (0 ile 3 arası) hangisinin yaptığı. Suspect Native numarayı olduğu gibi iletir ve onlara verdiği bir ad yoktur; her birini aynı yerde dene ve beğendiğini tut. Değiştirmek modeli yeniden yükler, bu yüzden kısa bir takılma bekle. Görüntü yanlış görünürse 0'a dön. Varsayılan: 0.",
++        "neural.preset.about": "İşi NVIDIA'nın dört nöral modelinden hangisinin (0-3) yapacağı. Suspect Native sayıyı doğrudan iletir ve adlarını bilmez, bu yüzden her birini aynı noktada deneyip beğendiğinizi bırakın. Değiştirmek modeli yeniden yükler, kısa bir takılma bekleyin. Görüntü yanlış görünüyorsa 0'a dönün. Varsayılan: 0.",
+         "neural.style.label": "NR stili",
+-        "neural.style.about": "NVIDIA'nın modelinin uyguladığı görünüm çeşidi (0 ile 3 arası). Ön ayar modeli, stil sonucunun nasıl göründüğünü seçer, yoğunluk ise ne kadarını alacağını belirler. Suspect Native'in bu dördü için adı yoktur; aydınlık bir sahnede hareketsiz durup karşılaştır ve beğendiğini tut. Varsayılan: 1.",
++        "neural.style.about": "NVIDIA modelinin uyguladığı görünüm türü (0-3). Ön ayar modeli, Stil sonucunun nasıl görüneceğini, Yoğunluk ne kadarını alacağınızı belirler. Suspect Native'da dördünün adı yoktur; parlak bir sahnede yerinizde durarak karşılaştırıp beğendiğinizi bırakın. Varsayılan: 1.",
+         "neural.intensity.label": "NR yoğunluğu",
+-        "neural.intensity.about": "Sinirsel sonucun görüntüye ne kadar güçlü karıştırıldığı, %0 ile %100 arası. %100 tam etkidir. Görüntü fazla işlenmiş veya normal DLSS'ten çok farklı görünüyorsa düşür. %0'da görünür hiçbir şey değişmez ama geçiş yine de performans harcar; ondan kurtulmak için “DLSS 5'i etkinleştir” seçeneğini kapat. Varsayılan: %100.",
++        "neural.intensity.about": "Nöral sonucun görüntüye ne kadar güçlü karıştırılacağı, %0-%100. %100 tam etkidir. Görüntü aşırı işlenmiş ya da normal DLSS'ten çok farklı görünüyorsa azaltın. %0'da görünür bir şey değişmez ama geçiş yine performans harcar; tamamen kurtulmak için DLSS 5'i etkinleştir seçeneğini kapatın. Varsayılan: %100.",
+         "neural.tone.label": "NR yerel ton",
+         "neural.tone.about": "Modelin, kontrastı dengelemek için görüntünün bölgelerini tek tek ne kadar aydınlatıp karartabileceği, örneğin parlak bir pencerenin yanında gölgede kalan bir yüz. Yüksek daha dengeli ve daha canlı bir ışık verir; düşük oyunun kendi ışığını korur. %0'da yerel ton değişikliği yapılmaz. Varsayılan: %100.",
+         "neural.color.label": "NR renk tonu",
+-        "neural.color.about": "DLSS 5'in renklerde yaptığı değişikliğin ne kadarını aldığın. %100, modelin tam renk görünümüdür. Cilt, gökyüzü veya ışıklar fazla sıcak, fazla soğuk ya da fazla canlı renkte olursa düşür. %0'da oyunun kendi renkleri kalır ve DLSS 5 yalnızca ışığı ve ince ayrıntıyı değiştirir. DLSS 5'in maliyetini düşürmez. %100'ün altında görüntü kartta küçük bir adımdan daha geçer; %100'e geçmek veya ondan çıkmak modeli yeniden yükler, bu yüzden kısa bir takılma bekle. Varsayılan: %100.",
++        "neural.color.about": "DLSS 5'in renklerde yaptığı değişikliğin ne kadarını alacağınız. %100 modelin tam renk görünümüdür. Cilt, gökyüzü ya da ışıklar fazla sıcak, soğuk ya da güçlü renkli oluyorsa azaltın. %0'da oyunun kendi renkleri kalır ve DLSS 5 yalnızca ışık ve ince ayrıntıyı değiştirir. DLSS 5'i ucuzlatmaz. %100'ün altında görüntü kartta küçük bir adım daha görür; %100'e geçmek ya da ondan çıkmak modeli yeniden yükler, kısa bir takılma bekleyin. Varsayılan: %100.",
+         "neural.lights.label": "NR ışıkları koru",
+         "neural.lights.about": "DLSS 5 parlak lambaları, tabelaları ve HDR parlaklıklarını daha sönük ve daha gri yapabilir. Açık: parlak olan, kendi parlaklığının en az %95'ini ve rengini korur; görüntünün geri kalanı DLSS 5'in yaptığı gibi kalır. Kapalı: DLSS 5'in sonucu olduğu gibi gösterilir. Varsayılan: Kapalı.",
+         "neural.structure.label": "NR yerel yapı",
+         "neural.structure.about": "Modelin doku, kenar, saç ve kumaş gibi ince ayrıntıları ne kadar geri getirip keskinleştirebileceği. Yüksek daha nettir; fazlası sert veya aşırı keskin görünebilir. Düşük daha yumuşak ve sade DLSS'e daha yakındır. %0'da ayrıntıda değişiklik yapılmaz. Cildin aşağıda kendi satırı vardır. Varsayılan: %100.",
+         "neural.skin.label": "NR cilt yapısı",
+-        "neural.skin.about": "“NR yerel yapı” ile aynı ayrıntı denetimi, ama yalnızca cilt için. Oto, NVIDIA'nın modelinin kendi değerini seçmesine izin verir; çoğu kişiye uyar. Cilt fazla pürüzsüz ve mum gibi görünüyorsa (yükselt) ya da fazla grenli ve abartılıysa (düşür) bir yüzde seç. Varsayılan: Oto.",
++        "neural.skin.about": "Yerel yapı ile aynı ayrıntı ayarı, ancak yalnızca cilt için. Oto, NVIDIA modelinin kendi değerini seçmesine izin verir; çoğu kişiye uyar. Cilt fazla pürüzsüz ve mumsu (artırın) ya da fazla grenli ve abartılı (azaltın) görünüyorsa bir yüzde seçin. Varsayılan: Oto.",
+         "neural.mask.label": "NR otomatik maske",
+-        "neural.mask.about": "Modelden, her pikseli aynı şekilde işlemek yerine etkisinin görüntünün neresine ait olduğunu kendisinin bulmasını ister. Görüntünün işlenmemesi gereken yerleri işlenmiş görünüyorsa dene. Tuhaf lekeler veya titreyen kenarlar görürsen kapat. Varsayılan: Kapalı.",
++        "neural.mask.about": "Modelden, her pikseli aynı işlemek yerine etkisinin görüntüde nereye ait olduğunu kendisinin bulmasını ister. Görüntünün işlenmemesi gereken yerleri işlenmiş görünüyorsa deneyin. Tuhaf lekeler ya da titreyen kenarlar görürseniz kapatın. Varsayılan: Kapalı.",
+         "neural.ui.label": "NR arayüz düzeltmesi",
+-        "neural.ui.about": "Modele görüntüde arayüz (HUD, menüler, altyazılar) olduğunu bildirir, böylece model onu değiştirmemeye çalışır. DLSS 5 açıkken yazılar veya simgeler eğrilmiş, bulaşmış ya da titrek görünüyorsa aç. Varsayılan: Kapalı.",
++        "neural.ui.about": "Modele görüntüde arayüz (HUD, menüler, altyazılar) olduğunu bildirir, böylece onu değiştirmemeye çalışır. DLSS 5 açıkken yazılar ya da simgeler bozuk, bulaşmış veya titreşimli görünüyorsa açın. Varsayılan: Kapalı.",
+         "look.bind.quick_throw": "Hızlı fırlatma",
+         "look.bind.switch_shoulder": "Omuz değiştir",
+         "look.bind.dive": "Atıl",
+@@ -2707,7 +2707,7 @@
+         "panel.drawn_textures": "Çizilen dokular",
+         "panel.duplicate_to_next_slot": "Sonraki yuvaya çoğalt",
+         "panel.enable_dlss_5": "DLSS 5'i etkinleştir",
+-        "panel.enable_dlss_5.about": "NVIDIA'nın DLSS 5 sinirsel işlemesini açar. Kare ölçeklendikten sonra bir yapay zekâ modeli bitmiş görüntü üzerinde çalışır, tonunu ve ince ayrıntısını ayarlar; ne kadar olacağını aşağıdaki satırlar belirler. Ek GPU süresi harcar, bu yüzden saniyede daha az kare bekle. Ölçekleyici olarak DLSS ya da kare üretimi açıkken FSR veya DittoSR gerekir. NVIDIA'nın kitaplığı reddederse (kart, sürücü veya model çok eski) görüntü onsuz nasılsa öyle kalır ve nedeni durum satırında yazar. Deneysel. Varsayılan: Kapalı.",
++        "panel.enable_dlss_5.about": "NVIDIA'nın DLSS 5 sinirsel işlemesini açar. Kare ölçeklendikten sonra bir yapay zekâ modeli bitmiş görüntü üzerinde çalışır, tonunu ve ince ayrıntısını ayarlar; ne kadar olacağını aşağıdaki satırlar belirler. Ek GPU süresi harcar, bu yüzden saniyede daha az kare bekleyin. Ölçekleyici olarak DLSS ya da kare üretimi açıkken FSR veya DittoSR gerekir. NVIDIA'nın kitaplığı reddederse (kart, sürücü veya model çok eski) görüntü onsuz nasılsa öyle kalır ve nedeni durum satırında yazar. Deneysel. Varsayılan: Kapalı.",
+         "panel.enter": "Enter",
+         "panel.errors": "hata",
+         "panel.expert": "Uzman",
+@@ -2723,7 +2723,7 @@
+         "panel.frame_ms": "Kare ms",
+         "panel.fsr_is_not_in_use_its_library_was_not": "FSR kullanılmıyor: kitaplığı yüklenmedi. Yerine oyunun kendi ölçekleyicisi çalışıyor.",
+         "panel.game_default": "Oyun varsayılanı",
+-        "panel.game_default.about": "DLSS'i seç ve isteğe bağlı sinirsel işleme için DLSS 5 sekmesini kullan.",
++        "panel.game_default.about": "DLSS'i seçin ve isteğe bağlı sinirsel işleme için DLSS 5 sekmesini kullanın.",
+         "panel.gpu_unknown": "GPU bilinmiyor",
+         "panel.heaps_made": "Oluşturulan yığınlar",
+         "panel.held_up": "Bekletilen",
+@@ -2731,9 +2731,9 @@
+         "panel.high_cost": "Yüksek maliyet",
+         "panel.high_vram": "Yüksek VRAM",
+         "panel.hold_l3_for_fullscreen": "Tam ekran için L3'ü basılı tut",
+-        "panel.hold_l3_left_stick_click_for_fullscreen": "Tam ekran önizleme için L3'ü (sol çubuğa basma) basılı tut. Canlı grafikleri son değişiklikle karşılaştırmak için R3'ü (sağ çubuğa basma) basılı tut. “Geri al” ve “Yinele” bu listedeki satırlardır. View bu araçlardan geri döner.",
++        "panel.hold_l3_left_stick_click_for_fullscreen": "Tam ekran önizleme için L3'ü (sol çubuğa basma) basılı tutun. Canlı grafikleri son değişiklikle karşılaştırmak için R3'ü (sağ çubuğa basma) basılı tutun. “Geri al” ve “Yinele” bu listedeki satırlardır. View bu araçlardan geri döner.",
+         "panel.hold_v_for_fullscreen": "Tam ekran için V'yi basılı tut",
+-        "panel.hold_v_for_fullscreen_preview_hold_b_to": "Tam ekran önizleme için V'yi basılı tut. Canlı grafikleri son değişiklikle karşılaştırmak için B'yi basılı tut. Ctrl + Z / Y grafik değişikliklerini geri alır veya yineler. T bu araçları açar.",
++        "panel.hold_v_for_fullscreen_preview_hold_b_to": "Tam ekran önizleme için V'yi basılı tutun. Canlı grafikleri son değişiklikle karşılaştırmak için B'yi basılı tutun. Ctrl + Z / Y grafik değişikliklerini geri alır veya yineler. T bu araçları açar.",
+         "panel.import_settings": "Ayarları içe aktar",
+         "panel.it_passes_by_itself": "Kendiliğinden geçer",
+         "panel.keep_your_output_resolution_disable": "Çıkış çözünürlüğünü korur. Ölçeklemeyi, sinirsel işlemeyi ve üretilen kareleri kapatır.",
+@@ -2746,7 +2746,7 @@
+         "panel.load_this_slot": "Bu yuvayı yükle",
+         "panel.log_lines": "Günlük satırları",
+         "panel.low_cost": "Düşük maliyet",
+-        "panel.low_cost.about": "Bir grafik hedefi seç ya da hangi kalite ayarının 30 FPS'yi koruyabildiğini test et.",
++        "panel.low_cost.about": "Bir grafik hedefi seçin ya da hangi kalite ayarının 30 FPS'yi koruyabildiğini test edin.",
+         "panel.low_latency": "Düşük gecikme",
+         "panel.lower_internal_resolution_and_texture": "Daha çok kare için daha düşük iç çözünürlük ve doku ayrıntısı. FPS sınırını kaldırır.",
+         "panel.lower_textures_a_higher_memory_limit_or": "Daha düşük dokular, daha yüksek bellek sınırı ya da kartı kullanan diğer uygulamaları kapat",
+@@ -2757,7 +2757,7 @@
+         "panel.menu_moved_across_down_ctrl_home_puts_it": "Menü taşındı (%{} yatay, %{} aşağı). Ctrl + Home onu yeniden ortaya koyar.",
+         "panel.menu_scale": "Menü ölçeği",
+         "panel.more_actions": "Diğer eylemler",
+-        "panel.more_actions.about": "Ayar danışmanını, profilleri, geçmişi ve diğer araçları aç.",
++        "panel.more_actions.about": "Ayar danışmanını, profilleri, geçmişi ve diğer araçları açın.",
+         "panel.moved_out": "Dışarı taşınan",
+         "panel.native_quality": "Doğal kalite",
+         "panel.native_render_scale_and_default_texture": "Doğal işleme ölçeği ve varsayılan doku ayrıntısı. Üretilen kareleri kapatır.",
+@@ -2770,11 +2770,11 @@
+         "panel.not_known_yet": "Henüz bilinmiyor",
+         "panel.not_needed_on_this_card_it_makes_several": "Bu kartta gerekmez: kare başına birkaç görüntüyü kendisi üretir.",
+         "panel.nr_automatic_mask": "NR otomatik maske",
+-        "panel.nr_automatic_mask.about": "Modelden, her pikseli aynı şekilde işlemek yerine etkisinin görüntünün neresine ait olduğunu kendisinin bulmasını ister. Görüntünün işlenmemesi gereken yerleri işlenmiş görünüyorsa dene. Tuhaf lekeler veya titreyen kenarlar görürsen kapat. Varsayılan: Kapalı.",
++        "panel.nr_automatic_mask.about": "Modelden, her pikseli aynı işlemek yerine etkisinin görüntüde nereye ait olduğunu kendisinin bulmasını ister. Görüntünün işlenmemesi gereken yerleri işlenmiş görünüyorsa deneyin. Tuhaf lekeler ya da titreyen kenarlar görürseniz kapatın. Varsayılan: Kapalı.",
+         "panel.nr_color_tone": "NR renk tonu",
+-        "panel.nr_color_tone.about": "DLSS 5'in renklerde yaptığı değişikliğin ne kadarını aldığın. %100, modelin tam renk görünümüdür. Cilt, gökyüzü veya ışıklar fazla sıcak, fazla soğuk ya da fazla canlı renkte olursa düşür. %0'da oyunun kendi renkleri kalır ve DLSS 5 yalnızca ışığı ve ince ayrıntıyı değiştirir. DLSS 5'in maliyetini düşürmez. %100'ün altında görüntü kartta küçük bir adımdan daha geçer; %100'e geçmek veya ondan çıkmak modeli yeniden yükler, bu yüzden kısa bir takılma bekle. Varsayılan: %100.",
++        "panel.nr_color_tone.about": "DLSS 5'in renklerde yaptığı değişikliğin ne kadarını alacağınız. %100 modelin tam renk görünümüdür. Cilt, gökyüzü ya da ışıklar fazla sıcak, soğuk ya da güçlü renkli oluyorsa azaltın. %0'da oyunun kendi renkleri kalır ve DLSS 5 yalnızca ışık ve ince ayrıntıyı değiştirir. DLSS 5'i ucuzlatmaz. %100'ün altında görüntü kartta küçük bir adım daha görür; %100'e geçmek ya da ondan çıkmak modeli yeniden yükler, kısa bir takılma bekleyin. Varsayılan: %100.",
+         "panel.nr_intensity": "NR yoğunluğu",
+-        "panel.nr_intensity.about": "Sinirsel sonucun görüntüye ne kadar güçlü karıştırıldığı, %0 ile %100 arası. %100 tam etkidir. Görüntü fazla işlenmiş veya normal DLSS'ten çok farklı görünüyorsa düşür. %0'da görünür hiçbir şey değişmez ama geçiş yine de performans harcar; ondan kurtulmak için “DLSS 5'i etkinleştir” seçeneğini kapat. Varsayılan: %100.",
++        "panel.nr_intensity.about": "Nöral sonucun görüntüye ne kadar güçlü karıştırılacağı, %0-%100. %100 tam etkidir. Görüntü aşırı işlenmiş ya da normal DLSS'ten çok farklı görünüyorsa azaltın. %0'da görünür bir şey değişmez ama geçiş yine performans harcar; tamamen kurtulmak için DLSS 5'i etkinleştir seçeneğini kapatın. Varsayılan: %100.",
+         "panel.nr_keep_lights": "NR ışıkları koru",
+         "panel.nr_keep_lights.about": "DLSS 5 parlak lambaları, tabelaları ve HDR parlaklıklarını daha sönük ve daha gri yapabilir. Açık: parlak olan, kendi parlaklığının en az %95'ini ve rengini korur; görüntünün geri kalanı DLSS 5'in yaptığı gibi kalır. Kapalı: DLSS 5'in sonucu olduğu gibi gösterilir. Varsayılan: Kapalı.",
+         "panel.nr_local_structure": "NR yerel yapı",
+@@ -2782,17 +2782,17 @@
+         "panel.nr_local_tone": "NR yerel ton",
+         "panel.nr_local_tone.about": "Modelin, kontrastı dengelemek için görüntünün bölgelerini tek tek ne kadar aydınlatıp karartabileceği, örneğin parlak bir pencerenin yanında gölgede kalan bir yüz. Yüksek daha dengeli ve daha canlı bir ışık verir; düşük oyunun kendi ışığını korur. %0'da yerel ton değişikliği yapılmaz. Varsayılan: %100.",
+         "panel.nr_passes": "NR geçişleri",
+-        "panel.nr_passes.about": "DLSS 5'in her görüntünün üzerinden kaç kez geçtiği, 1 ile 10 arası. Her geçiş bir öncekinin sonucu üzerinde çalışır, bu yüzden etki güçlenir; aşağıdaki ayarlar her geçiş için geçerlidir. Her geçiş, kartın süresinden ve belleğinden yaklaşık ilki kadar harcar, bu yüzden saniyedeki kare her adımda düşer. 2'den fazlası abartılı görünebilir: o zaman “NR yoğunluğu” ayarını düşür. Kartta hepsine yer yoksa sığanlar kullanılır. Değiştirmek modeli yeniden yükler, bu yüzden kısa bir takılma bekle. Varsayılan: 1.",
++        "panel.nr_passes.about": "DLSS 5'in her görüntünün üzerinden kaç kez geçeceği, 1-10. Her geçiş bir öncekinin sonucu üzerinde çalışır, bu yüzden etki güçlenir; aşağıdaki ayarlar her geçiş için geçerlidir. Her geçiş kartın zaman ve belleğinden yaklaşık ilki kadar harcar, bu yüzden her adımda kare hızı düşer. 2'den fazlası abartılı görünebilir: o zaman NR yoğunluğunu azaltın. Kartta hepsine yer yoksa sığanlar kullanılır. Değiştirmek modeli yeniden yükler, kısa bir takılma bekleyin. Varsayılan: 1.",
+         "panel.nr_preset": "NR ön ayarı",
+-        "panel.nr_preset.about": "İşi NVIDIA'nın dört sinirsel modelinden (0 ile 3 arası) hangisinin yaptığı. SUSPECT NATIVE numarayı olduğu gibi iletir ve onlara verdiği bir ad yoktur; her birini aynı yerde dene ve beğendiğini tut. Değiştirmek modeli yeniden yükler, bu yüzden kısa bir takılma bekle. Görüntü yanlış görünürse 0'a dön. Varsayılan: 0.",
++        "panel.nr_preset.about": "İşi NVIDIA'nın dört sinirsel modelinden (0 ile 3 arası) hangisinin yaptığı. SUSPECT NATIVE numarayı olduğu gibi iletir ve onlara verdiği bir ad yoktur; her birini aynı yerde deneyin ve beğendiğinizi tutun. Değiştirmek modeli yeniden yükler, bu yüzden kısa bir takılma bekleyin. Görüntü yanlış görünürse 0'a dönün. Varsayılan: 0.",
+         "panel.nr_resolution": "NR çözünürlüğü",
+-        "panel.nr_resolution.about": "DLSS 5'in çalıştığı boyut, çıkış çözünürlüğünün bir oranı olarak. %100'ün altında modeli daha küçük bir görüntü görür; kartın süresinden daha az harcar ve özellikle 4K'da saniyede daha çok kare geri kazanırsın. Görüntün tam çözünürlüğünü korur; yalnızca DLSS 5'in onda değiştirdiği şey daha kabadır, bu yüzden yüz, saç ve kumaştaki ince ayrıntı daha az kazanır. Değiştirmek modeli yeniden yükler, bu yüzden kısa bir takılma bekle. Varsayılan: %100.",
++        "panel.nr_resolution.about": "DLSS 5'in çalıştığı boyut, çıkış çözünürlüğünüzün bir oranı olarak. %100'ün altında modeli daha küçük bir görüntü görür, bu yüzden kartın daha az zamanını alır ve en çok da 4K'da saniyede daha çok kare kazanırsınız. Görüntünüz tam çözünürlüğünü korur; yalnızca DLSS 5'in değiştirdikleri kabalaşır, bu yüzden yüz, saç ve kumaşlardaki ince ayrıntı daha az kazanır. Değiştirmek modeli yeniden yükler, kısa bir takılma bekleyin. Varsayılan: %100.",
+         "panel.nr_skin_structure": "NR cilt yapısı",
+-        "panel.nr_skin_structure.about": "“NR yerel yapı” ile aynı ayrıntı denetimi, ama yalnızca cilt için. Oto, NVIDIA'nın modelinin kendi değerini seçmesine izin verir; çoğu kişiye uyar. Cilt fazla pürüzsüz ve mum gibi görünüyorsa (yükselt) ya da fazla grenli ve abartılıysa (düşür) bir yüzde seç. Varsayılan: Oto.",
++        "panel.nr_skin_structure.about": "Yerel yapı ile aynı ayrıntı ayarı, ancak yalnızca cilt için. Oto, NVIDIA modelinin kendi değerini seçmesine izin verir; çoğu kişiye uyar. Cilt fazla pürüzsüz ve mumsu (artırın) ya da fazla grenli ve abartılı (azaltın) görünüyorsa bir yüzde seçin. Varsayılan: Oto.",
+         "panel.nr_style": "NR stili",
+-        "panel.nr_style.about": "NVIDIA'nın modelinin uyguladığı görünüm çeşidi (0 ile 3 arası). Ön ayar modeli, stil sonucunun nasıl göründüğünü seçer, yoğunluk ise ne kadarını alacağını belirler. SUSPECT NATIVE'in bu dördü için adı yoktur; aydınlık bir sahnede hareketsiz durup karşılaştır ve beğendiğini tut. Varsayılan: 1.",
++        "panel.nr_style.about": "NVIDIA'nın modelinin uyguladığı görünüm çeşidi (0 ile 3 arası). Ön ayar modeli, stil sonucunun nasıl göründüğünü seçer, yoğunluk ise ne kadarını alacağınızı belirler. SUSPECT NATIVE'in bu dördü için adı yoktur; aydınlık bir sahnede hareketsiz durup karşılaştırın ve beğendiğinizi tutun. Varsayılan: 1.",
+         "panel.nr_ui_correction": "NR arayüz düzeltmesi",
+-        "panel.nr_ui_correction.about": "Modele görüntüde arayüz (HUD, menüler, altyazılar) olduğunu bildirir, böylece model onu değiştirmemeye çalışır. DLSS 5 açıkken yazılar veya simgeler eğrilmiş, bulaşmış ya da titrek görünüyorsa aç. Varsayılan: Kapalı.",
++        "panel.nr_ui_correction.about": "Modele görüntüde arayüz (HUD, menüler, altyazılar) olduğunu bildirir, böylece onu değiştirmemeye çalışır. DLSS 5 açıkken yazılar ya da simgeler bozuk, bulaşmış veya titreşimli görünüyorsa açın. Varsayılan: Kapalı.",
+         "panel.off_default": "Kapalı (Varsayılan)",
+         "panel.off_now_it_counts_from_the_next_start_on": "Şu an kapalı. Sonraki başlatmadan itibaren geçerli olur.",
+         "panel.on_but_the_nvngx_dlssg_dll_in_use_is_too": "Açık, ama kullanılan nvngx_dlssg.dll çok eski ya da tanınmıyor, bu yüzden en fazla 2x. `suspect-native.exe get-dlss` daha yenisini indirir.",
+@@ -2802,7 +2802,7 @@
+         "panel.on_the_mod_for_the_rtx_20_and_30_is_loaded": "Açık: RTX 20 ve 30 için olan mod yüklendi. DLSS'in ölçekleyicisi onun yanında başlamayı reddedebilir.",
+         "panel.on_this_card_may_make_more_than_one_picture": "Açık: bu kart kare başına birden fazla görüntü üretebilir.",
+         "panel.opening_value": "Açılıştaki değer",
+-        "panel.opening_values_are_shown_select_one_to": "Açılıştaki değerler gösterilir. Diğer ayarları değiştirmeden geri yüklemek için birini seç.",
++        "panel.opening_values_are_shown_select_one_to": "Açılıştaki değerler gösterilir. Diğer ayarları değiştirmeden geri yüklemek için birini seçin.",
+         "panel.original_toolbar": "Özgün araç çubuğu",
+         "panel.pages": "Sayfalar",
+         "panel.pc_ram": "PC RAM'i",
+@@ -2831,17 +2831,17 @@
+         "panel.restores": "geri yükleme",
+         "panel.rests_xess": "Duraklatıldı (XeSS)",
+         "panel.return_to_settings": "Ayarlara dön",
+-        "panel.return_to_the_game": "Oyuna dön.",
++        "panel.return_to_the_game": "Oyuna dönün.",
+         "panel.revert": "Geri döndür",
+         "panel.revert_selected_setting": "Seçili ayarı geri döndür",
+         "panel.review": "İncele",
+         "panel.run_benchmark": "Benchmark çalıştır",
+         "panel.s_a_frame": "µs/kare",
+         "panel.save": "Kaydet",
+-        "panel.save_and_restart_the_game_or_save_and_close": "Kaydedip oyunu yeniden başlat ya da kaydedip kapat.",
++        "panel.save_and_restart_the_game_or_save_and_close": "Kaydedip oyunu yeniden başlatın ya da kaydedip kapatın.",
+         "panel.save_changes": "Değişiklikleri kaydet",
+         "panel.save_current_settings": "Geçerli ayarları kaydet",
+-        "panel.save_current_settings_some_changes_require": "Geçerli ayarları kaydet. Bazı değişiklikler yeniden başlatma gerektirir.",
++        "panel.save_current_settings_some_changes_require": "Geçerli ayarları kaydedin. Bazı değişiklikler yeniden başlatma gerektirir.",
+         "panel.save_file": "Dosyayı kaydet",
+         "panel.save_options": "Kaydetme seçenekleri",
+         "panel.screen_edges": "ekran kenarları",
+@@ -2857,12 +2857,12 @@
+         "panel.square": "Kare",
+         "panel.sticks": "modül",
+         "panel.suggested_from_graphics_memory_and_output": "Video belleğine ve çıkış boyutuna göre önerilir. Varsayılan doku ayrıntısını geri getirir.",
+-        "panel.switch_to_another_player_profile_or_add_one": "Başka bir oyuncu profiline geç veya bir tane ekle. Her profilin kendi kayıtları ve ayarları vardır.",
++        "panel.switch_to_another_player_profile_or_add_one": "Başka bir oyuncu profiline geçin veya bir tane ekleyin. Her profilin kendi kayıtları ve ayarları vardır.",
+         "panel.sync_interval_on_default_game_and_allow": "“VSync aralığı” Varsayılan (Oyun) ve “Yırtılmaya izin ver” açık (sonraki başlatmadan itibaren) ya da daha düşük kare üretimi",
+         "panel.textures_books": "Doku kayıtları",
+         "panel.textures_made": "Oluşturulan dokular",
+         "panel.the_card_s_memory_is_nearly_full_of_gb": "Kartın belleği neredeyse dolu ({} / {} GB)",
+-        "panel.the_game_s_own_upscaler_is_working_amd_s": "Oyunun kendi ölçekleyicisi çalışıyor: AMD'nin FSR dosyaları burada yok. Suspect başlatıcısından indir: Grafikler > DLSS ve FSR dosyaları > AMD FSR.",
++        "panel.the_game_s_own_upscaler_is_working_amd_s": "Oyunun kendi ölçekleyicisi çalışıyor: AMD'nin FSR dosyaları burada yok. Suspect başlatıcısından indirin: Grafikler > DLSS ve FSR dosyaları > AMD FSR.",
+         "panel.the_graphics_card_and_the_processor_the": "Ekran kartı ve işlemci: kart %{} meşgul",
+         "panel.the_graphics_card_busy": "Ekran kartı, %{} meşgul",
+         "panel.the_graphics_card_busy_reflex_holds_each": "Ekran kartı, %{} meşgul: Reflex onun için her kareyi {} ms bekletiyor",
+@@ -2874,11 +2874,11 @@
+         "panel.threads": "iş parçacığı",
+         "panel.triangle": "Üçgen",
+         "panel.turn_on_xmp_or_expo_in_the_bios": "BIOS'ta XMP veya EXPO'yu aç",
+-        "panel.type_letters_spaces_or_numbers_enter_saves": "Harf, boşluk veya rakam yaz. Enter kaydeder. Esc iptal eder.",
++        "panel.type_letters_spaces_or_numbers_enter_saves": "Harf, boşluk veya rakam yazın. Enter kaydeder. Esc iptal eder.",
+         "panel.type_name": "Ad yaz",
+         "panel.undo": "Geri al",
+         "panel.upscaling_quality": "Ölçekleme kalitesi",
+-        "panel.use_f1_to_return_to_the_game_f3_displays": "Oyuna dönmek için F1'i kullan. F3 performans istatistiklerini gösterir.",
++        "panel.use_f1_to_return_to_the_game_f3_displays": "Oyuna dönmek için F1'i kullanın. F3 performans istatistiklerini gösterir.",
+         "panel.varied": "değişken",
+         "panel.view": "View",
+         "panel.vsync_this_screen_of_hz_leaves_real_frames": "VSync: bu {} Hz ekran saniyede {} gerçek kare bırakır ({}x ile)",
+diff --git a/native/crates/suspect-pc/src/panels/f1/base/ready.rs b/native/crates/suspect-pc/src/panels/f1/base/ready.rs
+index 72dd9ed0f8651cfe5e7ca6d523e63b99823dfb9d..975b1c0963b5970a98f2aa2fe26bb5b38abc623f 100644
+--- a/native/crates/suspect-pc/src/panels/f1/base/ready.rs
++++ b/native/crates/suspect-pc/src/panels/f1/base/ready.rs
+@@ -67,6 +67,11 @@ fn why(row: &str) -> &'static str {
+ /// Why a row does nothing in this program yet; none for one that works. The menu shows such a row dim, with this in place of its help, and changes
+ /// nothing.
+ pub(in crate::panels::f1) fn not_ready(s: &State, item: Item) -> Option<&'static str> {
++    why_not_ready(s, item).map(crate::panels::words::turkish)
++}
++
++/// [`not_ready`], as the code has it.
++fn why_not_ready(s: &State, item: Item) -> Option<&'static str> {
+     if left_out(item) {
+         return Some(TRUEKEYS);
+     }
+diff --git a/native/crates/suspect-pc/src/panels/f1/look.rs b/native/crates/suspect-pc/src/panels/f1/look.rs
+index c77dabaa293f70e19b2d34fdce2761ab95a0043b..6ca302edb6a565b969456bb7bcce96671b5de9d0 100644
+--- a/native/crates/suspect-pc/src/panels/f1/look.rs
++++ b/native/crates/suspect-pc/src/panels/f1/look.rs
+@@ -826,7 +826,7 @@ fn start_mapping(s: &mut State) {
+ }
+ 
+ fn map_prompt(step: usize) -> String {
+-    crate::panels::f1::base::core::i18n::format("look.padmap.prompt", &[&MAP_STEPS[step], &(step + 1)])
++    crate::panels::f1::base::core::i18n::format("look.padmap.prompt", &[&crate::panels::words::turkish(MAP_STEPS[step]), &(step + 1)])
+ }
+ 
+ /// The map's end: kept when anything was taken (`save`), the note given.
+@@ -867,7 +867,7 @@ pub(super) fn map_poll(s: &mut State, raw_vks: &[u8], now: std::time::Instant) -
+             Some(true)
+         }
+         MapStep::Taken(other) => {
+-            s.menu.note = Some(crate::panels::f1::base::core::i18n::format("look.padmap.taken", &[&MAP_STEPS[other], &MAP_STEPS[m.step]]));
++            s.menu.note = Some(crate::panels::f1::base::core::i18n::format("look.padmap.taken", &[&crate::panels::words::turkish(MAP_STEPS[other]), &crate::panels::words::turkish(MAP_STEPS[m.step])]));
+             Some(true)
+         }
+         MapStep::Next => {
+@@ -1535,7 +1535,7 @@ fn waiting(s: &State, i: usize) -> Option<&'static str> {
+     let key = super::extra::STARTS[i].key;
+     if key == "aspect_ratio" {
+         let size = opt_of(s, "resolution").and_then(value_of).map(crate::panels::f1::base::game::settings::size_of);
+-        return shape_note(size, super::menu::series_s(s), super::extra::current(s, i));
++        return shape_note(size, super::menu::series_s(s), super::extra::current(s, i)).map(crate::panels::words::turkish);
+     }
+     if key == "ds_speed_limiter" {
+         let triggers = super::extra::start("ds_triggers")?;
+@@ -3337,7 +3337,7 @@ fn view(s: &State) -> View {
+                 }
+                 Item::PadMap => {
+                     let value = match s.menu.look.mapping {
+-                        Some(m) => crate::panels::f1::base::core::i18n::format("look.padmap.press", &[&MAP_STEPS[m.step.min(19)], &(m.step + 1)]),
++                        Some(m) => crate::panels::f1::base::core::i18n::format("look.padmap.press", &[&crate::panels::words::turkish(MAP_STEPS[m.step.min(19)]), &(m.step + 1)]),
+                         None if crate::panels::f1::base::modules::gameinput::generic_mapped().is_some() => t("look.padmap.mapped").to_owned(),
+                         None => t("look.padmap.default").to_owned(),
+                     };
+diff --git a/native/crates/suspect-pc/src/panels/f1/neural.rs b/native/crates/suspect-pc/src/panels/f1/neural.rs
+index 189d4870a9d51b3afdb4d3abcf75fa7932914ba0..9c5b33ddc0d48b7abc87a38b16670ba123eb107c 100644
+--- a/native/crates/suspect-pc/src/panels/f1/neural.rs
++++ b/native/crates/suspect-pc/src/panels/f1/neural.rs
+@@ -1,7 +1,7 @@
+ //! Darner's settings for the optional native NGX neural pass.
+ use crate::panels::f1::base::core::i18n;
+ use crate::panels::f1::base::gpu::dlss::neural::{self as nr, DEFAULTS, Options};
+-use crate::panels::words::say;
++use crate::panels::words::{say, with};
+ use std::path::Path;
+ use std::sync::Mutex;
+ 
+@@ -234,7 +234,7 @@ pub(super) fn set(path: &Path, key: &str, index: Option<usize>) -> Result<(), St
+         return Err("Invalid neural option".into());
+     }
+     super::save(&path.with_file_name("dlss5.ini"), &encode(o))
+-        .map_err(|e| format!("Cannot save DLSS 5 settings: {e}"))?;
++        .map_err(|e| with("Cannot save DLSS 5 settings: {}", &[&e]))?;
+     *guard = o;
+     nr::configure(o);
+     Ok(())
+diff --git a/native/crates/suspect-pc/src/panels/figures.rs b/native/crates/suspect-pc/src/panels/figures.rs
+index 3500702cee278f97cbf94e9dc6176525032a2bf6..d8327ee580983228cd88661487b9674c31dfe828 100644
+--- a/native/crates/suspect-pc/src/panels/figures.rs
++++ b/native/crates/suspect-pc/src/panels/figures.rs
+@@ -1,5 +1,6 @@
+ //! How the game runs, in a corner of the picture: how long its frames take, and what they cost the PC.
+ use super::page::*;
++use super::words::{say, with};
+ 
+ /// The numbers. Whatever is not known has no line.
+ #[derive(Clone, Default, Debug)]
+@@ -112,7 +113,7 @@ impl Figures {
+         p.marks.push(Mark::Columns { at: [MARGIN, y], size: [INSIDE, 3.2], numbers, top: 50.0, lines: vec![1000.0 / 60.0, 1000.0 / 30.0], colour: pace });
+         let line = |p: &mut Page, what: &str, value: String, colour: Colour| {
+             let y = p.more(1.45);
+-            p.words([MARGIN, y], [INSIDE, 1.45], what, How::of(QUIET));
++            p.words([MARGIN, y], [INSIDE, 1.45], say(what).into_owned(), How::of(QUIET));
+             p.words([MARGIN, y], [INSIDE, 1.45], value, How::of(colour).at(Side::Right));
+         };
+         let bar = |p: &mut Page, part: f32, colour: Colour| {
+@@ -124,7 +125,7 @@ impl Figures {
+             line(&mut p, &format!("Native · FG x{}", shown.times), rate(self.frame), TEXT);
+         }
+         if let Some([asked, shown]) = self.less {
+-            line(&mut p, "frame generation", format!("{shown}x of {asked}x"), TEXT);
++            line(&mut p, "frame generation", with("{}x of {}x", &[&shown, &asked]), TEXT);
+         }
+         if let Some([hundredth, thousandth, longest]) = self.slow {
+             for (what, t) in [("slowest 1%", hundredth), ("slowest 0.1%", thousandth), ("longest in a minute", longest)] {
+@@ -143,7 +144,7 @@ impl Figures {
+         if let Some([has, may]) = self.card_memory {
+             // (Beyond what Windows gives the game, the card's memory is swapped, and frames stop for it.)
+             let part = has as f32 / may.max(1) as f32;
+-            line(&mut p, "its memory", format!("{} of {}", gigabytes(has), gigabytes(may)), full(part));
++            line(&mut p, "its memory", with("{} of {}", &[&gigabytes(has), &gigabytes(may)]), full(part));
+             bar(&mut p, part, full(part));
+         }
+         if self.processor.is_some() || self.memory.is_some() {
+@@ -152,10 +153,10 @@ impl Figures {
+             p.more(0.25);
+         }
+         if let Some([game, everything]) = self.processor {
+-            line(&mut p, "processor", format!("game {game:.0}%   all {everything:.0}%"), TEXT);
++            line(&mut p, "processor", with("game {}%   all {}%", &[&format!("{game:.0}"), &format!("{everything:.0}")]), TEXT);
+         }
+         if let Some([has, free]) = self.memory {
+-            line(&mut p, "memory", format!("game {}   free {}", gigabytes(has), gigabytes(free)), if free < 1 << 30 { WARN } else { TEXT });
++            line(&mut p, "memory", with("game {}   free {}", &[&gigabytes(has), &gigabytes(free)]), if free < 1 << 30 { WARN } else { TEXT });
+         }
+         if self.waiting > 0 {
+             line(&mut p, "pipelines being made", self.waiting.to_string(), WARN);
+diff --git a/native/crates/suspect-pc/src/panels/words.rs b/native/crates/suspect-pc/src/panels/words.rs
+index 5d8b87b949933ce5c08e5a2978bf2574fd9106c5..b3620d70b2c024cc4fb2e87d24c8d43a0e4d163b 100644
+--- a/native/crates/suspect-pc/src/panels/words.rs
++++ b/native/crates/suspect-pc/src/panels/words.rs
+@@ -5,6 +5,9 @@ use std::fmt::Display;
+ 
+ use suspect_core::i18n;
+ 
++#[path = "words/turkish.rs"]
++mod words_tr;
++
+ /// English as the code has it; the key of the same text in the languages' files, if there is one; Spanish, if that key does not have it.
+ type Word = (&'static str, &'static str, &'static str);
+ 
+@@ -14,7 +17,10 @@ pub(super) fn say(text: &str) -> Cow<'_, str> {
+     if language == "en" {
+         return Cow::Borrowed(text);
+     }
+-    let Some(&(_, key, spanish)) = WORDS.iter().flat_map(|part| part.iter()).find(|word| word.0 == text) else { return Cow::Borrowed(text) };
++    let Some(&(_, key, spanish)) = WORDS.iter().flat_map(|part| part.iter()).find(|word| word.0 == text) else {
++        // (What has no row of its own, and so no key: Turkish has a table of its own for it.)
++        return if language == "tr" { in_turkish(text).unwrap_or(Cow::Borrowed(text)) } else { Cow::Borrowed(text) };
++    };
+     match (language, key) {
+         ("es", _) if !spanish.is_empty() => Cow::Borrowed(spanish),
+         (_, "") => Cow::Borrowed(text),
+@@ -24,6 +30,29 @@ pub(super) fn say(text: &str) -> Cow<'_, str> {
+     }
+ }
+ 
++/// The Turkish of a text that has no key: the whole of it, or one of the patterns with values in them.
++fn in_turkish(text: &str) -> Option<Cow<'static, str>> {
++    if let Some(&(_, turkish)) = words_tr::WORDS.iter().find(|word| word.0 == text) {
++        return Some(Cow::Borrowed(turkish));
++    }
++    let (found, turkish) = words_tr::PATTERNS.iter().find_map(|&(english, turkish)| Some((values(text, english)?, turkish)))?;
++    let mut parts = turkish.split("{}");
++    let mut out = parts.next().unwrap_or_default().to_owned();
++    for (value, part) in found.into_iter().zip(parts) {
++        out += &say(value);
++        out += part;
++    }
++    Some(Cow::Owned(out))
++}
++
++/// A text the code keeps as it is, in Turkish where Turkish is shown; in any other language unchanged.
++pub(super) fn turkish(text: &'static str) -> &'static str {
++    if i18n::language() != "tr" {
++        return text;
++    }
++    words_tr::WORDS.iter().find(|word| word.0 == text).map_or(text, |word| word.1)
++}
++
+ /// [`say`] with values in it, each `{}` one of them in turn.
+ pub(super) fn with(text: &str, values: &[&dyn Display]) -> String {
+     let said = say(text);
+diff --git a/native/crates/suspect-pc/src/panels/words/turkish.rs b/native/crates/suspect-pc/src/panels/words/turkish.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..d6f39f8f9dd259246d182a3815c57b71c15840e7
+--- /dev/null
++++ b/native/crates/suspect-pc/src/panels/words/turkish.rs
+@@ -0,0 +1,52 @@
++//! Turkish for the texts that have no key in the languages' files. English as the code has it, then Turkish.
++
++pub(super) const WORDS: &[(&str, &str)] = &[
++    ("Not in this version yet.", "Bu sürümde henüz yok."),
++    ("This version does not have that value yet.", "Bu sürümde o değer henüz yok."),
++    ("This is for SUSPECT NATIVE's own controls. TrueKeys has the keyboard and mouse now: its keys and options are in truekeys.ini.", "Bu, SUSPECT NATIVE'in kendi kontrolleri içindir. Klavye ve fare şu anda TrueKeys'te: tuşları ve seçenekleri truekeys.ini dosyasındadır."),
++    ("Always on: no pictures are generated for a film.", "Her zaman açık: filmler için kare üretilmez."),
++    ("Not needed: the specks are in light of the game's own that the light estimate drops here.", "Gerekmez: benekler oyunun kendi ışığındadır ve ışık tahmini burada onu bırakır."),
++    ("Always on: the fix is part of this version.", "Her zaman açık: düzeltme bu sürümün parçasıdır."),
++    ("The picture is not wider than 16:9, so the interface is at its edges already.", "Görüntü 16:9'dan geniş değil, arayüz zaten kenarlarda."),
++    ("At 3840x2160 this works only if Frame generation or Frame Warp was on when the game started.", "3840x2160 çözünürlükte bu yalnızca oyun açılırken Kare üretimi veya Frame Warp açıksa çalışır."),
++    ("Only the driver of NVIDIA's cards has this.", "Bu yalnızca NVIDIA kartlarının sürücüsünde bulunur."),
++    ("Works with the Series X settings only (Console).", "Yalnızca Series X ayarlarıyla (Konsol) çalışır."),
++    ("Works with Resolution 2560x1440 only. At any other Resolution, that one is the shape: leave this on 16:9.", "Yalnızca 2560x1440 çözünürlükte çalışır. Diğer çözünürlüklerde en-boy oranı çözünürlüğünkidir: bunu 16:9'da bırakın."),
++    ("LS (left stick click)", "LS (sol çubuğa basma)"),
++    ("RS (right stick click)", "RS (sağ çubuğa basma)"),
++    ("D-pad up", "Yön düğmesi yukarı"),
++    ("D-pad down", "Yön düğmesi aşağı"),
++    ("D-pad left", "Yön düğmesi sol"),
++    ("D-pad right", "Yön düğmesi sağ"),
++    ("R4 / right back paddle", "R4 / sağ arka pedal"),
++    ("L4 / left back paddle", "L4 / sol arka pedal"),
++    ("PR / second right paddle", "PR / ikinci sağ pedal"),
++    ("PL / second left paddle", "PL / ikinci sol pedal"),
++    ("frame generation", "kare üretimi"),
++    ("slowest 1%", "en yavaş %1"),
++    ("slowest 0.1%", "en yavaş %0,1"),
++    ("longest in a minute", "bir dakikadaki en uzun"),
++    ("graphics card", "ekran kartı"),
++    ("its memory", "kart belleği"),
++    ("processor", "işlemci"),
++    ("memory", "bellek"),
++    ("pipelines being made", "oluşturulan pipeline"),
++    ("{}x of {}x", "{}x / {}x"),
++    ("{} of {}", "{} / {}"),
++    ("game {}   free {}", "oyun {}   boş {}"),
++    ("game {}%   all {}%", "oyun %{}   tümü %{}"),
++    ("Cannot save DLSS 5 settings: {}", "DLSS 5 ayarları kaydedilemedi: {}"),
++];
++
++/// Texts with values in them, where `{}` is. Only for what is said whole, its values in it already; the first that fits counts.
++pub(super) const PATTERNS: &[(&str, &str)] = &[
++    ("DLSS 5: {}", "DLSS 5: {}"),
++    ("it needs NVIDIA's driver {} or a newer one ({})", "NVIDIA {} veya daha yeni sürücü gerekir ({})"),
++    ("it needs a newer driver of NVIDIA's ({})", "daha yeni bir NVIDIA sürücüsü gerekir ({})"),
++    ("NVIDIA's own {} is not in the dlss folder or beside the program; {} is SUSPECT NATIVE's, which NGX refuses ({})", "NVIDIA'nın kendi {} dosyası dlss klasöründe veya programın yanında yok; {} SUSPECT NATIVE'e ait ve NGX onu reddediyor ({})"),
++    ("{} is not in the dlss folder or beside the program ({})", "{} dlss klasöründe veya programın yanında yok ({})"),
++    ("this card or driver does not take it, or not this {} ({})", "bu kart veya sürücü onu kabul etmiyor ya da bu {} dosyasını kabul etmiyor ({})"),
++    ("NGX refuses it ({})", "NGX reddediyor ({})"),
++    ("{} has {} bytes, SUSPECT NATIVE's DLSS 5 file has {}: get it again and put it there", "{} {} bayt, SUSPECT NATIVE DLSS 5 dosyası ise {} bayt: yeniden indirip oraya koyun"),
++    ("SUSPECT NATIVE's DLSS 5 file is missing: {} of {} bytes belongs beside suspect-native.exe", "SUSPECT NATIVE DLSS 5 dosyası eksik: {} ({} bayt) suspect-native.exe'nin yanında olmalı"),
++];
