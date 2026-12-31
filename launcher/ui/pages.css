@@ -430,6 +430,7 @@ tr.pick td:last-child{border-start-end-radius:var(--r-item);border-end-end-radiu
 .lib .opt .btn:not(.quiet),.lib td .btn:not(.quiet){min-height:48px;padding:4px 24px;font-size:21px}
 .lib .opt .btn.primary{padding-inline:30px}
 .lib-size{font:var(--t-value);white-space:nowrap;font-variant-numeric:tabular-nums}
+.sv-row .sv-empty{color:var(--text-2)}
 .lib-size.is-wait{font:var(--t-foot);color:var(--text-2)}
 .lib-line{display:block;margin-top:5px}
 .lib-links{gap:2px 28px;margin-top:4px}

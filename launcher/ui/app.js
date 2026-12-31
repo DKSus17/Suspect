@@ -94,7 +94,7 @@ const ICONS = {
   performance: 'M4 17a8 8 0 1 1 16 0M12 17l4-6', mods: 'M4 4h7v7H4zM4 13h7v7H4zM13 13h7v7h-7zM16.5 4v7M13 7.5h7', bench: 'M5 20V10M12 20V4M19 20v-7', saves: 'M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6',
   storage: 'M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3', versions: 'M12 3l9 5-9 5-9-5zM3 12l9 5 9-5M3 16l9 5 9-5',
   diag: 'M3 12h4l3-8 4 16 3-8h4', news: 'M4 5h13v14H6a2 2 0 0 1-2-2zM17 9h3v8a2 2 0 0 1-2 2M7 9h7M7 13h7M7 16h4', settings: 'M4 7h10M18 7h2M4 17h2M10 17h10M14 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0M6 17a2 2 0 1 0 4 0 2 2 0 1 0-4 0',
-  community: 'M4 5h16v11H11l-5 4v-4H4zM9 10.5h.01M12 10.5h.01M15 10.5h.01',
+  community: 'M4 5h16v11H11l-5 4v-4H4zM9 10.5h.01M12 10.5h.01M15 10.5h.01', servers: 'M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M3 12h18M12 3c2.6 2.600 3.800 5.600 3.800 9s-1.200 6.400-3.800 9c-2.600-2.600-3.800-5.600-3.800-9S9.400 5.600 12 3z',
   display: 'M3 4h18v12H3zM8 20h8M12 16v4M7 8h4M7 11h7', controls: 'M7 8h10a5 5 0 0 1 5 5c0 3-1 5-3 5s-2.5-3-4-3H9c-1.500 0-2 3-4 3s-3-2-3-5a5 5 0 0 1 5-5zM7 11v3M5.500 12.500h3M16 11.500h.01M18 13.500h.01', overlay: 'M3 5h18v14H3zM6 8h6v4H6zM15 16v-3M17.500 16v-6M12.500 16v-1',
   options: 'M4 6h16M4 12h16M4 18h16M8 4v4M15 10v4M10 16v4', presets: 'M6 3h12v18l-6-4-6 4zM9 8h6M9 11h6', achievements: 'M8 4h8v5a4 4 0 0 1-8 0zM8 5H4v2a4 4 0 0 0 4 4M16 5h4v2a4 4 0 0 1-4 4M12 13v4M8 20h8M9 20l1-3h4l1 3', pc: 'M4 4h10v16H4zM7 8h4M7 11h4M9 16.500h.01M17 8h4v9h-4M17 20h4', ok: 'M4 12.5l5 5L20 6.5', info: 'M12 11v6M12 7h.01M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0', warn: 'M12 4l9 16H3zM12 10v5M12 17.5h.01', block: 'M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M8 8l8 8M16 8l-8 8', no: 'M6 12h12',
 };
@@ -2439,7 +2439,7 @@ PAGES.community = async () => {
 
 // ---- frame ----
 
-const ORDER = ['play', 'graphics', 'display', 'nvidia', 'performance', 'boost', 'mods', 'bench', 'pc', 'saves', 'achievements', 'storage', 'versions', 'diag', 'news', 'settings', 'controls', 'overlay', 'options', 'presets', 'community'];
+const ORDER = ['play', 'graphics', 'display', 'nvidia', 'performance', 'boost', 'mods', 'bench', 'pc', 'saves', 'achievements', 'storage', 'versions', 'diag', 'news', 'settings', 'controls', 'overlay', 'options', 'presets', 'community', 'servers'];
 /** Pages of what only the engines with suspect.toml have. */
 const TOML_ONLY = ['display', 'achievements', 'controls', 'overlay', 'options', 'presets'];
 /** Pages that are the options of an engine: without one there is nothing to choose. */
@@ -2571,7 +2571,7 @@ function vsHome(b,session,controls,warnings,place){
 
 // The five places of the bar, each with its drawing; the others are two presses away, under "more".
 const RAIL={play:'home',graphics:'monitor',performance:'gauge',mods:'cube',settings:'gear'};
-const MORE={more_library:['saves','achievements','storage','versions'],more_tools:['diag','pc','news','community']};
+const MORE={more_library:['saves','achievements','storage','versions'],more_tools:['servers','diag','pc','news','community']};
 function nav() {
   const news = S.update?.manifest.news?.[0];
   // Away from the first page, its entry in the bar says that the engine is at work, the game open or a download going.
@@ -2632,7 +2632,7 @@ function titleBar() {
 // One panel of glass for every page: its group's title, the group's pages as tabs, and the page's own parts below.
 const garageGroups = {
  graphics: ['display','graphics','nvidia'], performance: ['performance','boost','bench'], mods:['mods'],
- saves:['saves','achievements','storage','versions'], diag:['diag','pc','news','community'], settings:['settings','controls','overlay','options','presets']
+ saves:['saves','achievements','storage','versions'], diag:['diag','pc','news','community'], servers:['servers'], settings:['settings','controls','overlay','options','presets']
 };
 function supportsPro(){
  const v=String(chosenVersion()||S.boot.chosen||'').replace(/^v/,'');

@@ -36,6 +36,7 @@ mod saves;
 mod screen;
 mod selfupdate;
 mod startup;
+mod servers;
 mod sessions;
 mod settings;
 mod shortcut;
@@ -1786,7 +1787,8 @@ async fn game_on() -> Answer<bool> {
 
 // ---- outside ----
 
-/// An address the launcher may open: our own pages and communities and NVIDIA's Streamline SDK release page. All are
+/// An address the launcher may open: our own pages and communities, NVIDIA's Streamline SDK release page and AmericasM's
+/// download page (`servers.rs`). All are
 /// pinned here, never taken from the manifest, and none is of a mod.
 fn link(which: &str) -> Option<String> {
     match which {
@@ -1798,6 +1800,7 @@ fn link(which: &str) -> Option<String> {
         // The community's channel where the way to get the DLSS 5 model is explained (for who is on the server: "fluxer" invites).
         "dlss5_help" => Some("https://fluxer.com/channels/1584997119159173126/1585448198913138692".into()),
         "streamline" => Some(nvfiles::SDK_PAGE.into()),
+        "americasm" => Some("https://americasm.tech/download".into()),
         _ => None,
     }
 }
@@ -1816,7 +1819,7 @@ fn suspect_official_social_links() {
 #[test]
 fn links_are_fixed_https_addresses() {
     assert_eq!(link("streamline").as_deref(), Some("https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16"));
-    for which in ["kofi", "x", "tiktok", "fluxer", "streamline", "virage"] {
+    for which in ["kofi", "x", "tiktok", "fluxer", "streamline", "virage", "americasm"] {
         assert!(link(which).is_some_and(|u| u.starts_with("https://")), "{which}");
     }
     for which in ["", "vise", "Streamline","https://example.com", "file:///C:/Windows"] {
@@ -2104,6 +2107,8 @@ pub fn run() {
             music_from,
             music_remove,
             game_on,
+            servers::servers_list,
+            servers::server_join,
             open_link,
             open_folder,
             quick_reason,

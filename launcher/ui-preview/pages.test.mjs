@@ -33,7 +33,7 @@ async function open(query) {
   }
   const run = (name, source = text(name)) => vm.runInContext(source, context, { filename: name });
   run('mock.js');
-  for (const name of ['i18n.js', 'options.js', 'locales.js', 'picture.js', 'settings.js', 'native-words.js', 'native-settings.js', 'share.js', 'import.js', 'tools.js', 'boost-words.js', 'boost.js', 'prepare.js']) run(`../ui/${name}`);
+  for (const name of ['i18n.js', 'options.js', 'locales.js', 'picture.js', 'settings.js', 'native-words.js', 'native-settings.js', 'share.js', 'import.js', 'tools.js', 'boost-words.js', 'boost.js', 'servers-words.js', 'servers.js', 'prepare.js']) run(`../ui/${name}`);
   // The window's own start needs its page; here each part is asked for by itself.
   run('../ui/app.js', `${text('../ui/app.js').split('\nstart().catch(')[0]}\nglobalThis.app = { NATIVE_PAGES, S, PAGES, ORDER, TOML_ONLY, TEXT, OPTION_TEXT, WORD_TEXT, REASON_TEXT, pageOf, pageThere, go, draw, reload, prep, prepareEnded, countTo, playText, playButton, doPlay, initMusic, applyLanguage, errorText, loadView, placeOf, offered, modeSize, dlss5ByItself, dropped, refreshChecks, checkUpdates };`);
   const missing = new Set();
@@ -1982,5 +1982,56 @@ const button = (label) => later.main.querySelectorAll('button').find((b) => b.te
   assert.equal(none.main.querySelectorAll('.bo-figure').filter((f) => f.textContent === none.words.bo_nodata[1]).length, 2, 'no figure is not a zero');
   // (The page asks again for as long as it is the one in sight.)
   for (const one of [off, w, none]) await one.go('pc');
+}
+// ---- the servers of AmericasM ----
+{
+  const settle = () => new Promise((r) => setTimeout(r, 5));
+  const show = async (query) => { const w = await open(query); w.use('en'); await w.go('servers'); await settle(); return w; };
+  const names = (w) => w.main.querySelectorAll('.sv-row').map((r) => r.querySelector('bdi').textContent);
+  const join = (w, name) => w.main.querySelectorAll('button').find((b) => b.getAttribute('aria-label') === `Join ${name}`);
+  const asked = (w, name) => w.calls.filter(([n]) => n === name).length;
+
+  const early = await open('?later');
+  for (const page of early.ORDER.filter((p) => p !== 'servers' && early.pageThere(p))) await early.go(page);
+  assert.equal(asked(early, 'servers_list'), 0, 'the list is asked for on its own page alone');
+
+  const w = await show('?later');
+  assert.deepEqual(names(w), ['Example Roleplay | Serious RP, voice and text', 'Freeroam \u00c9xample', '<b>Drift</b> & Race', 'Quiet Coast'], 'names are text');
+  assert.ok(w.main.textContent.includes('4 servers \u00b7 76 players'));
+  assert.ok(join(w, 'Freeroam \u00c9xample').disabled && !join(w, 'Quiet Coast').disabled, 'a full one cannot be joined');
+  await w.go('pc');
+  await w.go('servers');
+  await settle();
+  assert.equal(asked(w, 'servers_list'), 1, 'a young list is shown as it is');
+  await w.main.querySelector('.sv-again').fire('click');
+  assert.equal(asked(w, 'servers_list'), 2, 'asked again when the player says so');
+  await join(w, 'Quiet Coast').fire('click');
+  assert.deepEqual([...w.calls.filter(([n]) => n === 'server_join').map(([, a]) => a.id)], [`cta:${'4'.padStart(32, '0')}`]);
+  // Every word of the search, without regard for accents or case; the field stays the same one.
+  const find = w.main.querySelector('[data-focus=servers-find]');
+  for (const [text, found] of [['EXAMPLE rp', 1], ['example', 2], ['freeroam rp', 0], ['', 4]]) {
+    find.value = text;
+    await find.fire('input');
+    assert.equal(names(w).length, found, text);
+    assert.equal(w.main.querySelector('[data-focus=servers-find]'), find);
+    assert.equal(w.main.textContent.includes(w.words.sv_no_match[0]), !found, text);
+  }
+  // What could not be read again stays, and it is said.
+  const invoke = w.core.invoke;
+  w.core.invoke = async (name, args) => (name === 'servers_list' ? { servers: null, error: 'offline', installed: true } : invoke(name, args));
+  await w.main.querySelector('.sv-again').fire('click');
+  assert.equal(names(w).length, 4);
+  assert.ok(w.main.textContent.includes(`${w.words.sv_offline[0]} ${w.words.sv_kept[0]}`));
+
+  const missing = await show('?later&servers=missing');
+  assert.ok(names(missing).length === 4 && missing.main.querySelectorAll('.sv-row button').every((b) => b.disabled), 'without AmericasM nothing can be joined');
+  await missing.main.querySelector('[data-focus=servers-get]').fire('click');
+  assert.deepEqual({ ...missing.calls.filter(([n]) => n === 'open_link').at(-1)[1] }, { which: 'americasm' });
+  for (const [how, key] of [['none', 'sv_none'], ['offline', 'sv_offline'], ['answer', 'sv_answer']]) assert.ok((await show(`?later&servers=${how}`)).main.textContent.includes(missing.words[key][0]), how);
+  const playing = await show('?later&running');
+  playing.S.boot.running = 'suspect';
+  await playing.draw();
+  assert.ok(playing.main.querySelectorAll('.sv-row button').every((b) => b.disabled) && playing.main.textContent.includes(playing.words.e_server_game_open[0]), 'not over an open game');
+  assert.ok(w.document.getElementById('nav').querySelector('[data-view=servers]'), 'in the menu');
 }
 console.log(`${rows.length} options on ${new Set(place.values()).size} pages`);

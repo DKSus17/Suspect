@@ -18,7 +18,7 @@ const here = fileURLToPath(new URL('.', import.meta.url));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 mkdirSync(OUT, { recursive: true });
 
-const PAGES = ['play', 'graphics', 'display', 'nvidia', 'performance', 'boost', 'bench', 'mods', 'saves', 'achievements', 'storage', 'versions', 'diag', 'pc', 'news', 'community', 'settings', 'controls', 'overlay', 'options', 'presets'];
+const PAGES = ['play', 'graphics', 'display', 'nvidia', 'performance', 'boost', 'bench', 'mods', 'saves', 'achievements', 'storage', 'versions', 'diag', 'pc', 'news', 'community', 'servers', 'settings', 'controls', 'overlay', 'options', 'presets'];
 const NATIVE = 'engines=native&later', CLASSIC = 'engines&later';
 // The first page is shown with SUSPECT NATIVE; Graphics with Classic, whose options are the many (Native has its files alone).
 const Q = (page) => (page === 'play' ? NATIVE : CLASSIC);
