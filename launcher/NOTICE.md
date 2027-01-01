@@ -57,7 +57,7 @@ launcher downloads as one file from Suspect's own releases (`Suspect-Native-<ver
 against its SHA-256, puts in a folder of its own (`native`, as `suspect-native.exe`) and starts. It has
 releases of its own.
 
-**What it is.** Suspect Native 3.3.0 is a **modified version of Darner** (Darner Native v2026.12.28.01, by
+**What it is.** Suspect Native 3.3.1 is a **modified version of Darner** (Darner Native v2026.12.28.01, by
 TrustNo1 and its contributors, https://git.gtahub.st/TrustNo1/Darner, commit
 `738fa445bb6b646a024bc0aa9401339d7f14f081`, GPL-3.0-or-later). Modified by the Suspect project from 2026-12-26 to 2026-12-31. What
 was changed: the names that the program, its windows, its logs, its messages and its menu texts show ("SUSPECT NATIVE"

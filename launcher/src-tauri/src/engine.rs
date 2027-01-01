@@ -1174,13 +1174,13 @@ pub fn hung(log: &Path) -> bool {
     crate::report::end_of(log).is_some_and(|t| HANG_MARKS.iter().any(|m| t.contains(m)))
 }
 
-/// "clean", "closed" (the player's own), "gpu" (the device was lost), "crash" or "error".
+/// "clean", "closed" (the player's own), "gpu" (the device was lost), "crash" or "error". (3: a program that gave up by itself, `abort` and Native's `given_up`.)
 pub fn outcome(code: u32, device_lost: bool) -> &'static str {
     match code {
         0 => "clean",
         CLOSED => "closed",
         _ if device_lost => "gpu",
-        0x8000_0000.. | 101 => "crash",
+        0x8000_0000.. | 101 | 3 => "crash",
         _ => "error",
     }
 }
@@ -1723,6 +1723,7 @@ mod tests {
         assert_eq!(outcome(CLOSED, false), "closed");
         assert_eq!(outcome(1, true), "gpu");
         assert_eq!(outcome(0xC000_0005, false), "crash");
+        assert_eq!(outcome(3, false), "crash", "it gave up in the middle of the game: it had started");
         assert_eq!(outcome(1, false), "error");
     }
 

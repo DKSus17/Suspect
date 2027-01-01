@@ -35,7 +35,7 @@ async function open(query) {
   run('mock.js');
   for (const name of ['i18n.js', 'options.js', 'locales.js', 'picture.js', 'settings.js', 'native-words.js', 'native-settings.js', 'keys-words.js', 'keys.js', 'share.js', 'import.js', 'tools.js', 'boost-words.js', 'boost.js', 'prepare.js']) run(`../ui/${name}`);
   // The window's own start needs its page; here each part is asked for by itself.
-  run('../ui/app.js', `${text('../ui/app.js').split('\nstart().catch(')[0]}\nglobalThis.app = { NATIVE_PAGES, S, PAGES, ORDER, TOML_ONLY, TEXT, OPTION_TEXT, WORD_TEXT, REASON_TEXT, pageOf, pageThere, go, draw, reload, prep, prepareEnded, countTo, playText, playButton, doPlay, initMusic, applyLanguage, errorText, loadView, placeOf, offered, modeSize, dlss5ByItself, dropped, refreshChecks, checkUpdates };`);
+  run('../ui/app.js', `${text('../ui/app.js').split('\nstart().catch(')[0]}\nglobalThis.app = { NATIVE_PAGES, S, PAGES, ORDER, TOML_ONLY, TEXT, OPTION_TEXT, WORD_TEXT, REASON_TEXT, pageOf, pageThere, go, draw, reload, prep, prepareEnded, countTo, playText, playButton, doPlay, initMusic, applyLanguage, errorText, loadView, placeOf, offered, modeSize, dlss5ByItself, dropped, refreshChecks, checkUpdates, nativeNext };`);
   const missing = new Set();
   const words = context.TEXT;
   context.TEXT = new Proxy(words, { get: (o, k) => { if (!(k in o)) missing.add(String(k)); return o[k]; } });
@@ -513,6 +513,22 @@ for (const yes of [true, false]) {
   await [...w.document.querySelectorAll('#modal button')].find((b) => b.textContent === w.words[yes ? 'v_use' : 'cancel'][0]).fire('click');
   await done;
   assert.deepEqual([...w.calls].filter(([name]) => name === 'saves_do').map(([, { what, id }]) => [what, id]), [['import', 'D:\\Saves'], ...(yes ? [['restore', 'copy-9-0']] : [])]);
+}
+
+// Those of other ports are listed with where they are, and come the same way; the folder opened is that of the engine in use.
+for (const native of [false, true]) {
+  const w = await open(`?later&ports${native ? '&engines=native' : ''}`);
+  w.use('en');
+  await w.go('saves');
+  const press = (key) => w.main.querySelectorAll('button').find((b) => b.getAttribute('data-focus') === key).fire('click');
+  assert.ok(['VODKA', '3 games', 'D:\\Other\\data\\7952987A\\saves', w.words.so_more[0].split('{0}')[1]].every((t) => w.main.textContent.includes(t)));
+  await press('saves-D:\\Other\\data\\7952987A\\saves');
+  await press('saves-open');
+  await w.go('settings');
+  await press('folder-settings');
+  const sent = (name) => JSON.parse(JSON.stringify(w.calls.filter((c) => c[0] === name).map((c) => c[1])));
+  assert.deepEqual(sent('saves_do'), [{ native, what: 'import', id: 'D:\\Other\\data\\7952987A\\saves' }]);
+  assert.deepEqual(sent('open_folder'), [{ which: 'saves', native }, { which: 'settings', native }]);
 }
 
 {
@@ -1712,7 +1728,58 @@ const button = (label) => later.main.querySelectorAll('button').find((b) => b.te
   await answer('native-undo', true);
   assert.deepEqual([sent('native_options_undo').length, await setOn('performance'), await setOn('display')], [1, before, resolution]);
   assert.ok(!pressed('native-undo'), 'one step back');
+  // "Recommended for your PC" shows each change with what it was and why, writes nothing without a yes, and has its own undo.
+  const best = await open('?later&engines=native&nativeversion=v3.3.0&series-x');
+  best.use('en');
+  await best.go('graphics');
+  {
+    const modal = best.document.getElementById('modal'), button = (key) => best.main.querySelector(`[data-focus="${key}"]`);
+    const press = async (key, yes) => { const going = button(key).fire('click'), question = modal.textContent; await modal.querySelectorAll('button').at(yes ? -1 : 0).fire('click'); await going; return question; };
+    const shown = await press('native-recommended', false);
+    const labels = best.window.NATIVE_WORDS.en.labels;
+    for (const part of ['Console profile: Series X → Series S', `${labels.frame_generation[0]}: 2x → off`, `: ${best.words.opt_games[0]} → NVIDIA DLSS`, best.words.rec_why_memory[0], best.window.NATIVE_WORDS.en.text.consx]) assert.ok(shown.includes(part), `${part}: ${shown}`);
+    assert.ok(!shown.includes(labels.resolution[0]), 'what stays is not in the list');
+    assert.equal(best.calls.filter((c) => c[0] === 'native_options_recommended').length, 0);
+    await press('native-recommended', true);
+    assert.equal(best.calls.filter((c) => c[0] === 'native_options_recommended').length, 1);
+    assert.ok(button('native-undo').textContent.includes(best.words.rec_title[0]));
+    // Nothing is left to change: it says so and asks nothing.
+    await button('native-recommended').fire('click');
+    assert.ok(modal.hidden && best.document.getElementById('toasts').textContent.includes(best.words.rec_same[0]));
+    const boots = () => best.calls.filter((c) => c[0] === 'boot').length, before = boots();
+    assert.equal(await press('native-undo', true).then((question) => question.includes(best.words.rec_undoq[0])), true);
+    assert.equal(boots(), before + 1, 'the console of the window is read again');
+    assert.ok(!button('native-undo') && (await press('native-recommended', false)).includes('2x → off'));
+    // Every reason the program gives has its text.
+    const source = text('../src-tauri/src/native_settings/recommended.rs').split('#[cfg(test)]')[0];
+    const reasons = ['memory', 'ram', 'card', 'screen', 'rays', 'fg', 'processor', 'console'];
+    for (const why of reasons) assert.ok(source.includes(`\"${why}\"`) && best.words[`rec_why_${why}`], why);
+    const none = await open('?later&engines=native&nocard');
+    await none.go('graphics');
+    assert.ok(!none.main.querySelector('[data-focus="native-recommended"]') && none.main.querySelector('[data-focus="native-reset"]'));
+  }
+  // In a file for another player, and another's: what it changes is seen first, and only then done.
   await native.go('graphics');
+  const { words: en } = native, changed = sent('native_options_change').length;
+  native.dialog.save = async () => 'D:\\mine.ini';
+  await pressed('native-share-save').fire('click');
+  assert.deepEqual(sent('native_share_save'), [{ path: 'D:\\mine.ini' }]);
+  native.dialog.open = async () => null;
+  await pressed('native-share-open').fire('click');
+  assert.equal(sent('native_share_read').length, 0, 'no file was chosen');
+  native.dialog.open = async () => 'D:\\theirs.ini';
+  await pressed('native-share-open').fire('click');
+  assert.ok(native.main.textContent.includes(en.share_changes[0].replace('{0}', '2')) && native.main.textContent.includes('high → low') && native.main.textContent.includes(en.share_kept[0].split('{0}')[0]), 'one of the three is so already');
+  assert.equal(sent('native_options_change').length, changed, 'not before the answer');
+  await pressed('native-share-use').fire('click');
+  assert.deepEqual(sent('native_options_change').at(-1), { changes: [{ key: 'lighting_quality', value: 'low' }, { key: 'aniso', value: '8' }] });
+  assert.ok(!pressed('native-share-use'));
+  const useless = await open('?later&engines=native&badshare');
+  useless.use('en');
+  await useless.go('graphics');
+  useless.dialog.open = async () => 'D:\\theirs.ini';
+  await useless.main.querySelectorAll('button').find((b) => b.getAttribute('data-focus') === 'native-share-open').fire('click');
+  assert.ok(useless.main.textContent.includes(en.nx_none[0]) && useless.main.textContent.includes(en.nx_left[0].replace('{0}', '3')) && !useless.main.querySelector('[data-focus=native-share-use]'));
   assert.equal(sent('settings_view').length + sent('settings_change').length, 0, 'nothing of Classic\'s file');
   // The benchmarks are of both engines: VIrage, without Classic's A/B comparison.
   await native.go('bench');
@@ -1805,6 +1872,41 @@ const button = (label) => later.main.querySelectorAll('button').find((b) => b.te
     assert.ok(notice.includes(w.words.eng_fail_ended_early[0]) && notice.includes('exit code 3'), query);
     assert.equal(!!pressOf(w, 'eng_to_classic'), offered, `${query}: the way to Classic`);
     assert.deepEqual(chosen(w), [], 'and it is never taken by itself');
+  }
+
+  // Each cause the program names has its words, and a start that failed says them; one it does not name is said as not known.
+  const causes = new Set([...text('../src-tauri/src/logscan.rs').split('const CAUSES')[1].split('pub fn cause')[0].matchAll(/, "(\w+)"\)|: &str = "(\w+)"/g)].map((m) => m[1] || m[2]));
+  assert.ok(causes.size > 10, [...causes].join());
+  for (const cause of causes) {
+    assert.ok(old.words[`eng_fail_${cause}`], cause);
+    assert.equal(old.errorText(`native:${cause}:exit code: 1`).replaceAll('\u00a0', ' '), `${old.words[`eng_fail_${cause}`][0]} exit code: 1`);
+    for (const t of old.words[`eng_fail_${cause}`]) assert.ok(!/BIOS|(disable|turn off|desactiva|apaga) (your|the|tu|el) antivirus/i.test(t), t);
+  }
+  // A start that went on without its pipelines for want of room ended for something else.
+  assert.ok(old.errorText('native:game_files:native pipelines are not made before play: that takes 7.5 GB on the disk of C:\\x, and 3.1 GB are free native C:\\x\\suspect-native.exe Error: the game ended while starting: y').replaceAll('\u00a0', ' ').startsWith(old.words.eng_fail_game_files[0]));
+  assert.ok(old.errorText('native:start_failed:making its files takes 3.2 GB on the disk of C:\\x, and 1.1 GB are free 2026 INFO').replaceAll('\u00a0', ' ').startsWith(old.words.eng_fail_no_room[0]));
+  // The last session of Native's that ended badly says why on the first page, with what mends it and the report, until it is closed.
+  for (const [outcome, cause, key, mends] of [['gpu', '', 'eng_fail_card_lost'], ['crash', 'picture_room', 'eng_fail_picture_room', 'nav_graphics'], ['crash', 'pc_memory', 'eng_fail_pc_memory', 'nav_pc'], ['crash', '', 'native_unknown'], ['error', '', 'native_unknown'], ['clean', 'pc_memory', null], ['closed', '', null]]) {
+    for (const engine of ['native', 'classic']) {
+      const w = await open(`?later&bad&nativelost&nativefiles&engines=${engine}`);
+      w.use('en');
+      const last = (await w.core.invoke('session_list'))[0];
+      Object.assign(last, { outcome, advice: [], summary: { ...last.summary, cause, ending: 'the game ends here: x' } });
+      w.S.boot.last_bad = key && last;
+      const invoke = w.core.invoke;
+      w.core.invoke = (name, args) => (name === 'session_list' ? Promise.resolve([last]) : invoke(name, args));
+      await w.go('play');
+      const box = w.main.querySelector('[data-home=native_ended]'), said = `${engine} ${outcome} ${cause}`;
+      assert.equal(!!box, engine === 'native' && !!key, said);
+      assert.ok(!w.main.querySelector('.vs-warnings').textContent.includes(w.words.play_safe_why[0].split('{0}')[1]), `${said}: no advice of Classic's`);
+      if (!box) continue;
+      assert.ok(box.textContent.includes(w.words[key][0]) && box.textContent.includes('the game ends here: x'), `${said}: ${box.textContent}`);
+      const labels = box.querySelectorAll('button').map((b) => b.textContent);
+      assert.ok(labels.includes(w.words.d_zip[0]) && (!mends || labels.includes(w.words[mends][0])), `${said}: ${labels}`);
+      await box.querySelectorAll('button').find((b) => b.textContent === w.words.close[0]).fire('click');
+      await w.go('play');
+      assert.ok(!w.main.querySelector('[data-home=native_ended]'), `${said}: closed`);
+    }
   }
 
   // Without NVIDIA's files the first page says so, and one press gets them; nothing is fetched before.
@@ -2034,6 +2136,47 @@ const button = (label) => later.main.querySelectorAll('button').find((b) => b.te
   const still = two.main.querySelector('[data-action=launcher_update]');
   assert.ok(!getIt(two) && still && !still.disabled, 'the launcher can still be updated');
   assert.deepEqual([...two.calls].filter((c) => c[0] === 'update_check').map((c) => c[1].known), [false, true]);
+  // Both with one press: the launcher now, and SUSPECT NATIVE by the one that opens then, once. The launcher that asked does not go on with it.
+  const both = await open('?engines=native&offered&updates');
+  both.use('en');
+  await both.checkUpdates(true);
+  await both.go('versions');
+  await both.main.querySelector('[data-action=update_both]').fire('click');
+  assert.deepEqual([count(both, 'launcher_update'), count(both, 'native_update'), both.S.boot.config.native_next], [1, 0, both.S.boot.version]);
+  await both.nativeNext();
+  assert.deepEqual([count(both, 'native_update'), both.S.boot.config.native_next], [0, '']);
+  both.S.boot.config.native_next = '1.9.9';
+  await both.nativeNext();
+  await both.nativeNext();
+  assert.deepEqual([count(both, 'native_update'), both.S.boot.config.native_next, both.S.page], [1, '', 'versions']);
+  // One that could not be replaced leaves nothing to do for a later start.
+  const stays = await open('?engines=native&offered&updates');
+  await stays.checkUpdates(true);
+  await stays.go('versions');
+  const asks = stays.core.invoke;
+  stays.core.invoke = async (name, args) => { if (name === 'launcher_update') throw 'launcher_slow'; return asks(name, args); };
+  await stays.main.querySelector('[data-action=update_both]').fire('click');
+  assert.equal(stays.S.boot.config.native_next, '');
+  assert.equal(up.main.querySelector('[data-action=update_both]'), null, 'with nothing newer of the launcher there is no such row');
+
+  // Back to the one before the last update: asked first, by its version, and the newer one is offered again and not put there by itself.
+  const went = await open('?engines=native&nativeversion=v3.3.1&nativebefore=v3.3.0');
+  went.use('en');
+  await went.go('versions');
+  const backTo = () => went.main.querySelector('[data-action=native_back]');
+  assert.equal(backTo().textContent, went.words.v_back[0].replace('{0}', 'v3.3.0'));
+  for (const yes of [false, true]) {
+    const modal = went.document.getElementById('modal'), press = backTo().fire('click');
+    while (modal.hidden) await new Promise((done) => setTimeout(done, 1));
+    assert.ok(modal.textContent.includes('v3.3.0') && modal.textContent.includes('v3.3.1'));
+    await modal.querySelectorAll('button').find((b) => b.textContent === (yes ? went.words.v_back[0].replace('{0}', 'v3.3.0') : went.words.cancel[0])).fire('click');
+    await press;
+    assert.equal(count(went, 'native_back'), yes ? 1 : 0);
+  }
+  assert.ok(went.S.engines.native.version === 'v3.3.0' && !backTo() && getIt(went).textContent === went.words.v_update[0] && count(went, 'native_update') === 0);
+  const none = await open('?engines=native');
+  await none.go('versions');
+  assert.equal(none.main.querySelector('[data-action=native_back]'), null, 'none is kept');
   const same = await open('?engines=native&updates');
   same.use('en');
   await same.checkUpdates(true);

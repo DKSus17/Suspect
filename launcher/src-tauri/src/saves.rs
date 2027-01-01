@@ -442,16 +442,64 @@ pub fn bring(p: &Places, from: &Places, in_use: &dyn Fn() -> bool) -> Result<(),
     if slots(from).is_empty() {
         return Err("no_saves".into());
     }
-    let id = import_dir(p, &from.saves, "From the other engine")?;
+    let id = import_dir(p, &from.saves, "From the other engine", true)?;
     let done = replace(p, &id, BROUGHT);
     // The other engine still has them.
     let _ = safe::take_away(&p.library.join(id));
     done?;
-    let settings = |p: &Places| p.saves.with_file_name("storage");
-    if plain_dir(&settings(from)) && !settings(p).exists() {
-        let _ = copy_tree(&settings(from), &settings(p));
-    }
+    first_settings(p, &from.saves.with_file_name("storage"));
     Ok(())
+}
+
+/// The game's own settings (`storage`, beside the saves), for an engine that has none yet: other ports say that without
+/// them the game takes the saved games for nobody's. All of them or none.
+fn first_settings(p: &Places, from: &Path) {
+    let ours = p.saves.with_file_name("storage");
+    // (Its photos are in it too, so an import's limits, which are for saved games, are not for this.)
+    if plain_dir(from) && !ours.exists() && copy_tree(from, &ours).is_err() {
+        let _ = std::fs::remove_dir_all(&ours);
+    }
+}
+
+/// Saved games that another port has on this PC.
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct Elsewhere {
+    /// Whose they are, by the name of its folder.
+    name: String,
+    /// What [`import`] takes; the window shows it too.
+    path: String,
+    slots: usize,
+    modified: u64,
+}
+
+/// Where a port has its data below its folder, as their own documents say.
+const DATA: [&str; 2] = ["data", "game\\data"];
+
+/// The other ports with saved games, by the folders right below `roots`; `own` is ours. Only those that keep them as our
+/// engines do: `data\<title>\saves\<user>\<service>\SARC0001~<hash>`. The files are not opened. The one played last first.
+pub fn elsewhere(roots: &[PathBuf], own: &Path) -> Vec<Elsewhere> {
+    let mut out: Vec<Elsewhere> = Vec::new();
+    for dir in roots.iter().flat_map(|root| subdirs(root)).filter(|dir| !crate::elsewhere::same(dir, own)) {
+        for saves in DATA.map(|data| dir.join(data).join(TITLE).join("saves")).into_iter().filter(|saves| plain_dir(saves)) {
+            let slots = slots(&Places { saves: saves.clone(), library: PathBuf::new() });
+            let path = saves.display().to_string();
+            if let (Some(newest), false) = (slots.first(), out.iter().any(|o| o.path.eq_ignore_ascii_case(&path))) {
+                out.push(Elsewhere { name: port_of(&saves), path, slots: slots.len(), modified: newest.modified });
+            }
+        }
+    }
+    out.sort_by_key(|o| std::cmp::Reverse(o.modified));
+    out
+}
+
+/// Whose a folder of saved games is, by the first of its names that says something.
+fn port_of(dir: &Path) -> String {
+    let plain = |name: &String| ["saves", TITLE, "data", "game"].iter().any(|n| name.eq_ignore_ascii_case(n));
+    match dir.ancestors().map(name_of).find(|name| !plain(name)).unwrap_or_default() {
+        name if name == "app.tequila.launcher" => "Tequila".into(),
+        name if name == "app.skuza.vodka" => "VODKA".into(),
+        name => name,
+    }
 }
 
 /// Deletes a copy of the library for good (the player confirmed it in the page).
@@ -566,8 +614,9 @@ fn home(p: &Places) -> (String, String) {
 }
 
 /// Builds a copy from the containers found in `dir`: the story's ones (saved games and the
-/// player's profile) come from there; the game's settings are the player's own when they have them.
-fn import_dir(p: &Places, dir: &Path, name: &str) -> Result<String, String> {
+/// player's profile) come from there; the game's settings are the player's own when they have them. `dated`: its files
+/// have the time they were saved at (those out of a `.zip` have the present one).
+fn import_dir(p: &Places, dir: &Path, name: &str, dated: bool) -> Result<String, String> {
     let mut found = Vec::new();
     find_containers(dir, 0, &mut found);
     if !found.iter().any(|c| slot_name(&name_of(c)).is_some()) {
@@ -577,6 +626,15 @@ fn import_dir(p: &Places, dir: &Path, name: &str) -> Result<String, String> {
     for c in &found {
         import_size(c, &mut files, &mut bytes)?;
     }
+    // Other ports keep their backups beside the saves in use, and only one of the same name is taken: that of the folder
+    // the least deep and, of two alike, the one played last.
+    let set = |c: &Path| c.parent().map(Path::to_path_buf);
+    let mut played = std::collections::HashMap::new();
+    for c in &found {
+        let at = played.entry(set(c)).or_insert(0);
+        *at = measure(c).1.max(*at);
+    }
+    found.sort_by_key(|c| (c.components().count(), std::cmp::Reverse(if dated { played[&set(c)] } else { 0 })));
     let own_settings: Vec<PathBuf> = containers(&p.saves)
         .into_iter()
         .filter(|c| !story(&name_of(c)))
@@ -615,16 +673,13 @@ fn import_dir(p: &Places, dir: &Path, name: &str) -> Result<String, String> {
 /// library as a new copy of the player's own; the saves of the game are not touched until the
 /// player chooses that copy. The copy's id.
 fn import(p: &Places, from: &Path) -> Result<String, String> {
-    let label: String = from
-        .file_stem()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default()
+    let meta = std::fs::symlink_metadata(from).map_err(|_| "import_gone")?;
+    let label: String = if meta.is_dir() { port_of(from) } else { from.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default() }
         .chars()
         .filter(|c| !c.is_control())
         .take(36)
         .collect();
     let name = format!("Imported: {}", if label.trim().is_empty() { "saves" } else { label.trim() });
-    let meta = std::fs::symlink_metadata(from).map_err(|_| "import_gone")?;
     if meta.file_type().is_symlink() {
         return Err("saves_from_link".into());
     }
@@ -635,7 +690,9 @@ fn import(p: &Places, from: &Path) -> Result<String, String> {
                 return Err("saves_inside".into());
             }
         }
-        return import_dir(p, from, &name);
+        let id = import_dir(p, from, &name, true)?;
+        first_settings(p, &if name_of(from).eq_ignore_ascii_case("saves") { from.with_file_name("storage") } else { from.join("storage") });
+        return Ok(id);
     }
     let zip = from
         .extension()
@@ -646,7 +703,7 @@ fn import(p: &Places, from: &Path) -> Result<String, String> {
     let now = seconds(std::time::SystemTime::now());
     let unpacked = p.library.join(format!("import-{now}-{}.tmp", std::process::id()));
     let _ = std::fs::remove_dir_all(&unpacked);
-    let out = unzip(from, &unpacked).and_then(|()| import_dir(p, &unpacked, &name));
+    let out = unzip(from, &unpacked).and_then(|()| import_dir(p, &unpacked, &name, false));
     let _ = std::fs::remove_dir_all(&unpacked);
     out
 }
@@ -843,6 +900,47 @@ mod tests {
             Some("set")
         );
         std::fs::remove_dir_all(p.library.parent().unwrap().parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn the_saved_games_of_another_port_are_found_and_brought_without_a_change_there() {
+        let p = scratch("elsewhere");
+        let own = p.library.parent().unwrap().parent().unwrap().to_path_buf();
+        let root = own.with_extension("ports");
+        let _ = std::fs::remove_dir_all(&root);
+        let write = |dir: PathBuf, text: &str| {
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("0"), text).unwrap();
+        };
+        let title = |port: &str| root.join(port).join("data").join(TITLE);
+        let slot = |saves: PathBuf| saves.join("0009").join("svc").join("SARC0001~abcdef").join("v1");
+        write(slot(title("app.skuza.vodka").join("saves")), "theirs");
+        // Its backups are beside them, with a name that comes first.
+        write(slot(title("app.skuza.vodka").join("save-backups").join("saves-1")), "old");
+        write(title("app.skuza.vodka").join("storage").join("settings"), "game's");
+        write(slot(root.join("Other").join("game").join("data").join(TITLE).join("saves")), "deeper");
+        // One with nothing saved, one that keeps them in another way, and our own folder.
+        write(title("Empty").join("saves").join("0009").join("svc").join("Player~ab").join("v1"), "me");
+        write(title("Unlike").join("saves").join("SARC0001.sav"), "x");
+        write(slot(title("Ours").join("saves")), "ours");
+        let found = elsewhere(&[root.clone(), root.clone()], &root.join("OURS"));
+        let mut names: Vec<_> = found.iter().map(|f| (f.name.as_str(), f.slots)).collect();
+        names.sort();
+        assert_eq!(names, [("Other", 1), ("VODKA", 1)]);
+
+        // The folder found, and the one above it that has the backups too: the saves in use come from both.
+        let vodka = found.iter().find(|f| f.name == "VODKA").unwrap();
+        for from in [PathBuf::from(&vodka.path), title("app.skuza.vodka")] {
+            let id = import(&p, &from).unwrap();
+            assert_eq!(list(&p).copies.iter().find(|c| c.id == id).unwrap().name, "Imported: VODKA");
+            assert_eq!(std::fs::read_to_string(slot(p.library.join(&id).join("saves")).join("0")).unwrap(), "theirs");
+            assert_eq!(text(&p, SLOT).as_deref(), Some("one"), "those in use wait for the player's yes");
+        }
+        assert_eq!(std::fs::read_to_string(p.saves.with_file_name("storage").join("settings").join("0")).unwrap(), "game's", "there were none here");
+        assert_eq!(std::fs::read_to_string(slot(title("app.skuza.vodka").join("saves")).join("0")).unwrap(), "theirs");
+        for dir in [&own, &root] {
+            std::fs::remove_dir_all(dir).unwrap();
+        }
     }
 
     #[test]

@@ -71,12 +71,65 @@ function nativeProfile(view) {
     of('series-x', text.conx, '', view.ps5_x && text.ps5x), of('series-s', text.cons, larger, view.s_x && text.consx)));
 }
 
-/** All of these pages back to the game's own, and what the last reset replaced, of this window or of F1. */
+/** The options in a file for another player, and another's: `S.nativeShare` holds what that one would change, which is seen before it is done. */
+function nativeShare(view) {
+  const look = S.nativeShare, is = (key) => view.rows.find((r) => r.id === key)?.value ?? '';
+  const changes = (look?.changes || []).filter((c) => is(c.key) !== c.value);
+  const name = (key) => nativeOption(key)[0], word = (key, w) => (w ? nativeWord(key, w) : say('opt_games'));
+  const filters = [{ name: say('nx_file'), extensions: ['ini'] }];
+  const give = async () => {
+    const path = await T.dialog.save({ defaultPath: 'Suspect-Native.ini', filters });
+    if (path && (await attempt('native_share_save', { path })) !== undefined) toast(say('nx_saved'));
+  };
+  const see = async () => {
+    const path = await T.dialog.open({ filters });
+    const got = path && (await attempt('native_share_read', { path }));
+    if (!got) return;
+    S.nativeShare = got;
+    await draw();
+  };
+  const close = () => { S.nativeShare = null; return draw(); };
+  const use = async () => {
+    if (!(await attempt('native_options_change', { changes }))) return;
+    toast(say('done'));
+    await close();
+  };
+  return panel(say('nx_title'), say('nx_sub'), h('p', { class: 'note' }, say('share_not')),
+    h('div', { class: 'row-flex', style: 'margin-top:14px' }, btn(say('nx_save'), give, '', { 'data-focus': 'native-share-save' }), btn(say('nx_open'), see, '', { 'data-focus': 'native-share-open' })),
+    look && h('div', { class: 'share-look', role: 'status' }, changes.length ? [h('h3', { class: 'o-h3' }, say('share_changes', changes.length)), h('ul', { class: 'o-diff' }, changes.map((c) => h('li', null, `${name(c.key)}: ${word(c.key, is(c.key))} → ${word(c.key, c.value)}`))), h('p', { class: 'note' }, say('nx_before'))] : h('p', { class: 'note' }, say(look.kept.length || look.left ? 'nx_none' : 'share_same')),
+      look.kept.length > 0 && h('p', { class: 'note' }, say('share_kept', look.kept.map(name).join(', '))), look.left > 0 && h('p', { class: 'note' }, say('nx_left', look.left)),
+      h('div', { class: 'row-flex', style: 'margin-top:12px' }, changes.length > 0 && btn(say('apply'), use, 'primary', { disabled: view.running, 'data-focus': 'native-share-use' }), btn(say(changes.length ? 'cancel' : 'ok'), close))));
+}
+
+/** What suits this PC (`native_settings/recommended.rs`): each change is shown with its reason, and nothing is written without a yes. */
+function nativeRecommended(view) {
+  const list = view.recommended;
+  if (!list) return null;
+  const { text } = nativeWords();
+  const name = (id) => (id === 'console' ? say('vg_console') : nativeOption(id)[0]);
+  const word = (id, value) => (!value ? say('opt_games') : id === 'console' ? say(`p_${value}`) : nativeWord(id, value));
+  return btn(say('rec_title'), async () => {
+    if (!list.length) return toast(say('rec_same'));
+    const to = list.find((c) => c.id === 'console')?.value;
+    // The window's console is Classic's picture too.
+    const classic = to === 'series-x' ? view.ps5_x && text.ps5x : to === 'series-s' && view.s_x && text.consx;
+    const body = h('ul', { class: 'rec-list', tabindex: '0', 'aria-label': say('rec_title') }, list.map((c) => h('li', null, h('b', null, name(c.id)), `: ${word(c.id, c.was)} → ${word(c.id, c.value)}`, h('span', { class: 'note' }, say(`rec_why_${c.why}`)))));
+    if (!(await ask([say('rec_q'), classic].filter(Boolean).join(' '), { yes: say('apply'), body }))) return;
+    // As with a profile: the console may be another now.
+    if (await attempt('native_options_recommended')) { await reload(); toast(say('applied')); }
+    await draw();
+  }, '', { disabled: view.running, 'data-focus': 'native-recommended' });
+}
+
+/** What suits this PC, all of these pages back to the game's own, and what the last of the two replaced, of this window or of F1. */
 function nativeResets(view) {
   const { text } = nativeWords();
   const once = (question, yes, then) => async () => { if (await ask(question, { yes, danger: true })) await then(); };
+  // The undo may bring another console back, and every later save of this window sends its own whole.
+  const undo = async () => { if (await attempt('native_options_undo')) await reload(); await draw(); };
   return h('div', { class: 'row-flex' },
-    view.undo && btn(say('opt_undo_do', say('opt_reset_all')), once(text.undoq, say('opt_undo'), () => nativeDo('native_options_undo')), 'quiet', { disabled: view.running, 'data-focus': 'native-undo' }),
+    nativeRecommended(view),
+    view.undo && btn(say('opt_undo_do', say(view.undo_recommended ? 'rec_title' : 'opt_reset_all')), once(view.undo_recommended ? say('rec_undoq') : text.undoq, say('opt_undo'), undo), 'quiet', { disabled: view.running, 'data-focus': 'native-undo' }),
     btn(say('opt_reset_all'), once(text.resetq, say('pro_reset'), () => nativeDo('native_options_reset')), 'quiet', { disabled: view.running, 'data-focus': 'native-reset' }));
 }
 
@@ -146,5 +199,5 @@ const nativePage = (page) => async () => {
       S.raw && rows(list));
   });
   return [head, h('div', { class: 'stack prefs' }, view.running && h('div', { class: 'callout', role: 'status' }, say('opt_running')),
-    page === 'graphics' && nativeProfile(view), sections, page === 'graphics' && await nativeFilesPanel())];
+    page === 'graphics' && nativeProfile(view), sections, page === 'graphics' && await nativeFilesPanel(), page === 'graphics' && nativeShare(view))];
 };

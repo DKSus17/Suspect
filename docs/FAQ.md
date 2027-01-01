@@ -75,7 +75,7 @@ You see each change before it is made: what comes over, what stays because your 
 - The HDR paper white of Tequila, Coroq and Kelvaroq is not brought: there it only changes the interface, and here the whole picture.
 - A key of a native action (switch shoulder, dive, quick throw) stays as you have it here if the key you used has another use in this engine. Choose another in **Controls**.
 - From Coroq and Kelvaroq, the keys you changed on foot come over with the rest of that layout. The keys of vehicles, aircraft and menus do not, nor does a frame rate limit used with frame generation: there it counts the frames shown, and here the ones the game makes.
-- Environment variables, accounts, saves, add-ons turned on there by themselves, mods and shaders are not brought either.
+- Environment variables, accounts, add-ons turned on there by themselves, mods and shaders are not brought either. Saved games [come in separately](INSTALLATION.md#upgrade-or-switch-engines).
 - The other launcher's files are only read. A copy of your settings is made first, and **Undo** takes the import back. The game folder is not part of it: change it in **Settings → Game folder**.
 
 ### Can I start from Steam or the desktop?

@@ -13,6 +13,8 @@ use crate::{engine, native};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+mod recommended;
+
 #[derive(Clone, Copy, PartialEq)]
 enum At {
     Ini,
@@ -159,6 +161,9 @@ const DEFS: &[Def] = &[
     d("pc_controls", "mods", "keys", &["truekeys", "suspect", "external"], "restart", MENU, ANY),
 ];
 
+/// The console, which has no row: the cards of [`CONSOLES`] and the recommendation write it.
+static CONSOLE: Def = d("console", "", "", &["series-s", "series-x"], "restart", MENU, ANY);
+
 /// Keys Native has renamed: a line with the former one is the option's all the same.
 const RENAMED: &[(&str, &str)] = &[
     ("draw_scale", "draw_distance"),
@@ -293,16 +298,20 @@ pub struct View {
     pub rtx40: &'static str,
     /// Both files as they were before "Reset all", of this window or of F1, are kept: [`undo_reset`] puts them back.
     pub undo: bool,
+    /// What is kept is from before [`recommend`] instead.
+    pub undo_recommended: bool,
+    /// What [`recommend`] would change; none where there is no card to go by.
+    pub recommended: Option<Vec<recommended::Pick>>,
 }
 
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Change {
     pub key: String,
     /// "": the game's own.
     pub value: String,
 }
 
-fn ini(home: &Home) -> PathBuf {
+pub(crate) fn ini(home: &Home) -> PathBuf {
     native::saves(home).saves.with_file_name("settings.ini")
 }
 
@@ -315,6 +324,28 @@ fn files(home: &Home) -> [PathBuf; 2] {
 /// Where a file is kept as it was before "Reset all": the names that Native's F1 menu gives them too (its `panels/f1/tools.rs`).
 fn before_reset(path: &Path) -> PathBuf {
     path.with_extension("ini.before-reset")
+}
+
+/// The first line of the kept menu's file when it is from before [`recommend`], and at its end the window's own console where that changed too: it is
+/// in neither of the files. F1's reset writes the file anew, and with it the line is gone.
+const MARK: &str = "; before the recommended options ";
+
+/// The window's console and the menu's file itself, of a kept file with [`MARK`].
+fn marked(kept: &[u8]) -> Option<(&str, &[u8])> {
+    let rest = kept.strip_prefix(MARK.as_bytes())?;
+    let end = rest.iter().position(|b| *b == b'\n')?;
+    Some((std::str::from_utf8(&rest[..end]).ok()?, &rest[end + 1..]))
+}
+
+/// Puts a kept file back. An empty one stands for none.
+fn put(path: &Path, is: &[u8]) -> Result<(), String> {
+    if !is.is_empty() {
+        return home::write_atomic(path, is);
+    }
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("{}: {e}", path.display())),
+        _ => Ok(()),
+    }
 }
 
 /// A file's text; "" where there is none. One that cannot be read as text is an error, so that it is not written over.
@@ -476,6 +507,8 @@ pub fn view(home: &Home, pc: &Pc) -> Result<View, String> {
         "on"
     };
     Ok(View {
+        recommended: recommended::changes(pc, &console, &settings),
+        undo_recommended: bytes(&before_reset(&files(home)[0])).is_ok_and(|kept| kept.is_some_and(|k| marked(&k).is_some())),
         path: path.display().to_string(),
         running: !engine::running_game().is_empty(),
         rows,
@@ -508,7 +541,7 @@ fn write(home: &Home, pc: &Pc, sets: &[(&Def, &str)], console: Option<&str>) -> 
         let before = text(&path)?;
         let mut after = sets.iter().filter(|(d, _)| (d.at == At::Menu) == menu).fold(before.clone(), |t, (d, v)| with(&t, d, v));
         if let Some(console) = console.filter(|_| menu) {
-            after = with(&after, &d("console", "", "", &[], "", MENU, ANY), console);
+            after = with(&after, &CONSOLE, console);
         }
         if after != before {
             if console.is_some() && !before.is_empty() {
@@ -585,38 +618,157 @@ pub fn reset(home: &Home, pc: &Pc) -> Result<View, String> {
     let set = |d: &&Def| !said(if d.at == At::Menu { &menu_text } else { &settings_text }, d.key).is_empty();
     let sets: Vec<_> = DEFS.iter().filter(|d| d.key != "nvapi_cvv" && d.page != "mods").filter(set).map(|d| (d, "")).collect();
     if !sets.is_empty() {
-        let copies = [before_reset(&menu), before_reset(&settings)];
-        let older = [bytes(&copies[0])?, bytes(&copies[1])?];
         let was = [bytes(&menu)?, bytes(&settings)?];
-        keep(&copies, &was, &older)?;
-        if let Err(e) = write(home, pc, &sets, None) {
-            // Half done: back to what the player had, or the next reset would keep the half as theirs.
-            for (path, text) in [(&menu, &menu_text), (&settings, &settings_text)].into_iter().filter(|(_, text)| !text.is_empty()) {
-                let _ = home::write_atomic(path, text.as_bytes());
-            }
-            // Nothing was reset, so what an undo brings back is still the reset before this one.
-            let _ = keep(&copies, &older, &was);
-            return Err(e);
-        }
+        write_kept(home, pc, &sets, was)?;
     }
     view(home, pc)
 }
 
-/// Both files as they were before the last reset. What was changed since is gone, which the window says before it asks for this.
+/// Writes the lines once both files are kept for [`undo_reset`] as `was` says: all of it or nothing.
+fn write_kept(home: &Home, pc: &Pc, sets: &[(&Def, &str)], was: [Option<Vec<u8>>; 2]) -> Result<(), String> {
+    let [menu, settings] = files(home);
+    let now = [bytes(&menu)?.unwrap_or_default(), bytes(&settings)?.unwrap_or_default()];
+    let copies = [before_reset(&menu), before_reset(&settings)];
+    let older = [bytes(&copies[0])?, bytes(&copies[1])?];
+    keep(&copies, &was, &older)?;
+    write(home, pc, sets, None).inspect_err(|_| {
+        // Half done: back to what the player had, or the next reset would keep the half as theirs.
+        for (path, now) in [(&menu, &now[0]), (&settings, &now[1])] {
+            let _ = put(path, now);
+        }
+        // Nothing was changed, so what an undo brings back is still what the one before this one kept.
+        let _ = keep(&copies, &older, &was);
+    })
+}
+
+/// "Recommended for your PC": the changes [`View::recommended`] shows. Both files are kept first, in the place of those of the last reset, and the
+/// window's own console with them.
+pub fn recommend(home: &Home, pc: &Pc) -> Result<View, String> {
+    idle()?;
+    // As `write` has it: what is kept is with it.
+    native::first_settings(home, pc);
+    let seen = view(home, pc)?;
+    let picks = seen.recommended.as_deref().unwrap_or_default();
+    let sets: Vec<_> = picks.iter().filter_map(|p| Some((std::iter::once(&CONSOLE).chain(DEFS).find(|d| d.key == p.id)?, p.value))).collect();
+    if sets.is_empty() {
+        return Ok(seen);
+    }
+    let mut cfg = Config::load(home);
+    // (As in `profile`: a console of this window's goes before the file's.)
+    let console = picks.iter().find(|p| p.id == CONSOLE.key && engine::picture_of(&cfg.picture).is_some_and(|c| c.0 != p.value)).map(|p| p.value);
+    let [menu, settings] = files(home);
+    let mut kept = format!("{MARK}{}\n", console.map_or("", |_| cfg.picture.as_str())).into_bytes();
+    kept.extend(bytes(&menu)?.unwrap_or_default());
+    let was = [Some(kept), Some(bytes(&settings)?.unwrap_or_default())];
+    write_kept(home, pc, &sets, was)?;
+    if let Some(console) = console {
+        cfg.picture = console.into();
+        cfg.save(home)?;
+    }
+    view(home, pc)
+}
+
+/// Both files as they were before the last reset or [`recommend`]. What was changed since is gone, which the window says before it asks for this.
 pub fn undo_reset(home: &Home, pc: &Pc) -> Result<View, String> {
     idle()?;
     let kept: Vec<_> = files(home).into_iter().map(|p| (before_reset(&p), p)).filter(|(kept, _)| kept.is_file()).collect();
     if kept.is_empty() {
         return Err("settings_no_undo".into());
     }
+    let mut picture = String::new();
     for (kept, path) in &kept {
         let bytes = std::fs::read(kept).map_err(|e| format!("{}: {e}", kept.display()))?;
-        home::write_atomic(path, &bytes)?;
+        let (console, bytes) = marked(&bytes).unwrap_or(("", &bytes[..]));
+        picture.push_str(console);
+        put(path, bytes)?;
+    }
+    if !picture.is_empty() {
+        let mut cfg = Config::load(home);
+        cfg.picture = picture;
+        cfg.save(home)?;
     }
     for (kept, _) in &kept {
         let _ = std::fs::remove_file(kept);
     }
     view(home, pc)
+}
+
+/// What goes in a file for another player: how the game looks. Not what is of a PC or of its player, as with Classic's codes: the screen, the
+/// memory, DLSS 5 and the keys.
+fn shared(d: &Def) -> bool {
+    !matches!(d.page, "display" | "mods") && !matches!(d.section, "memory" | "neural")
+}
+
+/// The options as lines for another player. Only the words of [`DEFS`] are in it: one the player wrote by hand could say anything.
+fn share_text(home: &Home, pc: &Pc) -> Result<String, String> {
+    let (settings, menu) = (text(&ini(home))?, text(&ini(home).with_file_name("menu_style.ini"))?);
+    let mut out = String::from("; Suspect Native settings. In the launcher: Graphics > Share these settings > Open a file.\r\n");
+    for d in DEFS.iter().filter(|d| shared(d) && on_card(d.need, pc)) {
+        let value = said(if d.at == At::Menu { &menu } else { &settings }, d.key);
+        if value.is_empty() || d.values.contains(&value.as_str()) {
+            out += &format!("{} = {}\r\n", d.key, if value.is_empty() { "default" } else { value.as_str() });
+        }
+    }
+    Ok(out)
+}
+
+/// Writes them where the player says, but not over Native's own files.
+pub fn share_save(home: &Home, pc: &Pc, to: &Path) -> Result<(), String> {
+    if to.parent().zip(ini(home).parent()).is_some_and(|(a, b)| crate::elsewhere::same(a, b)) {
+        return Err("share_file_own".into());
+    }
+    home::write_atomic(to, share_text(home, pc)?.as_bytes())
+}
+
+/// What another player's file would change here. Nothing is written: the window shows it, and `change` does it.
+#[derive(Serialize, Debug, PartialEq)]
+pub struct Shared {
+    pub changes: Vec<Change>,
+    /// Options that stay as they are because of this card.
+    pub kept: Vec<&'static str>,
+    /// Lines that are no option here, have a word it does not take, or are not shared.
+    pub left: usize,
+}
+
+/// A file of settings is a few pages.
+const SHARE_MOST: u64 = 64 << 10;
+
+pub fn share_read(home: &Home, pc: &Pc, from: &Path) -> Result<Shared, String> {
+    use std::io::Read;
+    if !std::fs::symlink_metadata(from).map_err(|_| "import_gone")?.is_file() {
+        return Err("share_file_none".into());
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(from).and_then(|f| f.take(SHARE_MOST + 1).read_to_end(&mut bytes)).map_err(|_| "import_read")?;
+    if bytes.len() as u64 > SHARE_MOST {
+        return Err("import_large".into());
+    }
+    share_look(home, pc, &String::from_utf8(bytes).map_err(|_| "import_broken")?)
+}
+
+/// The file is a stranger's: of it only the options that are shared count, each with a word of its own.
+fn share_look(home: &Home, pc: &Pc, theirs: &str) -> Result<Shared, String> {
+    let (settings, menu) = (text(&ini(home))?, text(&ini(home).with_file_name("menu_style.ini"))?);
+    let keys: std::collections::BTreeSet<&str> = theirs.lines().filter_map(entry).map(|(key, _)| key).collect();
+    let mut out = Shared { changes: Vec::new(), kept: Vec::new(), left: 0 };
+    let mut any = false;
+    for key in keys {
+        let value = said(theirs, key);
+        let Some(d) = DEFS.iter().find(|d| d.key == key && shared(d) && (value.is_empty() || d.values.contains(&value.as_str()))) else {
+            out.left += 1;
+            continue;
+        };
+        any = true;
+        if value == said(if d.at == At::Menu { &menu } else { &settings }, d.key) {
+            continue;
+        }
+        if on_card(d.need, pc) && (value != "dlss" || on_card(Need::Rtx, pc)) {
+            out.changes.push(Change { key: d.key.into(), value });
+        } else {
+            out.kept.push(d.key);
+        }
+    }
+    if any { Ok(out) } else { Err("share_file_none".into()) }
 }
 
 /// Writes a profile and its console. A console of this window's that says otherwise says the same from now on.
@@ -838,6 +990,48 @@ mod tests {
         assert_eq!(look(ada).rtx40, "off");
         std::fs::write(&menu, "mfg_unlocker = 1").unwrap();
         assert_eq!(look(ada).rtx40, "on");
+    }
+
+    #[test]
+    fn a_shared_file_has_nothing_of_the_pc_and_brings_only_known_words() {
+        let s = crate::home::scratch::Scratch::new("native-share");
+        let home = &s.0;
+        let (file, menu) = (ini(home), ini(home).with_file_name("menu_style.ini"));
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let card = |vendor, arch| Pc { native_card: Some(gpu::Card { vendor, arch, ..Default::default() }), ..Pc::default() };
+        let (rtx, radeon) = (card(gpu::NVIDIA, gpu::Arch::Ada), card(gpu::AMD, gpu::Arch::default()));
+        std::fs::write(&file, "[picture]\nresolution = 3840x2160\nupscaler = dlss\nreflex = boost\nneural_rendering = on\nmotion_blur = C:\\Users\\Me\nnote = C:\\Users\\Me\n[untested]\nlod_scale = 2\n").unwrap();
+        std::fs::write(&menu, "aniso = 8\ncard_budget = 8192\npc_controls = external\n").unwrap();
+        let theirs = share_text(home, &rtx).unwrap();
+        for line in ["upscaler = dlss", "reflex = boost", "object_detail_distance = 2", "aniso = 8", "vignette = default"] {
+            assert!(theirs.lines().any(|l| l == line), "{line}");
+        }
+        assert!(!theirs.contains("Users"));
+        for not in ["motion_blur", "resolution", "neural_rendering", "card_budget", "pc_controls", "note"] {
+            assert!(!theirs.lines().any(|l| l.starts_with(&format!("{not} "))), "{not}");
+        }
+        assert_eq!(share_look(home, &rtx, &theirs).unwrap(), Shared { changes: vec![], kept: vec![], left: 0 });
+        assert_eq!(share_save(home, &rtx, &file).unwrap_err(), "share_file_own");
+        let to = home.root.join("mine.ini");
+        share_save(home, &rtx, &to).unwrap();
+
+        // Another player's PC, with a Radeon and options of its own.
+        std::fs::write(&file, "[picture]\nvignette = off\nmotion_blur = off\n").unwrap();
+        std::fs::write(&menu, "").unwrap();
+        let look = share_read(home, &radeon, &to).unwrap();
+        let of = |key: &str, value: &str| Change { key: key.into(), value: value.into() };
+        assert_eq!(look, Shared { changes: vec![of("aniso", "8"), of("object_detail_distance", "2"), of("vignette", "")], kept: vec!["reflex", "upscaler"], left: 0 });
+        // What is not an option, not one of its words, or not for sharing is left out.
+        let look = share_look(home, &radeon, "[picture]\nvignette = on\ngamma = ..\\..\\x\nresolution = 1280x720\nmod_keys = 0\nrun = calc.exe\n").unwrap();
+        assert_eq!((look.changes, look.left), (vec![of("vignette", "on")], 4));
+        for nothing in ["", "hello", "run = calc.exe", "gamma = 99"] {
+            assert_eq!(share_look(home, &radeon, nothing).unwrap_err(), "share_file_none", "{nothing}");
+        }
+        std::fs::write(&to, vec![b' '; SHARE_MOST as usize + 1]).unwrap();
+        assert_eq!(share_read(home, &radeon, &to).unwrap_err(), "import_large");
+        std::fs::write(&to, [b'a', b'=', 0xff]).unwrap();
+        assert_eq!(share_read(home, &radeon, &to).unwrap_err(), "import_broken");
+        assert_eq!(share_read(home, &radeon, &home.root).unwrap_err(), "share_file_none");
     }
 
     #[test]

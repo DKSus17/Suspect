@@ -1,4 +1,24 @@
-**Windows v3.3.0** · [Setup](docs/v3.3.0/release/README.txt) · [Changes](docs/v3.3.0/release/notes.md) · [Español](docs/v3.3.0/release/notas.md)
+**Windows v3.3.1** · [Setup](docs/v3.3.1/release/README.txt) · [Changes](docs/v3.3.1/release/notes.md) · [Español](docs/v3.3.1/release/notas.md)
+
+## v3.3.1
+
+Suspect Classic is the same file as in 3.2.1, and its results are below. One PC: Windows 11, a Ryzen 5 5600X and an RTX 3070 with 8 GB, with a 16:9 screen.
+
+| What | Result |
+| --- | --- |
+| Suspect Native: first start on an installation of 3.3.0, with its shaders already made | 658 of 115,063 made, in 62 seconds. The next start made none. In a copy of that installation in another folder it took 5 minutes, because Windows keeps part of it by folder |
+| Suspect Native in the game | 14 runs with VIrage 1.1.2, Series S at 1080p with DLSS Quality, in the city, over the water and at night in fog: it did not close, and its log has no errors |
+| Suspect Native: frame rate against 3.3.0 | The same: 34.8 FPS on average with both, and a 1% low of 25.8 against 24.5, which is within what two equal runs differ by. City route, no frame generation, no Resizable BAR, four runs of each in turns, on two new copies of the same installation. One more run of 3.3.0 does not count: it made a shader in the middle of the test. Before that, with an installation of 3.3.0 that had been in use for longer than that of 3.3.1, six runs of each gave 35.4 FPS with 3.3.0 and 34.8 with 3.3.1 |
+| Suspect Native: the stops with see-through objects | None in those 14 runs. With 3.3.0, 3 in 24 runs, of 657, 1006 and 1033 ms. The runs are too few to prove it: with 3 in 24, none in 14 comes by chance 15% of the times. What does is that the shader of the 657 ms is among the 658 that 3.3.1 makes before play. Both versions waited 4.1 to 4.6 seconds in some starts, 12 seconds after opening, for one shader that was already on disk |
+| Launcher: installing, updating from 3.3.0 and going back to it | With its commands and made-up data: it ends well, launcher 3.3.1 keeps the earlier Suspect Native, and saved games and settings stay as they were. From its window, **Go back to v3.3.0** and then **Update** put each version in place, from what was kept and with no download |
+| Launcher: **Recommended for your PC** and **Saved games of other launchers**, from its window | The changes are shown, applied and undone, and the settings end as they were. A made-up saved game is copied, and the one of the other launcher stays as it was |
+| Launcher: **Share these settings**, from its window | Not tried from the window. Its automatic tests pass |
+| A saved game of another launcher, loaded in the game | Not tried |
+| Automatic tests of the launcher | 667 pass, 0 fail, 17 not run |
+| Automatic tests of Suspect Native | Its main part: 1608 pass, 0 fail, 75 not run |
+| Launcher: the button that updates both | It cannot be tried with published versions until the next one |
+| Radeon, Intel, RTX 40 and 50 | Not tried: we have none of them |
+| Linux | Not tried |
 
 ## v3.3.0
 

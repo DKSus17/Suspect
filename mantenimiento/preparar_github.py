@@ -359,8 +359,9 @@ def prepare(a):
         natives = [n for n in sums if n.startswith("Suspect-Native-") and n.endswith(".exe")]
         need(len(natives) <= 1, "La release trae más de un Suspect Native")
         if natives:
-            need("launcher" in m and order(m["launcher"]["version"]) >= order("3.0.1"), "Suspect Native pide el launcher 3.0.1 y la lista no lo ofrece")
-            m["native"] = dict(entry(release, natives[0], sums[natives[0]], natives[0][len("Suspect-Native-"):-len(".exe")], tag), min_launcher="3.0.1")
+            need("launcher" in m and order(m["launcher"]["version"]) >= order("3.3.1"), "Suspect Native pide el launcher 3.3.1 y la lista no lo ofrece")
+            # Desde el 3.3.1 el launcher guarda el Native de antes al cambiarlo: con uno más viejo no habría a cuál volver.
+            m["native"] = dict(entry(release, natives[0], sums[natives[0]], natives[0][len("Suspect-Native-"):-len(".exe")], tag), min_launcher="3.3.1")
             had = old.get("native")
             need(not had or had["sha256"] == m["native"]["sha256"] or order(had["version"]) < order(m["native"]["version"]),
                  f"Suspect Native {m['native']['version']} ya está publicado con otro programa, o hay uno más nuevo: súbele la versión.")

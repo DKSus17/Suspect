@@ -155,7 +155,7 @@ pub fn roots(cfg: &Config) -> Roots {
     Roots { roaming: folder("APPDATA"), local: folder("LOCALAPPDATA"), near: near.into_iter().flatten().collect() }
 }
 
-fn same(a: &Path, b: &Path) -> bool {
+pub(crate) fn same(a: &Path, b: &Path) -> bool {
     let plain = |p: &Path| p.to_string_lossy().replace('/', "\\").trim_end_matches('\\').to_ascii_lowercase();
     !a.as_os_str().is_empty() && plain(a) == plain(b)
 }

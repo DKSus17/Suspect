@@ -45,6 +45,8 @@ const PREPARE_LOG: &str = "native-prepare.log";
 /// Two of the files one before it made beside the game's program, which have other names now.
 const PARTS_BEFORE: [&str; 2] = ["darner_native.dll", "darner-native.exe"];
 const NOTE: &str = "suspect-native.json";
+/// The one program kept of those [`install`] replaced, the last one, for [`back`]. It is not called a program: nothing is to start it from here.
+const BEFORE: &str = "suspect-native.before";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// How long a game that started itself again (F1's restart) may take to be there once the one before is gone.
 const AGAIN: Duration = Duration::from_secs(3);
@@ -75,17 +77,27 @@ pub struct Note {
     pub version: String,
     pub exe_sha256: String,
     pub installed: u64,
+    /// Which one lies in [`BEFORE`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub before: Option<Before>,
     /// The program there is from before [`FIRST`]: no start runs it, and [`install`] replaces it.
     /// Never written down.
     #[serde(skip)]
     pub old: bool,
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct Before {
+    pub version: String,
+    pub exe_sha256: String,
+}
+
 pub fn installed(home: &Home) -> Option<Note> {
     let ours = starter(home).is_file();
     (ours || STARTER_BEFORE.iter().any(|before| dir(home).join(before).is_file())).then(|| {
         let note: Note = std::fs::read(dir(home).join(NOTE)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        Note { old: !ours || too_old(&note.version), ..note }
+        Note { old: !ours || too_old(&note.version), before: note.before.filter(|_| dir(home).join(BEFORE).is_file()), ..note }
     })
 }
 
@@ -121,7 +133,8 @@ fn usable(home: &Home) -> Result<Note, String> {
 
 /// Puts a `suspect-native.exe` in Native's place, whole or not at all, and notes which it is. What Native made beside the one
 /// before stays: it makes again only what another version needs. So does all of `home\` (saved games, settings, cache
-/// and logs), also of an install from before the program had our name.
+/// and logs), also of an install from before the program had our name. The program that was there is kept for [`back`], in the place of any kept
+/// before it, if it is the one that was noted; if it cannot be kept, the new one is put there all the same.
 pub fn install(home: &Home, from: &Path, version: &str) -> Result<Note, String> {
     use sha2::Digest;
     // its own helper may still run from this very file, making pipelines behind a closed game: it is told to
@@ -135,15 +148,46 @@ pub fn install(home: &Home, from: &Path, version: &str) -> Result<Note, String> 
         return Err("native:not_a_program".into());
     }
     std::fs::create_dir_all(dir(home)).map_err(|e| e.to_string())?;
-    home::write_atomic(&starter(home), &bytes)?;
+    let exe_sha256 = hex::encode(sha2::Sha256::digest(&bytes));
+    let is = |file: &Path, sha256: &str| crate::update::sha256_file(file).is_ok_and(|s| s.eq_ignore_ascii_case(sha256));
+    let (now, kept, aside) = (installed(home), dir(home).join(BEFORE), dir(home).join(format!("{BEFORE}.part")));
+    let replaced = now.as_ref().filter(|n| !n.old && !n.exe_sha256.eq_ignore_ascii_case(&exe_sha256) && is(&starter(home), &n.exe_sha256) && std::fs::copy(starter(home), &aside).is_ok());
+    // (The one kept until now makes room only once the new one is in its place.)
+    let put = home::write_atomic(&starter(home), &bytes);
+    let before = match replaced {
+        Some(n) if put.is_ok() && std::fs::rename(&aside, &kept).is_ok() => Some(Before { version: n.version.clone(), exe_sha256: n.exe_sha256.clone() }),
+        _ => now.and_then(|n| n.before).filter(|b| !b.exe_sha256.eq_ignore_ascii_case(&exe_sha256)),
+    };
+    let _ = std::fs::remove_file(&aside);
+    put?;
+    if before.is_none() {
+        let _ = std::fs::remove_file(&kept);
+    }
     // (Before it had this name, both programs were called so.)
     for old in STARTER_BEFORE.iter().flat_map(|before| [dir(home).join(before), dir(home).join(NATIVE).join(before)]).chain(PARTS_BEFORE.map(|part| dir(home).join(NATIVE).join(part))) {
         let _ = std::fs::remove_file(old);
     }
     choices_of_before(home);
-    let note = Note { version: version.into(), exe_sha256: hex::encode(sha2::Sha256::digest(&bytes)), installed: home::now(), old: false };
+    let note = Note { version: version.into(), exe_sha256, installed: home::now(), before, old: false };
     home::write_atomic(&dir(home).join(NOTE), serde_json::to_string(&note).map_err(|e| e.to_string())?.as_bytes())?;
     Ok(note)
+}
+
+/// Puts the program the last [`install`] replaced in its place again, as an install of it does. The one that was there is then the one kept: doing
+/// this twice changes nothing. One that is not what was noted is thrown away, and the program there stays.
+pub fn back(home: &Home) -> Result<Note, String> {
+    let before = installed(home).and_then(|n| n.before).ok_or("native:no_before")?;
+    let kept = dir(home).join(BEFORE);
+    if !crate::update::sha256_file(&kept)?.eq_ignore_ascii_case(&before.exe_sha256) {
+        let _ = std::fs::remove_file(&kept);
+        return Err("native:before_damaged".into());
+    }
+    install(home, &kept, &before.version)
+}
+
+/// Whether the program [`back`] would put there is the one with this SHA-256.
+pub fn keeps(home: &Home, sha256: &str) -> bool {
+    installed(home).and_then(|n| n.before).is_some_and(|b| b.exe_sha256.eq_ignore_ascii_case(sha256))
 }
 
 /// What was chosen by the name a choice had before [`FIRST`] (`fg_backend = darner`) stays chosen by the one it has now.
@@ -177,6 +221,8 @@ pub struct Info {
     pub offered: bool,
     /// Installed, but from before [`FIRST`]: to be replaced before it plays (`native_update`).
     pub old: bool,
+    /// The version [`back`] would put there; "": none is kept, or it is the one offered (lib.rs says).
+    pub before: String,
 }
 
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
@@ -196,7 +242,8 @@ pub fn engines(home: &Home, cfg: &Config, pc: &Pc) -> Engines {
     let classic = engine::chosen(home, cfg);
     let info = |there: bool, version: String, verdict: &str| Info { installed: there, version, verdict: if there { verdict.into() } else { "no_engine".into() }, gpu: verdict.into(), ..Info::default() };
     let old = native.as_ref().is_some_and(|n| n.old);
-    let native = Info { old, ..info(native.is_some(), native.map(|n| n.version).unwrap_or_default(), verdict(pc)) };
+    let before = native.as_ref().and_then(|n| n.before.as_ref()).map(|b| b.version.clone()).unwrap_or_default();
+    let native = Info { old, before, ..info(native.is_some(), native.map(|n| n.version).unwrap_or_default(), verdict(pc)) };
     let classic = info(classic.is_some(), classic.map(|c| c.version).unwrap_or_default(), pc.features.classic);
     Engines { active: pick(&cfg.engine, &native, &classic), native, classic }
 }
@@ -636,6 +683,15 @@ fn why(log: &Path) -> String {
     said
 }
 
+/// [`why`] as the window is told it: by the name of its cause where these words or the `log`, the game's own in it, give one
+/// ([`crate::logscan::cause`]), else by `code`. Before Native says that its game ended it may have said what it went on without: that is no cause.
+fn failed(code: &str, said: &str, log: &Path) -> String {
+    let read = || crate::logscan::scan_file(log).unwrap_or_default().cause;
+    let last = said.rsplit_once("the game ended while starting: ").map_or(said, |(_, why)| why);
+    let cause = Some(crate::logscan::cause(last).to_owned()).filter(|c| !c.is_empty()).unwrap_or_else(read);
+    format!("native:{}:{said}", if cause.is_empty() { code } else { &cause })
+}
+
 /// The game among the running programs: one from the game's program that no helper of Native's started. `has` says
 /// whether a process is from a file. `starter` is the start we follow, whose own child the game is; the pipelines are
 /// compiled by that same program of the game, started by a helper (`suspect-native.exe native-prepare` before the game,
@@ -889,7 +945,13 @@ pub fn play(home: &Home, start: &Start, card: &str, waits: &str, discord: Option
     let held = held.or_else(|| game(home, None));
     let Some(mut held) = held else {
         // Native ended well without a game: the player closed its window or said no to its question.
-        return Err(if status.success() { "cancelled".into() } else { format!("native:start_failed:{}", why(&log)) });
+        if status.success() {
+            return Err("cancelled".into());
+        }
+        // (The game's own log says more than Native does of it: it goes into this one, for the cause and for the report.)
+        let why = why(&log);
+        take_log(&log, game_log);
+        return Err(failed("start_failed", &why, &log));
     };
     if began.is_none() {
         say(Progress { state: "running", short, engine: NATIVE, ..Progress::default() });
@@ -917,7 +979,7 @@ pub fn play(home: &Home, start: &Start, card: &str, waits: &str, discord: Option
     take_log(&log, game_log);
     // One that ended at once has its log too: the Mods page says from it which mod loaded and which did not.
     if let Some(why) = early {
-        return Err(format!("native:ended_early:{why}"));
+        return Err(failed("ended_early", &why, &log));
     }
     let note = serde_json::json!({ "ExitCode": code as i32, "ExitCodeHex": format!("0x{code:08X}"), "Ended": home::now() });
     let _ = home::write_atomic(&engine::with_end(&log, ".exit.json"), note.to_string().as_bytes());
@@ -1015,7 +1077,7 @@ fn ready(home: &Home, mut child: Child, log: &Path, say: &dyn Fn(Progress), slep
                 Some(came) if status.success() => Ok(came),
                 // It was told to stop, and not by us.
                 None if status.success() => Err("prepare_closed".into()),
-                _ => Err(format!("native:prepare_failed:{}", why(log))),
+                _ => Err(failed("prepare_failed", &why(log), log)),
             };
         }
         std::thread::sleep(Duration::from_millis(300));
@@ -1422,6 +1484,16 @@ mod tests {
         let last = said("thread 'main' panicked at main.rs:1\n", "Suspect Native 3.0.1\n");
         assert!(last.contains("panicked") && last.contains("3.0.1"), "{last}");
         assert_eq!(said("", &format!("failed: {}", "ñ ".repeat(700))).chars().count(), 600);
+        // Under the name of its cause where that is known, with its words as they are.
+        let known = "reading x: the graphics card could not be asked (exit code: 0xc0000005)";
+        std::fs::write(&log, "").unwrap();
+        assert_eq!(failed("start_failed", known, &log), format!("native:card_silent:{known}"));
+        assert_eq!(failed("ended_early", "exit code: 1", &log), "native:ended_early:exit code: 1");
+        let went_on = "native         not every pipeline was made before play: x (os error 112) the game ended while starting: a crash at suspect-native.exe+0x12 (its log: x)";
+        assert_eq!(failed("start_failed", went_on, &log), format!("native:start_failed:{went_on}"));
+        // Native has only the game's exit code there; the game's log, by then in ours, has the reason.
+        std::fs::write(&log, "2026-12-30T10:58:02.653903Z ERROR suspect_pc::system::ending: the game ends here: a file of the game is damaged, or not the original one (it stops itself at +1ce6e13)\n").unwrap();
+        assert_eq!(failed("ended_early", "exit code: 1", &log), "native:game_files:exit code: 1");
     }
 
     /// An install from before the program had our name is there, and old: no start runs it, the same download as any
@@ -1479,6 +1551,52 @@ mod tests {
             assert_eq!(std::fs::read(file).unwrap(), b"the player's", "{}", file.display());
         }
         assert_eq!(plan(home, &cfg, &Pc::default()).unwrap().exe, starter(home));
+    }
+
+    /// The program an update replaced is kept, that one alone, and the player goes back to it and forth again. What Native made and the player's own
+    /// files stay as they are, and a program that is not the one noted is never put there.
+    #[test]
+    fn the_program_before_an_update_can_be_put_back_and_the_newer_one_again() {
+        let s = crate::home::scratch::Scratch::new("native-back");
+        let home = &s.0;
+        let built = home.root.join("built.exe");
+        let put = |bytes: &str, version: &str| {
+            std::fs::write(&built, bytes).unwrap();
+            install(home, &built, version).unwrap()
+        };
+        let now = || (std::fs::read_to_string(starter(home)).unwrap(), installed(home).unwrap().version, engines(home, &Config::default(), &Pc::default()).native.before);
+        let is = |bytes: &str, version: &str, before: &str| assert_eq!(now(), (bytes.to_string(), version.to_string(), before.to_string()));
+        put("MZ one", "v3.2.2");
+        is("MZ one", "v3.2.2", "");
+        assert_eq!(back(home).unwrap_err(), "native:no_before");
+        let own = [native_home(home).join("data").join(engine::TITLE).join("settings.ini"), native_home(home).join("cache-next").join("pipelines.bin"), dir(home).join(NATIVE).join("render.pack")];
+        own.iter().for_each(|file| home::write_atomic(file, b"the player's").unwrap());
+        put("MZ two", "v3.3.0");
+        is("MZ two", "v3.3.0", "v3.2.2");
+        // The same one again is no other: what was kept stays.
+        put("MZ two", "v3.3.0");
+        is("MZ two", "v3.3.0", "v3.2.2");
+        let one = back(home).unwrap();
+        is("MZ one", "v3.2.2", "v3.3.0");
+        assert_eq!(installed(home), Some(one));
+        assert!(keeps(home, &hex::encode(<sha2::Sha256 as sha2::Digest>::digest(b"MZ two"))) && !keeps(home, "aa"));
+        back(home).unwrap();
+        is("MZ two", "v3.3.0", "v3.2.2");
+        // One alone is kept: the last one.
+        put("MZ three", "v3.3.1");
+        is("MZ three", "v3.3.1", "v3.3.0");
+        let files = std::fs::read_dir(dir(home)).unwrap().flatten().filter(|e| e.path().is_file()).count();
+        assert_eq!(files, 3, "the program, its note and the one before");
+        // Damaged: said, thrown away, and nothing else changes.
+        std::fs::write(dir(home).join(BEFORE), b"MZ tw").unwrap();
+        assert_eq!(back(home).unwrap_err(), "native:before_damaged");
+        is("MZ three", "v3.3.1", "");
+        // A program that is not the one that was noted is not one to go back to.
+        std::fs::write(starter(home), b"MZ thr").unwrap();
+        put("MZ four", "v3.4.1");
+        is("MZ four", "v3.4.1", "");
+        assert!(!dir(home).join(BEFORE).exists());
+        own.iter().for_each(|file| assert_eq!(std::fs::read(file).unwrap(), b"the player's", "{}", file.display()));
     }
 
     /// An install noted by a date gets the first one with a number of ours; one of a later number is not taken back.
@@ -1561,7 +1679,9 @@ mod tests {
         std::fs::create_dir_all(dir(home).join(NATIVE)).unwrap();
         // Windows' own command line, under the names of both programs.
         let cmd = Path::new(&std::env::var_os("SystemRoot").unwrap()).join("System32").join("cmd.exe");
-        [starter(home), program(home)].iter().for_each(|to| drop(std::fs::copy(&cmd, to).unwrap()));
+        for to in [starter(home), program(home)] {
+            std::fs::copy(&cmd, to).unwrap();
+        }
         let log = home.root.join("run.log");
         let start = |line: String| Command::new(starter(home)).raw_arg("/d /c").raw_arg(line).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW).spawn().unwrap();
         let plays = |seconds: u32, code: i32| format!(r#"start "" /b "{}" /d /c "ping -n {} 127.0.0.1 >nul & exit {code}""#, program(home).display(), seconds + 1);

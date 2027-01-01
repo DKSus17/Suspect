@@ -6,7 +6,38 @@
 
 Since 3.0.0 the project is called Suspect. The entries of the versions up to 2.4.0 keep the names they were published with: VIctory Suspect, and its files and folders.
 
-[v3.3.0](#v330) · [v3.2.2](#v322) · [v3.2.1](#v321) · [v3.2.0](#v320) · [v3.1.1](#v311) · [v3.1.0](#v310) · [v3.0.1](#v301) · [v3.0.0](#v300) · [v2.4.0](#v240) · [v2.3.0](#v230) · [v2.2.1](#v221) · [v2.2.0](#v220) · [v2.1.0](#v210) · [v2.0.1](#v201) · [v2.0.0](#v200) · [v1.2.0](#v120) / [v1.1.0](#v110) · [v1.0.1](#v101) · [v1.0.0](#v100) · [Development history](#development-history)
+[v3.3.1](#v331) · [v3.3.0](#v330) · [v3.2.2](#v322) · [v3.2.1](#v321) · [v3.2.0](#v320) · [v3.1.1](#v311) · [v3.1.0](#v310) · [v3.0.1](#v301) · [v3.0.0](#v300) · [v2.4.0](#v240) · [v2.3.0](#v230) · [v2.2.1](#v221) · [v2.2.0](#v220) · [v2.1.0](#v210) · [v2.0.1](#v201) · [v2.0.0](#v200) · [v1.2.0](#v120) / [v1.1.0](#v110) · [v1.0.1](#v101) · [v1.0.0](#v100) · [Development history](#development-history)
+
+## v3.3.1
+
+The launcher and Suspect Native. Suspect Classic stays at 3.2.1, the same file. Most of what follows is [not confirmed in the game yet](docs/v3.3.1/release/notes.md#not-confirmed).
+
+### Suspect Native
+
+- **Shaders before play** — More are prepared, 329 on our PC, with their variants, against the stops the first time some see-through objects show. If you have never played, they are prepared after your first game. On our PC those stops did not show in 14 runs, too few to be sure. Other stutters stay. The window that prepares them shows once more after the update, with **Play now**, and only makes what is missing.
+- **Frame generation above 2x** — F1 says that MVFG is built in and makes up to 6x on any card, where more is asked for than the chosen type makes. It also says when more pictures are made than the screen can show.
+- **Counter with NVIDIA's frame generation** — Where NVIDIA does not say how many pictures it showed, the game asks Windows. F1 and F3 should tell if fewer come.
+- **Zoom with the wheel** — With the TrueKeys controls, which are the default, and binoculars or a scope, it should work without the aim button held too.
+- **Resizable BAR** — Where it is on but Windows or the driver does not let the game use it, the log no longer sends the player to the BIOS. The frame rate does not change.
+- **Log of the game closing** — More data when the card stops answering. It does not prevent it.
+
+### Launcher
+
+- **Go back to the earlier Suspect Native** — In **Library → Versions**, with nothing to download. One version is kept, and only when launcher 3.3.1 or later does the update.
+- **Why Suspect Native closed** — The first page tells the cause, if the log gives it, and what to do. If the log does not say, it says so and offers the report.
+- **Recommended for your PC** — In Suspect Native's options, from the card, the memory, the processor and the screen. Each change is shown first and can be undone.
+- **Saved games of other launchers** — **Library → Saved games** shows those on this PC and brings a copy. **Import folder** takes the saved games in use from another launcher's data folder, not an old backup.
+- **Share these settings** — Suspect Native's graphics options go to a small file for another player, with nothing of the PC in it.
+- **Launcher and SUSPECT NATIVE** — One button updates both, in that order. Launcher 3.3.1 brings it, so it is of use from the next version on.
+- **Open folder** — For the saved games and the settings of the engine in use.
+- **Languages** — The new texts are in all thirteen. No native speaker has gone over the translations.
+- **Linux** — All of this is for Windows. In the Linux launcher, only the version number changes.
+
+### Known problems and not tried
+
+- Not fixed: the game closing as its world loads on Radeon and Intel Arc, odd dots in reflections on water, a trail on cars with FSR, a black screen when the game is opened from Steam, and textures that take long to arrive.
+- The other known problems of 3.3.0 stay.
+- Not tried by us: Radeon, Intel, RTX 40 and 50, and Linux.
 
 ## v3.3.0
 

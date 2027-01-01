@@ -49,6 +49,10 @@ pub fn load(home: &Home) -> Vec<Session> {
         Vec::new()
     });
     all.iter_mut().filter_map(|s| s.settings.get_mut("mods")).for_each(menu_of_then);
+    // (A launcher before 3.3.1 kept the words SUSPECT NATIVE ended with, and not the cause they name.)
+    for s in all.iter_mut().map(|s| &mut s.summary).filter(|s| s.cause.is_empty()) {
+        s.cause = crate::logscan::cause(&s.ending).into();
+    }
     all
 }
 
@@ -209,6 +213,15 @@ mod tests {
         let now: Vec<String> = load(&s.0).iter().map(|s| s.settings["mods"].clone()).collect();
         // (a session without the file of the menu is no earlier menu: it stays as it was noted)
         assert_eq!(now, ["3", "SUSPECT Menu", "SUSPECT Menu + 1", "Mod menu", "Mod menu + 2", "VISE (menu missing)", "VISE (menu missing) + 2"]);
+    }
+
+    #[test]
+    fn should_know_the_cause_of_a_session_an_earlier_launcher_kept() {
+        let s = Scratch::new("sessions-cause");
+        for ending in ["the game ends here: the picture needs more room at one time than there is; a lower DLSS mode", "the game ends here: a crash at x+0x1", ""] {
+            add(&s.0, Session { summary: Summary { ending: ending.into(), ..Summary::default() }, ..session(1, 30.0) }).unwrap();
+        }
+        assert_eq!(load(&s.0).iter().map(|s| s.summary.cause.clone()).collect::<Vec<_>>(), ["picture_room", "", ""]);
     }
 
     #[test]

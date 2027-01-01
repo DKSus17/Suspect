@@ -183,6 +183,9 @@ svg{flex:none}
 .dialog-foot>.btn.quiet:focus-visible{outline-offset:6px}
 .dialog-foot>.btn:not(.quiet){flex:0 1 auto;min-height:64px;padding-inline:36px;font-size:26px;letter-spacing:var(--ls-button)}
 .dialog input[type=text],.dialog textarea{width:100%}
+.rec-list{max-height:320px;overflow-y:auto;overscroll-behavior:contain;list-style:none;padding:0;margin:0;display:grid;gap:14px;overflow-wrap:anywhere}
+.rec-list b{color:var(--text)}
+.rec-list .note{display:block}
 
 /* ── arranque fallido ── */
 #splash{position:absolute;inset:0;z-index:60;display:grid;place-items:center;pointer-events:none;opacity:0;transition:opacity 300ms var(--ease)}

@@ -48,6 +48,8 @@ pub struct Summary {
     pub panicked: bool,
     /// Where SUSPECT NATIVE stopped, in its log's own words ([`NATIVE_ENDS`]); empty where it does not say.
     pub ending: String,
+    /// Why SUSPECT NATIVE ended, where its log says it ([`cause`]); empty where it does not.
+    pub cause: String,
 }
 
 impl Summary {
@@ -101,6 +103,43 @@ const LOST: [(&str, &str); 4] =
 pub const NATIVE_ENDS: [&str; 5] = ["the game ends here: ", "the game has stood still for half a minute", "; it could not read 0x", "the PC renderer stopped at command ", "; another list ("];
 /// The most of such a line that is kept: a lost card's goes on with all that lies near the address.
 const ENDING_CHARS: usize = 600;
+
+/// Why SUSPECT NATIVE did not start, or ended, in its own words: those of its start (`apps/suspect/src/native.rs`, `native/card.rs`, `native/parts.rs`,
+/// `native/label.rs`), of its game (`KNOWN_ENDS` of `system/ending.rs`, `engine/kind_lookup.rs`), and the number Windows has for memory it can no longer
+/// promise. The window says each in the player's words (`eng_fail_<cause>`). What is not here is said as not known, and never guessed.
+const CAUSES: [(&str, &str); 20] = [
+    ("the graphics card or its driver stopped answering", CARD_LOST),
+    ("the card is gone: ", CARD_LOST),
+    ("the picture needs more room at one time than there is", "picture_room"),
+    ("a file of the game is damaged, or not the original one", "game_files"),
+    ("the game found something wrong in its own data", "game_files"),
+    ("what a file of the game holds could not be unpacked", "game_files"),
+    ("a pack of the game's files has no type where it is listed", "game_files"),
+    ("is another version of the game than the native program is for, or was changed", "other_build"),
+    (", lacks ", "card_lacks"),
+    ("makes no Direct3D 12 device", "card_lacks"),
+    ("the graphics card could not be asked", "card_silent"),
+    ("the graphics card did not say what it can do", "card_silent"),
+    ("Microsoft's Visual C++ Redistributable", "cpp"),
+    ("These are not Suspect Native's: ", "other_library"),
+    ("for untrusted (its label is ", "untrusted"),
+    ("it left no log: something ended it before it began", "no_log"),
+    ("the game has stood still for half a minute", "stood_still"),
+    // (ERROR_COMMITMENT_LIMIT, as its game writes it and as Rust does.)
+    ("(0x800705AF)", MEMORY),
+    ("(os error 1455)", MEMORY),
+    ("(os error 112)", "no_room"),
+];
+const MEMORY: &str = "pc_memory";
+const CARD_LOST: &str = "card_lost";
+
+/// The lines of its game's log that tell of an end: the same words elsewhere (a file it could not write, and went on) are no cause.
+const TELLS: [&str; 4] = ["the game ends here: ", "the game has stood still for half a minute", "type search: ", "memory: Windows gave none for "];
+
+/// What [`CAUSES`] has for these words; "": nothing.
+pub fn cause(said: &str) -> &'static str {
+    CAUSES.iter().find(|(words, _)| said.contains(words)).map_or("", |(_, cause)| cause)
+}
 
 /// Those words alone. A library is named without the folders it lies in: the report is for others to read.
 fn ending(said: &str) -> String {
@@ -177,6 +216,9 @@ fn median(mut v: Vec<f64>) -> Option<f64> {
 pub struct Scanner {
     windows: Vec<Window>,
     s: Summary,
+    /// Whose `dxgi.dll` told of the card, where it is not Windows' own, and whether the card's driver is of another maker than it says.
+    whose: String,
+    other_card: bool,
 }
 
 impl Scanner {
@@ -229,8 +271,8 @@ impl Scanner {
             s.vram_over_budget |= budget > 0 && used > budget;
             s.shared_peak_mb = s.shared_peak_mb.max(shared);
         }
-        // A question about the device after its loss, not a loss: "no breadcrumbs (0x887A0004)".
-        let code = LOST.iter().find(|(code, _)| line.contains("device removed") && line.contains(code));
+        // A question about the device after its loss, not a loss: "no breadcrumbs (0x887A0004)". (Native says "the card is gone" where the game stood still for it.)
+        let code = LOST.iter().find(|(code, _)| (line.contains("device removed") || line.contains("the card is gone: ")) && line.contains(code));
         if line.contains("DXGI_ERROR_DEVICE_") || line.contains("host GPU device removed") || code.is_some() {
             s.device_lost = true;
             if let Some((_, name)) = code.filter(|_| s.device_error.is_empty() && !line.contains("DXGI_ERROR_")) {
@@ -248,6 +290,15 @@ impl Scanner {
         if let Some(at) = NATIVE_ENDS.iter().filter_map(|words| line.find(words)).min().filter(|_| !s.dred) {
             s.ending = ending(&line[at..]);
         }
+        if let Some(at) = line.find("another dxgi.dll than Windows'") {
+            self.whose = ending(&line[at..]);
+        }
+        self.other_card |= line.contains("'s, but the driver in the game is ");
+        // The last of these too. Memory that was refused may lie long before the end: any other cause goes before it.
+        let cause = if TELLS.iter().any(|words| line.contains(words)) { cause(line) } else { "" };
+        if !cause.is_empty() && (cause != MEMORY || s.cause.is_empty()) {
+            s.cause = cause.into();
+        }
         // The engine joins the device-removed data to the line of the loss itself.
         s.dred |= line.contains("device removed") && (line.contains("; page fault at") || line.contains("; breadcrumbs"));
         s.dred |= NATIVE_ENDS[2..].iter().any(|words| line.contains(words));
@@ -255,7 +306,15 @@ impl Scanner {
     }
 
     pub fn finish(self) -> Summary {
-        let Self { windows, mut s } = self;
+        let Self { windows, mut s, whose, other_card } = self;
+        if s.device_lost {
+            s.cause = CARD_LOST.into();
+        }
+        // A card passed off as another maker's has none of the care its own need: what does that is the first thing to take away.
+        if other_card && (s.cause.is_empty() || s.cause == CARD_LOST) {
+            s.cause = "other_card".into();
+            s.ending = [s.ending, whose].into_iter().filter(|said| !said.is_empty()).collect::<Vec<_>>().join("; ");
+        }
         let played: Vec<&Window> = windows
             .iter()
             .filter(|w| w.frames >= 5 && w.median_ms > 0.0 && w.draws.map_or(w.median_ms >= 4.0, |d| d >= LOADING_DRAWS))
@@ -361,6 +420,50 @@ mod tests {
         // A session noted before there was such a line is read as ever.
         let old: Summary = serde_json::from_str(r#"{"device_lost":true,"dred":false,"panicked":false}"#).unwrap();
         assert!(old.device_lost && old.ending.is_empty());
+    }
+
+    /// The words are Native's own, of its sources and of players' logs.
+    #[test]
+    fn should_know_why_native_ended_only_where_it_says_so() {
+        let at = |said: &str| scan(&format!("2026-12-30T10:58:02.653903Z ERROR suspect_pc::system::ending: {said}\n"));
+        for (said, cause) in [
+            ("the game ends here: the picture needs more room at one time than there is; a lower DLSS mode or lower quality options need less (it stops itself at +2473e88)", "picture_room"),
+            ("the game ends here: the game found something wrong in its own data; a file of it may be missing or damaged, or changed by a mod: check the game's files (it stops itself at +1dac734)", "game_files"),
+            ("memory: Windows gave none for 0x10000 bytes at 0x12340000: El archivo de paginaci\u{f3}n es demasiado peque\u{f1}o. (0x800705AF)", "pc_memory"),
+            ("the game ends here: a crash at suspect-native.exe+0x4ffe63", ""),
+            ("the picture could not be kept: There is not enough space on the disk. (os error 112)", ""),
+        ] {
+            assert_eq!(at(said).cause, cause, "{said}");
+        }
+        let refused = "2026-12-30T10:00:00.000000Z ERROR suspect_pc::system::memory: memory: Windows gave none for 0x10000 bytes at 0x1: x (0x800705AF)\n";
+        let still = "2026-12-30T10:58:02.000000Z ERROR suspect_pc::system::ending: the game has stood still for half a minute and ends itself; the card is there, and its queues have come to signal 1 of 2\n";
+        assert_eq!((scan(&format!("{refused}{still}")).cause.as_str(), scan(&format!("{still}{refused}")).cause.as_str()), ("stood_still", "stood_still"));
+        // It stood still because the card was gone: a lost card, not a crash.
+        let s = at("the game has stood still for half a minute and ends itself; the card is gone: Die GPU antwortet nicht mehr. (0x887A0006), and its queues have come to signal 1 of 2");
+        assert_eq!((s.device_lost, s.device_error.as_str(), s.cause.as_str()), (true, "DXGI_ERROR_DEVICE_HUNG", "card_lost"));
+        assert!(!scan(still).device_lost);
+        // A crash over a lost card is a lost card; one of which that could not be learned is not.
+        let s = at("host GPU device removed: the card was lost before this crash, which may be for that alone; the card's device is gone: why");
+        assert_eq!((s.device_lost, s.cause.as_str()), (true, "card_lost"));
+        let s = at("whether the card was lost before this crash could not be learned in time");
+        assert_eq!((s.device_lost, s.cause.as_str()), (false, ""));
+        // A card under another maker's name: that is said, with the library that does it, also where the card was lost. Another cause goes before it.
+        let whose = "2026-12-31T10:00:00.000000Z  INFO suspect_pc::render::strangers: PC renderer: the card is told of by another dxgi.dll than Windows': D:\\Some One\\native\\dxgi.dll\n";
+        let named = "2026-12-31T10:00:00.000001Z  WARN suspect_pc::render::strangers: PC renderer: the card is said to be NVIDIA's, but the driver in the game is AMD's: something passes it off as another card.\n";
+        let end = |said: &str| scan(&format!("{whose}{named}2026-12-31T10:58:02.000000Z ERROR suspect_pc::system::ending: {said}\n"));
+        let s = end("the game ends here: a crash at amdxc64.dll+0x141c5a");
+        assert_eq!((s.cause.as_str(), s.ending.as_str()), ("other_card", "the game ends here: a crash at amdxc64.dll+0x141c5a; another dxgi.dll than Windows': dxgi.dll"));
+        assert_eq!(end("the game has stood still for half a minute and ends itself; the card is gone: x (0x887A0006)").cause, "other_card");
+        assert_eq!(end("the game ends here: the picture needs more room at one time than there is").cause, "picture_room");
+        // A start that did not come to the game says it in a sentence of the player's language, with its own words inside.
+        for (said, is) in [
+            ("The game cannot start: Some Card 580, driver 31.0.1.2, Windows' own Direct3D runtime, lacks mesh shaders, enhanced barriers", "card_lacks"),
+            ("the game ended while starting: exit code: 0xc0000135 (Windows found a library it needs missing or damaged: install Microsoft's Visual C++ Redistributable for x64 again)", "cpp"),
+            ("the game ended while starting: exit code: 1 (it left no log: something ended it before it began, or lets it write nowhere)", "no_log"),
+            ("suspect-native.exe: Access is denied. (os error 5)", ""),
+        ] {
+            assert_eq!(cause(said), is, "{said}");
+        }
     }
 
     #[test]

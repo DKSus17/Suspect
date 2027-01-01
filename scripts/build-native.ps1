@@ -153,7 +153,7 @@ Copy-Item -LiteralPath $PSCommandPath -Destination (Join-Path $out 'licenses\bui
 $info = [ordered]@{ project = 'suspect-native'; darner = $tag; commit = $commit; head = $head; version = $version; size = $size; sha256 = $sha; built = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ') }
 [IO.File]::WriteAllText((Join-Path $out 'build-info.json'), ($info | ConvertTo-Json))
 if ($Release) {
-    $pin = [ordered]@{ tag = "v$Version"; version = $version; url = "https://github.com/DKSus17/Suspect/releases/download/$Release/$name"; size = $size; sha256 = $sha; min_launcher = '3.0.1' }
+    $pin = [ordered]@{ tag = "v$Version"; version = $version; url = "https://github.com/DKSus17/Suspect/releases/download/$Release/$name"; size = $size; sha256 = $sha; min_launcher = '3.3.1' }
     [IO.File]::WriteAllText((Join-Path $repo 'launcher\src-tauri\native-release.json'), (($pin | ConvertTo-Json) + "`n"))
 }
 Write-Output "NATIVE=$exe"

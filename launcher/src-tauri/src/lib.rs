@@ -703,7 +703,12 @@ async fn shortcut_remove(app: AppHandle) -> Answer<ShortcutDone> {
 /// The two engines for the window, with whether a release of Native is there to install.
 fn engines_of(home: &Home, cfg: &Config) -> native::Engines {
     let mut e = native::engines(home, cfg, &pc(false));
-    e.native.offered = native_offered(home, component::checked_manifest(home).ok().as_ref()).is_some();
+    let offered = native_offered(home, component::checked_manifest(home).ok().as_ref());
+    e.native.offered = offered.is_some();
+    // One way to the same program is enough: the update takes it from what is kept (`native_update`).
+    if offered.is_some_and(|r| native::keeps(home, &r.sha256)) {
+        e.native.before.clear();
+    }
     e
 }
 
@@ -854,7 +859,8 @@ async fn settings_view() -> Answer<settings::View> {
 }
 
 /// SUSPECT NATIVE's options: the lines of its own files. `changes` writes some first, `ps5` the PS5 Pro profile, `console`
-/// a console by itself, `reset` has all of them at the game's own, and `undo` has them as they were before that.
+/// a console by itself, `recommended` what suits this PC, `reset` has all of them at the game's own, and `undo` has them as they were before
+/// the last of those two.
 #[tauri::command]
 async fn native_options() -> Answer<native_settings::View> {
     off(|| native_settings::view(&Home::find()?, &pc(false))).await
@@ -876,6 +882,11 @@ async fn native_options_console(which: String) -> Answer<native_settings::View> 
 }
 
 #[tauri::command]
+async fn native_options_recommended() -> Answer<native_settings::View> {
+    off(|| native_settings::recommend(&Home::find()?, &pc(false))).await
+}
+
+#[tauri::command]
 async fn native_options_reset() -> Answer<native_settings::View> {
     off(|| native_settings::reset(&Home::find()?, &pc(false))).await
 }
@@ -883,6 +894,17 @@ async fn native_options_reset() -> Answer<native_settings::View> {
 #[tauri::command]
 async fn native_options_undo() -> Answer<native_settings::View> {
     off(|| native_settings::undo_reset(&Home::find()?, &pc(false))).await
+}
+
+/// SUSPECT NATIVE's options in a file for another player, and what another's would change here (`native_options_change` does it).
+#[tauri::command]
+async fn native_share_save(path: String) -> Answer<()> {
+    off(move || native_settings::share_save(&Home::find()?, &pc(false), Path::new(&path))).await
+}
+
+#[tauri::command]
+async fn native_share_read(path: String) -> Answer<native_settings::Shared> {
+    off(move || native_settings::share_read(&Home::find()?, &pc(false), Path::new(&path))).await
 }
 
 /// SUSPECT NATIVE's keys, which are in a file of their own. Native reads it again while the game is open, so they are changed then too.
@@ -1515,6 +1537,13 @@ async fn native_update(app: AppHandle) -> Answer<native::Engines> {
     if !r.min_launcher.is_empty() && engine::version_key(&r.min_launcher) > engine::version_key(VERSION) {
         return Err("launcher_old".into());
     }
+    // The player went back from it, and it was kept: nothing is downloaded, unless it came to harm.
+    if native::keeps(&home, &r.sha256) {
+        let there = home.clone();
+        if let Ok(engines) = off(move || native::back(&there).map(|_| engines_of(&there, &Config::load(&there)))).await {
+            return Ok(engines);
+        }
+    }
     // (Its program in the launcher's own folder is taken from there, as the engine's package is: nothing is downloaded then.)
     update::beside_launcher(&home, &r).await?;
     let file = update::download(&home, &r, &teller(app, "native".into())).await?;
@@ -1526,6 +1555,19 @@ async fn native_update(app: AppHandle) -> Answer<native::Engines> {
         }
         native::install(&home, &file, &r.tag)?;
         let _ = std::fs::remove_file(&file);
+        Ok(engines_of(&home, &Config::load(&home)))
+    })
+    .await
+}
+
+/// Puts the Suspect Native from before the last update there again (`native::back`), when the player asks. The newer one is offered as before.
+#[tauri::command]
+async fn native_back() -> Answer<native::Engines> {
+    let _operation = UPDATE_ACTION.try_lock().map_err(|_| "busy")?;
+    off(|| {
+        let home = Home::find()?;
+        let _guard = component::reserve(&home)?;
+        native::back(&home)?;
         Ok(engines_of(&home, &Config::load(&home)))
     })
     .await
@@ -1733,6 +1775,18 @@ async fn saves_list(native: bool) -> Answer<saves::Saves> {
     .await
 }
 
+/// The saved games of the other ports on this PC. They are only read; `saves_do` ("import") makes a copy of them here.
+#[tauri::command]
+async fn saves_elsewhere() -> Answer<Vec<saves::Elsewhere>> {
+    off(|| {
+        let home = Home::find()?;
+        let roots = elsewhere::roots(&Config::load(&home));
+        let roots: Vec<PathBuf> = roots.local.into_iter().chain(roots.roaming).chain(roots.near).collect();
+        Ok(saves::elsewhere(&roots, &home.root))
+    })
+    .await
+}
+
 /// One change of the saved games: each keeps a copy of them first. `bring`: the other engine's in their place.
 #[tauri::command]
 async fn saves_do(native: bool, what: String, id: String) -> Answer<()> {
@@ -1748,10 +1802,15 @@ async fn saves_do(native: bool, what: String, id: String) -> Answer<()> {
 // ---- storage ----
 
 #[tauri::command]
-async fn storage_state(measure: bool) -> Answer<storage::StorageState> {
+async fn storage_state(measure: bool, native: bool) -> Answer<storage::StorageState> {
     off(move || {
         let home = Home::find()?;
-        Ok(storage::state(&home.root, &backups_dir(&Config::load(&home)), measure))
+        let mut state = storage::state(&home.root, &backups_dir(&Config::load(&home)), measure);
+        if native {
+            state.saves = storage::place("saves", &native::saves(&home).saves, measure, false);
+            state.settings = storage::place("settings", &native_settings::ini(&home), measure, false);
+        }
+        Ok(state)
     })
     .await
 }
@@ -1980,7 +2039,7 @@ fn set_optiscaler(tag: String, current: String, next: String) -> Answer<()> {
 }
 
 #[tauri::command]
-fn open_folder(which: String) -> Answer<()> {
+fn open_folder(which: String, native: Option<bool>) -> Answer<()> {
     let home = Home::find()?;
     let dir = match which.as_str() {
         // The other data folder a notice is about (`Boot::home_other`): the player's, or nobody's. It is never made.
@@ -1996,7 +2055,10 @@ fn open_folder(which: String) -> Answer<()> {
         "reports" => home.reports(),
         "cache" => home.chosen_cache(&Config::load(&home)),
         "screenshots" => home.screenshots(&Config::load(&home)),
-        "saves" => storage::title_dir(&home.root),
+        // SUSPECT NATIVE has both in one folder.
+        "saves" | "settings" if native == Some(true) => native_settings::ini(&home).parent().ok_or("unknown")?.to_path_buf(),
+        "settings" if settings::path(&home).is_file() => home.data(),
+        "saves" | "settings" => storage::title_dir(&home.root),
         "versions" => home.versions(),
         "mods" => home.mods(),
         "backups" => backups_dir(&Config::load(&home)),
@@ -2057,6 +2119,7 @@ pub fn run() {
             native_files,
             native_fetch,
             native_update,
+            native_back,
             native_play_now,
             play,
             stable_restore,
@@ -2073,8 +2136,11 @@ pub fn run() {
             native_options_change,
             native_options_ps5,
             native_options_console,
+            native_options_recommended,
             native_options_reset,
             native_options_undo,
+            native_share_save,
+            native_share_read,
             native_keys,
             native_keys_change,
             native_keys_undo,
@@ -2126,6 +2192,7 @@ pub fn run() {
             nvidia_model_take,
             driver_profile,
             saves_list,
+            saves_elsewhere,
             saves_do,
             storage_state,
             storage_do,

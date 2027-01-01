@@ -90,7 +90,7 @@ pub fn title_dir(private: &Path) -> PathBuf {
     private.join("data").join(TITLE)
 }
 
-fn place(id: &'static str, path: &Path, measure_it: bool, parts: bool) -> Place {
+pub(crate) fn place(id: &'static str, path: &Path, measure_it: bool, parts: bool) -> Place {
     let exists = path.exists();
     let mut p = Place { id, path: path.display().to_string(), exists, bytes: None, files: None, modified: 0, parts: Vec::new() };
     if measure_it && exists {

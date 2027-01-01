@@ -137,8 +137,8 @@ function nextToast() {
   if (el) toastTimer = setTimeout(() => { el.remove(); nextToast(); }, el.ms);
 }
 
-/** A question in the window's own dialog. Resolves to true/false, or with `input` to the text/null, of `max` letters. */
-function dialog(text, { input, max = 48, yes = say('ok'), no = say('cancel'), danger } = {}) {
+/** A question in the window's own dialog, with `body` under it. Resolves to true/false, or with `input` to the text/null, of `max` letters. */
+function dialog(text, { input, body, max = 48, yes = say('ok'), no = say('cancel'), danger } = {}) {
   return new Promise((resolve) => {
     const before = document.activeElement;
     const field = input != null ? h('input', { type: 'text', value: input, maxlength: max, 'aria-label': text }) : null;
@@ -157,7 +157,7 @@ function dialog(text, { input, max = 48, yes = say('ok'), no = say('cancel'), da
       if (e.key === 'Enter' && field) go();
     };
     const first = btn(no, stop, 'quiet');
-    $('modal').replaceChildren(h('div', { class: `dialog glass is-over${text.length > 64 ? ' long' : ''}`, role: 'dialog', 'aria-modal': 'true', 'aria-label': text }, h('p', null, text), field, h('div', { class: 'row-flex dialog-foot' }, first, btn(yes, go, danger ? 'danger' : 'primary'))));
+    $('modal').replaceChildren(h('div', { class: `dialog glass is-over${text.length > 64 ? ' long' : ''}`, role: 'dialog', 'aria-modal': 'true', 'aria-label': text }, h('p', null, text), body, field, h('div', { class: 'row-flex dialog-foot' }, first, btn(yes, go, danger ? 'danger' : 'primary'))));
     $('modal').hidden = false;
     document.addEventListener('keydown', keys);
     (field || first).focus();
@@ -214,7 +214,7 @@ function nativeOffer() {
   return n?.offered && n.gpu === 'ok' ? (n.installed ? 'update' : 'install') : '';
 }
 const whyText = (code) => (has(`eng_why_${code}`) ? say(`eng_why_${code}`) : say('eng_why_', code));
-/** A start of SUSPECT NATIVE that failed, `native:<code>[:<the engine's own words>]`: what to say, and those words. Null for any other failure. */
+/** A start of SUSPECT NATIVE that failed, `native:<code>[:<the engine's own words>]`: what to say, those words, and the code. Null for any other failure. */
 function nativeFailure(message) {
   const m = /^native:(\w+)(?::([\s\S]*))?$/.exec(String(message ?? ''));
   if (!m) return null;
@@ -223,12 +223,14 @@ function nativeFailure(message) {
     const [verdict, ...rest] = detail.split(':');
     return { text: whyText(verdict), detail: rest.join(':') };
   }
-  // (Both of its reasons for want of room end so: `no_room` and `can` of its `apps/suspect/src/native`. A start goes on without, a preparation cannot.)
-  if (code === 'prepare_failed' && / on the disk of [\s\S]* are free$/.test(detail)) return { text: say('native_room'), detail };
+  // (Both of its reasons for want of room end so: `no_room` and `can` of its `apps/suspect/src/native`. A start goes on without its pipelines, and says so: that is not what ended it.)
+  if ((code === 'prepare_failed' ? / on the disk of [\s\S]* are free\b/ : /making its files takes [\s\S]* are free\b/).test(detail)) return { text: say(code === 'prepare_failed' ? 'native_room' : 'eng_fail_no_room'), detail, code: 'no_room' };
   // Windows' errors 225 and 226 (a virus was found, and the file deleted), with the whole path: the program Native made here, not Native's own.
-  if (/[\\/]suspect-native\.exe: [\s\S]*\(os error 22[56]\)/.test(detail)) return { text: say('eng_fail_blocked'), detail };
-  return { text: code === 'no_engine' ? whyText(code) : code === 'no_game' ? say('play_no_game') : has(`eng_fail_${code}`) ? say(`eng_fail_${code}`) : say('eng_fail_', code), detail };
+  if (/[\\/]suspect-native\.exe: [\s\S]*\(os error 22[56]\)/.test(detail)) return { text: say('eng_fail_blocked'), detail, code: 'blocked' };
+  return { text: code === 'no_engine' ? whyText(code) : code === 'no_game' ? say('play_no_game') : has(`eng_fail_${code}`) ? say(`eng_fail_${code}`) : say('eng_fail_', code), detail, code };
 }
+/** The start says no more than that it failed. */
+const NATIVE_UNKNOWN = ['start_failed', 'ended_early'];
 
 /** The engine's own words, in its language, are kept folded under ours. */
 const folded = (detail) => detail && h('details', { class: 'fold' }, h('summary', null, say('detail')), h('bdi', { class: 'note', dir: 'ltr' }, detail));
@@ -798,6 +800,31 @@ function compilingNotice() {
   return said ? h('div', { class: 'vs-notice', role: 'status' }, h('span', null, say(said))) : null;
 }
 
+/** The keys beside why SUSPECT NATIVE ended (`logscan.rs`, `CAUSES`): what mends that cause, where the launcher has it, and the report. */
+function endKeys(cause) {
+  const page = { picture_room: 'graphics', pc_memory: 'pc', no_room: 'storage' }[cause];
+  return [page && btn(say(`nav_${page}`), () => go(page)), cause === 'other_build' && btn(say('choose_game'), chooseGame),
+    S.boot.mods.mods.some((m) => m.on) && btn(say('clean_do'), () => doPlay(false, false, true), 'quiet', { title: say('clean_sub') }),
+    btn(say('d_zip'), () => makeZip(false), 'quiet', { title: say('d_share_sub') })];
+}
+
+/** Of a session of SUSPECT NATIVE's that ended badly: why, by its log, or that its log does not say. */
+const ofNative = (s) => !!s?.engine.startsWith('native-');
+const badEnd = (s) => ofNative(s) && ['crash', 'gpu', 'error'].includes(s.outcome);
+const causeOf = (s) => (s.outcome === 'gpu' && s.summary.cause !== 'other_card' ? 'card_lost' : s.summary.cause || '');
+const causeText = (cause) => say(has(`eng_fail_${cause}`) && cause ? `eng_fail_${cause}` : 'native_unknown');
+/** What to try after a session. (Classic's two switches are only there with it in use, and what its later engines call them is not for a session of Native's.) */
+const adviceOf = (s) => s.advice.filter((a) => !nativeOn() || !['dred', 'async_compute'].includes(a)).map((a) => say(toml() && !ofNative(s) && has(`ad_${a}_later`) ? `ad_${a}_later` : `ad_${a}`));
+
+/** The last session was SUSPECT NATIVE's and ended badly: it says so until it is closed or a later one ends well. */
+function nativeEnded(s) {
+  if (!nativeOn() || working() || S.nativeFail || S.endSeen === s?.id || !badEnd(s)) return null;
+  const cause = causeOf(s);
+  return h('div', { class: 'callout bad', role: 'status', 'data-home': 'native_ended' },
+    h('span', null, [say('native_ended'), causeText(cause), ...adviceOf(s)].join(' '), folded(s.summary.ending)),
+    h('div', { class: 'row-flex', style: 'flex-shrink:0' }, btn(say('close'), () => { S.endSeen = s.id; draw(); }, 'quiet'), endKeys(s.advice.includes('textures') ? 'picture_room' : cause)));
+}
+
 /** A start of SUSPECT NATIVE that failed, or that it cannot run on this PC: why, and the way to Classic, which is the player's to take. */
 function nativeNotice() {
   if (!nativeOn() || working()) return null;
@@ -806,8 +833,8 @@ function nativeNotice() {
   if (!failed && !bar) return null;
   const classic = !engineBar('classic') && btn(say('eng_to_classic'), () => pickEngine('classic'), '', { 'data-focus': 'engine-classic' });
   return h('div', { class: 'callout bad', role: 'status' },
-    h('span', null, failed ? failed.text : whyText(bar), folded(failed?.detail)),
-    h('div', { class: 'row-flex', style: 'flex-shrink:0' }, failed && btn(say('close'), () => { S.nativeFail = null; draw(); }, 'quiet'), classic));
+    h('span', null, failed ? failed.text : whyText(bar), failed && NATIVE_UNKNOWN.includes(failed.code) && ` ${say('native_unknown')}`, folded(failed?.detail)),
+    h('div', { class: 'row-flex', style: 'flex-shrink:0' }, failed && btn(say('close'), () => { S.nativeFail = null; draw(); }, 'quiet'), failed && endKeys(failed.code), classic));
 }
 
 /** SUSPECT CLASSIC can be downloaded for a card without the ray tracing its picture needs: SUSPECT NATIVE is advised first, on
@@ -851,9 +878,9 @@ PAGES.play = async () => {
   const sessions = (await attempt('session_list')) || [];
   S.latestSession = sessions[0];
   const native = nativeOn();
-  // Classic's own: its gentle start and what other launchers left for it.
+  // Classic's own, and not after a session of SUSPECT NATIVE's: its gentle start and what other launchers left for it.
   const controls = !native && !working() && toml() ? await call('controls_look').catch(() => null) : null;
-  const bad = !native && b.last_bad && !working() && b.game_ok && b.chosen;
+  const bad = !native && b.last_bad && !ofNative(b.last_bad) && !working() && b.game_ok && b.chosen;
   return [
     vsHome(b,sessions[0],controlsSwitch(controls),h('div',{class:'vs-warnings'},
     // First: the room is little, and this is for who has just arrived.
@@ -865,6 +892,7 @@ PAGES.play = async () => {
     h('div',{id:'vs-update'},updateNotice()),
     h('div',{id:'vs-compiling'},compilingNotice()),
     nativeNotice(),
+    nativeEnded(sessions[0]),
     prepareNotice(),
     // (Why a start from a shortcut is preparing first is said beside its progress, the one thing in sight then: vsHome.)
     S.quick && S.quick !== 'prepare_first' && h('div', { class: 'callout bad' }, h('span', null, say('quick_failed', errorText(S.quick)))),
@@ -1566,8 +1594,9 @@ PAGES.saves = async () => {
   // Those of the engine in use. The other one's are only read, to put them here when the player asks.
   const s = (await attempt('saves_list', { native: nativeOn() })) || { slots: [], copies: [], other: [] };
   const [here, there] = nativeOn() ? [ENGINES.native, ENGINES.classic] : [ENGINES.classic, ENGINES.native];
-  const bring = async (options) => {
-    const path = await T.dialog.open(options);
+  const found = (await call('saves_elsewhere').catch(() => null)) || [];
+  const pick = async (options) => take(await T.dialog.open(options));
+  const take = async (path) => {
     if (!path || (await attempt('saves_do', { native: nativeOn(), what: 'import', id: path })) === undefined) return;
     // It is a copy like the others, and nothing changes in the game until it is chosen: asked at once.
     const made = (await attempt('saves_list', { native: nativeOn() }))?.copies.find((c) => !s.copies.some((o) => o.id === c.id));
@@ -1580,24 +1609,28 @@ PAGES.saves = async () => {
     h('div', { class: 'row-flex' },
       btn(say('ns_bring', there), () => savesBring(others, ours, say('ns_bring', there)), s.slots.length ? '' : 'primary', { disabled: gameBusy(), 'data-focus': 'other-saves' }),
       s.slots.length > 0 && btn(say('ns_send', there), () => savesBring(ours, others, say('ns_send', there)), '', { disabled: gameBusy() })));
+  // Those of other ports, which are only read: they come as a copy, and the player says whether to use it.
+  const outside = panel(say('so_title'), say('so_sub'), found.map((o) => optionRow(o.name, [`${say(o.slots === 1 ? 'saves_slots_1' : 'saves_slots', o.slots)} \u00b7 ${when(o.modified)}`, h('span', { class: 'lib-line' }, h('bdi', { class: 'path', dir: 'ltr' }, o.path))],
+    btn(say('so_bring'), () => take(o.path), '', { disabled: gameBusy(), 'data-focus': `saves-${o.path}` }))), h('p', { class: 'note' }, say(found.length ? 'so_more' : 'so_none', say('saves_import'))));
   // Always in sight, at the foot of the panel.
   const keys = h('div', { class: 'g-actions' }, btn(say('saves_keep'), async () => {
     const name = await dialog(say('saves_copy_name'), { input: '' });
     if (name != null) await savesDo('keep', name);
-  }, 'primary', { disabled: !s.slots.length }), btn(say('saves_import_zip'), () => bring({ filters: [{ name: 'ZIP', extensions: ['zip'] }] }), 'quiet'), btn(say('saves_import'), () => bring({ directory: true }), 'quiet'));
+  }, 'primary', { disabled: !s.slots.length }), btn(say('saves_import_zip'), () => pick({ filters: [{ name: 'ZIP', extensions: ['zip'] }] }), 'quiet'), btn(say('saves_import'), () => pick({ directory: true }), 'quiet'),
+    btn(say('open_folder'), () => attempt('open_folder', { which: 'saves', native: nativeOn() }), 'quiet', { 'data-focus': 'saves-open' }));
   if (!s.slots.length && !s.copies.length) return [head('saves'), h('div', { class: 'stack lib' },
-    h('section', { class: 'panel state is-empty' }, icon('saves'), h('span', { class: 'eyebrow' }, here), h('b', null, say('saves_none').replace(/[.。]$/, '')), h('p', { class: 'note' }, say('saves_copies_sub')), copyFailed(s)), other, keys)];
+    h('section', { class: 'panel state is-empty' }, icon('saves'), h('span', { class: 'eyebrow' }, here), h('b', null, say('saves_none').replace(/[.。]$/, '')), h('p', { class: 'note' }, say('saves_copies_sub')), copyFailed(s)), other, outside, keys)];
   return [head('saves'), h('div', { class: 'stack lib' },
     panel(null, null, partHead(`${say('saves_now')} \u00b7 ${here}`, s.slots.length > 0 && btn(say('saves_start_over'), () => savesDo('start_over', '', say('saves_q_start')), 'quiet')),
       s.slots.length ? h('div', { class: 'tw' }, h('table', null, s.slots.map((x) => h('tr', null, h('td', null, h('bdi', null, x.name)), h('td', { class: 'note' }, when(x.modified)), h('td', { class: 'r note' }, bytes(x.bytes)), h('td', { class: 'r' }, btn(say('yes_delete'), () => savesDo('delete_slot', x.id, say('saves_q_slot', x.name), true), 'quiet danger')))))) : h('p', { class: 'note' }, say('saves_none'))),
-    other, copiesPanel(s), keys)];
+    other, outside, copiesPanel(s), keys)];
 };
 
 /** A folder: where it is, what is said of it, the ways to it, and what is done with it. */
 const folderRow = (path, note, links, ...actions) => optionRow(say('st_folder'), [h('bdi', { class: 'path' }, path), note && h('span', { class: 'lib-line' }, note), h('span', { class: 'row-flex lib-links' }, links)], h('div', { class: 'row-flex' }, actions));
 
 PAGES.storage = async () => {
-  const s = await attempt('storage_state', { measure: !!S.measured });
+  const s = await attempt('storage_state', { measure: !!S.measured, native: nativeOn() });
   if (!s) return [head('storage')];
   const act = async (what, path = '', question, danger) => {
     if (question && !(await ask(question, { danger, yes: say(danger ? 'yes_delete' : 'st_restore') }))) return;
@@ -1607,12 +1640,12 @@ PAGES.storage = async () => {
     draw();
   };
   const place = (name, p) => optionRow(name, h('bdi', { class: 'path' }, p.path), h('span', { class: 'lib-size num' }, !p.exists ? say('st_empty') : p.bytes == null ? '' : bytes(p.bytes)));
-  const settings = toml() ? s.settings_toml : s.settings;
+  const settings = toml() && !nativeOn() ? s.settings_toml : s.settings;
   return [head('storage'), h('div', { class: 'stack lib' },
     cachePanel(btn(say('st_measure'), () => { S.measured = true; S.cache = null; draw(); }, 'quiet')),
     rowPanel(say('st_virage'), say('st_virage_sub'), h('div', { class: 'row-flex' }, h('span', { class: 'lib-size num' }, s.virage.bytes ? bytes(s.virage.bytes) : say('st_empty')),
       btn(say('st_delete'), () => act('purge_virage', '', say('st_q_virage'), true), 'quiet danger', { disabled: working() || !s.virage.bytes }))),
-    h('section', { class: 'panel' }, !nativeOn() && place(say('st_saves'), s.saves), place(say('st_settings'), settings)),
+    h('section', { class: 'panel' }, place(say('st_saves'), s.saves), place(say('st_settings'), settings)),
     !nativeOn() && panel(say('st_backups'), say('st_backups_sub'), folderRow(s.backups, null,
       [btn(say('st_move'), async () => { const p = await T.dialog.open({ directory: true }); if (p) await saveAndReload((c) => { c.backups_dir = p; }); }, 'quiet'), btn(say('open_folder'), () => attempt('open_folder', { which: 'backups' }), 'quiet')],
       btn(say('st_restore'), async () => { const p = await T.dialog.open({ defaultPath: s.backups, filters: [{ name: 'ZIP', extensions: ['zip'] }] }); if (p) await act('restore', p, say('st_q_restore')); }), btn(say('st_backup'), () => act('backup'), 'primary'))),
@@ -1825,6 +1858,33 @@ async function nativeUpdate() {
   }
   if (again) await checkUpdates(true, true);
 }
+/** The SUSPECT NATIVE from before the last update, in place of the one there: it was kept, so nothing is downloaded, and the newer one is kept the same way. */
+async function nativeBack() {
+  const { before, version } = S.engines.native;
+  if (releaseBusy() || gameBusy() || !await ask(say('v_q_back', before, version), { yes: say('v_back', before) })) return;
+  await localChange('native_back');
+  // (One that had come to harm is gone, and with it the button.)
+  S.engines = (await readEngines()) || S.engines;
+  draw();
+}
+/** The launcher and then SUSPECT NATIVE with one press. The launcher that opens again does the second half (`nativeNext`): the settings tell it, with the version that asked. */
+async function updateBoth() {
+  if (releaseBusy()) return;
+  if (gameBusy()) { toast(say('e_running'), true); return; }
+  await save((c) => { c.native_next = S.boot.version; });
+  await installRelease('launcher_update', S.update.manifest.launcher);
+  // (Only where it failed: else the settings are the new launcher's by now.)
+  if (releases.lastError) await save((c) => { c.native_next = ''; });
+}
+/** Once, and never by the launcher that asked: there again, it was not replaced. */
+async function nativeNext() {
+  const from = cfg().native_next;
+  if (!from) return;
+  await save((c) => { c.native_next = ''; });
+  if (from === S.boot.version || nativeOffer() !== 'update') return;
+  await go('versions');
+  await nativeUpdate();
+}
 async function getEngine() {
   if (releaseBusy() || S.boot.chosen) return;
   if (!S.update && S.boot.updates_configured && !S.boot.engine_online) await checkUpdates(true);
@@ -1892,6 +1952,8 @@ function updateControls() {
       gameBusy() && h('p',{class:'note'},say('e_running'))),
     // SUSPECT NATIVE's download is said beside its own row.
     !S.down?.native && downPanel(),
+    S.update?.launcher_newer && S.update.manifest.launcher && nativeOffer()==='update' && optionRow(say('v_both'),say('v_both_about'),
+      btn(say('v_restart'),updateBoth,'primary',{disabled:releaseBusy() || gameBusy(),'data-action':'update_both'})),
     h('div',{class:'vu-grid'},updateCard(false),updateCard(true)));
 }
 async function localChange(command,args) {
@@ -1907,7 +1969,7 @@ async function localChange(command,args) {
       await reload();
       await refreshChecks();
       again = looked;
-      if (command === 'engine_add_local') toast(say('done'));
+      if (['engine_add_local', 'native_back'].includes(command)) toast(say('done'));
     }
   } finally { releases.changing = false; draw(); }
   if (again) await checkUpdates(true, true);
@@ -1927,7 +1989,7 @@ PAGES.versions = async () => {
   if (bundled && engineRelease && bundled.tag!==engineRelease.tag && !extras.some(e=>e.tag===bundled.tag)
     && !b.engines.some(e=>e.tag===bundled.tag)) extras.push(bundled);
   for (const release of [engineRelease || bundled, ...extras]) await runtimeBytes(release);
-  // The versions below are Classic's; SUSPECT NATIVE has the one it came with.
+  // The versions below are Classic's; SUSPECT NATIVE has one, and the one before it to go back to.
   const enginesPanel=S.engines&&panel(say('engine'),null,Object.keys(ENGINES).map(k=>{
     const version=!S.engines[k].installed?say('v_not_installed'):String(k==='classic'&&b.chosen||S.engines[k].version||'').replace(/^(?=\d)/,'v');
     const use=S.engines.active===k?h('span',{class:'tag on'},say('v_in_use')):
@@ -1936,8 +1998,10 @@ PAGES.versions = async () => {
     const offer=k==='native'&&nativeOffer();
     const get=offer&&btn(say(offer==='install'?'v_install':'v_update'),nativeUpdate,offer==='install'?'primary':'',
       {disabled,'data-action':'native_update','data-focus':'native-update','aria-label':ENGINES[k]+' \u00b7 '+say(offer==='install'?'v_install':'v_update')});
+    const back=k==='native'&&S.engines[k].before&&btn(say('v_back',S.engines[k].before),nativeBack,'quiet',
+      {disabled,'data-action':'native_back','aria-label':ENGINES[k]+' \u00b7 '+say('v_back',S.engines[k].before)});
     // "Use" and "In use" have one place, whichever the row has.
-    const row=optionRow(ENGINES[k],say('eng_'+k+'_about'),h('div',{class:'row-flex'},get,(!get||offer==='update')&&h('span',{class:'lib-use'},use)));
+    const row=optionRow(ENGINES[k],say('eng_'+k+'_about'),h('div',{class:'row-flex'},back,get,(!get||offer==='update')&&h('span',{class:'lib-use'},use)));
     const next=offer&&S.update?.manifest?.native;
     if(next) row.querySelector('.hint').append(h('div',{class:'note num'},[next.tag||next.version,next.size>0&&packageSize(next.size)].filter(Boolean).join(' \u00b7 ')));
     if(k==='native'&&S.down?.native) {row.classList.add('has-down');row.append(downPanel());}
@@ -2039,12 +2103,12 @@ async function sessionPanel(s) {
   const pct = m.vram_budget_mb ? Math.round((100 * m.vram_peak_mb) / m.vram_budget_mb) : 0;
   const report = (await attempt('report_text', { id: s.id })) || '';
   // (Measuring, DRED and asynchronous compute are turned on and off with SUSPECT CLASSIC in use: with SUSPECT NATIVE no switch of theirs is there.)
-  const advice = s.advice.filter((a) => !nativeOn() || !['dred', 'async_compute'].includes(a)), unmeasured = nativeOn() || s.engine.startsWith('native-') ? 'd_no_curve_native' : 'd_no_curve';
+  const advice = [badEnd(s) && causeText(causeOf(s)), ...adviceOf(s)].filter(Boolean), unmeasured = nativeOn() || ofNative(s) ? 'd_no_curve_native' : 'd_no_curve';
   return [
     panel(`${when(s.id)} · ${s.engine}`, `${say(`end_${s.outcome}`)}${m.device_error ? ` · ${m.device_error}` : ''}`,
       h('div', { class: 'stats m-figures' }, figures),
       m.vram_budget_mb > 0 && h('div', { class: 'm-memory' }, h('div', { class: 'spread note num' }, h('span', null, say('d_memory', num(m.vram_peak_mb), num(m.vram_budget_mb), pct)), stateText({ ok: 'ok', tight: 'warn', over: 'bad' }[s.vram_state] || '', say(`mem_${s.vram_state}`))), h('div', { class: `meter ${s.vram_state}` }, h('i', { style: `width:${Math.min(100, pct)}%` }))),
-      advice.length > 0 && h('ul', { class: 'checks' }, advice.map((a) => h('li', { class: 'warn-c' }, icon('info'), say(toml() && has(`ad_${a}_later`) ? `ad_${a}_later` : `ad_${a}`)))),
+      advice.length > 0 && h('ul', { class: 'checks' }, advice.map((text) => h('li', { class: 'warn-c' }, icon('info'), text))),
       h('dl', { class: 'facts is-two' }, rows)),
     panel(say('d_curve'), curve?.length ? say('d_curve_note') : say(unmeasured), curve?.length > 1 && chart(curve)),
     panel(say('d_share'), say('d_share_sub'), h('div', { class: 'row-flex' }, copyButton(report), btn(say('d_zip'), () => makeZip(false)), btn(say('d_zip_dump'), async () => { if (await ask(say('d_q_dump'), { yes: say('d_zip') })) await makeZip(true); }, 'quiet')), report && h('pre', { class: 'm-text' }, report))];
@@ -2459,6 +2523,8 @@ async function renameLauncher(e) {
 }
 const foldersPanel = () => panel(say('s_folders'), null,
   ['home', 'logs', 'reports', 'screenshots'].map((w) => optionRow(say(`f_${w}`), w === 'home' && [S.boot.home, homeWhy() && h('p', { class: 'note' }, homeWhy())], btn(say('open_folder'), () => attempt('open_folder', { which: w })))),
+  // Those of the engine in use.
+  ['saves', 'settings'].map((w) => optionRow(S.engines ? `${say(`st_${w}`)} \u00b7 ${ENGINES[S.engines.active]}` : say(`st_${w}`), null, btn(say('open_folder'), () => attempt('open_folder', { which: w, native: nativeOn() }), '', { 'data-focus': `folder-${w}` }))),
   S.boot.launcher_rename && optionRow(S.boot.launcher_file || '', null, btn(say('rename_do', 'Suspect-Launcher.exe'), renameLauncher, '', { disabled: gameBusy(), 'data-focus': 'launcher-rename' })));
 
 function aboutPanel() {
@@ -3083,7 +3149,7 @@ async function start() {
   await attempt('ready');
   window.SuspectStage?.intro(cfg().intro !== false && !gameOpen());
   await openedQuick();
-  if (cfg().check_updates) checkUpdates(true);
+  if (cfg().check_updates || cfg().native_next) checkUpdates(true).then(nativeNext);
   dlss5ByItself(false);
   // A game that this window did not start (a shortcut, Steam) sends it nothing when it closes: it is asked while it is open.
   if (typeof setInterval === 'function') setInterval(async () => {
