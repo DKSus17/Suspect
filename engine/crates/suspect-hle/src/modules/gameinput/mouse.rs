@@ -3370,9 +3370,8 @@ fn process_raw_input_lparam(lparam: isize) {
                 if !mnk_enabled() {
                     return;
                 }
-                if m.lLastX.saturating_abs().saturating_add(m.lLastY.saturating_abs()) >= 4 {
-                    super::note_kbm_activity();
-                }
+                let counts = m.lLastX.unsigned_abs().saturating_add(m.lLastY.unsigned_abs());
+                super::mouse_moved(counts, 1, raw.header.hDevice.is_null());
                 RAW_DX.fetch_add(m.lLastX, Ordering::Relaxed);
                 RAW_DY.fetch_add(m.lLastY, Ordering::Relaxed);
                 crate::vehicle::note_mouse_motion();

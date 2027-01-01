@@ -333,6 +333,73 @@ pub fn set_input_source_hook(hook: fn(LastInput)) {
     }
 }
 
+/// The mouse tells that it is in use once it moves this many counts
+/// (|x| + |y|), in this many packets at least, within [`MOUSE_WINDOW`]: a
+/// hand on it, not a desk's knock or a sensor's jitter.
+const MOUSE_COUNTS: u32 = 60;
+const MOUSE_PACKETS: u32 = 4;
+const MOUSE_WINDOW: Duration = Duration::from_millis(300);
+
+#[derive(Default)]
+struct MouseMotion {
+    since: Option<Instant>,
+    counts: u32,
+    packets: u32,
+}
+
+impl MouseMotion {
+    fn add(&mut self, counts: u32, packets: u32, now: Instant) -> bool {
+        if packets == 0 {
+            return false;
+        }
+        if self.since.is_none_or(|since| now.saturating_duration_since(since) > MOUSE_WINDOW) {
+            *self = MouseMotion { since: Some(now), counts: 0, packets: 0 };
+        }
+        self.counts = self.counts.saturating_add(counts);
+        self.packets = self.packets.saturating_add(packets);
+        if self.counts >= MOUSE_COUNTS && self.packets >= MOUSE_PACKETS {
+            *self = MouseMotion::default();
+            return true;
+        }
+        false
+    }
+}
+
+static MOUSE_MOTION: Mutex<MouseMotion> = Mutex::new(MouseMotion { since: None, counts: 0, packets: 0 });
+
+/// Raw mouse motion from `WM_INPUT`. `injected` (`hDevice == null`, e.g.
+/// Artemis/Apollo virtual mouse or a pad mapped to mouse) is accepted when no
+/// gamepad has been active recently.
+pub(super) fn mouse_moved(counts: u32, packets: u32, injected: bool) {
+    if packets == 0 || last_input() == Some(LastInput::KeyboardMouse) {
+        return;
+    }
+    if injected && ACTIVITY.any_recent(now()) {
+        return;
+    }
+    if lock(&MOUSE_MOTION).add(counts, packets, Instant::now()) {
+        note_kbm_activity();
+    }
+}
+
+/// Deliberate cursor motion on the title's map (`WM_MOUSEMOVE`).
+pub(crate) fn menu_mouse_moved(dx: i32, dy: i32) {
+    let counts = dx.unsigned_abs().saturating_add(dy.unsigned_abs());
+    if counts != 0
+        && !ACTIVITY.any_recent(now())
+        && last_input() != Some(LastInput::KeyboardMouse)
+        && lock(&MOUSE_MOTION).add(counts, 1, Instant::now())
+    {
+        note_kbm_activity();
+    }
+}
+
+/// Keys that say nothing of a keyboard in the player's hands: Windows'
+/// gamepad virtual keys (`0xC3..=0xDA`) and IME/typed-char stand-ins.
+fn is_gamepad_or_ime_vk(virtual_key: u8) -> bool {
+    matches!(virtual_key, 0xC3..=0xDA | 0xE5 | 0xE7 | 0xFF)
+}
+
 pub(crate) fn note_input(input: LastInput) {
     let prev = LAST_INPUT.swap(input.code(), Ordering::Relaxed);
     if prev != input.code() {
@@ -344,11 +411,15 @@ pub(crate) fn note_input(input: LastInput) {
 }
 
 pub(super) fn note_kbm_activity() {
-    if !mouse::mnk_enabled() || !mixed_input_enabled() {
+    if !mouse::mnk_enabled() {
         return;
     }
-    ACTIVITY.clear_all();
-    note_input(LastInput::KeyboardMouse);
+    if mixed_input_enabled() {
+        ACTIVITY.clear_all();
+        note_input(LastInput::KeyboardMouse);
+    } else if !ACTIVITY.any_recent(now()) {
+        note_input(LastInput::KeyboardMouse);
+    }
 }
 
 fn note_pad_activity(slot: usize, pad: &PadState, kind: LastInput) {
@@ -358,9 +429,7 @@ fn note_pad_activity(slot: usize, pad: &PadState, kind: LastInput) {
             HOST_PAD_USED.store(true, Ordering::Relaxed);
             tracing::debug!(slot, "input: first activity on a host pad");
         }
-        if mixed_input_enabled() {
-            note_input(kind);
-        }
+        note_input(kind);
     }
 }
 
@@ -1486,8 +1555,12 @@ impl State {
             && !mnk_disabled
             && !pad_pressed_now
             && keys.iter().any(|k| {
-                let newly_pressed = !self.prev_vks.contains(&k.virtual_key);
-                mouse::triggers_kbm_switch(k.virtual_key, newly_pressed, truekeys)
+                !is_gamepad_or_ime_vk(k.virtual_key)
+                    && mouse::triggers_kbm_switch(
+                        k.virtual_key,
+                        !self.prev_vks.contains(&k.virtual_key),
+                        truekeys,
+                    )
             });
         self.prev_vks.clear();
         self.prev_vks.extend(keys.iter().map(|k| k.virtual_key));

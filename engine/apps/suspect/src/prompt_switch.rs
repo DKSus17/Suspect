@@ -5,7 +5,7 @@ use std::time::Instant;
 use suspect_game::prompts::Style;
 use suspect_hle::modules::gameinput::{self, LastInput};
 
-const HOLD_MS: u64 = 400;
+const HOLD_MS: u64 = 150;
 const LOOK_BITS: u32 = 8;
 const LOOK_MASK: u64 = (1 << LOOK_BITS) - 1;
 

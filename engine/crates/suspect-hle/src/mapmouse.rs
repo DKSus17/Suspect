@@ -893,23 +893,28 @@ impl Ui {
         }
     }
 
-    fn note_move_xy(&mut self, x: i32, y: i32) -> bool {
+    fn note_move_delta(&mut self, x: i32, y: i32) -> Option<(i32, i32)> {
         match self.last_xy {
             None => {
                 self.last_xy = Some((x, y));
-                false
+                None
             }
             Some((lx, ly)) => {
                 let dx = i64::from(x) - i64::from(lx);
                 let dy = i64::from(y) - i64::from(ly);
                 if dx * dx + dy * dy >= MAP_CURSOR_ACTIVATE_SQ {
                     self.last_xy = Some((x, y));
-                    true
+                    Some((dx.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32, dy.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32))
                 } else {
-                    false
+                    None
                 }
             }
         }
+    }
+
+    #[cfg(test)]
+    fn note_move_xy(&mut self, x: i32, y: i32) -> bool {
+        self.note_move_delta(x, y).is_some()
     }
 
     fn push(&mut self, press: Press, now: u64) {
@@ -1059,8 +1064,11 @@ pub(crate) fn on_message(hwnd: HWND, message: u32, wparam: usize, lparam: isize)
                 return;
             };
             let already_active = CURSOR_ACTIVE.load(Ordering::Relaxed);
-            let moved_enough = ui.note_move_xy(x, y);
-            if !already_active && !moved_enough && ui.lmb.is_none() && ui.mmb.is_none() {
+            let delta = ui.note_move_delta(x, y);
+            if let Some((dx, dy)) = delta {
+                crate::modules::gameinput::menu_mouse_moved(dx, dy);
+            }
+            if !already_active && delta.is_none() && ui.lmb.is_none() && ui.mmb.is_none() {
                 return;
             }
             CURSOR_NX.store(norm[0].to_bits(), Ordering::Relaxed);
