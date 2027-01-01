@@ -63,14 +63,16 @@ Cada motor tiene sus propias partidas. **Biblioteca → Partidas** enseña las d
 
 ### DLSS, FSR y DLSS 5
 
-**Suspect Native** — En tarjetas NVIDIA RTX: DLSS Super Resolution, DLAA, Ray Reconstruction y Reflex, y generación de fotogramas de DLSS en RTX 40 y 50. En cualquier tarjeta: escalado con FSR, y generación de fotogramas con FSR (2x, experimental), con Intel XeSS (2x, y hasta 4x en las de Intel) o con MVFG, que viene incluido (de 2x a 6x, experimental). XeSS como escalador no está en Native. Los archivos de NVIDIA, de AMD y de Intel no forman parte de Native. Con una tarjeta NVIDIA y una versión de Classic instalada, el launcher le da los archivos de esa versión: DLSS, Ray Reconstruction, generación de fotogramas, Streamline y, desde Classic 3.0.0, el archivo de DLSS 5 de tu tarjeta. Native los conserva si borras Classic. Sin Classic, y para los de AMD e Intel, la página **Gráficos** tiene **Archivos de DLSS y FSR** mientras Native está en uso: Native los descarga entonces del GitHub de NVIDIA, de AMD o de Intel y los comprueba.
+**Suspect Native** — En tarjetas NVIDIA RTX: DLSS Super Resolution, DLAA, Ray Reconstruction y Reflex, y generación de fotogramas de DLSS en RTX 40 y 50. En cualquier tarjeta: escalado con FSR, y generación de fotogramas con FSR (2x, experimental), con Intel XeSS (2x, y hasta 4x en las de Intel) o con MVFG, que viene incluido (de 2x a 6x, experimental). XeSS SR es opcional en tarjetas compatibles y requiere `libxess.dll` por separado. Los archivos de NVIDIA, de AMD y de Intel no forman parte de Native. Con una tarjeta NVIDIA y una versión de Classic instalada, el launcher le da los archivos de esa versión: DLSS, Ray Reconstruction, generación de fotogramas, Streamline y, desde Classic 3.0.0, el archivo de DLSS 5 de tu tarjeta. Native los conserva si borras Classic. Sin Classic, y para los de AMD e Intel, la página **Gráficos** tiene **Archivos de DLSS y FSR** mientras Native está en uso: Native los descarga entonces del GitHub de NVIDIA, de AMD o de Intel y los comprueba.
 
 | Tu tarjeta | Escalado en Native | Generación de fotogramas en Native |
 | --- | --- | --- |
-| **RTX 50** | DLSS o FSR | DLSS, FSR, XeSS o MVFG |
-| **RTX 40** | DLSS o FSR | DLSS, FSR, XeSS o MVFG. DLSS a 3x o más, con VSync apagado, usa el desbloqueo incluido en Suspect Native, que viene de Darner y no es la vía oficial de NVIDIA |
-| **RTX 20 y 30** | DLSS o FSR | FSR, XeSS o MVFG. DLSS solo con tu propio MFG Unlocker, que Suspect ni incluye ni descarga |
-| **Las demás que pueden con Native** | FSR | FSR, XeSS o MVFG |
+| **RTX 50** | DLSS, FSR o XeSS SR* | DLSS, FSR, XeSS o MVFG |
+| **RTX 40** | DLSS, FSR o XeSS SR* | DLSS, FSR, XeSS o MVFG. DLSS a 3x o más, con VSync apagado, usa el desbloqueo incluido en Suspect Native, que viene de Darner y no es la vía oficial de NVIDIA |
+| **RTX 20 y 30** | DLSS, FSR o XeSS SR* | FSR, XeSS o MVFG. DLSS solo con tu propio MFG Unlocker, que Suspect ni incluye ni descarga |
+| **Las demás que pueden con Native** | FSR o XeSS SR* | FSR, XeSS o MVFG |
+
+\* Requiere una tarjeta compatible y tu propia biblioteca de escalado. Las versiones originales de la 3.2.0 a la 3.3.1 solo incluyen XeSS para generar fotogramas.
 
 Solo tenemos una RTX 3070: las demás filas no las hemos probado nosotros, y [los resultados](TEST_RESULTS.md) dicen qué se ha probado en la nuestra.
 
@@ -242,7 +244,7 @@ Tenemos un solo PC: Windows 11, un Ryzen 5 5600X y una RTX 3070 de 8 GB. Qué se
 
 - No tenemos ninguna RTX 40 o 50, así que no hemos visto ahí la generación de fotogramas de DLSS en Suspect Native.
 - La primera sesión de Suspect Native puede dar tirones, porque parte de su trabajo se hace mientras juegas.
-- XeSS como escalador no está en Suspect Native.
+- En compilaciones con XeSS SR, pon `libxess.dll` de Intel junto al ejecutable interno `native/suspect-native.exe` y elige **XeSS** en F1 o escribe `upscaler = xess`. Es independiente de la generación de fotogramas de Intel y de su descarga. Automático sigue probando DLSS y después FSR. Si falta la biblioteca, F1 conserva tu elección e indica que se usa el escalador del juego.
 - Con MVFG en Suspect Native, los bordes y las cosas finas pueden verse borrosos o parpadear.
 - Con MVFG puede seguir saliendo una franja clara bajo otros coches mientras se mueven, y las señales muy cercanas salen rotas.
 - En tarjetas Intel Arc, Suspect Native va lento: una Arc B580 se queda en unos 25 FPS a 1080p, en nuestra única medida. Con el trazado de rayos encendido, la luz sale mal. Al atardecer, hay zonas demasiado claras.

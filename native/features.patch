@@ -277857,3 +277857,2036 @@ index efd88ff82a29836d3b714b907abf6d60accd845e..dd14bd25826b34c97ccf3c83c76d22e5
  
  Darner is free software under the **GNU General Public License, version 3 or later** ([LICENSE](LICENSE)). This notice records upstream projects, authorship, and license terms for code and other material used by Darner. Project and product names may also appear in source code and documentation when needed to identify a compatibility target, dependency, protocol, or upstream project. Those names remain the property of their respective owners. Where the code and docs say "the original base", "an earlier fork" or "an earlier project", this file names the project they mean.
  
+From ee0ec48b67bc606dce7d84c69a3ea859f0df4483 Mon Sep 17 00:00:00 2001
+From: aldoeliacim <github@aldo.pw>
+Date: Fri, 1 Jan 2027 21:10:38 +0000
+Subject: [PATCH] Native: keep XeSS upscaling independent of frame generation
+
+Load Super Resolution only on request. Report the scaler in use and test both missing SR with generation off and ordinary presentation without XeLL.
+
+Co-authored-by: Codex <codex@openai.com>
+
+diff --git a/apps/suspect/src/sdk_offer.rs b/apps/suspect/src/sdk_offer.rs
+index 007db2c..f375f6c 100644
+--- a/apps/suspect/src/sdk_offer.rs
++++ b/apps/suspect/src/sdk_offer.rs
+@@ -52,7 +52,7 @@ enum Pick {
+     Fsr,
+     /// Intel XeSS, a frame generator only.
+     Xess,
+-    /// DittoSR, MVFG: neither NVIDIA's nor AMD's files.
++    /// DittoSR, XeSS SR, MVFG: neither NVIDIA's nor AMD's files.
+     Other,
+ }
+
+@@ -62,7 +62,7 @@ fn upscaler_pick(value: Option<&str>) -> Pick {
+         Some("off" | "0") => Pick::Off,
+         Some("dlss" | "1") => Pick::Dlss,
+         Some("fsr" | "2") => Pick::Fsr,
+-        Some("dittosr" | "3") => Pick::Other,
++        Some("dittosr" | "3" | "xess" | "4") => Pick::Other,
+         _ => Pick::Default,
+     }
+ }
+@@ -590,6 +590,21 @@ mod tests {
+         assert!(!box_question(tr("play.download_multiple")).contains("[Y/n]"));
+     }
+
++    #[test]
++    fn xess_upscaling_does_not_offer_a_generator_or_choose_another_scaler() {
++        for value in ["XeSS", "4"] {
++            let up = upscaler_pick(Some(value));
++            assert_eq!(up, Pick::Other);
++            for rtx in [None, Some(40)] {
++                for generator in [Pick::Default, Pick::Xess] {
++                    assert_eq!(plan(up, false, generator, false, rtx), Plan::default());
++                }
++                let p = plan(up, true, Pick::Xess, false, rtx);
++                assert!(p.xess && !p.fsr && !p.dlss);
++            }
++        }
++    }
++
+     #[test]
+     fn options_are_read_by_their_text_or_their_number() {
+         assert_eq!(upscaler_pick(None), Pick::Default);
+diff --git a/locales/cs.json b/locales/cs.json
+index e3e675c..598cf51 100644
+--- a/locales/cs.json
++++ b/locales/cs.json
+@@ -441,9 +441,9 @@
+         "look.ram_trim.driver_cache": "Mezipaměť ovladače",
+         "look.ram_trim.soft": "Šetrné",
+         "look.ram_trim.whole": "Úplné",
+-        "look.res.needs_upscaler": "Používá se pouze při zapnutém DLSS nebo FSR. Jinak velikost určuje měřítko vykreslování.",
++        "look.res.needs_upscaler": "Používá se pouze při zapnutém DLSS, FSR nebo XeSS. Jinak velikost určuje měřítko vykreslování.",
+         "look.res.output": "Výstup: {0}. U každé možnosti je uvedeno výsledné rozlišení vykreslování.",
+-        "look.res.unused_upscaler": "Nepoužívá se. Rozlišení vykreslování určuje režim zapnutého DLSS nebo FSR.",
++        "look.res.unused_upscaler": "Nepoužívá se. Rozlišení vykreslování určuje režim zapnutého DLSS, FSR nebo XeSS.",
+         "look.reset.no": "Ne",
+         "look.reset.text": "Nastavení na této kartě se vrátí na výchozí hodnoty.",
+         "look.reset.title": "Obnovit výchozí nastavení?",
+@@ -1323,7 +1323,7 @@
+         "setting.first_person_vehicle_fov.about": "Základní vodorovné zorné pole při 16:9, očima postavy na libovolném sedadle vozidla. Výchozí: zorné pole pěšky. Přiblížení funguje dál.",
+         "setting.first_person_vehicle_fov.label": "FOV z první osoby ve vozidle",
+         "setting.frame_generation.about": "Mezi dva vykreslené snímky hry vloží jeden až pět dopočítaných snímků (2× až 6×). FSR a DittoSR vkládají jeden snímek. Vyžaduje škálování přes DLSS, FSR nebo DittoSR.",
+-        "setting.frame_generation.about.native": "Snímky vložené mezi snímky hry: s DLSS jeden až pět na každý (2× až 6×), podle možností karty; MVFG vkládá až pět na každé kartě; FSR vkládá jeden (2×); XeSS jeden, na kartách Intel až tři (4×). Vyžaduje škálování přes DLSS nebo FSR. Při 3840x2160 hru po zapnutí restartujte, aby na místě zůstalo i rozhraní.",
++        "setting.frame_generation.about.native": "Snímky vložené mezi snímky hry: s DLSS jeden až pět na každý (2× až 6×), podle možností karty; MVFG vkládá až pět na každé kartě; FSR vkládá jeden (2×); XeSS jeden, na kartách Intel až tři (4×). Vyžaduje škálování přes DLSS, FSR nebo XeSS SR. Při 3840x2160 hru po zapnutí restartujte, aby na místě zůstalo i rozhraní.",
+         "setting.frame_generation.label": "Generování snímků",
+         "setting.frame_generator.about": "Technologie, která vkládá snímky mezi snímky hry: NVIDIA DLSS, AMD FSR, MVFG (vestavěné, na každé kartě, až 6×) nebo DittoSR (frame_gen=1 v jeho souboru INI). Každou lze kombinovat s libovolnou technologií škálování.",
+         "setting.frame_generator.about.native": "Technologie, která vkládá snímky mezi snímky hry: NVIDIA DLSS (RTX 40 a 50), AMD FSR (2×, na každé kartě) nebo Intel XeSS (2× na každé kartě, až 4× na kartách Intel; vyžaduje soubory od Intelu). MVFG je vestavěné: 2× až 6× na každé kartě, bez dalších souborů. Je experimentální: tenké předměty a hrany se mohou rozmazat nebo blikat.",
+@@ -1435,7 +1435,7 @@
+         "setting.rt_local_shadows.label": "Sledování paprsků u místních stínů",
+         "setting.rt_lod_light_shadows.about": "Stíny od vzdálených světel počítané sledováním paprsků.",
+         "setting.rt_lod_light_shadows.label": "Sledování paprsků u vzdálených stínů",
+-        "setting.scaling_mode.about": "Poměr vnitřního a výstupního rozlišení hry. Vykreslený obraz se pak zvětšuje na výstupní rozlišení. Nižší hodnota zrychlí vykreslování a sníží ostrost. Při použití DLSS nebo FSR určuje vnitřní rozlišení režim škálování.",
++        "setting.scaling_mode.about": "Poměr vnitřního a výstupního rozlišení hry. Vykreslený obraz se pak zvětšuje na výstupní rozlišení. Nižší hodnota zrychlí vykreslování a sníží ostrost. Při použití DLSS, FSR nebo XeSS SR určuje vnitřní rozlišení režim škálování.",
+         "setting.scaling_mode.label": "Měřítko vykreslování hry",
+         "setting.shadow_alpha_shadow_quality.about": "Kvalita stínů průhledných povrchů.",
+         "setting.shadow_alpha_shadow_quality.label": "Kvalita stínů průhledných povrchů",
+@@ -1451,7 +1451,7 @@
+         "setting.shadow_soft_shadows.label": "Měkké stíny",
+         "setting.sharpen_intensity.about": "Druhé nastavení síly doostření v pokročilých volbách. Nepodařilo se zjistit, zda ho hra používá.",
+         "setting.sharpen_intensity.label": "Síla doostření (pokročilé)",
+-        "setting.sharper_textures.about": "Načítá textury podle velikosti obrazovky, ne podle menšího obrazu, ze kterého vychází DLSS nebo FSR, a nad zhruba 100 km/h už je nezdržuje. Pomáhá, když jsou textury rozmazané při nízkém režimu upscaleru nebo na silnicích při rychlé jízdě. Zabere víc videopaměti: nech vypnuté, pokud je téměř plná. Projeví se hned a uloží se bez restartu.",
++        "setting.sharper_textures.about": "Načítá textury podle velikosti obrazovky, ne podle menšího obrazu, ze kterého vychází DLSS, FSR nebo XeSS SR, a nad zhruba 100 km/h už je nezdržuje. Pomáhá, když jsou textury rozmazané při nízkém režimu upscaleru nebo na silnicích při rychlé jízdě. Zabere víc videopaměti: nech vypnuté, pokud je téměř plná. Projeví se hned a uloží se bez restartu.",
+         "setting.sharper_textures.label": "Ostřejší textury",
+         "setting.small_cull_threshold.about": "Mezní velikost, pod kterou se malé objekty nevykreslují.",
+         "setting.small_cull_threshold.label": "Práh vykreslování malých objektů",
+@@ -1523,10 +1523,10 @@
+         "setting.tree_tessellation_enabled.about": "Teselace stromů.",
+         "setting.tree_tessellation_enabled.label": "Teselace stromů",
+         "setting.upscaler.about": "Zvolí technologii škálování obrazu: NVIDIA DLSS, AMD FSR (FSR 4 na podporovaných kartách AMD, jinak FSR 3.1) nebo DittoSR (složka dittosr vedle suspect-native.exe nebo cesta v SUSPECT_NATIVE_DITTOSR_PATH). Volba Vypnuto použije škálování hry. Na Series X při výstupu o 1440 řádcích hra vykresluje v plném výstupním rozlišení (nativní 1440p). SUSPECT_NATIVE_NATIVE_1440P=0 při 2560x1440 zachová dvě třetiny rozlišení a SUSPECT_NATIVE_RENDER_1080P=1 nastaví vykreslování na 1080 řádků. V ostatních případech hra vykresluje ve dvou třetinách výstupního rozlišení.",
+-        "setting.upscaler.about.native": "Technologie škálování obrazu: NVIDIA DLSS (karty RTX) nebo AMD FSR (FSR 4, pokud ho karta podporuje, jinak FSR 3.1). Vypnuto: škálování hry podle nastaveného měřítka vykreslování.",
++        "setting.upscaler.about.native": "Technologie škálování obrazu: NVIDIA DLSS (karty RTX) nebo AMD FSR (FSR 4, pokud ho karta podporuje, jinak FSR 3.1). Vypnuto: škálování hry podle nastaveného měřítka vykreslování. XeSS SR vyžaduje soubor libxess.dll od Intelu ve složce native.",
+         "setting.upscaler.label": "Škálování obrazu",
+-        "setting.upscaler_mode.about": "Při zapnutém DLSS, FSR nebo DittoSR určuje vnitřní rozlišení jako podíl výstupního. Nativní 1, maximální kvalita 0,77, kvalita 0,667, vyvážený 0,58, výkon 0,5 a maximální výkon 0,333. Rozměry se zaokrouhlují na nejbližší násobek 16 pixelů. Nativní režim pouze vyhlazuje hrany.",
+-        "setting.upscaler_mode.label": "DLSS/FSR4",
++        "setting.upscaler_mode.about": "Při zapnutém DLSS, FSR, XeSS nebo DittoSR určuje vnitřní rozlišení jako podíl výstupního. Nativní 1, maximální kvalita 0,77, kvalita 0,667, vyvážený 0,58, výkon 0,5 a maximální výkon 0,333. Rozměry se zaokrouhlují na nejbližší násobek 16 pixelů. Nativní režim pouze vyhlazuje hrany.",
++        "setting.upscaler_mode.label": "DLSS/FSR4/XeSS",
+         "setting.upscaler_sharpening.about": "Síla doostření po škálování. FSR používá vlastní doostření, DLSS využívá NVIDIA Image Scaling. DittoSR má vlastní nastavení sharpness v souboru dittosr.ini. Při škálování přímo ve hře se tato volba neuplatní.",
+         "setting.upscaler_sharpening.label": "Síla doostření",
+         "setting.vehicle_hd_count.about": "Počet vozidel vykreslovaných současně ve vysokých detailech.",
+diff --git a/locales/de.json b/locales/de.json
+index eab83e0..b1471b5 100644
+--- a/locales/de.json
++++ b/locales/de.json
+@@ -446,9 +446,9 @@
+         "look.ram_trim.driver_cache": "Treiber-Cache",
+         "look.ram_trim.soft": "Sanft",
+         "look.ram_trim.whole": "Ganz",
+-        "look.res.needs_upscaler": "Nur mit DLSS oder FSR aktiv; sonst bestimmt die Renderskalierung die Größe.",
++        "look.res.needs_upscaler": "Nur mit DLSS, FSR oder XeSS aktiv; sonst bestimmt die Renderskalierung die Größe.",
+         "look.res.output": "Ausgabe: {0}. Jeder Wert zeigt die sich ergebende Rendergröße.",
+-        "look.res.unused_upscaler": "Ohne Wirkung: DLSS oder FSR ist an und dessen Modus bestimmt die Rendergröße.",
++        "look.res.unused_upscaler": "Ohne Wirkung: DLSS, FSR oder XeSS ist an und dessen Modus bestimmt die Rendergröße.",
+         "look.reset.no": "Nein",
+         "look.reset.text": "Die Einstellungen dieses Reiters werden auf ihre Standardwerte zurückgesetzt.",
+         "look.reset.title": "Einstellungen auf Standard zurücksetzen?",
+@@ -1329,7 +1329,7 @@
+         "setting.first_person_vehicle_fov.about": "Horizontales Grund-Sichtfeld bei 16:9, aus den Augen der Figur auf jedem Sitz eines Fahrzeugs. Standard: das Sichtfeld zu Fuß. Zoomen geht weiterhin.",
+         "setting.first_person_vehicle_fov.label": "Sichtfeld Ego im Fahrzeug",
+         "setting.frame_generation.about": "Zwischenbilder pro Titelframe: eins bis drei (2x bis 4x; FSR erzeugt eins). Benötigt DLSS oder FSR.",
+-        "setting.frame_generation.about.native": "Zwischenbilder pro Frame des Spiels: mit DLSS eins bis fünf (2x bis 6x), so viele die Karte kann; MVFG erzeugt bis zu fünf auf jeder Karte; FSR erzeugt eins (2x); XeSS eins, auf Intel-Karten bis zu drei (4x). Benötigt DLSS oder FSR als Upscaler. Bei 3840x2160 nach dem Einschalten das Spiel neu starten, damit auch das HUD stillsteht.",
++        "setting.frame_generation.about.native": "Zwischenbilder pro Frame des Spiels: mit DLSS eins bis fünf (2x bis 6x), so viele die Karte kann; MVFG erzeugt bis zu fünf auf jeder Karte; FSR erzeugt eins (2x); XeSS eins, auf Intel-Karten bis zu drei (4x). Benötigt DLSS, FSR oder XeSS SR als Upscaler. Bei 3840x2160 nach dem Einschalten das Spiel neu starten, damit auch das HUD stillsteht.",
+         "setting.frame_generation.label": "Frame-Generierung",
+         "setting.frame_generator.about": "Erzeuger für Zwischenbilder: NVIDIA DLSS oder AMD FSR. Beide funktionieren mit jedem Upscaler.",
+         "setting.frame_generator.about.native": "Erzeuger der Zwischenbilder: NVIDIA DLSS (RTX 40 und 50), AMD FSR (2x, auf jeder Karte) oder Intel XeSS (2x auf jeder Karte, bis zu 4x auf Intel-Karten; braucht Intels Dateien). MVFG ist eingebaut: 2x bis 6x auf jeder Karte, ohne weitere Dateien. Er ist experimentell: Feine Dinge und Kanten können unscharf werden oder flackern.",
+@@ -1439,7 +1439,7 @@
+         "setting.rt_local_shadows.label": "RT-Lokalschatten",
+         "setting.rt_lod_light_shadows.about": "Raytracing-Schatten ferner Lichter.",
+         "setting.rt_lod_light_shadows.label": "RT-Fernlichter",
+-        "setting.scaling_mode.about": "Eigene Rendergröße des Titels relativ zur Ausgabe; bei aktivem DLSS oder FSR wird deren Größe genutzt.",
++        "setting.scaling_mode.about": "Eigene Rendergröße des Titels relativ zur Ausgabe; bei aktivem DLSS, FSR oder XeSS SR wird deren Größe genutzt.",
+         "setting.scaling_mode.label": "Renderskala (Titel)",
+         "setting.shadow_alpha_shadow_quality.about": "Schattenqualität durchsichtiger Oberflächen.",
+         "setting.shadow_alpha_shadow_quality.label": "Alpha-Schattenqualität",
+@@ -1455,7 +1455,7 @@
+         "setting.shadow_soft_shadows.label": "Weiche Schatten",
+         "setting.sharpen_intensity.about": "Eine zweite Schärfungsstärke im erweiterten Teil; kein Leser gefunden.",
+         "setting.sharpen_intensity.label": "Schärfe (Erweitert)",
+-        "setting.sharper_textures.about": "Lädt Texturen für die Größe deines Bildschirms statt für das kleinere Bild, von dem DLSS oder FSR ausgeht, und hält sie über etwa 100 km/h nicht mehr zurück. Hilft, wenn Texturen in einem niedrigen Upscaler-Modus oder auf Straßen bei schneller Fahrt unscharf sind. Braucht mehr Videospeicher: Lass es aus, wenn deiner fast voll ist. Wirkt sofort und wird ohne Neustart gespeichert.",
++        "setting.sharper_textures.about": "Lädt Texturen für die Größe deines Bildschirms statt für das kleinere Bild, von dem DLSS, FSR oder XeSS SR ausgeht, und hält sie über etwa 100 km/h nicht mehr zurück. Hilft, wenn Texturen in einem niedrigen Upscaler-Modus oder auf Straßen bei schneller Fahrt unscharf sind. Braucht mehr Videospeicher: Lass es aus, wenn deiner fast voll ist. Wirkt sofort und wird ohne Neustart gespeichert.",
+         "setting.sharper_textures.label": "Schärfere Texturen",
+         "setting.small_cull_threshold.about": "Größe, unter der kleine Objekte ausgeblendet werden.",
+         "setting.small_cull_threshold.label": "Kleinteil-Culling",
+@@ -1527,10 +1527,10 @@
+         "setting.tree_tessellation_enabled.about": "Tessellation von Bäumen.",
+         "setting.tree_tessellation_enabled.label": "Baum-Tessellation",
+         "setting.upscaler.about": "Bild-Upscaling: NVIDIA DLSS oder AMD FSR (FSR 4 wo verfügbar, sonst FSR 3.1) statt des eigenen Upscalers (aus).",
+-        "setting.upscaler.about.native": "Bild-Upscaling: NVIDIA DLSS (RTX-Karten) oder AMD FSR (FSR 4, wo die Karte es hat, sonst FSR 3.1). Aus: der Upscaler des Spiels, nach der Renderskalierung.",
++        "setting.upscaler.about.native": "Bild-Upscaling: NVIDIA DLSS (RTX-Karten) oder AMD FSR (FSR 4, wo die Karte es hat, sonst FSR 3.1). Aus: der Upscaler des Spiels, nach der Renderskalierung. XeSS SR benötigt Intels libxess.dll im Ordner native.",
+         "setting.upscaler.label": "Upscaler",
+-        "setting.upscaler_mode.about": "Rendergröße bei DLSS/FSR relativ zur Ausgabe: Qualität 0,667, Ausgewogen 0,58, Leistung 0,5, Ultra-Leistung 0,333.",
+-        "setting.upscaler_mode.label": "DLSS/FSR4-Modus",
++        "setting.upscaler_mode.about": "Rendergröße bei DLSS/FSR/XeSS relativ zur Ausgabe: Qualität 0,667, Ausgewogen 0,58, Leistung 0,5, Ultra-Leistung 0,333.",
++        "setting.upscaler_mode.label": "DLSS/FSR4/XeSS-Modus",
+         "setting.upscaler_sharpening.about": "Schärfung des hochskalierten Bildes: FSR-eigenes RCAS, NVIDIA Image Scaling bei DLSS, keine beim Titel-Upscaler.",
+         "setting.upscaler_sharpening.label": "Schärfestärke",
+         "setting.vehicle_hd_count.about": "Gleichzeitige Fahrzeuge in hoher Detailstufe.",
+diff --git a/locales/en.json b/locales/en.json
+index a747e78..0e95aec 100644
+--- a/locales/en.json
++++ b/locales/en.json
+@@ -413,9 +413,9 @@
+         "look.ram_trim.driver_cache": "Driver cache",
+         "look.ram_trim.soft": "Soft",
+         "look.ram_trim.whole": "Whole",
+-        "look.res.needs_upscaler": "Only used with DLSS or FSR on; the render scale sets the size otherwise.",
++        "look.res.needs_upscaler": "Only used with DLSS, FSR or XeSS on; the render scale sets the size otherwise.",
+         "look.res.output": "Output: {0}. Each value shows the render size it gives.",
+-        "look.res.unused_upscaler": "Not used: DLSS or FSR is on and its mode sets the render size.",
++        "look.res.unused_upscaler": "Not used: DLSS, FSR or XeSS is on and its mode sets the render size.",
+         "look.reset.no": "No",
+         "look.reset.text": "The settings in this tab will be set back to their defaults.",
+         "look.reset.title": "Reset settings to default?",
+@@ -1372,7 +1372,7 @@
+         "setting.first_person_vehicle_fov.about": "Base horizontal field of view at 16:9, through the character's eyes in any seat of a vehicle. Default: the angle on foot. Zoom still works.",
+         "setting.first_person_vehicle_fov.label": "First-person FOV in vehicles",
+         "setting.frame_generation.about": "Pictures generated between the title's frames: one to five to each (2x to 6x; FSR and DittoSR make one). Needs DLSS, FSR or DittoSR upscaling.",
+-        "setting.frame_generation.about.native": "Pictures generated between the game's frames: with DLSS one to five to each (2x to 6x), as many as the card can; MVFG makes up to five on any card; FSR makes one (2x); XeSS makes one, or up to three on Intel's cards (4x). Needs DLSS or FSR as the upscaler. At 3840x2160, restart the game after turning it on, so that the HUD stays still too.",
++        "setting.frame_generation.about.native": "Pictures generated between the game's frames: with DLSS one to five to each (2x to 6x), as many as the card can; MVFG makes up to five on any card; FSR makes one (2x); XeSS makes one, or up to three on Intel's cards (4x). Needs DLSS, FSR or XeSS SR as the upscaler. At 3840x2160, restart the game after turning it on, so that the HUD stays still too.",
+         "setting.frame_generation.label": "Frame generation",
+         "setting.frame_generator.about": "What generates the pictures between the title's frames: NVIDIA DLSS frame generation, AMD FSR's, MVFG, which is built in (any card, up to 6x), or DittoSR's (its ini's frame_gen=1). Each works with each upscaler.",
+         "setting.frame_generator.about.native": "What generates the pictures between the game's frames: NVIDIA's DLSS (RTX 40 and 50), AMD's FSR (2x, on any card) or Intel's XeSS (2x on any card, up to 4x on Intel's; needs Intel's files). MVFG is built in: 2x to 6x on any card, with no extra files. It is experimental: thin things and edges can blur or flicker.",
+@@ -1459,7 +1459,7 @@
+         "setting.rt_local_shadows.label": "Ray-traced local shadows",
+         "setting.rt_lod_light_shadows.about": "Ray-traced shadows of distant lights.",
+         "setting.rt_lod_light_shadows.label": "Ray-traced distant lights",
+-        "setting.scaling_mode.about": "The title's own render size as a part of the output size; the picture is then upscaled to the output. Lower is faster and softer. While DLSS or FSR upscales, the upscaler mode sets the size instead.",
++        "setting.scaling_mode.about": "The title's own render size as a part of the output size; the picture is then upscaled to the output. Lower is faster and softer. While DLSS, FSR or XeSS SR upscales, the upscaler mode sets the size instead.",
+         "setting.scaling_mode.label": "Render scale (title's)",
+         "setting.shadow_alpha_shadow_quality.about": "Quality of shadows of see-through surfaces.",
+         "setting.shadow_alpha_shadow_quality.label": "See-through shadow quality",
+@@ -1475,7 +1475,7 @@
+         "setting.shadow_soft_shadows.label": "Soft shadows",
+         "setting.sharpen_intensity.about": "A second sharpening strength, of the advanced part; no reader of it was found.",
+         "setting.sharpen_intensity.label": "Sharpening strength (adv.)",
+-        "setting.sharper_textures.about": "Loads textures for the size of your screen instead of the smaller picture DLSS or FSR starts from, and no longer holds them back above about 100 km/h (62 mph). Helps when textures are blurry in a low upscaler mode or on roads while you drive fast. Takes more video memory: leave it off if yours is nearly full. Applies live and saves without restarting.",
++        "setting.sharper_textures.about": "Loads textures for the size of your screen instead of the smaller picture DLSS, FSR or XeSS SR starts from, and no longer holds them back above about 100 km/h (62 mph). Helps when textures are blurry in a low upscaler mode or on roads while you drive fast. Takes more video memory: leave it off if yours is nearly full. Applies live and saves without restarting.",
+         "setting.sharper_textures.label": "Sharper textures",
+         "setting.small_cull_threshold.about": "Size under which small objects are not drawn.",
+         "setting.small_cull_threshold.label": "Small object cull size",
+@@ -1547,10 +1547,10 @@
+         "setting.tree_tessellation_enabled.about": "Tessellation of trees.",
+         "setting.tree_tessellation_enabled.label": "Tree tessellation",
+         "setting.upscaler.about": "What upscales the picture: NVIDIA DLSS, AMD FSR (FSR 4 on the AMD cards that have it, else FSR 3.1) or DittoSR (its folder dittosr beside suspect-native.exe, or SUSPECT_NATIVE_DITTOSR_PATH). Off: nothing upscales; on Series X the scene is drawn at the full output size up to 3840x2160 with the title's own anti-aliasing (SUSPECT_NATIVE_NATIVE_1440P=0 keeps the title's two thirds, SUSPECT_NATIVE_RENDER_1080P=1 renders 1080 lines at a 1440-line output); on Series S the title's two thirds.",
+-        "setting.upscaler.about.native": "What upscales the picture: NVIDIA DLSS (RTX cards) or AMD FSR (FSR 4 where the card has it, else FSR 3.1). Off: the game's own upscaler, by the render scale.",
++        "setting.upscaler.about.native": "What upscales the picture: NVIDIA DLSS (RTX cards) or AMD FSR (FSR 4 where the card has it, else FSR 3.1). Off: the game's own upscaler, by the render scale. XeSS SR requires Intel’s libxess.dll in the native folder.",
+         "setting.upscaler.label": "Upscaler",
+-        "setting.upscaler_mode.about": "Render size while DLSS, FSR or DittoSR upscales, each side as a part of the output's: native 1 (anti-aliasing alone), ultra quality 0.77, quality 0.667, balanced 0.58, performance 0.5, ultra performance 0.333, to the nearest multiple of 16 pixels.",
+-        "setting.upscaler_mode.label": "DLSS/FSR4",
++        "setting.upscaler_mode.about": "Render size while DLSS, FSR, XeSS or DittoSR upscales, each side as a part of the output's: native 1 (anti-aliasing alone), ultra quality 0.77, quality 0.667, balanced 0.58, performance 0.5, ultra performance 0.333, to the nearest multiple of 16 pixels.",
++        "setting.upscaler_mode.label": "DLSS/FSR4/XeSS",
+         "setting.upscaler_sharpening.about": "Sharpening of the upscaled picture: FSR's own under FSR, NVIDIA Image Scaling's under DLSS, none with the title's own upscaler. DittoSR sharpens by its own dittosr.ini (sharpness). The title's own sharpening never runs with an upscaler.",
+         "setting.upscaler_sharpening.label": "Sharpen amount",
+         "setting.vehicle_hd_count.about": "Vehicles in high detail at once.",
+diff --git a/locales/es.json b/locales/es.json
+index d831a61..6091500 100644
+--- a/locales/es.json
++++ b/locales/es.json
+@@ -444,9 +444,9 @@
+         "look.ram_trim.driver_cache": "Caché del controlador",
+         "look.ram_trim.soft": "Suave",
+         "look.ram_trim.whole": "Total",
+-        "look.res.needs_upscaler": "Solo se usa con DLSS o FSR activo; si no, la escala de render fija el tamaño.",
++        "look.res.needs_upscaler": "Solo se usa con DLSS, FSR o XeSS activo; si no, la escala de render fija el tamaño.",
+         "look.res.output": "Salida: {0}. Cada valor muestra la resolución interna que da.",
+-        "look.res.unused_upscaler": "Sin efecto: DLSS o FSR está activo y su modo fija la resolución interna.",
++        "look.res.unused_upscaler": "Sin efecto: DLSS, FSR o XeSS está activo y su modo fija la resolución interna.",
+         "look.reset.no": "No",
+         "look.reset.text": "Se restablecerán los valores por defecto para los ajustes de esta pestaña.",
+         "look.reset.title": "¿Restablecer los ajustes por defecto?",
+@@ -1327,7 +1327,7 @@
+         "setting.first_person_vehicle_fov.about": "Campo de visión horizontal base a 16:9, desde los ojos del personaje en cualquier asiento de un vehículo. Por defecto: el de a pie. El zoom sigue funcionando.",
+         "setting.first_person_vehicle_fov.label": "FOV en primera persona en vehículos",
+         "setting.frame_generation.about": "Genera de uno a cinco fotogramas adicionales por cada fotograma del juego (de 2× a 6×). FSR y DittoSR solo generan uno (2×). Requiere DLSS, FSR o DittoSR como escalador.",
+-        "setting.frame_generation.about.native": "Fotogramas generados entre los del juego: con DLSS, de uno a cinco por cada uno (de 2× a 6×), según lo que permita la tarjeta; MVFG genera hasta cinco en cualquier tarjeta; FSR genera uno (2×); XeSS genera uno, o hasta tres en las tarjetas Intel (4×). Requiere DLSS o FSR como escalador. A 3840x2160, reinicia el juego después de activarlo para que la interfaz también se quede quieta.",
++        "setting.frame_generation.about.native": "Fotogramas generados entre los del juego: con DLSS, de uno a cinco por cada uno (de 2× a 6×), según lo que permita la tarjeta; MVFG genera hasta cinco en cualquier tarjeta; FSR genera uno (2×); XeSS genera uno, o hasta tres en las tarjetas Intel (4×). Requiere DLSS, FSR o XeSS SR como escalador. A 3840x2160, reinicia el juego después de activarlo para que la interfaz también se quede quieta.",
+         "setting.frame_generation.label": "Generación de fotogramas",
+         "setting.frame_generator.about": "Elige DLSS de NVIDIA, FSR de AMD, MVFG, que viene incluido (hasta 6× en cualquier GPU) o DittoSR (con frame_gen=1 en su archivo .ini). Puedes combinar cualquier generador con cualquier escalador compatible.",
+         "setting.frame_generator.about.native": "Qué genera los fotogramas entre los del juego: DLSS de NVIDIA (RTX 40 y 50), FSR de AMD (2×, en cualquier tarjeta) o XeSS de Intel (2× en cualquier tarjeta, hasta 4× en las de Intel; necesita los archivos de Intel). MVFG viene incluido: de 2× a 6× en cualquier tarjeta y sin archivos aparte. Es experimental: los bordes y las cosas finas pueden verse borrosos o parpadear.",
+@@ -1437,7 +1437,7 @@
+         "setting.rt_local_shadows.label": "Sombras locales con trazado",
+         "setting.rt_lod_light_shadows.about": "Sombras de luces lejanas con trazado de rayos.",
+         "setting.rt_lod_light_shadows.label": "Luces lejanas con trazado",
+-        "setting.scaling_mode.about": "Resolución interna del juego como parte de la de salida; la imagen se reescala luego a la salida. Menos es más rápido y más borroso. Con DLSS o FSR activo se usa el modo del escalador en su lugar.",
++        "setting.scaling_mode.about": "Resolución interna del juego como parte de la de salida; la imagen se reescala luego a la salida. Menos es más rápido y más borroso. Con DLSS, FSR o XeSS SR activo se usa el modo del escalador en su lugar.",
+         "setting.scaling_mode.label": "Escala de render (del juego)",
+         "setting.shadow_alpha_shadow_quality.about": "Calidad de las sombras de superficies transparentes.",
+         "setting.shadow_alpha_shadow_quality.label": "Sombras de transparencias",
+@@ -1453,7 +1453,7 @@
+         "setting.shadow_soft_shadows.label": "Sombras suaves",
+         "setting.sharpen_intensity.about": "Una segunda fuerza de nitidez, de la parte avanzada; no se encontró quién la lee.",
+         "setting.sharpen_intensity.label": "Fuerza de nitidez (avanz.)",
+-        "setting.sharper_textures.about": "Carga las texturas para el tamaño de tu pantalla en lugar de la imagen más pequeña de la que parte DLSS o FSR, y ya no las retiene por encima de unos 100 km/h. Ayuda si las texturas se ven borrosas con un modo bajo del escalador o en las carreteras al conducir rápido. Usa más memoria de vídeo: déjalo desactivado si la tuya está casi llena. Se aplica al momento y se guarda sin reiniciar.",
++        "setting.sharper_textures.about": "Carga las texturas para el tamaño de tu pantalla en lugar de la imagen más pequeña de la que parte DLSS, FSR o XeSS SR, y ya no las retiene por encima de unos 100 km/h. Ayuda si las texturas se ven borrosas con un modo bajo del escalador o en las carreteras al conducir rápido. Usa más memoria de vídeo: déjalo desactivado si la tuya está casi llena. Se aplica al momento y se guarda sin reiniciar.",
+         "setting.sharper_textures.label": "Texturas más nítidas",
+         "setting.small_cull_threshold.about": "Tamaño bajo el que no se dibujan objetos pequeños.",
+         "setting.small_cull_threshold.label": "Descarte de objetos pequeños",
+@@ -1525,10 +1525,10 @@
+         "setting.tree_tessellation_enabled.about": "Teselado de los árboles.",
+         "setting.tree_tessellation_enabled.label": "Teselado de árboles",
+         "setting.upscaler.about": "Elige entre NVIDIA DLSS, AMD FSR (FSR 4 en tarjetas AMD compatibles y FSR 3.1 en las demás) o DittoSR. Para usar DittoSR, coloca la carpeta dittosr junto a suspect-native.exe o indica su ruta en SUSPECT_NATIVE_DITTOSR_PATH. Si lo desactivas, el juego renderiza a dos tercios de la resolución de salida.",
+-        "setting.upscaler.about.native": "Qué escala la imagen: NVIDIA DLSS (tarjetas RTX) o AMD FSR (FSR 4 si la tarjeta lo admite; si no, FSR 3.1). Desactivado: el escalador del juego, según la escala de renderizado.",
++        "setting.upscaler.about.native": "Qué escala la imagen: NVIDIA DLSS (tarjetas RTX) o AMD FSR (FSR 4 si la tarjeta lo admite; si no, FSR 3.1). Desactivado: el escalador del juego, según la escala de renderizado. XeSS SR requiere libxess.dll de Intel en la carpeta native.",
+         "setting.upscaler.label": "Escalador",
+-        "setting.upscaler_mode.about": "Con DLSS, FSR o DittoSR, cada dimensión se calcula como un porcentaje de la de salida y se redondea al múltiplo de 16 píxeles más cercano. Nativo 100 % (solo antialiasing), ultra calidad 77 %, calidad 66,7 %, equilibrado 58 %, rendimiento 50 % y rendimiento ultra 33,3 %.",
+-        "setting.upscaler_mode.label": "Modo DLSS/FSR4",
++        "setting.upscaler_mode.about": "Con DLSS, FSR, XeSS o DittoSR, cada dimensión se calcula como un porcentaje de la de salida y se redondea al múltiplo de 16 píxeles más cercano. Nativo 100 % (solo antialiasing), ultra calidad 77 %, calidad 66,7 %, equilibrado 58 %, rendimiento 50 % y rendimiento ultra 33,3 %.",
++        "setting.upscaler_mode.label": "Modo DLSS/FSR4/XeSS",
+         "setting.upscaler_sharpening.about": "FSR usa su propio ajuste de nitidez y DLSS usa NVIDIA Image Scaling. En DittoSR, ajusta sharpness en dittosr.ini. El escalador del juego no aplica nitidez. Con un escalador externo, el ajuste de nitidez del juego queda desactivado.",
+         "setting.upscaler_sharpening.label": "Intensidad de nitidez",
+         "setting.vehicle_hd_count.about": "Vehículos en alto detalle a la vez.",
+diff --git a/locales/fr.json b/locales/fr.json
+index c8a472a..d7b7973 100644
+--- a/locales/fr.json
++++ b/locales/fr.json
+@@ -446,9 +446,9 @@
+         "look.ram_trim.driver_cache": "Cache du pilote",
+         "look.ram_trim.soft": "Doux",
+         "look.ram_trim.whole": "Total",
+-        "look.res.needs_upscaler": "Utilisé seulement avec DLSS ou FSR actif ; sinon l'échelle de rendu fixe la taille.",
++        "look.res.needs_upscaler": "Utilisé seulement avec DLSS, FSR ou XeSS actif ; sinon l'échelle de rendu fixe la taille.",
+         "look.res.output": "Sortie : {0}. Chaque valeur montre la taille de rendu obtenue.",
+-        "look.res.unused_upscaler": "Sans effet : DLSS ou FSR est actif et son mode fixe la taille de rendu.",
++        "look.res.unused_upscaler": "Sans effet : DLSS, FSR ou XeSS est actif et son mode fixe la taille de rendu.",
+         "look.reset.no": "Non",
+         "look.reset.text": "Les paramètres de cet onglet reprendront leurs valeurs par défaut.",
+         "look.reset.title": "Rétablir les paramètres par défaut ?",
+@@ -1329,7 +1329,7 @@
+         "setting.first_person_vehicle_fov.about": "Champ de vision horizontal de base en 16:9, par les yeux du personnage à n'importe quelle place d'un véhicule. Par défaut : celui à pied. Le zoom fonctionne toujours.",
+         "setting.first_person_vehicle_fov.label": "FOV à la première personne en véhicule",
+         "setting.frame_generation.about": "Images générées entre chaque image du titre : 1 à 3 (2x à 4x ; FSR en génère 1). Nécessite DLSS ou FSR.",
+-        "setting.frame_generation.about.native": "Images générées entre celles du jeu : avec DLSS, une à cinq pour chacune (2x à 6x), selon ce que permet la carte ; MVFG en génère jusqu'à cinq sur toutes les cartes ; FSR en génère une (2x) ; XeSS une, ou jusqu'à trois sur les cartes Intel (4x). Nécessite DLSS ou FSR comme upscaler. En 3840x2160, redémarrez le jeu après l'avoir activé pour que l'interface reste immobile elle aussi.",
++        "setting.frame_generation.about.native": "Images générées entre celles du jeu : avec DLSS, une à cinq pour chacune (2x à 6x), selon ce que permet la carte ; MVFG en génère jusqu'à cinq sur toutes les cartes ; FSR en génère une (2x) ; XeSS une, ou jusqu'à trois sur les cartes Intel (4x). Nécessite DLSS, FSR ou XeSS SR comme upscaler. En 3840x2160, redémarrez le jeu après l'avoir activé pour que l'interface reste immobile elle aussi.",
+         "setting.frame_generation.label": "Génération d'images",
+         "setting.frame_generator.about": "Générateur d'images intermédiaires : NVIDIA DLSS ou AMD FSR. Compatible avec les deux upscalers.",
+         "setting.frame_generator.about.native": "Ce qui génère les images entre celles du jeu : NVIDIA DLSS (RTX 40 et 50), AMD FSR (2x, sur toutes les cartes) ou Intel XeSS (2x sur toutes les cartes, jusqu'à 4x sur celles d'Intel ; nécessite les fichiers d'Intel). MVFG est intégré : 2x à 6x sur toutes les cartes, sans fichier supplémentaire. Il est expérimental : les détails fins et les contours peuvent être flous ou scintiller.",
+@@ -1439,7 +1439,7 @@
+         "setting.rt_local_shadows.label": "Ombres locales RT",
+         "setting.rt_lod_light_shadows.about": "Ombres en ray tracing des lumières lointaines.",
+         "setting.rt_lod_light_shadows.label": "Lumières lointaines RT",
+-        "setting.scaling_mode.about": "Échelle de rendu interne du titre ; remplacée par DLSS ou FSR lorsqu'ils sont actifs.",
++        "setting.scaling_mode.about": "Échelle de rendu interne du titre ; remplacée par DLSS, FSR ou XeSS SR lorsqu'ils sont actifs.",
+         "setting.scaling_mode.label": "Échelle de rendu (jeu)",
+         "setting.shadow_alpha_shadow_quality.about": "Qualité des ombres des surfaces translucides.",
+         "setting.shadow_alpha_shadow_quality.label": "Ombres translucides",
+@@ -1455,7 +1455,7 @@
+         "setting.shadow_soft_shadows.label": "Ombres douces",
+         "setting.sharpen_intensity.about": "Seconde intensité de netteté dans la section avancée ; aucun lecteur trouvé.",
+         "setting.sharpen_intensity.label": "Netteté (avancé)",
+-        "setting.sharper_textures.about": "Charge les textures pour la taille de votre écran et non pour l’image plus petite dont part DLSS ou FSR, et ne les retient plus au-delà d’environ 100 km/h. Utile si les textures sont floues avec un mode bas de l’upscaler ou sur les routes à grande vitesse. Demande plus de mémoire vidéo : laissez désactivé si la vôtre est presque pleine. S’applique aussitôt et s’enregistre sans redémarrer.",
++        "setting.sharper_textures.about": "Charge les textures pour la taille de votre écran et non pour l’image plus petite dont part DLSS, FSR ou XeSS SR, et ne les retient plus au-delà d’environ 100 km/h. Utile si les textures sont floues avec un mode bas de l’upscaler ou sur les routes à grande vitesse. Demande plus de mémoire vidéo : laissez désactivé si la vôtre est presque pleine. S’applique aussitôt et s’enregistre sans redémarrer.",
+         "setting.sharper_textures.label": "Textures plus nettes",
+         "setting.small_cull_threshold.about": "Taille sous laquelle les petits objets ne sont pas dessinés.",
+         "setting.small_cull_threshold.label": "Seuil petits objets",
+@@ -1527,10 +1527,10 @@
+         "setting.tree_tessellation_enabled.about": "Tessellation des arbres.",
+         "setting.tree_tessellation_enabled.label": "Tessellation arbres",
+         "setting.upscaler.about": "Mise à l'échelle : NVIDIA DLSS ou AMD FSR (FSR 4 si disponible, sinon FSR 3.1) au lieu de celui du jeu.",
+-        "setting.upscaler.about.native": "Mise à l'échelle de l'image : NVIDIA DLSS (cartes RTX) ou AMD FSR (FSR 4 si la carte le permet, sinon FSR 3.1). Désactivé : l'upscaler du jeu, selon l'échelle de rendu.",
++        "setting.upscaler.about.native": "Mise à l'échelle de l'image : NVIDIA DLSS (cartes RTX) ou AMD FSR (FSR 4 si la carte le permet, sinon FSR 3.1). Désactivé : l'upscaler du jeu, selon l'échelle de rendu. XeSS SR nécessite le fichier libxess.dll d’Intel dans le dossier native.",
+         "setting.upscaler.label": "Upscaler",
+-        "setting.upscaler_mode.about": "Échelle de rendu avec DLSS/FSR : qualité 0,667, équilibré 0,58, performance 0,5, ultra perf. 0,333.",
+-        "setting.upscaler_mode.label": "Mode DLSS/FSR4",
++        "setting.upscaler_mode.about": "Échelle de rendu avec DLSS/FSR/XeSS : qualité 0,667, équilibré 0,58, performance 0,5, ultra perf. 0,333.",
++        "setting.upscaler_mode.label": "Mode DLSS/FSR4/XeSS",
+         "setting.upscaler_sharpening.about": "Netteté de l'image mise à l'échelle : RCAS pour FSR, NVIDIA Image Scaling pour DLSS, aucune pour l'upscaler du jeu.",
+         "setting.upscaler_sharpening.label": "Intensité de netteté",
+         "setting.vehicle_hd_count.about": "Véhicules en haute définition simultanément.",
+diff --git a/locales/it.json b/locales/it.json
+index 9169bbd..85c2313 100644
+--- a/locales/it.json
++++ b/locales/it.json
+@@ -443,9 +443,9 @@
+         "look.ram_trim.driver_cache": "Cache del driver",
+         "look.ram_trim.soft": "Morbido",
+         "look.ram_trim.whole": "Totale",
+-        "look.res.needs_upscaler": "Usato solo con DLSS o FSR attivi; altrimenti la scala di rendering imposta la dimensione.",
++        "look.res.needs_upscaler": "Usato solo con DLSS, FSR o XeSS attivi; altrimenti la scala di rendering imposta la dimensione.",
+         "look.res.output": "Uscita: {0}. Ogni valore mostra la dimensione di rendering che ne risulta.",
+-        "look.res.unused_upscaler": "Non usato: DLSS o FSR è attivo e la sua modalità imposta la dimensione di rendering.",
++        "look.res.unused_upscaler": "Non usato: DLSS, FSR o XeSS è attivo e la sua modalità imposta la dimensione di rendering.",
+         "look.reset.no": "No",
+         "look.reset.text": "Le impostazioni di questa scheda verranno riportate ai valori predefiniti.",
+         "look.reset.title": "Riportare le impostazioni ai valori predefiniti?",
+@@ -1326,7 +1326,7 @@
+         "setting.first_person_vehicle_fov.about": "Campo visivo orizzontale di base a 16:9, dagli occhi del personaggio su qualsiasi sedile di un veicolo. Predefinito: quello a piedi. Lo zoom funziona ancora.",
+         "setting.first_person_vehicle_fov.label": "FOV in prima persona nei veicoli",
+         "setting.frame_generation.about": "Immagini generate tra i frame del gioco: da una a cinque per ognuno (da 2x a 6x; FSR e DittoSR ne fanno una). Richiede upscaling DLSS, FSR o DittoSR.",
+-        "setting.frame_generation.about.native": "Immagini generate tra i frame del gioco: con DLSS da una a cinque per ognuno (da 2x a 6x), quante ne consente la scheda; MVFG ne fa fino a cinque su qualsiasi scheda; FSR ne fa una (2x); XeSS una, o fino a tre sulle schede Intel (4x). Richiede DLSS o FSR come upscaler. A 3840x2160, riavvia il gioco dopo averlo attivato, così anche l'interfaccia resta ferma.",
++        "setting.frame_generation.about.native": "Immagini generate tra i frame del gioco: con DLSS da una a cinque per ognuno (da 2x a 6x), quante ne consente la scheda; MVFG ne fa fino a cinque su qualsiasi scheda; FSR ne fa una (2x); XeSS una, o fino a tre sulle schede Intel (4x). Richiede DLSS, FSR o XeSS SR come upscaler. A 3840x2160, riavvia il gioco dopo averlo attivato, così anche l'interfaccia resta ferma.",
+         "setting.frame_generation.label": "Generazione di frame",
+         "setting.frame_generator.about": "Cosa genera le immagini tra i frame del gioco: la generazione di frame NVIDIA DLSS, quella di AMD FSR, MVFG, che è integrato (qualsiasi scheda, fino a 6x) o quella di DittoSR (frame_gen=1 nel suo ini). Ognuna funziona con ogni upscaler.",
+         "setting.frame_generator.about.native": "Cosa genera le immagini tra i frame del gioco: NVIDIA DLSS (RTX 40 e 50), AMD FSR (2x, su qualsiasi scheda) o Intel XeSS (2x su qualsiasi scheda, fino a 4x su quelle Intel; servono i file di Intel). MVFG è integrato: da 2x a 6x su qualsiasi scheda, senza altri file. È sperimentale: i dettagli sottili e i bordi possono apparire sfocati o sfarfallare.",
+@@ -1401,7 +1401,7 @@
+         "setting.local_shadow_quality.label": "Qualità delle ombre locali",
+         "setting.object_detail_distance.about": "Scala di distanza del dettaglio degli oggetti. Valori più alti caricano molti più oggetti, a costo di memoria e velocità. Con 4 il gioco può chiudersi durante il caricamento di un salvataggio; in tal caso scegli 2 o meno.",
+         "setting.object_detail_distance.label": "Distanza del dettaglio degli oggetti",
+-        "setting.sharper_textures.about": "Carica le texture per le dimensioni dello schermo invece che per l'immagine più piccola da cui parte DLSS o FSR, e non le trattiene più oltre circa 100 km/h. Aiuta se le texture sono sfocate con una modalità bassa dell'upscaler o sulle strade quando guidi veloce. Usa più memoria video: lascialo disattivato se la tua è quasi piena. Si applica subito e si salva senza riavviare.",
++        "setting.sharper_textures.about": "Carica le texture per le dimensioni dello schermo invece che per l'immagine più piccola da cui parte DLSS, FSR o XeSS SR, e non le trattiene più oltre circa 100 km/h. Aiuta se le texture sono sfocate con una modalità bassa dell'upscaler o sulle strade quando guidi veloce. Usa più memoria video: lascialo disattivato se la tua è quasi piena. Si applica subito e si salva senza riavviare.",
+         "setting.sharper_textures.label": "Texture più nitide",
+         "setting.texture_level_bias.about": "Scostamento del livello delle texture aggiunto a mano (sotto 0 più nitido, sopra 0 più sfocato).",
+         "setting.texture_level_bias.label": "Scostamento livello texture",
+@@ -1442,7 +1442,7 @@
+         "setting.rt_local_shadows.label": "Ombre locali con ray tracing",
+         "setting.rt_lod_light_shadows.about": "Ombre delle luci lontane con ray tracing.",
+         "setting.rt_lod_light_shadows.label": "Luci lontane con ray tracing",
+-        "setting.scaling_mode.about": "La dimensione di rendering del gioco come frazione della dimensione di uscita; l'immagine viene poi upscalata all'uscita. Più basso è più veloce e più morbido. Mentre DLSS o FSR fanno l'upscaling, è la modalità dell'upscaler a impostare la dimensione.",
++        "setting.scaling_mode.about": "La dimensione di rendering del gioco come frazione della dimensione di uscita; l'immagine viene poi upscalata all'uscita. Più basso è più veloce e più morbido. Mentre DLSS, FSR o XeSS SR fanno l'upscaling, è la modalità dell'upscaler a impostare la dimensione.",
+         "setting.scaling_mode.label": "Scala di rendering (del gioco)",
+         "setting.shadow_alpha_shadow_quality.about": "Qualità delle ombre delle superfici trasparenti.",
+         "setting.shadow_alpha_shadow_quality.label": "Qualità ombre trasparenti",
+@@ -1524,10 +1524,10 @@
+         "setting.tree_tessellation_enabled.about": "Tessellazione degli alberi.",
+         "setting.tree_tessellation_enabled.label": "Tessellazione degli alberi",
+         "setting.upscaler.about": "Cosa fa l'upscaling dell'immagine: NVIDIA DLSS, AMD FSR (FSR 4 sulle schede AMD che lo hanno, altrimenti FSR 3.1) o DittoSR (la sua cartella dittosr accanto a suspect-native.exe, oppure SUSPECT_NATIVE_DITTOSR_PATH), al posto di quello del gioco, che renderizza a due terzi della dimensione di uscita (disattivato).",
+-        "setting.upscaler.about.native": "Cosa fa l'upscaling dell'immagine: NVIDIA DLSS (schede RTX) o AMD FSR (FSR 4 se la scheda lo supporta, altrimenti FSR 3.1). Disattivato: l'upscaler del gioco, secondo la scala di rendering.",
++        "setting.upscaler.about.native": "Cosa fa l'upscaling dell'immagine: NVIDIA DLSS (schede RTX) o AMD FSR (FSR 4 se la scheda lo supporta, altrimenti FSR 3.1). Disattivato: l'upscaler del gioco, secondo la scala di rendering. XeSS SR richiede libxess.dll di Intel nella cartella native.",
+         "setting.upscaler.label": "Upscaler",
+-        "setting.upscaler_mode.about": "Dimensione di rendering mentre DLSS, FSR o DittoSR fanno l'upscaling, ogni lato come frazione di quello dell'uscita: nativo 1 (solo anti-aliasing), ultra qualità 0,77, qualità 0,667, bilanciato 0,58, prestazioni 0,5, ultra prestazioni 0,333, al multiplo di 16 pixel più vicino.",
+-        "setting.upscaler_mode.label": "Modalità DLSS/FSR4",
++        "setting.upscaler_mode.about": "Dimensione di rendering mentre DLSS, FSR, XeSS o DittoSR fanno l'upscaling, ogni lato come frazione di quello dell'uscita: nativo 1 (solo anti-aliasing), ultra qualità 0,77, qualità 0,667, bilanciato 0,58, prestazioni 0,5, ultra prestazioni 0,333, al multiplo di 16 pixel più vicino.",
++        "setting.upscaler_mode.label": "Modalità DLSS/FSR4/XeSS",
+         "setting.upscaler_sharpening.about": "Nitidezza dell'immagine upscalata: quella di FSR con FSR, NVIDIA Image Scaling con DLSS, nessuna con l'upscaler del gioco. DittoSR rende nitido con il proprio dittosr.ini (sharpness). La nitidezza del gioco non viene mai eseguita con un upscaler.",
+         "setting.upscaler_sharpening.label": "Intensità di nitidezza",
+         "setting.vehicle_hd_count.about": "Veicoli ad alto dettaglio contemporaneamente.",
+diff --git a/locales/pl.json b/locales/pl.json
+index a0e369f..a666170 100644
+--- a/locales/pl.json
++++ b/locales/pl.json
+@@ -442,9 +442,9 @@
+         "look.ram_trim.driver_cache": "Pamięć sterownika",
+         "look.ram_trim.soft": "Łagodne",
+         "look.ram_trim.whole": "Całość",
+-        "look.res.needs_upscaler": "Używane tylko z włączonym DLSS lub FSR; w przeciwnym razie rozmiar ustala skala renderowania.",
++        "look.res.needs_upscaler": "Używane tylko z włączonym DLSS, FSR lub XeSS; w przeciwnym razie rozmiar ustala skala renderowania.",
+         "look.res.output": "Wyjście: {0}. Każda wartość pokazuje wynikowy rozmiar renderowania.",
+-        "look.res.unused_upscaler": "Nieużywane: DLSS lub FSR jest włączony i to jego tryb ustala rozmiar renderowania.",
++        "look.res.unused_upscaler": "Nieużywane: DLSS, FSR lub XeSS jest włączony i to jego tryb ustala rozmiar renderowania.",
+         "look.reset.no": "Nie",
+         "look.reset.text": "Ustawienia tej karty wrócą do wartości domyślnych.",
+         "look.reset.title": "Przywrócić ustawienia domyślne?",
+@@ -1325,7 +1325,7 @@
+         "setting.first_person_vehicle_fov.about": "Bazowe poziome pole widzenia przy 16:9, oczami postaci na dowolnym miejscu w pojeździe. Domyślnie: to samo co pieszo. Przybliżanie nadal działa.",
+         "setting.first_person_vehicle_fov.label": "FOV z pierwszej osoby w pojeździe",
+         "setting.frame_generation.about": "Klatki generowane między klatkami gry: od jednej do pięciu na każdą (2x do 6x; FSR i DittoSR generują jedną). Wymaga skalowania DLSS, FSR lub DittoSR.",
+-        "setting.frame_generation.about.native": "Klatki generowane między klatkami gry: z DLSS od jednej do pięciu na każdą (2x do 6x), zależnie od karty; MVFG generuje do pięciu na każdej karcie; FSR generuje jedną (2x); XeSS jedną, a na kartach Intela do trzech (4x). Wymaga DLSS lub FSR jako skalera. W 3840x2160 po włączeniu uruchom grę ponownie, aby interfejs też pozostał nieruchomy.",
++        "setting.frame_generation.about.native": "Klatki generowane między klatkami gry: z DLSS od jednej do pięciu na każdą (2x do 6x), zależnie od karty; MVFG generuje do pięciu na każdej karcie; FSR generuje jedną (2x); XeSS jedną, a na kartach Intela do trzech (4x). Wymaga DLSS, FSR lub XeSS SR jako skalera. W 3840x2160 po włączeniu uruchom grę ponownie, aby interfejs też pozostał nieruchomy.",
+         "setting.frame_generation.label": "Generowanie klatek",
+         "setting.frame_generator.about": "Co generuje klatki między klatkami gry: generowanie klatek NVIDIA DLSS, AMD FSR, MVFG, które jest wbudowane (dowolna karta, do 6x) lub DittoSR (frame_gen=1 w jego pliku ini). Każde działa z każdym skalerem.",
+         "setting.frame_generator.about.native": "Co generuje klatki między klatkami gry: NVIDIA DLSS (RTX 40 i 50), AMD FSR (2x, na każdej karcie) lub Intel XeSS (2x na każdej karcie, do 4x na kartach Intela; wymaga plików Intela). MVFG jest wbudowane: od 2x do 6x na każdej karcie, bez dodatkowych plików. Jest eksperymentalne: cienkie elementy i krawędzie mogą się rozmywać lub migotać.",
+@@ -1435,7 +1435,7 @@
+         "setting.rt_local_shadows.label": "Cienie lokalne RT",
+         "setting.rt_lod_light_shadows.about": "Cienie dalekich świateł z ray tracingiem.",
+         "setting.rt_lod_light_shadows.label": "Dalekie światła RT",
+-        "setting.scaling_mode.about": "Własny rozmiar renderowania gry jako część rozmiaru wyjściowego; obraz jest potem skalowany do wyjścia. Niższa wartość jest szybsza, ale daje bardziej miękki obraz. Gdy skaluje DLSS lub FSR, rozmiar ustala zamiast tego tryb skalera.",
++        "setting.scaling_mode.about": "Własny rozmiar renderowania gry jako część rozmiaru wyjściowego; obraz jest potem skalowany do wyjścia. Niższa wartość jest szybsza, ale daje bardziej miękki obraz. Gdy skaluje DLSS, FSR lub XeSS SR, rozmiar ustala zamiast tego tryb skalera.",
+         "setting.scaling_mode.label": "Skala renderowania (gry)",
+         "setting.shadow_alpha_shadow_quality.about": "Jakość cieni powierzchni półprzezroczystych.",
+         "setting.shadow_alpha_shadow_quality.label": "Cienie półprzezroczyste",
+@@ -1451,7 +1451,7 @@
+         "setting.shadow_soft_shadows.label": "Miękkie cienie",
+         "setting.sharpen_intensity.about": "Druga siła wyostrzania, z części zaawansowanej; nie znaleziono miejsca, w którym jest odczytywana.",
+         "setting.sharpen_intensity.label": "Siła wyostrzania (zaaw.)",
+-        "setting.sharper_textures.about": "Wczytuje tekstury dla rozmiaru ekranu, a nie dla mniejszego obrazu, od którego zaczyna DLSS lub FSR, i nie wstrzymuje ich już powyżej około 100 km/h. Pomaga, gdy tekstury są rozmyte w niskim trybie upscalera albo na drogach podczas szybkiej jazdy. Zajmuje więcej pamięci wideo: zostaw wyłączone, jeśli twoja jest prawie pełna. Działa od razu i zapisuje się bez ponownego uruchamiania.",
++        "setting.sharper_textures.about": "Wczytuje tekstury dla rozmiaru ekranu, a nie dla mniejszego obrazu, od którego zaczyna DLSS, FSR lub XeSS SR, i nie wstrzymuje ich już powyżej około 100 km/h. Pomaga, gdy tekstury są rozmyte w niskim trybie upscalera albo na drogach podczas szybkiej jazdy. Zajmuje więcej pamięci wideo: zostaw wyłączone, jeśli twoja jest prawie pełna. Działa od razu i zapisuje się bez ponownego uruchamiania.",
+         "setting.sharper_textures.label": "Ostrzejsze tekstury",
+         "setting.small_cull_threshold.about": "Rozmiar, poniżej którego małe obiekty nie są rysowane.",
+         "setting.small_cull_threshold.label": "Próg pomijania małych obiektów",
+@@ -1523,10 +1523,10 @@
+         "setting.tree_tessellation_enabled.about": "Teselacja drzew.",
+         "setting.tree_tessellation_enabled.label": "Teselacja drzew",
+         "setting.upscaler.about": "Co skaluje obraz: NVIDIA DLSS, AMD FSR (FSR 4 na kartach AMD, które go obsługują, w przeciwnym razie FSR 3.1) lub DittoSR (jego folder dittosr obok suspect-native.exe albo SUSPECT_NATIVE_DITTOSR_PATH), zamiast własnego skalera gry, który renderuje w dwóch trzecich rozmiaru wyjściowego (wył.).",
+-        "setting.upscaler.about.native": "Co skaluje obraz: NVIDIA DLSS (karty RTX) lub AMD FSR (FSR 4, jeśli karta go obsługuje, w przeciwnym razie FSR 3.1). Wył.: skaler gry, według skali renderowania.",
++        "setting.upscaler.about.native": "Co skaluje obraz: NVIDIA DLSS (karty RTX) lub AMD FSR (FSR 4, jeśli karta go obsługuje, w przeciwnym razie FSR 3.1). Wył.: skaler gry, według skali renderowania. XeSS SR wymaga pliku libxess.dll firmy Intel w folderze native.",
+         "setting.upscaler.label": "Skaler obrazu",
+-        "setting.upscaler_mode.about": "Rozmiar renderowania, gdy skaluje DLSS, FSR lub DittoSR, każdy bok jako część boku wyjścia: natywna 1 (samo wygładzanie krawędzi), ultra jakość 0,77, jakość 0,667, zrównoważony 0,58, wydajność 0,5, ultra wydajność 0,333, zaokrąglone do najbliższej wielokrotności 16 pikseli.",
+-        "setting.upscaler_mode.label": "Tryb DLSS/FSR4",
++        "setting.upscaler_mode.about": "Rozmiar renderowania, gdy skaluje DLSS, FSR, XeSS lub DittoSR, każdy bok jako część boku wyjścia: natywna 1 (samo wygładzanie krawędzi), ultra jakość 0,77, jakość 0,667, zrównoważony 0,58, wydajność 0,5, ultra wydajność 0,333, zaokrąglone do najbliższej wielokrotności 16 pikseli.",
++        "setting.upscaler_mode.label": "Tryb DLSS/FSR4/XeSS",
+         "setting.upscaler_sharpening.about": "Wyostrzanie przeskalowanego obrazu: własne wyostrzanie FSR przy FSR, NVIDIA Image Scaling przy DLSS, brak przy własnym skalerze gry. DittoSR wyostrza według własnego pliku dittosr.ini (sharpness). Własne wyostrzanie gry nigdy nie działa razem ze skalerem.",
+         "setting.upscaler_sharpening.label": "Siła wyostrzania",
+         "setting.vehicle_hd_count.about": "Liczba pojazdów jednocześnie w wysokiej szczegółowości.",
+diff --git a/locales/pt-BR.json b/locales/pt-BR.json
+index 8743374..3962162 100644
+--- a/locales/pt-BR.json
++++ b/locales/pt-BR.json
+@@ -442,9 +442,9 @@
+         "look.ram_trim.driver_cache": "Cache do driver",
+         "look.ram_trim.soft": "Suave",
+         "look.ram_trim.whole": "Total",
+-        "look.res.needs_upscaler": "Usado apenas com DLSS ou FSR ligado; sem eles, a Escala de renderização define o tamanho.",
++        "look.res.needs_upscaler": "Usado só com DLSS, FSR ou XeSS ativado; caso contrário, a escala de renderização define o tamanho.",
+         "look.res.output": "Saída: {0}. Cada opção mostra a resolução interna resultante.",
+-        "look.res.unused_upscaler": "Sem efeito: DLSS ou FSR está ligado e o modo dele controla a resolução interna.",
++        "look.res.unused_upscaler": "Sem efeito: DLSS, FSR ou XeSS está ativado e o modo dele define o tamanho de renderização.",
+         "look.reset.no": "Não",
+         "look.reset.text": "As configurações desta aba voltarão ao padrão.",
+         "look.reset.title": "Restaurar padrões?",
+@@ -1325,7 +1325,7 @@
+         "setting.first_person_vehicle_fov.about": "Campo de visão (FOV) horizontal em 16:9 na primeira pessoa dentro de veículos. Padrão: igual a pé.",
+         "setting.first_person_vehicle_fov.label": "FOV em 1ª pessoa (veículos)",
+         "setting.frame_generation.about": "Cria quadros extras entre os quadros reais para aumentar a fluidez (2x a 6x no DLSS; 2x no FSR e no DittoSR). Requer DLSS, FSR ou DittoSR ligado.",
+-        "setting.frame_generation.about.native": "Cria quadros extras entre os quadros reais: até 6x no DLSS (conforme a GPU), até 6x no MVFG (qualquer GPU), 2x no FSR ou 2x no XeSS (até 4x nas GPUs Intel). Requer DLSS ou FSR ligado. Em 3840x2160, reinicie o jogo depois de ativar para que a interface também fique parada.",
++        "setting.frame_generation.about.native": "Cria quadros extras entre os quadros reais: até 6x no DLSS (conforme a GPU), até 6x no MVFG (qualquer GPU), 2x no FSR ou 2x no XeSS (até 4x nas GPUs Intel). Requer DLSS, FSR ou XeSS SR ligado. Em 3840x2160, reinicie o jogo depois de ativar para que a interface também fique parada.",
+         "setting.frame_generation.label": "Geração de quadros",
+         "setting.frame_generator.about": "Escolhe qual tecnologia gera os quadros extras: NVIDIA DLSS ou AMD FSR (ambas funcionam com qualquer upscaler).",
+         "setting.frame_generator.about.native": "Escolhe quem gera os quadros extras: NVIDIA DLSS (RTX 40/50), AMD FSR (2x, qualquer GPU) ou Intel XeSS (2x em qualquer GPU, até 4x nas da Intel; requer arquivos da Intel). MVFG já vem incluído: de 2x a 6x em qualquer GPU, sem arquivos extras. É experimental: bordas e detalhes finos podem ficar borrados ou piscar.",
+@@ -1435,7 +1435,7 @@
+         "setting.rt_local_shadows.label": "Sombras locais (RT)",
+         "setting.rt_lod_light_shadows.about": "Sombras de fontes de luz distantes por Ray Tracing.",
+         "setting.rt_lod_light_shadows.label": "Sombras de luzes distantes (RT)",
+-        "setting.scaling_mode.about": "Resolução interna do jogo como fração da tela, ampliada depois. Menor dá mais FPS, porém fica menos nítido. Ignorada quando DLSS ou FSR está ligado.",
++        "setting.scaling_mode.about": "Resolução interna do jogo como fração da tela, ampliada depois. Menor dá mais FPS, porém fica menos nítido. Ignorada quando DLSS, FSR ou XeSS SR está ligado.",
+         "setting.scaling_mode.label": "Escala de renderização",
+         "setting.shadow_alpha_shadow_quality.about": "Qualidade das sombras de superfícies semitransparentes (vidros, grades, folhas).",
+         "setting.shadow_alpha_shadow_quality.label": "Sombras translúcidas",
+@@ -1451,7 +1451,7 @@
+         "setting.shadow_soft_shadows.label": "Sombras suaves",
+         "setting.sharpen_intensity.about": "Ajuste secundário de nitidez (não há sinal de que o jogo use este valor).",
+         "setting.sharpen_intensity.label": "Nitidez extra (avançado)",
+-        "setting.sharper_textures.about": "Carrega texturas na resolução real do monitor (não na resolução menor do DLSS/FSR) e evita que percam qualidade acima de 100 km/h. Melhora asfalto e fachadas, mas usa mais VRAM — deixe desligado se a VRAM estiver no limite. Vale na hora.",
++        "setting.sharper_textures.about": "Carrega texturas na resolução real do monitor (não na resolução menor do DLSS/FSR/XeSS SR) e evita que percam qualidade acima de 100 km/h. Melhora asfalto e fachadas, mas usa mais VRAM — deixe desligado se a VRAM estiver no limite. Vale na hora.",
+         "setting.sharper_textures.label": "Texturas mais nítidas",
+         "setting.small_cull_threshold.about": "Tamanho mínimo abaixo do qual objetos pequenos deixam de ser desenhados à distância.",
+         "setting.small_cull_threshold.label": "Descarte de objetos pequenos",
+@@ -1523,10 +1523,10 @@
+         "setting.tree_tessellation_enabled.about": "Adiciona relevo extra aos troncos das árvores (tesselação).",
+         "setting.tree_tessellation_enabled.label": "Tesselação de árvores",
+         "setting.upscaler.about": "Substitui o upscaler original do jogo por NVIDIA DLSS ou AMD FSR (FSR 4 se disponível, senão FSR 3.1).",
+-        "setting.upscaler.about.native": "Escolhe o upscaler: NVIDIA DLSS (GPUs RTX) ou AMD FSR (FSR 4 se suportado, senão FSR 3.1). Desligado usa o upscaler do próprio jogo.",
++        "setting.upscaler.about.native": "Upscaling da imagem: NVIDIA DLSS (placas RTX) ou AMD FSR (FSR 4 se a placa tiver suporte, senão FSR 3.1). Desligado: o upscaler do jogo, conforme a escala de renderização. O XeSS SR requer o arquivo libxess.dll da Intel na pasta native.",
+         "setting.upscaler.label": "Upscaler",
+-        "setting.upscaler_mode.about": "Resolução interna usada pelo DLSS, FSR ou DittoSR, por lado: Nativo (100%, só antisserrilhado), Ultra qualidade (77%), Qualidade (67%), Balanceado (58%), Desempenho (50%) e Ultra desempenho (33%).",
+-        "setting.upscaler_mode.label": "Modo do DLSS/FSR",
++        "setting.upscaler_mode.about": "Resolução interna usada pelo DLSS, FSR, XeSS ou DittoSR, por lado: Nativo (100%, só antisserrilhado), Ultra qualidade (77%), Qualidade (67%), Balanceado (58%), Desempenho (50%) e Ultra desempenho (33%).",
++        "setting.upscaler_mode.label": "Modo do DLSS/FSR/XeSS",
+         "setting.upscaler_sharpening.about": "Intensidade da nitidez após o upscaling (RCAS no FSR, filtro selecionado no DLSS; sem efeito no upscaler do jogo).",
+         "setting.upscaler_sharpening.label": "Intensidade de nitidez",
+         "setting.vehicle_hd_count.about": "Limite de veículos carregados em alta definição ao mesmo tempo.",
+diff --git a/locales/ru.json b/locales/ru.json
+index e80e251..fe7134e 100644
+--- a/locales/ru.json
++++ b/locales/ru.json
+@@ -444,9 +444,9 @@
+         "look.ram_trim.driver_cache": "Кэш драйвера",
+         "look.ram_trim.soft": "Мягко",
+         "look.ram_trim.whole": "Целиком",
+-        "look.res.needs_upscaler": "Используется только при включённом DLSS или FSR; иначе размер задаёт масштаб рендера.",
++    "look.res.needs_upscaler": "Используется только при включённом DLSS, FSR или XeSS; иначе размер задаёт масштаб рендера.",
+         "look.res.output": "Вывод: {0}. Рядом указан фактический размер рендера.",
+-        "look.res.unused_upscaler": "Не используется: включён DLSS или FSR, размер рендера задаётся его режимом.",
++    "look.res.unused_upscaler": "Не используется: включён DLSS, FSR или XeSS, размер рендера задаётся его режимом.",
+         "look.reset.no": "Нет",
+         "look.reset.text": "Все настройки на этой вкладке будут сброшены к значениям по умолчанию.",
+         "look.reset.title": "Сбросить настройки по умолчанию?",
+@@ -1328,7 +1328,7 @@
+         "setting.first_person_vehicle_fov.about": "Базовое горизонтальное поле зрения при 16:9, глазами персонажа на любом месте в транспорте. По умолчанию: как пешком. Приближение работает как прежде.",
+         "setting.first_person_vehicle_fov.label": "Поле зрения от 1-го лица в транспорте",
+         "setting.frame_generation.about": "Дополнительные кадры между реальными: от 1 до 5 на каждый кадр (от 2x до 6x; FSR и DittoSR делают 1). Требует DLSS, FSR или DittoSR.",
+-        "setting.frame_generation.about.native": "Дополнительные кадры между кадрами игры: с DLSS от 1 до 5 на каждый (от 2x до 6x), сколько позволяет видеокарта; MVFG делает до 5 на любой карте; FSR делает 1 (2x); XeSS делает 1, а на картах Intel до 3 (4x). Требуется апскейлер DLSS или FSR. При 3840x2160 после включения перезапустите игру, чтобы интерфейс тоже оставался на месте.",
++        "setting.frame_generation.about.native": "Дополнительные кадры между кадрами игры: с DLSS от 1 до 5 на каждый (от 2x до 6x), сколько позволяет видеокарта; MVFG делает до 5 на любой карте; FSR делает 1 (2x); XeSS делает 1, а на картах Intel до 3 (4x). Требуется апскейлер DLSS, FSR или XeSS SR. При 3840x2160 после включения перезапустите игру, чтобы интерфейс тоже оставался на месте.",
+         "setting.frame_generation.label": "Генерация кадров",
+         "setting.frame_generator.about": "Чем генерировать кадры: NVIDIA DLSS FG, AMD FSR, MVFG (встроенный, любая карта, до 6x) или DittoSR (frame_gen=1 в ini). Работает с любым апскейлером.",
+         "setting.frame_generator.about.native": "Чем генерировать кадры: NVIDIA DLSS (RTX 40 и 50), AMD FSR (2x, на любой карте) или Intel XeSS (2x на любой карте, до 4x на картах Intel; нужны файлы Intel). MVFG — встроенный генератор: от 2x до 6x на любой карте, без дополнительных файлов. Он экспериментальный: тонкие детали и края могут размываться или мерцать.",
+@@ -1438,7 +1438,7 @@
+         "setting.rt_local_shadows.label": "RT-тени локальные",
+         "setting.rt_lod_light_shadows.about": "Трассированные тени от далёких источников света.",
+         "setting.rt_lod_light_shadows.label": "RT-тени дальние",
+-        "setting.scaling_mode.about": "Внутренний масштаб рендера игры от выходного разрешения. Ниже — быстрее и мягче. При включённом DLSS или FSR вместо него работает режим апскейлера.",
++        "setting.scaling_mode.about": "Внутренний масштаб рендера игры от выходного разрешения. Ниже — быстрее и мягче. При включённом DLSS, FSR или XeSS SR вместо него работает режим апскейлера.",
+         "setting.scaling_mode.label": "Масштаб рендера (игра)",
+         "setting.shadow_alpha_shadow_quality.about": "Качество теней от полупрозрачных поверхностей.",
+         "setting.shadow_alpha_shadow_quality.label": "Тени полупрозрачных",
+@@ -1454,7 +1454,7 @@
+         "setting.shadow_soft_shadows.label": "Мягкие тени",
+         "setting.sharpen_intensity.about": "Вторая настройка резкости из расширенных опций; чтение в игре не найдено.",
+         "setting.sharpen_intensity.label": "Резкость (доп.)",
+-        "setting.sharper_textures.about": "Загружает текстуры под размер экрана, а не под меньшую картинку, с которой начинает DLSS или FSR, и больше не придерживает их на скорости выше примерно 100 км/ч. Помогает, если текстуры размыты в низком режиме апскейлера или на дорогах при быстрой езде. Занимает больше видеопамяти: не включайте, если она почти заполнена. Действует сразу и сохраняется без перезапуска.",
++        "setting.sharper_textures.about": "Загружает текстуры под размер экрана, а не под меньшую картинку, с которой начинает DLSS, FSR или XeSS SR, и больше не придерживает их на скорости выше примерно 100 км/ч. Помогает, если текстуры размыты в низком режиме апскейлера или на дорогах при быстрой езде. Занимает больше видеопамяти: не включайте, если она почти заполнена. Действует сразу и сохраняется без перезапуска.",
+         "setting.sharper_textures.label": "Более чёткие текстуры",
+         "setting.small_cull_threshold.about": "Порог размера, ниже которого мелкие объекты не рисуются.",
+         "setting.small_cull_threshold.label": "Отсечение мелочей",
+@@ -1526,10 +1526,10 @@
+         "setting.tree_tessellation_enabled.about": "Тесселяция стволов и веток деревьев.",
+         "setting.tree_tessellation_enabled.label": "Тесселяция деревьев",
+         "setting.upscaler.about": "Апскейлер вместо встроенного (который рендерит в 2/3 разрешения при выкл): NVIDIA DLSS, AMD FSR (FSR 4 или 3.1) или DittoSR (папка dittosr рядом с suspect-native.exe).",
+-        "setting.upscaler.about.native": "Апскейлер изображения: NVIDIA DLSS (карты RTX) или AMD FSR (FSR 4, если карта его поддерживает, иначе FSR 3.1). Выкл: апскейлер самой игры, по масштабу рендера.",
++    "setting.upscaler.about.native": "Апскейлер изображения: NVIDIA DLSS (карты RTX) или AMD FSR (FSR 4, если карта его поддерживает, иначе FSR 3.1). Выкл: апскейлер самой игры, по масштабу рендера. Для XeSS SR необходим файл libxess.dll от Intel в папке native.",
+         "setting.upscaler.label": "Апскейлер",
+-        "setting.upscaler_mode.about": "Масштаб рендера для DLSS, FSR или DittoSR: натив 1.0 (только сглаживание), ультра кач. 0.77, качество 0.667, баланс 0.58, производ. 0.5, ультра произв. 0.333.",
+-        "setting.upscaler_mode.label": "Режим DLSS/FSR4",
++        "setting.upscaler_mode.about": "Масштаб рендера для DLSS, FSR, XeSS или DittoSR: натив 1.0 (только сглаживание), ультра кач. 0.77, качество 0.667, баланс 0.58, производ. 0.5, ультра произв. 0.333.",
++        "setting.upscaler_mode.label": "Режим DLSS/FSR4/XeSS",
+         "setting.upscaler_sharpening.about": "Резкость после апскейла: встроенная RCAS для FSR, NVIDIA Image Scaling для DLSS, выкл для родного апскейлера. У DittoSR задаётся в dittosr.ini.",
+         "setting.upscaler_sharpening.label": "Сила резкости",
+         "setting.vehicle_hd_count.about": "Количество машин в высокой детализации одновременно.",
+diff --git a/locales/tr.json b/locales/tr.json
+index 8f73581..7bcd5b4 100644
+--- a/locales/tr.json
++++ b/locales/tr.json
+@@ -443,9 +443,9 @@
+         "look.ram_trim.driver_cache": "Sürücü önbelleği",
+         "look.ram_trim.soft": "Yumuşak",
+         "look.ram_trim.whole": "Tümü",
+-        "look.res.needs_upscaler": "Yalnızca DLSS veya FSR açıkken kullanılır; aksi halde boyutu işleme ölçeği belirler.",
++        "look.res.needs_upscaler": "Yalnızca DLSS, FSR veya XeSS açıkken kullanılır; aksi halde boyutu işleme ölçeği belirler.",
+         "look.res.output": "Çıkış: {0}. Her değer verdiği işleme boyutunu gösterir.",
+-        "look.res.unused_upscaler": "Etkisiz: DLSS veya FSR açık ve boyutu onun modu belirler.",
++        "look.res.unused_upscaler": "Etkisiz: DLSS, FSR veya XeSS açık ve boyutu onun modu belirler.",
+         "look.reset.no": "Hayır",
+         "look.reset.text": "Bu sekmedeki ayarlar varsayılan değerlerine döner.",
+         "look.reset.title": "Ayarlar varsayılana döndürülsün mü?",
+@@ -1326,7 +1326,7 @@
+         "setting.first_person_vehicle_fov.about": "16:9'da temel yatay görüş alanı, aracın herhangi bir koltuğunda karakterin gözünden. Varsayılan: yayadaki değer. Yakınlaştırma çalışmaya devam eder.",
+         "setting.first_person_vehicle_fov.label": "Birinci şahıs FOV (araçta)",
+         "setting.frame_generation.about": "Oyun kareleri arasına eklenen kare sayısı: 1 ila 3 (2x–4x; FSR 1 kare üretir). DLSS veya FSR gerekir.",
+-        "setting.frame_generation.about.native": "Oyunun kareleri arasına eklenen kareler: DLSS ile her kareye 1 ila 5 (2x–6x), kartın izin verdiği kadar; MVFG her kartta 5 kareye kadar üretir; FSR 1 kare üretir (2x); XeSS 1 kare, Intel kartlarında 3 kareye kadar üretir (4x). Ölçekleyici olarak DLSS veya FSR gerekir. 3840x2160 çözünürlükte, arayüzün de sabit kalması için açtıktan sonra oyunu yeniden başlatın.",
++        "setting.frame_generation.about.native": "Oyunun kareleri arasına eklenen kareler: DLSS ile her kareye 1 ila 5 (2x–6x), kartın izin verdiği kadar; MVFG her kartta 5 kareye kadar üretir; FSR 1 kare üretir (2x); XeSS 1 kare, Intel kartlarında 3 kareye kadar üretir (4x). Ölçekleyici olarak DLSS, FSR veya XeSS SR gerekir. 3840x2160 çözünürlükte, arayüzün de sabit kalması için açtıktan sonra oyunu yeniden başlatın.",
+         "setting.frame_generation.label": "Kare üretimi",
+         "setting.frame_generator.about": "Ara kare üreteci: NVIDIA DLSS veya AMD FSR. Her iki ölçekleyiciyle de çalışır.",
+         "setting.frame_generator.about.native": "Ara kareleri üreten teknoloji: NVIDIA DLSS (RTX 40 ve 50), AMD FSR (2x, her kartta) veya Intel XeSS (her kartta 2x, Intel kartlarında 4x'e kadar; Intel'in dosyaları gerekir). MVFG yerleşiktir: her kartta 2x–6x, ek dosya gerekmez. Deneyseldir: ince ayrıntılar ve kenarlar bulanıklaşabilir veya titreyebilir.",
+@@ -1436,7 +1436,7 @@
+         "setting.rt_local_shadows.label": "RT yerel gölgeler",
+         "setting.rt_lod_light_shadows.about": "Uzak ışıkların ışın izlemeli gölgeleri.",
+         "setting.rt_lod_light_shadows.label": "RT uzak ışıklar",
+-        "setting.scaling_mode.about": "Oyunun kendi iç işleme ölçeği; DLSS veya FSR açıkken onların boyutu kullanılır.",
++        "setting.scaling_mode.about": "Oyunun kendi iç işleme ölçeği; DLSS, FSR veya XeSS SR açıkken onların boyutu kullanılır.",
+         "setting.scaling_mode.label": "İşleme ölçeği (oyun)",
+         "setting.shadow_alpha_shadow_quality.about": "Yarı saydam yüzeylerin gölge kalitesi.",
+         "setting.shadow_alpha_shadow_quality.label": "Saydam gölge kalitesi",
+@@ -1452,7 +1452,7 @@
+         "setting.shadow_soft_shadows.label": "Yumuşak gölgeler",
+         "setting.sharpen_intensity.about": "Gelişmiş kısımdaki ikinci keskinleştirme gücü; okuyucu bulunamadı.",
+         "setting.sharpen_intensity.label": "Keskinleştirme (gel.)",
+-        "setting.sharper_textures.about": "Dokuları DLSS veya FSR'nin başladığı küçük görüntüye göre değil, ekranının boyutuna göre yükler ve yaklaşık 100 km/sa üzerinde artık bekletmez. Düşük bir yükseltici modunda veya hızlı sürerken yollarda dokular bulanıksa yardımcı olur. Daha fazla video belleği kullanır: seninki neredeyse doluysa kapalı bırak. Hemen uygulanır ve yeniden başlatmadan kaydedilir.",
++        "setting.sharper_textures.about": "Dokuları DLSS, FSR veya XeSS SR'nin başladığı küçük görüntüye göre değil, ekranının boyutuna göre yükler ve yaklaşık 100 km/sa üzerinde artık bekletmez. Düşük bir yükseltici modunda veya hızlı sürerken yollarda dokular bulanıksa yardımcı olur. Daha fazla video belleği kullanır: seninki neredeyse doluysa kapalı bırak. Hemen uygulanır ve yeniden başlatmadan kaydedilir.",
+         "setting.sharper_textures.label": "Daha net dokular",
+         "setting.small_cull_threshold.about": "Altında kalan küçük nesnelerin çizilmeyeceği boyut.",
+         "setting.small_cull_threshold.label": "Küçük nesne eleme",
+@@ -1524,10 +1524,10 @@
+         "setting.tree_tessellation_enabled.about": "Ağaç mozaiklemesi.",
+         "setting.tree_tessellation_enabled.label": "Ağaç mozaiklemesi",
+         "setting.upscaler.about": "Görüntü ölçekleyici: oyunun kendi ölçekleyicisi yerine NVIDIA DLSS veya AMD FSR (destekleniyorsa FSR 4, yoksa FSR 3.1).",
+-        "setting.upscaler.about.native": "Görüntü ölçekleyici: NVIDIA DLSS (RTX kartlar) veya AMD FSR (kart destekliyorsa FSR 4, yoksa FSR 3.1). Kapalı: oyunun kendi ölçekleyicisi, render ölçeğine göre.",
++        "setting.upscaler.about.native": "Görüntü ölçekleyici: NVIDIA DLSS (RTX kartlar) veya AMD FSR (kart destekliyorsa FSR 4, yoksa FSR 3.1). Kapalı: oyunun kendi ölçekleyicisi, render ölçeğine göre. XeSS SR için native klasöründe Intel’in libxess.dll dosyası gerekir.",
+         "setting.upscaler.label": "Ölçekleyici",
+-        "setting.upscaler_mode.about": "DLSS/FSR açıkken işleme ölçeği: kalite 0,667, dengeli 0,58, performans 0,5, ultra perf. 0,333.",
+-        "setting.upscaler_mode.label": "DLSS/FSR4 modu",
++        "setting.upscaler_mode.about": "DLSS/FSR/XeSS açıkken işleme ölçeği: kalite 0,667, dengeli 0,58, performans 0,5, ultra perf. 0,333.",
++        "setting.upscaler_mode.label": "DLSS/FSR4/XeSS modu",
+         "setting.upscaler_sharpening.about": "Ölçeklenen görüntü keskinleştirme: FSR için RCAS, DLSS için NVIDIA Image Scaling, oyun ölçekleyicisinde kapalı.",
+         "setting.upscaler_sharpening.label": "Keskinlik miktarı",
+         "setting.vehicle_hd_count.about": "Aynı anda yüksek ayrıntılı araç sayısı.",
+diff --git a/locales/zh-CN.json b/locales/zh-CN.json
+index 8d68ffd..dacdfe0 100644
+--- a/locales/zh-CN.json
++++ b/locales/zh-CN.json
+@@ -446,9 +446,9 @@
+         "look.ram_trim.driver_cache": "驱动缓存",
+         "look.ram_trim.soft": "轻度",
+         "look.ram_trim.whole": "全部",
+-        "look.res.needs_upscaler": "仅在开启 DLSS 或 FSR 时使用；否则由渲染比例决定。",
++        "look.res.needs_upscaler": "仅在开启 DLSS、FSR 或 XeSS 时使用；否则由渲染比例决定。",
+         "look.res.output": "输出：{0}。每个值显示对应的渲染分辨率。",
+-        "look.res.unused_upscaler": "无效：DLSS 或 FSR 已开启，渲染分辨率由其模式决定。",
++        "look.res.unused_upscaler": "无效：DLSS、FSR 或 XeSS 已开启，渲染分辨率由其模式决定。",
+         "look.reset.no": "否",
+         "look.reset.text": "此标签页中的设置将恢复为默认值。",
+         "look.reset.title": "将设置恢复为默认值？",
+@@ -1329,7 +1329,7 @@
+         "setting.first_person_vehicle_fov.about": "16:9 下的基础水平视野，在载具任意座位上以角色视角。默认：与步行相同。缩放仍然可用。",
+         "setting.first_person_vehicle_fov.label": "第一人称视野（载具内）",
+         "setting.frame_generation.about": "在游戏帧之间生成 1 到 3 帧（2x 到 4x，FSR 固定生成 1 帧）。需开启 DLSS 或 FSR 超分。",
+-        "setting.frame_generation.about.native": "在游戏帧之间生成的画面：DLSS 每帧生成 1 到 5 帧（2x 到 6x），取决于显卡；MVFG 在任何显卡上最多生成 5 帧；FSR 生成 1 帧（2x）；XeSS 生成 1 帧，在 Intel 显卡上最多 3 帧（4x）。需使用 DLSS 或 FSR 超分。在 3840x2160 下，开启后请重新启动游戏，界面才会同样保持不动。",
++        "setting.frame_generation.about.native": "在游戏帧之间生成的画面：DLSS 每帧生成 1 到 5 帧（2x 到 6x），取决于显卡；MVFG 在任何显卡上最多生成 5 帧；FSR 生成 1 帧（2x）；XeSS 生成 1 帧，在 Intel 显卡上最多 3 帧（4x）。需使用 DLSS, FSR 或 XeSS SR 超分。在 3840x2160 下，开启后请重新启动游戏，界面才会同样保持不动。",
+         "setting.frame_generation.label": "帧生成",
+         "setting.frame_generator.about": "选择生成中间帧的技术：NVIDIA DLSS 帧生成或 AMD FSR。两者可与任意超分搭配。",
+         "setting.frame_generator.about.native": "生成中间帧的技术：NVIDIA DLSS（RTX 40 和 50）、AMD FSR（2x，任何显卡）或 Intel XeSS（任何显卡 2x，Intel 显卡最高 4x，需要 Intel 的文件）。MVFG 已内置：任何显卡均可 2x 到 6x，无需额外文件。它是实验性的：细小物体和边缘可能模糊或闪烁。",
+@@ -1439,7 +1439,7 @@
+         "setting.rt_local_shadows.label": "光追局部阴影",
+         "setting.rt_lod_light_shadows.about": "远景灯光的光线追踪阴影。",
+         "setting.rt_lod_light_shadows.label": "光追远景灯光",
+-        "setting.scaling_mode.about": "游戏自身渲染尺寸相对输出尺寸的比例；开启 DLSS 或 FSR 时由超分接管。",
++        "setting.scaling_mode.about": "游戏自身渲染尺寸相对输出尺寸的比例；开启 DLSS, FSR 或 XeSS SR 时由超分接管。",
+         "setting.scaling_mode.label": "渲染比例 (游戏)",
+         "setting.shadow_alpha_shadow_quality.about": "半透明表面的阴影品质。",
+         "setting.shadow_alpha_shadow_quality.label": "半透明阴影品质",
+@@ -1455,7 +1455,7 @@
+         "setting.shadow_soft_shadows.label": "软阴影",
+         "setting.sharpen_intensity.about": "高级设置中的第二锐化强度，未发现读取方。",
+         "setting.sharpen_intensity.label": "锐化强度 (高级)",
+-        "setting.sharper_textures.about": "按屏幕大小加载纹理，而不是按 DLSS 或 FSR 所用的较小画面加载，并且在时速约 100 公里以上时不再限制纹理细节。适合在较低的超分辨率模式下或高速行驶时路面纹理模糊的情况。会占用更多显存：显存快满时请保持关闭。立即生效，无需重启即可保存。",
++        "setting.sharper_textures.about": "按屏幕大小加载纹理，而不是按 DLSS, FSR 或 XeSS SR 所用的较小画面加载，并且在时速约 100 公里以上时不再限制纹理细节。适合在较低的超分辨率模式下或高速行驶时路面纹理模糊的情况。会占用更多显存：显存快满时请保持关闭。立即生效，无需重启即可保存。",
+         "setting.sharper_textures.label": "更清晰的纹理",
+         "setting.small_cull_threshold.about": "小于此尺寸的小物体将不会被绘制。",
+         "setting.small_cull_threshold.label": "小物体剔除阈值",
+@@ -1527,10 +1527,10 @@
+         "setting.tree_tessellation_enabled.about": "树木曲面细分。",
+         "setting.tree_tessellation_enabled.label": "树木曲面细分",
+         "setting.upscaler.about": "画面超分辨率技术：NVIDIA DLSS 或 AMD FSR（支持 FSR 4 则用 FSR 4，否则 FSR 3.1），替代游戏自带超分（关闭）。",
+-        "setting.upscaler.about.native": "画面超分辨率技术：NVIDIA DLSS（RTX 显卡）或 AMD FSR（显卡支持时用 FSR 4，否则 FSR 3.1）。关闭：使用游戏自带超分，按渲染比例。",
++        "setting.upscaler.about.native": "画面超分辨率技术：NVIDIA DLSS（RTX 显卡）或 AMD FSR（显卡支持时用 FSR 4，否则 FSR 3.1）。关闭：使用游戏自带超分，按渲染比例。使用 XeSS SR 需要将英特尔的 libxess.dll 放入 native 文件夹。",
+         "setting.upscaler.label": "超分辨率",
+-        "setting.upscaler_mode.about": "开启 DLSS/FSR 时的渲染比例：质量 0.667、平衡 0.58、性能 0.5、超级性能 0.333（按 16 像素对齐）。",
+-        "setting.upscaler_mode.label": "DLSS/FSR4 模式",
++        "setting.upscaler_mode.about": "开启 DLSS/FSR/XeSS 时的渲染比例：质量 0.667、平衡 0.58、性能 0.5、超级性能 0.333（按 16 像素对齐）。",
++        "setting.upscaler_mode.label": "DLSS/FSR4/XeSS 模式",
+         "setting.upscaler_sharpening.about": "超分画面的锐化：FSR 使用自带 RCAS，DLSS 使用 NVIDIA Image Scaling，游戏自带超分下不启用。",
+         "setting.upscaler_sharpening.label": "锐化强度",
+         "setting.vehicle_hd_count.about": "同时保持高精度模型的载具数量。",
+diff --git a/locales/zh-TW.json b/locales/zh-TW.json
+index 007cd78..f085eb2 100644
+--- a/locales/zh-TW.json
++++ b/locales/zh-TW.json
+@@ -445,9 +445,9 @@
+         "look.ram_trim.driver_cache": "驅動程式快取",
+         "look.ram_trim.soft": "輕度",
+         "look.ram_trim.whole": "全部",
+-        "look.res.needs_upscaler": "僅在開啟 DLSS 或 FSR 時使用；否則由渲染比例決定。",
++        "look.res.needs_upscaler": "僅在開啟 DLSS、FSR 或 XeSS 時使用；否則由渲染比例決定。",
+         "look.res.output": "輸出：{0}。每個值顯示對應的渲染解析度。",
+-        "look.res.unused_upscaler": "無效：DLSS 或 FSR 已開啟，渲染解析度由其模式決定。",
++        "look.res.unused_upscaler": "無效：DLSS、FSR 或 XeSS 已開啟，渲染解析度由其模式決定。",
+         "look.reset.no": "否",
+         "look.reset.text": "此分頁中的設定將恢復為預設值。",
+         "look.reset.title": "將設定恢復為預設值？",
+@@ -1328,7 +1328,7 @@
+         "setting.first_person_vehicle_fov.about": "16:9 下的基礎水平視野，在載具任一座位上以角色視角。預設：與步行相同。縮放仍可使用。",
+         "setting.first_person_vehicle_fov.label": "第一人稱視野（載具內）",
+         "setting.frame_generation.about": "在遊戲幀之間生成 1 到 3 幀（2x 到 4x，FSR 固定生成 1 幀）。需開啟 DLSS 或 FSR 超分。",
+-        "setting.frame_generation.about.native": "在遊戲畫格之間生成的畫面：DLSS 每格生成 1 到 5 格（2x 到 6x），視顯示卡而定；MVFG 在任何顯示卡上最多生成 5 格；FSR 生成 1 格（2x）；XeSS 生成 1 格，在 Intel 顯示卡上最多 3 格（4x）。需使用 DLSS 或 FSR 超分。在 3840x2160 下，開啟後請重新啟動遊戲，介面才會同樣保持不動。",
++        "setting.frame_generation.about.native": "在遊戲畫格之間生成的畫面：DLSS 每格生成 1 到 5 格（2x 到 6x），視顯示卡而定；MVFG 在任何顯示卡上最多生成 5 格；FSR 生成 1 格（2x）；XeSS 生成 1 格，在 Intel 顯示卡上最多 3 格（4x）。需使用 DLSS, FSR 或 XeSS SR 超分。在 3840x2160 下，開啟後請重新啟動遊戲，介面才會同樣保持不動。",
+         "setting.frame_generation.label": "幀生成",
+         "setting.frame_generator.about": "選擇生成中間幀的技術：NVIDIA DLSS 幀生成或 AMD FSR。兩者可與任意超分搭配。",
+         "setting.frame_generator.about.native": "生成中間畫格的技術：NVIDIA DLSS（RTX 40 和 50）、AMD FSR（2x，任何顯示卡）或 Intel XeSS（任何顯示卡 2x，Intel 顯示卡最高 4x，需要 Intel 的檔案）。MVFG 已內建：任何顯示卡皆可 2x 到 6x，無需額外檔案。它是實驗性的：細小物體和邊緣可能模糊或閃爍。",
+@@ -1438,7 +1438,7 @@
+         "setting.rt_local_shadows.label": "光追局部陰影",
+         "setting.rt_lod_light_shadows.about": "遠景燈光的光線追蹤陰影。",
+         "setting.rt_lod_light_shadows.label": "光追遠景燈光",
+-        "setting.scaling_mode.about": "遊戲自身算圖尺寸相對於輸出尺寸的比例；開啟 DLSS 或 FSR 時由超分接管。",
++        "setting.scaling_mode.about": "遊戲自身算圖尺寸相對於輸出尺寸的比例；開啟 DLSS, FSR 或 XeSS SR 時由超分接管。",
+         "setting.scaling_mode.label": "算圖比例 (遊戲)",
+         "setting.shadow_alpha_shadow_quality.about": "半透明表面的陰影品質。",
+         "setting.shadow_alpha_shadow_quality.label": "半透明陰影品質",
+@@ -1454,7 +1454,7 @@
+         "setting.shadow_soft_shadows.label": "柔陰影",
+         "setting.sharpen_intensity.about": "進階設定中的第二銳化強度，未發現讀取方。",
+         "setting.sharpen_intensity.label": "銳化強度 (進階)",
+-        "setting.sharper_textures.about": "依螢幕大小載入紋理，而不是依 DLSS 或 FSR 所用的較小畫面載入，並且在時速約 100 公里以上時不再限制紋理細節。適合在較低的超解析度模式下或高速行駛時路面紋理模糊的情況。會占用更多顯示記憶體：顯示記憶體快滿時請保持關閉。立即生效，無需重新啟動即可儲存。",
++        "setting.sharper_textures.about": "依螢幕大小載入紋理，而不是依 DLSS, FSR 或 XeSS SR 所用的較小畫面載入，並且在時速約 100 公里以上時不再限制紋理細節。適合在較低的超解析度模式下或高速行駛時路面紋理模糊的情況。會占用更多顯示記憶體：顯示記憶體快滿時請保持關閉。立即生效，無需重新啟動即可儲存。",
+         "setting.sharper_textures.label": "更清晰的紋理",
+         "setting.small_cull_threshold.about": "小於此尺寸的小物件將不會被繪製。",
+         "setting.small_cull_threshold.label": "小物件剔除閾值",
+@@ -1526,10 +1526,10 @@
+         "setting.tree_tessellation_enabled.about": "樹木曲面細分。",
+         "setting.tree_tessellation_enabled.label": "樹木曲面細分",
+         "setting.upscaler.about": "畫面超解析度技術：NVIDIA DLSS 或 AMD FSR（支援 FSR 4 則用 FSR 4，否則 FSR 3.1），取代遊戲內建超分（關閉）。",
+-        "setting.upscaler.about.native": "畫面超解析度技術：NVIDIA DLSS（RTX 顯示卡）或 AMD FSR（顯示卡支援時用 FSR 4，否則 FSR 3.1）。關閉：使用遊戲內建超分，依渲染比例。",
++        "setting.upscaler.about.native": "畫面超解析度技術：NVIDIA DLSS（RTX 顯示卡）或 AMD FSR（顯示卡支援時用 FSR 4，否則 FSR 3.1）。關閉：使用遊戲內建超分，依渲染比例。使用 XeSS SR 需要將 Intel 的 libxess.dll 放入 native 資料夾。",
+         "setting.upscaler.label": "超解析度",
+-        "setting.upscaler_mode.about": "開啟 DLSS/FSR 時的算圖比例：品質 0.667、平衡 0.58、效能 0.5、超級效能 0.333（依 16 像素對齊）。",
+-        "setting.upscaler_mode.label": "DLSS/FSR4 模式",
++        "setting.upscaler_mode.about": "開啟 DLSS/FSR/XeSS 時的算圖比例：品質 0.667、平衡 0.58、效能 0.5、超級效能 0.333（依 16 像素對齊）。",
++        "setting.upscaler_mode.label": "DLSS/FSR4/XeSS 模式",
+         "setting.upscaler_sharpening.about": "超分畫面的銳化：FSR 使用內建 RCAS，DLSS 使用 NVIDIA Image Scaling，遊戲內建超分下不啟用。",
+         "setting.upscaler_sharpening.label": "銳化強度",
+         "setting.vehicle_hd_count.about": "同時維持高精度模型的載具數量。",
+diff --git a/native/crates/suspect-game/src/settings.rs b/native/crates/suspect-game/src/settings.rs
+index 77fcc28..6e8dbdf 100644
+--- a/native/crates/suspect-game/src/settings.rs
++++ b/native/crates/suspect-game/src/settings.rs
+@@ -39,7 +39,7 @@ pub enum Target {
+     /// How far that turns a picture at the most, in degrees.
+     FrameWarpReach,
+     /// What answers the title's upscaler (`suspect_gpu::dlss`): 0 the
+-    /// title's own, 1 DLSS, 2 FSR.
++    /// title's own, 1 DLSS, 2 FSR, 4 XeSS SR.
+     Upscaler,
+     /// The upscaled picture's sharpening (`suspect_gpu::sharpen`): 0 off
+     /// to 1.
+@@ -690,11 +690,10 @@ pub fn anothers_key(key: &str) -> bool {
+         || key.starts_with("macro_")
+ }
+
+-/// Values of options that only such a program has something for: here it is as if the option were at its default. (`xess` was a choice of the
+-/// version before this one. Who still had it saw frame generation switched on, and none was made.)
++/// Values of options that only such a program has something for: here it is as if the option were at its default.
+ pub fn anothers_value(key: &str, value: &str) -> bool {
+     let of: &[&str] = match key {
+-        "upscaler" => &["dittosr", "xess"],
++        "upscaler" => &["dittosr"],
+         "frame_generator" => &["ditto"],
+         _ => &[],
+     };
+@@ -790,9 +789,9 @@ pub const SETTINGS: &[Setting] = &[
+         key: "upscaler",
+         page: Page::Picture,
+         label: "Upscaler",
+-        about: "Game Default (TAAU) uses the game's upscaler. At 1920x1080 it renders at 1280x720. Select DLSS or FSR to change the render scale.",
++        about: "Game Default (TAAU) uses the game's upscaler. At 1920x1080 it renders at 1280x720. Select DLSS, FSR or XeSS SR to change the render scale. XeSS SR needs libxess.dll beside the Native executable.",
+         target: Target::Upscaler,
+-        choices: &[c("off", 0.0), c("dlss", 1.0), c("fsr", 2.0)],
++        choices: &[c("off", 0.0), c("dlss", 1.0), c("fsr", 2.0), c("xess", 4.0)],
+         when: When::Reset,
+         env: Some("SUSPECT_NATIVE_UPSCALER"),
+     },
+@@ -991,7 +990,7 @@ pub const SETTINGS: &[Setting] = &[
+         key: "frame_generation",
+         page: Page::Picture,
+         label: "Frame generation",
+-        about: "Pictures generated between the title's frames: one to five to each (2x to 6x with DLSS where the card can, and with MVFG; FSR is 2x). Needs DLSS or FSR as the upscaler. At 3840x2160, restart the game after turning it on, so that the HUD stays still too.",
++        about: "Pictures generated between the title's frames: one to five to each (2x to 6x with DLSS where the card can, and with MVFG; FSR is 2x). Needs DLSS, FSR or XeSS SR as the upscaler. At 3840x2160, restart the game after turning it on, so that the HUD stays still too.",
+         target: Target::FrameGeneration,
+         choices: &[c("off", 0.0), c("2x", 1.0), c("3x", 2.0), c("4x", 3.0), c("5x", 4.0), c("6x", 5.0)],
+         when: When::Now,
+diff --git a/native/crates/suspect-pc/src/panels/f1/base/settings.rs b/native/crates/suspect-pc/src/panels/f1/base/settings.rs
+index af18502..ca8c438 100644
+--- a/native/crates/suspect-pc/src/panels/f1/base/settings.rs
++++ b/native/crates/suspect-pc/src/panels/f1/base/settings.rs
+@@ -448,9 +448,9 @@ const SUSPECTS: &[Setting] = &[
+         key: "upscaler",
+         page: Page::Picture,
+         label: "Upscaler",
+-        about: "What upscales the picture: NVIDIA DLSS (RTX cards) or AMD FSR (FSR 4 where the card has it, else FSR 3.1). Off: the game's own upscaler, by the render scale.",
++        about: "What upscales the picture: NVIDIA DLSS (RTX cards) or AMD FSR (FSR 4 where the card has it, else FSR 3.1). Off: the game's own upscaler, by the render scale. XeSS SR requires Intel’s libxess.dll in the native folder.",
+         target: Target::Upscaler,
+-        choices: &[c("off", 0.0), c("dlss", 1.0), c("fsr", 2.0), c("dittosr", 3.0)],
++        choices: &[c("off", 0.0), c("dlss", 1.0), c("fsr", 2.0), c("dittosr", 3.0), c("xess", 4.0)],
+         when: When::Reset,
+         env: Some("SUSPECT_NATIVE_UPSCALER"),
+     },
+@@ -458,7 +458,7 @@ const SUSPECTS: &[Setting] = &[
+         key: "upscaler_mode",
+         page: Page::Picture,
+         label: "Upscaler mode",
+-        about: "Render size while DLSS or FSR upscales, each side as a part of the output's: native 1 (anti-aliasing alone), ultra quality 0.77, quality 0.667, balanced 0.58, performance 0.5, ultra performance 0.333, to the nearest multiple of 16 pixels.",
++        about: "Render size while DLSS, FSR or XeSS upscales, each side as a part of the output's: native 1 (anti-aliasing alone), ultra quality 0.77, quality 0.667, balanced 0.58, performance 0.5, ultra performance 0.333, to the nearest multiple of 16 pixels.",
+         target: Target::UpscalerScale,
+         choices: &[
+             c("native", 1.0),
+@@ -569,7 +569,7 @@ const SUSPECTS: &[Setting] = &[
+         key: "frame_generation",
+         page: Page::Picture,
+         label: "Frame generation",
+-        about: "Pictures generated between the game's frames: with DLSS one to five to each (2x to 6x), as many as the card can; MVFG makes up to five on any card; FSR makes one (2x); XeSS makes one, or up to three on Intel's cards (4x). Needs DLSS or FSR as the upscaler.",
++        about: "Pictures generated between the game's frames: with DLSS one to five to each (2x to 6x), as many as the card can; MVFG makes up to five on any card; FSR makes one (2x); XeSS makes one, or up to three on Intel's cards (4x). Needs DLSS, FSR or XeSS SR as the upscaler.",
+         target: Target::FrameGeneration,
+         choices: &[c("off", 0.0), c("2x", 1.0), c("3x", 2.0), c("4x", 3.0), c("5x", 4.0), c("6x", 5.0)],
+         when: When::Now,
+@@ -719,7 +719,7 @@ const SUSPECTS: &[Setting] = &[
+         key: "scaling_mode",
+         page: Page::Picture,
+         label: "Render scale (title's)",
+-        about: "The title's own render size as a part of the output size; while DLSS or FSR upscales its size is used instead.",
++        about: "The title's own render size as a part of the output size; while DLSS, FSR or XeSS SR upscales its size is used instead.",
+         // advancedGraphics.scalingMode: frame_render_ratio_by_mode_q.
+         target: field(0x594, Kind::I32),
+         choices: &[
+diff --git a/native/crates/suspect-pc/src/panels/f1/look.rs b/native/crates/suspect-pc/src/panels/f1/look.rs
+index 1bc6b10..47d2272 100644
+--- a/native/crates/suspect-pc/src/panels/f1/look.rs
++++ b/native/crates/suspect-pc/src/panels/f1/look.rs
+@@ -3853,7 +3853,14 @@ fn view(s: &State) -> View {
+             options.extend((0..opt.def.choices.len()).map(|i| (with_size(s, opt, Some(i), opt.display_text(Some(i))), opt.wanted == Some(i))));
+             let mut notes = Vec::new();
+             if opt.def.key == "upscaler" {
+-                notes.push(format!("\t{}", say("Select DLSS and use the DLSS 5 tab for optional neural rendering.")));
++                use crate::render::upscaler::{Who, current};
++                if let Some(who) = current() {
++                    let name = if who == Who::Own { t("perf.upscaler.own") } else { who.name() };
++                    notes.push(super::i18n::format("menu.status.this_run", &[&name]));
++                }
++                if opt.wanted.is_none() || value_of(opt) == Some(1.0) {
++                    notes.push(format!("\t{}", say("Select DLSS and use the DLSS 5 tab for optional neural rendering.")));
++                }
+             }
+             if matches!(opt.def.key, "scaling_mode" | "upscaler_mode") {
+                 let (w, h) = output_size(s);
+@@ -4243,7 +4250,58 @@ fn output_size(s: &State) -> (u32, u32) {
+     }
+ }
+
+-/// Whether DLSS or FSR upscales (the default is the layer's DLSS or FSR).
++#[test]
++#[ignore = "run alone without libxess.dll: the loader, settings and F1 are process-wide"]
++fn missing_xess_shows_the_game_scaler_with_generation_off() {
++    use crate::render::{figures, upscaler};
++
++    let exe = std::env::current_exe().unwrap();
++    assert!(!exe.with_file_name("libxess.dll").try_exists().unwrap());
++    let id = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
++    let dir = std::env::temp_dir().join(format!("xess-menu-{}-{id}", std::process::id()));
++    std::fs::create_dir(&dir).unwrap();
++    let file = dir.join("settings.ini");
++    let ini = "[picture]\nupscaler = xess\nframe_generation = off\n";
++    std::fs::write(&file, ini).unwrap();
++    std::fs::write(dir.join("menu_style.ini"), "language = en\n").unwrap();
++    crate::settings::load(file.clone());
++    super::load(file.clone());
++    super::input_with_state(super::TOGGLE, 0, &[]);
++    super::input_with_state(0, 0, &[]);
++    let mut state = super::state();
++    let s = state.as_mut().unwrap();
++    let index = s.opts.iter().position(|o| o.def.key == "upscaler").unwrap();
++    assert_eq!(value_of(&s.opts[index]), Some(4.0));
++    assert_eq!(value_of(opt_of(s, "frame_generation").unwrap()), Some(0.0));
++    let pages = tabs(s);
++    let (tab, row) = pages.iter().enumerate().find_map(|(t, page)| {
++        rows(page).iter().position(|&item| item == Item::Opt(index)).map(|r| (t, r))
++    }).unwrap();
++    s.menu.look.row.resize(pages.len(), 0);
++    s.menu.look.tab = tab;
++    s.menu.look.row[tab] = row;
++    s.menu.look.bar = None;
++    let status = "This run: Title's own.";
++    assert!(!view(s).notes.iter().any(|n| n.contains(status)));
++    assert_eq!(upscaler::who(), upscaler::Who::Own);
++    assert!(!figures::in_effect().generation);
++    let shown = view(s);
++    assert!(shown.notes.iter().any(|n| n.contains(status)), "{:?}", shown.notes);
++    assert!(unused(s, opt_of(s, "upscaler_mode").unwrap()));
++    assert!(!unused(s, opt_of(s, "scaling_mode").unwrap()));
++    assert!(shown.options.iter().any(|(name, picked)| *picked && name.eq_ignore_ascii_case("xess")));
++    drop(state);
++    if let Some(to) = std::env::var_os("SUSPECT_NATIVE_TEST_MENU_SHOTS") {
++        let path = std::path::PathBuf::from(to);
++        std::fs::create_dir_all(&path).unwrap();
++        super::tests::shot(&path, "xess-fallback", [1920, 1080], false);
++    }
++    assert_eq!(std::fs::read_to_string(&file).unwrap(), ini);
++    // Opening the menu also creates the GraphicsProfiles subtree in this private directory.
++    std::fs::remove_dir_all(dir).unwrap();
++}
++
++/// Configured preference for the tuning tools, independent of any fallback this run.
+ fn upscaler_on(s: &State) -> bool {
+     opt_of(s, "upscaler").and_then(value_of).is_none_or(|v| v != 0.0)
+ }
+@@ -4260,8 +4318,11 @@ pub(super) fn simple(key: &str) -> bool {
+ /// Whether the option does nothing as the others stand.
+ fn unused(s: &State, opt: &super::Opt) -> bool {
+     match opt.def.key {
+-        "scaling_mode" => upscaler_on(s),
+-        "upscaler_mode" => !upscaler_on(s),
++        "scaling_mode" | "upscaler_mode" => {
++            use crate::render::upscaler::{Who, current};
++            let external = current().map_or_else(|| upscaler_on(s), |who| who != Who::Own);
++            if opt.def.key == "scaling_mode" { external } else { !external }
++        }
+         _ => false,
+     }
+ }
+diff --git a/native/crates/suspect-pc/src/panels/f1/tests.rs b/native/crates/suspect-pc/src/panels/f1/tests.rs
+index 9b8a372..15691de 100644
+--- a/native/crates/suspect-pc/src/panels/f1/tests.rs
++++ b/native/crates/suspect-pc/src/panels/f1/tests.rs
+@@ -39,7 +39,7 @@ fn png(path: &Path, output: [u32; 2], pane: &crate::panels::Pane) {
+
+ /// The menu as it stands, painted for `output`, as `name`.png in `to`: the part of the output it is on and a little around it, over
+ /// squares of two greys that stand for the game (what lets it through is seen). `through`: all that lets it through in one loud colour.
+-fn shot(to: &Path, name: &str, output: [u32; 2], through: bool) {
++pub(super) fn shot(to: &Path, name: &str, output: [u32; 2], through: bool) {
+     look::show(state().as_ref().unwrap());
+     let pane = overlay::painted((output[0], output[1])).expect("the menu can be painted");
+     let (x0, y0) = (pane.at[0].saturating_sub(24), pane.at[1].saturating_sub(24));
+diff --git a/native/crates/suspect-pc/src/render/dlss.rs b/native/crates/suspect-pc/src/render/dlss.rs
+index 943e3f4..8a17fb3 100644
+--- a/native/crates/suspect-pc/src/render/dlss.rs
++++ b/native/crates/suspect-pc/src/render/dlss.rs
+@@ -1,4 +1,4 @@
+-//! NVIDIA's DLSS in the place of the engine's upscaler, and the engine's calls to it, which go on to AMD's FSR if that is to do it ([`super::fsr`]).
++//! NVIDIA's DLSS in the place of the engine's upscaler, and the engine's calls to it, also shared by AMD's FSR and Intel's XeSS SR.
+ //!
+ //! The engine can hand its picture to an upscaler that is not its own ([`super::upscaler`]: which, and how large the engine draws for it). It then
+ //! calls four functions of a library of AMD's (their descriptions are public: `ffx_api.h`, `ffx_upscale.h`). Those four are here and are answered by
+@@ -23,6 +23,7 @@ use super::sharpen;
+ use super::stretch;
+ use super::textures::Tex;
+ use super::upscaler::{self, Who};
++use super::xess_sr;
+
+ pub(super) type Params = c_void;
+ type Init = unsafe extern "C" fn(*const u8, i32, *const u8, *const u16, *mut c_void, u32, *const Info) -> u32;
+@@ -289,6 +290,7 @@ struct Asked {
+     /// AMD's, if that is who does it ([`super::fsr`]), and whether the log has what it gets.
+     fsr: Option<fsr::Context>,
+     told: bool,
++    xess: Option<xess_sr::Context>,
+     refused: Option<([u32; 2], [u32; 2], u32)>,
+     /// Which made the picture before this one (that with the rays: `true`); none: there is nothing before the next.
+     last: Option<bool>,
+@@ -375,7 +377,10 @@ extern "system" fn create(context: *mut usize, desc: *const u8, _memory: usize)
+         }
+         let mut asked = Asked { flags: field(desc, 0x10), most: [field(desc, 0x14), field(desc, 0x18)], ..Asked::default() };
+         // (The engine begins anew with every reset, which is when another upscaler counts.)
+-        if upscaler::who() == Who::Fsr {
++        let who = upscaler::who();
++        if who == Who::Xess {
++            asked.xess = Some(xess_sr::Context::default());
++        } else if who == Who::Fsr {
+             let device = super::card::get().map(|card| card.device.clone());
+             match device.ok_or("there is no card".to_owned()).and_then(|device| fsr::Context::new(&device, desc)) {
+                 Ok(context) => asked.fsr = Some(context),
+@@ -662,13 +667,14 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
+     }
+     let jitter = [number(0x168), number(0x16C)];
+     let (hdr, vectors_at_output) = (asked.flags & HDR != 0, asked.flags & VECTORS_AT_OUTPUT != 0);
+-    let found = if rr::on() && asked.fsr.is_none() {
++    let found = if rr::on() && asked.fsr.is_none() && asked.xess.is_none() {
+         rr::find(&renderer, &rr::Wanted { render, jitter, depth: &depth, vectors: &vectors, hdr, vectors_at_output })
+     } else {
+         None
+     };
+     let used: Vec<_> = [&color, &depth, &vectors, &out].into_iter().chain(&exposure).chain(masks.iter().flatten()).chain(found.iter().flat_map(|f| f.textures())).cloned().collect();
+     let mut done = Err("no list to be had".to_owned());
++    let mut stretched = false;
+     let mut neural = None;
+     let mut inputs = None;
+     let mut mirrored = None;
+@@ -685,6 +691,52 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
+     };
+     let mut record = |list: &ID3D12GraphicsCommandList7| {
+         turn(list, &out.resource, Is::Home, Is::Written);
++        if let Some(context) = &mut asked.xess {
++            let exposure = exposure.as_ref().filter(|_| !auto_exposure);
++            let mut read: Vec<_> = [&color, &depth, &vectors].into_iter().chain(exposure).collect();
++            read.sort_by_key(|t| t.id);
++            read.dedup_by_key(|t| t.id);
++            read.iter().for_each(|t| turn(list, &t.resource, Is::Home, Is::Read));
++            let between = sharpen::between(&renderer.device, &out, output);
++            if let Some(t) = &between {
++                turn(list, t, Is::Home, Is::Written);
++            }
++            let frame = xess_sr::Frame {
++                color: &color.resource,
++                depth: &depth.resource,
++                vectors: &vectors.resource,
++                exposure: exposure.map(|t| &t.resource),
++                out: between.as_ref().unwrap_or(&out.resource),
++                output,
++                high: vectors_at_output,
++                hdr,
++                pre_exposure: number(0x194),
++                said,
++            };
++            let result = context.record(&renderer.device, list, frame);
++            read.iter().for_each(|t| turn(list, &t.resource, Is::Read, Is::Home));
++            // The program may have written part of the UAV before reporting failure.
++            // Order those writes before replacing the entire image, including in menus.
++            done = xess_sr::with_fallback(result, || {
++                let target = between.as_ref().unwrap_or(&out.resource);
++                turn(list, target, Is::Written, Is::Home);
++                turn(list, target, Is::Home, Is::Written);
++                let format = |f: u32| plain(windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT(f as i32));
++                let from = (&color.resource, format(color.view_format(0, false, 0).unwrap_or(color.format)));
++                stretch::record(&renderer.device, list, from, render, (target, format(out.format)), output, jitter)
++            }).map(|used_xess| stretched = !used_xess);
++            match &between {
++                Some(t) if done.is_ok() => sharpen::record(&renderer.device, list, t, &out, output, hdr),
++                Some(t) => turn(list, t, Is::Written, Is::Home),
++                None => {}
++            }
++            turn(list, &out.resource, Is::Written, Is::Home);
++            if done.is_ok() {
++                inputs = super::generate::copied(list, &depth, &vectors, said);
++            }
++            neural = super::neural::copied(list, &depth, &vectors, said, inputs.as_ref().map(|i| &i.copies));
++            return;
++        }
+         if let Some(context) = &mut asked.fsr {
+             let textures = [Some(&color), Some(&depth), Some(&vectors), exposure.as_ref(), masks[0].as_ref(), masks[1].as_ref()];
+             let mut read: Vec<_> = textures.into_iter().flatten().collect();
+@@ -887,8 +939,9 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
+     if let Some(inputs) = neural {
+         super::neural::recorded(r.last(), inputs);
+     }
+-    if done.is_ok() {
+-        super::figures::upscaled(render, output, asked.fsr.is_some(), asked.last == Some(true));
++    if done.is_ok() && !stretched {
++        let by = if asked.xess.is_some() { Who::Xess } else if asked.fsr.is_some() { Who::Fsr } else { Who::Dlss };
++        super::figures::upscaled(render, output, by, asked.last == Some(true));
+     }
+     done
+ }
+diff --git a/native/crates/suspect-pc/src/render/figures.rs b/native/crates/suspect-pc/src/render/figures.rs
+index 7db0fca..9abebd8 100644
+--- a/native/crates/suspect-pc/src/render/figures.rs
++++ b/native/crates/suspect-pc/src/render/figures.rs
+@@ -73,12 +73,17 @@ pub(crate) struct InEffect {
+     pub(crate) generation: bool,
+ }
+
+-/// The two sizes of the picture an upscaler of ours made last, 16 bits each (0: none yet), and by whom: bit 0 FSR, 1 with Ray Reconstruction.
++/// The two sizes of the picture an upscaler of ours made last, 16 bits each (0: none yet), and by whom: bit 0 FSR, 1 with Ray Reconstruction, 2 XeSS.
+ static UPSCALED: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+
+-pub(super) fn upscaled(render: [u32; 2], output: [u32; 2], fsr: bool, rays: bool) {
++pub(super) fn upscaled(render: [u32; 2], output: [u32; 2], by: upscaler::Who, rays: bool) {
+     let sizes = [render, output].concat().iter().fold(0, |all, &n| all << 16 | u64::from(n.min(0xFFFF)));
+-    UPSCALED[1].store(u64::from(fsr) | u64::from(rays) << 1, Relaxed);
++    let backend = match by {
++        upscaler::Who::Fsr => 1,
++        upscaler::Who::Xess => 4,
++        upscaler::Who::Dlss | upscaler::Who::Own => 0,
++    };
++    UPSCALED[1].store(backend | u64::from(rays) << 1, Relaxed);
+     UPSCALED[0].store(sizes, Relaxed);
+ }
+
+@@ -86,7 +91,7 @@ pub(crate) fn in_effect() -> InEffect {
+     let [sizes, by] = UPSCALED.each_ref().map(|of| of.load(Relaxed));
+     let made = sizes != 0;
+     InEffect {
+-        upscaler: made.then_some(if by & 1 != 0 { "fsr" } else { "dlss" }),
++        upscaler: made.then_some(if by & 4 != 0 { "xess" } else if by & 1 != 0 { "fsr" } else { "dlss" }),
+         sizes: made.then(|| [48, 32, 16, 0].map(|at| (sizes >> at) as u32 & 0xFFFF)),
+         rays: hooks::rays(),
+         reconstruction: by & 2 != 0,
+diff --git a/native/crates/suspect-pc/src/render/generate.rs b/native/crates/suspect-pc/src/render/generate.rs
+index 89556d4..d2bfa18 100644
+--- a/native/crates/suspect-pc/src/render/generate.rs
++++ b/native/crates/suspect-pc/src/render/generate.rs
+@@ -244,7 +244,7 @@ pub(super) fn stands() -> (u32, Generator, Result<u32, String>) {
+ }
+
+ /// Why there is none while the engine makes its picture as large as the screen itself.
+-const OWN: &str = "it needs DLSS or FSR as the upscaler: the game's own does not say what is needed of a frame";
++const OWN: &str = "it needs DLSS, FSR or XeSS SR as the upscaler: the game's own does not say what is needed of a frame";
+
+ /// How many are made to each frame, or why none.
+ pub(super) fn wanted() -> Result<u32, String> {
+diff --git a/native/crates/suspect-pc/src/render/mod.rs b/native/crates/suspect-pc/src/render/mod.rs
+index 9bd9ff0..f4cef60 100644
+--- a/native/crates/suspect-pc/src/render/mod.rs
++++ b/native/crates/suspect-pc/src/render/mod.rs
+@@ -162,6 +162,7 @@ pub(crate) mod wine;
+ pub(crate) mod xess;
+ mod work;
+ mod workers;
++mod xess_sr;
+ #[cfg(test)]
+ pub(crate) mod testgpu;
+ #[cfg(test)]
+diff --git a/native/crates/suspect-pc/src/render/screen_tests.rs b/native/crates/suspect-pc/src/render/screen_tests.rs
+index c33d101..d14312e 100644
+--- a/native/crates/suspect-pc/src/render/screen_tests.rs
++++ b/native/crates/suspect-pc/src/render/screen_tests.rs
+@@ -5,6 +5,53 @@ use windows::core::w;
+ use super::super::testgpu::{Gpu, committed};
+ use super::*;
+
++#[test]
++#[ignore = "run alone with only libxess_fg.dll in the xess directory next to the executable, and no fetched pair"]
++fn xefg_without_xell_leaves_one_native_present_per_picture() {
++    let folder = std::env::current_exe().unwrap().with_file_name("xess");
++    assert!(folder.join("libxess_fg.dll").is_file());
++    assert!(!folder.join("libxell.dll").exists());
++    // Ordinary presentation does not need a frame-generation-capable adapter.
++    // SAFETY: plain creations, kept alive by the test until the window goes away.
++    let gpu = unsafe {
++        let mut device: Option<ID3D12Device> = None;
++        D3D12CreateDevice(None, windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_11_0, &mut device).unwrap();
++        let device = device.unwrap();
++        let queue = device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC { Type: D3D12_COMMAND_LIST_TYPE_DIRECT, ..Default::default() }).unwrap();
++        Gpu { device, queue }
++    };
++    let textures = Arc::new(Textures::new(&gpu.device).unwrap());
++    let screen = Screen::new(&gpu.device, gpu.queue.clone(), textures.clone(), Box::new(Never), hidden, |_| Vec::new()).unwrap();
++    let scene = 0x100usize;
++    let _picture = texture(&gpu, &textures, scene, [128, 72], 28, |_, _| 0xff123456);
++    let planes = [plane(&scene, 0)];
++    xess::install();
++    generate::ask_generator(Some(5));
++    // Start on the ordinary chain, request 2x, repeat, disable and retry.
++    for (shown, count) in [0, 1, 1, 0, 1].into_iter().enumerate() {
++        generate::ask(count);
++        if count != 0 {
++            let why = generate::wanted().unwrap_err();
++            assert!(why.contains("Intel's files are missing"), "{why}");
++        }
++        // SAFETY: the single plane and its texture stay live through show.
++        unsafe { screen.show(1, planes.as_ptr()) };
++        let state = lock(&screen.0);
++        assert!(state.whys.is_empty(), "{:?}", state.whys);
++        let chain = state.chain.as_ref().expect("ordinary swap chain");
++        assert!(!chain.through && chain.intel.is_none() && !streamline::live());
++        assert!(state.front.is_none() && !state.generated.on());
++        assert_eq!(state.generated.made(), 0);
++        assert_eq!(generate::to_a_frame(), 0);
++        assert_eq!(state.shown, shown as u64 + 1);
++        assert_eq!(chain.presents.get(), state.shown);
++    }
++    generate::ask(0);
++    generate::ask_generator(None);
++    let complaints = gpu.complaints();
++    assert!(complaints.is_empty(), "{}", complaints.join(" | "));
++}
++
+ /// Keeps what the window shows of every frame.
+ #[derive(Clone, Default)]
+ struct Every(Arc<Mutex<Vec<Shot>>>);
+diff --git a/native/crates/suspect-pc/src/render/start.rs b/native/crates/suspect-pc/src/render/start.rs
+index 302382b..32435cf 100644
+--- a/native/crates/suspect-pc/src/render/start.rs
++++ b/native/crates/suspect-pc/src/render/start.rs
+@@ -247,6 +247,7 @@ pub unsafe fn install(base: usize, places: &Places) -> Result<(), String> {
+                 }
+                 // SAFETY: a draw has a pipeline in its list, or is through with it, within microseconds; or the title stands still for good.
+                 unsafe { r.programs.turn(&|when| lists.through(when)) };
++                super::xess_sr::sweep(|when| lists.through(when));
+             }
+         };
+         thread("pc-pipelines".into(), Box::new(turns))?;
+diff --git a/native/crates/suspect-pc/src/render/upscaler.rs b/native/crates/suspect-pc/src/render/upscaler.rs
+index f270cac..9f945dc 100644
+--- a/native/crates/suspect-pc/src/render/upscaler.rs
++++ b/native/crates/suspect-pc/src/render/upscaler.rs
+@@ -19,6 +19,7 @@ pub(crate) enum Who {
+     Own,
+     Dlss,
+     Fsr,
++    Xess,
+ }
+
+ impl Who {
+@@ -28,24 +29,27 @@ impl Who {
+             Who::Own => true,
+             Who::Dlss => super::dlss::there(),
+             Who::Fsr => super::fsr::there(),
++            Who::Xess => super::xess_sr::there(),
+         }
+     }
+
+-    pub(super) fn name(self) -> &'static str {
++    pub(crate) fn name(self) -> &'static str {
+         match self {
+             Who::Own => "the engine's own",
+             Who::Dlss => "DLSS",
+             Who::Fsr => "FSR",
++            Who::Xess if super::xess_sr::failed() => "XeSS → stretch",
++            Who::Xess => "XeSS",
+         }
+     }
+ }
+
+-/// Those of ours, the best first.
++/// Automatic selection, in priority order. XeSS is opt-in, including on Intel.
+ const OURS: [Who; 2] = [Who::Dlss, Who::Fsr];
+
+ /// Whether there is one of ours at all.
+ pub(super) fn any() -> bool {
+-    OURS.into_iter().any(Who::there)
++    OURS.into_iter().any(Who::there) || super::xess_sr::present()
+ }
+
+ /// An upscaler and how much of the output's width and height is drawn for it (bits of a float).
+@@ -83,7 +87,7 @@ pub(crate) fn ask_part(part: Option<f64>) {
+
+ /// Whether the player wants one of ours, as far as is known before there is a card: whether it is to be had shows later.
+ pub(super) fn may_be_ours() -> bool {
+-    matches!(ASKED.load(Relaxed), NOTHING | 1 | 2)
++    matches!(ASKED.load(Relaxed), NOTHING | 1 | 2 | 4)
+ }
+
+ /// Who that number means: one that is not to be had leaves the engine's own.
+@@ -92,6 +96,7 @@ fn meant(which: u32, there: impl Fn(Who) -> bool) -> Who {
+         NOTHING => OURS.into_iter().find(|&w| there(w)),
+         1 => Some(Who::Dlss),
+         2 => Some(Who::Fsr),
++        4 => Some(Who::Xess),
+         _ => None,
+     };
+     one.filter(|&w| there(w)).unwrap_or(Who::Own)
+@@ -128,6 +133,7 @@ fn not_there(which: u32, there: impl Fn(Who) -> bool, file: bool, could: bool) -
+         1 if file => "DLSS is not in use: its file is missing (`suspect-native.exe get-dlss` fetches it). The game's own upscaler works instead.",
+         1 if there(Who::Fsr) => "DLSS is not in use: it does not start on this card. The game's own upscaler works instead. FSR works here.",
+         1 => "DLSS is not in use: it does not start on this card. The game's own upscaler works instead.",
++        4 if !there(Who::Xess) => "XeSS SR is not in use: check libxess.dll and device support. The game's own upscaler works instead.",
+         2 if !there(Who::Fsr) => "FSR is not in use: its library was not loaded. The game's own upscaler works instead.",
+         _ => "",
+     };
+@@ -168,6 +174,11 @@ pub(crate) fn drawn_part() -> f32 {
+     (*held(&TAKEN)).map_or(1.0, |taken| f32::from_bits(taken.part))
+ }
+
++/// Read the engine's last choice without committing its first choice from the UI thread.
++pub(crate) fn current() -> Option<Who> {
++    (*held(&TAKEN)).map(|choice| choice.who)
++}
++
+ /// Who does it now.
+ pub(crate) fn who() -> Who {
+     taken().who
+@@ -308,6 +319,7 @@ pub unsafe fn install(base: usize, hooks: &'static Hooks, kept: bool) -> Result<
+     if !kept && let Some(card) = super::card::get() {
+         super::dlss::install(&card.device);
+         super::fsr::install(&card.device);
++        super::xess_sr::install();
+         super::xess::install();
+         super::mvfg::install();
+         LOOKED.store(true, Relaxed);
+@@ -447,6 +459,8 @@ mod tests {
+         assert!(says(1, &[Who::Fsr], false).contains("FSR works here"));
+         assert!(!says(1, &[], false).contains("FSR"));
+         assert!(says(1, &[Who::Fsr], true).contains("get-dlss"));
++        assert!(says(4, &both, false).contains("libxess.dll"));
++        assert_eq!(says(4, &[Who::Xess], false), "");
+         assert!(says(2, &[Who::Dlss], false).starts_with("FSR is not in use"));
+         // Nothing chosen, or off, asks for none of them.
+         assert_eq!((says(NOTHING, &[], false), says(0, &[], false)), (String::new(), String::new()));
+@@ -465,12 +479,22 @@ mod tests {
+
+     #[test]
+     fn one_that_is_not_to_be_had_leaves_the_engine_s_own() {
+-        let all = [NOTHING, 0, 1, 2, 3];
+-        assert_eq!(all.map(|n| meant(n, |_| true)), [Who::Dlss, Who::Own, Who::Dlss, Who::Fsr, Who::Own]);
++        let all = [NOTHING, 0, 1, 2, 4];
++        assert_eq!(all.map(|n| meant(n, |_| true)), [Who::Dlss, Who::Own, Who::Dlss, Who::Fsr, Who::Xess]);
+         assert_eq!(all.map(|n| meant(n, |w| w == Who::Fsr)), [Who::Fsr, Who::Own, Who::Own, Who::Fsr, Who::Own]);
+         assert_eq!(all.map(|n| meant(n, |_| false)), [Who::Own; 5]);
+     }
+
++    #[test]
++    fn explicit_xess_uses_the_requested_backend_only_when_available() {
++        let only_xess = |who| who == Who::Xess;
++        assert_eq!(meant(4, only_xess), Who::Xess);
++        assert_eq!(meant(NOTHING, only_xess), Who::Own);
++        assert_eq!(meant(4, |who| !only_xess(who)), Who::Own);
++        assert_eq!(meant(4, |_| false), Who::Own);
++        assert_eq!(meant(3, |_| true), Who::Own);
++    }
++
+     #[test]
+     fn a_wish_has_to_stand_for_a_while() {
+         let [one, other] = [1.0f32, 0.5].map(|part| Choice { who: Who::Dlss, part: part.to_bits() });
+diff --git a/native/crates/suspect-pc/src/render/xess_sr.rs b/native/crates/suspect-pc/src/render/xess_sr.rs
+new file mode 100644
+index 0000000..a3d46ca
+--- /dev/null
++++ b/native/crates/suspect-pc/src/render/xess_sr.rs
+@@ -0,0 +1,473 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++//! Intel XeSS Super Resolution. ABI and input conventions adapted from Suspect Classic's
++//! `engine/crates/suspect-gpu/src/xess.rs` (Intel XeSS SDK, `xess.h`, `xess_d3d12.h`).
++//! No link-time dependency. Only an explicit selection opens the player's DLL, by absolute
++//! path beside the running Native program, never through the working directory or PATH.
++use std::ffi::c_void;
++use std::os::windows::ffi::OsStrExt;
++use std::path::PathBuf;
++use std::ptr::null_mut;
++use std::sync::atomic::{AtomicBool, Ordering};
++use std::sync::{Mutex, OnceLock};
++use std::time::Instant;
++
++use windows::Win32::Graphics::Direct3D12::*;
++use windows::core::Interface;
++
++use super::generate::Said;
++
++/// `xess_d3d12_init_params_t` (packed to 8, as `repr(C)` lays it out).
++#[repr(C)]
++#[derive(Default)]
++struct InitParams {
++    output: [u32; 2],
++    quality: i32,
++    flags: u32,
++    creation_node_mask: u32,
++    visible_node_mask: u32,
++    temp_buffer_heap: *mut c_void,
++    buffer_heap_offset: u64,
++    temp_texture_heap: *mut c_void,
++    texture_heap_offset: u64,
++    pipeline_library: *mut c_void,
++}
++
++/// `xess_d3d12_execute_params_t`.
++#[repr(C)]
++#[derive(Default)]
++struct ExecuteParams {
++    color: *mut c_void,
++    velocity: *mut c_void,
++    depth: *mut c_void,
++    exposure_scale: *mut c_void,
++    responsive_mask: *mut c_void,
++    output: *mut c_void,
++    jitter: [f32; 2],
++    exposure: f32,
++    reset_history: u32,
++    input: [u32; 2],
++    color_base: [u32; 2],
++    velocity_base: [u32; 2],
++    depth_base: [u32; 2],
++    responsive_mask_base: [u32; 2],
++    reserved0: [u32; 2],
++    output_base: [u32; 2],
++    descriptor_heap: *mut c_void,
++    descriptor_heap_offset: u32,
++}
++
++const _: () = {
++    assert!(std::mem::size_of::<InitParams>() == 64);
++    assert!(std::mem::offset_of!(InitParams, temp_buffer_heap) == 24);
++    assert!(std::mem::offset_of!(ExecuteParams, jitter) == 48);
++    assert!(std::mem::offset_of!(ExecuteParams, input) == 64);
++    assert!(std::mem::offset_of!(ExecuteParams, descriptor_heap) == 120);
++    assert!(std::mem::size_of::<ExecuteParams>() == 136);
++};
++
++type Handle = *mut c_void;
++type Size = [u32; 2];
++type Create = unsafe extern "C" fn(*mut c_void, *mut Handle) -> i32;
++type Destroy = unsafe extern "C" fn(Handle) -> i32;
++type Resolution =
++    unsafe extern "C" fn(Handle, *const Size, i32, *mut Size, *mut Size, *mut Size) -> i32;
++type Init = unsafe extern "C" fn(Handle, *const InitParams) -> i32;
++type Velocity = unsafe extern "C" fn(Handle, f32, f32) -> i32;
++type Exposure = unsafe extern "C" fn(Handle, f32) -> i32;
++type Execute = unsafe extern "C" fn(Handle, *mut c_void, *const ExecuteParams) -> i32;
++
++struct Api {
++    create: Create,
++    destroy: Destroy,
++    resolution: Resolution,
++    init: Init,
++    velocity: Velocity,
++    exposure: Exposure,
++    execute: Execute,
++}
++
++static PATH: OnceLock<PathBuf> = OnceLock::new();
++static API: OnceLock<Option<Api>> = OnceLock::new();
++static FAILED: AtomicBool = AtomicBool::new(false);
++
++pub(super) fn install() {
++    if let Ok(exe) = std::env::current_exe() {
++        let path = exe.with_file_name("libxess.dll");
++        if path.is_file() {
++            let _ = PATH.set(path);
++        }
++    }
++}
++
++/// The four engine entry points must be available even if XeSS is selected later in F1.
++pub(super) fn present() -> bool {
++    PATH.get().is_some()
++}
++
++fn load(path: &std::path::Path) -> Result<Api, String> {
++    use windows_sys::Win32::System::LibraryLoader::{
++        GetProcAddress, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32,
++        LoadLibraryExW,
++    };
++    let name: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
++    // SAFETY: terminated path; the module stays loaded for the life of the process.
++    let module = unsafe {
++        LoadLibraryExW(
++            name.as_ptr(),
++            null_mut(),
++            LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32,
++        )
++    };
++    if module.is_null() {
++        return Err(format!(
++            "loading libxess.dll: {}",
++            std::io::Error::last_os_error()
++        ));
++    }
++    macro_rules! export {
++        ($name:literal, $ty:ty) => {{
++            let name = $name;
++            // SAFETY: a live module, a C string and the signature from the SDK headers.
++            unsafe {
++                let f = GetProcAddress(module, name.as_ptr().cast())
++                    .ok_or_else(|| format!("missing {name:?}"))?;
++                std::mem::transmute::<unsafe extern "system" fn() -> isize, $ty>(f)
++            }
++        }};
++    }
++    Ok(Api {
++        create: export!(c"xessD3D12CreateContext", Create),
++        destroy: export!(c"xessDestroyContext", Destroy),
++        resolution: export!(c"xessGetOptimalInputResolution", Resolution),
++        init: export!(c"xessD3D12Init", Init),
++        velocity: export!(c"xessSetVelocityScale", Velocity),
++        exposure: export!(c"xessSetExposureMultiplier", Exposure),
++        execute: export!(c"xessD3D12Execute", Execute),
++    })
++}
++
++/// Probe device support before telling the engine to give up its own upscaler.
++pub(super) fn there() -> bool {
++    super::card::get().is_some_and(|card| available(&card.device))
++}
++
++fn available(device: &ID3D12Device) -> bool {
++    let Some(path) = PATH.get() else { return false };
++    !FAILED.load(Ordering::Relaxed)
++        && API
++            .get_or_init(|| {
++                load(path)
++                    .and_then(|api| {
++                        drop(Owned::create(&api, device)?);
++                        Ok(api)
++                    })
++                    .inspect_err(|why| tracing::warn!("XeSS: {why}; keeping the game's upscaler"))
++                    .ok()
++            })
++            .is_some()
++}
++
++fn check(call: &str, result: i32) -> Result<(), String> {
++    // Negative codes are errors; positive ones are SDK warnings.
++    if result < 0 {
++        Err(format!("XeSS: {call} failed ({result})"))
++    } else {
++        Ok(())
++    }
++}
++
++struct Owned {
++    handle: Handle,
++    destroy: Destroy,
++}
++
++// SAFETY: the context is used exclusively under the engine context lock and ownership
++// passes to the retirement queue only when no more calls can be made with it.
++unsafe impl Send for Owned {}
++
++impl Owned {
++    fn create(api: &Api, device: &ID3D12Device) -> Result<Self, String> {
++        let mut handle = null_mut();
++        // SAFETY: a live device and space for the returned handle.
++        check("create", unsafe {
++            (api.create)(device.as_raw(), &mut handle)
++        })?;
++        if handle.is_null() {
++            return Err("XeSS: null context".into());
++        }
++        Ok(Self {
++            handle,
++            destroy: api.destroy,
++        })
++    }
++}
++
++impl Drop for Owned {
++    fn drop(&mut self) {
++        // SAFETY: sole owner, either never submitted or all its lists have completed.
++        let result = unsafe { (self.destroy)(self.handle) };
++        if result < 0 {
++            tracing::warn!("XeSS: destroy failed ({result})");
++        }
++    }
++}
++
++const HIGH_RES_MV: u32 = 1;
++const INVERTED_DEPTH: u32 = 1 << 1;
++const EXPOSURE_TEXTURE: u32 = 1 << 2;
++const LDR_INPUT: u32 = 1 << 6;
++const JITTERED_MV: u32 = 1 << 7;
++const AUTO_EXPOSURE: u32 = 1 << 8;
++
++fn flags(hdr: bool, high: bool, inverted: bool, jittered: bool, exposure: bool) -> u32 {
++    let mut bits = if exposure {
++        EXPOSURE_TEXTURE
++    } else {
++        AUTO_EXPOSURE
++    };
++    if !hdr {
++        bits |= LDR_INPUT;
++    }
++    if high {
++        bits |= HIGH_RES_MV;
++    }
++    if inverted {
++        bits |= INVERTED_DEPTH;
++    }
++    if jittered {
++        bits |= JITTERED_MV;
++    }
++    bits
++}
++
++#[derive(Clone, Copy)]
++struct Range {
++    min: Size,
++    max: Size,
++}
++
++impl Range {
++    fn accepts(self, input: Size) -> bool {
++        (0..2).all(|i| input[i] != 0 && (self.min[i]..=self.max[i]).contains(&input[i]))
++    }
++}
++
++/// Native rounds each axis separately. Query both bounds rather than assuming a fixed
++/// mapping from the menu's quality names to Intel's (which changed in SDK 1.3).
++fn preset(
++    input: Size,
++    mut query: impl FnMut(i32) -> Option<Range>,
++) -> Result<(i32, Range), String> {
++    // XeSS AA (106) through Ultra Performance (100), tightest range first.
++    (100..=106)
++        .rev()
++        .find_map(|q| query(q).filter(|r| r.accepts(input)).map(|r| (q, r)))
++        .ok_or_else(|| format!("XeSS: no preset for {input:?}"))
++}
++
++struct Ready {
++    context: Owned,
++    output: Size,
++    flags: u32,
++    range: Range,
++    fresh: bool,
++}
++
++impl Ready {
++    fn new(
++        api: &Api,
++        device: &ID3D12Device,
++        input: Size,
++        output: Size,
++        flags: u32,
++    ) -> Result<Self, String> {
++        let context = Owned::create(api, device)?;
++        let (quality, range) = preset(input, |quality| {
++            let (mut best, mut min, mut max) = ([0; 2], [0; 2], [0; 2]);
++            // SAFETY: the new context and separate, live SDK dimension pairs.
++            let code = unsafe {
++                (api.resolution)(
++                    context.handle,
++                    &output,
++                    quality,
++                    &mut best,
++                    &mut min,
++                    &mut max,
++                )
++            };
++            (code >= 0).then_some(Range { min, max })
++        })?;
++        let params = InitParams {
++            output,
++            quality,
++            flags,
++            ..Default::default()
++        };
++        // SAFETY: this context has not been initialized or submitted yet.
++        check("init", unsafe { (api.init)(context.handle, &params) })?;
++        tracing::info!("XeSS: {input:?} to {output:?}, preset {quality}, flags {flags:#x}");
++        Ok(Self {
++            context,
++            output,
++            flags,
++            range,
++            fresh: true,
++        })
++    }
++}
++
++static RETIRED: Mutex<Vec<(Instant, Owned)>> = Mutex::new(Vec::new());
++
++/// Called by the renderer's existing pipeline maintenance thread. A wall-clock
++/// timeout is not sufficient: the GPU may still be using an old context after a reset.
++pub(super) fn sweep(through: impl Fn(Instant) -> bool) {
++    RETIRED
++        .lock()
++        .unwrap_or_else(|e| e.into_inner())
++        .retain(|(when, _)| !through(*when));
++}
++
++#[derive(Default)]
++pub(super) struct Context(Option<Ready>);
++
++impl Drop for Context {
++    fn drop(&mut self) {
++        self.retire();
++    }
++}
++
++impl Context {
++    fn retire(&mut self) {
++        if let Some(old) = self.0.take() {
++            RETIRED
++                .lock()
++                .unwrap_or_else(|e| e.into_inner())
++                .push((Instant::now(), old.context));
++        }
++    }
++
++    /// The list is private to this pass. The caller holds the inputs in shader-read
++    /// state and the output in UAV state and keeps them alive until submission completes.
++    pub(super) fn record(
++        &mut self,
++        device: &ID3D12Device,
++        list: &ID3D12GraphicsCommandList7,
++        frame: Frame<'_>,
++    ) -> Result<(), String> {
++        if FAILED.load(Ordering::Relaxed) {
++            return Err("XeSS: waiting for a frame reset".into());
++        }
++        let api = API
++            .get()
++            .and_then(Option::as_ref)
++            .ok_or("XeSS: not loaded")?;
++        self.run(api, device, list, frame).inspect_err(|why| {
++            // The next normal frame reset returns to the game's upscaler. Never pass
++            // a failed XeSS frame off as a successful DLSS or FSR dispatch.
++            if !FAILED.swap(true, Ordering::Relaxed) {
++                tracing::warn!("{why}; stretching the current picture until reset");
++            }
++        })
++    }
++
++    fn run(
++        &mut self,
++        api: &Api,
++        device: &ID3D12Device,
++        list: &ID3D12GraphicsCommandList7,
++        frame: Frame<'_>,
++    ) -> Result<(), String> {
++        let Frame {
++            color,
++            depth,
++            vectors,
++            exposure,
++            out,
++            output,
++            high,
++            hdr,
++            pre_exposure,
++            said,
++        } = frame;
++        let bits = flags(
++            hdr,
++            high,
++            said.inverted,
++            said.vectors_jittered,
++            exposure.is_some(),
++        );
++        let input = said.render;
++        if !self
++            .0
++            .as_ref()
++            .is_some_and(|r| r.output == output && r.flags == bits && r.range.accepts(input))
++        {
++            self.retire();
++            self.0 = Some(Ready::new(api, device, input, output, bits)?);
++        }
++        let state = self.0.as_mut().ok_or("XeSS: no context")?;
++        let handle = state.context.handle;
++        let [x, y] = said.vectors_scale.map(|v| if v == 0.0 { 1.0 } else { v });
++        let multiplier = if pre_exposure > 0.0 {
++            pre_exposure.recip()
++        } else {
++            1.0
++        };
++        let params = ExecuteParams {
++            color: color.as_raw(),
++            velocity: vectors.as_raw(),
++            depth: depth.as_raw(),
++            exposure_scale: exposure.map_or(null_mut(), Interface::as_raw),
++            output: out.as_raw(),
++            jitter: said.jitter,
++            exposure: 1.0,
++            reset_history: u32::from(said.reset || state.fresh),
++            input,
++            ..Default::default()
++        };
++        state.fresh = true;
++        // SAFETY: live, initialized context, exclusive recording and the resources above.
++        unsafe {
++            check("velocity scale", (api.velocity)(handle, x, y))?;
++            check("exposure multiplier", (api.exposure)(handle, multiplier))?;
++            check("execute", (api.execute)(handle, list.as_raw(), &params))?;
++        }
++        state.fresh = false;
++        Ok(())
++    }
++}
++
++/// Keep supplying a picture until the engine can safely reset the scaler.
++pub(super) fn with_fallback(
++    result: Result<(), String>,
++    stretch: impl FnOnce() -> Result<(), String>,
++) -> Result<bool, String> {
++    match result {
++        Ok(()) => Ok(true),
++        Err(why) => {
++            stretch().map_err(|other| format!("{why}; fallback failed: {other}"))?;
++            Ok(false)
++        }
++    }
++}
++
++pub(super) fn failed() -> bool {
++    FAILED.load(Ordering::Relaxed)
++}
++
++pub(super) struct Frame<'a> {
++    pub color: &'a ID3D12Resource,
++    pub depth: &'a ID3D12Resource,
++    pub vectors: &'a ID3D12Resource,
++    pub exposure: Option<&'a ID3D12Resource>,
++    pub out: &'a ID3D12Resource,
++    pub output: Size,
++    pub high: bool,
++    pub hdr: bool,
++    pub pre_exposure: f32,
++    pub said: Said,
++}
++
++#[cfg(test)]
++#[path = "xess_sr_tests.rs"]
++mod tests;
+diff --git a/native/crates/suspect-pc/src/render/xess_sr_tests.rs b/native/crates/suspect-pc/src/render/xess_sr_tests.rs
+new file mode 100644
+index 0000000..5521e47
+--- /dev/null
++++ b/native/crates/suspect-pc/src/render/xess_sr_tests.rs
+@@ -0,0 +1,230 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++use super::*;
++
++#[test]
++fn post_probe_failure_produces_one_picture_even_without_a_reset() {
++    let mut pictures = 0;
++    assert!(with_fallback(Ok(()), || panic!("two outputs")).unwrap());
++    for step in ["preset", "init", "execute", "waiting for a frame reset"] {
++        let result = with_fallback(Err(step.into()), || {
++            pictures += 1;
++            Ok(())
++        });
++        assert_eq!(result, Ok(false), "{step}");
++    }
++    assert_eq!(pictures, 4);
++    let why = with_fallback(Err("execute".into()), || Err("stretch".into())).unwrap_err();
++    assert!(why.contains("execute") && why.contains("stretch"));
++}
++
++/// No vendor library or game data. Force the post-probe error path and check the
++/// submitted D3D12 output instead of inferring a picture from the return code.
++#[test]
++#[ignore = "requires D3D12 with enhanced barriers; run alone"]
++fn failed_xess_dispatch_stretches_each_picture() {
++    use crate::render::passes::{Is, texture, turn};
++    use crate::render::testgpu::{Gpu, committed};
++    use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R32G32B32A32_FLOAT as FORMAT;
++    // SAFETY: the device and queue remain alive until both readbacks finish.
++    let gpu = unsafe {
++        let mut device: Option<ID3D12Device> = None;
++        D3D12CreateDevice(
++            None,
++            windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_11_0,
++            &mut device,
++        )
++        .unwrap();
++        let device = device.unwrap();
++        let queue = device
++            .CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC::default())
++            .unwrap();
++        Gpu { device, queue }
++    };
++    let size = [32, 16];
++    let input = texture(&gpu.device, size, FORMAT).unwrap();
++    let output = texture(&gpu.device, size, FORMAT).unwrap();
++    let buffer = committed(
++        &gpu.device,
++        D3D12_HEAP_TYPE_DEFAULT,
++        8192,
++        D3D12_RESOURCE_FLAG_NONE,
++    );
++    for (why, value) in [("execute", 0.25f32), ("waiting for reset", 0.75)] {
++        gpu.write_buffer(&buffer, 0, &value.to_le_bytes().repeat(2048));
++        gpu.copy_rows(&input, &buffer, FORMAT, size, 512, true);
++        gpu.run(|list| {
++            turn(list, &output, Is::Home, Is::Written);
++            let result = with_fallback(Err(why.into()), || {
++                crate::render::stretch::record(
++                    &gpu.device,
++                    list,
++                    (&input, FORMAT),
++                    [16, 8],
++                    (&output, FORMAT),
++                    size,
++                    [0.; 2],
++                )
++            });
++            assert_eq!(result, Ok(false));
++            turn(list, &output, Is::Written, Is::Home);
++        });
++        gpu.write_buffer(&buffer, 0, &[0; 8192]);
++        gpu.copy_rows(&output, &buffer, FORMAT, size, 512, false);
++        let data = gpu.read_buffer(&buffer, 0, 8192);
++        assert_eq!(data.len(), 8192);
++        for pixel in data.chunks_exact(16) {
++            let r = f32::from_le_bytes(pixel[..4].try_into().unwrap());
++            assert!((r - value).abs() < 1e-4, "{why}: {r}");
++        }
++    }
++}
++
++#[test]
++fn maps_motion_depth_and_exposure_independently() {
++    assert_eq!(flags(true, false, true, false, true), 0x06);
++    assert_eq!(flags(false, true, false, true, false), 0x1c1);
++    assert_eq!(flags(true, false, false, false, false), 0x100);
++}
++
++#[test]
++fn rounded_sizes_must_fit_both_axes_of_a_supported_preset() {
++    let ranges = |quality| {
++        let min = match quality {
++            106 => [2560, 1440],
++            104 => [1707, 960],
++            103 => [1506, 848],
++            _ => return None,
++        };
++        Some(Range {
++            min,
++            max: [2560, 1440],
++        })
++    };
++    assert_eq!(preset([2560, 1440], ranges).unwrap().0, 106);
++    assert_eq!(preset([1704, 960], ranges).unwrap().0, 103);
++    assert_eq!(preset([1712, 952], ranges).unwrap().0, 103);
++    assert!(preset([3000, 960], ranges).is_err());
++    assert!(preset([0, 0], ranges).is_err());
++}
++
++#[test]
++fn missing_runtime_is_not_loaded() {
++    let exe = std::env::current_exe().unwrap();
++    assert!(load(&exe.join("libxess.dll")).is_err());
++}
++
++#[test]
++#[ignore = "run separately on D3D12 without libxess.dll beside the executable"]
++fn missing_xess_runtime_leaves_the_api_unloaded() {
++    use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_11_0;
++    use windows::Win32::Graphics::Direct3D12::D3D12CreateDevice;
++
++    let exe = std::env::current_exe().unwrap();
++    assert!(!exe.with_file_name("libxess.dll").try_exists().unwrap());
++    // The missing-library path precedes capability checks and works on software D3D12 too.
++    let mut device: Option<ID3D12Device> = None;
++    // SAFETY: standard device creation with an initialized out parameter.
++    unsafe { D3D12CreateDevice(None, D3D_FEATURE_LEVEL_11_0, &mut device) }.unwrap();
++    install();
++    assert!(!present());
++    assert!(!available(&device.unwrap()));
++    assert!(API.get().is_none());
++}
++
++#[test]
++fn sdk_errors_are_not_success() {
++    assert!(check("create", -1).is_err());
++    assert!(check("execute", -4).is_err());
++    assert!(check("driver", 2).is_ok());
++}
++
++/// Opt-in: exercises Intel's actual DLL and reads back a synthetic image, no game files.
++#[test]
++#[ignore = "requires libxess.dll beside the test executable and a compatible D3D12 adapter"]
++fn xess_d3d12_readback() {
++    use crate::render::passes::{Is, texture, turn};
++    use crate::render::testgpu::{Gpu, committed};
++    use windows::Win32::Graphics::Dxgi::Common::*;
++
++    let gpu = Gpu::get().expect("D3D12 device");
++    install();
++    assert!(present(), "libxess.dll missing");
++    assert!(available(&gpu.device), "XeSS device probe failed");
++    let (input, output) = ([640, 360], [1280, 720]);
++    let format = DXGI_FORMAT_R16G16B16A16_FLOAT;
++    let color = texture(&gpu.device, input, format).unwrap();
++    let depth = texture(&gpu.device, input, DXGI_FORMAT_R32_FLOAT).unwrap();
++    let vectors = texture(&gpu.device, input, DXGI_FORMAT_R16G16_FLOAT).unwrap();
++    let out = texture(&gpu.device, output, format).unwrap();
++    let pitch = output[0] * 8;
++    let bytes = u64::from(pitch) * u64::from(output[1]);
++    let buffer = committed(
++        &gpu.device,
++        D3D12_HEAP_TYPE_DEFAULT,
++        bytes,
++        D3D12_RESOURCE_FLAG_NONE,
++    );
++    let fill = |t: &ID3D12Resource, fmt, size: Size, pixel: &[u8]| {
++        let data = pixel.repeat((size[0] * size[1]) as usize);
++        gpu.write_buffer(&buffer, 0, &data);
++        gpu.copy_rows(t, &buffer, fmt, size, size[0] * pixel.len() as u32, true);
++    };
++    fill(&vectors, DXGI_FORMAT_R16G16_FLOAT, input, &[0; 4]);
++    fill(&depth, DXGI_FORMAT_R32_FLOAT, input, &0.5f32.to_le_bytes());
++    fill(&color, format, input, &[0, 0x38, 0, 0x34, 0, 0x30, 0, 0x3c]);
++    fill(&out, format, output, &[0; 8]);
++    let mut context = Context::default();
++    for reset in [true, false] {
++        let said = Said {
++            render: input,
++            vectors_size: input,
++            vectors_scale: [640.0, 360.0],
++            jitter: [0.25, -0.25],
++            reset,
++            planes: [0.1, 1000.0],
++            fov: 1.0,
++            inverted: true,
++            vectors_jittered: false,
++        };
++        gpu.run(|list| {
++            let read = [&color, &depth, &vectors];
++            for t in read {
++                turn(list, t, Is::Home, Is::Read);
++            }
++            turn(list, &out, Is::Home, Is::Written);
++            let frame = Frame {
++                color: &color,
++                depth: &depth,
++                vectors: &vectors,
++                exposure: None,
++                out: &out,
++                output,
++                high: false,
++                hdr: true,
++                pre_exposure: 1.0,
++                said,
++            };
++            context.record(&gpu.device, list, frame).unwrap();
++            turn(list, &out, Is::Written, Is::Home);
++            for t in read {
++                turn(list, t, Is::Read, Is::Home);
++            }
++        });
++    }
++    gpu.copy_rows(&out, &buffer, format, output, pitch, false);
++    let middle = u64::from(output[1] / 2 * pitch + output[0] / 2 * 8);
++    let data = gpu.read_buffer(&buffer, middle, 8);
++    let [r, g, b] = [0, 2, 4].map(|i| u16::from_le_bytes([data[i], data[i + 1]]));
++    eprintln!("XeSS center, RGB16F: {r:04x} {g:04x} {b:04x}");
++    // Positive finite half-floats have the same order as their unsigned bit patterns.
++    assert!(
++        0 < b && b < g && g < r && r < 0x7c00,
++        "RGB: {r:x} {g:x} {b:x}"
++    );
++    drop(context);
++    sweep(|_| false);
++    assert!(!RETIRED.lock().unwrap().is_empty());
++    sweep(|_| true); // Gpu::run waited for both lists.
++    assert!(RETIRED.lock().unwrap().is_empty());
++    assert!(gpu.complaints().is_empty());
++}
+diff --git a/native/crates/suspect-pc/src/settings/mod.rs b/native/crates/suspect-pc/src/settings/mod.rs
+index f091fd2..b89d3e9 100644
+--- a/native/crates/suspect-pc/src/settings/mod.rs
++++ b/native/crates/suspect-pc/src/settings/mod.rs
+@@ -1491,7 +1491,7 @@ mod tests {
+         assert_eq!((value("upscaler"), value("frame_generator"), value("frame_generation")), (None, None, Some(5.0)));
+         assert_eq!((classics(&all), classics(&opts("frame_generator = ditto\nframe_generator = mvfg\n")), classics(&opts(""))), (Some("DittoSR"), None, None));
+         let mut before = opts("upscaler = XeSS\nframe_generator = xess\nframe_generation = 2x\n");
+-        assert_eq!(["upscaler", "frame_generator", "frame_generation"].map(|key| opt(&mut before, key).value()), [None, Some(5.0), Some(1.0)]);
++        assert_eq!(["upscaler", "frame_generator", "frame_generation"].map(|key| opt(&mut before, key).value()), [Some(4.0), Some(5.0), Some(1.0)]);
+         assert_eq!(opt(&mut opts("upscaler = dlss-rr\n"), "upscaler").value(), opt(&mut opts("upscaler = dlss\n"), "upscaler").value());
+         assert!(opt(&mut opts("upscaler = DLSS-RR\n"), "upscaler").value().is_some());
+         let mut file = file::File::parse(theirs);

@@ -48,6 +48,61 @@ const drawn = (main) => main.querySelectorAll('[data-option]').map((el) => el.ge
 
 // ---- every option is reached ----
 
+// Keep the upscaler preference separate from both frame generation settings.
+{
+  for (const version of ['3.2.0', '3.2.1', '3.2.2', '3.3.0', '3.3.1']) {
+    const stock = await open(`?later&engines=native&nativeversion=v${version}`);
+    stock.use('en');
+    await stock.go('nvidia');
+    const old = stock.main.querySelectorAll('[data-option]').find((el) => el.getAttribute('data-option') === 'upscaler');
+    assert.ok(!['button', 'option'].some((tag) => old.querySelectorAll(tag).some((el) => el.textContent.includes('XeSS'))));
+    await stock.core.invoke('native_options_change', { changes: [{ key: 'upscaler', value: 'xess' }] });
+    await stock.go('nvidia');
+    const saved = stock.main.querySelectorAll('[data-option]').find((el) => el.getAttribute('data-option') === 'upscaler');
+    assert.ok(saved.textContent.includes('XeSS SR ≥ 3.3.2'));
+    assert.ok(!['button', 'option'].some((tag) => saved.querySelectorAll(tag).some((el) => el.textContent.includes('XeSS'))));
+    const { rows } = await stock.core.invoke('native_options');
+    assert.equal(rows.find((r) => r.id === 'upscaler').value, 'xess');
+  }
+  const w = await open('?later&engines=native&nativeversion=v3.3.2');
+  w.use('en');
+  await w.go('nvidia');
+  const row = (key) => w.main.querySelectorAll('[data-option]').find((el) => el.getAttribute('data-option') === key);
+  // The generator's help mentions compatible upscalers. Check the choices, not the help.
+  const intelChoices = (key) => ['button', 'option'].flatMap((tag) => Array.from(row(key).querySelectorAll(tag), (el) => el.textContent))
+    .filter((label) => label.includes('XeSS'));
+  assert.deepEqual(intelChoices('upscaler'), ['Intel XeSS SR (libxess.dll)']);
+  assert.deepEqual(intelChoices('frame_generator'), ['Intel XeSS']);
+  assert.ok(row('frame_generation').textContent.includes('XeSS SR'));
+  const choices = [
+    ['frame_generation', 'off'], ['frame_generator', 'fsr'], ['upscaler', 'xess'], ['upscaler', ''],
+    ['upscaler', 'fsr'], ['frame_generation', '2x'], ['frame_generator', 'xess'],
+    ['frame_generation', 'off'], ['frame_generation', '2x'], ['upscaler', 'xess'],
+    ['frame_generation', 'off'], ['upscaler', ''], ['frame_generator', ''],
+  ];
+  const expected = new Map();
+  for (const [key, value] of choices) {
+    const control = row(key);
+    const list = control.querySelector('select');
+    if (list) {
+      assert.ok(list.querySelectorAll('option').some((o) => o.value === value), `${key}: ${value}`);
+      list.value = value;
+      await list.fire('change');
+    } else {
+      const label = w.window.nativeWord(key, value);
+      await control.querySelectorAll('button').find((b) => value ? b.textContent === label : b.classList.contains('def')).fire('click');
+    }
+    expected.set(key, value);
+    const { rows } = await w.core.invoke('native_options');
+    for (const [id, want] of expected) assert.equal(rows.find((r) => r.id === id).value, want, id);
+  }
+  const sent = w.calls.filter(([name]) => name === 'native_options_change');
+  assert.deepEqual(Array.from(sent, ([, { changes }]) => {
+    assert.equal(changes.length, 1);
+    return [changes[0].key, changes[0].value];
+  }), choices);
+}
+
 // Each of Native's options (native_settings.rs) is on a section of its page and has a name in the thirteen languages.
 {
   const w = await open('?later&engines=native');
