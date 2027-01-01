@@ -318,6 +318,53 @@ mod tests {
         assert_eq!(clear(home, &cfg, "all").unwrap(), 2, "also in the folder chosen");
     }
 
+    /// Native's cache in both places, as on a second drive that was used before: the one of the folder chosen is used, and
+    /// neither takes anything from the other or loses anything, there and back.
+    #[test]
+    fn should_keep_both_of_natives_caches_where_each_place_has_one() {
+        let s = Scratch::new("shader-cache-native-both");
+        let home = &s.0;
+        put(&home.root.join("built.exe"), "MZ");
+        crate::native::install(home, &home.root.join("built.exe"), "v3.2.0").unwrap();
+        let cfg = Config { engine: crate::native::NATIVE.into(), ..Config::default() };
+        let own = cachesize::native_own_cache(&home.root);
+        let other = home.root.join("other drive");
+        let there = other.join(NATIVE_CACHE_FOLDER);
+        // One file has the same name in both, with other contents; the chosen place has a part of a cache only.
+        let files = [
+            (own.join("pipelines").join("same.bin"), "from the old one"),
+            (own.join("pipelines").join("old.bin"), "old"),
+            (own.join("shaders").join("old.pack"), "older"),
+            (there.join("pipelines").join("same.bin"), "from the new"),
+            (there.join("pipelines").join("new.bin"), "new"),
+        ];
+        for (path, text) in &files {
+            put(path, text);
+        }
+        let whole = |when: &str| {
+            for (path, text) in &files {
+                assert_eq!(std::fs::read_to_string(path).ok().as_deref(), Some(*text), "{when}: {}", path.display());
+            }
+            let count = storage::measure(&own).1 + storage::measure(&there).1;
+            assert_eq!(count, files.len() as u64, "{when}: nothing was added to either");
+        };
+        assert_eq!(home.native_cache(), own);
+        // There, the same again (which takes in an old one only where there is none), back, and there once more.
+        for (folder, used, left) in [(Some(&other), &there, Some(24)), (Some(&other), &there, Some(24)), (None, &own, None), (Some(&other), &there, Some(24))] {
+            let when = format!("{folder:?}");
+            assert_eq!(relocate(home, folder.map(PathBuf::as_path)).unwrap(), 0, "{when}: nothing is moved");
+            assert_eq!(home.native_cache(), *used, "{when}");
+            assert_eq!((state(home, &cfg).path, state(home, &cfg).left), (used.display().to_string(), left), "{when}");
+            whole(&when);
+        }
+        // Only the player's word clears the old one, and the one in use stays whole.
+        assert_eq!(clear(home, &cfg, "left").unwrap(), 24);
+        assert!(!own.exists());
+        for (path, text) in &files[3..] {
+            assert_eq!(std::fs::read_to_string(path).unwrap(), *text);
+        }
+    }
+
     #[test]
     fn should_move_what_it_holds_and_come_back() {
         let s = Scratch::new("shader-cache-move");
