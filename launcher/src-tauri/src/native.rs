@@ -376,6 +376,9 @@ pub fn plan(home: &Home, cfg: &Config, pc: &Pc) -> Result<Start, String> {
     let mut env = BTreeMap::new();
     env.insert("SUSPECT_NATIVE_HOME".to_string(), dhome.display().to_string());
     env.insert("SUSPECT_NATIVE_GAME_DIR".to_string(), cfg.game_dir.clone());
+    // ViceGarageBoats reads LARP_GAME_DIR. VISE checks VISE_GAME_DIR first.
+    env.insert("LARP_GAME_DIR".to_string(), cfg.game_dir.clone());
+    env.insert("VISE_GAME_DIR".to_string(), cfg.game_dir.clone());
     // Named, so that what another install of it chose for this PC is not taken for ours.
     let cache = home.native_cache();
     env.insert("SUSPECT_NATIVE_CACHE_DIR".to_string(), cache.display().to_string());
@@ -1791,6 +1794,9 @@ mod tests {
         std::fs::write(game.join(GAME_EXE), b"").unwrap();
         let mut start = plan(home, &cfg, &pc).unwrap();
         assert!(!start.env.contains_key("SUSPECT_NATIVE_NO_MODS"));
+        for key in ["SUSPECT_NATIVE_GAME_DIR", "LARP_GAME_DIR", "VISE_GAME_DIR"] {
+            assert_eq!(start.env[key], cfg.game_dir, "{key} must point to the selected game folder");
+        }
         assert_eq!(start.env["SUSPECT_NATIVE_MODS_DIR"], home.mods().display().to_string(), "the folder of the Mods page");
         without_mods(&mut start);
         assert_eq!((start.env["SUSPECT_NATIVE_NO_MODS"].as_str(), start.settings["clean"].as_str()), ("1", "1"), "once without mods, and noted so");
