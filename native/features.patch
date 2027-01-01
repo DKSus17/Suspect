@@ -275734,3 +275734,857 @@ index ccc17e3dc7b7fecbb760fca8c1c46c26900e98cf..7f8e804aefd9edecb7d97d2534039236
          "no (off)"
      } else if one_view() {
          "no; the pack's programs open their views once"
+From d72e00a12b6139be14080327181b35580fc81d08 Mon Sep 17 00:00:00 2001
+From: p0zyte <147222772+p0zyte@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 19:01:35 -0600
+Subject: [PATCH 259/264] Native: ray tracing stays off on RX 6000
+
+On Windows these cards can hang while the structures for rays are built, and then only a restart of the PC helps. Nobody has tried the limit of four builds at once on such a card. So nothing is built there, and light and reflections are estimated as with ray_tracing = off. The documentation of SUSPECT_NATIVE_MENU_RT already said that it is off on RX 6000.
+
+F1 shows the row as off and says why. SUSPECT_NATIVE_RX6000_RAYS=1 lets the settings decide. Nothing changes under Wine.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ docs/environment-variables.md                 |  1 +
+ .../suspect-pc/src/panels/f1/base/ours.rs     |  6 ++++-
+ .../suspect-pc/src/panels/f1/base/ready.rs    | 11 ++++++++-
+ .../crates/suspect-pc/src/panels/f1/look.rs   |  3 ++-
+ native/crates/suspect-pc/src/render/card.rs   | 23 ++++++++++++++++---
+ native/crates/suspect-pc/src/render/light.rs  |  4 +++-
+ native/crates/suspect-pc/src/render/mod.rs    |  6 ++++-
+ native/crates/suspect-pc/src/settings/mod.rs  | 18 +++++++++++++--
+ native/docs/PC_RENDER.md                      |  4 +++-
+ 9 files changed, 65 insertions(+), 11 deletions(-)
+
+diff --git a/docs/environment-variables.md b/docs/environment-variables.md
+index b72060233b4c8b21b179cc7ce49b0bad4f3b8482..8e9b1360d34b884d93a66b74e728e4dea82bdb50 100644
+--- a/docs/environment-variables.md
++++ b/docs/environment-variables.md
+@@ -329,6 +329,7 @@ Set variables in PowerShell before running `suspect-native.exe`, for example `$e
+ | `SUSPECT_NATIVE_GLASS_RESOLVE` | `0`, `1` | unset | While ray tracing is off (`SUSPECT_NATIVE_MENU_RT=off`) the see-through layer's temporal resolve (`34992f2b65a789a5`) is left out, as glasses glow indoors otherwise; this is added to `SUSPECT_NATIVE_LEAVE_OUT`, not instead of it. `1` keeps the pass. With ray tracing on nothing changes. Read at the start. |
+ | `SUSPECT_NATIVE_DISTANT_RT_SHADOWS` | `0`, `1` | `1` | F1 > Lighting > Distant RT shadows: `0` adds the four distant ray-traced shadow passes to `SUSPECT_NATIVE_LEAVE_OUT`. They are the sun's shadows more than some 40 m away: in the native version `0` has its shadow maps reach some 160 m in their place. |
+ | `SUSPECT_NATIVE_BUILDS_AT_ONCE` | `0` to any number | unset (`4`) | Native version, for a test on RX 6000 cards and the Steam Deck alone: how many structures for rays are built beside each other at the most; `0`: no limit, and our own programs run beside them too, so `32` and `0` are two different tests. Try `32` first. With more than 4 the card may be lost, which is what the limit is for. |
++| `SUSPECT_NATIVE_RX6000_RAYS` | `1` | unset (ray tracing off) | Native version, Radeon RX 6000 cards under Windows alone: ray tracing stays off there whatever the settings say, because such cards were lost while they built structures for rays. `1` lets the settings decide, for a test: the card may be lost. Read at the start. |
+ | `SUSPECT_NATIVE_REFLECT_SKIP` | `0`, `1` | `0` | Adds ten reflection programs to `SUSPECT_NATIVE_LEAVE_OUT` (`068786c4b7e04851`, `0ffd3b911e35e7d0`, `1069ceb574bc92ca`, `3c9d23fa83d63d43`, `4031c6c05fa7ec48`, `441c0b3940ddfa2d`, `6547aeeef562cc81`, `780546beec578f2c`, `81c535cf85fd9fd5`, `cdaa46da629ca631`): the ones `main` leaves out of its wave-wide form, which, by reading the code, run split into two 32-lane halves (not checked per program). Your own `SUSPECT_NATIVE_LEAVE_OUT` list is kept. A runtime leave-out: the shader cache key does not change. Not yet A/B-tested in game. |
+ | `SUSPECT_NATIVE_PRELOAD_THREADS` | `low`, `medium`/`med`, `high`, `max`/`full`, `<1..32>` | by processors and memory | Does nothing in the game any more: `suspect-native.exe` makes all shaders before play ([kept shaders](kept-shaders.md)). |
+ | `SUSPECT_NATIVE_FAR_LEAVES` | `0`, `1` | `0` | Native, cards that trace rays: `1` lets far trees cast the shadow of their leaves, not of the flat cards these are on (the four programs of the sun's distant shadows). It does something only with ray tracing and Distant RT shadows on. It can shimmer, and it takes some of the card's time; neither was measured. Nobody has tried it on an RX 7000 card, which may be lost with it: these programs open textures and buffers by what each ray met. No pack is made anew; the pipelines of those programs are made at their first use, so the first start with it is none to measure. The log says at the start whether it is on and how many of the four run, or would: none where the pack is of an older version, is for a card without rays, or was made with `SUSPECT_NATIVE_RADEON_ONE_VIEW=1`. While it is on, the log also says every 300 frames how often each was recorded. It counts at the next start. |
+diff --git a/native/crates/suspect-pc/src/panels/f1/base/ours.rs b/native/crates/suspect-pc/src/panels/f1/base/ours.rs
+index 688a5bd462bfebd3813b2486227535154fd275dc..c882c0b74ed755e40d60cae7500fb90bbde07c19 100644
+--- a/native/crates/suspect-pc/src/panels/f1/base/ours.rs
++++ b/native/crates/suspect-pc/src/panels/f1/base/ours.rs
+@@ -92,11 +92,15 @@ pub(crate) fn at_once(row: &str) -> bool {
+     of.is_some_and(|s| matches!(s.target, Target::ScreenEffect(_) | Target::Darkening) && s.when == When::Now)
+ }
+ 
+-/// An environment variable says what it is.
++/// An environment variable says what it is, or the card does.
+ pub(crate) fn fixed(row: &str) -> bool {
+     shown(row).is_some_and(|o| o.fixed.is_some())
+ }
+ 
++pub(crate) fn fixed_by(row: &str) -> Option<&'static str> {
++    shown(row)?.fixed.map(|(_, by)| by).filter(|by| !by.is_empty())
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+diff --git a/native/crates/suspect-pc/src/panels/f1/base/ready.rs b/native/crates/suspect-pc/src/panels/f1/base/ready.rs
+index 72dd9ed0f8651cfe5e7ca6d523e63b99823dfb9d..b2bfa917206d5004095aac954ca8da7b2b4996d3 100644
+--- a/native/crates/suspect-pc/src/panels/f1/base/ready.rs
++++ b/native/crates/suspect-pc/src/panels/f1/base/ready.rs
+@@ -58,8 +58,17 @@ fn of_option(key: &str) -> &'static str {
+     }
+ }
+ 
++const RAYS_STAY_OFF: &str = "Off on RX 6000 cards: while they build what rays hit, the card can stop and the screen goes black. Light and reflections are estimated instead.";
++
++fn rays_stay_off(row: &str) -> bool {
++    row == "ray_tracing" && crate::render::card_keeps_rays_off()
++}
++
+ /// Why a row of the menu's own file cannot be changed.
+ fn why(row: &str) -> &'static str {
++    if rays_stay_off(row) {
++        return RAYS_STAY_OFF;
++    }
+     let always = ALWAYS.iter().find(|(of, _)| *of == row).map(|(_, why)| *why);
+     always.or_else(|| super::at_once::why(row)).or_else(|| lighting::locked(row).then(|| lighting::locked_note(row).map(extra::name)).flatten()).unwrap_or(LATER)
+ }
+@@ -93,7 +102,7 @@ pub(in crate::panels::f1) fn not_ready(s: &State, item: Item) -> Option<&'static
+ 
+ /// The same for a row of the menu's own file.
+ pub(in crate::panels::f1) fn start(row: &str) -> bool {
+-    !lighting::locked(row) && (WORKS.contains(&row) || row.starts_with("vibration_") || super::at_once::is(row) || super::begin::has(row) || super::ours::is(row))
++    !lighting::locked(row) && !rays_stay_off(row) && (WORKS.contains(&row) || row.starts_with("vibration_") || super::at_once::is(row) || super::begin::has(row) || super::ours::is(row))
+ }
+ 
+ #[cfg(test)]
+diff --git a/native/crates/suspect-pc/src/panels/f1/look.rs b/native/crates/suspect-pc/src/panels/f1/look.rs
+index c77dabaa293f70e19b2d34fdce2761ab95a0043b..c1af04a9b0788a92462e4e876cf1f59ef9f6fad2 100644
+--- a/native/crates/suspect-pc/src/panels/f1/look.rs
++++ b/native/crates/suspect-pc/src/panels/f1/look.rs
+@@ -3759,7 +3759,8 @@ fn view(s: &State) -> View {
+             if super::extra::follows_controller(i) {
+                 notes.push(t("look.start.follows_controller").to_owned());
+             } else if super::extra::fixed(i) {
+-                notes.push(warning(crate::panels::f1::base::core::i18n::format("look.start.fixed_by", &[&o.first.unwrap_or("")])));
++                let by = super::base::ours::fixed_by(o.key).or(o.first).unwrap_or("");
++                notes.push(warning(crate::panels::f1::base::core::i18n::format("look.start.fixed_by", &[&by])));
+             }
+             if o.key == "controls" {
+                 // Darner's fourth value, which the row's text came before.
+diff --git a/native/crates/suspect-pc/src/render/card.rs b/native/crates/suspect-pc/src/render/card.rs
+index 1b1bff9cb81dad232c5fa200f2c771ec05fecf3b..194582d26735322094761009c6989b952854001f 100644
+--- a/native/crates/suspect-pc/src/render/card.rs
++++ b/native/crates/suspect-pc/src/render/card.rs
+@@ -208,10 +208,20 @@ pub(super) fn rays_of(device: &ID3D12Device) -> i32 {
+     unsafe { asked::<D3D12_FEATURE_DATA_D3D12_OPTIONS5>(device, D3D12_FEATURE_D3D12_OPTIONS5) }.RaytracingTier.0
+ }
+ 
+-/// The card runs programs that trace rays. (`true` while there is none.)
++/// The card runs programs that trace rays, and may. (`true` while there is none.)
+ pub(super) fn traces() -> bool {
+     static TRACES: OnceLock<bool> = OnceLock::new();
+-    get().is_none_or(|c| *TRACES.get_or_init(|| rays_of(&c.device) >= D3D12_RAYTRACING_TIER_1_1.0))
++    !rays_stay_off() && get().is_none_or(|c| *TRACES.get_or_init(|| rays_of(&c.device) >= D3D12_RAYTRACING_TIER_1_1.0))
++}
++
++pub(super) fn rays_stay_off() -> bool {
++    static ASKED: OnceLock<bool> = OnceLock::new();
++    let asked = || *ASKED.get_or_init(|| std::env::var("SUSPECT_NATIVE_RX6000_RAYS").is_ok_and(|said| said.trim() == "1"));
++    keeps_rays_off(RADEON.get().copied().flatten(), crate::panels::on_wine(), asked())
++}
++
++fn keeps_rays_off(card: Option<Radeon>, wine: bool, asked: bool) -> bool {
++    card == Some(Radeon::Rdna2) && !wine && !asked
+ }
+ 
+ /// Whether a device has no memory of its own but the PC's (graphics inside a processor).
+@@ -677,10 +687,17 @@ mod tests {
+         assert_eq!(of(true), [false; 6], "graphics inside a processor have the PC's memory");
+     }
+ 
++    #[test]
++    fn rays_stay_off_on_an_rx_6000_unless_somebody_asks() {
++        let of = |card| [(false, false), (true, false), (false, true)].map(|(wine, asked)| keeps_rays_off(card, wine, asked));
++        assert_eq!(of(Some(Radeon::Rdna2)), [true, false, false]);
++        assert!([Some(Radeon::Rdna3), Some(Radeon::Later), None].into_iter().all(|card| of(card) == [false; 3]));
++    }
++
+     #[test]
+     fn amds_cards_are_told_apart() {
+         let of = |device| Radeon::of(0x1002, device);
+-        assert_eq!([0x73df, 0x73ff, 0x73ef].map(of), [Some(Radeon::Rdna2); 3]);
++        assert_eq!([0x73bf, 0x73df, 0x73ff, 0x73ef].map(of), [Some(Radeon::Rdna2); 4]);
+         assert_eq!([0x744c, 0x73f0].map(of), [Some(Radeon::Rdna3); 2]);
+         assert_eq!([0x7550, 0x7590, 0x15bf].map(of), [Some(Radeon::Later); 3]);
+         assert_eq!(Radeon::of(0x10de, 0x73df), None);
+diff --git a/native/crates/suspect-pc/src/render/light.rs b/native/crates/suspect-pc/src/render/light.rs
+index 7f9685939b825a16e8bc50bd04fbfdb9a45ef983..8011cbe7c94bd7ebe314949d074492d1e28374d9 100644
+--- a/native/crates/suspect-pc/src/render/light.rs
++++ b/native/crates/suspect-pc/src/render/light.rs
+@@ -62,7 +62,9 @@ pub(super) fn rays() -> bool {
+     *SAID.get_or_init(|| {
+         let traces = super::card::traces();
+         let on = traces && RAYS.load(Relaxed) && std::env::var("SUSPECT_NATIVE_PC_RENDER_RAYS").map_or(true, |v| v.trim() != "0");
+-        if !traces {
++        if super::card::rays_stay_off() {
++            tracing::warn!("PC renderer: ray tracing stays off on this RX 6000 card: Windows lost such cards while they built structures for rays (SUSPECT_NATIVE_RX6000_RAYS=1 lets it on)");
++        } else if !traces {
+             tracing::warn!("PC renderer: this card traces no rays out of ordinary programs (DXR 1.1): the game runs with ray tracing off");
+         }
+         if !on {
+diff --git a/native/crates/suspect-pc/src/render/mod.rs b/native/crates/suspect-pc/src/render/mod.rs
+index 4e460a2297d97690c7d3599b0b889ad7cff7077c..63ccfde2e8a976d135c9d11a59adb005e2f940e1 100644
+--- a/native/crates/suspect-pc/src/render/mod.rs
++++ b/native/crates/suspect-pc/src/render/mod.rs
+@@ -267,11 +267,15 @@ pub(crate) fn card_memory_to_be() -> u64 {
+     card::memory_of_the_first()
+ }
+ 
+-/// The card runs programs that trace rays (`true` while none is chosen).
++/// The card runs programs that trace rays, and may (`true` while none is chosen).
+ pub(crate) fn card_traces() -> bool {
+     card::traces()
+ }
+ 
++pub(crate) fn card_keeps_rays_off() -> bool {
++    card::rays_stay_off()
++}
++
+ /// Rays find something in this run ([`light::rays`]; the settings and the card are there).
+ pub(crate) fn rays() -> bool {
+     light::rays()
+diff --git a/native/crates/suspect-pc/src/settings/mod.rs b/native/crates/suspect-pc/src/settings/mod.rs
+index f091fd2134152699f9f02f65b40c6606cd6c83bb..64a53d1b2324d199494c27299acce731961eb27b 100644
+--- a/native/crates/suspect-pc/src/settings/mod.rs
++++ b/native/crates/suspect-pc/src/settings/mod.rs
+@@ -618,7 +618,7 @@ pub(crate) struct Shown {
+     /// What it is if nothing is chosen, if that is known.
+     pub(crate) usual: String,
+     pub(crate) pick: Option<usize>,
+-    /// An environment variable says it: the value, and which.
++    /// An environment variable or the card says it: the value, and the variable for it.
+     pub(crate) fixed: Option<(String, &'static str)>,
+ }
+ 
+@@ -639,11 +639,15 @@ pub(crate) fn shown() -> Vec<Shown> {
+             _ => o.def.target.layer_default().map(str::to_owned).or_else(|| o.own.map(|v| o.text(v))).unwrap_or_default(),
+         },
+         pick: o.pick,
+-        fixed: o.env.map(|v| (o.text(v), o.def.env.unwrap_or_default())),
++        fixed: kept_off(o.def.target, crate::render::card_keeps_rays_off()).or_else(|| o.env.map(|v| (o.text(v), o.def.env.unwrap_or_default()))),
+     });
+     all.collect()
+ }
+ 
++fn kept_off(target: Target, rays: bool) -> Option<(String, &'static str)> {
++    (rays && target == Target::Light(Light::Rays)).then(|| ("off".to_owned(), "SUSPECT_NATIVE_RX6000_RAYS"))
++}
++
+ /// It changes nothing in a picture of this size, whose interface is a picture of its own at any size (`layered`) or not.
+ fn in_vain(target: Target, (width, height): (u32, u32), layered: bool) -> bool {
+     match target {
+@@ -1322,6 +1326,16 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn a_card_that_keeps_rays_off_fixes_ray_tracing_alone() {
++        let of = |key: &str| SETTINGS.iter().find(|def| def.key == key).unwrap();
++        let fixed: Vec<_> = SETTINGS.iter().filter(|def| kept_off(def.target, true).is_some()).map(|def| def.key).collect();
++        assert_eq!(fixed, ["ray_tracing"]);
++        assert!(SETTINGS.iter().all(|def| kept_off(def.target, false).is_none()));
++        let (value, by) = kept_off(of("ray_tracing").target, true).unwrap();
++        assert!(of("ray_tracing").choices.iter().any(|c| c.text == value && c.value == 0.0) && by.starts_with("SUSPECT_NATIVE_"));
++    }
++
+     fn opts(text: &str) -> Vec<Opt> {
+         let mut all = options(Path::new("settings.ini"), &file::File::parse(text));
+         // (Whoever runs the tests may have some of the variables.)
+diff --git a/native/docs/PC_RENDER.md b/native/docs/PC_RENDER.md
+index 57ff5d155c24fe7c1e38a4920d341502477cda0f..c8ce27e35bafccad45d52a0e77cfd4d9a58b7283 100644
+--- a/native/docs/PC_RENDER.md
++++ b/native/docs/PC_RENDER.md
+@@ -1020,7 +1020,8 @@ functions of both kinds of contexts), `shaders/rays.hlsl`.
+   flag for a smaller copy is another than at its build; both can stop the card for good. On RX 6000 cards at most four builds run beside each other, and
+   nothing of ours beside them. Each four end in a wait of the whole card: one frame indoors had 351 builds in two calls, so 87 such waits more. What it
+   costs there is not measured, and neither the lost cards nor the number four were tried by us. `SUSPECT_NATIVE_BUILDS_AT_ONCE` is for whoever has such a
+-  card, or a Steam Deck, and is to go again once they have said what it does.
++  card, or a Steam Deck, and is to go again once they have said what it does. Under Windows RX 6000 cards build none of this by themselves: ray tracing stays
++  off there whatever the settings say (`card::rays_stay_off`), unless `SUSPECT_NATIVE_RX6000_RAYS=1` lets it on.
+ * **The bench** (`Rays::bench_for`) holds what a batch of builds needs while it is under way: unpacked triangles, the builder's notes, sizes. Nothing on it
+   outlives the batch, so the threads that record for the graphics queue need no more than one between them: a batch puts a barrier for everything that went before
+   in front of itself. It has 64 MiB, and 32 MiB more at a time once a build asks for more than there is. A recorder has it from the first build of a list to that list's
+@@ -1493,6 +1494,7 @@ was lost, so the log can still name them then.
+ | `SUSPECT_NATIVE_ANISO=<0 to 16>`, `SUSPECT_NATIVE_ANISO_ALL=0` | samples for surfaces seen at a slant (16); only where the engine's sampler asks for several itself. The paint of cars with a pattern never takes more than the engine asks for (`samplers.rs`, `DESCRIBED`) |
+ | `SUSPECT_NATIVE_PC_RENDER_WAIT=0` | a draw whose pipeline is not made yet is left out instead of waiting up to 5 s |
+ | `SUSPECT_NATIVE_PC_RENDER_RAYS=0` | no structures for rays are built: all are empty |
++| `SUSPECT_NATIVE_RX6000_RAYS=1` | a test, for RX 6000 cards under Windows alone: ray tracing may be on there. By itself it stays off, whatever the settings say. The card may be lost |
+ | `SUSPECT_NATIVE_PC_RENDER_HAIR=0` (F1: Finer hair with DLSS) | strands of hair two drawn pixels wide at least and blurred, as the title has them, with DLSS too. Without it: one pixel where DLSS makes the picture, and no blur close by (`render/hair.rs`) |
+ | `SUSPECT_NATIVE_PC_RENDER_NEAR=0`, `=1` | targets and depth rest in `COMMON` also with AMD's cards, or in the graphics queue's own layout with any card ("Where targets and depth rest"), to compare |
+ | `SUSPECT_NATIVE_PC_RENDER_LATE_TWINS=1` | a trial: depth textures begin without the twins for shaders' writes, and take their memory with the first one ("Textures", with the plan for it) |
+
+From b5b669f7cea3b90522003ce83f5f6d99f38bb17b Mon Sep 17 00:00:00 2001
+From: p0zyte <147222772+p0zyte@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 19:01:36 -0600
+Subject: [PATCH 260/264] Native: RX 6000 draws the power lines as RX 7000 does
+
+RX 7000 cards draw them without conservative rasterization, and the plants a car throws up one after another, because they hang there otherwise. RX 6000 cards are reported to hang in the power lines too, so they get both.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ NOTICE.md                                     |  1 +
+ native/crates/suspect-pc/src/render/spared.rs | 25 ++++++++++---------
+ 2 files changed, 14 insertions(+), 12 deletions(-)
+
+diff --git a/NOTICE.md b/NOTICE.md
+index efd88ff82a29836d3b714b907abf6d60accd845e..f02bf5f408c73b221533d9ac317695fd238d70ab 100644
+--- a/NOTICE.md
++++ b/NOTICE.md
+@@ -98,6 +98,7 @@ Darner is free software under the **GNU General Public License, version 3 or lat
+   - **The sun's shadow by the title's own program on AMD's cards** (`suspect-pack` `ours.rs` `SUN`): that AMD's compilers do worse by ours than by the translation is Coroq's finding (InternalEXE/coroq, commit `0a482c79`), GPL-3.0-or-later. No code was copied.
+   - **Radeon's care, second part** (Suspect's additions): Xiaohu Launcher by larpxiaohu (`github.com/larpxiaohu/xiaohu-launcher`, v4.1.2, commit `be5a8015`, GPL-3.0-or-later). From it: six more pixel programs whose killed lanes leave, and the rain's places in the heap on RX 6000 (`suspect_shader` `emit::LEAVE_AT_THE_KILL`, `RAIN`); an end to six walks along rays (`shaders/replace`); what RX 7000 and all Radeons go without (`suspect-pc` `render/spared.rs`, `plants`, `gathers`, `lamps`) and which chips are RX 7000's (`render/card.rs` `rdna3`, `suspect-pack` `is_rdna3`); nothing bound is nought wherever a program looks (`render/recorder.rs` `nothing`); structures that pass their piece of memory are not read (`render/structures.rs`); fewer threads for AMD's compiler (`render/filling.rs`); more of its ends counted as the driver's (`render/prepare.rs`, `apps/suspect` `native/prepare.rs`); where a read past all bounds began (`render/crash.rs`); and plain textures for the frame generator, on trial (`render/fsr_generated.rs`). It names ButterCream and Clancy by ka1qux as sources of its own.
+   - **Cables, ropes and dithered draws a Radeon stops at** (`suspect-pc` `render/spared.rs`, `ropes` and `dithered`; off unless asked for): the thirteen programs are Victory Bogdy's by ByBogdy and quiet_orbit's, the method DominickDuh's (Darner issue 490, pull request 403), facts about their pipelines the Coroq contributors' and Mandy's by OreoFR; GPL-3.0-or-later.
++  - **The power lines on RX 6000 cards** (Suspect's additions, `suspect-pc` `render/spared.rs`, `thin`): that they stop there too is said in Hustler-AMD's known problems by Macko (`git.gtahub.st/Macko/hustler-amd`), GPL-3.0-or-later. No code was copied.
+   - **Legacy multiplies without their rule where no class test reads them** (`darner_shader` `emit/bitcode/fastfp.rs` `relax_products`, `SUSPECT_NATIVE_CLASS_CONE`): Vodka 0.8.1's `relax_class_products` and one-sided products; following infinities and the sign of zeros through the arithmetic (`Reach`) is our own.
+   - **Shorter programs in the native renderer's pack** (`darner_shader` `emit/bitcode/opt/lean.rs`): ported from the converter in Hustler by CoinTosser (`git.gtahub.st/skodar/CoinTosser`, GPL-3.0-or-later), most of which is Vodka's by skuza: its whole clean-up stage (`emit/bitcode/opt.rs`), the "0 times anything is 0" rule taken off products among it, mesh programs in groups of 32 threads (`bitcode.rs`, `fold_mesh_wave32`), and the wave skips around costly selects (`opt/guarded.rs`, which names nerofrizzy's Whiskey v0.1.1 as its source).
+   - **Views, samplers and raw buffers bound by the root signature in the native renderer's pack** (`darner_shader` `emit/abi.rs`, `emit/lower/tables.rs`): the planner and the rules for what may be bound so are ported from the converter in Hustler by CoinTosser (`git.gtahub.st/skodar/CoinTosser`, GPL-3.0-or-later).
+diff --git a/native/crates/suspect-pc/src/render/spared.rs b/native/crates/suspect-pc/src/render/spared.rs
+index 2dedd108a9f95af526fcf377763e40ea3cae43db..031d427c641a2b12a2a22b5d637abe64286f47f7 100644
+--- a/native/crates/suspect-pc/src/render/spared.rs
++++ b/native/crates/suspect-pc/src/render/spared.rs
+@@ -2,9 +2,9 @@
+ //! for and with AMD's own driver, which is to say not under Wine ([`by_itself`]). `SUSPECT_NATIVE_RADEON_SPARE`, a list of words, says instead what is done,
+ //! for AMD's cards alone; `0` does none of it. None of us has such a card.
+ //!
+-//! * `thin` (by itself on RX 7000): the power lines are drawn as all else is. They are the engine's one pipeline that touches every pixel its triangles
+-//!   reach (conservative rasterization); far away they get thinner without, or have gaps.
+-//! * `plants` (by itself on RX 7000): of the plants a car throws up in the fields each draw waits for the one before. The picture stays as it is.
++//! * `thin` (by itself on RX 6000 and 7000): the power lines are drawn as all else is. They are the engine's one pipeline that touches every pixel its
++//!   triangles reach (conservative rasterization); far away they get thinner without, or have gaps.
++//! * `plants` (by itself on RX 6000 and 7000): of the plants a car throws up in the fields each draw waits for the one before. The picture stays as it is.
+ //! * `gathers` (by itself on all): two programs that gather light along rays wait for what was written before them, and what comes behind waits for them.
+ //! * `lamps` (by itself on all): the pass that notes how far away the glass of car lamps is, before it is drawn, is left out: with it lamps sparkle. The
+ //!   glass itself is drawn by other programs and stays.
+@@ -78,9 +78,9 @@ struct Spared {
+     explosions: bool,
+ }
+ 
+-/// What a Radeon is spared where nobody asks for anything.
+-fn by_itself(rdna3: bool, wine: bool) -> Spared {
+-    Spared { thin: rdna3 && !wine, plants: rdna3 && !wine, gathers: !wine, lamps: !wine, empty: !wine, ends: !wine, ..Spared::default() }
++/// What a Radeon is spared where nobody asks for anything. `stops`: it is one of those that stopped in the power lines, RX 6000 or 7000.
++fn by_itself(stops: bool, wine: bool) -> Spared {
++    Spared { thin: stops && !wine, plants: stops && !wine, gathers: !wine, lamps: !wine, empty: !wine, ends: !wine, ..Spared::default() }
+ }
+ 
+ impl Spared {
+@@ -123,7 +123,8 @@ fn spared() -> Spared {
+     }
+     *ASKED.get_or_init(|| {
+         let asked = std::env::var("SUSPECT_NATIVE_RADEON_SPARE").ok();
+-        let out = asked.as_deref().map_or_else(|| by_itself(card::is_rdna3(), crate::panels::on_wine()), Spared::of);
++        let stops = card::is_rdna3() || card::radeon() == Some(card::Radeon::Rdna2);
++        let out = asked.as_deref().map_or_else(|| by_itself(stops, crate::panels::on_wine()), Spared::of);
+         tracing::info!("PC renderer: this Radeon is spared {out:?}{}", if asked.is_some() { ", as SUSPECT_NATIVE_RADEON_SPARE says" } else { "" });
+         out
+     })
+@@ -216,11 +217,11 @@ mod tests {
+ 
+     #[test]
+     fn a_radeon_is_spared_by_itself_only_what_is_for_it() {
+-        let [rx_7000, other] = [true, false].map(|rdna3| by_itself(rdna3, false));
+-        assert_eq!((rx_7000, other), (Spared::of("thin,plants,gathers,lamps,empty,ends"), Spared::of("gathers,lamps,empty,ends")));
+-        assert_eq!([true, false].map(|rdna3| by_itself(rdna3, true)), [Spared::default(); 2], "another driver's troubles");
++        let [stops, other] = [true, false].map(|stops| by_itself(stops, false));
++        assert_eq!((stops, other), (Spared::of("thin,plants,gathers,lamps,empty,ends"), Spared::of("gathers,lamps,empty,ends")));
++        assert_eq!([true, false].map(|stops| by_itself(stops, true)), [Spared::default(); 2], "another driver's troubles");
+         // The plants wait each time, the power lines never; nothing but the lamps' pass is missing.
+-        assert!((0..9).all(|drawn| rx_7000.waits(PLANTS, drawn) && !rx_7000.waits(LINES[0], drawn) && !other.waits(PLANTS, drawn)));
+-        assert!(other.leaves_out(None, Some(LAMPS)) && !DITHERED.iter().any(|p| rx_7000.leaves_out(Some(EXPLOSIONS), Some(*p))));
++        assert!((0..9).all(|drawn| stops.waits(PLANTS, drawn) && !stops.waits(LINES[0], drawn) && !other.waits(PLANTS, drawn)));
++        assert!(other.leaves_out(None, Some(LAMPS)) && !DITHERED.iter().any(|p| stops.leaves_out(Some(EXPLOSIONS), Some(*p))));
+     }
+ }
+
+From ea3b75dc8f5de47c20d7a9e076ce7a96b6507728 Mon Sep 17 00:00:00 2001
+From: p0zyte <147222772+p0zyte@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 19:01:36 -0600
+Subject: [PATCH 261/264] Native: unbound reads find zeros on RX 6000
+
+A view by address alone has no end, so a program can read up to 4 GiB behind the buffer that stands for what nobody bound. On Radeons that buffer has 1 MiB, and behind it is other memory or none. 3.2.1 gave every card 4 GiB of addresses without memory, and RX 6000 and 7000 cards stopped as it began.
+
+Here every address has memory: 16 MiB of zeros, mapped 256 times into one reserved buffer, and a second such buffer for writes. That costs 32 MiB. If it cannot be made, it is 1 MiB as before. SUSPECT_NATIVE_RX6000_NOUGHTS=0 goes back to that.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ docs/environment-variables.md                 |  1 +
+ .../crates/suspect-pc/src/render/recorder.rs  | 61 +++++++++++++++++--
+ .../suspect-pc/src/render/recorder_tests.rs   | 26 +++++---
+ native/docs/PC_RENDER.md                      |  1 +
+ 4 files changed, 76 insertions(+), 13 deletions(-)
+
+diff --git a/docs/environment-variables.md b/docs/environment-variables.md
+index 8e9b1360d34b884d93a66b74e728e4dea82bdb50..f608bbee4b6068ce1dc9e2b3c2bafcb53b805c86 100644
+--- a/docs/environment-variables.md
++++ b/docs/environment-variables.md
+@@ -330,6 +330,7 @@ Set variables in PowerShell before running `suspect-native.exe`, for example `$e
+ | `SUSPECT_NATIVE_DISTANT_RT_SHADOWS` | `0`, `1` | `1` | F1 > Lighting > Distant RT shadows: `0` adds the four distant ray-traced shadow passes to `SUSPECT_NATIVE_LEAVE_OUT`. They are the sun's shadows more than some 40 m away: in the native version `0` has its shadow maps reach some 160 m in their place. |
+ | `SUSPECT_NATIVE_BUILDS_AT_ONCE` | `0` to any number | unset (`4`) | Native version, for a test on RX 6000 cards and the Steam Deck alone: how many structures for rays are built beside each other at the most; `0`: no limit, and our own programs run beside them too, so `32` and `0` are two different tests. Try `32` first. With more than 4 the card may be lost, which is what the limit is for. |
+ | `SUSPECT_NATIVE_RX6000_RAYS` | `1` | unset (ray tracing off) | Native version, Radeon RX 6000 cards under Windows alone: ray tracing stays off there whatever the settings say, because such cards were lost while they built structures for rays. `1` lets the settings decide, for a test: the card may be lost. Read at the start. |
++| `SUSPECT_NATIVE_RX6000_NOUGHTS` | `0` | unset (on) | Native version, Radeon RX 6000 cards alone: what a program reads of a buffer nobody bound has real zeros behind it for 4 GiB (16 MiB of memory shown again and again, and as much for writes). `0`: 1 MiB, as in 3.3.0. Read at the start. |
+ | `SUSPECT_NATIVE_REFLECT_SKIP` | `0`, `1` | `0` | Adds ten reflection programs to `SUSPECT_NATIVE_LEAVE_OUT` (`068786c4b7e04851`, `0ffd3b911e35e7d0`, `1069ceb574bc92ca`, `3c9d23fa83d63d43`, `4031c6c05fa7ec48`, `441c0b3940ddfa2d`, `6547aeeef562cc81`, `780546beec578f2c`, `81c535cf85fd9fd5`, `cdaa46da629ca631`): the ones `main` leaves out of its wave-wide form, which, by reading the code, run split into two 32-lane halves (not checked per program). Your own `SUSPECT_NATIVE_LEAVE_OUT` list is kept. A runtime leave-out: the shader cache key does not change. Not yet A/B-tested in game. |
+ | `SUSPECT_NATIVE_PRELOAD_THREADS` | `low`, `medium`/`med`, `high`, `max`/`full`, `<1..32>` | by processors and memory | Does nothing in the game any more: `suspect-native.exe` makes all shaders before play ([kept shaders](kept-shaders.md)). |
+ | `SUSPECT_NATIVE_FAR_LEAVES` | `0`, `1` | `0` | Native, cards that trace rays: `1` lets far trees cast the shadow of their leaves, not of the flat cards these are on (the four programs of the sun's distant shadows). It does something only with ray tracing and Distant RT shadows on. It can shimmer, and it takes some of the card's time; neither was measured. Nobody has tried it on an RX 7000 card, which may be lost with it: these programs open textures and buffers by what each ray met. No pack is made anew; the pipelines of those programs are made at their first use, so the first start with it is none to measure. The log says at the start whether it is on and how many of the four run, or would: none where the pack is of an older version, is for a card without rays, or was made with `SUSPECT_NATIVE_RADEON_ONE_VIEW=1`. While it is on, the log also says every 300 frames how often each was recorded. It counts at the next start. |
+diff --git a/native/crates/suspect-pc/src/render/recorder.rs b/native/crates/suspect-pc/src/render/recorder.rs
+index a8d3c94e074a67c05fc627832d0f653c64840323..1ca8d16ebde59e010769f500a67a9013caa34508 100644
+--- a/native/crates/suspect-pc/src/render/recorder.rs
++++ b/native/crates/suspect-pc/src/render/recorder.rs
+@@ -36,6 +36,7 @@ use super::crash;
+ use super::layouts::{Bound, Range, Tracker};
+ use super::listing;
+ use super::many;
++use super::mapper::{Mapper, Row};
+ use super::pipelines::{Made, Rectangles};
+ use super::plan::{Plan, Run, Source, StagePlan, TableCbv, WordsAt};
+ use super::programs::{Program, Programs};
+@@ -60,6 +61,7 @@ const PIECE: u64 = 64 << 10;
+ const NOTHING: u64 = 1 << 20;
+ /// All that 32 bits reach from an address on.
+ const REACH: u64 = 4 << 30;
++const NOUGHTS: u64 = 16 << 20;
+ /// No slot, no place, no value.
+ const NONE: u32 = u32::MAX;
+ /// Bytes that are written down of what a program that is looked at reads.
+@@ -178,6 +180,7 @@ pub(crate) struct Renderer {
+     /// Indirect arguments: draws, indexed draws, dispatches, mesh draws.
+     signatures: [ID3D12CommandSignature; 4],
+     nothing: Mapped,
++    lost: Option<Mapped>,
+     /// What takes a mesh pipeline's place in a list ([`mesh_rest`]); none where mesh pipelines may stay.
+     mesh_rest: Option<ID3D12PipelineState>,
+     pub(crate) kept: Kept,
+@@ -308,7 +311,8 @@ impl Renderer {
+                 signature(D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH_MESH, 12)?,
+             ],
+             pieces: Blocks::new((views.tables.bytes - WORDS) / PIECE),
+-            nothing: nothing(device)?,
++            nothing: nothing(device, space.mapper())?,
++            lost: lost(device, space.mapper()),
+             mesh_rest: mesh_rest::pipeline(device),
+             kept: Kept::new(space.clone()),
+             rays: Rays::new(device, space.mapper())?,
+@@ -2655,6 +2659,7 @@ impl Recorder {
+     unsafe fn stage(&mut self, list: &ID3D12GraphicsCommandList7, pipe: Pipe, n: usize, roots: &Roots, plan: &Plan, stage_no: u32, stage: &StagePlan, quad: u32) {
+         let r = self.shared();
+         let nothing = r.nothing.va;
++        let lost = r.lost.as_ref().map_or(nothing, |to| to.va);
+         let (_, constants, shader, unordered) = pipe.values();
+         // SAFETY: the caller's, all the way down.
+         unsafe {
+@@ -2687,8 +2692,8 @@ impl Recorder {
+                 let slot = self.searched(n, roots, v);
+                 self.set(list, n, v.param, Kind::Views, r.views.card(slot).ptr);
+             }
+-            for (all, (first, count), values, kind) in
+-                [(&stage.root_srvs, roots.shader, shader, Kind::Shader), (&stage.root_uavs, roots.unordered, unordered, Kind::Unordered)]
++            for (all, (first, count), values, kind, nothing) in
++                [(&stage.root_srvs, roots.shader, shader, Kind::Shader, nothing), (&stage.root_uavs, roots.unordered, unordered, Kind::Unordered, lost)]
+             {
+                 for v in all {
+                     let i = v.slot.wrapping_sub(first);
+@@ -2862,8 +2867,18 @@ fn why<T>(r: &Renderer, why: &str) -> Option<T> {
+ /// nothing lies. What is read there is nought, and what is written is lost. A view by an address alone has no end for the card, and the converter takes an
+ /// offset out of all bounds for one just below 2 GiB: behind a buffer of [`NOTHING`] that was somebody else's memory, or none at all, and the card was
+ /// lost. (From Xiaohu Native 4.1.2 by larpxiaohu, GPL-3.0-or-later, who has it on RX 9000 alone and with checks in the programs that ours lack.)
+-/// A Radeon has real noughts, as in 3.2.0: RX 6000 and 7000 cards stopped as 3.2.1 began, which had this on every card.
+-fn nothing(device: &ID3D12Device) -> Result<Mapped, String> {
++/// A Radeon has real noughts, as in 3.2.0: RX 6000 and 7000 cards stopped as 3.2.1 began, which had this on every card. On an RX 6000 they reach as far
++/// as a program can ([`noughts`]).
++fn nothing(device: &ID3D12Device, mapper: &Mapper) -> Result<Mapped, String> {
++    if noughts_reach() {
++        match noughts(device, mapper) {
++            Ok(all) => {
++                tracing::info!("PC renderer: what nobody bound has noughts for {} GiB on this Radeon, {} MiB of them again and again", REACH >> 30, NOUGHTS >> 20);
++                return Ok(all);
++            }
++            Err(why) => tracing::warn!("PC renderer: what nobody bound has no noughts for {} GiB: {why}", REACH >> 30),
++        }
++    }
+     if card::radeon().is_some() {
+         tracing::info!("PC renderer: what nobody bound has {} KiB of noughts on this Radeon", NOTHING >> 10);
+         return Mapped::new(device, NOTHING);
+@@ -2880,6 +2895,42 @@ fn nothing(device: &ID3D12Device) -> Result<Mapped, String> {
+     Ok(Mapped { va: unsafe { resource.GetGPUVirtualAddress() }, resource, cpu: 0, bytes: REACH, short: 0 })
+ }
+ 
++fn lost(device: &ID3D12Device, mapper: &Mapper) -> Option<Mapped> {
++    noughts_reach().then(|| noughts(device, mapper).ok()).flatten()
++}
++
++fn noughts_reach() -> bool {
++    static ASKED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    card::radeon() == Some(card::Radeon::Rdna2) && *ASKED.get_or_init(|| std::env::var("SUSPECT_NATIVE_RX6000_NOUGHTS").map_or(true, |said| said.trim() != "0"))
++}
++
++fn noughts(device: &ID3D12Device, mapper: &Mapper) -> Result<Mapped, String> {
++    const TILE: u64 = D3D12_TILED_RESOURCE_TILE_SIZE_IN_BYTES as u64;
++    const TILES: u32 = (NOUGHTS / TILE) as u32;
++    let desc = super::space::buffer_desc(REACH, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
++    let memory = D3D12_HEAP_DESC {
++        SizeInBytes: NOUGHTS,
++        Properties: D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() },
++        Flags: D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS,
++        ..Default::default()
++    };
++    let (mut made, mut heap): (Option<ID3D12Resource>, Option<ID3D12Heap>) = (None, None);
++    unsafe {
++        device.CreateReservedResource(&desc, D3D12_RESOURCE_STATE_COMMON, None, &mut made).map_err(err("addresses for noughts"))?;
++        device.CreateHeap(&memory, &mut heap).map_err(err("memory for noughts"))?;
++    }
++    let (resource, heap) = made.zip(heap).ok_or("no noughts")?;
++    unsafe { resource.SetPrivateDataInterface(&NOUGHTS_HEAP, &heap) }.map_err(err("noughts that keep their memory"))?;
++    card::stays(device, &heap, true);
++    let rows: Vec<_> = (0..(REACH / NOUGHTS) as u32).map(|n| Row { to: n * TILES, from: 0, tiles: TILES }).collect();
++    mapper.map(&resource, Some(&heap), &rows);
++    mapper.settle();
++    let va = unsafe { resource.GetGPUVirtualAddress() };
++    Ok(Mapped { va, resource, cpu: 0, bytes: REACH, short: 0 })
++}
++
++const NOUGHTS_HEAP: windows::core::GUID = windows::core::GUID::from_u128(0x6b1f_3c52_8d0e_4a77_9c15_2f60_00d2_4e01);
++
+ /// A list of rectangles as the pipeline draws them.
+ fn rectangles(how: Rectangles, work: Work) -> Option<Work> {
+     match (how, work) {
+diff --git a/native/crates/suspect-pc/src/render/recorder_tests.rs b/native/crates/suspect-pc/src/render/recorder_tests.rs
+index 27ccc6ce62625b5485fbf050bdfd9b5e30cd2ed5..1efea0c818612fde615a7bc8bd937ea7f6434669 100644
+--- a/native/crates/suspect-pc/src/render/recorder_tests.rs
++++ b/native/crates/suspect-pc/src/render/recorder_tests.rs
+@@ -2399,18 +2399,28 @@ mod smooth;
+ #[test]
+ fn what_nobody_bound_is_nought_wherever_a_program_looks() {
+     let Some(gpu) = Gpu::get() else { return };
+-    let nothing = super::nothing(&gpu.device).expect("a buffer");
+-    assert_eq!((nothing.bytes, nothing.va != 0), (REACH, true));
+-    for at in [0, 0x0fff_fffc, 0x7fff_ffc0, 0xffff_fff0] {
+-        assert_eq!(gpu.read_buffer(&nothing.resource, at, 16), [0; 16], "{at:#x}");
+-    }
+-    // Radeons have memory there, as in 3.2.0.
++    let mapper = Mapper::new(&gpu.device).expect("a mapper");
++    let looks = |nothing: &Mapped| {
++        assert_eq!((nothing.bytes, nothing.va != 0, nothing.cpu), (REACH, true, 0));
++        for at in [0, 0x0fff_fffc, 0x7fff_ffc0, 0xffff_fff0] {
++            assert_eq!(gpu.read_buffer(&nothing.resource, at, 16), [0; 16], "{at:#x}");
++        }
++    };
++    looks(&super::nothing(&gpu.device, &mapper).expect("a buffer"));
++    assert!(super::lost(&gpu.device, &mapper).is_none());
++    // Radeons have memory there, as in 3.2.0; an RX 6000 has it wherever a program looks, and elsewhere what is written.
+     use crate::render::card::{Radeon, TEST_RADEON};
+-    for kind in [Radeon::Rdna2, Radeon::Rdna3, Radeon::Later] {
++    for kind in [Radeon::Rdna3, Radeon::Later] {
+         TEST_RADEON.set(Some(kind));
+-        let nothing = super::nothing(&gpu.device).expect("a buffer");
++        let nothing = super::nothing(&gpu.device, &mapper).expect("a buffer");
+         assert_eq!((nothing.bytes, nothing.cpu != 0), (NOTHING, true), "{kind:?}");
++        assert!(super::lost(&gpu.device, &mapper).is_none(), "{kind:?}");
+     }
++    TEST_RADEON.set(Some(Radeon::Rdna2));
++    let (nothing, lost) = (super::nothing(&gpu.device, &mapper).expect("a buffer"), super::lost(&gpu.device, &mapper).expect("another"));
++    looks(&nothing);
++    looks(&lost);
++    assert_ne!(nothing.va, lost.va);
+     TEST_RADEON.set(None);
+     assert_eq!(gpu.complaints(), Vec::<String>::new());
+ }
+diff --git a/native/docs/PC_RENDER.md b/native/docs/PC_RENDER.md
+index c8ce27e35bafccad45d52a0e77cfd4d9a58b7283..2ae91a6d28112e29da233b1522118bfe80899d75 100644
+--- a/native/docs/PC_RENDER.md
++++ b/native/docs/PC_RENDER.md
+@@ -1495,6 +1495,7 @@ was lost, so the log can still name them then.
+ | `SUSPECT_NATIVE_PC_RENDER_WAIT=0` | a draw whose pipeline is not made yet is left out instead of waiting up to 5 s |
+ | `SUSPECT_NATIVE_PC_RENDER_RAYS=0` | no structures for rays are built: all are empty |
+ | `SUSPECT_NATIVE_RX6000_RAYS=1` | a test, for RX 6000 cards under Windows alone: ray tracing may be on there. By itself it stays off, whatever the settings say. The card may be lost |
++| `SUSPECT_NATIVE_RX6000_NOUGHTS=0` | for RX 6000 cards alone: what nobody bound has 1 MiB of noughts behind it, as in 3.3.0, and not 4 GiB |
+ | `SUSPECT_NATIVE_PC_RENDER_HAIR=0` (F1: Finer hair with DLSS) | strands of hair two drawn pixels wide at least and blurred, as the title has them, with DLSS too. Without it: one pixel where DLSS makes the picture, and no blur close by (`render/hair.rs`) |
+ | `SUSPECT_NATIVE_PC_RENDER_NEAR=0`, `=1` | targets and depth rest in `COMMON` also with AMD's cards, or in the graphics queue's own layout with any card ("Where targets and depth rest"), to compare |
+ | `SUSPECT_NATIVE_PC_RENDER_LATE_TWINS=1` | a trial: depth textures begin without the twins for shaders' writes, and take their memory with the first one ("Textures", with the plan for it) |
+
+From 3db3c127f1a7c78535eb7d707243db079d29227d Mon Sep 17 00:00:00 2001
+From: p0zyte <147222772+p0zyte@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 19:01:36 -0600
+Subject: [PATCH 262/264] Native: the indirect light picks views per lane on RX
+ 6000
+
+Program 3e7c51f5a390d0f0 picks its views by an index that differs between lanes. It is marked so now, as 3e28ebd6128bd351 and the rain are. Only the packs of RX 6000 cards get a new number, and only this program is made again there.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ NOTICE.md                                     |  1 +
+ apps/suspect/src/native/making.rs             |  4 ++--
+ crates/suspect-pack/src/lib.rs                | 10 ++++++++--
+ crates/suspect-shader/src/emit/cards_tests.rs | 12 ++++++++++++
+ crates/suspect-shader/src/emit/mod.rs         |  8 ++++++--
+ crates/suspect-shader/src/emit/shader.rs      | 10 ++++++++--
+ 6 files changed, 37 insertions(+), 8 deletions(-)
+
+diff --git a/NOTICE.md b/NOTICE.md
+index f02bf5f408c73b221533d9ac317695fd238d70ab..4dcf3a554a84b59ded24d62b88acec2c5b35a78d 100644
+--- a/NOTICE.md
++++ b/NOTICE.md
+@@ -99,6 +99,7 @@ Darner is free software under the **GNU General Public License, version 3 or lat
+   - **Radeon's care, second part** (Suspect's additions): Xiaohu Launcher by larpxiaohu (`github.com/larpxiaohu/xiaohu-launcher`, v4.1.2, commit `be5a8015`, GPL-3.0-or-later). From it: six more pixel programs whose killed lanes leave, and the rain's places in the heap on RX 6000 (`suspect_shader` `emit::LEAVE_AT_THE_KILL`, `RAIN`); an end to six walks along rays (`shaders/replace`); what RX 7000 and all Radeons go without (`suspect-pc` `render/spared.rs`, `plants`, `gathers`, `lamps`) and which chips are RX 7000's (`render/card.rs` `rdna3`, `suspect-pack` `is_rdna3`); nothing bound is nought wherever a program looks (`render/recorder.rs` `nothing`); structures that pass their piece of memory are not read (`render/structures.rs`); fewer threads for AMD's compiler (`render/filling.rs`); more of its ends counted as the driver's (`render/prepare.rs`, `apps/suspect` `native/prepare.rs`); where a read past all bounds began (`render/crash.rs`); and plain textures for the frame generator, on trial (`render/fsr_generated.rs`). It names ButterCream and Clancy by ka1qux as sources of its own.
+   - **Cables, ropes and dithered draws a Radeon stops at** (`suspect-pc` `render/spared.rs`, `ropes` and `dithered`; off unless asked for): the thirteen programs are Victory Bogdy's by ByBogdy and quiet_orbit's, the method DominickDuh's (Darner issue 490, pull request 403), facts about their pipelines the Coroq contributors' and Mandy's by OreoFR; GPL-3.0-or-later.
+   - **The power lines on RX 6000 cards** (Suspect's additions, `suspect-pc` `render/spared.rs`, `thin`): that they stop there too is said in Hustler-AMD's known problems by Macko (`git.gtahub.st/Macko/hustler-amd`), GPL-3.0-or-later. No code was copied.
++  - **The indirect light on RX 6000 cards** (Suspect's additions, `suspect_shader` `emit::INDIRECT_LIGHT`): that its places in the heap differ between lanes is said in larp-amd's options by iceboerg00 (`heap_nonuniform`), GPL-3.0-or-later. No code was copied.
+   - **Legacy multiplies without their rule where no class test reads them** (`darner_shader` `emit/bitcode/fastfp.rs` `relax_products`, `SUSPECT_NATIVE_CLASS_CONE`): Vodka 0.8.1's `relax_class_products` and one-sided products; following infinities and the sign of zeros through the arithmetic (`Reach`) is our own.
+   - **Shorter programs in the native renderer's pack** (`darner_shader` `emit/bitcode/opt/lean.rs`): ported from the converter in Hustler by CoinTosser (`git.gtahub.st/skodar/CoinTosser`, GPL-3.0-or-later), most of which is Vodka's by skuza: its whole clean-up stage (`emit/bitcode/opt.rs`), the "0 times anything is 0" rule taken off products among it, mesh programs in groups of 32 threads (`bitcode.rs`, `fold_mesh_wave32`), and the wave skips around costly selects (`opt/guarded.rs`, which names nerofrizzy's Whiskey v0.1.1 as its source).
+   - **Views, samplers and raw buffers bound by the root signature in the native renderer's pack** (`darner_shader` `emit/abi.rs`, `emit/lower/tables.rs`): the planner and the rules for what may be bound so are ported from the converter in Hustler by CoinTosser (`git.gtahub.st/skodar/CoinTosser`, GPL-3.0-or-later).
+diff --git a/apps/suspect/src/native/making.rs b/apps/suspect/src/native/making.rs
+index 501fcb6f997ffe927e485236c60c8b8e8ff27c2c..d858e3c7f0a432001913e073b2e70408517af585 100644
+--- a/apps/suspect/src/native/making.rs
++++ b/apps/suspect/src/native/making.rs
+@@ -85,8 +85,8 @@ pub(super) const STEPS: [Step; 1] = [
+     // are ours there: all six, and on NVIDIA's three (`3d121c93c7f9a057`, `a74a0746279f960d`, `aeb93e0888250bd3`). With them, and as 7 on AMD's and 8
+     // on Intel's: the power cables as the title has them, the light on water, the opaque reflections, and the indirect light where every probe
+     // faces elsewhere (`CABLES` and `MENDED` of `suspect-pack`). RX 6000 and 7000 cards had AMD's 6 before they had numbers of their own, and go on
+-    // from there. The former's word got more behind it, so theirs is made again.)
+-    Step { file: "render.pack", tag: b"HUSTLER2", version: 6, nvidia: 7, amd: 7, rdna2: 7, rdna3: 7, parted: 6, intel: 8, label: "native.step.programs", room: 2 << 30, make: Some(super::programs::make) },
++    // from there. The former's word got more behind it, so theirs is made again. 8 on RX 6000 cards: the indirect light (`emit::INDIRECT_LIGHT`).)
++    Step { file: "render.pack", tag: b"HUSTLER2", version: 6, nvidia: 7, amd: 7, rdna2: 8, rdna3: 7, parted: 6, intel: 8, label: "native.step.programs", room: 2 << 30, make: Some(super::programs::make) },
+ ];
+ 
+ /// The raw forms of the programs behind the reflections, for players who want those (`rr_raw`): the program does without. The other pack stays as it
+diff --git a/crates/suspect-pack/src/lib.rs b/crates/suspect-pack/src/lib.rs
+index ea20e149f2274d6fe19c5e5e166922ab53866018..af766b330d92df53bc0bbc29480b5a7a9575a63b 100644
+--- a/crates/suspect-pack/src/lib.rs
++++ b/crates/suspect-pack/src/lib.rs
+@@ -441,6 +441,10 @@ fn exact(hash: u64) -> bool {
+ /// Whoever changes what the converter makes of a program names it here and raises the numbers of the cards it changes for (`making.rs` of the native
+ /// version). So too for one of `emit::TOUCHES` that is no longer on trial: that one is for every card, so it stands before what is said of AMD's.
+ fn anew(hash: u64) -> bool {
++    // (RX 6000 cards alone had their number go up since 3.3.0, and have all the rest from there.)
++    if emit::host_rdna2() {
++        return hash == emit::INDIRECT_LIGHT;
++    }
+     // (On every card. The reflections' eleven are still on trial, `emit::TOUCH_REFLECTIONS`, and come out as before where nobody asks for that.)
+     if CABLES.contains(&hash) || CABLE_SHADOWS.contains(&hash) || MENDED.contains(&hash) || emit::has_fresh_rays(hash) {
+         return true;
+@@ -1366,10 +1370,12 @@ mod tests {
+         let _host = host();
+         let theirs = || emit::LEAVE_AT_THE_KILL.into_iter().chain(emit::RAIN);
+         set_card(AMDS);
+-        assert!(theirs().all(anew) && ![GLASS, SHORT_PLACES[0], EXACT[0], 1].into_iter().any(anew));
++        assert!(theirs().all(anew) && ![emit::INDIRECT_LIGHT, GLASS, SHORT_PLACES[0], EXACT[0], 1].into_iter().any(anew));
++        set_card(Card { rdna2: true, ..AMDS });
++        assert!(anew(emit::INDIRECT_LIGHT) && !theirs().chain(CABLES).chain(MENDED).chain([GLASS, SHORT_PLACES[0], EXACT[0], 1]).any(anew));
+         for card in [Card { nvidia: false, ..CARD }, CARD] {
+             set_card(card);
+-            assert!(!theirs().chain([GLASS, COUNTS[0], PATTERNS[0], 1]).any(anew), "{card}");
++            assert!(!theirs().chain([emit::INDIRECT_LIGHT, GLASS, COUNTS[0], PATTERNS[0], 1]).any(anew), "{card}");
+         }
+     }
+ 
+diff --git a/crates/suspect-shader/src/emit/cards_tests.rs b/crates/suspect-shader/src/emit/cards_tests.rs
+index 078b5c4837b36a339f2f99516b945cb1d9d2c927..36adafdc5d0563702a1e05ace9adcdf87a91d49d 100644
+--- a/crates/suspect-shader/src/emit/cards_tests.rs
++++ b/crates/suspect-shader/src/emit/cards_tests.rs
+@@ -172,6 +172,18 @@ fn a_radeon_has_the_clean_up_alone_where_it_is_asked_for() {
+     }
+ }
+ 
++#[test]
++fn the_programs_that_lost_an_rx_6000_have_places_of_each_lanes_own() {
++    let differ = shader::places_differ_on_rdna2;
++    for hash in [shader::INDIRECT_LIGHT, 0x3e28_ebd6_128b_d351] {
++        assert!([false, true].into_iter().all(|sampler| differ(hash, sampler)), "{hash:#018x}");
++    }
++    for hash in shader::RAIN {
++        assert_eq!([false, true].map(|sampler| differ(hash, sampler)), [true, false], "{hash:#018x}");
++    }
++    assert!(![ANY, 0, LEAVE_AT_THE_KILL[0]].into_iter().any(|hash| differ(hash, false) || differ(hash, true)));
++}
++
+ /// Bytes from several distances are taken one by one on an Intel card, and give the console's word; what moves by one distance, or repeats a sign,
+ /// is made as for every other card.
+ #[cfg(windows)]
+diff --git a/crates/suspect-shader/src/emit/mod.rs b/crates/suspect-shader/src/emit/mod.rs
+index 1929450570c7c9dcda5c6925ea067ab429589297..d6c772cfeadc0a3342c7fec81658c779eae7eaa9 100644
+--- a/crates/suspect-shader/src/emit/mod.rs
++++ b/crates/suspect-shader/src/emit/mod.rs
+@@ -150,7 +150,7 @@ pub use lower::reflection_color::raw_reflection_for;
+ pub use rect::rect_list_gs;
+ pub use shader::{
+     BYTES_IN_HEAP, CONSTANTS_IN_HEAP, CONSTANTS_REACH, GLASS_SMUDGE_FULL_BIT, GLASS_SMUDGE_SLOT_MASK, MEMORY_FAULTS,
+-    MEMORY_PAGES, RAIN, ROOTED_CBV, TABLED_SRV, WHOLE_LIST, LIST_LEAD, LISTED_SHIFT, LISTED_SLOT, ROOT_CBV_SPACE, SAMPLER_SPACE, SLOT_FAULTS, SLOT_MEMORY, SHIFT_STRUCTURE, SLOT_SHIFTS, SLOT_STRIDES,
++    INDIRECT_LIGHT, MEMORY_PAGES, RAIN, ROOTED_CBV, TABLED_SRV, WHOLE_LIST, LIST_LEAD, LISTED_SHIFT, LISTED_SLOT, ROOT_CBV_SPACE, SAMPLER_SPACE, SLOT_FAULTS, SLOT_MEMORY, SHIFT_STRUCTURE, SLOT_SHIFTS, SLOT_STRIDES,
+     SLOT_STRIDES_COUNT, SLOT_TABLES, USER_DATA_SPACE, USER_GLASS_SMUDGE_UAV, USER_GROUP_BASE, USER_MEMORY_BASE,
+ USER_FRAMES, USER_STRANDS, USER_QUAD_MASK, USER_REFLECTION_FRAME, USER_REFLECTION_RESOLVE, USER_POSTFX_STRIPS, USER_RAW_SHIFTS, USER_ZERO,
+     USER_VIEW_ADDRESS, USER_VIEW_BIAS, VIEW_INTEGER, VIEW_SIGNED, VIEW_STRIDE_BITS, heap_view_slot, set_view_heap_limit, set_view_title_limit, view_heap_limit, view_title_limit,
+@@ -420,7 +420,7 @@ static RADEON: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0)
+ /// * no lane asks its quad whether to go on past a kill ([`translate_built`]): SousaTrashBin;
+ /// * what a group's threads hand each other through memory is coherent for all of them (`shader::Shader::coherent_views`): the console
+ ///   runs a group on one unit of its card, these cards on two with a cache each;
+-/// * one program's places are said to differ between lanes on RX 6000 cards (`shader::Shader::heap_handle`): ka1qux.
++/// * some programs' places are said to differ between lanes on RX 6000 cards (`shader::Shader::heap_handle`): ka1qux, and iceboerg00 of larp-amd.
+ ///
+ /// The programs of Darner's own renderer stay as they are, and so do the translations players keep.
+ pub fn set_radeon(card: Option<Radeon>) {
+@@ -454,6 +454,10 @@ pub(crate) fn radeon() -> Option<Radeon> {
+     }
+ }
+ 
++pub fn host_rdna2() -> bool {
++    radeon().is_some_and(Radeon::is_rdna2)
++}
++
+ static RADEON_CLEAN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+ 
+ /// For the programs of the native renderer's pack on an AMD card, beside [`set_radeon`]: they get the clean-up stage of [`lean`] ones too
+diff --git a/crates/suspect-shader/src/emit/shader.rs b/crates/suspect-shader/src/emit/shader.rs
+index 0bd839281c5ca9e086d8940864771b6ab807c954..f158db5463dbd5132ad2389926dcb029eef775e3 100644
+--- a/crates/suspect-shader/src/emit/shader.rs
++++ b/crates/suspect-shader/src/emit/shader.rs
+@@ -339,6 +339,12 @@ const DECALS_CUT: u64 = 0x3e28_ebd6_128b_d351;
+ /// later ones we wait for somebody to have looked, for what [`DECALS_CUT`] did there.)
+ pub const RAIN: [u64; 3] = [0x175b_7bea_0cfc_9a9c, 0x6497_4027_a11d_aa59, 0x89e9_ab13_95b5_d1c9];
+ 
++pub const INDIRECT_LIGHT: u64 = 0x3e7c_51f5_a390_d0f0;
++
++pub(crate) fn places_differ_on_rdna2(hash: u64, sampler: bool) -> bool {
++    matches!(hash, DECALS_CUT | INDIRECT_LIGHT) || !sampler && RAIN.contains(&hash)
++}
++
+ /// See [`VIEW_LIMIT`]: `null_slot` is the last slot of the host's view heap, kept null.
+ pub fn set_view_heap_limit(null_slot: u32) {
+     VIEW_LIMIT.store(null_slot, std::sync::atomic::Ordering::Relaxed);
+@@ -896,8 +902,8 @@ impl Shader {
+         props: (u32, u32),
+     ) -> V {
+         // (Asked before the index is one for all lanes: `set_radeon`.)
+-        let differs = |hash| hash == DECALS_CUT || !sampler && RAIN.contains(&hash);
+-        let nonuniform = nonuniform || !matches!(index, V::Const(_)) && super::radeon().is_some_and(super::Radeon::is_rdna2) && differs(super::by_hash::current_hash());
++        let nonuniform = nonuniform
++            || !matches!(index, V::Const(_)) && super::radeon().is_some_and(super::Radeon::is_rdna2) && places_differ_on_rdna2(super::by_hash::current_hash(), sampler);
+         // a view index past the host heap (`set_view_heap_limit`) reads its null slot instead
+         let limit = VIEW_LIMIT.load(std::sync::atomic::Ordering::Relaxed);
+         // (as `dx.op.binary` UMin: a compare and select emitted here made the bitcode invalid)
+
+From 661a1513905d721ad9de1238660bbc5e9c2242dc Mon Sep 17 00:00:00 2001
+From: p0zyte <147222772+p0zyte@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 19:01:37 -0600
+Subject: [PATCH 263/264] Native: game memory stays resident on RX 6000
+
+Does what SUSPECT_NATIVE_PC_PIECES_STAY=1 does, without being asked, on RX 6000 cards on Windows if the PC has 24 GB of memory or more: an RX 6700 XT was lost reading a piece that had been put away. It holds about 1.8 GB. The variable still decides if it is set, and 0 turns it off.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ docs/environment-variables.md                 |  1 +
+ native/crates/suspect-pc/src/render/card.rs   | 16 +++++++++-
+ native/crates/suspect-pc/src/system/pieces.rs | 30 ++++++++++++-------
+ 3 files changed, 36 insertions(+), 11 deletions(-)
+
+diff --git a/docs/environment-variables.md b/docs/environment-variables.md
+index f608bbee4b6068ce1dc9e2b3c2bafcb53b805c86..01d269951c0e352921d7b81c525158c9a014f85f 100644
+--- a/docs/environment-variables.md
++++ b/docs/environment-variables.md
+@@ -331,6 +331,7 @@ Set variables in PowerShell before running `suspect-native.exe`, for example `$e
+ | `SUSPECT_NATIVE_BUILDS_AT_ONCE` | `0` to any number | unset (`4`) | Native version, for a test on RX 6000 cards and the Steam Deck alone: how many structures for rays are built beside each other at the most; `0`: no limit, and our own programs run beside them too, so `32` and `0` are two different tests. Try `32` first. With more than 4 the card may be lost, which is what the limit is for. |
+ | `SUSPECT_NATIVE_RX6000_RAYS` | `1` | unset (ray tracing off) | Native version, Radeon RX 6000 cards under Windows alone: ray tracing stays off there whatever the settings say, because such cards were lost while they built structures for rays. `1` lets the settings decide, for a test: the card may be lost. Read at the start. |
+ | `SUSPECT_NATIVE_RX6000_NOUGHTS` | `0` | unset (on) | Native version, Radeon RX 6000 cards alone: what a program reads of a buffer nobody bound has real zeros behind it for 4 GiB (16 MiB of memory shown again and again, and as much for writes). `0`: 1 MiB, as in 3.3.0. Read at the start. |
++| `SUSPECT_NATIVE_PC_PIECES_STAY` | `0`, `1`, MiB | unset (`1` on Radeon RX 6000 cards under Windows with 24 GB of memory or more, else `0`) | Native version, Radeon cards alone: how much of the game's memory stays in reach of the card from when it is new; `1`: all, some 1.8 GB. Read at the start. |
+ | `SUSPECT_NATIVE_REFLECT_SKIP` | `0`, `1` | `0` | Adds ten reflection programs to `SUSPECT_NATIVE_LEAVE_OUT` (`068786c4b7e04851`, `0ffd3b911e35e7d0`, `1069ceb574bc92ca`, `3c9d23fa83d63d43`, `4031c6c05fa7ec48`, `441c0b3940ddfa2d`, `6547aeeef562cc81`, `780546beec578f2c`, `81c535cf85fd9fd5`, `cdaa46da629ca631`): the ones `main` leaves out of its wave-wide form, which, by reading the code, run split into two 32-lane halves (not checked per program). Your own `SUSPECT_NATIVE_LEAVE_OUT` list is kept. A runtime leave-out: the shader cache key does not change. Not yet A/B-tested in game. |
+ | `SUSPECT_NATIVE_PRELOAD_THREADS` | `low`, `medium`/`med`, `high`, `max`/`full`, `<1..32>` | by processors and memory | Does nothing in the game any more: `suspect-native.exe` makes all shaders before play ([kept shaders](kept-shaders.md)). |
+ | `SUSPECT_NATIVE_FAR_LEAVES` | `0`, `1` | `0` | Native, cards that trace rays: `1` lets far trees cast the shadow of their leaves, not of the flat cards these are on (the four programs of the sun's distant shadows). It does something only with ray tracing and Distant RT shadows on. It can shimmer, and it takes some of the card's time; neither was measured. Nobody has tried it on an RX 7000 card, which may be lost with it: these programs open textures and buffers by what each ray met. No pack is made anew; the pipelines of those programs are made at their first use, so the first start with it is none to measure. The log says at the start whether it is on and how many of the four run, or would: none where the pack is of an older version, is for a card without rays, or was made with `SUSPECT_NATIVE_RADEON_ONE_VIEW=1`. While it is on, the log also says every 300 frames how often each was recorded. It counts at the next start. |
+diff --git a/native/crates/suspect-pc/src/render/card.rs b/native/crates/suspect-pc/src/render/card.rs
+index 194582d26735322094761009c6989b952854001f..2dc67c6f23a3f3549953c49bface063032a11387 100644
+--- a/native/crates/suspect-pc/src/render/card.rs
++++ b/native/crates/suspect-pc/src/render/card.rs
+@@ -224,6 +224,11 @@ fn keeps_rays_off(card: Option<Radeon>, wine: bool, asked: bool) -> bool {
+     card == Some(Radeon::Rdna2) && !wine && !asked
+ }
+ 
++fn keeps_pieces(card: Option<Radeon>, wine: bool, memory: u64) -> bool {
++    const ROOMY: u64 = 23 << 30;
++    card == Some(Radeon::Rdna2) && !wine && memory >= ROOMY
++}
++
+ /// Whether a device has no memory of its own but the PC's (graphics inside a processor).
+ pub(super) fn is_inside_the_processor(device: &ID3D12Device) -> bool {
+     // SAFETY: a plain query with the structure it is for.
+@@ -568,7 +573,8 @@ pub(super) fn make() -> Result<(), String> {
+         }
+         hear(&device);
+         // (What the game's heaps are made of is opened from here on, before the game has it.)
+-        crate::system::pieces::may_stay(Radeon::of(said.VendorId, said.DeviceId).is_some());
++        let kind = Radeon::of(said.VendorId, said.DeviceId);
++        crate::system::pieces::may_stay(kind.is_some(), keeps_pieces(kind, crate::panels::on_wine(), memory_of_the_pc()));
+         crate::system::pieces::open_with(&device)?;
+         // (Before anything else is made with the device.)
+         let samplers = sampler_places::take(&device)?;
+@@ -694,6 +700,14 @@ mod tests {
+         assert!([Some(Radeon::Rdna3), Some(Radeon::Later), None].into_iter().all(|card| of(card) == [false; 3]));
+     }
+ 
++    #[test]
++    fn the_games_memory_stays_on_an_rx_6000_in_a_pc_with_room_for_it() {
++        let of = |card, gib: u64| keeps_pieces(card, false, gib << 30);
++        assert_eq!([0, 16, 22, 23, 32].map(|gib| of(Some(Radeon::Rdna2), gib)), [false, false, false, true, true]);
++        assert!(![Some(Radeon::Rdna3), Some(Radeon::Later), None].into_iter().any(|card| of(card, 64)));
++        assert!(!keeps_pieces(Some(Radeon::Rdna2), true, 64 << 30));
++    }
++
+     #[test]
+     fn amds_cards_are_told_apart() {
+         let of = |device| Radeon::of(0x1002, device);
+diff --git a/native/crates/suspect-pc/src/system/pieces.rs b/native/crates/suspect-pc/src/system/pieces.rs
+index d9c8ff15c7ed0ffcd5f3c8fb5728e95a86424065..365f0fc04bce49e4b81520b9cd93161539a3ec8d 100644
+--- a/native/crates/suspect-pc/src/system/pieces.rs
++++ b/native/crates/suspect-pc/src/system/pieces.rs
+@@ -114,13 +114,15 @@ pub(super) fn fill(at: usize, bytes: usize) -> bool {
+     true
+ }
+ 
+-/// How many bytes of pieces stay in reach of an AMD card from when they are new (`SUSPECT_NATIVE_PC_PIECES_STAY`: MiB, `1` for all; unset or `0`:
+-/// none, and on every other card). An RX 6700 XT was lost reading a piece that was put away and never shown; what stays reads as what is there.
++/// How many bytes of pieces stay in reach of an AMD card from when they are new (`SUSPECT_NATIVE_PC_PIECES_STAY`: MiB, `1` for all, `0` for none, as on
++/// every other card; unset: all on an RX 6000 card in a PC with the memory for it, `keeps`, and none elsewhere). An RX 6700 XT was lost reading a piece
++/// that was put away and never shown; what stays reads as what is there.
+ /// It is held in the computer's memory for good, some 1.8 GB of it, which is why there is a limit. (By LFreitag, Hustler-AMD's pull request 3.)
+-fn stay_for(radeon: bool, asked: Option<&str>) -> u64 {
++fn stay_for(radeon: bool, keeps: bool, asked: Option<&str>) -> u64 {
+     match asked.and_then(|a| a.trim().parse::<u64>().ok()).filter(|_| radeon) {
+         Some(1) => u64::MAX,
+         Some(mib) => mib.saturating_mul(1 << 20),
++        None if radeon && keeps => u64::MAX,
+         None => 0,
+     }
+ }
+@@ -130,12 +132,14 @@ static RADEON: AtomicBool = AtomicBool::new(false);
+ /// What [`stay_for`] said.
+ static MOST: AtomicU64 = AtomicU64::new(0);
+ 
+-/// For the pieces from here on: whether the card is one of AMD's.
+-pub(crate) fn may_stay(radeon: bool) {
++/// For the pieces from here on: whether the card is one of AMD's, and whether they stay where nobody asked ([`stay_for`]).
++pub(crate) fn may_stay(radeon: bool, keeps: bool) {
+     RADEON.store(radeon, Relaxed);
+-    let most = stay_for(radeon, std::env::var("SUSPECT_NATIVE_PC_PIECES_STAY").ok().as_deref());
+-    if most != 0 {
+-        tracing::info!("memory: up to {} MiB of the game's stay in reach of the card from when they are new", most >> 20);
++    let most = stay_for(radeon, keeps, std::env::var("SUSPECT_NATIVE_PC_PIECES_STAY").ok().as_deref());
++    match most {
++        0 => {}
++        u64::MAX => tracing::info!("memory: all of the game's stays in reach of the card from when it is new"),
++        _ => tracing::info!("memory: up to {} MiB of the game's stay in reach of the card from when they are new", most >> 20),
+     }
+     MOST.store(most, Relaxed);
+     if radeon && crate::panels::on_wine() && !waits_for_the_map() {
+@@ -201,8 +205,14 @@ mod tests {
+ 
+     #[test]
+     fn pieces_stay_on_a_radeon_that_is_asked_to_keep_them() {
+-        assert_eq!([None, Some("0"), Some("x"), Some("3072"), Some(" 1 ")].map(|asked| stay_for(true, asked)), [0, 0, 0, 3 << 30, u64::MAX]);
+-        assert_eq!([None, Some("3072"), Some("1")].map(|asked| stay_for(false, asked)), [0; 3]);
++        assert_eq!([None, Some("0"), Some("x"), Some("3072"), Some(" 1 ")].map(|asked| stay_for(true, false, asked)), [0, 0, 0, 3 << 30, u64::MAX]);
++        assert_eq!([None, Some("3072"), Some("1")].map(|asked| stay_for(false, false, asked)), [0; 3]);
++    }
++
++    #[test]
++    fn pieces_stay_by_themselves_where_the_card_wants_it_and_a_number_goes_first() {
++        assert_eq!([None, Some("x"), Some("0"), Some("3072"), Some("1")].map(|asked| stay_for(true, true, asked)), [u64::MAX, u64::MAX, 0, 3 << 30, u64::MAX]);
++        assert_eq!([None, Some("1")].map(|asked| stay_for(false, true, asked)), [0; 2]);
+     }
+ 
+     #[test]
+
+From cf5db39d11c8b0011557989d2c2f9e79c68f6e3e Mon Sep 17 00:00:00 2001
+From: p0zyte <147222772+p0zyte@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 19:01:37 -0600
+Subject: [PATCH 264/264] Native: bounds check for ray builds on RX 6000
+
+A structure for rays is not built if its input goes past the end of what the card is shown. That check left out all Radeons. RX 6000 cards have it now. It matters only with SUSPECT_NATIVE_RX6000_RAYS=1.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ native/crates/suspect-pc/src/render/structures.rs | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/native/crates/suspect-pc/src/render/structures.rs b/native/crates/suspect-pc/src/render/structures.rs
+index fc68c674338b8cfd4eddff1f56f5a6521d72b3db..9e175a39b03fc0b769587f9bd6406ae17f7c41cf 100644
+--- a/native/crates/suspect-pc/src/render/structures.rs
++++ b/native/crates/suspect-pc/src/render/structures.rs
+@@ -252,8 +252,8 @@ impl Recorder {
+             self.reach("a ray structure's input", address, len);
+         }
+         // (Bytes in two pieces of the title's memory cannot be shown, and the first piece may be there already: the builder would read on behind its end. From
+-        // Xiaohu Native 4.1.2, GPL-3.0-or-later, who has it on RX 9000 alone: Radeons go as in 3.2.0.)
+-        if address != 0 && card::radeon().is_none() && len - unread > space.room(address) {
++        // Xiaohu Native 4.1.2, GPL-3.0-or-later, who has it on RX 9000 alone: Radeons go as in 3.2.0, all but RX 6000 ones, which were lost in builders.)
++        if address != 0 && matches!(card::radeon(), None | Some(card::Radeon::Rdna2)) && len - unread > space.room(address) {
+             self.shared().why_of("a ray structure's input goes past what the card is shown", || format!("{len} bytes at {address:#x}, {} there", space.room(address)));
+             return 0;
+         }
