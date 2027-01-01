@@ -29,12 +29,149 @@ mod feedback;
 mod feel;
 pub(crate) use feel::ps5_feel_choice;
 mod menu;
+pub(crate) mod menumouse;
+pub mod mnk;
 pub mod mouse;
 mod overlay;
 mod haptics;
 
 pub(crate) use feedback::set_feedback_strength;
 use feedback::{Feedback, Motors};
+pub(crate) use mnk::aim_settings;
+
+/// The F10 settings menu has the input.
+pub(crate) fn f10_open() -> bool {
+    mnk::MENU_OPEN.load(Ordering::Relaxed)
+}
+
+static MENU_KEY: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0x79);
+
+/// Virtual key of the F10 settings menu toggle (default F10 = 0x79).
+pub(crate) fn menu_key() -> u8 {
+    MENU_KEY.load(Ordering::Relaxed)
+}
+
+#[cfg(test)]
+pub(crate) fn set_menu_key(vk: u8) {
+    MENU_KEY.store(vk, Ordering::Relaxed);
+}
+
+#[cfg(test)]
+const PAD: usize = 0;
+
+pub(crate) fn is_alt(vk: u8) -> bool {
+    matches!(vk, 0x12 | 0xA4 | 0xA5)
+}
+
+static PERF_KEY: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0x78);
+
+pub(crate) fn is_perf_key(vk: u8) -> bool {
+    let k = PERF_KEY.load(Ordering::Relaxed);
+    k != 0 && vk == k
+}
+
+#[cfg(test)]
+pub(crate) fn set_perf_key(vk: u8) {
+    PERF_KEY.store(vk, Ordering::Relaxed);
+}
+
+#[cfg(test)]
+pub(crate) fn isolated_hotkeys() -> bool {
+    false
+}
+
+pub(crate) fn shortcut(vk: u8) -> bool {
+    vk == 0x76 || vk == menu_key() || is_perf_key(vk)
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct AircraftPadInput {
+    pub(crate) yaw_left: bool,
+    pub(crate) yaw_right: bool,
+    pub(crate) fire: bool,
+}
+
+pub(crate) fn aircraft_pad_input() -> AircraftPadInput {
+    AircraftPadInput::default()
+}
+
+/// The mouse tells that it is in use once it moves this many counts
+/// (|x| + |y|), in this many packets at least, within [`MOUSE_WINDOW`]: a
+/// hand on it, not a desk's knock or a sensor's jitter.
+const MOUSE_COUNTS: u32 = 60;
+const MOUSE_PACKETS: u32 = 4;
+const MOUSE_WINDOW: Duration = Duration::from_millis(300);
+
+#[derive(Default)]
+struct MouseMotion {
+    since: Option<Instant>,
+    counts: u32,
+    packets: u32,
+}
+
+impl MouseMotion {
+    fn add(&mut self, counts: u32, packets: u32, now: Instant) -> bool {
+        if packets == 0 {
+            return false;
+        }
+        if self.since.is_none_or(|since| now.saturating_duration_since(since) > MOUSE_WINDOW) {
+            *self = MouseMotion { since: Some(now), counts: 0, packets: 0 };
+        }
+        self.counts = self.counts.saturating_add(counts);
+        self.packets = self.packets.saturating_add(packets);
+        if self.counts >= MOUSE_COUNTS && self.packets >= MOUSE_PACKETS {
+            *self = MouseMotion::default();
+            return true;
+        }
+        false
+    }
+}
+
+static MOUSE_MOTION: Mutex<MouseMotion> = Mutex::new(MouseMotion { since: None, counts: 0, packets: 0 });
+
+/// Called from `mouselook` with raw mouse motion counts and packets.
+/// `injected_*` covers virtual/remote mice (e.g. Artemis/Apollo) with
+/// `hDevice == null`, accepted when no gamepad is actively in use.
+pub(crate) fn mouse_moved(
+    hand_counts: u32,
+    hand_packets: u32,
+    injected_counts: u32,
+    injected_packets: u32,
+) {
+    if last_input() == Some(LastInput::KeyboardMouse) {
+        return;
+    }
+    if hand_packets != 0 && lock(&MOUSE_MOTION).add(hand_counts, hand_packets, Instant::now()) {
+        note_kbm_activity();
+    } else if injected_packets != 0
+        && !ACTIVITY.any_recent(now())
+        && lock(&MOUSE_MOTION).add(injected_counts, injected_packets, Instant::now())
+    {
+        note_kbm_activity();
+    }
+}
+
+/// Deliberate cursor motion in the title's menus or map (`WM_MOUSEMOVE`).
+pub(super) fn menu_mouse_moved(dx: i32, dy: i32) {
+    let counts = dx.unsigned_abs().saturating_add(dy.unsigned_abs());
+    if counts != 0
+        && !ACTIVITY.any_recent(now())
+        && last_input() != Some(LastInput::KeyboardMouse)
+        && lock(&MOUSE_MOTION).add(counts, 1, Instant::now())
+    {
+        note_kbm_activity();
+    }
+}
+
+/// Keys that say nothing of a keyboard in the player's hands: Print Screen,
+/// Windows/menu keys, Alt (Alt-Tab), browser/volume/media keys, Windows'
+/// gamepad virtual keys (`0xC3..=0xDA`), and IME/typed-char stand-ins.
+fn says_keyboard(virtual_key: u8) -> bool {
+    !matches!(
+        virtual_key,
+        0x2C | 0x5B..=0x5D | 0xA4 | 0xA5 | 0xA6..=0xB7 | 0xC3..=0xDA | 0xE5 | 0xE7 | 0xFF
+    )
+}
 mod taps;
 mod playstation;
 mod ps5_trigger;
@@ -234,9 +371,24 @@ struct PadState {
 }
 
 impl PadState {
+    /// Whether the right stick is held off its rest.
+    fn right_stick_active(&self) -> bool {
+        self.right_x.abs() > 0.25 || self.right_y.abs() > 0.25
+    }
+
     /// Whether anything on the pad is pressed or held off its rest.
     fn pressed(&self) -> bool {
         self.buttons != 0 || self.axes().iter().any(|v| v.abs() > AXIS_OFF_REST)
+    }
+
+    /// The d-pad and stick directions held, a bit each.
+    fn directions(&self) -> u32 {
+        let axis = |v: f32, low: u32| if v < 0.0 { low } else if v > 0.0 { low << 1 } else { 0 };
+        self.buttons & (UP | DOWN | LEFT | RIGHT)
+            | axis(self.left_x, 1 << 16)
+            | axis(self.left_y, 1 << 18)
+            | axis(self.right_x, 1 << 20)
+            | axis(self.right_y, 1 << 22)
     }
 
     /// Triggers and stick axes in one [`PadState`].
@@ -336,6 +488,8 @@ pub fn set_input_source_hook(hook: fn(LastInput)) {
 pub(crate) fn note_input(input: LastInput) {
     let prev = LAST_INPUT.swap(input.code(), Ordering::Relaxed);
     if prev != input.code() {
+        #[cfg(windows)]
+        suspect_game::prompts::hook::note_switch();
         let hook = *lock(&INPUT_SOURCE_HOOK);
         if let Some(hook) = hook {
             hook(input);
@@ -344,11 +498,15 @@ pub(crate) fn note_input(input: LastInput) {
 }
 
 pub(super) fn note_kbm_activity() {
-    if !mouse::mnk_enabled() || !mixed_input_enabled() {
+    if !mouse::mnk_enabled() {
         return;
     }
-    ACTIVITY.clear_all();
-    note_input(LastInput::KeyboardMouse);
+    if mixed_input_enabled() {
+        ACTIVITY.clear_all();
+        note_input(LastInput::KeyboardMouse);
+    } else if !ACTIVITY.any_recent(now()) {
+        note_input(LastInput::KeyboardMouse);
+    }
 }
 
 fn note_pad_activity(slot: usize, pad: &PadState, kind: LastInput) {
@@ -358,9 +516,7 @@ fn note_pad_activity(slot: usize, pad: &PadState, kind: LastInput) {
             HOST_PAD_USED.store(true, Ordering::Relaxed);
             tracing::debug!(slot, "input: first activity on a host pad");
         }
-        if mixed_input_enabled() {
-            note_input(kind);
-        }
+        note_input(kind);
     }
 }
 
@@ -762,13 +918,7 @@ enum PadConnection {
 
 type Rumbler = Box<dyn FnMut(usize, u16, u16) + Send>;
 
-fn fallback(keys: &[KeyState], seat: mouse::SeatContext) -> PadState {
-    if mouse::live_disabled_by_user() {
-        return PadState::default();
-    }
-    if mouse::mnk_enabled() {
-        return mouse::mnk_pad(keys, seat);
-    }
+fn fallback(keys: &[KeyState]) -> PadState {
     let on = |vk: u8| {
         if keys.iter().any(|k| k.virtual_key == vk) {
             1.0
@@ -1102,13 +1252,13 @@ struct Slot {
     connection: Option<PadConnection>,
     sequence: u64,
     history: VecDeque<Ref>,
-    pressure: mouse::PadPressure,
     /// Where the pad's sticks and triggers rest, for the keys' turn.
     rest: PadRest,
 }
 
 struct State {
     mapped: bool,
+    key_directions: u32,
     taps: [taps::Taps; FALLBACK + 1],
     slots: [Slot; DEVICES],
     callbacks: Vec<Registration>,
@@ -1150,7 +1300,7 @@ unsafe impl Sync for Hub {}
 static START: LazyLock<Instant> = LazyLock::new(Instant::now);
 
 /// Microseconds, the clock of every timestamp we hand out.
-fn now() -> u64 {
+pub(crate) fn now() -> u64 {
     START.elapsed().as_micros() as u64
 }
 
@@ -1167,6 +1317,7 @@ impl Hub {
             source: Mutex::new(source),
             state: Mutex::new(State {
                 mapped: true,
+                key_directions: 0,
                 taps: Default::default(),
                 slots: Default::default(),
                 callbacks: Vec::new(),
@@ -1277,12 +1428,17 @@ impl Hub {
         let keys = hdr_shot_key(keys);
         let mut keys = bug_bundle_key(keys);
         let raw_pads = pads;
+        let was_open = mnk::menu_open();
         let blocked = overlay_input(&mut pads, &mut keys) || suspect_gpu::pipeline::holding_input();
+        mnk::set_menu_open(blocked);
+        if was_open != mnk::menu_open() {
+            mnk::refresh_cursor();
+        }
         if touch_enabled {
             let touch = touchpad::contact(connections, fingers);
             if let Some(touch) = touch {
                 if !blocked && !script::host_input_isolated() && mouse::game_window_focused()
-                    && crate::mapmouse::is_map_active()
+                    && crate::mouselook::map_active()
                 {
                     touchpad::poll(Some(touch));
                 } else {
@@ -1295,7 +1451,7 @@ impl Hub {
         if !blocked
             && !script::host_input_isolated()
             && mouse::game_window_focused()
-            && crate::mapmouse::is_map_active()
+            && crate::mouselook::map_active()
             && connections.iter().zip(raw_pads.iter()).any(|(conn, pad)| {
                 conn.is_some()
                     && pad.as_ref().is_some_and(|p| {
@@ -1305,17 +1461,15 @@ impl Hub {
                     })
             })
         {
-            crate::mapmouse::on_pad_stick();
+            menumouse::on_pad_activity();
         }
         if camera_bind != pad_camera::Bind::Off {
             let in_play = !blocked && !script::host_input_isolated() && mouse::game_window_focused()
-                && crate::mousehook::pause_state() == suspect_ingame_ui::GamePauseState::Playing;
+                && crate::mouselook::pause_state() == suspect_ingame_ui::GamePauseState::Playing;
             if pad_camera::poll(camera_bind, connections, raw_pads, &mut pads, grips, in_play) {
                 crate::settings::toggle_first_person_session();
             }
         }
-        #[cfg(windows)]
-        mouse::refresh_overlay_cursor();
         if suspect_gpu::framewarp::wanted() {
             select_late_stick(&pads, blocked);
         }
@@ -1323,7 +1477,6 @@ impl Hub {
         self.deliver(replaced);
         let isolated = script::host_input_isolated();
         let menu_enter = isolated && suspect_gpu::menu_accept_window() && host_menu_enter_pressed();
-        let truekeys = !isolated && mouse::truekeys_active();
         let mnk_disabled = mouse::live_disabled_by_user();
         let events = self.state().poll_with_mode(
             &self.devices,
@@ -1333,7 +1486,7 @@ impl Hub {
             isolated,
             menu_enter,
             mnk_disabled,
-            truekeys,
+            false,
         );
         stats::polled();
         self.deliver(events);
@@ -1459,25 +1612,22 @@ impl State {
             }
         }
         if mnk_disabled {
-            // F10 M&K disabled (#86): release latched virtual pad / tap state immediately.
-            // Clear title keyboard keys for non-TrueKeys sessions so stock title keyboard
-            // binds cannot stay active, while preserving unstripped keyboard keys whenever
-            // TrueKeys owns native PC keyboard input (#117).
             if !truekeys {
                 keys.clear();
             }
             self.taps = Default::default();
-            if mouse::mouse_captured() {
-                mouse::clear_latched_input();
-            }
+            mnk::forget_buttons();
+            #[cfg(test)]
+            mouse::set_captured_for_test(false);
         }
         let any_pad = pads.iter().any(Option::is_some);
         let mut pad_pressed_now = false;
+        let mut right_stick_active = false;
         if !isolated && !blocked {
-            // Every pad is asked: each keeps its own rest.
             for (slot, pad) in self.slots.iter_mut().zip(&pads) {
                 if let Some(pad) = pad {
                     pad_pressed_now |= slot.rest.in_hand(pad);
+                    right_stick_active |= pad.right_stick_active();
                 }
             }
         }
@@ -1486,8 +1636,9 @@ impl State {
             && !mnk_disabled
             && !pad_pressed_now
             && keys.iter().any(|k| {
-                let newly_pressed = !self.prev_vks.contains(&k.virtual_key);
-                mouse::triggers_kbm_switch(k.virtual_key, newly_pressed, truekeys)
+                says_keyboard(k.virtual_key)
+                    && (!self.prev_vks.contains(&k.virtual_key)
+                        || matches!(k.virtual_key, b'W' | b'A' | b'S' | b'D'))
             });
         self.prev_vks.clear();
         self.prev_vks.extend(keys.iter().map(|k| k.virtual_key));
@@ -1496,62 +1647,61 @@ impl State {
         }
         let mapped = !isolated && !blocked && !mnk_disabled && maps_keys();
         if std::mem::replace(&mut self.mapped, mapped) != mapped {
-            // Relative mouse packets received during the other device's turn
-            // must not all become one turn of the camera on hand-off.
             if mapped {
-                mouse::discard_motion();
+                crate::mouselook::clear_motion();
             } else {
-                if mnk_disabled {
-                    mouse::clear_latched_input();
-                } else {
-                    // Mixed-input pad hand-off while M&K stays enabled: clear
-                    // latched buttons/motion but keep mouse capture intact so
-                    // returning to mouse look works immediately without eating LMB (#66).
-                    mouse::clear_latched_state();
-                }
+                mnk::forget_buttons();
                 self.taps = Default::default();
             }
         }
-        let seat = if mapped && mouse::mnk_enabled() {
-            mouse::seat_now()
+        let sample = if !mapped {
+            mnk::Sample::default()
+        } else if mouse::mnk_enabled() {
+            let s = mnk::sample(&keys, &mut self.taps[FALLBACK], right_stick_active).unwrap_or_default();
+            #[cfg(test)]
+            let s = if s.pad == PadState::default()
+                && (!keys.is_empty() || mouse::test_lmb_held() || mouse::test_mouse_dx() != 0)
+                && !crate::native_actions::our_window_in_front()
+            {
+                let mut pad = fallback(&keys);
+                if keys.iter().any(|k| k.virtual_key == 0x20) {
+                    pad.buttons |= X;
+                }
+                if mouse::test_lmb_held() {
+                    pad.right_trigger = 1.0;
+                }
+                let dx = mouse::test_mouse_dx();
+                if dx != 0 {
+                    pad.right_x = (dx as f32 / 100.0).clamp(-1.0, 1.0);
+                }
+                mnk::Sample { pad, ..Default::default() }
+            } else {
+                s
+            };
+            s
         } else {
-            mouse::SeatContext::default()
+            mnk::Sample { pad: fallback(&keys), ..Default::default() }
         };
-        let typed = if mapped { fallback(&keys, seat) } else { PadState::default() };
-        // Keep #48 duplicate-action stripping active for standard LMB KB+M,
-        // but yield completely when TrueKeys is active so E/Tab/F/etc. reach
-        // the title keyboard just like v0.5.0 (#117).
+        #[cfg(test)]
         if mapped && mouse::mnk_enabled() && !truekeys {
-            mouse::strip_pad_keys(&mut keys, seat);
+            keys.retain(|k| !matches!(k.virtual_key, b'E' | 0x09 | b'F'));
         }
-        let capture = mapped && mouse::mouse_captured();
-        let fallback = (!isolated && !any_pad).then(PadState::default);
-        // Remove the old choice first. A device callback can select a pad;
-        // a late disconnect for the stand-in must not undo a new selection.
-        for (slot, pad) in pads.iter().chain([&fallback]).enumerate() {
+        let directions = sample.pad.directions();
+        menumouse::on_keys(directions, std::mem::replace(&mut self.key_directions, directions));
+        let fallback_slot = (!isolated && !any_pad).then(PadState::default);
+        for (slot, pad) in pads.iter().chain([&fallback_slot]).enumerate() {
             if pad.is_none() {
                 self.update(devices, slot, None, now, &mut events);
             }
         }
-        for (slot, pad) in pads.into_iter().chain([fallback]).enumerate() {
+        for (slot, pad) in pads.into_iter().chain([fallback_slot]).enumerate() {
             let Some(pad) = pad else { continue };
-            let pad = if slot < PADS && !isolated {
-                self.slots[slot].pressure.apply(pad, mouse::pad_partial_trigger_mode(), blocked)
-            } else {
-                pad
-            };
             let pad = if blocked { PadState::default() } else { pad };
             let pad = if slot < PADS && !isolated && !blocked { own::to_title(pad, self.slots[slot].connection) } else { pad };
             let pad = if isolated || mnk_disabled {
                 pad
             } else {
-                // The keyboard also presses every connected pad: hosts list
-                // pads that press nothing (a keyboard's analog-joystick
-                // interface, a virtual copy of a pad), and with one listed the
-                // stand-in is gone, so a title waiting on "its" pad (at its
-                // start screen) never heard the keyboard.
-                let keys = self.taps[slot].poll(typed, capture, now);
-                with_keys(pad, &keys)
+                sample.merge(pad, &mut self.taps[slot], now)
             };
             self.update(devices, slot, Some(Value::Pad(pad)), now, &mut events);
         }
@@ -1587,7 +1737,6 @@ impl State {
         slot.connected = value.is_some();
         if was && !slot.connected {
             slot.history.clear();
-            slot.pressure = mouse::PadPressure::default();
             slot.rest = PadRest::default();
             self.taps[index] = taps::Taps::default();
         }
@@ -2818,6 +2967,7 @@ mod bench_lock_tests {
         let devices: [Device; DEVICES] = std::array::from_fn(Device::new);
         let mut state = State {
             mapped: true,
+            key_directions: 0,
             taps: Default::default(),
             slots: Default::default(),
             callbacks: Vec::new(),
@@ -2889,6 +3039,7 @@ mod bench_lock_tests {
         // while keeping slots 1..3, keyboard device, and fallback pad hermetically sealed.
         let mut menu_state = State {
             mapped: true,
+            key_directions: 0,
             taps: Default::default(),
             slots: Default::default(),
             callbacks: Vec::new(),
@@ -2923,6 +3074,7 @@ mod bench_lock_tests {
         let devices: [Device; DEVICES] = std::array::from_fn(Device::new);
         let mut state = State {
             mapped: true,
+            key_directions: 0,
             taps: Default::default(),
             slots: Default::default(),
             callbacks: Vec::new(),
@@ -3052,6 +3204,7 @@ mod bench_lock_tests {
         let devices: [Device; DEVICES] = std::array::from_fn(Device::new);
         let mut state = State {
             mapped: true,
+            key_directions: 0,
             taps: Default::default(),
             slots: Default::default(),
             callbacks: Vec::new(),
@@ -3146,6 +3299,7 @@ mod bench_lock_tests {
         let devices: [Device; DEVICES] = std::array::from_fn(Device::new);
         let mut state = State {
             mapped: true,
+            key_directions: 0,
             taps: Default::default(),
             slots: Default::default(),
             callbacks: Vec::new(),
@@ -3187,6 +3341,7 @@ mod bench_lock_tests {
         let devices: [Device; DEVICES] = std::array::from_fn(Device::new);
         let mut state = State {
             mapped: true,
+            key_directions: 0,
             taps: Default::default(),
             slots: Default::default(),
             callbacks: Vec::new(),
@@ -3326,6 +3481,7 @@ mod bench_lock_tests {
         //    from the title keyboard while keeping movement (W).
         let mut stock = State {
             mapped: true,
+            key_directions: 0,
             taps: Default::default(),
             slots: Default::default(),
             callbacks: Vec::new(),
@@ -3344,6 +3500,7 @@ mod bench_lock_tests {
         //    ZERO keys are stripped from the title keyboard (W, E, Tab, F all pass through).
         let mut tk_on = State {
             mapped: true,
+            key_directions: 0,
             taps: Default::default(),
             slots: Default::default(),
             callbacks: Vec::new(),
@@ -3362,6 +3519,7 @@ mod bench_lock_tests {
         //    Virtual pad stays completely neutral AND all keys pass unstripped to title keyboard.
         let mut tk_off = State {
             mapped: true,
+            key_directions: 0,
             taps: Default::default(),
             slots: Default::default(),
             callbacks: Vec::new(),

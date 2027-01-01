@@ -39,7 +39,8 @@ pub mod rtultra;
 pub mod rrtitle;
 mod host;
 pub mod joinwake;
-pub mod mousehook;
+pub mod mouselook;
+pub mod native_actions;
 pub mod modules;
 mod registry;
 pub mod rainrange;
@@ -47,7 +48,6 @@ pub mod recguard;
 pub mod runtime;
 pub mod scriptevents;
 pub mod mapmark;
-pub mod mapmouse;
 pub mod native_pause;
 pub mod population;
 pub mod settings;
@@ -56,6 +56,21 @@ pub mod speakers;
 pub mod spin_floor;
 pub mod water_order;
 pub mod vehicle;
+
+#[cfg(test)]
+mod title_image;
+
+#[cold]
+pub(crate) fn abort_lost_return(site: &str) -> ! {
+    use std::io::Write;
+    let current = std::thread::current();
+    let thread = current.name().unwrap_or("unnamed");
+    tracing::error!(site, thread, "camera hook lost its return address");
+    suspect_loader::log_crash(&format!("camera hook {site} lost its return address on thread {thread:?}"));
+    let _ = std::io::stdout().flush();
+    let _ = std::io::stderr().flush();
+    std::process::abort()
+}
 
 pub use host::HostPolicy;
 pub use registry::{HleExport, HleModule, registry};

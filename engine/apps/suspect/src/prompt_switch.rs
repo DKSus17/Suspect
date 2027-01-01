@@ -5,7 +5,7 @@ use std::time::Instant;
 use suspect_game::prompts::Style;
 use suspect_hle::modules::gameinput::{self, LastInput};
 
-const HOLD_MS: u64 = 400;
+const HOLD_MS: u64 = 150;
 const LOOK_BITS: u32 = 8;
 const LOOK_MASK: u64 = (1 << LOOK_BITS) - 1;
 
@@ -20,7 +20,6 @@ pub(crate) fn selection(raw: Option<&str>) -> Selection {
     let raw = raw.map(|value| value.trim().to_ascii_lowercase());
     match raw.as_deref() {
         Some("xbox") => Selection::Stock,
-        Some("steam" | "steamdeck" | "sc") => Selection::Pinned(Style::Steam),
         Some("playstation" | "ps" | "ps4" | "ps5" | "dualsense") => {
             Selection::Pinned(Style::PlayStation)
         }
@@ -34,9 +33,8 @@ pub(crate) fn selection(raw: Option<&str>) -> Selection {
 fn look_of(input: LastInput) -> Option<Style> {
     match input {
         LastInput::KeyboardMouse => Some(Style::KeyCaps),
-        LastInput::Pad => None,
+        LastInput::Pad | LastInput::SteamPad => None,
         LastInput::PlayStationPad => Some(Style::PlayStation),
-        LastInput::SteamPad => Some(Style::Steam),
     }
 }
 
@@ -45,7 +43,6 @@ const fn look_code(look: Option<Style>) -> u8 {
         None => 0,
         Some(Style::KeyCaps) => 1,
         Some(Style::PlayStation) => 2,
-        Some(Style::Steam) => 3,
     }
 }
 
@@ -53,7 +50,6 @@ const fn look_from_code(code: u8) -> Option<Style> {
     match code {
         1 => Some(Style::KeyCaps),
         2 => Some(Style::PlayStation),
-        3 => Some(Style::Steam),
         _ => None,
     }
 }
@@ -131,9 +127,6 @@ mod tests {
     fn a_named_look_pins_it() {
         assert_eq!(selection(Some("xbox")), Selection::Stock);
         assert_eq!(selection(Some(" Xbox ")), Selection::Stock);
-        for raw in ["steam", "steamdeck", "sc"] {
-            assert_eq!(selection(Some(raw)), Selection::Pinned(Style::Steam));
-        }
         for raw in ["playstation", "ps", "ps4", "ps5", "PS5", "dualsense"] {
             assert_eq!(selection(Some(raw)), Selection::Pinned(Style::PlayStation), "{raw}");
         }
@@ -147,7 +140,7 @@ mod tests {
         assert_eq!(look_of(LastInput::KeyboardMouse), Some(Style::KeyCaps));
         assert_eq!(look_of(LastInput::Pad), None);
         assert_eq!(look_of(LastInput::PlayStationPad), Some(Style::PlayStation));
-        assert_eq!(look_of(LastInput::SteamPad), Some(Style::Steam));
+        assert_eq!(look_of(LastInput::SteamPad), None);
     }
 
     #[test]
@@ -167,7 +160,6 @@ mod tests {
             (1_000, Some(Style::KeyCaps)),
             (5_000, Some(Style::PlayStation)),
             (9_000, None),
-            (11_000, Some(Style::Steam)),
             (13_000, Some(Style::KeyCaps)),
         ];
         let mut shown = None;

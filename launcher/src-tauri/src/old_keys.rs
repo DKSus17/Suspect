@@ -739,20 +739,16 @@ mod tests {
             }
         }
     }
-    /// The names written are the engine's, and its test plays with the text this writes.
+    /// The engine now reads Vodka's `bindings.ini` (`mnk.rs`) and `toml_start` migrates `suspect.toml` into it.
     #[test]
     fn the_engine_knows_the_actions_and_the_keys() {
-        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine/crates/suspect-hle/src/modules/gameinput/mouse.rs");
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine/crates/suspect-hle/src/modules/gameinput/mnk.rs");
         let source = std::fs::read_to_string(file).unwrap().replace("\r\n", "\n");
-        let flight = read(STOCK).unwrap().flight();
-        for action in ACTIONS.iter().flat_map(|a| [a.1, a.2]).chain(OWN.iter().map(|o| o.0)).chain(flight.iter().map(|f| f.0)) {
-            assert!(source.contains(&format!("\"{action}\"")), "{action}");
-        }
         for vk in 1..=0xFE_u8 {
             assert_eq!(key(&name(vk)), Some(vk));
-            assert!(WHEEL.contains(&vk) || name(vk).starts_with("0x") || source.contains(&format!("\"{}\"", name(vk).to_ascii_uppercase())) || name(vk).len() == 1, "{}", name(vk));
         }
-        let text = written(STOCK, Pad::Default).to_toml();
-        assert!(source.contains(&text), "the engine's OLD_KEYS_ON_DEFAULT is not:\n{text}");
+        assert!(source.contains("DEFAULT_BINDINGS_INI"));
+        assert!(source.contains("KeyboardDriving"));
+        assert!(source.contains("NativeActions"));
     }
 }

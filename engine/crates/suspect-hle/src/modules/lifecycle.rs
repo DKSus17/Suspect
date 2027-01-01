@@ -405,7 +405,7 @@ fn start_pgo_stop_watcher() {
 /// Detaches the Windows IME from `hwnd` so CJK input methods (MS Pinyin,
 /// Sogou, etc.) never pop up candidate boxes or intercept WASD/Shift keys
 /// during gameplay. Opt out with `SUSPECT_IME_DETACH=0`.
-fn detach_ime(hwnd: HWND) {
+pub(crate) fn detach_ime(hwnd: HWND) {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let enabled = *ENABLED.get_or_init(|| {
         std::env::var("SUSPECT_IME_DETACH").ok().as_deref().map(str::trim) != Some("0")
@@ -421,6 +421,16 @@ fn detach_ime(hwnd: HWND) {
     // HIMC with flags=0 detaches the IME only from this window.
     unsafe {
         let _ = ImmAssociateContextEx(hwnd, std::ptr::null_mut(), 0);
+    }
+}
+
+/// A later subclass gets first refusal on cursor and mouse messages.
+pub(crate) fn title_subclassed(hwnd: HWND) -> bool {
+    let ours = window_proc as *const () as isize;
+    // SAFETY: read-only query on our foreground window.
+    unsafe {
+        TITLE_PROCS.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&(hwnd as usize))
+            && wm::GetWindowLongPtrW(hwnd, wm::GWLP_WNDPROC) != ours
     }
 }
 
@@ -470,8 +480,8 @@ extern "system" fn window_proc(
     {
         return 0;
     }
-    if super::gameinput::mouse::handle_window_message(hwnd, message, wparam, lparam) {
-        return isize::from(message == wm::WM_SETCURSOR);
+    if let Some(handled) = super::gameinput::mnk::window_message(hwnd, message, wparam, lparam) {
+        return handled;
     }
     if message == wm::WM_NCDESTROY {
         suspect_gpu::title_window_gone(hwnd as usize);

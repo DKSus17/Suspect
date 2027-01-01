@@ -226,7 +226,7 @@ fn begin(menu: &mut Menu) {
     let now = Now {
         staged: prepared(menu) > 0,
         drawn: metrics::last_second().is_some(),
-        playing: crate::mousehook::pause_state() == GamePauseState::Playing,
+        playing: crate::mouselook::pause_state() == GamePauseState::Playing,
         busy: autotune::running() || benchmark::running(),
         cap,
         free: planned != Planned::default(),

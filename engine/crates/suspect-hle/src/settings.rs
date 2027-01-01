@@ -36,6 +36,7 @@ pub(crate) mod menu;
 pub mod monitor;
 mod layout;
 mod overlay;
+pub(crate) mod pointer;
 pub mod own_fields;
 pub mod own;
 mod own_gpu;
@@ -50,6 +51,42 @@ use suspect_game::settings::{BLOCK_SIZE, Kind, SETTINGS, Setting, Target, When, 
 
 pub use store::{first_person_key, is_open};
 pub use overlay::{OverlaySettings, overlay_boot};
+
+pub(crate) const TOGGLE: u32 = 1;
+pub(crate) const BACK: u32 = 2;
+
+pub(crate) fn read_ini(path: &Path) -> std::io::Result<Option<String>> {
+    match std::fs::read_to_string(path) {
+        Ok(text) if text.contains('\0') => Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "INI file contains NUL bytes (expected UTF-8)",
+        )),
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+pub(crate) fn save_ini(path: &Path, previous: Option<&str>, text: &str) -> std::io::Result<()> {
+    use std::io::Write as _;
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    let new = path.with_extension(format!("ini.{}.{id}.new", std::process::id()));
+    let mut file = std::fs::File::create_new(&new)?;
+    let result = (|| {
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        if read_ini(path)?.as_deref() != previous {
+            return Err(std::io::Error::other("INI file changed while saving"));
+        }
+        std::fs::rename(&new, path)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(new);
+    }
+    result
+}
 
 pub(crate) fn overlay_ready() -> bool {
     state().is_some()

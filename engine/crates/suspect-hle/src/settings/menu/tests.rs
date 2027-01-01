@@ -1607,8 +1607,13 @@ fn every_option_of_the_suspect_section_has_a_reader() {
         sources(&engine.join(part), &mut text);
     }
     let named = |word: &str| text.contains(&format!("\"{word}\""));
-    // Read in a loop over their list, the picture mode where it is written.
-    let listed = |key: &str| key.starts_with("pad_") || key == suspect_settings_core::own::PICTURE_MODE;
+    // Read in a loop over their list, the picture mode where it is written, and
+    // native_* keys migrated into Vodka's `bindings.ini` by the launcher (`toml_start`).
+    let listed = |key: &str| {
+        key.starts_with("pad_")
+            || key.starts_with("native_")
+            || key == suspect_settings_core::own::PICTURE_MODE
+    };
     let unread: Vec<&str> = OWN.iter().filter(|def| !named(def.key) && !def.env.is_some_and(named) && !listed(def.key)).map(|def| def.key).collect();
     assert!(unread.is_empty(), "{unread:?}");
     assert!(text.contains("PAD_KEYS"));

@@ -4,14 +4,11 @@
 //! defaults a reading passes through unchanged and nothing of the title is touched. Beside them, what the title's
 //! minigames want of the mouse ([`minigame`]).
 
-pub(super) mod minigame;
-mod native;
 mod padmap;
 mod play;
 mod sticks;
 mod triggers;
 
-pub(super) use native::take_wheel;
 pub(super) use sticks::late;
 pub(super) use triggers::strengths;
 
@@ -43,8 +40,6 @@ pub(super) fn to_title(pad: PadState, connection: Option<PadConnection>) -> PadS
 /// `base` is the mapped title image with this hash and no title thread runs yet.
 pub unsafe fn know_title(blake3_hex: &str, base: usize) {
     if play::know_title(blake3_hex, base) {
-        // SAFETY: the caller's promise, for the build the hook was made for.
-        unsafe { native::install(base) };
         return;
     }
     let idle = asked_for_the_known_build(crate::settings::own::get);

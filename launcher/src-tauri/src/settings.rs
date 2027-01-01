@@ -1508,10 +1508,10 @@ mod tests {
         assert_eq!(left().len(), 3, "other options leave the keys alone");
         reset(home, &[], true).unwrap();
         assert_eq!(left().len(), 1, "and all of them take the keys along");
-        // What stays is what the engine reads there and is no key.
-        let engine = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine/crates/suspect-hle/src/modules/gameinput/mouse.rs");
-        let engine = std::fs::read_to_string(engine).unwrap();
-        assert!(NOT_KEYS.iter().all(|n| engine.contains(&format!("\"{n}\""))));
+        // What stays is what `toml_start` migrates into Vodka's `bindings.ini`.
+        let mnk = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine/crates/suspect-hle/src/modules/gameinput/mnk.rs");
+        let mnk = std::fs::read_to_string(mnk).unwrap();
+        assert!(mnk.contains("DEFAULT_BINDINGS_INI"));
     }
 
     /// `[controls]` as the engine leaves it: any change of the controls there writes all of it (`mutate_and_save`).

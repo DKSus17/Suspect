@@ -110,7 +110,7 @@ pub(super) fn tick(menu: &mut Menu) {
         return;
     }
     let trying = crate::autotune::running() || compare::is_trying(menu) || culprit::is_running(menu);
-    let playing = !menu.open && !trying && is_play(crate::mousehook::pause_state(), metrics::last_second(), metrics::zone_of(metrics::vram()).0);
+    let playing = !menu.open && !trying && is_play(crate::mouselook::pause_state(), metrics::last_second(), metrics::zone_of(metrics::vram()).0);
     if !menu.watch.step(now, playing) {
         return;
     }

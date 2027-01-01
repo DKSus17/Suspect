@@ -321,22 +321,28 @@ pub fn run(
     let _display_awake = KeepDisplayAwake::begin();
     {
         use crate::prompt_switch::{self, Selection};
-        use suspect_game::prompts::{Style, hook::Looks};
+        use suspect_game::prompts::{Style, hook::Pick};
         let mode = match prompt_switch::selection(std::env::var("SUSPECT_PROMPTS").ok().as_deref()) {
             Selection::Live => 0,
             Selection::Stock => 1,
             Selection::Pinned(Style::PlayStation) => 2,
             Selection::Pinned(Style::KeyCaps) => 3,
-            Selection::Pinned(Style::Steam) => 4,
         };
         suspect_game::prompts::hook::set_mode(mode);
-        let looks = Looks::Live(Box::new(prompt_switch::follow_inputs(auto_prompt_style())));
+        let pick: Pick = Box::new(prompt_switch::follow_inputs(auto_prompt_style()));
         // Also with mouse and keyboard off now: F10 can turn it on while playing, and the names are given once.
         if suspect_hle::modules::gameinput::mouse::controls_mode() != suspect_hle::modules::gameinput::mouse::ControlsMode::Pad {
-            suspect_game::prompts::use_bound_keys(suspect_hle::modules::gameinput::mouse::bound_keys());
+            suspect_game::prompts::use_bound_keys(suspect_hle::modules::gameinput::mnk::bound_keys());
         }
         if let Some(b) = build {
-            match unsafe { suspect_game::prompts::hook::install(&image, b.key_prompts, looks) } {
+            match unsafe {
+                suspect_game::prompts::hook::install(
+                    &image,
+                    b.key_prompts,
+                    vec![Style::KeyCaps, Style::PlayStation],
+                    pick,
+                )
+            } {
                 Ok(()) => println!("prompts        live button prompts: hook placed"),
                 Err(refused) => println!("prompts        live button prompts: {refused}"),
             }
@@ -579,9 +585,10 @@ pub fn run(
         image.info().size_of_image as usize,
         crate::weather::installed(),
     );
-    // The mouse on the world map (build 1.0.2.1 only), before the title runs.
-    // SAFETY: the mapped title image; no title thread runs yet.
-    unsafe { suspect_hle::mapmouse::install(image.base()) };
+    // Vodka 1:1 mouse camera, map/menu mouse, vehicle seat/auto-center, and native RAGE actions.
+    suspect_hle::mouselook::install_for(&hash, image.base());
+    suspect_hle::vehicle::install_for(&hash, image.base());
+    suspect_hle::native_actions::install_for(&hash, image.base());
     // The water disturbers' order against their rotation (SUSPECT_WATER_DISTURBER_ORDER,
     // build 1.0.2.1 only), before the title runs.
     // SAFETY: the mapped title image; no title thread runs yet.
@@ -594,12 +601,6 @@ pub fn run(
     crate::hooks::speech(&hash, image.base());
     crate::hooks::video_planes(&hash, image.base());
     crate::heap_events::heap_events(&hash, image.base());
-    // Direct 1:1 mouse camera (`SUSPECT_MOUSE_CAMERA=direct`), before the title runs.
-    // SAFETY: the mapped title image; no title thread runs yet.
-    unsafe { suspect_hle::mousehook::install(image.base()) };
-    // Keyboard driving and the vehicle camera auto-center switch (both opt-in).
-    // SAFETY: the mapped title image; no title thread runs yet.
-    unsafe { suspect_hle::vehicle::install(&hash, image.base()) };
     // What the [suspect] controller options need of the title (build 1.0.2.1 only).
     // SAFETY: the mapped title image; no title thread runs yet.
     unsafe { suspect_hle::modules::gameinput::know_title(&hash, image.base()) };
@@ -1035,7 +1036,6 @@ fn auto_prompt_style() -> Option<suspect_game::prompts::Style> {
         style = match style {
             Some(suspect_game::prompts::Style::KeyCaps) => "key caps",
             Some(suspect_game::prompts::Style::PlayStation) => "PlayStation",
-            Some(suspect_game::prompts::Style::Steam) => "Steam",
             None => "Xbox",
         },
         "prompts: SUSPECT_PROMPTS=auto picked the button style"

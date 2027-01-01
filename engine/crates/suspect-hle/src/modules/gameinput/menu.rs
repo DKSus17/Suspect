@@ -159,7 +159,7 @@ pub(super) fn frame(pads: &mut [Option<PadState>; PADS], keys: &mut Vec<KeyState
     }
     let open = suspect_gpu::overlay::suspect::menu_open();
     let sample = if open { sample_mouse() } else { Mouse::default() };
-    let playing = matches!(crate::mousehook::pause_state(), GamePauseState::Playing | GamePauseState::Frontend);
+    let playing = matches!(crate::mouselook::pause_state(), GamePauseState::Playing | GamePauseState::Frontend);
     let taken = step(&mut super::lock(&CHORDS), pads, keys, &sample, focused(), open, playing, Instant::now());
     taken.all
 }

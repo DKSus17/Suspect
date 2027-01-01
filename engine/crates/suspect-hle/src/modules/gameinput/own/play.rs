@@ -46,13 +46,13 @@ pub(super) fn pad_gameplay() -> bool {
         return true;
     }
     let base = SCREENS.load(Ordering::Acquire);
-    base != 0 && !crate::mapmouse::is_map_active() && screen_shown(base, true).is_none()
+    base != 0 && !crate::mouselook::map_active() && screen_shown(base, true).is_none()
 }
 
 /// In the world and on none of the title's screens; the weapon wheel may be open.
 pub(super) fn in_world() -> bool {
     let base = SCREENS.load(Ordering::Acquire);
-    base != 0 && !crate::mapmouse::is_map_active() && screen_shown(base, false).is_none()
+    base != 0 && !crate::mouselook::map_active() && screen_shown(base, false).is_none()
 }
 
 /// The weapon / equipment / radio wheel shows; asked in the world only ([`in_world`]).

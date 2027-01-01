@@ -139,7 +139,7 @@ unsafe fn camera_for(base: usize, viewport: usize) -> Option<usize> {
             camera_of(*((handler + 0x30) as *const usize))
         }
     });
-    own.and_then(of).or_else(|| of(crate::mapmouse::live_map_camera()))
+    own.and_then(of)
 }
 
 extern "system" fn ask(viewport: usize, cursor: *const Vec4) -> u32 {

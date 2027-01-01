@@ -78,7 +78,6 @@ static PREVIOUS: Mutex<Option<Contact>> = Mutex::new(None);
 
 pub(super) fn reset() {
     super::lock(&PREVIOUS).take();
-    crate::mapmouse::clear_touchpad();
 }
 
 pub(super) fn poll(contact: Option<Contact>) {
@@ -87,12 +86,15 @@ pub(super) fn poll(contact: Option<Contact>) {
         return;
     };
     if before != now {
-        crate::mapmouse::clear_touchpad();
         return;
     }
     match motion(previous, fingers) {
-        Some(Motion::Pan { from, to }) => crate::mapmouse::touchpad_pan(from, to),
-        Some(Motion::Pinch(log_ratio)) => crate::mapmouse::touchpad_pinch(log_ratio),
+        Some(Motion::Pan { from, to }) => {
+            super::menumouse::touch_map([to[0] - from[0], to[1] - from[1]], 0);
+        }
+        Some(Motion::Pinch(log_ratio)) => {
+            super::menumouse::touch_map([0.0, 0.0], (log_ratio * 600.0).round() as i32);
+        }
         None => {}
     }
 }

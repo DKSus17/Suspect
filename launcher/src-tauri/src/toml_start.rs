@@ -310,6 +310,9 @@ pub fn before(home: &Home, cfg: &Config, start: &Start) -> Result<Running, Strin
     }
     let running = Running { _using: using, own: start.config_text.is_some().then(|| start.config.clone()) };
     let doc = settings::load(&start.config)?;
+    // Automatically migrate existing Suspect `[controls]` / `[controls.bindings]` / `[suspect]`
+    // settings into Vodka's `data\bindings.ini` once when `bindings.ini` does not exist yet.
+    let _ = ensure_bindings_from_toml(&home.data().join("bindings.ini"), &doc);
     if !start.settings.contains_key("safe") {
         place_unlocker(&start.root, crate::unlocker::usable(&cfg.mfg_unlocker).ok().as_deref()).map_err(|e| format!("mfg:{e}"))?;
     }
@@ -321,6 +324,211 @@ pub fn before(home: &Home, cfg: &Config, start: &Start) -> Result<Running, Strin
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("log: {e}")),
         _ => Ok(running),
     }
+}
+
+/// Writes `bindings_path` from `suspect.toml` if `bindings_path` does not exist yet.
+/// Existing `bindings.ini` files are left untouched so player/F10 edits are never lost.
+pub fn ensure_bindings_from_toml(bindings_path: &Path, doc: &UnifiedDoc) -> Result<bool, String> {
+    if bindings_path.exists() {
+        return Ok(false);
+    }
+    let text = render_bindings_from_toml(doc);
+    home::write_atomic(bindings_path, text.as_bytes())?;
+    Ok(true)
+}
+
+fn toml_str(doc: &UnifiedDoc, section: &str, key: &str) -> Option<String> {
+    doc.get(section, key)
+        .and_then(|v| v.scalar_text())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+fn toml_bool(doc: &UnifiedDoc, section: &str, key: &str, default: bool) -> bool {
+    match toml_str(doc, section, key).as_deref().map(str::to_ascii_lowercase).as_deref() {
+        Some("1" | "true" | "on" | "yes") => true,
+        Some("0" | "false" | "off" | "no") => false,
+        _ => default,
+    }
+}
+
+fn join_keys(parts: &[Option<String>], default: &str) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for raw in parts.iter().flatten() {
+        for tok in raw.split(',') {
+            let t = tok.trim();
+            if t.is_empty() || t.eq_ignore_ascii_case("none") || t.eq_ignore_ascii_case("unbound") {
+                continue;
+            }
+            if !out.iter().any(|existing| existing.eq_ignore_ascii_case(t)) {
+                out.push(t.to_string());
+            }
+        }
+    }
+    if out.is_empty() {
+        default.to_string()
+    } else {
+        out.join(", ")
+    }
+}
+
+fn single_or_default(doc: &UnifiedDoc, section: &str, key: &str, default: &str) -> String {
+    match toml_str(doc, section, key) {
+        Some(v) if !v.eq_ignore_ascii_case("none") && !v.eq_ignore_ascii_case("unbound") => v,
+        Some(_) => "none".to_string(),
+        None => default.to_string(),
+    }
+}
+
+/// Renders a Vodka-compatible `bindings.ini` preserving the player's `[controls]`,
+/// `[controls.bindings]`, and `[suspect]` settings from `suspect.toml`.
+pub fn render_bindings_from_toml(doc: &UnifiedDoc) -> String {
+    let sens_scale = toml_str(doc, "controls", "sensitivity")
+        .and_then(|s| s.parse::<f64>().ok())
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .unwrap_or(1.0);
+    let aim_sens = (sens_scale * 0.0015).clamp(0.0001, 0.02);
+    let invert_y = u8::from(toml_bool(doc, "controls", "invert_y", false));
+    let kbd_driving = u8::from(toml_bool(doc, "controls", "keyboard_driving", true));
+    let auto_center = match toml_str(doc, "controls", "vehicle_auto_center")
+        .as_deref()
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("off") => "off",
+        Some("on") => "on",
+        _ => "auto",
+    };
+    let prompts = match toml_str(doc, "controls", "prompts")
+        .as_deref()
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("keys" | "keycaps" | "keyboard" | "kbm" | "mnk") => "keys",
+        Some("xbox") => "xbox",
+        Some("playstation" | "ps" | "ps4" | "ps5" | "dualsense") => "playstation",
+        _ => "auto",
+    };
+    let native_actions = u8::from(toml_bool(doc, "suspect", "native_actions", true));
+    let wheel_switch = u8::from(toml_bool(doc, "suspect", "native_wheel", true));
+    let dive = single_or_default(doc, "suspect", "native_dive_key", "Ctrl");
+    let shoulder = single_or_default(doc, "suspect", "native_shoulder_key", "X");
+    let quick_throw = single_or_default(doc, "suspect", "native_throw_key", "G");
+    let vehicle_aim = single_or_default(doc, "suspect", "native_vehicle_aim_key", "Mouse2");
+
+    let b = |k: &str| toml_str(doc, "controls.bindings", k);
+    let handbrake = join_keys(&[b("handbrake")], "Space");
+    let rt = join_keys(&[Some("Mouse1".to_string()), b("shoot_key")], "Mouse1");
+    let lt = join_keys(&[Some("Mouse2".to_string()), b("aim_key")], "Mouse2");
+    let a = join_keys(&[b("sprint"), b("confirm")], "Shift, Enter");
+    let btn_b = join_keys(&[b("reload"), b("cancel")], "R, Backspace");
+    // In a vehicle, Handbrake consumes its key (default Space). If X only has
+    // keys shadowed by Handbrake (e.g. Suspect's `jump = "SPACE"`), keep `X` as
+    // a secondary literal binding (matching Vodka's `X = Space, X`) so in-car
+    // X interactions (gas pump, drive-thru, vehicle menus) always respond.
+    let handbrake_keys: Vec<&str> = handbrake.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
+    let mut x = join_keys(&[b("jump")], "Space, X");
+    let x_all_shadowed = x
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .all(|k| handbrake_keys.iter().any(|h| h.eq_ignore_ascii_case(k)));
+    if x_all_shadowed {
+        x = join_keys(&[Some(x), Some("X".to_string())], "Space, X");
+    }
+    let y = join_keys(&[b("enter_vehicle")], "F");
+    let lb = join_keys(&[b("weapon_wheel")], "Tab");
+    let rb = join_keys(&[b("cover")], "Q, Mouse5");
+    let ls = join_keys(&[b("crouch")], "Ctrl");
+    let rs = join_keys(&[b("look_behind")], "C, Mouse3");
+    let menu = join_keys(&[b("menu"), b("pause")], "Esc");
+    let view = join_keys(&[b("view")], "V");
+    let dpad_up = join_keys(&[b("dpad_up")], "Up");
+    let dpad_down = join_keys(&[b("dpad_down")], "Down");
+    let dpad_left = join_keys(&[b("dpad_left")], "Left");
+    let dpad_right = join_keys(&[b("dpad_right"), b("interact")], "E, Right");
+
+    format!(
+        "\
+# Auto-migrated from suspect.toml for Vodka controls (editable live or in F10).
+# Live hotkeys: F5 = on-foot mode, F6 = cursor lock, F8 = auto-center, [/] = AimSensitivity
+Sensitivity = 0.135
+NativeAim = 1
+AimSensitivity = {aim_sens:.6}
+InvertY = {invert_y}
+MenuMouse = 1
+Prompts = {prompts}
+AutoPadLayout = 1
+KeyboardDriving = {kbd_driving}
+VehicleAutoCenter = {auto_center}
+GasRiseMs = 0
+GasFallMs = 250
+NativeActions = {native_actions}
+AircraftTenkeyless = 0
+WheelWeaponSwitch = {wheel_switch}
+Headlights = {headlights}
+QuickThrow = {quick_throw}
+SwitchShoulder = {shoulder}
+Dive = {dive}
+VehicleAim = {vehicle_aim}
+Nitro = none
+Horn = {horn}
+Handbrake = {handbrake}
+AircraftYawLeft = {yaw_l}
+AircraftYawRight = {yaw_r}
+AircraftPitchForward = {pitch_f}
+AircraftPitchBack = {pitch_b}
+AircraftRollLeft = {roll_l}
+AircraftRollRight = {roll_r}
+AircraftGear = {gear}
+AircraftFire = {fire}
+Focus = {focus}
+RightStickMouse = {rs_mouse}
+MoveUp = {move_up}
+MoveDown = {move_down}
+MoveLeft = {move_left}
+MoveRight = {move_right}
+Sprint = none
+SprintMode = tap
+RT = {rt}
+LT = {lt}
+A = {a}
+B = {btn_b}
+X = {x}
+Y = {y}
+LB = {lb}
+RB = {rb}
+LS = {ls}
+RS = {rs}
+Menu = {menu}
+View = {view}
+DpadUp = {dpad_up}
+DpadDown = {dpad_down}
+DpadLeft = {dpad_left}
+DpadRight = {dpad_right}
+LookUp = I
+LookDown = K
+LookLeft = J
+LookRight = L
+",
+        headlights = join_keys(&[b("headlights")], "H"),
+        horn = join_keys(&[b("horn")], "N"),
+        handbrake = handbrake,
+        yaw_l = join_keys(&[b("flight_yaw_left")], "Q"),
+        yaw_r = join_keys(&[b("flight_yaw_right")], "E"),
+        pitch_f = join_keys(&[b("flight_pitch_down")], "Shift"),
+        pitch_b = join_keys(&[b("flight_pitch_up")], "Ctrl"),
+        roll_l = join_keys(&[b("flight_roll_left")], "A"),
+        roll_r = join_keys(&[b("flight_roll_right")], "D"),
+        gear = join_keys(&[b("flight_gear")], "G"),
+        fire = join_keys(&[b("flight_fire")], "Space"),
+        focus = join_keys(&[b("focus")], "CapsLock, Mouse4"),
+        rs_mouse = join_keys(&[b("right_stick_mouse")], "Alt"),
+        move_up = join_keys(&[b("move_up")], "W"),
+        move_down = join_keys(&[b("move_down")], "S"),
+        move_left = join_keys(&[b("move_left")], "A"),
+        move_right = join_keys(&[b("move_right")], "D"),
+    )
 }
 
 /// The names the engine's `mfg` folder is looked into for.
@@ -1237,5 +1445,53 @@ mod tests {
         drop(before(&s.0, &cfg, &start(&s, &cfg, &machine, &Extra::default())).unwrap());
         assert!(!root.join("mfg").exists() && root.join("plugins").join("vise-mnk.asi").is_file());
         assert_eq!(settings::load(&settings::path(&s.0)).unwrap().get(settings::OVERRIDES, "SUSPECT_CONTROLS"), Some(&UnifiedValue::from("0")));
+    }
+
+    #[test]
+    fn migrates_suspect_toml_controls_to_vodka_bindings_once() {
+        let dir = std::env::temp_dir().join(format!("suspect-bindings-mig-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("bindings.ini");
+        let doc = UnifiedDoc::parse(
+            r#"
+[controls]
+invert_y = true
+keyboard_driving = true
+prompts = "keys"
+sensitivity = 0.5
+vehicle_auto_center = "off"
+
+[controls.bindings]
+cover = "Q, MOUSE5"
+enter_vehicle = "F"
+handbrake = "SPACE"
+horn = "NUM6, N"
+jump = "SPACE"
+
+[suspect]
+native_actions = "on"
+native_dive_key = "Y"
+native_shoulder_key = "X"
+native_throw_key = "G"
+native_vehicle_aim_key = "Mouse2"
+"#,
+        );
+        assert!(ensure_bindings_from_toml(&target, &doc).unwrap());
+        let first = std::fs::read_to_string(&target).unwrap();
+        assert!(first.contains("AimSensitivity = 0.000750"));
+        assert!(first.contains("InvertY = 1"));
+        assert!(first.contains("Prompts = keys"));
+        assert!(first.contains("VehicleAutoCenter = off"));
+        assert!(first.contains("Dive = Y"));
+        assert!(first.contains("RT = Mouse1"));
+        assert!(first.contains("LT = Mouse2"));
+        assert!(first.contains("RB = Q, MOUSE5"));
+        assert!(first.contains("X = SPACE, X"));
+        // Second call must never overwrite user edits in bindings.ini.
+        std::fs::write(&target, "CustomUserEdit = 1\n").unwrap();
+        assert!(!ensure_bindings_from_toml(&target, &doc).unwrap());
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "CustomUserEdit = 1\n");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

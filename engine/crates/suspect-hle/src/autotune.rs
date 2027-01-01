@@ -325,7 +325,7 @@ impl Game for Title {
     }
 
     fn state(&self) -> (GamePauseState, bool) {
-        (crate::mousehook::pause_state(), suspect_gpu::frame::window_focused())
+        (crate::mouselook::pause_state(), suspect_gpu::frame::window_focused())
     }
 
     fn put(&mut self, scale: Option<f64>, far: Option<f64>) {

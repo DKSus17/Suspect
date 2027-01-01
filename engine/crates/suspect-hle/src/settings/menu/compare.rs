@@ -144,7 +144,7 @@ impl Game for Title {
     }
 
     fn state(&self) -> GamePauseState {
-        crate::mousehook::pause_state()
+        crate::mouselook::pause_state()
     }
 
     fn focused(&self) -> bool {

@@ -297,7 +297,7 @@ pub(super) fn frame(
     pads: &mut [Option<PadState>; PADS],
     keys: &mut Vec<KeyState>,
 ) -> bool {
-    crate::mousehook::sync_menu_fg_pause();
+    crate::mouselook::sync_menu_fg_pause();
     static INSTALL: Once = Once::new();
     if !INSTALL.is_completed() && !crate::settings::overlay_ready() {
         return false;
@@ -307,7 +307,7 @@ pub(super) fn frame(
         let saved = crate::settings::overlay_boot();
         ingame::install(Box::new(crate::settings::OverlaySettings), saved, bench);
     });
-    let pause = crate::mousehook::pause_state();
+    let pause = crate::mouselook::pause_state();
     ingame::note_screen(pause);
     let mut held = super::lock(&BRIDGE);
     if !ingame::usable() {
