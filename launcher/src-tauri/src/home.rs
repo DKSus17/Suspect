@@ -223,6 +223,7 @@ pub struct Config {
     pub native_addons: BTreeMap<String, bool>,
     /// Whether Discord shows Native; as Classic has it while nothing is said here.
     pub native_discord: Option<bool>,
+    pub native_rx6000_rays: bool,
     /// What a later version keeps here and this one does not know: handed back as it was.
     #[serde(flatten)]
     pub later: BTreeMap<String, serde_json::Value>,
@@ -260,6 +261,7 @@ impl Default for Config {
             native_controls: String::new(),
             native_addons: BTreeMap::new(),
             native_discord: None,
+            native_rx6000_rays: false,
             later: BTreeMap::new(),
         }
     }

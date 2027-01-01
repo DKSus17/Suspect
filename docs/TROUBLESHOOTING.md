@@ -53,6 +53,16 @@ Since 3.2.0, if files of the game are missing or have another name, Suspect Nati
 - If it began when you updated to 3.0.0, set the profile again. The driver knows the game by its file name, and that name is new in 3.0.0, so the profile has to be set again once. Windows asks for administrator permission.
 - If it began after you changed a setting, restore stable settings under **Diagnostics**, or start once with lighter settings and the mods off.
 
+## The screen goes black and the PC has to be restarted (Radeon RX 6000)
+
+In Suspect Native, an RX 6000 card can hang: the screens go black, the fans keep running, and only a restart helps. On Windows such a card starts without what is known to do that:
+
+- **Ray tracing stays off**, whatever the options or the profiles say. Light and reflections are estimated instead, and rooms are darker.
+- **Power lines are drawn like everything else.** Far away they can look thinner or have gaps.
+- **With 24 GB of memory or more**, the game's memory stays in reach of the card. It takes about 1.8 GB.
+
+To allow ray tracing again, for example after a driver update, close the launcher and set `"native_rx6000_rays": true` in `launcher\config.json` in the data folder. The card may hang again. Without the launcher, set the environment variable `SUSPECT_NATIVE_RX6000_RAYS=1`.
+
 ## DLSS is unavailable or the picture looks blurry
 
 Check **F10 → NVIDIA and upscaling → Upscaler**. GTX 16 series cards use FSR. On an RTX card, [NVIDIA's files](INSTALLATION.md#dlss-and-dlss-5) come with the engine since 2.2.1. If the upscaler you want is missing, close the game and install the engine again. **Running now** shows the active settings.

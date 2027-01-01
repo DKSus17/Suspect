@@ -16,7 +16,7 @@
 //! Polka (`native/apps/game/src/polka_core.rs`).
 
 use crate::engine::{self, Ended, Progress, Running, Start};
-use crate::gpu::{Arch, Pc};
+use crate::gpu::{Arch, Card, Pc};
 use crate::home::{self, Config, Home, GAME_EXE};
 use crate::rate::Rate;
 use crate::toml_start::ready::{clock_ms, Awake, Lapse, Made, ASLEEP};
@@ -312,6 +312,10 @@ pub(crate) fn unlocker(home: &Home, cfg: &Config, pc: &Pc) -> Option<PathBuf> {
     crate::unlocker::usable(&cfg.mfg_unlocker).ok()
 }
 
+pub(crate) fn rays_stay_off(cfg: &Config, pc: &Pc) -> bool {
+    pc.card_for(true).is_some_and(Card::is_rdna2) && !cfg.native_rx6000_rays
+}
+
 /// The start of Native with the player's choices. A start without a console cannot be asked whether NVIDIA's files
 /// may be fetched, so Native only says that they are missing: it is given those this launcher has.
 pub fn plan(home: &Home, cfg: &Config, pc: &Pc) -> Result<Start, String> {
@@ -367,6 +371,11 @@ pub fn plan(home: &Home, cfg: &Config, pc: &Pc) -> Result<Start, String> {
     // (It works through Streamline alone, which needs Windows' GPU scheduling: without that it would be loaded for nothing.)
     if let Some(dll) = unlocker(home, cfg, pc).filter(|_| pc.hags != Some(false)) {
         env.insert("SUSPECT_NATIVE_MFG_UNLOCKER_DLL".to_string(), dll.display().to_string());
+    }
+    if rays_stay_off(cfg, pc) {
+        env.insert("SUSPECT_NATIVE_RAY_TRACING".to_string(), "off".to_string());
+    } else if pc.card_for(true).is_some_and(Card::is_rdna2) {
+        env.insert("SUSPECT_NATIVE_RX6000_RAYS".to_string(), "1".to_string());
     }
     let mut settings = BTreeMap::new();
     settings.insert("engine".to_string(), NATIVE.to_string());
@@ -1769,6 +1778,30 @@ mod tests {
         std::env::remove_var("SUSPECT_NATIVE_TEST_LEFT");
         let said = std::fs::read_to_string(engine::with_end(&log, ".stdout.log")).unwrap();
         assert!(said.lines().any(|l| l == "SUSPECT_NATIVE_OWNED=A,B") && !said.contains("TEST_LEFT"));
+    }
+
+    #[test]
+    fn an_rx_6000_starts_with_ray_tracing_off_unless_the_player_allows_it() {
+        let s = crate::home::scratch::Scratch::new("native-rx6000");
+        let home = &s.0;
+        let game = home.root.join("game");
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(game.join(GAME_EXE), b"MZ").unwrap();
+        std::fs::create_dir_all(dir(home)).unwrap();
+        std::fs::write(starter(home), b"MZ").unwrap();
+        std::fs::write(dir(home).join(NOTE), r#"{"version":"v3.3.0"}"#).unwrap();
+        let cfg = Config { game_dir: game.display().to_string(), picture: "series-x".into(), ..Config::default() };
+        let pc = |vendor, device, name: &str| Pc { native_card: Some(Card { vendor, device, name: name.into(), ..Card::default() }), ..Pc::default() };
+        let said = |cfg: &Config, pc: &Pc| {
+            let env = plan(home, cfg, pc).unwrap().env;
+            ["RAY_TRACING", "RX6000_RAYS"].map(|name| env.get(&format!("SUSPECT_NATIVE_{name}")).cloned().unwrap_or_default())
+        };
+        let mine = pc(crate::gpu::AMD, 0x73BF, "AMD Radeon RX 6800");
+        assert_eq!(said(&cfg, &mine), ["off", ""]);
+        assert_eq!(said(&Config { native_rx6000_rays: true, ..cfg.clone() }, &mine), ["", "1"]);
+        for other in [pc(crate::gpu::AMD, 0x744C, "AMD Radeon RX 7900 XTX"), pc(crate::gpu::AMD, 0x7550, "AMD Radeon RX 9070 XT"), pc(crate::gpu::NVIDIA, 0x28A1, "NVIDIA GeForce RTX 5060 Laptop GPU"), Pc::default()] {
+            assert_eq!(said(&cfg, &other), ["", ""]);
+        }
     }
 
     /// The player's own MFG Unlocker goes to an RTX 20 or 30 alone, while its file is there, and not in a start without mods.

@@ -108,3 +108,19 @@ for (const [code, resetq, undoq] of [
   ['ja', 'これらのページにある SUSPECT NATIVE のすべてのオプションを、ゲーム本来の設定に戻しますか？先にコピーを残すので、ここで元に戻せます。「CPU から見える VRAM」はそのまま残ります。',
     'SUSPECT NATIVE のオプションをリセット前の状態に戻しますか？その後に変更した内容は失われます。'],
 ]) Object.assign(window.NATIVE_WORDS[code].text, { resetq, undoq });
+
+for (const [code, rays6000] of [
+  ['es', 'En las RX 6000 el trazado de rayos se queda apagado: encendido, la tarjeta puede pararse y la pantalla se queda en negro hasta que reinicias el PC.'],
+  ['en', 'Ray tracing stays off on RX 6000 cards: with it on, the card can stop and the screen goes black until you restart the PC.'],
+  ['fr', 'Le ray tracing reste désactivé sur les RX 6000 : activé, il peut arrêter la carte et l’écran devient noir jusqu’au redémarrage du PC.'],
+  ['pt', 'O ray tracing fica desligado nas RX 6000: ligado, a placa pode parar e a tela fica preta até você reiniciar o PC.'],
+  ['ru', 'На RX 6000 трассировка лучей остаётся выключенной: с ней видеокарта может остановиться, и экран гаснет до перезагрузки ПК.'],
+  ['de', 'Auf RX-6000-Karten bleibt Raytracing aus: Eingeschaltet kann die Karte stehen bleiben, und der Bildschirm wird schwarz, bis du den PC neu startest.'],
+  ['ro', 'Pe plăcile RX 6000 ray tracing-ul rămâne oprit: pornit, placa se poate opri, iar ecranul devine negru până repornești PC-ul.'],
+  ['ar', 'يبقى تتبع الأشعة متوقفًا على بطاقات RX 6000: عند تشغيله قد تتوقف البطاقة وتسودّ الشاشة إلى أن تعيد تشغيل الحاسوب.'],
+  ['it', 'Sulle RX 6000 il ray tracing resta disattivato: se è attivo, la scheda può bloccarsi e lo schermo diventa nero finché non riavvii il PC.'],
+  ['tr', 'RX 6000 kartlarda ışın izleme kapalı kalır: açıkken kart durabilir ve bilgisayarı yeniden başlatana kadar ekran kararır.'],
+  ['pl', 'Na kartach RX 6000 ray tracing pozostaje wyłączony: gdy jest włączony, karta może się zatrzymać, a ekran gaśnie do ponownego uruchomienia komputera.'],
+  ['zh', 'RX 6000 显卡上光线追踪保持关闭：开启后显卡可能停止响应，屏幕会变黑，直到重启电脑。'],
+  ['ja', 'RX 6000 シリーズではレイトレーシングはオフのままです。オンにするとグラフィックカードが停止し、PC を再起動するまで画面が真っ暗になることがあります。'],
+]) Object.assign(window.NATIVE_WORDS[code].text, { rays6000 });

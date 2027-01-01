@@ -37,7 +37,7 @@ async function nativeDo(command, args) {
 /** Words that an option has only since a version. */
 const NATIVE_LATER = { frame_generator: ['3.2.0', 'xess', 'mvfg'], resolution: ['3.1.1', '3840x1200', '3840x1080'] };
 
-function nativeLine(row) {
+function nativeLine(row, view) {
   const [name, about] = nativeOption(row.id);
   const [since, ...later] = NATIVE_LATER[row.id] || [];
   const more = row.id === 'frame_generator' && nativeSince(since);
@@ -45,7 +45,8 @@ function nativeLine(row) {
   const sixty = row.id === 'frame_rate' && nativeSince('3.2.0');
   const control = choice(row.value, row.choices.filter((c) => !later.includes(c) || nativeSince(since) || c === row.value), (word) => nativeWord(row.id, word), (value) => nativeDo('native_options_change', { changes: [{ key: row.id, value }] }), say(sixty ? 'opt_default_60' : 'opt_games'));
   control.dataset.focus = row.id;
-  const line = optionRow(name, more ? [about, h('p', { class: 'note' }, `${nativeWords().text.xess} ${nativeWords().text.mvfg}`)] : about, control, !!row.value);
+  const note = more ? `${nativeWords().text.xess} ${nativeWords().text.mvfg}` : row.id === 'ray_tracing' && view.rays_off && nativeWords().text.rays6000;
+  const line = optionRow(name, note ? [about, h('p', { class: 'note' }, note)] : about, control, !!row.value);
   line.dataset.option = row.id;
   const when = optionWhen(row);
   if (when) line.querySelector('.name').append(' ', h('span', { class: 'tag', title: say(`${when}_t`) }, say(when)));
@@ -62,13 +63,13 @@ function nativeProfile(view) {
     await draw();
   } }, h('b', null, name), h('span', null, about), warnings.map((words) => words && h('span', { class: 'p-size warn-t' }, words)));
   const larger = view.s_size && text.consize.replace('{0}', nativeWord('resolution', view.rows.find((r) => r.id === 'resolution').value)).replace('{1}', nativeWord('resolution', view.s_size));
-  const of = (which, about, size, classic) => {
+  const of = (which, about, size, classic, rays) => {
     const name = say(`p_${which}`);
-    return card(`native-${which}`, name, `${about}${size ? '' : ` ${text.constay}`}`, view.console === which, `${text.conq.replace('{0}', name)}${size ? ` ${size}` : ''}`, () => attempt('native_options_console', { which }), [size, classic]);
+    return card(`native-${which}`, name, `${about}${size ? '' : ` ${text.constay}`}`, view.console === which, `${text.conq.replace('{0}', name)}${size ? ` ${size}` : ''}`, () => attempt('native_options_console', { which }), [size, rays, classic]);
   };
   return panel(text.profile, null, h('div', { class: 'cards' },
-    S.boot.pc.features.native_can.includes('ray_tracing') && card('native-ps5', say('p_ps5-pro'), `${text.ps5}${S.boot.pc.features.native_can.includes('dlss_sr') ? '' : ` ${text.ps5own}`}`, view.ps5_on, text.ps5q, () => attempt('native_options_ps5'), [view.ps5_x && text.ps5x, view.ps5_short && say('opt_memory')]),
-    of('series-x', text.conx, '', view.ps5_x && text.ps5x), of('series-s', text.cons, larger, view.s_x && text.consx)));
+    S.boot.pc.features.native_can.includes('ray_tracing') && card('native-ps5', say('p_ps5-pro'), `${text.ps5}${S.boot.pc.features.native_can.includes('dlss_sr') ? '' : ` ${text.ps5own}`}`, view.ps5_on, text.ps5q, () => attempt('native_options_ps5'), [view.ps5_x && text.ps5x, view.ps5_short && say('opt_memory'), view.rays_off && text.rays6000]),
+    of('series-x', text.conx, '', view.ps5_x && text.ps5x, view.rays_off && text.rays6000), of('series-s', text.cons, larger, view.s_x && text.consx)));
 }
 
 /** All of these pages back to the game's own, and what the last reset replaced, of this window or of F1. */
@@ -134,7 +135,7 @@ const nativePage = (page) => async () => {
   const view = await attempt('native_options');
   const head = h('div', { class: 'head' }, h('div', null, h('h1', null, say(`nav_${page}`)), h('p', null, nativeWords().text.sub)), view && nativeResets(view));
   if (!view) return [head];
-  const rows = (list) => h('fieldset', { class: 'o-rows', disabled: view.running }, list.map(nativeLine));
+  const rows = (list) => h('fieldset', { class: 'o-rows', disabled: view.running }, list.map((row) => nativeLine(row, view)));
   const fg = page === 'nvidia' ? [await nativeUnlocker(view), ...await nativeFgNotes(view)] : [];
   const sections = NATIVE_PAGES[page].map((section) => {
     const list = view.rows.filter((r) => r.page === page && r.section === section);
