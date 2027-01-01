@@ -1921,6 +1921,14 @@ const button = (label) => later.main.querySelectorAll('button').find((b) => b.te
     await w.go('graphics');
     assert.equal(!!w.main.textContent.includes('Intel XeSS'), query.includes(NEW), `${query}: its files`);
   }
+  const rx6000 = await open('?engines=native&rx6000');
+  for (const [lang, { text }] of Object.entries(rx6000.window.NATIVE_WORDS)) {
+    rx6000.use(lang);
+    await rx6000.go('graphics');
+    const said = ['[data-option="ray_tracing"]', '[data-focus="native-ps5"]', '[data-focus="native-series-x"]', '[data-focus="native-series-s"]'].map((at) => rx6000.main.querySelector(at).textContent.includes(text.rays6000));
+    assert.deepEqual(said, [true, true, true, false], lang);
+  }
+  assert.ok(!native.main.textContent.includes(native.window.NATIVE_WORDS.en.text.rays6000));
   const intel = await open(`?engines=native&gen=xess${NEW}`);
   await intel.go('nvidia');
   await intel.main.querySelector('[data-focus=native-xess]').fire('click');

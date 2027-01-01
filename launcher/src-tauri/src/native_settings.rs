@@ -293,6 +293,8 @@ pub struct View {
     pub rtx40: &'static str,
     /// Both files as they were before "Reset all", of this window or of F1, are kept: [`undo_reset`] puts them back.
     pub undo: bool,
+    /// Ray tracing stays off on this card ([`native::rays_stay_off`]), whatever the file says.
+    pub rays_off: bool,
 }
 
 #[derive(Deserialize)]
@@ -403,6 +405,10 @@ fn on_card(need: Need, pc: &Pc) -> bool {
     }
 }
 
+fn kept_off(d: &Def, rays_off: bool) -> bool {
+    rays_off && d.key == "ray_tracing"
+}
+
 /// The profile's words for this card: FSR upscales where there is no DLSS, and what is NVIDIA's alone is left out. There [`PS5_OWN`] goes by the
 /// player's `settings` too, unless they name DLSS.
 fn ps5_for<'a>(pc: &'a Pc, settings: &'a str) -> impl Iterator<Item = (&'static Def, &'static str)> + 'a {
@@ -433,15 +439,16 @@ fn size_on_s(home: &Home, pc: &Pc, settings: &str) -> &'static str {
 }
 
 pub fn view(home: &Home, pc: &Pc) -> Result<View, String> {
+    let rays_off = native::rays_stay_off(&Config::load(home), pc);
     let path = ini(home);
     let (settings, menu) = (text(&path)?, text(&path.with_file_name("menu_style.ini"))?);
-    let value = |d: &Def| said(if d.at == At::Menu { &menu } else { &settings }, d.key);
+    let value = |d: &Def| if kept_off(d, rays_off) { "off".into() } else { said(if d.at == At::Menu { &menu } else { &settings }, d.key) };
     let rows = DEFS
         .iter()
         .filter(|d| on_card(d.need, pc))
         .map(|d| {
             let value = value(d);
-            let mut choices: Vec<String> = d.values.iter().map(|v| v.to_string()).collect();
+            let mut choices: Vec<String> = d.values.iter().filter(|v| !kept_off(d, rays_off) || **v == "off").map(|v| v.to_string()).collect();
             // A word the player wrote by hand is shown as it is.
             if !value.is_empty() && !choices.contains(&value) {
                 choices.push(value.clone());
@@ -451,7 +458,7 @@ pub fn view(home: &Home, pc: &Pc) -> Result<View, String> {
         .collect();
     let picture = engine::picture_of(&Config::load(home).picture).map_or("", |p| p.0);
     let console = if picture.is_empty() { said(&menu, "console") } else { picture.into() };
-    let ps5_on = picture != "series-s" && said(&menu, "console") != "series-s" && ps5_for(pc, &settings).all(|(d, v)| value(d) == v);
+    let ps5_on = picture != "series-s" && said(&menu, "console") != "series-s" && ps5_for(pc, &settings).all(|(d, v)| kept_off(d, rays_off) || value(d) == v);
     let s_size = size_on_s(home, pc, &settings);
     let arch = pc.card_for(true).map(|c| c.arch);
     let ada = arch == Some(gpu::Arch::Ada);
@@ -481,7 +488,7 @@ pub fn view(home: &Home, pc: &Pc) -> Result<View, String> {
         rows,
         ps5_on,
         ps5_x: picture == "series-s",
-        console: CONSOLES.iter().find(|(c, rays)| !ps5_on && *c == console && said(&settings, "ray_tracing") == *rays && (*c != "series-s" || s_size.is_empty())).map_or("", |c| c.0),
+        console: CONSOLES.iter().find(|(c, rays)| !ps5_on && *c == console && (rays_off || said(&settings, "ray_tracing") == *rays) && (*c != "series-s" || s_size.is_empty())).map_or("", |c| c.0),
         s_x: picture == "series-x",
         s_size,
         ps5_short: crate::settings::raw_reflections_short(pc),
@@ -492,6 +499,7 @@ pub fn view(home: &Home, pc: &Pc) -> Result<View, String> {
         streamline: !unlocked && backend != "suspect" && said(&settings, "upscaler") != "off" && (named || said(&settings, "frame_warp") != "on"),
         rtx40,
         undo: files(home).iter().any(|p| before_reset(p).is_file()),
+        rays_off,
     })
 }
 
@@ -634,7 +642,9 @@ fn profile(home: &Home, pc: &Pc, sets: &[(&Def, &str)], console: &str) -> Result
 pub fn ps5(home: &Home, pc: &Pc) -> Result<View, String> {
     idle()?;
     let settings = text(&ini(home))?;
-    profile(home, pc, &ps5_for(pc, &settings).collect::<Vec<_>>(), "series-x")
+    let rays_off = native::rays_stay_off(&Config::load(home), pc);
+    let sets: Vec<_> = ps5_for(pc, &settings).map(|(d, v)| (d, if kept_off(d, rays_off) { "off" } else { v })).collect();
+    profile(home, pc, &sets, "series-x")
 }
 
 /// One of [`CONSOLES`]. The player's other options stay, and the output size but where Series S has none that large.
@@ -642,8 +652,9 @@ pub fn console(home: &Home, pc: &Pc, which: &str) -> Result<View, String> {
     idle()?;
     let (console, rays) = CONSOLES.into_iter().find(|c| c.0 == which).ok_or_else(|| format!("unknown console: {which}"))?;
     let size = if console == "series-s" { size_on_s(home, pc, &text(&ini(home))?) } else { "" };
+    let rays_off = native::rays_stay_off(&Config::load(home), pc);
     let sets: Vec<_> = DEFS.iter().filter_map(|d| match d.key {
-        "ray_tracing" => Some((d, rays)),
+        "ray_tracing" => Some((d, if rays_off { "off" } else { rays })),
         "resolution" if !size.is_empty() => Some((d, size)),
         _ => None,
     }).collect();
@@ -764,6 +775,37 @@ mod tests {
         assert!(rows(&rtx) && !rows(&second));
         let seen = ps5(home, &second).unwrap();
         assert!(seen.ps5_on && !seen.ps5_short && said(&read(&file), "upscaler") == "fsr" && said(&read(&file), "reflex").is_empty());
+    }
+
+    #[test]
+    fn no_button_turns_ray_tracing_on_for_an_rx_6000() {
+        let s = crate::home::scratch::Scratch::new("native-rx6000-rays");
+        let home = &s.0;
+        let file = ini(home);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let pc = Pc { native_card: Some(gpu::Card { vendor: gpu::AMD, device: 0x73BF, name: "AMD Radeon RX 6800".into(), ..Default::default() }), ..Pc::default() };
+        let rays = |view: &View| view.rows.iter().find(|r| r.id == "ray_tracing").map(|r| (r.value.clone(), r.choices.clone())).unwrap();
+        let off = || ("off".to_string(), vec!["off".to_string()]);
+        std::fs::write(&file, "[picture]\nray_tracing = hardware\n").unwrap();
+        let seen = view(home, &pc).unwrap();
+        assert_eq!((rays(&seen), seen.rays_off), (off(), true), "whatever the file says");
+        for which in ["series-x", "series-s"] {
+            let seen = console(home, &pc, which).unwrap();
+            assert_eq!((seen.console, rays(&seen)), (which, off()));
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), "[picture]\nray_tracing = off\n", "{which}");
+        }
+        let allow = |yes| {
+            let mut cfg = Config::load(home);
+            cfg.native_rx6000_rays = yes;
+            cfg.save(home).unwrap();
+        };
+        allow(true);
+        let seen = console(home, &pc, "series-x").unwrap();
+        assert_eq!((seen.console, seen.rays_off, rays(&seen).0.as_str(), rays(&seen).1.len()), ("series-x", false, "hardware", 3));
+        allow(false);
+        let seen = ps5(home, &pc).unwrap();
+        assert_eq!((seen.ps5_on, rays(&seen)), (true, off()));
+        assert_eq!(said(&std::fs::read_to_string(&file).unwrap(), "ray_tracing"), "off");
     }
 
     /// Who generates the frames where the player leaves it open, for what the page says of it; and MVFG by its word in the file.

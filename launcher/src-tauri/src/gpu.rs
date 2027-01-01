@@ -43,7 +43,7 @@ pub fn maker(vendor: u32) -> &'static str {
 }
 
 /// AMD's and Intel's generation, "" for one not known: AMD's by the card's number and then by its name, Intel's by
-/// its name. Only said to the player: nothing is decided by it. AMD's numbers are Darner's (v2026.12.25.01,
+/// its name. Said to the player, and by it an RX 6000 is known ([`Card::is_rdna2`]). AMD's numbers are Darner's (v2026.12.25.01,
 /// `native/crates/darner-pc/src/render/card.rs`, `Radeon::of`; GPL-3.0-or-later), the names Larp More Better's
 /// (v0.9.0, `launcher/apps/larp-launcher/src/discover.rs`, `detect_gpu_arch`; GPL-3.0).
 pub fn family_of(vendor: u32, device: u32, name: &str) -> &'static str {
@@ -268,6 +268,12 @@ pub struct Pc {
     pub free_ram_mb: u64,
     pub commit_free_mb: u64,
     pub windows: String,
+}
+
+impl Card {
+    pub fn is_rdna2(&self) -> bool {
+        self.vendor == AMD && family_of(self.vendor, self.device, &self.name) == "RDNA 2"
+    }
 }
 
 impl Pc {
@@ -910,12 +916,14 @@ mod tests {
     fn should_run_native_on_amd_and_intel_cards_whatever_classic_says() {
         for (name, vendor, device, vram_mb, family) in [
             ("AMD Radeon RX 6700 XT", AMD, 0x73DF, 12288, "RDNA 2"),
+            ("AMD Radeon RX 6800 XT", AMD, 0x73BF, 16384, "RDNA 2"),
             ("AMD Radeon RX 7800 XT", AMD, 0x747E, 16384, "RDNA 3"),
             ("AMD Radeon RX 9070 XT", AMD, 0x7550, 16384, "RDNA 4"),
             ("Intel(R) Arc(TM) A770 Graphics", INTEL, 0x56A0, 16384, "Arc A"),
             ("Intel(R) Arc(TM) B580 Graphics", INTEL, 0xE20B, 12288, "Arc B"),
         ] {
             let c = sim(name, vendor, device, vram_mb, true, 11);
+            assert_eq!(c.is_rdna2(), family == "RDNA 2", "{name}");
             let f = features(Some(&c), Some(true));
             assert_eq!((f.classic, f.native, f.verdict), ("no_nvidia", "ok", "no_nvidia"), "{name}");
             // FSR is what Darner has for them: no DLSS, no Reflex, and no XeSS on an Arc either.
