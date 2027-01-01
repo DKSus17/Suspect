@@ -784,13 +784,106 @@ fn cut(text: &str, size: f32, weight: Weight, max: f32, s: f32) -> String {
     String::new()
 }
 
+/// Whether `c` takes two columns (a CJK ideograph or full-width punctuation), as the engine's fonts see it.
+fn is_wide(c: char) -> bool {
+    suspect_core::i18n::char_width(c) == 2
+}
+
+/// Punctuation that never opens a line of Chinese (closing brackets and stops, `”`).
+fn no_line_start(c: char) -> bool {
+    matches!(c, '，' | '。' | '、' | '；' | '：' | '？' | '！' | '）' | '】' | '》' | '」' | '』' | '〕' | '〉' | '”' | '’' | '…')
+}
+
+/// Punctuation that never ends a line (opening brackets and `“`).
+fn no_line_end(c: char) -> bool {
+    matches!(c, '（' | '【' | '《' | '「' | '『' | '〔' | '〈' | '“' | '‘')
+}
+
+fn push_cjk_run(pieces: &mut Vec<(String, bool)>, run: &mut String, space: &mut bool) {
+    if !run.is_empty() {
+        pieces.push((std::mem::take(run), *space));
+        *space = false;
+    }
+}
+
+/// Pieces to wrap Chinese text by, each with whether a space came before it in `text`: a wide character stands
+/// alone, a run of letters and figures (and ASCII marks) stays whole.
+fn cjk_pieces(text: &str) -> Vec<(String, bool)> {
+    let mut pieces: Vec<(String, bool)> = Vec::new();
+    let mut run = String::new();
+    let mut space = false;
+    for c in text.chars() {
+        if c.is_whitespace() {
+            push_cjk_run(&mut pieces, &mut run, &mut space);
+            space = true;
+        } else if is_wide(c) {
+            push_cjk_run(&mut pieces, &mut run, &mut space);
+            pieces.push((c.to_string(), space));
+            space = false;
+        } else {
+            run.push(c);
+        }
+    }
+    push_cjk_run(&mut pieces, &mut run, &mut space);
+    pieces
+}
+
+/// Pieces on one line with the spaces the text had between them (never a space at a line's head).
+fn join_cjk_pieces(slice: &[(String, bool)]) -> String {
+    let mut out = String::new();
+    for (i, (piece, space)) in slice.iter().enumerate() {
+        if i > 0 && *space {
+            out.push(' ');
+        }
+        out.push_str(piece);
+    }
+    out
+}
+
+/// `text` (which has wide characters) wrapped to `max` pixels, at most `lines` lines (the last cut): Chinese breaks
+/// between characters too, Latin words stay whole and closing marks never open a line.
+fn wrap_cjk(text: &str, size: f32, weight: Weight, max: f32, lines: usize, s: f32) -> Vec<String> {
+    let pieces = cjk_pieces(text);
+    let first = |piece: &(String, bool)| piece.0.chars().next();
+    let start_mark = |piece: &(String, bool)| first(piece).is_some_and(no_line_start);
+    let end_mark = |piece: &(String, bool)| piece.0.chars().count() == 1 && first(piece).is_some_and(no_line_end);
+    let mut out: Vec<String> = Vec::new();
+    let mut at = 0;
+    while at < pieces.len() && out.len() < lines {
+        let mut next = at + 1;
+        while next < pieces.len() {
+            if width_of(&join_cjk_pieces(&pieces[at..=next]), size, weight, 0.0, s) <= max {
+                next += 1;
+                continue;
+            }
+            // A closing mark that fits nowhere else pulls one character down from this line with it.
+            if start_mark(&pieces[next]) && next > at + 1 && !start_mark(&pieces[next - 1]) {
+                next -= 1;
+            } else {
+                while next > at + 1 && end_mark(&pieces[next - 1]) {
+                    next -= 1;
+                }
+            }
+            break;
+        }
+        let shown = if next < pieces.len() && out.len() + 1 == lines { cut(&join_cjk_pieces(&pieces[at..]), size, weight, max, s) } else { join_cjk_pieces(&pieces[at..next]) };
+        out.push(shown);
+        at = next;
+    }
+    // One Latin word longer than a line (a code, a path) is cut too, and does not go past the panel's side.
+    out.into_iter().map(|line| cut(&line, size, weight, max, s)).collect()
+}
+
 /// `text` wrapped to `max` pixels, at most `lines` lines (the last cut).
-fn wrap(text: &str, size: f32, weight: Weight, max: f32, lines: usize, s: f32) -> Vec<String> {
+pub(super) fn wrap(text: &str, size: f32, weight: Weight, max: f32, lines: usize, s: f32) -> Vec<String> {
+    if lines == 0 {
+        return Vec::new();
+    }
+    if text.chars().any(is_wide) {
+        return wrap_cjk(text, size, weight, max, lines, s);
+    }
     let words: Vec<&str> = text.split_whitespace().collect();
     let mut out: Vec<String> = Vec::new();
-    if lines == 0 {
-        return out;
-    }
     let mut current = String::new();
     for (i, word) in words.iter().enumerate() {
         let candidate = if current.is_empty() { (*word).to_owned() } else { format!("{current} {word}") };
@@ -826,7 +919,13 @@ pub fn cut_words(scene: &Scene, s: f32) -> Vec<String> {
     /// How many lines `text` takes, and whether all of it is in them.
     fn wrapped(out: &mut Vec<String>, text: &str, size: f32, weight: Weight, width: f32, lines: usize, s: f32) -> usize {
         let shown = wrap(text, size, weight, width * s, lines, s);
-        if shown.join(" ") != text.split_whitespace().collect::<Vec<_>>().join(" ") {
+        let all_in = if text.chars().any(is_wide) {
+            // A line break between Chinese characters adds no space: only a cut ("...") takes words away.
+            shown.concat().chars().filter(|c| !c.is_whitespace()).collect::<String>() == text.chars().filter(|c| !c.is_whitespace()).collect::<String>()
+        } else {
+            shown.join(" ") == text.split_whitespace().collect::<Vec<_>>().join(" ")
+        };
+        if !all_in {
             out.push(text.to_owned());
         }
         shown.len()
@@ -1277,6 +1376,30 @@ mod tests {
                 let widths: Vec<f32> = ('0'..='9').map(|d| width_of(&d.to_string().repeat(8), px, weight, 0.0, 1.0)).collect();
                 assert!(widths.iter().all(|w| *w == widths[0]), "{weight:?} {px}: {widths:?}");
             }
+        }
+    }
+
+    /// Chinese wraps between characters, keeps closing marks off a line's head and is not called cut for lack of spaces.
+    #[test]
+    #[cfg(windows)]
+    fn chinese_wraps_by_character_and_is_not_called_cut_without_spaces() {
+        let text = "开启超分辨率（DLSS 质量）之后，画面更清晰，帧率也更高。";
+        let no_space = |t: &str| t.chars().filter(|c| !c.is_whitespace()).collect::<String>();
+        for s in [0.75, 1.0, 2.0] {
+            let width = 144.0 * s;
+            let lines = wrap(text, 12.0, Weight::Regular, width, 12, s);
+            assert!(lines.len() >= 2, "{s}: {lines:?}");
+            for l in &lines {
+                assert!(!l.is_empty() && !no_line_start(l.chars().next().unwrap()), "{s}: {l}");
+                assert!(width_of(l, 12.0, Weight::Regular, 0.0, s) <= width, "{s}: {l} too wide");
+            }
+            assert_eq!(no_space(&lines.concat()), no_space(text), "{s}: nothing is lost when it fits");
+            let mut scene = Scene::new(400.0, 200.0);
+            scene.paragraph(0.0, 0.0, width / s, 16.0, 12, text, 12.0, [200, 200, 200]);
+            assert!(cut_words(&scene, s).is_empty(), "{s}: {text}");
+            let mut tight = Scene::new(400.0, 200.0);
+            tight.paragraph(0.0, 0.0, width / s, 16.0, 2, text, 12.0, [200, 200, 200]);
+            assert_eq!(cut_words(&tight, s), vec![text.to_owned()], "{s}: too few lines for all of it");
         }
     }
 

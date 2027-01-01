@@ -218,13 +218,14 @@ pub(super) struct Shown {
     /// The rows whose value is stepped with the arrows, a bit each, and those of them whose value is a long one.
     pub arrows: u32,
     pub long: u32,
-    /// How many letters each action has: they share their room by it.
+    /// How wide each action's words are in half-width columns: they share their room by it.
     pub actions: [u8; 4],
 }
 
 impl Shown {
     pub(super) fn letters(actions: &[Action]) -> [u8; 4] {
-        std::array::from_fn(|i| actions.get(i).map_or(0, |action| u8::try_from(action.text.chars().count()).unwrap_or(u8::MAX).max(1)))
+        let columns = |text: &str| text.chars().map(suspect_core::i18n::char_width).sum::<usize>();
+        std::array::from_fn(|i| actions.get(i).map_or(0, |action| u8::try_from(columns(&action.text)).unwrap_or(u8::MAX).max(1)))
     }
 }
 
@@ -374,7 +375,11 @@ fn centred(s: &mut Scene, a: Area, text: &str, size: f32, weight: Weight, colour
 
 /// About how wide `text` is, and rather more: the drawing measures it, this only shares out the room beside it.
 fn about_wide(text: &str, size: f32) -> f32 {
-    text.chars().count() as f32 * size * 0.56
+    let (mut narrow, mut wide) = (0usize, 0usize);
+    for c in text.chars() {
+        if suspect_core::i18n::char_width(c) == 2 { wide += 1 } else { narrow += 1 }
+    }
+    (narrow as f32 * 0.56 + wide as f32 * 1.12) * size
 }
 
 /// The name of a group: small capitals, spaced.
@@ -643,7 +648,8 @@ fn help(s: &mut Scene, h: &Help) {
     }
     // A short one goes on beside the facts, a long one over them. There may be no room for all: what is left out is
     // a fact then.
-    let (short, long): (Vec<_>, Vec<_>) = h.effect.iter().partition(|(text, _)| text.chars().count() < 60);
+    let half_widths = |text: &str| text.chars().map(suspect_core::i18n::char_width).sum::<usize>();
+    let (short, long): (Vec<_>, Vec<_>) = h.effect.iter().partition(|(text, _)| half_widths(text) < 60);
     let at = if h.reason.is_some() { 0 } else { runs.len() };
     for (text, colour) in short {
         runs.insert(at, vec![words(text.as_str(), SMALL, Weight::Semibold, *colour)]);

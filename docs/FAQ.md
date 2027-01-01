@@ -88,7 +88,7 @@ On Linux, the **Play** action of the launcher's applications menu entry starts t
 
 ### How do I change the language?
 
-Open **Settings** and choose one of the 13: English, Spanish, French, Brazilian Portuguese, Russian, German, Romanian, Arabic, Italian, Turkish, Polish, Simplified Chinese and Japanese. The names of the engine's options are in English and Spanish. For a correction, tell us the screen, the language and the text you suggest.
+Open **Settings** and choose one of the 13: English, Spanish, French, Brazilian Portuguese, Russian, German, Romanian, Arabic, Italian, Turkish, Polish, Simplified Chinese and Japanese. The monitor (F9) and most of the menu (F10) are in English, Spanish and Simplified Chinese; in the other languages they change some of their rows. The launcher names engine options in English and Spanish. For a correction, tell us the screen, the language and the text you suggest.
 
 ### Can I play on Linux?
 

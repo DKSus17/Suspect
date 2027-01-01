@@ -264,16 +264,21 @@ fn change_headings(shell: &mut OverlayShell, text: &TextSystem, step: Option<&'s
     }
 }
 
-/// The notices of a capture and of a bug report in the menu's language.
+/// The notices of a capture and of a bug report in the menu's language (in English where Inter, which draws
+/// them, lacks the letters).
 fn notice_words() -> NoticeWords {
-    use suspect_core::i18n::own::text;
+    use suspect_core::i18n::own::{english, text};
+    let shown = |key: &'static str| {
+        let own = text(key);
+        if crate::overlay::inter_drawable(own) { own } else { english(key) }
+    };
     NoticeWords {
-        shot_saved: text("notice.shot_saved"),
-        shot_failed: text("notice.shot_failed"),
-        bundle_making: text("notice.bundle_making"),
-        bundle_saved: text("notice.bundle_saved"),
-        bundle_failed: text("notice.bundle_failed"),
-        mythic: text("notice.badge_mythic"),
+        shot_saved: shown("notice.shot_saved"),
+        shot_failed: shown("notice.shot_failed"),
+        bundle_making: shown("notice.bundle_making"),
+        bundle_saved: shown("notice.bundle_saved"),
+        bundle_failed: shown("notice.bundle_failed"),
+        mythic: shown("notice.badge_mythic"),
     }
 }
 

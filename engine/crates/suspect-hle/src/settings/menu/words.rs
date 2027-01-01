@@ -1,6 +1,6 @@
-//! What the menu says. Suspect's own texts are in its own catalog, in English and Spanish. The engine's rows say
-//! in English what the engine's table says; in Spanish, what that catalog has for them; and in the engine's other
-//! languages, the engine's own translation where it has one.
+//! What the menu says. Suspect's own texts are in its own catalog, in English, Spanish and Simplified Chinese.
+//! The engine's rows say in English what the engine's table says; in a language that catalog has, what that catalog
+//! has for them; and in the engine's other languages, the engine's own translation where it has one.
 
 use suspect_core::i18n::{self, own};
 use suspect_gpu::overlay::suspect::theme::{self, Rgb};
@@ -113,13 +113,13 @@ fn engine_text(id: SettingId, part: &str) -> Option<&'static str> {
     match i18n::language() {
         "en" if !REWORDED.contains(&id) => None,
         "en" => row_text(id, part),
-        "es" if !id.is_raw() => row_text(id, part),
+        tag if own::has(tag) && !id.is_raw() => row_text(id, part),
         _ => engine_translation(id, part).or_else(|| REWORDED.contains(&id).then(|| row_text(id, part)).flatten()),
     }
 }
 
 fn own_text(def: &OwnDef, part: &str, english: &'static str) -> &'static str {
-    if i18n::language() != "es" {
+    if i18n::language() == "en" || !own::has(i18n::language()) {
         return english;
     }
     own::lookup(&format!("own.{}.{part}", def.key)).unwrap_or(english)
@@ -218,7 +218,7 @@ pub(super) fn engine_choice(id: SettingId, text: &'static str) -> String {
     let text = if text.is_empty() { "Default" } else { text };
     match i18n::language() {
         "en" => capital(text),
-        "es" => capital(own::known("menu.choice", text)),
+        tag if own::has(tag) => capital(own::known("menu.choice", text)),
         _ => capital(i18n::translated(&format!("menu.choice.{}", own::slug(text))).unwrap_or(text)),
     }
 }
@@ -261,21 +261,27 @@ mod tests {
             .collect()
     }
 
+    /// The tags of the own catalogs present in this build (`fr` too once its file is there).
+    fn own_catalog_tags() -> impl Iterator<Item = &'static str> {
+        i18n::languages().map(|(tag, _)| tag).filter(|tag| own::has(tag))
+    }
+
     fn named(id: SettingId, part: &str) -> String {
         format!("row.{id:?}.{part}").to_ascii_lowercase()
     }
 
     #[test]
-    fn every_row_of_the_engine_has_its_spanish_and_the_english_is_the_tables() {
-        let (en, es) = (catalog("en"), catalog("es"));
+    fn every_row_of_the_engine_has_its_translations_and_the_english_is_the_tables() {
+        let (en, es, zh) = (catalog("en"), catalog("es"), catalog("zh-CN"));
         for id in SettingId::ALL.into_iter().filter(|&id| !left_out(id) && !id.is_raw()) {
             for part in ["label", "about"] {
                 let key = named(id, part);
                 let (Some(english), Some(spanish)) = (en.get(&key), es.get(&key)) else { panic!("no {key}") };
                 assert!(!spanish.is_empty(), "{key}");
+                assert!(zh.get(&key).is_some_and(|text| !text.is_empty()), "{key}");
                 if !REWORDED.contains(&id) {
                     let table = if part == "label" { id.spec().label.to_owned() } else { id.spec().blurb.join(" ") };
-                    assert_eq!(english, &table, "{key}: the table changed, look at its Spanish");
+                    assert_eq!(english, &table, "{key}: the table changed, look at its translations");
                 }
             }
         }
@@ -287,22 +293,23 @@ mod tests {
     }
 
     #[test]
-    fn every_option_of_the_suspect_section_has_its_spanish_and_the_english_is_the_tables() {
-        let (en, es) = (catalog("en"), catalog("es"));
+    fn every_option_of_the_suspect_section_has_its_translations_and_the_english_is_the_tables() {
+        let (en, es, zh) = (catalog("en"), catalog("es"), catalog("zh-CN"));
         // Said of an option or not, its Spanish is the same.
         let plain = |text: &str| text.replace(" (game version 1.0.2.1)", "");
         for def in OWN {
             for (part, table) in [("label", def.label), ("about", def.about)] {
                 let key = format!("own.{}.{part}", def.key);
-                assert_eq!(en.get(&key).map(|text| plain(text)), Some(plain(table)), "{key}: the table changed, look at its Spanish");
+                assert_eq!(en.get(&key).map(|text| plain(text)), Some(plain(table)), "{key}: the table changed, look at its translations");
                 assert!(es.get(&key).is_some_and(|text| !text.is_empty()), "{key}");
+                assert!(zh.get(&key).is_some_and(|text| !text.is_empty()), "{key}");
             }
         }
     }
 
     #[test]
-    fn every_choice_is_a_figure_a_name_or_has_its_spanish() {
-        let es = catalog("es");
+    fn every_choice_is_a_figure_a_name_or_has_its_words() {
+        let (es, zh) = (catalog("es"), catalog("zh-CN"));
         const NAMES: &[&str] = &[
             "DLSS RR", "DittoSR", "Streamline (Skodar)", "DLSS NGX", "MVFG", "Steam", "L3 + R3", "NVIDIA NIS", "FidelityFX CAS", "FidelityFX RCAS", "RenoDRT", "RenoDX", "PsychoV",
             "ACES", "DICE", "Reinhard", "FP8", "FP16", "PS5 Pro", "Series X", "Series S", "oklab", "ictcp", "dtucs",
@@ -311,7 +318,10 @@ mod tests {
             let figure = text.trim_start_matches(['+', '-']).starts_with(|c: char| c.is_ascii_digit());
             let short = text.len() <= 2 || matches!(text, "Alt" | "Ctrl" | "Mouse2");
             let key = own::slug(text);
-            figure || short || NAMES.contains(&text) || es.contains_key(&format!("menu.choice.{scope}.{key}")) || es.contains_key(&format!("menu.choice.{key}"))
+            let scoped = format!("menu.choice.{scope}.{key}");
+            let plain = format!("menu.choice.{key}");
+            let has = |map: &std::collections::BTreeMap<String, String>| map.contains_key(&scoped) || map.contains_key(&plain);
+            figure || short || NAMES.contains(&text) || (has(&es) && has(&zh))
         };
         let mut missing: Vec<String> = Vec::new();
         for id in SettingId::ALL.into_iter().filter(|&id| !left_out(id) && id != SettingId::Language) {
@@ -327,7 +337,7 @@ mod tests {
     #[test]
     fn every_reason_has_room_under_the_rows() {
         use super::super::view::{REASON_LINES, WIDE, lines};
-        for tag in ["en", "es"] {
+        for tag in own_catalog_tags() {
             let of_a_reason = |key: &str| ["menu.why.", "menu.lock.", "running.why.", "running.nr_look_", "truth."].iter().any(|part| key.starts_with(part));
             let cut: Vec<_> = catalog(tag).into_iter().filter(|(key, text)| of_a_reason(key) && lines(text, WIDE, 13.0) > REASON_LINES).collect();
             assert!(cut.is_empty(), "{tag}: {cut:?}");
@@ -344,6 +354,33 @@ mod tests {
         }
         assert!(is_said("Upscaler: DLSS.", "{0}: {1}.") && !is_said("Upscaler: DLSS", "{0}: {1}.") && !is_said("Kept.", "Kept. {0}"));
         assert_eq!(note_colour("Something else."), theme::WARN);
+    }
+
+    /// Every language's note templates, filled with an option's name, a figure and a file name, still tell wrong,
+    /// waiting and done apart. Read from the files so the process's language stays untouched.
+    #[test]
+    fn every_language_keeps_its_notes_colours_apart() {
+        for tag in own_catalog_tags() {
+            let texts = catalog(tag);
+            let in_language = |note: &str| {
+                let one_of = |keys: &[&str]| keys.iter().any(|key| is_said(note, &texts[*key]));
+                if one_of(&WRONG) {
+                    theme::ERROR
+                } else if !one_of(&WAITS) && one_of(&DONE) {
+                    theme::TEXT
+                } else {
+                    theme::WARN
+                }
+            };
+            for (keys, colour) in [(&WRONG[..], theme::ERROR), (&WAITS[..], theme::WARN), (&DONE[..], theme::TEXT)] {
+                for &key in keys {
+                    for (option, file) in [("Sharpness", "bindings.ini"), ("画质", "suspect.toml")] {
+                        let filled = texts[key].replace("{0}", option).replace("{1}", "0.6").replace("{2}", file);
+                        assert_eq!(in_language(&filled), colour, "{tag}: {key}: {filled}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

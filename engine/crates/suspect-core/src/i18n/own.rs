@@ -1,8 +1,8 @@
 //! The texts of VIctory Suspect's own interface: the F9 monitor, the F10 menu and the benchmark.
 //!
-//! A catalog of its own (`locales/suspect`), because some of its keys are also the engine's with other texts
-//! and it is only in English and Spanish. The language is the engine's ([`super::language`]); in one this
-//! catalog does not have, its texts are in English.
+//! A catalog of its own (`locales/suspect`), because some of its keys are also the engine's with other texts.
+//! It is in English, Spanish and Simplified Chinese. The language is the engine's ([`super::language`]); in one
+//! this catalog does not have, its texts are in English.
 
 use std::fmt::Display;
 
@@ -15,12 +15,22 @@ fn lookup_in(tag: &str, key: &str) -> Option<&'static str> {
     selected.and_then(|catalog| catalog.message(key)).or_else(|| CATALOGS[ENGLISH].message(key))
 }
 
+/// Whether this catalog has texts of its own in `tag`, one of the engine's languages.
+pub fn has(tag: &str) -> bool {
+    CATALOGS.iter().any(|catalog| catalog.tag == tag)
+}
+
 pub fn lookup(key: &str) -> Option<&'static str> {
     lookup_in(super::language(), key)
 }
 
 pub fn text(key: &str) -> &str {
     lookup(key).unwrap_or(key)
+}
+
+/// `key`'s English text, for where the selected language's letters cannot be drawn.
+pub fn english(key: &'static str) -> &'static str {
+    CATALOGS[ENGLISH].message(key).unwrap_or(key)
 }
 
 pub fn format(key: &str, args: &[&dyn Display]) -> String {
@@ -58,11 +68,35 @@ mod tests {
         let key = "overlay.settings";
         assert_eq!(lookup_in("en", key), Some("Settings"));
         assert_eq!(lookup_in("es", key), Some("Ajustes"));
-        for (tag, _) in i18n::languages().filter(|(tag, _)| *tag != "es") {
+        assert_ne!(lookup_in("zh-CN", key), Some("Settings"));
+        for (tag, _) in i18n::languages().filter(|(tag, _)| !has(tag)) {
             assert_eq!(lookup_in(tag, key), Some("Settings"), "{tag}");
         }
         assert_eq!(lookup_in("es", "overlay.no_such_text"), None);
         assert_eq!(text("overlay.no_such_text"), "overlay.no_such_text");
+    }
+
+    #[test]
+    fn switching_languages_reads_the_current_catalog_or_english() {
+        let key = "overlay.settings";
+        let zh = lookup_in("zh-CN", key).unwrap_or_default();
+        assert!(!zh.is_empty() && zh != "Settings");
+        // French -> Simplified Chinese -> English, twice: each read resolves the asked tag's own catalog (or
+        // its English fallback), never the previous language's, whether or not a French own catalog is present.
+        let fr = if has("fr") { "Réglages" } else { "Settings" };
+        for (tag, expected) in [
+            ("fr", Some(fr)),
+            ("zh-CN", Some(zh)),
+            ("en", Some("Settings")),
+            ("fr", Some(fr)),
+            ("zh-CN", Some(zh)),
+            ("en", Some("Settings")),
+        ] {
+            assert_eq!(lookup_in(tag, key), expected, "{tag}");
+        }
+        for tag in ["fr", "zh-CN", "en"] {
+            assert_eq!(lookup_in(tag, "overlay.no_such_text"), None, "{tag}");
+        }
     }
 
     #[test]
@@ -74,9 +108,12 @@ mod tests {
     }
 
     #[test]
-    fn both_languages_have_every_text_with_the_same_arguments() {
+    fn every_language_has_every_text_with_the_same_arguments() {
         let tags: Vec<_> = CATALOGS.iter().map(|catalog| catalog.tag).collect();
-        assert_eq!(tags, ["en", "es"]);
+        assert_eq!(CATALOGS[ENGLISH].tag, "en");
+        for required in ["en", "es", "zh-CN"] {
+            assert!(tags.contains(&required), "missing catalog {required}");
+        }
         let english = &CATALOGS[ENGLISH];
         for catalog in CATALOGS {
             assert!(i18n::language_tag(catalog.tag) == Some(catalog.tag), "{} is one of the engine's", catalog.tag);

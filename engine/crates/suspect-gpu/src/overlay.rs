@@ -20,8 +20,17 @@ pub mod perf;
 pub mod panels;
 pub mod suspect;
 
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+/// Whether Inter, the letters of the notices and the achievement cards, can draw all of `text` in both its
+/// weights. Those cards draw no system font, so a language whose letters it lacks gets its English words there.
+pub fn inter_drawable(text: &str) -> bool {
+    use suspect_ui::text::{TextSystem, Weight};
+    static INTER: OnceLock<TextSystem> = OnceLock::new();
+    let inter = INTER.get_or_init(TextSystem::new);
+    !text.is_empty() && text.chars().all(|c| inter.has_glyph(Weight::Semibold, c) && inter.has_glyph(Weight::Regular, c))
+}
 
 /// The colour of a span of text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1550,6 +1559,12 @@ mod tests {
         assert_eq!((solid.pixels, solid.rgba), (vec![[9, 8, 7], [1, 2, 3]], None));
         let text = super::Picture { width: 1, height: 1, pixels: vec![[4, 5, 6]], rgba: None }.solid();
         assert_eq!(text.pixels, [[4, 5, 6]]);
+    }
+
+    #[test]
+    fn inter_draws_latin_words_and_leaves_chinese_to_another_font() {
+        assert!(super::inter_drawable("Saved") && super::inter_drawable("Guardado"));
+        assert!(!super::inter_drawable("截图已保存") && !super::inter_drawable("Saved 截图") && !super::inter_drawable(""));
     }
 
     fn row(spans: &[(u16, &str)]) -> Row {

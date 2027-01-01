@@ -84,6 +84,12 @@ fn widest(text: &str, size: f32, weight: Weight) -> f32 {
 
 /// The lines `text` takes over `width` units at any scale, at most `most`.
 fn lines(text: &str, size: f32, weight: Weight, width: f32, most: usize) -> usize {
+    if text.chars().any(|c| suspect_core::i18n::char_width(c) == 2) {
+        // Chinese wraps between characters as the scene's drawing does.
+        let usual = super::super::scene::wrap(text, size, weight, width * USUAL, most, USUAL).len();
+        let least = super::super::scene::wrap(text, size, weight, width * LEAST, most, LEAST).len();
+        return usual.max(least);
+    }
     let (mut count, mut line) = (1, String::new());
     for word in text.split_whitespace() {
         let longer = if line.is_empty() { word.to_owned() } else { format!("{line} {word}") };
@@ -1450,10 +1456,11 @@ mod tests {
         rest[..rest.find('"').unwrap()].to_owned()
     }
 
-    /// The freezes and the hitches are said in both languages, and so are the
-    /// names of the developer's groups, some of them the menu's own.
+    /// The freezes and the hitches are named, and so are the developer's
+    /// groups, some of them the menu's own; the play rule is whole in every
+    /// language the monitor has.
     #[test]
-    fn freezes_hitches_and_groups_have_their_words_in_english_and_spanish() {
+    fn freezes_hitches_groups_and_the_play_rule_have_their_words() {
         let cases = [
             ("perf.freezes", "Freezes \u{2265}500 ms", "Congelones \u{2265}500 ms"),
             ("perf.hitches_50", "Hitches \u{2265}50 ms", "Parones \u{2265}50 ms"),
@@ -1467,9 +1474,12 @@ mod tests {
         for (key, english, spanish) in cases {
             assert_eq!((catalog_text("en", key), catalog_text("es", key)), (english.to_owned(), spanish.to_owned()), "{key}");
         }
-        for (language, few) in [("en", "20 draws"), ("es", "20 dibujos")] {
+        for (language, few, two_s) in [("en", "20 draws", "2 s"), ("es", "20 dibujos", "2 s"), ("fr", "20 ", "2 s"), ("zh-CN", "20 次", "2 秒")]
+            .into_iter()
+            .filter(|entry| suspect_core::i18n::own::has(entry.0))
+        {
             let rule = catalog_text(language, "perf.play_rule");
-            assert!(rule.contains("500 ms") && rule.contains(few) && rule.contains("2 s"), "{language}: {rule}");
+            assert!(rule.contains("500 ms") && rule.contains(few) && rule.contains(two_s), "{language}: {rule}");
         }
     }
 
@@ -1837,18 +1847,18 @@ mod tests {
         all
     }
 
-    /// In both languages, at every scale and with the longest figures: no text
+    /// In each language, at every scale and with the longest figures: no text
     /// runs into another or over a hairline of the strip, and none leaves the
     /// panel's plate. At the usual scale and at the smallest none is cut either.
     #[test]
     #[cfg(windows)]
-    fn no_text_runs_into_another_in_either_language() {
+    fn no_text_runs_into_another_in_each_language() {
         // The language is the whole process's.
-        if crate::overlay::ingame::tests::run_in_child_of("overlay::suspect::perf::panel::tests", "no_text_runs_into_another_in_either_language") {
+        if crate::overlay::ingame::tests::run_in_child_of("overlay::suspect::perf::panel::tests", "no_text_runs_into_another_in_each_language") {
             return;
         }
         let mut wrong = Vec::new();
-        for language in ["en", "es"] {
+        for language in suspect_core::i18n::languages().map(|(tag, _)| tag).filter(|tag| suspect_core::i18n::own::has(tag)) {
             suspect_core::i18n::set_language(Some(language));
             for mode in MODES {
                 let mut no_times = widest(mode);
@@ -1893,5 +1903,22 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "{} places:\n{}", wrong.len(), wrong.join("\n"));
+        // Switching French -> Simplified Chinese -> English reads each new catalog (or its English fallback),
+        // never words left over from the previous language. This child process belongs to this test alone.
+        let fr_settings = if suspect_core::i18n::own::has("fr") { "Réglages" } else { "Settings" };
+        for (tag, settings) in [
+            ("fr", fr_settings),
+            ("zh-CN", "设置"),
+            ("en", "Settings"),
+            ("fr", fr_settings),
+            ("zh-CN", "设置"),
+            ("en", "Settings"),
+        ] {
+            suspect_core::i18n::set_language(Some(tag));
+            assert_eq!(suspect_core::i18n::language(), tag, "{tag}");
+            assert_eq!(suspect_core::i18n::own::text("overlay.settings"), settings, "after switch to {tag}");
+            assert_eq!(suspect_core::i18n::own::lookup("overlay.no_such_text"), None, "{tag}");
+        }
+        suspect_core::i18n::set_language(Some("en"));
     }
 }

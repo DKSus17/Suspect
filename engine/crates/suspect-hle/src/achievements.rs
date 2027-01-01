@@ -646,8 +646,8 @@ impl AchievementStore {
                 let unlocked_date = if st.percent >= 100 {
                     match st.unlocked_at {
                         Some(ts) => format_local_date(ts),
-                        None if st.imported => Line::format(format_args!("{}", text("notice.imported"))),
-                        None => Line::format(format_args!("{}", text("menu.choice.unlocked_one"))),
+                        None if st.imported => Line::format(format_args!("{}", notice_text("notice.imported"))),
+                        None => Line::format(format_args!("{}", notice_text("menu.choice.unlocked_one"))),
                     }
                 } else {
                     Line::new()
@@ -701,6 +701,13 @@ pub(crate) fn tier_key(tier: AchievementTier) -> &'static str {
     }
 }
 
+/// A toast or badge's words in the menu's language, or in English where Inter (the only type those cards draw)
+/// lacks its letters. Achievement names and descriptions come from the game and are not translated here.
+fn notice_text(key: &'static str) -> &'static str {
+    let shown = text(key);
+    if suspect_gpu::overlay::inter_drawable(shown) { shown } else { suspect_core::i18n::own::english(key) }
+}
+
 fn build_unlock_notice(
     meta: &CatalogEntry,
     position: ToastPosition,
@@ -708,22 +715,22 @@ fn build_unlock_notice(
 ) -> AchievementNotice {
     let subtitle = if is_test {
         if meta.gamerscore > 0 {
-            Line::format(format_args!("{} · {}G", text("notice.preview"), meta.gamerscore))
+            Line::format(format_args!("{} · {}G", notice_text("notice.preview"), meta.gamerscore))
         } else {
-            Line::format(format_args!("{} · {}", text("notice.preview"), text(tier_key(meta.tier))))
+            Line::format(format_args!("{} · {}", notice_text("notice.preview"), notice_text(tier_key(meta.tier))))
         }
     } else if meta.hidden {
         if meta.gamerscore > 0 {
-            Line::format(format_args!("{} · {}G", text("notice.unlocked_secret"), meta.gamerscore))
+            Line::format(format_args!("{} · {}G", notice_text("notice.unlocked_secret"), meta.gamerscore))
         } else {
-            Line::format(format_args!("{}", text("notice.unlocked_secret")))
+            Line::format(format_args!("{}", notice_text("notice.unlocked_secret")))
         }
     } else if meta.tier == AchievementTier::Mythic {
-        Line::format(format_args!("{} · {}", text("notice.unlocked_all"), text(tier_key(meta.tier))))
+        Line::format(format_args!("{} · {}", notice_text("notice.unlocked_all"), notice_text(tier_key(meta.tier))))
     } else if meta.gamerscore > 0 {
-        Line::format(format_args!("{} · {}G", text("notice.unlocked"), meta.gamerscore))
+        Line::format(format_args!("{} · {}G", notice_text("notice.unlocked"), meta.gamerscore))
     } else {
-        Line::format(format_args!("{}", text("notice.unlocked")))
+        Line::format(format_args!("{}", notice_text("notice.unlocked")))
     };
     AchievementNotice {
         id: meta.id,
@@ -744,9 +751,9 @@ fn build_progress_notice(
 ) -> AchievementNotice {
     let subtitle = if meta.max_value > 1 {
         let cur = ((u64::from(meta.max_value) * u64::from(percent)) / 100) as u32;
-        Line::format(format_args!("{} · {cur} / {} ({percent}%)", text("notice.fact.progress"), meta.max_value))
+        Line::format(format_args!("{} · {cur} / {} ({percent}%)", notice_text("notice.fact.progress"), meta.max_value))
     } else {
-        Line::format(format_args!("{} · {percent}%", text("notice.fact.progress")))
+        Line::format(format_args!("{} · {percent}%", notice_text("notice.fact.progress")))
     };
     AchievementNotice {
         id: meta.id,

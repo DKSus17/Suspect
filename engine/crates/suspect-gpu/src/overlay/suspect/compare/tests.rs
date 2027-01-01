@@ -176,27 +176,33 @@ fn a_picture_is_written_where_asked() {
         }
         suspect_core::i18n::set_language(Some(&language));
     }
-    let spanish = suspect_core::i18n::language() == "es";
     let (t, say) = (suspect_core::i18n::own::text, suspect_core::i18n::own::format);
     let side = |key: &str, fps: &str, card: &str| Side { name: t(key).to_owned(), fps: fps.into(), card: say("compare.card_time", &[&card]) };
-    let options: [[&str; 3]; 6] = if spanish {
-        [
+    let options: [[&str; 3]; 6] = match suspect_core::i18n::language() {
+        "es" => [
             ["Escalador", "DLSS Calidad", "DLSS Rendimiento"],
             ["Trazado de rayos", "Completo", "Medio"],
             ["Generaci\u{00F3}n de fotogramas", "Desactivada", "2x"],
             ["Detalle de texturas", "Alto", "Medio"],
             ["Sombras", "Ultra", "Altas"],
             ["Niebla", "Alta", "Baja"],
-        ]
-    } else {
-        [
+        ],
+        "zh-CN" => [
+            ["超分", "DLSS 质量", "DLSS 性能"],
+            ["光线追踪", "完整", "中等"],
+            ["帧生成", "关", "2x"],
+            ["纹理细节", "高", "中"],
+            ["阴影", "极致", "高"],
+            ["雾效", "高", "低"],
+        ],
+        _ => [
             ["Upscaler", "DLSS Quality", "DLSS Performance"],
             ["Ray tracing", "Full", "Medium"],
             ["Frame generation", "Off", "2x"],
             ["Texture detail", "High", "Medium"],
             ["Shadows", "Ultra", "High"],
             ["Fog", "High", "Low"],
-        ]
+        ],
     };
     for (width, height) in [(1920, 1080), (1280, 720)] {
         let words = Words {
