@@ -175,8 +175,73 @@ fn low(name: &str) -> String {
 }
 
 /// A library directly in the folder: an engine looks no deeper.
-fn loads(path: &str) -> bool {
+fn native_library(path: &str) -> bool {
     !path.contains('/') && library(path)
+}
+
+/// A ViceHook Lua script entry point (`scripts/<id>/main.lua`).
+fn lua_entry(path: &str) -> bool {
+    let mut parts = path.split('/');
+    matches!(
+        (parts.next(), parts.next(), parts.next(), parts.next()),
+        (Some(a), Some(b), Some(c), None) if a.eq_ignore_ascii_case("scripts") && !b.is_empty() && c.eq_ignore_ascii_case("main.lua")
+    )
+}
+
+/// The folder above `scripts/<id>/main.lua` in an archive or dropped folder.
+fn lua_base(path: &str) -> Option<&str> {
+    let (dir, file) = split(path);
+    if !file.eq_ignore_ascii_case("main.lua") || dir.is_empty() {
+        return None;
+    }
+    let (parent, mod_dir) = split(dir);
+    if mod_dir.is_empty() {
+        return None;
+    }
+    let (root, scripts) = split(parent);
+    scripts.eq_ignore_ascii_case("scripts").then_some(root)
+}
+
+/// A ViceHook Lua mod metadata file (`scripts/<id>/manifest.ini`).
+fn lua_manifest(path: &str) -> bool {
+    let mut parts = path.split('/');
+    matches!(
+        (parts.next(), parts.next(), parts.next(), parts.next()),
+        (Some(a), Some(b), Some(c), None) if a.eq_ignore_ascii_case("scripts") && !b.is_empty() && c.eq_ignore_ascii_case("manifest.ini")
+    )
+}
+
+/// The display name from a ViceHook `manifest.ini` (`name = ...`), when present.
+fn manifest_name(text: &str) -> Option<String> {
+    let mut in_meta = true;
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with([';', '#']) {
+            continue;
+        }
+        if let Some(sec) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            in_meta = ["", "mod", "metadata"].iter().any(|k| sec.trim().eq_ignore_ascii_case(k));
+            continue;
+        }
+        if !in_meta {
+            continue;
+        }
+        let Some((k, v)) = line.split_once('=') else { continue };
+        if !k.trim().eq_ignore_ascii_case("name") {
+            continue;
+        }
+        let name: String = v.trim().trim_matches('"').trim_matches('\'').trim().chars().filter(|c| !c.is_control()).take(128).collect();
+        let name = name.trim();
+        if !name.is_empty() {
+            return Some(name.to_string());
+        }
+    }
+    None
+}
+
+/// What an engine or ViceHook loads of a mod.
+fn loads(path: &str) -> bool {
+    native_library(path) || lua_entry(path)
 }
 
 /// The library that this one is when it is on.
@@ -225,19 +290,64 @@ fn save(home: &Home, all: &[Mod]) -> Done<()> {
     home::write_atomic(&path, text.as_bytes()).map_err(Error::Write)
 }
 
-/// The libraries of the folder that no mod noted has, each as a mod of its own with its name as the id. (The id of a
-/// noted one is a number: no library has it.)
+/// The libraries of the folder (and ViceHook Lua scripts under `scripts/<id>/`) that no mod noted has, each as a mod
+/// of its own. (The id of a noted one is a number: no library or script path has it.)
 fn loose(dir: &Path, notes: &[Mod]) -> Vec<Mod> {
     let mut seen = HashSet::new();
     let names = super::files(dir);
     let ours = |n: &str| notes.iter().any(|m| m.file(n).is_some());
-    names
+    let mut out: Vec<Mod> = names
         .iter()
         .filter(|n| !ours(n))
         .map(|n| n.strip_suffix(OFF).unwrap_or(n))
         .filter(|n| library(n) && !n.starts_with("._") && !ours(n) && seen.insert(low(n)))
         .map(|n| Mod { id: low(n), name: n.into(), files: vec![Noted { path: n.into(), sha256: String::new(), had: false }], ..Mod::default() })
-        .collect()
+        .collect();
+    let scripts = dir.join("scripts");
+    if fs::symlink_metadata(&scripts).is_ok_and(|m| m.is_dir()) {
+        if let Ok(entries) = fs::read_dir(&scripts) {
+            let mut folders: Vec<String> = entries
+                .flatten()
+                .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect();
+            folders.sort();
+            for folder in folders {
+                let entry = format!("scripts/{folder}/main.lua");
+                let entry_off = format!("{entry}{OFF}");
+                if ours(&entry) || ours(&entry_off) || (!has(&dir.join(&entry)) && !has(&dir.join(&entry_off))) {
+                    continue;
+                }
+                let id = format!("scripts/{}", low(&folder));
+                if !seen.insert(id.clone()) {
+                    continue;
+                }
+                let manifest = scripts.join(&folder).join("manifest.ini");
+                let name = fs::symlink_metadata(&manifest)
+                    .ok()
+                    .filter(|m| m.is_file() && m.len() <= HEAD)
+                    .and_then(|_| fs::read_to_string(&manifest).ok())
+                    .and_then(|t| manifest_name(&t))
+                    .unwrap_or_else(|| folder.clone());
+                let mut found = Vec::new();
+                let mut links = Vec::new();
+                let mut left = MOST;
+                let _ = gather(&scripts.join(&folder), &format!("scripts/{folder}"), &mut found, &mut links, &mut left);
+                let mut files = Vec::new();
+                let mut file_seen = HashSet::new();
+                for (path, _) in found {
+                    let norm = off_of(&path).unwrap_or(&path).to_string();
+                    if file_seen.insert(low(&norm)) {
+                        files.push(Noted { path: norm, sha256: String::new(), had: false });
+                    }
+                }
+                if files.iter().any(|f| loads(&f.path)) {
+                    out.push(Mod { id, name, files, ..Mod::default() });
+                }
+            }
+        }
+    }
+    out
 }
 
 fn find(dir: &Path, notes: &[Mod], id: &str) -> Done<Mod> {
@@ -614,6 +724,9 @@ fn choose(given: &Given, base: &str) -> Done<(Look, Vec<(String, usize)>)> {
     let paths = || given.entries.iter().map(|(at, _)| at.as_str());
     let depth = |dir: &str| dir.split('/').filter(|s| !s.is_empty()).count();
     let mut bases: Vec<&str> = paths().filter(|p| library(p) && !mac(p) && !nvidia(split(p).1)).map(|p| split(p).0).collect();
+    if bases.is_empty() {
+        bases = paths().filter(|p| !mac(p)).filter_map(lua_base).collect();
+    }
     let nearest = bases.iter().map(|b| depth(b)).min().ok_or_else(|| {
         if paths().any(|p| nvidia(split(p).1) && !mac(p)) {
             Error::Nvidia
@@ -675,12 +788,13 @@ fn hold(dir: &Path) -> Done<fs::File> {
     Ok(held)
 }
 
-/// Reads the files of the mod to their end, into `stage` if there is one, and gives the SHA-256 of each. Bytes are
-/// counted as they come: a ZIP may declare less. No library is written before its header was looked at. The folders made
-/// are in `held`, for as long as nobody may swap them.
-fn read(given: &mut Given, files: &[(String, usize)], stage: Option<&Path>, most: u64, held: &mut Vec<fs::File>) -> Done<Vec<Noted>> {
+/// Reads the files of the mod to their end, into `stage` if there is one, and gives the SHA-256 of each together with
+/// any ViceHook `manifest.ini` display name. Bytes are counted as they come: a ZIP may declare less. No library is
+/// written before its header was looked at. The folders made are in `held`, for as long as nobody may swap them.
+fn read(given: &mut Given, files: &[(String, usize)], stage: Option<&Path>, most: u64, held: &mut Vec<fs::File>) -> Done<(Vec<Noted>, Option<String>)> {
     let mut left = most;
     let mut out = Vec::new();
+    let mut name = None;
     let mut buf = vec![0u8; 256 << 10];
     let mut made = HashSet::new();
     for (path, i) in files {
@@ -700,8 +814,10 @@ fn read(given: &mut Given, files: &[(String, usize)], stage: Option<&Path>, most
         let torn = |e: std::io::Error| if declared.is_some() { Error::Zip(format!("{path}: {e}")) } else { Error::from(e) };
         let mut head = Vec::new();
         from.by_ref().take(HEAD).read_to_end(&mut head).map_err(torn)?;
-        if loads(path) {
+        if native_library(path) {
             crate::tools::mfg::library(&head).map_err(|e| if e == "mfg_not_x64" { Error::NotX64(path.clone()) } else { Error::NotDll(path.clone()) })?;
+        } else if name.is_none() && lua_manifest(path) {
+            name = std::str::from_utf8(&head).ok().and_then(manifest_name);
         }
         let mut to = None;
         if let Some(stage) = stage {
@@ -727,7 +843,7 @@ fn read(given: &mut Given, files: &[(String, usize)], stage: Option<&Path>, most
         }
         out.push(Noted { path: path.clone(), sha256: hex::encode(hash.finalize()), had: false });
     }
-    Ok(out)
+    Ok((out, name))
 }
 
 // ---- what is there already ----
@@ -748,7 +864,7 @@ struct Change {
 }
 
 fn settings(path: &str) -> bool {
-    ["ini", "json", "toml", "cfg"].iter().any(|e| is(path, e))
+    !lua_manifest(path) && ["ini", "json", "toml", "cfg"].iter().any(|e| is(path, e))
 }
 
 /// Whether what comes is a mod noted before, in another version as a rule: it has all of its `.asi`, or all of its
@@ -758,11 +874,18 @@ fn again(old: &Mod, new: &[Noted]) -> bool {
     let of = |files: &[Noted], ext: &str| files.iter().filter(|f| loads(&f.path) && is(&f.path, ext)).map(|f| low(&f.path)).collect::<HashSet<_>>();
     let (old_asi, new_asi) = (of(&old.files, "asi"), of(new, "asi"));
     let (old_dll, new_dll) = (of(&old.files, "dll"), of(new, "dll"));
+    let (old_lua, new_lua) = (of(&old.files, "lua"), of(new, "lua"));
     let same = old.files.iter().filter(|f| loads(&f.path)).all(|f| new.iter().any(|n| low(&n.path) == low(&f.path) && n.sha256 == f.sha256));
-    if same && new_asi.len() + new_dll.len() > old_asi.len() + old_dll.len() {
+    if same && new_asi.len() + new_dll.len() + new_lua.len() > old_asi.len() + old_dll.len() + old_lua.len() {
         return false;
     }
-    if old_asi.is_empty() { new_asi.is_empty() && !old_dll.is_empty() && old_dll.is_subset(&new_dll) } else { old_asi.is_subset(&new_asi) }
+    if !old_asi.is_empty() {
+        old_asi.is_subset(&new_asi)
+    } else if !old_dll.is_empty() {
+        new_asi.is_empty() && old_dll.is_subset(&new_dll)
+    } else {
+        new_asi.is_empty() && new_dll.is_empty() && !old_lua.is_empty() && old_lua.is_subset(&new_lua)
+    }
 }
 
 fn compare(dir: &Path, notes: &[Mod], new: &[Noted]) -> Done<Change> {
@@ -861,7 +984,12 @@ pub fn look(home: &Home, paths: &[PathBuf], base: &str) -> Done<Look> {
     let mut given = open(home, paths)?;
     let (mut look, files) = choose(&given, base)?;
     if look.bases.is_empty() {
-        let new = read(&mut given, &files, None, MOST_BYTES, &mut Vec::new())?;
+        let (new, manifest) = read(&mut given, &files, None, MOST_BYTES, &mut Vec::new())?;
+        if look.files.iter().all(|p| !native_library(p)) {
+            if let Some(name) = manifest {
+                look.name = name;
+            }
+        }
         let c = compare(&home.mods(), &noted(home)?, &new)?;
         (look.replaces, look.kept) = (c.replaces, c.kept);
     }
@@ -885,13 +1013,18 @@ pub fn add(home: &Home, paths: &[PathBuf], base: &str, replace: bool, playing: b
     sweep(&dir, &stage);
     fs::create_dir(&stage)?;
     let mut held = vec![hold(&stage)?];
-    let done = read(&mut given, &files, Some(&stage), MOST_BYTES, &mut held).and_then(|new| {
+    let done = read(&mut given, &files, Some(&stage), MOST_BYTES, &mut held).and_then(|(new, manifest)| {
         let notes = noted(home)?;
         let c = compare(&dir, &notes, &new)?;
         if !replace && !c.replaces.is_empty() {
             return Err(Error::Replace(c.replaces.into_iter().map(|r| r.file).collect()));
         }
         (look.replaces, look.kept) = (c.replaces.clone(), c.kept.clone());
+        if look.files.iter().all(|p| !native_library(p)) {
+            if let Some(name) = manifest {
+                look.name = name;
+            }
+        }
         put(home, notes, c, &stage, look)
     });
     drop(held);
@@ -944,6 +1077,7 @@ pub fn set(home: &Home, id: &str, on: bool, playing: bool) -> Done<Vec<String>> 
     let m = find(&dir, &notes, id)?;
     let (mut todo, mut stay, mut any) = (Vec::new(), Vec::new(), false);
     for l in m.libraries() {
+        no_links(&dir, l)?;
         let (name, off) = (dir.join(l), dir.join(format!("{l}{OFF}")));
         any |= has(&name) || has(&off);
         if on && !has(&name) && has(&off) {
@@ -1163,7 +1297,12 @@ pub fn list(home: &Home) -> List {
         let paths = || m.files.iter().map(|f| f.path.as_str());
         // A run before it was added was of another copy.
         let runs: Vec<&Last> = m.libraries().filter(|_| m.added <= ended).filter_map(|l| said.get(&key(&dir.join(l)))).collect();
-        let last = ["failed", "left", "loaded"].iter().find_map(|s| runs.iter().find(|r| r.state == *s)).map(|r| (*r).clone());
+        let mut last = ["failed", "left", "loaded"].iter().find_map(|s| runs.iter().find(|r| r.state == *s)).map(|r| (*r).clone());
+        if last.is_none() && m.added <= ended && m.libraries().next().is_some() && m.libraries().all(lua_entry) {
+            if let Some(host) = ["ViceLua.asi", "ViceHook.dll"].iter().find(|h| said.get(&key(&dir.join(h))).is_some_and(|r| matches!(r.state, "loaded" | "left"))) {
+                last = Some(Last { state: "left", file: (*host).into(), ..Last::default() });
+            }
+        }
         Row { on: active(&dir, &m, &notes), added: m.added, files: paths().map(String::from).collect(), missing: paths().filter(gone).map(String::from).collect(), last: last.unwrap_or_default(), id: m.id, name: m.name }
     };
     List { mods: all.map(row).collect(), elsewhere: elsewhere(home) }
@@ -1482,7 +1621,7 @@ mod tests {
         let (_, files) = choose(&given, "").unwrap();
         let size = data("a.asi", "x").len() as u64 + 8;
         assert_eq!(read(&mut given, &files, None, size - 1, &mut Vec::new()), Err(Error::Big));
-        assert_eq!(read(&mut given, &files, None, size, &mut Vec::new()).unwrap().len(), 2);
+        assert_eq!(read(&mut given, &files, None, size, &mut Vec::new()).unwrap().0.len(), 2);
         assert_eq!((MOST, MOST_BYTES), (4_000, 2_147_483_648));
         let many = |n: usize| {
             let names: Vec<String> = (0..n - 1).map(|i| format!("d/{i}")).collect();
@@ -2115,5 +2254,68 @@ mod tests {
         assert_eq!(list["mods"][0]["last"], serde_json::json!({ "state": "", "file": "", "error": 0 }));
         assert_eq!(String::from(Error::Replace(vec!["a.asi".into(), "b.dll".into()])), "mods_replace:a.asi, b.dll");
         assert_eq!((Error::Big.code().as_str(), Error::Path("a:b".into()).code().as_str()), ("mods_big", "mods_path:a:b"));
+    }
+
+    #[test]
+    fn vicehook_lua_mods_can_be_added_toggled_updated_and_removed() {
+        let s = Scratch::new("mods-lua");
+        let home = &s.0;
+        let zip = zip_of(
+            home,
+            "better-driving-vodka-1.7.4.zip",
+            &[
+                ("scripts/betterdriving/main.lua", "print('v1')"),
+                ("scripts/betterdriving/manifest.ini", "id = betterdriving\nname = Better Driving\nversion = 1.7.4\n"),
+                ("scripts/betterdriving/README.md", "readme"),
+            ],
+        );
+        let done = added(home, &zip);
+        assert_eq!(look(home, &[zip.clone()], "").unwrap().name, "Better Driving");
+        assert_eq!(done.look.name, "Better Driving");
+        assert!(home.mods().join("scripts/betterdriving/main.lua").is_file());
+        let rows = list(home).mods;
+        assert_eq!(rows.len(), 1);
+        assert_eq!((rows[0].name.as_str(), rows[0].on, rows[0].missing.is_empty()), ("Better Driving", true, true));
+
+        // Turn off and back on.
+        assert_eq!(set(home, &done.id, false, false).unwrap(), Vec::<String>::new());
+        assert!(!home.mods().join("scripts/betterdriving/main.lua").exists());
+        assert!(home.mods().join("scripts/betterdriving/main.lua.disabled").is_file());
+        let rows = list(home).mods;
+        assert_eq!((rows[0].on, rows[0].missing.is_empty()), (false, true));
+        assert_eq!(set(home, &done.id, true, false).unwrap(), Vec::<String>::new());
+        assert!(home.mods().join("scripts/betterdriving/main.lua").is_file());
+        assert!(list(home).mods[0].on);
+
+        // Update replaces the same mod entry (and metadata manifest.ini) without duplicating it.
+        let zip2 = zip_of(
+            home,
+            "better-driving-vodka-1.8.0.zip",
+            &[
+                ("wrapped/scripts/betterdriving/main.lua", "print('v2')"),
+                ("wrapped/scripts/betterdriving/manifest.ini", "id = betterdriving\nname = Better Driving\nversion = 1.8.0\n"),
+            ],
+        );
+        let updated = add(home, &[zip2], "", true, false).unwrap();
+        assert_eq!(updated.id, done.id);
+        assert!(updated.look.kept.is_empty(), "manifest.ini is metadata, not user settings");
+        assert_eq!(list(home).mods.len(), 1);
+
+        // Remove backs up all files and cleans up the folder.
+        let backup_dir = remove(home, &done.id, false).unwrap();
+        assert!(!backup_dir.is_empty());
+        assert!(list(home).mods.is_empty());
+        assert!(!home.mods().join("scripts/betterdriving").exists());
+
+        // Loose Lua script placed manually in mods/scripts/<id>/ is also visible and toggleable.
+        put_file(&home.mods().join("scripts/betterdriving/main.lua"), b"print('loose')");
+        put_file(&home.mods().join("scripts/betterdriving/manifest.ini"), b"; comment\nname = \"Better Driving\"\n[other]\nname = Ignored\n");
+        let rows = list(home).mods;
+        assert_eq!(rows.len(), 1);
+        assert_eq!((rows[0].id.as_str(), rows[0].name.as_str(), rows[0].on), ("scripts/betterdriving", "Better Driving", true));
+        assert_eq!(set(home, "scripts/betterdriving", false, false).unwrap(), Vec::<String>::new());
+        assert!(!list(home).mods[0].on);
+        assert!(!remove(home, "scripts/betterdriving", false).unwrap().is_empty());
+        assert!(list(home).mods.is_empty());
     }
 }
