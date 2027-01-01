@@ -63,14 +63,16 @@ Each engine has its own saved games. **Library → Saved games** shows those of 
 
 ### DLSS, FSR and DLSS 5
 
-**Suspect Native** — On NVIDIA RTX cards: DLSS Super Resolution, DLAA, Ray Reconstruction and Reflex, and DLSS frame generation on RTX 40 and 50. On any card: FSR upscaling, and frame generation with FSR (2x, experimental), Intel XeSS (2x, and up to 4x on Intel's) or MVFG, which is built in (2x to 6x, experimental). XeSS as an upscaler is not in Native. NVIDIA's, AMD's and Intel's files are not part of Native. On an NVIDIA card, once a version of Classic is installed, the launcher gives it that version's files: DLSS, Ray Reconstruction, frame generation, Streamline and, from Classic 3.0.0 on, the DLSS 5 file for your card. Native keeps them if you delete Classic. Without Classic, and for AMD's and Intel's files, the **Graphics** page has **DLSS and FSR files** while Native is in use: Native then fetches them from the GitHub of NVIDIA, AMD or Intel and checks them.
+**Suspect Native** — On NVIDIA RTX cards: DLSS Super Resolution, DLAA, Ray Reconstruction and Reflex, and DLSS frame generation on RTX 40 and 50. On any card: FSR upscaling, and frame generation with FSR (2x, experimental), Intel XeSS (2x, and up to 4x on Intel's) or MVFG, which is built in (2x to 6x, experimental). XeSS SR is optional with a separate `libxess.dll` on supported hardware. NVIDIA's, AMD's and Intel's files are not part of Native. On an NVIDIA card, once a version of Classic is installed, the launcher gives it that version's files: DLSS, Ray Reconstruction, frame generation, Streamline and, from Classic 3.0.0 on, the DLSS 5 file for your card. Native keeps them if you delete Classic. Without Classic, and for AMD's and Intel's files, the **Graphics** page has **DLSS and FSR files** while Native is in use: Native then fetches them from the GitHub of NVIDIA, AMD or Intel and checks them.
 
 | Your card | Upscaling in Native | Frame generation in Native |
 | --- | --- | --- |
-| **RTX 50** | DLSS or FSR | DLSS, FSR, XeSS or MVFG |
-| **RTX 40** | DLSS or FSR | DLSS, FSR, XeSS or MVFG. DLSS at 3x or more, with VSync off, uses the unlock built into Suspect Native, which comes from Darner and is not NVIDIA's official way |
-| **RTX 20 and 30** | DLSS or FSR | FSR, XeSS or MVFG. DLSS only with your own MFG Unlocker, which Suspect neither includes nor downloads |
-| **Other cards that can run Native** | FSR | FSR, XeSS or MVFG |
+| **RTX 50** | DLSS, FSR or XeSS SR* | DLSS, FSR, XeSS or MVFG |
+| **RTX 40** | DLSS, FSR or XeSS SR* | DLSS, FSR, XeSS or MVFG. DLSS at 3x or more, with VSync off, uses the unlock built into Suspect Native, which comes from Darner and is not NVIDIA's official way |
+| **RTX 20 and 30** | DLSS, FSR or XeSS SR* | FSR, XeSS or MVFG. DLSS only with your own MFG Unlocker, which Suspect neither includes nor downloads |
+| **Other cards that can run Native** | FSR or XeSS SR* | FSR, XeSS or MVFG |
+
+\* Requires device support and your own SR library. Stock releases from 3.2.0 through 3.3.1 include XeSS frame generation only.
 
 We have only an RTX 3070: we have not tried the other rows ourselves, and [the results](TEST_RESULTS.md) say what was tried on ours.
 
@@ -242,7 +244,7 @@ We have one PC: Windows 11, a Ryzen 5 5600X and an RTX 3070 with 8 GB. What was 
 
 - We have no RTX 40 or 50, so we have not seen DLSS frame generation in Suspect Native there.
 - The first session of Suspect Native may stutter, because part of its work is done while you play.
-- XeSS as an upscaler is not in Suspect Native.
+- In builds with XeSS SR, put Intel's `libxess.dll` beside the inner `native/suspect-native.exe` and select **XeSS** in F1 or set `upscaler = xess`. This is separate from Intel's frame generator and its download. Auto still tries DLSS then FSR. If the library is missing, F1 keeps your choice and shows the game's own scaler under **This run**.
 - With MVFG in Suspect Native, edges and thin things can blur or flicker.
 - With MVFG, a light strip can still show under other cars while they move, and signs very close to you come out broken.
 - On Intel Arc cards, Suspect Native is slow: an Arc B580 stays at about 25 FPS at 1080p, in our only measurement. With ray tracing on, the light is wrong. At sunset, some places are too bright.

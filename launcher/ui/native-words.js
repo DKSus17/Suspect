@@ -108,3 +108,69 @@ for (const [code, resetq, undoq] of [
   ['ja', 'これらのページにある SUSPECT NATIVE のすべてのオプションを、ゲーム本来の設定に戻しますか？先にコピーを残すので、ここで元に戻せます。「CPU から見える VRAM」はそのまま残ります。',
     'SUSPECT NATIVE のオプションをリセット前の状態に戻しますか？その後に変更した内容は失われます。'],
 ]) Object.assign(window.NATIVE_WORDS[code].text, { resetq, undoq });
+
+// Keep the original help for releases that only have XeSS frame generation.
+for (const [code, sr] of Object.entries({
+  es: {
+    frame_generation: ["Generación de fotogramas", "Genera de uno a cinco fotogramas adicionales por cada fotograma del juego (de 2× a 6×). FSR solo genera uno (2×). Requiere DLSS, FSR o XeSS SR como escalador."],
+    upscaler: ["Escalador", "Elige entre Intel XeSS SR, NVIDIA DLSS y AMD FSR (FSR 4 en tarjetas AMD compatibles y FSR 3.1 en las demás). Si lo desactivas, el juego renderiza a dos tercios de la resolución de salida."],
+    upscaler_mode: ["Modo DLSS/FSR4/XeSS", "Con DLSS/FSR/XeSS, cada dimensión se calcula como un porcentaje de la de salida y se redondea al múltiplo de 16 píxeles más cercano. Nativo 100 % (solo antialiasing), ultra calidad 77 %, calidad 66,7 %, equilibrado 58 %, rendimiento 50 % y rendimiento ultra 33,3 %."],
+  },
+  en: {
+    frame_generation: ["Frame generation", "Pictures generated between the title's frames: one to five to each (2x to 6x; FSR makes one). Needs DLSS, FSR or XeSS SR upscaling."],
+    upscaler: ["Upscaler", "What upscales the picture: Intel XeSS SR, NVIDIA DLSS or AMD FSR (FSR 4 on the AMD cards that have it, else FSR 3.1). Off: nothing upscales; on Series X the scene is drawn at the full output size up to 3840x2160 with the title's own anti-aliasing (SUSPECT_NATIVE_NATIVE_1440P=0 keeps the title's two thirds, SUSPECT_NATIVE_RENDER_1080P=1 renders 1080 lines at a 1440-line output); on Series S the title's two thirds."],
+    upscaler_mode: ["DLSS/FSR4/XeSS", "Render size while DLSS/FSR/XeSS upscales, each side as a part of the output's: native 1 (anti-aliasing alone), ultra quality 0.77, quality 0.667, balanced 0.58, performance 0.5, ultra performance 0.333, to the nearest multiple of 16 pixels."],
+  },
+  fr: {
+    frame_generation: ["Génération d'images", "Images générées entre chaque image du titre : 1 à 5 (2x à 6x ; FSR en génère 1). Nécessite DLSS, FSR ou XeSS SR."],
+    upscaler: ["Upscaler", "Mise à l'échelle : Intel XeSS SR, NVIDIA DLSS ou AMD FSR (FSR 4 si disponible, sinon FSR 3.1) au lieu de celui du jeu."],
+    upscaler_mode: ["Mode DLSS/FSR4/XeSS", "Échelle de rendu avec DLSS/FSR/XeSS : qualité 0,667, équilibré 0,58, performance 0,5, ultra perf. 0,333."],
+  },
+  pt: {
+    frame_generation: ["Geração de quadros", "Quadros gerados entre os quadros do jogo: de um a cinco para cada quadro (2x a 6x; o FSR cria um). Requer upscaling DLSS, FSR ou XeSS SR."],
+    upscaler: ["Upscaler", "Upscaling da imagem: Intel XeSS SR, NVIDIA DLSS ou AMD FSR (FSR 4 quando disponível, senão FSR 3.1), em vez do upscaler do jogo."],
+    upscaler_mode: ["Modo DLSS/FSR4/XeSS", "Escala de renderização com DLSS/FSR/XeSS: qualidade 0,667; balanceado 0,58; desempenho 0,5; ultra desempenho 0,333."],
+  },
+  ru: {
+    frame_generation: ["Генерация кадров", "Дополнительные кадры между реальными: от 1 до 5 на каждый кадр (от 2x до 6x; FSR делает 1). Требует DLSS, FSR или XeSS SR."],
+    upscaler: ["Апскейлер", "Апскейлер вместо встроенного (который рендерит в 2/3 разрешения при выкл): Intel XeSS SR, NVIDIA DLSS или AMD FSR (FSR 4 или 3.1)."],
+    upscaler_mode: ["Режим DLSS/FSR4/XeSS", "Масштаб рендера для DLSS/FSR/XeSS: натив 1.0 (только сглаживание), ультра кач. 0.77, качество 0.667, баланс 0.58, производ. 0.5, ультра произв. 0.333."],
+  },
+  de: {
+    frame_generation: ["Frame-Generierung", "Zwischenbilder pro Titelframe: eins bis fünf (2x bis 6x; FSR erzeugt eins). Benötigt DLSS, FSR oder XeSS SR."],
+    upscaler: ["Upscaler", "Bild-Upscaling: Intel XeSS SR, NVIDIA DLSS oder AMD FSR (FSR 4 wo verfügbar, sonst FSR 3.1) statt des eigenen Upscalers (aus)."],
+    upscaler_mode: ["DLSS/FSR4/XeSS-Modus", "Rendergröße bei DLSS/FSR/XeSS relativ zur Ausgabe: Qualität 0,667, Ausgewogen 0,58, Leistung 0,5, Ultra-Leistung 0,333."],
+  },
+  ro: {
+    upscaler: ["Upscaler", "Intel XeSS SR (libxess.dll)"],
+    upscaler_mode: ["Mod DLSS/FSR4/XeSS", "Intel XeSS SR (libxess.dll)"],
+  },
+  ar: {
+    upscaler: ["أداة رفع الدقة", "Intel XeSS SR (libxess.dll)"],
+    upscaler_mode: ["وضع DLSS/FSR4/XeSS", "Intel XeSS SR (libxess.dll)"],
+  },
+  it: {
+    frame_generation: ["Generazione di frame", "Immagini generate tra i frame del gioco: da una a cinque per ognuno (da 2x a 6x; FSR ne fa una). Richiede upscaling DLSS, FSR o XeSS SR."],
+    upscaler: ["Upscaler", "Cosa fa l'upscaling dell'immagine: Intel XeSS SR, NVIDIA DLSS o AMD FSR (FSR 4 sulle schede AMD che lo hanno, altrimenti FSR 3.1), al posto di quello del gioco, che renderizza a due terzi della dimensione di uscita (disattivato)."],
+    upscaler_mode: ["Modalità DLSS/FSR4/XeSS", "Dimensione di rendering mentre DLSS/FSR/XeSS fanno l'upscaling, ogni lato come frazione di quello dell'uscita: nativo 1 (solo anti-aliasing), ultra qualità 0,77, qualità 0,667, bilanciato 0,58, prestazioni 0,5, ultra prestazioni 0,333, al multiplo di 16 pixel più vicino."],
+  },
+  tr: {
+    frame_generation: ["Kare üretimi", "Oyun kareleri arasına eklenen kare sayısı: 1 ila 5 (2x–6x; FSR 1 kare üretir). DLSS, FSR veya XeSS SR gerekir."],
+    upscaler: ["Ölçekleyici", "Görüntü ölçekleyici: oyunun kendi ölçekleyicisi yerine Intel XeSS SR, NVIDIA DLSS veya AMD FSR (destekleniyorsa FSR 4, yoksa FSR 3.1)."],
+    upscaler_mode: ["DLSS/FSR4/XeSS modu", "DLSS/FSR/XeSS açıkken işleme ölçeği: kalite 0,667, dengeli 0,58, performans 0,5, ultra perf. 0,333."],
+  },
+  pl: {
+    frame_generation: ["Generowanie klatek", "Klatki generowane między klatkami gry: od jednej do pięciu na każdą (2x do 6x; FSR generuje jedną). Wymaga skalowania DLSS, FSR lub XeSS SR."],
+    upscaler: ["Skaler obrazu", "Co skaluje obraz: Intel XeSS SR, NVIDIA DLSS lub AMD FSR (FSR 4 na kartach AMD, które go obsługują, w przeciwnym razie FSR 3.1), zamiast własnego skalera gry, który renderuje w dwóch trzecich rozmiaru wyjściowego (wył.)."],
+    upscaler_mode: ["Tryb DLSS/FSR4/XeSS", "Rozmiar renderowania, gdy skaluje DLSS/FSR/XeSS, każdy bok jako część boku wyjścia: natywna 1 (samo wygładzanie krawędzi), ultra jakość 0,77, jakość 0,667, zrównoważony 0,58, wydajność 0,5, ultra wydajność 0,333, zaokrąglone do najbliższej wielokrotności 16 pikseli."],
+  },
+  zh: {
+    frame_generation: ["帧生成", "在游戏帧之间生成 1 到 5 帧（2x 到 6x，FSR 固定生成 1 帧）。需开启 DLSS, FSR 或 XeSS SR 超分。"],
+    upscaler: ["超分辨率", "画面超分辨率技术：Intel XeSS SR, NVIDIA DLSS 或 AMD FSR（支持 FSR 4 则用 FSR 4，否则 FSR 3.1），替代游戏自带超分（关闭）。"],
+    upscaler_mode: ["DLSS/FSR4/XeSS 模式", "开启 DLSS/FSR/XeSS 时的渲染比例：质量 0.667、平衡 0.58、性能 0.5、超级性能 0.333（按 16 像素对齐）。"],
+  },
+  ja: {
+    upscaler: ["アップスケーラー", "Intel XeSS SR (libxess.dll)"],
+    upscaler_mode: ["DLSS/FSR4/XeSS モード", "Intel XeSS SR (libxess.dll)"],
+  },
+})) window.NATIVE_WORDS[code].sr = sr;

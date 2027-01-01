@@ -15,7 +15,7 @@ Suspect has two engines, and each one asks its own things of the PC. Suspect Nat
 | **PC** | 64-bit Windows 10 or 11, and a CPU with AVX2 (x86-64-v3) | 64-bit Windows. We have tried it on Windows 11 only |
 | **Graphics card** | NVIDIA GTX 16, RTX 20 or newer. On a GTX 16 the light indoors comes out wrong: use Native | NVIDIA GTX 16, RTX 20 or newer; AMD RX 6000 or newer; Intel Arc. These do not work: GTX 10 and older, RX 5000, RX 500 and older. What it asks of the card: Direct3D 12 feature level 12_0, Shader Model 6.6, resource binding tier 3, tiled resources tier 2, mesh shaders and enhanced barriers (a recent driver) |
 | **Ray tracing** | Off, lite or full | Optional. It needs DXR 1.1 |
-| **Upscaling and frame generation** | By card: see [Graphics cards](#graphics-cards) | On NVIDIA RTX cards: DLSS Super Resolution, DLAA, Ray Reconstruction and Reflex, and DLSS frame generation on RTX 40 and 50. On any card: FSR upscaling, and frame generation with FSR (2x, experimental), Intel XeSS (2x, and up to 4x on Intel's) or MVFG, which is built in (2x to 6x, experimental). XeSS as an upscaler is not in Native |
+| **Upscaling and frame generation** | By card: see [Graphics cards](#graphics-cards) | On NVIDIA RTX cards: DLSS Super Resolution, DLAA, Ray Reconstruction and Reflex, and DLSS frame generation on RTX 40 and 50. On any card: FSR upscaling, and frame generation with FSR (2x, experimental), Intel XeSS (2x, and up to 4x on Intel's) or MVFG, which is built in (2x to 6x, experimental). XeSS SR is optional with a separate `libxess.dll` on supported hardware |
 | **Disk** | About 10 GB free for the cache | Room for its own caches |
 
 Suspect Native does not require Resizable BAR: without it you get a warning only. It has code for NVIDIA, AMD and Intel cards. We have no RTX 40 or 50, so we have not seen DLSS frame generation in Native.
@@ -30,7 +30,8 @@ Frame generation in Suspect Native, by card. Choose it in **F1 → Picture → F
 | **Intel** | No | 2x | 2x, and up to 4x. Not tried by us | 2x to 6x |
 | **Other cards that can run Native** | No | 2x | 2x. Not tried on AMD | 2x to 6x |
 
-- FSR needs AMD's files and XeSS needs Intel's: the launcher and F1 get them when you ask. MVFG needs none, but DLSS or FSR has to be the upscaler.
+- FSR needs AMD's files and XeSS frame generation needs Intel's: the launcher and F1 get them when you ask. MVFG needs none, but it needs DLSS, FSR or XeSS SR as the upscaler.
+- In builds with XeSS SR, put Intel's `libxess.dll` beside the inner `native/suspect-native.exe` and select **XeSS** in F1 or set `upscaler = xess`. This is separate from Intel's frame generator and its download. Auto still tries DLSS then FSR. If the library is missing, F1 keeps your choice and shows the game's own scaler under **This run**.
 - If DLSS is chosen on a card that does not have it, FSR makes the frames, at 2x.
 - With MVFG, edges and thin things can blur or flicker. The higher the number, the more of the card's time it takes: at 4K your real frame rate can drop.
 - At 3840x2160, restart the game once after you turn frame generation on: until then the HUD can flicker.

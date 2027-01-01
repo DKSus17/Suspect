@@ -61,7 +61,7 @@ const DEFS: &[Def] = &[
     d("hdr", "display", "hdr", &["off", "on"], "restart", INI, ANY),
     d("hdr_paper_white", "display", "hdr", &["80", "100", "150", "200", "250", "300", "400", "500"], "restart", MENU, ANY),
     d("hdr_max_nits", "display", "hdr", &["auto", "400", "600", "800", "1000", "1500", "2000", "4000"], "restart", MENU, ANY),
-    d("upscaler", "nvidia", "upscaling", &["off", "dlss", "fsr"], "frame_reset", INI, ANY),
+    d("upscaler", "nvidia", "upscaling", &["off", "dlss", "fsr", "xess"], "frame_reset", INI, ANY),
     d("upscaler_mode", "nvidia", "upscaling", &["native", "ultra quality", "quality", "balanced", "performance", "ultra performance"], "frame_reset", INI, ANY),
     d("upscaler_sharpening", "nvidia", "upscaling", &["off", "0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "0.8", "0.9", "1"], "live", INI, ANY),
     d("upscaler_sharpener", "nvidia", "upscaling", &["rcas", "cas", "nis"], "live", INI, NV),
@@ -831,6 +831,16 @@ mod tests {
     }
 
     #[test]
+    fn xess_frame_generation_does_not_select_an_upscaler() {
+        let generator = def("frame_generator");
+        assert!(generator.values.contains(&"xess"));
+        let file = with("[picture]\nupscaler = fsr\nframe_generation = 2x\n", generator, "xess");
+        assert_eq!(said(&file, "frame_generator"), "xess");
+        assert_eq!(said(&file, "upscaler"), "fsr");
+        assert_eq!(said(&file, "frame_generation"), "2x");
+    }
+
+    #[test]
     fn every_value_of_the_profile_is_one_of_its_option() {
         for (key, value) in PS5_PRO {
             assert!(value.is_empty() || def(key).values.contains(value), "{key} = {value}");
@@ -916,6 +926,24 @@ mod tests {
         assert!(rows(&rtx) && !rows(&second));
         let seen = ps5(home, &second).unwrap();
         assert!(seen.ps5_on && !seen.ps5_short && said(&read(&file), "upscaler") == "fsr" && said(&read(&file), "reflex").is_empty());
+    }
+
+    #[test]
+    fn changing_the_upscaler_preserves_generation_and_the_generator() {
+        let s = crate::home::scratch::Scratch::new("native-upscaler");
+        let home = &s.0;
+        std::fs::create_dir_all(ini(home).parent().unwrap()).unwrap();
+        let pc = Pc::default();
+        for (generation, generator) in [("off", "fsr"), ("2x", "xess")] {
+            write(home, &pc, &[(def("frame_generation"), generation), (def("frame_generator"), generator)], None).unwrap();
+            for choice in ["fsr", "xess", ""] {
+                write(home, &pc, &[(def("upscaler"), choice)], None).unwrap();
+                let seen = view(home, &pc).unwrap();
+                for (key, value) in [("upscaler", choice), ("frame_generation", generation), ("frame_generator", generator)] {
+                    assert_eq!(seen.rows.iter().find(|r| r.id == key).unwrap().value, value, "{key}");
+                }
+            }
+        }
     }
 
     /// Who generates the frames where the player leaves it open, for what the page says of it; and MVFG by its word in the file.

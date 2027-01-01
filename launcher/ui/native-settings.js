@@ -17,6 +17,7 @@ const nativeOption = (key) => [nativeWords().labels[key] || key].flat();
 
 /** A word of Native's file as this window says it. */
 function nativeWord(key, word) {
+  if (key === 'upscaler' && word === 'xess') return 'Intel XeSS SR (libxess.dll)';
   const w = nativeWords().words;
   if (key === 'resolution') return word.replace('x', ' × ');
   if (key === 'tearing') return w[word === '1' ? 'on' : 'off'];
@@ -35,17 +36,20 @@ async function nativeDo(command, args) {
 }
 
 /** Words that an option has only since a version. */
-const NATIVE_LATER = { frame_generator: ['3.2.0', 'xess', 'mvfg'], resolution: ['3.1.1', '3840x1200', '3840x1080'] };
+const NATIVE_LATER = { upscaler: ['3.3.2', 'xess'], frame_generator: ['3.2.0', 'xess', 'mvfg'], resolution: ['3.1.1', '3840x1200', '3840x1080'] };
 
 function nativeLine(row) {
-  const [name, about] = nativeOption(row.id);
   const [since, ...later] = NATIVE_LATER[row.id] || [];
+  const sr = nativeWords().sr?.[row.id] && nativeSince(NATIVE_LATER.upscaler[0]);
+  const savedSR = row.id === 'upscaler' && row.value === 'xess' && !nativeSince(since);
+  const [name, about] = sr ? nativeWords().sr[row.id] : nativeOption(row.id);
   const more = row.id === 'frame_generator' && nativeSince(since);
   // Not chosen, the frame limit is 60 since 3.2.0; before, the game's own 30.
   const sixty = row.id === 'frame_rate' && nativeSince('3.2.0');
-  const control = choice(row.value, row.choices.filter((c) => !later.includes(c) || nativeSince(since) || c === row.value), (word) => nativeWord(row.id, word), (value) => nativeDo('native_options_change', { changes: [{ key: row.id, value }] }), say(sixty ? 'opt_default_60' : 'opt_games'));
+  const control = choice(row.value, row.choices.filter((c) => !later.includes(c) || nativeSince(since) || (c === row.value && !savedSR)), (word) => nativeWord(row.id, word), (value) => nativeDo('native_options_change', { changes: [{ key: row.id, value }] }), say(sixty ? 'opt_default_60' : 'opt_games'));
   control.dataset.focus = row.id;
-  const line = optionRow(name, more ? [about, h('p', { class: 'note' }, `${nativeWords().text.xess} ${nativeWords().text.mvfg}`)] : about, control, !!row.value);
+  const note = savedSR ? `XeSS SR ≥ ${since}` : more ? `${nativeWords().text.xess} ${nativeWords().text.mvfg}` : '';
+  const line = optionRow(name, note ? [about, h('p', { class: 'note' }, note)] : about, control, !!row.value);
   line.dataset.option = row.id;
   const when = optionWhen(row);
   if (when) line.querySelector('.name').append(' ', h('span', { class: 'tag', title: say(`${when}_t`) }, say(when)));
