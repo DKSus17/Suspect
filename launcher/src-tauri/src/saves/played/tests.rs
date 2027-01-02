@@ -247,6 +247,7 @@ fn every_way_a_session_ends_leaves_its_copy() {
         eprintln!("the game is open on this PC: not tried");
         return;
     }
+    let _one = crate::held(&engine::CANCEL_TESTS);
     let h = home("session");
     let p = &h.0;
     let (root, cache) = (h.1.join("engine"), h.1.join("cache"));
@@ -286,4 +287,60 @@ fn every_way_a_session_ends_leaves_its_copy() {
     let seven = |c: &Copy| p.library.join(&c.id).join("saves").join("0009").join("svc").join(SLOT).join("v7").join("0");
     assert!(of_kind(p, "played").iter().any(|c| std::fs::read_to_string(seven(c)).is_ok_and(|t| t == "unseen")));
     assert_eq!(read(p, SLOT, 7), None, "and the emptied saves were not copied over it");
+}
+
+/// A launcher before 3.0.0 that shares the folder does not know a game of this one by its name. While one runs, the two
+/// locks that launcher asks for before it touches the saved games or the engines are held, and it finds them busy;
+/// they are free again before this session's own copy is made.
+#[test]
+fn another_launcher_finds_the_saved_games_and_the_engines_busy_while_a_game_runs() {
+    use crate::engine::{self, Start};
+    use std::os::windows::fs::OpenOptionsExt;
+    if engine::running_game() == "suspect" {
+        eprintln!("the game is open on this PC: not tried");
+        return;
+    }
+    let _one = crate::held(&engine::CANCEL_TESTS);
+    let h = home("apart");
+    let p = &h.0;
+    let (root, cache) = (h.1.join("engine"), h.1.join("cache"));
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::create_dir_all(&cache).unwrap();
+    let cmd = Path::new(&std::env::var("SystemRoot").unwrap()).join("System32").join("cmd.exe");
+    let start = Start { root: root.clone(), exe: cmd, tag: "v0".into(), args: vec!["/d".into(), "/c".into(), root.join("game.cmd").display().to_string()], cache: cache.clone(), ..Start::default() };
+    std::fs::write(cache.join(engine::MARKS), format!("{{\"{}\":1}}", engine::prepare_key(&start))).unwrap();
+    let locks = [p.library.with_file_name("saves.lock"), h.1.join("launcher").join("component-update.lock")];
+    // The game saves, and then tries what the other launcher would: to open each of the two.
+    let (new, seen) = (container(p, SLOT).join("v2"), root.join("seen.txt"));
+    let mut script = format!("@echo off\r\nmkdir \"{0}\"\r\necho saved> \"{0}\\0\"\r\n", new.display());
+    for lock in &locks {
+        script += &format!("type \"{}\" >nul 2>&1 && (echo free>> \"{1}\") || (echo busy>> \"{1}\")\r\n", lock.display(), seen.display());
+    }
+    std::fs::write(root.join("game.cmd"), script + "exit /b 0\r\n").unwrap();
+    let home = crate::home::Home { root: h.1.clone() };
+    // From this program too, as any other handle: Windows' error 32 while the game is there.
+    let tried = std::cell::RefCell::new(Vec::new());
+    let say = |progress: engine::Progress| {
+        if progress.state == "running" {
+            tried.borrow_mut().extend(locks.iter().map(|lock| std::fs::File::open(lock).err().and_then(|e| e.raw_os_error())));
+        }
+    };
+    let ended = (0..200).find_map(|_| match engine::play(&home, &crate::home::Config::default(), &crate::gpu::Pc::default(), &start, &say) {
+        // Another test has the one start there can be.
+        Err(e) if e == "busy" => {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            None
+        }
+        ended => Some(ended.unwrap()),
+    });
+    assert_eq!(ended.expect("the start stayed busy").code, 0);
+    assert_eq!(std::fs::read_to_string(&seen).unwrap().split_whitespace().collect::<Vec<_>>(), ["busy", "busy"]);
+    assert!(!tried.borrow().is_empty() && tried.borrow().iter().all(|error| *error == Some(32)), "{:?}", tried.borrow());
+    // The game is closed: both are anybody's again, and what it saved has its copy.
+    for lock in &locks {
+        assert!(std::fs::OpenOptions::new().write(true).share_mode(0).open(lock).is_ok(), "{}", lock.display());
+    }
+    let last = of_kind(p, "played").remove(0);
+    let copied = p.library.join(&last.id).join("saves").join("0009").join("svc").join(SLOT).join("v2").join("0");
+    assert_eq!(std::fs::read_to_string(copied).unwrap().trim(), "saved");
 }

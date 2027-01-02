@@ -10,7 +10,9 @@ use vdf::Value;
 /// What Steam gives the launcher: the same start as the window's Play.
 const PLAY: &str = "--play";
 /// The name of a new library entry. An entry the player renamed keeps its name.
-pub const NAME: &str = "VIctory Suspect";
+pub const NAME: &str = "Suspect";
+/// The one it had before 3.0.0.
+const NAME_BEFORE: &str = "VIctory Suspect";
 
 /// The library entry's pictures (PNG). A picture already there, maybe the player's own, stays.
 pub struct Art {
@@ -79,11 +81,16 @@ fn read_optional(path: &Path) -> Result<Option<Vec<u8>>, String> {
     }
 }
 
+/// The command in the same folder under its name of before 3.0.0, which `install.sh` replaced with this one.
+fn exe_before(exe: &str) -> Option<String> {
+    exe.strip_suffix("/suspect-launcher\"").map(|folder| format!("{folder}/victory-suspect-launcher\""))
+}
+
 /// The entry that starts this launcher with `--play`: ours by name, or one the player made.
 fn ours(entry: &vdf::Map, exe: &str) -> bool {
     let is = |k: &str, v: &str| vdf::get(entry, k) == Some(&vdf::string(v));
     let play = matches!(vdf::get(entry, "LaunchOptions"), Some(Value::String(o)) if o.trim_ascii() == PLAY.as_bytes());
-    is("Exe", exe) && (is("AppName", NAME) || play)
+    is("Exe", exe) && (is("AppName", NAME) || is("AppName", NAME_BEFORE) || play)
 }
 
 /// `shortcuts.vdf` with the entry added or brought up to date, its app id, and whether it is new.
@@ -94,7 +101,8 @@ fn update(bytes: &[u8], config: &Path, exe: &str, start: &str) -> Result<(Vec<u8
     if !entries.iter().all(|(k, v)| !k.is_empty() && k.iter().all(u8::is_ascii_digit) && matches!(v, Value::Map(_))) {
         return Err(unreadable());
     }
-    let found = entries.iter().position(|(_, v)| matches!(v, Value::Map(e) if ours(e, exe)));
+    let at = |exe: &str| entries.iter().position(|(_, v)| matches!(v, Value::Map(e) if ours(e, exe)));
+    let found = at(exe).or_else(|| at(&exe_before(exe)?));
     let mut entry = match found.map(|i| &entries[i].1) {
         Some(Value::Map(e)) => e.clone(),
         _ => vdf::Map::new(),
@@ -121,6 +129,9 @@ fn update(bytes: &[u8], config: &Path, exe: &str, start: &str) -> Result<(Vec<u8
             vdf::set(&mut entry, key, vdf::string(""));
         }
         vdf::set(&mut entry, "tags", Value::Map(Vec::new()));
+    }
+    if vdf::get(&entry, "AppName") == Some(&vdf::string(NAME_BEFORE)) {
+        vdf::set(&mut entry, "AppName", vdf::string(NAME));
     }
     vdf::set(&mut entry, "Exe", vdf::string(exe));
     vdf::set(&mut entry, "StartDir", vdf::string(start));
@@ -304,7 +315,7 @@ mod tests {
 
     /// Steam's binary KeyValues: another program's entry, with a string that is not UTF-8.
     const EXISTING: &[u8] = b"\0shortcuts\0\x000\0\x02appid\0\x01\x02\x03\x84\x01AppName\0Other app\0\x01Exe\0\"/other app\"\0\x01opaque\0\xff\xfe\0\0tags\0\x010\0Favorites\0\x08\x08\x08\x08";
-    const EXE: &str = "\"/home/a/.local/bin/victory-suspect-launcher\"";
+    const EXE: &str = "\"/home/a/.local/bin/suspect-launcher\"";
     const START: &str = "\"/home/a/.local/bin\"";
 
     fn art() -> Art {
@@ -391,8 +402,28 @@ mod tests {
         assert!(!new && appid == 0x9000_0001);
         assert_eq!(entries(&bytes).len(), 1);
         assert_eq!(id_of(&entry(&bytes, "victory-suspect-launcher")), appid, "the player's name stays");
-        let (other, _, new) = update(&made, Path::new("/c"), "\"/elsewhere/victory-suspect-launcher\"", START).unwrap();
+        let (other, _, new) = update(&made, Path::new("/c"), "\"/elsewhere/suspect-launcher\"", START).unwrap();
         assert!(new && entries(&other).len() == 2, "another program is another entry");
+    }
+
+    #[test]
+    fn should_take_over_the_entry_made_before_the_command_had_its_new_name() {
+        let before = exe_before(EXE).unwrap();
+        assert_eq!((before.as_str(), exe_before("\"/home/a/my-suspect-launcher\"")), ("\"/home/a/.local/bin/victory-suspect-launcher\"", None));
+        let (bytes, first, _) = update(EXISTING, Path::new("/c"), &before, START).unwrap();
+        let named = |name: &str| {
+            let mut root = vdf::parse(&bytes).unwrap();
+            let Some(Value::Map(all)) = vdf::get_mut(&mut root, "shortcuts") else { unreachable!() };
+            let Value::Map(ours) = &mut all[1].1 else { unreachable!() };
+            vdf::set(ours, "AppName", vdf::string(name));
+            vdf::encode(&root)
+        };
+        for (had, has) in [(NAME_BEFORE, NAME), ("My game", "My game")] {
+            let (now, appid, new) = update(&named(had), Path::new("/c"), EXE, START).unwrap();
+            assert!(!new && appid == first && entries(&now).len() == 2, "Steam's id stays, and with it the pictures and the hours");
+            assert_eq!(vdf::get(&entry(&now, has), "Exe"), Some(&vdf::string(EXE)));
+            assert_eq!(entry(&now, "Other app"), entry(EXISTING, "Other app"));
+        }
     }
 
     #[test]
@@ -421,7 +452,7 @@ mod tests {
         let s = Scratch::new("steam-bad");
         let [a, b] = <[PathBuf; 2]>::try_from(accounts_in(&s, &["1", "2"])).unwrap();
         std::fs::write(a.join("shortcuts.vdf"), EXISTING).unwrap();
-        let exe = s.0.root.join("bin/victory-suspect-launcher");
+        let exe = s.0.root.join("bin/suspect-launcher");
         for bad in [b"\0shortcuts\0\x08".as_slice(), b"\0wrong\0\x08\x08", b"\0shortcuts\0\x05bad\0\x08\x08", b"\0shortcuts\0\x01oops\0value\0\x08\x08"] {
             std::fs::write(b.join("shortcuts.vdf"), bad).unwrap();
             assert_eq!(add(&[a.clone(), b.clone()], &exe, &art(), &|| false), Err("steam_unreadable".to_string()));
@@ -436,7 +467,7 @@ mod tests {
         let s = Scratch::new("steam-add");
         let [a, b] = <[PathBuf; 2]>::try_from(accounts_in(&s, &["1", "2"])).unwrap();
         std::fs::write(a.join("shortcuts.vdf"), EXISTING).unwrap();
-        let exe = s.0.root.join("my $bin/victory-suspect-launcher");
+        let exe = s.0.root.join("my $bin/suspect-launcher");
         let quoted_exe = format!("\"{}\"", exe.display()).replace('$', "\\$");
         let appid = app_id(&quoted_exe, NAME);
         std::fs::create_dir_all(a.join("grid")).unwrap();
@@ -467,11 +498,11 @@ mod tests {
         let s = Scratch::new("steam-refused");
         let a = accounts_in(&s, &["1"]);
         std::fs::write(a[0].join("shortcuts.vdf"), EXISTING).unwrap();
-        let exe = s.0.root.join("bin/victory-suspect-launcher");
+        let exe = s.0.root.join("bin/suspect-launcher");
         assert_eq!(add(&a, &exe, &art(), &|| true), Err("steam_running".to_string()));
         assert_eq!(add(&[], &exe, &art(), &|| false), Err("no_steam_account".to_string()));
-        assert_eq!(add(&a, Path::new("bin/victory-suspect-launcher"), &art(), &|| false), Err("no_launcher".to_string()));
-        assert_eq!(add(&a, &s.0.root.join("line\nbreak/victory-suspect-launcher"), &art(), &|| false), Err("steam_path".to_string()));
+        assert_eq!(add(&a, Path::new("bin/suspect-launcher"), &art(), &|| false), Err("no_launcher".to_string()));
+        assert_eq!(add(&a, &s.0.root.join("line\nbreak/suspect-launcher"), &art(), &|| false), Err("steam_path".to_string()));
         assert_eq!(std::fs::read(a[0].join("shortcuts.vdf")).unwrap(), EXISTING);
         assert_eq!(std::fs::read_dir(&a[0]).unwrap().count(), 1);
     }
@@ -490,7 +521,7 @@ mod tests {
             }
             false
         };
-        let exe = s.0.root.join("bin/victory-suspect-launcher");
+        let exe = s.0.root.join("bin/suspect-launcher");
         assert_eq!(add(&a, &exe, &art(), &steam_writes), Err("steam_changed".to_string()));
         assert_eq!(std::fs::read(&file).unwrap(), b"\0shortcuts\0\x08\x08");
     }

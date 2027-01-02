@@ -30,6 +30,7 @@ function make(tag, text, cls) {
 function link(text, href, cls) {
   const a = make("a", text, cls);
   a.href = href;
+  a.relList.add("noreferrer");
   return a;
 }
 async function copyText(button, value) {
@@ -99,7 +100,7 @@ function renderPlan() {
   }));
   $("#plan-note").textContent=note.join(" ");
   $("#copy-plan").onclick=()=>copyText($("#copy-plan"),[
-    "VIctory Suspect · "+$("#plan-heading").textContent,
+    "Suspect · "+$("#plan-heading").textContent,
     textOf("#resolution")+" · "+memory+" GB · "+$("#device").selectedOptions[0].textContent,
     ...rows.map(row=>row.join(" — ")),...note
   ].join("\n"));
@@ -110,15 +111,15 @@ config.addEventListener("reset",()=>setTimeout(renderPlan,0));
 config.addEventListener("submit",event=>event.preventDefault());
 renderPlan();
 
-// Percentages of the 1320 × 820 launcher previews.
+// Percentages of the 1320 × 826 launcher previews.
 const hotspotData = [
-  [[2.6,48,"Play","Start the selected engine. On the first run, shader preparation can take 30 minutes or more."],[33,48,"Launch options","Choose how to start this session."]],
-  [[39,34,"Picture mode","Select a preset such as Series S, Series X or PS5 Pro."],[39,45,"Ray tracing","Choose Off, Lite or Full."]],
-  [[36,34,"Upscaler","Select an upscaler supported by your graphics card."],[36,56,"Latency mode","Choose a Reflex mode on supported NVIDIA cards."]],
-  [[39,40,"Draw distance","Adjust how far into the scene objects are drawn."],[39,56,"VRAM cap","Set a limit for graphics memory."]],
-  [[17,28,"SUSPECT Menu","Enable the menu and press Insert in story mode. Back up your save before trying mods."],[17,62,"Optional mods","Review the optional downloads."]],
-  [[2.6,46,"Add local ZIP","Select the engine ZIP from GitHub without extracting it."],[19,54,"Updates","Update the launcher before installing the new engine."]],
-  [[45,35,"Language","Choose a launcher language or follow Windows."],[45.5,26,"Presets & copies","Manage presets and saved copies of your settings."]]
+  [[62.5,55.7,"Engine","Choose Native or Classic. The launcher remembers the last one you used."],[62.5,69.9,"Keyboard or controller","Choose Auto, Keyboard and mouse, or Controller."],[70,81,"Play","Start the selected engine. The first start is long: with Classic, shader preparation can take 30 minutes or more."],[75,88.4,"Launch options","Choose how to start this session."]],
+  [[60,36.1,"Picture mode","Select a preset such as Series S, Series X or PS5 Pro."],[60,49.8,"Ray tracing preset","Choose Off, Lite or Full."],[80,63.5,"DLSS 5","Experimental, and off until you turn it on. On RTX 20, 30 and 40, the launcher prepares its file."]],
+  [[60,36.1,"Upscaler","Select an upscaler supported by your graphics card."],[60,56.4,"Ray Reconstruction","On from the start in new installations with an RTX card. Settings you already had do not change."],[60,70.6,"Latency mode","Choose a Reflex mode on supported NVIDIA cards."]],
+  [[60,42.9,"Draw distance scale","Adjust how far into the scene objects are drawn."],[60,63.3,"VRAM cap","Set a limit for graphics memory."]],
+  [[51,38.1,"Drop a mod here","Drop a ZIP, a folder, an .asi or a .dll on any page. Both engines read the same folder."],[43,62,"Add mod","Or choose the file yourself. Use only mods you trust, in story mode, and back up your save first."],[55,75.5,"How to install a mod","Read the steps. After you play, this page says whether each mod loaded."]],
+  [[96.3,60.5,"Add local ZIP","Select the Suspect Classic ZIP from GitHub without extracting it."],[87.5,41.4,"Engine","Change between Suspect Native and Suspect Classic. Each one has its own updates."],[50,73.7,"Installed engines","Keep several versions of Classic. Press Use to go back to one."]],
+  [[60,40.9,"Language","Choose one of 13 launcher languages."],[80,48.5,"Game folder","Select the folder with your own copy of the game."],[86.5,26.9,"Presets & copies","Manage presets and saved copies of your settings."]]
 ];
 const demoButtons = choices.map((choice,i)=>{
   const button = make("button",choice.querySelector("strong").textContent);
@@ -211,8 +212,14 @@ roads.forEach((button,i)=>button.onclick=()=>{
 // The deployment job obtains a fresh snapshot from GitHub. No browser token is used.
 const formatDate=iso=>new Date(iso).toLocaleDateString("en-US",{month:"short",day:"numeric",year:"numeric",timeZone:"UTC"});
 const sizeOf=bytes=>bytes>=1048576?(bytes/1048576).toFixed(1)+" MiB":bytes>=1024?(bytes/1024).toFixed(1)+" KiB":bytes+" bytes";
-function fileInfo(name) {
-  if (name==="VIctory-Suspect-Launcher.exe") return [0,"Windows launcher"];
+// From 3.0.0 on, a release has the launcher under both names. The earlier one is for updating 1.x and 2.x.
+function fileInfo(name,files) {
+  if (name==="Suspect-Launcher.exe") return [0,"Windows launcher"];
+  if (name==="VIctory-Suspect-Launcher.exe") return files.some(f=>f.name==="Suspect-Launcher.exe") ?
+    [2,"Same launcher, to update 1.x and 2.x"] : [0,"Windows launcher"];
+  if (/^Suspect-Classic-[\d.]+\.zip$/.test(name)) return [1,"Suspect Classic engine ZIP"];
+  if (/^Suspect-Native-[\d.]+\.exe$/.test(name)) return [1,"Suspect Native engine"];
+  if (/^Suspect-Native-.+-source\.zip$/.test(name)) return [6,"Suspect Native source"];
   if (/^VIctory-Suspect-v[\d.]+\.zip$/.test(name)) return [1,"Full engine ZIP"];
   if (/^VIctory-Suspect-Engine-2\.\d+\.\d+\.zip$/.test(name)) return [1,"Engine ZIP"];
   if (name==="SHA256SUMS.txt") return [2,"Checksum list"];
@@ -228,8 +235,8 @@ function fileInfo(name) {
   if (name==="stable.json.sig") return [12,"Update signature"];
   return [13,"Release file"];
 }
-function fileRow(asset) {
-  const label=fileInfo(asset.name)[1];
+function fileRow(asset,files) {
+  const label=fileInfo(asset.name,files)[1];
   const row=make("div",null,"file-row");
   const about=make("div");
   about.append(make("strong",label),make("small",asset.name));
@@ -283,19 +290,28 @@ function showCatalog(data) {
   $("#refresh").hidden=false;
   $("#refresh").onclick=()=>updateCounts(data);
   const latest=data.releases[0];
-  const exe=latest.files.find(f=>f.name==="VIctory-Suspect-Launcher.exe");
-  const manual=latest.files.find(f=>f.name==="VIctory-Suspect-"+latest.tag+".zip")
+  const exe=latest.files.find(f=>f.name==="Suspect-Launcher.exe")
+    || latest.files.find(f=>f.name==="VIctory-Suspect-Launcher.exe");
+  const manual=latest.files.find(f=>/^Suspect-Classic-[\d.]+\.zip$/.test(f.name))
+    || latest.files.find(f=>f.name==="VIctory-Suspect-"+latest.tag+".zip")
     || latest.files.find(f=>f.name==="VIctory-Suspect-Engine-"+latest.tag.slice(1)+".zip");
   if (manual) all("[data-latest-engine]").forEach(a=>a.href=manual.url);
   // Release links must come from the public catalog, never from a planned date.
-  for (const [tag,id] of [["v2.4.0","240"],["v2.3.0","230"],["v2.2.1","221"],["v2.1.0","210"],["v2.0.1","201"],["v2.0.0","200"]]) {
+  for (const [tag,id] of [["v3.3.1","331"],["v3.3.0","330"],["v3.2.2","322"],["v3.2.1","321"],["v3.2.0","320"],["v3.1.1","311"],["v3.1.0","310"],["v3.0.1","301"],["v3.0.0","300"],["v2.4.0","240"],["v2.3.0","230"],["v2.2.1","221"],["v2.1.0","210"],["v2.0.1","201"],["v2.0.0","200"]]) {
     const v2=data.releases.find(r=>r.tag===tag);
     if (!v2) continue;
     $("#release-"+id+"-status").textContent=formatDate(v2.published);
     const links=$("#release-"+id+"-links");
     links.replaceChildren(link("Release notes",repo+"/releases/tag/"+tag));
-    for (const [name,label] of [["VIctory-Suspect-Launcher.exe","Launcher EXE"],["VIctory-Suspect-Engine-"+tag.slice(1)+".zip","Engine ZIP"],["SHA256SUMS.txt","SHA-256"]]) {
-      const file=v2.files.find(f=>f.name===name);
+    const version=tag.slice(1);
+    for (const [names,label] of [
+      [["Suspect-Launcher.exe","VIctory-Suspect-Launcher.exe"],"Launcher EXE"],
+      [[/^Suspect-Classic-[\d.]+\.zip$/],"Classic ZIP"],
+      [["Suspect-Native-"+version+".exe"],"Native EXE"],
+      [["VIctory-Suspect-Engine-"+version+".zip"],"Engine ZIP"],
+      [["SHA256SUMS.txt"],"SHA-256"]
+    ]) {
+      const file=names.map(name=>v2.files.find(f=>name.test ? name.test(f.name) : f.name===name)).find(Boolean);
       if (file) links.append(link(label,file.url));
     }
   }
@@ -323,7 +339,7 @@ function showCatalog(data) {
     header.append(make("strong",release.tag),make("span",index ? "Previous" : "Latest","tag"),make("span",formatDate(release.published),"date"),$(".release summary svg").cloneNode(true));
     panel.open=!index;
     panel.append(header);
-    release.files.sort((a,b)=>fileInfo(a.name)[0]-fileInfo(b.name)[0]).forEach(file=>panel.append(fileRow(file)));
+    release.files.sort((a,b)=>fileInfo(a.name,release.files)[0]-fileInfo(b.name,release.files)[0]).forEach(file=>panel.append(fileRow(file,release.files)));
     panel.append(link("Read "+release.tag+" release notes ↗",repo+"/releases/tag/"+release.tag,"under"));
     list.append(panel);
   });

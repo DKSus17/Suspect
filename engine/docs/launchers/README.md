@@ -1,6 +1,6 @@
 # Windows launchers
 
-The v0.6.0 universal package includes `victory-suspect-launcher.exe` and `launcher.cmd`. Select the title folder and hardware profile from the desktop launcher. **Performance → Memory mode** offers Auto and Low RAM. The launcher selects `bin\victory-suspect-znver5.exe` on AMD Zen 5 or `bin\victory-suspect.exe` on other supported x86-64-v3 CPUs.
+The v0.6.0 universal package includes `victory-suspect-launcher.exe` and `launcher.cmd`. Select the title folder and hardware profile from the desktop launcher. **Performance → Memory mode** offers Auto and Low RAM. The launcher selects `bin\suspect-classic-znver5.exe` on AMD Zen 5 or `bin\suspect-classic.exe` on other supported x86-64-v3 CPUs.
 
 The first start builds `cache-v06\`. **F10** opens the Quick Side Panel. **Shift+F10** opens the Classic Menu. Auto input accepts keyboard, mouse and controller together and updates the on-screen icons as you switch devices (#66).
 
@@ -20,7 +20,7 @@ RTX 40 (Ada) GPUs use `suspect`'s built-in 3x–6x DLSS Multi Frame Generation u
 
 If you use a third-party `MFGUnlocker.dll` or `winmm.dll` (for example on RTX 20/30 alongside NVIDIA Streamline DLLs in `bin\streamline\`):
 
-1. **Auto-discovery (recommended):** Place `MFGUnlocker.dll` or `winmm.dll` in `Suspect\mfg\`, `Suspect\bin\mfg\`, or `%LOCALAPPDATA%\VIctorySuspect\mfg-unlocker\`, and enable `SUSPECT_MFG_UNLOCKER=1` (or `F10` -> **MFG Unlocker**).
+1. **Auto-discovery (recommended):** Place `MFGUnlocker.dll` or `winmm.dll` in `Suspect\mfg\`, `Suspect\bin\mfg\`, or `%LOCALAPPDATA%\Suspect\mfg-unlocker\`, and enable `SUSPECT_MFG_UNLOCKER=1` (or `F10` -> **MFG Unlocker**).
 2. **Custom DLL path.** In `env.ini`, set `SUSPECT_MFG_UNLOCKER=1` and `SUSPECT_MFG_UNLOCKER_DLL` to the full path of the DLL.
 
 > [!NOTE]

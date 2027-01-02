@@ -25,7 +25,8 @@ param(
     [ValidateSet('arranque', 'ciudad', 'coche', 'tiroteo', 'interior', 'noche', 'menus', 'fsr', 'xess', 'libre')][string]$Scene = 'libre',
     # Play: an installed version of the engine (its DLL folders are used), and where the player's things are.
     [string]$Version,
-    [string]$PlayerHome = (Join-Path $env:LOCALAPPDATA 'VIctorySuspect'),
+    # (Suspect from 3.0.0 on; a PC whose launcher has not renamed it yet still has VIctorySuspect. Only read.)
+    [string]$PlayerHome = (Join-Path $env:LOCALAPPDATA $(if (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'Suspect')) { 'Suspect' } else { 'VIctorySuspect' })),
     [ValidateSet('series-x', 'series-s')][string]$Console = 'series-x',
 
     # Use: accept a profile trained on an older commit of this line. LLVM leaves out the profile of every function
@@ -78,7 +79,7 @@ switch ($Mode) {
     'Play' {
         $trainer = (Get-Content -LiteralPath (Join-Path $pgo 'train.folder') -Raw).Trim()
         if (!$Version) { throw '-Version: the folder of an installed engine version (for its DLL folders).' }
-        if (Get-Process victory-suspect -ErrorAction SilentlyContinue) { throw 'The game is running: close it first.' }
+        if (Get-Process suspect-classic, victory-suspect -ErrorAction SilentlyContinue) { throw 'The game is running: close it first.' }
         $config = Get-Content -LiteralPath (Join-Path $PlayerHome 'launcher\config.json') -Raw | ConvertFrom-Json
         $game = Join-Path $config.game_dir 'game_scarlett_master.exe'
         if (!(Test-Path -LiteralPath $game -PathType Leaf)) { throw "The game is not at $game" }
@@ -90,7 +91,9 @@ switch ($Mode) {
             New-Item -ItemType Directory -Force $engine | Out-Null
             Copy-Item -Path (Join-Path $Version '*') -Destination $engine -Recurse
         }
-        Copy-Item -LiteralPath (Join-Path $trainer 'victory-suspect.exe') -Destination $engine -Force
+        # (A training engine built before 3.0.0 has the name of before, and plays under it.)
+        $program = if (Test-Path -LiteralPath (Join-Path $trainer 'suspect-classic.exe')) { 'suspect-classic.exe' } else { 'victory-suspect.exe' }
+        Copy-Item -LiteralPath (Join-Path $trainer $program) -Destination $engine -Force
         if (!(Test-Path -LiteralPath $data)) {
             New-Item -ItemType Directory -Force $data | Out-Null
             $from = Join-Path $PlayerHome 'data'
@@ -104,7 +107,7 @@ switch ($Mode) {
         $session = Join-Path $raw $name
         New-Item -ItemType Directory -Force $session | Out-Null
         $log = Join-Path $session 'engine.log'
-        $start = [Diagnostics.ProcessStartInfo]::new((Join-Path $engine 'victory-suspect.exe'))
+        $start = [Diagnostics.ProcessStartInfo]::new((Join-Path $engine $program))
         foreach ($a in 'run', $game, '--execute', '--console', $Console, '--config', $settings, '--progress-file', (Join-Path $session 'progress.json'), '--') { $start.ArgumentList.Add($a) }
         $start.WorkingDirectory = $engine
         $start.UseShellExecute = $false

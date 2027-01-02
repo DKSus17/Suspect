@@ -156,7 +156,7 @@ function importOffer() {
     await go('settings');
     $('o-import')?.scrollIntoView({ block: 'start' });
   };
-  const show = (names) => place.dataset.names !== names && Object.assign(place.dataset, { names }) && place.replaceChildren(h('div', { class: 'callout', style: 'margin-top:16px' }, h('span', null, say('import_offer', names)),
+  const show = (names) => place.dataset.names !== names && Object.assign(place.dataset, { names }) && place.replaceChildren(h('div', { class: 'callout' }, h('span', null, say('import_offer', names)),
     h('div', { class: 'row-flex', style: 'flex-shrink:0' }, btn(say('import_later'), later, 'quiet', { 'data-focus': 'import-later' }), btn(say('share_see'), see, '', { 'data-focus': 'import-see' }))));
   if (S.importOffered) show(S.importOffered);
   if (fresh) {

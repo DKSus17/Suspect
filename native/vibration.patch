@@ -1,0 +1,181 @@
+From adf0e7cc0eb770a7f799f27b4f217fe7dd476cc4 Mon Sep 17 00:00:00 2001
+From: trustno1-coder <361337194+trustno1-coder@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 20:33:38 -0800
+Subject: [PATCH] An Xbox pad's grips no longer shake at full over a car's
+ engine: the game's meter for them listens behind the PS5's gain, and takes a
+ tenth of it
+
+---
+ native/crates/darner-input/src/haptics.rs     | 33 ++++++++++++++--
+ .../crates/darner-input/src/program_tests.rs  | 38 ++++++++++++++++++-
+ 2 files changed, 66 insertions(+), 5 deletions(-)
+
+diff --git a/native/crates/darner-input/src/haptics.rs b/native/crates/darner-input/src/haptics.rs
+index 638a99d..fb35155 100644
+--- a/native/crates/darner-input/src/haptics.rs
++++ b/native/crates/darner-input/src/haptics.rs
+@@ -25,6 +25,11 @@
+ //! the Xbox name is pointed at the PS5's. `DARNER_HAPTICS_GAIN_DB` adds to it
+ //! (0 by default).
+ //!
++//! The title listens to the same group for an Xbox pad's grips: a meter
++//! (`0x145267460`) makes their strength of five times its loudness. Behind the
++//! PS5's gain that is ten times too much, a car's engine alone shakes the pad
++//! at full, so the meter takes a tenth of it ([`METER`]).
++//!
+ //! What the actuators get: the DualSense takes every 16th sample of the
+ //! 48 kHz USB stream without filtering it first, so a tone above 1.5 kHz folds
+ //! back below it. The PS5 sends 3 kHz samples, which hold nothing above
+@@ -92,6 +97,15 @@ const GAIN_NAME: usize = 0x5ad_0dd4;
+ const XBOX_GAIN: [u8; 5] = [0xba, 0x1b, 0x18, 0x13, 0xf6];
+ const PS5_GAIN: [u8; 5] = [0xba, 0x79, 0xf1, 0x2a, 0xe4];
+ 
++/// `vbroadcastss xmm2, [rip+..]` in the title's meter of the group for an Xbox
++/// pad's grips: what a sample is multiplied by, the title's 5.0, and its 0.5
++/// behind a gain ten times the Xbox's.
++const METER: usize = 0x526_74f2;
++const METER_XBOX: [u8; 9] = [0xc4, 0xe2, 0x79, 0x18, 0x15, 0xc9, 0x2d, 0xef, 0x00];
++const METER_PS5: [u8; 9] = [0xc4, 0xe2, 0x79, 0x18, 0x15, 0xe1, 0xf9, 0xd5, 0x00];
++/// Where the title has that 0.5.
++const HALF: usize = 0x5fc_6edc;
++
+ static IMAGE: AtomicUsize = AtomicUsize::new(0);
+ static TRAMPOLINE: AtomicUsize = AtomicUsize::new(0);
+ static HOOKED: AtomicBool = AtomicBool::new(false);
+@@ -978,16 +992,27 @@ fn hook_disabled_by(
+     }
+ }
+ 
+-/// Points the group's gain at the PS5's name.
++/// Points the group's gain at the PS5's name, and has an Xbox pad's grips feel
++/// no more of it than before: both or neither.
+ ///
+ /// # Safety
+ /// The image of `size` bytes at `base` stays mapped and nothing of it runs yet.
+-unsafe fn patch_gain(base: usize, size: usize) -> Result<(), String> {
+-    if GAIN_NAME + XBOX_GAIN.len() > size {
++pub(super) unsafe fn patch_gain(base: usize, size: usize) -> Result<(), String> {
++    if [GAIN_NAME + XBOX_GAIN.len(), METER + METER_XBOX.len(), HALF + 4].iter().any(|&end| end > size) {
+         return Err("the image is too small".into());
+     }
++    // SAFETY: inside the mapped image (checked above).
++    if unsafe { std::ptr::read_unaligned((base + HALF) as *const f32) } != 0.5 {
++        return Err("the meter's constant is not there".into());
++    }
+     // SAFETY: the caller's; the bytes are compared first.
+-    unsafe { darner_loader::patch(base + GAIN_NAME, &XBOX_GAIN, &PS5_GAIN) }.map_err(|e| e.to_string())
++    unsafe {
++        darner_loader::patch(base + METER, &METER_XBOX, &METER_PS5).map_err(|e| format!("the grips' meter: {e}"))?;
++        darner_loader::patch(base + GAIN_NAME, &XBOX_GAIN, &PS5_GAIN).map_err(|e| {
++            let _ = darner_loader::patch(base + METER, &METER_PS5, &METER_XBOX);
++            e.to_string()
++        })
++    }
+ }
+ 
+ /// Puts the hook in front of the mixer's output step and starts the player
+diff --git a/native/crates/darner-input/src/program_tests.rs b/native/crates/darner-input/src/program_tests.rs
+index c2d609b..82b8085 100644
+--- a/native/crates/darner-input/src/program_tests.rs
++++ b/native/crates/darner-input/src/program_tests.rs
+@@ -35,7 +35,7 @@ const REPLACED: [(usize, usize); 10] = [
+ ];
+ 
+ /// What the rest of this crate changes in the program, and how many bytes at most.
+-const CHANGED_TOO: [(usize, usize, &str); 23] = [
++const CHANGED_TOO: [(usize, usize, &str); 24] = [
+     (0x7C_5EE1, 5, "the camera's turn back to the middle in a vehicle"),
+     (0xD1_AB6A, 5, "the notch in a PlayStation pad's trigger in vehicles"),
+     (0xE4_E3D0, 8, "the camera by the mouse"),
+@@ -54,6 +54,7 @@ const CHANGED_TOO: [(usize, usize, &str); 23] = [
+     (0x4DE_6BC0, 6, "a sound's way to that speaker"),
+     (0x4E5_9960, 17, "a PlayStation pad's haptics"),
+     (0x5AD_0DD4, 5, "their level"),
++    (0x526_74F2, 9, "an Xbox pad's grips, by that level"),
+     (0x43A_2BA0, 16, "a rumble's two motors"),
+     (0x112_D920, 12, "a shake's two motors"),
+     (0x223_4860, 12, "the rumble of sounds"),
+@@ -425,6 +426,41 @@ mod rest_of_the_engine {
+ 
+ /// The book and the first pad object are the program's own, made by its own code; of the engine around them there is only room, and locks that
+ /// nobody else wants.
++/// The program's own meter, before and after: the group ten times as loud gives an Xbox pad's grips what they had.
++#[test]
++#[ignore = "needs the game's program"]
++fn an_xbox_pads_grips_feel_no_more_though_the_haptics_are_louder() {
++    let program = Program::read();
++    let (base, size) = map(&program);
++    // SAFETY: the program's function with an object and a group of our own, both zero but for what it reads: the group's channels and their samples,
++    // and no buffers for the levels, so it only keeps them.
++    let meter = |sound: &dyn Fn(usize) -> f32| -> [f32; 2] {
++        let (mut object, mut group) = ([0u64; 64], vec![0u64; haptics::GROUP_SIZE / 8]);
++        let samples: Vec<f32> = (0..haptics::FRAME).map(sound).collect();
++        let half: Vec<f32> = samples.iter().map(|x| x / 2.0).collect();
++        group[haptics::GROUP_CHANNELS / 8] = 2;
++        group[haptics::GROUP_BUFFERS / 8] = samples.as_ptr() as u64;
++        group[haptics::GROUP_BUFFERS / 8 + 1] = half.as_ptr() as u64;
++        let step = unsafe { std::mem::transmute::<usize, extern "system" fn(*mut u64, *const u64)>(base + 0x526_7460) };
++        for _ in 0..20 {
++            step(object.as_mut_ptr(), group.as_ptr());
++        }
++        [f32::from_bits(object[0] as u32), f32::from_bits((object[0] >> 32) as u32)]
++    };
++    let hum = |loud: f32| move |i: usize| (i as f32 * 0.05).sin() * loud;
++    let (soft, hard) = (meter(&hum(0.05)), meter(&hum(0.5)));
++    assert!(soft[0] > 0.05 && soft[0] < 0.2 && soft[1] < soft[0], "a car's engine on a smooth road is felt a little: {soft:?}");
++    assert_eq!(hard[0], 1.0, "and what is loud wholly");
++    assert_eq!(meter(&hum(0.5))[0], 1.0, "ten times as loud, that engine shakes the pad at full");
++    // SAFETY: the program mapped here, none of whose threads run.
++    unsafe { haptics::patch_gain(base, size) }.unwrap();
++    for (was, now) in [(soft, meter(&hum(0.5))), (hard, meter(&hum(5.0)))] {
++        assert!(was.iter().zip(now).all(|(a, b)| (a - b).abs() < 1e-4), "{was:?} {now:?}");
++    }
++    // SAFETY: as above; it is no longer as it was read, so nothing more is changed.
++    assert!(unsafe { haptics::patch_gain(base, size) }.is_err());
++}
++
+ #[test]
+ #[ignore = "needs the game's program"]
+ fn the_programs_own_book_gives_our_pad_to_a_player() {
+From aaf197f7df4b5556ded56d1491ad3837e997f8c6 Mon Sep 17 00:00:00 2001
+From: trustno1-coder <361337194+trustno1-coder@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 07:41:52 -0800
+Subject: [PATCH] Impulse triggers: nothing is felt of the vehicle while the
+ map or the pause menu is open
+
+---
+ native/crates/darner-input/src/impulse/mod.rs | 14 ++++++++++++++
+ 1 file changed, 14 insertions(+)
+
+diff --git a/native/crates/darner-input/src/impulse/mod.rs b/native/crates/darner-input/src/impulse/mod.rs
+index 4784650..6664439 100644
+--- a/native/crates/darner-input/src/impulse/mod.rs
++++ b/native/crates/darner-input/src/impulse/mod.rs
+@@ -118,6 +118,13 @@ pub fn wants_vehicle() -> bool {
+ /// # Safety
+ /// On the game's script thread, after its update; `base` is where the program of our build is mapped.
+ pub unsafe fn vehicle(base: usize, now: Option<Vehicle>) {
++    // The scripts go on behind the map, where the left trigger zooms: nothing is felt of the vehicle there. The model stays as it is, as in the
++    // pause menu, where the scripts rest.
++    // SAFETY: the caller's promise.
++    if unsafe { crate::mouselook::paused(base) } {
++        rest(now_ms());
++        return;
++    }
+     // SAFETY: the caller's promise.
+     let drives = now.is_some() && unsafe { crate::vehicle::drives(base) };
+     // SAFETY: the caller's promise.
+@@ -144,6 +151,13 @@ pub unsafe fn vehicle(base: usize, now: Option<Vehicle>) {
+     VEHICLE_AT.store(now_ms, Ordering::Relaxed);
+ }
+ 
++/// Nothing of the vehicle in the triggers from `now` on.
++fn rest(now: u64) {
++    VEHICLE_LT.store(0, Ordering::Relaxed);
++    VEHICLE_RT.store(0, Ordering::Relaxed);
++    VEHICLE_AT.store(now, Ordering::Relaxed);
++}
++
+ /// The gas and the brake the triggers are.
+ fn pedals(drives: bool, right: f32, left: f32) -> (f32, f32) {
+     if drives { (right, left) } else { (0.0, 0.0) }

@@ -201,6 +201,7 @@ const DATA_SOURCES: &[&str] = &[
 const AUX_SOURCES: &[&str] = &[
     "emit/bitcode/cbuffer_rows.rs",
     "emit/buffer_tests.rs",
+    "emit/by_hash/hsm_cull_tests.rs",
     "emit/by_hash/lamp_shadow_tests.rs",
     "emit/by_hash/wide_tiles_tests.rs",
     "emit/execz_tests.rs",
@@ -214,6 +215,8 @@ const AUX_SOURCES: &[&str] = &[
 ];
 
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(switched)");
+    println!("cargo:rustc-cfg=switched");
     emit_translator_digest();
     link_bitwuzla();
 }
@@ -259,6 +262,13 @@ fn emit_translator_digest() {
         out,
         "#[doc = \"Digest of the translator's normalized sources ([`sources`]).\"]\npub const TRANSLATOR_DIGEST: [u8; 32] = {};",
         byte_array(translator.as_bytes())
+    )
+    .unwrap();
+    let switched: Vec<u8> = core.iter().flat_map(|(_, text)| normalize::switched(text)).collect();
+    writeln!(
+        out,
+        "#[doc = \"Digest of what `cfg(switched)` marks in them, which is no part of [`TRANSLATOR_DIGEST`] (`emit::switched_on`).\"]\npub const SWITCHED_DIGEST: [u8; 32] = {};",
+        byte_array(blake3::hash(&switched).as_bytes())
     )
     .unwrap();
     out.push_str("#[doc = \"Digest of each scoped source ([`scoped_sources`]), fed only for the programs it can apply to.\"]\npub const SCOPED_DIGESTS: &[(&str, [u8; 32])] = &[");

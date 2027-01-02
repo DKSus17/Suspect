@@ -127,6 +127,11 @@ fn at_start(on: bool, budget: Option<u64>, render: Option<[u32; 2]>) -> Result<u
     if bytes > CEILING { Err(TOO_LARGE) } else { Ok(bytes) }
 }
 
+/// Whether all the chain needs at the render size of now can be kept out of a pool that shares.
+pub(crate) fn all_fits(budget: u64) -> bool {
+    at_start(on(), Some(budget), crate::dlss::told_render()).is_ok()
+}
+
 /// Whether the title can go over to a render size of `scale` of its output while it runs. Beside a shared pool not to
 /// one the start would refuse: the title is in its raw state by then, and its own filters are off.
 pub fn takes(scale: f64) -> bool {

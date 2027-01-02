@@ -5,7 +5,7 @@
 #   scripts\merge-pipeline-seeds.ps1                      the player's pipelines folders and every build\pgo\*\play\cache
 #   scripts\merge-pipeline-seeds.ps1 -From <folder>, ...  these pipelines folders instead
 #   -DryRun                                               only says what would change
-# The join is the engine's own command, `victory-suspect.exe catalog merge` (-Engine, or the newest of build\engine),
+# The join is the engine's own command, `suspect-classic.exe catalog merge` (-Engine, or the newest of build\engine),
 # checked here against a second count. Then commit the two lists and seed_pipelines.rs, and run the tests of
 # suspect-game.
 param(
@@ -42,18 +42,21 @@ function Read-Keys([string]$path) {
 }
 
 if (!$From) {
+    # Suspect from 3.0.0 on; a PC whose launcher has not renamed it yet still has VIctorySuspect.
+    $player = Join-Path $env:LOCALAPPDATA $(if (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'Suspect')) { 'Suspect' } else { 'VIctorySuspect' })
     $From = @(
         # The launcher gives the engines up to 2.0.0-beta the first folder, and the later ones the second.
-        Join-Path $env:LOCALAPPDATA 'VIctorySuspect\suspect-cache\pipelines'
-        Join-Path $env:LOCALAPPDATA 'VIctorySuspect\suspect-cache-2\pipelines'
+        Join-Path $player 'suspect-cache\pipelines'
+        Join-Path $player 'suspect-cache-2\pipelines'
         Get-ChildItem -Path (Join-Path $Repo 'build\pgo\*\play\cache\pipelines') -Directory -ErrorAction Ignore | ForEach-Object FullName
     ) | Where-Object { Test-Path -LiteralPath (Join-Path $_ $kinds.drawn) }
     if (!$From) { throw 'No list found: play once with this engine, or give -From <pipelines folder>.' }
 }
 if (!$Engine) {
-    $Engine = Get-ChildItem -Path (Join-Path $Repo 'build\engine\*\victory-suspect.exe') -ErrorAction Ignore |
+    # (victory-suspect.exe: a build of before 3.0.0.)
+    $Engine = Get-ChildItem -Path (Join-Path $Repo 'build\engine\*\suspect-classic.exe'), (Join-Path $Repo 'build\engine\*\victory-suspect.exe') -ErrorAction Ignore |
         Where-Object { $_.FullName -notmatch 'pgo-train' } | Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName
-    if (!$Engine) { throw 'No engine in build\engine: give -Engine <victory-suspect.exe>.' }
+    if (!$Engine) { throw 'No engine in build\engine: give -Engine <suspect-classic.exe>.' }
 }
 
 $before = @{}; $all = @{}

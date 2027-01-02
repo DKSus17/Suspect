@@ -15,6 +15,7 @@
 //!   the patch, holds the safe maximum at `1` (`2x`) so NGX does not freeze, and exposes a status
 //!   note for the UI.
 
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 /// NVIDIA GPU architecture class used for MFG unlocker policy.
@@ -132,6 +133,18 @@ pub fn set_external_loaded(loaded: bool) {
 /// Whether an external `mfg\winmm.dll` / `MFGUnlocker.dll` is loaded.
 pub fn external_loaded() -> bool {
     EXTERNAL_LOADED.load(Ordering::Acquire)
+}
+
+static LEFT_OUT: OnceLock<&'static str> = OnceLock::new();
+
+/// Records why the player's DLL was not loaded in this start: the key of what the menu says of it.
+pub fn leave_out(why: &'static str) {
+    let _ = LEFT_OUT.set(why);
+}
+
+/// Why the player's DLL was not loaded in this start, in their language.
+pub fn left_out() -> Option<&'static str> {
+    LEFT_OUT.get().map(|why| suspect_core::i18n::own::text(why))
 }
 
 /// Whether the Ada `ngx_mfg_gate` in a loaded `nvngx_dlssg*.dll` has been patched.

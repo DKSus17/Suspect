@@ -15,7 +15,7 @@ use crate::bundle;
 use crate::host::{DisplayInfo, GamePauseState, HostError, OverlayHost, SAVED_PRESET_SLOTS, ToastKind};
 use crate::line::Line;
 use crate::input::{Action, BACKSPACE, Device, Dir, InputController, InputEvent, InputKind, Replays, RouteCtx, Routed};
-use crate::paint::{self, ROW_H, View};
+use crate::paint::{self, NoticeWords, ROW_H, View};
 use crate::prewarm::{Prewarm, PrewarmReport};
 use crate::restart::{PendingSet, RestartTracker};
 use crate::settings::{
@@ -357,6 +357,7 @@ pub struct OverlayShell {
     clamped: IdSet,
     bundle_since: Option<f64>,
     prewarm: Prewarm,
+    notice_words: NoticeWords,
     prewarm_only: bool,
     ach_toast: AchToastState,
     achievements: AchievementsSnapshot,
@@ -425,6 +426,7 @@ impl OverlayShell {
             clamped: IdSet::default(),
             bundle_since: None,
             prewarm: Prewarm::new(t),
+            notice_words: NoticeWords::ENGLISH,
             prewarm_only: false,
             ach_toast: AchToastState::new(t),
             achievements: AchievementsSnapshot::default(),
@@ -1609,6 +1611,11 @@ impl OverlayShell {
         self.prewarm.set_titles(compiling, loading);
     }
 
+    /// In whose language the notices speak.
+    pub fn set_notice_words(&mut self, words: NoticeWords) {
+        self.notice_words = words;
+    }
+
     pub fn set_prewarm_only(&mut self, only: bool) {
         self.prewarm_only = only;
     }
@@ -1671,6 +1678,7 @@ impl OverlayShell {
             hint: if self.prewarm_only { 0.0 } else { self.hint.level(t) },
             notice: if self.prewarm_only { 0.0 } else { self.notice.level(t) },
             notice_kind: self.notice.kind,
+            notice_words: self.notice_words,
             undo_live: self.undo_available(),
             fixed: self.fixed,
             device: self.device(),

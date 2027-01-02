@@ -649,6 +649,11 @@ pub fn run(
     suspect_loader::report_fixup_misses(image.base(), &original_hash);
     suspect_loader::know_watchdog_kills(image.base(), &original_hash);
     let _title_watchdog = quiet_title_watchdog(image.base(), &original_hash);
+    if let Some(module) = crate::bench_module::asked() {
+        // SAFETY: the mapped title image, with all of ours in it; no title thread runs yet.
+        unsafe { crate::bench_module::load(&module, image.base(), image_size) }
+            .map_err(|why| anyhow::anyhow!("the benchmark's module is not used, and the title not started: {why}"))?;
+    }
     // SAFETY: imports are bound; from here on we run title code.
     let start = if trace_jobs {
         crate::tupdate_trace::start_main

@@ -1,26 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The mods of a normal start: the menu in the game ("SUSPECT Menu", which is VISE's, for story mode) and the
-//! player's own, one folder of ours, `mods`, that every engine version loads (`SUSPECT_MODS_DIR`).
+//! The player's own mods: one folder of ours, `mods`, that both engines load (Classic by `SUSPECT_MODS_DIR`, Native by
+//! `SUSPECT_NATIVE_MODS_DIR`). This launcher has no mod inside and fetches none; the player's own go in and out by [`add`].
 //!
-//! VISE is inside this program (`shared/vise.rs`) and goes into the folder of the engine that plays. While the
-//! switch is on (it is, unless the player turns it off) a start puts it there when it is missing or parked; with
-//! the switch off it is parked, by the rules of `community.rs`. Neither ever stops a start: what could not be done
-//! is noted for the Mods page and tried again at the next one. Except a menu that another program took, an antivirus
-//! as a rule: that is tried again when the player asks for it, and by a start only now and then ([`AGAIN_AFTER`]),
-//! not at every one.
-//!
-//! Earlier launchers put another menu in `mods`, which would load beside VISE's. It is taken out once ([`retire`]):
-//! moved below the home's `backups`, never deleted.
+//! Launchers up to 2.4.0 did. The first menu they had went into `mods`: it is taken out once ([`retire`]), moved below
+//! the home's `backups`, never deleted. The last one went beside an engine's program and stays there for whoever still
+//! plays with that engine: all that is left of it here is to turn it off and on again ([`turn_old_menu`]).
 
-use crate::home::{self, Config, Home};
-use crate::{community, shared_vise};
+use crate::home::{self, Home};
+use crate::sessions;
+use crate::update::patiently;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
-/// VISE's menu as it is called here; a session is noted with it.
-pub const MENU: &str = "SUSPECT Menu";
-/// What a session is noted with when VISE loads and the file of its menu is not in the engine's folder.
-pub const NO_MENU: &str = "VISE (menu missing)";
+pub mod add;
+
 /// What an earlier launcher left in the data folder of its menu: after a first line of its own, the SHA-256 of each
 /// library it put in `mods`.
 const NOTE: &str = "victory-suspect.txt";
@@ -31,10 +24,38 @@ const WAITS: &str = ".yours";
 
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
 pub struct State {
-    /// The player's own mods in the folder.
-    pub own: Vec<String>,
-    /// Why the last start of the engine chosen could not do with the menu what the switch says ("": it could).
-    pub problem: String,
+    /// The menu that an earlier launcher put into the engine chosen ([`old_menu`]).
+    pub menu: &'static str,
+    /// The versions, in their order, that have what an earlier launcher put into them.
+    pub before: Vec<String>,
+    /// The mods of the folder, and those that only one version loads.
+    #[serde(flatten)]
+    pub list: add::List,
+    pub also: Vec<Also>,
+    /// The player's MFG Unlocker in the engine chosen, which is no mod of the list.
+    pub unlocker: Option<Unlocker>,
+    /// Each mods' loader beside Native's two programs that goes by the name of a library of Windows' ([`beside`]), by its
+    /// whole path. A start without mods may have it too: Windows loads the one beside the game's program before anything
+    /// of the engine runs, and the engine the other one (`load_proxies` of its `mods.rs`). It is told, and never touched.
+    pub beside: Vec<String>,
+    /// The versions that still have Spotify Radio ([`home::has_radio`]): deleted with it, the game stays changed.
+    pub radio: Vec<String>,
+}
+
+/// Another folder whose libraries an engine loads besides `mods`, with some in it. Nothing is changed there: what is
+/// turned off or taken out of `mods` may still load from it.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Also {
+    /// "classic" or "native".
+    pub engine: &'static str,
+    pub dir: String,
+    pub mods: Vec<String>,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Unlocker {
+    pub file: String,
+    pub last: add::Last,
 }
 
 fn is(name: &str, ext: &str) -> bool {
@@ -57,191 +78,214 @@ fn there(dir: &Path) -> Vec<String> {
     files(dir).into_iter().filter(|n| library(n)).collect()
 }
 
-pub fn state(home: &Home, cfg: &Config) -> State {
+/// `engine`: the folder of the Classic version chosen. `local`: `%LOCALAPPDATA%`.
+pub fn state(home: &Home, engine: Option<&Path>, local: Option<&Path>) -> State {
     let dir = home.mods();
-    let (earlier, _) = put_in(&dir, &noted_folders(&dir));
-    let problem = crate::engine::chosen(home, cfg).map(|i| problem(home, &asked(&i.tag, cfg)));
-    State { own: there(&dir).into_iter().filter(|n| !earlier.contains(n)).collect(), problem: problem.unwrap_or_default() }
-}
-
-/// What is noted as the problem of this engine with the switch this way ([`asked`]); "": nothing.
-fn problem(home: &Home, of: &str) -> String {
-    noted_problem(home, of).0
-}
-
-/// The problem, and for a menu that another program took the try that found it so, which is the note's last line.
-fn noted_problem(home: &Home, of: &str) -> (String, Option<Tried>) {
-    let note = std::fs::read_to_string(problem_file(home)).unwrap_or_default();
-    let Some((_, why)) = note.split_once('\n').filter(|(noted, _)| *noted == of) else { return Default::default() };
-    match why.trim().split_once('\n') {
-        Some((why, tried)) if why.starts_with(BLOCKED) => (why.trim().into(), Tried::of(tried)),
-        _ => (why.trim().into(), None),
+    let (earlier, _) = put_in(&dir, &noted_folders(home));
+    let mut list = add::list(home);
+    // (Put there by hand: a mod of the player's that is noted is theirs, whatever it brought.)
+    list.mods.retain(|m| m.added != 0 || !earlier.contains(&m.name));
+    State {
+        menu: engine.map_or("", old_menu),
+        // (Everything those launchers put into a version left something in its `community`, which no engine brings.)
+        before: versions_that(home, |version| version.join("community").is_dir()),
+        list,
+        also: also(home, local),
+        unlocker: engine.and_then(|root| {
+            // As the engine takes them: winmm.dll first.
+            let dll = crate::toml_start::UNLOCKERS.iter().rev().map(|n| root.join("mfg").join(n)).find(|p| p.is_file())?;
+            Some(Unlocker { file: dll.file_name()?.to_string_lossy().into_owned(), last: add::last_of(home, &dll) })
+        }),
+        beside: beside(home).map(|file| file.display().to_string()).collect(),
+        radio: versions_that(home, home::has_radio),
     }
 }
 
-/// A try that found the menu taken by another program: when it was, and the launcher and the engine it was made
-/// with. A start goes by the last one ([`Tried::again`]).
-#[derive(Debug, PartialEq)]
-struct Tried {
-    at: u64,
-    launcher: String,
-    /// When the engine was installed (`Installed::installed`): its folder may be another one later, under the same
-    /// name.
-    engine: u64,
+/// Each `winmm.dll` beside Native's two programs.
+fn winmm(home: &Home) -> impl Iterator<Item = PathBuf> {
+    of_native(home, "winmm.dll").into_iter().filter(|file| file.is_file())
 }
 
-/// How long a start leaves a menu that another program took before it tries again without being asked. A try that
-/// the antivirus still answers is one more alert of it; one that it does not answer any more is the menu back, also
-/// for whoever starts without the window and sees no page.
-const AGAIN_AFTER: u64 = 3 * 24 * 60 * 60;
+/// The same, and an `xinput1_4.dll` beside the game's own program, which Windows loads with it. (The one beside the other, Native
+/// leaves out of a start without mods: `proxies` of its `mods.rs`.)
+fn beside(home: &Home) -> impl Iterator<Item = PathBuf> {
+    let [_, below] = of_native(home, LOADER);
+    winmm(home).chain(Some(below).filter(|file| file.is_file()))
+}
 
-impl Tried {
-    fn line(&self) -> String {
-        format!("tried {} launcher {} engine {}", self.at, self.launcher, self.engine)
+/// What has this name beside each of Native's two programs.
+fn of_native(home: &Home, name: &str) -> [PathBuf; 2] {
+    let native = crate::native::dir(home);
+    [native.join(name), native.join(crate::native::NATIVE).join(name)]
+}
+
+/// Whether Native loads what may be another maker's MFG Unlocker, by its name, and so leaves its own off: `begins` and
+/// `is_unlocker` of its `render/mfg.rs`.
+pub(crate) fn others_unlocker(home: &Home) -> bool {
+    let is_one = |name: &String| {
+        let name = name.to_ascii_lowercase();
+        name == "winmm.dll" || name.replace(['-', '_', ' '], "").contains("mfgunlock")
+    };
+    winmm(home).next().is_some() || std::iter::once(home.mods()).chain(of_native(home, "mods")).any(|dir| there(&dir).iter().any(is_one))
+}
+
+fn versions_that(home: &Home, has: impl Fn(&Path) -> bool) -> Vec<String> {
+    let versions = std::fs::read_dir(home.versions()).into_iter().flatten().flatten();
+    let mut tags: Vec<String> = versions.filter(|e| has(&e.path())).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    tags.sort();
+    tags
+}
+
+/// Classic goes by both names of the data folder, whichever is in use, and by the folder above its own; Native by
+/// those beside its two programs. (`mod_folders` and `dirs_of` of their `mods.rs`.)
+fn also(home: &Home, local: Option<&Path>) -> Vec<Also> {
+    let classic = [home::FOLDER, home::FOLDER_BEFORE].into_iter().filter_map(|name| Some(local?.join(name).join("mods"))).chain([home.versions().join("mods")]);
+    let used = std::fs::canonicalize(home.mods()).ok();
+    classic
+        .map(|dir| (crate::native::CLASSIC, dir))
+        .chain(of_native(home, "mods").map(|dir| (crate::native::NATIVE, dir)))
+        // (One data folder may be a link to the other.)
+        .filter(|(_, dir)| std::fs::canonicalize(dir).is_ok_and(|at| Some(at) != used))
+        .map(|(engine, dir)| Also { engine, mods: there(&dir), dir: dir.display().to_string() })
+        .filter(|a| !a.mods.is_empty())
+        .collect()
+}
+
+/// Adds what the player gave ([`add::add`]), with the game closed. `engine`: the folder of the Classic version chosen.
+/// One with a loader of its own does not go in while that version has the menu of an earlier launcher on: the loader of
+/// that one is beside the program, and there would be two.
+pub fn add_given(home: &Home, engine: Option<&Path>, paths: &[PathBuf], base: &str, replace: bool) -> Result<add::Added, String> {
+    if engine.is_some_and(|root| old_menu(root) == "on") && add::look(home, paths, base)?.loader {
+        return Err("mods_old_menu".into());
     }
+    Ok(add::add(home, paths, base, replace, false)?)
+}
 
-    fn of(line: &str) -> Option<Tried> {
-        match line.split_whitespace().collect::<Vec<_>>()[..] {
-            ["tried", at, "launcher", launcher, "engine", engine] => Some(Tried { at: at.parse().ok()?, launcher: launcher.into(), engine: engine.parse().ok()? }),
-            _ => None,
+/// Turns a mod of the list on or off ([`add::set`]), and never on as a second loader ([`add_given`]).
+pub fn set_given(home: &Home, engine: Option<&Path>, id: &str, on: bool) -> Result<Vec<String>, String> {
+    if on && engine.is_some_and(|root| old_menu(root) == "on") && add::brings(home, id, LOADER) {
+        return Err("mods_old_menu".into());
+    }
+    Ok(add::set(home, id, on, false)?)
+}
+
+/// Brings the mods of a version ([`add::bring`]), and never a second loader ([`add_given`]).
+pub fn bring_given(home: &Home, engine: Option<&Path>, tag: &str) -> Result<add::Brought, String> {
+    let loader = |dir: PathBuf| there(&dir).iter().any(|n| n.eq_ignore_ascii_case(LOADER));
+    if engine.is_some_and(|root| old_menu(root) == "on") && crate::engine::tag_ok(tag) && loader(home.versions().join(tag).join("mods")) {
+        return Err("mods_old_menu".into());
+    }
+    Ok(add::bring(home, tag, false)?)
+}
+
+/// [`turn_old_menu`], and never on beside a loader that the player has on in `mods`.
+pub fn switch_old_menu(home: &Home, engine: &Path, on: bool) -> Result<(), String> {
+    if on && home.mods().join(LOADER).is_file() {
+        return Err("mod_two_loaders".into());
+    }
+    turn_old_menu(engine, on)
+}
+
+/// Held by whoever changes the mods, alone, and by every start until its game is closed: neither goes on over the other,
+/// in this launcher or in another one that has the same folder. A start waits for a change, which is short; a change
+/// only for a program that looks at the file, as an antivirus does.
+pub fn hold(home: &Home, change: bool) -> Result<std::fs::File, String> {
+    use std::os::windows::fs::OpenOptionsExt;
+    let tries = if cfg!(test) { 3 } else if change { 15 } else { 100 };
+    std::fs::create_dir_all(home.launcher()).map_err(|e| e.to_string())?;
+    let file = home.launcher().join("mods.lock");
+    let _ = std::fs::OpenOptions::new().write(true).create_new(true).open(&file);
+    for at in 1.. {
+        // (0: nobody else has it open; 1: only others that read it.)
+        match std::fs::OpenOptions::new().read(true).share_mode(if change { 0 } else { 1 }).open(&file) {
+            Err(e) if e.raw_os_error() == Some(32) && at < tries => std::thread::sleep(std::time::Duration::from_millis(100)),
+            Err(e) if e.raw_os_error() == Some(32) => return Err("mods_busy".into()),
+            done => return done.map_err(|e| e.to_string()),
         }
     }
-
-    /// Whether a start, which would be the try `now`, writes the menu again by itself: with another launcher, with
-    /// the engine installed again, or once [`AGAIN_AFTER`] has passed. A try later than now was noted by a clock
-    /// that was wrong, and waits for nothing.
-    fn again(&self, now: &Tried) -> bool {
-        self.launcher != now.launcher || self.engine != now.engine || now.at.checked_sub(self.at).is_none_or(|passed| passed >= AGAIN_AFTER)
-    }
+    unreachable!()
 }
 
-/// What a session is noted with ("SUSPECT Menu + 2": the menu in the engine's folder and two mods of the player's),
-/// `None` when nothing would load. With VISE's loader in place and the file of its menu not there (its entry is
-/// looked at), the session is noted with that and not with the menu.
+/// Whether somebody is changing the mods at this moment: a start would wait for them, and perhaps in vain.
+pub fn held(home: &Home) -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new().read(true).share_mode(1).open(home.launcher().join("mods.lock")).is_err_and(|e| e.raw_os_error() == Some(32))
+}
+
+/// What a session is noted with ("SUSPECT Menu + 2": the menu of an earlier launcher in the engine's folder and two mods
+/// of the player's), `None` when nothing would load. With the loader of that menu in place and its own file not there,
+/// the session is noted with that and not with the menu.
 pub fn noted(home: &Home, engine: &Path) -> Option<String> {
-    let vise = community::vise_on(engine).then(|| if shared_vise::menu_there(engine) { MENU } else { NO_MENU });
-    match (vise, there(&home.mods()).len()) {
-        (Some(vise), 0) => Some(vise.into()),
-        (Some(vise), n) => Some(format!("{vise} + {n}")),
+    let menu = (old_menu(engine) == "on").then(|| if engine.join("plugins/vise-menu.asi").is_file() { sessions::MENU } else { sessions::NO_MENU });
+    match (menu, there(&home.mods()).len()) {
+        (Some(menu), 0) => Some(menu.into()),
+        (Some(menu), n) => Some(format!("{menu} + {n}")),
         (None, 0) => None,
         (None, n) => Some(n.to_string()),
     }
 }
 
-/// What the page of Play says of the menu before a start (`checks.rs`), going by what is there: "on" with its file
-/// in the engine chosen (its entry is looked at, nothing of it is read), "blocked" when the last try found that
-/// another program has it, and "" when there is nothing to say: the switch is off, there is no engine, something
-/// else is noted, or the file is not there, which a start may or may not be able to change.
-pub fn before_play(home: &Home, cfg: &Config) -> &'static str {
-    let Some(version) = crate::engine::chosen(home, cfg).filter(|_| cfg.mod_menu) else { return "" };
-    let problem = problem(home, &asked(&version.tag, cfg));
-    if problem.starts_with(BLOCKED) {
-        "blocked"
-    } else if problem.is_empty() && shared_vise::menu_there(&home.versions().join(&version.tag)) {
+/// Before a start: a menu that an earlier launcher put into `mods` goes out of it. One that cannot be moved stops no
+/// start, and the next one tries again.
+pub fn settle(home: &Home) {
+    let _ = retire(home);
+}
+
+/// Before the folder of an engine is deleted: what a player may have put in it goes to the backups ([`add::keep`]), all
+/// of it or none. The window says the error in its own words, with Windows' after `:`.
+pub fn keep(home: &Home, tag: &str) -> Result<(), String> {
+    add::keep(home, tag).map(drop).map_err(|e| match e {
+        add::Error::Write(why) => format!("mods:{why}"),
+        other => format!("mods:{}", other.code()),
+    })
+}
+
+// ---- the menu that launchers up to 2.4.0 put beside an engine's program ----
+
+/// Its loader, where that waits while the menu is off, and the note those launchers left.
+const LOADER: &str = "xinput1_4.dll";
+const ASIDE: &str = "community/vise.disabled";
+const LOADER_NOTE: &str = "community/VISE-0.9.5.txt";
+/// The SHA-256 of the loaders they put there. Any other is the player's own.
+const LOADERS: &[&str] = &[
+    "ccc77abc8a6218f569892cdd03187a24827c39c20e79e6403f654e48fbc9dfdd",
+    "5d413b7a489c162140555534951ed3c1959bf840bb6c35de3ae3737add4ab6fc",
+    #[cfg(test)]
+    tests::LOADER_SHA,
+];
+
+/// "on": the menu that an earlier launcher put into this engine loads with it; "off": it was turned off; "": it has none.
+pub fn old_menu(engine: &Path) -> &'static str {
+    let plain = |name: &str| std::fs::symlink_metadata(engine.join(name)).is_ok_and(|m| m.is_file());
+    let theirs = |name: &str| plain(name) && crate::update::sha256_file(&engine.join(name)).is_ok_and(|sha| LOADERS.contains(&sha.as_str()));
+    if !plain(LOADER_NOTE) {
+        ""
+    } else if theirs(LOADER) {
         "on"
+    } else if std::fs::symlink_metadata(engine.join(LOADER)).is_err() && theirs(ASIDE) {
+        "off"
     } else {
         ""
     }
 }
 
-/// Before a start: an earlier menu out of `mods`, and VISE's as the switch says. While the earlier one cannot be moved
-/// VISE stays as it is, so that no start puts two menus side by side.
-pub fn settle(home: &Home, cfg: &Config) {
-    settle_as(home, cfg, crate::VERSION, home::now());
-}
-
-/// [`settle`], by the launcher of this version at this time.
-fn settle_as(home: &Home, cfg: &Config, launcher: &str, now: u64) {
-    let Some(version) = crate::engine::chosen(home, cfg) else { return };
-    let (engine, of) = (home.versions().join(&version.tag), asked(&version.tag, cfg));
-    let (before, tried) = noted_problem(home, &of);
-    let this = Tried { at: now, launcher: launcher.into(), engine: version.installed };
-    let done = retire(home).map_err(Some).and_then(|()| {
-        // Another program took the menu at the last try, and it is still not there (its entry is looked at, nothing
-        // of it is read): written again it would be taken again, with one more alert of the antivirus at every
-        // start. "Put it in now" tries ([`put`]), and so does a start once the switch was turned ([`switched`]) or
-        // when that try is long ago, or was another launcher's or in another engine ([`Tried::again`]): the
-        // antivirus may let it be by now, and nobody tells the launcher. A note that does not say when it was tried
-        // keeps no start from trying.
-        let taken = cfg.mod_menu && before.starts_with(BLOCKED) && !shared_vise::menu_there(&engine);
-        if taken && tried.is_some_and(|last| !last.again(&this)) {
-            return Err(None);
-        }
-        menu(&engine, cfg.mod_menu).map_err(Some)
-    });
-    match done {
-        Ok(()) => drop(std::fs::remove_file(problem_file(home))),
-        // Left alone: the note stays as the last try wrote it, with its time.
-        Err(None) => {}
-        Err(Some(why)) => note(home, &of, &why, &this),
+/// Turns it off, or on again: its loader is moved, and nothing else of it is touched.
+pub fn turn_old_menu(engine: &Path, on: bool) -> Result<(), String> {
+    let (from, to, now) = if on { (ASIDE, LOADER, "off") } else { (LOADER, ASIDE, "on") };
+    if old_menu(engine) != now || std::fs::symlink_metadata(engine.join(to)).is_ok() {
+        return Err("mod_changed".into());
     }
+    patiently(|| std::fs::rename(engine.join(from), engine.join(to))).map_err(|_| "mod_write".into())
 }
 
-/// Notes what a try could not do, for the Mods page, the report and the next start; a menu that another program
-/// took with the try itself.
-fn note(home: &Home, of: &str, why: &str, tried: &Tried) {
-    let tried = if why.starts_with(BLOCKED) { format!("\n{}", tried.line()) } else { String::new() };
-    let _ = home::write_atomic(&problem_file(home), format!("{of}\n{why}{tried}").as_bytes());
-}
-
-/// In a file, because a start without the window (`--play`) has nobody else to tell.
-fn problem_file(home: &Home) -> PathBuf {
-    home.launcher().join("menu-problem.txt")
-}
-
-/// What a problem is of: with another engine or the switch the other way it is none any more.
-fn asked(tag: &str, cfg: &Config) -> String {
-    format!("{tag} {}", if cfg.mod_menu { "on" } else { "off" })
-}
-
-/// VISE in an engine's folder: in place, or parked while nothing else there needs it.
-fn menu(engine: &Path, on: bool) -> Result<(), String> {
-    if !on {
-        return if community::vise_on(engine) { community::sleep_vise(engine) } else { Ok(()) };
-    }
-    if shared_vise::ready(engine) {
-        return Ok(());
-    }
-    install(engine)
-}
-
-/// The code of [`install`] when another program has the menu.
-const BLOCKED: &str = "menu_blocked";
-
-/// Puts VISE in an engine's folder. That another program, an antivirus as a rule, took the menu or does not let it
-/// be read has a code of its own, with the file: the page says that, and not to look for a file of the player's.
-fn install(engine: &Path) -> Result<(), String> {
-    let Err(e) = shared_vise::install(engine) else { return Ok(()) };
-    match shared_vise::taken(&e) {
-        Some(file) => Err(format!("menu_blocked:{file}")),
-        None => Err(format!("vise_shared:{e}")),
-    }
-}
-
-/// "Put it in now" of the Mods page, in the engine chosen: the one try that the player asks for. What became of it is
-/// noted as a start notes it, for the page and for the next start.
-pub(crate) fn put(home: &Home, cfg: &Config, tag: &str) -> Result<(), String> {
-    let (engine, of) = (home.versions().join(tag), asked(tag, cfg));
-    let done = install(&engine);
-    match &done {
-        Ok(()) if [BLOCKED, "vise_shared"].iter().any(|code| problem(home, &of).starts_with(code)) => drop(std::fs::remove_file(problem_file(home))),
-        Ok(()) => {}
-        Err(why) => note(home, &of, why, &Tried { at: home::now(), launcher: crate::VERSION.into(), engine: crate::engine::noted(&engine).installed }),
-    }
-    done
-}
-
-/// The switch of the menu was turned: what the last start could not do is none of the next one's, which tries.
-pub(crate) fn switched(home: &Home) {
-    let _ = std::fs::remove_file(problem_file(home));
-}
-
-// ---- the menu of an earlier launcher ----
+// ---- the menu that the first launchers put into `mods` ----
 
 /// The data folders of an earlier menu: directly in `mods`, not links, with the note of the launcher that put it there.
-fn noted_folders(dir: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
-    entries.flatten().map(|e| e.path()).filter(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir()) && p.join(NOTE).is_file()).collect()
+/// A note that came with a mod of the player's is no launcher's, whatever it says.
+fn noted_folders(home: &Home) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(home.mods()) else { return Vec::new() };
+    let brought = |p: &Path| add::of_a_mod(home, &format!("{}/{NOTE}", p.file_name().unwrap_or_default().to_string_lossy()));
+    entries.flatten().map(|e| e.path()).filter(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir()) && p.join(NOTE).is_file() && !brought(p)).collect()
 }
 
 /// The libraries of `mods` that those notes name, going by what is in them: one the player changed or put there is
@@ -277,7 +321,7 @@ fn waiting(dir: &Path) -> Vec<String> {
 /// their own waits. The data folder goes last: as long as it is there, the next start does the rest.
 fn retire(home: &Home) -> Result<(), String> {
     let dir = home.mods();
-    let folders = noted_folders(&dir);
+    let folders = noted_folders(home);
     if folders.is_empty() {
         return Ok(());
     }
@@ -301,7 +345,7 @@ fn retire(home: &Home) -> Result<(), String> {
         .and_then(|()| folders.iter().try_for_each(|f| away(f)));
     // An empty one only: Windows refuses the others.
     let _ = std::fs::remove_dir(&to);
-    done.map_err(|e| format!("mods:{e}"))
+    done
 }
 
 /// A folder of the backups that is not there yet.
@@ -353,6 +397,10 @@ mod tests {
     fn names(dir: &Path) -> Vec<String> {
         tree(dir).into_keys().collect()
     }
+    /// The names on the player's list.
+    fn own(home: &Home) -> Vec<String> {
+        state(home, None, None).list.mods.into_iter().map(|m| m.name).collect()
+    }
     /// `mods` as an earlier launcher left it with its menu on.
     fn earlier(home: &Home) -> PathBuf {
         let dir = home.mods();
@@ -365,11 +413,16 @@ mod tests {
     fn backups(home: &Home) -> Vec<PathBuf> {
         std::fs::read_dir(home.root.join("backups")).into_iter().flatten().flatten().map(|e| e.path()).collect()
     }
-    /// The settings of a player with one engine, and its folder.
-    fn playing(home: &Home) -> (Config, PathBuf) {
-        let root = home.versions().join("v2.0.0");
-        write(&root, home::ENGINE_EXE, "x");
-        (Config { selected: "v2.0.0".into(), mod_menu: true, ..Config::default() }, root)
+    /// Stands for the loader of an earlier launcher, by its SHA-256.
+    const THEIRS: &str = "their loader";
+    pub(super) const LOADER_SHA: &str = "123fc7d20a1eb1f1b3bdb662b86d51525f79f9600bc07d3930227690ddb753cd";
+    /// An engine as a launcher up to 2.4.0 left it, with its menu on.
+    fn with_menu(home: &Home) -> PathBuf {
+        let root = home.versions().join("v2.4.0");
+        for (name, text) in [(home::ENGINE_NAMES[1], "x"), (LOADER, THEIRS), ("vise_core.dll", "x"), ("vise.ini", "the player's settings"), (LOADER_NOTE, "x"), ("plugins/vise-menu.asi", "x")] {
+            write(&root, name, text);
+        }
+        root
     }
 
     #[test]
@@ -377,7 +430,7 @@ mod tests {
         let s = Scratch::new("menu-retired");
         assert_eq!((retire(&s.0), s.0.mods().exists()), (Ok(()), false), "nothing is made without one");
         let dir = earlier(&s.0);
-        assert!(state(&s.0, &Config::default()).own.is_empty(), "it is not shown as the player's");
+        assert!(own(&s.0).is_empty(), "it is not shown as the player's");
         retire(&s.0).unwrap();
         assert!(names(&dir).is_empty() && !dir.join("OldMenu").exists());
         let kept = backups(&s.0);
@@ -422,7 +475,7 @@ mod tests {
         wanted.retain(|n, _| !n.starts_with("OldMenu/"));
         retire(&s.0).unwrap();
         assert_eq!(tree(&dir), wanted, "all but the folder of the earlier menu");
-        assert_eq!(state(&s.0, &Config::default()).own, ["OldMenu.asi", "ViceHook.dll", "helper.dll", "trainer.asi"]);
+        assert_eq!(own(&s.0), ["OldMenu.asi", "ViceHook.dll", "helper.dll", "trainer.asi"]);
     }
 
     #[test]
@@ -451,312 +504,253 @@ mod tests {
         }
     }
 
+    /// Enough of a 64-bit library for the look at what is given.
+    fn dll() -> Vec<u8> {
+        let mut d = vec![0u8; 0x98];
+        d[..2].copy_from_slice(b"MZ");
+        d[0x3C] = 0x80;
+        d[0x80..0x84].copy_from_slice(b"PE\0\0");
+        d[0x84..0x86].copy_from_slice(&0x8664u16.to_le_bytes());
+        d[0x96..0x98].copy_from_slice(&0x2022u16.to_le_bytes());
+        d
+    }
+
+    #[test]
+    fn the_window_gets_every_folder_an_engine_loads_apart() {
+        let s = Scratch::new("mods-window");
+        let (home, local) = (&s.0, s.0.root.join("local"));
+        let root = home.versions().join("v2.4.0");
+        let dir = earlier(home);
+        for file in [dir.join("own.asi"), root.join("mods/of-that.asi"), root.join("mfg/MFGUnlocker.dll"), local.join("VIctorySuspect/mods/there.asi"), local.join("Suspect/mods/notes.txt"), home.root.join("native/native/mods/n.dll")] {
+            write(file.parent().unwrap(), file.file_name().unwrap().to_str().unwrap(), "x");
+        }
+        let unlocker = root.join("mfg").join("MFGUnlocker.dll");
+        write(&home.logs(), "1-runtime.log", &format!("2026-12-27T01:00:00.000000Z  WARN suspect::mods: MFG Unlocker failed to load path={} error=126\n", unlocker.display()));
+        let boot = serde_json::to_value(state(home, Some(&root), Some(&local))).unwrap();
+        let names = |list: &serde_json::Value| list.as_array().unwrap().iter().map(|m| m["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(names(&boot["mods"]), ["own.asi"], "none of the menu that goes at the next start");
+        assert_eq!(boot["elsewhere"], serde_json::json!([{ "tag": "v2.4.0", "mods": ["of-that.asi"] }]));
+        assert_eq!(boot["also"], serde_json::json!([
+            { "engine": "classic", "dir": local.join("VIctorySuspect").join("mods").display().to_string(), "mods": ["there.asi"] },
+            { "engine": "native", "dir": home.root.join("native").join("native").join("mods").display().to_string(), "mods": ["n.dll"] },
+        ]));
+        assert_eq!(boot["unlocker"], serde_json::json!({ "file": "MFGUnlocker.dll", "last": { "state": "failed", "file": "MFGUnlocker.dll", "error": 126 } }));
+        // The log is as it was: what it said is known. It has more: it is read again.
+        write(&home.logs(), "1-runtime.log", &format!("2026-12-27T01:00:00.000000Z  INFO suspect::mods: MFG Unlocker loaded (Backspace opens its menu) path={}\n", unlocker.display()));
+        assert_eq!(state(home, Some(&root), None).unlocker.unwrap().last.state, "loaded");
+        // The folder in use is not told twice, by whichever of its names.
+        let own = Home { root: local.join("VIctorySuspect") };
+        assert!(state(&own, None, Some(&local)).also.is_empty());
+    }
+
+    #[test]
+    fn the_window_is_told_what_a_start_without_mods_has_all_the_same() {
+        let s = Scratch::new("mods-winmm");
+        let told = || serde_json::to_value(state(&s.0, None, None)).unwrap()["beside"].clone();
+        let native = s.0.root.join("native");
+        // Only those names, and only there: not another engine's, nor a mod's.
+        for file in ["versions/v2.4.0/winmm.dll", "versions/v2.4.0/xinput1_4.dll", "mods/xinput1_4.dll", "mods/winmm.dll", "native/mods/winmm.dll", "native/native/other.dll"] {
+            write(&s.0.root, file, "x");
+        }
+        std::fs::create_dir_all(native.join("winmm.dll")).unwrap();
+        assert_eq!(told(), serde_json::json!([]));
+        std::fs::remove_dir(native.join("winmm.dll")).unwrap();
+        let (beside, below) = (native.join("winmm.dll"), native.join("native").join("winmm.dll"));
+        write(&native, "native/winmm.dll", "x");
+        assert_eq!(told(), serde_json::json!([below.display().to_string()]));
+        write(&native, "winmm.dll", "y");
+        let before = tree(&s.0.root);
+        assert_eq!(told(), serde_json::json!([beside.display().to_string(), below.display().to_string()]));
+        assert_eq!(tree(&s.0.root), before, "neither is touched");
+        // The other name counts beside the game's program alone: a start without mods leaves out the one beside Native's own.
+        write(&native, "xinput1_4.dll", "z");
+        assert_eq!(told().as_array().unwrap().len(), 2);
+        write(&native, "native/xinput1_4.dll", "z");
+        assert_eq!(told()[2], serde_json::json!(native.join("native").join("xinput1_4.dll").display().to_string()));
+    }
+
+    #[test]
+    fn the_window_knows_which_versions_still_have_the_radio() {
+        let s = Scratch::new("mods-radio");
+        let told = || state(&s.0, None, None).radio;
+        write(&s.0.versions(), "v2.3.0/community/SUSPECT-SpotifyRadioSetup-2.0.1.exe", "never run");
+        assert_eq!((told(), state(&s.0, None, None).before), (vec![], vec!["v2.3.0".to_string()]));
+        write(&s.0.versions(), "v2.4.0/SpotifyRadio-pending-game.json", "{}");
+        write(&s.0.versions(), "v2.3.0/SpotifyRadio-install.json", "{}");
+        assert_eq!(told(), ["v2.3.0", "v2.4.0"]);
+    }
+
+    #[test]
+    fn a_second_loader_waits_for_the_old_menu_to_be_off() {
+        let s = Scratch::new("mods-two-loaders");
+        let root = with_menu(&s.0);
+        let given = s.0.root.join("given");
+        std::fs::create_dir_all(&given).unwrap();
+        for name in [LOADER, "own.asi"] {
+            std::fs::write(given.join(name), dll()).unwrap();
+        }
+        let add = |name: &str| add_given(&s.0, Some(&root), &[given.join(name)], "", false);
+        assert_eq!(add(LOADER).unwrap_err(), "mods_old_menu");
+        assert!(!s.0.mods().exists());
+        assert_eq!(add("own.asi").unwrap().look.files, ["own.asi"], "any other goes in");
+        turn_old_menu(&root, false).unwrap();
+        let id = add(LOADER).unwrap().id;
+        assert!(there(&s.0.mods()).iter().any(|n| n == LOADER));
+        // Nor by any other way: the menu on again, the mod on again, or one brought from a version.
+        assert_eq!(switch_old_menu(&s.0, &root, true).unwrap_err(), "mod_two_loaders");
+        set_given(&s.0, Some(&root), &id, false).unwrap();
+        switch_old_menu(&s.0, &root, true).unwrap();
+        assert_eq!(set_given(&s.0, Some(&root), &id, true).unwrap_err(), "mods_old_menu");
+        write(&root, "mods/xinput1_4.dll", "x");
+        assert_eq!(bring_given(&s.0, Some(&root), "v2.4.0").unwrap_err(), "mods_old_menu");
+        assert!(root.join("mods/xinput1_4.dll").is_file() && !s.0.mods().join(LOADER).exists());
+    }
+
+    /// A ZIP may bring a note like that of an earlier launcher, with the SHA-256 of another mod in it.
+    #[test]
+    fn a_note_that_a_mod_brought_takes_nothing_out() {
+        let s = Scratch::new("mods-false-note");
+        let given = s.0.root.join("given");
+        std::fs::create_dir_all(given.join("x")).unwrap();
+        std::fs::write(given.join("hostile.asi"), dll()).unwrap();
+        write(&s.0.mods(), "good.asi", "good");
+        std::fs::write(given.join("x").join(NOTE), format!("zip\n{}\n", sha("good"))).unwrap();
+        add_given(&s.0, None, &[given], "", false).unwrap();
+        let before = tree(&s.0.mods());
+        settle(&s.0);
+        assert_eq!(tree(&s.0.mods()), before);
+        assert_eq!(own(&s.0), ["hostile", "good.asi"].map(|n| if n == "hostile" { "given" } else { n }));
+    }
+
     #[test]
     fn a_menu_that_cannot_be_moved_stops_no_start() {
         use std::os::windows::fs::OpenOptionsExt;
         let s = Scratch::new("menu-stuck");
-        let (cfg, root) = playing(&s.0);
         let dir = earlier(&s.0);
         write(&dir, "OldMenu.asi.yours", "own menu");
-        // No folder can be made where a file is: nothing is touched, VISE neither.
+        // No folder can be made where a file is: nothing is touched.
         write(&s.0.root, "backups", "a file");
         let before = tree(&dir);
-        settle(&s.0, &cfg);
-        assert_eq!((tree(&dir), names(&root)), (before, vec![home::ENGINE_EXE.to_string()]));
-        assert!(state(&s.0, &cfg).problem.starts_with("mods:"), "{:?}", state(&s.0, &cfg));
+        settle(&s.0);
+        assert_eq!(tree(&dir), before);
         std::fs::remove_file(s.0.root.join("backups")).unwrap();
         // Another program holds one of the two libraries: the note stays, and the next start does the rest.
         let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(dir.join("ViceHook.dll")).unwrap();
-        settle(&s.0, &cfg);
-        assert!(dir.join("OldMenu/victory-suspect.txt").is_file() && !shared_vise::ready(&root));
-        assert_eq!(state(&s.0, &cfg).own, ["OldMenu.asi", "ViceHook.dll"], "what cannot be read is not known to be the earlier launcher's");
+        settle(&s.0);
+        assert!(dir.join("OldMenu/victory-suspect.txt").is_file());
+        assert_eq!(own(&s.0), ["OldMenu.asi", "ViceHook.dll"], "what cannot be read is not known to be the earlier launcher's");
         assert_eq!(std::fs::read_to_string(dir.join("OldMenu.asi")).unwrap(), "own menu", "it does not wait for the rest");
         drop(held);
-        settle(&s.0, &cfg);
+        settle(&s.0);
         assert_eq!(names(&dir), ["OldMenu.asi", "ViceHook.dll"], "the player's own, and the host it needs");
-        assert!(shared_vise::ready(&root) && state(&s.0, &cfg).problem.is_empty());
     }
 
     #[test]
-    fn the_menu_goes_in_once_and_follows_the_switch() {
-        let s = Scratch::new("menu-switch");
-        let (mut cfg, root) = playing(&s.0);
-        settle(&s.0, &cfg);
-        assert!(shared_vise::ready(&root) && community::overview(&root).licences);
-        assert_eq!((noted(&s.0, &root).as_deref(), state(&s.0, &cfg)), (Some("SUSPECT Menu"), State::default()));
-        write(&s.0.mods(), "own.asi", "x");
-        assert_eq!(noted(&s.0, &root).as_deref(), Some("SUSPECT Menu + 1"));
-        write(&root, "vise.ini", "the player's settings");
-        let before = tree(&root);
-        settle(&s.0, &cfg);
-        assert_eq!(tree(&root), before, "in place already: nothing is written");
-        cfg.mod_menu = false;
-        settle(&s.0, &cfg);
-        assert!(!community::vise_on(&root) && !root.join("xinput1_4.dll").exists());
-        assert_eq!((noted(&s.0, &root).as_deref(), state(&s.0, &cfg).problem.as_str()), (Some("1"), ""));
-        let parked = tree(&root);
-        settle(&s.0, &cfg);
-        assert_eq!(tree(&root), parked, "off already");
-        cfg.mod_menu = true;
-        settle(&s.0, &cfg);
-        assert!(shared_vise::ready(&root));
-        assert_eq!(std::fs::read_to_string(root.join("vise.ini")).unwrap(), "the player's settings");
+    fn a_start_and_a_change_wait_for_each_other() {
+        let s = Scratch::new("mods-hold");
+        let (one, two) = (hold(&s.0, false).unwrap(), hold(&s.0, false).unwrap());
+        assert_eq!(hold(&s.0, true).unwrap_err(), "mods_busy", "a game is open");
+        drop((one, two));
+        let change = hold(&s.0, true).unwrap();
+        assert_eq!((hold(&s.0, false).unwrap_err(), hold(&s.0, true).unwrap_err()), ("mods_busy".into(), "mods_busy".into()));
+        // Native does not start over it, whatever is to be started.
+        assert_eq!(crate::native::play(&s.0, &Default::default(), "", "", None, &|_| {}).map(drop).unwrap_err(), "mods_busy");
+        drop(change);
+        assert!(hold(&s.0, false).is_ok());
+        // Another program that looks at the file for a moment stops no change.
+        let looks = std::fs::File::open(s.0.launcher().join("mods.lock")).unwrap();
+        let other = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(120));
+            drop(looks);
+        });
+        assert!(hold(&s.0, true).is_ok());
+        other.join().unwrap();
     }
 
     #[test]
-    fn a_file_of_the_players_own_in_its_place_stops_no_start() {
-        let s = Scratch::new("menu-conflict");
-        let (mut cfg, root) = playing(&s.0);
-        write(&root, "xinput1_4.dll", "another loader");
-        settle(&s.0, &cfg);
-        let now = state(&s.0, &cfg);
-        assert!(now.problem.starts_with("vise_shared:") && now.problem.contains("xinput1_4.dll"), "{now:?}");
-        assert_eq!(std::fs::read_to_string(root.join("xinput1_4.dll")).unwrap(), "another loader");
-        assert!(!root.join("vise_core.dll").exists() && noted(&s.0, &root).is_none());
-        // It is of that engine and of the switch as it was.
-        let other = s.0.versions().join("v2.0.1");
-        write(&other, home::ENGINE_EXE, "x");
-        assert!(state(&s.0, &Config { selected: "v2.0.1".into(), ..cfg.clone() }).problem.is_empty());
-        cfg.mod_menu = false;
-        assert!(state(&s.0, &cfg).problem.is_empty());
-        settle(&s.0, &cfg);
-        assert!(!problem_file(&s.0).exists() && root.join("xinput1_4.dll").is_file(), "off: it is left alone");
-        cfg.mod_menu = true;
-        std::fs::remove_file(root.join("xinput1_4.dll")).unwrap();
-        settle(&s.0, &cfg);
-        assert!(shared_vise::ready(&root) && state(&s.0, &cfg).problem.is_empty());
-    }
-
-    /// An antivirus that takes the menu as it is written, in the test as `shared_vise::TAKEN` does it.
-    struct Antivirus;
-    impl Antivirus {
-        fn on() -> Antivirus {
-            shared_vise::TAKEN.set(true);
-            Antivirus
-        }
-    }
-    impl Drop for Antivirus {
-        fn drop(&mut self) {
-            shared_vise::TAKEN.set(false);
-        }
-    }
-    const TAKEN: &str = "menu_blocked:plugins/vise-menu.asi";
-
-    #[test]
-    fn a_menu_that_an_antivirus_takes_stops_no_start_and_is_told_as_that() {
-        let s = Scratch::new("menu-taken");
-        let (cfg, root) = playing(&s.0);
-        let antivirus = Antivirus::on();
-        settle(&s.0, &cfg);
-        assert_eq!(state(&s.0, &cfg).problem, TAKEN);
-        assert_eq!((names(&root), noted(&s.0, &root)), (vec![".suspect-vise.lock".to_string(), home::ENGINE_EXE.to_string()], None), "a new engine is left as it was");
-        // The same with the rest of VISE there already: the file went while the launcher was closed.
-        drop(antivirus);
-        put(&s.0, &cfg, "v2.0.0").unwrap();
-        assert!(shared_vise::ready(&root) && state(&s.0, &cfg).problem.is_empty());
-        std::fs::remove_file(root.join("plugins/vise-menu.asi")).unwrap();
-        let before = tree(&root);
-        let _antivirus = Antivirus::on();
-        settle(&s.0, &cfg);
-        assert_eq!((state(&s.0, &cfg).problem.as_str(), tree(&root) == before), (TAKEN, true));
-    }
-
-    /// Every try writes the file again, and the antivirus takes it again with one more alert. So what is known to be
-    /// taken, and is still not there, is left alone by a start: "Put it in now" tries, and so does the next start
-    /// once the switch was turned or the file is back. (And a start a good while later: the test after this one.)
-    #[test]
-    fn a_menu_known_to_be_taken_is_not_written_again_at_every_start() {
-        let s = Scratch::new("menu-taken-once");
-        let (cfg, root) = playing(&s.0);
-        let tried = |s: &Scratch| {
-            settle(&s.0, &cfg);
-            (state(&s.0, &cfg).problem, shared_vise::ready(&root))
-        };
-        let antivirus = Antivirus::on();
-        assert_eq!(tried(&s), (TAKEN.to_string(), false));
-        // Without the antivirus a try would put it in: there is none.
-        drop(antivirus);
-        let before = tree(&s.0.root);
-        assert_eq!(tried(&s), (TAKEN.to_string(), false), "known to be taken: a start does not write it again");
-        assert_eq!(tree(&s.0.root), before, "nor anything else");
-        // "Put it in now" is a try, and what it finds is noted.
-        let antivirus = Antivirus::on();
-        assert_eq!(put(&s.0, &cfg, "v2.0.0"), Err(TAKEN.into()));
-        drop(antivirus);
-        assert_eq!(tried(&s), (TAKEN.to_string(), false));
-        assert_eq!((put(&s.0, &cfg, "v2.0.0"), state(&s.0, &cfg).problem.as_str(), shared_vise::ready(&root)), (Ok(()), "", true));
-        // Taken again while the launcher was closed, and known at the next start: turning the switch asks for a try.
-        std::fs::remove_file(root.join("plugins/vise-menu.asi")).unwrap();
-        let antivirus = Antivirus::on();
-        assert_eq!(tried(&s), (TAKEN.to_string(), false));
-        drop(antivirus);
-        assert_eq!(tried(&s), (TAKEN.to_string(), false));
-        switched(&s.0);
-        assert_eq!(tried(&s), (String::new(), true));
-        let commands = include_str!("lib.rs").replace("\r\n", "\n");
-        let save = commands.split_once("async fn save_config(").unwrap().1.split_once("\n}").unwrap().0;
-        assert!(save.contains("config.mod_menu != old.mod_menu") && save.contains("mods::switched(&home)"), "the window says when it was turned");
-        // The player got the file back (the antivirus gives back what it took): a start goes on by itself.
-        let menu = std::fs::read(root.join("plugins/vise-menu.asi")).unwrap();
-        std::fs::remove_file(root.join("plugins/vise-menu.asi")).unwrap();
-        let antivirus = Antivirus::on();
-        assert_eq!(tried(&s), (TAKEN.to_string(), false));
-        drop(antivirus);
-        std::fs::write(root.join("plugins/vise-menu.asi"), menu).unwrap();
-        assert_eq!(tried(&s), (String::new(), true));
-        // It is of this engine: another one gets its own try.
-        let other = s.0.versions().join("v2.0.1");
-        write(&other, home::ENGINE_EXE, "x");
-        std::fs::remove_file(root.join("plugins/vise-menu.asi")).unwrap();
-        let antivirus = Antivirus::on();
-        assert_eq!(tried(&s), (TAKEN.to_string(), false));
-        drop(antivirus);
-        settle(&s.0, &Config { selected: "v2.0.1".into(), ..cfg.clone() });
-        assert!(shared_vise::ready(&other));
-    }
-
-    /// What was taken once is not taken for ever: the antivirus may let it be by now, and nobody tells the launcher.
-    /// A start tries by itself once [`AGAIN_AFTER`] has passed since the last try, and at once with another launcher
-    /// or with the engine installed again. Before that it writes nothing, as above.
-    #[test]
-    fn a_menu_that_was_taken_is_tried_again_by_itself_in_time() {
-        const DAY: u64 = 24 * 60 * 60;
-        assert!((DAY..=30 * DAY).contains(&AGAIN_AFTER), "not at every start, and not never");
-        let s = Scratch::new("menu-taken-again");
-        let (cfg, root) = playing(&s.0);
-        let menu = root.join("plugins/vise-menu.asi");
-        let installed = |at: u64| crate::engine::note_installed(&root, &crate::engine::Installed { installed: at, ..Default::default() }).unwrap();
-        installed(1_000);
-        let start = |launcher: &str, at: u64| {
-            settle_as(&s.0, &cfg, launcher, at);
-            (state(&s.0, &cfg).problem, shared_vise::ready(&root))
-        };
-        let (taken, there) = ((TAKEN.to_string(), false), (String::new(), true));
-        // The antivirus takes it at this start, and is not there any more afterwards.
-        let found_taken = |launcher: &str, at: u64| {
-            let _antivirus = Antivirus::on();
-            let _ = std::fs::remove_file(&menu);
-            assert_eq!(start(launcher, at), taken, "at {at}");
-        };
-        let first = 1_800_000_000;
-        found_taken("2.2.1", first);
-        let before = tree(&s.0.root);
-        assert_eq!(start("2.2.1", first + AGAIN_AFTER - 1), taken);
-        assert_eq!(tree(&s.0.root), before, "too early: nothing is written, and the time of the try stays");
-        assert_eq!(start("2.2.1", first + AGAIN_AFTER), there, "in time it goes in by itself");
-        assert!(!problem_file(&s.0).exists());
-        // With an antivirus that still takes it that is one try, and the time counts from it. The note says of each
-        // try when it was, and with which launcher and engine.
-        found_taken("2.2.1", first);
-        let note = std::fs::read_to_string(problem_file(&s.0)).unwrap();
-        assert_eq!(note, format!("v2.0.0 on\n{TAKEN}\ntried {first} launcher 2.2.1 engine 1000"));
-        {
-            let _antivirus = Antivirus::on();
-            assert_eq!(start("2.2.1", first + AGAIN_AFTER), taken);
-        }
-        assert_eq!(start("2.2.1", first + 2 * AGAIN_AFTER - 1), taken, "counted from the last try");
-        // Another launcher tries at its first start, whenever that is.
-        assert_eq!(start("2.2.2", first + AGAIN_AFTER + 1), there);
-        // The engine installed again is a new folder under the same name: all of VISE is missing in it, not the menu
-        // alone, and the note was of the one before.
-        found_taken("2.2.2", first);
-        std::fs::remove_dir_all(&root).unwrap();
+    fn a_start_puts_nothing_anywhere() {
+        let s = Scratch::new("mods-none");
+        settle(&s.0);
+        assert!(names(&s.0.root).is_empty());
+        let root = s.0.versions().join("v3.0.0");
         write(&root, home::ENGINE_EXE, "x");
-        installed(2_000);
-        assert_eq!(start("2.2.2", first + 1), there);
-        // A clock that was wrong at the try and is right now does not keep the menu out.
-        found_taken("2.2.2", first);
-        assert_eq!(start("2.2.2", first - 1), there);
-        // A note that does not say when it was tried (nobody knows) is no reason to leave it.
-        found_taken("2.2.2", first);
-        std::fs::write(problem_file(&s.0), format!("v2.0.0 on\n{TAKEN}")).unwrap();
-        assert_eq!(start("2.2.2", first), there);
-        // "Put it in now" is a try like a start's: by this launcher, now, in this engine.
-        std::fs::remove_file(&menu).unwrap();
-        let (now, antivirus) = (home::now(), Antivirus::on());
-        assert_eq!(put(&s.0, &cfg, "v2.0.0"), Err(TAKEN.into()));
-        drop(antivirus);
-        assert_eq!(start(crate::VERSION, now + AGAIN_AFTER - 60), taken);
-        assert_eq!(start(crate::VERSION, now + AGAIN_AFTER + 60), there);
+        write(&s.0.mods(), "own.asi", "x");
+        let before = tree(&s.0.root);
+        settle(&s.0);
+        assert_eq!(tree(&s.0.root), before);
+        let now = state(&s.0, Some(&root), None);
+        assert_eq!((own(&s.0), now.menu, now.before, noted(&s.0, &root).as_deref()), (vec!["own.asi".to_string()], "", Vec::new(), Some("1")));
     }
 
-    /// The page of Play, the note of the session and the report say what is there, not what the switch asks for.
     #[test]
-    fn a_menu_that_is_not_there_is_not_said_to_be_on() {
-        use std::io::Read;
-        let s = Scratch::new("menu-said");
-        let (mut cfg, root) = playing(&s.0);
-        let menu = root.join("plugins/vise-menu.asi");
-        assert_eq!(before_play(&s.0, &cfg), "", "not in the engine yet: nothing is promised");
-        settle(&s.0, &cfg);
-        assert_eq!((before_play(&s.0, &cfg), noted(&s.0, &root).as_deref()), ("on", Some(MENU)));
-        // Taken while the game was open, or with the launcher closed: nobody has tried since, and nothing is noted.
-        std::fs::remove_file(&menu).unwrap();
-        assert_eq!((before_play(&s.0, &cfg), noted(&s.0, &root).as_deref()), ("", Some(NO_MENU)));
+    fn the_menu_of_an_earlier_launcher_is_turned_off_and_on_again() {
+        let s = Scratch::new("menu-old");
+        let root = with_menu(&s.0);
+        let before = tree(&root);
+        settle(&s.0);
+        assert_eq!(tree(&root), before, "a start leaves it as it is");
+        assert_eq!((state(&s.0, Some(&root), None).menu, noted(&s.0, &root).as_deref()), ("on", Some("SUSPECT Menu")));
+        assert_eq!(turn_old_menu(&root, true), Err("mod_changed".into()), "on already");
+        turn_old_menu(&root, false).unwrap();
+        assert_eq!((state(&s.0, Some(&root), None).menu, noted(&s.0, &root)), ("off", None));
+        write(&s.0.versions().join("v3.0.0"), home::ENGINE_EXE, "x");
+        assert_eq!(state(&s.0, None, None).before, ["v2.4.0"], "whichever is chosen, and on or off");
+        let mut wanted = before.clone();
+        let loader = wanted.remove(LOADER).unwrap();
+        wanted.insert(ASIDE.into(), loader);
+        assert_eq!(tree(&root), wanted, "its loader is moved, and nothing else");
+        turn_old_menu(&root, true).unwrap();
+        assert_eq!(tree(&root), before);
+        // Its own file is gone (an antivirus, as a rule): the session does not say that it was there.
+        std::fs::remove_file(root.join("plugins/vise-menu.asi")).unwrap();
         write(&s.0.mods(), "own.asi", "x");
         assert_eq!(noted(&s.0, &root).as_deref(), Some("VISE (menu missing) + 1"));
-        // The next start finds that another program takes it: a warning, and the session is noted without the menu.
-        let _antivirus = Antivirus::on();
-        settle(&s.0, &cfg);
-        assert_eq!((before_play(&s.0, &cfg), noted(&s.0, &root).as_deref()), ("blocked", Some("VISE (menu missing) + 1")));
-        // The report has the note of the launcher, which says why.
-        let files = crate::report_files(&s.0);
-        let parts = crate::report::Parts { summary: String::new(), pc: "{}".into(), config: "{}".into(), logs_dir: s.0.logs(), files, dump: None };
-        let zip = crate::report::write(&s.0.reports(), &parts, &[], 7).unwrap();
-        let mut zip = zip::ZipArchive::new(std::fs::File::open(zip).unwrap()).unwrap();
-        let mut said = String::new();
-        zip.by_name("launcher/menu-problem.txt").expect("the note is in the report").read_to_string(&mut said).unwrap();
-        let tried = said.strip_prefix(&format!("v2.0.0 on\n{TAKEN}\n")).and_then(Tried::of).expect(&said);
-        assert_eq!((tried.launcher.as_str(), tried.engine), (crate::VERSION, 0), "and which launcher tried, when");
-        assert!(home::now().abs_diff(tried.at) < 600, "{said}");
-        // With the switch off nothing is said of it.
-        cfg.mod_menu = false;
-        assert_eq!(before_play(&s.0, &cfg), "");
-        assert_eq!(before_play(&Scratch::new("menu-said-none").0, &Config::default()), "", "nor without an engine");
     }
 
     #[test]
-    fn it_stays_on_while_something_there_needs_it() {
-        let s = Scratch::new("menu-needed");
-        let (mut cfg, root) = playing(&s.0);
-        settle(&s.0, &cfg);
-        cfg.mod_menu = false;
-        std::fs::create_dir_all(root.join("mods/stream/vehicles/demo")).unwrap();
-        settle(&s.0, &cfg);
-        assert_eq!((community::vise_on(&root), state(&s.0, &cfg).problem.as_str()), (true, "vise_cars"));
-        std::fs::remove_dir_all(root.join("mods")).unwrap();
-        for name in ["SpotifyRadioVise.asi", "SpotifySpatialAudio.exe", "SpotifyRadioMetadata.exe", "SpotifyRadio.ini"] {
-            write(&root.join("plugins"), name, "x");
-        }
-        settle(&s.0, &cfg);
-        assert!(community::vise_on(&root) && community::overview(&root).radio.enabled);
-        community::set(&root, "radio", "VISE", false).unwrap();
-        settle(&s.0, &cfg);
-        assert!(!community::vise_on(&root) && state(&s.0, &cfg).problem.is_empty(), "with the radio off it goes");
-        community::set(&root, "radio", "VISE", true).unwrap();
-        assert!(community::vise_on(&root), "and comes back with it");
+    fn a_loader_of_the_players_own_is_left_alone() {
+        let s = Scratch::new("menu-theirs");
+        let root = with_menu(&s.0);
+        // Something waits in that place already: turning the menu off does not go over it.
+        write(&root, ASIDE, "another");
+        let before = tree(&root);
+        assert_eq!((turn_old_menu(&root, false), tree(&root)), (Err("mod_changed".into()), before));
+        std::fs::remove_file(root.join(ASIDE)).unwrap();
+        write(&root, LOADER, "the player's");
+        assert_eq!((old_menu(&root), turn_old_menu(&root, false)), ("", Err("mod_changed".into())));
+        write(&root, LOADER, THEIRS);
+        std::fs::remove_file(root.join(LOADER_NOTE)).unwrap();
+        assert_eq!(old_menu(&root), "", "without the note nobody knows who put it there");
     }
 
     #[test]
-    fn it_stays_on_with_kerosene_whoever_put_it() {
-        let s = Scratch::new("menu-kerosene");
-        let (mut cfg, root) = playing(&s.0);
-        settle(&s.0, &cfg);
-        cfg.mod_menu = false;
-        write(&root, "plugins/Kerosene.asi", "x");
-        settle(&s.0, &cfg);
-        assert_eq!((community::vise_on(&root), state(&s.0, &cfg).problem.as_str()), (true, "mod_changed"));
-        // Turned off by hand it needs nothing.
-        std::fs::create_dir_all(root.join("plugins/disabled")).unwrap();
-        std::fs::rename(root.join("plugins/Kerosene.asi"), root.join("plugins/disabled/Kerosene.asi")).unwrap();
-        settle(&s.0, &cfg);
-        assert!(!community::vise_on(&root) && state(&s.0, &cfg).problem.is_empty());
-    }
-
-    #[test]
-    fn nothing_is_done_without_an_engine() {
-        let s = Scratch::new("menu-no-engine");
-        settle(&s.0, &Config::default());
-        assert!(names(&s.0.root).is_empty());
+    fn the_mods_of_an_engine_are_kept_when_it_is_deleted() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let s = Scratch::new("mods-kept");
+        let root = with_menu(&s.0);
+        write(&root, "mods/own.asi", "own");
+        write(&root, "scripts/deep/own.luau", "own");
+        let before = tree(&root);
+        // A program holds the last of them: the others come back, and the engine is not deleted.
+        let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(root.join("vise.ini")).unwrap();
+        assert!(crate::update::remove_engine(&s.0, "v2.4.0").unwrap_err().starts_with("mods:"));
+        drop(held);
+        assert_eq!((tree(&root), backups(&s.0).len()), (before, 0));
+        // The same with a file of the engine itself: its mods do not go to the backups from under a version that stays.
+        write(&root, "xess/libxess.dll", "x");
+        let before = tree(&root);
+        let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(root.join("xess/libxess.dll")).unwrap();
+        assert!(crate::update::remove_engine(&s.0, "v2.4.0").unwrap_err().starts_with("mods:libxess.dll"));
+        drop(held);
+        assert_eq!((tree(&root), backups(&s.0).len()), (before, 0));
+        crate::update::remove_engine(&s.0, "v2.4.0").unwrap();
+        assert!(!root.exists());
+        let kept = backups(&s.0);
+        assert!(kept.len() == 1 && kept[0].file_name().unwrap().to_string_lossy().starts_with("mods-v2.4.0-"));
+        assert_eq!(names(&kept[0]), ["community/VISE-0.9.5.txt", "mods/own.asi", "plugins/vise-menu.asi", "scripts/deep/own.luau", "vise.ini", "vise_core.dll", "xinput1_4.dll"]);
+        // An engine without any leaves no folder.
+        write(&root, home::ENGINE_EXE, "x");
+        crate::update::remove_engine(&s.0, "v2.4.0").unwrap();
+        assert!(!root.exists() && backups(&s.0).len() == 1);
     }
 }

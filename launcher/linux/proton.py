@@ -69,8 +69,9 @@ def find(sdk, entry, size):
 def install_sdk(archive, engine):
     """Check all pins and destinations before creating any files. Never overwrite."""
     root = engine.resolve(strict=True)
-    if not (root / "victory-suspect.exe").is_file():
-        raise ValueError("Select the extracted engine folder containing victory-suspect.exe")
+    # The engine's program from 3.0.0 on, or the one of an engine up to 2.4.0.
+    if not any((root / name).is_file() for name in ("suspect-classic.exe", "victory-suspect.exe")):
+        raise ValueError("Select the extracted engine folder containing suspect-classic.exe (victory-suspect.exe up to 2.4.0)")
     pending = []
     with zipfile.ZipFile(archive) as sdk:
         for entry, name, size, digest in FILES:

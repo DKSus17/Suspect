@@ -1,72 +1,83 @@
-//! How the menu looks: a drawer down the left side of the picture, its right side cut on a slant as the logo is. The
-//! categories are at its left and the rows beside them; under the rows is what the selected one does, then the
-//! actions and the keys. Tables of figures (this PC, a result, two of them compared) go on a card beside the drawer.
+//! How the menu looks: a panel of dark glass with round corners that floats over the left of the picture. Its header
+//! has the brand and the last second's figures; the categories are down its left and the rows beside them; under the
+//! rows is what the selected one does, then the actions and the keys. Tables of figures (this PC, a result, two of
+//! them compared) go on a card of the same glass beside the panel. Nothing of it is slanted.
 //!
 //! Everything is in the scene's logical units, the ones the mouse is tested against too.
 
-use suspect_gpu::branding::{EDITION, LABEL};
-use suspect_gpu::overlay::suspect::scene::{Align, Area, Block, Fill, Item, Part, Rgb, Scene, Veil, Weight, area};
+use suspect_gpu::branding::{EDITION, PRODUCT_NAME, VERSION};
+use suspect_gpu::overlay::suspect::scene::{Align, Area, Block, Fill, Icon, Item, Part, RADIUS, Rgb, Scene, Weight, area};
 use suspect_gpu::overlay::suspect::theme;
 
-use super::words::t;
+use super::words::{note_colour, t};
 
-/// The drawer goes from the picture's top to its bottom and is this wide at each of them.
+/// The scene goes from the picture's top to its bottom. The panel stands `INSET` inside it on every side, so it ends
+/// at `END` across and at `BOTTOM` down.
 const HEIGHT: f32 = 1080.0;
-const WIDTH: [f32; 2] = [950.0, 790.0];
+const WIDTH: f32 = 928.0;
+const INSET: f32 = 16.0;
+const END: f32 = WIDTH - INSET;
+const BOTTOM: f32 = HEIGHT - INSET;
 
-/// The logo, the names beside it and the live figures end above this.
-#[cfg(test)]
-const HEADER: f32 = 104.0;
-/// Where the wordmark starts: right of the logo.
-const WORDMARK_X: f32 = 130.0;
+/// The S, the names beside it and the live figures end above this: the line under the header.
+const HEADER: f32 = 88.0;
+/// Where the wordmark starts: right of the S.
+const WORDMARK_X: f32 = 68.0;
 
-/// The side bar's width.
-const SIDE: f32 = 236.0;
-const CATEGORY_AT: f32 = 122.0;
-const CATEGORY_PITCH: f32 = 48.0;
+/// Where the side bar ends, across.
+const SIDE: f32 = 264.0;
+const CATEGORY_AT: f32 = 100.0;
+const CATEGORY_PITCH: f32 = 40.0;
 
 /// Where the rows' words start and their values end.
-const LEFT: f32 = 272.0;
-const RIGHT: f32 = 784.0;
-/// The field a row takes the mouse on, across.
-const ROW: [f32; 2] = [250.0, 800.0];
+const LEFT: f32 = 292.0;
+const RIGHT: f32 = 884.0;
+/// The field a row takes the mouse on, across: what is lifted of the chosen one.
+const ROW: [f32; 2] = [276.0, 896.0];
 /// The room for the rows and the headings between them, down.
-const ROWS: [f32; 2] = [198.0, 776.0];
+const ROWS: [f32; 2] = [160.0, 742.0];
 const PITCH: f32 = 44.0;
 const HEAD: f32 = 34.0;
-/// A heading at the top of the list needs no room over it.
-const FIRST_HEAD: f32 = 24.0;
+/// A heading at the top of the list has the page's own words over it, and needs less.
+const FIRST_HEAD: f32 = 28.0;
 
 /// The field of the value that is selected, and how much of each end is its arrow.
-const FIELD: [f32; 2] = [556.0, 788.0];
+const FIELD: [f32; 2] = [656.0, 888.0];
 const ARROW: f32 = 40.0;
 /// Where the field starts instead for a value too long for it.
-const LONG_FIELD: f32 = 486.0;
-/// What each arrow's glyph takes of the field: less than what is clicked for it.
+const LONG_FIELD: f32 = 546.0;
+/// What each arrow's sign takes of the field: less than what is clicked for it.
 const GLYPH: f32 = 32.0;
-/// A level's track and its button back to the default.
-pub(super) const TRACK: [f32; 2] = [546.0, 676.0];
-pub(super) const RESET: [f32; 2] = [506.0, 534.0];
+/// Where the middle of a level's knob goes, from its least to its most, and its button back to the default.
+pub(super) const TRACK: [f32; 2] = [612.0, 740.0];
+pub(super) const RESET: [f32; 2] = [562.0, 590.0];
+/// A level's knob, across: its track is half of it longer at each end.
+const KNOB: f32 = 14.0;
 /// Where a switch and something to press start.
-const SWITCH: f32 = 742.0;
-const BUTTON: f32 = 616.0;
+const SWITCH: f32 = RIGHT - suspect_gpu::overlay::suspect::scene::SWITCH.0;
+const BUTTON: f32 = 716.0;
 
 /// What the selected row does, down.
-const HELP: [f32; 2] = [788.0, 934.0];
-/// The actions, what just happened and the keys.
-const ACTIONS: f32 = 942.0;
-const NOTE: f32 = 994.0;
-const KEYS: f32 = 1021.0;
+const HELP: [f32; 2] = [746.0, 928.0];
+/// The actions, what just happened and the line over the keys.
+const ACTIONS: f32 = 936.0;
+const NOTE: f32 = 984.0;
+const FOOT: f32 = 1014.0;
 
-/// The card beside the drawer: how far from it, how wide and where it starts; and the scene's width with one.
-const CARD_GAP: f32 = 28.0;
+/// The card beside the panel: how far from it, how wide and where it starts; and the scene's width with one.
+const CARD_GAP: f32 = 12.0;
 const CARD: f32 = 362.0;
-const CARD_AT: f32 = 122.0;
-const WITH_CARD: f32 = 1322.0;
+const CARD_AT: f32 = INSET;
+const WITH_CARD: f32 = END + CARD_GAP + CARD + INSET;
 
-/// The drawer's right side at `y`.
-fn edge(y: f32) -> f32 {
-    WIDTH[0] + (WIDTH[1] - WIDTH[0]) * y / HEIGHT
+/// The sizes of a row's words and of its value, and of the small heavier words under the rows and on the card.
+const LABEL: f32 = 16.0;
+const VALUE: f32 = 16.0;
+const SMALL: f32 = 13.5;
+
+/// The glass of the panel itself.
+const fn panel() -> Area {
+    area(INSET, INSET, END - INSET, BOTTOM - INSET)
 }
 
 /// A tag's words and their colour: only for what stands out of the usual.
@@ -79,7 +90,7 @@ pub(super) enum Control {
     Words,
     /// A switch.
     Switch(bool),
-    /// Where the value is among its choices, 0 to 1 (marks beside the words).
+    /// How much of something is reached, 0 to 1: a bar before the words.
     Share(f32),
     /// A level the mouse drags.
     Level(f32),
@@ -222,11 +233,11 @@ pub(super) fn inside(a: Area, [x, y]: [f32; 2]) -> bool {
 }
 
 const fn close() -> Area {
-    area(888.0, 34.0, 32.0, 32.0)
+    area(861.0, 36.0, 32.0, 32.0)
 }
 
 fn category(i: usize) -> Area {
-    area(0.0, CATEGORY_AT + CATEGORY_PITCH * i as f32, SIDE, CATEGORY_PITCH)
+    area(INSET, CATEGORY_AT + CATEGORY_PITCH * i as f32, SIDE - INSET, CATEGORY_PITCH)
 }
 
 /// Row `slot` of those shown, below its own heading if it has one.
@@ -266,29 +277,30 @@ pub(super) fn window(starts: &[bool], top: usize, at: usize) -> (usize, usize) {
 
 /// Action `i`, as wide as its words ask among the others.
 fn action_area(i: usize, letters: [u8; 4]) -> Area {
-    const START: f32 = LEFT + 6.0;
-    const ROOM: f32 = RIGHT - LEFT - 6.0;
-    const GAP: f32 = 7.0;
+    const ROOM: f32 = RIGHT - LEFT;
+    /// Between two of them: room for the line around the one the keys are on.
+    const GAP: f32 = 10.0;
     /// Around the words, and the width of a letter.
-    const PAD: f32 = 40.0;
-    const LETTER: f32 = 7.4;
+    const PAD: f32 = 36.0;
+    const LETTER: f32 = 8.6;
     let n = letters.iter().filter(|n| **n > 0).count().max(1);
     let all: f32 = letters.iter().map(|n| f32::from(*n)).sum::<f32>().max(1.0);
     let letter = ((ROOM - GAP * (n - 1) as f32 - PAD * n as f32) / all).min(LETTER);
     let wide = |i: usize| PAD + letter * f32::from(letters[i]);
-    area(START + (0..i).map(|i| wide(i) + GAP).sum::<f32>(), ACTIONS, wide(i), 36.0)
+    area(LEFT + (0..i).map(|i| wide(i) + GAP).sum::<f32>(), ACTIONS, wide(i), 36.0)
 }
 
-/// The question: slanted as the drawer is, `y` and height, and where its words start and end.
-const DIALOG: [f32; 2] = [404.0, 250.0];
-const DIALOG_WORDS: [f32; 2] = [172.0, 762.0];
+/// The question: a sheet in the middle of the panel, `y` and height, and where its words start and end.
+const DIALOG: [f32; 2] = [404.0, 252.0];
+const DIALOG_WORDS: [f32; 2] = [184.0, 744.0];
+/// Around its words.
+const DIALOG_PAD: f32 = 32.0;
 
 fn button_area(i: usize, of: usize) -> Area {
     const GAP: f32 = 12.0;
-    // The buttons lean: their ends stay between the words' ones.
-    let (from, to) = (DIALOG_WORDS[0] - 4.0, DIALOG_WORDS[1] - 12.0);
+    let [from, to] = DIALOG_WORDS;
     let w = (to - from - GAP * (of.max(1) - 1) as f32) / of.max(1) as f32;
-    area(from + (w + GAP) * i as f32, DIALOG[0] + DIALOG[1] - 66.0, w, 40.0)
+    area(from + (w + GAP) * i as f32, DIALOG[0] + DIALOG[1] - 68.0, w, 40.0)
 }
 
 /// What is under `point`.
@@ -360,69 +372,62 @@ fn centred(s: &mut Scene, a: Area, text: &str, size: f32, weight: Weight, colour
     s.items.push(Item::Text { x: a.x + a.w / 2.0, y: a.y + a.h / 2.0, text: text.into(), size, weight, colour, align: Align::Center, max });
 }
 
-fn hairline(s: &mut Scene, x: f32, y: f32, w: f32) {
-    s.slant(area(x, y, w, 1.0), Fill::veil(theme::WHITE, 0.10));
-}
-
-/// About how wide `text` is: the drawing measures it, this only shares out the room beside it.
+/// About how wide `text` is, and rather more: the drawing measures it, this only shares out the room beside it.
 fn about_wide(text: &str, size: f32) -> f32 {
-    text.chars().count() as f32 * size * 0.53
+    text.chars().count() as f32 * size * 0.56
 }
 
-/// The name of a group: small capitals after a stroke.
+/// The name of a group: small capitals, spaced.
 pub(super) fn heading(s: &mut Scene, x: f32, y: f32, text: &str) {
-    s.flow(x, y, Align::Left, 8.0, vec![
-        Part::Stroke { height: 12.0, colour: theme::GREEN },
-        Part::Text { text: text.to_uppercase(), size: 11.5, weight: Weight::Bold, colour: theme::GREEN, spacing: 1.4 },
-    ]);
+    s.flow(x, y, Align::Left, 0.0, vec![Part::Text { text: text.to_uppercase(), size: 12.0, weight: Weight::Semibold, colour: theme::TEXT, spacing: 2.0 }]);
 }
 
-/// The drawer itself: its outline, the light at its top and the line along its cut side with a fainter one inside.
-fn drawer(card: bool) -> Scene {
-    let mut s = Scene::new(if card { WITH_CARD } else { WIDTH[0] }, HEIGHT);
-    s.outline = vec![[0.0, 0.0], [WIDTH[0], 0.0], [WIDTH[1], HEIGHT], [0.0, HEIGHT]];
-    s.veil = Some(Veil { x: [0.0, WIDTH[0]], opacity: [0.94, 0.76] });
-    s.glass = true;
-    s.items.push(Item::Glow { x: 220.0, y: 80.0, radius: 420.0, colour: theme::GREEN, cover: 0.17 });
-    let along = |s: &mut Scene, from: f32, to: f32, end: f32, cover: [f32; 2]| {
-        let side = |y: f32, by: f32| [edge(y) - by, y];
-        s.shape(vec![side(0.0, from), side(0.0, to), side(end, to), side(end, from)], Fill::falling(theme::GREEN, cover[0], cover[1]));
-    };
-    along(&mut s, 3.0, 0.0, HEIGHT, [1.0, 0.10]);
-    along(&mut s, 18.0, 16.5, HEIGHT / 2.0, [0.40, 0.0]);
+/// The panel itself: its glass, the line under its header, the one beside the categories and the one over the keys.
+fn frame(card: bool) -> Scene {
+    let mut s = Scene::new(if card { WITH_CARD } else { WIDTH }, HEIGHT);
+    let glass = panel();
+    s.plate(glass, RADIUS);
+    // The header and the foot are a shade darker, under the glass's edge: round with it outside, square inside.
+    let edge = s.items.pop();
+    for (y, high, square) in [(INSET, HEADER - INSET, INSET + RADIUS), (FOOT, BOTTOM - FOOT, FOOT)] {
+        let end = if y == FOOT { BOTTOM - 2.0 * RADIUS } else { INSET };
+        s.rect(area(INSET, end, glass.w, 2.0 * RADIUS), RADIUS, theme::EDGE);
+        s.rect(area(INSET, square, glass.w, high - RADIUS), 0.0, theme::EDGE);
+    }
+    s.items.extend(edge);
+    // Clear of the glass's own edge.
+    for y in [HEADER, FOOT] {
+        s.separator(glass.x + 2.0, y, glass.w - 4.0);
+    }
+    s.divider(SIDE, HEADER, FOOT - HEADER);
     s
 }
 
 fn wordmark(s: &mut Scene) {
-    s.logo(area(34.0, 34.0, 78.0, 48.0));
-    s.flow(WORDMARK_X, 47.0, Align::Left, 0.0, vec![Part::Text {
-        text: "VICTORY SUSPECT".into(),
-        size: 23.0,
-        weight: Weight::Display,
-        colour: theme::WHITE,
-        spacing: 1.4,
-    }]);
-    s.text(WORDMARK_X + 1.0, 71.0, format!("{EDITION} {LABEL}"), 12.5, Weight::Semibold, theme::GREEN, Align::Left);
+    s.signature(area(36.0, 41.0, 20.0, 22.0));
+    let name = |text: &str, colour: Rgb| Part::Text { text: text.to_uppercase(), size: 13.0, weight: Weight::Semibold, colour, spacing: 2.0 };
+    let version = words(VERSION, 12.0, Weight::Regular, theme::DIM);
+    s.flow(WORDMARK_X, 52.0, Align::Left, 6.0, vec![name(PRODUCT_NAME, theme::WHITE), name(EDITION, theme::TEXT), Part::Gap(2.0), version]);
 }
 
 fn header(s: &mut Scene, v: &View) {
     /// Where the figures end, before the button that closes the menu.
-    const END: f32 = 860.0;
+    const FIGURES: f32 = 849.0;
     wordmark(s);
     // The last second as measured, the frame rate first; under it how the picture is made, or what waits for a restart.
     let mut parts = Vec::new();
     for (i, (name, value, colour)) in v.live.iter().enumerate() {
         if i > 0 {
-            parts.extend([Part::Gap(3.0), Part::Stroke { height: 20.0, colour: theme::GREEN }, Part::Gap(3.0)]);
+            parts.push(Part::Gap(12.0));
         }
         let large = i == 0 && value.chars().all(|c| c.is_ascii_digit());
-        let size = if large { 30.0 } else { 15.0 };
-        parts.push(words(value.as_str(), size, if large { Weight::Display } else { Weight::Semibold }, *colour));
-        parts.push(Part::Unit { text: (*name).into(), size: 12.0, colour: theme::DIM, beside: size });
+        let size = if large { 26.0 } else { 15.0 };
+        parts.push(words(value.as_str(), size, Weight::Semibold, *colour));
+        parts.push(Part::Unit { text: (*name).into(), size: 11.5, colour: theme::DIM, beside: size });
     }
-    s.flow(END, 50.0, Align::Right, 5.0, parts);
+    s.flow(FIGURES, 42.0, Align::Right, 5.0, parts);
     let parts = match &v.pending {
-        Some(pending) => vec![Part::Mark(theme::AMBER), words(pending.as_str(), 12.5, Weight::Semibold, theme::AMBER)],
+        Some(pending) => vec![Part::Mark(theme::WARN), words(pending.as_str(), 12.5, Weight::Semibold, theme::WARN)],
         None => {
             let mut parts = Vec::new();
             for (i, (text, colour)) in v.chain.iter().enumerate() {
@@ -434,30 +439,35 @@ fn header(s: &mut Scene, v: &View) {
             parts
         }
     };
-    s.flow(END - 4.0, 80.0, Align::Right, 7.0, parts);
-    centred(s, close(), "\u{E711}", 13.0, Weight::Icon, theme::TEXT, 0.0);
+    s.flow(FIGURES, 67.0, Align::Right, 7.0, parts);
+    let a = close();
+    s.icon(a.x + a.w / 2.0, a.y + a.h / 2.0, 14.0, Icon::Close, theme::TEXT);
 }
 
 fn sidebar(s: &mut Scene, v: &View) {
+    /// The pill of the shown one: how far inside the bar, and how high.
+    const PILL: [f32; 2] = [10.0, 32.0];
     for (i, &(glyph, name, active)) in v.categories.iter().enumerate() {
         let a = category(i);
         let middle = a.y + a.h / 2.0;
-        let (icon, colour, weight) =
-            if active { (theme::INK, theme::INK, Weight::Bold) } else { (theme::DIM, theme::TEXT, Weight::Regular) };
+        let (colour, weight) = if active { (theme::WHITE, Weight::Semibold) } else { (theme::TEXT, Weight::Regular) };
         if active {
-            s.slant(area(-20.0, a.y + 3.0, a.w + 12.0, a.h - 6.0), Fill::solid(theme::GREEN));
+            s.pill(area(a.x + PILL[0], middle - PILL[1] / 2.0, a.w - 2.0 * PILL[0], PILL[1]));
         }
-        s.text(45.0, middle, glyph.to_string(), 18.0, Weight::Icon, icon, Align::Center);
-        s.text_max(69.0, middle, name, 14.5, weight, colour, a.w - 69.0 - 16.0);
+        s.text(a.x + 34.0, middle, glyph.to_string(), 16.0, Weight::Icon, colour, Align::Center);
+        s.text_max(a.x + 56.0, middle, name, 15.0, weight, colour, a.w - 56.0 - PILL[0] - 12.0);
     }
 }
 
 /// Room for a value's words where they are longer than the field.
-const LONGEST: f32 = 300.0;
+const LONGEST: f32 = 340.0;
+
+/// How much is seen of what cannot be changed now: the part of a switch or of a level that is on.
+const FADED: f32 = 0.4;
 
 /// Whether the value asks for the longer field.
 pub(super) fn is_long(r: &RowView) -> bool {
-    r.arrows && about_wide(&r.value, 15.0) > FIELD[1] - FIELD[0] - 2.0 * GLYPH
+    r.arrows && about_wide(&r.value, VALUE) > RIGHT - FIELD[0] - 2.0 * GLYPH
 }
 
 /// Where the field of the row's value starts.
@@ -468,60 +478,63 @@ fn field_start(r: &RowView) -> f32 {
 /// Where the row's value starts: the row's own words end before it.
 fn value_start(r: &RowView, selected: bool) -> f32 {
     match r.control {
-        Control::Level(_) => if selected { RESET[0] } else { TRACK[0] },
+        Control::Level(_) => if selected { RESET[0] } else { TRACK[0] - KNOB / 2.0 },
         Control::Switch(_) if selected => SWITCH - 14.0 - about_wide(&r.value, 14.0),
         Control::Switch(_) => SWITCH,
         Control::Button => BUTTON,
         _ if r.editing || (selected && r.arrows) => field_start(r),
-        Control::Share(_) => share_marks(r).x,
-        Control::Words => RIGHT - about_wide(&r.value, 15.0).min(LONGEST),
+        Control::Share(_) => share_bar(r).x,
+        Control::Words => RIGHT - about_wide(&r.value, VALUE).min(LONGEST),
     }
 }
 
-/// The marks of a share, before its words.
-fn share_marks(r: &RowView) -> Area {
+/// The bar of a share, before its words; `y` from the row's middle.
+fn share_bar(r: &RowView) -> Area {
     const WIDE: f32 = 96.0;
-    area(RIGHT - about_wide(&r.value, 15.0).max(48.0) - 12.0 - WIDE, -4.5, WIDE, 9.0)
+    area(RIGHT - about_wide(&r.value, VALUE).max(48.0) - 14.0 - WIDE, -2.0, WIDE, 4.0)
 }
 
 fn switch(s: &mut Scene, middle: f32, on: bool, quiet: bool) {
-    let a = area(SWITCH, middle - 9.5, 42.0, 19.0);
-    let knob = |x: f32| area(a.x + x, middle - 5.5, 15.0, 11.0);
-    if on {
-        s.slant(a, Fill::solid(if quiet { theme::DIM } else { theme::GREEN }));
-        s.slant(knob(23.0), Fill::solid(theme::INK));
-    } else {
-        s.slant(a, Fill::veil(theme::WHITE, 0.06));
-        s.slant_border(a, 1.5, theme::RIM);
-        s.slant(knob(4.0), Fill::solid(theme::DIM));
+    if !quiet {
+        return s.switch(SWITCH, middle, on);
     }
+    let (w, h) = suspect_gpu::overlay::suspect::scene::SWITCH;
+    let across = h - 6.0;
+    let knob = if on { SWITCH + w - h / 2.0 } else { SWITCH + h / 2.0 };
+    s.fill(area(SWITCH, middle - h / 2.0, w, h), h / 2.0, Fill::veil(if on { theme::ACCENT } else { theme::TRACK }, FADED));
+    s.rect(area(knob - across / 2.0, middle - across / 2.0, across, across), across / 2.0, theme::DIM);
+}
+
+/// A level: its track, the part of it that is reached and the knob, whose middle is where the mouse takes it.
+fn level(s: &mut Scene, middle: f32, share: f32, quiet: bool) {
+    let (from, wide) = (TRACK[0] - KNOB / 2.0, TRACK[1] - TRACK[0] + KNOB);
+    if !quiet {
+        return s.slider(from, middle, wide, share);
+    }
+    let at = TRACK[0] + (TRACK[1] - TRACK[0]) * share.clamp(0.0, 1.0);
+    s.rect(area(from, middle - 2.0, wide, 4.0), 2.0, theme::TRACK);
+    s.fill(area(from, middle - 2.0, at - from, 4.0), 2.0, Fill::veil(theme::ACCENT, FADED));
+    s.rect(area(at - KNOB / 2.0, middle - KNOB / 2.0, KNOB, KNOB), KNOB / 2.0, theme::DIM);
 }
 
 fn value(s: &mut Scene, middle: f32, r: &RowView, selected: bool) {
     let colour = if r.editing || r.staged {
-        theme::BRIGHT
+        theme::ACCENT
     } else if r.quiet {
         theme::DIM
     } else {
         theme::WHITE
     };
-    let live = if r.editing {
-        theme::BRIGHT
-    } else if r.quiet {
-        theme::DIM
-    } else {
-        theme::GREEN
-    };
     let field = r.editing || (selected && r.arrows);
     match r.control {
         Control::Level(mark) => {
-            s.marks(area(TRACK[0], middle - 7.0, TRACK[1] - TRACK[0], 14.0), 20, mark, live, (2.0, live));
-            let max = RIGHT - TRACK[1] - 10.0;
-            let size = if about_wide(&r.value, 15.0) > max - 6.0 { 13.5 } else { 15.0 };
+            level(s, middle, mark, r.quiet);
+            let max = RIGHT - TRACK[1] - KNOB / 2.0 - 10.0;
+            let size = if about_wide(&r.value, VALUE) > max - 6.0 { 13.5 } else { VALUE };
             ending(s, RIGHT, middle, &r.value, size, colour, max);
             if selected {
-                let a = area(RESET[0], middle - 11.0, RESET[1] - RESET[0], 22.0);
-                s.slant(a, Fill::veil(theme::WHITE, 0.10));
+                let a = area(RESET[0], middle - 14.0, RESET[1] - RESET[0], 28.0);
+                s.rim(a, 14.0, Fill::solid(theme::RIM));
                 centred(s, a, "\u{E7A7}", 12.0, Weight::Icon, theme::TEXT, 0.0);
             }
         }
@@ -532,97 +545,99 @@ fn value(s: &mut Scene, middle: f32, r: &RowView, selected: bool) {
             }
         }
         Control::Button => {
-            let a = area(BUTTON, middle - 15.0, FIELD[1] - BUTTON, 30.0);
+            // The main button is one of the actions: this one only lights up.
+            let a = area(BUTTON, middle - 15.0, RIGHT - BUTTON, 30.0);
             if selected {
-                s.slant(a, Fill::solid(theme::GREEN));
-            } else {
-                s.slant(a, Fill::veil(theme::WHITE, 0.06));
-                s.slant_border(a, 1.5, theme::RIM);
+                s.fill(a, a.h / 2.0, Fill::veil(theme::PILL, theme::PILL_COVER));
             }
-            centred(s, a, &r.value, 14.0, Weight::Semibold, if selected { theme::INK } else { colour }, a.w - 26.0);
+            s.button(a, false);
+            centred(s, a, &r.value, 14.0, Weight::Semibold, colour, a.w - 26.0);
         }
-        Control::Words | Control::Share(_) if field => {
-            let a = area(field_start(r), middle - 15.5, FIELD[1] - field_start(r), 31.0);
-            s.slant(a, Fill::solid(live));
-            if let Control::Share(part) = r.control {
-                let track = area(a.x + ARROW, a.y + a.h - 5.0, a.w - 2.0 * ARROW, 2.0);
-                s.slant(track, Fill::veil(theme::INK, 0.25));
-                s.slant(Area { w: track.w * part.clamp(0.0, 1.0), ..track }, Fill::solid(theme::INK));
+        Control::Words if field => {
+            // A well in the lifted row: the value between its two arrows, with the accent's line while it is chosen.
+            let a = area(field_start(r), middle - 15.0, RIGHT - field_start(r), 30.0);
+            s.rect(a, a.h / 2.0, theme::EDGE);
+            if r.editing {
+                s.rim(a, a.h / 2.0, Fill::solid(theme::ACCENT));
             }
             if r.arrows {
-                for (x, glyph) in [(a.x + ARROW / 2.0, "\u{E76B}"), (a.x + a.w - ARROW / 2.0, "\u{E76C}")] {
-                    s.text(x, middle, glyph, 11.0, Weight::Icon, theme::INK, Align::Center);
+                for (x, icon) in [(a.x + ARROW / 2.0, Icon::Left), (a.x + a.w - ARROW / 2.0, Icon::Right)] {
+                    s.icon(x, middle, 14.0, icon, if r.editing { theme::ACCENT } else { theme::TEXT });
                 }
             }
             let max = a.w - 2.0 * if r.arrows { GLYPH } else { 16.0 };
-            let size = if about_wide(&r.value, 15.0) > max { 13.5 } else { 15.0 };
-            centred(s, a, &r.value, size, Weight::Bold, theme::INK, max);
+            let size = if about_wide(&r.value, VALUE) > max { 13.5 } else { VALUE };
+            centred(s, a, &r.value, size, Weight::Semibold, colour, max);
         }
         Control::Share(part) => {
-            let marks = share_marks(r);
-            s.marks(Area { y: middle + marks.y, ..marks }, 12, part, live, (2.0, live));
-            ending(s, RIGHT, middle, &r.value, 15.0, colour, LONGEST);
+            let bar = share_bar(r);
+            s.bar(Area { y: middle + bar.y, ..bar }, part, if r.quiet { theme::DIM } else { theme::ACCENT });
+            ending(s, RIGHT, middle, &r.value, VALUE, colour, LONGEST);
         }
-        Control::Words => ending(s, RIGHT, middle, &r.value, 15.0, colour, LONGEST),
+        Control::Words => ending(s, RIGHT, middle, &r.value, VALUE, colour, LONGEST),
     }
 }
 
-fn row(s: &mut Scene, a: Area, r: &RowView, selected: bool) {
+/// `line`: with the hairline under it, which the row over the chosen one leaves out.
+fn row(s: &mut Scene, a: Area, r: &RowView, selected: bool, line: bool) {
     let middle = a.y + a.h / 2.0;
     if let Some(group) = r.group {
-        heading(s, LEFT, a.y - 11.0, group);
+        heading(s, LEFT, a.y - 12.0, group);
     }
     if selected {
-        let field = area(a.x, a.y + 1.0, a.w, a.h - 2.0);
-        s.slant(field, Fill::across(theme::GREEN, 0.24, 0.05));
-        s.slant(Area { w: 4.0, ..field }, Fill::solid(theme::GREEN));
-    } else {
-        hairline(s, LEFT, a.y + a.h - 1.0, RIGHT - LEFT);
+        s.chosen(area(a.x, a.y + 1.0, a.w, a.h - 2.0));
+    } else if line {
+        s.separator(LEFT, a.y + a.h, RIGHT - LEFT);
     }
-    let (weight, colour) = if selected { (Weight::Semibold, theme::WHITE) } else { (Weight::Regular, theme::TEXT) };
+    let colour = if r.quiet && !selected { theme::TEXT } else { theme::WHITE };
     const BETWEEN: f32 = 11.0;
-    let mut max = value_start(r, selected) - LEFT - 14.0;
-    let tag = r.tag.map(|(text, colour)| {
-        let text = text.to_uppercase();
-        max -= text.chars().count() as f32 * 7.0 + BETWEEN;
-        Part::Text { text, size: 10.0, weight: Weight::Bold, colour, spacing: 0.9 }
-    });
-    let label = Part::Cut { text: r.label.clone(), size: 15.5, weight, colour, max: max.max(60.0) };
+    let tag = r.tag.map(|(text, colour)| Part::Text { text: text.to_uppercase(), size: 10.5, weight: Weight::Semibold, colour, spacing: 1.0 });
+    let tagged = r.tag.map_or(0.0, |(text, _)| text.chars().count() as f32 * 8.0 + BETWEEN);
+    // What the value leaves the row's words: the least of it in the chosen row.
+    let room = |selected: bool| (value_start(r, selected) - LEFT - 14.0 - tagged).max(60.0);
+    // Words too long for it are smaller before they are cut, and as small while the row is not the chosen one.
+    let size = if about_wide(&r.label, LABEL) * 0.94 > room(true).min(room(selected)) { 14.5 } else { LABEL };
+    let label = Part::Cut { text: r.label.clone(), size, weight: Weight::Regular, colour, max: room(selected) };
     s.flow(LEFT, middle, Align::Left, BETWEEN, [label].into_iter().chain(tag).collect());
     value(s, middle, r, selected);
 }
 
 /// The width of the help under the rows, and the lines a reason has there: more of it is cut.
-pub(super) const WIDE: f32 = 492.0;
+pub(super) const WIDE: f32 = RIGHT - LEFT;
 pub(super) const REASON_LINES: usize = 2;
 
-/// What the selected row does: under the rows, each piece where the one before it ends.
+/// What the selected row does: under a line below the rows, each piece where the one before it ends.
 fn help(s: &mut Scene, h: &Help) {
-    const X: f32 = LEFT + 18.0;
-    s.shape(
-        vec![[LEFT + 3.0, HELP[0]], [LEFT + 6.0, HELP[0]], [LEFT + 1.0, HELP[1]], [LEFT - 2.0, HELP[1]]],
-        Fill::falling(theme::GREEN, 1.0, 0.12),
-    );
-    s.text_max(X, HELP[0] + 11.0, h.name.as_str(), 17.5, Weight::Display, theme::WHITE, WIDE);
+    /// The name's line, the room under the last of the others, their pitch and the room of a fact's value in its line.
+    const NAME: f32 = 32.0;
+    const UNDER: f32 = 6.0;
+    const PITCH: f32 = 18.0;
+    const FACT: f32 = 250.0;
+    s.separator(LEFT, HELP[0], RIGHT - LEFT);
+    s.text_max(LEFT, HELP[0] + 21.0, h.name.as_str(), 16.0, Weight::Semibold, theme::WHITE, WIDE);
     let mut blocks = Vec::new();
     let mut say = |text: &str, size: f32, weight: Weight, colour: Rgb, lines: usize| {
         blocks.push(Block::Words { text: text.into(), size, weight, colour, lines });
     };
     if !h.about.is_empty() {
-        say(&h.about, 14.0, Weight::Regular, theme::TEXT, if h.reason.is_some() { 4 } else { 5 });
+        say(&h.about, 14.0, Weight::Regular, theme::TEXT, if h.reason.is_some() { 5 } else { 6 });
     }
     if let Some((text, colour)) = &h.reason {
-        say(text, 13.0, Weight::Semibold, *colour, REASON_LINES);
+        say(text, SMALL, Weight::Semibold, *colour, REASON_LINES);
     }
     if !blocks.is_empty() {
         blocks.push(Block::Space(4.0));
     }
     let mut runs = Vec::new();
-    if !h.card {
-        for (name, value, colour) in &h.facts {
+    // A fact too long to go beside the others has lines of its own, under them.
+    let mut wordy = Vec::new();
+    for (name, value, colour) in h.facts.iter().filter(|_| !h.card) {
+        if about_wide(value, SMALL) > FACT {
+            wordy.push(Block::Words { text: format!("{name}: {value}"), size: SMALL, weight: Weight::Semibold, colour: *colour, lines: 2 });
+        } else {
             runs.push(vec![
                 words(name.as_str(), 13.0, Weight::Regular, theme::DIM),
-                Part::Cut { text: value.clone(), size: 13.0, weight: Weight::Semibold, colour: *colour, max: 250.0 },
+                Part::Cut { text: value.clone(), size: SMALL, weight: Weight::Semibold, colour: *colour, max: FACT },
             ]);
         }
     }
@@ -631,18 +646,19 @@ fn help(s: &mut Scene, h: &Help) {
     let (short, long): (Vec<_>, Vec<_>) = h.effect.iter().partition(|(text, _)| text.chars().count() < 60);
     let at = if h.reason.is_some() { 0 } else { runs.len() };
     for (text, colour) in short {
-        runs.insert(at, vec![words(text.as_str(), 13.0, Weight::Semibold, *colour)]);
+        runs.insert(at, vec![words(text.as_str(), SMALL, Weight::Semibold, *colour)]);
     }
     for (text, colour) in long {
-        blocks.push(Block::Words { text: text.clone(), size: 13.0, weight: Weight::Semibold, colour: *colour, lines: 3 });
+        blocks.push(Block::Words { text: text.clone(), size: SMALL, weight: Weight::Semibold, colour: *colour, lines: 3 });
     }
     if !runs.is_empty() {
         blocks.push(Block::Runs { runs, gap: 20.0 });
     }
+    blocks.extend(wordy);
     if let Some((text, colour)) = h.status.as_ref().filter(|_| !h.card) {
         blocks.push(Block::Words { text: text.clone(), size: 13.0, weight: Weight::Regular, colour: *colour, lines: 3 });
     }
-    s.stack(area(X, HELP[0] + 25.0, WIDE, HELP[1] - HELP[0] - 25.0), 19.0, blocks);
+    s.stack(area(LEFT, HELP[0] + NAME, WIDE, HELP[1] - HELP[0] - NAME - UNDER), PITCH, blocks);
 }
 
 /// The text's lines in `width` at `size`, about, and rather one more: how much of the card they are given.
@@ -650,67 +666,78 @@ pub(super) fn lines(text: &str, width: f32, size: f32) -> usize {
     (about_wide(text, size) * 0.92 / width + 0.2).ceil() as usize
 }
 
-/// The table beside the drawer: a card cut on the same slant, whose lines follow it.
+/// The table beside the panel: a card of the same glass, as high as its lines ask.
 fn card(s: &mut Scene, h: &Help) {
-    const PAD: f32 = 26.0;
-    const LINE: f32 = 25.0;
+    const PAD: f32 = 24.0;
+    const LINE: f32 = 26.0;
     const NOTE: f32 = 18.0;
-    let at = |y: f32| edge(y) + CARD_GAP;
-    let wide = CARD - 2.0 * PAD;
-    let table = CARD_AT + 46.0;
+    let (x, wide) = (END + CARD_GAP + PAD, CARD - 2.0 * PAD);
+    let title = CARD_AT + 30.0;
+    let table = CARD_AT + 54.0;
     let pairs = h.pairs.get(1..).unwrap_or_default();
     let rows = if pairs.is_empty() { h.facts.len() } else { pairs.len() };
     let under = table + LINE * rows as f32;
-    let note = h.status.as_ref().map_or(0, |(text, _)| lines(text, wide - 24.0, 13.0).min(8)) as f32 * NOTE;
-    let end = under + if note > 0.0 { 12.0 + note } else { 0.0 } + 16.0;
-    let side = |y: f32, by: f32| [at(y) + by, y];
-    s.aside = vec![side(CARD_AT, 0.0), side(CARD_AT, CARD), side(end, CARD), side(end, 0.0)];
-    s.shape(vec![side(CARD_AT, 0.0), side(CARD_AT, 3.0), side(end, 3.0), side(end, 0.0)], Fill::falling(theme::GREEN, 1.0, 0.15));
-    let title = CARD_AT + 25.0;
-    heading(s, at(title) + PAD, title, t("menu.card.details"));
+    let note = h.status.as_ref().map_or(0, |(text, _)| lines(text, wide, 13.0).min(8)) as f32 * NOTE;
+    let end = under + if note > 0.0 { 14.0 + note } else { 0.0 } + 18.0;
+    s.plate(area(END + CARD_GAP, CARD_AT, CARD, end - CARD_AT), RADIUS);
+    heading(s, x, title, t("menu.card.details"));
     /// Where each column of a comparison ends.
     const COLUMNS: [f32; 3] = [0.58, 0.77, 1.0];
-    let column = |s: &mut Scene, y: f32, i: usize, text: &str, colour: Rgb| {
-        ending(s, at(y) + PAD + wide * COLUMNS[i], y, text, 13.0, colour, 0.0);
-    };
+    let column = |s: &mut Scene, y: f32, i: usize, text: &str, colour: Rgb| ending(s, x + wide * COLUMNS[i], y, text, SMALL, colour, 0.0);
     if let Some((_, first, second, ..)) = h.pairs.first() {
-        column(s, title, 0, first, theme::GREEN);
-        column(s, title, 1, second, theme::BRIGHT);
+        column(s, title, 0, first, theme::ACCENT_DEEP);
+        column(s, title, 1, second, theme::ACCENT);
     }
     for (i, (name, first, second, change, colour)) in pairs.iter().enumerate() {
         let y = table + LINE * (i as f32 + 0.5);
-        hairline(s, at(y) + PAD, y - LINE / 2.0, wide);
-        s.text_max(at(y) + PAD, y, name.as_str(), 13.0, Weight::Regular, theme::DIM, wide * 0.43);
+        s.separator(x, y - LINE / 2.0, wide);
+        s.text_max(x, y, name.as_str(), 13.0, Weight::Regular, theme::DIM, wide * 0.43);
         column(s, y, 0, first, theme::TEXT);
         column(s, y, 1, second, theme::WHITE);
         column(s, y, 2, change, *colour);
     }
     for (i, (name, value, colour)) in h.facts.iter().enumerate().filter(|_| pairs.is_empty()) {
         let y = table + LINE * (i as f32 + 0.5);
-        hairline(s, at(y) + PAD, y - LINE / 2.0, wide);
-        s.text_max(at(y) + PAD, y, name.as_str(), 13.0, Weight::Regular, theme::DIM, wide * 0.54);
-        ending(s, at(y) + PAD + wide, y, value, 13.0, *colour, wide * 0.44);
+        // A value without a name goes on with the one over it.
+        if !name.is_empty() {
+            s.separator(x, y - LINE / 2.0, wide);
+        }
+        // The name has what a short value leaves of the line.
+        let room = (wide - about_wide(value, SMALL) - 12.0).max(wide * 0.54);
+        s.text_max(x, y, name.as_str(), 13.0, Weight::Regular, theme::DIM, room);
+        ending(s, x + wide, y, value, SMALL, *colour, wide * 0.44);
     }
     if let Some((text, colour)) = &h.status {
-        let y = under + 12.0;
+        s.separator(x, under, wide);
         let block = Block::Words { text: text.clone(), size: 13.0, weight: Weight::Regular, colour: *colour, lines: 8 };
-        s.stack(area(at(y) + PAD, y, wide - 24.0, note), NOTE, vec![block]);
+        s.stack(area(x, under + 14.0, wide, note), NOTE, vec![block]);
     }
 }
 
+/// A button's pill with its words: the main one in silver, any other outlined; the line of the accent around the one
+/// the keys are on.
 pub(super) fn button(s: &mut Scene, a: Area, text: &str, focused: bool, usable: bool, main: bool) {
-    let (fill, colour, weight) = if usable && focused {
-        (Fill::solid(theme::BRIGHT), theme::INK, Weight::Bold)
-    } else if usable && main {
-        (Fill::solid(theme::GREEN), theme::INK, Weight::Bold)
+    let main = main && usable;
+    if main {
+        s.button(a, true);
     } else {
-        (Fill::veil(theme::WHITE, 0.08), if usable { theme::WHITE } else { theme::DIM }, Weight::Semibold)
-    };
-    s.slant(a, fill);
-    if focused {
-        s.slant_border(area(a.x - 3.0, a.y - 3.0, a.w + 6.0, a.h + 6.0), 1.5, theme::GREEN);
+        if focused {
+            s.fill(a, a.h / 2.0, Fill::veil(theme::PILL, theme::PILL_COVER));
+        }
+        s.rim(a, a.h / 2.0, Fill::solid(if usable { theme::RIM } else { theme::LINE }));
     }
-    centred(s, a, text, 13.5, weight, colour, a.w - 18.0);
+    if focused {
+        s.focus(a, a.h / 2.0);
+    }
+    let colour = if main {
+        theme::INK
+    } else if usable {
+        theme::WHITE
+    } else {
+        theme::DIM
+    };
+    let room = a.w - 20.0;
+    centred(s, a, text, if about_wide(text, 15.0) > room { 13.5 } else { 15.0 }, Weight::Semibold, colour, room);
 }
 
 fn actions(s: &mut Scene, v: &View, shown: Shown) {
@@ -718,63 +745,69 @@ fn actions(s: &mut Scene, v: &View, shown: Shown) {
         button(s, action_area(i, shown.actions), action.text, v.action == Some(i), action.usable, action.main);
     }
     if let Some(note) = &v.note {
-        s.paragraph(LEFT + 3.0, NOTE, 508.0, 16.0, 2, note.as_str(), 13.0, theme::AMBER);
+        s.paragraph(LEFT, NOTE, RIGHT - LEFT, 16.0, 2, note.as_str(), 13.0, note_colour(note));
     }
 }
 
 fn footer(s: &mut Scene, v: &View) {
-    let run = |&(key, what): &(&'static str, &'static str)| vec![Part::Key { text: key.into(), size: 12.0 }, words(what, 12.5, Weight::Regular, theme::TEXT)];
-    s.stack(area(36.0, KEYS, 738.0, 52.0), 26.0, vec![Block::Runs { runs: v.hints.iter().map(run).collect(), gap: 16.0 }]);
+    const X: f32 = 36.0;
+    const PITCH: f32 = 22.0;
+    const GAP: f32 = 14.0;
+    const SIZE: f32 = 12.5;
+    let wide = END - 20.0 - X;
+    // One line of keys is in the middle of the foot; keys that may ask for a second one start higher.
+    let long = v.hints.iter().map(|(key, what)| (about_wide(key, 12.0) + 18.0).max(40.0) + 8.0 + about_wide(what, SIZE) + GAP).sum::<f32>() - GAP;
+    let high = PITCH * if long > wide { 2.0 } else { 1.0 };
+    let run = |&(key, what): &(&'static str, &'static str)| vec![Part::Key { text: key.into(), size: 12.0 }, words(what, SIZE, Weight::Regular, theme::DIM)];
+    s.stack(area(X, (FOOT + BOTTOM - high) / 2.0, wide, high), PITCH, vec![Block::Runs { runs: v.hints.iter().map(run).collect(), gap: GAP }]);
 }
 
 fn dialog(s: &mut Scene, d: &DialogView) {
     let [top, high] = DIALOG;
     let [from, to] = DIALOG_WORDS;
     // What is under it waits for the answer.
-    let all = [[0.0, 0.0], [s.width, 0.0], [s.width, HEIGHT], [0.0, HEIGHT]];
-    s.shape(all.into(), Fill::veil(theme::EDGE, 0.66));
-    let lean = |y: f32| edge(y) - edge(top + high);
-    let side = |x: f32, y: f32| [x + lean(y), y];
-    let (left, right, bottom) = (from - 66.0, to + 24.0, top + high);
-    let corners = vec![side(left, top), side(right, top), side(right, bottom), side(left, bottom)];
-    s.shape(corners.clone(), Fill::solid(theme::SOLID));
-    s.line(corners.iter().copied().chain([corners[0]]).collect(), 1.0, theme::RIM);
-    s.shape(vec![side(left, top), side(left + 4.0, top), side(left + 4.0, bottom), side(left, bottom)], Fill::falling(theme::GREEN, 1.0, 0.35));
-    s.text_max(from, top + 40.0, d.title.as_str(), 22.0, Weight::Display, theme::WHITE, to - from);
-    s.stack(area(from, top + 62.0, to - from, 111.0), 22.0, vec![Block::Words {
+    for (glass, radius) in s.plates.clone() {
+        s.fill(glass, radius, Fill::veil(theme::SCRIM, theme::SCRIM_COVER));
+    }
+    s.sheet(area(from - DIALOG_PAD, top, to - from + 2.0 * DIALOG_PAD, high), RADIUS);
+    s.text_max(from, top + 44.0, d.title.as_str(), 22.0, Weight::Semibold, theme::WHITE, to - from);
+    s.stack(area(from, top + 66.0, to - from, 110.0), 22.0, vec![Block::Words {
         text: d.about.clone(),
         size: 15.0,
         weight: Weight::Regular,
         colour: theme::TEXT,
         lines: 5,
     }]);
+    // The answer the keys are on is the one in silver.
     for (i, text) in d.buttons.iter().enumerate() {
-        button(s, button_area(i, d.buttons.len()), text, d.at == i, true, false);
+        button(s, button_area(i, d.buttons.len()), text, d.at == i, true, d.at == i);
     }
 }
 
 /// The menu as `v` has it, everything where `shown` says it is.
 pub(super) fn draw(v: &View, shown: Shown) -> Scene {
-    let mut s = drawer(v.help.card);
+    let mut s = frame(v.help.card);
     header(&mut s, v);
     sidebar(&mut s, v);
-    s.text_max(LEFT, 146.0, v.title, 31.0, Weight::Display, theme::WHITE, RIGHT - LEFT - 70.0);
-    if about_wide(v.about_title, 13.5) * 0.92 < RIGHT - LEFT {
-        s.text(LEFT, 180.0, v.about_title, 13.5, Weight::Regular, theme::DIM, Align::Left);
+    s.flow(LEFT, 112.0, Align::Left, 0.0, vec![Part::Text { text: v.title.into(), size: 26.0, weight: Weight::Semibold, colour: theme::WHITE, spacing: -1.0 }]);
+    if about_wide(v.about_title, 14.0) * 0.92 < RIGHT - LEFT {
+        s.text_max(LEFT, 139.0, v.about_title, 14.0, Weight::Regular, theme::DIM, RIGHT - LEFT);
     } else {
-        s.paragraph(LEFT, 174.0, RIGHT - LEFT, 15.0, 2, v.about_title, 12.5, theme::DIM);
+        s.paragraph(LEFT, 136.0, RIGHT - LEFT, 15.0, 2, v.about_title, 12.5, theme::DIM);
     }
     if let Some(selected) = v.selected.filter(|_| v.total > 0) {
-        s.text(RIGHT, 150.0, format!("{} / {}", selected + 1, v.total), 13.0, Weight::Semibold, theme::DIM, Align::Right);
+        s.text(RIGHT, 116.0, format!("{} / {}", selected + 1, v.total), 13.0, Weight::Semibold, theme::DIM, Align::Right);
     }
     for (slot, r) in v.rows.iter().enumerate() {
-        row(&mut s, row_area(slot, shown.heads), r, v.selected == Some(v.first + slot));
+        let at = v.first + slot;
+        // (Under the last one is the line over what the selected row does.)
+        row(&mut s, row_area(slot, shown.heads), r, v.selected == Some(at), v.selected != Some(at + 1) && slot + 1 < v.rows.len());
     }
     if v.total > v.rows.len() {
-        let track = area(807.0, ROWS[0] + FIRST_HEAD, 3.0, ROWS[1] - ROWS[0] - FIRST_HEAD);
+        let track = area(ROW[1] + 6.0, ROWS[0] + FIRST_HEAD, 3.0, ROWS[1] - ROWS[0] - FIRST_HEAD);
         let of = |rows: usize| track.h * rows as f32 / v.total as f32;
-        s.shape(vec![[track.x, track.y], [track.x + track.w, track.y], [track.x + track.w, track.y + track.h], [track.x, track.y + track.h]], Fill::veil(theme::WHITE, 0.10));
-        s.rect(Area { y: track.y + of(v.first), h: of(v.rows.len()), ..track }, 0.0, theme::GREEN);
+        s.rect(track, 1.5, theme::LINE);
+        s.rect(Area { y: track.y + of(v.first), h: of(v.rows.len()), ..track }, 1.5, theme::RIM);
     }
     help(&mut s, &v.help);
     actions(&mut s, v, shown);
@@ -794,40 +827,63 @@ mod tests {
 
     #[test]
     fn the_header_logo_sits_left_of_the_wordmark_and_inside_the_header() {
-        let mut s = Scene::new(WIDTH[0], HEIGHT);
+        let mut s = Scene::new(WIDTH, HEIGHT);
         wordmark(&mut s);
         let logo = s.items.iter().find_map(|i| match i {
-            Item::Logo { area, .. } => Some(*area),
+            Item::Logo { area, colour } => Some((*area, *colour)),
             _ => None,
         });
-        let logo = logo.expect("the header draws the logo");
-        assert!(logo.x >= 0.0 && logo.y >= 0.0 && logo.y + logo.h <= HEADER);
+        let (logo, colour) = logo.expect("the header draws the logo");
+        assert!(logo.x >= INSET && logo.y >= INSET && logo.y + logo.h <= HEADER);
         assert!(logo.x + logo.w < WORDMARK_X, "the logo does not cover the wordmark");
-        assert_eq!(s.texts(), format!("VICTORY SUSPECT\nNVIDIA Edition {LABEL}"));
+        assert_eq!(colour, theme::MARK, "the brand is cold white, never the accent");
+        assert_eq!(s.texts(), format!("SUSPECT\nCLASSIC\n{VERSION}"));
     }
 
-    /// Nothing overlaps, and nothing goes past the slanted side.
+    /// Nothing overlaps, and nothing goes past the panel's glass.
     #[test]
     fn the_zones_do_not_overlap() {
-        let ends = |a: Area| a.x + a.w < edge(a.y + a.h);
-        assert!(ends(close()) && close().y + close().h < HEADER);
-        let last = category(super::super::rows::PAGES.len() - 1);
-        assert!(HEADER <= CATEGORY_AT && last.y + last.h <= KEYS, "{}", last.y + last.h);
-        assert!(SIDE < ROW[0] && ROW[0] < LEFT && RIGHT < ROW[1]);
-        assert!(ROW[1] < edge(ROWS[1]) && ROWS[1] <= HELP[0] && HELP[1] <= ACTIONS);
+        let on = |a: Area| a.x >= INSET && a.y >= INSET && a.x + a.w <= END && a.y + a.h <= BOTTOM;
+        assert!(on(close()) && close().y + close().h < HEADER);
+        let (first, last) = (category(0), category(super::super::rows::PAGES.len() - 1));
+        assert!(HEADER <= CATEGORY_AT && last.y + last.h <= FOOT && on(first) && first.x + first.w <= SIDE, "{}", last.y + last.h);
+        assert!(SIDE < ROW[0] && ROW[0] < LEFT && RIGHT < ROW[1] && ROW[1] < END);
+        assert!(HEADER < ROWS[0] && ROWS[1] <= HELP[0] && HELP[1] <= ACTIONS && ACTIONS + 36.0 < NOTE && NOTE < FOOT && FOOT + 44.0 < BOTTOM);
         assert!(LEFT < RESET[0] && RESET[1] < TRACK[0] && TRACK[1] < RIGHT && LEFT < FIELD[0] && FIELD[0] + 2.0 * ARROW < FIELD[1] && FIELD[1] <= ROW[1]);
-        // The button leans past its right end at its top, and a drag starts a little before the track.
-        assert!(RESET[1] + 4.0 <= TRACK[0] - super::super::mouse::NEAR && LEFT < LONG_FIELD && LONG_FIELD < FIELD[0]);
+        // A drag starts a little before the track, where the half of the knob that stands out of it is.
+        let near = super::super::mouse::NEAR;
+        assert!(RESET[1] + 4.0 <= TRACK[0] - near && KNOB / 2.0 <= near && LEFT < LONG_FIELD && LONG_FIELD < FIELD[0]);
+        assert!(SWITCH > FIELD[0] && BUTTON < RIGHT && RIGHT <= FIELD[1]);
         for letters in [[7, 9, 11, 14], [7, 18, 11, 14], [5, 7, 5, 11], [20, 30, 25, 40], [7, 9, 0, 0]] {
             let all: Vec<Area> = (0..4).filter(|&i| letters[i] > 0).map(|i| action_area(i, letters)).collect();
-            assert!(all.windows(2).all(|a| a[0].x + a[0].w < a[1].x), "{all:?}");
-            assert!(all.iter().all(|&a| a.x >= LEFT && a.x + a.w <= RIGHT + 0.01 && ends(a) && a.y + a.h < NOTE), "{all:?}");
+            // (The line around the one the keys are on goes four units out of it.)
+            assert!(all.windows(2).all(|a| a[0].x + a[0].w + 8.0 < a[1].x), "{all:?}");
+            assert!(all.iter().all(|&a| a.x >= LEFT && a.x + a.w <= RIGHT + 0.01 && on(a) && a.y + a.h < NOTE - 8.0), "{all:?}");
         }
+        let sheet = area(DIALOG_WORDS[0] - DIALOG_PAD, DIALOG[0], DIALOG_WORDS[1] - DIALOG_WORDS[0] + 2.0 * DIALOG_PAD, DIALOG[1]);
+        assert!(on(sheet));
         for of in 1..=3 {
             let all: Vec<Area> = (0..of).map(|i| button_area(i, of)).collect();
-            assert!(all.windows(2).all(|a| a[0].x + a[0].w < a[1].x) && all.iter().all(|&a| ends(a)), "{all:?}");
+            let inside = |a: &Area| a.x >= DIALOG_WORDS[0] && a.x + a.w <= DIALOG_WORDS[1] + 0.01 && a.y + a.h + 8.0 < sheet.y + sheet.h;
+            assert!(all.windows(2).all(|a| a[0].x + a[0].w + 8.0 < a[1].x) && all.iter().all(inside), "{all:?}");
         }
-        assert!(edge(CARD_AT) + CARD_GAP + CARD <= WITH_CARD, "{}", edge(CARD_AT) + CARD_GAP + CARD);
+        assert!(END + CARD_GAP + CARD + INSET <= WITH_CARD && CARD_AT >= INSET);
+    }
+
+    /// The panel is glass with round corners, and so are the card beside it and a question over it; nothing of it is
+    /// cut on a slant, softened behind or seen through more at one side.
+    #[test]
+    fn the_panel_is_round_glass_and_nothing_is_slanted() {
+        let asked = DialogView { title: "A question".into(), about: "About it.".into(), buttons: vec!["Yes", "No"], at: 0 };
+        let facts = vec![("A fact".to_owned(), "Its value".to_owned(), theme::WHITE)];
+        let view = View { help: Help { card: true, facts, ..Help::default() }, dialog: Some(asked), ..View::default() };
+        let s = draw(&view, Shown { buttons: 2, ..Shown::default() });
+        assert_eq!((s.width, s.height), (WITH_CARD, HEIGHT));
+        assert!(s.outline.is_empty() && s.aside.is_empty() && s.veil.is_none() && !s.glass && s.at.is_none());
+        assert_eq!(s.plates.len(), 2, "the panel and the card; the question is on the panel");
+        assert_eq!(s.plates[0], (panel(), RADIUS));
+        assert!(s.plates.iter().all(|(a, radius)| *radius == RADIUS && a.x >= INSET && a.x + a.w <= s.width - INSET + 0.01 && a.y >= INSET && a.y + a.h <= BOTTOM));
+        assert!(!s.items.iter().any(|item| matches!(item, Item::Shape { .. } | Item::Glow { .. })));
     }
 
     /// Every row of a list can be gone to, is shown whole with the heading of its group, and nothing jumps as long as

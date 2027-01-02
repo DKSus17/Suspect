@@ -281,7 +281,7 @@ fn the_prewarm_screen_its_banner_and_their_fade_never_allocate_once_warmed() {
     let mut faded = 0;
     let mut drawn = 0;
     let n = allocations(|| {
-        shell.set_prewarm_titles("COMPILING PIPELINES", "LOADING PIPELINES");
+        shell.set_prewarm_titles("Compiling pipelines", "Loading pipelines");
         for i in 0..=480u64 {
             t += 1.0 / 120.0;
             rev += 1;

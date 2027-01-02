@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Suspect Launcher
+Comment=Install, set up and start Suspect (experimental on Linux)
+Exec="@PROGRAM@"
+Icon=suspect-launcher
+Terminal=false
+Categories=Game;
+Actions=play;
+
+[Desktop Action play]
+Name=Play
+Name[es]=Jugar
+Exec="@PROGRAM@" --play

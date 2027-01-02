@@ -2,7 +2,7 @@
 //! The Storage page: where the game keeps its caches, saved games and settings, how much each
 //! takes, and the few safe things the player can do with them.
 //!
-//! Places (all below `%LOCALAPPDATA%\VIctorySuspect`, this edition's own):
+//! Places (all below `%LOCALAPPDATA%\Suspect`, this edition's own; `VIctorySuspect` before 3.0.0):
 //! - `suspect-cache` (`SUSPECT_CACHE_DIR`): the translated shaders, the pipelines and their list, the
 //!   decoded DirectStorage store (`dstorage`) and the launcher's "prepared" marks; the engines after
 //!   2.0.0-beta have theirs in `suspect-cache-2`;
@@ -46,13 +46,15 @@ pub struct StorageState {
     /// The settings of the engines after 2.0.0-beta.
     pub settings_toml: Place,
     pub backups: String,
+    /// VIrage's own caches, both engines' together.
+    pub virage: Place,
 }
 
 fn seconds(t: std::time::SystemTime) -> u64 {
     t.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
-fn plain_dir(path: &Path) -> bool {
+pub(crate) fn plain_dir(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink())
 }
 
@@ -80,6 +82,7 @@ pub fn cache_dirs(private: &Path) -> Vec<(&'static str, PathBuf)> {
     vec![
         ("engine", crate::cachesize::engine_cache_in(private)),
         ("engine2", crate::cachesize::toml_cache_in(private)),
+        ("native", crate::cachesize::native_cache_in(private)),
     ]
 }
 
@@ -87,7 +90,7 @@ pub fn title_dir(private: &Path) -> PathBuf {
     private.join("data").join(TITLE)
 }
 
-fn place(id: &'static str, path: &Path, measure_it: bool, parts: bool) -> Place {
+pub(crate) fn place(id: &'static str, path: &Path, measure_it: bool, parts: bool) -> Place {
     let exists = path.exists();
     let mut p = Place { id, path: path.display().to_string(), exists, bytes: None, files: None, modified: 0, parts: Vec::new() };
     if measure_it && exists {
@@ -140,27 +143,70 @@ pub fn state(private: &Path, backups: &Path, measure_it: bool) -> StorageState {
         settings: place("settings", &title_dir(private).join("settings.ini"), measure_it, false),
         settings_toml: place("settings_toml", &private.join("data").join(crate::dialect::TOML), measure_it, false),
         backups: backups.display().to_string(),
+        virage: virage_place(private),
     }
 }
 
 /// Deletes the cache `id` (the game must be closed: the caller checks). Only one of the known
 /// folders, only a real folder (not a link) and only below `private`; the bytes freed.
 pub fn delete_cache(private: &Path, id: &str) -> Result<u64, String> {
-    let (_, path) = cache_dirs(private).into_iter().find(|(i, _)| *i == id).ok_or("unknown cache")?;
-    // The engines' caches may sit where the player chose: then only their own two folders.
-    let chosen = crate::cachesize::custom_cache(private).is_some_and(|c| c == path || c.with_file_name(crate::home::TOML_CACHE_FOLDER) == path);
+    let (_, path) = cache_dirs(private).into_iter().find(|(i, _)| *i == id).ok_or("cache_other")?;
+    // The engines' caches may sit where the player chose: then only their own three folders.
+    let chosen = crate::cachesize::custom_cache(private).is_some_and(|c| {
+        c == path || [crate::home::TOML_CACHE_FOLDER, crate::home::NATIVE_CACHE_FOLDER].iter().any(|name| c.with_file_name(name) == path)
+    });
     if !chosen && (!path.starts_with(private) || path == private) {
-        return Err("that folder is not one of the game's caches".into());
+        return Err("cache_other".into());
     }
     if !path.exists() {
         return Ok(0);
     }
     if !plain_dir(&path) {
-        return Err("that cache is a link to another folder: delete it by hand".into());
+        return Err("cache_link".into());
     }
     let (bytes, _, _) = measure(&path);
-    std::fs::remove_dir_all(&path).map_err(|e| format!("could not delete everything (a file may be in use): {e}"))?;
+    std::fs::remove_dir_all(&path).map_err(|e| format!("cache_in_use:{e}"))?;
     Ok(bytes)
+}
+
+/// The cache VIrage's runs keep for `engine`, apart from the player's (`virage_run.rs` sets it).
+pub fn virage_cache(private: &Path, engine: &str) -> PathBuf {
+    let cache = if engine == crate::native::NATIVE { "cache-next" } else { "cache" };
+    private.join("virage").join(engine).join(cache)
+}
+
+/// Both of them, each with a first copy that was cut short beside it. Never VIrage's sessions or exports.
+fn virage_caches(private: &Path) -> [PathBuf; 4] {
+    let [a, b] = [crate::native::CLASSIC, crate::native::NATIVE].map(|engine| virage_cache(private, engine));
+    [a.with_extension("part"), a, b.with_extension("part"), b]
+}
+
+/// One place for the four. Few files: measured every time.
+fn virage_place(private: &Path) -> Place {
+    let dirs = virage_caches(private);
+    let bytes = dirs.iter().map(|d| measure(d).0).sum();
+    Place { id: "virage", path: private.join("virage").display().to_string(), exists: dirs.iter().any(|d| d.exists()), bytes: Some(bytes), files: None, modified: 0, parts: Vec::new() }
+}
+
+/// Deletes VIrage's caches (the game must be closed: the caller checks): the bytes freed. Every one has to be a real
+/// folder where it says it is, with no link on the way, or none is deleted.
+pub fn delete_virage_caches(private: &Path) -> Result<u64, String> {
+    let there: Vec<PathBuf> = virage_caches(private).into_iter().filter(|d| std::fs::symlink_metadata(d).is_ok()).collect();
+    if there.is_empty() {
+        return Ok(0);
+    }
+    let own = std::fs::canonicalize(private).map_err(|e| e.to_string())?;
+    let ours = |d: &PathBuf| plain_dir(d) && d.strip_prefix(private).is_ok_and(|below| std::fs::canonicalize(d).is_ok_and(|real| real == own.join(below)));
+    if !there.iter().all(ours) {
+        return Err("cache_link".into());
+    }
+    let mut freed = 0;
+    for dir in there {
+        let bytes = measure(&dir).0;
+        std::fs::remove_dir_all(&dir).map_err(|e| format!("cache_in_use:{e}"))?;
+        freed += bytes;
+    }
+    Ok(freed)
 }
 
 /// The graphics driver's own shader caches, shared with every other game.
@@ -191,10 +237,10 @@ fn empty(dir: &Path) -> u64 {
     freed
 }
 
-/// `VIctory Suspect Saves 2026-12-08 21-30-05.zip`, or with `prefix` ("before restore").
+/// `Suspect Saves 2026-12-08 21-30-05.zip`, or with `prefix` ("before restore").
 pub fn backup_name(prefix: &str, now: std::time::SystemTime) -> String {
     let (y, mo, d, h, mi, s) = civil(seconds(now) as i64 + local_offset_s());
-    let head = if prefix.is_empty() { "VIctory Suspect Saves".to_string() } else { format!("VIctory Suspect Saves ({prefix})") };
+    let head = if prefix.is_empty() { "Suspect Saves".to_string() } else { format!("Suspect Saves ({prefix})") };
     format!("{head} {y:04}-{mo:02}-{d:02} {h:02}-{mi:02}-{s:02}.zip")
 }
 
@@ -219,7 +265,7 @@ pub(crate) fn local_offset_s() -> i64 {
 }
 
 /// Year, month, day, hour, minute, second of `secs` since 1970 (proleptic Gregorian).
-fn civil(secs: i64) -> (i64, u32, u32, u32, u32, u32) {
+pub(crate) fn civil(secs: i64) -> (i64, u32, u32, u32, u32, u32) {
     let days = secs.div_euclid(86_400);
     let rem = secs.rem_euclid(86_400);
     let z = days + 719_468;
@@ -269,7 +315,7 @@ pub fn backup(private: &Path, folder: &Path, prefix: &str) -> Result<Option<Path
     if !plain_dir(&title.join("saves")) {
         return Ok(None);
     }
-    std::fs::create_dir_all(folder).map_err(|e| format!("cannot make the backup folder: {e}"))?;
+    std::fs::create_dir_all(folder).map_err(|e| format!("backup_failed:{e}"))?;
     let mut target = folder.join(backup_name(prefix, std::time::SystemTime::now()));
     let mut n = 2;
     while target.exists() {
@@ -295,7 +341,7 @@ pub fn backup(private: &Path, folder: &Path, prefix: &str) -> Result<Option<Path
     };
     if let Err(e) = write() {
         let _ = std::fs::remove_file(&part);
-        return Err(format!("the backup could not be written: {e}"));
+        return Err(format!("backup_failed:{e}"));
     }
     std::fs::rename(&part, &target).map_err(|e| e.to_string())?;
     Ok(Some(target))
@@ -317,12 +363,12 @@ pub fn restore(private: &Path, zip: &Path, auto_folder: &Path) -> Result<Option<
     let check = unpacked.and_then(|()| {
         let saves = staging.join("saves");
         if !plain_dir(&saves) {
-            return Err("that file is not a backup of saved games made by the launcher (no saves folder inside)".to_string());
+            return Err("backup_other".to_string());
         }
         let mut found = Vec::new();
         crate::saves::find_containers(&saves, 0, &mut found);
         if found.is_empty() {
-            return Err("that backup holds no saved game of this game".to_string());
+            return Err("saves_none".to_string());
         }
         Ok(())
     });
@@ -349,10 +395,10 @@ pub fn restore(private: &Path, zip: &Path, auto_folder: &Path) -> Result<Option<
                 continue;
             }
             if title.join(name).exists() {
-                std::fs::rename(title.join(name), aside.join(name)).map_err(|e| format!("could not move the current {name} aside: {e}"))?;
+                std::fs::rename(title.join(name), aside.join(name)).map_err(|e| format!("backup_restore:{e}"))?;
                 moved.push(name);
             }
-            std::fs::rename(staging.join(name), title.join(name)).map_err(|e| format!("could not put the backup's {name} in place: {e}"))?;
+            std::fs::rename(staging.join(name), title.join(name)).map_err(|e| format!("backup_restore:{e}"))?;
             placed.push(name);
         }
         Ok(())
@@ -381,7 +427,13 @@ pub fn documents() -> Option<PathBuf> {
 }
 
 pub fn default_backups() -> Option<PathBuf> {
-    documents().map(|d| d.join("VIctory Suspect Backups"))
+    documents().map(|d| backups_in(&d))
+}
+
+/// The folder of before 3.0.0 while the player has it, with the backups made until then; else the one of now.
+fn backups_in(documents: &Path) -> PathBuf {
+    let before = documents.join("VIctory Suspect Backups");
+    if before.is_dir() { before } else { documents.join("Suspect Backups") }
 }
 
 #[cfg(test)]
@@ -398,6 +450,16 @@ mod tests {
     fn put(path: &Path, text: &str) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
+    }
+
+    #[test]
+    fn the_backups_stay_in_the_folder_the_player_has_them_in() {
+        let documents = scratch("backups-folder");
+        assert_eq!(backups_in(&documents), documents.join("Suspect Backups"));
+        assert!(std::fs::read_dir(&documents).unwrap().next().is_none(), "asking makes no folder");
+        put(&documents.join("VIctory Suspect Backups").join("2026-11-02.zip"), "a backup of before 3.0.0");
+        assert_eq!(backups_in(&documents), documents.join("VIctory Suspect Backups"));
+        let _ = std::fs::remove_dir_all(&documents);
     }
 
     fn game(private: &Path, story: &str) {
@@ -439,11 +501,11 @@ mod tests {
     fn should_name_backups_by_the_date() {
         let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_796_752_945);
         let n = backup_name("", t);
-        assert!(n.starts_with("VIctory Suspect Saves 2026-12-0"), "{n}");
+        assert!(n.starts_with("Suspect Saves 2026-12-0"), "{n}");
         assert!(n.ends_with(".zip"));
         assert_eq!(civil(0), (1970, 1, 1, 0, 0, 0));
         assert_eq!(civil(951_782_400), (2000, 2, 29, 0, 0, 0));
-        assert!(backup_name("before restore", t).starts_with("VIctory Suspect Saves (before restore) "));
+        assert!(backup_name("before restore", t).starts_with("Suspect Saves (before restore) "));
     }
 
     /// `v3.new` is a save the engine has not finished, and takes away by itself. A folder the game names so in its own
@@ -500,9 +562,37 @@ mod tests {
         w.start_file("readme.txt", zip::write::SimpleFileOptions::default()).unwrap();
         w.write_all(b"hello").unwrap();
         w.finish().unwrap();
-        assert!(restore(&private, &bad, &private.join("backups")).is_err());
+        assert_eq!(restore(&private, &bad, &private.join("backups")).unwrap_err(), "backup_other");
         assert_eq!(story(&private), "mine");
         assert!(!private.join("backups").exists(), "nothing written before the check");
+        let _ = std::fs::remove_dir_all(&private);
+    }
+
+    #[test]
+    fn should_delete_virages_caches_and_nothing_beside_them() {
+        let private = scratch("virage-caches");
+        assert_eq!(delete_virage_caches(&private).unwrap(), 0);
+        let virage = private.join("virage");
+        let cache = |engine| virage_cache(&private, engine);
+        put(&cache(crate::native::CLASSIC).join("shaders").join("a"), "1234");
+        put(&cache(crate::native::NATIVE).join("pipelines.bin"), "123");
+        put(&cache(crate::native::NATIVE).with_extension("part").join("half"), "12");
+        let kept = [virage.join("sessions").join("s").join("session.json"), virage.join("exports").join("e").join("port.json"), private.join("suspect-cache-2").join("mine")];
+        kept.iter().for_each(|file| put(file, "kept"));
+        assert_eq!(state(&private, &private.join("b"), false).virage.bytes, Some(9));
+        assert_eq!(delete_virage_caches(&private).unwrap(), 9);
+        assert_eq!(state(&private, &private.join("b"), false).virage.bytes, Some(0));
+        assert!(!cache(crate::native::CLASSIC).exists() && kept.iter().all(|file| file.is_file()));
+        // A link on the way to one of them: none is deleted, also not the one that is in its place.
+        let outside = private.join("outside");
+        put(&outside.join("cache-next").join("theirs"), "x");
+        std::fs::remove_dir_all(virage.join("native")).unwrap();
+        let link = virage.join("native");
+        assert!(std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&link).arg(&outside).output().unwrap().status.success());
+        put(&cache(crate::native::CLASSIC).join("a"), "1");
+        assert_eq!(delete_virage_caches(&private).unwrap_err(), "cache_link");
+        assert!(cache(crate::native::CLASSIC).join("a").is_file() && outside.join("cache-next").join("theirs").is_file());
+        std::fs::remove_dir(&link).unwrap();
         let _ = std::fs::remove_dir_all(&private);
     }
 

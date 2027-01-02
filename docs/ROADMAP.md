@@ -1,4 +1,4 @@
-![VIctory Suspect · Testing roadmap](media/roadmap.svg)
+![Suspect · Testing roadmap](media/roadmap.svg)
 
 [Home](../README.md)  ·  [Guides](README.md)  ·  [Releases](https://github.com/DKSus17/Suspect/releases)
 
@@ -9,7 +9,7 @@ We test on an RTX 3070 with 8 GB. These are open questions that you can help wit
 | Area | Current evidence | What to record next |
 | --- | --- | --- |
 | **Display selection** | One SDR monitor | Check primary and secondary screens with SDR, HDR and mixed configurations. |
-| **Story mode menu** | Module loading | Open VISE with Insert in story mode and try it with keyboard and controller. |
+| **Your own mods in 3.0.0** | `Untested in the game` | Name and version of the mod, engine, what its row in **Mods** says after playing, and whether it works in story mode. |
 | **DLSS 5 on RTX 50** | `Untested by the team` | GPU, driver, style, strength, and how lights and faces look with it on and off. |
 | **Best picture on cards with more than 8 GB** | `Untested by the team` | GPU, resolution, real FPS and video memory in **F9**. |
 | **Texture streaming** | `Single sessions` | Repeat the same route at least three times per build. Keep the save, settings and stutter threshold fixed. |

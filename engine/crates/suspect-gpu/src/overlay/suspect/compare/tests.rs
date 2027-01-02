@@ -38,10 +38,10 @@ fn each_half_and_each_cut_out_is_from_its_own_frame() {
         assert_eq!((made.width, made.height), (plan.width, plan.height));
         assert_eq!(made.rgb.len(), (made.width * made.height * 3) as usize);
         assert_eq!((made.width, plan.main), (width.min(1920), (height as f32 * width.min(1920) as f32 / width as f32) as u32));
-        // Both sides of the line, at the top, the middle and the bottom of the large picture.
+        // Both sides of the line, at the top, the middle (beside its handle) and the bottom of the large picture.
         for share in [0.3f32, 0.5, 0.95] {
             let y = plan.main as f32 * share;
-            let line = plan.line_at(y);
+            let line = plan.line();
             let away = 24.0 * plan.s;
             let sides = [(line - away, RED), (line + away, BLUE), (2.0, RED), (plan.width as f32 - 3.0, BLUE)];
             for (x, colour) in sides {
@@ -66,10 +66,8 @@ fn everything_fits_at_every_size() {
         assert!(right[0] + plan.cut[0] < plan.width && left[1] + plan.cut[1] < plan.height);
         assert_eq!(plan.cut, plan.piece.map(|side| side * plan.zoom), "whole pixels only");
         assert!(plan.piece[0] <= width && plan.piece[1] <= height / 2);
-        // The line leaves the picture neither to the left nor to the right.
-        for y in [0.0, plan.main as f32] {
-            assert!((0.0..plan.width as f32).contains(&plan.line_at(y)), "{width}x{height}");
-        }
+        // The line is down the middle: each side has its half.
+        assert_eq!(plan.line() * 2.0, plan.width as f32, "{width}x{height}");
     }
 }
 
@@ -84,12 +82,17 @@ fn a_piece_of_the_frame_is_shown_pixel_for_pixel() {
         let at = [100, 60];
         let mut pixels = vec![[0; 3]; (plan.width * plan.height) as usize];
         cut_out(&mut pixels, &plan, &frame, at, plan.cuts[1]);
-        for (x, y) in [(0, 0), (1, 0), (plan.cut[0] - 1, plan.cut[1] - 1), (301, 77)] {
-            let [left, top] = plan.cuts[1];
-            let made = pixels[((top + y) * plan.width + left + x) as usize];
-            assert_eq!(made, fine(at[0] + x / zoom, at[1] + y / zoom), "{width}x{height} at {x} {y}");
+        let [left, top] = plan.cuts[1];
+        let made = |x: u32, y: u32| pixels[((top + y) * plan.width + left + x) as usize];
+        // Its four sides, past the round corners, and inside it.
+        for (x, y) in [(20, 0), (21, 0), (0, 20), (plan.cut[0] - 1, plan.cut[1] - 21), (plan.cut[0] - 21, plan.cut[1] - 1), (301, 77)] {
+            assert_eq!(made(x, y), fine(at[0] + x / zoom, at[1] + y / zoom), "{width}x{height} at {x} {y}");
         }
-        assert_eq!(pixels[((plan.cuts[1][1] - 1) * plan.width + plan.cuts[1][0]) as usize], [0; 3], "nothing over it");
+        // Nothing in the corners, which are round, nor over it.
+        for (x, y) in [(0, 0), (plan.cut[0] - 1, 0), (0, plan.cut[1] - 1), (plan.cut[0] - 1, plan.cut[1] - 1)] {
+            assert_eq!(made(x, y), [0; 3], "{width}x{height}: the corner at {x} {y}");
+        }
+        assert_eq!(pixels[((top - 1) * plan.width + left + 40) as usize], [0; 3], "nothing over it");
     }
 }
 
@@ -137,15 +140,89 @@ fn what_cannot_be_put_together_makes_no_picture() {
     assert!(compose(&none, &none, &words(1)).is_none());
 }
 
+/// A made-up frame of a game: a sky at dusk, a town with its windows lit and the ground before it. `fine`: as sharp
+/// as its size; else as one rendered at a third of it.
+fn game(width: u32, height: u32, fine: bool) -> Shot {
+    let step = if fine { 1 } else { 3 };
+    shot(width, height, move |x, y| {
+        let (x, y) = (x / step * step, y / step * step);
+        // In the units of a 1080p frame, so that every size shows the same scene.
+        let by = 1920.0 / width as f32;
+        let (u, v) = (x as f32 * by, y as f32 * by);
+        let ground = 700.0 + 30.0 * (u / 210.0).sin() + 14.0 * (u / 67.0).sin();
+        let block = (u / 80.0) as u32;
+        let top = 640.0 - (block.wrapping_mul(2_654_435_761) >> 24) as f32 * 1.5;
+        if v > ground {
+            let lit = 34 + ((u + v * 2.0) as u32 / 9 % 2) as u8 * 16;
+            [lit / 2, lit, lit / 2 + 12]
+        } else if v > top && u % 80.0 > 12.0 {
+            if (u as u32 / 6) % 3 == 0 && (v as u32 / 9) % 2 == 0 { [250, 214, 140] } else { [30, 40, 62] }
+        } else {
+            let down = (v / 700.0).clamp(0.0, 1.0).powf(1.6);
+            [24.0 + 216.0 * down, 44.0 + 126.0 * down, 92.0 + 28.0 * down].map(|c| c as u8)
+        }
+    })
+}
+
+/// With `SUSPECT_UI_SNAPSHOT` (a folder) the picture of two made-up frames is written there, as a 1080p and a 720p
+/// output make it, with the words of the menu's catalog (`SUSPECT_UI_SNAPSHOT_LANGUAGE`: in that language).
+#[test]
+fn a_picture_is_written_where_asked() {
+    let Ok(dir) = std::env::var("SUSPECT_UI_SNAPSHOT") else { return };
+    // The language is the whole process's, and the other tests read English: a process of its own.
+    if let Ok(language) = std::env::var("SUSPECT_UI_SNAPSHOT_LANGUAGE") {
+        if crate::overlay::ingame::tests::run_in_child_of("overlay::suspect::compare::tests", "a_picture_is_written_where_asked") {
+            return;
+        }
+        suspect_core::i18n::set_language(Some(&language));
+    }
+    let spanish = suspect_core::i18n::language() == "es";
+    let (t, say) = (suspect_core::i18n::own::text, suspect_core::i18n::own::format);
+    let side = |key: &str, fps: &str, card: &str| Side { name: t(key).to_owned(), fps: fps.into(), card: say("compare.card_time", &[&card]) };
+    let options: [[&str; 3]; 6] = if spanish {
+        [
+            ["Escalador", "DLSS Calidad", "DLSS Rendimiento"],
+            ["Trazado de rayos", "Completo", "Medio"],
+            ["Generaci\u{00F3}n de fotogramas", "Desactivada", "2x"],
+            ["Detalle de texturas", "Alto", "Medio"],
+            ["Sombras", "Ultra", "Altas"],
+            ["Niebla", "Alta", "Baja"],
+        ]
+    } else {
+        [
+            ["Upscaler", "DLSS Quality", "DLSS Performance"],
+            ["Ray tracing", "Full", "Medium"],
+            ["Frame generation", "Off", "2x"],
+            ["Texture detail", "High", "Medium"],
+            ["Shadows", "Ultra", "High"],
+            ["Fog", "High", "Low"],
+        ]
+    };
+    for (width, height) in [(1920, 1080), (1280, 720)] {
+        let words = Words {
+            sides: [side("compare.side_before", "41", "22.5"), side("compare.side_after", "63", "14.8")],
+            changed: t("compare.changed").to_owned(),
+            changes: options.iter().map(|[name, before, after]| Change { name: (*name).into(), before: (*before).into(), after: (*after).into() }).collect(),
+            more: say("compare.more", &[&(options.len() - MOST)]),
+            place: t(if zoom_of(width) > 1 { "compare.place" } else { "compare.place_real" }).to_owned(),
+            foot: t("compare.figures").to_owned(),
+            edition: format!("{} {}", crate::branding::EDITION.to_uppercase(), crate::branding::VERSION),
+        };
+        let made = compose(&game(width, height, false), &game(width, height, true), &words).unwrap();
+        let path = std::path::Path::new(&dir).join(format!("f3-compare-{height}p-{}.png", suspect_core::i18n::language()));
+        std::fs::write(path, crate::capture::photo::png(&made)).unwrap();
+    }
+}
+
 #[test]
 fn both_sides_figures_and_every_change_are_named() {
     let plan = Plan::of(2560, 1440).unwrap();
     let said = |changes: usize| layout(&plan, [300, 300], 2560, &words(changes)).texts();
     let few = said(2);
-    for text in ["BEFORE", "AFTER", "71", "58", "71 ms", "58 ms", "FPS", "WHAT CHANGES", "option 0", "old 0", "new 0", "option 1", "THE SAME PLACE", "Two seconds here", "VICTORY SUSPECT", "Edition"] {
+    for text in ["BEFORE", "AFTER", "71", "58", "71 ms", "58 ms", "FPS", "WHAT CHANGES", "option 0", "old 0", "new 0", "option 1", "THE SAME PLACE", "Two seconds here", "SUSPECT\nEdition"] {
         assert!(few.contains(text), "{text} is missing: {few}");
     }
-    assert!(!few.contains("+2 more"));
+    assert!(!few.contains("+2 more") && !few.contains("VICTORY"), "{few}");
     // Past four, the rest are counted.
     let many = said(MOST + 2);
     assert!(many.contains("option 3") && !many.contains("option 4") && many.contains("+2 more"), "{many}");

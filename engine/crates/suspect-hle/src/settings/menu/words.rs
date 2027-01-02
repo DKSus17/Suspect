@@ -3,6 +3,7 @@
 //! languages, the engine's own translation where it has one.
 
 use suspect_core::i18n::{self, own};
+use suspect_gpu::overlay::suspect::theme::{self, Rgb};
 use suspect_ingame_ui::SettingId;
 use suspect_settings_core::own::{OWN, OwnDef};
 use suspect_settings_core::registry::{Kind, RAW_BLOCK_REGISTRY};
@@ -18,6 +19,55 @@ pub(super) fn t(key: &'static str) -> &'static str {
 /// One with figures or names in it.
 pub(super) fn say(key: &str, args: &[&dyn std::fmt::Display]) -> String {
     own::format(key, args)
+}
+
+/// What a note under the actions tells of: what went wrong, what waits for the player and, of the rest, what was done.
+const WRONG: [&str; 13] = [
+    "menu.note.not_saved", "menu.note.preset_not_saved", "menu.note.controls_failed", "menu.note.bind_failed", "menu.note.clear_failed",
+    "menu.note.refused", "menu.note.code_wrong", "compare.failed", "compare.not_saved", "compare.not_taken", "compare.refused", "compare.not_back",
+    "bench.not_written",
+];
+const WAITS: [&str; 16] = [
+    "menu.note.waiting", "menu.note.staged", "menu.note.set_next", "menu.note.control_next", "menu.note.code_staged", "menu.note.code_partly",
+    "menu.note.bound_shared", "menu.note.fixed_by_launcher", "menu.note.key_taken", "menu.note.mnk_off", "menu.note.no_stable",
+    "menu.note.code_not_copied", "compare.step_before", "compare.step_after", "compare.only_left_out", "compare.shaders",
+];
+const DONE: [&str; 23] = [
+    "menu.note.set", "menu.note.applied", "menu.note.undone", "menu.note.discarded", "menu.note.kept", "menu.note.reverted", "menu.note.cancelled",
+    "menu.note.already_default", "menu.note.stable_same", "menu.note.bound", "menu.note.cleared", "menu.note.control_set", "menu.note.controls_default",
+    "menu.note.controls_reset", "menu.note.preset_saved", "menu.note.code_copied", "menu.note.code_copied_file", "menu.note.code_same",
+    "menu.note.bundle_asked", "menu.note.toast_shown", "compare.saved", "compare.saved_no_key", "bench.written",
+];
+
+/// Whether `text` is `template` with words in the place of its arguments.
+fn is_said(text: &str, template: &str) -> bool {
+    // (After the first, each piece starts with its argument's number.)
+    let mut pieces = template.split('{').enumerate().map(|(i, piece)| if i == 0 { piece } else { piece.split_once('}').map_or(piece, |(_, after)| after) });
+    let Some(mut rest) = pieces.next().and_then(|first| text.strip_prefix(first)) else { return false };
+    let mut pieces = pieces.peekable();
+    if pieces.peek().is_none() {
+        return rest.is_empty();
+    }
+    while let Some(piece) = pieces.next() {
+        if pieces.peek().is_none() {
+            return rest.ends_with(piece);
+        }
+        let Some((_, after)) = rest.split_once(piece) else { return false };
+        rest = after;
+    }
+    true
+}
+
+/// The colour of a note: only what went wrong has the error's, and only what waits or could not be done the warning's.
+pub(super) fn note_colour(note: &str) -> Rgb {
+    let one_of = |keys: &[&'static str]| keys.iter().any(|key| is_said(note, t(key)));
+    if one_of(&WRONG) {
+        theme::ERROR
+    } else if !one_of(&WAITS) && one_of(&DONE) {
+        theme::TEXT
+    } else {
+        theme::WARN
+    }
 }
 
 /// The engine's rows whose English is Suspect's too: the table says nothing, speaks of its first menu or of a
@@ -282,6 +332,18 @@ mod tests {
             let cut: Vec<_> = catalog(tag).into_iter().filter(|(key, text)| of_a_reason(key) && lines(text, WIDE, 13.0) > REASON_LINES).collect();
             assert!(cut.is_empty(), "{tag}: {cut:?}");
         }
+    }
+
+    #[test]
+    fn a_note_has_the_colour_of_what_it_tells() {
+        for (keys, colour) in [(&WRONG[..], theme::ERROR), (&WAITS[..], theme::WARN), (&DONE[..], theme::TEXT)] {
+            for key in keys {
+                assert!(own::lookup(key).is_some(), "{key}");
+                assert_eq!(note_colour(&own::format(key, &[&"Sharpness", &"0.6", &"bindings.ini"])), colour, "{key}");
+            }
+        }
+        assert!(is_said("Upscaler: DLSS.", "{0}: {1}.") && !is_said("Upscaler: DLSS", "{0}: {1}.") && !is_said("Kept.", "Kept. {0}"));
+        assert_eq!(note_colour("Something else."), theme::WARN);
     }
 
     #[test]

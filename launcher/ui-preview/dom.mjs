@@ -76,6 +76,7 @@ export class Element_ extends Node_ {
   getAttribute(k) { return this.attributes.get(k) ?? null; }
   toggleAttribute(k, on) { if (on) this.attributes.set(k, ''); else this.attributes.delete(k); }
   addEventListener(name, f) { (this.listeners[name] ??= []).push(f); }
+  removeEventListener(name, f) { this.listeners[name] = (this.listeners[name] || []).filter((g) => g !== f); }
   /** Runs what listens here and above, as an event that bubbles. */
   async fire(name, target = this) {
     for (let el = this; el; el = el.parentNode) for (const f of el.listeners[name] || []) await f({ target, currentTarget: el, preventDefault() {}, stopPropagation() {} });
@@ -124,7 +125,6 @@ export function makeDocument() {
   document.getElementById = (id) => document.querySelectorAll(`#${id}`)[0] ?? null;
   document.fonts = { ready: Promise.resolve() };
   document.activeElement = document.body;
-  document.removeEventListener = () => {};
   return document;
 }
 export { camel };

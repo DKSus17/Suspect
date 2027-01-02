@@ -115,7 +115,7 @@ pub fn check() {
     let own = std::env::current_exe()
         .ok()
         .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
-        .unwrap_or_else(|| "victory-suspect.exe".to_owned());
+        .unwrap_or_else(|| "suspect-classic.exe".to_owned());
     if let Some(heap_mb) = crate::nvprofile::query_heap_mb(&own) {
         if heap_mb.is_none_or(|mb| mb < crate::nvprofile::REQUIRED_HEAP_MB) {
             eprintln!("{}", suspect_core::i18n::text("advisor.nv_heap_warn"));
@@ -311,15 +311,15 @@ mod tests {
 
     #[test]
     fn nv_heap_remedy_names_the_running_binary() {
-        for own in ["victory-suspect.exe", "victory-suspect-znver5.exe", "victory-suspect-alderlake.exe"] {
+        for own in ["suspect-classic.exe", "suspect-classic-znver5.exe", "suspect-classic-alderlake.exe"] {
             let line = nv_heap_fix(own);
             assert!(
                 line.contains(&format!("{own} nv-profile --mb 2048")),
                 "{line}"
             );
         }
-        let znver5 = nv_heap_fix("victory-suspect-znver5.exe");
-        assert!(!znver5.contains(" victory-suspect.exe nv-profile"), "{znver5}");
+        let znver5 = nv_heap_fix("suspect-classic-znver5.exe");
+        assert!(!znver5.contains(" suspect-classic.exe nv-profile"), "{znver5}");
         assert!(!znver5.contains("{0}"), "{znver5}");
     }
 }

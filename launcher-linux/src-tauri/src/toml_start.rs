@@ -8,7 +8,7 @@
 
 use crate::engine::{self, Extra, Installed, Progress, Start};
 use crate::gpu::{Pc, NVIDIA};
-use crate::home::{self, Config, Home, ENGINE_EXE, GAME_EXE};
+use crate::home::{self, Config, Home, GAME_EXE};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -129,7 +129,7 @@ pub fn plan(home: &Home, cfg: &Config, pc: &Pc, extra: &Extra, version: Installe
     let title = home::engine_path(&Path::new(&cfg.game_dir).join(GAME_EXE));
     let args = ["run", &title, "--execute", "--console", console, "--config", &home::engine_path(&config), "--progress-file", &home::engine_path(&progress), "--"].map(String::from).to_vec();
     Start {
-        exe: root.join(ENGINE_EXE),
+        exe: home::engine_exe(&root),
         root,
         tag: version.tag,
         exe_sha256: version.exe_sha256,
@@ -278,7 +278,7 @@ pub fn back_to_stable(home: &Home) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::gpu::{features, Arch, Card};
-    use crate::home::scratch::Scratch;
+    use crate::home::{scratch::Scratch, ENGINE_EXE};
     use std::time::Duration;
 
     fn pc() -> Pc {

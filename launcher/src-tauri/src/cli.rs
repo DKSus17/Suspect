@@ -4,7 +4,10 @@
 //!
 //! - `--gpu`: this PC's facts and the memory class.
 //! - `--play [--safe] [--no-mods] [--set SUSPECT_X=1]... [--label text] [--real-frames]`: one run; waits for it.
-//!   Without a console (a desktop shortcut, Steam's launch options) see [`quick`].
+//!   Suspect Native takes names that start with `SUSPECT_NATIVE_` alone, and none that this launcher gives it: with any
+//!   other nothing starts, and the error says which. Without a console (a desktop shortcut, Steam's launch options) see [`quick`].
+//! - `--boost <look|off|smart|custom|free> [--app <key or name>]... [--reopen]`: Suspect Boost: what it sees, its mode with
+//!   the programs named and no others (without any: the ones it had), or closing the allowed ones now.
 //! - `--prepare`: the preparation alone.
 //! - `--plan [--safe] [--no-mods] [--set SUSPECT_X=1]...`: the program, arguments and variables of the next start, without
 //!   starting anything.
@@ -19,8 +22,12 @@
 
 use crate::engine::{self, Extra, Progress};
 use crate::home::Home;
+use crate::sessions::Session;
+use crate::{Going, Quick};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::Receiver;
+use std::thread::JoinHandle;
 
 #[derive(Debug, Default, PartialEq)]
 struct Asked {
@@ -36,12 +43,14 @@ struct Asked {
     out: Option<PathBuf>,
     set: Vec<(String, String)>,
     options: Vec<(String, String)>,
+    apps: Vec<String>,
+    reopen: bool,
 }
 
 /// `None`: no command, the window opens.
 fn parse(args: &[String]) -> Option<Result<Asked, String>> {
     let first = args.first()?;
-    let takes = ["--bench", "--bench-new", "--analyze", "--add-engine", "--add-nvidia"].contains(&first.as_str());
+    let takes = ["--bench", "--bench-new", "--analyze", "--add-engine", "--add-nvidia", "--add-native", "--engine", "--boost"].contains(&first.as_str());
     if !takes && !["--gpu", "--play", "--prepare", "--plan", "--settings", "--report", "--get-engine", "--version"].contains(&first.as_str()) {
         return None;
     }
@@ -58,6 +67,8 @@ fn parse(args: &[String]) -> Option<Result<Asked, String>> {
                 "--no-mods" => a.clean = true,
                 "--dump" => a.dump = true,
                 "--real-frames" => a.real_frames = true,
+                "--reopen" => a.reopen = true,
+                "--app" => a.apps.push(value()?),
                 "--label" => a.label = value()?,
                 "--rounds" => a.rounds = value()?.parse().map_err(|_| "--rounds needs a number")?,
                 "--frames" => a.frames = Some(value()?.into()),
@@ -83,6 +94,17 @@ fn parse(args: &[String]) -> Option<Result<Asked, String>> {
     })
 }
 
+/// Whether these arguments are a start of the player's own, the window or `--play`: no other may give the data
+/// folder its new name (`home::start`). A command of a script, or the helper with administrator rights, only looks.
+pub fn normal(args: &[String]) -> bool {
+    use crate::tools::elevate::{LARGE_PAGES, PAGE_FILE};
+    match args.first().map(String::as_str) {
+        Some("--play") => true,
+        Some(LARGE_PAGES | PAGE_FILE) => false,
+        _ => parse(args).is_none(),
+    }
+}
+
 fn act(a: &Asked) -> Result<Value, String> {
     let home = Home::find()?;
     let cfg = crate::agree::settled(&home);
@@ -97,8 +119,10 @@ fn act(a: &Asked) -> Result<Value, String> {
         }
         "play" => {
             let extra = Extra { safe: a.safe, clean: a.clean, real_frames: a.real_frames, label: a.label.clone(), set: a.set.iter().cloned().collect(), ..Extra::default() };
-            value(crate::run_once(&home, &cfg, &extra, &say)?)
+            let tell = |out: &crate::boost::Outcome| eprintln!("boost {}", serde_json::to_string(out).unwrap_or_default());
+            value(crate::run_boosted(&home, &cfg, &extra, &say, &tell)?)
         }
+        "boost" => boost(&home, &cfg, a),
         "prepare" => {
             let extra = Extra { set: a.set.iter().cloned().collect(), ..Extra::default() };
             let start = crate::planned(&home, &cfg, &crate::pc(true), &extra)?;
@@ -125,12 +149,13 @@ fn act(a: &Asked) -> Result<Value, String> {
         }
         "analyze" => {
             let summary = crate::logscan::scan_file(Path::new(&a.value)).map_err(|e| e.to_string())?;
-            let advice = crate::vram::advice(summary.vram_peak_mb, summary.vram_budget_mb, summary.shared_peak_mb, summary.device_lost, summary.streamline_errors, true);
+            let native = a.value.ends_with(crate::report::RUN_LOGS[1]);
+            let advice = crate::vram::advice(&summary, true, native);
             Ok(json!({ "memory": crate::vram::state(summary.vram_peak_mb, summary.vram_budget_mb), "advice": advice, "summary": summary, "stats": a.frames.as_ref().and_then(|f| crate::frametimes::of_file(f, 0.0, 0.0)) }))
         }
         "add-engine" => {
             let i = crate::update::install_local(&home, Path::new(&a.value))?;
-            crate::nvfiles::share(&home, &home.versions().join(&i.tag));
+            crate::nvfiles::share(&home, &home.versions().join(&i.tag), crate::tools::arch());
             value_of(i)
         }
         "add-nvidia" => {
@@ -158,10 +183,49 @@ fn act(a: &Asked) -> Result<Value, String> {
                 .collect();
             Ok(json!({ "versions": each }))
         }
+        // Suspect Native's program, from a file (`--label` says which release it is), and the engine of the next starts.
+        "add-native" => serde_json::to_value(crate::native::install(&home, Path::new(&a.value), &a.label)?).map_err(|e| e.to_string()),
+        "engine" => {
+            if ![crate::native::NATIVE, crate::native::CLASSIC].contains(&a.value.as_str()) {
+                return Err("--engine needs native or classic".into());
+            }
+            // (As the window's own command: not under a game that is open.)
+            if engine::busy() || !engine::running_game().is_empty() {
+                return Err("running".into());
+            }
+            let mut cfg = crate::home::Config::load(&home);
+            cfg.engine = a.value.clone();
+            cfg.save(&home)?;
+            serde_json::to_value(crate::native::engines(&home, &cfg, &crate::pc(true))).map_err(|e| e.to_string())
+        }
         "get-engine" => value_of(tauri::async_runtime::block_on(crate::get_own_engine(&home, &|_, _| ()))?),
         "report" => crate::make_report(&home, a.dump).map(|(p, d)| json!({ "report": p, "dump": d.code() })),
         _ => Err("unknown".into()),
     }
+}
+
+fn boost(home: &Home, cfg: &crate::home::Config, a: &Asked) -> Result<Value, String> {
+    use crate::boost;
+    let pc = crate::pc(false);
+    if a.value == "free" {
+        return serde_json::to_value(boost::free_now(home, cfg, &pc)?).map_err(|e| e.to_string());
+    }
+    let seen = boost::look(home, cfg, &pc);
+    if a.value == "look" {
+        return serde_json::to_value(seen).map_err(|e| e.to_string());
+    }
+    let mut set = seen.set;
+    set.mode = a.value.clone();
+    if !a.apps.is_empty() {
+        set.reopen = a.reopen;
+        set.apps.clear();
+        for want in &a.apps {
+            let app = seen.list.iter().find(|app| app.key == want.to_lowercase() || app.name.eq_ignore_ascii_case(want)).ok_or_else(|| format!("not open: {want}"))?;
+            set.apps.insert(app.key.clone(), app.name.clone());
+        }
+    }
+    boost::save(home, &set)?;
+    serde_json::to_value(set).map_err(|e| e.to_string())
 }
 
 fn value_of(i: engine::Installed) -> Result<Value, String> {
@@ -171,25 +235,39 @@ fn value_of(i: engine::Installed) -> Result<Value, String> {
 /// `--play` from a desktop shortcut or Steam: no console shows anything. A ready start plays
 /// without the window, as VODKA's quick play, and this waits for the game (Steam follows this
 /// program). One that first needs the shader preparation, or that cannot start, opens the window
-/// instead (`None`): it shows the preparation and its progress, or what stopped the start.
+/// instead (`None`): it shows the preparation and its progress, or what stopped the start. So does one
+/// in which Suspect Native says that it is making something ([`shown`]).
 fn quick(asked: Result<Asked, String>) -> Option<Result<Value, String>> {
     let a = match asked {
         Ok(a) => a,
-        Err(e) => return crate::quick_window(e),
+        Err(e) => return crate::quick_window(Quick { why: e, ..Quick::default() }),
     };
     let extra = Extra { safe: a.safe, clean: a.clean, real_frames: a.real_frames, label: a.label.clone(), set: a.set.iter().cloned().collect(), ..Extra::default() };
-    let ran = std::cell::Cell::new(false);
-    let say = |p: Progress| ran.set(ran.get() || p.state == "running");
-    let result = Home::find().and_then(|home| {
+    let (tell, said) = std::sync::mpsc::channel();
+    let end = std::thread::spawn(move || {
+        let home = Home::find()?;
         let cfg = crate::agree::settled(&home);
         if crate::needs_preparation(&home, &cfg, &extra)? {
             return Err("prepare_first".into());
         }
-        crate::run_once(&home, &cfg, &extra, &say)
+        crate::run_boosted(&home, &cfg, &extra, &|p| drop(tell.send(p)), &|_| ())
     });
-    match result {
+    shown(a.safe, a.clean, said, end)
+}
+
+/// Stays with a start that nobody sees until its game is closed, or (`None`) until there is something to see: what
+/// Native makes before the game may take minutes. The window opens over that same start, which goes on.
+fn shown(safe: bool, clean: bool, said: Receiver<Progress>, end: JoinHandle<Result<Session, String>>) -> Option<Result<Value, String>> {
+    let mut ran = false;
+    while let Ok(p) = said.recv() {
+        if ["native_programs", "native_pipelines"].contains(&p.stage) {
+            return crate::quick_window(Quick { why: "prepare_first".into(), safe, clean, going: Some(Going { said: vec![p], more: said, end }) });
+        }
+        ran |= p.state == "running";
+    }
+    match end.join().unwrap_or_else(|_| Err("start_failed".into())) {
         Ok(s) => Some(serde_json::to_value(s).map_err(|e| e.to_string())),
-        Err(e) if !ran.get() => crate::quick_window(e),
+        Err(why) if !ran => crate::quick_window(Quick { why, safe, clean, going: None }),
         Err(e) => Some(Err(e)),
     }
 }
@@ -233,6 +311,51 @@ mod tests {
         assert_eq!(of("something"), None);
     }
 
+    /// A shortcut's start plays without the window unless there is something to wait for, by Native's own word: then the
+    /// window opens over that start, which is not begun again, and hears all it says from there on.
+    #[test]
+    fn a_start_nobody_sees_opens_the_window_once_native_makes_something() {
+        let start = |stages: &'static [&'static str], result: Result<Session, String>| {
+            let (tell, said) = std::sync::mpsc::channel();
+            let end = std::thread::spawn(move || {
+                for stage in stages {
+                    let state = if *stage == "running" { "running" } else { "preparing" };
+                    tell.send(Progress { state, stage, ..Progress::default() }).unwrap();
+                }
+                result
+            });
+            let done = shown(false, true, said, end);
+            (done.map(|d| d.map(drop)), crate::held(&crate::QUICK).take())
+        };
+        for stages in [&["native_files", "running"][..], &["boost", "native_files", "running"]] {
+            let (done, window) = start(stages, Ok(Session::default()));
+            assert!(done == Some(Ok(())) && window.is_none(), "{stages:?}: nothing to make, no window");
+        }
+        assert_eq!(start(&["running"], Err("native:ended_early:x".into())).0, Some(Err("native:ended_early:x".into())));
+        let (done, window) = start(&["native_files"], Err("native:start_failed:x".into()));
+        let window = window.unwrap();
+        assert!(done.is_none() && window.going.is_none() && window.clean && !window.safe);
+        assert_eq!(window.why, "native:start_failed:x");
+        for stage in [&["native_files", "native_programs", "native_pipelines", "running"][..], &["native_files", "native_pipelines", "running"]] {
+            let (done, window) = start(stage, Ok(Session { id: 7, ..Session::default() }));
+            let Quick { why, clean, going: Some(Going { said, more, end }), .. } = window.unwrap() else { panic!("{stage:?}: the start is lost") };
+            assert!(done.is_none() && clean && why == "prepare_first");
+            assert_eq!(said.into_iter().chain(more).map(|p| p.stage).collect::<Vec<_>>(), stage[1..]);
+            assert_eq!(end.join().unwrap().unwrap().id, 7);
+        }
+    }
+
+    #[test]
+    fn only_the_window_and_a_start_of_the_game_are_the_players_own_start() {
+        let normal = |line: &str| normal(&line.split(' ').filter(|w| !w.is_empty()).map(str::to_string).collect::<Vec<_>>());
+        for yes in ["", "something", "--play", "--play --safe", "--play --nope"] {
+            assert!(normal(yes), "{yes}");
+        }
+        for no in ["--gpu", "--plan", "--prepare", "--settings", "--report", "--version", "--get-engine", "--bench 12", "--bench", "--engine v2.4.0", "--boost look", "--boost smart --app X", "--add-engine x.zip", "--grant-large-pages S-1-5-21", "--fix-pagefile", "--fix-pagefile more"] {
+            assert!(!normal(no), "{no}");
+        }
+    }
+
     #[test]
     fn should_read_a_run_and_refuse_what_it_does_not_know() {
         let a = of("--play --safe --set SUSPECT_X=1 --label t --out o.json").unwrap().unwrap();
@@ -246,6 +369,8 @@ mod tests {
         let s = of("--settings --option graphics.upscaler=fsr --option suspect.fps_mode=").unwrap().unwrap();
         assert_eq!(s.options, [("graphics.upscaler".to_string(), "fsr".to_string()), ("suspect.fps_mode".to_string(), String::new())]);
         assert!(of("--settings --option upscaler=fsr").unwrap().is_err() && of("--plan --safe").unwrap().unwrap().safe && of("--plan --no-mods").unwrap().unwrap().clean);
+        let b = of("--boost smart --app Notes --app chrome --reopen").unwrap().unwrap();
+        assert_eq!((b.value.as_str(), b.reopen, b.apps.len()), ("smart", true, 2));
         assert_eq!(of("--add-nvidia D:/sdk").unwrap().unwrap().command, "add-nvidia");
     }
 }

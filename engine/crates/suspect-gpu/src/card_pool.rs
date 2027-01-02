@@ -200,7 +200,7 @@ fn create_pool_heap(device: &ID3D12Device) -> Option<ID3D12Heap> {
         return None;
     }
     let heap = heap?;
-    crate::residency::set_heap(device, &heap, crate::residency::Priority::Elevated);
+    crate::residency::buffer_heap(device, &heap, Some(crate::residency::Priority::Elevated));
     Some(heap)
 }
 

@@ -194,9 +194,7 @@ fn detect_truekeys_markers(base: usize) -> Option<bool> {
             }
         }
     }
-    if let Some(local) = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
-        mod_dirs.push(PathBuf::from(local).join("VIctorySuspect").join("mods"));
-    }
+    mod_dirs.extend(suspect_core::config::homes(|key| std::env::var_os(key)).unwrap_or_default().iter().map(|home| home.join("mods")));
     Some(detect_truekeys_in(&game_dirs, &mod_dirs))
 }
 

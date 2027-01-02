@@ -155,7 +155,7 @@ pub fn roots(cfg: &Config) -> Roots {
     Roots { roaming: folder("APPDATA"), local: folder("LOCALAPPDATA"), near: near.into_iter().flatten().collect() }
 }
 
-fn same(a: &Path, b: &Path) -> bool {
+pub(crate) fn same(a: &Path, b: &Path) -> bool {
     let plain = |p: &Path| p.to_string_lossy().replace('/', "\\").trim_end_matches('\\').to_ascii_lowercase();
     !a.as_os_str().is_empty() && plain(a) == plain(b)
 }
@@ -284,8 +284,9 @@ pub fn find(roots: &Roots, home: &Home, game_dir: &str, pc: &Pc) -> Vec<Found> {
 
 /// Whether to offer them by itself: once, and only to who has chosen nothing here yet.
 pub fn offered(cfg: &Config, doc: &UnifiedDoc) -> bool {
-    // An add-on turns itself on by the game's files.
-    !cfg.import_seen && settings::told(&UnifiedDoc::new(), doc).iter().all(|d| d.key.starts_with("addons."))
+    // An add-on turns itself on by the game's files, and a new install has the keys of a PC.
+    let ours = |d: &Difference| d.key.starts_with("addons.") || settings::PC_KEYS.contains(&(d.key.as_str(), d.then.as_str()));
+    !cfg.import_seen && settings::told(&UnifiedDoc::new(), doc).iter().all(ours)
 }
 
 // ---- the files ----

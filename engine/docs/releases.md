@@ -4,7 +4,7 @@ Download `victory-suspect-v0.6.0-universal.zip` from [Releases](https://github.c
 
 | Release file | Contents |
 |---|---|
-| `victory-suspect-v0.6.0-universal.zip` | Desktop launcher, `launcher.cmd`, `bin\victory-suspect.exe` (x86-64-v3), `bin\victory-suspect-znver5.exe` (Zen 5), runtime libraries and replacement shaders |
+| `victory-suspect-v0.6.0-universal.zip` | Desktop launcher, `launcher.cmd`, `bin\suspect-classic.exe` (x86-64-v3), `bin\suspect-classic-znver5.exe` (Zen 5), runtime libraries and replacement shaders |
 | `victory-suspect-v0.6.0-source-<commit>.zip` | Corresponding GPL-3.0-or-later source |
 | `victory-suspect-v0.6.0-SHA256SUMS.txt` | SHA-256 hashes of release assets |
 
@@ -12,7 +12,7 @@ Download `victory-suspect-v0.6.0-universal.zip` from [Releases](https://github.c
 
 Extract into a fresh folder. Copy `data\`, `game-dir.txt`, `options.ini`, `bindings.ini` and `env.ini` from the old install. Start `victory-suspect-launcher.exe` or `launcher.cmd`.
 
-The old `cache-w5-experimental\` is incompatible with v0.6.0. The first launch creates `cache-v06\` and fills the new four-file shader and pipeline packs. The shared cache lives under `%LOCALAPPDATA%\VIctorySuspect\cache-v06\`, with a fallback under the install folder. Later launches reuse that cache. Compiled pipeline entries are scoped to the adapter and driver.
+The old `cache-w5-experimental\` is incompatible with v0.6.0. The first launch creates `cache-v06\` and fills the new four-file shader and pipeline packs. The shared cache lives under `%LOCALAPPDATA%\Suspect\cache-v06\`, with a fallback under the install folder. Later launches reuse that cache. Compiled pipeline entries are scoped to the adapter and driver.
 
 ## Verifying a download
 

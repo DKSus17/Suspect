@@ -1,0 +1,525 @@
+SUSPECT 3.0.1
+=============
+(Español: LEEME.txt)
+
+A launcher for Windows with two engines that run your own copy of the game. It is free and open source.
+No game files are included here.
+
+v3.0.1 · Your add-ons in Suspect Native, and your saved games in either engine
+
+- SUSPECT NATIVE now recognizes your installed add-ons. In 3.0.0 only SUSPECT
+  CLASSIC recognized them. Each add-on is enabled when its package is in your game folder.
+- Settings > Additional content has a switch for each one with SUSPECT NATIVE in use. Turn one on only if you own it:
+  nothing here can check a licence.
+- Library > Saved games brings your saved games from Classic to Native and from Native to Classic. The ones it replaces
+  are copied first. SUSPECT NATIVE's have a copy each time you finish playing too.
+- SUSPECT CLASSIC does not change: it stays at 3.0.0, and you do not download it again.
+- With SUSPECT NATIVE, an Xbox controller no longer shakes at full strength all the time in a car, and Discord shows that
+  you are playing. Settings > Show on Discord turns that off.
+- To update: the launcher first, then SUSPECT NATIVE in Library > Versions. They go together: this launcher starts
+  SUSPECT NATIVE 3.0.1 or later.
+- Not confirmed: whether each add-on's content shows in the game. Neither engine loads add-on packages yet.
+  The vibration was not tried with an Xbox controller in the hand.
+
+v3.0.0 · Two engines: Suspect Native and Suspect Classic
+
+- One launcher, two engines. You choose the engine on the first page, without installing anything again. Each engine keeps
+  its own files, caches, settings and saved games.
+- SUSPECT CLASSIC is the engine of the versions before 3.0.0. It works as it did, on NVIDIA cards only (GTX 16, RTX 20 or
+  newer). It is always there as the safe option.
+- SUSPECT NATIVE is a modified version of another free project (GPL-3.0-or-later), with Suspect's name, icon, look and
+  texts. Its version is 3.0.1, and LICENCE AND CREDITS names that project and its authors. It has code for NVIDIA, AMD and
+  Intel cards (see WHAT YOU NEED). The launcher downloads it and installs it by itself, and updates it apart from the
+  launcher and from Classic.
+- If you come from 2.4.0 or earlier and have an NVIDIA card, Windows will ask once for administrator permission, for the
+  driver's profile of Classic (see NEW NAMES: WHAT CHANGES FOR YOU).
+- None of our programs is signed: SmartScreen or your antivirus may warn about them (see INSTALL).
+- The names "VIctory Suspect" and "NVIDIA Edition" are gone: the project is called Suspect. Its programs and its data
+  folder have new names (see NEW NAMES: WHAT CHANGES FOR YOU).
+- The launcher offers "Switch to SUSPECT CLASSIC" when Native cannot start. For each engine it shows only the features
+  your card reports.
+- Saved games: each engine has its own, and you can take them from one to the other in Library > Saved games.
+- Suspect Classic has two small memory fixes adapted from Larp More Better v0.9.0 "Moonshot": a texture whose growth was
+  refused asks again for all its levels, and cards with a memory budget under 10 GB give back their last empty spare heap
+  of buffers. Nothing was measured with them.
+- Mods: the launcher no longer has any, nor the menu on Insert. Yours go in one folder for both engines, which does not
+  change with updates (see MODS).
+
+Suspect Classic 3.0.0 is the engine of 2.4.0 with those two fixes and the name Classic. If you come from 2.3.0, you also
+get what was new in 2.4.0:
+
+- Beer RR (Raw Reflections) stayed off on cards with 8 and 10 GB. It now runs there: the textures it needs have up to 384 MB
+  of their own.
+- On cards with 12 and 16 GB, it could stop working when memory ran short. It now goes on.
+- The "PS5 Pro" and "High-End PC" presets have it on, so you may see it without having turned it on. If you do not
+  like it or the game stutters, turn it off in F10 > "NVIDIA and upscaling" and restart.
+- Frame generation on "Auto": where NVIDIA's cannot run (RTX 20 and 30, or GPU scheduling off), the engine's own (MVFG) now
+  makes the frames instead of AMD FSR, with 2x to 6x. If you had 3x or more saved, it now takes effect, except with VSync at
+  60 Hz or below. With MVFG, the generated pictures still trail beside the car when you drive fast. To go back, choose AMD
+  FSR as the frame generator (SUSPECT_FRAME_GENERATOR=fsr).
+- Crashes, picture and controls: more fixes. LICENCE AND CREDITS names them, with the projects they come from.
+
+Everything that is new, and how each thing is used: https://github.com/DKSus17/Suspect/releases/tag/v3.0.0
+
+
+WHAT YOU NEED
+-------------
+For both engines:
+- 64-bit Windows.
+- Your own copy of the game, version 1.0.2.1, best on your fastest drive.
+- If the launcher says that engine files, vcruntime140.dll or msvcp140.dll are missing, install this from Microsoft and
+  open the launcher again:
+  https://aka.ms/vs/17/release/vc_redist.x64.exe
+
+For SUSPECT CLASSIC:
+- An NVIDIA card: GTX 16, RTX 20 or newer.
+- About 10 GB free on the cache drive. The engine's ZIP is about 371 MB. If you are short of space, you can move the cache
+  in Storage.
+
+For SUSPECT NATIVE:
+- An NVIDIA, AMD or Intel card that offers all of this: Direct3D 12 feature level 12_0, Shader Model 6.6, resource binding
+  tier 3, tiled resources tier 2, mesh shaders and enhanced barriers (these need a recent driver). You do not have to
+  look it up: the launcher asks your card and says whether it can run Native and, if not, why.
+- Resizable BAR is not required. Without it you get a warning only.
+- Ray tracing is optional, and needs DXR 1.1.
+- Room for its own caches, which are apart from Classic's.
+
+In the launcher, Saved games, Storage and Versions are in the "Library" menu; Diagnostics and "Windows & PC" are in
+"Tools"; Settings is the gear at the top.
+
+
+WHAT EACH CARD GETS IN SUSPECT NATIVE
+-------------------------------------
+- NVIDIA RTX: DLSS Super Resolution, DLAA, Ray Reconstruction and Reflex.
+- NVIDIA RTX 40 and 50: DLSS frame generation too.
+- Not tied to a brand: FSR upscaling and FSR frame generation (experimental).
+- XeSS is not in Native.
+The launcher shows only the features your card reports.
+
+
+IF YOU USED AN EARLIER VERSION
+------------------------------
+First make a copy in Library > Saved games > "Make a copy".
+From 2.0.0 or newer, your launcher can do it: when it opens, it says that there is a new version. It reads the same signed
+list as before. Update the launcher first. Then, in Library > Versions, install the Classic engine 3.0.0 and check that it
+says "In use", or press "Install" on SUSPECT NATIVE, or both.
+By hand: close the game and the launcher. Replace VIctory-Suspect-Launcher.exe with the file of that same name in this
+release and put Suspect-Classic-3.0.0.zip in that same folder, without extracting it. Open the launcher and go on from
+step 4. Suspect-Launcher.exe is the same program, for new installations: if you put it beside an earlier
+VIctory-Suspect-Launcher.exe, the launcher says so and offers to replace that one with this version.
+- Everything of Classic stays as it is: its versions, settings, saved games, your own mods, caches and session history.
+  The data folder is now called %LOCALAPPDATA%\Suspect: the launcher renames it by itself, without copying anything.
+  Native goes in a folder of its own inside it (native).
+- The menu on Insert, Spotify Radio, VI Emotes and Kerosene do not come with the 3.0.0 engine. They stay in your 2.x engine
+  (see MODS).
+- If your keys changed when you came from 1.x, the launcher can bring them back: Controls > "Your keys from 1.x", with
+  the game closed.
+- If you used the "High-End PC" preset, choose it again. Once is enough. Your settings hold two earlier values, which hid
+  small objects and made textures blurrier. Until then it shows as "Custom". If you already did it in 2.2.0, there is no
+  need.
+- With an empty cache the first launch of Classic can take 30 minutes or more.
+- The earlier Classic engine stays in Versions. To go back to it, press "Use" there.
+
+
+NEW NAMES: WHAT CHANGES FOR YOU
+-------------------------------
+Since 3.0.0 the project is called Suspect. The data folder, the programs and the files of the release have new names:
+- Data folder: %LOCALAPPDATA%\Suspect (before, %LOCALAPPDATA%\VIctorySuspect).
+  In a new installation you can choose another one on the first page (see INSTALL, step 3).
+- Variable to use another folder: SUSPECT_HOME. VICTORY_SUSPECT_HOME still works. When both are set, SUSPECT_HOME wins.
+- Launcher: Suspect-Launcher.exe (before, VIctory-Suspect-Launcher.exe). This release also has the same file under the
+  earlier name.
+- Suspect Classic: suspect-classic.exe (before, victory-suspect.exe).
+- Suspect Native: suspect-native.exe.
+- Files of the release: Suspect-Classic-3.0.0.zip, Suspect-Native-3.0.1.exe,
+  Suspect-Native-3.0.1-source.zip, Suspect-v3.0.1-source.zip and Suspect-v3.0.1-licenses.zip.
+
+The launcher deletes and copies nothing: it only changes the name. It has not been tried from a published 2.x launcher yet;
+back up your saved games first. The first time you open the launcher after updating, your data folder becomes
+%LOCALAPPDATA%\Suspect at once, without copying anything, with your saved games, settings, versions, caches and mods inside.
+
+The game has a new name (suspect-classic.exe, suspect-native.exe), so whatever was tied to the earlier name or folder
+has to be done again once. With an NVIDIA card, accept "Set the profile" when the launcher asks (Windows will ask for
+administrator permission): without it the game may close by itself. On your own: the exclusions of your antivirus, and
+what you have in RTSS, Afterburner, ReShade, OBS or in the per-program settings of NVIDIA and of Windows.
+
+Do not open a 2.x launcher afterwards: it would see an empty folder. If you have one, update it from inside or replace
+VIctory-Suspect-Launcher.exe with the new one.
+
+In detail:
+- NVIDIA profile of Classic: the driver knows the game by its file name, and the profile you had only has the earlier
+  names. Until you set it again, the game has 512 MiB of shader heap. Accept the launcher's notice: it is one
+  administrator permission, and the profile has the new names and the earlier ones. In NVIDIA's panel it is called
+  "Suspect (shader heap)", or "VIctory Suspect (shader heap)" if you already had that one.
+- The launcher's file after it updates itself: it keeps the name VIctory-Suspect-Launcher.exe. Steam, pins and shortcuts
+  go on working. You have nothing to do. If you like, "Change the name" in Settings > Folders, and then make the Steam
+  entry and the pins again.
+- Antivirus, exclusions by folder: the one for VIctorySuspect no longer covers the caches. If you had one, make it again
+  with the new path. If not, there is no need for one.
+- Settings by program (NVIDIA Control Panel or app, RTSS, Afterburner, Special K, ReShade, OBS, Discord added by hand,
+  Windows compatibility): they are tied to the earlier file or path. Make them again.
+- Graphics card chosen in Windows for the game: it is carried over for the engines you already had installed. Nothing to
+  do.
+- The driver's shader cache: it may be made again once at the first start. The engine's own caches are inside the folder
+  and stay. Nothing to do. It has not been measured.
+- Engines of 2.x already installed: they go on working under their name. They no longer look at VIctorySuspect\mods as
+  an extra mods folder, nor for their TrueKeys markers there. We expect nothing to be needed. It has not been tried.
+- First session after the launcher updates itself: it still uses VIctorySuspect. The change comes the next time you open
+  it. Nothing to do.
+- Documents\VIctory Suspect Backups and %LOCALAPPDATA%\com.suspect.victory.launcher: they do not change. Nothing to do.
+- Folder moved to another drive with a junction or a link: it is not renamed by itself, and the launcher goes on using
+  %LOCALAPPDATA%\VIctorySuspect. You can leave it so. To use the new name, close the game and the launcher and rename
+  the link yourself to Suspect, in %LOCALAPPDATA%.
+- If the folder cannot be renamed yet (another launcher or the game is open, or a program has a file open inside it),
+  the launcher goes on using it and tries again at the next start. Settings > Folders says which one it uses, and why.
+
+To go back to a 2.x launcher: close the game and the 3.x launcher. Then either rename %LOCALAPPDATA%\Suspect to
+VIctorySuspect, or set VICTORY_SUSPECT_HOME=%LOCALAPPDATA%\Suspect (the environment variable, with the full path of the
+folder). A 2.x launcher does not install 3.0 engines. Do not open a 2.x launcher while the game or the 3.x launcher is
+open: it does not know that a 3.0 game is running.
+
+
+INSTALL
+-------
+1. If you downloaded everything in one ZIP, extract it first (right-click > "Extract All"); do not open the launcher from
+   inside the ZIP. Keep all the files in the same folder. Do not extract Suspect-Classic-3.0.0.zip.
+
+2. Open Suspect-Launcher.exe. It is not signed, so SmartScreen may show a blue Windows warning. If you want to go on:
+   "More info" > "Run anyway". The two engines are not signed either, and your antivirus may warn about them. We have not
+   measured whether there are more or fewer warnings than before. If it blocks one, do not turn the antivirus off: check
+   the file (see CHECK THE FILES) and tell us. VIctory-Suspect-Launcher.exe is the same program under the name it had up
+   to 2.4.0: it is there to replace an earlier launcher, and a new installation does not need it.
+
+3. Settings > "Game folder" > choose the folder that has game_scarlett_master.exe.
+   The engines, shader caches and saved games go in %LOCALAPPDATA%\Suspect. If you want them somewhere else, press
+   "Change…" on the first page before you install an engine: later the button is gone, and nothing is moved. The choice
+   is noted in %LOCALAPPDATA%\Suspect\home.txt. To go back to the usual folder, delete that file.
+
+4. Choose your engine. The first page has SUSPECT NATIVE and SUSPECT CLASSIC. You can have both and change at any time.
+   - SUSPECT NATIVE: Library > Versions > "Install" on SUSPECT NATIVE. The launcher downloads one file
+     (Suspect-Native-3.0.1.exe), checks it and puts it in its place. If that file is in the launcher's folder, it takes
+     it from there and downloads nothing.
+   - SUSPECT CLASSIC: Library > Versions > "Download engine". If the engine's ZIP is in the launcher's folder, it takes it
+     from there and downloads nothing. If you already had an engine, the button may be called "Update and restart". Check
+     that 3.0.0 then says "In use". If the version shown above the button is earlier than 3.0.0, do not press it: use
+     "Add local ZIP" and choose Suspect-Classic-3.0.0.zip.
+
+5. DLSS, Reflex and FSR.
+   SUSPECT CLASSIC: DLSS and Reflex (RTX only) come with the engine: there is nothing to download or import. They are
+   NVIDIA's files, unmodified, under its own licence. In a new installation with an RTX card, Ray Reconstruction is on
+   from the start.
+   DLSS 5 is experimental, you can play without it, and it stays off until you turn it on in Graphics in the launcher, or
+   in F10 > "NVIDIA and upscaling":
+   - RTX 50: NVIDIA's model comes with the engine. There is nothing to look for.
+   - RTX 20, 30 or 40: it uses the openNR build of nvngx_dlssnr.dll. The launcher makes it on your PC from files that come
+     with the 3.0.0 engine, checks it and chooses it. It needs the NVIDIA driver 610.88 or newer, and pauses while an
+     external MFG Unlocker generates frames. The build was made with openNR (https://github.com/clshortfuse/openNR, MIT),
+     which is not part of this project. We have not tried it in the game in this version.
+   - If the file is missing, for example with an earlier engine, the launcher looks for your own copy when it opens, checks
+     that it is the right one and copies it to its place. It downloads nothing. You can also drop the file, its ZIP or
+     its folder on the window.
+   - To look again: Graphics > "NVIDIA settings" tab > "Look for DLSS 5 on this PC". The button is shown while the file
+     is missing.
+   SUSPECT NATIVE: NVIDIA's and AMD's files are not part of it. On an NVIDIA card, once a version of Classic is installed,
+   the launcher gives it that version's files: DLSS, Ray Reconstruction, frame generation, Streamline and, from Classic
+   3.0.0 on, the DLSS 5 file for your card. Native keeps them if you delete Classic. Without Classic, and for AMD's files,
+   with Native in use: Graphics > "DLSS and FSR files" > "Download". Native then fetches them from NVIDIA's and AMD's own
+   GitHub and checks them. The DLSS 5 file is not in that download.
+
+6. SUSPECT CLASSIC only: Graphics > open "Advanced settings" > "Starting point" for your card > "Apply". If it says "In
+   use", it is done.
+
+7. SUSPECT CLASSIC only, recommended: Tools > "Windows & PC" > "Driver profile" > "Set the profile". Without it the game
+   may close by itself. It changes a single driver value, for the game's own file only (suspect-classic.exe, and the
+   names it had before). Windows asks for administrator permission. The driver knows the game by its file name: if you
+   set the profile in an earlier version, you have to set it again once when you move to 3.0.0.
+
+
+FIRST START
+-----------
+Press PLAY.
+- SUSPECT CLASSIC makes its shaders, and the first start takes the longest. Do not close it while it prepares: the game
+  opens by itself when they are ready. There may be stutters at first; that is normal.
+- SUSPECT NATIVE makes the game's programs on your PC, from your own game files. This preparation is long, and it may go
+  on in the second start. In the only series we have measured (Ryzen 5 5600X, RTX 3070, with the project that Native comes
+  from, without our changes), the first start took about 12.5 minutes and the second about 13 more, after we had stopped
+  the background compiling. With nothing left to do, the next ones took 7 to 9 seconds. Your PC may take more or less. The
+  first session may stutter, because part of the pipelines are compiled while you play. "Cancel" ends the preparation
+  only, never the game. After you close the game, Native compiles the pipelines that are left: the launcher says so, and
+  you can play meanwhile. A start of SUSPECT CLASSIC has that work stop first, so that the two do not share the card. What
+  is made is kept.
+While the game is open the launcher does not offer PLAY, with either engine.
+
+
+WHERE THE OPTIONS ARE
+---------------------
+- The engine: the first page of the launcher, or Library > Versions. The launcher remembers the last one you used.
+- SUSPECT NATIVE: its own menu inside the game, on F1. The launcher's pages of options, controls and benchmarks are
+  Classic's, and say so while Native is in use.
+- Mods: on the launcher's "Mods" page, for both engines (see MODS).
+- Updates: when it opens, the launcher looks at our GitHub (github.com/DKSus17/Suspect) for a new version of the launcher,
+  of the Classic engine or of Suspect Native. If there is one, the first page says so. You can also look yourself in
+  Library > Versions > "Check GitHub".
+
+The rest of this list is for SUSPECT CLASSIC:
+- Launcher: it has all the engine's options, in English and Spanish. The language is changed in Settings.
+- F10: settings menu inside the game, with an explanation of each option. On a controller, View and Menu together.
+  Change what you like and press "Apply". Some options take effect at the next start, and the menu says so.
+- F10 > "Optimize for my PC": measures your PC and proposes settings for the FPS you choose.
+- F9: performance monitor. Each press goes through compact, advanced, developer and hidden.
+- Launcher music: the note button at the top. Choose a song of yours, its volume and the minute it starts at. It plays
+  when you open the launcher and fades out as the game opens.
+
+
+SAVED GAMES
+-----------
+- Each engine has its own. Library > Saved games shows those of the engine in use, with their copies.
+- To take them from one engine to the other: choose the engine where you want them, open Library > Saved games and press
+  "Bring the saved games of SUSPECT CLASSIC", or "of SUSPECT NATIVE". They take the place of the ones there.
+- The ones they replace are copied first, and those of the other engine are only read, so nothing is lost. Each engine
+  keeps the game's own settings.
+
+
+MODS
+----
+Suspect comes with no mods, and does not download or recommend any. You bring your own, and both engines read the same
+folder: %LOCALAPPDATA%\Suspect\mods, or mods in the data folder you chose. Updates do not touch it: you do not have to
+move your mods or install them again.
+- To add one: drop its ZIP without extracting it, its folder, or its .asi or .dll file on the launcher's window. You can
+  also press "Add mod…" in Mods. If it would replace something, the launcher shows you first.
+- After you play, the mod's row says whether it loaded in the last session and, if it did not, why. That it loaded does not
+  mean that everything in it works.
+- To turn it off: its switch. It takes effect at the next start.
+- To take it out: "Remove" deletes nothing. The files go to the backups folder of Suspect's data.
+- If something goes wrong: "Play once without mods", and then turn your mods off one by one. With Native, a winmm.dll
+  placed next to its programs can still load in that start: Mods tells you if there is one.
+- Mods are programs made by other people. Use only those you trust, in story mode only, and first make a copy in Saved
+  games > "Make a copy". Keep your antivirus on and do not make an exclusion for a mod. If the antivirus takes a file
+  away, the launcher does not put it back.
+- A mod made for one engine may not work with the other. One that needs its own installer or its own loader may not work
+  this way: the launcher does not run or copy the programs that come with it.
+- We have not tried any mod in the game with 3.0.0 yet.
+
+If you used the mods of the 2.x launcher: the menu on Insert (SUSPECT Menu, which is VISE), Spotify Radio, VI Emotes and
+Kerosene no longer come with Suspect, because they gave trouble with antivirus programs. We have not measured whether there
+are fewer alerts now.
+- They stay in the 2.x engine that has them. To use them, press "Use" on that version in Library > Versions. With the 3.0.0
+  engine, Insert opens nothing.
+- To turn that menu off: choose the 2.x engine > Mods > "Menu put in by the launcher" > "Turn it off".
+- Take Spotify Radio out with its own installer, with the game closed and BEFORE you delete the engine that has it: it
+  changed files in the copy of the game that you chose. It is in %LOCALAPPDATA%\VIctorySuspect\versions\<version>\community,
+  and its name is SUSPECT-SpotifyRadioSetup-2.0.1.exe. While it is installed, the 3.0.0 launcher keeps the data folder's
+  earlier name, VIctorySuspect, tells you so and lets you play. The folder gets its new name at the first start after you
+  take it out. If the installer gives an error because the game was updated or verified later, verify the game's files in
+  your store and then delete that engine. The originals are beside the changed files, with .spotify-radio-original at the
+  end.
+- When you delete an engine, the mods in its folder go to backups. They are not deleted.
+
+
+PERFORMANCE
+-----------
+Nothing was measured for 3.0.0, with either engine. We promise no frame rate.
+The Classic engine is built with PGO: the compiler was trained with real play. In the same place, with the same camera and
+a similar load, we measured 27.1 FPS, against 26.1 without PGO. That is one measurement per engine, with an earlier build
+of 2.0.0 and on one PC (Ryzen 5 5600X, RTX 3070, 1080p with DLSS, no frame generation). Results vary from one PC to
+another. We have not repeated that test with 3.0.0.
+
+
+TESTED
+------
+We have one PC: Windows 11, a Ryzen 5 5600X and an RTX 3070 with 8 GB.
+These tests are of December 26, 2026, with builds from before the ones that are published. That of Native was still the
+project it comes from, without our changes.
+- Suspect Classic 3.0.0, start, play and save: Started from the launcher's window and closed, with exit code 0 and the
+  session recorded as clean. The saved games were byte for byte the same afterwards. Nobody has played on or saved a
+  game with it yet.
+- Suspect Native, download, first preparation and start: Installed from the file on the PC, not downloaded: nothing is
+  published yet. The first preparation and the start worked.
+- Suspect Native, play, close, and the pipelines made afterwards: Started and closed several times, each with exit code
+  0. The compiling after the game closes began after the first session and we stopped it: nobody watched it to its end.
+  Nobody has played on with it yet.
+- Changing engine, and "Switch to SUSPECT CLASSIC" after a failed start: Classic, Native, Classic and Native again in
+  the window: each started, and the other engine could not be chosen while the game was open. The failed start was
+  forced in a test folder, with a starter that ends at once: the message and the button came up, and the button changed
+  to Classic.
+- Copy of Classic's saved games to Native, and loading one: Copied in a test folder with real saved games: 14 files, all
+  the same as Classic's, which stayed as they were. Loading one in Native: not tried yet.
+- Update from 2.3.0 (launcher, Classic's settings, saved games and shaders): Rehearsed with the 2.3.0 and 2.4.0
+  launchers and a test list: both take launcher 3.0.0, and leave the 3.0.0 engine to it. On this PC, launcher 3.0.0 over
+  an installation with engine 2.2.1 kept the settings and the saved games, and Classic 3.0.0, tried on a copy of its
+  shaders, made 2 shaders and 2 pipelines again, of 19,318 and 88,659. Not tried over the published release: there is
+  none yet.
+
+
+WHAT WE ALREADY KNOW
+--------------------
+Not all of this version has been tried in the game. Nobody has confirmed yet:
+- Suspect Native on RTX 40 and 50: we have none, so nobody has seen DLSS frame generation there.
+
+In SUSPECT CLASSIC:
+- Best picture: we can only try it on an RTX 3070 with 8 GB. If you have 10 GB or more, tell us how it runs.
+- DLSS 5 Neural Rendering on an RTX 50: we do not have one. If you do, please confirm how it looks. NVIDIA's
+  file comes with the engine.
+- DLSS 5 on RTX 20, 30 and 40: we have not tried it in the game in this version.
+- Pink squares and flicker at night: they may still be there.
+- With ray-traced global illumination, dark silhouettes can stay for an instant behind what moves. If you see them, tell us
+  which level you have in "Global illumination quality" and whether "Ultra Ray-Traced GI" is on.
+- With frame generation on, the shadow of what moves can come out double, the picture can smear while you drive and map
+  icons can jump a little. If it bothers you, turn it off in F10 > "NVIDIA and upscaling" > "Frame Generation".
+- Minigames: we do not know if all of them can be finished with keyboard and mouse. If one does not work, hold Alt to move
+  the right stick with the mouse, or tap it twice to keep it on.
+- Cards of 6 to 8 GB: we need to know if loading ends without the game closing.
+- Beer RR on cards with 10, 12 or 16 GB: we only have one with 8 GB. F10 says under "Running now" whether it really runs.
+  On 6 GB it stays off by itself.
+- 7.1 sound: we know nothing about it yet. A player told us that 5.1 works for them. If the voices are missing, go back to
+  "Game's own".
+- Linux: nobody has tried 3.0.0 there.
+
+
+IF SOMETHING GOES WRONG
+-----------------------
+- SUSPECT NATIVE does not start: the launcher says why and offers "Switch to SUSPECT CLASSIC". If it says that the
+  graphics driver is too old, update the driver and open the launcher again.
+- The launcher says "Not on this PC" under an engine: your card cannot run it. Hold the pointer over it to see why.
+- The first start seems stuck: it can take a long time, with either engine. Leave it open.
+- After updating, a 2.x launcher shows an empty installation: nothing is lost. Your data is in %LOCALAPPDATA%\Suspect
+  (see NEW NAMES: WHAT CHANGES FOR YOU).
+- The launcher says that the data folder is on a drive that does not answer: connect that drive and open it again. If it
+  is a folder you chose and you want to go back to the usual one, delete %LOCALAPPDATA%\Suspect\home.txt.
+
+In SUSPECT CLASSIC:
+- The game closes by itself since you updated to 3.0.0: do step 7 again. The driver profile has to be set again, because
+  the game's file has a new name.
+- The picture is blurry on an RTX card: look in F10 > "NVIDIA and upscaling" to see whether DLSS is running. If it is not,
+  do step 5 again.
+- The game does something odd and you use mods: try "Play once without mods" first, in Mods.
+- Insert opens no menu: that is normal in 3.0.0 (see MODS).
+- A save was lost: look for an earlier one in Library > Saved games. The launcher makes a copy after each session.
+- It runs slowly with "Best picture": choose another preset in the same place and start the game again.
+- The mouse stops turning the camera where there is no minigame: tell us where you were.
+- It does not start after changing a setting: Diagnostics > "Restore stable settings". It works if you had already
+  played for five minutes without changing anything.
+- The last session ended badly: in Play, use "Start once with gentle settings". It lowers the graphics and loads no mods,
+  for that run only.
+- It stutters or runs short of memory: close the browser and other programs before playing. The launcher warns you when less
+  than about 18 GB are free between memory and page file.
+- Something looks wrong and you do not know which option it is: F10 > "Image" helps you find it.
+
+
+REPORT A PROBLEM
+----------------
+1. Launcher > Diagnostics > "Create ZIP". It is not sent by itself: you send it. The launcher removes your user name, PC
+   name and folders. Do not use "Create ZIP with memory dump" unless we ask for it: it can contain personal data.
+2. Say which engine you were using, what you were doing, your card and your processor. For picture problems, a photo or a
+   video helps a lot.
+3. Write to us on Fluxer. The launcher has a button for it:
+   Fluxer:  https://fluxer.gg/yH120KAu
+Suspect Native is a modified version of another free project, built by us with our identity. Report its problems to us,
+not to the authors of that project.
+
+
+CHECK THE FILES
+---------------
+SHA256SUMS.txt has the SHA-256 of each file. To check one, open PowerShell in the folder where you have it and write, for
+example:
+  Get-FileHash .\Suspect-Launcher.exe
+The "Hash" it shows must be the same as the one in SHA256SUMS.txt. It does not matter if its letters are capitals.
+
+
+UNINSTALL
+---------
+Almost everything is kept in %LOCALAPPDATA%\Suspect, including your saved games and the copies you made in Saved games.
+Settings > Folders shows the folder in use: if your launcher still uses %LOCALAPPDATA%\VIctorySuspect, it is that one.
+If you chose another data folder, it is there: delete that one too, and copy out of it what the next lines name.
+If you want to keep your saved games, before you delete anything go to Storage > "Backups" > "Back up now" and check
+that the ZIP is in the folder shown there (unless you changed it, Documents\Suspect Backups, or Documents\VIctory
+Suspect Backups if you already had that one from an earlier version). It holds the games in use, not the copies in Saved
+games. Your screenshots (screenshots folder) and your mods (mods folder) are in the data folder too: copy out what you
+want to keep.
+Suspect Native is in %LOCALAPPDATA%\Suspect\native, with its own saved games (native\home\data), settings and caches.
+Copy that data folder out too if you want to keep them.
+Then close the launcher and delete %LOCALAPPDATA%\Suspect, %LOCALAPPDATA%\com.suspect.victory.launcher and the launcher.
+To reach those folders, type %LOCALAPPDATA% in File Explorer's address bar. If you moved the cache, it is where you put
+it. If you did step 7, the driver profile stays; it does not affect other games.
+
+
+LICENCE AND CREDITS
+-------------------
+Suspect is free software under the GPL-3.0 or later. It is built on other free projects, which are named in
+NOTICE.md (Suspect Classic) and in LAUNCHER-NOTICE.md (the launcher and Suspect Native). The full credits and the licences
+of third parties are in the licences ZIP. The source code is in its own ZIP. This project is independent of the game’s developers and publishers,
+Microsoft, NVIDIA, AMD or Intel.
+
+Suspect Native 3.0.1 is a modified version of Darner Native v2026.12.25.01, by TrustNo1 and its contributors, under the
+GPL-3.0 or later. We changed the names and texts that it shows, the look of its windows and menus, its icon, and how it
+starts from our launcher. LAUNCHER-NOTICE.md lists each change. It is not a release of Darner's: its authors did not make it
+and do not answer for it. Darner's own source is at the tag v2026.12.25.01 (commit
+b71ed8599c0f9f07d39a3141ee0c099b9b441eae):
+https://git.gtahub.st/TrustNo1/Darner
+The source with our changes is in this release, in a ZIP of its own: Suspect-Native-3.0.1-source.zip. NVIDIA's
+DLSS and Streamline files, AMD's FidelityFX files and SDL3 are not in Suspect Native. Microsoft's Direct3D 12 runtime
+(Agility SDK, D3D12Core.dll) is inside its file, under Microsoft's licence, whose text is with the licences.
+
+This version has work and ideas of other free projects. Thank you to everybody in them. All are GPL-3.0-or-later unless it
+says otherwise.
+In Suspect Native, which is a modified version of Darner with our identity (everything else in it is theirs):
+- Darner, by TrustNo1 and its contributors. Its CREDITS.md names everybody who wrote it, and credits the fps increase of
+  its native version to mitto#8477.
+- Hustler, by CoinTosser: the game as a Windows program of its own, which Darner's native version is built on. Below it,
+  larp by CNF and LarpCity.
+- VIctory, by Marvisak and contributors, and its forks. VI-Patch, by ZiZc3.
+- TrueKeys, by FiveNine (GPL-3.0-only): keyboard and mouse controls. With it, Kenney's Input Prompts (CC0), ClearW0lf's
+  bindings editor and letters after DejaVu Sans Bold (Bitstream Vera licence).
+- Vodka, by skuza: many parts, among them Frame Warp, adapted there from tomk134's vodka-fw, with what chasmlol's
+  reflex2-framewarp-reshade (MIT) showed.
+- The rain fix of Enlil, based on KetcappDev's Universal Rain Fix (MIT).
+- DropItLikeItsHot: shader translator speedups.
+- SAS CNF LARP LAUNCHER, by SASKOMANDO (GPL-3.0): the camera's turn limit.
+- ImpulseTriggersVI, by okone1995 (GPL-3.0): Xbox impulse triggers.
+- worldsmith by worldsmithh and the worldsmith contributors (WorldSmithTrainerVI): the trainer.
+- Menyoo DX12, by joeplenty (MIT): Online, and the trainer's weapon list.
+- Meritline, by SumoNoir (MIT): achievements.
+- BCPack BC2 constants by the Xbox2Windows contributors (MIT), NVIDIA Image Scaling SDK (MIT), AMD D3D12 Memory Allocator
+  (MIT), libdeflate by Eric Biggers (MIT) and Opus by Xiph.Org and others (BSD).
+Darner's own NOTICE.md has many more names. It is the complete list, and it comes with Suspect Native.
+In the launcher, new in 3.0.0:
+- Polka (https://github.com/polka-port/polka): how a launcher hands a start to this engine and tells how far it is, which
+  we studied. Its own credits name LarpSandwich Native (MochaMishu) and Clyxly Native (tikD1337).
+- Larp More Better v0.9.0 "Moonshot" (https://github.com/larp-more-better/larp-more-better) and its contributors: how the
+  launcher tells a card's maker, family and driver, and the two memory fixes of Suspect Classic.
+In Suspect Classic, from 2.4.0:
+- Darner, by trustno1-coder: in frame generation, the wait for the finished picture, no generated picture after a cut, and the
+  memory given back. The start that ended at "Game Init", and the scripts that ask for something that is gone.
+- PengVIn, by PengVIn: the long pause, the jobs, the interiors, the people and the menus. The interiors come there from
+  mythical-larp and VIne-xmem. Also the idea of checking that a generated picture uses the data of its own frame.
+- LarpCity, by gamingwithhomie, with vanya890, Nicolas Ferreira and Tang000010: the controllers, the reflections that flashed
+  and the textures when memory runs short. After work and ideas of Fuad (Battlemage Unified), saurabhbhoir456, ZakME and
+  ZerefDragnee1l.
+- VODKA, by skuzadev and its contributors: the very full scenes, by grosterr and sanleesam.
+- Clancy, by ka1qux: entries of the game without a type.
+- Mandy, by OreoFR: three faults of threads and memory, after work of skuzadev, twinsticks and Tequila.
+- DropItLikeItsHot, by ParkerMcI: the game that closes after a crash.
+- larp-more-better: Beer RR reads the right pictures, by ntsthay, brought by LaciaMemeFrame (855), less searching for free
+  places, by black-reaper000 (678), and MVFG under Wine, by voiceovarian1-max (df51fb4).
+- Kelvaroq-Resurrectum and Coroq, by their contributors: the glass under water.
+- Whiskey, by frizzynero, and NEAT, by clemthohere: the dark squares in sunlight.
+From 2.3.0:
+- Tequila, by recompdev: the split lighting, the start that stands still, the texture sharpness, the parachute guard and part
+  of frame generation above 2x.
+- Coroq 1.5.1 (https://git.gtahub.st/InternalEXE/coroq), by the Coroq contributors, a fork of Kelvaroq by the Kelvaroq
+  contributors: the motion for frame generation on RTX 40 and 50, the lights under DLSS 5, the late frame data, Sticky Keys,
+  memory that is asked for again and three fixes of the launcher.
+- Polka, by tomk134: the guard for the crash on the title screen and the progress by work.
+- larp-more-better and its contributors: the engine ours is based on, itself based on larp-frontier by CuddlyBlanket. From its
+  pull requests: voiceovarian1-max and mattebad (779), brunofgmag (766 and 769), duykamke (822), davemathews12 (791, 792 and
+  796) and Amelo32, who found the cause of the frame pacing fault.
+- VODKA, by skuzadev and its contributors: the split lighting, with the work of @uttogg and recompdev, the rule for the Reflex
+  sleep, and fixes of earlier versions.
+The work of earlier versions keeps its credits: Kelvaroq-Resurrectum, Fidelity by 808squigg, PengVIn, larp-frontier by
+CuddlyBlanket, LarpCity, Darner, Jaxe, larp-huang, RenoDX and openNR by clshortfuse, and VI-Ultrawide by outcome.
+All the credits: https://github.com/DKSus17/Suspect/blob/v3.0.1/engine/NOTICE.md
+                 https://github.com/DKSus17/Suspect/blob/v3.0.1/launcher/NOTICE.md
+
+
+Linux (experimental)
+https://github.com/DKSus17/Suspect/blob/v3.0.1/launcher/linux/README.md

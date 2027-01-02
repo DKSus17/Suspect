@@ -2610,6 +2610,9 @@ fn host_init() -> Option<&'static Host> {
             Err(e) => {
                 suspect_shader::emit::sites::set_host_rt(false, false, false);
                 tracing::error!(error = %e, "host device: no D3D12 device; command lists will not run");
+                // (No log is written in tests, and those that need the card pass without it.)
+                #[cfg(test)]
+                eprintln!("no D3D12 device: {e}");
                 None
             }
         })
@@ -25812,7 +25815,7 @@ impl Host {
             }
         };
         crate::hostmem::heap(pool, &heap);
-        crate::residency::set_heap(&self.device, &heap, crate::residency::Priority::Elevated);
+        crate::residency::buffer_heap(&self.device, &heap, Some(crate::residency::Priority::Elevated));
         let buffer = self.uav_buffer_from(&heap, lead, size)?;
         note_buffer("unordered access, over a heap of its own", &buffer, size);
         Some((buffer, heap))
@@ -25861,7 +25864,7 @@ impl Host {
             }
         };
         crate::hostmem::heap(pool, &heap);
-        crate::residency::set_heap(&self.device, &heap, crate::residency::Priority::Elevated);
+        crate::residency::buffer_heap(&self.device, &heap, Some(crate::residency::Priority::Elevated));
         let buffer = self.uav_buffer_from(&heap, lead, size)?;
         let empty = D3D12_RANGE { Begin: 0, End: 0 };
         let mut ptr: *mut std::ffi::c_void = std::ptr::null_mut();

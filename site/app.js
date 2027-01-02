@@ -61,8 +61,8 @@ function showSlide(index) {
   const title = choice.querySelector("strong").textContent;
   select(choices, slide);
   shot.src = choice.dataset.image;
-  shot.alt = title + " screen in the VIctory Suspect launcher";
-  $("#caption").textContent = title + " · v2.2.1 launcher · Sample data";
+  shot.alt = title + " screen in the Suspect launcher";
+  $("#caption").textContent = title + " · v3.0.0 launcher · Sample data";
   $("#slide-num").textContent = String(slide + 1).padStart(2, "0");
   if (viewer.open) {
     large.src = choice.dataset.image;
@@ -103,9 +103,9 @@ large.addEventListener("touchend", event => {
 const families = all("[data-gpu]");
 const tips = [
   "GTX 16 supports FSR upscaling. This release has no documented frame generation mode for this series.",
-  "RTX 20 uses DLSS for upscaling and the engine’s own generator (MVFG) for frame generation. DLSS 5 needs the openNR build, which is not included.",
-  "RTX 30 uses DLSS for upscaling and the engine’s own generator (MVFG) for frame generation. DLSS 5 needs the openNR build, which is not included.",
-  "RTX 40 supports DLSS upscaling and DLSS 2× frame generation. DLSS 5 needs the openNR build, which is not included.",
+  "RTX 20 uses DLSS for upscaling and MVFG, which is built into the engine, for frame generation. DLSS 5 needs the openNR build, which the launcher prepares.",
+  "RTX 30 uses DLSS for upscaling and MVFG, which is built into the engine, for frame generation. DLSS 5 needs the openNR build, which the launcher prepares.",
+  "RTX 40 supports DLSS upscaling and DLSS 2× frame generation. DLSS 5 needs the openNR build, which the launcher prepares.",
   "RTX 50 supports DLSS upscaling and frame generation up to 6×. NVIDIA’s DLSS 5 model comes with the engine. We have not seen it run on this series."
 ];
 families.forEach((button, index) => button.addEventListener("click", () => {

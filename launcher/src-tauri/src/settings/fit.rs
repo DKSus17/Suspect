@@ -106,7 +106,7 @@ pub fn on_card(id: &str, pc: &Pc) -> &'static str {
 
 /// The part of the card's memory the engine goes by with these options, in MiB (`suspect-gpu` `cardmem`): the least of
 /// what Windows gives a program and the player's own limits; 0 where nothing is known of it.
-fn budget(card: &Card, doc: &UnifiedDoc) -> u64 {
+pub(super) fn budget(card: &Card, doc: &UnifiedDoc) -> u64 {
     let figure = |id: &str| find(id).and_then(|d| d.read(doc).parse::<u64>().ok()).unwrap_or(0);
     // Without Windows' own figure: a program gets some nine tenths of the card's.
     let given = if card.budget_mb > 0 { card.budget_mb } else { card.vram_mb * 9 / 10 };

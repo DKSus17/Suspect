@@ -1,4 +1,4 @@
-![VIctory Suspect · Development](media/dev.svg)
+![Suspect · Development](media/dev.svg)
 
 [Home](../README.md)  ·  [Guides](README.md)  ·  [Releases](https://github.com/DKSus17/Suspect/releases)
 
@@ -78,11 +78,9 @@ For a new version, review the release notes, download size, screenshots, compati
 
 1. Open **Actions → Windows CI → Run workflow** and select **main**.
 2. Select **Prepare a test candidate after all blocking checks pass** and run the workflow.
-3. When all blocking checks pass, open the run summary and download the artifact named `candidate-no-menu-` followed by the commit ID.
+3. When all blocking checks pass, open the run summary and download the artifact named `candidate-windows-` followed by the commit ID.
 
-The candidate includes the launcher without the optional menu, a locally installable engine ZIP, a source snapshot, license and notice files, and `SHA256SUMS.txt`. The engine packager checks its runtime DLLs against pinned hashes. The workflow currently takes those DLLs from the verified v1.0.1 archive. Review both pins when dependencies change.
-
-**Use Versions → Add local ZIP** to try the candidate. The launcher’s automatic download still points to the published engine configured in its source. Test builds omit the optional menu because its build needs separate inputs. Before distributing a build, review the complete dependency notices, release metadata and hardware results.
+The candidate has the two programs that passed the tests, `suspect-classic.exe` and `Suspect-Launcher.exe`, and `SHA256SUMS.txt`. It is for internal testing only, and no mod comes with it. The launcher’s automatic download still points to the published engine configured in its source. Before distributing a build, review the complete dependency notices, release metadata and hardware results.
 
 ## Read the results
 

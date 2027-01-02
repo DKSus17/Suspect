@@ -30,11 +30,31 @@ pub(super) const SWITCH: &str = "SUSPECT_GI_PROBE_RESOLVE";
 const PROGRAM: &str = "34fb51b8a0312e82";
 const STAGE: &str = "compute";
 
-/// The descriptors of the host's view heap, and the program compiled for them (`descriptor::host::probe_view_limit`).
-const CODE: [(u32, &[u8]); 2] = [
-    (1_000_000, include_bytes!(concat!(env!("OUT_DIR"), "/probe_resolve.heap-1000000.dxil"))),
-    (2_097_152, include_bytes!(concat!(env!("OUT_DIR"), "/probe_resolve.heap-2097152.dxil"))),
+/// How the program looks at what is close by, read once at the start: `plain` (the default), `fours` (the same light
+/// from fewer reads) or `new` (`fours`, and not for pixels whose history the title itself keeps short).
+const NEARBY: &str = "SUSPECT_GI_PROBE_NEARBY";
+
+macro_rules! built {
+    ($name:literal) => {
+        include_bytes!(concat!(env!("OUT_DIR"), "/probe_resolve.", $name, ".dxil"))
+    };
+}
+
+/// The descriptors of the host's view heap, and the programs compiled for them (`descriptor::host::probe_view_limit`),
+/// by [`way`].
+const CODE: [(u32, [&[u8]; 3]); 2] = [
+    (1_000_000, [built!("heap-1000000"), built!("fours.heap-1000000"), built!("new.heap-1000000")]),
+    (2_097_152, [built!("heap-2097152"), built!("fours.heap-2097152"), built!("new.heap-2097152")]),
 ];
+
+/// [`NEARBY`]'s place in [`CODE`].
+fn way() -> usize {
+    match std::env::var(NEARBY).ok().as_deref().map(str::trim) {
+        Some("fours") => 1,
+        Some("new") => 2,
+        _ => 0,
+    }
+}
 
 /// Where the program reads the title's two descriptor tables: `ud[1].x` and `ud[1].y`, by root parameter.
 const TABLES: [(u8, u32); 2] = [(0, 4), (1, 5)];
@@ -96,9 +116,10 @@ fn choose(host: &HostShader, slots: (u32, u32), lanes: (u32, u32)) -> Result<&'s
 fn made() -> &'static [Result<File, String>; 2] {
     static MADE: OnceLock<[Result<File, String>; 2]> = OnceLock::new();
     MADE.get_or_init(|| {
+        let way = way();
         CODE.map(|(size, code)| {
-            let name = format!("built-in/{PROGRAM}.{STAGE}.heap-{size}.dxil");
-            checked(Path::new(&name), code.to_vec(), STAGE, ShaderKind::Compute)
+            let name = format!("built-in/{PROGRAM}.{STAGE}.{}heap-{size}.dxil", ["", "fours.", "new."][way]);
+            checked(Path::new(&name), code[way].to_vec(), STAGE, ShaderKind::Compute)
         })
     })
 }

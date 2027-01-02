@@ -478,7 +478,7 @@ pub fn generating() -> Option<(&'static str, u32)> {
     if crate::slfg::live() {
         // It says 1 of a frame it generated none for: what it is asked for then.
         let shown = crate::slfg::shown_per_frame();
-        return crate::slfg::is_on().then(|| ("DLSS", if shown > 1 { shown } else { asked() + 1 }));
+        return (crate::slfg::is_on() && !crate::slfg::is_without_effect()).then(|| ("DLSS", if shown > 1 { shown } else { asked() + 1 }));
     }
     let each = generated_each();
     running().filter(|_| each > 0).map(|generator| (generator.name(), each + 1))
@@ -505,6 +505,8 @@ pub(crate) fn standing() -> crate::running::State {
     }
     let why = if !crate::dlss::on() {
         "running.why.needs_upscaler"
+    } else if crate::slfg::is_without_effect() {
+        "running.why.fg_no_effect"
     } else if crate::xefg::presents() || crate::slfg::live() {
         "running.why.starting"
     } else {
@@ -516,7 +518,9 @@ pub(crate) fn standing() -> crate::running::State {
             Err(_) => "running.why.fg_unavailable",
         }
     };
-    State::Held(text(why).to_owned())
+    // (The player has an unlocker for that card, and something kept it out.)
+    let left_out = crate::mfg::left_out().filter(|_| why == "running.why.fg_needs_rtx40");
+    State::Held(left_out.unwrap_or_else(|| text(why)).to_owned())
 }
 
 /// The version of FSR frame generation that runs: the one AMD's runtime
@@ -904,7 +908,7 @@ fn models_place(folder_named: bool) -> &'static str {
     if named {
         "the model folder SUSPECT_DLSS_PATH"
     } else {
-        "victory-suspect.exe's folder, as SUSPECT_DLSS_PATH names no model folder"
+        "suspect-classic.exe's folder, as SUSPECT_DLSS_PATH names no model folder"
     }
 }
 
@@ -1114,7 +1118,7 @@ mod dlssg_version_tests {
             count_note(None, false, || "its version is not known".to_owned()).expect("a note");
         assert!(
             note.ends_with(
-                "nvngx_dlssg.dll in victory-suspect.exe's folder, as SUSPECT_DLSS_PATH names no model folder; its version is not known"
+                "nvngx_dlssg.dll in suspect-classic.exe's folder, as SUSPECT_DLSS_PATH names no model folder; its version is not known"
             ),
             "{note}"
         );
@@ -1126,7 +1130,7 @@ mod dlssg_version_tests {
         assert_eq!(models_place(true), "the model folder SUSPECT_DLSS_PATH");
         assert_eq!(
             models_place(false),
-            "victory-suspect.exe's folder, as SUSPECT_DLSS_PATH names no model folder"
+            "suspect-classic.exe's folder, as SUSPECT_DLSS_PATH names no model folder"
         );
     }
 
@@ -4229,7 +4233,7 @@ mod give_up_tests {
         .expect("advice");
         assert!(
             said.starts_with(
-                "another version of nvngx_dlssg.dll in victory-suspect.exe's folder, as SUSPECT_DLSS_PATH names no model folder (its \
+                "another version of nvngx_dlssg.dll in suspect-classic.exe's folder, as SUSPECT_DLSS_PATH names no model folder (its \
                  version is not known), or another generator"
             ),
             "{said}"
@@ -4657,6 +4661,9 @@ fn present_frame(
     let warp_wanted = framewarp::wanted();
     // Do NOT return early while native FG is armed (`native_armed()`, e.g. paused on Map Screen).
     if asked() == 0 && generated_each() == 0 && !native_armed() && !warp_wanted {
+        if mvfg_named() {
+            crate::mvfg::warm();
+        }
         clean_idle_inputs();
         return false;
     }
@@ -4664,7 +4671,7 @@ fn present_frame(
     let asked_raw = asked();
     let (generator, count) = wanted();
     static CAP: Mutex<Option<DisplayCap>> = Mutex::new(None);
-    let target = if count == 0 {
+    let target = if count == 0 || (generator == Generator::Mvfg && !crate::mvfg::warm()) {
         (generator, 0)
     } else {
         let mut cap_guard = held(&CAP);

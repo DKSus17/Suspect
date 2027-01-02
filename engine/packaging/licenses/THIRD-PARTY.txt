@@ -1,7 +1,7 @@
-VIctory Suspect - third-party files in this package
-==================================================
+Suspect - third-party files in this package
+==========================================
 
-The program (victory-suspect.exe) is GPL-3.0: see LICENSE, NOTICE.md, UPSTREAM-CREDITS.md and PREVIOUS-ENGINE-NOTICE.md
+The program (suspect-classic.exe) is GPL-3.0: see LICENSE, NOTICE.md, UPSTREAM-CREDITS.md and PREVIOUS-ENGINE-NOTICE.md
 (the GPL-3.0 programs it is based on and their authors).
 
 Files shipped as received from their makers (SHA-256 pinned in scripts\package-engine.ps1):
@@ -27,6 +27,13 @@ NVIDIA DLSS 5 model 310.9.16 for RTX 50 - dlssnr\fp8\nvngx_dlssnr.dll, when the 
   unmodified, the one of NVIDIA's RTX Remix 1.6.1 release, https://github.com/NVIDIAGameWorks/rtx-remix; same pin list).
   Copyright (c) NVIDIA CORPORATION. Not under the GPL. RTX Remix has its DLSS and NGX parts under the NVIDIA RTX SDKs
   License, the one in dlss\nvngx_dlss.license.txt. The openNR build for RTX 20, 30 and 40 is another file and is not included.
+
+The difference to the openNR build of that model - dlss-nr-compat\opennr-310.9.16.delta, when the package brings it: what
+  the build RTX 20, 30 and 40 need has and NVIDIA's model has not. The launcher makes the build from the two on the
+  player's PC and keeps it only with the SHA-256 the engine accepts (same pin list; scripts\make-opennr-delta.py).
+  The build was made with openNR (https://github.com/clshortfuse/openNR, MIT). Copyright (c) 2026 Carlos Lopez Jr.:
+  openNR-LICENSE.txt. openNR is not part of this project and does not endorse it. What the difference holds of NVIDIA's
+  model is NVIDIA's: Copyright (c) NVIDIA CORPORATION, not under the GPL, under the licence named above.
 
 Intel XeSS SDK 3.0.2 - xess\libxess.dll, xess\libxess_fg.dll, xess\libxell.dll (Intel's unmodified libraries)
   Licence: Intel-XeSS.txt.
@@ -54,5 +61,5 @@ Compiled into the program:
 - Rust libraries and the Rust standard library: their licences are in crates-engine.txt and rust-standard-library.html,
   in the licences ZIP of each release (https://github.com/DKSus17/Suspect/releases).
 
-All trademarks belong to their owners. VIctory Suspect is not affiliated with or endorsed by any game
+All trademarks belong to their owners. Suspect is not affiliated with or endorsed by any game
 publisher, NVIDIA, AMD, Intel or Microsoft. No game files are included.

@@ -289,6 +289,37 @@ mod on_the_card {
         placed.iter().map(|(_, copy)| copy.pooled()).collect()
     }
 
+    #[test]
+    #[ignore = "requires a D3D12 adapter"]
+    fn a_card_of_12_gb_shares_by_size_beside_beer_rr_only_where_its_textures_fit_outside() {
+        crate::cardmem::isolated_gpu_test_env(
+            concat!(module_path!(), "::a_card_of_12_gb_shares_by_size_beside_beer_rr_only_where_its_textures_fit_outside"),
+            None,
+            &[(SWITCH, Some("1")), ("SUSPECT_RR_RAW_SHARE_BY_SIZE", Some("1")), ("SUSPECT_ALIAS_SHARE", None), ("SUSPECT_UMA", Some("0")), ("SUSPECT_RR_RAW", Some("1"))],
+            || {
+                if crate::host::on_wine() {
+                    return;
+                }
+                let _host = crate::host::host().expect("D3D12 device");
+                assert!(arm(), "Beer RR armed");
+                let shares = |budget_mib: u64| {
+                    let budget = budget_mib << 20;
+                    crate::cardmem::use_test_card([budget, budget, 0]);
+                    let figures = crate::cardmem::Figures { budget, system: budget, used: 0, non_local: [0, 0] };
+                    crate::cardmem::share_pool_of(3400 << 20, Some(figures), 0, 0).is_some()
+                };
+                assert!(!shares(11_323), "no render size yet");
+                let _ = crate::dlss::render_size(3840, 2160);
+                assert!(!shares(11_323), "too much for what may stay out");
+                let _ = crate::dlss::render_size(2560, 1440);
+                assert_eq!(crate::dlss::told_render(), Some([2560, 1440]));
+                assert!(!shares(14_500), "a card of 16 GB has room");
+                assert!(shares(11_323));
+                assert!(crate::cardmem::share_pool(), "for the run");
+            },
+        );
+    }
+
     /// The cases with the switch off, and with nothing said, are the engine as it was: every texture of the chain lies
     /// in the pool's heap and is refused.
     #[test]

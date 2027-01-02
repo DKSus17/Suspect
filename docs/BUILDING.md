@@ -4,9 +4,9 @@
 
 Start at the repository root with a clean Windows checkout. Install the Rust toolchain specified in [rust-toolchain.toml](../engine/rust-toolchain.toml), MSVC with the C++ tools, the Windows SDK with DXC and WebView2.
 
-Run [build-engine.ps1](../scripts/build-engine.ps1) and [build-launcher.ps1](../scripts/build-launcher.ps1) in PowerShell. Outputs go to build/engine and dist/launcher. These developer builds do not include the gameplay training step for the PGO release. See [engine credits](../engine/NOTICE.md), [launcher credits](../launcher/NOTICE.md) and [the VISE patch](../vise/suspect.patch).
+Run [build-engine.ps1](../scripts/build-engine.ps1) and [build-launcher.ps1](../scripts/build-launcher.ps1) in PowerShell. Outputs go to build/engine and dist/launcher. These developer builds do not include the gameplay training step for the PGO release. See [engine credits](../engine/NOTICE.md) and [launcher credits](../launcher/NOTICE.md).
 
-Alternatively, download the [2.4.0 source archive](https://github.com/DKSus17/Suspect/releases/download/v2.4.0/VIctory-Suspect-v2.4.0-source.zip) and follow its root README. That tree includes the 2.4.0 engine, launcher, build scripts and VISE patch. The previous build instructions below apply to the 1.x tree.
+Alternatively, download the [2.4.0 source archive](https://github.com/DKSus17/Suspect/releases/download/v2.4.0/VIctory-Suspect-v2.4.0-source.zip) and follow its root README. That tree includes the 2.4.0 engine, launcher and build scripts, and the mod menu that 2.4.0 still had. Since 3.0.0 no mod is built or packaged. The previous build instructions below apply to the 1.x tree.
 
 Use Windows x64, PowerShell 7, Git, Visual Studio 2022 Build Tools with Desktop development with C++ and the Rust toolchain specified in the archive. Follow the source README to initialize the extracted tree before running the build scripts. The PGO steps are documented in the source archive under scripts/build-engine-pgo.ps1.
 
@@ -15,7 +15,7 @@ Use Windows x64, PowerShell 7, Git, Visual Studio 2022 Build Tools with Desktop 
 **1.x archive**
 
 
-![VIctory Suspect · Development](media/dev.svg)
+![Suspect · Development](media/dev.svg)
 
 [Home](../README.md)  ·  [Guides](README.md)  ·  [Releases](https://github.com/DKSus17/Suspect/releases)
 
@@ -44,6 +44,8 @@ pwsh -File .\scripts\build-launcher.ps1 -NoMenu
 The engine goes under `build\engine`. The launcher goes under `dist\launcher`. Check the generated `build-info.json` for the source revision.
 
 ### Optional menu
+
+Only in the 1.x tree: the scripts of 3.0.0 have no menu to build, and no `-NoMenu`.
 
 The command above omits the menu. For a bundled build, [build the menu](../legacy/1.x/scripts/build-menu.ps1) first with its required `-Source` Git checkout and `-ViceHook` DLL path. Then run the launcher script without `-NoMenu`. The launcher build checks the menu archive against its recorded checksum.
 

@@ -147,7 +147,7 @@ fn a_clipboard_without_a_code_prepares_nothing_and_one_that_is_held_is_said() {
     for (text, said) in [
         ("hello", "There is no settings code on the clipboard. Copy one first."),
         (&code[..code.len() - 1], "The code is cut or has a wrong character. Copy it again."),
-        ("VS206S", "This code needs a newer version of VIctory Suspect."),
+        ("VS206S", "This code needs a newer version of Suspect."),
     ] {
         assert_eq!(rig.paste(text), said, "{text}");
         assert_eq!(draft::prepared(&rig.menu), 1, "what was prepared stays");

@@ -4566,6 +4566,46 @@ pub fn coherent_views_enabled() -> bool {
     coherent_views_for(std::env::var("SUSPECT_COHERENT_VIEWS").ok().as_deref(), host_is_amd())
 }
 
+/// `SUSPECT_AMD_FIXES=1` (off; AMD hosts alone): [`plain_branches`] and [`both_ballot_words`]
+/// together, until somebody with a Radeon has seen them. The switch of either goes over it.
+#[cfg(switched)]
+fn amd_fix(own: &str) -> bool {
+    let all = bvh_fences_for(std::env::var("SUSPECT_AMD_FIXES").ok().as_deref(), false);
+    host_is_amd() && bvh_fences_for(std::env::var(own).ok().as_deref(), all)
+}
+
+/// Whether branches are on the plain condition (`bitcode::opt`, `branch_on_plain_conditions`): on
+/// AMD hosts alone, with `SUSPECT_PLAIN_BRANCHES=1` or [`amd_fix`].
+#[cfg(switched)]
+pub(crate) fn plain_branches() -> bool {
+    amd_fix("SUSPECT_PLAIN_BRANCHES")
+}
+
+/// Whether the first lane is looked for in both words of a ballot (`bitcode::opt`,
+/// `look_at_both_ballot_words`): on AMD hosts with waves of more than 32 lanes alone, with
+/// `SUSPECT_BOTH_BALLOT_WORDS=1` or [`amd_fix`].
+#[cfg(switched)]
+pub(crate) fn both_ballot_words() -> bool {
+    host_max_wave() > 32 && amd_fix("SUSPECT_BOTH_BALLOT_WORDS")
+}
+
+/// `SUSPECT_UNIFORM_FIRST_LANE=1` (off; AMD hosts alone): a first-lane read of a value every lane
+/// holds stays in the program. AMD's compiler takes what a vector load gives for different in each
+/// lane unless told otherwise, and then keeps such numbers and branches per lane, which spills
+/// registers in long programs. Same picture; faster or not is to be measured. (vodka-rdna c99dda9.)
+#[cfg(switched)]
+pub(crate) fn uniform_first_lane() -> bool {
+    host_is_amd() && bvh_fences_for(std::env::var("SUSPECT_UNIFORM_FIRST_LANE").ok().as_deref(), false)
+}
+
+/// Which of what `cfg(switched)` marks is on, a bit each. Its sources are no part of
+/// [`crate::TRANSLATOR_DIGEST`], because with 0 here every translation is what it was without them:
+/// with anything on, a kept translation is keyed by this and [`crate::SWITCHED_DIGEST`] too.
+#[cfg(switched)]
+pub fn switched_on() -> u8 {
+    u8::from(plain_branches()) | u8::from(both_ballot_words()) << 1 | u8::from(uniform_first_lane()) << 2
+}
+
 /// Whether the current thread is lowering a lane-pairs program.
 pub(super) fn in_lane_pairs() -> bool {
     LANE_PAIRS.get()
@@ -17027,6 +17067,12 @@ impl<'a> Lower<'a> {
                     // Every lane of the console wave holds the same value (`alike` or Class-M
                     // `xs.uniform`), inside EXEC or not: skip the cross-half LDS meeting and
                     // return the direct SSA value.
+                    #[cfg(switched)]
+                    if uniform_first_lane() {
+                        let (first, _) = self.first_lane(a, None);
+                        let own = self.helper_reads_own(a, first);
+                        return int(self, own);
+                    }
                     return int(self, a);
                 }
                 let g_use = self

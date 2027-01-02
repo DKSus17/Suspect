@@ -2,13 +2,15 @@
 # What an engine says it keeps its translated shaders under. With another key none of the shaders a player has can be
 # used, and making them takes half an hour. With the same key most can, but not surely all: parts of the translator
 # and of the pipelines are not in it. check-shader-reuse.ps1 tries it.
-#   scripts\shader-key.ps1 -Engine <folder with victory-suspect.exe and D3D12\>
+#   scripts\shader-key.ps1 -Engine <folder with suspect-classic.exe (victory-suspect.exe up to 2.4.0) and D3D12\>
 # The engine says it itself (`shader-cert manifest`), with no game and no cache. The key also holds what the graphics
 # card can do (`host`): only keys taken on the same PC are compared.
 param([Parameter(Mandatory)][string]$Engine)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-$exe = Join-Path (Resolve-Path -LiteralPath $Engine).ProviderPath 'victory-suspect.exe'
+$exe = Join-Path (Resolve-Path -LiteralPath $Engine).ProviderPath 'suspect-classic.exe'
+$old = Join-Path (Split-Path -Parent $exe) 'victory-suspect.exe'
+if (!(Test-Path -LiteralPath $exe -PathType Leaf) -and (Test-Path -LiteralPath $old -PathType Leaf)) { $exe = $old }
 if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw "Not found: $exe" }
 $work = Join-Path ([IO.Path]::GetTempPath()) "suspect-shader-key-$([guid]::NewGuid())"
 New-Item -ItemType Directory -Force (Join-Path $work 'none'), (Join-Path $work 'cache'), (Join-Path $work 'data') | Out-Null

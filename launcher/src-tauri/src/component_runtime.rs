@@ -124,6 +124,16 @@ fn take_beside(home: &Home, dir: &Path, r: &Release) -> Option<PathBuf> {
     copied.ok().map(|()| done)
 }
 
+/// The same from the folder of the launcher that runs, for whatever it is about to fetch (the engine's
+/// package, Suspect Native's program). Off the async thread: it reads the whole file.
+pub(crate) async fn beside_launcher(home: &Home, r: &Release) -> Result<(), String> {
+    let (h, release) = (home.clone(), r.clone());
+    tokio::task::spawn_blocking(move || {
+        let here = std::env::current_exe().ok()?.parent()?.to_path_buf();
+        take_beside(&h, &here, &release)
+    }).await.map(|_| ()).map_err(|e| e.to_string())
+}
+
 /// GitHub's "not found" for an engine: the launcher may be out before its release is.
 fn unpublished(e: String) -> String {
     if e == "server:404" { "engine_unpublished".into() } else { e }
@@ -137,11 +147,7 @@ pub(crate) async fn engine_package(
     }
     CANCEL.store(false, Ordering::SeqCst);
     // (what it leaves in the downloads folder, `download_blob` finds there and checks again)
-    let (h, release) = (home.clone(), r.clone());
-    tokio::task::spawn_blocking(move || {
-        let here = std::env::current_exe().ok()?.parent()?.to_path_buf();
-        take_beside(&h, &here, &release)
-    }).await.map_err(|e| e.to_string())?;
+    beside_launcher(home, r).await?;
     let local = if let Some(rt) = r.runtime.clone() {
         let h = home.clone();
         tokio::task::spawn_blocking(move || rt.local(&h)).await.map_err(|e| e.to_string())?
@@ -235,6 +241,7 @@ pub(crate) fn install_package(home: &Home, package: &Package, r: &Release, sourc
 mod tests {
     use super::*;
     use crate::home::scratch::Scratch;
+    use crate::home::ENGINE_EXE;
     use std::io::{Cursor, Write};
 
     fn hash(bytes: &[u8]) -> String {

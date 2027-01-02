@@ -2346,6 +2346,7 @@ fn complete(
     // Preserve the complete source for later retained copies if this
     // growth missed a level or slice. Initial 2D uploads can still show.
     if (three_d || r.shown_whole) && (!whole || c.first >= layout.desc.mips) {
+        target_the_shown_base(r);
         return;
     }
     let mut ops = Vec::new();
@@ -2368,6 +2369,15 @@ fn complete(
     }
     r.shown = Some((c.first, shape, hosted));
     (r.shown_name, r.shown_whole, r.shown_hashes) = (indexed, whole, hashes);
+}
+
+/// A refused growth with no newer change queued: the next one is asked from the shown base again.
+fn target_the_shown_base(r: &mut Record) {
+    if r.changes.is_empty()
+        && let Some((base, ..)) = &r.shown
+    {
+        r.target = *base;
+    }
 }
 
 /// `hosted` (of `shape`, from title level `first`) is `handle`'s texture
@@ -2488,6 +2498,105 @@ mod recovery_tests {
         assert!(r.shown_whole && Arc::ptr_eq(&r.shown.as_ref().unwrap().2, &old));
         assert_eq!(r.shown_name, Some(name));
         assert_eq!(store.by_name[&name].users, 1);
+    }
+
+    fn pieces(levels: std::ops::Range<u32>, slices: u32) -> Vec<(u32, u32)> {
+        levels.flat_map(|l| (0..slices).map(move |s| (l, s))).collect()
+    }
+
+    fn shown_from_four(store: &mut Store, slices: u32) -> Record {
+        let mut r = texture(slices);
+        let levels = levels_of(&r);
+        open_change(store, &mut r, 4, (4, levels));
+        r.changes.front_mut().unwrap().done.extend(pieces(4..levels, slices));
+        publish(store, &mut r);
+        assert!(r.shown_whole);
+        assert_eq!(r.shown.as_ref().unwrap().0, 4);
+        r
+    }
+
+    fn refuse_growth_to_two(store: &mut Store, r: &mut Record, slices: u32) -> std::sync::Weak<Hosted> {
+        let delta = level_delta(r, 2);
+        assert_eq!(delta, (2, 4));
+        open_change(store, r, 2, delta);
+        let c = r.changes.front_mut().unwrap();
+        c.done.extend(pieces(2..4, slices));
+        c.done.remove(&(3, slices - 1));
+        let candidate = Arc::downgrade(c.hosted.as_ref().unwrap());
+        let growth = r.changes.pop_front().unwrap();
+        complete(store, HANDLE, r, growth, |_, _, _, _, _, _| panic!("published an incomplete growth"));
+        assert_eq!(r.shown.as_ref().unwrap().0, 4);
+        candidate
+    }
+
+    fn grow_whole(store: &mut Store, r: &mut Record, first: u32, slices: u32) {
+        let delta = level_delta(r, first);
+        open_change(store, r, first, delta);
+        r.changes.front_mut().unwrap().done.extend(pieces(delta.0..delta.1, slices));
+        let change = r.changes.pop_front().unwrap();
+        let mut shown = None;
+        complete(store, HANDLE, r, change, |_, _, at, _, _, ops| {
+            assert!(ops.iter().any(|op| matches!(op, Op::Copy { .. })));
+            shown = Some(at);
+        });
+        assert_eq!(shown, Some(first));
+        assert!(r.shown_whole);
+        assert_eq!(r.shown.as_ref().unwrap().0, first);
+    }
+
+    #[test]
+    fn a_growth_after_a_refused_one_brings_the_levels_between_it_and_the_shown_base() {
+        for slices in [1, 2] {
+            let mut store = Store::default();
+            let mut r = shown_from_four(&mut store, slices);
+            let candidate = refuse_growth_to_two(&mut store, &mut r, slices);
+            assert!(candidate.upgrade().is_none(), "the refused candidate's texture is let go");
+            assert_eq!(r.target, 4);
+            assert_eq!(level_delta(&r, 1), (1, 4));
+            grow_whole(&mut store, &mut r, 1, slices);
+            let shown = r.shown.as_ref().unwrap();
+            for (level, slice) in pieces(1..levels_of(&r), slices) {
+                assert!(subresource(&shown.1, &shown.2, level, slice).is_some(), "level {level} slice {slice} is shown");
+            }
+        }
+    }
+
+    #[test]
+    fn a_retry_at_the_refused_base_asks_for_its_levels_again() {
+        let mut store = Store::default();
+        let mut r = shown_from_four(&mut store, 1);
+        refuse_growth_to_two(&mut store, &mut r, 1);
+        assert_eq!(level_delta(&r, 2), (2, 4));
+        grow_whole(&mut store, &mut r, 2, 1);
+    }
+
+    #[test]
+    fn a_refusal_with_a_newer_change_queued_keeps_the_newer_request_until_it_completes() {
+        let mut store = Store::default();
+        let mut r = shown_from_four(&mut store, 1);
+        let delta = level_delta(&r, 2);
+        open_change(&mut store, &mut r, 2, delta);
+        let delta = level_delta(&r, 1);
+        assert_eq!(delta, (1, 2));
+        open_change(&mut store, &mut r, 1, delta);
+        let growth = r.changes.pop_front().unwrap();
+        complete(&mut store, HANDLE, &mut r, growth, |_, _, _, _, _, _| panic!("published an incomplete growth"));
+        assert_eq!(r.target, 1);
+        let queued = r.changes.pop_front().unwrap();
+        complete(&mut store, HANDLE, &mut r, queued, |_, _, _, _, _, _| panic!("published over a gap"));
+        assert_eq!(r.target, 4);
+        assert_eq!(level_delta(&r, 1), (1, 4));
+    }
+
+    #[test]
+    fn closing_after_a_refused_growth_lets_the_shown_texture_go() {
+        let mut store = Store::default();
+        let mut r = shown_from_four(&mut store, 1);
+        let name = r.shown_name.unwrap();
+        refuse_growth_to_two(&mut store, &mut r, 1);
+        assert_eq!(store.by_name[&name].users, 1);
+        let_go(&mut store, &r);
+        assert_eq!(store.by_name.get(&name).map_or(0, |s| s.users), 0);
     }
 }
 

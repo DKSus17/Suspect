@@ -1496,6 +1496,17 @@ impl Shader {
             self.m.optimise_cleanup(cleanup);
             self.m.verify_after("early_mesh_counts");
         }
+        #[cfg(switched)]
+        if passes != 0 && super::lower::both_ballot_words() {
+            self.m.look_at_both_ballot_words();
+        }
+        #[cfg(switched)]
+        if passes & super::bitcode::opt::FOLD != 0
+            && super::lower::plain_branches()
+            && self.m.branch_on_plain_conditions()
+        {
+            self.m.optimise_cleanup(passes & super::bitcode::opt::DEAD);
+        }
         (passes, stripped_lds || preloaded || mesh_folded)
     }
 

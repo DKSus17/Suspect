@@ -27,4 +27,4 @@ Los pasos están en [README.md](README.source.md#build).
 
 ## Licencia
 
-GPL-3.0 o posterior ([LICENSE](../../LICENSE)). No tiene relación con Rockstar Games, Take-Two, Microsoft ni NVIDIA.
+GPL-3.0 o posterior ([LICENSE](../../LICENSE)). Este proyecto no tiene vínculos con los desarrolladores o editores del juego, Microsoft ni NVIDIA.

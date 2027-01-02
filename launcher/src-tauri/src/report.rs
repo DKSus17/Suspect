@@ -7,6 +7,8 @@
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
+/// How a run's own log ends, by engine: Classic's and Native's.
+pub const RUN_LOGS: [&str; 2] = ["-runtime.log", "-native.log"];
 /// Runs taken (the newest), and how much of each text file's end.
 const RUNS: usize = 3;
 /// Shader preparations taken (the newest): how long it took and what it reused tell why a
@@ -15,7 +17,7 @@ const PREPARATIONS: usize = 1;
 const MOST_BYTES: u64 = 2 << 20;
 /// What a run's log has beside it.
 const BESIDE: [&str; 3] = [".stdout.log", ".launch.json", ".exit.json"];
-/// Log lines that tell of a crash or a hang.
+/// Log lines that tell of a crash or a hang, with those of [`crate::logscan::NATIVE_ENDS`].
 const CRASH_MARKS: [&str; 8] = ["panicked", "unhandled exception", "exception_", "access violation", "device removed", "DEVICE_HUNG", "DEVICE_REMOVED", "stall: no frame"];
 const CRASH_LINES: usize = 80;
 
@@ -114,10 +116,27 @@ pub fn end_of(path: &Path) -> Option<String> {
     Some(if len > MOST_BYTES { text.split_once('\n').map_or(String::new(), |(_, rest)| rest.to_string()) } else { text })
 }
 
-/// The newest runs' logs of `logs` with their companions, newest first, then the newest
-/// preparation's.
+/// A log without what online play writes there: what other players wrote, their names, their addresses and the room's code are not this player's to
+/// send. A message may hold line breaks, so all up to the next line with a time goes with it, and so does what a cut log begins with.
+pub fn without_online(text: &str) -> String {
+    let timed = |l: &str| l.as_bytes().get(10) == Some(&b'T') && l.as_bytes()[..4].iter().all(u8::is_ascii_digit);
+    let has_times = text.lines().any(timed);
+    let mut hidden = has_times;
+    text.split_inclusive('\n')
+        .filter(|l| {
+            if timed(l) || !has_times {
+                let l = l.to_ascii_lowercase();
+                hidden = l.contains("[coop]") || l.contains("suspect_coop");
+            }
+            !hidden
+        })
+        .collect()
+}
+
+/// The newest runs' logs of each engine in `logs` with their companions, newest first, then the
+/// newest preparation's.
 fn runs(logs: &Path) -> Vec<(String, PathBuf)> {
-    let mut out = newest(logs, "-runtime.log", RUNS);
+    let mut out: Vec<_> = RUN_LOGS.iter().flat_map(|end| newest(logs, end, RUNS)).collect();
     out.extend(newest(logs, "-prepare.log", PREPARATIONS));
     out
 }
@@ -151,7 +170,7 @@ fn crash_info(texts: &[(String, String)]) -> String {
         let lines: Vec<&str> = if name.ends_with(".exit.json") {
             text.lines().collect()
         } else {
-            let found: Vec<&str> = text.lines().filter(|l| CRASH_MARKS.iter().any(|m| l.contains(m))).collect();
+            let found: Vec<&str> = text.lines().filter(|l| CRASH_MARKS.iter().chain(&crate::logscan::NATIVE_ENDS).any(|m| l.contains(m))).collect();
             found[found.len().saturating_sub(CRASH_LINES)..].to_vec()
         };
         if !lines.is_empty() {
@@ -170,7 +189,7 @@ pub fn write(folder: &Path, parts: &Parts, secrets: &[String], now: u64) -> Resu
     write_with_dump(folder, parts, secrets, now).map(|(path, _)| path)
 }
 
-/// Writes `folder\VIctory Suspect Report <time>.zip`, and what became of the dump.
+/// Writes `folder\Suspect Report <time>.zip`, and what became of the dump.
 pub fn write_with_dump(folder: &Path, parts: &Parts, secrets: &[String], now: u64) -> Result<(PathBuf, DumpState), String> {
     let (dump, state) = match &parts.dump {
         None => (None, DumpState::NotAsked),
@@ -189,14 +208,14 @@ pub fn write_with_dump(folder: &Path, parts: &Parts, secrets: &[String], now: u6
     ];
     for (name, path) in runs(&parts.logs_dir).into_iter().chain(parts.files.iter().cloned()) {
         if let Some(text) = end_of(&path) {
-            let text = if name.ends_with(".toml") { crate::redact::plain_toml(&text) } else { text };
+            let text = if name.ends_with(".toml") { crate::redact::plain_toml(&text) } else { without_online(&text) };
             texts.push((name, text));
         }
     }
     texts.push(("crash.txt".into(), crash_info(&texts)));
     std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
     let path = (0..100)
-        .map(|n| folder.join(format!("VIctory Suspect Report {now}-{n}.zip")))
+        .map(|n| folder.join(format!("Suspect Report {now}-{n}.zip")))
         .find(|p| !p.exists())
         .ok_or("too many reports at once")?;
     let file = std::fs::File::create(&path).map_err(|e| e.to_string())?;
@@ -229,8 +248,9 @@ fn num(v: Option<f64>, unit: &str) -> String {
 /// the ones the project's log analyser reads.
 pub fn text(launcher: &str, pc: &crate::gpu::Pc, s: Option<&crate::sessions::Session>, secrets: &[String]) -> String {
     let mut t = String::new();
-    let card = pc.card.clone().unwrap_or_default();
-    t += &format!("## Version / Versión\n- VIctory Suspect (NVIDIA Edition) {} (launcher {launcher})\n\n", s.map_or("-", |s| s.engine.as_str()));
+    let native = s.is_some_and(|s| s.engine.starts_with("native-"));
+    let card = pc.card_for(native).or(pc.card.as_ref()).or(pc.native_card.as_ref()).cloned().unwrap_or_default();
+    t += &format!("## Version / Versión\n- Suspect {} (launcher {launcher})\n\n", s.map_or("-", |s| s.engine.as_str()));
     t += &format!("## PC / Equipo\n- GPU and driver / GPU y driver: {} {} ({} MB VRAM), driver {}\n", card.name, card.arch_name, card.vram_mb, card.driver);
     t += &format!("- CPU (cores/threads): {} ({}/{})\n- RAM / VRAM: {} MB / {} MB\n", pc.cpu, pc.cores, pc.threads, pc.ram_mb, card.vram_mb);
     t += &format!("- Windows build: {}\n- Monitor: {}x{} @ {} Hz\n\n", pc.windows, pc.width, pc.height, pc.refresh);
@@ -258,15 +278,18 @@ pub fn text(launcher: &str, pc: &crate::gpu::Pc, s: Option<&crate::sessions::Ses
     if m.device_lost {
         t += &format!("- Device lost / Dispositivo perdido: {} (DRED: {})\n", if m.device_error.is_empty() { "yes" } else { &m.device_error }, if m.dred { "yes" } else { "no" });
     }
+    if !m.ending.is_empty() {
+        t += &format!("- Where it stopped / Dónde se paró: {}\n", m.ending);
+    }
     t += &format!("- Streamline errors: {}\n- Log errors / Errores en el registro: {}\n\n", m.streamline_errors, m.errors);
-    t += "Read by the VIctory Suspect launcher from the engine's own files. \"-\": not measured. No paths or identifiers.\n";
+    t += "Read by the Suspect launcher from the engine's own files. \"-\": not measured. No paths or identifiers.\n";
     crate::redact::sanitize(&t, secrets)
 }
 
 /// What must never leave in a text: the folders of the player and of the game, and the names.
 pub fn secrets(home: &crate::home::Home, game_dir: &str) -> Vec<String> {
     let mut out: Vec<String> = ["USERPROFILE", "LOCALAPPDATA", "APPDATA", "USERNAME", "COMPUTERNAME", "USERDOMAIN"].iter().filter_map(|k| std::env::var(k).ok()).collect();
-    out.extend([home.root.display().to_string(), home.cache().display().to_string(), crate::cachesize::toml_cache_in(&home.root).display().to_string(), game_dir.to_string()]);
+    out.extend([home.root.display().to_string(), home.cache().display().to_string(), crate::cachesize::toml_cache_in(&home.root).display().to_string(), home.native_cache().display().to_string(), game_dir.to_string()]);
     let more: Vec<String> = out.iter().flat_map(|s| [s.replace('\\', "/"), s.replace('\\', "\\\\")]).collect();
     out.extend(more);
     out.retain(|s| s.trim().len() >= 3);
@@ -288,6 +311,42 @@ mod tests {
         assert!(!text.contains("sessions.json"));
         assert!(text.contains("panicked at test.rs"));
         assert!(text.contains("ExitCode"));
+        for end in crate::logscan::NATIVE_ENDS {
+            assert!(crash_info(&[("logs/1.log".into(), format!("INFO a\nERROR b{end}c\n"))]).contains(end), "{end}");
+        }
+    }
+
+    #[test]
+    fn the_report_says_where_native_stopped_without_the_players_folders() {
+        let of = |ending: &str| {
+            let summary = crate::logscan::Summary { ending: ending.into(), ..Default::default() };
+            let s = crate::sessions::Session { engine: "native-v3.3.0".into(), outcome: "crash".into(), summary, ..Default::default() };
+            text("3.3.0", &crate::gpu::Pc::default(), Some(&s), &["PEPE-PC".to_string()])
+        };
+        assert!(of("the game ends here: a crash at suspect-native.exe+0x4ffe63").contains("Dónde se paró: the game ends here: a crash at suspect-native.exe+0x4ffe63\n"));
+        // "~" is removed at run time: the source holds no text that looks like a real path.
+        let private = of(&"it could not read 0x12ab000: C~:\\Users\\pepe\\a on PEPE-PC".replace('~', ""));
+        assert!(private.contains("0x12ab000") && !private.to_lowercase().contains("pepe"), "{private}");
+        assert!(!of("").contains("Where it stopped"), "nothing known: nothing said");
+    }
+
+    #[test]
+    fn what_others_wrote_online_stays_out() {
+        let text = "the rest of a message\n2026-12-29T01:00:00Z  INFO suspect_pc::start: begun\n2026-12-29T01:00:01Z  INFO suspect_coop::coop: [COOP] Chat RX ana: hello\nmy address is 10.0.0.7\n2026-12-29T01:00:02Z ERROR suspect_pc: device removed\n  at frame 7\n";
+        assert_eq!(without_online(text), "2026-12-29T01:00:00Z  INFO suspect_pc::start: begun\n2026-12-29T01:00:02Z ERROR suspect_pc: device removed\n  at frame 7\n");
+        // (A log without times loses those lines alone.)
+        assert_eq!(without_online("a\n[coop] room 1234\nb"), "a\nb");
+    }
+
+    /// Three games of one engine do not take the other's crash out of the report.
+    #[test]
+    fn each_engine_has_its_own_runs() {
+        let dir = scratch("runs");
+        std::fs::write(dir.join("0-runtime.log"), "").unwrap();
+        (1..=RUNS).for_each(|i| std::fs::write(dir.join(format!("{i}-native.log")), "").unwrap());
+        let names: Vec<String> = runs(&dir).into_iter().map(|(n, _)| n).collect();
+        assert!(names.contains(&"logs/0-runtime.log".to_string()) && names.contains(&format!("logs/{RUNS}-native.log")), "{names:?}");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     fn scratch(name: &str) -> PathBuf {
@@ -319,6 +378,10 @@ mod tests {
         std::fs::write(logs.join("20261213-runtime.log"), log).unwrap();
         std::fs::write(logs.join("20261213-runtime.log.exit.json"), "{\"ExitCode\": -1073741819}").unwrap();
         std::fs::write(logs.join("20261213-prepare.log"), "prepare: timing 12 min\n").unwrap();
+        // (Older by its time: the order in the ZIP is by that.)
+        let native = std::fs::File::create(logs.join("20261212-native.log")).unwrap();
+        std::io::Write::write_all(&mut &native, b"device removed (0x887A0006)\n").unwrap();
+        native.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(60)).unwrap();
         // Not a run's own file: never taken.
         std::fs::write(logs.join("crash.dmp"), "memory").unwrap();
         std::fs::write(logs.join("SARC0001~abc"), "a save").unwrap();
@@ -335,13 +398,13 @@ mod tests {
         let names: Vec<&str> = entries.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(
             names,
-            ["report.md", "pc.json", "launcher-config.json", "logs/20261213-runtime.log", "logs/20261213-runtime.log.exit.json", "logs/20261213-prepare.log", "crash.txt"]
+            ["report.md", "pc.json", "launcher-config.json", "logs/20261213-runtime.log", "logs/20261213-runtime.log.exit.json", "logs/20261212-native.log", "logs/20261213-prepare.log", "crash.txt"]
         );
         let all: String = entries.iter().map(|(_, t)| t.as_str()).collect();
         for leak in ["pepe", "PEPE-PC", "example.org", "abc123"] {
             assert!(!all.contains(leak), "{leak}: {all}");
         }
-        assert!(all.contains("panicked at host.rs") && all.contains("-1073741819"), "{all}");
+        assert!(all.contains("panicked at host.rs") && all.contains("-1073741819") && all.contains("0x887A0006"), "{all}");
         let again = write(&dir.join("out"), &parts, &[], 7).unwrap();
         assert_ne!(zip, again, "an earlier report is never written over");
         let _ = std::fs::remove_dir_all(dir);

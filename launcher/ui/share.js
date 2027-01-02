@@ -38,7 +38,7 @@ function sharePanel() {
   // What this card or this version cannot take is not what the player already has.
   const same = look?.kept.length || look?.unknown ? 'share_no_change' : 'share_same';
   return panel(say('share_title'), say('share_sub'), h('p', { class: 'note' }, say('share_not')),
-    h('div', { class: 'row-flex', style: 'margin-top:14px' }, btn(say('share_copy'), copy, 'primary', { 'data-focus': 'share-copy' }), btn(say('share_paste'), paste, '', { 'data-focus': 'share-paste' }), v.undo?.[0] === 'share' && undoButton()),
+    h('div', { class: 'row-flex', style: 'margin-top:14px' }, btn(say('share_copy'), copy, '', { 'data-focus': 'share-copy' }), btn(say('share_paste'), paste, '', { 'data-focus': 'share-paste' }), v.undo?.[0] === 'share' && undoButton()),
     made && [h('pre', { class: 'share-code' }, made.code), list('share_left', made.left), list('share_fixed', made.fixed)],
     look && h('div', { class: 'share-look', role: 'status' }, changes.length ? [h('h3', { class: 'o-h3' }, say('share_changes', changes.length)), differences(changes)] : h('p', { class: 'note' }, say(same)),
       list('share_kept', look.kept), look.unknown > 0 && h('p', { class: 'note' }, say('share_unknown', look.unknown)),

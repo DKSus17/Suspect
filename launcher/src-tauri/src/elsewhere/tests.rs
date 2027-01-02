@@ -904,6 +904,9 @@ fn a_player_without_settings_yet_is_offered_it_once() {
     d.put("lmb\\lmb.toml", LMB_08);
     assert!(offered(&Config::default(), &d.doc()) && !offered(&Config { import_seen: true, ..Config::default() }, &d.doc()));
     assert!(offered(&Config::default(), &UnifiedDoc::parse("[meta]\nschema_version = 1\n[graphics]\nupscaler = \"dlss\"\n[addons]\nultimate_edition = true\n")), "defaults written out");
+    let mut new = UnifiedDoc::new();
+    settings::set_pc_keys(&mut new);
+    assert!(offered(&Config::default(), &new), "the keys of a new install are not the player's choice");
     assert!(!offered(&Config::default(), &UnifiedDoc::parse(OURS)));
     d.take("lmb", &ALL).unwrap();
     let doc = d.doc();

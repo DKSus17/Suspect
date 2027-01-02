@@ -45,7 +45,7 @@ class Profile(unittest.TestCase):
     def test_install_fails_closed(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            (root / "victory-suspect.exe").touch()
+            (root / "suspect-classic.exe").touch()
             sdk = root / "sdk.zip"
             pins = [("a", "dlss/a", 1, hashlib.sha256(b"a").hexdigest()),
                     ("b", "streamline/b", 1, hashlib.sha256(b"b").hexdigest())]
@@ -69,6 +69,23 @@ class Profile(unittest.TestCase):
                         with self.assertRaises(ValueError):
                             install(sdk, root)
                         self.assertEqual((root / "dlss/a").read_bytes(), b"x")
+
+    def test_install_knows_the_engine_by_both_names(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            sdk = root / "sdk.zip"
+            with ZipFile(sdk, "w") as archive:
+                archive.writestr("a", b"a")
+            with patch.dict(install.__globals__, FILES=[("a", "dlss/a", 1, hashlib.sha256(b"a").hexdigest())]):
+                with self.assertRaisesRegex(ValueError, "suspect-classic.exe"):
+                    install(sdk, root)
+                self.assertFalse((root / "dlss").exists())
+                # Up to 2.4.0, and from 3.0.0 on.
+                for name in ["victory-suspect.exe", "suspect-classic.exe"]:
+                    (root / name).touch()
+                    install(sdk, root)
+                    (root / name).unlink()
+                self.assertEqual((root / "dlss/a").read_bytes(), b"a")
 
     def test_find_never_guesses(self):
         with tempfile.TemporaryDirectory() as folder:

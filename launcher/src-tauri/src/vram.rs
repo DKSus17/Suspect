@@ -6,6 +6,7 @@
 
 use crate::gpu::Pc;
 use crate::home::VramChoice;
+use crate::logscan::Summary;
 use serde::Serialize;
 use std::collections::BTreeMap;
 use suspect_settings_core::adaptive::{self, Machine, Preference, Tier};
@@ -152,9 +153,12 @@ pub fn guarded(engine: &str, settings: &BTreeMap<String, String>) -> bool {
 
 /// What is worth trying after a session, as codes the page explains. It separates a card whose
 /// memory overflowed from a device lost with memory to spare, which lowering textures would not fix.
-pub fn advice(peak_mb: u64, budget_mb: u64, shared_mb: u64, device_lost: bool, streamline_errors: u32, guard: bool) -> Vec<&'static str> {
+/// `native`: the session was SUSPECT NATIVE's, which reads neither of the two switches Classic is sent
+/// to: its start after a lost device notes by itself where the card stops. Where this one noted it, there is
+/// nothing to play again for.
+pub fn advice(m: &Summary, guard: bool, native: bool) -> Vec<&'static str> {
     let mut out = Vec::new();
-    let memory = state(peak_mb, budget_mb);
+    let memory = state(m.vram_peak_mb, m.vram_budget_mb);
     match memory {
         "over" => {
             if !guard {
@@ -165,17 +169,22 @@ pub fn advice(peak_mb: u64, budget_mb: u64, shared_mb: u64, device_lost: bool, s
         "tight" if !guard => out.push("guard"),
         _ => {}
     }
-    if memory != "over" && shared_mb > 1536 {
+    if memory != "over" && m.shared_peak_mb > 1536 {
         out.push("shared");
     }
-    if device_lost && memory != "over" {
+    let record = if native { (!m.dred).then_some("native_again") } else { Some("dred") };
+    if m.device_lost && memory != "over" {
         // The memory did not overflow: look at the driver path instead.
-        if streamline_errors > 0 {
+        if m.streamline_errors > 0 {
             out.push("streamline");
         }
-        out.extend(["dred", "async_compute", "driver"]);
-    } else if device_lost {
-        out.push("dred");
+        out.extend(record);
+        if !native {
+            out.push("async_compute");
+        }
+        out.push("driver");
+    } else if m.device_lost {
+        out.extend(record);
     }
     out
 }
@@ -271,11 +280,15 @@ mod tests {
         }
     }
 
+    fn lost(vram_peak_mb: u64, vram_budget_mb: u64, streamline_errors: u32) -> Summary {
+        Summary { vram_peak_mb, vram_budget_mb, streamline_errors, device_lost: true, ..Summary::default() }
+    }
+
     /// Community case 1: RTX 3060 Laptop 6 GB, 5491 MB used over a budget of 5155 (106%), guard off.
     #[test]
     fn case_1_a_6_gb_laptop_past_its_budget_is_a_memory_case() {
         assert_eq!(state(5491, 5155), "over");
-        let a = advice(5491, 5155, 0, true, 0, false);
+        let a = advice(&lost(5491, 5155, 0), false, false);
         assert_eq!(a, ["guard", "textures", "close_programs", "dred"]);
     }
 
@@ -284,8 +297,20 @@ mod tests {
     #[test]
     fn case_2_a_16_gb_card_under_its_budget_is_not_called_out_of_memory() {
         assert_eq!(state(12_306, 13_279), "tight");
-        let a = advice(12_306, 13_279, 0, true, 3, false);
+        let a = advice(&lost(12_306, 13_279, 3), false, false);
         assert_eq!(a, ["guard", "streamline", "dred", "async_compute", "driver"]);
         assert!(!a.contains(&"textures"));
+    }
+
+    /// Native reads neither switch: a player sent to them would change nothing.
+    #[test]
+    fn a_lost_native_session_is_not_sent_to_the_switches_of_classic() {
+        assert_eq!(advice(&lost(4981, 5735, 0), true, true), ["native_again", "driver"]);
+        assert_eq!(advice(&lost(4981, 5735, 2), true, true), ["streamline", "native_again", "driver"]);
+        assert_eq!(advice(&lost(5491, 5155, 0), true, true), ["textures", "close_programs", "native_again"]);
+        assert!(advice(&Summary { device_lost: false, ..lost(4981, 5735, 0) }, true, true).is_empty(), "nothing was lost");
+        // Its report has the record already.
+        assert_eq!(advice(&Summary { dred: true, ..lost(4981, 5735, 0) }, true, true), ["driver"]);
+        assert_eq!(advice(&Summary { dred: true, ..lost(5491, 5155, 0) }, true, true), ["textures", "close_programs"]);
     }
 }

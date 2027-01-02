@@ -24,9 +24,10 @@
     }
   }
   function locate(e,d) {
-    const bounds = d.s.getBoundingClientRect();
-    const x = e.clientX-bounds.left-d.s.clientLeft;
-    const y = e.clientY-bounds.top-d.s.clientTop;
+    // Rectangles are the screen's and offsets the design's: the interface is scaled as a whole.
+    const bounds = d.s.getBoundingClientRect(), zoom = bounds.width/(d.s.offsetWidth||1)||1;
+    const x = (e.clientX-bounds.left)/zoom-d.s.clientLeft;
+    const y = (e.clientY-bounds.top)/zoom-d.s.clientTop;
     let target = null, best = Infinity;
     for (const b of buttons(d.s).filter(enabled)) {
       const [l,t,w,h]=box(b);

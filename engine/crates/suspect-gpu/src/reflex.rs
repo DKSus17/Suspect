@@ -894,7 +894,9 @@ fn pace(plan: &crate::pacing::CapPlan, held_us: u32, stuck: bool, sleeps: bool, 
         _ => None,
     };
     let ns = |d: Duration| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX);
-    let by_driver = if driver_paces { u64::from(held_us) * 1000 } else { 0 };
+    // A matching driver sleep enforces the planned base interval, even
+    // when the driver's limit is expressed per displayed frame.
+    let by_driver = if driver_paces { plan.resolved.map_or(0, |r| r.fallback_ns) } else { 0 };
     let enforced = ns(title).max(clock.map_or(0, ns));
     let armed = crate::pacing::armed_generated(plan, enforced);
     Pace { sleep, clock, armed, slept: crate::pacing::armed_generated(plan, enforced.max(by_driver)) }
@@ -969,6 +971,12 @@ fn names() -> (&'static str, &'static str) {
     (generator_name(), backend_name(backend()))
 }
 
+fn current_plan(request: crate::pacing::CapRequest, mode: u8) -> (crate::pacing::CapPlan, bool) {
+    use crate::pacing::ReflexUnit;
+    let unit = if backend() == BACKEND_STREAMLINE && crate::slfg::live() { ReflexUnit::Displayed } else { ReflexUnit::Rendered };
+    crate::pacing::refresh_plan(request, observed(mode), names(), unit)
+}
+
 fn paced_tick() -> Option<&'static Api> {
     crate::outputrate::on_tick();
     crate::pacing::transitions::say_queued();
@@ -977,9 +985,9 @@ fn paced_tick() -> Option<&'static Api> {
     }
     let request = crate::pacing::request();
     let mode = wanted_now();
-    let (mut plan, mut changed) = crate::pacing::refresh_plan(request, observed(mode), names());
+    let (mut plan, mut changed) = current_plan(request, mode);
     if give(mode, plan.reflex_interval_us(), true) {
-        let (again, changed_again) = crate::pacing::refresh_plan(request, observed(mode), names());
+        let (again, changed_again) = current_plan(request, mode);
         plan = again;
         changed |= changed_again;
         give(mode, plan.reflex_interval_us(), true);
@@ -1660,6 +1668,7 @@ fn begin_tick(api: Option<&Api>) {
         TICK_TID.store(0, Relaxed);
         SIM_OPEN.store(0, Relaxed);
         LAST_TICK_SLEEP_US.store(0, Relaxed);
+        crate::antilag::hold(WANTED.load(Relaxed) != Mode::Off as u8);
         arm_after_sleep(crate::pacing::active(), None);
         suspect_core::phase::tick_begin(0);
         return;
@@ -2440,6 +2449,32 @@ mod tests {
 
     fn on(backend: u8, interval_us: u32) -> Setting {
         Setting { mode: Mode::On as u8, backend, interval_us }
+    }
+
+    #[test]
+    fn streamline_reflex_limits_displayed_frames_only_after_generation_is_accepted() {
+        use crate::pacing::{ReflexUnit, refresh_plan, testing};
+        let _one = testing::TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        testing::reset();
+        let sl = ("dlss_sl", "streamline");
+        let title = Duration::from_millis(1);
+        let active = Observed { refresh: Some(Refresh::hz(160)), ..seen(1) };
+        let pending = Observed { confirmed_generated: 0, ..active };
+        let (before, _) = refresh_plan(CapRequest::Auto, pending, sl, ReflexUnit::Displayed);
+        assert_eq!(before.reflex_interval_us(), 13_158);
+        let (two, changed) = refresh_plan(CapRequest::Auto, active, sl, ReflexUnit::Displayed);
+        assert!(changed);
+        assert_eq!(two.reflex_interval_us(), 6_579);
+        let base = Duration::from_nanos(13_157_895);
+        assert_eq!(crate::pacing::base_cap(), Some(base));
+        assert_eq!(pace(&two, 6_579, false, true, title), Pace { sleep: true, clock: None, armed: 0, slept: 1 });
+        assert_eq!(pace(&two, 13_158, false, true, title), Pace { sleep: false, clock: Some(base), armed: 1, slept: 1 });
+        let (native, _) = refresh_plan(CapRequest::Auto, active, ("other", "nvapi"), ReflexUnit::Rendered);
+        assert_eq!(native.reflex_interval_us(), 13_158);
+        let (fallback, _) = refresh_plan(CapRequest::Auto, Observed { reflex_can_limit: false, ..active }, sl, ReflexUnit::Displayed);
+        assert_eq!(fallback.clock_override(), Some(base));
+        assert_eq!(fallback.reflex_interval_us(), 0);
+        testing::reset();
     }
 
     #[test]

@@ -56,7 +56,7 @@ body:
     id: setup
     attributes:
       label: Hardware and settings
-      description: For graphics or performance issues, include your GPU, driver, CPU, RAM, resolution and graphics settings. On Linux, add your distribution and compatibility layer, or what `victory-suspect-launcher --doctor` prints (it has no folders or names).
+      description: For graphics or performance issues, include your GPU, driver, CPU, RAM, resolution and graphics settings. On Linux, add your distribution and compatibility layer, or what `suspect-launcher --doctor` prints (`victory-suspect-launcher --doctor` before 3.0.0; it has no folders or names).
       placeholder: |
         GPU and driver:
         CPU and RAM:

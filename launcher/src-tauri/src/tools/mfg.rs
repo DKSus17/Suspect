@@ -171,7 +171,7 @@ fn whole(from: impl Read, size: u64) -> Result<Vec<u8>, String> {
 }
 
 /// A 64-bit Windows library, by its header.
-fn library(data: &[u8]) -> Result<(), String> {
+pub(crate) fn library(data: &[u8]) -> Result<(), String> {
     let word = |at: usize| Some(u16::from_le_bytes(data.get(at..at + 2)?.try_into().ok()?));
     let header = data.get(0x3C..0x40).and_then(|b| Some(u32::from_le_bytes(b.try_into().ok()?) as usize)).filter(|&h| h >= 0x40 && h < data.len());
     let Some(h) = header.filter(|&h| data.starts_with(b"MZ") && data[h..].starts_with(b"PE\0\0")) else { return Err("mfg_not_dll".into()) };
@@ -219,7 +219,7 @@ fn from_zip(file: impl Read + Seek) -> Result<(usize, Vec<u8>), String> {
 }
 
 /// How many entries the ZIP's own list has: the reader above shows one of those with the same path.
-fn listed(mut file: impl Read + Seek, start: u64) -> std::io::Result<usize> {
+pub(crate) fn listed(mut file: impl Read + Seek, start: u64) -> std::io::Result<usize> {
     file.seek(std::io::SeekFrom::Start(start))?;
     let mut count = 0;
     loop {

@@ -165,7 +165,7 @@ top of this file.
 | crates/suspect-gpu/src/barriers.rs (same-sync merge, subsumption pass, test), crates/suspect-gpu/src/host.rs (early copy drain), crates/suspect-shader/src/emit/bitcode/opt.rs (`fold_simple_diamonds`) | OceanDrive (`victory-gpu` `barriers.rs`) | OceanDrive authors | GPL-3.0 | 58d4718b8b; 73a5cfdb78 |
 | crates/suspect-gpu/src/xefg.rs | MrEikka/jaxe `crates/jaxe-gpu/src/xefg.rs` | MrEikka | GPL-3.0 | - |
 | previous/gpu/src/antilag.rs (`SUSPECT_ANTILAG_WITH_FG`, from its CHANGELOG findings) | LovelyCrybaby/thanos fork | LovelyCrybaby | GPL-3.0 | v5.6.0-rc3 |
-| crates/suspect-gpu/src/framewarp.rs (median-window axis calibrator) | chasmlol/reflex2-framewarp-reshade | chasmlol | as published by that project | - |
+| crates/suspect-gpu/src/framewarp.rs (median-window axis calibrator) | chasmlol/reflex2-framewarp-reshade | chasmlol | MIT, Copyright (c) 2026 chasmlol | - |
 | crates/suspect-gpu/src/framewarp.rs and framewarp/, crates/suspect-gpu/src/dlssfg.rs (Frame Warp notes) | skuza-oss/vodka `framewarp.rs`, `dlssfg.rs` | skuza-oss and contributors | GPL-3.0 | v0.7.6 |
 | crates/suspect-gpu/src/framewarp.rs, framewarp/camera_tests.rs (camera prediction and its defaults) | tomk134/vodka-fw | tomk134 | GPL-3.0-or-later | v0.7.0-fw4, 02792df; Build 21, 0ede3b2 |
 | crates/suspect-gpu/src/framewarp.rs, dlssfg.rs, overlay/perf.rs (the two above brought to this engine; the report behind the driver setting check) | blessedmoha/victory-bogdy-framewarp patch 0001 | blessedmoha | GPL-3.0 | patch 0001 |

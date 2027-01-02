@@ -328,6 +328,8 @@ fn minute_line() {
             heap_mib = crate::hostmem::mib(c.heap_bytes),
             fallbacks = c.fallbacks,
             parked = c.parked,
+            depth_twins_mib = crate::hostmem::mib(crate::resource::TWIN_BYTES[0].load(Ordering::Relaxed)),
+            depth_twins_written_mib = crate::hostmem::mib(crate::resource::TWIN_BYTES[1].load(Ordering::Relaxed)),
             "placed render targets"
         );
     }

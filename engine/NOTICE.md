@@ -1,6 +1,6 @@
 # NOTICE
 
-VIctory Suspect's engine is free software under the GNU General Public License, version 3 or later (`LICENSE`).
+Suspect's engine is free software under the GNU General Public License, version 3 or later (`LICENSE`).
 
 ## What it is based on
 
@@ -15,9 +15,9 @@ Their own credits, with everyone who worked on each release, are kept word for w
 
 Modified by Suspect since 2026-12-22:
 
-- The program, its crates, switches, settings file, folders and texts carry VIctory Suspect's names.
+- The program, its crates, switches, settings file, folders and texts carry Suspect's names (VIctory Suspect up to 2.4.0).
   `mantenimiento/importar_motor.py` in the source makes that change and lists it.
-- The F9 monitor and the F10 menu are VIctory Suspect's, over the engine's own settings.
+- The F9 monitor and the F10 menu are Suspect's, over the engine's own settings.
 - Functions of VIctory Suspect 1.2.0 and 2.0.0 beta that this engine did not have were added, off or neutral until
   the player chooses them. Their options are the `[suspect]` section of `suspect.toml`.
 - Two workarounds for NVIDIA cards under Wine and Proton, which VIctory Suspect 1.x had, are back in ray tracing:
@@ -40,6 +40,11 @@ Modified by Suspect since 2026-12-22:
   Jaxe (92ca932, GPL-3.0).
 - A frame that Ray Reconstruction with raw reflections misses no longer restarts the history of the upscaler and of frame
   generation: after isitrunningonounce's pull request 531 of larp-more-better (GPL-3.0).
+- The sun's soft shadows skip lit pixels cascade by cascade, not all or none for the whole screen: after
+  larp-more-better 0.9.1 (8e9044a, GPL-3.0), the replaced code and its test.
+- With raw Ray Reconstruction, cards with a budget under 14 GiB can share the memory pool by its size
+  (`crates/suspect-gpu/src/cardmem.rs`, `SUSPECT_RR_RAW_SHARE_BY_SIZE`, off unless asked for): after larp-more-better 0.9.1
+  (GPL-3.0).
 - Under Wine the start no longer asks for a setting of NVIDIA's Windows driver: after Bionov's pull request 467 of
   larp-more-better (GPL-3.0).
 - The thread that shows the generated frames no longer keeps a processor core busy while the card makes them, after Bionov's
@@ -116,8 +121,16 @@ Modified by Suspect since 2026-12-22:
   request 792 of larp-more-better (GPL-3.0).
 - The frame pacing Auto (VRR) caps the shown frames just under the display's refresh rate, except with XeSS Frame Generation:
   after davemathews12's pull request 791 of larp-more-better (GPL-3.0). Amelo32 found the cause.
+- With Auto (VRR), DLSS frame generation through Streamline begins again from off, and Reflex's limit is given for the frames shown
+  once it generates: timorjay's pull request 47 of Suspect, who found both causes and wrote the tests.
 - A press of View let go just after the wait for Menu stays down long enough for the game to read it: the case is of brunofgmag's
   pull request 766 of larp-more-better (GPL-3.0); the change is in Suspect's own chord.
+- A streamed texture whose growth was refused asks next for every level down to the one it shows
+  (`crates/suspect-gpu/src/mips.rs`, `target_the_shown_base`): from Larp More Better v0.9.0 "Moonshot" (GPL-3.0-or-later), with
+  its tests.
+- On a card with a tight memory budget the last empty spare heap of buffers is given back too, after the hold, and the heaps of
+  buffers are made without being zeroed (`crates/suspect-gpu/src/heaps.rs`): from Larp More Better v0.9.0 "Moonshot"
+  (GPL-3.0-or-later).
 
 The parts taken from VIctory Suspect's earlier engine descend from VIctory Bogdy V2.5.0 (GPL-3.0-or-later), modified by
 Suspect since 2026-12-16, and, through it, from other GPL-3.0 programs. Their notice, with every author, is in
@@ -386,10 +399,12 @@ given where they do:
 - The pressure on the card's memory (`crates/suspect-gpu/src/cardmem.rs`): LarpCity's 6865 and livingprism.
 - The varied weather (`crates/suspect-weather`): Beer 0.13.0 by Foxhound (GPL-3.0-or-later). View and Menu on one pad
   (`crates/suspect-hle/src/modules/gameinput/menu.rs`) is after the same program (58ac30e).
+- The clock of the weather's watchdog (`apps/suspect/src/weather.rs`): timorjay, in pull request 42 of Suspect.
 - The queue the generated frames are presented on (`crates/suspect-gpu/src/present_queue.rs`) and the mean of their times
   (`dlssfg.rs`): AMER v5.2.5 (43caa0d) and v5.2.3. The late release of frame generation's resources: VODKA 2918 (0e53bc9).
-- The engine's own frame generation, MVFG (`crates/suspect-gpu/src/mvfg.rs` and `.hlsl`): the frame generator of the PS5
-  version, from the ps5-mvfg fork (`native/m3b3/mvfg.comp`). The levels of its pyramid one by one, so that Wine's compiler
+- The frame generation built into the engine, MVFG (`crates/suspect-gpu/src/mvfg.rs` and `.hlsl`): the frame generator of the
+  PS5 version, ps5-mvfg by Swordpdf (`native/m3b3/mvfg.comp`; now `github.com/Swordpdf/ps5-fgng`, GPL-3.0-or-later). Brought to
+  the PC by Yve (Omnicrash), pull request 98 of LarpCity's larp. The levels of its pyramid one by one, so that Wine's compiler
   takes it: voiceovarian1-max's commit df51fb4 of larp-more-better (GPL-3.0-or-later).
 - The view heaps made ahead and read in place (`crates/suspect-gpu/src/heapahead.rs`, `inplace.rs`): bandaid/jaxe.
 - The hit distance for Ray Reconstruction (`crates/suspect-gpu/src/rrhit.rs`) and its list of reflection shaders:
@@ -402,6 +417,18 @@ given where they do:
   and VODKA (`emit/bitcode/opt/guarded.rs`); bounded loops and FLM3 of Native-Runtime-AMD (`bounded_loops.rs`, `flm3.rs`); the walk of
   the registers in use, slatefield's (`ir.rs`); the strict operations, Arkenoz's (VODKA 1141); wide tiles, jhonboy123's
   (VODKA 303) and plt-ops' (2534); and the modes put back after a failure, hodenbaer's (1505).
+- Branches on the plain condition for AMD's cards (`crates/suspect-shader`: `emit/bitcode/opt.rs` `branch_on_plain_conditions`,
+  `SUSPECT_PLAIN_BRANCHES`, off unless asked for): iceboerg00 (`larp-amd` 5414ec2) and silverspell03 (VODKA 3969), GPL-3.0-or-later.
+- The draws of the power lines and plants that wait for each other on AMD's cards (`crates/suspect-gpu/src/radeonwait.rs`, `SUSPECT_RADEON_WAIT`,
+  off unless asked for): BoogieWoogie23's `meshdrain.rs` (`larp-amd` 3683), Sauce, RYUKI and Hustler-AMD, GPL-3.0-or-later.
+- AMD's Anti-Lag 2 (`crates/suspect-gpu/src/antilag.rs`, `SUSPECT_ANTILAG`, off unless asked for): Hustler-AMD's `antilag.rs` by
+  notpyrodonkey, GPL-3.0-or-later. The interface is that of the Anti-Lag 2 SDK, copyright (c) 2024 Advanced Micro Devices, Inc.,
+  MIT; its notice is in the file and in `Ported-code-NOTICE.txt`.
+- The first lane looked for in both words of a ballot on AMD's cards (`crates/suspect-shader`: `emit/bitcode/opt.rs`
+  `look_at_both_ballot_words`, `SUSPECT_BOTH_BALLOT_WORDS`, off unless asked for): pyrodonkey's Hustler-AMD (3f038a6), GPL-3.0-or-later. What an empty
+  ballot gives is ours.
+- First-lane reads of a value all lanes hold kept for AMD's compiler (`crates/suspect-shader`: `emit/lower.rs`,
+  `SUSPECT_UNIFORM_FIRST_LANE`): Jason Wong (vodka-rdna c99dda9), GPL-3.0-or-later.
 - The switch that skips the opening films (`crates/suspect-hle/src/modules/bink.rs`): C-GDev, with the idea of XCL's pull
   request 1053 (GPL-3.0-or-later).
 - What Discord shows (`crates/suspect-hle/src/discord.rs`): victory-beta22's `discord_presence.rs`.
@@ -411,6 +438,32 @@ given where they do:
 - Code of FFmpeg, bcpack-rs, fast-bcpack, silicon-rans, Mesa and AMD: `packaging/licenses/Ported-code-NOTICE.txt` (in the
   package: `licenses\Ported-code-NOTICE.txt`), with their notices.
 
+Also in the source, and named here since 2026-12-29 (the heads of some of these files do not say it):
+
+- The built-in unlocker of 3x and more on RTX 40 (`crates/suspect-gpu/src/mfg.rs`) came with larp-more-better. First written by
+  ZerefDragnee1l for LarpCity's larp and worked on there by gamingwithhomie, GPL-3.0-or-later.
+- Rain in free roam (`apps/suspect/src/rain.rs`): Enlil's rain fix (GPL-3.0-or-later) in kGierek's rebase, from VODKA, based on
+  KetcappDev's Larp Universal Rain Fix (MIT, https://github.com/KetcappDev/Larp-Universal-Rain-Fix).
+- The second temporal resolve of the water's reflections (`crates/suspect-shader/src/emit/by_hash/code.rs`,
+  `9a33a94e28209a2f`): Nerr's larp-nerr (f73e22b), by way of aqu1nex (VODKA 533), and PoolBoyVI (VODKA 1285), GPL-3.0-or-later.
+- From Darner by TrustNo1 (https://git.gtahub.st/TrustNo1/Darner, GPL-3.0-or-later): the NVIDIA driver profile
+  (`apps/suspect/src/nvprofile.rs`), the dark title bar (`crates/suspect-hle/src/modules/theme.rs`), the seat of a vehicle
+  (`crates/suspect-hle/src/vehicle.rs`), the mouse on the map (`crates/suspect-hle/src/mapmouse.rs`, brought by IndianStalker)
+  and the locks of the descriptor heaps (`crates/suspect-gpu/src/descriptor/host/stripes.rs`, Darner 710852a and ReVIctory
+  74ff043, brought by biega-dev). The fixed order of the static samplers (`crates/suspect-gpu/src/pipeline/samplers.rs`) is the
+  same idea as Darner's.
+- The guard against a sampler's record in a heap of views (`crates/suspect-gpu/src/descriptor/host.rs`, `sampler_in_views`):
+  staticman256 (ReVIctory, c8e29fa), GPL-3.0-or-later.
+- The puddle programs whose descriptors have no measure (`crates/suspect-shader/src/emit/lower.rs`,
+  `with_measured_descriptors`): after Trexies' VIwork (c62ce6f6, 5b18c7ed).
+- The HDR tone mapper is RenoDX's (clshortfuse/renodx, MIT, `licenses/RenoDX-LICENSE.txt`). One of its colour spaces is the
+  darktable Uniform Color Space (darktable UCS) by Aurélien Pierre / darktable project (MIT).
+- The layout of the DualSense's Bluetooth haptics report (`crates/suspect-hle/src/modules/gameinput/playstation.rs`,
+  `haptics_report`) follows SAxense by Sdore (https://apps.sdore.me/SAxense, MPL-2.0).
+- The native mouse and keyboard bindings (`packaging/runtime/bindings.ini` and its presets) and the page of key caps of the old
+  launcher (`packaging/runtime/bin/launcher.ps1`) are after native-truekeys by Night6767
+  (https://github.com/Night6767/native-truekeys, MIT), a fork of FiveNine's TrueKeys; the layout and wording are Suspect's.
+
 Comments in the source that credit other projects or name their issues are left as their authors wrote them.
 
 ## Libraries and runtime files
@@ -419,5 +472,5 @@ Comments in the source that credit other projects or name their issues are left 
 in the package are not under the GPL: they are NVIDIA's own, unmodified, under the licences beside them. The licences of the
 Rust libraries in the program are in `crates-engine.txt`, in the licences ZIP of each release.
 
-VIctory Suspect is not affiliated with, sponsored or endorsed by NVIDIA, AMD, Intel, Microsoft or any game publisher, nor by
+Suspect is not affiliated with, sponsored or endorsed by NVIDIA, AMD, Intel, Microsoft or any game publisher, nor by
 the projects named here.

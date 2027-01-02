@@ -315,7 +315,7 @@ pub(super) fn row_view(menu: &Menu, line: Line) -> RowView {
             RowView {
                 staged: ready,
                 quiet: there,
-                tag: ready.then(|| (t("menu.tag.staged"), theme::BRIGHT)),
+                tag: ready.then(|| (t("menu.tag.staged"), theme::ACCENT)),
                 ..button("tune.winner", "adapt.prepare")
             }
         }
@@ -328,7 +328,7 @@ pub(super) fn help(menu: &Menu, line: Line) -> Help {
         _ => Help {
             name: t("tune.group").to_owned(),
             about: t("tune.about").to_owned(),
-            effect: Some((t("tune.frames").to_owned(), theme::GREEN)),
+            effect: Some((t("tune.frames").to_owned(), theme::ACCENT)),
             ..Help::default()
         },
     }
@@ -412,7 +412,7 @@ fn result(menu: &Menu, report: &Report) -> Help {
         } else {
             let gain = verdict.fps_start.map_or(0.0, |was| rate / was - 1.0);
             let colour = if trial.setup == verdict.pick {
-                theme::GREEN
+                theme::ACCENT
             } else if gain.abs() < SAME {
                 theme::DIM
             } else {
@@ -423,7 +423,7 @@ fn result(menu: &Menu, report: &Report) -> Help {
         help.pairs.push((name, format!("{rate:.1}"), format!("{:.1}", trial.ms), change, colour));
     }
     let good = verdict.pick != plan.start() || verdict.outcome == Outcome::Already;
-    help.effect = Some((answer(report), if good { theme::GREEN } else { theme::AMBER }));
+    help.effect = Some((answer(report), if good { theme::ACCENT } else { theme::WARN }));
     help.status = Some((remarks(menu, report), theme::TEXT));
     help
 }

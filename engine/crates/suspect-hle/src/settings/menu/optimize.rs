@@ -317,9 +317,9 @@ fn item_view(menu: &Menu, item: &Item) -> RowView {
         staged,
         quiet: same,
         tag: if staged {
-            Some((t("menu.tag.staged"), theme::BRIGHT))
+            Some((t("menu.tag.staged"), theme::ACCENT))
         } else {
-            (!same).then(|| (t("adapt.differs"), theme::AMBER))
+            (!same).then(|| (t("adapt.differs"), theme::WARN))
         },
         ..RowView::default()
     }
@@ -336,7 +336,7 @@ pub(super) fn help(menu: &Menu, line: Line) -> Help {
         return Help {
             name: label(item.row).to_owned(),
             about: about(item.row),
-            effect: item.why.map(|why| (t(why.key()).to_owned(), theme::GREEN)),
+            effect: item.why.map(|why| (t(why.key()).to_owned(), theme::ACCENT)),
             ..Help::default()
         };
     }
@@ -355,7 +355,7 @@ fn this_pc(menu: &Menu, profile: usize) -> Help {
         return help;
     };
     if !pc.nvidia {
-        help.status = Some((t("adapt.not_nvidia").to_owned(), theme::AMBER));
+        help.status = Some((t("adapt.not_nvidia").to_owned(), theme::WARN));
         return help;
     }
     let gb = |bytes: u64| format!("{:.1} GB", bytes as f64 / f64::from(1 << 30));
@@ -373,11 +373,11 @@ fn this_pc(menu: &Menu, profile: usize) -> Help {
     if let Some(on) = pc.resizable_bar {
         fact("adapt.bar", t(if on { "menu.choice.on" } else { "menu.choice.off" }).to_owned());
     }
-    help.facts.push((t("adapt.current").to_owned(), say(&format!("profile.{}", current(menu)), &[]), theme::GREEN));
-    help.effect = Some((t("adapt.estimate").to_owned(), theme::GREEN));
+    help.facts.push((t("adapt.current").to_owned(), say(&format!("profile.{}", current(menu)), &[]), theme::ACCENT));
+    help.effect = Some((t("adapt.estimate").to_owned(), theme::ACCENT));
     let notes: Vec<&str> = plan(menu, profile).map(|plan| plan.notes.iter().map(|note| t(note.key())).collect()).unwrap_or_default();
     if !notes.is_empty() {
-        help.status = Some((notes.join(" "), theme::AMBER));
+        help.status = Some((notes.join(" "), theme::WARN));
     }
     help
 }

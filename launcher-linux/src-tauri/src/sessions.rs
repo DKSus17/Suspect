@@ -171,15 +171,19 @@ fn kernel_lines(settings: &BTreeMap<String, String>, read: impl FnOnce() -> (Vec
 }
 
 pub fn record(home: &Home, start: &crate::engine::Start, ended: &crate::engine::Ended, pc: &crate::gpu::Pc, label: &str) -> Result<Session, String> {
-    let summary = crate::logscan::scan_file(&ended.log).unwrap_or_default();
+    let mut summary = crate::logscan::scan_file(&ended.log).unwrap_or_default();
     let stats = ended.frames.as_ref().and_then(|f| crate::frametimes::of_file(f, 0.0, 0.0));
-    let card = pc.card.clone().unwrap_or_default();
+    let card = if start.native { &pc.native_card } else { &pc.card }.clone().unwrap_or_default();
     let mut settings = start.settings.clone();
     if ended.dred {
         // It slows the run down: a difference worth naming in a comparison.
         settings.insert("dred".into(), "1".into());
     }
     let id = home::now();
+    if start.native && summary.minutes == 0.0 {
+        // (Its log may not have the lines the length is read from.)
+        summary.minutes = (id.saturating_sub(ended.started) as f64 / 6.0).round() / 10.0;
+    }
     #[cfg(target_os = "linux")]
     let (xid, xid_more) = kernel_lines(&settings, || crate::linux::xid_lines(ended.started, id));
     #[cfg(windows)]

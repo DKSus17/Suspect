@@ -11,13 +11,18 @@
 //! - `--analyze <log> [--frames <file>]`: a log's numbers.
 //! - `--add-engine <zip or folder>`: adds a local build.
 //! - `--add-nvidia <zip or folder>`: NVIDIA's pinned files (and the DLSS 5 model) into every installed version.
-//! - `--get-engine`: downloads and installs the engine this launcher came out with.
+//! - `--get-engine`: downloads and installs the engine this launcher came out with (Classic, NVIDIA cards only).
+//! - `--get-native`: the same with Suspect Native, for NVIDIA, Radeon and Intel cards.
 //! - `--report [--dump]`: the report ZIP.
 
 use crate::engine::{self, Extra, Progress};
 use crate::home::Home;
+use crate::sessions::Session;
+use crate::Going;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::Receiver;
+use std::thread::JoinHandle;
 
 #[derive(Debug, Default, PartialEq)]
 struct Asked {
@@ -37,7 +42,7 @@ struct Asked {
 fn parse(args: &[String]) -> Option<Result<Asked, String>> {
     let first = args.first()?;
     let takes = ["--bench", "--bench-new", "--analyze", "--add-engine", "--add-nvidia"].contains(&first.as_str());
-    if !takes && !["--gpu", "--doctor", "--play", "--prepare", "--report", "--get-engine", "--version"].contains(&first.as_str()) {
+    if !takes && !["--gpu", "--doctor", "--play", "--prepare", "--report", "--get-engine", "--get-native", "--version"].contains(&first.as_str()) {
         return None;
     }
     let mut a = Asked { command: first[2..].into(), rounds: 1, ..Asked::default() };
@@ -106,7 +111,10 @@ fn act(a: &Asked) -> Result<Value, String> {
         }
         "analyze" => {
             let summary = crate::logscan::scan_file(Path::new(&a.value)).map_err(|e| e.to_string())?;
-            let advice = crate::vram::advice(summary.vram_peak_mb, summary.vram_budget_mb, summary.shared_peak_mb, summary.device_lost, summary.streamline_errors, true);
+            // (Both engines' logs have the same names here: the note of the start says whose it is.)
+            let note = std::fs::read(engine::with_end(Path::new(&a.value), ".launch.json")).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok());
+            let native = note.is_some_and(|n| n["Engine"] == crate::native::NATIVE);
+            let advice = crate::vram::advice(summary.vram_peak_mb, summary.vram_budget_mb, summary.shared_peak_mb, summary.device_lost, summary.streamline_errors, true, native);
             Ok(json!({ "memory": crate::vram::state(summary.vram_peak_mb, summary.vram_budget_mb), "advice": advice, "summary": summary, "stats": a.frames.as_ref().and_then(|f| crate::frametimes::of_file(f, 0.0, 0.0)) }))
         }
         "add-engine" => {
@@ -140,6 +148,7 @@ fn act(a: &Asked) -> Result<Value, String> {
             Ok(json!({ "versions": each }))
         }
         "get-engine" => value_of(tauri::async_runtime::block_on(crate::get_own_engine(&home, &|_, _| ()))?),
+        "get-native" => serde_json::to_value(tauri::async_runtime::block_on(crate::get_native(&home, &|_, _| ()))?).map_err(|e| e.to_string()),
         "report" => crate::make_report(&home, a.dump).map(|(p, d)| json!({ "report": p, "dump": d.code() })),
         _ => Err("unknown".into()),
     }
@@ -152,25 +161,39 @@ fn value_of(i: engine::Installed) -> Result<Value, String> {
 /// `--play` from a desktop shortcut or Steam: no console shows anything. A ready start plays
 /// without the window, as VODKA's quick play, and this waits for the game (Steam follows this
 /// program). One that first needs the shader preparation, or that cannot start, opens the window
-/// instead (`None`): it shows the preparation and its progress, or what stopped the start.
+/// instead (`None`): it shows the preparation and its progress, or what stopped the start. So does one
+/// in which Suspect Native says that it is making something ([`shown`]).
 fn quick(asked: Result<Asked, String>) -> Option<Result<Value, String>> {
     let a = match asked {
         Ok(a) => a,
-        Err(e) => return crate::quick_window(e),
+        Err(e) => return crate::quick_window(e, None),
     };
     let extra = Extra { safe: a.safe, real_frames: a.real_frames, label: a.label.clone(), set: a.set.iter().cloned().collect(), ..Extra::default() };
-    let ran = std::cell::Cell::new(false);
-    let say = |p: Progress| ran.set(ran.get() || p.state == "running");
-    let result = Home::find().and_then(|home| {
+    let (tell, said) = std::sync::mpsc::channel();
+    let end = std::thread::spawn(move || {
+        let home = Home::find()?;
         let cfg = crate::agree::settled(&home);
         if crate::needs_preparation(&home, &cfg, &extra)? {
             return Err("prepare_first".into());
         }
-        crate::run_once(&home, &cfg, &extra, &say)
+        crate::run_once(&home, &cfg, &extra, &|p| drop(tell.send(p)))
     });
-    match result {
+    shown(said, end)
+}
+
+/// Stays with a start that nobody sees until its game is closed, or (`None`) until there is something to see: what
+/// Native makes before the game may take minutes. The window opens over that same start, which goes on.
+fn shown(said: Receiver<Progress>, end: JoinHandle<Result<Session, String>>) -> Option<Result<Value, String>> {
+    let mut ran = false;
+    while let Ok(p) = said.recv() {
+        if ["native_programs", "native_pipelines"].contains(&p.stage) {
+            return crate::quick_window("prepare_first".into(), Some(Going { said: vec![p], more: said, end }));
+        }
+        ran |= p.state == "running";
+    }
+    match end.join().unwrap_or_else(|_| Err("start_failed".into())) {
         Ok(s) => Some(serde_json::to_value(s).map_err(|e| e.to_string())),
-        Err(e) if !ran.get() => crate::quick_window(e),
+        Err(why) if !ran => crate::quick_window(why, None),
         Err(e) => Some(Err(e)),
     }
 }
@@ -207,9 +230,26 @@ pub fn run(args: Vec<String>) -> Option<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::mpsc::channel;
 
     fn of(line: &str) -> Option<Result<Asked, String>> {
         parse(&line.split(' ').filter(|w| !w.is_empty()).map(str::to_string).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn should_open_the_window_over_a_quick_start_that_has_something_to_show() {
+        let step = |state, stage| Progress { state, stage, ..Progress::default() };
+        // Nothing to prepare: it stays without the window, and ends as the game did.
+        let (tell, said) = channel();
+        tell.send(step("preparing", "proton")).unwrap();
+        tell.send(step("running", "")).unwrap();
+        drop(tell);
+        assert!(shown(said, std::thread::spawn(|| Err("x".into()))).is_some_and(|end| end.is_err()));
+        // A step of Native's: the window opens over the same start, which goes on.
+        let (tell, said) = channel();
+        tell.send(step("preparing", "native_pipelines")).unwrap();
+        assert!(shown(said, std::thread::spawn(|| Err("x".into()))).is_none());
+        assert!(tell.send(step("running", "")).is_ok());
     }
 
     #[test]
@@ -230,6 +270,7 @@ mod tests {
         assert!(of("--add-nvidia").unwrap().is_err());
         assert_eq!(of("--add-nvidia D:/sdk").unwrap().unwrap().command, "add-nvidia");
         assert_eq!(of("--doctor").unwrap().unwrap().command, "doctor");
+        assert_eq!(of("--get-native").unwrap().unwrap().command, "get-native");
         // The A/B runs of a tester on Linux.
         let a = of("--play --set SUSPECT_RT_KEEP_WHOLE=0 --set SUSPECT_RT_COPY_BARRIER=0 --label B").unwrap().unwrap();
         assert_eq!(a.set.len(), 2);

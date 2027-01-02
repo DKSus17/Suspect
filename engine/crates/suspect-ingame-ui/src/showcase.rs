@@ -481,16 +481,23 @@ mod tests {
         a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
     }
 
+    /// The notices' plates (flat: no glass, one rounded gradient each) against the HUD's glass.
     fn toast_and_hud_pairs(packet: &FramePacket) -> (usize, usize, Vec<String>) {
-        use suspect_ui::primitives::{SLOT_CORNER, SLOT_TOP};
+        use suspect_ui::primitives::{Kind, SLOT_CORNER, SLOT_TOP, slot_index};
         let glass = packet.glass();
-        let tops: Vec<_> = glass.iter().filter(|g| g.slot == SLOT_TOP).collect();
+        assert!(glass.iter().all(|g| g.slot != SLOT_TOP), "a notice reads the frame back");
+        let top = packet.ranges()[slot_index(SLOT_TOP).unwrap()];
+        let tops: Vec<[i32; 4]> = packet.quads()[top.start as usize..(top.start + top.len) as usize]
+            .iter()
+            .filter(|q| q.kind() == Kind::Gradient && q.radii[0] != 0)
+            .map(|q| [q.rect[0] as i32, q.rect[1] as i32, q.rect[2].ceil() as i32, q.rect[3].ceil() as i32])
+            .collect();
         let huds: Vec<_> = glass.iter().filter(|g| g.slot == SLOT_CORNER).collect();
         let mut hits = Vec::new();
         for top in &tops {
             for hud in &huds {
-                if overlaps(top.rect, hud.rect) {
-                    hits.push(format!("{:?} over {:?}", top.rect, hud.rect));
+                if overlaps(*top, hud.rect) {
+                    hits.push(format!("{:?} over {:?}", top, hud.rect));
                 }
             }
         }

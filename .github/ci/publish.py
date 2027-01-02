@@ -10,7 +10,7 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-from release_files import GH, VB, TAG, check, notes, sha, verify, version
+from release_files import GH, VB, TAG, check, names, notes, sha, verify, version
 
 API = {GH: "https://api.github.com/repos/DKSus17/Suspect",
        VB: "https://git.victorybogdy.com/api/v1/repos/victory-bogdy/victory-suspect"}
@@ -109,7 +109,7 @@ def stage(host, tag, commit, prior):
         check(marker in (prior.get("body") or ""), "Existing manual release or different commit")
         check(prior["prerelease"] == ("-" in tag), "Release channel mismatch")
         return prior
-    payload = dict(name=f"VIctory Suspect {tag} (NVIDIA Edition)", tag_name=tag,
+    payload = dict(name=f"{names(tag)[0]} {tag}", tag_name=tag,
                    target_commitish=commit, draft=True, prerelease="-" in tag,
                    body=notes(tag, host) + "\n\n" + marker)
     row = api(host, "releases", payload, "POST")

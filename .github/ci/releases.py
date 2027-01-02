@@ -38,12 +38,21 @@ for tag, release in tags.items():
             raise ValueError(f"{tag}: invalid or duplicate checksum entry")
         hashes[row[2]] = row[1].lower()
     required = {"VIctory-Suspect-Launcher.exe", f"VIctory-Suspect-{tag}.zip", f"VIctory-Suspect-{tag}-source.zip"}
-    if tag.startswith("v2."):
+    if not tag.startswith("v1."):
         required.remove(f"VIctory-Suspect-{tag}.zip")
         required.update({f"VIctory-Suspect-Engine-{tag[1:]}.zip", "stable.json", "stable.json.sig",
                          f"VIctory-Suspect-{tag}-licenses.zip", "README.txt", "LEEME.txt"})
+    if int(tag[1:].split(".")[0]) >= 3:
+        # From 3.0.0 on the names are Suspect's. The launcher goes under the name of before as well, the same file:
+        # the launchers 1.x and 2.x take their update only from that one.
+        required = {"Suspect-Launcher.exe", "VIctory-Suspect-Launcher.exe", "stable.json",
+                    "stable.json.sig", f"Suspect-{tag}-source.zip", f"Suspect-{tag}-licenses.zip", "README.txt", "LEEME.txt"}
+        # Its number may be an earlier one: a release that does not change it brings the same file.
+        required.add(next((name for name in files if re.fullmatch(r"Suspect-Classic-[0-9.]+\.zip", name)), "Suspect-Classic-*.zip"))
     if set(hashes) != set(files) or not required.issubset(files):
         raise ValueError(f"{tag}: manifest and release file list disagree or a required asset is missing")
+    if hashes.get("Suspect-Launcher.exe", hashes["VIctory-Suspect-Launcher.exe"]) != hashes["VIctory-Suspect-Launcher.exe"]:
+        raise ValueError(f"{tag}: the two launcher names are not the same file")
     for name, asset in files.items():
         if verify(asset)[1] != hashes[name]:
             raise ValueError(f"{tag}: checksum mismatch for {name}")

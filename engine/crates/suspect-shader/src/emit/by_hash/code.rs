@@ -2634,6 +2634,34 @@ const DENOISER_MEAN_OF_NINE: &[u32] = &[
             0x98AC_0A0B, // ca4 s_lshl4_add_u32 s44, s11, s10 (s_or_b32 s44, s10, s11)
         ],
     },
-
+    // The sun's soft shadows (9991e29feaa26e3e): the title gives up its early cull on the whole screen as soon as one
+    // cascade's filter radius passes its limit (s12); here each lane's cascade answers for itself. After
+    // larp-more-better 0.9.1 (8e9044a, GPL-3.0). The code goes on in the padding behind the program's end.
+    // cull(c) = s12 || (clamped[3] < 8 && scale[c] * clamped[3] <= 1.4 * scale[3] * clamped[c]) for each lane's cascade c.
+    // s96..s99 descriptor, s100 scale[0] then the cap mask, s101 scale[2], s102 clamped[3], v29 scale[c], v38 clamped[c].
+    Code {
+        len: 11072,
+        fnv: 0xc76d_ec7e_ee91_9276,
+        from: 0x1864,
+        to: 0x1874,
+        every_host: true,
+        words: &[
+            0xBF8C_C07F, 0xBF06_800C, 0xBF82_0492, 0x7C0A_5A80,
+        ],
+    },
+    Code {
+        len: 11072,
+        fnv: 0xc76d_ec7e_ee91_9276,
+        from: 0x2ab8,
+        to: 0x2b3c,
+        every_host: true,
+        words: &[
+            0xF408_1825, 0xFA00_0180, 0x858C_807E, 0xBF8C_C07F, 0xF420_1930, 0xFA00_0090, 0xF420_1970, 0xFA00_00B0,
+            0xF420_19B0, 0xFA00_006C, 0xBF8C_C07F, 0x7E3A_0264, 0x7E4C_0240, 0x7D8A_4A81, 0x023A_3A10, 0x024C_4C41,
+            0x7D8A_4A82, 0x023A_3A65, 0x024C_4C42, 0x7D8A_4A83, 0x023A_3A18, 0x024C_4C66, 0x103A_3A66, 0x104C_4C18,
+            0x104C_4CFF, 0x3FB3_3333, 0x7C18_4D1D, 0xBF09_FF66, 0x4100_0000, 0x85E4_807E, 0x88EA_646A, 0x878C_6A0C,
+            0xBF82_FB4D,
+        ],
+    },
 ]
 }

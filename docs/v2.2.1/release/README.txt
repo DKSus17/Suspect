@@ -215,8 +215,9 @@ LICENCE AND CREDITS
 -------------------
 VIctory Suspect is free software under the GPL-3.0 or later. It is built on other free projects, which are named in
 NOTICE.md. The mod menu is a modified version of VISE 0.9.5 by letilav0 (MIT licence). The full credits (NOTICE.md) and
-the licences of third parties are in the licences ZIP. The source code is in its own ZIP. It is not related to Rockstar
-Games, Take-Two, Microsoft or NVIDIA.
+the licences of third parties are in the licences ZIP. The source code is in its own ZIP.
+This project is not affiliated with the game’s developers, its publishers,
+Microsoft or NVIDIA.
 
 This version has work and ideas of other free projects. Thank you to everybody in them:
 - larp-more-better v0.8.1 and its contributors (GPL-3.0-or-later): the engine ours is based on, with later fixes of

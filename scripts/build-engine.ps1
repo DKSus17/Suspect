@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Builds victory-suspect.exe (the `dist` profile: fat LTO, one code unit) into
+# Builds suspect-classic.exe (the `dist` profile: fat LTO, one code unit) into
 # build\engine\<version>-<commit>-<time>\ with its SHA-256 and the build-info.json the launcher checks.
 param(
     # x86-64-v3 (AVX2, BMI2, FMA): every Ryzen, and Intel since Haswell.
@@ -51,7 +51,8 @@ try {
     Pop-Location
     $env:CARGO_TARGET_DIR = $saved.T; $env:CARGO_ENCODED_RUSTFLAGS = $saved.F; $env:RUSTFLAGS = $saved.R
 }
-$exe = Join-Path $out 'victory-suspect.exe'
+# Cargo's program, its .pdb and `project` keep the name of before: the PGO profile and the launchers 1.x and 2.x go by them.
+$exe = Join-Path $out 'suspect-classic.exe'
 Copy-Item -LiteralPath (Join-Path $target "$triple\$CargoProfile\victory-suspect.exe") -Destination $exe
 $pdb = Join-Path $target "$triple\$CargoProfile\victory_suspect.pdb"
 if (Test-Path -LiteralPath $pdb) { Copy-Item -LiteralPath $pdb -Destination (Join-Path $out 'victory-suspect.pdb') }

@@ -1,22 +1,40 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! VIctory Suspect's own folders (`%LOCALAPPDATA%\VIctorySuspect`) and the launcher's settings file.
+//! Suspect's own folders (`~/.local/share/Suspect`) and the launcher's settings file.
 //!
 //! Nothing of another edition is read or written here: the import (`import.rs`) is the only place
 //! that looks at a VIctory Bogdy installation, read-only and when the player asks.
 //!
-//! `VICTORY_SUSPECT_HOME=<absolute folder>` moves everything (tests and benchmark runs with
-//! separate data).
+//! `SUSPECT_HOME=<absolute folder>` moves everything (tests and benchmark runs with separate data), as
+//! `VICTORY_SUSPECT_HOME`, its name before 3.0.0, still does. The folder itself was `VIctorySuspect` until then:
+//! this program uses it under either name and never renames it. `launcher/linux/install.sh` does, and looks for
+//! the line of [`FOLDER`] here to know that this launcher finds the new one.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-pub const FOLDER: &str = "VIctorySuspect";
-pub const ENGINE_EXE: &str = "victory-suspect.exe";
+pub const FOLDER: &str = "Suspect";
+/// What the folder was called up to 2.4.0.
+pub const FOLDER_BEFORE: &str = "VIctorySuspect";
+/// The engine's program: its name from 3.0.0 on, and the one the versions before have, which stay installed as they are.
+pub const ENGINE_NAMES: [&str; 2] = ["suspect-classic.exe", "victory-suspect.exe"];
+/// The engine in the tests' made-up versions.
+#[cfg(test)]
+pub const ENGINE_EXE: &str = ENGINE_NAMES[0];
 pub const GAME_EXE: &str = "game_scarlett_master.exe";
 pub const CACHE_FOLDER: &str = "suspect-cache";
 /// The cache of the engines after 2.0.0-beta, beside the older one.
 pub const TOML_CACHE_FOLDER: &str = "suspect-cache-2";
+
+/// The engine's program in a version's folder, under the name that version has; the new name where there is none.
+pub fn engine_exe(dir: &Path) -> PathBuf {
+    ENGINE_NAMES.iter().map(|name| dir.join(name)).find(|exe| exe.is_file()).unwrap_or_else(|| dir.join(ENGINE_NAMES[0]))
+}
+
+/// Whether a program's file name is the engine's, under either name and whatever the case of the letters.
+pub fn is_engine_name(name: &str) -> bool {
+    ENGINE_NAMES.iter().any(|known| known.eq_ignore_ascii_case(name))
+}
 
 #[derive(Clone, Debug)]
 pub struct Home {
@@ -25,14 +43,7 @@ pub struct Home {
 
 impl Home {
     pub fn find() -> Result<Home, String> {
-        if let Some(asked) = std::env::var_os("VICTORY_SUSPECT_HOME").filter(|v| !v.is_empty()) {
-            let root = PathBuf::from(asked);
-            if !root.is_absolute() {
-                return Err("VICTORY_SUSPECT_HOME must be an absolute folder".into());
-            }
-            return Ok(Home { root });
-        }
-        Ok(Home { root: local_app_data()?.join(FOLDER) })
+        home_of(&|name| std::env::var_os(name), local_app_data)
     }
 
     pub fn launcher(&self) -> PathBuf {
@@ -67,6 +78,27 @@ impl Home {
     pub fn config_file(&self) -> PathBuf {
         self.launcher().join("config.json")
     }
+}
+
+/// The folder a variable names (`SUSPECT_HOME` before its earlier name), else the one below `data`: the new one if
+/// it is there, else the earlier one if that is, else the new one. A link whose drive is gone is there too: nothing
+/// is made in place of what it leads to.
+fn home_of(env: &dyn Fn(&str) -> Option<std::ffi::OsString>, data: impl Fn() -> Result<PathBuf, String>) -> Result<Home, String> {
+    for name in ["SUSPECT_HOME", "VICTORY_SUSPECT_HOME"] {
+        if let Some(root) = env(name).filter(|v| !v.is_empty()).map(PathBuf::from) {
+            return if root.is_absolute() { Ok(Home { root }) } else { Err(format!("{name} must be an absolute folder")) };
+        }
+    }
+    let data = data()?;
+    let there = [FOLDER, FOLDER_BEFORE].map(|name| data.join(name)).into_iter().find(|dir| dir.symlink_metadata().is_ok());
+    Ok(Home { root: there.unwrap_or_else(|| data.join(FOLDER)) })
+}
+
+/// Where a file or folder that the player's settings name by its whole path is now, when it was in the earlier data
+/// folder and went along with the new name `install.sh` gave it. `None`: where the settings say.
+pub fn moved(root: &Path, said: &Path) -> Option<PathBuf> {
+    let now = root.join(said.strip_prefix(root.with_file_name(FOLDER_BEFORE)).ok()?);
+    (!said.exists() && now.exists()).then_some(now)
 }
 
 #[cfg(windows)]
@@ -148,7 +180,10 @@ pub struct Config {
     /// "", "en" or "es" (empty: Windows' language).
     pub lang: String,
     pub game_dir: String,
-    /// The engine version to play.
+    /// The engine PLAY starts, "native" or "classic", as the player chose it; empty: the one for this PC (`native.rs`).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub engine: String,
+    /// The version of Classic to play.
     pub selected: String,
     /// "stable" or "experimental": which signed channel the update check reads.
     pub channel: String,
@@ -199,6 +234,7 @@ impl Default for Config {
         Self {
             lang: String::new(),
             game_dir: String::new(),
+            engine: String::new(),
             selected: String::new(),
             channel: "stable".into(),
             picture: String::new(),
@@ -231,6 +267,11 @@ impl Config {
         match serde_json::from_str::<Config>(text.trim_start_matches('\u{feff}')) {
             Ok(mut c) => {
                 c.picture = crate::options::picture_name(&c.picture).to_string();
+                for path in [&mut c.game_dir, &mut c.mfg_unlocker, &mut c.backups_dir, &mut c.linux_proton] {
+                    if let Some(now) = moved(&home.root, Path::new(path.as_str())) {
+                        *path = now.display().to_string();
+                    }
+                }
                 let round = c.defaults_round;
                 new_defaults(&mut c);
                 // A file of an earlier launcher is written back at once, renamed switches included
@@ -313,6 +354,89 @@ pub(crate) mod scratch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn should_use_the_folder_there_is_and_the_new_name_where_there_is_none() {
+        let s = scratch::Scratch::new("folder");
+        let data = &s.0.root;
+        let found = || home_of(&|_| None, || Ok(data.clone())).unwrap().root;
+        assert_eq!(found(), data.join("Suspect"), "neither: a new install");
+        assert_eq!(std::fs::read_dir(data).unwrap().count(), 0, "looking makes no folder");
+        std::fs::create_dir(data.join("VIctorySuspect")).unwrap();
+        assert_eq!(found(), data.join("VIctorySuspect"), "only the earlier one: used where it is");
+        assert!(!data.join("Suspect").exists() && data.join("VIctorySuspect").is_dir(), "and not renamed");
+        std::fs::create_dir(data.join("Suspect")).unwrap();
+        assert_eq!(found(), data.join("Suspect"), "both");
+        std::fs::remove_dir(data.join("VIctorySuspect")).unwrap();
+        assert_eq!(found(), data.join("Suspect"), "only the new one");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn should_not_make_a_new_folder_beside_a_link_whose_drive_is_gone() {
+        let s = scratch::Scratch::new("folder-link");
+        let data = &s.0.root;
+        std::os::unix::fs::symlink("/no/such/drive", data.join("VIctorySuspect")).unwrap();
+        assert_eq!(home_of(&|_| None, || Ok(data.clone())).unwrap().root, data.join("VIctorySuspect"));
+    }
+
+    #[test]
+    fn should_take_the_folder_from_either_variable_the_new_one_first() {
+        let s = scratch::Scratch::new("folder-env");
+        let (now, before) = (s.0.root.join("now"), s.0.root.join("before"));
+        let found = |new: &Path, old: &Path| {
+            let env = |name: &str| match name {
+                "SUSPECT_HOME" => Some(new.as_os_str().to_owned()),
+                "VICTORY_SUSPECT_HOME" => Some(old.as_os_str().to_owned()),
+                _ => None,
+            };
+            home_of(&env, || Ok(s.0.root.clone())).map(|h| h.root)
+        };
+        let none = Path::new("");
+        assert_eq!(found(&now, &before), Ok(now.clone()));
+        assert_eq!(found(&now, none), Ok(now.clone()));
+        assert_eq!(found(none, &before), Ok(before.clone()));
+        assert_eq!(found(none, none), Ok(s.0.root.join("Suspect")), "empty ones say nothing");
+        assert_eq!(found(Path::new("here"), &before), Err("SUSPECT_HOME must be an absolute folder".into()));
+        assert_eq!(found(none, Path::new("here")), Err("VICTORY_SUSPECT_HOME must be an absolute folder".into()));
+    }
+
+    #[test]
+    fn should_follow_what_the_settings_name_inside_the_renamed_folder() {
+        let s = scratch::Scratch::new("folder-moved");
+        let (before, home) = (s.0.root.join("VIctorySuspect"), Home { root: s.0.root.join("Suspect") });
+        std::fs::create_dir_all(before.join("copies")).unwrap();
+        std::fs::create_dir_all(before.join("big").join(CACHE_FOLDER)).unwrap();
+        let said = |name: &str| before.join(name).display().to_string();
+        let was = Config { backups_dir: said("copies"), mfg_unlocker: said("gone.dll"), game_dir: "/games/x".into(), ..Config::default() };
+        was.save(&Home { root: before.clone() }).unwrap();
+        crate::cachesize::choose_cache(&before, Some(&before.join("big"))).unwrap();
+        // While the folder has its earlier name everything is where the settings say.
+        assert_eq!(Config::load(&Home { root: before.clone() }), was);
+        std::fs::rename(&before, &home.root).unwrap();
+        let now = Config::load(&home);
+        assert_eq!(Path::new(&now.backups_dir), home.root.join("copies"));
+        assert_eq!((&now.mfg_unlocker, &now.game_dir), (&was.mfg_unlocker, &was.game_dir), "gone, or elsewhere: as it was");
+        assert_eq!(home.cache(), home.root.join("big").join(CACHE_FOLDER));
+    }
+
+    #[test]
+    fn should_find_the_engine_under_either_name() {
+        let s = scratch::Scratch::new("engine-names");
+        let [new, before] = ENGINE_NAMES;
+        let dir = |name: &str, files: &[&str]| {
+            let dir = s.0.root.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            files.iter().for_each(|f| std::fs::write(dir.join(f), "x").unwrap());
+            dir
+        };
+        for (name, files, want) in [("none", &[][..], new), ("now", &[new], new), ("before", &[before], before), ("both", &[before, new], new)] {
+            let dir = dir(name, files);
+            assert_eq!(engine_exe(&dir), dir.join(want), "{name}");
+        }
+        assert!(["suspect-classic.exe", "Suspect-Classic.EXE", "victory-suspect.exe"].into_iter().all(is_engine_name));
+        assert!(!["", "suspect-launcher", "victory-suspect-launcher", "victory-amd.exe", GAME_EXE].into_iter().any(is_engine_name));
+    }
 
     #[test]
     fn should_keep_settings_and_set_a_broken_file_aside() {

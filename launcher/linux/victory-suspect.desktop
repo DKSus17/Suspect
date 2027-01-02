@@ -1,9 +1,9 @@
 [Desktop Entry]
 Type=Application
-Name=VIctory Suspect
-Comment=The game's window, started by VIctory Suspect Launcher
+Name=SUSPECT CLASSIC
+Comment=The game's window with an engine up to 2.4.0, started by Suspect Launcher
 Exec="@PROGRAM@" --play
-Icon=victory-suspect-launcher
+Icon=suspect-launcher
 Terminal=false
 NoDisplay=true
 StartupWMClass=victory-suspect.exe

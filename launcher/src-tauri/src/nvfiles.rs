@@ -5,12 +5,14 @@
 //! a version without them the player gives them from a place on this PC (NVIDIA's Streamline SDK
 //! ZIP, or another installation already accepted), and only the pinned files are taken, each by
 //! its size and SHA-256. Nothing is downloaded.
+//! The openNR build of the DLSS 5 model, for RTX 20 to 40, is made here from the model and the package's delta ([`make_open`]).
 
 use crate::dialect::{self, Dialect};
+use crate::gpu::Arch;
 use crate::home::Home;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 pub mod find;
@@ -84,12 +86,16 @@ pub const NEURAL_MODEL: &str = "nvngx_dlssnr.dll";
 /// build in `fp16` that this launcher does not know.
 const MODEL_FOLDERS: [&str; 3] = ["dlssnr/fp8", "dlssnr/fp16", "dlssnr/standard"];
 /// Where a later engine looks for the openNR build of the model, which RTX 20, 30 and 40 need (`nr/opennr.rs` of its
-/// `suspect-gpu`). The player brings it; the engine checks it by its SHA-256.
+/// `suspect-gpu`). The launcher makes it ([`make_open`]) or the player brings it; the engine checks it by its SHA-256.
 pub const OPENNR_FOLDER: &str = "dlss-nr-compat";
 /// The one openNR build the engine accepts (310.9.16; `nr/opennr/digest.rs` of its `suspect-gpu`, which a test here
 /// reads). It has the name of NVIDIA's own model and is another file: no one's signature is on it, so its SHA-256
-/// is all that says what it is. This project ships none; the player's own copy is taken by this pin ([`find`]).
+/// is all that says what it is. The package has only what it differs in from NVIDIA's ([`OPENNR_DELTA`]); the player's
+/// own copy is taken by this pin too ([`find`]).
 pub const OPENNR: Pinned = pin(NEURAL_MODEL, "dlss-nr-compat/nvngx_dlssnr.dll", 276_162_560, "cdfa6c1ec784867182164c7836f324f087b5c9f374d0c9fe46f54999feabf3ed");
+/// What turns NVIDIA's model ([`EXTRA`]) into that build (`scripts/make-opennr-delta.py` says how it is written). The
+/// engine's package brings it from 3.0.0 on; `scripts/package-engine.ps1` reads this line.
+pub const OPENNR_DELTA: Pinned = pin("opennr-310.9.16.delta", "dlss-nr-compat/opennr-310.9.16.delta", 9_823_502, "e69a462f5a82bc13b33629b71df867ce11384ce13d5def448dd9f2a6860d6064");
 
 /// Whether a version has the DLSS 5 model where the engine looks. Only its presence is seen here.
 pub fn neural_model(version: &Path) -> bool {
@@ -98,9 +104,131 @@ pub fn neural_model(version: &Path) -> bool {
 }
 
 /// Whether a version has a file of the size of the openNR build where a later engine looks (its SHA-256 is checked
-/// when it is put there by [`find`], and by the engine at each start).
+/// when it is put there by [`find`] or [`make_open`], and by the engine at each start).
 pub fn open_model(version: &Path) -> bool {
     there(version, &OPENNR)
+}
+
+/// Whether DLSS 5 needs the openNR build on this card: RTX 20, 30 and 40.
+pub fn needs_open(arch: Arch) -> bool {
+    arch.neural_rendering() == "driver"
+}
+
+/// NVIDIA's own model in a version, by its size.
+fn signed_model(version: &Path) -> Option<PathBuf> {
+    [version.join(MODEL_FOLDERS[0]).join(NEURAL_MODEL), version.join(EXTRA[0].name)].into_iter().find(|f| std::fs::metadata(f).is_ok_and(|m| m.len() == EXTRA[0].size))
+}
+
+/// Makes the openNR build in a version that has NVIDIA's model and the delta, and not the build yet. Whether it is there
+/// afterwards. It takes seconds: never on the window's thread.
+pub fn make_open(version: &Path) -> Result<bool, String> {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    if open_model(version) {
+        return Ok(true);
+    }
+    let Some(model) = signed_model(version).filter(|_| there(version, &OPENNR_DELTA) && dialect::of(&crate::engine::noted(version)) == Dialect::Toml) else { return Ok(false) };
+    let delta = version.join(OPENNR_DELTA.name);
+    if crate::update::sha256_file(&delta)? != OPENNR_DELTA.sha256 {
+        return Err("download_wrong".into());
+    }
+    apply_delta(&model, &delta, &version.join(OPENNR.name), &OPENNR).map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+#[derive(Deserialize)]
+struct Delta {
+    format: u32,
+    ops: Vec<Op>,
+}
+
+/// `["c", offset in the source, length]` or `["d", length]`.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Op {
+    Copy(String, u64, u64),
+    Data(String, u64),
+}
+
+/// Writes `to` from the source and the delta, piece by piece. It has its name only when its size and SHA-256 are the
+/// target's; otherwise nothing is left.
+fn apply_delta(source: &Path, delta: &Path, to: &Path, target: &Pinned) -> std::io::Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+    let bad = |why: &str| std::io::Error::other(format!("delta: {why}"));
+    std::fs::create_dir_all(to.parent().unwrap_or(to))?;
+    let part = to.with_extension("part");
+    // (Nobody else's meanwhile: another launcher may be making the same.)
+    let mut out = std::fs::OpenOptions::new().write(true).create(true).truncate(true).share_mode(0).open(&part)?;
+    let mut make = || {
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(delta)?)?;
+        let head: Delta = serde_json::from_reader(zip.by_name("delta.json")?)?;
+        if head.format != 1 {
+            return Err(bad("another format"));
+        }
+        let (mut data, mut source) = (zip.by_name("data.bin")?, std::fs::File::open(source)?);
+        let (mut hash, mut left, mut buf) = (Sha256::new(), target.size, vec![0u8; 1 << 20]);
+        for op in head.ops {
+            let (from, mut length): (&mut dyn Read, u64) = match op {
+                Op::Copy(c, at, length) if c == "c" => {
+                    source.seek(SeekFrom::Start(at))?;
+                    (&mut source, length)
+                }
+                Op::Data(d, length) if d == "d" => (&mut data, length),
+                _ => return Err(bad("an unknown step")),
+            };
+            left = left.checked_sub(length).ok_or_else(|| bad("longer than the file it makes"))?;
+            while length > 0 {
+                let piece = &mut buf[..length.min(1 << 20) as usize];
+                from.read_exact(piece)?;
+                hash.update(&*piece);
+                out.write_all(piece)?;
+                length -= piece.len() as u64;
+            }
+        }
+        if left != 0 || hex::encode(hash.finalize()) != target.sha256 {
+            return Err(bad("not the file it should make"));
+        }
+        out.sync_all()
+    };
+    let made = make();
+    drop(out);
+    let done = made.and_then(|()| std::fs::rename(&part, to));
+    if done.is_err() {
+        let _ = std::fs::remove_file(part);
+    }
+    done
+}
+
+/// Whether [`lend`] has the DLSS 5 model of this card to take from a version.
+pub fn has_model_for(version: &Path, arch: Arch) -> bool {
+    if needs_open(arch) { open_model(version) || (there(version, &OPENNR_DELTA) && signed_model(version).is_some()) } else { signed_model(version).is_some() }
+}
+
+/// Puts NVIDIA's files of the installed versions into `to` (`dlss` and `streamline`) for Suspect Native, and beside DLSS
+/// the DLSS 5 model of this card, under the one name Native looks for. The same files under a second name, or copies:
+/// they stay when the version goes. What is there with its pinned size is left alone.
+pub fn lend(home: &Home, to: &Path, arch: Arch) {
+    let versions: Vec<PathBuf> = crate::engine::installed(home).into_iter().map(|i| home.versions().join(i.tag)).collect();
+    let give = |from: PathBuf, name: &str, size: u64| {
+        let dest = to.join(name);
+        if !std::fs::metadata(&dest).is_ok_and(|m| m.len() == size) {
+            let _ = std::fs::remove_file(&dest);
+            let _ = second_name(&from, &dest);
+        }
+    };
+    for p in FILES {
+        if let Some(from) = versions.iter().find(|v| there(v, p)) {
+            give(from.join(p.name), p.name, p.size);
+        }
+    }
+    let model = if needs_open(arch) {
+        versions.iter().find(|v| make_open(v).unwrap_or(false)).map(|v| (v.join(OPENNR.name), OPENNR.size))
+    } else {
+        versions.iter().find_map(|v| signed_model(v)).filter(|_| arch == Arch::Blackwell).map(|f| (f, EXTRA[0].size))
+    };
+    if let Some((from, size)) = model {
+        give(from, EXTRA[0].name, size);
+    }
 }
 
 /// Puts the pinned model where a later engine looks for it: the same file under a second name, or a copy where
@@ -183,9 +311,13 @@ fn install_pin(version: &Path, from: &From, p: &Pinned, repair: bool) -> Result<
     Ok(())
 }
 
-/// Every installed version gets the files another one already has.
-pub fn share(home: &Home, version: &Path) {
+/// Every installed version gets the files another one already has, and on a card that needs it the openNR build.
+pub fn share(home: &Home, version: &Path, arch: Arch) {
     share_pins(home, version, FILES, EXTRA);
+    if needs_open(arch) {
+        // Without it DLSS 5 stays off, as the settings page says: no reason to stop anything.
+        let _ = make_open(version);
+    }
 }
 
 fn share_pins(home: &Home, version: &Path, files: &[Pinned], extra: &[Pinned]) {
@@ -339,13 +471,92 @@ mod tests {
         std::fs::create_dir_all(home.versions().join("v1.5.0")).unwrap();
         let said = |tag: &str| ["dlss-nr-compat", "dlssnr/fp16", "dlssnr/standard", "dlssnr/fp8"].map(|folder| std::fs::read_to_string(at(tag, folder)).unwrap_or_default());
         for _ in 0..2 {
-            share(home, &home.versions().join("v2.1.0-beta"));
+            share(home, &home.versions().join("v2.1.0-beta"), Arch::Unknown);
             assert_eq!(said("v2.1.0-beta"), ["open", "its own", "standard", "of the player"], "of the newest that has it");
         }
         std::fs::remove_dir_all(home.versions().join("v2.0.1")).unwrap();
         assert_eq!(said("v2.1.0-beta")[0], "open", "it does not go with the version it came from");
-        share(home, &home.versions().join("v1.5.0"));
+        share(home, &home.versions().join("v1.5.0"), Arch::Unknown);
         assert_eq!(said("v1.5.0"), [""; 4], "an engine of before looks elsewhere");
+    }
+
+    fn delta(at: &Path, ops: &str, data: &[u8]) {
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(at).unwrap());
+        for (name, bytes) in [("delta.json", format!(r#"{{"format":1,"source":{{"size":10,"sha256":""}},"target":{{"size":9,"sha256":""}},"ops":{ops}}}"#).as_bytes()), ("data.bin", data)] {
+            zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(bytes).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+
+    #[test]
+    fn a_delta_makes_the_pinned_file_or_none() {
+        let s = crate::home::scratch::Scratch::new("nvfiles-delta");
+        let (source, at, to) = (s.0.root.join("source"), s.0.root.join("a.delta"), s.0.root.join("made").join(NEURAL_MODEL));
+        std::fs::create_dir_all(&s.0.root).unwrap();
+        std::fs::write(&source, b"0123456789").unwrap();
+        // SHA-256 of "456XY01Z9".
+        let target = Pinned { size: 9, sha256: Box::leak(hex::encode(Sha256::digest(b"456XY01Z9")).into_boxed_str()), ..pin("", "", 0, "") };
+        let nothing = || std::fs::read_dir(to.parent().unwrap()).unwrap().next().is_none();
+        for (ops, data, why) in [
+            (r#"[["c",4,3],["d",2],["c",0,2],["d",1],["c",8,1]]"#, &b"XYZ"[..], "other bytes"),
+            (r#"[["c",4,3],["d",2]]"#, b"XYZ", "cut short"),
+            (r#"[["c",0,10]]"#, b"", "longer than the target"),
+            (r#"[["c",4,3],["d",18446744073709551615]]"#, b"XYZ", "far longer"),
+            (r#"[["c",8,9]]"#, b"", "past the source's end"),
+            (r#"[["x",9]]"#, b"012345678", "an unknown step"),
+        ] {
+            delta(&at, ops, data);
+            assert!(apply_delta(&source, &at, &to, &target).is_err() && nothing(), "{why}");
+        }
+        delta(&at, r#"[["c",4,3],["d",2],["c",0,2],["d",1],["c",9,1]]"#, b"XYZ");
+        apply_delta(&source, &at, &to, &target).unwrap();
+        assert_eq!(std::fs::read(&to).unwrap(), b"456XY01Z9");
+        assert_eq!(std::fs::read_dir(to.parent().unwrap()).unwrap().count(), 1, "no part is left");
+    }
+
+    /// The real delta on NVIDIA's real model: `SUSPECT_DELTA_FROM` has `dlssnr` and `dlss-nr-compat`, `SUSPECT_DELTA_TO` takes 276 MB.
+    #[test]
+    #[ignore = "needs NVIDIA's model"]
+    fn the_real_delta_makes_the_opennr_build() {
+        let [from, to] = ["SUSPECT_DELTA_FROM", "SUSPECT_DELTA_TO"].map(|name| PathBuf::from(std::env::var_os(name).unwrap()));
+        assert_eq!(crate::update::sha256_file(&from.join(OPENNR_DELTA.name)).unwrap(), OPENNR_DELTA.sha256);
+        let (made, began) = (to.join(NEURAL_MODEL), std::time::Instant::now());
+        apply_delta(&signed_model(&from).unwrap(), &from.join(OPENNR_DELTA.name), &made, &OPENNR).unwrap();
+        println!("made in {:?}", began.elapsed());
+        assert_eq!(crate::update::sha256_file(&made).unwrap(), OPENNR.sha256);
+    }
+
+    #[test]
+    fn native_is_lent_the_files_and_the_model_of_its_card() {
+        let s = crate::home::scratch::Scratch::new("nvfiles-lend");
+        let (home, to) = (&s.0, s.0.root.join("lent"));
+        let version = home.versions().join("v3.0.0");
+        let sized = |name: &str, size: u64| {
+            let at = version.join(name);
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+            std::fs::File::create(at).unwrap().set_len(size).unwrap();
+        };
+        sized(crate::home::ENGINE_EXE, 1);
+        for p in FILES.iter().filter(|p| p.size < 1_000_000).chain([&FILES[11]]) {
+            sized(p.name, p.size);
+        }
+        let size = |name: &str| std::fs::metadata(to.join(name)).map_or(0, |m| m.len());
+        let model = EXTRA[0].name;
+        lend(home, &to, Arch::Ampere);
+        assert_eq!((size("dlss/nvngx_dlssd.dll"), size("streamline/sl.reflex.dll"), size("dlss/nvngx_dlss.dll"), size(model)), (FILES[11].size, FILES[6].size, 0, 0), "what there is, and no more");
+        sized("dlssnr/fp8/nvngx_dlssnr.dll", EXTRA[0].size);
+        lend(home, &to, Arch::Ampere);
+        assert_eq!(size(model), 0, "NVIDIA's own is for RTX 50");
+        lend(home, &to, Arch::Blackwell);
+        assert_eq!(size(model), EXTRA[0].size);
+        sized(OPENNR.name, OPENNR.size);
+        lend(home, &to, Arch::Ada);
+        assert_eq!(size(model), OPENNR.size, "another card, its own model");
+        assert_eq!(std::fs::metadata(version.join("dlssnr/fp8/nvngx_dlssnr.dll")).unwrap().len(), EXTRA[0].size, "the version keeps its own");
+        std::fs::remove_dir_all(&version).unwrap();
+        lend(home, &to, Arch::Ada);
+        assert_eq!((size("dlss/nvngx_dlssd.dll"), size(model)), (FILES[11].size, OPENNR.size), "they stay without the version");
     }
 
     #[test]

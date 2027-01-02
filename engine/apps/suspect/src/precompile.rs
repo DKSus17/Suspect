@@ -610,7 +610,7 @@ fn parent(args: &Args, effective_settings: Option<&Path>, pipelines: &Path, shad
     );
 
     let context = Supervisor {
-        exe: std::env::current_exe().context("finding victory-suspect.exe")?,
+        exe: std::env::current_exe().context("finding suspect-classic.exe")?,
         run_id: &run_id,
         cache_dir: &args.cache_dir,
         settings: effective_settings,

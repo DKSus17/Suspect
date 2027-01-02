@@ -161,6 +161,8 @@ pub use lower::{
     bvh_fences_enabled, coherent_views_enabled, heap_first_lane, host_is_amd, host_nvidia, host_uses_wave32, set_host_amd, set_host_max_wave,
     set_host_nvidia,
 };
+#[cfg(switched)]
+pub use lower::switched_on;
 pub use rect::{
     PsRectInfo, RECT_MS_GROUP_RECTS, RECT_MS_MAX_GROUPS_X, RectTransform, inspect_ps_for_rect,
     rect_list_gs, vs_dxil_zero_gs_eligible,

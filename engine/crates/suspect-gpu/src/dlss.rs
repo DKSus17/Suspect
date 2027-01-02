@@ -546,11 +546,15 @@ pub(crate) fn rr_requested() -> bool {
     ASKED_UPSCALER.load(Relaxed) == DLSS_RR || crate::gbuffer::watching()
 }
 
-/// Whether this host can run DLSS Ray Reconstruction either now or after a live SR->RR toggle.
-/// Used by `poolheap` so full-res RGBA8 RT targets stay unpooled (`pooled == false`) even when
-/// booted in SR and switched to RR mid-session without restart.
-pub(crate) fn rr_capable() -> bool {
-    rr_requested() || NGX.get().is_some_and(|ngx| ngx.rr)
+/// Whether the G-buffer's targets need memory of their own (`crate::poolheap`): Ray Reconstruction is asked for, or
+/// the card could run it. With `SUSPECT_RR_GUIDES_APART=0` only the first counts, which saves memory while it is off: a
+/// change to it while the title runs is taken at the title's frame reset ([`resetting`]), which should place the alias
+/// pool and make its targets again before the first picture made of them. Nobody has seen that change in a game yet.
+pub(crate) fn rr_guides_apart() -> bool {
+    static WHEN_ASKED: OnceLock<bool> = OnceLock::new();
+    rr_requested()
+        || !*WHEN_ASKED.get_or_init(|| std::env::var("SUSPECT_RR_GUIDES_APART").is_ok_and(|v| v.trim() == "0"))
+            && NGX.get().is_some_and(|ngx| ngx.rr)
 }
 
 /// Whether DLSS Ray Reconstruction is actively denoising this run (G-buffer watched and not broken).

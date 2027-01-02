@@ -29,8 +29,8 @@
    - **Fresh `0dc09d4` PDB-matched steady-porch CPU profile (`reaprof-0dc09d4.txt`, `1,336` ticks, `2,138` frames, `0.22%` `nvgpucomp64`):**
      - Module split: `GAME 49.81%`, `SUSPECT 25.83%`, `nvwgf2umx.dll 10.52%`, `ntdll.dll 7.18%`, `VCRUNTIME140.dll 2.57%`, `D3D12Core.dll 1.43%`, **`win32u.dll 0.40%`** (already down 10× from Wave 3's `4.33%`).
      - **`win32u.dll+0x60e4`:** Already crushed **21×** (`3.17% → 0.15%`) by Wave 5 (`SUSPECT_ALLOCATOR_POOL_OPT`) + Round 7 — no longer a hotspot.
-     - **Remaining `18,990` TLS thunks (`0x7ffc32bc0000`/`0009`):** Only **`0.12%` active CPU** (`~0.02 ms`/frame) — dead end for FPS (and `victory-suspect.exe` itself has a 36,420 B `.tls` with 41 non-scaled `gs:[0x58]` sites, so slot-0 swapping is unsafe).
-     - **Flat `victory-suspect.exe` profile:** Every remaining `SUSPECT` recording/descriptor self RIP is `< 0.5%` of total process CPU (`<= 0.08 ms`/frame wall-clock ceiling across 8 workers).
+     - **Remaining `18,990` TLS thunks (`0x7ffc32bc0000`/`0009`):** Only **`0.12%` active CPU** (`~0.02 ms`/frame) — dead end for FPS (and `suspect-classic.exe` itself has a 36,420 B `.tls` with 41 non-scaled `gs:[0x58]` sites, so slot-0 swapping is unsafe).
+     - **Flat `suspect-classic.exe` profile:** Every remaining `SUSPECT` recording/descriptor self RIP is `< 0.5%` of total process CPU (`<= 0.08 ms`/frame wall-clock ceiling across 8 workers).
    - **`SUSPECT_JOB_FUTEX_V2` (`apps/suspect/src/hooks.rs` — 3-state futex + bounded spinner on `sysdep_wake_workers` / `sysdep_worker_wait`):**
      - `ntdll.dll+0x167214` (`ZwAlertThreadByThreadIdEx`, `2.58%`) + `ntdll.dll+0x88f97` (`RtlWaitOnAddress`, `1.31%`) = `3.89%` total CPU across the 14 SysDependency job threads.
      - Pure 3-state futex (`0=spinning, 1=awake, 2=parked`) with `SPIN=16` yielded only `-0.21 ms` in 4-leg 720p Ultra Perf A/B (`22.62 → 22.41 ms`, `span -0.13 ms`), within practical noise/background variance.

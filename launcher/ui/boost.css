@@ -1,0 +1,36 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Suspect Boost: dos medidores, el modo y los programas. Medidas en px del lienzo 1585x992, con las fichas de tokens.css. */
+.bo-page{gap:26px}
+.bo-gauges{display:grid;grid-template-columns:1fr 1fr;gap:20px 56px}
+.bo-gauge{min-width:0}
+.bo-name.bo-name{margin:0;font:var(--t-legend);color:var(--text-2)}
+.bo-figure{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 14px;margin:8px 0 16px}
+.bo-figure b{font:var(--t-figure);letter-spacing:var(--ls-figure);color:var(--text)}
+.bo-figure span{font:var(--t-legend);color:var(--text-2)}
+.bo-figure.is-none b{color:var(--text-2)}
+.bo-bar{display:flex;height:14px;border-radius:var(--r-pill);background:var(--track);overflow:hidden}
+.bo-bar i{display:block;height:100%;transition:width 500ms var(--ease)}
+.bo-used{background:var(--fill)}
+/* Lo marcado: la parte de lo ocupado que se puede recuperar, rayada para que no dependa solo del color */
+.bo-marked{background:repeating-linear-gradient(115deg,var(--warn) 0 7px,transparent 7px 12px);box-shadow:inset 0 0 0 1.5px var(--warn)}
+.bo-gauge .note{margin-top:8px}
+.bo-under{min-height:1.4em}
+.bo-short{display:flex;align-items:center;gap:14px;font:var(--t-legend);color:var(--text-2)}
+.bo-short svg{flex:none;width:26px;height:26px;fill:none;stroke:var(--ok);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.bo-short.is-short{color:var(--text)}
+.bo-short.is-short svg{stroke:var(--warn)}
+.bo-last{padding-inline-start:18px;border-inline-start:3px solid var(--accent)}
+.bo-list{margin-top:12px}
+.bo-app{display:flex;align-items:center;gap:20px;min-height:var(--row-h);padding-block:8px;border-bottom:1px solid var(--line);font:var(--t-row);color:var(--text)}
+label.bo-app{cursor:pointer}
+label.bo-app:hover .bo-what>bdi{color:var(--accent)}
+.bo-heads{min-height:0;padding-block:0 8px;font:var(--t-foot);color:var(--text-2)}
+.bo-what{flex:1;min-width:0;display:grid;gap:3px}
+.bo-what>bdi{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.25}
+.bo-what>small{font:var(--t-foot);color:var(--text-2)}
+.bo-sizes{flex:none;display:grid;grid-template-columns:150px 220px;text-align:end;font:var(--t-legend)}
+.bo-heads .bo-sizes{font:var(--t-foot)}
+.bo-app.is-out .bo-what>bdi,.bo-app.is-out .bo-sizes{color:var(--text-2)}
+.bo-kept summary{min-height:44px;display:flex;align-items:center;font:var(--t-link);color:var(--text-2);cursor:pointer}
+.bo-kept summary:hover{color:var(--text)}
+.bo-kept .bo-app{min-height:56px;font:var(--t-legend)}

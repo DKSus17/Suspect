@@ -324,7 +324,7 @@ pub const OWN: &[OwnDef] = &[
         Game,
         "discord_presence",
         "Discord Rich Presence",
-        "Shows on your Discord profile that you play VIctory Suspect. It only speaks to the Discord app on this PC (needs PowerShell 7).",
+        "Shows on your Discord profile that you play Suspect. It only speaks to the Discord app on this PC (needs PowerShell 7).",
         Live,
         Kind::Bool,
         "on",

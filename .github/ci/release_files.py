@@ -15,6 +15,19 @@ LAUNCHER = "VIctory-Suspect-Launcher.exe"
 MENU = "BogdyMenu-1.0.0-suspect-source.zip"
 
 
+def names(tag):
+    """The product, the launcher's names, the stem of the release, the engine ZIP and its program: of 3.0.0 on, or of before."""
+    if int(tag[1:].split(".")[0]) >= 3:
+        # Both launcher names are one file: the launchers 1.x and 2.x update only from the name of before.
+        return "Suspect", ["Suspect-Launcher.exe", LAUNCHER], "Suspect-" + tag, f"Suspect-Classic-{tag[1:]}.zip", "suspect-classic.exe"
+    return "VIctory Suspect", [LAUNCHER], "VIctory-Suspect-" + tag, f"VIctory-Suspect-{tag}.zip", "victory-suspect.exe"
+
+
+def has_menu(tag):
+    """Only the releases 1.x came with Bogdy Menu and its source."""
+    return tag.startswith("v1.")
+
+
 def sha(data):
     return hashlib.sha256(data).hexdigest()
 
@@ -28,12 +41,15 @@ def version():
     engine = tomllib.loads(Path("engine/Cargo.toml").read_text("utf8"))["workspace"]["package"]["version"]
     launcher = tomllib.loads(Path("launcher/src-tauri/Cargo.toml").read_text("utf8"))["package"]["version"]
     ui = json.loads(Path("launcher/src-tauri/tauri.conf.json").read_text("utf8"))["version"]
-    tag = "v" + engine
+    tag = "v" + launcher
     npm = json.loads(Path("launcher/package.json").read_text("utf8"))
     lock = json.loads(Path("launcher/package-lock.json").read_text("utf8"))
     check(TAG.fullmatch(tag) and len(tag) <= 64
-          and engine == launcher == ui == npm["version"] == lock["version"] == lock["packages"][""]["version"],
-          "Engine, launcher, Tauri and npm must agree on the version")
+          and launcher == ui == npm["version"] == lock["version"] == lock["packages"][""]["version"],
+          "Launcher, Tauri and npm must agree on the version")
+    # A release that does not change Suspect Classic keeps it as it was, with its number: nobody downloads it again.
+    number = lambda v: [int(n) for n in v.split("-")[0].split(".")]
+    check(TAG.fullmatch("v" + engine) and number(engine) <= number(launcher), "The engine is of a later version than the launcher")
     if os.environ.get("GITHUB_EVENT_NAME") == "push" and os.environ.get("GITHUB_REF", "").startswith("refs/tags/"):
         check(os.environ["GITHUB_REF"] == "refs/tags/" + tag, "Tag does not match the source version")
     return tag
@@ -42,12 +58,13 @@ def version():
 def notes(tag, base):
     folder = Path("docs") / tag / "release"
     url = f"{base}/releases/download/{tag}"
-    links = (f"[Launcher]({url}/{LAUNCHER}) · [Engine ZIP]({url}/VIctory-Suspect-{tag}.zip) · "
+    _, launchers, _, engine, _ = names(tag)
+    links = (f"[Launcher]({url}/{launchers[0]}) · [Engine ZIP]({url}/{engine}) · "
              f"[SHA-256]({url}/SHA256SUMS.txt) · [README]({url}/README.txt) · [LEEME]({url}/LEEME.txt)")
     parts = [links]
     for title, file, default in [
-        ("English", "notes.md", "Open the launcher and choose **Versions → Download engine**. Press **F2** for Bogdy Menu."),
-        ("Español", "notas.md", "Abre el launcher y pulsa **Versiones → Descargar motor**. Abre Bogdy Menu con **F2**.")
+        ("English", "notes.md", "Open the launcher and choose **Versions → Download engine**." + " Press **F2** for Bogdy Menu." * has_menu(tag)),
+        ("Español", "notas.md", "Abre el launcher y pulsa **Versiones → Descargar motor**." + " Abre Bogdy Menu con **F2**." * has_menu(tag))
     ]:
         path = folder / file
         body = path.read_text("utf-8-sig").strip() if path.is_file() else default
@@ -58,29 +75,31 @@ def notes(tag, base):
 def guides(tag):
     out = Path("dist/guides")
     out.mkdir(parents=True, exist_ok=True)
-    name = f"VIctory-Suspect-{tag}.zip"
+    product, (launcher, *_), _, name, _ = names(tag)
     for filename, text in [
-        ("README.txt", f"""Open {LAUNCHER} on Windows x64. Choose your game folder in Settings.
+        ("README.txt", f"""Open {launcher} on Windows x64. Choose your game folder in Settings.
 Select Versions > Download engine. To install locally, select Add local ZIP
 and choose {name} without extracting it. Apply a graphics profile and press Play.
-F2 opens Bogdy Menu. F9 shows performance. F10 opens graphics settings.
+{"F2 opens Bogdy Menu. " * has_menu(tag)}F9 shows performance. F10 opens graphics settings.
 Compare your downloads with SHA256SUMS.txt."""),
-        ("LEEME.txt", f"""Abre {LAUNCHER} en Windows x64. Elige la carpeta del juego en Ajustes.
+        ("LEEME.txt", f"""Abre {launcher} en Windows x64. Elige la carpeta del juego en Ajustes.
 Pulsa Versiones > Descargar motor. Para instalarlo manualmente, elige Añadir ZIP local
 y selecciona {name} sin descomprimirlo. Aplica tu perfil gráfico y pulsa Jugar.
-F2 abre Bogdy Menu. F9 muestra el rendimiento. F10 abre los ajustes gráficos.
+{"F2 abre Bogdy Menu. " * has_menu(tag)}F9 muestra el rendimiento. F10 abre los ajustes gráficos.
 Comprueba las descargas con SHA256SUMS.txt.""")
     ]:
         custom = Path("docs") / tag / "release" / filename
         if custom.is_file():
             text = custom.read_text("utf-8-sig")
-        (out / filename).write_text(f"VIctory Suspect {tag}\n\n{text}\n\n{GH}/releases/tag/{tag}\n{VB}/releases/tag/{tag}\n", encoding="utf8")
+        (out / filename).write_text(f"{product} {tag}\n\n{text}\n\n{GH}/releases/tag/{tag}\n{VB}/releases/tag/{tag}\n", encoding="utf8")
 
 
 def verify(folder, tag):
     check(TAG.fullmatch(tag), "Invalid version")
-    stem = "VIctory-Suspect-" + tag
-    required = {LAUNCHER, MENU, stem + ".zip", stem + "-source.zip", stem + "-licenses.zip", "README.txt", "LEEME.txt"}
+    _, launchers, stem, zipname, program = names(tag)
+    required = {*launchers, zipname, stem + "-source.zip", stem + "-licenses.zip", "README.txt", "LEEME.txt"}
+    if has_menu(tag):
+        required.add(MENU)
     signed = tag == "v1.2.0"
     if signed:
         compact = {"VIctory-Suspect-Engine-1.2.0.zip", "VIctory-Suspect-Runtime-1.2.0.zip"}
@@ -90,6 +109,7 @@ def verify(folder, tag):
     hashes = {name: digest for digest, name in (line.split("  ", 1) for line in rows)}
     check(len(rows) == len(required) and set(hashes) == required, "Incomplete checksum list")
     check({f.name for f in folder.iterdir()} == required | {"SHA256SUMS.txt"}, "Unexpected asset set")
+    check(len({hashes[name] for name in launchers}) == 1, "The two launcher names must be one file")
     for f in folder.iterdir():
         check(f.is_file() and not f.is_symlink() and f.stat().st_size, "Invalid release file")
         if f.name in hashes:
@@ -105,14 +125,14 @@ def verify(folder, tag):
         verify_parts(folder, tag, hashes, manifest)
         hashes["SHA256SUMS.txt"] = sha((folder / "SHA256SUMS.txt").read_bytes())
         return hashes
-    zipname = stem + ".zip"
     with zipfile.ZipFile(folder / zipname) as z:
         info = json.loads(z.read("build-info.json"))
-        exe = sha(z.read("victory-suspect.exe"))
+        exe = sha(z.read(program))
         check(info["version"] == tag[1:] and not info["dirty"] and exe == info["sha256"], "Engine metadata mismatch")
         if os.getenv("GITHUB_SHA"):
             check(len(info["commit"]) >= 8 and os.environ["GITHUB_SHA"].startswith(info["commit"]), "Unexpected source revision")
-        check(sha(z.read(info["menu_zip"])) == info["menu_sha256"] and hashes[MENU] == info["menu_source_sha256"], "Bogdy Menu mismatch")
+        if has_menu(tag):
+            check(sha(z.read(info["menu_zip"])) == info["menu_sha256"] and hashes[MENU] == info["menu_source_sha256"], "Bogdy Menu mismatch")
     check(manifest == dict(version=tag[1:], tag=tag, url=f"{VB}/releases/download/{tag}/{zipname}",
                            size=(folder / zipname).stat().st_size, sha256=hashes[zipname], exe_sha256=exe),
           "Bundled engine address or digest does not match")

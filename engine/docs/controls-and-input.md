@@ -40,7 +40,7 @@ Auto mode accepts keyboard, mouse and controller input together by default (`mix
 | **Compare settings** (yours and the last ones compared) | **`F3`** (`compare_key` of `[suspect]`; `off` for none) | — |
 | **Borderless Window Toggle** | **`Alt + Enter`** | — |
 
-**F10** opens VIctory Suspect's settings menu; **Monitoring** in it has the keys of the menu and of the performance monitor. It is driven with the arrows, `Enter`, `Esc`, `Tab`, the page keys, `Space` (apply) and `Backspace` (discard), with a controller (d-pad or left stick, `A`, `B`, `X` apply, `Y` discard, `LB` / `RB`), or with the mouse. What you change is prepared and applied together; changes that wait for the next start say so, and a change of the screen goes back by itself unless you keep it within 15 seconds. **Mouse and keyboard**, **Achievements** and the first-person field of view are applied at once. While the menu is open the game gets no input.
+**F10** opens Suspect's settings menu; **Monitoring** in it has the keys of the menu and of the performance monitor. It is driven with the arrows, `Enter`, `Esc`, `Tab`, the page keys, `Space` (apply) and `Backspace` (discard), with a controller (d-pad or left stick, `A`, `B`, `X` apply, `Y` discard, `LB` / `RB`), or with the mouse. What you change is prepared and applied together; changes that wait for the next start say so, and a change of the screen goes back by itself unless you keep it within 15 seconds. **Mouse and keyboard**, **Achievements** and the first-person field of view are applied at once. While the menu is open the game gets no input.
 
 With **Controller Menu Chord** off (**Controller** page), View and Menu go straight to the game and only the key opens the menu. With it on, View pressed alone waits 80 ms for Menu.
 
@@ -123,7 +123,7 @@ With `SUSPECT_PROMPTS=auto`, the icons switch live between keyboard key caps, Xb
 
 ## 2. DualSense, DualSense Edge and DualShock 4
 
-Connect the controller over USB or Bluetooth and start from `victory-suspect-launcher.exe` or `launcher.cmd`. If Windows sees a second virtual controller, close the remapper or turn off Steam Input.
+Connect the controller over USB or Bluetooth and start from `Suspect-Launcher.exe`. If Windows sees a second virtual controller, close the remapper or turn off Steam Input.
 
 - Native HID supports adaptive triggers, the R2 throttle notch, rumble and the dynamic light bar. Use a fixed color or `off` with `SUSPECT_DS_LIGHTBAR` in `env.ini`.
 - On USB DualSense, the `PadHaptics` mix goes to the actuators and the `Pad` group goes to the controller speaker (#132). The `SUSPECT_HAPTICS_GAIN_DB` default is 8 dB. Use `SUSPECT_DS_HAPTICS=0` to disable DualSense audio output or `SUSPECT_DS_SPEAKER=0` to silence the speaker.
@@ -140,7 +140,7 @@ The Windows package includes `bin\SDL3.dll` for devices such as Switch Pro, 8Bit
 
 Under `[suspect]` in `suspect.toml`, live, for every controller:
 
-- `pad_a` to `pad_right`: the button the game gets when that one is pressed (`A`, `B`, `X`, `Y`, `LB`, `RB`, `LS`, `RS`, `View`, `Menu`, `Up`, `Down`, `Left`, `Right`). The menus of VIctory Suspect and its pad chords keep reading the buttons as they are.
+- `pad_a` to `pad_right`: the button the game gets when that one is pressed (`A`, `B`, `X`, `Y`, `LB`, `RB`, `LS`, `RS`, `View`, `Menu`, `Up`, `Down`, `Left`, `Right`). The menus of Suspect and its pad chords keep reading the buttons as they are.
 - `left_stick_sensitivity`, `right_stick_sensitivity` (`25%` to `200%`) and `left_stick_curve`, `right_stick_curve` (`linear`, `quadratic`): in play only, on build 1.0.2.1; on another build they do nothing and the log says so. The percentage is of the push past the game's dead zone (about the first quarter of the stick's way), so `25%` still moves. The game's menus, the map and the weapon wheel get the stick as it is.
 
 Keyboard and mouse are not changed by either.
@@ -162,10 +162,10 @@ $env:SDL_GAMECONTROLLERCONFIG = "0500b7e67e0500000920000000006803,Nintendo Switc
 
 ## 4. Native `mods\` Plugin Loader (DLL / ASI)
 
-Enhanced `victory-suspect.exe` loads `.dll` and `.asi` mods natively at startup — no `xinput1_4.dll` proxy needed:
+Enhanced `suspect-classic.exe` loads `.dll` and `.asi` mods natively at startup — no `xinput1_4.dll` proxy needed:
 
 1. Create a **`mods`** folder inside your `Suspect\` folder (`Suspect\mods\`).
 2. Drop your trainer `.dll` or `.asi` (e.g., `plugin.dll`) into `Suspect\mods\`.
-3. **Shared Trainer Controller Hold (`SUSPECT_TRAINER=1`):** When `SUSPECT_TRAINER=1` is set, `victory-suspect.exe` maps the shared trainer memory page (`0x5A52_4F58_0000`) so navigating the trainer menu on a gamepad pauses D-Pad / A / B / LB / RB inputs in-game automatically.
+3. **Shared Trainer Controller Hold (`SUSPECT_TRAINER=1`):** When `SUSPECT_TRAINER=1` is set, `suspect-classic.exe` maps the shared trainer memory page (`0x5A52_4F58_0000`) so navigating the trainer menu on a gamepad pauses D-Pad / A / B / LB / RB inputs in-game automatically.
 4. A `ViceHook.dll` in the folder loads the `.asi` plugins beside it (`SUSPECT_PLUGIN_HOST` names another host).
 5. Set `SUSPECT_NO_MODS=1` in `env.ini` if you want to temporarily boot with all mods disabled.

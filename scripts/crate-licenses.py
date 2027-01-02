@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Writes the licences of what is compiled into the two programs:
 
-  crates-engine.txt           the Rust crates in victory-suspect.exe, and the code ported into its source
-  crates-launcher.txt         the Rust crates in VIctory-Suspect-Launcher.exe, and Microsoft's WebView2 loader
+  crates-engine.txt           the Rust crates in suspect-classic.exe, and the code ported into its source
+  crates-launcher.txt         the Rust crates in Suspect-Launcher.exe, and Microsoft's WebView2 loader
   rust-standard-library.html  the Rust project's own notices for the standard library in both
 
     python -I scripts\crate-licenses.py <repository> <output folder>
@@ -24,8 +24,8 @@ TARGET = "x86_64-pc-windows-msvc"
 CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
 PROGRAMS = [
     # title, manifest, package, extra cargo arguments (as scripts/build-*.ps1 build them), output
-    ("victory-suspect.exe", "engine/Cargo.toml", "suspect", [], "crates-engine.txt"),
-    ("VIctory-Suspect-Launcher.exe", "launcher/src-tauri/Cargo.toml", "victory-suspect-launcher",
+    ("suspect-classic.exe", "engine/Cargo.toml", "suspect", [], "crates-engine.txt"),
+    ("Suspect-Launcher.exe", "launcher/src-tauri/Cargo.toml", "victory-suspect-launcher",
      ["--features", "tauri/custom-protocol"], "crates-launcher.txt"),
 ]
 # The whole name, or the name before the first separator, says that a file is a licence or a notice.
