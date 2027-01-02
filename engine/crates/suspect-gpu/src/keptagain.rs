@@ -63,9 +63,22 @@ impl Guard {
         if self.protected.len() <= limit {
             return;
         }
-        let mut by_use: Vec<(u64, Key)> = self.protected.iter().map(|(&name, &last)| (last, name)).collect();
-        by_use.sort_unstable();
-        let over = by_use.len() - limit;
+        if limit == 0 {
+            self.protected.clear();
+            return;
+        }
+        // The share usually shrinks by one per drop. Keep the same (last, name) tie-break
+        // without allocating in that case or sorting the entire table for a larger trim.
+        let by_use = self.protected.iter().map(|(&name, &last)| (last, name));
+        let over = self.protected.len() - limit;
+        if over == 1 {
+            if let Some((_, name)) = by_use.min() {
+                self.protected.remove(&name);
+            }
+            return;
+        }
+        let mut by_use: Vec<_> = by_use.collect();
+        by_use.select_nth_unstable(over);
         for (_, name) in by_use.into_iter().take(over) {
             self.protected.remove(&name);
         }
@@ -307,6 +320,24 @@ mod tests {
         assert_eq!(g.holding(), 0);
         assert!(Guard::forced(true).active());
         assert!(!Guard::forced(false).active());
+    }
+
+    #[test]
+    fn trimming_breaks_equal_use_times_by_the_whole_key() {
+        let mut g = Guard::forced(true);
+        let keys = [(2, 0, 0), (1, 1, 1), (1, 1, 0), (1, 0, 2), (1, 0, 1)];
+        for key in keys {
+            g.dropped(key, 0);
+            g.asked(key, 10, keys.len());
+        }
+        g.found((1, 0, 1), 11);
+        g.hold_to(4);
+        assert!(!g.pass_over((1, 0, 2), 0, 12));
+        assert_eq!(g.holding(), 4);
+        g.hold_to(2);
+        assert_eq!(g.holding(), 2);
+        assert!(g.pass_over((1, 0, 1), 0, 12));
+        assert!(g.pass_over((2, 0, 0), 0, 12));
     }
 
     #[test]
