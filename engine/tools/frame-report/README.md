@@ -20,3 +20,13 @@ reconstructed from window percentiles. Boundaries select whole reports.
 Optional GPU columns need SUSPECT_CARD_TIMES=1 and a matching frame count.
 The logger lists only the heaviest zones. A missing zone stays unknown and
 coverage counts reports containing each metric. Queue waits may overlap.
+
+Add `--fg-state` to check whether frame generation used the multiplier you
+selected. The JSON then includes `fg_states`, grouped by backend, requested
+and effective multiplier, and status. Each group counts log samples and
+gives the range of `presented_per_real` reported by the engine. For example,
+a request for 6× can report 5× throughout a run.
+
+Each sample uses its own timestamp in the same half-open interval. An empty
+list means no matching telemetry. Sample counts do not measure time or frames.
+Use a separate display capture for displayed FPS. The CSV stays unchanged.
