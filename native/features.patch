@@ -277857,3 +277857,74 @@ index efd88ff82a29836d3b714b907abf6d60accd845e..dd14bd25826b34c97ccf3c83c76d22e5
  
  Darner is free software under the **GNU General Public License, version 3 or later** ([LICENSE](LICENSE)). This notice records upstream projects, authorship, and license terms for code and other material used by Darner. Project and product names may also appear in source code and documentation when needed to identify a compatibility target, dependency, protocol, or upstream project. Those names remain the property of their respective owners. Where the code and docs say "the original base", "an earlier fork" or "an earlier project", this file names the project they mean.
  
+From 554e78e6e18e757be04e1661233cd8ea30c0a5f3 Mon Sep 17 00:00:00 2001
+From: crcdlixx <crcdlixx1234@outlook.com>
+Date: Sat, 2 Jan 2027 21:37:39 +0800
+Subject: [PATCH] Compact drawn.bin in a single buffer
+
+Append each retained record in recency order. The valid prefix bounds the output size because the lists are dropped and each retained description appears at most once.
+
+Co-authored-by: Codex <codex@openai.com>
+---
+ native/crates/suspect-pc/src/render/ahead.rs | 32 +++++++++++++++++---
+ 1 file changed, 27 insertions(+), 5 deletions(-)
+
+diff --git a/native/crates/suspect-pc/src/render/ahead.rs b/native/crates/suspect-pc/src/render/ahead.rs
+index bc29df7ddb05e445dfdcc0340e12efeedaa25553..1a640eed3de46c0f10641748258809d83a4fe362 100644
+--- a/native/crates/suspect-pc/src/render/ahead.rs
++++ b/native/crates/suspect-pc/src/render/ahead.rs
+@@ -142,12 +142,16 @@ impl<'a> Said<'a> {
+     }
+ }
+ 
++fn append_record(out: &mut Vec<u8>, words: &[u8], kind: u32) {
++    out.extend((words.len() as u32).to_le_bytes());
++    out.extend(kind.to_le_bytes());
++    out.extend(sum(words).to_le_bytes());
++    out.extend_from_slice(words);
++}
++
+ fn record(words: &[u8], kind: u32) -> Vec<u8> {
+     let mut record = Vec::with_capacity(BEFORE + words.len());
+-    record.extend((words.len() as u32).to_le_bytes());
+-    record.extend(kind.to_le_bytes());
+-    record.extend(sum(words).to_le_bytes());
+-    record.extend(words);
++    append_record(&mut record, words, kind);
+     record
+ }
+ 
+@@ -173,7 +177,12 @@ impl Drawn {
+         let order = said.by_use();
+         let mut whole = said.whole;
+         if said.lists.iter().map(|l| 16 * l.1.len()).sum::<usize>() > LISTS {
+-            let anew = order.iter().fold(TAG.to_vec(), |all, &i| [all, record(said.met[i].1, u32::from(said.met[i].0.1))].concat());
++            // Each description occurs at most once in order, and the lists are omitted.
++            let mut anew = Vec::with_capacity(whole);
++            anew.extend_from_slice(TAG);
++            for &i in &order {
++                append_record(&mut anew, said.met[i].1, u32::from(said.met[i].0.1));
++            }
+             drop(file);
+             match replace(&path, &anew) {
+                 Ok(()) => whole = anew.len(),
+@@ -546,6 +555,19 @@ pub(super) mod tests {
+         kinds.iter().for_each(|(k, n)| println!("{k:?}: {n:?}"));
+     }
+ 
++    #[test]
++    fn compacting_keeps_the_buffer_and_the_record_bytes() {
++        let words = pair(1, 2);
++        let mut out = Vec::with_capacity(TAG.len() + 2 * (BEFORE + words.len()));
++        out.extend_from_slice(TAG);
++        let start = out.as_ptr();
++        for kind in [1, 0] {
++            append_record(&mut out, &words, kind);
++            assert_eq!(out.as_ptr(), start);
++        }
++        assert_eq!(out, [TAG.to_vec(), record(&words, 1), record(&words, 0)].concat());
++    }
++
+     #[test]
+     fn what_was_drawn_with_is_known_the_next_time() {
+         let at = folder("drawn");
