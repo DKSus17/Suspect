@@ -2055,12 +2055,20 @@ mod tests {
         assert_eq!(last("quiet.asi"), Last::default(), "that was another folder's");
         // A later run of Native, whose log the launcher adds to its own; other logs are no runs.
         let profile = std::env::var("USERPROFILE").unwrap();
-        let masked = |name: &str| at(name).replace(&profile, &format!("{}<user>", &profile[..=profile.rfind('\\').unwrap()]));
+        let profile = Path::new(&profile);
+        let user = profile.file_name().unwrap().to_str().unwrap();
+        let masked = |name: &str| {
+            let path = home.mods().join(name);
+            match path.strip_prefix(profile) {
+                Ok(rest) => profile.with_file_name("<user>").join(rest).display().to_string(),
+                Err(_) => path.display().to_string(),
+            }
+        };
         // Where the temporary folder is not below the profile, as on GitHub's runners, those paths have nothing to
         // mask: so the name of the profile is tried by itself too.
         assert_eq!(
             said_of(r"x: mod loaded mod_name=a path=C:\Users\<user>\mods\a.asi").unwrap().0,
-            key(Path::new(&format!(r"C:\Users\{}\mods\a.asi", &profile[profile.rfind('\\').unwrap() + 1..])))
+            key(Path::new(&format!(r"C:\Users\{user}\mods\a.asi")))
         );
         let native = format!(
             "steps done\n\
