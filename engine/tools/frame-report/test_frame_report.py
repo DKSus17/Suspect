@@ -124,6 +124,18 @@ class FrameTests(unittest.TestCase):
         self.assertEqual(len(states), 3)
         self.assertTrue(all(group["samples"] == 1 for group in states.values()))
 
+    def test_fg_state_distinguishes_identical_output_with_different_requests(self):
+        # At 160 Hz auto pacing can present 5x for either a 5x or a 6x request.
+        row = ("2026-01-01T00:00:00Z fg_state backend=streamline req_mult=5 eff_mult=5 "
+               "presented_per_real=5.00 status=ok")
+        capped = row.replace("req_mult=5", "req_mult=6")
+        states = {}
+        list(frame_report.windows([row, capped, capped], fg_states=states))
+        self.assertCountEqual(
+            [(s["req_mult"], s["eff_mult"], s["samples"]) for s in states.values()],
+            [(5, 5, 1), (6, 5, 2)],
+        )
+
     def test_cli_rejects_invalid_intervals_before_writing(self):
         start = "2026-01-01T00:00:00Z"
         with tempfile.TemporaryDirectory() as folder:
