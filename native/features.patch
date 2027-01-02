@@ -277835,6 +277835,1731 @@ index e2e46ae709fed63dd33498a6f0eb9048b5ef3331..96c89e07655f2a1e29a7912497096e59
          }
          _ => String::new(),
 
+From 8c8fa03c2551bbbe36b64a6e66c67a2404fab4e6 Mon Sep 17 00:00:00 2001
+From: aldoeliacim <github@aldo.pw>
+Date: Sat, 2 Jan 2027 07:05:42 +0000
+Subject: [PATCH] Native: adapt geometry and Series S detail to GPU headroom
+
+Use the same completed GPU samples for two independent policies. Keep
+explicit choices authoritative and send only default changes to the
+settings owner. Limit Series S promotions to the 30 FPS target and
+withdraw detail when timings or memory headroom become unreliable.
+
+Co-authored-by: Codex <codex@openai.com>
+
+diff --git a/native/crates/suspect-pc/src/engine/small.rs b/native/crates/suspect-pc/src/engine/small.rs
+index 5f49614..368546c 100644
+--- a/native/crates/suspect-pc/src/engine/small.rs
++++ b/native/crates/suspect-pc/src/engine/small.rs
+@@ -22,9 +22,32 @@ extern "system" fn level(distance: f32, thresholds: *const f32, count: u32, scal
+         // SAFETY: the engine's own `count` numbers.
+         unsafe { std::slice::from_raw_parts(thresholds, count as usize) }
+     };
++    let bias = COARSER.load(Relaxed);
++    mip(
++        distance,
++        thresholds,
++        bias,
++        bias == 1 && crate::render::detail::near(),
++    )
++}
++
++fn mip(distance: f32, thresholds: &[f32], bias: u32, near: bool) -> u32 {
++    // Distances are squared: only the inner half of the first band's radius.
++    if near
++        && bias == 1
++        && distance >= 0.0
++        && thresholds
++            .first()
++            .is_some_and(|&t| t.is_finite() && distance < t * 0.25)
++    {
++        return 3;
++    }
+     // (What cannot be compared counts as reached, as in the engine's.)
+-    let passed = thresholds.iter().position(|&t| t > distance).unwrap_or(thresholds.len());
+-    3u32.saturating_sub(passed as u32).saturating_sub(COARSER.load(Relaxed))
++    let passed = thresholds
++        .iter()
++        .position(|&t| t > distance)
++        .unwrap_or(thresholds.len());
++    3u32.saturating_sub(passed as u32).saturating_sub(bias)
+ }
+
+ /// How far each of three kinds of reflected light reaches, for each quality of it: four numbers a kind, of which the engine divides by the difference
+@@ -245,6 +268,37 @@ pub(super) unsafe fn install(base: usize, hooks: &'static Hooks) -> Result<(), S
+ mod tests {
+     use super::*;
+
++    #[test]
++    fn splus_near_is_limited_to_the_inner_part_of_the_first_band() {
++        let thresholds = [100.0, 400.0, 1600.0];
++        for d in [
++            0.0,
++            24.9,
++            25.0,
++            99.0,
++            100.0,
++            400.0,
++            f32::NAN,
++            -1.0,
++            f32::INFINITY,
++        ] {
++            for bias in 0..=3 {
++                let old = mip(d, &thresholds, bias, false);
++                let fine = mip(d, &thresholds, bias, true);
++                assert_eq!(
++                    fine,
++                    if bias == 1 && (0.0..25.0).contains(&d) {
++                        3
++                    } else {
++                        old
++                    }
++                );
++            }
++        }
++        assert_eq!(mip(0.0, &[], 1, true), 2);
++        assert_eq!(mip(0.0, &[f32::INFINITY], 1, true), 2);
++    }
++
+     #[test]
+     fn textures_are_as_fine_as_the_engine_asks_less_what_the_player_leaves_out() {
+         let t = [100.0, 400.0, 1600.0];
+diff --git a/native/crates/suspect-pc/src/panels/f1/look.rs b/native/crates/suspect-pc/src/panels/f1/look.rs
+index 1bc6b10..1ae35f3 100644
+--- a/native/crates/suspect-pc/src/panels/f1/look.rs
++++ b/native/crates/suspect-pc/src/panels/f1/look.rs
+@@ -4617,7 +4617,7 @@ fn the_sizes_named_are_those_drawn() {
+     let opt = |key: &str, chosen: Option<&str>| {
+         let def = super::SETTINGS.iter().find(|def| def.key == key).unwrap();
+         let wanted = chosen.map(|text| def.choices.iter().position(|c| c.text == text).unwrap());
+-        super::Opt { def, wanted, running: None, title: None, env: None, ready: true }
++        super::Opt { def, wanted, running: None, title: None, automatic: None, env: None, ready: true }
+     };
+     let file = super::file::File::parse("");
+     let s = State { file, path: std::path::PathBuf::new(), opts: vec![opt("resolution", Some("1920x1080"))], menu: menu::Menu::default(), live: true };
+diff --git a/native/crates/suspect-pc/src/panels/f1/mod.rs b/native/crates/suspect-pc/src/panels/f1/mod.rs
+index 96c89e0..18cccbb 100644
+--- a/native/crates/suspect-pc/src/panels/f1/mod.rs
++++ b/native/crates/suspect-pc/src/panels/f1/mod.rs
+@@ -51,6 +51,8 @@ struct Opt {
+     running: Pick,
+     /// What the game itself has, if that is known.
+     title: Option<f64>,
++    /// Effective default from the settings owner, independent of the current pick.
++    automatic: Option<String>,
+     /// An environment variable says it: its text and the number.
+     env: Option<(String, f64)>,
+     /// This program does something with it.
+@@ -63,7 +65,10 @@ impl Opt {
+     }
+
+     /// What it is by itself where that is of this program's choosing and not the game's own.
+-    fn layer_default(&self) -> Option<&'static str> {
++    fn layer_default(&self) -> Option<&str> {
++        if let Some(usual) = self.automatic.as_deref() {
++            return Some(usual);
++        }
+         if self.def.key == "frame_rate" {
+             return self.def.choices.iter().find(|c| c.value == settings::FRAMES).map(|c| c.text);
+         }
+@@ -179,7 +184,7 @@ pub(crate) fn load(path: PathBuf) {
+     }
+     settings::fit_to_screen();
+     let text = read_text(&path).unwrap_or_default();
+-    let opts = SETTINGS.iter().map(|def| Opt { def, wanted: None, running: None, title: None, env: None, ready: false }).collect();
++    let opts = SETTINGS.iter().map(|def| Opt { def, wanted: None, running: None, title: None, automatic: None, env: None, ready: false }).collect();
+     let mut s = State { file: file::File::parse(&text), path, opts, menu: menu::Menu::default(), live: true };
+     renew(&mut s);
+     for o in &mut s.opts {
+@@ -202,9 +207,11 @@ fn renew(s: &mut State) {
+         }
+         let Some(is) = all.iter().find(|is| is.def.key == o.def.key) else {
+             o.ready = false;
++            o.automatic = None;
+             continue;
+         };
+         o.ready = true;
++        o.automatic = is.automatic.then(|| is.usual.clone());
+         o.wanted = is.pick;
+         if !matches!(o.def.when, When::Start(_)) {
+             o.running = is.pick;
+diff --git a/native/crates/suspect-pc/src/panels/f1/tests.rs b/native/crates/suspect-pc/src/panels/f1/tests.rs
+index 9b8a372..530dd49 100644
+--- a/native/crates/suspect-pc/src/panels/f1/tests.rs
++++ b/native/crates/suspect-pc/src/panels/f1/tests.rs
+@@ -111,6 +111,20 @@ fn shots(to: &Path, panels: &mut crate::panels::Panels) {
+         }
+         speak("en");
+     }
++    if std::env::var("SUSPECT_NATIVE_TEST_MENU_ONLY").as_deref() == Ok("adaptive") {
++        speak("es");
++        look::toggle_expert(state().as_mut().unwrap());
++        let mut hears = |event| panels.turn(Some(event), std::time::Instant::now());
++        hears(Event::Key { vk: 0xBF, down: true });
++        hears(Event::Key { vk: 0xBF, down: false });
++        hears(Event::Text("textura".into()));
++        look::pick_found(state().as_mut().unwrap(), "texture_detail");
++        shot(to, "adaptive-texture-es-1080", HD, false);
++        hears(Event::Key { vk: 0x1B, down: true });
++        hears(Event::Key { vk: 0x1B, down: false });
++        look::toggle_expert(state().as_mut().unwrap());
++        speak("en");
++    }
+     if only("expert") {
+         look::toggle_expert(state().as_mut().unwrap());
+         for tag in ["es", "de", "ru"] {
+@@ -438,10 +452,93 @@ fn the_helps_say_in_every_language_what_happens_here() {
+     assert_eq!(told("look.start.card_budget.about", &["512"]), 0);
+ }
+
++#[test]
++fn splus_f1_shows_the_effective_texture_default_after_fixed_picks() {
++    const MODE: &str = "SPLUS_F1_CASE";
++    let Ok(mode) = std::env::var(MODE) else {
++        for mode in ["adaptive", "stock", "other-console"] {
++            let result = std::process::Command::new(std::env::current_exe().unwrap())
++                .args(["--exact", "panels::f1::tests::splus_f1_shows_the_effective_texture_default_after_fixed_picks", "--nocapture"])
++                .env(MODE, mode)
++                .env("SUSPECT_NATIVE_CONSOLE", if mode == "other-console" { "series-x" } else { "series-s" })
++                .env("SUSPECT_NATIVE_ADAPTIVE_TEXTURES", if mode == "stock" { "0" } else { "1" })
++                .env("SUSPECT_NATIVE_LANGUAGE", "es")
++                .env_remove("SUSPECT_NATIVE_TEXTURE_DETAIL")
++                .output().unwrap();
++            let stdout = String::from_utf8_lossy(&result.stdout);
++            assert!(
++                result.status.success() && stdout.contains("1 passed;"),
++                "{mode}: {stdout}{}",
++                String::from_utf8_lossy(&result.stderr)
++            );
++        }
++        return;
++    };
++    let dir = std::env::temp_dir().join(format!(
++        "splus-f1-{}-{mode}-{}",
++        std::process::id(),
++        std::time::SystemTime::now()
++            .duration_since(std::time::UNIX_EPOCH)
++            .unwrap()
++            .as_nanos()
++    ));
++    std::fs::create_dir(&dir).unwrap();
++    let path = dir.join("settings.ini");
++    let ini = "[picture]\ntexture_detail = default\n";
++    std::fs::write(&path, ini).unwrap();
++    std::fs::write(menu_path(&path), "language = es\n").unwrap();
++    settings::load(path.clone());
++    load(path.clone());
++    let mut menu = state();
++    let s = menu.as_mut().unwrap();
++    let n = s
++        .opts
++        .iter()
++        .position(|o| o.def.target == Target::TextureDetail)
++        .unwrap();
++    let adaptive = mode == "adaptive";
++    let label = if adaptive {
++        "Por defecto (1 nivel menos)"
++    } else {
++        "Por defecto (completo)"
++    };
++    for (name, expected) in [
++        ("default", label),
++        ("full", "completo"),
++        ("1 level down", "1 nivel menos"),
++        ("2 levels down", "2 niveles menos"),
++        ("default", label),
++    ] {
++        let to = parse(s.opts[n].def, name).unwrap();
++        choose(s, n, to, false);
++        let o = &s.opts[n];
++        assert!(o.ready && o.env.is_none());
++        assert_eq!(o.wanted, to);
++        assert_eq!(o.display_text(None), label);
++        assert_eq!(o.display_text(o.wanted), expected);
++        assert_eq!(
++            o.text(None),
++            if adaptive {
++                "default (1 level down)"
++            } else {
++                "default (full)"
++            }
++        );
++        assert_eq!(
++            crate::render::detail::test_policy().1,
++            adaptive && to.is_none()
++        );
++    }
++    assert_eq!(std::fs::read_to_string(&path).unwrap(), ini);
++    std::fs::remove_file(menu_path(&path)).unwrap();
++    std::fs::remove_file(path).unwrap();
++    std::fs::remove_dir(dir).unwrap();
++}
++
+ #[test]
+ fn the_frame_generator_by_itself_is_named() {
+     i18n::initialize(Some("en"));
+-    let opt = |key| Opt { def: SETTINGS.iter().find(|def| def.key == key).unwrap(), wanted: None, running: None, title: None, env: None, ready: true };
++    let opt = |key| Opt { def: SETTINGS.iter().find(|def| def.key == key).unwrap(), wanted: None, running: None, title: None, automatic: None, env: None, ready: true };
+     let text = opt("frame_generator").display_text(None).to_lowercase();
+     assert!(text.contains("dlss") && !text.contains("fsr"), "{text}");
+     // The one that is on trial says so.
+diff --git a/native/crates/suspect-pc/src/render/adaptive.rs b/native/crates/suspect-pc/src/render/adaptive.rs
+new file mode 100644
+index 0000000..d67b841
+--- /dev/null
++++ b/native/crates/suspect-pc/src/render/adaptive.rs
+@@ -0,0 +1,235 @@
++//! Opt-in geometry for the selected rendered frame limit. Send a single index to
++//! the settings owner: the render thread never reads or writes engine settings.
++use std::sync::LazyLock;
++use std::sync::atomic::{AtomicU8, Ordering};
++
++const STEPS: [(f64, f64); 4] = [(0.6, 0.5), (0.7, 0.625), (0.8, 0.75), (0.9, 0.875)];
++// Releasing the overrides is different from forcing two values of 100%.
++const ORIGINAL: u8 = STEPS.len() as u8;
++static NEXT: Mailbox = Mailbox(AtomicU8::new(0));
++
++pub(super) fn playing(world: bool, overlay: bool, paused: bool) -> bool {
++    world && !overlay && !paused
++}
++
++pub(super) fn enabled() -> bool {
++    static ON: LazyLock<bool> =
++        LazyLock::new(|| std::env::var("SUSPECT_NATIVE_ADAPTIVE_GEOMETRY").as_deref() == Ok("1"));
++    *ON
++}
++
++pub(crate) fn distances(level: u8) -> Option<(f64, f64)> {
++    STEPS.get(usize::from(level)).copied()
++}
++
++#[derive(Default)]
++struct Mailbox(AtomicU8);
++impl Mailbox {
++    fn send(&self, level: u8) {
++        self.0.store(level + 1, Ordering::Release);
++    }
++    fn take(&self) -> Option<u8> {
++        self.0.swap(0, Ordering::AcqRel).checked_sub(1)
++    }
++}
++
++pub(crate) fn pending() -> bool {
++    NEXT.0.load(Ordering::Acquire) != 0
++}
++
++pub(crate) fn take() -> Option<u8> {
++    NEXT.take()
++}
++
++#[derive(Default)]
++struct Window {
++    frames: u8,
++    empty: u8,
++    busy: f64,
++}
++
++pub(super) struct Governor {
++    level: u8,
++    fps: u32,
++    streak: i8,
++    window: Window,
++}
++
++impl Default for Governor {
++    fn default() -> Self {
++        Self {
++            level: ORIGINAL,
++            fps: 0,
++            streak: 0,
++            window: Window::default(),
++        }
++    }
++}
++
++impl Governor {
++    pub(super) fn observe(&mut self, fps: u32, world: bool, ms: f64) {
++        if let Some(level) = self.frame(fps, world, ms) {
++            NEXT.send(level);
++        }
++    }
++
++    fn release(&mut self, fps: u32) -> Option<u8> {
++        let changed = self.level != ORIGINAL;
++        *self = Self {
++            fps,
++            ..Self::default()
++        };
++        changed.then_some(ORIGINAL)
++    }
++
++    fn frame(&mut self, fps: u32, world: bool, ms: f64) -> Option<u8> {
++        // Native's frame_rate = unlimited is stored as 1000, not zero.
++        if !(1..1000).contains(&fps) || !ms.is_finite() || ms < 0.0 {
++            return self.release(fps);
++        }
++        if fps != self.fps {
++            let change = self.release(fps);
++            if change.is_some() {
++                return change;
++            }
++        }
++        if !world || ms > 250.0 {
++            self.window = Window::default();
++            self.streak = 0;
++            return None;
++        }
++        // Timestamp readbacks can arrive together. Divide by all rendered frames,
++        // not only those on which one or more lists happened to finish.
++        self.window.frames += 1;
++        self.window.busy += ms;
++        self.window.empty += u8::from(ms == 0.0);
++        if self.window.frames < 30 {
++            return None;
++        }
++        let w = std::mem::take(&mut self.window);
++        if w.empty > 4 {
++            return self.release(fps);
++        }
++        let budget = 1000.0 / f64::from(fps);
++        let average = w.busy / f64::from(w.frames);
++        // Leave room for submission gaps. Require more evidence to restore detail.
++        self.streak = if average > 0.93 * budget {
++            self.streak.min(0) - 1
++        } else if average < 0.765 * budget {
++            self.streak.max(0) + 1
++        } else {
++            0
++        };
++        let next = match self.streak {
++            -2 => self.level.saturating_sub(1),
++            5 => (self.level + 1).min(ORIGINAL),
++            _ => return None,
++        };
++        self.streak = 0;
++        let changed = self.level != next;
++        self.level = next;
++        changed.then_some(next)
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn feed(g: &mut Governor, frames: usize, fps: u32, ms: f64) -> Vec<u8> {
++        (0..frames).filter_map(|_| g.frame(fps, true, ms)).collect()
++    }
++
++    #[test]
++    fn starts_at_the_original_distances_and_reacts_to_the_rendered_cap() {
++        let mut g = Governor::default();
++        assert_eq!(distances(g.level), None);
++        assert!(feed(&mut g, 120, 30, 22.).is_empty());
++        assert!(feed(&mut g, 59, 60, 22.).is_empty());
++        assert_eq!(feed(&mut g, 1, 60, 22.), [3]);
++        assert_eq!(feed(&mut g, 300, 60, 22.), [2, 1, 0]);
++        assert_eq!(distances(g.level), Some((0.6, 0.5)));
++        assert!(feed(&mut g, 120, 60, 14.).is_empty());
++        assert!(feed(&mut g, 149, 60, 10.).is_empty());
++        assert_eq!(feed(&mut g, 601, 60, 10.), [1, 2, 3, ORIGINAL]);
++        assert_eq!(distances(g.level), None);
++    }
++
++    #[test]
++    fn unlimited_is_not_a_thousand_frame_target() {
++        let mut g = Governor::default();
++        assert!(feed(&mut g, 300, 1000, 28.).is_empty());
++        assert_eq!(feed(&mut g, 60, 30, 40.), [3]);
++        assert_eq!(feed(&mut g, 300, 1000, 40.), [ORIGINAL]);
++        assert_eq!(feed(&mut g, 60, 60, 20.), [3]);
++    }
++
++    #[test]
++    fn a_new_cap_or_unavailable_timing_releases_both_overrides() {
++        for (cap, ms, n) in [
++            (0, 42., 1),
++            (60, 42., 1),
++            (30, f64::NAN, 1),
++            (30, -1., 1),
++            (30, 0., 30),
++        ] {
++            let mut g = Governor::default();
++            assert_eq!(feed(&mut g, 60, 30, 44.), [3]);
++            assert_eq!(feed(&mut g, n, cap, ms), [ORIGINAL]);
++            assert_eq!(distances(g.level), None);
++        }
++    }
++
++    #[test]
++    fn a_pause_or_an_overlay_interrupts_geometry_even_over_the_world() {
++        assert!(playing(true, false, false));
++        assert!(!playing(false, false, false));
++        for (overlay, paused) in [(true, false), (false, true)] {
++            let mut g = Governor::default();
++            assert!(feed(&mut g, 59, 30, 48.).is_empty());
++            assert_eq!(g.frame(30, playing(true, overlay, paused), 48.), None);
++            assert!(feed(&mut g, 59, 30, 48.).is_empty());
++            assert_eq!(feed(&mut g, 1, 30, 48.), [3]);
++        }
++    }
++
++    #[test]
++    fn menus_stalls_and_a_change_of_direction_break_the_streak() {
++        for (world, ms) in [(false, 41.), (true, 400.)] {
++            let mut g = Governor::default();
++            assert!(feed(&mut g, 59, 30, 48.).is_empty());
++            assert_eq!(g.frame(30, world, ms), None);
++            assert!(feed(&mut g, 59, 30, 48.).is_empty());
++            assert_eq!(g.frame(30, false, 10.), None);
++            for _ in 0..8 {
++                assert!(feed(&mut g, 30, 30, 18.).is_empty());
++                assert!(feed(&mut g, 30, 30, 45.).is_empty());
++            }
++        }
++    }
++
++    #[test]
++    fn late_lists_share_one_window_and_incomplete_windows_do_not_lower_detail() {
++        let mut g = Governor::default();
++        for _ in 0..2 {
++            assert!(feed(&mut g, 5, 30, 0.).is_empty());
++            assert!(feed(&mut g, 25, 30, 47.).is_empty());
++        }
++        for _ in 0..2 {
++            assert!(feed(&mut g, 2, 30, 0.).is_empty());
++            assert!(feed(&mut g, 28, 30, 33.).is_empty());
++        }
++    }
++
++    #[test]
++    fn only_the_latest_pair_reaches_the_settings_thread() {
++        let m = Mailbox::default();
++        assert_eq!(m.take(), None);
++        m.send(2);
++        m.send(1);
++        assert_eq!(m.take().map(distances), Some(Some((0.7, 0.625))));
++        assert_eq!(m.take(), None);
++        m.send(ORIGINAL);
++        assert_eq!(m.take().map(distances), Some(None));
++    }
++}
+diff --git a/native/crates/suspect-pc/src/render/card.rs b/native/crates/suspect-pc/src/render/card.rs
+index a89380c..178c481 100644
+--- a/native/crates/suspect-pc/src/render/card.rs
++++ b/native/crates/suspect-pc/src/render/card.rs
+@@ -326,7 +326,12 @@ static IS_SHORT: AtomicBool = AtomicBool::new(false);
+
+ /// A frame ended: whether the card's memory is short is looked at anew.
+ pub(super) fn look() {
+-    IS_SHORT.store(memory_to_fill().is_some_and(|[used, room]| used + limit::SHORT > room), Relaxed);
++    let current = memory_to_fill();
++    super::detail::local(current);
++    IS_SHORT.store(
++        current.is_some_and(|[used, room]| used + limit::SHORT > room),
++        Relaxed,
++    );
+ }
+
+ /// Whether the card's memory is short: what is only kept for the next one who might want it goes back at once then.
+diff --git a/native/crates/suspect-pc/src/render/detail.rs b/native/crates/suspect-pc/src/render/detail.rs
+new file mode 100644
+index 0000000..251a51f
+--- /dev/null
++++ b/native/crates/suspect-pc/src/render/detail.rs
+@@ -0,0 +1,524 @@
++//! Series S: promote one detail at a time, with a smaller safety band to keep it.
++//! The texture worker and frame sampler publish measurements; neither touches title settings.
++use std::sync::LazyLock;
++use std::sync::atomic::{AtomicU64, Ordering};
++use std::time::Instant;
++
++const MIB: u64 = 1 << 20;
++const NEAR: u8 = 16;
++const FIELDS: u8 = NEAR - 1;
++static ARRIVING: Report = Report(AtomicU64::new(0));
++static LOCAL: AtomicU64 = AtomicU64::new(0);
++static PLAN: LazyLock<Plan> = LazyLock::new(|| {
++    let var = |name| std::env::var(name).unwrap_or_default();
++    let plan = Plan::read(
++        &var("SUSPECT_NATIVE_CONSOLE"),
++        &var("SUSPECT_NATIVE_SPLUS"),
++        &var("SUSPECT_NATIVE_ADAPTIVE_TEXTURES"),
++    );
++    if plan != Plan::default() {
++        tracing::info!("S+ permitted {plan:?}; starting at the console defaults");
++    }
++    plan
++});
++
++#[derive(Clone, Copy, Debug, Default, PartialEq)]
++struct Plan {
++    mask: u8,
++    near: bool,
++}
++
++impl Plan {
++    fn read(console: &str, selection: &str, textures: &str) -> Self {
++        if !console.trim().eq_ignore_ascii_case("series-s") {
++            return Self::default();
++        }
++        let names = ["vehicle", "weapon", "imposter", "timecycle"];
++        let mask = selection
++            .split(',')
++            .try_fold(0u8, |mask, key| {
++                let flag = 1 << names.iter().position(|name| *name == key)?;
++                (mask & flag == 0).then_some(mask | flag)
++            })
++            .unwrap_or_default();
++        Self {
++            mask,
++            near: textures == "1",
++        }
++    }
++}
++
++// Settings can change twice between frames. Keep the permission, the active
++// choices and the settings revision together, so an in-flight frame cannot
++// restore an old decision after a fixed pick or a return to Default.
++static STATE: AtomicU64 = AtomicU64::new(0);
++const ALLOW_NEAR: u8 = 32;
++const ACTIVE: u32 = 8;
++const DIRTY: u64 = 1 << 13;
++const REVISION: u64 = 1 << 16;
++
++pub(crate) fn adaptive_default() -> bool {
++    PLAN.near
++}
++
++pub(crate) fn admit(recovery: bool) {
++    let eligible = if PLAN.near { ALLOW_NEAR } else { 0 };
++    let permissions = if recovery { 0 } else { PLAN.mask | eligible };
++    let _ = STATE.fetch_update(Ordering::AcqRel, Ordering::Acquire, |state| {
++        let revision = state.wrapping_add(REVISION) & !(REVISION - 1);
++        Some(revision | u64::from(permissions))
++    });
++}
++
++pub(crate) fn manual_texture(fixed: bool) {
++    let _ = STATE.fetch_update(Ordering::AcqRel, Ordering::Acquire, |state| {
++        let allow = !fixed && state as u8 & ALLOW_NEAR != 0;
++        if allow == (state as u8 & NEAR != 0) {
++            return None;
++        }
++        let next = state.wrapping_add(REVISION) & !(u64::from(NEAR) << ACTIVE);
++        Some(next ^ u64::from(NEAR))
++    });
++}
++
++fn permitted(state: u64) -> Plan {
++    let bits = state as u8;
++    Plan {
++        mask: bits & FIELDS,
++        near: bits & NEAR != 0,
++    }
++}
++
++fn active(state: u64) -> u8 {
++    (state >> ACTIVE) as u8 & (FIELDS | NEAR)
++}
++
++#[cfg(test)]
++pub(crate) fn test_policy() -> (u8, bool) {
++    let p = permitted(STATE.load(Ordering::Acquire));
++    (p.mask, p.near)
++}
++
++pub(super) fn enabled() -> bool {
++    STATE.load(Ordering::Acquire) as u8 & (FIELDS | NEAR) != 0
++}
++
++pub(crate) fn near() -> bool {
++    active(STATE.load(Ordering::Acquire)) & NEAR != 0
++}
++
++pub(crate) fn take() -> Option<u8> {
++    if STATE.load(Ordering::Acquire) & DIRTY == 0 {
++        return None;
++    }
++    let state = STATE.fetch_and(!DIRTY, Ordering::AcqRel);
++    (state & DIRTY != 0).then(|| active(state) & FIELDS)
++}
++
++fn now() -> u64 {
++    static START: LazyLock<Instant> = LazyLock::new(Instant::now);
++    START.elapsed().as_millis() as u64
++}
++
++// Publish one coherent sample: a 40-bit clock in ms and two 12-bit MiB counts.
++// Clamp positive credit; never truncate debt. A stale or invalid report grants nothing.
++#[derive(Default)]
++struct Report(AtomicU64);
++impl Report {
++    const MAX: u64 = (1 << 12) - 1;
++
++    fn publish(&self, time: u64, memory: Option<[u64; 2]>, pending: u64, spill: bool) {
++        let debt = pending.div_ceil(MIB);
++        let sample = if spill || debt > Self::MAX || time > (u64::MAX >> 24) {
++            0
++        } else {
++            let free = margin(memory, 0).min(Self::MAX);
++            (time << 24) | (free << 12) | debt
++        };
++        self.0.store(sample, Ordering::Release);
++    }
++
++    fn available(&self, time: u64, local: u64) -> u64 {
++        let sample = self.0.load(Ordering::Acquire);
++        if time.wrapping_sub(sample >> 24) > 1000 {
++            return 0;
++        }
++        // A newer frame can be fuller than the worker's reading, and vice versa.
++        // Reserve outstanding heaps once against the tighter of the two margins.
++        let worker = (sample >> 12) & Self::MAX;
++        local.min(worker).saturating_sub(sample & Self::MAX)
++    }
++}
++
++fn margin(memory: Option<[u64; 2]>, pending: u64) -> u64 {
++    let Some([used, room]) = memory else { return 0 };
++    if used == 0 || used >= room || room > i64::MAX as u64 || pending >= room - used {
++        return 0;
++    }
++    let total = used + pending;
++    let before_spill = super::limit::left([total, room]).max(0) as u64;
++    before_spill.min((room - total).saturating_sub(super::limit::SHORT)) / MIB
++}
++
++pub(super) fn local(memory: Option<[u64; 2]>) {
++    if enabled() {
++        LOCAL.store(margin(memory, 0), Ordering::Release);
++    }
++}
++
++pub(super) fn worker(memory: Option<[u64; 2]>, pending: u64, spill: bool) {
++    if enabled() {
++        ARRIVING.publish(now(), memory, pending, spill);
++    }
++}
++
++#[derive(Default)]
++pub(super) struct Governor {
++    revision: u64,
++    ready: u8,
++    frames: u8,
++    empty: u8,
++    busy: f64,
++    good: u8,
++    low: bool,
++    slow: u8,
++}
++
++impl Governor {
++    pub(super) fn observe(&mut self, world: bool, ms: f64) {
++        let state = STATE.load(Ordering::Acquire);
++        let revision = state / REVISION;
++        let was = active(state);
++        if revision != self.revision {
++            *self = Self {
++                revision,
++                ready: was,
++                ..Self::default()
++            };
++        }
++        let free = if super::strayed::bytes() > 0 || super::strayed::room_for_it() > 0 {
++            0
++        } else {
++            ARRIVING.available(now(), LOCAL.load(Ordering::Acquire))
++        };
++        self.frame(
++            permitted(state),
++            world && super::frames::selected_limit() == 30,
++            free,
++            ms,
++        );
++        self.revision = revision;
++        if self.ready != was {
++            let delta = self.ready ^ was;
++            let dirty = if delta & FIELDS != 0 { DIRTY } else { 0 };
++            let written = STATE.fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
++                // The settings owner may have consumed a pending change in the meantime.
++                (current / REVISION == revision).then_some(
++                    (current & !(u64::from(FIELDS | NEAR) << ACTIVE))
++                        | (u64::from(self.ready) << ACTIVE)
++                        | dirty,
++                )
++            });
++            if written.is_err() {
++                return;
++            }
++            tracing::info!(
++                "S+ mask={} nearby={} reserve={} MiB before pressure",
++                self.ready & FIELDS,
++                near(),
++                free
++            );
++        }
++    }
++
++    fn frame(&mut self, plan: Plan, world: bool, free: u64, ms: f64) {
++        if !plan.near {
++            self.ready &= FIELDS;
++        }
++        if !world || free <= 96 || !ms.is_finite() || !(0.0..=250.0).contains(&ms) {
++            *self = Self::default();
++            return;
++        }
++        if free <= 192 && self.ready & NEAR != 0 {
++            *self = Self {
++                ready: self.ready & FIELDS,
++                ..Self::default()
++            };
++            return;
++        }
++        let remaining = (plan.mask | if plan.near { NEAR } else { 0 }) & !self.ready;
++        let next = remaining & remaining.wrapping_neg();
++        let required = if next == NEAR { 384 } else { 224 };
++        if free < required {
++            self.low = true;
++        }
++        self.frames += 1;
++        self.empty += u8::from(ms == 0.0);
++        self.busy += ms;
++        if self.frames != 30 {
++            return;
++        }
++        // Timestamp returns can be batched. Use a complete rendered-frame window, not individual spikes.
++        let average = self.busy / 30.0;
++        self.slow = if average > 35.0 { self.slow + 1 } else { 0 };
++        if self.empty > 4 || self.slow >= 3 {
++            *self = Self::default();
++            return;
++        }
++        self.frames = 0;
++        self.empty = 0;
++        self.busy = 0.0;
++        self.good = if next == 0 || self.low {
++            0
++        } else if average <= 1000.0 / 30.0 {
++            self.good + 1
++        } else {
++            self.good.saturating_sub(2)
++        };
++        self.low = false;
++        if self.good == 30 {
++            self.ready |= next;
++            self.good = 0;
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn splus_only_in_series_s_and_only_the_named_fields() {
++        let all = "vehicle,weapon,imposter,timecycle";
++        assert_eq!(
++            Plan::read("series-s", all, "1"),
++            Plan {
++                mask: 15,
++                near: true
++            }
++        );
++        assert_eq!(Plan::read("series-s", "weapon,timecycle", "0").mask, 10);
++        assert_eq!(Plan::read("series-x", all, "1"), Plan::default());
++        assert_eq!(Plan::read("", all, "1"), Plan::default());
++        for bad in ["vehicle,other", "weapon,weapon", "vehicle,", "all", "0"] {
++            assert_eq!(Plan::read("series-s", bad, "1").mask, 0);
++        }
++        assert_eq!(
++            Plan::read("series-s", "", "1"),
++            Plan {
++                mask: 0,
++                near: true
++            }
++        );
++        assert_eq!(Plan::read("series-s", "", "true"), Plan::default());
++    }
++
++    #[test]
++    fn splus_room_includes_pending_and_the_reserve_and_expires() {
++        let s = Report::default();
++        assert_eq!(s.available(51, u64::MAX), 0);
++        s.publish(51, Some([7800 * MIB, 9216 * MIB]), 48 * MIB, false);
++        assert_eq!(s.available(51, u64::MAX), 446);
++        assert_eq!(s.available(50, u64::MAX), 0);
++        assert_eq!(s.available(1052, u64::MAX), 0);
++        for (reading, pending, spill) in [
++            (Some([7800 * MIB, 9216 * MIB]), 0, true),
++            (Some([7800 * MIB, 9216 * MIB]), 510 * MIB, false),
++            (Some([7800 * MIB, 8000 * MIB]), 0, false),
++            (Some([0, 9216 * MIB]), 0, false),
++            (Some([7800 * MIB, 9216 * MIB]), u64::MAX, false),
++            (None, 0, false),
++        ] {
++            s.publish(52, reading, pending, spill);
++            assert_eq!(s.available(52, u64::MAX), 0);
++        }
++    }
++
++    #[test]
++    fn splus_applies_the_same_pending_charge_to_both_samples() {
++        let s = Report::default();
++        let room = 9216 * MIB;
++        for worker in [7400, 7800, 8050, 8200] {
++            for local in [7400, 7800, 8050, 8200] {
++                for pending in [0, 1, 256 * MIB, 256 * MIB + 1, 512 * MIB, u64::MAX] {
++                    let current = Some([local * MIB, room]);
++                    let older = Some([worker * MIB, room]);
++                    s.publish(51, older, pending, false);
++                    let free = s.available(51, margin(current, 0));
++                    let exact = margin(current, pending).min(margin(older, pending));
++                    assert!(
++                        free <= exact && exact - free <= 1,
++                        "{worker} {local} {pending} {free} {exact}"
++                    );
++                }
++            }
++        }
++        s.publish(51, Some([7800 * MIB, room]), 256 * MIB, false);
++        assert_eq!(s.available(51, 494), 238);
++        let mut g = Governor::default();
++        drive(&mut g, ALL, 899, 238, 30.0);
++        drive(
++            &mut g,
++            ALL,
++            1,
++            s.available(51, margin(Some([8050 * MIB, room]), 0)),
++            30.0,
++        );
++        assert_eq!((g.ready, g.good), (0, 0));
++    }
++
++    #[test]
++    fn splus_failed_sample_revokes_even_at_the_promotion_boundary() {
++        let s = Report::default();
++        let mut g = Governor::default();
++        s.publish(51, Some([7800 * MIB, 9216 * MIB]), 0, false);
++        drive(&mut g, ALL, 1799, s.available(51, 490), 30.0);
++        assert_eq!((g.ready, g.good), (1, 29));
++        s.publish(51, None, 0, false);
++        drive(&mut g, ALL, 1, s.available(51, 490), 30.0);
++        assert_eq!((g.ready, g.good), (0, 0));
++        s.publish(52, Some([7800 * MIB, 9216 * MIB]), 0, false);
++        assert_eq!(s.available(52, 0), 0);
++        drive(&mut g, ALL, 899, s.available(52, 490), 30.0);
++        assert_eq!(g.ready, 0);
++        drive(&mut g, ALL, 1, s.available(52, 490), 30.0);
++        assert_eq!(g.ready, 1);
++    }
++
++    const ALL: Plan = Plan {
++        mask: 15,
++        near: true,
++    };
++    fn drive(g: &mut Governor, plan: Plan, count: usize, margin: u64, ms: f64) {
++        for _ in 0..count {
++            g.frame(plan, true, margin, ms);
++        }
++    }
++
++    #[test]
++    fn splus_stages_one_change_at_a_time_and_cuts_before_spill() {
++        let mut g = Governor::default();
++        for expected in [1, 3, 7, 15, 31] {
++            let was = g.ready;
++            drive(&mut g, ALL, 899, 420, 30.0);
++            assert_eq!(g.ready, was);
++            drive(&mut g, ALL, 1, 420, 30.0);
++            assert_eq!(g.ready, expected);
++        }
++        drive(&mut g, ALL, 1, 180, 30.0);
++        assert_eq!(g.ready, 15);
++        drive(&mut g, ALL, 1, 96, 30.0);
++        assert_eq!(g.ready, 0);
++        drive(&mut g, ALL, 899, 520, 30.0);
++        assert_eq!(g.ready, 0);
++    }
++
++    #[test]
++    fn splus_overlay_and_pause_cancel_a_pending_promotion() {
++        for (overlay, paused) in [(true, false), (false, true)] {
++            let mut g = Governor::default();
++            drive(&mut g, ALL, 899, 450, 30.0);
++            let playing = super::super::adaptive::playing(true, overlay, paused);
++            g.frame(ALL, playing, 450, 30.0);
++            assert_eq!((g.ready, g.good, g.frames), (0, 0, 0));
++        }
++    }
++
++    #[test]
++    fn splus_no_crossing_lost_world_or_missing_gpu_samples() {
++        for ms in [0.0, -1.0, f64::NAN, f64::INFINITY, 39.0] {
++            let mut g = Governor::default();
++            drive(&mut g, ALL, 900, 490, 30.0);
++            assert_eq!(g.ready, 1);
++            drive(&mut g, ALL, 180, 490, ms);
++            assert_eq!(g.ready, 0);
++            drive(&mut g, ALL, 899, 490, 30.0);
++            g.frame(ALL, false, 490, 30.0);
++            drive(&mut g, ALL, 1, 490, 30.0);
++            assert_eq!(g.ready, 0);
++        }
++    }
++
++    #[test]
++    fn splus_texture_reset_requires_fresh_frames() {
++        const CASE: &str = "SPLUS_RESET_CASE";
++        if std::env::var_os(CASE).is_none() {
++            let out = std::process::Command::new(std::env::current_exe().unwrap())
++                .args([
++                    "--exact",
++                    "render::detail::tests::splus_texture_reset_requires_fresh_frames",
++                    "--nocapture",
++                ])
++                .env(CASE, "1")
++                .env("SUSPECT_NATIVE_CONSOLE", "series-s")
++                .env("SUSPECT_NATIVE_ADAPTIVE_TEXTURES", "1")
++                .env_remove("SUSPECT_NATIVE_SPLUS")
++                .output()
++                .unwrap();
++            let text = String::from_utf8_lossy(&out.stdout);
++            assert!(
++                out.status.success() && text.contains("1 passed;"),
++                "{text}{}",
++                String::from_utf8_lossy(&out.stderr)
++            );
++            return;
++        }
++        super::super::frames::limit(Some(30));
++        admit(false);
++        manual_texture(false);
++        let mut g = Governor::default();
++        let advance = |g: &mut Governor, n| {
++            let memory = Some([7000 * MIB, 9216 * MIB]);
++            local(memory);
++            worker(memory, 0, false);
++            for _ in 0..n {
++                g.observe(true, 28.0);
++            }
++        };
++        advance(&mut g, 899);
++        assert_eq!((g.good, g.frames), (29, 29));
++        manual_texture(true);
++        assert!(!enabled() && !near());
++        // A whole fixed-pick interval can pass without the sampler running.
++        manual_texture(false);
++        advance(&mut g, 1);
++        assert!(!near(), "stale credit after a fixed pick");
++        advance(&mut g, 898);
++        assert!(!near());
++        advance(&mut g, 1);
++        assert!(near());
++        manual_texture(true);
++        manual_texture(false);
++        assert!(!near());
++        advance(&mut g, 1);
++        assert!(!near());
++    }
++
++    #[test]
++    fn splus_near_alone_requires_extra_room_and_never_forces_a_field() {
++        let mut g = Governor::default();
++        let near = Plan {
++            mask: 0,
++            near: true,
++        };
++        drive(&mut g, near, 1800, 365, 29.0);
++        assert_eq!(g.ready, 0);
++        drive(&mut g, near, 900, 440, 29.0);
++        assert_eq!(g.ready, 16);
++        drive(&mut g, near, 10, 250, 32.0);
++        assert_eq!(g.ready, 16);
++        drive(&mut g, near, 1, 0, 29.0);
++        assert_eq!(g.ready, 0);
++        drive(
++            &mut g,
++            Plan {
++                mask: 10,
++                near: false,
++            },
++            4500,
++            450,
++            30.0,
++        );
++        assert_eq!(g.ready, 10);
++    }
++}
+diff --git a/native/crates/suspect-pc/src/render/files_card.rs b/native/crates/suspect-pc/src/render/files_card.rs
+index 1a81c86..8740659 100644
+--- a/native/crates/suspect-pc/src/render/files_card.rs
++++ b/native/crates/suspect-pc/src/render/files_card.rs
+@@ -1262,14 +1262,29 @@ impl Card {
+     /// What we may have of the card's memory, and what we have.
+     pub(super) fn budget(&self) -> Option<(u64, u64)> {
+         let mut info = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
+-        // SAFETY: a plain query into our own structure.
+-        unsafe { self.adapter.as_ref()?.QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &mut info) }.ok()?;
++        let queried = self.adapter.as_ref().and_then(|adapter| {
++            // SAFETY: a plain query into our own structure.
++            unsafe { adapter.QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &mut info) }
++                .ok()
++        });
++        if queried.is_none() {
++            super::detail::worker(None, 0, false);
++            return None;
++        }
+         self.given.store(info.Budget, Relaxed);
+         let (room, used) = (limit::room(info.Budget), info.CurrentUsage);
+         self.short.store(used + limit::SHORT > room, Relaxed);
+         // (What Windows still looks for room for need not be in its figures yet.)
+         let came = self.came();
+-        let comes: u64 = lock(&self.heaps).iter().flatten().flatten().filter(|h| h.ready > came).map(|h| h.bytes).sum();
++        let mut comes = 0u64;
++        let mut spill = came == u64::MAX;
++        for h in lock(&self.heaps).iter().flatten().flatten() {
++            if h.ready > came {
++                comes = comes.saturating_add(h.bytes);
++            }
++            spill |= h.beside && h.used > 0;
++        }
++        super::detail::worker(Some([used, room]), comes, spill);
+         self.left.store(limit::left([used + comes, room]), Relaxed);
+         Some((room, used))
+     }
+diff --git a/native/crates/suspect-pc/src/render/frames.rs b/native/crates/suspect-pc/src/render/frames.rs
+index c0573a9..b1263cf 100644
+--- a/native/crates/suspect-pc/src/render/frames.rs
++++ b/native/crates/suspect-pc/src/render/frames.rs
+@@ -25,11 +25,16 @@ pub fn limit(most: Option<u32>) {
+     MOST.store(most.unwrap_or(0), Relaxed);
+ }
+
++/// The player's rendered frame limit, before display, idle or background caps.
++pub(super) fn selected_limit() -> u32 {
++    MOST.load(Relaxed)
++}
++
+ pub(crate) fn most() -> Option<u32> {
+     if super::idle::rests() {
+         return Some(super::idle::RATE);
+     }
+-    let asked = Some(MOST.load(Relaxed)).filter(|&n| n > 0);
++    let asked = Some(selected_limit()).filter(|&n| n > 0);
+     let behind = held_behind(BEHIND.load(Relaxed), in_front, measuring);
+     [asked, for_screen(), behind].into_iter().flatten().min()
+ }
+@@ -194,18 +199,18 @@ pub(super) fn begins(_: Duration) -> u64 {
+ /// All draws since the start.
+ static DRAWN: AtomicU64 = AtomicU64::new(0);
+
+-/// A frame is over; `draws`: all since the start.
+-pub(super) fn ends(draws: u64) {
+-    if draws.saturating_sub(DRAWN.swap(draws, Relaxed)) >= WORLD {
+-        if !IN_THE_WORLD.swap(true, Relaxed) {
+-            crate::settings::world_came();
+-            super::crawl::world_came();
+-            // (Not before: from here on the player sees that it is slow, and the next start is not.)
+-            if super::crash::slows() {
+-                crate::panels::slower_after_loss();
+-            }
++/// End the frame and report whether this frame, not just a previous one, drew the world.
++pub(super) fn ends(draws: u64) -> bool {
++    let world = draws.saturating_sub(DRAWN.swap(draws, Relaxed)) >= WORLD;
++    if world && !IN_THE_WORLD.swap(true, Relaxed) {
++        crate::settings::world_came();
++        super::crawl::world_came();
++        // (Not before: from here on the player sees that it is slow, and the next start is not.)
++        if super::crash::slows() {
++            crate::panels::slower_after_loss();
+         }
+     }
++    world
+ }
+
+ /// How many the window has shown.
+diff --git a/native/crates/suspect-pc/src/render/hooks.rs b/native/crates/suspect-pc/src/render/hooks.rs
+index 3949c71..a40ec9a 100644
+--- a/native/crates/suspect-pc/src/render/hooks.rs
++++ b/native/crates/suspect-pc/src/render/hooks.rs
+@@ -1086,7 +1086,7 @@ extern "system" fn frame_ends() -> u64 {
+         });
+         s.r.frame();
+         super::dlss::frame();
+-        super::frames::ends(s.r.counts.draws.load(Relaxed));
++        let world = super::frames::ends(s.r.counts.draws.load(Relaxed));
+         super::many::OURS.frame(s.r.counts.dispatches.load(Relaxed));
+         super::lead::ended();
+         s.r.views.settle();
+@@ -1103,7 +1103,7 @@ extern "system" fn frame_ends() -> u64 {
+         if let Some(line) = clock::frame() {
+             tracing::info!("PC renderer: {line}");
+         }
+-        super::work::frame();
++        super::work::frame(world);
+         super::alike::frame(&s.r.space);
+         s.forgotten();
+         if s.frame_end.says() {
+diff --git a/native/crates/suspect-pc/src/render/mod.rs b/native/crates/suspect-pc/src/render/mod.rs
+index 9bd9ff0..44eb0e5 100644
+--- a/native/crates/suspect-pc/src/render/mod.rs
++++ b/native/crates/suspect-pc/src/render/mod.rs
+@@ -19,6 +19,7 @@
+ //! * [`hooks`]: the engine's functions that all this takes the place of, [`on256`]: numbers changed in others; [`start`]: how it gets there. [`sheet`]: what is in our textures,
+ //!   [`listing`]: what was drawn, [`figures`]: what the player's panel shows of it, [`crash`]: what the card was at when it stopped, [`driver`]: what the driver does about pipelines,
+ //!   [`broken`]: those its compiler crashes on.
++pub(crate) mod adaptive;
+ mod ahead;
+ mod alike;
+ mod antilag;
+@@ -36,6 +37,7 @@ mod card;
+ pub(crate) mod clock;
+ pub(crate) mod compiled;
+ mod crash;
++pub(crate) mod detail;
+ pub(crate) mod crawl;
+ pub(crate) use crash::after_loss as watch_the_card;
+ pub(crate) mod cvv;
+diff --git a/native/crates/suspect-pc/src/render/work.rs b/native/crates/suspect-pc/src/render/work.rs
+index 08aeb25..41853b5 100644
+--- a/native/crates/suspect-pc/src/render/work.rs
++++ b/native/crates/suspect-pc/src/render/work.rs
+@@ -61,6 +61,9 @@ struct Sums {
+     rate: f64,
+     frames: u32,
+     busy: u64,
++    geometry_ticks: u64,
++    governor: super::adaptive::Governor,
++    detail: super::detail::Governor,
+     /// Until when the card is known to have worked (nought: no list was through yet).
+     last: u64,
+     answer: Option<f32>,
+@@ -78,6 +81,7 @@ impl Sums {
+     fn worked(&mut self, from: u64, to: u64) {
+         let more = to.saturating_sub(from.max(self.last));
+         self.busy += more;
++        self.geometry_ticks = self.geometry_ticks.saturating_add(more);
+         self.told.1 += more;
+         self.last = self.last.max(to);
+     }
+@@ -142,6 +146,10 @@ impl Sums {
+         self.answer
+     }
+
++    fn geometry_ms(&mut self) -> f64 {
++        std::mem::take(&mut self.geometry_ticks) as f64 / self.rate
++    }
++
+     fn forget(&mut self) {
+         *self = Sums { rate: self.rate, told: self.told, stood: self.stood, own_rate: self.own_rate, both: self.both, ..Sums::default() };
+     }
+@@ -284,10 +292,28 @@ pub(super) fn landed(queue: usize, number: usize) {
+     }
+ }
+
+-pub(super) fn frame() {
+-    if let Some(work) = there() {
++pub(super) fn frame(world: bool) {
++    let geometry = super::adaptive::enabled();
++    let detail = super::detail::enabled();
++    // Keep the existing query stream alive without consuming the panel or log windows.
++    let work = if geometry || detail { ask() } else { there() };
++    if let Some(work) = work {
+         let mut sums = work.sums();
+-        if asked() { sums.frame() } else { sums.forget() }
++        if asked() {
++            sums.frame();
++            if geometry || detail {
++                let world = super::adaptive::playing(world, crate::panels::open(), suspect_input::paused());
++                let ms = sums.geometry_ms();
++                if geometry {
++                    sums.governor.observe(super::frames::selected_limit(), world, ms);
++                }
++                if detail {
++                    sums.detail.observe(world, ms);
++                }
++            }
++        } else {
++            sums.forget();
++        }
+     }
+ }
+
+@@ -325,6 +351,21 @@ mod tests {
+     use super::*;
+     use windows::core::Interface;
+
++    #[test]
++    fn adaptive_samples_do_not_consume_log_or_panel_totals() {
++        let mut sums = Sums { rate: 1000.0, ..Sums::default() };
++        for i in 0..FRAMES {
++            let at = u64::from(i) * 50000;
++            sums.worked(at, at+18000);
++            sums.worked(at+15000, at+30000);
++            sums.frame();
++            assert_eq!(sums.geometry_ms(), 30.0);
++            assert_eq!(sums.geometry_ms(), 0.0);
++        }
++        assert_eq!(sums.told(), Some((30.0, FRAMES)));
++        assert_eq!(sums.share(Duration::from_millis(40)), Some(75.0));
++    }
++
+     /// Frames of 25 ms with 24 ms of work in each, and a pause of 700 ms: the driver's count said 33 % there.
+     #[test]
+     fn a_pause_does_not_make_the_card_idle() {
+diff --git a/native/crates/suspect-pc/src/settings/mod.rs b/native/crates/suspect-pc/src/settings/mod.rs
+index f091fd2..4cbe5fd 100644
+--- a/native/crates/suspect-pc/src/settings/mod.rs
++++ b/native/crates/suspect-pc/src/settings/mod.rs
+@@ -35,11 +35,13 @@ struct Opt {
+     env: Option<f64>,
+     /// What it is while nothing is chosen: the engine's own value, as its first settings have it ([`unsaid`]).
+     own: Option<f64>,
++    /// Runtime default, never a saved or environment choice.
++    automatic: Option<f64>,
+ }
+
+ impl Opt {
+     fn value(&self) -> Option<f64> {
+-        self.env.or_else(|| self.pick.map(|i| self.def.choices[i].value))
++        self.env.or_else(|| self.pick.map(|i| self.def.choices[i].value)).or(self.automatic)
+     }
+
+     /// The value the engine is to have; none: its own stays. Without its temporal anti-aliasing the engine stops counting its pictures, and the grain it
+@@ -174,7 +176,7 @@ fn environment(of: &Setting) -> Option<f64> {
+
+ /// The options as `file` has them. Of a key that stands there twice the last value counts that is one.
+ fn options(path: &Path, file: &file::File) -> Vec<Opt> {
+-    let mut opts: Vec<_> = SETTINGS.iter().map(|def| Opt { def, pick: None, theirs: None, env: environment(def), own: None }).collect();
++    let mut opts: Vec<_> = SETTINGS.iter().map(|def| Opt { def, pick: None, theirs: None, env: environment(def), own: None, automatic: None }).collect();
+     for line in file.strays() {
+         tracing::warn!("settings: {} line {line}: no `key = value`", path.display());
+     }
+@@ -287,7 +289,17 @@ pub fn load(path: PathBuf) {
+     let turned_off = without_what_lost_the_card(&path, &mut opts);
+     crate::render::crawl::beside(&path);
+     // (Under Wine the record has nothing in it, and each draw takes four times as long.)
+-    if let Some(all) = kept_a_record(watched_start(&path, turned_off.is_some()), crate::panels::on_wine()) {
++    let watched = watched_start(&path, turned_off.is_some());
++    crate::render::detail::admit(watched.is_some() || unread.is_some() || turned_off.is_some());
++    if crate::render::detail::adaptive_default()
++        && let Some(o) = opts
++            .iter_mut()
++            .find(|o| o.def.target == Target::TextureDetail)
++    {
++        // Runtime default, not a forced environment override: the user can still pick any fixed level.
++        o.automatic = Some(1.0);
++    }
++    if let Some(all) = kept_a_record(watched, crate::panels::on_wine()) {
+         let counts = crate::render::watch_the_card(all);
+         let _ = IS_WATCHED.set(watch(&path));
+         if counts && all {
+@@ -457,7 +469,12 @@ fn tell(o: &Opt) {
+         Target::FrameGenerator => crate::render::generate::ask_generator(value.map(|v| v as u32)),
+         Target::UnderScreen => crate::render::frames::keep_under_screen(value == Some(1.0)),
+         Target::SharperTextures => engine::finer::want(value == Some(1.0)),
+-        Target::TextureDetail => engine::leave_out_levels(value.unwrap_or(0.0) as u32),
++        Target::TextureDetail => {
++            let fixed =
++                o.pick.is_some() || o.env.is_some() || o.theirs.is_some() || o.automatic.is_none();
++            crate::render::detail::manual_texture(fixed);
++            engine::leave_out_levels(value.unwrap_or(0.0) as u32);
++        }
+         Target::FirstPerson => engine::first_person::set(value == Some(1.0)),
+         Target::FirstPersonPrompt => engine::first_person::offer(value == Some(1.0)),
+         Target::Fov(view) => engine::view_angle::set(view, engine::view_angle::Asked::from_setting(view, value)),
+@@ -617,6 +634,8 @@ pub(crate) struct Shown {
+     pub(crate) def: &'static Setting,
+     /// What it is if nothing is chosen, if that is known.
+     pub(crate) usual: String,
++    /// The layer chose `usual` at runtime rather than using the static fallback.
++    pub(crate) automatic: bool,
+     pub(crate) pick: Option<usize>,
+     /// An environment variable says it: the value, and which.
+     pub(crate) fixed: Option<(String, &'static str)>,
+@@ -629,6 +648,7 @@ pub(crate) fn shown() -> Vec<Shown> {
+     let there = |o: &&Opt| !(o.def.ini_only() || idle(o.def) || output.is_some_and(|(size, layered)| in_vain(o.def.target, size, layered)));
+     let all = guard.iter().flat_map(|s| &s.opts).filter(there).map(|o| Shown {
+         def: o.def,
++        automatic: o.automatic.is_some(),
+         usual: match o.def.key {
+             "scaling_mode" => crate::scale::unsaid(o.def.choices.iter().map(|c| c.text)).unwrap_or_default().to_owned(),
+             "upscaler_mode" => {
+@@ -636,7 +656,13 @@ pub(crate) fn shown() -> Vec<Shown> {
+                 o.def.choices.iter().find(|c| (c.value - unasked).abs() < 1e-4).map_or("", |c| c.text).to_owned()
+             }
+             "sync_interval" => crate::render::refresh::unsaid().to_string(),
+-            _ => o.def.target.layer_default().map(str::to_owned).or_else(|| o.own.map(|v| o.text(v))).unwrap_or_default(),
++            _ => o.automatic.map(|v| match o.def.target {
++                Target::DrawScale | Target::CarDetailDistance => format!("{}%", v * 100.0),
++                _ => o.text(v),
++            })
++                .or_else(|| o.def.target.layer_default().map(str::to_owned))
++                .or_else(|| o.own.map(|v| o.text(v)))
++                .unwrap_or_default(),
+         },
+         pick: o.pick,
+         fixed: o.env.map(|v| (o.text(v), o.def.env.unwrap_or_default())),
+@@ -1165,11 +1191,92 @@ unsafe fn changing(s: &mut State, block: Block) -> String {
+     given.join(", ")
+ }
+
++/// Same ownership as adaptive geometry. No INI writes; the title's remembered
++/// level returns when the renderer takes back the credit. Never retry a key
++/// that recovery turned off, nor change an explicitly selected field.
++fn splus(s: &mut State, mask: u8) -> bool {
++    let mut dirty = false;
++    for o in &mut s.opts {
++        let key = o.def.key;
++        let (flag, level) = match key {
++            "vehicle_texture_limit" => (1, 2.0),
++            "weapon_texture_limit" => (2, 1.0),
++            "imposter_quality" => (4, 1.0),
++            "timecycle_quality" => (8, 1.0),
++            _ => continue,
++        };
++        let blocked = s.unread.is_some()
++            || o.theirs.is_some()
++            || s.turned_off
++                .as_ref()
++                .is_some_and(|(keys, _)| keys.contains(&key));
++        let was = o.value();
++        o.automatic = (!blocked && mask & flag != 0).then_some(level);
++        if was != o.value() {
++            if !s.changed.contains(&key) {
++                s.changed.push(key);
++            }
++            dirty = true;
++        }
++    }
++    dirty
++}
++
++/// Update only the in-memory defaults. Explicit player or environment choices
++/// still win and `keep_chosen` serializes the pick, not these defaults.
++fn geometry(s: &mut State, distances: Option<(f64, f64)>) -> (bool, bool) {
++    let mut draw = false;
++    let mut cars = false;
++    for o in &mut s.opts {
++        let was = o.value();
++        match o.def.target {
++            Target::DrawScale => {
++                o.automatic = distances.map(|pair| pair.0);
++                draw = o.value() != was;
++            }
++            Target::CarDetailDistance => {
++                o.automatic = distances.map(|pair| pair.1);
++                cars = o.value() != was;
++            }
++            _ => continue,
++        }
++    }
++    if draw && !s.changed.contains(&"draw_distance") {
++        s.changed.push("draw_distance");
++    }
++    (draw, cars)
++}
++
++/// Only the settings owner may change the engine. Keep its normal reset gates.
++fn take_geometry() {
++    use crate::render::adaptive;
++    if !adaptive::pending() { return; }
++    let mut guard = state();
++    let Some(s) = guard.as_mut() else { return };
++    let Some(level) = adaptive::take() else { return };
++    let distances = adaptive::distances(level);
++    let (draw, cars) = geometry(s, distances);
++    if cars && let Some(o) = s.opts.iter().find(|o| o.def.target == Target::CarDetailDistance) {
++        tell(o);
++    }
++    if draw {
++        CHANGED.store(true, Release);
++    }
++    tracing::info!("settings: adaptive geometry defaults {distances:?}; changed draw={draw}, cars={cars}");
++}
++
+ /// The engine asks once a frame whether its settings want something done. What the player changed meanwhile goes to it then, the way its own menus
+ /// would change it: a copy of what is current with the new values in it, given to its function for that. It makes them current when it is time.
+ extern "system" fn asked(manager: usize) -> u64 {
+     engine::finer::frame();
+     crate::system::frame();
++    take_geometry();
++    if let Some(mask) = crate::render::detail::take()
++        && let Some(s) = state().as_mut()
++        && splus(s, mask)
++    {
++        CHANGED.store(true, Release);
++    }
+     if CHECK_DRAW.swap(false, AcqRel) {
+         let at = WORLD_LOD.load(Acquire);
+         if at != 0 {
+@@ -1337,6 +1444,165 @@ mod tests {
+         SETTINGS.iter().find(|s| s.key == key).unwrap()
+     }
+
++    #[test]
++    fn splus_fixed_texture_choices_override_the_automatic_default() {
++        // Use the actual settings owner in a child: PLAN and the installed engine hooks are process-wide.
++        const CHILD: &str = "SPLUS_MENU_CASE";
++        let Ok(mode) = std::env::var(CHILD) else {
++            for mode in ["auto", "watched", "manual", "env"] {
++                let mut command = std::process::Command::new(std::env::current_exe().unwrap());
++                command
++                    .args(["--exact", "settings::tests::splus_fixed_texture_choices_override_the_automatic_default", "--nocapture"])
++                    .env(CHILD, mode)
++                    .env("SUSPECT_NATIVE_CONSOLE", "series-s")
++                    .env("SUSPECT_NATIVE_SPLUS", "vehicle,weapon,imposter,timecycle")
++                    .env("SUSPECT_NATIVE_ADAPTIVE_TEXTURES", "1")
++                    .env_remove("SUSPECT_NATIVE_TEXTURE_DETAIL");
++                if mode == "env" {
++                    command.env("SUSPECT_NATIVE_TEXTURE_DETAIL", "1");
++                }
++                let out = command.output().unwrap();
++                let stdout = String::from_utf8_lossy(&out.stdout);
++                assert!(
++                    out.status.success() && stdout.contains("1 passed;"),
++                    "{mode}: {stdout}{}",
++                    String::from_utf8_lossy(&out.stderr)
++                );
++            }
++            return;
++        };
++        let dir = std::env::temp_dir().join(format!(
++            "splus-menu-{}-{mode}-{}",
++            std::process::id(),
++            std::time::SystemTime::now()
++                .duration_since(std::time::UNIX_EPOCH)
++                .unwrap()
++                .as_nanos()
++        ));
++        std::fs::create_dir(&dir).unwrap();
++        let path = dir.join("settings.ini");
++        let ini = if mode == "manual" {
++            "[picture]\ntexture_detail = 1 level down\n"
++        } else {
++            "[picture]\ntexture_detail = default\n"
++        };
++        std::fs::write(&path, ini).unwrap();
++        if mode == "watched" {
++            std::fs::write(watch(&path), "1").unwrap();
++        }
++        load(path.clone());
++        let usual = |key: &str| {
++            shown()
++                .into_iter()
++                .find(|o| o.def.key == key)
++                .unwrap()
++                .usual
++        };
++        let row = |key: &str| {
++            state()
++                .as_ref()
++                .unwrap()
++                .opts
++                .iter()
++                .find(|o| o.def.key == key)
++                .unwrap()
++                .value()
++        };
++        let mut s = state();
++        let current = s.as_mut().unwrap();
++        let policy = crate::render::detail::test_policy;
++        assert_eq!(policy().0, if mode == "watched" { 0 } else { 15 });
++        assert_eq!(policy().1, mode == "auto");
++        splus(current, policy().0);
++        geometry(current, Some((0.6, 0.5)));
++        drop(s);
++        if mode != "watched" {
++            assert_eq!(usual("vehicle_texture_limit"), "high");
++            assert_eq!(usual("weapon_texture_limit"), "medium");
++        }
++        assert_eq!(usual("draw_distance"), "60%");
++        assert_eq!(row("texture_detail"), Some(1.0));
++
++        assert_eq!(usual("texture_detail"), "1 level down");
++        assert_eq!(std::fs::read_to_string(&path).unwrap(), ini);
++        if mode != "env" {
++            try_out("texture_detail", "1 level down").unwrap();
++            assert!(!policy().1);
++            try_out("texture_detail", "2 levels down").unwrap();
++            assert_eq!(row("texture_detail"), Some(2.0));
++            try_out("texture_detail", "full").unwrap();
++            assert_eq!(row("texture_detail"), Some(0.0));
++            assert!(!policy().1);
++            try_out("texture_detail", "default").unwrap();
++            assert_eq!(policy().1, mode != "watched");
++            assert_eq!(row("texture_detail"), Some(1.0));
++        }
++        std::fs::remove_file(&path).unwrap();
++        std::fs::remove_dir(dir).unwrap();
++    }
++
++    #[test]
++    fn splus_settings_reach_the_engine_and_restore_its_own_values() {
++        let mut memory = vec![0u128; BLOCK_SIZE.div_ceil(16)];
++        let b = Block(memory.as_mut_ptr().cast());
++        let mut s = State {
++            path: PathBuf::new(),
++            unread: None,
++            turned_off: None,
++            opts: opts(""),
++            output: None,
++            layered: false,
++            changed: Vec::new(),
++            applied_lod: None,
++        };
++        let fields = [
++            (0x5d8, 1.0, 2.0),
++            (0x610, 0.0, 1.0),
++            (0x5d0, 0.0, 1.0),
++            (0x61c, 0.0, 1.0),
++        ];
++        // SAFETY: aligned, private settings block, the four title fields are signed words.
++        unsafe {
++            for (at, old, _) in fields {
++                b.put(at, Kind::I32, old);
++            }
++            applying(&mut s, b);
++            for mask in [1, 3, 7, 15, 8, 0] {
++                assert!(splus(&mut s, mask));
++                assert!(!splus(&mut s, mask));
++                changing(&mut s, b);
++                for (index, (at, old, new)) in fields.into_iter().enumerate() {
++                    assert_eq!(
++                        b.get(at, Kind::I32),
++                        if mask & (1 << index) != 0 { new } else { old }
++                    );
++                }
++            }
++        }
++        assert!(s.opts.iter().all(|o| o.automatic.is_none()));
++    }
++
++    #[test]
++    fn splus_respects_picks_environment_and_recovery() {
++        let mut s = State {
++            path: PathBuf::new(),
++            unread: None,
++            turned_off: Some((vec!["timecycle_quality"], String::new())),
++            opts: opts("[untested]\nvehicle_texture_limit = low\n"),
++            output: None,
++            layered: false,
++            changed: Vec::new(),
++            applied_lod: None,
++        };
++        opt(&mut s.opts, "weapon_texture_limit").env = Some(3.0);
++        assert!(splus(&mut s, 15));
++        assert_eq!(s.changed, ["imposter_quality"]);
++        assert_eq!(opt(&mut s.opts, "timecycle_quality").value(), None);
++        assert_eq!(opt(&mut s.opts, "vehicle_texture_limit").value(), Some(0.0));
++        assert_eq!(opt(&mut s.opts, "weapon_texture_limit").value(), Some(3.0));
++        assert!(opt(&mut s.opts, "imposter_quality").pick.is_none());
++    }
++
+     #[test]
+     fn what_somebody_else_changed_is_named() {
+         let mut memory = vec![0u128; BLOCK_SIZE.div_ceil(16)];
+@@ -1886,6 +2152,54 @@ mod tests {
+         assert!(!apart());
+     }
+
++    #[test]
++    fn adaptive_distances_follow_original_values_and_yield_to_explicit_choices() {
++        let mut raw = vec![0u128; BLOCK_SIZE.div_ceil(16)];
++        let block = Block(raw.as_mut_ptr().cast());
++        let field = |key| setting(key).target;
++        let mut s = State {
++            path: PathBuf::new(), unread: None, turned_off: None,
++            opts: opts("draw_distance = default\ncar_detail_distance = default\n"),
++            output: None, layered: false, changed: Vec::new(), applied_lod: None,
++        };
++        let close = |a: f64, b: f64| assert!((a-b).abs() < 1e-5, "{a} != {b}");
++        // SAFETY: a private, aligned block as large as the engine's, as in the LOD test.
++        unsafe {
++            block.takes(field("object_detail_distance"), 1.0);
++            block.takes(field("grass_lod"), 0.5);
++            block.takes(field("small_cull_threshold"), 0.0);
++            applying(&mut s, block);
++            assert_eq!(geometry(&mut s, Some((0.8, 0.75))), (true, true));
++            changing(&mut s, block);
++            assert_eq!(restore_world_lod(&s, &mut 1.0), Some(0.8));
++            close(block.has(field("grass_lod")).unwrap(), 0.4);
++            assert_eq!(geometry(&mut s, Some((0.7, 0.625))), (true, true));
++            assert_eq!(geometry(&mut s, Some((0.6, 0.50))), (true, true));
++            assert_eq!(s.changed, ["draw_distance"]);
++            changing(&mut s, block);
++            close(block.has(field("object_detail_distance")).unwrap(), 0.6);
++            close(block.has(field("grass_lod")).unwrap(), 0.3);
++            close(block.has(field("small_cull_threshold")).unwrap(), 1.0);
++            assert_eq!(geometry(&mut s, None), (true, true));
++            changing(&mut s, block);
++            close(block.has(field("object_detail_distance")).unwrap(), 1.0);
++            close(block.has(field("small_cull_threshold")).unwrap(), 0.0);
++        }
++        for key in ["traffic_density", "crowd_density", "draw_distance", "car_detail_distance"] {
++            let o = opt(&mut s.opts, key);
++            assert_eq!((o.pick, o.env), (None, None));
++            assert_eq!(o.value(), None);
++        }
++        opt(&mut s.opts, "draw_distance").env = Some(0.9);
++        opt(&mut s.opts, "car_detail_distance").pick = Some(0);
++        assert_eq!(geometry(&mut s, Some((0.6, 0.5))), (false, false));
++        assert!(s.changed.is_empty());
++        let car = opt(&mut s.opts, "car_detail_distance");
++        assert_eq!(car.value(), Some(car.def.choices[0].value));
++        car.pick = None;
++        assert_eq!(car.value(), Some(0.5));
++    }
++
+     #[test]
+     fn world_lod_restores_saved_draw_distance_and_tracks_live_edits() {
+         let mut raw = vec![0u128; BLOCK_SIZE.div_ceil(16)];
+diff --git a/native/docs/PC_RENDER.md b/native/docs/PC_RENDER.md
+index 811cec9..c8eaa5a 100644
+--- a/native/docs/PC_RENDER.md
++++ b/native/docs/PC_RENDER.md
+@@ -1,5 +1,39 @@
+ # The PC renderer
+
++## Adaptive geometry (experimental, off by default)
++
++When starting Native directly, pass the switches below in its environment. The Windows launcher clears inherited
++`SUSPECT_*` values. With Native selected, use `--play --set SUSPECT_NATIVE_ADAPTIVE_GEOMETRY=1` for one run.
++
++Set `SUSPECT_NATIVE_ADAPTIVE_GEOMETRY=1` and choose a frame limit. The target is the selected number of **rendered** frames per second,
++not generated pictures, the refresh rate or a temporary background limit. Leave draw distance and car detail distance at Default.
++A manual setting or an environment value takes precedence for that distance. The controller never saves its choices or changes population.
++
++The renderer starts at the original distances. It measures graphics-queue work in windows of 30 world frames, even when the monitor is closed.
++After two windows above 93% of the frame budget it reduces draw/car detail by one step: 90/87.5%, 80/75%, 70/62.5%, then 60/50%.
++Five windows below 76.5% restore one step. Open panels, pause, low-draw frames and stalls interrupt the streak. An uncapped or changed target, an invalid clock or more
++than four missing samples in a window releases the overrides. If timing cannot start, the original settings remain in effect.
++
++Look for `adaptive geometry defaults` in the log. Check for visible detail changes on a repeatable route before keeping this on.
++It trades distant detail for less work; it cannot guarantee a frame rate. Unset the switch and restart to disable it.
++
++## Adaptive detail on Series S (experimental, off by default)
++
++Use `SUSPECT_NATIVE_CONSOLE=series-s` and a **30 FPS rendered cap**. The two controls below work separately, with or without adaptive geometry.
++
++* `SUSPECT_NATIVE_SPLUS=vehicle,weapon,imposter,timecycle` lets the renderer raise vehicle textures to High, then weapon textures, imposter quality and timecycle quality to Medium. Use a comma-separated subset to request fewer changes. An unknown or repeated name disables the list.
++* `SUSPECT_NATIVE_ADAPTIVE_TEXTURES=1` makes Default start one texture level down, even before any upgrade. It can restore full detail inside half the radius of the first distance band. A fixed texture choice disables this exception, even if that choice is one level down. Returning to Default starts a fresh qualification period.
++
++For example, with the Series S profile selected, pass these arguments to the Windows launcher to try both detail controls:
++
++```text
++--play --set SUSPECT_NATIVE_SPLUS=vehicle,weapon,imposter,timecycle --set SUSPECT_NATIVE_ADAPTIVE_TEXTURES=1
++```
++
++The renderer considers one step at a time. It needs 30 qualifying windows of 30 world frames per step, with at least 224 MiB of spare local memory for a setting or 384 MiB for nearby textures, **after** reserves and pending allocations. Slower windows delay promotion. Missing memory data, spill or sustained overload releases the upgrades. Open panels, pause, low-draw frames, recovery starts and other frame limits cannot promote detail. The one-level texture baseline remains in effect while its switch is on.
++
++Look for `S+ mask=` in the log: bits 1, 2, 4 and 8 correspond to the list above. `nearby=true` reports the distance exception. These are permitted defaults, not overrides of fixed choices. Neither switch writes to the settings file. Unset the switches and restart for the original defaults.
++
+ The game's own renderer decides what to draw; on the console it wrote packets for the console's graphics chip. Here the engine's functions that wrote
+ those packets are ours, and they make ordinary Direct3D 12 calls on Windows: `crates/darner-pc/src/render`. The device the engine asks for everything,
+ its queues, lists and fences, the loading of the game's textures and the picture on the screen are ours as well. Nothing stands between the engine and
 From d6186dceba554648a110cb02c62f0d9652048909 Mon Sep 17 00:00:00 2001
 From: DKSuspect <339978665+DKSus17@users.noreply.github.com>
 Date: Thu, 31 Dec 2026 23:00:31 +0100
