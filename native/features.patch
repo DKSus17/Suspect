@@ -277857,3 +277857,798 @@ index efd88ff82a29836d3b714b907abf6d60accd845e..dd14bd25826b34c97ccf3c83c76d22e5
  
  Darner is free software under the **GNU General Public License, version 3 or later** ([LICENSE](LICENSE)). This notice records upstream projects, authorship, and license terms for code and other material used by Darner. Project and product names may also appear in source code and documentation when needed to identify a compatibility target, dependency, protocol, or upstream project. Those names remain the property of their respective owners. Where the code and docs say "the original base", "an earlier fork" or "an earlier project", this file names the project they mean.
  
+From b663af61b46fb8af478c55a3f33be9f8413226b4 Mon Sep 17 00:00:00 2001
+From: Frisk1127 <frisk1127@local>
+Date: Sat, 2 Jan 2027 17:06:55 +0800
+Subject: [PATCH 1/4] fix(shaders): disambiguate Load<uint> for OwnSlot in
+ sun_uv_alpha.hlsli
+
+---
+ shaders/replace/sun_uv_alpha.hlsli | 24 ++++++++++++------------
+ 1 file changed, 12 insertions(+), 12 deletions(-)
+
+diff --git a/shaders/replace/sun_uv_alpha.hlsli b/shaders/replace/sun_uv_alpha.hlsli
+index 432e1a0aab2b6304e7c0af44d5543f01617f3589..93e396c7a12d89d74d92bccd842b71d83fad180b 100644
+--- a/shaders/replace/sun_uv_alpha.hlsli
++++ b/shaders/replace/sun_uv_alpha.hlsli
+@@ -13,7 +13,7 @@
+ 
+ uint sun_vertex_index(LANE_RAW indices, uint offset)
+ {
+-    uint pair = indices.Load(offset & ~3u);
++    uint pair = indices.Load<uint>(offset & ~3u);
+     return (offset & 2u) ? pair >> 16u : pair & 0xffffu;
+ }
+ 
+@@ -28,7 +28,7 @@ bool sun_triangle_indices(LANE_RAW indices, uint shift, uint bytes, uint primiti
+     if (triangles > bytes || header.y > ((bytes - triangles) >> 2u) || primitive >= header.y)
+         return false;
+ 
+-    uint tri = indices.Load(shift + triangles + primitive * 4u);
++    uint tri = indices.Load<uint>(shift + triangles + primitive * 4u);
+     uint block_id = tri >> 21u;
+     if (block_id >= blocks)
+         return false;
+@@ -53,7 +53,7 @@ float2 sun_vertex_uv(LANE_RAW vertices, uint at, bool is_float, float scale)
+     if (is_float)
+         return asfloat(vertices.Load2(at));
+ 
+-    uint packed = vertices.Load(at);
++    uint packed = vertices.Load<uint>(at);
+     int2 components = int2(packed << 16u, packed) >> 16;
+     precise float2 uv = scale * max(float2(components) / 32767.0f, -1.0f);
+     return uv;
+@@ -85,12 +85,12 @@ bool sun_uv_alpha_passes(ByteAddressBuffer records, uint shift, uint record,
+     if ((shift & ~12u) != 0u || record_bytes < shift + 88u || record > record_bytes - shift - 88u)
+         return true;
+     record += shift;
+-    float cutoff = asfloat(records.Load(record + 84u));
++    float cutoff = asfloat(records.Load<uint>(record + 84u));
+     if (!(cutoff > 0.0f))
+         return true;
+ 
+     // The local-light decoder never sees these flags. Do not drop a sun caster.
+-    if (records.Load(record) & 0x3c000u)
++    if (records.Load<uint>(record) & 0x3c000u)
+         return true;
+ 
+     // The sun's committed-hit path (7ec122fc9eedf367, _15303) can use
+@@ -100,14 +100,14 @@ bool sun_uv_alpha_passes(ByteAddressBuffer records, uint shift, uint record,
+         return true;
+ 
+     uint2 slots = geometry.xy & 0x07ffffffu;
+-    uint texture_slot = records.Load(record + 52u) & 0x07ffffffu;
++    uint texture_slot = records.Load<uint>(record + 52u) & 0x07ffffffu;
+     if (any(slots >= TITLE_LIMIT) || texture_slot >= TITLE_LIMIT)
+         return true;
+ 
+     // A raw view has a byte bias of 0, 4, 8 or 12, a texture none.
+-    uint index_shift = view_shifts.Load(slots.x * 4u);
+-    uint bias = view_shifts.Load(slots.y * 4u);
+-    if (((index_shift | bias) & ~12u) != 0u || view_shifts.Load(texture_slot * 4u) != 0u)
++    uint index_shift = view_shifts.Load<uint>(slots.x * 4u);
++    uint bias = view_shifts.Load<uint>(slots.y * 4u);
++    if (((index_shift | bias) & ~12u) != 0u || view_shifts.Load<uint>(texture_slot * 4u) != 0u)
+         return true;
+ 
+     LANE_RAW indices = LANE_RAW_AT(slots.x);
+@@ -121,10 +121,10 @@ bool sun_uv_alpha_passes(ByteAddressBuffer records, uint shift, uint record,
+     uint3 ids;
+     if (!sun_triangle_indices(indices, index_shift, index_bytes - index_shift, primitive, ids))
+         return true;
+-    if (records.Load(record + 4u) & 64u)
++    if (records.Load<uint>(record + 4u) & 64u)
+         ids = ids.zyx;
+ 
+-    uint format = vertices.Load(bias + 12u);
++    uint format = vertices.Load<uint>(bias + 12u);
+     uint stride = (format >> 3u) & 60u;
+     uint base = (format >> 7u) & 0x01fffffcu;
+     bool is_float = (format & 15u) == 2u;
+@@ -134,7 +134,7 @@ bool sun_uv_alpha_passes(ByteAddressBuffer records, uint shift, uint record,
+     if (stride < width || any(offsets > vertex_bytes - width) || (!is_float && vertex_bytes < bias + 128u))
+         return true;
+ 
+-    float scale = is_float ? 1.0f : asfloat(vertices.Load(bias + 124u));
++    float scale = is_float ? 1.0f : asfloat(vertices.Load<uint>(bias + 124u));
+     float2 uv0 = sun_vertex_uv(vertices, offsets.x, is_float, scale);
+     float2 uv1 = sun_vertex_uv(vertices, offsets.y, is_float, scale);
+     float2 uv2 = sun_vertex_uv(vertices, offsets.z, is_float, scale);
+
+From 4b758b1138464c0bcbf3137f6516f79d3c499034 Mon Sep 17 00:00:00 2001
+From: Frisk1127 <frisk1127@local>
+Date: Sat, 2 Jan 2027 17:06:56 +0800
+Subject: [PATCH 2/4] feat(screenshot): capture before compositing overlay
+ panes and notices
+
+---
+ native/crates/suspect-pc/src/render/screen.rs | 21 ++++++++++++-------
+ 1 file changed, 13 insertions(+), 8 deletions(-)
+
+diff --git a/native/crates/suspect-pc/src/render/screen.rs b/native/crates/suspect-pc/src/render/screen.rs
+index 8a8bb54cb51fd3ed1d1867b6d2fb359a330d7ff8..23496f3435c5f3f82a55e1f8a5eac5f85fcccf43 100644
+--- a/native/crates/suspect-pc/src/render/screen.rs
++++ b/native/crates/suspect-pc/src/render/screen.rs
+@@ -391,14 +391,7 @@ impl State {
+             if bundled {
+                 for_the_bundle = Some(copy_for_a_bundle(&self.device, &list, buffer, Use::Target.api(), &mut flight.keeps));
+             }
+-            for pane in &panes {
+-                let sheet = Sheet::of(&mut self.sheets, &self.device, pane, air.fence.GetCompletedValue());
+-                let laid = sheet.and_then(|at| self.pass.lay(&self.device, &list, shown, pane, at, chain.white));
+-                // (The picture is shown without it, then.)
+-                if let Err(why) = laid {
+-                    note(&mut self.whys, format!("a panel: {why}"));
+-                }
+-            }
++            // Capture before compositing Suspect overlays/notices so pop-ups and panels never appear in screenshots.
+             let mut now = Use::Target;
+             let read = if self.shots.wants(frame) {
+                 barrier(&list, buffer, now, Use::CopiedFrom);
+@@ -407,6 +400,18 @@ impl State {
+             } else {
+                 None
+             };
++            if !panes.is_empty() && read.is_some() {
++                barrier(&list, buffer, now, Use::Target);
++                now = Use::Target;
++            }
++            for pane in &panes {
++                let sheet = Sheet::of(&mut self.sheets, &self.device, pane, air.fence.GetCompletedValue());
++                let laid = sheet.and_then(|at| self.pass.lay(&self.device, &list, shown, pane, at, chain.white));
++                // (The picture is shown without it, then.)
++                if let Err(why) = laid {
++                    note(&mut self.whys, format!("a panel: {why}"));
++                }
++            }
+             barrier(&list, buffer, now, Use::Shown);
+             if let Some(intel) = &chain.intel {
+                 let of = inputs.as_ref().zip(plain.as_ref());
+
+From 56b5a864e238773d56ee8d3e1ab0c34964c7094f Mon Sep 17 00:00:00 2001
+From: Frisk1127 <frisk1127@local>
+Date: Sat, 2 Jan 2027 17:06:56 +0800
+Subject: [PATCH 3/4] feat(notice): allow customizing notice position, size,
+ and duration
+
+---
+ locales/en.json                               |   8 ++
+ locales/zh-CN.json                            |   8 ++
+ .../suspect-pc/src/panels/f1/base/at_once.rs  |   7 +-
+ .../crates/suspect-pc/src/panels/f1/extra.rs  |  34 ++++++
+ .../crates/suspect-pc/src/panels/f1/look.rs   |   2 +-
+ native/crates/suspect-pc/src/panels/mod.rs    |   9 +-
+ native/crates/suspect-pc/src/panels/notice.rs | 108 ++++++++++++++++--
+ 7 files changed, 166 insertions(+), 10 deletions(-)
+
+diff --git a/locales/en.json b/locales/en.json
+index a747e78e8b613d58a0fa06ca61dae36d2fab88d7..550d810b63b64c22b885b9b9798f33c0640cd8f6 100644
+--- a/locales/en.json
++++ b/locales/en.json
+@@ -920,6 +920,14 @@
+         "look.start.painted_every.label": "Repainted textures",
+         "look.start.panel_color.about": "The colour of the background behind the panels. Applied at once.",
+         "look.start.panel_color.label": "Panel colour",
++        "look.corner.bottom_center": "Bottom center",
++        "look.corner.top_center": "Top center",
++        "look.start.notice_corner.about": "Where pop-up notices (such as screenshots and achievements) appear on screen. Applied at once.",
++        "look.start.notice_corner.label": "Notice position",
++        "look.start.notice_scale.about": "Size of pop-up notices and their text. Applied at once.",
++        "look.start.notice_scale.label": "Notice size",
++        "look.start.notice_seconds.about": "How long normal pop-up notices stay on screen. Off hides them completely (critical warnings still show). Applied at once.",
++        "look.start.notice_seconds.label": "Notice duration",
+         "look.start.panel_corner.about": "Which corner the frame-rate line and the stats panel sit in. Pick one where they do not cover the game's own display, such as health (top left) or cash and ammo (top right).",
+         "look.start.panel_corner.label": "FPS and stats position",
+         "look.start.panel_opacity.about": "How solid the background behind the medium and large panels is. Applied at once.",
+diff --git a/locales/zh-CN.json b/locales/zh-CN.json
+index 8d68ffd0cb4a9ed547b936adaec7e0dd5ab87661..fdee5de2465a274d12a32799411ab30dc635fe4f 100644
+--- a/locales/zh-CN.json
++++ b/locales/zh-CN.json
+@@ -887,6 +887,14 @@
+         "look.start.painted_every.label": "重绘纹理检查",
+         "look.start.panel_color.about": "面板背后的背景颜色。立即生效。",
+         "look.start.panel_color.label": "面板颜色",
++        "look.corner.bottom_center": "底部居中",
++        "look.corner.top_center": "顶部居中",
++        "look.start.notice_corner.about": "设置截图、成就等提示弹窗出现的位置。立即生效。",
++        "look.start.notice_corner.label": "弹窗位置",
++        "look.start.notice_scale.about": "设置提示弹窗及其文字的缩放大小。立即生效。",
++        "look.start.notice_scale.label": "弹窗大小",
++        "look.start.notice_seconds.about": "普通提示弹窗停留时间。关闭则完全不弹出（严重警告仍保留）。立即生效。",
++        "look.start.notice_seconds.label": "弹窗停留时间",
+         "look.start.panel_corner.about": "选择帧率栏和统计面板的位置。 可放在四个角中的任意一个， 避免挡住游戏本身的界面。",
+         "look.start.panel_corner.label": "帧率和统计面板位置",
+         "look.start.panel_opacity.about": "中面板和大面板背景的不透明度。立即生效。",
+diff --git a/native/crates/suspect-pc/src/panels/f1/base/at_once.rs b/native/crates/suspect-pc/src/panels/f1/base/at_once.rs
+index c77dcfa618f6609c372290a576242685e40eacfd..c6af8d09b21ab9c3dcbf8c32739234d3ee2dea1b 100644
+--- a/native/crates/suspect-pc/src/panels/f1/base/at_once.rs
++++ b/native/crates/suspect-pc/src/panels/f1/base/at_once.rs
+@@ -21,12 +21,16 @@ fn of_the_panel(row: &str) -> bool {
+     matches!(row, "panel_corner" | "panel_opacity" | "panel_color" | "panel_small_detail") || row.starts_with("stats_")
+ }
+ 
++fn of_the_notice(row: &str) -> bool {
++    matches!(row, "notice_corner" | "notice_scale" | "notice_seconds")
++}
++
+ fn of_the_rows(row: &str) -> bool {
+     rows::about(row).is_some_and(|r| matches!(r.does, Does::Now(_))) && rows::not_here(row).is_none()
+ }
+ 
+ pub(crate) fn is(row: &str) -> bool {
+-    of_the_rows(row) || of_the_panel(row) || of_the_mouse(row) || ways::is(row) || dualsense::is(row) || matches!(row, "generic_pads" | "hid_pads" | "hdr_paper_white")
++    of_the_rows(row) || of_the_panel(row) || of_the_notice(row) || of_the_mouse(row) || ways::is(row) || dualsense::is(row) || matches!(row, "generic_pads" | "hid_pads" | "hdr_paper_white")
+ }
+ 
+ /// Why such a row cannot be changed.
+@@ -69,6 +73,7 @@ pub(crate) fn set(row: &str, value: &str) -> bool {
+         _ if dualsense::is(row) => return dualsense::say(row, value),
+         _ if of_the_rows(row) => return rows::set(row, value),
+         _ if of_the_panel(row) => return overlay::set(row, value),
++        _ if of_the_notice(row) => return crate::panels::notice::set(row, value),
+         _ => return false,
+     }
+     true
+diff --git a/native/crates/suspect-pc/src/panels/f1/extra.rs b/native/crates/suspect-pc/src/panels/f1/extra.rs
+index 0727494744fd45ad3825c77ecfc72a7d6c8eb93c..c995222c396b6eda8105b3e467900bec7f922205 100644
+--- a/native/crates/suspect-pc/src/panels/f1/extra.rs
++++ b/native/crates/suspect-pc/src/panels/f1/extra.rs
+@@ -463,6 +463,40 @@ pub(super) const STARTS: &[Start] = &[
+         ],
+         first: Some("SUSPECT_NATIVE_PANEL_CORNER"),
+     },
++    Start {
++        key: "notice_corner",
++        store: Store::Menu,
++        values: &[
++            ("bottom-center", "look.corner.bottom_center"),
++            ("top-center", "look.corner.top_center"),
++            ("top-left", "look.corner.top_left"),
++            ("top-right", "look.corner.top_right"),
++            ("bottom-left", "look.corner.bottom_left"),
++            ("bottom-right", "look.corner.bottom_right"),
++        ],
++        first: Some("SUSPECT_NATIVE_NOTICE_CORNER"),
++    },
++    Start {
++        key: "notice_scale",
++        store: Store::Menu,
++        values: &[("100", "100%"), ("50", "50%"), ("60", "60%"), ("70", "70%"), ("80", "80%"), ("90", "90%"), ("110", "110%"), ("120", "120%"), ("130", "130%"), ("140", "140%"), ("150", "150%")],
++        first: Some("SUSPECT_NATIVE_NOTICE_SCALE"),
++    },
++    Start {
++        key: "notice_seconds",
++        store: Store::Menu,
++        values: &[
++            ("6", "6s"),
++            ("off", "menu.choice.off"),
++            ("1", "1s"),
++            ("2", "2s"),
++            ("3", "3s"),
++            ("4", "4s"),
++            ("8", "8s"),
++            ("10", "10s"),
++        ],
++        first: Some("SUSPECT_NATIVE_NOTICE_SECONDS"),
++    },
+     Start {
+         key: "panel_opacity",
+         store: Store::Menu,
+diff --git a/native/crates/suspect-pc/src/panels/f1/look.rs b/native/crates/suspect-pc/src/panels/f1/look.rs
+index 1bc6b10b229103c299d583a7c316b119f731e47f..47f0ae217db3ca1925245576dd9b5e7d2e208bc3 100644
+--- a/native/crates/suspect-pc/src/panels/f1/look.rs
++++ b/native/crates/suspect-pc/src/panels/f1/look.rs
+@@ -326,7 +326,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
+         "look.tab.display",
+         &[
+             // Darner's order: what is on the screen, then the window, the start and the rest.
+-            ("look.section.indicators", &["+what_limits_fps", "+fps_line", "+panel_corner", "+advisor"]),
++            ("look.section.indicators", &["+what_limits_fps", "+fps_line", "+panel_corner", "+notice_corner", "+notice_scale", "+notice_seconds", "+advisor"]),
+             ("look.section.hud", &["hud_placement", "hud_scale"]),
+             ("look.section.language", &["language", "+menu_key"]),
+             ("look.section.output", &["+display_mode", "+monitor", "+hdr", "+hdr_paper_white", "+hdr_max_nits", "sync_interval", "+tearing", "+pace"]),
+diff --git a/native/crates/suspect-pc/src/panels/mod.rs b/native/crates/suspect-pc/src/panels/mod.rs
+index ea6f04e05e381911dc93870ba8b92cb0fd15dcac..3564b00e602fd55455ed78ed1a11f08881f27c01 100644
+--- a/native/crates/suspect-pc/src/panels/mod.rs
++++ b/native/crates/suspect-pc/src/panels/mod.rs
+@@ -581,7 +581,7 @@ impl Panels {
+             self.painted[4] = self.awards.as_ref().and_then(|view| awards::paint(view, picture)).map(Arc::new);
+         }
+         if notice_changed {
+-            self.painted[2] = self.notices.page().and_then(|page| self.paint(&page, 1.0, Place::Below));
++            self.painted[2] = self.notices.page().and_then(|page| self.paint(&page, notice::scale(), notice::place()));
+         }
+         if figures == 0 {
+             (self.painted[1], self.overlay) = (None, Default::default());
+@@ -682,8 +682,11 @@ impl Panels {
+                 let margin = em.round() as u32;
+                 let at = match place {
+                     Place::Below => [free[0] / 2, free[1].saturating_sub(4 * margin)],
++                    Place::TopCenter => [free[0] / 2, margin.min(free[1])],
+                     Place::Left => free.map(|n| margin.min(n)),
+                     Place::Right => [free[0].saturating_sub(margin), margin.min(free[1])],
++                    Place::BottomLeft => [margin.min(free[0]), free[1].saturating_sub(margin)],
++                    Place::BottomRight => [free[0].saturating_sub(margin), free[1].saturating_sub(margin)],
+                 };
+                 Some(Arc::new(Pane { at, size, texels }))
+             }
+@@ -701,8 +704,12 @@ impl Panels {
+ enum Place {
+     /// In the middle, near the lower edge.
+     Below,
++    /// In the middle, near the upper edge.
++    TopCenter,
+     Left,
+     Right,
++    BottomLeft,
++    BottomRight,
+ }
+ 
+ #[cfg(test)]
+diff --git a/native/crates/suspect-pc/src/panels/notice.rs b/native/crates/suspect-pc/src/panels/notice.rs
+index 09e9562cc3acbbcf8b086f4616d7aec400391174..013208f17e054e7cd21b00d67d500065a970a2c9 100644
+--- a/native/crates/suspect-pc/src/panels/notice.rs
++++ b/native/crates/suspect-pc/src/panels/notice.rs
+@@ -1,20 +1,103 @@
+ //! Words that come over the picture by themselves for a few seconds: an achievement, a picture taken.
+ use std::collections::VecDeque;
+-use std::sync::Mutex;
++use std::sync::atomic::{AtomicU8, AtomicU32, Ordering::Relaxed};
++use std::sync::{Mutex, OnceLock};
+ use std::time::{Duration, Instant};
+ 
+ use super::page::*;
+-use super::{Event, lock, paint, tell};
++use super::{Event, Place, lock, paint, tell};
+ 
+-/// How long each is seen.
++/// How long each is seen by default.
+ const STAYS: Duration = Duration::from_secs(6);
+ /// How long one is seen that says why the game may not go on: it can come while somebody waits for the game to begin and looks away.
+ const LASTS: Duration = Duration::from_secs(40);
+-/// How long what a key just did is seen.
++/// How long what a key just did is seen by default.
+ const BRIEF: Duration = Duration::from_millis(1800);
+ /// So many may wait; what comes then is only in the log.
+ const MOST: usize = 16;
+ 
++/// Placement: 0=bottom-center, 1=top-center, 2=top-left, 3=top-right, 4=bottom-left, 5=bottom-right.
++static CORNER: AtomicU8 = AtomicU8::new(0);
++/// Scale percentage (50..=150).
++static SCALE_PCT: AtomicU32 = AtomicU32::new(100);
++/// Duration in seconds for normal notices (0 = off / hidden).
++static SECONDS: AtomicU32 = AtomicU32::new(6);
++static INIT: OnceLock<()> = OnceLock::new();
++
++fn init_from_env() {
++    INIT.get_or_init(|| {
++        if let Ok(v) = std::env::var("SUSPECT_NATIVE_NOTICE_CORNER") {
++            let _ = set("notice_corner", &v);
++        }
++        if let Ok(v) = std::env::var("SUSPECT_NATIVE_NOTICE_SCALE") {
++            let _ = set("notice_scale", &v);
++        }
++        if let Ok(v) = std::env::var("SUSPECT_NATIVE_NOTICE_SECONDS") {
++            let _ = set("notice_seconds", &v);
++        }
++    });
++}
++
++/// Applies a live notice option (`notice_corner`, `notice_scale`, `notice_seconds`).
++pub(crate) fn set(key: &str, value: &str) -> bool {
++    let v = value.trim();
++    match key {
++        "notice_corner" => {
++            let code = match v {
++                "top-center" => 1,
++                "top-left" => 2,
++                "top-right" => 3,
++                "bottom-left" => 4,
++                "bottom-right" => 5,
++                _ => 0,
++            };
++            CORNER.store(code, Relaxed);
++        }
++        "notice_scale" => {
++            let pct = v.trim_end_matches('%').parse::<u32>().unwrap_or(100).clamp(50, 150);
++            SCALE_PCT.store(pct, Relaxed);
++        }
++        "notice_seconds" => {
++            let secs = if matches!(v, "off" | "0" | "none" | "hidden") {
++                0
++            } else {
++                v.trim_end_matches('s').parse::<u32>().unwrap_or(6).clamp(1, 30)
++            };
++            SECONDS.store(secs, Relaxed);
++        }
++        _ => return false,
++    }
++    tell(Event::Changed);
++    true
++}
++
++pub(super) fn place() -> Place {
++    init_from_env();
++    match CORNER.load(Relaxed) {
++        1 => Place::TopCenter,
++        2 => Place::Left,
++        3 => Place::Right,
++        4 => Place::BottomLeft,
++        5 => Place::BottomRight,
++        _ => Place::Below,
++    }
++}
++
++pub(super) fn scale() -> f32 {
++    init_from_env();
++    SCALE_PCT.load(Relaxed).clamp(50, 150) as f32 / 100.0
++}
++
++fn stay_duration(is_brief: bool) -> Option<Duration> {
++    init_from_env();
++    let secs = SECONDS.load(Relaxed);
++    if secs == 0 {
++        return None;
++    }
++    let d = Duration::from_secs(u64::from(secs));
++    Some(if is_brief { d.min(BRIEF) } else { d })
++}
++
+ /// What one says: a line in small letters, and what it is about.
+ #[derive(Clone, PartialEq, Eq, Debug)]
+ pub(super) struct Notice {
+@@ -29,7 +112,13 @@ static AT_ONCE: Mutex<Option<Notice>> = Mutex::new(None);
+ 
+ /// Shows it as soon as those before it have been seen. From any thread; it does not wait.
+ pub(crate) fn show(head: impl Into<String>, text: impl Into<String>) {
+-    put(Notice { head: head.into(), text: text.into(), stays: STAYS });
++    let head = head.into();
++    let text = text.into();
++    let Some(stays) = stay_duration(false) else {
++        tracing::info!("notice (hidden): {head}: {text}");
++        return;
++    };
++    put(Notice { head, text, stays });
+ }
+ 
+ /// The same for what may keep the game from going on: it is seen for longer.
+@@ -54,8 +143,12 @@ fn put(notice: Notice) {
+ 
+ /// Shows what a key just did, at once and in the place of what is seen: that comes again afterwards, unless it was one of these.
+ pub(crate) fn brief(text: &str) {
++    let Some(stays) = stay_duration(true) else {
++        tracing::info!("notice (hidden): {text}");
++        return;
++    };
+     tracing::info!("notice: {text}");
+-    *lock(&AT_ONCE) = Some(Notice { head: String::new(), text: text.into(), stays: BRIEF });
++    *lock(&AT_ONCE) = Some(Notice { head: String::new(), text: text.into(), stays });
+     tell(Event::Changed);
+ }
+ 
+@@ -82,7 +175,8 @@ impl Notices {
+     }
+ 
+     fn interrupt(&mut self, brief: Notice, waiting: &mut VecDeque<Notice>, now: Instant) {
+-        if let Some((seen, until)) = self.now.replace((brief, now + BRIEF))
++        let stays = brief.stays;
++        if let Some((seen, until)) = self.now.replace((brief, now + stays))
+             && !seen.head.is_empty()
+             && now < until
+         {
+
+From 85bcd3d1c3212fb909f4f2ac8914468f6b5f8e9f Mon Sep 17 00:00:00 2001
+From: Frisk1127 <frisk1127@local>
+Date: Sat, 2 Jan 2027 17:06:57 +0800
+Subject: [PATCH 4/4] feat(input): support native Xbox Share button via
+ GameInput v3
+
+---
+ native/crates/suspect-pc/src/panels/mod.rs    |   2 +
+ .../suspect-pc/src/panels/share_button.rs     | 277 ++++++++++++++++++
+ 2 files changed, 279 insertions(+)
+ create mode 100644 native/crates/suspect-pc/src/panels/share_button.rs
+
+diff --git a/native/crates/suspect-pc/src/panels/mod.rs b/native/crates/suspect-pc/src/panels/mod.rs
+index 3564b00e602fd55455ed78ed1a11f08881f27c01..a33e54d9ab309a10fa7637409eeba178d91a6ba8 100644
+--- a/native/crates/suspect-pc/src/panels/mod.rs
++++ b/native/crates/suspect-pc/src/panels/mod.rs
+@@ -14,6 +14,7 @@ mod limits;
+ mod load;
+ mod notice;
+ mod overlay;
++mod share_button;
+ /// Has the log say what the card itself does (`overlay/temps.rs`).
+ pub(crate) use overlay::temps::for_the_log as card_in_the_log;
+ mod page;
+@@ -127,6 +128,7 @@ pub fn install() {
+     if figures > 0 || rows::limits() || rows::fps_line() || notice::waits() {
+         tell(Event::Changed);
+     }
++    share_button::install();
+ }
+ 
+ /// What this PC is, in a line for the log.
+diff --git a/native/crates/suspect-pc/src/panels/share_button.rs b/native/crates/suspect-pc/src/panels/share_button.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..b1be6d4234049b77b32b1ac63d2e1aa50fe6f68a
+--- /dev/null
++++ b/native/crates/suspect-pc/src/panels/share_button.rs
+@@ -0,0 +1,277 @@
++//! Native Xbox Series Share button listener via Windows `GameInput.dll` (v3).
++//! Triggers `crate::screenshot::take()` directly in-process without sending any
++//! keyboard event (so TrueKeys never switches icons or interrupts controller input).
++use std::ffi::c_void;
++use std::path::{Path, PathBuf};
++use std::sync::OnceLock;
++use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
++
++use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
++use windows_sys::Win32::System::SystemInformation::GetTickCount64;
++use windows_sys::Win32::System::Threading::{GetCurrentProcessId, Sleep};
++use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
++
++const GAMEINPUT_ENABLE_BACKGROUND_INPUT: u32 = 0x0000_0040;
++const GAMEINPUT_ENABLE_BACKGROUND_SHARE_BUTTON: u32 = 0x0000_0100;
++const GAMEINPUT_SYSTEM_BUTTON_SHARE: u32 = 0x0000_0002;
++const GAMEINPUT_KIND_GAMEPAD: u32 = 0x0004_0000;
++const GAMEINPUT_DEVICE_CONNECTED: u32 = 0x0000_0001;
++const GAMEINPUT_BLOCKING_ENUM: u32 = 2;
++
++#[repr(C)]
++struct Guid {
++    data1: u32,
++    data2: u16,
++    data3: u16,
++    data4: [u8; 8],
++}
++
++// GameInput::v3::IID_IGameInput ({20EFC1C7-5D9A-43BA-B26F-B807FA48609C})
++const IID_IGAMEINPUT_V3: Guid = Guid {
++    data1: 0x20ef_c1c7,
++    data2: 0x5d9a,
++    data3: 0x43ba,
++    data4: [0xb2, 0x6f, 0xb8, 0x07, 0xfa, 0x48, 0x60, 0x9c],
++};
++
++const SND_ASYNC: u32 = 0x0001;
++const SND_NODEFAULT: u32 = 0x0002;
++const SND_MEMORY: u32 = 0x0004;
++
++type PlaySoundFn = unsafe extern "system" fn(*const u8, *mut c_void, u32) -> i32;
++type GameInputInitializeFn = unsafe extern "system" fn(*const Guid, *mut *mut c_void) -> i32;
++
++static INSTALLED: AtomicBool = AtomicBool::new(false);
++static LAST_PRESS_MS: AtomicU64 = AtomicU64::new(0);
++static SHUTTER_WAV: OnceLock<Vec<u8>> = OnceLock::new();
++static PLAY_SOUND: OnceLock<Option<PlaySoundFn>> = OnceLock::new();
++
++// v3::IGameInput / IGameInputDevice vtable offsets (from Microsoft.GameInput 4.0.306).
++// IUnknown: 0=QI, 1=AddRef, 2=Release
++// IGameInput (v3): 3=GetCurrentTimestamp, 4=GetCurrentReading, 5=GetNextReading, 6=GetPreviousReading,
++//                  7=RegisterReadingCallback, 8=RegisterDeviceCallback, 9=RegisterSystemButtonCallback,
++//                  10=RegisterKeyboardLayoutCallback, 11=StopCallback, 12=UnregisterCallback,
++//                  13=CreateDispatcher, 14=FindDeviceFromId, 15=FindDeviceFromPlatformString,
++//                  16=SetFocusPolicy
++#[repr(C)]
++struct ComObject {
++    vtable: *const *const c_void,
++}
++
++fn wide(s: &str) -> Vec<u16> {
++    s.encode_utf16().chain(std::iter::once(0)).collect()
++}
++
++fn load_wav_file() -> Vec<u8> {
++    let mut candidates: Vec<PathBuf> = Vec::new();
++    if let Some(p) = std::env::var_os("SUSPECT_NATIVE_SHUTTER_WAV").filter(|v| !v.is_empty()) {
++        candidates.push(PathBuf::from(p));
++    }
++    if let Ok(exe) = std::env::current_exe()
++        && let Some(dir) = exe.parent()
++    {
++        candidates.push(dir.join("camera1.wav"));
++        candidates.push(dir.join("tools").join("screenshot-hotkey").join("camera1.wav"));
++        if let Some(parent) = dir.parent() {
++            candidates.push(parent.join("camera1.wav"));
++            candidates.push(parent.join("tools").join("screenshot-hotkey").join("camera1.wav"));
++        }
++    }
++    for path in candidates {
++        if let Ok(bytes) = std::fs::read(&path)
++            && !bytes.is_empty()
++        {
++            tracing::info!("share_button: loaded shutter sound from {}", path.display());
++            return bytes;
++        }
++    }
++    Vec::new()
++}
++
++fn play_shutter() {
++    let wav = SHUTTER_WAV.get_or_init(load_wav_file);
++    if wav.is_empty() {
++        return;
++    }
++    let play = PLAY_SOUND.get_or_init(|| {
++        // SAFETY: loading standard system library winmm.dll.
++        unsafe {
++            let name = wide("winmm.dll");
++            let module = LoadLibraryW(name.as_ptr());
++            if module.is_null() {
++                return None;
++            }
++            let proc = GetProcAddress(module, b"PlaySoundW\0".as_ptr())?;
++            Some(std::mem::transmute::<_, PlaySoundFn>(proc))
++        }
++    });
++    if let Some(f) = *play {
++        // SAFETY: wav lives in a static OnceLock for the entire process lifetime.
++        unsafe {
++            f(wav.as_ptr(), std::ptr::null_mut(), SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
++        }
++    }
++}
++
++fn is_our_window_foreground() -> bool {
++    // SAFETY: plain Win32 queries.
++    unsafe {
++        let fg = GetForegroundWindow();
++        if fg.is_null() {
++            return false;
++        }
++        let mut pid: u32 = 0;
++        GetWindowThreadProcessId(fg, &mut pid);
++        pid != 0 && pid == GetCurrentProcessId()
++    }
++}
++
++unsafe extern "system" fn on_system_button(
++    _token: u64,
++    _context: *mut c_void,
++    _device: *mut c_void,
++    _timestamp: u64,
++    current: u32,
++    previous: u32,
++) {
++    if (current & GAMEINPUT_SYSTEM_BUTTON_SHARE) == 0 || (previous & GAMEINPUT_SYSTEM_BUTTON_SHARE) != 0 {
++        return;
++    }
++    // SAFETY: GetTickCount64 has no preconditions.
++    let now = unsafe { GetTickCount64() };
++    let prev = LAST_PRESS_MS.load(Relaxed);
++    if now.saturating_sub(prev) < 250 {
++        return;
++    }
++    if LAST_PRESS_MS.compare_exchange(prev, now, Relaxed, Relaxed).is_err() {
++        return;
++    }
++    if is_our_window_foreground() {
++        play_shutter();
++        crate::screenshot::take();
++    }
++}
++
++unsafe extern "system" fn on_device_connected(
++    _token: u64,
++    _context: *mut c_void,
++    _device: *mut c_void,
++    _timestamp: u64,
++    status: u32,
++    _previous: u32,
++) {
++    if (status & GAMEINPUT_DEVICE_CONNECTED) != 0 {
++        tracing::debug!("share_button: gamepad connected");
++    }
++}
++
++fn run_listener() {
++    // Preload shutter sound before first press.
++    let _ = SHUTTER_WAV.get_or_init(load_wav_file);
++
++    // SAFETY: dynamically loads system GameInput.dll and initializes v3::IGameInput cleanly
++    // after the game finishes its own early input setup.
++    unsafe {
++        Sleep(3_000);
++        let redist = wide("GameInputRedist.dll");
++        let legacy = wide("GameInput.dll");
++        let mut module = LoadLibraryW(redist.as_ptr());
++        if module.is_null() {
++            module = LoadLibraryW(legacy.as_ptr());
++        }
++        if module.is_null() {
++            tracing::info!("share_button: GameInputRedist.dll/GameInput.dll not available; native Xbox Share disabled");
++            return;
++        }
++        let Some(init_ptr) = GetProcAddress(module, b"GameInputInitialize\0".as_ptr()) else {
++            tracing::info!("share_button: GameInputInitialize not found in GameInput DLL");
++            return;
++        };
++        let init: GameInputInitializeFn = std::mem::transmute(init_ptr);
++        let mut input_raw: *mut c_void = std::ptr::null_mut();
++        let hr = init(&IID_IGAMEINPUT_V3, &mut input_raw);
++        if hr < 0 || input_raw.is_null() {
++            tracing::info!("share_button: GameInputInitialize(v3) failed (0x{:08x})", hr as u32);
++            return;
++        }
++        let input = input_raw as *mut ComObject;
++        let vt = (*input).vtable;
++
++        // SetFocusPolicy (slot 16)
++        type SetFocusPolicyFn = unsafe extern "system" fn(*mut c_void, u32);
++        let set_focus: SetFocusPolicyFn = std::mem::transmute(*vt.add(16));
++        set_focus(input_raw, GAMEINPUT_ENABLE_BACKGROUND_INPUT | GAMEINPUT_ENABLE_BACKGROUND_SHARE_BUTTON);
++
++        // RegisterSystemButtonCallback (slot 9)
++        type RegSysBtnFn = unsafe extern "system" fn(
++            *mut c_void,
++            *mut c_void,
++            u32,
++            *mut c_void,
++            unsafe extern "system" fn(u64, *mut c_void, *mut c_void, u64, u32, u32),
++            *mut u64,
++        ) -> i32;
++        let reg_sys: RegSysBtnFn = std::mem::transmute(*vt.add(9));
++        let mut btn_token: u64 = 0;
++        let sub = reg_sys(
++            input_raw,
++            std::ptr::null_mut(),
++            GAMEINPUT_SYSTEM_BUTTON_SHARE,
++            std::ptr::null_mut(),
++            on_system_button,
++            &mut btn_token,
++        );
++        if sub < 0 {
++            tracing::warn!("share_button: RegisterSystemButtonCallback failed (0x{:08x})", sub as u32);
++            type ReleaseFn = unsafe extern "system" fn(*mut c_void) -> u32;
++            let release: ReleaseFn = std::mem::transmute(*vt.add(2));
++            release(input_raw);
++            return;
++        }
++
++        // RegisterDeviceCallback (slot 8) keeps GameInput device enumeration warm.
++        type RegDevFn = unsafe extern "system" fn(
++            *mut c_void,
++            *mut c_void,
++            u32,
++            u32,
++            u32,
++            *mut c_void,
++            unsafe extern "system" fn(u64, *mut c_void, *mut c_void, u64, u32, u32),
++            *mut u64,
++        ) -> i32;
++        let reg_dev: RegDevFn = std::mem::transmute(*vt.add(8));
++        let mut dev_token: u64 = 0;
++        let _ = reg_dev(
++            input_raw,
++            std::ptr::null_mut(),
++            GAMEINPUT_KIND_GAMEPAD,
++            GAMEINPUT_DEVICE_CONNECTED,
++            GAMEINPUT_BLOCKING_ENUM,
++            std::ptr::null_mut(),
++            on_device_connected,
++            &mut dev_token,
++        );
++
++        tracing::info!("share_button: listening for native Xbox Share via GameInput v3");
++        loop {
++            Sleep(60_000);
++        }
++    }
++}
++
++/// Starts the native Xbox Share button listener thread once (safe to call from `panels::install`).
++pub(super) fn install() {
++    if std::env::var("SUSPECT_NATIVE_SHARE_BUTTON").is_ok_and(|v| v.trim() == "0") {
++        return;
++    }
++    if INSTALLED.swap(true, Relaxed) {
++        return;
++    }
++    if let Err(e) = std::thread::Builder::new().name("pc-share-button".into()).spawn(run_listener) {
++        tracing::warn!("share_button: failed to start thread: {e}");
++    }
++}
++
++#[allow(dead_code)]
++fn _unused_path_ref(_: &Path) {}
