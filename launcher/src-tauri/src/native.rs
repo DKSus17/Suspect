@@ -307,10 +307,10 @@ pub(crate) fn first_settings(home: &Home, pc: &Pc) {
     }
 }
 
-/// NVIDIA's files that this launcher has (Streamline 2.14.16, the release Native fetches itself), lent or in a Classic
-/// version: the folder of the DLSS models and Streamline's.
+/// The DLSS models and Streamline (2.14.16, the release Native fetches itself), lent, in a Classic version or
+/// beside Native. Its own pacing also looks in the named Streamline folder for nvngx_dlssg.dll.
 pub(crate) fn nvidia_files(home: &Home) -> Option<(PathBuf, Option<PathBuf>)> {
-    std::iter::once(lent(home)).chain(engine::installed(home).into_iter().map(|i| home.versions().join(i.tag))).find(|v| v.join("dlss").join("nvngx_dlss.dll").is_file()).map(|v| {
+    std::iter::once(lent(home)).chain(engine::installed(home).into_iter().map(|i| home.versions().join(i.tag))).chain([dir(home)]).find(|v| v.join("dlss").join("nvngx_dlss.dll").is_file()).map(|v| {
         let streamline = v.join("streamline");
         // Native takes a named folder only whole (`render/streamline.rs`): one with a part missing turns frame
         // generation off instead of looking further.
@@ -1996,6 +1996,17 @@ mod tests {
             file(sdk.join(name));
         }
         assert!(!files(home, Arch::Ampere).dlss);
+        // A split installation beside Native. Its own pacing needs to find DLSS-G in streamline too.
+        let beside = dir(home);
+        let streamline = beside.join("streamline");
+        file(beside.join("dlss/nvngx_dlss.dll"));
+        for dll in ["sl.interposer.dll", "sl.common.dll", "sl.dlss_g.dll", "sl.reflex.dll", "sl.pcl.dll"] {
+            file(streamline.join(dll));
+        }
+        let named = || plan(home, &cfg, &pc).unwrap().env.get("SUSPECT_NATIVE_STREAMLINE_DIR").cloned();
+        assert_eq!(named(), None, "never name an incomplete folder");
+        file(streamline.join("nvngx_dlssg.dll"));
+        assert_eq!(named(), Some(streamline.display().to_string()), "direct NGX also needs the frame generator beside Native");
         file(sdk.join(FETCHED_NVIDIA[8]));
         assert!(files(home, Arch::Ampere).dlss && given().is_none());
         let models = lent(home).join("dlss");
