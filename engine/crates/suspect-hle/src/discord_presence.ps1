@@ -97,8 +97,8 @@ function Get-PresenceText {
     $w = $words[$script:presenceLanguage]
     if (!$w) { $w = $words.en }
     $m = Read-PresenceMap
-    $details = $w[0] + ' VIctory Suspect'
-    $state = ('VIctory Suspect ' + $script:Version).Trim()
+    $details = $w[0] + ' Suspect'
+    $state = ('Suspect Classic ' + $script:Version).Trim()
     if ($null -ne $m) {
         $movement = @()
         if ($m.Actor -in 1,2,3) { $movement += @('','Jason','Lucia','Mandy')[$m.Actor] }
@@ -200,11 +200,11 @@ function New-PresenceActivity([bool]$Artwork, [bool]$Button = $true) {
         instance=$false
     }
     if ($Artwork -and $script:ImageKey) {
-        $activity.assets=@{large_image=$script:ImageKey;large_text='VIctory Suspect'}
+        $activity.assets=@{large_image=$script:ImageKey;large_text='Suspect'}
     }
     # Shown to others who look at the profile, not to the player.
     if ($Button -and $script:PlayUrl) {
-        $activity.buttons=@(@{label='VIctory Suspect';url=$script:PlayUrl})
+        $activity.buttons=@(@{label='Suspect';url=$script:PlayUrl})
     }
     return $activity
 }

@@ -221,13 +221,13 @@ fn asked_for(menu: &Menu, row: Row) -> bool {
 /// How a row's technology stands now: what runs, what it waits for or that it does not; `None` for the other rows.
 pub(super) fn running_now(menu: &Menu, row: Row) -> Option<(String, Rgb)> {
     if matches!(row, Row::Own(i) if OWN[i].key == speakers::KEY) {
-        return status::words().map(|words| (words, if status::falls_short() { theme::AMBER } else { theme::GREEN }));
+        return status::words().map(|words| (words, if status::falls_short() { theme::WARN } else { theme::ACCENT }));
     }
     Some(match running::standing(runs_as(row)?) {
-        State::On(words) => (words, theme::GREEN),
+        State::On(words) => (words, theme::ACCENT),
         State::Held(_) if !asked_for(menu, row) => (t("menu.choice.off").to_owned(), theme::DIM),
-        State::Held(why) if running::passing(&why) => (why, theme::AMBER),
-        State::Held(_) => (t("perf.not_running").to_owned(), theme::AMBER),
+        State::Held(why) if running::passing(&why) => (why, theme::WARN),
+        State::Held(_) => (t("perf.not_running").to_owned(), theme::WARN),
         State::Off => (t("menu.choice.off").to_owned(), theme::DIM),
     })
 }
@@ -255,7 +255,8 @@ pub(super) fn standing(id: SettingId) -> String {
     use SettingId as S;
     match id {
         S::Upscaler | S::UpscaleQuality | S::RayReconstruction | S::RrRaw => suspect_gpu::dlss::status(),
-        S::FrameGen | S::StreamlineFg | S::MfgUnlocker => suspect_gpu::dlssfg::status(),
+        S::MfgUnlocker => suspect_gpu::mfg::left_out().map_or_else(suspect_gpu::dlssfg::status, str::to_owned),
+        S::FrameGen | S::StreamlineFg => suspect_gpu::dlssfg::status(),
         S::Reflex => suspect_gpu::reflex::status(),
         S::FrameWarp => suspect_gpu::framewarp::status().unwrap_or_default(),
         S::Sharpening | S::SharpenMode => suspect_gpu::sharpen::status(),

@@ -1020,12 +1020,12 @@ fn conflict_badge(p: &mut Painter, x: f32, cy: f32) -> f32 {
     );
     p.rect(
         Rect::new(x + 9.0, cy - 6.0, 2.0, 8.0),
-        vd::TEXT_PRIMARY,
+        vd::ON_ACCENT,
         1.0,
     );
     p.rect(
         Rect::new(x + 9.0, cy + 4.0, 2.0, 2.0),
-        vd::TEXT_PRIMARY,
+        vd::ON_ACCENT,
         1.0,
     );
     let w = p.text(
@@ -1242,7 +1242,7 @@ fn launcher_graphics(p: &mut Painter, state: &SceneState) {
                 let pill_label = "Skodar FG 2×";
                 let pw = p.measure(pill_label, ty::LABEL, false) + 28.0;
                 let pill = Rect::new(rx - 52.0 - 16.0 - pw, cy - 17.0, pw, 34.0);
-                p.border(pill, vd::ACCENT_CORAL, 1.5, vd::RADIUS_PILL, None);
+                p.border(pill, vd::BORDER_ICE, 1.5, vd::RADIUS_PILL, None);
                 p.text(
                     pill_label,
                     pill.x + 14.0,

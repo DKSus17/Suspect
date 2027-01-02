@@ -59,7 +59,7 @@ fn word(doc: &UnifiedDoc, id: &str) -> String {
     settings::find(id).map(|d| d.read(doc)).unwrap_or_default()
 }
 
-fn set(doc: &mut UnifiedDoc, id: &str, text: &str) {
+pub(crate) fn set(doc: &mut UnifiedDoc, id: &str, text: &str) {
     if let Some(def) = settings::find(id) {
         if let Some(v) = def.value(text) {
             doc.set(def.section(), def.key(), v);
@@ -158,7 +158,7 @@ pub fn plan(home: &Home, cfg: &Config, pc: &Pc, extra: &Extra, version: Installe
     // The gentle start stays with the program that every processor runs.
     let asked = if extra.safe { Some("x86-64-v3".to_string()) } else { override_of(&doc, "SUSPECT_CPU_VARIANT") };
     let exe = crate::engine::program(&root, asked.as_deref());
-    if exe.ends_with(home::ENGINE_ZEN5) {
+    if home::ENGINE_ZEN5_NAMES.iter().any(|name| exe.ends_with(name)) {
         noted.insert("cpu_variant".into(), "znver5".into());
     }
     Ok(Start {
@@ -183,7 +183,7 @@ pub fn plan(home: &Home, cfg: &Config, pc: &Pc, extra: &Extra, version: Installe
 }
 
 /// `run <title> --execute --console X --config F --progress-file F [--stream-budget MB] [--card-budget MB] --`.
-fn arguments(title: &Path, console: &str, config: &Path, progress: &Path, doc: &UnifiedDoc) -> Vec<String> {
+pub(crate) fn arguments(title: &Path, console: &str, config: &Path, progress: &Path, doc: &UnifiedDoc) -> Vec<String> {
     let text = |p: &Path| p.display().to_string();
     let mut args = vec!["run".into(), text(title), "--execute".into(), "--console".into(), console.into(), "--config".into(), text(config), "--progress-file".into(), text(progress)];
     for (flag, id) in [("--stream-budget", "graphics.stream_budget"), ("--card-budget", "graphics.card_budget")] {
@@ -197,7 +197,7 @@ fn arguments(title: &Path, console: &str, config: &Path, progress: &Path, doc: &
 }
 
 /// The variables the settings ask for. `inherited`: this program's own environment.
-fn environment(home: &Home, cache: &Path, doc: &UnifiedDoc, pc: &Pc, effective: &EffectivePipeline, unlocker: bool, inherited: &dyn Fn(&str) -> Option<String>) -> BTreeMap<String, String> {
+pub(crate) fn environment(home: &Home, cache: &Path, doc: &UnifiedDoc, pc: &Pc, effective: &EffectivePipeline, unlocker: bool, inherited: &dyn Fn(&str) -> Option<String>) -> BTreeMap<String, String> {
     let mut env = BTreeMap::from([("SUSPECT_CACHE_DIR".to_string(), cache.display().to_string()), ("SUSPECT_DATA_DIR".to_string(), home.data().display().to_string())]);
     // Large memory pages, except where memory is short: they cannot be given back in small pieces. Windows
     // refuses them quietly to a player without the right.
@@ -394,8 +394,12 @@ fn settle_keyboard_plugin(root: &Path, engines: bool) -> Result<(), String> {
 
 const GPU_CHOICES: &str = r"Software\Microsoft\DirectX\UserGpuPreferences";
 
-/// Windows' graphics choice for the program: the fast card, unless one was already chosen for it in Windows.
-fn gpu_choice(present: Option<&str>) -> Option<String> {
+/// Windows' graphics choice for the program: the fast card, unless one was already chosen for it in Windows. With
+/// none said of it yet, what was said of it where its folder was before 3.0.0 (`before`) is taken as it is.
+fn gpu_choice(present: Option<&str>, before: Option<&str>) -> Option<String> {
+    if let (None, Some(before)) = (present, before.filter(|b| !b.is_empty())) {
+        return Some(before.to_string());
+    }
     let present = present.unwrap_or_default();
     (!present.contains("GpuPreference=")).then(|| format!("{present}{}GpuPreference=2;", if present.is_empty() || present.ends_with(';') { "" } else { ";" }))
 }
@@ -405,32 +409,45 @@ fn game_entry(exe: &Path) -> String {
     format!(r"System\GameConfigStore\Children\VIctorySuspect-{}", exe.file_name().unwrap_or_default().to_string_lossy().replace('.', "_"))
 }
 
+use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_DWORD, REG_SZ, REG_VALUE_TYPE};
+
+/// Values of this user's own in Windows' registry. A refusal is not said: nothing of a start depends on them.
+fn reg_put(key: &str, values: &[(&str, REG_VALUE_TYPE, Vec<u8>)]) {
+    use windows::core::HSTRING;
+    use windows::Win32::System::Registry::{RegCloseKey, RegCreateKeyW, RegSetValueExW, HKEY};
+    let mut open = HKEY::default();
+    // SAFETY: a key of ours, closed here; the names and the bytes live through the calls.
+    unsafe {
+        if RegCreateKeyW(HKEY_CURRENT_USER, &HSTRING::from(key), &mut open).is_err() {
+            return;
+        }
+        for (name, kind, bytes) in values {
+            let _ = RegSetValueExW(open, &HSTRING::from(*name), None, *kind, Some(bytes));
+        }
+        let _ = RegCloseKey(open);
+    }
+}
+
+fn reg_text(s: &str) -> Vec<u8> {
+    s.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect()
+}
+
+/// Writes [`gpu_choice`] for the program in Windows' list (`key`), which names each by its whole path: `before` is
+/// the path it had while the data folder had its earlier name. Nothing of that one is taken away.
+fn choose_gpu(key: &str, exe: &Path, before: Option<&Path>) {
+    let said = |path: &Path| crate::gpu::reg_string(HKEY_CURRENT_USER, key, &path.display().to_string());
+    if let Some(choice) = gpu_choice(said(exe).as_deref(), before.and_then(said).as_deref()) {
+        reg_put(key, &[(&exe.display().to_string(), REG_SZ, reg_text(&choice))]);
+    }
+}
+
 /// Tells Windows what the program is, for this user alone. A refusal changes nothing of the start.
 fn register(exe: &Path) {
-    use windows::core::HSTRING;
-    use windows::Win32::System::Registry::{RegCloseKey, RegCreateKeyW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, REG_DWORD, REG_SZ, REG_VALUE_TYPE};
     if cfg!(test) || !exe.is_absolute() {
         return;
     }
-    let write = |key: &str, values: &[(&str, REG_VALUE_TYPE, Vec<u8>)]| {
-        let mut open = HKEY::default();
-        // SAFETY: a key of ours, closed here; the names and the bytes live through the calls.
-        unsafe {
-            if RegCreateKeyW(HKEY_CURRENT_USER, &HSTRING::from(key), &mut open).is_err() {
-                return;
-            }
-            for (name, kind, bytes) in values {
-                let _ = RegSetValueExW(open, &HSTRING::from(*name), None, *kind, Some(bytes));
-            }
-            let _ = RegCloseKey(open);
-        }
-    };
-    let text = |s: &str| s.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect::<Vec<u8>>();
-    let path = exe.display().to_string();
-    if let Some(choice) = gpu_choice(crate::gpu::reg_string(HKEY_CURRENT_USER, GPU_CHOICES, &path).as_deref()) {
-        write(GPU_CHOICES, &[(&path, REG_SZ, text(&choice))]);
-    }
-    write(&game_entry(exe), &[("MatchedExeFullPath", REG_SZ, text(&path)), ("Flags", REG_DWORD, 0x11u32.to_le_bytes().to_vec())]);
+    choose_gpu(GPU_CHOICES, exe, home::before(exe).as_deref());
+    reg_put(&game_entry(exe), &[("MatchedExeFullPath", REG_SZ, reg_text(&exe.display().to_string())), ("Flags", REG_DWORD, 0x11u32.to_le_bytes().to_vec())]);
 }
 
 // ---- how far the engine is ----
@@ -488,6 +505,32 @@ fn said(b: &Build, pace: &mut Pace) -> Progress {
         p.percent = Some(100.0 * done as f64 / total as f64);
     }
     p
+}
+
+/// Stays with a benchmark's start (`virage_run.rs`) until its game is closed: its exit code, `None` when Cancel ended it
+/// with its window there. Unlike in [`wait`], Cancel ends the game too.
+pub(crate) fn follow(mut child: Child, start: &Start, say: &dyn Fn(Progress)) -> Result<Option<u32>, String> {
+    let (mut last, mut pace) = (Build::default(), Pace::default());
+    let ready = |b: &Build| b.phase == "window_ready";
+    loop {
+        if let Some(now) = build(&start.progress).filter(|b| *b != last && !ready(&last)) {
+            last = now;
+            let said = if ready(&last) { Progress { state: "running", ..Progress::default() } } else { said(&last, &mut pace) };
+            say(Progress { engine: crate::native::CLASSIC, ..said });
+        }
+        if crate::engine::cancelled() {
+            // The engine starts itself again when it changes the driver's profile: that one goes too.
+            crate::native::end_tree(child.id());
+            let _ = child.kill();
+            let _ = child.wait();
+            settings::end_engine(last.pid, &start.root);
+            return if ready(&last) { Ok(None) } else { Err("cancelled".into()) };
+        }
+        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+            return Ok(Some(status.code().unwrap_or(-1) as u32));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(300));
+    }
 }
 
 /// How a run ended, and whether the game's window ever came.
@@ -563,7 +606,7 @@ mod tests {
         std::fs::write(version.join(ENGINE_EXE), "x").unwrap();
         std::fs::write(game.join(GAME_EXE), "x").unwrap();
         let cfg = Config { game_dir: game.display().to_string(), selected: "v2.0.0".into(), ..Config::default() };
-        crate::carry::settle(&s.0, &cfg).unwrap();
+        crate::carry::settle(&s.0, &cfg, Arch::Unknown).unwrap();
         (s, cfg)
     }
     fn choose(home: &Home, options: &[(&str, &str)]) {
@@ -618,7 +661,7 @@ mod tests {
         let plain = start(&s, &cfg, &machine, &Extra::default());
         assert!(FOLDERS.iter().chain(&OURS).all(|k| plain.env.contains_key(*k)) && rest(&plain).is_empty(), "{:?}", plain.env);
         assert!(plain.env["SUSPECT_CACHE_DIR"].ends_with("suspect-cache-2") && plain.env["SUSPECT_DATA_DIR"].ends_with("data"));
-        assert!(plain.settings.is_empty(), "nothing chosen: {:?}", plain.settings);
+        assert!(plain.settings.iter().map(|(id, word)| (id.as_str(), word.as_str())).eq([("controls.keyboard_driving", "on"), ("controls.preset", "classic")]), "what a new install has: {:?}", plain.settings);
         // Every option at another word than its default, but the two that need a variable by themselves and the one that
         // stops this engine, of before 2.1.0 (it has no row in F10, so nothing changed there is undone).
         let mut doc = settings::load(&settings::path(&s.0)).unwrap();
@@ -1067,10 +1110,42 @@ mod tests {
 
     #[test]
     fn windows_is_told_of_the_program_without_undoing_the_players_choice() {
-        assert_eq!(gpu_choice(None).as_deref(), Some("GpuPreference=2;"));
-        assert_eq!(gpu_choice(Some("SwapEffectUpgradeEnable=1;")).as_deref(), Some("SwapEffectUpgradeEnable=1;GpuPreference=2;"));
-        assert_eq!(gpu_choice(Some("GpuPreference=1;")), None);
+        assert_eq!(gpu_choice(None, None).as_deref(), Some("GpuPreference=2;"));
+        assert_eq!(gpu_choice(Some("SwapEffectUpgradeEnable=1;"), None).as_deref(), Some("SwapEffectUpgradeEnable=1;GpuPreference=2;"));
+        assert_eq!(gpu_choice(Some("GpuPreference=1;"), None), None);
+        // What was chosen for it under the folder's earlier name is taken as it is, and only while nothing is said here.
+        assert_eq!(gpu_choice(None, Some("GpuPreference=1;")).as_deref(), Some("GpuPreference=1;"));
+        assert_eq!(gpu_choice(None, Some("")).as_deref(), Some("GpuPreference=2;"));
+        assert_eq!(gpu_choice(Some("GpuPreference=2;"), Some("GpuPreference=1;")), None);
+        assert_eq!(gpu_choice(Some("SwapEffectUpgradeEnable=1;"), Some("GpuPreference=1;")).as_deref(), Some("SwapEffectUpgradeEnable=1;GpuPreference=2;"));
+        // The name Windows knows the game by keeps the word it had: it is no folder and no file of ours.
         assert_eq!(game_entry(Path::new(r"C:\v\victory-suspect.exe")), r"System\GameConfigStore\Children\VIctorySuspect-victory-suspect_exe");
+        assert_eq!(game_entry(Path::new(r"C:\v\suspect-classic.exe")), r"System\GameConfigStore\Children\VIctorySuspect-suspect-classic_exe");
+    }
+
+    /// In a key of this test's own, made and deleted here: the player's list of graphics choices is never touched.
+    #[test]
+    fn the_graphics_choice_follows_the_program_to_the_folders_new_name() {
+        use windows::core::HSTRING;
+        use windows::Win32::System::Registry::RegDeleteTreeW;
+        let root = format!(r"Software\Suspect-Launcher-Test-{}", std::process::id());
+        let key = format!(r"{root}\UserGpuPreferences");
+        let said = |path: &Path| crate::gpu::reg_string(HKEY_CURRENT_USER, &key, &path.display().to_string());
+        let old = |n: u8| PathBuf::from(format!(r"C:\Users\p\AppData\Local\VIctorySuspect\versions\v{n}\victory-suspect.exe"));
+        let new = |n: u8| PathBuf::from(format!(r"C:\Users\p\AppData\Local\Suspect\versions\v{n}\victory-suspect.exe"));
+        // The player chose the saving card for the first; nothing was ever said of the second; the third has a word here already.
+        reg_put(&key, &[(&old(1).display().to_string(), REG_SZ, reg_text("GpuPreference=1;")), (&old(3).display().to_string(), REG_SZ, reg_text("GpuPreference=1;")), (&new(3).display().to_string(), REG_SZ, reg_text("GpuPreference=2;AutoHDREnable=1;"))]);
+        for n in 1..=3 {
+            choose_gpu(&key, &new(n), Some(&old(n)));
+        }
+        let now: Vec<_> = (1..=3).map(|n| (said(&new(n)), said(&old(n)))).collect();
+        // SAFETY: the key this test made, by its own name, and nothing above it.
+        let gone = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(root.as_str())) };
+        let one = |s: &str| Some(s.to_string());
+        assert_eq!(now, [(one("GpuPreference=1;"), one("GpuPreference=1;")), (one("GpuPreference=2;"), None), (one("GpuPreference=2;AutoHDREnable=1;"), one("GpuPreference=1;"))]);
+        assert!(gone.is_ok() && said(&new(1)).is_none(), "the test's key is deleted");
+        // A path that was never under the earlier name has nothing to follow.
+        assert_eq!(home::before(Path::new(r"D:\Games\Suspect\versions\v1\suspect-classic.exe")), None);
     }
 
     /// The whole of a first start as the window sees it, with a program that only waits in the engine's place.

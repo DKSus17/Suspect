@@ -1,29 +1,30 @@
-//! The SUSPECT mark, the S of `launcher/branding/SUSPECT.svg`, drawn with the painter's rectangles: the painter has no
-//! picture and no free shape. Each pixel row of the output is worked out from the mark's outline, so its edges are as
-//! fine as the screen's pixels at any size. Nothing is allocated.
+//! The SUSPECT mark, the two-piece S of the web's `assets/s.svg`, drawn with the painter's rectangles: the painter has
+//! no picture and no free shape. Each pixel row of the output is worked out from the mark's outline, so its edges are
+//! as fine as the screen's pixels at any size. Nothing is allocated.
 
 use suspect_ui::primitives::Rect;
 use suspect_ui::theme::Rgba;
 use suspect_ui::views::Painter;
 
-pub const INK: Rgba = Rgba::hex(0xB9F529);
-/// The drawing's own size, a tenth of the SVG's; [`paint`] scales it.
-pub const WIDE: f32 = 108.0;
-pub const HIGH: f32 = 61.6;
+/// Cold white: the mark's one colour up to 24 units tall.
+pub const INK: Rgba = Rgba::hex(0xF8FAFF);
+/// The mark's silver from 32 units up, along its diagonal: white, ice blue, cold white. [`paint_silver`] draws it.
+pub const SILVER: [Rgba; 3] = [Rgba::hex(0xFFFFFF), Rgba::hex(0xC1D5EF), INK];
+/// The drawing's own size, the SVG's view box; [`paint`] scales it.
+pub const WIDE: f32 = 42.0;
+pub const HIGH: f32 = 46.0;
 
-/// The upper half of the S (`mantenimiento/logo_suspect.py --outline`).
-const UPPER: [(f32, f32); 53] = [
-    (108.00, 0.00), (37.80, 0.00), (35.71, 0.08), (33.62, 0.32), (31.53, 0.72), (29.47, 1.26), (27.44, 1.93),
-    (25.45, 2.74), (23.52, 3.68), (21.66, 4.73), (19.88, 5.89), (18.19, 7.15), (16.60, 8.51), (15.13, 9.96),
-    (13.79, 11.49), (12.59, 13.09), (11.55, 14.77), (10.66, 16.50), (9.95, 18.29), (9.43, 20.12), (9.11, 21.99),
-    (9.00, 23.90), (9.13, 26.00), (9.51, 27.98), (10.12, 29.82), (10.97, 31.53), (12.02, 33.09), (13.28, 34.48),
-    (14.72, 35.68), (16.33, 36.70), (18.11, 37.51), (20.04, 38.11), (22.11, 38.48), (24.30, 38.60), (42.00, 38.60),
-    (59.60, 23.00), (35.10, 23.00), (34.02, 22.93), (33.11, 22.74), (32.38, 22.43), (31.82, 22.02), (31.45, 21.50),
-    (31.27, 20.89), (31.30, 20.20), (31.58, 19.37), (32.11, 18.55), (32.85, 17.78), (33.76, 17.07), (34.81, 16.48),
-    (35.95, 16.01), (37.16, 15.71), (38.40, 15.60), (94.60, 15.60),
+/// The upper piece of the S, its curves flattened (`flatten_s.py` over the SVG's path).
+const UPPER: [(f32, f32); 41] = [
+    (41.00, 4.00), (39.52, 3.01), (37.70, 2.18), (35.58, 1.52), (33.21, 1.06), (30.64, 0.78), (27.93, 0.72),
+    (25.12, 0.88), (22.27, 1.26), (19.42, 1.88), (16.63, 2.76), (13.94, 3.90), (11.40, 5.31), (9.07, 7.01),
+    (7.00, 9.00), (5.22, 11.31), (4.06, 13.44), (3.48, 15.39), (3.43, 17.16), (3.88, 18.75), (4.77, 20.16),
+    (6.07, 21.39), (7.74, 22.44), (9.73, 23.31), (12.00, 24.00), (30.00, 19.00), (20.00, 16.00), (18.82, 15.32),
+    (18.25, 14.53), (18.24, 13.66), (18.75, 12.78), (19.73, 11.92), (21.12, 11.13), (22.90, 10.48), (25.00, 10.00),
+    (27.00, 9.58), (29.04, 9.33), (31.12, 9.25), (33.30, 9.33), (35.58, 9.58), (38.00, 10.00),
 ];
 
-/// The lower half: the same turned half round.
+/// The lower piece: the same turned half round.
 const LOWER: [(f32, f32); UPPER.len()] = {
     let mut turned = UPPER;
     let mut i = 0;
@@ -34,7 +35,7 @@ const LOWER: [(f32, f32); UPPER.len()] = {
     turned
 };
 
-/// The two halves, in the drawing's units.
+/// The two pieces, in the drawing's units.
 pub const OUTLINES: [&[(f32, f32)]; 2] = [&UPPER, &LOWER];
 
 /// The most pixels a row may have.
@@ -74,16 +75,33 @@ fn spans(outline: &[(f32, f32)], y: f32, mut span: impl FnMut(f32, f32)) {
     }
 }
 
+/// The colour `t` of the way along `stops`.
+fn along(stops: [Rgba; 3], t: f32) -> Rgba {
+    if t < 0.5 { stops[0].mix_srgb(stops[1], t * 2.0) } else { stops[1].mix_srgb(stops[2], t * 2.0 - 1.0) }
+}
+
 /// The logo `high` tall, its left top corner at `x`, `y`.
 pub fn paint(p: &mut Painter, x: f32, y: f32, high: f32, color: Rgba) {
+    draw(p, x, y, high, [color; 3]);
+}
+
+/// The logo in its silver, for 32 units of height and up.
+pub fn paint_silver(p: &mut Painter, x: f32, y: f32, high: f32) {
+    draw(p, x, y, high, SILVER);
+}
+
+/// The logo in `stops`, from its left top corner to its right bottom one.
+fn draw(p: &mut Painter, x: f32, y: f32, high: f32, stops: [Rgba; 3]) {
     let s = p.s;
     let (left, top) = ((x * s).round(), (y * s).round());
     let scale = (high * s / HIGH).min(MOST as f32 / WIDE);
     if scale <= 0.0 {
         return;
     }
+    let flat = stops[0] == stops[1] && stops[1] == stops[2];
+    let (wide, tall) = (WIDE * scale, HIGH * scale);
     let step = STEPS as u8;
-    for line in 0..(HIGH * scale).ceil() as usize {
+    for line in 0..tall.ceil() as usize {
         let mut row = [0.0f32; MOST];
         for k in 0..LINES {
             let y = (line as f32 + (k as f32 + 0.5) / LINES as f32) / scale;
@@ -100,9 +118,17 @@ pub fn paint(p: &mut Painter, x: f32, y: f32, high: f32, color: Rgba) {
                 end += 1;
             }
             if l > 0 {
-                let alpha = (u16::from(color.a) * u16::from(l) / u16::from(step)) as u8;
                 let r = Rect::new((left + start as f32) / s, (top + line as f32) / s, (end - start) as f32 / s, 1.0 / s);
-                p.rect(r, color.with_alpha(alpha), 0.0);
+                let ink = |at: f32| {
+                    let c = along(stops, ((at / wide + line as f32 / tall) * 0.5).clamp(0.0, 1.0));
+                    c.with_alpha((u16::from(c.a) * u16::from(l) / u16::from(step)) as u8)
+                };
+                if flat {
+                    p.rect(r, ink(0.0), 0.0);
+                } else {
+                    let (a, b) = (start as f32, end as f32);
+                    p.gradient(r, [ink(a), ink((a + b) * 0.5), ink(b)], 90.0, 0.0);
+                }
             }
             start = end;
         }
@@ -145,5 +171,21 @@ mod tests {
         for &(x, y) in OUTLINES.into_iter().flatten() {
             assert!((0.0..=WIDE).contains(&x) && (0.0..=HIGH).contains(&y), "{x}, {y}");
         }
+    }
+
+    /// The two pieces of the web's S: each as the SVG's path encloses, the lower one the upper turned half round.
+    #[test]
+    fn the_mark_is_the_two_piece_s_of_the_web() {
+        assert_eq!((WIDE, HIGH), (42.0, 46.0));
+        for outline in OUTLINES {
+            assert!((area(outline) - 462.7).abs() < 1.0, "{}", area(outline));
+        }
+        for (&(x, y), &(a, b)) in OUTLINES[0].iter().zip(OUTLINES[1]) {
+            assert_eq!((WIDE - x, HIGH - y), (a, b));
+        }
+        assert_eq!(OUTLINES[0][0], (41.0, 4.0));
+        assert_eq!(along(SILVER, 0.0), SILVER[0]);
+        assert_eq!(along(SILVER, 0.5), SILVER[1]);
+        assert_eq!(along(SILVER, 1.0), SILVER[2]);
     }
 }

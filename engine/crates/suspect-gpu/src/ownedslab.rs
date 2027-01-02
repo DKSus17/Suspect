@@ -447,6 +447,7 @@ fn make(capacity: u64) -> Option<ID3D12Heap> {
         return None;
     };
     crate::hostmem::heap(crate::hostmem::Pool::Copies, &heap);
+    crate::residency::buffer_heap(&host.device, &heap, None);
     crate::host::name(&heap, || "GPU buffer copies".to_owned());
     tracing::debug!(
         live_mb = COUNTS.live.load(Relaxed) >> 20,

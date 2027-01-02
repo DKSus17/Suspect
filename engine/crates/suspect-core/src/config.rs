@@ -90,24 +90,55 @@ pub fn cache_dir_at(dir: &Path) -> Result<PathBuf> {
 
 /// `<name>` beside the running executable when that folder already exists
 /// (a portable install keeps `data` and `cache` there), else
-/// `%LOCALAPPDATA%/VIctorySuspect/<name>` (elsewhere the XDG or home cache).
+/// `<name>` in Suspect's folder ([`home`]).
 fn default_dir(name: &str) -> Result<PathBuf> {
     let exe = std::env::current_exe().ok();
     if let Some(dir) = exe.as_deref().and_then(Path::parent).and_then(|dir| portable_dir(dir, name)) {
         return Ok(dir);
     }
-    default_dir_from(name, |key| std::env::var_os(key))
+    Ok(home(|key| std::env::var_os(key))?.join(name))
 }
 
-fn default_dir_from(name: &str, var: impl Fn(&str) -> Option<OsString>) -> Result<PathBuf> {
+/// The variables that name Suspect's folder, the launcher's too: the first one set wins, the second is its name up
+/// to 2.4.0.
+const HOME_VARS: [&str; 2] = ["SUSPECT_HOME", "VICTORY_SUSPECT_HOME"];
+/// Its names in `%LOCALAPPDATA%`: today's, and the one up to 2.4.0.
+const HOME_NAMES: [&str; 2] = ["Suspect", "VIctorySuspect"];
+
+/// Every folder of Suspect's own that a file of the player's may be in, today's first: the one a variable names,
+/// alone, or `%LOCALAPPDATA%\Suspect` and `%LOCALAPPDATA%\VIctorySuspect` (elsewhere in the XDG or home cache),
+/// there or not.
+pub fn homes(var: impl Fn(&str) -> Option<OsString>) -> Result<Vec<PathBuf>> {
     // An empty base would put user data in the current working directory.
     let var = |key| var(key).filter(|value| !value.is_empty());
+    if let Some((name, dir)) = HOME_VARS.iter().find_map(|name| Some((name, PathBuf::from(var(name)?)))) {
+        anyhow::ensure!(dir.is_absolute(), "{name} must be an absolute folder");
+        return Ok(vec![dir]);
+    }
     let base = var("LOCALAPPDATA")
         .or_else(|| var("XDG_CACHE_HOME"))
         .map(PathBuf::from)
         .or_else(|| var("HOME").map(|h| PathBuf::from(h).join(".cache")))
         .context("cannot determine a user directory; set SUSPECT_CACHE_DIR and SUSPECT_DATA_DIR")?;
-    Ok(base.join("VIctorySuspect").join(name))
+    Ok(HOME_NAMES.map(|name| base.join(name)).to_vec())
+}
+
+/// The one of [`homes`] that Suspect writes in. The launcher alone gives the earlier folder its new name; a program
+/// started without it uses the one there is, and with both there the one the launcher would (its `home/place.rs`):
+/// the earlier one while it has the player's data and the other was never taken by a launcher.
+pub fn home(var: impl Fn(&str) -> Option<OsString>) -> Result<PathBuf> {
+    let mut homes = homes(var)?;
+    if let [new, old] = &homes[..] {
+        // A link to a drive that is not there is there too, and so is a folder Windows tells nothing of: nothing is
+        // made elsewhere in its place.
+        let there = |dir: &Path| !matches!(dir.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound);
+        let has_data = |dir: &Path| ["versions", "data", "native"].iter().any(|part| dir.join(part).is_dir());
+        let taken = new.join("launcher").join("home.lock").is_file() && has_data(new);
+        if there(old) && !taken && (!there(new) || has_data(old) || !old.is_dir()) {
+            return Ok(homes.swap_remove(1));
+        }
+    }
+    Ok(homes.swap_remove(0))
 }
 
 /// `<dir>/<name>` when it is an existing folder outside the source tree.
@@ -232,15 +263,15 @@ mod tests {
 
     fn default_cache(vars: &[(&str, &str)]) -> Option<PathBuf> {
         let var = |k: &str| vars.iter().find(|(name, _)| *name == k).map(|(_, v)| OsString::from(v));
-        default_dir_from("cache", var).ok()
+        Some(home(var).ok()?.join("cache"))
     }
 
     #[test]
     fn the_default_directory_is_the_first_base_that_is_set() {
         let all = [("HOME", "/home/u"), ("XDG_CACHE_HOME", "/xdg"), ("LOCALAPPDATA", "/local")];
-        let home = Path::new("/home/u").join(".cache").join("VIctorySuspect").join("cache");
-        assert_eq!(default_cache(&all), Some(Path::new("/local").join("VIctorySuspect").join("cache")));
-        assert_eq!(default_cache(&all[..2]), Some(Path::new("/xdg").join("VIctorySuspect").join("cache")));
+        let home = Path::new("/home/u").join(".cache").join("Suspect").join("cache");
+        assert_eq!(default_cache(&all), Some(Path::new("/local").join("Suspect").join("cache")));
+        assert_eq!(default_cache(&all[..2]), Some(Path::new("/xdg").join("Suspect").join("cache")));
         assert_eq!(default_cache(&all[..1]), Some(home));
         assert_eq!(default_cache(&[]), None);
     }
@@ -248,10 +279,56 @@ mod tests {
     #[test]
     fn an_empty_base_is_read_as_unset() {
         // Kept, it would make the directory relative to wherever the program was started.
-        let home = Path::new("/home/u").join(".cache").join("VIctorySuspect").join("cache");
+        let home = Path::new("/home/u").join(".cache").join("Suspect").join("cache");
         assert_eq!(default_cache(&[("LOCALAPPDATA", ""), ("XDG_CACHE_HOME", ""), ("HOME", "/home/u")]), Some(home));
         assert_eq!(default_cache(&[("XDG_CACHE_HOME", "")]), None);
         assert_eq!(default_cache(&[("HOME", "")]), None);
+    }
+
+    #[test]
+    fn a_variable_names_the_folder_alone_and_todays_wins() {
+        let at = |name: &str| std::env::temp_dir().join(name);
+        let (new, old) = (at("new-home"), at("old-home"));
+        let (n, o) = (new.to_str().expect("a path"), old.to_str().expect("a path"));
+        let homes_of = |vars: &[(&str, &str)]| homes(|k| vars.iter().find(|(name, _)| *name == k).map(|(_, v)| OsString::from(v)));
+        assert_eq!(homes_of(&[("LOCALAPPDATA", "/local"), ("VICTORY_SUSPECT_HOME", o), ("SUSPECT_HOME", n)]).unwrap(), [new.clone()]);
+        assert_eq!(homes_of(&[("LOCALAPPDATA", "/local"), ("VICTORY_SUSPECT_HOME", o), ("SUSPECT_HOME", "")]).unwrap(), [old]);
+        assert_eq!(homes_of(&[("LOCALAPPDATA", "/local")]).unwrap(), ["Suspect", "VIctorySuspect"].map(|name| Path::new("/local").join(name)));
+        assert!(homes_of(&[("LOCALAPPDATA", "/local"), ("SUSPECT_HOME", "relative")]).unwrap_err().to_string().starts_with("SUSPECT_HOME "));
+    }
+
+    #[test]
+    fn the_players_data_is_found_under_either_name_and_nothing_is_made_or_moved() {
+        let local = scratch("home");
+        let (new, old) = (local.join("Suspect"), local.join("VIctorySuspect"));
+        let used = || home(|k| (k == "LOCALAPPDATA").then(|| local.clone().into_os_string())).expect("a home");
+        let make = |dir: PathBuf| std::fs::create_dir_all(dir).expect("the scratch folder");
+        assert_eq!(used(), new, "none yet");
+        assert!(!local.exists());
+        make(old.join("data"));
+        assert_eq!(used(), old, "the earlier one alone");
+        make(new.clone());
+        assert_eq!(used(), old, "an empty one of today's name does not hide the player's data");
+        make(new.join("data"));
+        assert_eq!(used(), old, "nor one that no launcher took");
+        make(new.join("launcher"));
+        std::fs::write(new.join("launcher").join("home.lock"), b"").expect("the scratch file");
+        assert_eq!(used(), new, "a launcher took it");
+        std::fs::remove_dir_all(old.join("data")).expect("the scratch folder");
+        std::fs::remove_file(new.join("launcher").join("home.lock")).expect("the scratch file");
+        assert_eq!(used(), new, "nothing was played in the earlier one");
+        std::fs::remove_dir_all(&old).expect("the scratch folder");
+        assert_eq!(used(), new, "today's alone");
+        let _ = std::fs::remove_dir_all(&local);
+    }
+
+    #[test]
+    fn an_earlier_folder_that_cannot_be_looked_at_is_not_taken_for_none() {
+        // No path has a NUL: asking for it fails, and not because nothing is there.
+        let base = PathBuf::from("unreadable\0");
+        assert_ne!(base.symlink_metadata().unwrap_err().kind(), std::io::ErrorKind::NotFound);
+        let used = home(|k| (k == "LOCALAPPDATA").then(|| base.clone().into_os_string())).expect("a home");
+        assert_eq!(used, base.join("VIctorySuspect"));
     }
 
     #[test]

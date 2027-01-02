@@ -1,6 +1,6 @@
-# VIctory Suspect Launcher — third-party notices
+# Suspect Launcher — third-party notices
 
-VIctory Suspect, NVIDIA Edition, is developed by Suspect. Launcher and engine are based on VIctory
+Suspect, NVIDIA Edition, is developed by Suspect. Launcher and engine are based on VIctory
 Bogdy (GPL-3.0-or-later). The credits below are the original's and are kept as they were; some name
 parts this edition does not have.
 
@@ -10,7 +10,7 @@ the engine's package, from the player or, on Linux, from Microsoft, and stay und
 
 ## In the engine's package
 
-The launcher downloads the engine's package (`VIctory-Suspect-Engine-<version>.zip`) from VIctory Suspect's own
+The launcher downloads the engine's package (`Suspect-Classic-<version>.zip`) from Suspect's own
 releases on GitHub and checks its SHA-256, or the player adds it from a local ZIP. Its third-party runtimes were each
 checked against a pinned SHA-256 when it was made (its `licenses\THIRD-PARTY.txt` lists them):
 
@@ -46,7 +46,7 @@ the player's `mods` folder while it is on (it is, unless the player turns it off
 `mods\BogdyMenu\licenses`.
 
 - Bogdy Menu 1.0.0 by ByBogdy (https://git.victorybogdy.com/victory-bogdy/bogdy-menu) — MIT. Based on Kerosene
-  by ACDevkit (MIT, © 2026 the Kerosene authors). This is a build modified by VIctory Suspect so that it knows
+  by ACDevkit (MIT, © 2026 the Kerosene authors). This is a build modified by Suspect so that it knows
   `victory-suspect.exe` (`menu/suspect.patch`); it is not ByBogdy's own build.
 - ViceHook by Ethan Aldrich — MIT; it contains MinHook by Tsuda Kageyu — BSD-2-Clause.
 - NativeDB from ScriptHook VI (adapted) and place positions from GTADB.ORG (adapted) — CC BY 4.0.
@@ -55,7 +55,7 @@ the player's `mods` folder while it is on (it is, unless the player turns it off
 
 ## Images
 
-The background and the emblem of the window were made with OpenAI's image model for VIctory Suspect.
+The background and the emblem of the window were made with OpenAI's image model for Suspect.
 
 ## Ideas and prior work
 

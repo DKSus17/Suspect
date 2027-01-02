@@ -30,12 +30,14 @@ class Preparing(unittest.TestCase):
         self.file("player/data/suspect.toml", "[meta]\n")
         self.file("player/data/save", "x")
         self.file("game/game_scarlett_master.exe", "x")
+        # The engine's program has one name up to 2.4.0 and another from 3.0.0 on: c is one of those.
         self.file("installed/victory-suspect.exe", "old")
+        self.file("installed/suspect-classic.exe", "old")
         self.file("installed/D3D12/D3D12Core.dll", "dll")
         self.file("installed/mods/menu.zip", "no")
         self.file("cache/pipelines/drawn-pipelines.txt", "x")
         for name in ("a", "b", "c"):
-            self.file(f"{name}/victory-suspect.exe", name)
+            self.file(f"{name}/{'suspect-classic' if name == 'c' else 'victory-suspect'}.exe", name)
             self.file(f"{name}/victory-suspect.pdb", "big")
             self.file(f"{name}/build-info.json", json.dumps({"tag": f"pgo-{name}"}))
 
@@ -60,6 +62,10 @@ class Preparing(unittest.TestCase):
         self.assertEqual({n: sum(n in on for on in mixed) for n in plan["switches"]}, dict.fromkeys(plan["switches"], 6))
         self.assertEqual(sorted(p.name for p in (folder / "programs" / "b").iterdir()), ["D3D12", "build-info.json", "victory-suspect.exe"])
         self.assertEqual((folder / "programs" / "b" / "victory-suspect.exe").read_text(), "b")
+        # Neither name of the installed version's program gets in: the one that runs is the one measured.
+        self.assertEqual(sorted(p.name for p in (folder / "programs" / "c").iterdir()), ["D3D12", "build-info.json", "suspect-classic.exe"])
+        self.assertEqual((folder / "programs" / "c" / "suspect-classic.exe").read_text(), "c")
+        self.assertEqual(plan["programs"]["c"]["sha256"], measure.sha256(self.here / "c" / "suspect-classic.exe"))
         self.assertTrue((folder / "data-original" / "save").exists() and (folder / "cache" / "pipelines").is_dir())
         zones = plans.parse_route((folder / "route.txt").read_text(encoding="utf-8"))
         self.assertEqual([z["name"] for z in zones][3:], ["ciudad-dia", "vuelo-rapido", "ciudad-noche"])

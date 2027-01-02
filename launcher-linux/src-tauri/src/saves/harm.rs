@@ -151,3 +151,60 @@ fn a_copy_with_an_odd_number_in_its_name_is_listed_with_a_date() {
     let of_noon: Vec<String> = listed(p).into_iter().filter(|c| c.created == NOON).map(|c| c.id).collect();
     assert_eq!(of_noon, [format!("copy-{NOON}-10"), format!("copy-{NOON}-9")]);
 }
+
+// ---- a change cut short, and the other engine ----
+
+#[test]
+fn saves_left_aside_by_a_change_cut_short_go_back_before_the_game_starts() {
+    let h = home("cut");
+    let p = &h.0;
+    std::fs::rename(&p.saves, p.saves.with_extension("before")).unwrap();
+    backup_before_version(p, "v3.3.0", NOON).unwrap().unwrap();
+    assert_eq!(state(&p.saves).as_deref(), Some("first"));
+    // Those of a change that ended are not touched by what an earlier one left.
+    save_all(&p.saves.with_extension("before"), "old");
+    put_back(p).unwrap();
+    assert_eq!(state(&p.saves).as_deref(), Some("first"));
+}
+
+#[test]
+fn what_is_brought_keeps_its_date() {
+    let (h, from) = (home("date"), home("date-from"));
+    let file = |p: &Places| below(&p.saves, GAMES[0]).join("v1").join("0");
+    let then = std::time::UNIX_EPOCH + std::time::Duration::from_secs(NOON);
+    std::fs::OpenOptions::new().write(true).open(file(&from.0)).unwrap().set_modified(then).unwrap();
+    bring(&h.0, &from.0).unwrap();
+    assert_eq!(std::fs::metadata(file(&h.0)).unwrap().modified().unwrap(), then);
+}
+
+#[test]
+fn one_window_at_a_time_has_the_saves() {
+    let h = home("hold");
+    let ours = crate::home::Home { root: h.1.clone() };
+    std::fs::create_dir_all(ours.launcher()).unwrap();
+    let first = hold(&ours).unwrap();
+    assert!(first.is_some() && hold(&ours).is_err());
+    drop(first);
+    assert!(hold(&ours).unwrap().is_some());
+}
+
+/// A copy cut short while it was deleted is not played: the game would start with nothing.
+#[test]
+fn an_empty_copy_is_not_played() {
+    let h = home("empty-copy");
+    std::fs::create_dir_all(h.0.library.join("copy-1-0").join("saves").join("0009")).unwrap();
+    assert_eq!(restore(&h.0, "copy-1-0").unwrap_err(), "saves_gone");
+    assert_eq!(state(&h.0.saves).as_deref(), Some("first"));
+}
+
+#[cfg(unix)]
+#[test]
+fn saves_behind_a_link_are_not_taken_for_none() {
+    let (h, from) = (home("link"), home("link-from"));
+    let user = h.0.saves.join("0009");
+    let away = h.1.join("away");
+    std::fs::rename(&user, &away).unwrap();
+    std::os::unix::fs::symlink(&away, &user).unwrap();
+    assert!(bring(&h.0, &from.0).is_err());
+    assert!(user.join("svc").join(GAMES[0]).exists() && !h.0.saves.with_extension("next").exists());
+}

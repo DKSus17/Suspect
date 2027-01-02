@@ -196,6 +196,27 @@ Nearby look_nearby(uint2 pix, float4 screenParams, float3 pos, float3 N, float l
     const float turn = 6.2831853f * frac(52.9829189f * frac(dot(float2(pix), float2(0.06711056f, 0.00583715f))));
     const uint taps = history ? 16u : 8u;
     const float share = history ? 0.0625f : 0.125f;
+#ifdef SUSPECT_BY_FOURS
+    // The depths of four taps are read together, and the other pictures for those on the surface alone: most of
+    // what the plain loop reads is of taps it then leaves out. The taps, the tests and the sums are the same.
+    [loop]
+    for (uint four = 0u; four < taps; four += 4u)
+    {
+    const float4 k = (float4)(four + uint4(0u, 1u, 2u, 3u));
+    const float4 far = sqrt((k + 0.5f) * share);
+    float4 sn, cs;
+    sincos(turn + 2.39996323f * k, sn, cs);
+    const int4 qx = int4(round((float)pix.x + radius * far * cs));
+    const int4 qy = int4(round((float)pix.y + radius * far * sn));
+    const float4 depths = float4(depthTex.Load(int3(qx.x, qy.x, 0)).x, depthTex.Load(int3(qx.y, qy.y, 0)).x,
+                                 depthTex.Load(int3(qx.z, qy.z, 0)).x, depthTex.Load(int3(qx.w, qy.w, 0)).x);
+    [unroll]
+    for (uint j = 0u; j < 4u; ++j)
+    {
+        const float r = far[j];
+        const int2 q = int2(qx[j], qy[j]);
+        if (any(q < 0) | any(q > last)) continue;
+#else
     [loop]
     for (uint i = 0u; i < taps; ++i)
     {
@@ -204,14 +225,19 @@ Nearby look_nearby(uint2 pix, float4 screenParams, float3 pos, float3 N, float l
         sincos(turn + 2.39996323f * (float)i, sn, cs);
         int2 q = int2(round(float2(pix) + radius * r * float2(cs, sn)));
         if (any(q < 0) | any(q > last)) continue;
+#endif
         // The tap's reads are made together, ahead of the tests that use them, so their waits overlap
         // instead of following one another (the values and the sums are the same).
         const int3 q3 = int3(q, 0);
         float2 uvq = (float2(q) + 0.5f) * screenParams.zw;
+#ifdef SUSPECT_BY_FOURS
+        const float dq = depths[j];
+#else
         float dq = depthTex.Load(q3).x;
         uint matq = gbufMatTex.Load(q3).y;
         float3 normq = gbufNormTex.Load(q3).xyz;
         float3 diffq = curDiffTex.Load(q3).xyz;
+#endif
         float2 mvq = 0.0f;
         if (history) mvq = mvTex.SampleLevel(s0, uvq, 0.0f).xy;
         if (dq == 0.0f) continue;
@@ -235,6 +261,11 @@ Nearby look_nearby(uint2 pix, float4 screenParams, float3 pos, float3 N, float l
             }
             continue;
         }
+#ifdef SUSPECT_BY_FOURS
+        uint matq = gbufMatTex.Load(q3).y;
+        float3 normq = gbufNormTex.Load(q3).xyz;
+        float3 diffq = curDiffTex.Load(q3).xyz;
+#endif
         // Neither this frame's light nor the last one's from another kind of surface.
         if (surface_class(matq) != surfaceClass) continue;
         float nd = dot(decode_gbuf_normal(normq), N);
@@ -275,6 +306,9 @@ Nearby look_nearby(uint2 pix, float4 screenParams, float3 pos, float3 N, float l
         }
         o.weight += w;
     }
+#ifdef SUSPECT_BY_FOURS
+    }
+#endif
     if (o.weight > 0.0f) o.diff *= 1.0f / o.weight;
     if (o.specWeight > 0.0f) o.spec *= 1.0f / o.specWeight;
     if (o.halfWeight > 0.0f) o.half655 /= o.halfWeight;
@@ -594,7 +628,12 @@ void main(uint3 dtid : SV_DispatchThreadID)
 
             // Perceptually compressed HDR temporal blend for diffuse GI. A young history's is made again
             // in 5b from this frame's light averaged over the same surface.
+#ifdef SUSPECT_NEW_ALONE
+            // Not where the title itself keeps the history short (a smooth surface, a corner): that is no new pixel.
+            young = (histCount <= 5) & (effHistCount >= histCount);
+#else
             young = histCount <= 5;
+#endif
             prevComp = select(prevDiff > 1.0f, sqrt(prevDiff), prevDiff);
             float3 curComp  = select(curDiff > 1.0f, sqrt(curDiff), curDiff);
             float3 blended  = lerp(curComp, prevComp, blendFactor);

@@ -94,6 +94,7 @@ pub(crate) const REBAR_UPLOADED: &str = "SUSPECT_REBAR_UPLOADED";
 pub(crate) const WINDOW_FENCE: &str = "SUSPECT_WINDOW_FENCE";
 pub(crate) const PSO_FIRST_BIND_LOCK: &str = "SUSPECT_PSO_FIRST_BIND_LOCK";
 pub(crate) const HAIR_TABLES: &str = "SUSPECT_HAIR_TABLES";
+pub(crate) const HIT_RECORD_ENDS: &str = "SUSPECT_HIT_RECORD_ENDS";
 
 #[cfg(test)]
 thread_local! {
@@ -968,6 +969,14 @@ pub(crate) fn hair_tables() -> bool {
     env_bool_default_on(&ON, HAIR_TABLES, "hair colour tables read where their copy is recorded")
 }
 
+/// `SUSPECT_HIT_RECORD_ENDS=0` leaves the hit lookups' 64-byte records without an end (`crate::pipeline::host`,
+/// `ended_entries`).
+#[inline]
+pub(crate) fn hit_record_ends() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    env_bool_default_on(&ON, HIT_RECORD_ENDS, "views with an end for the hit lookups' 64-byte records")
+}
+
 /// Snapshot entry for `state/runtime_truth.json` describing every `perf_flags` toggle.
 #[derive(Clone, Debug)]
 pub(crate) struct PerfFlagEntry {
@@ -1036,6 +1045,7 @@ pub(crate) fn snapshot() -> Vec<PerfFlagEntry> {
         PerfFlagEntry { name: WINDOW_FENCE, label: "barrier before the distant windows' indirect draws", default_on: true, value: window_fence() },
         PerfFlagEntry { name: PSO_FIRST_BIND_LOCK, label: "one thread at a time for a pipeline's first bind", default_on: true, value: pso_first_bind_lock() },
         PerfFlagEntry { name: HAIR_TABLES, label: "hair colour tables read where their copy is recorded", default_on: true, value: hair_tables() },
+        PerfFlagEntry { name: HIT_RECORD_ENDS, label: "views with an end for the hit lookups' 64-byte records", default_on: true, value: hit_record_ends() },
     ]
 }
 

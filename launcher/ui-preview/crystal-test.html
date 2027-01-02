@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <!-- The launcher's policy (tauri.conf.json), plus a nonce for this page's own script. crystal.js runs under 'self' alone. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'nonce-crystal-test'; frame-src 'none'; media-src 'self' blob:; connect-src 'self'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Suspect · S de cristal</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #020307; color: #f8faff; font: 13px/1.4 Inter, "Segoe UI", sans-serif; }
+    #scene { position: fixed; inset: 0; }
+    /* The launcher's stage: 1585x992, fitted inside the window and centred. */
+    #stage { position: fixed; left: 50%; top: 50%; width: 1585px; height: 992px; transform-origin: 0 0; pointer-events: none; }
+    .glass { position: absolute; box-sizing: border-box; border: 1px solid #9ae2ff38; background: linear-gradient(160deg, #132f5242, #09172766); backdrop-filter: blur(34px) saturate(1.25); box-shadow: inset 0 1px 0 #f8faff2e, 0 30px 80px #0008; transition: left .32s cubic-bezier(.2, 0, 0, 1), top .32s cubic-bezier(.2, 0, 0, 1), width .32s cubic-bezier(.2, 0, 0, 1), height .32s cubic-bezier(.2, 0, 0, 1), opacity .2s; }
+    #side { left: 30px; top: 227px; width: 87px; height: 509px; border-radius: 43.5px; }
+    #panel { left: 934px; top: 113px; width: 615px; height: 805px; border-radius: 72px; }
+    [data-glass=panel] #panel { left: 471px; top: 90px; width: 1090px; height: 809px; }
+    [data-glass=none] .glass { opacity: 0; }
+    #bar { position: fixed; left: 8px; bottom: 8px; right: 8px; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; padding: 8px 10px; border-radius: 12px; background: #020307c9; border: 1px solid #9ae2ff2e; }
+    #bar span { color: #c3d1e4; margin-right: -4px; }
+    #bar button { font: inherit; color: #f8faff; background: #132f52; border: 1px solid #9ae2ff40; border-radius: 7px; padding: 3px 9px; cursor: pointer; }
+    #bar button:hover { border-color: #9ae2ff; }
+    #hud { position: fixed; right: 8px; top: 8px; margin: 0; padding: 6px 9px; border-radius: 8px; background: #020307c9; color: #c3d1e4; font: 11px/1.45 ui-monospace, Consolas, monospace; white-space: pre; pointer-events: none; }
+    [data-bare] #bar, [data-bare] #hud { display: none; }
+  </style>
+</head>
+<body data-glass="none">
+  <div id="scene"></div>
+  <div id="stage"><div id="side" class="glass"></div><div id="panel" class="glass"></div></div>
+  <pre id="hud"></pre>
+  <div id="bar">
+    <span>Pose</span><button data-pose="home">home</button><button data-pose="panel">panel</button><button data-pose="center">center</button><button data-pose="cover">cover</button>
+    <span>Secuencias</span><button data-do="intro">intro</button><button data-do="skip">omitir</button><button data-do="play">play (4 s)</button><button data-do="quick">play (0,3 s)</button><button data-do="fail">play y fallo</button>
+    <span>Motor</span><button data-engine="native">Native</button><button data-engine="classic">Classic</button>
+    <span>Calidad</span><button data-quality="full">full</button><button data-quality="light">light</button><button data-quality="off">off</button>
+    <button data-do="reduced">movimiento reducido: no</button><button data-do="pause">pause</button><button data-do="resume">resume</button>
+    <span>Cristal</span><button data-glass-to="none">sin</button><button data-glass-to="home">Inicio</button><button data-glass-to="panel">Panel</button>
+    <span>WebGL</span><button data-do="lose">perder contexto</button><button data-do="restore">restaurar</button><button data-do="remount">destroy + mount</button>
+  </div>
+  <script src="crystal.js"></script>
+  <script nonce="crystal-test">
+    'use strict';
+    // What the launcher's policy refused and what broke: there must be nothing.
+    const problems = [];
+    addEventListener('securitypolicyviolation', e => problems.push(`policy: ${e.violatedDirective} ${e.blockedURI}`));
+    addEventListener('error', e => problems.push(`error: ${e.message}`));
+    addEventListener('unhandledrejection', e => problems.push(`rejection: ${e.reason}`));
+    // ?manual (nothing moves until test.step), ?bare (no buttons), ?quality=, ?particles=0, ?maxdpr=, ?maxpx=, ?reduced=1|0, ?pose=, ?glass=
+    const query = new URLSearchParams(location.search), $ = s => document.querySelector(s);
+    const number = name => query.has(name) ? Number(query.get(name)) : undefined;
+    const settings = () => ({
+      pose: query.get('pose') || 'home', quality: query.get('quality') || 'full', manual: query.has('manual'),
+      particles: query.get('particles') !== '0', maxDpr: number('maxdpr'), maxPixels: number('maxpx'),
+      reducedMotion: query.has('reduced') ? query.get('reduced') === '1' : undefined
+    });
+    let crystal = SuspectCrystal.mount($('#scene'), settings()), reduced = false, drawn = 0, rate = 0;
+    if (query.has('bare')) document.body.dataset.bare = '';
+    document.body.dataset.glass = query.get('glass') || 'none';
+    const fit = () => {
+      const s = Math.min(innerWidth / 1585, innerHeight / 992);
+      $('#stage').style.transform = `scale(${s}) translate(-50%, -50%)`;
+    };
+    addEventListener('resize', fit);
+    fit();
+
+    /** The way in, with a pretend start of `seconds`: only this page invents progress. */
+    function pretend(seconds, fails) {
+      const start = crystal.play(), began = performance.now();
+      start.done.then(how => console.log('play:', how));
+      const timer = setInterval(() => {
+        const part = (performance.now() - began) / (seconds * 1000);
+        if (part < (fails ? .6 : 1)) return start.setProgress(part);
+        clearInterval(timer);
+        if (fails) start.fail(); else { start.complete(); start.done.then(() => setTimeout(() => crystal.setPose('home'), 1500)); }
+      }, 50);
+    }
+    // The extension is asked for while there is a context: a lost one gives nothing.
+    const losing = new WeakMap();
+    const lose = () => losing.get(crystal.canvas) || losing.set(crystal.canvas, crystal.canvas.getContext('webgl').getExtension('WEBGL_lose_context')).get(crystal.canvas);
+    const actions = {
+      intro: () => crystal.intro().then(() => console.log('intro: done')),
+      skip: () => crystal.skip(),
+      play: () => pretend(4), quick: () => pretend(.3), fail: () => pretend(3, true),
+      reduced: e => { crystal.setReducedMotion(reduced = !reduced); e.target.textContent = `movimiento reducido: ${reduced ? 'sí' : 'no'}`; },
+      pause: () => crystal.pause(), resume: () => crystal.resume(),
+      lose: () => lose().loseContext(), restore: () => lose().restoreContext(),
+      remount: () => { crystal.destroy(); crystal = window.crystal = SuspectCrystal.mount($('#scene'), settings()); }
+    };
+    $('#bar').addEventListener('click', e => {
+      const d = e.target.dataset;
+      if (d.pose) crystal.setPose(d.pose);
+      if (d.engine) crystal.setEngine(d.engine);
+      if (d.quality) crystal.setQuality(d.quality);
+      if (d.glassTo) document.body.dataset.glass = d.glassTo;
+      if (d.do) actions[d.do](e);
+    });
+    setInterval(() => {
+      const i = crystal.info();
+      rate = i.frames - drawn; drawn = i.frames;
+      $('#hud').textContent = `${i.width}x${i.height} px · ${rate} fotogramas/s\n${i.quality}${i.reduced ? ' · reducido' : ''}${i.paused ? ' · en pausa' : ''}${i.lost ? ' · contexto perdido' : ''}${i.webgl ? '' : ' · sin WebGL'}\n${i.phase || (i.moving ? 'moviéndose' : i.scheduled ? 'ambiente' : 'parado')} · abertura ${i.open.toFixed(2)}`;
+    }, 1000);
+
+    // For crystal-shots.mjs.
+    window.crystal = crystal;
+    window.test = {
+      problems,
+      /** WEBGL_lose_context of the scene's canvas: loseContext() and restoreContext(). */
+      lose,
+      /** The graphics card WebGL is really on. */
+      card() {
+        const gl = crystal.canvas.getContext('webgl'), names = gl && gl.getExtension('WEBGL_debug_renderer_info');
+        return gl ? (names ? gl.getParameter(names.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)) : 'no WebGL';
+      },
+      /** The picture inside the glass is there (or will never be), and a frame with it is on the screen. */
+      async ready() {
+        await new Promise(done => { const image = new Image(); image.onload = image.onerror = done; image.src = 'crystal/env.webp'; });
+        await new Promise(done => setTimeout(done, 60));
+        crystal.render();
+        await test.shown();
+      },
+      shown: () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))),
+      /** A manual scene: `seconds` of its clock in steps of a sixtieth, then the frame. */
+      async step(seconds) {
+        for (let left = seconds; left > 1e-6; left -= 1 / 60) crystal.render(Math.min(1 / 60, left));
+        if (!(seconds > 0)) crystal.render();
+        await test.shown();
+      },
+      /** Milliseconds for a frame: `frames` of them, each waited for (a pixel read back) or all of them at the end. */
+      bench(frames = 200, each = true) {
+        const gl = crystal.canvas.getContext('webgl'), pixel = new Uint8Array(4);
+        const read = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+        for (let i = 0; i < 20; i++) crystal.render(1 / 60);
+        read();
+        const began = performance.now();
+        for (let i = 0; i < frames; i++) { crystal.render(1 / 60); if (each) read(); }
+        read();
+        return (performance.now() - began) / frames;
+      },
+      /** The same from the graphics card's own clock, if the browser lends it: milliseconds for a frame, or null. */
+      async timed(frames = 60) {
+        const gl = crystal.canvas.getContext('webgl'), clock = gl.getExtension('EXT_disjoint_timer_query');
+        if (!clock) return null;
+        const q = clock.createQueryEXT();
+        clock.beginQueryEXT(clock.TIME_ELAPSED_EXT, q);
+        for (let i = 0; i < frames; i++) crystal.render(1 / 60);
+        clock.endQueryEXT(clock.TIME_ELAPSED_EXT);
+        for (let i = 0; i < 300; i++) {
+          await new Promise(done => setTimeout(done, 10));
+          if (clock.getQueryObjectEXT(q, clock.QUERY_RESULT_AVAILABLE_EXT)) return gl.getParameter(clock.GPU_DISJOINT_EXT) ? null : clock.getQueryObjectEXT(q, clock.QUERY_RESULT_EXT) / 1e6 / frames;
+        }
+        return null;
+      },
+      /** How many frames a second the screen asks this page for. */
+      screen: () => new Promise(done => {
+        let n = 0;
+        const began = performance.now(), each = now => now - began < 1000 ? (n++, requestAnimationFrame(each)) : done(n);
+        requestAnimationFrame(each);
+      }),
+      /** How many frames the scene drew in `ms`. */
+      async count(ms) {
+        const before = crystal.info().frames;
+        await new Promise(done => setTimeout(done, ms));
+        return crystal.info().frames - before;
+      }
+    };
+  </script>
+</body>
+</html>

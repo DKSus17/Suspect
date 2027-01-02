@@ -27,6 +27,7 @@ pub use input::{
     Device, InputController, InputEvent, InputKind, Key, Owner, PadButton, PadFamily, Replay,
     Replays, Routed, Verdict,
 };
+pub use paint::NoticeWords;
 pub use prewarm::{PrewarmLook, PrewarmReport};
 pub use restart::{PendingSet, RestartTracker};
 pub use settings::{Canon, IdSet, SettingId, Settings, Tab, When};

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=SUSPECT CLASSIC
+Comment=The game's window, started by Suspect Launcher
+Exec="@PROGRAM@" --play
+Icon=suspect-launcher
+Terminal=false
+NoDisplay=true
+StartupWMClass=suspect-classic.exe

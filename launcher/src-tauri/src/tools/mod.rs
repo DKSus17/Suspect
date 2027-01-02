@@ -21,7 +21,7 @@ pub mod snapshots;
 
 use crate::dialect::{self, Dialect};
 use crate::home::{local_app_data, Config, Home};
-use crate::{carry, component, engine, off, pc, settings, Answer};
+use crate::{carry, component, engine, native, off, pc, settings, Answer};
 use std::path::Path;
 
 /// Runs a change with the game closed and nothing else of ours starting meanwhile, here or in another
@@ -118,16 +118,31 @@ pub async fn shader_cache_state() -> Answer<shader_cache::State> {
     look(|home| Ok(shader_cache::state(home, &Config::load(home)))).await
 }
 
+/// Native may still be making pipelines behind a closed game, into the folder that is to be moved or emptied: it is stopped
+/// first, and nothing is touched while it is still there.
+fn cache_at_rest(home: &Home) -> Result<(), String> {
+    native::stop_later(home);
+    if native::compiling(home) { Err("busy".into()) } else { Ok(()) }
+}
+
 /// "shaders", "game_data", "all" or "left": the bytes freed.
 #[tauri::command]
 pub async fn shader_cache_clear(what: String) -> Answer<u64> {
-    change(move |home| shader_cache::clear(home, &Config::load(home), &what)).await
+    change(move |home| {
+        cache_at_rest(home)?;
+        shader_cache::clear(home, &Config::load(home), &what)
+    })
+    .await
 }
 
-/// Takes both caches to `folder` (empty: the launcher's own) with what they hold: the bytes moved.
+/// Takes every engine's cache to `folder` (empty: the launcher's own) with what they hold: the bytes moved.
 #[tauri::command]
 pub async fn shader_cache_move(folder: String) -> Answer<u64> {
-    change(move |home| shader_cache::relocate(home, path_in(&folder))).await
+    change(move |home| {
+        cache_at_rest(home)?;
+        shader_cache::relocate(home, path_in(&folder))
+    })
+    .await
 }
 
 // ---- copies of the settings ----
@@ -166,10 +181,20 @@ pub fn settings_file_show() -> Answer<()> {
 
 #[tauri::command]
 pub async fn mfg_state() -> Answer<mfg::State> {
-    look(|home| Ok(mfg::state(home, &Config::load(home), arch()))).await
+    look(|home| {
+        let cfg = Config::load(home);
+        Ok(mfg::state(home, &cfg, playing_arch(home, &cfg, &pc(false))))
+    })
+    .await
 }
 
-fn arch() -> crate::gpu::Arch {
+/// Of the card the engine that plays draws with: Suspect Native's may be another than Classic's.
+fn playing_arch(home: &Home, cfg: &Config, pc: &crate::gpu::Pc) -> crate::gpu::Arch {
+    pc.card_for(native::active(home, cfg, pc) == native::NATIVE).map(|c| c.arch).unwrap_or_default()
+}
+
+/// Of NVIDIA's card, which is the one Classic uses.
+pub(crate) fn arch() -> crate::gpu::Arch {
     pc(false).card.map(|c| c.arch).unwrap_or_default()
 }
 
@@ -181,7 +206,7 @@ pub async fn mfg_install(path: String) -> Answer<mfg::Done> {
         let later = later(home, &cfg);
         // The earlier choices first: without a settings file there would be nothing to set.
         if later {
-            carry::settle(home, &cfg)?;
+            carry::settle(home, &cfg, arch())?;
         }
         mfg::install(home, &mut cfg, path_in(&path).ok_or("mfg_missing")?, later)
     })
@@ -203,6 +228,27 @@ mod tests {
     use super::*;
     use crate::home::scratch::Scratch;
 
+    /// Whether the MFG Unlocker is needed is asked of the card of the engine that plays.
+    #[test]
+    fn the_unlocker_is_asked_of_the_card_of_the_engine_that_plays() {
+        use crate::gpu::{Arch, Card, Pc, NVIDIA};
+        let s = Scratch::new("tools-playing-card");
+        let built = s.0.root.join("built.exe");
+        std::fs::write(&built, "MZ").unwrap();
+        native::install(&s.0, &built, "v3.2.0").unwrap();
+        let version = s.0.versions().join("v2.0.0");
+        std::fs::create_dir_all(&version).unwrap();
+        std::fs::write(version.join(crate::home::ENGINE_EXE), "x").unwrap();
+        let card = |arch| Some(Card { vendor: NVIDIA, arch, ..Card::default() });
+        let mut pc = Pc { card: card(Arch::Ampere), native_card: card(Arch::Ada), ..Pc::default() };
+        (pc.features.classic, pc.features.native) = ("ok", "ok");
+        let needed = |engine: &str| {
+            let cfg = Config { engine: engine.into(), selected: "v2.0.0".into(), ..Config::default() };
+            mfg::state(&s.0, &cfg, playing_arch(&s.0, &cfg, &pc)).use_here
+        };
+        assert_eq!((needed(native::CLASSIC), needed(native::NATIVE)), ("needed", "extra"));
+    }
+
     /// Frame generation is asked of the settings the engine chosen reads, not of the other kind's.
     #[test]
     fn frame_generation_is_asked_of_the_engine_chosen() {
@@ -214,7 +260,7 @@ mod tests {
         }
         let with = |tag: &str, options: &[(&str, &str)]| Config { selected: tag.into(), options: options.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), ..Config::default() };
         let (old, new) = (with("v1.2.0", &[]), with("v2.0.0", &[]));
-        carry::settle(&s.0, &new).unwrap();
+        carry::settle(&s.0, &new, Default::default()).unwrap();
         settings::change(&s.0, &[settings::Change { id: "graphics.fg_multiplier".into(), value: Some("2x".into()) }]).unwrap();
         assert!(generates(&s.0, &new) && !generates(&s.0, &old));
         assert!(generates(&s.0, &with("v1.2.0", &[("frame_generation", "2x")])));

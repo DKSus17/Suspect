@@ -24,13 +24,18 @@ pub const MAX_DXCACHE_MB: u32 = 1_048_576;
 /// The disk cache size set with the folder unless another is asked for, MiB.
 pub const DEFAULT_DXCACHE_MB: u32 = 16384;
 /// Our profile's name.
-pub const PROFILE: &str = "VIctory Suspect (shader heap)";
+pub const PROFILE: &str = "Suspect (shader heap)";
+/// The name it had up to 2.4.0. A PC that has it keeps it, with what the player chose there for the game, until [`remove`].
+const PROFILE_BEFORE: &str = "VIctory Suspect (shader heap)";
 /// The sizes offered, MiB.
 pub const SIZES_MB: [u32; 2] = [1024, 2048];
 /// The minimum NVIDIA shader heap required for stable runtime operation, MiB.
 pub const REQUIRED_HEAP_MB: u32 = 2048;
-/// Known shipping engine executable file names that share a release `bin\` folder.
-const KNOWN_ENGINE_EXES: [&str; 3] = ["victory-suspect.exe", "victory-suspect-znver5.exe", "victory-suspect-alderlake.exe"];
+/// The engine's file names: from 3.0.0 on, and those up to 2.4.0. The driver matches profiles by file name, so all four
+/// are written at once: one administrator prompt covers every version the player has or installs.
+const ENGINE_EXES: [&str; 4] = ["suspect-classic.exe", "suspect-classic-znver5.exe", "victory-suspect.exe", "victory-suspect-znver5.exe"];
+/// One that no release has any more, written only where it is.
+const ALDERLAKE_EXE: &str = "victory-suspect-alderlake.exe";
 
 const MAX_DXCACHE_DIR_UTF16: usize = 230;
 const NVDRS_DWORD_TYPE: u32 = 0;
@@ -114,7 +119,7 @@ fn manual_powershell_command_from_str(exe_path: Option<&str>, mb: u32, heap_only
             Some((dir, leaf)) if !dir.is_empty() && !leaf.is_empty() => (dir, leaf),
             _ => (r"<your-extracted-folder>\bin", path),
         },
-        None => (r"<your-extracted-folder>\bin", "victory-suspect.exe"),
+        None => (r"<your-extracted-folder>\bin", ENGINE_EXES[0]),
     };
     let quoted_dir = if bin_dir.contains(['"', '$', '`']) {
         format!("'{}'", bin_dir.replace('\'', "''"))
@@ -292,8 +297,7 @@ fn dxcache_dir(var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
     if var("SUSPECT_CACHE_DIR").is_some() {
         return None;
     }
-    let local = PathBuf::from(var("LOCALAPPDATA").filter(|v| !v.is_empty())?);
-    Some(local.join("VIctorySuspect").join("cache-v06").join("dxcache"))
+    Some(suspect_core::config::home(var).ok()?.join("cache-v06").join("dxcache"))
 }
 
 fn prepare_dxcache_dir(path: &Path) -> Result<String> {
@@ -326,13 +330,13 @@ pub fn bytes_of(mb: u32) -> u32 {
 
 /// Resolves the ordered, case-insensitively deduplicated executable list for
 /// `nv-profile`, defaulting first to the actual running executable filename
-/// (e.g. `victory-suspect-znver5.exe` when invoked as `victory-suspect-znver5.exe`), followed by
-/// `victory-suspect.exe` and any explicit `--exe` additions.
+/// (e.g. `suspect-classic-znver5.exe` when invoked as `suspect-classic-znver5.exe`), followed by
+/// [`ENGINE_EXES`] and any explicit `--exe` additions.
 pub fn exe_names(own: Option<&str>, extra: &[String]) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     let candidates = own
         .into_iter()
-        .chain(std::iter::once("victory-suspect.exe"))
+        .chain(ENGINE_EXES)
         .chain(extra.iter().map(String::as_str));
     for name in candidates {
         let name = name.rsplit(['\\', '/']).next().unwrap_or(name).trim();
@@ -352,22 +356,17 @@ pub fn exe_names(own: Option<&str>, extra: &[String]) -> Vec<String> {
 }
 
 /// Executable list for `nv-profile --mb <MB>`: starts with [`exe_names`] (actual
-/// running exe first, then `victory-suspect.exe` and any explicit `--exe` args) and also
-/// includes any sibling engine binaries (`victory-suspect-znver5.exe`, `victory-suspect-alderlake.exe`,
-/// `victory-suspect.exe`) present beside `running` so one admin run covers the whole install.
+/// running exe first, then [`ENGINE_EXES`] and any explicit `--exe` args) and also includes
+/// [`ALDERLAKE_EXE`] where it is beside `running`.
 pub fn install_exe_names(running: Option<&Path>, extra: &[String]) -> Vec<String> {
     let own = running
         .and_then(Path::file_name)
         .and_then(|n| n.to_str());
     let mut names = exe_names(own, extra);
-    if let Some(dir) = running.and_then(Path::parent) {
-        for cand in KNOWN_ENGINE_EXES {
-            if dir.join(cand).is_file()
-                && !names.iter().any(|n| n.eq_ignore_ascii_case(cand))
-            {
-                names.push(cand.to_owned());
-            }
-        }
+    if running.and_then(Path::parent).is_some_and(|dir| dir.join(ALDERLAKE_EXE).is_file())
+        && !names.iter().any(|n| n.eq_ignore_ascii_case(ALDERLAKE_EXE))
+    {
+        names.push(ALDERLAKE_EXE.to_owned());
     }
     names
 }
@@ -706,7 +705,7 @@ pub fn startup_shader_heap() -> Option<Option<u32>> {
         .as_deref()
         .and_then(std::path::Path::file_name)
         .and_then(|n| n.to_str())
-        .unwrap_or("victory-suspect.exe")
+        .unwrap_or(ENGINE_EXES[0])
         .to_owned();
     let agility_core = running
         .as_deref()
@@ -737,7 +736,7 @@ pub fn shader_heap_report(
     };
     if renamed && let (Some(None), Some(Some(mb))) = (own, suspect) {
         line.push_str(&format!(
-            "; victory-suspect.exe has {mb} MiB but the driver matches by file name, so run `{exe} nv-profile --mb 2048` as admin"
+            "; victory-suspect.exe (the engine's name up to 2.4.0) has {mb} MiB but the driver matches by file name, so run `{exe} nv-profile --mb 2048` as admin"
         ));
     }
     if !agility_core {
@@ -815,9 +814,10 @@ fn install(mb: u32, exes: &[String], settings: &[(u32, u32)], heap_only: bool) -
     }
     let bytes = bytes_of(mb);
     let drs = Drs::open()?;
-    let ours = match drs.find_profile(PROFILE)? {
-        Some(handle) => handle,
-        None => drs.create_profile(PROFILE)?,
+    let (ours, ours_name) = match (drs.find_profile(PROFILE_BEFORE)?, drs.find_profile(PROFILE)?) {
+        (Some(handle), _) => (handle, PROFILE_BEFORE),
+        (None, Some(handle)) => (handle, PROFILE),
+        (None, None) => (drs.create_profile(PROFILE)?, PROFILE),
     };
     let (dxcache, dwords) = prepare_extra_settings(
         heap_only,
@@ -838,7 +838,7 @@ fn install(mb: u32, exes: &[String], settings: &[(u32, u32)], heap_only: bool) -
     write(ours)?;
     for exe in exes {
         match drs.profile_for_exe(exe)? {
-            Some((_, name)) if name == PROFILE => println!("{exe}: already in \"{PROFILE}\""),
+            Some((_, name)) if name == ours_name => println!("{exe}: already in \"{name}\""),
             Some((handle, name)) => {
                 write(handle)?;
                 println!(
@@ -847,12 +847,12 @@ fn install(mb: u32, exes: &[String], settings: &[(u32, u32)], heap_only: bool) -
             }
             None => {
                 drs.add_app(ours, exe)?;
-                println!("{exe}: added to \"{PROFILE}\"");
+                println!("{exe}: added to \"{ours_name}\"");
             }
         }
     }
     drs.save()?;
-    let own_exe = exes.first().map(String::as_str).unwrap_or("victory-suspect.exe");
+    let own_exe = exes.first().map(String::as_str).unwrap_or(ENGINE_EXES[0]);
     let targets = exes.join(", ");
     println!(
         "NVIDIA shader heap set to {mb} MiB for {targets}. Start the game again for it to apply; `.\\{own_exe} nv-profile --remove` takes it away."
@@ -872,15 +872,18 @@ pub fn remove(force: bool) -> Result<()> {
         bail!(refusal);
     }
     let drs = Drs::open()?;
-    match drs.find_profile(PROFILE)? {
-        Some(handle) => {
+    let mut removed = false;
+    for name in [PROFILE, PROFILE_BEFORE] {
+        if let Some(handle) = drs.find_profile(name)? {
             drs.delete_profile(handle)?;
-            drs.save()?;
-            println!(
-                "removed the profile \"{PROFILE}\"; the driver's own settings apply again"
-            );
+            removed = true;
+            println!("removed the profile \"{name}\"; the driver's own settings apply again");
         }
-        None => println!("there is no profile \"{PROFILE}\": nothing to remove"),
+    }
+    if removed {
+        drs.save()?;
+    } else {
+        println!("there is no profile \"{PROFILE}\": nothing to remove");
     }
     Ok(())
 }
@@ -1387,7 +1390,7 @@ pub fn guard_startup_shader_heap(
     let exe_name = running
         .and_then(Path::file_name)
         .and_then(|n| n.to_str())
-        .unwrap_or("victory-suspect.exe")
+        .unwrap_or(ENGINE_EXES[0])
         .to_owned();
     let manual_cmd = manual_powershell_command(running, REQUIRED_HEAP_MB, true);
     let banner = format_low_heap_banner(&exe_name, current_mb, &manual_cmd);
@@ -1532,7 +1535,7 @@ mod tests {
         let local = [("LOCALAPPDATA", r"C:\fixture\AppData\Local")];
         assert_eq!(
             dxcache_dir(env(&local)),
-            Some(PathBuf::from(r"C:\fixture\AppData\Local").join("VIctorySuspect").join("cache-v06").join("dxcache"))
+            Some(PathBuf::from(r"C:\fixture\AppData\Local").join("Suspect").join("cache-v06").join("dxcache"))
         );
         let bench = [("LOCALAPPDATA", r"C:\fixture\AppData\Local"), ("SUSPECT_CACHE_DIR", r"D:\bench\cache")];
         assert_eq!(dxcache_dir(env(&bench)), None);
@@ -1672,23 +1675,22 @@ mod tests {
 
     #[test]
     fn exe_names_defaults_to_running_executable_first_and_deduplicates() {
+        assert_eq!(exe_names(None, &[]), ENGINE_EXES);
+        assert_eq!(exe_names(Some("suspect-classic.exe"), &["victory-suspect.exe".to_owned()]), ENGINE_EXES);
         assert_eq!(
-            exe_names(Some("victory-suspect-znver5.exe"), &[]),
-            vec!["victory-suspect-znver5.exe", "victory-suspect.exe"]
+            exe_names(Some("Suspect-Classic-znver5.exe"), &[]),
+            ["Suspect-Classic-znver5.exe", "suspect-classic.exe", "victory-suspect.exe", "victory-suspect-znver5.exe"]
         );
         assert_eq!(
-            exe_names(Some("victory-suspect-alderlake.exe"), &["SUSPECT-ZNVER5.EXE".to_owned()]),
-            vec!["victory-suspect-alderlake.exe", "victory-suspect.exe", "SUSPECT-ZNVER5.EXE"]
+            exe_names(Some("victory-suspect.exe"), &[]),
+            ["victory-suspect.exe", "suspect-classic.exe", "suspect-classic-znver5.exe", "victory-suspect-znver5.exe"]
         );
         assert_eq!(
-            exe_names(Some("victory-suspect.exe"), &["victory-suspect.exe".to_owned()]),
-            vec!["victory-suspect.exe"]
+            exe_names(Some(ALDERLAKE_EXE), &[]),
+            [ALDERLAKE_EXE, "suspect-classic.exe", "suspect-classic-znver5.exe", "victory-suspect.exe", "victory-suspect-znver5.exe"]
         );
-        assert_eq!(
-            exe_names(Some("custom-suspect"), &[]),
-            vec!["custom-suspect.exe", "victory-suspect.exe"]
-        );
-        assert_eq!(exe_names(None, &[]), vec!["victory-suspect.exe"]);
+        let custom = exe_names(Some("custom-suspect"), &["SUSPECT-ZNVER5.EXE".to_owned()]);
+        assert_eq!((custom[0].as_str(), &custom[1..5], custom[5].as_str()), ("custom-suspect.exe", &ENGINE_EXES.map(str::to_owned)[..], "SUSPECT-ZNVER5.EXE"));
     }
 
     #[test]
@@ -1696,17 +1698,15 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("suspect-nvp-sib-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let suspect = dir.join("victory-suspect.exe");
-        let zn5 = dir.join("victory-suspect-znver5.exe");
-        std::fs::write(&suspect, b"").unwrap();
-        std::fs::write(&zn5, b"").unwrap();
-
-        let from_v3 = install_exe_names(Some(&suspect), &[]);
-        assert_eq!(from_v3, vec!["victory-suspect.exe", "victory-suspect-znver5.exe"]);
-
-        let from_zn5 = install_exe_names(Some(&zn5), &[]);
-        assert_eq!(from_zn5, vec!["victory-suspect-znver5.exe", "victory-suspect.exe"]);
-
+        let suspect = dir.join("suspect-classic.exe");
+        // All four names whatever is there; the fifth only where it is.
+        assert_eq!(install_exe_names(Some(&suspect), &[]), ENGINE_EXES);
+        std::fs::write(dir.join(ALDERLAKE_EXE), b"").unwrap();
+        assert_eq!(install_exe_names(Some(&suspect), &[])[4..], [ALDERLAKE_EXE]);
+        assert_eq!(
+            install_exe_names(Some(&dir.join("suspect-classic-znver5.exe")), &[]),
+            ["suspect-classic-znver5.exe", "suspect-classic.exe", "victory-suspect.exe", "victory-suspect-znver5.exe", ALDERLAKE_EXE]
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1730,7 +1730,7 @@ mod tests {
         );
         assert_eq!(
             manual_powershell_command_from_str(None, 2048, false),
-            r#"Set-Location -LiteralPath "<your-extracted-folder>\bin"; .\victory-suspect.exe nv-profile --mb 2048"#
+            r#"Set-Location -LiteralPath "<your-extracted-folder>\bin"; .\suspect-classic.exe nv-profile --mb 2048"#
         );
     }
 

@@ -19,8 +19,8 @@ CREDIT = re.compile(
     rb"|larp-more-better|LARP-SpotifyRadio|Amelo32's larp"
     rb"|crates/larp-loader/src/script_guard\.rs|crates/larp-hle/src/mapmark\.rs|LinkoArts fork of larp|clancy-larp by ka1qux|larp-huang|larp-dilih"
     rb"|VODKA has it \(`larp-ultrawide`\)|LarpCeption", re.I)
-# Whole files that are credits, and VISE's own programs, which are other people's and shipped as they are.
-CREDIT_FILES = re.compile(r"(^|/)(payload/plugins/vise-|docs/upstream/|NOTICE\.md$|CREDITS\.md$|licenses?/|SOURCE\.txt$|LEEME\.md$|README\.md$)")
+# Whole files that are credits.
+CREDIT_FILES = re.compile(r"(^|/)(docs/upstream/|NOTICE\.md$|CREDITS\.md$|licenses?/|SOURCE\.txt$|LEEME\.md$|README\.md$)")
 
 
 def main():

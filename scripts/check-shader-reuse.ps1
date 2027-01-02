@@ -15,10 +15,13 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-$exe = Join-Path (Resolve-Path -LiteralPath $Engine).ProviderPath 'victory-suspect.exe'
+$exe = Join-Path (Resolve-Path -LiteralPath $Engine).ProviderPath 'suspect-classic.exe'
+# An engine up to 2.4.0 has the name of before.
+$old = Join-Path (Split-Path -Parent $exe) 'victory-suspect.exe'
+if (!(Test-Path -LiteralPath $exe -PathType Leaf) -and (Test-Path -LiteralPath $old -PathType Leaf)) { $exe = $old }
 $from = (Resolve-Path -LiteralPath $Cache).ProviderPath
 foreach ($f in $exe, "$from\pipelines\created-pipelines.bin", "$from\shaders\shaders.data") { if (!(Test-Path -LiteralPath $f -PathType Leaf)) { throw "Not found: $f" } }
-if (Get-Process victory-suspect -ErrorAction SilentlyContinue) { throw 'The engine is running: close it first.' }
+if (Get-Process suspect-classic, victory-suspect -ErrorAction SilentlyContinue) { throw 'The engine is running: close it first.' }
 $copy = Join-Path $Work "suspect-reuse-$([guid]::NewGuid())"
 try {
     foreach ($part in 'pipelines', 'shaders') {

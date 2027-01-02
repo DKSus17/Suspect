@@ -8542,6 +8542,7 @@ mod paging_retry_tests {
             start: memory.address(),
             memory: Some(memory),
             host: Default::default(),
+            failed: Default::default(),
             pending: Default::default(),
         });
         assert!(heap.host().is_some());

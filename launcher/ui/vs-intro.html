@@ -3,41 +3,10 @@
 <head>
   <meta charset="utf-8">
   <title>SUSPECT</title>
-  <style>
-    html, body { background: transparent !important; width: 100%; height: 100%; margin: 0; overflow: hidden; }
-    body { display: grid; place-items: center; user-select: none; }
-    .mark { position: relative; width: 130px; height: 74px; pointer-events: none; }
-    img { display: block; width: 100%; height: 100%; opacity: .23; }
-    .mask {
-      position: absolute; inset: 0; overflow: hidden;
-      -webkit-mask: url("suspect-mark.svg") center / contain no-repeat;
-      mask: url("suspect-mark.svg") center / contain no-repeat;
-    }
-    .level {
-      position: absolute; inset: 0 0 -10px; background: #b9f529;
-      transform: translateY(100%);
-    }
-    .wave { position: absolute; top: -10px; width: 200%; height: 12px; fill: #b9f529; }
-    .filling .level { animation: rise 1550ms cubic-bezier(.33,.09,.55,.95) forwards; }
-    .filling .wave { animation: drift 1200ms linear infinite; }
-    @keyframes rise { to { transform: translateY(0); } }
-    @keyframes drift { to { transform: translateX(-50%); } }
-    @media (prefers-reduced-motion: reduce) { .filling .wave { animation: none; } }
-    .complete img { opacity: 1; }
-    .complete .mask { display: none; }
-  </style>
+  <link rel="stylesheet" href="vs-intro.css">
   <script defer src="vs-intro.js"></script>
 </head>
 <body>
-  <div class="mark">
-    <img alt="SUSPECT" src="suspect-mark.svg" draggable="false">
-    <div class="mask" aria-hidden="true">
-      <div class="level">
-        <svg class="wave" viewBox="0 0 248 12" xmlns="http://www.w3.org/2000/svg">
-          <path d="M0 5 Q31 -3 62 5 T124 5 T186 5 T248 5 V12 H0Z"/>
-        </svg>
-      </div>
-    </div>
-  </div>
+  <svg viewBox="0 0 42 46" role="img" aria-label="Suspect"><defs><linearGradient id="a" x2=".28" y2="1"><stop stop-color="#fff"/><stop offset=".25" stop-color="#c1d5ef"/><stop offset=".47" stop-color="#fff"/><stop offset=".54" stop-color="#afbedc"/><stop offset=".84" stop-color="#f8faff"/><stop offset="1" stop-color="#b9c9ee"/></linearGradient></defs><path fill="url(#a)" d="M41 4C35-1 16-1 7 9 0 17 4 22 12 24l18-5-10-3c-4-1.6-1-5 5-6 4-1 8-1 13 0ZM1 42c6 5 25 5 34-5 7-8 3-13-5-15l-18 5 10 3c4 1.6 1 5-5 6-4 1-8 1-13 0Z"/></svg>
 </body>
 </html>

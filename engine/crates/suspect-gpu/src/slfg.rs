@@ -149,7 +149,7 @@ fn backend_streamline_from(env: Option<&str>, preferred: bool, inputs: BackendIn
 pub fn backend_streamline() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        if crate::dlssfg::chosen() == crate::dlssfg::Generator::Mvfg {
+        if crate::dlssfg::mvfg_named() {
             return false;
         }
         let env = std::env::var("SUSPECT_FG_BACKEND").ok();
@@ -1509,6 +1509,8 @@ struct State {
     stepped_down: bool,
     /// The count the player asks for, as of the last present.
     asked: u32,
+    /// Turned off last with its memory kept, for when it goes on again.
+    retained: bool,
     /// True once an external MFG unlocker or older Streamline plugin rejected
     /// explicit buffer formats / mvec-depth dimensions and accepted minimal options.
     minimal_options: bool,
@@ -1647,6 +1649,10 @@ static FG_PER: AtomicU32 = AtomicU32::new(1);
 static FG_STATUS: AtomicU32 = AtomicU32::new(0);
 /// The frame presented when [`FG_STATUS`] was last asked for. The status stays when generation goes off.
 static FG_STATUS_FRAME: AtomicU64 = AtomicU64::new(0);
+/// It is on and shows none of its own: DLSS-G says why, or stays so after every new start of it ([`step_stall_watchdog`]).
+static SHOWS_NONE: AtomicBool = AtomicBool::new(false);
+/// The player wants it and the library refuses to turn it on ([`refused`]).
+static REFUSED: AtomicBool = AtomicBool::new(false);
 static LAST_FLIGHT_FG_STATE: AtomicU32 = AtomicU32::new(0);
 static TAGGED: AtomicU64 = AtomicU64::new(0);
 static UNTAGGED: AtomicU64 = AtomicU64::new(0);
@@ -1811,7 +1817,7 @@ pub(crate) fn tag_on_list(
     state.note_asked(asked, crate::mfg::effective_max_generated);
     let menu_paused = menu_fg_pause_active();
     let asked_now = if menu_paused { 0 } else { state.cap.limit(swap_chain, asked) };
-    let wanted = if menu_paused { 0 } else { gate(state, asked_now) };
+    let (wanted, take_inputs) = if menu_paused { (0, false) } else { frame_request(state, asked_now, frame) };
     // SAFETY: `shown` is the live backbuffer/shown texture for this present.
     let shown_format = unsafe { shown.GetDesc().Format.0 };
     // The title's copy is taken at every present, used or not: none is left for a later one.
@@ -1829,7 +1835,7 @@ pub(crate) fn tag_on_list(
     let hudless = hudless_with_fmt.map(|(color, _)| color);
     let ui_capture = crate::hudless::presented_ui(shown, size);
     let ui_fmt = ui_capture.as_ref().map(|(_, _, fmt)| *fmt);
-    let inputs = crate::dlssfg::for_streamline(wanted != 0 && frame != 0);
+    let inputs = crate::dlssfg::for_streamline(take_inputs);
     let formats = normalize_dlssg_formats(
         shown_format,
         inputs.as_ref().map(|f| f.vectors_format),
@@ -2120,12 +2126,31 @@ fn realizable(state: &State, asked: u32) -> u32 {
     if state.most == 0 { asked } else { asked.min(state.most) }
 }
 
+/// It is off because the library would not turn it on. It is asked again every second ([`State::retry_options`]).
+fn refused(state: &State) -> bool {
+    !state.on && state.failed_options.is_some()
+}
+
 fn gate(state: &State, asked: u32) -> u32 {
+    if refused(state) {
+        // (The limit is not lowered for it meanwhile ([`pend`]), so there is nothing to wait for.)
+        return realizable(state, asked);
+    }
     crate::pacing::gate_upshift(if state.on { state.generated } else { 0 }, realizable(state, asked))
 }
 
+// The pacer can hold an upshift from off until a tagged frame asks for
+// the lower base rate. Take inputs for the request even during that hold;
+// only the gated count may turn generation on.
+fn frame_request(state: &State, asked_now: u32, frame: u64) -> (u32, bool) {
+    let wanted = gate(state, asked_now);
+    (wanted, asked_now != 0 && frame != 0)
+}
+
 fn pend(state: &State, asked: u32, valid: bool) {
-    crate::pacing::note_requested(if valid { realizable(state, asked) } else { 0 });
+    let refused = refused(state);
+    REFUSED.store(refused && asked != 0, Relaxed);
+    crate::pacing::note_requested(if valid && !refused { realizable(state, asked) } else { 0 });
 }
 
 fn switch(functions: &Functions, state: &mut State, on: bool, wanted: u32, size: [u32; 2]) {
@@ -2294,8 +2319,13 @@ fn set_switch(functions: &Functions, state: &mut State, on: bool, wanted: u32, s
     let target = if on && state.dynamic_supported { asked_target } else { None };
     let rearm = on && NEEDS_REARM.load(Acquire);
     let format_changed = on && (formats != state.applied_formats || ui_recomp != state.applied_ui_recomp);
+    // Held off for a menu, a film or the background it keeps its memory, as the setting still asks for it. Turned off by the
+    // player it gives it back, also where it was held off already.
+    let retain = on || state.asked != 0;
+    let release = !on && !retain && state.retained;
     if !rearm
         && !format_changed
+        && !release
         && on == state.on
         && generated == state.generated
         && target == state.dynamic_target
@@ -2324,7 +2354,7 @@ fn set_switch(functions: &Functions, state: &mut State, on: bool, wanted: u32, s
         let mut options = abi::DlssgOptions::new(mode);
         options.dynamic_target_frame_rate = target.unwrap_or_default() as f32;
         options.num_frames_to_generate = gen_count.max(1);
-        options.flags = abi::DLSSG_RETAIN_RESOURCES_WHEN_OFF;
+        options.flags = if retain { abi::DLSSG_RETAIN_RESOURCES_WHEN_OFF } else { 0 };
         options.num_back_buffers = buffers();
         options.color_width = size[0];
         options.color_height = size[1];
@@ -2354,6 +2384,8 @@ fn set_switch(functions: &Functions, state: &mut State, on: bool, wanted: u32, s
         code
     };
     let was_on = state.on;
+    // Asked once, whatever the answer: not again at every present.
+    state.retained = !on && retain;
     let began = std::time::Instant::now();
     if rearm && state.on {
         return Some(rearm_off_step(state, try_set_mode(false, 0, None, minimal), began));
@@ -2409,8 +2441,11 @@ fn set_switch(functions: &Functions, state: &mut State, on: bool, wanted: u32, s
         state.dynamic_target = target;
         if on && !crate::mfg::gate_patched() {
             crate::mfg::try_unlock_loaded_providers();
-            let unlocked = crate::mfg::effective_max_generated(state.native_most.max(1)).clamp(1, 5);
-            raise_most(state, unlocked);
+            // (With the player's own unlocker no gate is ever ours: a count given up stays given up.)
+            if crate::mfg::gate_patched() || !state.stepped_down {
+                let unlocked = crate::mfg::effective_max_generated(state.native_most.max(1)).clamp(1, 5);
+                raise_most(state, unlocked);
+            }
         }
         if !on {
             FG_PER.store(1, Relaxed);
@@ -2576,6 +2611,10 @@ pub(crate) fn after_present() {
         let mut guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(s) = guard.as_mut() {
             absorb_focus_reset(s);
+            if focused && settle_for_the_cards_own(s, state.num_frames_actually_presented, state.status, now) {
+                crate::pacing::unpaced!(warn, most = s.most, "Streamline: DLSS-G took a count above the card's own and shows none of it; the card's own is asked for");
+            }
+            SHOWS_NONE.store(shows_none(state.num_frames_actually_presented, state.status, s.futile_rearms), Relaxed);
             if step_stall_watchdog(
                 s.on,
                 focused,
@@ -2606,6 +2645,29 @@ pub(crate) fn after_present() {
         );
     }
     maybe_emit_fg_state(crate::dlssfg::asked_count(), true, 0, false);
+}
+
+/// A count that only an unlocker gives was taken, shows nothing, and turning it off and on again did not help: the card's
+/// own most from now on, until the player asks for another ([`State::note_asked`]). Not with a dynamic count, which may be
+/// none for a while, and not for a status, which says what else is wrong.
+fn settle_for_the_cards_own(s: &mut State, shown_each: u32, status: u32, now: std::time::Instant) -> bool {
+    let native = s.native_most.max(1);
+    let given_up = s.on
+        && s.generated > native
+        && s.dynamic_target.is_none()
+        && status == 0
+        && shows_none(shown_each, status, s.futile_rearms)
+        && s.last_rearm_at.is_some_and(|at| now.saturating_duration_since(at) >= REARM_COOLDOWN);
+    if given_up {
+        s.most = native;
+        s.stepped_down = true;
+        s.futile_rearms = 0;
+    }
+    given_up
+}
+
+fn shows_none(shown_each: u32, status: u32, futile_rearms: u32) -> bool {
+    shown_each <= 1 && (status != 0 || futile_rearms >= MOST_FUTILE_REARMS)
 }
 
 fn note_status(status: u32) {
@@ -2688,6 +2750,21 @@ pub fn shown_per_frame() -> u32 {
     if live() { FG_PER.load(Relaxed) } else { 1 }
 }
 
+/// It is wanted, and none of its frames reach the screen, for a reason that does not pass by itself.
+pub(crate) fn is_without_effect() -> bool {
+    if is_on() { SHOWS_NONE.load(Relaxed) } else { REFUSED.load(Relaxed) }
+}
+
+/// How many it makes to each frame and, where the player asks for more than the card gives, that this is the most.
+fn on_says(s: &State) -> String {
+    let mut said = suspect_core::i18n::format("status.fg_dlss_active", &[&s.generated, &(s.generated + 1)]);
+    if s.most != 0 && s.asked > s.most {
+        said.push(' ');
+        said.push_str(&suspect_core::i18n::format("status.fg_most", &[&(s.most + 1)]));
+    }
+    said
+}
+
 /// For the layer's menu: what Streamline does, or why it does not.
 pub(crate) fn status() -> Option<String> {
     if !backend_streamline() {
@@ -2701,8 +2778,10 @@ pub(crate) fn status() -> Option<String> {
     }
     let state = STATE.lock().unwrap_or_else(|e| e.into_inner());
     let mut said = match state.as_ref() {
-        Some(s) if s.on => format!("DLSS-G through Streamline: {}x (shown {}x).", s.generated + 1, FG_PER.load(Relaxed)),
-        _ => "DLSS-G through Streamline: off (on at the next frame with the upscaler's inputs).".to_owned(),
+        Some(s) if !s.on && is_without_effect() => suspect_core::i18n::own::text("status.fg_dlss_refused").to_owned(),
+        Some(_) if is_without_effect() => suspect_core::i18n::own::format("status.fg_dlss_shows_none", &[&abi::dlssg_status_text(FG_STATUS.load(Relaxed))]),
+        Some(s) if s.on => on_says(s),
+        _ => suspect_core::i18n::format("status.fg_next_present", &[&"DLSS (Streamline)"]),
     };
     drop(state);
     if let Some(note) = crate::mfg::status_note() {
@@ -2735,6 +2814,66 @@ pub(crate) fn line(frames: f64) {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn generation_that_shows_nothing_is_told_from_one_that_begins() {
+        assert!(!shows_none(1, 0, 0) && !shows_none(1, 0, MOST_FUTILE_REARMS - 1), "it may still begin");
+        assert!(shows_none(1, 0, MOST_FUTILE_REARMS) && shows_none(1, abi::DLSSG_FAIL_HDR_FORMAT_NOT_SUPPORTED, 0));
+        assert!(!shows_none(2, 0, MOST_FUTILE_REARMS));
+    }
+
+    #[test]
+    fn an_unlocked_count_that_shows_nothing_becomes_the_cards_own() {
+        let _rearm = SL_REARM_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        NEEDS_REARM.store(false, Release);
+        let _one = crate::pacing::testing::TEST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let at = std::time::Instant::now();
+        let stuck = || State {
+            on: true,
+            generated: 2,
+            asked: 2,
+            native_most: 1,
+            most: 5,
+            futile_rearms: MOST_FUTILE_REARMS,
+            last_rearm_at: Some(at),
+            ..State::default()
+        };
+        let late = at + REARM_COOLDOWN;
+        let stays = |mut s: State, shown, status, now| !settle_for_the_cards_own(&mut s, shown, status, now) && s.most == 5;
+        assert!(stays(stuck(), 1, 0, at), "the last try gets its time");
+        assert!(stays(stuck(), 3, 0, late), "it shows them");
+        assert!(stays(stuck(), 1, abi::DLSSG_FAIL_HDR_FORMAT_NOT_SUPPORTED, late), "something else is wrong");
+        assert!(stays(State { futile_rearms: 0, ..stuck() }, 1, 0, late), "it may still begin");
+        assert!(stays(State { native_most: 3, ..stuck() }, 1, 0, late), "the card names this count itself");
+        assert!(stays(State { dynamic_target: Some(120), ..stuck() }, 1, 0, late), "a dynamic count may be none");
+
+        let mut state = stuck();
+        assert!(settle_for_the_cards_own(&mut state, 1, 0, late));
+        // The player's own unlocker says 5 whatever happens: 3x is not asked for again by itself.
+        let functions = scripted();
+        ASKED.with_borrow_mut(Vec::clear);
+        crate::mfg::set_external_loaded(true);
+        for _ in 0..3 {
+            let wanted = realizable(&state, 2);
+            switch_to(&functions, &mut state, true, wanted, [1920, 1080], None);
+        }
+        crate::mfg::set_external_loaded(false);
+        let asked: Vec<u32> = ASKED.take().into_iter().map(|(_, count)| count).collect();
+        assert_eq!((asked, state.generated, state.most), (vec![1], 1, 1));
+        assert_eq!(on_says(&state), "DLSS generates 1 to each frame (2x). Its most is 2x.");
+        // Another count from the player is tried again.
+        state.note_asked(3, |_| 5);
+        assert_eq!(realizable(&state, 3), 3);
+        switch_to(&functions, &mut state, false, 0, [1920, 1080], None);
+    }
+
+    #[test]
+    fn a_card_that_gives_less_than_asked_for_says_so() {
+        let state = |asked, most| State { on: true, generated: 1, asked, most, ..State::default() };
+        assert_eq!(on_says(&state(3, 1)), "DLSS generates 1 to each frame (2x). Its most is 2x.");
+        // (The frame cap took it down for now, not the card.)
+        assert_eq!(on_says(&state(3, 5)), "DLSS generates 1 to each frame (2x).");
+    }
 
     #[test]
     fn picture_change_at_the_same_backbuffer_size_requires_a_reset() {
@@ -3390,6 +3529,92 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_paced_start_can_tag_before_the_first_generated_frame() {
+        use crate::pacing::{self, CapRequest, Refresh};
+        let _one = pacing::testing::TEST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        pacing::testing::reset();
+        pacing::testing::force(Some(CapRequest::Auto));
+        pacing::observe_refresh(Some(Refresh::hz(144)), true);
+        let functions = scripted();
+        let mut state = State::default();
+        let mut present = |asked, frame, available| {
+            let (wanted, take_inputs) = frame_request(&state, asked, frame);
+            let tagged = take_inputs && available;
+            let decision = decide_before_present(state.on, wanted, frame != 0, tagged, 0, 0);
+            pend(&state, asked, tagged);
+            switch_to(&functions, &mut state, decision.target_on, wanted, [1920, 1080], None);
+            let p = plan_now();
+            let cap = p.resolved.unwrap();
+            pacing::arm(pacing::armed_generated(&p, cap.fallback_ns));
+            (take_inputs, pacing::fg().accepted, cap.base_millihz)
+        };
+        let missing_frame = present(1, 0, true);
+        let missing_inputs = present(1, 1, false);
+        let held = present(1, 2, true);
+        let running = present(1, 3, true);
+        let off = present(0, 4, true);
+        pacing::testing::drain_records();
+        pacing::testing::force(None);
+        pacing::testing::reset();
+
+        assert_eq!(
+            [missing_frame, missing_inputs, held, running, off],
+            [
+                (false, 0, 138_000),
+                (true, 0, 138_000),
+                (true, 0, 69_000),
+                (true, 1, 69_000),
+                (false, 0, 138_000),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_library_that_will_not_turn_it_on_does_not_lower_the_limit_and_is_asked_again() {
+        use crate::pacing::{self, CapRequest, Refresh};
+        let _one = pacing::testing::TEST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        pacing::testing::reset();
+        pacing::testing::force(Some(CapRequest::Auto));
+        pacing::observe_refresh(Some(Refresh::hz(144)), true);
+        let functions = scripted();
+        let mut state = State::default();
+        let present = |state: &mut State, asked| {
+            let (wanted, tagged) = frame_request(state, asked, 1);
+            let decision = decide_before_present(state.on, wanted, true, tagged, 0, 0);
+            pend(state, asked, tagged);
+            switch_to(&functions, state, decision.target_on, wanted, [1920, 1080], None);
+            let p = plan_now();
+            let cap = p.resolved.unwrap();
+            pacing::arm(pacing::armed_generated(&p, cap.fallback_ns));
+            (pacing::fg().accepted, cap.base_millihz)
+        };
+        FG_ON.store(false, Relaxed);
+        MOST_TAKEN.set(0);
+        let begins = [present(&mut state, 1), present(&mut state, 1)];
+        let refused = [present(&mut state, 1), present(&mut state, 1), present(&mut state, 1)];
+        let said = is_without_effect();
+        MOST_TAKEN.set(5);
+        let soon = present(&mut state, 1);
+        state.failed_options.as_mut().unwrap().1 = std::time::Instant::now();
+        let taken = [present(&mut state, 1), present(&mut state, 1)];
+        let said_after = is_without_effect();
+        MOST_TAKEN.set(0);
+        let off = present(&mut state, 0);
+        MOST_TAKEN.set(5);
+        pacing::testing::drain_records();
+        pacing::testing::force(None);
+        pacing::testing::reset();
+        FG_ON.store(false, Relaxed);
+        REFUSED.store(false, Relaxed);
+
+        assert_eq!(begins, [(0, 69_000); 2], "it is tried at the lower rate");
+        assert_eq!((refused, said), ([(0, 138_000); 3], true), "and refused");
+        assert_eq!(soon, (0, 138_000), "not at every present");
+        assert_eq!((taken, said_after), ([(1, 69_000); 2], false), "once it lets it");
+        assert_eq!(off, (0, 138_000));
+    }
+
+    #[test]
     fn a_confirmed_off_retires_the_pending_multiplier_and_valid_inputs_bring_it_back() {
         use crate::pacing::{CapRequest, Refresh};
         let _one = crate::pacing::testing::TEST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -3734,6 +3959,47 @@ pub(crate) mod tests {
         assert_eq!(WATCHDOG_REARMS.load(Relaxed), rearms_before + 1);
         switch_to(&fns, &mut st, true, 1, [3840, 2160], None);
         assert!(CAPTURED_OPTS.take().is_empty());
+    }
+
+    #[test]
+    fn frame_generation_turned_off_by_the_player_gives_its_memory_back() {
+        thread_local! {
+            static SENT: std::cell::RefCell<Vec<(u32, bool)>> = const { std::cell::RefCell::new(Vec::new()) };
+        }
+        unsafe extern "C" fn record(_: *const abi::ViewportHandle, opts: *const abi::DlssgOptions) -> i32 {
+            // SAFETY: the options of the call under test.
+            let o = unsafe { &*opts };
+            SENT.with_borrow_mut(|v| v.push((o.mode, o.flags & abi::DLSSG_RETAIN_RESOURCES_WHEN_OFF != 0)));
+            abi::RESULT_OK
+        }
+        let fns = Functions {
+            dlssg_set_options: Some(record),
+            dlssg_get_state: Some(three_generated_at_most),
+            reflex_set_options: None,
+            reflex_sleep: None,
+            pcl_set_marker: None,
+        };
+        let _rearm = SL_REARM_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = crate::pacing::testing::TEST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        crate::pacing::testing::reset();
+        NEEDS_REARM.store(false, Release);
+        let mut st = State { pending_mvec_depth: [1920, 1080], asked: 1, ..State::default() };
+        let mut present = |st: &mut State, asked: u32, wanted: u32| {
+            st.asked = asked;
+            switch_to(&fns, st, wanted != 0, wanted, [3840, 2160], None);
+            SENT.take()
+        };
+        assert_eq!(present(&mut st, 1, 1), [(abi::DLSSG_ON, true)]);
+        // Held off for a menu: kept, and said once.
+        assert_eq!(present(&mut st, 1, 0), [(abi::DLSSG_OFF, true)]);
+        assert!(present(&mut st, 1, 0).is_empty());
+        // Turned off there: given back, once.
+        assert_eq!(present(&mut st, 0, 0), [(abi::DLSSG_OFF, false)]);
+        assert!(present(&mut st, 0, 0).is_empty());
+        // Turned off while it generates.
+        assert_eq!(present(&mut st, 1, 1), [(abi::DLSSG_ON, true)]);
+        assert_eq!(present(&mut st, 0, 0), [(abi::DLSSG_OFF, false)]);
+        assert!(present(&mut st, 0, 0).is_empty());
     }
 
     #[test]

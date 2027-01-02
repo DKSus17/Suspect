@@ -129,8 +129,8 @@ fn frame(menu: &Menu, total: usize, first: usize) -> View {
 fn generated_figure(generation: Option<metrics::Generation>) -> (&'static str, String, Rgb) {
     let label = t("perf.fg_generated");
     match generation.map(|g| (g.generated_fps, g.multiplier)) {
-        Some((Some(fps), Some(times))) => (label, format!("{fps:.0}  \u{00D7}{times:.1}"), theme::GREEN),
-        Some((Some(fps), None)) => (label, format!("{fps:.0}"), theme::GREEN),
+        Some((Some(fps), Some(times))) => (label, format!("{fps:.0}  \u{00D7}{times:.1}"), theme::ACCENT),
+        Some((Some(fps), None)) => (label, format!("{fps:.0}"), theme::ACCENT),
         Some(_) => (label, "\u{2014}".to_owned(), theme::DIM),
         None => (label, "-".to_owned(), theme::DIM),
     }
@@ -149,8 +149,8 @@ fn live() -> Vec<(&'static str, String, Rgb)> {
     }
     let vram = metrics::vram();
     let colour = match metrics::zone_of(vram).0 {
-        Zone::Critical => theme::RED,
-        Zone::Recycle | Zone::Reduce => theme::AMBER,
+        Zone::Critical => theme::ERROR,
+        Zone::Recycle | Zone::Reduce => theme::WARN,
         _ => theme::WHITE,
     };
     let gb = |bytes: u64| bytes as f64 / f64::from(1 << 30);
@@ -175,7 +175,7 @@ fn chain(menu: &Menu) -> Vec<(String, Rgb)> {
     let sizes = dlss::dispatched_sizes().filter(|_| upscaler.is_some());
     let (w, h) = sizes.map_or(menu.held.output, |[_, _, w, h]| (w, h));
     let mut out: Vec<(String, Rgb)> = sizes.into_iter().map(|[w, h, ..]| (format!("{w}x{h}"), theme::TEXT)).collect();
-    out.extend(upscaler.map(|name| (name.to_owned(), theme::GREEN)));
+    out.extend(upscaler.map(|name| (name.to_owned(), theme::ACCENT)));
     if w > 0 {
         out.push((format!("{w}x{h}"), theme::WHITE));
     }
@@ -224,15 +224,6 @@ fn hints(menu: &Menu) -> Vec<(&'static str, &'static str)> {
     hints
 }
 
-/// Where a percentage is among the row's choices, 0 to 1; `None` for other rows.
-fn share(menu: &Menu, row: Row, v: Option<u16>) -> Option<f32> {
-    let percent = |v: u16| menu.held.text(row, Some(v)).strip_suffix('%')?.parse::<f32>().ok();
-    let all: Option<Vec<f32>> = menu.held.choices(row).into_iter().map(percent).collect();
-    let (least, most) = all?.into_iter().fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(v), b.max(v)));
-    let now = percent(v?)?;
-    (most > least).then(|| (now - least) / (most - least))
-}
-
 fn control(menu: &Menu, row: Row, v: Option<u16>) -> Control {
     if is_level(row) {
         let choices = menu.held.choices(row);
@@ -245,7 +236,7 @@ fn control(menu: &Menu, row: Row, v: Option<u16>) -> Control {
     match row {
         Row::Press(_) => Control::Button,
         Row::Medal(i) => menu.held.medal(i).filter(|medal| !medal.unlocked()).map_or(Control::Words, |medal| Control::Share(f32::from(medal.percent) / 100.0)),
-        _ => share(menu, row, v).map_or(Control::Words, Control::Share),
+        _ => Control::Words,
     }
 }
 
@@ -288,21 +279,21 @@ fn tag(menu: &Menu, row: Row, locked: bool, staged: bool, why: Option<&Reason>) 
     }
     if staged {
         let start = draft::chosen(menu, row).is_some_and(|v| menu.held.timing(row, v) == When::Start);
-        return Some(if start { (t("menu.badge.restart"), theme::AMBER) } else { (t("menu.tag.staged"), theme::BRIGHT) });
+        return Some(if start { (t("menu.badge.restart"), theme::WARN) } else { (t("menu.tag.staged"), theme::ACCENT) });
     }
     match why {
-        Some(Reason { cannot: true, marked: true, .. }) => return Some((t("menu.badge.unavailable"), theme::AMBER)),
+        Some(Reason { cannot: true, marked: true, .. }) => return Some((t("menu.badge.unavailable"), theme::WARN)),
         Some(Reason { marked: true, .. }) => return Some((t("menu.badge.no_effect"), theme::DIM)),
         _ => {}
     }
-    menu.held.pending(row).then(|| (t("menu.badge.pending"), theme::AMBER))
+    menu.held.pending(row).then(|| (t("menu.badge.pending"), theme::WARN))
 }
 
 fn effect(when: When) -> (String, Rgb) {
     let colour = match when {
-        When::Now => theme::GREEN,
-        When::Reset => theme::BRIGHT,
-        When::Start => theme::AMBER,
+        When::Now => theme::ACCENT,
+        When::Reset => theme::ACCENT_DEEP,
+        When::Start => theme::WARN,
     };
     (when_words(when).to_owned(), colour)
 }
@@ -323,13 +314,13 @@ fn help(menu: &Menu, row: Row, all: &Standing) -> Help {
     let mut fact = |key: &'static str, value: String, colour| facts.push((t(key).to_owned(), value, colour));
     if held.pending(row) {
         fact("menu.fact.active", held.text(row, held.running(row)), theme::WHITE);
-        fact("menu.fact.saved", held.text(row, held.value(row)), theme::AMBER);
+        fact("menu.fact.saved", held.text(row, held.value(row)), theme::WARN);
     } else {
         fact("menu.fact.active", held.text(row, held.value(row)), theme::WHITE);
     }
     if draft::staged(menu, row) {
         let to = draft::loose_text(menu, row).unwrap_or_else(|| held.text(row, draft::chosen(menu, row)));
-        fact("menu.fact.staged", to, theme::BRIGHT);
+        fact("menu.fact.staged", to, theme::ACCENT);
     }
     let mut sentence = None;
     if let Some((words, colour)) = reasons::running_now(menu, row) {
@@ -341,13 +332,13 @@ fn help(menu: &Menu, row: Row, all: &Standing) -> Help {
         fact("menu.fact.default", held.text(row, Some(v)), theme::TEXT);
     }
     if let Some(advice) = optimize::advice_for(menu, row) {
-        fact("menu.fact.advice", advice, theme::GREEN);
+        fact("menu.fact.advice", advice, theme::ACCENT);
     }
     let lock = held.lock(row);
     let to = menu.edit.or_else(|| draft::chosen(menu, row)).unwrap_or(0);
     let reason = lock.map(|lock| (reasons::of_lock(lock), theme::DIM)).or_else(|| {
         let why = why_not(menu, row, &all.settings, all.truth.as_ref())?;
-        Some((why.text, if why.cannot { theme::AMBER } else { theme::TEXT }))
+        Some((why.text, if why.cannot { theme::WARN } else { theme::TEXT }))
     });
     let status = match row {
         Row::Engine(id) => standing(id),
@@ -382,7 +373,7 @@ type Said = Option<(String, Rgb)>;
 /// The reason and the status with a technology's own `sentence`: under the rows, or on the card where a reason is there
 /// already, in place of the engine's words.
 pub(super) fn with_sentence(sentence: Option<String>, reason: Said, status: Said) -> (Said, Said) {
-    match sentence.map(|words| (words, theme::AMBER)) {
+    match sentence.map(|words| (words, theme::WARN)) {
         None => (reason, status),
         said if reason.is_none() => (said, status),
         said => (reason, said),
@@ -392,9 +383,9 @@ pub(super) fn with_sentence(sentence: Option<String>, reason: Said, status: Said
 fn bind_help(menu: &Menu, row: Row, i: usize, all: &Standing) -> Help {
     let action = rebind::binds().get(i).copied().unwrap_or_default();
     let effect = if menu.rebind.is_some() {
-        (t("menu.effect.listening").to_owned(), theme::AMBER)
+        (t("menu.effect.listening").to_owned(), theme::WARN)
     } else {
-        (say("menu.effect.bind", &[&keys(&rebind::default_keys(action))]), theme::GREEN)
+        (say("menu.effect.bind", &[&keys(&rebind::default_keys(action))]), theme::ACCENT)
     };
     let reason = why_not(menu, row, &all.settings, all.truth.as_ref()).map(|why| (why.text, theme::TEXT));
     Help {
@@ -431,16 +422,11 @@ fn medal_help(menu: &Menu, i: usize) -> Help {
     let all = &menu.held.achievements;
     let Some(medal) = menu.held.medal(i) else { return Help::default() };
     let masked = medal.masked(all.settings.hide_secrets);
-    let tier = words::t(match medal.tier {
-        suspect_ingame_ui::AchievementTier::Bronze => "notice.tier.bronze",
-        suspect_ingame_ui::AchievementTier::Silver => "notice.tier.silver",
-        suspect_ingame_ui::AchievementTier::Gold => "notice.tier.gold",
-        suspect_ingame_ui::AchievementTier::Mythic => "notice.tier.mythic",
-    });
+    let tier = words::t(crate::achievements::tier_key(medal.tier));
     let mut facts = vec![
         (t("notice.fact.score").to_owned(), format!("{} G", medal.gamerscore), theme::WHITE),
         (t("notice.fact.tier").to_owned(), tier.to_owned(), theme::TEXT),
-        (t("notice.fact.progress").to_owned(), format!("{}%", medal.percent.min(100)), theme::GREEN),
+        (t("notice.fact.progress").to_owned(), format!("{}%", medal.percent.min(100)), theme::ACCENT),
         (t("notice.fact.unlocked").to_owned(), format!("{} / {}", all.unlocked_base, all.total_base), theme::TEXT),
         (t("notice.fact.total").to_owned(), format!("{} / {} G", all.earned_gamerscore, all.total_gamerscore), theme::TEXT),
     ];

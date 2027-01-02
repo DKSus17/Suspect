@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The PC's facts this edition decides by: the dedicated NVIDIA card (on a laptop with two, never
-//! the processor's own graphics), what it can really do, its memory and the budget Windows gives,
-//! the driver, the screen, the processor and the RAM. Read with Windows' own APIs, read-only;
-//! nothing is sent anywhere.
+//! the processor's own graphics) for Classic, the card of any maker for Native, what each can really
+//! do, its memory and the budget Windows gives, the driver, the screen, the processor and the RAM.
+//! Read with Windows' own APIs, read-only; nothing is sent anywhere.
 
 use serde::Serialize;
 #[cfg(windows)]
@@ -27,6 +27,8 @@ use windows::Win32::System::SystemInformation::{
 };
 
 pub const NVIDIA: u32 = 0x10DE;
+pub const AMD: u32 = 0x1002;
+pub const INTEL: u32 = 0x8086;
 
 #[cfg(target_os = "linux")]
 pub use crate::pc_linux::{free_gb, read};
@@ -149,6 +151,8 @@ pub struct Card {
     pub shader_model: String,
     /// The processor sees all of the card's memory (Resizable BAR).
     pub rebar: bool,
+    /// The processor's own graphics, as Vulkan says on Linux.
+    pub integrated: bool,
 }
 
 /// What the player can be offered: only what this card and this system really do.
@@ -177,6 +181,8 @@ pub struct Features {
 pub struct Pc {
     /// The card the engine will use: the dedicated NVIDIA one with the most memory.
     pub card: Option<Card>,
+    /// The card Native is given, of any maker ([`pick_native`]). It stays among `others` when it is not `card`.
+    pub native_card: Option<Card>,
     pub others: Vec<Card>,
     pub hybrid: bool,
     pub features: Features,
@@ -202,10 +208,25 @@ pub fn pick(cards: &[Card]) -> Option<usize> {
     cards.iter().enumerate().filter(|(_, c)| c.vendor == NVIDIA).max_by_key(|(i, c)| (c.vram_mb, std::cmp::Reverse(*i))).map(|(i, _)| i)
 }
 
-/// The PC's card part: the pick, the others and what the picked card can do.
+/// The card Native is given: one that has what it asks for, a card of its own before the processor's graphics, then the one with the most memory.
+pub fn pick_native(cards: &[Card]) -> Option<usize> {
+    cards.iter().enumerate().max_by_key(|(i, c)| (native_verdict(Some(*c)) == "ok", !c.integrated, c.vram_mb, std::cmp::Reverse(*i))).map(|(i, _)| i)
+}
+
+/// Whether Native runs on a card of any maker: "ok", "no_gpu" or "no_mesh_shaders". What else it needs it asks the card itself at the start.
+pub fn native_verdict(card: Option<&Card>) -> &'static str {
+    match card {
+        None => "no_gpu",
+        Some(c) if !c.mesh_shaders => "no_mesh_shaders",
+        Some(_) => "ok",
+    }
+}
+
+/// The PC's card part: the picks, the others and what the picked card can do.
 pub fn of_cards(mut cards: Vec<Card>, hags: Option<bool>) -> Pc {
+    let native_card = pick_native(&cards).map(|i| cards[i].clone());
     let picked = pick(&cards).map(|i| cards.remove(i));
-    Pc { hybrid: picked.is_some() && !cards.is_empty(), others: cards, hags, features: features(picked.as_ref(), hags), card: picked, ..Pc::default() }
+    Pc { hybrid: picked.is_some() && !cards.is_empty(), native_card, others: cards, hags, features: features(picked.as_ref(), hags), card: picked, ..Pc::default() }
 }
 
 pub fn features(card: Option<&Card>, hags: Option<bool>) -> Features {
@@ -454,6 +475,23 @@ mod tests {
         assert_eq!(pick(&two), Some(1));
         assert_eq!(pick(&[card("AMD Radeon RX 7800 XT", 0x1002, 0x747E, 16384)]), None);
         assert_eq!(features(None, None).verdict, "no_nvidia");
+    }
+
+    #[test]
+    fn should_give_native_the_card_that_runs_it_whoever_made_it() {
+        let other = |name: &str, vendor, vram_mb, integrated, mesh_shaders| Card { name: name.into(), vendor, vram_mb, integrated, mesh_shaders, ..Card::default() };
+        let (igpu, rx7800, rx580) = (other("Radeon 780M", AMD, 0, true, true), other("RX 7800 XT", AMD, 16_384, false, true), other("RX 580", AMD, 8192, false, false));
+        let (arc, rtx) = (other("Arc B580", INTEL, 0, false, true), card("NVIDIA GeForce RTX 3060 Laptop GPU", NVIDIA, 0x2520, 6144));
+        let first = |cards: &[&Card]| {
+            let pc = of_cards(cards.iter().map(|c| (*c).clone()).collect(), None);
+            (pc.native_card.as_ref().map(|c| c.name.clone()).unwrap_or_default(), native_verdict(pc.native_card.as_ref()), pc.features.verdict)
+        };
+        assert_eq!(first(&[&igpu, &rx7800]), ("RX 7800 XT".into(), "ok", "no_nvidia"));
+        assert_eq!(first(&[&igpu, &arc]), ("Arc B580".into(), "ok", "no_nvidia"), "its memory is not known, and it is a card of its own");
+        assert_eq!(first(&[&igpu, &rtx]), (rtx.name.clone(), "ok", "ok"));
+        assert_eq!(first(&[&rx580, &igpu]), ("Radeon 780M".into(), "ok", "no_nvidia"));
+        assert_eq!(first(&[&rx580]), ("RX 580".into(), "no_mesh_shaders", "no_nvidia"));
+        assert_eq!(first(&[]), (String::new(), "no_gpu", "no_nvidia"));
     }
 
     #[test]

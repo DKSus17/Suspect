@@ -7,15 +7,21 @@ use suspect_ui::views::Painter;
 use crate::line::Line;
 use crate::logo;
 
-pub const COMPILING: &str = "COMPILING PIPELINES";
-pub const LOADING: &str = "LOADING PIPELINES";
+pub const COMPILING: &str = "Compiling pipelines";
+pub const LOADING: &str = "Loading pipelines";
 pub const FADE_S: f64 = 0.22;
 pub const FILL_TAU_S: f64 = 0.12;
 const FILL_SETTLE_S: f64 = 1.0;
 const PULSE_S: f64 = 1.4;
-const WARM: &str = "0123456789,/% ";
+const WARM: &str = "0123456789/% ";
+/// Over the heading, letter by letter.
+const BRAND: &str = "SUSPECT CLASSIC";
+const BRAND_APART: f32 = 2.0;
 
-pub const HEADING: TypeToken = TypeToken { size: 24.0, line: 30.0, semibold: true };
+pub const EYEBROW: TypeToken = TypeToken { size: 12.0, line: 16.0, semibold: true };
+/// The heading, and the least it goes down to where a language's words are wider than the bar.
+pub const HEADING: TypeToken = TypeToken { size: 18.0, line: 24.0, semibold: true };
+const HEADING_LEAST: f32 = 12.0;
 pub const PERCENT: TypeToken = TypeToken { size: 14.0, line: 18.0, semibold: true };
 pub const COUNT: TypeToken = TypeToken { size: 14.0, line: 18.0, semibold: false };
 pub const PILL_TEXT: TypeToken = TypeToken { size: 12.0, line: 16.0, semibold: true };
@@ -26,19 +32,29 @@ pub const BAR_RADIUS: f32 = 2.0;
 pub const SIDE_MARGIN: f32 = 48.0;
 pub const HEADING_GAP: f32 = 15.0;
 pub const READOUT_GAP: f32 = 11.0;
-pub const LOGO_H: f32 = 64.0;
-pub const LOGO_GAP: f32 = 20.0;
+pub const LOGO_H: f32 = 56.0;
+pub const LOGO_GAP: f32 = 14.0;
+pub const EYEBROW_GAP: f32 = 17.0;
 pub const BAR_CENTER_Y: f32 = 0.495;
 
-pub const HEADING_INK: Rgba = Rgba::hex(0xFFFFFF).with_alpha(245);
-pub const SHADOW: Rgba = Rgba::hex(0x000000).with_alpha(71);
-pub const TRACK: Rgba = Rgba::hex(0xFFFFFF).with_alpha(46);
-pub const FILL: Rgba = Rgba::hex(0xFFFFFF).with_alpha(240);
-pub const PERCENT_INK: Rgba = Rgba::hex(0xFFFFFF).with_alpha(230);
-pub const COUNT_INK: Rgba = Rgba::hex(0xFFFFFF).with_alpha(173);
-pub const PULSE: Rgba = Rgba::hex(0xFFFFFF).with_alpha(200);
-pub const PILL_PLATE: Rgba = Rgba::hex(0x101318).with_alpha(252);
-
+pub const HEADING_INK: Rgba = vd::TEXT_PRIMARY;
+/// The bar: ice blue over a track that is out.
+pub const TRACK: Rgba = vd::BORDER_STRONG;
+pub const FILL: Rgba = vd::ACCENT_CYAN;
+pub const PERCENT_INK: Rgba = vd::TEXT_PRIMARY;
+pub const COUNT_INK: Rgba = vd::TEXT_SECONDARY;
+pub const PULSE: Rgba = vd::ACCENT_CYAN;
+/// The boot screen's own ground, from its top to its bottom: the panels' night blue, opaque whatever is behind it.
+pub const BOOT_PLATE: [Rgba; 3] = [vd::SURFACE_OVERLAY, vd::SURFACE_RAISED, vd::SURFACE_RAISED];
+pub const BOOT_RADIUS: f32 = 16.0;
+pub const BOOT_PAD_X: f32 = 40.0;
+pub const BOOT_PAD_Y: f32 = 26.0;
+/// A notice's ground over the game: night blue, as near opaque as the HUD's so its text holds over an HDR sky.
+pub const PILL_PLATE: Rgba = vd::SURFACE_RAISED.with_alpha(252);
+/// The same with the lighter top of a panel.
+pub const NOTICE_PLATE: [Rgba; 3] = [vd::SURFACE_OVERLAY.with_alpha(252), PILL_PLATE, PILL_PLATE];
+/// The S that signs a notice: the least the mark may be.
+pub const SIGN_H: f32 = 14.0;
 pub const PILL_TOP: f32 = 6.0;
 pub const PILL_H: f32 = 26.0;
 const PILL_PAD: f32 = 12.0;
@@ -99,7 +115,7 @@ pub fn grouped(n: u64) -> Line<32> {
     for i in (0..len).rev() {
         let _ = out.write_char(digits[i] as char);
         if i > 0 && i % 3 == 0 {
-            let _ = out.write_char(',');
+            let _ = out.write_char(' ');
         }
     }
     out
@@ -120,14 +136,8 @@ pub fn percent_line(made: u64, of: u64) -> Line<8> {
     }
 }
 
-pub fn upper(s: &str) -> Line<96> {
-    let mut out = Line::new();
-    for c in s.chars().flat_map(char::to_uppercase) {
-        if out.write_char(c).is_err() {
-            break;
-        }
-    }
-    out
+fn title(s: &str) -> Line<96> {
+    Line::format(format_args!("{s}"))
 }
 
 fn smoothstep(k: f64) -> f64 {
@@ -171,12 +181,12 @@ impl Prewarm {
             fill_from: 0.0,
             fill_to: 0.0,
             fill_at: t,
-            titles: [upper(COMPILING), upper(LOADING)],
+            titles: [title(COMPILING), title(LOADING)],
         }
     }
 
     pub fn set_titles(&mut self, compiling: &str, loading: &str) {
-        self.titles = [upper(compiling), upper(loading)];
+        self.titles = [title(compiling), title(loading)];
     }
 
     pub fn latest(&self) -> PrewarmReport {
@@ -299,6 +309,51 @@ fn track_and_fill(p: &mut Painter, v: &PrewarmView, bar: Rect, radius: f32) {
     }
 }
 
+/// A notice's plate: its dark ground from top to bottom, the 1 px rim of ice blue and the lighter line inside its
+/// top edge. No blur: nothing of the frame is read.
+pub(crate) fn plate(p: &mut Painter, r: Rect, ground: [Rgba; 3], radius: f32) {
+    p.gradient(r, ground, 180.0, radius);
+    p.border(r, vd::BORDER_ICE, 1.0, radius, None);
+    let (s, inset) = (p.s, radius.min(r.h * 0.5));
+    let edge = vd::BORDER_ICE_TOP.with_alpha(0);
+    let line = Rect::new(r.x + inset, ((r.y * s).round() + 1.0) / s, (r.w - 2.0 * inset).max(0.0), 1.0 / s);
+    p.gradient(line, [edge, vd::BORDER_ICE_TOP, edge], 90.0, 0.0);
+}
+
+/// The S that signs a notice, `high` tall with its middle at `cy`; its width.
+pub(crate) fn sign(p: &mut Painter, x: f32, cy: f32, high: f32) -> f32 {
+    logo::paint(p, x, cy - high * 0.5, high, logo::INK);
+    high * logo::WIDE / logo::HIGH
+}
+
+/// How far the tops of the heading and of the line over it are above the bar.
+const HEADING_TOP: f32 = HEADING_GAP + HEADING.size * 0.72;
+const EYEBROW_TOP: f32 = HEADING_TOP + EYEBROW_GAP + EYEBROW.size * 0.72;
+
+/// The card of the boot screen: as wide as the bar and its margins whatever it says, and never past the screen.
+pub fn boot_card(full_w: f32, full_h: f32) -> Rect {
+    let bar = boot_bar(full_w, full_h);
+    let w = (bar.w + 2.0 * BOOT_PAD_X).min(full_w - 2.0 * BOOT_RADIUS).max(1.0);
+    let top = bar.y - EYEBROW_TOP - LOGO_GAP - LOGO_H - BOOT_PAD_Y;
+    let bottom = bar.bottom() + READOUT_GAP + PERCENT.line + BOOT_PAD_Y;
+    Rect::new((full_w - w) * 0.5, top, w, bottom - top)
+}
+
+/// The heading's size for words `wide` at its own: smaller where they would pass `room`.
+fn heading_for(wide: f32, room: f32) -> TypeToken {
+    let size = if wide > room { (HEADING.size * room / wide * 2.0).floor() * 0.5 } else { HEADING.size };
+    TypeToken { size: size.max(HEADING_LEAST), ..HEADING }
+}
+
+fn brand(p: &mut Painter, cx: f32, baseline: f32) {
+    let mut letter = [0u8; 4];
+    let wide: f32 = BRAND.chars().map(|c| p.measure(c.encode_utf8(&mut letter), EYEBROW, false) + BRAND_APART).sum();
+    let mut x = cx - (wide - BRAND_APART) * 0.5;
+    for c in BRAND.chars() {
+        x += p.text(c.encode_utf8(&mut letter), x, baseline, EYEBROW, COUNT_INK, false) + BRAND_APART;
+    }
+}
+
 pub fn paint_boot(p: &mut Painter, v: &PrewarmView) {
     let (fw, fh) = (p.full_w(), p.full_h());
     p.measure(WARM, PERCENT, true);
@@ -307,12 +362,12 @@ pub fn paint_boot(p: &mut Painter, v: &PrewarmView) {
     let bar = boot_bar(fw, fh);
     let cx = fw * 0.5;
     let heading = v.title.as_str();
-    let baseline = bar.y - HEADING_GAP;
-    let (x, y) = (cx - LOGO_H * logo::WIDE / logo::HIGH * 0.5, baseline - HEADING.size * 0.72 - LOGO_GAP - LOGO_H);
-    logo::paint(p, x + 1.0, y + 1.0, LOGO_H, SHADOW);
-    logo::paint(p, x, y, LOGO_H, logo::INK);
-    p.text_center(heading, cx + 1.0, baseline + 1.0, HEADING, SHADOW);
-    p.text_center(heading, cx, baseline, HEADING, HEADING_INK);
+    plate(p, boot_card(fw, fh), BOOT_PLATE, BOOT_RADIUS);
+    let (x, y) = (cx - LOGO_H * logo::WIDE / logo::HIGH * 0.5, bar.y - EYEBROW_TOP - LOGO_GAP - LOGO_H);
+    logo::paint_silver(p, x, y, LOGO_H);
+    brand(p, cx, bar.y - HEADING_TOP - EYEBROW_GAP);
+    let token = heading_for(p.measure(heading, HEADING, false), bar.w);
+    p.text_center(heading, cx, bar.y - HEADING_GAP, token, HEADING_INK);
     track_and_fill(p, v, bar, BAR_RADIUS);
     if v.of > 0 {
         let readout = bar.bottom() + READOUT_GAP + PERCENT.size * 0.72;
@@ -327,7 +382,8 @@ pub fn paint_boot(p: &mut Painter, v: &PrewarmView) {
 pub fn pill_rect(p: &mut Painter, v: &PrewarmView) -> Rect {
     let title = p.measure(v.title.as_str(), PILL_TEXT, false);
     let pct = p.measure("100%", PILL_TEXT, true);
-    let w = (PILL_PAD * 2.0 + title + PILL_GAP + PILL_BAR_W + PILL_GAP + pct).min(p.full_w() - 2.0 * PILL_PAD);
+    let sign = SIGN_H * logo::WIDE / logo::HIGH + PILL_GAP;
+    let w = (PILL_PAD * 2.0 + sign + title + PILL_GAP + PILL_BAR_W + PILL_GAP + pct).min(p.full_w() - 2.0 * PILL_PAD);
     Rect::new((p.full_w() - w) * 0.5, PILL_TOP, w, PILL_H)
 }
 
@@ -335,11 +391,11 @@ pub fn paint_banner(p: &mut Painter, v: &PrewarmView) {
     p.measure(WARM, PILL_TEXT, true);
     let r = pill_rect(p, v);
     p.set_opacity(v.level);
-    p.rect(r, PILL_PLATE, r.h * 0.5);
-    p.border(r, vd::BORDER_CONTROL, 1.0, r.h * 0.5, None);
+    plate(p, r, [PILL_PLATE; 3], r.h * 0.5);
     p.push_clip(r);
     let baseline = r.y + r.h * 0.5 + PILL_TEXT.size * 0.36;
     let x = r.x + PILL_PAD;
+    let x = x + sign(p, x, r.y + r.h * 0.5, SIGN_H) + PILL_GAP;
     let title_w = p.text(v.title.as_str(), x, baseline, PILL_TEXT, HEADING_INK, false);
     let bar = Rect::new(x + title_w + PILL_GAP, (r.y + (r.h - PILL_BAR_H) * 0.5).round(), PILL_BAR_W, PILL_BAR_H);
     track_and_fill(p, v, bar, PILL_BAR_H * 0.5);
@@ -348,7 +404,6 @@ pub fn paint_banner(p: &mut Painter, v: &PrewarmView) {
     p.pop_clip();
     p.set_opacity(1.0);
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -371,25 +426,24 @@ mod tests {
     fn counts_are_grouped_by_thousands_in_a_fixed_buffer() {
         assert_eq!(grouped(0).as_str(), "0");
         assert_eq!(grouped(999).as_str(), "999");
-        assert_eq!(grouped(1_000).as_str(), "1,000");
-        assert_eq!(grouped(58_565).as_str(), "58,565");
-        assert_eq!(grouped(1_234_567).as_str(), "1,234,567");
-        assert_eq!(grouped(u64::MAX).as_str(), "18,446,744,073,709,551,615");
-        assert_eq!(count_line(58_565, 60_620).as_str(), "58,565 / 60,620");
-        assert_eq!(count_line(70_000, 60_620).as_str(), "60,620 / 60,620");
+        assert_eq!(grouped(1_000).as_str(), "1 000");
+        assert_eq!(grouped(58_565).as_str(), "58 565");
+        assert_eq!(grouped(1_234_567).as_str(), "1 234 567");
+        assert_eq!(grouped(u64::MAX).as_str(), "18 446 744 073 709 551 615");
+        assert_eq!(count_line(58_565, 60_620).as_str(), "58 565 / 60 620");
+        assert_eq!(count_line(70_000, 60_620).as_str(), "60 620 / 60 620");
         assert_eq!(percent_line(58_565, 60_620).as_str(), "97%");
         assert_eq!(count_line(0, 0).as_str(), "");
         assert_eq!(percent_line(0, 0).as_str(), "");
     }
 
     #[test]
-    fn headings_are_uppercased_without_allocating_and_keep_their_translation() {
-        assert_eq!(upper("Compiling pipelines").as_str(), "COMPILING PIPELINES");
-        assert_eq!(upper("Компиляция шейдеров").as_str(), "КОМПИЛЯЦИЯ ШЕЙДЕРОВ");
-        assert_eq!(upper("Kompilacja shaderów").as_str(), "KOMPILACJA SHADERÓW");
-        let p = Prewarm::new(0.0);
+    fn headings_are_said_as_they_come_and_keep_their_translation() {
+        let mut p = Prewarm::new(0.0);
         assert_eq!(p.titles[0].as_str(), COMPILING);
         assert_eq!(p.titles[1].as_str(), LOADING);
+        p.set_titles("Компиляция шейдеров", "Wczytywanie shaderów");
+        assert_eq!(p.titles.each_ref().map(|t| t.as_str()), ["Компиляция шейдеров", "Wczytywanie shaderów"]);
     }
 
     fn boot(made: u64, of: u64) -> PrewarmReport {
@@ -461,5 +515,20 @@ mod tests {
             assert!((bar.x + bar.w * 0.5 - w * 0.5).abs() < 0.01);
             assert!(bar.w <= BAR_W);
         }
+    }
+
+    /// The card holds the bar, on screen, inside the band of the middle the boot screen keeps to, and words wider than
+    /// the bar are set smaller.
+    #[test]
+    fn the_card_stays_in_the_middle_band_and_on_screen() {
+        for (w, h) in [(1920.0, 1080.0), (2560.0, 1080.0), (1920.0, 1440.0), (480.0, 1080.0)] {
+            let (card, bar) = (boot_card(w, h), boot_bar(w, h));
+            assert!(card.x >= 0.0 && card.right() <= w, "{w}x{h}: {card:?}");
+            assert!((card.x + card.w * 0.5 - w * 0.5).abs() < 0.01);
+            assert!(card.y >= h * 0.355 && card.bottom() <= h * 0.60, "{w}x{h}: {card:?}");
+            assert!(card.y < bar.y - LOGO_H && card.bottom() > bar.bottom() + PERCENT.line);
+            assert!(card.x <= bar.x - BOOT_RADIUS && card.right() >= bar.right() + BOOT_RADIUS, "{w}x{h}: {card:?}");
+        }
+        assert_eq!([120.0, 540.0, 600.0, 4000.0].map(|wide| heading_for(wide, 540.0).size), [18.0, 18.0, 16.0, HEADING_LEAST]);
     }
 }

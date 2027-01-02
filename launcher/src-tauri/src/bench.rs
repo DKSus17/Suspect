@@ -102,7 +102,7 @@ pub fn pin(home: &Home, cfg: &home::Config, p: &mut Plan) -> Result<bool, String
     for v in p.variants.iter_mut().filter(|v| v.tag.is_empty() || v.exe_sha256.is_empty()) {
         let found = if v.engine.is_empty() { crate::engine::chosen(home, cfg) } else { crate::engine::named(home, &v.engine) };
         let i = found.ok_or("bench_engine_missing")?;
-        v.exe_sha256 = crate::update::sha256_file(&home.versions().join(&i.tag).join(home::ENGINE_EXE))?;
+        v.exe_sha256 = crate::update::sha256_file(&home::engine_exe(&home.versions().join(&i.tag)))?;
         v.tag = i.tag;
         changed = true;
     }

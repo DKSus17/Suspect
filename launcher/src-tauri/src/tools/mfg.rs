@@ -137,7 +137,7 @@ pub fn remove(home: &Home, cfg: &mut Config, card: Arch, later: bool) -> Result<
     if later {
         change(home, &mut done, |word| {
             // Without it an RTX 20 or 30 has no Streamline generation: asked for by name it would give none at
-            // all, while the engine's own choice gives FSR's.
+            // all, while the automatic one gives MVFG's (FSR's up to 2.3.0).
             let alone = matches!(card, Arch::Turing | Arch::Ampere) && word("graphics.fg_backend") == "dlss_streamline";
             if alone { vec![("graphics.fg_backend", "auto")] } else { Vec::new() }
         });
@@ -171,7 +171,7 @@ fn whole(from: impl Read, size: u64) -> Result<Vec<u8>, String> {
 }
 
 /// A 64-bit Windows library, by its header.
-fn library(data: &[u8]) -> Result<(), String> {
+pub(crate) fn library(data: &[u8]) -> Result<(), String> {
     let word = |at: usize| Some(u16::from_le_bytes(data.get(at..at + 2)?.try_into().ok()?));
     let header = data.get(0x3C..0x40).and_then(|b| Some(u32::from_le_bytes(b.try_into().ok()?) as usize)).filter(|&h| h >= 0x40 && h < data.len());
     let Some(h) = header.filter(|&h| data.starts_with(b"MZ") && data[h..].starts_with(b"PE\0\0")) else { return Err("mfg_not_dll".into()) };
@@ -219,7 +219,7 @@ fn from_zip(file: impl Read + Seek) -> Result<(usize, Vec<u8>), String> {
 }
 
 /// How many entries the ZIP's own list has: the reader above shows one of those with the same path.
-fn listed(mut file: impl Read + Seek, start: u64) -> std::io::Result<usize> {
+pub(crate) fn listed(mut file: impl Read + Seek, start: u64) -> std::io::Result<usize> {
     file.seek(std::io::SeekFrom::Start(start))?;
     let mut count = 0;
     loop {

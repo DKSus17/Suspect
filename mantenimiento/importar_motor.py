@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Imports a tag of the upstream engine into ./engine under VIctory Suspect's names.
+"""Imports a tag of the upstream engine into ./engine under Suspect's names.
 
     python importar_motor.py <upstream git checkout> <commit> <output folder>
 
@@ -49,10 +49,11 @@ BY_HAND = [
     ("crates/larp-pipeline/src/packfile.rs", rb'b"larp packdata\0\0\0"', b'b"suspect packdata"'),
     ("crates/larp-pipeline/src/packfile.rs", rb'b"larp packidx\0\0\0\0"', rb'b"suspect packidx\0"'),
     ("crates/larp-pipeline/src/packfile.rs", rb'b"larp packshd\0\0\0\0"', rb'b"suspect packshd\0"'),
-    # The settings lock knows a running engine by its program name.
+    # The settings lock knows a running engine by its program name: the one of 3.0.0 on, and the one of before, which
+    # the launcher of before shares up to its last part. The same rule is in the launcher's settings.rs (`is_engine`).
     ("crates/larp-hle/src/settings/boot.rs",
         b'name.starts_with("larp") && name.ends_with(".exe") && name != "larp-launcher.exe"',
-        b'name.starts_with("victory-suspect") && name.ends_with(".exe") && name != "victory-suspect-launcher.exe"'),
+        b'(name.starts_with("suspect-classic") || name.starts_with("victory-suspect")) && name.ends_with(".exe") && name != "victory-suspect-launcher.exe"'),
     # The program is one more crate of the layer for the diagnostics build's filter.
     ("crates/larp-core/src/logging.rs", b'"info,larp=debug"', b'"info,suspect=debug,victory_suspect=debug"'),
     ("apps/larp/Cargo.toml", b'name = "larp"\n',
@@ -82,12 +83,12 @@ AFTER_KEEP = {b"LARP_LMB_MELEE": b"SUSPECT_LMB_MELEE"}
 
 RULES = [
     # program files
-    (rb"\blarp-launcher\.exe\b", b"victory-suspect-launcher.exe"),
-    (rb"(?<![\w-])larp(-znver5|-alderlake|-diag)?\.exe\b", rb"victory-suspect\1.exe"),
-    # folders on disk
-    (rb"larp-epoch3-frontier", b"VIctorySuspect"),
-    (rb'\.join\("larp"\)', b'.join("VIctorySuspect")'),
-    (rb"%LOCALAPPDATA%\\larp\b", rb"%LOCALAPPDATA%\\VIctorySuspect"),
+    (rb"\blarp-launcher\.exe\b", b"suspect-launcher.exe"),
+    (rb"(?<![\w-])larp(-znver5|-alderlake|-diag)?\.exe\b", rb"suspect-classic\1.exe"),
+    # folders on disk (the engine's own code then asks suspect-core, which still knows VIctorySuspect: by hand)
+    (rb"larp-epoch3-frontier", b"Suspect"),
+    (rb'\.join\("larp"\)', b'.join("Suspect")'),
+    (rb"%LOCALAPPDATA%\\larp\b", rb"%LOCALAPPDATA%\\Suspect"),
     (rb"larp-more-better", b"victory-suspect"),
     (rb"LarpMoreBetter", b"VictorySuspect"),
     # the shared settings file and its code

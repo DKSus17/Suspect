@@ -2346,6 +2346,7 @@ fn complete(
     // Preserve the complete source for later retained copies if this
     // growth missed a level or slice. Initial 2D uploads can still show.
     if (three_d || r.shown_whole) && (!whole || c.first >= layout.desc.mips) {
+        target_the_shown_base(r);
         return;
     }
     let mut ops = Vec::new();
@@ -2368,6 +2369,15 @@ fn complete(
     }
     r.shown = Some((c.first, shape, hosted));
     (r.shown_name, r.shown_whole, r.shown_hashes) = (indexed, whole, hashes);
+}
+
+/// A refused growth with no newer change queued: the next one is asked from the shown base again.
+fn target_the_shown_base(r: &mut Record) {
+    if r.changes.is_empty()
+        && let Some((base, ..)) = &r.shown
+    {
+        r.target = *base;
+    }
 }
 
 /// `hosted` (of `shape`, from title level `first`) is `handle`'s texture
@@ -2488,6 +2498,105 @@ mod recovery_tests {
         assert!(r.shown_whole && Arc::ptr_eq(&r.shown.as_ref().unwrap().2, &old));
         assert_eq!(r.shown_name, Some(name));
         assert_eq!(store.by_name[&name].users, 1);
+    }
+
+    fn pieces(levels: std::ops::Range<u32>, slices: u32) -> Vec<(u32, u32)> {
+        levels.flat_map(|l| (0..slices).map(move |s| (l, s))).collect()
+    }
+
+    fn shown_from_four(store: &mut Store, slices: u32) -> Record {
+        let mut r = texture(slices);
+        let levels = levels_of(&r);
+        open_change(store, &mut r, 4, (4, levels));
+        r.changes.front_mut().unwrap().done.extend(pieces(4..levels, slices));
+        publish(store, &mut r);
+        assert!(r.shown_whole);
+        assert_eq!(r.shown.as_ref().unwrap().0, 4);
+        r
+    }
+
+    fn refuse_growth_to_two(store: &mut Store, r: &mut Record, slices: u32) -> std::sync::Weak<Hosted> {
+        let delta = level_delta(r, 2);
+        assert_eq!(delta, (2, 4));
+        open_change(store, r, 2, delta);
+        let c = r.changes.front_mut().unwrap();
+        c.done.extend(pieces(2..4, slices));
+        c.done.remove(&(3, slices - 1));
+        let candidate = Arc::downgrade(c.hosted.as_ref().unwrap());
+        let growth = r.changes.pop_front().unwrap();
+        complete(store, HANDLE, r, growth, |_, _, _, _, _, _| panic!("published an incomplete growth"));
+        assert_eq!(r.shown.as_ref().unwrap().0, 4);
+        candidate
+    }
+
+    fn grow_whole(store: &mut Store, r: &mut Record, first: u32, slices: u32) {
+        let delta = level_delta(r, first);
+        open_change(store, r, first, delta);
+        r.changes.front_mut().unwrap().done.extend(pieces(delta.0..delta.1, slices));
+        let change = r.changes.pop_front().unwrap();
+        let mut shown = None;
+        complete(store, HANDLE, r, change, |_, _, at, _, _, ops| {
+            assert!(ops.iter().any(|op| matches!(op, Op::Copy { .. })));
+            shown = Some(at);
+        });
+        assert_eq!(shown, Some(first));
+        assert!(r.shown_whole);
+        assert_eq!(r.shown.as_ref().unwrap().0, first);
+    }
+
+    #[test]
+    fn a_growth_after_a_refused_one_brings_the_levels_between_it_and_the_shown_base() {
+        for slices in [1, 2] {
+            let mut store = Store::default();
+            let mut r = shown_from_four(&mut store, slices);
+            let candidate = refuse_growth_to_two(&mut store, &mut r, slices);
+            assert!(candidate.upgrade().is_none(), "the refused candidate's texture is let go");
+            assert_eq!(r.target, 4);
+            assert_eq!(level_delta(&r, 1), (1, 4));
+            grow_whole(&mut store, &mut r, 1, slices);
+            let shown = r.shown.as_ref().unwrap();
+            for (level, slice) in pieces(1..levels_of(&r), slices) {
+                assert!(subresource(&shown.1, &shown.2, level, slice).is_some(), "level {level} slice {slice} is shown");
+            }
+        }
+    }
+
+    #[test]
+    fn a_retry_at_the_refused_base_asks_for_its_levels_again() {
+        let mut store = Store::default();
+        let mut r = shown_from_four(&mut store, 1);
+        refuse_growth_to_two(&mut store, &mut r, 1);
+        assert_eq!(level_delta(&r, 2), (2, 4));
+        grow_whole(&mut store, &mut r, 2, 1);
+    }
+
+    #[test]
+    fn a_refusal_with_a_newer_change_queued_keeps_the_newer_request_until_it_completes() {
+        let mut store = Store::default();
+        let mut r = shown_from_four(&mut store, 1);
+        let delta = level_delta(&r, 2);
+        open_change(&mut store, &mut r, 2, delta);
+        let delta = level_delta(&r, 1);
+        assert_eq!(delta, (1, 2));
+        open_change(&mut store, &mut r, 1, delta);
+        let growth = r.changes.pop_front().unwrap();
+        complete(&mut store, HANDLE, &mut r, growth, |_, _, _, _, _, _| panic!("published an incomplete growth"));
+        assert_eq!(r.target, 1);
+        let queued = r.changes.pop_front().unwrap();
+        complete(&mut store, HANDLE, &mut r, queued, |_, _, _, _, _, _| panic!("published over a gap"));
+        assert_eq!(r.target, 4);
+        assert_eq!(level_delta(&r, 1), (1, 4));
+    }
+
+    #[test]
+    fn closing_after_a_refused_growth_lets_the_shown_texture_go() {
+        let mut store = Store::default();
+        let mut r = shown_from_four(&mut store, 1);
+        let name = r.shown_name.unwrap();
+        refuse_growth_to_two(&mut store, &mut r, 1);
+        assert_eq!(store.by_name[&name].users, 1);
+        let_go(&mut store, &r);
+        assert_eq!(store.by_name.get(&name).map_or(0, |s| s.users), 0);
     }
 }
 
@@ -4570,15 +4679,21 @@ pub(crate) enum AtHandle {
     /// A loaded handle: an object whose texture is this one, in this
     /// resting state (a host resource state).
     Loaded(ID3D12Resource, u32),
-    /// Refused (said).
-    Refused,
+    /// A loaded handle with no texture to show (said): an object with no host
+    /// copy, as any other texture object whose texture the host refuses.
+    Bare,
 }
 
 /// An object of description `words` in initial layout `layout` (the title's
 /// barrier layout) asked for at `handle`. At a loaded handle the object
-/// names the handle from here until [`object_gone`] (also when its texture
-/// cannot be made: then it is gone here).
+/// names the handle from here until [`object_gone`], with a texture or
+/// without ([`AtHandle::Bare`]).
 pub(crate) fn object_asked(handle: u64, words: &[u32; 14], layout: u32) -> AtHandle {
+    let named = |r: &mut Record| {
+        if let Some(l) = r.loaded.as_mut() {
+            l.objects += 1;
+        }
+    };
     let hosted = with_mips(|m| {
         let r = match record(m, handle) {
             Ok(r) => r,
@@ -4609,11 +4724,12 @@ pub(crate) fn object_asked(handle: u64, words: &[u32; 14], layout: u32) -> AtHan
             premise(OTHER_DESC, || {
                 format!(
                     "a resource object asked for at loaded handle {handle:#x} (texture {texinfo:#x}) with description \
-                     {words:x?}, not the handle's {:x?}: refused",
+                     {words:x?}, not the handle's {:x?}: given one with no host copy",
                     r.key
                 )
             });
-            return Err(AtHandle::Refused);
+            named(r);
+            return Err(AtHandle::Bare);
         }
         // The layouts that write: render target, unordered access, depth
         // write, copy and resolve destination, and the queue-specific
@@ -4628,12 +4744,13 @@ pub(crate) fn object_asked(handle: u64, words: &[u32; 14], layout: u32) -> AtHan
             });
         }
         let Some((_, _, hosted)) = r.shown.clone() else {
-            premise(PLACE, || format!("a resource object asked for at loaded handle {handle:#x}, which has no texture: refused"));
-            return Err(AtHandle::Refused);
+            premise(PLACE, || {
+                format!("a resource object asked for at loaded handle {handle:#x}, which has no texture: given one with no host copy")
+            });
+            named(r);
+            return Err(AtHandle::Bare);
         };
-        if let Some(l) = r.loaded.as_mut() {
-            l.objects += 1;
-        }
+        named(r);
         Ok(hosted)
     });
     let hosted = match hosted {
@@ -4657,15 +4774,19 @@ pub(crate) fn object_asked(handle: u64, words: &[u32; 14], layout: u32) -> AtHan
             AtHandle::Loaded(texture.clone(), hosted.rest().0 as u32)
         }
         None => {
-            premise(PLACE, || format!("a resource object asked for at loaded handle {handle:#x}, whose texture the host did not make: refused"));
-            object_gone(handle);
-            AtHandle::Refused
+            premise(PLACE, || {
+                format!(
+                    "a resource object asked for at loaded handle {handle:#x}, whose texture the host did not make: given \
+                     one with no host copy"
+                )
+            });
+            AtHandle::Bare
         }
     }
 }
 
 /// The layer's object at loaded handle `handle` is gone (the title's last
-/// Release landed, or the object was refused): it names the handle no
+/// Release landed, or it was never handed out): it names the handle no
 /// more.
 pub(crate) fn object_gone(handle: u64) {
     with_mips(|m| {
@@ -5466,6 +5587,36 @@ mod read_pool_tests {
         // SAFETY: as above.
         unsafe { std::ptr::write_bytes(next.at, 0, next.len) };
         assert!(next.cap >= next.len);
+    }
+}
+
+#[cfg(test)]
+mod bare_object_tests {
+    use super::*;
+
+    const DESC: [u32; 14] = [0; 14];
+
+    /// A loaded handle with no texture: its description is of no texture.
+    fn handle_without_texture() -> u64 {
+        let handle = hand_out_loaded(&Loaded { texture: 0, desc: DESC, memory: 0, size: 0, row_prefix_len: 0 });
+        assert!(is_loaded(handle));
+        field_names(handle, true);
+        handle
+    }
+
+    #[test]
+    fn an_object_without_a_texture_names_the_handle_until_it_goes() {
+        let handle = handle_without_texture();
+        assert!(matches!(object_asked(handle, &DESC, 0), AtHandle::Bare));
+        // Another description than the handle's.
+        let mut other = DESC;
+        other[4] = 64;
+        assert!(matches!(object_asked(handle, &other, 0), AtHandle::Bare));
+        field_names(handle, false);
+        object_gone(handle);
+        assert!(is_loaded(handle), "the second object still names it");
+        object_gone(handle);
+        assert!(!is_loaded(handle), "released with its last object");
     }
 }
 

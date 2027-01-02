@@ -2,6 +2,8 @@
 
 Supply your own legally obtained Xbox Series (GDK) title directory, including its executable, `MicrosoftGame.config` and data archives.
 
+Since 3.0.0 the program is `suspect-classic.exe` and the data folder is `%LOCALAPPDATA%\Suspect`. Up to 2.4.0 they were `victory-suspect.exe` and `%LOCALAPPDATA%\VIctorySuspect`: see [the reference](environment-variables.md).
+
 ## 1. Prerequisites & Folder Layout
 
 Download `victory-suspect-v0.6.0-universal.zip` from [Releases](releases.md). Extract it into a new folder. The package has this layout.
@@ -20,8 +22,8 @@ Suspect\
 ├── game-dir.txt          (created in setup)
 ├── cache-v06\            (install-local fallback)
 └── bin\
-    ├── victory-suspect.exe
-    ├── victory-suspect-znver5.exe
+    ├── suspect-classic.exe
+    ├── suspect-classic-znver5.exe
     ├── SDL3.dll
     ├── dlss\
     ├── fsr\
@@ -38,23 +40,23 @@ Open **`victory-suspect-launcher.exe`**, select the title directory and choose a
 ### Step 2 — Apply the NVIDIA Shader Heap Fix (NVIDIA GPUs only)
 By default, NVIDIA's D3D12 driver limits the shader heap to **512 MiB**, which causes **`exit -2005270523` (`0x887A0005` Device Removed)** right after the loading screen.
 
-Open **Windows PowerShell as Administrator** and run **one** line (replace the path with your actual `Suspect\bin\victory-suspect.exe` path):
+Open **Windows PowerShell as Administrator** and run **one** line (replace the path with your actual `Suspect\bin\suspect-classic.exe` path):
 
 - **For 12 GB+ VRAM cards** (RTX 3060 12GB, 3080 12GB, 3090, 4070+, 5070+, 5080, 5090):
   ```powershell
-  & "C:\path\to\Suspect\bin\victory-suspect.exe" nv-profile --mb 2048
+  & "C:\path\to\Suspect\bin\suspect-classic.exe" nv-profile --mb 2048
   ```
 - **For 8–10 GB VRAM cards** (RTX 3060 Ti, 3070, 3070 Ti, 3080 10GB, 4060, 4060 Ti 8GB):
   ```powershell
-  & "C:\path\to\Suspect\bin\victory-suspect.exe" nv-profile --mb 1024
+  & "C:\path\to\Suspect\bin\suspect-classic.exe" nv-profile --mb 1024
   ```
 
-*(You can check the current setting anytime without admin rights using `& "C:\path\to\Suspect\bin\victory-suspect.exe" nv-profile`.)*
+*(You can check the current setting anytime without admin rights using `& "C:\path\to\Suspect\bin\suspect-classic.exe" nv-profile`.)*
 
 ### Step 3 — Laptop / Dual-GPU Users: Dedicated GPU Selection
-`victory-suspect.exe` automatically prefers high-performance hardware D3D12 adapters that support Enhanced Barriers and skips integrated GPUs that lack it. If your laptop still routes `victory-suspect.exe` to an iGPU (e.g., `exit -1073740791` / `WaterTarget`), also set it manually:
+`suspect-classic.exe` automatically prefers high-performance hardware D3D12 adapters that support Enhanced Barriers and skips integrated GPUs that lack it. If your laptop still routes `suspect-classic.exe` to an iGPU (e.g., `exit -1073740791` / `WaterTarget`), also set it manually:
 1. Open **Windows Settings > System > Display > Graphics**.
-2. Click **Add desktop app** and select `Suspect\bin\victory-suspect.exe`.
+2. Click **Add desktop app** and select `Suspect\bin\suspect-classic.exe`.
 3. Set GPU preference to **High Performance** (your dedicated RTX / Radeon GPU).
 
 ### Step 4 — Choose a profile and memory mode
@@ -66,7 +68,7 @@ Open **Windows PowerShell as Administrator** and run **one** line (replace the p
 | **8–10 GB** (RTX 3070, 3070 Ti, 3080 10GB, 4060 Ti 8GB) | **`series-s.cmd`** | `stream_budget = 2500` (8 GB cards: auto ≈2500 if unset) | DLSS Quality or Balanced, Frame Gen 2x, Texture Detail Default/-1 |
 | **6 GB** (RTX 2060, 3060 Laptop, 4050 Laptop — *tight!*) | **`series-s.cmd`** | `stream_budget = 1500` | DLSS Performance, Texture Detail -2, close browsers/overlays |
 
-On AMD Zen 5 the launcher selects `bin\victory-suspect-znver5.exe`. On other supported x86-64-v3 CPUs it selects `bin\victory-suspect.exe`. Set `SUSPECT_CPU_VARIANT` in `env.ini` to override it.
+On AMD Zen 5 the launcher selects `bin\suspect-classic-znver5.exe`. On other supported x86-64-v3 CPUs it selects `bin\suspect-classic.exe`. Set `SUSPECT_CPU_VARIANT` in `env.ini` to override it.
 
 Under **Performance → Memory mode**, use **Auto** for full prewarm and RAM-based settings or **Low RAM** for essential prewarm and smaller streaming caches. In game, **F10** opens the Quick Side Panel and **Shift+F10** opens the Classic Menu.
 
@@ -86,7 +88,7 @@ Right after the counter reaches 100%, the title lands on its idle screen, which 
 ## 3. Updating and moving the cache
 
 - **Upgrading from v0.5.x.** Extract the new package into a fresh folder. Copy `data\`, `game-dir.txt`, `options.ini`, `bindings.ini` and `env.ini`. Leave `cache-w5-experimental\` behind.
-- **Shader and pipeline files.** The launcher uses `%LOCALAPPDATA%\VIctorySuspect\cache-v06\` or an install-local `cache-v06\`. The four packfiles are `shaders.data`, `shaders.index`, `blobs.data` and `blobs.index`. Native Windows pipeline entries are scoped by adapter and driver. Set `SUSPECT_PIPELINE_CACHE_DIR` in `env.ini` to move the compiled pipeline cache.
+- **Shader and pipeline files.** The launcher uses `%LOCALAPPDATA%\Suspect\cache-v06\` or an install-local `cache-v06\`. The four packfiles are `shaders.data`, `shaders.index`, `blobs.data` and `blobs.index`. Native Windows pipeline entries are scoped by adapter and driver. Set `SUSPECT_PIPELINE_CACHE_DIR` in `env.ini` to move the compiled pipeline cache.
 - **Saves.** The cache and `data\` are separate. Copy both save directories as described below.
 
 ## 4. Migrating Saves Between Installations

@@ -11,7 +11,7 @@
 
 use crate::dialect::{self, Dialect};
 use crate::engine::{self, Installed};
-use crate::home::{self, Home, ENGINE_EXE, ENGINE_ZEN5};
+use crate::home::{self, Home};
 use ed25519_dalek::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 #[path = "component_runtime.rs"]
 mod runtime;
 pub use runtime::Runtime;
-pub(crate) use runtime::{engine_package, install_package, runtime_bytes, runtime_installed};
+pub(crate) use runtime::{beside_launcher, engine_package, install_package, runtime_bytes, runtime_installed};
 
 pub const BASE: &str = "https://github.com/DKSus17/Suspect/releases/latest/download/";
 pub const PROJECT: &str = "victory-suspect";
@@ -30,6 +30,8 @@ pub const PROJECT: &str = "victory-suspect";
 pub const RELEASES: &str = "https://github.com/DKSus17/Suspect/releases/download/";
 /// The engine this launcher came out with. It needs no manifest: its size and SHA-256 are in the program.
 const ENGINE: &str = include_str!("../engine-release.json");
+/// The same for Suspect Native.
+const NATIVE: &str = include_str!("../native-release.json");
 /// The public keys (hex, one a line, `#` comments). Empty until the publisher makes theirs.
 const KEYS: &str = include_str!("../update-keys.txt");
 const MANIFEST_MOST: u64 = 1 << 20;
@@ -78,6 +80,14 @@ pub struct Manifest {
     pub launcher: Option<Release>,
     #[serde(default)]
     pub engines: Vec<Release>,
+    /// Classic from 3.0.0 on, whose package has another name (`Suspect-Classic-<version>.zip`): a launcher before
+    /// 3.0.0 refuses the whole list for one such name in `engines`, and does not read this. [`verify`] puts both
+    /// in `engines`, so it is empty everywhere else.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub classic: Vec<Release>,
+    /// Suspect Native's program (`native.rs`), with releases of its own. An earlier launcher does not read it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native: Option<Release>,
     #[serde(default)]
     pub news: Vec<News>,
     #[serde(default)]
@@ -101,6 +111,19 @@ pub fn configured() -> bool {
 pub fn own_engine() -> Option<Release> {
     let r: Release = serde_json::from_str(ENGINE).ok()?;
     release_address(&r, RELEASES, true).then_some(r)
+}
+
+/// Suspect Native as this launcher can download it by itself.
+pub fn own_native() -> Option<Release> {
+    let r: Release = serde_json::from_str(NATIVE).ok()?;
+    native_address(&r, RELEASES).then_some(r)
+}
+
+/// Suspect Native's program: one file of ours, `Suspect-Native-<version>.exe`, whose SHA-256 is the program's.
+fn native_address(r: &Release, base: &str) -> bool {
+    let version = r.version.strip_prefix('v').unwrap_or(&r.version);
+    let as_launcher = |before: &str| Release { url: format!("{before}/{}", home::LAUNCHER_NAMES[0]), ..r.clone() };
+    engine::tag_ok(&r.tag) && r.url.strip_suffix(&format!("/Suspect-Native-{version}.exe")).is_some_and(|before| release_address(&as_launcher(before), base, false))
 }
 
 fn hex64(s: &str) -> bool {
@@ -129,10 +152,10 @@ fn release_address(r: &Release, base: &str, engine_package: bool) -> bool {
     }
     if engine_package {
         engine::tag_ok(&r.tag) && !r.tag.ends_with('.') && hex64(&r.exe_sha256)
-            && file == format!("VIctory-Suspect-Engine-{version}.zip")
+            && (file == format!("Suspect-Classic-{version}.zip") || file == format!("VIctory-Suspect-Engine-{version}.zip"))
             && r.runtime.as_ref().is_none_or(|rt| rt.valid(r, base))
     } else {
-        file == "VIctory-Suspect-Launcher.exe" && r.runtime.is_none()
+        home::LAUNCHER_NAMES.contains(&file) && r.runtime.is_none()
     }
 }
 
@@ -191,7 +214,8 @@ fn redirect_allowed(previous: &[reqwest::Url], next: &reqwest::Url) -> bool {
         if let Some((tag, asset)) = next.as_str().strip_prefix(RELEASES).and_then(|v| v.split_once('/')) {
             return !tag.is_empty() && !tag.starts_with('.') && asset == name && own_address(next.as_str(), RELEASES);
         }
-    } else if !own_address(url, RELEASES) && !matches!(url, crate::community::packages::VISE | crate::community::packages::EMOTES | crate::community::packages::RADIO | crate::community::kerosene::URL) {
+    } else if !own_address(url, RELEASES) && url != crate::virage::URL {
+        // (VIrage's package: one fixed address, and its SHA-256 is in the program.)
         return false;
     }
     matches!(next.host_str(), Some("release-assets.githubusercontent.com" | "objects.githubusercontent.com"))
@@ -221,7 +245,7 @@ pub fn verify(bytes: &[u8], signature: &str, keys: &[VerifyingKey], channel: &st
     if !keys.iter().any(|k| k.verify_strict(bytes, &sig).is_ok()) {
         return Err("manifest_signature".into());
     }
-    let m: Manifest = serde_json::from_slice(bytes).map_err(|e| format!("manifest_format: {e}"))?;
+    let mut m: Manifest = serde_json::from_slice(bytes).map_err(|e| format!("manifest_format: {e}"))?;
     if m.schema != 1 || m.project != PROJECT || m.channel != channel {
         return Err("manifest_wrong".into());
     }
@@ -232,11 +256,13 @@ pub fn verify(bytes: &[u8], signature: &str, keys: &[VerifyingKey], channel: &st
         return Err("manifest_older".into());
     }
     let mut tags = std::collections::BTreeSet::new();
-    if m.engines.iter().any(|r| !release_address(r, base, true) || !tags.insert(r.tag.to_ascii_lowercase()))
+    if m.engines.iter().chain(&m.classic).any(|r| !release_address(r, base, true) || !tags.insert(r.tag.to_ascii_lowercase()))
         || m.launcher.as_ref().is_some_and(|r| !release_address(r, base, false))
+        || m.native.as_ref().is_some_and(|r| !native_address(r, base))
     {
         return Err("manifest_wrong".into());
     }
+    m.engines.append(&mut m.classic);
     Ok(m)
 }
 
@@ -252,7 +278,7 @@ fn seen_file(home: &Home) -> PathBuf {
 
 fn client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
-        .user_agent(concat!("VIctory-Suspect-Launcher/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("Suspect-Launcher/", env!("CARGO_PKG_VERSION")))
         .https_only(true)
         .referer(false)
         .redirect(reqwest::redirect::Policy::custom(|hop| {
@@ -362,6 +388,29 @@ fn resumes(status: u16, have: u64, content_range: Option<&str>, size: u64) -> Re
     }
 }
 
+/// A refusal that is only for now: asked again, where any other is the answer.
+fn passing(status: u16) -> bool {
+    matches!(status, 408 | 429 | 500..=599)
+}
+
+/// The tries in a row that may bring nothing. One that brought something begins the count again: a line that drops every
+/// few minutes gets there all the same, each time from where it was.
+const TRIES: u32 = 5;
+
+/// What `work` gives, or `None` at the player's Cancel, which does not wait for a server that says nothing
+/// ([`client`] gives it half a minute).
+async fn unless<T>(stop: &AtomicBool, work: impl std::future::Future<Output = T>) -> Option<T> {
+    let mut work = std::pin::pin!(work);
+    loop {
+        if stop.swap(false, Ordering::SeqCst) {
+            return None;
+        }
+        if let Ok(done) = tokio::time::timeout(std::time::Duration::from_millis(100), work.as_mut()).await {
+            return Some(done);
+        }
+    }
+}
+
 /// Downloads `r` into the downloads folder, going on from a part left by an earlier try, and
 /// returns the file once its size and SHA-256 are the signed ones.
 pub async fn download(home: &Home, r: &Release, say: &(dyn Fn(u64, u64) + Sync)) -> Result<PathBuf, String> {
@@ -390,40 +439,47 @@ async fn download_blob(home: &Home, r: &Release, say: &(dyn Fn(u64, u64) + Sync)
         return Err("disk".into());
     }
     let c = client()?;
-    for attempt in 0..5u32 {
-        if CANCEL.swap(false, Ordering::SeqCst) { return Err("cancelled".into()); }
+    let (mut most, mut tries, mut why) = (0, 0, String::from("offline"));
+    while tries < TRIES {
+        if tries > 0 && unless(&CANCEL, tokio::time::sleep(std::time::Duration::from_secs(1 << (tries - 1)))).await.is_none() {
+            return Err("cancelled".into());
+        }
+        tries += 1;
         let mut have = std::fs::metadata(&part).map_or(0, |m| m.len());
         if have > r.size {
             let _ = std::fs::remove_file(&part);
             have = 0;
         }
+        most = have.max(most);
         if have < r.size {
             let mut ask = c.get(&r.url);
             if have > 0 {
                 ask = ask.header("Range", format!("bytes={have}-"));
             }
-            let answer = match ask.send().await {
+            why = "offline".into();
+            let mut answer = match unless(&CANCEL, ask.send()).await.ok_or("cancelled")? {
                 Ok(a) => a,
-                Err(_) => {
-                    tokio::time::sleep(std::time::Duration::from_secs(1 << attempt)).await;
-                    continue;
-                }
+                Err(_) => continue,
             };
+            let status = answer.status().as_u16();
             let range = answer.headers().get("Content-Range").and_then(|v| v.to_str().ok()).map(str::to_string);
-            let resume = match resumes(answer.status().as_u16(), have, range.as_deref(), r.size) {
+            let resume = match resumes(status, have, range.as_deref(), r.size) {
                 Ok(v) => v,
                 Err(e) if e == "range" => {
                     let _ = std::fs::remove_file(&part);
+                    continue;
+                }
+                Err(e) if passing(status) => {
+                    why = e;
                     continue;
                 }
                 Err(e) => return Err(e),
             };
             let mut file = tokio::fs::OpenOptions::new().create(true).write(true).append(resume).truncate(!resume).open(&part).await.map_err(|e| e.to_string())?;
             have = if resume { have } else { 0 };
-            let mut answer = answer;
             loop {
-                match answer.chunk().await {
-                    Ok(Some(bytes)) => {
+                match unless(&CANCEL, answer.chunk()).await {
+                    Some(Ok(Some(bytes))) => {
                         have += bytes.len() as u64;
                         if have > r.size {
                             drop(file);
@@ -433,15 +489,19 @@ async fn download_blob(home: &Home, r: &Release, say: &(dyn Fn(u64, u64) + Sync)
                         file.write_all(&bytes).await.map_err(|e| e.to_string())?;
                         say(have, r.size);
                     }
-                    Ok(None) | Err(_) => break,
-                }
-                if CANCEL.swap(false, Ordering::SeqCst) {
-                    let _ = file.flush().await;
-                    return Err("cancelled".into());
+                    Some(Ok(None) | Err(_)) => break,
+                    None => {
+                        let _ = file.flush().await;
+                        return Err("cancelled".into());
+                    }
                 }
             }
             file.flush().await.map_err(|e| e.to_string())?;
             file.sync_all().await.map_err(|e| e.to_string())?;
+            // (Not from nothing: a server that cuts after every word is given a second.)
+            if have > most {
+                tries = 1;
+            }
         }
         if CANCEL.swap(false, Ordering::SeqCst) { return Err("cancelled".into()); }
         if have == r.size {
@@ -457,7 +517,7 @@ async fn download_blob(home: &Home, r: &Release, say: &(dyn Fn(u64, u64) + Sync)
             return Ok(done);
         }
     }
-    Err("offline".into())
+    Err(why)
 }
 
 /// Unpacks an engine ZIP into `versions\<tag>`: complete and checked beside it first, never over
@@ -551,7 +611,7 @@ fn unpacked(zip: &Path, part: &Path) -> std::io::Result<bool> {
 }
 
 fn finish_install(part: &Path, tag: &str, version: &str, exe_sha256: &str, source: &str) -> Result<Installed, String> {
-    let exe = part.join(ENGINE_EXE);
+    let exe = home::engine_exe(part);
     if !exe.is_file() {
         return Err("not_engine".into());
     }
@@ -567,8 +627,7 @@ fn finish_install(part: &Path, tag: &str, version: &str, exe_sha256: &str, sourc
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
         info => info.unwrap_or_default(),
     };
-    let zen5 = part.join(ENGINE_ZEN5);
-    if zen5.is_file() {
+    if let Some(zen5) = home::engine_zen5(part) {
         let _zen5 = open(&zen5)?;
         if sha256_file(&zen5)? != said(&info, "znver5_sha256") {
             return Err("download_wrong".into());
@@ -678,13 +737,36 @@ fn unpack(zip: &Path, to: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Deletes a version's own folder (the caches and saved games are elsewhere, and what the player has in Kerosene is kept).
+/// The first file below `dir` that another program has open in a way that it cannot be deleted. Only asks: no file is
+/// changed, and a link is not followed.
+fn in_use(dir: &Path) -> Option<String> {
+    use std::os::windows::fs::OpenOptionsExt;
+    // DELETE, and FILE_WRITE_DATA: Windows refuses the last one of a library that a program has loaded.
+    const ASKED: u32 = 0x0001_0000 | 0x0002;
+    std::fs::read_dir(dir).ok()?.flatten().find_map(|e| match e.file_type() {
+        Ok(kind) if kind.is_dir() => in_use(&e.path()),
+        Ok(kind) if kind.is_file() => {
+            let asked = patiently(|| match std::fs::OpenOptions::new().access_mode(ASKED).share_mode(7).open(e.path()) {
+                Err(e) if e.raw_os_error() == Some(32) => Err(e),
+                _ => Ok(()),
+            });
+            asked.err().map(|why| format!("{}: {why}", e.file_name().to_string_lossy()))
+        }
+        _ => None,
+    })
+}
+
+/// Deletes a version's own folder (the caches and saved games are elsewhere, and the mods in it go to the backups first).
+/// All of it or nothing: with a file in use nothing is moved, and the version stays whole and in the list.
 pub fn remove_engine(home: &Home, tag: &str) -> Result<(), String> {
     let dir = home.versions().join(tag);
     if !engine::tag_ok(tag) || !std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
         return Err("tag".into());
     }
-    crate::community::kerosene::keep(home, &dir, tag)?;
+    if let Some(file) = in_use(&dir) {
+        return Err(format!("mods:{file}"));
+    }
+    crate::mods::keep(home, tag)?;
     std::fs::remove_dir_all(dir).map_err(|e| e.to_string())
 }
 
@@ -692,6 +774,7 @@ pub fn remove_engine(home: &Home, tag: &str) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::home::scratch::Scratch;
+    use crate::home::{ENGINE_EXE, ENGINE_ZEN5};
     use ed25519_dalek::{Signer, SigningKey};
     use std::io::Write;
 
@@ -733,11 +816,99 @@ mod tests {
             r.url = format!("{RELEASES}v1.2.0/{other}");
             assert!(!release_address(&r, RELEASES, true));
         }
-        r.url = format!("{RELEASES}v1.2.0/VIctory-Suspect-Launcher.exe");
-        assert!(release_address(&r, RELEASES, false));
-        assert!(!release_address(&r, RELEASES, true));
-        r.url = r.url.replace("DKSus17/Suspect", "other/other");
+        // The package and the launcher under their names from 3.0.0 on, and under the ones before.
+        for (file, engine) in [("Suspect-Classic-1.2.0.zip", true), ("VIctory-Suspect-Engine-1.2.0.zip", true), ("Suspect-Launcher.exe", false), ("VIctory-Suspect-Launcher.exe", false)] {
+            r.url = format!("{RELEASES}v1.2.0/{file}");
+            assert_eq!((release_address(&r, RELEASES, true), release_address(&r, RELEASES, false)), (engine, !engine), "{file}");
+        }
+        for other in ["Suspect-Classic-1.2.1.zip", "Suspect-Engine-1.2.0.zip", "VIctory-Suspect-Classic-1.2.0.zip", "suspect-launcher.exe", "Suspect-Launcher (1).exe"] {
+            r.url = format!("{RELEASES}v1.2.0/{other}");
+            assert!(!release_address(&r, RELEASES, true) && !release_address(&r, RELEASES, false), "{other}");
+        }
+        r.url = format!("{RELEASES}v1.2.0/VIctory-Suspect-Launcher.exe").replace("DKSus17/Suspect", "other/other");
         assert!(!release_address(&r, RELEASES, false));
+        // Native is one file of its own name, and of no other.
+        let native = |file: &str| native_address(&Release { url: format!("{RELEASES}v3.0.0/{file}"), version: "3.0.0".into(), tag: "v3.0.0".into(), ..release("v3.0.0") }, RELEASES);
+        assert!(native("Suspect-Native-3.0.0.exe"));
+        for other in ["VIctory-Suspect-Native-3.0.0.exe", "Suspect-Native-3.0.1.exe", "suspect-native.exe", "Suspect-Native-3.0.0.exe.zip"] {
+            assert!(!native(other), "{other}");
+        }
+    }
+
+    /// What `verify` asks of each release in every published launcher from 1.2.0 to 2.4.0, copied from the source of
+    /// 2.4.0 (`update.rs:115-137` and `:235-236` of its tag): they all still read the same `stable.json`.
+    fn the_rule_of_2_4_0(m: &Manifest) -> bool {
+        let address = |r: &Release, engine_package: bool| {
+            if !own_address(&r.url, RELEASES) || !hex64(&r.sha256) || !(1..=DOWNLOAD_MOST).contains(&r.size) {
+                return false;
+            }
+            let Some((release, file)) = r.url[RELEASES.len()..].split_once('/') else { return false };
+            if release.starts_with('.') || release.is_empty() || file.contains('/') {
+                return false;
+            }
+            let version = r.version.strip_prefix('v').unwrap_or(&r.version);
+            if !version.starts_with(|c: char| c.is_ascii_digit())
+                || version.contains("..")
+                || !version.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-' | b'_'))
+            {
+                return false;
+            }
+            if engine_package {
+                engine::tag_ok(&r.tag) && !r.tag.ends_with('.') && hex64(&r.exe_sha256)
+                    && file == format!("VIctory-Suspect-Engine-{version}.zip")
+                    && r.runtime.as_ref().is_none_or(|rt| rt.valid(r, RELEASES))
+            } else {
+                file == "VIctory-Suspect-Launcher.exe" && r.runtime.is_none()
+            }
+        };
+        let mut tags = std::collections::BTreeSet::new();
+        !(m.engines.iter().any(|r| !address(r, true) || !tags.insert(r.tag.to_ascii_lowercase())) || m.launcher.as_ref().is_some_and(|r| !address(r, false)))
+    }
+
+    /// The list of 3.0.0 as it is published: the launcher under the name the earlier ones ask for, their engines
+    /// where they look for them, and Classic 3.0.0 and Native where only this launcher looks.
+    fn list_of_3_0_0() -> Manifest {
+        let classic = Release { url: format!("{RELEASES}v3.0.0/Suspect-Classic-3.0.0.zip"), min_launcher: "3.0.0".into(), ..release("v3.0.0") };
+        let launcher = Release { url: format!("{RELEASES}v3.0.0/VIctory-Suspect-Launcher.exe"), exe_sha256: String::new(), ..release("v3.0.0") };
+        let native = Release { url: format!("{RELEASES}v3.0.0/Suspect-Native-3.0.0.exe"), version: "3.0.0".into(), ..release("v3.0.0") };
+        Manifest { engines: vec![release("v2.4.0"), release("v2.3.0")], classic: vec![classic], launcher: Some(launcher), native: Some(native), ..manifest() }
+    }
+
+    #[test]
+    fn the_list_of_3_0_0_is_read_by_this_launcher_and_by_the_ones_before() {
+        let m = list_of_3_0_0();
+        // What a launcher before 3.0.0 reads of it: the two keys it does not know are not there for it.
+        let text = serde_json::to_string(&m).unwrap();
+        assert!(text.contains("\"classic\":[") && text.contains("\"native\":{"), "{text}");
+        let as_before = |m: &Manifest| -> Manifest {
+            let mut read: Manifest = serde_json::from_str(&serde_json::to_string(m).unwrap()).unwrap();
+            (read.classic, read.native) = (Vec::new(), None);
+            read
+        };
+        assert!(the_rule_of_2_4_0(&as_before(&m)), "an earlier launcher takes the list, and sees the launcher of 3.0.0");
+        assert_eq!(as_before(&m).engines.iter().map(|r| r.tag.as_str()).collect::<Vec<_>>(), ["v2.4.0", "v2.3.0"]);
+        // This one has every engine in one list, the new one among them, and writes them back as one.
+        let read = check(&m, &key(1), 100, 0).unwrap();
+        assert_eq!(read.engines.iter().map(|r| r.tag.as_str()).collect::<Vec<_>>(), ["v2.4.0", "v2.3.0", "v3.0.0"]);
+        assert!(read.classic.is_empty() && !serde_json::to_string(&read).unwrap().contains("classic"));
+        assert_eq!(recommended(&read, None).map(|r| r.url.as_str()), Some(format!("{RELEASES}v3.0.0/Suspect-Classic-3.0.0.zip").as_str()));
+        // One new name among the engines of the earlier launchers, and every one of them refuses the whole list.
+        let mut wrong = m.clone();
+        wrong.engines.push(wrong.classic.remove(0));
+        assert!(!the_rule_of_2_4_0(&as_before(&wrong)) && check(&wrong, &key(1), 100, 0).is_ok());
+        let mut wrong = m.clone();
+        wrong.launcher.as_mut().unwrap().url = format!("{RELEASES}v3.0.0/Suspect-Launcher.exe");
+        assert!(!the_rule_of_2_4_0(&as_before(&wrong)) && check(&wrong, &key(1), 100, 0).is_ok());
+        // A version named in both lists is one too many, and the new list is checked as the other is.
+        let mut twice = m.clone();
+        twice.classic[0].tag = "v2.4.0".into();
+        assert!(twice.classic.iter().all(|r| release_address(r, RELEASES, true)), "nothing else is wrong with it");
+        assert_eq!(check(&twice, &key(1), 100, 0).unwrap_err(), "manifest_wrong");
+        for spoil in [(|r: &mut Release| r.url = "https://example.com/other/v3.0.0/Suspect-Classic-3.0.0.zip".into()) as fn(&mut Release), |r| r.sha256 = "00".into(), |r| r.exe_sha256.clear()] {
+            let mut bad = m.clone();
+            spoil(&mut bad.classic[0]);
+            assert_eq!(check(&bad, &key(1), 100, 0).unwrap_err(), "manifest_wrong");
+        }
     }
 
     /// The scripts that make a release give the engine's ZIP the name it is downloaded by, and look for that one.
@@ -745,7 +916,10 @@ mod tests {
     fn the_release_scripts_name_the_engine_as_it_is_downloaded() {
         let named = |file: &str, version: &str| {
             let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(file)).unwrap_or_else(|e| panic!("{file}: {e}"));
-            let names: Vec<String> = text.split("VIctory-Suspect-").skip(1).filter_map(|rest| Some(format!("VIctory-Suspect-{}.zip", rest.split_once(".zip")?.0))).filter(|n| n.contains(version)).collect();
+            // Under the name of 3.0.0 or the one before, whichever the file has. (Suspect Native's source is not the engine's package.)
+            let pieces: Vec<&str> = text.split("Suspect-").collect();
+            let names: Vec<String> = pieces.windows(2).filter_map(|w| Some(format!("{}Suspect-{}.zip", if w[0].ends_with("VIctory-") { "VIctory-" } else { "" }, w[1].split_once(".zip")?.0)))
+                .filter(|n| n.contains(version) && !n.contains("-Native-") && !n.contains(char::is_whitespace)).collect();
             assert!(!names.is_empty(), "{file} names no package");
             for name in names {
                 let mut r = release("v2.0.0");
@@ -779,11 +953,11 @@ mod tests {
             assert!(!redirect_allowed(std::slice::from_ref(&latest), &url(other)));
         }
         assert!(!redirect_allowed(&[latest, tagged, cdn.clone()], &cdn));
-        // The mods of others go from their one address to that same place, and to no other.
-        let mod_of = url(crate::community::kerosene::URL);
-        assert!(redirect_allowed(std::slice::from_ref(&mod_of), &cdn));
-        assert!(!redirect_allowed(std::slice::from_ref(&mod_of), &url("https://kerosene.gg/Kerosene.zip")));
-        assert!(!redirect_allowed(&[url(&crate::community::kerosene::URL.replace("0.14.0", "0.14.5"))], &cdn));
+        // Nothing of others is fetched: their releases do not lead there.
+        assert!(!redirect_allowed(&[url("https://github.com/other/other/releases/download/v1/other.zip")], &cdn));
+        // But VIrage's one package.
+        assert!(redirect_allowed(&[url(crate::virage::URL)], &cdn));
+        assert!(!redirect_allowed(&[url(&crate::virage::URL.replace("v1.1.2", "v1.0.1"))], &cdn));
     }
 
     #[test]
@@ -932,6 +1106,22 @@ mod tests {
         assert_eq!(resumes(200, 100, None, 1000), Ok(false));
         assert_eq!(resumes(416, 100, None, 1000), Err("range".into()));
         assert_eq!(resumes(404, 0, None, 1000), Err("server:404".into()));
+        assert!([429, 500, 503].into_iter().all(passing) && ![200, 206, 403, 404, 416].into_iter().any(passing));
+    }
+
+    #[test]
+    fn a_cancel_does_not_wait_for_the_server() {
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let stop = AtomicBool::new(false);
+        assert_eq!(runtime.block_on(unless(&stop, async { 7 })), Some(7));
+        let said = std::thread::scope(|s| {
+            s.spawn(|| {
+                std::thread::sleep(std::time::Duration::from_millis(150));
+                stop.store(true, Ordering::SeqCst);
+            });
+            runtime.block_on(unless(&stop, std::future::pending::<()>()))
+        });
+        assert!(said.is_none() && !stop.load(Ordering::SeqCst), "and it is not left for the next download");
     }
 
     /// What a download is once it is whole, without asking the network for anything.
@@ -960,6 +1150,29 @@ mod tests {
             z.write_all(bytes).unwrap();
         }
         z.finish().unwrap();
+    }
+
+    /// A package from before 3.0.0 has the engine under its name of then: it is installed, and found, as it is.
+    #[test]
+    fn a_package_is_installed_under_the_name_its_engine_has() {
+        let s = Scratch::new("install-names");
+        let sha = |bytes: &[u8]| hex::encode(Sha256::digest(bytes));
+        let info = format!("{{\"znver5_sha256\":\"{}\"}}", sha(b"for zen 5"));
+        for (tag, n) in [("v3.0.0", 0), ("v2.4.0", 1)] {
+            let (zip, exe, zen5) = (s.0.root.join(format!("{tag}.zip")), home::ENGINE_NAMES[n], home::ENGINE_ZEN5_NAMES[n]);
+            package(&zip, &[(exe, b"program"), (zen5, b"for zen 5"), ("build-info.json", info.as_bytes())]);
+            let i = install_engine(&s.0, &zip, tag, &tag[1..], &sha(b"program"), "signed").unwrap();
+            let dir = s.0.versions().join(tag);
+            assert_eq!((i.exe_sha256, home::engine_exe(&dir), home::engine_zen5(&dir)), (sha(b"program"), dir.join(exe), Some(dir.join(zen5))), "{tag}");
+        }
+        assert_eq!(engine::installed(&s.0).len(), 2);
+        // Its build for Zen 5 is still the one its package names, under the earlier name too.
+        let zip = s.0.root.join("other.zip");
+        package(&zip, &[(home::ENGINE_NAMES[1], b"program"), (home::ENGINE_ZEN5_NAMES[1], b"another"), ("build-info.json", info.as_bytes())]);
+        assert_eq!(install_engine(&s.0, &zip, "v2.3.0", "2.3.0", &sha(b"program"), "signed").unwrap_err(), "download_wrong");
+        // And a package with neither name is no engine.
+        package(&zip, &[("suspect.exe", b"program")]);
+        assert_eq!(install_engine(&s.0, &zip, "v2.2.0", "2.2.0", &sha(b"program"), "signed").unwrap_err(), "not_engine");
     }
 
     #[test]

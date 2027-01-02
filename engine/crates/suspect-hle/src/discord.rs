@@ -214,8 +214,9 @@ mod release_name_tests {
         let helper = super::presence_script();
         assert!(helper.contains("ImageKey") && helper.contains("logo"));
         assert!(helper.contains("[string]$ApplicationId = ''") && helper.contains("[string]$Version = ''"));
-        assert!(helper.contains("('VIctory Suspect ' + $script:Version).Trim()"));
-        assert!(!helper.contains("VIctory Suspect 1.") && !super::VERSION.is_empty());
+        assert!(helper.contains("('Suspect Classic ' + $script:Version).Trim()"));
+        assert!(!helper.contains("Suspect Classic 1.") && !super::VERSION.is_empty());
+        assert!(!helper.to_lowercase().contains("victory suspect"));
         assert!(!helper.contains("discord.gg"));
     }
 

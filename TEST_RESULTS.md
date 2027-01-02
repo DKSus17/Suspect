@@ -1,4 +1,255 @@
-**Windows v2.3.0** · [Setup](docs/v2.3.0/release/README.txt) · [Changes](docs/v2.3.0/release/notes.md) · [Español](docs/v2.3.0/release/notas.md)
+**Windows v3.3.1** · [Setup](docs/v3.3.1/release/README.txt) · [Changes](docs/v3.3.1/release/notes.md) · [Español](docs/v3.3.1/release/notas.md)
+
+## v3.3.1
+
+Suspect Classic is the same file as in 3.2.1, and its results are below. One PC: Windows 11, a Ryzen 5 5600X and an RTX 3070 with 8 GB, with a 16:9 screen.
+
+| What | Result |
+| --- | --- |
+| Suspect Native: first start on an installation of 3.3.0, with its shaders already made | 658 of 115,063 made, in 62 seconds. The next start made none. In a copy of that installation in another folder it took 5 minutes, because Windows keeps part of it by folder |
+| Suspect Native in the game | 14 runs with VIrage 1.1.2, Series S at 1080p with DLSS Quality, in the city, over the water and at night in fog: it did not close, and its log has no errors |
+| Suspect Native: frame rate against 3.3.0 | The same: 34.8 FPS on average with both, and a 1% low of 25.8 against 24.5, which is within what two equal runs differ by. City route, no frame generation, no Resizable BAR, four runs of each in turns, on two new copies of the same installation. One more run of 3.3.0 does not count: it made a shader in the middle of the test. Before that, with an installation of 3.3.0 that had been in use for longer than that of 3.3.1, six runs of each gave 35.4 FPS with 3.3.0 and 34.8 with 3.3.1 |
+| Suspect Native: the stops with see-through objects | None in those 14 runs. With 3.3.0, 3 in 24 runs, of 657, 1006 and 1033 ms. The runs are too few to prove it: with 3 in 24, none in 14 comes by chance 15% of the times. What does is that the shader of the 657 ms is among the 658 that 3.3.1 makes before play. Both versions waited 4.1 to 4.6 seconds in some starts, 12 seconds after opening, for one shader that was already on disk |
+| Launcher: installing, updating from 3.3.0 and going back to it | With its commands and made-up data: it ends well, launcher 3.3.1 keeps the earlier Suspect Native, and saved games and settings stay as they were. From its window, **Go back to v3.3.0** and then **Update** put each version in place, from what was kept and with no download |
+| Launcher: **Recommended for your PC** and **Saved games of other launchers**, from its window | The changes are shown, applied and undone, and the settings end as they were. A made-up saved game is copied, and the one of the other launcher stays as it was |
+| Launcher: **Share these settings**, from its window | Not tried from the window. Its automatic tests pass |
+| A saved game of another launcher, loaded in the game | Not tried |
+| Automatic tests of the launcher | 667 pass, 0 fail, 17 not run |
+| Automatic tests of Suspect Native | Its main part: 1608 pass, 0 fail, 75 not run |
+| Launcher: the button that updates both | It cannot be tried with published versions until the next one |
+| Radeon, Intel, RTX 40 and 50 | Not tried: we have none of them |
+| Linux | Not tried |
+
+## v3.3.0
+
+Suspect Classic is the same file as in 3.2.1, and its results are below. One PC: Windows 11, a Ryzen 5 5600X and an RTX 3070 with 8 GB, with a 16:9 screen. The frame rates are of this PC only.
+
+| What | Result |
+| --- | --- |
+| Suspect Native: first start on an installation of 3.2.2, with its shaders already made | 401 of 114,401 made again, in 4 minutes. The next start made none |
+| Suspect Native: **Prepare shaders now** | The command the launcher uses ends well, and no game opens. Not tried with the button |
+| Suspect Native: frame rate against 3.2.2 | 34.5 FPS against 34.0 on average, 1% low of 23.2 against 19.8, and 3 frames of more than 50 ms against 19 over all runs. City route of VIrage 1.1.2, Series S at 1080p with DLSS Quality, no frame generation, no Resizable BAR, three runs of each in turns. One more run of 3.3.0 does not count: it made a shader in the middle of the test |
+| Suspect Native: VIrage 1.1.2 | The Series S quick test, run by the launcher's code, ends and is valid: 34.7 FPS, one run. Not started from the window |
+| The corrections of the picture, seen in the game | Seen: the shadows beside a spotlight, the thin cables, and the FPS panel without frame generation. The others have automatic tests only |
+| Launcher: the page of the keys, from its window | Not tried from the window. Its automatic tests pass |
+| Automatic tests of the launcher | 659 pass, 0 fail, 17 not run |
+| Automatic tests of Suspect Native | Its main part: 1597 pass, 0 fail, 75 not run |
+| Radeon, Intel, RTX 40 and 50 | Not tried: we have none of them |
+| Linux | Not tried in the game or on Linux. The part of the launcher for Linux alone was only read and is not built yet. Its other automatic tests, on Windows: 293 pass, 0 fail, 2 not run |
+
+## v3.2.2
+Suspect Classic is the same file as in 3.2.1, and its results are below. One PC: Windows 11, a Ryzen 5 5600X and an RTX 3070 with 8 GB.
+
+| What | Result |
+| --- | --- |
+| Suspect Native on Radeon cards: that it starts | Not tried: we have no Radeon |
+| Suspect Native in the game, on our RTX 3070 | Not repeated. The code that changes is for Radeon cards only |
+| Automatic tests of the launcher | 638 pass, 0 fail, 16 not run |
+| Automatic tests of Suspect Native's renderer | 782 pass, 0 fail, 53 are not run by themselves. We left out the one that already failed in 3.2.1: nothing in it changes. The tests of the rest of Suspect Native were not repeated |
+
+## v3.2.1
+
+One PC: Windows 11, a Ryzen 5 5600X and an RTX 3070 with 8 GB, with a 16:9 screen, December 30, 2026. The frame rates are of this PC only.
+
+| What | Result |
+| --- | --- |
+| Both engines: first start on an installation of 3.2.0, with its shaders already made | Neither engine made them again |
+| Both engines: VIrage 1.0.1 quick test, Series S, from the launcher's window | Completed and validated. Both looked right and closed with no errors. 18.8 FPS with Suspect Native and 21.0 with Suspect Classic, one run of each, with VIrage's own settings. One of them, `disable_dof`, slows Suspect Native down |
+| Suspect Native: the seven passes of PortWatch, Series S, from the launcher's window | Completed and validated. From 29.5 to 41.9 FPS, by pass |
+| Suspect Native: frame rate against 3.2.0, at 1080p with DLSS Quality | 31.7 FPS with 3.2.1 and 31.6 with 3.2.0. 1% low: 20.3 and 19.7. One run of each, same conditions, with VIrage 1.0.0 and `disable_dof` off |
+| Suspect Native on an Arc B580, in a test build of 3.2.1 | 14 minutes of play with the whole screen lit, by the tester's account and log. It closed with no problems |
+| MVFG under the player's car | Our tests with saved pictures get it right. Not seen while driving in the game |
+| Automatic tests of the launcher | 638 pass, 0 fail, 16 not run |
+| Automatic tests of Suspect Native | 1,501 pass, 1 fails, 68 are not run by themselves. The one that fails is the one of 3.2.0: it only compares a small shader's file with what its source gives today, and they are not the same byte for byte |
+| The changes for Radeon, on Windows and on Linux | Not confirmed in the game |
+| VIrage 1.0.1: PortWatch with Suspect Classic, and on Series X | Not tried |
+| Linux, on our PC | Not tried |
+
+## v3.2.0
+
+Suspect Classic is the same file as in 3.1.0, and its results are below. One PC: Windows 11, a Ryzen 5 5600X and an RTX 3070 with 8 GB, with a 16:9 screen.
+
+| What | Result |
+| --- | --- |
+| Suspect Native: first start over 3.1.1 | The game opened in about two minutes, went through the whole VIrage route and closed with no errors. One run, with 3.1.1's shaders already made |
+| Suspect Native: VIrage at 4K with DLSS Quality | 20.5 FPS with 3.2.0 and 19.8 with 3.1.1. 1% low: 9.6 and 10.2. Stutters a minute: 1.4 and 0.5. One run of each, same conditions |
+| Suspect Native: frame generation with MVFG, FSR and XeSS in the game | At 1920x1080, in short tests: FSR and XeSS at 2x, and MVFG at 2x, 3x and 4x. With DLSS chosen, FSR took its place. No errors when it is turned on, off or changed while playing |
+| Suspect Native: the HUD at 3840x2160 and the car's shadow with FSR frame generation | FSR at 2x ran with no errors. Whether the HUD stands still and the shadow of a moving car holds together is not confirmed |
+| Launcher: several mods at once, 7z and rar, from its window | Not tried from its window, only by the automatic tests |
+| Launcher: a start from Steam or from a shortcut with shaders to make | Not tried from Steam, only by the automatic tests |
+| Automatic tests of the launcher | 635 pass, 0 fail, 16 not run |
+| Automatic tests of Suspect Native | 1,471 pass, 1 fails, 68 are not run by themselves. The one that fails only compares a small shader's file with what its source gives today, and they are not the same byte for byte |
+| Suspect Native: blue dots in fog on an RX 9070 XT, in a private test build with this fix | Gone, by the tester's account. The same tester saw light flicker on the glass of some cars, and shadows under cars that sometimes disappear |
+| Suspect Native: breaking glass on RTX 50, in the same private build | Two RTX 5080, about 20 minutes each, with no errors in their logs. One tester says a car's windshield looks odd |
+| RTX 40, other AMD cards, Intel cards, an MFG Unlocker on RTX 20 and 30, the new options for controllers | Not tried |
+| Suspect Native: the fields of view for third person and for first person in vehicles, the phone's photos, the trunk's new key, an `xinput1_4.dll` beside the program, and Ctrl+F12 | Not tried |
+| Linux | Not tried |
+
+## v3.1.1
+
+Suspect Classic is the same file as in 3.1.0, and its results are below. One PC: Windows 11, a Ryzen 5 5600X and an RTX 3070 with 8 GB, with a 16:9 screen.
+
+| What | Result |
+| --- | --- |
+| Suspect Native: ray-traced sun shadows on high, two places by day | 3.1.0 shows the rows of squares, the fix does not. Same places, same settings |
+| Suspect Native: HUD, menus and map at 2560x1080 and 3840x1080, on a 16:9 screen with black bars | The pause menu and the map reach both sides. At 3840x1080 the HUD's money lies at the right end. The strip behind the map's tabs does not reach the sides. The minimap and the marks in the world were not seen |
+| Suspect Native: the map's cursor and the menus' pointer with a wide resolution | The map's cursor starts in the middle of the picture, on the player. Not tried with a mouse |
+| Suspect Native: first start over 3.1.0 and over 3.0.1 | Both ended with no errors |
+| Suspect Native: VIrage at 4K with DLSS Quality | 20.1 FPS in one run; 3.1.0 had 19.5 and 19.9 in the same conditions. Not lower; one run does not show a gain |
+| Launcher: Suspect Native updated from 3.1.0 and from 3.0.1, and back to 3.0.1 | Saved games and settings made for the test stayed the same. The launcher updating itself was not tried |
+| Launcher: the ZIP of Diagnostics and the problems in the last log, with Suspect Native | Only the automatic tests; not tried from its window |
+| Automatic tests of the launcher | 620 pass, 0 fail, 16 are not run by themselves |
+| Automatic tests of Suspect Native | 1,075 pass, 9 fail, 56 are not run by themselves. Eight are the ones of 3.1.0; the ninth failed with all of them at once and passes by itself, three times of three |
+| A real ultrawide screen | Not tried |
+| The blue dots on a Radeon RX 9000 | Not tried |
+| The error at the start "no low addresses are to be had", on a PC that had it | Not tried |
+| Linux | Not tried |
+
+## v3.1.0
+
+One PC: Windows 11, a Ryzen 5 5600X and an RTX 3070 with 8 GB, December 28, 2026. The frame rates below are of this PC only.
+
+| What | Result |
+| --- | --- |
+| VIrage quick test, Series S, Suspect Classic, from the launcher's window | Completed and validated |
+| VIrage quick test, Series S, Suspect Native, from the launcher's window | Completed and validated |
+| First test of Classic with no VIrage cache | The player's cache was copied (4.4 GB, 15 s), the test ended and was validated |
+| VIrage quick test, Series X, both engines, on a 1080p screen | Ends, not validated. Not tried on a 4K screen |
+| VIrage seven passes (PortWatch), Series S, each engine, from the launcher's window | Completed and validated |
+| VIrage seven passes (PortWatch), Series X, each engine, on a 1080p screen | Ends, not validated |
+| VIrage Reference test (seven passes), Series S, Suspect Classic | Completed, profile validated; VIrage's seal NON-COMPLIANT only because frame generation could not be checked |
+| VIrage Reference test, Suspect Native | Not tried |
+| The published Suspect Classic 3.1.0 ZIP | Its program is the one tested here. Of 83,513 shaders, players keep all those already prepared but one |
+| Clean install, update from 3.0.1 and going back, with test data | Saved games, settings, mods and screenshots stay the same. The download from GitHub was not tried before publishing |
+| Automatic tests of the launcher | 617 pass, none fail, 16 are not run by themselves |
+| Automatic tests of Suspect Classic | 7,006 pass, 2 fail, 234 are not run by themselves. One failed in 3.0.1 too; the other fails now and then, on code that has not changed since 3.0.0 |
+| Automatic tests of Suspect Native | 1,062 pass, 8 fail, 56 are not run by themselves. Six failed in 3.0.1 too; two expected an older size and pass with it |
+| Shaders for Radeon and NVIDIA cards, Suspect Classic, a sample of 2,117 against the published engine | All the same with the default settings. No Radeon was at hand |
+| Frame generation, Suspect Classic, 1080p, DLSS quality, ray tracing, Series X | MVFG 2x: 59 to 61 pictures a second from about 30, 43 ms at its first start. FSR 2x: 60 to 61, 751 ms at its first start. A slow camera; the game's HUD was not looked at |
+| Frame generation, Suspect Native, FSR 2x, 1080p | 65 to 70 pictures a second from about 33. Small remains under a moving car |
+| Frame generation, Suspect Native, FSR 2x, 4K with 8 GB | Lowers the frame rate a lot. Not advised |
+| Suspect Boost, with test programs | Closed and opened again only what was ticked. Not tried in a real game session |
+| Linux | Not tried |
+
+### Frame rate, against the version before
+
+VIrage's seven reference passes, Series X, 3840x2160 on a 1080p screen, DLSS Quality, ray tracing, no frame generation. Two sessions per version, one after another, with the shaders already prepared.
+
+| | Before | 3.1.0 |
+| --- | --- | --- |
+| Suspect Native (before: 3.0.1), average | 15.98 and 16.49 FPS | 19.88 and 19.51 FPS |
+| Suspect Native, 1 % low | 5.54 and 6.93 FPS | 7.92 and 7.33 FPS |
+| Suspect Classic (before: 3.0.0), average | 18.81 and 18.73 FPS | 18.99 and 19.10 FPS |
+| Suspect Classic, 1 % low | 3.26 and 2.83 FPS | 2.56 and 3.61 FPS |
+
+- **Suspect Native**: 21 % more on average, with the default settings of each version. They are not the same: on an RTX 20 or 30, 3.1.0 uses DLSS model K at Quality where 3.0.1 used M, and on a card with 8 GB at 3840x2160 it reads surfaces one level less fine. How much comes from each was not measured. Other cards may gain less, and at 1080p a build from earlier that day was level with 3.0.1.
+- **Suspect Classic**: no conclusion. Three of its four sessions, both of 3.0.0 and one of 3.1.0, were not valid: the game paused too long loading the city at 150 or 220 km/h. The averages are level.
+
+### Suspect Native: pauses on the way back
+
+The first pass over five zones, on a cache that had already been through them; three starts before the change and four after it.
+
+| | Before | After |
+| --- | --- | --- |
+| Frames over 100 ms, per start | 4 / 3 / 4 | 0 / 0 / 0 / 0 |
+| Longest frame | 307 to 782 ms | 48 to 84 ms |
+| 1 % low | 19.4 to 21.1 FPS | 23.7 to 26.1 FPS |
+| Average | 35.15 FPS | 35.20 FPS |
+
+It takes about 160 MB more memory. Places the game has not been through before may still pause.
+
+### Suspect Classic: driving very fast, 3.0.0 and 3.1.0
+
+The fast-drive passes of VIrage's reference track, Series S, VIrage loaded as a mod in both (3.0.0 has no exclusive mode), prepared cache, one session per version. FPS / 1 % low / frames over 50 ms:
+
+| Pass | Classic 3.0.0 | Classic 3.1.0 |
+| --- | --- | --- |
+| 150 km/h | 27.40 / 6.4 / 275 | 26.76 / 6.1 / 300 |
+| 220 km/h | 28.11 / 7.4 / 196 (VIrage marked this run invalid: a streaming pause too long) | 27.99 / 7.5 / 194 |
+
+## v3.0.1
+
+Suspect Classic is the same file as in 3.0.0, and its results are below. The automatic tests of the launcher pass: 565, with no failure. Another 10 are not run by themselves. No frame rate was measured.
+
+These were done in the game on December 27, 2026, on our one PC: Windows 11, a Ryzen 5 5600X and an RTX 3070 with 8 GB.
+
+| What | Result |
+| --- | --- |
+| Suspect Native: update from 3.0.0 | From the launcher's window. The game was not prepared again, the 3,365 textures of earlier runs were used, and what had been chosen was kept. |
+| Saved games from Classic to Native, and from Native to Classic | A game well into the story, both ways. The files were byte for byte the same after the copy, and each engine loaded it at the same point. |
+| The character's skin in that saved game | Not drawn, in either engine. Suspect Native 3.0.0 does the same with it, without mods, without add-ons and with Ray Reconstruction off. The cause is not known. A new game, with Lucia, was drawn whole. |
+| Copies of Native's saved games | One was made after each session. |
+| Add-ons with Suspect Native | With the switch on, the game asked for Ultimate Edition and was told that it is owned. With it off, that it is not. Whether its content shows was not checked. |
+| A mod from a ZIP | Added in the launcher and loaded by Suspect Native. |
+| Discord with Suspect Native | Discord took the game's name, the engine and the picture. |
+| Vibration of Xbox controllers | Checked against the game's own program, with a test. Nobody has tried it with the controller in the hand. |
+
+## v3.0.0
+
+No frame rate was measured for 3.0.0, with either engine. The numbers of [v2.4.0](#v240) below are of that engine, which Suspect Classic 3.0.0 is, with two memory fixes and its new name. They were not taken again.
+
+The automatic tests of the launcher pass: 506, with no failure. Another 14 are not run by themselves. Of the engine we ran the tests of its graphics part, where the two memory fixes are, on the card of the PC below: 2,986 pass one at a time, with no failure, and another 166 are not run by themselves. Run all together, one to three of them fail because they get in each other's way; they pass alone. The engine's other tests were not run again.
+
+**These are not tests of the final files.** All of this section is of December 26, 2026, with builds that are no longer the ones to be published, and Suspect Native was still the project it comes from, without our changes. It has to be repeated with the final ones.
+
+We have one PC: Windows 11, a Ryzen 5 5600X and an RTX 3070 with 8 GB.
+
+| What | Result |
+| --- | --- |
+| Suspect Classic 3.0.0: start, play and save | Started from the launcher's window and closed, with exit code 0 and the session recorded as clean. The saved games were byte for byte the same afterwards. Nobody has played on or saved a game with it yet. |
+| Suspect Native: download, first preparation and start | Installed from the file on the PC, not downloaded: nothing is published yet. The first preparation and the start worked. |
+| Suspect Native: play, close, and the pipelines made afterwards | Started and closed several times, each with exit code 0. The compiling after the game closes began after the first session and we stopped it: nobody watched it to its end. Nobody has played on with it yet. |
+| Changing engine, and **Switch to SUSPECT CLASSIC** after a failed start | Classic, Native, Classic and Native again in the window: each started, and the other engine could not be chosen while the game was open. The failed start was forced in a test folder, with a starter that ends at once: the message and the button came up, and the button changed to Classic. |
+| Copy of Classic's saved games to Native, and loading one | Copied in a test folder with real saved games: 14 files, all the same as Classic's, which stayed as they were. Loading one in Native: not tried yet. |
+| Update from 2.3.0: launcher, Classic's settings, saved games and shaders | Rehearsed with the 2.3.0 and 2.4.0 launchers and a test list: both take launcher 3.0.0, and leave the 3.0.0 engine to it. On this PC, launcher 3.0.0 over an installation with engine 2.2.1 kept the settings and the saved games, and Classic 3.0.0, tried on a copy of its shaders, made 2 shaders and 2 pipelines again, of 19,318 and 88,659. Not tried over the published release: there is none yet. |
+
+Suspect Native's first preparation took about 12 minutes on that PC, measured once. Later starts are short: about 8 seconds on that PC once everything was compiled. The second start took about 13 minutes more, because we had stopped the background compiling after the first session.
+
+## v2.4.0
+
+The automatic tests of the engine and of both launchers pass: 7,798, with no failure. Another 248 are not run by themselves, because they need the game, a certain card or a file of the user. The engine's graphics tests were run on the card of the PC below, not on the software card of the automatic builds.
+
+### This engine against that of 2.3.0
+
+The two engines as they are released, one run of each, one after the other, on the PC below: at 1080p with DLSS Balanced, Ray Reconstruction and ray tracing on, frame generation off, warm shader cache, the player's own settings. Beer RR is on in those settings. One run differs from the next by about 1 FPS.
+
+| Engine | Runs | Average | 1% low | 0.1% low | 95% of frames under | 99% under | Day | Fast flight | Night | Card's memory |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2.3.0 | 1 | 25.5 FPS | 13.0 FPS | 8.4 FPS | 54.6 ms | 67.6 ms | 24.8 FPS | 29.7 FPS | 20.7 FPS | 6,501 MiB |
+| 2.4.0 | 1 | 27.5 FPS | 17.8 FPS | 14.6 FPS | 48.5 ms | 53.0 ms | 27.9 FPS | 31.2 FPS | 22.2 FPS | 6,638 MiB |
+
+Beer RR on the RTX 3070 with 8 GB: the engine of 2.3.0 leaves it off (`reason=alias_pool_shared`); that of 2.4.0 turns it on with 178 MiB of its own, of 384 at most, and it stays on along the route. Its glass layer was left out of 2,924 of 10,197 frames and its water layer out of 237. In nine still views (the sea, a beach by day, lamps at night, wet ground by day and at night, puddles in the rain) the picture is right, with no blocks or wrong light, and the puddles show the lit windows more clearly than in 2.3.0. It was not compared while the camera moves, and nobody has played with it.
+
+Not seen in the game: the changes of frame generation, the crash fixes, the controllers, and the waits in missions.
+
+### The shaders of 2.3.0
+
+With the shaders that the 2.3.0 engine made on the PC below, `scripts\check-shader-reuse.ps1` found 19,325 shaders and translated 2 again, and made 2 new pipelines of 88,668. They are the shaders of our test route, not of a whole game.
+
+### Recording threads on a processor of 6 cores and 12 threads
+
+These numbers were taken on the 2.3.0 engine with this one change, in builds without PGO: their frame rates are lower than those of a released engine and are only compared with each other. The released engine of 2.4.0 is in the table above.
+
+One PC with a Ryzen 5 5600X and an RTX 3070 with 8 GB, at 1080p with DLSS Balanced, Ray Reconstruction and ray tracing on, frame generation off, warm shader cache, the player's own settings. `scripts\measure-engine.py` flies its route by day, in fast flight and at night. A browser and chat programs were open.
+
+| Engine | Runs | Average | 1% low | 0.1% low | 95% of frames under | 99% under | Day | Fast flight | Night |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2.3.0, five threads | 4 | 24.9 FPS | 13.3 FPS | 9.3 FPS | 56.6 ms | 66.0 ms | 24.3 FPS | 29.3 FPS | 19.6 FPS |
+| 2.3.0 with the change, six threads by default | 4 | 27.3 FPS | 16.4 FPS | 11.5 FPS | 49.5 ms | 54.7 ms | 27.2 FPS | 31.2 FPS | 22.1 FPS |
+
+The runs were taken in turns (old, new, new, old, new, old, old, new). The card's memory is the same, about 6.5 GB for the engine, and so is the memory of the PC. The processor goes from 95% to 98% busy and the card from 78% to 82%.
+
+Six, seven and eight threads, by `SUSPECT_SUBRENDER_WORKERS`, on the 2.3.0 engine:
+
+| Threads | Runs | Average | 1% low | 0.1% low |
+| --- | ---: | ---: | ---: | ---: |
+| Six | 6 | 27.7 FPS | 17.1 FPS | 12.8 FPS |
+| Seven | 2 | 28.5 FPS | 17.7 FPS | 13.1 FPS |
+| Eight | 6 | 27.7 FPS | 16.0 FPS | 9.3 FPS |
+
+The three are the same within what one run differs from the next (about 1 FPS), and six has the best lows. The picture with six threads was compared with five in ten still views (lamps and trees at night, dry and in the rain, sun shadows, a wet road by day, the sea) and is the same; with eight, in five of them. It was not compared while the camera moves. `SUSPECT_RR_RAW_DIRECT=1`, in the same ten views with six threads, two runs with and two without: no difference to see in the wet road or the sea, the same frame rate (25.8 FPS both) and the same memory of the card. It stays off.
+
+These are numbers of one PC: they say nothing about a processor with P and E cores or one with fewer than 12 threads, which stay as they were.
 
 ## v2.3.0
 

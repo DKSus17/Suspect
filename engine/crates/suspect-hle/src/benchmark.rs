@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use suspect_core::i18n::own::{format as say, lookup, text as tr};
 use suspect_gpu::metrics::{self, Stats};
-use suspect_gpu::overlay::suspect::scene::{Align, Rgb, Scene, Weight, area};
+use suspect_gpu::overlay::suspect::scene::{Align, Part, RADIUS, Rgb, Scene, Weight, area};
 use suspect_gpu::overlay::suspect::{self as panel, theme};
 
 use crate::settings::menu;
@@ -80,11 +80,11 @@ pub(crate) fn start(folder: PathBuf, scene: String, conditions: Vec<(String, Val
         let last = match &end {
             Ok((stem, stats)) => {
                 tracing::info!(avg = stats.avg_fps, p99_ms = stats.p99_ms, frames = stats.frames, "benchmark: written as {stem}");
-                card(tr("bench.done"), &summary_line(stats), theme::GREEN)
+                card(tr("bench.done"), &summary_line(stats), theme::ACCENT)
             }
             Err(why) => {
                 tracing::info!("benchmark: no result ({why})");
-                card(tr("bench.none"), tr(why), theme::AMBER)
+                card(tr("bench.none"), tr(why), theme::WARN)
             }
         };
         *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(end.map(|e| e.0));
@@ -116,14 +116,20 @@ pub(crate) fn leave(card: Option<panel::Shown>) -> bool {
 }
 
 pub(crate) fn card_scene(title: &str, line: &str, colour: Rgb) -> Scene {
-    let mut s = Scene::new(560.0, 116.0);
+    const SIZE: (f32, f32) = (560.0, 104.0);
+    // Where the words start, after the S, and their room.
+    const WORDS: f32 = 72.0;
+    const ROOM: f32 = SIZE.0 - WORDS - 28.0;
+    let mut s = Scene::new(SIZE.0, SIZE.1);
     // (Below a monitor at the top and over the middle of the picture, which is what one looks at.)
     s.at = Some([0.5, 0.16]);
-    s.rect(area(0.0, 0.0, 560.0, 116.0), 0.0, theme::GROUND);
-    s.rect(area(0.0, 0.0, 4.0, 116.0), 0.0, colour);
-    s.text(280.0, 42.0, title, 24.0, Weight::Semibold, theme::WHITE, Align::Center);
-    s.text(280.0, 80.0, line, 16.0, Weight::Regular, theme::TEXT, Align::Center);
-    s.border(area(0.0, 0.0, 560.0, 116.0), 0.0, 1.0, theme::LINE);
+    s.plate(area(0.0, 0.0, SIZE.0, SIZE.1), RADIUS);
+    s.signature(area(30.0, SIZE.1 / 2.0 - 11.0, 20.0, 22.0));
+    s.flow(WORDS, 38.0, Align::Left, 10.0, vec![
+        Part::Mark(colour),
+        Part::Cut { text: title.into(), size: 20.0, weight: Weight::Semibold, colour: theme::WHITE, max: ROOM - 18.0 },
+    ]);
+    s.text_max(WORDS, 68.0, line, 15.0, Weight::Regular, theme::TEXT, ROOM);
     s
 }
 
@@ -216,10 +222,10 @@ fn run(folder: &Path, scene: &str, conditions: Vec<(String, Value)>) -> Result<(
     let pc = suspect_gpu::hardware::now();
     let key = crate::settings::own::get("menu_key");
     for left in (1..=COUNTDOWN).rev() {
-        card(&say("bench.countdown", &[&left]), &say("bench.cancel_with", &[&key]), theme::GREEN);
+        card(&say("bench.countdown", &[&left]), &say("bench.cancel_with", &[&key]), theme::ACCENT);
         wait(1000)?;
     }
-    card(tr("bench.recording"), &say("bench.cancel_with", &[&key]), theme::GREEN);
+    card(tr("bench.recording"), &say("bench.cancel_with", &[&key]), theme::ACCENT);
     wait(1200)?;
     panel::hide_menu();
     // The card's last frame and what hiding it costs are not recorded.
@@ -529,7 +535,7 @@ fn unquoted(t: &str) -> String {
 
 /// The text to read: every value by its name, then the formulas.
 fn readable(bench: &Bench) -> String {
-    let mut out = format!("VIctory Suspect {}  -  {}\r\n\r\n", suspect_gpu::branding::LABEL, tr("bench.title"));
+    let mut out = format!("Suspect {}  -  {}\r\n\r\n", suspect_gpu::branding::LABEL, tr("bench.title"));
     for (key, value) in bench.values.iter().filter(|v| v.0 != "format") {
         out.push_str(&format!("{:<34} {}\r\n", name(key), value.shown()));
     }

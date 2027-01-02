@@ -1,4 +1,4 @@
-﻿# The launcher: setup (game folder, NVIDIA Streamline, NVIDIA driver settings), every option of
+# The launcher: setup (game folder, NVIDIA Streamline, NVIDIA driver settings), every option of
 # options.ini as choices, the mouse and keyboard keys of bindings.ini beside the controller's layout,
 # then starts the game as series-x.cmd or series-s.cmd would. Started by launcher.cmd.
 # Everything it changes is written to options.ini (its comments are kept) and bindings.ini, so the .cmd
@@ -2686,7 +2686,7 @@ Add-Choice 'dlss_preset' 'DLSS model preset' @(@('Default (M)', 'default'), @('K
 Add-RowChoice 'rr_mode' 'Default follows Upscaler mode.'
 Add-Heading 'DLSS frame generation and Reflex'
 Add-MakerPick 'frame_generator' 'Frame generator' @(@('Default (DLSS / Streamline on NVIDIA, else FSR)', 'default'), @('DLSS / Streamline (NVIDIA)', 'dlss'), @('Skodar (NVIDIA, restart required)', 'skodar')) 'Not DLSS (another maker''s)' 'DLSS uses the backend selected below. Skodar uses its own Streamline swap chain, camera, and HUD-less frame when available. Install Streamline in Setup and restart after selecting Skodar.'
-Add-Choice 'fg_camera' 'FG Camera Mode' @(@('Projection (Default)', 'projection'), @('Synced (GPU)', 'synced'), @('Real (CPU)', 'real')) 'projection' 'Camera data sent to DLSS Frame Generation. Projection avoids pan ghosting; Synced (GPU) uses render-frame matrices to reduce character warble; Real uses legacy CPU camera.' | Out-Null
+Add-Choice 'fg_camera' 'FG Camera Mode' @(@('Auto', 'projection'), @('Synced (GPU)', 'synced'), @('Real (CPU)', 'real')) 'projection' 'The camera that frame generation is told of. Auto and Synced (GPU) use the one the card drew the frame with; Real (CPU) uses the record the game keeps of it.' | Out-Null
 Add-Choice 'streamline' 'NVIDIA Streamline FG' @(@('On: through Streamline (default)', 'on'), @('Off: through NGX', 'off')) 'on' 'Runs NVIDIA DLSS Frame Generation via bin\streamline (recommended for Epoch-3). Skodar does not use it.' | Out-Null
 # Skodar replaces this row (it loads Streamline itself): greyed out while Skodar is the frame generator.
 function Update-StreamlineRow {

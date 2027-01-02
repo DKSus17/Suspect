@@ -264,11 +264,11 @@ fn start_on(thread: std::thread::Builder, plan: Plan, mut game: impl Game + Send
         let _ = catch_unwind(AssertUnwindSafe(|| match &end {
             Ok((_, verdict)) => {
                 tracing::info!(?verdict, "automatic adjustment: finished, the player's settings are in force");
-                game.say(tr("tune.card.done"), &say("tune.card.see", &[&own::get("menu_key")]), theme::GREEN);
+                game.say(tr("tune.card.done"), &say("tune.card.see", &[&own::get("menu_key")]), theme::ACCENT);
             }
             Err(why) => {
                 tracing::info!(?why, "automatic adjustment: stopped, the player's settings are in force");
-                game.say(tr("tune.card.stopped"), tr(why.key()), theme::AMBER);
+                game.say(tr("tune.card.stopped"), tr(why.key()), theme::WARN);
             }
         }));
         {
@@ -394,7 +394,7 @@ fn run(plan: &Plan, game: &mut impl Game) -> Result<(Vec<Trial>, Verdict), Stop>
     run.wait(CARD / 4)?;
     for left in (1..=COUNTDOWN).rev() {
         let line = say("bench.cancel_with", &[&run.key]);
-        run.game.say(&say("tune.card.countdown", &[&left]), &line, theme::GREEN);
+        run.game.say(&say("tune.card.countdown", &[&left]), &line, theme::ACCENT);
         run.wait(Duration::from_secs(1))?;
     }
     let ask = plan.ask();
@@ -466,18 +466,18 @@ impl<G: Game> Run<'_, G> {
         let line = |key: &str, by: &str| say(key, &[&by]);
         let freezes = to.mode != self.now.mode;
         if freezes {
-            self.game.say(&title, &line("tune.card.freeze", self.key), theme::AMBER);
+            self.game.say(&title, &line("tune.card.freeze", self.key), theme::WARN);
         } else {
-            self.game.say(&title, &line("tune.card.settling", self.key), theme::GREEN);
+            self.game.say(&title, &line("tune.card.settling", self.key), theme::ACCENT);
         }
         self.wait(READ)?;
         self.put(to)?;
         if freezes {
-            self.game.say(&title, &line("tune.card.settling", self.key), theme::GREEN);
+            self.game.say(&title, &line("tune.card.settling", self.key), theme::ACCENT);
         }
         self.settle()?;
         // The card stays as it is while it records, and is the same in every trial.
-        self.game.say(&title, &line("tune.card.measuring", self.key), theme::GREEN);
+        self.game.say(&title, &line("tune.card.measuring", self.key), theme::ACCENT);
         self.wait(CARD)?;
         self.measure(to, began)
     }

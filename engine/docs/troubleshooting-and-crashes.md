@@ -8,10 +8,10 @@ Use this guide to diagnose any startup error, exit code, or mid-game crash in se
 
 | Exit Code (Decimal) | Hex Code | Meaning | Primary Fix |
 |---|---|---|---|
-| **`-2005270523`** | `0x887A0005` | `DXGI_ERROR_DEVICE_REMOVED` (GPU hung / driver reset) | **NVIDIA:** Run `victory-suspect.exe nv-profile --mb 2048` (or `1024`) as Admin.<br>**AMD / Low VRAM:** Use `series-s.cmd`, lower `stream_budget`, delete `cache-v06\`. |
+| **`-2005270523`** | `0x887A0005` | `DXGI_ERROR_DEVICE_REMOVED` (GPU hung / driver reset) | **NVIDIA:** Run `suspect-classic.exe nv-profile --mb 2048` (or `1024`) as Admin.<br>**AMD / Low VRAM:** Use `series-s.cmd`, lower `stream_budget`, delete `cache-v06\`. |
 | **`-2005270522`** | `0x887A0006` | `DXGI_ERROR_DEVICE_HUNG` | See section 2A. Include the removal reason and DRED output from `play.log` when reporting the hang. |
 | **`-1073741819`** | `0xC0000005` | Access violation | If `crashes.log` names `amdxc64.dll` during shader compilation on Windows Radeon, see section 2B for the AMD build. |
-| **`-1073740791`** | `0xC0000409` | Intentional abort (`WaterTarget: no host copy of the texture; stopping`) | **Laptops/Dual-GPU:** Force `Suspect\bin\victory-suspect.exe` to **High Performance GPU** in Windows Graphics Settings.<br>**8 GB GPUs:** Use `series-s.cmd` and set `stream_budget = 2500` in `options.ini`. |
+| **`-1073740791`** | `0xC0000409` | Intentional abort (`WaterTarget: no host copy of the texture; stopping`) | **Laptops/Dual-GPU:** Force `Suspect\bin\suspect-classic.exe` to **High Performance GPU** in Windows Graphics Settings.<br>**8 GB GPUs:** Use `series-s.cmd` and set `stream_budget = 2500` in `options.ini`. |
 | **`-2147483645`** | `0x80000003` | Engine breakpoint / assertion (`int3`) | Check the `+0x...` offset in `Suspect\data\<title_id>\crashes.log` against **Section 3** below! (Usually missing title data files or an unsupported `resolution` in `settings.ini`). |
 
 ---
@@ -22,9 +22,9 @@ Use this guide to diagnose any startup error, exit code, or mid-game crash in se
 - **On NVIDIA GPUs:** Almost always caused by NVIDIA's default **512 MiB shader heap** filling up once ~2,200+ ray-tracing/compute pipelines are loaded right after the loading screen.
   - **Fix:** Open **PowerShell as Administrator** and run one command:
     ```powershell
-    & "C:\path\to\Suspect\bin\victory-suspect.exe" nv-profile --mb 2048
+    & "C:\path\to\Suspect\bin\suspect-classic.exe" nv-profile --mb 2048
     ```
-    *(Use `--mb 1024` on 8 GB cards.)* Verify it applied by running `& "C:\path\to\Suspect\bin\victory-suspect.exe" nv-profile`.
+    *(Use `--mb 1024` on 8 GB cards.)* Verify it applied by running `& "C:\path\to\Suspect\bin\suspect-classic.exe" nv-profile`.
   - Make sure **Resizable BAR** is enabled in BIOS and Windows **Hardware-Accelerated GPU Scheduling (HAGS)** is on.
 - **NVIDIA, removal minutes into play with the shader heap already set:** the log line `no breadcrumbs (... 0x887A0004)` in older builds is *not* the reason (it only means device-removed data was off); the reason is the `0x887A0005` after it. To find which part of the layer goes with the removal, run one change at a time from a `cmd` window in the `Suspect` folder, each until it crashes or clearly outlasts the usual time:
   1. `set SUSPECT_D3D12_DRED=1` — no change in behaviour; the log then names the command and faulting address. Attach that `play.log` to the issue. If it says no list was in flight and no page fault, the device was removed outside suspect's command lists: check the shader heap above first.
@@ -35,7 +35,7 @@ Use this guide to diagnose any startup error, exit code, or mid-game crash in se
   - Launch with **`series-s.cmd`** first (Series X mode allocates significantly larger heaps and ray-tracing pools).
   - If a cache rebuild is needed, close the runtime and clear its active `cache-v06\` folder.
   - In `options.ini`, set `stream_budget = 2500` (for 8–12 GB cards) to prevent VRAM eviction hangs during world entry.
-- **Which D3D12 runtime runs:** victory-suspect.exe asks Windows for the Agility SDK runtime in `bin\D3D12\` (1.620). If that `D3D12Core.dll` is missing, or is another version, suspect uses Windows' own runtime or the file's version, and says so in the log (`D3D12 runtime: asking Windows for SDK version ...`). To bisect a device removal, `set SUSPECT_AGILITY=0` runs on Windows' own D3D12 runtime instead (it also turns byte-offset buffer views off).
+- **Which D3D12 runtime runs:** suspect-classic.exe asks Windows for the Agility SDK runtime in `bin\D3D12\` (1.620). If that `D3D12Core.dll` is missing, or is another version, suspect uses Windows' own runtime or the file's version, and says so in the log (`D3D12 runtime: asking Windows for SDK version ...`). To bisect a device removal, `set SUSPECT_AGILITY=0` runs on Windows' own D3D12 runtime instead (it also turns byte-offset buffer views off).
 
 ### B. `exit -1073741819` (`0xC0000005`) on AMD RX 9060 XT / RX 9070 / RX 9070 XT
 - **Cause:** AMD's `amdxc64.dll` shader compiler had two null-pointer crashes on RDNA 3/4 drivers:
@@ -51,21 +51,21 @@ Use this guide to diagnose any startup error, exit code, or mid-game crash in se
 - Also check your Windows **commit limit**: this title allocates far beyond physical RAM. Press `Win+R`, run `SystemPropertiesPerformance.exe` → Advanced → Virtual memory: use **System managed size**, or a custom pagefile of at least **2× your physical RAM**, on an SSD with free space. A small/disabled pagefile on 16–32 GB machines is a known cause of this exit (and of multi-second freezes while Windows expands commit).
 - **Cause:** `suspect` could not allocate the host D3D12 texture/readback copy for `WaterTarget` at startup.
 - **Fix 1 (90% of cases — Laptops & Desktop CPUs with iGPUs like Ryzen 7000/9000 or Intel non-F):**
-  - Windows routed `victory-suspect.exe` to your integrated Radeon/Intel graphics instead of your dedicated GPU!
-  - Go to **Windows Settings > System > Display > Graphics**, click **Add desktop app**, browse to `Suspect\bin\victory-suspect.exe`, and set it to **High Performance**.
+  - Windows routed `suspect-classic.exe` to your integrated Radeon/Intel graphics instead of your dedicated GPU!
+  - Go to **Windows Settings > System > Display > Graphics**, click **Add desktop app**, browse to `Suspect\bin\suspect-classic.exe`, and set it to **High Performance**.
 - **Fix 2 (Tight VRAM on 6–8 GB GPUs):**
   - Use **`series-s.cmd`** (not `series-x.cmd`).
   - Edit `Suspect\options.ini` and set `stream_budget = 2000` (or `2500`).
   - Close VRAM-heavy background apps (web browsers, Wallpaper Engine, hardware-accelerated overlays).
 
 ### D. `Error: no replacement shaders: none of these folders exists`
-- **Cause:** You ran `victory-suspect.exe` outside the Suspect runtime folder. (A source build run from `target\release\` finds `target\shader-replace` on its own; with a custom `CARGO_TARGET_DIR`, set `SUSPECT_SHADER_REPLACE` to the repository's `target\shader-replace`.)
-- **Fix:** Copy `victory-suspect.exe` into your full Suspect package's **`Suspect\bin\`** folder (right beside `shader-replace\`, `dlss\`, and `fsr\`), and start the game via `series-s.cmd` or `series-x.cmd`.
+- **Cause:** You ran `suspect-classic.exe` outside the Suspect runtime folder. (A source build, which Cargo still names `victory-suspect.exe`, run from `target\release\` finds `target\shader-replace` on its own; with a custom `CARGO_TARGET_DIR`, set `SUSPECT_SHADER_REPLACE` to the repository's `target\shader-replace`.)
+- **Fix:** Copy `suspect-classic.exe` into your full Suspect package's **`Suspect\bin\`** folder (right beside `shader-replace\`, `dlss\`, and `fsr\`), and start the game via `series-s.cmd` or `series-x.cmd`.
 
 ### E. Command Prompt Opens and Closes Immediately
-- **Cause:** Either `configure.cmd` was never run (`no game-dir.txt`), `game-dir.txt` points to the wrong folder (no `MicrosoftGame.config` or title executable), `options.ini` has an invalid value (`frame_rate` accepts `menu`, `auto`, `unlimited` or `30..300`), or you double-clicked `victory-suspect.exe` directly.
+- **Cause:** Either `configure.cmd` was never run (`no game-dir.txt`), `game-dir.txt` points to the wrong folder (no `MicrosoftGame.config` or title executable), `options.ini` has an invalid value (`frame_rate` accepts `menu`, `auto`, `unlimited` or `30..300`), or you double-clicked `suspect-classic.exe` directly.
 - **Fix:** Run `configure.cmd` first, check `Suspect\options.ini`, and run `series-s.cmd` from an open Command Prompt window to read any error message printed.
-- **If the error says `options.ini: not an option: game_dir =`:** remove the `game_dir` line from `options.ini`. The launcher does not accept the game path as an `options.ini` setting; select the folder with `configure.cmd` (which writes `game-dir.txt`). When launching `victory-suspect.exe` directly, the equivalent runtime setting is the `SUSPECT_GAME_DIR` environment variable.
+- **If the error says `options.ini: not an option: game_dir =`:** remove the `game_dir` line from `options.ini`. The launcher does not accept the game path as an `options.ini` setting; select the folder with `configure.cmd` (which writes `game-dir.txt`). When launching `suspect-classic.exe` directly, the equivalent runtime setting is the `SUSPECT_GAME_DIR` environment variable.
 
 ---
 
@@ -124,7 +124,7 @@ Match the **`+0x...`** offset after `dll` to the table below:
 
 - **Controller / Keyboard / Mouse Doesn't Respond at Title Screen:**
   - Wait for the pipeline compilation counter at the top of the screen to finish! Input is intentionally held until all queued pipelines finish compiling.
-  - If a controller still doesn't respond afterward, close **Steam** (Steam Input hijacks controllers) and **DS4Windows** (not needed — DualSense & DS4 work natively in Enhanced `victory-suspect.exe`).
+  - If a controller still doesn't respond afterward, close **Steam** (Steam Input hijacks controllers) and **DS4Windows** (not needed — DualSense & DS4 work natively in Enhanced `suspect-classic.exe`).
 - **Grey Screen After the Compilation Counter Reaches 100%:**
   - Expected and not a hang: the title is sitting on its idle screen (IIS), which renders as a plain grey screen until it receives a Start press. Press **Enter** (keyboard) or **Start**/**A** (controller) and the title menu appears. Input is *not* held at this point — the title is simply waiting, with the process mostly idle and no errors in `play.log`.
   - If the screen stays grey/black for minutes with audio playing but no picture ever appearing (no logos, no menu), that is a different fault — attach `zip-logs` (see How to Report a Bug Properly below) instead of deleting the cache.
@@ -133,21 +133,21 @@ Match the **`+0x...`** offset after `dll` to the table below:
   - **Workaround:** Play in the normal window (Windows DWM scales it cleanly without white-out), use a third-party borderless window utility (e.g. Borderless Gaming), or run `series-s.cmd`.
 - **G-SYNC / VRR Stays Off With Windows Display Scaling Above 100%:**
   - From 2.2.0 on the engine tells Windows that it draws in the screen's own pixels, so a borderless window is not stretched by the desktop. The log says so in a line with `display scaling:`.
-  - On older versions: right-click `victory-suspect.exe` → Properties → Compatibility → Change high DPI settings → tick **Override high DPI scaling behavior** and pick **Application**.
+  - On older versions: right-click `suspect-classic.exe` → Properties → Compatibility → Change high DPI settings → tick **Override high DPI scaling behavior** and pick **Application**.
 - **Missing Voices / Audio During Phone Calls:**
-  - **Fixed in current releases** — ported full `DECODE_CONVERT_OPUS` and `CONVERT_PCM` sample-rate conversion (`xapu.dll`) along with XMA2 overlap-buffer carry/resume (`acphal.dll` / `suspect-formats`). Replace `Suspect\bin\victory-suspect.exe` with the latest release.
+  - **Fixed in current releases** — ported full `DECODE_CONVERT_OPUS` and `CONVERT_PCM` sample-rate conversion (`xapu.dll`) along with XMA2 overlap-buffer carry/resume (`acphal.dll` / `suspect-formats`). Replace `Suspect\bin\suspect-classic.exe` with the latest release.
   - *(Note: if the caller icon or subtitles shimmer/flicker while FSR Frame Generation is enabled, try toggling **Frame Generation: Off** in `F10`.)*
-- **Windows Defender Flagging `victory-suspect.exe` / `suspect.zip`:**
-  - False positive: `victory-suspect.exe` is an unsigned Rust compatibility layer that maps and patches an Xbox PE executable in memory, which triggers generic heuristic detections. Full GPL-3.0 source is in this repository if you prefer to audit and run `cargo build --release -p suspect` yourself.
+- **Windows Defender Flagging `suspect-classic.exe` / `suspect.zip`:**
+  - False positive: `suspect-classic.exe` is an unsigned Rust compatibility layer that maps and patches an Xbox PE executable in memory, which triggers generic heuristic detections. Full GPL-3.0 source is in this repository if you prefer to audit and run `cargo build --release -p suspect` yourself.
 - **GTX 10-Series (Pascal, e.g., GTX 1080 Ti) / Older GPUs Without DXR or Mesh Shaders:**
-  - The game heavily uses DirectX 12 Ultimate features (Shader Model 6.6, hardware ray tracing / DXR, tiled resources). Cards without mesh shaders or Shader Model 6.6 (GTX 10-series and older) are not supported by Suspect's GPU layer. The GTX 16-series has mesh shaders and is the least that VIctory Suspect asks for, but it has none of the RTX features. If `logs/play.log` reports `host GPU has no mesh shaders (or no shader model 6.6)`, the host cannot create the affected translated mesh-shader pipeline; missing geometry or black areas can therefore be a hardware-capability limitation, not damaged game textures. Reinstalling the game or clearing its texture cache cannot add these D3D12 features.
+  - The game heavily uses DirectX 12 Ultimate features (Shader Model 6.6, hardware ray tracing / DXR, tiled resources). Cards without mesh shaders or Shader Model 6.6 (GTX 10-series and older) are not supported by Suspect's GPU layer. The GTX 16-series has mesh shaders and is the least that Suspect Classic asks for, but it has none of the RTX features. If `logs/play.log` reports `host GPU has no mesh shaders (or no shader model 6.6)`, the host cannot create the affected translated mesh-shader pipeline; missing geometry or black areas can therefore be a hardware-capability limitation, not damaged game textures. Reinstalling the game or clearing its texture cache cannot add these D3D12 features.
 - **Linux / Proton (`vkd3d-proton`):**
   - Black world geometry with working menus can indicate a missing native `d3dcompiler_47.dll`.
   - Use `SUSPECT_PIPELINE_BLOBS=0` to diagnose warm-cache corruption on RADV. To opt into Mesa's RADV transfer queue, set `RADV_EXPERIMENTAL=transfer_queue` in the environment.
 - **Custom bindings ignored:**
   - With a `suspect.toml` (always from the launcher) the keys are those of `[controls.bindings]` in it, and `bindings.ini` is not read. Change them in **F10 → Mouse and keyboard**. If a key does something else than its row says, compare the control setting in the game's own menu with the layout: Stock is made for Classic, and Classic and Vodka for Default ([Controls](controls-and-input.md)).
 - **Pipelines compile on every launch:**
-  - Confirm the log points to the same writable `cache-v06\` folder on each run. The launcher uses `%LOCALAPPDATA%\VIctorySuspect\cache-v06\` or an install-local fallback. Check whether antivirus or a cleanup utility deletes the files after exit.
+  - Confirm the log points to the same writable `cache-v06\` folder on each run. The launcher uses `%LOCALAPPDATA%\Suspect\cache-v06\` or an install-local fallback. Check whether antivirus or a cleanup utility deletes the files after exit.
 - **Stuck in First-Person View After an Update:**
   - It's a saved setting, not your save file: press **F7** to toggle it back, or set `first_person = off` in `data\<title_id>\settings.ini` (F10 → Picture → *First-person view* also shows its state). An accidental F7 press is the usual cause.
 - **Pixelated / Blocky Shadows (Worse Above 1080p):**
@@ -164,7 +164,7 @@ If your issue isn't solved above, bundle your logs safely in one click (this **a
 
 1. Open **PowerShell** or **Command Prompt** and run:
    ```powershell
-   & "C:\path\to\Suspect\bin\victory-suspect.exe" zip-logs
+   & "C:\path\to\Suspect\bin\suspect-classic.exe" zip-logs
    ```
 2. Find the generated `suspect-logs-<timestamp>.zip` inside **`Suspect\logs\`**.
 3. Open a new issue on the repository issue tracker and attach:

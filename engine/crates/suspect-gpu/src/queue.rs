@@ -343,8 +343,9 @@ fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// holds nothing; the rest goes behind what the queue holds, part by part
 /// (`crate::list::detach_parts`): the waits of a part, then its host
 /// lists. [`release_held`] runs the queue's line as far as the values are
-/// there, now and whenever a submission has run.
-fn submit_cut(this: This, lists: &[This]) {
+/// there, now and whenever a submission has run. `token`: the title's frame the
+/// submission says it is of (0: it says none).
+fn submit_cut(this: This, lists: &[This], token: u64) {
     let Some(host) = crate::host::host() else {
         return;
     };
@@ -392,7 +393,7 @@ fn submit_cut(this: This, lists: &[This]) {
     // An upscaler dispatch among them is the one the next present's frame
     // generation goes by, whether its list runs now or is held at a wait:
     // the present runs what the queues still hold before it shows anything.
-    crate::dlssfg::submitted(lists);
+    crate::dlssfg::submitted(lists, token);
     if first < lists.len() {
         let parts = crate::list::detach_parts(&lists[first..]);
         static SEEN: AtomicU64 = AtomicU64::new(0);
@@ -924,6 +925,11 @@ extern "system" fn release(this: This) -> u32 {
 /// Runs the lists' host lists and waits for them (decision 0007). A queue
 /// that waits for a fence keeps them until the fence is reached.
 extern "system" fn execute(this: This, count: u32, lists: *const This) {
+    submit(this, count, lists, 0);
+}
+
+/// [`execute`] and [`execute_x`], which gives the title's frame token with it (0: none).
+fn submit(this: This, count: u32, lists: *const This, token: u64) {
     if lists.is_null() {
         return;
     }
@@ -970,7 +976,7 @@ extern "system" fn execute(this: This, count: u32, lists: *const This) {
                     }
                 }
             }
-            submit_cut(this, lists);
+            submit_cut(this, lists, token);
             return;
         }
         let kept = hold(this, || {
@@ -1033,9 +1039,10 @@ const _: () = assert!(std::mem::size_of::<Plane>() == 72);
 /// (`DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020`).
 const HDR10_COLOUR_SPACE: u32 = 12;
 /// Submission tagged with the frame it belongs to `(count, lists, frame
-/// token, flags)`; frames are paced elsewhere, so it runs as a plain one.
-extern "system" fn execute_x(this: This, count: u32, lists: *const This, _token: u64, _flags: u32) {
-    execute(this, count, lists);
+/// token, flags)`; frames are paced elsewhere, so it runs as a plain one. The
+/// token is only looked at by `SUSPECT_FG_CAMERA_CHECK` (`crate::fgcamera`).
+extern "system" fn execute_x(this: This, count: u32, lists: *const This, token: u64, _flags: u32) {
+    submit(this, count, lists, token);
 }
 /// Signal with sync settings for the top and bottom of the pipe; our
 /// submissions are complete when they return, so it signals at once.
@@ -1364,6 +1371,7 @@ extern "system" fn present(
         &[]
     };
     let base = base_plane(all);
+    crate::fgcamera::presents(all.get(base).map_or(0, |plane| plane.token));
     if base != 0 {
         static ONCE: AtomicBool = AtomicBool::new(false);
         if !ONCE.swap(true, Ordering::Relaxed) {

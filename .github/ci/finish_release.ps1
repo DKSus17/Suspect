@@ -10,5 +10,7 @@ foreach ($path in 'engine/Cargo.toml','launcher/src-tauri/Cargo.toml') {
 }
 python -I -X utf8 scripts/crate-licenses.py $PWD "$PWD/dist/notices"
 python -I -X utf8 .github/ci/release_files.py guides
-./scripts/package-release.ps1 -Engine (Resolve-Path dist/engine/ci).Path -Launcher (Resolve-Path $launcher).Path -Guide (Resolve-Path dist/guides).Path -MenuFolder (Resolve-Path seed).Path -Licenses (Resolve-Path dist/notices).Path -Name "VIctory-Suspect-$tag"
-python -I -X utf8 .github/ci/release_files.py verify "dist/release/VIctory-Suspect-$tag"
+# Suspect-<tag> from 3.0.0 on, as release_files.py names it; VIctory-Suspect-<tag> before.
+$name = if ([int]$tag.Substring(1).Split('.')[0] -ge 3) { "Suspect-$tag" } else { "VIctory-Suspect-$tag" }
+./scripts/package-release.ps1 -Engine (Resolve-Path dist/engine/ci).Path -Launcher (Resolve-Path $launcher).Path -Guide (Resolve-Path dist/guides).Path -Licenses (Resolve-Path dist/notices).Path -Name $name
+python -I -X utf8 .github/ci/release_files.py verify "dist/release/$name"

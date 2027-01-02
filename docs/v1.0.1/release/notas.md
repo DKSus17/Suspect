@@ -53,4 +53,4 @@ v1.0, basta con cambiar el launcher: tus ajustes, tus partidas y los archivos de
 en `LEEME.txt`.
 
 Licencia: GPL-3.0 o posterior. El código fuente está en este repositorio. Basado en VIctory Bogdy V2.5.0; todos los
-créditos están en `NOTICE.md`. No tiene relación con Rockstar Games, Take-Two, Microsoft ni NVIDIA.
+créditos están en `NOTICE.md`. Este proyecto no tiene vínculos con los desarrolladores o editores del juego, Microsoft ni NVIDIA.

@@ -35,6 +35,15 @@ pub const TITLE: &str = "graphics.game";
 pub const KEYS: &str = "controls.bindings";
 pub const PRESET: &str = "controls.preset";
 const PRESET_MOST: u64 = 1 << 20;
+/// The keys of a PC (Space jumps, Shift runs, Ctrl crouches, R reloads; W and S accelerate and brake), for the game's own
+/// controls on Default: what a new install has, and what these options go back to. The engine's own defaults are for Classic.
+pub const PC_KEYS: [(&str, &str); 2] = [(PRESET, "classic"), ("controls.keyboard_driving", "on")];
+
+pub fn set_pc_keys(doc: &mut UnifiedDoc) {
+    for (def, word) in PC_KEYS.iter().filter_map(|(id, word)| Some((find(id)?, word))) {
+        let _ = def.set(doc, word);
+    }
+}
 
 pub fn path(home: &Home) -> PathBuf {
     home.data().join(crate::dialect::TOML)
@@ -375,9 +384,10 @@ fn engine_lives(pid: u32, started_unix: u64) -> bool {
     process(pid).is_some_and(|(image, started)| is_engine(&image) && started.abs_diff(started_unix) <= TOLERANCE_S)
 }
 
+/// (Under the name it has from 3.0.0 on or the one before: a version of then stays installed as it is.)
 pub fn is_engine(image: &str) -> bool {
     let name = image.rsplit(['\\', '/']).next().unwrap_or("").to_ascii_lowercase();
-    name.starts_with("victory-suspect") && name.ends_with(".exe") && !name.starts_with("victory-suspect-launcher")
+    (name.starts_with("suspect-classic") || name.starts_with("victory-suspect")) && name.ends_with(".exe") && !name.starts_with("victory-suspect-launcher")
 }
 
 /// The program and the start (seconds since 1970) of a process that still runs.
@@ -679,6 +689,11 @@ const NOT_KEYS: [&str; 15] = [
     "lmb_melee", "ads_sensitivity", "walk_scale", "flight_mouse", "stick_drag_range", "partial_trigger_level",
 ];
 
+/// Whether the player never chose keys: the layout is the engine's own, and there are none of theirs, nor any kept.
+pub fn keys_untouched(home: &Home, doc: &UnifiedDoc) -> bool {
+    layout_of(doc) == "default" && keys_in(doc).is_empty() && !own_keys_file(home).is_file()
+}
+
 fn keys_in(doc: &UnifiedDoc) -> Vec<(String, UnifiedValue)> {
     doc.section(KEYS).filter(|(k, _)| !NOT_KEYS.iter().any(|n| k.eq_ignore_ascii_case(n))).map(|(k, v)| (k.to_string(), v.clone())).collect()
 }
@@ -792,7 +807,7 @@ fn raw_reflections(doc: &mut UnifiedDoc, changes: &[Change]) -> Result<(), Strin
 }
 
 /// Options back to their default: the ones given, or every one the window lists or an earlier one listed, with what F10
-/// or a code changed of the title ([`TITLE`]).
+/// or a code changed of the title ([`TITLE`]). The keys go back to those of a new install ([`PC_KEYS`]).
 pub fn reset(home: &Home, ids: &[String], every: bool) -> Result<(), String> {
     let mut defs = Vec::new();
     for id in ids {
@@ -810,8 +825,9 @@ pub fn reset(home: &Home, ids: &[String], every: bool) -> Result<(), String> {
         for key in of_the_title {
             doc.remove(TITLE, &key);
         }
-        if defs.iter().any(|d| (d.section(), d.key()) == ("controls", "preset")) {
+        if defs.iter().any(|d| d.id() == PRESET) {
             forget_keys(doc);
+            set_pc_keys(doc);
         }
         Ok(())
     })
@@ -1143,6 +1159,11 @@ pub fn card_memory(pc: &Pc) -> u64 {
     pc.card.as_ref().map_or(0, |card| card.vram_mb)
 }
 
+/// Whether raw reflections (Beer RR) may not fit the card SUSPECT NATIVE draws with, for its PS5 Pro profile: as Classic warns of its own.
+pub(crate) fn raw_reflections_short(pc: &Pc) -> bool {
+    pc.card_for(true).is_some_and(|card| card.arch.rtx() && pipeline::raw_reflections_may_not_fit(fit::budget(card, &UnifiedDoc::new()), None, None, false))
+}
+
 fn list_presets(home: &Home, pc: &Pc, doc: &UnifiedDoc) -> Vec<PresetRow> {
     let short = |p: &Preset| {
         // As the options would stay after it.
@@ -1261,11 +1282,31 @@ fn opennr_folder(root: &Path, doc: &UnifiedDoc) -> Option<PathBuf> {
     (chosen && crate::nvfiles::open_model(root)).then(|| root.join(crate::nvfiles::OPENNR_FOLDER))
 }
 
+/// The last engine whose automatic frame generator is AMD's FSR (2x) where NVIDIA's cannot run.
+const LAST_WITH_FSR: (u64, u64, u64) = (2, 3, 0);
+
+/// Whether the automatic frame generator of the engine `version` is its own, MVFG (2x to 6x), where NVIDIA's cannot run.
+pub fn own_generator(version: &str) -> bool {
+    let (major, minor, patch, ..) = crate::engine::version_key(version);
+    // A build of the repository may be numbered below 1.0.
+    major == 0 || (major, minor, patch) > LAST_WITH_FSR
+}
+
 /// What the engine in `root` would make of the file's choices here, by its own resolver. `unlocker`: a start
 /// puts the player's MFG Unlocker beside it.
 pub fn effective(root: &Path, doc: &UnifiedDoc, pc: &Pc, unlocker: bool) -> EffectivePipeline {
     let caps = caps(root, doc, pc, unlocker, pc.card.as_ref());
-    pipeline::resolve_pipeline(&pipeline::resolve_pipeline_intent(doc, |name| override_of(doc, name)), &caps)
+    let mut intent = pipeline::resolve_pipeline_intent(doc, |name| override_of(doc, name));
+    let given = pipeline::resolve_pipeline(&intent, &caps);
+    let to_own = intent.fg_backend == pipeline::FgBackend::Auto && given.fg_backend == pipeline::FgBackend::Mvfg;
+    if !to_own || own_generator(&crate::engine::noted(root).version) {
+        return given;
+    }
+    // The resolver here is the newest engine's: an older one takes FSR there.
+    intent.fg_backend = pipeline::FgBackend::Fsr;
+    let mut older = pipeline::resolve_pipeline(&intent, &caps);
+    older.frame_gen.requested = given.frame_gen.requested;
+    older
 }
 
 /// What this PC can do with `card`, as the engine's resolver asks for it.
@@ -1411,7 +1452,10 @@ mod tests {
         reset(home, &["graphics.upscaler".into(), "display.frame_rate".into()], false).unwrap();
         assert_eq!((word(home, "graphics.upscaler"), word(home, "raw_block.tree_quality")), ("dlss".into(), "ultra".into()));
         reset(home, &[], true).unwrap();
-        assert!(all().all(|d| now(home).get(d.section(), d.key()).is_none()));
+        for d in all() {
+            let pc = PC_KEYS.iter().find(|(id, _)| *id == d.id()).map(|(_, word)| *word);
+            assert_eq!(now(home).get(d.section(), d.key()).and_then(|v| d.word(v)).as_deref(), pc, "{}", d.id());
+        }
         undo(home).unwrap();
         assert_eq!((word(home, "raw_block.tree_quality"), word(home, "suspect.crowd_density")), ("ultra".into(), "50%".into()));
     }
@@ -1579,9 +1623,10 @@ mod tests {
         the_game_saves(home, "classic", CLASSIC);
         undo(home).unwrap();
         assert_eq!((word_of(home), keys_now(home)), ("custom".into(), named(MINE)));
-        // The button leaves no layout in the file, and the engine writes the name of the standard one.
+        // The button leaves the keys of a PC, with driving, and the engine writes that layout whole.
         reset(home, &[PRESET.into()], false).unwrap();
-        the_game_saves(home, "default", &[]);
+        assert_eq!((word_of(home), word(home, "controls.keyboard_driving"), keys_now(home)), ("classic".into(), "on".into(), named(&[])));
+        the_game_saves(home, "classic", CLASSIC);
         undo(home).unwrap();
         assert_eq!((word_of(home), keys_now(home)), ("custom".into(), named(MINE)));
         // A key changed there afterwards is a choice.
@@ -1766,15 +1811,20 @@ mod tests {
 
     #[test]
     fn an_engine_is_told_from_this_program_by_its_name() {
-        for yes in [r"C:\v\victory-suspect.exe", "Victory-Suspect-znver5.exe"] {
+        for yes in [r"C:\v\victory-suspect.exe", "Victory-Suspect-znver5.exe", r"C:\v\suspect-classic.exe", "Suspect-Classic-ZNVER5.exe"] {
             assert!(is_engine(yes), "{yes}");
         }
-        for no in ["VIctory-Suspect-Launcher.exe", r"C:\VIctory-Suspect-Launcher (1).exe", "game.exe", "victory-suspect.txt", ""] {
+        for no in ["VIctory-Suspect-Launcher.exe", r"C:\VIctory-Suspect-Launcher (1).exe", "Suspect-Launcher.exe", r"C:\Suspect-Launcher (1).exe", "game.exe", "victory-suspect.txt", "suspect-classic.txt", "suspect.exe", ""] {
             assert!(!is_engine(no), "{no}");
         }
+        // Every name the engine and this program have is told apart the same way.
+        assert!(home::ENGINE_NAMES.iter().chain(&home::ENGINE_ZEN5_NAMES).all(|name| is_engine(name)) && !home::LAUNCHER_NAMES.iter().any(|name| is_engine(name)));
         let boot = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine/crates/suspect-hle/src/settings/boot.rs");
         let boot = std::fs::read_to_string(&boot).unwrap_or_else(|e| panic!("{}: {e}", boot.display()));
-        assert!(boot.contains("name.starts_with(\"victory-suspect\") && name.ends_with(\".exe\")") && boot.contains("const START_TOLERANCE_SECS: u64 = 120;"));
+        // The engine tells a start of its own by the same two names (3.0.0 changes the three places together: this
+        // one, that one and `mantenimiento/importar_motor.py`).
+        assert!(boot.contains("starts_with(\"victory-suspect\")") && boot.contains("starts_with(\"suspect-classic\")") && boot.contains("name.ends_with(\".exe\")"), "the engine's rule does not know both names");
+        assert!(boot.contains("const START_TOLERANCE_SECS: u64 = 120;"));
     }
 
     #[test]
@@ -1955,9 +2005,37 @@ mod tests {
         let v = seen_now(home);
         let of = |key: &str| v.pipeline.iter().find(|f| f.key == key).unwrap();
         assert_eq!((of("upscaler").state, of("ray_reconstruction").state), ("on", "on"));
-        assert_eq!((of("frame_generation").state, of("frame_generation").gives.as_str()), ("adjusted", "fsr 2x"), "an RTX 30 without the unlocker");
+        assert_eq!((of("frame_generation").state, of("frame_generation").gives.as_str()), ("on", "mvfg 4x"), "an RTX 30 without the unlocker");
+        change(home, &[to("graphics.fg_backend", "fsr")]).unwrap();
+        let v = seen_now(home);
+        let of = |key: &str| v.pipeline.iter().find(|f| f.key == key).unwrap();
+        assert_eq!((of("frame_generation").state, of("frame_generation").gives.as_str()), ("adjusted", "fsr 2x"), "FSR by name stays FSR");
         set_variable(home, "SUSPECT_UPSCALER", Some("fsr")).unwrap();
         assert_eq!(seen_now(home).pipeline[0].state, "override");
+    }
+
+    /// Up to 2.3.0 the automatic generator is FSR where NVIDIA's cannot run, and later the engine's own.
+    #[test]
+    fn the_automatic_generator_is_that_of_the_engine_chosen() {
+        let gives = |tag: &str, backend: &str| {
+            let doc = parse(&format!("[graphics]\nfg_backend = \"{backend}\"\nfg_multiplier = \"4x\"\n"));
+            let given = effective(Path::new(tag), &doc, &pc(Arch::Ampere), false);
+            let f = super::features(&given).into_iter().find(|f| f.key == "frame_generation").unwrap();
+            (f.asked, f.gives, f.state)
+        };
+        for later in ["v2.3.1", "v2.3.1-beta", "v2.3.1-local-283ec7ed", "v2.4.0", "v3.0.0", "v0.1.0"] {
+            assert!(own_generator(later), "{later}");
+            assert_eq!(gives(later, "auto"), ("auto 4x".into(), "mvfg 4x".into(), "on"), "{later}");
+        }
+        for older in ["v2.0.0", "v2.2.1", "v2.3.0-beta", "v2.3.0", "v2.3.0-local-283ec7ed"] {
+            assert!(!own_generator(older), "{older}");
+            assert_eq!(gives(older, "auto"), ("auto 4x".into(), "fsr 2x".into(), "adjusted"), "{older}");
+        }
+        // One chosen by name is that one with every engine.
+        for tag in ["v2.3.0", "v2.3.1"] {
+            assert_eq!(gives(tag, "mvfg").1, "mvfg 4x", "{tag}");
+            assert_eq!(gives(tag, "fsr").1, "fsr 2x", "{tag}");
+        }
     }
 
     /// RTX 20 to 40 have DLSS 5 through the openNR build alone: its folder counts as the model's where it is chosen.

@@ -25,7 +25,7 @@ Console titles expect a 16 GB **Unified Memory Architecture (UMA)** where CPU an
 
 ### 3. How do I go Fullscreen?
 - Press **`Alt + Enter`** at any time in-game to toggle Borderless Fullscreen.
-- Or, in Enhanced `victory-suspect.exe`, set `SUSPECT_DISPLAY_MODE=borderless` in `env.ini` to start in Borderless Fullscreen automatically every time.
+- Or, in Enhanced `suspect-classic.exe`, set `SUSPECT_DISPLAY_MODE=borderless` in `env.ini` to start in Borderless Fullscreen automatically every time.
 
 ---
 
@@ -36,13 +36,13 @@ Download and extract the `victory-suspect-v0.6.0-universal.zip` release asset. O
 ---
 
 ### 5. Do I still need NVIDIA Profile Inspector? Why did Profile Inspector not stop my crashes?
-- **With Enhanced `victory-suspect.exe`:** **No** — just run `& "C:\path\to\Suspect\bin\victory-suspect.exe" nv-profile --mb 2048` (or `1024` on 8 GB GPUs) once from an **Administrator PowerShell**.
-- **Why manual Profile Inspector failed for many people:** Early guides sometimes referenced older executable names instead of **`victory-suspect.exe`**. Adding the wrong executable name leaves `victory-suspect.exe` at the default 512 MiB heap (our startup `[advisor]` warns you if `victory-suspect.exe` is still at 512 MiB).
-- **Manual NVIDIA Profile Inspector steps (if using stock `victory-suspect.exe`):**
+- **With Enhanced `suspect-classic.exe`:** **No** — just run `& "C:\path\to\Suspect\bin\suspect-classic.exe" nv-profile --mb 2048` (or `1024` on 8 GB GPUs) once from an **Administrator PowerShell**.
+- **Why manual Profile Inspector failed for many people:** Early guides sometimes referenced older executable names instead of **`suspect-classic.exe`** (up to 2.4.0 it was `victory-suspect.exe`, and the driver matches by file name). Adding the wrong executable name leaves `suspect-classic.exe` at the default 512 MiB heap (our startup `[advisor]` warns you if `suspect-classic.exe` is still at 512 MiB).
+- **Manual NVIDIA Profile Inspector steps (if using stock `suspect-classic.exe`):**
   1. Open `nvidiaProfileInspector.exe`, click **Create new profile** (sun/star icon), name it `suspect`.
   2. Enable the **Show unknown settings** filter icon (top bar) so hidden driver hex keys appear.
   3. Find **`0x001ABC0F`** and set it to **`0x80000000`** (2 GB, for 12 GB+ GPUs) or **`0x40000000`** (1 GB, for 8–10 GB GPUs).
-  4. Click **Add application to current profile** and select **`Suspect\bin\victory-suspect.exe`** *(ensure you pick `victory-suspect.exe`)*.
+  4. Click **Add application to current profile** and select **`Suspect\bin\suspect-classic.exe`** *(ensure you pick `suspect-classic.exe`)*.
   5. Click **Apply changes** (top right).
 - **If an NVIDIA device-removal crash persists after correcting the shader heap:** follow the [D3D12 device-removal diagnostics](troubleshooting-and-crashes.md#2-detailed-fixes-for-common-errors). `SUSPECT_D3D12_DRED=1` records the command list and faulting GPU address. In older logs, `no breadcrumbs (0x887A0004)` means DRED data was unavailable; it is not necessarily the device-removal reason.
 
@@ -50,7 +50,7 @@ Download and extract the `victory-suspect-v0.6.0-universal.zip` release asset. O
 
 ### 6. Why does my game crash after 5–10 minutes on an 8 GB GPU (e.g., RTX 3070 Laptop / 4060), or have random frame drops while driving?
 - **Crashes after 5–10 minutes:**
-  1. Verify the NVIDIA shader heap (`0x001ABC0F`) is actually applied to **`victory-suspect.exe`** (`& "C:\path\to\Suspect\bin\victory-suspect.exe" nv-profile` should say `1024 MiB` or `2048 MiB`, not `512 MiB`).
+  1. Verify the NVIDIA shader heap (`0x001ABC0F`) is actually applied to **`suspect-classic.exe`** (`& "C:\path\to\Suspect\bin\suspect-classic.exe" nv-profile` should say `1024 MiB` or `2048 MiB`, not `512 MiB`).
   2. Open `Suspect\options.ini` and set **`stream_budget = 2000`** (or `2200`) so streamed textures don't exceed 8 GB VRAM as you drive across the map.
   3. Press **`F10`** in-game and set **Texture Detail** to **`-1`** if VRAM still hits 100%.
   4. On 16 GB RAM PCs, make sure your Windows **Pagefile (Virtual Memory)** is enabled on an SSD (System Managed or 16–32 GB).

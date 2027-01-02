@@ -9,7 +9,7 @@ This document records hard-won correctness invariants, rejected CPU optimization
 - **Active release branch:** `v060/launch`.
 - **Ignore legacy commit `20cc614`:** It was an accidental revert of 5 innocent Stage 4.1 shader files and has been dropped.
 - **Never touch or delete:**
-  - `%LOCALAPPDATA%\VIctorySuspect\cache\pipelines\blobs-windows-v1-*` (99k+ pre-warmed pipeline blobs)
+  - `%LOCALAPPDATA%\Suspect\cache\pipelines\blobs-windows-v1-*` (99k+ pre-warmed pipeline blobs)
   - Backup binaries (`suspect-v1.2.0-rea-super2*.exe`, `suspect-v1.2.0-rea-super3.exe`, `suspect-v1.2.0-rea-super4*.exe`)
   - Branches `super3-true-engineering`, `super4-gpu-only-pre-round5`, and `super4-gpu-only-pre-round6`
 - **Always set DXC 1.10+ env vars for builds/tests on Windows (required for both SM 6.6 and SM 6.10 `6_10/` dual-compile):**
@@ -95,7 +95,7 @@ During Round 4–5 benchmarking and bisection (`8ab2847`, `ec42b8f`, `3b8f883`),
 ### From Round 6 Audit (Rejected Regressions & Safety Traps — Do NOT Re-Port)
 - **`R08 fb68f8a` asynchronous `sendprep`:** Conflicts directly with §3 (`sendprep`) and REA's synchronous submit ordering.
 - **`R10` `external-fork` `perf/city-cpu-sprint2` (`list/thin.rs`, `EverySlotCache`, `WaitOnAddress`, `TableCache`) & `R02` seqlocks/64-shard `views/flat`:** Directly on the §3 rejected CPU-regression list.
-- **`R05` `VICBLOB2` pipeline blob cache format:** Would invalidate/conflict with §1's protected `%LOCALAPPDATA%\VIctorySuspect\cache\pipelines\blobs-windows-v1-*` cache.
+- **`R05` `VICBLOB2` pipeline blob cache format:** Would invalidate/conflict with §1's protected `%LOCALAPPDATA%\Suspect\cache\pipelines\blobs-windows-v1-*` cache.
 - **`R01 9ab93c2` blanket `Rule::LocalWaves` Wave32 & `R05` blanket `precise` stripping across 70 shaders:** Risks §2 float/skin/cloth regressions; instead keep `precise` intact and apply only `-Gis` (excluding `min16*` shaders) + `ByteAddressBuffer` `Load2/3/4` vectorization and handle hoisting.
 - **`R07` `insertq_thunk.rs`:** Intel-only SSE4a software thunk; AMD Zen 3 (5700X3D) executes `insertq` natively in hardware.
 - **`R05 f9711f2` BCPack rewrite:** Redundant — `crates/suspect-formats/src/bcpack/` already implements 16-lane branchless AVX2 (`avx2.rs`) + `bc7_fast.rs`, and changing `IDENTITY` would invalidate the decoded texture store.
@@ -150,17 +150,17 @@ Never claim a rendering or shader optimization is clean without screenshot proof
 - Binary launched against `<title.exe>` with:
   `run <game_exe> --console series-s --execute --`
 - Required environment:
-  - `SUSPECT_CACHE_DIR=%LOCALAPPDATA%\VIctorySuspect\cache` (read/reuse translated shaders; auto-keyed by `suspect_shader::sources()` hash)
+  - `SUSPECT_CACHE_DIR=%LOCALAPPDATA%\Suspect\cache` (read/reuse translated shaders; auto-keyed by `suspect_shader::sources()` hash)
   - `SUSPECT_DATA_DIR=<bench-data-dir>` (reuses existing save/settings so the game skips first-time setup screens and lands straight on IIS)
   - `SUSPECT_DLSS_PATH=<bin>\dlss`, `SUSPECT_STREAMLINE_DIR=<bin>\streamline`, `SUSPECT_SHADER_REPLACE=<bin>\shader-replace`
-  - `SUSPECT_PIPELINE_CACHE_DIR=%TEMP%\suspect-bisect-<tag>` (fresh isolated pipeline dir — **never** point tests at `%LOCALAPPDATA%\VIctorySuspect\cache\pipelines`)
+  - `SUSPECT_PIPELINE_CACHE_DIR=%TEMP%\suspect-bisect-<tag>` (fresh isolated pipeline dir — **never** point tests at `%LOCALAPPDATA%\Suspect\cache\pipelines`)
   - `SUSPECT_PIPELINE_WAIT=0`, `SUSPECT_PIPELINE_WAIT_MS=8`
   - `SUSPECT_UPSCALER=dlss`, `SUSPECT_UPSCALER_SCALE=quality`, `SUSPECT_DLSS_PRESET=L`, `SUSPECT_FG_BACKEND=streamline`
   - `SUSPECT_SUBRENDER_WORKERS=8`, `SUSPECT_SKIP_INTRO=1`, `SUSPECT_RECOMP=0`
   - `SUSPECT_CAPTURE=<capture_dir>` (writes D3D12 backbuffer PNGs on demand whenever an empty `now` file is created in `<capture_dir>`)
 
 ### Event-Driven State Machine (No Blind Timers)
-Tail `victory-suspect.exe` stderr and parse `suspect_gpu::host`'s periodic frame-stats line:
+Tail `suspect-classic.exe` stderr and parse `suspect_gpu::host`'s periodic frame-stats line:
 ```regex
 (\d+)\s+draws/frame;\s+dropped per frame:\s+(\d+)\s+without a host pipeline\s+\((\d+)\s+being made\)
 ```
@@ -169,7 +169,7 @@ Tail `victory-suspect.exe` stderr and parse `suspect_gpu::host`'s periodic frame
 2. **`MENU` → `LOADING`**: Pulse `Enter` / pad `A` every 2s until the menu dismisses (`draws <= 2`, `draws >= 50`, or `making >= 65000` after at least one pulse).
 3. **`LOADING` → `WAIT_SHADERS`**: Wait until `draws >= 200` (3D open world has started rendering).
 4. **`WAIT_SHADERS` → `WALK_AND_CAPTURE`**: Wait until the opening wide establishing pan (`~11,700 draws/frame`) cuts to the playable character in the opening scene (`200 <= draws < 9000`) **AND** `dropped == 0` for **2 consecutive 5-second ticks**. This explicitly guarantees all shaders in the porch scene have compiled and rendered.
-5. **`WALK_AND_CAPTURE`**: Drop a `now` file for 1 standing frame, then hold `W` for ~4.5s while dropping `now` files every ~1.1s for 4 walking frames, then cleanly terminate `victory-suspect.exe` and visually inspect the PNGs.
+5. **`WALK_AND_CAPTURE`**: Drop a `now` file for 1 standing frame, then hold `W` for ~4.5s while dropping `now` files every ~1.1s for 4 walking frames, then cleanly terminate `suspect-classic.exe` and visually inspect the PNGs.
 
 ### Temporary Bisect Hooks (Strict Cleanup Rule)
 - Do **not** use background `SetForegroundWindow`/`SendInput` (Windows blocks focus stealing).

@@ -57,7 +57,7 @@ fn main() {
     source_commit();
 }
 
-/// VIctory Suspect's icon as the program's resource 1, and the name and version Windows shows for the program.
+/// Suspect's icon as the program's resource 1, and the name and version Windows shows for the program.
 fn program_resource() {
     let icon = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/suspect-gpu/assets/victory-suspect.ico");
     println!("cargo:rerun-if-changed={}", icon.display());
@@ -78,12 +78,12 @@ fn version_info() -> String {
     let numbers = ["MAJOR", "MINOR", "PATCH"].map(|p| part(&format!("CARGO_PKG_VERSION_{p}"))).join(",");
     let values: String = [
         ("CompanyName", "Suspect"),
-        ("FileDescription", "VIctory Suspect - NVIDIA Edition"),
+        ("FileDescription", "SUSPECT CLASSIC"),
         ("FileVersion", &version),
         ("InternalName", "victory-suspect"),
-        ("LegalCopyright", "VIctory Suspect, GPL-3.0-or-later. Credits in NOTICE.md."),
+        ("LegalCopyright", "Suspect, GPL-3.0-or-later. Credits in NOTICE.md."),
         ("OriginalFilename", "victory-suspect.exe"),
-        ("ProductName", "VIctory Suspect"),
+        ("ProductName", "Suspect"),
         ("ProductVersion", &version),
     ]
     .iter()

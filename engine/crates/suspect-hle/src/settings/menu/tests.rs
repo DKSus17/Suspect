@@ -13,6 +13,7 @@ use crate::settings::{OverlaySettings, unified_config};
 
 mod share;
 mod size;
+mod snapshots;
 mod sound;
 
 const ENTER: Poll<'static> = Poll { held: CONFIRM, anything: true, keys: &[0x0D], buttons: [false; 5], pointer: None, wheel: 0 };
@@ -448,7 +449,7 @@ fn what_dlss_5_says_of_its_look_is_not_cut() {
         assert_ne!(says, key);
         let (line, sentence) = running_line(says.to_owned());
         assert_eq!((line.as_str(), sentence.as_deref()), (words::t("menu.choice.on"), Some(says)));
-        let said = Some((says.to_owned(), theme::AMBER));
+        let said = Some((says.to_owned(), theme::WARN));
         assert_eq!(with_sentence(sentence.clone(), None, engines()), (said.clone(), engines()), "under the rows");
         let locked = Some(("why it is fixed".to_owned(), theme::DIM));
         assert_eq!(with_sentence(sentence, locked.clone(), engines()), (locked, said), "on the card");
@@ -1700,8 +1701,8 @@ fn pictures() {
     }
     let step = say("tune.card.step", &[&3, &format!("{}, {}", words::engine_choice(SettingId::UpscaleQuality, "Performance"), say("tune.distance", &[&100]))]);
     for (name, title, line, colour) in [
-        ("adjust-card", step.as_str(), say("tune.card.freeze", &[&"F10"]), theme::AMBER),
-        ("adjust-card-end", t("tune.card.done"), say("tune.card.see", &[&"F10"]), theme::GREEN),
+        ("adjust-card", step.as_str(), say("tune.card.freeze", &[&"F10"]), theme::WARN),
+        ("adjust-card-end", t("tune.card.done"), say("tune.card.see", &[&"F10"]), theme::ACCENT),
     ] {
         let png = suspect_gpu::overlay::suspect::scene::snapshot(&benchmark::card_scene(title, &line, colour), 1.0);
         std::fs::write(dir.join(format!("{name}.png")), png).unwrap();

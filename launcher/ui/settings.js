@@ -58,9 +58,9 @@ const GROUP_PAGE = { graphics: 'graphics', display: 'display', controls: 'contro
 
 /** The options of each page's first list, chosen together and applied with one press. */
 const QUICK_OPTIONS = {
-  graphics: ['suspect.picture_mode', 'graphics.texture_detail', 'suspect.ray_tracing', 'graphics.rt_ultra', 'graphics.view_distance', 'graphics.motion_blur'],
+  graphics: ['suspect.picture_mode', 'graphics.texture_detail', 'suspect.ray_tracing', 'graphics.rt_ultra', 'graphics.dlss_nr', 'graphics.view_distance', 'graphics.motion_blur'],
   display: ['display.resolution', 'display.window_mode', 'display.frame_rate', 'display.vsync', 'display.hdr', 'suspect.ultrawide'],
-  nvidia: ['graphics.upscaler', 'graphics.upscaler_mode', 'graphics.sharpening', 'graphics.ray_reconstruction', 'graphics.latency_mode', 'graphics.fg_multiplier'],
+  nvidia: ['graphics.upscaler', 'graphics.upscaler_mode', 'graphics.sharpening', 'graphics.ray_reconstruction', 'graphics.dlss_nr', 'graphics.latency_mode', 'graphics.fg_multiplier'],
   performance: ['suspect.fps_mode', 'suspect.draw_scale', 'suspect.crowd_density', 'suspect.traffic_density', 'graphics.vram_limit'],
 };
 
@@ -100,18 +100,33 @@ function sectionsOf(page, rows = S.view.rows) {
 const spanish = () => lang === 'es';
 const optionById = (id) => S.view?.rows.find((r) => r.id === id);
 // The engine's own names say "(Experimental)" where the page has a mark for it.
-const optionName = (row) => OPTION_TEXT[row.id]?.[spanish() ? 0 : 3] || row.label.replace(/ \(Experimental\)$/, '');
+const optionName = (row) => knownName(row.id) || OPTION_TEXT[row.id]?.[spanish() ? 0 : 3] || row.label.replace(/ \(Experimental\)$/, '');
+// The names here are in English and Spanish. The other languages have those that the earlier engines' options share
+// with these (`o_`, `v_` of locales.js): the same option or word, never a near one.
+const KNOWN_NAMES = { 'display.resolution': 'resolution', 'display.window_mode': 'display_mode', 'display.vsync': 'vsync', 'display.frame_rate': 'frame_rate', 'display.gamma': 'gamma', 'display.hdr': 'hdr',
+  'graphics.texture_detail': 'texture_detail', 'graphics.motion_blur': 'motion_blur', 'graphics.depth_of_field': 'depth_of_field', 'graphics.vignette': 'vignette', 'graphics.heatwave': 'heat_haze',
+  'graphics.upscaler': 'upscaler', 'graphics.upscaler_mode': 'upscaler_mode', 'graphics.sharpening': 'upscaler_sharpening', 'graphics.fg_backend': 'frame_generator', 'graphics.fg_multiplier': 'frame_generation',
+  'suspect.ultrawide': 'ultrawide', 'suspect.anisotropy': 'anisotropy', 'suspect.ray_tracing': 'ray_tracing', 'suspect.picture_mode': 'picture_mode', 'graphics.rt_ultra': 'rt_quality', 'graphics.view_distance': 'view_distance', 'suspect.crowd_density': 'crowd_density', 'suspect.traffic_density': 'traffic_density', 'suspect.draw_scale': 'draw_scale',
+  'suspect.ds_strength_left': 'ds_strength_left', 'suspect.ds_strength_right': 'ds_strength_right', 'controls.ds_triggers': 'ds_triggers', 'controls.first_person': 'first_person', 'controls.first_person_fov': 'first_person_fov' };
+const KNOWN_WORDS = ['off', 'on', 'auto', 'low', 'medium', 'high', 'borderless', 'windowed', 'balanced', 'quality', 'strong', 'weak', 'blue', 'red', 'amber', 'magenta', 'white', '1 level down', '2 levels down', 'top-left', 'top-right', 'bottom-left', 'bottom-right'];
+// The choices that say one of these, whichever option they are of.
+const KNOWN_TEXTS = { 'The game’s own': 'opt_games', 'No limit': 'v_unlimited', 'Same as the monitor': 'v_match_monitor', Custom: 'p_custom', Full: 'v_full', Crisp: 'v_crisp', Max: 'v_max', Off: 'v_off', Auto: 'v_auto', Low: 'v_low', High: 'v_high' };
+const otherLanguage = () => lang !== 'en' && !spanish();
+const knownName = (id) => otherLanguage() && KNOWN_NAMES[id] && say(`o_${KNOWN_NAMES[id]}`);
+const knownWord = (word) => otherLanguage() && KNOWN_WORDS.includes(word) && say(`v_${word.replace('-', ' ')}`);
 const optionAbout = (row) => (spanish() ? OPTION_TEXT[row.id]?.[2] : OPTION_TEXT[row.id]?.[1]) || (row.about || '').replace(' (vanilla)', '').replaceAll("'", '’');
 /** The name of an option by its id; the id itself when there is none. */
 function nameOf(id) {
   const row = optionById(id);
-  return row ? optionName(row) : (OPTION_TEXT[id] ? OPTION_TEXT[id][spanish() ? 0 : 3] : GAME_TEXT[id]?.[spanish() ? 1 : 0]) || (has(`n_${id}`) ? say(`n_${id}`) : id);
+  return row ? optionName(row) : knownName(id) || (OPTION_TEXT[id] ? OPTION_TEXT[id][spanish() ? 0 : 3] : GAME_TEXT[id]?.[spanish() ? 1 : 0]) || (has(`n_${id}`) ? say(`n_${id}`) : id);
 }
 /** The unit as it is written beside a number. */
 const unitOf = (row) => ({ fps: 'FPS', refreshes: '' }[row.unit] ?? row.unit);
 function wordOf(row, word) {
   if (word === '') return say('opt_games');
-  const text = WORD_TEXT[`${row.id}=${word}`] || WORD_TEXT[word];
+  const own = WORD_TEXT[`${row.id}=${word}`], text = own || WORD_TEXT[word];
+  if (!own && knownWord(word)) return knownWord(word);
+  if (otherLanguage() && KNOWN_TEXTS[text?.[0]]) return say(KNOWN_TEXTS[text[0]]);
   if (text) return text[spanish() ? 1 : 0];
   if (row.id === 'display.resolution') return word.replace('x', ' × ');
   if (row.id === 'graphics.view_distance') return percent(100 * word);
@@ -139,7 +154,13 @@ async function settingsDo(command, args) {
   return !!view;
 }
 // The default is said by taking the key out, but not an add-on's: without its key one found in the game folder is on.
-const setOption = (row, word) => settingsDo('settings_change', { changes: [{ id: row.id, value: word === row.default && !(row.section === 'addons' && row.kind === 'switch') ? null : word }] });
+const setOption = async (row, word) => {
+  // A layout chosen here answers the offer of the first page too.
+  if (row.id === 'controls.preset' && !cfg().keys_told) await keysTold();
+  return settingsDo('settings_change', { changes: [{ id: row.id, value: word === row.default && !(row.section === 'addons' && row.kind === 'switch') ? null : word }] });
+};
+/** What a new install has: it is no change of the player's to take back. */
+const PC_KEYS = { 'controls.preset': 'classic', 'controls.keyboard_driving': 'on' };
 
 // ---- one option ----
 
@@ -170,11 +191,11 @@ function optionControl(row, now, pick, list) {
     }
     // A 0 that stands for something is said in words: the box is empty then.
     const none = WORD_TEXT[`${row.id}=0`] && wordOf(row, '0');
-    return h('span', { class: 'o-number' }, h('input', { type: 'number', min: Math.min(row.min, ...row.choices.map(Number)), max: row.max, step: row.step, value: none && now === '0' ? '' : now, placeholder: none, onchange: (e) => pick(fit(e.target.value)) }), unitOf(row) && h('span', { class: 'note' }, unitOf(row)));
+    return h('span', { class: 'o-number', style: `--unit:${unitOf(row).length}` }, h('input', { type: 'number', min: Math.min(row.min, ...row.choices.map(Number)), max: row.max, step: row.step, value: none && now === '0' ? '' : now, placeholder: none, onchange: (e) => pick(fit(e.target.value)) }), unitOf(row) && h('span', { class: 'note' }, unitOf(row)));
   }
   const words = [...(row.default === '' ? [''] : []), ...row.choices];
   // Buttons side by side, unless their words would not fit in the row.
-  if (!list && words.length <= 4 && words.map((w) => wordOf(row, w)).join('').length <= 60) {
+  if (!list && words.length <= 4 && sideBySide(words.map((w) => wordOf(row, w)), 450)) {
     const seg = h('div', { class: 'seg', role: 'group' });
     seg.append(...words.map((w) => h('button', { type: 'button', 'aria-pressed': String(w === now), onclick: () => pick(w) }, wordOf(row, w))));
     return seg;
@@ -208,6 +229,7 @@ function optionNotes(row) {
 const optionWhen = (row) => (row.launcher_only || row.when === 'restart' ? 'opt_restart' : row.when === 'frame_reset' ? 'opt_reset' : '');
 
 function optionLine(row, extra) {
+  const set = row.set && PC_KEYS[row.id] !== row.value;
   const control = optionControl(row, row.value, (word) => setOption(row, word));
   const to = inner(control);
   to.setAttribute('aria-label', optionName(row));
@@ -217,10 +239,10 @@ function optionLine(row, extra) {
     row.tier === 'experimental' && [' ', h('span', { class: 'tag warn' }, say('opt_experimental'))]);
   // What each button of the controller is for is said once, over all of them.
   const about = row.id.startsWith('suspect.pad_') || optionAbout(row) === `${optionName(row)}.` ? '' : optionAbout(row);
-  const line = h('div', { class: `opt o-line ${row.set ? 'set' : ''} ${row.idle || row.no_use ? 'idle' : ''}`, 'data-option': row.id },
+  const line = h('div', { class: `opt o-line ${set ? 'set' : ''} ${row.idle || row.no_use ? 'idle' : ''}`, 'data-option': row.id },
     h('div', null, name, about && h('div', { class: 'hint' }, about),
       optionNotes(row).map(([text, warn]) => h('div', { class: `hint o-note ${warn ? 'warn-t' : ''}` }, text)), extra),
-    h('div', { class: 'o-control' }, control, row.set && h('button', { type: 'button', class: 'o-back', title: say('opt_back'), 'aria-label': `${say('opt_back')}: ${optionName(row)}`, onclick: () => settingsDo('settings_reset', { ids: [row.id], every: false }) }, '↺')));
+    h('div', { class: 'o-control' }, control, set && h('button', { type: 'button', class: 'o-back', title: say('opt_back'), 'aria-label': `${say('opt_back')}: ${optionName(row)}`, onclick: () => settingsDo('settings_reset', { ids: [row.id], every: false }) }, '↺')));
   line.search = plain(`${optionName(row)} ${row.label} ${row.id} ${optionAbout(row)}`);
   return line;
 }
@@ -253,6 +275,8 @@ const runningNote = () => h('div', { class: 'callout', role: 'status', style: 'm
 /** What has to be said before the options: the game is open (`said`: the page says so already), or its menu changed some of them. */
 function optionNews(said) {
   const v = S.view;
+  // (Another page was asked for meanwhile and the options were let go: this one is not drawn.)
+  if (!v) return [];
   const line = (o) => {
     const row = optionById(o.id);
     const keys = o.id.startsWith('controls.bindings');
@@ -267,13 +291,23 @@ function optionNews(said) {
 
 // ---- the first list of a page ----
 
+/** What keeps DLSS 5 from running on this PC, beside its switch; '' for nothing. */
+function dlss5Note() {
+  const { open_neural, neural_model, pc } = S.boot;
+  const kind = pc.features.neural_rendering, open = kind === 'driver';
+  if (!kind) return say('cap_no');
+  if (!(open ? open_neural : neural_model)) return say('nr_missing');
+  return open && optionById('suspect.neural_rendering_route')?.value !== 'opennr' ? say('nrf_open_next') : '';
+}
+
 /** The main options of a page, chosen together: nothing is written until "Apply". */
 function optionEditor(page) {
   const draft = (S.draft ??= {});
   const rows = QUICK_OPTIONS[page].map(optionById).filter(Boolean);
   const note = h('div', { class: 'g-notes', 'aria-live': 'polite' });
   const notes = () => {
-    const { width, height } = S.boot.screen;
+    const device = draft['display.monitor'] ?? optionById('display.monitor')?.value, screens = S.view?.monitors ?? [];
+    const { width, height } = [screens.find((m) => m.device === device), screens.find((m) => m.primary), S.boot.screen].find((m) => m?.width) ?? {};
     const [w, y] = String(draft['display.resolution'] ?? optionById('display.resolution')?.value ?? '').split('x').map(Number);
     const mode = !draft['display.resolution'] && draft[PICTURE_MODE];
     note.textContent = page === 'display' && width && (w > width || y > height) ? say('pro_driver') : (mode && modeSize(mode)?.[0]) || '';
@@ -286,7 +320,8 @@ function optionEditor(page) {
       ready();
     }, true);
     inner(control).setAttribute('aria-label', optionName(row));
-    return h('label', { class: 'g-row' }, h('span', null, optionName(row)), control);
+    const why = row.id === 'graphics.dlss_nr' && dlss5Note();
+    return h('label', { class: 'g-row' }, h('span', null, optionName(row), why && h('span', { class: 'note', style: 'display:block' }, why)), control);
   });
   const apply = async () => {
     const changes = Object.entries(draft).map(([id, word]) => ({ id, value: word === optionById(id)?.default ? null : word }));
@@ -298,7 +333,7 @@ function optionEditor(page) {
   };
   // It lights up with the first change.
   const press = btn(say('pro_apply'), apply, 'primary');
-  const ready = () => { press.disabled = !Object.keys(draft).length; };
+  const ready = () => { press.disabled = !Object.keys(draft).length; press.setAttribute('title', press.disabled ? say('apply_none') : ''); };
   notes();
   ready();
   if (press.disabled) S.draft = null;
@@ -317,7 +352,7 @@ function noOptions(page) {
 const optionPage = (page, more = () => ({})) => async () => {
   if (!(await loadView())) return noOptions(page);
   const { before, below, end } = await more();
-  return [head(page), h('div', { class: 'stack' }, optionNews(page in QUICK_OPTIONS), before, optionPanelsOf(page, below), end)];
+  return [head(page), h('div', { class: page in QUICK_OPTIONS ? 'stack' : 'stack prefs' }, optionNews(page in QUICK_OPTIONS), before, optionPanelsOf(page, below), end)];
 };
 
 /** What the card and the player's files make of the choices, as the engine will. */
@@ -354,7 +389,7 @@ PAGES_TOML.graphics = optionPage('graphics', () => ({ before: [suggestedPanel(),
 PAGES_TOML.display = optionPage('display');
 PAGES_TOML.performance = optionPage('performance');
 
-/** Under the keyboard's options: the way back to the standard keys, and to those of 1.x. */
+/** Under the keyboard's options: the way back to the keys of a PC, and to those of 1.x. */
 function keysPanel() {
   const { undo, running, old_keys: old } = S.view;
   const keys = (id) => id === 'controls.preset' || id.startsWith('controls.bindings.');
@@ -389,7 +424,7 @@ PAGES_TOML.settings = async () => {
   const more = Object.fromEntries(sectionsOf('settings').map(([section, rows]) => [section, panel(sectionTitle(section), has(`sec_${section}_sub`) && say(`sec_${section}_sub`), optionRows(rows, extra), section === 'addons' && h('p', { class: 'note', style: 'margin-top:12px' }, say('dlc_licence')))]));
   const { start, addons, ...others } = more;
   if (start) start.id = 'o-start';
-  return [head('settings'), h('div', { class: 'stack' }, optionNews(), launcherPanel(), await importPanel(), start, await quickPanel(), addons, Object.values(others), foldersPanel(), aboutPanel())];
+  return [head('settings'), h('div', { class: 'stack prefs' }, optionNews(), launcherPanel(), await importPanel(), start, await quickPanel(), addons, Object.values(others), foldersPanel(), aboutPanel())];
 };
 
 // ---- every option, presets and copies ----
@@ -415,14 +450,14 @@ function filterOptions(root) {
 PAGES_TOML.options = async () => {
   if (!(await loadView())) return noOptions('options');
   const v = S.view;
-  const box = h('div', { class: 'stack' });
+  const box = h('div', { class: 'stack prefs' });
   const raw = (row) => row.tier === 'raw';
   const listed = v.rows.filter((row) => S.raw || !raw(row) || row.set);
   const search = h('input', { type: 'text', id: 'o-find', 'data-focus': 'find', value: S.find || '', placeholder: say('opt_find'), 'aria-label': say('opt_find'), oninput: (e) => { S.find = e.target.value; filterOptions(box); } });
   const only = h('div', { class: 'seg', role: 'group' }, [['', 'opt_all'], ['set', 'opt_changed']].map(([k, text]) => h('button', { type: 'button', 'aria-pressed': String((S.only || '') === k), onclick: () => { S.only = k; draw(); } }, say(text))));
   const lists = [...Object.keys(OPTION_PAGES), 'options'].flatMap((page) => sectionsOf(page, listed).map(([section, rows]) => h('section', { class: 'panel', 'data-section': section }, h('h2', null, say(`nav_${page}`).includes(sectionTitle(section)) ? sectionTitle(section) : `${say(`nav_${page}`)} · ${sectionTitle(section)}`), optionRows(rows))));
-  box.append(...[optionNews(), h('section', { class: 'panel' }, h('div', { class: 'o-find' }, search, only), h('div', { class: 'spread', style: 'margin-top:10px' }, h('span', { class: 'note', id: 'o-count', role: 'status' }), h('label', { class: 'row-flex note' }, say('opt_show_raw'), h('input', { type: 'checkbox', class: 'switch', checked: !!S.raw, 'data-focus': 'raw', onchange: (e) => { S.raw = e.target.checked; draw(); } }))),
-      undoRow()), lists, variablesPanel()].flat(3).filter(Boolean));
+  box.append(...[optionNews(), h('section', { class: 'panel' }, h('div', { class: 'o-find' }, search, only), h('div', { class: 'spread o-tools' }, h('span', { class: 'note', id: 'o-count', role: 'status' }), undoRow()),
+      optionRow(say('opt_show_raw'), null, h('input', { type: 'checkbox', class: 'switch', checked: !!S.raw, 'data-focus': 'raw', onchange: (e) => { S.raw = e.target.checked; draw(); } }))), lists, variablesPanel()].flat(3).filter(Boolean));
   filterOptions(box);
   return [head('options'), box];
 };
@@ -430,11 +465,11 @@ PAGES_TOML.options = async () => {
 function undoButton() {
   const { undo, running } = S.view;
   const what = undo && (undo[0] === 'share' ? say('share_undo') : undo[0] === 'import' ? say('import_undo') : undo[0].startsWith('preset:') ? say('undo_preset', presetName(undo[0].slice(7))) : undo[1].length === 1 ? nameOf(undo[1][0]) : undo[0] === 'keys' ? say('keys_old') : say('undo_many', undo[1].length));
-  return btn(undo ? say('opt_undo_do', what) : say('opt_undo'), () => settingsDo('settings_undo'), '', { disabled: !undo || running, 'data-focus': 'undo' });
+  return btn(undo ? say('opt_undo_do', what) : say('opt_undo'), () => settingsDo('settings_undo'), 'quiet', { disabled: !undo || running, 'data-focus': 'undo' });
 }
 function undoRow() {
   const { running, path } = S.view;
-  return h('div', { class: 'row-flex', style: 'margin-top:12px' }, undoButton(),
+  return h('div', { class: 'row-flex' }, undoButton(),
     btn(say('opt_reset_all'), async () => {
       if (await ask(say('opt_reset_all_q'), { yes: say('pro_reset'), danger: true })) await settingsDo('settings_reset', { ids: [], every: true });
     }, 'quiet', { disabled: running }), btn(say('opt_file'), () => attempt('settings_file_show'), 'quiet', { title: path }));
@@ -465,7 +500,7 @@ function differences(all, whole) {
 }
 
 /** What a preset is, and what of it this card's memory may leave off. */
-const presetAbout = (p, about) => (p.short_of_memory ? [about, h('div', { class: 'o-note warn-t' }, say('opt_memory'))] : about);
+const presetAbout = (p, about) => (p.short_of_memory ? [about, h('div', { class: 'hint o-note warn-t' }, say('opt_memory'))] : about);
 const presetName = (name) => (has(`prn_${name}`) ? say(`prn_${name}`) : WORD_TEXT[name] ? WORD_TEXT[name][spanish() ? 1 : 0] : name);
 
 PAGES_TOML.presets = async () => {
@@ -492,10 +527,10 @@ PAGES_TOML.presets = async () => {
     if (path) await again('preset_import', { path }, (got) => `${say('preset_saved', got.name)}${got.left.length ? ` ${say('preset_left', got.left.length)}` : ''}`);
   };
   const give = async () => {
-    const path = await T.dialog.save({ defaultPath: 'VIctory-Suspect.toml', filters: [{ name: 'TOML', extensions: ['toml'] }] });
+    const path = await T.dialog.save({ defaultPath: 'Suspect.toml', filters: [{ name: 'TOML', extensions: ['toml'] }] });
     if (path && (await attempt('preset_export', { name: path.split(/[\\/]/).pop().replace(/\.toml$/i, ''), path })) !== undefined) toast(say('done'));
   };
-  return [head('presets'), h('div', { class: 'stack' }, optionNews(), sharePanel(),
+  return [head('presets'), h('div', { class: 'stack prefs' }, optionNews(), sharePanel(),
     panel(say('presets_engine'), say('presets_engine_sub'), engines.map((p) => optionRow(presetName(p.name), presetAbout(p, has(`prd_${p.name}`) && say(`prd_${p.name}`)), use(p)))),
     panel(say('presets_own'), say('presets_own_sub'), own.map((p) => optionRow(p.name, presetAbout(p, say(p.options === 1 ? 'preset_options_1' : 'preset_options', p.options)), h('div', { class: 'row-flex' }, use(p), btn(say('yes_delete'), async () => { if (await ask(say('preset_q', p.name), { yes: say('yes_delete'), danger: true })) await settingsDo('preset_forget', { name: p.name }); }, 'quiet danger')))),
       !own.length && h('p', { class: 'note' }, say('presets_none')), h('div', { class: 'row-flex', style: 'margin-top:14px' }, btn(say('preset_save'), save, 'primary'), btn(say('preset_import'), bring), btn(say('preset_export'), give))),
@@ -503,7 +538,7 @@ PAGES_TOML.presets = async () => {
     panel(say('copies'), say('copies_sub'), h('div', { class: 'row-flex', style: 'margin-bottom:12px' }, btn(say('copy_make'), async () => {
       const note = await dialog(say('copy_note'), { input: '' });
       if (note != null) await again('snapshot_make', { note }, say('done'));
-    }, 'primary')),
+    })),
       copies.map((c) => h('div', { class: 'opt' }, h('div', null, h('div', { class: 'name' }, when(c.made), ' ', h('span', { class: 'tag' }, say(`copy_${c.kind}`))), h('div', { class: 'hint' }, [c.note, c.differs.length ? say(c.differs.length === 1 ? 'copy_differs_1' : 'copy_differs', c.differs.length) : say('copy_same')].filter(Boolean).join(' · ')),
         c.differs.length > 0 && h('details', { class: 'hint' }, h('summary', null, say('copy_see')), differences(c.differs))),
         h('div', { class: 'row-flex' }, btn(say('copy_use'), async () => { if (await ask(say('copy_q'), { yes: say('copy_use') })) await again('snapshot_restore', { id: c.id }, say('done')); }, '', { disabled: v.running || !c.differs.length }), btn(say('yes_delete'), async () => { if (await ask(say('copy_delete_q'), { yes: say('yes_delete'), danger: true })) await again('snapshot_remove', { id: c.id }); }, 'quiet danger')))),

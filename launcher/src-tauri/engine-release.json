@@ -1,9 +1,9 @@
 {
-  "tag": "v2.3.0",
-  "version": "2.3.0",
-  "url": "https://github.com/DKSus17/Suspect/releases/download/v2.3.0/VIctory-Suspect-Engine-2.3.0.zip",
-  "size": 388678001,
-  "sha256": "6647c9f5f7901b6321aae2f251bea85c3a2657579356572c69d74cdb2aaee6e1",
-  "exe_sha256": "59469d7c7deb0c748c8b84d50a7ccd5f5777521ddaf5ee05fb6671da7a46e089",
+  "tag": "v3.2.1",
+  "version": "3.2.1",
+  "url": "https://github.com/DKSus17/Suspect/releases/download/v3.2.1/Suspect-Classic-3.2.1.zip",
+  "size": 398860020,
+  "sha256": "4c086e18b1c79493988a29424cbe18f4b1da693ece7e1f534b6a1fe1f88f74d5",
+  "exe_sha256": "1bf8047dabcf43e736cf84a21caee3c2f2204310feb32357c9cdd8498a540454",
   "shaders": "18e94879796fd00da8eff2ca2e918a39f0bda15a5ea56b17571066f66ab2ca8a"
 }

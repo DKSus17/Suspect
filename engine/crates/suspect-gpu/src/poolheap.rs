@@ -1263,9 +1263,8 @@ fn is_rr_guide_target(desc: &D3D12_RESOURCE_DESC) -> bool {
         )
 }
 
-/// Exempts G-buffer guide targets from shared alias-pool heaps whenever the host is DLSS-RR
-/// capable (`dlss::rr_capable()`) so their host backing remains unpooled (`HostTexture::pooled() == false`)
-/// even across live SR->RR runtime toggles without restart.
+/// Exempts G-buffer guide targets from shared alias-pool heaps while DLSS Ray Reconstruction is asked for
+/// (`dlss::rr_guides_apart()`), so their host backing remains unpooled (`HostTexture::pooled() == false`).
 fn exempt_from_pool(object: usize, desc: &D3D12_RESOURCE_DESC, rr_enabled: bool) -> bool {
     rr_enabled && (crate::gbuffer::guide_slot(object).is_some() || is_rr_guide_target(desc))
 }
@@ -1274,7 +1273,7 @@ fn place(
     address: usize, object: Option<usize>, desc: &D3D12_RESOURCE_DESC,
 ) -> Option<(Where, D3D12_RESOURCE_FLAGS)> {
     if let Some(obj) = object
-        && exempt_from_pool(obj, desc, crate::dlss::rr_capable())
+        && exempt_from_pool(obj, desc, crate::dlss::rr_guides_apart())
     {
         return None;
     }
@@ -1806,7 +1805,8 @@ fn lay_out(
     .is_ok()
         && options.ResourceHeapTier.0 >= D3D12_RESOURCE_HEAP_TIER_2.0;
     let tier = options.TiledResourcesTier.0;
-    let rr_enabled = crate::dlss::rr_capable();
+    let rr_enabled = crate::dlss::rr_guides_apart();
+    let mut guides = [0u64; 2];
     let mut ones = Vec::new();
     let mut by_page: HashMap<[usize; 2], Vec<usize>> = HashMap::new();
     let mut pages_of: Vec<Vec<[usize; 2]>> = Vec::new();
@@ -1814,8 +1814,11 @@ fn lay_out(
         // Use the newest registration. Earlier layouts are still tied to
         // their original objects by Place::object.
         let Some(m) = at.last() else { continue };
-        if exempt_from_pool(m.object, &m.desc, rr_enabled) {
-            continue;
+        if exempt_from_pool(m.object, &m.desc, true) {
+            guides = [guides[0] + 1, guides[1] + (m.end - address) as u64];
+            if rr_enabled {
+                continue;
+            }
         }
         // One the title gave no pages has no memory of the pool's.
         let mut its: Vec<[usize; 2]> = Vec::new();
@@ -1864,6 +1867,10 @@ fn lay_out(
             spans,
         });
     }
+    tracing::info!(
+        placement, guides = guides[0], mib = guides[1] >> 20, apart = rr_enabled,
+        "alias pool: targets that can guide Ray Reconstruction"
+    );
     let own: u64 = ones.iter().map(|o| o.size).sum();
     let figures = crate::cardmem::figures();
     let non_alias_local = figures.map_or(0, |f| f.used.saturating_sub(already_shared));
@@ -3436,11 +3443,11 @@ mod tiled_hardware_tests {
         assert!(!exempt_from_pool(0x1000, &guide_srgb, false));
         assert!(!exempt_from_pool(0x1000, &guide_typeless, false));
 
-        // Live SR->RR toggle safety: when rr_capable() is true (even if booted in SR), full-res RGBA8 RT targets
-        // remain unpooled before gbuffer::guide_slot has even registered them.
+        // Live SR->RR toggle safety: from the moment RR is asked for, and so in the placement of the frame reset that
+        // takes it, full-res RGBA8 RT targets are unpooled before gbuffer::guide_slot has even registered them.
         crate::dlss::ask_upscaler(Some(crate::dlss::DLSS_RR));
-        assert!(crate::dlss::rr_capable());
-        assert!(exempt_from_pool(0x9999, &guide_unorm, crate::dlss::rr_capable()));
+        assert!(crate::dlss::rr_guides_apart());
+        assert!(exempt_from_pool(0x9999, &guide_unorm, crate::dlss::rr_guides_apart()));
         crate::dlss::ask_upscaler(None);
     }
 }

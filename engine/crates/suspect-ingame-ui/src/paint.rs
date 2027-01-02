@@ -7,10 +7,10 @@ use crate::achievements::{
     AchievementFilter, AchievementNotice, AchievementRowView, AchievementTier,
     AchievementToastPosition, AchievementToastsMode, AchievementsSnapshot,
 };
-use crate::bundle;
 use crate::host::{DisplayInfo, ScreenshotNotice, ToastKind};
 use crate::input::Device;
 use crate::line::Line;
+use crate::logo;
 use crate::prewarm::{self, PrewarmLook, PrewarmView};
 use crate::restart::PendingSet;
 use crate::settings::{Control, IdSet, Rows, SETTING_COUNT, SettingId, Settings, Tab, When, row_disabled_reason, value};
@@ -36,7 +36,7 @@ const VRAM_AMBER: f32 = 0.85;
 const VRAM_CORAL: f32 = 0.93;
 const HUD_DETAIL_ROW_H: f32 = 19.0;
 const HUD_RADIUS: f32 = 3.0;
-const HUD_PLATE: Rgba = Rgba::hex(0x101318).with_alpha(252);
+const HUD_PLATE: Rgba = vd::SURFACE_RAISED.with_alpha(252);
 pub const MENU_KEYS: &str = "F10";
 pub const MENU_KEYS_WITH_CHORD: &str = "F10 / Start+Select";
 const PAD: f32 = 40.0;
@@ -44,7 +44,7 @@ const FOOTER_H: f32 = 64.0;
 const BANNER_H: f32 = 76.0;
 const CARD_H: f32 = 100.0;
 const GAP: f32 = 12.0;
-const WHITE: Rgba = Rgba::hex(0xFFFFFF);
+const WHITE: Rgba = vd::TEXT_PRIMARY;
 const VISIBLE: f32 = 0.002;
 const BLURB_H: f32 = 92.0;
 const EXPORT_H: f32 = 34.0;
@@ -172,6 +172,7 @@ pub struct View {
     pub hint: f32,
     pub notice: f32,
     pub notice_kind: ToastKind,
+    pub notice_words: NoticeWords,
     pub undo_live: bool,
     pub fixed: UndoRecord,
     pub device: Device,
@@ -622,12 +623,12 @@ fn octagon(p: &mut Painter, x: f32, cy: f32, size: f32) {
     let bar = (size * 0.11).max(2.0);
     p.rect(
         Rect::new(x + (size - bar) * 0.5, cy - size * 0.28, bar, size * 0.36),
-        vd::TEXT_PRIMARY,
+        vd::ON_ACCENT,
         1.0,
     );
     p.rect(
         Rect::new(x + (size - bar) * 0.5, cy + size * 0.16, bar, bar),
-        vd::TEXT_PRIMARY,
+        vd::ON_ACCENT,
         1.0,
     );
 }
@@ -1742,24 +1743,30 @@ struct ToastLane {
 const TOAST_TOP: f32 = 36.0;
 const TOAST_H: f32 = 44.0;
 const TOAST_GAP: f32 = 12.0;
-const TOAST_RISE: f32 = 24.0;
+/// How far a notice moves as it comes and goes: it fades almost in place.
+const TOAST_TRAVEL: f32 = 8.0;
+/// The S that signs a notice at its right end, and the room it takes there with its gap.
+const TOAST_SIGN_H: f32 = 18.0;
+const TOAST_SIGN_ROOM: f32 = 32.0;
 
 fn toast_rect(lane: ToastLane, w: f32, level: f32, motion: f32) -> Rect {
     let x = lane.center - w * 0.5;
     let hidden = 1.0 - level.clamp(0.0, 1.0);
     let y = match lane.avoid {
         Some(h) if x < h.right() && x + w > h.x && h.y < TOAST_TOP + TOAST_H + TOAST_GAP => {
-            TOAST_TOP.max(h.bottom() + TOAST_GAP) + hidden * TOAST_RISE * motion
+            TOAST_TOP.max(h.bottom() + TOAST_GAP) + hidden * TOAST_TRAVEL * motion
         }
-        _ => TOAST_TOP - hidden * (TOAST_TOP + 60.0) * motion,
+        _ => TOAST_TOP - hidden * TOAST_TRAVEL * motion,
     };
     Rect::new(x, y, w, TOAST_H)
 }
 
+/// A notice's pill, flat (no blur of the frame), signed with the S.
 fn toast_shell(p: &mut Painter, r: Rect, level: f32) {
     p.set_opacity(level.clamp(0.0, 1.0));
-    p.glass(r, vd::GLASS_TINT_FULL, [r.h * 0.5; 4], vd::SHEEN_MAX);
-    sheen_line(p, Rect::new(r.x + r.h * 0.5, r.y, r.w - r.h, 1.0), 0.40);
+    prewarm::plate(p, r, prewarm::NOTICE_PLATE, r.h * 0.5);
+    let wide = TOAST_SIGN_H * logo::WIDE / logo::HIGH;
+    prewarm::sign(p, r.right() - 20.0 - wide, r.y + r.h * 0.5, TOAST_SIGN_H);
 }
 
 fn segments_width(p: &mut Painter, segments: &[(&str, Tone)], token: TypeToken) -> f32 {
@@ -1772,14 +1779,9 @@ fn segments_width(p: &mut Painter, segments: &[(&str, Tone)], token: TypeToken) 
 fn hint_toast(p: &mut Painter, v: &View, lane: ToastLane) {
     let segments = hint_segments(&v.settings);
     let tw = segments_width(p, &segments, ty::LABEL);
-    let r = toast_rect(lane, tw + 64.0, v.hint, v.motion());
+    let r = toast_rect(lane, tw + 64.0 + TOAST_SIGN_ROOM, v.hint, v.motion());
     toast_shell(p, r, v.hint);
-    p.gradient(
-        Rect::new(r.x + 22.0, r.y + 18.0, 8.0, 8.0),
-        vd::SUNSET_STOPS,
-        vd::SUNSET_ANGLE_DEG,
-        vd::RADIUS_PILL,
-    );
+    p.rect(Rect::new(r.x + 22.0, r.y + 18.0, 8.0, 8.0), vd::ACCENT_CYAN, vd::RADIUS_PILL);
     let mut x = r.x + 42.0;
     for (s, tone) in segments {
         x += p.text(s, x, r.y + 28.0, ty::LABEL, tone.color(), false);
@@ -1787,7 +1789,31 @@ fn hint_toast(p: &mut Painter, v: &View, lane: ToastLane) {
     p.set_opacity(1.0);
 }
 
+/// What the notices of a capture and of a bug report say (the names of files and errors come after it), and the badge
+/// of the achievement that has no score.
+#[derive(Clone, Copy, Debug)]
+pub struct NoticeWords {
+    pub shot_saved: &'static str,
+    pub shot_failed: &'static str,
+    pub bundle_making: &'static str,
+    pub bundle_saved: &'static str,
+    pub bundle_failed: &'static str,
+    pub mythic: &'static str,
+}
+
+impl NoticeWords {
+    pub const ENGLISH: NoticeWords = NoticeWords {
+        shot_saved: "Screenshot saved:",
+        shot_failed: "Couldn't save the screenshot:",
+        bundle_making: "Making the bug report...",
+        bundle_saved: "Bug report saved:",
+        bundle_failed: "Couldn't save the bug report",
+        mythic: "MYTHIC",
+    };
+}
+
 fn notice_message(
+    words: &NoticeWords,
     kind: ToastKind,
     first_fixed: Option<(SettingId, u16, u16)>,
     fixed_len: usize,
@@ -1795,9 +1821,9 @@ fn notice_message(
 ) -> Line<224> {
     match (kind, first_fixed, fixed_len) {
         (ToastKind::Screenshot(ScreenshotNotice::Saved(path)), _, _) =>
-            Line::format(format_args!("Screenshot saved to {}", path.as_str())),
+            Line::format(format_args!("{} {}", words.shot_saved, path.as_str())),
         (ToastKind::Screenshot(ScreenshotNotice::Failed(error)), _, _) =>
-            Line::format(format_args!("Couldn't save screenshot: {}", error.as_str())),
+            Line::format(format_args!("{} {}", words.shot_failed, error.as_str())),
         (ToastKind::BeerRrEnabled, _, _) => {
             let quality = SettingId::RtQuality;
             match settings.known(quality) {
@@ -1816,16 +1842,11 @@ fn notice_message(
         (ToastKind::SettingSaved(_, When::Reset), _, _) => Line::format(format_args!("Saved — applies at the next frame reset")),
         (ToastKind::SettingSaved(_, When::Now), _, _) => Line::format(format_args!("Applied live")),
         (ToastKind::Undone, _, _) => Line::format(format_args!("Auto-Fix undone")),
-        (ToastKind::BundleCapturing, _, _) => Line::format(format_args!("Capturing bug bundle...")),
+        (ToastKind::BundleCapturing, _, _) => Line::format(format_args!("{}", words.bundle_making)),
         (ToastKind::PresetExported(name), _, _) => Line::format(format_args!("Preset exported to presets\\{}", name.as_str())),
         (ToastKind::ExportFailed, _, _) => Line::format(format_args!("Couldn't export the preset")),
-        (ToastKind::Bundle(n), _, _) if n.is_saved() && n.in_default_folder() => {
-            Line::format(format_args!("Saved {}\\{} — Saved locally, nothing is uploaded automatically.", bundle::FOLDER, n.name()))
-        }
-        (ToastKind::Bundle(n), _, _) if n.is_saved() => {
-            Line::format(format_args!("Saved {} — Saved locally, nothing is uploaded automatically.", n.name()))
-        }
-        (ToastKind::Bundle(_), _, _) => Line::format(format_args!("Couldn't save the bug bundle")),
+        (ToastKind::Bundle(n), _, _) if n.is_saved() => Line::format(format_args!("{} {}", words.bundle_saved, n.name())),
+        (ToastKind::Bundle(_), _, _) => Line::format(format_args!("{}", words.bundle_failed)),
         (ToastKind::Achievement(n), _, _) => Line::format(format_args!("{}", n.title.as_str())),
         (ToastKind::ApplyFailed(id), _, _) => Line::format(format_args!(
             "Couldn't change {}, kept {}",
@@ -1846,26 +1867,25 @@ fn notice_message(
 }
 
 fn notice_toast(p: &mut Painter, v: &View, lane: ToastLane) {
-    let msg = notice_message(v.notice_kind, v.fixed.get(0), v.fixed.len(), &v.settings);
+    let msg = notice_message(&v.notice_words, v.notice_kind, v.fixed.get(0), v.fixed.len(), &v.settings);
     let mw = p.measure(msg.as_str(), ty::LABEL, false);
     let undo = v.undo_live && v.notice_kind == ToastKind::AutoFixed;
     let gw = glyph_width(p, v.device, Cue::Fix);
     let uw = p.measure("Undo", ty::LABEL, false);
     let tail = if undo { 24.0 + gw + 8.0 + uw } else { 0.0 };
-    let r = toast_rect(lane, 42.0 + mw + tail + 22.0, v.notice, v.motion());
+    let r = toast_rect(lane, 42.0 + mw + tail + 22.0 + TOAST_SIGN_ROOM, v.notice, v.motion());
     toast_shell(p, r, v.notice);
     let cy = r.y + r.h * 0.5;
-    if matches!(v.notice_kind, ToastKind::Undone | ToastKind::BundleCapturing) {
-        p.restart_icon(r.x + 26.0, cy, 7.0, vd::TEXT_SECONDARY);
-    } else if matches!(
+    let wrong = matches!(
         v.notice_kind,
         ToastKind::ApplyFailed(_) | ToastKind::SaveFailed(_) | ToastKind::ExportFailed | ToastKind::Screenshot(ScreenshotNotice::Failed(_))
-    ) || matches!(v.notice_kind, ToastKind::Bundle(n) if !n.is_saved())
-    {
-        octagon(p, r.x + 17.0, cy, 16.0);
-    } else {
-        p.check(r.x + 18.0, cy - 7.0, 14.0, vd::ACCENT_CYAN);
-    }
+    ) || matches!(v.notice_kind, ToastKind::Bundle(n) if !n.is_saved());
+    let dot = match v.notice_kind {
+        _ if wrong => vd::STATUS_DANGER,
+        ToastKind::SettingSaved(_, When::Start) | ToastKind::BeerRrEnabled => vd::STATUS_WARNING,
+        _ => vd::ACCENT_CYAN,
+    };
+    p.rect(Rect::new(r.x + 22.0, cy - 4.0, 8.0, 8.0), dot, vd::RADIUS_PILL);
     p.text(
         msg.as_str(),
         r.x + 42.0,
@@ -1899,21 +1919,10 @@ fn notice_toast(p: &mut Painter, v: &View, lane: ToastLane) {
     p.set_opacity(1.0);
 }
 
-const ACH_GOLD: Rgba = Rgba::hex(0xF5C451);
-const ACH_GOLD_LIGHT: Rgba = Rgba::hex(0xFFE58F);
-const ACH_GOLD_DEEP: Rgba = Rgba::hex(0xC99326);
-const ACH_EMERALD: Rgba = Rgba::hex(0x2ECC8F);
-const ACH_SILVER: Rgba = Rgba::hex(0xD4DCE6);
-const ACH_GRAPHITE: Rgba = Rgba::hex(0x11131A).with_alpha(242);
-
-fn tier_accent(tier: AchievementTier) -> Rgba {
-    match tier {
-        AchievementTier::Gold => ACH_GOLD,
-        AchievementTier::Mythic => ACH_GOLD_LIGHT,
-        AchievementTier::Silver => ACH_SILVER,
-        AchievementTier::Bronze => ACH_EMERALD,
-    }
-}
+/// An achievement's accent, whatever its tier: the emblem and the text tell the tiers apart, not a colour.
+const ACH_ACCENT: Rgba = vd::ACCENT_CYAN;
+const ACH_ACCENT_DEEP: Rgba = vd::ACCENT_MAGENTA;
+const ACH_RADIUS: f32 = 16.0;
 
 fn draw_trophy_emblem(
     p: &mut Painter,
@@ -1926,18 +1935,14 @@ fn draw_trophy_emblem(
 ) {
     let medallion = Rect::new(cx - r, cy - r, r * 2.0, r * 2.0);
     let accent = if unlocked {
-        tier_accent(tier)
+        ACH_ACCENT
     } else {
         vd::TEXT_DISABLED
     };
-    let fill = if !unlocked {
-        faded(vd::SURFACE_BASE, 0.92)
-    } else if tier.is_rare() {
-        Rgba::hex(0x241C0E).with_alpha(244)
-    } else if tier == AchievementTier::Silver {
-        Rgba::hex(0x181E28).with_alpha(244)
+    let fill = if unlocked {
+        vd::SURFACE_HOVER.with_alpha(244)
     } else {
-        Rgba::hex(0x0E211A).with_alpha(244)
+        faded(vd::SURFACE_BASE, 0.92)
     };
     let rim = if unlocked {
         faded(accent, 0.85)
@@ -1991,19 +1996,9 @@ fn draw_trophy_emblem(
     // Trophy cup bowl (rounded bottom chalice).
     let cup = Rect::new(cx - 6.2 * s, cy - 8.2 * s, 12.4 * s, 10.2 * s);
     p.rect_corners(cup, accent, [1.8 * s, 1.8 * s, 6.2 * s, 6.2 * s]);
-    // Top rim highlight.
-    p.rect(
-        Rect::new(cx - 6.8 * s, cy - 8.8 * s, 13.6 * s, 1.8 * s),
-        if unlocked { faded(WHITE, 0.80) } else { accent },
-        0.9 * s,
-    );
-    // Star/diamond center emblem on rare tiers.
+    // The rare tiers have a dot in the cup.
     if unlocked && tier.is_rare() {
-        p.shape(
-            Rect::new(cx - 2.4 * s, cy - 5.2 * s, 4.8 * s, 4.8 * s),
-            Shape::Octagon,
-            Rgba::hex(0x241C0E).with_alpha(220),
-        );
+        p.rect(Rect::new(cx - 2.0 * s, cy - 5.6 * s, 4.0 * s, 4.0 * s), vd::ON_ACCENT, 2.0 * s);
     }
     // Narrow stem + tiered pedestal base.
     p.rect(Rect::new(cx - 1.6 * s, cy + 1.4 * s, 3.2 * s, 5.2 * s), accent, 0.8 * s);
@@ -2035,7 +2030,7 @@ fn achievement_toast_rect(
                 }
                 _ => TOAST_TOP,
             } + top_pad;
-            let y = base_y - hidden * (h + 48.0) * motion;
+            let y = base_y - hidden * TOAST_TRAVEL * motion;
             Rect::new(x, y, w, h)
         }
         AchievementToastPosition::BottomCenter => {
@@ -2049,7 +2044,7 @@ fn achievement_toast_rect(
             {
                 base_y = (hud.y - TOAST_GAP - h).max(margin);
             }
-            let y = base_y + hidden * (h + 48.0) * motion;
+            let y = base_y + hidden * TOAST_TRAVEL * motion;
             Rect::new(x, y, w, h)
         }
         AchievementToastPosition::TopRight => {
@@ -2060,7 +2055,7 @@ fn achievement_toast_rect(
                 }
                 _ => TOAST_TOP,
             };
-            let y = base_y - hidden * (h + 48.0) * motion;
+            let y = base_y - hidden * TOAST_TRAVEL * motion;
             Rect::new(x, y, w, h)
         }
         AchievementToastPosition::BottomRight => {
@@ -2074,7 +2069,7 @@ fn achievement_toast_rect(
             {
                 base_y = (hud.y - TOAST_GAP - h).max(margin);
             }
-            let y = base_y + hidden * (h + 48.0) * motion;
+            let y = base_y + hidden * TOAST_TRAVEL * motion;
             Rect::new(x, y, w, h)
         }
     }
@@ -2089,7 +2084,7 @@ fn achievement_toast(
     other_top_toast: bool,
 ) {
     let badge_text = if notice.tier == AchievementTier::Mythic && notice.gamerscore == 0 {
-        Line::<16>::format(format_args!("MYTHIC"))
+        Line::<16>::format(format_args!("{}", v.notice_words.mythic))
     } else if notice.gamerscore > 0 {
         Line::<16>::format(format_args!("{}G", notice.gamerscore))
     } else {
@@ -2104,7 +2099,7 @@ fn achievement_toast(
     let sub_w = p.measure(notice.subtitle.as_str(), ty::CAPTION, false);
     let text_w = title_w.max(sub_w);
     let card_h = 68.0;
-    let card_w = (76.0 + text_w + if badge_w > 0.0 { badge_w + 20.0 } else { 0.0 } + 22.0)
+    let card_w = (76.0 + text_w + if badge_w > 0.0 { badge_w + 20.0 } else { 0.0 } + 22.0 + TOAST_SIGN_ROOM)
         .clamp(320.0, 520.0);
 
     let r = achievement_toast_rect(
@@ -2121,23 +2116,11 @@ fn achievement_toast(
     );
 
     let level = v.ach_toast_level.clamp(0.0, 1.0);
-    let accent = if notice.tier.is_rare() {
-        ACH_GOLD
-    } else {
-        ACH_EMERALD
-    };
     p.set_opacity(level);
-    p.glass(r, ACH_GRAPHITE, [14.0; 4], vd::SHEEN_MAX);
-    p.border(r, faded(accent, 0.55), 1.0, 14.0, None);
-    sheen_line(p, Rect::new(r.x + 14.0, r.y, r.w - 28.0, 1.0), 0.42);
-
-    // Left vertical accent bar (gold for Gold/Mythic, emerald for Bronze/Silver).
-    let bar = Rect::new(r.x + 7.0, r.y + 10.0, 4.0, r.h - 20.0);
-    if notice.tier.is_rare() {
-        p.gradient(bar, [ACH_GOLD_LIGHT, ACH_GOLD, ACH_GOLD_DEEP], 180.0, 2.0);
-    } else {
-        p.rect(bar, ACH_EMERALD, 2.0);
-    }
+    // A flat card (no blur of the frame), signed with the S at its right end.
+    prewarm::plate(p, r, prewarm::NOTICE_PLATE, ACH_RADIUS);
+    let sign_x = r.right() - 18.0 - TOAST_SIGN_H * logo::WIDE / logo::HIGH;
+    prewarm::sign(p, sign_x, r.y + r.h * 0.5, TOAST_SIGN_H);
 
     // Procedural SDF trophy medallion.
     draw_trophy_emblem(
@@ -2153,9 +2136,9 @@ fn achievement_toast(
     // Achievement title + unlock subtitle (clipped cleanly before badge).
     let text_x = r.x + 70.0;
     let text_right = if badge_w > 0.0 {
-        r.right() - badge_w - 22.0
+        sign_x - 12.0 - badge_w - 8.0
     } else {
-        r.right() - 18.0
+        sign_x - 14.0
     };
     p.push_clip(Rect::new(text_x, r.y + 4.0, (text_right - text_x).max(0.0), r.h - 8.0));
     p.text(
@@ -2171,23 +2154,22 @@ fn achievement_toast(
         text_x,
         r.y + 51.0,
         ty::CAPTION,
-        if notice.tier.is_rare() { ACH_GOLD_LIGHT } else { vd::TEXT_SECONDARY },
+        vd::TEXT_SECONDARY,
         false,
     );
     p.pop_clip();
 
     // Right Gamerscore / Mythic pill badge.
     if badge_w > 0.0 {
-        let badge_r = Rect::new(r.right() - badge_w - 14.0, r.y + (r.h - 28.0) * 0.5, badge_w, 28.0);
-        p.rect(badge_r, faded(vd::SURFACE_VOID, 0.90), vd::RADIUS_PILL);
-        p.rect(badge_r, faded(accent, 0.14), vd::RADIUS_PILL);
-        p.border(badge_r, faded(accent, 0.50), 1.0, vd::RADIUS_PILL, None);
+        let badge_r = Rect::new(sign_x - 12.0 - badge_w, r.y + (r.h - 28.0) * 0.5, badge_w, 28.0);
+        p.rect(badge_r, vd::SURFACE_HOVER, vd::RADIUS_PILL);
+        p.border(badge_r, vd::BORDER_CONTROL, 1.0, vd::RADIUS_PILL, None);
         p.text_center(
             badge_text.as_str(),
             badge_r.x + badge_r.w * 0.5,
             badge_r.y + 19.0,
             ty::CAPTION,
-            if notice.tier.is_rare() { ACH_GOLD_LIGHT } else { vd::TEXT_PRIMARY },
+            vd::TEXT_PRIMARY,
         );
     }
 
@@ -2225,7 +2207,7 @@ fn achievements_tab(
         ach.earned_gamerscore, ach.total_gamerscore
     ));
     p.text(count_line.as_str(), x, ROWS_TOP + 28.0, ty::LABEL, vd::TEXT_PRIMARY, true);
-    p.text_right(gs_line.as_str(), right, ROWS_TOP + 28.0, ty::LABEL, ACH_GOLD_LIGHT, true);
+    p.text_right(gs_line.as_str(), right, ROWS_TOP + 28.0, ty::LABEL, ACH_ACCENT, true);
 
     // Overall progress bar.
     let bar_y = ROWS_TOP + 42.0;
@@ -2240,7 +2222,7 @@ fn achievements_tab(
         let fill_w = (inner * frac).max(8.0);
         p.gradient(
             Rect::new(x, bar_y, fill_w, 8.0),
-            [ACH_EMERALD, ACH_GOLD, ACH_GOLD_LIGHT],
+            [ACH_ACCENT_DEEP, ACH_ACCENT, ACH_ACCENT],
             90.0,
             4.0,
         );
@@ -2390,8 +2372,8 @@ fn achievements_tab(
         if focused {
             focus_frame(p, cr);
         } else if *is_action {
-            p.rect(cr, faded(ACH_GOLD, 0.16), vd::RADIUS_M);
-            p.border(cr, faded(ACH_GOLD, 0.55), 1.0, vd::RADIUS_M, None);
+            p.rect(cr, faded(ACH_ACCENT, 0.16), vd::RADIUS_M);
+            p.border(cr, faded(ACH_ACCENT, 0.55), 1.0, vd::RADIUS_M, None);
         } else {
             p.rect(cr, faded(vd::SURFACE_RAISED, 0.90), vd::RADIUS_M);
             p.border(cr, vd::BORDER_HAIRLINE, 1.0, vd::RADIUS_M, None);
@@ -2403,7 +2385,7 @@ fn achievements_tab(
                 cr.x + cr.w * 0.5,
                 cr.y + cr.h * 0.5 + 5.0,
                 ty::CAPTION,
-                ACH_GOLD_LIGHT,
+                ACH_ACCENT,
             );
         } else {
             p.text(k, cr.x + 10.0, cr.y + 14.0, ty::OVERLINE, vd::TEXT_TERTIARY, false);
@@ -2507,7 +2489,7 @@ fn paint_achievement_row(
         p.border(
             r,
             if row.unlocked() {
-                faded(tier_accent(row.tier), 0.30)
+                faded(ACH_ACCENT, 0.30)
             } else {
                 faded(vd::BORDER_HAIRLINE, 0.65)
             },
@@ -2567,7 +2549,7 @@ fn paint_achievement_row(
         p.rect(Rect::new(text_x, bar_y, bar_w, 6.0), vd::SURFACE_VOID, 3.0);
         if row.percent > 0 {
             let fill = (bar_w * (f32::from(row.percent) / 100.0)).max(6.0);
-            p.rect(Rect::new(text_x, bar_y, fill, 6.0), tier_accent(row.tier), 3.0);
+            p.rect(Rect::new(text_x, bar_y, fill, 6.0), ACH_ACCENT, 3.0);
         }
         p.text(
             prog.as_str(),
@@ -2591,7 +2573,7 @@ fn paint_achievement_row(
 
     // Right column: Gamerscore + local unlock date / Imported / Locked.
     let badge = if row.tier == AchievementTier::Mythic && row.gamerscore == 0 {
-        Line::<16>::format(format_args!("MYTHIC"))
+        Line::<16>::format(format_args!("{}", v.notice_words.mythic))
     } else if row.gamerscore > 0 {
         Line::<16>::format(format_args!("{}G", row.gamerscore))
     } else {
@@ -2604,7 +2586,7 @@ fn paint_achievement_row(
             r.y + 23.0,
             ty::CAPTION,
             if row.unlocked() {
-                tier_accent(row.tier)
+                ACH_ACCENT
             } else {
                 vd::TEXT_TERTIARY
             },
@@ -2628,7 +2610,7 @@ fn paint_achievement_row(
         r.y + 44.0,
         ty::OVERLINE,
         if row.unlocked() {
-            ACH_EMERALD
+            ACH_ACCENT
         } else {
             vd::TEXT_DISABLED
         },
@@ -2653,7 +2635,7 @@ mod tests {
 
     #[test]
     fn a_saved_choice_reports_the_actual_apply_timing() {
-        let message = |id, when| notice_message(ToastKind::SettingSaved(id, when), None, 0, &Settings::defaults());
+        let message = |id, when| notice_message(&NoticeWords::ENGLISH, ToastKind::SettingSaved(id, when), None, 0, &Settings::defaults());
         assert_eq!(message(SettingId::Vsync, When::Now).as_str(), "Applied live");
         assert_eq!(message(SettingId::Hdr, When::Start).as_str(), "Saved — restart to apply");
         assert!(message(SettingId::FrameGen, When::Start).as_str().contains("restart the game to start Streamline"));
@@ -2767,30 +2749,34 @@ mod tests {
     }
 
     #[test]
-    fn the_boot_screen_reads_over_the_slate_boot_backdrop_in_sdr_and_hdr() {
-        use crate::prewarm::{COUNT_INK, FILL, HEADING_INK, PERCENT_INK, TRACK};
-        let slate = Rgba::hex(0x353643);
-        for scene_over_paper in [1.0, 203.0 / 80.0, 203.0 / 300.0] {
-            let bg = to_linear(slate).map(|c| c * scene_over_paper);
+    fn the_boot_screen_reads_on_its_own_ground_whatever_the_scene_in_sdr_and_hdr() {
+        use crate::prewarm::{BOOT_PLATE, COUNT_INK, FILL, HEADING_INK, PERCENT_INK, TRACK};
+        for ground in BOOT_PLATE {
+            // The scene, a thousand-nit sky included, does not reach the text: the ground is opaque.
+            assert_eq!(ground.a, 255);
+            let bg = to_linear(ground);
             for fg in [HEADING_INK, PERCENT_INK, COUNT_INK] {
                 let ratio = contrast(blend_linear(fg, bg), bg);
-                assert!(ratio >= 4.5, "{fg:?} with the scene at {scene_over_paper:.2}x paper white: {ratio:.2}");
+                assert!(ratio >= 7.0, "{fg:?} over {ground:?}: {ratio:.2}");
             }
-            let ratio = contrast(blend_linear(FILL, bg), blend_linear(TRACK, bg));
-            assert!(ratio >= 3.0, "fill over track with the scene at {scene_over_paper:.2}x paper white: {ratio:.2}");
+            assert!(contrast(blend_linear(FILL, bg), blend_linear(TRACK, bg)) >= 3.0, "fill over track");
+            assert!(contrast(blend_linear(TRACK, bg), bg) >= 1.5, "the track over {ground:?}");
         }
     }
 
     #[test]
-    fn the_gameplay_pill_reads_over_a_thousand_nit_sky() {
-        use crate::prewarm::{HEADING_INK, PERCENT_INK, PILL_PLATE};
+    fn the_gameplay_pill_and_the_notices_read_over_a_thousand_nit_sky() {
+        use crate::prewarm::{HEADING_INK, NOTICE_PLATE, PERCENT_INK, PILL_PLATE};
         assert!(PILL_PLATE.a >= HUD_PLATE.a);
         for paper in [80.0, 150.0, 203.0, 300.0] {
             let sky = [1000.0 / paper; 3];
-            let plate = blend_linear(PILL_PLATE, sky);
-            for fg in [HEADING_INK, PERCENT_INK] {
-                let ratio = contrast(blend_linear(fg, plate), plate);
-                assert!(ratio >= 4.5, "{fg:?} at {paper} nit paper white: {ratio:.2}");
+            // A notice is flat, with no glass to clamp the sky under it: its ground alone holds the text.
+            for ground in [PILL_PLATE, NOTICE_PLATE[0], NOTICE_PLATE[1], NOTICE_PLATE[2]] {
+                let plate = blend_linear(ground, sky);
+                for fg in [HEADING_INK, PERCENT_INK, vd::TEXT_PRIMARY, logo::INK] {
+                    let ratio = contrast(blend_linear(fg, plate), plate);
+                    assert!(ratio >= 4.5, "{fg:?} over {ground:?} at {paper} nit paper white: {ratio:.2}");
+                }
             }
         }
     }
@@ -2927,11 +2913,12 @@ mod tests {
     }
 
     #[test]
-    fn the_frame_rate_delta_reads_plus_or_minus_in_mint_or_coral() {
-        let (gain, mint) = delta_label(8.2).expect("gain");
-        assert_eq!((gain.as_str(), mint), ("+8 FPS", vd::STATUS_SUCCESS));
-        let (loss, coral) = delta_label(-4.6).expect("loss");
-        assert_eq!((loss.as_str(), coral), ("-5 FPS", vd::ACCENT_CORAL));
+    fn the_frame_rate_delta_reads_plus_or_minus_in_ice_or_soft_red() {
+        let (gain, ice) = delta_label(8.2).expect("gain");
+        assert_eq!((gain.as_str(), ice), ("+8 FPS", vd::STATUS_SUCCESS));
+        let (loss, red) = delta_label(-4.6).expect("loss");
+        assert_eq!((loss.as_str(), red), ("-5 FPS", vd::ACCENT_CORAL));
+        assert_ne!(ice, red);
         assert!(delta_label(0.4).is_none());
         assert!(delta_label(-0.4).is_none());
     }
@@ -2940,12 +2927,12 @@ mod tests {
     fn the_beer_rr_toast_reports_the_rt_mode_that_was_saved() {
         let crisp = Settings::defaults().with(SettingId::RtQuality, value::RT_CRISP);
         assert_eq!(
-            notice_message(ToastKind::BeerRrEnabled, None, 0, &crisp).as_str(),
+            notice_message(&NoticeWords::ENGLISH, ToastKind::BeerRrEnabled, None, 0, &crisp).as_str(),
             "Beer RR on: DLSS + Ray Reconstruction + RT Crisp (restart to apply)"
         );
         let max = crisp.with(SettingId::RtQuality, value::RT_MAX);
         assert_eq!(
-            notice_message(ToastKind::BeerRrEnabled, None, 0, &max).as_str(),
+            notice_message(&NoticeWords::ENGLISH, ToastKind::BeerRrEnabled, None, 0, &max).as_str(),
             "Beer RR on: DLSS + Ray Reconstruction + RT Max (restart to apply)"
         );
     }
@@ -3004,6 +2991,7 @@ mod tests {
         packet.reset(OutputSpec::new(1920, 1080, 1), 1);
         let mut p = Painter::new(&mut packet, &mut text);
         let half = (SHEET_MIN_W - 2.0 * PAD + 24.0 - GAP) * 0.5;
+        use crate::bundle;
         for label in [EXPORT_LABEL, bundle::BUTTON_LABEL] {
             let w = p.measure(label, FOOTER_TYPE, false);
             assert!(w + 24.0 <= half, "{label} is {w:.0} wide in a {half:.0} button");
@@ -3054,13 +3042,13 @@ mod tests {
         assert!(status.specs.as_str().contains("Skodar 4x"), "got: {}", status.specs.as_str());
 
         let msg = notice_message(
+            &NoticeWords::ENGLISH,
             ToastKind::Bundle(BundleNotice::saved("bug-repro-20261216.zip")),
             None,
             0,
             &Settings::defaults(),
         );
-        assert!(msg.as_str().contains("bug-repro-20261216.zip"), "got: {}", msg.as_str());
-        assert!(msg.as_str().contains("nothing is uploaded automatically"), "got: {}", msg.as_str());
+        assert_eq!(msg.as_str(), "Bug report saved: bug-repro-20261216.zip");
     }
 
     #[test]
@@ -3301,7 +3289,7 @@ mod tests {
             made: 10,
             of: 100,
             fill: 0.1,
-            title: Line::format(format_args!("COMPILING PIPELINES")),
+            title: Line::format(format_args!("Compiling pipelines")),
             reduce_motion: false,
         });
         packet.reset(OutputSpec::new(1920, 1080, 1), 2);
@@ -3319,7 +3307,7 @@ mod tests {
             made: 10,
             of: 100,
             fill: 0.1,
-            title: Line::format(format_args!("COMPILING PIPELINES")),
+            title: Line::format(format_args!("Compiling pipelines")),
             reduce_motion: false,
         });
         packet.reset(OutputSpec::new(1920, 1080, 1), 3);

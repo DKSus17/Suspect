@@ -266,7 +266,8 @@ pub(super) fn row_view(menu: &Menu, line: Line) -> RowView {
             RowView {
                 label: format!("{}  {}", bench.get("date").shown().get(5..16).unwrap_or_default(), bench.get("scene").shown()),
                 value: say("bench.row", &[&figure(bench, "avg_fps"), &figure(bench, "p99_ms")]),
-                tag: mark.map(|mark| [("A", theme::GREEN), ("B", theme::BRIGHT)][mark]),
+                // The colours of their columns on the card.
+                tag: mark.map(|mark| [("A", theme::ACCENT_DEEP), ("B", theme::ACCENT)][mark]),
                 ..RowView::default()
             }
         }
@@ -280,7 +281,7 @@ pub(super) fn help(menu: &Menu, line: Line) -> Help {
         _ => Help {
             name: t("bench.title").to_owned(),
             about: t("bench.about").to_owned(),
-            effect: Some((t("bench.saved_in").to_owned(), theme::GREEN)),
+            effect: Some((t("bench.saved_in").to_owned(), theme::ACCENT)),
             ..Help::default()
         },
     }
@@ -317,7 +318,7 @@ fn result_help(menu: &Menu, i: usize) -> Help {
         name: bench.get("scene").shown(),
         card: true,
         facts: FACTS.map(fact).into(),
-        effect: Some((t(if desk.marks[0].is_some() { "bench.mark_second" } else { "bench.mark_first" }).to_owned(), theme::GREEN)),
+        effect: Some((t(if desk.marks[0].is_some() { "bench.mark_second" } else { "bench.mark_first" }).to_owned(), theme::ACCENT)),
         ..Help::default()
     }
 }
@@ -330,17 +331,17 @@ fn compared_help(first: &Bench, second: &Bench) -> Help {
         let (change, colour) = match row.change {
             // Under one in a hundred says nothing in one run each.
             Some((pct, _)) if pct.abs() < 1.0 => (format!("{pct:+.1} %"), theme::DIM),
-            Some((pct, better)) => (format!("{pct:+.1} %"), if better { theme::GREEN } else { theme::AMBER }),
+            Some((pct, better)) => (format!("{pct:+.1} %"), if better { theme::ACCENT } else { theme::WARN }),
             None => ("-".into(), theme::DIM),
         };
         let short = |bench: &Bench| if bench.get(row.key) == &Value::None { "-".to_owned() } else { figure(bench, row.key) };
         help.pairs.push((benchmark::name(row.key), short(first), short(second), change, colour));
     }
     help.effect = Some(if differ.is_empty() {
-        (t("bench.same").to_owned(), theme::GREEN)
+        (t("bench.same").to_owned(), theme::ACCENT)
     } else {
         let names: Vec<String> = differ.iter().map(|key| benchmark::name(key)).collect();
-        (say("bench.differ", &[&names.join(", ")]), theme::AMBER)
+        (say("bench.differ", &[&names.join(", ")]), theme::WARN)
     });
     help.status = Some((t("bench.one_run").to_owned(), theme::DIM));
     help

@@ -159,7 +159,7 @@ fn is_live_pid_of(pid: u32, started_unix: u64, image_fits: impl Fn(&str) -> bool
 
 fn is_suspect_image(image: &str) -> bool {
     let name = image.rsplit(['\\', '/']).next().unwrap_or("").to_ascii_lowercase();
-    name.starts_with("victory-suspect") && name.ends_with(".exe") && name != "victory-suspect-launcher.exe"
+    (name.starts_with("suspect-classic") || name.starts_with("victory-suspect")) && name.ends_with(".exe") && !name.starts_with("victory-suspect-launcher")
 }
 
 #[cfg(windows)]
@@ -558,6 +558,11 @@ mod tests {
         assert!(is_suspect_image("victory-suspect.exe"));
         assert!(is_suspect_image("victory-suspect-znver5.exe"));
         assert!(is_suspect_image(r"C:\Suspect\bin\victory-suspect-znver5.exe"));
+        assert!(is_suspect_image(r"C:\Suspect\versions\3.0.0\suspect-classic.exe"));
+        assert!(is_suspect_image("Suspect-Classic-ZNVER5.exe"));
+        assert!(!is_suspect_image("suspect-native.exe"));
+        assert!(!is_suspect_image("Suspect-Launcher.exe"));
+        assert!(!is_suspect_image("VIctory-Suspect-Launcher (1).exe"));
         assert!(!is_suspect_image("victory-suspect-launcher.exe"));
         assert!(!is_suspect_image(r"C:\Suspect\victory-suspect-launcher.exe"));
         assert!(!is_suspect_image(r"C:\Windows\notepad.exe"));

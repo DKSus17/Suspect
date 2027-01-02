@@ -42,7 +42,7 @@ Then add `--native-compiler` before the helper's `--` separator. This sets `WINE
 
 ## In-game mod menu
 
-VISE's menu loads through an `xinput1_4.dll` beside victory-suspect.exe. Wine uses its own one unless you say otherwise. If you copied that menu into the engine folder by hand, add `--mod-menu`: it sets `WINEDLLOVERRIDES="xinput1_4=n,b"` and keeps a rule of your own for that library. Nobody has told us yet whether the menu then works under Proton.
+VISE's menu loads through an `xinput1_4.dll` beside the engine's program (suspect-classic.exe, or victory-suspect.exe up to 2.4.0). Wine uses its own one unless you say otherwise. If you copied that menu into the engine folder by hand, add `--mod-menu`: it sets `WINEDLLOVERRIDES="xinput1_4=n,b"` and keeps a rule of your own for that library. Nobody has told us yet whether the menu then works under Proton.
 
 ## HDR and trees
 

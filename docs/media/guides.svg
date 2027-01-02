@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="840" height="64" viewBox="0 0 840 64" font-family="Segoe UI, Arial, sans-serif">
-<rect width="840" height="64" rx="10" fill="#12191c"/>
-<g fill="#baff36"><path d="M640 0h15l-29 64h-15Z" opacity="0.04"/><path d="M671 0h15l-29 64h-15Z" opacity="0.08"/><path d="M702 0h15l-29 64h-15Z" opacity="0.14"/><path d="M733 0h15l-29 64h-15Z" opacity="0.24"/><path d="M764 0h15l-29 64h-15Z" opacity="0.43"/><path d="M795 0h15l-29 64h-15Z" opacity="0.7"/><path d="M826 0h15l-29 64h-15Z" opacity="1"/><path d="M22 20h8l-10 24h-8zm12 0h8L32 44h-8z" transform="translate(9)"/>
-<text x="66" y="40" font-weight="800" font-size="22" font-style="italic" fill="white">VICTORY <tspan fill="#baff36">SUSPECT</tspan></text></g>
-<path d="M303 19v26" stroke="#54615b"/>
-<text x="330" y="39" font-size="19" letter-spacing="2" font-weight="600" fill="#e1e9ed">GUIDE LIBRARY</text>
+<rect width="840" height="64" rx="10" fill="#0a1429"/>
+<g fill="#9ae2ff"><path d="M640 0h15l-29 64h-15Z" opacity="0.04"/><path d="M671 0h15l-29 64h-15Z" opacity="0.08"/><path d="M702 0h15l-29 64h-15Z" opacity="0.14"/><path d="M733 0h15l-29 64h-15Z" opacity="0.24"/><path d="M764 0h15l-29 64h-15Z" opacity="0.43"/><path d="M795 0h15l-29 64h-15Z" opacity="0.7"/><path d="M826 0h15l-29 64h-15Z" opacity="1"/><path fill="#9ae2ff" transform="translate(22 16) scale(.7)" d="M41 4C35-1 16-1 7 9 0 17 4 22 12 24l18-5-10-3c-4-1.6-1-5 5-6 4-1 8-1 13 0ZM1 42c6 5 25 5 34-5 7-8 3-13-5-15l-18 5 10 3c4 1.6 1 5-5 6-4 1-8 1-13 0Z"/>
+<text x="62" y="40" font-weight="700" font-size="24" letter-spacing="-.8" fill="#f3f8ff">Suspect</text></g>
+<path d="M180 19v26" stroke="#4c6789"/>
+<text x="201" y="39" font-size="19" letter-spacing="2" font-weight="600" fill="#edf5ff">GUIDE LIBRARY</text>
 </svg>

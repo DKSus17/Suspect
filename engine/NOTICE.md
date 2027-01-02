@@ -1,6 +1,6 @@
 # NOTICE
 
-VIctory Suspect's engine is free software under the GNU General Public License, version 3 or later (`LICENSE`).
+Suspect's engine is free software under the GNU General Public License, version 3 or later (`LICENSE`).
 
 ## What it is based on
 
@@ -15,9 +15,9 @@ Their own credits, with everyone who worked on each release, are kept word for w
 
 Modified by Suspect since 2026-12-22:
 
-- The program, its crates, switches, settings file, folders and texts carry VIctory Suspect's names.
+- The program, its crates, switches, settings file, folders and texts carry Suspect's names (VIctory Suspect up to 2.4.0).
   `mantenimiento/importar_motor.py` in the source makes that change and lists it.
-- The F9 monitor and the F10 menu are VIctory Suspect's, over the engine's own settings.
+- The F9 monitor and the F10 menu are Suspect's, over the engine's own settings.
 - Functions of VIctory Suspect 1.2.0 and 2.0.0 beta that this engine did not have were added, off or neutral until
   the player chooses them. Their options are the `[suspect]` section of `suspect.toml`.
 - Two workarounds for NVIDIA cards under Wine and Proton, which VIctory Suspect 1.x had, are back in ray tracing:
@@ -40,6 +40,11 @@ Modified by Suspect since 2026-12-22:
   Jaxe (92ca932, GPL-3.0).
 - A frame that Ray Reconstruction with raw reflections misses no longer restarts the history of the upscaler and of frame
   generation: after isitrunningonounce's pull request 531 of larp-more-better (GPL-3.0).
+- The sun's soft shadows skip lit pixels cascade by cascade, not all or none for the whole screen: after
+  larp-more-better 0.9.1 (8e9044a, GPL-3.0), the replaced code and its test.
+- With raw Ray Reconstruction, cards with a budget under 14 GiB can share the memory pool by its size
+  (`crates/suspect-gpu/src/cardmem.rs`, `SUSPECT_RR_RAW_SHARE_BY_SIZE`, off unless asked for): after larp-more-better 0.9.1
+  (GPL-3.0).
 - Under Wine the start no longer asks for a setting of NVIDIA's Windows driver: after Bionov's pull request 467 of
   larp-more-better (GPL-3.0).
 - The thread that shows the generated frames no longer keeps a processor core busy while the card makes them, after Bionov's
@@ -116,8 +121,16 @@ Modified by Suspect since 2026-12-22:
   request 792 of larp-more-better (GPL-3.0).
 - The frame pacing Auto (VRR) caps the shown frames just under the display's refresh rate, except with XeSS Frame Generation:
   after davemathews12's pull request 791 of larp-more-better (GPL-3.0). Amelo32 found the cause.
+- With Auto (VRR), DLSS frame generation through Streamline begins again from off, and Reflex's limit is given for the frames shown
+  once it generates: timorjay's pull request 47 of Suspect, who found both causes and wrote the tests.
 - A press of View let go just after the wait for Menu stays down long enough for the game to read it: the case is of brunofgmag's
   pull request 766 of larp-more-better (GPL-3.0); the change is in Suspect's own chord.
+- A streamed texture whose growth was refused asks next for every level down to the one it shows
+  (`crates/suspect-gpu/src/mips.rs`, `target_the_shown_base`): from Larp More Better v0.9.0 "Moonshot" (GPL-3.0-or-later), with
+  its tests.
+- On a card with a tight memory budget the last empty spare heap of buffers is given back too, after the hold, and the heaps of
+  buffers are made without being zeroed (`crates/suspect-gpu/src/heaps.rs`): from Larp More Better v0.9.0 "Moonshot"
+  (GPL-3.0-or-later).
 
 The parts taken from VIctory Suspect's earlier engine descend from VIctory Bogdy V2.5.0 (GPL-3.0-or-later), modified by
 Suspect since 2026-12-16, and, through it, from other GPL-3.0 programs. Their notice, with every author, is in
@@ -253,6 +266,82 @@ VODKA's #206; Coroq (InternalEXE/coroq) cures the same one by another way, and i
 the pipelines by their work and not by their number (`crates/suspect-gpu/src/pipeline/make.rs`), and what each stage's code costs
 next to the others, are Polka's too (`native/crates/darner-pc/src/render/pipelines.rs`).
 
+The wait of frame generation's list for the compute work that still writes the shown picture or the interface over it
+(`crates/suspect-gpu/src/host.rs`, `behind_own`) is adapted on 2026-12-25 from trustno1-coder's 9f0b999b of Darner
+(https://radicle.network/nodes/oak.radicle.garden/rad:z3ULDktgDAGeQZNxJa1e6gfoNzFzt, `crates/darner-gpu/src/host.rs`,
+GPL-3.0-or-later). From the same project and the same author, brought on 2026-12-25: the wait for a frame pool that is not
+set up yet (`crates/suspect-loader/src/pool_wait.rs`, 94172d25); the answers for scripts whose object or list is gone
+(`crates/suspect-loader/src/script_null.rs`, 1ea24725 and e9f9f360, over VODKA 0.8.1's guard for one such call); that no
+generated picture is shown where the history starts anew (`crates/suspect-gpu/src/dlssfg.rs`, 37806cbd); and that DLSS Frame
+Generation turned off by the player gives its memory back (`crates/suspect-gpu/src/slfg.rs`, 69158cab).
+
+The guard that keeps the game's list of visible objects within its 47,500 records (`apps/suspect/src/instance_list.rs`) is
+grosterr's, on the guard of the single append by sanleesam (VODKA by skuza, pull requests 96 and 3217, GPL-3.0-or-later), for
+the crash 0-afk620 reported there (issue 2700). It was brought on 2026-12-25 as Darner has it (3a2e403d). LarpCity
+(gamingwithhomie, after santoimam) and Clancy (ka1qux, after DismalWraps) found and handle the same fault in ways of their own.
+
+That the reader of an entry's size gets an answer too where no table has the entry, and that the registration of a pack itself
+gets none (`crates/suspect-loader/src/kind_lookup.rs`), is adapted on 2026-12-25 from ka1qux's Clancy
+(https://github.com/ka1qux/clancy-larp, `apps/clancy/src/entry_type.rs`, 438d71cd and 73446a07, GPL-3.0-or-later).
+
+Four fixes of the card's side, adapted by hand on 2026-12-25 from gamingwithhomie's work in LarpCity (GPL-3.0-or-later):
+
+- A loaded texture the card has no room for, or one asked for with another description, still gets its object, which shows
+  nothing (`crates/suspect-gpu/src/mips.rs` and `resource.rs`): 6c15fb8, from 62d9e8319c of the Battlemage Unified fork (Fuad).
+- A barrier on each side of the copy that fills a texture placed over another's memory (`crates/suspect-gpu/src/texture.rs` and
+  `barriers.rs`): af3d0c1, from cc73983599 and 4be1b7d6c6 of the same fork (Fuad).
+- A heap of views or samplers that could not be made is tried again, and a draw waits for it by being left out
+  (`crates/suspect-gpu/src/descriptor.rs` and `draw.rs`): 983cd0a, with vanya890; the idea is saurabhbhoir456's and vanya890's.
+- The paint of objects drawn in batches, read where a ray hit them, ends where the title's view ends
+  (`crates/suspect-gpu/src/pipeline/host.rs`): 579e4a7; the idea is ZakME's (clubsandwich).
+
+Two fixes for pads are adapted on 2026-12-25 from gamingwithhomie's work in LarpCity
+(https://git.larpcity.xyz/larpcity/larp, GPL-3.0-or-later). A report to a PlayStation pad that did not go out is sent again
+(`crates/suspect-hle/src/modules/gameinput/playstation.rs`, e71c332; the idea of sending again is ZerefDragnee1l's); the audio
+path and the haptics mode in it are DKSuspect's. A stick that rests off centre no longer counts as a pad in use
+(`crates/suspect-hle/src/modules/gameinput.rs`, 0048508, with Nicolas Ferreira and Tang000010).
+
+The count of whether a present takes the depth and motion vectors of its own frame, in the line of `SUSPECT_FG_CAMERA_CHECK`
+(`crates/suspect-gpu/src/fgcamera.rs`), was written anew on 2026-12-25 after a look at how PengVIn's `Ring` pairs them
+(https://seed.radicle.garden/z2K8fticzSEZb5PF9YDFk2GHY3V3b, `crates/pengvin-vk/src/vk/dlssg.rs`, by PengVIn, 9293224 and
+789ee14, GPL-3.0-or-later). The ring itself was not brought.
+
+That a crash ends the process, once its report and its dump are written, when the game's own crash handler does not return
+(`crates/suspect-loader/src/crash_exit.rs`), is adapted on 2026-12-25 from ParkerMcI's DropItLikeItsHot
+(https://github.com/RicerBoy/DropItLikeItsHot, `crates/larp-loader/src/crash_exit.rs`, 15c3e4a, GPL-3.0-or-later).
+
+From OreoFR's Mandy (https://git.leonida.now/leonida/mandy, GPL-3.0-or-later), brought on 2026-12-25: that a storage worker is
+below the game's threads for its read alone, and not while it holds a lock they wait for
+(`crates/suspect-hle/src/modules/dstorage/level.rs` and `dstorage.rs`, 6efe53d08 and 434189735); that a new thread does not keep
+what was known of the last one with its handle (`crates/suspect-hle/src/modules/placement.rs`, after the same fault cured for
+thread ids in bee12112d, which Mandy has from recompdev's tequila, 57af204, GPL-3.0-or-later); and that the game's low memory is
+reserved before anything of the run is loaded, and given to the game whatever error it met
+(`crates/suspect-hle/src/modules/xmem.rs`, `apps/suspect/src/main.rs`, 270b17481 and ce52b2a11). Mandy has the first part of that
+last one from skuzadev's work in VODKA by skuza (https://github.com/skuza-oss/vodka, 090fd41, after twinsticks's vodka#19,
+GPL-3.0-or-later).
+
+Four fixes, adapted by hand on 2026-12-25 (all GPL-3.0-or-later):
+
+- The raw reflections for Ray Reconstruction read the views that their dispatch was bound with, not the game's table again
+  (`crates/suspect-gpu/src/draw.rs`, `raw_view_as_bound`): ntsthay's, brought to larp-more-better by LaciaMemeFrame (pull request
+  855, 7fe53e1a). That the kept water and finish guides read them the same way was added here.
+- Glass seen from under water shows what is behind it (`apps/suspect/src/water_glass.rs`): Kelvaroq-Resurrectum 0.4.0
+  (https://git.gtahub.st/Resurrectum/Kelvaroq-Resurrectum, d7c04b81, Copyright (C) 2026 the Kelvaroq contributors), after Coroq
+  (InternalEXE/coroq, 9959c35a, Copyright (C) 2026 the Coroq contributors).
+- A free run of descriptors is not passed over because other slots of its words change
+  (`crates/suspect-gpu/src/descriptor/v2_fast.rs`): black-reaper000, in larp-more-better (pull request 678, 5d352dc6).
+- The dark squares in sunlight (`crates/suspect-shader/src/emit/by_hash/code.rs`, the rules for 2f03a2df10503cef and
+  6298cb5bfeb38e94): frizzynero in Whiskey (nerofrizzy/Whiskey v0.1.1, f0df676), the second program by clemthohere in NEAT
+  (clemthohere/NEAT-Xbox-compatibility-layer, 326e4a7). They are in Kelvaroq-Resurrectum (d7c04b81) and in tomk134's Polka too.
+
+Five guards for crashes in the game's own code are adapted on 2026-12-25 from PengVIn by PengVIn
+(https://seed.radicle.garden/z2K8fticzSEZb5PF9YDFk2GHY3V3b, `crates/pengvin-game/src`, GPL-3.0-or-later): the pools of 40
+events and 16 locks (`apps/suspect/src/event_pool.rs`, 789ee140), a vehicle's list of positions after a long pause
+(`apps/suspect/src/vehicle_lod_distances.rs`, 789ee140), an interior without bounds (`apps/suspect/src/interior_bounds.rs`,
+2aba0df3, from its `x3d_fixes.rs`, whose head says that its fixes come from mythical-larp and VIne-xmem), a part that an
+entity does not have (`apps/suspect/src/entity_components.rs`, 2aba0df3), and a menu page that moved to another screen
+(`apps/suspect/src/page_transitions.rs`, 789ee140).
+
 The engine's own resolve of the indirect light over the frames (`crates/suspect-gpu/src/shader_replace/probe_resolve.rs`, the
 `.hlsl` and the tests beside it) is adapted on 2026-12-24 from 808squigg's Fidelity (9785735, GPL-3.0-or-later). Fidelity has it
 from dariusnv's claude-project (ce8876e), over sanleesam's work in VODKA (PR 3801 and 4006), with earlier work by LarpCeption
@@ -292,6 +381,7 @@ nobody else for these parts:
   killed run left is put back by the next one, which is DKSuspect's, in place of Coroq's watcher process.
 - DLSS frame generation called directly gets the motion vectors in pixels (`crates/suspect-gpu/src/dlssfg.rs`): 7e47c551. That
   this is the unit was checked in NVIDIA's dxvk-remix (`rtx_dlfg.cpp`, `rtx_dlss.cpp`), of which nothing was taken.
+- The frame rate that the game tells its scripts, 60 without a limit (`apps/suspect/src/script_rate.rs`): dd078818.
 
 Corrections of the game's own picture, brought by hand on 2026-12-24 from Fidelity 1.7.2 by 808squigg
 (`9785735`, GPL-3.0-or-later), which has them from PengVIn (unstable `ca1766e`, GPL-3.0-or-later):
@@ -309,10 +399,13 @@ given where they do:
 - The pressure on the card's memory (`crates/suspect-gpu/src/cardmem.rs`): LarpCity's 6865 and livingprism.
 - The varied weather (`crates/suspect-weather`): Beer 0.13.0 by Foxhound (GPL-3.0-or-later). View and Menu on one pad
   (`crates/suspect-hle/src/modules/gameinput/menu.rs`) is after the same program (58ac30e).
+- The clock of the weather's watchdog (`apps/suspect/src/weather.rs`): timorjay, in pull request 42 of Suspect.
 - The queue the generated frames are presented on (`crates/suspect-gpu/src/present_queue.rs`) and the mean of their times
   (`dlssfg.rs`): AMER v5.2.5 (43caa0d) and v5.2.3. The late release of frame generation's resources: VODKA 2918 (0e53bc9).
-- The engine's own frame generation, MVFG (`crates/suspect-gpu/src/mvfg.rs` and `.hlsl`): the frame generator of the PS5
-  version, from the ps5-mvfg fork (`native/m3b3/mvfg.comp`).
+- The frame generation built into the engine, MVFG (`crates/suspect-gpu/src/mvfg.rs` and `.hlsl`): the frame generator of the
+  PS5 version, ps5-mvfg by Swordpdf (`native/m3b3/mvfg.comp`; now `github.com/Swordpdf/ps5-fgng`, GPL-3.0-or-later). Brought to
+  the PC by Yve (Omnicrash), pull request 98 of LarpCity's larp. The levels of its pyramid one by one, so that Wine's compiler
+  takes it: voiceovarian1-max's commit df51fb4 of larp-more-better (GPL-3.0-or-later).
 - The view heaps made ahead and read in place (`crates/suspect-gpu/src/heapahead.rs`, `inplace.rs`): bandaid/jaxe.
 - The hit distance for Ray Reconstruction (`crates/suspect-gpu/src/rrhit.rs`) and its list of reflection shaders:
   rickestrickster/larp v1.3.0-rr-release (GPL-3.0-or-later).
@@ -324,6 +417,18 @@ given where they do:
   and VODKA (`emit/bitcode/opt/guarded.rs`); bounded loops and FLM3 of Native-Runtime-AMD (`bounded_loops.rs`, `flm3.rs`); the walk of
   the registers in use, slatefield's (`ir.rs`); the strict operations, Arkenoz's (VODKA 1141); wide tiles, jhonboy123's
   (VODKA 303) and plt-ops' (2534); and the modes put back after a failure, hodenbaer's (1505).
+- Branches on the plain condition for AMD's cards (`crates/suspect-shader`: `emit/bitcode/opt.rs` `branch_on_plain_conditions`,
+  `SUSPECT_PLAIN_BRANCHES`, off unless asked for): iceboerg00 (`larp-amd` 5414ec2) and silverspell03 (VODKA 3969), GPL-3.0-or-later.
+- The draws of the power lines and plants that wait for each other on AMD's cards (`crates/suspect-gpu/src/radeonwait.rs`, `SUSPECT_RADEON_WAIT`,
+  off unless asked for): BoogieWoogie23's `meshdrain.rs` (`larp-amd` 3683), Sauce, RYUKI and Hustler-AMD, GPL-3.0-or-later.
+- AMD's Anti-Lag 2 (`crates/suspect-gpu/src/antilag.rs`, `SUSPECT_ANTILAG`, off unless asked for): Hustler-AMD's `antilag.rs` by
+  notpyrodonkey, GPL-3.0-or-later. The interface is that of the Anti-Lag 2 SDK, copyright (c) 2024 Advanced Micro Devices, Inc.,
+  MIT; its notice is in the file and in `Ported-code-NOTICE.txt`.
+- The first lane looked for in both words of a ballot on AMD's cards (`crates/suspect-shader`: `emit/bitcode/opt.rs`
+  `look_at_both_ballot_words`, `SUSPECT_BOTH_BALLOT_WORDS`, off unless asked for): pyrodonkey's Hustler-AMD (3f038a6), GPL-3.0-or-later. What an empty
+  ballot gives is ours.
+- First-lane reads of a value all lanes hold kept for AMD's compiler (`crates/suspect-shader`: `emit/lower.rs`,
+  `SUSPECT_UNIFORM_FIRST_LANE`): Jason Wong (vodka-rdna c99dda9), GPL-3.0-or-later.
 - The switch that skips the opening films (`crates/suspect-hle/src/modules/bink.rs`): C-GDev, with the idea of XCL's pull
   request 1053 (GPL-3.0-or-later).
 - What Discord shows (`crates/suspect-hle/src/discord.rs`): victory-beta22's `discord_presence.rs`.
@@ -333,6 +438,32 @@ given where they do:
 - Code of FFmpeg, bcpack-rs, fast-bcpack, silicon-rans, Mesa and AMD: `packaging/licenses/Ported-code-NOTICE.txt` (in the
   package: `licenses\Ported-code-NOTICE.txt`), with their notices.
 
+Also in the source, and named here since 2026-12-29 (the heads of some of these files do not say it):
+
+- The built-in unlocker of 3x and more on RTX 40 (`crates/suspect-gpu/src/mfg.rs`) came with larp-more-better. First written by
+  ZerefDragnee1l for LarpCity's larp and worked on there by gamingwithhomie, GPL-3.0-or-later.
+- Rain in free roam (`apps/suspect/src/rain.rs`): Enlil's rain fix (GPL-3.0-or-later) in kGierek's rebase, from VODKA, based on
+  KetcappDev's Larp Universal Rain Fix (MIT, https://github.com/KetcappDev/Larp-Universal-Rain-Fix).
+- The second temporal resolve of the water's reflections (`crates/suspect-shader/src/emit/by_hash/code.rs`,
+  `9a33a94e28209a2f`): Nerr's larp-nerr (f73e22b), by way of aqu1nex (VODKA 533), and PoolBoyVI (VODKA 1285), GPL-3.0-or-later.
+- From Darner by TrustNo1 (https://git.gtahub.st/TrustNo1/Darner, GPL-3.0-or-later): the NVIDIA driver profile
+  (`apps/suspect/src/nvprofile.rs`), the dark title bar (`crates/suspect-hle/src/modules/theme.rs`), the seat of a vehicle
+  (`crates/suspect-hle/src/vehicle.rs`), the mouse on the map (`crates/suspect-hle/src/mapmouse.rs`, brought by IndianStalker)
+  and the locks of the descriptor heaps (`crates/suspect-gpu/src/descriptor/host/stripes.rs`, Darner 710852a and ReVIctory
+  74ff043, brought by biega-dev). The fixed order of the static samplers (`crates/suspect-gpu/src/pipeline/samplers.rs`) is the
+  same idea as Darner's.
+- The guard against a sampler's record in a heap of views (`crates/suspect-gpu/src/descriptor/host.rs`, `sampler_in_views`):
+  staticman256 (ReVIctory, c8e29fa), GPL-3.0-or-later.
+- The puddle programs whose descriptors have no measure (`crates/suspect-shader/src/emit/lower.rs`,
+  `with_measured_descriptors`): after Trexies' VIwork (c62ce6f6, 5b18c7ed).
+- The HDR tone mapper is RenoDX's (clshortfuse/renodx, MIT, `licenses/RenoDX-LICENSE.txt`). One of its colour spaces is the
+  darktable Uniform Color Space (darktable UCS) by Aurélien Pierre / darktable project (MIT).
+- The layout of the DualSense's Bluetooth haptics report (`crates/suspect-hle/src/modules/gameinput/playstation.rs`,
+  `haptics_report`) follows SAxense by Sdore (https://apps.sdore.me/SAxense, MPL-2.0).
+- The native mouse and keyboard bindings (`packaging/runtime/bindings.ini` and its presets) and the page of key caps of the old
+  launcher (`packaging/runtime/bin/launcher.ps1`) are after native-truekeys by Night6767
+  (https://github.com/Night6767/native-truekeys, MIT), a fork of FiveNine's TrueKeys; the layout and wording are Suspect's.
+
 Comments in the source that credit other projects or name their issues are left as their authors wrote them.
 
 ## Libraries and runtime files
@@ -341,5 +472,5 @@ Comments in the source that credit other projects or name their issues are left 
 in the package are not under the GPL: they are NVIDIA's own, unmodified, under the licences beside them. The licences of the
 Rust libraries in the program are in `crates-engine.txt`, in the licences ZIP of each release.
 
-VIctory Suspect is not affiliated with, sponsored or endorsed by NVIDIA, AMD, Intel, Microsoft or any game publisher, nor by
+Suspect is not affiliated with, sponsored or endorsed by NVIDIA, AMD, Intel, Microsoft or any game publisher, nor by
 the projects named here.

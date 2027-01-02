@@ -1535,7 +1535,11 @@ pub(crate) fn may_share_by_need() -> bool {
 pub(crate) fn share_pool_of(own: u64, figures: Option<Figures>, non_alias_local: u64, replaced: u64) -> Option<&'static str> {
     share_pool_why().or_else(|| {
         let native_auto = !crate::host::on_wine() && share_asked().is_none();
-        let need = shares_by_need(native_auto, figures?.budget, own, non_alias_local, replaced, crate::rrraw::armed())?;
+        let budget = figures?.budget;
+        let armed = crate::rrraw::armed();
+        // Beer RR refuses shared textures, so with it the pool shares by size only where all it needs can be kept out.
+        let beside_raw = armed && shares_beside_raw() && budget < SHARE_BESIDE_RAW_UNDER && crate::rrraw::own::all_fits(budget);
+        let need = shares_by_need(native_auto, budget, own, non_alias_local, replaced, armed && !beside_raw)?;
         let why = need.why();
         // Member size is stable across placements. A pressure sample can
         // include transient caches and own backing from the previous layout.
@@ -1657,6 +1661,17 @@ const SHARE_OVER: u64 = 20;
 /// ([`shares_by_need`]): 16 GB cards have budgets under this line; 20/24/32 GB
 /// cards are at or above it.
 const SHARE_BY_NEED_UNDER: u64 = 16 << 30;
+
+/// The budget under which the pool shares by its size beside Beer RR too: cards of 12 GB. After LMB 0.9.1 (GPL-3.0),
+/// `RR_SHARE_BY_SIZE_UNDER`.
+const SHARE_BESIDE_RAW_UNDER: u64 = 14 << 30;
+
+/// `SUSPECT_RR_RAW_SHARE_BY_SIZE=1` lets it. Off: nobody has seen it run on a card of 12 GB yet.
+fn shares_beside_raw() -> bool {
+    static ON: std::sync::LazyLock<bool> =
+        std::sync::LazyLock::new(|| std::env::var("SUSPECT_RR_RAW_SHARE_BY_SIZE").is_ok_and(|v| v.trim() == "1"));
+    *ON
+}
 
 fn share_under(wine: bool) -> u64 {
     if wine { SHARE_UNDER_WINE } else { SHARE_UNDER }
@@ -2281,6 +2296,49 @@ mod share_hardware_tests {
         );
     }
 
+    /// A card of 12 or 16 GB starts with room for each target and goes over to sharing when memory is short. Beer RR goes
+    /// on having what it binds in memory of its own there, unless the switch says no.
+    #[test]
+    #[ignore = "requires a D3D12 adapter"]
+    fn d3d12_beer_rr_keeps_its_textures_when_a_card_with_room_goes_over_to_sharing() {
+        const NAME: &str = concat!(module_path!(), "::d3d12_beer_rr_keeps_its_textures_when_a_card_with_room_goes_over_to_sharing");
+        const KEPT: &str = "SUSPECT_TEST_RAW_KEPT";
+        let Ok(kept) = std::env::var(KEPT) else {
+            for (kept, switch) in [("1", None), ("0", Some("0"))] {
+                let env = [
+                    (KEPT, Some(kept)), ("SUSPECT_RR_RAW_SHARED_POOL", switch), ("SUSPECT_ALIAS_SHARE", None), ("SUSPECT_UMA", Some("0")),
+                    ("SUSPECT_RR_RAW", Some("1")),
+                ];
+                crate::cardmem::isolated_gpu_test_env(NAME, None, &env, || unreachable!("the child has a case"));
+            }
+            return;
+        };
+        let host = crate::host::host().expect("real D3D12 host");
+        let budget = 14_500u64 << 20;
+        crate::cardmem::use_test_card([16 << 30, budget, 1 << 30]);
+        if !crate::cardmem::may_share_by_need() || crate::cardmem::share_pool() {
+            eprintln!("skipped: the pool of this host shares by the card alone, or never");
+            return;
+        }
+        assert_eq!(crate::rrraw::fits_the_pool(None), Ok(()), "it starts, whatever the render size: there is room");
+        assert!(crate::rrraw::arm(crate::rrraw::ArmReport {
+            sites: crate::rrraw::ArmReport::ALL_SITES,
+            hooks: 0,
+            title: crate::rrraw::TitleMode::Beer,
+            reason: "ok",
+        }));
+        let (kind, flags, protect) = crate::regions::POOL;
+        crate::regions::mapped_pages_from(same_pages);
+        for (used, short) in [(1u64 << 30, false), (budget * 90 / 100, true)] {
+            crate::cardmem::use_test_card([16 << 30, budget, used]);
+            crate::frame::begin_next();
+            crate::regions::reserved(BASE, 2 * PART, kind, flags, protect, false);
+            let texture = title_texture(&host.device, BASE, 4096);
+            let copy = crate::resource::host_copy(texture.as_raw().cast()).expect("texture");
+            assert_eq!(crate::rrraw::require_own(&copy).is_ok(), !short || kept == "1", "memory short: {short}");
+        }
+    }
+
     /// The title's own calls on a real device, with made-up figures of a card.
     #[test]
     #[ignore = "requires a D3D12 adapter"]
@@ -2289,7 +2347,11 @@ mod share_hardware_tests {
         const RAW: &str = "SUSPECT_TEST_RAW_ARMED";
         let Ok(raw) = std::env::var(RAW) else {
             for raw in ["1", "0"] {
-                let env = [(RAW, Some(raw)), ("SUSPECT_ALIAS_SHARE", None), ("SUSPECT_UMA", Some("0")), ("SUSPECT_RR_RAW", Some("1"))];
+                let env = [
+                    (RAW, Some(raw)), ("SUSPECT_ALIAS_SHARE", None), ("SUSPECT_UMA", Some("0")), ("SUSPECT_RR_RAW", Some("1")),
+                    // (On, `crate::rrraw::own` would keep this texture out whatever the headroom says.)
+                    ("SUSPECT_RR_RAW_SHARED_POOL", Some("0")),
+                ];
                 crate::cardmem::isolated_gpu_test_env(NAME, None, &env, || unreachable!("the child has a case"));
             }
             return;

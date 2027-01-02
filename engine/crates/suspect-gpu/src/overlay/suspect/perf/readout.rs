@@ -308,7 +308,7 @@ fn warp_rows(fw: crate::framewarp::OverlayStats) -> Vec<(&'static str, String, R
         return vec![(label, tr("perf.warp_ready", "ready").to_owned(), theme::DIM)];
     }
     vec![
-        (label, tr("perf.warp_on", "on").to_owned(), theme::BRIGHT),
+        (label, tr("perf.warp_on", "on").to_owned(), theme::ACCENT),
         (tr("perf.input_age", "Input age"), format!("{:.1} ms", fw.age_ms), theme::WHITE),
         (tr("perf.warp_turned", "Picture turned by"), format!("{:.1}\u{00B0}", fw.degrees), theme::WHITE),
     ]
@@ -418,8 +418,8 @@ pub(super) mod tests {
     #[test]
     fn pool_parts_keep_the_large_ones_and_add_up_the_rest() {
         let names = ["a", "b", "c", "d", "e", "f", "g", "h", "i"];
-        let mut parts: Vec<PoolPart> = names.iter().map(|&n| (n, 1u64 << 30, theme::BRIGHT)).collect();
-        parts.push(("tiny", 1 << 20, theme::BRIGHT));
+        let mut parts: Vec<PoolPart> = names.iter().map(|&n| (n, 1u64 << 30, theme::ACCENT)).collect();
+        parts.push(("tiny", 1 << 20, theme::ACCENT));
         let used = (10u64 << 30) + (1 << 20);
         let out = pool_parts(parts, used);
         assert_eq!(out.len(), MOST_POOLS);

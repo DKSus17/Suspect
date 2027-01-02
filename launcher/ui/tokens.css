@@ -1,0 +1,217 @@
+/* Suspect 3.0.0 · tokens v2 · identidad definitiva (web inmersiva).
+   Medidas en px del lienzo de referencia 1585x992 (px_real = px_ref * s).
+   Origen de cada valor: design-system-v2.md §2 y §3.
+   Bloque 1 (:root) = fichas. Bloque 2 = modos. Bloque 3 = receta del material (usa --gx/--gy por elemento:
+   por eso NO puede ir dentro de :root, donde var() se resolvería una sola vez). */
+
+/* ───────────── 1. FICHAS ───────────── */
+:root{
+  color-scheme:dark;
+  --ref-w:1585; --ref-h:992;
+
+  /* Paleta: seis colores */
+  --ink:#020307;        /* negro profundo */
+  --night:#091727;      /* azul noche */
+  --crystal:#132f52;    /* azul cristal */
+  --ice:#9ae2ff;        /* azul hielo: acento, bordes iluminados, estados activos */
+  --white:#f8faff;      /* blanco frío */
+  --text-2:#c3d1e4;     /* texto secundario */
+
+  /* Texto */
+  --text:var(--white);
+  --text-3:#8594ac;                  /* terciario: versión, pie, leyendas. Nunca etiquetas ni valores */
+  --text-on-light:#071325;           /* sobre cristal blanco */
+  --title-fill:linear-gradient(172deg,#fff 37%,#bacfed 82%,#89a5c9); /* títulos de exhibición, con background-clip:text */
+
+  /* Fondo y ambiente */
+  --bg:var(--ink);
+  --fog-core:var(--crystal);         /* Native; Classic: #0e2440 (§5c) */
+  --bg-shade:linear-gradient(180deg,#010307aa,transparent 19%,transparent 73%,#01030896);
+  --beam:radial-gradient(ellipse 50% 1px at 50% 50%,#d1ebff99,transparent 90%),radial-gradient(ellipse 43% 5% at 50% 50%,#388fff4f,transparent 90%),radial-gradient(ellipse 37% 26% at 50% 50%,#19427a36,transparent);
+  --beam-gain:.6;                    /* reposo; 1 en transiciones */
+
+  /* Cristal ahumado */
+  --glass-tint:rgb(9 23 39/.62);     /* panel */
+  --glass-tint-rail:rgb(9 23 39/.74);/* barra lateral: estrecha, con la S justo detrás */
+  --glass-tint-over:rgb(7 16 30/.84);/* popup, diálogo, toast, tooltip */
+  --glass-sheen:linear-gradient(145deg,#dae6ff15,transparent 74%,#caddff19);
+  --glass-border:#dfeaff50;
+  --glass-depth:inset 0 1px 4px #d7efff38,inset 0 -2px 8px #9bc0ff30,0 8px 34px #0003;
+  --glass-depth-over:inset 0 1px 5px #f0f8ff40,inset 0 -2px 15px #9bc0ff25,0 17px 72px #010309b0;
+  --glass-blur:40px; --glass-blur-sm:23px; --glass-sat:145%;
+  --spec:#d5e5ff23;                  /* brillo especular interior */
+  --edge-hi:#f8faff; --edge-ice:#9ae2ff9c; --edge-ice-soft:#9ae2ff38; --edge-end:#edf6ffc7; /* borde iluminado: blanco frío → azul hielo */
+  --scrim:#010309b8; --scrim-blur:20px;       /* diálogo */
+  --scrim-light:#01030966;                    /* popup y menú: sin desenfoque */
+
+  /* Líneas y grosores */
+  --line:#d4e4ff45;                  /* separador de fila */
+  --line-soft:rgb(193 211 247/.16);  /* rejilla, separador secundario */
+  --line-strong:#e6ecff7a;           /* divisor principal de panel */
+  --bw:1.25px;                       /* borde de cristal; nunca menos de 1 px físico */
+
+  /* Estados */
+  --hover:#dde7ff16; --hover-strong:#e5f2ff24; --pressed:#dde7ff2e; --current:#ffffff14;
+  --press-scale:.97;
+  --focus:var(--ice); --focus-w:2.5px; --focus-gap:3px;
+  --disabled-opacity:.5;
+
+  /* Acento azul hielo */
+  --accent:var(--ice);
+  --accent-glow:#63baff;
+  --led-shadow:0 0 12px #63baff,inset 0 0 3px #fff;
+  --switch-off:#d6e0ec55;
+  --switch-off-shadow:inset 0 0 5px #fff3;
+  --switch-on:linear-gradient(180deg,#b9ecff,#9ae2ff 55%,#7ccdf3);
+  --switch-on-shadow:inset 0 0 0 1px #e9f9ffb0,0 0 18px #9ae2ff55;
+  --thumb:#f8faff;
+  --thumb-shadow:0 1px 2px #05203c99,0 2px 6px #05203c66;
+  --nav-tile:linear-gradient(140deg,#e7eeff5c,#ffffff14 65%,#9ae2ff38);
+  --nav-tile-shadow:inset 0 0 0 1px #f8faff66,inset 0 1px 8px #f8faff55,0 2px 10px #0004,0 0 22px #9ae2ff26;
+  --pill:linear-gradient(170deg,#f3f8ff55,#f5f8ff23 65%,#ccdafa4f);
+  --pill-border:#eef5ff94;
+  --pill-shadow:inset 0 1px 5px #ffffff52,inset 0 -2px 8px #f1f8ff22,0 2px 8px #0003;
+  --track:#d6e0ec33;
+  --fill:linear-gradient(90deg,#f8faff,#9ae2ff);
+  --fill-glow:0 0 12px #63baff66;
+
+  /* Cristal blanco y metal pulido */
+  --silver-play:linear-gradient(175deg,#fff,#edf0f7 50%,#c2cadd);
+  --silver-play-border:#fffffff5;
+  --silver-play-shadow:inset 0 1px 2px #fff,inset 0 -3px 8px #fff,0 4px 22px #0005,0 6px 40px #d4e5ff29;
+  --silver-primary:linear-gradient(168deg,#fff 15%,#ccddf3);
+  --silver-primary-shadow:0 1px 12px #649fff25,inset 0 0 7px #fff;
+  --silver-seg:linear-gradient(176deg,#fff,#bfc7d5);
+  --silver-seg-shadow:inset 0 0 0 1px #fffd,inset 0 -2px 6px #fff9,0 3px 16px #0004;
+  --silver-hover-shadow:inset 0 0 15px #ffffff50,0 0 32px #639eff57;
+  --seg-rail:#e5f3ff12;
+  --seg-rail-shadow:inset 0 -1px 8px #fff1;
+  --link-rule:#99b4d588;             /* subrayado del botón de texto */
+
+  /* Semánticos: solo punto, icono, borde de 1 px y texto corto; nunca rellenos */
+  --ok:var(--ice);
+  --warn:#f2d29b; --warn-glow:#f2d29b80;
+  --error:#f2a0a8; --error-glow:#f2a0a880;
+  --close-hover:rgb(242 160 168/.22);
+
+  /* Radios */
+  --r-panel:72px; --r-sidebar:43.5px; --r-tile:22px; --r-pill:999px;
+  --r-seg:26px; --r-seg-thumb:21px; --r-popup:40px; --r-item:24px; --r-dialog:58px;
+  --r-card:34px; --r-toast:36px; --r-input:19px; --r-tip:14px; --r-hit:16px;
+
+  /* Espaciado y rejilla (geometría de las dos imágenes) */
+  --content-x:535px; --content-w:969px; --pad-panel:64px;
+  --row-h:67.4px; --row-h-tall:104px; --popup-item-h:67px;
+
+  /* Tipografía: Inter Variable */
+  --font:Inter,"Segoe UI",sans-serif;
+  --ls-display:-.055em; --ls-body:-.02em; --ls-button:-.025em; --ls-link:-.028em; --ls-eyebrow:.14em;
+  --ls-version:-.03em; --ls-figure:-.04em; --ls-tip:-.01em;
+  --t-brand:730 32.5px/1 var(--font);
+  --t-version:550 21px/1 var(--font);
+  --t-game:740 80.5px/.98 var(--font);
+  --t-title:700 74.5px/1.03 var(--font);
+  --t-eyebrow:550 17px/1.5 var(--font);       /* + mayúsculas y --ls-eyebrow */
+  --t-status:500 26px/1.2 var(--font);
+  --t-context:410 27px/1.2 var(--font);
+  --t-tab:530 27.5px/1.24 var(--font);
+  --t-row:500 28.2px/1.12 var(--font);
+  --t-value:400 26.8px/1.12 var(--font);
+  --t-seg:500 27px/1 var(--font); --w-seg-on:650;
+  --t-play:650 36.5px/1 var(--font);
+  --t-primary:625 29px/1.3 var(--font);
+  --t-link:550 28px/1.1 var(--font);
+  --t-figure:640 45px/1 var(--font);          /* + tabular-nums */
+  --t-legend:480 23px/1.3 var(--font);
+  --t-cell:450 27px/1.2 var(--font);
+  --t-popup:500 26.5px/1.2 var(--font);
+  --t-drum:610 54px/1.16 var(--font); --ls-drum:-.076em;
+  --t-dialog-title:660 46px/1.05 var(--font); --ls-dialog-title:-.063em;
+  --t-dialog-body:410 26px/1.45 var(--font); --ls-dialog-body:-.025em;
+  --t-toast:500 23px/1.3 var(--font);
+  --t-tip:500 19px/1.2 var(--font);
+  --t-foot:480 19px/1.4 var(--font);
+
+  /* Movimiento */
+  --ease:cubic-bezier(.25,.1,.25,1);           /* «ease» de la web */
+  --ease-cam:cubic-bezier(.333,0,.667,1);      /* smoothstep exacto: cámara, S, panel */
+  --spring:linear(0,.0921,.2844,.4925,.6739,.813,.9094,.9697,1.0032,1.0185,1.0227,1.0209,1.0167,1.012,1.0078,1.0045,1.0022,1.0008,1); /* k=380 c=30 m=1, 450 ms */
+  --dur-color:200ms; --dur-move:250ms; --dur-switch:280ms; --dur-pane:280ms; --dur-tab:300ms;
+  --dur-indicator:320ms; --dur-panel:380ms; --dur-cam:420ms; --dur-spring:450ms;
+  --dur-overlay-in:250ms; --dur-overlay-out:200ms; --dur-tip:200ms; --tip-delay:500ms;
+  --dur-intro:1800ms; --toast-stay:3000ms;
+}
+
+/* ───────────── 2. MODOS ───────────── */
+/* Ligero / transparencia desactivada: cristal opaco, sin desenfoque. */
+:root.is-opaque{
+  --glass-tint:linear-gradient(145deg,#10233c,#071120);
+  --glass-tint-rail:linear-gradient(145deg,#10233c,#071120);
+  --glass-tint-over:linear-gradient(145deg,#0e1f36,#060e1b);
+  --glass-blur:0px; --glass-blur-sm:0px; --scrim-blur:0px; --scrim:#010309d9;
+}
+/* Contraste alto. */
+:root.is-contrast{
+  --glass-tint:#020307; --glass-tint-rail:#020307; --glass-tint-over:#020307;
+  --glass-sheen:none; --spec:transparent;
+  --glass-border:#f8faff;
+  --glass-depth:none; --glass-depth-over:none;
+  --glass-blur:0px; --glass-blur-sm:0px; --scrim-blur:0px; --scrim:#010309f2;
+  --line:#edf6ff96; --line-soft:#edf6ff66; --line-strong:#f8faff;
+  --text-2:#f8faff; --text-3:#c3d1e4; --switch-off:#1b2740; --switch-off-shadow:inset 0 0 0 2px #c3d1e4; --pill-border:#f8faff;
+  --title-fill:linear-gradient(#f8faff,#f8faff);
+  --focus-w:3px;
+}
+:root.is-contrast .glass::after{display:none}
+/* Movimiento reducido (ajuste propio o prefers-reduced-motion). */
+:root.is-still{
+  --dur-color:0ms; --dur-move:0ms; --dur-switch:0ms; --dur-pane:80ms; --dur-tab:0ms;
+  --dur-indicator:0ms; --dur-panel:0ms; --dur-cam:0ms; --dur-spring:0ms;
+  --dur-overlay-in:80ms; --dur-overlay-out:80ms; --dur-tip:0ms; --dur-intro:0ms;
+  --spring:linear(0,1); --press-scale:1;
+}
+/* Launcher minimizado, oculto o con el juego en marcha: nada se anima ni se desenfoca. */
+:root.is-suspended *,:root.is-suspended *::before,:root.is-suspended *::after{
+  animation-play-state:paused!important; transition:none!important;
+  backdrop-filter:none!important; -webkit-backdrop-filter:none!important;
+}
+
+/* ───────────── 3. MATERIAL ───────────── */
+/* Liquid Glass. El elemento debe estar posicionado (relative/absolute/fixed).
+   --gx/--gy: posición del cursor dentro del elemento (px); sin cursor valen 10 % / 0 %.
+   --spec-w/--spec-h y --edge-w/--edge-h: tamaño de la mancha de luz según la superficie. */
+@property --gx{syntax:"<length-percentage>";inherits:true;initial-value:10%}
+@property --gy{syntax:"<length-percentage>";inherits:true;initial-value:0%}
+.glass,.silver-play{transition:--gx var(--dur-move) var(--ease),--gy var(--dur-move) var(--ease)}
+.glass{
+  border:var(--bw) solid var(--glass-border);
+  background:
+    radial-gradient(ellipse var(--spec-w,420px) var(--spec-h,260px) at var(--gx,10%) var(--gy,0%),var(--spec),transparent 98%),
+    var(--glass-sheen),
+    var(--glass-fill,var(--glass-tint));
+  box-shadow:var(--glass-shadow,var(--glass-depth));
+  backdrop-filter:blur(var(--glass-b,var(--glass-blur))) saturate(var(--glass-sat));
+  -webkit-backdrop-filter:blur(var(--glass-b,var(--glass-blur))) saturate(var(--glass-sat));
+}
+.glass::after{
+  content:"";pointer-events:none;position:absolute;inset:calc(var(--bw)*-1);border-radius:inherit;padding:var(--bw);
+  background:
+    radial-gradient(ellipse var(--edge-w,360px) var(--edge-h,220px) at var(--gx,16%) var(--gy,0%),var(--edge-hi),var(--edge-ice) 32%,transparent 88%),
+    linear-gradient(129deg,var(--edge-hi) 0%,transparent 25%,var(--edge-ice-soft) 55%,transparent 76%,var(--edge-end));
+  mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);mask-composite:exclude;
+  -webkit-mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);-webkit-mask-composite:xor;
+}
+.glass.is-rail{--glass-fill:var(--glass-tint-rail);--spec-w:120px;--spec-h:140px;--edge-w:120px;--edge-h:160px}
+.glass.is-over{--glass-fill:var(--glass-tint-over);--glass-shadow:var(--glass-depth-over);--glass-b:var(--glass-blur-sm);--spec-w:260px;--spec-h:160px;--edge-w:240px;--edge-h:150px}
+.glass.is-small{--glass-b:var(--glass-blur-sm);--spec-w:160px;--spec-h:100px;--edge-w:140px;--edge-h:86px}
+
+/* Luz volumétrica de fondo. --fog-x/--fog-y = centro de la S (los mueve la escena en este mismo elemento). */
+.fog{background:radial-gradient(ellipse 42% 52% at var(--fog-x,33.6%) var(--fog-y,51.4%),var(--fog-core) 0%,var(--night) 50%,#030710 80%,transparent),var(--ink)}
+
+/* Cristal blanco de «Jugar»: el destello sigue al cursor igual que el cristal. */
+.silver-play{
+  color:var(--text-on-light);
+  background:radial-gradient(ellipse 240px 110px at var(--gx,13%) var(--gy,0%),#fff,transparent),var(--silver-play);
+  border:1px solid var(--silver-play-border);
+  box-shadow:var(--silver-play-shadow);
+}

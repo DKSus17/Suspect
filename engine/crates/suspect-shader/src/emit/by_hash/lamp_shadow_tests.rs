@@ -2,6 +2,9 @@ use super::*;
 use crate::gfx10::{self, Fields, Instruction, Operand};
 use std::collections::BTreeSet;
 
+// (Named here: a line in `by_hash.rs`, a source of the translator, would make every kept translation again.)
+mod hsm_cull_tests;
+
 const S_ENDPGM: u32 = 0xBF81_0000;
 const S_MOV_B64_EXEC_S2: u32 = 0xBEFE_0402;
 const LANES: usize = 64;

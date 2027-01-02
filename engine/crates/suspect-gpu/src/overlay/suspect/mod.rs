@@ -1,4 +1,4 @@
-//! VIctory Suspect's own panels: the F10 menu down the left side of the picture
+//! Suspect's own panels: the F10 menu down the left side of the picture
 //! (or a small card in its place) and the F9 monitor in a corner of it (or the
 //! middle of its top).
 //!
@@ -336,11 +336,21 @@ fn run() {
 /// A panel's width, height and pixels, as [`Painter`] gives them.
 type Drawing = (u32, u32, Vec<[u8; 4]>);
 
-/// How opaque the menu's grounds are, percent, where its scene does not say ([`Scene::veil`]).
-const MENU_OPACITY: u32 = 94;
+/// How opaque the menu's grounds are, percent, where its scene does not say ([`Scene::veil`]). An scRGB output is blended
+/// in linear light, where what comes through weighs more: at 98 the third text keeps 4.5:1 over a white of the paper.
+const MENU_OPACITY: u32 = 98;
 
 /// The game is softened behind the menu shown ([`Scene::glass`]).
 static GLASS: AtomicBool = AtomicBool::new(false);
+/// Whether a menu that asks for it gets that ([`ask_menu_blur`]).
+static BLUR: AtomicBool = AtomicBool::new(false);
+
+/// Lets the menu have the game softened behind it where its scene asks for it ([`Scene::glass`]), or not. As the engine
+/// starts it does not: the menu is plain translucent glass and no present blurs anything for it.
+pub fn ask_menu_blur(on: bool) {
+    BLUR.store(on, Ordering::Relaxed);
+    draw_again(Kind::Menu);
+}
 /// Where the menu shown is ([`Scene::at`]), as the bits of its two shares.
 static AT: AtomicU64 = AtomicU64::new(AT_THE_SIDE);
 /// (Not a number, twice.)
@@ -356,7 +366,7 @@ struct Look {
 
 impl Look {
     fn of(scene: &Scene) -> Look {
-        Look { glass: scene.glass, at: scene.at }
+        Look { glass: scene.glass && BLUR.load(Ordering::Relaxed), at: scene.at }
     }
 
     fn note(self, kind: Kind) {

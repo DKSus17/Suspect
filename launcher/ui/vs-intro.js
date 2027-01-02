@@ -1,21 +1,4 @@
-// Decorative only. Start timing after the real artwork has been painted.
-const mark = document.querySelector('.mark');
-const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
-
-async function fillLogo() {
-  await mark.querySelector('img').decode();
-  await frame();
-  await frame();
-  mark.classList.add('filling');
-  const rise = mark.querySelector('.level').getAnimations()[0];
-  if (rise) await rise.finished;
-  mark.className = 'mark complete';
-  await new Promise(resolve => setTimeout(resolve, 320));
-}
-
-fillLogo().catch(() => {
-  mark.className = 'mark complete';
-}).finally(() => {
-  // The native window has no title bar and grants no commands to this page.
-  document.title = 'SUSPECT-ready';
-});
+// Decorative only: the mark is on screen while the launcher loads, and the launcher's own intro follows in its window.
+// The native window has no title bar and grants no commands to this page: the title is the signal.
+requestAnimationFrame(() => requestAnimationFrame(() => { document.title = 'SUSPECT-ready'; }));
+setTimeout(() => { document.title = 'SUSPECT-ready'; }, 400);

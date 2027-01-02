@@ -33,7 +33,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from medir import compare, frames, plans, stats  # noqa: E402
-from medir.runner import EXE, PICTURES, Runner, Stop  # noqa: E402
+from medir.runner import EXE, EXES, PICTURES, Runner, Stop, program_in  # noqa: E402
 
 MEASURES = REPO / "build" / "measure"
 SWITCHES = Path(__file__).resolve().parent / "medir" / "switches-tonight.json"
@@ -61,14 +61,14 @@ def read_programs(items, runtime):
         folder = Path(folder)
         if not folder.name or not NAME.fullmatch(name) or name in out:
             fail(f"--program {item}: se escribe nombre=carpeta, con nombres distintos")
-        if not (folder / EXE).is_file():
+        if not program_in(folder).is_file():
             fail(f"no hay {EXE} en {folder}")
         info = folder / "build-info.json"
         if info.is_file() and str(compare.read_json(info).get("tag", "")).startswith("pgo-train"):
             fail(f"{name} es el motor de entrenar: va lento a propósito y no se mide")
         if not any(d and (Path(d) / "D3D12" / "D3D12Core.dll").is_file() for d in (folder, runtime)):
             fail(f"a {name} le faltan sus DLL (D3D12, dlss...): da con --runtime la carpeta de una versión instalada")
-        out[name] = (folder.resolve(), sha256(folder / EXE))
+        out[name] = (folder.resolve(), sha256(program_in(folder)))
     return out
 
 
@@ -150,7 +150,8 @@ def prepare(args):
         for n, (source, _) in programs.items():
             to = folder / "programs" / n
             if args.runtime:
-                shutil.copytree(args.runtime, to, ignore=shutil.ignore_patterns("mods", "logs", "*.pdb", "build-info.json", EXE))
+                # Not the installed version's own program, whatever its name: the one that runs is the one measured.
+                shutil.copytree(args.runtime, to, ignore=shutil.ignore_patterns("mods", "logs", "*.pdb", "build-info.json", *EXES))
             shutil.copytree(source, to, dirs_exist_ok=True, ignore=shutil.ignore_patterns("mods", "logs", "*.pdb", "build.log"))
         shutil.copytree(data, folder / "data-original", ignore=shutil.ignore_patterns("*.dmp"))
         if args.cache_from:
@@ -199,7 +200,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--plan", choices=["check", "same", "variants", "mixed", "night"])
     p.add_argument("--name", help="the session's folder in build\\measure")
-    p.add_argument("--program", action="append", metavar="NAME=FOLDER", help="a folder with victory-suspect.exe; the first is the base")
+    p.add_argument("--program", action="append", metavar="NAME=FOLDER", help="a folder with suspect-classic.exe (victory-suspect.exe up to 2.4.0); the first is the base")
     p.add_argument("--runtime", help="an installed version of the engine: its DLL folders go with every program")
     p.add_argument("--cache-from", help="caches to start from (copied), such as those of the training")
     p.add_argument("--switches", default=SWITCHES, help="the switches of the mixed plan")
@@ -211,7 +212,9 @@ def main():
     p.add_argument("--route", action="append", help="route files instead of scripts\\medir\\routes")
     p.add_argument("--menu-script", help="an input script of the engine that gets from the menu to the city")
     p.add_argument("--seed", type=int, default=20)
-    p.add_argument("--player-home", default=Path(os.environ.get("LOCALAPPDATA", ".")) / "VIctorySuspect", help="only read, to copy saves and settings")
+    # Suspect from 3.0.0 on; a PC whose launcher has not renamed it yet still has VIctorySuspect.
+    local = Path(os.environ.get("LOCALAPPDATA", "."))
+    p.add_argument("--player-home", default=local / ("Suspect" if (local / "Suspect").is_dir() else "VIctorySuspect"), help="only read, to copy saves and settings")
     p.add_argument("--game", help="game_scarlett_master.exe, if not where the launcher has it")
     p.add_argument("--resume", metavar="NAME")
     p.add_argument("--retry-failed", action="store_true", help="with --resume: the failed runs too")

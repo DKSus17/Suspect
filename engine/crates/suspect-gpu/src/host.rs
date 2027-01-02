@@ -2610,6 +2610,9 @@ fn host_init() -> Option<&'static Host> {
             Err(e) => {
                 suspect_shader::emit::sites::set_host_rt(false, false, false);
                 tracing::error!(error = %e, "host device: no D3D12 device; command lists will not run");
+                // (No log is written in tests, and those that need the card pass without it.)
+                #[cfg(test)]
+                eprintln!("no D3D12 device: {e}");
                 None
             }
         })
@@ -8775,6 +8778,18 @@ fn untold(t: &Touch, newest: &Touch) -> u32 {
 fn bracketed(t: &Touch, f: &Touch, floor: u64) -> u32 {
     let into = floor > f.from;
     f.textures.iter().filter(|(k, u)| u.bracket && (into || !u.write) && !t.textures.contains_key(*k)).count() as u32
+}
+
+/// The lists of frame generation's sent while the card may still have been running compute flights, and those of them the
+/// graphics queue was told to wait for such a flight for ([`Host::behind_own`]), since the start.
+pub(crate) static OWN_BEHIND: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
+/// The compute queue's fence value a list of frame generation's that touches `own` runs behind ([`Host::behind_own`]): that
+/// of the newest of `flights` (oldest first) that shares something with it ([`meet`]) or of which it is not known what it
+/// touches; 0 if there is none, which asks for no wait. Not [`across`], which also waits for flights that name none of these
+/// textures: this list names all it uses. (After Darner's of the same name, GPL-3.0-or-later.)
+fn own_behind(own: &Touch, flights: &[(u64, Option<&Touch>)]) -> u64 {
+    flights.iter().rev().find(|(_, other)| other.is_none_or(|other| meet(own, other).order)).map_or(0, |&(fence, _)| fence)
 }
 
 /// [`Host::graphics_lists`] and [`Host::compute_lists`]: submission `t` to
@@ -15276,6 +15291,29 @@ impl Host {
         // landing wakes: not here, on the thread the frame waits for, nor
         // on the relay, whose landings every settle waits for.)
         drop(submitted);
+    }
+
+    /// Before a list of frame generation's that reads the title's `textures` (by host copy): the graphics queue goes behind
+    /// the compute flights in the air that touch one of them ([`own_behind`]), and behind no other. Without it the list could
+    /// copy the shown picture, or a plane of the interface over it, before the card had finished writing it: what was there
+    /// of an earlier frame then went into the generated one. Compute work sent later does not wait for the list: the title
+    /// writes a picture again only frames after it was shown. Not under the graphics queue's lock, which it takes itself.
+    pub(crate) fn behind_own(&self, textures: impl IntoIterator<Item = usize>) {
+        use crate::queues::{COMPUTE, GRAPHICS};
+        self.join_t4_pending_graphics(crate::t4::CrossJoinReason::SyncOrPresent);
+        if self.signalled[COMPUTE].load(Ordering::Acquire) == 0 {
+            return;
+        }
+        let mut touch = Touch::default();
+        for key in textures {
+            touch.textures.insert(key, TexUse { write: false, bracket: true });
+        }
+        // (None: the card has run all that was sent to the compute queue.)
+        if let Some(behind) = self.flights(COMPUTE, 0, |flights, _| own_behind(&touch, flights)) {
+            let waited = behind != 0 && self.order(GRAPHICS, behind, crate::queues::WHY_SHARED);
+            OWN_BEHIND[0].fetch_add(1, Ordering::Relaxed);
+            OWN_BEHIND[1].fetch_add(u64::from(waited), Ordering::Relaxed);
+        }
     }
 
     /// Runs `list`, a closed list of frame generation's
@@ -25777,7 +25815,7 @@ impl Host {
             }
         };
         crate::hostmem::heap(pool, &heap);
-        crate::residency::set_heap(&self.device, &heap, crate::residency::Priority::Elevated);
+        crate::residency::buffer_heap(&self.device, &heap, Some(crate::residency::Priority::Elevated));
         let buffer = self.uav_buffer_from(&heap, lead, size)?;
         note_buffer("unordered access, over a heap of its own", &buffer, size);
         Some((buffer, heap))
@@ -25826,7 +25864,7 @@ impl Host {
             }
         };
         crate::hostmem::heap(pool, &heap);
-        crate::residency::set_heap(&self.device, &heap, crate::residency::Priority::Elevated);
+        crate::residency::buffer_heap(&self.device, &heap, Some(crate::residency::Priority::Elevated));
         let buffer = self.uav_buffer_from(&heap, lead, size)?;
         let empty = D3D12_RANGE { Begin: 0, End: 0 };
         let mut ptr: *mut std::ffi::c_void = std::ptr::null_mut();
@@ -26946,6 +26984,34 @@ mod lazy_touch_and_submit_tests {
     #[test]
     fn clone_step_shadow_returns_none_for_out_of_bounds() {
         assert!(clone_step_shadow(&[], 0, 0).is_none());
+    }
+
+    #[test]
+    fn frame_generations_list_waits_only_for_compute_work_on_its_own_textures() {
+        const SHOWN: usize = 0x1000;
+        const PLANE: usize = 0x2000;
+        const OTHER: usize = 0x3000;
+        let touch = |key: usize, write: bool, bracket: bool| {
+            let mut t = Touch::default();
+            t.textures.insert(key, TexUse { write, bracket });
+            t
+        };
+        let mut own = touch(SHOWN, false, true);
+        own.textures.insert(PLANE, TexUse { write: false, bracket: true });
+        let writes_shown = touch(SHOWN, true, false);
+        let reads_plane = touch(PLANE, false, false);
+        let writes_other = touch(OTHER, true, false);
+
+        assert_eq!(own_behind(&own, &[]), 0);
+        assert_eq!(own_behind(&own, &[(5, Some(&writes_shown))]), 5);
+        // A read too: the list takes the plane to another layout.
+        assert_eq!(own_behind(&own, &[(5, Some(&reads_plane))]), 5);
+        // The newest that shares something, not the newest.
+        assert_eq!(own_behind(&own, &[(5, Some(&writes_shown)), (6, Some(&reads_plane)), (7, Some(&writes_other))]), 6);
+        // None names a texture of the list's: no wait.
+        assert_eq!(own_behind(&own, &[(5, Some(&writes_other))]), 0);
+        // Not known what it touches: behind it.
+        assert_eq!(own_behind(&own, &[(5, None), (6, Some(&writes_other))]), 5);
     }
 
     #[test]

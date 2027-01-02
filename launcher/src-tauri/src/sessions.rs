@@ -10,6 +10,11 @@ use std::collections::BTreeMap;
 
 pub const MOST: usize = 300;
 
+/// The menu that launchers up to 2.4.0 put into an engine, as a session with it is noted, and one with its loader in
+/// place whose menu was not there.
+pub const MENU: &str = "SUSPECT Menu";
+pub const NO_MENU: &str = "VISE (menu missing)";
+
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default)]
 pub struct Session {
@@ -44,13 +49,17 @@ pub fn load(home: &Home) -> Vec<Session> {
         Vec::new()
     });
     all.iter_mut().filter_map(|s| s.settings.get_mut("mods")).for_each(menu_of_then);
+    // (A launcher before 3.3.1 kept the words SUSPECT NATIVE ended with, and not the cause they name.)
+    for s in all.iter_mut().map(|s| &mut s.summary).filter(|s| s.cause.is_empty()) {
+        s.cause = crate::logscan::cause(&s.ending).into();
+    }
     all
 }
 
 /// An earlier launcher noted a session with the name of the menu it had ("<name> + 2").
 fn menu_of_then(mods: &mut String) {
     let name = mods.split(" + ").next().unwrap_or_default();
-    if ![crate::mods::MENU, crate::mods::NO_MENU].contains(&name) && name.parse::<u32>().is_err() {
+    if ![MENU, NO_MENU].contains(&name) && name.parse::<u32>().is_err() {
         mods.replace_range(..name.len(), "Mod menu");
     }
 }
@@ -138,6 +147,8 @@ pub fn compare(a: &Session, b: &Session) -> Comparison {
     };
     let mb = |v: u64| (v > 0).then_some(v as f64);
     let rows = [
+        // (First: the others count the menus too, where one session may have stood for longer.)
+        ("world_fps", (a.summary.world_fps, b.summary.world_fps), Some(true)),
         ("real_fps", (fps_a, fps_b), Some(true)),
         ("presented_fps", (a.summary.presented_fps, b.summary.presented_fps), Some(true)),
         ("low1", stat(|s| s.low1_fps), Some(true)),
@@ -205,6 +216,15 @@ mod tests {
     }
 
     #[test]
+    fn should_know_the_cause_of_a_session_an_earlier_launcher_kept() {
+        let s = Scratch::new("sessions-cause");
+        for ending in ["the game ends here: the picture needs more room at one time than there is; a lower DLSS mode", "the game ends here: a crash at x+0x1", ""] {
+            add(&s.0, Session { summary: Summary { ending: ending.into(), ..Summary::default() }, ..session(1, 30.0) }).unwrap();
+        }
+        assert_eq!(load(&s.0).iter().map(|s| s.summary.cause.clone()).collect::<Vec<_>>(), ["picture_room", "", ""]);
+    }
+
+    #[test]
     fn should_compare_two_sessions_and_name_what_else_differs() {
         let (a, mut b) = (session(1, 20.0), session(2, 25.0));
         b.settings.insert("upscaler".into(), "off".into());
@@ -221,6 +241,10 @@ mod tests {
         let mut b = session(2, 25.0);
         b.stats = None;
         b.summary.real_fps = Some(40.0);
+        // The world alone goes before all that also has the menus.
+        b.summary.world_fps = Some(35.0);
+        let first = &compare(&session(1, 20.0), &b).lines[0];
+        assert_eq!((first.key, first.b), ("world_fps", Some(35.0)));
         assert_eq!(compare(&session(1, 20.0), &b).lines.iter().find(|l| l.key == "real_fps").map(|l| (l.a, l.b)), Some((None, Some(40.0))));
     }
 }

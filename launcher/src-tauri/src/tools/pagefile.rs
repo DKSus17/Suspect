@@ -213,6 +213,22 @@ fn read() -> Result<Vec<Vec<u16>>, u32> {
     entries(&open(KEY_QUERY_VALUE)?)
 }
 
+/// The drive of a page file whose size Windows looks after: the ones without sizes, or with both at 0.
+fn managed(entry: &[u16]) -> Option<char> {
+    let text = String::from_utf16_lossy(entry);
+    let sizes: Vec<&str> = text.split_whitespace().skip_while(|part| !part.to_ascii_lowercase().ends_with(".sys")).skip(1).collect();
+    sizes.iter().all(|s| *s == "0").then(|| drive_of(entry)).flatten()
+}
+
+/// Whether Windows can make its page file `mb` larger by itself when the game asks for it: it looks after its size, and
+/// the drive has room for that and what is always left free. False where any of it cannot be read.
+pub fn grows_by(mb: u64) -> bool {
+    read().unwrap_or_default().iter().filter_map(|e| managed(e)).any(|drive| {
+        let drive = if drive == ANY_DRIVE { system_drive() } else { Ok(drive) };
+        drive.and_then(free_mb).is_ok_and(|free| free > mb + LEFT_FREE_MB)
+    })
+}
+
 /// The elevated run: works the page file out again on this PC and writes it. 0, or Windows' error number.
 pub fn apply() -> u32 {
     let write = || -> Result<(), u32> {
@@ -334,6 +350,14 @@ mod tests {
         assert_eq!(joined(&[]), [0, 0]);
         assert_eq!(split(&[]), Vec::<Vec<u16>>::new());
         assert_eq!(texts(&split(&wide(r"C:\pagefile.sys 1024 2048"))), [r"C:\pagefile.sys 1024 2048"], "without its end");
+    }
+
+    #[test]
+    fn a_page_file_that_windows_looks_after_is_told_from_a_fixed_one() {
+        for (entry, drive) in [(r"?:\pagefile.sys", Some('?')), (r"c:\pagefile.sys 0 0", Some('C')), (r"c:\pagefile.sys 16384 32768", None), (r"D:\pagefile.sys 0 0", Some('D')), ("", None)] {
+            assert_eq!(managed(&wide(entry)).map(|d| d.to_ascii_uppercase()), drive, "{entry}");
+        }
+        assert!(!grows_by(u64::MAX / 2), "no drive has that");
     }
 
     #[test]

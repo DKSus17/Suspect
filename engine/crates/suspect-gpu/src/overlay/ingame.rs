@@ -6,7 +6,7 @@ use std::time::Instant;
 use suspect_ingame_ui::settings::value;
 use suspect_ingame_ui::input::{InputKind, Key};
 use suspect_ingame_ui::{
-    DisplayInfo, FgHealth, FrameSample, GamePauseState, HudCorner, InputEvent, OverlayHost, OverlayShell,
+    DisplayInfo, FgHealth, FrameSample, GamePauseState, HudCorner, InputEvent, NoticeWords, OverlayHost, OverlayShell,
     PerfStats, PerfStatus, PrewarmLook, PrewarmReport, Replays, Routed, SettingId, Settings, SheetState,
 };
 use suspect_ui::primitives::{FramePacket, OutputSpec, Stamp};
@@ -264,6 +264,19 @@ fn change_headings(shell: &mut OverlayShell, text: &TextSystem, step: Option<&'s
     }
 }
 
+/// The notices of a capture and of a bug report in the menu's language.
+fn notice_words() -> NoticeWords {
+    use suspect_core::i18n::own::text;
+    NoticeWords {
+        shot_saved: text("notice.shot_saved"),
+        shot_failed: text("notice.shot_failed"),
+        bundle_making: text("notice.bundle_making"),
+        bundle_saved: text("notice.bundle_saved"),
+        bundle_failed: text("notice.bundle_failed"),
+        mythic: text("notice.badge_mythic"),
+    }
+}
+
 /// Seconds on the clock every overlay event and frame is stamped with.
 pub fn now() -> f64 {
     static EPOCH: OnceLock<Instant> = OnceLock::new();
@@ -279,6 +292,7 @@ pub fn install(host: Box<dyn OverlayHost + Send>, saved: Settings, bench: bool) 
     let mut shell = OverlayShell::new(boot_settings(saved, bench), display, t);
     shell.adopt_timing(&*host);
     shell.set_pause_state(GamePauseState::Loading, t);
+    shell.set_notice_words(notice_words());
     let text = if bench { None } else { adopt_headings(&mut shell) };
     shell.set_prewarm(reported_prewarm(), t);
     let ingame = Ingame {

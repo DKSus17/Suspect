@@ -2,7 +2,7 @@
 //! The Storage page: where the game keeps its caches, saved games and settings, how much each
 //! takes, and the few safe things the player can do with them.
 //!
-//! Places (all below `%LOCALAPPDATA%\VIctorySuspect`, this edition's own):
+//! Places (all below `~/.local/share/Suspect`, this edition's own; `VIctorySuspect` before 3.0.0):
 //! - `suspect-cache` (`SUSPECT_CACHE_DIR`): the translated shaders, the pipelines and their list, the
 //!   decoded DirectStorage store (`dstorage`) and the launcher's "prepared" marks;
 //! - `suspect-cache-2`: the same of the engines after 2.0.0-beta, which take nothing from the other;
@@ -141,20 +141,20 @@ pub fn state(private: &Path, backups: &Path, measure_it: bool) -> StorageState {
 /// Deletes the cache `id` (the game must be closed: the caller checks). Only one of the known
 /// folders, only a real folder (not a link) and only below `private`; the bytes freed.
 pub fn delete_cache(private: &Path, id: &str) -> Result<u64, String> {
-    let (_, path) = cache_dirs(private).into_iter().find(|(i, _)| *i == id).ok_or("unknown cache")?;
+    let (_, path) = cache_dirs(private).into_iter().find(|(i, _)| *i == id).ok_or("cache_other")?;
     // The engines' caches may sit where the player chose: then only their own two folders there.
     let chosen = crate::cachesize::custom_cache(private).is_some_and(|c| c.parent() == path.parent());
     if !chosen && (!path.starts_with(private) || path == private) {
-        return Err("that folder is not one of the game's caches".into());
+        return Err("cache_other".into());
     }
     if !path.exists() {
         return Ok(0);
     }
     if !plain_dir(&path) {
-        return Err("that cache is a link to another folder: delete it by hand".into());
+        return Err("cache_link".into());
     }
     let (bytes, _, _) = measure(&path);
-    std::fs::remove_dir_all(&path).map_err(|e| format!("could not delete everything (a file may be in use): {e}"))?;
+    std::fs::remove_dir_all(&path).map_err(|e| format!("cache_in_use:{e}"))?;
     Ok(bytes)
 }
 
@@ -242,10 +242,10 @@ fn empty(dir: &Path) -> u64 {
     freed
 }
 
-/// `VIctory Suspect Saves 2026-12-08 21-30-05.zip`, or with `prefix` ("before restore").
+/// `Suspect Saves 2026-12-08 21-30-05.zip`, or with `prefix` ("before restore").
 pub fn backup_name(prefix: &str, now: std::time::SystemTime) -> String {
     let (y, mo, d, h, mi, s) = civil(seconds(now) as i64 + local_offset_s());
-    let head = if prefix.is_empty() { "VIctory Suspect Saves".to_string() } else { format!("VIctory Suspect Saves ({prefix})") };
+    let head = if prefix.is_empty() { "Suspect Saves".to_string() } else { format!("Suspect Saves ({prefix})") };
     format!("{head} {y:04}-{mo:02}-{d:02} {h:02}-{mi:02}-{s:02}.zip")
 }
 
@@ -322,7 +322,7 @@ pub fn backup(private: &Path, folder: &Path, prefix: &str) -> Result<Option<Path
     if !plain_dir(&title.join("saves")) {
         return Ok(None);
     }
-    std::fs::create_dir_all(folder).map_err(|e| format!("cannot make the backup folder: {e}"))?;
+    std::fs::create_dir_all(folder).map_err(|e| format!("backup_failed:{e}"))?;
     let mut target = folder.join(backup_name(prefix, std::time::SystemTime::now()));
     let mut n = 2;
     while target.exists() {
@@ -348,7 +348,7 @@ pub fn backup(private: &Path, folder: &Path, prefix: &str) -> Result<Option<Path
     };
     if let Err(e) = write() {
         let _ = std::fs::remove_file(&part);
-        return Err(format!("the backup could not be written: {e}"));
+        return Err(format!("backup_failed:{e}"));
     }
     std::fs::rename(&part, &target).map_err(|e| e.to_string())?;
     Ok(Some(target))
@@ -370,12 +370,12 @@ pub fn restore(private: &Path, zip: &Path, auto_folder: &Path) -> Result<Option<
     let check = unpacked.and_then(|()| {
         let saves = staging.join("saves");
         if !plain_dir(&saves) {
-            return Err("that file is not a backup of saved games made by the launcher (no saves folder inside)".to_string());
+            return Err("backup_other".to_string());
         }
         let mut found = Vec::new();
         crate::saves::find_containers(&saves, 0, &mut found);
         if found.is_empty() {
-            return Err("that backup holds no saved game of this game".to_string());
+            return Err("saves_none".to_string());
         }
         Ok(())
     });
@@ -402,10 +402,10 @@ pub fn restore(private: &Path, zip: &Path, auto_folder: &Path) -> Result<Option<
                 continue;
             }
             if title.join(name).exists() {
-                std::fs::rename(title.join(name), aside.join(name)).map_err(|e| format!("could not move the current {name} aside: {e}"))?;
+                std::fs::rename(title.join(name), aside.join(name)).map_err(|e| format!("backup_restore:{e}"))?;
                 moved.push(name);
             }
-            std::fs::rename(staging.join(name), title.join(name)).map_err(|e| format!("could not put the backup's {name} in place: {e}"))?;
+            std::fs::rename(staging.join(name), title.join(name)).map_err(|e| format!("backup_restore:{e}"))?;
             placed.push(name);
         }
         Ok(())
@@ -442,7 +442,13 @@ pub fn documents() -> Option<PathBuf> {
 }
 
 pub fn default_backups() -> Option<PathBuf> {
-    documents().map(|d| d.join("VIctory Suspect Backups"))
+    documents().map(|d| backups_in(&d))
+}
+
+/// The folder of before 3.0.0 while the player has it, with the backups made until then; else the one of now.
+fn backups_in(documents: &Path) -> PathBuf {
+    let before = documents.join("VIctory Suspect Backups");
+    if before.is_dir() { before } else { documents.join("Suspect Backups") }
 }
 
 #[cfg(test)]
@@ -475,14 +481,23 @@ mod tests {
     }
 
     #[test]
+    fn should_keep_the_backups_in_the_folder_the_player_has_them_in() {
+        let documents = scratch("backups-folder");
+        assert_eq!(backups_in(&documents), documents.join("Suspect Backups"));
+        std::fs::create_dir_all(documents.join("VIctory Suspect Backups")).unwrap();
+        assert_eq!(backups_in(&documents), documents.join("VIctory Suspect Backups"));
+        let _ = std::fs::remove_dir_all(&documents);
+    }
+
+    #[test]
     fn should_name_backups_by_the_date() {
         let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_796_752_945);
         let n = backup_name("", t);
-        assert!(n.starts_with("VIctory Suspect Saves 2026-12-0"), "{n}");
+        assert!(n.starts_with("Suspect Saves 2026-12-0"), "{n}");
         assert!(n.ends_with(".zip"));
         assert_eq!(civil(0), (1970, 1, 1, 0, 0, 0));
         assert_eq!(civil(951_782_400), (2000, 2, 29, 0, 0, 0));
-        assert!(backup_name("before restore", t).starts_with("VIctory Suspect Saves (before restore) "));
+        assert!(backup_name("before restore", t).starts_with("Suspect Saves (before restore) "));
     }
 
     #[test]
@@ -518,7 +533,7 @@ mod tests {
         w.start_file("readme.txt", zip::write::SimpleFileOptions::default()).unwrap();
         w.write_all(b"hello").unwrap();
         w.finish().unwrap();
-        assert!(restore(&private, &bad, &private.join("backups")).is_err());
+        assert_eq!(restore(&private, &bad, &private.join("backups")).unwrap_err(), "backup_other");
         assert_eq!(story(&private), "mine");
         assert!(!private.join("backups").exists(), "nothing written before the check");
         let _ = std::fs::remove_dir_all(&private);

@@ -6,6 +6,7 @@
 //! Both files stay as they are, because the earlier engines go on using them, and a copy of each is kept beside
 //! the note of what was brought and what has no equivalent (`launcher\settings-brought.json`).
 
+use crate::gpu::Arch;
 use crate::home::{self, Config, Home};
 use crate::old_keys;
 use crate::settings::{self, Def};
@@ -46,6 +47,10 @@ pub struct Report {
     pub copies: String,
     /// The keys of 1.x were looked at too. Not by the launchers before 2.1.0, which only listed them as left.
     pub keys: bool,
+    /// The DLSS 5 model of this card was chosen here once, or by the player before: from then on it is the player's.
+    pub route: bool,
+    /// The keys of a PC were given here with a new install: they are not offered again to who changes them.
+    pub pc_keys: bool,
 }
 
 fn note(home: &Home) -> PathBuf {
@@ -273,23 +278,40 @@ pub fn document(home: &Home, cfg: &Config) -> Result<UnifiedDoc, String> {
     Ok(doc)
 }
 
+/// What `[addons]` calls one of `addons::KNOWN`.
+pub fn addon_key(known: &str) -> Option<&'static str> {
+    match known {
+        "ultimate" => Some("ultimate_edition"),
+        "vice_city" => Some("vice_city_pack"),
+        _ => None,
+    }
+}
+
 /// The add-ons whose package is in the player's game files (`addons.rs`) are on until the player says otherwise.
 fn own_addons(doc: &mut UnifiedDoc, cfg: &Config) {
     for found in crate::addons::look(Path::new(&cfg.game_dir)).iter().filter(|f| f.state == "installed") {
-        let key = match found.key {
-            "ultimate" => "ultimate_edition",
-            "vice_city" => "vice_city_pack",
-            _ => continue,
-        };
+        let Some(key) = addon_key(found.key) else { continue };
         if doc.get("addons", key).is_none() {
             doc.set("addons", key, UnifiedValue::Bool(true));
         }
     }
 }
 
+/// `[addons]` as [`document`] has it, for Native: it starts also when that file cannot be read.
+pub fn addons_said(home: &Home, cfg: &Config) -> UnifiedDoc {
+    document(home, cfg).unwrap_or_else(|_| {
+        let mut doc = UnifiedDoc::new();
+        own_addons(&mut doc, cfg);
+        doc
+    })
+}
+
+const ROUTE: &str = "neural_rendering_route";
+
 /// Before the settings are shown or a start: the file is there, with the earlier choices in it. While an engine
-/// runs with the file nothing is written.
-pub fn settle(home: &Home, cfg: &Config) -> Result<(), String> {
+/// runs with the file nothing is written. A new install has the keys of a PC and, on an RTX card (`arch`), Ray
+/// Reconstruction on; a card that needs the openNR build for DLSS 5 has it chosen, once, when it is there.
+pub fn settle(home: &Home, cfg: &Config, arch: Arch) -> Result<(), String> {
     let path = settings::path(home);
     if settings::in_use(&path) {
         return Ok(());
@@ -302,9 +324,29 @@ pub fn settle(home: &Home, cfg: &Config) -> Result<(), String> {
         let mut r = bring_into(&mut doc, cfg, &ini);
         r.at = home::now();
         r.copies = copies(home)?;
+        // New: neither engine's settings file is there, nor a word of the player's on it in this window.
+        if arch.rtx() && !path.is_file() && ini.is_empty() && !chosen(cfg, &ini).contains_key("ray_reconstruction") {
+            doc.set("graphics", "ray_reconstruction", UnifiedValue::Bool(true));
+        }
+        r.pc_keys = new_here(home);
+        if r.pc_keys {
+            settings::set_pc_keys(&mut doc);
+        }
         brought = Some(r);
     }
     own_addons(&mut doc, cfg);
+    // Once: going back to NVIDIA's model takes the key out, and looks the same as never having chosen.
+    if let Some(mut r) = brought.clone().or_else(|| report(home)).filter(|r| !r.route) {
+        let said = doc.get(own::SECTION, ROUTE).is_some();
+        let version = || crate::engine::chosen(home, cfg).map(|v| home.versions().join(v.tag));
+        if said || (crate::nvfiles::needs_open(arch) && version().is_some_and(|v| crate::nvfiles::open_model(&v))) {
+            if !said {
+                doc.set(own::SECTION, ROUTE, "opennr");
+            }
+            r.route = true;
+            brought = Some(r);
+        }
+    }
     if doc != before || !path.is_file() {
         settings::save(&path, &doc)?;
         settings::seen(home)?;
@@ -316,6 +358,33 @@ pub fn settle(home: &Home, cfg: &Config) -> Result<(), String> {
     // Keys that cannot be written stop no start: they wait for the next time.
     let _ = bring_keys(home);
     Ok(())
+}
+
+/// Neither engine's settings are there yet, nor the file of keys of 1.x.
+fn new_here(home: &Home) -> bool {
+    !settings::path(home).is_file() && earlier_ini(home).is_empty() && !home.data().join("bindings.ini").is_file()
+}
+
+/// Classic's controls as the first page has them.
+#[derive(Serialize, Debug, PartialEq)]
+pub struct Controls {
+    /// "auto" (keyboard, mouse and controller), "keys" (the same, and the game shows keys) or "pad" (without the keyboard and
+    /// the mouse): what the options of the Controls page come to, never a choice of its own.
+    pub mode: &'static str,
+    /// The icons chosen, which may be others than those of the mode.
+    pub prompts: String,
+    /// The keys of a PC are to be offered: once, to who had settings before and never chose keys.
+    pub offer: bool,
+}
+
+/// Writes nothing.
+pub fn controls(home: &Home, cfg: &Config) -> Result<Controls, String> {
+    let doc = document(home, cfg)?;
+    let word = |id: &str| settings::find(id).map(|def| def.read(&doc)).unwrap_or_default();
+    let prompts = word("controls.prompts");
+    let mode = if word("controls.kbm_enabled") == "off" { "pad" } else if prompts == "keys" { "keys" } else { "auto" };
+    let new = report(home).map_or_else(|| new_here(home), |r| r.pc_keys);
+    Ok(Controls { mode, prompts, offer: mode != "pad" && !cfg.keys_told && !new && settings::keys_untouched(home, &doc) })
 }
 
 /// The keys and the mouse options of 1.x, once and apart from the rest: the player can undo them, and those who
@@ -371,6 +440,10 @@ mod tests {
     }
     fn word(doc: &UnifiedDoc, id: &str) -> String {
         settings::find(id).unwrap_or_else(|| panic!("{id}")).read(doc)
+    }
+
+    fn settle(home: &Home, cfg: &Config) -> Result<(), String> {
+        super::settle(home, cfg, Arch::Unknown)
     }
 
     const INI: &str = "; mine\n[picture]\nlanguage = es\nresolution = 1920x1080 ; seed\ndisplay_mode = fullscreen\nupscaler = xess\nupscaler_mode = ultra quality\nmotion_blur = off\nexposure = +0.5\nframe_rate = unlimited\nhdr = off\nreflex = boost\nanisotropy = 16x\nultrawide = on\nmonitor = advanced\nmonitor_corner = top centre\npanel_scale = 125%\ncrowd_density = 50%\npad_a = B\ntree_quality = ultra\nshadow_soft_shadows = high\nds_strength_left = weak\nds_lightbar = red\nvsync = default\nlauncher_passed = none\n";
@@ -569,18 +642,152 @@ mod tests {
 
     /// The engine fills in its defaults only from a file that is there.
     #[test]
-    fn a_new_player_gets_a_file_that_changes_nothing() {
+    fn a_new_player_gets_a_file_with_the_keys_of_a_pc_alone() {
         let s = Scratch::new("carry-new");
         settle(&s.0, &Config::default()).unwrap();
         let doc = settings::load(&settings::path(&s.0)).unwrap();
         assert_eq!(doc.get("meta", "schema_version"), Some(&UnifiedValue::Int(1)));
-        assert!(settings::all().all(|d| doc.get(d.section(), d.key()).is_none()));
+        let said: Vec<(String, String)> = settings::all().filter(|d| doc.get(d.section(), d.key()).is_some()).map(|d| (d.id(), d.read(&doc))).collect();
+        assert!(said.len() == 2 && settings::PC_KEYS.iter().all(|(id, word)| said.contains(&(id.to_string(), word.to_string()))), "{said:?}");
         let r = report(&s.0).unwrap();
         assert!(r.brought.is_empty() && r.left.is_empty() && r.copies.is_empty());
         // A file deleted by hand is made again, and nothing is brought a second time.
         std::fs::remove_file(settings::path(&s.0)).unwrap();
         settle(&s.0, &with(&[("vignette", "off")])).unwrap();
         assert_eq!(word(&settings::load(&settings::path(&s.0)).unwrap(), "graphics.vignette"), "on");
+    }
+
+    #[test]
+    fn a_new_install_on_an_rtx_card_has_ray_reconstruction_on_and_who_turns_it_off_keeps_it_off() {
+        let rr = |s: &Scratch| word(&settings::load(&settings::path(&s.0)).unwrap(), "graphics.ray_reconstruction");
+        for (arch, want) in [(Arch::Turing, "on"), (Arch::Blackwell, "on"), (Arch::TuringGtx, "off"), (Arch::Unknown, "off")] {
+            let s = Scratch::new(&format!("carry-rr-{arch:?}"));
+            super::settle(&s.0, &Config::default(), arch).unwrap();
+            assert_eq!(rr(&s), want, "{arch:?}");
+            settings::change(&s.0, &[settings::Change { id: "graphics.ray_reconstruction".into(), value: None }]).unwrap();
+            super::settle(&s.0, &Config::default(), arch).unwrap();
+            assert_eq!(rr(&s), "off", "{arch:?}");
+        }
+        // Not new: a file of either kind of engine, or a choice made in this window.
+        let s = Scratch::new("carry-rr-chosen");
+        super::settle(&s.0, &with(&[("ray_reconstruction", "off")]), Arch::Ampere).unwrap();
+        assert_eq!(rr(&s), "off");
+        for (name, ini) in [("carry-rr-toml", false), ("carry-rr-ini", true)] {
+            let s = Scratch::new(name);
+            let path = if ini { crate::engine::ini_path(&s.0) } else { settings::path(&s.0) };
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, if ini { "upscaler = dlss\n" } else { "[graphics]\nupscaler = \"dlss\"\n" }).unwrap();
+            super::settle(&s.0, &Config::default(), Arch::Ampere).unwrap();
+            assert_eq!(rr(&s), "off", "{name}");
+        }
+    }
+
+    #[test]
+    fn the_keys_of_a_pc_are_given_to_a_new_install_and_only_offered_to_who_never_chose_any() {
+        let file = |s: &Scratch, path: PathBuf, text: &str| {
+            std::fs::create_dir_all(s.0.data()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        let keys = |s: &Scratch| {
+            let doc = settings::load(&settings::path(&s.0)).unwrap();
+            (word(&doc, "controls.preset"), word(&doc, "controls.keyboard_driving"))
+        };
+        let offer = |s: &Scratch, cfg: &Config| controls(&s.0, cfg).unwrap().offer;
+        let cfg = Config::default();
+        let pick = |s: &Scratch, id: &str, word: Option<&str>| settings::change(&s.0, &[settings::Change { id: id.into(), value: word.map(str::to_string) }]).unwrap();
+
+        // New: given once, never offered, and who goes back to the engine's keeps them.
+        let s = Scratch::new("carry-pc-keys");
+        assert!(!offer(&s, &cfg) && !settings::path(&s.0).exists(), "looking writes nothing");
+        settle(&s.0, &cfg).unwrap();
+        assert_eq!((keys(&s), offer(&s, &cfg)), (("classic".into(), "on".into()), false));
+        pick(&s, "controls.preset", None);
+        settle(&s.0, &cfg).unwrap();
+        assert_eq!((keys(&s), offer(&s, &cfg)), (("default".into(), "on".into()), false));
+
+        // Any file of before: nothing changes by itself, and they are offered until the answer.
+        let toml = "[controls]\npreset = \"default\"\nbindings_rev = 2\nkeyboard_driving = false\nsensitivity = 1.5\n[controls.bindings]\nstick_drag_range = \"300\"\n";
+        for (name, text) in [("suspect.toml", toml), ("suspect.toml", "[graphics]\nvignette = false\n"), ("settings.ini", "")] {
+            let s = Scratch::new(&format!("carry-pc-keys-{}-{}", name.len(), text.len()));
+            let path = if text.is_empty() { crate::engine::ini_path(&s.0) } else { settings::path(&s.0) };
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            file(&s, path, if text.is_empty() { "vignette = off\n" } else { text });
+            for _ in 0..2 {
+                assert!(offer(&s, &cfg), "{name}");
+                settle(&s.0, &cfg).unwrap();
+                assert_eq!(keys(&s), ("default".into(), "off".into()), "{name}");
+            }
+            assert!(!offer(&s, &Config { keys_told: true, ..Config::default() }), "answered");
+            pick(&s, "controls.preset", Some("vodka"));
+            assert!(!offer(&s, &cfg), "chosen here");
+        }
+
+        // Who has keys of their own, now or kept, or plays without the keyboard, is not asked.
+        for (at, text) in ["preset = \"classic\"\n", "preset = \"vodka\"\n", "preset = \"custom\"\n", "kbm_enabled = false\n", "bindings_rev = 2\n[controls.bindings]\njump = \"J\"\n"].into_iter().enumerate() {
+            let s = Scratch::new(&format!("carry-pc-keys-own-{at}"));
+            file(&s, settings::path(&s.0), &format!("[controls]\n{text}"));
+            settle(&s.0, &cfg).unwrap();
+            assert!(!offer(&s, &cfg), "{text}");
+            if text.contains("jump") {
+                pick(&s, "controls.preset", None);
+                assert!(!offer(&s, &cfg), "theirs are kept beside");
+            }
+        }
+        // A file of keys of 1.x alone: not new.
+        let s = Scratch::new("carry-pc-keys-1x");
+        file(&s, s.0.data().join("bindings.ini"), "Jump = Space\n");
+        settle(&s.0, &cfg).unwrap();
+        assert_eq!(keys(&s).0, "default");
+    }
+
+    #[test]
+    fn the_controls_of_the_first_page_are_what_the_options_say() {
+        let s = Scratch::new("carry-controls");
+        let cfg = Config::default();
+        settle(&s.0, &cfg).unwrap();
+        let mode = || controls(&s.0, &cfg).unwrap().mode;
+        assert_eq!(mode(), "auto");
+        for (id, word, want) in [("controls.prompts", "keys", "keys"), ("controls.kbm_enabled", "off", "pad"), ("controls.prompts", "xbox", "pad"), ("controls.kbm_enabled", "on", "auto")] {
+            settings::change(&s.0, &[settings::Change { id: id.into(), value: Some(word.into()) }]).unwrap();
+            assert_eq!(mode(), want, "{id} {word}");
+        }
+    }
+
+    #[test]
+    fn the_opennr_build_is_chosen_once_on_the_cards_that_need_it() {
+        let route = |s: &Scratch| word(&settings::load(&settings::path(&s.0)).unwrap(), "suspect.neural_rendering_route");
+        let engine = |s: &Scratch, model: bool| {
+            let root = s.0.versions().join("v3.0.0");
+            std::fs::create_dir_all(root.join(crate::nvfiles::OPENNR_FOLDER)).unwrap();
+            std::fs::write(root.join(crate::home::ENGINE_EXE), "x").unwrap();
+            if model {
+                std::fs::File::create(root.join(crate::nvfiles::OPENNR.name)).unwrap().set_len(crate::nvfiles::OPENNR.size).unwrap();
+            }
+        };
+        let cfg = Config::default();
+        let pick = |s: &Scratch, word: Option<&str>| settings::change(&s.0, &[settings::Change { id: "suspect.neural_rendering_route".into(), value: word.map(str::to_string) }]).unwrap();
+        let s = Scratch::new("carry-route");
+        engine(&s, false);
+        super::settle(&s.0, &cfg, Arch::Ampere).unwrap();
+        assert_eq!(route(&s), "nvidia", "without the build");
+        engine(&s, true);
+        super::settle(&s.0, &cfg, Arch::Blackwell).unwrap();
+        assert_eq!(route(&s), "nvidia", "RTX 50 has NVIDIA's own");
+        super::settle(&s.0, &cfg, Arch::Ampere).unwrap();
+        assert_eq!(route(&s), "opennr");
+        pick(&s, None);
+        super::settle(&s.0, &cfg, Arch::Ampere).unwrap();
+        assert_eq!(route(&s), "nvidia", "the player's choice stays");
+        // Chosen by the player before there was anything to choose for them.
+        let s = Scratch::new("carry-route-own");
+        engine(&s, false);
+        super::settle(&s.0, &cfg, Arch::Ada).unwrap();
+        pick(&s, Some("opennr"));
+        super::settle(&s.0, &cfg, Arch::Ada).unwrap();
+        pick(&s, Some("nvidia"));
+        engine(&s, true);
+        super::settle(&s.0, &cfg, Arch::Ada).unwrap();
+        assert_eq!(route(&s), "nvidia");
     }
 
     #[test]

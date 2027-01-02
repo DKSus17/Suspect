@@ -32,13 +32,13 @@ fn what_plays_is_green_only_where_it_is_what_was_asked_for() {
     let said = |words: &str, colour| (words.to_owned(), colour);
     assert!(reasons::running_now(&rig.menu, row).is_none(), "nothing is set up yet");
     plays(Asked::Surround, OF_51);
-    assert_eq!(now(), said("6 channels (5.1)", theme::GREEN));
+    assert_eq!(now(), said("6 channels (5.1)", theme::ACCENT));
     plays(Asked::Stereo, FRONT_PAIR);
-    assert_eq!(now(), said("2 of 6 channels (5.1)", theme::GREEN));
+    assert_eq!(now(), said("2 of 6 channels (5.1)", theme::ACCENT));
     plays(Asked::Surround, FRONT_PAIR);
-    assert_eq!(now(), said("2 of 6 channels (5.1)", theme::AMBER));
+    assert_eq!(now(), said("2 of 6 channels (5.1)", theme::WARN));
     set_no_audio_output(true);
-    assert_eq!(now(), said("No output", theme::AMBER));
+    assert_eq!(now(), said("No output", theme::WARN));
 }
 #[test]
 fn the_row_says_why_a_choice_does_less_or_nothing() {

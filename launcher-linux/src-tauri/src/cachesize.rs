@@ -19,6 +19,7 @@ pub fn toml_cache_in(root: &Path) -> PathBuf {
 /// The `suspect-cache` folder inside the one chosen; `None` when not chosen, or its drive is gone.
 pub fn custom_cache(root: &Path) -> Option<PathBuf> {
     let path = PathBuf::from(std::fs::read_to_string(root.join(CACHE_CHOICE)).ok()?.trim());
+    let path = crate::home::moved(root, &path).unwrap_or(path);
     (path.is_absolute() && path.file_name().is_some_and(|n| n == CACHE_FOLDER) && path.parent().is_some_and(Path::is_dir)).then_some(path)
 }
 

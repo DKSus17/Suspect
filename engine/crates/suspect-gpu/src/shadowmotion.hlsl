@@ -344,6 +344,43 @@ bool covered_by(int2 p, float2 own, float2 move, float near) {
     return covered;
 }
 
+// A shadow under a car looks out from under it by less than the road goes by in a frame. The ground there was behind the car
+// in the last picture, so no light of its own is left to compare; but the shadow itself is there in both, at the same place
+// from the body, and ends at the same place. That tells it from the road's own marks, which are somewhere else each time.
+//
+// Whether what is dark at `p` goes with `move`: down the way the ground comes out from under the body it is lit again, now
+// and in the last picture alike.
+#define DOWN 7
+static const float DOWN_STEP = 0.016;   // parts of the picture's height between two places looked at
+static const float DEEP = 0.6;          // how much darker (log2) than the lit ground it must be
+static const float LIKE = 0.35;         // how much of that the two pictures may differ by
+static const float EDGE_STEP = 0.007;   // the same between two places the shadow's soft edge is looked for at
+float last_at(float2 at) {
+    return luma_last.SampleLevel(linear_clamp, clamp(at + offset, 0.5, float2(size) - 0.5) * texel, 0.0) + exposed;
+}
+bool carried(float2 from, float2 own, float2 move) {
+    float2 way = move - own;
+    float far = length(way);
+    if (far < LEAST * size.y || !inside(from) || !inside(from + move) || distance(move_at(int2(from)), move) < DIFFERENT) {
+        return false;
+    }
+    way /= far;
+    float here = luma_now.Load(int3(int2(from), 0)), had = last_at(from + move);
+    uint ends = 0;
+    [unroll] for (int side = -1; side <= 1; ++side) {
+        float2 to = normalize(way + 0.45 * side * float2(-way.y, way.x));
+        bool end = false, open = true;
+        [unroll] for (int k = 1; k <= DOWN; ++k) {
+            float2 at = from + to * (k * DOWN_STEP * size.y);
+            open = open && inside(at) && inside(at + move) && distance(move_at(int2(at)), move) >= DIFFERENT;
+            float now = luma_now.Load(int3(int2(at), 0)) - here, was = last_at(at + move) - had;
+            end = end || (open && min(now, was) >= DEEP && abs(now - was) <= LIKE * max(now, was) && abs(here - had) <= LIKE * min(now, was));
+        }
+        ends += end ? 1 : 0;
+    }
+    return ends >= 2;
+}
+
 // How far, 0 to 1, the light now goes against `move`: a step to one side of the strip lies in the light and a step to the
 // other in the shadow. A body that moves the other way leaves a strip as long, with its ends changed over.
 float against(int2 p, float2 own, float2 move, float c) {
@@ -388,15 +425,6 @@ float bend_at(int2 q, float2 raw, float near) {
     return most;
 }
 
-// Whether `q` is on ground: from there on down the picture it goes on evenly, and is nearer the lower it is. It casts nothing on
-// what stands on it, whose light may change too: a car's window mirrors the street.
-bool ground_at(int2 q) {
-    int by = int(FLAT * size.y);
-    int from = min(q.y, size.y - 1 - 2 * by);
-    float a = given.Load(int3(q.x, from, 0)).y, b = given.Load(int3(q.x, from + by, 0)).y, c = given.Load(int3(q.x, from + 2 * by, 0)).y;
-    return abs(a + c - 2.0 * b) < 0.004 * b && c - a > SLOPING * b;
-}
-
 // Whether the light around a pixel changes as much to the brighter as to the darker, as noise does and no shadow.
 bool noisy(int2 p, float c) {
     float brighter = 0.0, darker = 0.0;
@@ -431,9 +459,65 @@ bool in_sight(int2 p, float2 own, float2 move) {
     return inside(from + own - move) && inside(from - own + move);
 }
 
+// Whether `q` is on ground: from there on down the picture it goes on evenly, and is nearer the lower it is. It casts nothing on
+// what stands on it, whose light may change too: a car's window mirrors the street.
+bool ground_at(int2 q) {
+    int by = int(FLAT * size.y);
+    int from = min(q.y, size.y - 1 - 2 * by);
+    float a = given.Load(int3(q.x, from, 0)).y, b = given.Load(int3(q.x, from + by, 0)).y, c = given.Load(int3(q.x, from + 2 * by, 0)).y;
+    return abs(a + c - 2.0 * b) < 0.004 * b && c - a > SLOPING * b;
+}
+// The same, and `q` itself, `near` there, on it where the picture ends too soon below for places of its own.
+bool on_ground(int2 q, float near) {
+    int by = int(FLAT * size.y);
+    int from = min(q.y, size.y - 1 - 2 * by);
+    float a = given.Load(int3(q.x, from, 0)).y, c = given.Load(int3(q.x, from + 2 * by, 0)).y;
+    return ground_at(q) && abs(lerp(a, c, (q.y - from) / (2.0 * by)) - near) < 0.01 * near;
+}
+
+
+// The vector of the body the ground of `p` comes out from under, where the shadow there goes with that body.
+#define UP 14
+static const float UP_STEP = 0.018;     // parts of the picture's height between two places a body is looked for at
+float2 from_under(int2 p, float near) {
+    float2 own = move_at(p);
+    float2 pick = float2(NOTHING, 0.0);
+    float far = length(own);
+    // Most of the ground is in no shadow: none lies darker than what comes after it, and that is seen by four places.
+    bool dark = false;
+    [branch] if ((flags & 1u) != 0u && far >= LEAST * size.y && usable(own)) {
+        float here = luma_now.Load(int3(p, 0));
+        [unroll] for (int k = 1; k <= 4; ++k) {
+            float2 at = float2(p) + 0.5 - own / far * (min(2 * k, DOWN) * DOWN_STEP * size.y);
+            dark = dark || (inside(at) && luma_now.Load(int3(int2(at), 0)) - here >= DEEP);
+        }
+    }
+    [branch] if (dark && on_ground(p, near)) {
+        bool met = false;
+        [loop] for (int k = 1; k <= UP && !met; ++k) {
+            float2 at = float2(p) + 0.5 + own / far * (k * UP_STEP * size.y);
+            if (!inside(at)) {
+                break;
+            }
+            float2 raw = vectors.Load(int3(int2(at), 0));
+            float2 move = raw * mv_scale;
+            met = usable(move) && distance(move, own) >= max(LEAST * size.y, 0.3 * far)
+                && given.Load(int3(int2(at), 0)).y > 0.9 * near && !ground_at(int2(at));
+            if (met && carried(float2(p) + 0.5, own, move)) {
+                pick = raw;
+            }
+        }
+    }
+    return pick;
+}
+
 float2 find(int2 p, float2 mine) {
     float c = mine.x;
-    float2 pick = float2(NOTHING, c);
+    float2 pick = from_under(p, mine.y);
+    if (pick.x != NOTHING) {
+        return pick;
+    }
+    pick = float2(NOTHING, c);
     [branch] if (abs(c) >= CHANGE && (flags & 1u) != 0u && !flat_at(p, mine.y)) {
         pick.y = 0.0;
     } else if (abs(c) >= CHANGE && !noisy(p, c)) {
@@ -533,6 +617,21 @@ float2 find(int2 p, float2 mine) {
 // What the strip around found, where it explains this place too.
 float2 agreed(int2 p, float2 mine) {
     float2 pick = mine;
+    // The strip under a body stays with it, its soft edge too; and so does the ground that has come out from under the shadow
+    // and half way between the two pictures would still lie in it.
+    [branch] if ((flags & 1u) != 0u) {
+        float2 way = move_at(p);
+        float far = max(length(way), 1e-3);
+        [loop] for (int n = 0; n < 6; ++n) {
+            float2 at = float2(p) + 0.5 + way * (n < 3 ? 0.0 : 0.5) + way / far * ((n % 3) * EDGE_STEP * size.y);
+            float2 found = inside(at) ? given.Load(int3(int2(at), 0)) : float2(NOTHING, 0.0);
+            float2 there = move_at(int2(at));
+            if (found.x != NOTHING && distance(way, found * mv_scale) >= LEAST * size.y && distance(way, there) < 0.35 * far
+                && carried(at, there, found * mv_scale)) {
+                return found;
+            }
+        }
+    }
     if (mine.x != NOTHING || abs(mine.y) >= CHANGE) {
         float2 own = move_at(p);
         float c = change_at(p, own);

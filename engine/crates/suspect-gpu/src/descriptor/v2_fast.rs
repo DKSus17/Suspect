@@ -187,24 +187,12 @@ impl AtomicSlotPool {
         // Search from the physical start so a run through the cursor is seen.
         let mut from = 0;
         while let Some(start) = self.find_run(from, n) {
-            let end = start + n;
-            let first = (start / 64) as usize;
-            let last = ((end - 1) / 64) as usize;
-            let mut w = first;
-            while w <= last {
-                let mask = word_mask(w, start, end);
-                let old = self.bits[w].load(Relaxed);
-                if old & mask != 0 || self.bits[w].compare_exchange(old, old | mask, Acquire, Relaxed).is_err() {
-                    break;
-                }
-                w += 1;
-            }
-            if w > last {
+            // Only a slot of the run itself taken by another thread passes it over: a change of other
+            // slots in the same words does not, or a pool with room says it has none.
+            if self.claim_run(start, n) {
+                let last = ((start + n - 1) / 64) as usize;
                 self.claimed(n, last, self.bits[last].load(Relaxed) == u64::MAX);
                 return Some(start);
-            }
-            for claimed in first..w {
-                self.bits[claimed].fetch_and(!word_mask(claimed, start, end), Release);
             }
             from = start + 1;
         }
@@ -571,6 +559,41 @@ mod tests {
         short.mark_kept(2);
         short.clear_kept(2);
         assert_eq!(short.release_with(1, 64, |_| panic!("cleared kept bit")), 64);
+    }
+
+    /// Four threads change slots beside the one free run, in both of its words, while it is taken and given back.
+    #[test]
+    fn a_run_across_words_is_found_while_other_slots_of_its_words_change() {
+        /// Ends the other threads also when an assertion fails.
+        struct Stop<'a>(&'a AtomicBool);
+        impl Drop for Stop<'_> {
+            fn drop(&mut self) {
+                self.0.store(true, Relaxed);
+            }
+        }
+
+        let pool = AtomicSlotPool::new(128);
+        assert_eq!(pool.alloc(128), Some(0));
+        assert_eq!(pool.release_with(50, 34, |_| {}), 34);
+        let stop = AtomicBool::new(false);
+        let barrier = Barrier::new(5);
+        std::thread::scope(|scope| {
+            for (word, bit) in [(0usize, 0u32), (0, 1), (1, 62), (1, 63)] {
+                let (pool, stop, barrier) = (&pool, &stop, &barrier);
+                scope.spawn(move || {
+                    barrier.wait();
+                    while !stop.load(Relaxed) {
+                        pool.bits[word].fetch_xor(1 << bit, Relaxed);
+                    }
+                });
+            }
+            let _stop = Stop(&stop);
+            barrier.wait();
+            for _ in 0..50_000 {
+                assert_eq!(pool.alloc(34), Some(50), "a free run passed over");
+                assert_eq!(pool.release_with(50, 34, |_| {}), 34);
+            }
+        });
     }
 
     #[test]

@@ -39,7 +39,7 @@ async function open({ version = '2.0.0', engines = [], chosen = '', pinned = nul
     if (name === 'boot' && closed) kept.config.update_closed = closed;
     return kept;
   };
-  for (const name of ['i18n.js', 'options.js', 'locales.js', 'settings.js', 'share.js', 'tools.js', 'prepare.js']) run(`ui/${name}`);
+  for (const name of ['i18n.js', 'options.js', 'locales.js', 'settings.js', 'share.js', 'import.js', 'tools.js', 'prepare.js']) run(`ui/${name}`);
   run('ui/app.js', `${text('ui/app.js').split('\nstart().catch(')[0]}\nglobalThis.app = { S, TEXT, go, draw, reload, checkUpdates, applyLanguage };`);
   const { app } = context;
   app.S.musicInit = true;
@@ -77,7 +77,8 @@ for (const [launcher, engine, said] of [['2.0.1', '2.0.1', 'New launcher (v2.0.1
   const w = await open({ engines: ['v2.0.0'], chosen: 'v2.0.0', list });
   await w.main.querySelector('.vs-notice-x').fire('click');
   assert.equal(w.notice(), '');
-  assert.deepEqual(w.asked('save_config').at(-1).config.update_closed, { launcher: 'v2.0.1', engine: 'v2.0.1' });
+  // (SUSPECT NATIVE's own version is kept beside them since 3.0.0; this list has none.)
+  assert.deepEqual(w.asked('save_config').at(-1).config.update_closed, { launcher: 'v2.0.1', engine: 'v2.0.1', native: '' });
   await w.draw();
   await w.checkUpdates(true);
   assert.equal(w.notice(), '', 'closed for those versions');

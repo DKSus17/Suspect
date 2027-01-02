@@ -1,0 +1,231 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Suspect 3.0.0 · armazón: lienzo 1585x992 escalado, barra de título, barra lateral, panel de cristal,
+   diálogo, avisos, intro y transición de «Jugar». Medidas en px del lienzo; colores solo de tokens.css. */
+
+/* Inter variable completa (latín, latín extendido, cirílico, griego); árabe, chino y japonés, con las del sistema.
+   El eje óptico se queda en 14: las medidas de tokens.css se ajustaron con ese corte. */
+@font-face{font-family:Inter;src:url("fonts/InterVariable.woff2") format("woff2");font-weight:100 900;font-display:swap}
+:root{--font:Inter,"Segoe UI","Segoe UI Variable Text","Microsoft YaHei UI","Yu Gothic UI",sans-serif;--s:1;--f:1}
+
+*,*::before,*::after{box-sizing:border-box}
+html,body{height:100%;margin:0;overflow:hidden;background:var(--bg)}
+body{color:var(--text);font:var(--t-legend);letter-spacing:var(--ls-body);user-select:none;-webkit-user-select:none;cursor:default;
+  -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;font-optical-sizing:none}
+h1,h2,h3,p,ul,ol,dl,dd,figure,fieldset{margin:0;padding:0;border:0;min-width:0}
+button,input,select,textarea{font:inherit;color:inherit;letter-spacing:inherit}
+button{background:none;border:0;padding:0;margin:0;cursor:pointer;text-align:inherit}
+button:disabled,[aria-disabled=true]{cursor:default}
+a{color:var(--accent);text-underline-offset:.2em}
+svg{flex:none}
+[hidden]{display:none!important}
+:focus{outline:none}
+:focus-visible{outline:var(--focus-w) solid var(--focus);outline-offset:var(--focus-gap)}
+::selection{background:var(--pressed)}
+/* Barras de desplazamiento propias: 6 px, sin flechas, pulgar redondo; lo que se desliza lo dice además con un fundido */
+::-webkit-scrollbar{width:6px;height:6px}
+::-webkit-scrollbar-button{display:none}
+::-webkit-scrollbar-track{background:transparent;margin-block:14px}
+::-webkit-scrollbar-thumb{background:var(--line);border-radius:3px}
+::-webkit-scrollbar-thumb:hover{background:var(--line-strong)}
+::-webkit-scrollbar-corner{background:transparent}
+/* Suelo de lectura: ningún texto baja de 12 px reales aunque la ventana encoja el lienzo (--s lo pone stage.js) */
+:root{--fs-min:calc(12px/var(--s));
+  --t-foot:480 max(19px,var(--fs-min))/1.4 var(--font);--t-eyebrow:550 max(17px,var(--fs-min))/1.5 var(--font);--t-tip:500 max(19px,var(--fs-min))/1.2 var(--font)}
+
+/* ── luz del cursor ──
+   tokens.css registra --gx/--gy heredables y con transición: cada movimiento del ratón recalculaba el estilo de todo
+   lo que hay dentro del cristal, fotograma a fotograma. Aquí (el último @property gana) son propias de cada cristal,
+   su ::after las toma del elemento y solo hay transición al soltar la luz (.is-unlit, stage.js). */
+@property --gx{syntax:"<length-percentage>";inherits:false;initial-value:10%}
+@property --gy{syntax:"<length-percentage>";inherits:false;initial-value:0%}
+@property --lit-t{syntax:"<time>";inherits:false;initial-value:0s}
+.glass,.silver-play{transition:--gx var(--lit-t) var(--ease),--gy var(--lit-t) var(--ease)}
+.glass::after{--gx:inherit;--gy:inherit}
+.is-unlit{--lit-t:var(--dur-move)}
+/* Sin desenfoque no hay capa de desenfoque: blur(0) seguía componiendo el fondo */
+:root.is-opaque .glass,:root.is-contrast .glass{backdrop-filter:none;-webkit-backdrop-filter:none}
+
+/* ── lienzo ── */
+#scene{position:fixed;inset:0;background:var(--bg)}
+#scene::after{content:"";position:absolute;inset:0;background:var(--bg-shade);pointer-events:none}
+#ui{position:fixed;left:0;top:0;width:1585px;height:992px;zoom:var(--s);transition:opacity 420ms var(--ease)}
+/* --f (stage.js): cuántos lienzos caben en la ventana con la letra en su tope. Con 1, las medidas de siempre */
+#stage{--more:calc(var(--f) - 1);--mid:calc(496px*var(--more));position:absolute;left:50%;top:50%;width:calc(1585px*var(--f));height:calc(992px*var(--f));margin:calc(-496px*var(--f)) 0 0 calc(-792.5px*var(--f));direction:ltr}
+
+/* ── barra de título: anclada a los bordes reales de la ventana ── */
+.titlebar{position:absolute;inset:0 0 auto 0;height:88px;z-index:6;direction:ltr}
+/* La marca y los botones de ventana, cada uno en su esquina, también cuando la ventana es más ancha que el escenario */
+.brand{position:absolute;left:44px;top:18px;height:48px;display:flex;align-items:center;gap:0}
+.vs-mark{display:flex;align-items:center;gap:9px;height:48px;padding-inline:0 3px;border-radius:var(--r-hit);font:var(--t-brand);letter-spacing:var(--ls-display);color:var(--text)}
+.vs-mark svg{width:30px;height:33px;display:block}
+.vs-mark span{padding-bottom:2px}
+.tb-version{font:var(--t-version);letter-spacing:var(--ls-version);color:var(--text-3);padding:8px 4px 6px;border-radius:var(--r-hit);transition:color var(--dur-color) var(--ease)}
+.tb-version:hover{color:var(--text-2)}
+.tb-version:empty{display:none}
+.tb-support{position:absolute;right:262px;top:11px;height:44px;display:flex;align-items:center;gap:10px;padding-inline:15px 19px;border:1px solid var(--glass-border);border-radius:var(--r-pill);background:var(--hover);color:var(--text);font:600 18px/1 var(--font);white-space:nowrap;transition:background var(--dur-color) var(--ease),transform var(--dur-color) var(--ease)}
+.tb-support svg{width:27px;height:27px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.tb-support .heart{fill:#ff5e5b;stroke:none}
+.tb-support:hover{background:var(--hover-strong)}
+.tb-support:active{background:var(--pressed);transform:scale(var(--press-scale))}
+.win-buttons{position:absolute;right:15px;top:9px;display:flex;gap:19px}
+.win-buttons button{width:58px;height:47px;border-radius:var(--r-hit);display:grid;place-items:center;color:var(--text);transition:background var(--dur-color) var(--ease),transform var(--dur-color) var(--ease)}
+.win-buttons svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
+.win-buttons button:hover{background:var(--hover)}
+.win-buttons button:active{background:var(--pressed);transform:scale(var(--press-scale))}
+.win-buttons .close:hover{background:var(--close-hover)}
+
+/* ── barra lateral flotante ── */
+#nav{position:absolute;inset:0;pointer-events:none;z-index:4}
+#nav>*{pointer-events:auto}
+.rail{position:absolute;left:30px;top:calc(227px + var(--mid));width:87px;height:509px;border-radius:var(--r-sidebar)}
+.rail .tile{position:absolute;left:50%;top:0;width:70px;height:72px;margin:calc(34px - var(--bw)) 0 0 -35px;border-radius:var(--r-tile);
+  background:var(--nav-tile);box-shadow:var(--nav-tile-shadow);pointer-events:none;opacity:0;
+  transition:transform var(--dur-indicator) var(--spring),opacity var(--dur-color) var(--ease)}
+.rail[data-at=play] .tile{opacity:1;transform:translateY(0)}
+.rail[data-at=graphics] .tile{opacity:1;transform:translateY(89px)}
+.rail[data-at=performance] .tile{opacity:1;transform:translateY(172px)}
+.rail[data-at=mods] .tile{opacity:1;transform:translateY(253px)}
+.rail[data-at=settings] .tile{opacity:1;transform:translateY(374px)}
+.rail button{position:absolute;left:50%;width:70px;height:72px;margin-left:-35px;border-radius:var(--r-tile);display:grid;place-items:center;color:var(--text-2);
+  transition:color var(--dur-color) var(--ease),background var(--dur-color) var(--ease),transform var(--dur-color) var(--ease)}
+.rail button svg{width:34px;height:34px;fill:none;stroke:currentColor;stroke-width:2.1;stroke-linecap:round;stroke-linejoin:round}
+.rail button>span{display:none}
+/* Fuera de Inicio, su botón dice que el motor trabaja, que el juego está abierto o que hay una descarga */
+.rail button .dot{position:absolute;right:9px;top:9px}
+.rail button .dot.busy{animation:led 1600ms var(--ease) infinite alternate}
+:root.is-still .rail button .dot.busy{animation:none}
+.rail button:hover{color:var(--text);background:var(--hover)}
+.rail button:active{transform:scale(var(--press-scale))}
+.rail button[aria-current=page]{color:var(--text);background:none}
+.rail [data-view=play]{top:calc(34px - var(--bw))}
+.rail [data-view=graphics]{top:calc(123px - var(--bw))}
+.rail [data-view=performance]{top:calc(206px - var(--bw))}
+.rail [data-view=mods]{top:calc(287px - var(--bw))}
+.rail [data-view=settings]{top:calc(408px - var(--bw))}
+.rail .rail-rule{position:absolute;left:50%;top:calc(388px - var(--bw));width:44px;margin-left:-22px;border-top:1px solid var(--line)}
+
+/* «Más secciones»: guijarro bajo la barra, sin desenfoque propio (el tercero es del popup) */
+.vs-flyout{position:absolute;left:30px;top:calc(758px + var(--mid));width:87px;height:87px}
+.vs-menu{position:relative;width:87px;height:87px;border-radius:var(--r-sidebar);display:grid;place-items:center;color:var(--text-2);
+  backdrop-filter:none;-webkit-backdrop-filter:none;--spec-w:120px;--spec-h:100px;--edge-w:110px;--edge-h:90px;--glass-fill:var(--glass-tint-over);
+  transition:color var(--dur-color) var(--ease),transform var(--dur-color) var(--ease)}
+.vs-menu svg{width:34px;height:34px;fill:currentColor}
+.vs-menu:hover,.vs-menu[aria-expanded=true],.vs-menu[data-active=true]{color:var(--text)}
+.vs-menu:active{transform:scale(var(--press-scale))}
+.vs-menu[data-active=true]::before{content:"";position:absolute;inset:8px;border-radius:calc(var(--r-sidebar) - 8px);background:var(--nav-tile);box-shadow:var(--nav-tile-shadow)}
+.vs-menu svg{position:relative}
+.dot{width:11px;height:11px;border-radius:50%;background:var(--accent);box-shadow:var(--led-shadow);flex:none;display:inline-block}
+.vs-menu .dot{position:absolute;right:17px;top:17px}
+.vs-pop{position:absolute;left:107px;bottom:0;width:640px;padding:30px 30px 22px;border-radius:var(--r-popup);display:grid;grid-template-columns:1fr 1fr;gap:6px 22px;
+  animation:pop-in var(--dur-overlay-in) var(--ease) both;transform-origin:0 100%}
+@keyframes pop-in{from{opacity:0;transform:scale(.96) translateY(8px)}}
+.vs-pop .pop-col{display:grid;align-content:start;gap:4px}
+.eyebrow,.vs-pop h2{font:var(--t-eyebrow);letter-spacing:var(--ls-eyebrow);text-transform:uppercase;color:var(--text-2)}
+.vs-pop h2{padding:0 18px 8px}
+.vs-pop [data-view]{display:flex;align-items:center;gap:16px;height:var(--popup-item-h);padding-inline:18px;border-radius:var(--r-item);font:var(--t-popup);color:var(--text-2);
+  transition:background var(--dur-color) var(--ease),color var(--dur-color) var(--ease)}
+.vs-pop [data-view] svg{width:28px;height:28px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.vs-pop [data-view]>span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.vs-pop [data-view]:hover{background:var(--hover);color:var(--text)}
+.vs-pop [data-view]:active{background:var(--pressed)}
+.vs-pop [data-view][aria-current=page]{background:var(--current);color:var(--text)}
+.more-foot{grid-column:1/-1;display:flex;align-items:center;gap:8px;margin-top:10px;padding:14px 8px 0;border-top:1px solid var(--line-soft)}
+.more-foot .gap{flex:1}
+.more-foot button{width:54px;height:54px;border-radius:var(--r-hit);display:grid;place-items:center;color:var(--text-2);transition:background var(--dur-color) var(--ease),color var(--dur-color) var(--ease)}
+.more-foot button:hover{background:var(--hover);color:var(--text)}
+.more-foot svg{width:25px;height:25px;fill:currentColor}
+.more-foot .music-key svg{fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.more-foot .music-key[aria-expanded=true],.more-foot .music-key.on,.more-foot .music-key.listening{color:var(--accent)}
+/* Suena la canción del jugador: el guijarro lo dice aunque la lista esté cerrada */
+.vs-flyout:has(.music-key.listening) .vs-menu{color:var(--accent)}
+
+/* ── panel de cristal: una sola caja que se transforma entre Inicio y las secciones ── */
+#pane{position:absolute;left:calc(471px*var(--f));top:90px;width:calc(1114px*var(--f) - 24px);height:calc(992px*var(--f) - 183px);border-radius:var(--r-panel);z-index:2;
+  transition:left var(--dur-panel) var(--ease-cam),top var(--dur-panel) var(--ease-cam),width var(--dur-panel) var(--ease-cam),height var(--dur-panel) var(--ease-cam),
+    border-radius var(--dur-panel) var(--ease-cam),opacity var(--dur-move) var(--ease),--gx var(--lit-t) var(--ease),--gy var(--lit-t) var(--ease)}
+:root[data-vs-page=play] #pane{left:calc(1585px*var(--f) - 651px);top:calc(113px + var(--mid));width:615px;height:805px}
+.pane-clip{position:absolute;inset:0;border-radius:inherit;overflow:clip}
+#main{position:absolute;left:0;top:0;width:calc(1114px*var(--f) - 24px - 2*var(--bw));height:calc(992px*var(--f) - 183px - 2*var(--bw))}
+:root[data-vs-page=play] #main{width:calc(615px - 2*var(--bw));height:calc(805px - 2*var(--bw))}
+:root[dir=rtl] #main,:root[dir=rtl] #modal,:root[dir=rtl] #toasts,:root[dir=rtl] .vs-pop,:root[dir=rtl] #music-box{direction:rtl}
+.page{position:absolute;inset:0;animation:page-in 260ms var(--ease) 90ms both}
+@keyframes page-in{from{opacity:0}}
+:root.is-still .page{animation:none}
+
+/* ── avisos efímeros: uno a la vez, entre la barra y el panel, sobre la escena; no tapan nada que se pulse ── */
+#toasts{position:absolute;left:137px;top:113px;z-index:40;display:grid;justify-items:start;pointer-events:none;max-width:318px}
+:root[data-vs-page=play] #toasts{max-width:700px}
+.toast:not(:last-child){display:none}
+:root:not([data-vs-page=play]) .toast{align-items:flex-start;padding:16px 22px 17px 20px;font-size:20px;line-height:1.28;overflow-wrap:anywhere}
+:root:not([data-vs-page=play]) .toast::before{width:11px;height:11px;margin-top:8px}
+.toast{position:relative;pointer-events:auto;backdrop-filter:none;-webkit-backdrop-filter:none;display:flex;align-items:center;gap:16px;min-height:72px;padding:16px 30px 16px 26px;border-radius:var(--r-toast);font:var(--t-toast);color:var(--text);
+  animation:toast-in var(--dur-overlay-in) var(--ease) both;user-select:text;-webkit-user-select:text}
+.toast::before{content:"";width:13px;height:13px;border-radius:50%;background:var(--accent);box-shadow:var(--led-shadow);flex:none}
+.toast.bad{border-color:var(--error)}
+.toast.bad::before{background:var(--error);box-shadow:0 0 12px var(--error-glow)}
+@keyframes toast-in{from{opacity:0;transform:translateY(-12px)}}
+
+/* ── diálogo ── */
+#modal,#poweroff{position:absolute;inset:0;z-index:50;display:grid;place-items:center;background:var(--scrim);backdrop-filter:blur(var(--scrim-blur));-webkit-backdrop-filter:blur(var(--scrim-blur));animation:fade-in var(--dur-overlay-in) var(--ease) both}
+@keyframes fade-in{from{opacity:0}}
+:root:has(#modal:not([hidden])) #pane,:root:has(#modal:not([hidden])) .rail,:root:has(#poweroff) #pane,:root:has(#poweroff) .rail{backdrop-filter:none;-webkit-backdrop-filter:none}
+.dialog{position:relative;width:731px;max-width:calc(100% - 80px);max-height:calc(100% - 80px);overflow:visible;border-radius:var(--r-dialog);padding:52px 58px 44px;display:grid;gap:26px;
+  font:var(--t-dialog-body);letter-spacing:var(--ls-dialog-body);color:var(--text-2);animation:dialog-in var(--dur-overlay-in) var(--ease) both}
+@keyframes dialog-in{from{opacity:0;transform:scale(.96)}}
+.dialog>p:first-child,.dialog>h2{font:var(--t-dialog-title);letter-spacing:var(--ls-dialog-title);color:var(--text);text-wrap:balance}
+.dialog>p:first-child:has(+p),.dialog.long>p:first-child{font:var(--t-dialog-body);font-weight:520;letter-spacing:var(--ls-dialog-body)}
+.dialog p{user-select:text;-webkit-user-select:text;overflow-wrap:anywhere;white-space:pre-line}
+.dialog>.row-flex:last-child{justify-content:flex-end;gap:16px;margin-top:8px}
+/* Pie de una pregunta: la salida, de texto, a un lado; la acción al otro. Siempre en una fila */
+.dialog>.dialog-foot.dialog-foot{flex-wrap:nowrap;justify-content:space-between;gap:30px}
+.dialog-foot>.btn{min-width:0;white-space:normal;text-wrap:balance;text-align:center}
+.dialog-foot>.btn.quiet{flex:0 0 auto;max-width:45%;font-size:26px;text-align:start}
+.dialog-foot>.btn.quiet:focus-visible{outline-offset:6px}
+.dialog-foot>.btn:not(.quiet){flex:0 1 auto;min-height:64px;padding-inline:36px;font-size:26px;letter-spacing:var(--ls-button)}
+.dialog input[type=text],.dialog textarea{width:100%}
+.rec-list{max-height:320px;overflow-y:auto;overscroll-behavior:contain;list-style:none;padding:0;margin:0;display:grid;gap:14px;overflow-wrap:anywhere}
+.rec-list b{color:var(--text)}
+.rec-list .note{display:block}
+
+/* ── arranque fallido ── */
+#splash{position:absolute;inset:0;z-index:60;display:grid;place-items:center;pointer-events:none;opacity:0;transition:opacity 300ms var(--ease)}
+#splash.failed{opacity:1;pointer-events:auto;background:var(--bg)}
+#splash-text{display:none;max-width:900px;padding:40px;font:var(--t-dialog-body);color:var(--text-2);text-align:center;user-select:text;-webkit-user-select:text;overflow-wrap:anywhere}
+#splash.failed #splash-text{display:block}
+
+/* ── intro: la interfaz espera, inerte, a que la S termine de formarse ── */
+/* Durante la secuencia el cristal ya está compuesto (opacidad .001, no 0): al entrar no hay parón. Paso 8 del
+   sistema: la barra sube 7 px y el panel emerge, 280 ms cada uno, escalonados, cuando la S llega a su sitio. */
+:root.is-intro .rail,:root.is-intro .vs-flyout,:root.is-intro #pane,:root.is-intro .brand{opacity:.001}
+:root.is-intro .rail,:root.is-intro .vs-flyout{transform:translateY(7px)}
+:root.is-intro #pane{transform:translateY(10px) scale(.985)}
+:root.is-intro .tb-support{opacity:.001}
+:root.is-intro .win-buttons{opacity:.55}
+/* Nada de la escena antes de que se sepa cómo se presenta: su primer fotograma (la S entera) asomaba antes de la secuencia
+   y, en modo ligero, antes que la interfaz. Entra con ella. */
+:root.is-intro:not(.is-intro-on) #scene>div{opacity:0}
+:root.is-intro-out:not(.is-still) #scene>div{transition:opacity 280ms var(--ease)}
+.win-buttons,:root.is-intro-out .tb-support{transition:opacity 520ms var(--ease)}
+:root.is-intro-out .rail,:root.is-intro-out .vs-flyout,:root.is-intro-out .brand{opacity:1;transform:none;transition:opacity 280ms var(--ease),transform 280ms var(--ease)}
+:root.is-intro-out #pane{opacity:1;transform:none;transition:opacity 280ms var(--ease) 60ms,transform 280ms var(--ease) 60ms}
+:root.is-intro-out .win-buttons{opacity:1}
+:root.is-still.is-intro-out .rail,:root.is-still.is-intro-out .vs-flyout,:root.is-still.is-intro-out .brand,:root.is-still.is-intro-out #pane{transition:none}
+/* «Pulsa cualquier tecla para saltar»: solo mientras la secuencia se reproduce (is-intro-on), nunca sobre la interfaz */
+.intro-skip{position:absolute;left:50%;bottom:54px;transform:translateX(-50%);font:var(--t-foot);color:var(--text-3);letter-spacing:var(--ls-tip);opacity:0;pointer-events:none}
+:root.is-intro-on .intro-skip{opacity:1;transition:opacity 400ms var(--ease) 500ms}
+:root.is-intro-out .intro-skip{opacity:0;transition:opacity 200ms var(--ease)}
+
+/* ── transición de «Jugar»: la S al centro; el panel se recoge en la tarjeta de progreso (536x119 en 525,800, radio 26)
+   y la barra se apaga. Vuelve al acercar el puntero o con el teclado: preparar puede durar minutos y
+   el resto del launcher sigue ahí. ── */
+:root.is-launch[data-vs-page=play] #pane{left:calc(525px + 792.5px*var(--more));top:calc(992px*var(--f) - 192px);width:536px;height:119px;border-radius:26px;--glass-b:var(--glass-blur-sm);--spec-w:160px;--spec-h:100px;--edge-w:140px;--edge-h:86px}
+:root.is-launch[data-vs-page=play] #main{width:calc(536px - 2*var(--bw));height:calc(119px - 2*var(--bw))}
+:root.is-launch[data-vs-page=play] .pane-clip{overflow:visible}
+.rail{transition:opacity var(--dur-panel) var(--ease),--gx var(--lit-t) var(--ease),--gy var(--lit-t) var(--ease)}
+.vs-flyout{transition:opacity var(--dur-panel) var(--ease)}
+:root.is-launch .rail,:root.is-launch .vs-flyout{opacity:0}
+:root.is-launch .rail:hover,:root.is-launch .rail:focus-within,:root.is-launch .vs-flyout:hover,:root.is-launch .vs-flyout:focus-within,:root.is-launch .vs-flyout:has([aria-expanded=true]){opacity:1}
+:root.is-gone #ui{opacity:0}
+
+/* ── juego en marcha, ventana oculta o minimizada: nada se mueve ── */
+:root.is-suspended .page,:root.is-suspended .toast,:root.is-suspended .dialog{animation:none!important}

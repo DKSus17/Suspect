@@ -6,8 +6,6 @@ on:
       - 'engine/**'
       - 'launcher/**'
       - 'scripts/**'
-      - 'shared/**'
-      - 'vise/**'
       - '.github/workflows/windows.yml'
       - '.github/ci/*.ps1'
       - '.github/ci/*engine*.py'
@@ -130,7 +128,7 @@ jobs:
           foreach ($component in 'engine','launcher') {
             $src = "inputs/$component-${{ github.sha }}"
             $meta = Get-Content -LiteralPath "$src/build-info.json" -Raw | ConvertFrom-Json
-            $exe = if ($component -eq 'engine') { 'victory-suspect.exe' } else { 'VIctory-Suspect-Launcher.exe' }
+            $exe = if ($component -eq 'engine') { 'suspect-classic.exe' } else { 'Suspect-Launcher.exe' }
             if ((Get-FileHash "$src/$exe").Hash -ne $meta.sha256) { throw 'Checksum mismatch' }
             Copy-Item -LiteralPath "$src/$exe" -Destination candidate
             Get-Content -LiteralPath "$src/SHA256SUMS.txt" | Add-Content -LiteralPath candidate/SHA256SUMS.txt -Encoding ascii

@@ -340,15 +340,37 @@ fn hook(hwnd: HWND) {
     start_pgo_stop_watcher();
 }
 
-/// Gives the title's window the program's icon: its resource 1 (`apps/suspect/build.rs`), shared, never destroyed.
+/// Gives the title's window the program's icon, its resource 1 (`apps/suspect/build.rs`), as it is drawn for the two
+/// sizes Windows shows it in at the window's DPI: one alone for both is resized, and the small one comes out blurred.
 fn set_icon(hwnd: HWND) {
-    // SAFETY: a resource of this program by its number; the window is one this thread just created.
+    // (Not by the features of `windows-sys`: another one renames every function the profile of a release goes by.)
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetDpiForWindow(hwnd: HWND) -> u32;
+        fn GetSystemMetricsForDpi(index: i32, dpi: u32) -> i32;
+    }
+    /// Those loaded so far, by their size: never destroyed, for a window uses them as long as it is there.
+    static LOADED: Mutex<Vec<(i32, LPARAM)>> = Mutex::new(Vec::new());
+    // SAFETY: a resource of this program by its number; the window is one of this thread's.
     unsafe {
         let program = windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(std::ptr::null());
-        let icon = wm::LoadIconW(program, std::ptr::without_provenance(1)) as LPARAM;
-        if icon != 0 {
-            for size in [wm::ICON_SMALL, wm::ICON_BIG] {
-                wm::SendMessageW(hwnd, wm::WM_SETICON, size as WPARAM, icon);
+        let dpi = GetDpiForWindow(hwnd).max(96);
+        for (kind, metric) in [(wm::ICON_SMALL, wm::SM_CXSMICON), (wm::ICON_BIG, wm::SM_CXICON)] {
+            let size = GetSystemMetricsForDpi(metric, dpi);
+            let icon = {
+                let mut loaded = LOADED.lock().unwrap_or_else(|e| e.into_inner());
+                match loaded.iter().find(|(of, _)| *of == size) {
+                    Some(&(_, icon)) => icon,
+                    None => {
+                        // Not LR_SHARED: it may answer with one of another size.
+                        let icon = wm::LoadImageW(program, std::ptr::without_provenance(1), wm::IMAGE_ICON, size, size, wm::LR_DEFAULTCOLOR) as LPARAM;
+                        loaded.push((size, icon));
+                        icon
+                    }
+                }
+            };
+            if icon != 0 {
+                wm::SendMessageW(hwnd, wm::WM_SETICON, kind as WPARAM, icon);
             }
         }
     }
@@ -431,6 +453,10 @@ extern "system" fn window_proc(
     }
     if message == wm::WM_SETTINGCHANGE {
         super::theme::apply_for_setting(hwnd, lparam);
+    }
+    // SAFETY: a query of the window this message is for.
+    if message == wm::WM_DPICHANGED && unsafe { wm::GetParent(hwnd) }.is_null() {
+        set_icon(hwnd);
     }
     if message == wm::WM_SETFOCUS {
         detach_ime(hwnd);

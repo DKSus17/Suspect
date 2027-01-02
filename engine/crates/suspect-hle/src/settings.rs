@@ -1742,6 +1742,25 @@ pub fn applied() -> bool {
     APPLIED.load(Ordering::Relaxed)
 }
 
+/// Of the settings block the title made current last: bit 0 there was one, 1 motion blur, 2 some shadow traced by rays.
+static IN_FORCE: AtomicU32 = AtomicU32::new(0);
+
+/// Whether the title's motion blur is on and whether any of its shadows are traced by rays, by the settings it
+/// made current last; `None` before it made any.
+pub fn in_force() -> Option<(bool, bool)> {
+    let bits = IN_FORCE.load(Ordering::Relaxed);
+    (bits & 1 != 0).then_some((bits & 2 != 0, bits & 4 != 0))
+}
+
+/// # Safety
+/// As [`read`].
+unsafe fn note_in_force(block: *const u8) {
+    // SAFETY: the caller's block; the offsets lie inside it (the table).
+    let on = |key: &str| SETTINGS.iter().find(|s| s.key == key).and_then(|s| unsafe { get(block, s.target) }).is_some_and(|v| v > 0.0);
+    let traced = ["rt_directional_shadows", "rt_local_shadows", "rt_lod_light_shadows", "rt_dynamic_shadows"].into_iter().any(on);
+    IN_FORCE.store(1 | u32::from(on("motion_blur")) << 1 | u32::from(traced) << 2, Ordering::Relaxed);
+}
+
 /// Registers the address of the title's world LOD scale global (`suspect_game::hooks::LodScale`).
 pub fn lod_scale_at(at: usize) {
     LOD_SCALE_AT.store(at, Ordering::Relaxed);
@@ -2060,6 +2079,8 @@ pub unsafe fn applying(block: *mut u8) {
     if let Some((reflection, gi)) = unsafe { apply_ours(block, boot::boot_raw_stamps()) } {
         crate::rrtitle::settings_applied(reflection, gi);
     }
+    // SAFETY: the caller's block; the offsets are the table's.
+    unsafe { note_in_force(block) };
     // SAFETY: the caller's block, writable.
     unsafe { hdr_fields::applying(block) };
     unsafe { audit::title_applied(block) };

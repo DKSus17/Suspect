@@ -846,7 +846,7 @@ pub const CATALOG: [SettingSpec; SETTING_COUNT] = [
         advanced: false,
         when: When::Start,
         control: Control::Choice,
-        options: &["Projection (Default)", "Synced (GPU)", "Real (CPU)"],
+        options: &["Auto", "Synced (GPU)", "Real (CPU)"],
         default: 0,
         blurb: ["", ""],
     },
@@ -3144,10 +3144,9 @@ impl Settings {
     pub(crate) fn blurb(&self, id: SettingId) -> &'static [&'static str] {
         if id == SettingId::FgCamera {
             return &[
-                "Camera data sent to DLSS Frame Generation.",
-                "Projection avoids pan ghosting; Synced (GPU) uses",
-                "render-frame matrices to reduce character warble;",
-                "Real uses legacy CPU camera.",
+                "The camera frame generation is told of.",
+                "Auto and Synced (GPU) use the one the card drew",
+                "the frame with; Real (CPU) uses the game's record.",
             ];
         }
         if id != SettingId::StreamlineFg {

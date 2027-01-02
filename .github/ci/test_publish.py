@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch, call
 import publish as p
-from release_files import GH, VB, TAG, version
+from release_files import GH, VB, TAG, names, notes, version
 from engine_tests import main as engine_tests
 
 
@@ -45,6 +45,17 @@ class ReleaseGate(unittest.TestCase):
         data = api.call_args.args[2]
         self.assertTrue(data["prerelease"] and data["draft"])
         self.assertIn(f"{VB}/releases/download/{tag}/", data["body"])
+        self.assertEqual(data["name"], "VIctory Suspect " + tag)
+
+    def test_names_of_3_0_0_on_and_of_before(self):
+        old = "VIctory-Suspect-Launcher.exe"
+        for tag in ["v1.2.0", "v1.10.0-beta.1"]:
+            self.assertEqual(names(tag), ("VIctory Suspect", [old], "VIctory-Suspect-" + tag, f"VIctory-Suspect-{tag}.zip", "victory-suspect.exe"))
+        self.assertEqual(names("v2.4.0")[:3], ("VIctory Suspect", [old], "VIctory-Suspect-v2.4.0"))
+        for tag in ["v3.0.0", "v3.1.0-rc.1", "v10.0.0"]:
+            self.assertEqual(names(tag), ("Suspect", ["Suspect-Launcher.exe", old], "Suspect-" + tag, f"Suspect-Classic-{tag[1:]}.zip", "suspect-classic.exe"))
+        self.assertIn(f"[Launcher]({GH}/releases/download/v1.2.0/{old}) · [Engine ZIP]({GH}/releases/download/v1.2.0/VIctory-Suspect-v1.2.0.zip)", notes("v1.2.0", GH))
+        self.assertIn(f"[Launcher]({GH}/releases/download/v3.0.0/Suspect-Launcher.exe) · [Engine ZIP]({GH}/releases/download/v3.0.0/Suspect-Classic-3.0.0.zip)", notes("v3.0.0", GH))
 
     def test_no_overwriting_manual_release(self):
         with patch.object(p, "api", return_value={"tag_name": "v1.1.0"}), \

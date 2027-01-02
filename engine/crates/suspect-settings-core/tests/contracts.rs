@@ -421,7 +421,7 @@ fn frame_generation_without_an_active_upscaler_is_blocked_with_a_working_fix() {
             Upscaler::Fsr,
             FgBackend::Auto,
             FgMultiplier::X2,
-            FgBackend::Fsr,
+            FgBackend::Mvfg,
         ),
         (
             Upscaler::Fsr,

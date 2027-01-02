@@ -698,9 +698,9 @@ fn show(menu: &Menu, run: &mut Run) {
 /// The row's own words, and on the card beside them what would be tried.
 pub(super) fn help(menu: &Menu) -> Help {
     let plan = plan(menu);
-    let tried = plan.suspects.iter().map(|s| (label(s.row).to_owned(), format!("\u{203A} {}", menu.held.text(s.row, Some(s.to))), theme::BRIGHT));
-    let restart = plan.restart.iter().map(|&name| (name.to_owned(), t("compare.left.restart").to_owned(), theme::AMBER));
-    let custom = plan.custom.iter().map(|&name| (name.to_owned(), t("compare.left.untried").to_owned(), theme::AMBER));
+    let tried = plan.suspects.iter().map(|s| (label(s.row).to_owned(), format!("\u{203A} {}", menu.held.text(s.row, Some(s.to))), theme::ACCENT));
+    let restart = plan.restart.iter().map(|&name| (name.to_owned(), t("compare.left.restart").to_owned(), theme::WARN));
+    let custom = plan.custom.iter().map(|&name| (name.to_owned(), t("compare.left.untried").to_owned(), theme::WARN));
     let facts: Vec<Fact> = tried.chain(restart).chain(custom).take(compare::LINES).collect();
     let row = Row::Press(rows::Press::Culprit);
     Help {

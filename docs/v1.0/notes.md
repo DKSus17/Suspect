@@ -34,5 +34,4 @@ VIctory Bogdy for NVIDIA cards only, with its own launcher. First public version
 `README.txt`. You do not need to download anything else from this page.
 
 Licence: GPL-3.0 or later. The source code is in this repository. Based on VIctory Bogdy V2.5.0, with fixes
-from VODKA and other free projects: every credit is in `NOTICE.md`. Not related to Rockstar Games, Take-Two, Microsoft or
-NVIDIA.
+from VODKA and other free projects: every credit is in `NOTICE.md`. This project is not affiliated with the game’s developers, its publishers, Microsoft or NVIDIA.

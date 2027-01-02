@@ -17,7 +17,7 @@ Search [existing issues](https://github.com/DKSus17/Suspect/issues) first. For h
 
 ## Pull requests
 
-See the [build guide](docs/BUILDING.md) to work on the [engine](engine), [launcher](launcher) and [shared components](shared). The Linux launcher is in [launcher-linux](launcher-linux). The [1.x sources](legacy/1.x) are kept for reference.
+See the [build guide](docs/BUILDING.md) to work on the [engine](engine) and the [launcher](launcher). The Linux launcher is in [launcher-linux](launcher-linux). The [1.x sources](legacy/1.x) are kept for reference.
 
 Keep each change focused. Explain what changed, how you tested it and what remains untested. For UI changes, include a screenshot with sample data. For code changes, say which checks you ran.
 

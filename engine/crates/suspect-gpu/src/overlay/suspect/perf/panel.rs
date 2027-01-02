@@ -2,39 +2,44 @@
 //! Every figure has a place of its own that does not depend on the others or
 //! on its length, so nothing moves as the figures change.
 //!
-//! The mark's slanted cuts go through all of it: the field the logo stands
-//! on, the strokes between two figures and before a group's name, the marks a
-//! bar is made of, the corner cut from a panel. Few lines, and no frame.
+//! Each size is one plate of the look's dark glass ([`glass`]), with its thin
+//! ice-blue edge and its round corners: the brand's S and the engine's
+//! name, the figures in white with what they are in the second text's colour,
+//! hairlines between the groups, the accent for the graph and for what a bar
+//! has reached, and the two muted status colours for what warns. Nothing is
+//! slanted.
 
 use super::super::font;
-use super::super::scene::{Align, Block, Fill, Item, LEAN, Part, Rgb, Scene, Weight, area};
+use super::super::scene::{Align, Block, Fill, Item, Part, RADIUS, Rgb, Scene, Weight, area};
 use super::super::theme;
 use super::alerts::Kind;
 use super::readout::{Driver, GRAPH, HISTORY, Inside, Presented, Readout};
 use super::{Mode, SHOW_CPU, SHOW_GPU, SHOW_GRAPH, SHOW_MEMORY, SHOW_MODES, SHOW_SENSORS, tr};
-use crate::branding::{LABEL, PRODUCT_NAME};
+use crate::branding::{EDITION, PRODUCT_NAME, VERSION};
 use crate::metrics::{BUDGET_60_MS, Limit, is_stutter};
 
-/// From a panel's sides to what it holds.
-const PAD: f32 = 26.0;
+/// From a sheet's sides to what it holds.
+const PAD: f32 = 24.0;
 const ADVANCED: f32 = 468.0;
-/// The developer's view has two columns, this wide and this far apart: in one
-/// all it says is higher than a 1080p screen. The second has the longest words.
+/// The developer's view has two columns, this wide and this far apart, a
+/// hairline between them: in one all it says is higher than a 1080p screen.
+/// The second has the longest words.
 const COLUMNS: [f32; 2] = [436.0, 468.0];
-const APART: f32 = 44.0;
-/// The corner cut from a panel, lower right: how far across and how far up.
-const CUT: [f32; 2] = [24.0, 35.0];
+const APART: f32 = 48.0;
+/// The band at the top of a sheet with the brand, down to its hairline.
+const HEAD: f32 = 46.0;
 
-// The type: small print, what a figure is, a row, a bar's line, a figure under
-// its name.
+// The type: a name in capitals, small print, what a figure is, a row, a figure
+// under its name, the rate.
+const CAPS: f32 = 13.0;
 const PRINT: f32 = 14.0;
 const SMALL: f32 = 15.0;
 const ROW: f32 = 16.0;
-const BODY: f32 = 18.0;
-const FIGURE: f32 = 25.0;
+const FIGURE: f32 = 24.0;
+const RATE: f32 = 52.0;
 
-/// The marks of a bar.
-const MARKS: usize = 30;
+/// How thick a bar is.
+const BAR: f32 = 6.0;
 
 fn gb(bytes: u64) -> f64 {
     bytes as f64 / f64::from(1u32 << 30)
@@ -53,20 +58,36 @@ fn said(key: &str, figures: &[&dyn std::fmt::Display]) -> String {
     suspect_core::i18n::own::format(key, figures)
 }
 
-/// How wide `text` comes out at the monitor's usual scale, in units.
-fn wide(text: &str, size: f32, weight: Weight) -> f32 {
-    const USUAL: f32 = 0.75;
-    let px = (size * USUAL).round().max(8.0) as u32;
+/// The monitor's usual scale, and the smallest it is drawn at.
+const USUAL: f32 = 0.75;
+const LEAST: f32 = 0.5;
+
+/// How wide `text` comes out at `scale`, in units.
+fn wide_at(text: &str, size: f32, weight: Weight, scale: f32) -> f32 {
+    let px = (size * scale).round().max(8.0) as u32;
     // Without a system font nothing is drawn: about as wide, then.
-    font::rasterize_line(text, px, weight, 0).map_or(text.chars().count() as f32 * size * 0.55, |line| line.width as f32 / USUAL)
+    font::rasterize_line(text, px, weight, 0).map_or(text.chars().count() as f32 * size * 0.55, |line| line.width as f32 / scale)
 }
 
-/// The lines `text` takes over `width` units at that scale, at most `most`.
+/// How wide `text` comes out at the monitor's usual scale, in units.
+fn wide(text: &str, size: f32, weight: Weight) -> f32 {
+    wide_at(text, size, weight, USUAL)
+}
+
+/// The same at the scale it is widest at for its size: small type gets no
+/// smaller at the smallest scale, where everything else does, and up to ten
+/// pixels its spaces are wider.
+fn widest(text: &str, size: f32, weight: Weight) -> f32 {
+    let usual = wide(text, size, weight);
+    if size * LEAST > 10.0 { usual } else { usual.max(wide_at(text, size, weight, LEAST)) }
+}
+
+/// The lines `text` takes over `width` units at any scale, at most `most`.
 fn lines(text: &str, size: f32, weight: Weight, width: f32, most: usize) -> usize {
     let (mut count, mut line) = (1, String::new());
     for word in text.split_whitespace() {
         let longer = if line.is_empty() { word.to_owned() } else { format!("{line} {word}") };
-        line = if line.is_empty() || wide(&longer, size, weight) <= width {
+        line = if line.is_empty() || widest(&longer, size, weight) <= width {
             longer
         } else {
             count += 1;
@@ -76,17 +97,19 @@ fn lines(text: &str, size: f32, weight: Weight, width: f32, most: usize) -> usiz
     count.min(most)
 }
 
-fn number(text: String, size: f32, colour: Rgb) -> Part {
-    Part::Text { text, size, weight: Weight::Display, colour, spacing: 0.0 }
-}
-
-fn unit(text: impl Into<String>, size: f32, colour: Rgb) -> Part {
+/// A figure: its digits are as wide as one another.
+fn number(text: impl Into<String>, size: f32, colour: Rgb) -> Part {
     Part::Text { text: text.into(), size, weight: Weight::Semibold, colour, spacing: 0.0 }
 }
 
 /// Small words beside a figure `beside` units high, on the line it stands on.
 fn small(text: impl Into<String>, size: f32, colour: Rgb, beside: f32) -> Part {
     Part::Unit { text: text.into(), size, colour, beside }
+}
+
+/// A word in small capitals set apart: a group's name, the engine's.
+fn caps(text: impl Into<String>, colour: Rgb) -> Part {
+    Part::Text { text: text.into(), size: CAPS, weight: Weight::Semibold, colour, spacing: 2.0 }
 }
 
 /// The drawing's cursor: the scene, the column it is in (its left side and its
@@ -103,18 +126,23 @@ impl Pen {
         self.x + self.w
     }
 
+    /// A hairline across the column.
     fn rule(&mut self) {
-        self.s.rect(area(self.x, self.y, self.w, 1.0), 0.0, theme::LINE);
+        self.s.separator(self.x, self.y, self.w);
     }
 
-    /// A group's name in the logo's green after a slanted stroke, its letters
-    /// set apart.
-    fn heading(&mut self, name: &str) {
-        let y = self.y + 28.0;
-        self.s.slant(area(self.x, y - 7.5, 4.0, 15.0), Fill::solid(theme::GREEN));
-        let word = |word: &str| Part::Text { text: word.to_owned(), size: SMALL, weight: Weight::Bold, colour: theme::GREEN, spacing: 2.0 };
-        self.s.flow(self.x + 15.0, y, Align::Left, 4.0, name.split(' ').map(word).collect());
-        self.y = y + 14.0;
+    /// A group's name in small capitals, under the hairline that parts it
+    /// from the group before; the first of a column stands right under the
+    /// sheet's head. Returns the middle of its line.
+    fn heading(&mut self, name: &str, colour: Rgb) -> f32 {
+        if self.y > HEAD {
+            self.y += 12.0;
+            self.rule();
+        }
+        let y = self.y + 24.0;
+        self.s.flow(self.x, y, Align::Left, 5.0, name.split(' ').map(|word| caps(word, colour)).collect());
+        self.y = y + 16.0;
+        y
     }
 
     /// A label and its value at the column's two sides. Where both do not fit
@@ -122,8 +150,8 @@ impl Pen {
     fn row(&mut self, label: &str, value: impl Into<String>, colour: Rgb) {
         let (text, y, room) = (value.into(), self.y + 12.0, self.w - 8.0);
         let max = (room - wide(label, ROW, Weight::Regular)).max(room * 0.4);
-        // Most of the space kept between the two goes to the label: at some scales it is a little wider.
-        let left = room + 6.0 - wide(&text, ROW, Weight::Semibold).min(max);
+        // The space kept between the two is the label's: at some scales it is a little wider.
+        let left = room + 8.0 - wide(&text, ROW, Weight::Semibold).min(max);
         self.s.text_max(self.x, y, label, ROW, Weight::Regular, theme::TEXT, left);
         self.s.items.push(Item::Text { x: self.right(), y, text, size: ROW, weight: Weight::Semibold, colour, align: Align::Right, max });
         self.y += 24.0;
@@ -132,7 +160,7 @@ impl Pen {
     /// Two rows side by side.
     fn pair(&mut self, cells: [Cell; 2]) {
         let (x, w, y) = (self.x, self.w, self.y);
-        self.w = (w - 16.0) / 2.0;
+        self.w = (w - 10.0) / 2.0;
         for (label, value, colour) in cells {
             self.y = y;
             self.row(label, value, colour);
@@ -143,32 +171,37 @@ impl Pen {
 
     /// Small print over the column's width, in the lines it takes.
     fn note(&mut self, text: &str, colour: Rgb, most: usize) {
-        const PITCH: f32 = 19.0;
+        // The smallest type is ten pixels high with what hangs under its line: no less between two lines.
+        const PITCH: f32 = 20.0;
         let lines = lines(text, PRINT, Weight::Regular, self.w, most);
         self.s.paragraph(self.x, self.y + PITCH / 2.0, self.w, PITCH, lines, text, PRINT, colour);
         self.y += PITCH * lines as f32 + 2.0;
     }
 
-    /// A share with its figure and its bar of slanted marks. In a warning's
-    /// colour the marks from the warning's `line` on have it too. Without a
-    /// share there is no bar, as an empty one would say zero; its place stays.
+    /// A share with its figure over its bar: the track, and what is reached
+    /// of it in the accent. In a warning's colour the part past the warning's
+    /// `line` has it too. Without a share there is no bar, as an empty one
+    /// would say zero; its place stays.
     fn meter(&mut self, label: &str, value: String, colour: Rgb, share: Option<f32>, line: f32) {
-        let y = self.y + 29.0;
-        self.s.text(self.x, y, label, BODY, Weight::Regular, theme::TEXT, Align::Left);
-        self.s.text(self.right(), y, value, BODY, Weight::Semibold, colour, Align::Right);
+        let y = self.y + 22.0;
+        self.s.text(self.x, y, label, ROW, Weight::Regular, theme::TEXT, Align::Left);
+        self.s.text(self.right(), y, value, ROW, Weight::Semibold, colour, Align::Right);
         if let Some(share) = share {
-            // The mark the line is in is the first to change, together with the figure.
-            let first = (line * MARKS as f32).round() - 1.0;
-            let limit = if colour == theme::WHITE { 1.0 } else { (first - 0.5) / MARKS as f32 };
-            self.s.marks(area(self.x, self.y + 48.0, self.w, 12.0), MARKS, share, theme::GREEN, (limit, colour));
+            let bar = area(self.x, self.y + 37.0, self.w, BAR);
+            let warns = colour != theme::WHITE;
+            self.s.bar(bar, share, if warns { colour } else { theme::ACCENT });
+            if warns {
+                // Up to the line it is as it was before it.
+                self.s.rect(area(bar.x, bar.y, bar.w * line, BAR), BAR / 2.0, theme::ACCENT);
+            }
         }
-        self.y += 59.0;
+        self.y += 52.0;
     }
 }
 
-/// White, amber from `from` on.
+/// White, the warning's colour from `from` on.
 fn warn_from(value: f32, from: f32) -> Rgb {
-    if value >= from { theme::AMBER } else { theme::WHITE }
+    if value >= from { theme::WARN } else { theme::WHITE }
 }
 
 /// From this share of the budget on the memory's figure is a warning's.
@@ -177,8 +210,8 @@ const BUDGET_LINE: f32 = 0.85;
 /// The share of the budget in colour: what the memory manager's lines are.
 fn budget_colour(share: f32) -> Rgb {
     match share {
-        s if s >= 0.95 => theme::RED,
-        s if s >= BUDGET_LINE => theme::AMBER,
+        s if s >= 0.95 => theme::ERROR,
+        s if s >= BUDGET_LINE => theme::WARN,
         _ => theme::WHITE,
     }
 }
@@ -191,7 +224,8 @@ pub(super) fn draw(r: &Readout) -> Scene {
     let all = r.mode == Mode::Developer;
     let [first, second] = COLUMNS;
     let (w, width) = if all { (first, 2.0 * PAD + first + APART + second) } else { (ADVANCED - 2.0 * PAD, ADVANCED) };
-    let mut p = Pen { s: Scene::new(width, 0.0), x: PAD, w, y: 0.0 };
+    let mut p = Pen { s: Scene::new(width, 0.0), x: PAD, w, y: HEAD };
+    brand(&mut p, all);
     head(&mut p, r);
     load(&mut p, r);
     generated(&mut p, r);
@@ -199,165 +233,207 @@ pub(super) fn draw(r: &Readout) -> Scene {
         minute(&mut p, r);
         card(&mut p, r);
     }
+    if !r.alerts.is_empty() {
+        p.y += 12.0;
+        p.rule();
+        p.y += 6.0;
+    }
     for &alert in &r.alerts {
         warning(&mut p, alert);
     }
     let low = p.y;
     if all {
-        (p.x, p.w, p.y) = (PAD + first + APART, second, 0.0);
-    }
-    brand(&mut p, all);
-    if all {
+        (p.x, p.w, p.y) = (PAD + first + APART, second, HEAD);
         picture(&mut p, r);
         memory(&mut p, r);
         engine(&mut p, r);
     }
     p.y = p.y.max(low);
-    sheet(p)
+    sheet(p, all.then_some(PAD + first + APART / 2.0))
 }
 
-/// What is drawn on its sheet, as high as it came out: a green line at the
-/// top, and the corner cut away.
-fn sheet(p: Pen) -> Scene {
+/// What is drawn on its plate of glass, as high as it came out; `between`:
+/// where the hairline between two columns stands.
+fn sheet(p: Pen, between: Option<f32>) -> Scene {
     // Whole pixels at the usual scale, so that the lower side is sharp.
-    let h = ((p.y + PAD) / 4.0).ceil() * 4.0;
+    let h = ((p.y + PAD - 4.0) / 4.0).ceil() * 4.0;
     let w = p.s.width;
     let mut s = Scene::new(w, h);
-    s.outline = vec![[0.0, 0.0], [w, 0.0], [w, h - CUT[1]], [w - CUT[0], h], [0.0, h]];
-    s.shape(vec![[0.0, 0.0], [196.0, 0.0], [192.0, 4.0], [0.0, 4.0]], Fill::solid(theme::GREEN));
+    // The head is a shade darker, as the menu's is: round with the plate above, square below.
+    s.rect(area(0.0, 0.0, w, 2.0 * RADIUS), RADIUS, theme::EDGE);
+    s.rect(area(0.0, RADIUS, w, HEAD - RADIUS), 0.0, theme::EDGE);
+    glass(&mut s, RADIUS);
+    if let Some(x) = between {
+        s.divider(x, HEAD + 18.0, h - HEAD - 36.0);
+    }
     s.items.extend(p.s.items);
     s
 }
 
-/// The logo at the right of the column; the developer's view has the name and
-/// the version beside it.
-fn brand(p: &mut Pen, named: bool) {
-    p.s.logo(area(p.right() - 61.0, 28.0, 61.0, 37.4));
-    if named {
-        p.s.flow(p.x, 46.7, Align::Left, 8.0, vec![number(PRODUCT_NAME.into(), 20.0, theme::WHITE), small(LABEL, SMALL, theme::GREEN, 20.0)]);
-        p.y = 88.0;
+/// The panel's glass, all of it one plate with corners of `radius`: the edge
+/// and the light of [`Scene::card`] over the ground every panel starts from.
+/// Not the card's own ground, lighter at its top: that is a pass over every
+/// pixel of the panel at each refresh, which costs several times all the rest.
+fn glass(s: &mut Scene, radius: f32) {
+    let whole = area(0.0, 0.0, s.width, s.height);
+    s.plates.push((whole, radius));
+    s.items.push(Item::Border { area: whole, radius, width: 0.0, fill: Fill::veil(theme::BORDER, theme::BORDER_COVER), lit: true });
+}
+
+/// A hairline from side to side of the plate at `y`, short of its edge.
+fn across(s: &mut Scene, y: f32) {
+    s.separator(1.5, y, s.width - 3.0);
+}
+
+/// The head of a sheet: the brand's S, its name and the engine's, over a
+/// hairline from side to side; the developer's view has the version too.
+fn brand(p: &mut Pen, versioned: bool) {
+    let middle = HEAD / 2.0 + 1.0;
+    p.s.signature(area(PAD, middle - 11.0, 20.0, 22.0));
+    let mut name = vec![caps(PRODUCT_NAME, theme::WHITE), caps(EDITION.to_uppercase(), theme::TEXT)];
+    if versioned {
+        name.push(Part::Text { text: VERSION.to_owned(), size: CAPS, weight: Weight::Regular, colour: theme::DIM, spacing: 0.0 });
     }
+    p.s.flow(PAD + 30.0, middle, Align::Left, 6.0, name);
+    across(&mut p.s, HEAD);
+    p.y = HEAD;
 }
 
 // ---- Compact ----------------------------------------------------------------
 
-/// The strip's height, that of a warning's line under it, and how far those
-/// lines reach.
+/// The strip's height, that of a warning's line under it, and how wide it is
+/// at least with one.
 const STRIP: f32 = 52.0;
 const LINE: f32 = 28.0;
-const LINES_WIDE: f32 = 504.0;
+const LINES_WIDE: f32 = 480.0;
+/// Where the strip's figures begin, after the S.
+const FIRST: f32 = 50.0;
+/// From a group's end to the hairline before the next, and from there to it.
+const PARTED: [f32; 2] = [12.0, 13.0];
 
-/// One strip: the logo on its green field and the figures, a slanted stroke
-/// between each two. A warning has a short line under it.
+/// A group of the strip: whether a hairline parts it from the one before, the
+/// room of its figures, its name over them and the figures.
+type Group = (bool, f32, Vec<Part>, Vec<Part>);
+
+/// One strip with round ends: the S, then each group's figures under its
+/// name, a hairline between each two. A warning has a short line under it.
 fn strip(r: &Readout) -> Scene {
-    let mut s = Scene::new(0.0, STRIP + LINE * r.alerts.len() as f32);
-    s.shape(vec![[0.0, 0.0], [85.0, 0.0], [85.0 - LEAN * STRIP, STRIP], [0.0, STRIP]], Fill::solid(theme::GREEN));
-    s.items.push(Item::Logo { area: area(16.0, 12.0, 45.0, 28.0), colour: theme::INK });
-    // Where the stroke before the next group stands.
-    let mut x = 84.0;
-    for (i, (lead, room, parts)) in figures(r).into_iter().enumerate() {
-        if i > 0 {
-            s.stroke(x, STRIP / 2.0, 23.0, theme::GREEN);
+    const NAMES: f32 = 14.5;
+    const VALUES: f32 = 35.5;
+    let mut drawn = Scene::new(0.0, 0.0);
+    drawn.signature(area(18.0, STRIP / 2.0 - 10.0, 18.5, 20.0));
+    let mut x = FIRST;
+    for (i, (parted, room, name, value)) in figures(r).into_iter().enumerate() {
+        if i > 0 && parted {
+            x += PARTED[0];
+            drawn.divider(x, 13.0, STRIP - 26.0);
+            x += PARTED[1];
         }
-        // The rate's figures are the tall ones.
-        let tall = matches!(parts.first(), Some(Part::Text { weight: Weight::Display, .. }));
-        s.flow(x + lead, if tall { 23.4 } else { 25.4 }, Align::Left, 4.0, parts);
-        x += lead + room;
+        if !name.is_empty() {
+            drawn.flow(x, NAMES, Align::Left, 6.0, name);
+        }
+        // The larger figure stands on the line of the others.
+        let high = match value.first() {
+            Some(Part::Text { size, .. }) => *size,
+            _ => VALUE,
+        };
+        drawn.flow(x, VALUES - (high - VALUE) * 0.35, Align::Left, 4.0, value);
+        x += room;
     }
-    let lean = LEAN * STRIP;
-    let end = (x + 4.0 + lean).ceil();
-    s.width = end;
-    s.outline = vec![[0.0, 0.0], [end, 0.0], [end - lean, STRIP]];
-    if r.alerts.is_empty() {
-        s.outline.push([0.0, STRIP]);
-        return s;
+    // Whole pixels at the usual scale.
+    let width = ((x + 22.0) / 4.0).ceil() * 4.0;
+    let lines = r.alerts.len() as f32;
+    let (width, height) = if r.alerts.is_empty() { (width, STRIP) } else { (width.max(LINES_WIDE), STRIP + 8.0 + LINE * lines) };
+    let mut s = Scene::new(width, height);
+    glass(&mut s, STRIP / 2.0);
+    s.items.extend(drawn.items);
+    if !r.alerts.is_empty() {
+        across(&mut s, STRIP);
     }
-    s.width = s.width.max(LINES_WIDE);
-    let low = s.height;
-    s.outline.extend([[LINES_WIDE, STRIP], [LINES_WIDE - LEAN * (low - STRIP), low], [0.0, low]]);
     for (i, alert) in r.alerts.iter().enumerate() {
-        let (top, colour) = (STRIP + LINE * i as f32, alert_colour(*alert));
-        s.shape(vec![[0.0, top], [36.0, top], [36.0 - LEAN * LINE, top + LINE], [0.0, top + LINE]], Fill::solid(colour));
-        s.text(15.0, top + LINE / 2.0, "!", ROW, Weight::Bold, theme::INK, Align::Center);
-        // Up to where the last line's end is cut.
-        let max = LINES_WIDE - LEAN * LINE * (i + 1) as f32 - 58.0;
-        s.text_max(48.0, top + LINE / 2.0, alert.text().0, SMALL, Weight::Semibold, colour, max);
+        let (y, colour) = (STRIP + 3.0 + LINE * (i as f32 + 0.5), alert_colour(*alert));
+        s.rect(area(23.0, y - 4.0, 8.0, 8.0), 4.0, colour);
+        s.text_max(FIRST, y, alert.text().0, SMALL, Weight::Semibold, colour, width - FIRST - 24.0);
     }
     s
 }
 
-/// The strip's groups of figures: how far each begins after the stroke before
-/// it, and its room from there to the stroke after it, that of the longest it
-/// gets at any scale, so that a digit more moves nothing beside it. The title's
-/// own rate is the large one; generated frames come last, after the name of
-/// what makes them.
-fn figures(r: &Readout) -> Vec<(f32, f32, Vec<Part>)> {
-    const LARGE: f32 = 32.0;
-    const VALUE: f32 = 19.0;
-    let words = |text: &str| small(text, SMALL, theme::DIM, VALUE);
-    let value = |text: String, colour: Rgb| unit(text, VALUE, colour);
+/// The size of the strip's figures; the rate's is larger.
+const VALUE: f32 = 20.0;
+
+/// The strip's groups of figures: each with the room of the longest it gets
+/// at any scale, so that a digit more moves nothing beside it. The title's own
+/// rate is the large one, under the engine's name; generated frames come last,
+/// under the name of what makes them.
+fn figures(r: &Readout) -> Vec<Group> {
+    const LARGE: f32 = 24.0;
+    let words = |text: &str| small(text, CAPS, theme::DIM, VALUE);
+    let value = |text: String, colour: Rgb| number(text, VALUE, colour);
+    let name = |text: &str| vec![caps(text, theme::TEXT)];
     // A dash for what is not known: the words for it are as wide as two figures.
     let none = || value("\u{2014}".to_owned(), theme::DIM);
+    let engine = vec![caps(EDITION.to_uppercase(), theme::TEXT)];
     let mut groups = match r.rate {
         // From 100 ms on a decimal says nothing.
         Some((fps, ms)) => vec![
-            (20.0, 104.0, vec![number(format!("{fps:.0}"), LARGE, theme::WHITE), small("FPS", SMALL, theme::DIM, LARGE)]),
-            (20.0, 92.0, vec![value(if ms < 99.95 { format!("{ms:.1}") } else { format!("{ms:.0}") }, theme::WHITE), words("ms")]),
+            (true, 100.0, engine, vec![number(format!("{fps:.0}"), LARGE, theme::WHITE), small("FPS", CAPS, theme::DIM, LARGE)]),
+            (false, 80.0, Vec::new(), vec![value(if ms < 99.95 { format!("{ms:.1}") } else { format!("{ms:.0}") }, theme::WHITE), words("ms")]),
         ],
-        None => vec![(20.0, 104.0, vec![value(no_data().to_owned(), theme::DIM)]), (20.0, 92.0, vec![none(), words("ms")])],
+        None => vec![(true, 100.0, engine, vec![value(no_data().to_owned(), theme::DIM)]), (false, 80.0, Vec::new(), vec![none(), words("ms")])],
     };
     if r.show & SHOW_GPU != 0 {
         let busy = r.second.and_then(|s| s.busy_pct).map_or_else(none, |pct| value(format!("{pct:.0} %"), theme::WHITE));
-        groups.push((21.0, 112.0, vec![words("GPU"), busy]));
+        groups.push((true, 66.0, name("GPU"), vec![busy]));
     }
     if r.show & SHOW_CPU != 0 {
         let busy = r.cpu.map_or_else(none, |(_, pc, _)| value(format!("{pc:.0} %"), warn_from(pc, 90.0)));
-        groups.push((21.0, 112.0, vec![words("CPU"), busy]));
+        groups.push((true, 66.0, name("CPU"), vec![busy]));
     }
     if r.show & SHOW_MEMORY != 0 {
-        let mut vram = vec![words("VRAM")];
-        match r.vram {
+        let vram = match r.vram {
             Some((used, budget)) => {
                 let colour = budget_colour(used as f32 / budget.max(1) as f32);
-                vram.extend([value(format!("{:.1}", gb(used)), colour), words(&format!("/ {:.1} GB", gb(budget)))]);
+                vec![value(format!("{:.1}", gb(used)), colour), words(&format!("/ {:.1} GB", gb(budget)))]
             }
-            None => vram.push(none()),
-        }
-        groups.push((28.0, 198.0, vram));
+            None => vec![none()],
+        };
+        groups.push((true, 124.0, name("VRAM"), vram));
         let ram = if r.ram == 0 { vec![none()] } else { vec![value(format!("{:.1}", gb(r.ram)), theme::WHITE), words("GB")] };
-        groups.push((20.0, 128.0, [vec![words("RAM")], ram].concat()));
+        groups.push((true, 74.0, name("RAM"), ram));
     }
     if r.presented != Presented::Off {
         let [_, _, (shown, frames, colour), (_, times, bright)] = generation(r.presented);
-        // The words' length is the language's.
-        groups.push((20.0, 226.0 + wide(shown, SMALL, Weight::Semibold), vec![
-            small(generator(r), SMALL, theme::BRIGHT, VALUE),
-            Part::Gap(2.0),
-            words(shown),
-            value(frames, colour),
-            value(times, bright),
-        ]));
+        // The words' length is the language's; in small type they are wider at the smallest scale.
+        let shown = shown.to_lowercase();
+        let room = 108.0 + widest(&shown, CAPS, Weight::Semibold);
+        groups.push((true, room, vec![caps(generator(r), theme::ACCENT)], vec![value(frames, colour), words(&shown), Part::Gap(6.0), value(times, bright)]));
     }
     groups
 }
 
 fn alert_colour(alert: Kind) -> Rgb {
-    if alert.serious() { theme::RED } else { theme::AMBER }
+    if alert.serious() { theme::ERROR } else { theme::WARN }
 }
 
-/// A warning on a sheet: its mark, what it is and what to do.
+/// A warning on a sheet: its dot, what it is and what to do.
 fn warning(p: &mut Pen, alert: Kind) {
     const PITCH: f32 = 20.0;
-    let (colour, y) = (alert_colour(alert), p.y + 26.0);
+    /// From the dot's side to the words.
+    const IN: f32 = 20.0;
+    let (colour, y) = (alert_colour(alert), p.y + 18.0);
     let (what, to_do) = alert.text();
-    p.s.slant(area(p.x + 3.0, y - 9.0, 20.0, 18.0), Fill::solid(colour));
-    p.s.text(p.x + 13.0, y, "!", ROW, Weight::Bold, theme::INK, Align::Center);
-    let room = p.w - 34.0;
-    let lines = lines(&what, ROW, Weight::Semibold, room, 2);
-    let words = area(p.x + 34.0, y - PITCH / 2.0, room, PITCH * lines as f32);
-    p.s.stack(words, PITCH, vec![Block::Words { text: what, size: ROW, weight: Weight::Semibold, colour, lines }]);
-    p.y = words.y + words.h + 1.0;
-    p.note(to_do, theme::TEXT, 2);
+    p.s.rect(area(p.x + 1.0, y - 4.0, 8.0, 8.0), 4.0, colour);
+    let (x, w) = (p.x, p.w);
+    (p.x, p.w) = (x + IN, w - IN);
+    // Room for the lines both take at any scale; what to do stands right under what it is, however many that took.
+    let (what_lines, do_lines) = (lines(&what, ROW, Weight::Semibold, p.w, 2), lines(to_do, PRINT, Weight::Regular, p.w, 2));
+    let words = area(p.x, y - PITCH / 2.0, p.w, PITCH * (what_lines + do_lines) as f32);
+    p.s.stack(words, PITCH, vec![
+        Block::Words { text: what, size: ROW, weight: Weight::Semibold, colour, lines: what_lines },
+        Block::Words { text: to_do.into(), size: PRINT, weight: Weight::Regular, colour: theme::TEXT, lines: do_lines },
+    ]);
+    p.y = words.y + words.h + 2.0;
+    (p.x, p.w) = (x, w);
 }
 
 // ---- What the figures are ----------------------------------------------------
@@ -381,14 +457,14 @@ fn hitches(r: &Readout) -> [(String, Rgb); 2] {
     let stats = r.stats.as_ref();
     [stats.map(|s| s.hitches_50), stats.map(|s| s.hitches_100)].map(|count| {
         match count.and_then(|n| stats?.per_minute(n)) {
-            Some(v) => (per_minute(v), if v > 0.0 { theme::AMBER } else { theme::WHITE }),
+            Some(v) => (per_minute(v), if v > 0.0 { theme::WARN } else { theme::WHITE }),
             None => ("-".to_owned(), theme::DIM),
         }
     })
 }
 
-/// The time 99% of the frames of play do not pass, and its colour: amber
-/// past the time of a frame at 30 FPS.
+/// The time 99% of the frames of play do not pass, and its colour: a
+/// warning's past the time of a frame at 30 FPS.
 fn p99(r: &Readout) -> (String, Rgb) {
     match r.stats.as_ref() {
         Some(s) => (format!("{:.1} ms", s.p99_ms), warn_from(s.p99_ms as f32, 1000.0 / 30.0 + 0.05)),
@@ -397,10 +473,11 @@ fn p99(r: &Readout) -> (String, Rgb) {
 }
 
 /// The freezes in play (frames of 500 ms or more between frames of the
-/// world) in the last minute's play, and their colour: amber from the first.
+/// world) in the last minute's play, and their colour: a warning's from the
+/// first.
 fn freezes(r: &Readout) -> (String, Rgb) {
     match r.stats.as_ref() {
-        Some(s) => (s.freezes.to_string(), if s.freezes > 0 { theme::AMBER } else { theme::WHITE }),
+        Some(s) => (s.freezes.to_string(), if s.freezes > 0 { theme::WARN } else { theme::WHITE }),
         None => ("-".to_owned(), theme::DIM),
     }
 }
@@ -411,7 +488,8 @@ type Cell = (&'static str, String, Rgb);
 /// Frame generation's figures: the title's own frames, the generated ones,
 /// all those shown (a second each) and shown over the title's. The
 /// generated ones are a dash where the generator does not say how many it
-/// shows: never a guess.
+/// shows: never a guess. What is the title's is white, as its rate; what the
+/// generator makes of it has the accent.
 fn generation(p: Presented) -> [Cell; 4] {
     let labels = [
         tr("perf.fg_real", "Real"),
@@ -419,7 +497,7 @@ fn generation(p: Presented) -> [Cell; 4] {
         tr("perf.fg_shown", "On screen"),
         tr("perf.fg_times", "Multiplier"),
     ];
-    let colours = [theme::WHITE, theme::BRIGHT, theme::WHITE, theme::BRIGHT];
+    let colours = [theme::WHITE, theme::ACCENT, theme::ACCENT, theme::TEXT];
     let rate = |v: f64| format!("{v:.0}");
     // `None`: not counted yet; `Some(None)`: not counted by the generator.
     let values: [Option<Option<String>>; 4] = match p {
@@ -448,21 +526,20 @@ fn generator(r: &Readout) -> &str {
 /// The title's rate, large; the last frames' times; how smooth the last minute
 /// of play was.
 fn head(p: &mut Pen, r: &Readout) {
+    // The middle of the rate's line: its figures are about 0.73 of their size high.
+    let y = p.y + 40.0;
     match r.rate {
         Some((fps, ms)) => {
-            // The rate's type stands lower for its size than the others: as if larger.
-            p.s.flow(p.x, 57.4, Align::Left, 9.0, vec![number(format!("{fps:.0}"), 75.0, theme::WHITE), small("FPS", 17.0, theme::DIM, 82.0)]);
-            p.s.text(p.right(), 116.0, format!("{ms:.1} ms"), PRINT, Weight::Regular, theme::DIM, Align::Right);
+            p.s.flow(p.x - 3.0, y, Align::Left, 8.0, vec![number(format!("{fps:.0}"), RATE, theme::WHITE), small("FPS", ROW, theme::DIM, RATE)]);
+            p.s.text(p.right(), y + (RATE - ROW) * 0.35, format!("{ms:.1} ms"), ROW, Weight::Semibold, theme::TEXT, Align::Right);
         }
-        None => p.s.text(p.x, 74.0, no_data(), 30.0, Weight::Semibold, theme::DIM, Align::Left),
+        None => p.s.text(p.x, y + 4.0, no_data(), 28.0, Weight::Semibold, theme::DIM, Align::Left),
     }
-    p.y = 126.0;
+    p.y = y + 34.0;
     if r.show & SHOW_GRAPH != 0 {
         graph(p, &r.graph, r.mode == Mode::Developer);
     }
-    p.y += 8.0;
-    p.rule();
-    p.y += 13.0;
+    p.y += 4.0;
     let stats = r.stats.as_ref();
     let rate = |v: Option<f64>| v.map_or_else(|| "-".to_owned(), |v| format!("{v:.0}"));
     let (p99, p99_colour) = p99(r);
@@ -473,25 +550,31 @@ fn head(p: &mut Pen, r: &Readout) {
         (
             tr("perf.stutters", "Stutters"),
             stats.map_or_else(|| "-".to_owned(), |s| s.stutters.to_string()),
-            if stats.is_some_and(|s| s.stutters > 0) { theme::AMBER } else { theme::WHITE },
+            if stats.is_some_and(|s| s.stutters > 0) { theme::WARN } else { theme::WHITE },
         ),
     ]);
-    p.y += 16.0;
-    p.rule();
 }
 
-/// Four figures side by side, each under its label; a unit is smaller.
+/// Four figures side by side, each under its label, a hairline between each
+/// two; a unit is smaller.
 fn cells(p: &mut Pen, cells: [Cell; 4]) {
-    let cell = p.w / 4.0;
+    /// From a hairline to the figure after it.
+    const AFTER: f32 = 10.0;
+    let cell = (p.w + AFTER) / 4.0;
     for (i, (label, value, colour)) in cells.into_iter().enumerate() {
         let x = p.x + cell * i as f32;
-        p.s.text_max(x, p.y + 14.0, label, SMALL, Weight::Regular, theme::DIM, cell - 6.0);
+        if i > 0 {
+            p.s.divider(x - AFTER, p.y + 3.0, 42.0);
+        }
+        // The last has the room up to the column's side.
+        let room = if i == 3 { p.right() - x } else { cell - AFTER - 3.0 };
+        p.s.text_max(x, p.y + 10.0, label, PRINT, Weight::Regular, theme::TEXT, room);
         let (figure, of) = value.split_once(' ').unwrap_or((&value, ""));
-        let mut parts = vec![number(figure.to_owned(), FIGURE, colour)];
+        let mut parts = vec![number(figure, FIGURE, colour)];
         if !of.is_empty() {
             parts.push(small(of, PRINT, theme::DIM, FIGURE));
         }
-        p.s.flow(x, p.y + 38.0, Align::Left, 1.0, parts);
+        p.s.flow(x - 1.0, p.y + 36.0, Align::Left, 2.0, parts);
     }
     p.y += 54.0;
 }
@@ -500,55 +583,60 @@ fn cells(p: &mut Pen, cells: [Cell; 4]) {
 /// does not breathe with every frame.
 const TOPS: [f32; 5] = [40.0, 66.7, 100.0, 200.0, 400.0];
 
-/// The last frames' times as a green line over its own light, with the time of
-/// 30 FPS dashed; a stutter has its point. `all`: also 60 FPS and the longest.
-/// The names stand under the graph, off the curve.
+/// The last frames' times as a fine line of the accent over its own faint
+/// light, in a well darker than the sheet, with the time of 30 FPS dashed; a
+/// stutter has its point. `all`: also 60 FPS and the longest. The names stand
+/// under the well, off the curve.
 fn graph(p: &mut Pen, times: &[f32], all: bool) {
-    const HIGH: f32 = 70.0;
-    let (left, right) = (p.x, p.right());
+    const HIGH: f32 = 76.0;
+    /// From the well's sides to the curve.
+    const IN: f32 = 8.0;
+    p.s.rect(area(p.x, p.y, p.w, HIGH), 8.0, theme::EDGE);
+    let (left, right) = (p.x + IN, p.right() - IN);
     let longest = times.iter().copied().fold(0.0f32, f32::max);
     let top = TOPS.into_iter().find(|&t| longest <= t).unwrap_or(longest);
-    let base = p.y + HIGH;
-    let height = |ms: f32| base - (ms / top).min(1.0) * HIGH;
-    let step = p.w / (GRAPH - 1) as f32;
+    let (ceiling, base) = (p.y + IN, p.y + HIGH - IN);
+    let height = |ms: f32| base - (ms / top).min(1.0) * (base - ceiling);
+    let step = (right - left) / (GRAPH - 1) as f32;
     let x = |i: usize| right - step * (times.len() - 1 - i) as f32;
     let curve: Vec<[f32; 2]> = times.iter().enumerate().map(|(i, &ms)| [x(i), height(ms)]).collect();
     if curve.len() > 1 {
         // Up to the graph's top and back first: the light fades by the graph's
         // height, not by the longest frame's.
-        let mut under = vec![[curve[0][0], base], [curve[0][0], p.y]];
+        let mut under = vec![[curve[0][0], base], [curve[0][0], ceiling]];
         under.extend(&curve);
         under.push([right, base]);
-        p.s.shape(under, Fill::falling(theme::GREEN, 0.55, 0.0));
+        p.s.shape(under, Fill::falling(theme::ACCENT, 0.22, 0.01));
     }
+    let under = p.y + HIGH + 14.0;
     let marks = [(1000.0 / 30.0, "30 FPS", 4.0), (BUDGET_60_MS, "60 FPS", 1.5)];
     for (i, (ms, name, dash)) in marks.into_iter().take(if all { 2 } else { 1 }).enumerate() {
         dashes(&mut p.s, left, right, height(ms), dash);
-        let x = left + 82.0 * i as f32;
-        dashes(&mut p.s, x, x + 14.0, base + 11.0, dash);
-        p.s.text(x + 18.0, base + 11.0, name, PRINT, Weight::Regular, theme::DIM, Align::Left);
+        let x = p.x + 84.0 * i as f32;
+        dashes(&mut p.s, x, x + 14.0, under, dash);
+        p.s.text(x + 19.0, under, name, PRINT, Weight::Regular, theme::DIM, Align::Left);
     }
     if curve.len() > 1 {
-        p.s.line(curve, 2.0, theme::GREEN);
+        p.s.line(curve, 1.6, theme::ACCENT);
     }
     let mut sorted = times.to_vec();
     sorted.sort_unstable_by(f32::total_cmp);
     let usual = sorted.get(sorted.len() / 2).copied().unwrap_or(0.0);
     for (i, &ms) in times.iter().enumerate().filter(|&(_, &ms)| is_stutter(ms, usual)) {
-        p.s.rect(area(x(i) - 3.0, height(ms) - 3.0, 6.0, 6.0), 3.0, theme::AMBER);
+        p.s.rect(area(x(i) - 2.5, height(ms) - 2.5, 5.0, 5.0), 2.5, theme::WARN);
     }
     if all && longest > 0.0 {
         let text = format!("{} {longest:.1} ms", tr("perf.longest", "Longest"));
-        p.s.text(right, base + 11.0, text, PRINT, Weight::Regular, theme::TEXT, Align::Right);
+        p.s.text(p.right(), under, text, PRINT, Weight::Regular, theme::TEXT, Align::Right);
     }
-    p.y = base + 16.0;
+    p.y = under + 14.0;
 }
 
-/// A quiet line of dashes at `y`.
+/// A quiet line of dashes at `y`, a pixel thick.
 fn dashes(s: &mut Scene, from: f32, to: f32, y: f32, dash: f32) {
     let mut x = from;
     while x < to {
-        s.slant(area(x, y, dash.min(to - x), 1.0), Fill::veil(theme::WHITE, 0.3));
+        s.fill(area(x, y, dash.min(to - x), 0.0), 0.0, Fill::veil(theme::TEXT, 0.45));
         x += dash + 5.0;
     }
 }
@@ -557,6 +645,10 @@ fn dashes(s: &mut Scene, from: f32, to: f32, y: f32, dash: f32) {
 /// budget. The developer's view says more on each line and has the RAM.
 fn load(p: &mut Pen, r: &Readout) {
     let all = r.mode == Mode::Developer;
+    if r.show & (SHOW_GPU | SHOW_CPU | SHOW_MEMORY) != 0 {
+        p.y += 6.0;
+        p.rule();
+    }
     let nothing = |p: &mut Pen, label: &str| p.meter(label, no_data().to_owned(), theme::DIM, None, 1.0);
     if r.show & SHOW_GPU != 0 {
         match (r.driver, r.second.and_then(|s| Some((s.busy_pct?, s.card_ms()?)))) {
@@ -617,11 +709,13 @@ fn pc_ram() -> u64 {
     *RAM.get_or_init(|| crate::hardware::now().ram)
 }
 
-/// Frame generation's figures under the name of what generates.
+/// Frame generation's figures under the name of what generates, in the
+/// accent: these are not the title's own frames.
 fn generated(p: &mut Pen, r: &Readout) {
     if r.presented != Presented::Off {
-        p.heading(generator(r));
+        p.heading(generator(r), theme::ACCENT);
         cells(p, generation(r.presented));
+        p.y -= 8.0;
     }
 }
 
@@ -630,7 +724,7 @@ fn generated(p: &mut Pen, r: &Readout) {
 /// What the four figures above leave out of the last minute, what they were
 /// counted over and what is not in them.
 fn minute(p: &mut Pen, r: &Readout) {
-    p.heading(&tr("menu.group.rate", "Frame rate").to_uppercase());
+    p.heading(&tr("menu.group.rate", "Frame rate").to_uppercase(), theme::TEXT);
     let stats = r.stats.as_ref();
     let low = stats.and_then(|s| s.low01_fps).map_or_else(|| "-".to_owned(), |v| format!("{v:.0}"));
     let (frozen, frozen_colour) = freezes(r);
@@ -664,8 +758,7 @@ fn card(p: &mut Pen, r: &Readout) {
     if !(sensors || gpu || cpu) {
         return;
     }
-    let y = p.y + 28.0;
-    p.heading(&tr("perf.sensors", "Card").to_uppercase());
+    let y = p.heading(&tr("perf.sensors", "Card").to_uppercase(), theme::TEXT);
     if sensors {
         readings(p, r, y);
     }
@@ -681,7 +774,7 @@ fn card(p: &mut Pen, r: &Readout) {
     // It comes and goes: last, so that nothing moves with it.
     if let Some(held) = r.sensors.filter(|_| sensors).map(|s| s.held).filter(|held| held.heat || held.power) {
         let why = if held.heat { tr("perf.held.heat", "its temperature") } else { tr("perf.held.power", "its power limit") };
-        p.row(tr("perf.held", "Clocks held back by"), why, if held.heat { theme::AMBER } else { theme::WHITE });
+        p.row(tr("perf.held", "Clocks held back by"), why, if held.heat { theme::WARN } else { theme::WHITE });
     }
 }
 
@@ -699,9 +792,9 @@ fn readings(p: &mut Pen, r: &Readout, y: f32) {
     let hot = r.sensors.is_some_and(|s| s.held.heat);
     match read.filter(|read| read.iter().any(Option::is_some)) {
         Some(read) => {
-            for (text, from_right) in read.into_iter().zip([206.0, 96.0, 0.0]) {
+            for (text, from_right) in read.into_iter().zip([212.0, 98.0, 0.0]) {
                 if let Some(text) = text {
-                    let colour = if hot { theme::AMBER } else { theme::WHITE };
+                    let colour = if hot { theme::WARN } else { theme::WHITE };
                     p.s.text(p.right() - from_right, y, text, ROW, Weight::Semibold, colour, Align::Right);
                 }
             }
@@ -715,18 +808,22 @@ fn readings(p: &mut Pen, r: &Readout, y: f32) {
 /// reports do not have; without them why there are none.
 fn stages(p: &mut Pen, r: &Readout) {
     match r.driver {
+        // Side by side, each under its name, as the figures of the minute: in one line the longest do not fit.
         Driver::Times(t) => {
-            let stages = [
-                (0.0, tr("perf.simulation", "Simulation"), t.simulation),
-                (166.0, tr("perf.submit", "Submit"), t.submit),
-                (304.0, tr("perf.present", "Present"), t.present),
-            ];
-            for (x, name, spread) in stages {
+            /// From a hairline to the stage after it.
+            const AFTER: f32 = 10.0;
+            let stages = [(tr("perf.simulation", "Simulation"), t.simulation), (tr("perf.submit", "Submit"), t.submit), (tr("perf.present", "Present"), t.present)];
+            let cell = (p.w + AFTER) / 3.0;
+            for (i, (name, spread)) in stages.into_iter().enumerate() {
+                let x = p.x + cell * i as f32;
+                if i > 0 {
+                    p.s.divider(x - AFTER, p.y + 5.0, 34.0);
+                }
                 let (value, colour) = spread.map_or_else(|| ("\u{2014}".to_owned(), theme::DIM), |s| (format!("{:.1} ms", s.p50_ms()), theme::WHITE));
-                let name = Part::Text { text: name.to_owned(), size: SMALL, weight: Weight::Regular, colour: theme::TEXT, spacing: 0.0 };
-                p.s.flow(p.x + x, p.y + 12.0, Align::Left, 4.0, vec![name, unit(value, SMALL, colour)]);
+                p.s.text_max(x, p.y + 12.0, name, PRINT, Weight::Regular, theme::TEXT, cell - AFTER - 3.0);
+                p.s.text(x, p.y + 31.0, value, ROW, Weight::Semibold, colour, Align::Left);
             }
-            p.y += 24.0;
+            p.y += 46.0;
         }
         Driver::Missing(key) => {
             let why = suspect_core::i18n::own::lookup(key).unwrap_or(key);
@@ -745,7 +842,7 @@ fn picture(p: &mut Pen, r: &Readout) {
     if r.sizes.is_none() && !modes {
         return;
     }
-    p.heading(&tr("menu.cat.image", "Image").to_uppercase());
+    p.heading(&tr("menu.cat.image", "Image").to_uppercase(), theme::TEXT);
     if let Some([rw, rh, ow, oh]) = r.sizes {
         p.row(tr("perf.render", "Render"), format!("{rw}x{rh}  \u{2192}  {ow}x{oh}"), theme::WHITE);
     }
@@ -763,22 +860,23 @@ fn picture(p: &mut Pen, r: &Readout) {
     }
 }
 
-/// What runs: a line for each technology that runs (green, with what it has
-/// to say in a sentence under it) or was asked for and does not (amber, with
-/// why under it). Returns those nobody asked for.
+/// What runs: a line for each technology that runs (in the accent; what it
+/// has to say in a sentence is under it, in a warning's colour: nothing else
+/// warns there) or was asked for and does not (a warning's colour, with why
+/// under it in the second text's). Returns those nobody asked for.
 fn techs(p: &mut Pen, techs: &[(crate::running::Which, crate::running::State)]) -> Vec<&'static str> {
     use crate::running::State;
     let mut off = Vec::new();
     for (which, state) in techs {
         match state {
             State::On(words) if crate::running::is_a_sentence(words) => {
-                p.row(which.name(), tr("menu.choice.on", "On"), theme::GREEN);
-                p.note(words, theme::AMBER, 3);
+                p.row(which.name(), tr("menu.choice.on", "On"), theme::ACCENT);
+                p.note(words, theme::WARN, 4);
             }
-            State::On(words) => p.row(which.name(), words.as_str(), theme::GREEN),
+            State::On(words) => p.row(which.name(), words.as_str(), theme::ACCENT),
             State::Held(why) => {
-                p.row(which.name(), tr("perf.not_running", "Not running"), theme::AMBER);
-                p.note(why, theme::AMBER, 3);
+                p.row(which.name(), tr("perf.not_running", "Not running"), theme::WARN);
+                p.note(why, theme::TEXT, 4);
             }
             State::Off => off.push(which.name()),
         }
@@ -790,7 +888,7 @@ fn techs(p: &mut Pen, techs: &[(crate::running::Which, crate::running::State)]) 
 /// does to stay within the budget.
 fn memory(p: &mut Pen, r: &Readout) {
     let Some(i) = r.inside.as_ref().filter(|_| r.show & SHOW_MEMORY != 0) else { return };
-    p.heading(&tr("menu.group.memory", "Memory").to_uppercase());
+    p.heading(&tr("menu.group.memory", "Memory").to_uppercase(), theme::TEXT);
     if let Some((used, budget)) = r.vram {
         if !i.pools.is_empty() {
             pools_bar(p, i, used, budget);
@@ -809,80 +907,82 @@ fn memory(p: &mut Pen, r: &Readout) {
     p.row(
         tr("perf.thinned", "Far textures thinned"),
         if i.thinned == 0 { tr("perf.thinned_no", "no").to_owned() } else { said("perf.thinned_level", &[&i.thinned]) },
-        if i.thinned == 0 { theme::WHITE } else { theme::AMBER },
+        if i.thinned == 0 { theme::WHITE } else { theme::WARN },
     );
     if let Some((used, budget)) = r.shared {
-        let colour = if used > budget { theme::RED } else { theme::WHITE };
+        let colour = if used > budget { theme::ERROR } else { theme::WHITE };
         p.row(tr("perf.shared", "PC memory lent to the card"), format!("{} / {}", size(used), size(budget)), colour);
     }
 }
 
-/// The bar by pools: a pixel apart, so that neighbours never run together.
-/// The white stroke is the budget.
+/// The bar by pools over its track: a hair apart, so that neighbours never
+/// run together. The light stroke is the budget.
 fn pools_bar(p: &mut Pen, inside: &Inside, used: u64, budget: u64) {
-    const HIGH: f32 = 12.0;
-    let (y, scale) = (p.y + 6.0, budget.max(used).max(1) as f32);
-    p.s.slant(area(p.x, y, p.w, HIGH), Fill::veil(theme::WHITE, 0.12));
+    const HIGH: f32 = 10.0;
+    let (y, scale) = (p.y + 4.0, budget.max(used).max(1) as f32);
+    p.s.rect(area(p.x, y, p.w, HIGH), 3.0, theme::TRACK);
     let mut x = p.x;
     for &(_, bytes, c) in &inside.pools {
         let w = (bytes as f32 / scale * p.w).min(p.right() - x);
         if w >= 2.0 {
-            p.s.slant(area(x, y, w - 1.5, HIGH), Fill::solid(c));
+            p.s.rect(area(x, y, w - 1.5, HIGH), 3.0, c);
             x += w;
         }
     }
     let mark = p.x + (budget as f32 / scale).min(1.0) * p.w - 2.0;
-    p.s.slant(area(mark, y - 3.0, 2.0, HIGH + 6.0), Fill::solid(theme::WHITE));
-    p.y = y + HIGH + 6.0;
+    p.s.rect(area(mark, y - 3.0, 2.0, HIGH + 6.0), 1.0, theme::TEXT);
+    p.y = y + HIGH + 8.0;
 }
 
 fn legend(p: &mut Pen, inside: &Inside) {
     const PITCH: f32 = 20.0;
     /// A pool's size at its longest, at any scale.
-    const SIZE: f32 = 70.0;
-    let half = (p.w - 14.0) / 2.0;
+    const SIZE: f32 = 62.0;
+    let half = (p.w - 12.0) / 2.0;
     for (i, &(name, bytes, c)) in inside.pools.iter().enumerate() {
-        let x = p.x + (i % 2) as f32 * (half + 14.0);
+        let x = p.x + (i % 2) as f32 * (half + 12.0);
         let row = p.y + 11.0 + PITCH * (i / 2) as f32;
-        p.s.slant(area(x + 1.0, row - 4.0, 7.0, 9.0), Fill::solid(c));
-        p.s.text_max(x + 15.0, row, name, 13.0, Weight::Regular, theme::TEXT, half - 15.0 - SIZE);
+        p.s.rect(area(x, row - 4.0, 8.0, 8.0), 2.0, c);
+        p.s.text_max(x + 14.0, row, name, 13.0, Weight::Regular, theme::TEXT, half - 14.0 - SIZE);
         p.s.text(x + half, row, size(bytes), 13.0, Weight::Semibold, theme::TEXT, Align::Right);
     }
-    p.y += PITCH * inside.pools.len().div_ceil(2) as f32 + 6.0;
+    p.y += PITCH * inside.pools.len().div_ceil(2) as f32 + 8.0;
 }
 
-/// The memory of the last two minutes, 50 to 100% of the budget; a second
-/// with no figure is a gap.
+/// The memory of the last two minutes, 50 to 100% of the budget, in a well
+/// as the graph's; a second with no figure is a gap.
 fn history(p: &mut Pen, shares: &[Option<f32>]) {
-    const HIGH: f32 = 26.0;
-    let (inner, right) = (p.w, p.right());
-    let base = p.y + HIGH;
-    let height = |share: f32| base - ((share - 0.5) / 0.5).clamp(0.0, 1.0) * HIGH;
-    dashes(&mut p.s, p.x, right, height(0.9), 4.0);
-    p.s.text(p.x, base + 10.0, tr("perf.history", "2 min, line at 90%"), 13.0, Weight::Regular, theme::DIM, Align::Left);
-    let step = inner / (HISTORY - 1) as f32;
+    const HIGH: f32 = 36.0;
+    const IN: f32 = 6.0;
+    p.s.rect(area(p.x, p.y, p.w, HIGH), 6.0, theme::EDGE);
+    let (left, right) = (p.x + IN, p.right() - IN);
+    let base = p.y + HIGH - IN;
+    let height = |share: f32| base - ((share - 0.5) / 0.5).clamp(0.0, 1.0) * (HIGH - 2.0 * IN);
+    dashes(&mut p.s, left, right, height(0.9), 4.0);
+    p.s.text(p.x, p.y + HIGH + 12.0, tr("perf.history", "2 min, line at 90%"), 13.0, Weight::Regular, theme::DIM, Align::Left);
+    let step = (right - left) / (HISTORY - 1) as f32;
     let mut piece: Vec<[f32; 2]> = Vec::new();
     for (i, share) in shares.iter().enumerate() {
         match share {
             Some(v) => piece.push([right - step * (shares.len() - 1 - i) as f32, height(*v)]),
             None => {
                 if piece.len() > 1 {
-                    p.s.line(std::mem::take(&mut piece), 1.5, theme::BRIGHT);
+                    p.s.line(std::mem::take(&mut piece), 1.6, theme::ACCENT);
                 }
                 piece.clear();
             }
         }
     }
     if piece.len() > 1 {
-        p.s.line(piece, 1.5, theme::BRIGHT);
+        p.s.line(piece, 1.6, theme::ACCENT);
     }
-    p.y = base + 20.0;
+    p.y += HIGH + 24.0;
 }
 
 /// What holds the rate back and what the layer does inside.
 fn engine(p: &mut Pen, r: &Readout) {
     let Some(i) = &r.inside else { return };
-    p.heading(&tr("bench.value.engine", "Engine").to_uppercase());
+    p.heading(&tr("bench.value.engine", "Engine").to_uppercase(), theme::TEXT);
     if let Some((limit, sure)) = r.limit.filter(|_| r.show & (SHOW_GPU | SHOW_CPU) != 0) {
         let what = match limit {
             Limit::Card => tr("perf.limit.card", "the graphics card"),
@@ -910,10 +1010,10 @@ fn engine(p: &mut Pen, r: &Readout) {
     p.row(
         tr("perf.compiling", "Compiling now, queued"),
         format!("{making} / {queued}"),
-        if making + queued > 0 { theme::AMBER } else { theme::WHITE },
+        if making + queued > 0 { theme::WARN } else { theme::WHITE },
     );
     if let Some((all, waited)) = i.in_play {
-        p.row(tr("perf.in_play", "Made in play, waited for"), format!("{all} / {waited}"), if waited > 0 { theme::AMBER } else { theme::WHITE });
+        p.row(tr("perf.in_play", "Made in play, waited for"), format!("{all} / {waited}"), if waited > 0 { theme::WARN } else { theme::WHITE });
     }
     for (label, value, colour) in &i.warp {
         p.row(label, value.as_str(), *colour);
@@ -938,12 +1038,37 @@ mod tests {
         }
     }
 
+    /// `scene` at its usual scale as the game shows it, its glass letting through what `opacity` percent leaves of a
+    /// made-up picture: bright at the left and dark at the right, with bands across both, where it is hardest to read.
+    fn written_over_a_game(name: &str, scene: &Scene, opacity: u32) {
+        let Ok(dir) = std::env::var("SUSPECT_UI_SNAPSHOT") else { return };
+        const AROUND: usize = 16;
+        let picture = raster(scene, USUAL, Some(opacity));
+        let (w, h) = (picture.width as usize, picture.height as usize);
+        let panel = picture.straight();
+        let (wide, high) = (w + 2 * AROUND, h + 2 * AROUND);
+        let mut rgb = Vec::with_capacity(wide * high * 3);
+        for y in 0..high {
+            for x in 0..wide {
+                let band = if (x + 2 * y) / 23 % 3 == 0 { 0.82 } else { 1.0 };
+                let game = if x * 2 < wide { [226.0, 236.0, 246.0] } else { [34.0, 44.0, 38.0] }.map(|c: f32| c * band);
+                let over = (x >= AROUND && y >= AROUND && x < AROUND + w && y < AROUND + h).then(|| panel[(y - AROUND) * w + x - AROUND]);
+                let [r, g, b, a] = over.unwrap_or([0; 4]);
+                let cover = f32::from(a) / 255.0;
+                rgb.extend([r, g, b].iter().zip(game).map(|(&c, under)| (under + (f32::from(c) - under) * cover).round() as u8));
+            }
+        }
+        let shot = super::super::super::compare::Shot { width: wide as u32, height: high as u32, rgb };
+        let path = std::path::Path::new(&dir).join(format!("f9-{name}-over-a-game-{opacity}-{}.png", suspect_core::i18n::language()));
+        std::fs::write(path, crate::capture::photo::png(&shot)).unwrap();
+    }
+
     /// `item` moved `dx`, `dy` logical units.
     fn moved(item: &Item, dx: f32, dy: f32) -> Item {
         let shift = |a: Area| area(a.x + dx, a.y + dy, a.w, a.h);
         let mut item = item.clone();
         match &mut item {
-            Item::Rect { area, .. } | Item::Border { area, .. } | Item::Slant { area, .. } | Item::Logo { area, .. } | Item::Stack { area, .. } => *area = shift(*area),
+            Item::Rect { area, .. } | Item::Border { area, .. } | Item::Logo { area, .. } | Item::Stack { area, .. } => *area = shift(*area),
             Item::Text { x, y, .. } | Item::Paragraph { x, y, .. } | Item::Flow { x, y, .. } | Item::Glow { x, y, .. } => (*x, *y) = (*x + dx, *y + dy),
             Item::Line { points, .. } | Item::Shape { points, .. } => points.iter_mut().for_each(|p| *p = [p[0] + dx, p[1] + dy]),
         }
@@ -960,8 +1085,11 @@ mod tests {
         let inset = MONITOR_INSET as f32;
         let mut out = Scene::new(width as f32 / s, height as f32 / s);
         out.rect(area(0.0, 0.0, out.width, out.height), 0.0, GAME);
-        let ground = Item::Shape { points: panel.outline.clone(), fill: Fill::solid(theme::GROUND) };
-        out.items.extend(std::iter::once(&ground).chain(&panel.items).map(|item| moved(item, inset, inset)));
+        // The ground a panel starts from, round as its plate over the game.
+        for &(plate, radius) in &panel.plates {
+            out.rect(area(plate.x + inset, plate.y + inset, plate.w, plate.h), radius, theme::GROUND);
+        }
+        out.items.extend(panel.items.iter().map(|item| moved(item, inset, inset)));
         Some((out, s))
     }
 
@@ -1031,8 +1159,11 @@ mod tests {
     /// one.
     #[test]
     fn snapshots_of_the_monitor_fit_the_screen() {
-        // The language is the whole process's: only for a run of this test alone.
+        // The language is the whole process's, and the other tests read English: a process of its own.
         if let Ok(language) = std::env::var("SUSPECT_UI_SNAPSHOT_LANGUAGE") {
+            if crate::overlay::ingame::tests::run_in_child_of("overlay::suspect::perf::panel::tests", "snapshots_of_the_monitor_fit_the_screen") {
+                return;
+            }
             suspect_core::i18n::set_language(Some(&language));
         }
         let outputs = |name: &str, scene: &Scene| {
@@ -1054,6 +1185,10 @@ mod tests {
             let mut plain = simulated(mode);
             (plain.presented, plain.generator, plain.alerts) = (Presented::Off, None, Vec::new());
             outputs(&format!("{mode:?}-no-generation").to_lowercase(), &draw(&plain));
+            // As the player has it at first, and at the least the menu lets it be.
+            for opacity in [85, 50] {
+                written_over_a_game(&format!("{mode:?}").to_lowercase(), &draw(&simulated(mode)), opacity);
+            }
         }
         // The widest the minute's figures get: every frame of 100 ms or more
         // with freezes among them; every frame a freeze, and the slowest P99.
@@ -1137,20 +1272,36 @@ mod tests {
     fn an_unknown_card_load_is_no_data() {
         for mode in MODES {
             let mut r = other_card(mode);
-            let known = marks(&draw(&r));
+            let known = bars(&draw(&r));
             r.second = r.second.map(|s| crate::metrics::Second { busy_pct: None, ..s });
             let scene = draw(&r);
             let text = scene.texts();
             // The compact size has no room for the words.
             let none = if matches!(mode, Mode::Compact) { "GPU\n\u{2014}" } else { "GPU\nno data" };
             assert!(text.contains(none) && !text.contains("GPU\n0 %"), "{mode:?}: {text}");
-            assert_eq!(known - marks(&scene), if mode == Mode::Compact { 0 } else { MARKS }, "{mode:?}");
+            assert_eq!(known - bars(&scene), if mode == Mode::Compact { 0 } else { 1 }, "{mode:?}");
         }
     }
 
-    /// The marks of all the bars of `scene`, reached or not.
-    fn marks(scene: &Scene) -> usize {
-        scene.items.iter().filter(|i| matches!(i, Item::Slant { area, .. } if area.h == 12.0 && area.w < 14.0)).count()
+    /// Whether `item` is the track of a bar.
+    fn is_track(item: &Item) -> bool {
+        matches!(item, Item::Rect { area, fill, .. } if area.h == BAR && *fill == Fill::solid(theme::TRACK))
+    }
+
+    /// The bars of `scene`, by their tracks.
+    fn bars(scene: &Scene) -> usize {
+        scene.items.iter().filter(|i| is_track(i)).count()
+    }
+
+    /// The hairlines that part two groups of the strip.
+    fn dividers(scene: &Scene) -> Vec<Area> {
+        scene.items.iter().filter_map(|i| if let Item::Rect { area, .. } = i { Some(*area) } else { None }).filter(|a| a.w == 0.0).collect()
+    }
+
+    /// What a panel holds, after its glass's edge ([`glass`]).
+    fn held(scene: &Scene) -> &[Item] {
+        let edge = scene.items.iter().position(|i| matches!(i, Item::Border { .. })).expect("the glass");
+        &scene.items[edge + 1..]
     }
 
     /// One strip whatever it shows. Generated frames are one more group at its
@@ -1163,78 +1314,92 @@ mod tests {
         r.presented = Presented::Off;
         let plain = draw(&r);
         assert_eq!((longer.height, plain.height), (STRIP, STRIP));
-        assert!(longer.width > plain.width && longer.items.starts_with(&plain.items), "{} {}", longer.width, plain.width);
+        // Each on its own plate, as long as it is.
+        assert!(longer.width > plain.width && held(&longer).starts_with(held(&plain)), "{} {}", longer.width, plain.width);
         r.alerts = alerts;
         let warned = draw(&r);
-        assert!(warned.height == STRIP + 2.0 * LINE && warned.width == plain.width && warned.items.starts_with(&plain.items));
+        assert!(warned.height == STRIP + 8.0 + 2.0 * LINE && warned.width == plain.width && held(&warned).starts_with(held(&plain)));
         for alert in &r.alerts {
             let (what, to_do) = alert.text();
             let text = warned.texts();
             assert!(text.contains(&what) && !text.contains(to_do), "what it is, without the help: {text}");
         }
-        // With nothing but the rate the lines are longer than the strip.
+        // With nothing but the rate the lines are longer than the strip: the plate is as wide as they need.
         r.show = 0;
         let short = draw(&r);
-        assert!(short.width == LINES_WIDE && short.outline[1][0] < LINES_WIDE, "{:?}", short.outline);
+        assert_eq!((short.width, &short.plates[..]), (LINES_WIDE, &[(area(0.0, 0.0, LINES_WIDE, short.height), STRIP / 2.0)][..]));
+        r.alerts.clear();
+        assert!(draw(&r).width < LINES_WIDE, "alone it is as short as its figures");
     }
 
-    /// A slanted stroke stands between each two groups of the strip whatever
-    /// the player leaves out.
+    /// A hairline stands between each two groups of the strip whatever the
+    /// player leaves out; the rate's two figures are one group.
     #[test]
-    fn a_stroke_parts_each_two_figures_of_the_strip() {
+    fn a_hairline_parts_each_two_groups_of_the_strip() {
         for show in 0..=SHOW_ALL {
             let mut r = simulated(Mode::Compact);
             (r.show, r.alerts) = (show, Vec::new());
-            let groups = figures(&r).len();
-            let strokes = draw(&r).items.iter().filter(|i| matches!(i, Item::Slant { .. })).count();
+            let figures = figures(&r);
+            let parted = figures.iter().filter(|group| group.0).count();
             let left = 3 + [SHOW_GPU, SHOW_CPU, SHOW_MEMORY, SHOW_MEMORY].iter().filter(|&g| show & g != 0).count();
-            assert_eq!((strokes + 1, groups), (left, left), "{show:06b}");
+            assert_eq!((dividers(&draw(&r)).len() + 1, parted, figures.len()), (left - 1, left - 1, left), "{show:06b}");
         }
     }
 
-    /// What makes the panels ours: the logo dark on its green field where the
-    /// strip begins and green on the others, one corner cut or the end slanted
-    /// (the game is seen there), and no frame.
+    /// What makes the panels ours: each is one plate of the look's glass with
+    /// its edge and its round corners (the game is seen at the four), and
+    /// the brand's S in its own white.
     #[test]
-    fn every_panel_has_the_logo_and_its_cuts_and_no_frame() {
+    fn every_panel_is_a_plate_of_glass_with_the_brands_s() {
         for mode in MODES {
             let mut r = simulated(mode);
             r.alerts.clear();
             let scene = draw(&r);
-            assert!(!scene.items.iter().any(|i| matches!(i, Item::Border { .. })) && scene.veil.is_none(), "{mode:?}");
+            let whole = area(0.0, 0.0, scene.width, scene.height);
+            let radius = if mode == Mode::Compact { STRIP / 2.0 } else { RADIUS };
+            assert_eq!(scene.plates, [(whole, radius)], "{mode:?}");
+            assert!(scene.outline.is_empty() && scene.aside.is_empty() && scene.veil.is_none(), "{mode:?}");
+            // The glass's edge all around it, with the light on its upper side; and nothing that is drawn over the
+            // whole panel but that: a refresh would cost several times as much.
+            let edges: Vec<_> = scene.items.iter().filter_map(|i| if let Item::Border { area, radius, lit, .. } = i { Some((*area, *radius, *lit)) } else { None }).collect();
+            assert_eq!(edges, [(whole, radius, true)], "{mode:?}");
+            assert!(!scene.items.iter().any(|i| matches!(i, Item::Rect { area, .. } if *area == whole)), "{mode:?}: a ground of its own");
             let logos: Vec<Rgb> = scene.items.iter().filter_map(|i| if let Item::Logo { colour, .. } = i { Some(*colour) } else { None }).collect();
-            assert_eq!(logos, [if mode == Mode::Compact { theme::INK } else { theme::GREEN }], "{mode:?}");
+            assert_eq!(logos, [theme::MARK], "{mode:?}");
             let picture = raster(&scene, 1.0, Some(80));
             let (w, h) = (picture.width as usize, picture.height as usize);
             let pixels = picture.straight();
             let at = |x: usize, y: usize| pixels[y * w + x];
-            assert_eq!((at(w - 1, h - 1)[3], at(w - 3, h - 3)[3]), (0, 0), "{mode:?}: cut");
-            let green = [theme::GREEN[0], theme::GREEN[1], theme::GREEN[2], 255];
-            assert_eq!(at(2, 2), green, "{mode:?}");
-            if mode == Mode::Compact {
-                assert_eq!((at(2, h - 2), at(80, 1), at(80, h - 2)[3]), (green, green, 204), "the field ends slanted");
-            } else {
-                assert_eq!((at(2, h - 2)[3], at(w - 2, 2)[3]), (204, 204), "{mode:?}: the other corners stay");
+            for (x, y) in [(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)] {
+                assert_eq!(at(x, y)[3], 0, "{mode:?}: the corner at {x}, {y}");
             }
+            // The glass lets the game through as the player asks; what is written on it does not.
+            assert_eq!(at(w / 2, h - 4)[3], 204, "{mode:?}");
+            assert!(pixels.iter().any(|p| p[3] == 255), "{mode:?}");
         }
     }
 
-    /// The compact view names the generator beside the frames on the screen;
-    /// the large figure stays the title's own rate.
+    /// The compact view names the generator over the frames on the screen;
+    /// the large figure stays the title's own rate, under the engine's name.
     #[test]
     fn compact_names_the_generator_and_keeps_the_titles_rate_the_large_one() {
         let r = simulated(Mode::Compact);
         let scene = draw(&r);
         let text = scene.texts();
-        assert!(text.contains("41\nFPS\n24.2\nms") && text.contains("DLSS-G 2x\nOn screen\n81\n\u{00D7}2.0"), "{text}");
+        assert!(text.contains("CLASSIC\n41\nFPS\n24.2\nms") && text.contains("DLSS-G 2x\n81\non screen\n\u{00D7}2.0"), "{text}");
         let large: Vec<&str> = scene
             .items
             .iter()
             .filter_map(|i| if let Item::Flow { parts, .. } = i { Some(parts) } else { None })
             .flatten()
-            .filter_map(|p| if let Part::Text { text, weight: Weight::Display, .. } = p { Some(text.as_str()) } else { None })
+            .filter_map(|p| match p {
+                Part::Text { text, size, .. } if *size > VALUE => Some(text.as_str()),
+                _ => None,
+            })
             .collect();
         assert_eq!(large, ["41"], "no other figure is as large");
+        // The title's own rate is white; what the generator shows has the accent.
+        assert_eq!((colour_of(&scene, "41"), colour_of(&scene, "81")), (Some(theme::WHITE), Some(theme::ACCENT)));
         // A frame of 100 ms or more has no decimal: it keeps to its place.
         let mut slow = r.clone();
         slow.rate = Some((0.7, 1400.0));
@@ -1258,10 +1423,10 @@ mod tests {
         let h50 = format!("Hitches \u{2265}50 ms\n{}/min", per_minute(stats.per_minute(stats.hitches_50).unwrap()));
         assert!(text.contains(&p99) && draw(&simulated(Mode::Advanced)).texts().contains(&p99), "{p99}: {text}");
         assert!(text.contains(&h50), "{h50}: {text}");
-        // The freeze of the simulated minute, in amber.
+        // The freeze of the simulated minute, in the warning's colour.
         assert_eq!(stats.freezes, 1);
         assert!(text.contains("Freezes \u{2265}500 ms\n1"), "{text}");
-        assert_eq!(freezes(&r), ("1".to_owned(), theme::AMBER));
+        assert_eq!(freezes(&r), ("1".to_owned(), theme::WARN));
         // With too few seconds to say, a dash: never a guess. A count of
         // freezes needs no minute: none is none.
         let mut short = simulated(Mode::Developer);
@@ -1302,9 +1467,9 @@ mod tests {
         for (key, english, spanish) in cases {
             assert_eq!((catalog_text("en", key), catalog_text("es", key)), (english.to_owned(), spanish.to_owned()), "{key}");
         }
-        for language in ["en", "es"] {
+        for (language, few) in [("en", "20 draws"), ("es", "20 dibujos")] {
             let rule = catalog_text(language, "perf.play_rule");
-            assert!(rule.contains("500 ms") && rule.contains("20 draws") && rule.contains("2 s"), "{language}: {rule}");
+            assert!(rule.contains("500 ms") && rule.contains(few) && rule.contains("2 s"), "{language}: {rule}");
         }
     }
 
@@ -1353,7 +1518,7 @@ mod tests {
     }
 
     /// A figure's length moves nothing: every text but the changed ones stays,
-    /// and so do the strokes, the rules and the panel's own size.
+    /// and so do the bars' tracks, the hairlines and the panel's own size.
     #[test]
     fn should_not_move_as_the_figures_change() {
         use super::super::super::scene::Item;
@@ -1364,8 +1529,8 @@ mod tests {
                 .iter()
                 .filter_map(|i| match i {
                     Item::Text { x, y, .. } | Item::Flow { x, y, .. } | Item::Paragraph { x, y, .. } => Some((x.round() as i32, y.round() as i32)),
-                    // The marks and the rules; the pools' pieces are figures themselves.
-                    Item::Slant { area, .. } if area.w < 14.0 && area.h != 18.0 => Some((area.x.round() as i32, area.y.round() as i32)),
+                    // The tracks and the hairlines; what a bar has reached and the pools' pieces are figures themselves.
+                    Item::Rect { area, .. } if is_track(i) => Some((area.x.round() as i32, area.y.round() as i32)),
                     Item::Rect { area, radius: 0.0, .. } => Some((area.x.round() as i32, area.y.round() as i32)),
                     _ => None,
                 })
@@ -1400,7 +1565,7 @@ mod tests {
             // The graph's own marks are no rates.
             let text = text.replace("30 FPS", "").replace("60 FPS", "");
             assert!(!text.contains("0 FPS") && !text.contains("0 \u{00B0}C") && !text.contains("0 %") && !format!("\n{text}\n").contains("\n0\n"), "{text}");
-            assert_eq!(marks(&scene), 0, "{mode:?}: an empty bar would say zero");
+            assert_eq!(bars(&scene), 0, "{mode:?}: an empty bar would say zero");
         }
     }
 
@@ -1410,13 +1575,25 @@ mod tests {
     #[test]
     fn should_part_the_real_frames_from_the_generated() {
         for mode in [Mode::Advanced, Mode::Developer] {
-            let text = draw(&simulated(mode)).texts();
+            let scene = draw(&simulated(mode));
+            let text = scene.texts();
             assert!(["DLSS-G\n2x\nReal\n41", "Generated\n40", "On screen\n81", "\u{00D7}2.0"].iter().all(|w| text.contains(w)), "{mode:?}: {text}");
+            // The title's own in white, as its rate; what is generated and what that makes in the accent.
+            let colours = ["41", "40", "81"].map(|figure| {
+                scene.items.iter().rev().find_map(|i| match i {
+                    Item::Flow { parts, .. } => match parts.first() {
+                        Some(Part::Text { text, size, colour, .. }) if text == figure && *size == FIGURE => Some(*colour),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+            });
+            assert_eq!(colours, [Some(theme::WHITE), Some(theme::ACCENT), Some(theme::ACCENT)], "{mode:?}");
         }
         // The compact view: the title's (its large figure) and those on the
         // screen (the generated are the difference).
         let text = draw(&simulated(Mode::Compact)).texts();
-        assert!(["41\nFPS", "On screen\n81", "\u{00D7}2.0"].iter().all(|w| text.contains(w)), "{text}");
+        assert!(["41\nFPS", "81\non screen", "\u{00D7}2.0"].iter().all(|w| text.contains(w)), "{text}");
         let uncounted = Presented::On(crate::metrics::Generation {
             seconds: 1.0,
             real_fps: 60.0,
@@ -1456,12 +1633,13 @@ mod tests {
     #[test]
     fn the_developers_view_says_all_the_advanced_one_leaves_out() {
         let (advanced, developer) = (draw(&simulated(Mode::Advanced)).texts(), draw(&simulated(Mode::Developer)).texts());
-        for w in ["Average", "1% low", "P99", "Stutters", "GPU", "CPU", "VRAM", "30 FPS", "24.2 ms"] {
+        // Both are signed: the brand's name and the engine's.
+        for w in ["SUSPECT\nCLASSIC", "Average", "1% low", "P99", "Stutters", "GPU", "CPU", "VRAM", "30 FPS", "24.2 ms"] {
             assert!(advanced.contains(w) && developer.contains(w), "{w}: {advanced}\n\n{developer}");
         }
         for w in [
-            // The graph's, the bars'.
-            PRODUCT_NAME, LABEL, "60 FPS", "Longest 61.0 ms", "game 41 %   PC 55 %", "RAM\n9.2 GB",
+            // The version; the graph's, the bars'.
+            VERSION, "60 FPS", "Longest 61.0 ms", "game 41 %   PC 55 %", "RAM\n9.2 GB",
             // The minute.
             "FRAME\nRATE", "0.1% low", "Hitches", "Freezes", "Last 60 s, ", "Not counted",
             // The card.
@@ -1528,31 +1706,41 @@ mod tests {
         })
     }
 
-    /// The marks past a warning's line take its colour together with the
-    /// figure: never before it, never after.
+    /// What a bar has reached past a warning's line takes its colour together
+    /// with the figure: never before it, never after. Up to the line it stays
+    /// in the accent.
     #[test]
-    fn the_marks_and_the_figure_warn_together() {
+    fn the_bar_and_the_figure_warn_together() {
         let mut r = other_card(Mode::Advanced);
         (r.alerts, r.presented, r.graph) = (Vec::new(), Presented::Off, Vec::new());
         r.show = SHOW_CPU | SHOW_MEMORY;
-        let marked = |scene: &Scene, colour: Rgb| {
-            scene.items.iter().filter(|i| matches!(i, Item::Slant { fill, .. } if *fill == Fill::solid(colour))).count()
+        // The pieces of the bars in `colour`, by how wide they are.
+        let reached = |scene: &Scene, colour: Rgb| -> Vec<f32> {
+            let piece = |i: &Item| match i {
+                Item::Rect { area, fill, .. } if area.h == BAR && *fill == Fill::solid(colour) => Some(area.w),
+                _ => None,
+            };
+            scene.items.iter().filter_map(piece).collect()
         };
+        let wide = ADVANCED - 2.0 * PAD;
         for tenths in 800..=1000u64 {
             let pct = tenths as f32 / 10.0;
             (r.cpu, r.vram) = (Some((10.0, pct, None)), Some((1 << 30, 4 << 30)));
             let scene = draw(&r);
-            let warned = colour_of(&scene, &format!("{pct:.0} %")) == Some(theme::AMBER);
-            assert_eq!((pct >= 90.0, pct >= 90.0), (warned, marked(&scene, theme::AMBER) > 0), "CPU at {pct} %");
+            let warned = colour_of(&scene, &format!("{pct:.0} %")) == Some(theme::WARN);
+            assert_eq!((pct >= 90.0, pct >= 90.0), (warned, !reached(&scene, theme::WARN).is_empty()), "CPU at {pct} %");
+            if warned {
+                assert!(reached(&scene, theme::ACCENT).contains(&(wide * 0.9)), "CPU at {pct} %: the accent up to the line");
+            }
             let used = tenths << 23;
             (r.cpu, r.vram) = (Some((10.0, 50.0, None)), Some((used, 1000 << 23)));
             let scene = draw(&r);
             let value = said("perf.vram_detail", &[&format_args!("{:.1}", gb(used)), &"7.8", &format_args!("{pct:.0}")]);
             let colour = colour_of(&scene, &value).unwrap_or_else(|| panic!("{value}: {}", scene.texts()));
-            let expected = if pct >= 95.0 { theme::RED } else if pct >= 85.0 { theme::AMBER } else { theme::WHITE };
+            let expected = if pct >= 95.0 { theme::ERROR } else if pct >= 85.0 { theme::WARN } else { theme::WHITE };
             assert_eq!(colour, expected, "VRAM at {pct} %");
-            for warning in [theme::AMBER, theme::RED] {
-                assert_eq!(marked(&scene, warning) > 0, colour == warning, "VRAM at {pct} %");
+            for warning in [theme::WARN, theme::ERROR] {
+                assert_eq!(!reached(&scene, warning).is_empty(), colour == warning, "VRAM at {pct} %");
             }
         }
     }
@@ -1617,8 +1805,14 @@ mod tests {
                     wrapped(&mut all, [*x, *y, *width, *pitch], text, *size, Weight::Regular, *lines);
                 }
                 Item::Stack { area, pitch, blocks } => {
-                    let [Block::Words { text, size, weight, lines, .. }] = blocks.as_slice() else { panic!("not on the monitor: {blocks:?}") };
-                    wrapped(&mut all, [area.x, area.y + pitch / 2.0, area.w, *pitch], text, *size, *weight, *lines);
+                    let mut y = area.y + pitch / 2.0;
+                    for block in blocks {
+                        let Block::Words { text, size, weight, lines, .. } = block else { panic!("not on the monitor: {block:?}") };
+                        let before = all.len();
+                        wrapped(&mut all, [area.x, y, area.w, *pitch], text, *size, *weight, *lines);
+                        y += pitch * (all.len() - before) as f32;
+                    }
+                    assert!(y - pitch / 2.0 <= area.y + area.h + 0.01, "past its room: {blocks:?}");
                 }
                 Item::Flow { x, y, align, gap, parts } => {
                     assert_eq!(*align, Align::Left, "the only flows of the monitor");
@@ -1643,21 +1837,9 @@ mod tests {
         all
     }
 
-    /// Whether `(x, y)` is inside the closed line through `points`.
-    fn inside(points: &[[f32; 2]], x: f32, y: f32) -> bool {
-        let mut inside = false;
-        for (i, &[x0, y0]) in points.iter().enumerate() {
-            let [x1, y1] = points[(i + 1) % points.len()];
-            if (y0 <= y) != (y1 <= y) && x < x0 + (y - y0) / (y1 - y0) * (x1 - x0) {
-                inside = !inside;
-            }
-        }
-        inside
-    }
-
     /// In both languages, at every scale and with the longest figures: no text
-    /// runs into another or over a stroke of the strip, and none leaves the
-    /// panel. At the usual scale none is cut either.
+    /// runs into another or over a hairline of the strip, and none leaves the
+    /// panel's plate. At the usual scale and at the smallest none is cut either.
     #[test]
     #[cfg(windows)]
     fn no_text_runs_into_another_in_either_language() {
@@ -1679,12 +1861,18 @@ mod tests {
                         let place = format!("{language} {mode:?} {name} at {s}");
                         let texts = inked(&scene, s);
                         for (i, a) in texts.iter().enumerate() {
-                            if a.cut && s == 0.75 {
+                            if a.cut && (s == 0.75 || s == 0.5) {
                                 wrong.push(format!("{place}: cut: {:?}", a.words));
                             }
                             let [l, t, r, b] = a.ink;
-                            let outline: Vec<_> = scene.outline.iter().map(|p| [p[0] * s, p[1] * s]).collect();
-                            if ![(l, t), (r, t), (l, b), (r, b)].iter().all(|&(x, y)| inside(&outline, x, y)) {
+                            // Inside the plate's round corners, and off its edge.
+                            let (plate, radius) = scene.plates[0];
+                            let (wide, high, round) = (plate.w * s, plate.h * s, radius * s);
+                            let within = |x: f32, y: f32| {
+                                let (dx, dy) = ((round - x.min(wide - x)).max(0.0), (round - y.min(high - y)).max(0.0));
+                                x >= 2.0 && y >= 2.0 && x <= wide - 2.0 && y <= high - 2.0 && dx.hypot(dy) <= round - 2.0
+                            };
+                            if ![(l, t), (r, t), (l, b), (r, b)].iter().all(|&(x, y)| within(x, y)) {
                                 wrong.push(format!("{place}: outside: {:?} {:?}", a.words, a.ink));
                             }
                             for o in &texts[i + 1..] {
@@ -1692,12 +1880,11 @@ mod tests {
                                     wrong.push(format!("{place}: {:?} {:?} over {:?} {:?}", a.words, a.ink, o.words, o.ink));
                                 }
                             }
-                            for item in scene.items.iter().filter(|_| mode == Mode::Compact) {
-                                let Item::Slant { area: stroke, .. } = item else { continue };
-                                // How far the stroke's middle leans where the text stands.
-                                let leaning = |y: f32| (stroke.x + stroke.w / 2.0 + LEAN * (stroke.y + stroke.h / 2.0 - y / s)) * s;
-                                if l < leaning(t) + s && leaning(b) - s < r && t < (stroke.y + stroke.h) * s && stroke.y * s < b {
-                                    wrong.push(format!("{place}: {:?} {:?} over a stroke at {}", a.words, a.ink, stroke.x * s));
+                            for line in dividers(&scene).into_iter().filter(|_| mode == Mode::Compact) {
+                                // A pixel of room at each of its sides.
+                                let x = (line.x * s).round();
+                                if l < x + 2.0 && x - 1.0 < r && t < (line.y + line.h) * s && line.y * s < b {
+                                    wrong.push(format!("{place}: {:?} {:?} over the hairline at {x}", a.words, a.ink));
                                 }
                             }
                         }

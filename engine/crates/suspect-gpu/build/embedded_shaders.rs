@@ -12,11 +12,16 @@ use std::process::Command;
 const SOURCES: &str = "src/shader_replace/probe_resolve";
 const PROGRAM: &str = "34fb51b8a0312e82.compute.hlsl";
 
-/// What is compiled: the name in `OUT_DIR` and the definitions. The last one is for the tests alone.
-const VARIANTS: [(&str, &[&str]); 3] = [
+/// What is compiled: the name in `OUT_DIR` and the definitions. Those of any wave are for the tests alone.
+const VARIANTS: [(&str, &[&str]); 8] = [
     ("probe_resolve.heap-1000000.dxil", &["-DSUSPECT_VIEW_HEAP_SIZE=1000000u"]),
     ("probe_resolve.heap-2097152.dxil", &["-DSUSPECT_VIEW_HEAP_SIZE=2097152u"]),
+    ("probe_resolve.fours.heap-1000000.dxil", &["-DSUSPECT_VIEW_HEAP_SIZE=1000000u", "-DSUSPECT_BY_FOURS"]),
+    ("probe_resolve.fours.heap-2097152.dxil", &["-DSUSPECT_VIEW_HEAP_SIZE=2097152u", "-DSUSPECT_BY_FOURS"]),
+    ("probe_resolve.new.heap-1000000.dxil", &["-DSUSPECT_VIEW_HEAP_SIZE=1000000u", "-DSUSPECT_BY_FOURS", "-DSUSPECT_NEW_ALONE"]),
+    ("probe_resolve.new.heap-2097152.dxil", &["-DSUSPECT_VIEW_HEAP_SIZE=2097152u", "-DSUSPECT_BY_FOURS", "-DSUSPECT_NEW_ALONE"]),
     ("probe_resolve.any-wave.dxil", &["-DSUSPECT_VIEW_HEAP_SIZE=1000000u", "-DSUSPECT_ANY_WAVE"]),
+    ("probe_resolve.fours.any-wave.dxil", &["-DSUSPECT_VIEW_HEAP_SIZE=1000000u", "-DSUSPECT_ANY_WAVE", "-DSUSPECT_BY_FOURS"]),
 ];
 
 pub fn build() {

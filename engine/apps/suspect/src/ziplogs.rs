@@ -192,7 +192,7 @@ fn data_dirs(configured: Option<PathBuf>, env_set: bool, root: &Path) -> Vec<(&'
 }
 
 pub fn run() -> Result<()> {
-    let exe = std::env::current_exe().context("locating victory-suspect.exe")?;
+    let exe = std::env::current_exe().context("locating suspect-classic.exe")?;
     let bin_dir = exe.parent().unwrap_or_else(|| Path::new("."));
     let root = bin_dir.parent().unwrap_or(bin_dir);
 
@@ -291,7 +291,7 @@ mod encoding_tests {
         let user = std::env::var("USERNAME").expect("USERNAME, which the redaction reads");
         assert!(user.len() >= 2, "a USERNAME the redaction acts on");
         let root = PROFILES.replace('\\', "/");
-        let text = format!("INFO mods: {PROFILES}\\{user}\\Suspect\\bin\\victory-suspect.exe\r\nINFO cache: {root}/{user}/Suspect\r\nERROR device removed\r\n");
+        let text = format!("INFO mods: {PROFILES}\\{user}\\Suspect\\bin\\suspect-classic.exe\r\nINFO cache: {root}/{user}/Suspect\r\nERROR device removed\r\n");
         let mut bytes = vec![0xFF, 0xFE];
         bytes.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
         let dir = std::env::temp_dir().join(format!("suspect-ziplogs-{}", std::process::id()));
@@ -305,7 +305,7 @@ mod encoding_tests {
         let got = String::from_utf8(entries[0].1.clone()).expect("UTF-8 in the zip");
         assert_eq!(
             got,
-            format!("INFO mods: {PROFILES}\\<user>\\Suspect\\bin\\victory-suspect.exe\r\nINFO cache: {root}/<user>/Suspect\r\nERROR device removed\r\n")
+            format!("INFO mods: {PROFILES}\\<user>\\Suspect\\bin\\suspect-classic.exe\r\nINFO cache: {root}/<user>/Suspect\r\nERROR device removed\r\n")
         );
     }
 

@@ -184,7 +184,7 @@ fn library_path() -> Result<String, String> {
         .map(|folder| folder.join(LIBRARY))
         .find(|file| file.is_file())
         .map(|file| file.display().to_string())
-        .ok_or_else(|| format!("no {LIBRARY} in xess\\ beside victory-suspect.exe or beside victory-suspect.exe, and SUSPECT_XESS_PATH unset"))
+        .ok_or_else(|| format!("no {LIBRARY} in xess\\ beside suspect-classic.exe or beside suspect-classic.exe, and SUSPECT_XESS_PATH unset"))
 }
 
 fn wide(s: &str) -> Vec<u16> {

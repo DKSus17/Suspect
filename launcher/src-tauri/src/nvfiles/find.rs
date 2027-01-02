@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! "Look for DLSS 5 on this PC": the model file is NVIDIA's (or, for RTX 20 to 40, the openNR build the player made of
-//! it), this project ships neither and downloads neither, and many players already have it somewhere on the PC. This
+//! "Look for DLSS 5 on this PC", for a version without it: the model file is NVIDIA's (or, for RTX 20 to 40, the openNR
+//! build of it, which is made here where the version has what it takes), and many players already have it on the PC. This
 //! looks in the few places where it usually is, takes only the file that is the pinned one by its size and SHA-256,
 //! and copies it to where the engine looks. The original is never moved, changed or removed.
 //! Nothing leaves the PC, and what is answered names a kind of place ("downloads"), never a path.
@@ -14,7 +14,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-/// What the search came to. `what`: "placed", "already" (it was where the engine looks), "refused" (a file of that
+/// What the search came to. `what`: "made" ([`super::make_open`]), "placed", "already" (it was where the engine looks), "refused" (a file of that
 /// name is there and is not the pinned one: `why` is "sha" (other bytes), "read" (it cannot be read to its end),
 /// "size", or "nvidia" or "opennr" for the size of the other build of that name, the one this card does not use),
 /// "failed" (a candidate could not be copied into the version's folder: `why` is "full" or "write") or "none".
@@ -57,13 +57,24 @@ pub const LIMITS: Limits = Limits { names: 150_000, time: Duration::from_secs(5)
 
 /// Looks for NVIDIA's model (`open`: for the openNR build) for this version in the usual places of this PC.
 pub fn find(home: &Home, version: &Path, open: bool) -> Result<Found, String> {
+    if let Some(made) = made(version, open) {
+        return Ok(made);
+    }
     let p = if open { &super::OPENNR } else { &super::EXTRA[0] };
     look(version, p, open, &roots(home, version), &LIMITS)
+}
+
+/// Before any search: the openNR build a version can have without one.
+fn made(version: &Path, open: bool) -> Option<Found> {
+    (open && !super::open_model(version) && super::make_open(version) == Ok(true)).then_some(Found { what: "made", place: "", why: "", open, cut: false })
 }
 
 /// What the launcher does by itself: the same search and the same check. `quick`: only where a browser leaves a file
 /// and where a player puts it, for when they come back to the window.
 pub fn by_itself(home: &Home, version: &Path, open: bool, quick: bool) -> Result<Found, String> {
+    if let Some(made) = made(version, open && !quick) {
+        return Ok(made);
+    }
     let p = if open { &super::OPENNR } else { &super::EXTRA[0] };
     let mut roots = roots(home, version);
     if quick {

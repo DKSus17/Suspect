@@ -24,7 +24,7 @@ if ($version -cne $built.version -or $built.dirty -or !$env:GITHUB_SHA.StartsWit
 $retired = Get-Content engine/crates/bogdy-gpu/src/retired_shaders.rs -Raw
 $active = Join-Path $PWD 'dist/active'
 New-Item $active -ItemType Directory -Force | Out-Null
-Copy-Item -LiteralPath "$engine/victory-suspect.exe","$engine/build-info.json" -Destination $active
+Copy-Item -LiteralPath "$engine/suspect-classic.exe","$engine/build-info.json" -Destination $active
 foreach ($file in Get-ChildItem "$engine/shader-replace" -Recurse -File) {
     $relative = [IO.Path]::GetRelativePath($engine,$file.FullName)
     if ($file.DirectoryName -eq (Join-Path $engine 'shader-replace') -and $retired.Contains('"' + $file.BaseName + '"')) { continue }
@@ -41,7 +41,7 @@ try {
     Pop-Location
     $env:SUSPECT_SHADER_REPLACE_DIR = $null
 }
-$zip = Get-Item "dist/engine/ci/VIctory-Suspect-$env:SUSPECT_TAG.zip"
+$zip = Get-Item "dist/engine/ci/Suspect-Classic-$version.zip"
 $manifest = [ordered]@{
     version=$version; tag=$env:SUSPECT_TAG
     url="https://git.victorybogdy.com/victory-bogdy/victory-suspect/releases/download/$env:SUSPECT_TAG/$($zip.Name)"

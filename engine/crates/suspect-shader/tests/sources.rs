@@ -284,6 +284,15 @@ fn a_literal_suffix_is_one_token_with_its_literal() {
 }
 
 #[test]
+fn what_is_switched_leaves_the_translator_digest_and_has_its_own() {
+    let same = |a: &str, b: &str| normalize::normalized(a) == normalize::normalized(b);
+    let with = "fn k() { a(); #[cfg(switched)] if on(1) && c { b(); } d() }\n/// doc\n#[cfg(switched)]\nfn on(x: u8) -> bool { x != 0 }\nconst L: [&str; 2] = [\"a\", #[cfg(switched)] \"b\", \"c\"];";
+    assert!(same(with, "fn k() { a(); d() } const L: [&str; 2] = [\"a\", \"c\"];"));
+    assert!(normalize::switched("fn k() { a() } #[cfg(test)] fn t() {}").is_empty());
+    assert_ne!(normalize::switched(with), normalize::switched(&with.replace("x != 0", "x != 1")));
+}
+
+#[test]
 fn a_rules_data_edit_leaves_the_translator_digest() {
     let files = all_sources();
     let data = "emit/by_hash/sound_legacy_muls.rs";

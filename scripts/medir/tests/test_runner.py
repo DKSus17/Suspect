@@ -12,7 +12,7 @@ from pathlib import Path
 
 import made_up  # noqa: F401  (the path to medir)
 from medir import compare, plans
-from medir.runner import Limits, Runner, Stop
+from medir.runner import EXES, Limits, Runner, Stop
 
 QUICK = Limits(start=5, first_start=5, menu=1, stuck=1, frozen=1, after_route=1, front=0.2, close=3, rest=0, cool=0, memory=0.2, busy=0.5, poll=0.02, enter=0.1)
 ROUTE = "\n".join(f"zone {z} 0.6\nsettle 0\npoint 0 1 2 3 0 0\npoint 0.6 4 5 6 0 0" for z in (plans.WARM + "1-city", "city"))
@@ -193,10 +193,18 @@ class Sessions(unittest.TestCase):
         self.assertTrue(any("ocupa 3.9 GB de la tarjeta: se siguió igual" in w for w in run["warnings"]), run["warnings"])
 
     def test_an_engine_of_ours_left_open_is_closed_before_a_run(self):
-        self.probe.others = [(77, "victory-suspect.exe", str(self.folder.resolve() / "programs" / "base" / "victory-suspect.exe"))]
-        self.probe.end_tree = lambda pid: (self.probe.ended.append(pid), setattr(self.probe, "others", []))
+        # Under the name of 3.0.0 on, and under the one of before.
+        self.probe.others = [(77 + i, name, str(self.folder.resolve() / "programs" / "base" / name)) for i, name in enumerate(EXES)]
+        self.probe.end_tree = lambda pid: (self.probe.ended.append(pid), setattr(self.probe, "others", [o for o in self.probe.others if o[0] != pid]))
         self.runner([("same", [])], ["good"], limits=replace(QUICK, close=0.1)).session()
-        self.assertEqual((self.probe.ended, [r["state"] for r in self.tries()]), ([77], ["good"]))
+        self.assertEqual((self.probe.ended, [r["state"] for r in self.tries()]), ([77, 78], ["good"]))
+
+    def test_the_program_of_a_folder_is_the_one_of_now_or_the_one_of_before(self):
+        runner = self.runner([("same", [])], ["good"])
+        base, step = self.folder.resolve() / "programs" / "base", {"program": "base"}
+        for name in reversed(EXES):  # the name of before alone, then both: the one of now wins
+            (base / name).touch()
+            self.assertEqual(runner._command(step, self.folder, self.folder)[0], str(base / name))
 
     def test_a_switch_the_engine_did_not_read_is_not_a_measure(self):
         with self.assertRaises(Stop):
@@ -230,9 +238,10 @@ class Sessions(unittest.TestCase):
         self.assertIn("los ganadores contra ninguno: MEJOR", (self.folder / "resultado.txt").read_text(encoding="utf-8"))
 
     def test_another_game_makes_it_wait_and_then_stop(self):
-        self.probe.others = [(4, "victory-suspect.exe", r"C:\somewhere\victory-suspect.exe")]
-        with self.assertRaisesRegex(Stop, "otro juego abierto"):
-            self.runner([("same", [])], ["good"]).session()
+        for name in EXES:
+            self.probe.others = [(4, name, rf"C:\somewhere\{name}")]
+            with self.assertRaisesRegex(Stop, "otro juego abierto"):
+                self.runner([("same", [])], ["good"]).session()
         self.assertEqual((self.tries(), self.probe.ended), ([], []))
 
     def test_little_memory_is_said(self):

@@ -96,7 +96,21 @@ fn isolated_on_large_card(dedicated: u64, mid: bool, isolate: bool) -> bool {
     isolate && dedicated != 0 && !split_card(dedicated, mid)
 }
 
+/// Whether streamed geometry's chunk of `len` is one that `SUSPECT_GEOMETRY_SMALL_HEAPS=1`
+/// gives a heap of its own size on the cards over [`GEOMETRY_CARD`] and under [`LOW_END`] too.
+/// There it is cut from the 16 MiB heaps it shares with ray tracing's structures, which stay
+/// while one piece of them is taken; `crate::pieces` asks for chunks of 4 MiB, a whole small heap.
+fn small_heap_geometry(kind: Kind, pool: crate::hostmem::Pool, dedicated: u64, len: u64) -> bool {
+    kind == Kind::CardTiles && pool == crate::hostmem::Pool::Geometry && low_end(dedicated) && len <= GEOMETRY_TILES_HEAP
+}
+
 fn geometry_tiles(kind: Kind, pool: crate::hostmem::Pool, dedicated: u64, len: u64) -> Kind {
+    static ON: OnceLock<bool> = OnceLock::new();
+    if small_heap_geometry(kind, pool, dedicated, len)
+        && crate::perf_flags::env_bool_default_off(&ON, "SUSPECT_GEOMETRY_SMALL_HEAPS", "streamed geometry in heaps of 4 MiB on every card under 10 GiB")
+    {
+        return Kind::CardGeomTiles;
+    }
     geometry_tiles_with(kind, pool, dedicated, len, crate::cardmem::mid_tier(), crate::perf_flags::card_subheaps())
 }
 
@@ -471,11 +485,11 @@ fn create_heap(
     CREATED[kind as usize].fetch_add(1, Ordering::Relaxed);
     crate::made::at("heap of placed buffers", heap_size);
     crate::hostmem::heap_of_pieces(kind.place(), heap_size);
-    crate::residency::set_heap(
-        device,
-        &heap,
-        if kind.on_card() { crate::residency::Priority::Critical } else { crate::residency::Priority::Low },
-    );
+    if kind.on_card() {
+        crate::residency::buffer_heap(device, &heap, Some(crate::residency::Priority::Critical));
+    } else {
+        crate::residency::set_heap(device, &heap, crate::residency::Priority::Low);
+    }
     crate::host::name(&heap, || format!("heap of placed buffers ({kind:?})"));
     Ok(heap)
 }
@@ -565,7 +579,7 @@ fn take_with_commit_retry(
             },
         },
         Alignment: 0,
-        Flags: D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS,
+        Flags: D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS | D3D12_HEAP_FLAG_CREATE_NOT_ZEROED,
     };
     let mut grown = create(&desc);
     if matches!(grown, Grown::RefusedOom) {
@@ -717,13 +731,15 @@ fn card_spares_for(raw: Option<&str>, dedicated_vram: u64) -> usize {
 }
 
 /// How many empty `Kind::Card` heaps to retain during a periodic sweep when
-/// VRAM is near or over target (`None`: leave `card_spares()` untouched).
-fn card_pressure_spare_limit(figures: Option<crate::cardmem::Figures>) -> Option<usize> {
+/// VRAM is near or over target, and how long one must have been empty
+/// (`None`: leave `card_spares()` untouched). On a tight budget the last
+/// spare goes too, after `soft_hold`.
+fn card_pressure_spare_limit(figures: Option<crate::cardmem::Figures>, soft_hold: Duration) -> Option<(usize, Duration)> {
     let f = figures?;
     if f.used > f.target() {
-        Some(0)
+        Some((0, Duration::ZERO))
     } else if f.idle_trim_due() {
-        Some(1)
+        Some((usize::from(!f.tight_budget()), soft_hold))
     } else {
         None
     }
@@ -733,15 +749,10 @@ fn trim_card_slots<T>(
     slots: &mut [Option<T>],
     keep: usize,
     now: std::time::Instant,
-    soft_hold: std::time::Duration,
+    hold: std::time::Duration,
     info: impl Fn(&T) -> (bool, Option<std::time::Instant>),
     released: &mut Vec<T>,
 ) {
-    let hold = if keep == 0 {
-        std::time::Duration::ZERO
-    } else {
-        soft_hold
-    };
     let mut empty_count = slots
         .iter()
         .filter(|h| h.as_ref().is_some_and(|x| info(x).0))
@@ -823,7 +834,7 @@ pub(crate) fn drain_empty_card_heaps(keep: usize) -> u64 {
 
 pub(crate) fn trim_idle() {
     trim_idle_at(Instant::now(), dedicated(), physical_ram(), pc_under_pressure, || {
-        card_pressure_spare_limit(crate::cardmem::figures())
+        card_pressure_spare_limit(crate::cardmem::figures(), card_empty_hold())
     });
 }
 
@@ -832,7 +843,7 @@ fn trim_idle_at(
     dedicated: u64,
     ram: u64,
     sample_pc: impl FnOnce() -> bool,
-    card_limit: impl FnOnce() -> Option<usize>,
+    card_limit: impl FnOnce() -> Option<(usize, Duration)>,
 ) {
     let immediate_host = low_end(dedicated) || (1..=LOW_RAM).contains(&ram);
     let pressure_hold = {
@@ -856,11 +867,14 @@ fn trim_idle_at(
             released.extend(heaps.into_iter().map(|heap| (kind, heap)));
         }
     }
-    if let Some(keep) = card_limit {
+    if let Some((keep, hold)) = card_limit {
         for kind in CARD_KINDS {
             let mut heaps = Vec::new();
-            trim_card_slots(&mut pool(kind).heaps, keep.min(kind.spares(dedicated)),
-                now, card_empty_hold(), |h| (h.empty(), h.empty_since), &mut heaps);
+            let spares = kind.spares(dedicated);
+            // A kind that keeps no spare gives its empty heaps back at once, as before.
+            let hold = if spares == 0 { Duration::ZERO } else { hold };
+            trim_card_slots(&mut pool(kind).heaps, keep.min(spares),
+                now, hold, |h| (h.empty(), h.empty_since), &mut heaps);
             released.extend(heaps.into_iter().map(|heap| (kind, heap)));
         }
     }
@@ -1248,7 +1262,7 @@ mod tests {
                     drop((heap, spare));
                     put_back(kind, slot, spare_at, HEAP);
                     put_back(kind, parent, at, HEAP);
-                    trim_idle_at(Instant::now(), 0, LOW_RAM, || true, || Some(0));
+                    trim_idle_at(Instant::now(), 0, LOW_RAM, || true, || Some((0, Duration::ZERO)));
                     assert!(super::pool(kind).heaps[parent].is_none(), "{kind:?}: failed buffer's parent reclaimed");
                     assert_eq!(RETURNED.load(Ordering::Relaxed), returned + 1);
                 }
@@ -1398,15 +1412,25 @@ mod tests {
 
     #[test]
     fn card_pressure_spare_limit_tightens_near_and_over_target() {
-        let f = |budget: u64, used: u64| Some(crate::cardmem::Figures { budget, system: budget, used, non_local: [0, 0] });
-        let budget = 14_400 << 20;
-        let target = crate::cardmem::Figures { budget, system: budget, used: 0, non_local: [0, 0] }.target();
-        let reserve = crate::cardmem::Figures { budget, system: budget, used: 0, non_local: [0, 0] }.reserve();
-        assert_eq!(card_pressure_spare_limit(None), None);
-        assert_eq!(card_pressure_spare_limit(f(budget, target - reserve - 1)), None);
-        assert_eq!(card_pressure_spare_limit(f(budget, target - reserve)), Some(1));
-        assert_eq!(card_pressure_spare_limit(f(budget, target)), Some(1));
-        assert_eq!(card_pressure_spare_limit(f(budget, target + 1)), Some(0));
+        use crate::cardmem::Figures;
+        let figures = |budget: u64, used: u64| Figures { budget, system: budget, used, non_local: [0, 0] };
+        let hold = Duration::from_secs(3);
+        let limit = |budget, used| card_pressure_spare_limit(Some(figures(budget, used)), hold);
+        assert_eq!(card_pressure_spare_limit(None, hold), None);
+        let roomy = 14_400 << 20;
+        let (target, reserve) = (figures(roomy, 0).target(), figures(roomy, 0).reserve());
+        assert_eq!(limit(roomy, target - reserve - 1), None);
+        assert_eq!(limit(roomy, target - reserve), Some((1, hold)));
+        assert_eq!(limit(roomy, target), Some((1, hold)));
+        assert_eq!(limit(roomy, target + 1), Some((0, Duration::ZERO)));
+        for tight in [6 << 30, 7_168 << 20, (10 << 30) - 1] {
+            let target = figures(tight, 0).target();
+            let due = (tight * 85 / 100 + 1).min(target - figures(tight, 0).reserve());
+            assert_eq!(limit(tight, due - 1), None, "{tight}");
+            assert_eq!(limit(tight, due), Some((0, hold)), "{tight}: the last spare goes, after the hold");
+            assert_eq!(limit(tight, target), Some((0, hold)), "{tight}");
+            assert_eq!(limit(tight, target + 1), Some((0, Duration::ZERO)), "{tight}");
+        }
     }
 
     #[test]
@@ -1442,12 +1466,12 @@ mod tests {
         // Near-target tier (`used == target` -> `keep == 1`):
         // Even with two 1-second-old empty heaps (`empty_count > keep`), `keep > 0`
         // keeps the 3-second dwell so neither trims at 1 s; at 3 s one spare trims.
-        let near_keep = card_pressure_spare_limit(Some(crate::cardmem::Figures {
+        let (near_keep, near_hold) = card_pressure_spare_limit(Some(crate::cardmem::Figures {
             budget,
             system: budget,
             used: target,
             non_local: [0, 0],
-        }))
+        }), soft_hold)
         .expect("near-target limit");
         assert_eq!(near_keep, 1);
         let mut near_slots = vec![
@@ -1459,7 +1483,7 @@ mod tests {
             &mut near_slots,
             near_keep,
             t_1s,
-            soft_hold,
+            near_hold,
             |h| (h.empty, h.empty_since),
             &mut near_released,
         );
@@ -1470,7 +1494,7 @@ mod tests {
             &mut near_slots,
             near_keep,
             t_3s,
-            soft_hold,
+            near_hold,
             |h| (h.empty, h.empty_since),
             &mut near_released,
         );
@@ -1480,12 +1504,12 @@ mod tests {
         // Over-target tier (`used == target + 1` -> `keep == 0`):
         // Zero-spare pressure uses `Duration::ZERO`, releasing a 1-second-old empty
         // card heap immediately while leaving any non-empty card heap untouched.
-        let over_keep = card_pressure_spare_limit(Some(crate::cardmem::Figures {
+        let (over_keep, over_hold) = card_pressure_spare_limit(Some(crate::cardmem::Figures {
             budget,
             system: budget,
             used: target + 1,
             non_local: [0, 0],
-        }))
+        }), soft_hold)
         .expect("over-target limit");
         assert_eq!(over_keep, 0);
         let mut over_slots = vec![
@@ -1497,7 +1521,7 @@ mod tests {
             &mut over_slots,
             over_keep,
             t_1s,
-            soft_hold,
+            over_hold,
             |h| (h.empty, h.empty_since),
             &mut over_released,
         );
@@ -1755,6 +1779,19 @@ mod lifetime_heap_tests {
         assert!(!split_card(0, true));
         assert!(!split_card(16 << 30, true));
         assert!(split_card(6 << 30, false));
+    }
+
+    #[test]
+    fn the_switch_gives_an_8_gib_cards_geometry_heaps_of_a_chunk() {
+        use crate::hostmem::Pool as Use;
+        let (vram, chunk) = (8018 << 20, 4 << 20);
+        assert!(small_heap_geometry(Kind::CardTiles, Use::Geometry, vram, chunk));
+        assert!(!small_heap_geometry(Kind::CardTiles, Use::Geometry, vram, chunk + STEP));
+        assert!(!small_heap_geometry(Kind::CardTiles, Use::RayTracing, vram, chunk));
+        assert!(!small_heap_geometry(Kind::CardTiles, Use::Geometry, 10 << 30, chunk));
+        let heap = card_heap_size_with(Kind::CardGeomTiles, vram, false);
+        assert_eq!(Kind::CardGeomTiles.resolved_with(vram, false, true), Kind::CardGeomTiles);
+        assert_eq!((heap, piece_len(Kind::CardGeomTiles, chunk, heap)), (chunk, Some(chunk)));
     }
 
     #[test]

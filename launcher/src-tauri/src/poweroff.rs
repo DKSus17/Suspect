@@ -12,7 +12,7 @@
 //! [`turn_off`] is the only call that does it. It stands behind [`Seam`], and a test build does not have it.
 
 use crate::toml_start::ready::{self, clock_ms, Awake, Lapse, Made};
-use crate::{dialect::Dialect, engine, home::Home, Answer};
+use crate::{dialect::Dialect, engine, home::Home, native, Answer};
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -61,6 +61,8 @@ struct Prepared {
     after: After,
     made: u64,
     missing: Option<u64>,
+    /// Native made all that is known, and the game has yet to show whether it uses more (`native::prepared_of`).
+    first: bool,
     /// "" when it ended well.
     error: String,
     /// The window is to show the countdown and ask for it.
@@ -69,7 +71,7 @@ struct Prepared {
 
 fn prepared(after: After, end: &Result<Made, String>) -> Prepared {
     let (made, missing) = end.as_ref().map_or((0, None), |m| (m.made, m.missing));
-    Prepared { after, made, missing, error: end.as_ref().err().cloned().unwrap_or_default(), off: may(after, end) }
+    Prepared { after, made, missing, first: false, error: end.as_ref().err().cloned().unwrap_or_default(), off: may(after, end) }
 }
 
 /// Makes the shaders of the engine chosen and does what was asked for afterwards. An engine from before
@@ -84,20 +86,28 @@ pub fn prepare(app: AppHandle, after: String) -> Answer<()> {
     let to = app.clone();
     crate::start_thread(app, move |say| {
         let (cfg, pc) = (crate::agree::settled(&home), crate::pc(true));
-        let plain = crate::planned(&home, &cfg, &pc, &engine::Extra::default());
-        if let Some(plain) = plain.as_ref().ok().filter(|p| p.dialect != Dialect::Toml) {
-            return engine::prepare(&home, plain, say).map(|()| None);
-        }
         let slept = || {
             if leave_on() {
                 let _ = to.emit("poweroff", None::<u32>);
             }
         };
-        let end = plain
-            .and_then(|_| crate::card_ok(&pc))
-            .and_then(|()| crate::planned(&home, &cfg, &pc, &ready::extra(&home, &cfg)?))
-            .and_then(|start| ready::prepare(&home, &cfg, &start, say, &slept));
-        let told = ended(&end);
+        let mut first = false;
+        let end = if native::active(&home, &cfg, &pc) == native::NATIVE {
+            native::prepare(&home, &cfg, &pc, say, &slept).map(|(made, only)| {
+                first = only;
+                made
+            })
+        } else {
+            let plain = crate::planned(&home, &cfg, &pc, &engine::Extra::default());
+            if let Some(plain) = plain.as_ref().ok().filter(|p| p.dialect != Dialect::Toml) {
+                return engine::prepare(&home, plain, say).map(|()| None);
+            }
+            plain
+                .and_then(|_| crate::card_ok(&pc))
+                .and_then(|()| crate::planned(&home, &cfg, &pc, &ready::extra(&home, &cfg)?))
+                .and_then(|start| ready::prepare(&home, &cfg, &start, say, &slept))
+        };
+        let told = Prepared { first, ..ended(&end) };
         // The window's own button blinks in the taskbar. The focus stays where it is.
         if let Some(w) = to.get_webview_window("main").filter(|_| told.after != After::Nothing) {
             let _ = w.request_user_attention(Some(tauri::UserAttentionType::Informational));
@@ -398,7 +408,7 @@ mod tests {
             assert!(!prepared(After::Off, &end).off);
         }
         let told = serde_json::to_value(prepared(After::Off, &made(9, Some(2)))).unwrap();
-        assert_eq!(told, serde_json::json!({ "after": "off", "made": 9, "missing": 2, "error": "", "off": false }));
+        assert_eq!(told, serde_json::json!({ "after": "off", "made": 9, "missing": 2, "first": false, "error": "", "off": false }));
     }
 
     /// Never remembered: a word that is not one of the three is none of them, and no setting has it.

@@ -58,13 +58,13 @@ impl RequiredIsa {
         match self {
             Self::Generic => "",
             Self::X86_64V3 => {
-                "suspect: victory-suspect.exe needs a CPU with AVX2/FMA/BMI2 (x86-64-v3: Intel Haswell, AMD Ryzen or newer).\r\nMissing: "
+                "suspect: suspect-classic.exe needs a CPU with AVX2/FMA/BMI2 (x86-64-v3: Intel Haswell, AMD Ryzen or newer).\r\nMissing: "
             }
             Self::AlderLake => {
-                "suspect: victory-suspect-alderlake.exe needs an Intel 12th gen (Alder Lake) or newer CPU.\r\nMissing: "
+                "suspect: suspect-classic-alderlake.exe needs an Intel 12th gen (Alder Lake) or newer CPU.\r\nMissing: "
             }
             Self::Znver5 => {
-                "suspect: victory-suspect-znver5.exe needs an AVX-512 / Zen 5 CPU (AMD Ryzen 9000 or newer).\r\nMissing: "
+                "suspect: suspect-classic-znver5.exe needs an AVX-512 / Zen 5 CPU (AMD Ryzen 9000 or newer).\r\nMissing: "
             }
         }
     }
@@ -73,7 +73,7 @@ impl RequiredIsa {
         match self {
             Self::Generic => "",
             Self::X86_64V3 => ".\r\n",
-            Self::AlderLake | Self::Znver5 => ".\r\nRun victory-suspect.exe instead.\r\n",
+            Self::AlderLake | Self::Znver5 => ".\r\nRun suspect-classic.exe instead.\r\n",
         }
     }
 }
@@ -781,8 +781,8 @@ mod tests {
         assert_eq!(missing, vec!["avxvnni", "avx512vp2intersect"]);
         assert_eq!(
             guard_text(RequiredIsa::Znver5, z4),
-            "suspect: victory-suspect-znver5.exe needs an AVX-512 / Zen 5 CPU (AMD Ryzen 9000 or newer).\r\n\
-             Missing: avxvnni, avx512vp2intersect.\r\nRun victory-suspect.exe instead.\r\n"
+            "suspect: suspect-classic-znver5.exe needs an AVX-512 / Zen 5 CPU (AMD Ryzen 9000 or newer).\r\n\
+             Missing: avxvnni, avx512vp2intersect.\r\nRun suspect-classic.exe instead.\r\n"
         );
     }
 
@@ -835,8 +835,8 @@ mod tests {
                 RequiredIsa::Znver5,
                 zen5_ryzen_9000() & !mask_of(&["avx512vbmi2", "avx512vpopcntdq"])
             ),
-            "suspect: victory-suspect-znver5.exe needs an AVX-512 / Zen 5 CPU (AMD Ryzen 9000 or newer).\r\n\
-             Missing: avx512vbmi2, avx512vpopcntdq.\r\nRun victory-suspect.exe instead.\r\n"
+            "suspect: suspect-classic-znver5.exe needs an AVX-512 / Zen 5 CPU (AMD Ryzen 9000 or newer).\r\n\
+             Missing: avx512vbmi2, avx512vpopcntdq.\r\nRun suspect-classic.exe instead.\r\n"
         );
         for build in [RequiredIsa::X86_64V3, RequiredIsa::AlderLake] {
             assert_eq!(build.feature_mask() & mask_of(&ZEN4_AVX512_EXTENSIONS), 0);
@@ -850,8 +850,8 @@ mod tests {
         let no_sha_adx = intel_alder_raptor_lake() & !mask_of(&["sha", "adx"]);
         assert_eq!(
             guard_text(RequiredIsa::AlderLake, no_sha_adx),
-            "suspect: victory-suspect-alderlake.exe needs an Intel 12th gen (Alder Lake) or newer CPU.\r\n\
-             Missing: sha, adx.\r\nRun victory-suspect.exe instead.\r\n"
+            "suspect: suspect-classic-alderlake.exe needs an Intel 12th gen (Alder Lake) or newer CPU.\r\n\
+             Missing: sha, adx.\r\nRun suspect-classic.exe instead.\r\n"
         );
         assert_eq!(
             missing_features(RequiredIsa::AlderLake, v3_base()),
@@ -875,7 +875,7 @@ mod tests {
         assert_eq!(missing, vec!["avx2", "fma", "bmi2", "f16c"]);
         assert_eq!(
             guard_text(RequiredIsa::X86_64V3, old),
-            "suspect: victory-suspect.exe needs a CPU with AVX2/FMA/BMI2 (x86-64-v3: Intel Haswell, AMD Ryzen or newer).\r\n\
+            "suspect: suspect-classic.exe needs a CPU with AVX2/FMA/BMI2 (x86-64-v3: Intel Haswell, AMD Ryzen or newer).\r\n\
              Missing: avx2, fma, bmi2, f16c.\r\n"
         );
     }
@@ -892,7 +892,7 @@ mod tests {
                 RequiredIsa::X86_64V3,
                 mask_of(&["avx2", "fma", "bmi1", "bmi2", "f16c", "lzcnt", "movbe"])
             ),
-            "suspect: victory-suspect.exe needs a CPU with AVX2/FMA/BMI2 (x86-64-v3: Intel Haswell, AMD Ryzen or newer).\r\n\
+            "suspect: suspect-classic.exe needs a CPU with AVX2/FMA/BMI2 (x86-64-v3: Intel Haswell, AMD Ryzen or newer).\r\n\
              Missing: popcnt, sse3, ssse3, sse4.1, sse4.2, cmpxchg16b, lahfsahf.\r\n"
         );
     }
@@ -1069,7 +1069,7 @@ mod tests {
         assert!(
             RequiredIsa::AlderLake
                 .header()
-                .contains("victory-suspect-alderlake.exe")
+                .contains("suspect-classic-alderlake.exe")
         );
         assert!(RequiredIsa::X86_64V3.header().contains("AVX2/FMA/BMI2"));
     }

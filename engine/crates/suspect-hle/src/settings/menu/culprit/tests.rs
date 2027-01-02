@@ -468,7 +468,7 @@ fn a_run_that_ended_does_not_take_the_question_away() {
     let Some(mut rig) = alone("settings::menu::culprit::tests::a_run_that_ended_does_not_take_the_question_away") else { return };
     rig.two_changed();
     let game = rig.playing(Script::default());
-    let card = || crate::benchmark::card("Benchmark finished", "", theme::GREEN);
+    let card = || crate::benchmark::card("Benchmark finished", "", theme::ACCENT);
     rig.tap(TOGGLE);
     let last = card();
     assert!(last.is_some());

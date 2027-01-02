@@ -14,8 +14,15 @@ from pathlib import Path
 
 from . import compare, frames, plans, windows
 
-EXE = "victory-suspect.exe"
-GAMES = {EXE, "victory.exe", "suspect.exe"}
+# The engine's program from 3.0.0 on, and before it: a folder that is measured may hold either.
+EXES = ("suspect-classic.exe", "victory-suspect.exe")
+EXE = EXES[0]
+GAMES = {*EXES, "victory.exe", "suspect.exe"}
+
+
+def program_in(folder):
+    """The engine's program in a folder: the name of now, or that of before 3.0.0 when only that one is there."""
+    return next((Path(folder) / name for name in EXES if (Path(folder) / name).is_file()), Path(folder) / EXE)
 
 # Every run: no mods, no dialogs, nobody's keys, no generated frames, no cap, always the same weather rules.
 # SUSPECT_BENCH_LOCK_PHYSICAL_INPUT turns the engine's bench mode on, which skips most of suspect.toml:
@@ -137,7 +144,7 @@ class Runner:
     # ---- One run ----
 
     def _command(self, step, home, data):
-        program = self.folder / "programs" / step["program"] / EXE
+        program = program_in(self.folder / "programs" / step["program"])
         return [str(program), "run", self.plan["game"], "--execute", "--console", self.plan["console"], "--config",
                 str(data / "suspect.toml"), "--progress-file", str(home / "progress.json"), "--"]
 
@@ -359,14 +366,14 @@ class Runner:
 
     def _rubbish(self):
         """An engine of this session that a cut of this program, or one that would not die, left open."""
-        for pid, _, path in self.probe.programs({EXE}):
+        for pid, _, path in self.probe.programs(set(EXES)):
             if path and self.folder / "programs" in Path(path).parents:
                 self.say(f"Cerrando un motor de esta medición que quedó abierto ({pid}).")
                 self.stop_file.write_text("", encoding="utf-8")
                 end = time.monotonic() + self.limits.close
-                while time.monotonic() < end and any(p == pid for p, _, _ in self.probe.programs({EXE})):
+                while time.monotonic() < end and any(p == pid for p, _, _ in self.probe.programs(set(EXES))):
                     time.sleep(1)
-                if any(p == pid for p, _, _ in self.probe.programs({EXE})):
+                if any(p == pid for p, _, _ in self.probe.programs(set(EXES))):
                     self.probe.end_tree(pid)
                 self.stop_file.unlink(missing_ok=True)
 

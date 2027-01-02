@@ -220,7 +220,24 @@ fn attribute_end(t: &[String], i: usize) -> Option<usize> {
 fn is_test_attribute(t: &[String], i: usize) -> Option<usize> {
     let end = attribute_end(t, i)?;
     let inner: Vec<&str> = t[i + 2..end - 1].iter().map(String::as_str).collect();
-    matches!(inner[..], ["cfg", "(", "test", ")"] | ["test"]).then_some(end)
+    matches!(inner[..], ["cfg", "(", "test" | "switched", ")"] | ["test"]).then_some(end)
+}
+
+/// What `#[cfg(switched)]` marks (always there; see `emit::switched_on`): kept out of the
+/// translator's digest as tests are, and in one of its own.
+pub fn switched(text: &str) -> Vec<u8> {
+    let t = tokens(text);
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < t.len() {
+        let marked = attribute_end(&t, i).filter(|&end| t[i + 2..end - 1].concat() == "cfg(switched)");
+        let end = marked.map_or(i + 1, |end| item_end(&t, end));
+        if marked.is_some() {
+            out.extend_from_slice(&t[i..end]);
+        }
+        i = end;
+    }
+    encode_tokens(out)
 }
 
 fn item_end(t: &[String], mut i: usize) -> usize {

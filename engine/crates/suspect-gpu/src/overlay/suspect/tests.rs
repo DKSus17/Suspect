@@ -192,7 +192,14 @@ fn a_panel_is_drawn_off_the_present_and_its_pixels_are_given_once() {
     assert_eq!(menu_at((800, 200), output), (1520, 490));
     show_menu(card(None));
     let (larger, _) = until_drawn(Place::Middle, small, output);
-    assert_eq!((menu_at((800, 200), output), menu_on_glass()), ((0, 980), true), "at the side again");
+    assert_eq!((menu_at((800, 200), output), menu_on_glass()), ((0, 980), false), "at the side again, and on plain glass");
+    // Only where the blur is asked for does a scene that wants it have the game softened behind it.
+    ask_menu_blur(true);
+    let (larger, _) = until_drawn(Place::Middle, larger, output);
+    assert!(menu_on_glass());
+    ask_menu_blur(false);
+    let (larger, _) = until_drawn(Place::Middle, larger, output);
+    assert!(!menu_on_glass());
 
     // The monitor beside it, and drawn again as its look changes.
     ask_monitor_opacity(100);
@@ -261,6 +268,7 @@ fn a_panel_has_the_right_light_in_sdr_hdr10_and_scrgb() {
     }
     const NITS: f32 = 203.0;
     const SIZE: (u32, u32) = (1280, 720);
+    ask_menu_blur(true);
     let host = crate::host::host().expect("a D3D12 device");
     let queue = host.with_queue(crate::queues::GRAPHICS, |q| q.clone());
     let mut gpu = Gpu::from_queue(&host.device, &queue, DeviceOwnership::SharedEngine).unwrap();
@@ -289,9 +297,9 @@ fn a_panel_has_the_right_light_in_sdr_hdr10_and_scrgb() {
         let rgba = [shade, shade, shade, 255].repeat((SIZE.0 * SIZE.1) as usize);
         target.set_backdrop(&mut gpu, &Image { width: SIZE.0, height: SIZE.1, rgba }, 0).unwrap();
         let back = target.keep_alive().0;
-        // 1000 by 720 pixels: its left half is a field of green, its right one its ground.
+        // 1000 by 720 pixels: its left half is a field of the accent, its right one its ground.
         let mut scene = Scene::new(1500.0, 1080.0);
-        scene.rect(area(0.0, 0.0, 750.0, 1080.0), 0.0, theme::GREEN);
+        scene.rect(area(0.0, 0.0, 750.0, 1080.0), 0.0, theme::ACCENT);
         scene.glass = glass.is_some();
         show_menu(scene);
         let deadline = Instant::now() + Duration::from_secs(20);
@@ -315,7 +323,7 @@ fn a_panel_has_the_right_light_in_sdr_hdr10_and_scrgb() {
         };
         // Its left half, its right half and beside it.
         let at = |x: u32| ((SIZE.1 / 2) * SIZE.0 + x) as usize;
-        let [green, ground, beside] = [250, 750, 1200].map(at);
+        let [field, ground, beside] = [250, 750, 1200].map(at);
         let solid = (MENU_OPACITY * 255 / 100) as f32 / 255.0;
         if offscreen == OffscreenFormat::Rgb10 {
             let words = target.read_rgb10(&mut gpu, D3D12_RESOURCE_STATE_COMMON).unwrap();
@@ -324,9 +332,9 @@ fn a_panel_has_the_right_light_in_sdr_hdr10_and_scrgb() {
                 if hdr { channels(crate::hdr::pq_word(colour, NITS)) } else { colour.map(|v| f32::from(v) * 1023.0 / 255.0) }
             };
             for i in 0..3 {
-                let (g, d) = (channels(words[green])[i], channels(words[ground])[i]);
+                let (g, d) = (channels(words[field])[i], channels(words[ground])[i]);
                 // Over glass the noise of half a step of an 8-bit screen, two of these.
-                assert!((g - expected(theme::GREEN)[i]).abs() <= 3.0, "hdr {hdr}, glass {glass:?}: green {i} is {g}, not {:?}", expected(theme::GREEN));
+                assert!((g - expected(theme::ACCENT)[i]).abs() <= 3.0, "hdr {hdr}, glass {glass:?}: field {i} is {g}, not {:?}", expected(theme::ACCENT));
                 let through = f32::from(shade) * 1023.0 / 255.0;
                 let wanted = expected(theme::GROUND)[i] * solid + through * dim * (1.0 - solid);
                 assert!((d - wanted).abs() <= 3.0, "hdr {hdr}, glass {glass:?}: ground {i} is {d}, not {wanted}");
@@ -336,8 +344,8 @@ fn a_panel_has_the_right_light_in_sdr_hdr10_and_scrgb() {
             let values = target.read_linear(&mut gpu, D3D12_RESOURCE_STATE_COMMON).unwrap();
             let light = if hdr { NITS / 80.0 } else { 1.0 };
             for i in 0..3 {
-                let (g, d) = (values[4 * green + i], values[4 * ground + i]);
-                assert!((g - linear(theme::GREEN[i]) * light).abs() < 0.01, "hdr {hdr}: green {i} is {g}");
+                let (g, d) = (values[4 * field + i], values[4 * ground + i]);
+                assert!((g - linear(theme::ACCENT[i]) * light).abs() < 0.01, "hdr {hdr}: field {i} is {g}");
                 let wanted = linear(theme::GROUND[i]) * light * solid + linear(shade) * dim * (1.0 - solid);
                 assert!((d - wanted).abs() < 0.002, "hdr {hdr}, glass {glass:?}: ground {i} is {d}, not {wanted}");
                 assert!((values[4 * beside + i] - linear(shade)).abs() < 0.001, "nothing is drawn beside it");
@@ -356,6 +364,7 @@ fn glass_softens_what_is_behind_it_and_only_there() {
         return;
     }
     const SIZE: (u32, u32) = (1280, 720);
+    ask_menu_blur(true);
     let host = crate::host::host().expect("a D3D12 device");
     let queue = host.with_queue(crate::queues::GRAPHICS, |q| q.clone());
     let mut gpu = Gpu::from_queue(&host.device, &queue, DeviceOwnership::SharedEngine).unwrap();

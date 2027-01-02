@@ -13,6 +13,12 @@ pub fn hold(p: &Places) -> Result<Held, String> {
     hold_for(p, Duration::from_secs(10))
 }
 
+/// The same without waiting, for as long as a game of ours is open (`engine::play`): a launcher before 3.0.0 that
+/// shares the folder does not know that game by its name, and finds the saved games busy by this.
+pub fn hold_now(p: &Places) -> Option<Held> {
+    hold_for(p, Duration::ZERO).ok()
+}
+
 pub(super) fn hold_for(p: &Places, most: Duration) -> Result<Held, String> {
     use std::os::windows::fs::OpenOptionsExt;
     let file = p.library.with_file_name("saves.lock");
@@ -73,7 +79,7 @@ pub(super) fn tree(dir: &Path) -> Result<Vec<(PathBuf, u64)>, String> {
             let e = e.map_err(|e| e.to_string())?;
             let kind = e.file_type().map_err(|e| e.to_string())?;
             if kind.is_symlink() {
-                return Err("the saves folder holds a link".into());
+                return Err("saves_link".into());
             } else if kind.is_dir() {
                 if !unfinished(&e.file_name()) {
                     add(&e.path(), root, out)?;
@@ -108,7 +114,7 @@ pub(super) fn copy_whole(from: &Path, to: &Path) -> Result<(), String> {
     }
     copy_tree(from, to)?;
     if tree(from)? != files || tree(to)? != files || !equal(from, to, &files) {
-        return Err("the saved games were changing".into());
+        return Err("saves_changing".into());
     }
     for (f, _) in &files {
         // One that is read-only cannot be asked for it: Windows writes it in its own time.

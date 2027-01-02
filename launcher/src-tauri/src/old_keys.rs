@@ -712,7 +712,7 @@ mod tests {
                 }
                 let state = format!("{toml:?} beside {old:?}");
                 let first = now();
-                crate::carry::settle(home, &crate::home::Config::default()).unwrap();
+                crate::carry::settle(home, &crate::home::Config::default(), Default::default()).unwrap();
                 let settled = now();
                 for section in ["controls", KEYS, "later"] {
                     for (key, v) in first.section(section) {
@@ -720,7 +720,7 @@ mod tests {
                     }
                 }
                 let bytes = std::fs::read(settings::path(home)).unwrap();
-                crate::carry::settle(home, &crate::home::Config::default()).unwrap();
+                crate::carry::settle(home, &crate::home::Config::default(), Default::default()).unwrap();
                 assert_eq!(std::fs::read(settings::path(home)).unwrap(), bytes, "the second start: {state}");
                 if bring(home, [Pad::Default, Pad::Classic][turns % 2]).is_ok() {
                     assert!(!keys(&now()).is_empty(), "{state}");

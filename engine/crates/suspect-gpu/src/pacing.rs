@@ -49,11 +49,14 @@ impl Refresh {
 pub struct CapPolicy {
     pub min_base_millihz: u32,
     pub max_base_millihz: u32,
+    /// The least of the title's own frames for which the cap stands while
+    /// frames are generated ([`Unresolved::LeavesTooFew`]); 0: it always does.
+    pub spared_base_millihz: u32,
 }
 
 impl Default for CapPolicy {
     fn default() -> Self {
-        Self { min_base_millihz: 1_000, max_base_millihz: MAX_SHOWN_MILLIHZ }
+        Self { min_base_millihz: 1_000, max_base_millihz: MAX_SHOWN_MILLIHZ, spared_base_millihz: 0 }
     }
 }
 
@@ -72,6 +75,9 @@ pub enum Unresolved {
     NoRefresh,
     BadMultiplier,
     BaseOutOfRange,
+    /// Not even 2x would leave the title [`CapPolicy::spared_base_millihz`]:
+    /// frame generation, which the player chose, stays and the cap goes.
+    LeavesTooFew,
 }
 
 impl Unresolved {
@@ -81,6 +87,7 @@ impl Unresolved {
             Self::NoRefresh => "no_refresh",
             Self::BadMultiplier => "bad_multiplier",
             Self::BaseOutOfRange => "base_out_of_range",
+            Self::LeavesTooFew => "leaves_too_few",
         }
     }
 }
@@ -152,7 +159,7 @@ fn by_pacing(cap: Option<&str>, pacing: Option<&str>) -> bool {
 /// The least the saved pacing leaves of the title's own frames a second where
 /// nothing else says it (`SUSPECT_FG_MIN_FPS`): its cap is shared out among the
 /// frames shown, and 60 Hz with 4x would leave 14. The multiplier goes down
-/// instead ([`policy_generated`]).
+/// instead, and where 2x is too much too, the cap goes ([`pacing_generated`]).
 const LEAST_BASE_FPS: u32 = 30;
 
 fn least_from(cap: Option<&str>, pacing: Option<&str>) -> u32 {
@@ -283,10 +290,30 @@ pub fn policy_generated(request: CapRequest, refresh: Option<Refresh>, asked: u3
         .unwrap_or(0)
 }
 
+/// [`policy_generated`] under the saved pacing's cap: where no multiplier
+/// leaves `least` frames a second to the title, the one asked for, as the cap
+/// then goes ([`too_few_left`]). It turned frame generation off on 60 Hz.
+pub(crate) fn pacing_generated(request: CapRequest, refresh: Option<Refresh>, asked: u32, least: u32) -> u32 {
+    match policy_generated(request, refresh, asked, least) {
+        0 => asked,
+        limited => limited,
+    }
+}
+
+/// Whether the cap would leave the title less than what is spared even at 2x.
+fn too_few_left(request: CapRequest, refresh: Option<Refresh>, policy: CapPolicy) -> bool {
+    policy.spared_base_millihz != 0
+        && resolve_cap(request, refresh, 2, policy).is_ok_and(|r| r.base_millihz < u64::from(policy.spared_base_millihz))
+}
+
 pub fn plan(request: CapRequest, seen: Observed, epoch: u64, policy: CapPolicy) -> CapPlan {
     let requested_m = seen.requested_generated.saturating_add(1);
     let effective_m = seen.requested_generated.max(seen.confirmed_generated).saturating_add(1);
-    let resolved = resolve_cap(request, seen.refresh, effective_m, policy);
+    let resolved = if seen.requested_generated != 0 && too_few_left(request, seen.refresh, policy) {
+        Err(Unresolved::LeavesTooFew)
+    } else {
+        resolve_cap(request, seen.refresh, effective_m, policy)
+    };
     let owner = choose_owner(OwnerInputs {
         resolved: resolved.is_ok(),
         vendor_pacer: seen.vendor_pacer,
@@ -488,7 +515,14 @@ static EPOCH: AtomicU64 = AtomicU64::new(0);
 
 type Names = (&'static str, &'static str);
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReflexUnit {
+    Rendered,
+    Displayed,
+}
+
 struct Last {
+    unit: ReflexUnit,
     seen: Observed,
     names: Names,
     plan: CapPlan,
@@ -509,16 +543,26 @@ pub(crate) fn base_cap() -> Option<Duration> {
     Some(BASE_CAP_NS.load(Relaxed)).filter(|&ns| ns != 0).map(Duration::from_nanos)
 }
 
-pub(crate) fn refresh_plan(request: CapRequest, seen: Observed, names: Names) -> (CapPlan, bool) {
+pub(crate) fn refresh_plan(request: CapRequest, seen: Observed, names: Names, unit: ReflexUnit) -> (CapPlan, bool) {
     let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(l) = last.as_ref()
         && l.seen == seen
         && l.names == names
+        && l.unit == unit
     {
         return (l.plan, false);
     }
     let previous = last.as_ref().map(|l| (l.plan, l.names));
-    let mut next = plan(request, seen, EPOCH.load(Relaxed), CapPolicy::default());
+    let policy = CapPolicy { spared_base_millihz: crate::dlssfg::pacings_least() * 1000, ..CapPolicy::default() };
+    let mut next = plan(request, seen, EPOCH.load(Relaxed), policy);
+    // Streamline Reflex with DLSS-G limits displayed frames. Until a
+    // multiplier is accepted the driver still sees the previous rate.
+    // Keep the title and fallback clock in rendered-frame units.
+    if unit == ReflexUnit::Displayed && next.owner == Owner::Reflex
+        && let Ok(r) = &mut next.resolved
+    {
+        r.interval_us = r.interval_us.div_ceil(seen.confirmed_generated.saturating_add(1));
+    }
     let changed = previous.is_none_or(|(p, n)| (p.resolved, p.owner, p.effective_m, n) != (next.resolved, next.owner, next.effective_m, names));
     if changed {
         next.epoch = EPOCH.fetch_add(1, Relaxed) + 1;
@@ -535,7 +579,7 @@ pub(crate) fn refresh_plan(request: CapRequest, seen: Observed, names: Names) ->
         (_, Ok(r)) => r.fallback_ns,
     };
     BASE_CAP_NS.store(base, Relaxed);
-    *last = Some(Last { seen, names, plan: next });
+    *last = Some(Last { unit, seen, names, plan: next });
     (next, changed)
 }
 
@@ -881,6 +925,39 @@ mod tests {
     }
 
     #[test]
+    fn auto_vrr_pacing_never_turns_off_the_frame_generation_the_player_chose() {
+        let pacing = CapPolicy { spared_base_millihz: 30_000, ..CapPolicy::default() };
+        let run = |hz, times: u32, policy: CapPolicy| {
+            let refresh = Some(Refresh::hz(hz));
+            let generated = pacing_generated(CapRequest::Auto, refresh, times - 1, 30);
+            let seen = Observed {
+                refresh,
+                requested_generated: generated,
+                confirmed_generated: generated,
+                vendor_pacer: false,
+                dynamic_target: false,
+                reflex_can_limit: true,
+                title_interval_ns: UNLIMITED_TITLE_NS,
+            };
+            let p = plan(CapRequest::Auto, seen, 0, policy);
+            (generated + 1, p.owner, p.resolved.map(|r| r.base_millihz / 1000))
+        };
+        // Not even 2x fits: what was asked for, without a cap.
+        for times in 2..=6 {
+            assert_eq!(run(60, times, pacing), (times, Owner::Off, Err(Unresolved::LeavesTooFew)), "{times}x");
+        }
+        // Without frame generation the cap is there.
+        assert_eq!(run(60, 1, pacing), (1, Owner::Reflex, Ok(59)));
+        assert_eq!(run(24, 1, pacing).0, 1);
+        assert!(run(24, 1, pacing).2.is_ok(), "a slow display alone is no reason");
+        // Where some multiplier fits it goes down to that, under the cap.
+        assert_eq!(run(120, 4, pacing), (3, Owner::Reflex, Ok(38)));
+        assert_eq!(run(240, 4, pacing), (4, Owner::Reflex, Ok(56)));
+        // Nothing spared, as with a least the player says or a cap of their own: the cap stands.
+        assert_eq!(run(60, 2, CapPolicy::default()).1, Owner::Reflex);
+    }
+
+    #[test]
     fn the_cap_in_force_is_told_whoever_holds_it() {
         let _one = testing::TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
         testing::reset();
@@ -894,7 +971,7 @@ mod tests {
             title_interval_ns: UNLIMITED_TITLE_NS,
         };
         let told = |seen| {
-            let (p, _) = refresh_plan(CapRequest::Auto, seen, ("x", "y"));
+            let (p, _) = refresh_plan(CapRequest::Auto, seen, ("x", "y"), ReflexUnit::Rendered);
             (p.owner, base_cap().map(|d| (1.0 / d.as_secs_f64()).round()))
         };
         assert_eq!(base_cap(), None);
@@ -1075,20 +1152,36 @@ mod tests {
     }
 
     #[test]
+    fn a_streamline_multiplier_change_uses_the_previous_factor_until_accepted() {
+        let _one = testing::TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        testing::reset();
+        let sl = ("dlss_sl", "streamline");
+        let limit = |ask, have| refresh_plan(CapRequest::ShownMilliHz(120_000), seen(ask, have, true, 1_000_000), sl, ReflexUnit::Displayed).0;
+        assert_eq!(limit(1, 0).reflex_interval_us(), 16_667);
+        assert_eq!(limit(1, 1).reflex_interval_us(), 8_334);
+        assert_eq!(limit(2, 1).reflex_interval_us(), 12_500);
+        assert_eq!(limit(2, 2).reflex_interval_us(), 8_334);
+        assert_eq!(limit(1, 2).reflex_interval_us(), 8_334);
+        assert_eq!(limit(1, 1).reflex_interval_us(), 8_334);
+        assert_eq!(limit(0, 0).reflex_interval_us(), 8_334);
+        testing::reset();
+    }
+
+    #[test]
     fn refresh_plan_bumps_the_epoch_only_when_the_paced_result_or_names_change() {
         let _one = testing::TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
         testing::reset();
-        let (a, changed) = refresh_plan(CapRequest::Off, seen(1, 1, true, 1_000_000), ("skodar", "skodar_sl"));
+        let (a, changed) = refresh_plan(CapRequest::Off, seen(1, 1, true, 1_000_000), ("skodar", "skodar_sl"), ReflexUnit::Rendered);
         assert_eq!((a.epoch, changed, a.reflex_interval_us()), (1, true, 0));
-        let (b, changed) = refresh_plan(CapRequest::Off, seen(1, 1, true, 2_000_000), ("skodar", "skodar_sl"));
+        let (b, changed) = refresh_plan(CapRequest::Off, seen(1, 1, true, 2_000_000), ("skodar", "skodar_sl"), ReflexUnit::Rendered);
         assert_eq!((b.epoch, changed), (1, false));
-        let (c, changed) = refresh_plan(CapRequest::Auto, seen(1, 1, true, 1_000_000), ("skodar", "skodar_sl"));
+        let (c, changed) = refresh_plan(CapRequest::Auto, seen(1, 1, true, 1_000_000), ("skodar", "skodar_sl"), ReflexUnit::Rendered);
         assert_eq!((c.epoch, changed, c.reflex_interval_us()), (2, true, 8_929));
         assert_eq!(c.resolved.unwrap().base_millihz, 112_000);
         assert_eq!(last_reflex_cap_fps(), 224);
-        let (d, changed) = refresh_plan(CapRequest::Auto, seen(1, 1, true, 1_000_000), ("skodar", "nvapi"));
+        let (d, changed) = refresh_plan(CapRequest::Auto, seen(1, 1, true, 1_000_000), ("skodar", "nvapi"), ReflexUnit::Rendered);
         assert_eq!((d.epoch, changed), (3, true));
-        refresh_plan(CapRequest::Auto, seen(1, 1, false, 1_000_000), ("skodar", "nvapi"));
+        refresh_plan(CapRequest::Auto, seen(1, 1, false, 1_000_000), ("skodar", "nvapi"), ReflexUnit::Rendered);
         assert_eq!(last_reflex_cap_fps(), 0);
         testing::reset();
     }

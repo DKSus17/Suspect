@@ -57,21 +57,27 @@ fn matches_image(base: usize) -> bool {
 
 pub(crate) fn read<const N: usize>(address: usize) -> Option<[u8; N]> {
     let mut bytes = [0; N];
+    read_into(address, &mut bytes).then_some(bytes)
+}
+
+/// Fills `bytes` from `address`, through the kernel, which refuses a page that cannot be read instead of faulting:
+/// whether all of them were read.
+pub(crate) fn read_into(address: usize, bytes: &mut [u8]) -> bool {
     let mut copied = 0;
-    // SAFETY: the OS checks the source range. The destination is a live N-byte array.
+    // SAFETY: the OS checks the source range. The destination is a live slice of that length.
     let ok = unsafe {
         ReadProcessMemory(
             GetCurrentProcess(),
             address as *const _,
             bytes.as_mut_ptr().cast(),
-            N,
+            bytes.len(),
             &mut copied,
         )
     };
-    (ok != 0 && copied == N).then_some(bytes)
+    ok != 0 && copied == bytes.len()
 }
 
-fn word(base: usize, offset: usize) -> Option<usize> {
+pub(crate) fn word(base: usize, offset: usize) -> Option<usize> {
     Some(usize::from_le_bytes(read(base.checked_add(offset)?)?))
 }
 

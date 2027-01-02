@@ -657,17 +657,11 @@ pub(super) fn go_home(menu: &mut Menu) {
 
 // ---- The picture ---------------------------------------------------------------------
 
-/// Figures as the menu's language writes them.
-fn figure(v: f64) -> String {
-    let text = format!("{v:.1}");
-    if suspect_core::i18n::language() == "es" { text.replace('.', ",") } else { text }
-}
-
 fn words(menu: &Menu, run: &Run) -> picture::Words {
     let name = |id: SettingId, v: u16| menu.held.text(Row::Engine(id), Some(v));
     let side = |i: usize, key: &'static str| {
         let taken = &run.taken[i];
-        let card = taken.card.map(|ms| say("compare.card_time", &[&figure(ms)])).unwrap_or_default();
+        let card = taken.card.map(|ms| say("compare.card_time", &[&format_args!("{ms:.1}")])).unwrap_or_default();
         picture::Side { name: t(key).to_owned(), fps: format!("{:.0}", taken.fps), card }
     };
     let change = |c: &Change| picture::Change { name: label(Row::Engine(c.id)).to_owned(), before: name(c.id, c.shown), after: name(c.id, c.to) };
@@ -679,7 +673,7 @@ fn words(menu: &Menu, run: &Run) -> picture::Words {
         more: say("compare.more", &[&run.changes.len().saturating_sub(picture::MOST)]),
         place: t(if zoomed { "compare.place" } else { "compare.place_real" }).to_owned(),
         foot: t("compare.figures").to_owned(),
-        edition: format!("{EDITION} {VERSION}"),
+        edition: format!("{} {VERSION}", EDITION.to_uppercase()),
     }
 }
 
@@ -810,7 +804,7 @@ pub(super) fn show_card(menu: &mut Menu, title: String, line: String, since: Opt
         return;
     }
     let now = menu.compare.game.now();
-    let shown = benchmark::card(&shortened(&title), &line, theme::GREEN);
+    let shown = benchmark::card(&shortened(&title), &line, theme::ACCENT);
     menu.compare.card = Some(Card { title, line, since: since.unwrap_or(now), until: now + CARD, counted: since.is_none(), shown });
 }
 
@@ -836,7 +830,7 @@ fn tend_card(menu: &mut Menu) {
     {
         (card.counted, card.until) = (true, now + CARD);
         let line = format!("{}  \u{00B7}  {}", say("compare.swap_fps", &[&format_args!("{:.0}", second.fps)]), card.line);
-        card.shown = benchmark::card(&shortened(&card.title), &line, theme::GREEN);
+        card.shown = benchmark::card(&shortened(&card.title), &line, theme::ACCENT);
     }
     if over || (now >= card.until && (card.counted || now >= card.since + UNCOUNTED)) {
         benchmark::leave(desk.card.take().and_then(|card| card.shown));
@@ -855,9 +849,9 @@ pub(super) fn help(menu: &Menu) -> Help {
     for c in &changes {
         let text = |v: u16| menu.held.text(Row::Engine(c.id), Some(v));
         facts.push((label(Row::Engine(c.id)).to_owned(), text(c.shown), theme::TEXT));
-        facts.push((String::new(), format!("\u{203A} {}", text(c.to)), theme::BRIGHT));
+        facts.push((String::new(), format!("\u{203A} {}", text(c.to)), theme::ACCENT));
     }
-    facts.extend(left.iter().map(|&(name, why)| (name.to_owned(), why.to_owned(), theme::AMBER)));
+    facts.extend(left.iter().map(|&(name, why)| (name.to_owned(), why.to_owned(), theme::WARN)));
     facts.truncate(LINES);
     let nothing = changes.is_empty().then(|| (t("compare.nothing").to_owned(), theme::DIM));
     Help {

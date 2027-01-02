@@ -21,7 +21,7 @@ function applyLanguage(locale) {
   document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
 }
 applyLanguage(navigator.language);
-const S = { page: 'play', boot: null, checks: [], engine: { state: 'idle' }, down: null, update: null, updateError: '', picked: new Set() };
+const S = { page: 'play', boot: null, engines: null, checks: [], engine: { state: 'idle' }, down: null, update: null, updateError: '', picked: new Set() };
 
 function say(key, ...args) {
   const pair = TEXT[key];
@@ -46,23 +46,38 @@ function whenShort(s) {
 const words = (o) => (o && (o[lang] || o.en)) || '';
 const value = (v) => (has(`v_${v}`) ? say(`v_${v}`) : v);
 
+/** Why something could not be done, as the program tells it: each line is one of its codes, or Windows' own words, which stay as they are. */
+const whyFailed = (why) => why.split('\n').map((line) => (line && has(`e_${line.split(':')[0]}`) ? errorText(line) : line)).join(' ');
 function errorText(e) {
   const text = String(e?.message ?? e);
+  const virage = /^virage:(\w+)(?::([\s\S]*))?$/.exec(text);
+  if (virage && has(`e_virage_${virage[1]}`)) {
+    const [, code, detail = ''] = virage;
+    // Why its download failed is one of our own codes ("offline"): said in words too, inside the brackets of the other.
+    return say(`e_virage_${code}`, code === 'download' && has(`e_${detail.split(':')[0]}`) ? errorText(detail).replace(/[.\u3002]$/, '') : detail);
+  }
+  const native = nativeFailure(text);
+  if (native) return [native.text, native.detail].filter(Boolean).join(' ');
   const at = text.indexOf(':');
   const code = at > 0 ? text.slice(0, at) : text;
+  // Why the launcher did not open in the other data folder goes inside the brackets of that text.
+  if (text.startsWith('home_restart:')) return say('e_home_restart', whyFailed(text.slice(at + 1)).replace(/[.\u3002]$/, ''));
+  // What is wrong with the data folder: the folder is said as it is.
+  if (/^home_/.test(code) && has(`e_${code}`)) return say(`e_${code}`, text.slice(at + 1));
   // An option is said by its name, not by its key.
-  return has(`e_${code}`) && code ? say(`e_${code}`, at > 0 ? nameOf(text.slice(at + 1)) : '') : say('e_', text);
+  const detail = code === 'mods_half' ? errorText : /^(saves|backup|launcher)_/.test(code) ? whyFailed : nameOf;
+  return has(`e_${code}`) && code ? say(`e_${code}`, at > 0 ? detail(text.slice(at + 1)) : '') : say('e_', text);
 }
 
 // ---- DOM ----
 
 const AMOUNT = /\d[\d.,]*[ \u00a0]?(?:(?:[KMG]B(?:\/s)?|MT\/s|FPS|ms|Hz|G)(?![A-Za-z])|%)/g;
-/** Arabic is read from right to left: in it, what is in our alphabet, an amount with its unit and each of the parts
- * between dots keep their own direction. */
+/** Arabic is read from right to left: in it, what is in our alphabet, an amount with its unit, a file's ending (.dll)
+ * and each of the parts between dots keep their own direction. */
 function own(text) {
   if (document.documentElement.dir !== 'rtl') return text;
   if (!/[\u0600-\u06ff]/.test(text)) return /[A-Za-z0-9]/.test(text) ? `\u2066${text}\u2069` : text;
-  const parts = text.replace(' \u2192 ', ' \u2190 ').replace(AMOUNT, '\u2066$&\u2069').split(' \u00b7 ');
+  const parts = text.replace(' \u2192 ', ' \u2190 ').replace(AMOUNT, '\u2066$&\u2069').replace(/(?<!\w)\.[a-z]\w*/g, '\u2066$&\u2069').split(' \u00b7 ');
   return parts.length > 1 ? parts.map((p) => `\u2068${p}\u2069`).join(' \u00b7 ') : parts[0];
 }
 
@@ -80,7 +95,11 @@ function h(tag, attrs, ...children) {
 }
 
 const ICONS = {
-  play: 'M7 4.5v15l12-7.5z', graphics: 'M3 5h18v11H3zM9 20h6M12 16v4', nvidia: 'M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4',
+  play: 'M6 4.2q0-1.8 1.5-.9l13 7.8q1.5.9 0 1.8l-13 7.8Q6 21.6 6 19.8Z', home: 'M3 10.1 11 3a1.5 1.5 0 0 1 2 0l8 7.1V20a1 1 0 0 1-1 1h-5v-6a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v6H4a1 1 0 0 1-1-1z',
+  monitor: 'M3 4h18q1 0 1 1v12q0 1-1 1H3q-1 0-1-1V5q0-1 1-1ZM12 18v3m-5 0h10', gauge: 'M5 20a10 10 0 1 1 14 0m-6-8 3.8-4.8M13.3 13a1.4 1.4 0 1 1-2.8 0 1.4 1.4 0 0 1 2.8 0Z', cube: 'M12 1.8 21.3 7v10L12 22.2 2.7 17V7ZM3 7.2l9 5.2 9-5.2m-9 5.2v9.4',
+  gear: 'M14 2l.7 2.3 1.8.8 2.2-1.2 2.4 2.8-1.2 2 .7 1.8L23 11v3l-2.5.8-.8 1.8 1.1 2.1-2.5 2.3-2.1-1.2-1.9.7-.7 2h-3.4l-.6-2-2-.8-2 1.1-2.5-2.4 1.1-2.1-.7-1.8L1 14v-3l2.4-.7.8-1.9-1.1-2L5.5 4l2.2 1 1.7-.7L10 2ZM15.6 12.2a3.6 3.6 0 1 1-7.2 0 3.6 3.6 0 0 1 7.2 0Z',
+  gpu: 'M2.5 6h19v12h-19zM4 18v2M1 9h1m-1 6h1m17.400-3a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM15.400 8v4l3.600 1.600m-3.600-1.600L12 14', next: 'M8 4 16 12 8 20', ne: 'M5 19 19 5M6 5h13v13', more: 'M5 10.300a1.700 1.700 0 1 0 0 3.400 1.700 1.700 0 0 0 0-3.400zm7 0a1.700 1.700 0 1 0 0 3.400 1.700 1.700 0 0 0 0-3.400zm7 0a1.700 1.700 0 1 0 0 3.400 1.700 1.700 0 0 0 0-3.400z',
+  graphics: 'M3 5h18v11H3zM9 20h6M12 16v4', nvidia: 'M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4',
   performance: 'M4 17a8 8 0 1 1 16 0M12 17l4-6', mods: 'M4 4h7v7H4zM4 13h7v7H4zM13 13h7v7h-7zM16.5 4v7M13 7.5h7', bench: 'M5 20V10M12 20V4M19 20v-7', saves: 'M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6',
   storage: 'M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3', versions: 'M12 3l9 5-9 5-9-5zM3 12l9 5 9-5M3 16l9 5 9-5',
   diag: 'M3 12h4l3-8 4 16 3-8h4', news: 'M4 5h13v14H6a2 2 0 0 1-2-2zM17 9h3v8a2 2 0 0 1-2 2M7 9h7M7 13h7M7 16h4', settings: 'M4 7h10M18 7h2M4 17h2M10 17h10M14 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0M6 17a2 2 0 1 0 4 0 2 2 0 1 0-4 0',
@@ -103,14 +122,23 @@ const btn = (text, onclick, cls = '', more = {}) => h('button', { type: 'button'
 const panel = (title, sub, ...rest) => h('section', { class: 'panel' }, title && h('h2', null, title), sub && h('p', { class: 'sub' }, sub), rest);
 const head = (key, ...actions) => h('div', { class: 'head' }, h('div', null, h('h1', null, say(`nav_${key}`)), has(`${key}_sub`) && h('p', null, say(`${key}_sub`))), actions.length ? h('div', { class: 'row-flex' }, actions) : null);
 
+/** One in sight, the newest (shell.css). An error under it keeps its whole time for when it comes back. */
+let toastTimer = 0;
 function toast(text, bad, ms = bad ? 9000 : 3200) {
-  const el = h('div', { class: `toast ${bad ? 'bad' : ''}` }, text);
+  const el = h('div', { class: `toast glass is-over is-small ${bad ? 'bad' : ''}`, role: bad ? 'alert' : null }, text);
+  for (const old of [...$('toasts').children]) if (!old.classList.contains('bad') || old.textContent === el.textContent) old.remove();
+  el.ms = ms;
   $('toasts').append(el);
-  setTimeout(() => el.remove(), ms);
+  nextToast();
+}
+function nextToast() {
+  clearTimeout(toastTimer);
+  const el = $('toasts').lastElementChild;
+  if (el) toastTimer = setTimeout(() => { el.remove(); nextToast(); }, el.ms);
 }
 
-/** A question in the window's own dialog. Resolves to true/false, or with `input` to the text/null, of `max` letters. */
-function dialog(text, { input, max = 48, yes = say('ok'), no = say('cancel'), danger } = {}) {
+/** A question in the window's own dialog, with `body` under it. Resolves to true/false, or with `input` to the text/null, of `max` letters. */
+function dialog(text, { input, body, max = 48, yes = say('ok'), no = say('cancel'), danger } = {}) {
   return new Promise((resolve) => {
     const before = document.activeElement;
     const field = input != null ? h('input', { type: 'text', value: input, maxlength: max, 'aria-label': text }) : null;
@@ -118,7 +146,8 @@ function dialog(text, { input, max = 48, yes = say('ok'), no = say('cancel'), da
       $('modal').hidden = true;
       $('modal').replaceChildren();
       document.removeEventListener('keydown', keys);
-      before?.focus?.();
+      // What is under the dialog takes the keyboard again once stage.js has seen it closed.
+      Promise.resolve().then(() => before?.focus?.());
       resolve(answer);
     };
     const go = () => end(field ? field.value.trim() : true);
@@ -127,8 +156,8 @@ function dialog(text, { input, max = 48, yes = say('ok'), no = say('cancel'), da
       if (e.key === 'Escape') stop();
       if (e.key === 'Enter' && field) go();
     };
-    const first = btn(no, stop);
-    $('modal').replaceChildren(h('div', { class: 'dialog', role: 'dialog', 'aria-modal': 'true', 'aria-label': text }, h('p', null, text), field, h('div', { class: 'row-flex' }, first, btn(yes, go, danger ? 'danger' : 'primary'))));
+    const first = btn(no, stop, 'quiet');
+    $('modal').replaceChildren(h('div', { class: `dialog glass is-over${text.length > 64 ? ' long' : ''}`, role: 'dialog', 'aria-modal': 'true', 'aria-label': text }, h('p', null, text), body, field, h('div', { class: 'row-flex dialog-foot' }, first, btn(yes, go, danger ? 'danger' : 'primary'))));
     $('modal').hidden = false;
     document.addEventListener('keydown', keys);
     (field || first).focus();
@@ -152,9 +181,65 @@ async function attempt(name, args) {
 // ---- state ----
 
 const cfg = () => S.boot.config;
+
+/** The two engines of 3.0.0. Their names are their own in every language. */
+const ENGINES = { native: 'SUSPECT NATIVE', classic: 'SUSPECT CLASSIC' };
+const ENGINE_SHORT = { native: 'Native', classic: 'Classic' };
+/** Both as the program has them; null from a program that has one alone, and the window is then as it was. */
+async function readEngines() {
+  try {
+    const e = await call('get_engines');
+    return e?.native && e.classic && e.active in ENGINES ? e : null;
+  } catch {
+    return null;
+  }
+}
+const nativeOn = () => S.engines?.active === 'native';
+/** The card the engine in use draws with: Classic's is NVIDIA's alone, SUSPECT NATIVE's of any maker. */
+/** SUSPECT NATIVE, in use, is of version `since` or later; what is tried before a release counts as that release. */
+const nativeSince = (since) => nativeOn() && versionAtLeast(String(S.engines.native.version).replace(/^v/, '').split('-')[0], since);
+const engineCard = () => (nativeOn() && S.boot.pc?.native_card) || S.boot.pc?.card;
+/** The program's code for why an engine cannot be used on this PC; '' when it can. */
+function engineBar(which) {
+  const info = S.engines[which];
+  // The card's answer comes first: one that is not installed and could not run is not offered to be installed.
+  if (info.gpu && info.gpu !== 'ok') return info.gpu;
+  return info.verdict !== 'ok' ? info.verdict : info.installed ? '' : 'no_engine';
+}
+/** What the program has of SUSPECT NATIVE to fetch for a card that runs it: 'install', 'update', or '' for nothing. */
+/** SUSPECT CLASSIC cannot run on this PC's card: it is neither offered nor fetched. */
+const classicBarred = () => !!S.engines && !['', 'no_engine'].includes(engineBar('classic'));
+function nativeOffer() {
+  const n = S.engines?.native;
+  return n?.offered && n.gpu === 'ok' ? (n.installed ? 'update' : 'install') : '';
+}
+const whyText = (code) => (has(`eng_why_${code}`) ? say(`eng_why_${code}`) : say('eng_why_', code));
+/** A start of SUSPECT NATIVE that failed, `native:<code>[:<the engine's own words>]`: what to say, those words, and the code. Null for any other failure. */
+function nativeFailure(message) {
+  const m = /^native:(\w+)(?::([\s\S]*))?$/.exec(String(message ?? ''));
+  if (!m) return null;
+  const [, code, detail = ''] = m;
+  if (code === 'gpu') {
+    const [verdict, ...rest] = detail.split(':');
+    return { text: whyText(verdict), detail: rest.join(':') };
+  }
+  // (Both of its reasons for want of room end so: `no_room` and `can` of its `apps/suspect/src/native`. A start goes on without its pipelines, and says so: that is not what ended it.)
+  if ((code === 'prepare_failed' ? / on the disk of [\s\S]* are free\b/ : /making its files takes [\s\S]* are free\b/).test(detail)) return { text: say(code === 'prepare_failed' ? 'native_room' : 'eng_fail_no_room'), detail, code: 'no_room' };
+  // Windows' errors 225 and 226 (a virus was found, and the file deleted), with the whole path: the program Native made here, not Native's own.
+  if (/[\\/]suspect-native\.exe: [\s\S]*\(os error 22[56]\)/.test(detail)) return { text: say('eng_fail_blocked'), detail, code: 'blocked' };
+  return { text: code === 'no_engine' ? whyText(code) : code === 'no_game' ? say('play_no_game') : has(`eng_fail_${code}`) ? say(`eng_fail_${code}`) : say('eng_fail_', code), detail, code };
+}
+/** The start says no more than that it failed. */
+const NATIVE_UNKNOWN = ['start_failed', 'ended_early'];
+
+/** The engine's own words, in its language, are kept folded under ours. */
+const folded = (detail) => detail && h('details', { class: 'fold' }, h('summary', null, say('detail')), h('bdi', { class: 'note', dir: 'ltr' }, detail));
+
 async function reload(again = false) {
   const b = await attempt('boot', { again });
   if (b) S.boot = b;
+  if (b) S.engines = await readEngines();
+  if (b) window.SuspectStage?.apply(b);
   S.view = null;
   applyLanguage(b?.config.lang || S.boot?.windows_lang || 'en');
   return b;
@@ -166,6 +251,7 @@ async function save(change) {
   change(cfg());
   const kept = await attempt('save_config', { config: cfg() });
   if (kept) S.boot.config = kept;
+  window.SuspectStage?.apply(S.boot);
 }
 /** Saves and draws again what depends on it. */
 async function saveAndReload(change) {
@@ -176,10 +262,13 @@ async function saveAndReload(change) {
 
 // ---- the options ----
 
+/** Whether these words, as buttons side by side (21 px, 40 px of padding each), take no more than `room` px of the design. */
+const sideBySide = (texts, room) => texts.reduce((w, t) => w + 40 + [...String(t)].reduce((n, c) => n + (c.codePointAt(0) > 0x2e7f ? 22 : 12), 0), 10) <= room;
 /** `withDefault` null: no "as in the game" entry. */
 function choice(current, values, label, onpick, withDefault = say('as_game')) {
   const all = [...(withDefault === null ? [] : [['', withDefault]]), ...values.map((v) => [v, label(v)])];
-  if (all.length <= 5) {
+  // Side by side only while they fit in one line of the row (60 % of it); otherwise a list.
+  if (all.length <= 5 && sideBySide(all.map(([, text]) => text), 560)) {
     const seg = h('div', { class: 'seg', role: 'group' });
     seg.append(...all.map(([v, text]) => h('button', {
       type: 'button', class: v === '' ? 'def' : '', 'aria-pressed': String(v === (current || '')),
@@ -383,12 +472,20 @@ async function offerProfile() {
 
 async function doPlay(safe, quick = false, clean = false) {
   if (!quick) S.quick = null;
-  await offerProfile();
+  // NVIDIA's profile is for Classic's program.
+  if (!nativeOn()) await offerProfile();
+  // What the player just took back from Suspect Boost is kept before the program reads it.
+  await BOOST.queue;
+  // (A second click meanwhile.)
+  if (working()) return;
+  S.nativeFail = S.compiling = null;
   Object.assign(prep, { after: '', ended: null });
   S.engine = { state: 'preparing', stage: '' };
+  window.SuspectStage?.engine(S.engine, S.page, true);
   draw();
   if ((await attempt('play', { safe, clean })) === undefined) {
     S.engine = { state: 'idle' };
+    window.SuspectStage?.engine({ state: 'cancelled' }, S.page, true);
     draw();
   }
 }
@@ -411,19 +508,50 @@ async function chooseGame() {
   }
 }
 
+/** Why a start of SUSPECT NATIVE takes longer, by the program's word for it (`native.rs`, `waits`). Its first start and its update write its program too, which an antivirus program may ask about. */
+const NATIVE_WAITS = { native_new: 'play_build_native', native_update: 'native_update', native_card: 'native_card' };
+
 function playButton() {
   const b = S.boot;
   const e = S.engine;
   const blocked = S.checks.some((c) => c.level === 'block');
   if (e.state === 'preparing') {
     const pct = e.percent ?? (e.total ? (100 * e.done) / e.total : 0);
-    return [h('button', { class: 'play', disabled: true }, h('i', { class: 'fill', style: `width:${pct}%` }), h('span', null, say('preparing'))),
-      h('div', { class: 'progress' },
-        h('div', { class: 'spread note num' }, h('span', null, `${say(e.step ? 'step_first' : `stage_${e.stage || ''}`)}${e.total ? `: ${num(e.done)} / ${num(e.total)}` : e.done ? `: ${num(e.done)}` : ''}`), h('span', null, eta(e.eta_s))),
-        h('div', { class: 'spread' }, h('div', { class: 'meter', style: 'flex:1' }, h('i', { style: `width:${pct}%` })), btn(say('cancel'), () => attempt('cancel_prepare'), 'quiet')), prepareLine() || '')];
+    // Nothing counted and no part said: the bar says that it does not know, and no figure is made up.
+    const open = e.percent == null && !e.total;
+    // The phase by the engine's own word: its `stage`, or the `message` the engines with suspect.toml send in its place.
+    const stage = [e.stage, e.message].map((s) => `stage_${s || ''}`).find((k) => k !== 'stage_' && has(k)) || 'stage_';
+    // (The line of a first step says already that it is the first of two.)
+    const said = e.step && e.part === 1 && e.parts === 2;
+    const left = e.eta_s != null && e.parts > 1 && !said ? say('eta_step', eta(e.eta_s)) : eta(e.eta_s);
+    // What the engine measured, and only that: its step of how many, its pace and the time it gives.
+    const measured = [e.parts > 0 && !said && say('step_of', num(e.part), num(e.parts)), e.rate != null && say('rate_per_s', num(e.rate, e.rate < 10 ? 1 : 0)), left].filter(Boolean).join(' \u00b7 ');
+    // Why a start from a shortcut waits, why SUSPECT NATIVE has work first, and, where "Play now" is there, what the game then stops for.
+    // (Its own program is written before its pipelines. A preparation asked for has no game behind it, and none of this.)
+    const pipes = e.stage === 'native_pipelines' && !prep.after, waits = !(pipes && e.message === 'native_new') && NATIVE_WAITS[e.message];
+    const why = [S.quick === 'prepare_first' && say('quick_prepare'), waits && say(waits), pipes && say(e.short || 'native_left')].filter(Boolean).join(' ');
+    return [why && h('p', { class: 'vs-quick', role: 'status' }, why),
+      h('button', { class: 'play is-busy', disabled: true }, h('i', { class: 'fill', style: `width:${pct}%` }), h('span', null, say('preparing'))),
+      h('div', { class: 'progress', role: 'group', 'aria-label': say('preparing') },
+        h('div', { class: 'spread num' }, h('span', { class: 'note' }, `${say(e.step ? 'step_first' : stage)}${e.total || e.done ? (e.step ? '\u00a0\u00b7 ' : ': ') : ''}`, e.total ? h('span', { class: 'p-count' }, `${num(e.done)} / ${num(e.total)}`) : e.done ? num(e.done) : ''), h('span', { class: 'p-pct' }, open ? '' : percent(Math.round(pct)))),
+        h('div', { class: `meter${open ? ' is-open' : ''}`, role: 'progressbar', 'aria-label': say('preparing'), 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': open ? null : Math.round(pct) }, h('i', { style: `width:${pct}%` })),
+        h('div', { class: 'spread' }, h('span', { class: 'measure' }, measured),
+          h('div', { class: 'row-flex p-keys' },
+            // SUSPECT NATIVE can open the game before all its pipelines are made, and makes the rest once it is closed.
+            pipes && btn(say('play_now'), () => attempt('native_play_now'), '', { title: say('play_now_t') }),
+            e.stage === 'boost' && btn(say('play_now'), () => attempt('boost_play_now')),
+            btn(say('cancel'), () => attempt('cancel_prepare'), 'quiet'))), prepareLine() || '')];
   }
   if (working()) return [h('button', { class: 'play', disabled: true }, h('span', null, say('playing')))];
-  if (S.down) return [h('button', {class:'play',disabled:true},h('span',null,say('v_getting'))),downPanel()];
+  if (S.down) return [h('button', {class:'play is-busy',disabled:true},h('span',null,say('v_getting'))),downPanel()];
+  // SUSPECT NATIVE needs the game and a PC it can run on; Classic's versions and checks are not its own.
+  if (nativeOn()) {
+    // An installation of before 3.0.0 is never run: it is brought up to date first, and nothing of the player's is lost.
+    if (S.engines.native.old) return [h('button', { class: 'play', disabled: releaseBusy(), 'data-action': 'native_update', onclick: nativeUpdate }, h('span', null, say('v_update')))];
+    if (!b.game_ok) return [h('button', { class: 'play', onclick: chooseGame }, h('span', null, say('choose_game')))];
+    return [h('button', { class: 'play', disabled: !!engineBar('native'), onclick: () => doPlay(false) }, icon('play'), h('span', null, say(startFailed() ? 'retry' : 'play')))];
+  }
+  if (classicBarred()) return [h('button', { class: 'play', onclick: () => go('versions') }, h('span', null, say('go_versions')))];
   if (!b.chosen && (b.updates_configured || b.engine_online)) {
     const retry = S.updateError || releases.pending || (S.update && !recommended()) || !compatibleRelease(recommended());
     const redirect = retry && !b.engine_online;
@@ -436,11 +564,30 @@ function playButton() {
   return [h('button', { class: 'play', disabled: blocked, onclick: () => doPlay(false) }, icon('play'), h('span', null, say('play')))];
 }
 
+/** The last start of SUSPECT NATIVE failed, and nothing has been started since. */
+const startFailed = () => nativeOn() && !!S.nativeFail && !working() && S.boot.game_ok && !engineBar('native');
+
+/** The preparation, said again in the card that is there: its keys stay, with the press begun on them and the keyboard. */
+function tellPrep() {
+  const at = $('play-slot'), next = h('div', null, playButton());
+  const parts = ['.play .fill', '.note', '.p-pct', '.meter', '.measure'], keys = (el) => [...el.querySelectorAll('.btn')].map((b) => b.textContent).join('|');
+  const why = (el) => el.querySelector('.vs-quick')?.textContent;
+  if (keys(at) !== keys(next) || why(at) !== why(next) || parts.some((s) => !at.querySelector(s) || !next.querySelector(s))) return at.replaceChildren(...next.childNodes);
+  for (const s of ['.note', '.p-pct', '.measure']) at.querySelector(s).replaceChildren(...next.querySelector(s).childNodes);
+  const bar = at.querySelector('.meter'), now = next.querySelector('.meter'), n = now.getAttribute('aria-valuenow');
+  bar.className = now.className;
+  if (n == null) bar.removeAttribute('aria-valuenow'); else bar.setAttribute('aria-valuenow', n);
+  bar.firstChild.style.width = now.firstChild.style.width;
+  at.querySelector('.play .fill').style.width = now.firstChild.style.width;
+}
+
 function playText() {
   const b = S.boot;
-  if (S.engine.state === 'preparing') return say(prep.after && toml() ? 'prepare_running' : toml() ? 'play_build' : 'play_first');
+  if (S.engine.state === 'preparing') return say(prep.after && nativeOn() ? 'prepare_native_running' : prep.after && toml() ? 'prepare_running' : NATIVE_WAITS[S.engine.message] || (toml() || nativeOn() ? 'play_build' : 'play_first'));
   if (working()) return say('play_running');
   if (S.down) return say('downloading', S.down.what);
+  if (nativeOn()) return S.engines.native.old ? say('eng_fail_old_engine') : !b.game_ok ? say('play_no_game') : engineBar('native') ? whyText(engineBar('native')) : S.nativeFail ? say('play_failed') : say('play_ready');
+  if (classicBarred()) return whyText(engineBar('classic'));
   if (!b.chosen && (b.updates_configured || b.engine_online)) {
     const release = recommended() || b.engine_online;
     return release ? say('play_get_engine', releaseSizeText(release)) : say('play_no_engine');
@@ -451,14 +598,16 @@ function playText() {
   return b.prepared ? say('play_ready') : say('play_first');
 }
 
-/** Two starts out of the ordinary, for that run alone. */
+/** Two starts out of the ordinary, for that run alone. The second is of Classic's settings. */
 function onceButtons() {
-  const disabled = working() || !S.boot.chosen || !S.boot.game_ok || S.checks.some((c) => c.level === 'block');
-  return h('div', { class: 'row-flex', style: 'margin-top:16px' }, btn(say('clean_do'), () => doPlay(false, false, true), 'quiet', { disabled, title: say('clean_sub') }), btn(say('play_safe'), () => doPlay(true), 'quiet', { disabled, title: say('play_safe_t') }));
+  const disabled = working() || !S.boot.game_ok || (nativeOn() ? S.engines.native.old || !!engineBar('native') : !S.boot.chosen || S.checks.some((c) => c.level === 'block'));
+  return h('div', { class: 'row-flex', style: 'margin-top:16px' }, btn(say('clean_do'), () => doPlay(false, false, true), 'quiet', { disabled, title: say('clean_sub') }), !nativeOn() && btn(say('play_safe'), () => doPlay(true), 'quiet', { disabled, title: say('play_safe_t') }));
 }
 
 function checkLine(c) {
   let key = `c_${c.code}`;
+  // Classic's line names NVIDIA's models; SUSPECT NATIVE's card is of any maker.
+  if (nativeOn() && c.code === 'gpu_old') return h('li', { class: `${c.level}-c` }, icon(c.level), h('span', null, whyText('gpu_old')));
   if (c.level === 'ok' && has(`${key}_ok`)) key += '_ok';
   if (c.level === 'warn' && has(`${key}_low`)) key += '_low';
   return h('li', { class: `${c.level}-c` }, icon(c.level), h('span', null, say(key, c.value, c.of)));
@@ -470,11 +619,12 @@ function fact(list, name, text) {
 
 function pcPanel() {
   const { pc } = S.boot;
-  const c = pc.card;
+  const c = engineCard();
   const rows = [];
   if (c) {
     fact(rows, say('pc_arch'), c.arch_name);
-    fact(rows, say('pc_class'), `${S.boot.effective_tier}${S.boot.effective_tier === 24 ? '+' : ''} GB`);
+    // The class is the one Classic's options go by.
+    if (!nativeOn()) fact(rows, say('pc_class'), `${S.boot.effective_tier}${S.boot.effective_tier === 24 ? '+' : ''} GB`);
     fact(rows, say('pc_driver'), c.driver);
   }
   fact(rows, say('pc_screen'), pc.width ? `${pc.width} × ${pc.height}, ${pc.refresh} Hz` : '');
@@ -499,25 +649,259 @@ function lastPanel(s) {
   return p;
 }
 
+/** The player's choice of engine, which the program keeps. One that cannot run here says why and is not chosen. */
+async function pickEngine(which) {
+  if (!S.engines || S.engines.active === which || gameBusy() || releaseBusy()) return;
+  const bar = engineBar(which);
+  if (bar) {
+    // What is not installed is got in Versions, where the player asks for the download.
+    const toGet = bar === 'no_engine' && (which === 'classic' || !!nativeOffer());
+    if (!toGet || which === 'classic') toast(`${ENGINES[which]}: ${whyText(bar)}`, true);
+    if (toGet && S.page !== 'versions') await go('versions');
+    return;
+  }
+  if (S.draft && !(await ask(say('pro_change'), { yes: say('pro_discard') }))) return;
+  if (!(await attempt('set_engine', { engine: which }))) return;
+  // Storage shows the cache of the engine in use: the other one's sizes, or a measurement still on its way, are not this one's.
+  S.draft = S.nativeFail = S.compiling = S.cache = S.measuring = null;
+  await reload();
+  await refreshChecks();
+  // A page that the other engine lacks gives way to one it has.
+  if (pageThere(S.page)) await draw();
+  else await go(S.page);
+}
+
+/** Under each name: that it is the safe one, and its version; or that it is not for this PC. */
+function engineWord(which) {
+  const e = S.engines;
+  const bar = engineBar(which);
+  if (bar === 'no_engine' && which === 'native') return nativeOffer() ? `${say('v_not_installed')} \u00b7 ${say('v_install')}` : say('v_not_installed');
+  if (bar) return say(bar === 'no_engine' ? 'v_not_installed' : 'eng_no');
+  const version = which === 'classic' ? S.boot.chosen || e.classic.version : e.native.version;
+  return [which === 'classic' && say('eng_safe'), version].filter(Boolean).join(' \u00b7 ');
+}
+/** What an engine is and, when it cannot run on this PC, why. */
+const engineAbout = (which) => [say(`eng_${which}_about`), engineBar(which) && whyText(engineBar(which))].filter(Boolean).join(' ');
+
+/** The two engines, where the edition's name was: the one in use as the page in use is in the bar above. */
+function engineSwitch() {
+  const e = S.engines;
+  const busy = gameBusy() || releaseBusy();
+  // In the selector the engines go by their short names; the whole ones are said to who cannot see it, and in Versions.
+  return h('div', { class: 'seg vs-engines', role: 'group', 'aria-label': say('engine') },
+    Object.keys(ENGINES).map((k) => h('button', { type: 'button', class: 'vs-engine', 'data-engine': k, 'data-focus': `engine-${k}`, 'aria-pressed': String(e.active === k), disabled: busy && e.active !== k,
+      'aria-label': `${ENGINES[k]}${engineWord(k) ? `. ${engineWord(k)}` : ''}`, title: engineAbout(k), onclick: () => pickEngine(k) },
+      h('span', { 'data-text': ENGINE_SHORT[k] }, ENGINE_SHORT[k]),
+      // In sight under the name: that it cannot run here, or that it is there to be installed. The rest is said, not shown.
+      h('small', { class: engineBar(k) ? (k === 'native' && nativeOffer() === 'install' ? 'get' : 'no') : null }, engineWord(k)))));
+}
+
+/** The program's own word on the data folder (`home_notice`) and on an older launcher beside this one. The folder was
+ * renamed: said once, until it is closed or the page is left. The others stay while what they speak of is there. */
+function homeNotices() {
+  const b = S.boot, n = b.home_notice || '', twin = b.launcher_twin;
+  const text = { moved: !S.movedSaid && say('home_moved', b.home), old_again: say('home_old_again', b.home_other), old_other: say('home_old_other', b.home_other), both_exist: say('home_both_exist'), both_data: say('home_both_data', b.home, b.home_other), launcher_inside: say('home_launcher_inside', b.home), radio: !cfg().radio_told && say('home_radio') }[n];
+  const shut = (read) => h('button', { type: 'button', class: 'vs-notice-x', 'aria-label': say('close'), title: say('close'), onclick: async () => { await read(); await draw(); } }, '×');
+  const before = modsBefore();
+  const replace = async () => {
+    if ((await attempt('launcher_twin_replace')) === undefined) return;
+    toast(say('done'));
+    await reload(true);
+    draw();
+  };
+  const open = n !== 'launcher_inside' && b.home_other && btn(say('open_folder'), () => attempt('open_folder', { which: 'home_other' }));
+  // (Spotify Radio may stay as long as the player wants: read once, it is said on the Folders page alone.)
+  const read = async () => { await save((c) => { c.radio_told = true; }); await draw(); };
+  return [text && h('div', { class: n === 'moved' ? 'vs-notice' : 'callout', role: 'status', 'data-home': n }, h('span', { dir: 'auto' }, text),
+    n === 'moved' ? shut(() => { S.movedSaid = true; }) : n === 'radio' ? h('div', { class: 'row-flex', style: 'flex-shrink:0' }, btn(say('close'), read, 'quiet'), open) : open),
+    twin && h('div', { class: 'callout', role: 'status', 'data-home': 'twin' }, h('span', { dir: 'auto' }, say('twin_notice', twin.name, twin.version)), btn(say('twin_replace'), replace, '', { disabled: gameBusy() })),
+    before.length > 0 && h('div', { class: 'vs-notice', role: 'status', 'data-home': 'mods' }, h('span', { dir: 'auto' }, say('mo_gone', firsts(before))), shut(modsTold))];
+}
+/** Where the engines, the caches and the saved games go, while nothing is there yet (`home_fresh`), and the way to put
+ * them elsewhere. It is no notice: it stands under them, over the main button, and never scrolls away. A long path loses
+ * its middle (the last folder stays); it is whole, with what goes there, in the title. */
+function homePlace() {
+  const b = S.boot;
+  if (!b.home_fresh || working()) return null;
+  const cut = b.home.lastIndexOf('\\');
+  return h('div', { class: 'vs-place' }, h('div', { class: 'vs-place-text', title: say('home_place', b.home) }, h('span', null, say('home_place_here')),
+    h('bdi', { dir: 'ltr' }, h('span', null, b.home.slice(0, cut)), h('span', null, b.home.slice(cut)))), btn(say('home_place_do'), chooseHome, 'quiet', { disabled: gameBusy() || releaseBusy(), 'data-focus': 'home-place' }));
+}
+async function chooseHome() {
+  const path = await T.dialog.open({ directory: true });
+  if (!path || !(await ask(say('home_place_q', path)))) return;
+  // The window waits under this until the new one is open and it is closed; the program saves nothing of it meanwhile.
+  const text = say('home_place_wait'), modal = $('modal');
+  modal.replaceChildren(h('div', { class: 'dialog glass is-over', role: 'dialog', 'aria-modal': 'true', 'aria-label': text }, h('p', { role: 'status' }, text)));
+  modal.hidden = false;
+  if ((await attempt('home_choose', { path })) !== undefined) return;
+  modal.hidden = true;
+  modal.replaceChildren();
+}
+/** The versions with the mods of an earlier launcher, for who has just gone from them to an engine of 3.0.0; none once it was read. */
+function modsBefore() {
+  if (cfg().mods_told || !(nativeOn() || versionAtLeast(chosenVersion(), '3.0.0'))) return [];
+  return S.boot.mods.before.filter((tag) => nativeOn() || tag !== S.boot.chosen);
+}
+const modsTold = () => save((c) => { c.mods_told = true; });
+
+const keysTold = () => save((c) => { c.keys_told = true; });
+
+/** The keys of a PC, offered once with Classic to who played before them and never chose any. */
+function keysOffer(controls) {
+  if (!controls?.offer || cfg().keys_told || gameBusy()) return null;
+  const use = async () => {
+    if (!await settingsDo('settings_change', { changes: Object.entries(PC_KEYS).map(([id, value]) => ({ id, value })) })) return;
+    await keysTold();
+    await draw();
+    toast(say('keys_pc_done'));
+  };
+  const keep = async () => { await keysTold(); await draw(); };
+  return h('div', { class: 'callout', role: 'status', 'data-home': 'keys' }, h('span', null, say('keys_pc_offer')),
+    h('div', { class: 'row-flex', style: 'flex-shrink:0' }, btn(say('keys_pc_keep'), keep, 'quiet', { 'data-focus': 'keys-keep' }), btn(say('keys_pc_use'), use, '', { 'data-focus': 'keys-use' })));
+}
+
+/** What to play with. Classic's is a view of its own options; Native's is kept here and said at its start. */
+function controlsSwitch(controls) {
+  const native = nativeOn();
+  if (working() || S.down || (!native && !controls)) return null;
+  const now = native ? cfg().native_controls || 'auto' : controls.mode;
+  const pick = async (mode) => {
+    if (mode === now) return;
+    if (native) {
+      await save((c) => { c.native_controls = mode === 'auto' ? '' : mode; });
+      return draw();
+    }
+    const changes = [{ id: 'controls.kbm_enabled', value: mode === 'pad' ? 'off' : null }];
+    // Other icons the player chose stay.
+    if (mode === 'keys' || controls.prompts === 'keys') changes.push({ id: 'controls.prompts', value: mode === 'keys' ? 'keys' : null });
+    await settingsDo('settings_change', { changes });
+  };
+  return h('div', { class: 'vs-controls', title: say(native ? 'ctl_about_native' : 'ctl_about_classic') }, icon('controls'),
+    h('div', { class: 'seg', role: 'group', 'aria-label': say('nav_controls') }, [['auto', 'v_auto'], ['keys', 'sec_keyboard'], ['pad', 'ctl_pad']].map(([mode, text]) =>
+      h('button', { type: 'button', 'aria-pressed': String(mode === now), disabled: gameBusy(), 'data-focus': `controls-${mode}`, onclick: () => pick(mode) }, say(text)))));
+}
+
+/** Several notices at once do not fit over PLAY: the gravest is in sight, and a key shows the others under it. */
+function foldNotices(box = document.querySelector('.vs-warnings')) {
+  if (!box) return;
+  box.querySelector('.vs-rest')?.remove();
+  const all = [...box.querySelectorAll('.callout'), ...box.querySelectorAll('.vs-notice')], first = all.find((n) => n.classList.contains('bad')) || all[0];
+  for (const n of all) n.classList.toggle('is-rest', n !== first);
+  if (all.length < 2) return;
+  const key = btn(say('notices_more', num(all.length - 1)), () => key.setAttribute('aria-expanded', String(box.classList.toggle('is-open'))), 'quiet vs-rest', { 'aria-expanded': String(box.classList.contains('is-open')) });
+  key.append(h('i', { class: 'vs-chevron' }));
+  box.append(key);
+}
+
+/** SUSPECT NATIVE goes on making pipelines once the game is closed, or left some to the game: one quiet line, and PLAY stays as it is. */
+function compilingNotice() {
+  const said = S.compiling ? 'eng_compiling' : working() ? S.engine.short : nativeOn() && S.noRoom && 'native_room';
+  return said ? h('div', { class: 'vs-notice', role: 'status' }, h('span', null, say(said))) : null;
+}
+
+/** The keys beside why SUSPECT NATIVE ended (`logscan.rs`, `CAUSES`): what mends that cause, where the launcher has it, and the report. */
+function endKeys(cause) {
+  const page = { picture_room: 'graphics', pc_memory: 'pc', no_room: 'storage' }[cause];
+  return [page && btn(say(`nav_${page}`), () => go(page)), cause === 'other_build' && btn(say('choose_game'), chooseGame),
+    S.boot.mods.mods.some((m) => m.on) && btn(say('clean_do'), () => doPlay(false, false, true), 'quiet', { title: say('clean_sub') }),
+    btn(say('d_zip'), () => makeZip(false), 'quiet', { title: say('d_share_sub') })];
+}
+
+/** Of a session of SUSPECT NATIVE's that ended badly: why, by its log, or that its log does not say. */
+const ofNative = (s) => !!s?.engine.startsWith('native-');
+const badEnd = (s) => ofNative(s) && ['crash', 'gpu', 'error'].includes(s.outcome);
+const causeOf = (s) => (s.outcome === 'gpu' && s.summary.cause !== 'other_card' ? 'card_lost' : s.summary.cause || '');
+const causeText = (cause) => say(has(`eng_fail_${cause}`) && cause ? `eng_fail_${cause}` : 'native_unknown');
+/** What to try after a session. (Classic's two switches are only there with it in use, and what its later engines call them is not for a session of Native's.) */
+const adviceOf = (s) => s.advice.filter((a) => !nativeOn() || !['dred', 'async_compute'].includes(a)).map((a) => say(toml() && !ofNative(s) && has(`ad_${a}_later`) ? `ad_${a}_later` : `ad_${a}`));
+
+/** The last session was SUSPECT NATIVE's and ended badly: it says so until it is closed or a later one ends well. */
+function nativeEnded(s) {
+  if (!nativeOn() || working() || S.nativeFail || S.endSeen === s?.id || !badEnd(s)) return null;
+  const cause = causeOf(s);
+  return h('div', { class: 'callout bad', role: 'status', 'data-home': 'native_ended' },
+    h('span', null, [say('native_ended'), causeText(cause), ...adviceOf(s)].join(' '), folded(s.summary.ending)),
+    h('div', { class: 'row-flex', style: 'flex-shrink:0' }, btn(say('close'), () => { S.endSeen = s.id; draw(); }, 'quiet'), endKeys(s.advice.includes('textures') ? 'picture_room' : cause)));
+}
+
+/** A start of SUSPECT NATIVE that failed, or that it cannot run on this PC: why, and the way to Classic, which is the player's to take. */
+function nativeNotice() {
+  if (!nativeOn() || working()) return null;
+  const failed = S.nativeFail;
+  const bar = engineBar('native');
+  if (!failed && !bar) return null;
+  const classic = !engineBar('classic') && btn(say('eng_to_classic'), () => pickEngine('classic'), '', { 'data-focus': 'engine-classic' });
+  return h('div', { class: 'callout bad', role: 'status' },
+    h('span', null, failed ? failed.text : whyText(bar), failed && NATIVE_UNKNOWN.includes(failed.code) && ` ${say('native_unknown')}`, folded(failed?.detail)),
+    h('div', { class: 'row-flex', style: 'flex-shrink:0' }, failed && btn(say('close'), () => { S.nativeFail = null; draw(); }, 'quiet'), failed && endKeys(failed.code), classic));
+}
+
+/** SUSPECT CLASSIC can be downloaded for a card without the ray tracing its picture needs: SUSPECT NATIVE is advised first, on
+ * the first page and in Versions, and the choice is the player's. (Once Classic is there it is said in the list before playing alone.) */
+function classicNotice(way) {
+  const c = S.checks.find((c) => c.code === 'no_ray_tracing');
+  if (!c || !S.engines || S.boot.chosen || working() || S.down) return null;
+  return h('div', { class: 'callout', role: 'status', 'data-home': 'no_ray_tracing' }, h('span', null, say('c_no_ray_tracing', c.value)), way);
+}
+
+/** SUSPECT NATIVE without its card's upscaler (NVIDIA's files, or AMD's FSR on every other maker's card): what is lost, and the one press
+ * that gets them. */
+async function nativeFilesNotice() {
+  if (!nativeOn() || engineBar('native') || S.engines.native.old || working()) return null;
+  const files = await call('native_files').catch(() => null);
+  if (!files) return null;
+  if (!nvidiaCard()) return files.fsr ? null : h('div', { class: 'callout', role: 'status' }, h('span', null, say('nf_missing_fsr')), nativeGet('fsr', 'primary'));
+  if (files.dlss) return null;
+  return h('div', { class: 'callout', role: 'status' }, h('span', null, [say('nf_missing'), !files.model && say('nf_dlss5')].filter(Boolean).join(' ')), nativeGet('dlss', 'primary'));
+}
+
+/** Before playing with SUSPECT NATIVE: the game's folder and whether this PC can run it. Classic's checks are of its own files. */
+function nativeChecks() {
+  const bar = engineBar('native');
+  const line = (ok, text) => h('li', { class: ok ? 'ok-c' : 'block-c' }, icon(ok ? 'ok' : 'block'), h('span', null, text));
+  // The card's line is the program's, with the card's name; that the engine is not installed is ours to say.
+  const card = S.checks.find((c) => c.level !== 'warn' && NATIVE_CARD.includes(c.code));
+  return [card ? checkLine(card) : line(!bar, bar ? whyText(bar) : say('eng_runs', ENGINES.native)),
+    card && bar === 'no_engine' && line(false, whyText(bar)),
+    line(S.boot.game_ok, say(S.boot.game_ok ? 'c_folder_ok' : 'c_folder')),
+    // What it goes on with all the same: Resizable BAR, an old driver, little room. Classic's own warnings are not SUSPECT NATIVE's.
+    // (Resizable BAR is said also when it is on, or when there is nothing to do about it: nobody has to go and look in the BIOS.)
+    ...S.checks.filter((c) => c.code.startsWith('rebar') || (c.level === 'warn' && !CLASSIC_WARNS.includes(c.code))).map(checkLine)];
+}
+const NATIVE_CARD = ['gpu', 'no_gpu', 'no_dx12', 'no_mesh_shaders', 'gpu_old', 'sm_old', 'driver_old'];
+const CLASSIC_WARNS = ['engine_files', 'driver_profile', 'menu', 'game_build', 'no_ray_tracing'];
+
 PAGES.play = async () => {
   const b = S.boot;
   if (!b.chosen) await runtimeBytes(recommended() || b.engine_online);
   const sessions = (await attempt('session_list')) || [];
   S.latestSession = sessions[0];
-  const bad = b.last_bad && !working() && b.game_ok && b.chosen;
+  const native = nativeOn();
+  // Classic's own, and not after a session of SUSPECT NATIVE's: its gentle start and what other launchers left for it.
+  const controls = !native && !working() && toml() ? await call('controls_look').catch(() => null) : null;
+  const bad = !native && b.last_bad && !ofNative(b.last_bad) && !working() && b.game_ok && b.chosen;
   return [
-    vsHome(b,sessions[0]),
-    h('div',{class:'vs-warnings'},
+    vsHome(b,sessions[0],controlsSwitch(controls),h('div',{class:'vs-warnings'},
     // First: the room is little, and this is for who has just arrived.
-    importOffer(),
+    homeNotices(),
+    await nativeFilesNotice(),
+    !native && classicNotice(nativeOffer() ? btn(say('go_versions'), () => go('versions'), '', { 'data-focus': 'native-versions' }) : null),
+    !native && importOffer(),
+    keysOffer(controls),
     h('div',{id:'vs-update'},updateNotice()),
+    h('div',{id:'vs-compiling'},compilingNotice()),
+    nativeNotice(),
+    nativeEnded(sessions[0]),
     prepareNotice(),
-    S.quick && h('div', { class: `callout ${S.quick === 'prepare_first' ? '' : 'bad'}`, style: 'margin-top:16px' }, h('span', null, S.quick === 'prepare_first' ? say('quick_prepare') : say('quick_failed', errorText(S.quick)))),
-    bad && h('div', { class: 'callout bad', style: 'margin-top:16px' }, h('span', null, say('play_safe_why', say(`end_${b.last_bad.outcome}`).toLowerCase())), h('div', { class: 'row-flex', style: 'flex-shrink:0' }, b.stable && btn(say('stable_go'), backToStable, 'quiet'), btn(say('play_safe'), () => doPlay(true))))),
+    // (Why a start from a shortcut is preparing first is said beside its progress, the one thing in sight then: vsHome.)
+    S.quick && S.quick !== 'prepare_first' && h('div', { class: 'callout bad' }, h('span', null, say('quick_failed', errorText(S.quick)))),
+    bad && h('div', { class: 'callout bad' }, h('span', null, say('play_safe_why', say(`end_${b.last_bad.outcome}`).toLowerCase())), h('div', { class: 'row-flex', style: 'flex-shrink:0' }, b.stable && btn(say('stable_go'), backToStable, 'quiet'), b.mods.mods.some((m) => m.on) && btn(say('clean_do'), () => doPlay(false, false, true), 'quiet'), btn(say('play_safe'), () => doPlay(true)))),
+    ),homePlace()),
     h('div',{id:'vs-info',hidden:true},h('div',{class:'vs-info-inner'},
-      h('button',{type:'button',class:'vs-back','aria-label':say('close'),onclick:()=>vsToggleInfo(false)},'×'),
+      h('button',{type:'button',class:'vs-back',onclick:()=>vsToggleInfo(false)},icon('next'),say('nav_play')),
       h('div', { class: 'cols dashboard' },
-      h('section', { class: 'panel' }, h('h2', null, say('before_play')), h('ul', { class: 'checks' }, S.checks.map(checkLine)),
+      h('section', { class: 'panel' }, h('h2', null, say('before_play')), h('ul', { class: 'checks' }, native ? nativeChecks() : S.checks.map(checkLine)),
         prepareBlock(), onceButtons()),
       pcPanel(), lastPanel(sessions[0]))))
 ,
@@ -618,25 +1002,25 @@ function capsPanel() {
   const files = n && n.present === n.total;
   // `ready`: the files it needs are there; `need` says which when they are not.
   const cap = (key, works, why, ready = files, need = 'cap_files') => h('div', { class: `cap ${works ? (ready ? 'yes' : 'part') : ''}` }, icon(works ? (ready ? 'ok' : 'warn') : 'no'), h('div', null, h('b', null, say(`cap_${key}`)), h('span', null, works ? say(ready ? 'cap_yes' : need) : why)));
-  // NVIDIA's own generation, else FSR's at 2x (every RTX card); more than NVIDIA's limits only through the player's MFG Unlocker.
+  // NVIDIA's own generation, else the engine's own, or FSR's at 2x up to 2.3.0 (every RTX card); more than NVIDIA's limits only through the player's MFG Unlocker.
   const native = f.frame_generation >= 2;
   const hags = f.frame_generation_why === 'hags';
   const unlocked = b.mfg_unlocker?.there && f.dlss && !hags;
-  // A later engine passes 2x on RTX 40 by itself, and has DLSS 5 on RTX 20 to 40 through the openNR build the player brings.
+  // A later engine passes 2x on RTX 40 by itself, and has DLSS 5 on RTX 20 to 40 through the openNR build the launcher makes.
   const later = toml();
   const byItself = later && f.frame_generation === 2;
   const openNr = later && f.neural_rendering === 'driver';
   const openReady = openNr && b.open_neural && optionById('suspect.neural_rendering_route')?.value === 'opennr';
   return panel(say('caps'), b.pc.card?.name, h('div', { class: 'caps' },
     cap('dlss', f.dlss, say('cap_no')), cap('dlaa', f.dlaa, say('cap_no')), cap('ray_reconstruction', f.ray_reconstruction, say('cap_no')), cap('reflex', f.reflex, say('cap_no')),
-    cap('fg', f.dlss, say('cap_no'), native && files, native ? 'cap_files' : hags ? 'cap_fg_hags' : 'cap_fg_fsr'),
+    cap('fg', f.dlss, say('cap_no'), native && files, native ? 'cap_files' : b.own_generator ? (hags ? 'cap_fg_own_hags' : 'cap_fg_own') : hags ? 'cap_fg_hags' : 'cap_fg_fsr'),
     cap('mfg', f.frame_generation >= 3 || byItself || unlocked, hags ? say('cap_hags') : say(later ? 'cap_mfg_why_later' : 'cap_mfg_why'), f.frame_generation >= 3 && files, f.frame_generation >= 3 || (byItself && !files) ? 'cap_files' : byItself && !unlocked ? 'cap_mfg_builtin' : 'cap_mfg_unlocker'),
     cap('dlss5', !!f.neural_rendering, say('cap_no'), openReady || (b.neural_model && f.neural_rendering === 'native'), openNr ? 'cap_nr_open' : b.neural_model ? 'cap_nr_driver' : 'cap_nr_model')));
 }
 
 /**
- * "Look for DLSS 5 on this PC": the model is NVIDIA's (the openNR build of it on RTX 20 to 40), the launcher neither
- * brings nor downloads it, and the player often has it already. The program looks in the usual places, takes only the
+ * "Look for DLSS 5 on this PC", for a version without the model: it is NVIDIA's (the openNR build of it on RTX 20 to 40,
+ * which the program makes where it can), and the player often has it already. The program looks in the usual places, takes only the
  * file its pin names and puts it where the engine looks (`nvidia_model_find`). Not found: the community's channel
  * where the way is explained, and the invitation for who is not on the server. Shown while the file is not there.
  */
@@ -650,12 +1034,12 @@ function dlss5Panel() {
   const place = found?.place && say(`nrf_at_${found.place}`);
   const chosen = optionById('suspect.neural_rendering_route')?.value === 'opennr';
   const said = !found ? null : [
-    found.what === 'placed' ? say('nrf_placed', place)
+    found.what === 'made' ? say('nrf_made') : found.what === 'placed' ? say('nrf_placed', place)
       : found.what === 'already' ? say('nrf_there')
         : found.what === 'refused' ? say(`nrf_refused_${found.why}`, place)
           : found.what === 'failed' ? say(found.why ? `nrf_failed_${found.why}` : 'nrf_failed', place)
             : !found.cut && say('nrf_none'),
-    found.what === 'placed' && open && !chosen && say('nrf_open_next'),
+    ['placed', 'made'].includes(found.what) && open && !chosen && say('nrf_open_next'),
     // A limit ended the search first: it does not say that the file is nowhere.
     found.cut && say('nrf_cut'),
   ].filter(Boolean).join(' ');
@@ -680,7 +1064,7 @@ function dlss5Panel() {
 function dlss5Wanted() {
   const b = S.boot;
   const f = b?.pc.features;
-  if (!b?.chosen || !f.neural_rendering) return null;
+  if (!b?.chosen || nativeOn() || !f.neural_rendering) return null;
   const open = f.neural_rendering === 'driver';
   // An engine of before runs it on RTX 50 alone.
   if (open && !toml()) return null;
@@ -691,9 +1075,11 @@ async function dlss5Placed(found) {
   const b = await attempt('boot', { again: false });
   if (b) S.boot = b;
   S.nrFound = found;
+  // (Read anew: the build is chosen by itself where the player had not.)
+  if (found.open) await loadView(true);
   const chosen = optionById('suspect.neural_rendering_route')?.value === 'opennr';
-  toast(['DLSS 5:', say('nrf_placed', say(`nrf_at_${found.place}`)), found.open && !chosen && say('nrf_open_next')].filter(Boolean).join(' '), false, 12000);
-  if (S.page === 'nvidia' && !S.draft) await draw();
+  toast(['DLSS 5:', found.what === 'made' ? say('nrf_made') : say('nrf_placed', say(`nrf_at_${found.place}`)), found.open && !chosen && say('nrf_open_next')].filter(Boolean).join(' '), false, 12000);
+  if (['nvidia', 'graphics'].includes(S.page) && !S.draft) await draw();
 }
 const NR = { busy: false, last: -Infinity };
 /**
@@ -706,7 +1092,7 @@ async function dlss5ByItself(quick) {
   NR.busy = true;
   try {
     const found = await call('nvidia_model_auto', { open: wanted.open, quick });
-    if (found?.what === 'placed') await dlss5Placed(found);
+    if (['placed', 'made'].includes(found?.what)) await dlss5Placed(found);
   } catch {
     // The button says what went wrong.
   } finally {
@@ -714,30 +1100,45 @@ async function dlss5ByItself(quick) {
     NR.last = performance.now();
   }
 }
-/** The file, its ZIP or its folder dropped on the window, on any page. */
+/** The file, its ZIP or its folder dropped on the window, on any page. Whether it was that: anything else is let by unsaid. */
 async function dlss5Dropped(paths) {
-  if (!paths?.length || !S.boot?.pc.features.neural_rendering) return;
+  const leaves = paths.map((p) => p.split(/[\\/]/).pop());
+  const named = leaves.some((n) => /dlssnr|dlss[ _-]?5/i.test(n));
+  // Its very file: another one with DLSS 5 in its name may be a mod for it.
+  const itself = leaves.some((n) => /^nvngx_dlssnr\.dll$/i.test(n));
   const wanted = dlss5Wanted();
   if (!wanted) {
-    if (S.boot.neural_model || S.boot.open_neural) toast(say('nrf_there'));
-    return;
+    if (itself && S.boot?.pc.features.neural_rendering && (S.boot.neural_model || S.boot.open_neural)) return toast(say('nrf_there')), true;
+    return false;
   }
-  if (NR.busy) return void toast(say('nrf_looking'));
+  if (NR.busy) return itself && (toast(say('nrf_looking')), true);
   NR.busy = true;
   try {
-    toast(say('nrf_looking'));
+    if (named) toast(say('nrf_looking'));
     let found = null;
     for (const path of paths.slice(0, 8)) {
-      const now = await attempt('nvidia_model_take', { path, open: wanted.open });
-      if (!now) return;
-      if (now.what === 'placed' || now.what === 'already') return void (await dlss5Placed({ ...now, place: 'given' }));
-      if (now.what === 'refused' || !found) found = now;
+      const now = await call('nvidia_model_take', { path, open: wanted.open });
+      if (now.what === 'placed' || now.what === 'already') return await dlss5Placed({ ...now, place: 'given' }), true;
+      if (now.what === 'refused' || (now.what === 'failed' && !found)) found = now;
     }
-    toast(found.what === 'refused' ? say(`nrf_refused_${found.why}`, say('nrf_at_given'))
-      : found.what === 'failed' ? say(found.why ? `nrf_failed_${found.why}` : 'nrf_failed', say('nrf_at_given')) : say('nrf_drop_none'), true);
+    if (!found) return false;
+    toast(found.what === 'refused' ? say(`nrf_refused_${found.why}`, say('nrf_at_given')) : say(found.why ? `nrf_failed_${found.why}` : 'nrf_failed', say('nrf_at_given')), true);
+    return true;
+  } catch (e) {
+    if (named) toast(errorText(e), true);
+    return named;
   } finally {
     NR.busy = false;
   }
+}
+/** What is dropped on any page: DLSS 5's file, or else a mod. The last one dropped is the one that counts. */
+let drops = 0;
+async function dropped(paths) {
+  $('main').classList.remove('is-drop');
+  if (!paths?.length || !S.boot) return;
+  if (!$('modal').hidden || S.given?.adding || S.given?.batch) return toast(say('mo_later'), true, 5000);
+  const turn = ++drops;
+  if (!(await dlss5Dropped(paths)) && turn === drops) await modsGive(paths);
 }
 
 /** NVIDIA's files, which the player brings. */
@@ -771,9 +1172,11 @@ function vramPanel() {
   const v = cfg().vram;
   const set = (change) => save((c) => change(c.vram));
   const number = (key) => optionRow(say(`vram_${key}`), null, h('input', { type: 'number', min: 0, step: 1, value: v[key], onchange: (e) => set((x) => { x[key] = Math.max(0, Math.round(Number(e.target.value) || 0)); }) }));
-  const seg = h('div', { class: 'seg', style: 'margin-bottom:12px' }, ['auto', 'engine', 'custom'].map((p) => h('button', { type: 'button', 'aria-pressed': String(v.profile === p), onclick: () => saveAndReload((c) => { c.vram.profile = p; }) }, say(`vram_${p}`))));
-  return panel(say('vram'), say('vram_sub'), seg, h('p', null, say(`vram_${v.profile}_d`)), h('p', { class: 'note', style: 'margin-top:6px' }, say('vram_effective', S.boot.effective_tier)),
-    v.profile === 'custom' && h('div', { style: 'margin-top:10px' }, optionRow(say('vram_guard'), null, h('input', { type: 'checkbox', class: 'switch', checked: v.guard, onchange: (e) => set((x) => { x.guard = e.target.checked; }) })),
+  const pick = choice(v.profile, ['auto', 'engine', 'custom'], (p) => say(`vram_${p}`), (p) => saveAndReload((c) => { c.vram.profile = p; }), null);
+  const row = optionRow(say('bench_w_profile'), say(`vram_${v.profile}_d`), pick);
+  row.firstChild.append(h('div', { class: 'hint' }, say('vram_effective', S.boot.effective_tier)));
+  return panel(say('vram'), say('vram_sub'), row,
+    v.profile === 'custom' && h('div', null, optionRow(say('vram_guard'), null, h('input', { type: 'checkbox', class: 'switch', checked: v.guard, onchange: (e) => set((x) => { x.guard = e.target.checked; }) })),
       ['target_pct', 'kept_mips_mb', 'stream_budget_mb', 'card_budget_mb', 'inflate_cache_mb'].map(number)));
 }
 
@@ -826,18 +1229,24 @@ function profilePanel() {
   const now = profileNow();
   const p = S.boot.profiles.find((x) => x.key === now);
   const since = p ? profileSince(p) : '';
-  const pick = (key) => saveAndReload((c) => {
+  const pick = (key) => (key ? saveAndReload((c) => {
     for (const k of profileKeys()) delete c.experiments[k];
     Object.assign(c.experiments, S.boot.profiles.find((x) => x.key === key).set);
-  });
-  const seg = h('div', { class: 'seg', style: 'margin-bottom:12px' }, S.boot.profiles.map((x) => h('button', { type: 'button', class: x.key === 'current' ? 'def' : '', 'aria-pressed': String(now === x.key), onclick: () => pick(x.key) }, say(`pf_${x.key}`))));
-  return panel(say('pf'), say('pf_sub'), seg, h('p', null, now ? say(`pfd_${now}`) : say('pf_custom')),
-    p && Object.keys(p.set).length > 0 && h('p', { class: 'note', style: 'margin-top:6px' }, Object.entries(p.set).map(([k, v]) => `${k}=${v}`).join(' ')),
-    p && translates(p) && h('p', { class: 'note', style: 'margin-top:6px' }, say('pf_prep')),
-    since && !versionAtLeast(chosenVersion(), since) && h('p', { class: 'note', style: 'margin-top:6px;color:var(--warn)' }, say('pf_old', since)));
+  }) : draw());
+  // A mix that is no profile is said as such in the list, and is not something to pick.
+  const row = optionRow(say('bench_w_profile'), now ? say(`pfd_${now}`) : say('pf_custom'), choice(now ?? '', S.boot.profiles.map((x) => x.key), (k) => say(`pf_${k}`), pick, now ? null : say('vram_custom')));
+  row.firstChild.append(...[p && Object.keys(p.set).length > 0 && h('div', { class: 'path' }, Object.entries(p.set).map(([k, v]) => `${k}=${v}`).join(' ')),
+    p && translates(p) && h('div', { class: 'hint' }, say('pf_prep')),
+    since && !versionAtLeast(chosenVersion(), since) && h('div', { class: 'hint warn-t' }, say('pf_old', since))].filter(Boolean));
+  return panel(say('pf'), say('pf_sub'), row);
 }
 
-/** The comparison of an engine with suspect.toml: one of VIctory Suspect's own options by its variable, which takes
+/** A figure and its unit, which is said lower. Its order is kept in Arabic too. */
+const amount = (text, u = '') => h('bdi', { dir: 'ltr', class: 'num m-amount' }, text, u && text !== '-' && h('span', null, `\u00a0${u.trim()}`));
+/** A state in few words, after its dot: 'ok', 'warn', 'bad'; '' for one that is neither. */
+const stateText = (level, text) => h('span', { class: 'm-state' }, level && h('i', { class: `dot is-${level}` }), h('span', null, text));
+
+/** The comparison of an engine with suspect.toml: one of Suspect's own options by its variable, which takes
  * the option's own words, two engines, or any other variable of the engine. */
 function benchFormToml() {
   // What F9 shows and the controllers do not change the measure.
@@ -846,11 +1255,8 @@ function benchFormToml() {
   const f = S.form?.later ? S.form : (S.form = { later: true, what: 'option', o: rows[0]?.id, a: '', b: '', name: '', x: '', xa: '', xb: '', ea: tags[0], eb: tags[1] || tags[0], order: 'abba', cache: 'warm', rounds: 1, skip_s: 60, length_s: 180, route: '' });
   const row = rows.find((r) => r.id === f.o);
   const again = (change) => { change(); draw(); };
-  const seg = (key, values) => h('div', { class: 'seg' }, values.map(([v, text]) => h('button', { type: 'button', 'aria-pressed': String(f[key] === v), onclick: () => again(() => { f[key] = v; }) }, text)));
-  const field = (label, control, wide) => h(control.className === 'seg' ? 'div' : 'label', { class: `field ${wide ? 'wide' : ''}` }, label, control);
-  const text = (key, label, ph, wide) => h('label', { class: wide ? 'wide' : '' }, label, h('input', { type: 'text', value: f[key], maxlength: 120, placeholder: ph || '', oninput: (e) => { f[key] = e.target.value; } }));
-  const number = (key, label, min, max) => field(say(label), h('input', { type: 'number', min, max, value: f[key], onchange: (e) => { f[key] = Math.min(max, Math.max(min, Number(e.target.value) || min)); } }));
-  const pick = (key, label, values, redraw, wide) => field(label, h('select', { onchange: (e) => { f[key] = e.target.value; if (redraw) again(redraw); } }, values.map(([v, t]) => h('option', { value: v, selected: v === f[key] }, t))), wide);
+  const { seg, text, number } = benchRows(f, again);
+  const pick = (key, label, values, redraw) => optionRow(label, null, h('select', { onchange: (e) => { f[key] = e.target.value; if (redraw) again(redraw); } }, values.map(([v, t]) => h('option', { value: v, selected: v === f[key] }, t))));
   const words = row ? row.choices.map((w) => [w, wordOf(row, w)]) : [];
   if (row && !words.some(([w]) => w === f.a)) [f.a, f.b] = [row.default, row.choices.find((w) => w !== row.default)];
   const create = async () => {
@@ -863,14 +1269,25 @@ function benchFormToml() {
     const plan = { name: f.name.trim() || title, route: f.route.trim(), variants: [A, B], order: f.order, cache: f.cache, skip_s: f.skip_s, length_s: f.length_s };
     if ((await attempt('bench_new', { plan, rounds: f.rounds })) !== undefined) { S.form = null; draw(); }
   };
-  return panel(say('bench_new'), null, h('div', { class: 'form' }, field(say('bench_what'), seg('what', [['option', say('bench_w_option')], ['engine', say('bench_w_engine')], ['variable', say('bench_w_variable')]]), true),
-    f.what === 'option' && [pick('o', say('bench_option'), rows.map((r) => [r.id, optionName(r)]), () => { f.a = ''; }, true), pick('a', 'A', words), pick('b', 'B', words)],
+  return benchFormPanels([seg('what', say('bench_what'), [['option', say('bench_w_option')], ['engine', say('bench_w_engine')], ['variable', say('bench_w_variable')]]),
+    f.what === 'option' && [pick('o', say('bench_option'), rows.map((r) => [r.id, optionName(r)]), () => { f.a = ''; }), pick('a', 'A', words), pick('b', 'B', words)],
     f.what === 'engine' && [pick('ea', `${say('engine')} A`, tags.map((v) => [v, v])), pick('eb', `${say('engine')} B`, tags.map((v) => [v, v]))],
-    f.what === 'variable' && [text('x', say('var_name'), 'SUSPECT_…', true), text('xa', 'A', say('bench_without')), text('xb', 'B', say('bench_without'))],
-    field(say('bench_order'), seg('order', [['abba', 'ABBA'], ['ab', 'AB']])), field(say('bench_cache'), seg('cache', [['warm', say('bench_warm')], ['cold', say('bench_cold')]])),
-    number('skip_s', 'bench_skip', 0, 600), number('length_s', 'bench_length', 30, 1800), number('rounds', 'bench_rounds', 1, 6), text('name', say('bench_name')), text('route', say('bench_route'), say('bench_route_ph'), true)),
-  f.cache === 'cold' && h('p', { class: 'note', style: 'margin-bottom:12px' }, say('bench_cold_note')), btn(say('bench_create'), create, 'primary'));
+    f.what === 'variable' && [text('x', say('var_name'), 'SUSPECT_…'), text('xa', 'A', say('bench_without')), text('xb', 'B', say('bench_without'))]], { seg, text, number }, f, create);
 }
+
+/** The rows of a comparison's form: its choices and boxes, as a page of options has them. */
+function benchRows(f, again) {
+  return {
+    seg: (key, label, values, hint) => optionRow(label, hint, choice(f[key], values.map(([v]) => v), (v) => values.find(([k]) => k === v)[1], (v) => again(() => { f[key] = v; }), null)),
+    text: (key, label, ph) => optionRow(label, null, h('input', { type: 'text', value: f[key], maxlength: 120, placeholder: ph || '', oninput: (e) => { f[key] = e.target.value; } })),
+    number: (key, label, min, max) => optionRow(say(label), null, h('input', { type: 'number', min, max, value: f[key], onchange: (e) => { f[key] = Math.min(max, Math.max(min, Number(e.target.value) || min)); } })),
+  };
+}
+/** The form in its two parts: what is compared (`what`) and how it is measured. "Create" stays at the foot of the panel. */
+const benchFormPanels = (what, { seg, text, number }, f, create, disabled) => [panel(say('bench_new'), null, what),
+  panel(say('bench_how'), null, seg('order', say('bench_order'), [['abba', 'ABBA'], ['ab', 'AB']]), seg('cache', say('bench_cache'), [['warm', say('bench_warm')], ['cold', say('bench_cold')]], f.cache === 'cold' && say('bench_cold_note')),
+    number('rounds', 'bench_rounds', 1, 6), number('skip_s', 'bench_skip', 0, 600), number('length_s', 'bench_length', 30, 1800), text('name', say('bench_name')), text('route', say('bench_route'), say('bench_route_ph'))),
+  h('div', { class: 'g-actions' }, btn(say('bench_create'), create, 'primary', { disabled: !!disabled }))];
 
 function benchForm() {
   const b = S.boot;
@@ -881,11 +1298,8 @@ function benchForm() {
   const profileOld = f.what === 'profile' && since && !versionAtLeast(chosenVersion(), since);
   const profileSame = f.what === 'profile' && (!pa || !pb || pa === pb);
   const again = (change) => { change(f); draw(); };
-  const seg = (key, values) => h('div', { class: 'seg' }, values.map(([v, text]) => h('button', { type: 'button', 'aria-pressed': String(f[key] === v), onclick: () => again(() => { f[key] = v; }) }, text)));
-  const field = (label, control) => h(control.className === 'seg' ? 'div' : 'label', { class: 'field' }, say(label), control);
-  const text = (key, ph, wide) => h('label', { class: wide ? 'wide' : '' }, say(`bench_${key}`), h('input', { type: 'text', value: f[key], maxlength: 120, placeholder: ph || '', oninput: (e) => { f[key] = e.target.value; } }));
-  const number = (key, label, min, max) => field(label, h('input', { type: 'number', min, max, value: f[key], onchange: (e) => { f[key] = Math.min(max, Math.max(min, Number(e.target.value) || min)); } }));
-  const select = (key, label, values) => field(label, h('select', { onchange: (e) => again(() => { f[key] = e.target.value; if (key === 'x') f.v = b.experiments.find((x) => x.key === f.x).values[0]; }) }, values.map(([v, t]) => h('option', { value: v, selected: v === f[key] }, t))));
+  const kit = benchRows(f, again);
+  const select = (key, label, values) => optionRow(say(label), null, h('select',{ onchange: (e) => again(() => { f[key] = e.target.value; if (key === 'x') f.v = b.experiments.find((x) => x.key === f.x).values[0]; }) }, values.map(([v, t]) => h('option', { value: v, selected: v === f[key] }, t))));
   const x = b.experiments.find((e) => e.key === f.x);
   const tags = b.engines.map((e) => [e.tag, e.tag]);
   const create = async () => {
@@ -899,17 +1313,13 @@ function benchForm() {
     const plan = { name: f.name.trim() || title, route: f.route.trim(), variants: [A, B], order: f.order, cache: f.cache, skip_s: f.skip_s, length_s: f.length_s };
     if ((await attempt('bench_new', { plan, rounds: f.rounds })) !== undefined) { S.form = null; draw(); }
   };
-  return panel(say('bench_new'), null, h('div', { class: 'form' }, text('name'), field('bench_what', seg('what', [['switch', say('bench_w_switch')], ['profile', say('bench_w_profiles')], ['guard', say('bench_w_guard')], ['engine', say('bench_w_engine')]])),
+  const note = (text, warn) => h('p', { class: `note ${warn ? 'warn-t' : ''}` }, text);
+  return benchFormPanels([kit.seg('what', say('bench_what'), [['switch', say('bench_w_switch')], ['profile', say('bench_w_profiles')], ['guard', say('bench_w_guard')], ['engine', say('bench_w_engine')]]),
     f.what === 'switch' && select('x', 'bench_w_switch', b.experiments.map((e) => [e.key, say(`x_${e.key}`)])), f.what === 'switch' && x.values.length > 1 && select('v', 'm_change', x.values.map((v) => [v, has(`ev_${v}`) ? say(`ev_${v}`) : `${v} ms`])),
-    f.what === 'profile' && [['pa', 'A'], ['pb', 'B']].map(([k, l]) => h('label', null, `${say('bench_w_profile')} ${l}`, h('select', { onchange: (e) => again(() => { f[k] = e.target.value; }) }, b.profiles.map((p) => h('option', { value: p.key, selected: f[k] === p.key }, say(`pf_${p.key}`)))))),
-    f.what === 'engine' && [['ea', 'A'], ['eb', 'B']].map(([k, l], i) => h('label', null, `${say('engine')} ${l}`, h('select', { onchange: (e) => { f[k] = e.target.value; } }, tags.map(([v, t], at) => h('option', { value: v, selected: f[k] ? f[k] === v : at === i }, t))))),
-    field('bench_order', seg('order', [['abba', 'ABBA'], ['ab', 'AB']])), field('bench_cache', seg('cache', [['warm', say('bench_warm')], ['cold', say('bench_cold')]])),
-    number('rounds', 'bench_rounds', 1, 6), number('skip_s', 'bench_skip', 0, 600), number('length_s', 'bench_length', 30, 1800), text('route', say('bench_route_ph'), true)),
-  f.what === 'profile' && !profileSame && [['A', pa], ['B', pb]].map(([l, p]) => h('p', { class: 'note', style: 'margin-bottom:6px' }, `${l}: ${say(`pfd_${p.key}`)}`)),
-  f.what === 'profile' && !profileSame && (translates(pa) || translates(pb)) && h('p', { class: 'note', style: 'margin-bottom:12px' }, say('pf_prep')),
-  profileSame && h('p', { class: 'note', style: 'margin-bottom:12px;color:var(--warn)' }, say('pf_same')),
-  profileOld && h('p', { class: 'note', style: 'margin-bottom:12px;color:var(--warn)' }, say('pf_old', since)),
-  f.cache === 'cold' && h('p', { class: 'note', style: 'margin-bottom:12px' }, say('bench_cold_note')), btn(say('bench_create'), create, 'primary', { disabled: !!(profileOld || profileSame) }));
+    f.what === 'profile' && [['pa', 'A', pa], ['pb', 'B', pb]].map(([k, l, p]) => optionRow(`${say('bench_w_profile')} ${l}`, p && !profileSame && say(`pfd_${p.key}`), h('select', { onchange: (e) => again(() => { f[k] = e.target.value; }) }, b.profiles.map((p) => h('option', { value: p.key, selected: f[k] === p.key }, say(`pf_${p.key}`)))))),
+    f.what === 'engine' && [['ea', 'A'], ['eb', 'B']].map(([k, l], i) => optionRow(`${say('engine')} ${l}`, null, h('select', { onchange: (e) => { f[k] = e.target.value; } }, tags.map(([v, t], at) => h('option', { value: v, selected: f[k] ? f[k] === v : at === i }, t))))),
+    f.what === 'profile' && !profileSame && (translates(pa) || translates(pb)) && note(say('pf_prep')),
+    profileSame && note(say('pf_same'), true), profileOld && note(say('pf_old', since), true)], kit, f, create, profileOld || profileSame);
 }
 
 function benchPanel({ plan, next, results }) {
@@ -917,36 +1327,234 @@ function benchPanel({ plan, next, results }) {
   // A switch given empty is left out of that side's runs (a profile it is not given): not shown.
   // Each side's build is fixed when the plan is made: its tag and the start of its SHA-256.
   const build = (v) => (v.tag ? `${v.tag} (${(v.exe_sha256 || '').slice(0, 8)})` : v.engine);
-  const what = plan.variants.map((v, i) => `${'AB'[i]}: ${[build(v), ...Object.entries(v.set).filter(([, x]) => x !== '').map(([k, x]) => `${k}=${x}`)].filter(Boolean).join(' ') || say('exp_off')}`).join('\n');
-  const cell = (s, key) => (s.runs ? num(s.median, key === 'over_50' ? 0 : 1) : '-');
-  const cls = { better: 'on', worse: 'bad', unclear: '', few: 'warn' };
-  return panel(plan.name, plan.route, h('p', { class: 'path', style: 'margin-bottom:12px;white-space:pre-line;word-break:normal;overflow-wrap:anywhere' }, what), h('p', { class: 'note', style: 'margin-bottom:12px' }, `${plan.order.toUpperCase()} · ${say(`bench_${plan.cache}`)} · ${plan.length_s} s${plan.driver ? ` · ${say('pc_driver')} ${plan.driver}` : ''}`),
+  const what = plan.variants.flatMap((v, i) => [h('dt', null, 'AB'[i]), h('dd', { class: 'path' }, [build(v), ...Object.entries(v.set).filter(([, x]) => x !== '').map(([k, x]) => `${k}=${x}`)].filter(Boolean).join(' ') || say('exp_off'))]);
+  const cell = (s, key) => (s.runs ? amount(num(s.median, key === 'over_50' ? 0 : 1), unit(key)) : '-');
+  const cls = { better: 'ok', worse: 'bad', unclear: '', few: 'warn' };
+  return panel(plan.name, plan.route, h('p', { class: 'note' }, `${plan.order.toUpperCase()} · ${say(`bench_${plan.cache}`)} · ${plan.length_s} s${plan.driver ? ` · ${say('pc_driver')} ${plan.driver}` : ''}`), h('dl', { class: 'm-sides' }, what),
     h('div', { class: 'tw' }, h('table', null, h('tr', null, h('th', null, say('bench_run_col')), h('th', { class: 'r' }, say('m_real_fps')), h('th', { class: 'r' }, say('m_low1')), h('th', { class: 'r' }, say('m_p95_ms')), h('th', null, ''), h('th', null, '')),
-      plan.runs.map((r, i) => h('tr', null, h('td', { title: r.exe_sha256 ? `${r.engine} · SHA-256 ${r.exe_sha256}` : '' }, `${i + 1} ${'AB'[r.side]}`), h('td', { class: 'r' }, num(r.stats?.avg_fps, 1)), h('td', { class: 'r' }, num(r.stats?.low1_fps, 1)), h('td', { class: 'r' }, r.stats ? `${num(r.stats.p95_ms, 1)} ms` : '-'),
-        h('td', { class: 'note' }, r.excluded ? say(`ex_${r.excluded}`) : r.session ? '' : say('pending')), h('td', { class: 'r' }, r.session && btn(say('bench_again'), async () => { await attempt('bench_again', { id: plan.id, run: i }); draw(); }, 'quiet')))))),
-    ready && h('div', { class: 'tw', style: 'margin-top:3.7vh' }, h('table', null, h('tr', null, h('th', null, say('m_metric')), h('th', { class: 'r' }, 'A'), h('th', { class: 'r' }, 'B'), h('th', { class: 'r' }, say('m_change')), h('th', null, say('m_result'))),
-      results.map((r) => h('tr', null, h('td', null, say(`m_${r.key}`)), h('td', { class: 'r' }, cell(r.a, r.key)), h('td', { class: 'r' }, cell(r.b, r.key)), h('td', { class: 'r' }, r.a.runs && r.b.runs ? `${r.change_pct > 0 ? '+' : ''}${percent(r.change_pct, 1)}` : '-'), h('td', null, h('span', { class: `tag ${cls[r.verdict]}` }, say(`vd_${r.verdict}`))))))),
-    h('div', { class: 'row-flex', style: 'margin-top:16px' }, next != null ? btn(say('bench_run', next + 1, plan.runs.length), async () => {
+      plan.runs.map((r, i) => h('tr', null, h('td', { title: r.exe_sha256 ? `${r.engine} · SHA-256 ${r.exe_sha256}` : '' }, `${i + 1} ${'AB'[r.side]}`), h('td', { class: 'r' }, num(r.stats?.avg_fps, 1)), h('td', { class: 'r' }, num(r.stats?.low1_fps, 1)), h('td', { class: 'r' }, amount(num(r.stats?.p95_ms, 1), 'ms')),
+        h('td', { class: 'note' }, r.excluded ? stateText('warn', say(`ex_${r.excluded}`)) : r.session ? '' : say('pending')), h('td', { class: 'r' }, r.session && btn(say('bench_again'), async () => { await attempt('bench_again', { id: plan.id, run: i }); draw(); }, 'quiet')))))),
+    ready && h('div', { class: 'tw' }, h('table', null, h('tr', null, h('th', null, say('m_metric')), h('th', { class: 'r' }, 'A'), h('th', { class: 'r' }, 'B'), h('th', { class: 'r' }, say('m_change')), h('th', null, say('m_result'))),
+      results.map((r) => h('tr', null, h('td', null, say(`m_${r.key}`)), h('td', { class: 'r' }, cell(r.a, r.key)), h('td', { class: 'r' }, cell(r.b, r.key)), h('td', { class: 'r' }, r.a.runs && r.b.runs ? `${r.change_pct > 0 ? '+' : ''}${percent(r.change_pct, 1)}` : '-'), h('td', null, stateText(cls[r.verdict], say(`vd_${r.verdict}`))))))),
+    h('div', { class: 'row-flex m-keys' }, next != null ? btn(say('bench_run', next + 1, plan.runs.length), async () => {
       if ((await attempt('bench_run', { id: plan.id })) !== undefined) { Object.assign(prep, { after: '', ended: null }); S.engine = { state: 'preparing', stage: '' }; go('play'); }
-    }, 'primary', { disabled: working() || !S.boot.game_ok || !S.boot.chosen }) : h('span', { class: 'tag on' }, say('bench_complete')),
+    }, '', { disabled: working() || !S.boot.game_ok || !S.boot.chosen }) : stateText('ok', say('bench_complete')),
     btn(say('yes_delete'), async () => {
       if (await ask(say('bench_remove_q'), { yes: say('yes_delete'), danger: true })) { await attempt('bench_remove', { id: plan.id }); draw(); }
     }, 'quiet danger')));
 }
 
+// ---- VIrage ----
+
+/** What is chosen for the next run; the engine here is not the one Play takes. */
+const virageForm = () => (S.vgForm ??= { engine: nativeOn() || (S.engines && engineBar('classic')) ? 'native' : 'classic', console: 'series-s', kind: 'quick' });
+const CONSOLES = { 'series-s': 'Series S', 'series-x': 'Series X' };
+const virageKind = (kind) => (kind === 'portwatch' ? 'PortWatch' : say(`vg_k_${kind}`));
+const virageName = (r) => `${CONSOLES[r.console]} · ${virageKind(r.kind)} · ${ENGINES[r.engine]}`;
+const virageSizes = (console) => (console === 'series-x' ? ['2560 × 1440', '3840 × 2160'] : ['1280 × 720', '1920 × 1080']);
+/** Label and value pairs, side by side. */
+const facts = (pairs, two) => h('dl', { class: `facts vg-facts${two ? ' is-two' : ''}` }, pairs.map(([k, v]) => [h('dt', null, k), h('dd', null, v)]));
+
+/** A setting of `port.json`, by the name the launcher gives it. */
+const VIRAGE_SETTINGS = { console: 'vg_console', render_width: 'vg_render', render_height: 'vg_render', output_width: 'vg_output', output_height: 'vg_output', upscaler: 'o_upscaler',
+  upscaler_mode: 'o_upscaler_mode', ray_reconstruction: 'o_ray_reconstruction', frame_generation: 'o_frame_generation', motion_blur: 'o_motion_blur', ray_tracing: 'o_ray_tracing' };
+const virageNames = (keys) => [...new Set(keys.split(/[\s,]+/).filter(Boolean).map((k) => (VIRAGE_SETTINGS[k] ? say(VIRAGE_SETTINGS[k]) : k)))].join(', ');
+
+/** The settings the engine says are in effect (`port.json`). */
+function virageEffective(v) {
+  const s = v?.port || {};
+  const size = (k) => (s[`${k}_width`] ? `${s[`${k}_width`]} × ${s[`${k}_height`]}` : '-');
+  const fg = { true: say('v_on'), false: say('v_off') }[s.frame_generation];
+  return [Object.keys(s).length > 0 && facts([[say('vg_render'), size('render')], [say('vg_output'), size('output')],
+    [say('o_upscaler'), [s.upscaler, s.upscaler_mode].filter(Boolean).join(' · ') || '-'], [say('o_frame_generation'), fg || say('vg_fg_unverified')]], true),
+  v?.unverified && h('p', { class: 'note' }, say('vg_unverified', virageNames(v.unverified)))];
+}
+
+/** The run going on: what it is doing, the pass in flight and what the engine set. */
+function virageLive(run, live) {
+  const e = S.engine;
+  const flying = e.state === 'running';
+  const total = live?.passes || (run.kind === 'quick' ? 1 : 7);
+  const pass = Math.min(total, Math.max(1, live?.pass || 1));
+  const pct = flying ? (total > 1 ? (100 * (pass - 1)) / total : null) : e.percent ?? (e.total ? (100 * e.done) / e.total : null);
+  const stage = has(`stage_${e.stage || ''}`) && e.stage ? say(`stage_${e.stage}`) : say('stage_');
+  return [h('div', { class: 'progress', role: 'group', 'aria-label': say('vg_running') },
+    h('div', { class: 'spread num' }, h('span', { class: 'note' }, flying ? say('vg_flying') : stage), h('span', { class: 'p-pct' }, pct == null ? '' : percent(Math.round(pct)))),
+    h('div', { class: `meter${pct == null ? ' is-open' : ''}`, role: 'progressbar', 'aria-label': say('vg_running'), 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': pct == null ? null : Math.round(pct) }, h('i', { style: `width:${pct ?? 0}%` })),
+    // Until the engine has drawn, there is nothing it has set to show.
+    flying && total > 1 && h('span', { class: 'measure' }, say('vg_pass', num(pass), num(total)))), ...live?.port?.render_width ? virageEffective(live) : []];
+}
+
+/** The progress said again where it is; only what changed, for who has it read aloud. */
+function virageTell() {
+  const at = $('vg-live');
+  if (!at || !S.vgRun) return;
+  const next = h('div', null, virageLive(S.vgRun, S.vgLive));
+  if (at.textContent !== next.textContent || at.querySelector('.meter')?.className !== next.querySelector('.meter').className) at.replaceChildren(...next.childNodes);
+}
+/** The pass and the settings are in the run's folder: asked for while its page is in sight. */
+function virageWatch() {
+  clearTimeout(S.vgTimer);
+  if (!S.vgRun || S.page !== 'bench') return;
+  S.vgTimer = setTimeout(async () => {
+    S.vgLive = (await call('virage_status').catch(() => null)) || S.vgLive;
+    virageTell();
+    virageWatch();
+  }, 1500);
+}
+
+async function virageStart(f) {
+  S.vgRun = { ...f };
+  S.vgLive = S.vgExport = null;
+  Object.assign(prep, { after: '', ended: null });
+  S.engine = { state: 'preparing', stage: 'virage_package', engine: f.engine };
+  window.SuspectStage?.engine(S.engine, S.page, true);
+  draw();
+  if ((await attempt('virage_run', { engine: f.engine, console: f.console, kind: f.kind })) === undefined) {
+    S.vgRun = null;
+    S.engine = { state: 'idle' };
+    window.SuspectStage?.engine({ state: 'cancelled' }, S.page, true);
+    draw();
+  }
+}
+
+const virageCredit = () => h('p', { class: 'note vg-credit' },
+  h('button', { type: 'button', class: 'btn quiet', 'data-focus': 'vg-credit', onclick: () => attempt('open_link', { which: 'virage' }) }, 'Powered by VIrage'), ' GPL-3.0-or-later');
+
+function viragePanel() {
+  if (S.vgRun) {
+    return panel(virageName(S.vgRun), ENGINES[S.vgRun.engine] && `${ENGINE_SHORT[S.vgRun.engine]} ${S.engines?.[S.vgRun.engine]?.version || ''}`,
+      h('div', { id: 'vg-live', 'aria-live': 'polite' }, virageLive(S.vgRun, S.vgLive)), virageCredit(),
+      h('div', { class: 'g-actions' }, btn(say('cancel'), () => attempt('virage_cancel'), '', { 'data-focus': 'vg-go' })));
+  }
+  const f = virageForm();
+  const pick = (key, values, label) => {
+    const seg = choice(f[key], values, label, (v) => { f[key] = v; draw(); }, null);
+    seg.setAttribute('data-focus', `vg-${key}`);
+    return seg;
+  };
+  const info = S.engines?.[f.engine];
+  const bar = S.engines ? engineBar(f.engine) : '';
+  // (as virage.rs, before_virage: from 3.1.0 on, a beta of it too)
+  const v = /^v?(\d+)\.(\d+)/.exec(info?.installed ? info.version : '');
+  const early = !!v && (+v[1] < 3 || (+v[1] === 3 && +v[2] < 1) || +v[1] >= 2000);
+  const why = bar ? whyText(bar) : early ? say('e_virage_old_engine') : info?.old ? say('eng_fail_old_engine') : !S.boot.game_ok ? say('play_no_game') : working() || S.down ? say('e_busy') : '';
+  const [render, output] = virageSizes(f.console);
+  return panel('VIrage', say('vg_sub'),
+    optionRow(say('engine'), !S.engines ? ENGINES[f.engine] : info?.installed ? `${ENGINES[f.engine]} ${info.version}` : whyText(bar || 'no_engine'), pick('engine', S.engines ? ['native', 'classic'] : ['classic'], (v) => ENGINE_SHORT[v])),
+    optionRow(say('vg_console'), f.console === 'series-x' && say('vg_x_note'), pick('console', ['series-s', 'series-x'], (v) => CONSOLES[v])),
+    optionRow(say('vg_kind'), say(`vg_kd_${f.kind}`), pick('kind', ['quick', 'reference', 'portwatch'], virageKind)),
+    facts([[say('vg_render'), render], [say('vg_output'), output], [say('o_frame_generation'), say('v_off')], [say('o_motion_blur'), say('v_off')],
+      [say('o_ray_tracing'), say('v_on')]], true),
+    h('p', { class: 'note' }, say('o_upscaler'), ': ', say('vg_upscaler_yours')),
+    h('p', { class: 'note' }, say('vg_first')), why && h('p', { class: 'note warn-t', role: 'status' }, why), virageCredit(),
+    h('div', { class: 'g-actions' }, btn(say('vg_start'), () => virageStart(f), 'primary', { disabled: !!why, 'data-focus': 'vg-go' })));
+}
+
+/** A reason of the check, `<code>:<pass, 0 for the whole run>[:<detail>]`, in words. */
+function virageReason(reason) {
+  const [code, pass, ...rest] = reason.split(':');
+  const text = has(`vr_${code}`) ? say(`vr_${code}`, rest.join(':').replace(/(\d)x(\d)/, '$1 × $2')) : reason;
+  return pass === '0' ? text : `${say('vg_pass_n', num(Number(pass)))}: ${text}`;
+}
+
+async function virageExport(run) {
+  if (!run.check?.completed && !(await ask(say('vg_export_q'), { yes: say('vg_export_yes') }))) return;
+  const done = await attempt('virage_export', { id: run.id });
+  if (!done) return;
+  S.vgExport = { id: run.id, ...done };
+  await draw();
+  $('vg-exported')?.scrollIntoView({ block: 'nearest' });
+}
+
+function virageExported(x) {
+  return h('div', { id: 'vg-exported', class: 'vg-exported', role: 'status' },
+    h('p', null, say('vg_exported', num(x.files.length))), h('p', { class: 'path' }, x.folder),
+    h('ul', { class: 'path' }, x.files.map((f) => h('li', null, h('bdi', { dir: 'ltr' }, f)))),
+    x.incomplete && h('p', { class: 'note warn-t' }, say('vg_incomplete')), h('p', { class: 'note' }, say('vg_upload')));
+}
+
+function virageResult(run) {
+  const c = run.check;
+  const yes = (on) => stateText(on ? 'ok' : 'warn', say(on ? 'vg_yes' : 'vg_no'));
+  const shown = c?.passes.filter((p) => p.verified || p.report) || [];
+  const cell = (v, digits) => h('td', { class: 'r' }, v == null ? '-' : num(v, digits));
+  // Nothing was flown: there is nothing to take.
+  const some = !c || c.reasons.filter((r) => r.startsWith('missing:')).length < c.passes.length;
+  // VIrage's own seal, as it writes it: a pass without the preset's speaks for the run, which has none while a pass lacks one.
+  const seal = c?.passes.find((p) => p.seal && !p.seal.startsWith('VALIDATED'))?.seal || (c?.passes.every((p) => p.seal) && c.passes[0]?.seal) || '';
+  // Its reasons are long: in sight, its head.
+  const brief = seal.replace(/\(NON-COMPLIANT:.*\)$/s, '(NON-COMPLIANT)');
+  return panel(virageName(run), `${when(run.created)} · ${ENGINE_SHORT[run.engine] || run.engine} ${String(run.version).replace(/^v/, '')}`,
+    run.state === 'cut' && h('p', { class: 'note warn-t' }, say('vg_cut')),
+    run.error && (run.error === 'cancelled' ? h('p', { class: 'note' }, say('e_cancelled')) : h('p', { class: 'note warn-t' }, errorText(run.error))),
+    facts([[say('vg_completed'), yes(c?.completed)], [say('vg_validated'), yes(c?.validated)], [say('vg_seal'), seal ? h('bdi', { dir: 'ltr' }, brief) : '-'], ['PortWatch', stateText('', say('vg_unconfirmed'))]]),
+    brief !== seal && h('details', { class: 'fold' }, h('summary', null, say('vg_seal_full')), h('bdi', { dir: 'ltr' }, seal)),
+    /frame generation not verified .*access denied/.test(seal) && h('p', { class: 'note' }, say('vg_seal_fg')),
+    c && !c.validated && c.reasons.length > 0 && h('details', { class: 'vg-why', open: c.completed }, h('summary', null, say('vg_why')), h('ul', null, c.reasons.map((r) => h('li', null, virageReason(r))))),
+    shown.length > 0 && h('div', { class: 'tw vg-table' }, h('table', null, h('tr', null, h('th', null, say('vg_col_pass')), h('th', { class: 'r' }, say('m_real_fps')), h('th', { class: 'r' }, say('m_low1')), h('th', { class: 'r' }, say('vg_p99')), h('th', { class: 'r' }, say('vg_stutters')), h('th', { class: 'r' }, '> 50 ms'), h('th', null, '')),
+      shown.map((p) => h('tr', null, h('td', { title: p.seal }, `${p.number} `, h('bdi', { dir: 'ltr' }, p.name), !p.verified && h('div', { class: 'note warn-t' }, say('vg_not_verified'))),
+        cell(p.avg_fps, 1), cell(p.low1_fps, 1), cell(p.p99_ms, 2), cell(p.stutters, 0), cell(p.over_50, 0),
+        h('td', { class: 'r' }, p.report && btn(say('vg_report'), () => attempt('virage_report', { id: run.id, pass: p.number }), 'quiet', { 'aria-label': `${say('vg_report')}, ${say('vg_pass_n', num(p.number))}` })))))),
+    shown.length > 0 && h('p', { class: `note ${c.fg === 'on' ? 'warn-t' : ''}` }, say(`vg_fg_${c.fg}`)),
+    ...virageEffective(run),
+    some && h('div', { class: 'row-flex m-keys' }, btn(say('vg_export'), () => virageExport(run), '', { disabled: working(), 'data-focus': `vg-export-${run.id}` })),
+    S.vgExport?.id === run.id && virageExported(S.vgExport));
+}
+
+/** VIrage's part of the page: what starts a run or follows it, and the runs kept. */
+async function virageParts() {
+  const [runs, live] = await Promise.all([attempt('virage_list'), call('virage_status').catch(() => null)]);
+  if (live) {
+    S.vgRun ??= { engine: live.engine, console: live.console, kind: live.kind };
+    S.vgLive = live;
+  }
+  const done = (runs || []).filter((r) => r.state !== 'running');
+  virageWatch();
+  return [viragePanel(), done.length > 0 && virageResult(done[0]),
+    done.length > 1 && h('details', { class: 'vg-older', open: S.vgOlder, ontoggle: (e) => { S.vgOlder = e.target.open; } }, h('summary', null, say('vg_older', num(done.length - 1))), h('div', { class: 'stack m-list' }, done.slice(1).map(virageResult)))];
+}
+
+/** VIrage for both engines; the A/B comparison is Classic's alone. */
 PAGES.bench = async () => {
+  const virage = await virageParts();
+  if (nativeOn()) return [head('bench'), h('div', { class: 'stack m-list' }, virage)];
   const list = (await attempt('bench_list')) || [];
   const form = toml() ? (await loadView()) && benchFormToml() : S.boot.chosen && benchForm();
-  return [head('bench'), h('div', { class: 'stack' }, form || null, list.length ? list.map(benchPanel) : h('p', { class: 'note' }, say('bench_empty')))];
+  return [head('bench'), h('div', { class: 'stack m-list' }, virage, h('p', { class: 'note' }, say('bench_sub')), form || null, list.length ? list.map(benchPanel) : h('section', { class: 'panel state is-empty' }, icon('bench'), h('p', { class: 'note' }, say('bench_empty'))))];
 };
 
 // ---- saved games and storage ----
 
 async function savesDo(what, id, question, danger) {
   if (question && !(await ask(question, { danger, yes: say(danger ? 'yes_delete' : what === 'start_over' ? 'saves_start_over' : 'v_use') }))) return;
-  if ((await attempt('saves_do', { what, id: id || '' })) !== undefined) toast(say('done'));
+  if ((await attempt('saves_do', { native: nativeOn(), what, id: id || '' })) !== undefined) toast(say('done'));
   draw();
 }
+
+/** Puts the saved games of one engine (`from`) in the place of the other's (`to`), each `[engine, its saved games]`.
+ * Asked first where some are replaced, and warned of when those are the newer ones. */
+async function savesBring([from, theirs], [to, ours], yes) {
+  if (ours.length) {
+    const newer = ours[0].modified > theirs[0].modified;
+    const warning = newer ? ` ${say('ns_newer', ENGINES[to], when(ours[0].modified), ENGINES[from], when(theirs[0].modified))}` : '';
+    if (!(await ask(say('ns_q', ENGINES[from], ENGINES[to]) + warning, { danger: newer, yes }))) return;
+  }
+  if ((await attempt('saves_do', { native: to === 'native', what: 'bring', id: '' })) !== undefined) {
+    if (ours.length) toast(say('ns_done', ENGINES[to], say('ns_before', ENGINES[from])), false, 9000);
+    else toast(say('done'));
+  }
+  draw();
+}
+
+/** The title of a part of the library, with what is done to the whole of it at its far end. */
+const partHead = (title, ...actions) => h('div', { class: 'lib-head' }, h('h2', null, title), actions.some(Boolean) && h('div', { class: 'row-flex' }, actions));
+/** A part that is one thing to do: its name and its words on one side, its button on the other. */
+const rowPanel = (...parts) => {
+  const el = panel(...parts);
+  el.classList.add('is-row');
+  return el;
+};
 
 /** The copies by the day they were made, the newest first. What the launcher made after a session is said in the
  * window's language; the others have the name they were given. */
@@ -959,40 +1567,70 @@ function copiesPanel(s) {
     const text = d.toLocaleDateString(locale(), { dateStyle: 'full' });
     return text.charAt(0).toLocaleUpperCase(locale()) + text.slice(1);
   };
+  const [here, there] = nativeOn() ? [ENGINES.native, ENGINES.classic] : [ENGINES.classic, ENGINES.native];
   const row = (c) => {
     const played = c.kind === 'played';
-    const asked = played ? `${say('saves_played')}, ${when(c.created)}` : c.name;
-    return h('tr', null, h('td', null, played ? say('saves_played') : h('bdi', null, c.name), c.kind === 'safety' && h('span', { class: 'tag' }, say('saves_auto'))),
+    // The name the program gives the copy it makes before `bring` (saves.rs, BROUGHT).
+    const name = c.kind === 'safety' && c.name === "Before bringing the other engine's games" ? say('ns_before', there) : c.name;
+    const asked = played ? `${say('saves_played')}, ${when(c.created)}` : name;
+    return h('tr', null, h('td', null, played ? say('saves_played') : h('bdi', null, name), c.kind === 'safety' && h('span', { class: 'tag' }, say('saves_auto'))),
       h('td', { class: 'note' }, new Date(c.created * 1000).toLocaleTimeString(locale(), { timeStyle: 'short' })), h('td', { class: 'r note' }, say(c.slots === 1 ? 'saves_slots_1' : 'saves_slots', c.slots)),
-      h('td', { class: 'r' }, btn(say(played ? 'saves_back' : 'v_use'), () => savesDo('restore', c.id, say('saves_q_use', asked)), '', { title: say('saves_use') }), btn(say('yes_delete'), () => savesDo('delete_copy', c.id, say('saves_q_copy', asked), true), 'quiet danger')));
+      h('td', { class: 'r lib-use' }, btn(say(played ? 'saves_back' : 'v_use'), () => savesDo('restore', c.id, say('saves_q_use', asked)), '', { title: say('saves_use') })),
+      h('td', { class: 'r' }, btn(say('yes_delete'), () => savesDo('delete_copy', c.id, say('saves_q_copy', asked), true), 'quiet danger')));
   };
   const days = new Map();
   for (const c of s.copies) {
     const at = new Date(c.created * 1000);
-    if (!days.has(day(at))) days.set(day(at), [h('tr', null, h('th', { colspan: 4, scope: 'colgroup' }, named(at)))]);
+    if (!days.has(day(at))) days.set(day(at), [h('tr', null, h('th', { colspan: 5, scope: 'colgroup' }, named(at)))]);
     days.get(day(at)).push(row(c));
   }
-  return panel(say('saves_copies'), say('saves_copies_sub'), s.failed && h('p', { class: 'note', style: 'color:var(--warn);margin-bottom:12px' }, say('saves_play_failed', s.failed)),
+  return panel(S.engines ? `${say('saves_copies')} \u00b7 ${here}` : say('saves_copies'), say('saves_copies_sub'), copyFailed(s),
     days.size ? h('div', { class: 'tw' }, h('table', null, [...days.values()].map((rows) => h('tbody', null, rows)))) : h('p', { class: 'note' }, say('saves_no_copies')));
 }
 
+const copyFailed = (s) => s.failed && h('ul', { class: 'checks' }, h('li', { class: 'warn-c' }, icon('warn'), h('span', null, say('saves_play_failed', whyFailed(s.failed).replace(/[.\u3002]$/, '')))));
+
 PAGES.saves = async () => {
-  const s = (await attempt('saves_list')) || { slots: [], copies: [] };
-  const bring = async (options) => {
-    const path = await T.dialog.open(options);
-    if (path) await savesDo('import', path);
+  // Those of the engine in use. The other one's are only read, to put them here when the player asks.
+  const s = (await attempt('saves_list', { native: nativeOn() })) || { slots: [], copies: [], other: [] };
+  const [here, there] = nativeOn() ? [ENGINES.native, ENGINES.classic] : [ENGINES.classic, ENGINES.native];
+  const found = (await call('saves_elsewhere').catch(() => null)) || [];
+  const pick = async (options) => take(await T.dialog.open(options));
+  const take = async (path) => {
+    if (!path || (await attempt('saves_do', { native: nativeOn(), what: 'import', id: path })) === undefined) return;
+    // It is a copy like the others, and nothing changes in the game until it is chosen: asked at once.
+    const made = (await attempt('saves_list', { native: nativeOn() }))?.copies.find((c) => !s.copies.some((o) => o.id === c.id));
+    if (made && (await ask(say('saves_q_use', made.name), { yes: say('v_use') }))) return savesDo('restore', made.id);
+    toast(say('done'));
+    draw();
   };
-  return [head('saves', btn(say('saves_keep'), async () => {
+  const [ours, others] = [[nativeOn() ? 'native' : 'classic', s.slots], [nativeOn() ? 'classic' : 'native', s.other]];
+  const other = s.other.length > 0 && rowPanel(there, say('ns_sub', there, here, when(s.other[0].modified)),
+    h('div', { class: 'row-flex' },
+      btn(say('ns_bring', there), () => savesBring(others, ours, say('ns_bring', there)), s.slots.length ? '' : 'primary', { disabled: gameBusy(), 'data-focus': 'other-saves' }),
+      s.slots.length > 0 && btn(say('ns_send', there), () => savesBring(ours, others, say('ns_send', there)), '', { disabled: gameBusy() })));
+  // Those of other ports, which are only read: they come as a copy, and the player says whether to use it.
+  const outside = panel(say('so_title'), say('so_sub'), found.map((o) => optionRow(o.name, [`${say(o.slots === 1 ? 'saves_slots_1' : 'saves_slots', o.slots)} \u00b7 ${when(o.modified)}`, h('span', { class: 'lib-line' }, h('bdi', { class: 'path', dir: 'ltr' }, o.path))],
+    btn(say('so_bring'), () => take(o.path), '', { disabled: gameBusy(), 'data-focus': `saves-${o.path}` }))), h('p', { class: 'note' }, say(found.length ? 'so_more' : 'so_none', say('saves_import'))));
+  // Always in sight, at the foot of the panel.
+  const keys = h('div', { class: 'g-actions' }, btn(say('saves_keep'), async () => {
     const name = await dialog(say('saves_copy_name'), { input: '' });
     if (name != null) await savesDo('keep', name);
-  }, 'primary', { disabled: !s.slots.length }), btn(say('saves_import_zip'), () => bring({ filters: [{ name: 'ZIP', extensions: ['zip'] }] })), btn(say('saves_import'), () => bring({ directory: true }))), h('div', { class: 'stack' },
-    panel(say('saves_now'), null, s.slots.length ? h('div', { class: 'tw' }, h('table', null, s.slots.map((x) => h('tr', null, h('td', null, x.name), h('td', { class: 'note' }, when(x.modified)), h('td', { class: 'r note' }, bytes(x.bytes)), h('td', { class: 'r' }, btn(say('yes_delete'), () => savesDo('delete_slot', x.id, say('saves_q_slot', x.name), true), 'quiet danger')))))) : h('p', { class: 'note' }, say('saves_none')),
-      s.slots.length > 0 && h('div', { style: 'margin-top:12px' }, btn(say('saves_start_over'), () => savesDo('start_over', '', say('saves_q_start'))))),
-    copiesPanel(s))];
+  }, 'primary', { disabled: !s.slots.length }), btn(say('saves_import_zip'), () => pick({ filters: [{ name: 'ZIP', extensions: ['zip'] }] }), 'quiet'), btn(say('saves_import'), () => pick({ directory: true }), 'quiet'),
+    btn(say('open_folder'), () => attempt('open_folder', { which: 'saves', native: nativeOn() }), 'quiet', { 'data-focus': 'saves-open' }));
+  if (!s.slots.length && !s.copies.length) return [head('saves'), h('div', { class: 'stack lib' },
+    h('section', { class: 'panel state is-empty' }, icon('saves'), h('span', { class: 'eyebrow' }, here), h('b', null, say('saves_none').replace(/[.。]$/, '')), h('p', { class: 'note' }, say('saves_copies_sub')), copyFailed(s)), other, outside, keys)];
+  return [head('saves'), h('div', { class: 'stack lib' },
+    panel(null, null, partHead(`${say('saves_now')} \u00b7 ${here}`, s.slots.length > 0 && btn(say('saves_start_over'), () => savesDo('start_over', '', say('saves_q_start')), 'quiet')),
+      s.slots.length ? h('div', { class: 'tw' }, h('table', null, s.slots.map((x) => h('tr', null, h('td', null, h('bdi', null, x.name)), h('td', { class: 'note' }, when(x.modified)), h('td', { class: 'r note' }, bytes(x.bytes)), h('td', { class: 'r' }, btn(say('yes_delete'), () => savesDo('delete_slot', x.id, say('saves_q_slot', x.name), true), 'quiet danger')))))) : h('p', { class: 'note' }, say('saves_none'))),
+    other, outside, copiesPanel(s), keys)];
 };
 
+/** A folder: where it is, what is said of it, the ways to it, and what is done with it. */
+const folderRow = (path, note, links, ...actions) => optionRow(say('st_folder'), [h('bdi', { class: 'path' }, path), note && h('span', { class: 'lib-line' }, note), h('span', { class: 'row-flex lib-links' }, links)], h('div', { class: 'row-flex' }, actions));
+
 PAGES.storage = async () => {
-  const s = await attempt('storage_state', { measure: !!S.measured });
+  const s = await attempt('storage_state', { measure: !!S.measured, native: nativeOn() });
   if (!s) return [head('storage')];
   const act = async (what, path = '', question, danger) => {
     if (question && !(await ask(question, { danger, yes: say(danger ? 'yes_delete' : 'st_restore') }))) return;
@@ -1001,16 +1639,17 @@ PAGES.storage = async () => {
     await reload();
     draw();
   };
-  const size = (p) => h('b', { class: 'num' }, !p.exists ? say('st_empty') : p.bytes == null ? '' : bytes(p.bytes));
-  const settings = toml() ? s.settings_toml : s.settings;
-  return [head('storage', btn(say('st_measure'), () => { S.measured = true; S.cache = null; draw(); })), h('div', { class: 'stack' },
-    cachePanel(),
-    h('div', { class: 'cols' },
-      h('section', { class: 'panel' }, h('div', { class: 'spread' }, h('h2', null, say('st_saves')), size(s.saves)), h('p', { class: 'path', style: 'margin-top:6px' }, s.saves.path)),
-      h('section', { class: 'panel' }, h('div', { class: 'spread' }, h('h2', null, say('st_settings')), size(settings)), h('p', { class: 'path', style: 'margin-top:6px' }, settings.path))),
-    panel(say('st_backups'), say('st_backups_sub'), h('p', { class: 'path', style: 'margin-bottom:12px' }, s.backups), h('div', { class: 'row-flex' }, btn(say('st_backup'), () => act('backup'), 'primary'), btn(say('st_restore'), async () => { const p = await T.dialog.open({ defaultPath: s.backups, filters: [{ name: 'ZIP', extensions: ['zip'] }] }); if (p) await act('restore', p, say('st_q_restore')); }),
-      btn(say('st_move'), async () => { const p = await T.dialog.open({ directory: true }); if (p) await saveAndReload((c) => { c.backups_dir = p; }); }, 'quiet'), btn(say('open_folder'), () => attempt('open_folder', { which: 'backups' }), 'quiet'))),
-    panel(say('st_driver'), say('st_driver_sub'), btn(say('st_delete'), () => act('purge_driver', '', say('st_q_driver'), true), 'danger', { disabled: working() })))];
+  const place = (name, p) => optionRow(name, h('bdi', { class: 'path' }, p.path), h('span', { class: 'lib-size num' }, !p.exists ? say('st_empty') : p.bytes == null ? '' : bytes(p.bytes)));
+  const settings = toml() && !nativeOn() ? s.settings_toml : s.settings;
+  return [head('storage'), h('div', { class: 'stack lib' },
+    cachePanel(btn(say('st_measure'), () => { S.measured = true; S.cache = null; draw(); }, 'quiet')),
+    rowPanel(say('st_virage'), say('st_virage_sub'), h('div', { class: 'row-flex' }, h('span', { class: 'lib-size num' }, s.virage.bytes ? bytes(s.virage.bytes) : say('st_empty')),
+      btn(say('st_delete'), () => act('purge_virage', '', say('st_q_virage'), true), 'quiet danger', { disabled: working() || !s.virage.bytes }))),
+    h('section', { class: 'panel' }, place(say('st_saves'), s.saves), place(say('st_settings'), settings)),
+    !nativeOn() && panel(say('st_backups'), say('st_backups_sub'), folderRow(s.backups, null,
+      [btn(say('st_move'), async () => { const p = await T.dialog.open({ directory: true }); if (p) await saveAndReload((c) => { c.backups_dir = p; }); }, 'quiet'), btn(say('open_folder'), () => attempt('open_folder', { which: 'backups' }), 'quiet')],
+      btn(say('st_restore'), async () => { const p = await T.dialog.open({ defaultPath: s.backups, filters: [{ name: 'ZIP', extensions: ['zip'] }] }); if (p) await act('restore', p, say('st_q_restore')); }), btn(say('st_backup'), () => act('backup'), 'primary'))),
+    rowPanel(say('st_driver'), say('st_driver_sub'), btn(say('st_delete'), () => act('purge_driver', '', say('st_q_driver'), true), 'quiet danger', { disabled: working() })))];
 };
 
 // ---- versions ----
@@ -1059,6 +1698,7 @@ function syncReleases() {
   if (['versions', 'news'].includes(S.page) || (S.page === 'play' && !S.boot.chosen)) draw();
   else {
     $('vs-update')?.replaceChildren(...updateNotice());
+    foldNotices();
     nav();
   }
 }
@@ -1066,7 +1706,9 @@ function syncReleases() {
 function newer() {
   const launcher = S.update?.launcher_newer && S.update.manifest.launcher;
   const engine = recommended() || S.boot.engine_online;
-  return { launcher: launcher ? launcher.tag || launcher.version : '', engine: engine && !engineInstalled(engine) ? engine.tag : '' };
+  // SUSPECT NATIVE: one newer than the one installed. One to install for the first time says so under its name.
+  const native = S.update?.native_newer && nativeOffer() === 'update' && S.update.manifest.native;
+  return { launcher: launcher ? launcher.tag || launcher.version : '', engine: engine && !engineInstalled(engine) && !classicBarred() ? engine.tag : '', native: native ? native.tag || native.version || '' : '' };
 }
 /** One quiet line on the first page for what is newer. Closed, it stays away until there is another version. */
 function updateNotice() {
@@ -1078,26 +1720,31 @@ function updateNotice() {
   const launcher = unseen(all.launcher, closed.launcher);
   // Without an engine the big button gets it.
   const engine = S.boot.chosen ? unseen(all.engine, closed.engine) : '';
-  if (!launcher && !engine) return [];
-  const text = launcher && engine ? say('v_news_both', launcher, engine) : launcher ? say('v_news_launcher', launcher) : say('v_news_engine', engine);
+  const native = unseen(all.native, closed.native);
+  if (!launcher && !engine && !native) return [];
+  const text = [launcher && engine ? say('v_news_both', launcher, engine) : launcher ? say('v_news_launcher', launcher) : engine && say('v_news_engine', engine), native && say('v_news_native', native)].filter(Boolean).join(' \u00b7 ');
   return [h('div', { class: 'vs-notice', role: 'status' }, h('span', { dir: 'auto' }, text),
-    btn(say('v_news_see'), async () => { await go('versions'); document.querySelector('.vu-card')?.scrollIntoView({ block: 'center' }); }),
+    btn(say('v_news_see'), async () => { await go('versions'); document.querySelector(launcher || engine ? '.vu-card' : '[data-action=native_update]')?.scrollIntoView({ block: 'center' }); }),
     h('button', { type: 'button', class: 'vs-notice-x', 'aria-label': say('close'), title: say('close'), onclick: async () => {
       $('vs-update')?.replaceChildren();
-      await save((c) => { c.update_closed = { launcher: launcher || closed.launcher || '', engine: engine || closed.engine || '' }; });
+      foldNotices();
+      await save((c) => { c.update_closed = { launcher: launcher || closed.launcher || '', engine: engine || closed.engine || '', native: native || closed.native || '' }; });
     } }, '×'))];
 }
-async function checkUpdates(quiet = false) {
+/** `known`: after an install, with the list the program already has while that one counts. */
+async function checkUpdates(quiet = false, known = false) {
   if (!S.boot.updates_configured || releaseBusy()) return;
   const channel = cfg().channel;
   releases.checking = true;
   resetReleases();
   syncReleases();
   try {
-    const next = await call('update_check');
+    const next = await call('update_check', { known });
     if (!Array.isArray(next?.manifest?.engines)) throw 'manifest_wrong';
     if (cfg().channel !== channel || next.manifest.channel !== channel) throw 'manifest_changed';
     S.update = next;
+    // The list says which SUSPECT NATIVE there is: what is offered is read again with it.
+    S.engines = (await readEngines()) || S.engines;
     await runtimeBytes(recommended());
   } catch (e) {
     const error = String(e?.message ?? e);
@@ -1115,13 +1762,29 @@ function downPanel() {
   if (!S.down) return null;
   const { what, done, total } = S.down;
   const pct = total > 0 ? Math.min(100, Math.max(0, done * 100 / total)) : 0;
-  return h('div', { id: 'down', class:'vu-progress' },
-    h('div', { class:'spread note num' }, h('span', null, say('downloading', what)), h('span', null, total > 0 ? bytes(done)+' / '+bytes(total) : bytes(done))),
-    h('div', { class:'spread' },
-      h('div', { class:'meter', style:'flex:1', role:'progressbar', 'aria-label':say('downloading', what),
-        'aria-valuemin':'0', 'aria-valuemax':'100','aria-valuenow':total ? Math.round(pct) : null },
-        h('i', { style:'width:'+pct+'%' })),
+  // The pace and the time left are the backend's measures; two seconds without a message and they are no longer true.
+  const fresh = S.down.at && Date.now() - S.down.at < 2000;
+  const pace = [fresh && S.down.rate != null && say('rate_per_s', bytes(S.down.rate)), fresh && eta(S.down.eta_s)].filter(Boolean).join(' \u00b7 ');
+  // The same card as the preparation's: what and how far, the bar, and what was measured.
+  return h('div', { id: 'down', class:'vu-progress progress' },
+    h('div', { class:'spread num' }, h('span', { class:'note' }, say('downloading', what)), h('span', { class:'p-pct' }, total > 0 ? percent(Math.floor(pct)) : '')),
+    h('div', { class:`meter${total > 0 ? '' : ' is-open'}`, role:'progressbar', 'aria-label':say('downloading', what),
+      'aria-valuemin':'0', 'aria-valuemax':'100','aria-valuenow':total ? Math.round(pct) : null },
+      h('i', { style:'width:'+pct+'%' })),
+    h('div', { class:'spread' }, h('span', { class:'measure num' }, [total > 0 ? bytes(done)+' / '+bytes(total) : bytes(done), pace].filter(Boolean).join(' \u00b7 ')),
       btn(say('cancel'), () => attempt('cancel_download'), 'quiet', { disabled:total>0 && done>=total })));
+}
+/** The download, said again in the card that is there: its key is not another one at each message, which lost a press
+ * begun on the one before and the keyboard's place on it. */
+function tellDown() {
+  const at = $('down'), next = at && downPanel();
+  if (!next) return;
+  for (const s of ['.note', '.p-pct', '.measure']) at.querySelector(s).textContent = next.querySelector(s).textContent;
+  const bar = at.querySelector('.meter'), now = next.querySelector('.meter');
+  bar.className = now.className;
+  for (const a of ['aria-label', 'aria-valuenow']) now.hasAttribute(a) ? bar.setAttribute(a, now.getAttribute(a)) : bar.removeAttribute(a);
+  bar.firstChild.style.width = now.firstChild.style.width;
+  at.querySelector('.btn').disabled = next.querySelector('.btn').disabled;
 }
 /** What an engine update does to the shaders the player has; '' when it is not known. */
 function shadersText(release) {
@@ -1138,6 +1801,8 @@ async function installRelease(method, release) {
   const pinned = method === 'engine_download';
   if (!launcher && !pinned && !compatibleRelease(release)) { toast(say('e_launcher_old'), true); return; }
   const args = launcher || pinned ? {} : { tag:release.tag };
+  const looked = !!S.update;
+  let again = false;
   releases.installing = true;
   releases.lastError = '';
   const extra = launcher ? 0 : await runtimeBytes(release);
@@ -1149,6 +1814,7 @@ async function installRelease(method, release) {
     resetReleases();
     await reload();
     await refreshChecks();
+    again = looked;
     toast(say('done'));
   } catch (e) {
     const error = String(e?.message ?? e);
@@ -1160,6 +1826,64 @@ async function installRelease(method, release) {
     releases.installing = false;
     draw();
   }
+  // What else is newer: the list went with what was installed, and the other card lost its button.
+  if (again) await checkUpdates(true, true);
+}
+/** SUSPECT NATIVE alone, installed or updated when the player asks for it in Versions. Classic and the saved games stay as they are. */
+async function nativeUpdate() {
+  if (releaseBusy()) return;
+  if (gameBusy()) { toast(say('e_running'), true); return; }
+  const looked = !!S.update;
+  let again = false;
+  releases.installing = true;
+  releases.lastError = '';
+  S.down = { what: ENGINES.native, done: 0, total: S.update?.manifest?.native?.size || 0, native: true };
+  draw();
+  try {
+    await call('native_update');
+    resetReleases();
+    await reload();
+    await refreshChecks();
+    again = looked;
+    toast(say('done'));
+  } catch (e) {
+    const error = String(e?.message ?? e);
+    if (error.split(':')[0] === 'no_release') resetReleases();
+    releases.lastError = error;
+    toast(errorText(e), true);
+  } finally {
+    S.down = null;
+    releases.installing = false;
+    draw();
+  }
+  if (again) await checkUpdates(true, true);
+}
+/** The SUSPECT NATIVE from before the last update, in place of the one there: it was kept, so nothing is downloaded, and the newer one is kept the same way. */
+async function nativeBack() {
+  const { before, version } = S.engines.native;
+  if (releaseBusy() || gameBusy() || !await ask(say('v_q_back', before, version), { yes: say('v_back', before) })) return;
+  await localChange('native_back');
+  // (One that had come to harm is gone, and with it the button.)
+  S.engines = (await readEngines()) || S.engines;
+  draw();
+}
+/** The launcher and then SUSPECT NATIVE with one press. The launcher that opens again does the second half (`nativeNext`): the settings tell it, with the version that asked. */
+async function updateBoth() {
+  if (releaseBusy()) return;
+  if (gameBusy()) { toast(say('e_running'), true); return; }
+  await save((c) => { c.native_next = S.boot.version; });
+  await installRelease('launcher_update', S.update.manifest.launcher);
+  // (Only where it failed: else the settings are the new launcher's by now.)
+  if (releases.lastError) await save((c) => { c.native_next = ''; });
+}
+/** Once, and never by the launcher that asked: there again, it was not replaced. */
+async function nativeNext() {
+  const from = cfg().native_next;
+  if (!from) return;
+  await save((c) => { c.native_next = ''; });
+  if (from === S.boot.version || nativeOffer() !== 'update') return;
+  await go('versions');
+  await nativeUpdate();
 }
 async function getEngine() {
   if (releaseBusy() || S.boot.chosen) return;
@@ -1198,12 +1922,12 @@ function updateCard(launcher) {
   const label=say(restart ? 'v_restart' : 'v_get');
   const tag=release?.tag || release?.version;
   return h('section',{class:'panel vu-card'+(available ? ' vu-available' : ''), 'data-component':launcher?'launcher':'engine'},
-    h('div',{class:'spread'},h('h2',null,title),h('bdi',{class:'tag'},current || say('v_not_installed'))),
-    h('p',{class:'sub'},say(launcher?'v_launcher_only':'v_engine_only')),
+    h('div',{class:'vu-text'},h('h2',null,title,' ',h('bdi',{class:'tag'},current || say('v_not_installed'))),
+    h('p',{class:'hint'},say(launcher?'v_launcher_only':'v_engine_only')),
     available && h('div',{class:'vu-target'},h('bdi',null,tag),release.size>0 && (launcher || !engineInstalled(release)) &&
       h('span',{class:'note num vu-size'},launcher ? packageSize(release.size) : releaseSizeText(release))),
     incompatible && h('p',{class:'note'},say('e_launcher_old')),
-    available && !launcher && shadersText(release) && h('p',{class:'note vu-shaders'},shadersText(release)),
+    available && !launcher && shadersText(release) && h('p',{class:'note vu-shaders'},shadersText(release))),
     available && btn(label,()=>installRelease(action,release), 'primary',
       {disabled:releaseBusy() || gameBusy() || incompatible,'data-action':action,'aria-label':title+' · '+label}),
     !available && m && h('p',{class:'note vu-outcome'},say(current && (launcher ? !!m.launcher :
@@ -1226,10 +1950,16 @@ function updateControls() {
       S.updateError && h('p',{class:'badt'},errorText(S.updateError)),
       releases.lastError && h('p',{class:'badt'},errorText(releases.lastError)),
       gameBusy() && h('p',{class:'note'},say('e_running'))),
-    downPanel());
+    // SUSPECT NATIVE's download is said beside its own row.
+    !S.down?.native && downPanel(),
+    S.update?.launcher_newer && S.update.manifest.launcher && nativeOffer()==='update' && optionRow(say('v_both'),say('v_both_about'),
+      btn(say('v_restart'),updateBoth,'primary',{disabled:releaseBusy() || gameBusy(),'data-action':'update_both'})),
+    h('div',{class:'vu-grid'},updateCard(false),updateCard(true)));
 }
 async function localChange(command,args) {
   if (releaseBusy() || gameBusy()) return;
+  const looked = !!S.update;
+  let again = false;
   releases.changing = true;
   draw();
   try {
@@ -1238,9 +1968,11 @@ async function localChange(command,args) {
       resetReleases();
       await reload();
       await refreshChecks();
-      if (command === 'engine_add_local') toast(say('done'));
+      again = looked;
+      if (['engine_add_local', 'native_back'].includes(command)) toast(say('done'));
     }
   } finally { releases.changing = false; draw(); }
+  if (again) await checkUpdates(true, true);
 }
 PAGES.versions = async () => {
   const b=S.boot;
@@ -1257,26 +1989,49 @@ PAGES.versions = async () => {
   if (bundled && engineRelease && bundled.tag!==engineRelease.tag && !extras.some(e=>e.tag===bundled.tag)
     && !b.engines.some(e=>e.tag===bundled.tag)) extras.push(bundled);
   for (const release of [engineRelease || bundled, ...extras]) await runtimeBytes(release);
-  const localPanel=panel(say('v_installed'),null,
+  // The versions below are Classic's; SUSPECT NATIVE has one, and the one before it to go back to.
+  const enginesPanel=S.engines&&panel(say('engine'),null,Object.keys(ENGINES).map(k=>{
+    const version=!S.engines[k].installed?say('v_not_installed'):String(k==='classic'&&b.chosen||S.engines[k].version||'').replace(/^(?=\d)/,'v');
+    const use=S.engines.active===k?h('span',{class:'tag on'},say('v_in_use')):
+      btn(say('v_use'),()=>pickEngine(k),'',{disabled:disabled||!!engineBar(k),'data-engine':k,'aria-label':ENGINES[k]+' \u00b7 '+say('v_use')});
+    // The program has a SUSPECT NATIVE to fetch for this card: the first one, or one newer than the one here.
+    const offer=k==='native'&&nativeOffer();
+    const get=offer&&btn(say(offer==='install'?'v_install':'v_update'),nativeUpdate,offer==='install'?'primary':'',
+      {disabled,'data-action':'native_update','data-focus':'native-update','aria-label':ENGINES[k]+' \u00b7 '+say(offer==='install'?'v_install':'v_update')});
+    const back=k==='native'&&S.engines[k].before&&btn(say('v_back',S.engines[k].before),nativeBack,'quiet',
+      {disabled,'data-action':'native_back','aria-label':ENGINES[k]+' \u00b7 '+say('v_back',S.engines[k].before)});
+    // "Use" and "In use" have one place, whichever the row has.
+    const row=optionRow(ENGINES[k],say('eng_'+k+'_about'),h('div',{class:'row-flex'},back,get,(!get||offer==='update')&&h('span',{class:'lib-use'},use)));
+    const next=offer&&S.update?.manifest?.native;
+    if(next) row.querySelector('.hint').append(h('div',{class:'note num'},[next.tag||next.version,next.size>0&&packageSize(next.size)].filter(Boolean).join(' \u00b7 ')));
+    if(k==='native'&&S.down?.native) {row.classList.add('has-down');row.append(downPanel());}
+    const barred=engineBar(k)&&engineBar(k)!=='no_engine';
+    row.querySelector('.name').append(...[!barred&&k==='classic'&&h('span',{class:'tag'},say('eng_safe')),version&&h('bdi',{class:'tag'},version)].filter(Boolean).flatMap(t=>[' ',t]));
+    if(engineBar(k)&&engineBar(k)!=='no_engine') row.querySelector('.hint').append(h('div',{class:'badt'},whyText(engineBar(k))));
+    return row;
+  }));
+  const localPanel=panel(null,null,
+    partHead(S.engines?say('v_installed')+' \u00b7 '+ENGINES.classic.replace(' ','\u00a0'):say('v_installed'),
+      btn(say('v_add_folder'),()=>add({directory:true}),'quiet',{disabled}),
+      btn(say('v_add_zip'),()=>add({filters:[{name:'ZIP',extensions:['zip']}]}),'quiet',{disabled})),
     b.engines.length ? h('div',{class:'tw'},h('table',null,b.engines.map(e=>h('tr',null,
-      h('td',null,h('bdi',null,e.tag),e.tag===b.chosen && h('span',{class:'tag'},say('v_in_use'))),
+      h('td',null,h('bdi',null,e.tag)),
       h('td',null,h('span',{class:'tag'},say('v_'+(['signed','official'].includes(e.source)?e.source:'local'))),
         e.tag.includes('-') && h('span',{class:'tag warn'},say('v_prerelease'))),
       h('td',{class:'note'},when(e.installed)),
+      h('td',{class:'lib-use'},e.tag===b.chosen ? h('span',{class:nativeOn()?'tag':'tag on'},say(nativeOn()?'v_picked':'v_in_use')) :
+        btn(say('v_use'),()=>localChange('engine_select',{tag:e.tag}),'',{disabled})),
       h('td',{class:'r'},
-        e.tag!==b.chosen && btn(say('v_use'),()=>localChange('engine_select',{tag:e.tag}),'',{disabled}),
         btn(say('v_remove'),async()=>{
-          if(await ask(say('v_q_remove',e.tag),{yes:say('yes_delete'),danger:true})) await localChange('engine_remove',{tag:e.tag});
+          if(await ask([say('v_q_remove',e.tag),b.mods.radio.includes(e.tag)&&say('v_q_radio')].filter(Boolean).join(' '),{yes:say('yes_delete'),danger:true})) await localChange('engine_remove',{tag:e.tag});
         },'quiet danger',{disabled})))))) :
-      h('p',{class:'note'},say('v_not_installed')),
-    h('div',{class:'row flex vu-local'},
-      btn(say('v_add_folder'),()=>add({directory:true}),'quiet',{disabled}),
-      btn(say('v_add_zip'),()=>add({filters:[{name:'ZIP',extensions:['zip']}]}),'',{disabled})));
-  return [head('versions'),h('div',{class:'stack vu-updates'},
+      h('p',{class:'note'},say('v_not_installed')));
+  return [head('versions'),h('div',{class:'stack lib'},
     b.update_failed && h('div',{class:'callout'},say('v_failed',b.update_failed)),
+    classicNotice(),
+    enginesPanel,
     localPanel,
     updateControls(),
-    h('div',{class:'vu-grid'},updateCard(false),updateCard(true)),
     extras.length>0 && panel(say('v_other_versions'),null,extras.map(e=>optionRow(
       e.tag,!compatibleRelease(e)?say('e_launcher_old'):[releaseSizeText(e),shadersText(e),words(e.notes)].filter(Boolean).join(' · '),
       btn(say('v_install'),()=>installRelease(e===bundled?'engine_download':'engine_install',e),'',
@@ -1287,7 +2042,7 @@ PAGES.versions = async () => {
 // ---- diagnostics ----
 
 function chart(values) {
-  const W = 1000, H = 174, L = 50, B = 168;
+  const W = 1000, H = 174, L = 62, B = 168;
   const sorted = [...values].sort((a, b) => a - b);
   const max = sorted[sorted.length - 1] || 1;
   const top = Math.min(max, Math.max(50, 2 * sorted[Math.floor(sorted.length * 0.97)]));
@@ -1302,25 +2057,32 @@ function chart(values) {
   };
   const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'none', role: 'img', 'aria-label': say('d_curve') });
   const marks = [0, 16.7, 33.3, top].filter((v, i, a) => v <= top && (i === 3 || v < top * 0.9) && a.indexOf(v) === i);
-  for (const v of marks) svg.append(el('line', { x1: L, x2: W, y1: y(v), y2: y(v), stroke: '#263322', 'stroke-width': 1, 'vector-effect': 'non-scaling-stroke' }));
-  svg.append(el('path', { d: values.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(v).toFixed(1)}`).join(''), stroke: '#bcf72e', 'stroke-width': 2, 'vector-effect': 'non-scaling-stroke' }));
-  values.forEach((v, i) => { if (v > top) svg.append(el('path', { d: `M${x(i) - 9} 8h18l-9-8z`, fill: '#F2B53C', stroke: 'none' })); });
-  const cross = el('line', { y1: 0, y2: B, stroke: '#A6B0A3', 'stroke-width': 1, 'vector-effect': 'non-scaling-stroke', visibility: 'hidden' });
+  for (const v of marks) svg.append(el('line', { x1: L, x2: W, y1: y(v), y2: y(v), class: 'c-grid', 'stroke-width': 1, 'vector-effect': 'non-scaling-stroke' }));
+  const line = values.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(v).toFixed(1)}`).join('');
+  const fill = el('linearGradient', { id: 'c-fill', x1: 0, x2: 0, y1: 0, y2: 1 });
+  fill.append(el('stop', { offset: 0, class: 'c-fill-top' }), el('stop', { offset: 1, class: 'c-fill-end' }));
+  svg.append(fill, el('path', { d: `${line}L${W} ${B}L${L} ${B}Z`, class: 'c-area', fill: 'url(#c-fill)' }), el('path', { d: line, class: 'c-line', 'stroke-width': 2, 'vector-effect': 'non-scaling-stroke' }));
+  values.forEach((v, i) => { if (v > top) svg.append(el('path', { d: `M${x(i) - 9} 8h18l-9-8z`, class: 'c-over' })); });
+  const cross = el('line', { y1: 0, y2: B, class: 'c-cross', 'stroke-width': 1, 'vector-effect': 'non-scaling-stroke', visibility: 'hidden' });
   svg.append(cross);
   const tip = h('div', { class: 'tip', hidden: true });
-  const labels = marks.map((v) => h('span', { class: 'note num', style: `position:absolute;left:0;top:${y(v)}px;transform:translateY(-55%);font-size:clamp(11px,.83vw,15px)` }, num(v)));
-  const box = h('div', { class: 'chart' }, labels, svg, tip);
+  // In hundredths of the drawing's height, which the page gives: each figure stays at its line.
+  const labels = marks.map((v) => h('span', { class: 'c-mark num', style: `top:${(100 * y(v)) / H}%` }, num(v)));
+  const dot = h('i', { class: 'c-dot', hidden: true });
+  const box = h('div', { class: 'chart', dir: 'ltr' }, labels, svg, dot, tip);
   box.addEventListener('pointermove', (e) => {
     const r = svg.getBoundingClientRect();
     const i = Math.min(values.length - 1, Math.max(0, Math.round((((e.clientX - r.left) / r.width) * W - L) / ((W - L) / Math.max(1, values.length - 1)))));
     cross.setAttribute('x1', x(i));
     cross.setAttribute('x2', x(i));
     cross.setAttribute('visibility', 'visible');
-    tip.hidden = false;
+    tip.hidden = dot.hidden = false;
+    dot.style.left = `${(100 * x(i)) / W}%`;
+    dot.style.top = `${(100 * y(values[i])) / H}%`;
     tip.textContent = `${num(values[i], 1)} ms · ${num(1000 / (values[i] || 1))} FPS`;
-    tip.style.left = `${Math.min(92, Math.max(8, (100 * x(i)) / W))}%`;
+    tip.style.left = `${Math.min(89, Math.max(11, (100 * x(i)) / W))}%`;
   });
-  box.addEventListener('pointerleave', () => { tip.hidden = true; cross.setAttribute('visibility', 'hidden'); });
+  box.addEventListener('pointerleave', () => { tip.hidden = dot.hidden = true; cross.setAttribute('visibility', 'hidden'); });
   return box;
 }
 
@@ -1330,21 +2092,26 @@ const digits = (key) => (['vram', 'shared', 'draws'].includes(key) ? 0 : 1);
 async function sessionPanel(s) {
   const m = s.summary;
   const rows = [];
-  const add = (key, v) => { if (v != null && v !== 0) fact(rows, say(`m_${key}`), `${num(v, digits(key))}${unit(key)}`); };
-  add('real_fps', realFps(s)); add('world_fps', m.world_fps); add('presented_fps', m.presented_fps); add('low1', s.stats?.low1_fps); add('low01', s.stats?.low01_fps); add('mean_ms', s.stats?.mean_ms); add('p95_ms', s.stats?.p95_ms); add('p99_ms', s.stats?.p99_ms);
+  const add = (key, v) => { if (v != null && v !== 0) fact(rows, say(`m_${key}`), amount(num(v, digits(key)), unit(key))); };
+  // The three a session is judged by go first, as figures; the rest is the list below.
+  const figures = [['real_fps', realFps(s)], ['low1', s.stats?.low1_fps], ['p95_ms', s.stats?.p95_ms]].filter(([, v]) => v != null && v !== 0).map(([key, v]) => stat(say(`m_${key}`), amount(num(v, digits(key)), unit(key))));
+  add('world_fps', m.world_fps); add('presented_fps', m.presented_fps); add('low01', s.stats?.low01_fps); add('mean_ms', s.stats?.mean_ms); add('p99_ms', s.stats?.p99_ms);
   add('prep_ms', m.prep_ms); add('gpu_ms', m.gpu_ms); add('gpu_wait_ms', m.gpu_wait_ms); add('draws', m.draws); add('shared', m.shared_peak_mb);
   fact(rows, say('m_hitches'), num(m.hitches_100));
   let curve = null;
   try { curve = await call('session_curve', { id: s.id }); } catch { /* said below */ }
   const pct = m.vram_budget_mb ? Math.round((100 * m.vram_peak_mb) / m.vram_budget_mb) : 0;
   const report = (await attempt('report_text', { id: s.id })) || '';
-  return h('div', { class: 'stack' },
+  // (Measuring, DRED and asynchronous compute are turned on and off with SUSPECT CLASSIC in use: with SUSPECT NATIVE no switch of theirs is there.)
+  const advice = [badEnd(s) && causeText(causeOf(s)), ...adviceOf(s)].filter(Boolean), unmeasured = nativeOn() || ofNative(s) ? 'd_no_curve_native' : 'd_no_curve';
+  return [
     panel(`${when(s.id)} · ${s.engine}`, `${say(`end_${s.outcome}`)}${m.device_error ? ` · ${m.device_error}` : ''}`,
-      m.vram_budget_mb > 0 && h('div', { style: 'margin-bottom:16px' }, h('div', { class: 'spread note num', style: 'margin-bottom:5px' }, h('span', null, say('d_memory', num(m.vram_peak_mb), num(m.vram_budget_mb), pct)), h('span', null, say(`mem_${s.vram_state}`))), h('div', { class: `meter ${s.vram_state}` }, h('i', { style: `width:${Math.min(100, pct)}%` }))),
-      s.advice.length > 0 && h('ul', { class: 'checks', style: 'margin-bottom:16px' }, s.advice.map((a) => h('li', { class: 'warn-c' }, icon('info'), say(toml() && has(`ad_${a}_later`) ? `ad_${a}_later` : `ad_${a}`)))),
-      h('dl', { class: 'facts', style: 'max-width:520px' }, rows)),
-    panel(say('d_curve'), curve?.length ? say('d_curve_note') : say('d_no_curve'), curve?.length > 1 && chart(curve)),
-    panel(say('d_share'), say('d_share_sub'), h('div', { class: 'row-flex' }, copyButton(report), btn(say('d_zip'), () => makeZip(false)), btn(say('d_zip_dump'), async () => { if (await ask(say('d_q_dump'), { yes: say('d_zip') })) await makeZip(true); }, 'quiet')), h('pre', null, report)));
+      h('div', { class: 'stats m-figures' }, figures),
+      m.vram_budget_mb > 0 && h('div', { class: 'm-memory' }, h('div', { class: 'spread note num' }, h('span', null, say('d_memory', num(m.vram_peak_mb), num(m.vram_budget_mb), pct)), stateText({ ok: 'ok', tight: 'warn', over: 'bad' }[s.vram_state] || '', say(`mem_${s.vram_state}`))), h('div', { class: `meter ${s.vram_state}` }, h('i', { style: `width:${Math.min(100, pct)}%` }))),
+      advice.length > 0 && h('ul', { class: 'checks' }, advice.map((text) => h('li', { class: 'warn-c' }, icon('info'), text))),
+      h('dl', { class: 'facts is-two' }, rows)),
+    panel(say('d_curve'), curve?.length ? say('d_curve_note') : say(unmeasured), curve?.length > 1 && chart(curve)),
+    panel(say('d_share'), say('d_share_sub'), h('div', { class: 'row-flex' }, copyButton(report), btn(say('d_zip'), () => makeZip(false)), btn(say('d_zip_dump'), async () => { if (await ask(say('d_q_dump'), { yes: say('d_zip') })) await makeZip(true); }, 'quiet')), report && h('pre', { class: 'm-text' }, report))];
 }
 
 function copyButton(text) {
@@ -1365,7 +2132,7 @@ const settingWord = (key, word) => (OPTION_TEXT[key] ? wordOf(optionById(key) ||
 
 function comparePanel(c, two) {
   const mark = (l) => (l.change_pct == null || l.higher_is_better == null || Math.abs(l.change_pct) < 1 ? '' : (l.change_pct > 0) === l.higher_is_better ? 'good' : 'badt');
-  const show = (l, v) => (v == null ? '-' : `${num(v, digits(l.key))}${unit(l.key)}`);
+  const show = (l, v) => amount(num(v, digits(l.key)), unit(l.key));
   return panel(say('d_compare'), `A: ${when(two[0])} · B: ${when(two[1])}`, h('div', { class: 'tw' }, h('table', null, h('tr', null, h('th', null, say('m_metric')), h('th', { class: 'r' }, 'A'), h('th', { class: 'r' }, 'B'), h('th', { class: 'r' }, say('m_change'))),
     c.lines.map((l) => h('tr', null, h('td', null, say(`m_${l.key}`)), h('td', { class: 'r' }, show(l, l.a)), h('td', { class: 'r' }, show(l, l.b)), h('td', { class: `r ${mark(l)}` }, l.change_pct == null ? '-' : `${l.change_pct > 0 ? '+' : ''}${percent(l.change_pct, 1)}`))),
     c.different.map(([k, a, b]) => h('tr', null, h('td', { class: 'note' }, has(`o_${k}`) ? say(`o_${k}`) : has(`x_${k}`) ? say(`x_${k}`) : nameOf(k)), h('td', { class: 'r note' }, a ? settingWord(k, a) : '-'), h('td', { class: 'r note' }, b ? settingWord(k, b) : '-'), h('td'))))));
@@ -1378,156 +2145,290 @@ PAGES.diag = async () => {
   const two = [...S.picked].sort((a, b) => a - b);
   const compared = two.length === 2 ? await attempt('session_compare', { a: two[0], b: two[1] }) : null;
   const log = S.log;
-  return [head('diag'), h('div', { class: 'stack' },
-    panel(say('d_sessions'), all.length > 1 ? say('d_compare_hint') : null, all.length ? [h('div', { class: 'tw', style: 'max-height:300px;overflow-y:auto' }, h('table', null, h('tr', null, h('th'), h('th', null, say('d_when')), h('th', null, say('d_engine')), h('th', { class: 'r' }, say('m_real_fps')), h('th', { class: 'r' }, say('m_low1')), h('th', { class: 'r' }, say('d_minutes')), h('th', null, say('d_end'))),
+  return [head('diag'), h('div', { class: 'stack m-list' },
+    !all.length ? h('section', { class: 'panel state is-empty' }, icon('diag'), h('span', { class: 'eyebrow' }, say('d_sessions')), h('b', null, say('d_none').replace(/[.。]$/, ''))) : panel(say('d_sessions'), all.length > 1 ? say('d_compare_hint') : null, [h('div', { class: 'tw m-sessions' }, h('table', null, h('tr', null, h('th'), h('th', null, say('d_when')), h('th', null, say('d_engine')), h('th', { class: 'r' }, say('m_real_fps')), h('th', { class: 'r' }, say('m_low1')), h('th', { class: 'r' }, say('d_minutes')), h('th', null, say('d_end'))),
       all.map((s) => h('tr', { class: `pick ${s === open ? 'sel' : ''}`, onclick: () => { S.open = s.id; draw(); } }, h('td', null, h('input', { type: 'checkbox', checked: S.picked.has(s.id), 'aria-label': say('d_compare'), onclick: (e) => { e.stopPropagation(); if (S.picked.has(s.id)) S.picked.delete(s.id); else { if (S.picked.size === 2) S.picked.delete([...S.picked][0]); S.picked.add(s.id); } draw(); } })),
-        h('td', null, whenShort(s.id), s.label && h('span', { class: 'note' }, ` ${s.label}`)), h('td', null, s.engine), h('td', { class: 'r' }, num(realFps(s), 1)), h('td', { class: 'r' }, num(s.stats?.low1_fps, 1)), h('td', { class: 'r' }, num(s.summary.minutes, 1)), h('td', null, h('span', { class: `tag ${['crash', 'gpu', 'error'].includes(s.outcome) ? 'bad' : ''}` }, say(`end_${s.outcome}`))))))),
-    S.picked.size > 0 && h('div', { style: 'margin-top:12px' }, btn(say('d_forget'), async () => {
+        h('td', null, h('span', { class: 'm-when' }, whenShort(s.id)), s.label && h('span', { class: 'note' }, ` ${s.label}`)), h('td', null, s.engine), h('td', { class: 'r' }, num(realFps(s), 1)), h('td', { class: 'r' }, num(s.stats?.low1_fps, 1)), h('td', { class: 'r' }, num(s.summary.minutes, 1)), h('td', null, stateText(['crash', 'gpu', 'error'].includes(s.outcome) ? 'bad' : '', say(`end_${s.outcome}`))))))),
+    S.picked.size > 0 && h('div', { class: 'm-keys' }, btn(say('d_forget'), async () => {
       if (!(await ask(say('d_forget_q'), { yes: say('d_forget'), danger: true }))) return;
       await attempt('session_forget', { ids: [...S.picked] });
       S.picked.clear();
       draw();
-    }, 'quiet danger'))] : h('p', { class: 'note' }, say('d_none'))),
+    }, 'quiet danger'))]),
     compared && comparePanel(compared, two), open && (await sessionPanel(open)),
     !open && panel(say('d_share'), say('d_share_sub'), btn(say('d_zip'), () => makeZip(false), 'primary')),
-    h('section', { class: 'panel' }, toggle('measure', 'd_measure', 'd_measure_sub'), toggle('dred', 'd_dred', 'd_dred_sub'),
+    !nativeOn() && h('section', { class: 'panel' }, toggle('measure', 'd_measure', 'd_measure_sub'), toggle('dred', 'd_dred', 'd_dred_sub'),
       optionRow(say('stable'), S.boot.stable ? say('stable_sub', when(S.boot.stable)) : say('stable_none'), S.boot.stable ? btn(say('stable_go'), backToStable, '', { disabled: working() }) : h('span'))),
-    panel(say('d_log'), log?.name, h('div', { class: 'row-flex' }, btn(say('d_log_read'), async () => { S.log = await attempt('log_problems') || { lines: [] }; draw(); }), btn(say('open_folder'), () => attempt('open_folder', { which: 'logs' }), 'quiet')), log && (log.lines.length ? h('pre', null, log.lines.join('\n')) : h('p', { class: 'note', style: 'margin-top:10px' }, say('d_log_none')))))];
+    panel(say('d_log'), log?.name, h('div', { class: 'row-flex' }, btn(say('d_log_read'), async () => { S.log = await attempt('log_problems') || { lines: [] }; draw(); }), btn(say('open_folder'), () => attempt('open_folder', { which: 'logs' }), 'quiet')), log && (log.lines.length ? h('pre', { class: 'm-text' }, log.lines.join('\n')) : h('p', { class: 'note' }, stateText('ok', say('d_log_none'))))))];
 };
 
 // ---- mods ----
 
-const modsLocked = (tag, status) => !tag || !status || S.boot.busy || !!S.boot.running || !!S.down;
 async function refreshMods() {
   await reload();
   if (S.page === 'mods') await draw(false);
 }
 
-/** The menu in the game, which is VISE's: a start puts it in the engine chosen while the switch is on, and goes on
- * without it when it cannot (`mods.rs`). */
-function menuPanel(tag, status) {
-  const on = cfg().mod_menu;
-  const { problem } = S.boot.mods;
-  // An earlier menu that is still in the mods folder: this one stays as it is until that is out.
-  const earlier = problem.startsWith('mods:');
-  const line = () => {
-    if (!status) return null;
-    if (earlier) return ['warn', errorText(problem)];
-    if (on) return status.shared ? ['ok', say('mm_ready')] : problem ? ['warn', errorText(problem)] : ['info', say('mm_next')];
-    if (!status.vise_on) return null;
-    if (status.radio.enabled || status.emotes.enabled || status.kerosene.enabled || status.vehicles) return ['info', say('mm_needed')];
-    return problem ? ['warn', say('mm_stuck')] : null;
-  };
-  const [level, text] = line() || [];
-  return panel('SUSPECT Menu', say('mm_about'),
-    optionRow(say('mm_switch'), say('mm_switch_sub'), h('input', { type: 'checkbox', class: 'switch', checked: on, onchange: async (e) => {
-      const want = e.target.checked;
-      await save((c) => { c.mod_menu = want; });
-      await refreshMods();
-    } })),
-    text && h('div', { role: 'status', style: 'margin-top:14px' }, h('ul', { class: 'checks' }, h('li', { class: `${level}-c` }, icon(level), h('span', null, text)))),
-    on && status && !status.shared && !earlier && h('div', { style: 'margin-top:12px' }, btn(say('mm_put'), async () => {
-      if ((await attempt('community_bundle', { tag, action: 'shared' })) !== undefined) toast(say('mm_ready'));
-      await refreshMods();
-    }, 'primary', { disabled: modsLocked(tag, status) })),
-    h('p', { class: 'note', style: 'margin-top:14px' }, say('mm_story')));
+/** The menu that an earlier launcher put into SUSPECT CLASSIC's version: this one only turns it off and on. */
+function oldMenuPanel() {
+  const { menu } = S.boot.mods;
+  if (!menu || nativeOn()) return null;
+  return rowPanel(say('old_menu'), say('old_menu_sub'), btn(say(menu === 'on' ? 'old_menu_off' : 'old_menu_on'), async () => {
+    if ((await attempt('old_menu', { tag: S.boot.chosen, on: menu !== 'on' })) !== undefined) toast(say(menu === 'on' ? 'old_menu_is_off' : 'old_menu_is_on'));
+    await refreshMods();
+  }, '', { disabled: gameBusy(), 'data-focus': 'old-menu', 'aria-label': `${say(menu === 'on' ? 'old_menu_off' : 'old_menu_on')}: ${say('old_menu')}` }));
 }
 
-/** The mods that VISE loads: [name, its size, what is asked before, what is said after]. */
-const MODS = {
-  radio: ['Spotify Radio', 'cm_small', 'cm_radio_info', 'cm_imported'],
-  emotes: ['VI Emotes', 'cm_size', 'cm_get_info', 'cm_installed'],
-  kerosene: ['Kerosene', 'cm_kero_size', 'cm_kero_info', 'cm_kero_installed'],
+/** The first names of a list, and how many more there are. */
+const firsts = (list) => [...list.slice(0, 6), ...(list.length > 6 ? [`+${num(list.length - 6)}`] : [])].join(', ');
+const gameCode = () => (S.boot.running || S.engine.state === 'running' ? 'running' : 'busy');
+
+/** The keyboard goes on from this control, in sight. */
+function modsFocus(name) {
+  const el = document.querySelector(`[data-focus="${CSS.escape(name)}"]`);
+  el?.focus({ preventScroll: true });
+  el?.scrollIntoView?.({ block: 'nearest' });
+}
+
+/** Everything that was dropped or picked. Each ZIP, 7z or rar is a mod of its own, and what else comes with them is one
+ * more: they go one after another, each as if it came alone, and what became of them is said at the end (`said`).
+ * `batch`: those that wait (`left`) and what became of the others (`said`). */
+async function modsGive(paths) {
+  const packed = paths.filter((p) => /\.(zip|7z|rar)$/i.test(p)), rest = paths.filter((p) => !packed.includes(p));
+  const [first, ...left] = [...packed.map((p) => [p]), ...(rest.length ? [rest] : [])];
+  await modsGiven(first, '', false, left.length ? { left, said: [] } : null);
+}
+/** One of several is over: `one` has what was `done`, its `error`, or neither when the player left it out. */
+async function modsNext(batch, one) {
+  batch.said.push(one);
+  S.given = null;
+  const next = batch.left.shift();
+  if (next) return modsGiven(next, '', false, batch);
+  S.given = { said: batch.said };
+  await draw(false);
+  $('mods-given')?.focus({ preventScroll: true });
+  $('mods-given')?.scrollIntoView?.({ block: 'nearest' });
+}
+const givenName = (paths) => firsts(paths.map((p) => p.split(/[\\/]/).pop()));
+/** The page is left with some of several still to go: they are not added, and that is said. (One that is being added says so itself.) */
+function modsLeft() {
+  const g = S.given;
+  if (!g?.batch) return;
+  const { said, left } = g.batch, names = (list) => list.map((o) => givenName(o.paths)).join(', ');
+  const added = said.filter((o) => o.done), out = [...said.filter((o) => !o.done), ...(g.adding ? [] : [g]), ...left.map((paths) => ({ paths }))];
+  toast([added.length > 0 && say('mo_in', names(added)), out.length > 0 && say('mo_out', names(out))].filter(Boolean).join(' '), out.length > 0);
+}
+
+/** What was dropped or picked: looked at first, and added at once when it neither replaces nor leaves out anything.
+ * Otherwise `S.given` is what the page shows instead of the place to drop: `wait`, `error`, `bases` to choose from, or
+ * the `look` to say yes to. `card`: it is shown whatever it says. `batch`: it is one of several ([`modsGive`]). */
+async function modsGiven(paths, base = '', card = false, batch = null) {
+  if (S.given?.adding) return;
+  if (S.page !== 'mods') await go('mods');
+  if (S.page !== 'mods') return;
+  const mine = S.given = { wait: true, paths, batch };
+  const show = async (given) => {
+    if (S.given !== mine) return;
+    if (batch && given.error !== undefined) return modsNext(batch, { paths, error: given.error });
+    S.given = { ...given, batch };
+    await draw(false);
+    $('mods-given')?.focus({ preventScroll: true });
+    $('mods-given')?.scrollIntoView?.({ block: 'nearest' });
+  };
+  if (gameBusy()) return show({ error: gameCode() });
+  await draw(false);
+  try {
+    const look = await call('mods_look', { paths, base });
+    if (S.given !== mine) return;
+    if (look.bases.length) await show({ paths, name: look.name, bases: look.bases });
+    else if (card || look.replaces.length || look.kept.length || look.skipped.length || look.outside || look.loader) await show({ paths, base, look });
+    else await modsAdd({ paths, base, look, batch }, false);
+  } catch (e) {
+    await show({ error: e });
+  }
+}
+async function modsAdd(given, replace) {
+  const mine = S.given = { ...given, adding: true };
+  await draw(false);
+  let done, error;
+  try {
+    done = await call('mods_add', { paths: given.paths, base: given.base, replace });
+  } catch (e) {
+    error = e;
+  }
+  let here = S.given === mine;
+  if (here && !given.batch) S.given = null;
+  // The folder changed between the look and this: it is looked at again, and the player decides.
+  if (here && !replace && ['mods_replace', 'mods_choose'].includes(String(error?.message ?? error).split(':')[0])) {
+    S.given = null;
+    return modsGiven(given.paths, given.base, true, given.batch);
+  }
+  if (here && given.batch) {
+    await reload();
+    if (S.given === mine) return modsNext(given.batch, { paths: given.paths, done, error });
+    // The page was left meanwhile, which said all of it but this one.
+    here = false;
+  }
+  if (error !== undefined && !here) toast(errorText(error), true);
+  if (done) toast([say('mo_added'), done.replaces.length > 0 && say('mo_replaced', firsts(done.replaces.map((r) => r.file)))].filter(Boolean).join(' '), false, done.replaces.length ? 9000 : 5000);
+  await reload();
+  if (here && error !== undefined) S.given = { error };
+  if (S.page !== 'mods') return;
+  await draw(false);
+  const next = error !== undefined ? $('mods-given') : document.querySelector(`[data-focus="${CSS.escape(`mod-${done.id}`)}"]`);
+  next?.focus({ preventScroll: true });
+  next?.scrollIntoView?.({ block: 'nearest' });
+}
+/** The first time in the folder of downloads; after that Windows opens it where the last one was taken from. */
+async function modsPick(options) {
+  let known = false;
+  try { known = !!localStorage.getItem('vs.mods.picked'); } catch {}
+  const defaultPath = known ? undefined : await T.path.downloadDir().catch(() => undefined);
+  const picked = await T.dialog.open({ ...options, defaultPath });
+  if (!picked?.length) return;
+  try { localStorage.setItem('vs.mods.picked', '1'); } catch {}
+  await modsGive([picked].flat());
+}
+
+/** "Mod 2 of 5", of several given at once. */
+const nthMod = ({ batch }) => batch && say('mo_nth', num(batch.said.length + 1), num(batch.said.length + 1 + batch.left.length));
+/** The place to drop a mod, and the two ways to it without dropping. */
+function modsZone() {
+  // (An error is said over it, and it stays as it is.)
+  const wait = !!(S.given?.wait || S.given?.adding), off = wait || gameBusy(), none = !S.boot.mods.mods.length;
+  const words = (key) => h('p', { class: 'note' }, say(key));
+  return h('section', { class: `panel state is-empty mo-zone${none ? '' : ' is-low'}`, 'aria-busy': wait ? 'true' : null }, icon('mods'), h('b', { role: wait ? 'status' : null }, wait ? [nthMod(S.given), say('mo_wait')].filter(Boolean).join(' · ') : say('mo_drop')),
+    gameBusy() ? !S.given?.error && h('p', { class: 'note' }, errorText(gameCode())) : words('mo_drop_t'), none && words('mo_empty'),
+    h('div', { class: 'row-flex' }, btn(say('mo_add'), () => modsPick({ multiple: true, filters: [{ name: 'ZIP, 7Z, RAR, ASI, DLL', extensions: ['zip', '7z', 'rar', 'asi', 'dll', 'ini', 'json', 'toml', 'cfg'] }] }), 'primary', { disabled: off, 'data-focus': 'mo-add' }),
+      btn(say('mo_folder'), () => modsPick({ directory: true }), 'quiet', { disabled: off, 'data-focus': 'mo-folder' }), btn(say('mo_open'), () => attempt('open_folder', { which: 'mods' }), 'quiet', { 'data-focus': 'mo-open' })));
+}
+const closeGiven = async () => {
+  if (S.given?.batch) return modsNext(S.given.batch, { paths: S.given.paths });
+  S.given = null;
+  await draw(false);
+  document.querySelector('[data-focus="mo-add"]')?.focus({ preventScroll: true });
 };
-function communityPanel(tag, status) {
-  const kero = status?.kerosene_info;
-  const locked = modsLocked(tag, status);
-  const refresh = refreshMods;
-  const setup = async () => {
-    if (!await ask(say('cm_confirm'), {yes:say('cm_run')})) return;
-    await attempt('community_bundle', {tag, action:'radio'});
-    await refresh();
+/** Why what was given is not a mod to add, over the place to drop another. */
+function modsError(e) {
+  const page = pageThere('nvidia') && !nativeOn() ? 'nvidia' : 'graphics';
+  return h('div', { class: 'callout bad', role: 'alert', id: 'mods-given', tabindex: -1 }, h('span', { dir: 'auto' }, errorText(e)),
+    h('div', { class: 'row-flex' }, String(e?.message ?? e) === 'mods_nvidia' && btn(say(`nav_${page}`), () => go(page)), btn(say('close'), closeGiven, 'quiet')));
+}
+/** What became of several given at once. */
+function modsSaid(said) {
+  const added = said.filter((o) => o.done).length;
+  const line = ({ paths, done, error }) => {
+    const level = done ? 'ok' : error === undefined ? 'info' : 'block';
+    const why = done ? done.replaces.length > 0 && say('mo_replaced', firsts(done.replaces.map((r) => r.file))) : error === undefined ? say('mo_skip') : errorText(error);
+    return h('li', { class: `${level}-c` }, icon(level), h('span', { dir: 'auto' }, h('bdi', null, givenName(paths)), why && `: ${why}`));
   };
-  const install = async which => {
-    if (locked || releaseBusy()) return;
-    const [name, , info, done] = MODS[which];
-    if (!await ask(say(info, kero.key), {yes:say('cm_get')}) || releaseBusy()) return;
-    S.down = {what:name,done:0,total:0};
-    try {
-      if (S.page === 'mods') await draw(false);
-      const result = await attempt('community_install', {tag, which});
-      if (result !== undefined) toast(say(done));
-    } finally { S.down = null; await refresh(); }
-  };
-  const remove = async () => {
-    if (!await ask(say('cm_kero_remove_q'), {yes:say('cm_kero_remove')})) return;
-    if ((await attempt('community_remove', {tag, which:'kerosene'})) !== undefined) toast(say('cm_kero_removed'));
-    await refresh();
-  };
-  const entry = (key) => {
-    const [title, size] = MODS[key];
-    const mod = status?.[key];
-    if (mod?.state === 'missing') {
-      const radio = key === 'radio';
-      const there = radio && status.setup;
-      return optionRow(title, say(there ? 'cm_imported' : size),
-        btn(say(there ? 'cm_run' : 'cm_get'),
-          () => there ? setup() : install(key), 'quiet', {disabled:locked || !status.shared}), false);
-    }
-    // What is missing of the one the launcher put there is put back.
-    if (key === 'kerosene' && kero?.ours && !mod.enabled && ['bridge', 'parts'].includes(mod.state)) {
-      return optionRow(title, say('cm_' + mod.state), btn(say('cm_get'), () => install(key), 'quiet', {disabled:locked || !status.shared}), false);
-    }
-    const state = mod?.state === 'ready' ? (mod.enabled ? 'on' : 'off') : (mod?.state || 'missing');
-    const control = h('input', { type: 'checkbox', class: 'switch', checked: !!mod?.enabled,
-      disabled: locked || !mod?.can_toggle, onchange: async (e) => {
-        const input = e.currentTarget;
-        const enable = input.checked;
-        input.checked = !!mod.enabled;
-        input.disabled = true;
-        const result = await attempt('community_set', { tag, which: key, loader: mod.loader, enable });
-        if (result !== undefined) toast(say(enable ? 'cm_enabled' : 'cm_disabled', title));
-        await refresh();
-      } });
-    return optionRow(title, say('cm_' + state), control);
-  };
-  const link = (name, which) => btn(name, () => attempt('open_link', { which }), 'quiet');
-  return panel(say('cm_title'), tag ? say('cm_intro', tag) : say('cm_choose'),
-    status?.elsewhere && h('p', {class:'note', style:'margin-bottom:12px'}, say('cm_elsewhere', status.elsewhere)),
-    status?.vehicles && cfg().mod_menu && h('p',{class:'note',style:'margin-bottom:12px'},say('cm_vehicles')),
-    Object.keys(MODS).map(entry),
-    kero && status.kerosene.enabled && h('p', {class:'note', style:'margin-top:12px'}, say(kero.hidden ? 'cm_kero_hidden' : 'cm_kero_keys', kero.key)),
-    kero?.outside && status.kerosene.state !== 'missing' && h('p', {class:'note', style:'margin-top:12px'}, say('e_kero_outside', kero.outside)),
-    status && !status.shared && Object.keys(MODS).map(k => status[k]).some(m => m.state === 'missing') &&
-      h('p',{class:'note', style:'margin-top:12px'},say('e_vise_first')),
-    S.down && downPanel(),
-    status?.setup && status.radio.state !== 'missing' &&
-      btn(say('cm_manage'), setup, 'quiet', {disabled:locked || !status.radio.enabled}),
-    kero?.ours && btn(say('cm_kero_remove'), remove, 'quiet', {disabled:locked}),
-    tag && locked && !S.down && h('p', { class: 'note', role:'status' }, say(status ? 'cm_close' : 'cm_error')),
-    h('div', { class: 'row-flex', style: 'margin-top:14px' },
-      tag ? btn(say('cm_folder'), () => attempt('community_folder', { tag }), 'quiet') :
-        btn(say('go_versions'), () => go('versions'), 'primary'),
-      btn(say('refresh'), refresh, 'quiet')),
-    h('details', { style: 'margin-top:14px' },
-      h('summary', {style:'cursor:pointer'}, say('cm_setup')),
-      h('p', { class: 'sub', style: 'margin:10px 0' }, say('cm_install')),
-      h('p', { class: 'sub', style: 'margin:10px 0' }, say('cm_audio')),
-      h('p', { class: 'note', style: 'margin:10px 0' }, say('cm_warning')),
-      h('div', { class:'row-flex' }, link('VISE', 'vise'), link('VI Emotes', 'emotes'), link('Kerosene', 'kerosene'), link(say('cm_source'), 'radio'))));
+  return h('section', { class: 'panel mo-card', id: 'mods-given', tabindex: -1, role: 'status' }, h('h2', null, [added > 0 && say('mo_in', num(added)), added < said.length && say('mo_out', num(said.length - added))].filter(Boolean).join(' ')),
+    h('ul', { class: 'checks' }, said.map(line)), h('div', { class: 'row-flex' }, btn(say('close'), closeGiven, 'quiet')));
+}
+/** Which folder of it, or what it does and leaves out: nothing is copied until the player says so. */
+function modsCard(g) {
+  const { look } = g, busy = g.adding || gameBusy();
+  const card = (...parts) => h('section', { class: 'panel mo-card', id: 'mods-given', tabindex: -1, role: 'group', 'aria-label': look?.name || g.name, 'aria-describedby': 'mods-says', onkeydown: (e) => { if (e.key === 'Escape' && !g.adding) closeGiven(); } }, h('h2', null, h('bdi', null, look?.name || g.name)), g.batch && h('p', { class: 'note' }, nthMod(g)), parts);
+  // The folders above, when they are the same for all, are not said on each one.
+  let up = 0;
+  if (g.bases) for (let at; (at = g.bases[0].indexOf('/', up) + 1) && g.bases.every((b) => b.startsWith(g.bases[0].slice(0, at)));) up = at;
+  if (g.bases) return card(h('p', { class: 'sub', id: 'mods-says' }, say('mo_which')),
+    h('div', { class: 'row-flex mo-bases' }, g.bases.map((b) => btn(h('bdi', null, b.slice(up)), () => modsGiven(g.paths, b, false, g.batch), '', { disabled: busy }))), h('div', { class: 'row-flex' }, btn(say('cancel'), closeGiven, 'quiet')));
+  const line = (level, text, ...more) => h('li', { class: `${level}-c` }, icon(level), h('span', { dir: 'auto' }, text, more));
+  const left = (why, key) => { const files = look.skipped.filter((s) => s.why === why).map((s) => s.file); return files.length > 0 && line('info', say(key, firsts(files))); };
+  const stuck = look.loader && S.boot.mods.menu === 'on', scripts = look.files.filter((f) => /\.(js|py)$/i.test(f));
+  return card(h('p', { class: 'sub' }, say('mo_files', num(look.files.length))), h('ul', { class: 'checks', id: 'mods-says' },
+    look.replaces.length > 0 && line('warn', say('mo_replaces', firsts(look.replaces.map((r) => (r.of && r.of !== r.file ? `${r.file} (${r.of})` : r.file))))),
+    look.kept.length > 0 && line('info', say('mo_kept', firsts(look.kept))),
+    scripts.length > 0 && line('info', say('mo_scripts', firsts(scripts))),
+    left('program', 'mo_programs'), left('nvidia', 'mo_nvidia'), left('off', 'mo_asleep'), look.outside > 0 && line('info', say('mo_outside', num(look.outside))),
+    look.loader && line('warn', say('mo_loader')), stuck && line('block', errorText('mods_old_menu'))),
+    h('div', { class: 'row-flex' }, btn(say('mo_put'), () => modsAdd(g, true), `primary${g.adding ? ' is-loading' : ''}`, { disabled: busy || stuck }),
+      stuck && btn(say('old_menu_off'), async () => { await attempt('old_menu', { tag: S.boot.chosen, on: false }); await refreshMods(); $('mods-given')?.focus({ preventScroll: true }); }, '', { disabled: busy }),
+      btn(say('cancel'), closeGiven, 'quiet', { disabled: !!g.adding })));
 }
 
+/** How a library fared the last time the game ran, as its records say; "" is that they say nothing of it. */
+function lastText(last, name) {
+  if (last.state === 'loaded') return stateText('ok', say('mo_loaded'));
+  if (last.state === 'left') return stateText('', say('mo_handed', last.file));
+  if (last.state !== 'failed') return stateText('', say('mo_nodata'));
+  const why = last.needs ? say('mo_needs', last.needs) : has(`mo_why_${last.error}`) ? say(`mo_why_${last.error}`) : say('mo_why', last.error);
+  return stateText('bad', say('mo_failed', [nameOf(last.file) !== name && nameOf(last.file), why].filter(Boolean).join(': ')));
+}
+function modRow(m) {
+  const off = gameBusy();
+  const remove = async () => {
+    if (!(await ask(say('mo_q_remove', m.name), { yes: say('mo_remove'), danger: true }))) return;
+    const at = S.boot.mods.mods.findIndex((o) => o.id === m.id);
+    const kept = await attempt('mods_remove', { id: m.id });
+    if (kept !== undefined) toast(kept ? say('mo_removed') : say('done'));
+    await refreshMods();
+    // To the one that took its place, or the last.
+    const left = S.boot.mods.mods, next = left[Math.min(at, left.length - 1)];
+    modsFocus(next ? `mod-${next.id}` : 'mo-add');
+  };
+  const turn = async (e) => {
+    const still = await attempt('mods_set', { id: m.id, on: e.target.checked });
+    if (still?.length) toast(say('mo_shared', firsts(still)), false, 7000);
+    await refreshMods();
+  };
+  return h('div', { class: 'opt' }, h('div', null, h('div', { class: 'name' }, h('bdi', null, m.name)), h('div', { class: 'hint' }, m.on ? lastText(m.last, m.name) : stateText('', say('mo_off')),
+    m.missing.length > 0 && h('span', { class: 'lib-line' }, stateText('warn', say('mo_missing', firsts(m.missing)))))),
+    h('div', { class: 'row-flex' }, btn(say('mo_remove'), remove, 'quiet danger', { disabled: off, 'aria-label': say('mo_remove_it', m.name) }),
+      h('input', { type: 'checkbox', class: 'switch', checked: m.on, disabled: off, onchange: turn, 'aria-label': say('mo_load', m.name), 'data-focus': `mod-${m.id}` })));
+}
+/** What is in one version's own folder, which goes with it when it is updated. */
+const elsewherePanel = (e) => rowPanel(say('mo_there', e.tag), say('mo_there_t', firsts(e.mods)), btn(say('mo_bring'), async () => {
+  const r = await attempt('mods_bring', { tag: e.tag });
+  if (r) toast([r.moved.length > 0 && say('mo_brought', firsts(r.moved)), r.left.length > 0 && say('mo_stayed', firsts(r.left))].filter(Boolean).join(' ') || say('done'), false, r.left.length ? 9000 : 5000);
+  await refreshMods();
+  modsFocus(r?.moved.length ? 'mo-refresh' : `bring-${e.tag}`);
+}, '', { disabled: gameBusy(), 'data-focus': `bring-${e.tag}`, 'aria-label': `${say('mo_bring')}: ${say('mo_there', e.tag)}` }));
+function unlockerPanel() {
+  const { unlocker } = S.boot.mods;
+  if (nativeOn() || !(unlocker || S.boot.mfg_unlocker?.there)) return null;
+  return rowPanel(say('o_mfg_unlocker'), lastText(unlocker?.last || {}, unlocker?.file), btn(say('nav_nvidia'), () => go('nvidia')));
+}
+
+/** The keys that SUSPECT NATIVE leaves to mods, and whose controls the keyboard and the mouse have: lines of its own menu's file,
+ * which it reads since 3.2.0. */
+async function nativeKeysPanel() {
+  if (!nativeSince('3.2.0')) return null;
+  const view = await call('native_options').catch(() => null);
+  const row = (id, control) => {
+    const { value, choices } = view.rows.find((r) => r.id === id), [name, about] = nativeOption(id);
+    const set = (to) => nativeDo('native_options_change', { changes: [{ key: id, value: to }] });
+    const el = control(value, set, choices);
+    el.dataset.focus = `keys-${id}`;
+    return optionRow(name, about, el, !!value);
+  };
+  const leave = (value, set) => h('input', { type: 'checkbox', class: 'switch', checked: value === '0', onchange: (e) => set(e.target.checked ? '0' : '') });
+  const whose = { truekeys: 'TrueKeys', suspect: 'Suspect', external: say('mo_keys_other') };
+  return view && panel(say('mo_keys', ENGINES.native), say('mo_keys_sub'), h('fieldset', { class: 'o-rows', disabled: gameBusy() || view.running }, row('mod_keys', leave), row('f10_key', leave),
+    row('pc_controls', (value, set, choices) => choice(value || 'truekeys', choices, (w) => whose[w] || w, set, null))));
+}
+
+/** The player's own mods, in one folder that both engines read and no update touches. Suspect brings none. */
 PAGES.mods = async () => {
-  const tag = S.boot.chosen;
-  const status = tag ? await attempt('community_state', {tag}) : null;
-  const { own } = S.boot.mods;
-  return [head('mods'), h('div', { class: 'stack' },
-    menuPanel(tag, status),
-    communityPanel(tag, status),
+  const { mods, elsewhere, also, beside } = S.boot.mods, g = S.given;
+  // Open and first for who has none; at the foot for who has.
+  const guide = h('details', { class: 'lib-more', open: S.guide ?? !mods.length }, h('summary', { onclick: () => { S.guide = !guide.open; } }, say('mo_guide')), h('ol', { class: 'mo-guide' }, ['mo_guide_1', 'mo_guide_2', 'mo_guide_3', 'mo_guide_4'].map((k) => h('li', null, say(k)))));
+  return [head('mods'), h('div', { class: 'stack lib' },
+    g?.error !== undefined && modsError(g.error),
+    g?.said && modsSaid(g.said),
+    g?.look || g?.bases ? modsCard(g) : modsZone(),
+    !mods.length && guide,
+    mods.length > 0 && panel(null, null, partHead(say('mo_title'), btn(say('refresh'), refreshMods, 'quiet', { 'data-focus': 'mo-refresh' })), mods.map(modRow)),
+    elsewhere.map(elsewherePanel),
+    also.map((a) => rowPanel(say('mo_also', ENGINES[a.engine]), say('mo_also_t', firsts(a.mods)), h('bdi', { class: 'path', dir: 'ltr' }, a.dir))),
+    unlockerPanel(),
+    oldMenuPanel(),
+    await nativeKeysPanel(),
     cleanPanel(),
-    panel(say('mo_title'), say('mo_sub'), own.length > 0 && h('p', { class: 'note', style: 'margin-bottom:12px' }, own.join(', ')), btn(say('mo_open'), () => attempt('open_folder', { which: 'mods' }))),
-    // Their texts are in the engine's folder once the menu is.
-    panel(say('mm_credits'), say('mm_credits_text'), status?.licences && btn(say('mm_licences'), () => attempt('open_folder', { which: 'menu_licences' }), 'quiet')))];
+    // (Under the start without mods, which it is about.)
+    nativeOn() && beside.length > 0 && rowPanel(say('mo_winmm', ENGINES.native, [...new Set(beside.map((file) => file.split('\\').pop()))].join(', ')), say('mo_winmm_t', say('clean_do')), beside.map((file) => h('bdi', { class: 'path', dir: 'ltr' }, file))),
+    mods.length > 0 && guide)];
 };
 
 // ---- news, settings, community ----
@@ -1536,16 +2437,32 @@ PAGES.news = async () => {
   const m = S.update?.manifest;
   const news = m?.news || [];
   if (news[0] && cfg().news_seen !== news[0].id) { await save((c) => { c.news_seen = news[0].id; }); nav(); }
-  return [head('news'), h('div', { class: 'stack' }, news.map((n) => panel(words(n.title), n.date, h('p', { style: 'white-space:pre-line;max-width:72ch' }, words(n.body)))),
+  return [head('news'), h('div', { class: 'stack prefs' }, news.map((n) => panel(words(n.title), n.date, h('p', { style: 'white-space:pre-line;max-width:72ch' }, words(n.body)))),
+    panel(say('news_now'), null, h('ul', { class: 'checks' }, ['news_n1', 'news_n2', 'news_n3'].map((k) => h('li', { class: 'ok-c' }, icon('ok'), h('span', null, say(k)))))),
     panel(say('news_local'), null, h('ul', { class: 'checks' }, ['news_l7', 'news_l1', 'news_l2', 'news_l3', 'news_l4', 'news_l5', 'news_l6'].map((k) => h('li', { class: k === 'news_l6' ? 'info-c' : 'ok-c' }, icon(k === 'news_l6' ? 'info' : 'ok'), h('span', null, say(k)))))))];
 };
+
+/** What Discord shows of SUSPECT NATIVE, which this launcher tells it. Classic has its own option, and does it itself. */
+const discordRow = () => optionRow(say('o_discord_presence'), say('s_discord_sub'), h('input', { type: 'checkbox', class: 'switch', checked: S.boot.native_discord, 'data-focus': 'native-discord', onchange: (e) => {
+  const now = e.target.checked;
+  return saveAndReload((c) => { c.native_discord = now; });
+} }));
 
 /** The add-ons as the player's own game files show them; nothing here checks a licence. */
 function addonsPanel() {
   const b = S.boot;
   const why = (a) => (a.state === 'installed' ? say('dlc_found_in', a.folder) : !b.game_ok && a.state === 'not_found' ? say('dlc_why_no_game') : say(`dlc_why_${a.state}`));
   const tag = (a) => h('span', { class: `tag ${a.state === 'installed' ? 'on' : ''}`, style: 'justify-self:end' }, say(a.state === 'installed' ? 'dlc_installed' : 'dlc_not_detected'));
-  return panel(say('dlc_title'), say('dlc_sub'), b.addons.map((a) => optionRow(say(`dlc_${a.key}`), why(a), tag(a))),
+  // SUSPECT NATIVE's have a switch here, kept apart from Classic's file: that engine may not be on this PC.
+  const native = nativeOn();
+  const on = (a) => b.native_addons.includes(a.key);
+  const owned = OPTION_TEXT['addons.ultimate_edition'][spanish() ? 2 : 1];
+  const note = (a) => (!native ? why(a) : a.state !== 'installed' ? `${why(a)} ${owned}` : on(a) ? why(a) : owned);
+  const pick = (a) => h('input', { type: 'checkbox', class: 'switch', checked: on(a), disabled: gameBusy(), 'data-focus': `dlc-${a.key}`, onchange: (e) => {
+    const now = e.target.checked;
+    return saveAndReload((c) => { c.native_addons = { ...c.native_addons, [a.key]: now }; });
+  } });
+  return panel(say('dlc_title'), say('dlc_sub'), b.addons.map((a) => optionRow(say(`dlc_${a.key}`), note(a), native ? pick(a) : tag(a))),
     h('p', { class: 'note', style: 'margin-top:12px' }, say('dlc_licence')));
 }
 
@@ -1564,7 +2481,7 @@ async function quickPanel() {
       toast(say('copied'));
     })),
     // A later engine prepares its shaders behind its own loading screen.
-    !toml() && h('p', { class: 'note', style: 'margin-top:12px' }, say('sc_prepare_note')));
+    !toml() && !nativeOn() && h('p', { class: 'note', style: 'margin-top:12px' }, say('sc_prepare_note')));
 }
 
 /** The launcher's language: in Settings and, always in sight, in the side menu under Settings. */
@@ -1576,56 +2493,117 @@ const languageSelect = (attrs) => h('select', { ...attrs, onchange: async (event
   h('option', { value: code, selected: code === (cfg().lang || ''), dir: 'auto', lang: code || lang }, name)));
 
 const launcherPanel = () => panel(say('s_launcher'), null, optionRow(say('s_language'), null, languageSelect({ id: 'launcher-language' })),
-  optionRow(say('s_game'), cfg().game_dir || say('s_game_none'), btn(say('choose'), chooseGame)), !toml() && toggle('skip_intro', 's_skip'), toggle('close_to_game', 's_min'), S.boot.updates_configured && toggle('check_updates', 's_updates'));
+  optionRow(say('s_game'), cfg().game_dir || say('s_game_none'), btn(say('choose'), chooseGame)), !toml() && !nativeOn() && toggle('skip_intro', 's_skip'), toggle('close_to_game', 's_min'), nativeOn() && discordRow(), S.boot.updates_configured && toggle('check_updates', 's_updates'),
+  // How the window itself looks and moves: the launcher's own, kept with its settings.
+  toggle('intro', 's_intro', 's_intro_t'), toggle('reduced_motion', 's_motion', 's_motion_t'),
+  optionRow(say('s_quality'), say('s_quality_t'), choice(cfg().ui_quality || 'auto', ['auto', 'full', 'light'], (v) => say(`uiq_${v}`), (v) => saveAndReload((c) => { c.ui_quality = v; }), null)));
 
-const foldersPanel = () => panel(say('s_folders'), null, h('p', { class: 'path', style: 'margin-bottom:12px' }, S.boot.home), h('div', { class: 'row-flex' }, ['home', 'logs', 'reports', 'screenshots'].map((w) => btn(say(`f_${w}`), () => attempt('open_folder', { which: w })))));
+/** Why the data folder in use is not the one of 3.0.0, by the program's word (`home_why`); '' when it is. */
+function homeWhy() {
+  const b = S.boot, [why, n] = String(b.home_why || '').split(':');
+  if (!why) return '';
+  // (A word that has no text here says nothing: it is never shown as it is.)
+  return why === 'both_exist' ? say('home_both_exist') : why === 'both_data' ? say('home_both_data', b.home, b.home_other) : why === 'launcher_inside' ? say('home_launcher_inside', b.home) : has(`home_why_${why}`) ? say(`home_why_${why}`, n || '') : '';
+}
+/** The launcher's own file takes its name of 3.0.0, when the program says it can: asked for here alone, and told first
+ * what the player has to make again. The program opens the new name and closes this window. */
+async function renameLauncher(e) {
+  const key = e.currentTarget, name = 'Suspect-Launcher.exe';
+  // (The name in one piece: word joiners round its hyphen.)
+  const whole = name.replace('-', '\u2060-\u2060');
+  if (!(await ask(say('rename_q', whole), { yes: say('rename_do', whole) }))) return;
+  key.disabled = true;
+  key.classList.add('is-loading');
+  toast(say('rename_wait'), false, 32000);
+  const wait = $('toasts').lastElementChild;
+  if ((await attempt('launcher_rename')) !== undefined) return;
+  wait?.remove();
+  key.disabled = false;
+  key.classList.remove('is-loading');
+}
+const foldersPanel = () => panel(say('s_folders'), null,
+  ['home', 'logs', 'reports', 'screenshots'].map((w) => optionRow(say(`f_${w}`), w === 'home' && [S.boot.home, homeWhy() && h('p', { class: 'note' }, homeWhy())], btn(say('open_folder'), () => attempt('open_folder', { which: w })))),
+  // Those of the engine in use.
+  ['saves', 'settings'].map((w) => optionRow(S.engines ? `${say(`st_${w}`)} \u00b7 ${ENGINES[S.engines.active]}` : say(`st_${w}`), null, btn(say('open_folder'), () => attempt('open_folder', { which: w, native: nativeOn() }), '', { 'data-focus': `folder-${w}` }))),
+  S.boot.launcher_rename && optionRow(S.boot.launcher_file || '', null, btn(say('rename_do', 'Suspect-Launcher.exe'), renameLauncher, '', { disabled: gameBusy(), 'data-focus': 'launcher-rename' })));
 
 function aboutPanel() {
   const b = S.boot;
-  return panel(say('s_about'), null, ['about_1', 'about_2', 'about_3'].map((k) => h('p', { class: 'sub', style: 'margin-top:8px' }, say(k))), h('p', { class: 'note num', style: 'margin-top:10px' }, `${say('v_launcher')} ${b.label || b.version}${b.chosen ? ` · ${say('engine')} ${b.chosen}` : ''}`));
+  return panel(say('s_about'), null, ['about_1', 'about_2', 'about_3'].map((k) => h('p', { class: 'sub', style: 'margin-top:8px' }, say(k))), h('p', { class: 'note num', style: 'margin-top:10px' }, [`${say('v_launcher')} ${b.label || b.version}`, S.engines?.native.installed && `${ENGINES.native} ${S.engines.native.version}`, b.chosen && `${S.engines ? ENGINES.classic : say('engine')} ${b.chosen}`].filter(Boolean).join(' · ')));
 }
 
-PAGES.settings = async () => [head('settings'), h('div', { class: 'stack' }, launcherPanel(), importNotHere(), await quickPanel(), addonsPanel(), S.boot.chosen && optionPanels('settings'), foldersPanel(), aboutPanel())];
+PAGES.settings = async () => [head('settings'), h('div', { class: 'stack prefs' }, launcherPanel(), importNotHere(), await quickPanel(), addonsPanel(), S.boot.chosen && optionPanels('settings'), foldersPanel(), aboutPanel())];
 
 /** A button to one of our communities, with the mark that it has at the top of the window. */
 const community = (which, name) => btn([$(`btn-${which}`)?.querySelector('svg')?.cloneNode(true), name], () => attempt('open_link', { which }), 'marked');
 
 PAGES.community = async () => {
   const text = (await attempt('report_text', { id: null })) || '';
-  return [head('community'), h('div', { class: 'stack' }, panel(say('dc_join'), say('community_sub'), h('div', { class: 'row-flex' }, community('fluxer', 'Fluxer'))),
-    panel(say('d_share'), say('d_share_sub'), copyButton(text), h('p', { class: 'note', style: 'margin-top:12px' }, say('dc_preview')), h('pre', null, text)))];
+  return [head('community'), h('div', { class: 'stack prefs' }, panel(null, null, optionRow(say('dc_join'), say('community_sub'), h('div', { class: 'row-flex' }, community('fluxer', 'Fluxer'))),
+    optionRow(say('d_share'), say('d_share_sub'), h('div', { class: 'row-flex' }, copyButton(text))), h('p', { class: 'note' }, say('dc_preview')), h('pre', { class: 'report' }, text)))];
 };
 
 // ---- frame ----
 
-const ORDER = ['play', 'graphics', 'display', 'nvidia', 'performance', 'mods', 'bench', 'pc', 'saves', 'achievements', 'storage', 'versions', 'diag', 'news', 'settings', 'controls', 'overlay', 'options', 'presets', 'community'];
+const ORDER = ['play', 'graphics', 'display', 'nvidia', 'performance', 'boost', 'mods', 'bench', 'pc', 'saves', 'achievements', 'storage', 'versions', 'diag', 'news', 'settings', 'controls', 'overlay', 'options', 'presets', 'community'];
 /** Pages of what only the engines with suspect.toml have. */
 const TOML_ONLY = ['display', 'achievements', 'controls', 'overlay', 'options', 'presets'];
 /** Pages that are the options of an engine: without one there is nothing to choose. */
 const NEEDS_ENGINE = ['graphics', 'nvidia', 'performance'];
-const pageThere = (page) => !TOML_ONLY.includes(page) || toml();
+/** Pages of SUSPECT CLASSIC alone: its options and its tests. With SUSPECT NATIVE the two in the bar say so and the
+ * others are away, but for its own keys (keys.js). */
+const CLASSIC_ONLY = ['graphics', 'display', 'nvidia', 'performance', 'achievements', 'controls', 'overlay', 'options', 'presets'];
+const classicOnly = (page) => nativeOn() && CLASSIC_ONLY.includes(page);
+const pageThere = (page) => (nativeOn() ? !CLASSIC_ONLY.includes(page) || page in NATIVE_PAGES || page === 'controls' : !TOML_ONLY.includes(page) || toml());
+/** In the place of what is Classic's, with SUSPECT NATIVE in use. A page that has nothing else says it as the window says
+ * what is empty; one with parts of its own, in a row like the others. */
+const classicNote = () => h('section', { class: 'panel state is-empty' }, icon('cube'), h('span', { class: 'eyebrow' }, ENGINES.native), h('b', null, say('eng_classic_only_t')), h('p', { class: 'note' }, say('eng_classic_only')),
+  !engineBar('classic') && btn(say('eng_to_classic'), () => pickEngine('classic'), 'quiet', { 'data-focus': 'engine-classic' }));
+const classicRow = () => panel(null, null, optionRow(ENGINES.classic, say('eng_classic_only'), h('div', { class: 'row-flex' }, !engineBar('classic') && btn(say('eng_to_classic'), () => pickEngine('classic'), '', { 'data-focus': 'engine-classic' }))));
+/** The settings with SUSPECT NATIVE: the launcher's own. How the game starts and its options are Classic's. */
+const nativeSettings = async () => [head('settings'), h('div', { class: 'stack prefs' }, launcherPanel(), await quickPanel(), addonsPanel(),
+  classicRow(), foldersPanel(), aboutPanel())];
+const nvidiaCard = () => `${engineCard()?.maker || engineCard()?.name}`.toLowerCase().includes('nvidia');
+/** The button that has SUSPECT NATIVE fetch one maker's files, and what it says while it does. */
+function nativeGet(what, cls = '') {
+  if (S.fetching === what) return h('div', { class: 'row-flex' }, h('span', { class: 'note' }, say('v_getting')), btn(say('cancel'), () => attempt('cancel_prepare'), 'quiet'));
+  return btn(say('nf_get'), async () => {
+    S.fetching = what;
+    draw();
+    const got = await attempt('native_fetch', { what });
+    S.fetching = null;
+    if (got) toast(say('done'));
+    draw();
+  }, cls, { disabled: !!S.fetching || gameBusy(), 'data-focus': `native-${what}` });
+}
+/** NVIDIA's, AMD's and Intel's own files, which are no part of SUSPECT NATIVE: it fetches and checks them itself when the
+ * player asks. DLSS is offered on NVIDIA's cards alone, and XeSS since 3.2.0. Null from a program that does not say. */
+async function nativeFilesPanel() {
+  const files = await call('native_files').catch(() => null);
+  if (!files) return null;
+  const row = (what, name, note) => optionRow(name, note, files[what] ? h('span', { class: 'tag on', style: 'justify-self:end' }, say('dlc_installed')) : nativeGet(what));
+  return panel(say('nf_title'), say('nf_sub'), nvidiaCard() && row('dlss', say('v_dlss'), files.model ? null : say('nf_dlss5')), row('fsr', 'AMD FSR'), nativeSince('3.2.0') && row('xess', 'Intel XeSS', nativeWords().text.xess));
+}
 /** The page as the engine chosen has it. */
 function pageOf(page) {
+  // Native's options have pages of their own (native-settings.js).
+  if (nativeOn() && page in NATIVE_PAGES) return nativePage(page);
+  if (nativeOn() && page === 'controls') return nativeKeys;
+  if (classicOnly(page)) return () => [head(page), h('div', { class: 'stack' }, classicNote())];
+  if (nativeOn() && page === 'settings') return nativeSettings;
   if (NEEDS_ENGINE.includes(page) && !S.boot.chosen) return () => [head(page), h('div', { class: 'stack' }, panel(null, null, h('p', { class: 'note', style: 'margin-bottom:12px' }, say('opt_no_engine')), btn(say('go_versions'), () => go('versions'), 'primary')))];
   return PAGES_TOOLS[page] || (toml() && PAGES_TOML[page]) || PAGES[page];
 }
 
 // Main destinations stay in the header. Each secondary destination keeps its
 // original click action, translated label and update marker.
-const vsCopy = {
- en:['Library','Tools','Launch options'],es:['Biblioteca','Herramientas','Opciones de inicio'],
- fr:['Bibliothèque','Outils','Options de lancement'],pt:['Biblioteca','Ferramentas','Opções de inicialização'],
- de:['Bibliothek','Tools','Startoptionen'],it:['Libreria','Strumenti','Opzioni di avvio'],
- ru:['Библиотека','Инструменты','Параметры запуска'],ro:['Bibliotecă','Unelte','Opțiuni de pornire'],
- ar:['المكتبة','الأدوات','خيارات التشغيل'],tr:['Kitaplık','Araçlar','Başlatma seçenekleri'],
- pl:['Biblioteka','Narzędzia','Opcje uruchamiania'],zh:['库','工具','启动选项'],ja:['ライブラリ','ツール','起動オプション']
-};
-const vsLabel=i=>(vsCopy[lang]||vsCopy.en)[i];
 function vsCloseMenus(except=null) {
   for(const a of document.querySelectorAll('.vs-menu[aria-expanded=true]')) {
     if(a===except) continue;
     a.setAttribute('aria-expanded','false');
-    $(a.getAttribute('aria-controls')).hidden=true;
+    const pop=$(a.getAttribute('aria-controls'));
+    if(pop.contains(document.activeElement)) a.focus({preventScroll:true});
+    pop.hidden=true;
   }
 }
 function vsToggleInfo(open){
@@ -1658,111 +2636,111 @@ document.addEventListener('keydown',e=>{
   const index=e.key==='Home'?0:e.key==='End'?list.length-1:e.key==='ArrowDown'?(n+1)%list.length:n<=0?list.length-1:n-1;
   list[index].focus();
 });
-function vsArrangeNav(open){
- const root=$('nav');
- const byKey=Object.fromEntries([...root.querySelectorAll('[data-view]')].map(b=>[b.dataset.view,b]));
- const section=(id,label,pages)=>{
-   const panel=h('div',{class:'vs-pop'+(open===id?' vs-kept':''),id,hidden:open!==id},pages.map(p=>byKey[p]));
-   const selected=pages.includes(S.page);
-   const show=yes=>{
-     vsCloseMenus(button);
-     panel.hidden=!yes;
-     button.setAttribute('aria-expanded',String(yes));
-   };
-   // With one list open, passing over the other word opens that one, as in any menu bar.
-   const button=h('button',{class:'vs-menu',type:'button','data-text':label,'aria-controls':id,'aria-expanded':String(open===id),
-     'data-active':String(selected),onclick:()=>show(panel.hidden),
-     onpointerenter:e=>{if(e.pointerType==='mouse'&&panel.hidden&&root.querySelector('.vs-menu[aria-expanded=true]'))show(true)}
-     },h('span',null,label),h('i',{class:'vs-chevron','aria-hidden':'true'}),panel.querySelector('.dot')&&h('i',{class:'dot'}));
-   return h('div',{class:'vs-flyout'},button,panel);
- };
- const direct=['play','graphics','performance','mods'].map(k=>byKey[k]);
- root.replaceChildren(...direct,section('vs-library',vsLabel(0),['saves','achievements','storage','versions'].filter(pageThere)),
-   section('vs-tools',vsLabel(1),['diag','pc','news','community']));
- const gear=byKey.settings.querySelector('svg');
- gear.querySelector('path').setAttribute('d','M9.3 2.7 10 1h4l.7 2.3 2.1.9 2.2-1.1 2.8 2.8-1 2.2.9 2.1 2.1.6v3.7l-2.2.7-.9 2 1 2.2-2.8 2.8-2.2-1.1-2.1.9-.6 2h-4l-.7-2.1-2.1-.9-2.2 1-2.8-2.8 1.1-2.2-.9-2.1-2.2-.7v-3.7l2.2-.7.9-2-1-2.2L5 3l2.1 1.1zM15.8 12.4a3.8 3.8 0 1 1-7.6 0 3.8 3.8 0 1 1 7.6 0');
- gear.setAttribute('viewBox','-1 -1 26 27');
- $('vs-settings').replaceChildren(byKey.settings);
- for(const b of direct) b.classList.add('vs-top');
- if(['nvidia','display'].includes(S.page)) byKey.graphics.setAttribute('aria-current','page');
- if(S.page==='bench') byKey.performance.setAttribute('aria-current','page');
- if(garageGroups.settings.includes(S.page)) byKey.settings.setAttribute('aria-current','page');
- document.body.classList.toggle('vs-play',S.page==='play');
- document.documentElement.dataset.vsPage=S.page;
- vsFit();
-}
-function vsFit(){
- const host=$('nav');
- if(!host||!host.childElementCount)return;
- host.style.removeProperty('--vs-scale');
- const space=host.clientWidth;
- const required=host.scrollWidth;
- if(required>space+1) host.style.setProperty('--vs-scale',String(Math.max(.61,(space-8)/required)));
-}
-window.addEventListener('resize',vsFit);
-document.fonts.ready.then(vsFit);
 function vsIcon(path,cls){
  const svg=icon('play');svg.setAttribute('class',cls);svg.querySelector('path').setAttribute('d',path);return svg;
 }
-function vsHome(b,session){
- const card=b.pc?.card;
- const gpuName=card?.name?.replace(/^NVIDIA\s+(?=GeForce)/i,'')||say('no_card');
+const chev=()=>{const svg=icon('next');svg.setAttribute('class','chev');return svg};
+/** The card's drawing, as wide as its place (55 by 36): the square of the other drawings would leave it small. */
+const gpuIcon=()=>{const svg=icon('gpu');svg.setAttribute('viewBox','0 5.6 22.6 14.8');return svg};
+/** The first page: what the reference shows, with what the program really says in each place. */
+function vsHome(b,session,controls,warnings,place){
+ const native=nativeOn();
+ const card=engineCard();
+ const gpuName=card?.name?.replace(/^NVIDIA\s+(?=GeForce)/i,'')||say(native?'your_pc':'no_card');
  const fps=session?.stats?.avg_fps??session?.summary?.real_fps;
  const hasFPS=Number.isFinite(fps)&&fps>0;
- const ready=b.game_ok&&b.chosen&&b.prepared&&!working()&&!S.checks.some(c=>c.level==='block');
- const version=String(b.version||b.label||'').replace(/^v/i,'');
- const label='v'+version.replace('2.0.0-beta','2.0.0 Beta');
+ const ready=native?b.game_ok&&!S.engines.native.old&&!engineBar('native')&&!working():b.game_ok&&b.chosen&&b.prepared&&!working()&&!S.checks.some(c=>c.level==='block');
+ const busy=working()||!!S.down;
+ // A start that failed: the light and the words say so, and the button offers it again.
+ const failed=startFailed();
  return h('section',{class:'vs-home'},
-   h('div',{class:'vs-brand'},
-     h('div',{class:'vs-edition'},h('img',{src:'eye.svg',alt:''}),'NVIDIA EDITION'),
-     h('h1',{class:'vs-title'},h('img',{src:'wordmark.svg',alt:'VICTORY SUSPECT'})),
-     h('div',{class:'vs-actions'},
-       h('div',{id:'play-slot'},playButton()),
-       b.chosen&&h('button',{type:'button',class:'vs-options',onclick:async()=>{await go('settings');$('o-start')?.scrollIntoView({block:'start'})}},
+   h('button',{type:'button',id:'vs-status','aria-expanded':'false','aria-controls':'vs-info',title:playText(),onclick:()=>vsToggleInfo(true)},
+     h('i',{class:'vs-led'+(failed?' bad':ready?' live':busy?' busy':'')}),h('span',{id:'play-text'},playText().split(/(?<=\.)\s|(?<=。)/)[0].replace(/[.。]$/,''))),
+   h('h1',{class:'vs-title'},'Suspect'),
+   h('div',{class:'vs-rule'}),
+   h('span',{class:'eyebrow'},say('engine')),
+   S.engines?engineSwitch():h('div',{class:'vs-edition'},b.chosen?String(b.chosen):say('v_not_installed')),
+   h('div',{class:'vs-flow'},
+     h('button',{type:'button',class:'vs-device',title:gpuName,onclick:()=>vsToggleInfo(true)},gpuIcon(),h('span',null,gpuName),chev()),
+     controls,
+     warnings),
+   place,
+   h('div',{class:'vs-actions'},
+     h('div',{id:'play-slot'},playButton()),
+     h('div',{class:'vs-foot'},
+       // How the game starts is Classic's to say.
+       b.chosen&&!native&&h('button',{type:'button',class:'vs-options',onclick:async()=>{await go('settings');$('o-start')?.scrollIntoView({block:'start'})}},
          vsIcon('M2 5h10m4 0h6M2 12h3m4 0h13M2 19h12m4 0h4M16 5a2 2 0 1 1-4 0 2 2 0 0 1 4 0M9 12a2 2 0 1 1-4 0 2 2 0 0 1 4 0M18 19a2 2 0 1 1-4 0 2 2 0 0 1 4 0','vs-sliders'),
-         h('span',null,vsLabel(2))))),
-   h('footer',{class:'vs-footer'},
-     h('button',{type:'button',id:'vs-status','aria-expanded':'false','aria-controls':'vs-info',title:playText(),onclick:()=>vsToggleInfo(true)},
-       h('i',{class:'vs-led'+(ready?' live':'')}),h('span',{id:'play-text'},playText().split(/(?<=\.)\s|(?<=。)/)[0].replace(/[.。]$/,''))),
-     h('button',{type:'button',class:'vs-version',title:[say('v_launcher')+' '+label,b.chosen&&say('engine')+' '+b.chosen].filter(Boolean).join(' · '),onclick:()=>go('versions')},label),
-     h('button',{type:'button',class:'vs-device',title:gpuName,onclick:()=>vsToggleInfo(true)},
-       vsIcon('M1 6h21v12H1zM3 18v2m3-2v2m4-2v2M10.5 12a3.3 3.3 0 1 1-6.6 0 3.3 3.3 0 0 1 6.6 0M19.5 12a3.3 3.3 0 1 1-6.6 0 3.3 3.3 0 0 1 6.6 0M6 13l2-2m7 2 2-2','vs-gpuchip'),h('span',null,gpuName)),
-     session&&h('button',{type:'button',class:'vs-history',title:say('m_real_fps'),onclick:()=>{S.open=session.id;go('diag')}},
-       h('span',null,say('last_session')),hasFPS&&h('b',null,num(fps,1)+' FPS'),
-       vsIcon('M6 18 18 6M6 6h12v12','vs-external'))));
+         h('span',null,say('launch_options'))),
+       session&&h('button',{type:'button',class:'vs-history',title:say('m_real_fps'),onclick:()=>{S.open=session.id;go('diag')}},
+         h('span',null,say('last_session')),hasFPS&&h('b',null,num(fps,1)+' FPS'),icon('ne')))));
 }
 
+// The five places of the bar, each with its drawing; the others are two presses away, under "more".
+const RAIL={play:'home',graphics:'monitor',performance:'gauge',mods:'cube',settings:'gear'};
+const MORE={more_library:['saves','achievements','storage','versions'],more_tools:['diag','pc','news','community']};
 function nav() {
   const news = S.update?.manifest.news?.[0];
-  const dots = { versions: Object.values(newer()).some(Boolean), news: news && cfg().news_seen !== news.id };
-  const c = S.boot.pc.card;
-  // Drawn again in the background: a list that is open stays open.
-  const open = document.querySelector('#nav .vs-menu[aria-expanded=true]')?.getAttribute('aria-controls');
-  $('nav').replaceChildren(...ORDER.flatMap((p) => [h('button', { type: 'button', 'data-view': p, 'aria-label': say(`nav_${p}`), title: say(`nav_${p}`), 'aria-current': p === S.page ? 'page' : null, onclick: () => go(p) }, icon(p), h('span', { 'data-text': say(`nav_${p}`) }, say(`nav_${p}`)), dots[p] && h('i', { class: 'dot' })),
-    p === 'community' && languageSelect({ class: 'nav-lang', 'aria-label': say('s_language'), title: say('s_language') })].filter(Boolean)),
-    h('div', { class: 'gap' }), h('div', { class: 'nav-card' }, h('b', null, c ? c.name.replace('NVIDIA GeForce ', '') : say('no_card')), c && `${say('pc_driver')} ${c.driver}`));
-  vsArrangeNav(open);
+  // Away from the first page, its entry in the bar says that the engine is at work, the game open or a download going.
+  const live = S.page !== 'play' && (working() || !!S.down);
+  const dots = { versions: Object.values(newer()).some(Boolean), news: news && cfg().news_seen !== news.id, play: live };
+  const root = $('nav');
+  const group = S.page === 'play' ? 'play' : Object.keys(garageGroups).find((k) => garageGroups[k].includes(S.page));
+  const name = (p) => (p === 'play' && live ? `${say('nav_play')}: ${playText().split(/(?<=\.)\s|(?<=。)/)[0]}` : say(`nav_${p}`));
+  const entry = (p, drawing = p) => h('button', { type: 'button', 'data-view': p, 'aria-label': name(p), title: name(p), 'aria-current': p === S.page || (RAIL[p] && p === group) ? 'page' : null,
+    // (Under "more" each entry is its own page; the bar's are a group's, and go back to where the group was.)
+    onclick: () => go(!RAIL[p] ? p : garageGroups[p]?.includes(S.page) ? S.page : garageGroups[p]?.find(pageThere) || p) }, icon(drawing), h('span', null, say(`nav_${p}`)), dots[p] && h('i', { class: `dot${p === 'play' && S.engine.state === 'preparing' ? ' busy' : ''}` }));
+  // The bar itself stays, drawn again in the background: its indicator slides from where it was, and an open list stays open.
+  if (!root.querySelector('.rail')) {
+    const pop = h('div', { class: 'vs-pop glass is-over', id: 'vs-more', hidden: true });
+    const key = h('button', { class: 'vs-menu glass', type: 'button', 'aria-controls': 'vs-more', 'aria-expanded': 'false', onclick: () => {
+      const show = pop.hidden;
+      pop.hidden = !show;
+      key.setAttribute('aria-expanded', String(show));
+      if (show) pop.querySelector('[aria-current=page]')?.focus({ preventScroll: true });
+    } });
+    root.replaceChildren(h('div', { class: 'rail glass is-rail', role: 'navigation' }, h('i', { class: 'tile', 'aria-hidden': 'true' })), h('div', { class: 'vs-flyout' }, key, pop));
+  }
+  const rail = root.querySelector('.rail'), key = root.querySelector('.vs-menu'), pop = root.querySelector('.vs-pop');
+  pop.setAttribute('aria-label', say('more_sections'));
+  const held = rail.contains(document.activeElement) && document.activeElement.dataset.view;
+  for (const old of rail.querySelectorAll('button, .rail-rule')) old.remove();
+  rail.append(...Object.keys(RAIL).map((p) => entry(p, RAIL[p])), h('i', { class: 'rail-rule', 'aria-hidden': 'true' }));
+  // The keyboard stays on the entry it was on.
+  if (held) rail.querySelector(`[data-view="${held}"]`)?.focus({ preventScroll: true });
+  rail.setAttribute('data-at', RAIL[group] ? group : '');
+  const foot = $('more-foot');
+  if (foot) foot.hidden = false;
+  pop.replaceChildren(...[...Object.entries(MORE).map(([label, pages]) => h('div', { class: 'pop-col' }, h('h2', null, say(label)), pages.filter(pageThere).map((p) => entry(p)))), foot].filter(Boolean));
+  key.replaceChildren(...[icon('more'), (dots.versions || dots.news) && h('i', { class: 'dot' })].filter(Boolean));
+  key.setAttribute('aria-label', say('more_sections'));
+  key.setAttribute('title', say('more_sections'));
+  key.setAttribute('data-active', String(!RAIL[group]));
+  if ($('music-key')) { $('music-key').title = say('pro_music'); $('music-key').setAttribute('aria-label', say('pro_music')); }
+  document.documentElement.dataset.vsPage = S.page;
+  window.SuspectStage?.page(S.page, group, nativeOn() ? 'native' : 'classic', gameOpen(), S.engine.state === 'preparing' && !prep.after);
 }
 
-/** The window's own buttons, in the language chosen. */
+/** The window's own buttons and the program's version, in the language chosen. */
 function titleBar() {
-  for (const [id, key] of [['btn-min', 'minimise'], ['btn-max', 'maximise'], ['btn-close', 'close']]) {
+  for (const [id, key] of [['btn-min', 'minimise'], ['btn-max', 'maximise'], ['btn-close', 'close'], ['btn-coffee', 'coffee_title']]) {
     $(id).title = say(key);
     $(id).setAttribute('aria-label', say(key));
   }
-
-  $('tb-version').textContent = S.boot?.version || '';
+  $('btn-coffee').lastElementChild.textContent = say('coffee');
+  const version = String(S.boot?.version || '').replace(/^v/i, '').replace('-beta', ' Beta');
+  $('tb-version').textContent = version;
+  $('tb-version').title = `${say('v_launcher')} ${version}`;
+  $('tb-version').onclick = () => go('versions');
+  if ($('intro-skip')) $('intro-skip').textContent = say('intro_skip');
 }
 
 
-// The garage shell keeps the same actions and backend as the detailed pages.
+// One panel of glass for every page: its group's title, the group's pages as tabs, and the page's own parts below.
 const garageGroups = {
- graphics: ['graphics','display','nvidia'], performance: ['performance','bench'], mods:['mods'],
+ graphics: ['display','graphics','nvidia'], performance: ['performance','boost','bench'], mods:['mods'],
  saves:['saves','achievements','storage','versions'], diag:['diag','pc','news','community'], settings:['settings','controls','overlay','options','presets']
 };
-// Pages without a picture of their own have that of their group.
-const artOf={display:'graphics',pc:'performance',achievements:'saves',controls:'settings',overlay:'settings',options:'settings',presets:'settings'};
-const artStarts={graphics:345,nvidia:345,performance:382,bench:382,mods:326,saves:359,storage:348,versions:326,diag:316,news:316,community:316,settings:325};
 function supportsPro(){
  const v=String(chosenVersion()||S.boot.chosen||'').replace(/^v/,'');
  return v==='2.0.0-beta' || versionAtLeast(v,'2.0.0');
@@ -1861,15 +2839,16 @@ function garageEditor(page){
 function garage(page,parts){
  const group=Object.keys(garageGroups).find(k=>garageGroups[k].includes(page));
  const pages=garageGroups[group].filter(pageThere);
- const title=group==='saves'?vsLabel(0):group==='diag'?vsLabel(1):say('nav_'+group);
- const label=k=>k==='graphics'?say(toml()?'g_detail':'pro_quality'):k==='performance'?say('pro_tuning'):k==='settings'?say('tab_settings'):say('nav_'+k);
- const tabs=pages.length>1?h('div',{class:'g-tabs'},pages.map(k=>h('button',{type:'button','data-text':label(k),'aria-current':page===k?'page':null,onclick:()=>go(k)},label(k)))):null;
- const art=h('div',{class:'g-art','aria-hidden':'true'},h('img',{src:'garage/'+(artOf[page]||page)+'.jpg',alt:'',draggable:'false'}));
- art.style.setProperty('--start',(artStarts[artOf[page]||page]/7.2)+'%');
- const heading=h('h1',{class:'g-title','aria-label':title},lang==='en'?h('img',{alt:title,src:'garage/title-'+group+'.jpg'}):h('span',{class:/^A/i.test(title)?'lean':null,style:title.length>13?'font-size:min('+(62.4/title.length).toFixed(2)+'vw,'+(101.4/title.length).toFixed(2)+'vh)':null},title));
+ const title=group==='saves'?say('more_library'):group==='diag'?say('more_tools'):say('nav_'+group);
+ const label=k=>({display:'tab_display',graphics:'tab_quality',nvidia:'tab_advanced',performance:'pro_tuning',settings:'tab_settings'})[k];
+ const tabs=pages.length>1?h('nav',{class:'g-tabs','data-group':group,'aria-label':title},pages.map(k=>h('button',{type:'button','data-tab':k,'data-focus':`tab-${k}`,'aria-current':page===k?'page':null,onclick:()=>go(k)},say(label(k)||'nav_'+k)))):null;
+ // The card the page is about, and the way to all that is known of it.
+ const card=['graphics','performance'].includes(group)&&engineCard();
+ const heading=h('header',{class:'g-head'},h('h1',{class:'g-title'+(title.length>13?' long':'')},title),
+   card&&h('button',{type:'button',class:'g-context',title:say('nav_pc'),onclick:()=>go('pc')},gpuIcon(),h('span',null,card.name.replace(/^NVIDIA\s+(?=GeForce)/i,'')),chev()));
  const actions=parts[0]?.querySelector(':scope > .row-flex');
  const rest=parts.slice(1);
- const form=toml()?QUICK_OPTIONS[page]&&S.view:NEEDS_ENGINE.includes(page)&&S.boot.chosen;
+ const form=!classicOnly(page)&&(toml()?QUICK_OPTIONS[page]&&S.view:NEEDS_ENGINE.includes(page)&&S.boot.chosen);
  const more=form?h('details',{class:'g-more',open:S.advanced,ontoggle:e=>{if(S.page===page)S.advanced=e.target.open}},
    h('summary',null,say('pro_more')),h('p',{class:'note'},say('pro_autoSave')),rest):null;
  if(more)more.querySelector('summary').addEventListener('click',async e=>{
@@ -1877,14 +2856,32 @@ function garage(page,parts){
    e.preventDefault();
    if(await ask(say('pro_change'),{yes:say('pro_discard')})){S.draft=null;S.advanced=true;await draw();document.querySelector('.g-more')?.scrollIntoView({block:'start'})}
  });
- const content=h('div',{class:'g-scroll'},form?[toml()&&S.view.running&&runningNote(),toml()?optionEditor(page):garageEditor(page),page==='nvidia'&&dlss5Panel(),more]:[actions,page==='nvidia'&&dlss5Panel(),rest]);
+ const content=h('div',{class:'g-scroll'},form?[toml()&&S.view.running&&runningNote(),toml()?optionEditor(page):garageEditor(page),page==='nvidia'&&dlss5Panel(),more]:[actions,page==='nvidia'&&!nativeOn()&&dlss5Panel(),rest]);
  if(page==='news'){
-   const fresh=toml()?[['options',say('nav_options'),say('news_options')],['achievements',say('nav_achievements'),say('news_achievements')],['pc',say('nav_pc'),say('news_pc')]]
-     :[['graphics','PS5 Pro',say('pd_ps5-pro')],['nvidia','70%',say('v_70%')],['mods','Spotify Radio & VI Emotes',say('cm_title')]];
-   content.prepend(h('div',{class:'g-news'},h('h2',null,'VIctory Suspect '+String(S.boot.version).replace('-beta',' Beta')),
+   // What is Classic's is not news of SUSPECT NATIVE.
+   const fresh=(toml()?[['options',say('nav_options'),say('news_options')],['achievements',say('nav_achievements'),say('news_achievements')],['pc',say('nav_pc'),say('news_pc')]]
+     :[['graphics','PS5 Pro',say('pd_ps5-pro')],['nvidia','70%',say('v_70%')]]).filter(([p])=>!classicOnly(p));
+   if(fresh.length)content.prepend(h('div',{class:'g-news'},h('h2',null,'Suspect '+String(S.boot.version).replace('-beta',' Beta')),
      ...fresh.map(([p,k,d])=>h('button',{type:'button',onclick:()=>go(p)},icon(p),h('span',null,h('strong',null,k),h('small',null,d)),h('i',{class:'vs-chevron'})))));
  }
- return [art,h('section',{class:'g-inner'},heading,tabs,content)];
+ // "Reset" and "Apply" stay in sight at the foot of the panel, whatever the list is scrolled to.
+ const keys=content.querySelector('.g-actions');
+ if(keys?.closest('fieldset')?.disabled)for(const b of keys.querySelectorAll('button'))b.disabled=true;
+ // "Advanced settings" is asked for at the foot too, so that the page's own rows fit without sliding; they open under them.
+ if(more&&keys){
+   const key=h('button',{type:'button',class:'btn quiet g-more-key','aria-expanded':String(!!more.open),onclick:async()=>{
+     if(S.draft&&!more.open){
+       if(await ask(say('pro_change'),{yes:say('pro_discard')})){S.draft=null;S.advanced=true;await draw();document.querySelector('.g-more')?.scrollIntoView({block:'start'})}
+       return;
+     }
+     more.open=!more.open;
+     if(more.open)more.scrollIntoView({block:'start'});
+   }},say('pro_more'),h('i',{class:'vs-chevron'}));
+   more.className='g-more is-footed';
+   more.addEventListener('toggle',()=>key.setAttribute('aria-expanded',String(more.open)));
+   keys.append(key);
+ }
+ return [h('section',{class:'g-inner'},heading,tabs,h('div',{class:'g-rule'}),content,keys&&h('footer',{class:'g-foot'},keys))];
 }
 
 // ---- the launcher's music: a song of the player's own, from this PC. The launcher brings none. ----
@@ -1994,9 +2991,10 @@ async function initMusic(){
  audio.addEventListener('error',()=>{if(!url)return;audio.pause();render();toast(say('e_song_kind'),true)});
  // Drawn again as it opens: the language may be another by now.
  const show=open=>{if(open){key.title=say('pro_music');key.setAttribute('aria-label',key.title);render()}box.hidden=!open;key.setAttribute('aria-expanded',String(open))};
- key.addEventListener('click',()=>show(box.hidden));
+ // Opened, it takes the keyboard, and the list it was called from closes behind it.
+ key.addEventListener('click',()=>{show(box.hidden);if(!box.hidden)box.querySelector('button:not(:disabled),input')?.focus({preventScroll:true})});
  document.addEventListener('pointerdown',e=>{if(!key.contains(e.target)&&!box.contains(e.target))show(false)});
- document.addEventListener('keydown',e=>{if(e.key==='Escape')show(false)});
+ document.addEventListener('keydown',e=>{if(e.key!=='Escape'||box.hidden)return;const back=box.contains(document.activeElement);show(false);if(back)document.querySelector('.vs-menu')?.focus({preventScroll:true})});
  render();
  song=await attempt('music_song');
  render();
@@ -2018,14 +3016,10 @@ async function draw(top) {
   if(gameOpen()) hushMusic();
   S.musicLit?.();
   if(page==='play' && !S.musicInit) initMusic();
-  if(page!=='play') {
-    const foot=vsHome(S.boot,S.latestSession).querySelector('footer');
-    for (const b of foot.querySelectorAll('.vs-device,#vs-status')) b.addEventListener('click',async()=>{await go('play');if(S.page==='play')vsToggleInfo(true)});
-    el.append(foot);
-  }
   if (!top) el.style.animation = 'none';
   const previous = !top && window.SuspectMotion.capture();
   main.replaceChildren(el);
+  foldNotices();
   window.SuspectMotion.mount(main, previous);
   main.scrollTop = at;
   if(innerAt&&main.querySelector('.g-scroll'))main.querySelector('.g-scroll').scrollTop=innerAt;
@@ -2037,7 +3031,11 @@ async function draw(top) {
 async function go(page) {
   vsCloseMenus();
   if (S.draft && S.page !== page && !(await ask(say('pro_change'), { yes: say('pro_discard') }))) return;
-  if (S.page !== page) { S.draft=null; S.advanced=false; S.nrFound=null; }
+  if (S.page !== page) { modsLeft(); S.draft=null; S.advanced=false; S.nrFound=null; S.given=null; }
+  // The same of the mods that no longer come, when it was in sight and not folded under another notice.
+  if (S.page === 'play' && page !== 'play' && document.querySelector('[data-home=mods]:not(.is-rest), .vs-warnings.is-open [data-home=mods]')) await modsTold();
+  // That the data folder took its new name is said once, on the first page: leaving it is having read it.
+  if (S.page === 'play' && page !== 'play' && S.boot.home_notice === 'moved') S.movedSaid = true;
   if (!pageThere(page)) page = 'settings';
   S.page = page;
   // The game's menu may have written the file since.
@@ -2048,64 +3046,118 @@ async function go(page) {
   await draw(true);
 }
 
+/** Opened by a start from a desktop shortcut or Steam: why. One that goes on says how far it is by itself; else the preparation it needs is started here, as it was asked. */
+async function openedQuick() {
+  const quick = await attempt('quick_reason');
+  S.quick = quick?.why;
+  if (S.quick === 'prepare_first' && !quick.going) doPlay(quick.safe, true, quick.clean);
+  else if (S.quick) draw();
+}
+
 async function start() {
   document.querySelector('.vs-mark').addEventListener('click',()=>go('play'));
-  const heroArt=new Image();
-  heroArt.src='vs-cover.png';
-  const picture=heroArt.decode().catch(()=>{});
   $('splash-text').textContent = say('loading');
   $('btn-min').addEventListener('click', () => win.minimize());
   $('btn-max').addEventListener('click', () => win.toggleMaximize());
   $('btn-close').addEventListener('click', () => win.close());
-  for (const which of ['x', 'tiktok', 'patreon', 'fluxer']) $(`btn-${which}`).addEventListener('click', () => attempt('open_link', { which }));
+  for (const which of ['x', 'tiktok', 'coffee', 'fluxer']) $(`btn-${which}`).addEventListener('click', () => attempt('open_link', { which }));
+  // The window in sight, with the keyboard, or neither: the scene behind the glass goes by it.
+  T.event.listen('window', ({ payload }) => window.SuspectStage?.windowState(payload));
   T.event.listen('engine', async ({ payload: p }) => {
     const old = S.engine;
+    // The way into the game is drawn with what the engine says, as it says it.
+    window.SuspectStage?.engine(p, S.page, !prep.after);
+    // After the game is closed SUSPECT NATIVE goes on making pipelines ('compiling', then 'compiled'): a line says so
+    // and nothing else changes. A new start stops that work by itself.
+    if (p.state === 'compiling' || p.state === 'compiled') {
+      S.compiling = p.state === 'compiling' ? p : null;
+      $('vs-compiling')?.replaceChildren(...[compilingNotice()].filter(Boolean));
+      foldNotices();
+      return;
+    }
+    S.compiling = null;
     if (p.state === 'preparing' || p.state === 'running') {
       if (p.state === 'running') hushMusic();
       S.engine = p;
+      // No room on the disk to make them before the game: said until a start has it, for nobody looks here while they play.
+      S.noRoom = p.short === 'native_room';
       // Often: only the button's part is drawn again.
-      if (S.page === 'play' && old.state === p.state && $('play-slot')) $('play-slot').replaceChildren(...playButton());
+      if (S.page === 'play' && old.state === p.state && $('play-slot')) tellPrep();
       else if (S.page === 'play') draw();
+      else {
+        // VIrage's run is followed on its own page.
+        if (S.page === 'bench') virageTell();
+        // Elsewhere the bar says it, on the first page's entry.
+        if (old.state !== p.state) nav();
+      }
       return;
     }
+    const virage = !!S.vgRun;
+    S.vgRun = S.vgLive = null;
     S.engine = { state: 'idle' };
     prep.after = '';
     S.quick = null;
     S.cache = null;
-    if (p.state === 'failed') toast(errorText(p.message), true);
+    // A start of SUSPECT NATIVE that failed stays on the first page, with the way to Classic. (VIrage's is said on its page, and a preparation's by `prepareNotice`.)
+    const failed = p.state === 'failed' ? nativeFailure(p.message) : null;
+    S.nativeFail = virage || prep.ended ? null : failed;
+    if (p.state === 'failed' && !(S.nativeFail && S.page === 'play')) toast(prep.ended && failed ? failed.text : errorText(p.message), true);
     await reload(true);
     await refreshChecks();
     draw();
   });
+  boostListen(T.event.listen);
   T.event.listen('prepared', prepareEnded);
   T.event.listen('poweroff', countTo);
-  T.event.listen('tauri://drag-drop', ({ payload }) => dlss5Dropped(payload?.paths));
-  T.event.listen('tauri://focus', () => dlss5ByItself(true));
+  T.event.listen('tauri://drag-drop', ({ payload }) => dropped(payload?.paths));
+  T.event.listen('tauri://drag-enter', () => $('main').classList.add('is-drop'));
+  T.event.listen('tauri://drag-leave', () => $('main').classList.remove('is-drop'));
+  T.event.listen('tauri://focus', () => {
+    dlss5ByItself(true);
+    // A mod may have been put in the folder, or taken from it, meanwhile.
+    if (S.page === 'mods' && !S.given && $('modal').hidden) refreshMods();
+  });
   T.event.listen('session', ({ payload }) => { S.open = payload.id; });
   T.event.listen('download', ({ payload }) => {
-    S.down = payload;
-    if ($('down')) $('down').replaceWith(downPanel());
+    const was = !!S.down;
+    S.down = payload?.what === 'native' ? { ...payload, what: ENGINES.native, native: true } : payload;
+    if (S.down) S.down.at = Date.now();
+    if (was !== !!S.down && S.page === 'play') draw();
+    else if (was !== !!S.down && $('nav').querySelector('.rail')) nav();
+    tellDown();
+    // A download that stands still sends nothing: its pace and its time left are taken away, not kept as they were.
+    clearTimeout(S.downStale);
+    S.downStale = setTimeout(tellDown, 2100);
   });
   try {
     S.boot = await call('boot', { again: false });
+    S.engines = await readEngines();
   } catch (e) {
     $('splash').classList.add('failed');
     await attempt('ready',{failed:true});
-    $('splash-text').textContent = `${say('loading_failed')}: ${e}`;
+    // (A data folder that is not there, or a note that names none, is said in words; anything else as the program says it.)
+    $('splash-text').textContent = /^home_(unreachable|note_)/.test(String(e)) ? errorText(e) : `${say('loading_failed')}: ${e}`;
     return;
   }
   applyLanguage(cfg().lang || S.boot.windows_lang);
   titleBar();
+  window.SuspectStage?.apply(S.boot);
   await go('play');
-  await Promise.race([picture,new Promise(resolve=>setTimeout(resolve,3000))]);
   $('splash').classList.add('gone');
+  // The first page is drawn: only then is this version said to work (the program keeps it by this word) and the window
+  // shown, with the opening in it.
   await attempt('ready');
-  // Opened by a start from a desktop shortcut or Steam: why, and the preparation it needs is started here, with its progress.
-  S.quick = await attempt('quick_reason');
-  if (S.quick === 'prepare_first') doPlay(false, true);
-  else if (S.quick) draw();
-  if (cfg().check_updates) checkUpdates(true);
+  window.SuspectStage?.intro(cfg().intro !== false && !gameOpen());
+  await openedQuick();
+  if (cfg().check_updates || cfg().native_next) checkUpdates(true).then(nativeNext);
   dlss5ByItself(false);
+  // A game that this window did not start (a shortcut, Steam) sends it nothing when it closes: it is asked while it is open.
+  if (typeof setInterval === 'function') setInterval(async () => {
+    if (S.boot.running !== 'suspect' || S.engine.state !== 'idle' || await call('game_on').catch(() => true)) return;
+    await reload(true);
+    await refreshChecks();
+    draw();
+  }, 3000);
 }
 start().catch(async e=>{
   $('splash').classList.remove('gone');

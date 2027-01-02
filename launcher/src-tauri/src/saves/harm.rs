@@ -675,6 +675,7 @@ fn a_copy_that_fails_does_not_change_how_a_session_ends() {
         eprintln!("the game is open on this PC: not tried");
         return;
     }
+    let _one = crate::held(&engine::CANCEL_TESTS);
     let h = home("session");
     let p = &h.0;
     let (root, cache) = (h.1.join("engine"), h.1.join("cache"));

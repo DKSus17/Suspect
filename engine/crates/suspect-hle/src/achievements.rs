@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use suspect_core::i18n::own::text;
 use suspect_ingame_ui::achievements::{
     AchievementNotice, AchievementRowView, AchievementSettingsView, AchievementTier,
     AchievementToastPosition, AchievementToastsMode, AchievementsSnapshot, MAX_ACHIEVEMENTS,
@@ -645,8 +646,8 @@ impl AchievementStore {
                 let unlocked_date = if st.percent >= 100 {
                     match st.unlocked_at {
                         Some(ts) => format_local_date(ts),
-                        None if st.imported => Line::format(format_args!("Imported")),
-                        None => Line::format(format_args!("Unlocked")),
+                        None if st.imported => Line::format(format_args!("{}", text("notice.imported"))),
+                        None => Line::format(format_args!("{}", text("menu.choice.unlocked_one"))),
                     }
                 } else {
                     Line::new()
@@ -690,6 +691,16 @@ fn pick_higher_tier(prev: Option<AchievementTier>, next: AchievementTier) -> Ach
     }
 }
 
+/// The catalog's name of a tier.
+pub(crate) fn tier_key(tier: AchievementTier) -> &'static str {
+    match tier {
+        AchievementTier::Bronze => "notice.tier.bronze",
+        AchievementTier::Silver => "notice.tier.silver",
+        AchievementTier::Gold => "notice.tier.gold",
+        AchievementTier::Mythic => "notice.tier.mythic",
+    }
+}
+
 fn build_unlock_notice(
     meta: &CatalogEntry,
     position: ToastPosition,
@@ -697,22 +708,22 @@ fn build_unlock_notice(
 ) -> AchievementNotice {
     let subtitle = if is_test {
         if meta.gamerscore > 0 {
-            Line::format(format_args!("Test Preview · {}G", meta.gamerscore))
+            Line::format(format_args!("{} · {}G", text("notice.preview"), meta.gamerscore))
         } else {
-            Line::format(format_args!("Test Preview · {}", meta.tier.label()))
+            Line::format(format_args!("{} · {}", text("notice.preview"), text(tier_key(meta.tier))))
         }
     } else if meta.hidden {
         if meta.gamerscore > 0 {
-            Line::format(format_args!("Secret Achievement Unlocked · {}G", meta.gamerscore))
+            Line::format(format_args!("{} · {}G", text("notice.unlocked_secret"), meta.gamerscore))
         } else {
-            Line::format(format_args!("Secret Achievement Unlocked"))
+            Line::format(format_args!("{}", text("notice.unlocked_secret")))
         }
     } else if meta.tier == AchievementTier::Mythic {
-        Line::format(format_args!("All Achievements Unlocked · Mythic"))
+        Line::format(format_args!("{} · {}", text("notice.unlocked_all"), text(tier_key(meta.tier))))
     } else if meta.gamerscore > 0 {
-        Line::format(format_args!("Achievement Unlocked · {}G", meta.gamerscore))
+        Line::format(format_args!("{} · {}G", text("notice.unlocked"), meta.gamerscore))
     } else {
-        Line::format(format_args!("Achievement Unlocked"))
+        Line::format(format_args!("{}", text("notice.unlocked")))
     };
     AchievementNotice {
         id: meta.id,
@@ -733,9 +744,9 @@ fn build_progress_notice(
 ) -> AchievementNotice {
     let subtitle = if meta.max_value > 1 {
         let cur = ((u64::from(meta.max_value) * u64::from(percent)) / 100) as u32;
-        Line::format(format_args!("Progress · {cur} / {} ({percent}%)", meta.max_value))
+        Line::format(format_args!("{} · {cur} / {} ({percent}%)", text("notice.fact.progress"), meta.max_value))
     } else {
-        Line::format(format_args!("Progress · {percent}%"))
+        Line::format(format_args!("{} · {percent}%", text("notice.fact.progress")))
     };
     AchievementNotice {
         id: meta.id,

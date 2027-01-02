@@ -20,8 +20,10 @@
 //! surest are kept first ([`Need`]) and the others as far as they fit: what was seen bound where the title places it
 //! again, then what is like it, then what is only described. The chain refuses what is left, as it always did.
 //!
-//! Beside a shared pool all this is off until it is asked for ([`ON_BY_DEFAULT`]): Beer RR is then not armed there, as
-//! in 2.0.1. A title in its raw state whose chain is refused is worse to look at than one never put in it.
+//! With this off ([`SWITCH`] at `0`) Beer RR is not armed beside a pool that shares from the start, as from 2.0.1 to
+//! 2.3.0. A title in its raw state whose chain is refused is worse to look at than one never put in it. That is also what
+//! a card of 12 or 16 GB came to without this: it starts with room, and its pool can share later, when memory is short
+//! (`crate::cardmem::shares_by_need`).
 
 use std::ffi::OsStr;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -36,8 +38,7 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 /// any cache's key.
 const SWITCH: &str = "SUSPECT_RR_RAW_SHARED_POOL";
 
-/// What a start does that [`SWITCH`] says nothing to: off, until the line this one names turns it on for every card that
-/// shares its pool, once the game was seen right with `SUSPECT_RR_RAW_SHARED_POOL=1`.
+/// What a start does that [`SWITCH`] says nothing to, on every card that shares its pool.
 const ON_BY_DEFAULT: bool = suspect_settings_core::pipeline::RAW_BESIDE_SHARED_ON;
 
 /// The most memory kept out of the pool's heap in one placement.
@@ -124,6 +125,11 @@ fn at_start(on: bool, budget: Option<u64>, render: Option<[u32; 2]>) -> Result<u
     }
     let bytes = expected(render.ok_or("the render size is not known")?);
     if bytes > CEILING { Err(TOO_LARGE) } else { Ok(bytes) }
+}
+
+/// Whether all the chain needs at the render size of now can be kept out of a pool that shares.
+pub(crate) fn all_fits(budget: u64) -> bool {
+    at_start(on(), Some(budget), crate::dlss::told_render()).is_ok()
 }
 
 /// Whether the title can go over to a render size of `scale` of its output while it runs. Beside a shared pool not to
