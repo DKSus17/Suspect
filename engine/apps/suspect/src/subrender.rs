@@ -2093,7 +2093,12 @@ fn p11_split_installed() -> bool {
 #[inline]
 fn light_prof_now_us() -> u64 {
     static T0: OnceLock<std::time::Instant> = OnceLock::new();
-    T0.get_or_init(std::time::Instant::now).elapsed().as_micros() as u64
+    let now = T0.get_or_init(std::time::Instant::now).elapsed().as_micros() as u64;
+    #[cfg(test)]
+    if let Some(started) = tests::LIGHT_WAIT_STARTED.take() {
+        let _ = started.send(now);
+    }
+    now
 }
 
 #[inline]
@@ -5403,17 +5408,25 @@ mod tests {
         light_sync_release_all();
     }
 
+    // Only the worker under test arms this one-shot notification. Its first clock
+    // read inside wait() is past the ready check and starts the blocked interval.
+    thread_local! {
+        pub(super) static LIGHT_WAIT_STARTED: std::cell::Cell<Option<std::sync::mpsc::Sender<u64>>> =
+            const { std::cell::Cell::new(None) };
+    }
+
     #[test]
     fn what_a_part_waits_is_not_counted_as_its_work() {
         let _one = LIGHT_SYNC_TEST.lock().unwrap_or_else(|e| e.into_inner());
-        let held = std::time::Duration::from_millis(60);
         // Part C for A1 and for the marker, Part B for the marker and for Part A's end.
         let waits: [fn(); 4] = [light_wait_part_a1, light_wait_part_c, light_wait_past_46, || light_wait_at_4e(2)];
         for (i, wait) in waits.into_iter().enumerate() {
             let epoch = light_sync_reset(true);
+            let (started, heard) = std::sync::mpsc::channel();
             let part = std::thread::spawn(move || {
                 TLS_LIGHT_EPOCH.with(|c| c.set(epoch));
                 let began = light_prof_now_us();
+                LIGHT_WAIT_STARTED.set(Some(started));
                 wait();
                 let took = light_prof_now_us() - began;
                 let blocked = TLS_LIGHT_BLOCKED_US.with(std::cell::Cell::get);
@@ -5422,11 +5435,17 @@ mod tests {
                 assert_eq!(TLS_LIGHT_BLOCKED_US.with(std::cell::Cell::get), blocked);
                 (took, blocked)
             });
-            std::thread::sleep(held);
+            // Always release and join, even if the worker missed the wait entirely.
+            let start = heard.recv_timeout(std::time::Duration::from_secs(10));
+            // Make the sample longer than a clock tick. Measure the actual interval,
+            // including any descheduling, rather than assuming when either thread runs.
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            let release = light_prof_now_us();
             light_sync_release_all();
             let (took, blocked) = part.join().unwrap();
-            assert!(blocked > 0 && blocked <= took, "case {i}: {blocked} of {took}");
-            assert!(part_work_us(took, blocked) < 20_000, "case {i}: {blocked} of {took}");
+            let held = release - start.expect("worker entered the timed wait");
+            assert!(held > 0 && blocked >= held && blocked <= took, "case {i}: {blocked} of {took}, held {held}");
+            assert!(part_work_us(took, blocked) <= took - held, "case {i}: {blocked} of {took}");
         }
     }
 
