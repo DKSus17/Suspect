@@ -21,6 +21,11 @@ CARD = {
     "bvh": r"ray-tracing structure builds ([\d.]+)",
 }
 
+FG_STATE = re.compile(
+    r"\bfg_state backend=(\S+) req_mult=(\d+) eff_mult=(\d+) "
+    r"presented_per_real=(\d+(?:\.\d+)?) status=(\S+)"
+)
+
 
 def number(line, pattern):
     match = re.search(pattern, line)
@@ -45,19 +50,47 @@ def timestamp(text):
         raise ValueError(f"invalid timestamp {text!r}") from exc
 
 
-def windows(lines, start=None, end=None):
+def selected_time(line, lineno, start, end):
+    try:
+        instant = timestamp(line.split(maxsplit=1)[0])
+    except ValueError as exc:
+        raise ValueError(f"line {lineno}: {exc}") from exc
+    if (start is not None and instant < start) or (end is not None and instant >= end):
+        return None
+    return instant
+
+
+def record_fg(states, match):
+    backend, requested, effective, presented, status = match.groups()
+    requested, effective = int(requested), int(effective)
+    key = (backend, requested, effective, status)
+    ratio = float(presented)
+    if key not in states:
+        states[key] = dict(
+            backend=backend, req_mult=requested, eff_mult=effective, status=status,
+            samples=0, presented_per_real_min=ratio, presented_per_real_max=ratio,
+        )
+    group = states[key]
+    group["samples"] += 1
+    group["presented_per_real_min"] = min(group["presented_per_real_min"], ratio)
+    group["presented_per_real_max"] = max(group["presented_per_real_max"], ratio)
+
+
+def windows(lines, start=None, end=None, *, fg_states=None):
     row = None
     for lineno, raw in enumerate(lines, 1):
         line = re.sub(r"\x1b\[[0-9;]*m", "", raw)
+        if fg_states is not None and "fg_state " in line:
+            fg = FG_STATE.search(line)
+            if fg and selected_time(line, lineno, start, end) is not None:
+                record_fg(fg_states, fg)
+            continue
         if "times between presents over " in line:
             if row and row.get("ms"):
                 yield row
             row = None
-            try:
-                instant = timestamp(line.split(maxsplit=1)[0])
-            except ValueError as exc:
-                raise ValueError(f"line {lineno}: {exc}") from exc
-            if (start is not None and instant < start) or (end is not None and instant >= end):
+            instant = selected_time(line, lineno, start, end)
+            if instant is None:
                 continue
             count = number(line, r"presents over (\d+)")
             if not count or any(number(line, key + r" ([\d.]+)") is None
@@ -111,18 +144,22 @@ if __name__ == "__main__":
     parser.add_argument("start", help="inclusive ISO timestamp with Z or a numeric offset")
     parser.add_argument("end", help="exclusive ISO timestamp with Z or a numeric offset")
     parser.add_argument("output", type=Path)
+    parser.add_argument("--fg-state", action="store_true", help="Include sampled frame generation states in the JSON")
     args = parser.parse_args()
+    fg_states = {} if args.fg_state else None
     try:
         start, end = timestamp(args.start), timestamp(args.end)
         if start >= end:
             parser.error("start must be earlier than end")
         with args.log.open(encoding="utf-8", errors="replace") as src:
-            rows = list(windows(src, start, end))
+            rows = list(windows(src, start, end, fg_states=fg_states))
     except (ValueError, OSError) as exc:
         parser.error(str(exc))
     if not rows:
         parser.error("No complete windows in this UTC range")
     result = summarize(rows)
+    if fg_states is not None:
+        result["fg_states"] = list(fg_states.values())
     if any(args.output.with_suffix(ext).exists() for ext in (".csv", ".json")):
         parser.error("Choose a new output name")
     with args.output.with_suffix(".csv").open("x", newline="", encoding="utf-8") as dest:

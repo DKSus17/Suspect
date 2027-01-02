@@ -1,3 +1,4 @@
+import json
 import subprocess
 import sys
 import tempfile
@@ -69,6 +70,71 @@ class FrameTests(unittest.TestCase):
             line = stamp + " times between presents over 2 frames: median 1, 95th percentile 2, longest 2"
             with self.subTest(stamp=stamp), self.assertRaisesRegex(ValueError, "line 1"):
                 list(frame_report.windows([line]))
+
+    def test_fg_state_is_opt_in_and_uses_its_own_half_open_window(self):
+        start = "2026-01-01T00:00:00Z"
+        end = "2026-01-01T00:00:02Z"
+        state = ("fg_state backend=streamline req_mult=6 eff_mult=5 presented_per_real=5.00 "
+                 "status=ok vram_est_mib=222 tag_drops=1 watchdog_rearms=0")
+        lines = [
+            "2025-12-31T23:59:59Z " + state,
+            "2025-12-31T21:00:00-03:00 INFO suspect_gpu::slfg: \x1b[32m" + state + "\x1b[0m",
+            start + " times between presents over 10 frames: median 33, 95th percentile 37, longest 39",
+            start + " " + state.replace("5.00", "4.95"),
+            "30 fps, 33.3 ms/frame, 100 draws/frame; dropped per frame: 0",
+            "2026-01-01T00:00:01Z " + state.replace("eff_mult=5", "eff_mult=4").replace("5.00", "4.00"),
+            end + " " + state,
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "run.log"
+            log.write_text("\n".join(lines), encoding="utf-8")
+
+            def run(name, *flags):
+                out = Path(folder) / name
+                result = subprocess.run(
+                    [sys.executable, frame_report.__file__, log, start, end, out, *flags],
+                    check=True, capture_output=True,
+                )
+                self.assertEqual(json.loads(result.stdout), json.loads(out.with_suffix(".json").read_bytes()))
+                return json.loads(result.stdout), out.with_suffix(".csv").read_bytes()
+
+            plain, csv = run("plain")
+            report, with_fg = run("with-fg", "--fg-state")
+            self.assertEqual(csv, with_fg)
+            states = report.pop("fg_states")
+            self.assertEqual(report, plain)
+            self.assertNotIn("fg_states", plain)
+            self.assertEqual(len(states), 2)
+            self.assertEqual(states[0], dict(
+                backend="streamline", req_mult=6, eff_mult=5, status="ok",
+                samples=2, presented_per_real_min=4.95, presented_per_real_max=5.0,
+            ))
+            self.assertEqual((states[1]["eff_mult"], states[1]["samples"]), (4, 1))
+            log.write_text("\n".join(line for line in lines if "fg_state" not in line), encoding="utf-8")
+            self.assertEqual(run("absent", "--fg-state")[0]["fg_states"], [])
+
+    def test_fg_state_keeps_status_and_backend_separate(self):
+        row = ("2026-01-01T00:00:00Z fg_state backend=ngx req_mult=3 eff_mult=1 "
+               "presented_per_real=1.00 status=off vram_est_mib=0 double_dispatches=0")
+        states = {}
+        list(frame_report.windows([
+            row, row.replace("ngx", "fsr"), row.replace("off", "no_reflex_frame"),
+            "2026-01-01T00:00:00Z fg_state backend=ngx req_mult=3",
+        ], fg_states=states))
+        self.assertEqual(len(states), 3)
+        self.assertTrue(all(group["samples"] == 1 for group in states.values()))
+
+    def test_fg_state_distinguishes_identical_output_with_different_requests(self):
+        # At 160 Hz auto pacing can present 5x for either a 5x or a 6x request.
+        row = ("2026-01-01T00:00:00Z fg_state backend=streamline req_mult=5 eff_mult=5 "
+               "presented_per_real=5.00 status=ok")
+        capped = row.replace("req_mult=5", "req_mult=6")
+        states = {}
+        list(frame_report.windows([row, capped, capped], fg_states=states))
+        self.assertCountEqual(
+            [(s["req_mult"], s["eff_mult"], s["samples"]) for s in states.values()],
+            [(5, 5, 1), (6, 5, 2)],
+        )
 
     def test_cli_rejects_invalid_intervals_before_writing(self):
         start = "2026-01-01T00:00:00Z"
